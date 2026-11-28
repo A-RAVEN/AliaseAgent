@@ -31,6 +31,9 @@ const _dartConfigSourcePaths = <String>[
   'lib/models/agent_type_config.dart', // provider / model / system_prompt / tools / avatar_path ...
   'lib/models/user_profile.dart', // profile 块的 avatar_path / user_id（change chat-bubbles-avatars）
   'lib/models/provider_config.dart', // api_key / base_url
+  // 外部 MCP 服务器块（change add-mcp-client）：servers / command / args / env / cwd /
+  // url / headers / enabled / 三个超时键都在这里解析；文档里的这些键必须能在该文件找到。
+  'lib/models/mcp_config.dart',
   // 第一次启动的对话框写出的那份配置：providers 里的键名 anthropic、
   // agent_types 里的键名 general 都在这里写出来。
   'lib/ui/setup_dialog.dart',
@@ -189,6 +192,23 @@ const _otherCodeNames = <String, String>{
   'message': 'lib/services/group_reaction.dart',
   'passed': 'lib/services/group_service.dart',
   'replied': 'lib/services/group_service.dart',
+  // 外部 MCP 服务器（change `add-mcp-client`）：用户文档讲协议时代 / 传输 / 状态时用
+  // 反引号写出这些名字。它们不是配置键也不是工具名，但确实是代码里的枚举值、日志词或
+  // 状态 JSON 字段 —— 逐条指到它出现的文件（`mcp_manager.dart` 的日志与状态 JSON、
+  // `mcp_connection.dart` 的握手方法名、`mcp_tools.dart` 的公开名前缀常量）。
+  'stdio': 'lib/services/mcp/mcp_manager.dart',
+  'transport': 'lib/services/mcp/mcp_manager.dart',
+  'state': 'lib/services/mcp/mcp_manager.dart',
+  'disabled': 'lib/services/mcp/mcp_manager.dart',
+  'connecting': 'lib/services/mcp/mcp_manager.dart',
+  'connected': 'lib/services/mcp/mcp_manager.dart',
+  'era': 'lib/services/mcp/mcp_manager.dart',
+  'modern': 'lib/services/mcp/mcp_connection.dart',
+  'legacy': 'lib/services/mcp/mcp_connection.dart',
+  'reconnected': 'lib/services/mcp/mcp_manager.dart',
+  'closed': 'lib/services/mcp/mcp_manager.dart',
+  'initialize': 'lib/services/mcp/mcp_connection.dart',
+  'mcp__': 'lib/services/mcp/mcp_tools.dart',
 };
 
 /// 文档里"允许出现的、既不是配置键也不是工具名、但确实是代码里存在的名字"清单。

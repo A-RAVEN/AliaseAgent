@@ -67,7 +67,11 @@
 
 ### Requirement: Agent 按生效配置过滤实际工具与请求参数
 
-系统 SHALL 以 `ToolCatalog` 作为工具定义的唯一只读目录，Agent SHALL 按实例生效配置过滤该目录中的工具，只有配置允许的工具才能进入模型请求。配置或编辑结果含目录中不存在的工具名时 SHALL 显式报错并列出名字，不得静默丢弃。模型、`thinkingMode`、`thinkingEffort` 和系统提示词 SHALL 由同一份实例生效配置传入既有 `sendMessage` 路径，不得在发送前从其它全局配置重新读取。
+系统 SHALL 以 `ToolCatalog` 作为**本地**工具定义的唯一只读目录，Agent SHALL 按实例生效配置过滤该目录中的工具，只有配置允许的工具才能进入模型请求。配置或编辑结果含目录中不存在的工具名时 SHALL 显式报错并列出名字，不得静默丢弃。模型、`thinkingMode`、`thinkingEffort` 和系统提示词 SHALL 由同一份实例生效配置传入既有 `sendMessage` 路径，不得在发送前从其它全局配置重新读取。
+
+在「目录 ∩ 模板清单」之外，请求的工具清单 SHALL **无条件追加**两类不属于本地目录的全局工具：`load_skill`（既有行为）与当前已发现的 MCP 工具（`mcp__` 前缀，见 `mcp-client` 能力）。这两类 MUST NOT 进入 `ToolCatalog`、MUST NOT 进入模板工具清单、MUST NOT 让未列出它们的模板报 `UnknownToolsException`；模板里手写了 `load_skill` 时不得重复追加。MCP 工具 SHOULD 按 `(服务器, 原始名)` 排序后追加，使同一集合的请求前缀稳定。
+
+`mcp__` 前缀的 `tool_use` SHALL 路由到 MCP 客户端执行（见 `mcp-client` 的「调用路由与结果映射」）；该前缀命中但工具不存在、服务器未连接或已移除时 SHALL 返回可归因失败（含名字与服务器），MUST NOT 落到通用 `Unknown tool:` 文案、MUST NOT 静默成功。没有 MCP 配置时工具清单与追加行为 SHALL 与改动前逐字一致。
 
 #### Scenario: 未允许的工具不发送
 
@@ -83,6 +87,26 @@
 
 - **WHEN** 一个 Agent 使用指定模型、推理强度和系统提示词发起请求
 - **THEN** 实际 `sendMessage` 参数与该 Agent 的生效配置一致，不使用 `general` 或其它实例的值
+
+#### Scenario: MCP 工具无条件追加且不入目录
+
+- **WHEN** 已发现 MCP 工具 2 个，模板的工具清单只写了 `read_file`
+- **THEN** 请求里的工具名包含 `read_file`、2 个 `mcp__*` 与 `load_skill`；`ToolCatalog.nameSet` 不含任何 `mcp__*`；模板保存/创建不因清单里没有它们而报错
+
+#### Scenario: MCP 调用被路由而不是落 Unknown tool
+
+- **WHEN** 模型对一个 `mcp__fixture__echo` 发起 `tool_use`
+- **THEN** 该调用被 MCP 客户端处理（假服务端收到原始名 `echo` 的 `tools/call`），工具结果回喂；结果文本不含 `Unknown tool`
+
+#### Scenario: 不存在的 MCP 工具给可归因失败
+
+- **WHEN** 模型对一个不存在的 `mcp__fixture__missing` 发起 `tool_use`
+- **THEN** 工具结果失败，错误文本含该名字与服务器名（不是通用 `Unknown tool`），且整轮继续完成
+
+#### Scenario: 没有 MCP 时清单逐字不变
+
+- **WHEN** 未配置 MCP，模板工具清单为默认列表
+- **THEN** 请求的工具名集合与改动前完全一致（只有本地目录工具 + `load_skill`）
 
 ### Requirement: Session 切换模板必须替换运行实例
 

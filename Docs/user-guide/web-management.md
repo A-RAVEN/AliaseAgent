@@ -168,6 +168,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除 / 切换�
 | `template.delete` | `{templateName}` | `{templateName, deleted:true}`；general 不可删、被会话引用拒删（名单在错误消息里） |
 | `attachment.upload` | `{filename, base64}` | `{path, bytes, format, mediaType, width, height}`；上限与类型校验见上 |
 | `attachment.read` | `{path}` | `{path, bytes, base64, mediaType}`；只允许读附件目录内文件；文件不存在 → 「图片已丢失」可归因错误 |
+| `mcp.status` | 无 | `{servers: [{name, transport, state, era, protocolVersion, toolCount, lastError, lastConnectedAt}]}`；外部 MCP 服务器的**只读**状态（change `add-mcp-client`），未配置时 `{servers: []}`。本版**没有 MCP 管理界面**，这一行只为完整性；字段语义与失败症状见 [MCP 服务器](mcp.md) 与 [无头核心](web-core-shim.md#rpc-方法) |
 
 ## 测试
 

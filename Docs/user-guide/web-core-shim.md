@@ -271,6 +271,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `group.member.update` | `{groupId, memberId, name?, templateName?, overrides?, clearOverrides?}` | `{groupId, member}`；先停反应链，原地改（id 不变）并重建实例 |
 | `group.send` | `{groupId, speaker?, text?}` | **异步且永不 busy**：`{groupId, sessionId, status, triggerSeq}`。`speaker` **可选**（出现时必须是非空字符串，类型/空串不对 ⇒ `-32602`）：省略 = 开启态纯触发反应链 / 关闭态按用户文本里的 `@mention` 定向。完成同步前置校验与用户消息写入后**立刻**回 `status: started`（`triggerSeq` = 用户消息 seq；`speaker`-only 时为 null）；执行器运行中再发也**照常接受**（入队/被吸收），不会回 `busy`，也不会改写到别人。结果**不带** `steps` / `rounds` / `finalText` / `memberId` —— 链进度查 `group.chain`，终态看 `group.chain.completed` |
 | `group.view` | `{groupId, memberId}` | `{groupId, memberId, snapshot\|null}`；只给该成员**本次运行内**最近一次真实发出的快照（**反应轮也算真实发出**；重启后为空） |
+| `mcp.status` | 无 | `{servers: [{name, transport, state, era, protocolVersion, toolCount, lastError, lastConnectedAt}]}`。外部 MCP 服务器状态（change `add-mcp-client`）：`transport` 是 `stdio` 或 `streamable-http`；`state ∈ {disabled, connecting, connected, failed}`（闭集）；`era ∈ {modern, legacy}`（未连接为 null）；`toolCount` 为该服务器当前暴露给模型的工具数（未连接为 0）；`lastError` 为最近一次失败原因或 null；`lastConnectedAt` 为最近成功连接的 ISO-8601 时间或 null。**服务端列表按名字排序**；未配置 `mcp` 块时返回 `{servers: []}`（成功响应，不是错误码）；**只读**：调用不会触发连接或重连 |
 
 `group.chain` 的 `steps` 每条：`source ∈ {speaker, mention, reaction}`、
 `status ∈ {replied, passed, forced_pass, forced_empty, empty, failed, cancelled}`，另有
@@ -381,3 +382,6 @@ cd web && npm test && node e2e/group.mjs
   路径指向的目录在**重启后**被删时，核心以可归因错误拒绝该会话 / 成员轮（不静默回落主目录）；
   同进程运行中目录被删则按工具自身的「文件不存在 / 工作目录不存在」如实报错。
 - **Flutter 侧未取同一把锁**：双开由「只启动一个核心」的约定约束，见上文。
+- **MCP 没有管理界面**：外部 MCP 服务器的状态看日志（`[MCP] ...`）、聊天里的工具卡片
+  （`mcp__` 前缀的真实调用与结果），或调 `mcp.status`。配置只能手改 `config.json` 的
+  `mcp` 块并重启；本版不做管理页（见 [MCP 服务器](mcp.md)）。

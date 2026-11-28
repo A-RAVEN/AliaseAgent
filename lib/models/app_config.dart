@@ -2,6 +2,7 @@ import 'package:meta/meta.dart';
 
 import '../services/logging.dart';
 import 'agent_type_config.dart';
+import 'mcp_config.dart';
 import 'provider_config.dart';
 import 'user_profile.dart';
 
@@ -16,6 +17,11 @@ class AppConfig {
   /// `null` = 没有资料（界面按常量种子画身份图案）。整块缺席或不是对象时读作没有
   /// 资料；块里两项都没有值也归成 `null`，好让 `toJson` 不写出空块。
   final UserProfile? profile;
+
+  /// 外部 MCP 服务器块（change `add-mcp-client` D2）：`null` = 没有 MCP，
+  /// 工具清单与请求逐字不变。整块缺席 / 非对象 / 空 `servers` 都归成 `null`
+  /// （好让 `toJson` 不写空块）。
+  final McpConfig? mcp;
 
   /// `spill.preview_chars`：工具输出超长时，内联预览**头尾各留多少字符**。
   ///
@@ -105,6 +111,7 @@ class AppConfig {
     this.agentTypes = const {},
     this.search,
     this.profile,
+    this.mcp,
     this.spillPreviewChars = kDefaultSpillPreviewChars,
     this.toolParallelMax = kDefaultToolParallelMax,
     this.corePort = kDefaultCorePort,
@@ -173,10 +180,19 @@ class AppConfig {
       agentTypes: agentTypes,
       search: json['search'] as Map<String, dynamic>?,
       profile: profile,
+      // `mcp` 是可选的顶层块（change `add-mcp-client` D2）：缺席 ⇒ null；非对象 /
+      // 空 servers ⇒ 归成 null（不写空块）；非法项留在 McpConfig.invalid 里点名。
+      mcp: _parseMcp(json['mcp']),
       spillPreviewChars: previewChars,
       toolParallelMax: toolParallelMax,
       corePort: corePort,
     );
+  }
+
+  static McpConfig? _parseMcp(Object? raw) {
+    if (raw == null) return null;
+    final parsed = McpConfig.fromJson(raw);
+    return parsed.isEmpty ? null : parsed;
   }
 
   Map<String, dynamic> toJson() {
@@ -199,6 +215,10 @@ class AppConfig {
     if (profile != null && !profile!.isEmpty) {
       m['profile'] = profile!.toJson();
     }
+    // MCP 块同理：没有配置就不写空块；有配置时整份写回（保存 provider 不丢 MCP）。
+    if (mcp != null && !mcp!.isEmpty) {
+      m['mcp'] = mcp!.toJson();
+    }
     return m;
   }
 
@@ -213,6 +233,8 @@ class AppConfig {
     Map<String, dynamic>? search,
     UserProfile? profile,
     bool clearProfile = false,
+    McpConfig? mcp,
+    bool clearMcp = false,
     int? spillPreviewChars,
     int? toolParallelMax,
     int? corePort,
@@ -225,6 +247,8 @@ class AppConfig {
       // 照 `GroupMember.copyWith(clearOverrides: true)` 的先例：`null` 不能表达
       // "清掉"，必须给一个显式的清除开关。
       profile: clearProfile ? null : (profile ?? this.profile),
+      // 同 `clearProfile`：`null` 不能表达「清掉 MCP 块」，必须给显式开关。
+      mcp: clearMcp ? null : (mcp ?? this.mcp),
       spillPreviewChars: spillPreviewChars ?? this.spillPreviewChars,
       toolParallelMax: toolParallelMax ?? this.toolParallelMax,
       corePort: corePort ?? this.corePort,

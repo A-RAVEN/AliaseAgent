@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:alias_agent/main.dart';
 import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
+import 'package:alias_agent/models/mcp_config.dart';
 import 'package:alias_agent/models/provider_config.dart';
+import 'package:alias_agent/services/mcp/mcp_manager.dart';
 import 'package:alias_agent/services/provider_resolver.dart';
 
 import '../widget/helpers/fakes.dart';
@@ -28,9 +32,10 @@ import 'helpers/fake_sidecar.dart';
 /// 为什么用 Completer 而不是延迟时长：`pump()` 是手动的，等不到真实时钟；卡住一个
 /// Future 才能把"未就绪那一瞬"稳定地摆出来。
 void main() {
-  tearDown(() {
+  tearDown(() async {
     registry.clear();
     resolver = null;
+    await McpManager.instance.resetForTests();
   });
 
   void setupRegistry() {
@@ -197,5 +202,94 @@ void main() {
         reason: 'spawn_subagent 是本地基础工具，完整清单必须含它');
     expect(names, contains('read_image'),
         reason: 'read_image 是本地工具，未就绪那一刻就在场（add-image-input）');
+  });
+
+  /// change `add-mcp-client` 任务 11.1：与 spec `startup-tool-readiness` 的
+  /// 「MCP 慢不挡发送」同名场景。配置一个永不连上的 MCP 服务器，发送必须照常发出，
+  /// 且那一轮的工具清单里没有该服务器（发现没完成）。
+  testWidgets('MCP 慢不挡发送', (tester) async {
+    setupRegistry();
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+
+    final slow = McpServerConfig(
+      name: 'slowpoke',
+      transport: McpTransportKind.stdio,
+      command: 'dart',
+      args: <String>[
+        p.absolute(p.join('test', 'integration', 'fixtures', 'fake_mcp_server.dart')),
+        '--era', 'modern',
+        '--mode', 'never',
+        '--tools', '2',
+      ],
+      cwd: Directory.current.path,
+    );
+    final configWithMcp = AppConfig(
+      version: 1,
+      mcp: McpConfig(
+        servers: <String, McpServerConfig>{'slowpoke': slow},
+        // 60s 连接超时：整个用例期间它都停在 connecting。
+        connectTimeoutMs: 60000,
+        toolCallTimeoutMs: 5000,
+        shutdownTimeoutMs: 3000,
+      ),
+    );
+
+    final sidecar = FakeSidecar()
+      ..stubSearchProviders('[{"name":"deepseek","description":"DeepSeek"}]')
+      ..stubBrowserAvailable('{"ok":true,"available":false,"error":"no Edge"}')
+      ..queueChunk('好的')
+      ..queueDone();
+
+    // 真子进程的启动与回收都放进 `tester.runAsync`：widget 测试默认是 fake async，
+    // 真实进程的 Timer（连接超时 / 关闭等待）在那里不会推进，会挂住用例。
+    await tester.runAsync(() async {
+      unawaited(McpManager.instance.applyConfig(configWithMcp.mcp));
+      // 等进程真的起来（此时仍停在"连接中"：探针 60s 超时）。
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ChatScreen(
+          config: configWithMcp,
+          sessionRepo: FakeSessionRepository(testSessions(1)),
+          msgRepo: FakeMessageRepository(),
+          sidecar: sidecar,
+        ),
+      ),
+    ));
+    // 工具清单就绪（本地 + 动态那批）；MCP 仍在连接。
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    final state = tester.state<ChatScreenState>(find.byType(ChatScreen));
+    // ignore: avoid_print
+    print('[就绪门槛] MCP 慢：toolsReady=${state.toolsReady} '
+        'MCP 状态=${McpManager.instance.statuses.map((s) => s.state).toList()}');
+    expect(state.toolsReady, isTrue, reason: 'MCP 不许挡住工具就绪门禁');
+
+    await tester.enterText(find.byType(TextField), '你好');
+    await tester.tap(find.byIcon(Icons.send), warnIfMissed: false);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final sent = sidecar.lastMessagesJson;
+    // ignore: avoid_print
+    print('[就绪门槛] MCP 慢：请求已发出=${sent != null} '
+        '工具名=${state.currentToolNames()}');
+    expect(sent, isNotNull, reason: 'MCP 慢不挡发送：这一轮必须发出去');
+    final sentTools = jsonDecode(sidecar.lastToolsJson ?? '[]') as List<dynamic>;
+    final names = [for (final tool in sentTools) (tool as Map)['name']];
+    expect(names, isNot(contains('mcp__slowpoke__echo')),
+        reason: '发现没完成 ⇒ 这一轮没有该服务器的工具');
+    expect(names, contains('read_file'),
+        reason: '本地工具照发（清单没有因为 MCP 慢而残缺）');
+
+    // 收尾：回收真子进程（真 async 下等关闭完成，不留孤儿）。
+    await tester.runAsync(() async {
+      await McpManager.instance.resetForTests();
+    });
   });
 }

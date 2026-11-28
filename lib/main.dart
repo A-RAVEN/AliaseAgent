@@ -34,6 +34,7 @@ import 'services/subagent_runner.dart';
 import 'services/summary_node_repository.dart';
 import 'services/tool_catalog.dart';
 import 'services/tool_bootstrap.dart';
+import 'services/mcp/mcp_manager.dart';
 import 'services/tool_result_text.dart' as tool_text;
 import 'services/workspace.dart';
 import 'ui/agent_template_editor.dart';
@@ -564,6 +565,9 @@ class ChatScreenState extends State<ChatScreen> {
     // Agent 的销毁会等整轮 Future 与后台压缩写库；界面销毁时不能同步等，
     // 但必须发起（否则上下文与在途请求会留在桥里）。
     unawaited(_agents.disposeAll());
+    // 退出回收 MCP 子进程（change `add-mcp-client` D8）：不留孤儿；窗口关掉后
+    // 进程还在跑的情形由这条兜住（stdio 关闭会杀进程树）。
+    unawaited(McpManager.instance.closeAll());
     _inputCtrl.dispose();
     super.dispose();
   }
@@ -888,6 +892,9 @@ class ChatScreenState extends State<ChatScreen> {
     for (final template in next.agentTypes.values) {
       registry.register(template);
     }
+    // MCP 服务器同步（change `add-mcp-client` D8）：按 server diff 原地重连，
+    // 不阻塞这次保存（与无头核心 `HeadlessCore.applyConfig` 同口径）。
+    unawaited(McpManager.instance.applyConfig(next.mcp));
     if (mounted) setState(() {});
   }
 
@@ -956,6 +963,11 @@ class ChatScreenState extends State<ChatScreen> {
       _toolsReady = true;
     }
     if (!_toolsReadyCompleter.isCompleted) _toolsReadyCompleter.complete();
+
+    // MCP 连接与发现**不进门禁**（change `add-mcp-client` D8）：与发送并发进行，
+    // 第一轮请求可以没有 `mcp__*` 工具（发现完成的下一轮才有）。一个慢/坏的服务器
+    // 不许延迟或拒绝发送。
+    unawaited(McpManager.instance.applyConfig(widget.config.mcp));
   }
 
 

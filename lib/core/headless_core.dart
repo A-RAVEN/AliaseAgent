@@ -40,6 +40,7 @@ import '../services/database_service.dart';
 import '../services/image_budget.dart';
 import '../services/image_probe.dart';
 import '../services/logging.dart';
+import '../services/mcp/mcp_manager.dart';
 import '../services/message_page.dart';
 import '../services/message_repository.dart';
 import '../services/model_discovery_service.dart';
@@ -115,6 +116,8 @@ const List<String> kCoreRpcMethodNames = <String>[
   'group.send',
   'group.view',
   'group.setWorkspace',
+  // 外部 MCP 服务器状态（change `add-mcp-client`）：只读，未配置时返回空表。
+  'mcp.status',
 ];
 
 /// WebSocket 路径（与 web 客户端一致）。
@@ -303,6 +306,9 @@ class HeadlessCore {
     }
     factory.config = next;
     templateController.replaceConfig(next);
+    // MCP 服务器同步（change `add-mcp-client` D8）：按 server diff 原地重连，
+    // 不阻塞调用方（`config.save` 的响应不被一个慢服务器拖住）。
+    unawaited(McpManager.instance.applyConfig(next.mcp));
   }
 
   /// 绑定回环地址并开始服务。[port] 默认 0 = 由 OS 分配（测试形态）。
@@ -396,6 +402,13 @@ class HeadlessCore {
       await DatabaseService.close();
     } catch (e) {
       warnings.add('关闭数据库失败：$e');
+    }
+    // ⑤.5 回收 MCP 子进程（change `add-mcp-client` D8）：停机不依赖"父进程退出会
+    // 带走子进程"这种不成立的假设；stdio 的关闭序列会杀进程树，不留孤儿。
+    try {
+      await McpManager.instance.closeAll();
+    } catch (e) {
+      warnings.add('关闭 MCP 服务器失败：$e');
     }
     // ⑦ 释放单实例锁。
     final lock = _lock;
@@ -636,6 +649,7 @@ class HeadlessCore {
       'group.send': _handleGroupSend,
       'group.view': _handleGroupView,
       'group.setWorkspace': _handleGroupSetWorkspace,
+      'mcp.status': _handleMcpStatus,
     };
     for (final name in kCoreRpcMethodNames) {
       final handler = handlers[name];
@@ -652,6 +666,19 @@ class HeadlessCore {
         'protocolVersion': kCoreProtocolVersion,
         'pid': pid,
       };
+
+  /// `mcp.status`（change `add-mcp-client`）：只读快照，按名字排序。
+  ///
+  /// **不许**在这里触发连接 / 重连 / 进程动作（spec「只读不动连接」）。未配置时
+  /// 返回 `{servers: []}` 而不是错误码。
+  Map<String, dynamic> _handleMcpStatus(Map<String, dynamic> params) {
+    final servers = McpManager.instance.statuses;
+    return <String, dynamic>{
+      'servers': <Map<String, dynamic>>[
+        for (final status in servers) status.toJson(),
+      ],
+    };
+  }
 
   /// `core.shutdown`：**只回包、不在这里停机**（change `windows-desktop-shell` 2.2）。
   ///
@@ -2233,6 +2260,11 @@ Future<HeadlessCore> buildHeadlessCore({
     // 即使播种抛错也要放行门禁：服务器本来就没起来，但任何已连接的路径不该死等。
     if (!toolsReady.isCompleted) toolsReady.complete();
   }
+
+  // MCP 连接与发现**不进门禁**（change `add-mcp-client` D8 / `startup-tool-readiness`）：
+  // 与启动流程并发进行，第一轮请求可以没有 `mcp__*` 工具。`unawaited` 是刻意的 ——
+  // 一个慢/坏的服务器不许延迟发送。
+  unawaited(McpManager.instance.applyConfig(config.mcp));
 
   late final AgentFactory factory;
   final subagentRunner =

@@ -190,6 +190,57 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 - **手写规则**：路径里用**双反斜杠**（JSON 转义）或正斜杠；文件必须真实存在于附件目录内，且必须是文件而不是目录 —— 写错时保存会被拒绝并点名路径。`user_id` 写空串等同没写（读取侧把空串当"没有值"并留一行日志）。
 - **降级边界（重要）**：**旧版本不认识这两个键**（模板的 `avatar_path` 与顶层 `profile`），用旧版本保存一次模板或配置会把它们丢掉。要退回旧版本之前，先备份 `~/.aliasagent/config.json`。
 
+## 外部 MCP 服务器（`mcp` 块）
+
+顶层可选 `mcp` 块：把外部 **MCP 服务端**接进来，让模型调用它们的工具（用法与限制见
+[MCP 服务器](mcp.md)）。整块都可以不写 —— 不写时行为与没有这个功能时一致。
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "filesystem-server": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-filesystem", "E:\\work"],
+        "env": {"EXPLICIT_KEY": "value"},
+        "cwd": "E:\\work",
+        "enabled": true
+      },
+      "remote-server": {
+        "url": "https://example.com/mcp",
+        "headers": {"Authorization": "Bearer YOUR_TOKEN"},
+        "enabled": true
+      }
+    },
+    "connect_timeout_ms": 60000,
+    "tool_call_timeout_ms": 120000,
+    "shutdown_timeout_ms": 5000
+  }
+}
+```
+
+| 键 | 在哪一层 | 含义 | 不写会怎样 |
+|---|---|---|---|
+| `mcp` | 顶层 | 外部 MCP 服务器块（整块可省） | 没有 MCP：不连接、不产生进程、工具清单不变 |
+| `servers` | `mcp` | 服务器表；键是服务器名，只允许字母、数字、`_`、`-`，1..32 字符 | 空表 = 没有服务器 |
+| `command` | 每个 stdio 服务器 | 可执行文件（Windows 的 `.cmd` / `.bat` 经 shell 解析） | 与 `url` 二选一，必须给一个 |
+| `args` | 每个 stdio 服务器 | 命令行参数（字符串数组） | 空数组 |
+| `env` | 每个 stdio 服务器 | 额外环境变量（字符串映射），合并在清洗过的父环境之上 | 空映射 |
+| `cwd` | 每个 stdio 服务器 | 子进程工作目录 | 应用当前目录 |
+| `url` | 每个 HTTP 服务器 | Streamable HTTP 单端点地址 | 与 `command` 二选一，必须给一个 |
+| `headers` | 每个 HTTP 服务器 | 自定义请求头（字符串映射） | 空映射 |
+| `enabled` | 每个服务器 | false = 保留配置但不连接（`mcp.status` 里显示 disabled） | true |
+| `connect_timeout_ms` | `mcp` | 连接 / 版本协商 / 工具发现超时（毫秒） | `60000`；范围 `1000..600000` |
+| `tool_call_timeout_ms` | `mcp` | 单次工具调用超时（毫秒） | `120000`；范围 `1000..600000` |
+| `shutdown_timeout_ms` | `mcp` | 关闭时等子进程自行退出的上限（毫秒），超时后强杀进程树 | `5000`；范围 `100..60000` |
+
+- **传输由字段推断**：同一个服务器项里 `command` 与 `url` **只能给一个**；两个都给或都不给
+  时该项被拒绝，日志点名服务器与原因，**其它服务器照常连接**（局部失效不拖垮整块）。
+- 超时写成非整数或越界时**回落到默认值并留一行日志**（不拒绝启动）。
+- **降级边界（重要）**：**旧版本不认识 `mcp` 块**，用旧版本保存一次配置会把它整个丢掉。
+  升级或降级之前先备份 `%USERPROFILE%\.aliasagent\config.json`。
+- 手改这个块要**重启应用/核心**才生效；应用内"保存配置"不会丢它。
+
 ## 出错时会看到什么
 
 | 现象 | 什么时候出现 | 怎么办 |

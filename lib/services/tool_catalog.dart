@@ -21,6 +21,13 @@ class UnknownToolsException implements Exception {
 /// 工具"（基础工具在 await 之前同步注册、浏览器四件套与搜索工具按可用性条件注册），
 /// 但它把结果写进本目录；读取方（Agent、模板编辑器、只读测试出口）只从目录读。
 ///
+/// **外部 MCP 工具不在这里**（change `add-mcp-client` design D4）：目录是
+/// 「模板可写清单」的校验源（[resolve] 对未知名字抛 [UnknownToolsException]），而
+/// MCP 工具是运行时的、会随服务端离线而消失的集合。写进目录意味着用户模板可以引用
+/// 它们，随后服务器离线 ⇒ 创建/发送直接抛 `UnknownToolsException`，把「可选外部
+/// 能力」变成「启动失败」。因此它们由 `Agent.toolDefinitions` 在装配时无条件追加
+/// （与 `load_skill` 同一先例），`ToolCatalog.nameSet` 永远不含 `mcp__` 前缀。
+///
 /// 目录对外是只读视图（[definitions] / [names] 均不可修改）；修改只能走
 /// [seed]、[registerDynamic] 与 [reset] 这三个维护入口。
 class ToolCatalog {

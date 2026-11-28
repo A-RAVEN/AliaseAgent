@@ -26,6 +26,8 @@ import 'group_prompts.dart';
 import 'group_reaction.dart';
 import 'group_view_loader.dart';
 import 'logging.dart';
+import 'mcp/mcp_manager.dart';
+import 'mcp/mcp_tools.dart';
 import 'message_repository.dart';
 import 'search_text_assembly.dart';
 import 'session_repository.dart';
@@ -425,13 +427,20 @@ class Agent {
   /// 但每轮装配都随请求交付 —— 「技能对所有 Agent 模板全量生效、无逐模板开关」
   /// （`TODO.md:162`）就是靠这一处实现。模板清单里手写了 `load_skill` 时
   /// `resolve` 已经返回它，此时不再追加（保证数组里恰出现一次）。
+  ///
+  /// **MCP 工具**（change `add-mcp-client` design D4）走同一条「全局追加」先例：
+  /// 它们在 `load_skill` 之后追加、按 `(server, raw)` 排序、**不进** `ToolCatalog`、
+  /// 不进模板清单；每次装配现读 `McpManager`，所以发现完成的**下一轮**才有
+  /// （启动不阻塞门禁，见 `startup-tool-readiness`）。
   List<Map<String, dynamic>> get toolDefinitions {
     final resolved = ToolCatalog.instance
         .resolve(config.tools, context: '模板 "$agentTypeName"');
-    final alreadyListed =
-        resolved.any((definition) => definition['name'] == kLoadSkillToolName);
-    if (alreadyListed) return resolved;
-    return <Map<String, dynamic>>[...resolved, kLoadSkillToolDefinition];
+    final definitions = <Map<String, dynamic>>[...resolved];
+    if (!definitions.any((definition) => definition['name'] == kLoadSkillToolName)) {
+      definitions.add(kLoadSkillToolDefinition);
+    }
+    definitions.addAll(McpManager.instance.toolDefinitions);
+    return definitions;
   }
 
   /// 这个实例能不能接收图片输入（来自它自己的生效配置，不读注册表）。
@@ -2489,6 +2498,14 @@ class Agent {
       Map<String, dynamic> toolCall, {required bool onWorker}) async {
     final name = toolCall['name'] as String?;
     final input = (toolCall['input'] as Map<String, dynamic>?) ?? {};
+
+    // MCP 工具（change `add-mcp-client` design D4/D9）：命中 `mcp__` 前缀就交给
+    // manager，**在 switch 之前**分流。未连上 / 不存在 / 已移除都由 manager 给出
+    // 可归因失败文案，绝不落到下面 `default` 的通用 `Unknown tool`。
+    if (name != null && name.startsWith(kMcpToolNamePrefix)) {
+      return jsonEncode(await McpManager.instance.callTool(name, input));
+    }
+
     final path = (input['path'] as String?) ?? '';
 
     String resultJson;
