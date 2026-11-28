@@ -32,6 +32,15 @@ export const palette = {
  */
 export const avatarTints = ['#38BDF8', '#D338F8', '#F87338'] as const;
 
+/**
+ * 程序图标的深色圆角底（change `gui-polish-batch` design D5）。
+ *
+ * **用户 2026-11-27 拍板的图标深色底**：用 `#0F172A`，不是界面 bg（`palette.bg` 是更暗的
+ * `#0b0f19`）。这是单次拍板的图标专用色，只服务图标资产与 web favicon，**不参与界面 CSS
+ * 的 `@theme` 对照**（`tokens.test.ts` 的调色板逐项比对只覆盖 `palette`）。
+ */
+export const appIconBackground = '#0F172A';
+
 /** 五档字阶（design D3）：12/14/16 沿用既有档，20/25 从 16 按 1.25 延伸。 */
 export const typeScale = {
   xs: 12,

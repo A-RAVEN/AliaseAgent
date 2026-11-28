@@ -981,10 +981,6 @@ export default function App() {
           onCreateGroup={() => void createGroup()}
           onRename={(sessionId, title) => void renameSession(sessionId, title)}
           onDelete={(session) => void deleteSession(session)}
-          templates={templates}
-          currentAgentType={currentAgentType}
-          onSwitchTemplate={(templateName) => void switchTemplate(templateName)}
-          switchFailure={switchFailure}
           disabled={status !== 'open'}
         />
       }
@@ -1085,6 +1081,12 @@ export default function App() {
           snapshot={snapshot}
           metering={metering}
           onSend={(text, images) => void send(text, images)}
+          // 模板切换链改道输入区（change `gui-polish-batch` D3）：四个值原样交给
+          // ChatScreen → Composer；会话侧栏不再承载模板职责。
+          templates={templates}
+          currentAgentType={currentAgentType}
+          onSwitchTemplate={(templateName) => void switchTemplate(templateName)}
+          switchFailure={switchFailure}
           attachments={attachmentDataUrls}
           imagesSupported={imagesSupported}
           userAvatar={userAvatar}

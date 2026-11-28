@@ -86,6 +86,8 @@ interface HarnessScenario {
   earlierDelayMs?: number;
   error?: string | null;
   notice?: string | null;
+  /** 连接状态（change `gui-polish-batch` 3.3）：缺省 open；`closed` 用来验禁用口径。 */
+  status?: ConnectionStatus;
   /** ChatScreen 的「有技能未生效」提示行（change `group-chat-layout` 1.1）。 */
   skillFailures?: string[];
   snapshot?: SnapshotEventData | null;
@@ -703,7 +705,7 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
     };
   }, [view.messages.length, sessions, switchFailure]);
 
-  const status: ConnectionStatus = 'open';
+  const status: ConnectionStatus = scenario.status ?? 'open';
   const currentSession = sessions.find((session) => session.id === currentSessionId) ?? null;
 
   const avatarFor = (entityId: string, uploadedPath: string | null | undefined): AvatarData => {
@@ -744,10 +746,6 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
           onCreate={onCreate}
           onRename={onRename}
           onDelete={onDelete}
-          templates={scenario.templates ?? []}
-          currentAgentType={currentSession?.agentType ?? null}
-          onSwitchTemplate={onSwitchTemplate}
-          switchFailure={switchFailure}
         />
       }
     >
@@ -764,6 +762,10 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
         skillFailures={scenario.skillFailures ?? []}
         snapshot={scenario.snapshot ?? null}
         metering={null}
+        templates={scenario.templates ?? []}
+        currentAgentType={currentSession?.agentType ?? null}
+        onSwitchTemplate={onSwitchTemplate}
+        switchFailure={switchFailure}
         attachments={attachmentDataUrls}
         imagesSupported={scenario.imagesSupported ?? null}
         userAvatar={userAvatar}

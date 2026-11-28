@@ -187,7 +187,7 @@ void main() {
         reason: '完整 JSON 示例里要补上 core 块（用户照抄才拿得到固定端口）');
   });
 
-  test('壳文档含托盘文案 / 自检开关 / 构建脚本名', () {
+  test('壳文档含托盘文案 / 自检开关 / 构建脚本名 / 品牌程序图标', () {
     final text = shellDocFile.readAsStringSync();
     for (final anchor in const [
       '打开窗口',
@@ -196,9 +196,17 @@ void main() {
       '退出',
       '--selftest',
       'build_desktop_shell.ps1',
+      // change `gui-polish-batch` 7.1：壳 exe / 窗口 / 托盘换产品自己的图标。
+      '程序图标',
+      '品牌图标',
     ]) {
       _obs('壳文档锚点', anchor);
       expect(text, contains(anchor), reason: '壳文档缺少锚点「$anchor」');
+    }
+    // 负向：首版「托盘用系统默认图标」的已知限制必须删掉（已换品牌图标）。
+    for (final old in const ['托盘用系统默认图标']) {
+      _obs('旧句（必须不存在）', old);
+      expect(text, isNot(contains(old)), reason: '壳文档仍写着旧图标口径「$old」');
     }
     // 两把锁的区别与已知限制必须写明（spec 要求披露）。
     for (final anchor in const ['无鉴权', 'core.lock', '单实例']) {

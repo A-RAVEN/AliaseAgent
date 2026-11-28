@@ -152,6 +152,9 @@ void main() {
       '左栏底部',
       '设置',
       '单聊与群聊都能打开',
+      // change `gui-polish-batch` 4.1：模板入口在单聊输入区；web 页有品牌标签页图标。
+      '单聊输入区',
+      '标签页图标',
     ]) {
       _obs('布局锚点', anchor);
       expect(text, contains(anchor), reason: '文档缺少布局锚点 "$anchor"');

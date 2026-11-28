@@ -2878,7 +2878,7 @@ await run('1.5 管理面板只盖主区：列表仍唯一可点、滚动位置�
   }
 });
 
-await run('1.6 群行重命名同步主区标题、session.title 事件同步、群模板下拉禁用并说明', async () => {
+await run('1.6 群行重命名同步主区标题、session.title 事件同步、群聊无会话级模板入口', async () => {
   const seeded = await seedDistinctGroup('改名组', '阿改', '改名组的消息');
   await ensureSingleFirst();
   const page = await openPage();
@@ -2936,36 +2936,60 @@ await run('1.6 群行重命名同步主区标题、session.title 事件同步、
     );
     obs('事件改名后主区标题', await page.$eval('[data-testid="group-view"] h1', (element) => element.textContent));
 
-    // ③ 群模板下拉：禁用或不存在 + 说明 + 强制选择也不发 RPC。
-    const templateState = await page.evaluate(() => {
-      const select = document.querySelector('[data-testid="template-select"]');
+    // ③ 群聊没有会话级模板入口：发送区只剩发言人下拉；侧栏页脚只剩设置 + 用户头像；
+    //    对页面上任何模板下拉强制派发 change 也不得发出 session.switchTemplate。
+    const groupChrome = await page.evaluate(() => {
+      const sidebar = document.querySelector('[data-testid="session-sidebar"]');
+      const speaker = document.querySelector('[data-testid="speaker-select"]');
       return {
-        exists: select !== null,
-        disabled: select === null ? null : select.disabled,
-        note: document.querySelector('[data-testid="group-template-note"]')?.textContent ?? null,
+        speakerExists: speaker !== null,
+        speakerHeight: speaker?.getBoundingClientRect().height ?? null,
+        pageTemplate: document.querySelector('[data-testid="template-select"]') !== null,
+        pageComposerTemplate:
+          document.querySelector('[data-testid="composer-template-select"]') !== null,
+        note: document.querySelector('[data-testid="group-template-note"]') !== null,
+        sidebarTemplate:
+          (sidebar?.querySelector('[data-testid="template-select"]') ?? null) !== null ||
+          (sidebar?.querySelector('[data-testid="composer-template-select"]') ?? null) !== null,
+        footerSettings:
+          (sidebar?.querySelector('[data-testid="global-settings-button"]') ?? null) !== null,
+        footerAvatar:
+          (sidebar?.querySelector('[data-testid="user-avatar-block"]') ?? null) !== null,
       };
     });
-    obs('群聊时的模板下拉', templateState);
+    obs('群聊的模板 / 发言人 / 页脚状态', groupChrome);
+    assert(groupChrome.speakerExists, '群聊发送区必须保留「发言人」下拉');
+    obs('speaker-select 高度', groupChrome.speakerHeight);
     assert(
-      templateState.note?.includes('群聊模板由各成员决定') === true,
-      `群聊必须显示「群聊模板由各成员决定」，实测「${templateState.note}」`,
+      typeof groupChrome.speakerHeight === 'number' &&
+        Math.abs(groupChrome.speakerHeight - 28) <= 0.01,
+      `speaker-select 高度必须是 28（h-7），实测 ${groupChrome.speakerHeight}`,
     );
-    assert(
-      templateState.exists === false || templateState.disabled === true,
-      '群聊打开时模板选择器必须禁用或不存在',
-    );
+    assert(!groupChrome.pageTemplate, '群聊页面不得出现 template-select');
+    assert(!groupChrome.pageComposerTemplate, '群聊页面不得出现 composer-template-select');
+    assert(!groupChrome.note, '群聊页面不得出现 group-template-note 说明条');
+    assert(!groupChrome.sidebarTemplate, '会话侧栏（含页脚）不得有任何模板下拉');
+    assert(groupChrome.footerSettings, '会话侧栏页脚必须有全局设置菜单');
+    assert(groupChrome.footerAvatar, '会话侧栏页脚必须有用户头像块');
+
     const switchBefore = rpcLog.filter(
       (entry) => entry.method === 'session.switchTemplate',
     ).length;
     await page.evaluate(() => {
-      const select = document.querySelector('[data-testid="template-select"]');
-      if (!select) return;
-      select.value = 'narrow';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
+      for (const id of ['template-select', 'composer-template-select']) {
+        const select = document.querySelector(`[data-testid="${id}"]`);
+        if (!select) continue;
+        select.value = 'narrow';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
     });
     await new Promise((resolve) => setTimeout(resolve, 250));
+    const switchAfter = rpcLog.filter(
+      (entry) => entry.method === 'session.switchTemplate',
+    ).length;
+    obs('群聊时强制选择模板的 switchTemplate 计数', { switchBefore, switchAfter });
     assert(
-      rpcLog.filter((entry) => entry.method === 'session.switchTemplate').length === switchBefore,
+      switchAfter === switchBefore,
       '群聊时强制选择模板也不得发出 session.switchTemplate',
     );
   } finally {

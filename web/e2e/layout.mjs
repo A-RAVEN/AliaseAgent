@@ -814,19 +814,172 @@ await run('会话侧栏：新建 / 内联重命名 / 删除确认 / 切换模板
     assert(state.titles.length === 1, `删除后应剩 1 条会话，实测 ${state.titles.length}`);
     assert(state.titles.includes('原始会话'), '剩下的必须是被删之外的那条');
 
-    // ⑤ 切换模板失败：界面显示阶段 + 候选名
-    await page.select('[data-testid="template-select"]', 'alt');
+    // ⑤ 切换模板失败：入口在输入区、提示也在输入区，且不清输入框草稿。
+    await page.type('[data-testid="composer"]', '草稿');
+    await page.select('[data-testid="composer-template-select"]', 'alt');
     await page.waitForSelector('[data-testid="switch-failure"]', { timeout: 5000 });
-    const failure = await page.$eval('[data-testid="switch-failure"]', (node) => node.innerText);
-    obs('切换失败提示', failure);
-    assert(failure.includes('切换失败'), `失败提示必须出现，实测「${failure}」`);
-    assert(failure.includes('候选预检'), `必须显示失败阶段，实测「${failure}」`);
-    assert(failure.includes('alt'), `必须显示候选模板名，实测「${failure}」`);
+    const failureState = await page.evaluate(() => {
+      const failure = document.querySelector('[data-testid="switch-failure"]');
+      const sidebar = document.querySelector('[data-testid="session-sidebar"]');
+      return {
+        text: failure?.innerText ?? '',
+        inFooter: failure?.closest('[data-testid="composer-footer"]') !== null,
+        sidebarTemplates:
+          sidebar?.querySelectorAll('[data-testid="template-select"]').length ?? -1,
+        sidebarGroupNotes:
+          sidebar?.querySelectorAll('[data-testid="group-template-note"]').length ?? -1,
+        composerValue: document.querySelector('[data-testid="composer"]')?.value ?? null,
+      };
+    });
+    obs('切换失败提示（输入区）', failureState);
+    assert(failureState.text.includes('切换失败'), `失败提示必须出现，实测「${failureState.text}」`);
+    assert(failureState.text.includes('候选预检'), `必须显示失败阶段，实测「${failureState.text}」`);
+    assert(failureState.text.includes('alt'), `必须显示候选模板名，实测「${failureState.text}」`);
+    assert(
+      failureState.inFooter,
+      '切换失败提示必须在 composer-footer（输入区）内，不在侧栏',
+    );
+    assert(
+      failureState.sidebarTemplates === 0,
+      `会话侧栏不得再有 template-select，实测 ${failureState.sidebarTemplates} 个`,
+    );
+    assert(
+      failureState.sidebarGroupNotes === 0,
+      `会话侧栏不得再有 group-template-note，实测 ${failureState.sidebarGroupNotes} 个`,
+    );
+    assert(
+      failureState.composerValue === '草稿',
+      `切换失败不得清空输入框草稿，实测「${failureState.composerValue}」`,
+    );
     state = await snapshot();
     assert(
       state.calls.includes('session.switchTemplate:alt'),
       '必须真的调用 session.switchTemplate',
     );
+
+    // ② 形态：与群聊「发言人」下拉同高（h-7 = 28px），标签文本「模板」。
+    const templateGeometry = await page.evaluate(() => {
+      const select = document.querySelector('[data-testid="composer-template-select"]');
+      const rect = select?.getBoundingClientRect();
+      const label = select?.closest('label');
+      return {
+        height: rect?.height ?? null,
+        labelText: label?.textContent ?? '',
+        radius: select === null ? null : getComputedStyle(select).borderRadius,
+        fontSize: select === null ? null : getComputedStyle(select).fontSize,
+      };
+    });
+    obs('输入区模板下拉几何', templateGeometry);
+    assertNumber(templateGeometry.height, 28, 'composer-template-select 高度', 0.01);
+    assert(
+      templateGeometry.labelText.includes('模板'),
+      `同一父元素（label）里必须有「模板」标签，实测「${templateGeometry.labelText}」`,
+    );
+
+    // ⑥ 可选截图（任务 3.6 视觉验收用）：只截输入区。
+    if (process.env.COMPOSER_SHOT) {
+      const footer = await page.$('[data-testid="composer-footer"]');
+      assert(footer !== null, '找不到 composer-footer，无法截输入区图');
+      await footer.screenshot({ path: process.env.COMPOSER_SHOT });
+      console.log(`[SHOT] 输入区截图 → ${process.env.COMPOSER_SHOT}`);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 1.3b 单聊输入区的模板下拉：空选中 / 当前值不在列表 / 断线（change `gui-polish-batch`）
+// ---------------------------------------------------------------------------
+
+await run('单聊输入区：空选中不渲染模板下拉', async () => {
+  const page = await openPage({ sessions: [], messages: [] });
+  try {
+    await page.waitForSelector('[data-testid="composer"]', { timeout: 15000 });
+    const counts = await page.evaluate(() => ({
+      composerTemplate: document.querySelectorAll('[data-testid="composer-template-select"]').length,
+      sidebarTemplate: document.querySelectorAll('[data-testid="template-select"]').length,
+    }));
+    obs('空选中的模板下拉节点数', counts);
+    assert(counts.composerTemplate === 0, `空选中不得渲染 composer-template-select，实测 ${counts.composerTemplate}`);
+    assert(counts.sidebarTemplate === 0, `空选中不得渲染 template-select，实测 ${counts.sidebarTemplate}`);
+  } finally {
+    await page.close();
+  }
+});
+
+await run('单聊输入区：当前模板不在候选仍显示「（不在列表）」且可改选', async () => {
+  const page = await openPage({
+    sessions: [
+      {
+        id: 's-1',
+        title: '缺模板会话',
+        agentType: 'gone',
+        parentSessionId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    messages: [],
+    templates: ['general'],
+  });
+  try {
+    await page.waitForSelector('[data-testid="composer-template-select"]', { timeout: 15000 });
+    const options = await page.$$eval('[data-testid="composer-template-select"] option', (nodes) =>
+      nodes.map((node) => ({ value: node.value, text: node.textContent })),
+    );
+    obs('当前模板不在候选的选项', options);
+    assert(
+      options.some((option) => option.text.includes('（不在列表）')),
+      `当前模板不在候选时必须标注「（不在列表）」，实测 ${JSON.stringify(options)}`,
+    );
+    assert(
+      options[0].value === 'gone',
+      `不在候选的当前模板必须保留为第一项，实测第一项 ${options[0].value}`,
+    );
+
+    await page.select('[data-testid="composer-template-select"]', 'general');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const after = await page.evaluate(() => ({
+      calls: window.__harness.calls(),
+      value: document.querySelector('[data-testid="composer-template-select"]')?.value ?? null,
+    }));
+    obs('改选后的调用与选中值', after);
+    assert(
+      after.calls.includes('session.switchTemplate:general'),
+      `改选必须调用 session.switchTemplate:general，实测 ${JSON.stringify(after.calls)}`,
+    );
+    assert(after.value === 'general', `改选后下拉必须显示 general，实测 ${after.value}`);
+  } finally {
+    await page.close();
+  }
+});
+
+await run('单聊输入区：断线时模板下拉与输入框都禁用', async () => {
+  const page = await openPage({
+    sessions: [
+      {
+        id: 's-1',
+        title: '断线会话',
+        agentType: 'general',
+        parentSessionId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    messages: [],
+    templates: ['general'],
+    status: 'closed',
+  });
+  try {
+    await page.waitForSelector('[data-testid="composer-template-select"]', { timeout: 15000 });
+    const disabled = await page.evaluate(() => ({
+      select: document.querySelector('[data-testid="composer-template-select"]')?.disabled ?? null,
+      composer: document.querySelector('[data-testid="composer"]')?.disabled ?? null,
+    }));
+    obs('断线时的 disabled', disabled);
+    assert(disabled.select === true, '断线时模板下拉必须禁用');
+    assert(disabled.composer === true, '断线时输入框必须禁用');
   } finally {
     await page.close();
   }

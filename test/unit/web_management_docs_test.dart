@@ -123,9 +123,18 @@ void main() {
       '模板配置',
       '恰好两项',
       '群聊模板由各成员决定',
+      // change `gui-polish-batch` 4.1：模板入口从侧栏页脚搬到单聊输入区。
+      '单聊输入框旁',
+      '与群聊「发言人」下拉同一形态',
     ]) {
       _obs('布局锚点', anchor);
       expect(text, contains(anchor), reason: '管理文档缺少布局锚点 "$anchor"');
+    }
+    // 负向：旧入口（侧栏底部的模板下拉）必须从文档删掉。
+    for (final old in const ['侧栏底部的「模板」下拉']) {
+      _obs('旧句（必须不存在）', old);
+      expect(text, isNot(contains(old)),
+          reason: '管理文档仍把模板入口写在侧栏：「$old」');
     }
   });
 

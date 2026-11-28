@@ -3,13 +3,29 @@
 //
 // 粘贴与选择都只做"读成为待发附件"，上传由上层调 `attachment.upload`（核心负责
 // 大小上限与文件头魔数校验）—— 前端不做第二套判据。
+//
+// change `gui-polish-batch` D1~D4：单聊的模板切换入口从会话侧栏页脚搬到这里 ——
+// 输入区上方一个「模板」短标签 + h-7 小下拉（与群聊「发言人」下拉同形态），失败提示
+// 也留在输入区内；组件仍是纯展示：不连 WS、不发 RPC，切换由注入的回调完成。
 import { useRef, useState, type ClipboardEvent, type ChangeEvent, type KeyboardEvent } from 'react';
 
 import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
+import { formatSwitchFailure, type AgentSwitchFailure } from '../manage/logic';
+import { shouldRenderTemplateSelector, templateOptions } from '../manage/templateSelector';
 
 export interface ComposerProps {
   disabled: boolean;
   onSend: (text: string, images?: PendingImage[]) => void;
+  /** 是否有选中会话（空聊天屏不渲染模板下拉）。 */
+  sessionSelected?: boolean;
+  /** 可选模板名（核心 `template.list`）；空数组 = 不渲染模板下拉。 */
+  templates?: string[];
+  /** 当前会话的模板名（下拉的选中值）。 */
+  currentAgentType?: string | null;
+  /** 切换当前会话的模板（核心 `session.switchTemplate`）；不注入 = 不渲染下拉。 */
+  onSwitchTemplate?: (templateName: string) => void;
+  /** 最近一次切换失败（含阶段与候选名）；null = 没有失败。 */
+  switchFailure?: AgentSwitchFailure | null;
 }
 
 /** 把一个 File 读成 data URL（浏览器 API；纯逻辑在 `chat/attachments.ts`）。 */
@@ -22,11 +38,23 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-export function Composer({ disabled, onSend }: ComposerProps) {
+export function Composer({
+  disabled,
+  onSend,
+  sessionSelected = false,
+  templates = [],
+  currentAgentType = null,
+  onSwitchTemplate,
+  switchFailure = null,
+}: ComposerProps) {
   const [input, setInput] = useState('');
   const [images, setImages] = useState<PendingImage[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // 渲染口径（design D2）：选中单聊 + 候选非空 + 注入了切换回调；群聊主区根本不渲染本
+  // 组件，所以群聊输入区天然没有模板下拉。
+  const showTemplateSelector =
+    onSwitchTemplate !== undefined && shouldRenderTemplateSelector(sessionSelected, templates);
 
   const addFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -87,7 +115,7 @@ export function Composer({ disabled, onSend }: ComposerProps) {
   };
 
   return (
-    <footer className="border-t border-line p-3">
+    <footer data-testid="composer-footer" className="border-t border-line p-3">
       {images.length > 0 && (
         <div data-testid="pending-images" className="mb-2 flex flex-wrap gap-2">
           {images.map((image) => (
@@ -118,6 +146,36 @@ export function Composer({ disabled, onSend }: ComposerProps) {
         >
           {attachError}
         </p>
+      )}
+      {/* 切换失败提示（design D4）：留在输入区、保留 testid 与 formatSwitchFailure 文案。 */}
+      {switchFailure && (
+        <p
+          data-testid="switch-failure"
+          className="mb-2 rounded-card border border-danger/40 bg-danger/10 px-2 py-1 text-xs text-danger"
+        >
+          {formatSwitchFailure(switchFailure)}
+        </p>
+      )}
+      {/* 模板工具行（design D1）：独立一行放在图片/文本/发送之上，形态与群聊发言人下拉一致。 */}
+      {showTemplateSelector && (
+        <div className="mb-2 flex items-center gap-2">
+          <label className="flex items-center gap-1 text-xs text-muted">
+            模板
+            <select
+              data-testid="composer-template-select"
+              value={currentAgentType ?? ''}
+              disabled={disabled}
+              onChange={(event) => onSwitchTemplate?.(event.target.value)}
+              className="h-7 rounded-card border border-line bg-surface px-1 text-xs"
+            >
+              {templateOptions(templates, currentAgentType).map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       )}
       <div className="flex items-end gap-2">
         <button

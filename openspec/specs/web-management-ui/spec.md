@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: 会话管理 RPC 与侧栏交互
-核心 SHALL 提供 `session.create/delete/rename/switchTemplate`，复用 SessionRepository 与 AgentSessionController（组合根须构造其实例并注入回调）。delete SHALL 复刻 Flutter 删除序列（cancel→disposeAndRemove→sessionRepo.delete，含「底层未证明排空不许假装删成功」的失败放弃分支）+ beginDelete/endDelete 守卫；rename/delete SHALL 自查存在性，不存在返回可归因错误（不静默 no-op）。web 侧栏 SHALL 支持新建/删除（确认）/重命名（内联）/切换模板；切换失败 SHALL 显示阶段与候选名。
+核心 SHALL 提供 `session.create/delete/rename/switchTemplate`，复用 SessionRepository 与 AgentSessionController（组合根须构造其实例并注入回调）。delete SHALL 复刻 Flutter 删除序列（cancel→disposeAndRemove→sessionRepo.delete，含「底层未证明排空不许假装删成功」的失败放弃分支）+ beginDelete/endDelete 守卫；rename/delete SHALL 自查存在性，不存在返回可归因错误（不静默 no-op）。web 侧栏 SHALL 支持新建/删除（确认）/重命名（内联）；侧栏（含页脚）MUST NOT 提供模板选择器或群聊模板说明条——模板切换入口归单聊输入区（见 `web-chat-screen` 的「单聊输入区模板选择器与切换失败提示」），切换失败 SHALL 在**输入区**显示阶段与候选名。
 
 #### Scenario: 新建会话
 - **WHEN** 用户点新建按钮
@@ -26,8 +26,12 @@
 - **THEN** 返回可归因错误，不静默 no-op
 
 #### Scenario: 切换模板失败可归因
-- **WHEN** 切换到预检失败的模板
-- **THEN** 显示失败阶段与候选名，旧实例与数据库不变，不静默退回 general
+- **WHEN** 用户从单聊输入区切换到预检失败的模板
+- **THEN** 输入区显示失败阶段与候选名，旧实例与数据库不变，不静默退回 general
+
+#### Scenario: 侧栏页脚只剩设置与用户头像
+- **WHEN** 用户打开任意会话（单聊或群聊）并查看会话侧栏页脚
+- **THEN** 页脚里只有全局设置菜单与用户头像块，没有模板选择器、没有群聊模板说明条；模板切换只能从单聊输入区发起
 
 ### Requirement: 图片输入、上传、读取与渲染
 核心 SHALL 提供 `attachment.upload{filename,base64}`（写 attachmentsDir 返回路径，组合根暴露目录注入）与 `attachment.read{path}`（返回 base64，供浏览器取历史图片，因静态服务拒 web 根外文件）。上传大小上限 SHALL 复用既有常量 kMaxImageBytes（32MiB，出处 DeepSeekAPIDoc §6.4.3），类型校验 SHALL 复用 probeImageBytes（文件头魔数，非 MIME）；超限/非图片 SHALL 可归因拒绝。`agent.send` SHALL 接受 attachments。web Composer SHALL 支持粘贴/选择/预览/移除；MessageList SHALL 渲染附件缩略图，并在模型未声明 image 模态时显示「图片未发送」可见提示行、文件丢失时显示「图片已丢失」提示行（复用 image-input 规范），MUST NOT 静默降级。

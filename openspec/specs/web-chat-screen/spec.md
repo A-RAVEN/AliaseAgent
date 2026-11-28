@@ -127,7 +127,7 @@ web 客户端 SHALL 在**应用壳层**渲染常驻左侧的会话列表，主�
 
 主区 SHALL 是页面唯一的 `main` 地标：单聊、群聊、群加载占位、成员视图四个状态下 `document.querySelectorAll('main').length === 1` 且该 `main` 可见，MUST NOT 把唯一 `main` 藏在 `display:none` 的面板里。
 
-群行重命名后主区标题 SHALL 同步（`session.title` 事件同样同步）；群聊打开时模板选择器 SHALL 禁用或隐藏，并说明「群聊模板由各成员决定」，MUST NOT 让用户以为可以切模板。删除当前会话时管理面板 SHALL 关闭，MUST NOT 让管理页继续盖着已删除会话的主区。
+群行重命名后主区标题 SHALL 同步（`session.title` 事件同样同步）；**会话侧栏（含页脚）MUST NOT 渲染模板选择器或群聊模板说明条**：单聊的模板切换入口在输入区（见「单聊输入区模板选择器与切换失败提示」），群聊没有会话级模板入口（成员模板由成员名单/成员卡片编辑），MUST NOT 让用户以为可以对群聊切模板。删除当前会话时管理面板 SHALL 关闭，MUST NOT 让管理页继续盖着已删除会话的主区。
 
 窄屏下左列 SHALL 保持可见且完整，主区 MUST NOT 与左列重叠或产生横向滚动。
 
@@ -166,10 +166,10 @@ web 客户端 SHALL 在**应用壳层**渲染常驻左侧的会话列表，主�
 - **WHEN** 用户在当前群聊的会话行里内联改名并确认
 - **THEN** 列表行与群聊主区标题都显示新标题；`session.title` 事件到达时同样同步，不出现「行已改名、主区还是旧标题」
 
-#### Scenario: 群聊打开时模板选择器禁用并说明
+#### Scenario: 会话侧栏不承载模板选择器
 
-- **WHEN** 当前会话是群聊
-- **THEN** 会话侧栏的模板选择器被禁用或隐藏，并显示「群聊模板由各成员决定」的说明；界面不会让用户对群聊发起 `session.switchTemplate`
+- **WHEN** 用户打开任意会话（单聊或群聊）
+- **THEN** 会话侧栏及其页脚里没有 `template-select`、`composer-template-select` 或 `group-template-note` 节点；单聊的模板切换入口在输入区，群聊打开时页面上任何位置都没有会话级模板选择器，且程序化强制选择也不会发出 `session.switchTemplate`
 
 #### Scenario: 群聊数据未就绪或失败时显示占位
 
@@ -368,3 +368,55 @@ web 单聊主区头部 SHALL 在**当前会话标题附近**显示该会话的�
 
 - **WHEN** 浏览器宽度为产品既有的窄屏断点（720px），用户打开一个设置了长路径的单聊
 - **THEN** 标题、路径与切换入口仍在头部内，页面没有横向滚动，控件不覆盖连接状态与连接徽标
+
+### Requirement: 单聊输入区模板选择器与切换失败提示
+
+web 单聊输入区（`Composer`）SHALL 在**输入框同一区域**渲染当前会话的模板选择器：一个 label（文字「模板」）+ `h-7` 小下拉，与群聊发送区的「发言人」下拉**同形态**（label + 同一组高度/圆角/边框/字号令牌，下拉高度等于 `h-7`），使单聊与群聊的输入框旁都有一个「给这条消息选 agent」的下拉。选择器 SHALL 显示当前会话的模板名（`session.agentType`）；候选 SHALL 来自 `template.list`；当前模板不在候选里时 SHALL 仍显示它并标注「（不在列表）」，MUST NOT 假装它不存在、MUST NOT 静默改成第一个候选。用户改选 SHALL 走应用壳层注入的回调发 `session.switchTemplate`（组件自己不连 WebSocket、不发 RPC）。
+
+渲染口径：只有在**当前选中单聊**且候选模板非空、且注入了切换回调时才渲染；没有选中会话（空聊天屏）或候选为空时 MUST NOT 渲染空下拉。群聊主区不渲染本组件（群聊见 `agent-group-chat` 的「群聊不提供会话级模板选择器」）。下拉在网络未连接时 SHALL 禁用。
+
+模板切换失败时 SHALL 在**输入区**显示「阶段 + 候选名」提示（`data-testid="switch-failure"`，文案含失败阶段与候选模板名，格式沿用 `formatSwitchFailure`），MUST NOT 只出现在会话侧栏、MUST NOT 只显示一句「切换失败」。提示 SHALL 与模板下拉在同一输入区区块内（可一起被定位），并在切换成功或开始下一次切换后消失。MUST NOT 因切换失败清空输入框草稿或已选图片。
+
+#### Scenario: 单聊输入区有模板下拉且改选走 switchTemplate
+
+- **WHEN** 用户打开一个单聊，在输入区的模板下拉里选另一个模板
+- **THEN** 客户端发出 `session.switchTemplate {sessionId, templateName}`（payload 可逐字断言）；下拉显示新模板名；输入框里已输入的文字与已选图片保留，不因切换被清空
+
+#### Scenario: 与群聊发言人下拉同形态
+
+- **WHEN** 分别测量单聊输入区的模板下拉与群聊发送区的 `speaker-select`
+- **THEN** 两者高度相同且等于 `h-7`（28px）、圆角/边框/字号取自同一组设计令牌；两者都是「短标签 + 下拉」同一行形态，不是图标按钮或菜单
+
+#### Scenario: 空选中不渲染模板下拉
+
+- **WHEN** 没有任何选中会话（空聊天屏）
+- **THEN** 输入区内不存在模板下拉（`composer-template-select` 节点数为 0），不出现空下拉或只有标签没有选项的控件
+
+#### Scenario: 当前模板不在候选里仍可见
+
+- **WHEN** 一个会话的模板名不在 `template.list` 返回的候选里
+- **THEN** 下拉仍显示该模板名并带「（不在列表）」标注，不静默显示第一个候选；用户可改选任一候选
+
+#### Scenario: 切换失败提示在输入区
+
+- **WHEN** 用户从输入区改选模板且核心返回可归因失败
+- **THEN** 输入区内出现 `switch-failure` 提示，文字含失败阶段与候选模板名；会话侧栏里没有该提示；输入框草稿保留；旧模板名仍是下拉的选中值
+
+#### Scenario: 断线时下拉禁用
+
+- **WHEN** WebSocket 断开（连接状态不是 open）
+- **THEN** 输入区的模板下拉禁用，点击/键盘都不能发起 `session.switchTemplate`
+
+### Requirement: web 品牌图标（favicon）
+
+web 页面 SHALL 带自己的品牌图标：`web/index.html` 的 `<head>` 里 SHALL 有一个 `rel="icon"` 的 link 指向随构建产物一起提供的静态 SVG（`/favicon.svg`，由 Vite `public/` 复制进 `dist/`）；该 SVG SHALL 由产品 identicon 算法对固定种子 `Alias Agent` 生成（与 `desktop-shell` 的「品牌程序图标」同一份源、同一套令牌），MUST NOT 用外部美术资源或另画一个与身份图案无关的图形。图标 SHALL 在浏览器标签页与 WebView2 标题栏可辨（16px 缩放下 5×5 网格仍可辨），MUST NOT 404（静态服务对 `.svg` 返回 `image/svg+xml`）。
+
+#### Scenario: 页面带 favicon link 且文件可取到
+
+- **WHEN** 加载 web 页面并请求 `/favicon.svg`
+- **THEN** 响应 200、`Content-Type` 是 `image/svg+xml`，`index.html` 里存在 `rel="icon"` 的 link 指向它
+
+#### Scenario: favicon 与产品 identicon 同源
+
+- **WHEN** 检查随构建产出的 `favicon.svg`
+- **THEN** 它的网格与颜色等于 `identicon('Alias Agent')` 的图案（哈希 `0x4411BCF6`、colorIndex 0、网格 `.###./.###./##.##/.###./##.##`），并与 `assets/brand/` 的 SVG 源逐字节相同

@@ -33,6 +33,8 @@ internal sealed class MainForm : Form
         _log = log ?? (_ => { });
 
         Text = "AliasAgent";
+        // 窗口 / 任务栏图标（change `gui-polish-batch` D8）：与托盘同一份品牌内嵌资源。
+        Icon = AppIcon.Load();
         StartPosition = FormStartPosition.CenterScreen;
         WindowState = FormWindowState.Maximized;
         _webView = new WebView2 { Dock = DockStyle.Fill };

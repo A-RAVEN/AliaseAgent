@@ -1,15 +1,17 @@
 // 会话侧栏（change `web-management-ui` 任务 1.3 / design D7）：
-// 新建会话 · 删除（确认浮层）· 重命名（内联）· 切换 agent 模板（失败显示阶段+候选名）。
+// 新建会话 · 删除（确认浮层）· 重命名（内联）。
 //
 // 虚拟滚动沿用 change `web-chat-screen`（几百~几千会话只渲染可视区，行高 36px：
-// text-sm(20) + py-2(8×2)）。删除确认与模板选择器不占虚拟行：确认做成侧栏内的浮层，
-// 模板选择器放进页脚 —— 行高保持恒定，虚拟滚动的测量才不会被撑变。
+// text-sm(20) + py-2(8×2)）。删除确认不占虚拟行（侧栏内的浮层），行高保持恒定。
+//
+// change `gui-polish-batch` D3：模板切换入口搬到单聊输入区（`Composer`），本组件的
+// 模板 props、页脚模板下拉 / 群说明 / 失败提示区块全部移除；页脚槽只剩 `ChatShell`
+// 的 `sidebarFooter`（全局设置菜单 + 用户头像块）。
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { sessionKindBadge, sessionKindLabel } from '../layout/model';
-import { formatSwitchFailure, type AgentSwitchFailure } from '../manage/logic';
 import type { Session } from '../protocol';
 
 /** 行高：text-sm(20) + py-2(8×2) = 36。 */
@@ -27,14 +29,6 @@ export interface SessionListProps {
   onRename: (sessionId: string, title: string) => void;
   /** 删除（核心 `session.delete` / 群聊 `group.delete`）；确认浮层由本组件负责。 */
   onDelete: (session: Session) => void;
-  /** 可选模板名（核心 `template.list`）；空数组 = 不显示切换下拉。 */
-  templates: string[];
-  /** 当前会话的模板名（下拉的选中值）。 */
-  currentAgentType: string | null;
-  /** 切换当前会话的模板（核心 `session.switchTemplate`）。 */
-  onSwitchTemplate: (templateName: string) => void;
-  /** 最近一次切换失败（含阶段与候选名）；null = 没有失败。 */
-  switchFailure: AgentSwitchFailure | null;
   /** 断线 / 忙碌时禁用写操作。 */
   disabled?: boolean;
 }
@@ -47,10 +41,6 @@ export function SessionList({
   onCreateGroup,
   onRename,
   onDelete,
-  templates,
-  currentAgentType,
-  onSwitchTemplate,
-  switchFailure,
   disabled = false,
 }: SessionListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -66,8 +56,6 @@ export function SessionList({
   });
 
   const pendingDelete = sessions.find((session) => session.id === pendingDeleteId) ?? null;
-  const currentSession = sessions.find((session) => session.id === currentSessionId) ?? null;
-  const currentIsGroup = currentSession?.kind === 'group';
 
   const beginRename = (session: Session) => {
     if (disabled) return;
@@ -227,51 +215,6 @@ export function SessionList({
           </div>
         )}
       </div>
-
-      {(templates.length > 0 || switchFailure || currentIsGroup) && (
-        <div className="border-t border-line px-3 py-2">
-          {templates.length > 0 && (
-            <label className="flex items-center gap-2 text-xs text-muted">
-              <span className="shrink-0">模板</span>
-              <select
-                data-testid="template-select"
-                value={currentAgentType ?? ''}
-                disabled={disabled || currentSessionId === null || currentIsGroup}
-                onChange={(event) => {
-                  // 群聊的模板由各成员决定（change `group-chat-layout` D8）：
-                  // 即使有人程序化派发 change，也不得发起 session.switchTemplate。
-                  if (currentIsGroup) return;
-                  onSwitchTemplate(event.target.value);
-                }}
-                className="h-7 min-w-0 flex-1 rounded-card border border-line bg-surface px-1 text-xs text-fg outline-none disabled:opacity-40"
-              >
-                {/* 当前模板不在候选里（例如已被删除）时也显示它，不假装它不存在。 */}
-                {currentAgentType !== null && !templates.includes(currentAgentType) && (
-                  <option value={currentAgentType}>{currentAgentType}（不在列表）</option>
-                )}
-                {templates.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {currentIsGroup && (
-            <p data-testid="group-template-note" className="mt-2 text-xs text-muted">
-              群聊模板由各成员决定（成员的模板在右侧成员名单里编辑）。
-            </p>
-          )}
-          {switchFailure && (
-            <p
-              data-testid="switch-failure"
-              className="mt-2 rounded-card border border-danger/40 bg-danger/10 px-2 py-1 text-xs text-danger"
-            >
-              {formatSwitchFailure(switchFailure)}
-            </p>
-          )}
-        </div>
-      )}
 
       {pendingDelete && (
         <div

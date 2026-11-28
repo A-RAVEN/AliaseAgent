@@ -430,8 +430,9 @@ internal sealed class ShellApplication : ApplicationContext
         if (_tray != null) return;
         _tray = new NotifyIcon
         {
-            // 首版用系统默认图标（不做美术资源）。
-            Icon = SystemIcons.Application,
+            // 品牌程序图标（change `gui-polish-batch` D8）：与窗口 / Flutter 程序同一图案，
+            // 资源缺失时 AppIcon 抛点名异常，不静默回退系统默认图标。
+            Icon = AppIcon.Load(),
             Text = "AliasAgent 正在启动核心",
             Visible = true,
         };

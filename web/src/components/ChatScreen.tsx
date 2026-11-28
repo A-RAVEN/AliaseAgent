@@ -25,6 +25,7 @@ import { renderMessages } from '../chat/render';
 import type { ConnectionStatus, SnapshotEventData } from '../protocol';
 import { pickerStartPath, type WorkspaceDirsResult } from '../workspace/picker';
 import { workspaceLabel } from '../workspace/model';
+import type { AgentSwitchFailure } from '../manage/logic';
 import type { AvatarData } from './Avatar';
 import { Composer } from './Composer';
 import { ConnectionBadge } from './ConnectionBadge';
@@ -49,6 +50,15 @@ export interface ChatScreenProps {
   snapshot: SnapshotEventData | null;
   metering: Record<string, unknown> | null;
   onSend: (text: string, images?: PendingImage[]) => void;
+  /**
+   * 模板切换链（change `gui-polish-batch` design D3）：原样透传给 `Composer`。
+   *
+   * 四个都可选：不注入时 `Composer` 不渲染模板下拉（别的宿主 / 既有挂架不受影响）。
+   */
+  templates?: string[];
+  currentAgentType?: string | null;
+  onSwitchTemplate?: (templateName: string) => void;
+  switchFailure?: AgentSwitchFailure | null;
   /** 附件路径 → data URL（null = 取回失败）；来源是 `attachment.read`（design D12）。 */
   attachments?: Record<string, string | null>;
   /** 当前模板是否声明 image 模态（null = 未知 ⇒ 不提示「图片未发送」）。 */
@@ -87,6 +97,10 @@ export function ChatScreen({
   snapshot,
   metering,
   onSend,
+  templates = [],
+  currentAgentType = null,
+  onSwitchTemplate,
+  switchFailure = null,
   attachments = {},
   imagesSupported = null,
   userAvatar,
@@ -247,6 +261,11 @@ export function ChatScreen({
         <Composer
           disabled={status !== 'open' || !sessionSelected}
           onSend={onSend}
+          sessionSelected={sessionSelected}
+          templates={templates}
+          currentAgentType={currentAgentType}
+          onSwitchTemplate={onSwitchTemplate}
+          switchFailure={switchFailure}
         />
       </section>
 

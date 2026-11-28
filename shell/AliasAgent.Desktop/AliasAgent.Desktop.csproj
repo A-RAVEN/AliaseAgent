@@ -12,7 +12,16 @@
     <!-- 允许在非 Windows 主机上做 restore/编译检查（本仓库只支持 Windows 运行）。 -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <!-- 自包含发布由 scripts/build_desktop_shell.ps1 指定 RID 与自包含开关。 -->
+    <!-- 程序图标（change `gui-polish-batch` D8）：exe 的 Win32 图标 + 运行期内嵌资源。 -->
+    <ApplicationIcon>..\..\assets\brand\alias-agent-icon.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 托盘 / 窗口图标从程序集内嵌资源读（自包含发布不依赖盘上文件）；LogicalName
+         是 AppIcon.cs 的唯一资源名，改名要两边一起改。 -->
+    <EmbeddedResource Include="..\..\assets\brand\alias-agent-icon.ico"
+                      LogicalName="AliasAgent.Desktop.app.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- 版本必须写死：漏写版本 NuGet 会以 NU1015 直接拒绝还原（design D6）。 -->
