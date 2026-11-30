@@ -82,3 +82,44 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 
 - **WHEN** 检查 `mcp.md` 的失败与限制段落
 - **THEN** 其中写明「启动日志点名服务器与原因」「调用失败时可归因错误」「没有沙箱 / 没有审批 / 不可撤销」与 §「已知限制」列出的各项（HTTP+SSE、MRTR、resources/prompts、instructions、重启生效、不截断、旧版本丢块）
+
+### Requirement: 浏览器 headless 与按需小窗的用户文档
+
+`Docs/user-guide/tools-browser.md` SHALL 用中文写给没读过代码的人，并随本 change 更新到 headless 现状：浏览器工具默认**全隐 headless**（不再产生用户可见的 OS 窗口），模型代用户调用（用户不直接调工具）；可见性是**可选**的——点 `browser_*` 工具卡上的「看页面」入口开**应用内浮动面板**看当前页截图，关掉浮窗停拉、浏览器后台继续，浮窗只看不操作（不接管/不输入）。文档 SHALL 写清：入口在哪里（浏览器工具卡上）、怎么开/关浮窗、截图配置键、失败时看到什么（浮窗里的可归因错误态、浏览器栈不可用时的可读错误）、以及已知限制。
+
+`Docs/user-guide/configuration.md` SHALL 写出截图配置键表（`browser.screenshot.quality` / `browser.screenshot.max_width` / `browser.screenshot.interval_ms`），含每项**默认值与合法范围**（quality 范围 1–100，JPEG 平台硬限；max_width/interval_ms 范围由 spike 实测定并写明出处），并给一段可照抄的 JSON 示例。这些键 SHALL 与产品代码配置解析路径双向一致：文档当成配置键写出的每个键都能在代码解析路径里找到，代码解析的每个键也在文档里出现（守卫 `test/unit/user_docs_test.dart` 核对）。
+
+文档 MUST NOT 再声称浏览器默认是用户可见的 headed 外置窗口（那已不是现状）；MUST NOT 声称浮窗能接管或向页面输入；SHALL 如实写出 headless 的已知限制（如某些站点 headless 下反爬行为可能不同、浮窗是轮询预览非实时帧、**截图只截视口（`full_page=False`，折叠线以下不截、非全页）**、不做 screencast/常驻指示器/OS 小窗）。`README.md` 的功能文档索引 SHALL 仍链接 `tools-browser.md`（索引与目录双向一致，既有守卫核对）。
+
+#### Scenario: 文档更新到 headless 且被索引
+- **WHEN** 读 `Docs/user-guide/tools-browser.md` 与 `README.md` 索引
+- **THEN** 文档把浏览器描述成默认全隐 headless、可见性靠工具卡「看页面」入口开应用内浮窗，MUST NOT 声称默认 headed 可见窗口；`tools-browser.md` 仍被索引链接，双向一致断言全绿
+
+#### Scenario: 截图配置键双向一致
+- **WHEN** 跑 `test/unit/user_docs_test.dart`
+- **THEN** `browser.screenshot.*` 每个键都出现在 `configuration.md` 的键表/示例里，且文档里这些键都能在产品代码配置解析路径里找到；代码解析了而文档没写的键 SHALL 让该用例失败
+
+#### Scenario: 浮窗操作与限制写清
+- **WHEN** 通读 `tools-browser.md` 的浮窗与限制段落
+- **THEN** 写明入口在浏览器工具卡、开/关浮窗的行为（关浮窗停拉但浏览器继续）、只看不操作，以及已知限制（headless 反爬差异、轮询预览非实时、**只截视口非全页**、不做接管/screencast/OS 小窗）
+
+### Requirement: 核心健康监控的配置与排障文档
+
+`Docs/user-guide/configuration.md` SHALL 登记 `core.health.*` 与 `core.debug_hooks` 全部键（默认值/范围/出处，清单见 `core-health-monitoring` 的「健康监控配置键」要求），与代码解析路径双向一致（既有守卫 `test/unit/user_docs_test.dart` 核对）。
+
+`Docs/user-guide/troubleshooting.md` SHALL 新增「核心假死 / 无响应」条目，写给没读过代码的人：① 现象（界面转圈/发不出消息/页面不更新，但应用没退出）；② 系统会**自动**发现并在约半分钟内自动恢复（恢复前已把现场抓进事件包），用户**不需要**做任何操作；③ 事件包在哪（`~/.aliasagent/logs/incidents/<时间戳>/`）、里面有什么（incident.json 判定与信号、stacks.txt 或 dump、快照）、反馈问题时把哪个目录发给维护者；④ dump 含进程内存（可能有密钥）的敏感性提示——只发给可信维护者；⑤ 自动恢复可用 `core.health.auto_restart=false` 关闭（关闭后假死只抓证据 + 托盘提示，需手动重启核心）；⑥ cooldown 内第二次假死不会自动重启（防循环），此时按托盘提示显式重启；⑦ 诚实边界：整机断电/蓝屏/操作系统杀进程不在应用内监控覆盖范围。托盘气泡与日志里关于自动恢复的文案 SHALL 与文档描述一致。
+
+#### Scenario: 配置键双向一致
+
+- **WHEN** 跑 `test/unit/user_docs_test.dart`
+- **THEN** `core.health.*` / `core.debug_hooks` 每个键都在 configuration.md 键表与代码解析路径双向存在
+
+#### Scenario: 假死排障条目可操作
+
+- **WHEN** 通读 troubleshooting.md 的「核心假死」条目
+- **THEN** 读者能回答：会不会自动恢复（会，约半分钟）、要不要自己操作（不要）、事件包在哪、发给谁、dump 敏感性、怎么关掉自动恢复；且描述与壳的实际行为（气泡文案、恢复动作、cooldown 退化）一致
+
+#### Scenario: 诚实边界写明
+
+- **WHEN** 检查该条目的覆盖范围说明
+- **THEN** 明确写出整机断电/蓝屏/OS 杀进程不在覆盖范围，MUST NOT 暗示「任何崩溃都能自动定位」

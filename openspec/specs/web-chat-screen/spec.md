@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: 消息与工具轮渲染一致且不产生空气泡
-web 聊天屏 SHALL 用统一渲染路径处理 live 事件与 history 加载，二者对同一消息形状 MUST 产生一致渲染。一致 SHALL 经归一/合并/去重达成：live 的 tool.call/tool.result 事件按 activity.id 合并进对应消息 toolCalls（name→toolName 归一、补 status/result），thinking 按 index 归一；最终消息聚合的整轮 toolCalls 与中间消息重叠 SHALL 去重（最终消息只渲染正文、不重复渲染聚合工具卡）。助手消息正文非空 SHALL 渲染 Markdown 气泡；其 toolCalls/thinking SHALL 内联渲染成卡片。**空正文工具轮消息（content 空、toolCalls 非空）MUST NOT 渲染成独立空气泡**，SHALL 按**每个 toolCall 一张单行折叠卡**渲染（多工具消息=多张卡，折叠态须能辨每个工具的存在，MUST NOT 一卡只露一个工具而略去其余无标记）。真回复 MUST 可见，不被工具轮空壳或重复卡淹没。
+web 聊天屏 SHALL 用统一渲染路径处理 live 事件与 history 加载，二者对同一消息形状 MUST 产生一致渲染。一致 SHALL 经归一/合并/去重达成：live 的 tool.call/tool.result 事件按 activity.id 合并进对应消息 toolCalls（name→toolName 归一、补 status/result），thinking 按 index 归一；最终消息聚合的整轮 toolCalls 与中间消息重叠 SHALL 去重（最终消息只渲染正文、不重复渲染聚合工具卡）。助手消息正文非空 SHALL 渲染 Markdown 气泡；其 toolCalls/thinking SHALL 内联渲染成卡片。**空正文工具轮消息（content 空、toolCalls 非空）MUST NOT 渲染成独立空气泡**，SHALL 按**每个 toolCall 一张单行折叠卡**渲染（多工具消息=多张卡，折叠态须能辨每个工具的存在，MUST NOT 一卡只露一个工具而略去其余无标记）。真回复 MUST 可见，不被工具轮空壳或重复卡淹没。**工具卡归属 SHALL 不随分页加载顺序漂移**：一个轮次完整加载后，工具卡渲染在其源中间消息处、最终聚合消息只渲染正文；上翻加载更早轮次 MUST NOT 改变已加载轮次的工具卡归属（不跳动、不清空）。**单消息轮**（轮次内仅一条 assistant 消息、无中间消息）的工具卡 SHALL 照常渲染，MUST NOT 被「最终消息只渲染正文」误跳过。
 
 #### Scenario: 工具轮不产生空气泡
 - **WHEN** 加载或收到一条 content 为空、toolCalls 非空的助手消息
@@ -24,6 +24,14 @@ web 聊天屏 SHALL 用统一渲染路径处理 live 事件与 history 加载，
 #### Scenario: live 与 history 一致
 - **WHEN** 同一条助手消息分别经 live 事件（工具执行前原始形状+后续 tool.result）与 history 加载（富化形状）渲染
 - **THEN** 经按 id 合并/归一后两者渲染形状一致，不出现 live 工具卡永停 executing 而 history 是 done 的分叉
+
+#### Scenario: 工具卡归属不随上翻漂移
+- **WHEN** 已加载某完整轮次（中间消息 + 最终聚合消息），再上翻加载更早轮次
+- **THEN** 该轮次工具卡仍在源中间消息处、最终消息仍只渲染正文，不因更早页加载而跳动或清空
+
+#### Scenario: 单消息轮工具不丢
+- **WHEN** 一个轮次只有一条 assistant 消息（无中间消息，单步工具轮）
+- **THEN** 该消息的工具卡照常渲染，不被「最终消息只渲染正文」误跳过
 
 ### Requirement: 工具与思考卡片默认折叠且折叠态单行
 工具调用卡与思考卡 SHALL 默认折叠；折叠态 SHALL 严格只占一行高度（单行截断），MUST NOT 折叠后仍占多行。展开 SHALL 能看全文（折叠不等于丢弃内容）。
@@ -77,7 +85,7 @@ web 聊天屏 SHALL 用统一渲染路径处理 live 事件与 history 加载，
 - **THEN** 只渲染可视区项，滚动流畅，DOM 节点数受控
 
 ### Requirement: 消息分页加载（首屏尾锚 + 上翻更早）
-聊天屏 SHALL 用 message.query 游标分页加载历史：**首屏锚定最新一页**（anchor=tail），上翻到顶用反向游标（prevCursor/beforeSeq）加载更早一页，加载更早页 SHALL 保持滚动位置不跳。MUST NOT 一次性把整条历史载入渲染。message.query 的尾锚与反向游标能力由 web-core-shim 分页能力的 additive 扩展提供（见该能力 MODIFIED delta）。
+聊天屏 SHALL 用 message.query 游标分页加载历史：**首屏锚定最新一页**（anchor=tail），上翻到顶用反向游标（prevCursor/beforeSeq）加载更早一页，加载更早页 SHALL 保持滚动位置不跳。MUST NOT 一次性把整条历史载入渲染。message.query 的尾锚与反向游标能力由 web-core-shim 分页能力的 additive 扩展提供（见该能力 MODIFIED delta）。**加载页 SHALL 以轮次为完整单位**：一个轮次 = 一条 user 消息 + 其后直到下一条 user 消息之前的 assistant 消息；一页的最早消息若落在某轮次中段（assistant），SHALL 继续加载更早页直到纳入该轮次的 user 消息（或已无更早），使任何轮次 MUST NOT 被切在已加载/未加载边界上。pageSize 是页大小下限而非硬切点（长轮次作为整体加载）。
 
 #### Scenario: 首屏最新一页
 - **WHEN** 打开一个会话
@@ -86,6 +94,14 @@ web 聊天屏 SHALL 用统一渲染路径处理 live 事件与 history 加载，
 #### Scenario: 上翻加载更早
 - **WHEN** 用户上翻到顶且仍有更早消息
 - **THEN** 用 prevCursor 加载更早一页并保持滚动位置不跳
+
+#### Scenario: 轮次不被分页切开
+- **WHEN** 一页的最早消息是某轮次的中间 assistant 消息（该轮次长于页大小）
+- **THEN** 继续加载更早页直到该轮次的 user 消息被纳入，该轮次的中间消息与最终聚合消息同批可见
+
+#### Scenario: 会话以 assistant 开头
+- **WHEN** 补全轮次时一直加载到会话最早消息仍无 user 消息
+- **THEN** 加载到无更早为止，不无限循环、不报错
 
 ### Requirement: WebSocket 自动重连与心跳
 RpcClient SHALL 在连接断开时自动重连（指数退避），并以心跳（周期 core.ping）探测连接存活；重连参数 SHALL 可配或有出处，不裸写魔数。重连成功 SHALL 恢复当前会话订阅与状态，重连中 SHALL 显示明确态。
@@ -420,3 +436,51 @@ web 页面 SHALL 带自己的品牌图标：`web/index.html` 的 `<head>` 里 SH
 
 - **WHEN** 检查随构建产出的 `favicon.svg`
 - **THEN** 它的网格与颜色等于 `identicon('Alias Agent')` 的图案（哈希 `0x4411BCF6`、colorIndex 0、网格 `.###./.###./##.##/.###./##.##`），并与 `assets/brand/` 的 SVG 源逐字节相同
+
+### Requirement: 群聊事件重载保留已加载消息窗口
+
+群聊里由消息事件（`user.message` / `assistant.message` / `turn.completed` / `group.chain.completed`）触发的组数据重载，其**成功路径** SHALL 以合并方式更新消息窗口：保留用户已上翻加载的更早消息，按消息 id 更新已存在消息、追加新消息（与单聊 `restoreMessages` 同形语义）；MUST NOT 用最新一页整体替换已加载窗口（那会把用户已加载的历史收回「加载更早的消息」后面）。`groupEarlierCursor` SHALL 只在比当前已加载边界更早时前移，MUST NOT 因重拉最新页而后退。重载**失败**路径行为不变（保留已加载内容、只显示错误并清链/流式状态，group-chat-layout R.4 既有）。切换群聊的首屏加载不受本条影响（仍是替换为最新页）。
+
+#### Scenario: 聊天进行中已加载历史不被收回
+
+- **WHEN** 用户在群聊里上翻加载了更早的消息，随后群里来了新消息（任一消息事件触发重载且成功）
+- **THEN** 已加载的更早消息仍在原处，新消息按 id 追加/更新，「加载更早的消息」入口位置不因重载而后退
+
+#### Scenario: 重载游标只向前（更早）移动
+
+- **WHEN** 已加载窗口的最早消息早于最新一页的最早消息，事件重载成功
+- **THEN** `groupEarlierCursor` 保持指向已加载的最早边界，不后退到最新一页的边界
+
+#### Scenario: 切群首屏仍是替换语义
+
+- **WHEN** 用户切换到另一个群聊
+- **THEN** 首屏加载最新一页并替换窗口（合并语义只适用于同群的事件重载，不适用于切群首屏）
+
+### Requirement: 浏览器工具卡的按需页面浮窗
+web 聊天屏 SHALL 给 `browser_*` 工具卡（`browser_navigate`/`browser_click`/`browser_type`/`browser_snapshot`）提供一个「看页面」入口，点击后在**应用内浮动面板**里显示该工具所属会话浏览器当前页的截图。可见性是**可选**的：默认不显示任何浏览器画面，用户主动点入口才看。
+
+- 入口 SHALL 只出现在 `browser_*` 工具卡上；非浏览器工具卡 MUST NOT 出现该入口。入口 SHALL NOT 破坏工具卡折叠态严格单行 24px 的既有契约（折叠态高度仍由 `e2e/layout.mjs` 量得 24px）。
+- 工具卡模型 SHALL 携带其所属会话 id 与成员身份：单聊带 `sessionId`；群成员卡带 `sessionId`（=组 id）+ `groupId` + `memberId`（成员事件 payload 已有 groupId/memberId）。入口据此对 `browser.screenshot {sessionId, groupId?, memberId?}` 发请求，由核心构造成员句柄路由（MUST NOT 把组 id 当成员 context 名）。
+- 浮窗 SHALL 是应用内组件（复用现有 panel/overlay 形态），MUST NOT 创建 OS 级窗口。浮窗打开后 SHALL 按配置间隔（`browser.screenshot.interval_ms`）轮询 `browser.screenshot` 并以 `<img>` 显示返回的 base64 图像。
+- 关闭浮窗 SHALL 停止轮询；浏览器进程 SHALL 继续在后台运行（关浮窗 ≠ 关浏览器）。浮窗 MUST NOT 提供接管/输入转发（只看不操作）。
+- 截图请求失败 SHALL 在浮窗里显示可归因的错误态（含原因），MUST NOT 静默空白或假装有画面。
+
+#### Scenario: 浏览器工具卡有入口、非浏览器卡没有
+- **WHEN** 渲染一条含 `browser_navigate` 工具卡的消息和一条含 `read_file` 工具卡的消息
+- **THEN** `browser_navigate` 卡有「看页面」入口，`read_file` 卡没有；浏览器卡折叠态高度仍是 24px
+
+#### Scenario: 点入口开应用内浮窗并轮询截图
+- **WHEN** 用户点某 `browser_*` 卡的「看页面」入口
+- **THEN** 应用内浮动面板打开（无 OS 窗口），按配置间隔轮询 `browser.screenshot {sessionId: 该卡所属会话, groupId?, memberId?}` 并显示返回图像
+
+#### Scenario: 关浮窗停拉但浏览器继续
+- **WHEN** 用户关闭浮窗
+- **THEN** 轮询停止，浏览器进程不被终止（后续浏览器工具调用仍在同一会话上继续）
+
+#### Scenario: 群成员卡按成员句柄路由
+- **WHEN** 用户在群聊里点某成员 `browser_*` 卡的「看页面」入口
+- **THEN** 浮窗轮询带该成员的 `groupId`+`memberId`，核心构造成员句柄 `groupId::memberId`，显示的是该成员浏览器的页，而非别的成员、也不是组 context 的空白页
+
+#### Scenario: 截图失败显示错误态
+- **WHEN** 浮窗轮询时 `browser.screenshot` 返回错误（如会话已死）
+- **THEN** 浮窗显示可归因的错误态（含原因），不静默空白
