@@ -47,12 +47,22 @@
      `tokens.ts` 的 folderPickerHeight 同值。70dvh = 视口七成；固定高度（不是 max-height）
      保证换文件夹时框高不跳变，列表在框内滚动。 */
   --height-folder-picker: 70dvh;
+
+  /* 浏览器「看页面」浮窗的固定高度（change `browser-headless-panel` 6.3）：与
+     `tokens.ts` 的 browserPanelHeight 同值。固定高度（不是 max-height）保证截图从
+     无到有、尺寸变化时浮窗高度不跳变；60dvh 比选择框小一档，左右留出聊天上下文。 */
+  --height-browser-panel: 60dvh;
 }
 
 /* Tailwind 没有 height 的 theme 命名空间：用命名 token 生成工具类。组件写
    `h-folder-picker`（固定高度），不写方括号任意值（tokens 守卫会拦任意值）。 */
 @utility h-folder-picker {
   height: var(--height-folder-picker);
+}
+
+/* 浏览器「看页面」浮窗的固定高度工具类（change `browser-headless-panel` 6.3）。 */
+@utility h-browser-panel {
+  height: var(--height-browser-panel);
 }
 
 html,

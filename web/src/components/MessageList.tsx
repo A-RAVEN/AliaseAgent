@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import type { ChatItem } from '../chat/render';
 import { attachmentRowModel } from '../chat/attachments';
+import type { BrowserScreenshotParams } from '../browser/panel';
 import { avatarSizes, layoutConfig } from '../tokens';
 import type { AvatarData } from './Avatar';
 import { Markdown } from './Markdown';
@@ -35,6 +36,8 @@ export interface MessageListProps {
   userAvatar?: AvatarData;
   /** 当前会话 agent 的头像（模板上传图优先，否则会话 id 身份图案）。 */
   agentAvatar?: AvatarData;
+  /** 「看页面」入口（change `browser-headless-panel` 6.2）：不传就不渲染入口。 */
+  onViewBrowserPage?: (params: BrowserScreenshotParams) => void;
 }
 
 /** 估算行高（真实高度由 measureElement 量出来；估算只影响未测量区域）。 */
@@ -61,12 +64,14 @@ function MessageItem({
   imagesSupported,
   userAvatar,
   agentAvatar,
+  onViewBrowserPage,
 }: {
   item: ChatItem;
   attachments: Record<string, string | null>;
   imagesSupported: boolean | null;
   userAvatar: AvatarData;
   agentAvatar: AvatarData;
+  onViewBrowserPage?: (params: BrowserScreenshotParams) => void;
 }) {
   switch (item.kind) {
     case 'user': {
@@ -134,7 +139,7 @@ function MessageItem({
         </MessageBubble>
       );
     case 'tool':
-      return <ToolCard tool={item.tool!} />;
+      return <ToolCard tool={item.tool!} onViewBrowserPage={onViewBrowserPage} />;
     case 'thinking':
       return <ThinkingCard thinking={item.thinking!} />;
     case 'indicator':
@@ -157,6 +162,7 @@ export function MessageList({
   imagesSupported = null,
   userAvatar = FALLBACK_AVATAR,
   agentAvatar = FALLBACK_AVATAR,
+  onViewBrowserPage,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -271,6 +277,7 @@ export function MessageList({
                       imagesSupported={imagesSupported}
                       userAvatar={userAvatar}
                       agentAvatar={agentAvatar}
+                      onViewBrowserPage={onViewBrowserPage}
                     />
                   </div>
                 </div>

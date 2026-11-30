@@ -172,6 +172,9 @@ class FakeSidecar implements ISidecar {
   String _browserClickResult = '{"ok":false,"error":"browser unavailable"}';
   String _browserTypeResult = '{"ok":false,"error":"browser unavailable"}';
   String _browserSnapshotResult = '{"ok":false,"error":"browser unavailable"}';
+  // change browser-headless-panel: default = no live session (attributable failure).
+  String _browserScreenshotResult =
+      '{"ok":false,"dead":true,"code":"no_session","error":"fake: no browser session"}';
 
   // Command tool stub (add-command-tool). Default: 一条成功的空输出，用例可以覆盖。
   String _runCommandResult = '{"ok":true,"exit_code":0,"stdout":"","stderr":"",'
@@ -218,6 +221,7 @@ class FakeSidecar implements ISidecar {
   void stubBrowserClick(String json) { _browserClickResult = json; }
   void stubBrowserType(String json) { _browserTypeResult = json; }
   void stubBrowserSnapshot(String json) { _browserSnapshotResult = json; }
+  void stubBrowserScreenshot(String json) { _browserScreenshotResult = json; }
   void stubRunCommand(String json) { _runCommandResult = json; }
   void stubWriteFile(String json) { _writeFileResult = json; }
   void stubEditFile(String json) { _editFileResult = json; }
@@ -618,6 +622,17 @@ class FakeSidecar implements ISidecar {
     return _asyncEntry(
         'browser_snapshot', requestJson, () async => _browserSnapshotResult);
   }
+
+  @override
+  Future<String> browserScreenshot(String handle, String requestJson) {
+    toolHandles.add(handle);
+    lastBrowserScreenshotRequest = requestJson;
+    return _asyncEntry(
+        'browser_screenshot', requestJson, () async => _browserScreenshotResult);
+  }
+
+  /// 最近一次 `browserScreenshot` 收到的请求原文（用例断言 quality/maxWidth 缺省填充）。
+  String? lastBrowserScreenshotRequest;
 
   /// 命令工具：返回用例设定的结果，并把最后一次请求记下来（用例可以核对
   /// "组装进请求的四个配置值"到底传了什么）。

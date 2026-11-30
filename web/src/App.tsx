@@ -20,6 +20,7 @@ import {
   restoreMessages,
 } from './chat/paging';
 import { emptyChatView, type ChatView } from './chat/render';
+import type { BrowserScreenshotParams, BrowserScreenshotResult } from './browser/panel';
 import { ChatScreen } from './components/ChatScreen';
 import { ChatShell } from './components/ChatShell';
 import { GlobalSettingsMenu } from './components/GlobalSettingsMenu';
@@ -114,6 +115,10 @@ export default function App() {
   // 用户资料与模板摘要（change `chat-bubbles-avatars`）：头像路径从这两处来。
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
+  // 浏览器按需截图的轮询间隔（change `browser-headless-panel`）：来自 config.get 的
+  // `browser.screenshot.intervalMs`；null = 没读到（浮窗用兜底值，不假装读到了配置）。
+  const [browserScreenshotIntervalMs, setBrowserScreenshotIntervalMs] =
+    useState<number | null>(null);
   const [templateSummaries, setTemplateSummaries] = useState<TemplateSummary[]>([]);
   const [panel, setPanel] = useState<'providers' | 'templates' | null>(null);
   const [configMissing, setConfigMissing] = useState(false);
@@ -221,12 +226,27 @@ export default function App() {
     try {
       const result = await client.request<ConfigGetResult>('config.get');
       setProfile(result.profile ?? null);
+      const interval = result.browser?.screenshot?.intervalMs;
+      setBrowserScreenshotIntervalMs(
+        typeof interval === 'number' && Number.isFinite(interval) && interval > 0
+          ? interval
+          : null,
+      );
       setProfileError(null);
     } catch (profileLoadError: unknown) {
       setProfile(null);
+      setBrowserScreenshotIntervalMs(null);
       setProfileError(errorText(profileLoadError));
     }
   }, [client]);
+
+  /** 「看页面」浮窗的截图 RPC（change `browser-headless-panel` 6.3）：App 持有 client，
+   * 组件只消费注入的函数；失败以异常/载荷原样上抛，由浮窗显示可归因错误态。 */
+  const requestBrowserScreenshot = useCallback(
+    (params: BrowserScreenshotParams) =>
+      client.request<BrowserScreenshotResult>('browser.screenshot', { ...params }),
+    [client],
+  );
 
   /** 首屏锚定最新一页（design D10：anchor=tail，不是最旧页）。 */
   const loadLatestPage = useCallback(
@@ -1096,6 +1116,9 @@ export default function App() {
           workspace={currentSession?.workspace ?? null}
           onSetWorkspace={setSessionWorkspace}
           onListWorkspaceDirs={listWorkspaceDirs}
+          // 浏览器「看页面」（change `browser-headless-panel` 6.3）：RPC + 配置间隔。
+          browserScreenshot={requestBrowserScreenshot}
+          browserScreenshotIntervalMs={browserScreenshotIntervalMs}
         />
       )}
     </ChatShell>

@@ -54,6 +54,22 @@ internal sealed class ShellApplication : ApplicationContext
     private bool _hiddenHintShown;
     private bool _started;
     private int _port;
+    private DateTime? _coreStartedAt;
+
+    // ------------------------------------------------------------------
+    // 核心健康监控（change `core-health-watchdog` 任务 2.1 / 7.1 / 9.1）
+    // ------------------------------------------------------------------
+    private CoreHealthConfig _healthConfig = CoreHealthConfig.Defaults;
+    private CoreHealthPaths _healthPaths = CoreHealthPaths.FromShellPaths();
+    private CoreHealthWatchdog? _watchdog;
+    private CoreHealthSupervisor? _supervisor;
+    private CancellationTokenSource? _healthCts;
+    private Task? _healthLoop;
+
+    /// <summary>
+    /// 仅测试用：关掉健康监控的接线（测试接缝不碰真实 `~/.aliasagent`）。
+    /// </summary>
+    private bool _suppressHealthMonitoring;
 
     public ShellApplication(DesktopOptions options, SingleInstance singleInstance, ShellLogger logger)
         : this(options, singleInstance, logger, startupOverride: null, startupFailureDialog: null)
@@ -191,6 +207,15 @@ internal sealed class ShellApplication : ApplicationContext
         Log($"[shell] 端口={_port}（来源：{(_options.CliPort.HasValue ? "--port 显式参数" : "配置/默认")}；" +
             $"配置文件={configPath}）");
 
+        // ②.5 健康监控配置（change `core-health-watchdog` 1.2 / 2.1）：与 Dart 侧同键同缺省。
+        // 键盘在壳启动时读一次（改完重启壳生效，与 `tool.parallel_max` 同口径）。
+        _healthConfig = CoreHealthConfig.Load(configPath, Log);
+        _healthPaths = CoreHealthPaths.FromShellPaths();
+        Log($"[shell] 健康监控配置：ping={_healthConfig.PingIntervalMs}/{_healthConfig.PingTimeoutMs}ms " +
+            $"failures={_healthConfig.PingFailures} heartbeat={_healthConfig.HeartbeatIntervalMs}ms " +
+            $"autoRestart={_healthConfig.AutoRestart} cooldown={_healthConfig.AutoRestartCooldownMs}ms " +
+            $"vmService={_healthConfig.VmService} debugHooks={_healthConfig.DebugHooks}");
+
         // ③ 预检：web 产物、dart、仓库根。缺一项都不继续（否则窗口里只有 503 文本）。
         DartExecutable? dart = null;
         string? dartError = null;
@@ -224,8 +249,9 @@ internal sealed class ShellApplication : ApplicationContext
         _state.Transition(ShellEvent.StartCoreRequested);
         RefreshTrayMenu();
 
-        // ⑤ 起核心子进程。
-        var command = CoreCommandBuilder.Build(dart!, repoRoot, _port, configPath);
+        // ⑤ 起核心子进程（带 VM service：假死时才有第 3 级证据；配置可关）。
+        var command = CoreCommandBuilder.Build(dart!, repoRoot, _port, configPath,
+            enableVmService: _healthConfig.VmService);
         var shutdownSender = new WebSocketCoreShutdownSender(Log);
         var launcher = new CoreLauncher(
             command,
@@ -251,6 +277,7 @@ internal sealed class ShellApplication : ApplicationContext
         // Job 句柄（旧核心此时已退出，KILL_ON_JOB_CLOSE 不会误伤新进程——它尚未入 Job）。
         _job?.Dispose();
         _job = JobObject.TryAttach(process, Log);
+        _coreStartedAt = DateTime.Now;
         _state.Transition(ShellEvent.CoreProcessStarted);
         RefreshTrayMenu();
 
@@ -389,7 +416,154 @@ internal sealed class ShellApplication : ApplicationContext
         // （`WaitingReady` 态只有「退出」），不补这一次，启动完成后的右键菜单就会缺
         // 「打开窗口」，要等首次关窗/开窗才恢复。启动与重启都经过这里。
         RefreshTrayMenu();
+
+        // 8.x：核心已就绪 ⇒ 开始双信号监控（只在第一次启动时接线；重启后复用同一个
+        // watchdog 与循环 —— 循环读的是「当前 launcher」，重启不需要重建监控）。
+        StartHealthMonitoring();
         return true;
+    }
+
+    /// <summary>
+    /// 起双信号监控 + 限频恢复（change `core-health-watchdog` 任务 7.1 / 9.1）。
+    ///
+    /// 只在第一次就绪后接线（幂等）：重启复用同一份 watchdog / 循环，循环里的
+    /// `alive` 与 `port` 读的都是「当前」的壳状态，所以重启后自动对准新核心。
+    ///
+    /// 监控只在运行态（WindowShown / HiddenToTray）有意义：其它状态（启动中、崩溃态、
+    /// 停机中）由循环里的 alive 判定与 watchdog 的抑制态兜住。
+    /// </summary>
+    private void StartHealthMonitoring()
+    {
+        if (_watchdog != null || _exitRequested) return;
+        if (_suppressHealthMonitoring)
+        {
+            Log("[shell] 测试接缝：不启动健康监控（不读真实心跳、不写真实事件包）");
+            return;
+        }
+
+        _watchdog = new CoreHealthWatchdog(_healthConfig, Log);
+        var ping = new CorePingClient(Log);
+        var loop = new CoreHealthWatchdogLoop(
+            _healthConfig,
+            _watchdog,
+            ping,
+            () => HeartbeatReading.FromFile(_healthPaths.HeartbeatPath),
+            () => _launcher?.Process is { HasExited: false },
+            Log,
+            coreStartedAt: () => _coreStartedAt);
+        _supervisor = new CoreHealthSupervisor(
+            _healthConfig,
+            _healthPaths,
+            Log,
+            contextFactory: BuildStallContext,
+            restartAsync: RestartCoreForHealthAsync,
+            balloon: (title, text, isError) =>
+                ShowBalloon(title, text, isError ? ToolTipIcon.Error : ToolTipIcon.Warning),
+            watchdog: _watchdog);
+
+        _healthCts = new CancellationTokenSource();
+        _healthLoop = loop.RunAsync(
+            () => _port,
+            async (observation, token) =>
+            {
+                if (_supervisor == null) return;
+                LastStallObservationForTests = observation;
+                Log($"[shell] 判定假死，开始采集证据：{observation.Describe()}");
+                await _supervisor.HandleJudgedAsync(token).ConfigureAwait(true);
+            },
+            _healthCts.Token);
+        Log("[shell] 核心健康监控已启动（WS ping + 心跳文件双信号；判定后先抓证据再限频恢复）");
+    }
+
+    /// <summary>仅测试用：最近一次判定假死的观察读数（生产里由日志承载）。</summary>
+    internal WatchdogObservation? LastStallObservationForTests { get; private set; }
+
+    /// <summary>仅测试用：当前 watchdog / supervisor（null = 还没就绪）。</summary>
+    internal CoreHealthWatchdog? WatchdogForTests => _watchdog;
+
+    internal CoreHealthSupervisor? HealthSupervisorForTests => _supervisor;
+
+    /// <summary>判定上下文（incident.json 的输入）：双信号读数 + 进程身份。</summary>
+    private IncidentContext BuildStallContext()
+    {
+        var observation = LastStallObservationForTests;
+        var watchdog = _watchdog;
+        // 证据要抓的是**核心 VM 进程**，不是 `cmd.exe` 包装进程（本机 dart 是 dart.bat）：
+        // 以核心自己写的心跳/URI 文件里的 pid 为准（见 CorePidProbe）。
+        var (pid, pidSource) = CorePidProbe.Resolve(_healthPaths, _launcher?.Process?.Id ?? -1, Log);
+        Log($"[shell] 假死证据的目标进程：pid={pid}（来源 {pidSource}）");
+        return new IncidentContext
+        {
+            Category = CoreHealthText.CategoryStalled,
+            CorePid = pid,
+            CorePort = _port,
+            ConsecutivePingFailures = observation?.ConsecutivePingFailures ??
+                                      watchdog?.ConsecutivePingFailures ?? 0,
+            PingFailuresThreshold = _healthConfig.PingFailures,
+            Heartbeat = observation?.Heartbeat ??
+                        HeartbeatReading.FromFile(_healthPaths.HeartbeatPath),
+            HeartbeatStaleAfter = _healthConfig.HeartbeatStaleAfter,
+            DetectedAt = DateTime.Now,
+            JudgmentDetail = observation?.Describe() ??
+                             "双信号齐备（观察读数不可得：见壳日志）",
+            PingIntervalMs = _healthConfig.PingIntervalMs,
+            PingTimeoutMs = _healthConfig.PingTimeoutMs,
+            HeartbeatIntervalMs = _healthConfig.HeartbeatIntervalMs,
+        };
+    }
+
+    /// <summary>
+    /// 假死恢复的重启入口（任务 9.1）：礼停 → 超时终止进程树 → 重新启动 → 就绪 →
+    /// 窗口重载（复用显式重启链路 `StartupCoreAsync(RestartAfterCrash)`）。
+    ///
+    /// 返回 true 表示「核心已重新就绪」（窗口回到正常态）。失败时 `FailRestartAsync`
+    /// 已经把壳留在崩溃态并给了可归因提示 —— 这里只如实返回 false。
+    /// </summary>
+    private async Task<bool> RestartCoreForHealthAsync(CancellationToken cancellationToken)
+    {
+        Log("[shell] 假死恢复：证据已落盘，开始礼停并终止旧核心");
+        await StopCoreAndReleaseJobAsync("假死恢复").ConfigureAwait(true);
+        Log("[shell] 假死恢复：旧核心已收摊，重新启动");
+        await RestartCoreAsync().ConfigureAwait(true);
+        var ok = _state.State is ShellState.WindowShown or ShellState.HiddenToTray;
+        Log($"[shell] 假死恢复：重启结果={(ok ? "成功（核心已就绪）" : "失败（停在崩溃态，等用户显式重启）")}");
+        return ok;
+    }
+
+    /// <summary>退出/停机前停掉监控（先停监控再动进程，避免把「我们自己的停机」读成假死）。</summary>
+    private async Task StopHealthMonitoringAsync()
+    {
+        var cts = _healthCts;
+        _healthCts = null;
+        if (cts != null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch
+            {
+                // 已经取消。
+            }
+        }
+
+        var loop = _healthLoop;
+        _healthLoop = null;
+        if (loop != null)
+        {
+            try
+            {
+                await loop.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
+            }
+            catch
+            {
+                // 循环没停下来不影响收尾（后台任务，不会阻止进程退出）。
+            }
+        }
+
+        cts?.Dispose();
+        _watchdog = null;
+        _supervisor = null;
     }
 
     /// <summary>
@@ -412,14 +586,20 @@ internal sealed class ShellApplication : ApplicationContext
     /// 仅测试用：走「核心已就绪 → 窗口/托盘/崩溃订阅」这段真实生产接线，但不 `Show()` 窗口
     /// （xunit 不许在用户桌面弹窗）。测试用 `SetFormForTests` 预装窗口以走复用路径，
     /// 因此也不会真的初始化 WebView2。
+    ///
+    /// **同时关掉健康监控**：监控会用真实 `~/.aliasagent` 路径（读心跳 / 写事件包），
+    /// 单测不该在用户真实目录上产生任何副作用（任务 6.2 的教训：测试隔离优先）。
     /// </summary>
     internal Task<bool> ShowWindowAfterReadyForTestsAsync(
         CoreLauncher launcher,
-        bool restartAfterCrash = false) =>
-        ShowWindowAfterReadyAsync(
+        bool restartAfterCrash = false)
+    {
+        _suppressHealthMonitoring = true;
+        return ShowWindowAfterReadyAsync(
             launcher,
             showWindow: false,
             mode: restartAfterCrash ? StartupMode.RestartAfterCrash : StartupMode.FirstLaunch);
+    }
 
     // ---------------------------------------------------------------------
     // 托盘
@@ -686,6 +866,8 @@ internal sealed class ShellApplication : ApplicationContext
         _state.Transition(ShellEvent.ExitRequested);
         RefreshTrayMenu();
         _cts.Cancel();
+        // 先停监控再礼停核心：否则「我们自己让核心停」会被双信号读成假死。
+        await StopHealthMonitoringAsync().ConfigureAwait(true);
         Log("[shell] 用户要求退出：先礼停核心");
 
         if (_launcher != null)

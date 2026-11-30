@@ -161,6 +161,10 @@ SIDECAR_API const char* browser_snapshot(const char* handle, const char* request
   return context_api::browser_snapshot(handle, request_json);
 }
 
+SIDECAR_API const char* browser_screenshot(const char* handle, const char* request_json) {
+  return context_api::browser_screenshot(handle, request_json);
+}
+
 SIDECAR_API const char* run_command(const char* handle, const char* request_json) {
   return context_api::run_command(handle, request_json);
 }

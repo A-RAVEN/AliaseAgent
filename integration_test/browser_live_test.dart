@@ -1,6 +1,21 @@
 @Tags(['live'])
 library;
 
+// 已退役（change `browser-headless-panel` 任务 8.4）：
+//
+// 本文件是 **Flutter 窗口版** live harness（`-d windows` + 窗口界面）。自浏览器工具
+// 句柄化（change `add-context-handles`）后，`pumpWidget` 再 `chatState.setCurrentWorkspace`
+// 报 "no current session"，这条用例实际上**从未真正跑通过**（缺陷记在
+// `Docs/known-bugs.md`）。本 change 把 live 验证改走**无头核心**（无 Flutter 窗口、
+// 无 `-d windows`）：见 `integration_test/browser_headless_live_support.dart` 与
+// 入口 `integration_test/browser_headless_live_test.dart`
+// （无窗口跑法：`test/live/browser_headless_live_test.dart`）。
+//
+// 文件保留不删：它是窗口版的历史 harness，删除不在本 change 范围内。新写的 live 用例
+// 请勿再复制这里的窗口驱动方式。
+//
+// 以下为原样保留的历史说明。
+//
 // Window-based live suite for add-browser-tool (design/memory: change
 // add-browser-tool). The REAL model drives the REAL sidecar's persistent headed
 // Edge worker through the FULL app in a REAL desktop window (`-d windows`),

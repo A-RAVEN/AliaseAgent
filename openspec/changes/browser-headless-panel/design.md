@@ -35,6 +35,7 @@ headed 路线的 live 真实桌面验证从未通过：用户目击白屏卡死�
 - **替代方案（否决）**：保留 headed + 继续修放置。台账已证伪这一族修法反复踩坑，且 live 白屏从未通过；用户已明确不要看见。
 - **保留**：navigate/click/type/snapshot 逻辑、follow-new-tab（设计甲）、download/permission 拒绝（`grant_permissions([])` + `download.cancel()`）、dead/reopen watchdog、per-call record、stats、单进程多 BrowserContext。这些与放置族代码零耦合（stats 走独立的 `_descendant_processes`，record 无矩形字段，watchdog 本就 `is_connected()`）。
 - **被删机制的验证探针处置**：`tools/verify_worker_rect_drift.py` 在 import 期就调放置族函数（`_make_dpi_aware`/`compute_window_bounds`/`_to_logical`/`_get_dpi_scale`），删族后 import 即崩。它不在 flutter test 套件内（坏了不会红）。**随放置族一并退役**（删脚本 + 其两份 `.out.*.txt` 实测输出），台账 #17 对它的引用改为历史留痕。落任务。
+  - **apply 记录（任务 2.3）**：脚本与本文件已删除；`Docs/rejected-approaches.md` #17 的「证据」列仍写着该脚本路径——本次 apply 的写域被限定在本 change 目录与产品/测试代码内，未改该文件；归档时可顺手把那一格标注为「脚本已随 browser-headless-panel 退役」。
 - **守卫**：`test/integration/browser_worker_test.dart` 的 bring-to-front 源码扫描保留；新增断言 **`BrowserHost.launch` 作用域** `headless=True`（把 launch 改回 False 即红；注意 probe 分支本就有 headless=True，断言必须限定到 launch 而非全文件子串，否则改回 False 仍绿）。放置族旧单元用例随机制删除而移除（spec delta REMOVED 授权，非删失败测试凑绿）。
 
 ### D2 — 截图按 handle 路由（复用 memberHandle），且不隐式开会话
@@ -96,9 +97,37 @@ headless 仍起 Edge 进程。`AssignProcessToJobObject` 在宿主已在 job 内
 - 任务序（对抗验证 C8 纠正执行序）：headless spike → worker 翻转/删放置族（含探针退役）→ **worker 截图命令** → **C++ 删减/截图 export/测试**（截图测试依赖 worker 截图命令先在）→ Dart 桥/配置/RPC → web 浮窗 → 孤儿清理 → live 重验 → 文档/spec 同步（含归档时重写 browser-tool Purpose）。
 - 回退：整批 revert。无数据迁移。
 - 验证分层：C++ ctest、worker 单元/集成（源码扫描 + launch 作用域 headless 断言）、web vitest + puppeteer、无头核心 live（真模型 + 页面截图视觉验收）。DLL 先 sync 再全量 VM 测试。
+- **归档同步提醒（任务 9.5，必须做）**：应用 Requirements delta 之外，**显式重写** `openspec/specs/browser-tool/spec.md` 的 `## Purpose` —— 去掉 user-visible/headed 描述、把 in-app page display 移出 out-of-scope。openspec delta 只同步 `## ADDED/MODIFIED/REMOVED Requirements` 块，没有 Purpose 载体；不重写会留下 Purpose ↔ Requirements 自相矛盾。
 
 ## Open Questions
 
-- headless spike 在用户实际站点的结果（含 denial/follow-tab，apply 第一步实测回填）。
-- 截图配置键最终缺省与范围（spike 实测定，落 configuration.md；quality 范围 1–100 已定）。
-- 群成员 handle 路由专项测试（两成员不串、组id 路由被拒）apply 时实测。
+- **已回填（任务 1.1 spike，2026-11-29，全程 headless 实测）**：无头判别通过。msedge
+  `headless=True` 启动 384ms；全程用 EnumWindows 数浏览器后代进程的可见
+  `Chrome_WidgetWin_1` 窗口 = **0**（结构上无 OS 窗口）。navigate/click/type/snapshot
+  在真实站点可用：bing.com 在本机 302 到 **cn.bing.com**（首页 `innerText` 只有 23
+  字符，但 `#sb_form_q` 可 fill；**可见的提交控件是 `#search_icon`——`#sb_form_go`
+  存在但不可见，点击等待 20s 超时**，live 用例必须按此给模型选择器提示）；代表性站点
+  python.org navigate + snapshot（3901 字符）+ 原地链接点击 → `/downloads/`（20572
+  字符）均正常。
+- **已回填（1.1）**：`page.screenshot(type='jpeg', quality=..., full_page=False)` 参数
+  形态成立——返回 `ffd8` JPEG、尺寸 = 视口（实测默认视口 **1280x720**）；结果页字节数
+  q30/q60/q90 = 48.8KB/84.4KB/206.7KB；PIL 降采样到 960/640/320 宽 =
+  49.5KB/23.7KB/7.6KB。`full_page=True` 也被接受（1300x1440, 112KB），产品只用视口。
+  **据此定缺省：quality=60、max_width=1280（= Playwright 默认视口宽，默认不降采样）、
+  interval_ms=1000**；合法范围：quality 1–100（JPEG 硬限）；max_width = 正整数（≥1，
+  大于视口宽即不降采样）；interval_ms ≥250（4 帧/秒的预览下限，spike 取舍）。
+- **已回填（1.1）**：download 拒绝 / permission 拒绝 / follow-new-tab 在 headless 下
+  不变——`<a download>`（data: 与真实 HTTP `Content-Disposition` 两种）都触发 download
+  事件，`cancel()` 后 `failure()=='canceled'` 且无文件落盘；https 安全上下文下
+  `grant_permissions([])` 使 notifications/geolocation 的 permission state 都是
+  `denied`；`target=_blank` 点击与 `setTimeout(1500ms)` 后的 `window.open` 都产生 page
+  事件（后者从 click 返回到 page 事件实测 1527ms，落在 5s 上界内）且新页可 snapshot。
+- **已回填（apply 实测，任务 5.5/5.6/4.3/6.5）**：群成员 handle 路由专项实测通过——
+  单测 `browserScreenshotHandle`：`{groupId:G, memberId:m1}` → `G::m1`（与
+  `GroupMember.memberHandle` 同一函数）、缺身份 → `sessionId`；集成测试（真 WS + 假
+  sidecar）：两成员分别收到 `G::m1`/`G::m2` 且响应 `image`/`url` 互不串，**按组 id
+  （无 groupId/memberId）路由到 `G` 时 sidecar 回 `no_session`、核心转成可归因
+  `-32603`（handle "G"）而不是空白页**；C++ 测试：两个 context 各自截图不串、从未开过
+  会话的 ctx 回 `no_session` 且 `has_session` 保持 false（证明没有隐式 open），对照组
+  `browser_snapshot` 仍会显式开会话；web e2e：群成员卡的浮窗请求参数实测为
+  `{sessionId:"g-1", groupId:"g-1", memberId:"m1"}`。

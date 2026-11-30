@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
+#include <map>
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -15,6 +16,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <tlhelp32.h>
 #endif
 
 using json = nlohmann::json;
@@ -187,12 +189,75 @@ static bool worker_running() {
   return code == STILL_ACTIVE;
 }
 
+// change browser-headless-panel D7：按 parent 关系回收 worker 的**整棵进程树**。
+//
+// headless 仍然起 Edge 进程，而 Edge 是 python worker 的孙进程。当宿主自己已经在一个
+// job 里时 `AssignProcessToJobObject` 会失败（g_in_job=false）：此时
+// `TerminateJobObject` 无效，只杀 python 会留下 Edge 子/孙进程成为孤儿（台账 #9 的
+// 孙进程拓扑）。所以这里用 Toolhelp 快照按 ParentProcessID 收集整棵树，再从最深的
+// 一层往上 TerminateProcess —— 不依赖 job，in_job 两种路径都做同一次兜底清扫。
+//
+// 只在停我们**自己的** worker 时调用；快照与 OpenProcess 之间理论上存在 PID 复用
+// 窗口（毫秒级、且目标是我们刚死的 worker 的后代），按“先收集再深到浅”执行把窗口
+// 压到最小。
+static void terminate_descendant_processes_impl(DWORD root_pid, int* terminated_out) {
+  if (root_pid == 0) return;
+  std::map<DWORD, std::vector<DWORD>> children;
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return;
+  PROCESSENTRY32W entry = {};
+  entry.dwSize = sizeof(entry);
+  if (Process32FirstW(snapshot, &entry)) {
+    do {
+      children[entry.th32ParentProcessID].push_back(entry.th32ProcessID);
+    } while (Process32NextW(snapshot, &entry));
+  }
+  CloseHandle(snapshot);
+
+  std::vector<DWORD> descendants;
+  std::vector<DWORD> frontier{root_pid};
+  while (!frontier.empty()) {
+    const DWORD parent = frontier.back();
+    frontier.pop_back();
+    const auto it = children.find(parent);
+    if (it == children.end()) continue;
+    for (const DWORD child : it->second) {
+      descendants.push_back(child);
+      frontier.push_back(child);
+    }
+  }
+  if (descendants.empty()) return;
+  LOG_INFO("browser: terminating " + std::to_string(descendants.size()) +
+           " descendant process(es) of the worker (orphan sweep)");
+  int terminated = 0;
+  // BFS 顺序是父先于子；倒序即“先杀最深的一层”，父进程不会在子进程之前消失。
+  for (auto it = descendants.rbegin(); it != descendants.rend(); ++it) {
+    HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, *it);
+    if (process == nullptr) continue;
+    TerminateProcess(process, 1);
+    WaitForSingleObject(process, 1000);
+    CloseHandle(process);
+    ++terminated;
+  }
+  if (terminated_out != nullptr) *terminated_out = terminated;
+}
+
+static void terminate_descendant_processes(DWORD root_pid) {
+  terminate_descendant_processes_impl(root_pid, nullptr);
+}
+
 static void stop_worker() {
   g_alive = false;
   if (g_stdin_wr) { CloseHandle(g_stdin_wr); g_stdin_wr = nullptr; }  // EOF -> worker exits
   if (g_stderr_thread.joinable()) g_stderr_thread.join();
-  if (g_proc && g_in_job) { TerminateJobObject(g_job, 1); }
-  else if (g_proc) { TerminateProcess(g_proc, 1); }
+  if (g_proc) {
+    // D7：先扫整棵后代树（Edge 子/孙进程）。in_job=false 时这是一条路径唯一有效的
+    // 回收；in_job=true 时 job 本来能杀，但先扫一遍是幂等兜底（外部强杀 worker 后
+    // job 里的 Edge 也可能已经脱离）。
+    terminate_descendant_processes(GetProcessId(g_proc));
+    if (g_in_job) { TerminateJobObject(g_job, 1); }
+    else { TerminateProcess(g_proc, 1); }
+  }
   if (g_proc) { WaitForSingleObject(g_proc, 2000); CloseHandle(g_proc); g_proc = nullptr; }
   if (g_stdout_rd) { CloseHandle(g_stdout_rd); g_stdout_rd = nullptr; }
   if (g_stderr_rd) { CloseHandle(g_stderr_rd); g_stderr_rd = nullptr; }
@@ -202,10 +267,10 @@ static void stop_worker() {
 
 // Process-exit cleanup for the persistent worker: if the long-lived stderr drain
 // thread is never joined, its std::thread static destructor at DLL-unload calls
-// std::terminate (or, if the worker's headed Edge lingers, blocks the process
+// std::terminate (or, if the worker's headless Edge lingers, blocks the process
 // exit). The atexit handler closes the worker's stdin (worker exits) and joins
-// the drain thread so the process terminates cleanly (measured: a headed-browser
-// sidecar test hung on exit without this).
+// the drain thread so the process terminates cleanly (measured: a browser sidecar
+// test hung on exit without this).
 static void shutdown_worker_atexit() { stop_worker(); }
 
 static void stderr_drain(HANDLE hPipe) {
@@ -261,63 +326,6 @@ static bool read_response(std::string& out) {
   }
 }
 
-// Task 12.13: the AliasAgent window's own rect, so the worker can place the
-// headed browser with that in mind. Keeping the browser user-visible (spec L6)
-// while never bringing it to front (spec L30-31) is the whole point.
-//
-// Numbers: an earlier revision cited "237 frames, only 10.5% showed the app".
-// The round-8 adversarial review showed that measurement has no surviving
-// artifacts (its sub-counts did not even add up), so it is NOT restated.
-//
-// PROVENANCE, corrected by the round-10 review: the figure this comment used to
-// quote -- "max occlusion 2%, app's left >= 1254px" -- comes from the build
-// BEFORE the physical/logical pixel fix, whose real window was 1580,20 1600x1125
-// (right edge 3180 > 2560 screen = 620px off-screen), and whose 1254px was a
-// DPI-virtualized reading. The SHIPPED placement, same ruler: app 12,12 1600x900
-// vs browser 1264,16 1280x900 -> overlap 348x896 = 311,808px2 = 21.65% of the app,
-// app's left 1252px visible (task 12.15 accepted that overlap on purpose).
-//
-// Returns "L,T,W,H", or "" when the window is not found. NOTE (round-10 review):
-// an empty rect does NOT mean "no placement" -- the worker then still applies its
-// own right-anchored full-size "normal" placement (compute_window_bounds(None,
-// work_area) returns one) and logs the overlap rationale. The only thing skipped
-// is the CDP re-pin, which returns early on a null --app-rect.
-static std::string app_window_rect() {
-#ifdef _WIN32
-  struct Ctx {
-    DWORD pid;
-    RECT rect;
-    bool found;
-  };
-  RECT zero = {0, 0, 0, 0};
-  Ctx ctx{GetCurrentProcessId(), zero, false};
-  EnumWindows(
-      [](HWND hwnd, LPARAM lp) -> BOOL {
-        Ctx* c = reinterpret_cast<Ctx*>(lp);
-        DWORD pid = 0;
-        GetWindowThreadProcessId(hwnd, &pid);
-        if (pid != c->pid) return TRUE;
-        char cls[64] = {0};
-        if (GetClassNameA(hwnd, cls, sizeof(cls) - 1) == 0) return TRUE;
-        if (std::string(cls) != "FLUTTER_RUNNER_WIN32_WINDOW") return TRUE;
-        RECT r = {0, 0, 0, 0};
-        if (!GetWindowRect(hwnd, &r)) return TRUE;
-        if (r.right - r.left <= 0 || r.bottom - r.top <= 0) return TRUE;
-        c->rect = r;
-        c->found = true;
-        return FALSE;  // stop at the first match
-      },
-      reinterpret_cast<LPARAM>(&ctx));
-  if (!ctx.found) return "";
-  char buf[96];
-  std::snprintf(buf, sizeof(buf), "%ld,%ld,%ld,%ld", ctx.rect.left, ctx.rect.top,
-                ctx.rect.right - ctx.rect.left, ctx.rect.bottom - ctx.rect.top);
-  return std::string(buf);
-#else
-  return "";
-#endif
-}
-
 static bool start_worker() {
   stop_worker();
   LOG_INFO("browser: starting persistent worker");
@@ -371,16 +379,7 @@ static bool start_worker() {
   }
 
   std::string script = resolve_script_path();
-  // Task 12.13: tell the worker where our window is so it can place the headed
-  // browser clear of it. If the rect is empty the flag is omitted; the worker
-  // still places the window itself (right-anchored, full-size) -- it does NOT fall
-  // back to Playwright's default (round-10 review corrected this comment).
   std::vector<std::string> worker_argv{python_bin, script};
-  const std::string app_rect = app_window_rect();
-  if (!app_rect.empty()) {
-    worker_argv.push_back("--app-rect=" + app_rect);
-    LOG_INFO("browser: app window rect " + app_rect);
-  }
   std::string args = subprocess::build_command_line(worker_argv);
   std::vector<char> cmd_buf(args.begin(), args.end());
   cmd_buf.push_back('\0');
@@ -412,7 +411,7 @@ static bool start_worker() {
   g_stderr_thread = std::thread(stderr_drain, hStdErrRd);
   // Ensure the persistent worker + drain thread are torn down at process exit,
   // otherwise the joinable std::thread static destructor blocks/terminates the
-  // process (measured: a headed-browser test hung on exit before this).
+  // process (measured: a browser-sidecar test hung on exit before this).
   static bool atexit_registered = false;
   if (!atexit_registered) {
     atexit_registered = true;
@@ -554,6 +553,54 @@ static std::string run_browser_op(const json& cmd, std::string& out_err) {
   return run_browser_op_locked(cmd, out_err);
 }
 
+// ============================================================================
+// Screenshot (change browser-headless-panel)
+//
+// Routing / worker-lifecycle lock / generation accounting MIRROR
+// run_browser_op_locked above, with ONE deliberate semantic difference: it NEVER
+// opens a browser session. A screenshot of a context with no live browser session
+// must fail visibly (dead:true / code=no_session) rather than implicitly opening a
+// blank page — the on-demand panel polls this channel, and a blank page would
+// masquerade as "the page". That is why this path does NOT reuse the need_open
+// auto-open branch of browser_snapshot.
+//
+// 调用方必须持有 g_lifecycle_mutex。
+static std::string run_browser_screenshot_locked(const json& cmd, std::string& out_err) {
+  (void)out_err;
+  context::Context& ctx = context::Context::current();
+  const std::string ctx_name = ctx.name();
+  const context::BrowserSessionState state = ctx.browser_state();
+  auto no_session = [&](const std::string& why) {
+    json resp;
+    resp["ok"] = false;
+    resp["dead"] = true;
+    resp["needs_relaunch"] = true;
+    resp["code"] = "no_session";
+    resp["error"] = "screenshot: no live browser session for context '" + ctx_name +
+                    "' (" + why + ") - open a browser session with a browser tool "
+                    "first; screenshot never opens one";
+    LOG_WARN("browser: screenshot rejected for '" + ctx_name + "': " + why);
+    return resp.dump();
+  };
+  if (!state.has_session) {
+    return no_session("this context never opened a browser session");
+  }
+  if (!worker_alive_locked()) {
+    return no_session("worker not running");
+  }
+  if (state.generation != g_worker_generation.load(std::memory_order_acquire)) {
+    return no_session("stale worker generation");
+  }
+  json with_ctx = cmd;
+  with_ctx["ctx"] = ctx_name;  // ctx wins over any user-supplied key
+  return send_command_locked(with_ctx);
+}
+
+static std::string run_browser_screenshot(const json& cmd, std::string& out_err) {
+  std::lock_guard<std::mutex> life(g_lifecycle_mutex);
+  return run_browser_screenshot_locked(cmd, out_err);
+}
+
 // Test hook: tear down the persistent worker and reset this context's session
 // state: - was_started=false -> fresh state (the next op is a session startup).
 //   - was_started=true  -> simulate a session that HAD started then died (the next
@@ -570,6 +617,17 @@ void reset_session(bool was_started) {
     ctx.clear_browser_session();
   }
   ctx.set_allow_reopen(false);
+}
+
+// Test hook (change browser-headless-panel D7): run the SAME orphan sweep
+// stop_worker uses against an arbitrary root process and report how many
+// descendants it terminated. It exists so the in_job=false path can be verified
+// on a machine where the sidecar's own job happens to succeed (where closing the
+// job would mask whether the sweep works).
+int sweep_descendants_for_tests(unsigned long root_pid) {
+  int terminated = 0;
+  terminate_descendant_processes_impl(static_cast<DWORD>(root_pid), &terminated);
+  return terminated;
 }
 
 // 销毁上下文时关闭它的浏览器会话：子进程已死时只清本地记录，不为了清理重启进程。
@@ -609,10 +667,24 @@ static std::string run_browser_op(const json& cmd, std::string& out_err) {
   return "";
 }
 
+// Screenshot shares the same unsupported-platform degradation (declared so the
+// public entry points compile on every platform).
+static std::string run_browser_screenshot(const json& cmd, std::string& out_err) {
+  (void)cmd;
+  out_err = "browser tools not supported on this platform";
+  return "";
+}
+
 // Test hook: no-op on non-Windows (browser tool unsupported here). Declared in
 // browser.h so the test executable links on every platform.
 void reset_session(bool was_started) {
   (void)was_started;
+}
+
+// Test hook: the orphan sweep is Windows-only; nothing to sweep elsewhere.
+int sweep_descendants_for_tests(unsigned long root_pid) {
+  (void)root_pid;
+  return 0;
 }
 
 // Dispose hook: nothing to close on non-Windows; only local bookkeeping remains.
@@ -702,7 +774,10 @@ std::string browser_available() {
 #endif
 }
 
-static std::string browser_op_body(const char* request_json, const char* cmd) {
+using BrowserOpRunner = std::string (*)(const json&, std::string&);
+
+static std::string browser_op_body(const char* request_json, const char* cmd,
+                                   BrowserOpRunner runner) {
 #ifdef _WIN32
   json worker_cmd;
   worker_cmd["cmd"] = cmd;
@@ -718,7 +793,7 @@ static std::string browser_op_body(const char* request_json, const char* cmd) {
     }
     worker_cmd["cmd"] = cmd;  // cmd wins over any user-supplied key.
     std::string out_err;
-    std::string resp = run_browser_op(worker_cmd, out_err);
+    std::string resp = runner(worker_cmd, out_err);
     if (!out_err.empty()) {
       json r;
       r["ok"] = false;
@@ -733,22 +808,27 @@ static std::string browser_op_body(const char* request_json, const char* cmd) {
     return r.dump();
   }
 #else
-  (void)request_json; (void)cmd;
+  (void)request_json; (void)cmd; (void)runner;
   return browser_unsupported();
 #endif
 }
 
 std::string browser_navigate(const std::string& request_json) {
-  return browser_op_body(request_json.c_str(), "navigate");
+  return browser_op_body(request_json.c_str(), "navigate", run_browser_op);
 }
 std::string browser_click(const std::string& request_json) {
-  return browser_op_body(request_json.c_str(), "click");
+  return browser_op_body(request_json.c_str(), "click", run_browser_op);
 }
 std::string browser_type(const std::string& request_json) {
-  return browser_op_body(request_json.c_str(), "type");
+  return browser_op_body(request_json.c_str(), "type", run_browser_op);
 }
 std::string browser_snapshot(const std::string& request_json) {
-  return browser_op_body(request_json.c_str(), "snapshot");
+  return browser_op_body(request_json.c_str(), "snapshot", run_browser_op);
+}
+std::string browser_screenshot(const std::string& request_json) {
+  // Mirrors browser_snapshot routing/lock/generation, but the runner never opens
+  // a session (see run_browser_screenshot_locked).
+  return browser_op_body(request_json.c_str(), "screenshot", run_browser_screenshot);
 }
 
 } // namespace browser

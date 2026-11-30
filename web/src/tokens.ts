@@ -84,6 +84,15 @@ export const radii = {
 export const folderPickerHeight = '70dvh';
 
 /**
+ * 浏览器「看页面」浮窗的固定高度（change `browser-headless-panel` 6.3）。
+ *
+ * 与 [folderPickerHeight] 同一形态：固定视口占比（不是 max-height），截图从无到有、
+ * 图像尺寸变化时浮窗高度不跳变。60dvh 比选择框小一档，左右仍露出聊天上下文。
+ * CSS 侧 `index.css` 的 `--height-browser-panel` 必须同值；组件写 `h-browser-panel`。
+ */
+export const browserPanelHeight = '60dvh';
+
+/**
  * 头像尺寸（change `chat-bubbles-avatars` design D7）：取自 `spacingScale`，不新写数字。
  *
  * - 气泡内头像 24 = 正文字阶 `base` 的行高，与单行文本等高；

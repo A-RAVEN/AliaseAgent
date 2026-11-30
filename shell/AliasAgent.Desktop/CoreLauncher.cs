@@ -53,7 +53,8 @@ public static class CoreCommandBuilder
         int port,
         string configPath,
         IReadOnlyDictionary<string, string>? environment = null,
-        string? lockPath = null)
+        string? lockPath = null,
+        bool enableVmService = false)
     {
         if (dart == null) throw new ArgumentNullException(nameof(dart));
         RejectDoubleQuote("仓库根", repoRoot);
@@ -61,15 +62,23 @@ public static class CoreCommandBuilder
         if (lockPath != null) RejectDoubleQuote("单实例锁路径", lockPath);
 
         var portText = port.ToString(CultureInfo.InvariantCulture);
-        var arguments = new List<string>
+        var arguments = new List<string> { "run" };
+        if (enableVmService)
         {
-            "run",
+            // 实测（change `core-health-watchdog` 任务 2.1，`dart run --help` + 实起进程）：
+            // `--enable-vm-service=0` 放在 `run` 之后可用，端口 0 = 自动端口、只绑 localhost。
+            // 它让核心有一个**独立于主 isolate 的** VM service 线程，假死时才有第 3 级证据。
+            arguments.Add("--enable-vm-service=0");
+        }
+
+        arguments.AddRange(new[]
+        {
             CoreScriptRelative,
             "--port",
             portText,
             "--config",
             configPath,
-        };
+        });
         if (lockPath != null)
         {
             arguments.Add("--lock");
@@ -95,16 +104,18 @@ public static class CoreCommandBuilder
         var trailing = lockPath == null
             ? Array.Empty<string>()
             : new[] { "--lock", QuoteIfNeeded(lockPath) };
-        var inner = QuoteIfNeeded(dart.Path) + " " +
-                    string.Join(" ", new[]
-                    {
-                        "run",
-                        CoreScriptRelative,
-                        "--port",
-                        portText,
-                        "--config",
-                        QuoteIfNeeded(configPath),
-                    }.Concat(trailing));
+        var batchArguments = new List<string> { "run" };
+        if (enableVmService) batchArguments.Add("--enable-vm-service=0");
+        batchArguments.AddRange(new[]
+        {
+            CoreScriptRelative,
+            "--port",
+            portText,
+            "--config",
+            QuoteIfNeeded(configPath),
+        });
+        batchArguments.AddRange(trailing);
+        var inner = QuoteIfNeeded(dart.Path) + " " + string.Join(" ", batchArguments);
         var commandLine = "/C \"" + inner + "\"";
         return new CoreCommand
         {
@@ -245,22 +256,31 @@ public sealed class CoreLauncher
     private readonly TimeSpan _killTimeout;
     private readonly List<Task> _pumps = new();
     private bool _stopRequested;
+    private CoreOutputDrain? _drain;
 
     public CoreLauncher(
         CoreCommand command,
         Action<string> log,
         Func<int, TimeSpan, CancellationToken, Task<bool>>? gracefulStop = null,
         TimeSpan? gracefulStopTimeout = null,
-        TimeSpan? killTimeout = null)
+        TimeSpan? killTimeout = null,
+        CoreOutputDrain? drain = null)
     {
         Command = command;
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _gracefulStop = gracefulStop;
         _gracefulStopTimeout = gracefulStopTimeout ?? TimeSpan.FromMilliseconds(5000);
         _killTimeout = killTimeout ?? TimeSpan.FromMilliseconds(5000);
+        _drain = drain;
     }
 
     public CoreCommand Command { get; }
+
+    /// <summary>
+    /// 核心输出的排水器（任务 6.1）：读取线程只入队，写盘在专用后台线程。
+    /// 只有 `Start()` 之后才非 null（测试可注入慢消费 / 抛错落点）。
+    /// </summary>
+    public CoreOutputDrain? Drain => _drain;
 
     /// <summary>已启动的子进程（未启动为 null）。</summary>
     public Process? Process { get; private set; }
@@ -318,6 +338,9 @@ public sealed class CoreLauncher
 
         Process = process;
         _log($"[shell] 核心 pid={process.Id}");
+        // 排水链路（任务 6.1）：读线程只解码 + 入队；写盘在专用后台线程。
+        // 生产落点 = 壳日志；测试可注入慢消费 / 抛错落点。
+        _drain ??= new CoreOutputDrain(_log, selfLog: _log);
         _pumps.Add(PumpAsync(process.StandardOutput.BaseStream, "out"));
         _pumps.Add(PumpAsync(process.StandardError.BaseStream, "err"));
         return process;
@@ -342,6 +365,7 @@ public sealed class CoreLauncher
         {
             report.Exited = true;
             report.ExitCode = TryGetExitCode(process);
+            await FinishDrainAsync().ConfigureAwait(false);
             return report;
         }
 
@@ -370,6 +394,7 @@ public sealed class CoreLauncher
             report.Exited = true;
             report.ExitCode = TryGetExitCode(process);
             _log($"[shell] 核心已礼停退出（pid={SafePid(process)}，exit={report.ExitCode}）");
+            await FinishDrainAsync().ConfigureAwait(false);
             return report;
         }
 
@@ -390,6 +415,7 @@ public sealed class CoreLauncher
             report.Exited = true;
             report.ExitCode = TryGetExitCode(process);
             _log($"[shell] 进程树已终止（pid={SafePid(process)}）");
+            await FinishDrainAsync().ConfigureAwait(false);
             return report;
         }
 
@@ -397,7 +423,29 @@ public sealed class CoreLauncher
         report.StillRunningPid = SafePid(process);
         _log($"[shell] 未能终止核心（pid={SafePid(process)}，礼停上限={_gracefulStopTimeout.TotalMilliseconds}ms，" +
              $"杀树确认上限={_killTimeout.TotalMilliseconds}ms）：按极端兜底退出");
+        await FinishDrainAsync().ConfigureAwait(false);
         return report;
+    }
+
+    /// <summary>
+    /// 停机收尾：把排水器里剩下的行写完再关。**不**因写盘慢卡住停机（有上限）。
+    /// </summary>
+    private async Task FinishDrainAsync()
+    {
+        var drain = _drain;
+        if (drain == null) return;
+        _drain = null;
+        try
+        {
+            await drain.FlushAsync(TimeSpan.FromMilliseconds(_killTimeout.TotalMilliseconds))
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            // 排空失败不影响停机结论。
+        }
+
+        drain.Dispose();
     }
 
     private static async Task<bool> WaitForExitAsync(Process process, TimeSpan timeout)
@@ -428,21 +476,31 @@ public sealed class CoreLauncher
                 if (read == 0) break;
                 foreach (var line in decoder.Push(buffer, 0, read))
                 {
-                    LastOutputLine = line;
-                    _log($"[core:{channel}] {line}");
+                    Publish(line, channel);
                 }
             }
 
             foreach (var line in decoder.Flush())
             {
-                LastOutputLine = line;
-                _log($"[core:{channel}] {line}");
+                Publish(line, channel);
             }
         }
         catch (Exception e)
         {
             _log($"[shell] 读取核心 {channel} 输出失败：{e.Message}");
         }
+    }
+
+    /// <summary>
+    /// 一行输出：先更新「最后一行」（启动失败对话框要它，与写盘速度无关），再**入队**。
+    ///
+    /// 这里 MUST NOT 直接写日志：写盘慢会把读取线程拖住，管道写满后核心的 print 就堵死
+    /// 事件循环 —— 那正是 2026-11-29 假死的候选机制之一（D5 要消类而不是缓解）。
+    /// </summary>
+    private void Publish(string line, string channel)
+    {
+        LastOutputLine = line;
+        _drain?.Enqueue($"[core:{channel}] {line}");
     }
 
     private static int? TryGetExitCode(Process process)

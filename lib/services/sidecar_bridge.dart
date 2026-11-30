@@ -77,6 +77,7 @@ typedef BrowserNavigateDart = Pointer<Utf8> Function(Pointer<Utf8> handle, Point
 typedef BrowserClickDart = Pointer<Utf8> Function(Pointer<Utf8> handle, Pointer<Utf8> requestJson);
 typedef BrowserTypeDart = Pointer<Utf8> Function(Pointer<Utf8> handle, Pointer<Utf8> requestJson);
 typedef BrowserSnapshotDart = Pointer<Utf8> Function(Pointer<Utf8> handle, Pointer<Utf8> requestJson);
+typedef BrowserScreenshotDart = Pointer<Utf8> Function(Pointer<Utf8> handle, Pointer<Utf8> requestJson);
 typedef RunCommandDart = Pointer<Utf8> Function(Pointer<Utf8> handle, Pointer<Utf8> requestJson);
 typedef WriteFileDart = Pointer<Utf8> Function(Pointer<Utf8> handle, Pointer<Utf8> requestJson);
 typedef EditFileDart = Pointer<Utf8> Function(Pointer<Utf8> handle, Pointer<Utf8> requestJson);
@@ -233,6 +234,15 @@ abstract class ISidecar {
   Future<String> browserClick(String handle, String requestJson);
   Future<String> browserType(String handle, String requestJson);
   Future<String> browserSnapshot(String handle, String requestJson);
+
+  /// 浏览器按需截图（change `browser-headless-panel`）：把该 handle 对应 context 的
+  /// 活跃页截成内联 base64 JPEG。与 [browserSnapshot] 同一条 worker isolate / FFI 路径
+  /// （handle 首参、同一把 sidecar worker 生命周期锁与代次），但**不隐式开浏览器会话**：
+  /// 无存活会话时返回可归因的 `{ok:false,dead:true,code:"no_session",...}`。
+  ///
+  /// `requestJson` 形态：`{"quality":1..100,"maxWidth":N}`（可省略；省略时由核心按配置
+  /// 缺省填入，MUST NOT 在这里写死默认值）。
+  Future<String> browserScreenshot(String handle, String requestJson);
 
   // Command tool (add-command-tool).
   Future<String> runCommand(String handle, String requestJson);
@@ -964,6 +974,12 @@ class SidecarBridge implements ISidecar {
           onTimeout:
               '{"ok":false,"error":"browser_snapshot timed out","dead":true}');
 
+  @override
+  Future<String> browserScreenshot(String handle, String requestJson) =>
+      _workerTool(handle, requestJson, 'browser_screenshot', const Duration(seconds: 120),
+          onTimeout:
+              '{"ok":false,"error":"browser_screenshot timed out","dead":true}');
+
   // -- command tool (add-command-tool) --
 
   @override
@@ -1064,6 +1080,11 @@ class SidecarBridge implements ISidecar {
             case 'browser_snapshot':
               final fn = lib.lookupFunction<SetWorkspaceNative, BrowserSnapshotDart>(
                   'browser_snapshot');
+              resultPtr = fn(handlePtr, ptr!);
+              break;
+            case 'browser_screenshot':
+              final fn = lib.lookupFunction<SetWorkspaceNative, BrowserScreenshotDart>(
+                  'browser_screenshot');
               resultPtr = fn(handlePtr, ptr!);
               break;
             case 'run_command':

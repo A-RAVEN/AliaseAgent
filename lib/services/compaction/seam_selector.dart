@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../core/model_stall_watch.dart';
 import '../../models/agent_type_config.dart';
 import '../../models/message.dart';
 import '../provider_resolver.dart';
@@ -126,6 +127,13 @@ class ModelSeamSelector implements SeamSelector {
 
     var text = StringBuffer();
     int doneCode = 0;
+    // 分缝请求也是一种「在途模型请求」（用途归到「摘要」这一族）：上游无声不断连时
+    // 这行 WARN 要能点名它，而不是只看到「压缩很慢」（change `core-health-watchdog` 4.1）。
+    final stallTicket = ModelStallWatch.instance.begin(
+      provider: config.provider,
+      model: config.model,
+      purpose: kModelStallPurposeSummary,
+    );
     try {
       await _sidecar.sendMessage(
         handle: sessionId ?? '',
@@ -138,9 +146,13 @@ class ModelSeamSelector implements SeamSelector {
         toolsJson: '[]',
         thinkingMode: 'summary', // summary profile: thinking disabled, no max_tokens sent
         thinkingEffort: '',
-        onChunk: (t) => text.write(t),
+        onChunk: (t) {
+          stallTicket.noteBytes(t.length);
+          text.write(t);
+        },
         onToolCall: (_) {},
         onDone: (code, err, stop, inTok, outTok) {
+          stallTicket.end();
           doneCode = code;
         },
       );
@@ -148,6 +160,8 @@ class ModelSeamSelector implements SeamSelector {
     } catch (_) {
       _memo[key] = const [];
       return;
+    } finally {
+      stallTicket.end();
     }
 
     if (doneCode != 0) {

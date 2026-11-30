@@ -2050,6 +2050,205 @@ await run('侧栏用户头像：换头像走 profile.save 带路径；恢复默�
 });
 
 // ---------------------------------------------------------------------------
+// change `browser-headless-panel` 6.5：浏览器工具卡的「看页面」入口与应用内浮窗
+// （真实渲染）：折叠态仍是严格单行 24px、非浏览器卡没有入口、点入口开浮窗并轮询、
+// 群成员卡按 groupId+memberId 发 RPC、关浮窗停拉、失败显示可归因错误态。
+// ---------------------------------------------------------------------------
+
+const BROWSER_PANEL_SCENARIO = {
+  sessions: [
+    {
+      id: 's-browser',
+      title: '浏览器用例会话',
+      agentType: 'general',
+      parentSessionId: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ],
+  messages: [
+    {
+      id: 'a-browser',
+      role: 'assistant',
+      content: '我看一下页面。',
+      sessionId: 's-browser',
+      toolCalls: [
+        {
+          id: 'tool-nav',
+          name: 'browser_navigate',
+          input: { url: 'https://example.test/' },
+          status: 'done',
+          result: '{"ok":true}',
+        },
+        {
+          id: 'tool-read',
+          name: 'read_file',
+          input: { path: 'a.txt' },
+          status: 'done',
+          result: '{"ok":true}',
+        },
+      ],
+    },
+    {
+      id: 'a-member',
+      role: 'assistant',
+      content: '',
+      sessionId: 'g-1',
+      author: 'm1',
+      toolCalls: [
+        {
+          id: 'tool-member',
+          name: 'browser_click',
+          input: { selector: '#go' },
+          status: 'done',
+          result: '{"ok":true}',
+        },
+      ],
+    },
+  ],
+  browserScreenshotIntervalMs: 250,
+};
+
+await run('浏览器卡「看页面」：折叠 24px、入口只给 browser_*、浮窗渲染 + 群成员路由 + 关窗停拉', async () => {
+  const page = await openPage(BROWSER_PANEL_SCENARIO);
+  try {
+    await page.waitForSelector('[data-testid="tool-card"]', { timeout: 15000 });
+    const cards = await page.$$eval('[data-testid="tool-card"]', (nodes) =>
+      nodes.map((node) => ({
+        tool: node.querySelector('span')?.textContent ?? '',
+        collapsed: node.dataset.collapsed,
+        height: node.getBoundingClientRect().height,
+        hasView: node.querySelector('[data-testid="tool-card-view-page"]') !== null,
+        viewIsSecondButton:
+          node.querySelectorAll('button')[1]?.dataset.testid === 'tool-card-view-page',
+      })),
+    );
+    obs('浏览器用例工具卡', cards);
+    assert(cards.length === 3, `应有 3 张工具卡，实测 ${cards.length}`);
+
+    const byTool = new Map(cards.map((card) => [card.tool, card]));
+    const nav = byTool.get('browser_navigate');
+    const read = byTool.get('read_file');
+    const member = byTool.get('browser_click');
+    assert(nav !== undefined && read !== undefined && member !== undefined,
+      `三张卡必须都在：${JSON.stringify(cards.map((c) => c.tool))}`);
+    for (const card of cards) {
+      assert(card.collapsed === 'true', `${card.tool} 默认必须折叠`);
+      assertNumber(card.height, 24, `${card.tool} 折叠卡高度`, 0.01);
+    }
+    assert(nav.hasView, 'browser_navigate 卡必须有「看页面」入口');
+    assert(member.hasView, '群成员 browser_click 卡必须有「看页面」入口');
+    assert(read.hasView === false, 'read_file 卡 MUST NOT 有「看页面」入口');
+    assert(nav.viewIsSecondButton,
+      '折叠开关必须仍是卡内第一个 button（既有 e2e 靠 [data-testid=tool-card] button 点它）');
+
+    // 点单聊浏览器卡的入口 → 应用内浮窗出现并渲染出真实 <img data:image/jpeg;base64,…>。
+    const viewButtons = await page.$$('[data-testid="tool-card-view-page"]');
+    obs('「看页面」入口数量（browser_navigate + 群成员 browser_click）', viewButtons.length);
+    assert(viewButtons.length === 2,
+      `入口只该出现在两张浏览器卡上，实测 ${viewButtons.length} 个`);
+    await viewButtons[0].click();
+    await page.waitForSelector('[data-testid="browser-screenshot-panel"]', { timeout: 8000 });
+    await page.waitForSelector('[data-testid="browser-screenshot-image"]', { timeout: 8000 });
+    const firstImage = await page.$eval(
+      '[data-testid="browser-screenshot-image"]',
+      (node) => ({ src: node.getAttribute('src') ?? '', w: node.getBoundingClientRect().width }),
+    );
+    obs('浮窗图像', { prefix: firstImage.src.slice(0, 32), width: firstImage.w });
+    assert(firstImage.src.startsWith('data:image/jpeg;base64,'),
+      `浮窗必须显示 core 回的 JPEG data URL，实测前缀「${firstImage.src.slice(0, 40)}」`);
+    assert(firstImage.w > 0, '浮窗图像必须有真实宽度（不是 0 尺寸占位）');
+
+    // 单聊：RPC 只带 sessionId（不带 groupId/memberId）。
+    const singleCalls = await page.evaluate(() =>
+      window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')),
+    );
+    const singleParams = JSON.parse(singleCalls.at(-1).slice('browser.screenshot:'.length));
+    obs('单聊截图 RPC 参数', singleParams);
+    assert(singleParams.sessionId === 's-browser', '单聊必须按 sessionId 路由');
+    assert(!('groupId' in singleParams) && !('memberId' in singleParams),
+      '单聊不该带成员身份');
+
+    // 轮询：250ms 间隔下等一会必须有第二帧。
+    await page.waitForFunction(
+      () =>
+        window.__harness
+          .calls()
+          .filter((call) => call.startsWith('browser.screenshot:')).length >= 2,
+      { timeout: 5000 },
+    );
+    const polledCount = await page.evaluate(() =>
+      window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')).length,
+    );
+    obs('浮窗打开期间的截图请求数', polledCount);
+    assert(polledCount >= 2, `浮窗必须按间隔轮询（实测 ${polledCount} 次）`);
+
+    // 关浮窗 → 停止轮询（浏览器后台继续：这里只断言不再发截图 RPC）。
+    await page.click('[data-testid="browser-screenshot-close"]');
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="browser-screenshot-panel"]') === null,
+      { timeout: 4000 },
+    );
+    const closedCount = await page.evaluate(() =>
+      window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')).length,
+    );
+    await new Promise((done) => setTimeout(done, 700));
+    const afterCloseCount = await page.evaluate(() =>
+      window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')).length,
+    );
+    obs('关窗后请求数', { closedCount, afterCloseCount });
+    assert(afterCloseCount === closedCount,
+      `关浮窗后必须停止轮询（关窗时 ${closedCount}，700ms 后 ${afterCloseCount}）`);
+
+    // 群成员卡：RPC 必须带 sessionId(=组 id) + groupId + memberId。
+    await viewButtons[1].click();
+    await page.waitForSelector('[data-testid="browser-screenshot-panel"]', { timeout: 8000 });
+    await page.waitForFunction(
+      () =>
+        window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')).length >=
+        3,
+      { timeout: 5000 },
+    );
+    const memberCalls = await page.evaluate(() =>
+      window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')),
+    );
+    const memberParams = JSON.parse(memberCalls.at(-1).slice('browser.screenshot:'.length));
+    obs('群成员截图 RPC 参数', memberParams);
+    assert(memberParams.sessionId === 'g-1', '成员卡的 sessionId 必须是组 id');
+    assert(memberParams.groupId === 'g-1', '成员卡必须带 groupId');
+    assert(memberParams.memberId === 'm1', '成员卡必须带 memberId（不许拿组 id 当成员 context 名）');
+  } finally {
+    await page.close();
+  }
+});
+
+await run('浏览器浮窗失败态：截图 RPC 失败必须显示可归因错误，不静默空白', async () => {
+  const page = await openPage({
+    ...BROWSER_PANEL_SCENARIO,
+    browserScreenshotFail: true,
+  });
+  try {
+    await page.waitForSelector('[data-testid="tool-card"]', { timeout: 15000 });
+    const failViewButtons = await page.$$('[data-testid="tool-card-view-page"]');
+    assert(failViewButtons.length === 2,
+      `失败用例也应有 2 个入口，实测 ${failViewButtons.length}`);
+    await failViewButtons[0].click();
+    await page.waitForSelector('[data-testid="browser-screenshot-error"]', { timeout: 8000 });
+    const state = await page.evaluate(() => ({
+      error: document.querySelector('[data-testid="browser-screenshot-error"]')?.innerText ?? '',
+      hasImage: document.querySelector('[data-testid="browser-screenshot-image"]') !== null,
+    }));
+    obs('浮窗失败态', state);
+    assert(state.error.includes('截图失败'), `必须显示错误态，实测「${state.error}」`);
+    assert(state.error.includes('no live browser session'),
+      `错误态必须带可归因原因，实测「${state.error}」`);
+    assert(state.hasImage === false, '失败时不许继续显示图像（不假装有画面）');
+  } finally {
+    await page.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
 
 await browser.close();
 await staticServer.close();

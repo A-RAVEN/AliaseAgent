@@ -13,6 +13,17 @@
 
 export type ToolStatus = 'executing' | 'done' | 'error';
 
+/** 工具卡所属会话的身份（change `browser-headless-panel` 任务 6.1）。
+ *
+ * 单聊：`sessionId`。群成员：`sessionId` = 组 id，另带 `groupId` + `memberId`
+ * （成员事件 payload 已有这两个字段）。「看页面」入口据此发 `browser.screenshot`，
+ * 核心再构造成员句柄（MUST NOT 把组 id 当成员 context 名）。 */
+export interface ToolIdentity {
+  sessionId?: string;
+  groupId?: string;
+  memberId?: string;
+}
+
 export interface ToolCardModel {
   id: string;
   toolName: string;
@@ -20,6 +31,11 @@ export interface ToolCardModel {
   status: ToolStatus;
   result: string | null;
   resultPreview: string | null;
+  /** 所属会话 id（单聊 = 会话 id；群成员卡 = 组 id）。 */
+  sessionId?: string;
+  /** 群成员身份（单聊卡没有这两项）。 */
+  groupId?: string;
+  memberId?: string;
 }
 
 export interface ThinkingCardModel {
@@ -41,6 +57,9 @@ export interface RawMessage {
   isFinal?: boolean;
   /** 附件路径（change `web-management-ui` 2.2）：渲染缩略图要靠 `attachment.read`。 */
   attachments?: string[];
+  /** 消息作者（群成员 id；用户消息 / 单聊为 null）。change `browser-headless-panel`：
+   * 历史消息里的成员工具卡要靠它恢复 memberId（groupId 由消息的 sessionId 给出）。 */
+  author?: string | null;
 }
 
 export interface NormalizedMessage {
@@ -92,8 +111,15 @@ function asStringOrNull(value: unknown): string | null {
  * toolCalls → 工具卡模型（`name` → `toolName`，缺 status 补 `executing`，按 id 去重）。
  *
  * 去重规则：同一个 id 后出现的版本覆盖前面的版本（富化信息比原始形状新）。
+ *
+ * `identity`（change `browser-headless-panel` 6.1）：live 工具事件带事件信封上的
+ * `sessionId`/`groupId`/`memberId`；历史消息带消息自身的 `sessionId` + `author`
+ * （群成员消息 author 非空 ⇒ groupId = sessionId、memberId = author）。
  */
-export function normalizeToolCalls(raw: unknown): ToolCardModel[] {
+export function normalizeToolCalls(
+  raw: unknown,
+  identity?: ToolIdentity,
+): ToolCardModel[] {
   if (!Array.isArray(raw)) return [];
   const byId = new Map<string, ToolCardModel>();
   raw.forEach((entry, index) => {
@@ -109,6 +135,9 @@ export function normalizeToolCalls(raw: unknown): ToolCardModel[] {
       status: asToolStatus(record.status),
       result: asStringOrNull(record.result),
       resultPreview: asStringOrNull(record.resultPreview) ?? asStringOrNull(record.result),
+      sessionId: asStringOrNull(identity?.sessionId) ?? undefined,
+      groupId: asStringOrNull(identity?.groupId) ?? undefined,
+      memberId: asStringOrNull(identity?.memberId) ?? undefined,
     };
     byId.set(id, tool);
   });
@@ -135,12 +164,19 @@ export function normalizeThinking(raw: unknown): ThinkingCardModel[] {
 }
 
 export function normalizeMessage(raw: RawMessage): NormalizedMessage {
+  const sessionId = asStringOrNull(raw.sessionId) ?? undefined;
+  const author = asStringOrNull(raw.author) ?? undefined;
+  // 群成员消息：author 非空 ⇒ 组 id 就是消息的 sessionId，成员 id 是 author。
+  // 单聊消息 author 为 null：cards 只带 sessionId（够路由，不多带假身份）。
+  const identity: ToolIdentity = author
+    ? { sessionId, groupId: sessionId, memberId: author }
+    : { sessionId };
   return {
     id: raw.id,
     role: raw.role,
     content: typeof raw.content === 'string' ? raw.content : '',
     seq: typeof raw.seq === 'number' ? raw.seq : null,
-    toolCalls: normalizeToolCalls(raw.toolCalls),
+    toolCalls: normalizeToolCalls(raw.toolCalls, identity),
     thinking: normalizeThinking(raw.thinking),
     attachments: Array.isArray(raw.attachments)
       ? raw.attachments.filter((path): path is string => typeof path === 'string')
@@ -192,6 +228,11 @@ export function updateToolInMessages(
         status: tool.status,
         result: tool.result,
         resultPreview: tool.resultPreview,
+        // 身份必须一起并进消息：否则「并进消息」之后重新渲染的工具卡会丢掉
+        // sessionId/groupId/memberId，「看页面」入口的路由就错了。
+        sessionId: tool.sessionId,
+        groupId: tool.groupId,
+        memberId: tool.memberId,
       };
     });
     if (!messageChanged) return message;

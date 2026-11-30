@@ -149,7 +149,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?}` | 分页（详见 web-core-shim 文档） |
 | `agent.send` | `{sessionId, text, attachments?}` | `{sessionId, status, finalText, error, metering}`；`attachments` 是 `attachment.upload` 返回的路径数组 |
 | `agent.cancel` | `{sessionId, memberId?}` | `{sessionId, cancelled, reason?, memberId?, reactionChainStopped?}`；组会话按组路由（链运行中停整条链并回 `reactionChainStopped`，成员在链里排队时 `cancelled:false`） |
-| `config.get` | 无 | `{missing, configPath, providers, agentTypes, tools, profile}`；**api_key 永不回显**（只给 hasApiKey）；`profile` = `{avatarPath, userId, identitySeed}`（`identitySeed` 是读取期派生值，不写回配置） |
+| `config.get` | 无 | `{missing, configPath, providers, agentTypes, tools, profile, browser}`；**api_key 永不回显**（只给 hasApiKey）；`profile` = `{avatarPath, userId, identitySeed}`（`identitySeed` 是读取期派生值，不写回配置）；`browser` = `{screenshot: {quality, maxWidth, intervalMs}}`（生效的截图配置，见 [配置](configuration.md)） |
 | `config.save` | `{providers}` | `{config}`；providers 是**整份表**（没提交的现存 provider = 删除），值可带 `api_key`（留空 = 沿用）、`rename_from`（改名级联）、`models` + `discovered_at`（向导写目录） |
 | `profile.save` | `{avatarPath}` | `{profile}`；`avatarPath` **必填字符串**：`''` = 清除、非空 = 设成附件目录内一个真实存在的文件；省略 / null / 其它类型 ⇒ `-32602`。整份配置写回（providers / agent_types 原样保留），不参与运行中 Agent 的装配 |
 | `provider.probe` | `{providerName}` | 探测报告（新增/更新/移除/丢弃/`discovered_at`），成功写回目录 |
@@ -170,6 +170,8 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `attachment.upload` | `{filename, base64}` | `{path, bytes, format, mediaType, width, height}`；上限与类型校验见上 |
 | `attachment.read` | `{path}` | `{path, bytes, base64, mediaType}`；只允许读附件目录内文件；文件不存在 → 「图片已丢失」可归因错误 |
 | `mcp.status` | 无 | `{servers: [{name, transport, state, era, protocolVersion, toolCount, lastError, lastConnectedAt}]}`；外部 MCP 服务器的**只读**状态（change `add-mcp-client`），未配置时 `{servers: []}`。本版**没有 MCP 管理界面**，这一行只为完整性；字段语义与失败症状见 [MCP 服务器](mcp.md) 与 [无头核心](web-core-shim.md#rpc-方法) |
+| `browser.screenshot` | `{sessionId, groupId?, memberId?, quality?, maxWidth?}` | `{ok, image, mime, width, height, byteLength, url, title}`；浏览器**按需截图**（change `browser-headless-panel`）：按 context 句柄路由（群成员 = `groupId::memberId`，单聊 = `sessionId`），**不隐式开浏览器会话**（无存活会话 ⇒ `-32603` + `no_session`）；本版**没有独立管理界面**，这一行只为完整性；参数、配置与失败语义见 [无头核心](web-core-shim.md#rpc-方法) 与 [浏览器工具](tools-browser.md) |
+| `debug.stall` | `{seconds}` | `{ok, stalledSeconds}`；**故障注入钩子**（change `core-health-watchdog`）：让核心主 isolate 同步阻塞指定秒数，用于复现「假死」现场。它**不是管理面方法**，这一行只为让 RPC 清单完整；必须 `core.debug_hooks=true` 才可用（默认 false，生产不要打开）。参数与门控语义见 [无头核心](web-core-shim.md#rpc-方法) 与 [配置](configuration.md) 的「核心健康监控」 |
 
 ## 测试
 

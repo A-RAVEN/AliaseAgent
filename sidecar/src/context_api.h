@@ -84,6 +84,9 @@ const char* browser_navigate(context::Context& ctx, const char* request_json);
 const char* browser_click(context::Context& ctx, const char* request_json);
 const char* browser_type(context::Context& ctx, const char* request_json);
 const char* browser_snapshot(context::Context& ctx, const char* request_json);
+/// 截图（change browser-headless-panel）：同 browser_snapshot 的上下文绑定/锁/代次，
+/// 但只要该上下文当前没有存活浏览器会话就直接回可归因错误，**不隐式开会话**。
+const char* browser_screenshot(context::Context& ctx, const char* request_json);
 
 const char* web_search(context::Context& ctx, const char* request_json);
 const char* web_fetch(context::Context& ctx, const char* request_json);
@@ -116,6 +119,7 @@ const char* browser_navigate(const char* handle, const char* request_json);
 const char* browser_click(const char* handle, const char* request_json);
 const char* browser_type(const char* handle, const char* request_json);
 const char* browser_snapshot(const char* handle, const char* request_json);
+const char* browser_screenshot(const char* handle, const char* request_json);
 const char* web_search(const char* handle, const char* request_json);
 const char* web_fetch(const char* handle, const char* request_json);
 

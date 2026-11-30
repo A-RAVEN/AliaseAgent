@@ -38,6 +38,47 @@ Windows 上就是 `C:\Users\你的名字\.aliasagent\logs\sidecar.log`。应用�
 | 日志里 `browser_available probe failed: ...` | 启动时探测浏览器环境时抛了异常 | 按后面的异常信息查；四个浏览器工具这次不会出现 |
 | 日志里 `Search infra init failed` / `Failed to parse search config: ...` | `search` 这一块的配置有问题 | 对照 [配置](configuration.md) 检查 `search` 段 |
 
+## 核心假死 / 无响应
+
+**现象**：界面一直在转圈 / 发不出消息 / 页面不再更新，但应用（AliasAgent）没有退出、托盘图标还在；任务管理器里核心进程（dart）还在，CPU 接近 0，端口在听但没有任何应答。
+
+这是「进程活着、但核心的事件循环不工作了」（假死）。**系统会自己发现并自己恢复**：
+
+- 桌面壳在核心就绪后一直看两路独立信号：每 `core.health.ping_interval_ms`（默认 5 秒）一次 WS `core.ping`，以及心跳文件 `core.heartbeat` 的新鲜度（每 `core.health.heartbeat_interval_ms` 默认 5 秒写一次，停更阈值是它的 3 倍）。**只有两路同时异常**才判定假死（防误报），最坏约 24 秒发现。
+- 判定后**先抓现场、再恢复**：证据落进事件包 → 礼停旧核心（超时则终止进程树）→ 重新启动 → 等就绪 → 窗口重新加载。恢复成功会弹一个托盘气泡：`检测到核心无响应，已抓现场并重启`。
+- **你不需要做任何操作**（整机断电 / 蓝屏 / 操作系统杀进程不在应用内监控的覆盖范围，那些情况需要你手动重启应用）。
+
+**事件包在哪、里面有什么**（反馈问题时把**整个目录**发给维护者）：
+
+```
+%USERPROFILE%\.aliasagent\logs\incidents\<时间戳>\
+```
+
+`<时间戳>` 形如 `20261129-230206`（`yyyyMMdd-HHmmss`）。目录里逐次包含：
+
+| 文件 | 内容 |
+|---|---|
+| `incident.json` | 判定类别（`假死`）、两路信号各自的读数、证据阶梯每一级的成败、时间线 |
+| `stacks.txt` | VM service 抓到的 isolate 栈（连的是核心写在 `~/.aliasagent/core.vmuri` 里的那个 URI）；抓不到时**写明原因**（主 isolate 被同步阻塞时 isolate 级请求不返回 —— 这不是「没抓」而是抓不到） |
+| `core.dmp` | 核心进程的 Windows minidump（线程栈；用 WinDbg / Visual Studio 打开可看原生调用栈） |
+| `snapshot.txt` | 壳侧快照：进程与线程状态、`netstat -ano` 里与该核心端口/pid 相关的连接、壳与 sidecar 日志尾部、心跳读数 |
+
+**有序查找图**（遇到异常按这个顺序查，先查完再开口问人；助手侧同一幅图写在仓库 `CLAUDE.md` 的「异常现场地图」）：
+
+1. `~/.aliasagent/logs/incidents/` —— 最新事件包（`incident.json` 判定类别与信号读数 → `stacks.txt` 或 dump → netstat / 线程 / 日志尾快照）。假死会**自动**留包，所以第一优先看这里。
+2. `~/.aliasagent/logs/desktop-shell.log` 尾部 —— 壳视角：核心退出与退出码、假死判定、礼停/终止、排水丢弃计数。
+3. `~/.aliasagent/logs/sidecar.log` 尾部 —— C++ 侧车视角：browser-record、API 错误、崩溃前输出。
+4. `~/.aliasagent/crashes/` —— C++ minidump 与 `crash.log`。
+5. 进程与端口实况（任务管理器 / `netstat -ano`）：核心进程、固定端口（默认 16705）的连接分布。**假死特征 = 0 CPU + 日志停更 + 端口接受不应答**。
+
+**敏感性提示**：`core.dmp` 是进程内存的转储，**可能包含 API key 等敏感数据**。它只留在你本机的这个目录里（不上传任何地方）；发给维护者之前确认对方可信，或先只发 `incident.json` + `snapshot.txt`。
+
+**想关掉自动恢复**：把 `core.health.auto_restart` 设为 false（见 [配置](configuration.md)）。关闭后假死只抓证据 + 弹托盘提示，需要你右键托盘菜单点「重启核心」。
+
+**cooldown 内第二次假死不会自动重启**：`core.health.auto_restart_cooldown_ms`（默认 10 分钟）窗内再次假死时，只抓证据 + 提示（托盘气泡写明「冷却窗内不自动重启」），这是为了不让重启循环掩盖原因 —— 此时按提示点「重启核心」。
+
+**调试钩子**：`core.debug_hooks=true` 时可以用 `debug.stall {seconds}` 让核心主 isolate 同步阻塞（复现假死现场、演练证据阶梯）。它是故障注入开关，**生产不要打开**；VM service 的 localhost 无鉴权攻击面见 [配置](configuration.md) 的「核心健康监控」一节。
+
 ## 还想更深入时
 
 - **模型这一步到底看到了什么** → 切到「真实上下文」那一屏看，见 [真实上下文视图](real-context-view.md)。

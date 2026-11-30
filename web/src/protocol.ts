@@ -95,6 +95,13 @@ export interface CatalogEntry {
   modalities?: { input?: string[] };
 }
 
+/** 浏览器截图配置块（change `browser-headless-panel`；`config.get` 的顶层 `browser`）。 */
+export interface BrowserScreenshotConfig {
+  quality: number;
+  maxWidth: number;
+  intervalMs: number;
+}
+
 /** `config.get` 的返回形状（api_key 已脱敏，只给 hasApiKey）。 */
 export interface ConfigGetResult {
   missing: boolean;
@@ -111,6 +118,11 @@ export interface ConfigGetResult {
   agentTypes: Record<string, Record<string, unknown>>;
   tools: string[];
   profile: Profile;
+  /** 浏览器按需截图的生效配置（change `browser-headless-panel`）：浮窗据此定轮询间隔。
+   * 老核心没有这个块 ⇒ undefined（浮窗用兜底间隔，不假装读到了配置）。 */
+  browser?: {
+    screenshot?: BrowserScreenshotConfig;
+  };
 }
 
 /**

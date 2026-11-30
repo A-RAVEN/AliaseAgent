@@ -10,7 +10,7 @@
 // （`const char* handle`）。句柄是不透明的、区分大小写的原始字符串，由
 // `create_context` 返回；**不假设它等于会话 id**。
 //
-// 21 个带句柄的导出（相对上一版全部改了签名）：
+// 22 个带句柄的导出（相对上一版全部改了签名）：
 //   cancel_request(handle, request_id)        send_message(handle, …)
 //   get_workspace(handle)                     set_workspace(handle, path)
 //   read_file(handle, path)
@@ -18,7 +18,7 @@
 //   edit_file(handle, request_json)           glob_file(handle, request_json)
 //   grep_file(handle, request_json)           read_image(handle, request_json)
 //   read_clipboard_image(handle, request_json)
-//   browser_navigate/click/type/snapshot(handle, request_json)
+//   browser_navigate/click/type/snapshot/screenshot(handle, request_json)
 //   run_command(handle, request_json)         read_spill(handle, request_json)
 //   web_search(handle, request_json)          web_fetch(handle, request_json)
 //   load_skill(handle, request_json)
@@ -231,6 +231,16 @@ SIDECAR_API const char* browser_navigate(const char* handle, const char* request
 SIDECAR_API const char* browser_click(const char* handle, const char* request_json);
 SIDECAR_API const char* browser_type(const char* handle, const char* request_json);
 SIDECAR_API const char* browser_snapshot(const char* handle, const char* request_json);
+
+/// Capture this context's active page as an inline base64 JPEG (change
+/// browser-headless-panel; on-demand in-app panel polls it). request_json:
+///   {"quality":1..100,"maxWidth":N}   (both optional; omitted -> config/worker default)
+/// Returns JSON: {"ok":true,"image":"<base64>","mime":"image/jpeg","width":W,
+///                "height":H,"byteLength":N,"url":"...","title":"..."}
+///           or {"ok":false,"dead":true,"code":"no_session","error":"..."} when the
+///              context has no live browser session (never implicitly opens one).
+/// The base64 image is returned inline; it never enters any model-visible text.
+SIDECAR_API const char* browser_screenshot(const char* handle, const char* request_json);
 
 /// Run one PowerShell command and return its exit code, stdout and stderr.
 /// 命令字符串作为 `-Command` 的单个参数交出去，外层不再套第二层解析；

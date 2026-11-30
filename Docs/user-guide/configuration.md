@@ -126,7 +126,26 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
     "parallel_max": 0
   },
   "core": {
-    "port": 16705
+    "port": 16705,
+    "health": {
+      "ping_interval_ms": 5000,
+      "ping_timeout_ms": 3000,
+      "ping_failures": 3,
+      "heartbeat_interval_ms": 5000,
+      "model_stall_ms": 60000,
+      "incident_keep": 20,
+      "auto_restart": true,
+      "auto_restart_cooldown_ms": 600000,
+      "vm_service": true
+    },
+    "debug_hooks": false
+  },
+  "browser": {
+    "screenshot": {
+      "quality": 60,
+      "max_width": 1280,
+      "interval_ms": 1000
+    }
   },
   "profile": {
     "avatar_path": "C:\\Users\\你\\.aliasagent\\attachments\\me.png",
@@ -166,6 +185,21 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | `parallel_max` | `tool` 下（完整键名 `tool.parallel_max`） | 同一轮里**最多同时启动几个只读工具**：`0` = 不设上限（模型发几个就同时跑几个）；正整数 = 按这个数把一段只读调用分批，批与批之间按顺序执行，交付顺序不变。它在**启动时读一次**，改完要重启应用；正整数值会随配置保存写回 `tool` 块 | 0（不设上限） |
 | `core` | 顶层 | 无头核心的固定端口配置（整块都可以不写） | 用下表里的缺省值 |
 | `core.port` | `core` 下（完整键名 `core.port`） | 无头核心监听的**固定端口**：1–65535 的整数。Windows 桌面壳与手工启动的核心都按 `--port` > `core.port` > 默认 16705 决定；端口被占时显式失败并点名改法（不会静默换端口）。值非法（字符串 / 0 / 负数 / 大于 65535）⇒ **回落默认值并留一行日志**（回落可见、不拒绝启动）。低端口（小于 1024）**只是容易与系统服务相撞、不推荐**（Windows 没有 Unix 式特权端口，不需要提权）。改完要重启壳/核心才生效 | 16705 |
+| `core.health` | `core` 下 | 核心健康监控（心跳 / 假死探测 / 证据包 / 自动恢复）。整块都可以不写；写了哪几个键就生效哪几个，缺的键回落缺省并留一行日志。**壳在启动时读一次**，改完重启壳生效 | 用下面九行的缺省值 |
+| `core.health.ping_interval_ms` | `core.health` 下 | 壳探测 `core.ping` 的间隔（毫秒），正整数 | 5000 |
+| `core.health.ping_timeout_ms` | `core.health` 下 | 单次 `core.ping` 的超时（毫秒），正整数 | 3000 |
+| `core.health.ping_failures` | `core.health` 下 | 连续失败多少次算「ping 这一路信号断了」：1–10 的整数 | 3 |
+| `core.health.heartbeat_interval_ms` | `core.health` 下 | 核心写心跳文件的周期（毫秒）：1000–60000 的整数。**停更阈值是它的 3 倍**（派生，不可单独配置） | 5000 |
+| `core.health.model_stall_ms` | `core.health` 下 | 模型流停滞的归因阈值（毫秒）：5000–600000 的整数。超过它没有收到新字节 ⇒ 核心写一行 WARN（点名 provider/model/用途/已等待/已收字节），**只归因、不中止** | 60000 |
+| `core.health.incident_keep` | `core.health` 下 | 事件包保留份数：1–100 的整数，超出的删最旧 | 20 |
+| `core.health.auto_restart` | `core.health` 下 | 判定假死后是否自动重启核心（布尔）。false = 只抓证据 + 托盘提示，需手动重启 | true |
+| `core.health.auto_restart_cooldown_ms` | `core.health` 下 | 自动重启冷却窗（毫秒）：60000–3600000 的整数。窗内第二次假死不再自动重启（防重启循环），只抓证据 + 提示 | 600000 |
+| `core.health.vm_service` | `core.health` 下 | 核心是否以 `--enable-vm-service=0` 启动并把 URI 写到 `~/.aliasagent/core.vmuri`（布尔）。假死时壳用它抓 isolate 栈；关掉则证据阶梯从 MiniDump 起 | true |
+| `core.debug_hooks` | `core` 下 | 故障注入钩子开关（布尔）。设为 true 时才允许 `debug.stall` 让核心主 isolate 同步阻塞（复现假死现场用）。**生产不要打开** | false |
+| `browser` | 顶层 | 浏览器工具的配置块（整块都可以不写） | 用下表里的缺省值 |
+| `browser.screenshot.quality` | `browser.screenshot` 下（完整键名 `browser.screenshot.quality`） | 「看页面」浮窗截图的 JPEG 质量，**合法范围 1–100**（JPEG/Playwright 平台硬限）。缺省 60 是 change 实测取值：真实结果页 q30/q60/q90 = 48.8KB/84.4KB/206.7KB（1280x720），60 在清晰度与每秒轮询的体积之间取中。缺失/越界回落 60 并留一行日志 | 60 |
+| `browser.screenshot.max_width` | `browser.screenshot` 下（完整键名 `browser.screenshot.max_width`） | 「看页面」截图的降采样**宽上限**（像素），只缩不放。合法值 = 正整数（≥1）；大于视口宽时等于不降采样。缺省 1280 = Playwright 新建 context 的默认视口宽（实测 1280x720），所以缺省不产生重编码损失。缺失/非正整数回落 1280 并留一行日志 | 1280 |
+| `browser.screenshot.interval_ms` | `browser.screenshot` 下（完整键名 `browser.screenshot.interval_ms`） | 「看页面」浮窗的轮询间隔（毫秒），**合法值 ≥250**（约 4 帧/秒的预览下限，再低就是无意义地锤本地 RPC）。缺省 1000 = 1 帧/秒。缺失/越界回落 1000 并留一行日志 | 1000 |
 | `search` | 顶层 | 搜索服务配置（整块都可以不写） | 不注册任何搜索服务，也就没有 `web_search` 工具 |
 | `zhipuai` / `kimi` / `searxng` | 每个搜索服务 | 三家搜索服务的名字，对应各自的键 | 该服务不启用 |
 | `deepseek` | `search` 下 | DeepSeek 自己的搜索：**不用另外买搜索 key**，复用你在 `providers` 里已经填的那把（前提是那个地址指向 `api.deepseek.com`） | 该服务不启用（写一个空的 `{}` 就算启用） |
@@ -189,6 +223,34 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 - **写回时机**：在模板页保存模板、在侧栏点「换头像 / 恢复默认」时写回；两者都写整份配置（providers / agent_types / search / spill / tool 原样保留）。`config.get` 会多返回一个 `profile` 块（含**读取期派生**的实际生效种子，界面据此画图案；这个派生值不会写进文件）。
 - **手写规则**：路径里用**双反斜杠**（JSON 转义）或正斜杠；文件必须真实存在于附件目录内，且必须是文件而不是目录 —— 写错时保存会被拒绝并点名路径。`user_id` 写空串等同没写（读取侧把空串当"没有值"并留一行日志）。
 - **降级边界（重要）**：**旧版本不认识这两个键**（模板的 `avatar_path` 与顶层 `profile`），用旧版本保存一次模板或配置会把它们丢掉。要退回旧版本之前，先备份 `~/.aliasagent/config.json`。
+
+## 浏览器按需截图（`browser.screenshot`）
+
+「看页面」浮窗每拉一帧都按这三个键执行。三个键都可省略；缺失 / 非整数 / 越界一律回落缺省并留一行日志（回落可见，不拒绝启动）。核心在启动时读一次配置，**改完要重启核心/应用才生效**。
+
+| 键（完整名） | 默认值 | 合法范围 | 出处 |
+|---|---|---|---|
+| `browser.screenshot.quality` | 60 | 1–100 的整数 | 1–100 是 JPEG/Playwright 平台硬限；缺省 60 是本 change 实测取舍（真实结果页 q30/q60/q90 = 48.8KB/84.4KB/206.7KB，1280x720） |
+| `browser.screenshot.max_width` | 1280 | 正整数（≥1；大于视口宽 = 不降采样） | 1280 = Playwright 新建 context 的默认视口宽（实测 1280x720），缺省不产生重编码损失 |
+| `browser.screenshot.interval_ms` | 1000 | ≥250 的整数 | 250ms ≈ 4 帧/秒，是预览级刷新下限（再低就是无意义地锤本地 RPC）；1000ms = 1 帧/秒 |
+
+可照抄（放在 `config.json` 顶层，与 `core` / `tool` 同级）：
+
+```json
+{
+  "browser": {
+    "screenshot": {
+      "quality": 60,
+      "max_width": 1280,
+      "interval_ms": 1000
+    }
+  }
+}
+```
+
+- 浮窗只截**视口**（`full_page=False`）：折叠线以下不截，也不是全页高清；要全文让模型读页面文字。
+- 降采样只在图宽超过 `max_width` 时发生（用 Pillow —— 它已经是 `scripts/requirements.txt` 里 crawl4ai 的硬依赖，不是新依赖）。万一缺 Pillow，会退回全宽图并在日志与浏览器观测记录里写明，不静默违反上限。
+- 这三个键会随任何一次「保存配置」整份写回（同 `spill` / `tool` / `core`）。**降级边界**：旧版本不认识 `browser` 块，用旧版本保存一次配置会丢掉它；回退旧版本前先备份 `~/.aliasagent/config.json`。
 
 ## 外部 MCP 服务器（`mcp` 块）
 
@@ -240,6 +302,28 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 - **降级边界（重要）**：**旧版本不认识 `mcp` 块**，用旧版本保存一次配置会把它整个丢掉。
   升级或降级之前先备份 `%USERPROFILE%\.aliasagent\config.json`。
 - 手改这个块要**重启应用/核心**才生效；应用内"保存配置"不会丢它。
+
+## 核心健康监控（`core.health` / `core.debug_hooks`）
+
+核心每 `core.health.heartbeat_interval_ms` 写一次心跳文件 `~/.aliasagent/core.heartbeat`；桌面壳在核心就绪后同时看两路信号（WS `core.ping` + 心跳文件的新鲜度），**只有两路同时异常**才判定「假死」，随后先抓现场（事件包）再限频自动恢复。判定与恢复的用户视角见 [常见现象与排查](troubleshooting.md) 的「核心假死 / 无响应」。
+
+| 键 | 默认值 | 合法值 | 出处 / 说明 |
+|---|---|---|---|
+| `core.health.ping_interval_ms` | 5000 | 正整数（毫秒） | 探测间隔；spec 只给了缺省值，不发明上界 |
+| `core.health.ping_timeout_ms` | 3000 | 正整数（毫秒） | 单次探测超时；同上 |
+| `core.health.ping_failures` | 3 | 1–10 的整数 | 连续失败阈值（spec「健康监控配置键」） |
+| `core.health.heartbeat_interval_ms` | 5000 | 1000–60000 的整数 | 心跳周期；停更阈值 = 3 × 它（派生值） |
+| `core.health.model_stall_ms` | 60000 | 5000–600000 的整数 | 模型流停滞归因阈值；SSE 正常 token 间隔远小于它 |
+| `core.health.incident_keep` | 20 | 1–100 的整数 | 事件包保留份数（轮转删最旧） |
+| `core.health.auto_restart` | true | 布尔 | false = 只抓证据 + 托盘提示（转手动重启） |
+| `core.health.auto_restart_cooldown_ms` | 600000 | 60000–3600000 的整数 | 冷却窗内第二次假死不再自动重启（防循环） |
+| `core.health.vm_service` | true | 布尔 | 关掉后证据阶梯从 MiniDump 起（不写 `core.vmuri`） |
+| `core.debug_hooks` | false | 布尔 | 打开后才允许 `debug.stall` 注入同步阻塞；**生产不要打开** |
+
+- 缺块 / 缺键 / 值非法都**回落默认并留一行日志**（回落可见、不拒绝启动）。
+- **改完要重启壳**：壳在启动时读一次这些阈值（与 `tool` 块的 `parallel_max` 同口径）。
+- **VM service 的攻击面（披露）**：`core.health.vm_service=true` 时核心会带 `--enable-vm-service=0` 启动，VM service 只绑 `127.0.0.1`、端口自动分配，但**无鉴权**（本机回环上没有任何身份校验）—— 本机上任何进程（包括本机网页）只要拿到 `core.vmuri` 里的 token URI 就能连上去读栈、暂停/恢复 isolate。这是本机单用户开发机上的已知边界；不需要这个通道（或想缩小攻击面）时把 `core.health.vm_service` 设为 false，代价是假死时只剩 MiniDump 与壳侧快照。
+- **`core.debug_hooks` 的风险（披露）**：打开后任何本机进程都能调 `debug.stall` 让核心主 isolate 同步阻塞指定秒数 —— 等价于把「假死」变成一个可被远程触发的按钮。它只用于故障注入与排障演练，生产配置保持 false。
 
 ## 出错时会看到什么
 

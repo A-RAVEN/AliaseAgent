@@ -18,6 +18,9 @@ export interface AgentEventLike {
   type: string;
   data?: Record<string, unknown> | null;
   sessionId?: string;
+  /** 群成员事件的成员身份（change `browser-headless-panel` 6.1）：工具卡据此路由截图。 */
+  groupId?: string;
+  memberId?: string;
 }
 
 function mergeThinking(
@@ -73,7 +76,11 @@ export function applyAgentEvent(view: ChatView, event: AgentEventLike): ChatView
     }
     case 'tool.call':
     case 'tool.result': {
-      const [tool] = normalizeToolCalls([data]);
+      const [tool] = normalizeToolCalls([data], {
+        sessionId: event.sessionId,
+        groupId: event.groupId,
+        memberId: event.memberId,
+      });
       if (!tool) return view;
       const updatedMessages = updateToolInMessages(view.messages, tool);
       if (updatedMessages) {

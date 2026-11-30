@@ -16,6 +16,62 @@ public static class ShellPaths
     /// <summary>壳日志路径（与 `sidecar.log` 同目录，产品既有约定）。</summary>
     public static string LogPath => Path.Combine(ConfigDir, "logs", "desktop-shell.log");
 
+    // ------------------------------------------------------------------
+    // 异常现场（change `core-health-watchdog` D8 / 任务 12.0）
+    //
+    // 这四条是**证据地图**的规范位置：既写进 `CLAUDE.md` 的「异常现场地图」，
+    // 也写进 `Docs/user-guide/troubleshooting.md`，并由双向守卫测试对照
+    // （文档写了代码没有 → 红；代码有而两份文档都没写 → 红）。
+    // 新增/改名一个证据位置必须同时改：这里的常量 + 两份文档 + 守卫测试。
+    // ------------------------------------------------------------------
+
+    /// <summary>事件包根目录（`~/.aliasagent/logs/incidents/&lt;yyyyMMdd-HHmmss&gt;/`）。</summary>
+    public static string IncidentsRoot => Path.Combine(ConfigDir, "logs", "incidents");
+
+    /// <summary>C++ 侧车日志（sidecar 自己写；壳只读它的尾部做快照）。</summary>
+    public static string SidecarLogPath => Path.Combine(ConfigDir, "logs", "sidecar.log");
+
+    /// <summary>C++ minidump 目录（crash-diagnostics 既有；壳只读它的目录项做快照）。</summary>
+    public static string CrashDumpDir => Path.Combine(ConfigDir, "crashes");
+
+    /// <summary>
+    /// 证据地图的**相对路径记号**（相对 `~/.aliasagent`，用 `/` 分隔）。
+    ///
+    /// 守卫测试拿它做双向核对：每个记号都必须出现在 `CLAUDE.md` 的异常现场地图与
+    /// `troubleshooting.md` 的假死条目里；两份文档里出现的 `~/.aliasagent/…` 路径也
+    /// 必须落在这些记号之内。它是从上面的常量**派生**的（不另写一份路径字符串）。
+    /// </summary>
+    public static IReadOnlyList<string> EvidenceRelativePaths { get; } = new[]
+    {
+        RelativeToConfigDir(IncidentsRoot) + "/",
+        RelativeToConfigDir(LogPath),
+        RelativeToConfigDir(SidecarLogPath),
+        RelativeToConfigDir(CrashDumpDir) + "/",
+    };
+
+    /// <summary>
+    /// 健康监控的**信号文件**（不是「证据地图」的一部分：它们是核心写给壳看的信号，
+    /// 由 troubleshooting 的假死条目解释，但 `CLAUDE.md` 的地图不列它们）。
+    ///
+    /// 守卫测试对它们只做「文档 → 代码」单向核对（文档里写了就必须在代码里存在），
+    /// 不做反向（避免要求两份文档都列内部信号文件）。
+    /// </summary>
+    public static IReadOnlyList<string> SignalRelativePaths { get; } = new[]
+    {
+        RelativeToConfigDir(CoreHeartbeatPath),
+        RelativeToConfigDir(CoreVmUriPath),
+    };
+
+    /// <summary>核心心跳文件（核心写、壳读；`~/.aliasagent/core.heartbeat`）。</summary>
+    public static string CoreHeartbeatPath => Path.Combine(ConfigDir, "core.heartbeat");
+
+    /// <summary>VM service URI 文件（核心写、壳读；`~/.aliasagent/core.vmuri`）。</summary>
+    public static string CoreVmUriPath => Path.Combine(ConfigDir, "core.vmuri");
+
+    /// <summary>把绝对路径换成相对配置目录的记号（统一用 `/` 分隔）。</summary>
+    public static string RelativeToConfigDir(string absolute) =>
+        Path.GetRelativePath(ConfigDir, absolute).Replace('\\', '/');
+
     /// <summary>
     /// WebView2 用户数据目录：放**本机应用数据**目录，不放 `~/.aliasagent`
     /// （避免浏览器缓存与配置/数据库混放，也便于整目录删除）。

@@ -210,6 +210,10 @@ class RecordingSidecar implements ISidecar {
       inner.browserSnapshot(handle, requestJson);
 
   @override
+  Future<String> browserScreenshot(String handle, String requestJson) =>
+      inner.browserScreenshot(handle, requestJson);
+
+  @override
   Future<String> runCommand(String handle, String requestJson) =>
       inner.runCommand(handle, requestJson);
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../core/model_stall_watch.dart';
 import '../context_estimator.dart';
 import '../logging.dart';
 import '../provider_resolver.dart';
@@ -128,31 +129,46 @@ class ModelSummaryProvider implements SummaryProvider {
     // validity criterion.
     int outTokens = 0;
     int inTokens = 0;
-    await _sidecar.sendMessage(
-      handle: sessionId ?? '',
-      apiKey: apiKey,
-      baseUrl: baseUrl,
+    // 模型流停滞归因（change `core-health-watchdog` D6 / 任务 4.1）：摘要请求同样是
+    // 「在途模型请求」，用途标成「摘要」——上游无声不断连时这行 WARN 要能点名它。
+    final stallTicket = ModelStallWatch.instance.begin(
+      provider: config.provider,
       model: config.model,
-      systemPrompt: [
-        reference.isEmpty
-            ? kSummarySystemPrompt
-            : kSummarySystemPrompt + kReferenceOnlyProhibition,
-        if (systemPromptSuffix != null && systemPromptSuffix.isNotEmpty)
-          systemPromptSuffix,
-      ].join('\n'),
-      messagesJson: jsonEncode(summaryMessages),
-      toolsJson: '[]',
-      thinkingMode: 'summary', // summary profile: thinking disabled, no max_tokens sent
-      thinkingEffort: '',
-      onChunk: (t) => text.write(t),
-      onToolCall: (_) {}, // never expected on a summary profile
-      onDone: (code, err, stop, inTok, outTok) {
-        doneCode = code;
-        doneErr = err ?? '';
-        outTokens = outTok ?? 0;
-        inTokens = inTok ?? 0;
-      },
+      purpose: kModelStallPurposeSummary,
     );
+    try {
+      await _sidecar.sendMessage(
+        handle: sessionId ?? '',
+        apiKey: apiKey,
+        baseUrl: baseUrl,
+        model: config.model,
+        systemPrompt: [
+          reference.isEmpty
+              ? kSummarySystemPrompt
+              : kSummarySystemPrompt + kReferenceOnlyProhibition,
+          if (systemPromptSuffix != null && systemPromptSuffix.isNotEmpty)
+            systemPromptSuffix,
+        ].join('\n'),
+        messagesJson: jsonEncode(summaryMessages),
+        toolsJson: '[]',
+        thinkingMode: 'summary', // summary profile: thinking disabled, no max_tokens sent
+        thinkingEffort: '',
+        onChunk: (t) {
+          stallTicket.noteBytes(t.length);
+          text.write(t);
+        },
+        onToolCall: (_) {}, // never expected on a summary profile
+        onDone: (code, err, stop, inTok, outTok) {
+          stallTicket.end();
+          doneCode = code;
+          doneErr = err ?? '';
+          outTokens = outTok ?? 0;
+          inTokens = inTok ?? 0;
+        },
+      );
+    } finally {
+      stallTicket.end();
+    }
     // Per-call observability (never model-visible): what this summarization call
     // cost to SEND, next to what it produced. Printed even when the call failed,
     // so a failing call's spend stays attributable.
@@ -239,27 +255,41 @@ class ModelSummaryProvider implements SummaryProvider {
     String doneErr = '';
     int outTokens = 0;
     int inTokens = 0;
-    await _sidecar.sendMessage(
-      handle: sessionId ?? '',
-      apiKey: provider.apiKey,
-      baseUrl: provider.baseUrl,
+    // 二级摘要（摘要的摘要）同样是「在途模型请求」：用途标成「摘要」。
+    final stallTicket = ModelStallWatch.instance.begin(
+      provider: config.provider,
       model: config.model,
-      systemPrompt:
-          '你是 AliasAgent 的对话摘要器。请忠实、精简地用纯文本总结提供的这些摘要。'
-          '请用与对话正文相同的语言输出摘要。',
-      messagesJson: jsonEncode(summaryMessages),
-      toolsJson: '[]',
-      thinkingMode: 'summary',
-      thinkingEffort: '',
-      onChunk: (t) => out.write(t),
-      onToolCall: (_) {},
-      onDone: (code, err, stop, inTok, outTok) {
-        doneCode = code;
-        doneErr = err ?? '';
-        outTokens = outTok ?? 0;
-        inTokens = inTok ?? 0;
-      },
+      purpose: kModelStallPurposeSummary,
     );
+    try {
+      await _sidecar.sendMessage(
+        handle: sessionId ?? '',
+        apiKey: provider.apiKey,
+        baseUrl: provider.baseUrl,
+        model: config.model,
+        systemPrompt:
+            '你是 AliasAgent 的对话摘要器。请忠实、精简地用纯文本总结提供的这些摘要。'
+            '请用与对话正文相同的语言输出摘要。',
+        messagesJson: jsonEncode(summaryMessages),
+        toolsJson: '[]',
+        thinkingMode: 'summary',
+        thinkingEffort: '',
+        onChunk: (t) {
+          stallTicket.noteBytes(t.length);
+          out.write(t);
+        },
+        onToolCall: (_) {},
+        onDone: (code, err, stop, inTok, outTok) {
+          stallTicket.end();
+          doneCode = code;
+          doneErr = err ?? '';
+          outTokens = outTok ?? 0;
+          inTokens = inTok ?? 0;
+        },
+      );
+    } finally {
+      stallTicket.end();
+    }
     debugPrint('[OBS] summary in=$inTokens/out=$outTokens (level-2 roll-up)');
     if (doneCode != 0) {
       throw StateError(

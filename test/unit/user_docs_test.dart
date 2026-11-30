@@ -209,6 +209,14 @@ const _otherCodeNames = <String, String>{
   'closed': 'lib/services/mcp/mcp_manager.dart',
   'initialize': 'lib/services/mcp/mcp_connection.dart',
   'mcp__': 'lib/services/mcp/mcp_tools.dart',
+  // 浏览器按需截图的响应字段与可归因错误码（change browser-headless-panel）：用户
+  // 文档讲 `browser.screenshot` 的返回形状与「无存活会话」失败时用反引号写出它们。
+  // 不是配置键也不是工具参数，但确实在产生/解析它们的文件里逐一存在：
+  // `image`/`mime` 是核心转发的 JSON 字段（headless_core.dart），`no_session` 是
+  // sidecar 在 browser_screenshot 里给出的可归因 code（browser.cpp）。
+  'image': 'lib/core/headless_core.dart',
+  'mime': 'lib/core/headless_core.dart',
+  'no_session': 'sidecar/src/browser.cpp',
 };
 
 /// 文档里"允许出现的、既不是配置键也不是工具名、但确实是代码里存在的名字"清单。

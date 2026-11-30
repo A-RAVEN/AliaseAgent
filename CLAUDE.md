@@ -14,7 +14,12 @@ Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库（
   - **判据是"窗口会不会出现在用户屏幕上"，不是"它被包装成了什么命令"（2026-11-04 第三次犯后补——我把 `run.bat` 冒烟当成"测试命令"跑了它的 launch 步骤，窗口又出现了）**：`run.bat` 的 `[5/5] Launching`、`test/smoke/run_all.sh` 的 `04_launch_and_verify` / `05_visual_regression` 这类**专门为展示而拉起 `alias_agent.exe` 的步骤，默认禁止执行**，即使用户先前批准了"整套验证清单"；要跑必须先拿到用户**当场单独许可**。例外只有一种（与正文一致）：**live 测试命令自身**（`flutter test --tags live … -d windows`）自带的临时窗口属于用户批准过的"livetest"范畴，不在本细则禁止之列。**边界澄清（2026-11-04 对抗审查后）**：全局 AGENTS.md §9 说"启动程序、跑整套由主循环自己做"——那是**分工**条款（谁来做），不授予**可执行性**（该不该做）；可执行性一律由本条判。
   - **不许在任何工件（tasks/spec/design/报告）里预写"某某启动属于测试行为所以允许"之类的豁免句**——豁免只能来自用户当时的原话，不能由我替用户发明。
 
-- **自己看日志** — 排查问题直接读 `%USERPROFILE%\.aliasagent\logs\sidecar.log`（Windows）或 `~/.aliasagent/logs/sidecar.log`，不要叫用户去看。
+- **异常现场地图（2026-11-29 用户明令：「只要我说有异常时你应该立刻知道去哪里找问题」）** — 用户报告异常（崩了 / 没响应 / 转圈 / 白屏 / 发不出消息）时，**禁止反问**「什么问题 / 文件在哪里 / 帮我抓个 dump」；按下图顺序直查，全部本机路径、无需用户任何操作。先查完再开口；某处没有现场就如实说「该处无记录」，不许把「去哪找」推给用户。
+  1. `~/.aliasagent/logs/incidents/`——最新事件包（`incident.json` 判定类别与信号读数 → `stacks.txt` 或 dump → netstat/线程/日志尾快照）；`core-health-watchdog` 落地后假死自动留包，**第一优先看这里**。
+  2. `~/.aliasagent/logs/desktop-shell.log` 尾部——壳视角：核心退出与退出码、假死判定、礼停/终止、排水丢弃计数。
+  3. `~/.aliasagent/logs/sidecar.log` 尾部——C++ 侧：browser-record、API 错误、崩溃前输出。
+  4. `~/.aliasagent/crashes/`——C++ minidump 与 `crash.log`（crash-diagnostics）。
+  5. 进程与端口实况：`AliasAgent.Desktop`、`dart run bin/alias_agent_core.dart` 进程树、固定端口（默认 16705）netstat 连接分布；核心 0 CPU + 日志停更 + 端口接受不应答 = 假死特征。
 
 - **TODO 只有一个载体** — 根目录 `TODO.md`。禁止在别处另建 TODO / 待办文档；新增、更新、勾选一律改这一份。它只装"尚未开始 / 已立项待做"的事项；已确认缺陷放 `Docs/known-bugs.md`。
 

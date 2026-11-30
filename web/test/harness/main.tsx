@@ -20,6 +20,7 @@ import type { RawMessage } from '../../src/chat/model';
 import { emptyChatView, type ChatView } from '../../src/chat/render';
 import type { AvatarData } from '../../src/components/Avatar';
 import { ChatScreen } from '../../src/components/ChatScreen';
+import type { BrowserScreenshotResult } from '../../src/browser/panel';
 import { ChatShell } from '../../src/components/ChatShell';
 import { SessionList } from '../../src/components/SessionList';
 import { ProvidersPage } from '../../src/components/ProvidersPage';
@@ -39,9 +40,14 @@ import type {
   SnapshotEventData,
 } from '../../src/protocol';
 
+/** change `browser-headless-panel`：e2e 用的 1x1 JPEG（浮窗要能真的渲染出画面）。 */
+const TINY_JPEG_BASE64 =
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a' +
+  'HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAA' +
+  'AAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==';
+
 /** 管理屏场景的假核心状态（只够驱动页面；规则真相在 Dart 侧集成测试）。 */
-interface FakeCoreState {
-  config: {
+interface FakeCoreState {  config: {
     missing: boolean;
     configPath: string;
     providers: Record<
@@ -108,6 +114,11 @@ interface HarnessScenario {
   templateAvatars?: Record<string, string>;
   /** 头像路径 → 可读的 data URL；值为 null（或键缺失）= `attachment.read` 回错。 */
   avatarReads?: Record<string, string | null>;
+  // ---- change `browser-headless-panel`：浏览器「看页面」浮窗夹具 ----
+  /** true ⇒ `browser.screenshot` 回错（造浮窗的可归因错误态）。 */
+  browserScreenshotFail?: boolean;
+  /** 浮窗轮询间隔（ms）；缺省 250（e2e 想让轮询快速可见）。 */
+  browserScreenshotIntervalMs?: number;
 }
 
 interface HarnessApi {
@@ -340,6 +351,23 @@ function makeChatFakeClient(options: {
     async request<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
       calls.push(`${method}:${JSON.stringify(params)}`);
       switch (method) {
+        // change `browser-headless-panel` 6.3：浮窗轮询的截图 RPC。回一张 1x1 JPEG
+        // （内联 base64）；路由参数由上面的 `calls()` 记录留给 e2e 断言。
+        case 'browser.screenshot': {
+          if (scenario.browserScreenshotFail === true) {
+            throw new Error('截图不可用：no live browser session（e2e 注入）');
+          }
+          return {
+            ok: true,
+            image: TINY_JPEG_BASE64,
+            mime: 'image/jpeg',
+            width: 1,
+            height: 1,
+            byteLength: 1,
+            url: `https://example.test/${String(params.sessionId ?? '')}`,
+            title: 'e2e 页面',
+          } as unknown as T;
+        }
         case 'config.get': {
           if (scenario.profileFail) {
             throw new Error('config.get 失败（e2e 注入）');
@@ -770,6 +798,12 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
         imagesSupported={scenario.imagesSupported ?? null}
         userAvatar={userAvatar}
         agentAvatar={agentAvatar}
+        // change `browser-headless-panel` 6.3：真实浏览器工具卡的「看页面」入口 +
+        // 应用内浮窗（假核心回 1x1 JPEG；请求参数落在 calls() 里供 e2e 断言）。
+        browserScreenshot={(params) =>
+          client.request<BrowserScreenshotResult>('browser.screenshot', { ...params })
+        }
+        browserScreenshotIntervalMs={scenario.browserScreenshotIntervalMs ?? 250}
         onSend={(text, images = []) => {
           callsRef.current.push(`agent.send:${text}:${images.length}`);
           const paths = images.map((image) => ({

@@ -18,6 +18,7 @@ import 'dart:io';
 
 import 'package:alias_agent/core/core_cli.dart';
 import 'package:alias_agent/core/headless_core.dart';
+import 'package:alias_agent/services/config_service.dart';
 
 Future<void> main(List<String> args) async {
   final CoreCliOptions options;
@@ -53,6 +54,10 @@ Future<void> main(List<String> args) async {
       lockPath: options.lockPath,
       webRoot: options.webRoot,
       port: resolution.port,
+      // 健康输出（change `core-health-watchdog` 2.1 / 3.1）：心跳与 VM service URI 都
+      // 落在 `~/.aliasagent/` 下（与配置/锁同目录）。**只有这条生产入口会传根目录**：
+      // 测试若也默认开始写，就会写进用户真实目录（铁律：测试必须隔离）。
+      healthRoot: ConfigService.configDir,
     );
   } on HeadlessCoreStartupException catch (e) {
     stderr.writeln(e.message);

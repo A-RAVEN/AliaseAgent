@@ -123,7 +123,15 @@ void main() {
     final config = AppConfig.fromJson(baseJson(core: {'port': 9100}));
     final json = config.toJson();
     _obs('toJson core 块', json['core']);
-    expect(json['core'], {'port': 9100});
+    // change `core-health-watchdog`：同一个 `core` 块里现在还有 `health` 与 `debug_hooks`
+    // （保存一次 provider 同样不能把它们丢掉）。端口断言保持原样。
+    final core = json['core'] as Map<String, dynamic>;
+    expect(core['port'], 9100);
+    expect(core['health'], isA<Map<String, dynamic>>(),
+        reason: 'core.health 必须随整份保存写回（否则保存 provider 会丢健康配置）');
+    expect(core['debug_hooks'], kDefaultDebugHooks);
+    expect(core.keys.toSet(), {'port', 'health', 'debug_hooks'},
+        reason: 'core 块的内容就是这三项（新增键要一起写回）');
 
     // 保存一次再读回：ConfigService.save 整份覆盖写盘，不写回就会丢键。
     final dir = Directory.systemTemp.createTempSync('app_config_core_port_');

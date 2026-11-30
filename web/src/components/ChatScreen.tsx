@@ -22,11 +22,13 @@ import { useMemo, useState } from 'react';
 import type { ChatView } from '../chat/model';
 import type { PendingImage } from '../chat/attachments';
 import { renderMessages } from '../chat/render';
+import type { BrowserScreenshotParams, BrowserScreenshotResult } from '../browser/panel';
 import type { ConnectionStatus, SnapshotEventData } from '../protocol';
 import { pickerStartPath, type WorkspaceDirsResult } from '../workspace/picker';
 import { workspaceLabel } from '../workspace/model';
 import type { AgentSwitchFailure } from '../manage/logic';
 import type { AvatarData } from './Avatar';
+import { BrowserScreenshotPanel } from './BrowserScreenshotPanel';
 import { Composer } from './Composer';
 import { ConnectionBadge } from './ConnectionBadge';
 import { ContextRing } from './ContextRing';
@@ -81,6 +83,15 @@ export interface ChatScreenProps {
    * 与 [onSetWorkspace] 同时注入才渲染切换控件（返工任务 12.6：只看不选没有意义）。
    */
   onListWorkspaceDirs?: (path: string | null) => Promise<WorkspaceDirsResult>;
+  /**
+   * `browser.screenshot` RPC（change `browser-headless-panel` 6.3；App 注入）。
+   *
+   * 不传就不渲染「看页面」入口（与 `onSetWorkspace` 同一注入式边界：别的宿主 /
+   * 既有挂架不受影响）。传了才在浏览器工具卡上出现入口，点开应用内浮窗轮询截图。
+   */
+  browserScreenshot?: (params: BrowserScreenshotParams) => Promise<BrowserScreenshotResult>;
+  /** 轮询间隔（`config.get` 的 `browser.screenshot.intervalMs`）；null = 用兜底值。 */
+  browserScreenshotIntervalMs?: number | null;
 }
 
 export function ChatScreen({
@@ -108,9 +119,13 @@ export function ChatScreen({
   workspace = null,
   onSetWorkspace,
   onListWorkspaceDirs,
+  browserScreenshot,
+  browserScreenshotIntervalMs = null,
 }: ChatScreenProps) {
   const items = useMemo(() => renderMessages(view), [view]);
   const [showRealContext, setShowRealContext] = useState(false);
+  // 「看页面」浮窗的归属参数（null = 浮窗关闭）：只属本组件，不上升。
+  const [browserPanel, setBrowserPanel] = useState<BrowserScreenshotParams | null>(null);
   const currentTitle = sessionSelected ? (sessionTitle ?? '（未选择会话）') : '（未选择会话）';
   // 文件夹选择对话框的开关（返工任务 12.6）：只属本组件，不上升。
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -218,6 +233,9 @@ export function ChatScreen({
           imagesSupported={imagesSupported}
           userAvatar={userAvatar}
           agentAvatar={agentAvatar}
+          onViewBrowserPage={
+            browserScreenshot === undefined ? undefined : setBrowserPanel
+          }
         />
 
         {loadingEarlier && (
@@ -268,6 +286,17 @@ export function ChatScreen({
           switchFailure={switchFailure}
         />
       </section>
+
+      {/* 浏览器「看页面」应用内浮窗（change `browser-headless-panel` 6.3）：不是 OS
+          小窗；关掉只停轮询，浏览器后台继续。 */}
+      {browserPanel !== null && browserScreenshot !== undefined && (
+        <BrowserScreenshotPanel
+          params={browserPanel}
+          request={browserScreenshot}
+          intervalMs={browserScreenshotIntervalMs}
+          onClose={() => setBrowserPanel(null)}
+        />
+      )}
 
       {/* 文件夹选择对话框（返工 12.6）：模态、盖住主区（z-50 > 群顶栏 z-30 /
           管理页覆盖层 z-40）；确认后由 App 走 `session.setWorkspace`。 */}

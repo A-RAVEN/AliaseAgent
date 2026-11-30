@@ -54,8 +54,10 @@ import '../services/tool_bootstrap.dart';
 import '../services/tool_catalog.dart';
 import '../services/workspace.dart';
 import 'core_lock.dart';
+import 'core_health.dart';
 import 'event_serialization.dart';
 import 'json_rpc.dart';
+import 'model_stall_watch.dart';
 
 /// 通道协议版本（不是产品版本）：客户端可用 `core.ping` 核对。
 const int kCoreProtocolVersion = 1;
@@ -78,6 +80,10 @@ const List<String> kCoreRpcMethodNames = <String>[
   'core.ping',
   // 优雅停机（change `windows-desktop-shell` 2.2）：先回 `{ok:true}` 刷出，再停机。
   'core.shutdown',
+  // 故障注入（change `core-health-watchdog` D7 / 5.1）：`core.debug_hooks=true` 时才
+  // 真的阻塞主 isolate；默认关闭时返回可归因错误。门控在实现里（`_handleDebugStall`），
+  // 所以本清单与 `_registerMethods` 始终一一对应（注册一致性守卫不为它开特例）。
+  'debug.stall',
   'session.list',
   'session.create',
   'session.delete',
@@ -118,6 +124,8 @@ const List<String> kCoreRpcMethodNames = <String>[
   'group.setWorkspace',
   // 外部 MCP 服务器状态（change `add-mcp-client`）：只读，未配置时返回空表。
   'mcp.status',
+  // 浏览器按需截图（change `browser-headless-panel`）：请求-响应，应用内浮窗轮询。
+  'browser.screenshot',
 ];
 
 /// WebSocket 路径（与 web 客户端一致）。
@@ -259,6 +267,13 @@ class HeadlessCore {
   bool _stopped = false;
   ShutdownReport? _lastShutdownReport;
 
+  /// 健康输出（心跳 + VM service URI 落盘）。只有**生产入口**会注入根目录；
+  /// 测试不传 ⇒ null ⇒ 一个文件都不写（不会碰用户真实 `~/.aliasagent`）。
+  CoreHealthServices? _healthServices;
+
+  /// 模型流停滞的周期扫描（D6；周期复用心跳周期）。
+  ModelStallScanner? _stallScanner;
+
   /// 停机信号：`core.shutdown` 的**响应已刷出**、或收到 SIGINT 时完成。
   ///
   /// 「先回包、再停机」的时序落点在这里（design D3）：WS 侧先把响应写出并
@@ -313,15 +328,33 @@ class HeadlessCore {
 
   /// 绑定回环地址并开始服务。[port] 默认 0 = 由 OS 分配（测试形态）。
   ///
+  /// [healthRoot] 非空时起健康输出（心跳 `core.heartbeat` + VM service URI
+  /// `core.vmuri`，都在该根目录下）：生产入口传 `ConfigService.configDir`；测试传
+  /// 临时目录，或干脆不传（不写任何健康文件）。
+  ///
   /// 显式给定的端口绑不上（被占用 / 权限 / 地址不可用）时必须抛**可归因**的
   /// [HeadlessCoreStartupException]（change `windows-desktop-shell` 任务 1.3）：
   /// 消息点名端口号并给出改法（改 `core.port` 或用 `--port`），**不静默换端口** ——
   /// 固定端口的全部价值就是地址稳定。裸 `SocketException` 会让壳只能显示一句
   /// 「启动失败」，用户无从下手。
-  Future<void> start({int port = 0, String? webRoot}) async {
+  Future<void> start({int port = 0, String? webRoot, String? healthRoot}) async {
     if (_server != null) throw StateError('无头核心已经启动');
     _webRoot = webRoot;
     _registerMethods();
+
+    // 模型流停滞扫描（D6）：事件循环活着时它先说话；事件循环死了由壳的双信号接管。
+    // 周期复用心跳周期（不另造第二个周期数）。
+    _stallScanner = ModelStallScanner(settings: config.coreHealth)..start();
+
+    // 健康输出（心跳 / VM service URI）：只有给了根目录才写。
+    if (healthRoot != null) {
+      _healthServices = await CoreHealthServices.start(
+        rootDir: healthRoot,
+        settings: config.coreHealth,
+        log: (line) => debugPrint(line),
+      );
+    }
+
     final HttpServer server;
     try {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
@@ -355,6 +388,20 @@ class HeadlessCore {
     if (_stopped) return previous ?? const ShutdownReport();
     _stopped = true;
     final warnings = <String>[];
+
+    // ⓪ 先停健康输出：心跳与事件循环的存活是同一件事，停机一开始就让它停更/删文件，
+    //    免得壳在「正在停机」的窗口里把它读成假死（壳侧也在发起停机后停止探测）。
+    _stallScanner?.stop();
+    _stallScanner = null;
+    final health = _healthServices;
+    _healthServices = null;
+    if (health != null) {
+      try {
+        await health.stop();
+      } catch (e) {
+        warnings.add('停止健康输出（心跳/VM service URI）失败：$e');
+      }
+    }
 
     // ① 取消所有运行中的实例（快照：等待期间注册表可能还有动作）。
     final running = List<Agent>.from(agents.instances);
@@ -618,6 +665,7 @@ class HeadlessCore {
     final handlers = <String, JsonRpcMethod>{
       'core.ping': _handlePing,
       'core.shutdown': _handleCoreShutdown,
+      'debug.stall': _handleDebugStall,
       'session.list': _handleSessionList,
       'session.create': _handleSessionCreate,
       'session.delete': _handleSessionDelete,
@@ -650,6 +698,8 @@ class HeadlessCore {
       'group.view': _handleGroupView,
       'group.setWorkspace': _handleGroupSetWorkspace,
       'mcp.status': _handleMcpStatus,
+      // change `browser-headless-panel`：按需截图（请求-响应；浮窗轮询它）。
+      'browser.screenshot': _handleBrowserScreenshot,
     };
     for (final name in kCoreRpcMethodNames) {
       final handler = handlers[name];
@@ -692,6 +742,38 @@ class HeadlessCore {
     _shutdownResponsePending = true;
     debugPrint('[AliasAgent] 收到 core.shutdown：先回包，响应刷出后停机');
     return {'ok': true};
+  }
+
+  /// `debug.stall {seconds}`（change `core-health-watchdog` D7 / 任务 5.1）。
+  ///
+  /// 门控在实现里而不是注册表里：未开 `core.debug_hooks` 时方法**照样注册**（清单与
+  /// 实现一一对应，注册一致性守卫不为它开特例），调用则返回可归因错误并点名要开的键。
+  ///
+  /// 开了钩子时用 `sleep()` 同步阻塞**主 isolate**：Dart 层的同步阻塞对事件循环的效果
+  /// 与同步 FFI 等锁等价（心跳停更、`core.ping` 不应答）—— 这正是 FI-B1 要复现的现场。
+  /// 响应会在阻塞结束后才发出去（客户端按超时处理）。
+  Map<String, dynamic> _handleDebugStall(Map<String, dynamic> params) {
+    if (!config.debugHooks) {
+      throw const JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        'debug.stall 被拒绝：这个故障注入钩子需要配置键 core.debug_hooks=true '
+        '（默认 false，生产环境不要打开）。',
+      );
+    }
+
+    final raw = params['seconds'];
+    if (raw is! int || raw <= 0) {
+      throw const JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        'Invalid params: debug.stall 需要 seconds = 正整数（秒）',
+      );
+    }
+
+    debugPrint('[AliasAgent][WARN] debug.stall：主 isolate 同步阻塞 $raw 秒（故障注入，'
+        '心跳会停更、core.ping 不应答）');
+    sleep(Duration(seconds: raw));
+    debugPrint('[AliasAgent] debug.stall 结束：主 isolate 已恢复');
+    return {'ok': true, 'stalledSeconds': raw};
   }
 
   Future<Map<String, dynamic>> _handleSessionList(
@@ -1174,6 +1256,15 @@ class HeadlessCore {
         // 用户资料（change `chat-bubbles-avatars` D2）：路径无密钥风险，原样回显；
         // `identitySeed` 是读取期派生值（userId ?? kDefaultUserSeed），不写回配置。
         'profile': _profilePayload(source.profile),
+        // 浏览器截图配置（change `browser-headless-panel`）：应用内浮窗据此拿轮询
+        // 间隔与质量/宽上限。只读；写路径是 config.json 本体（没有管理界面）。
+        'browser': {
+          'screenshot': {
+            'quality': source.browserScreenshotQuality,
+            'maxWidth': source.browserScreenshotMaxWidth,
+            'intervalMs': source.browserScreenshotIntervalMs,
+          },
+        },
       };
 
   /// `profile` 块的对外载荷（`config.get` / `profile.save` 共用同一形状）。
@@ -2065,6 +2156,112 @@ class HeadlessCore {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 浏览器按需截图（change `browser-headless-panel`）
+  // ---------------------------------------------------------------------------
+
+  /// `browser.screenshot`：截该 handle 对应 context 的活跃页，回内联 base64 JPEG。
+  ///
+  /// 请求-响应形状（不新开推送通道）。**核心构造 handle**（design D2）：
+  /// `groupId`+`memberId` 齐全 ⇒ `GroupMember.memberHandle(...)`；否则 handle =
+  /// `sessionId`（单聊 handle == sessionId）。MUST NOT 把组 id 当成员 context 名。
+  ///
+  /// 截图**不隐式开会话**：没有存活浏览器会话时 sidecar 回 `no_session`，这里转成
+  /// 可归因的 JSON-RPC 错误（含 handle/sessionId/原因），不返回空图、不假装截了图。
+  Future<Map<String, dynamic>> _handleBrowserScreenshot(
+      Map<String, dynamic> params) async {
+    final sessionId = _requireString(params, 'sessionId');
+    final rawGroupId = params['groupId'];
+    if (rawGroupId != null && rawGroupId is! String) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'Invalid params: groupId 必须是字符串或省略');
+    }
+    final rawMemberId = params['memberId'];
+    if (rawMemberId != null && rawMemberId is! String) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'Invalid params: memberId 必须是字符串或省略');
+    }
+    final handle = browserScreenshotHandle(
+      sessionId: sessionId,
+      groupId: rawGroupId as String?,
+      memberId: rawMemberId as String?,
+    );
+    final quality = _screenshotIntParam(
+      params,
+      'quality',
+      min: AppConfig.kMinBrowserScreenshotQuality,
+      max: AppConfig.kMaxBrowserScreenshotQuality,
+      fallback: config.browserScreenshotQuality,
+    );
+    final maxWidth = _screenshotIntParam(
+      params,
+      'maxWidth',
+      min: AppConfig.kMinBrowserScreenshotMaxWidth,
+      fallback: config.browserScreenshotMaxWidth,
+    );
+    final requestJson = jsonEncode({'quality': quality, 'maxWidth': maxWidth});
+    final raw = await sidecar.browserScreenshot(handle, requestJson);
+    Map<String, dynamic> parsed;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('顶层不是对象');
+      }
+      parsed = decoded;
+    } catch (e) {
+      final snippet = raw.length > 300 ? '${raw.substring(0, 300)}…' : raw;
+      throw JsonRpcException(
+          JsonRpcErrorCode.internalError,
+          'browser.screenshot 返回了无法解析的响应（handle "$handle"，'
+          'sessionId "$sessionId"）：$e；原始响应：$snippet');
+    }
+    if (parsed['ok'] != true) {
+      final error = parsed['error'];
+      final code = parsed['code'];
+      throw JsonRpcException(
+        JsonRpcErrorCode.internalError,
+        'browser.screenshot 失败（handle "$handle"，sessionId "$sessionId"'
+        '${code is String && code.isNotEmpty ? '，code $code' : ''}）：'
+        '${error is String && error.isNotEmpty ? error : 'sidecar 没有给出原因'}',
+      );
+    }
+    final image = parsed['image'];
+    if (image is! String || image.isEmpty) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.internalError,
+        'browser.screenshot 声称成功却没有图像（handle "$handle"，'
+        'sessionId "$sessionId"）：拒绝返回空图',
+      );
+    }
+    // 成功响应严格是 web-core-shim delta 的八项（不多带内部字段）。
+    return <String, dynamic>{
+      'ok': true,
+      'image': image,
+      'mime': parsed['mime'] is String && (parsed['mime'] as String).isNotEmpty
+          ? parsed['mime']
+          : 'image/jpeg',
+      'width': parsed['width'] is int ? parsed['width'] : 0,
+      'height': parsed['height'] is int ? parsed['height'] : 0,
+      'byteLength': parsed['byteLength'] is int ? parsed['byteLength'] : 0,
+      'url': parsed['url'] is String ? parsed['url'] : '',
+      'title': parsed['title'] is String ? parsed['title'] : '',
+    };
+  }
+
+  /// 截图的整数参数：省略 / 非整数 / 超出合法范围一律回落**配置缺省**
+  /// （spec 明文「超范围回落缺省」，所以这里不抛 -32602）。
+  int _screenshotIntParam(
+    Map<String, dynamic> params,
+    String key, {
+    required int min,
+    int? max,
+    required int fallback,
+  }) {
+    final raw = params[key];
+    if (raw is int && raw >= min && (max == null || raw <= max)) return raw;
+    return fallback;
+  }
+
   String _requireString(Map<String, dynamic> params, String key) {    final value = params[key];
     if (value is! String || value.isEmpty) {
       throw JsonRpcException(
@@ -2179,6 +2376,25 @@ class HeadlessCore {
       if (client.readyState == WebSocket.open) client.add(payload);
     }
   }
+}
+
+/// `browser.screenshot` 的 handle 构造（change `browser-headless-panel` design D2）。
+///
+/// 群成员：`groupId` 与 `memberId` 都非空 ⇒
+/// `GroupMember.memberHandle(groupId, memberId)`（即 `'$groupId::$memberId'`，复用
+/// 既有函数，不发明新映射）；否则 handle = `sessionId`（单聊 handle == sessionId）。
+///
+/// **MUST NOT 把组 id 当成员 context 名**：群成员的 `sessionId` 就是组 id，组 ctx
+/// 正常流程从不跑浏览器操作；按它路由会命中组 ctx 并截到空白页。
+String browserScreenshotHandle({
+  required String sessionId,
+  String? groupId,
+  String? memberId,
+}) {
+  final g = groupId ?? '';
+  final m = memberId ?? '';
+  if (g.isNotEmpty && m.isNotEmpty) return GroupMember.memberHandle(g, m);
+  return sessionId;
 }
 
 /// 会话的对外 JSON（顶层列表契约）。
@@ -2395,6 +2611,9 @@ class HeadlessCoreRunner {
     bool backgroundFoldEnabled = true,
     String? attachmentsDir,
     ModelCatalogProbe? probe,
+    // 健康输出根目录（`~/.aliasagent` 的等价物）：生产入口传
+    // `ConfigService.configDir`；测试传临时目录或不传（不写健康文件）。
+    String? healthRoot,
   }) async {
     // ① 单实例守卫必须在任何 DB / spill 操作之前。
     final lock = CoreInstanceLock(lockPath ?? defaultCoreLockPath);
@@ -2464,6 +2683,7 @@ class HeadlessCoreRunner {
       await core.start(
         port: port,
         webRoot: webRoot ?? p.join(Directory.current.path, 'web', 'dist'),
+        healthRoot: healthRoot,
       );
       return core;
     } catch (_) {

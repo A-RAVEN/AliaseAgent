@@ -6,6 +6,129 @@ import 'mcp_config.dart';
 import 'provider_config.dart';
 import 'user_profile.dart';
 
+// -----------------------------------------------------------------------------
+// 核心健康监控配置（change `core-health-watchdog` 任务 1.1 / D1 / D3 / D6）
+//
+// 全部阈值的唯一载体：Dart 与 C#（`shell/AliasAgent.Desktop/CoreHealthConfig.cs`）
+// **同键、同缺省、同范围**，两侧的常量由 `test/unit/core_health_config_test.dart`
+// 逐条对照（改一处忘另一处即红）。
+//
+// 范围出处（不许发明）：
+//   - `ping_failures` 1–10 / `heartbeat_interval_ms` 1000–60000 / `model_stall_ms`
+//     5000–600000 / `incident_keep` 1–100 / `auto_restart_cooldown_ms` 60000–3600000
+//     都来自 spec「健康监控配置键」。
+//   - `ping_interval_ms` / `ping_timeout_ms` 在 spec 里只给了缺省值、没有范围 ⇒ 这里
+//     只要求「正整数毫秒」（周期/超时为 0 或负数没有意义），不发明上界。
+// -----------------------------------------------------------------------------
+
+/// `core.health.ping_interval_ms` 缺省：5000（spec 表）。
+const int kDefaultHealthPingIntervalMs = 5000;
+
+/// `core.health.ping_timeout_ms` 缺省：3000（spec 表）。
+const int kDefaultHealthPingTimeoutMs = 3000;
+
+/// `core.health.ping_failures` 缺省：3；范围 1–10（spec 表）。
+const int kDefaultHealthPingFailures = 3;
+const int kMinHealthPingFailures = 1;
+const int kMaxHealthPingFailures = 10;
+
+/// `core.health.heartbeat_interval_ms` 缺省：5000；范围 1000–60000（spec 表）。
+const int kDefaultHealthHeartbeatIntervalMs = 5000;
+const int kMinHealthHeartbeatIntervalMs = 1000;
+const int kMaxHealthHeartbeatIntervalMs = 60000;
+
+/// `core.health.model_stall_ms` 缺省：60000；范围 5000–600000（spec 表）。
+const int kDefaultHealthModelStallMs = 60000;
+const int kMinHealthModelStallMs = 5000;
+const int kMaxHealthModelStallMs = 600000;
+
+/// `core.health.incident_keep` 缺省：20；范围 1–100（spec 表）。
+const int kDefaultHealthIncidentKeep = 20;
+const int kMinHealthIncidentKeep = 1;
+const int kMaxHealthIncidentKeep = 100;
+
+/// `core.health.auto_restart` 缺省：true（spec 表）。
+const bool kDefaultHealthAutoRestart = true;
+
+/// `core.health.auto_restart_cooldown_ms` 缺省：600000；范围 60000–3600000（spec 表）。
+const int kDefaultHealthAutoRestartCooldownMs = 600000;
+const int kMinHealthAutoRestartCooldownMs = 60000;
+const int kMaxHealthAutoRestartCooldownMs = 3600000;
+
+/// `core.health.vm_service` 缺省：true（spec 表）。
+const bool kDefaultHealthVmService = true;
+
+/// `core.debug_hooks` 缺省：false（spec「调试故障注入钩子」）。
+const bool kDefaultDebugHooks = false;
+
+/// 双信号判定里的心跳停更阈值：`3 × heartbeat_interval_ms`（D3 的派生值，
+/// **不另设数**——它不是一个可配置项）。
+const int kHeartbeatStaleFactor = 3;
+
+/// 核心健康监控的生效配置（`core.health.*` + `core.debug_hooks`）。
+///
+/// 解析口径与其它可选块一致：缺失 / 非法一律回落缺省并**逐键打印一次**日志
+/// （回落可见，不静默、也不拒绝启动）。
+class CoreHealthSettings {
+  const CoreHealthSettings({
+    this.pingIntervalMs = kDefaultHealthPingIntervalMs,
+    this.pingTimeoutMs = kDefaultHealthPingTimeoutMs,
+    this.pingFailures = kDefaultHealthPingFailures,
+    this.heartbeatIntervalMs = kDefaultHealthHeartbeatIntervalMs,
+    this.modelStallMs = kDefaultHealthModelStallMs,
+    this.incidentKeep = kDefaultHealthIncidentKeep,
+    this.autoRestart = kDefaultHealthAutoRestart,
+    this.autoRestartCooldownMs = kDefaultHealthAutoRestartCooldownMs,
+    this.vmService = kDefaultHealthVmService,
+  });
+
+  /// 全缺省的一套（壳侧 `CoreHealthConfig.Defaults` 与它同值，由守卫测试对照）。
+  static const CoreHealthSettings defaults = CoreHealthSettings();
+
+  /// `core.ping` 的探测间隔（毫秒，> 0）。
+  final int pingIntervalMs;
+
+  /// `core.ping` 的单次超时（毫秒，> 0）。
+  final int pingTimeoutMs;
+
+  /// 连续多少次 ping 失败才算「ping 这一路信号断了」（1–10）。
+  final int pingFailures;
+
+  /// 心跳写入周期（毫秒，1000–60000）。
+  final int heartbeatIntervalMs;
+
+  /// 模型流停滞阈值（毫秒，5000–600000）。
+  final int modelStallMs;
+
+  /// 事件包保留份数（1–100）。
+  final int incidentKeep;
+
+  /// 假死后是否自动重启（false = 只抓证据 + 气泡，转显式重启）。
+  final bool autoRestart;
+
+  /// 自动重启冷却窗（毫秒，60000–3600000）。
+  final int autoRestartCooldownMs;
+
+  /// 核心是否以 VM service 启动并写 `core.vmuri`（false = 证据阶梯从 MiniDump 起）。
+  final bool vmService;
+
+  /// 心跳停更多久算「停更」（`3 × heartbeatIntervalMs`，派生值）。
+  Duration get heartbeatStaleAfter =>
+      Duration(milliseconds: heartbeatIntervalMs * kHeartbeatStaleFactor);
+
+  Map<String, dynamic> toJson() => {
+        'ping_interval_ms': pingIntervalMs,
+        'ping_timeout_ms': pingTimeoutMs,
+        'ping_failures': pingFailures,
+        'heartbeat_interval_ms': heartbeatIntervalMs,
+        'model_stall_ms': modelStallMs,
+        'incident_keep': incidentKeep,
+        'auto_restart': autoRestart,
+        'auto_restart_cooldown_ms': autoRestartCooldownMs,
+        'vm_service': vmService,
+      };
+}
+
 class AppConfig {
   final int version;
   final Map<String, ProviderConfig> providers;
@@ -39,10 +162,68 @@ class AppConfig {
   /// 一次提示（与 `compaction_threshold_percent` 的缺省回落形态一致）。
   final int toolParallelMax;
 
+  /// `browser.screenshot.quality`：按需截图（`browser.screenshot`）的 JPEG 质量。
+  ///
+  /// 合法范围 1–100 = **JPEG/Playwright 平台硬限**；缺失/越界回落缺省。
+  /// 缺省 60 来自任务 1.1 的无头 spike：真实结果页 q30/q60/q90 = 48.8KB/84.4KB/
+  /// 206.7KB（1280x720），60 在「看得清」与「浮窗每秒轮询的体积」之间取中。
+  final int browserScreenshotQuality;
+
+  /// `browser.screenshot.max_width`：截图降采样宽上限（只缩不放）。
+  ///
+  /// 合法值 = 正整数（≥1）；大于视口宽时等于不降采样。缺省 1280 = Playwright 新建
+  /// context 的默认视口宽（任务 1.1 实测 1280x720），所以缺省不产生任何重编码损失。
+  final int browserScreenshotMaxWidth;
+
+  /// `browser.screenshot.interval_ms`：应用内浮窗轮询截图的间隔（毫秒）。
+  ///
+  /// 合法值 ≥250（约 4 帧/秒的预览级刷新下限：再低就是无意义地锤 RPC）；缺省 1000。
+  final int browserScreenshotIntervalMs;
+
+  static const int kDefaultBrowserScreenshotQuality = 60;
+  static const int kMinBrowserScreenshotQuality = 1;
+  static const int kMaxBrowserScreenshotQuality = 100;  // JPEG 平台硬限
+  static const int kDefaultBrowserScreenshotMaxWidth = 1280;  // 默认视口宽（spike 实测）
+  static const int kMinBrowserScreenshotMaxWidth = 1;
+  static const int kDefaultBrowserScreenshotIntervalMs = 1000;
+  static const int kMinBrowserScreenshotIntervalMs = 250;  // 4 帧/秒预览下限
+
+  /// 已经报过「browser.screenshot.* 非法」的键（每个键只喊一次，免得每次读配置都刷屏）。
+  static final Set<String> _illegalBrowserScreenshotKeys = <String>{};
+
+  /// 仅测试用：清掉"已经报过一次非法截图配置"的标记。
+  @visibleForTesting
+  static void resetBrowserScreenshotReportForTests() {
+    _illegalBrowserScreenshotKeys.clear();
+  }
+
+  /// 解析一个截图配置整数：只有落在 [min]..[max]（max 为 null 表示无上界）的整数才
+  /// 生效；缺失 / 非整数 / 越界一律回落 [fallback]，并对该键打印一次可归因提示。
+  static int _parseBrowserScreenshotInt({
+    required Object? raw,
+    required int fallback,
+    required int min,
+    int? max,
+    required String key,
+  }) {
+    if (raw is int && raw >= min && (max == null || raw <= max)) return raw;
+    if (_illegalBrowserScreenshotKeys.add(key)) {
+      debugPrint('[AliasAgent] browser.screenshot.$key=$raw is absent or outside '
+          '$min..${max ?? '∞'} — using the default $fallback');
+    }
+    return fallback;
+  }
+
   /// 无头核心固定端口（`core.port`，change `windows-desktop-shell` D2）。
   ///
   /// 缺省 = [kDefaultCorePort]；缺席 / 非整数 / 越界一律回落该常量并打一行日志。
   final int corePort;
+
+  /// 核心健康监控配置（`core.health.*`，change `core-health-watchdog` 任务 1.1）。
+  final CoreHealthSettings coreHealth;
+
+  /// `core.debug_hooks`（默认 false）：为 true 时才注册 `debug.stall` 故障注入钩子。
+  final bool debugHooks;
 
   /// 缺省 0 = 不设上限（design D6 的配置项默认值）。
   static const int kDefaultToolParallelMax = 0;
@@ -63,6 +244,145 @@ class AppConfig {
 
   /// 只在第一次遇到缺席 / 非法的 `core.port` 时打印一行，免得每次读配置都喊一次。
   static bool _illegalCorePortReported = false;
+
+  /// 已经报过「`core.health.*` / `core.debug_hooks` 非法」的键（每个键只喊一次）。
+  static final Set<String> _illegalHealthKeys = <String>{};
+
+  /// 仅测试用：清掉"已经报过一次非法健康配置"的标记（否则后续用例抓不到日志）。
+  @visibleForTesting
+  static void resetHealthReportForTests() {
+    _illegalHealthKeys.clear();
+  }
+
+  /// 解析一个健康配置整数：只有落在 [min]..[max] 的整数才生效；缺失 / 非整数 /
+  /// 越界一律回落 [fallback]，并对该键打印一次可归因提示。
+  static int _parseHealthInt({
+    required Object? raw,
+    required int fallback,
+    required int min,
+    required int max,
+    required String key,
+  }) {
+    if (raw is int && raw >= min && raw <= max) return raw;
+    if (_illegalHealthKeys.add(key)) {
+      debugPrint('[AliasAgent] core.health.$key=$raw is absent or outside '
+          '$min..$max — using the default $fallback');
+    }
+    return fallback;
+  }
+
+  /// 解析一个「正整数毫秒」健康配置（`ping_interval_ms` / `ping_timeout_ms`）。
+  ///
+  /// spec 只给了这两个键的缺省值、**没有给范围**，所以这里不发明上界：合法值
+  /// 只要求是正整数（周期 / 超时为 0 或负数没有意义）。
+  static int _parseHealthPositiveInt({
+    required Object? raw,
+    required int fallback,
+    required String key,
+  }) {
+    if (raw is int && raw > 0) return raw;
+    if (_illegalHealthKeys.add(key)) {
+      debugPrint('[AliasAgent] core.health.$key=$raw is absent or not a positive '
+          'integer (milliseconds) — using the default $fallback');
+    }
+    return fallback;
+  }
+
+  /// 解析一个健康配置布尔：只有真布尔才生效；其它回落缺省并打印一次。
+  static bool _parseHealthBool({
+    required Object? raw,
+    required bool fallback,
+    required String key,
+  }) {
+    if (raw is bool) return raw;
+    if (_illegalHealthKeys.add(key)) {
+      debugPrint('[AliasAgent] $key=$raw is absent or not a boolean — '
+          'using the default $fallback');
+    }
+    return fallback;
+  }
+
+  /// 解析 `core.health` 块 + `core.debug_hooks`（两者都在 `core` 块里）。
+  ///
+  /// 整块缺席 = 全缺省且**不刷日志**（「没配健康监控」是合法状态，与 `spill` 同口径）；
+  /// 块存在但某键缺失 / 非法 = 该键回落并打一行日志（回落可见，不静默）。
+  static CoreHealthSettings _parseCoreHealth(Object? rawCore) {
+    final core = rawCore is Map ? rawCore : const <String, dynamic>{};
+    final rawHealth = core['health'];
+    if (rawHealth is! Map) return CoreHealthSettings.defaults;
+    final health = Map<String, dynamic>.from(rawHealth);
+    return CoreHealthSettings(
+      pingIntervalMs: _parseHealthPositiveInt(
+        raw: health['ping_interval_ms'],
+        fallback: kDefaultHealthPingIntervalMs,
+        key: 'ping_interval_ms',
+      ),
+      pingTimeoutMs: _parseHealthPositiveInt(
+        raw: health['ping_timeout_ms'],
+        fallback: kDefaultHealthPingTimeoutMs,
+        key: 'ping_timeout_ms',
+      ),
+      pingFailures: _parseHealthInt(
+        raw: health['ping_failures'],
+        fallback: kDefaultHealthPingFailures,
+        min: kMinHealthPingFailures,
+        max: kMaxHealthPingFailures,
+        key: 'ping_failures',
+      ),
+      heartbeatIntervalMs: _parseHealthInt(
+        raw: health['heartbeat_interval_ms'],
+        fallback: kDefaultHealthHeartbeatIntervalMs,
+        min: kMinHealthHeartbeatIntervalMs,
+        max: kMaxHealthHeartbeatIntervalMs,
+        key: 'heartbeat_interval_ms',
+      ),
+      modelStallMs: _parseHealthInt(
+        raw: health['model_stall_ms'],
+        fallback: kDefaultHealthModelStallMs,
+        min: kMinHealthModelStallMs,
+        max: kMaxHealthModelStallMs,
+        key: 'model_stall_ms',
+      ),
+      incidentKeep: _parseHealthInt(
+        raw: health['incident_keep'],
+        fallback: kDefaultHealthIncidentKeep,
+        min: kMinHealthIncidentKeep,
+        max: kMaxHealthIncidentKeep,
+        key: 'incident_keep',
+      ),
+      autoRestart: _parseHealthBool(
+        raw: health['auto_restart'],
+        fallback: kDefaultHealthAutoRestart,
+        key: 'core.health.auto_restart',
+      ),
+      autoRestartCooldownMs: _parseHealthInt(
+        raw: health['auto_restart_cooldown_ms'],
+        fallback: kDefaultHealthAutoRestartCooldownMs,
+        min: kMinHealthAutoRestartCooldownMs,
+        max: kMaxHealthAutoRestartCooldownMs,
+        key: 'auto_restart_cooldown_ms',
+      ),
+      vmService: _parseHealthBool(
+        raw: health['vm_service'],
+        fallback: kDefaultHealthVmService,
+        key: 'core.health.vm_service',
+      ),
+    );
+  }
+
+  /// 解析 `core.debug_hooks`（顶层在 `core` 块里，默认 false）。
+  ///
+  /// 键缺席 = 默认 false 且不刷日志（生产不该开钩子，这是合法状态）；键存在但不是
+  /// 布尔 = 回落 false 并打一行日志。
+  static bool _parseDebugHooks(Object? rawCore) {
+    final core = rawCore is Map ? rawCore : const <String, dynamic>{};
+    if (!core.containsKey('debug_hooks')) return kDefaultDebugHooks;
+    return _parseHealthBool(
+      raw: core['debug_hooks'],
+      fallback: kDefaultDebugHooks,
+      key: 'core.debug_hooks',
+    );
+  }
 
   /// 仅测试用：清掉"已经报过一次 core.port"的标记（否则第二条非法值用例抓不到日志）。
   @visibleForTesting
@@ -115,6 +435,11 @@ class AppConfig {
     this.spillPreviewChars = kDefaultSpillPreviewChars,
     this.toolParallelMax = kDefaultToolParallelMax,
     this.corePort = kDefaultCorePort,
+    this.coreHealth = CoreHealthSettings.defaults,
+    this.debugHooks = kDefaultDebugHooks,
+    this.browserScreenshotQuality = kDefaultBrowserScreenshotQuality,
+    this.browserScreenshotMaxWidth = kDefaultBrowserScreenshotMaxWidth,
+    this.browserScreenshotIntervalMs = kDefaultBrowserScreenshotIntervalMs,
   });
 
   factory AppConfig.fromJson(Map<String, dynamic> json) {
@@ -152,9 +477,39 @@ class AppConfig {
 
     // `core` 是可选的顶层块（change `windows-desktop-shell` D2）：`port` 缺席 /
     // 非整数 / 越界一律回落默认常量并打印一次提示（不静默、也不阻塞启动）。
+    // 同一块里还有 `health` 子块与 `debug_hooks`（change `core-health-watchdog` 1.1）。
     final core = json['core'];
     final corePort =
         _parseCorePort(core is Map<String, dynamic> ? core['port'] : null);
+    final coreHealth = _parseCoreHealth(core);
+    final debugHooks = _parseDebugHooks(core);
+
+    // `browser.screenshot` 是可选块（change browser-headless-panel）：三个键缺失 /
+    // 非整数 / 越界一律回落缺省，逐键打印一次提示。键名与配置文档一致（snake_case）。
+    final rawBrowser = json['browser'];
+    final rawScreenshot = rawBrowser is Map ? rawBrowser['screenshot'] : null;
+    final screenshotBlock = rawScreenshot is Map
+        ? Map<String, dynamic>.from(rawScreenshot)
+        : const <String, dynamic>{};
+    final browserScreenshotQuality = _parseBrowserScreenshotInt(
+      raw: screenshotBlock['quality'],
+      fallback: kDefaultBrowserScreenshotQuality,
+      min: kMinBrowserScreenshotQuality,
+      max: kMaxBrowserScreenshotQuality,
+      key: 'quality',
+    );
+    final browserScreenshotMaxWidth = _parseBrowserScreenshotInt(
+      raw: screenshotBlock['max_width'],
+      fallback: kDefaultBrowserScreenshotMaxWidth,
+      min: kMinBrowserScreenshotMaxWidth,
+      key: 'max_width',
+    );
+    final browserScreenshotIntervalMs = _parseBrowserScreenshotInt(
+      raw: screenshotBlock['interval_ms'],
+      fallback: kDefaultBrowserScreenshotIntervalMs,
+      min: kMinBrowserScreenshotIntervalMs,
+      key: 'interval_ms',
+    );
 
     // `profile` 是可选的顶层块（change `chat-bubbles-avatars` D2）：缺席静默；不是
     // 对象 ⇒ 读作"没有资料"并打一行日志；块里两项都没有值 ⇒ 归成 null（不写空块）。
@@ -186,6 +541,11 @@ class AppConfig {
       spillPreviewChars: previewChars,
       toolParallelMax: toolParallelMax,
       corePort: corePort,
+      coreHealth: coreHealth,
+      debugHooks: debugHooks,
+      browserScreenshotQuality: browserScreenshotQuality,
+      browserScreenshotMaxWidth: browserScreenshotMaxWidth,
+      browserScreenshotIntervalMs: browserScreenshotIntervalMs,
     );
   }
 
@@ -205,7 +565,20 @@ class AppConfig {
       'tool': {'parallel_max': toolParallelMax},
       // 总是写回 `core` 块：`ConfigService.save` 整份覆盖写盘，不写回就会在用户
       // 「保存一次 provider」之后丢掉这个键（与 `profile` 块的降级边界同一类）。
-      'core': {'port': corePort},
+      // `core.health.*` 与 `core.debug_hooks` 同理（change `core-health-watchdog` 1.1）。
+      'core': {
+        'port': corePort,
+        'health': coreHealth.toJson(),
+        'debug_hooks': debugHooks,
+      },
+      // 同上：截图配置键没有界面，只能靠 config.json 改；整份覆盖保存时必须写回。
+      'browser': {
+        'screenshot': {
+          'quality': browserScreenshotQuality,
+          'max_width': browserScreenshotMaxWidth,
+          'interval_ms': browserScreenshotIntervalMs,
+        },
+      },
     };
     // Conditionally include search when non-null and non-empty
     if (search != null && search!.isNotEmpty) {
@@ -238,6 +611,11 @@ class AppConfig {
     int? spillPreviewChars,
     int? toolParallelMax,
     int? corePort,
+    CoreHealthSettings? coreHealth,
+    bool? debugHooks,
+    int? browserScreenshotQuality,
+    int? browserScreenshotMaxWidth,
+    int? browserScreenshotIntervalMs,
   }) {
     return AppConfig(
       version: version ?? this.version,
@@ -252,6 +630,14 @@ class AppConfig {
       spillPreviewChars: spillPreviewChars ?? this.spillPreviewChars,
       toolParallelMax: toolParallelMax ?? this.toolParallelMax,
       corePort: corePort ?? this.corePort,
+      coreHealth: coreHealth ?? this.coreHealth,
+      debugHooks: debugHooks ?? this.debugHooks,
+      browserScreenshotQuality:
+          browserScreenshotQuality ?? this.browserScreenshotQuality,
+      browserScreenshotMaxWidth:
+          browserScreenshotMaxWidth ?? this.browserScreenshotMaxWidth,
+      browserScreenshotIntervalMs:
+          browserScreenshotIntervalMs ?? this.browserScreenshotIntervalMs,
     );
   }
 }

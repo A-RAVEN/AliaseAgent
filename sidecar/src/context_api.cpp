@@ -42,6 +42,7 @@ enum SlotId {
   kSlotBrowserClick,
   kSlotBrowserType,
   kSlotBrowserSnapshot,
+  kSlotBrowserScreenshot,
   kSlotWebSearch,
   kSlotWebFetch,
   kSlotEnsureSearchInfra,
@@ -360,6 +361,16 @@ const char* browser_snapshot(context::Context& ctx, const char* request_json) {
                  [&]() { return slot.set(browser::browser_snapshot(require_request(request_json))); });
 }
 
+// 截图（change browser-headless-panel）：与 browser_snapshot 同一条 FFI 路径
+// （Lease 绑定当前上下文、同一把 worker 生命周期锁与代次），但实现侧不隐式开会话。
+const char* browser_screenshot(context::Context& ctx, const char* request_json) {
+  result_buffer::Slot& slot = op_slot(kSlotBrowserScreenshot);
+  Lease lease(ctx);
+  LOG_TRACE("browser_screenshot called");
+  return guarded(slot, "browser_screenshot",
+                 [&]() { return slot.set(browser::browser_screenshot(require_request(request_json))); });
+}
+
 const char* web_search(context::Context& ctx, const char* request_json) {
   result_buffer::Slot& slot = op_slot(kSlotWebSearch);
   Lease lease(ctx);
@@ -608,6 +619,12 @@ const char* browser_snapshot(const char* handle, const char* request_json) {
   auto ctx = resolve_handle(handle);
   if (!ctx) return op_slot(kSlotBrowserSnapshot).set(unknown_context_json(handle));
   return browser_snapshot(*ctx, request_json);
+}
+
+const char* browser_screenshot(const char* handle, const char* request_json) {
+  auto ctx = resolve_handle(handle);
+  if (!ctx) return op_slot(kSlotBrowserScreenshot).set(unknown_context_json(handle));
+  return browser_screenshot(*ctx, request_json);
 }
 
 const char* web_search(const char* handle, const char* request_json) {

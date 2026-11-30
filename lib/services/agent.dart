@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../core/model_stall_watch.dart';
 import '../models/agent_type_config.dart';
 import '../models/compaction_status.dart';
 import '../models/context_breakdown.dart';
@@ -1227,72 +1228,88 @@ class Agent {
       metering.requests++;
       callbacks.onMeteringChanged?.call();
 
-      await sidecar.sendMessage(
-        handle: handle,
-        apiKey: _provider.apiKey,
-        baseUrl: baseUrl,
+      // 模型流停滞归因（change `core-health-watchdog` D6 / 任务 4.1）：给这次在途请求
+      // 登记 last-byte 计时。**只归因、不中止**（中止语义另案）；每个回调都算「有数据」。
+      final stallTicket = ModelStallWatch.instance.begin(
+        provider: config.providerName,
         model: config.model,
-        systemPrompt: systemPrompt,
-        messagesJson: messagesJson,
-        toolsJson: toolsJson,
-        thinkingMode: thinkingMode,
-        thinkingEffort: thinkingEffort,
-        onChunk: (text) {
-          turnText += text;
-          if (_isActive(epoch)) callbacks.onChunk?.call(text);
-        },
-        onToolCall: (json) {
-          try {
-            final tc = jsonDecode(json) as Map<String, dynamic>;
-            tc['id'] ??= 'tool_${turn}_${turnToolCalls.length}';
-            // `group_react` 是**终态控制工具**（R.10）：拦截它、不交给工具执行器、
-            // 不写 tool 行、不产生工具活动卡片。本轮结束时按结构化 pass 收尾。
-            if (reaction && tc['name'] == kGroupReactToolName) {
-              reactCalls.add(tc);
-              return;
-            }
-            turnToolCalls.add(tc);
-            metering.toolCalls++;
-            callbacks.onMeteringChanged?.call();
-            if (_isActive(epoch)) {
-              callbacks.onToolCall?.call(ToolCallActivity(
-                id: tc['id'] as String,
-                toolName: (tc['name'] as String?) ?? 'unknown',
-                input: (tc['input'] as Map<String, dynamic>?) ?? {},
-              ));
-            }
-          } catch (e) {
-            debugPrint('[AliasAgent] onToolCall parse error: $e\nraw: $json');
-          }
-        },
-        onThinking: (json) {
-          try {
-            final th = jsonDecode(json) as Map<String, dynamic>;
-            final type = th['type'] as String?;
-            final idx = (th['index'] as num?)?.toInt() ?? 0;
-            if (type == 'thinking_delta') {
-              final delta = (th['delta'] as String?) ?? '';
-              if (_isActive(epoch)) callbacks.onThinkingDelta?.call(idx, delta);
-            } else if (type == 'thinking') {
-              turnThinkingBlocks.add(_thinkingBlockWithoutIndex(th));
-              if (_isActive(epoch)) {
-                callbacks.onThinkingBlock?.call(idx,
-                    (th['thinking'] as String?) ?? '', th['signature'] as String?);
-              }
-            } else {
-              debugPrint('[AliasAgent] onThinking: unknown event type: $type');
-            }
-          } catch (e) {
-            debugPrint('[AliasAgent] onThinking parse error: $e\nraw: $json');
-          }
-        },
-        onDone: (code, error, stopReason, int? inputTokens, int? outputTokens) {
-          doneCode = code;
-          doneError = error;
-          lastInputTokens = inputTokens ?? 0;
-          lastOutputTokens = outputTokens ?? 0;
-        },
+        purpose: reaction ? kModelStallPurposeReaction : kModelStallPurposeMain,
       );
+      try {
+        await sidecar.sendMessage(
+          handle: handle,
+          apiKey: _provider.apiKey,
+          baseUrl: baseUrl,
+          model: config.model,
+          systemPrompt: systemPrompt,
+          messagesJson: messagesJson,
+          toolsJson: toolsJson,
+          thinkingMode: thinkingMode,
+          thinkingEffort: thinkingEffort,
+          onChunk: (text) {
+            stallTicket.noteBytes(text.length);
+            turnText += text;
+            if (_isActive(epoch)) callbacks.onChunk?.call(text);
+          },
+          onToolCall: (json) {
+            stallTicket.noteBytes(json.length);
+            try {
+              final tc = jsonDecode(json) as Map<String, dynamic>;
+              tc['id'] ??= 'tool_${turn}_${turnToolCalls.length}';
+              // `group_react` 是**终态控制工具**（R.10）：拦截它、不交给工具执行器、
+              // 不写 tool 行、不产生工具活动卡片。本轮结束时按结构化 pass 收尾。
+              if (reaction && tc['name'] == kGroupReactToolName) {
+                reactCalls.add(tc);
+                return;
+              }
+              turnToolCalls.add(tc);
+              metering.toolCalls++;
+              callbacks.onMeteringChanged?.call();
+              if (_isActive(epoch)) {
+                callbacks.onToolCall?.call(ToolCallActivity(
+                  id: tc['id'] as String,
+                  toolName: (tc['name'] as String?) ?? 'unknown',
+                  input: (tc['input'] as Map<String, dynamic>?) ?? {},
+                ));
+              }
+            } catch (e) {
+              debugPrint('[AliasAgent] onToolCall parse error: $e\nraw: $json');
+            }
+          },
+          onThinking: (json) {
+            stallTicket.noteBytes(json.length);
+            try {
+              final th = jsonDecode(json) as Map<String, dynamic>;
+              final type = th['type'] as String?;
+              final idx = (th['index'] as num?)?.toInt() ?? 0;
+              if (type == 'thinking_delta') {
+                final delta = (th['delta'] as String?) ?? '';
+                if (_isActive(epoch)) callbacks.onThinkingDelta?.call(idx, delta);
+              } else if (type == 'thinking') {
+                turnThinkingBlocks.add(_thinkingBlockWithoutIndex(th));
+                if (_isActive(epoch)) {
+                  callbacks.onThinkingBlock?.call(idx,
+                      (th['thinking'] as String?) ?? '', th['signature'] as String?);
+                }
+              } else {
+                debugPrint('[AliasAgent] onThinking: unknown event type: $type');
+              }
+            } catch (e) {
+              debugPrint('[AliasAgent] onThinking parse error: $e\nraw: $json');
+            }
+          },
+          onDone: (code, error, stopReason, int? inputTokens, int? outputTokens) {
+            stallTicket.end();
+            doneCode = code;
+            doneError = error;
+            lastInputTokens = inputTokens ?? 0;
+            lastOutputTokens = outputTokens ?? 0;
+          },
+        );
+      } finally {
+        // 抛异常 / 提前返回也要摘掉：在途表里不许留一个永远「停滞」的幽灵。
+        stallTicket.end();
+      }
 
       if (doneCode != 0) {
         final switchCancelled = !_isActive(epoch) || doneError == 'cancelled';
@@ -2705,12 +2722,12 @@ class Agent {
         final snap = (parsed['snapshot'] as String?) ?? '';
         final url = (parsed['url'] as String?) ?? '';
         final title = (parsed['title'] as String?) ?? '';
-        final note =
-            (parsed['divergent'] == true) ? (parsed['note'] as String? ?? '') : '';
+        // 用户接管 divergence 已随 change browser-headless-panel 退役（headless 无窗口、
+        // 用户不上手）：worker 不再发 `divergent`/`note`，这里也不再读那两个字段
+        // （留在代码里只会是恒为空串的死分支）。
         final sb = StringBuffer();
         if (title.isNotEmpty) sb.writeln(title);
         if (url.isNotEmpty) sb.writeln(url);
-        if (note.isNotEmpty) sb.writeln(note);
         sb.write(snap);
         parsed['content'] = sb.toString().trim().isEmpty
             ? '(no page text captured)'

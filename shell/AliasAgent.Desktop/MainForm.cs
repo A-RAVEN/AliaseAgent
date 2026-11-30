@@ -26,6 +26,7 @@ internal sealed class MainForm : Form
     private readonly Action<string> _log;
     private readonly WebView2 _webView;
     private bool _lastNavigationFailed;
+    private WebView2ProcessFailureHandler? _processFailureHandler;
 
     public MainForm(string url, Action<string> log)
     {
@@ -72,9 +73,33 @@ internal sealed class MainForm : Form
         }
 
         core.NavigationCompleted += OnNavigationCompleted;
+        // 渲染进程失败（change `core-health-watchdog` 10.1）：今天渲染进程死掉就是一块白屏，
+        // 无人知晓。处置逻辑抽在 WebView2ProcessFailureHandler（可单测），这里只做接线。
+        _processFailureHandler = new WebView2ProcessFailureHandler(
+            _log,
+            reload: () =>
+            {
+                var current = _webView.CoreWebView2;
+                if (current == null) return false;
+                current.Navigate(_url);
+                return true;
+            },
+            showError: (title, detail, hint) => ShowErrorPage(title, detail, hint),
+            logPath: () => ShellPaths.LogPath);
+        core.ProcessFailed += OnProcessFailed;
         core.Navigate(_url);
         _log($"[shell] 窗口已导航到 {_url}");
         return true;
+    }
+
+    /// <summary>
+    /// `CoreWebView2.ProcessFailed`（任务 10.1）：把「失败类别」交给策略，策略负责日志 +
+    /// 自动重载 + （重载失败时）可归因错误页。事件本身在 UI 线程触发。
+    /// </summary>
+    private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        var kind = e.ProcessFailedKind.ToString();
+        _processFailureHandler?.Handle(kind, null);
     }
 
     /// <summary>显示并激活窗口；上次导航失败则重新导航一次（错误页上的「再打开可重试」）。</summary>
