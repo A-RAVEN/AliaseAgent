@@ -894,6 +894,129 @@ void main() {
       }
     });
 
+    // change `fix-history-tool-card-attribution` 任务 3.1：钉住前端轮次对齐（D1）
+    // 依赖的分页数据契约 —— 长轮次跨多页时逐页取回必须不丢、不重、seq 连续。
+    // 后端分页 SQL 不改；本用例是契约回归，SQL 若丢/重消息必须红。
+    test('长轮次跨页消息完整：尾锚 + 反向游标逐页取回，不丢不重、seq 连续', () async {
+      const pageSize = 5;
+      final harness = await _Harness.start();
+      try {
+        final session = await harness.core.sessionRepo.create();
+        final inserted = <Message>[];
+        Future<void> add(String role, String content, {String? toolCallsJson}) async {
+          inserted.add(await harness.core.messageRepo.insert(
+            sessionId: session.id,
+            role: role,
+            content: content,
+            toolCallsJson: toolCallsJson,
+          ));
+        }
+
+        // 轮次之外的更早消息（让长轮次落在中间，尾锚页看不到轮次起点）。
+        for (var i = 0; i < 3; i++) {
+          await add(i.isEven ? 'user' : 'assistant', '开场-$i');
+        }
+        // 长轮次：1 条 user + 9 条中间 assistant + 1 条聚合最终消息 = 11 > pageSize。
+        await add('user', '长轮次用户消息');
+        const intermediateCount = 9;
+        for (var i = 0; i < intermediateCount; i++) {
+          await add(
+            'assistant',
+            '中间步骤-$i',
+            toolCallsJson: jsonEncode([
+              {
+                'type': 'tool_use',
+                'id': 'turn-tool-$i',
+                'name': 'read_file',
+                'input': {'path': 'f$i.txt'},
+              }
+            ]),
+          );
+        }
+        final allToolIds = [
+          for (var i = 0; i < intermediateCount; i++) 'turn-tool-$i'
+        ];
+        await add(
+          'assistant',
+          '长轮次最终回复',
+          toolCallsJson: jsonEncode([
+            for (final id in allToolIds)
+              {
+                'type': 'tool_use',
+                'id': id,
+                'name': 'read_file',
+                'input': {'path': 'f.txt'},
+              }
+          ]),
+        );
+        // 轮次之后的更晚消息：尾锚页从它们开始，轮次被切在更早页里。
+        for (var i = 0; i < 8; i++) {
+          await add(i.isEven ? 'user' : 'assistant', '收尾-$i');
+        }
+
+        final expectedIds = [for (final message in inserted) message.id];
+        final expectedSeqs = [for (final message in inserted) message.seq];
+        _obs('插入的消息总数 / seq 范围',
+            '${inserted.length} / ${expectedSeqs.first}..${expectedSeqs.last}');
+        expect(expectedSeqs, List<int>.generate(inserted.length, (i) => i + 1),
+            reason: '夹具前提：新库 seq 从 1 连续分配');
+
+        // 尾锚取最新一页，再按 prevCursor 反向逐页取到无更早。
+        final pages = <Map<String, dynamic>>[];
+        var query = await harness.ws.request(
+            'message.query', {'sessionId': session.id, 'pageSize': pageSize});
+        var page = query['result'] as Map<String, dynamic>;
+        pages.add(page);
+        while (page['prevCursor'] != null) {
+          query = await harness.ws.request('message.query', {
+            'sessionId': session.id,
+            'pageSize': pageSize,
+            'before': page['prevCursor'],
+          });
+          page = query['result'] as Map<String, dynamic>;
+          pages.add(page);
+        }
+
+        final fetched = <Map<String, dynamic>>[];
+        for (final entry in pages) {
+          final messages = (entry['messages'] as List).cast<Map<String, dynamic>>();
+          _obs('一页 seq / 角色 / 首条内容', [
+            for (final m in messages) m['seq'],
+            [for (final m in messages) m['role']],
+            messages.isEmpty ? null : messages.first['content'],
+          ]);
+          expect(messages, isNotEmpty,
+              reason: 'prevCursor 非 null 时反向页不得为空（否则游标丢消息）');
+          fetched.insertAll(0, messages);
+        }
+
+        final fetchedIds = [for (final m in fetched) m['id']];
+        final fetchedSeqs = [for (final m in fetched) m['seq']];
+        _obs('逐页取回的条数 / 去重后条数', '${fetched.length} / ${fetchedIds.toSet().length}');
+        _obs('取回 seq 是否连续', fetchedSeqs);
+        _obs('尾锚页是否切在长轮次之前（不含轮次 user）',
+            !(pages.first['messages'] as List)
+                .any((m) => (m as Map)['content'] == '长轮次用户消息'));
+
+        expect(fetchedIds.toSet().length, fetched.length, reason: '逐页取回不得重复');
+        expect(fetchedIds, expectedIds, reason: '逐页取回不得丢消息（顺序也必须一致）');
+        expect(fetchedSeqs, expectedSeqs, reason: 'seq 必须连续且按升序返回');
+        expect(fetchedSeqs, orderedEquals(List<int>.generate(inserted.length, (i) => i + 1)));
+
+        // 轮次本身完整：起点 user、9 条中间、1 条聚合最终消息都在取回结果里。
+        final turnStart = fetched.indexWhere((m) => m['content'] == '长轮次用户消息');
+        expect(turnStart, greaterThanOrEqualTo(0), reason: '长轮次 user 消息必须被取回');
+        expect(fetched[turnStart + 1 + intermediateCount]['content'], '长轮次最终回复');
+        final finalRow = fetched[turnStart + 1 + intermediateCount];
+        final aggregated = finalRow['toolCalls'] as List;
+        _obs('聚合最终消息的 toolCalls 数', aggregated.length);
+        expect([for (final entry in aggregated) (entry as Map)['id']], allToolIds,
+            reason: '最终消息必须带整轮聚合 toolCalls（前端去重依赖这个形状）');
+      } finally {
+        await harness.stop();
+      }
+    });
+
     test('前向兼容：anchor=head + cursor/nextCursor 与扩展前一致', () async {
       final harness = await _Harness.start();
       try {

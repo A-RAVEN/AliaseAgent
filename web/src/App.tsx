@@ -14,8 +14,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyAgentEvent, type AgentEventLike } from './chat/events';
 import type { PendingImage } from './chat/attachments';
 import {
+  extendToTurnStart,
   loadEarlierPage,
   loadInitialPage,
+  mergeGroupEarlierCursor,
+  mergeGroupLatest,
   prependOlder,
   restoreMessages,
 } from './chat/paging';
@@ -248,14 +251,26 @@ export default function App() {
     [client],
   );
 
-  /** 首屏锚定最新一页（design D10：anchor=tail，不是最旧页）。 */
+  /**
+   * 首屏锚定最新一页（design D10：anchor=tail，不是最旧页），再按轮次补全
+   * （design D1）：页首落在轮次中段时续取更早页，直到纳入该轮 user 消息。
+   */
   const loadLatestPage = useCallback(
     async (sessionId: string) => {
       try {
-        const page = await loadInitialPage(
+        const tail = await loadInitialPage(
           (method, params) => client.request(method, params),
           sessionId,
           HISTORY_PAGE_SIZE,
+        );
+        // 轮次对齐（D1）：任何轮次都不被切在已加载/未加载边界上，工具卡归属才稳定。
+        const page = await extendToTurnStart(tail, (beforeSeq) =>
+          loadEarlierPage(
+            (method, params) => client.request(method, params),
+            sessionId,
+            HISTORY_PAGE_SIZE,
+            beforeSeq,
+          ),
         );
         // 切会话竞态：晚到的旧页不得挂到新会话下（change `group-chat-layout` D2）。
         if (currentSessionIdRef.current !== sessionId) return;
@@ -272,17 +287,28 @@ export default function App() {
     [client],
   );
 
-  /** 上翻加载更早一页（反向游标 prevCursor；顺序由 MessageList 保持位置）。 */
+  /**
+   * 上翻加载更早一页（反向游标 prevCursor；顺序由 MessageList 保持位置）。
+   * 同样按轮次补全（design D1）：新页页首落在轮次中段时继续取更早页。
+   */
   const loadEarlier = useCallback(async () => {
     const sessionId = currentSessionIdRef.current;
     if (!sessionId || earlierCursor === null || loadingEarlier) return;
     setLoadingEarlier(true);
     try {
-      const page = await loadEarlierPage(
+      const earlier = await loadEarlierPage(
         (method, params) => client.request(method, params),
         sessionId,
         HISTORY_PAGE_SIZE,
         earlierCursor,
+      );
+      const page = await extendToTurnStart(earlier, (beforeSeq) =>
+        loadEarlierPage(
+          (method, params) => client.request(method, params),
+          sessionId,
+          HISTORY_PAGE_SIZE,
+          beforeSeq,
+        ),
       );
       if (currentSessionIdRef.current !== sessionId) return;
       setView((previous) => ({
@@ -337,8 +363,17 @@ export default function App() {
         if (!isCurrent()) return false;
         // 分段提交（D2）：摘要只在首屏消息成功后提交，占位以 firstPageReady 为准。
         setGroupSummary(summary);
-        setGroupMessages(page.messages as Message[]);
-        setGroupEarlierCursor(page.earlierCursor);
+        // change `fix-history-tool-card-attribution` D5：事件重载的成功路径是**合并**
+        // （保留已上翻加载的更早消息、按 id 更新/追加），不是用最新一页整体替换 ——
+        // 否则用户已加载的历史会被收回「加载更早的消息」后面。切群首屏仍是替换：
+        // `activateSession` 已先清空消息，空列表合并结果恰好就是最新一页。
+        setGroupMessages(
+          (previous) => mergeGroupLatest(previous, page) as Message[],
+        );
+        // 游标只向前（更早）移动，不因重拉最新页后退。
+        setGroupEarlierCursor((current) =>
+          mergeGroupEarlierCursor(current, page.earlierCursor),
+        );
         const snapshots: Record<string, MemberSnapshotState> = {};
         for (const member of summary?.members ?? []) {
           snapshots[member.id] = loadingMemberSnapshot();

@@ -126,6 +126,43 @@ void main() {
         reason: 'README 的功能索引仍是"最小验证页"口径，没同步成完整聊天屏');
   });
 
+  // change `fix-history-tool-card-attribution` 任务 5.2：文档写的历史加载行为必须与
+  // 代码锚点一致。删掉文档措辞、删掉 paging.ts 的纯函数、或把 App 的接入点改回
+  // 无条件替换，本用例都会红（不是"文档里出现过某个词"就算过）。
+  test('历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在', () {
+    final chatSection = _section(doc, '## 完整聊天屏怎么用');
+    for (final anchor in const ['轮次', '长轮次', '工具卡', '单消息轮']) {
+      _obs('完整聊天屏怎么用锚点', anchor);
+      expect(chatSection, contains(anchor),
+          reason: 'web-core-shim.md 的「完整聊天屏怎么用」缺少历史加载行为 "$anchor"');
+    }
+    expect(doc, contains('群聊事件重载保留已加载窗口'),
+        reason: '文档没有写群聊事件重载的合并语义');
+
+    final paging = File('web/src/chat/paging.ts').readAsStringSync();
+    final app = File('web/src/App.tsx').readAsStringSync();
+    expect(paging, contains('export async function extendToTurnStart'),
+        reason: 'paging.ts 缺轮次对齐纯函数，文档描述的整轮加载没有实现锚点');
+    expect(app, contains('extendToTurnStart(tail'),
+        reason: 'App.loadLatestPage 没有接入轮次对齐');
+    expect(app, contains('extendToTurnStart(earlier'),
+        reason: 'App.loadEarlier 没有接入轮次对齐');
+    expect(paging, contains('export function mergeGroupLatest'),
+        reason: 'paging.ts 缺群聊重载合并纯函数');
+    expect(paging, contains('export function mergeGroupEarlierCursor'),
+        reason: 'paging.ts 缺群聊重载游标纯函数');
+    expect(app, contains('mergeGroupLatest(previous'),
+        reason: 'App.loadGroup 成功路径没有用合并（文档说的行为不存在）');
+
+    // 界面文案锚点：文档提到的「加载更早的消息」必须与 GroupView 的文案一致。
+    final groupView = File('web/src/group/GroupView.tsx').readAsStringSync();
+    expect(groupView, contains('加载更早的消息'));
+    final groupDoc = File('Docs/user-guide/group-chat.md').readAsStringSync();
+    expect(groupDoc, contains('消息事件重载保留已加载窗口'),
+        reason: 'group-chat.md 没有写事件重载成功后保留已加载窗口');
+    expect(groupDoc, contains('加载更早的消息'));
+  });
+
   test('feedback F-002~F-004 的状态字段写出拍板出处，不再是"待用户拍板"', () {
     for (final id in const ['F-002', 'F-003', 'F-004']) {
       final start = feedback.indexOf('## $id ');

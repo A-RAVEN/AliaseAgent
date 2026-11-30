@@ -62,6 +62,39 @@ export async function loadEarlierPage(
   return toWindow(result);
 }
 
+/**
+ * 轮次对齐（design D1）：一页的最早消息落在轮次中段（assistant）时，继续用反向
+ * 游标取更早页，直到把该轮次的 user 消息纳入、或已无更早页。
+ *
+ * 由此「已加载窗口」的起点总是某轮的 user 消息（会话以 assistant 开头时到顶为止），
+ * 轮次不会被切在已加载/未加载边界上 —— `renderMessages` 的全局去重对每个完整轮次
+ * 都稳定（design D2，去重算法不改）。页大小仍是调用方给的下限（design D3），这里
+ * 不新增常量。
+ */
+export async function extendToTurnStart(
+  page: PageWindow,
+  loadEarlier: (beforeSeq: number) => Promise<PageWindow>,
+): Promise<PageWindow> {
+  let current = page;
+  while (
+    current.messages.length > 0 &&
+    current.messages[0].role !== 'user' &&
+    current.earlierCursor !== null
+  ) {
+    const older = await loadEarlier(current.earlierCursor);
+    // 游标必须真的变旧；契约被破坏时停止补页，避免同一游标无限重取。
+    if (older.earlierCursor !== null && older.earlierCursor >= current.earlierCursor) {
+      break;
+    }
+    current = {
+      messages: prependOlder(current.messages, older.messages),
+      earlierCursor: older.earlierCursor,
+      hasEarlier: older.earlierCursor !== null,
+    };
+  }
+  return current;
+}
+
 /** 更早一页插到最前面（按 id 去重，避免与已加载页重叠时渲染两遍）。 */
 export function prependOlder(existing: RawMessage[], older: RawMessage[]): RawMessage[] {
   const known = new Set(existing.map((message) => message.id));
@@ -83,4 +116,28 @@ export function mergeLatest(existing: RawMessage[], latest: RawMessage[]): RawMe
  */
 export function restoreMessages(existing: RawMessage[], latestPage: RawMessage[]): RawMessage[] {
   return mergeLatest(existing, latestPage);
+}
+
+/**
+ * 群聊消息事件重载的窗口合并（design D5）：保留已加载的更早页，按 id 更新已存在
+ * 消息、追加新消息 —— 与单聊 `restoreMessages` 同形语义。
+ *
+ * 切群首屏仍是替换：`activateSession` 会先清空 `groupMessages`，此时 `existing` 为空，
+ * 合并结果恰好就是最新一页（不是另一条分支）。
+ */
+export function mergeGroupLatest(existing: RawMessage[], latest: PageWindow): RawMessage[] {
+  return mergeMessages(existing, latest.messages);
+}
+
+/**
+ * 重载后的更早游标（design D5）：只在最新页的边界比已加载边界**更旧**时前移；
+ * 最新页没有更早（null）时不改变已加载边界；首次加载（current=null）采用最新页边界。
+ */
+export function mergeGroupEarlierCursor(
+  current: number | null,
+  latestPageCursor: number | null,
+): number | null {
+  if (latestPageCursor === null) return current;
+  if (current === null) return latestPageCursor;
+  return Math.min(current, latestPageCursor);
 }

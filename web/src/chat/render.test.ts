@@ -107,6 +107,102 @@ describe('空气泡修复（design D7 / known-bugs「web 验证页」）', () =>
   });
 });
 
+// change `fix-history-tool-card-attribution` 任务 2.2 / design D2：
+// `renderMessages` 的去重算法**不改**。完整轮次下工具卡渲染在源中间消息处、最终
+// 聚合消息只渲染正文；上翻 prepend 更早轮次后归属不漂移；单消息轮（无中间消息）
+// 的工具卡照常渲染。判据：把单消息轮工具跳过、或令归属随 prepend 漂移时必须红。
+describe('完整轮次下工具卡归属稳定（design D2）', () => {
+  const turnUser: RawMessage = { id: 'u-1', role: 'user', content: '读一下文件' };
+  const turnIntermediate: RawMessage = {
+    id: 'a-mid',
+    role: 'assistant',
+    content: '我在读文件',
+    toolCalls: [
+      enrichedTool('t1', 'read_file', { path: 'a.txt' }, 'done', '文件内容'),
+      enrichedTool('t2', 'grep_file', { pattern: 'x' }, 'done', '命中 2 行'),
+    ],
+    thinking: [],
+  };
+  const turnFinal: RawMessage = {
+    id: 'a-final',
+    role: 'assistant',
+    content: '结论：有两个工具在干活。',
+    toolCalls: [
+      enrichedTool('t1', 'read_file', { path: 'a.txt' }, 'done', '文件内容'),
+      enrichedTool('t2', 'grep_file', { pattern: 'x' }, 'done', '命中 2 行'),
+    ],
+    thinking: [],
+  };
+  const earlierTurn: RawMessage[] = [
+    { id: 'u-0', role: 'user', content: '更早的问题' },
+    { id: 'a-0', role: 'assistant', content: '更早的回答' },
+  ];
+
+  it('完整轮次：工具卡在源中间消息处，最终聚合消息只渲染正文', () => {
+    const items = renderMessages({
+      ...emptyChatView,
+      messages: [turnUser, turnIntermediate, turnFinal],
+    });
+    obs('完整轮次的 items', project(items));
+    expect(project(items)).toEqual([
+      'user:读一下文件',
+      'assistant:我在读文件',
+      'tool:read_file:done',
+      'tool:grep_file:done',
+      'assistant:结论：有两个工具在干活。',
+    ]);
+    // 最终消息之后不得再有工具卡（聚合 toolCalls 是整轮冗余副本）。
+    const finalIndex = items.findIndex((item) => item.key === 'assistant:a-final');
+    const afterFinal = items.slice(finalIndex + 1);
+    obs('最终消息之后的 item', project(afterFinal));
+    expect(afterFinal.filter((item) => item.kind === 'tool')).toHaveLength(0);
+  });
+
+  it('上翻 prepend 更早轮次后，已加载轮次的工具卡归属不变（不漂移）', () => {
+    const before = renderMessages({
+      ...emptyChatView,
+      messages: [turnUser, turnIntermediate, turnFinal],
+    });
+    const after = renderMessages({
+      ...emptyChatView,
+      messages: [...earlierTurn, turnUser, turnIntermediate, turnFinal],
+    });
+    obs('prepend 前', project(before));
+    obs('prepend 后', project(after));
+    // 更早轮次整段插到最前，已加载轮次的可见序列原样保留。
+    const earlierItems = renderMessages({ ...emptyChatView, messages: earlierTurn });
+    expect(project(after)).toEqual([...project(earlierItems), ...project(before)]);
+    const afterFinal = after.slice(after.findIndex((item) => item.key === 'assistant:a-final') + 1);
+    expect(afterFinal.filter((item) => item.kind === 'tool')).toHaveLength(0);
+  });
+
+  it('单消息轮（轮次内只有一条 assistant、无中间消息）的工具卡照常渲染', () => {
+    const singleMessageTurn: RawMessage = {
+      id: 'a-only',
+      role: 'assistant',
+      content: '直接给结论',
+      toolCalls: [
+        enrichedTool('t9', 'read_file', { path: 'only.txt' }, 'done', '内容'),
+      ],
+      thinking: [],
+    };
+    const items = renderMessages({
+      ...emptyChatView,
+      messages: [
+        { id: 'u-9', role: 'user', content: '看下文件' },
+        singleMessageTurn,
+      ],
+    });
+    obs('单消息轮的 items', project(items));
+    expect(project(items)).toEqual([
+      'user:看下文件',
+      'assistant:直接给结论',
+      'tool:read_file:done',
+    ]);
+    expect(items.filter((item) => item.kind === 'tool')).toHaveLength(1);
+  });
+});
+
 describe('live 与 history 归一后同形状（design D7）', () => {
   it('live：tool.call → assistant.message(原始形状) → tool.result 后与 history 一致', () => {
     let view = emptyChatView;
