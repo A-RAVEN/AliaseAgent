@@ -1,17 +1,19 @@
 import '../models/instance_overrides.dart';
 
-/// 组的**反应轮数上限**产品默认值（change `group-reactive-mode` R.1 / design D13）。
+/// 组的**反应轮数上限**产品默认值。
 ///
-/// 依据（design D13）：典型 3 人群聊的 2–3 个来回约 4–6 个反应轮，再加 2 轮评价/回应
-/// 余量；不取 3（用户示例 3 层会把正常讨论截断），不取几十（默认就失去保险意义）。
+/// 取值 100：2026-12-01 用户拍板「把上限搞大，给个100之类的」——并行模式下每次成员
+/// 起跑都计 1 份预算（design D4），默认 8 在 3 人组只够约 2.7 批，长任务链会被
+/// `round_cap` 提前切断；100 让保险丝仍然在（防无限互聊）但不妨碍长链。
+/// （历史：初版默认 8 取自 `group-reactive-mode` design D13 的串行口径。）
 /// 它是**代码常量**，不是 `config.json` 键；`sessions.max_reaction_rounds` 为 NULL 时用它。
-const int kDefaultMaxReactionRounds = 8;
+const int kDefaultMaxReactionRounds = 100;
 
-/// 上限的合法下界（design D13：范围 1..50；0 / 负数被拒绝，不静默截断）。
+/// 上限的合法下界（0 / 负数被拒绝，不静默截断）。
 const int kMinMaxReactionRounds = 1;
 
-/// 上限的合法上界（design D13）。
-const int kMaxMaxReactionRounds = 50;
+/// 上限的合法上界（2026-12-01 用户拍板「给个100之类的」，范围随之 1..100）。
+const int kMaxMaxReactionRounds = 100;
 
 /// 上限是不是一个可接受的显式值（组设置的唯一判据；`null` = 用默认，也合法）。
 bool isValidMaxReactionRounds(int? value) =>
@@ -67,6 +69,19 @@ class Session {
   /// （`-32602`），不静默截断。单会话行也带该列，但值不影响单 Agent 行为。
   final int? maxRounds;
 
+  /// 组的**并行反应开关**（`sessions.parallel_enabled`，change
+  /// `group-parallel-reactions` D1；schema v12→v13）。
+  ///
+  /// 三处口径（与 [reactionsEnabled] 同一先例）：
+  ///   - 构造函数缺省 `true`（**新建组默认开启**；`SessionRepository.create` 显式写 1）；
+  ///   - `toRow` 写成 1/0；
+  ///   - `fromRow` 在**列缺失或为 null** 时按 `false` 解释（未迁移的旧库 / 手工夹具
+  ///     = 既有串行行为），列存在时按值解释。
+  ///
+  /// v12→v13 迁移把**既有行回填 0**（升级不改变旧组体验）；单会话行也带这一列，
+  /// 但它不影响单 Agent 的任何行为。
+  final bool parallelEnabled;
+
   /// 会话 / 组的**工作路径设置值**（`sessions.workspace`，可空；change
   /// `custom-workspace` design D2 / D4）。
   ///
@@ -77,6 +92,17 @@ class Session {
   /// 存的是「设置值」（规范化后的用户输入，保留其分隔符风格）；上下文里的是 sidecar
   /// 规范化后的「生效值」。两者指向同一目录，比较用 `p.equals`。
   final String? workspace;
+
+  /// 组的**群主成员 id**（`sessions.owner_member_id`，可空；change
+  /// `group-smart-routing` D1；schema v13→v14）。
+  ///
+  /// `null` = **无群主**（含全部迁移组与默认新建组）：没有发言路由，既有「全员可反应」
+  /// 行为逐字不变。非 null = 该成员担任群主 ⇒ **指定即开启**发言路由（没有独立的
+  /// routing 开关）。群主必须是该组**未移除**成员（`group.update` 用原子条件写入保证），
+  /// 成员软删时在同一事务内清空（不产生悬空引用）。
+  ///
+  /// 单会话行也带该列，但值不影响单 Agent 的任何行为。
+  final String? ownerMemberId;
 
   const Session({
     required this.id,
@@ -90,6 +116,8 @@ class Session {
     this.reactionsEnabled = true,
     this.maxRounds,
     this.workspace,
+    this.parallelEnabled = true,
+    this.ownerMemberId,
   }) : assert(
           kind == kindSingle || kind == kindGroup,
           'kind 只能是 single 或 group：收到 "$kind"',
@@ -110,6 +138,9 @@ class Session {
     // 上限：缺列 / null 都读成 null（= 用产品默认，design D13）。
     final rawMaxRounds = row['max_reaction_rounds'];
     final maxRounds = rawMaxRounds is int ? rawMaxRounds : null;
+    // 并行开关：缺列 / null 都按 false 解释（旧库 / 手工夹具 = 既有串行行为）。
+    final rawParallel = row['parallel_enabled'];
+    final parallelEnabled = rawParallel is int && rawParallel != 0;
     return Session(
       id: row['id'] as String,
       title: row['title'] as String,
@@ -121,8 +152,11 @@ class Session {
       overridesJson: row['overrides_json'] as String?,
       reactionsEnabled: reactionsEnabled,
       maxRounds: maxRounds,
+      parallelEnabled: parallelEnabled,
       // 缺列（旧库 / 手工夹具）与显式 NULL 都读成 null：语义是「未设置、用缺省」。
       workspace: row['workspace'] as String?,
+      // 群主（v14）：缺列同样读成 null = 无群主（不猜）。
+      ownerMemberId: row['owner_member_id'] as String?,
     );
   }
 
@@ -138,6 +172,8 @@ class Session {
         'reactions_enabled': reactionsEnabled ? 1 : 0,
         'max_reaction_rounds': maxRounds,
         'workspace': workspace,
+        'parallel_enabled': parallelEnabled ? 1 : 0,
+        'owner_member_id': ownerMemberId,
       };
 
   Session copyWith({
@@ -151,6 +187,9 @@ class Session {
     bool clearMaxRounds = false,
     String? workspace,
     bool clearWorkspace = false,
+    bool? parallelEnabled,
+    String? ownerMemberId,
+    bool clearOwnerMemberId = false,
   }) {
     return Session(
       id: id,
@@ -168,6 +207,10 @@ class Session {
       maxRounds: clearMaxRounds ? null : (maxRounds ?? this.maxRounds),
       // workspace 同理：`null` 与「不传」不可区分，清空要显式传 `clearWorkspace: true`。
       workspace: clearWorkspace ? null : (workspace ?? this.workspace),
+      parallelEnabled: parallelEnabled ?? this.parallelEnabled,
+      // 群主同理：`null` 与「不传」不可区分，取消群主要显式传 `clearOwnerMemberId: true`。
+      ownerMemberId:
+          clearOwnerMemberId ? null : (ownerMemberId ?? this.ownerMemberId),
     );
   }
 }

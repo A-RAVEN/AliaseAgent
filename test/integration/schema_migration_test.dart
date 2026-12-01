@@ -165,9 +165,10 @@ void main() {
             reason: 'CREATE TABLE 里也要带 attachments（v7 全新建库）');
         // 当前建库版本已随 group-reactive-mode 升到 11（v9 是 agent-group-chat，
         // v10 加 sessions.reactions_enabled、v11 补 sessions.max_reaction_rounds）；
-        // change `custom-workspace` 再升到 12（v12 加 sessions.workspace）。
+        // change `custom-workspace` 再升到 12（v12 加 sessions.workspace）；
+        // change `group-parallel-reactions` 升到 13（v13 加 sessions.parallel_enabled）。
         // 这里验的是「全新建库也带 attachments」，版本号取当前 schema 版本。
-        expect(await freshDb.getVersion(), 12);
+        expect(await freshDb.getVersion(), 14);
       } finally {
         await DatabaseService.close();
         if (freshDir.existsSync()) {
@@ -266,9 +267,10 @@ void main() {
           '${sessionCols.map((c) => c['name']).join(',')}');
       expect(sessionCols.any((c) => c['name'] == 'parent_session_id'), isTrue,
           reason: 'v7→v8 必须给 sessions 加上 parent_session_id');
-      // v10/v11/v12（group-reactive-mode + custom-workspace）再往上加三版：
+      // v10/v11/v12/v13（group-reactive-mode + custom-workspace +
+      // group-parallel-reactions）再往上加四版：
       // 本用例只验 v8 的列在升级产物里。
-      expect(await db.getVersion(), 12);
+      expect(await db.getVersion(), 14);
 
       final sessions = await db.query('sessions');
       // ignore: avoid_print
@@ -316,9 +318,10 @@ void main() {
         final cols = await db.rawQuery('PRAGMA table_info(sessions)');
         expect(cols.any((c) => c['name'] == 'parent_session_id'), isTrue,
             reason: 'CREATE TABLE 里也要带 parent_session_id（v8 全新建库）');
-        // 当前 schema 版本（v12 = custom-workspace 的 sessions.workspace；
-        // v11 = group-reactive-mode 的 sessions.max_reaction_rounds）。
-        expect(await db.getVersion(), 12);
+        // 当前 schema 版本（v13 = group-parallel-reactions 的 sessions.parallel_enabled；
+        // v12 = custom-workspace 的 sessions.workspace；v11 = group-reactive-mode 的
+        // sessions.max_reaction_rounds）。
+        expect(await db.getVersion(), 14);
 
         final repo = SessionRepository();
         final parent = await repo.create(title: '父会话');
@@ -672,8 +675,8 @@ void _v10MigrationTests() {
       expect(added['notnull'], 0, reason: '可空：NULL = 用产品默认');
       expect(added['dflt_value'], isNull);
 
-      // ② 版本号必须到 12（v10→v11 补上限列，v12 补 workspace 列）。
-      expect(version, 12, reason: 'schema 版本必须是 12（v10→v11 补列 + v12 补 workspace）');
+      // ② 版本号必须到 13（v10→v11 补上限列，v12 补 workspace，v13 补并行开关）。
+      expect(version, 14, reason: 'schema 版本必须是 14（v10→v11 补列 + v12 补 workspace + v13 补 parallel_enabled + v14 补 owner_member_id）');
 
       // ③ 迁移不删行、不改既有值：旧组仍是安静态（同步实现的回填结果保留）。
       expect(sessions.length, 2, reason: '迁移不删行');
@@ -739,8 +742,8 @@ void _v10MigrationTests() {
       print('  [OBS] v10 messages => '
           '${messages.map((r) => '${r['id']}: ${r['content']}').join(' | ')}');
 
-      expect(version, 12,
-          reason: 'schema 版本必须是 12（v9→v10 两列 + v10→v11 补上限列 + v12 补 workspace）');
+      expect(version, 14,
+          reason: 'schema 版本必须是 14（v9→v10 两列 + v10→v11 补上限列 + v12 补 workspace + v13 补 parallel_enabled + v14 补 owner_member_id）');
       expect(sessions.length, 2, reason: '迁移不删行');
       expect(messages.length, 2, reason: '迁移不删行');
       expect(summaries.length, 1, reason: '迁移不删行');
@@ -813,7 +816,7 @@ void _v10MigrationTests() {
       }
     });
 
-    test('新建 v12 库直接含两个组设置列且新组读出 true / null', () async {
+    test('新建 v13 库直接含三个组设置列且新组读出 true / null / true', () async {
       final freshDir = Directory.systemTemp.createTempSync('mig_v10_new_');
       try {
         await DatabaseService.openAt(freshDir.path);
@@ -839,18 +842,34 @@ void _v10MigrationTests() {
         expect(maxRoundsColumn['notnull'], 0, reason: '可空：NULL = 用产品默认');
         expect(maxRoundsColumn['dflt_value'], isNull);
 
+        // v13 的第三列：并行反应开关（change `group-parallel-reactions` D1）。
+        // 列默认 0（迁移既有行回填串行）；新建组由代码路径显式写 1。
+        final parallelColumn =
+            cols.firstWhere((c) => c['name'] == 'parallel_enabled');
+        // ignore: avoid_print
+        print('  [OBS] sessions.parallel_enabled => '
+            'type=${parallelColumn['type']} '
+            'notnull=${parallelColumn['notnull']} '
+            'default=${parallelColumn['dflt_value']}');
+        expect(parallelColumn['type'], 'INTEGER');
+        expect(parallelColumn['notnull'], 1);
+        expect('${parallelColumn['dflt_value']}', '0');
+
         final repo = SessionRepository();
         final group = await repo.create(title: '新组', kind: Session.kindGroup);
         expect(group.reactionsEnabled, isTrue, reason: '新建组默认开启');
         expect(group.maxRounds, isNull, reason: '新建组上限为空 = 用产品默认');
+        expect(group.parallelEnabled, isTrue, reason: '新建组默认并行开启');
         final reread = await repo.get(group.id);
         expect(reread!.reactionsEnabled, isTrue);
         expect(reread.maxRounds, isNull);
+        expect(reread.parallelEnabled, isTrue);
         final row = (await db.query('sessions',
                 where: 'id = ?', whereArgs: [group.id]))
             .first;
         expect(row['reactions_enabled'], 1);
         expect(row['max_reaction_rounds'], isNull);
+        expect(row['parallel_enabled'], 1);
       } finally {
         await DatabaseService.close();
         if (freshDir.existsSync()) {
@@ -1014,10 +1033,10 @@ void _v9MigrationTests() {
       // ignore: avoid_print
       print('  [OBS] 旧摘要 => member_id=${summaries.first['member_id']}');
 
-      // v10/v11/v12（group-reactive-mode + custom-workspace）：v9 库再往上升，
-      // 终点是 12；本用例验的是 v9 的列（kind / overrides_json / author / visibility /
-      // member_id）都还在。
-      expect(version, 12);
+      // v10/v11/v12/v13（group-reactive-mode + custom-workspace +
+      // group-parallel-reactions）：v9 库再往上升，终点是 13；本用例验的是 v9 的列
+      // （kind / overrides_json / author / visibility / member_id）都还在。
+      expect(version, 14);
       expect(sessions.length, 1, reason: '迁移不删行');
       expect(messages.length, 1, reason: '迁移不删行');
       expect(summaries.length, 1, reason: '迁移不删行');

@@ -115,13 +115,13 @@ void main() {
     expect(session.maxRounds, isNull);
   });
 
-  test('上限常量与 design D13 一致（默认 8、范围 1..50）', () {
+  test('上限常量与 lib/models/session.dart 一致（默认 100、范围 1..100，2026-12-01 用户拍板）', () {
     // ignore: avoid_print
     print('[OBS] 上限常量 默认=$kDefaultMaxReactionRounds '
         '范围=$kMinMaxReactionRounds..$kMaxMaxReactionRounds');
-    expect(kDefaultMaxReactionRounds, 8);
+    expect(kDefaultMaxReactionRounds, 100);
     expect(kMinMaxReactionRounds, 1);
-    expect(kMaxMaxReactionRounds, 50);
+    expect(kMaxMaxReactionRounds, 100);
     expect(kMinMaxReactionRounds, lessThanOrEqualTo(kDefaultMaxReactionRounds));
     expect(kDefaultMaxReactionRounds, lessThanOrEqualTo(kMaxMaxReactionRounds));
   });

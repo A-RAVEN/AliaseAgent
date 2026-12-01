@@ -340,6 +340,125 @@ void main() {
       );
       expect(plan.map((e) => e.member.id).toList(), ['a']);
     });
+
+    // -------------------------------------------------------------------------
+    // 群主路由的候选收窄（change `group-smart-routing` D3 / 任务 3.1 的纯原语部分）
+    // -------------------------------------------------------------------------
+
+    test('allowedMemberIds 收窄候选；null = 不收窄（无群主逐字现状）', () {
+      final members = [
+        _member('a', '甲', createdAt: 1),
+        _member('b', '乙', createdAt: 2),
+        _member('c', '丙', createdAt: 3),
+      ];
+      final narrowed = planReactionRound(
+        members: members,
+        triggerSeq: 10,
+        triggerAuthor: null,
+        lastReactedSeq: const {},
+        allowedMemberIds: const {'c'},
+      );
+      // ignore: avoid_print
+      print('[OBS] 收窄后=${narrowed.map((e) => e.member.id).toList()}');
+      expect(narrowed.map((e) => e.member.id).toList(), ['c']);
+      expect(narrowed.single.forced, isFalse);
+
+      final untouched = planReactionRound(
+        members: members,
+        triggerSeq: 10,
+        triggerAuthor: null,
+        lastReactedSeq: const {},
+      );
+      expect(untouched.map((e) => e.member.id).toList(), ['a', 'b', 'c'],
+          reason: 'allowedMemberIds=null（无群主）必须与既有行为逐字一致');
+    });
+
+    test('preferredOrder = 起跑优先级：路由输出的顺序决定顺序，mention 仍排最前', () {
+      final members = [
+        _member('a', '甲', createdAt: 1),
+        _member('b', '乙', createdAt: 2),
+        _member('c', '丙', createdAt: 3),
+      ];
+      final routed = planReactionRound(
+        members: members,
+        triggerSeq: 10,
+        triggerAuthor: null,
+        lastReactedSeq: const {},
+        allowedMemberIds: const {'b', 'c'},
+        // 路由说"先丙后乙"：不能因为加入顺序把乙排回前面（输出有序 = 优先级）。
+        preferredOrder: const ['c', 'b'],
+      );
+      // ignore: avoid_print
+      print('[OBS] 优先级顺序=${routed.map((e) => e.member.id).toList()}');
+      expect(routed.map((e) => e.member.id).toList(), ['c', 'b']);
+
+      final withForced = planReactionRound(
+        members: members,
+        triggerSeq: 10,
+        triggerAuthor: null,
+        lastReactedSeq: const {},
+        forcedMemberIds: const ['a'],
+        allowedMemberIds: const {'b', 'c'},
+        preferredOrder: const ['c', 'b'],
+      );
+      // ignore: avoid_print
+      print('[OBS] 优先级 + mention=${withForced.map((e) => e.member.id).toList()}');
+      expect(withForced.map((e) => e.member.id).toList(), ['a', 'c', 'b'],
+          reason: 'mention 排最前，其余按路由优先级');
+
+      // 空 preferredOrder = 既有加入顺序（无群主路径逐字不变）。
+      final legacy = planReactionRound(
+        members: members,
+        triggerSeq: 10,
+        triggerAuthor: null,
+        lastReactedSeq: const {},
+      );
+      expect(legacy.map((e) => e.member.id).toList(), ['a', 'b', 'c']);
+    });
+
+    test('路由选空（空集合）时无 forced ⇒ 无人可跑；forced mention 仍绕过收窄', () {
+      final members = [
+        _member('a', '甲', createdAt: 1),
+        _member('b', '乙', createdAt: 2),
+      ];
+      final none = planReactionRound(
+        members: members,
+        triggerSeq: 10,
+        triggerAuthor: null,
+        lastReactedSeq: const {},
+        allowedMemberIds: const {},
+      );
+      expect(none, isEmpty, reason: '群主选空 ⇒ 无候选（链 all_passed 的入口）');
+
+      final forced = planReactionRound(
+        members: members,
+        triggerSeq: 10,
+        triggerAuthor: null,
+        lastReactedSeq: const {},
+        forcedMemberIds: const ['b'],
+        allowedMemberIds: const {},
+      );
+      // ignore: avoid_print
+      print('[OBS] 空集合 + mention=${forced.map((e) => '${e.member.id}/${e.forced}').toList()}');
+      expect(forced.map((e) => e.member.id).toList(), ['b'],
+          reason: 'mention 必应是硬语义：群主无权否决点名');
+      expect(forced.single.forced, isTrue);
+
+      // mention 者仍需满足既有规则：已移除 / 作者 / 已反应过都不能跑。
+      final excluded = planReactionRound(
+        members: [
+          _member('a', '甲', createdAt: 1),
+          _member('b', '乙', createdAt: 2, removedAt: 5),
+        ],
+        triggerSeq: 10,
+        triggerAuthor: 'a',
+        lastReactedSeq: const {},
+        forcedMemberIds: const ['a', 'b'],
+        allowedMemberIds: const {},
+      );
+      expect(excluded, isEmpty,
+          reason: 'forced 不是免死金牌：作者与已移除成员照旧被排除');
+    });
   });
 
   group('steps 的封闭枚举', () {

@@ -161,23 +161,27 @@ class GroupCoreHarness {
     ws = await WsRpcClient.connect(core.websocketUrl);
   }
 
-  /// 建组（可带 workspace / 自发反应开关）。
+  /// 建组（可带 workspace / 自发反应开关 / 并行开关）。
   ///
   /// **夹具口径，不是产品默认**（change `group-reactive-mode` 任务 0.3 / design D12
-  /// 的 Risks）：产品新建组默认 `reactionsEnabled = true`，但既有群聊 RPC 用例依赖
-  /// 「点名后只有一个人跑」的旧语义，所以这里**缺省 `false`**。要验自发反应的用例
-  /// 必须显式传 `true`。不传时 `group.list` 必须读回 `false`（7.1 之外的 0.3 用例验它）。
+  /// 的 Risks；change `group-parallel-reactions` 任务 1.3 沿用同一先例）：
+  /// 产品新建组默认 `reactionsEnabled = true`、`parallelEnabled = true`，但既有群聊
+  /// RPC 用例依赖「点名后只有一个人跑」的旧串行语义，所以这里**两者都缺省 `false`**。
+  /// 要验自发反应 / 并行的用例必须显式传 `true`。不传时 `group.list` 必须读回
+  /// `false`（0.3 / 0.4 用例验它）。
   Future<Map<String, dynamic>> createGroup({
     String? title,
     String? workspace,
     bool? reactionsEnabled = false,
     Object? maxRounds,
+    bool? parallelEnabled = false,
   }) =>
       ws.request('group.create', {
         'title': ?title,
         'workspace': ?workspace,
         'reactionsEnabled': ?reactionsEnabled,
         'maxRounds': ?maxRounds,
+        'parallelEnabled': ?parallelEnabled,
       });
 
   Future<Map<String, dynamic>> addMember(

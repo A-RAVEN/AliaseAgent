@@ -135,8 +135,9 @@ void main() {
         groups.singleWhere((g) => g['id'] == limitedGroup['id'])['maxRounds'],
         6);
 
-    // 越界 / 非整数 ⇒ -32602（不静默截断）。
-    for (final bad in [0, 51, -1, '6']) {
+    // 越界 / 非整数 ⇒ -32602（不静默截断）。范围是 1..100（parallel 改动把默认与上限
+    // 提到 100），所以 101 才是越界；旧用例用 51 是范围 1..50 时代的陈旧期望。
+    for (final bad in [0, 101, -1, '6']) {
       final rejected = await harness.createGroup(
           title: '非法组', reactionsEnabled: true, maxRounds: bad);
       _obs('非法 maxRounds=$bad', rejected['error']);
@@ -214,7 +215,8 @@ void main() {
     _obs('非布尔', wrongType['error']);
     expect((wrongType['error'] as Map)['code'], -32602);
 
-    for (final bad in [0, 51, -2, '6']) {
+    // 上限范围 1..100（默认 100）⇒ 101 越界；旧用例的 51 在现行范围里合法。
+    for (final bad in [0, 101, -2, '6']) {
       final rejected = await harness.ws.request('group.update', {
         'groupId': seeded.groupId,
         'maxRounds': bad,

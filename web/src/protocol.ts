@@ -47,6 +47,13 @@ export interface Session {
    */
   maxRounds: number | null;
   /**
+   * 组的**并行反应开关**（change `group-parallel-reactions` D1 / D7）。
+   *
+   * `sessions.parallel_enabled`（不是 config.json 键）：新建组默认 `true`，
+   * v12→v13 迁移把既有组回填 `false`。单会话也写该字段，但客户端只对组使用。
+   */
+  parallelEnabled: boolean;
+  /**
    * 工作路径**设置值**（change `custom-workspace` D6 / D8）。
    *
    * `null` = 未设置 ⇒ 用缺省 `ConfigService.homeDir`，界面显示「缺省（应用主目录）」。
@@ -54,6 +61,14 @@ export interface Session {
    * 声明成可选会掩盖夹具遗漏。单聊与组共用该字段（组的就是组的共享工作区）。
    */
   workspace: string | null;
+  /**
+   * 组的**群主成员 id**（change `group-smart-routing` D1；schema v13→v14）。
+   *
+   * `sessions.owner_member_id`（不是 config.json 键）：`null` = 无群主 = 无发言路由
+   * （既有「全员可反应」行为）。**必填**：核心每次序列化都写该键，`null` 也是契约的
+   * 一部分（群主徽标、「设为/取消群主」状态都读它）。单聊也写该字段，但无行为意义。
+   */
+  ownerMemberId: string | null;
 }
 
 /**
@@ -553,6 +568,13 @@ export interface GroupSummary extends Session {
   busy: boolean;
   /** 当前正在运行的成员 id（链在成员间隙时为 null）。 */
   runningMemberId: string | null;
+  /**
+   * 当前正在运行的成员 id **集合**（change `group-parallel-reactions` D7）。
+   *
+   * 并行组可同时多名成员在跑；串行组至多一个元素。断线重连后 web 按本集合恢复
+   * 多成员运行态（不只首元素）。`runningMemberId` = 首元素或 null（兼容）。
+   */
+  runningMemberIds: string[];
 }
 
 /** `group.list` 的结果形状。 */
@@ -609,6 +631,27 @@ export interface GroupSendResult {
 }
 
 /**
+ * 一次群主路由决策（`group.chain.routingDecisions` 项；change
+ * `group-smart-routing` D7）。字段与核心 `GroupRoutingDecision.toJson()` 一一对应。
+ */
+export interface GroupRoutingDecision {
+  /** 这次决策对应哪条公开消息的 seq。 */
+  triggerSeq: number | null;
+  /** 执行路由的群主成员 id。 */
+  ownerMemberId: string;
+  /** 被选中成员 id（有序 = 起跑优先级）；降级时是全组成员。 */
+  selectedMemberIds: string[];
+  /** true = 可见降级（全员可反应）。 */
+  fallback: boolean;
+  /** 降级原因 / 选空说明（可空）。 */
+  reason: string | null;
+  /** 群主生效模型。 */
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/**
  * `group.chain` 的结果形状：当前 / 最近一条链的只读状态（change
  * `group-reactive-mode` R.4 / D9）。核心重启后为 `idle`。
  */
@@ -627,6 +670,18 @@ export interface GroupChainResult {
    * 其余状态为 null。界面以独立提示 `group-chain-error` 显示，一过性（下次发送清除）。
    */
   error?: string | null;
+  /**
+   * 并行组当前在途的成员 id 集合（change `group-parallel-reactions` D7；串行组在
+   * 成员间隙为空、至多一个元素）。`group.chain` 与 `group.list` 同形。
+   */
+  runningMemberIds?: string[];
+  /**
+   * 本次链的群主路由决策（change `group-smart-routing` D7；additive 字段）。
+   *
+   * 无路由时为 `[]`；老核心没有该键 ⇒ `undefined`（界面按"没有路由记录"处理，不假装
+   * 有结论）。`steps` 的封闭枚举不因它改变。
+   */
+  routingDecisions?: GroupRoutingDecision[];
   steps: GroupSendStep[];
 }
 

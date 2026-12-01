@@ -139,12 +139,15 @@ export function writeTempConfig(configDir, { port = 0, providerBaseUrl = 'http:/
 export async function startRealCore({
   tempPrefix = 'aliasagent-e2e-core-',
   startupTimeoutMs = 120000,
+  // 临时配置里 provider 的 base_url（默认指向必然连不上的 127.0.0.1:1：真实核心
+  // 不需要模型时也不会误连外网）。需要假模型端点的脚本先起端点，再把地址传进来。
+  providerBaseUrl = 'http://127.0.0.1:1',
 } = {}) {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), tempPrefix));
   const home = path.join(tempRoot, 'home');
   const configDir = path.join(home, '.aliasagent');
   fs.mkdirSync(configDir, { recursive: true });
-  const configPath = writeTempConfig(configDir);
+  const configPath = writeTempConfig(configDir, { providerBaseUrl });
   const logPath = path.join(tempRoot, 'core.log');
   const outFd = fs.openSync(logPath, 'w');
   const dart = findDart();

@@ -74,9 +74,10 @@ class GroupHarness {
   /// 建一套可发言的组环境：临时库 + 两个模板（general / narrow）+ 两个成员。
   ///
   /// **夹具口径，不是产品默认**（change `group-reactive-mode` 任务 0.3 / design D12
-  /// 的 Risks）：产品新建组默认自发反应**开启**，但既有群聊用例依赖「点名后只有一个人
-  /// 跑」的旧语义，所以夹具 [reactionsEnabled] **缺省 `false`**（安静态）。要验自发
-  /// 反应的用例显式传 `true`。
+  /// 的 Risks；change `group-parallel-reactions` 任务 1.3 沿用同一先例）：
+  /// 产品新建组默认自发反应**开启**、并行反应**开启**，但既有群聊用例依赖「点名后只有
+  /// 一个人跑」的旧串行语义，所以夹具 [reactionsEnabled] / [parallelEnabled] **都缺省
+  /// `false`**（安静态 + 串行）。要验自发反应 / 并行的用例显式传 `true`。
   static Future<GroupHarness> create({
     String groupTitle = '测试组',
     String? workspace,
@@ -84,6 +85,7 @@ class GroupHarness {
     List<String> tools = const ['read_file', 'list_dir', 'run_command', 'write_file'],
     bool createGroup = true,
     bool reactionsEnabled = false,
+    bool parallelEnabled = false,
     int? maxRounds,
   }) async {
     final support = await GroupTestSupport.create(prefix: 'group_harness_');
@@ -168,6 +170,7 @@ class GroupHarness {
         title: groupTitle,
         workspace: workspace ?? support.workspaceDir,
         reactionsEnabled: reactionsEnabled,
+        parallelEnabled: parallelEnabled,
         maxRounds: maxRounds,
       );
     }

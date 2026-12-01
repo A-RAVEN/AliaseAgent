@@ -27,6 +27,7 @@ import 'agent_type_registry.dart';
 import 'config_service.dart';
 import 'group_member_repository.dart';
 import 'group_reaction.dart';
+import 'group_router.dart';
 import 'group_view_loader.dart';
 import 'logging.dart';
 import 'message_repository.dart';
@@ -139,6 +140,8 @@ class GroupChainSnapshot {
     this.triggerSeq,
     this.stopReason,
     this.error,
+    this.runningMemberIds = const [],
+    this.routingDecisions = const [],
   });
 
   final String groupId;
@@ -165,6 +168,20 @@ class GroupChainSnapshot {
   /// 显示失败原因，**MUST NOT** 只回 `failed` 把原因吞掉。
   final String? error;
 
+  /// 并行组当前在途的成员 id（change `group-parallel-reactions` D7）。
+  ///
+  /// 串行组在成员间隙为空、在跑时至多一个元素；并行组可同时多个。`group.chain`
+  /// 也暴露它，使断线重连的客户端能按集合恢复多成员运行态（不只首元素）。
+  final List<String> runningMemberIds;
+
+  /// 本次执行器运行内的群主路由决策（`group.chain.routingDecisions`；change
+  /// `group-smart-routing` D7 / 任务 1.2）。
+  ///
+  /// **additive** 字段：无群主 / 未走路由时是空数组（不是 null）；`steps` 的封闭枚举
+  /// 不因它改变（路由记录 MUST NOT 进 steps）。每条都带 `reason`（可空）供界面与日志
+  /// 归因，降级记录带 `fallback: true`。
+  final List<GroupRoutingDecision> routingDecisions;
+
   bool get isRunning => status == 'running';
 
   Map<String, dynamic> toJson() => {
@@ -175,7 +192,11 @@ class GroupChainSnapshot {
         'rounds': rounds,
         'stopReason': stopReason,
         'error': error,
+        'runningMemberIds': List<String>.unmodifiable(runningMemberIds),
         'steps': [for (final step in steps) step.toJson()],
+        'routingDecisions': [
+          for (final decision in routingDecisions) decision.toJson(),
+        ],
       };
 }
 
@@ -260,8 +281,45 @@ class _GroupExecutorState {
   /// 已被要求停止（cancel / 结构操作）：停当前轮并清空排队。
   bool cancelled = false;
 
-  /// 当前正在跑的成员（成员间隙为 null）。
+  /// 当前正在跑的成员（成员间隙为 null）。串行路径的**单数**语义逐字保留。
   String? runningMemberId;
+
+  /// 并行组当前在途成员（按起跑顺序；串行路径恒为空 —— 单数用 [runningMemberId]）。
+  ///
+  /// change `group-parallel-reactions` D2 / D7：并行分支同时可有多名成员在跑；
+  /// `runningMemberIdsOf` / `group.chain.runningMemberIds` 从这里读。
+  final List<String> parallelRunningMemberIds = [];
+
+  /// 本链是否走并行分支（链开始时从组设置拍快照；链中途改开关会被 busy 拒绝）。
+  bool parallel = false;
+
+  /// 在途成员 id 的对外形状：并行 = 数组（可多个）；串行 = 至多一个元素。
+  List<String> get runningMemberIds => parallel
+      ? List<String>.unmodifiable(parallelRunningMemberIds)
+      : (runningMemberId == null
+          ? const <String>[]
+          : <String>[runningMemberId!]);
+
+  /// 并行分支的在途回合（每个成员一个 Future；等待"有完成 / 有新请求"用）。
+  final Set<Future<void>> inFlight = <Future<void>>{};
+
+  /// 成员 id → 在跑的实例（取消时**全部**取消；串行也最多一个）。
+  final Map<String, Agent> runningAgents = <String, Agent>{};
+
+  /// 排队新用户请求的唤醒信号（并行分支在等待在途回合时被新请求叫醒）。
+  Completer<void>? wakeUp;
+
+  /// 并行分支：预算是否已耗尽（只停新启动，在途跑完再以 round_cap 收尾）。
+  bool budgetExhausted = false;
+
+  /// 并行分支：成功完成的成员轮数（含 PASS；用于"全员失败才 failed"判定）。
+  int successCount = 0;
+
+  /// 并行分支：硬失败的成员轮数（用于"全员失败才 failed"与部分失败可辨）。
+  int failureCount = 0;
+
+  /// 并行分支：真正起跑的反应成员轮数（定向 / 点名轮不计；首轮无人 ⇒ no_members）。
+  int reactionStartCount = 0;
 
   /// 最近一个跑过的成员（后台异常兜底时用来归因，不会被清空）。
   String? lastMemberId;
@@ -284,8 +342,26 @@ class _GroupExecutorState {
   /// 吸收请求后、下一反应轮要强制的 `@mention` 成员（消费一次即清空）。
   List<String> pendingForcedIds = const [];
 
+  /// 已为哪条触发 seq 做过群主路由（change `group-smart-routing` D3：**每条触发一次**，
+  /// 不是每轮一次；同一触发的后续规划复用同一个选中集合，不重复烧路由调用）。
+  int? routedTriggerSeq;
+
+  /// 当前触发的群主路由选中集合（null = 没有路由：无群主 / 尚未计算）。
+  ///
+  /// 规划时作为 `planReactionRound.allowedMemberIds` 传入（候选收窄）；`@mention` 点名
+  /// 成员绕过它（硬语义）。空集合 = 群主选空（保持非 null，用来判 `all_passed`）。
+  Set<String>? routingSelection;
+
+  /// 当前触发的路由**有序**选择（= 起跑优先级；`planReactionRound.preferredOrder`）。
+  List<String> routingOrder = const [];
+
   /// 本次执行器运行进入终态的完成信号（`waitForChain` / 测试夹具等它）。
   Completer<void> done = Completer<void>();
+
+  /// 本次执行器运行内的群主路由决策（`group.chain.routingDecisions`）。
+  ///
+  /// 每次执行器运行从空开始（与 `steps` 同口径：只属于一次运行）。无群主时恒为空。
+  final List<GroupRoutingDecision> routingDecisions = [];
 
   GroupChainSnapshot snapshot() => GroupChainSnapshot(
         groupId: groupId,
@@ -295,6 +371,8 @@ class _GroupExecutorState {
         triggerSeq: triggerSeq,
         stopReason: stopReason,
         error: error,
+        runningMemberIds: runningMemberIds,
+        routingDecisions: List<GroupRoutingDecision>.unmodifiable(routingDecisions),
       );
 }
 
@@ -314,7 +392,27 @@ class GroupService {
     this.onTitleChanged,
     this.onChainCompleted,
     this.onTurnFailed,
-  });
+  }) {
+    // 群主路由（change `group-smart-routing` D2）：以群主的**生效配置**执行一次无状态
+    // 调用。生效配置的解析复用 `AgentFactory.resolveCandidate`（模板 + 覆盖层）——
+    // 与成员实例同一条路径，不在这里另写一套解析。
+    _router = GroupRouter(
+      sidecar: sidecar,
+      messageRepo: messageRepo,
+      resolveOwner: (owner) {
+        final candidate = factory.resolveCandidate(
+          owner.templateName,
+          overrides: owner.overrides,
+        );
+        return GroupRouterOwnerConfig(
+          model: candidate.resolved.model,
+          apiKey: candidate.provider.apiKey,
+          baseUrl: candidate.provider.baseUrl,
+          systemPrompt: candidate.resolved.systemPrompt,
+        );
+      },
+    );
+  }
 
   final ISidecar sidecar;
   final SessionRepository sessionRepo;
@@ -350,6 +448,9 @@ class GroupService {
   /// 成员轮**硬失败**（`step.status == 'failed'`）时的回调（发 `turn.failed`，
   /// 带 memberId；`forced_pass` / `forced_empty` 不走这里）。
   final void Function(String groupId, GroupSendStep step)? onTurnFailed;
+
+  /// 群主路由（`group-smart-routing` 任务 2.1）：无状态调用，不碰成员实例。
+  late final GroupRouter _router;
 
   /// 每个组共享一份成员视图装配器（公开原文行的解析结果跨成员复用）。
   final Map<String, GroupViewLoader> _loaders = {};
@@ -389,11 +490,16 @@ class GroupService {
   ///
   /// [maxRounds]：组的反应轮数上限（任务 R.1 / D13）。省略 / `null` = 用产品默认
   /// （列写 NULL）。透传 `SessionRepository.create`；范围校验在 RPC 入口。
+  ///
+  /// [parallelEnabled]：组的**并行反应开关**（change `group-parallel-reactions` D1）。
+  /// 省略 = **新建组默认开启**（`true`）；显式 `false` 写 0（串行）。它透传
+  /// `SessionRepository.create`，链的行为由 `parallel_enabled` 值决定。
   Future<Session> createGroup({
     String? title,
     String? workspace,
     bool? reactionsEnabled,
     int? maxRounds,
+    bool? parallelEnabled,
   }) async {
     // 先校验再建行：非法路径不许留下半个组（没有会话行、没有上下文）。
     final setting = stripWorkspaceInput(workspace ?? '');
@@ -410,6 +516,7 @@ class GroupService {
       reactionsEnabled: reactionsEnabled ?? true,
       maxRounds: maxRounds,
       workspace: setting.isEmpty ? null : setting,
+      parallelEnabled: parallelEnabled ?? true,
     );
     await ensureGroupContext(session.id, workspace: setting);
     final reread = await sessionRepo.get(session.id);
@@ -721,38 +828,66 @@ class GroupService {
   /// 等链终态 —— change `group-reactive-mode` R.7）。
   Set<String> get runningGroupIds => Set<String>.unmodifiable(_runningGroups);
 
-  /// 该组当前正在运行的成员 id（供 `group.list` 的 `runningMemberId`）。
+  /// 该组当前正在运行的成员 id（**复数**；change `group-parallel-reactions` D7）。
+  ///
+  /// 并行组可同时多名成员在跑；串行组在成员间隙为空、在跑时至多一个元素。
+  /// 断线重连的客户端据 `group.list` / `group.chain` 的这个集合恢复多成员运行态
+  /// （不只首元素，D7 的优先级条款）。
+  List<String> runningMemberIdsOf(String groupId) {
+    final chain = _chains[groupId];
+    if (chain != null && chain.runningMemberIds.isNotEmpty) {
+      return List<String>.of(chain.runningMemberIds);
+    }
+    final out = <String>[];
+    for (final agent in agents.instances) {
+      if (!agent.handle.startsWith('$groupId::')) continue;
+      if (!agent.isStreaming) continue;
+      final id = agent.member?.memberId;
+      if (id != null && !out.contains(id)) out.add(id);
+    }
+    return out;
+  }
+
+  /// 该组当前正在运行的成员 id（单数兼容入口 = [runningMemberIdsOf] 的首元素）。
   ///
   /// 链在成员间隙时为 null（spec「组项带忙碌状态」允许）；断线重连的客户端据
   /// `busy` + 本字段恢复"链在跑/谁在跑"，因此取消按钮不依赖本地 `sending`。
   String? runningMemberIdOf(String groupId) {
-    final chain = _chains[groupId];
-    if (chain != null && chain.runningMemberId != null) {
-      return chain.runningMemberId;
-    }
-    for (final agent in agents.instances) {
-      if (!agent.handle.startsWith('$groupId::')) continue;
-      if (agent.isStreaming) return agent.member?.memberId;
-    }
-    return null;
+    final ids = runningMemberIdsOf(groupId);
+    return ids.isEmpty ? null : ids.first;
   }
 
   /// 改组设置（`group.update` 的唯一行为；change `group-reactive-mode` D1 / D7 / D9 /
-  /// R.2 / R.3）。
+  /// R.2 / R.3；change `group-parallel-reactions` D1 加并行开关；change
+  /// `group-smart-routing` D1 加群主）。
   ///
   /// 链运行中**返回 busy、不排队、不改值**：改设置会让"这条链按哪套语义跑"变得
   /// 不可解释。[setMaxRounds] 区分「字段缺席」与「显式 null」——缺席 = 不改；
-  /// 显式 null = 恢复默认（列写 NULL）。返回更新后的会话（重新读取，保证读的是真值）。
+  /// 显式 null = 恢复默认（列写 NULL）。[parallelEnabled] 用 [setParallelEnabled]
+  /// 区分缺席与显式 false（`false` 本身是合法值）。返回更新后的会话（重新读取）。
+  ///
+  /// [ownerMemberId] + [setOwnerMemberId]（change `group-smart-routing` D1）：值必须是
+  /// 该组**未移除成员**，否则抛 `invalid_owner_member`（RPC 层转 `-32602` 并点名原因）；
+  /// **显式 null = 取消群主**、字段缺席 = 不改。写入走 `SessionRepository.updateOwnerMember`
+  /// 的**原子条件写入**（写时复核目标仍未移除，防与并发移除交错的 TOCTOU 悬空，D6 ②）；
+  /// 群主写入排在其它字段之前，被拒绝时其它设置一个都没动。
   Future<Session> updateGroupSettings(
     String groupId, {
     bool? reactionsEnabled,
     int? maxRounds,
     bool setMaxRounds = false,
+    bool? parallelEnabled,
+    bool setParallelEnabled = false,
+    String? ownerMemberId,
+    bool setOwnerMemberId = false,
   }) async {
     await requireGroup(groupId);
-    if (reactionsEnabled == null && !setMaxRounds) {
+    if (reactionsEnabled == null &&
+        !setMaxRounds &&
+        !setParallelEnabled &&
+        !setOwnerMemberId) {
       throw const GroupException('invalid_params',
-          'group.update 至少要给一个字段（reactionsEnabled / maxRounds）');
+          'group.update 至少要给一个字段（reactionsEnabled / maxRounds / parallelEnabled / ownerMemberId）');
     }
     if (setMaxRounds && !isValidMaxReactionRounds(maxRounds)) {
       throw GroupException(
@@ -766,14 +901,53 @@ class GroupService {
           '组 "$groupId" 已有成员在运行（含反应链）：改组的运行设置会中途改变链的语义，'
               '本次没有排队、设置未改动');
     }
+    // 群主先校验 + 先写（它的失败面最可能在并发移除上；被拒绝时其它设置一个都不动）。
+    if (setOwnerMemberId) {
+      if (ownerMemberId != null) {
+        final target = await memberRepo.get(ownerMemberId);
+        if (target == null || target.groupSessionId != groupId) {
+          throw GroupException(
+              'invalid_owner_member',
+              '成员 "$ownerMemberId" 不是组 "$groupId" 的成员：拒绝设为群主，'
+                  '组设置未改动');
+        }
+        if (target.isRemoved) {
+          throw GroupException(
+              'invalid_owner_member',
+              '成员 "${target.name}"（${target.id}）已被移除：拒绝设为群主，'
+                  '组设置未改动');
+        }
+      }
+      final written = await sessionRepo.updateOwnerMember(groupId, ownerMemberId);
+      if (written != 1) {
+        // 原子条件写入未命中：校验通过但写入时目标已被移除（并发软删），或会话行消失。
+        throw GroupException(
+            'invalid_owner_member',
+            '群主写入被原子条件拒绝（实际更新 $written 行，期望 1 行）：'
+                '目标成员在写入前已不是该组的未移除成员；组设置未改动（不产生悬空群主）');
+      }
+    }
     if (reactionsEnabled != null) {
       await sessionRepo.updateReactionsEnabled(groupId, reactionsEnabled);
     }
     if (setMaxRounds) {
       await sessionRepo.updateMaxRounds(groupId, maxRounds);
     }
+    if (setParallelEnabled) {
+      await sessionRepo.updateParallelEnabled(groupId, parallelEnabled ?? false);
+    }
     return requireGroup(groupId);
   }
+
+  /// 只改群主（递增入口；语义同 [updateGroupSettings]）。`null` = 取消群主。
+  Future<Session> updateOwnerMember(String groupId, String? memberId) =>
+      updateGroupSettings(groupId,
+          ownerMemberId: memberId, setOwnerMemberId: true);
+
+  /// 只改并行反应开关（递增入口；语义同 [updateGroupSettings]）。
+  Future<Session> updateParallelEnabled(String groupId, bool enabled) =>
+      updateGroupSettings(groupId,
+          parallelEnabled: enabled, setParallelEnabled: true);
 
   /// 只改自发反应开关（既有调用方的便捷入口；语义同 [updateGroupSettings]）。
   Future<Session> updateReactionsEnabled(String groupId, bool enabled) =>
@@ -971,7 +1145,8 @@ class GroupService {
     }
 
     // 入队 + 唤醒执行器（**不因执行器在跑而拒绝**）。请求按到达顺序入队；
-    // 执行器在轮边界吸收它（更新触发、重置该用户触发的预算）。
+    // 执行器在轮边界吸收它（更新触发、重置该用户触发的预算）。并行分支在等待在途
+    // 回合时靠这个唤醒信号立刻吸收新消息（不让 30 分钟长任务拖住新触发）。
     final executor = _executorFor(groupId, members);
     executor.queue.add(_QueuedGroupRequest(
       speakerId: speaker?.id,
@@ -980,6 +1155,7 @@ class GroupService {
       reactionsEnabled: group.reactionsEnabled,
     ));
     _ensureExecutorRunning(executor, group);
+    _wakeExecutor(executor);
     return GroupSendOutcome(status: 'started', triggerSeq: userSeq);
   }
 
@@ -1009,6 +1185,15 @@ class GroupService {
       ..steps.clear()
       ..cancelled = false
       ..runningMemberId = null
+      ..parallelRunningMemberIds.clear()
+      ..parallel = false
+      ..inFlight.clear()
+      ..runningAgents.clear()
+      ..wakeUp = null
+      ..budgetExhausted = false
+      ..successCount = 0
+      ..failureCount = 0
+      ..reactionStartCount = 0
       ..lastMemberId = null
       ..currentAgent = null
       ..error = null
@@ -1016,12 +1201,20 @@ class GroupService {
       ..maxRounds = kDefaultMaxReactionRounds
       ..reactionsEnabled = true
       ..pendingForcedIds = const []
+      ..routedTriggerSeq = null
+      ..routingSelection = null
+      ..routingOrder = const []
       ..done = Completer<void>();
+    // 路由决策只属于一次执行器运行（与 steps 同口径）。
+    existing.routingDecisions.clear();
     return existing;
   }
 
   /// 启动执行器循环（若还没在跑）：异常必须写进链状态（`failed`），不能变成未处理
   /// 异常；无论怎么结束都要进入终态、释放忙碌状态并发 `group.chain.completed`。
+  ///
+  /// change `group-parallel-reactions` D2 / D8：**按组的 `parallel_enabled` 分流**——
+  /// 关闭时走既有串行循环（[`_executorLoop`] 逐字不动），开启时走事件驱动并行分支。
   void _ensureExecutorRunning(_GroupExecutorState state, Session group) {
     if (state.loopStarted) return;
     state.loopStarted = true;
@@ -1029,13 +1222,37 @@ class GroupService {
     // `Future(...)` 把循环推到下一个事件循环再开始：`send` 一定先返回 `started`。
     Future<void>(() async {
       try {
-        await _executorLoop(state, group);
+        if (group.parallelEnabled) {
+          await _executorLoopParallel(state, group);
+        } else {
+          await _executorLoop(state, group);
+        }
       } catch (error) {
         _failChainFromException(state, error);
       } finally {
         _finishExecutor(state);
       }
     });
+  }
+
+  /// 叫醒并行执行器去吸收新排队请求（串行循环不等待唤醒信号，调用无副作用）。
+  void _wakeExecutor(_GroupExecutorState state) {
+    final wake = state.wakeUp;
+    if (wake == null || wake.isCompleted) return;
+    state.wakeUp = null;
+    wake.complete();
+  }
+
+  /// 并行分支：等"任一在途回合完成 / 有新请求排队"（事件驱动，无轮末屏障）。
+  Future<void> _waitForParallelEvent(_GroupExecutorState state) async {
+    final wake = Completer<void>();
+    state.wakeUp = wake;
+    final waiting = <Future<void>>[...state.inFlight, wake.future];
+    try {
+      await Future.any(waiting);
+    } finally {
+      if (identical(state.wakeUp, wake)) state.wakeUp = null;
+    }
   }
 
   /// 吸收式执行器主循环（R.8 / design D3）。
@@ -1140,8 +1357,10 @@ class GroupService {
         return;
       }
 
-      // ③ 规划可反应成员（先规划）。
-      final responders = planReactionRound(
+      // ③ 规划可反应成员（先规划；有群主时先收窄候选，change `group-smart-routing` D3）。
+      final responders = await _planRoutedRound(
+        state: state,
+        group: group,
         members: chainMembers,
         triggerSeq: triggerSeq,
         triggerAuthor: triggerAuthor,
@@ -1151,8 +1370,8 @@ class GroupService {
       state.pendingForcedIds = const [];
       if (responders.isEmpty) {
         state.status = 'completed';
-        state.stopReason =
-            _stopReasonWithoutResponders(state.rounds, lastRoundHadReplies);
+        state.stopReason = _plannedEmptyStopReason(state,
+            lastRoundHadReplies: lastRoundHadReplies);
         return;
       }
 
@@ -1213,6 +1432,278 @@ class GroupService {
         state.triggerSeq = roundLastSeq;
       }
     }
+  }
+
+  /// 并行分支的事件驱动执行器（change `group-parallel-reactions` D2 / D3 / D4 / D5）。
+  ///
+  /// 口径与串行分支的差异（串行代码在 [`_executorLoop`]，**逐字不动**）：
+  ///   - 规划：取"最新未反应公开 seq"（`triggerSeq`，每次成员产生公开回复就前移），
+  ///     选出空闲可反应成员**立即起跑**，不等其他成员；
+  ///   - 完成：在途回合结束时记 `lastReactedSeq`、按**完成顺序**落 step（带 memberId）、
+  ///     前移触发、重规划；没有轮末屏障；
+  ///   - 预算（D4）：`maxRounds` 是**新反应启动预算**——每个自愿反应成员起跑消耗 1，
+  ///     耗尽只停新启动、在途 MUST 跑完（自动预算绝不取消在途），drain 完 `round_cap`；
+  ///     定向 / 点名轮不计数、不被拦截；
+  ///   - 失败（D5）：成员轮硬失败只记该成员 failed（`turn.failed` 已由 `_addStep` 发），
+  ///     不中止整链、不把它的 `Error: …` 行当新刺激；全员失败（无任何成功）才 failed；
+  ///   - quiescent：无可起跑 + 无在途 + 无未反应新消息 ⇒ `all_passed` 收尾。
+  ///
+  /// 吸收 / 队列语义与串行相同（`group.send` 永不 busy；新请求在事件边界吸收、重置预算）。
+  Future<void> _executorLoopParallel(
+      _GroupExecutorState state, Session group) async {
+    state.parallel = true;
+    final allMembers = await memberRepo.listByGroup(state.groupId);
+    final chainMembers = [
+      for (final member in allMembers)
+        if (state.participants.contains(member.id) && !member.isRemoved) member,
+    ];
+    final lastReactedSeq = <String, int>{};
+    var triggerSeq = state.triggerSeq;
+    String? triggerAuthor;
+    var forcedIds = List<String>.from(state.pendingForcedIds);
+    state.pendingForcedIds = const [];
+
+    void advanceTrigger(int publicSeq, String authorId) {
+      triggerSeq = publicSeq;
+      triggerAuthor = authorId;
+      state.triggerSeq = publicSeq;
+    }
+
+    while (true) {
+      if (state.cancelled) {
+        // 等全部在途回合收尾（取消只让它们尽快返回，不丢弃它们的步骤记录），
+        // 再进入终态：`group.chain` 不会带着"仍在跑"的假象进入 cancelled。
+        if (state.inFlight.isNotEmpty) {
+          await Future.wait(List<Future<void>>.of(state.inFlight));
+        }
+        _cancelChain(state);
+        return;
+      }
+
+      // ① 吸收排队中的用户请求（与串行同口径：更新触发、重置该用户触发的预算）。
+      if (state.queue.isNotEmpty) {
+        final request = state.queue.removeAt(0);
+        final fresh = await sessionRepo.get(state.groupId) ?? group;
+        state.maxRounds = fresh.maxRounds ?? kDefaultMaxReactionRounds;
+        state.reactionsEnabled = request.reactionsEnabled;
+        state.rounds = 0;
+        state.budgetExhausted = false;
+        triggerAuthor = null;
+        triggerSeq = request.userSeq;
+        state.triggerSeq = triggerSeq;
+        forcedIds = List<String>.from(request.mentioned);
+        state.pendingForcedIds = forcedIds;
+
+        // 安静态：串行语义（speaker 普通轮 + mention 强制轮），不进入并行规划。
+        if (!request.reactionsEnabled) {
+          final ok = await _runQuietRequest(
+            state: state,
+            group: group,
+            members: allMembers,
+            request: request,
+          );
+          if (!ok) return;
+          continue;
+        }
+
+        // 开启态：speaker 定向轮**立即起跑**（强制轮，不计数）；其余成员由下面的
+        // 规划按"空闲即起跑"并行起跑 —— 它们可能在 speaker 回复前就开始反应用户
+        // 消息（并行语义），speaker 的公开回复到达后成为更新的触发，下轮再 catch-up。
+        final speakerId = request.speakerId;
+        if (speakerId != null) {
+          final speaker =
+              _findActiveMember(allMembers, speakerId, groupId: state.groupId);
+          _startParallelRound(
+            state: state,
+            group: group,
+            member: speaker,
+            source: 'speaker',
+            forced: true,
+            reactToSeq: request.userSeq,
+            lastReactedSeq: lastReactedSeq,
+            onPublicSeq: advanceTrigger,
+          );
+        }
+        continue;
+      }
+
+      // ② 队列空：安静态没有反应轮可跑，直接终态（与串行同一条出口）。
+      if (!state.reactionsEnabled) {
+        state.status = 'completed';
+        state.stopReason = 'no_members';
+        return;
+      }
+      if (triggerSeq == null) {
+        // speaker-only 定向轮可能在途（还没有公开回复作为触发）：等它收尾。
+        if (state.parallelRunningMemberIds.isNotEmpty) {
+          await _waitForParallelEvent(state);
+          continue;
+        }
+        _finishParallelQuiescent(state);
+        return;
+      }
+
+      // ③ 规划：最新未反应公开 seq → 空闲可反应成员（在途的排除，避免重复起跑）。
+      // 有群主时**先收窄候选**（change `group-smart-routing` D3 / D8）：并行规划只从
+      // 群主路由选中的子集里取人，MUST NOT 绕过路由按「空闲即起跑」全员起跑。
+      final currentTrigger = triggerSeq!;
+      final responders = await _planRoutedRound(
+        state: state,
+        group: group,
+        members: chainMembers,
+        triggerSeq: currentTrigger,
+        triggerAuthor: triggerAuthor,
+        lastReactedSeq: lastReactedSeq,
+        forcedMemberIds: forcedIds,
+      );
+      forcedIds = const [];
+      state.pendingForcedIds = const [];
+
+      final toStart = <ReactionTarget>[];
+      for (final target in responders) {
+        if (state.parallelRunningMemberIds.contains(target.member.id)) continue;
+        if (!target.forced) {
+          // 预算闸新不闸旧（D4）：定向 / 点名轮不计数、不被拦截。
+          if (state.budgetExhausted || state.rounds >= state.maxRounds) {
+            state.budgetExhausted = true;
+            continue;
+          }
+          state.rounds += 1;
+        }
+        // 起跑计数用于区分"首轮无人可反应（no_members）"与"跑过但全沉默
+        // （all_passed）"；定向 / 点名轮也证明真的起跑过（只是不占预算）。
+        state.reactionStartCount += 1;
+        toStart.add(target);
+      }
+
+      if (toStart.isNotEmpty) {
+        for (final target in toStart) {
+          _startParallelRound(
+            state: state,
+            group: group,
+            member: target.member,
+            source: 'reaction',
+            forced: target.forced,
+            reactToSeq: currentTrigger,
+            lastReactedSeq: lastReactedSeq,
+            onPublicSeq: advanceTrigger,
+          );
+        }
+        continue;
+      }
+
+      // ④ quiescent：无可起跑且无在途 ⇒ 收敛。还有在途就等事件（完成 / 新请求）。
+      if (state.parallelRunningMemberIds.isEmpty) {
+        // 群主路由选空 ⇒ 链以 all_passed 收尾（spec「路由选空即自然收敛」），
+        // 不用 `no_members` 冒充「没人可反应」——路由已经给了结论。
+        final selection = state.routingSelection;
+        if (selection != null && selection.isEmpty) {
+          state.status = 'completed';
+          state.stopReason = 'all_passed';
+          return;
+        }
+        _finishParallelQuiescent(state);
+        return;
+      }
+      await _waitForParallelEvent(state);
+    }
+  }
+
+  /// 并行分支：起跑一个成员回合（不等待）。完成时按**完成顺序**落 step、记
+  /// `lastReactedSeq`、推进触发，并在 finally 里释放在途登记（D2）。
+  ///
+  /// [reactToSeq] 是这一回合"算作回应了哪条公开 seq"（speaker-only 定向轮为 null，
+  /// 此时不记 `lastReactedSeq`）。
+  void _startParallelRound({
+    required _GroupExecutorState state,
+    required Session group,
+    required GroupMember member,
+    required String source,
+    required bool forced,
+    required int? reactToSeq,
+    required Map<String, int> lastReactedSeq,
+    required void Function(int publicSeq, String authorId) onPublicSeq,
+  }) {
+    if (!state.parallelRunningMemberIds.contains(member.id)) {
+      state.parallelRunningMemberIds.add(member.id);
+    }
+    final gate = Completer<void>();
+    state.inFlight.add(gate.future);
+    unawaited(() async {
+      try {
+        final result = await _runMemberRound(
+          group: group,
+          member: member,
+          chain: state,
+          reaction: true,
+          mustRespond: forced,
+          writeUserMessage: false,
+        );
+        _addStep(
+          state,
+          _stepFor(member, source,
+              forced: forced, result: result, triggerSeq: reactToSeq),
+        );
+        if (result.isCancelled || state.cancelled) {
+          // 取消由执行器循环统一收尾（它会把整链标 cancelled）。
+          state.cancelled = true;
+          return;
+        }
+        if (result.isFailed) {
+          // 失败隔离（D5）：只记该成员 failed；它的 `Error: …` 公开行**不推进触发**，
+          // 因此不会成为新刺激。其他在途成员不受影响。
+          state.failureCount += 1;
+        } else {
+          state.successCount += 1;
+          final publicSeq = result.publicMessage?.seq;
+          if (publicSeq != null) onPublicSeq(publicSeq, member.id);
+        }
+      } catch (error) {
+        // 成员轮抛出（工作区对齐 / 装配失败等）：同样只算该成员失败，不中止整链。
+        state.failureCount += 1;
+        _addStep(
+          state,
+          GroupSendStep(
+            memberId: member.id,
+            source: source,
+            status: 'failed',
+            triggerSeq: reactToSeq,
+            error: '$error',
+          ),
+        );
+      } finally {
+        if (reactToSeq != null) lastReactedSeq[member.id] = reactToSeq;
+        state.parallelRunningMemberIds.remove(member.id);
+        state.inFlight.remove(gate.future);
+        if (!gate.isCompleted) gate.complete();
+        _wakeExecutor(state);
+      }
+    }());
+  }
+
+  /// 并行分支的终态判定（quiescent 出口；D4 / D5）。
+  ///
+  /// 优先级：全员失败（failed）→ 预算耗尽（round_cap）→ 没有起跑过反应成员
+  /// （no_members）→ all_passed。**部分失败**落在 all_passed / round_cap 上，
+  /// 失败成员已由 steps 的 `failed` 步骤与 `turn.failed` 事件可辨（D5）。
+  void _finishParallelQuiescent(_GroupExecutorState state) {
+    state.status = 'completed';
+    if (state.failureCount > 0 && state.successCount == 0) {
+      state.status = 'failed';
+      state.stopReason = 'failed';
+      state.error = '全部参与成员都失败了（${state.failureCount} 名成员硬失败、'
+          '没有任何成员成功完成）：链以 failed 收尾';
+      return;
+    }
+    if (state.budgetExhausted) {
+      state.stopReason = 'round_cap';
+      return;
+    }
+    if (state.reactionStartCount == 0) {
+      state.stopReason = 'no_members';
+      return;
+    }
+    state.stopReason = 'all_passed';
   }
 
   /// 安静态的一条用户请求：speaker 普通轮 + 按点名顺序的 mention 强制轮。
@@ -1296,9 +1787,127 @@ class GroupService {
 
   /// 没有可反应成员时的 `stopReason` 映射（design D3）：
   /// 首轮就无人 ⇒ `no_members`；末轮有回复但无人可接 ⇒ `no_members`；否则全 PASS。
+  ///
+  /// 有群主且本轮路由**选空**是例外：规范要求「路由返回空数组且无 mention ⇒ 链以
+  /// `all_passed` 收尾」（change `group-smart-routing` 的 ADDED 要求）。
+  String _plannedEmptyStopReason(_GroupExecutorState state,
+      {bool lastRoundHadReplies = false}) {
+    final selection = state.routingSelection;
+    if (selection != null && selection.isEmpty) return 'all_passed';
+    return _stopReasonWithoutResponders(state.rounds, lastRoundHadReplies);
+  }
+
   String _stopReasonWithoutResponders(int rounds, bool lastRoundHadReplies) {
     if (rounds == 0) return 'no_members';
     return lastRoundHadReplies ? 'no_members' : 'all_passed';
+  }
+
+  /// 规划一轮反应：有群主时先跑一次群主路由收窄候选，再调既有纯函数。
+  ///
+  /// 顺序钉死（D3）：**路由 → 候选 = 路由选中 ∩ 既有规则 → mention 点名强制并入**。
+  /// 串行与并行两个执行器循环共用这一个入口，所以「并行规划也不绕过路由」是结构保证，
+  /// 不是两处各写一遍。
+  Future<List<ReactionTarget>> _planRoutedRound({
+    required _GroupExecutorState state,
+    required Session group,
+    required List<GroupMember> members,
+    required int triggerSeq,
+    required String? triggerAuthor,
+    required Map<String, int> lastReactedSeq,
+    List<String> forcedMemberIds = const [],
+  }) async {
+    if (group.ownerMemberId == null) {
+      // 无群主：既有路径逐字不动（不建路由、不记 decision、候选不收窄）。
+      state.routingSelection = null;
+      state.routingOrder = const [];
+      state.routedTriggerSeq = null;
+      return planReactionRound(
+        members: members,
+        triggerSeq: triggerSeq,
+        triggerAuthor: triggerAuthor,
+        lastReactedSeq: lastReactedSeq,
+        forcedMemberIds: forcedMemberIds,
+      );
+    }
+    await _ensureRoutingForTrigger(
+      state: state,
+      group: group,
+      triggerSeq: triggerSeq,
+    );
+    return planReactionRound(
+      members: members,
+      triggerSeq: triggerSeq,
+      triggerAuthor: triggerAuthor,
+      lastReactedSeq: lastReactedSeq,
+      forcedMemberIds: forcedMemberIds,
+      allowedMemberIds: state.routingSelection,
+      // 路由输出的顺序 = 起跑优先级（D2）；跟选中集合一起传下去。
+      preferredOrder: state.routingOrder,
+    );
+  }
+
+  /// 为当前触发跑一次群主路由（同一触发只跑一次；决策记录进 `routingDecisions`）。
+  ///
+  /// 失败安全（D4）：路由**永不抛出**——调用失败 / 输出非法已经在 [GroupRouter] 内降级；
+  /// 这里再接一层 catch 兜住未预期异常（例如群主成员刚被并发移除），同样降级全员。
+  /// 链 MUST NOT 因路由失败阻塞或 `failed`。
+  Future<void> _ensureRoutingForTrigger({
+    required _GroupExecutorState state,
+    required Session group,
+    required int triggerSeq,
+  }) async {
+    if (state.routedTriggerSeq == triggerSeq) return;
+    final allMembers = await memberRepo.listByGroup(state.groupId);
+    final activeMembers = [
+      for (final member in allMembers)
+        if (!member.isRemoved) member,
+    ];
+    GroupMember? owner;
+    for (final member in activeMembers) {
+      if (member.id == group.ownerMemberId) owner = member;
+    }
+    final allActiveIds = [for (final member in activeMembers) member.id];
+    GroupRoutingDecision decision;
+    if (owner == null) {
+      // 悬空群主（理论上不会发生：softRemove 同事务清空）。不静默跳过：记一条降级，
+      // 让界面显示「全员（降级）」，用户能看出编排没生效。
+      debugPrint('[AliasAgent] 群主路由降级（fallback）：组 "${group.id}" 的群主 '
+          '"${group.ownerMemberId}" 不在未移除成员里 ⇒ 降级为全员可反应');
+      decision = GroupRoutingDecision(
+        triggerSeq: triggerSeq,
+        ownerMemberId: group.ownerMemberId!,
+        selectedMemberIds: allActiveIds,
+        fallback: true,
+        reason: '群主成员不在组里（可能已被移除）：降级为全员可反应',
+        model: '',
+      );
+    } else {
+      try {
+        decision = await _router.route(
+          group: group,
+          owner: owner,
+          allMembers: allMembers,
+          triggerSeq: triggerSeq,
+        );
+      } catch (error) {
+        // 兜底（任务 2.3 的链不阻塞判据）：未预期异常同样降级，不让链 failed。
+        debugPrint('[AliasAgent] 群主路由降级（fallback）：组 "${group.id}" '
+            'triggerSeq=$triggerSeq 路由异常=$error');
+        decision = GroupRoutingDecision(
+          triggerSeq: triggerSeq,
+          ownerMemberId: owner.id,
+          selectedMemberIds: allActiveIds,
+          fallback: true,
+          reason: '群主路由异常（降级为全员可反应）：$error',
+          model: '',
+        );
+      }
+    }
+    state.routingDecisions.add(decision);
+    state.routedTriggerSeq = triggerSeq;
+    state.routingSelection = decision.selectedMemberIds.toSet();
+    // 有序选择 = 起跑优先级（路由输出的顺序本身带语义，别丢）。
+    state.routingOrder = List<String>.unmodifiable(decision.selectedMemberIds);
   }
 
   void _addStep(_GroupExecutorState chain, GroupSendStep step) {
@@ -1323,7 +1932,9 @@ class GroupService {
     chain.error = error is GroupException
         ? '${error.code}: ${error.message}'
         : '$error';
-    final memberId = chain.runningMemberId ?? chain.lastMemberId;
+    final memberId = chain.runningMemberId ??
+        (chain.runningMemberIds.isEmpty ? null : chain.runningMemberIds.first) ??
+        chain.lastMemberId;
     if (memberId != null &&
         !chain.steps.any((step) => step.memberId == memberId && step.isFailure)) {
       _addStep(
@@ -1444,10 +2055,25 @@ class GroupService {
     // 双保险的第二道：即时传播失败 / 上下文被别处改过时，成员轮开始前回正。
     await _alignMemberWorkspace(group: group, member: member, instance: instance);
     // 每轮开始前增量装配：后跑者能看到先跑者刚落库的公开回复（串行可见）。
+    // 并行分支里这就是"D3 的轮初快照"：起跑后同伴的回复不会插入在途视图，
+    // 在该成员下一次起跑（再次装配）时才可见。
     await instance.assembleMemberView();
-    chain?.runningMemberId = member.id;
-    chain?.lastMemberId = member.id;
-    chain?.currentAgent = instance;
+    var registeredHere = false;
+    if (chain != null) {
+      // 串行保持单数语义逐字不变；并行由 `_startParallelRound` 统一登记在途集合
+      // （多个成员同时跑时不能互相覆盖）。安静态走 `_runQuietRequest`（并行组 +
+      // 自发反应关闭）时没有 helper 登记，这里补登记，使 `runningMemberIds` /
+      // 取消语义在那种组合下也说真话。
+      if (!chain.parallel) {
+        chain.runningMemberId = member.id;
+      } else if (!chain.parallelRunningMemberIds.contains(member.id)) {
+        chain.parallelRunningMemberIds.add(member.id);
+        registeredHere = true;
+      }
+      chain.lastMemberId = member.id;
+      chain.currentAgent = instance;
+      chain.runningAgents[member.id] = instance;
+    }
     try {
       final result = await instance.send(
         text,
@@ -1460,9 +2086,16 @@ class GroupService {
       if (snapshot != null) _lastSnapshots[member.id] = snapshot;
       return result;
     } finally {
-      if (chain != null && chain.runningMemberId == member.id) {
-        chain.runningMemberId = null;
-        chain.currentAgent = null;
+      if (chain != null) {
+        if (!chain.parallel && chain.runningMemberId == member.id) {
+          chain.runningMemberId = null;
+          chain.currentAgent = null;
+        }
+        if (registeredHere) {
+          chain.parallelRunningMemberIds.remove(member.id);
+        }
+        chain.runningAgents.remove(member.id);
+        if (chain.runningAgents.isEmpty) chain.currentAgent = null;
       }
     }
   }
@@ -1497,16 +2130,22 @@ class GroupService {
     );
   }
 
-  /// 停链：标取消 + 取消当前成员 + **清空排队**（结构操作前调用；链会自己收尾）。
+  /// 停链：标取消 + 取消**全部**在途成员 + **清空排队**（结构操作前调用；链会自己收尾）。
   ///
   /// 只对**还在跑**的执行器生效：最近一条已终态的链不该被结构操作改成 cancelled。
-  /// 已写入的用户消息保留（用户可以重发）。
+  /// 已写入的用户消息保留（用户可以重发）。并行分支同时有多个在途回合，全部取消。
   void _stopChain(String groupId) {
     final chain = _chains[groupId];
     if (chain == null || chain.status != 'running') return;
     chain.cancelled = true;
     chain.queue.clear();
-    chain.currentAgent?.cancel();
+    final agents = <Agent>{
+      ...chain.runningAgents.values,
+      if (chain.currentAgent != null) chain.currentAgent!,
+    };
+    for (final agent in agents) {
+      agent.cancel();
+    }
   }
 
   /// 本次运行内该成员最近一次真实发出的快照；从未发言（或已重启）⇒ null。
@@ -1514,9 +2153,11 @@ class GroupService {
 
   /// `agent.cancel` 的组路由。
   ///
-  /// 反应链的取消语义（change `group-reactive-mode` D3 / D7）：
-  ///   - 不带 `memberId`：停链 + 取消当前成员，`cancelled` = 是否真有成员在跑；
-  ///   - 带 `memberId` 且该成员**正在跑** ⇒ 取消它 + 停链，`cancelled:true`；
+  /// 反应链的取消语义（change `group-reactive-mode` D3 / D7；change
+  /// `group-parallel-reactions` D2 起取消全部在途成员）：
+  ///   - 不带 `memberId`：停链 + 取消全部在途成员，`cancelled` = 是否真有成员在跑；
+  ///   - 带 `memberId` 且该成员**正在跑** ⇒ 取消它 + 停整链（并行组其余在途一并取消、
+  ///     不再启动新成员），`cancelled:true`；
   ///   - 带 `memberId` 且该成员在链的**参与快照里但尚未轮到** ⇒ 停整条链，
   ///     `cancelled:false` + `reactionChainStopped:true`（它确实没在运行，不谎报）；
   ///   - 带 `memberId` 但既不在链里也没在运行 ⇒ 既有"该成员当前没有在运行"结果，
@@ -1526,10 +2167,11 @@ class GroupService {
     final chain = _chains[groupId];
     // 只有**在跑**的执行器才能被取消；最近一条已终态的链不影响取消语义。
     if (chain != null && chain.status == 'running') {
-      final runningId = chain.runningMemberId;
+      final runningIds = chain.runningMemberIds;
+      final runningId = runningIds.isEmpty ? null : runningIds.first;
       if (memberId != null && memberId.trim().isNotEmpty) {
         final member = await requireMember(groupId, memberId);
-        if (runningId == member.id) {
+        if (runningIds.contains(member.id)) {
           _stopChain(groupId);
           return GroupCancelOutcome(
             cancelled: true,

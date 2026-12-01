@@ -7,6 +7,8 @@
 import type {
   ContextBreakdown,
   GroupMemberSummary,
+  GroupRoutingDecision,
+  GroupSendStep,
   Message,
   SnapshotEventData,
 } from '../protocol';
@@ -185,16 +187,17 @@ export function ringDenominator(snapshot: {
 // ---------------------------------------------------------------------------
 
 /**
- * 产品默认上限。出处：design D13（`kDefaultMaxReactionRounds = 8`）——典型 3 人群聊
- * 的 2–3 个来回约 4–6 个反应轮，再加 2 轮评价/回应余量。**不是** `config.json` 键。
+ * 产品默认上限。出处：2026-12-01 用户拍板「把上限搞大，给个100之类的」（并行模式下
+ * 每次成员起跑计 1 份预算，默认 8 在 3 人组只够约 2.7 批）。与 `lib/models/session.dart`
+ * 的 `kDefaultMaxReactionRounds` 同值。**不是** `config.json` 键。
  */
-export const kDefaultMaxReactionRounds = 8;
+export const kDefaultMaxReactionRounds = 100;
 
-/** 上限的合法下界（design D13：范围 1..50；0 / 负数被拒绝，不静默截断）。 */
+/** 上限的合法下界（0 / 负数被拒绝，不静默截断）。 */
 export const kMinMaxReactionRounds = 1;
 
-/** 上限的合法上界（design D13）。 */
-export const kMaxMaxReactionRounds = 50;
+/** 上限的合法上界（2026-12-01 用户拍板「给个100之类的」，范围 1..100）。 */
+export const kMaxMaxReactionRounds = 100;
 
 /** 「反应轮数上限」输入框的解析结果：值 / 恢复默认 / 可归因错误。 */
 export type MaxRoundsParse =
@@ -203,7 +206,7 @@ export type MaxRoundsParse =
 
 /**
  * 解析输入框原文：留空 ⇒ `{value: null}`（`group.update {maxRounds: null}` = 恢复默认）；
- * 1..50 的整数 ⇒ `{value: N}`；其它（0 / 负数 / 越界 / 小数 / 非数字）⇒ 可归因错误。
+ * 1..100 的整数 ⇒ `{value: N}`；其它（0 / 负数 / 越界 / 小数 / 非数字）⇒ 可归因错误。
  *
  * 越界**不静默改正**（design D10 / D13）：界面把核心的拒绝如实显示出来。
  */
@@ -243,4 +246,150 @@ export function chainIsRunning(args: {
     args.streamingMembers > 0 ||
     args.sending === true
   );
+}
+
+// ---------------------------------------------------------------------------
+// 并行反应：多成员运行态与部分失败可辨（change `group-parallel-reactions` D5 / D7）
+// ---------------------------------------------------------------------------
+
+/** steps 里的失败成员名（按 steps 顺序去重；成员表里找不到时退回 id）。 */
+export function failedMemberNames(
+  steps: GroupSendStep[],
+  members: GroupMemberSummary[],
+): string[] {
+  const names = new Map(members.map((member) => [member.id, member.name]));
+  const out: string[] = [];
+  for (const step of steps) {
+    if (step.status !== 'failed') continue;
+    const name = names.get(step.memberId) ?? step.memberId;
+    if (!out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * 并行链收尾时的**部分失败可辨**文案（design D5 / 任务 4.4）。
+ *
+ * 只有"链正常收尾（completed，stopReason = all_passed / round_cap）但 steps 里却有
+ * failed 成员"才返回点名文案 —— 此时终态仍是 completed（不是 failed），不能让界面看起来
+ * 和"全员成功"一模一样。`failed` 链有自己的真因横幅，这里返回 null（不重复告警）。
+ */
+export function partialFailureNotice(args: {
+  status: string | null;
+  stopReason: string | null;
+  steps: GroupSendStep[];
+  members: GroupMemberSummary[];
+}): string | null {
+  if (args.status !== 'completed') return null;
+  if (args.stopReason !== 'all_passed' && args.stopReason !== 'round_cap') return null;
+  const names = failedMemberNames(args.steps, args.members);
+  if (names.length === 0) return null;
+  return `链已结束，但有 ${names.length} 名成员失败：${names.join('、')}（详见成员视图）`;
+}
+
+// ---------------------------------------------------------------------------
+// 群主与发言路由（change `group-smart-routing` D1 / D7 / 任务 4.1~4.3）
+// ---------------------------------------------------------------------------
+
+/** 没有群主时组设置区显示的文案（与 core 的 `ownerMemberId: null` 对应）。 */
+export const kOwnerUnsetLabel = '未设置';
+
+/** 组设置区「群主」一行的标签（代码/文档 = 同一文案，守卫生效）。 */
+export const kOwnerLabelPrefix = '群主：';
+
+/** 没有群主时组设置区的完整文案（文档守卫按整句 grep，所以写成字面量）。 */
+export const kOwnerUnsetText = '群主：未设置';
+
+/** 组设置区对群主含义的一句说明（文档与代码同一句）。 */
+export const kOwnerMeaningText =
+  '指定即开启发言路由：每次触发多一次群主模型调用；未设置则保持全员可反应。';
+
+/** 成员卡上的群主徽标文本（可读文本，非仅颜色）。 */
+export const kOwnerBadgeText = '群主';
+
+/** 组设置区「群主」一行的值：群主名字，或「未设置」。 */
+export function ownerLabel(
+  ownerMemberId: string | null | undefined,
+  members: GroupMemberSummary[],
+): string {
+  if (ownerMemberId === null || ownerMemberId === undefined) {
+    return kOwnerUnsetText;
+  }
+  const member = members.find((entry) => entry.id === ownerMemberId);
+  return `${kOwnerLabelPrefix}${member?.name ?? ownerMemberId}`;
+}
+
+/** 该成员卡是否显示「群主」徽标（可读文本由组件渲染）。 */
+export function memberCardOwnerBadge(args: {
+  ownerMemberId: string | null | undefined;
+  memberId: string;
+}): boolean {
+  return (
+    args.ownerMemberId !== null &&
+    args.ownerMemberId !== undefined &&
+    args.ownerMemberId === args.memberId
+  );
+}
+
+/**
+ * 群主管理入口的禁用态（链运行中禁用，同既有组设置的链中 busy 口径）。
+ *
+ * 已移除成员的面板本来只读（`memberPanelControls`），所以这里只管链运行中。
+ */
+export interface OwnerControlState {
+  setOwnerDisabled: boolean;
+  clearOwnerDisabled: boolean;
+  /** 禁用时的可读原因（界面显示，不只靠 disabled 属性）。 */
+  reason: string | null;
+}
+
+export function ownerControls(args: { chainRunning: boolean }): OwnerControlState {
+  const reason = args.chainRunning
+    ? '链运行中：不能改群主（先取消，或等链结束）'
+    : null;
+  return {
+    setOwnerDisabled: args.chainRunning,
+    clearOwnerDisabled: args.chainRunning,
+    reason,
+  };
+}
+
+/**
+ * `group.update` 的群主参数（payload 判据）。
+ *
+ * **显式 null 才是取消群主**：字段缺席 = 不改。空串不是取消（core 会拒），所以这里
+ * 永远给 `ownerMemberId` 一个确定值。
+ */
+export function ownerUpdateParams(
+  groupId: string,
+  memberId: string | null,
+): Record<string, unknown> {
+  return { groupId, ownerMemberId: memberId };
+}
+
+/**
+ * 链活动里的**群主路由**指示（D7）。
+ *
+ * 三态（spec「可归因」）：
+ *   - 无群主 ⇒ null（不显示）；
+ *   - 有群主但本链还没有路由决策 ⇒ null（没有可报的结论）；
+ *   - 有决策 ⇒ 「群主路由：乙、丙」/「群主路由：全员（降级）」。
+ * 选空（没人需要回应）如实显示「群主路由：无人需要回应」，不冒充降级。
+ */
+export function routingNotice(args: {
+  ownerMemberId: string | null | undefined;
+  routingDecisions: GroupRoutingDecision[] | null | undefined;
+  members: GroupMemberSummary[];
+}): string | null {
+  if (args.ownerMemberId === null || args.ownerMemberId === undefined) return null;
+  const decisions = args.routingDecisions ?? [];
+  if (decisions.length === 0) return null;
+  const latest = decisions[decisions.length - 1];
+  if (latest.fallback) return '群主路由：全员（降级）';
+  if (latest.selectedMemberIds.length === 0) {
+    return '群主路由：无人需要回应';
+  }
+  const names = new Map(args.members.map((member) => [member.id, member.name]));
+  const selected = latest.selectedMemberIds.map((id) => names.get(id) ?? id);
+  return `群主路由：${selected.join('、')}`;
 }

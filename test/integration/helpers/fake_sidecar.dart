@@ -50,6 +50,7 @@ class FakeToolCall {
 /// Use [stubReadFile] / [stubListDir] to control tool execution results.
 class FakeSidecar implements ISidecar {
   final List<_FakeEvent> _events = [];
+  final Map<String, List<_FakeEvent>> _eventsByHandle = {};
   String? _readFileResult;
   String? _listDirResult;
 
@@ -236,6 +237,84 @@ class FakeSidecar implements ISidecar {
 
   void queueChunk(String text) {
     _events.add(_FakeEvent(type: 'chunk', text: text));
+  }
+
+  /// 按**句柄**排一条流式正文（change `group-parallel-reactions` 任务 2.4 / 3.2）。
+  ///
+  /// 并行组里多个成员同时发请求，全局 FIFO 队列无法指定"这一组事件给谁"；按句柄
+  /// 排队后，每个成员各自消费自己的事件（未排任何事件的句柄仍回落到全局 FIFO，
+  /// 既有用例不受影响）。
+  void queueChunkFor(String handle, String text) {
+    _eventsFor(handle).add(_FakeEvent(type: 'chunk', text: text));
+  }
+
+  List<_FakeEvent> _eventsFor(String handle) =>
+      _eventsByHandle.putIfAbsent(handle, () => <_FakeEvent>[]);
+
+  /// 按句柄排一条 `group_react` 终态调用。
+  void queueGroupReactFor(String handle,
+      {required bool pass, String message = ''}) {
+    _eventsFor(handle).add(_FakeEvent(
+      type: 'tool_call',
+      json: jsonEncode({
+        'type': 'tool_use',
+        'id': 'group_react_${_eventsFor(handle).length}',
+        'name': 'group_react',
+        'input': {'pass': pass, 'message': message},
+      }),
+    ));
+  }
+
+  /// 按句柄排一个结束事件（`code != 0` = provider 硬失败，会写公开 `Error: …` 行）。
+  void queueDoneFor(String handle,
+      {int code = 0,
+      String? error,
+      String? stopReason,
+      int inputTokens = 0,
+      int outputTokens = 0}) {
+    _eventsFor(handle).add(_FakeEvent(
+      type: 'done',
+      code: code,
+      error: error,
+      stopReason: stopReason,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+    ));
+  }
+
+  /// 按句柄排一个普通工具调用（并发写锁用例里让成员在工具里停住 / 记录时序）。
+  void queueToolCallFor(String handle, String json) {
+    _eventsFor(handle).add(_FakeEvent(type: 'tool_call', json: json));
+  }
+
+  /// 按句柄的 gate：只挂住指定成员的 `sendMessage`（并行用例要"甲慢乙快"）。
+  final Map<String, List<Completer<void>>> _handleGates = {};
+  final List<({String handle, Completer<void> gate})> _awaitingHandleGates =
+      [];
+
+  void gateNextSendFor(String handle) {
+    _handleGates
+        .putIfAbsent(handle, () => <Completer<void>>[])
+        .add(Completer<void>());
+  }
+
+  void releaseGateFor(String handle) {
+    for (var i = 0; i < _awaitingHandleGates.length; i++) {
+      if (_awaitingHandleGates[i].handle != handle) continue;
+      _awaitingHandleGates.removeAt(i).gate.complete();
+      return;
+    }
+  }
+
+  int awaitingGateCountFor(String handle) => _awaitingHandleGates
+      .where((entry) => entry.handle == handle)
+      .length;
+
+  /// 按句柄的"下一次 sendMessage 直接抛错"（成员级失败注入，一次性）。
+  final Map<String, Object> _sendErrorsByHandle = {};
+
+  void failNextSendFor(String handle, Object error) {
+    _sendErrorsByHandle[handle] = error;
   }
 
   void queueToolCall(String json) {
@@ -453,6 +532,11 @@ class FakeSidecar implements ISidecar {
       nextSendError = null;
       throw injectedError is String ? Exception(injectedError) : injectedError;
     }
+    // 按句柄的一次性失败注入（并行用例：只让某个成员失败）。
+    final handleError = _sendErrorsByHandle.remove(handle);
+    if (handleError != null) {
+      throw handleError is String ? Exception(handleError) : handleError;
+    }
 
     // Gate (11.4): suspend event delivery until the test releases it.
     // Per-send semantics (17.1): each sendMessage pops ITS OWN gate — the
@@ -463,10 +547,21 @@ class FakeSidecar implements ISidecar {
       _awaitingGates.add(gate);
       await gate.future;
     }
+    // 按句柄的 gate（并行用例：把"甲"单独挂住，让"乙"先跑完）。
+    final handleGates = _handleGates[handle];
+    if (handleGates != null && handleGates.isNotEmpty) {
+      final gate = handleGates.removeAt(0);
+      _awaitingHandleGates.add((handle: handle, gate: gate));
+      await gate.future;
+    }
     // Consume events up to (and including) the first done — events queued for
-    // LATER sendMessage calls (multi-turn tool loops) stay queued.
+    // LATER sendMessage calls (multi-turn tool loops) stay queued. 按句柄排队的
+    // 事件优先（并行组里"这组事件给哪个成员"必须可指定）。
+    final handleEvents = _eventsByHandle[handle];
+    final source =
+        (handleEvents != null && handleEvents.isNotEmpty) ? handleEvents : _events;
     var consumed = 0;
-    final snapshot = List<_FakeEvent>.from(_events);
+    final snapshot = List<_FakeEvent>.from(source);
     for (final event in snapshot) {
       consumed++;
       switch (event.type) {
@@ -479,12 +574,12 @@ class FakeSidecar implements ISidecar {
         case 'done':
           onDone(event.code, event.error, event.stopReason,
               event.inputTokens, event.outputTokens);
-          _events.removeRange(0, consumed);
+          source.removeRange(0, consumed);
           return;
       }
     }
     // If no done event queued, consume everything and fire a default done
-    _events.clear();
+    source.clear();
     onDone(0, null, 'end_turn', 0, 0);
   }
 

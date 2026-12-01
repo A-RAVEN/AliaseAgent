@@ -187,16 +187,28 @@ class GroupMemberRepository {
   }
 
   /// 软删：写 `removed_at`，行与历史一律保留（同名重建因此是新 id）。
+  ///
+  /// change `group-smart-routing` D6 ①：组的**群主清空下沉到这里**——与软删在**同一个
+  /// 事务**内执行，覆盖全部软删路径（`removeMember` 正常路径 + `addMember` 建实例失败
+  /// 的回滚路径），不留"指向已移除成员"的悬空群主。条件 `owner_member_id = ?` 保证
+  /// 只清自己：软删一个**不是**群主的成员不会误清别人的群主身份。
   Future<void> softRemove(String memberId) async {
     final existing = await get(memberId);
     if (existing == null) throw GroupMemberNotFoundException(memberId);
     if (existing.isRemoved) return;
     final db = await DatabaseService.database;
-    await db.update(
-      'group_members',
-      {'removed_at': DateTime.now().millisecondsSinceEpoch},
-      where: 'id = ?',
-      whereArgs: [memberId],
-    );
+    await db.transaction((txn) async {
+      await txn.update(
+        'group_members',
+        {'removed_at': DateTime.now().millisecondsSinceEpoch},
+        where: 'id = ?',
+        whereArgs: [memberId],
+      );
+      await txn.rawUpdate(
+        'UPDATE sessions SET owner_member_id = NULL '
+        'WHERE id = ? AND owner_member_id = ?',
+        [existing.groupSessionId, memberId],
+      );
+    });
   }
 }

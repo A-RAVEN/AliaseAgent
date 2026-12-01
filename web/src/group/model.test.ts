@@ -1,14 +1,29 @@
 // 组视图的纯逻辑测试（change `agent-group-chat` 任务 8.2）。
 import { describe, expect, it } from 'vitest';
 
-import type { GroupMemberSummary, Message } from '../protocol';
+import type {
+  GroupMemberSummary,
+  GroupRoutingDecision,
+  GroupSendStep,
+  Message,
+} from '../protocol';
 import {
   chainIsRunning,
+  failedMemberNames,
   kDefaultMaxReactionRounds,
   kMaxMaxReactionRounds,
   kMinMaxReactionRounds,
+  kOwnerBadgeText,
+  kOwnerMeaningText,
+  kOwnerUnsetLabel,
+  memberCardOwnerBadge,
+  ownerControls,
+  ownerLabel,
+  ownerUpdateParams,
   parseMaxRoundsInput,
+  partialFailureNotice,
   ringDenominator,
+  routingNotice,
   splitGroupMessages,
   validateSpeaker,
 } from './model';
@@ -245,10 +260,10 @@ describe('ringDenominator', () => {
 // ---------------------------------------------------------------------------
 
 describe('parseMaxRoundsInput（组视图的上限输入框）', () => {
-  it('上限常量与 design D13 一致（默认 8、范围 1..50）', () => {
-    expect(kDefaultMaxReactionRounds).toBe(8);
+  it('上限常量与 lib/models/session.dart 一致（默认 100、范围 1..100，2026-12-01 用户拍板）', () => {
+    expect(kDefaultMaxReactionRounds).toBe(100);
     expect(kMinMaxReactionRounds).toBe(1);
-    expect(kMaxMaxReactionRounds).toBe(50);
+    expect(kMaxMaxReactionRounds).toBe(100);
   });
 
   it('留空 ⇒ maxRounds: null（恢复默认）', () => {
@@ -256,14 +271,15 @@ describe('parseMaxRoundsInput（组视图的上限输入框）', () => {
     expect(parseMaxRoundsInput('   ')).toEqual({ value: null });
   });
 
-  it('1..50 的整数 ⇒ 该整数', () => {
+  it('1..100 的整数 ⇒ 该整数', () => {
     expect(parseMaxRoundsInput('1')).toEqual({ value: 1 });
     expect(parseMaxRoundsInput('6')).toEqual({ value: 6 });
     expect(parseMaxRoundsInput('50')).toEqual({ value: 50 });
+    expect(parseMaxRoundsInput('100')).toEqual({ value: 100 });
   });
 
   it('越界 / 非整数 ⇒ 可归因错误（不静默改正）', () => {
-    for (const bad of ['0', '51', '-1', '2.5', 'abc']) {
+    for (const bad of ['0', '101', '-1', '2.5', 'abc']) {
       const result = parseMaxRoundsInput(bad);
       expect('error' in result, `${bad} 必须被拒绝`).toBe(true);
       if ('error' in result) {
@@ -301,5 +317,230 @@ describe('chainIsRunning（链活动指示与取消按钮的可用性）', () =>
     expect(
       chainIsRunning({ busy: false, chainStatus: 'idle', streamingMembers: 0 }),
     ).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 并行反应（change `group-parallel-reactions` D5 / D7 / 任务 4.2）
+// ---------------------------------------------------------------------------
+
+function step(overrides: Partial<GroupSendStep>): GroupSendStep {
+  return {
+    memberId: 'a',
+    source: 'reaction',
+    status: 'replied',
+    triggerSeq: 1,
+    publicSeq: 2,
+    finalText: '回复',
+    error: null,
+    ...overrides,
+  };
+}
+
+describe('部分失败可辨（D5：completed 链里点名失败成员）', () => {
+  it('all_passed + 有 failed 成员 ⇒ 点名（计数与名字都在）', () => {
+    const notice = partialFailureNotice({
+      status: 'completed',
+      stopReason: 'all_passed',
+      steps: [
+        step({ memberId: 'a' }),
+        step({ memberId: 'b', status: 'failed', publicSeq: null, error: 'provider boom' }),
+      ],
+      members,
+    });
+    expect(notice).toContain('1 名成员失败');
+    expect(notice).toContain('乙');
+    expect(notice).not.toContain('甲');
+  });
+
+  it('round_cap + 有 failed 成员 ⇒ 同样点名（不能只有 round_cap 提示）', () => {
+    const notice = partialFailureNotice({
+      status: 'completed',
+      stopReason: 'round_cap',
+      steps: [step({ memberId: 'b', status: 'failed', publicSeq: null })],
+      members,
+    });
+    expect(notice).toContain('乙');
+  });
+
+  it('全员成功（没有 failed 步骤）⇒ 不出现提示', () => {
+    expect(
+      partialFailureNotice({
+        status: 'completed',
+        stopReason: 'all_passed',
+        steps: [step({ memberId: 'a', status: 'passed' }), step({ memberId: 'b' })],
+        members,
+      }),
+    ).toBeNull();
+  });
+
+  it('failed 链有自己的真因横幅 ⇒ 这里不重复告警', () => {
+    expect(
+      partialFailureNotice({
+        status: 'failed',
+        stopReason: 'failed',
+        steps: [step({ memberId: 'b', status: 'failed' })],
+        members,
+      }),
+    ).toBeNull();
+  });
+
+  it('失败成员名去重、按 steps 顺序；成员表找不到时退回 id', () => {
+    const names = failedMemberNames(
+      [
+        step({ memberId: 'b', status: 'failed' }),
+        step({ memberId: 'b', status: 'failed' }),
+        step({ memberId: 'ghost', status: 'failed' }),
+      ],
+      members,
+    );
+    expect(names).toEqual(['乙', 'ghost']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 群主与发言路由（change `group-smart-routing` 任务 4.3）
+// ---------------------------------------------------------------------------
+
+function decision(
+  overrides: Partial<GroupRoutingDecision> = {},
+): GroupRoutingDecision {
+  return {
+    triggerSeq: 7,
+    ownerMemberId: 'a',
+    selectedMemberIds: [],
+    fallback: false,
+    reason: null,
+    model: 'test-model',
+    inputTokens: 5,
+    outputTokens: 2,
+    ...overrides,
+  };
+}
+
+describe('群主：组设置区显示与徽标', () => {
+  it('ownerLabel：有群主显示名字，无群主显示「未设置」', () => {
+    // ignore: avoid_print
+    console.log('[量] ownerLabel', {
+      withOwner: ownerLabel('b', members),
+      withoutOwner: ownerLabel(null, members),
+      undefinedOwner: ownerLabel(undefined, members),
+    });
+    expect(ownerLabel('b', members)).toBe(`群主：乙`);
+    expect(ownerLabel(null, members)).toBe(`群主：${kOwnerUnsetLabel}`);
+    expect(ownerLabel(undefined, members)).toBe(`群主：${kOwnerUnsetLabel}`);
+  });
+
+  it('含义说明是一句可显示的中文（指定即开启 + 成本）', () => {
+    expect(kOwnerMeaningText).toContain('指定即开启发言路由');
+    expect(kOwnerMeaningText).toContain('每次触发多一次群主模型调用');
+  });
+
+  it('memberCardOwnerBadge：只有群主那张卡为真；文案是可读「群主」', () => {
+    // ignore: avoid_print
+    console.log('[量] badge', {
+      a: memberCardOwnerBadge({ ownerMemberId: 'a', memberId: 'a' }),
+      b: memberCardOwnerBadge({ ownerMemberId: 'a', memberId: 'b' }),
+      none: memberCardOwnerBadge({ ownerMemberId: null, memberId: 'a' }),
+    });
+    expect(memberCardOwnerBadge({ ownerMemberId: 'a', memberId: 'a' })).toBe(true);
+    expect(memberCardOwnerBadge({ ownerMemberId: 'a', memberId: 'b' })).toBe(false);
+    expect(memberCardOwnerBadge({ ownerMemberId: null, memberId: 'a' })).toBe(false);
+    expect(kOwnerBadgeText).toBe('群主');
+  });
+});
+
+describe('群主：链活动指示（路由三态）', () => {
+  it('无群主 ⇒ 不显示（即使链里有历史决策）', () => {
+    expect(
+      routingNotice({
+        ownerMemberId: null,
+        routingDecisions: [decision({ selectedMemberIds: ['b'] })],
+        members,
+      }),
+    ).toBeNull();
+  });
+
+  it('有群主但本链还没有决策 ⇒ 不显示（不假装有结论）', () => {
+    expect(
+      routingNotice({ ownerMemberId: 'a', routingDecisions: [], members }),
+    ).toBeNull();
+    expect(
+      routingNotice({ ownerMemberId: 'a', routingDecisions: undefined, members }),
+    ).toBeNull();
+  });
+
+  it('选中子集 ⇒ 「群主路由：乙、丙」；降级 ⇒ 「群主路由：全员（降级）」', () => {
+    const notice = routingNotice({
+      ownerMemberId: 'a',
+      routingDecisions: [decision({ selectedMemberIds: ['b', 'c'] })],
+      members,
+    });
+    const fallback = routingNotice({
+      ownerMemberId: 'a',
+      routingDecisions: [
+        decision({ selectedMemberIds: ['a', 'b', 'c'], fallback: true }),
+      ],
+      members,
+    });
+    // ignore: avoid_print
+    console.log('[量] 路由指示', { notice, fallback });
+    expect(notice).toBe('群主路由：乙、丙');
+    expect(fallback).toBe('群主路由：全员（降级）');
+  });
+
+  it('选空如实显示「无人需要回应」；未知成员 id 不退化成空串', () => {
+    expect(
+      routingNotice({
+        ownerMemberId: 'a',
+        routingDecisions: [decision({ selectedMemberIds: [] })],
+        members,
+      }),
+    ).toBe('群主路由：无人需要回应');
+    expect(
+      routingNotice({
+        ownerMemberId: 'a',
+        routingDecisions: [decision({ selectedMemberIds: ['ghost'] })],
+        members,
+      }),
+    ).toBe('群主路由：ghost');
+  });
+
+  it('取最近一条决策（后一条覆盖前一条）', () => {
+    expect(
+      routingNotice({
+        ownerMemberId: 'a',
+        routingDecisions: [
+          decision({ selectedMemberIds: ['b'] }),
+          decision({ selectedMemberIds: [], fallback: true }),
+        ],
+        members,
+      }),
+    ).toBe('群主路由：全员（降级）');
+  });
+});
+
+describe('群主：管理入口的禁用与 payload', () => {
+  it('链运行中禁用并给可读原因；空闲时可用', () => {
+    const running = ownerControls({ chainRunning: true });
+    const idle = ownerControls({ chainRunning: false });
+    // ignore: avoid_print
+    console.log('[量] ownerControls', { running, idle });
+    expect(running.setOwnerDisabled).toBe(true);
+    expect(running.clearOwnerDisabled).toBe(true);
+    expect(running.reason).toContain('链运行中');
+    expect(idle.setOwnerDisabled).toBe(false);
+    expect(idle.clearOwnerDisabled).toBe(false);
+    expect(idle.reason).toBeNull();
+  });
+
+  it('ownerUpdateParams：设置给成员 id，取消给**显式 null**（不是空串、不是缺席）', () => {
+    const set = ownerUpdateParams('g-1', 'b');
+    const clear = ownerUpdateParams('g-1', null);
+    // ignore: avoid_print
+    console.log('[量] group.update params', { set, clear });
+    expect(set).toEqual({ groupId: 'g-1', ownerMemberId: 'b' });
+    expect(clear).toEqual({ groupId: 'g-1', ownerMemberId: null });
+    expect(Object.keys(clear)).toContain('ownerMemberId');
   });
 });

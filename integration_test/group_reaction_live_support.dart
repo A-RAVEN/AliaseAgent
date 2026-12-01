@@ -472,11 +472,16 @@ void runGroupReactionLiveSuite() {
         'title': 'reaction live 探针组',
         'workspace': workspace,
         'reactionsEnabled': false,
+        // 串行回归（change `group-parallel-reactions` 任务 5.2）：live 组是**新建组**，
+        // 不是迁移旧组，所以必须显式传 false 才是串行语义（新建组产品默认并行开启）。
+        'parallelEnabled': false,
       });
       final probeGroup = (probeCreated['result'] as Map)['group'] as Map;
       final probeGroupId = probeGroup['id'] as String;
       chainGroupIds.add(probeGroupId);
       expect(probeGroup['reactionsEnabled'], isFalse, reason: '探针组必须是安静态');
+      expect(probeGroup['parallelEnabled'], isFalse,
+          reason: '探针组必须是串行（显式 parallelEnabled: false）');
       final probeMemberAdded = await ws.request('group.member.add', {
         'groupId': probeGroupId,
         'name': '探针',
@@ -519,6 +524,9 @@ void runGroupReactionLiveSuite() {
         'title': 'reaction live 组',
         'workspace': workspace,
         'maxRounds': liveMaxRounds,
+        // 串行回归（change `group-parallel-reactions` 任务 5.2）：显式关闭并行，断言
+        // 行为与并行化之前一致（既有串行用例不改断言）。live 组是新建组，不是迁移旧组。
+        'parallelEnabled': false,
       });
       final group = (created['result'] as Map)['group'] as Map;
       groupId = group['id'] as String;
@@ -527,9 +535,12 @@ void runGroupReactionLiveSuite() {
         'id': groupId,
         'reactionsEnabled': group['reactionsEnabled'],
         'maxRounds': group['maxRounds'],
+        'parallelEnabled': group['parallelEnabled'],
       });
       expect(group['reactionsEnabled'], isTrue, reason: '新建组默认开启自发反应');
       expect(group['maxRounds'], liveMaxRounds, reason: '建组时显式设的上限必须回读');
+      expect(group['parallelEnabled'], isFalse,
+          reason: '串行回归 live 组必须显式关闭并行（新建组产品默认并行开启）');
       final groupMaxRounds =
           (group['maxRounds'] as num?)?.toInt() ?? kDefaultMaxReactionRounds;
       expect(groupMaxRounds, liveMaxRounds);

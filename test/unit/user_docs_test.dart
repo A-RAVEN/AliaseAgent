@@ -144,6 +144,13 @@ const _otherCodeNames = <String, String>{
   // 工具参数，但确实是代码里的名字 —— 逐条指到它出现的文件。
   'reactions_enabled': 'lib/models/session.dart',
   'reactionsEnabled': 'lib/models/session.dart',
+  // 并行反应开关（change `group-parallel-reactions` D1）：用户文档讲「组设置、sessions
+  // 列、不是 config.json 键」时写出列名；到迁移语句/模型注释所在的文件里核对。
+  'parallel_enabled': 'lib/services/database_service.dart',
+  // 群主成员 id（change `group-smart-routing` D1 / schema v13→v14）：用户文档讲
+  // 「群主是 sessions 表的一列、不是 config.json 键」时写出列名；到迁移语句所在的
+  // 文件里核对（`ADD COLUMN owner_member_id TEXT`）。
+  'owner_member_id': 'lib/services/database_service.dart',
   // 每组的反应轮数上限（change `group-reactive-mode` R.5 / design D13）：文档讲
   // 「默认 8、范围 1..50、留空恢复默认、不是 config.json 键」时写出这些名字。
   'max_reaction_rounds': 'lib/models/session.dart',

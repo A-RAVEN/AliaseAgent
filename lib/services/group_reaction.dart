@@ -289,9 +289,21 @@ class ReactionTarget {
 ///   - 仍在组里（`removed_at` 为空）；
 ///   - 不是该公开消息的作者（不自己反应自己）；
 ///   - `lastReactedSeq[member] < triggerSeq`（只对更新的公开消息反应）；
-///   - [forcedMemberIds]（用户文本里的 `@` 点名，已按出现顺序）排最前、标记 forced；
-///   - 其余按加入顺序（`createdAt`，同值保持入参顺序 —— 仓储按 `created_at, rowid`
-///     读出，所以入参顺序即 rowid 兜底顺序）。
+///   - [forcedMemberIds]（用户文本里的 `@` 点名，已按出现顺序）排最前、标记 forced，
+///     且**不受 [allowedMemberIds] 收窄**——mention 必应是硬语义，群主无权否决
+///     （change `group-smart-routing` D3；但点名者仍须满足上面三条：已移除 / 作者 /
+///     已反应过的不能跑）；
+///   - 其余候选先被 [allowedMemberIds]（群主路由选中子集）收窄，再按加入顺序
+///     （`createdAt`，同值保持入参顺序 —— 仓储按 `created_at, rowid` 读出，所以入参顺序
+///     即 rowid 兜底顺序）。
+///
+/// [allowedMemberIds] 为 null = 没有群主路由（既有行为逐字不变；`group-smart-routing`
+/// 明确「无群主走既有路径」）。传空集合 = 路由选空：只有 forced 能跑。
+///
+/// [preferredOrder]（change `group-smart-routing` D2 / D3）：群主路由输出的**有序**成员
+/// id（有序 = 起跑优先级）。非空时，未被点名的候选按它在其中的位置排序；不在里面的
+/// （理论上不会出现：候选已被 [allowedMemberIds] 收窄）排在后面、仍按加入顺序。
+/// 空列表 = 没有优先次序（既有行为逐字不变）。
 ///
 /// 返回值**空**是链的正常出口（全 PASS / 无人可反应），不是错误。
 List<ReactionTarget> planReactionRound({
@@ -300,22 +312,51 @@ List<ReactionTarget> planReactionRound({
   required String? triggerAuthor,
   required Map<String, int> lastReactedSeq,
   List<String> forcedMemberIds = const [],
+  Set<String>? allowedMemberIds,
+  List<String> preferredOrder = const [],
 }) {
+  /// 收窄**之前**的既有规则（三态：在组 / 非作者 / 未反应过这条）。
+  bool baseEligible(GroupMember member) {
+    if (member.isRemoved) return false;
+    if (triggerAuthor != null && member.id == triggerAuthor) return false;
+    final last = lastReactedSeq[member.id];
+    if (last != null && last >= triggerSeq) return false;
+    return true;
+  }
+
+  GroupMember? findBase(String id) {
+    for (final member in members) {
+      if (member.id != id) continue;
+      return baseEligible(member) ? member : null;
+    }
+    return null;
+  }
+
+  // 被点名的成员：按 mention 顺序、去重，**绕过路由收窄**（硬语义）。
+  final forced = <GroupMember>[];
+  for (final id in forcedMemberIds) {
+    if (forced.any((member) => member.id == id)) continue;
+    final member = findBase(id);
+    if (member == null) continue;
+    forced.add(member);
+  }
+
+  // 其余候选：既有规则 ∩ 路由选中子集（null = 不收窄）。
   final eligible = <GroupMember>[];
   for (final member in members) {
-    if (member.isRemoved) continue;
-    if (triggerAuthor != null && member.id == triggerAuthor) continue;
-    final last = lastReactedSeq[member.id];
-    if (last != null && last >= triggerSeq) continue;
+    if (!baseEligible(member)) continue;
+    if (allowedMemberIds != null && !allowedMemberIds.contains(member.id)) {
+      continue;
+    }
     eligible.add(member);
   }
-  if (eligible.isEmpty) return const [];
+  if (eligible.isEmpty && forced.isEmpty) return const [];
 
-  final forcedIds = <String>[];
-  for (final id in forcedMemberIds) {
-    if (forcedIds.contains(id)) continue;
-    if (!eligible.any((member) => member.id == id)) continue;
-    forcedIds.add(id);
+  // 起跑优先级：preferredOrder 里的位置优先（路由输出 = 有序），其余按加入顺序。
+  int priorityOf(GroupMember member) {
+    if (preferredOrder.isEmpty) return 0;
+    final index = preferredOrder.indexOf(member.id);
+    return index < 0 ? preferredOrder.length : index;
   }
 
   // 加入顺序：createdAt 升序，同值保持 eligible 的原始顺序（List.sort 在 Dart 里
@@ -324,7 +365,11 @@ List<ReactionTarget> planReactionRound({
   for (final member in eligible) {
     var inserted = false;
     for (var i = 0; i < ordered.length; i++) {
-      if (member.createdAt < ordered[i].createdAt) {
+      final current = ordered[i];
+      final before = priorityOf(member) < priorityOf(current) ||
+          (priorityOf(member) == priorityOf(current) &&
+              member.createdAt < current.createdAt);
+      if (before) {
         ordered.insert(i, member);
         inserted = true;
         break;
@@ -334,12 +379,10 @@ List<ReactionTarget> planReactionRound({
   }
 
   final out = <ReactionTarget>[];
-  for (final id in forcedIds) {
-    out.add(ReactionTarget(
-      member: ordered.firstWhere((member) => member.id == id),
-      forced: true,
-    ));
+  for (final member in forced) {
+    out.add(ReactionTarget(member: member, forced: true));
   }
+  final forcedIds = {for (final member in forced) member.id};
   for (final member in ordered) {
     if (forcedIds.contains(member.id)) continue;
     out.add(ReactionTarget(member: member, forced: false));

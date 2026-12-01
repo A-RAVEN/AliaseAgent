@@ -8,7 +8,7 @@ class FakeSessionRepository implements SessionRepository {
   FakeSessionRepository(this.sessions);
 
   @override
-  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace}) async {
+  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace, bool parallelEnabled = true, String? ownerMemberId}) async {
     final s = Session(
       id: 'new-${sessions.length}',
       title: title ?? 'New Chat',
@@ -21,6 +21,8 @@ class FakeSessionRepository implements SessionRepository {
       reactionsEnabled: reactionsEnabled,
       maxRounds: maxRounds,
       workspace: workspace,
+      parallelEnabled: parallelEnabled,
+      ownerMemberId: ownerMemberId,
     );
     sessions.insert(0, s);
     return s;
@@ -53,6 +55,7 @@ class FakeSessionRepository implements SessionRepository {
       maxRounds: old.maxRounds,
       // 覆盖层写入只换这一列：工作路径原样保留（不同列互不覆盖）。
       workspace: old.workspace,
+      parallelEnabled: old.parallelEnabled,
     );
   }
 
@@ -96,13 +99,32 @@ class FakeSessionRepository implements SessionRepository {
   }
 
   @override
-  Future<void> updateMaxRounds(String id, int? maxRounds) async {
-    final i = sessions.indexWhere((s) => s.id == id);
+  Future<void> updateMaxRounds(String id, int? maxRounds) async {    final i = sessions.indexWhere((s) => s.id == id);
     if (i < 0) return;
     // 显式 null = 恢复默认（`clearMaxRounds`；命名参数上 null 与"不传"不可区分）。
     sessions[i] = maxRounds == null
         ? sessions[i].copyWith(clearMaxRounds: true)
         : sessions[i].copyWith(maxRounds: maxRounds);
+  }
+
+  /// 并行反应开关（change `group-parallel-reactions` D1）：只换这一列，内存行同步。
+  @override
+  Future<void> updateParallelEnabled(String id, bool enabled) async {
+    final i = sessions.indexWhere((s) => s.id == id);
+    if (i < 0) return;
+    sessions[i] = sessions[i].copyWith(parallelEnabled: enabled);
+  }
+
+  /// 原地写群主（change `group-smart-routing`）：按内存里的会话写回并返回受影响行数。
+  /// 这里没有成员表可核条件写 —— 非 null 一律按"条件不命中"返回 0（与真仓库对已移除
+  /// 成员的处置同形），`null` 才是无条件清空。
+  @override
+  Future<int> updateOwnerMember(String id, String? memberId) async {
+    final i = sessions.indexWhere((s) => s.id == id);
+    if (i < 0) return 0;
+    if (memberId != null) return 0;
+    sessions[i] = sessions[i].copyWith(clearOwnerMemberId: true);
+    return 1;
   }
 
   /// 原地写工作路径（change `custom-workspace`）：按内存里的会话写回并**返回受影响

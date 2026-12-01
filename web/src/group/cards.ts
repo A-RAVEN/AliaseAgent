@@ -10,8 +10,14 @@ import type { MemberSnapshotState } from './model';
 export type MemberRunState = 'running' | 'idle';
 
 /**
- * running = `streamingMembers` 含该成员，或（`streamingMembers` 为空且
- * `runningMemberId === id` —— 断线重连后本地流式集合是空的，靠只读状态回退）。
+ * running = 该成员在**运行集合**里。
+ *
+ * 口径（change `group-parallel-reactions` D7 的优先级条款）：
+ *   - **并行组**传入 `runningMemberIds`（可能为空集合）：成员卡运行中判定 = **只读
+ *     集合 ∪ 本地流式事件** —— 断线重连后本地流式集合为空，靠集合恢复多成员运行态
+ *     （不只首元素）；刚起跑、还没来得及重拉 `group.list` 的成员靠流式事件显示。
+ *   - **串行组**不传 `runningMemberIds`：保持既有回退 —— `streamingMembers` 含该成员，
+ *     或（`streamingMembers` 为空且 `runningMemberId === id`，断线重连后靠只读状态恢复）。
  *
  * 链在成员间隙 `runningMemberId` 为 null ⇒ 全员 idle（不猜"谁可能在下一位"）。
  */
@@ -19,8 +25,14 @@ export function memberRunState(args: {
   memberId: string;
   streamingMembers: string[];
   runningMemberId: string | null;
+  /** 并行组的在途集合（D7）；串行组省略。 */
+  runningMemberIds?: string[];
 }): MemberRunState {
-  const { memberId, streamingMembers, runningMemberId } = args;
+  const { memberId, streamingMembers, runningMemberId, runningMemberIds } = args;
+  if (runningMemberIds !== undefined) {
+    if (streamingMembers.includes(memberId)) return 'running';
+    return runningMemberIds.includes(memberId) ? 'running' : 'idle';
+  }
   if (streamingMembers.includes(memberId)) return 'running';
   if (streamingMembers.length === 0 && runningMemberId === memberId) return 'running';
   return 'idle';

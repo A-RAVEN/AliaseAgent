@@ -414,10 +414,10 @@ Vite 环境变量（`VITE_BOTTOM_THRESHOLD_PX`、`VITE_RECONNECT_BASE_MS`、
   `rounds` 重置为 0，agent 自己的公开回复不重置；被点名（`speaker` / `@提及`）的定向轮
   不计数、不被拦截。预算耗尽且没有排队的用户请求时链以 `stopReason = round_cap` 优雅停止
   （不是报错）。
-- 界面在 web 组视图右上角：开关 + 「反应轮数上限」数字输入框（为 NULL 时留空并以「默认 8」
+- 界面在 web 组视图右上角：开关 + 「反应轮数上限」数字输入框（为 NULL 时留空并以「默认 100」
   占位；留空保存 = 恢复默认）。
 - 改这两个设置走 `group.update`（`reactionsEnabled` / `maxRounds`；`maxRounds` 显式「null」
   = 恢复默认，字段缺席 = 不改）；反应链运行中返回可归因 busy，不排队。
-- 它们的**默认值与范围是代码常量**（`kDefaultMaxReactionRounds = 8`、
-  `kMinMaxReactionRounds = 1`、`kMaxMaxReactionRounds = 50`），不是配置项；想改默认值只能
-  改代码并重新构建，不要指望在 `config.json` 里加键。
+- 它们的**默认值与范围是代码常量**（`kDefaultMaxReactionRounds = 100`、
+  `kMinMaxReactionRounds = 1`、`kMaxMaxReactionRounds = 100`；2026-12-01 用户拍板调大），
+  不是配置项；想改默认值只能改代码并重新构建，不要指望在 `config.json` 里加键。

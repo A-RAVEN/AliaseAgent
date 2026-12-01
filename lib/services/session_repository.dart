@@ -64,9 +64,17 @@ class SessionRepository {
   /// 省略 / `null` = 用产品默认 [kDefaultMaxReactionRounds]（列写 NULL）。范围校验在
   /// `group.create` / `group.update` 的入口做（`-32602`），仓储只负责如实写入。
   ///
+  /// [parallelEnabled]：组的**并行反应开关**（change `group-parallel-reactions` D1）。
+  /// 省略 = `true`（**新建组默认开启**，显式写 1）；`group.create` 显式传 `false` 才写 0。
+  /// 迁移把既有行回填 0 是升级路径，和这里的"新建"口径不同。单会话行也写该值。
+  ///
   /// [workspace]：会话 / 组的**工作路径设置值**（change `custom-workspace` design D2）。
   /// 省略 = 未设置（写 NULL，用缺省 `ConfigService.homeDir`）。校验（绝对路径 / 存在 /
   /// 是目录）在调用方入口做；仓储不猜、不改写用户输入（只原样落库）。
+  ///
+  /// [ownerMemberId]：组的**群主成员 id**（change `group-smart-routing` D1；v14）。省略 =
+  /// 无群主（写 NULL）。成员存在性 / 未移除的判定在调用方（组服务）入口做，写库本身走
+  /// [updateOwnerMember] 的原子条件写入；建组时还不可能有成员，所以这里只写 NULL 语义。
   Future<Session> create({
     String? title,
     String? agentType,
@@ -76,6 +84,8 @@ class SessionRepository {
     bool reactionsEnabled = true,
     int? maxRounds,
     String? workspace,
+    bool parallelEnabled = true,
+    String? ownerMemberId,
   }) async {
     final db = await DatabaseService.database;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -91,6 +101,8 @@ class SessionRepository {
       reactionsEnabled: reactionsEnabled,
       maxRounds: maxRounds,
       workspace: workspace,
+      parallelEnabled: parallelEnabled,
+      ownerMemberId: ownerMemberId,
     );
     await db.insert('sessions', session.toRow());
     return session;
@@ -192,6 +204,40 @@ class SessionRepository {
     final db = await DatabaseService.database;
     await db.update('sessions', {'max_reaction_rounds': maxRounds},
         where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// 原地更新组的**并行反应开关**（`sessions.parallel_enabled`，change
+  /// `group-parallel-reactions` D1；`group.update` 的写入口）。
+  ///
+  /// 与 `updateReactionsEnabled` 同口径：只写这一列，不碰标题/模板/覆盖层/`updated_at`。
+  /// 链运行中的拒绝（busy）由组服务判定，它拿得到链状态。
+  Future<void> updateParallelEnabled(String id, bool enabled) async {
+    final db = await DatabaseService.database;
+    await db.update('sessions', {'parallel_enabled': enabled ? 1 : 0},
+        where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// 原地写组的**群主成员 id**（`sessions.owner_member_id`，change
+  /// `group-smart-routing` D1 / D6；v14）。返回受影响行数，**调用方必须核对**。
+  ///
+  /// 写入是**原子条件写**（`UPDATE … WHERE EXISTS(该组未移除成员)`，D6 ②）：在校验与
+  /// 写入之间并发移除该成员时，条件不再成立 ⇒ 0 行、库里仍是旧值，**不会留下指向已移除
+  /// 成员的悬空群主**。不是本组 / 已移除 / 不存在都会得到 0 行，调用方据此抛可归因错误。
+  ///
+  /// [memberId] 为 `null` = **取消群主**（写 NULL，无条件——清空永远安全）。只写这一列，
+  /// 不碰标题、模板、覆盖层、其它组设置与 `updated_at`。
+  Future<int> updateOwnerMember(String id, String? memberId) async {
+    final db = await DatabaseService.database;
+    if (memberId == null) {
+      return db
+          .update('sessions', {'owner_member_id': null}, where: 'id = ?', whereArgs: [id]);
+    }
+    return db.rawUpdate(
+      'UPDATE sessions SET owner_member_id = ? WHERE id = ? AND EXISTS ('
+      'SELECT 1 FROM group_members WHERE id = ? AND group_session_id = ? '
+      'AND removed_at IS NULL)',
+      [memberId, id, memberId, id],
+    );
   }
 
   /// 原地写工作路径设置值（`sessions.workspace`，change `custom-workspace` design D4）。

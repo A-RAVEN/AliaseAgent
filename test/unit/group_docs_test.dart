@@ -122,9 +122,9 @@ void main() {
     expect(markdown, contains(maxRoundsKey));
     expect(markdown, contains('max_reaction_rounds'));
     _obs('上限默认值常量', '$kDefaultMaxReactionRounds..$kMaxMaxReactionRounds');
-    expect(markdown, contains('默认 8'),
-        reason: '文档必须写出产品默认上限（取自 design D13 / 代码常量）');
-    expect(markdown, contains('1..50'),
+    expect(markdown, contains('默认 $kDefaultMaxReactionRounds'),
+        reason: '文档必须写出产品默认上限（取自代码常量）');
+    expect(markdown, contains('1..$kMaxMaxReactionRounds'),
         reason: '文档必须写出允许范围（取自代码常量）');
 
     for (final anchor in <String>[
@@ -169,7 +169,7 @@ void main() {
     }
   });
 
-  test('⑥ 界面文案（web）：标记的文案在 GroupView.tsx 里逐字存在', () {
+  test('⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在', () {
     final markdown = doc.readAsStringSync();
     final lines = markdown
         .split('\n')
@@ -180,14 +180,21 @@ void main() {
     final viewSource = File('web/src/group/GroupView.tsx');
     expect(viewSource.existsSync(), isTrue,
         reason: 'web 组视图源文件必须存在（新扫描源）');
-    final haystack = viewSource.readAsStringSync();
+    // 部分失败提示的文案由纯逻辑 `model.ts` 生成（可单测），因此 web 文案的扫描源
+    // 是 `web/src/group/` 下的组件 + 纯逻辑两份；「并行反应（默认开）」在组件里，
+    // 「链已结束，但有」在 model.ts 里（change `group-parallel-reactions` 任务 6.2）。
+    final modelSource = File('web/src/group/model.ts');
+    expect(modelSource.existsSync(), isTrue,
+        reason: 'web 组视图纯逻辑源文件必须存在（部分失败提示的文案来源）');
+    final haystack =
+        '${viewSource.readAsStringSync()}\n${modelSource.readAsStringSync()}';
     for (final line in lines) {
       final match = RegExp(r'界面文案（web）：「([^」]+)」').firstMatch(line);
       expect(match, isNotNull, reason: 'web 界面文案必须写在「」里：$line');
       final text = match!.group(1)!;
       _obs('web 界面文案', text);
       expect(haystack, contains(text),
-          reason: '文档里的 web 界面文案「$text」在 GroupView.tsx 里找不到（界面改了、文档没跟上？）');
+          reason: '文档里的 web 界面文案「$text」在 web/src/group 里找不到（界面改了、文档没跟上？）');
     }
   });
 
@@ -240,7 +247,11 @@ void main() {
       '看不到他人私有过程',
       '关闭自发反应后仍只支持点名',
       '请在 web 组视图打开',
-      '无并行',
+      // change `group-parallel-reactions`：旧断言「无并行」已不成立，替换为并行模式的
+      // 三条真实限制（命令不排队 / 看不到在途回复 / 并发请求更多）。
+      'run_command',
+      '不做跨成员排队',
+      'catch-up',
       '无 token 预算治理',
       '旧组升级后默认关闭',
     ];
@@ -248,6 +259,8 @@ void main() {
       _obs('已知限制锚点', anchor);
       expect(markdown, contains(anchor), reason: '文档缺少已知限制锚点「$anchor」');
     }
+    expect(markdown, isNot(contains('无并行')),
+        reason: '旧句「无并行」必须删掉（并行模式已实现，留着就是自相矛盾）');
   });
 
   test('⑦ 布局重构锚点与旧句（change `group-chat-layout`）', () {
@@ -368,6 +381,138 @@ void main() {
     for (final anchor in const ['用户头像', '成员头像']) {
       _obs('头像来源锚点', anchor);
       expect(markdown, contains(anchor), reason: '群聊文档缺少「$anchor」的说明');
+    }
+  });
+
+  test('⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）', () {
+    final markdown = doc.readAsStringSync();
+    // 字段名取自序列化契约（不是文档里手抄的字符串）。
+    final serialized = serializeSession(Session(
+      id: 'probe-parallel',
+      title: 't',
+      createdAt: 1,
+      updatedAt: 1,
+      kind: Session.kindGroup,
+    ));
+    final parallelKey = serialized.keys.firstWhere(
+      (key) => key.toLowerCase().contains('parallel'),
+      orElse: () => '',
+    );
+    _obs('序列化契约里的并行字段', parallelKey);
+    expect(parallelKey, isNotEmpty,
+        reason: 'serializeSession 必须带并行反应开关');
+    expect(serialized[parallelKey], isTrue, reason: '新建组默认开启并行（代码常量口径）');
+    expect(markdown, contains(parallelKey),
+        reason: '文档必须写出开关的 JSON 字段名 `$parallelKey`（取自序列化契约）');
+    expect(markdown, contains('parallel_enabled'),
+        reason: '文档必须写出数据库列名（组设置，不是 config.json 键）');
+    expect(markdown, contains('parallel-toggle'),
+        reason: '文档必须写出界面 testid，读者/守卫能对上真实控件');
+    for (final anchor in <String>[
+      '并行反应',
+      '默认开',
+      '新反应启动预算',
+      '绝不打断',
+      'catch-up',
+      '全部在途成员',
+      '不做跨成员排队',
+      '部分失败可辨',
+    ]) {
+      _obs('并行反应锚点', anchor);
+      expect(markdown, contains(anchor), reason: '文档缺少并行反应锚点「$anchor」');
+    }
+    // 开关真的在 web 组件里（文档写的名字与代码 grep 一致，不是自说自话）。
+    final viewSource = File('web/src/group/GroupView.tsx').readAsStringSync();
+    expect(viewSource, contains('data-testid="parallel-toggle"'),
+        reason: 'GroupView.tsx 必须真的有「并行反应」开关（data-testid=parallel-toggle）');
+    expect(viewSource, contains('并行反应（默认开）'),
+        reason: '界面文案必须是「并行反应（默认开）」（与文档一致）');
+  });
+
+  test('⑫ 群主与发言路由锚点：字段名 / 列名 / testid / 文案与代码一致（能失败）', () {
+    final markdown = doc.readAsStringSync();
+    // 字段名取自序列化契约（不是文档里手抄的字符串）。
+    final serialized = serializeSession(Session(
+      id: 'probe-owner',
+      title: 't',
+      createdAt: 1,
+      updatedAt: 1,
+      kind: Session.kindGroup,
+    ));
+    final ownerKey = serialized.keys.firstWhere(
+      (key) => key.toLowerCase().contains('owner'),
+      orElse: () => '',
+    );
+    _obs('序列化契约里的群主字段', ownerKey);
+    expect(ownerKey, isNotEmpty, reason: 'serializeSession 必须带群主字段');
+    expect(serialized[ownerKey], isNull, reason: '新建组默认无群主（opt-in）');
+    expect(markdown, contains(ownerKey),
+        reason: '文档必须写出群主的 JSON 字段名 `$ownerKey`（取自序列化契约）');
+    expect(markdown, contains('owner_member_id'),
+        reason: '文档必须写出数据库列名（组设置，不是 config.json 键）');
+    // 界面 testid：读者与守卫都能对上真实控件。
+    for (final testId in <String>[
+      'group-owner',
+      'group-owner-routing',
+      'member-set-owner-',
+      'member-clear-owner-',
+      'member-owner-badge-',
+      'group-owner-removed',
+    ]) {
+      _obs('群主界面 testid', testId);
+      expect(markdown, contains(testId), reason: '文档缺少群主界面 testid「$testId」');
+    }
+    for (final anchor in <String>[
+      '群主',
+      '设为群主',
+      '取消群主',
+      '指定即开启',
+      '群主路由：',
+      '群主已被移除，编排已关闭',
+      'routingDecisions',
+      'fallback',
+      '首个反应轮',
+      '群主只能看到最近几条公开消息',
+      '幕后调用',
+    ]) {
+      _obs('群主文档锚点', anchor);
+      expect(markdown, contains(anchor), reason: '文档缺少群主锚点「$anchor」');
+    }
+    // 文档**不得**把群主写成会公开发言的主持人（v1 的路由是幕后调用）。
+    // 范围只收与群主相关的措辞：全文禁止「主持人」会误伤「关闭态没有主持人」那句旧口径。
+    for (final forbidden in <String>['群主主持', '群主公开发言', '群主会公开发言']) {
+      _obs('禁止口径', forbidden);
+      expect(markdown, isNot(contains(forbidden)),
+          reason: '文档不得把群主描述成公开发言的主持人（v1 没有这个行为）');
+    }
+
+    // 界面文案与代码 grep 一致（文档锚点 + 组件/纯逻辑源码双向核对，改一边就红）。
+    final viewSource = File('web/src/group/GroupView.tsx').readAsStringSync();
+    final modelSource = File('web/src/group/model.ts').readAsStringSync();
+    final haystack = '$viewSource\n$modelSource';
+    for (final text in <String>[
+      '设为群主',
+      '取消群主',
+      '群主已被移除，编排已关闭',
+      '群主路由：全员（降级）',
+      '群主：未设置',
+      '指定即开启发言路由：每次触发多一次群主模型调用；未设置则保持全员可反应。',
+    ]) {
+      _obs('群主界面文案（代码）', text);
+      expect(haystack, contains(text),
+          reason: '文档承诺的群主文案「$text」在 web/src/group 里找不到（界面改了、文档没跟上？）');
+    }
+    for (final testId in <String>[
+      'data-testid="group-owner"',
+      'data-testid="group-owner-routing"',
+      r'data-testid={`member-set-owner-${member.id}`}',
+      r'data-testid={`member-clear-owner-${member.id}`}',
+      r'data-testid={`member-owner-badge-${member.id}`}',
+      'data-testid="group-owner-removed"',
+    ]) {
+      _obs('群主控件（代码）', testId);
+      expect(viewSource, contains(testId),
+          reason: 'GroupView.tsx 缺少文档写明的群主控件「$testId」');
     }
   });
 }

@@ -9,8 +9,12 @@ import 'package:path/path.dart' as p;
 import 'config_service.dart';
 
 class DatabaseService {
-  /// change `custom-workspace`：v11 → v12 只加 `sessions.workspace`（可空 TEXT）。
-  static const _schemaVersion = 12;
+  /// change `group-parallel-reactions`：v12 → v13 只加
+  /// `sessions.parallel_enabled INTEGER NOT NULL DEFAULT 0`（组并行反应开关）。
+  ///
+  /// change `group-smart-routing`：v13 → v14 只加 `sessions.owner_member_id TEXT`
+  /// （组群主成员 id；可空、无回填，NULL = 无群主 = 既有「全员可反应」行为）。
+  static const _schemaVersion = 14;
   static Database? _db;
 
   /// Whether a database is currently open. Compaction-tree persistence
@@ -72,7 +76,9 @@ class DatabaseService {
         overrides_json TEXT,
         reactions_enabled INTEGER NOT NULL DEFAULT 1,
         max_reaction_rounds INTEGER,
-        workspace TEXT
+        workspace TEXT,
+        parallel_enabled INTEGER NOT NULL DEFAULT 0,
+        owner_member_id TEXT
       )
     ''');
     await db.execute('''
@@ -276,6 +282,23 @@ class DatabaseService {
       // 只加**可空**列，既有行保持 NULL（= 未设置，沿用既有缺省 `ConfigService.homeDir`）；
       // **不回填**缺省主目录 —— 那会把「缺省」冻成用户没选过的路径。不删行、不改既有列。
       await db.execute('ALTER TABLE sessions ADD COLUMN workspace TEXT');
+    }
+    if (oldV <= 12) {
+      // v12 → v13：组的**并行反应开关**（change `group-parallel-reactions` D1）。
+      //
+      // 只加这一列、不删行、不改既有列。口径刻意是「新组默认开、旧组升级默认关」：
+      // 既有群聊保持串行体验（升级零惊喜），想要并行的旧组在组视图里手动打开。
+      // `NOT NULL DEFAULT 0` 让 SQLite 在 ADD COLUMN 时把既有行一并回填成 0；
+      // 新建组的代码路径（`Session` 构造缺省 / `SessionRepository.create`）显式写 1。
+      await db.execute(
+          'ALTER TABLE sessions ADD COLUMN parallel_enabled INTEGER NOT NULL DEFAULT 0');
+    }
+    if (oldV <= 13) {
+      // v13 → v14：组的**群主**（change `group-smart-routing` D1）。
+      //
+      // 只加**可空**列，既有行保持 NULL（= 无群主 = 编排未开启，行为与引入前逐字一致）；
+      // **不回填**任何猜测值（谁当群主是用户的选择，不是迁移能拍的）。不删行、不改既有列。
+      await db.execute('ALTER TABLE sessions ADD COLUMN owner_member_id TEXT');
     }
     if (oldV < 1 || oldV > _schemaVersion) {
       await db.execute('DROP TABLE IF EXISTS messages');

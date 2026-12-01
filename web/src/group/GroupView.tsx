@@ -24,8 +24,16 @@ import {
   kDefaultMaxReactionRounds,
   kMaxMaxReactionRounds,
   kMinMaxReactionRounds,
+  kOwnerBadgeText,
+  kOwnerMeaningText,
+  memberCardOwnerBadge,
+  ownerControls,
+  ownerLabel,
+  ownerUpdateParams,
   parseMaxRoundsInput,
+  partialFailureNotice,
   ringDenominator,
+  routingNotice,
   validateSpeaker,
 } from './model';
 import { memberPanelControls, memberRunState } from './cards';
@@ -136,15 +144,29 @@ export function GroupView({
   const [forcedNotice, setForcedNotice] = useState<string | null>(null);
   // 达每组轮数上限的提示（`stopReason = round_cap`；design D10 / D13）。
   const [roundCapNotice, setRoundCapNotice] = useState<string | null>(null);
+  // 并行链的**部分失败可辨**提示（change `group-parallel-reactions` D5 / 任务 4.4）：
+  // 终态 completed 但 steps 含 failed 成员时点名失败成员；没有失败成员时不出现。
+  const [partialFailure, setPartialFailure] = useState<string | null>(null);
   // R.15：链 `failed` 的真因（`group.chain.error`）。独立于加载/视图错误横幅，一过性：
   // 下次发送即清（不做常驻告警，也不复用 group-view-error / group-loading-error）。
   const [chainError, setChainError] = useState<string | null>(null);
   const [togglingReactions, setTogglingReactions] = useState(false);
+  // 并行反应开关的保存态（`group.update {parallelEnabled}`；链运行中禁用）。
+  const [togglingParallel, setTogglingParallel] = useState(false);
   // 「反应轮数上限」输入框的草稿：`''` = 留空（保存时发 `maxRounds: null`）。
   const [roundCapDraft, setRoundCapDraft] = useState(
     group.maxRounds === null ? '' : String(group.maxRounds),
   );
   const [savingRoundCap, setSavingRoundCap] = useState(false);
+  // 群主管理（change `group-smart-routing` 4.1）：保存态 + 移除群主后的一次性提示。
+  const [savingOwner, setSavingOwner] = useState(false);
+  const [ownerRemovedNotice, setOwnerRemovedNotice] = useState<string | null>(null);
+  // 链活动里的群主路由指示（D7）：跟随当前 `group.chain`（断线重连后由 App 重拉）。
+  const ownerRoutingText = routingNotice({
+    ownerMemberId: group.ownerMemberId,
+    routingDecisions: chain?.routingDecisions ?? null,
+    members,
+  });
   // 群工作路径栏（change `custom-workspace` D9；返工 12.6 改成文件夹选择对话框）：
   // 「切换」弹框点选目录，不再就地手输。未设置工作区时栏里显示「缺省（应用主目录）」
   // —— 文案常量 `kDefaultWorkspaceLabel` 在 `web/src/workspace/model.ts`（与单聊
@@ -180,6 +202,8 @@ export function GroupView({
     sending,
   });
   const cancelEnabled = chainRunning;
+  // 群主管理的禁用态（链中禁用；可读原因一并算出来，组件不自己拼文案）。
+  const ownerControlState = ownerControls({ chainRunning });
 
   // 群工作路径栏（change `custom-workspace` D9 / 返工 12.6）：点「切换」弹文件夹选择框
   // （`workspace.listDirs` 列子目录，起点 = 组的设置值；未设置 ⇒ 省略 path，核心用主
@@ -241,13 +265,27 @@ export function GroupView({
       chain?.stopReason === 'round_cap'
         ? '已达轮数上限（反应已停止；可继续点名，或调大该组的反应轮数上限）'
         : null;
+    // 并行链收尾（all_passed / round_cap）但 steps 含 failed 成员：点名失败成员，
+    // 不让"有成员失败"与"全员成功"在界面上不可区分（D5）。
+    const nextPartialFailure = partialFailureNotice({
+      status: chain?.status ?? null,
+      stopReason: chain?.stopReason ?? null,
+      steps,
+      members,
+    });
     setForcedNotice(nextForcedNotice);
     setRoundCapNotice(nextRoundCapNotice);
+    setPartialFailure(nextPartialFailure);
     // 提示产生时用户正在成员视图：群聊标签置未读点，避免提示在隐藏面板里静默丢失。
-    if (tabRef.current === 'members' && (nextForcedNotice !== null || nextRoundCapNotice !== null)) {
+    if (
+      tabRef.current === 'members' &&
+      (nextForcedNotice !== null ||
+        nextRoundCapNotice !== null ||
+        nextPartialFailure !== null)
+    ) {
       setChatUnread(true);
     }
-  }, [chainCompletedTick, chain]);
+  }, [chainCompletedTick, chain, members]);
 
   // R.15：链失败真因跟随当前 `group.chain` —— 只有 failed 且有 error 时显示；
   // completed / cancelled / running / idle 一律清掉（旧错不许残留）。
@@ -271,6 +309,23 @@ export function GroupView({
       onError(`切换自发反应失败：${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setTogglingReactions(false);
+    }
+  };
+
+  // 并行反应开关（change `group-parallel-reactions` D7 / 任务 4.1）：走 `group.update`，
+  // 链运行中禁用（链的语义在起链时已拍快照，中途改会让它不可解释）。
+  const toggleParallel = async (next: boolean) => {
+    setTogglingParallel(true);
+    try {
+      await client.request('group.update', {
+        groupId: group.id,
+        parallelEnabled: next,
+      });
+      await onReload();
+    } catch (error) {
+      onError(`切换并行反应失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setTogglingParallel(false);
     }
   };
 
@@ -304,6 +359,26 @@ export function GroupView({
       await onReload();
     } catch (error) {
       onError(`取消失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  // 群主管理（change `group-smart-routing` 4.1）：设为群主 / 取消群主都走 `group.update`，
+  // 链运行中由核心 busy 拒绝 + 界面先行禁用并给可读原因。显式 `null` = 取消群主。
+  const applyOwner = async (memberId: string | null) => {
+    if (savingOwner) return;
+    setSavingOwner(true);
+    try {
+      await client.request('group.update', ownerUpdateParams(group.id, memberId));
+      setOwnerRemovedNotice(null);
+      await onReload();
+    } catch (error) {
+      onError(
+        `${memberId === null ? '取消群主' : '设为群主'}失败：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    } finally {
+      setSavingOwner(false);
     }
   };
 
@@ -379,12 +454,15 @@ export function GroupView({
   const removeMember = async (member: GroupMemberSummary) => {
     // 已移除成员的面板只读：移除按钮标 aria-disabled 且点击不发请求（D5）。
     if (member.removedAt !== null) return;
+    // 移除的是群主 ⇒ 核心在同一事务里清空 owner（D6 ①）；界面在这里给可见提示。
+    const wasOwner = group.ownerMemberId === member.id;
     setBusy(true);
     try {
       await client.request('group.member.remove', {
         groupId: group.id,
         memberId: member.id,
       });
+      if (wasOwner) setOwnerRemovedNotice('群主已被移除，编排已关闭');
       await onReload();
     } catch (error) {
       onError(`移除成员失败：${error instanceof Error ? error.message : String(error)}`);
@@ -482,7 +560,8 @@ export function GroupView({
     selectedMemberId === null ? undefined : snapshots[selectedMemberId];
 
   // 头部反应指示：追加正在流式的成员名；成员间隙用 `runningMemberId` 回退。
-  // 这样 < xl 抽屉关着也能看到「谁在反应」（design D3）。
+  // **来源不变**（D7：streamingMembers / 回退 runningMemberId）——多成员徽标由成员卡的
+  // `runningMemberIds` 集合负责，头部这里不换来源。
   const streamingNames = streamingMembers
     .map((memberId) => members.find((member) => member.id === memberId)?.name ?? memberId)
     .filter((name) => name.length > 0);
@@ -641,6 +720,24 @@ export function GroupView({
             </button>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
+            {/* 群主（change `group-smart-routing` 4.1）：当前群主 + 一句含义。
+                指定即开启发言路由——没有独立的 routing 开关（D1：一个概念一个控制点）。 */}
+            <span className="text-xs text-muted" data-testid="group-owner">
+              {ownerLabel(group.ownerMemberId, members)}
+            </span>
+            <span
+              className="max-w-sm truncate text-xs text-muted"
+              data-testid="group-owner-meaning"
+              title={kOwnerMeaningText}
+            >
+              {kOwnerMeaningText}
+            </span>
+            {/* 链活动指示里的最近一次群主路由（D7）；无群主 / 本链无决策时不显示。 */}
+            {ownerRoutingText !== null && (
+              <span className="text-xs text-accent" data-testid="group-owner-routing">
+                {ownerRoutingText}
+              </span>
+            )}
             {/* 自发反应开关（change `group-reactive-mode` D10）：链运行中禁用。 */}
             <label className="flex items-center gap-1 text-xs text-muted">
               <input
@@ -651,6 +748,18 @@ export function GroupView({
                 onChange={(event) => void toggleReactions(event.target.checked)}
               />
               自发反应（默认开）
+            </label>
+            {/* 并行反应开关（change `group-parallel-reactions` D7）：与自发反应同排，
+                链运行中禁用；新建组默认开、旧组升级后默认关。 */}
+            <label className="flex items-center gap-1 text-xs text-muted">
+              <input
+                type="checkbox"
+                data-testid="parallel-toggle"
+                checked={group.parallelEnabled}
+                disabled={chainRunning || togglingParallel}
+                onChange={(event) => void toggleParallel(event.target.checked)}
+              />
+              并行反应（默认开）
             </label>
             {/* 反应轮数上限（change `group-reactive-mode` R.4 / D13）：null = 默认占位；
                 留空保存 ⇒ maxRounds: null（恢复默认）；链运行中禁用。 */}
@@ -682,6 +791,17 @@ export function GroupView({
           className="border-b border-danger/40 bg-danger/10 px-4 py-2 text-sm text-danger"
         >
           {error}
+        </div>
+      )}
+
+      {/* 群主被移除（D6 ①）：核心已同事务清空 owner，这里给可见提示（不静默关闭编排）。 */}
+      {ownerRemovedNotice !== null && (
+        <div
+          data-testid="group-owner-removed"
+          role="status"
+          className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-sm text-warn"
+        >
+          {ownerRemovedNotice}
         </div>
       )}
 
@@ -773,6 +893,12 @@ export function GroupView({
             {roundCapNotice !== null && (
               <p className="mb-1 text-xs text-warn" data-testid="round-cap-notice">
                 {roundCapNotice}
+              </p>
+            )}
+            {/* 部分失败可辨（D5 / 任务 4.4）：终态 completed 但 steps 含 failed 成员。 */}
+            {partialFailure !== null && (
+              <p className="mb-1 text-xs text-warn" data-testid="partial-failure-notice">
+                {partialFailure}
               </p>
             )}
             <div className="flex items-center gap-2">
@@ -890,6 +1016,10 @@ export function GroupView({
                 memberId: member.id,
                 streamingMembers,
                 runningMemberId: group.runningMemberId,
+                // 并行组按 `runningMemberIds` 集合判定（D7 优先级条款）；串行组不传，
+                // 保持既有回退（流式事件 / 单数 runningMemberId）。
+                runningMemberIds:
+                  group.parallelEnabled ? group.runningMemberIds : undefined,
               });
               const controls = memberPanelControls({ removed: member.removedAt !== null });
               const avatar = memberAvatars[member.id] ?? fallbackAvatar(member.id);
@@ -922,6 +1052,18 @@ export function GroupView({
                             </span>
                           )}
                         </span>
+                        {/* 群主徽标（D7）：可读文本，不是仅颜色。 */}
+                        {memberCardOwnerBadge({
+                          ownerMemberId: group.ownerMemberId,
+                          memberId: member.id,
+                        }) && (
+                          <span
+                            className="shrink-0 rounded-card border border-accent px-1 text-xs text-accent"
+                            data-testid={`member-owner-badge-${member.id}`}
+                          >
+                            {kOwnerBadgeText}
+                          </span>
+                        )}
                         {/* 状态点：running 绿点带脉冲 / idle 灰点；运行中不只靠颜色表达。 */}
                         <span
                           data-testid={`member-status-${member.id}`}
@@ -1073,6 +1215,56 @@ export function GroupView({
                         >
                           移除
                         </button>
+                      </div>
+                      {/* 群主管理（4.1）：设为 / 取消群主；链中禁用并给可读原因。 */}
+                      <div className="border-t border-line pt-2">
+                        <div className="mb-1 font-semibold text-muted">群主</div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            data-testid={`member-set-owner-${member.id}`}
+                            disabled={
+                              busy ||
+                              controls.controlsDisabled ||
+                              ownerControlState.setOwnerDisabled ||
+                              group.ownerMemberId === member.id
+                            }
+                            aria-disabled={
+                              ownerControlState.setOwnerDisabled ? 'true' : undefined
+                            }
+                            title={ownerControlState.reason ?? '指定该成员为群主'}
+                            onClick={() => void applyOwner(member.id)}
+                            className="min-h-6 rounded-card border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                          >
+                            设为群主
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`member-clear-owner-${member.id}`}
+                            disabled={
+                              busy ||
+                              controls.controlsDisabled ||
+                              ownerControlState.clearOwnerDisabled ||
+                              group.ownerMemberId !== member.id
+                            }
+                            aria-disabled={
+                              ownerControlState.clearOwnerDisabled ? 'true' : undefined
+                            }
+                            title={ownerControlState.reason ?? '取消群主（回到全员可反应）'}
+                            onClick={() => void applyOwner(null)}
+                            className="min-h-6 rounded-card border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40"
+                          >
+                            取消群主
+                          </button>
+                        </div>
+                        {ownerControlState.reason !== null && (
+                          <p
+                            className="mt-1 text-warn"
+                            data-testid={`owner-disabled-reason-${member.id}`}
+                          >
+                            {ownerControlState.reason}
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}

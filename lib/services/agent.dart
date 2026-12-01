@@ -40,6 +40,7 @@ import 'tool_catalog.dart';
 import 'tool_group_planner.dart';
 import 'tool_result_text.dart';
 import 'workspace.dart';
+import 'workspace_write_lock.dart';
 
 /// 界面订阅 Agent 事件的通道。
 ///
@@ -2508,6 +2509,38 @@ class Agent {
     }
   }
 
+  /// 本实例**文件写工具**的写锁键（change `group-parallel-reactions` D6 / 任务 3.1）。
+  ///
+  /// 锁键 = 该实例上下文当前保存的**规范化工作区路径**：组成员共享组工作区自然同键；
+  /// 经 `spawn_subagent` 派生的子 Agent 继承父工作区（同一条绝对路径），同键覆盖、
+  /// 不逃逸。读不到工作区（`unknown_context` / 空串 / 抛错）时返回 null：此时不取锁
+  /// （写工具本身会因越界失败），但也不假装有锁。
+  String? get workspaceWriteLockKey {
+    try {
+      final read = sidecar.getWorkspace(handle);
+      if (!read.ok) return null;
+      final path = (read.workspace ?? '').trim();
+      if (path.isEmpty) return null;
+      return normalizeWorkspaceLockKey(path);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 在**工作区写锁**内执行一个文件写工具（D6：读并行、写串行）。
+  ///
+  /// 只有 `write_file` / `edit_file` 走这里；`run_command` 不取锁（已知限制）。
+  Future<String> _withWorkspaceWriteLock(
+      FutureOr<String> Function() action) async {
+    final key = workspaceWriteLockKey;
+    if (key == null) {
+      debugPrint('[AliasAgent] 写工具取不到工作区锁键（句柄 $handle）：'
+          '本次不排队（写工具越界会由 sidecar 拒绝）');
+      return await action();
+    }
+    return WorkspaceWriteLock.run(key, () async => await action());
+  }
+
   /// 把一次工具调用派给 sidecar。`onWorker` 为真时，六个同步只读工具改走 worker
   /// isolate（只有并发段会这么调，段长 ≥2 才真正重叠）；其余工具本来就有独立的
   /// 异步入口，`get_current_time` 是纯 Dart，都在主 isolate 完成。
@@ -2527,8 +2560,7 @@ class Agent {
 
     String resultJson;
     switch (name) {
-      case 'read_file':
-        final readReq = <String, dynamic>{'path': path};
+      case 'read_file':        final readReq = <String, dynamic>{'path': path};
         final offset = input['offset'];
         final limit = input['limit'];
         if (offset is int) readReq['offset'] = offset;
@@ -2538,18 +2570,19 @@ class Agent {
             ? await sidecar.callToolOnWorker('read_file', handle, requestJson)
             : sidecar.readFile(handle, requestJson);
       case 'write_file':
-        resultJson = sidecar.writeFile(handle, jsonEncode({
-          'path': path,
-          'content': input['content'] ?? '',
-        }));
+        // D6：同一工作区跨成员的文件写经写锁串行（读不取锁；run_command 不取锁）。
+        resultJson = await _withWorkspaceWriteLock(() => sidecar.writeFile(handle, jsonEncode({
+              'path': path,
+              'content': input['content'] ?? '',
+            })));
       case 'edit_file':
         final edits = input['edits'];
         if (edits is! List || edits.isEmpty) {
           resultJson =
               '{"ok":false,"error":"edits must contain at least one replacement"}';
         } else {
-          resultJson = sidecar.editFile(
-              handle, jsonEncode({'path': path, 'edits': edits}));
+          resultJson = await _withWorkspaceWriteLock(() => sidecar.editFile(
+              handle, jsonEncode({'path': path, 'edits': edits})));
         }
       case 'list_dir':
         resultJson = onWorker

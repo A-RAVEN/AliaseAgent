@@ -1848,6 +1848,13 @@ class HeadlessCore {
       throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
           'Invalid params: reactionsEnabled 必须是布尔或省略');
     }
+    // 组的并行反应开关（change `group-parallel-reactions` D1）：布尔，省略 = 新建组
+    // 默认开启（`true` 由 `GroupService.createGroup` 的缺省给出，不在 RPC 层写第二份）。
+    final rawParallel = params['parallelEnabled'];
+    if (rawParallel != null && rawParallel is! bool) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'Invalid params: parallelEnabled 必须是布尔或省略');
+    }
     // 组的反应轮数上限（R.3 / D13）：整数 1..50 或省略 / null（= 产品默认）。
     final rawMaxRounds = params['maxRounds'];
     if (rawMaxRounds != null && rawMaxRounds is! int) {
@@ -1866,6 +1873,7 @@ class HeadlessCore {
         workspace: rawWorkspace as String?,
         reactionsEnabled: rawReactions as bool?,
         maxRounds: maxRounds,
+        parallelEnabled: rawParallel as bool?,
       );
       return {'group': serializeSession(session)};
     } on GroupException catch (e) {
@@ -1873,12 +1881,15 @@ class HeadlessCore {
     }
   }
 
-  /// `group.update`：改组的两个运行设置（自发反应开关 / 反应轮数上限）并返回更新后的
-  /// 会话（change `group-reactive-mode` D1 / R.3）。
+  /// `group.update`：改组的四个运行设置（自发反应开关 / 反应轮数上限 / 并行开关 / 群主）
+  /// 并返回更新后的会话（change `group-reactive-mode` D1 / R.3；change
+  /// `group-parallel-reactions` D1；change `group-smart-routing` D1）。
   ///
-  /// 至少给一个字段；`reactionsEnabled` 必须布尔；`maxRounds` 必须是 1..50 的整数或
-  /// **显式 null**（恢复默认；与字段缺席不同：缺席 = 不改）。类型不对 / 越界 /
-  /// 空对象 ⇒ `-32602`；组不存在 / 链运行中 busy ⇒ 可归因错误。
+  /// 至少给一个字段；`reactionsEnabled` / `parallelEnabled` 必须布尔；`maxRounds` 必须是
+  /// 1..50 的整数或**显式 null**（恢复默认；与字段缺席不同：缺席 = 不改）；`ownerMemberId`
+  /// 必须是该组未移除成员的 id（字符串）或**显式 null**（取消群主；缺席 = 不改）。
+  /// 类型不对 / 越界 / 空对象 ⇒ `-32602`；组不存在 / 链运行中 busy / 目标成员已被移除
+  /// ⇒ 可归因错误。
   Future<Map<String, dynamic>> _handleGroupUpdate(
       Map<String, dynamic> params) async {
     final groupId = _requireString(params, 'groupId');
@@ -1888,15 +1899,33 @@ class HeadlessCore {
       throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
           'Invalid params: reactionsEnabled 必须是布尔');
     }
+    final hasParallel = params.containsKey('parallelEnabled');
+    final rawParallel = params['parallelEnabled'];
+    if (hasParallel && rawParallel is! bool) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'Invalid params: parallelEnabled 必须是布尔');
+    }
     final hasMaxRounds = params.containsKey('maxRounds');
     final rawMaxRounds = params['maxRounds'];
     if (hasMaxRounds && rawMaxRounds != null && rawMaxRounds is! int) {
       throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
           'Invalid params: maxRounds 必须是整数或显式 null（恢复默认）');
     }
-    if (!hasReactions && !hasMaxRounds) {
+    // 群主（change `group-smart-routing` D1）：字符串或显式 null（= 取消群主）。
+    // 空串不是「取消」——取消必须用 null，空串是参数错误（不静默当成取消）。
+    final hasOwner = params.containsKey('ownerMemberId');
+    final rawOwner = params['ownerMemberId'];
+    if (hasOwner && rawOwner != null && rawOwner is! String) {
       throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
-          'Invalid params: group.update 至少要给一个字段（reactionsEnabled / maxRounds）');
+          'Invalid params: ownerMemberId 必须是成员 id 字符串或显式 null（取消群主）');
+    }
+    if (hasOwner && rawOwner is String && rawOwner.trim().isEmpty) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'Invalid params: ownerMemberId 不能是空串（取消群主请用显式 null）');
+    }
+    if (!hasReactions && !hasMaxRounds && !hasParallel && !hasOwner) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'Invalid params: group.update 至少要给一个字段（reactionsEnabled / maxRounds / parallelEnabled / ownerMemberId）');
     }
     try {
       final session = await groups.updateGroupSettings(
@@ -1904,6 +1933,10 @@ class HeadlessCore {
         reactionsEnabled: rawReactions as bool?,
         maxRounds: rawMaxRounds as int?,
         setMaxRounds: hasMaxRounds,
+        parallelEnabled: rawParallel as bool?,
+        setParallelEnabled: hasParallel,
+        ownerMemberId: (rawOwner as String?)?.trim(),
+        setOwnerMemberId: hasOwner,
       );
       return {'group': serializeSession(session)};
     } on GroupException catch (e) {
@@ -1935,7 +1968,10 @@ class HeadlessCore {
         // 只读忙碌状态（change `group-reactive-mode` D7 / D9）：断线重连后的 web 靠
         // 它判断"链在跑/谁在跑"，从而启用取消按钮（不依赖本地 sending 状态）。
         'busy': groups.isGroupBusy(entry.session.id),
+        // 复数运行成员（change `group-parallel-reactions` D7）：并行组可同时多名在跑；
+        // runningMemberId 保留 = 首元素或 null（既有客户端兼容）。
         'runningMemberId': groups.runningMemberIdOf(entry.session.id),
+        'runningMemberIds': groups.runningMemberIdsOf(entry.session.id),
       });
     }
     return {'groups': out};
@@ -2413,11 +2449,17 @@ Map<String, dynamic> serializeSession(Session session) => {
       // 反应轮数上限（R.3 / D13）：整数或 null（null = 用产品默认 8，客户端以默认值
       // 占位显示）。它是 `sessions` 列，不是 config.json 键。
       'maxRounds': session.maxRounds,
+      // 组的并行反应开关（change `group-parallel-reactions` D1）：新建组默认 true、
+      // v12→v13 迁移把既有行回填 false。单会话也写该字段，客户端只对组使用。
+      'parallelEnabled': session.parallelEnabled,
       // 会话级覆盖层：可空字段如实写出（没有覆盖时是 null，不是 {}）。
       'overrides': session.overrides?.toJson(),
       // 工作路径设置值（change `custom-workspace` D6）：null = 未设置（用缺省主目录）。
       // 每次序列化都写该键，客户端据此显示「缺省（应用主目录）」或实际路径。
       'workspace': session.workspace,
+      // 组的群主成员 id（change `group-smart-routing` D1 / D7）：null = 无群主 = 无发言
+      // 路由。每次序列化都写该键（客户端据此显示群主徽标与「设为/取消群主」状态）。
+      'ownerMemberId': session.ownerMemberId,
     };
 
 // -----------------------------------------------------------------------------

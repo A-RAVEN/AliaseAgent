@@ -99,6 +99,81 @@ describe('成员工作状态', () => {
     expect(none).toBe('idle');
     expect(other).toBe('idle');
   });
+
+  // -------------------------------------------------------------------------
+  // 并行组的运行集合（change `group-parallel-reactions` D7 优先级条款 / 任务 4.2）
+  // -------------------------------------------------------------------------
+
+  it('并行组：runningMemberIds 集合同时把两名成员标为 running', () => {
+    const a = memberRunState({
+      memberId: 'm-a',
+      streamingMembers: [],
+      runningMemberId: 'm-a',
+      runningMemberIds: ['m-a', 'm-b'],
+    });
+    const b = memberRunState({
+      memberId: 'm-b',
+      streamingMembers: [],
+      runningMemberId: 'm-a',
+      runningMemberIds: ['m-a', 'm-b'],
+    });
+    const c = memberRunState({
+      memberId: 'm-c',
+      streamingMembers: [],
+      runningMemberId: 'm-a',
+      runningMemberIds: ['m-a', 'm-b'],
+    });
+    console.log('[成员状态] 并行集合', { a, b, c });
+    expect(a).toBe('running');
+    expect(b).toBe('running');
+    expect(c).toBe('idle');
+  });
+
+  it('并行组断线重连（streaming 为空）：按 runningMemberIds 恢复两成员，不只首元素', () => {
+    // runningMemberId（首元素）只覆盖甲；只看它会漏掉乙。集合才是判据。
+    const b = memberRunState({
+      memberId: 'm-b',
+      streamingMembers: [],
+      runningMemberId: 'm-a',
+      runningMemberIds: ['m-a', 'm-b'],
+    });
+    console.log('[成员状态] 重连后的第二成员', b);
+    expect(b).toBe('running');
+  });
+
+  it('并行组集合为空但本地流式事件命中 ⇒ running（刚起跑、group.list 还没重拉）', () => {
+    const a = memberRunState({
+      memberId: 'm-a',
+      streamingMembers: ['m-a'],
+      runningMemberId: null,
+      runningMemberIds: [],
+    });
+    const b = memberRunState({
+      memberId: 'm-b',
+      streamingMembers: ['m-a'],
+      runningMemberId: null,
+      runningMemberIds: [],
+    });
+    console.log('[成员状态] 并行空集合 + 流式事件', { a, b });
+    expect(a).toBe('running');
+    expect(b).toBe('idle');
+  });
+
+  it('串行组（不传 runningMemberIds）保持既有单数语义', () => {
+    const running = memberRunState({
+      memberId: 'm-a',
+      streamingMembers: [],
+      runningMemberId: 'm-a',
+    });
+    const other = memberRunState({
+      memberId: 'm-b',
+      streamingMembers: [],
+      runningMemberId: 'm-a',
+    });
+    console.log('[成员状态] 串行单数', { running, other });
+    expect(running).toBe('running');
+    expect(other).toBe('idle');
+  });
 });
 
 describe('快照四态 → 紧凑环状态', () => {

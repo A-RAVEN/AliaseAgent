@@ -309,67 +309,110 @@ async function main() {
       await new Promise((done) => setTimeout(done, 150));
     };
 
-    await selectAndWait(member.id);
-    const memberAuthors = await observedAuthors();
-    log('选中成员的私有行 data-author', { member: member.name, authors: memberAuthors });
-    if (memberAuthors.length <= 0) {
-      throw new Error(
-        `成员视图里读不到任何私有行（成员 ${member.name}）：选择器可能空转，视觉验收不准通过`,
-      );
-    }
-    if (!memberAuthors.every((author) => author === member.id)) {
-      throw new Error(
-        `成员 ${member.name} 的私有行 data-author 不全是它自己：${JSON.stringify(memberAuthors)}`,
-      );
-    }
-    if ((authorOracle[member.id] ?? 0) <= 0) {
-      throw new Error(`独立 oracle 查不到成员 ${member.name} 的私有行（oracle=${JSON.stringify(authorOracle)}）`);
-    }
-    if (memberAuthors.length !== authorOracle[member.id]) {
-      throw new Error(
-        `成员 ${member.name} 的私有行数 ${memberAuthors.length} 与独立 oracle ${authorOracle[member.id]} 不一致`,
-      );
-    }
+    // 零工具成员（live 反应验收用 `toolsSubset: []` 把单步压到一次模型请求）不会产生
+    // 私有工具行，也没有思考行：这时「成员视图里没有私有行」是**正确**状态，不是选择器
+    // 空转。必须按页面自己的空态提示（`member-private-empty`）断言，不能拿"必须有行"
+    // 硬套（否则零工具组永远红，视觉验收也被误杀）。
+    const oracleTotal = Object.values(authorOracle).reduce(
+      (sum, count) => sum + count,
+      0,
+    );
+    let memberPrivateRows = 0;
+    let secondMember = null;
+    let secondAuthors = [];
 
-    // 甲乙切换：选另一个有私有行的成员，data-author 必须随选择变成它自己。
-    const secondMember =
-      detail?.members?.find(
-        (entry) => entry.id !== member.id && (authorOracle[entry.id] ?? 0) > 0,
-      ) ?? null;
-    if (!secondMember) {
-      throw new Error(
-        `没有第二个成员有私有行（oracle=${JSON.stringify(authorOracle)}）：无法验证作者随选择变化`,
-      );
+    if (oracleTotal === 0) {
+      await selectAndWait(member.id);
+      const emptyVisible = await page.$('[data-testid="member-private-empty"]');
+      log('零工具组：成员视图空态', {
+        member: member.name,
+        emptyVisible: emptyVisible !== null,
+      });
+      if (emptyVisible === null) {
+        throw new Error(
+          `零工具组（没有私有行）必须显示「本次已加载页里没有私有行」空态（成员 ${member.name}）`,
+        );
+      }
+      secondMember =
+        detail?.members?.find(
+          (entry) => entry.id !== member.id && entry.removedAt === null,
+        ) ?? null;
+      if (secondMember) {
+        await selectAndWait(secondMember.id);
+        const secondEmpty = await page.$('[data-testid="member-private-empty"]');
+        if (secondEmpty === null) {
+          throw new Error(
+            `切到成员 ${secondMember.name} 后必须仍显示私有行空态（零工具组）`,
+          );
+        }
+      }
+      log('零工具组：成员视图两成员均为空态', {
+        member: member.name,
+        secondMember: secondMember?.name ?? null,
+      });
+    } else {
+      await selectAndWait(member.id);
+      const memberAuthors = await observedAuthors();
+      log('选中成员的私有行 data-author', { member: member.name, authors: memberAuthors });
+      if (memberAuthors.length <= 0) {
+        throw new Error(
+          `成员视图里读不到任何私有行（成员 ${member.name}）：选择器可能空转，视觉验收不准通过`,
+        );
+      }
+      if (!memberAuthors.every((author) => author === member.id)) {
+        throw new Error(
+          `成员 ${member.name} 的私有行 data-author 不全是它自己：${JSON.stringify(memberAuthors)}`,
+        );
+      }
+      if ((authorOracle[member.id] ?? 0) <= 0) {
+        throw new Error(`独立 oracle 查不到成员 ${member.name} 的私有行（oracle=${JSON.stringify(authorOracle)}）`);
+      }
+      if (memberAuthors.length !== authorOracle[member.id]) {
+        throw new Error(
+          `成员 ${member.name} 的私有行数 ${memberAuthors.length} 与独立 oracle ${authorOracle[member.id]} 不一致`,
+        );
+      }
+
+      // 甲乙切换：选另一个有私有行的成员，data-author 必须随选择变成它自己。
+      secondMember =
+        detail?.members?.find(
+          (entry) => entry.id !== member.id && (authorOracle[entry.id] ?? 0) > 0,
+        ) ?? null;
+      if (!secondMember) {
+        throw new Error(
+          `没有第二个成员有私有行（oracle=${JSON.stringify(authorOracle)}）：无法验证作者随选择变化`,
+        );
+      }
+      await selectAndWait(secondMember.id);
+      secondAuthors = await observedAuthors();
+      log('切换成员后的私有行 data-author', {
+        member: secondMember.name,
+        authors: secondAuthors,
+      });
+      if (secondAuthors.length <= 0) {
+        throw new Error(`切到成员 ${secondMember.name} 后读不到私有行`);
+      }
+      if (!secondAuthors.every((author) => author === secondMember.id)) {
+        throw new Error(
+          `切到成员 ${secondMember.name} 后 data-author 不全是它自己：${JSON.stringify(secondAuthors)}`,
+        );
+      }
+      if (secondAuthors.length !== authorOracle[secondMember.id]) {
+        throw new Error(
+          `成员 ${secondMember.name} 的私有行数 ${secondAuthors.length} 与独立 oracle ${authorOracle[secondMember.id]} 不一致`,
+        );
+      }
+      memberPrivateRows = memberAuthors.length;
     }
-    await selectAndWait(secondMember.id);
-    const secondAuthors = await observedAuthors();
-    log('切换成员后的私有行 data-author', {
-      member: secondMember.name,
-      authors: secondAuthors,
-    });
-    if (secondAuthors.length <= 0) {
-      throw new Error(`切到成员 ${secondMember.name} 后读不到私有行`);
-    }
-    if (!secondAuthors.every((author) => author === secondMember.id)) {
-      throw new Error(
-        `切到成员 ${secondMember.name} 后 data-author 不全是它自己：${JSON.stringify(secondAuthors)}`,
-      );
-    }
-    if (secondAuthors.length !== authorOracle[secondMember.id]) {
-      throw new Error(
-        `成员 ${secondMember.name} 的私有行数 ${secondAuthors.length} 与独立 oracle ${authorOracle[secondMember.id]} 不一致`,
-      );
-    }
-    const memberPrivateRows = memberAuthors.length;
     const memberWindow = await page
       .$eval('[data-testid="member-window"]', (element) => element.textContent ?? '')
       .catch(() => '');
-    log('成员视图私有行', { member: member.name, rows: memberPrivateRows, window: memberWindow });
-    if (memberPrivateRows <= 0) {
-      throw new Error(
-        `成员视图里读不到任何私有行（成员 ${member.name}）：选择器可能空转，视觉验收不准通过`,
-      );
-    }
+    log('成员视图私有行', {
+      member: member.name,
+      rows: memberPrivateRows,
+      window: memberWindow,
+      emptyStateOnly: oracleTotal === 0,
+    });
 
     // 截图回到第一个成员（summary 的 `memberView` 指它；第二成员只用于作者负控）。
     await selectAndWait(member.id);
@@ -392,11 +435,14 @@ async function main() {
       memberPrivateRows,
       authorOracle,
       memberView: { memberId: member.id, memberName: member.name, window: memberWindow },
-      secondMemberView: {
-        memberId: secondMember.id,
-        memberName: secondMember.name,
-        privateRows: secondAuthors.length,
-      },
+      secondMemberView:
+        secondMember === null
+          ? null
+          : {
+              memberId: secondMember.id,
+              memberName: secondMember.name,
+              privateRows: secondAuthors.length,
+            },
       shotPath: SHOT_PATH,
       shotBytes: size,
     };

@@ -190,6 +190,55 @@ void main() {
     expect(listed2['reactionsEnabled'], isTrue);
   });
 
+  test('0.4 夹具口径：不传 parallelEnabled 时 group.list 读回 false；显式 true 透传',
+      () async {
+    // **夹具口径，不是产品默认**（change `group-parallel-reactions` 任务 1.3，同
+    // `group-reactive-mode` 任务 0.3 先例）：`GroupCoreHarness.createGroup` 缺省传
+    // `parallelEnabled: false`，因为既有群聊用例依赖串行语义。产品新建组默认是 `true`。
+    final created = await harness.createGroup(title: '并行夹具口径组');
+    final returned = (created['result'] as Map)['group'] as Map;
+    final list = await harness.ws.request('group.list');
+    final listed = ((list['result'] as Map)['groups'] as List)
+        .singleWhere((g) => g['id'] == returned['id']);
+    _obs('夹具建组返回 parallelEnabled/runningMemberIds',
+        '${returned['parallelEnabled']} / ${listed['runningMemberIds']}');
+    expect(returned['parallelEnabled'], isFalse);
+    expect(listed['parallelEnabled'], isFalse,
+        reason: 'RPC 夹具不传并行开关时必须读回 false（否则既有串行用例会被带进并行模式）');
+    expect(listed['runningMemberIds'], isA<List>());
+    expect(listed['runningMemberIds'], isEmpty,
+        reason: '没有成员在跑时 runningMemberIds 必须是空数组');
+    expect(listed['runningMemberId'], isNull);
+
+    // 显式传 true 的建组必须回读 true —— 开关真的透传，不是恒 false。
+    final enabled = await harness.createGroup(
+        title: '并行开启组', parallelEnabled: true);
+    final enabledMap = (enabled['result'] as Map)['group'] as Map;
+    final list2 = await harness.ws.request('group.list');
+    final listed2 = ((list2['result'] as Map)['groups'] as List)
+        .singleWhere((g) => g['id'] == enabledMap['id']);
+    _obs('显式并行开启的回读', listed2['parallelEnabled']);
+    expect(listed2['parallelEnabled'], isTrue);
+
+    // group.update 可改；非法类型 ⇒ -32602 且值不变。
+    final updated = await harness.ws.request('group.update', {
+      'groupId': enabledMap['id'],
+      'parallelEnabled': false,
+    });
+    _obs('group.update parallelEnabled', updated);
+    expect((updated['result'] as Map)['group']['parallelEnabled'], isFalse);
+    final invalid = await harness.ws.request('group.update', {
+      'groupId': enabledMap['id'],
+      'parallelEnabled': 'yes',
+    });
+    _obs('非法 parallelEnabled', invalid['error']);
+    expect((invalid['error'] as Map)['code'], -32602);
+    final reread = await harness.ws.request('group.list');
+    final after = ((reread['result'] as Map)['groups'] as List)
+        .singleWhere((g) => g['id'] == enabledMap['id']);
+    expect(after['parallelEnabled'], isFalse, reason: '非法参数不得改动设置');
+  });
+
   test('7.3 agent.event 带 groupId + memberId，sessionId 保留', () async {
     final seeded = await seedTwoMembers();
     for (final speaker in [seeded.a, seeded.b]) {
@@ -390,5 +439,132 @@ void main() {
         .map((m) => m['content'])
         .toList());
     expect(((next['result'] as Map)['messages'] as List).first['content'], '第 2 条');
+  });
+
+  // ---------------------------------------------------------------------------
+  // 群主字段的 RPC 面（change `group-smart-routing` 任务 1.2）
+  // ---------------------------------------------------------------------------
+
+  test('1.2 group.update 接受 ownerMemberId：未移除成员可指定、显式 null 取消、'
+      '缺席不改、非成员/已移除 ⇒ -32602 点名原因、链中 busy', () async {
+    final seeded = await seedTwoMembers();
+
+    // ① 指定：写入并回读（group.update 回包 + group.list 都要带上）。
+    final setOwner = await harness.ws.request('group.update', {
+      'groupId': seeded.groupId,
+      'ownerMemberId': seeded.a,
+    });
+    _obs('指定群主回包', setOwner['result']);
+    expect((setOwner['result'] as Map)['group']['ownerMemberId'], seeded.a);
+    final listAfter = await harness.ws.request('group.list');
+    final groupRow = ((listAfter['result'] as Map)['groups'] as List)
+        .singleWhere((g) => g['id'] == seeded.groupId);
+    expect(groupRow['ownerMemberId'], seeded.a, reason: 'group.list 必须返回群主 id');
+    expect(groupRow['members'], isNotEmpty, reason: '既有字段不变');
+
+    // ② 缺席 = 不改（只改别的字段，群主保持）。
+    final touchOther = await harness.ws.request('group.update', {
+      'groupId': seeded.groupId,
+      'maxRounds': 7,
+    });
+    _obs('缺席 ownerMemberId 的回包', (touchOther['result'] as Map)['group']);
+    expect((touchOther['result'] as Map)['group']['ownerMemberId'], seeded.a,
+        reason: '字段缺席 = 不改群主');
+    expect((touchOther['result'] as Map)['group']['maxRounds'], 7);
+
+    // ③ 非成员 id ⇒ -32602，且原值不变（不产生悬空群主）。
+    final foreign = await harness.ws.request('group.update', {
+      'groupId': seeded.groupId,
+      'ownerMemberId': 'not-a-member',
+    });
+    _obs('非成员群主错误', foreign['error']);
+    expect((foreign['error'] as Map)['code'], -32602);
+    expect('${(foreign['error'] as Map)['message']}', contains('not-a-member'));
+    final afterForeign = await harness.ws.request('group.list');
+    expect(
+        ((afterForeign['result'] as Map)['groups'] as List)
+            .singleWhere((g) => g['id'] == seeded.groupId)['ownerMemberId'],
+        seeded.a,
+        reason: '被拒绝的写入不得改动既有群主');
+
+    // ④ 空串不是「取消」：参数错误（不静默当成取消）。
+    final empty = await harness.ws.request('group.update', {
+      'groupId': seeded.groupId,
+      'ownerMemberId': '   ',
+    });
+    _obs('空串群主错误', empty['error']);
+    expect((empty['error'] as Map)['code'], -32602);
+
+    // ⑤ 移除群主成员后不能再被指定（已移除 ⇒ -32602 点名原因）。
+    await harness.ws.request('group.member.remove', {
+      'groupId': seeded.groupId,
+      'memberId': seeded.a,
+    });
+    final removed = await harness.ws.request('group.update', {
+      'groupId': seeded.groupId,
+      'ownerMemberId': seeded.a,
+    });
+    _obs('已移除成员群主错误', removed['error']);
+    expect((removed['error'] as Map)['code'], -32602);
+    expect('${(removed['error'] as Map)['message']}', contains('已被移除'));
+
+    // ⑥ 显式 null = 取消群主。
+    final cleared = await harness.ws.request('group.update', {
+      'groupId': seeded.groupId,
+      'ownerMemberId': null,
+    });
+    _obs('取消群主回包', (cleared['result'] as Map)['group']);
+    expect((cleared['result'] as Map)['group']['ownerMemberId'], isNull);
+
+    // ⑦ group.chain 的 routingDecisions 是空数组（无路由时不是 null），steps 枚举不变。
+    final chain = await harness.ws.request('group.chain', {
+      'groupId': seeded.groupId,
+    });
+    final chainResult = chain['result'] as Map;
+    _obs('group.chain 的 routingDecisions', chainResult['routingDecisions']);
+    expect(chainResult['routingDecisions'], isEmpty,
+        reason: '无路由时必须给空数组（additive 字段，客户端可直接遍历）');
+    expect(chainResult['steps'], isEmpty);
+  });
+
+  test('1.2 链运行中改群主 ⇒ busy、值不变（组设置先例）', () async {
+    final seeded = await seedTwoMembers();
+    await harness.ws.request('group.update', {
+      'groupId': seeded.groupId,
+      'reactionsEnabled': true,
+      'parallelEnabled': false,
+    });
+    harness.sidecar.gateNextSend();
+    final send = await harness.ws.request('group.send', {
+      'groupId': seeded.groupId,
+      'speaker': seeded.a,
+      'text': '甲先说一句',
+    });
+    expect((send['result'] as Map)['status'], 'started');
+    // 等到成员轮真的到了 sendMessage（只看到 started 时可能还在前置阶段）。
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (harness.sidecar.sendRequests.isEmpty) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw StateError('等到成员轮发起模型请求超时（链没有真的在跑）');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+
+    final busy = await harness.ws.request('group.update', {
+      'groupId': seeded.groupId,
+      'ownerMemberId': seeded.b,
+    });
+    _obs('链中改群主错误', busy['error']);
+    expect((busy['error'] as Map)['code'], -32602);
+    expect('${(busy['error'] as Map)['message']}', contains('busy'));
+    final list = await harness.ws.request('group.list');
+    expect(
+        ((list['result'] as Map)['groups'] as List)
+            .singleWhere((g) => g['id'] == seeded.groupId)['ownerMemberId'],
+        isNull,
+        reason: '链中改群主被拒绝：值不变（不排队）');
+
+    harness.sidecar.releaseGate();
+    await harness.waitForChain(seeded.groupId);
   });
 }

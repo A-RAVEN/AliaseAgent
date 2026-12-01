@@ -245,6 +245,9 @@ function newGroup(title, workspace = null) {
     reactionsEnabled: true,
     // 反应轮数上限（R.4 / D13）：null = 用产品默认；界面以默认值占位。
     maxRounds: null,
+    // 并行反应开关（change `group-parallel-reactions` D1）：假核心照产品口径——
+    // 新建组默认开启；v12→v13 迁移把旧组回填关闭（e2e 不模拟迁移）。
+    parallelEnabled: true,
     // 工作路径设置值（change `custom-workspace`）：null = 未设置（显示缺省文案）。
     workspace: workspace ?? null,
   };
@@ -257,6 +260,8 @@ function newGroup(title, workspace = null) {
     seq: 0,
     busy: false,
     runningMemberId: null,
+    // 复数在途集合（change `group-parallel-reactions` D7）：并行组可同时多名成员。
+    runningMemberIds: [],
     aborted: false,
     // R.8：吸收式执行器近似——用户请求排队、串行处理，**永不**因链在跑拒绝。
     pending: [],
@@ -275,6 +280,8 @@ function idleChain() {
     stopReason: null,
     // R.15：`group.chain` 始终带 `error`（真核心 `toJson` 同口径：失败真因或 null）。
     error: null,
+    // D7：`group.chain` 也带复数在途集合（空链为空数组）。
+    runningMemberIds: [],
     steps: [],
   };
 }
@@ -296,6 +303,7 @@ function finishChain(group, { status, stopReason }) {
   if (status !== 'failed') chain.error = null;
   group.busy = false;
   group.runningMemberId = null;
+  group.runningMemberIds = [];
   broadcast({
     sessionId: group.session.id,
     groupId: group.session.id,
@@ -327,6 +335,7 @@ async function pumpGroup(group) {
   } catch (error) {
     group.busy = false;
     group.runningMemberId = null;
+    group.runningMemberIds = [];
     if (group.chain && group.chain.status === 'running') {
       finishChain(group, { status: 'failed', stopReason: 'failed' });
     }
@@ -349,14 +358,87 @@ async function runFakeChain(group, request) {
   group.busy = true;
   group.aborted = false;
   group.runningMemberId = null;
+  group.runningMemberIds = [];
   group.chain = {
     status: 'running',
     triggerSeq: userMessage.seq,
     rounds: 0,
     stopReason: null,
     error: null,
+    runningMemberIds: [],
     steps: [],
   };
+  // `#parallel-hold`（change `group-parallel-reactions` 4.3）：把前两名成员同时标成
+  // 在途并挂住链，供 e2e 断言「两绿点 / 断线重连按 runningMemberIds 恢复」。
+  // 只存在于假核心，不是产品行为。
+  if (text.includes('#parallel-hold')) {
+    group.runningMemberIds = responders.slice(0, 2).map((member) => member.id);
+    for (const memberId of group.runningMemberIds) {
+      broadcast({
+        sessionId: group.session.id,
+        groupId: group.session.id,
+        memberId,
+        type: 'agent.streaming',
+        data: { streaming: true },
+      });
+    }
+    await new Promise((resolve) => {
+      parallelHoldRelease = resolve;
+    });
+    for (const memberId of group.runningMemberIds) {
+      broadcast({
+        sessionId: group.session.id,
+        groupId: group.session.id,
+        memberId,
+        type: 'agent.streaming',
+        data: { streaming: false },
+      });
+    }
+    group.runningMemberIds = [];
+    for (const member of responders.slice(0, 2)) {
+      group.chain.steps.push({
+        memberId: member.id,
+        source: 'reaction',
+        status: 'passed',
+        triggerSeq: userMessage.seq,
+        publicSeq: null,
+        finalText: '',
+        error: null,
+      });
+    }
+    // 这两个 `#hint` 分支在 `try` 之外，必须自己收尾（否则链永远 running）。
+    group.busy = false;
+    finishChain(group, { status: 'completed', stopReason: 'all_passed' });
+    return;
+  }
+  // `#partial-fail`（4.4）：一条**正常收尾**（completed/all_passed）但 steps 里带
+  // failed 成员的链 —— 界面必须点名失败成员，不能和"全员成功"不可区分。
+  if (text.includes('#partial-fail')) {
+    group.chain.steps.push({
+      memberId: responders[0]?.id ?? 'ghost',
+      source: 'reaction',
+      status: 'failed',
+      triggerSeq: userMessage.seq,
+      publicSeq: null,
+      finalText: null,
+      error: 'provider boom (e2e)',
+    });
+    if (responders[1]) {
+      group.chain.steps.push({
+        memberId: responders[1].id,
+        source: 'reaction',
+        status: 'passed',
+        triggerSeq: userMessage.seq,
+        publicSeq: null,
+        finalText: '',
+        error: null,
+      });
+    }
+    // 同上：`#hint` 分支在 `try` 之外，必须自己收尾。
+    group.busy = false;
+    finishChain(group, { status: 'completed', stopReason: 'all_passed' });
+    return;
+  }
   // `#forced-pass` / `#pass` 是**假核心专用**提示：分别模拟"被点名却返回 pass=true"
   // 与"自愿轮返回 pass=true"（都不写公开行）；用来验 web 的提示与 steps 状态。
   const forcedPassHint = text.includes('#forced-pass');
@@ -381,6 +463,7 @@ async function runFakeChain(group, request) {
       index += 1;
       group.chain.rounds += 1;
       group.runningMemberId = member.id;
+      group.runningMemberIds = [member.id];
       broadcast({
         sessionId: group.session.id,
         groupId: group.session.id,
@@ -529,6 +612,11 @@ function describeGroup(group) {
       groupLoadFlags.busyFor === group.session.id
         ? (group.members.find((member) => member.removedAt === null)?.id ?? null)
         : (group.runningMemberId ?? null),
+    // 复数在途集合（D7）：并行组多成员；串行组 / 伪造 busy 时与 runningMemberId 同口径。
+    runningMemberIds:
+      groupLoadFlags.busyFor === group.session.id
+        ? [group.members.find((member) => member.removedAt === null)?.id].filter(Boolean)
+        : [...(group.runningMemberIds ?? [])],
   };
 }
 
@@ -541,6 +629,8 @@ function describeGroup(group) {
  */
 let sendGate = null;
 let sendGateEnabled = false;
+/** 并行组「两成员同时在途」的闸门（change `group-parallel-reactions` 4.3）。 */
+let parallelHoldRelease = null;
 
 /**
  * 群加载的故障 / 延迟注入（change `group-chat-layout` 任务 1.2；只存在于假核心）。
@@ -922,11 +1012,15 @@ function handleRpc(socket, request) {
     if (!group) return fail(socket, id, `组 ${params.groupId} 不存在`);
     const hasReactions = Object.prototype.hasOwnProperty.call(params, 'reactionsEnabled');
     const hasMaxRounds = Object.prototype.hasOwnProperty.call(params, 'maxRounds');
-    if (!hasReactions && !hasMaxRounds) {
-      return fail(socket, id, 'group.update 至少要给一个字段（reactionsEnabled / maxRounds）');
+    const hasParallel = Object.prototype.hasOwnProperty.call(params, 'parallelEnabled');
+    if (!hasReactions && !hasMaxRounds && !hasParallel) {
+      return fail(socket, id, 'group.update 至少要给一个字段（reactionsEnabled / maxRounds / parallelEnabled）');
     }
     if (hasReactions && typeof params.reactionsEnabled !== 'boolean') {
       return fail(socket, id, 'reactionsEnabled 必须是布尔');
+    }
+    if (hasParallel && typeof params.parallelEnabled !== 'boolean') {
+      return fail(socket, id, 'parallelEnabled 必须是布尔');
     }
     if (hasMaxRounds && params.maxRounds !== null) {
       const value = params.maxRounds;
@@ -937,6 +1031,7 @@ function handleRpc(socket, request) {
     if (group.busy) return fail(socket, id, '组正在运行反应链：不能改设置');
     if (hasReactions) group.session.reactionsEnabled = params.reactionsEnabled;
     if (hasMaxRounds) group.session.maxRounds = params.maxRounds;
+    if (hasParallel) group.session.parallelEnabled = params.parallelEnabled;
     if (groupLoadFlags.groupUpdateDelayMs > 0) {
       // R.2：延迟回包，卡住旧群 `onReload` 的续体（状态已改，回包晚到）。
       setTimeout(
@@ -1049,6 +1144,7 @@ function handleRpc(socket, request) {
       finishChain(group, { status: 'cancelled', stopReason: 'cancelled' });
       group.busy = false;
       group.runningMemberId = null;
+      group.runningMemberIds = [];
       return replyLogged(socket, id, method, {
         sessionId: group.session.id,
         groupId: group.session.id,
@@ -1464,6 +1560,7 @@ function startServer() {
         };
         group.busy = false;
         group.runningMemberId = null;
+        group.runningMemberIds = [];
       }
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       response.end(JSON.stringify({ groupId: q.get('groupId'), status: group?.chain?.status ?? null }));
@@ -1502,6 +1599,7 @@ function startServer() {
         group.chain = chain;
         group.busy = false;
         group.runningMemberId = null;
+        group.runningMemberIds = [];
         broadcast({
           sessionId: group.session.id,
           groupId: group.session.id,
@@ -1772,6 +1870,10 @@ function startServer() {
       if (streamGate) {
         streamGate();
         streamGate = null;
+      }
+      if (parallelHoldRelease) {
+        parallelHoldRelease();
+        parallelHoldRelease = null;
       }
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       response.end(JSON.stringify({ released: true }));
@@ -3869,9 +3971,12 @@ await run('9.5 反应轮数上限：填 6 发 maxRounds=6，留空发 maxRounds=
     }));
     obs('上限输入框初值', initial);
     assert(initial.value === '', 'maxRounds=null 时输入框必须留空（以默认值占位）');
+    // 产品默认上限 = 100（2026-12-01 用户拍板「把上限搞大，给个100之类的」，
+    // 与 `web/src/group/model.ts` 的 `kDefaultMaxReactionRounds` 同值）。
+    // 旧断言写的是并行化之前的 8；默认值一改它就成了陈旧期望（不是行为回归）。
     assert(
-      initial.placeholder.includes('默认 8'),
-      `占位文案应是「默认 8」，实测 ${initial.placeholder}`,
+      initial.placeholder.includes('默认 100'),
+      `占位文案应是「默认 100」，实测 ${initial.placeholder}`,
     );
 
     const beforeSet = rpcLog.filter((entry) => entry.method === 'group.update').length;
@@ -7436,6 +7541,341 @@ await run('WS.9 可编辑地址栏：值与当前文件夹同步；合法路径�
   } finally {
     await page.close();
     await setGroupFlags('reset=1');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 并行反应（change `group-parallel-reactions` 任务 4.3 / 4.4）
+// ---------------------------------------------------------------------------
+
+async function parallelToggleChecked(page) {
+  return page.$eval('[data-testid="parallel-toggle"]', (element) => element.checked);
+}
+
+async function waitForParallelToggle(page, expected) {
+  await page.waitForFunction(
+    (want) =>
+      document.querySelector('[data-testid="parallel-toggle"]')?.checked === want,
+    { timeout: 15000 },
+    expected,
+  );
+}
+
+/** 并行用例失败时的现场快照（DOM 状态 + 最近流式事件），避免只看到一句超时。 */
+async function dumpParallelState(page, label) {
+  const state = await page.evaluate(() => ({
+    groupView: document.querySelector('[data-testid="group-view"]') !== null,
+    activeTab: document
+      .querySelector('[data-testid="group-view"]')
+      ?.getAttribute('data-active-tab'),
+    parallelToggle:
+      document.querySelector('[data-testid="parallel-toggle"]')?.checked ?? null,
+    dots: [...document.querySelectorAll('[data-testid^="member-status-"]')].map(
+      (node) => ({
+        testId: node.getAttribute('data-testid'),
+        state: node.getAttribute('data-state'),
+      }),
+    ),
+    header:
+      document.querySelector('[data-testid="reaction-active"]')?.textContent ?? null,
+    errorBanner:
+      document.querySelector('[data-testid="group-view-error"]')?.textContent ?? null,
+  }));
+  obs(`[${label}] DOM 现场`, state);
+  obs(
+    `[${label}] 最近 agent.streaming 事件`,
+    eventLog
+      .filter((event) => event.type === 'agent.streaming')
+      .slice(-10)
+      .map((event) => `${event.memberId}:${event.data?.streaming}`),
+  );
+}
+
+await run('10.1 并行组：两名成员同时在跑（两绿点 + 可读文本 + 头部点名）；断线重连按 runningMemberIds 恢复', async () => {
+  await seedReactionGroup('并行多成员组');
+  const page = await openPage();
+  try {
+    await openExistingGroup(page, '并行多成员组');
+    const initial = await parallelToggleChecked(page);
+    obs('并行开关初始值', initial);
+    assert(initial === true, '新建组默认必须开启并行反应（开关 checked）');
+
+    // 假核心的 `#parallel-hold`：前两名成员同时进入在途并挂住链（只用于观察 UI）。
+    await page.type('[data-testid="group-input"]', '#parallel-hold 并行跑起来');
+    await clickByTestId(page, 'group-send');
+    try {
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(
+            '[data-testid^="member-status-"][data-state="running"]',
+          ).length >= 2,
+        { timeout: 15000 },
+      );
+    } catch (error) {
+      await dumpParallelState(page, '10.1 首等待超时');
+      throw error;
+    }
+    const runningStates = await page.$$eval(
+      '[data-testid^="member-status-"]',
+      (nodes) =>
+        nodes.map((node) => ({
+          id: node.getAttribute('data-testid'),
+          state: node.getAttribute('data-state'),
+          label: node.getAttribute('aria-label'),
+        })),
+    );
+    obs('成员状态点', runningStates);
+    assert(
+      runningStates.filter((entry) => entry.state === 'running').length === 2,
+      `必须同时有两张成员卡显示运行中，实测 ${JSON.stringify(runningStates)}`,
+    );
+    const streamLabels = await page.$$eval(
+      '[data-testid^="member-streaming-"]',
+      (nodes) => nodes.map((node) => node.textContent ?? ''),
+    );
+    obs('「正在反应…」可读文本', streamLabels);
+    assert(
+      streamLabels.filter((text) => text.includes('正在反应')).length === 2,
+      `两名运行中的成员都要有可读文本「正在反应…」，实测 ${JSON.stringify(streamLabels)}`,
+    );
+    const headerText = await page.$eval(
+      '[data-testid="reaction-active"]',
+      (element) => element.textContent ?? '',
+    );
+    obs('头部反应指示', headerText);
+    assert(
+      headerText.includes('甲') && headerText.includes('乙'),
+      `头部必须同时点名两名在途成员，实测「${headerText}」`,
+    );
+
+    // 断线重连：刷新页面后本地 streamingMembers 丢失，成员卡必须靠 group.list 的
+    // runningMemberIds 恢复两张运行中（不只首元素）。
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="session-list"]', { timeout: 15000 });
+    await clickSessionRow(page, '并行多成员组');
+    await page.waitForSelector('[data-testid="group-view"]', { timeout: 15000 });
+    try {
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(
+            '[data-testid^="member-status-"][data-state="running"]',
+          ).length >= 2,
+        { timeout: 15000 },
+      );
+    } catch (error) {
+      await dumpParallelState(page, '10.1 重连后等待超时');
+      throw error;
+    }
+    const afterReload = await page.$$eval(
+      '[data-testid^="member-status-"]',
+      (nodes) => nodes.map((node) => node.getAttribute('data-state')),
+    );
+    obs('重连后的成员状态点', afterReload);
+    assert(
+      afterReload.filter((state) => state === 'running').length === 2,
+      `断线重连后必须按 runningMemberIds 恢复两名在途成员，实测 ${JSON.stringify(afterReload)}`,
+    );
+
+    // 放行链，等它收尾（两绿点消失）。
+    await fetch(`${staticServer.url}__release_send`).catch(() => {});
+    try {
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(
+            '[data-testid^="member-status-"][data-state="running"]',
+          ).length === 0,
+        { timeout: 15000 },
+      );
+    } catch (error) {
+      await dumpParallelState(page, '10.1 放行后等待超时');
+      obs(
+        '10.1 放行后的链事件',
+        eventLog
+          .filter((event) => event.type === 'group.chain.completed')
+          .slice(-3),
+      );
+      throw error;
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+await run('10.2 「并行反应」开关：渲染、group.update 保存、刷新后持久、链运行中禁用', async () => {
+  await seedReactionGroup('并行开关组');
+  const page = await openPage();
+  try {
+    await openExistingGroup(page, '并行开关组');
+    assert(
+      (await parallelToggleChecked(page)) === true,
+      '新建组默认必须开启并行反应',
+    );
+    const mark = responseLog.filter((entry) => entry.method === 'group.update').length;
+    await clickByTestId(page, 'parallel-toggle');
+    await waitForParallelToggle(page, false);
+    const update = responseLog
+      .filter((entry) => entry.method === 'group.update')
+      .slice(mark)
+      .at(-1);
+    obs('parallelEnabled 的 group.update params', rpcLog
+      .filter((entry) => entry.method === 'group.update')
+      .at(-1)?.params);
+    assert(update !== undefined, '点「并行反应」开关必须发出 group.update');
+    assert(
+      update.result?.group?.parallelEnabled === false,
+      `group.update 必须把 parallelEnabled 回落为 false，实测 ${JSON.stringify(update.result)}`,
+    );
+    const updateRequest = rpcLog
+      .filter((entry) => entry.method === 'group.update')
+      .at(-1);
+    assert(
+      updateRequest?.params?.parallelEnabled === false,
+      `group.update 请求必须带 parallelEnabled=false，实测 ${JSON.stringify(updateRequest?.params)}`,
+    );
+    assert(updateRequest?.params?.groupId, 'group.update 必须带 groupId');
+
+    // 刷新后重拉 group.list：开关仍是关闭（持久化，不是本地状态）。
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="session-list"]', { timeout: 15000 });
+    await clickSessionRow(page, '并行开关组');
+    await page.waitForSelector('[data-testid="group-view"]', { timeout: 15000 });
+    await waitForParallelToggle(page, false);
+    obs('刷新后的并行开关', await parallelToggleChecked(page));
+
+    // 链运行中：开关必须禁用（中途改会让链的语义不可解释）。
+    await clickByTestId(page, 'parallel-toggle');
+    await waitForParallelToggle(page, true);
+    await page.type('[data-testid="group-input"]', '#parallel-hold 链中禁用');
+    await clickByTestId(page, 'group-send');
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(
+          '[data-testid^="member-status-"][data-state="running"]',
+        ).length >= 1,
+      { timeout: 15000 },
+    );
+    const disabled = await page.$eval(
+      '[data-testid="parallel-toggle"]',
+      (element) => element.disabled,
+    );
+    obs('链运行中并行开关 disabled', disabled);
+    assert(disabled === true, '链运行中「并行反应」开关必须禁用');
+    await fetch(`${staticServer.url}__release_send`).catch(() => {});
+    try {
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll(
+            '[data-testid^="member-status-"][data-state="running"]',
+          ).length === 0,
+        { timeout: 15000 },
+      );
+    } catch (error) {
+      await dumpParallelState(page, '10.2 放行后等待超时');
+      const g = [...groups.values()].find(
+        (entry) => entry.session.title === '并行开关组',
+      );
+      obs('10.2 假核心状态', {
+        busy: g?.busy,
+        runningMemberIds: g?.runningMemberIds,
+        chainStatus: g?.chain?.status,
+        pending: g?.pending?.length,
+      });
+      throw error;
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+await run('10.3 部分失败可辨：completed 链含 failed 成员 ⇒ 点名失败成员；无失败不出现', async () => {
+  await seedReactionGroup('部分失败组');
+  const page = await openPage();
+  try {
+    await openExistingGroup(page, '部分失败组');
+    // 先跑一条普通链（无失败成员）：链结束提示里不得出现部分失败提示。
+    const firstMark = responseLog.filter((entry) => entry.method === 'group.chain').length;
+    await page.type('[data-testid="group-input"]', '普通一条，全员成功');
+    await clickByTestId(page, 'group-send');
+    await waitFor(
+      () =>
+        responseLog
+          .filter((entry) => entry.method === 'group.chain')
+          .slice(firstMark)
+          .some((entry) => entry.result?.status === 'completed'),
+      '普通链进入 completed',
+      15000,
+    );
+    const absent = await page.$('[data-testid="partial-failure-notice"]');
+    obs('无失败成员时的部分失败提示', absent === null ? '（不存在）' : '存在');
+    assert(absent === null, '没有失败成员时不得出现「部分失败」提示（否则与全员成功混淆）');
+
+    // 再跑一条正常收尾但 steps 含 failed 成员的链：界面必须点名失败成员。
+    const chainMark = responseLog.filter((entry) => entry.method === 'group.chain').length;
+    await page.type('[data-testid="group-input"]', '#partial-fail 这条有成员失败');
+    await clickByTestId(page, 'group-send');
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const debugGroup = [...groups.values()].find(
+      (entry) => entry.session.title === '部分失败组',
+    );
+    obs('10.3 假核心状态', {
+      busy: debugGroup?.busy,
+      runningMemberIds: debugGroup?.runningMemberIds,
+      chainStatus: debugGroup?.chain?.status,
+      chainSteps: debugGroup?.chain?.steps,
+      pending: debugGroup?.pending?.length,
+      pumping: debugGroup?.pumping,
+    });
+    obs(
+      '10.3 最近 group.chain 回包',
+      responseLog
+        .filter((entry) => entry.method === 'group.chain')
+        .slice(-3)
+        .map((entry) => ({
+          status: entry.result?.status,
+          steps: entry.result?.steps?.length,
+        })),
+    );
+    obs(
+      '10.3 最近完成事件',
+      eventLog.filter((event) => event.type === 'group.chain.completed').slice(-3),
+    );
+    await waitFor(
+      () =>
+        responseLog
+          .filter((entry) => entry.method === 'group.chain')
+          .slice(chainMark)
+          .some((entry) => entry.result?.status === 'completed'),
+      '#partial-fail 的链进入 completed',
+      15000,
+    );
+    const chainAfter = responseLog
+      .filter((entry) => entry.method === 'group.chain')
+      .slice(chainMark)
+      .filter((entry) => entry.result?.status === 'completed')
+      .at(-1);
+    obs('部分失败链的 group.chain', chainAfter?.result);
+    const noticeNow = await page.evaluate(
+      () => document.querySelector('[data-testid="partial-failure-notice"]')?.textContent ?? null,
+    );
+    obs('链结束后 DOM 里的部分失败提示', noticeNow);
+    await page.waitForSelector('[data-testid="partial-failure-notice"]', {
+      timeout: 15000,
+    });
+    const notice = await page.$eval(
+      '[data-testid="partial-failure-notice"]',
+      (element) => element.textContent ?? '',
+    );
+    obs('部分失败提示', notice);
+    assert(
+      notice.includes('1 名成员失败'),
+      `部分失败提示必须写出失败成员计数，实测「${notice}」`,
+    );
+    assert(
+      notice.includes('甲'),
+      `部分失败提示必须点名失败成员「甲」，实测「${notice}」`,
+    );
+  } finally {
+    await page.close();
   }
 });
 

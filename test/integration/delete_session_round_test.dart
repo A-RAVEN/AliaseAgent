@@ -51,7 +51,7 @@ class _RecordingSessionRepo implements SessionRepository {
   final List<Session> sessions;
 
   @override
-  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace}) async {
+  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace, bool parallelEnabled = true, String? ownerMemberId}) async {
     final s = Session(
       id: 'new-${sessions.length}',
       title: title ?? 'New Chat',
@@ -62,6 +62,8 @@ class _RecordingSessionRepo implements SessionRepository {
       reactionsEnabled: reactionsEnabled,
       maxRounds: maxRounds,
       workspace: workspace,
+      parallelEnabled: parallelEnabled,
+      ownerMemberId: ownerMemberId,
     );
     sessions.insert(0, s);
     return s;
@@ -94,13 +96,33 @@ class _RecordingSessionRepo implements SessionRepository {
   /// 工作路径（change `custom-workspace`）：按内存里的会话写回并返回受影响行数；
   /// 台账记录一次，让"删除与写库的先后"仍然可核（本文件不驱动这条路径）。
   @override
-  Future<int> updateWorkspace(String id, String? workspace) async {
-    final i = sessions.indexWhere((s) => s.id == id);
+  Future<int> updateWorkspace(String id, String? workspace) async {    final i = sessions.indexWhere((s) => s.id == id);
     if (i < 0) return 0;
     sessions[i] = workspace == null
         ? sessions[i].copyWith(clearWorkspace: true)
         : sessions[i].copyWith(workspace: workspace);
     ledger.record('session-update-workspace');
+    return 1;
+  }
+
+  /// 并行反应开关（change `group-parallel-reactions` D1）：按内存行写回并记台账。
+  @override
+  Future<void> updateParallelEnabled(String id, bool enabled) async {
+    final i = sessions.indexWhere((s) => s.id == id);
+    if (i < 0) return;
+    sessions[i] = sessions[i].copyWith(parallelEnabled: enabled);
+    ledger.record('session-update-parallel');
+  }
+
+  /// 群主（change `group-smart-routing`）：按内存写回并返回受影响行数（0 = 条件写
+  /// 不命中：这里没有成员表可核）。本文件不驱动这条路径，台账只留一行痕迹。
+  @override
+  Future<int> updateOwnerMember(String id, String? memberId) async {
+    final i = sessions.indexWhere((s) => s.id == id);
+    if (i < 0) return 0;
+    if (memberId != null) return 0;
+    sessions[i] = sessions[i].copyWith(clearOwnerMemberId: true);
+    ledger.record('session-update-owner');
     return 1;
   }
 

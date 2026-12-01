@@ -284,7 +284,7 @@ void main() {
 /// 只用于验证 `SessionRepository.create` 的缺省 agentType（与生产实现同义）。
 class _FakeCreateSessionRepository implements SessionRepository {
   @override
-  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace}) async =>
+  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace, bool parallelEnabled = true, String? ownerMemberId}) async =>
       Session(
         id: 'new-default',
         title: title ?? 'New Chat',
@@ -295,6 +295,8 @@ class _FakeCreateSessionRepository implements SessionRepository {
         reactionsEnabled: reactionsEnabled,
         maxRounds: maxRounds,
         workspace: workspace,
+        parallelEnabled: parallelEnabled,
+        ownerMemberId: ownerMemberId,
       );
 
   @override
@@ -313,6 +315,15 @@ class _FakeCreateSessionRepository implements SessionRepository {
   /// （= 没有更新到唯一既有行）；该用例只验 `create` 的缺省 agentType。
   @override
   Future<int> updateWorkspace(String id, String? workspace) async => 0;
+
+  /// 并行反应开关（change `group-parallel-reactions`）：同上，no-op。
+  @override
+  Future<void> updateParallelEnabled(String id, bool enabled) async {}
+
+  /// 群主（change `group-smart-routing`）：这个假仓库不保存任何行 ⇒ 0 行（条件写不命中）；
+  /// 该用例只验 `create` 的缺省 agentType。
+  @override
+  Future<int> updateOwnerMember(String id, String? memberId) async => 0;
 
   @override
   Future<Session?> get(String id) async => null;

@@ -181,8 +181,12 @@ function makeSessions(count: number): Session[] {
     overrides: null,
     reactionsEnabled: true,
     maxRounds: null,
+    // 并行反应开关（change `group-parallel-reactions`）：单会话也带该字段。
+    parallelEnabled: true,
     // 工作路径设置值（change `custom-workspace`）：null = 未设置、用缺省主目录。
     workspace: null,
+    // 群主（change `group-smart-routing`）：null = 无群主、无发言路由。
+    ownerMemberId: null,
   }));
 }
 
@@ -647,8 +651,11 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
       overrides: null,
       reactionsEnabled: true,
       maxRounds: null,
+      parallelEnabled: true,
       // 新建会话不带工作路径：显示「缺省（应用主目录）」。
       workspace: null,
+      // 新建会话不是组：没有群主。
+      ownerMemberId: null,
     };
     setSessions((previous) => [created, ...previous]);
     setCurrentSessionId(created.id);

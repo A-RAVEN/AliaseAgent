@@ -322,21 +322,27 @@ describe('群聊协议形状', () => {
       overrides: null,
       reactionsEnabled: true,
       maxRounds: null,
+      parallelEnabled: true,
       // change `custom-workspace`：工作路径是**必填**字段（null = 未设置、用缺省）。
       workspace: null,
+      // change `group-smart-routing`：群主也是必填字段（null = 无群主 = 无发言路由）。
+      ownerMemberId: null,
     };
     const summary: GroupSummary = {
       ...session,
       members: [],
       busy: true,
       runningMemberId: 'member-a',
+      runningMemberIds: ['member-a', 'member-b'],
     };
     obs('组会话', session);
     obs('组项', summary);
     expect(session.reactionsEnabled).toBe(true);
     expect(session.maxRounds).toBeNull();
     expect(summary.busy).toBe(true);
-    expect(summary.runningMemberId).toBe('member-a');
+    expect(summary.runningMemberId, 'member-a');
+    expect(summary.runningMemberIds).toEqual(['member-a', 'member-b']);
+    expect(session.parallelEnabled).toBe(true);
   });
 
   it('group.update 的实际 params 带 groupId 与 reactionsEnabled（payload 判据）', async () => {
