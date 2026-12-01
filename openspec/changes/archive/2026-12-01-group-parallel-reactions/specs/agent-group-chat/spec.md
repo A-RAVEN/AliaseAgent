@@ -77,9 +77,9 @@
 
 ### Requirement: 反应轮数上限可配置（每组）
 
-每个组会话 SHALL 有一个可空的反应轮数上限 `max_reaction_rounds`（`sessions` 表的列，JSON `maxRounds`；`NULL` = 用产品默认值）。产品默认值 SHALL 是代码常量（建议起点 8，依据见 design D13），允许范围 SHALL 是 **1..50**；`null` / 空值时链使用默认值。它是**组设置，不是 `config.json` 键**（与 `reactions_enabled` 同层）。
+每个组会话 SHALL 有一个可空的反应轮数上限 `max_reaction_rounds`（`sessions` 表的列，JSON `maxRounds`；`NULL` = 用产品默认值）。产品默认值 SHALL 是代码常量（100（2026-12-01 用户拍板「给个100之类的」；初版 8 见 group-reactive-mode design D13）），允许范围 SHALL 是 **1..100**；`null` / 空值时链使用默认值。它是**组设置，不是 `config.json` 键**（与 `reactions_enabled` 同层）。
 
-- `group.create` / `group.update` SHALL 接受 `maxRounds`（整数 1..50 或 `null`；`group.update` 中显式 `null` = 恢复默认，字段缺席 = 不改；越界 / 非整数 ⇒ `-32602`）。
+- `group.create` / `group.update` SHALL 接受 `maxRounds`（整数 1..100 或 `null`；`group.update` 中显式 `null` = 恢复默认，字段缺席 = 不改；越界 / 非整数 ⇒ `-32602`）。
 - `group.list` / `session.list` SHALL 序列化 `maxRounds`（整数或 null）。
 - web 组视图 SHALL 在自发反应开关旁提供「反应轮数上限」输入框（`data-testid = group-round-cap`），显示当前值；`null` 时以默认值占位；留空 = 恢复默认；保存走 `group.update`；链运行中禁用。
 - `GroupService` SHALL 在执行器每次吸收用户触发时读该组的 `maxRounds ?? 产品默认`；`maxRounds` 是**每条用户触发一份反应预算**——用户新发一条消息（带文本或 speaker-only 的用户动作）重置 `rounds = 0`；agent 自己的公开回复不重置；没有新用户消息的纯 agent 链受同一预算约束。串行模式下被 `@` 点名的强制成员属于首个反应轮，只计一轮；显式 `speaker` 定向轮与安静态 `@mention` 定向轮不计数、不被拦截（并行模式同口径：定向 / 点名轮不计数）。
@@ -88,7 +88,7 @@
 #### Scenario: 新建组上限为空时使用默认
 
 - **WHEN** 新建组的 `max_reaction_rounds` 为 NULL，链开始运行
-- **THEN** 该链使用产品默认上限（8）；`group.list` 的 `maxRounds` 为 null，界面输入框显示默认占位
+- **THEN** 该链使用产品默认上限（100）；`group.list` 的 `maxRounds` 为 null，界面输入框显示默认占位
 
 #### Scenario: 设置上限后链在达到上限时停（串行模式）
 
@@ -98,7 +98,7 @@
 #### Scenario: 留空恢复默认
 
 - **WHEN** 客户端把 `maxRounds` 更新为 `null`
-- **THEN** 库里 `max_reaction_rounds` 为 NULL，下一次链使用产品默认 8，`group.list` 读回 null
+- **THEN** 库里 `max_reaction_rounds` 为 NULL，下一次链使用产品默认 100，`group.list` 读回 null
 
 #### Scenario: 非法上限被拒
 
@@ -176,7 +176,7 @@
 
 ### Requirement: 反应链的收敛与生命周期
 
-收敛 SHALL 有两条正常防线 + 一道保险：① 没有产生任何公开消息时，后续成员规划 SHALL 为空（每个可反应成员都已被记为对该 `seq` 反应过），链因此结束（`stopReason = all_passed`；并行模式即 quiescent 收尾）；② **last-reacted-seq**：成员 SHALL 只对 `seq` 更新的公开消息反应，SHALL NOT 对同一条公开消息重复反应；③ **每条用户触发的轮数上限** `max_reaction_rounds`（`sessions` 列，整数 1..50 或 `NULL` = 产品默认 8）：用户新发一条消息 SHALL 重置当前预算（`rounds = 0`），agent 自主回复不重置；串行模式下没有新用户消息的纯 agent 链在预算耗尽且**队列为空**时以 `stopReason = round_cap` **优雅停止**（不是错误）；并行模式下预算耗尽只停**新反应启动**、在途成员跑完 drain 后以 `round_cap` 收尾（见「群聊并行反应模式」）；定向 / 点名轮不计数、不被拦截。系统 SHALL NOT 有其它深度上限或等价配置键。
+收敛 SHALL 有两条正常防线 + 一道保险：① 没有产生任何公开消息时，后续成员规划 SHALL 为空（每个可反应成员都已被记为对该 `seq` 反应过），链因此结束（`stopReason = all_passed`；并行模式即 quiescent 收尾）；② **last-reacted-seq**：成员 SHALL 只对 `seq` 更新的公开消息反应，SHALL NOT 对同一条公开消息重复反应；③ **每条用户触发的轮数上限** `max_reaction_rounds`（`sessions` 列，整数 1..100 或 `NULL` = 产品默认 100）：用户新发一条消息 SHALL 重置当前预算（`rounds = 0`），agent 自主回复不重置；串行模式下没有新用户消息的纯 agent 链在预算耗尽且**队列为空**时以 `stopReason = round_cap` **优雅停止**（不是错误）；并行模式下预算耗尽只停**新反应启动**、在途成员跑完 drain 后以 `round_cap` 收尾（见「群聊并行反应模式」）；定向 / 点名轮不计数、不被拦截。系统 SHALL NOT 有其它深度上限或等价配置键。
 
 **内部执行器**：每个组 SHALL 有**一个**执行器；**`group.send` SHALL NOT 因执行器在跑被拒绝**（用户消息照写、返回 `started`）。串行模式：执行器同一时刻至多一条链在写原文、在反应轮边界吸收最新用户触发（更新 `triggerSeq`、重置该用户触发的预算）、队列里的定向 / mention 请求按序串行执行。并行模式：执行器事件驱动（成员空闲即起跑、完成即重规划、quiescent 收尾），吸收与队列语义相同。取消 SHALL 停当前链并清空排队（并行模式同时取消全部在途成员）。`group.list` 的 `busy` / `runningMemberId`（并行模式另加 `runningMemberIds`）只是执行器状态，SHALL NOT 作为发送拒绝条件。
 
@@ -212,7 +212,7 @@
 #### Scenario: 上限是组设置不是配置键
 
 - **WHEN** 审阅 `Session`/`sessions` 表、`group.update` 与 `configuration.md`
-- **THEN** `maxRounds` / `max_reaction_rounds` 是组设置（`sessions` 列），不是 `config.json` 键；链读取的是该组的值，`NULL` 时用产品默认 8
+- **THEN** `maxRounds` / `max_reaction_rounds` 是组设置（`sessions` 列），不是 `config.json` 键；链读取的是该组的值，`NULL` 时用产品默认 100
 
 #### Scenario: 链结束事件
 
