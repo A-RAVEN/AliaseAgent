@@ -90,7 +90,15 @@ class RecordingSidecar implements ISidecar {
         String thinkingMode,
         String systemPrompt,
         String messagesJson,
+        String toolsJson,
       })> requests = [];
+
+  /// 与 [requests] **同序**的实测 token（每个请求自己的 onDone 读数）。
+  ///
+  /// 路由轮的增量归因（change `persistent-group-owner` 8.1）要拿它与决策里的
+  /// `inputTokens` / `outputTokens` 对齐：增量 = 这一轮请求自己的 token，累计 = 该
+  /// 实例全部请求之和 —— 两者只有靠逐请求读数才能分辨。
+  final List<({int inputTokens, int outputTokens})> requestTokens = [];
 
   List<Map<String, dynamic>> get summaryRequests => [
         for (final request in requests)
@@ -141,7 +149,10 @@ class RecordingSidecar implements ISidecar {
       thinkingMode: thinkingMode,
       systemPrompt: systemPrompt,
       messagesJson: messagesJson,
+      toolsJson: toolsJson,
     ));
+    final requestIndex = requests.length - 1;
+    requestTokens.add((inputTokens: 0, outputTokens: 0));
     return inner.sendMessage(
       handle: handle,
       apiKey: apiKey,
@@ -155,7 +166,13 @@ class RecordingSidecar implements ISidecar {
       onChunk: onChunk,
       onToolCall: onToolCall,
       onThinking: onThinking,
-      onDone: onDone,
+      onDone: (code, error, stopReason, inputTokens, outputTokens) {
+        requestTokens[requestIndex] = (
+          inputTokens: inputTokens ?? 0,
+          outputTokens: outputTokens ?? 0,
+        );
+        onDone(code, error, stopReason, inputTokens, outputTokens);
+      },
     );
   }
 

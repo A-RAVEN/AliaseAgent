@@ -364,6 +364,8 @@ void main() {
     queueSpeak('甲的公开回复');
 
     queuePass();
+    // 第二反应轮（乙对甲的公开回复）沉默：无上限后必须有终态事件。
+    queuePass();
 
     await harness.ws.request('group.send', {
       'groupId': seeded.groupId,
@@ -400,6 +402,8 @@ void main() {
     final seeded = await seed(reactionsEnabled: true);
     queueSpeak('甲的公开回复');
 
+    queuePass();
+    // 第二反应轮（乙对甲的公开回复）沉默：无上限后必须有终态事件。
     queuePass();
 
     harness.sidecar.gateNextSend();

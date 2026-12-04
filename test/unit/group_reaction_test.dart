@@ -123,20 +123,16 @@ void main() {
       expect(decision.message, '好');
     });
 
-    test('R.11 纠正提示与重试上限：上限 2，提示要求重新调用并给出参数形状', () {
+    test('12 错误返回值与一句话提醒（无重试上限）', () {
+      final errorResult =
+          groupReactErrorResult('invalid_group_react：pass 必须是布尔');
       // ignore: avoid_print
-      print('[OBS] kMaxGroupReactRetries=$kMaxGroupReactRetries');
-      expect(kMaxGroupReactRetries, 2);
-      final prompt = groupReactCorrectionPrompt(kMissingGroupReactError);
-      // ignore: avoid_print
-      print('[OBS] 纠正提示：$prompt');
-      expect(prompt, contains('group_react'));
-      expect(prompt, contains('恰好一次'));
-      expect(prompt, contains('pass=true'));
-      expect(prompt, contains('pass=false'));
-      expect(prompt, contains('message'));
-      expect(prompt, contains('重新调用'));
-      expect(prompt, contains('不要用正文代替'));
+      print('[OBS] 错误返回值：$errorResult');
+      expect(errorResult, contains('pass 必须是布尔'));
+      expect(errorResult, contains('修正后重新调用 group_react'));
+      expect(errorResult, isNot(contains('input_schema')),
+          reason: '错误返回值不复述 schema');
+      expect(kGroupReactReminder, '请以 group_react 收尾。');
     });
   });
 

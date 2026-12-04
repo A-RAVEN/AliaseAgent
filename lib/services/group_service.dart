@@ -327,6 +327,31 @@ class _GroupExecutorState {
   /// 当前成员的实例（停链时要 cancel 它）。
   Agent? currentAgent;
 
+  /// 群主合并轮是否正在跑（并行分支同一时刻至多一个；串行在规划里同步跑）。
+  bool ownerRoundInFlight = false;
+
+  /// 本触发的**wave**（群主点名的那一波成员 id）：群主下一轮等它们全部终态。
+  /// 成员终态（`kReactionStepStatuses` 任意值）即从集合移除；停链/取消清空。
+  List<String> waveMemberIds = const [];
+
+  /// 本次规划是否刚跑过群主轮（串行）：用于「无成员时这一轮也要计预算 / 选空收敛」。
+  bool ownerRoundRanThisPlan = false;
+
+  /// 串行：群主轮因预算耗尽被跳过（循环据此以 round_cap 收尾）。
+  bool ownerRoundCapped = false;
+
+  /// 本触发的群主合并轮失败（缺调用 / 参数非法 / provider / 实例不可用 / 悬空）。
+  ///
+  /// 失败语义（change `persistent-group-owner` 11.5/11.6）：群主步骤记 `failed`、
+  /// 核心日志一行、**不产生 routingDecisions**、本轮零接话、不降级全员；链以
+  /// `completed/no_members` 收尾（不停、不 failed），下一条触发群主照常再试。
+  bool ownerRoundFailedThisPlan = false;
+
+  /// 群主合并轮的实测 token 增量（并行分支由 `_runMemberRound` 回填）。
+  int ownerRoundInputTokens = 0;
+  int ownerRoundOutputTokens = 0;
+  String ownerRoundModel = '';
+
   /// 终态失败原因（`failed` 时非空）。
   String? error;
 
@@ -392,27 +417,7 @@ class GroupService {
     this.onTitleChanged,
     this.onChainCompleted,
     this.onTurnFailed,
-  }) {
-    // 群主路由（change `group-smart-routing` D2）：以群主的**生效配置**执行一次无状态
-    // 调用。生效配置的解析复用 `AgentFactory.resolveCandidate`（模板 + 覆盖层）——
-    // 与成员实例同一条路径，不在这里另写一套解析。
-    _router = GroupRouter(
-      sidecar: sidecar,
-      messageRepo: messageRepo,
-      resolveOwner: (owner) {
-        final candidate = factory.resolveCandidate(
-          owner.templateName,
-          overrides: owner.overrides,
-        );
-        return GroupRouterOwnerConfig(
-          model: candidate.resolved.model,
-          apiKey: candidate.provider.apiKey,
-          baseUrl: candidate.provider.baseUrl,
-          systemPrompt: candidate.resolved.systemPrompt,
-        );
-      },
-    );
-  }
+  });
 
   final ISidecar sidecar;
   final SessionRepository sessionRepo;
@@ -448,9 +453,6 @@ class GroupService {
   /// 成员轮**硬失败**（`step.status == 'failed'`）时的回调（发 `turn.failed`，
   /// 带 memberId；`forced_pass` / `forced_empty` 不走这里）。
   final void Function(String groupId, GroupSendStep step)? onTurnFailed;
-
-  /// 群主路由（`group-smart-routing` 任务 2.1）：无状态调用，不碰成员实例。
-  late final GroupRouter _router;
 
   /// 每个组共享一份成员视图装配器（公开原文行的解析结果跨成员复用）。
   final Map<String, GroupViewLoader> _loaders = {};
@@ -1196,6 +1198,11 @@ class GroupService {
       ..reactionStartCount = 0
       ..lastMemberId = null
       ..currentAgent = null
+      ..ownerRoundInFlight = false
+      ..waveMemberIds = const []
+      ..ownerRoundRanThisPlan = false
+      ..ownerRoundCapped = false
+      ..ownerRoundFailedThisPlan = false
       ..error = null
       ..loopStarted = false
       ..maxRounds = kDefaultMaxReactionRounds
@@ -1368,11 +1375,35 @@ class GroupService {
         forcedMemberIds: state.pendingForcedIds,
       );
       state.pendingForcedIds = const [];
+      if (state.cancelled) {
+        // 规划期间被取消（例如群主轮在途被 `_stopChain` 取消）：不记决策、不再起跑。
+        _cancelChain(state);
+        return;
+      }
+      if (state.ownerRoundCapped) {
+        state.status = 'completed';
+        state.stopReason = 'round_cap';
+        return;
+      }
       if (responders.isEmpty) {
+        // 群主轮跑过但这一波无人可跑：群主轮所在的一轮也要计 1（串行口径）。
+        if (state.ownerRoundRanThisPlan) state.rounds += 1;
+        if (state.ownerRoundFailedThisPlan) {
+          // 11.5/11.6：群主轮失败 ⇒ 本轮零接话，链 completed/no_members（不 failed）。
+          // 若队列里还有下一条触发，继续跑它（群主下一轮照常再试）。
+          if (state.queue.isNotEmpty) continue;
+          state.status = 'completed';
+          state.stopReason = 'no_members';
+          return;
+        }
         state.status = 'completed';
         state.stopReason = _plannedEmptyStopReason(state,
             lastRoundHadReplies: lastRoundHadReplies);
         return;
+      }
+      if (state.ownerRoundRanThisPlan) {
+        // 群主轮与这一波成员同属本轮（串行：群主轮所在的一轮计 1）——不再额外计。
+        state.ownerRoundRanThisPlan = false;
       }
 
       // ④ 再查上限：队列已在上面处理过，所以这里该报 round_cap 就是真的到顶。
@@ -1400,6 +1431,8 @@ class GroupService {
           mustRespond: target.forced,
           writeUserMessage: false,
         );
+        state.waveMemberIds = List<String>.unmodifiable(
+            state.waveMemberIds.where((id) => id != target.member.id));
         _addStep(
           state,
           _stepFor(
@@ -1410,9 +1443,13 @@ class GroupService {
             triggerSeq: triggerSeq,
           ),
         );
-        if (result.isFailed) {
+        if (result.isFailed && !target.groupRoute) {
           _failChain(state, result);
           return;
+        }
+        if (result.isFailed && target.groupRoute) {
+          // 群主轮失败只降级（决策已记 fallback），不把链标 failed。
+          continue;
         }
         if (result.isCancelled || state.cancelled) {
           _cancelChain(state);
@@ -1558,6 +1595,10 @@ class GroupService {
       );
       forcedIds = const [];
       state.pendingForcedIds = const [];
+      if (state.cancelled) {
+        // 规划期间被取消（路由轮在途被取消）：回到循环顶部，等全部在途收尾后标 cancelled。
+        continue;
+      }
 
       final toStart = <ReactionTarget>[];
       for (final target in responders) {
@@ -1582,11 +1623,12 @@ class GroupService {
             state: state,
             group: group,
             member: target.member,
-            source: 'reaction',
+            source: target.forced ? 'mention' : 'reaction',
             forced: target.forced,
             reactToSeq: currentTrigger,
             lastReactedSeq: lastReactedSeq,
             onPublicSeq: advanceTrigger,
+            groupRoute: target.groupRoute,
           );
         }
         continue;
@@ -1623,6 +1665,7 @@ class GroupService {
     required int? reactToSeq,
     required Map<String, int> lastReactedSeq,
     required void Function(int publicSeq, String authorId) onPublicSeq,
+    bool groupRoute = false,
   }) {
     if (!state.parallelRunningMemberIds.contains(member.id)) {
       state.parallelRunningMemberIds.add(member.id);
@@ -1638,15 +1681,38 @@ class GroupService {
           reaction: true,
           mustRespond: forced,
           writeUserMessage: false,
+          groupRoute: groupRoute,
         );
-        _addStep(
-          state,
-          _stepFor(member, source,
-              forced: forced, result: result, triggerSeq: reactToSeq),
-        );
+        final step = _stepFor(member, source,
+            forced: forced, result: result, triggerSeq: reactToSeq);
+        if (groupRoute && result.isFailed) {
+          // 群主失败是内部编排失败：只落 steps、不发 `turn.failed`（用户不需要看到）。
+          state.steps.add(step);
+        } else {
+          _addStep(state, step);
+        }
         if (result.isCancelled || state.cancelled) {
           // 取消由执行器循环统一收尾（它会把整链标 cancelled）。
           state.cancelled = true;
+          return;
+        }
+        if (groupRoute) {
+          // 群主合并轮：记决策 / selection / wave；群主的公开回复**不推进触发**
+          // （它是本波的一部分，触发由被点名成员的回复推进），避免自触发循环。
+          // 失败不记决策、不降级、不计入 failureCount（11.5/11.6）。
+          await _applyOwnerRoundResult(
+            state: state,
+            group: group,
+            owner: member,
+            members: await memberRepo.listByGroup(state.groupId),
+            triggerSeq: reactToSeq!,
+            result: result,
+            failure: null,
+            inputTokens: state.ownerRoundInputTokens,
+            outputTokens: state.ownerRoundOutputTokens,
+            model: state.ownerRoundModel,
+            lastReactedSeq: lastReactedSeq,
+          );
           return;
         }
         if (result.isFailed) {
@@ -1660,19 +1726,36 @@ class GroupService {
         }
       } catch (error) {
         // 成员轮抛出（工作区对齐 / 装配失败等）：同样只算该成员失败，不中止整链。
-        state.failureCount += 1;
-        _addStep(
-          state,
-          GroupSendStep(
-            memberId: member.id,
-            source: source,
-            status: 'failed',
-            triggerSeq: reactToSeq,
-            error: '$error',
-          ),
+        final step = GroupSendStep(
+          memberId: member.id,
+          source: source,
+          status: 'failed',
+          triggerSeq: reactToSeq,
+          error: '$error',
         );
+        if (groupRoute) {
+          state.steps.add(step);
+          await _applyOwnerRoundResult(
+            state: state,
+            group: group,
+            owner: member,
+            members: await memberRepo.listByGroup(state.groupId),
+            triggerSeq: reactToSeq!,
+            result: null,
+            failure: error,
+            inputTokens: 0,
+            outputTokens: 0,
+            model: '',
+            lastReactedSeq: lastReactedSeq,
+          );
+        } else {
+          state.failureCount += 1;
+          _addStep(state, step);
+        }
       } finally {
         if (reactToSeq != null) lastReactedSeq[member.id] = reactToSeq;
+        state.waveMemberIds = List<String>.unmodifiable(
+            state.waveMemberIds.where((id) => id != member.id));
         state.parallelRunningMemberIds.remove(member.id);
         state.inFlight.remove(gate.future);
         if (!gate.isCompleted) gate.complete();
@@ -1688,6 +1771,12 @@ class GroupService {
   /// 失败成员已由 steps 的 `failed` 步骤与 `turn.failed` 事件可辨（D5）。
   void _finishParallelQuiescent(_GroupExecutorState state) {
     state.status = 'completed';
+    if (state.ownerRoundFailedThisPlan) {
+      // 11.5/11.6：群主轮失败 ⇒ 本轮零接话、链 completed/no_members（不 failed、
+      // 不降级；steps 里已有 failed 步骤 + 核心日志）。
+      state.stopReason = 'no_members';
+      return;
+    }
     if (state.failureCount > 0 && state.successCount == 0) {
       state.status = 'failed';
       state.stopReason = 'failed';
@@ -1802,11 +1891,12 @@ class GroupService {
     return lastRoundHadReplies ? 'no_members' : 'all_passed';
   }
 
-  /// 规划一轮反应：有群主时先跑一次群主路由收窄候选，再调既有纯函数。
+  /// 规划一轮反应：有群主时先跑/启动**群主合并轮**（判断 + 发言同体），再用它给出的
+  /// `members`（过滤自点名后）收窄候选；mention 点名强制并入、排最前。
   ///
-  /// 顺序钉死（D3）：**路由 → 候选 = 路由选中 ∩ 既有规则 → mention 点名强制并入**。
-  /// 串行与并行两个执行器循环共用这一个入口，所以「并行规划也不绕过路由」是结构保证，
-  /// 不是两处各写一遍。
+  /// 串行：群主轮在规划里**同步**跑完（串行本就没有并行可破），随后本批成员照常跑，
+  /// 整批计 1 轮（群主轮所在的一轮计 1）。并行：群主轮作为**一个成员回合**起跑，
+  /// 完成时回填 selection/order，循环下一圈据此起跑被点名成员（不阻塞其他成员）。
   Future<List<ReactionTarget>> _planRoutedRound({
     required _GroupExecutorState state,
     required Session group,
@@ -1816,8 +1906,14 @@ class GroupService {
     required Map<String, int> lastReactedSeq,
     List<String> forcedMemberIds = const [],
   }) async {
+    state.ownerRoundRanThisPlan = false;
+    state.ownerRoundCapped = false;
+    if (state.routedTriggerSeq != triggerSeq) {
+      // 新触发：上一条触发的失败标记不带过来；同一条触发重规划时保留（零接话）。
+      state.ownerRoundFailedThisPlan = false;
+    }
     if (group.ownerMemberId == null) {
-      // 无群主：既有路径逐字不动（不建路由、不记 decision、候选不收窄）。
+      // 无群主：既有路径逐字不动（不建群主轮、不记 decision、候选不收窄）。
       state.routingSelection = null;
       state.routingOrder = const [];
       state.routedTriggerSeq = null;
@@ -1829,85 +1925,302 @@ class GroupService {
         forcedMemberIds: forcedMemberIds,
       );
     }
-    await _ensureRoutingForTrigger(
-      state: state,
-      group: group,
-      triggerSeq: triggerSeq,
-    );
-    return planReactionRound(
+    if (state.routedTriggerSeq != triggerSeq) {
+      final owner = _ownerOf(group, members);
+      if (owner == null) {
+        // 悬空群主（理论上不会发生：softRemove 同事务清空）：记 failed 步骤，
+        // **不降级全员**、不记决策；本轮零接话。
+        _recordOwnerFailureStep(
+          state: state,
+          ownerMemberId: group.ownerMemberId!,
+          source: 'reaction',
+          triggerSeq: triggerSeq,
+          error: '群主成员不在组里（可能已被移除）',
+        );
+        _markOwnerRoundFailure(
+          state: state,
+          triggerSeq: triggerSeq,
+          reason: '群主成员不在组里（可能已被移除）',
+        );
+        state.ownerRoundRanThisPlan = true;
+        return const [];
+      }
+      final ownerForced = forcedMemberIds.contains(owner.id);
+      if (state.waveMemberIds.isNotEmpty && !ownerForced) {
+        // wave 屏障：上一波还没跑完 ⇒ 群主下一轮先不起跑；成员（mention）照旧可起。
+        debugPrint('[AliasAgent] 群主轮等待 wave 收尾：group=${group.id} '
+            'triggerSeq=$triggerSeq pending=${state.waveMemberIds}');
+        return planReactionRound(
+          members: members,
+          triggerSeq: triggerSeq,
+          triggerAuthor: triggerAuthor,
+          lastReactedSeq: lastReactedSeq,
+          forcedMemberIds: forcedMemberIds,
+          allowedMemberIds: const <String>{},
+        );
+      }
+      if (state.parallel) {
+        if (state.ownerRoundInFlight) {
+          return planReactionRound(
+            members: members,
+            triggerSeq: triggerSeq,
+            triggerAuthor: triggerAuthor,
+            lastReactedSeq: lastReactedSeq,
+            forcedMemberIds: forcedMemberIds,
+            allowedMemberIds: const <String>{},
+          );
+        }
+        if (state.budgetExhausted || state.rounds >= state.maxRounds) {
+          // 群主轮也是成员启动：预算耗尽只停新启动（含群主轮）。
+          state.budgetExhausted = true;
+          return planReactionRound(
+            members: members,
+            triggerSeq: triggerSeq,
+            triggerAuthor: triggerAuthor,
+            lastReactedSeq: lastReactedSeq,
+            forcedMemberIds: forcedMemberIds,
+            allowedMemberIds: const <String>{},
+          );
+        }
+        state.ownerRoundInFlight = true;
+        return <ReactionTarget>[
+          ReactionTarget(member: owner, forced: ownerForced, groupRoute: true),
+          ...planReactionRound(
+            members: members,
+            triggerSeq: triggerSeq,
+            triggerAuthor: triggerAuthor,
+            lastReactedSeq: lastReactedSeq,
+            forcedMemberIds: forcedMemberIds,
+            allowedMemberIds: const <String>{},
+          ).where((target) => target.member.id != owner.id),
+        ];
+      }
+      // 串行：预算闸在起飞前（群主轮计 1）；规划里同步跑完群主轮。
+      if (state.rounds >= state.maxRounds) {
+        state.ownerRoundCapped = true;
+        return const [];
+      }
+      await _runOwnerRoundSerial(
+        state: state,
+        group: group,
+        owner: owner,
+        members: members,
+        triggerSeq: triggerSeq,
+        lastReactedSeq: lastReactedSeq,
+        forced: ownerForced,
+      );
+      state.ownerRoundRanThisPlan = true;
+      if (state.cancelled) return const [];
+      if (state.ownerRoundFailedThisPlan) return const [];
+    }
+    if (state.ownerRoundFailedThisPlan) {
+      // 失败标记只在「本触发」有效：本轮零接话（不跑任何成员、不降级）。
+      return const [];
+    }
+    final targets = planReactionRound(
       members: members,
       triggerSeq: triggerSeq,
       triggerAuthor: triggerAuthor,
       lastReactedSeq: lastReactedSeq,
       forcedMemberIds: forcedMemberIds,
       allowedMemberIds: state.routingSelection,
-      // 路由输出的顺序 = 起跑优先级（D2）；跟选中集合一起传下去。
+      // 群主输出的顺序 = 下一波起跑优先级；跟选中集合一起传下去。
       preferredOrder: state.routingOrder,
+    );
+    if (state.waveMemberIds.isNotEmpty) {
+      // 只保留**真正会起跑**的本波成员：不能起跑的（作者 / 已移除 / 已反应）从
+      // 屏障里剔除，避免群主永远等一个不会跑的人。
+      final waveTargets = <String>[
+        for (final target in targets)
+          if (state.waveMemberIds.contains(target.member.id)) target.member.id,
+      ];
+      state.waveMemberIds = List<String>.unmodifiable(waveTargets);
+    }
+    return targets;
+  }
+
+  GroupMember? _ownerOf(Session group, List<GroupMember> members) {
+    for (final member in members) {
+      if (member.id == group.ownerMemberId && !member.isRemoved) return member;
+    }
+    return null;
+  }
+
+  /// 群主轮失败：记 failed step（**不触发 turn.failed 事件**，用户不需要看到群主失败）。
+  void _recordOwnerFailureStep({
+    required _GroupExecutorState state,
+    required String ownerMemberId,
+    required String source,
+    required int triggerSeq,
+    required String error,
+  }) {
+    // 直接入 steps，不走 `_addStep`：后者会对 failed 步骤发 `turn.failed`，
+    // 而群主轮失败是**内部编排失败**（用户不需要看到告警）。steps 仍可归因。
+    state.steps.add(GroupSendStep(
+      memberId: ownerMemberId,
+      source: source,
+      status: 'failed',
+      triggerSeq: triggerSeq,
+      error: error,
+    ));
+  }
+
+  /// 群主轮失败收口（11.5/11.6）：零接话、不记决策、不降级；链 completed/no_members。
+  ///
+  /// 不产生 `routingDecisions`（没有决定可记；界面头部保持上一个状态、不撒谎）；
+  /// 只留 steps 的 failed 步骤 + 核心日志供排查。下一条触发群主照常再试。
+  void _markOwnerRoundFailure({
+    required _GroupExecutorState state,
+    required int triggerSeq,
+    required String reason,
+  }) {
+    debugPrint('[AliasAgent] 群主轮失败（$reason）：本轮零接话、不记决策、不降级；'
+        '链继续等下一条触发（组 "${state.groupId}" triggerSeq=$triggerSeq）');
+    state.ownerRoundFailedThisPlan = true;
+    state.ownerRoundInFlight = false;
+    state.routedTriggerSeq = triggerSeq;
+    // null = 没有决定（不是“群主选空”）；并行循环的“选空 ⇒ all_passed”分支因此不会
+    // 误吞失败态，交给 quiescent 的失败分支收 no_members。
+    state.routingSelection = null;
+    state.routingOrder = const [];
+    state.waveMemberIds = const [];
+  }
+
+  /// 串行分支：同步跑一轮群主合并轮（含失败降级），并落 step / 决策 / selection。
+  Future<void> _runOwnerRoundSerial({
+    required _GroupExecutorState state,
+    required Session group,
+    required GroupMember owner,
+    required List<GroupMember> members,
+    required int triggerSeq,
+    required Map<String, int> lastReactedSeq,
+    required bool forced,
+  }) async {
+    final Agent instance;
+    try {
+      instance = await ensureMemberAgent(owner);
+      await _alignMemberWorkspace(
+          group: group, member: owner, instance: instance);
+      await instance.assembleMemberView();
+    } catch (error) {
+      _recordOwnerFailureStep(
+        state: state,
+        ownerMemberId: owner.id,
+        source: forced ? 'mention' : 'reaction',
+        triggerSeq: triggerSeq,
+        error: '群主成员实例不可用：$error',
+      );
+      _markOwnerRoundFailure(
+        state: state,
+        triggerSeq: triggerSeq,
+        reason: '群主成员实例不可用：$error',
+      );
+      return;
+    }
+    final before = AgentMeteringSnapshot.of(instance.metering);
+    AgentRunResult? result;
+    Object? failure;
+    try {
+      result = await instance.send(
+        '',
+        writeUserMessage: false,
+        reaction: true,
+        groupRoute: true,
+        mustRespond: forced,
+      );
+    } catch (error) {
+      failure = error;
+    }
+    final after = AgentMeteringSnapshot.of(instance.metering);
+    final stepResult = result ??
+        AgentRunResult.failed(error: '$failure', metering: after);
+    final step = _stepFor(owner, forced ? 'mention' : 'reaction',
+        forced: forced, result: stepResult, triggerSeq: triggerSeq);
+    if (stepResult.isFailed) {
+      // 群主失败是内部编排失败：只落 steps、不发 `turn.failed`（用户不需要看到）。
+      state.steps.add(step);
+    } else {
+      _addStep(state, step);
+    }
+    await _applyOwnerRoundResult(
+      state: state,
+      group: group,
+      owner: owner,
+      members: members,
+      triggerSeq: triggerSeq,
+      result: result,
+      failure: failure,
+      inputTokens: after.inputTokens - before.inputTokens,
+      outputTokens: after.outputTokens - before.outputTokens,
+      model: instance.config.model,
+      lastReactedSeq: lastReactedSeq,
     );
   }
 
-  /// 为当前触发跑一次群主路由（同一触发只跑一次；决策记录进 `routingDecisions`）。
+  /// 群主合并轮完成后的统一收口：成功记决策/回填 selection；失败记 failed + 零接话。
   ///
-  /// 失败安全（D4）：路由**永不抛出**——调用失败 / 输出非法已经在 [GroupRouter] 内降级；
-  /// 这里再接一层 catch 兜住未预期异常（例如群主成员刚被并发移除），同样降级全员。
-  /// 链 MUST NOT 因路由失败阻塞或 `failed`。
-  Future<void> _ensureRoutingForTrigger({
+  /// 失败（11.5/11.6）：不产生 `routingDecisions`、不降级全员、本轮零接话；
+  /// 只留 steps 的 failed 步骤 + 核心日志，链 completed/no_members（不 failed）。
+  Future<void> _applyOwnerRoundResult({
     required _GroupExecutorState state,
     required Session group,
+    required GroupMember owner,
+    required List<GroupMember> members,
     required int triggerSeq,
+    required AgentRunResult? result,
+    required Object? failure,
+    required int inputTokens,
+    required int outputTokens,
+    required String model,
+    required Map<String, int> lastReactedSeq,
   }) async {
-    if (state.routedTriggerSeq == triggerSeq) return;
-    final allMembers = await memberRepo.listByGroup(state.groupId);
-    final activeMembers = [
-      for (final member in allMembers)
-        if (!member.isRemoved) member,
-    ];
-    GroupMember? owner;
-    for (final member in activeMembers) {
-      if (member.id == group.ownerMemberId) owner = member;
-    }
-    final allActiveIds = [for (final member in activeMembers) member.id];
-    GroupRoutingDecision decision;
-    if (owner == null) {
-      // 悬空群主（理论上不会发生：softRemove 同事务清空）。不静默跳过：记一条降级，
-      // 让界面显示「全员（降级）」，用户能看出编排没生效。
-      debugPrint('[AliasAgent] 群主路由降级（fallback）：组 "${group.id}" 的群主 '
-          '"${group.ownerMemberId}" 不在未移除成员里 ⇒ 降级为全员可反应');
-      decision = GroupRoutingDecision(
+    state.ownerRoundInFlight = false;
+    if (result != null && result.isCancelled) return; // 取消不记决策、也不算失败
+    if (state.cancelled) return;
+    final succeeded = result != null && !result.isFailed;
+    if (!succeeded) {
+      _markOwnerRoundFailure(
+        state: state,
         triggerSeq: triggerSeq,
-        ownerMemberId: group.ownerMemberId!,
-        selectedMemberIds: allActiveIds,
-        fallback: true,
-        reason: '群主成员不在组里（可能已被移除）：降级为全员可反应',
-        model: '',
+        reason: result?.error ?? '$failure',
       );
-    } else {
-      try {
-        decision = await _router.route(
-          group: group,
-          owner: owner,
-          allMembers: allMembers,
-          triggerSeq: triggerSeq,
-        );
-      } catch (error) {
-        // 兜底（任务 2.3 的链不阻塞判据）：未预期异常同样降级，不让链 failed。
-        debugPrint('[AliasAgent] 群主路由降级（fallback）：组 "${group.id}" '
-            'triggerSeq=$triggerSeq 路由异常=$error');
-        decision = GroupRoutingDecision(
-          triggerSeq: triggerSeq,
-          ownerMemberId: owner.id,
-          selectedMemberIds: allActiveIds,
-          fallback: true,
-          reason: '群主路由异常（降级为全员可反应）：$error',
-          model: '',
-        );
-      }
+      return;
     }
-    state.routingDecisions.add(decision);
+    final idByName = <String, String>{
+      for (final member in members) member.name: member.id,
+    };
+    final filtered = <String>[];
+    for (final name in result.routeNames ?? const <String>[]) {
+      final id = idByName[name];
+      if (id == null) continue; // 理论上不会：Agent 已按同一份名单校验过。
+      if (id == owner.id) {
+        // 自点名过滤（design D2）：群主说不说只由 pass 决定。
+        debugPrint('[AliasAgent] 群主把自己的名字写进 members，已忽略：'
+            'group=${group.id} triggerSeq=$triggerSeq');
+        continue;
+      }
+      if (!filtered.contains(id)) filtered.add(id);
+    }
+    debugPrint('[OBS] 群主合并轮：group=${group.id} triggerSeq=$triggerSeq '
+        'owner=${owner.name}（${owner.id}） pass=${result.reactionPassed} '
+        'public=${result.publicMessage?.seq} members=${result.routeNames} '
+        'filtered=$filtered model=$model in=$inputTokens out=$outputTokens');
+    state.routingDecisions.add(GroupRoutingDecision(
+      triggerSeq: triggerSeq,
+      ownerMemberId: owner.id,
+      selectedMemberIds: List<String>.unmodifiable(filtered),
+      fallback: false,
+      reason: filtered.isEmpty ? '群主判断无人需要回应（选空）' : null,
+      model: model,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+    ));
     state.routedTriggerSeq = triggerSeq;
-    state.routingSelection = decision.selectedMemberIds.toSet();
-    // 有序选择 = 起跑优先级（路由输出的顺序本身带语义，别丢）。
-    state.routingOrder = List<String>.unmodifiable(decision.selectedMemberIds);
+    state.routingSelection = filtered.toSet();
+    state.routingOrder = List<String>.unmodifiable(filtered);
+    state.waveMemberIds = List<String>.unmodifiable(filtered);
+    // 群主已经对这条触发做过反应（成功才记；失败时它按普通成员再跑）。
+    lastReactedSeq[owner.id] = triggerSeq;
   }
 
   void _addStep(_GroupExecutorState chain, GroupSendStep step) {
@@ -2050,6 +2363,7 @@ class GroupService {
     required bool writeUserMessage,
     String text = '',
     Agent? agent,
+    bool groupRoute = false,
   }) async {
     final instance = agent ?? await ensureMemberAgent(member);
     // 双保险的第二道：即时传播失败 / 上下文被别处改过时，成员轮开始前回正。
@@ -2075,12 +2389,23 @@ class GroupService {
       chain.runningAgents[member.id] = instance;
     }
     try {
+      final beforeMetering =
+          groupRoute ? AgentMeteringSnapshot.of(instance.metering) : null;
       final result = await instance.send(
         text,
         writeUserMessage: writeUserMessage,
         reaction: reaction,
         mustRespond: mustRespond,
+        groupRoute: groupRoute,
       );
+      if (groupRoute && chain != null && beforeMetering != null) {
+        final afterMetering = AgentMeteringSnapshot.of(instance.metering);
+        chain.ownerRoundInputTokens =
+            afterMetering.inputTokens - beforeMetering.inputTokens;
+        chain.ownerRoundOutputTokens =
+            afterMetering.outputTokens - beforeMetering.outputTokens;
+        chain.ownerRoundModel = instance.config.model;
+      }
       // 反应轮**也算真实发出**：`group.view` 必须返回它实际发出的那份上下文。
       final snapshot = instance.contextSnapshot;
       if (snapshot != null) _lastSnapshots[member.id] = snapshot;
@@ -2139,6 +2464,9 @@ class GroupService {
     if (chain == null || chain.status != 'running') return;
     chain.cancelled = true;
     chain.queue.clear();
+    // wave 屏障随停链清空（不让链等一个不会再跑的 wave）。
+    chain.waveMemberIds = const [];
+    chain.ownerRoundInFlight = false;
     final agents = <Agent>{
       ...chain.runningAgents.values,
       if (chain.currentAgent != null) chain.currentAgent!,

@@ -251,6 +251,14 @@ class FakeSidecar implements ISidecar {
   List<_FakeEvent> _eventsFor(String handle) =>
       _eventsByHandle.putIfAbsent(handle, () => <_FakeEvent>[]);
 
+  /// 按句柄排一个 thinking 事件（返工 2.3：路由决策行必须带上本轮的 thinking 块）。
+  ///
+  /// 与全局 [queueThinking] 的区别：某句柄有排队事件时只消费它自己的，所以
+  /// "这一个句柄的路由轮带 thinking" 必须用按句柄版本排队。
+  void queueThinkingFor(String handle, String json) {
+    _eventsFor(handle).add(_FakeEvent(type: 'thinking', json: json));
+  }
+
   /// 按句柄排一条 `group_react` 终态调用。
   void queueGroupReactFor(String handle,
       {required bool pass, String message = ''}) {
@@ -261,6 +269,23 @@ class FakeSidecar implements ISidecar {
         'id': 'group_react_${_eventsFor(handle).length}',
         'name': 'group_react',
         'input': {'pass': pass, 'message': message},
+      }),
+    ));
+  }
+
+  /// 按句柄排一条 `group_route` 终态调用（change `persistent-group-owner` 任务 2.1 / 3.1）。
+  ///
+  /// 与 [queueGroupReactFor] 同形态：路由轮的模型输出唯一来源就是它的 `members`
+  /// （路由轮**不解析正文**，所以这里只排 tool_use，不排 chunk）。
+  void queueGroupRouteFor(String handle,
+      {required List<String> members, bool pass = true, String message = ''}) {
+    _eventsFor(handle).add(_FakeEvent(
+      type: 'tool_call',
+      json: jsonEncode({
+        'type': 'tool_use',
+        'id': 'group_route_${_eventsFor(handle).length}',
+        'name': 'group_route',
+        'input': {'pass': pass, 'message': message, 'members': members},
       }),
     ));
   }

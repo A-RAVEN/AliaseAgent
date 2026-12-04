@@ -1,10 +1,16 @@
-// 群主与发言路由的**真实渲染**端到端（change `group-smart-routing` 任务 4.4）。
+// 群主与发言路由的**真实渲染**端到端（change `group-smart-routing` 任务 4.4；
+// change `persistent-group-owner` 任务 4.5 换轨）。
 //
 // 形态与 `group_reload.mjs` 一致：**真核心**（真 WebSocket / 真 SQLite / 真 `web/dist`
 // 页面）+ 本脚本自带的**假模型端点**（Anthropic 流式 SSE 的最小实现），因此：
-//   - 路由调用真的发生（真 Dart `GroupRouter` 装配请求、解析输出、记 `routingDecisions`）；
+//   - 路由轮真的发生（真 Dart Agent 在**群主成员实例**上发请求、解析 `group_route`、
+//     记 `routingDecisions`）；
 //   - 成员轮真的跑（假模型回 `group_react {pass:true}`）；
-//   - 页面上的「群主」徽标 / 「群主路由：乙、丙」/「全员（降级）」都是真实渲染。
+//   - 页面上的「群主」徽标 / 「群主路由：甲、丙」/「全员（降级）」都是真实渲染。
+//
+// **路由请求识别**（任务 4.5）：按**请求的 `tools` 含 `group_route`** 判定，不再匹配
+// 系统提示词文本 —— 路由轮的工具面被收窄到恰好 1 个工具（D3），所以该判据充分必要，
+// 且不会随指令措辞漂移（`kGroupRouteInstruction` 改文案后本脚本仍应全绿）。
 //
 // 隔离：`startRealCore` 把 USERPROFILE 指到临时目录（配置 / 数据库 / 日志 / 锁全在临时
 // 目录），端口 `--port 0` 交 OS 分配；绝不碰用户真实 `~/.aliasagent` 与正在跑的 16705。
@@ -13,7 +19,7 @@
 //   ① 初始：组设置区「群主：未设置」、无徽标、无路由指示；
 //   ② 点「设为群主」⇒ 发的 payload 是 `group.update {groupId, ownerMemberId: 乙}`，
 //      页面出现乙的「群主」徽标、组设置区变成「群主：乙」；
-//   ③ 发一条消息 ⇒ 路由选中乙丙 ⇒ 链活动显示「群主路由：乙、丙」；
+//   ③ 发一条消息 ⇒ 路由选中甲丙（乙是群主，写自己会被忽略）⇒ 链活动显示「群主路由：甲、丙」；
 //   ④ 让假模型对路由请求返回 500 ⇒ 下一条链显示「群主路由：全员（降级）」；
 //   ⑤ 点「取消群主」⇒ payload `ownerMemberId: null`，徽标与路由指示消失；
 //   ⑥ 链运行中群主入口禁用并显示可读原因。
@@ -62,7 +68,8 @@ const MEMBER_C = 'e2e-owner-c';
 
 /**
  * 模式：
- *   - `normal`：路由请求回 `{"react": ["乙","丙"]}`；成员请求回 `group_react {pass:true}`
+ *   - `normal`：路由请求回 `group_route {members: ["甲","丙"]}`；成员请求回
+ *     `group_react {pass:true}`
  *   - `routerFail`：路由请求回 HTTP 500（验可见降级）
  *   - `hold`：所有响应延迟 `delayMs` 才发（验「链运行中禁用」）
  */
@@ -80,8 +87,9 @@ function startFakeModel() {
       } catch {
         parsed = {};
       }
-      const system = String(parsed.system ?? '');
-      const isRouter = system.includes('你是本群的群主');
+      // 路由请求判据：请求的工具清单含 `group_route`（路由轮的 toolsJson 只含它）。
+      const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
+      const isRouter = tools.some((tool) => tool && tool.name === 'group_route');
       if (isRouter) state.routerCalls += 1;
       else state.memberCalls += 1;
 
@@ -99,11 +107,20 @@ function startFakeModel() {
         const send = (event) => response.write(`data: ${JSON.stringify(event)}\n\n`);
         send({ type: 'message_start', message: { usage: { input_tokens: 12, output_tokens: 1 } } });
         if (isRouter) {
-          send({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+          // 路由轮：结构化终态工具 `group_route`（结论只来自它的参数，绝不解析正文）。
+          send({
+            type: 'content_block_start',
+            index: 0,
+            content_block: { type: 'tool_use', id: 'toolu_e2e_route', name: 'group_route', input: {} },
+          });
           send({
             type: 'content_block_delta',
             index: 0,
-            delta: { type: 'text_delta', text: '{"react": ["乙", "丙"]}' },
+            delta: {
+              type: 'input_json_delta',
+              // 合并轮三必填：pass / message / members（群主这一轮不发言，只点名）。
+              partial_json: '{"pass":true,"message":"","members":["甲","丙"]}',
+            },
           });
         } else {
           send({
@@ -263,13 +280,18 @@ async function main() {
     // 页面发出的 `group.update` payload 必须抓到（判据以 payload 为准，不靠界面猜）。
     const cdp = await page.target().createCDPSession();
     await cdp.send('Network.enable');
+    const sentFrames = [];
     cdp.on('Network.webSocketFrameSent', ({ response }) => {
       try {
         const message = JSON.parse(response.payloadData);
+        if (message?.method) sentFrames.push(message);
         if (message?.method === 'group.update') updates.push(message.params);
       } catch {
         // 非 JSON 帧忽略。
       }
+    });
+    page.on('console', (message) => {
+      if (message.type() === 'error') pageErrors.push(`console: ${message.text()}`);
     });
 
     rpc = await Rpc.connect(core.wsUrl);
@@ -333,12 +355,31 @@ async function main() {
       `group.list 的 ownerMemberId 必须是乙：${ownerAfterSet.ownerMemberId}`,
     );
 
-    // ③ 发一条消息 ⇒ 真实路由（假模型回 {"react":["乙","丙"]}）⇒ 路由指示。
+    // ③ 发一条消息 ⇒ 真实路由（假模型回 group_route）⇒ 路由指示。
     await page.click('[data-testid="speaker-select"]');
     await page.select('[data-testid="speaker-select"]', '');
     await page.type('[data-testid="group-input"]', '只与乙丙负责的模块相关');
     await page.click('[data-testid="group-send"]');
-    await waitForText(page, '[data-testid="group-owner-routing"]', '群主路由：乙、丙');
+    // 先等链终态并打印归因：路由指示等不到时，这里有可归因现场。
+    const chainDeadline = Date.now() + 30000;
+    let chainAfterSend = await rpc.request('group.chain', { groupId: GROUP_ID });
+    while (
+      (chainAfterSend.status === 'running' || chainAfterSend.status === 'idle') &&
+      Date.now() < chainDeadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      chainAfterSend = await rpc.request('group.chain', { groupId: GROUP_ID });
+    }
+    log('链终态', {
+      status: chainAfterSend.status,
+      stopReason: chainAfterSend.stopReason,
+      error: chainAfterSend.error,
+    });
+    log('链决策', chainAfterSend.routingDecisions);
+    log('链步骤', chainAfterSend.steps);
+    log('页面发出的 RPC 帧（末 5 条）', sentFrames.slice(-5));
+    log('页面错误', pageErrors);
+    await waitForText(page, '[data-testid="group-owner-routing"]', '群主路由：甲、丙');
     const routingText = await textOf(page, '[data-testid="group-owner-routing"]');
     log('路由指示', routingText);
     const chainAfterRoute = await rpc.request('group.chain', { groupId: GROUP_ID });

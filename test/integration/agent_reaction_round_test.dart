@@ -332,27 +332,36 @@ void main() {
     await env.harness.dispose();
   });
 
-  test('缺 group_react 重试超限 ⇒ failed missing_group_react（保留可失败性）', () async {
+  test('12.4 非法 group_react ⇒ is_error tool_result 极简一行；第 2 次合法成功', () async {
     final env = await setUpMember();
-    // 首次 + kMaxGroupReactRetries 次重试，全都不调用工具。
-    for (var i = 0; i <= kMaxGroupReactRetries; i++) {
-      env.harness.queueFinal('第 $i 次仍然没有调用工具');
-    }
+    _queueRawReact(env.harness, {'pass': 'true', 'message': ''});
+    env.harness.queueReact(pass: false, message: '重试后的合法内容');
     final result = await env.agent
         .send('', writeUserMessage: false, reaction: true);
-    final sends = env.harness.support.sidecar.sendRequests
+    final requests = env.harness.support.sidecar.sendRequests
         .where((request) => request.handle == env.agent.handle)
-        .length;
-    final rows =
-        await env.harness.support.messageRepo.queryBySession(env.groupId);
+        .toList();
+    final second =
+        (jsonDecode(requests[1].messagesJson) as List)
+            .cast<Map<String, dynamic>>();
+    final toolResults = [
+      for (final message in second)
+        if (message['content'] is List)
+          for (final block in (message['content'] as List))
+            if (block is Map && block['type'] == 'tool_result') block,
+    ];
     // ignore: avoid_print
-    print('[OBS] 超限 status=${result.status} error=${result.error} 请求数=$sends');
-    expect(result.isFailed, isTrue);
-    expect(result.error, kMissingGroupReactError);
-    expect(sends, 1 + kMaxGroupReactRetries,
-        reason: '初始请求 + 上限次数的纠正重试，超过就 failed');
-    expect(rows.where((row) => row.author == env.memberId), isEmpty,
-        reason: '超限失败不写公开行');
+    print('[OBS] 12.4 非法重试 status=${result.status} '
+        'tool_results=$toolResults');
+    expect(result.isCompleted, isTrue);
+    expect(result.publicMessage!.content, '重试后的合法内容');
+    expect(toolResults, hasLength(1));
+    expect(toolResults.single['is_error'], isTrue);
+    final content = '${toolResults.single['content']}';
+    expect(content, contains('修正后重新调用 group_react'));
+    expect(content, isNot(contains('\n')));
+    expect(requests[1].messagesJson, isNot(contains('你没有正确调用')),
+        reason: '不得再追加纠正提示词文本块');
     await env.harness.dispose();
   });
 
@@ -370,17 +379,22 @@ void main() {
     await env.harness.dispose();
   });
 
-  test('参数非法重试超限 ⇒ failed invalid_group_react', () async {
+  test('12.4 无上限：连续 4 次非法后第 5 次合法 ⇒ 成功', () async {
     final env = await setUpMember();
-    for (var i = 0; i <= kMaxGroupReactRetries; i++) {
+    for (var i = 0; i < 4; i++) {
       _queueRawReact(env.harness, {'pass': i, 'message': i});
     }
+    env.harness.queueReact(pass: false, message: '第 5 次终于合法');
     final result = await env.agent
         .send('', writeUserMessage: false, reaction: true);
+    final sends = env.harness.support.sidecar.sendRequests
+        .where((request) => request.handle == env.agent.handle)
+        .length;
     // ignore: avoid_print
-    print('[OBS] 非法超限 status=${result.status} error=${result.error}');
-    expect(result.isFailed, isTrue);
-    expect(result.error, kInvalidGroupReactError);
+    print('[OBS] 12.4 无上限 status=${result.status} 请求数=$sends');
+    expect(sends, 5, reason: '无上限：4 次非法后第 5 次仍必须继续');
+    expect(result.isCompleted, isTrue);
+    expect(result.publicMessage!.content, '第 5 次终于合法');
     await env.harness.dispose();
   });
 
@@ -420,58 +434,51 @@ void main() {
     await env.harness.dispose();
   });
 
-  test('缺 group_react 重试超限 ⇒ failed missing_group_react 且不写公开行', () async {
+  test('12.4 纯文本轮：每轮追加「请以 group_react 收尾。」，3 次后交卷', () async {
     final env = await setUpMember();
-    for (var i = 0; i <= kMaxGroupReactRetries; i++) {
+    for (var i = 0; i < 3; i++) {
       env.harness.queueFinal('我觉得这里可以直接说，但我没调用工具');
     }
+    env.harness.queueReact(pass: true, message: '');
     final result = await env.agent
         .send('', writeUserMessage: false, reaction: true);
+    final requests = env.harness.support.sidecar.sendRequests
+        .where((request) => request.handle == env.agent.handle)
+        .toList();
     final rows =
         await env.harness.support.messageRepo.queryBySession(env.groupId);
     // ignore: avoid_print
-    print('[OBS] status=${result.status} error=${result.error} '
-        'reactionPassed=${result.reactionPassed}');
-    expect(result.isFailed, isTrue);
-    expect(result.error, kMissingGroupReactError);
+    print('[OBS] 12.4 纯文本提醒 status=${result.status} 请求数=${requests.length}');
+    expect(requests.length, 4);
+    for (var i = 1; i < requests.length; i++) {
+      expect(requests[i].messagesJson, contains('请以 group_react 收尾。'));
+    }
+    expect(result.isCompleted, isTrue);
     expect(result.publicMessage, isNull);
     expect(rows.where((row) => row.author == env.memberId), isEmpty,
-        reason: '缺工具不写公开行，也不写公开 Error 行');
+        reason: '提醒与纯文本都不落库、不写公开行');
     await env.harness.dispose();
   });
 
-  test('参数非法重试超限 ⇒ failed invalid_group_react（不回退文本匹配）', () async {
+  test('12.4 同一轮多次调用 ⇒ 每个调用收 is_error tool_result；后续合法成功', () async {
     final env = await setUpMember();
-    for (var i = 0; i <= kMaxGroupReactRetries; i++) {
-      _queueRawReact(env.harness, {'pass': 'true', 'message': ''});
-    }
+    env.harness.support.sidecar
+        .queueGroupReact(pass: true, message: '');
+    env.harness.support.sidecar
+        .queueGroupReact(pass: false, message: '又说一句');
+    env.harness.support.sidecar.queueDone(inputTokens: 1, outputTokens: 1);
+    env.harness.queueReact(pass: true, message: '');
     final result = await env.agent
         .send('', writeUserMessage: false, reaction: true);
-    final rows =
-        await env.harness.support.messageRepo.queryBySession(env.groupId);
+    final requests = env.harness.support.sidecar.sendRequests
+        .where((request) => request.handle == env.agent.handle)
+        .toList();
+    expect(requests.length, 2, reason: '多次调用只回错误，不 failed；下一次合法即完成');
+    expect(requests[1].messagesJson, contains('is_error'));
+    expect(requests[1].messagesJson, contains('修正后重新调用 group_react'));
+    expect(result.isCompleted, isTrue);
     // ignore: avoid_print
-    print('[OBS] status=${result.status} error=${result.error}');
-    expect(result.isFailed, isTrue);
-    expect(result.error, kInvalidGroupReactError);
-    expect(rows.where((row) => row.author == env.memberId), isEmpty);
-    await env.harness.dispose();
-  });
-
-  test('同一轮多次调用重试超限 ⇒ failed invalid_group_react', () async {
-    final env = await setUpMember();
-    for (var i = 0; i <= kMaxGroupReactRetries; i++) {
-      env.harness.support.sidecar
-          .queueGroupReact(pass: true, message: '');
-      env.harness.support.sidecar
-          .queueGroupReact(pass: false, message: '又说一句');
-      env.harness.support.sidecar.queueDone(inputTokens: 1, outputTokens: 1);
-    }
-    final result = await env.agent
-        .send('', writeUserMessage: false, reaction: true);
-    expect(result.isFailed, isTrue);
-    // ignore: avoid_print
-    print('[OBS] 多次调用的错误=${result.error}');
-    expect(result.error, kInvalidGroupReactError);
+    print('[OBS] 12.4 多次调用 status=${result.status} reactionPassed=${result.reactionPassed}');
     await env.harness.dispose();
   });
 

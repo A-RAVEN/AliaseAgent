@@ -28,23 +28,19 @@ const String kMissingGroupReactError = 'missing_group_react';
 /// `group_react` 参数非法 / 同一轮多次调用时的可归因错误。
 const String kInvalidGroupReactError = 'invalid_group_react';
 
-/// 反应轮结构化调用不合规时的**纠正重试上限**（R.11）。
-///
-/// 依据：用户 2026-11-23 拍板「模型没调 group_react 时像工具失败那样回一条警告要求
-/// 它重来」，并建议上限 2。一次纠正覆盖「漏调用」，第二次覆盖「先口头答应、下一轮
-/// 才补调用」；再往上只是重复烧 token 而不增加信息。它是**产品常量**，不是配置键；
-/// 计数按成员轮（一次 `Agent.send`）累计，超限才 failed。
-const int kMaxGroupReactRetries = 2;
+/// 纯文本轮（没有调用任何工具）时追加的一句话提醒（12.4；不落库、无上限）。
+const String kGroupReactReminder = '请以 group_react 收尾。';
 
-/// 缺失 / 非法调用后追加给模型的纠正消息（类比工具错误反馈）。
+/// 非法 `group_react` 调用的**工具错误返回值**（极简一行，不复述 schema）。
 ///
-/// 用 user 轮文本回给模型，明确「本轮必须调用一次」「参数形状」「pass 两种含义」，
-/// 并禁止用正文代替 / 写元话术。它**不写库**，只存在于本次模型循环的请求上下文里。
-String groupReactCorrectionPrompt(String error) =>
-    '你没有正确调用 group_react 工具（$error）。本轮必须调用 group_react 恰好一次，'
-    '参数为 {"pass": boolean, "message": string}：pass=true 表示沉默（不写公开内容），'
-    'pass=false 表示发言且 message 是唯一会公开的内容。请重新调用 group_react 表达'
-    '本轮决定；不要用正文代替，也不要写「我 PASS」「我不发言」这类元话术。';
+/// 错误走返回值（12.4）：原因 + 重调；模型像处理普通工具错误一样自行重试。
+String groupReactErrorResult(String error) {
+  final reason = error
+      .replaceFirst(RegExp(r'^invalid_group_react：'), '')
+      .replaceAll('\n', ' ')
+      .trim();
+  return '$reason；修正后重新调用 group_react。';
+}
 
 /// `group_react` 的工具定义（`input_schema {pass: boolean, message: string}`）。
 ///
@@ -271,16 +267,24 @@ List<String> parseMentionedMemberIds(
 
 /// 一个可反应成员 + 它这一轮是不是被强制（`@mention` / speaker 强制轮）。
 class ReactionTarget {
-  const ReactionTarget({required this.member, required this.forced});
+  const ReactionTarget({
+    required this.member,
+    required this.forced,
+    this.groupRoute = false,
+  });
 
   final GroupMember member;
 
   /// true = 这一轮必须实质回应（被 `@` 点名，或开启态被 speaker 点名）。
   final bool forced;
 
+  /// true = 这一轮是**群主合并轮**（终态工具 `group_route`，判断与发言同体）。
+  final bool groupRoute;
+
   @override
   String toString() =>
-      'ReactionTarget(${member.name}/${member.id}, forced=$forced)';
+      'ReactionTarget(${member.name}/${member.id}, forced=$forced, '
+      'groupRoute=$groupRoute)';
 }
 
 /// 规划一个反应轮：**谁该对 `triggerSeq` 这条公开消息反应，按什么顺序跑**。

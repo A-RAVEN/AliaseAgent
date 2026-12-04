@@ -25,6 +25,7 @@ import 'database_service.dart';
 import 'group_member_context.dart';
 import 'group_prompts.dart';
 import 'group_reaction.dart';
+import 'group_router.dart';
 import 'group_view_loader.dart';
 import 'logging.dart';
 import 'mcp/mcp_manager.dart';
@@ -167,6 +168,7 @@ class AgentRunResult {
     this.error,
     this.publicMessage,
     this.reactionPassed = false,
+    this.routeNames,
   });
 
   /// 整轮自然结束；[finalText] 只来自没有工具调用的最终模型轮。
@@ -175,12 +177,14 @@ class AgentRunResult {
     required AgentMeteringSnapshot metering,
     Message? publicMessage,
     bool reactionPassed = false,
+    List<String>? routeNames,
   }) : this._(
           status: AgentRunStatus.completed,
           metering: metering,
           finalText: finalText,
           publicMessage: publicMessage,
           reactionPassed: reactionPassed,
+          routeNames: routeNames,
         );
 
   /// 失败并带可归因错误文本。
@@ -218,6 +222,12 @@ class AgentRunResult {
   /// 普通轮（含关闭态纯 speaker）恒为 false：它们不注入 `group_react`、不做这套判定，
   /// `[PASS]` 在这些轮里只是普通正文。
   final bool reactionPassed;
+
+  /// **路由轮**的结论（change `persistent-group-owner` D2）：选中的成员**显示名**，
+  /// 有序 = 起跑优先级；`[]` = 群主判断无人需要回应（合法）。
+  ///
+  /// 只有 `routing: true` 的成功轮非空（其它轮恒为 null，别用空表冒充"没有路由"）。
+  final List<String>? routeNames;
 
   bool get isCompleted => status == AgentRunStatus.completed;
   bool get isFailed => status == AgentRunStatus.failed;
@@ -715,13 +725,28 @@ class Agent {
   ///     私有工具行照常落库；[AgentRunResult.publicMessage] / `reactionPassed`
   ///     把这件事带回调用方（组服务据此记 `passed` / `forced_pass` / `empty` /
   ///     `forced_empty`）。
+  ///
+  /// [groupRoute]：**群主合并轮**（change `persistent-group-owner` D1 / D3）。
+  /// 必须与 `reaction: true` 同时使用：本轮是群主作为普通成员的一轮反应，但终态控制
+  /// 工具换成 `group_route`（三必填 `pass` / `message` / `members`）——
+  ///   - 工具面 = 该成员生效工具 + `group_route`（**不注入** `group_react`）；
+  ///   - `pass` / `message` 语义与 `group_react` 完全一致（沉默 / 公开 message）；
+  ///   - `members` 由 [AgentRunResult.routeNames] 带回（有序显示名；自点名过滤留给调度方）；
+  ///   - 非法调用 ⇒ 该次调用收 `is_error` tool_result（极简一行）；纯文本轮追加
+  ///     「请以 group_route 收尾。」；**无上限**，轮只在有效交卷或用户取消时结束；
+  ///     工具轮先执行（先干活再交卷）；**绝不解析正文**；不写私有决策行。
   Future<AgentRunResult> send(String text,
       {List<String> attachments = const [],
       bool writeUserMessage = true,
       bool reaction = false,
-      bool mustRespond = false}) async {
+      bool mustRespond = false,
+      bool groupRoute = false}) async {
     if (_disposed) throw AgentDisposedException(sessionId);
     if (_retiring) throw AgentRetiredException(sessionId, agentTypeName);
+    if (groupRoute && !reaction) {
+      // 合并轮是反应轮的一种形态：没有 reaction 就没有反应语义与预算口径。
+      throw ArgumentError('groupRoute: true 必须与 reaction: true 同时使用（合并轮=反应轮形态）');
+    }
     if (_streaming) {
       // 实例正忙：这次调用没有开始，也没有产生任何消息。
       return AgentRunResult.busy(metering: _meteringSnapshot());
@@ -741,7 +766,8 @@ class Agent {
         attachments: attachments,
         writeUserMessage: writeUserMessage,
         reaction: reaction,
-        mustRespond: mustRespond);
+        mustRespond: mustRespond,
+        groupRoute: groupRoute);
     _registerRound(round);
     return await round;
   }
@@ -752,6 +778,7 @@ class Agent {
     bool writeUserMessage = true,
     bool reaction = false,
     bool mustRespond = false,
+    bool groupRoute = false,
   }) async {
     final epoch = ++_requestEpoch;
     if (writeUserMessage) {
@@ -794,6 +821,7 @@ class Agent {
         epoch: epoch,
         reaction: reaction,
         mustRespond: mustRespond,
+        groupRoute: groupRoute,
       );
     } catch (e, st) {
       // 未预期异常（例如写库失败）不许把流式标记永远留在 true，也不许当成空成功；
@@ -815,6 +843,21 @@ class Agent {
     final names = await provider();
     if (names.isEmpty) return null;
     return '本群成员：${names.join('、')}。你是「${self.displayName}」。';
+  }
+
+  /// 当前群成员**显示名**列表（群主合并轮的名单源；与系统提示词名单段同源、每轮现读）。
+  ///
+  /// 读不到时返回空表并留一行日志：合并轮校验会因此把任何名字判非法 ⇒ 纠正重试 ⇒
+  /// 可见降级全员（不静默放行一个没校验过的选择）。
+  Future<List<String>> _groupRosterNames() async {
+    final provider = groupRosterProvider;
+    if (provider == null) return const [];
+    try {
+      return await provider();
+    } catch (error) {
+      debugPrint('[AliasAgent] 群主轮读取成员名单失败：$error');
+      return const [];
+    }
   }
 
   /// 本轮的工作区段（change `custom-workspace` design D5）。
@@ -910,6 +953,115 @@ class Agent {
     );
   }
 
+  /// 群主合并轮的结构化收尾（change `persistent-group-owner` D1 / D2 / D7）。
+  ///
+  /// `pass=true` 或 `message` 为空 ⇒ 群主本轮不产生公开行（沉默 / 空）；
+  /// 否则写一条**公开** assistant 行（内容 = `message`；组成员的公开行只存正文，
+  /// tool_calls / thinking 为 NULL）。`members` 由 `routeNames` 带回，**自点名过滤
+  /// 与归因由调度方做**。MUST NOT 再写私有决策行。
+  Future<AgentRunResult> _finishOwnerRound({
+    required GroupRouteParse decision,
+    required int epoch,
+    required int inputTokens,
+    required int outputTokens,
+  }) async {
+    final names = List<String>.unmodifiable(decision.names);
+    final message = decision.message;
+    final silent = decision.pass || message.trim().isEmpty;
+    Message? publicMessage;
+    if (!silent) {
+      final isGroupMember = member != null;
+      final assistantMsg = await messageRepo.insert(
+        sessionId: sessionId,
+        role: 'assistant',
+        content: message,
+        // 组成员的公开行只存正文（与 `_finishStructuredReaction` 同口径）。
+        toolCallsJson: null,
+        thinkingJson: null,
+        tokenCount: inputTokens,
+        outputTokenCount: outputTokens,
+        author: member?.memberId,
+        visibility: Message.visibilityPublic,
+      );
+      await sessionRepo.touch(sessionId);
+      if (isGroupMember) {
+        await assembleMemberView();
+      } else {
+        _history.add(assistantMsg);
+      }
+      callbacks.onAssistantMessage?.call(assistantMsg, true);
+      publicMessage = assistantMsg;
+    }
+    if (!_isActive(epoch)) return _cancelledRun();
+    _endStreaming();
+    _maybeScheduleBackgroundFold();
+    return AgentRunResult.completed(
+      finalText: silent ? '' : message,
+      metering: _meteringSnapshot(),
+      publicMessage: publicMessage,
+      reactionPassed: decision.pass,
+      routeNames: names,
+    );
+  }
+
+  /// 危险区守卫 v2（change `persistent-group-owner` D8）。
+  ///
+  /// 思考模式下，**最后一条 user 消息之后的整段 assistant 连续段**里每一条
+  /// assistant 都必须带 thinking 块（实证：P1 `[纯文本, THINK]`⇒400 / P2 `[THINK, THINK]`
+  /// ⇒200 / P3 `[THINK, 纯文本]`⇒400 / P4 `[纯文本]`⇒400）。对本段内每一条无 thinking 的
+  /// assistant 行**改写为 user 角色注记**（内容原样保留、DB 不动、逐行日志）——
+  /// 不丢弃（丢弃会让模型看不到自己刚说的话）。尾段之外的历史与带 thinking 的行不动。
+  /// 极端：请求里没有任何 user 消息 ⇒ 原样发送并留日志（发空 / 全 assistant 更非法）。
+  List<Map<String, dynamic>> _guardPoisonedAssistantTail({
+    required List<Map<String, dynamic>> apiMessages,
+    required List<Message> sourceMessages,
+    required bool thinkingEnabled,
+  }) {
+    if (!thinkingEnabled || apiMessages.isEmpty) return apiMessages;
+    if (!apiMessages.any((message) => message['role'] == 'user')) {
+      debugPrint('[AliasAgent] 危险区守卫：请求没有任何 user 消息（极端形态），原样发送');
+      return apiMessages;
+    }
+    var lastUserIndex = -1;
+    for (var i = 0; i < apiMessages.length; i++) {
+      if (apiMessages[i]['role'] == 'user') lastUserIndex = i;
+    }
+    if (lastUserIndex >= apiMessages.length - 1) return apiMessages;
+    var changed = false;
+    final out = <Map<String, dynamic>>[];
+    out.addAll(apiMessages.sublist(0, lastUserIndex + 1));
+    for (var i = lastUserIndex + 1; i < apiMessages.length; i++) {
+      final message = apiMessages[i];
+      if (message['role'] != 'assistant') {
+        out.add(message);
+        continue;
+      }
+      final content = message['content'];
+      final blocks = content is List ? content : const <dynamic>[];
+      final hasThinking = blocks.any(
+          (block) => block is Map && block['type'] == 'thinking');
+      if (hasThinking) {
+        out.add(message);
+        continue;
+      }
+      final text = content is List
+          ? blocks
+              .whereType<Map>()
+              .map((block) => '${block['text'] ?? ''}')
+              .join()
+          : '$content';
+      final seq = i < sourceMessages.length ? sourceMessages[i].seq : null;
+      debugPrint('[AliasAgent] 危险区守卫：尾段第 ${i - lastUserIndex} 条 assistant 无 thinking，'
+          '改写为 user 注记（DB 不动）——seq=${seq ?? "(未知)"}，正文=$text');
+      out.add({
+        'role': 'user',
+        'content': '（系统注：这是你刚才的公开发言，原样保留）\n$text',
+      });
+      changed = true;
+    }
+    return changed ? out : apiMessages;
+  }
+
   bool _isActive(int epoch) => !_disposed && _cancelledEpoch < epoch;
 
   /// 本实例当前的计量快照（结果里用不可变副本，不带可变引用出去）。
@@ -987,6 +1139,7 @@ class Agent {
     required int epoch,
     bool reaction = false,
     bool mustRespond = false,
+    bool groupRoute = false,
   }) async {
     final baseUrl = _provider.baseUrl.isNotEmpty
         ? _provider.baseUrl
@@ -1015,13 +1168,13 @@ class Agent {
     // 实际发送的工具定义 = 本实例生效配置 ∩ 工具目录；未知名字在这里显式失败（
     // 创建路径已经校验过一次，这里保持同一判据，避免绕过目录）。
     //
-    // 反应轮额外注入**终态控制工具** `group_react`（change `group-reactive-mode`
-    // R.10 / design D5）：它不进工具目录、不写 tool 行，模型循环拦截它并结束本轮。
-    // 普通轮（单会话 / 关闭态纯 speaker / 非反应轮）的工具清单逐字不变。
+    // 反应轮额外注入**终态控制工具**（change `group-reactive-mode` R.10 / design D5）：
+    // 普通成员轮 = `group_react`；群主合并轮 = `group_route`（三必填；判断与发言同体）。
+    // 两者都不进工具目录、不写 tool 行，模型循环拦截并结束本轮；普通轮逐字不变。
     final effectiveToolDefinitions = reaction
         ? <Map<String, dynamic>>[
             ...toolDefinitions,
-            kGroupReactToolDefinition,
+            groupRoute ? kGroupRouteToolDefinition : kGroupReactToolDefinition,
           ]
         : toolDefinitions;
     final toolsJson = jsonEncode(effectiveToolDefinitions);
@@ -1092,46 +1245,115 @@ class Agent {
     final allTurnToolCalls = <Map<String, dynamic>>[];
     final projectionMessageCount = apiMessages.length;
 
-    /// R.11：结构化调用不合规时，把模型这一轮的内容与纠正要求追加进请求上下文，
-    /// **类似工具执行失败后的错误反馈**，然后重新请求（不写库、不产生公开行）。
-    var reactRetries = 0;
-    void appendGroupReactCorrection({
+    /// 12.4：结构化调用不合规时，把被拒的 `group_react` 调用按工具协议回显，并给每个
+    /// `tool_use` 紧跟同 id 的 `is_error` `tool_result`（内容极简一行）。**不再追加
+    /// 纠正提示词文本块**、不再计数、无上限；模型像处理普通工具错误一样自行重试。
+    void appendGroupReactErrorResult({
       required String error,
-      required String turnText,
       required List<Map<String, dynamic>> calls,
     }) {
       final blocks = <Map<String, dynamic>>[];
-      if (turnText.trim().isNotEmpty) {
-        blocks.add({'type': 'text', 'text': turnText});
-      }
-      for (final call in calls) {
+      final toolResults = <Map<String, dynamic>>[];
+      for (var i = 0; i < calls.length; i++) {
+        final call = calls[i];
+        final id = (call['id'] as String?) ?? 'group_react_call_$i';
         blocks.add({
           'type': call['type'] ?? 'tool_use',
-          'id': call['id'] ?? 'group_react_retry_$reactRetries',
+          'id': id,
           'name': kGroupReactToolName,
           'input': call['input'] ?? <String, dynamic>{},
         });
-      }
-      if (blocks.isEmpty) {
-        blocks.add({'type': 'text', 'text': '（本轮没有调用任何工具）'});
-      }
-      apiMessages
-        ..add({'role': 'assistant', 'content': blocks})
-        ..add({
-          'role': 'user',
-          'content': groupReactCorrectionPrompt(error),
+        toolResults.add({
+          'type': 'tool_result',
+          'tool_use_id': id,
+          'is_error': true,
+          'content': groupReactErrorResult(error),
         });
+      }
+      if (blocks.isEmpty) return;
+      apiMessages.add({'role': 'assistant', 'content': blocks});
+      apiMessages.add({'role': 'user', 'content': toolResults});
+    }
+
+    /// 群主合并轮的纠正回投（change `persistent-group-owner` D2）。
+    ///
+    /// 被拒的 `group_route` 调用会回显，但**必须**按工具协议紧跟同 id 的
+    /// 群主合并轮的**错误返回值**（12.1）：被拒的 `group_route` 调用按工具协议回显，
+    /// 并给每个 `tool_use` 紧跟同 id 的 `is_error` `tool_result`（极简一行，不复述
+    /// schema）；不再追加纠正提示词文本块，也不计数——模型像处理普通工具错误一样重试。
+    /// 群主轮不合规/失败时的**响应形态现场**（change `persistent-group-owner` 11.1/11.2）。
+    ///
+    /// 用户群实测：负载下模型拿工具干活、正文收尾却不调用 `group_route`，只看到
+    /// `missing_group_route` 无法归因。这里记：收尾类型（正文/工具/空）、正文前 200 字符、
+    /// 本轮已发生的工具调用名单、`group_route` 次数与可归因错误。**脱敏**：不含 system
+    /// prompt、不含 API key，只截模型输出与本轮工具名。
+    void logRouteResponseShape({
+      required String error,
+      required String turnText,
+      required List<Map<String, dynamic>> turnToolCalls,
+      required List<Map<String, dynamic>> allTurnToolCalls,
+      required List<Map<String, dynamic>> routeCalls,
+    }) {
+      final preview = turnText.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final clipped =
+          preview.length <= 200 ? preview : '${preview.substring(0, 200)}…';
+      final toolNames = <String>[
+        for (final call in [...allTurnToolCalls, ...turnToolCalls])
+          '${call['toolName'] ?? call['name'] ?? '?'}',
+      ];
+      final ending = turnToolCalls.isNotEmpty
+          ? '工具'
+          : (preview.isEmpty ? '空' : '正文');
+      debugPrint('[AliasAgent] 群主轮响应形态：收尾=$ending；'
+          '正文前200=「$clipped」；工具=[${toolNames.join(',')}]；'
+          'group_route 调用=${routeCalls.length} 次；错误=$error');
+    }
+    void appendGroupRouteErrorResult({
+      required String error,
+      required List<Map<String, dynamic>> routeCalls,
+      required List<String> rosterNames,
+    }) {
+      final blocks = <Map<String, dynamic>>[];
+      final toolResults = <Map<String, dynamic>>[];
+      for (var i = 0; i < routeCalls.length; i++) {
+        final call = routeCalls[i];
+        final id = (call['id'] as String?) ?? 'group_route_call_$i';
+        blocks.add({
+          'type': call['type'] ?? 'tool_use',
+          'id': id,
+          'name': kGroupRouteToolName,
+          'input': call['input'] ?? <String, dynamic>{},
+        });
+        toolResults.add({
+          'type': 'tool_result',
+          'tool_use_id': id,
+          'is_error': true,
+          'content': groupRouteErrorResult(error, rosterNames),
+        });
+      }
+      if (blocks.isEmpty) return;
+      apiMessages.add({'role': 'assistant', 'content': blocks});
+      apiMessages.add({'role': 'user', 'content': toolResults});
     }
 
     var turn = 0;
     while (true) {
       if (!_isActive(epoch)) return _cancelledRun();
-      final messagesJson = jsonEncode(apiMessages);
+      // 危险区守卫 v2：思考开启时，「最后一条 user 之后的整段 assistant 连续段」里
+      // 每条无 thinking 的 assistant 都改写为 user 注记（不丢弃、DB 不动）。
+      final guardedMessages = _guardPoisonedAssistantTail(
+        apiMessages: apiMessages,
+        sourceMessages: messages,
+        thinkingEnabled: roundThinking.mode != 'disabled',
+      );
+      final messagesJson = jsonEncode(guardedMessages);
 
       var turnText = '';
       final turnToolCalls = <Map<String, dynamic>>[];
-      // R.10：本轮的 `group_react` 终态调用（被拦截，不进工具执行器、不写 tool 行）。
+      // 终态控制工具（被拦截，不进工具执行器、不写 tool 行）：
+      // 普通成员轮是 `group_react`，群主合并轮是 `group_route`。
       final reactCalls = <Map<String, dynamic>>[];
+      final routeCalls = <Map<String, dynamic>>[];
       final turnThinkingBlocks = <Map<String, dynamic>>[];
       var doneCode = 0;
       String? doneError;
@@ -1186,6 +1408,12 @@ class Agent {
         systemPromptBuffer
           ..write('\n\n')
           ..write(mustRespond ? kGroupMustRespondPrompt : kGroupReactionPrompt);
+      }
+      // 群主合并轮的纪律段（判断与发言同体 + 安排下一波）：追加在反应段之后。
+      if (groupRoute) {
+        systemPromptBuffer
+          ..write('\n\n')
+          ..write(kGroupRouteInstruction);
       }
       final systemPrompt = systemPromptBuffer.toString();
 
@@ -1257,9 +1485,15 @@ class Agent {
             try {
               final tc = jsonDecode(json) as Map<String, dynamic>;
               tc['id'] ??= 'tool_${turn}_${turnToolCalls.length}';
+              // 群主合并轮：`group_route` 是终态控制工具（拦截、不执行、不写 tool 行）；
+              // 其它工具调用是正常工具（合并轮=反应轮形态，允许干活）。
+              if (groupRoute && tc['name'] == kGroupRouteToolName) {
+                routeCalls.add(tc);
+                return;
+              }
               // `group_react` 是**终态控制工具**（R.10）：拦截它、不交给工具执行器、
               // 不写 tool 行、不产生工具活动卡片。本轮结束时按结构化 pass 收尾。
-              if (reaction && tc['name'] == kGroupReactToolName) {
+              if (reaction && !groupRoute && tc['name'] == kGroupReactToolName) {
                 reactCalls.add(tc);
                 return;
               }
@@ -1317,7 +1551,14 @@ class Agent {
         if (!switchCancelled) _endStreaming();
         if (switchCancelled) return _cancelledRun();
         final error = doneError ?? 'Unknown error';
-        await _storeError(error);
+        if (groupRoute) {
+          // 群主合并轮失败**只降级**（调度方处理），MUST NOT 写公开错误行。
+          debugPrint('[AliasAgent] 群主轮 provider 错误（不写公开行，交由调度方处理）：'
+              '$error；thinkingMode=$thinkingMode；请求尾段='
+              '${messagesJson.length > 800 ? messagesJson.substring(messagesJson.length - 800) : messagesJson}');
+        } else {
+          await _storeError(error);
+        }
         return _failedRun(error);
       }
 
@@ -1338,23 +1579,47 @@ class Agent {
       metering.outputTokens += lastOutputTokens;
       callbacks.onMeteringChanged?.call();
 
-      // **结构化终态**（change `group-reactive-mode` R.10 / design D5）：反应轮里
-      // 模型调用 `group_react` 就是这一轮的终点——不论正文写了什么、也不论同轮是否
-      // 还有普通工具调用，一律按 `pass` / `message` 收尾，并且：
-      //   - 不执行 group_react、不为它写 tool 行、不发工具活动卡片；
-      //   - `pass=true` ⇒ 不写公开行（message 里的元话术一起吞掉）；
-      //   - `pass=false` ⇒ 公开行只写 message；
-      //   - 参数非法 / 多次调用 ⇒ 先**纠正重试**（R.11），超限才 failed 且不写公开行
-      //     （不回退文本匹配）。
+      // **群主合并轮终态**（12 交卷普通工具化）：结论只来自 `group_route` 参数。
+      // 非法调用 ⇒ 该次调用收 `is_error` tool_result（极简一行），不追加纠正提示词、
+      // 不计数、无上限；纯文本轮在下面追加一句话提醒。模型自然重试直到有效交卷。
+      //
+      // **先干活再交卷**（11.7）：模型可以先调用普通工具（read_file 等），此时本轮
+      // 还没有 group_route —— 这是工具轮，不是 missing；必须先执行工具、把 tool_result
+      // 回投，下一轮再要求它用 group_route 收尾。
+      if (groupRoute && routeCalls.isNotEmpty) {
+        final roster = await _groupRosterNames();
+        final GroupRouteParse parsed =
+            parseGroupRouteCalls(routeCalls, roster);
+        if (!parsed.isOk) {
+          logRouteResponseShape(
+            error: parsed.error!,
+            turnText: turnText,
+            turnToolCalls: turnToolCalls,
+            allTurnToolCalls: allTurnToolCalls,
+            routeCalls: routeCalls,
+          );
+          appendGroupRouteErrorResult(
+            error: parsed.error!,
+            routeCalls: routeCalls,
+            rosterNames: roster,
+          );
+          continue;
+        }
+        return _finishOwnerRound(
+          decision: parsed,
+          epoch: epoch,
+          inputTokens: lastInputTokens,
+          outputTokens: lastOutputTokens,
+        );
+      }
+
+      // **结构化终态**（group_react，12.4 同型）：非法调用 ⇒ is_error tool_result，
+      // 无纠正提示词文本块、无上限；合法 ⇒ 按 pass/message 收尾。
       if (reactCalls.isNotEmpty) {
         final decision = parseGroupReactDecision(reactCalls);
-        if (decision.isFailed && reactRetries < kMaxGroupReactRetries) {
-          reactRetries++;
-          debugPrint('[AliasAgent] group_react 不合规（${decision.error}）：'
-              '第 $reactRetries/$kMaxGroupReactRetries 次纠正重试');
-          appendGroupReactCorrection(
+        if (decision.isFailed) {
+          appendGroupReactErrorResult(
             error: decision.error ?? kInvalidGroupReactError,
-            turnText: turnText,
             calls: reactCalls,
           );
           continue;
@@ -1369,33 +1634,17 @@ class Agent {
         );
       }
 
-      // 没有工具调用 ⇒ 最终回复，落库并结束这一轮。只有这一条分支能产生成功
-      // 结果的文本；中间工具轮的文本绝不作为最终结论。
+      // 没有工具调用 ⇒ 反应/合并轮先追加一句话提醒（不落库、无上限），直到交卷；
+      // 普通轮才落最终回复。
       if (turnToolCalls.isEmpty) {
-        // 反应轮却没有调用 `group_react`：R.11 先像工具失败那样回一条纠正消息并重试；
-        // 超过上限才记可归因失败（不写公开行、不回退到 `[PASS]` 文本匹配）。
-        // 这一步不是"空输出"——那是 pass=false + 空 message。
+        if (groupRoute) {
+          // 纯文本轮（没调任何工具）：固定一句话提醒，不断提示直到交卷。
+          apiMessages.add({'role': 'user', 'content': kGroupRouteReminder});
+          continue;
+        }
         if (reaction) {
-          if (reactRetries < kMaxGroupReactRetries) {
-            reactRetries++;
-            debugPrint('[AliasAgent] 反应轮缺 group_react：'
-                '第 $reactRetries/$kMaxGroupReactRetries 次纠正重试');
-            appendGroupReactCorrection(
-              error: kMissingGroupReactError,
-              turnText: turnText,
-              calls: const [],
-            );
-            continue;
-          }
-          if (!_isActive(epoch)) {
-            _endStreaming();
-            return _cancelledRun();
-          }
-          _endStreaming();
-          return AgentRunResult.failed(
-            error: kMissingGroupReactError,
-            metering: _meteringSnapshot(),
-          );
+          apiMessages.add({'role': 'user', 'content': kGroupReactReminder});
+          continue;
         }
         // 普通轮（单会话 / 关闭态纯 speaker / 非反应轮）保持既有 `isNotEmpty` 判定
         // **逐字不变**：`[PASS]` 是普通正文，纯空白照旧按旧行为处理。

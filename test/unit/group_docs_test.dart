@@ -153,15 +153,14 @@ void main() {
       'pass=true',
       'pass=false',
       '群聊礼仪',
-      '纠正重试',
+      '错误返回值',
       '自己的名字',
       '裸名点名',
       '本群成员',
       '替其它成员发言',
       '第一人称',
       '不编造',
-      'missing_group_react',
-      'invalid_group_react',
+      '请以 group_react 收尾。',
     ]) {
       _obs('结构化 PASS 锚点', anchor);
       expect(markdown, contains(anchor),
@@ -472,18 +471,26 @@ void main() {
       'routingDecisions',
       'fallback',
       '首个反应轮',
-      '群主只能看到最近几条公开消息',
-      '幕后调用',
+      // change `persistent-group-owner` 10.16：群主是**主持人**（合并轮 + wave），
+      // 旧口径「幕后调用 / 私有决策行 / 不占轮数」必须消失。
+      '群主只看得到群主自己那份视图',
+      '主持人循环',
     ]) {
       _obs('群主文档锚点', anchor);
       expect(markdown, contains(anchor), reason: '文档缺少群主锚点「$anchor」');
     }
-    // 文档**不得**把群主写成会公开发言的主持人（v1 的路由是幕后调用）。
-    // 范围只收与群主相关的措辞：全文禁止「主持人」会误伤「关闭态没有主持人」那句旧口径。
-    for (final forbidden in <String>['群主主持', '群主公开发言', '群主会公开发言']) {
+    // 旧口径（v1 的「只判断不发言」与「私有决策行」）必须一处都搜不到。
+    for (final forbidden in <String>[
+      '群主主持',
+      '群主公开发言',
+      '群主会公开发言',
+      '幕后调用',
+      '私有决策行',
+      '不占',
+    ]) {
       _obs('禁止口径', forbidden);
       expect(markdown, isNot(contains(forbidden)),
-          reason: '文档不得把群主描述成公开发言的主持人（v1 没有这个行为）');
+          reason: '文档不得再出现旧口径「$forbidden」（合并轮里群主每轮都可发言）');
     }
 
     // 界面文案与代码 grep 一致（文档锚点 + 组件/纯逻辑源码双向核对，改一边就红）。
@@ -514,5 +521,58 @@ void main() {
       expect(viewSource, contains(testId),
           reason: 'GroupView.tsx 缺少文档写明的群主控件「$testId」');
     }
+  });
+
+  test('⑬ 群主主持人循环 + 失败静默口径：新说法存在、旧口径（幕后 / 私有决策行 / 不占上限 / 降级全员）不存在（能失败）', () {
+    final markdown = doc.readAsStringSync();
+    // 正向锚点：主持人循环 / 每轮可发言 / 点名 / wave / 预算按成员计 / 失败静默 / 守卫改写。
+    for (final anchor in <String>[
+      '主持人循环',
+      '群主每一轮都可以自己发言',
+      '安排谁接话',
+      '等这一波被点名的成员',
+      '群主轮同样计 1',
+      '群主轮的错误走返回值',
+      '没有次数上限',
+      '请以 group_route 收尾。',
+      '静默失败',
+      '零接话',
+      '不产生 `routingDecisions`',
+      '无人需要回应',
+      '用户注记',
+      '记忆就是',
+      '群主可能话多',
+    ]) {
+      _obs('群主主持人循环锚点', anchor);
+      expect(markdown, contains(anchor),
+          reason: '群聊文档缺少主持人循环锚点「$anchor」（新口径）');
+    }
+    // 负向：v1 的旧口径与旧降级口径必须删干净（能失败：加回任意一句就红）。
+    for (final old in <String>[
+      '私有决策行',
+      '幕后调用',
+      '不占',
+      '最近 5 条',
+      '最近几条公开行',
+      '最近若干条',
+      '降级为全员可反应',
+      '全员（降级）',
+    ]) {
+      _obs('旧口径（必须不存在）', old);
+      expect(markdown, isNot(contains(old)),
+          reason: '旧口径「$old」必须删掉（群主是主持人：每轮可发言、占轮数、无私有决策行；失败静默不降级）');
+    }
+    // `lib/` 里旧常量必须已删（grep 式文件扫描，与既有 `界面文案（web）：` 扫描同口径）。
+    final libSources = <String>[];
+    for (final entity in Directory('lib').listSync(recursive: true)) {
+      if (entity is File && entity.path.endsWith('.dart')) {
+        libSources.add(entity.readAsStringSync());
+      }
+    }
+    final stillThere = libSources
+        .any((source) => source.contains('kGroupRouterRecentPublicLines'));
+    _obs('lib/ 里是否还有 kGroupRouterRecentPublicLines', stillThere);
+    expect(stillThere, isFalse,
+        reason: '旧常量 kGroupRouterRecentPublicLines 必须已从 lib/ 删除（这条守卫要能失败）');
   });
 }

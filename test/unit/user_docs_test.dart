@@ -67,6 +67,18 @@ const _skillToolDefinitionPath = 'lib/services/skills/skill_catalog_service.dart
 const _skillToolDefinitionStart =
     'const Map<String, dynamic> kLoadSkillToolDefinition = {';
 
+/// 第三类来源：**终态控制工具**（`group_route` / `group_react`）的定义常量。
+///
+/// 它们不进 `ToolCatalog`（调用时被 Agent 拦截、不写 tool 行），但用户文档会把它们的
+/// 字段名当代码名写（`pass` / `message` / `members`）——名字必须能在真实定义里核到，
+/// 所以单独作为"工具定义"来源参与文档一致性检查（不混进"注册的工具"反向检查）。
+const _routeToolDefinitionPath = 'lib/services/group_router.dart';
+const _routeToolDefinitionStart =
+    'const Map<String, dynamic> kGroupRouteToolDefinition = {';
+const _reactToolDefinitionPath = 'lib/services/group_reaction.dart';
+const _reactToolDefinitionStart =
+    'const Map<String, dynamic> kGroupReactToolDefinition = {';
+
 /// 文档里允许出现的、既不是配置键也不是工具/参数名，但确实是代码里存在的名字。
 /// 每条都要写清"它在哪个文件里出现"，测试会逐条去该文件里核对 —— 核对不上的条目
 /// 会让测试变红，所以这份清单自己也会腐烂不了。
@@ -83,6 +95,14 @@ const _otherCodeNames = <String, String>{
   // 但会在用户文档与工具结果里原样出现；每个都必须在运行器里真实存在。
   'invalid_task': 'lib/services/subagent_runner.dart',
   'invalid_agent_type': 'lib/services/subagent_runner.dart',
+  // 群主合并轮的可归因失败码（change `persistent-group-owner` 11.5）：用户文档会写出
+  // 它们，但它们是错误码不是工具参数；定义在 group_router.dart 的常量里。
+  'missing_group_route': 'lib/services/group_router.dart',
+  'invalid_group_route': 'lib/services/group_router.dart',
+  // 工具协议字段名（12 错误走返回值）：文档会写 is_error / tool_result；它们在
+  // agent.dart 的请求装配里真实存在，不是工具名/配置键。
+  'is_error': 'lib/services/agent.dart',
+  'tool_result': 'lib/services/agent.dart',
   'workspace_unavailable': 'lib/services/subagent_runner.dart',
   'child_session_failed': 'lib/services/subagent_runner.dart',
   'child_create_failed': 'lib/services/subagent_runner.dart',
@@ -197,6 +217,10 @@ const _otherCodeNames = <String, String>{
   'missing_group_react': 'lib/services/group_reaction.dart',
   'invalid_group_react': 'lib/services/group_reaction.dart',
   'message': 'lib/services/group_reaction.dart',
+  // 持久群主的路由轮（change `persistent-group-owner`）：终态控制工具 `group_route`
+  // 与 `group_react` 同口径 —— 不进 ToolCatalog，只在该轮注入 toolsJson；文档讲
+  // 「路由轮只暴露一个工具」时用反引号写出它，所以指到定义它的文件。
+  'group_route': 'lib/services/group_router.dart',
   'passed': 'lib/services/group_service.dart',
   'replied': 'lib/services/group_service.dart',
   // 外部 MCP 服务器（change `add-mcp-client`）：用户文档讲协议时代 / 传输 / 状态时用
@@ -578,6 +602,31 @@ String _toolDefinitionRegion() {
   return '$region\n$skillRegion';
 }
 
+/// 两个**终态控制工具**的定义源码（`group_route` / `group_react`）。
+///
+/// 它们不进 `ToolCatalog`、不是"注册的工具"，但确实是产品里的工具定义；用户文档写出的
+/// `pass` / `message` / `members` 等字段名必须能在这里核到（否则就是文档写了不存在的
+/// 代码名）。用标记切常量，不用行号。
+String _controlToolDefinitionRegion() {
+  String readDefinition(String path, String start, String label) {
+    final src = File(path).readAsStringSync();
+    final begin = src.indexOf(start);
+    expect(begin >= 0, isTrue,
+        reason: '$path 里找不到$label定义起点 "$start"');
+    final end = src.indexOf('\n};', begin);
+    expect(end > begin, isTrue, reason: '$path 里的$label定义常量没有闭合');
+    return src.substring(begin, end);
+  }
+
+  final route = readDefinition(
+      _routeToolDefinitionPath, _routeToolDefinitionStart, ' `group_route` ');
+  final react = readDefinition(
+      _reactToolDefinitionPath, _reactToolDefinitionStart, ' `group_react` ');
+  // ignore: avoid_print
+  print('[代码] 终态控制工具定义共 ${route.split('\n').length + react.split('\n').length} 行');
+  return '$route\n$react';
+}
+
 /// 真正注册给模型的工具名（工具定义里的 `'name': 'x'`）。
 Set<String> _registeredToolNames() {
   final names = <String>{};
@@ -591,8 +640,12 @@ Set<String> _registeredToolNames() {
 }
 
 /// 工具定义里出现的所有名字（工具名 + 输入参数名 + schema 自身的键 + 枚举取值）。
+///
+/// 除了基础工具与 `load_skill`，还要算上两个**终态控制工具**（它们不进工具目录，
+/// 但定义常量真实存在；文档会写它们的三字段）。
 Set<String> _toolDefinitionNames() {
-  final region = _toolDefinitionRegion();
+  final region =
+      '${_toolDefinitionRegion()}\n${_controlToolDefinitionRegion()}';
   final names = <String>{};
   for (final m in RegExp(r"'([a-z][a-z0-9_]*)':").allMatches(region)) {
     names.add(m.group(1)!);

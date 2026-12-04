@@ -1025,6 +1025,8 @@ void main() {
     await harness.addMember('乙');
     harness.queueReact(pass: false, message: '甲的回复');
     harness.queuePass();
+    // 第二反应轮（乙对甲的公开回复）也要有终态事件：无上限后缺 group_react 会一直提醒。
+    harness.queuePass();
     harness.support.sidecar.gateNextSend();
     harness.support.sidecar.gateNextSend();
 

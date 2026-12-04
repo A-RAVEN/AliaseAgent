@@ -564,6 +564,11 @@ void main() {
         isNull,
         reason: '链中改群主被拒绝：值不变（不排队）');
 
+    // 甲 speaker 强制轮 + 乙第二反应轮：两个终态事件都要在放行前排好（无上限后缺一个就无限提醒）。
+    harness.sidecar.queueGroupReact(pass: true);
+    harness.sidecar.queueDone(inputTokens: 1, outputTokens: 1);
+    harness.sidecar.queueGroupReact(pass: true);
+    harness.sidecar.queueDone(inputTokens: 1, outputTokens: 1);
     harness.sidecar.releaseGate();
     await harness.waitForChain(seeded.groupId);
   });
