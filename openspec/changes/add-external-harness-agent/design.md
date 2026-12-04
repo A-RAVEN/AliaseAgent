@@ -10,7 +10,7 @@
 - 无头核心在 `lib/core/headless_core.dart`：`HttpServer.bind(loopbackIPv4, port)` + `_handleHttpRequest` 分发 `/ws` 与静态文件；`kCoreRpcMethodNames` 与 `_registerMethods` 一一对应；`group.view` 返回本次运行内最近一次 `ContextSnapshot`。
 - 产品已有 MCP **客户端**（`lib/models/mcp_config.dart`、`lib/services/mcp/`、spec `mcp-client`）；本次要反向当 **MCP server**。
 
-外部事实（本地副本快照：`C:\Users\76956\AppData\Local\Temp\codex-docs\`，抓取时间 2026-12-01；引用处标注文件与行段）：
+外部事实（本地副本快照：`E:\Temp\codex-docs\`（2026-12-03 应用户要求从 `%TEMP%` 迁至 E 盘），抓取时间 2026-12-01；引用处标注文件与行段）：
 
 - `codex app-server` 默认 stdio 传输，消息是 newline-delimited JSON，JSON-RPC 2.0 **省略 `"jsonrpc":"2.0"` 头**；连接后必须先 `initialize`、再发 `initialized` 通知，否则其它方法被拒（`app-server.txt` 4619–4650、11968–12052、5023–5046）。
 - 生命周期 API：`thread/start`（新 thread，参数含 `model` / `cwd` / `approvalPolicy` / `sandbox`，返回 `thread.id`）、`thread/resume`、`thread/fork`、`thread/inject_items`、`thread/revert`、`turn/start`、`turn/steer`、`turn/interrupt`、分页历史 `thread/turns/list` / `thread/items/list`（`app-server.txt` 12486–12715、13975–13990）。
