@@ -1888,12 +1888,43 @@ class HeadlessCore {
     };
   }
 
-  /// `attachment.read{path}`：把附件字节读成 base64 给浏览器（design D12 现状 10）。
+  /// `attachment.read`：把图片字节读成 base64 给浏览器。
   ///
-  /// 为什么不走静态服务：`_serveStatic` 明确拒绝 web 根之外的文件，而附件在
-  /// `~/.aliasagent/attachments/`。这里只允许读**注入的 attachmentsDir 内**的文件。
+  /// 两种**互斥**入参（change `improve-chat-tool-experience` 3.3）：
+  ///   - `{path}`：附件字节。只允许读**注入的 attachmentsDir 内**的文件；
+  ///   - `{sessionId, toolCallId, memberId?}`：工具结果图片。路径不来自页面，而是
+  ///     从该会话已保存的工具活动 `image.path` 里取；群成员再核对消息 author。
+  ///     这是“受控图片路由”——页面无法借消息路径读取任意本地文件。
+  ///
+  /// 为什么不走静态服务：`_serveStatic` 明确拒绝 web 根之外的文件，而附件与工具
+  /// 图片都在 web 根之外。
   Future<Map<String, dynamic>> _handleAttachmentRead(
       Map<String, dynamic> params) async {
+    final rawToolCallId = params['toolCallId'];
+    final rawSessionId = params['sessionId'];
+    if (rawToolCallId != null || rawSessionId != null) {
+      if (params['path'] != null) {
+        throw const JsonRpcException(
+          JsonRpcErrorCode.invalidParams,
+          'Invalid params: path 与 sessionId/toolCallId 互斥；'
+          '工具结果图片只能按会话 + 工具活动读取，不接受页面指定路径',
+        );
+      }
+      final sessionId = _requireString(params, 'sessionId');
+      final toolCallId = _requireString(params, 'toolCallId');
+      final rawMemberId = params['memberId'];
+      if (rawMemberId != null && rawMemberId is! String) {
+        throw const JsonRpcException(
+          JsonRpcErrorCode.invalidParams,
+          'Invalid params: memberId 必须是字符串或省略',
+        );
+      }
+      return _readToolImage(
+        sessionId: sessionId,
+        toolCallId: toolCallId,
+        memberId: rawMemberId as String?,
+      );
+    }
     final path = _requireString(params, 'path');
     final dirAbs = p.normalize(p.absolute(attachmentsDir));
     final fileAbs = p.normalize(p.absolute(path));
@@ -1919,6 +1950,297 @@ class HeadlessCore {
           ? 'application/octet-stream'
           : info.mediaType,
     };
+  }
+
+  /// 工具结果图片：按**会话 + 工具活动 id**（群聊再按成员）在已保存的消息里找
+  /// `read_image` 产出的 `image.path`。
+  ///
+  /// 可信边界（design D4 / 任务 3.3）：
+  ///   - 只读 `sessionId` 这个会话自己的消息行（`queryBySession`），不会跨会话；
+  ///   - 活动必须由 `read_image` 产出：`image` 只有该工具会写；`name` / `toolName`
+  ///     只要存在就必须是 `read_image`，其它工具即便带着 `image` 记录也拒绝；
+  ///   - 群会话必须带 `memberId`；成员活动只认 `author == memberId` 的私有行 ——
+  ///     `author` 是**稳定成员 id**（显示名不落库），不带 / 带错都拒绝，防止拿
+  ///     已知的 toolCallId 读别的成员的图片；
+  ///   - 路径先规范化并解析符号链接，只允许落在该会话工作区（未设置 = 产品缺省
+  ///     主目录）或受控附件目录内，`..` 与链接逃逸都按真实目标判定；
+  ///   - 读取前先验文件大小，再按上限读取（不把超大文件整个读进内存）。
+  Future<Map<String, dynamic>> _readToolImage({
+    required String sessionId,
+    required String toolCallId,
+    String? memberId,
+  }) async {
+    final session = await sessionRepo.get(sessionId);
+    if (session == null) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '会话 "$sessionId" 不存在：工具结果图片只能按已保存的会话读取',
+      );
+    }
+    if (session.isGroup && memberId == null) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '群会话 "$sessionId" 必须带 memberId 才能读取成员的工具图片：'
+        '拒绝按 toolCallId 读取群内未归属的图片',
+      );
+    }
+
+    final messages = await messageRepo.queryBySession(sessionId);
+    String? imagePath;
+    var idMatched = false;
+    var memberMatched = false;
+    var memberMismatch = false;
+    var wrongTool = false;
+    for (final message in messages) {
+      // 工具活动只由 assistant 行承载；user 行上的同名记录不是可信来源。
+      if (message.role != 'assistant') continue;
+      final raw = message.toolCallsJson;
+      if (raw == null || raw.isEmpty) continue;
+      Object? decoded;
+      try {
+        decoded = jsonDecode(raw);
+      } on FormatException {
+        continue; // 坏记录不阻断其它消息（旧数据容错）。
+      }
+      if (decoded is! List) continue;
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        if (entry['id'] != toolCallId) continue;
+        idMatched = true;
+        // 归属判定：有作者的行（成员的公开 / 私有行）必须与 memberId 相等；
+        // 请求带了 memberId 时，用户行（author == null）也不能冒充成员活动。
+        if (message.author != null || memberId != null) {
+          if (memberId == null || message.author != memberId) {
+            memberMismatch = true;
+            continue;
+          }
+          memberMatched = true;
+        }
+        final image = entry['image'];
+        if (image is! Map) continue;
+        final path = image['path'];
+        if (path is! String || path.isEmpty) continue;
+        if (!_isReadImageActivity(entry)) {
+          wrongTool = true;
+          continue;
+        }
+        imagePath = path;
+        break;
+      }
+      if (imagePath != null) break;
+    }
+
+    if (imagePath == null) {
+      if (memberMismatch && !memberMatched) {
+        final reason = memberId == null
+            ? '工具活动 "$toolCallId" 属于某个成员，但请求没有带 memberId：'
+                '拒绝读取未归属的成员图片'
+            : '工具活动 "$toolCallId" 不属于群成员 "$memberId"：'
+                '拒绝读取该成员之外的图片';
+        throw JsonRpcException(JsonRpcErrorCode.invalidParams, reason);
+      }
+      if (idMatched && wrongTool) {
+        throw JsonRpcException(
+          JsonRpcErrorCode.invalidParams,
+          '工具活动 "$toolCallId" 不是 read_image：'
+          '只有 read_image 的受控图片可以预览',
+        );
+      }
+      if (idMatched) {
+        throw JsonRpcException(
+          JsonRpcErrorCode.invalidParams,
+          '工具活动 "$toolCallId" 没有保存图片结果（会话 "$sessionId"）：'
+          '只有 read_image 的受控图片可以预览',
+        );
+      }
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '找不到工具活动 "$toolCallId"（会话 "$sessionId"）：'
+        '图片只能按已保存的工具结果读取',
+      );
+    }
+
+    // 子 Agent 的运行记录不持久化工作区（它继承父上下文），沿 parentSessionId 找到
+    // 实际工作区；找不到才是产品缺省主目录。
+    final workspace = await _effectiveWorkspaceSetting(session) ??
+        ConfigService.homeDir;
+    final fileAbs = _resolveToolImagePath(imagePath, workspace: workspace);
+    final bytes = _readToolImageBytes(fileAbs);
+    final info = probeImageBytes(bytes);
+    if (info.format == ImageFormat.unknown) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '工具结果引用的文件不是支持的图片格式（只认文件头魔数 '
+        'PNG / JPEG / GIF / WebP）：拒绝 "$fileAbs"',
+      );
+    }
+    // 成功载荷只回原图字节与元数据，**不回磁盘路径**：base64 就是文件本身的字节，
+    // 没有带路径的包装；页面也拿不到可再次请求的绝对路径。
+    return <String, dynamic>{
+      'sessionId': sessionId,
+      'toolCallId': toolCallId,
+      'bytes': bytes.length,
+      'base64': base64Encode(bytes),
+      'mediaType': info.mediaType,
+      'width': info.width,
+      'height': info.height,
+    };
+  }
+
+  /// 活动名是否可信为 `read_image`：`name`（模型调用）与 `toolName`（活动结果）
+  /// 只要存在就必须等于它；两者都缺（无法证明来源）按不可信处理。
+  bool _isReadImageActivity(Map entry) {
+    var sawName = false;
+    for (final key in const ['name', 'toolName']) {
+      final value = entry[key];
+      if (value == null) continue;
+      sawName = true;
+      if (value != 'read_image') return false;
+    }
+    return sawName;
+  }
+
+  /// 会话实际生效的工作区设置值；子 Agent 运行记录没有自己的值，沿父会话找。
+  ///
+  /// 返回 `null` = 整条链都没有设置（由调用方回落到产品缺省主目录）。用
+  /// [seen] 防父链成环；不发明深度上限。
+  Future<String?> _effectiveWorkspaceSetting(Session session) async {
+    final seen = <String>{};
+    Session current = session;
+    while (seen.add(current.id)) {
+      final setting = (current.workspace ?? '').trim();
+      if (setting.isNotEmpty) return setting;
+      final parentId = current.parentSessionId;
+      if (parentId == null || parentId.isEmpty) return null;
+      final parent = await sessionRepo.get(parentId);
+      if (parent == null) return null;
+      current = parent;
+    }
+    return null;
+  }
+
+  /// 解析工具图片路径：跟随符号链接后必须落在会话工作区或附件目录内。
+  String _resolveToolImagePath(String rawPath, {required String workspace}) {
+    final absolute = p.normalize(p.absolute(rawPath));
+    final type = FileSystemEntity.typeSync(absolute);
+    if (type == FileSystemEntityType.notFound) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '图片已丢失：工具结果引用的文件不存在（$absolute）',
+      );
+    }
+    if (type != FileSystemEntityType.file) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '工具结果引用的路径不是文件（$absolute）：拒绝按图片读取',
+      );
+    }
+    String resolved;
+    try {
+      resolved = _stripWindowsLongPathPrefix(
+          p.normalize(File(absolute).resolveSymbolicLinksSync()));
+    } on FileSystemException catch (e) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '图片已丢失：无法解析工具结果引用的文件（$absolute）：$e',
+      );
+    }
+    final roots = _toolImageAllowedRoots(workspace);
+    final allowed = roots.any(
+      (root) => p.equals(root, resolved) || p.isWithin(root, resolved),
+    );
+    if (!allowed) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '工具结果图片不在会话工作区或受控附件目录内：拒绝 "$resolved"'
+        '（允许的根：${roots.isEmpty ? '无' : roots.join('；')}）',
+      );
+    }
+    return resolved;
+  }
+
+  /// 工具图片允许的根：该会话的工作区与附件目录。
+  ///
+  /// 两者都先解析符号链接再比较；不存在的路径 / 不是目录的路径不构成允许的根
+  /// （一个失效的工作区不能把该路径上的任意文件放进来）。
+  List<String> _toolImageAllowedRoots(String workspace) {
+    final roots = <String>[];
+    for (final raw in <String>[workspace, attachmentsDir]) {
+      if (raw.trim().isEmpty) continue;
+      if (!p.isAbsolute(raw)) continue;
+      final normalized = p.normalize(raw);
+      if (FileSystemEntity.typeSync(normalized) !=
+          FileSystemEntityType.directory) {
+        continue;
+      }
+      try {
+        roots.add(_stripWindowsLongPathPrefix(
+            p.normalize(Directory(normalized).resolveSymbolicLinksSync())));
+      } on FileSystemException {
+        roots.add(normalized);
+      }
+    }
+    return roots;
+  }
+
+  /// `resolveSymbolicLinksSync` 在 Windows 上可能带回 `\\?\` / `\\?\UNC\` 前缀；
+  /// 去掉它才能与用户配置的普通绝对路径比较。
+  String _stripWindowsLongPathPrefix(String path) {
+    if (!Platform.isWindows) return path;
+    if (path.startsWith(r'\\?\UNC\')) {
+      return '\\\\${path.substring(8)}';
+    }
+    if (path.startsWith(r'\\?\')) return path.substring(4);
+    return path;
+  }
+
+  /// 读取工具图片：先验大小，再按上限读取（最多读 `kMaxImageBytes + 1` 字节）。
+  ///
+  /// 多读 1 字节用于发现"验完大小后文件又变长"；变化时拒绝返回不完整的内容，
+  /// 而不是静默截断后冒充原图。
+  Uint8List _readToolImageBytes(String path) {
+    RandomAccessFile? raf;
+    try {
+      final file = File(path).openSync(mode: FileMode.read);
+      raf = file;
+      final length = file.lengthSync();
+      if (length > kMaxImageBytes) {
+        throw JsonRpcException(
+          JsonRpcErrorCode.invalidParams,
+          '工具结果图片 $length 字节超过单张上限 $kMaxImageBytes 字节：'
+          '拒绝内联（不截断后冒充原图）',
+        );
+      }
+      final bytes = file.readSync(length + 1);
+      if (bytes.length > kMaxImageBytes) {
+        throw JsonRpcException(
+          JsonRpcErrorCode.invalidParams,
+          '工具结果图片 ${bytes.length} 字节超过单张上限 $kMaxImageBytes 字节：'
+          '拒绝内联（不截断后冒充原图）',
+        );
+      }
+      if (bytes.length != length) {
+        throw JsonRpcException(
+          JsonRpcErrorCode.invalidParams,
+          '工具结果图片在读取期间大小发生变化（$length → ${bytes.length} 字节）：'
+          '拒绝返回不完整的内容',
+        );
+      }
+      return bytes;
+    } on JsonRpcException {
+      rethrow;
+    } on FileSystemException catch (e) {
+      throw JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        '无法读取工具结果图片（$path）：$e',
+      );
+    } finally {
+      try {
+        raf?.closeSync();
+      } on FileSystemException {
+        // 关闭失败不覆盖真正的读取结果。
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
@@ -27,14 +28,12 @@
 #include <windows.h>
 #include <direct.h>
 #include <io.h>
-#define mkdir_impl(p) _mkdir(p)
 #else
 #include <limits.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
-#define mkdir_impl(p) mkdir(p, 0755)
 #endif
 
 using json = nlohmann::json;
@@ -55,12 +54,55 @@ namespace tools {
 
 #ifdef _WIN32
 
+/// UTF-8 → UTF-16. Every path reaching this file comes from JSON / FFI and is
+/// UTF-8; decoding with CP_ACP (the old A-suffixed API behaviour) mangles
+/// Chinese names, so all Win32 calls below go through this conversion.
+static std::wstring utf8_to_wide(const std::string& s) {
+  if (s.empty()) return std::wstring();
+  const int need = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(),
+                                       static_cast<int>(s.size()), nullptr, 0);
+  if (need <= 0) return std::wstring();
+  std::wstring wide(static_cast<size_t>(need), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(),
+                          static_cast<int>(s.size()), &wide[0], need) <= 0) {
+    return std::wstring();
+  }
+  return wide;
+}
+
+/// UTF-16 → UTF-8: Win32 wide results (directory entries, canonical paths)
+/// must cross back to the JSON/FFI boundary as UTF-8.
+static std::string wide_to_utf8(const std::wstring& s) {
+  if (s.empty()) return std::string();
+  const int need = WideCharToMultiByte(CP_UTF8, 0, s.c_str(),
+                                       static_cast<int>(s.size()), nullptr, 0,
+                                       nullptr, nullptr);
+  if (need <= 0) return std::string();
+  std::string out(static_cast<size_t>(need), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), &out[0],
+                      need, nullptr, nullptr);
+  return out;
+}
+
+/// Native path for a UTF-8 string. `std::ifstream` / `std::ofstream`'s narrow
+/// overload decodes through CP_ACP on Windows, so file streams must be opened
+/// with the wide path produced here.
+static std::filesystem::path native_path(const std::string& utf8) {
+  return std::filesystem::path(utf8_to_wide(utf8));
+}
+
 static std::string canonical(const std::string& path) {
-  char buf[MAX_PATH];
-  DWORD len = GetFullPathNameA(path.c_str(), MAX_PATH, buf, nullptr);
-  if (len == 0 || len > MAX_PATH) return "";
+  const std::wstring wide = utf8_to_wide(path);
+  if (wide.empty()) return "";
+  DWORD len = GetFullPathNameW(wide.c_str(), 0, nullptr, nullptr);
+  if (len == 0) return "";
+  std::wstring buf(static_cast<size_t>(len), L'\0');
+  len = GetFullPathNameW(wide.c_str(), len, &buf[0], nullptr);
+  if (len == 0 || len >= buf.size()) return "";
+  buf.resize(len);
+  std::string result = wide_to_utf8(buf);
+  if (result.empty()) return "";
   // Normalize backslashes to forward slashes for consistency
-  std::string result(buf, len);
   for (auto& c : result) if (c == '\\') c = '/';
   // Remove trailing slash
   while (result.size() > 1 && result.back() == '/') result.pop_back();
@@ -68,16 +110,30 @@ static std::string canonical(const std::string& path) {
 }
 
 static bool path_exists(const std::string& path) {
-  DWORD attr = GetFileAttributesA(path.c_str());
-  return attr != INVALID_FILE_ATTRIBUTES;
+  const std::wstring wide = utf8_to_wide(path);
+  if (wide.empty()) return false;
+  return GetFileAttributesW(wide.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
 static bool is_dir(const std::string& path) {
-  DWORD attr = GetFileAttributesA(path.c_str());
+  const std::wstring wide = utf8_to_wide(path);
+  if (wide.empty()) return false;
+  const DWORD attr = GetFileAttributesW(wide.c_str());
   return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+/// Create one directory level. `_mkdir` takes an ANSI path; `_wmkdir` takes the
+/// UTF-16 name, which is the only representation that survives a Chinese name.
+static void make_one_dir(const std::string& path) {
+  const std::wstring wide = utf8_to_wide(path);
+  if (!wide.empty()) _wmkdir(wide.c_str());
+}
+
 #else
+
+static std::filesystem::path native_path(const std::string& utf8) {
+  return std::filesystem::path(utf8);
+}
 
 static std::string canonical(const std::string& path) {
   char buf[PATH_MAX];
@@ -96,6 +152,8 @@ static bool is_dir(const std::string& path) {
   struct stat st;
   return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
+
+static void make_one_dir(const std::string& path) { mkdir(path.c_str(), 0755); }
 
 #endif
 
@@ -208,7 +266,7 @@ static std::string error_result(const std::string& msg) {
 // ---------------------------------------------------------------------------
 
 static bool is_binary(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(native_path(path), std::ios::binary);
   if (!f) return false;
   char buf[8192];
   f.read(buf, sizeof(buf));
@@ -259,8 +317,10 @@ using FileVersion = context::FileVersion;
 
 static bool stat_version(const std::string& path, FileVersion& out) {
 #ifdef _WIN32
+  const std::wstring wide = utf8_to_wide(path);
+  if (wide.empty()) return false;
   WIN32_FILE_ATTRIBUTE_DATA data;
-  if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &data)) return false;
+  if (!GetFileAttributesExW(wide.c_str(), GetFileExInfoStandard, &data)) return false;
   ULARGE_INTEGER ft;
   ft.LowPart = data.ftLastWriteTime.dwLowDateTime;
   ft.HighPart = data.ftLastWriteTime.dwHighDateTime;
@@ -356,7 +416,7 @@ std::string read_file(const std::string& request_json) {
 
   // Check file size (10 MB limit, same as CURLOPT_MAXFILESIZE)
   {
-    std::ifstream fs(resolved, std::ios::binary | std::ios::ate);
+    std::ifstream fs(native_path(resolved), std::ios::binary | std::ios::ate);
     if (fs) {
       auto sz = fs.tellg();
       if (sz > 10 * 1024 * 1024) {
@@ -366,7 +426,7 @@ std::string read_file(const std::string& request_json) {
   }
 
   // Read content
-  std::ifstream f(resolved, std::ios::binary);
+  std::ifstream f(native_path(resolved), std::ios::binary);
   if (!f) {
     return error_result("Cannot open file: " + path);
   }
@@ -525,16 +585,18 @@ static void cleanup_stale_staging(const std::string& resolved) {
   const std::string dir = path_dir(resolved);
   const std::string prefix = path_base(resolved) + ".tmp-";
 #ifdef _WIN32
-  const std::string pattern = dir + "/*";
-  WIN32_FIND_DATAA fd;
-  HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+  const std::wstring wide_dir = utf8_to_wide(dir);
+  if (wide_dir.empty()) return;
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW((wide_dir + L"/*").c_str(), &fd);
   if (h == INVALID_HANDLE_VALUE) return;
   do {
     if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-    if (std::strncmp(fd.cFileName, prefix.c_str(), prefix.size()) == 0) {
-      DeleteFileA((dir + "/" + fd.cFileName).c_str());
+    const std::string name = wide_to_utf8(fd.cFileName);
+    if (name.compare(0, prefix.size(), prefix) == 0) {
+      DeleteFileW((wide_dir + L"/" + fd.cFileName).c_str());
     }
-  } while (FindNextFileA(h, &fd));
+  } while (FindNextFileW(h, &fd));
   FindClose(h);
 #else
   DIR* d = opendir(dir.c_str());
@@ -549,20 +611,6 @@ static void cleanup_stale_staging(const std::string& resolved) {
 #endif
 }
 
-#ifdef _WIN32
-/// Widen with the ANSI code page: every path in this file came from an A-suffixed
-/// API (GetFullPathNameA / GetFileAttributesA), so CP_ACP is the matching decode.
-/// CP_UTF8 here would corrupt non-ASCII directory names.
-static std::wstring widen_acp(const std::string& s) {
-  if (s.empty()) return std::wstring();
-  const int need = MultiByteToWideChar(CP_ACP, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
-  if (need <= 0) return std::wstring();
-  std::wstring wide(static_cast<size_t>(need), L'\0');
-  MultiByteToWideChar(CP_ACP, 0, s.c_str(), static_cast<int>(s.size()), &wide[0], need);
-  return wide;
-}
-#endif
-
 /// Atomically replace `resolved` with `content`.
 /// Returns an empty string on success, or a JSON error result:
 ///   "Cannot stage file: <path>"                                  — temp could not be written
@@ -576,8 +624,13 @@ static std::string write_atomically(const std::string& resolved, const std::stri
   const std::string temp = next_staging_path(resolved);
 
 #ifdef _WIN32
+  const std::wstring wide_temp = utf8_to_wide(temp);
+  const std::wstring wide_target = utf8_to_wide(resolved);
+  if (wide_temp.empty() || wide_target.empty()) {
+    return error_result("Cannot stage file: " + resolved);
+  }
   FILE* fp = nullptr;
-  const errno_t open_err = fopen_s(&fp, temp.c_str(), "wb");
+  const errno_t open_err = _wfopen_s(&fp, wide_temp.c_str(), L"wb");
   if (open_err != 0 || fp == nullptr) {
     return error_result("Cannot stage file: " + resolved);
   }
@@ -585,17 +638,15 @@ static std::string write_atomically(const std::string& resolved, const std::stri
   if (staged_ok && _commit(_fileno(fp)) != 0) staged_ok = false;  // flush to disk
   fclose(fp);
   if (!staged_ok) {
-    DeleteFileA(temp.c_str());
+    DeleteFileW(wide_temp.c_str());
     return error_result("Cannot stage file: " + resolved);
   }
   const int pause_ms = g_staging_pause_ms.load(std::memory_order_relaxed);
   if (pause_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(pause_ms));
-  const std::wstring wide_temp = widen_acp(temp);
-  const std::wstring wide_target = widen_acp(resolved);
   if (!MoveFileExW(wide_temp.c_str(), wide_target.c_str(),
                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     const DWORD code = GetLastError();
-    DeleteFileA(temp.c_str());
+    DeleteFileW(wide_temp.c_str());
     return error_result("Cannot replace file: " + resolved + " (rename failed, error " +
                         std::to_string(static_cast<unsigned long>(code)) + ")");
   }
@@ -676,7 +727,7 @@ std::string write_file(const std::string& request_json) {
               continue;
             }
 #endif
-            mkdir_impl(current.c_str());
+            make_one_dir(current);
           }
           if (i < parent.size()) current += '/';
         }
@@ -1130,7 +1181,7 @@ std::string edit_file(const std::string& request_json) {
 
   // ---- Non-text / large file protection (whole request level) ----
   {
-    std::ifstream fs(resolved, std::ios::binary | std::ios::ate);
+    std::ifstream fs(native_path(resolved), std::ios::binary | std::ios::ate);
     if (fs) {
       auto sz = fs.tellg();
       if (sz > 1024 * 1024) {
@@ -1140,7 +1191,7 @@ std::string edit_file(const std::string& request_json) {
   }
 
   {
-    std::ifstream fs(resolved, std::ios::binary);
+    std::ifstream fs(native_path(resolved), std::ios::binary);
     if (fs) {
       char buf[512] = {};
       fs.read(buf, sizeof(buf));
@@ -1181,7 +1232,7 @@ std::string edit_file(const std::string& request_json) {
   }
 
   // ---- Read file content ----
-  std::ifstream f(resolved, std::ios::binary);
+  std::ifstream f(native_path(resolved), std::ios::binary);
   if (!f) {
     return error_result("Cannot open file: " + path);
   }
@@ -1346,21 +1397,25 @@ std::string list_dir(const std::string& path) {
   std::ostringstream entries;
 
 #ifdef _WIN32
-  std::string search_path = resolved + "\\*";
-  WIN32_FIND_DATAA fd;
-  HANDLE h = FindFirstFileA(search_path.c_str(), &fd);
+  const std::wstring wide_search = utf8_to_wide(resolved + "\\*");
+  if (wide_search.empty()) {
+    return error_result("Cannot read directory: " + path);
+  }
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(wide_search.c_str(), &fd);
   if (h == INVALID_HANDLE_VALUE) {
     return error_result("Cannot read directory: " + path);
   }
   bool first = true;
   do {
-    if (std::strcmp(fd.cFileName, ".") == 0 || std::strcmp(fd.cFileName, "..") == 0) continue;
+    const std::string name = wide_to_utf8(fd.cFileName);
+    if (name == "." || name == "..") continue;
     if (!first) entries << ",";
     first = false;
-    entries << "{\"name\":\"" << json_escape(fd.cFileName) << "\",\"type\":\""
+    entries << "{\"name\":\"" << json_escape(name) << "\",\"type\":\""
             << ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? "directory" : "file")
             << "\"}";
-  } while (FindNextFileA(h, &fd));
+  } while (FindNextFileW(h, &fd));
   FindClose(h);
 #else
   DIR* d = opendir(resolved.c_str());
@@ -1398,18 +1453,18 @@ static const int SEARCH_TIMEOUT_SEC = 30;
 /// (no PATH fallback — matching resolve_script_path pattern); POSIX: PATH probe.
 static std::string resolve_rg_path() {
 #ifdef _WIN32
-  char dll_path[MAX_PATH] = {0};
+  wchar_t dll_path[MAX_PATH] = {0};
   HMODULE hModule = nullptr;
   static int dummy = 0;
-  GetModuleHandleExA(
+  GetModuleHandleExW(
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-    (LPCSTR)&dummy, &hModule);
+    reinterpret_cast<LPCWSTR>(&dummy), &hModule);
   if (hModule) {
-    GetModuleFileNameA(hModule, dll_path, sizeof(dll_path));
+    GetModuleFileNameW(hModule, dll_path, MAX_PATH);
   }
   std::string dir;
-  if (dll_path[0] != '\0') {
-    dir = dll_path;
+  if (dll_path[0] != L'\0') {
+    dir = wide_to_utf8(dll_path);
     size_t last_sep = dir.find_last_of("\\/");
     if (last_sep != std::string::npos) dir = dir.substr(0, last_sep);
   }
@@ -1851,7 +1906,7 @@ namespace {
 
 /// 文件字节数；取不到返回 -1。
 long long image_file_size(const std::string& path) {
-  std::ifstream f(path, std::ios::binary | std::ios::ate);
+  std::ifstream f(native_path(path), std::ios::binary | std::ios::ate);
   if (!f) return -1;
   std::streamoff size = f.tellg();
   return size < 0 ? -1 : static_cast<long long>(size);
@@ -1859,7 +1914,7 @@ long long image_file_size(const std::string& path) {
 
 /// 整个文件读进内存；失败返回 false。
 bool image_read_all(const std::string& path, std::string& out) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(native_path(path), std::ios::binary);
   if (!f) return false;
   out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
   return f.good() || f.eof();
@@ -1995,7 +2050,7 @@ void ensure_dirs(const std::string& dir) {
           continue;
         }
 #endif
-        mkdir_impl(current.c_str());
+        make_one_dir(current);
       }
       if (i < normalized.size()) current += '/';
     }

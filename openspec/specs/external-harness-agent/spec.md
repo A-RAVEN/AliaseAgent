@@ -7,9 +7,7 @@
 首接只有 Codex；Gemini CLI 只保留同一适配器接口，本能力不实现；Claude Code 明确不做、不提供半成品 stub。
 
 **外部成员与内置成员权限完全对齐（2026-12-05 用户裁定）**：模板勾选的全部应用工具经 MCP 桥真实暴露（与内置同一 `ToolCatalog` 与勾选语义），外部成员可担任群主（群主合并轮经 runner 执行、`group_route` 经桥交卷）。本能力 MUST NOT 出现「外部成员暂不能担任群主」「工具对 Codex provider 不适用」或「v1 只能……」之类的旧口径——那是助手自造的缩水，用户已否决并记入 `Docs/rejected-approaches.md`。
-
 ## Requirements
-
 ### Requirement: Codex provider 与适配器边界
 
 `providers.<名字>.kind` SHALL 是可选字符串：缺席、空串或 `null` 时该 provider 是 **HTTP provider**，其 `api_key` / `base_url` / 目录探测与既有行为 MUST 逐字不变；`kind = "codex"` 时该 provider 是**外部 Codex harness provider**；其它非空 `kind` 值 SHALL 被可归因拒绝并列出当前支持的类型，MUST NOT 被静默当作 HTTP provider。**模板侧零新字段**：`agent_types.<名字>.provider` 仍必填且必须引用已定义的 provider，MUST NOT 因为 provider 是 Codex 型而允许省略；模板的 `model` SHALL 作为 Codex 的模型选择，`thinking_effort` SHALL 作为 Codex 的 effort（档位集合遵守 Codex 模型规范，见 `provider-model-discovery`；MUST NOT 再套本产品五档白名单），`system_prompt` SHALL 作为人格，`avatar_path` SHALL 只影响界面。
@@ -332,3 +330,17 @@ Codex provider 的启动、握手、thread 创建/恢复、turn 开始/结束、
 
 - **WHEN** 外部成员一轮失败（进程崩溃或 turn failed）
 - **THEN** `group.chain` 对应步骤 `status=failed` 且 `error` 非空点名原因；MUST NOT 只有 `failed` 而没有原因
+
+### Requirement: 启动与执行各阶段的取消必须释放本轮
+系统 SHALL 在用户点击停止后回收本轮资源、完成整轮 Future、退出流式状态，并允许同一实例再次发送。中断握手失败沿用现有中断与进程收尾策略；进程退出、通知流关闭也必须能解除等待。
+
+#### Scenario: 首次启动与已有 turn
+- **WHEN** 在进程启动、thread 创建、turn 建立和工具执行中分别请求取消
+- **THEN** 各自都能结束；同一会话下一条正常消息可执行，迟到事件不能生成旧轮正文或结束新轮
+
+### Requirement: 外部调用的开始参数贯穿完成和历史
+系统 SHALL 将真实工具名、ID、开始参数与同 ID 的完成状态合并到同一活动，保持在实时、历史和相应成员私有区可查。旧历史缺少参数时 SHALL 给出信息不可用提示。
+
+#### Scenario: 参数不同的同名工具
+- **WHEN** Codex 先读 note.txt 再读 result.txt
+- **THEN** 实时、刷新后及持久记录能分别核对两个路径，真正无参数的工具显示无参数

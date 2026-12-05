@@ -138,6 +138,19 @@ class ExternalHarnessRunner implements AgentRunner {
   bool _retiring = false;
   bool _cancelRequested = false;
 
+  /// 本轮取消信号：`turn/start` 等异步边界用它立刻结束等待（任务 1.1）。
+  Completer<void>? _roundCancel;
+
+  /// 本轮"还没有 turn id"时的进程回收：整个轮次**只发起一次**，结束前等待它。
+  Future<void>? _preTurnTeardown;
+
+  /// 本轮的 turn 中断：整个轮次只发起一次，结束前等待它（避免迟到的兜底 kill
+  /// 落在下一轮的进程上）。
+  Future<void>? _cancelFuture;
+
+  /// `turn/start` 在途：此时取消由竞态决定"中断还是回收进程"，`cancel()` 不直接杀。
+  bool _turnStarting = false;
+
   @override
   bool get isStreaming => _streaming;
 
@@ -235,14 +248,83 @@ class ExternalHarnessRunner implements AgentRunner {
   @override
   void cancel() {
     if (_disposed || _retiring) return;
+    // 空闲时按"取消"不许顺手杀掉已经预热的进程：只有本轮在跑才需要收尾。
+    if (!_streaming) return;
     // 取消可能早于第一个 turn 真正开始（用户手快 / 进程还在启动）：先记下来，
-    // turn 一开始就立刻中断 —— 不能让「取消」静默丢掉。
+    // 各异步边界看到它就直接收尾 —— 不能让「取消」静默丢掉。
     _cancelRequested = true;
+    final signal = _roundCancel;
+    if (signal != null && !signal.isCompleted) signal.complete();
     final threadId = _threadId;
     final turnId = _currentTurnId;
     final connection = _connection;
-    if (threadId == null || turnId == null || connection == null) return;
-    unawaited(_cancelRound(connection, threadId, turnId));
+    if (threadId != null && turnId != null && connection != null) {
+      unawaited(_ensureCancelRound(connection, threadId, turnId));
+      return;
+    }
+    if (_turnStarting) {
+      // `turn/start` 在途：竞态胜负未定时**不**直接杀进程。start 先赢就走正常
+      // interrupt；取消先赢时由 `_startTurnOrCancel` 唯一负责回收并等待。
+      return;
+    }
+    // 还没有开始 turn（进程启动 / 建 thread）：没有可中断的 turn，按现有进程收尾
+    // 策略回收。整个轮次只发起一次，结束前等待（见 `_cancelledAfterReclaim`）。
+    debugPrint('[AliasAgent] external($_label) 取消发生在 turn 开始前：回收进程');
+    unawaited(_teardownBeforeTurn());
+  }
+
+  /// turn 尚未开始时的唯一回收动作（幂等）：本轮结束前必须 await 它。
+  Future<void> _teardownBeforeTurn() =>
+      _preTurnTeardown ??= host.forceKill(reason: '取消：turn 尚未开始');
+
+  /// 本轮的 turn 中断（幂等）：同一轮只发一次，结束前必须 await 它。
+  Future<void> _ensureCancelRound(
+    AppServerConnection connection,
+    String threadId,
+    String turnId,
+  ) =>
+      _cancelFuture ??= _cancelRound(connection, threadId, turnId);
+
+  /// 取消收尾：先等回收/中断真正结束，再交还 cancelled。
+  ///
+  /// 这样迟到的兜底 kill 不会落到下一轮的进程上，`isStreaming` 也不会早于回收完成。
+  Future<AgentRunResult> _cancelledAfterReclaim() async {
+    await _awaitReclamation();
+    return _cancelledRun();
+  }
+
+  /// 等本轮的取消动作真正结束（幂等；没有取消过就是空操作）。
+  Future<void> _awaitReclamation() async {
+    final cancel = _cancelFuture;
+    if (cancel != null) {
+      try {
+        await cancel;
+      } catch (_) {}
+    }
+    final teardown = _preTurnTeardown;
+    if (teardown != null) {
+      try {
+        await teardown;
+      } catch (_) {}
+    }
+  }
+
+  /// 取消发生在进程 spawn 之前：`ensureStarted` 之后才出现的进程属于本轮，
+  /// 必须由本轮回收，不许留给下一轮复用。
+  Future<void> _reclaimLateStart() async {
+    await _cancelledGuarded(_teardownBeforeTurn);
+    if (_cancelRequested && host.isRunning) {
+      debugPrint('[AliasAgent] external($_label) 取消后迟到启动的进程：本轮回收');
+      await _cancelledGuarded(
+        () => host.forceKill(reason: '取消：turn 开始前迟到启动的进程'),
+      );
+    }
+  }
+
+  static Future<void> _cancelledGuarded(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (_) {}
   }
 
   Future<void> _cancelRound(
@@ -264,6 +346,9 @@ class ExternalHarnessRunner implements AgentRunner {
   @override
   Future<void> dispose() async {
     if (_disposed) return;
+    // 销毁一个仍在跑的实例：先走取消收尾。否则 dispose 会等一个在途 turn（可能永远
+    // 等不到），临时库/进程也会被拖到下一个用例（任务 1.1 的回收要求）。
+    if (_streaming) cancel();
     _disposed = true;
     await waitForRounds();
     await host.dispose();
@@ -313,8 +398,12 @@ class ExternalHarnessRunner implements AgentRunner {
           '${attachments.length} 张（界面按既有提示显示「图片未发送」）');
     }
     _cancelRequested = false;
+    _preTurnTeardown = null;
+    _cancelFuture = null;
+    _turnStarting = false;
     _streaming = true;
     callbacks.onStreamingChanged?.call(true);
+    _roundCancel = Completer<void>();
     final round = _runRound(
       text: text,
       writeUserMessage: writeUserMessage,
@@ -326,9 +415,13 @@ class ExternalHarnessRunner implements AgentRunner {
     return round.whenComplete(() {
       _streaming = false;
       _currentRound = null;
+      _roundCancel = null;
       callbacks.onStreamingChanged?.call(false);
     });
   }
+
+  AgentRunResult _cancelledRun() => AgentRunResult.cancelled(
+      metering: AgentMeteringSnapshot.of(metering));
 
   Future<AgentRunResult> _runRound({
     required String text,
@@ -338,6 +431,7 @@ class ExternalHarnessRunner implements AgentRunner {
     bool groupRoute = false,
   }) async {
     try {
+      if (_cancelRequested) return _cancelledAfterReclaim();
       // 单聊：先把用户消息落库（与内置一致；群成员轮由 group service 负责）。
       if (writeUserMessage && member == null && text.trim().isNotEmpty) {
         final userMessage = await messageRepo.insert(
@@ -349,12 +443,14 @@ class ExternalHarnessRunner implements AgentRunner {
         // 单聊界面看不到自己刚发的消息，要刷新才出现（真实 GUI 验收抓到）。
         callbacks.onUserMessage?.call(userMessage);
       }
+      if (_cancelRequested) return _cancelledAfterReclaim();
       final trigger = text.trim().isNotEmpty
           ? text
           : await _lastPublicUserMessage(sessionId);
       final developerInstructions = _developerInstructions;
 
       var plan = await _plan(triggerMessage: trigger);
+      if (_cancelRequested) return _cancelledAfterReclaim();
 
       final injection = mcpInjection;
       if (injection != null) await injection.prepare();
@@ -363,6 +459,12 @@ class ExternalHarnessRunner implements AgentRunner {
         extraArguments: injection?.extraArguments ?? const <String>[],
         environment: injection?.environment,
       );
+      if (_cancelRequested) {
+        // 取消发生在 spawn 之前：迟到 spawn 的进程属于本轮，必须先回收再交还。
+        _connection = connection;
+        await _reclaimLateStart();
+        return _cancelledAfterReclaim();
+      }
       _connection = connection;
       final adapter = CodexAdapter(client: connection, label: _label);
 
@@ -376,9 +478,11 @@ class ExternalHarnessRunner implements AgentRunner {
         developerInstructions: developerInstructions,
       );
       _threadId = thread.threadId;
+      if (_cancelRequested) return _cancelledAfterReclaim();
       if (thread.recovered) {
         // 恢复：本轮必须发 bootstrap（不是增量），水位重置到 bootstrap 覆盖处。
         plan = await _plan(triggerMessage: trigger, forceBootstrap: true);
+        if (_cancelRequested) return _cancelledAfterReclaim();
       }
 
       final writer = ExternalHistoryWriter(
@@ -415,6 +519,7 @@ class ExternalHarnessRunner implements AgentRunner {
       );
     } catch (e) {
       debugPrint('[AliasAgent] external($_label) 一轮失败：$e');
+      if (_cancelRequested) return _cancelledAfterReclaim();
       return AgentRunResult.failed(
         error: '$e',
         metering: AgentMeteringSnapshot.of(metering),
@@ -429,6 +534,7 @@ class ExternalHarnessRunner implements AgentRunner {
     required ExternalTurnPlan plan,
     required String developerInstructions,
   }) async {
+    if (_cancelRequested) return _cancelledAfterReclaim();
     final pump = ExternalTurnEventPump(
       notifications: connection.notifications,
       translator: CodexEventTranslator(),
@@ -438,25 +544,25 @@ class ExternalHarnessRunner implements AgentRunner {
       // 单聊由泵写最终行；群成员的公开行在下面按轮类型决定。
       writeFinalMessage: member == null,
       emitStreamingChanges: false,
+      // 通知流关闭时按"用户已取消 / 进程异常"给出正确终态（任务 1.1）。
+      cancelRequested: () => _cancelRequested,
     );
     pump.start();
     try {
-      _currentTurnId = await adapter.startTurn(
-        threadId: _threadId!,
-        text: plan.text,
-        model: config.model,
-        effort: config.thinkingEffort,
-        cwd: _workspace,
-      );
+      final turnId = await _startTurnOrCancel(adapter, plan);
+      if (turnId == null) return _cancelledAfterReclaim();
+      pump.bindTurn(turnId);
+      _currentTurnId = turnId;
       if (_cancelRequested) {
-        unawaited(_cancelRound(connection, _threadId!, _currentTurnId!));
+        // 取消发生在 turn/start 在途且 start 先赢：走正常 interrupt。
+        unawaited(_ensureCancelRound(connection, _threadId!, turnId));
       }
       final result = await pump.finished;
       if (result.status == 'interrupted') {
-        return AgentRunResult.cancelled(
-            metering: AgentMeteringSnapshot.of(metering));
+        return _cancelledAfterReclaim();
       }
       if (result.status != 'completed') {
+        if (_cancelRequested) return _cancelledAfterReclaim();
         return AgentRunResult.failed(
           error: result.error ?? '外部 turn 失败（status=${result.status}）',
           metering: AgentMeteringSnapshot.of(metering),
@@ -470,6 +576,9 @@ class ExternalHarnessRunner implements AgentRunner {
           callbacks.onAssistantMessage?.call(publicMessage, true);
         }
       }
+      // 取消请求先到、turn 仍自然完成：也要等中断/回收真正结束再交还，
+      // 否则迟到的兜底 kill 会落到下一轮。
+      if (_cancelRequested) await _awaitReclamation();
       await _commit(plan.watermark, _threadId!);
       return AgentRunResult.completed(
         finalText: result.finalText ?? '',
@@ -479,6 +588,56 @@ class ExternalHarnessRunner implements AgentRunner {
     } finally {
       _currentTurnId = null;
       await pump.dispose();
+    }
+  }
+
+  /// 开始本轮 turn；取消发生在 `turn/start` 在途时由**这一处**决定并等待回收。
+  ///
+  /// 竞态里只有"结算"没有副作用：start 先赢就返回 turn id（取消改走正常
+  /// `turn/interrupt`），取消先赢就执行唯一一次进程回收并 await 它。绝不留下一个
+  /// 迟到的 `forceKill` 去杀已经正常中断的进程或下一轮的进程。
+  Future<String?> _startTurnOrCancel(
+    CodexAdapter adapter,
+    ExternalTurnPlan plan,
+  ) async {
+    final signal = _roundCancel;
+    if (_cancelRequested || (signal?.isCompleted ?? false)) {
+      // 取消早于 turn 开始：唯一回收点在 `_teardownBeforeTurn`，这里只负责等待。
+      await _cancelledGuarded(_teardownBeforeTurn);
+      return null;
+    }
+    _turnStarting = true;
+    try {
+      final start = adapter.startTurn(
+        threadId: _threadId!,
+        text: plan.text,
+        model: config.model,
+        effort: config.thinkingEffort,
+        cwd: _workspace,
+      );
+      final outcome = Completer<Object?>();
+      void settle(Object? winner) {
+        if (!outcome.isCompleted) outcome.complete(winner);
+      }
+
+      start.then(
+        (turnId) => settle(turnId),
+        onError: (Object error, StackTrace stack) =>
+            settle(_StartTurnFailed(error, stack)),
+      );
+      signal?.future.then((_) => settle(const _RoundCancelled()));
+      final winner = await outcome.future;
+      if (winner is _RoundCancelled) {
+        debugPrint('[AliasAgent] external($_label) 取消发生在 turn/start 在途：回收进程');
+        await _cancelledGuarded(_teardownBeforeTurn);
+        return null;
+      }
+      if (winner is _StartTurnFailed) {
+        Error.throwWithStackTrace(winner.error, winner.stack);
+      }
+      return winner as String;
+    } finally {
+      _turnStarting = false;
     }
   }
 
@@ -508,10 +667,11 @@ class ExternalHarnessRunner implements AgentRunner {
         callbacks: callbacks,
         metering: metering,
         bridge: bridge,
+        isCancelled: () => _cancelRequested,
         onTurnStarted: (turnId) {
           _currentTurnId = turnId;
           if (_cancelRequested && _threadId != null) {
-            unawaited(_cancelRound(connection, _threadId!, turnId));
+            unawaited(_ensureCancelRound(connection, _threadId!, turnId));
           }
         },
       );
@@ -524,10 +684,10 @@ class ExternalHarnessRunner implements AgentRunner {
         cwd: _workspace,
       );
       if (loopResult.cancelled) {
-        return AgentRunResult.cancelled(
-            metering: AgentMeteringSnapshot.of(metering));
+        return _cancelledAfterReclaim();
       }
       if (!loopResult.ok) {
+        if (_cancelRequested) return _cancelledAfterReclaim();
         return AgentRunResult.failed(
           error: loopResult.error ?? '外部反应轮失败',
           metering: AgentMeteringSnapshot.of(metering),
@@ -590,10 +750,11 @@ class ExternalHarnessRunner implements AgentRunner {
         routeBridge: bridge,
         rosterNames: rosterNames,
         selfName: member!.displayName,
+        isCancelled: () => _cancelRequested,
         onTurnStarted: (turnId) {
           _currentTurnId = turnId;
           if (_cancelRequested && _threadId != null) {
-            unawaited(_cancelRound(connection, _threadId!, turnId));
+            unawaited(_ensureCancelRound(connection, _threadId!, turnId));
           }
         },
       );
@@ -606,10 +767,10 @@ class ExternalHarnessRunner implements AgentRunner {
         cwd: _workspace,
       );
       if (loopResult.cancelled) {
-        return AgentRunResult.cancelled(
-            metering: AgentMeteringSnapshot.of(metering));
+        return _cancelledAfterReclaim();
       }
       if (!loopResult.ok) {
+        if (_cancelRequested) return _cancelledAfterReclaim();
         return AgentRunResult.failed(
           error: loopResult.error ?? '外部群主合并轮失败',
           metering: AgentMeteringSnapshot.of(metering),
@@ -716,4 +877,17 @@ class ExternalHarnessRunner implements AgentRunner {
     }
     return last;
   }
+}
+
+/// `turn/start` 竞态里"取消先赢"的哨兵（不是错误，不写失败行）。
+class _RoundCancelled {
+  const _RoundCancelled();
+}
+
+/// `turn/start` 竞态里 start 失败：保留原始错误与栈，交给 `_runRound` 的 catch 归一。
+class _StartTurnFailed {
+  const _StartTurnFailed(this.error, this.stack);
+
+  final Object error;
+  final StackTrace stack;
 }

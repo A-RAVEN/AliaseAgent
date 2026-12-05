@@ -67,9 +67,8 @@ export async function loadEarlierPage(
  * 游标取更早页，直到把该轮次的 user 消息纳入、或已无更早页。
  *
  * 由此「已加载窗口」的起点总是某轮的 user 消息（会话以 assistant 开头时到顶为止），
- * 轮次不会被切在已加载/未加载边界上 —— `renderMessages` 的全局去重对每个完整轮次
- * 都稳定（design D2，去重算法不改）。页大小仍是调用方给的下限（design D3），这里
- * 不新增常量。
+ * 轮次不会被切在已加载/未加载边界上 —— `renderMessages` 按轮次 key 合并，完整轮次
+ * 的归属不会随分页漂移。页大小仍是调用方给的下限（design D3），这里不新增常量。
  */
 export async function extendToTurnStart(
   page: PageWindow,

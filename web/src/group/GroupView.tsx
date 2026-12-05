@@ -19,6 +19,9 @@ import type {
   InstanceOverrides,
 } from '../protocol';
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
+import { normalizeToolCalls } from '../chat/model';
+import { shouldSendOnEnter } from '../chat/send';
+import { ToolCard } from '../components/ToolCard';
 import {
   chainIsRunning,
   externalEffortOptions,
@@ -133,6 +136,11 @@ export function GroupView({
   const [newTemplate, setNewTemplate] = useState(templates[0] ?? 'general');
   const [speaker, setSpeaker] = useState<string>('');
   const [draft, setDraft] = useState('');
+  // 空群引导（change `improve-chat-tool-experience` 4.2）：按钮直接聚焦加入成员的
+  // 「显示名」输入框。非 xl 的成员名单是抽屉，先打开再聚焦。
+  const addNameInputRef = useRef<HTMLInputElement | null>(null);
+  const [focusAddNameNonce, setFocusAddNameNonce] = useState(0);
+  const sendingRef = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [subset, setSubset] = useState<Record<string, string[]>>({});
   const [append, setAppend] = useState<Record<string, string>>({});
@@ -198,6 +206,11 @@ export function GroupView({
   const membersScrollRef = useRef(0);
 
   const activeMembers = members.filter((member) => member.removedAt === null);
+  /** 空群「添加第一位成员」：打开成员名单并聚焦「显示名」输入框。 */
+  const focusFirstMember = () => {
+    setMembersOpen(true);
+    setFocusAddNameNonce((nonce) => nonce + 1);
+  };
   const chainRunning = chainIsRunning({
     busy: group.busy,
     chainStatus: chain?.status ?? null,
@@ -476,11 +489,14 @@ export function GroupView({
   };
 
   const send = async () => {
+    // 防重入：Enter 与「发送」按钮可能在同一批事件里各触发一次。
+    if (sendingRef.current) return;
     // 本地校验按开关分流（design D10）：开启态发言人可选（空 + 有文本 = 纯触发）；
     // 关闭态含 `@` 允许空发言人（有效性由核心裁决，前端不复制 mention 解析规则）。
+    const snapshot = draft;
     const error = validateSpeaker({
       speaker: speaker.length > 0 ? speaker : null,
-      text: draft,
+      text: snapshot,
       viewMessages: [],
       reactionsEnabled: group.reactionsEnabled,
     });
@@ -490,6 +506,11 @@ export function GroupView({
       onError(error.message);
       return;
     }
+    if (activeMembers.length === 0) {
+      onError('群里还没有成员：先添加第一位成员再发送');
+      return;
+    }
+    sendingRef.current = true;
     setSending(true);
     setForcedNotice(null);
     setRoundCapNotice(null);
@@ -498,7 +519,7 @@ export function GroupView({
     try {
       const params: Record<string, unknown> = {
         groupId: group.id,
-        text: draft,
+        text: snapshot,
       };
       if (speaker.length > 0) params.speaker = speaker;
       await client.request<GroupSendResult>('group.send', params);
@@ -506,11 +527,13 @@ export function GroupView({
       // 吸收/排队）；这里不再有「发送未开始」分支。
       // **`started` 即解除发送态**（design D10 / R.4）：链在后台跑，发送态不等链结束。
       // 链活动/取消由 `chain.status` + `group.busy` + 流式成员 + 事件驱动。
-      setDraft('');
+      // 只清本次提交的快照：用户在中途继续写的内容不能被旧回执擦掉。
+      setDraft((current) => (current === snapshot ? '' : current));
       await onReload();
     } catch (sendError) {
       onError(`发送失败：${sendError instanceof Error ? sendError.message : String(sendError)}`);
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -549,6 +572,12 @@ export function GroupView({
     // `closeMembersDrawer` 每帧重建，但它只读写 ref / setter；跟随 membersOpen 订阅即可。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [membersOpen]);
+
+  // 空群引导的聚焦放在抽屉「焦点进入」之后：否则后者会把焦点从显示名输入框抢到侧栏。
+  useEffect(() => {
+    if (focusAddNameNonce === 0) return;
+    addNameInputRef.current?.focus();
+  }, [focusAddNameNonce]);
 
   const tab = panelState.tab;
   const selectedMemberId = panelState.memberId;
@@ -854,11 +883,30 @@ export function GroupView({
                 </button>
               )}
             </div>
-            {timeline.length === 0 && (
-              <p className="text-sm text-muted" data-testid="timeline-empty">
-                还没有公开消息：选一个发言人开始。
-              </p>
-            )}
+            {timeline.length === 0 &&
+              (activeMembers.length === 0 ? (
+                <div
+                  data-testid="group-empty-members"
+                  className="rounded-card border border-dashed border-line bg-surface px-4 py-4 text-sm text-muted"
+                >
+                  <p className="font-semibold text-fg">这个群还没有成员</p>
+                  <p className="mt-1">
+                    先添加第一位成员，之后就能点名回复，或直接发给全群。
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="empty-group-add-member"
+                    onClick={focusFirstMember}
+                    className="mt-3 rounded-card border border-accent px-3 py-2 text-sm font-semibold text-accent"
+                  >
+                    添加第一位成员
+                  </button>
+                </div>
+              ) : (
+                <p className="text-sm text-muted" data-testid="timeline-empty">
+                  还没有公开消息：可直接发给全群，或先点名一位成员。
+                </p>
+              ))}
             <ul className="space-y-2">
               {timeline.map((item, index) => {
                 const author = item.author;
@@ -927,18 +975,34 @@ export function GroupView({
               <textarea
                 data-testid="group-input"
                 value={draft}
+                disabled={activeMembers.length === 0}
                 onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    shouldSendOnEnter({
+                      key: event.key,
+                      shiftKey: event.shiftKey,
+                      keyCode: event.keyCode,
+                      nativeEvent: event.nativeEvent,
+                    })
+                  ) {
+                    event.preventDefault();
+                    void send();
+                  }
+                }}
                 placeholder={
-                  group.reactionsEnabled
-                    ? '说点什么：所有公开消息都会触发成员反应（可留空仅点名）'
-                    : '给点名成员的一句话（可留空：不带文本的点名不写空用户行）'
+                  activeMembers.length === 0
+                    ? '先添加第一位成员'
+                    : group.reactionsEnabled
+                      ? '发给全群：Enter 发送，Shift+Enter 换行（可留空仅点名）'
+                      : '点名回复：Enter 发送，Shift+Enter 换行（可留空仅点名）'
                 }
                 className="h-10 min-w-0 flex-1 resize-none rounded-card border border-line bg-surface px-2 py-1 text-sm"
               />
               <button
                 type="button"
                 data-testid="group-send"
-                disabled={sending}
+                disabled={sending || activeMembers.length === 0}
                 onClick={() => void send()}
                 className="rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg disabled:opacity-40"
               >
@@ -1298,6 +1362,7 @@ export function GroupView({
           <div className="mt-4 space-y-1 border-t border-line pt-3 text-xs">
             <h2 className="font-semibold uppercase tracking-wide text-muted">加入成员</h2>
             <input
+              ref={addNameInputRef}
               data-testid="member-name-input"
               value={newName}
               onChange={(event) => setNewName(event.target.value)}
@@ -1437,20 +1502,43 @@ export function GroupView({
                 私有过程（仅该成员可见）
               </h2>
               <ul data-testid="member-private-rows" className="space-y-1">
-                {(selectedLane?.messages ?? []).map((message, index) => (
-                  <li
-                    key={`${message.id}-${index}`}
-                    data-testid="member-private-row"
-                    data-seq={message.seq ?? ''}
-                    // R.13：作者必须取 `message.author`（不能写 lane.memberId，否则恒真自证）。
-                    data-author={message.author ?? ''}
-                    className="rounded-card border border-line/60 bg-surface px-3 py-2 text-xs text-muted"
-                  >
-                    {message.content.trim().length > 0
-                      ? message.content
-                      : '（私有过程：思考 / 工具调用）'}
-                  </li>
-                ))}
+                {(selectedLane?.messages ?? []).map((message, index) => {
+                  // 复用聊天屏同一套工具归一 + `ToolCard`（4.2）：成员私有区显示真实
+                  // 工具名 / 状态 / 参数 / 结果，不为群聊复制第二套结构化卡。
+                  const tools = normalizeToolCalls(message.toolCalls, {
+                    sessionId: group.id,
+                    groupId: group.id,
+                    memberId: message.author ?? undefined,
+                  });
+                  const hasContent = message.content.trim().length > 0;
+                  return (
+                    <li
+                      key={`${message.id}-${index}`}
+                      data-testid="member-private-row"
+                      data-seq={message.seq ?? ''}
+                      // R.13：作者必须取 `message.author`（不能写 lane.memberId，否则恒真自证）。
+                      data-author={message.author ?? ''}
+                      data-tool-count={tools.length}
+                      className="rounded-card border border-line/60 bg-surface px-3 py-2 text-xs text-muted"
+                    >
+                      {hasContent && <div className="whitespace-pre-wrap">{message.content}</div>}
+                      {tools.length > 0 && (
+                        <div
+                          data-testid="member-private-tools"
+                          data-tool-count={tools.length}
+                          className={hasContent ? 'mt-1 space-y-1' : 'space-y-1'}
+                        >
+                          {tools.map((tool) => (
+                            <ToolCard key={tool.id} tool={tool} />
+                          ))}
+                        </div>
+                      )}
+                      {!hasContent && tools.length === 0 && (
+                        <span>（私有过程：思考 / 工具调用）</span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
               {(selectedLane?.messages.length ?? 0) === 0 && (
                 <p className="text-sm text-muted" data-testid="member-private-empty">

@@ -333,3 +333,40 @@ web 验证页里"很多 agent 回复直接不显示"，并出现大量空的 ASS
 
 下一个动 database_service 迁移版本的 change 顺手评估；或用户要求瘦身库体积时。
 
+## 2026-12-05 · Web 界面工具验收补录
+
+实测环境为 Windows、真实 Codex app-server 和内置 HTTP Agent，使用独立测试库。以下条目均附有复现步骤及对照，详细证据见[工具与 GUI 验收报告](tool-gui-audit-2026-12-05.md)。
+
+| 问题 | 最短复现 / 预期 |
+| --- | --- |
+| 外部单聊早期取消后仍处于忙状态 | 新会话显示正在生成、首张卡出现前发 agent.cancel，两次均确认取消。首例约 180 秒仍在生成；第二例约 30 秒后新发送返回 busy。期待退出流式态并允许下一轮。[现场](tool-gui-evidence-2026-12-05/stop-after-wait.png) |
+| 外部工具历史丢失参数 | Codex 通过应用桥读取带 path 的文件，展开工具卡后 input 为 {}，重开仍如此。内置模板可显示 path。期望落库及重放保留参数。[现场](tool-gui-evidence-2026-12-05/codex-detail.png) |
+| 外部单聊本轮结束与历史重开顺序相反 | 同一文件任务的九张卡，刚完成时全在最终正文之后，重开后全在正文之前。卡数相同。应使同轮阅读顺序稳定。[完成时](tool-gui-evidence-2026-12-05/codex.png) · [重开后](tool-gui-evidence-2026-12-05/codex-history.png) |
+| 外部浏览器工具漏「看页面」入口 | 内置、Codex 各在同一表单执行四种 browser 工具并读回标记。内置四个入口且能取图，Codex 零入口。应按真实执行工具身份识别并路由到相应上下文。[Codex 现场](tool-gui-evidence-2026-12-05/br-history.png) |
+| Web 卡片忽略已落库的结构化搜索和编辑结果 | 搜索记录有 resultSections，展开卡没有可点击的 URL；编辑记录有非空 hunks，展开卡只有参数和成功文本。期望来源可打开，改动以增删行显示。[搜索](tool-gui-evidence-2026-12-05/net-detail.png) · [编辑](tool-gui-evidence-2026-12-05/edit-detail.png) |
+
+### 复测状态（2026-12-05，change `improve-chat-tool-experience`）
+
+以下状态逐条对应上文原 GUI 条目（「可以复现的缺陷」与「GUI 上不方便」两张表），原报告文字未改；状态仅按本轮截图或套件读数标注。
+
+| 原条目 | 本轮可核读数 | 状态 |
+| --- | --- | --- |
+| 外部单聊早期取消后仍处于忙状态 | 真实外部 GPTSOL 新会话首轮生成中在 GUI 点停止，原会话随即成功续发；受控外部取消与历史回归 12/12。 | 通过（GUI + 12/12） |
+| 外部工具历史丢失参数 | 12 个唯一调用 ID；有参调用在实时、刷新后、SQLite 中均为实际路径；真无参显示 `（无输入参数）`，旧记录缺参显示 `参数信息不可用…`；会话 15 行，活动投影 24 条去重 12；外部取消与历史回归 12/12。 | 通过 |
+| 外部单聊本轮结束与历史重开顺序相反 | 答复在上、执行过程一行默认收起；刷新前后均为 12 次调用 / 3 失败。[现场](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/file-done.png) | 通过 |
+| 中文文件搜得到，直接读不到 | 隔离 `stage/sidecar.dll` 上 Unicode 专项 42 断言 / 3 用例 + 真实 Dart 桥 3 用例全过，中文原路径可回读 BLUE-314；工程根 DLL 仍被现有进程锁定，未替换（新库在 `sidecar/build/windows/Debug/sidecar.dll`，退出核心后可跑 `scripts/sync_sidecar_dll.ps1` 同步）。 | 通过（隔离新库） |
+| 外部浏览器工具漏「看页面」入口 | 内置 KIWI-570、外部 LEMON-432 各 4 步；外部四张卡均有「看页面」入口，两种运行时的面板都实际显示 1280px 宽截图；活动投影 8 条 / 4 个唯一活动。[内置](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/localbr-browser.png) · [外部](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/br-browser.png) | 通过 |
+| Web 卡片忽略已落库的结构化搜索和编辑结果 | 结构化结果与 9 次回放回归 2/2 通过。 | 通过 |
+| 连续工具调用 | 一轮 12 次调用收成答复下方一行 `执行过程 12 次调用 3 失败`，默认收起；展开逐项可见；9 次回放回归 2/2。Edge 受控事件中折叠行只一处 `正在执行：run_command` / `1 次调用`，组外无「正在生成」；等待答复才显示 `正在生成答复`；退出码到达后失败 0→1。[运行中现场](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/running-command.png) | 通过 |
+| 工具失败与程序失败 | `exit 7` 重开会话：摘要 `1 次调用 / 1 失败`，卡片 `失败` / `退出码 7`，可见正文无 stdout/stderr 的 0 字节 spill 路径；命令状态回归 2/2。[现场](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/neg-verified.png) | 通过 |
+| 核对群成员工作 | 成员私有视图显示 `mcp:aliasagent/read_file`、参数 `交卷.txt`、解包结果 `GRAPE-926`；公开区仅 `GRAPE-926`；SQLite 3 行（public user / private-to-author assistant 含 1 工具 / public assistant 无工具）。[成员视图](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/group-private.png) · [公开区](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/group-public.png) | 通过 |
+| 等待时想叫停 | 同首条：GUI 停止后原会话立即续发。 | 通过（GUI 路径） |
+| 展开后的信息密度 | MCP 文本默认解包并可 `查看原始响应`；内置 `read_image` 识别 64×64 单色图并成功放大。[现场](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/img-verified.png) | 通过 |
+
+完整读数与证据见 [verification.md](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/verification.md)。
+
+群聊复测时，第一次直接点名（关闭自发反应、只选 speaker、无 `@`）时提示词要求 `group_react` 被拒：该轮是定向普通轮，不是反应轮，按规格不注入 `group_react`，属正常；随后按定向普通轮公开回复完成交卷。
+
+中文路径条目的本轮复核：现有根 DLL 上，内置 glob_file 与 grep_file 正确返回「笔记.txt」，list_dir 显示「??.txt」，read_file 原样接收中文路径报文件不存在，使用 8.3 短名能读到 BLUE-314。这个结果确认了搜到文件后无法直接回读，也把失效步骤与上方既有报告的另一种乱码表现区分开来。
+
+> 2026-12-05 复测补充：同一中文路径链在新构建的隔离 `stage/sidecar.dll` 上已通过（42 断言 / 3 用例 + 真实 Dart 桥 3 用例）；工程根 `sidecar.dll` 仍被使用者现有进程占用，本轮未替换，上面这段根 DLL 旧读数原样保留。

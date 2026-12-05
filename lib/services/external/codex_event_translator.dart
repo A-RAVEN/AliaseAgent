@@ -42,12 +42,17 @@ class ToolEndAction extends CodexTranslationAction {
     required this.toolName,
     required this.result,
     required this.isError,
+    this.input,
   });
 
   final String id;
   final String toolName;
   final String? result;
   final bool isError;
+
+  /// 结束通知里携带的开始参数（Codex 的 completed item 通常重带 arguments）。
+  /// null = 该通知没有这个键（与"参数确实是空对象"区分开，任务 1.2）。
+  final Map<String, dynamic>? input;
 }
 
 /// agent message 的流式文本增量。
@@ -210,6 +215,7 @@ class CodexEventTranslator {
                       ? item['aggregatedOutput'] as String
                       : null,
                   isError: _commandFailed(item),
+                  input: {'command': item['command'], 'cwd': item['cwd']},
                 )
               ];
       case 'fileChange':
@@ -229,6 +235,7 @@ class CodexEventTranslator {
                       ? jsonEncode(item['changes'])
                       : null,
                   isError: item['status'] == 'failed',
+                  input: {'changes': item['changes']},
                 )
               ];
       case 'mcpToolCall':
@@ -249,6 +256,11 @@ class CodexEventTranslator {
                   toolName: name,
                   result: _mcpResult(item),
                   isError: item['status'] == 'failed' || item['error'] != null,
+                  // completed item 通常重带 arguments：开始通知缺失时仍能补回参数
+                  // （形状与 ToolStartAction 的 `arguments` 包装保持一致）。
+                  input: item['arguments'] is Map
+                      ? {'arguments': item['arguments']}
+                      : null,
                 )
               ];
       case 'webSearch':
@@ -268,6 +280,7 @@ class CodexEventTranslator {
                       ? jsonEncode(item['results'])
                       : (item['query'] is String ? item['query'] as String : null),
                   isError: false,
+                  input: {'query': item['query']},
                 )
               ];
       case 'plan':
@@ -285,6 +298,7 @@ class CodexEventTranslator {
                   toolName: 'plan',
                   result: item['text'] is String ? item['text'] as String : null,
                   isError: false,
+                  input: {'text': item['text']},
                 )
               ];
       case 'dynamicToolCall':
@@ -306,6 +320,9 @@ class CodexEventTranslator {
                       : null,
                   isError: item['success'] == false ||
                       item['status'] == 'failed',
+                  input: item['arguments'] is Map
+                      ? {'arguments': item['arguments']}
+                      : null,
                 )
               ];
       case 'functionCallOutput':

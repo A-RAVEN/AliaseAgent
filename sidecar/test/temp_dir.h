@@ -4,6 +4,9 @@
 #include "tools.h"
 #include <string>
 #include <fstream>
+#include <sstream>
+#include <filesystem>
+#include <system_error>
 #include <cstdlib>
 #include <cstdio>
 
@@ -23,6 +26,64 @@
 #endif
 
 // ---------------------------------------------------------------------------
+// UTF-8 <-> native path helpers (test side)
+//
+// The tools all take UTF-8 paths. `std::ifstream` / `std::ofstream`'s narrow
+// overload decodes through the ANSI code page on Windows, and the `_A` Win32
+// APIs do the same, so test fixtures that create or inspect Chinese names must
+// widen explicitly. Keeping these helpers in the header puts the fixture on
+// the same encoding contract as the production path code.
+// ---------------------------------------------------------------------------
+
+#ifdef _WIN32
+inline std::wstring test_utf8_to_wide(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    const int need = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(),
+                                         static_cast<int>(s.size()), nullptr, 0);
+    if (need <= 0) return std::wstring();
+    std::wstring wide(static_cast<size_t>(need), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.c_str(),
+                        static_cast<int>(s.size()), &wide[0], need);
+    return wide;
+}
+
+inline std::string test_wide_to_utf8(const std::wstring& s) {
+    if (s.empty()) return std::string();
+    const int need = WideCharToMultiByte(CP_UTF8, 0, s.c_str(),
+                                         static_cast<int>(s.size()), nullptr, 0,
+                                         nullptr, nullptr);
+    if (need <= 0) return std::string();
+    std::string out(static_cast<size_t>(need), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), &out[0],
+                        need, nullptr, nullptr);
+    return out;
+}
+
+inline std::filesystem::path test_path_utf8(const std::string& s) {
+    return std::filesystem::path(test_utf8_to_wide(s));
+}
+#else
+inline std::filesystem::path test_path_utf8(const std::string& s) {
+    return std::filesystem::path(s);
+}
+#endif
+
+/// True when the UTF-8 path names something on disk (Unicode-safe).
+inline bool test_path_exists(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::exists(test_path_utf8(path), ec);
+}
+
+/// Whole-file read through the same Unicode-safe path conversion.
+inline std::string test_read_file(const std::string& path) {
+    std::ifstream f(test_path_utf8(path), std::ios::binary);
+    if (!f) return std::string();
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+// ---------------------------------------------------------------------------
 // TempDir — RAII temporary directory
 // Creates a unique directory under the system temp path.
 // The directory and all its contents are removed on destruction.
@@ -32,21 +93,24 @@ class TempDir {
 public:
     TempDir() {
 #ifdef _WIN32
-        char tmp_path[MAX_PATH];
-        GetTempPathA(MAX_PATH, tmp_path);
-        char dir_path[MAX_PATH];
-        GetTempFileNameA(tmp_path, "st_", 0, dir_path);
-        // GetTempFileNameA creates a FILE — delete it and use the name as a dir
-        unlink_impl(dir_path);
-        mkdir_impl(dir_path);
-        path_ = dir_path;
-        // Normalize backslashes
-        for (auto& c : path_) if (c == '\\') c = '/';
+        wchar_t tmp_path[MAX_PATH] = {0};
+        const DWORD n = GetTempPathW(MAX_PATH, tmp_path);
+        wchar_t dir_path[MAX_PATH] = {0};
+        if (n > 0 && n < MAX_PATH &&
+            GetTempFileNameW(tmp_path, L"st_", 0, dir_path) != 0) {
+            // GetTempFileNameW creates a FILE — delete it and use the name as a dir
+            DeleteFileW(dir_path);
+            if (CreateDirectoryW(dir_path, nullptr)) {
+                path_ = test_wide_to_utf8(dir_path);
+            }
+        }
 #else
         char tmp[] = "/tmp/sidecar_test_XXXXXX";
         char* p = mkdtemp(tmp);
         if (p) path_ = p;
 #endif
+        // Normalize backslashes
+        for (auto& c : path_) if (c == '\\') c = '/';
     }
 
     ~TempDir() {
@@ -68,8 +132,8 @@ public:
             mkdirs(parent);
         }
 
-        std::ofstream f(full, std::ios::binary);
-        f << content;
+        std::ofstream f(test_path_utf8(full), std::ios::binary);
+        f.write(content.data(), static_cast<std::streamsize>(content.size()));
         f.close();
     }
 
@@ -83,67 +147,14 @@ private:
     std::string path_;
 
     static void mkdirs(const std::string& path) {
-        std::string current;
-        for (size_t i = 0; i < path.size(); ++i) {
-            current += path[i];
-            if (path[i] == '/' || i == path.size() - 1) {
-                if (!current.empty() && current.back() == '/')
-                    current.pop_back();
-                if (!current.empty()) {
-#ifdef _WIN32
-                    // On Windows, skip drive root (e.g., "C:")
-                    if (current.size() == 2 && current[1] == ':')
-                        continue;
-#endif
-                    mkdir_impl(current.c_str());
-                }
-                if (i < path.size()) current += '/';
-            }
-        }
+        std::error_code ec;
+        std::filesystem::create_directories(test_path_utf8(path), ec);
     }
 
     static void remove_all(const std::string& dir_path) {
-#ifdef _WIN32
-        std::string search = dir_path + "/*";
-        WIN32_FIND_DATAA fd;
-        HANDLE h = FindFirstFileA(search.c_str(), &fd);
-        if (h == INVALID_HANDLE_VALUE) {
-            rmdir_impl(dir_path.c_str());
-            return;
-        }
-        do {
-            if (std::strcmp(fd.cFileName, ".") == 0 || std::strcmp(fd.cFileName, "..") == 0)
-                continue;
-            std::string full = dir_path + "/" + fd.cFileName;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                remove_all(full);
-            } else {
-                unlink_impl(full.c_str());
-            }
-        } while (FindNextFileA(h, &fd));
-        FindClose(h);
-        rmdir_impl(dir_path.c_str());
-#else
-        DIR* d = opendir(dir_path.c_str());
-        if (!d) {
-            rmdir_impl(dir_path.c_str());
-            return;
-        }
-        struct dirent* entry;
-        while ((entry = readdir(d)) != nullptr) {
-            if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0)
-                continue;
-            std::string full = dir_path + "/" + entry->d_name;
-            struct stat st;
-            if (stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-                remove_all(full);
-            } else {
-                unlink_impl(full.c_str());
-            }
-        }
-        closedir(d);
-        rmdir_impl(dir_path.c_str());
-#endif
+        if (dir_path.empty()) return;
+        std::error_code ec;
+        std::filesystem::remove_all(test_path_utf8(dir_path), ec);
     }
 };
 

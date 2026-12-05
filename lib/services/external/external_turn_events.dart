@@ -12,7 +12,6 @@
 import 'dart:async';
 
 import '../../models/message.dart';
-import '../../models/tool_call_activity.dart';
 import '../agent.dart';
 import '../logging.dart';
 import 'codex_event_translator.dart';
@@ -72,6 +71,7 @@ class ExternalTurnEventPump {
     this.writeFinalMessage = true,
     this.emitStreamingChanges = true,
     this.thinkingIndex = 0,
+    this.cancelRequested,
   });
 
   final Stream<Map<String, dynamic>> notifications;
@@ -90,10 +90,11 @@ class ExternalTurnEventPump {
   /// 思考块回调用的索引（外部事件没有 Anthropic 的 index；固定 0）。
   final int thinkingIndex;
 
+  /// 用户是否已请求取消本轮：通知流关闭时据此把终态判成 interrupted（不是 failed）。
+  final bool Function()? cancelRequested;
+
   final Completer<ExternalTurnPumpResult> _finished =
       Completer<ExternalTurnPumpResult>();
-  final Map<String, ToolCallActivity> _startedActivities =
-      <String, ToolCallActivity>{};
 
   StreamSubscription<Map<String, dynamic>>? _subscription;
   Future<void> _tail = Future<void>.value();
@@ -101,8 +102,17 @@ class ExternalTurnEventPump {
   String? _finalText;
   String? _lastError;
 
-  /// 本轮终态（turn/completed 或进程错误之后完成）。
+  /// 本轮 turn id（任务 1.1）：绑定后只处理这一轮的通知，旧轮迟到事件一律忽略。
+  String? _boundTurnId;
+
+  /// 本轮终态（turn/completed、进程错误或通知流关闭之后完成）。
   Future<ExternalTurnPumpResult> get finished => _finished.future;
+
+  /// 绑定本轮 turn id（`turn/start` 的响应）。绑定后不属于本轮的通知被忽略，
+  /// 旧轮迟到的 `turn/completed` 不能结束新一轮。
+  void bindTurn(String turnId) {
+    _boundTurnId = turnId;
+  }
 
   void start() {
     _subscription = notifications.listen(
@@ -112,7 +122,18 @@ class ExternalTurnEventPump {
         });
       },
       onError: (Object error) {
-        _completeFailed('事件流错误：$error');
+        // 终态也必须排在已到达的通知之后：先到的 turn/completed/落库不能因为
+        // 流错误被抢先判死。
+        _tail = _tail.then((_) {
+          _completeFailed('事件流错误：$error');
+        });
+      },
+      // 进程退出 / 连接关闭：没有 turn/completed 也必须解除等待（任务 1.1），
+      // 但同样要等排队中的通知先处理完（否则最终正文/行会被"流关闭"抢先丢掉）。
+      onDone: () {
+        _tail = _tail.then((_) {
+          _completeStreamClosed();
+        });
       },
     );
   }
@@ -120,6 +141,13 @@ class ExternalTurnEventPump {
   Future<void> dispose() async {
     await _subscription?.cancel();
     _subscription = null;
+    // 释放时还没终态：给等待方一个可归因的结束，绝不留一个永远不完成的 Future。
+    if (!_finished.isCompleted) {
+      _finished.complete(const ExternalTurnPumpResult(
+        status: 'failed',
+        error: '外部事件泵已释放（未收到 turn/completed）',
+      ));
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -127,6 +155,8 @@ class ExternalTurnEventPump {
   // ---------------------------------------------------------------------------
 
   Future<void> _handle(Map<String, dynamic> notification) async {
+    if (_finished.isCompleted) return; // 终态之后到达的事件不再落库/回调
+    if (!_acceptsTurn(notification)) return;
     final method = notification['method'];
     if (method == 'turn/started' && !_streaming) {
       _streaming = true;
@@ -139,29 +169,16 @@ class ExternalTurnEventPump {
           callbacks.onThinkingBlock?.call(thinkingIndex, action.text, null);
           await writer.recordThinking(action);
         case ToolStartAction():
-          final activity = ToolCallActivity(
-            id: action.id,
-            toolName: action.toolName,
-            input: action.input,
-            status: ToolCallStatus.executing,
-          );
-          _startedActivities[action.id] = activity;
-          callbacks.onToolCall?.call(activity);
+          // 开始参数必须进历史（任务 1.2）：只发回调不落库正是参数丢失的根因。
+          final started = writer.recordToolStart(action);
+          if (started != null) callbacks.onToolCall?.call(started);
         case ToolEndAction():
-          final base = _startedActivities.remove(action.id) ??
-              ToolCallActivity(
-                id: action.id,
-                toolName: action.toolName,
-                input: const <String, dynamic>{},
-              );
-          final activity = base.copyWith(
-            status:
-                action.isError ? ToolCallStatus.error : ToolCallStatus.done,
-            result: action.result,
-          );
-          metering.toolCalls++;
-          callbacks.onToolResult?.call(activity);
-          await writer.recordToolEnd(action);
+          // 由历史写入器给出**同一条**活动：实时回调与 SQLite 回读完全一致。
+          final activity = await writer.recordToolEnd(action);
+          if (activity != null) {
+            metering.toolCalls++;
+            callbacks.onToolResult?.call(activity);
+          }
         case TextDeltaAction():
           callbacks.onChunk?.call(action.delta);
         case FinalMessageAction():
@@ -184,7 +201,36 @@ class ExternalTurnEventPump {
     }
   }
 
+  /// 这条通知是否属于本轮。未绑定 turn id 时放行，并让本轮的 `turn/started`
+  /// 自动绑定；绑定后只接受同一 turn 的通知。
+  bool _acceptsTurn(Map<String, dynamic> notification) {
+    final method = notification['method'];
+    final incoming = _turnIdOf(notification);
+    final bound = _boundTurnId;
+    if (bound == null) {
+      if (method == 'turn/started' && incoming != null) {
+        _boundTurnId = incoming;
+      }
+      return true;
+    }
+    if (incoming == null) return true; // 不带 turn 上下文的状态/usage 通知
+    if (incoming == bound) return true;
+    debugPrint('[AliasAgent] external 事件泵忽略非本轮通知：'
+        'method=$method turn=$incoming（本轮 $bound）');
+    return false;
+  }
+
+  static String? _turnIdOf(Map<String, dynamic> notification) {
+    final rawParams = notification['params'];
+    if (rawParams is! Map) return null;
+    final turn = rawParams['turn'];
+    if (turn is Map && turn['id'] is String) return turn['id'] as String;
+    final turnId = rawParams['turnId'];
+    return turnId is String ? turnId : null;
+  }
+
   Future<void> _finishTurn(Map<String, dynamic> notification) async {
+    if (_finished.isCompleted) return; // 重复的 turn/completed 只收尾一次
     final rawParams = notification['params'];
     final params =
         rawParams is Map ? Map<String, dynamic>.from(rawParams) : const <String, dynamic>{};
@@ -236,6 +282,28 @@ class ExternalTurnEventPump {
     _finished.complete(ExternalTurnPumpResult(
       status: 'failed',
       error: error,
+      finalText: _finalText,
+    ));
+  }
+
+  /// 通知流正常关闭（进程退出 / 连接断开）却没有 `turn/completed`：
+  /// 必须结束本轮，否则整轮 Future 永远不完成（用户取消后仍显示"正在生成"）。
+  ///
+  /// 用户已请求取消 ⇒ interrupted（界面显示已停止）；否则 failed（可归因的进程中断）。
+  void _completeStreamClosed() {
+    if (_finished.isCompleted) return;
+    final cancelled = cancelRequested?.call() ?? false;
+    if (_streaming) {
+      _streaming = false;
+      if (emitStreamingChanges) callbacks.onStreamingChanged?.call(false);
+    }
+    debugPrint('[AliasAgent] external 通知流已关闭但未收到 turn/completed'
+        '（cancelled=$cancelled）：按${cancelled ? "已取消" : "失败"}收尾');
+    _finished.complete(ExternalTurnPumpResult(
+      status: cancelled ? 'interrupted' : 'failed',
+      error: cancelled
+          ? '用户已取消；外部通知流在 turn/completed 之前关闭'
+          : '外部通知流已关闭（进程退出或连接中断），未收到 turn/completed',
       finalText: _finalText,
     ));
   }

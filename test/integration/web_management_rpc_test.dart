@@ -22,6 +22,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:alias_agent/core/headless_core.dart';
 import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
+import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/model_catalog_entry.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/user_profile.dart';
@@ -718,6 +719,112 @@ void main() {
       _obs('越界的 read 错误', outside['error']);
       expect((outside['error'] as Map)['code'], -32602);
       expect('${(outside['error'] as Map)['message']}', contains('附件目录'));
+    });
+
+    test('attachment.read：工具图片按会话+活动受控读取，路径注入与成员越权都拒绝', () async {
+      // 图片路径必须落在该会话工作区内（受控读取的路径边界）；工作区就是临时根。
+      final created = await harness.ws.request('session.create', {
+        'agentType': 'general',
+        'workspace': harness.dir.path,
+      });
+      final sessionId =
+          ((created['result'] as Map)['session'] as Map)['id'] as String;
+      final png = _tinyPng(width: 5, height: 6);
+      final imagePath = p.join(harness.dir.path, 'tool-result.png');
+      File(imagePath).writeAsBytesSync(png);
+      _obs('会话工作区（工具图片边界）', harness.dir.path);
+
+      // 私有过程行：author=m1、visibility=private-to-author。图片路径只存在于
+      // 已保存的 toolCallsJson 里，RPC 参数里没有任何路径。
+      await harness.core.messageRepo.insert(
+        sessionId: sessionId,
+        role: 'assistant',
+        content: '',
+        toolCallsJson: jsonEncode([
+          {
+            'id': 't-img',
+            'toolName': 'read_image',
+            'input': {'path': 'tool-result.png'},
+            'status': 'done',
+            'result': '图片已读取',
+            'image': {'path': imagePath},
+          },
+        ]),
+        author: 'm1',
+        visibility: Message.visibilityPrivateToAuthor,
+      );
+
+      final read = await harness.ws.request('attachment.read', {
+        'sessionId': sessionId,
+        'toolCallId': 't-img',
+        'memberId': 'm1',
+      });
+      _obs('工具图片读取结果 keys', (read['result'] as Map).keys.toList());
+      final result = read['result'] as Map;
+      expect(base64Decode(result['base64'] as String), png);
+      expect(result['mediaType'], 'image/png');
+      expect(result['width'], 5);
+      expect(result['height'], 6);
+      expect(result.containsKey('path'), isFalse,
+          reason: '受控读取不必把磁盘路径回给页面');
+
+      final otherMember = await harness.ws.request('attachment.read', {
+        'sessionId': sessionId,
+        'toolCallId': 't-img',
+        'memberId': 'm2',
+      });
+      _obs('成员越权读取错误', otherMember['error']);
+      expect((otherMember['error'] as Map)['code'], -32602);
+      expect('${(otherMember['error'] as Map)['message']}', contains('不属于'));
+
+      final injectedPath = await harness.ws.request('attachment.read', {
+        'sessionId': sessionId,
+        'toolCallId': 't-img',
+        'path': p.join(harness.dir.path, 'tool-result.png'),
+      });
+      _obs('路径注入错误', injectedPath['error']);
+      expect((injectedPath['error'] as Map)['code'], -32602);
+      expect('${(injectedPath['error'] as Map)['message']}', contains('互斥'));
+
+      final unknown = await harness.ws.request('attachment.read', {
+        'sessionId': sessionId,
+        'toolCallId': 't-nope',
+      });
+      _obs('未知活动错误', unknown['error']);
+      expect((unknown['error'] as Map)['code'], -32602);
+      expect('${(unknown['error'] as Map)['message']}', contains('找不到工具活动'));
+
+      await harness.core.messageRepo.insert(
+        sessionId: sessionId,
+        role: 'assistant',
+        content: '',
+        toolCallsJson: jsonEncode([
+          {
+            'id': 't-no-image',
+            'toolName': 'read_file',
+            'input': {'path': 'a.txt'},
+            'status': 'done',
+            'result': '内容',
+          },
+        ]),
+      );
+      final noImage = await harness.ws.request('attachment.read', {
+        'sessionId': sessionId,
+        'toolCallId': 't-no-image',
+      });
+      _obs('无图片活动错误', noImage['error']);
+      expect((noImage['error'] as Map)['code'], -32602);
+      expect('${(noImage['error'] as Map)['message']}', contains('没有保存图片结果'));
+
+      File(imagePath).deleteSync();
+      final missing = await harness.ws.request('attachment.read', {
+        'sessionId': sessionId,
+        'toolCallId': 't-img',
+        'memberId': 'm1',
+      });
+      _obs('工具图片文件丢失错误', missing['error']);
+      expect((missing['error'] as Map)['code'], -32602);
+      expect('${(missing['error'] as Map)['message']}', contains('图片已丢失'));
     });
   });
 

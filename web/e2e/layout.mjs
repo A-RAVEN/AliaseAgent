@@ -190,7 +190,7 @@ await run('基建自检：真实布局引擎能量单行高度与滚动（jsdom 
 });
 
 // ---------------------------------------------------------------------------
-// 3.2 折叠：工具卡/思考卡默认折叠、折叠态严格单行 24px、展开看全文（F-002）
+// 3.2 单轮执行过程：默认一行入口、展开逐项工具卡、思考卡折叠 24px（F-002）
 // ---------------------------------------------------------------------------
 
 const LONG_RESULT =
@@ -231,31 +231,35 @@ const foldScenario = {
   ],
 };
 
-await run('折叠卡：默认折叠且折叠态严格单行 24px，展开看全文', async () => {
+await run('单轮执行过程：默认单行 24px、展开逐项工具卡、展开看全文', async () => {
   const page = await openPage(foldScenario);
   try {
-    await page.waitForSelector('[data-testid="tool-card"]', { timeout: 15000 });
+    await page.waitForSelector('[data-testid="tool-group"]', { timeout: 15000 });
     await page.waitForSelector('[data-testid="thinking-card"]', { timeout: 15000 });
     // 等贴底跟随滚完（首屏应停在最新一条）。
     await new Promise((resolve) => setTimeout(resolve, 300));
 
-    const cards = await page.$$eval('[data-testid="tool-card"]', (nodes) =>
+    const groups = await page.$$eval('[data-testid="tool-group"]', (nodes) =>
       nodes.map((node) => ({
-        collapsed: node.dataset.collapsed,
+        expanded: node.dataset.expanded,
+        count: Number(node.dataset.count),
+        failed: Number(node.dataset.failed),
         height: node.getBoundingClientRect().height,
         text: node.innerText,
+        cards: node.querySelectorAll('[data-testid="tool-card"]').length,
       })),
     );
-    obs('折叠态工具卡', cards.map((card) => ({ collapsed: card.collapsed, height: card.height })));
-    assert(cards.length === 2, `应有 2 张工具卡（每个 toolCall 一张），实测 ${cards.length}`);
-    for (const [index, card] of cards.entries()) {
-      assert(card.collapsed === 'true', `第 ${index + 1} 张工具卡默认必须折叠`);
-      assertNumber(card.height, 24, `第 ${index + 1} 张折叠工具卡高度`, 0.01);
-    }
-    assert(cards[0].text.includes('read_file'), `折叠态必须露出工具名，实测：「${cards[0].text}」`);
-    assert(cards[0].text.includes('完成'), `折叠态必须露出状态，实测：「${cards[0].text}」`);
-    assert(cards[1].text.includes('grep_file'), '第二张卡必须是第二个工具（不是一卡只露一个）');
-    assert(cards[1].text.includes('失败'), '第二张卡必须露出自己的状态');
+    obs('折叠态执行过程', groups);
+    assert(groups.length === 1, `同一条 user 轮应只有一个执行过程入口，实测 ${groups.length}`);
+    assert(groups[0].count === 2, `入口必须带 2 次调用计数，实测 ${groups[0].count}`);
+    assert(groups[0].failed === 1, `入口必须带 1 次失败计数，实测 ${groups[0].failed}`);
+    assertNumber(groups[0].height, 24, '折叠执行过程高度', 0.01);
+    assert(groups[0].expanded === 'true' || groups[0].expanded === 'false', 'data-expanded 必须存在');
+    assert(groups[0].expanded === 'false', '完成后默认必须收起');
+    assert(groups[0].cards === 0, `收起时不应渲染工具卡（实测 ${groups[0].cards} 张）`);
+    assert(groups[0].text.includes('执行过程'), `入口文案必须可辨认，实测「${groups[0].text}」`);
+    assert(groups[0].text.includes('2 次调用'), '入口必须露出调用总数');
+    assert(groups[0].text.includes('1 失败'), '入口必须露出失败数');
 
     const thinking = await page.$eval('[data-testid="thinking-card"]', (node) => ({
       collapsed: node.dataset.collapsed,
@@ -267,8 +271,30 @@ await run('折叠卡：默认折叠且折叠态严格单行 24px，展开看全�
     assertNumber(thinking.height, 24, '折叠思考卡高度', 0.01);
     assert(thinking.text.includes('思考'), '折叠态必须露出"思考"标识');
 
+    // 展开执行过程：逐项列出本轮全部工具，且各自仍是 24px 单行。
+    await page.click('[data-testid="tool-group-toggle"]');
+    await page.waitForSelector('[data-testid="tool-card"]', { timeout: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const cards = await page.$$eval('[data-testid="tool-card"]', (nodes) =>
+      nodes.map((node) => ({
+        collapsed: node.dataset.collapsed,
+        height: node.getBoundingClientRect().height,
+        text: node.innerText,
+      })),
+    );
+    obs('展开后逐项工具卡', cards.map((card) => ({ collapsed: card.collapsed, height: card.height })));
+    assert(cards.length === 2, `展开后应逐项列出 2 个工具，实测 ${cards.length}`);
+    for (const [index, card] of cards.entries()) {
+      assert(card.collapsed === 'true', `第 ${index + 1} 张工具卡默认必须折叠`);
+      assertNumber(card.height, 24, `第 ${index + 1} 张折叠工具卡高度`, 0.01);
+    }
+    assert(cards[0].text.includes('read_file'), `折叠态必须露出工具名，实测：「${cards[0].text}」`);
+    assert(cards[0].text.includes('完成'), `折叠态必须露出状态，实测：「${cards[0].text}」`);
+    assert(cards[1].text.includes('grep_file'), '第二张卡必须是第二个工具（不是一卡只露一个）');
+    assert(cards[1].text.includes('失败'), '第二张卡必须露出自己的状态');
+
     // 展开第一个工具卡：高度变大 + 全文可见（结果超出折叠态摘要的部分必须出现）。
-    await page.click('[data-testid="tool-card"] button');
+    await page.click('[data-testid="tool-card-toggle"]');
     await new Promise((resolve) => setTimeout(resolve, 150));
     const expanded = await page.$eval('[data-testid="tool-card"]', (node) => ({
       collapsed: node.dataset.collapsed,
@@ -2087,6 +2113,22 @@ const BROWSER_PANEL_SCENARIO = {
           status: 'done',
           result: '{"ok":true}',
         },
+        {
+          // 外部 Codex 经 AliasAgent 应用桥调用：与内置工具同入口。
+          id: 'tool-alias',
+          name: 'mcp:aliasagent/browser_navigate',
+          input: { arguments: { url: 'https://example.test/alias' } },
+          status: 'done',
+          result: '{"ok":true}',
+        },
+        {
+          // 其他 MCP 服务器的同名工具：没有本产品浏览器上下文，MUST NOT 给入口。
+          id: 'tool-other-mcp',
+          name: 'mcp:other/browser_navigate',
+          input: { arguments: { url: 'https://example.test/other' } },
+          status: 'done',
+          result: '{"ok":true}',
+        },
       ],
     },
     {
@@ -2103,19 +2145,38 @@ const BROWSER_PANEL_SCENARIO = {
           status: 'done',
           result: '{"ok":true}',
         },
+        {
+          // 外部 Codex 应用桥的成员卡：与内置成员卡共用同一个实际成员句柄。
+          id: 'tool-member-alias',
+          name: 'mcp:aliasagent/browser_snapshot',
+          input: { arguments: {} },
+          status: 'done',
+          result: '{"ok":true}',
+        },
       ],
     },
   ],
   browserScreenshotIntervalMs: 250,
 };
 
-await run('浏览器卡「看页面」：折叠 24px、入口只给 browser_*、浮窗渲染 + 群成员路由 + 关窗停拉', async () => {
+await run('浏览器卡「看页面」：内置/应用桥同入口、拒绝其他 MCP、群成员实际句柄、关窗停拉', async () => {
   const page = await openPage(BROWSER_PANEL_SCENARIO);
   try {
-    await page.waitForSelector('[data-testid="tool-card"]', { timeout: 15000 });
+    await page.waitForSelector('[data-testid="tool-group"]', { timeout: 15000 });
+    // 这两条 assistant 消息之前都没有 user（开场轮），归同一个执行过程入口；
+    // 展开后逐个核对工具卡与各自的会话/成员身份。
+    await page.$$eval('[data-testid="tool-group-toggle"]', (nodes) =>
+      nodes.forEach((node) => {
+        if (node.getAttribute('aria-expanded') !== 'true') node.click();
+      }),
+    );
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="tool-card"]').length === 6,
+      { timeout: 5000 },
+    );
     const cards = await page.$$eval('[data-testid="tool-card"]', (nodes) =>
       nodes.map((node) => ({
-        tool: node.querySelector('span')?.textContent ?? '',
+        tool: node.dataset.toolName ?? '',
         collapsed: node.dataset.collapsed,
         height: node.getBoundingClientRect().height,
         hasView: node.querySelector('[data-testid="tool-card-view-page"]') !== null,
@@ -2124,30 +2185,49 @@ await run('浏览器卡「看页面」：折叠 24px、入口只给 browser_*、
       })),
     );
     obs('浏览器用例工具卡', cards);
-    assert(cards.length === 3, `应有 3 张工具卡，实测 ${cards.length}`);
+    assert(cards.length === 6, `应有 6 张工具卡，实测 ${cards.length}`);
 
     const byTool = new Map(cards.map((card) => [card.tool, card]));
     const nav = byTool.get('browser_navigate');
     const read = byTool.get('read_file');
     const member = byTool.get('browser_click');
-    assert(nav !== undefined && read !== undefined && member !== undefined,
-      `三张卡必须都在：${JSON.stringify(cards.map((c) => c.tool))}`);
+    const memberAlias = byTool.get('mcp:aliasagent/browser_snapshot');
+    const alias = byTool.get('mcp:aliasagent/browser_navigate');
+    const otherMcp = byTool.get('mcp:other/browser_navigate');
+    assert(
+      nav !== undefined && read !== undefined && member !== undefined &&
+        memberAlias !== undefined && alias !== undefined && otherMcp !== undefined,
+      `六张卡必须都在：${JSON.stringify(cards.map((c) => c.tool))}`,
+    );
     for (const card of cards) {
       assert(card.collapsed === 'true', `${card.tool} 默认必须折叠`);
       assertNumber(card.height, 24, `${card.tool} 折叠卡高度`, 0.01);
     }
     assert(nav.hasView, 'browser_navigate 卡必须有「看页面」入口');
+    assert(alias.hasView, 'AliasAgent 应用桥的 browser_navigate 卡必须有同一入口');
     assert(member.hasView, '群成员 browser_click 卡必须有「看页面」入口');
+    assert(memberAlias.hasView, '应用桥的群成员 browser_snapshot 卡必须有同一入口');
     assert(read.hasView === false, 'read_file 卡 MUST NOT 有「看页面」入口');
+    assert(otherMcp.hasView === false, '其他 MCP 服务器的同名工具 MUST NOT 借用入口');
     assert(nav.viewIsSecondButton,
       '折叠开关必须仍是卡内第一个 button（既有 e2e 靠 [data-testid=tool-card] button 点它）');
 
-    // 点单聊浏览器卡的入口 → 应用内浮窗出现并渲染出真实 <img data:image/jpeg;base64,…>。
-    const viewButtons = await page.$$('[data-testid="tool-card-view-page"]');
-    obs('「看页面」入口数量（browser_navigate + 群成员 browser_click）', viewButtons.length);
-    assert(viewButtons.length === 2,
-      `入口只该出现在两张浏览器卡上，实测 ${viewButtons.length} 个`);
-    await viewButtons[0].click();
+    const viewCount = await page.$$eval('[data-testid="tool-card-view-page"]', (nodes) => nodes.length);
+    obs('「看页面」入口数量（内置 + 应用桥 + 成员）', viewCount);
+    assert(viewCount === 4, `入口只该出现在四张真浏览器卡上，实测 ${viewCount} 个`);
+
+    const clickView = async (toolName) => {
+      await page.click(`[data-tool-name="${toolName}"] [data-testid="tool-card-view-page"]`);
+    };
+    const latestShotParams = async () => {
+      const calls = await page.evaluate(() =>
+        window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')),
+      );
+      return JSON.parse(calls.at(-1).slice('browser.screenshot:'.length));
+    };
+
+    // ① 内置单聊卡：RPC 只带 sessionId（不带 groupId/memberId）+ 浮窗渲染真实 JPEG。
+    await clickView('browser_navigate');
     await page.waitForSelector('[data-testid="browser-screenshot-panel"]', { timeout: 8000 });
     await page.waitForSelector('[data-testid="browser-screenshot-image"]', { timeout: 8000 });
     const firstImage = await page.$eval(
@@ -2158,18 +2238,12 @@ await run('浏览器卡「看页面」：折叠 24px、入口只给 browser_*、
     assert(firstImage.src.startsWith('data:image/jpeg;base64,'),
       `浮窗必须显示 core 回的 JPEG data URL，实测前缀「${firstImage.src.slice(0, 40)}」`);
     assert(firstImage.w > 0, '浮窗图像必须有真实宽度（不是 0 尺寸占位）');
-
-    // 单聊：RPC 只带 sessionId（不带 groupId/memberId）。
-    const singleCalls = await page.evaluate(() =>
-      window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')),
-    );
-    const singleParams = JSON.parse(singleCalls.at(-1).slice('browser.screenshot:'.length));
-    obs('单聊截图 RPC 参数', singleParams);
+    const singleParams = await latestShotParams();
+    obs('内置单聊截图 RPC 参数', singleParams);
     assert(singleParams.sessionId === 's-browser', '单聊必须按 sessionId 路由');
-    assert(!('groupId' in singleParams) && !('memberId' in singleParams),
-      '单聊不该带成员身份');
+    assert(!('groupId' in singleParams) && !('memberId' in singleParams), '单聊不该带成员身份');
 
-    // 轮询：250ms 间隔下等一会必须有第二帧。
+    // 轮询：250ms 间隔下等一会必须有第二帧；关浮窗即停拉。
     await page.waitForFunction(
       () =>
         window.__harness
@@ -2177,13 +2251,6 @@ await run('浏览器卡「看页面」：折叠 24px、入口只给 browser_*、
           .filter((call) => call.startsWith('browser.screenshot:')).length >= 2,
       { timeout: 5000 },
     );
-    const polledCount = await page.evaluate(() =>
-      window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')).length,
-    );
-    obs('浮窗打开期间的截图请求数', polledCount);
-    assert(polledCount >= 2, `浮窗必须按间隔轮询（实测 ${polledCount} 次）`);
-
-    // 关浮窗 → 停止轮询（浏览器后台继续：这里只断言不再发截图 RPC）。
     await page.click('[data-testid="browser-screenshot-close"]');
     await page.waitForFunction(
       () => document.querySelector('[data-testid="browser-screenshot-panel"]') === null,
@@ -2200,8 +2267,8 @@ await run('浏览器卡「看页面」：折叠 24px、入口只给 browser_*、
     assert(afterCloseCount === closedCount,
       `关浮窗后必须停止轮询（关窗时 ${closedCount}，700ms 后 ${afterCloseCount}）`);
 
-    // 群成员卡：RPC 必须带 sessionId(=组 id) + groupId + memberId。
-    await viewButtons[1].click();
+    // ② 应用桥别名卡：与内置同入口，路由到该会话自己的句柄（不是别的会话）。
+    await clickView('mcp:aliasagent/browser_navigate');
     await page.waitForSelector('[data-testid="browser-screenshot-panel"]', { timeout: 8000 });
     await page.waitForFunction(
       () =>
@@ -2209,14 +2276,50 @@ await run('浏览器卡「看页面」：折叠 24px、入口只给 browser_*、
         3,
       { timeout: 5000 },
     );
-    const memberCalls = await page.evaluate(() =>
-      window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')),
+    const aliasParams = await latestShotParams();
+    obs('应用桥截图 RPC 参数', aliasParams);
+    assert(aliasParams.sessionId === 's-browser', '应用桥单聊卡必须按自己的 sessionId 路由');
+    assert(!('memberId' in aliasParams), '应用桥单聊卡不该带成员身份');
+    await page.click('[data-testid="browser-screenshot-close"]');
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="browser-screenshot-panel"]') === null,
+      { timeout: 4000 },
     );
-    const memberParams = JSON.parse(memberCalls.at(-1).slice('browser.screenshot:'.length));
+
+    // ③ 外部群成员卡：sessionId(=组 id) + groupId + memberId 与实际成员句柄一致。
+    await clickView('browser_click');
+    await page.waitForSelector('[data-testid="browser-screenshot-panel"]', { timeout: 8000 });
+    await page.waitForFunction(
+      () =>
+        window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')).length >=
+        4,
+      { timeout: 5000 },
+    );
+    const memberParams = await latestShotParams();
     obs('群成员截图 RPC 参数', memberParams);
     assert(memberParams.sessionId === 'g-1', '成员卡的 sessionId 必须是组 id');
     assert(memberParams.groupId === 'g-1', '成员卡必须带 groupId');
     assert(memberParams.memberId === 'm1', '成员卡必须带 memberId（不许拿组 id 当成员 context 名）');
+
+    // ④ 应用桥的群成员卡：与内置成员卡同一个实际句柄（groupId::memberId），且不串别的成员。
+    await page.click('[data-testid="browser-screenshot-close"]');
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="browser-screenshot-panel"]') === null,
+      { timeout: 4000 },
+    );
+    await clickView('mcp:aliasagent/browser_snapshot');
+    await page.waitForSelector('[data-testid="browser-screenshot-panel"]', { timeout: 8000 });
+    await page.waitForFunction(
+      () =>
+        window.__harness.calls().filter((call) => call.startsWith('browser.screenshot:')).length >=
+        5,
+      { timeout: 5000 },
+    );
+    const memberAliasParams = await latestShotParams();
+    obs('应用桥群成员截图 RPC 参数', memberAliasParams);
+    assert(memberAliasParams.sessionId === 'g-1', '应用桥成员卡的 sessionId 必须是组 id');
+    assert(memberAliasParams.groupId === 'g-1', '应用桥成员卡必须带 groupId');
+    assert(memberAliasParams.memberId === 'm1', '应用桥成员卡必须带真实成员 id');
   } finally {
     await page.close();
   }
@@ -2228,10 +2331,16 @@ await run('浏览器浮窗失败态：截图 RPC 失败必须显示可归因错�
     browserScreenshotFail: true,
   });
   try {
-    await page.waitForSelector('[data-testid="tool-card"]', { timeout: 15000 });
+    await page.waitForSelector('[data-testid="tool-group"]', { timeout: 15000 });
+    await page.$$eval('[data-testid="tool-group-toggle"]', (nodes) =>
+      nodes.forEach((node) => {
+        if (node.getAttribute('aria-expanded') !== 'true') node.click();
+      }),
+    );
+    await page.waitForSelector('[data-testid="tool-card"]', { timeout: 5000 });
     const failViewButtons = await page.$$('[data-testid="tool-card-view-page"]');
-    assert(failViewButtons.length === 2,
-      `失败用例也应有 2 个入口，实测 ${failViewButtons.length}`);
+    assert(failViewButtons.length === 4,
+      `失败用例也应有 4 个入口，实测 ${failViewButtons.length}`);
     await failViewButtons[0].click();
     await page.waitForSelector('[data-testid="browser-screenshot-error"]', { timeout: 8000 });
     const state = await page.evaluate(() => ({

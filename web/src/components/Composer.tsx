@@ -1,21 +1,34 @@
-// 输入区（change `web-management-ui` 任务 2.2）：在原有"Enter 发送 / Shift+Enter 换行"
-// 之上加**图片粘贴 / 选择**：预览 → 可移除 → 发送时随 attachments 一起交给核心。
+// 输入区（change `web-management-ui` 2.2；change `improve-chat-tool-experience` 4.1/4.2）。
 //
-// 粘贴与选择都只做"读成为待发附件"，上传由上层调 `attachment.upload`（核心负责
-// 大小上限与文件头魔数校验）—— 前端不做第二套判据。
-//
-// change `gui-polish-batch` D1~D4：单聊的模板切换入口从会话侧栏页脚搬到这里 ——
-// 输入区上方一个「模板」短标签 + h-7 小下拉（与群聊「发言人」下拉同形态），失败提示
-// 也留在输入区内；组件仍是纯展示：不连 WS、不发 RPC，切换由注入的回调完成。
-import { useRef, useState, type ClipboardEvent, type ChangeEvent, type KeyboardEvent } from 'react';
+// 职责：
+//   - 图片粘贴 / 选择 → 预览 → 随 attachments 一起交给上层（上传与校验在核心）；
+//   - **发送未被确认接收前不丢草稿与附件**：等待 `onSend` 的结果，成功才清本次快照；
+//     用户在这期间继续输入 / 加图不会被清掉（跨会话的迟到回执也按提交快照丢弃）；
+//   - 运行中提供停止入口，`stopping` 时显示「停止中…」并等真实终态（不提前假装空闲）；
+//   - 发送失败显示原因与重试；模板缺当前工具时给出换模板 / 编辑模板入口；
+//   - Enter 发送、Shift+Enter 换行、输入法组词确认不发送（与群输入同一判据）。
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type ChangeEvent, type KeyboardEvent } from 'react';
 
 import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
+import {
+  missingTemplateTools,
+  shouldSendOnEnter,
+  type SendFailureInfo,
+  type SendOutcome,
+} from '../chat/send';
 import { formatSwitchFailure, type AgentSwitchFailure } from '../manage/logic';
 import { shouldRenderTemplateSelector, templateOptions } from '../manage/templateSelector';
 
 export interface ComposerProps {
   disabled: boolean;
-  onSend: (text: string, images?: PendingImage[]) => void;
+  /**
+   * 发送（App 注入）：只有核心确认接收用户消息后才算成功。
+   *
+   * 兼容既有注入式挂架：返回 `undefined` / `void` 视为立即成功（旧挂架没有收执）。
+   */
+  onSend: (text: string, images?: PendingImage[]) => Promise<SendOutcome> | SendOutcome | void;
+  /** 当前会话 id：切换会话时清空本地草稿，并丢弃旧会话的迟到回执。 */
+  sessionId?: string | null;
   /** 是否有选中会话（空聊天屏不渲染模板下拉）。 */
   sessionSelected?: boolean;
   /** 可选模板名（核心 `template.list`）；空数组 = 不渲染模板下拉。 */
@@ -26,6 +39,24 @@ export interface ComposerProps {
   onSwitchTemplate?: (templateName: string) => void;
   /** 最近一次切换失败（含阶段与候选名）；null = 没有失败。 */
   switchFailure?: AgentSwitchFailure | null;
+  /** 当前模板声明的工具清单（`template.list` 的模板摘要）。 */
+  templateTools?: string[];
+  /** 当前已注册工具目录（`template.list` 的 tools）；空 = 还没加载，不据此误报。 */
+  availableTools?: string[];
+  /** 打开模板管理（App 注入）；不注入时不渲染「编辑模板」。 */
+  onEditTemplate?: () => void;
+  /** 正在运行（含已提交但核心还没回报终态）；true 时发送入口换成停止。 */
+  running?: boolean;
+  /** 已请求停止、尚未收到真实终态。 */
+  stopping?: boolean;
+  /** 停止失败的原因（可归因；按钮回到「重试停止」）。 */
+  stopError?: string | null;
+  /** 已取消并回到空闲：显示一次「已取消」终态。 */
+  cancelled?: boolean;
+  /** 请求停止（App 注入 `agent.cancel`）。 */
+  onStop?: () => void;
+  /** App 记录的最近一次发送失败（与本地 `onSend` 结果合并显示）。 */
+  sendFailure?: SendFailureInfo | null;
 }
 
 /** 把一个 File 读成 data URL（浏览器 API；纯逻辑在 `chat/attachments.ts`）。 */
@@ -38,23 +69,111 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+/** 模板警告：缺的工具（模板声明 − 当前目录）。 */
+function templateWarningText(templateName: string, missing: string[]): string {
+  return `当前模板「${templateName}」缺少当前环境不可用的工具：${missing.join('、')}。可先换模板，或去模板管理里修正后再发送。`;
+}
+
+/** 发送失败但已确认是模板工具问题：只保留这一份「模板 + 工具」清单。 */
+function templateFailureText(templateName: string, missing: string[]): string {
+  return `模板「${templateName}」缺少当前不可用的工具：${missing.join('、')}（核心判定为未知工具）。修好后点「重试」，只会再发送一次。`;
+}
+
+/** 一个会话的本地草稿（切走再回来仍可恢复）。 */
+interface Draft {
+  input: string;
+  images: PendingImage[];
+  attachError: string | null;
+}
+
+const kEmptyDraft: Draft = { input: '', images: [], attachError: null };
+
 export function Composer({
   disabled,
   onSend,
+  sessionId = null,
   sessionSelected = false,
   templates = [],
   currentAgentType = null,
   onSwitchTemplate,
   switchFailure = null,
+  templateTools = [],
+  availableTools = [],
+  onEditTemplate,
+  running = false,
+  stopping = false,
+  stopError = null,
+  cancelled = false,
+  onStop,
+  sendFailure = null,
 }: ComposerProps) {
-  const [input, setInput] = useState('');
-  const [images, setImages] = useState<PendingImage[]>([]);
-  const [attachError, setAttachError] = useState<string | null>(null);
+  // 草稿按会话保存（change `improve-chat-tool-experience` 4.1）：切走再回来仍拿回
+  // 未发送的原文 / 图片；迟到的失败回执也只补回**原会话**的提交快照，不碰新会话。
+  const sessionKey = sessionId ?? '';
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const draft = drafts[sessionKey] ?? kEmptyDraft;
+  const { input, images, attachError } = draft;
+  const [sendingSessions, setSendingSessions] = useState<string[]>([]);
+  const sending = sendingSessions.includes(sessionKey);
+  // 本地失败（`onSend` 返回失败时的即时展示）；App 注入的 `sendFailure` 优先。
+  const [localFailures, setLocalFailures] = useState<Record<string, SendFailureInfo>>({});
+  const localFailure = localFailures[sessionKey] ?? null;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  // 渲染口径（design D2）：选中单聊 + 候选非空 + 注入了切换回调；群聊主区根本不渲染本
-  // 组件，所以群聊输入区天然没有模板下拉。
+  const templateSelectRef = useRef<HTMLSelectElement | null>(null);
+  // 同步防重入：React 的 `sending` state 是异步的；按会话各记一份。
+  const sendingRef = useRef<Set<string>>(new Set());
+
+  const updateDraftFor = (
+    key: string,
+    update: (current: Draft) => Draft,
+  ) => {
+    setDrafts((previous) => ({ ...previous, [key]: update(previous[key] ?? kEmptyDraft) }));
+  };
+  const setInput = (value: string | ((current: string) => string)) => {
+    updateDraftFor(sessionKey, (current) => ({
+      ...current,
+      input: typeof value === 'function' ? value(current.input) : value,
+    }));
+  };
+  const setImages = (
+    value: PendingImage[] | ((current: PendingImage[]) => PendingImage[]),
+  ) => {
+    updateDraftFor(sessionKey, (current) => ({
+      ...current,
+      images: typeof value === 'function' ? value(current.images) : value,
+    }));
+  };
+  const setAttachError = (value: string | null) => {
+    updateDraftFor(sessionKey, (current) => ({ ...current, attachError: value }));
+  };
+
   const showTemplateSelector =
     onSwitchTemplate !== undefined && shouldRenderTemplateSelector(sessionSelected, templates);
+  const missingTools = useMemo(
+    () => missingTemplateTools(templateTools, availableTools),
+    [templateTools, availableTools],
+  );
+  const failure = sendFailure ?? localFailure;
+  // 模板预检与发送失败指向同一模板时，**只显示一份**「模板 + 缺失工具」清单：
+  // 失败分支优先用核心回报的模板名，工具取两边的并集去重（通常完全相同）。
+  const guidanceTools = [
+    ...new Set([...(failure?.missingTools ?? []), ...missingTools]),
+  ];
+  const guidanceTemplate = failure?.templateName ?? currentAgentType ?? '（当前模板）';
+  const failureHasToolDetails = failure !== null && failure.missingTools.length > 0;
+
+  // 上层清掉失败（换模板 / 改模板 / 重新发送）时，本地的旧失败提示一起收掉。
+  // 只在 `sendFailure` 真的从「有」变为「没有」时清：单纯切会话不应擦掉原会话
+  // 自己记录的本地下发失败（否则切回来会看不到原因）。
+  const previousSendFailureRef = useRef<SendFailureInfo | null>(null);
+  useEffect(() => {
+    const previous = previousSendFailureRef.current;
+    previousSendFailureRef.current = sendFailure;
+    if (previous === null || sendFailure !== null) return;
+    // App 的失败已被清掉（换 / 改模板、重新发送）：本地的镜像提示全部收掉。
+    // 单纯切会话（null → null）不会走到这里，原会话的本地失败仍可恢复。
+    setLocalFailures({});
+  }, [sendFailure, sessionKey]);
 
   const addFiles = async (files: File[]) => {
     if (files.length === 0) return;
@@ -77,20 +196,87 @@ export function Composer({
     setImages((previous) => previous.filter((image) => image.id !== id));
   };
 
-  const submit = () => {
+  /**
+   * 发送本次输入快照。
+   *
+   * 不在点击时清空：`onSend` 成功（核心确认接收）才清掉**本次提交的那一份**；
+   * 失败时保留原文与附件（用户已改写的部分继续保留，不被旧快照覆盖）。
+   */
+  const submit = async () => {
+    if (disabled || running || sendingRef.current.has(sessionKey)) return;
     const text = input.trim();
-    if (disabled) return;
-    if (!text && images.length === 0) return;
-    onSend(text, images);
-    setInput('');
-    setImages([]);
-    setAttachError(null);
+    const snapshotText = input;
+    const snapshotImages = images;
+    if (!text && snapshotImages.length === 0) return;
+    const submitSession = sessionKey;
+    sendingRef.current.add(submitSession);
+    setSendingSessions((previous) =>
+      previous.includes(submitSession) ? previous : [...previous, submitSession],
+    );
+    setLocalFailures((previous) => {
+      if (!Object.prototype.hasOwnProperty.call(previous, submitSession)) return previous;
+      const next = { ...previous };
+      delete next[submitSession];
+      return next;
+    });
+    try {
+      const rawOutcome: unknown = await Promise.resolve(onSend(text, snapshotImages));
+      const outcome =
+        rawOutcome === undefined || rawOutcome === null
+          ? undefined
+          : (rawOutcome as SendOutcome);
+      if (outcome === undefined || outcome.ok) {
+        const submittedIds = new Set(snapshotImages.map((image) => image.id));
+        updateDraftFor(submitSession, (current) => ({
+          ...current,
+          input: current.input === snapshotText ? '' : current.input,
+          images: current.images.filter((image) => !submittedIds.has(image.id)),
+          attachError: current.input === snapshotText ? null : current.attachError,
+        }));
+        return;
+      }
+      setLocalFailures((previous) => ({ ...previous, [submitSession]: outcome.failure }));
+      // 失败时恢复本次提交的草稿（只补回用户还没重新输入的那部分）。
+      updateDraftFor(submitSession, (current) => {
+        const existing = new Set(current.images.map((image) => image.id));
+        const missing = snapshotImages.filter((image) => !existing.has(image.id));
+        return {
+          ...current,
+          input: current.input.length === 0 ? snapshotText : current.input,
+          images: missing.length === 0 ? current.images : [...missing, ...current.images],
+        };
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      setLocalFailures((previous) => ({
+        ...previous,
+        [submitSession]: {
+          message,
+          templateName: currentAgentType,
+          missingTools: [],
+        },
+      }));
+    } finally {
+      sendingRef.current.delete(submitSession);
+      setSendingSessions((previous) =>
+        previous.includes(submitSession)
+          ? previous.filter((entry) => entry !== submitSession)
+          : previous,
+      );
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (
+      shouldSendOnEnter({
+        key: event.key,
+        shiftKey: event.shiftKey,
+        keyCode: event.keyCode,
+        nativeEvent: event.nativeEvent,
+      })
+    ) {
       event.preventDefault();
-      submit();
+      void submit();
     }
   };
 
@@ -113,6 +299,20 @@ export function Composer({
     void addFiles(files);
     event.target.value = '';
   };
+
+  const focusTemplateSelect = () => {
+    const select = templateSelectRef.current;
+    if (select === null) return;
+    select.focus();
+    const picker = select as HTMLSelectElement & { showPicker?: () => void };
+    try {
+      picker.showPicker?.();
+    } catch {
+      // 浏览器拒绝 showPicker（例如不是用户手势）不影响 focus 这一步。
+    }
+  };
+
+  const stopLabel = stopping ? '停止中…' : stopError !== null ? '重试停止' : '停止';
 
   return (
     <footer data-testid="composer-footer" className="border-t border-line p-3">
@@ -156,12 +356,122 @@ export function Composer({
           {formatSwitchFailure(switchFailure)}
         </p>
       )}
+      {/* 模板预检与发送失败合并成同一份引导：模板名、缺失工具、换模板/编辑模板
+          只出现一次；失败时在同一块里保留「重试」。 */}
+      {failure !== null ? (
+        <div
+          data-testid="send-failure"
+          role="alert"
+          data-guidance-merged={guidanceTools.length > 0 ? 'true' : undefined}
+          className="mb-2 rounded-card border border-danger/40 bg-danger/10 px-2 py-1 text-xs text-danger"
+        >
+          {guidanceTools.length > 0 ? (
+            <>
+              {!failureHasToolDetails && <p>{failure.message}</p>}
+              <p
+                data-testid="template-tool-warning"
+                title={failureHasToolDetails ? failure.message : undefined}
+                className={failureHasToolDetails ? '' : 'mt-1'}
+              >
+                {failureHasToolDetails
+                  ? templateFailureText(guidanceTemplate, guidanceTools)
+                  : templateWarningText(guidanceTemplate, guidanceTools)}
+              </p>
+            </>
+          ) : (
+            <>
+              <p>{failure.message}</p>
+              {failure.templateName !== null && (
+                <p className="mt-1">模板：{failure.templateName}</p>
+              )}
+            </>
+          )}
+          <div className="mt-1 flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="send-retry"
+              disabled={sending || disabled || running}
+              onClick={() => void submit()}
+              className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-danger disabled:opacity-40"
+            >
+              重试
+            </button>
+            {guidanceTools.length > 0 && showTemplateSelector && (
+              <button
+                type="button"
+                data-testid="send-failure-switch-template"
+                onClick={focusTemplateSelect}
+                className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-danger"
+              >
+                换模板
+              </button>
+            )}
+            {guidanceTools.length > 0 && onEditTemplate !== undefined && (
+              <button
+                type="button"
+                data-testid="send-failure-edit-template"
+                onClick={onEditTemplate}
+                className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-danger"
+              >
+                编辑模板
+              </button>
+            )}
+          </div>
+        </div>
+      ) : sessionSelected && missingTools.length > 0 ? (
+        <div
+          data-testid="template-tool-warning"
+          className="mb-2 rounded-card border border-warn/40 bg-warn/10 px-2 py-1 text-xs text-warn"
+        >
+          <p>{templateWarningText(currentAgentType ?? '（当前模板）', missingTools)}</p>
+          <div className="mt-1 flex flex-wrap gap-2">
+            {showTemplateSelector && (
+              <button
+                type="button"
+                data-testid="template-switch-focus"
+                onClick={focusTemplateSelect}
+                className="min-h-6 rounded-card border border-warn/40 px-2 py-1 text-warn"
+              >
+                换模板
+              </button>
+            )}
+            {onEditTemplate !== undefined && (
+              <button
+                type="button"
+                data-testid="template-edit-entry"
+                onClick={onEditTemplate}
+                className="min-h-6 rounded-card border border-warn/40 px-2 py-1 text-warn"
+              >
+                编辑模板
+              </button>
+            )}
+          </div>
+        </div>
+      ) : null}
+      {stopError !== null && (
+        <p
+          data-testid="stop-error"
+          className="mb-2 rounded-card border border-danger/40 bg-danger/10 px-2 py-1 text-xs text-danger"
+        >
+          停止失败：{stopError}
+        </p>
+      )}
+      {cancelled && !running && (
+        <p
+          data-testid="cancelled-notice"
+          role="status"
+          className="mb-2 rounded-card border border-line bg-surface px-2 py-1 text-xs text-muted"
+        >
+          已停止本轮，可继续发送。
+        </p>
+      )}
       {/* 模板工具行（design D1）：独立一行放在图片/文本/发送之上，形态与群聊发言人下拉一致。 */}
       {showTemplateSelector && (
         <div className="mb-2 flex items-center gap-2">
           <label className="flex items-center gap-1 text-xs text-muted">
             模板
             <select
+              ref={templateSelectRef}
               data-testid="composer-template-select"
               value={currentAgentType ?? ''}
               disabled={disabled}
@@ -209,15 +519,28 @@ export function Composer({
           rows={2}
           className="min-h-12 flex-1 resize-none rounded-card border border-line bg-surface px-3 py-2 text-base text-fg outline-none placeholder:text-muted focus:border-accent"
         />
-        <button
-          type="button"
-          data-testid="send"
-          onClick={submit}
-          disabled={disabled || (input.trim().length === 0 && images.length === 0)}
-          className="rounded-card bg-accent px-4 py-2 text-sm font-semibold text-bg disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          发送
-        </button>
+        {running ? (
+          <button
+            type="button"
+            data-testid="composer-stop"
+            disabled={stopping || disabled || onStop === undefined}
+            onClick={onStop}
+            title={stopError ?? '请求停止本轮；真实终态到达前保持停止中'}
+            className="rounded-card border border-danger/40 px-4 py-2 text-sm font-semibold text-danger disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {stopLabel}
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-testid="send"
+            onClick={() => void submit()}
+            disabled={disabled || sending || (input.trim().length === 0 && images.length === 0)}
+            className="rounded-card bg-accent px-4 py-2 text-sm font-semibold text-bg disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {sending ? '发送中…' : '发送'}
+          </button>
+        )}
       </div>
     </footer>
   );

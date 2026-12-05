@@ -18,7 +18,8 @@ import type { AvatarData } from './Avatar';
 import { Markdown } from './Markdown';
 import { MessageBubble } from './MessageBubble';
 import { ThinkingCard } from './ThinkingCard';
-import { ToolCard } from './ToolCard';
+import { ToolTurnGroup } from './ToolTurnGroup';
+import type { ReadToolImage } from './ToolCard';
 
 /** 没传头像时的兜底：一律身份图案（decorative，不阻断渲染）。 */
 const FALLBACK_AVATAR: AvatarData = { dataUrl: null, source: 'identicon', seed: '' };
@@ -38,12 +39,14 @@ export interface MessageListProps {
   agentAvatar?: AvatarData;
   /** 「看页面」入口（change `browser-headless-panel` 6.2）：不传就不渲染入口。 */
   onViewBrowserPage?: (params: BrowserScreenshotParams) => void;
+  /** 工具结果图片的受控读取（change `improve-chat-tool-experience` 3.3）：不传则不读文件。 */
+  readToolImage?: ReadToolImage;
 }
 
 /** 估算行高（真实高度由 measureElement 量出来；估算只影响未测量区域）。 */
 function estimateSize(item: ChatItem): number {
   switch (item.kind) {
-    case 'tool':
+    case 'tool-group':
     case 'thinking':
       return 24 + 16;
     case 'indicator':
@@ -65,6 +68,11 @@ function MessageItem({
   userAvatar,
   agentAvatar,
   onViewBrowserPage,
+  readToolImage,
+  expandedTurns,
+  expandedTools,
+  onToggleTurn,
+  onToggleTool,
 }: {
   item: ChatItem;
   attachments: Record<string, string | null>;
@@ -72,6 +80,11 @@ function MessageItem({
   userAvatar: AvatarData;
   agentAvatar: AvatarData;
   onViewBrowserPage?: (params: BrowserScreenshotParams) => void;
+  readToolImage?: ReadToolImage;
+  expandedTurns: Record<string, boolean>;
+  expandedTools: Record<string, boolean>;
+  onToggleTurn: (turnKey: string) => void;
+  onToggleTool: (key: string) => void;
 }) {
   switch (item.kind) {
     case 'user': {
@@ -138,8 +151,22 @@ function MessageItem({
           <Markdown text={item.text ?? ''} />
         </MessageBubble>
       );
-    case 'tool':
-      return <ToolCard tool={item.tool!} onViewBrowserPage={onViewBrowserPage} />;
+    case 'tool-group': {
+      const turnKey = item.turnKey ?? item.key;
+      return (
+        <ToolTurnGroup
+          turnKey={turnKey}
+          tools={item.tools ?? []}
+          running={item.running === true}
+          expanded={expandedTurns[turnKey] === true}
+          onToggle={() => onToggleTurn(turnKey)}
+          expandedTools={expandedTools}
+          onToggleTool={onToggleTool}
+          readToolImage={readToolImage}
+          onViewBrowserPage={onViewBrowserPage}
+        />
+      );
+    }
     case 'thinking':
       return <ThinkingCard thinking={item.thinking!} />;
     case 'indicator':
@@ -163,9 +190,14 @@ export function MessageList({
   userAvatar = FALLBACK_AVATAR,
   agentAvatar = FALLBACK_AVATAR,
   onViewBrowserPage,
+  readToolImage,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  // 展开状态按**稳定轮次 key / 工具活动 key** 持有（不是 ToolCard 局部 state）：
+  // 虚拟滚动卸载、上翻分页重算 item 都不会把用户正在看的步骤收起来。
+  const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
   // 上翻加载更早页前记下"距底距离"：插入更早内容后用它还原，阅读位置不跳。
   const pendingFromBottom = useRef<number | null>(null);
   // 同步防重入：React 的 loadingEarlier 是异步 state，滚到顶时连续 scroll 事件
@@ -238,6 +270,20 @@ export function MessageList({
     requestAnimationFrame(() => scrollToBottom());
   };
 
+  // 手动展开时先退出贴底态：否则贴底跟随会在内容长高的同一帧把视图滚到底，
+  // 用户刚点开的那一行会被顶出屏幕（阅读位置被夺走）。
+  const toggleTurn = (turnKey: string) => {
+    const next = expandedTurns[turnKey] !== true;
+    if (next) setAtBottom(false);
+    setExpandedTurns((previous) => ({ ...previous, [turnKey]: next }));
+  };
+
+  const toggleTool = (key: string) => {
+    const next = expandedTools[key] !== true;
+    if (next) setAtBottom(false);
+    setExpandedTools((previous) => ({ ...previous, [key]: next }));
+  };
+
   useEffect(() => {
     // 会话切换（items 清零）后回到"贴底"初始态。
     if (items.length === 0) setAtBottom(true);
@@ -278,6 +324,11 @@ export function MessageList({
                       userAvatar={userAvatar}
                       agentAvatar={agentAvatar}
                       onViewBrowserPage={onViewBrowserPage}
+                      readToolImage={readToolImage}
+                      expandedTurns={expandedTurns}
+                      expandedTools={expandedTools}
+                      onToggleTurn={toggleTurn}
+                      onToggleTool={toggleTool}
                     />
                   </div>
                 </div>

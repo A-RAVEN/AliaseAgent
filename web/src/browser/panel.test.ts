@@ -25,9 +25,14 @@ function card(patch: Partial<ToolCardModel>): ToolCardModel {
     id: 't1',
     toolName: 'browser_navigate',
     input: {},
+    inputAvailable: true,
     status: 'done',
     result: null,
     resultPreview: null,
+    resultSections: [],
+    hunks: [],
+    hunksOmitted: null,
+    imagePath: null,
     ...patch,
   };
 }
@@ -60,6 +65,22 @@ describe('入口判定：只有 browser_* 工具卡有「看页面」', () => {
     expect(browserScreenshotParams(card({ sessionId: '' }))).toBeNull();
   });
 
+  it('AliasAgent 应用桥别名与内置同名工具同入口；其他 MCP 服务器拒绝', () => {
+    expect(isBrowserTool('mcp:aliasagent/browser_navigate')).toBe(true);
+    expect(isBrowserTool('mcp:aliasagent/browser_snapshot')).toBe(true);
+    expect(browserScreenshotParams(card({
+      toolName: 'mcp:aliasagent/browser_type',
+      sessionId: 's-codex',
+    }))).toEqual({ sessionId: 's-codex' });
+    // 其他 MCP 服务器的同名工具没有本产品的浏览器上下文：不能借用入口。
+    expect(isBrowserTool('mcp:other/browser_navigate')).toBe(false);
+    expect(browserScreenshotParams(card({
+      toolName: 'mcp:other/browser_navigate',
+      sessionId: 's-codex',
+    }))).toBeNull();
+    expect(isBrowserTool('mcp__aliasagent__browser_navigate')).toBe(false);
+  });
+
   it('群成员卡带 sessionId(=组 id) + groupId + memberId；单聊卡只带 sessionId', () => {
     const single = browserScreenshotParams(card({ sessionId: 'single-1' }));
     expect(single).toEqual({ sessionId: 'single-1' });
@@ -73,6 +94,20 @@ describe('入口判定：只有 browser_* 工具卡有「看页面」', () => {
       card({ sessionId: 'G', groupId: 'G', memberId: 'm2' }),
     );
     expect(JSON.stringify(member)).not.toBe(JSON.stringify(other));
+    // 半个成员身份无法构造 groupId::memberId 句柄：不给入口（否则会按组 id 截空白页）。
+    expect(browserScreenshotParams(card({ sessionId: 'G', groupId: 'G' }))).toBeNull();
+    expect(browserScreenshotParams(card({ sessionId: 'G', memberId: 'm1' }))).toBeNull();
+
+    // 外部 Codex 应用桥的成员卡与内置成员卡走同一个实际句柄：组 id + 成员 id。
+    const externalMember = browserScreenshotParams(
+      card({
+        toolName: 'mcp:aliasagent/browser_click',
+        sessionId: 'G',
+        groupId: 'G',
+        memberId: 'm1',
+      }),
+    );
+    expect(externalMember).toEqual({ sessionId: 'G', groupId: 'G', memberId: 'm1' });
   });
 });
 

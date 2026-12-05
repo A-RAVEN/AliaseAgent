@@ -21,6 +21,7 @@ import { emptyChatView, type ChatView } from '../../src/chat/render';
 import type { AvatarData } from '../../src/components/Avatar';
 import { ChatScreen } from '../../src/components/ChatScreen';
 import type { BrowserScreenshotResult } from '../../src/browser/panel';
+import type { ToolImageResult } from '../../src/chat/toolImage';
 import { ChatShell } from '../../src/components/ChatShell';
 import { SessionList } from '../../src/components/SessionList';
 import { ProvidersPage } from '../../src/components/ProvidersPage';
@@ -119,6 +120,9 @@ interface HarnessScenario {
   browserScreenshotFail?: boolean;
   /** 浮窗轮询间隔（ms）；缺省 250（e2e 想让轮询快速可见）。 */
   browserScreenshotIntervalMs?: number;
+  // ---- change `improve-chat-tool-experience` 3.3：工具结果图片受控读取夹具 ----
+  /** toolCallId → data URL；缺键/null = 核心回「图片已丢失」。 */
+  toolImageReads?: Record<string, string | null>;
 }
 
 interface HarnessApi {
@@ -413,6 +417,25 @@ function makeChatFakeClient(options: {
           } as unknown as T;
         }
         case 'attachment.read': {
+          // 工具结果图片（change `improve-chat-tool-experience` 3.3）：只认
+          // sessionId + toolCallId，按 toolCallId 回夹具；不读 path。
+          if (typeof params.toolCallId === 'string') {
+            const toolCallId = params.toolCallId;
+            const dataUrl = scenario.toolImageReads?.[toolCallId] ?? null;
+            if (dataUrl === null) {
+              throw new Error(`图片已丢失：工具结果引用的文件不存在（e2e 注入 ${toolCallId}）`);
+            }
+            const comma = dataUrl.indexOf(',');
+            return {
+              sessionId: params.sessionId,
+              toolCallId,
+              bytes: 0,
+              base64: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+              mediaType: 'image/png',
+              width: 1,
+              height: 1,
+            } as unknown as T;
+          }
           const path = String(params.path ?? '');
           const dataUrl = uploaded[path] ?? scenario.avatarReads?.[path] ?? null;
           if (dataUrl === null) throw new Error(`图片已丢失（e2e 注入）：${path}`);
@@ -740,6 +763,12 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
     };
   }, [view.messages.length, sessions, switchFailure]);
 
+  const readToolImage = useCallback(
+    (params: { sessionId: string; toolCallId: string; memberId?: string }) =>
+      client.request<ToolImageResult>('attachment.read', { ...params }),
+    [client],
+  );
+
   const status: ConnectionStatus = scenario.status ?? 'open';
   const currentSession = sessions.find((session) => session.id === currentSessionId) ?? null;
 
@@ -811,6 +840,7 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
           client.request<BrowserScreenshotResult>('browser.screenshot', { ...params })
         }
         browserScreenshotIntervalMs={scenario.browserScreenshotIntervalMs ?? 250}
+        readToolImage={readToolImage}
         onSend={(text, images = []) => {
           callsRef.current.push(`agent.send:${text}:${images.length}`);
           const paths = images.map((image) => ({

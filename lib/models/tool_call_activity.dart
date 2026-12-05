@@ -82,6 +82,14 @@ class ToolCallActivity {
   final String id;
   final String toolName;
   final Map<String, dynamic> input;
+
+  /// `false` = 这条活动**没有**收到过开始参数（结束通知先到 / 旧记录缺字段）：
+  /// 界面必须显示「参数信息不可用」，不能把它当成"确认无参数"。
+  ///
+  /// 真正的无参调用是 `input == {}` 且 `inputAvailable == true`（change
+  /// `improve-chat-tool-experience` 任务 1.2 / design D2）。
+  final bool inputAvailable;
+
   final ToolCallStatus status;
   final String? result;
   final String? resultPreview;
@@ -113,6 +121,7 @@ class ToolCallActivity {
     required this.id,
     required this.toolName,
     required this.input,
+    this.inputAvailable = true,
     this.status = ToolCallStatus.executing,
     this.result,
     this.resultPreview,
@@ -130,6 +139,7 @@ class ToolCallActivity {
     String? id,
     String? toolName,
     Map<String, dynamic>? input,
+    bool? inputAvailable,
     ToolCallStatus? status,
     String? result,
     String? resultPreview,
@@ -146,6 +156,7 @@ class ToolCallActivity {
       id: id ?? this.id,
       toolName: toolName ?? this.toolName,
       input: input ?? this.input,
+      inputAvailable: inputAvailable ?? this.inputAvailable,
       status: status ?? this.status,
       result: result ?? this.result,
       resultPreview: resultPreview ?? this.resultPreview,
@@ -171,6 +182,8 @@ class ToolCallActivity {
         'id': id,
         'toolName': toolName,
         'input': input,
+        // 只有"参数未知"才写这个键；真无参/有参的历史形状保持不变。
+        if (!inputAvailable) 'inputAvailable': false,
         'status': status.name,
         'result': result,
         'resultPreview': resultPreview,
@@ -187,10 +200,19 @@ class ToolCallActivity {
       };
 
   factory ToolCallActivity.fromJson(Map<String, dynamic> json) {
+    final rawInput = json['input'];
+    final input = rawInput is Map
+        ? Map<String, dynamic>.from(rawInput)
+        : <String, dynamic>{};
     return ToolCallActivity(
       id: json['id'] as String? ?? '',
       toolName: (json['toolName'] ?? json['name']) as String? ?? 'unknown',
-      input: (json['input'] as Map<String, dynamic>?) ?? {},
+      input: input,
+      // 显式标记优先；没有标记时，只有 JSON 里真的带了 input 才认为参数已知。
+      // 旧记录连 input 键都没有 ⇒ 参数信息不可用（不是"无输入"）。
+      inputAvailable: json['inputAvailable'] is bool
+          ? json['inputAvailable'] as bool
+          : rawInput is Map,
       status: ToolCallStatus.values.byName(
         (json['status'] as String?) ?? 'executing',
       ),

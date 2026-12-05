@@ -7,6 +7,7 @@
 import {
   dropToolsMergedIntoMessages,
   mergeMessages,
+  mergeToolModels,
   normalizeToolCalls,
   updateToolInMessages,
   type ChatView,
@@ -84,9 +85,24 @@ export function applyAgentEvent(view: ChatView, event: AgentEventLike): ChatView
       if (!tool) return view;
       const updatedMessages = updateToolInMessages(view.messages, tool);
       if (updatedMessages) {
-        return { ...view, messages: updatedMessages };
+        // 已经并进历史消息的同 id 工具不能继续留在 live 表里：否则渲染归一取到
+        // 旧副本，会把刚合并的终态/结果又盖回去。
+        let tools = view.tools;
+        if (tools[tool.id] !== undefined) {
+          const nextTools = { ...tools };
+          delete nextTools[tool.id];
+          tools = nextTools;
+        }
+        return { ...view, messages: updatedMessages, tools };
       }
-      return { ...view, tools: { ...view.tools, [tool.id]: tool } };
+      const existing = view.tools[tool.id];
+      return {
+        ...view,
+        tools: {
+          ...view.tools,
+          [tool.id]: existing === undefined ? tool : mergeToolModels(existing, tool),
+        },
+      };
     }
     case 'thinking.delta': {
       const index = typeof data.index === 'number' ? data.index : 0;

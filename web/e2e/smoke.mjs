@@ -120,6 +120,27 @@ try {
     '[data-testid="user-message"]',
     (nodes) => nodes.map((node) => node.innerText),
   );
+  // 执行过程默认收起（change `improve-chat-tool-experience` 3.2）：先记录入口现场，
+  // 再展开本轮详情，让 live 验收仍能逐项看到工具卡（卡片内容不是被删了，只是收起）。
+  report.toolGroups = await page.$$eval('[data-testid="tool-group"]', (nodes) =>
+    nodes.map((node) => ({
+      count: node.dataset.count,
+      failed: node.dataset.failed,
+      expanded: node.dataset.expanded,
+      text: node.innerText,
+    })),
+  );
+  await page.$$eval('[data-testid="tool-group-toggle"]', (nodes) =>
+    nodes.forEach((node) => {
+      if (node.getAttribute('aria-expanded') !== 'true') node.click();
+    }),
+  );
+  await page
+    .waitForFunction(
+      () => document.querySelectorAll('[data-testid="tool-card"]').length > 0,
+      { timeout: 5000 },
+    )
+    .catch(() => {});
   report.toolCards = await page.$$eval('[data-testid="tool-card"]', (nodes) =>
     nodes.map((node) => node.innerText),
   );

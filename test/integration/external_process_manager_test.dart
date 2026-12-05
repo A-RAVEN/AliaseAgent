@@ -172,6 +172,47 @@ void main() {
     expect(client.isClosed, isTrue);
   });
 
+  test('后代快照不可用：父进程仍存活时按 root pid 杀整棵树，不留孤儿', () async {
+    final wrapper = makeWrapper('codex.cmd');
+    final childPidFile = File(p.join(dir.path, 'child.pid'));
+    var snapshotCalls = 0;
+    final manager = AppServerProcessManager(
+      label: 'g::tree-snapshot-unavailable',
+      providerName: 'codex-local',
+      provider: codexProvider(wrapper),
+      // 模拟高并发下 Windows Get-CimInstance 超时：快照不可用（null）。
+      descendantSnapshot: (int rootPid) async {
+        snapshotCalls++;
+        obs('注入快照不可用（root pid=$rootPid）');
+        return null;
+      },
+    );
+    final client = await manager.ensureStarted(
+      workspace: dir.path,
+      environment: {'FAKE_CODEX_CHILD_PID_FILE': childPidFile.path},
+    );
+    final parentPid = manager.pid!;
+    final childPid = await waitForPidFile(childPidFile);
+    spawnedPids.addAll([parentPid, childPid]);
+    obs('父 pid=$parentPid，子 pid=$childPid；本次快照返回 null');
+
+    final stoppedAt = DateTime.now();
+    await manager.dispose();
+    final elapsed = DateTime.now().difference(stoppedAt);
+    final parentAlive = await isAlive(parentPid);
+    final childAlive = await isAlive(childPid);
+    obs('快照失败时 dispose 耗时 ${elapsed.inMilliseconds}ms；'
+        '父存活=$parentAlive 子存活=$childAlive snapshotCalls=$snapshotCalls');
+    expect(snapshotCalls, 1, reason: '每个实例只取一次后代快照');
+    expect(parentAlive, isFalse, reason: '父进程必须被关闭');
+    expect(childAlive, isFalse,
+        reason: '快照失败时不得先优雅关闭父进程，必须按 root pid 杀整棵树');
+    expect(elapsed.inMilliseconds, lessThan(2000 + 15000),
+        reason: '关闭耗时应在上限（shutdown_timeout + 合理余量）内');
+    obs('client 已关闭=${client.isClosed}');
+    expect(client.isClosed, isTrue);
+  });
+
   test('启动失败可归因：命令的 --version 失败时点名 provider / 命令 / 退出码与输出', () async {
     final bad = makeWrapper('bad-codex.cmd',
         body: '@echo off\r\n'

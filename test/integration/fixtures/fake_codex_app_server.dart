@@ -25,6 +25,19 @@
 //   FAKE_CODEX_FAIL_TURN=1              turn 以 failed 结束（error 通知 + turn.status=failed）
 //   FAKE_CODEX_UNKNOWN_ITEM=1           turn 里带一条未知 item 类型（测可见保留）
 //   FAKE_CODEX_TURN_HANG=1              turn 停在 inProgress，只有 turn/interrupt 才收尾
+//   FAKE_CODEX_TURN_HANG_FIRST=1        只有第 1 个 turn 停在 inProgress（第 2 个正常完成）
+//   FAKE_CODEX_TOOL_HANG=1              turn 在发出一个工具 item/started 后停住（测工具执行中取消）
+//   FAKE_CODEX_TOOL_HANG_FIRST=1        只有第 1 个 turn 停在工具 item/started 之后
+//   FAKE_CODEX_ITEM_SCRIPT=<t>=<args>;;…  只发 mcpToolCall 的 item 通知（不真的调 MCP）：
+//                                       `read_file={"path":"note.txt"};;read_file={"path":"b.txt"}`
+//   FAKE_CODEX_TOOL_DUPLICATE=1         item/started 与 item/completed 各发两次（测重复通知合并）
+//   FAKE_CODEX_TOOL_END_ONLY=1          只发 item/completed（测"结束先到/缺开始参数"）
+//   FAKE_CODEX_ITEM_OMIT_ARGS=1         item 里不带 arguments 键（参数确实缺失，不是空对象）
+//   FAKE_CODEX_EXIT_AFTER_TURN_START=1  第 1 个 turn 的 turn/started 之后直接退出（测进程断开）
+//   FAKE_CODEX_LATE_COMPLETED=1         第 2 个 turn 先重放上一轮迟到的 turn/completed（测旧事件竞态）
+//   FAKE_CODEX_TURN_TEXT_PER_TURN=1     turn 文本变成 reply-<n>（区分两轮）
+//   FAKE_CODEX_DELAY_METHOD=<method>    处理该方法前先等 FAKE_CODEX_DELAY_MS（测启动/建线程/开始 turn 阶段）
+//   FAKE_CODEX_DELAY_MS=<ms>            配合 FAKE_CODEX_DELAY_METHOD 使用的延迟
 //   FAKE_CODEX_INTERRUPT_IGNORE=1       turn/interrupt 不回包（测取消超时兜底杀进程）
 //   FAKE_CODEX_DELTAS=1                 发两条 item/agentMessage/delta（测流式回调）
 //   FAKE_CODEX_MCP_URL=<url>            本进程像真实 Codex 一样调用这个 MCP 端点
@@ -330,6 +343,14 @@ Future<void> main(List<String> args) async {
         ? Map<String, dynamic>.from(message['params'] as Map)
         : <String, dynamic>{};
 
+    // 可控制阶段：指定方法先延迟再处理（取消要能落在 initialize / thread/start /
+    // turn/start 的在途窗口里）。
+    if (method == Platform.environment['FAKE_CODEX_DELAY_METHOD']) {
+      final ms =
+          int.tryParse(Platform.environment['FAKE_CODEX_DELAY_MS'] ?? '') ?? 0;
+      if (ms > 0) await Future<void>.delayed(Duration(milliseconds: ms));
+    }
+
     if (method == 'initialize') {
       if (Platform.environment['FAKE_CODEX_IGNORE_INITIALIZE'] == '1' ||
           Platform.environment['FAKE_CODEX_STARTUP_HANG'] == '1') {
@@ -398,14 +419,122 @@ Future<void> main(List<String> args) async {
           'threadId': threadId,
           'turn': {'id': turnId, 'status': 'inProgress', 'items': []},
         });
-        if (Platform.environment['FAKE_CODEX_TURN_HANG'] == '1') {
+        // 旧轮迟到事件（任务 1.1）：第 2 个 turn 一开始就重放上一轮的 turn/completed。
+        if (Platform.environment['FAKE_CODEX_LATE_COMPLETED'] == '1' &&
+            turnCounter > 1) {
+          notify('turn/completed', {
+            'threadId': threadId,
+            'turn': {
+              'id': 'turn-fake-${turnCounter - 1}',
+              'status': 'completed',
+              'items': <Object>[],
+            },
+          });
+        }
+        // 进程在 turn 已开始后断开（没有 turn/completed）：通知流关闭也必须收尾。
+        if (Platform.environment['FAKE_CODEX_EXIT_AFTER_TURN_START'] == '1' &&
+            turnCounter == 1) {
+          await stdout.flush();
+          exit(7);
+        }
+        final hangFirst = Platform.environment['FAKE_CODEX_TURN_HANG_FIRST'] == '1' &&
+            turnCounter == 1;
+        if (Platform.environment['FAKE_CODEX_TURN_HANG'] == '1' || hangFirst) {
           // 停在 inProgress：等 turn/interrupt（或取消超时后进程被杀）。
           return;
         }
-        final text = Platform.environment['FAKE_CODEX_TURN_TEXT'] ??
-            'fake assistant reply';
+        final text = Platform.environment['FAKE_CODEX_TURN_TEXT_PER_TURN'] == '1'
+            ? 'reply-$turnCounter'
+            : (Platform.environment['FAKE_CODEX_TURN_TEXT'] ??
+                'fake assistant reply');
         final noAssistant =
             Platform.environment['FAKE_CODEX_NO_ASSISTANT'] == '1';
+        // 工具执行中取消：先发一个工具 item/started，然后停住等 interrupt。
+        if (Platform.environment['FAKE_CODEX_TOOL_HANG'] == '1' ||
+            (Platform.environment['FAKE_CODEX_TOOL_HANG_FIRST'] == '1' &&
+                turnCounter == 1)) {
+          notify('item/started', {
+            'threadId': threadId,
+            'turnId': turnId,
+            'startedAtMs': 1,
+            'item': {
+              'id': 'hang-tool-$turnCounter',
+              'type': 'mcpToolCall',
+              'server': 'aliasagent',
+              'tool': 'read_file',
+              'arguments': {'path': 'slow.txt'},
+              'status': 'inProgress',
+            },
+          });
+          return;
+        }
+        // 只发 item 通知的工具剧本（不真的调 MCP）：测参数合并 / 重复通知 / 缺参数。
+        final itemScript = Platform.environment['FAKE_CODEX_ITEM_SCRIPT'];
+        if (itemScript != null && itemScript.trim().isNotEmpty) {
+          final duplicate =
+              Platform.environment['FAKE_CODEX_TOOL_DUPLICATE'] == '1';
+          final endOnly = Platform.environment['FAKE_CODEX_TOOL_END_ONLY'] == '1';
+          final omitArgs =
+              Platform.environment['FAKE_CODEX_ITEM_OMIT_ARGS'] == '1';
+          var scriptIndex = 0;
+          for (final part in itemScript.split(';;')) {
+            final trimmed = part.trim();
+            if (trimmed.isEmpty) continue;
+            scriptIndex++;
+            final eq = trimmed.indexOf('=');
+            final name = eq < 0 ? trimmed : trimmed.substring(0, eq).trim();
+            Map<String, dynamic>? arguments;
+            if (!omitArgs) {
+              final rawArgs = eq < 0 ? '{}' : trimmed.substring(eq + 1).trim();
+              try {
+                arguments = Map<String, dynamic>.from(jsonDecode(rawArgs) as Map);
+              } catch (_) {
+                arguments = <String, dynamic>{};
+              }
+            }
+            final itemId = 'item-$turnCounter-$scriptIndex';
+            final itemArguments = arguments;
+            Map<String, dynamic> item(String status) => {
+                  'id': itemId,
+                  'type': 'mcpToolCall',
+                  'server': 'aliasagent',
+                  'tool': name,
+                  'arguments': ?itemArguments,
+                  'status': status,
+                  if (status == 'completed') 'result': 'ok-$name',
+                };
+            if (!endOnly) {
+              notify('item/started', {
+                'threadId': threadId,
+                'turnId': turnId,
+                'startedAtMs': 1,
+                'item': item('inProgress'),
+              });
+              if (duplicate) {
+                notify('item/started', {
+                  'threadId': threadId,
+                  'turnId': turnId,
+                  'startedAtMs': 1,
+                  'item': item('inProgress'),
+                });
+              }
+            }
+            notify('item/completed', {
+              'threadId': threadId,
+              'turnId': turnId,
+              'completedAtMs': 2,
+              'item': item('completed'),
+            });
+            if (duplicate) {
+              notify('item/completed', {
+                'threadId': threadId,
+                'turnId': turnId,
+                'completedAtMs': 2,
+                'item': item('completed'),
+              });
+            }
+          }
+        }
         if (Platform.environment['FAKE_CODEX_REASONING'] == '1') {
           notify('item/completed', {
             'threadId': threadId,

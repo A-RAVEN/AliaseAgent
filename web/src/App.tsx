@@ -14,6 +14,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyAgentEvent, type AgentEventLike } from './chat/events';
 import type { PendingImage } from './chat/attachments';
 import {
+  parseSendFailure,
+  type SendFailureInfo,
+  type SendOutcome,
+} from './chat/send';
+import {
   extendToTurnStart,
   loadEarlierPage,
   loadInitialPage,
@@ -23,6 +28,7 @@ import {
   restoreMessages,
 } from './chat/paging';
 import { emptyChatView, type ChatView } from './chat/render';
+import type { ToolImageParams, ToolImageResult } from './chat/toolImage';
 import type { BrowserScreenshotParams, BrowserScreenshotResult } from './browser/panel';
 import { ChatScreen } from './components/ChatScreen';
 import { ChatShell } from './components/ChatShell';
@@ -102,6 +108,36 @@ function GroupLoading({ error }: { error: string | null }) {
   );
 }
 
+/**
+ * 一次在途发送（change `improve-chat-tool-experience` 4.1）。
+ *
+ * 提交快照按会话保存：用户消息事件到达即视为「核心已接收」，可以清本地草稿；
+ * 迟到的失败 / 终态只按原会话处理，不覆盖用户在新会话或新草稿上的输入。
+ */
+interface ActiveSend {
+  sessionId: string;
+  text: string;
+  images: PendingImage[];
+  attachments: string[];
+  templateName: string | null;
+  settled: boolean;
+  resolve: (outcome: SendOutcome) => void;
+}
+
+/** 用户消息事件是否就是本次提交（字面内容 + 附件路径都按提交快照核对）。 */
+function eventMatchesSend(
+  attempt: ActiveSend,
+  data: Record<string, unknown>,
+): boolean {
+  const content = typeof data.content === 'string' ? data.content : '';
+  if (content !== attempt.text) return false;
+  const attachments = Array.isArray(data.attachments)
+    ? data.attachments.filter((path): path is string => typeof path === 'string')
+    : [];
+  if (attachments.length !== attempt.attachments.length) return false;
+  return attempt.attachments.every((path, index) => attachments[index] === path);
+}
+
 export default function App() {
   // 重连/心跳四参数来自 tokens（可配、有文档键表），不在这里写数字。
   const client = useMemo(() => new RpcClient({ config: layoutConfig }), []);
@@ -155,8 +191,73 @@ export default function App() {
   // 群加载请求代次（D2）：每次 `loadGroup` 自增，过期响应在每个 await 后丢弃。
   const loadGenerationRef = useRef(0);
   const requestedAttachments = useRef<Set<string>>(new Set());
+  // 单聊发送与停止（change `improve-chat-tool-experience` 4.1）：
+  //   - 在途发送按会话各一份；回执按提交快照与会话核对，跨会话不串；
+  //   - 终态（用户消息已接收）之前显示停止；已请求停止但未收到终态时显示停止中。
+  const activeSendsRef = useRef<Map<string, ActiveSend>>(new Map());
+  const [turnSessionIds, setTurnSessionIds] = useState<string[]>([]);
+  const [sendFailures, setSendFailures] = useState<Record<string, SendFailureInfo>>({});
+  const [stoppingSessionIds, setStoppingSessionIds] = useState<string[]>([]);
+  const [stopErrors, setStopErrors] = useState<Record<string, string>>({});
+  const [cancelledSessions, setCancelledSessions] = useState<string[]>([]);
+  const stopRequestsRef = useRef<Set<string>>(new Set());
+  const cancelAcceptedRef = useRef<Set<string>>(new Set());
 
   currentSessionIdRef.current = currentSessionId;
+  const currentSession = sessions.find((session) => session.id === currentSessionId) ?? null;
+  const currentAgentType = currentSession?.agentType ?? null;
+  const mode = workspaceMode(currentSession);
+  const currentTemplateTools = useMemo(
+    () => templateSummaries.find((template) => template.name === currentAgentType)?.tools ?? [],
+    [templateSummaries, currentAgentType],
+  );
+  const currentSendFailure =
+    currentSessionId === null ? null : sendFailures[currentSessionId] ?? null;
+  const currentStopError =
+    currentSessionId === null ? null : stopErrors[currentSessionId] ?? null;
+  const running =
+    view.isStreaming ||
+    (currentSessionId !== null && turnSessionIds.includes(currentSessionId));
+  const stopping =
+    currentSessionId !== null && stoppingSessionIds.includes(currentSessionId);
+  const cancelled =
+    currentSessionId !== null && cancelledSessions.includes(currentSessionId);
+
+  const markTurnActive = useCallback((sessionId: string, active: boolean) => {
+    setTurnSessionIds((previous) => {
+      if (active) {
+        return previous.includes(sessionId) ? previous : [...previous, sessionId];
+      }
+      return previous.includes(sessionId)
+        ? previous.filter((entry) => entry !== sessionId)
+        : previous;
+    });
+  }, []);
+
+  const clearSendFailure = useCallback((sessionId: string) => {
+    setSendFailures((previous) => {
+      if (!Object.prototype.hasOwnProperty.call(previous, sessionId)) return previous;
+      const next = { ...previous };
+      delete next[sessionId];
+      return next;
+    });
+  }, []);
+
+  const settleSend = useCallback((attempt: ActiveSend, outcome: SendOutcome) => {
+    if (attempt.settled) return;
+    attempt.settled = true;
+    attempt.resolve(outcome);
+  }, []);
+
+  /** 发送未被接收：保留 Composer 草稿，并把可归因原因交给当前 / 原会话。 */
+  const failSend = useCallback(
+    (attempt: ActiveSend, message: string) => {
+      const failure = parseSendFailure(message, attempt.templateName);
+      setSendFailures((previous) => ({ ...previous, [attempt.sessionId]: failure }));
+      settleSend(attempt, { ok: false, failure });
+    },
+    [settleSend],
+  );
 
   /** 配置文件是否存在：不存在 ⇒ 打开首启向导（design D2 / D11）。 */
   const checkConfig = useCallback(async () => {
@@ -253,6 +354,18 @@ export default function App() {
   const requestBrowserScreenshot = useCallback(
     (params: BrowserScreenshotParams) =>
       client.request<BrowserScreenshotResult>('browser.screenshot', { ...params }),
+    [client],
+  );
+
+  /**
+   * 工具结果图片的受控读取（change `improve-chat-tool-experience` 3.3）。
+   *
+   * 只发会话 + 工具活动身份，**不发路径**；核心按已保存活动里的 `image.path`
+   * 读文件并核对成员归属。页面因此无法借这个消息路径读取任意本地图片。
+   */
+  const requestToolImage = useCallback(
+    (params: ToolImageParams) =>
+      client.request<ToolImageResult>('attachment.read', { ...params }),
     [client],
   );
 
@@ -583,8 +696,17 @@ export default function App() {
   }, [client]);
 
   const onEvent = useCallback((event: AgentEvent) => {
-    if (event.sessionId !== currentSessionIdRef.current) return;
     const data = event.data ?? {};
+    // 发送确认（change `improve-chat-tool-experience` 4.1）：单聊用户消息事件按提交
+    // 快照（文本 + 附件路径）核对，只确认**本次**提交。即使页面已经切到别的会话，
+    // 也按原 `sessionId` 确认原草稿的提交（新会话的输入由 Composer 按会话分开保存）。
+    if (event.type === 'user.message' && event.groupId === undefined) {
+      const attempt = activeSendsRef.current.get(event.sessionId);
+      if (attempt !== undefined && !attempt.settled && eventMatchesSend(attempt, data)) {
+        settleSend(attempt, { ok: true });
+      }
+    }
+    if (event.sessionId !== currentSessionIdRef.current) return;
     // 标题事件同时更新列表与当前群摘要（change `group-chat-layout` D2）：群的
     // 第一条用户消息自动命名也走这条，群主区标题不许停在旧值。
     if (event.type === 'session.title') {
@@ -676,7 +798,7 @@ export default function App() {
         // 未消费的事件（元数据等）忽略；事件本身仍在通道里可见。
         break;
     }
-  }, []);
+  }, [settleSend]);
 
   /**
    * 重连成功后补状态（design D12）：重拉会话列表 + 尾锚页，并按 id 合并进现有消息
@@ -746,30 +868,209 @@ export default function App() {
     await activateSession(selected);
   };
 
-  const send = async (text: string, images: PendingImage[] = []) => {
+  const send = (text: string, images: PendingImage[] = []): Promise<SendOutcome> => {
     const sessionId = currentSessionIdRef.current;
-    if (!sessionId) return;
-    if (!text && images.length === 0) return;
+    if (!sessionId) {
+      return Promise.resolve<SendOutcome>({
+        ok: false,
+        failure: { message: '没有选中会话：无法发送', templateName: null, missingTools: [] },
+      });
+    }
+    if (!text && images.length === 0) {
+      return Promise.resolve<SendOutcome>({
+        ok: false,
+        failure: {
+          message: '没有可发送的内容（文字与附件都为空）',
+          templateName: currentAgentType,
+          missingTools: [],
+        },
+      });
+    }
+    const inFlight = activeSendsRef.current.get(sessionId);
+    if (inFlight !== undefined) {
+      return Promise.resolve<SendOutcome>({
+        ok: false,
+        failure: {
+          message: '上一条消息还在运行：请先停止或等它结束再发送',
+          templateName: currentAgentType,
+          missingTools: [],
+        },
+      });
+    }
+    let resolve!: (outcome: SendOutcome) => void;
+    const promise = new Promise<SendOutcome>((done) => {
+      resolve = done;
+    });
+    const attempt: ActiveSend = {
+      sessionId,
+      text,
+      images,
+      attachments: [],
+      templateName: currentAgentType,
+      settled: false,
+      resolve,
+    };
+    activeSendsRef.current.set(sessionId, attempt);
+    markTurnActive(sessionId, true);
+    clearSendFailure(sessionId);
+    stopRequestsRef.current.delete(sessionId);
+    cancelAcceptedRef.current.delete(sessionId);
+    setCancelledSessions((previous) =>
+      previous.includes(sessionId)
+        ? previous.filter((entry) => entry !== sessionId)
+        : previous,
+    );
+    setStoppingSessionIds((previous) =>
+      previous.includes(sessionId)
+        ? previous.filter((entry) => entry !== sessionId)
+        : previous,
+    );
+    setStopErrors((previous) => {
+      if (!Object.prototype.hasOwnProperty.call(previous, sessionId)) return previous;
+      const next = { ...previous };
+      delete next[sessionId];
+      return next;
+    });
     setError(null);
     setNotice(null);
-    try {
-      // 图片先经 `attachment.upload` 落盘（核心校验上限与文件头魔数），再把路径交给
-      // `agent.send` 的 attachments —— 消息里只存路径（与 Flutter 侧同一形状）。
-      const attachments: string[] = [];
-      for (const image of images) {
-        const uploaded = await client.request<{ path: string }>('attachment.upload', {
-          filename: image.name,
-          base64: image.base64,
-        });
-        attachments.push(uploaded.path);
-        requestedAttachments.current.add(uploaded.path);
-        setAttachmentDataUrls((previous) => ({ ...previous, [uploaded.path]: image.dataUrl }));
+
+    void (async () => {
+      try {
+        // 图片先经 `attachment.upload` 落盘（核心校验上限与文件头魔数），再把路径交给
+        // `agent.send` 的 attachments —— 消息里只存路径（与 Flutter 侧同一形状）。
+        for (const image of images) {
+          const uploaded = await client.request<{ path: string }>('attachment.upload', {
+            filename: image.name,
+            base64: image.base64,
+          });
+          attempt.attachments.push(uploaded.path);
+          requestedAttachments.current.add(uploaded.path);
+          setAttachmentDataUrls((previous) => ({
+            ...previous,
+            [uploaded.path]: image.dataUrl,
+          }));
+        }
+        const result = await client.request<{ status?: string; error?: string | null }>(
+          'agent.send',
+          { sessionId, text, attachments: attempt.attachments },
+        );
+        // `busy` = 本次没有开始、也没有写用户消息：按「未接收」处理，草稿保留。
+        if (result.status === 'busy') {
+          failSend(attempt, '实例正忙：上一条消息尚未结束，本次没有发送');
+          return;
+        }
+        // 取消发生在用户消息写入前：没有用户消息事件就等于没有确认接收，保留草稿。
+        if (result.status === 'cancelled' && !attempt.settled) {
+          failSend(attempt, '发送在核心确认接收前被取消：草稿与附件已保留，可重试');
+          return;
+        }
+        // 用户消息事件没到也按 RPC 的完成态兜底：completed / failed / cancelled 都表示
+        // 本轮已经跑过（用户消息已写），不能让 Composer 永远停在发送中。
+        settleSend(attempt, { ok: true });
+        if (result.status === 'failed') {
+          setError(`整轮失败：${result.error ?? '(没有错误文本)'}`);
+        }
+      } catch (sendError: unknown) {
+        const message = errorText(sendError);
+        if (attempt.settled) {
+          // 用户消息已确认接收后的失败是「整轮失败」，不是「发送被拒」：不把已清空的
+          // 草稿再塞回去（那会与时间线里的用户消息重复），由错误横幅显示原因。
+          setError(`整轮失败：${message}`);
+        } else {
+          failSend(attempt, message);
+        }
+      } finally {
+        if (activeSendsRef.current.get(sessionId) === attempt) {
+          activeSendsRef.current.delete(sessionId);
+        }
+        markTurnActive(sessionId, false);
       }
-      await client.request('agent.send', { sessionId, text, attachments });
-    } catch (sendError: unknown) {
-      setError(errorText(sendError));
+    })();
+
+    return promise;
+  };
+
+  /**
+   * 请求停止当前会话（change `improve-chat-tool-experience` 4.1）。
+   *
+   * 只发 `agent.cancel`，不提前把界面改成空闲：`stopping` 会保持到 `agent.streaming`
+   * 结束 / 发送 RPC 收尾（真实终态）。失败显示原因，按钮回到「重试停止」。
+   */
+  const stop = async () => {
+    const sessionId = currentSessionIdRef.current;
+    if (sessionId === null) return;
+    if (stoppingSessionIds.includes(sessionId) || stopRequestsRef.current.has(sessionId)) {
+      return;
+    }
+    stopRequestsRef.current.add(sessionId);
+    setStoppingSessionIds((previous) =>
+      previous.includes(sessionId) ? previous : [...previous, sessionId],
+    );
+    setStopErrors((previous) => {
+      if (!Object.prototype.hasOwnProperty.call(previous, sessionId)) return previous;
+      const next = { ...previous };
+      delete next[sessionId];
+      return next;
+    });
+    try {
+      const result = await client.request<{ cancelled?: boolean; reason?: string }>(
+        'agent.cancel',
+        { sessionId },
+      );
+      if (result.cancelled !== true) {
+        cancelAcceptedRef.current.delete(sessionId);
+        setStopErrors((previous) => ({
+          ...previous,
+          [sessionId]: result.reason ?? '该会话没有运行中的轮次',
+        }));
+        stopRequestsRef.current.delete(sessionId);
+        setStoppingSessionIds((previous) =>
+          previous.filter((entry) => entry !== sessionId),
+        );
+      } else {
+        // 取消请求已被核心接受；等真实终态（running 变 false）后再显示「已取消」。
+        cancelAcceptedRef.current.add(sessionId);
+        setStoppingSessionIds((previous) =>
+          previous.includes(sessionId) ? previous : [...previous, sessionId],
+        );
+      }
+    } catch (stopError: unknown) {
+      cancelAcceptedRef.current.delete(sessionId);
+      setStopErrors((previous) => ({
+        ...previous,
+        [sessionId]: errorText(stopError),
+      }));
+      stopRequestsRef.current.delete(sessionId);
+      setStoppingSessionIds((previous) =>
+        previous.filter((entry) => entry !== sessionId),
+      );
     }
   };
+
+  // 真实终态到达后解除「停止中」并显示「已取消」；停止失败在回到空闲后收起。
+  useEffect(() => {
+    if (currentSessionId === null) return;
+    if (running) return;
+    stopRequestsRef.current.delete(currentSessionId);
+    setStoppingSessionIds((previous) =>
+      previous.includes(currentSessionId)
+        ? previous.filter((entry) => entry !== currentSessionId)
+        : previous,
+    );
+    if (cancelAcceptedRef.current.delete(currentSessionId)) {
+      setCancelledSessions((previous) =>
+        previous.includes(currentSessionId)
+          ? previous
+          : [...previous, currentSessionId],
+      );
+    }
+    setStopErrors((previous) => {
+      if (!Object.prototype.hasOwnProperty.call(previous, currentSessionId)) return previous;
+      const next = { ...previous };
+      delete next[currentSessionId];
+      return next;
+    });
+  }, [currentSessionId, running, stoppingSessionIds]);
 
   // ---------------------------------------------------------------------------
   // 会话管理（change `web-management-ui` 任务 1.3 / design D7；
@@ -930,15 +1231,14 @@ export default function App() {
           session.id === sessionId ? { ...session, agentType: result.agentType } : session,
         ),
       );
+      // 换模板成功即清掉旧模板的发送失败 / 缺工具提示（新模板的缺失提示由
+      // Composer 用 `template.list` 的工具目录重新算）。
+      clearSendFailure(sessionId);
     } catch (switchError: unknown) {
       // 显示**阶段 + 候选名**：只说"切换失败"用户无法判断卡在哪一步（design D4）。
       setSwitchFailure(parseAgentSwitchError(errorText(switchError)));
     }
   };
-
-  const currentSession = sessions.find((session) => session.id === currentSessionId) ?? null;
-  const currentAgentType = currentSession?.agentType ?? null;
-  const mode = workspaceMode(currentSession);
 
   // 图片模态（决定「图片未发送」提示）随当前模板变化重查；附件字节随消息补取。
   useEffect(() => {
@@ -1082,6 +1382,8 @@ export default function App() {
             onChanged={() => {
               void loadTemplates();
               void loadImagesSupported(currentAgentType);
+              // 模板改完后旧失败（缺工具 / 发送被拒）不再代表当前环境。
+              setSendFailures({});
             }}
           />
         ) : null
@@ -1136,7 +1438,18 @@ export default function App() {
           skillFailures={skillFailures}
           snapshot={snapshot}
           metering={metering}
-          onSend={(text, images) => void send(text, images)}
+          onSend={send}
+          sessionId={currentSessionId}
+          // 停止（4.1）：运行中显示停止；stopping 只在真实终态到达后解除。
+          running={running}
+          stopping={stopping}
+          stopError={currentStopError}
+          cancelled={cancelled}
+          onStop={() => void stop()}
+          sendFailure={currentSendFailure}
+          templateTools={currentTemplateTools}
+          availableTools={groupToolNames}
+          onEditTemplate={() => setPanel('templates')}
           // 模板切换链改道输入区（change `gui-polish-batch` D3）：四个值原样交给
           // ChatScreen → Composer；会话侧栏不再承载模板职责。
           templates={templates}
@@ -1155,6 +1468,7 @@ export default function App() {
           // 浏览器「看页面」（change `browser-headless-panel` 6.3）：RPC + 配置间隔。
           browserScreenshot={requestBrowserScreenshot}
           browserScreenshotIntervalMs={browserScreenshotIntervalMs}
+          readToolImage={requestToolImage}
         />
       )}
     </ChatShell>

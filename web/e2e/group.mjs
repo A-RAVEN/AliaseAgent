@@ -4190,29 +4190,93 @@ await run('9.8 R.8 链中还能再发：group.send 永不 busy，第二条消息
 });
 
 await run('9.9 R.10 结构化沉默：passed 步骤不写公开行、链 all_passed', async () => {
-  await seedReactionGroup('反应组结构化沉默');
+  const seeded = await seedReactionGroup('反应组结构化沉默');
+  const groupId = seeded.id;
   const page = await openPage();
   try {
     await openExistingGroup(page, '反应组结构化沉默');
-    const before = responseLog.filter((entry) => entry.method === 'group.send').length;
+    const beforeSends = responseLog.filter((entry) => entry.method === 'group.send').length;
+    const beforeChains = responseLog.filter((entry) => entry.method === 'group.chain').length;
     await page.type('[data-testid="group-input"]', '随便聊聊 #pass');
     await clickByTestId(page, 'group-send');
-    await waitForRpcCount('group.send', before + 1);
+
+    // 只认本次发送：先等**回包**（不是请求计数）里的 groupId + started，再取本次
+    // triggerSeq。旧代码在 reaction-active 还没挂上时就已满足“为空”，随后取到上一条
+    // 链的旧回包。
+    await waitFor(
+      () =>
+        responseLog
+          .filter((entry) => entry.method === 'group.send')
+          .slice(beforeSends)
+          .some(
+            (entry) =>
+              entry.result?.groupId === groupId && entry.result?.status === 'started',
+          ),
+      `本次 group.send（组 ${groupId}）的 started 回包`,
+      15000,
+    );
+    const sendResponse = responseLog
+      .filter((entry) => entry.method === 'group.send')
+      .slice(beforeSends)
+      .find(
+        (entry) =>
+          entry.result?.groupId === groupId && entry.result?.status === 'started',
+      );
+    obs('本次 group.send 回包', sendResponse?.result);
+    assert(sendResponse !== undefined, '找不到本次 group.send 的 started 回包');
+    const triggerSeq = sendResponse.result.triggerSeq;
+    assert(
+      Number.isInteger(triggerSeq),
+      `本次 group.send 必须带整数 triggerSeq，实测 ${JSON.stringify(triggerSeq)}`,
+    );
+
+    const isThisTerminalChain = (entry) => {
+      const result = entry.result;
+      return (
+        result?.groupId === groupId &&
+        result?.triggerSeq === triggerSeq &&
+        result?.status !== 'running' &&
+        Array.isArray(result?.steps) &&
+        result.steps.length > 0
+      );
+    };
+    await waitFor(
+      () =>
+        responseLog
+          .filter((entry) => entry.method === 'group.chain')
+          .slice(beforeChains)
+          .some(isThisTerminalChain),
+      `本次 send（trigger ${triggerSeq}）的新的非空终态 group.chain 回包`,
+      15000,
+    );
+    const chainResponse = responseLog
+      .filter((entry) => entry.method === 'group.chain')
+      .slice(beforeChains)
+      .find(isThisTerminalChain);
+    assert(chainResponse !== undefined, '本次 send 的非空终态 group.chain 回包消失了');
+    // 终态回包已锁定本次链；再等 DOM 收掉活动指示（只作展示同步，不再当成功判据）。
     await page.waitForFunction(
       () => document.querySelector('[data-testid="reaction-active"]') === null,
       { timeout: 15000 },
     );
-    const chainResponse = responseLog.filter((entry) => entry.method === 'group.chain').at(-1);
-    obs('结构化沉默链终态', chainResponse?.result);
-    const steps = chainResponse?.result?.steps ?? [];
+    obs('结构化沉默链终态（本次 trigger）', chainResponse.result);
+    assert(
+      chainResponse.result.groupId === groupId,
+      `链回包 groupId 必须锁定本次组，实测 ${JSON.stringify(chainResponse.result.groupId)}`,
+    );
+    assert(
+      chainResponse.result.triggerSeq === triggerSeq,
+      `链回包 triggerSeq 必须锁定本次 send，实测 ${JSON.stringify(chainResponse.result.triggerSeq)}`,
+    );
+    const steps = chainResponse.result.steps ?? [];
     assert(steps.length > 0, '链必须有 steps');
     assert(
       steps.every((step) => step.status === 'passed'),
       `#pass 的步骤必须全部是 passed，实测 ${JSON.stringify(steps.map((s) => s.status))}`,
     );
     assert(
-      chainResponse?.result?.stopReason === 'all_passed',
-      `结构化沉默应收敛为 all_passed，实测 ${JSON.stringify(chainResponse?.result?.stopReason)}`,
+      chainResponse.result.stopReason === 'all_passed',
+      `结构化沉默应收敛为 all_passed，实测 ${JSON.stringify(chainResponse.result.stopReason)}`,
     );
     const timelineText = await page.$eval(
       '[data-testid="group-timeline"]',

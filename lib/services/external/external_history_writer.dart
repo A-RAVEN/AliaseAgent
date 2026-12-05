@@ -43,6 +43,19 @@ class ExternalHistoryWriter {
   final Map<String, ToolCallActivity> _pendingTools =
       <String, ToolCallActivity>{};
 
+  /// 已结束的工具 id：重复的结束通知不能再写一行 / 再计一次数。
+  final Set<String> _completedToolIds = <String>{};
+
+  /// 同一活动 id 的开始参数合并：先到的非空参数优先，后来者只补缺。
+  static Map<String, dynamic> mergeToolInput(
+    Map<String, dynamic> current,
+    Map<String, dynamic> incoming,
+  ) {
+    if (incoming.isEmpty) return current;
+    if (current.isEmpty) return Map<String, dynamic>.from(incoming);
+    return <String, dynamic>{...current, ...incoming};
+  }
+
   int _inputTokens = 0;
   int _outputTokens = 0;
 
@@ -64,28 +77,56 @@ class ExternalHistoryWriter {
   }
 
   /// 工具开始：只记在内存里（ToolEnd 时落一行完整活动）。
-  void recordToolStart(ToolStartAction action) {
-    _pendingTools[action.id] = ToolCallActivity(
+  ///
+  /// 返回**新活动**（首次见到该 id）供实时回调使用；重复通知返回 null —— 调用方
+  /// 不能因为同一条开始通知到两次就在界面/历史里多出一张卡（任务 1.2）。
+  ToolCallActivity? recordToolStart(ToolStartAction action) {
+    final existing = _pendingTools[action.id];
+    if (existing != null) {
+      _pendingTools[action.id] =
+          existing.copyWith(input: mergeToolInput(existing.input, action.input));
+      return null;
+    }
+    if (_completedToolIds.contains(action.id)) return null; // 迟到的开始：活动已结束
+    final activity = ToolCallActivity(
       id: action.id,
       toolName: action.toolName,
-      input: action.input,
+      input: Map<String, dynamic>.from(action.input),
       status: ToolCallStatus.executing,
     );
+    _pendingTools[action.id] = activity;
+    return activity;
   }
 
   /// 工具结束：落一行（群成员 private；单聊 public 中间行），并累计到整轮列表。
-  Future<void> recordToolEnd(ToolEndAction action) async {
+  ///
+  /// 返回落库的**同一条**活动（实时回调与 SQLite 回读因此一致）；重复的结束通知
+  /// 返回 null，不重复写行。结束先于开始时按"参数不可用"落库，不伪造空参数。
+  Future<ToolCallActivity?> recordToolEnd(ToolEndAction action) async {
+    if (!_completedToolIds.add(action.id)) return null;
     final started = _pendingTools.remove(action.id);
-    final activity = (started ??
-            ToolCallActivity(
-              id: action.id,
-              toolName: action.toolName,
-              input: const <String, dynamic>{},
-            ))
-        .copyWith(
-      status: action.isError ? ToolCallStatus.error : ToolCallStatus.done,
-      result: action.result,
-    );
+    final endInput = action.input;
+    final ToolCallActivity activity;
+    if (started == null) {
+      // 没有开始通知：结束通知自带的参数仍然可用；连它都没有才是"参数不可用"。
+      activity = ToolCallActivity(
+        id: action.id,
+        toolName: action.toolName,
+        input: endInput == null
+            ? const <String, dynamic>{}
+            : Map<String, dynamic>.from(endInput),
+        inputAvailable: endInput != null,
+        status: action.isError ? ToolCallStatus.error : ToolCallStatus.done,
+        result: action.result,
+      );
+    } else {
+      activity = started.copyWith(
+        input: mergeToolInput(
+            started.input, endInput ?? const <String, dynamic>{}),
+        status: action.isError ? ToolCallStatus.error : ToolCallStatus.done,
+        result: action.result,
+      );
+    }
     _allToolActivities.add(activity.toJson());
     await _insertRow(
       content: '',
@@ -95,6 +136,7 @@ class ExternalHistoryWriter {
           ? Message.visibilityPrivateToAuthor
           : Message.visibilityPublic,
     );
+    return activity;
   }
 
   /// usage 通知 ⇒ 最终行上的 input/output 计（缺失字段已被翻译器按 0 计）。

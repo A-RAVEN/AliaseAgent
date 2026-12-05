@@ -98,12 +98,48 @@ describe('整轮流式态以 agent.streaming 为准（不用 turn.completed）',
     ]);
     obs('turn.completed + tool.call 之后 isStreaming', view.isStreaming);
     expect(view.isStreaming).toBe(true);
-    // 工具执行期间（无文本）应显示"正在生成"而不是"已结束"。
-    expect(renderMessages(view).some((item) => item.kind === 'indicator')).toBe(true);
+    // 工具执行期间（无新正文）由工具组那一行报告运行态，不再叠 generic 指示。
+    const whileToolRunning = renderMessages(view);
+    obs('工具执行期间的 items', whileToolRunning.map((item) => item.kind));
+    expect(whileToolRunning.some((item) => item.kind === 'tool-group' && item.running === true)).toBe(
+      true,
+    );
+    expect(whileToolRunning.some((item) => item.kind === 'indicator')).toBe(false);
 
     view = applyAgentEvent(view, { type: 'agent.streaming', data: { streaming: false } });
     obs('agent.streaming=false 之后 isStreaming', view.isStreaming);
     expect(view.isStreaming).toBe(false);
+  });
+});
+
+describe('工具事件交错 / 重复：同 id 合并不降级', () => {
+  it('迟到的 tool.call 不能把已完成的 tool.result 降回执行中', () => {
+    let view = applyAll([
+      {
+        type: 'tool.result',
+        data: {
+          id: 't-late',
+          toolName: 'read_file',
+          input: { path: 'a.txt' },
+          status: 'done',
+          result: '结果',
+          resultPreview: '结果',
+        },
+      },
+      {
+        type: 'tool.call',
+        data: { id: 't-late', toolName: 'read_file', input: { path: 'a.txt' }, status: 'executing' },
+      },
+    ]);
+    const group = renderMessages(view).find((item) => item.kind === 'tool-group');
+    obs('迟到开始后的工具', group?.tools);
+    expect(group?.tools).toHaveLength(1);
+    expect(group?.tools?.[0].status).toBe('done');
+    expect(group?.tools?.[0].result).toBe('结果');
+    view = applyAgentEvent(view, { type: 'agent.streaming', data: { streaming: false } });
+    expect(renderMessages(view).find((item) => item.kind === 'tool-group')?.tools?.[0].status).toBe(
+      'done',
+    );
   });
 });
 
@@ -130,7 +166,7 @@ describe('live 思考 / live 工具并进消息后不重复', () => {
     ]);
     const kinds = renderMessages(view).map((item) => item.kind);
     obs('渲染 item 种类', kinds);
-    expect(kinds).toEqual(['thinking', 'tool']);
+    expect(kinds).toEqual(['thinking', 'tool-group']);
     expect(view.liveThinking).toEqual([]);
     expect(Object.keys(view.tools)).toEqual([]);
   });

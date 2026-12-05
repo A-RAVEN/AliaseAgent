@@ -1,13 +1,13 @@
-// 渲染层：修空气泡 + 每工具一张卡 + 按 id 去重 + live/history 一致
-// （change `web-chat-screen` 任务 3.1 / design D7）。
+// 渲染层：按用户轮归组 + 正文在组上方 + live/history 一致 + 分页稳定
+// （change `web-chat-screen` 任务 3.1 / change `improve-chat-tool-experience` 3.1）。
 //
-// 纯函数断言：这里只验"渲染出哪些 item、形状是否一致"，不量像素高度
-// （折叠单行高度/展开态是 puppeteer 的活，见 e2e/layout.mjs）。
+// 纯函数断言：这里只验"渲染出哪些 item、组里有哪些调用、顺序如何"，不量像素高度
+// （折叠单行/展开态是 puppeteer 的活，见 e2e/layout.mjs 与 e2e/tool_results.mjs）。
 import { describe, expect, it } from 'vitest';
 
 import { applyAgentEvent } from './events';
 import type { RawMessage } from './model';
-import { emptyChatView, renderMessages, type ChatItem } from './render';
+import { emptyChatView, renderMessages, type ChatItem, type ChatView } from './render';
 
 function obs(label: string, value: unknown): void {
   console.log(`[渲染] ${label}: ${JSON.stringify(value)}`);
@@ -23,16 +23,17 @@ function enrichedTool(
   input: Record<string, unknown>,
   status: string,
   result: string,
+  extra: Record<string, unknown> = {},
 ) {
-  return { id, toolName: name, input, status, result, resultPreview: result };
+  return { id, toolName: name, input, status, result, resultPreview: result, ...extra };
 }
 
-/** 只比较"看得见的东西"：卡片种类、正文、工具名/状态，不比较内部 key。 */
+/** 只比较"看得见的东西"：item 种类、正文、组的调用顺序与状态。 */
 function project(items: ChatItem[]): string[] {
   return items.map((item) => {
     switch (item.kind) {
-      case 'tool':
-        return `tool:${item.tool!.toolName}:${item.tool!.status}`;
+      case 'tool-group':
+        return `group:${item.tools!.map((tool) => `${tool.toolName}:${tool.status}`).join(',')}`;
       case 'thinking':
         return `thinking:${item.thinking!.text}`;
       case 'assistant':
@@ -45,6 +46,12 @@ function project(items: ChatItem[]): string[] {
         return item.kind;
     }
   });
+}
+
+function groupOf(items: ChatItem[]): ChatItem {
+  const groups = items.filter((item) => item.kind === 'tool-group');
+  expect(groups).toHaveLength(1);
+  return groups[0];
 }
 
 const historyToolTurn: RawMessage = {
@@ -70,48 +77,102 @@ const historyFinal: RawMessage = {
   thinking: [],
 };
 
-describe('空气泡修复（design D7 / known-bugs「web 验证页」）', () => {
-  it('空正文工具轮消息：不产生助手气泡，每个 toolCall 一张卡', () => {
+describe('空气泡修复 + 单轮执行过程入口', () => {
+  it('空正文工具轮：不产生助手气泡，只出一个带计数的执行过程 entry', () => {
     const items = renderMessages({
       ...emptyChatView,
       messages: [historyToolTurn],
     });
     obs('空正文工具轮的 items', project(items));
     expect(items.filter((item) => item.kind === 'assistant')).toHaveLength(0);
-    expect(items.filter((item) => item.kind === 'tool')).toHaveLength(2);
+    expect(project(items)).toEqual(['thinking:先看文件', 'group:read_file:done,grep_file:done']);
+    const group = groupOf(items);
+    expect(group.tools).toHaveLength(2);
+    expect(group.turnKey).toBe('turn:start');
+  });
+
+  it('最终正文到达并重复携带中间记录：正文在组上方，组内每个调用只出现一次', () => {
+    const items = renderMessages({
+      ...emptyChatView,
+      messages: [
+        { id: 'u-1', role: 'user', content: '读一下文件' },
+        historyToolTurn,
+        historyFinal,
+      ],
+    });
+    obs('含最终回复的 items', project(items));
     expect(project(items)).toEqual([
+      'user:读一下文件',
       'thinking:先看文件',
-      'tool:read_file:done',
-      'tool:grep_file:done',
+      'assistant:结论：有两个工具在干活。',
+      'group:read_file:done,grep_file:done',
+    ]);
+    const bodyIndex = items.findIndex((item) => item.kind === 'assistant');
+    const groupIndex = items.findIndex((item) => item.kind === 'tool-group');
+    expect(bodyIndex).toBeLessThan(groupIndex);
+    expect(groupOf(items).tools).toHaveLength(2);
+  });
+
+  it('九次调用：默认一个入口，组内保持九个不同 id（重复的最终聚合不复算）', () => {
+    const calls = Array.from({ length: 9 }, (_, index) =>
+      enrichedTool(`t-${index}`, 'read_file', { path: `f${index}.txt` }, 'done', `内容 ${index}`),
+    );
+    const items = renderMessages({
+      ...emptyChatView,
+      messages: [
+        { id: 'u-9', role: 'user', content: '读九个文件' },
+        { id: 'a-mid', role: 'assistant', content: '', toolCalls: calls },
+        { id: 'a-final', role: 'assistant', content: '九份都读完了。', toolCalls: calls },
+      ],
+    });
+    obs('九调用 items', project(items));
+    expect(items.filter((item) => item.kind === 'tool-group')).toHaveLength(1);
+    expect(groupOf(items).tools).toHaveLength(9);
+    expect(items[items.length - 1].kind).toBe('tool-group');
+  });
+
+  it('两条 user 轮：各轮工具归各自组，不串轮', () => {
+    const items = renderMessages({
+      ...emptyChatView,
+      messages: [
+        { id: 'u-a', role: 'user', content: '第一问' },
+        { id: 'a-a', role: 'assistant', content: '第一答', toolCalls: [enrichedTool('t1', 'read_file', {}, 'done', 'a')] },
+        { id: 'u-b', role: 'user', content: '第二问' },
+        { id: 'a-b', role: 'assistant', content: '第二答', toolCalls: [enrichedTool('t2', 'grep_file', {}, 'done', 'b')] },
+      ],
+    });
+    obs('两轮 items', project(items));
+    const groups = items.filter((item) => item.kind === 'tool-group');
+    expect(groups.map((group) => group.tools!.map((tool) => tool.id))).toEqual([['t1'], ['t2']]);
+    expect(project(items)).toEqual([
+      'user:第一问',
+      'assistant:第一答',
+      'group:read_file:done',
+      'user:第二问',
+      'assistant:第二答',
+      'group:grep_file:done',
     ]);
   });
 
-  it('多工具消息折叠态每个工具各有一张卡（不是一卡只露一个）', () => {
-    const items = renderMessages({ ...emptyChatView, messages: [historyToolTurn] });
-    const toolNames = items
-      .filter((item) => item.kind === 'tool')
-      .map((item) => item.tool!.toolName);
-    obs('折叠态可见的工具卡', toolNames);
-    expect(toolNames).toEqual(['read_file', 'grep_file']);
-  });
-
-  it('真回复可见且工具卡不重复（最终消息的聚合 toolCalls 被去重）', () => {
+  it('单消息轮（只有最终 assistant 消息）的工具仍进本轮执行过程', () => {
     const items = renderMessages({
       ...emptyChatView,
-      messages: [historyToolTurn, historyFinal],
+      messages: [
+        { id: 'u-only', role: 'user', content: '看下文件' },
+        {
+          id: 'a-only',
+          role: 'assistant',
+          content: '直接给结论',
+          toolCalls: [enrichedTool('t9', 'read_file', { path: 'only.txt' }, 'done', '内容')],
+        },
+      ],
     });
-    obs('含最终回复的 items', project(items));
-    const assistant = items.filter((item) => item.kind === 'assistant');
-    expect(assistant.map((item) => item.text)).toEqual(['结论：有两个工具在干活。']);
-    expect(items.filter((item) => item.kind === 'tool')).toHaveLength(2);
+    obs('单消息轮 items', project(items));
+    expect(project(items)).toEqual(['user:看下文件', 'assistant:直接给结论', 'group:read_file:done']);
   });
 });
 
-// change `fix-history-tool-card-attribution` 任务 2.2 / design D2：
-// `renderMessages` 的去重算法**不改**。完整轮次下工具卡渲染在源中间消息处、最终
-// 聚合消息只渲染正文；上翻 prepend 更早轮次后归属不漂移；单消息轮（无中间消息）
-// 的工具卡照常渲染。判据：把单消息轮工具跳过、或令归属随 prepend 漂移时必须红。
-describe('完整轮次下工具卡归属稳定（design D2）', () => {
+describe('上翻分页不改变已加载轮次的归属与展开身份', () => {
   const turnUser: RawMessage = { id: 'u-1', role: 'user', content: '读一下文件' };
   const turnIntermediate: RawMessage = {
     id: 'a-mid',
@@ -138,27 +199,7 @@ describe('完整轮次下工具卡归属稳定（design D2）', () => {
     { id: 'a-0', role: 'assistant', content: '更早的回答' },
   ];
 
-  it('完整轮次：工具卡在源中间消息处，最终聚合消息只渲染正文', () => {
-    const items = renderMessages({
-      ...emptyChatView,
-      messages: [turnUser, turnIntermediate, turnFinal],
-    });
-    obs('完整轮次的 items', project(items));
-    expect(project(items)).toEqual([
-      'user:读一下文件',
-      'assistant:我在读文件',
-      'tool:read_file:done',
-      'tool:grep_file:done',
-      'assistant:结论：有两个工具在干活。',
-    ]);
-    // 最终消息之后不得再有工具卡（聚合 toolCalls 是整轮冗余副本）。
-    const finalIndex = items.findIndex((item) => item.key === 'assistant:a-final');
-    const afterFinal = items.slice(finalIndex + 1);
-    obs('最终消息之后的 item', project(afterFinal));
-    expect(afterFinal.filter((item) => item.kind === 'tool')).toHaveLength(0);
-  });
-
-  it('上翻 prepend 更早轮次后，已加载轮次的工具卡归属不变（不漂移）', () => {
+  it('prepend 更早轮次后，本轮正文与执行过程原样保留在末尾', () => {
     const before = renderMessages({
       ...emptyChatView,
       messages: [turnUser, turnIntermediate, turnFinal],
@@ -169,42 +210,20 @@ describe('完整轮次下工具卡归属稳定（design D2）', () => {
     });
     obs('prepend 前', project(before));
     obs('prepend 后', project(after));
-    // 更早轮次整段插到最前，已加载轮次的可见序列原样保留。
-    const earlierItems = renderMessages({ ...emptyChatView, messages: earlierTurn });
-    expect(project(after)).toEqual([...project(earlierItems), ...project(before)]);
-    const afterFinal = after.slice(after.findIndex((item) => item.key === 'assistant:a-final') + 1);
-    expect(afterFinal.filter((item) => item.kind === 'tool')).toHaveLength(0);
-  });
-
-  it('单消息轮（轮次内只有一条 assistant、无中间消息）的工具卡照常渲染', () => {
-    const singleMessageTurn: RawMessage = {
-      id: 'a-only',
-      role: 'assistant',
-      content: '直接给结论',
-      toolCalls: [
-        enrichedTool('t9', 'read_file', { path: 'only.txt' }, 'done', '内容'),
-      ],
-      thinking: [],
-    };
-    const items = renderMessages({
-      ...emptyChatView,
-      messages: [
-        { id: 'u-9', role: 'user', content: '看下文件' },
-        singleMessageTurn,
-      ],
-    });
-    obs('单消息轮的 items', project(items));
-    expect(project(items)).toEqual([
-      'user:看下文件',
-      'assistant:直接给结论',
-      'tool:read_file:done',
+    expect(project(after)).toEqual([
+      'user:更早的问题',
+      'assistant:更早的回答',
+      ...project(before),
     ]);
-    expect(items.filter((item) => item.kind === 'tool')).toHaveLength(1);
+    const beforeGroup = groupOf(before);
+    const afterGroup = groupOf(after);
+    expect(afterGroup.turnKey).toBe(beforeGroup.turnKey);
+    expect(afterGroup.tools!.map((tool) => tool.id)).toEqual(['t1', 't2']);
   });
 });
 
-describe('live 与 history 归一后同形状（design D7）', () => {
-  it('live：tool.call → assistant.message(原始形状) → tool.result 后与 history 一致', () => {
+describe('live 与 history 归一后同形状', () => {
+  it('live：tool.call → assistant.message → tool.result → 最终消息，与 history 同序', () => {
     let view = emptyChatView;
     const events = [
       { type: 'assistant.chunk', data: { text: '让我看看文件' } },
@@ -218,7 +237,6 @@ describe('live 与 history 归一后同形状（design D7）', () => {
       },
       {
         type: 'assistant.message',
-        // 中间轮落库形状：toolCalls 是原始 {type,id,name,input}，thinking 无 index。
         data: {
           id: 'm-tool',
           role: 'assistant',
@@ -265,54 +283,123 @@ describe('live 与 history 归一后同形状（design D7）', () => {
     ];
     for (const event of events) view = applyAgentEvent(view, event);
 
-    const liveItems = renderMessages(view);
+    const liveItems = renderMessages({
+      ...view,
+      messages: [{ id: 'u-1', role: 'user', content: '读一下文件' }, ...view.messages],
+    });
     const historyItems = renderMessages({
       ...emptyChatView,
-      messages: [historyToolTurn, historyFinal],
+      messages: [
+        { id: 'u-1', role: 'user', content: '读一下文件' },
+        historyToolTurn,
+        historyFinal,
+      ],
     });
     obs('live items', project(liveItems));
     obs('history items', project(historyItems));
     expect(project(liveItems)).toEqual(project(historyItems));
-    // live 工具卡不得永停 executing（tool.result 必须合并进消息里的 toolCalls）。
-    const liveTools = liveItems.filter((item) => item.kind === 'tool').map((item) => item.tool!);
-    obs('live 工具卡状态', liveTools.map((tool) => `${tool.toolName}:${tool.status}`));
-    expect(liveTools.map((tool) => tool.status)).toEqual(['done', 'done']);
-    expect(liveTools.map((tool) => tool.result)).toEqual(['文件内容', '命中 2 行']);
+    expect(project(historyItems).at(-1)).toBe('group:read_file:done,grep_file:done');
+  });
+
+  it('同一 activity id：后到的 tool.result 覆盖执行中状态，不新增一项', () => {
+    let view = applyAgentEvent(emptyChatView, { type: 'agent.streaming', data: { streaming: true } });
+    view = applyAgentEvent(view, {
+      type: 'tool.call',
+      data: { id: 't1', toolName: 'run_command', input: { command: 'x' }, status: 'executing' },
+    });
+    view = applyAgentEvent(view, {
+      type: 'tool.result',
+      data: {
+        id: 't1',
+        toolName: 'run_command',
+        input: { command: 'x' },
+        status: 'done',
+        result: 'done\n[exit code: 7]',
+        resultPreview: 'done',
+      },
+    });
+    const group = groupOf(renderMessages(view));
+    obs('重复 id 合并后的组', group.tools);
+    expect(group.tools).toHaveLength(1);
+    expect(group.tools![0].status).toBe('done');
+    expect(group.tools![0].result).toContain('[exit code: 7]');
   });
 });
 
-describe('流式 item（design D8：assistant.chunk 累积、assistant.message 落定清缓冲）', () => {
-  it('流式文本作为末尾 item；落定后变成正式气泡', () => {
+describe('运行中一行当前动作 + 流式正文位置', () => {
+  it('流式正文在组入口之前；running 只在整轮生成中为 true', () => {
     let view = emptyChatView;
     view = applyAgentEvent(view, { type: 'agent.streaming', data: { streaming: true } });
-    view = applyAgentEvent(view, { type: 'assistant.chunk', data: { text: '正在' } });
-    view = applyAgentEvent(view, { type: 'assistant.chunk', data: { text: '写结论' } });
-    let items = renderMessages(view);
-    obs('流式中的 items', project(items));
-    expect(project(items)).toEqual(['streaming:正在写结论']);
-
+    view = applyAgentEvent(view, { type: 'assistant.chunk', data: { text: '正在写结论' } });
     view = applyAgentEvent(view, {
-      type: 'assistant.message',
-      data: { id: 'm1', role: 'assistant', content: '正在写结论', toolCalls: null, thinking: null, isFinal: true },
+      type: 'tool.call',
+      data: { id: 't1', toolName: 'read_file', input: { path: 'a' }, status: 'done' },
     });
-    items = renderMessages(view);
-    obs('落定后的 items', project(items));
-    // 整轮流式态仍为 true（agent.streaming 还没收到 false）→ 指示还在：它是整轮态，
-    // 不随单条消息落定而消失（design D8）。
-    expect(project(items)).toEqual(['assistant:正在写结论', 'indicator']);
+    let items = renderMessages(view);
+    obs('运行中的 items', project(items));
+    expect(items.map((item) => item.kind)).toEqual(['streaming', 'tool-group']);
+    expect(groupOf(items).running).toBe(true);
+    expect(project(items)).toEqual(['streaming:正在写结论', 'group:read_file:done']);
 
     view = applyAgentEvent(view, { type: 'agent.streaming', data: { streaming: false } });
     items = renderMessages(view);
-    obs('整轮结束后的 items', project(items));
-    expect(project(items)).toEqual(['assistant:正在写结论']);
+    obs('完成后的 items', project(items));
+    expect(groupOf(items).running).toBe(false);
   });
 
-  it('整轮还在生成但没有可显示文本时给"正在生成"指示', () => {
-    let view = emptyChatView;
+  it('已有工具组且无正文：抑制独立 generic indicator，运行态只由工具组报', () => {
+    let view: ChatView = {
+      ...emptyChatView,
+      // 真实 GUI 现场：用户发一句后先出现工具动作，助手正文还没到。
+      messages: [{ id: 'u-live-tool', role: 'user', content: '跑一下命令' }],
+    };
     view = applyAgentEvent(view, { type: 'agent.streaming', data: { streaming: true } });
+    view = applyAgentEvent(view, {
+      type: 'tool.call',
+      data: {
+        id: 't-live-tool',
+        toolName: 'run_command',
+        input: { command: 'exit 7' },
+        status: 'executing',
+      },
+    });
     const items = renderMessages(view);
-    obs('无文本的 streaming items', project(items));
-    expect(project(items)).toEqual(['indicator']);
+    obs('工具组无正文时的 items', project(items));
+    expect(items.map((item) => item.kind)).toEqual(['user', 'tool-group']);
+    expect(items.filter((item) => item.kind === 'indicator')).toHaveLength(0);
+    expect(groupOf(items).running).toBe(true);
+  });
+
+  it('纯文本轮继续显示 generic indicator（不被工具组规则波及）', () => {
+    const view = applyAgentEvent(emptyChatView, {
+      type: 'agent.streaming',
+      data: { streaming: true },
+    });
+    const items = renderMessages(view);
+    obs('纯文本流式轮 items', project(items));
+    expect(items.map((item) => item.kind)).toEqual(['indicator']);
+  });
+
+  it('旧记录没有 input 键：渲染为参数不可用，不伪造空参数', () => {
+    const items = renderMessages({
+      ...emptyChatView,
+      messages: [
+        {
+          id: 'u-old',
+          role: 'user',
+          content: '旧记录',
+        },
+        {
+          id: 'a-old',
+          role: 'assistant',
+          content: '旧回答',
+          toolCalls: [{ id: 't-old', name: 'read_file', status: 'done', result: '内容' }],
+        },
+      ],
+    });
+    const tool = groupOf(items).tools![0];
+    obs('旧记录工具', tool);
+    expect(tool.inputAvailable).toBe(false);
+    expect(tool.input).toEqual({});
   });
 });
-

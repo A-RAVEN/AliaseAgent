@@ -15,6 +15,20 @@ export const kBrowserToolNames = [
   'browser_snapshot',
 ] as const;
 
+/**
+ * 外部 Codex 经应用桥（MCP server 名固定为 `aliasagent`）调用时，工具名是
+ * `mcp:aliasagent/browser_*`（见 `CodexEventTranslator` 的 mcpToolCall 翻译）。
+ *
+ * 只认**这一个服务器名**：其他 MCP 服务器的同名工具没有本产品的浏览器上下文，
+ * 给它们「看页面」会截错实例。外部桥的上下文句柄与内置一致（单聊 = sessionId、
+ * 群成员 = `groupId::memberId`），所以路由参数不用另造。
+ */
+export const kAppBridgeServerName = 'aliasagent';
+
+const kAppBridgeBrowserToolPattern = new RegExp(
+  `^mcp:${kAppBridgeServerName}/(browser_navigate|browser_click|browser_type|browser_snapshot)$`,
+);
+
 /** 浮窗轮询的兜底间隔（毫秒）：`config.get` 拿不到时的缺省。
  *
  * 与 `AppConfig.kDefaultBrowserScreenshotIntervalMs` 同值；来源是任务 1.1 的无头
@@ -25,8 +39,18 @@ export const kFallbackScreenshotIntervalMs = 1000;
  * 约 4 帧/秒的预览下限）。低于它的配置值/兜底值按它取，避免 0/负数把定时器打爆。 */
 export const kMinScreenshotIntervalMs = 250;
 
+/**
+ * 浏览器工具名归一：内置四名原样返回；AliasAgent 应用桥别名返回裸工具名；
+ * 其他名字（含其他 MCP 服务器的 `browser_*`）返回 null。
+ */
+export function canonicalBrowserToolName(toolName: string): string | null {
+  if ((kBrowserToolNames as readonly string[]).includes(toolName)) return toolName;
+  const match = kAppBridgeBrowserToolPattern.exec(toolName);
+  return match === null ? null : match[1];
+}
+
 export function isBrowserTool(toolName: string): boolean {
-  return (kBrowserToolNames as readonly string[]).includes(toolName);
+  return canonicalBrowserToolName(toolName) !== null;
 }
 
 /** `browser.screenshot` 的入参（与 web-core-shim delta 的入参形状一致）。 */
@@ -71,8 +95,10 @@ export const emptyBrowserScreenshotState: BrowserScreenshotState = {
 /**
  * 工具卡 → 截图路由身份；`null` = 不显示「看页面」入口。
  *
- * 只有 `browser_*` 且带非空 `sessionId` 的卡才有入口（非浏览器卡 MUST NOT 出现入口）。
- * 群成员卡的 `groupId`/`memberId` 原样带上，核心据此构造 `groupId::memberId` 句柄。
+ * 只有内置 `browser_*` / AliasAgent 应用桥别名且带非空 `sessionId` 的卡才有入口
+ * （其他 MCP 服务与其他工具 MUST NOT 出现入口）。
+ * 群成员卡的 `groupId`/`memberId` 原样带上，核心据此构造 `groupId::memberId` 句柄
+ * —— 与应用桥执行工具时使用的 `ExternalToolBridge.handle` 是同一个实际句柄。
  */
 export function browserScreenshotParams(tool: ToolCardModel): BrowserScreenshotParams | null {
   if (!isBrowserTool(tool.toolName)) return null;
@@ -81,8 +107,16 @@ export function browserScreenshotParams(tool: ToolCardModel): BrowserScreenshotP
   const params: BrowserScreenshotParams = { sessionId };
   const groupId = tool.groupId ?? '';
   const memberId = tool.memberId ?? '';
-  if (groupId.length > 0) params.groupId = groupId;
-  if (memberId.length > 0) params.memberId = memberId;
+  const hasGroup = groupId.length > 0;
+  const hasMember = memberId.length > 0;
+  if (hasGroup !== hasMember) {
+    // 半个成员身份无法构造成员句柄；按组 id 截会命中组上下文（空白页），宁可没有入口。
+    return null;
+  }
+  if (hasGroup && hasMember) {
+    params.groupId = groupId;
+    params.memberId = memberId;
+  }
   return params;
 }
 

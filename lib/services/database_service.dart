@@ -47,7 +47,12 @@ class DatabaseService {
   }
 
   /// Only for testing — inject a database opened at a custom path.
+  ///
+  /// 先关掉上一个连接：测试按文件顺序复用这个单例，不关会泄漏句柄，也会让
+  /// "上一用例的库"继续挂在进程里（change `improve-chat-tool-experience` 1.1 的
+  /// 用例隔离要求）。
   static Future<void> openAt(String dirPath) async {
+    await _db?.close();
     _db = await openDatabase(
       p.join(dirPath, 'aliasagent.db'),
       version: _schemaVersion,

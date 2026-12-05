@@ -245,7 +245,6 @@ When `edit_file` succeeds but the sidecar omitted `hunks` because they exceeded 
 - **WHEN** a settled `edit_file` result has hunks (or is an older record with neither hunks nor the marker)
 - **THEN** the card SHALL NOT show the omission sentence
 
-
 ### Requirement: read_image card shows the image
 
 A `read_image` tool activity SHALL carry a structured image field alongside its text result whose only key is `path` — `{"path":"<absolute path>"}`. This field SHALL be persisted inside `tool_calls` JSON next to `result` / `hunks` and SHALL survive reload (same persistence contract as the edit hunks). Width / height / media type / byte count MUST NOT be persisted — the database stores paths only (see `session-persistence`), so the card reads them from the already-persisted `result` envelope (which contains `image/png image, 800x600 px, 12345 bytes`) and falls back to reading the file header when the envelope cannot be parsed.
@@ -295,3 +294,14 @@ The persisted `image` field on a tool activity SHALL NOT appear in the assistant
 #### Scenario: Estimator counts the image once
 - **WHEN** a session holds one `read_image` round with one image
 - **THEN** the estimated token total exceeds the same session without that image by exactly 1024
+
+### Requirement: Web 工具结果可直接核对
+Web SHALL 使用结果中的 hunks、resultSections 和图片引用展示增删、可打开的 HTTP(S) 来源与可放大的缩略图。图片只读已经授权的工具结果或会话绑定引用，旧记录字段缺失时展示可用内容。MCP 文本默认解包，原始响应可查。命令工具 SHALL 区分调度完成、非零退出及超时，无内容的输出流不展示无用引用。
+
+#### Scenario: 结构化结果与历史
+- **WHEN** 成功编辑含差异、搜索结果有来源、读取图片后重开会话
+- **THEN** 编辑卡可见行号和加减行，搜索标题可打开，图片可放大；文件已移除时显示清晰原因
+
+#### Scenario: 命令退出与兼容
+- **WHEN** 命令返回 7、执行超时或旧记录只有原始文本
+- **THEN** 有状态依据时标题指明退出码或超时，旧数据仍能查原始结果，界面不从任意消息路径读取系统文件

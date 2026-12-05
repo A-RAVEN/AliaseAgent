@@ -73,6 +73,11 @@ abstract interface class ExternalProcessHost {
   Future<void> dispose();
 }
 
+/// 后代 PID 快照的注入点（测试可模拟 PowerShell 超时）。
+///
+/// 返回 `null` = 快照不可用/不可靠；返回 `[]` = 确认没有后代。
+typedef DescendantPidSnapshot = Future<List<int>?> Function(int rootPid);
+
 /// 一个外部成员 / 单聊会话的 App Server 进程（懒启动、单进程、可回收）。
 class AppServerProcessManager implements ExternalProcessHost {
   AppServerProcessManager({
@@ -81,6 +86,7 @@ class AppServerProcessManager implements ExternalProcessHost {
     required this.provider,
     CodexLocator Function()? locatorFactory,
     AppServerLauncher? launcher,
+    this.descendantSnapshot,
   })  : _locatorFactory = locatorFactory ??
             (() => CodexLocator(
                   providerName: providerName,
@@ -96,6 +102,9 @@ class AppServerProcessManager implements ExternalProcessHost {
 
   final CodexLocator Function() _locatorFactory;
   final AppServerLauncher _launcher;
+
+  /// 测试注入：模拟 Windows `Get-CimInstance` 快照超时。生产为 null，走真实快照。
+  final DescendantPidSnapshot? descendantSnapshot;
 
   Process? _process;
   AppServerClient? _client;
@@ -161,7 +170,14 @@ class AppServerProcessManager implements ExternalProcessHost {
     _process = null;
     if (process == null) return;
     debugPrint('[AliasAgent] app-server($label) 兜底终止进程树（$reason）');
-    await _forceKillTree(process);
+    // 进程已经自己退出（例如启动阶段取消时握手先报错）：不再补一次 taskkill。
+    // 补刀既拖慢"同一轮取消"的收尾，也会在 Windows 上刷出一次无意义的失败。
+    if (client?.observedExitCode == null) {
+      await _forceKillTree(process);
+    } else {
+      debugPrint('[AliasAgent] app-server($label) 进程已退出'
+          '（exitCode=${client?.observedExitCode}），跳过补刀');
+    }
     try {
       await process.exitCode.timeout(const Duration(seconds: 10));
     } catch (_) {
@@ -173,6 +189,11 @@ class AppServerProcessManager implements ExternalProcessHost {
   /// 关闭进程：关 stdin → 等 `shutdown_timeout_ms` → 强杀进程树 → 清孙进程。
   ///
   /// 幂等；释放后该实例不再启动新进程（下次用户轮应由新的实例负责）。
+  ///
+  /// 关键顺序：后代快照必须在**父进程仍存活**时取。快照不可用（Windows 上
+  /// `Get-CimInstance` 在高并发下会超时）时**不得**先优雅关闭父进程 —— 那会让它
+  /// 刚起的子进程变成孤儿，之后再 `taskkill /T` 也枚举不到。此时直接按已持有的
+  /// root pid 做树杀（Windows `taskkill /PID <root> /T /F`）。
   @override
   Future<void> dispose() async {
     if (_disposed) return;
@@ -182,9 +203,22 @@ class AppServerProcessManager implements ExternalProcessHost {
     _client = null;
     _process = null;
     if (process != null) {
-      // 必须先快照后代：根进程（cmd.exe → dart.exe 链）自己退出后，父子链就断了，
-      // 之后再 `taskkill /T` 枚举不到已经变成孤儿的孙进程。
+      // 必须在父进程退出前快照：根进程（cmd.exe → dart.exe 链）自己退出后，
+      // 父子链就断了，之后 `/T` 枚举不到已经变成孤儿的孙进程。
       final descendants = await _snapshotDescendants(process.pid);
+      if (descendants == null) {
+        // 快照失败：父进程还活着，按根 pid 直接杀整棵树。
+        debugPrint('[AliasAgent] app-server($label) 后代快照不可用：父进程仍存活，'
+            '按 root pid=${process.pid} 立即终止进程树（不再先优雅关闭）');
+        await _forceKillTree(process);
+        try {
+          await process.exitCode.timeout(const Duration(seconds: 10));
+        } catch (_) {
+          // 强杀之后仍收不到退出码：不阻塞关闭流程。
+        }
+        client?.dispose();
+        return;
+      }
       await client?.closeInput();
       var exited = false;
       try {
@@ -201,8 +235,10 @@ class AppServerProcessManager implements ExternalProcessHost {
         } catch (_) {
           // 强杀之后仍收不到退出码：不阻塞关闭流程。
         }
-      } else if (descendants.isNotEmpty) {
-        // 父进程自行退出这一路才会留下孙进程；强杀路径已覆盖整棵树。
+      }
+      if (descendants.isNotEmpty) {
+        // 父进程自行退出（或强杀前一刻退出）都可能留下孙进程；
+        // 用退出前的快照按 pid+父子关系复核后再清，避免误杀复用的 pid。
         await _killVerifiedDescendants(process.pid, descendants);
       }
       debugPrint('[AliasAgent] app-server($label) 已关闭'
@@ -266,7 +302,8 @@ class AppServerProcessManager implements ExternalProcessHost {
       final pid = process.pid;
       final exitCode = client.observedExitCode;
       final stderrTail = client.stderrTail;
-      await _forceKillTree(process);
+      // 握手失败且进程已经退出（启动阶段取消的常见结局）⇒ 不再补一次 taskkill。
+      if (exitCode == null) await _forceKillTree(process);
       client.dispose();
       if (identical(_client, client)) _client = null;
       if (identical(_process, process)) _process = null;
@@ -310,8 +347,8 @@ class AppServerProcessManager implements ExternalProcessHost {
   }
 
   Future<void> _forceKillTree(Process process) async {
-    debugPrint('[AliasAgent] app-server($label) 未在 '
-        '${provider.shutdownTimeoutMs}ms 内退出，强制终止进程树');
+    debugPrint('[AliasAgent] app-server($label) 终止进程树'
+        '（root pid=${process.pid}${Platform.isWindows ? '，taskkill /T' : ''}）');
     if (Platform.isWindows) {
       try {
         final result = await Process.run(
@@ -336,8 +373,13 @@ class AppServerProcessManager implements ExternalProcessHost {
   }
 
   /// 关闭前快照 [rootPid] 的全部后代 pid（广度优先；Windows `Get-CimInstance`，
-  /// POSIX `ps`）。快照失败不阻塞关闭（只影响父进程自行退出时的孙进程兜底）。
-  Future<List<int>> _snapshotDescendants(int rootPid) async {
+  /// POSIX `ps`）。
+  ///
+  /// 返回 `null` = 快照不可用/不可靠（超时、命令失败）——调用方必须改用
+  /// "父进程仍存活时按 root pid 树杀"的兜底；返回 `[]` = 确认没有后代。
+  Future<List<int>?> _snapshotDescendants(int rootPid) async {
+    final override = descendantSnapshot;
+    if (override != null) return override(rootPid);
     try {
       if (Platform.isWindows) {
         final script = r'''
@@ -367,7 +409,7 @@ $out -join ","
       return _parsePidTree('${result.stdout}', rootPid);
     } catch (e) {
       debugPrint('[AliasAgent] app-server($label) 后代进程快照失败：$e');
-      return const <int>[];
+      return null;
     }
   }
 

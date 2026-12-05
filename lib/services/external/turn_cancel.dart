@@ -43,7 +43,8 @@ class ExternalTurnCanceller {
     required String turnId,
   }) async {
     final client = adapter.client;
-    final interrupted = Completer<void>();
+    // true = 收到了本轮 interrupted；false = 流先关了，再等也等不到。
+    final settled = Completer<bool>();
     final subscription = client.notifications.listen((notification) {
       if (notification['method'] != 'turn/completed') return;
       final params = notification['params'];
@@ -52,9 +53,12 @@ class ExternalTurnCanceller {
       if (turn is Map &&
           turn['id'] == turnId &&
           turn['status'] == 'interrupted' &&
-          !interrupted.isCompleted) {
-        interrupted.complete();
+          !settled.isCompleted) {
+        settled.complete(true);
       }
+    }, onDone: () {
+      // 进程退出 / 通知流关闭：不要白等满 shutdown_timeout_ms（任务 1.1）。
+      if (!settled.isCompleted) settled.complete(false);
     });
     try {
       try {
@@ -64,14 +68,23 @@ class ExternalTurnCanceller {
           turnId: turnId,
           timeout: shutdownTimeout,
         );
-        await interrupted.future.timeout(shutdownTimeout);
-        debugPrint('[AliasAgent] external($label) 取消完成：turn $turnId 已中断');
-        return const ExternalCancelResult(kind: ExternalCancelKind.interrupted);
+        final interrupted = await settled.future.timeout(
+          shutdownTimeout,
+          onTimeout: () => false,
+        );
+        if (interrupted) {
+          debugPrint('[AliasAgent] external($label) 取消完成：turn $turnId 已中断');
+          return const ExternalCancelResult(kind: ExternalCancelKind.interrupted);
+        }
+        if (!client.isClosed) {
+          debugPrint('[AliasAgent] external($label) 取消超时：中断后 '
+              '${shutdownTimeout.inMilliseconds}ms 内没有 interrupted 收尾，兜底杀进程');
+        } else {
+          debugPrint('[AliasAgent] external($label) 取消：通知流已关闭（进程退出），'
+              '无需再等 interrupted 收尾');
+        }
       } on AppServerTimeoutException catch (e) {
         debugPrint('[AliasAgent] external($label) 取消超时（$e），兜底杀进程');
-      } on TimeoutException {
-        debugPrint('[AliasAgent] external($label) 取消超时：中断后 '
-            '${shutdownTimeout.inMilliseconds}ms 内没有 interrupted 收尾，兜底杀进程');
       } catch (e) {
         debugPrint('[AliasAgent] external($label) 中断 RPC 失败（$e），兜底杀进程');
       }

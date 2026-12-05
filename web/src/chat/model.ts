@@ -13,6 +13,26 @@
 
 export type ToolStatus = 'executing' | 'done' | 'error';
 
+/** 搜索结果的一节（`ResultSection.toJson()`，change `improve-chat-tool-experience` 3.3）。 */
+export interface ResultItemModel {
+  title: string | null;
+  url: string | null;
+  content: string | null;
+}
+
+export interface ResultSectionModel {
+  label: string;
+  error: string | null;
+  items: ResultItemModel[];
+}
+
+/** edit_file 的一处真实改动（`EditHunk.toJson()` 的 snake_case 字段）。 */
+export interface EditHunkModel {
+  startLine: number;
+  oldText: string;
+  newText: string;
+}
+
 /** 工具卡所属会话的身份（change `browser-headless-panel` 任务 6.1）。
  *
  * 单聊：`sessionId`。群成员：`sessionId` = 组 id，另带 `groupId` + `memberId`
@@ -28,9 +48,25 @@ export interface ToolCardModel {
   id: string;
   toolName: string;
   input: Record<string, unknown>;
+  /**
+   * `false` = 这条活动没有收到过开始参数（旧记录缺字段 / 结束先到）。
+   * 界面必须显示「参数信息不可用」，MUST NOT 把未知当成确认无参数。
+   */
+  inputAvailable: boolean;
   status: ToolStatus;
   result: string | null;
   resultPreview: string | null;
+  /** 搜索结果的结构化分节（旧记录没有该字段 ⇒ 空数组，回退到原文）。 */
+  resultSections: ResultSectionModel[];
+  /** edit_file 的真实差异；旧记录没有 ⇒ 空数组。 */
+  hunks: EditHunkModel[];
+  /** sidecar 因体积过大省略差异时的原因（如 `too large`）。 */
+  hunksOmitted: string | null;
+  /**
+   * `read_image` 的工具结果图片路径。**只用于受控 RPC 的归属查询**：
+   * 页面 MUST NOT 直接把该路径交给 `<img>` 或任意文件读取接口。
+   */
+  imagePath: string | null;
   /** 所属会话 id（单聊 = 会话 id；群成员卡 = 组 id）。 */
   sessionId?: string;
   /** 群成员身份（单聊卡没有这两项）。 */
@@ -99,18 +135,82 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function asToolStatus(value: unknown): ToolStatus {
-  return value === 'done' || value === 'error' ? value : 'executing';
+function asToolStatus(value: unknown, hasResult: boolean): ToolStatus {
+  if (value === 'done' || value === 'error' || value === 'executing') return value;
+  // 旧记录可能没有 status 但已经带结果文本：有结果就不能再显示“执行中”。
+  return hasResult ? 'done' : 'executing';
 }
 
 function asStringOrNull(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+function asPositiveInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : null;
+}
+
+function normalizeResultItems(raw: unknown): ResultItemModel[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    const record = asRecord(entry);
+    if (!record) return [];
+    const title = asStringOrNull(record.title);
+    const url = asStringOrNull(record.url);
+    const content = asStringOrNull(record.content);
+    if (title === null && url === null && content === null) return [];
+    return [{ title, url, content }];
+  });
+}
+
+function normalizeResultSections(raw: unknown): ResultSectionModel[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    const record = asRecord(entry);
+    if (!record) return [];
+    const label = asStringOrNull(record.label) ?? '';
+    const rawError = asStringOrNull(record.error);
+    const error = rawError !== null && rawError.length > 0 ? rawError : null;
+    const items = normalizeResultItems(record.items);
+    // 一节没有任何可见内容才丢弃；有 items/error 但缺 label 时用占位，不静默丢内容。
+    if (label.length === 0 && items.length === 0 && error === null) return [];
+    return [
+      {
+        label: label.length > 0 ? label : '（未命名来源）',
+        error,
+        items,
+      },
+    ];
+  });
+}
+
+function normalizeHunks(raw: unknown): EditHunkModel[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    const record = asRecord(entry);
+    if (!record) return [];
+    const startLine = asPositiveInt(record.start_line ?? record.startLine);
+    const oldText = asStringOrNull(record.old_text ?? record.oldText);
+    const newText = asStringOrNull(record.new_text ?? record.newText);
+    if (startLine === null || oldText === null || newText === null) return [];
+    return [{ startLine, oldText, newText }];
+  });
+}
+
+/** 工具图片只接受 `{path}` 形状（与核心 `ToolCallActivity.imageJson` 一致）。 */
+function normalizeImagePath(raw: unknown): string | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+  const path = asStringOrNull(record.path);
+  return path !== null && path.length > 0 ? path : null;
+}
+
 /**
  * toolCalls → 工具卡模型（`name` → `toolName`，缺 status 补 `executing`，按 id 去重）。
  *
- * 去重规则：同一个 id 后出现的版本覆盖前面的版本（富化信息比原始形状新）。
+ * 去重规则：同一个 id 走 [mergeToolModels]（结束结果覆盖开始，但迟到的开始不能
+ * 把已终止状态降回执行中，也不能擦掉已有参数/结果）。
  *
  * `identity`（change `browser-headless-panel` 6.1）：live 工具事件带事件信封上的
  * `sessionId`/`groupId`/`memberId`；历史消息带消息自身的 `sessionId` + `author`
@@ -128,18 +228,42 @@ export function normalizeToolCalls(
     const rawId = record.id;
     const id = typeof rawId === 'string' && rawId.length > 0 ? rawId : `tool-${index}`;
     const name = record.toolName ?? record.name;
+    // 旧记录可能连 `input` 键都没有：那是“参数信息不可用”，不是“确认无参数”。
+    const input = asRecord(record.input);
+    const inputAvailable =
+      typeof record.inputAvailable === 'boolean'
+        ? record.inputAvailable
+        : input !== null;
+    const result = asStringOrNull(record.result);
+    const resultPreview = asStringOrNull(record.resultPreview) ?? result;
+    const resultSections = normalizeResultSections(record.resultSections);
+    const hunks = normalizeHunks(record.hunks);
+    const imagePath = normalizeImagePath(record.image);
+    // 旧记录可能没有 status，但结果正文 / 差异 / 来源 / 图片任一存在就说明已结束。
+    const hasResult =
+      result !== null ||
+      resultPreview !== null ||
+      resultSections.length > 0 ||
+      hunks.length > 0 ||
+      imagePath !== null;
     const tool: ToolCardModel = {
       id,
       toolName: typeof name === 'string' && name.length > 0 ? name : 'unknown',
-      input: asRecord(record.input) ?? {},
-      status: asToolStatus(record.status),
-      result: asStringOrNull(record.result),
-      resultPreview: asStringOrNull(record.resultPreview) ?? asStringOrNull(record.result),
+      input: input ?? {},
+      inputAvailable,
+      status: asToolStatus(record.status, hasResult),
+      result,
+      resultPreview,
+      resultSections,
+      hunks,
+      hunksOmitted: asStringOrNull(record.hunksOmitted),
+      imagePath,
       sessionId: asStringOrNull(identity?.sessionId) ?? undefined,
       groupId: asStringOrNull(identity?.groupId) ?? undefined,
       memberId: asStringOrNull(identity?.memberId) ?? undefined,
     };
-    byId.set(id, tool);
+    const previous = byId.get(id);
+    byId.set(id, previous === undefined ? tool : mergeToolModels(previous, tool));
   });
   return [...byId.values()];
 }
@@ -206,6 +330,50 @@ export function mergeMessages(existing: RawMessage[], incoming: RawMessage[]): R
   return merged;
 }
 
+/**
+ * 同 activity.id 的两条工具记录合并（live 事件可交错 / 重复）：
+ *   - 后到的「开始」不能把已终止的状态降回执行中，也不能擦掉结果；
+ *   - 后到的「结束」以新状态/结果为准，但缺参数时沿用已有的开始参数；
+ *   - 结构化字段与身份缺哪边补哪边。
+ */
+export function mergeToolModels(
+  existing: ToolCardModel,
+  incoming: ToolCardModel,
+): ToolCardModel {
+  const incomingIsStart = incoming.status === 'executing';
+  const keepTerminal = incomingIsStart && existing.status !== 'executing';
+  const base = keepTerminal ? existing : incoming;
+  const hasIncomingInput = Object.keys(incoming.input ?? {}).length > 0;
+  const incomingSections = incoming.resultSections ?? [];
+  const incomingHunks = incoming.hunks ?? [];
+  const useIncomingStructured = !keepTerminal;
+  return {
+    ...base,
+    toolName:
+      incoming.toolName !== 'unknown' ? incoming.toolName : existing.toolName,
+    input: hasIncomingInput ? incoming.input : existing.input,
+    inputAvailable: existing.inputAvailable || incoming.inputAvailable,
+    status: base.status,
+    result: keepTerminal ? existing.result : (incoming.result ?? existing.result),
+    resultPreview: keepTerminal
+      ? existing.resultPreview
+      : (incoming.resultPreview ?? existing.resultPreview),
+    resultSections:
+      useIncomingStructured && incomingSections.length > 0
+        ? incomingSections
+        : (existing.resultSections ?? []),
+    hunks:
+      useIncomingStructured && incomingHunks.length > 0
+        ? incomingHunks
+        : (existing.hunks ?? []),
+    hunksOmitted: incoming.hunksOmitted ?? existing.hunksOmitted,
+    imagePath: incoming.imagePath ?? existing.imagePath,
+    sessionId: incoming.sessionId ?? existing.sessionId,
+    groupId: incoming.groupId ?? existing.groupId,
+    memberId: incoming.memberId ?? existing.memberId,
+  };
+}
+
 /** 把一条工具事件合并进消息里同 id 的 toolCall；没有匹配则返回 null。 */
 export function updateToolInMessages(
   messages: RawMessage[],
@@ -221,18 +389,28 @@ export function updateToolInMessages(
       const id = typeof record.id === 'string' ? record.id : '';
       if (id !== tool.id) return entry;
       messageChanged = true;
+      const [existing] = normalizeToolCalls([record]);
+      const merged = existing === undefined ? tool : mergeToolModels(existing, tool);
       return {
         ...record,
-        // 统一成富化形状，历史与 live 落到同一个 toolCalls 形状上。
-        toolName: tool.toolName,
-        status: tool.status,
-        result: tool.result,
-        resultPreview: tool.resultPreview,
+        // 统一成富化形状，历史与 live 落到同一个 toolCalls 形状上。同 id 的迟到
+        // 「开始」不能把已经结束的状态/结果降级（事件可交错、可重复）。
+        toolName: merged.toolName,
+        input: merged.input,
+        inputAvailable: merged.inputAvailable,
+        status: merged.status,
+        result: merged.result,
+        resultPreview: merged.resultPreview,
+        resultSections: merged.resultSections,
+        hunks: merged.hunks,
+        hunksOmitted: merged.hunksOmitted,
+        image: merged.imagePath === null ? record.image : { path: merged.imagePath },
         // 身份必须一起并进消息：否则「并进消息」之后重新渲染的工具卡会丢掉
-        // sessionId/groupId/memberId，「看页面」入口的路由就错了。
-        sessionId: tool.sessionId,
-        groupId: tool.groupId,
-        memberId: tool.memberId,
+        // sessionId/groupId/memberId，「看页面」入口的路由就错了。live 事件缺身份
+        // 时保留历史记录已有的身份（不能用一个缺失值把路由擦掉）。
+        sessionId: merged.sessionId ?? asStringOrNull(record.sessionId),
+        groupId: merged.groupId ?? asStringOrNull(record.groupId),
+        memberId: merged.memberId ?? asStringOrNull(record.memberId),
       };
     });
     if (!messageChanged) return message;

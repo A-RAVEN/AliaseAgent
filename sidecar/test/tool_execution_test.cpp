@@ -1338,7 +1338,10 @@ static std::vector<std::string> entries_with_prefix(const std::string& dir,
 }
 
 static std::string read_all(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    // Widened path: the non-ASCII round-trip case below creates a real
+    // “中文目录”, and the narrow ifstream overload would decode this UTF-8
+    // path through the ANSI code page and look for a different name.
+    std::ifstream f(test_path_utf8(path), std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(f)),
                        std::istreambuf_iterator<char>());
 }
@@ -1409,8 +1412,10 @@ TEST_CASE("write_file: stale staging leftovers are cleaned before publishing",
 }
 
 TEST_CASE("write_file and edit_file round-trip a non-ASCII path", "[write_file][edit_file][atomic]") {
-    // "中文目录" as UTF-8 bytes: the name is chosen so the staging path, the
-    // rename and the A-suffixed path APIs all see the same byte sequence.
+    // "中文目录" as UTF-8 bytes. The tool chain now widens this to the real
+    // UTF-16 name; the fixture and the read-back use the same conversion
+    // (temp_dir.h's test_path_utf8), so a regression back to the A-suffixed
+    // APIs shows up as "file not found" here.
     const std::string dir = "\xe4\xb8\xad\xe6\x96\x87\xe7\x9b\xae\xe5\xbd\x95";
     const std::string file = dir + "/note.txt";
 

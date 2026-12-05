@@ -117,7 +117,21 @@ TEST_CASE("run_command: 前缀不改变 PowerShell 的报错行号", "[command_t
     INFO("r = " << r.dump());
     REQUIRE(r["ok"] == true);
     REQUIRE(r["exit_code"] == 7);
-    REQUIRE(r["stderr"].get<std::string>().find("At line:2") != std::string::npos);
+
+    // PowerShell 5.1 写 `At line:2`，PowerShell 7 写 `Line |` + `   2 | <该行命令>`。
+    // 两种都只认结构化的行号标记，不能因为命令名里有 12345 就靠一个裸 "2" 蒙混过关。
+    const std::string stderr_text = r["stderr"].get<std::string>();
+    const bool ps5_points_to_line2 =
+        stderr_text.find("At line:2") != std::string::npos;
+    const bool ps7_points_to_line2 =
+        stderr_text.find("Line |") != std::string::npos &&
+        stderr_text.find("\n   2 |") != std::string::npos;
+    INFO("stderr = " << stderr_text);
+    REQUIRE((ps5_points_to_line2 || ps7_points_to_line2));
+
+    // 行号旁边必须就是那条出错命令（证明指向的是第二行，而不是别的错误）。
+    REQUIRE(stderr_text.find("ThisCmdletDefinitelyDoesNotExist12345 | Out-Null") !=
+            std::string::npos);
 }
 
 // ---------------------------------------------------------------------------

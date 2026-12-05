@@ -14,6 +14,7 @@ import {
   normalizeMessage,
   normalizeThinking,
   normalizeToolCalls,
+  updateToolInMessages,
   type RawMessage,
 } from './model';
 
@@ -76,6 +77,147 @@ describe('normalizeToolCalls：原始形状与富化形状归一到同一份', (
     expect(normalizeToolCalls(null)).toEqual([]);
     expect(normalizeToolCalls(undefined)).toEqual([]);
     expect(normalizeToolCalls('oops')).toEqual([]);
+  });
+
+  it('结构化结果：resultSections / hunks / image / 参数可用性原样归一', () => {
+    const tools = normalizeToolCalls([
+      {
+        id: 't-structured',
+        toolName: 'edit_file',
+        input: { path: 'a.txt' },
+        status: 'done',
+        result: 'Edited',
+        resultSections: [
+          {
+            label: 'search-prime',
+            error: null,
+            items: [{ title: '结果 1', url: 'https://example.test/', content: '摘要' }],
+          },
+        ],
+        hunks: [{ start_line: 12, old_text: 'old', new_text: 'new' }],
+        image: { path: '/workspace/shot.png' },
+      },
+      {
+        // 旧活动：没有 input 键 = 参数未知，不是确认无参。
+        id: 't-old',
+        toolName: 'read_file',
+        status: 'done',
+        result: '内容',
+      },
+    ]);
+    obs('结构化归一结果', tools);
+    const structured = tools[0];
+    expect(structured.resultSections).toEqual([
+      {
+        label: 'search-prime',
+        error: null,
+        items: [{ title: '结果 1', url: 'https://example.test/', content: '摘要' }],
+      },
+    ]);
+    expect(structured.hunks).toEqual([{ startLine: 12, oldText: 'old', newText: 'new' }]);
+    expect(structured.imagePath).toBe('/workspace/shot.png');
+    expect(structured.inputAvailable).toBe(true);
+    expect(tools[1].inputAvailable).toBe(false);
+  });
+
+  it('旧记录缺 status：有结果/差异就不能再显示执行中', () => {
+    const [withResult] = normalizeToolCalls([
+      { id: 'old-result', name: 'read_file', result: '内容' },
+    ]);
+    const [withHunks] = normalizeToolCalls([
+      { id: 'old-hunks', name: 'edit_file', input: { path: 'a' }, hunks: [{ start_line: 1, old_text: 'a', new_text: 'b' }] },
+    ]);
+    const [noResult] = normalizeToolCalls([{ id: 'old-running', name: 'read_file' }]);
+    expect(withResult.status).toBe('done');
+    expect(withHunks.status).toBe('done');
+    expect(noResult.status).toBe('executing');
+  });
+
+  it('结构化字段的坏形状逐项丢弃，不抛也不静默伪造', () => {
+    const [tool] = normalizeToolCalls([
+      {
+        id: 't-bad',
+        toolName: 'edit_file',
+        input: {},
+        resultSections: [{ label: '', items: 'oops' }, { label: 'ok', items: [null, { title: 't' }] }],
+        hunks: [
+          { start_line: 0, old_text: 'x', new_text: 'y' },
+          { start_line: 3, old_text: 7, new_text: 'y' },
+          { start_line: 4, old_text: 'a', new_text: 'b' },
+        ],
+        image: { path: '' },
+      },
+    ]);
+    obs('坏形状归一结果', tool);
+    expect(tool.resultSections).toEqual([
+      { label: 'ok', error: null, items: [{ title: 't', url: null, content: null }] },
+    ]);
+    const [unlabeled] = normalizeToolCalls([
+      {
+        id: 't-unlabeled',
+        toolName: 'web_search',
+        input: {},
+        resultSections: [{ label: '', items: [{ title: '保留' }] }],
+      },
+    ]);
+    expect(unlabeled.resultSections).toEqual([
+      {
+        label: '（未命名来源）',
+        error: null,
+        items: [{ title: '保留', url: null, content: null }],
+      },
+    ]);
+    expect(tool.hunks).toEqual([{ startLine: 4, oldText: 'a', newText: 'b' }]);
+    expect(tool.imagePath).toBeNull();
+  });
+});
+
+describe('updateToolInMessages：同 id 的开始参数与结构化结束结果合并', () => {
+  it('开始通知把 input 补进原始记录，结束通知带 hunks/image 时一起并入', () => {
+    const messages: RawMessage[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        sessionId: 's1',
+        toolCalls: [{ type: 'tool_use', id: 't1', name: 'edit_file', input: { path: 'a.txt' } }],
+      },
+    ];
+    const started = normalizeToolCalls(
+      [{ id: 't1', toolName: 'edit_file', input: { path: 'a.txt' }, status: 'executing' }],
+      { sessionId: 's1' },
+    )[0];
+    const afterStart = updateToolInMessages(messages, started);
+    expect(afterStart).not.toBeNull();
+    const afterResult = updateToolInMessages(
+      afterStart!,
+      normalizeToolCalls(
+        [
+          {
+            id: 't1',
+            toolName: 'edit_file',
+            input: { path: 'a.txt' },
+            status: 'done',
+            result: 'Edited',
+            hunks: [{ start_line: 2, old_text: 'a', new_text: 'b' }],
+            image: { path: '/workspace/x.png' },
+          },
+        ],
+        { sessionId: 's1' },
+      )[0],
+    );
+    obs('合并后的消息 toolCalls', afterResult);
+    const normalized = normalizeMessage(afterResult![0]);
+    expect(normalized.toolCalls[0]).toMatchObject({
+      id: 't1',
+      status: 'done',
+      input: { path: 'a.txt' },
+      inputAvailable: true,
+      imagePath: '/workspace/x.png',
+    });
+    expect(normalized.toolCalls[0].hunks).toEqual([
+      { startLine: 2, oldText: 'a', newText: 'b' },
+    ]);
   });
 });
 

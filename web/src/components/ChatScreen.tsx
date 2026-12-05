@@ -21,8 +21,10 @@ import { useMemo, useState } from 'react';
 
 import type { ChatView } from '../chat/model';
 import type { PendingImage } from '../chat/attachments';
+import type { SendFailureInfo, SendOutcome } from '../chat/send';
 import { renderMessages } from '../chat/render';
 import type { BrowserScreenshotParams, BrowserScreenshotResult } from '../browser/panel';
+import type { ToolImageParams, ToolImageResult } from '../chat/toolImage';
 import type { ConnectionStatus, SnapshotEventData } from '../protocol';
 import { pickerStartPath, type WorkspaceDirsResult } from '../workspace/picker';
 import { workspaceLabel } from '../workspace/model';
@@ -51,7 +53,27 @@ export interface ChatScreenProps {
   skillFailures: string[];
   snapshot: SnapshotEventData | null;
   metering: Record<string, unknown> | null;
-  onSend: (text: string, images?: PendingImage[]) => void;
+  onSend: (text: string, images?: PendingImage[]) => Promise<SendOutcome> | SendOutcome | void;
+  /** 当前会话 id（Composer 用它丢弃跨会话的迟到发送回执）。 */
+  sessionId?: string | null;
+  /** 运行中（含已提交、核心尚未回报终态）。 */
+  running?: boolean;
+  /** 已请求停止、尚未收到真实终态。 */
+  stopping?: boolean;
+  /** 停止失败的原因（可归因）。 */
+  stopError?: string | null;
+  /** 已经取消并回到空闲：显示「已取消」终态，不假装从未发生。 */
+  cancelled?: boolean;
+  /** 请求停止本轮（App 注入 `agent.cancel`）。 */
+  onStop?: () => void;
+  /** 最近一次发送失败（原因 / 模板 / 缺失工具）。 */
+  sendFailure?: SendFailureInfo | null;
+  /** 当前模板声明的工具清单（Composer 主动提示缺工具）。 */
+  templateTools?: string[];
+  /** 当前已注册工具目录（空 = 还没加载）。 */
+  availableTools?: string[];
+  /** 打开模板管理（App 注入；不注入时不渲染「编辑模板」）。 */
+  onEditTemplate?: () => void;
   /**
    * 模板切换链（change `gui-polish-batch` design D3）：原样透传给 `Composer`。
    *
@@ -92,6 +114,13 @@ export interface ChatScreenProps {
   browserScreenshot?: (params: BrowserScreenshotParams) => Promise<BrowserScreenshotResult>;
   /** 轮询间隔（`config.get` 的 `browser.screenshot.intervalMs`）；null = 用兜底值。 */
   browserScreenshotIntervalMs?: number | null;
+  /**
+   * 工具结果图片的受控读取（`attachment.read` 的 `sessionId+toolCallId` 分支）。
+   *
+   * 不传就不读文件（图片只显示“已记录、当前宿主未注入读取接口”）；页面永远拿不到
+   * 任意路径。签名里没有 path，就是这条边界。
+   */
+  readToolImage?: (params: ToolImageParams) => Promise<ToolImageResult>;
 }
 
 export function ChatScreen({
@@ -108,6 +137,16 @@ export function ChatScreen({
   snapshot,
   metering,
   onSend,
+  sessionId = null,
+  running = false,
+  stopping = false,
+  stopError = null,
+  cancelled = false,
+  onStop,
+  sendFailure = null,
+  templateTools = [],
+  availableTools = [],
+  onEditTemplate,
   templates = [],
   currentAgentType = null,
   onSwitchTemplate,
@@ -121,6 +160,7 @@ export function ChatScreen({
   onListWorkspaceDirs,
   browserScreenshot,
   browserScreenshotIntervalMs = null,
+  readToolImage,
 }: ChatScreenProps) {
   const items = useMemo(() => renderMessages(view), [view]);
   const [showRealContext, setShowRealContext] = useState(false);
@@ -236,6 +276,7 @@ export function ChatScreen({
           onViewBrowserPage={
             browserScreenshot === undefined ? undefined : setBrowserPanel
           }
+          readToolImage={readToolImage}
         />
 
         {loadingEarlier && (
@@ -279,11 +320,21 @@ export function ChatScreen({
         <Composer
           disabled={status !== 'open' || !sessionSelected}
           onSend={onSend}
+          sessionId={sessionId}
           sessionSelected={sessionSelected}
           templates={templates}
           currentAgentType={currentAgentType}
           onSwitchTemplate={onSwitchTemplate}
           switchFailure={switchFailure}
+          templateTools={templateTools}
+          availableTools={availableTools}
+          onEditTemplate={onEditTemplate}
+          running={running}
+          stopping={stopping}
+          stopError={stopError}
+          cancelled={cancelled}
+          onStop={onStop}
+          sendFailure={sendFailure}
         />
       </section>
 

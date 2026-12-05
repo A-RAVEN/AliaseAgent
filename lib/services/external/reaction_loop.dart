@@ -70,6 +70,7 @@ class ExternalReactionLoop {
     this.selfName,
     this.thinkingIndex = 0,
     this.onTurnStarted,
+    this.isCancelled,
     CodexEventTranslator? translator,
   })  : translator = translator ?? CodexEventTranslator(),
         assert(bridge != null || routeBridge != null,
@@ -97,6 +98,9 @@ class ExternalReactionLoop {
 
   /// 每个 turn 真正开始后回调它的 turn id（取消路径要发 turn/interrupt）。
   final void Function(String turnId)? onTurnStarted;
+
+  /// 用户是否已请求取消本轮（提醒轮之间也要立刻停下，任务 1.1）。
+  final bool Function()? isCancelled;
 
   final CodexEventTranslator translator;
 
@@ -128,6 +132,14 @@ class ExternalReactionLoop {
     final inputs = <String>[];
 
     while (true) {
+      if (isCancelled?.call() ?? false) {
+        return ExternalReactionLoopResult(
+          ok: true,
+          cancelled: true,
+          turns: inputs.length,
+          inputs: inputs,
+        );
+      }
       inputs.add(input);
       final pump = ExternalTurnEventPump(
         notifications: client.notifications,
@@ -138,6 +150,7 @@ class ExternalReactionLoop {
         // 群成员的公开行由调度方按交卷决定；事件泵不写最终行。
         writeFinalMessage: false,
         thinkingIndex: thinkingIndex,
+        cancelRequested: isCancelled,
       );
       pump.start();
       try {
@@ -148,6 +161,7 @@ class ExternalReactionLoop {
           effort: effort,
           cwd: cwd,
         );
+        pump.bindTurn(turnId);
         onTurnStarted?.call(turnId);
       } catch (e) {
         await pump.dispose();
@@ -156,12 +170,23 @@ class ExternalReactionLoop {
           turns: inputs.length,
           inputs: inputs,
           error: '外部 turn 无法开始：$e',
+          cancelled: isCancelled?.call() ?? false,
         );
       }
       final result = await pump.finished;
       await pump.dispose();
 
       if (result.status == 'interrupted') {
+        return ExternalReactionLoopResult(
+          ok: true,
+          cancelled: true,
+          turns: inputs.length,
+          inputs: inputs,
+          lastTurn: result,
+        );
+      }
+      // 用户取消导致进程被回收时，终态可能收到 failed / 流关闭：仍按取消收尾。
+      if (isCancelled?.call() ?? false) {
         return ExternalReactionLoopResult(
           ok: true,
           cancelled: true,

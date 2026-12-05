@@ -130,6 +130,7 @@ add_executable(sidecar_tests
   src/clipboard_image.cpp
   test/sse_parser_test.cpp
   test/tool_execution_test.cpp
+  test/unicode_path_test.cpp
   test/subprocess_test.cpp
   test/search_tools_test.cpp
   test/http_client_test.cpp
