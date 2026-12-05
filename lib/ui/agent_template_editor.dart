@@ -33,6 +33,10 @@ class AgentTemplateEditor extends StatefulWidget {
   /// 可选工具名（来自 `ToolCatalog`）。
   final List<String> availableTools;
 
+  /// 外部 harness provider 名（change dd-external-harness-agent 任务 9.5）。
+  /// 引用这些 provider 的模板在桌面端只读，提示去 web 管理屏编辑。
+  final Set<String> externalProviders;
+
   /// 保存回调：把草稿交给 `AgentTemplateController`。抛
   /// [AgentTemplateValidationException] 时编辑器显示错误并保留输入。
   final Future<void> Function(AgentTemplateDraft draft) onSave;
@@ -46,6 +50,7 @@ class AgentTemplateEditor extends StatefulWidget {
     this.catalogs = const {},
     this.discoveredAtByProvider = const {},
     required this.availableTools,
+    this.externalProviders = const <String>{},
     required this.onSave,
     this.onCancel,
   });
@@ -81,6 +86,9 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
   bool _windowConfirmedForModel = false;
 
   bool get isNew => widget.original == null;
+
+  /// 当前 provider 是不是外部 harness（Codex）：桌面端只读。
+  bool get isExternal => widget.externalProviders.contains(_provider);
 
   List<ModelCatalogEntry> get _catalog =>
       widget.catalogs[_provider] ?? const <ModelCatalogEntry>[];
@@ -292,15 +300,18 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final entry = _selectedEntry;
+    final external = isExternal;
     final catalogEmpty = _catalog.isEmpty;
     // D4：已探测一律以 `discovered_at` 判定（**不许**用"目录为空"代替）。
     final probed = widget.discoveredAtByProvider[_provider] != null;
     final modelText = _modelCtrl.text.trim();
     final modelNotInCatalog = probed && modelText.isNotEmpty && entry == null;
-    final catalogHelp = probed
-        ? (modelNotInCatalog ? '当前目录没有这个模型' : '可从右侧目录选择，也可手填')
-        : '目录未探测：直接手填模型名（这不代表模型不存在）';
-    final canSave = widget.providers.isNotEmpty && !_saving;
+    final catalogHelp = external
+        ? 'Codex provider：模型/档位/工具请在 web 管理屏编辑'
+        : probed
+            ? (modelNotInCatalog ? '当前目录没有这个模型' : '可从右侧目录选择，也可手填')
+            : '目录未探测：直接手填模型名（这不代表模型不存在）';
+    final canSave = widget.providers.isNotEmpty && !_saving && !external;
     return AlertDialog(
       title: Text(isNew ? '添加 Agent 模板' : '修改 Agent 模板'),
       content: SizedBox(
@@ -320,6 +331,23 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
                   color: theme.colorScheme.tertiaryContainer,
                   child: Text(
                     '请先在 Providers 页添加供应商',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: theme.colorScheme.onTertiaryContainer),
+                  ),
+                ),
+              if (external)
+                Container(
+                  key: const ValueKey('template-editor-external-readonly'),
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  color: theme.colorScheme.tertiaryContainer,
+                  child: Text(
+                    'Codex provider 的模板请在 web 管理屏编辑（桌面端只读，保存已禁用；'
+                    '模型/档位与工具勾选都在 web 模板页）。'
+                    '头像：${widget.original?.avatarPath ?? '无'}',
                     style: TextStyle(
                         fontSize: 12,
                         color: theme.colorScheme.onTertiaryContainer),
@@ -345,7 +373,7 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
                 key: const ValueKey('template-name'),
                 controller: _nameCtrl,
                 readOnly: !isNew,
-                enabled: !_saving,
+                enabled: !_saving && !external,
                 decoration: InputDecoration(
                   labelText: '模板名',
                   helperText: isNew ? '创建后不可修改' : '模板名创建后不可修改（只读）',
@@ -384,7 +412,7 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
                     child: TextField(
                       key: const ValueKey('template-model'),
                       controller: _modelCtrl,
-                      enabled: !_saving,
+                      enabled: !_saving && !external,
                       decoration: InputDecoration(
                         labelText: '模型',
                         helperText: catalogHelp,
@@ -411,7 +439,7 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
                                 overflow: TextOverflow.ellipsis),
                           ),
                       ],
-                      onChanged: _saving || catalogEmpty
+                      onChanged: _saving || catalogEmpty || external
                           ? null
                           : (value) {
                               if (value == null) return;
@@ -482,7 +510,7 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
                   for (final effort in _effortOptions)
                     DropdownMenuItem(value: effort, child: Text(effort)),
                 ],
-                onChanged: _saving
+                onChanged: _saving || external
                     ? null
                     : (value) => setState(() => _effort = value ?? ''),
               ),
@@ -499,7 +527,7 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
               TextField(
                 key: const ValueKey('template-system-prompt'),
                 controller: _promptCtrl,
-                enabled: !_saving,
+                enabled: !_saving && !external,
                 minLines: 2,
                 maxLines: 5,
                 decoration: const InputDecoration(
@@ -511,7 +539,7 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
               TextField(
                 key: const ValueKey('template-window'),
                 controller: _windowCtrl,
-                enabled: !_saving,
+                enabled: !_saving && !external,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: false),
                 decoration: InputDecoration(
@@ -533,7 +561,7 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
                       key: ValueKey('modality-chip-$modality'),
                       label: Text(modality),
                       selected: _modalities.contains(modality),
-                      onSelected: _saving
+                      onSelected: _saving || external
                           ? null
                           : (selected) => setState(() {
                                 if (selected) {
@@ -566,7 +594,7 @@ class AgentTemplateEditorState extends State<AgentTemplateEditor> {
                       key: ValueKey('tool-chip-$tool'),
                       label: Text(tool),
                       selected: _tools.contains(tool),
-                      onSelected: _saving
+                      onSelected: _saving || external
                           ? null
                           : (selected) => setState(() {
                                 if (selected) {

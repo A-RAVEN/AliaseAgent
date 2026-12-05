@@ -27,6 +27,7 @@ import '../models/instance_overrides.dart';
 import '../models/session.dart';
 import '../models/user_profile.dart';
 import '../services/agent.dart';
+import '../services/agent_runner.dart';
 import '../services/agent_config_resolver.dart';
 import '../services/agent_factory.dart';
 import '../services/agent_registry.dart';
@@ -34,6 +35,10 @@ import '../services/agent_session_controller.dart';
 import '../services/agent_template_controller.dart';
 import '../services/agent_type_registry.dart';
 import '../services/config_service.dart';
+import '../services/external/codex_model_discovery.dart';
+import '../services/external/group_react_bridge.dart';
+import '../services/external/group_route_bridge.dart';
+import '../services/external/mcp_server.dart';
 import '../services/group_member_repository.dart';
 import '../services/group_service.dart';
 import '../services/database_service.dart';
@@ -202,11 +207,21 @@ class HeadlessCore {
     String? homeDir,
     required this.probe,
     required Future<void> ready,
+    this.externalMcpServer,
   })  : _ready = ready,
         homeDir = homeDir ?? ConfigService.homeDir;
 
   /// 当前配置（可变：配置写盘后由 [applyConfig] 进程内同步）。
   AppConfig config;
+
+  /// 外部 harness 的 MCP server（`/mcp/<token>`；change `add-external-harness-agent`
+  /// 任务 6.1）。null = 不挂这条路由（测试最小核心 / 旧调用方）。
+  final ExternalMcpServer? externalMcpServer;
+
+  /// 外部成员进程要注入的 MCP 端点根（`http://127.0.0.1:<实际端口>`）。
+  ///
+  /// 在核心 `start()` 之后才有意义；group 轮只会在那之后发生。
+  String get externalMcpUrl => 'http://$kCoreBindHost:$port';
   final ISidecar sidecar;
 
   /// provider 表的可替换引用（见 [ProviderResolverRef]）。
@@ -404,7 +419,7 @@ class HeadlessCore {
     }
 
     // ① 取消所有运行中的实例（快照：等待期间注册表可能还有动作）。
-    final running = List<Agent>.from(agents.instances);
+    final running = List<AgentRunner>.from(agents.instances);
     for (final agent in running) {
       try {
         agent.cancel();
@@ -512,6 +527,10 @@ class HeadlessCore {
         await _handleWebSocket(request);
         return;
       }
+      // 外部 harness 的 Streamable HTTP MCP server（change 6.1）：复用同一个 loopback
+      // 监听器，路径 `/mcp/<token>`；不是这条路径就交回静态服务。
+      final mcp = externalMcpServer;
+      if (mcp != null && await mcp.handle(request)) return;
       await _serveStatic(request);
     } catch (e, st) {
       debugPrint('[AliasAgent] 无头核心处理请求失败：$e\n$st');
@@ -1147,7 +1166,7 @@ class HeadlessCore {
     }
 
     final callbacks = callbacksFor(sessionId);
-    final Agent agent;
+    final AgentRunner agent;
     try {
       agent = await factory.ensure(session, callbacks: callbacks);
     } on WorkspaceUnavailableException catch (e) {
@@ -1242,8 +1261,16 @@ class HeadlessCore {
         'providers': {
           for (final entry in source.providers.entries)
             entry.key: {
+              // change `add-external-harness-agent` 任务 1.4 / D1：类型与 Codex 专属
+              // 配置进视图（密钥仍然只报 hasApiKey，不回显任何片段）。
+              if (entry.value.kind != null) 'kind': entry.value.kind,
               'baseUrl': entry.value.baseUrl,
               'hasApiKey': entry.value.apiKey.isNotEmpty,
+              if (entry.value.isExternal) 'command': entry.value.command,
+              if (entry.value.isExternal)
+                'startupTimeoutMs': entry.value.startupTimeoutMs,
+              if (entry.value.isExternal)
+                'shutdownTimeoutMs': entry.value.shutdownTimeoutMs,
               'models': [for (final model in entry.value.models) model.toJson()],
               'discoveredAt': entry.value.discoveredAt,
             },
@@ -1333,25 +1360,49 @@ class HeadlessCore {
         throw JsonRpcException(JsonRpcErrorCode.invalidParams,
             'provider "$name" 的配置必须是对象');
       }
-      final rawBaseUrl = spec['base_url'];
-      if (rawBaseUrl is! String || rawBaseUrl.trim().isEmpty) {
+      // change `add-external-harness-agent` D1：`kind` 是可选判别字段。
+      // 缺席 / 空串 = HTTP（既有路径）；`codex` = 外部 harness；其它非空值可归因拒绝。
+      final rawKind = spec['kind'];
+      if (rawKind != null && rawKind is! String) {
         throw JsonRpcException(JsonRpcErrorCode.invalidParams,
-            'provider "$name" 缺 base_url');
+            'provider "$name" 的 kind 必须是字符串或省略');
       }
-      final baseUrl = rawBaseUrl.trim();
-      final uri = Uri.tryParse(baseUrl);
-      if (uri == null ||
-          !uri.hasScheme ||
-          (uri.scheme != 'http' && uri.scheme != 'https') ||
-          uri.host.isEmpty) {
+      final kindText = (rawKind as String?)?.trim() ?? '';
+      if (kindText.isNotEmpty && !kExternalProviderKinds.contains(kindText)) {
         throw JsonRpcException(
           JsonRpcErrorCode.invalidParams,
-          '网关地址必须是以 http:// 或 https:// 开头的绝对地址'
-          '（provider "$name" 收到 "$baseUrl"）',
+          'provider "$name" 的 kind "$kindText" 不受支持：'
+          '当前支持 HTTP（省略 kind）与 ${kExternalProviderKinds.join(" / ")}',
         );
       }
+      final isCodex = kindText == kProviderKindCodex;
+
+      String baseUrl = '';
+      if (!isCodex) {
+        final rawBaseUrl = spec['base_url'];
+        if (rawBaseUrl is! String || rawBaseUrl.trim().isEmpty) {
+          throw JsonRpcException(JsonRpcErrorCode.invalidParams,
+              'provider "$name" 缺 base_url');
+        }
+        baseUrl = rawBaseUrl.trim();
+        final uri = Uri.tryParse(baseUrl);
+        if (uri == null ||
+            !uri.hasScheme ||
+            (uri.scheme != 'http' && uri.scheme != 'https') ||
+            uri.host.isEmpty) {
+          throw JsonRpcException(
+            JsonRpcErrorCode.invalidParams,
+            '网关地址必须是以 http:// 或 https:// 开头的绝对地址'
+            '（provider "$name" 收到 "$baseUrl"）',
+          );
+        }
+      } else if (spec.containsKey('base_url') || spec.containsKey('api_key')) {
+        // Codex provider 没有网关/密钥：收到也不写回，但不静默吞掉。
+        debugPrint('[AliasAgent] provider "$name" 是 Codex provider：'
+            'api_key / base_url 不适用，已忽略（不写回）');
+      }
       final rawApiKey = spec['api_key'];
-      if (rawApiKey != null && rawApiKey is! String) {
+      if (!isCodex && rawApiKey != null && rawApiKey is! String) {
         throw JsonRpcException(JsonRpcErrorCode.invalidParams,
             'provider "$name" 的 api_key 必须是字符串或省略');
       }
@@ -1379,8 +1430,10 @@ class HeadlessCore {
       }
 
       final typedKey = ((rawApiKey as String?) ?? '').trim();
-      final apiKey = typedKey.isEmpty ? (before?.apiKey ?? '') : typedKey;
-      if (apiKey.isEmpty) {
+      // Codex provider 不需要密钥；HTTP provider 保持既有"新增必须给、留空沿用"口径。
+      final apiKey =
+          isCodex ? '' : (typedKey.isEmpty ? (before?.apiKey ?? '') : typedKey);
+      if (!isCodex && apiKey.isEmpty) {
         throw JsonRpcException(JsonRpcErrorCode.invalidParams,
             '请填写 API Key（provider "$name" 是新增的，没有可沿用的旧密钥）');
       }
@@ -1417,12 +1470,27 @@ class HeadlessCore {
             ? typedDiscoveredAt
             : DateTime.now().toUtc().toIso8601String();
       }
-      nextProviders[name] = ProviderConfig(
-        apiKey: apiKey,
-        baseUrl: normalizeBaseUrl(baseUrl),
-        models: models,
-        discoveredAt: discoveredAt,
-      );
+      if (isCodex) {
+        // 复用读取侧的解析（command 的缺省 / 非法值回落 + 逐键日志与读取完全同源），
+        // 再补上共享的模型目录字段。
+        final parsed = ProviderConfig.fromJson({
+          'kind': kProviderKindCodex,
+          if (spec.containsKey('command')) 'command': spec['command'],
+          if (spec.containsKey('startup_timeout_ms'))
+            'startup_timeout_ms': spec['startup_timeout_ms'],
+          if (spec.containsKey('shutdown_timeout_ms'))
+            'shutdown_timeout_ms': spec['shutdown_timeout_ms'],
+        }, name: name);
+        nextProviders[name] =
+            parsed.copyWith(models: models, discoveredAt: discoveredAt);
+      } else {
+        nextProviders[name] = ProviderConfig(
+          apiKey: apiKey,
+          baseUrl: normalizeBaseUrl(baseUrl),
+          models: models,
+          discoveredAt: discoveredAt,
+        );
+      }
     }
 
     // 改名：同一保存动作里级联改写引用旧名的模板。
@@ -1514,6 +1582,29 @@ class HeadlessCore {
       throw JsonRpcException(JsonRpcErrorCode.invalidParams,
           'provider "$providerName" 不存在：探测被拒绝（先保存 provider）');
     }
+    // change `add-external-harness-agent` 任务 3.6：Codex provider 的「探测」走
+    // `model/list` → `models_cache.json` 回退，不向 base_url 发 GET /v1/models。
+    if (latest.providers[providerName]!.isCodex) {
+      final codexDiscovery = CodexModelDiscovery(configPath: configPath);
+      final report = await codexDiscovery.discover(latest, providerName);
+      if (report.success) applyConfig(report.config);
+      return {
+        'ok': report.success,
+        'providerName': report.providerName,
+        'entries': [for (final model in report.entries) model.toJson()],
+        'added': report.added,
+        'updated': report.updated,
+        'removed': report.removed,
+        'dropped': report.dropped,
+        'discoveredAt': report.discoveredAt,
+        'source': report.source,
+        'error': report.error,
+        'preview': report.preview,
+        'totalChars': report.totalChars,
+        'omittedChars': report.omittedChars,
+        'errorFilePath': report.errorFilePath,
+      };
+    }
     final discovery =
         ModelDiscoveryService(probe: probe, configPath: configPath);
     final report = await discovery.discover(latest, providerName);
@@ -1527,6 +1618,7 @@ class HeadlessCore {
       'removed': report.removed,
       'dropped': report.dropped,
       'discoveredAt': report.discoveredAt,
+      'source': report.source,
       'error': report.error,
       'preview': report.preview,
       'totalChars': report.totalChars,
@@ -1603,6 +1695,16 @@ class HeadlessCore {
   /// maxContextTokens / inputModalities / 压缩与等待阈值；模板名创建后不可改。
   Future<Map<String, dynamic>> _handleTemplateSave(
       Map<String, dynamic> params) async {
+    // change `add-external-harness-agent` D1：模板侧**零新字段**。类型入口是 provider
+    // 的 `kind`，模板不再有 kind；显式传它说明调用方还按旧草案写，宁可可归因拒绝，
+    // 也不静默忽略成"保存成功"。
+    if (params.containsKey('kind')) {
+      throw const JsonRpcException(
+        JsonRpcErrorCode.invalidParams,
+        'Invalid params: template.save 不接受模板级 kind'
+        '（模板侧零新字段：类型由 provider 的 kind 决定）',
+      );
+    }
     final name = _requireString(params, 'name');
     final rawOriginal = params['originalName'];
     if (rawOriginal != null && rawOriginal is! String) {
@@ -2179,6 +2281,17 @@ class HeadlessCore {
     try {
       await groups.requireGroup(groupId);
       await groups.requireMember(groupId, memberId);
+      // 外部成员（change 任务 8.4）：不返回用历史拼的假快照，也不复用「本次运行内
+      // 没发过言」的文案 —— 返回明确的外部占位。
+      if (await groups.isExternalMember(groupId, memberId)) {
+        return {
+          'groupId': groupId,
+          'memberId': memberId,
+          'snapshot': null,
+          'external': true,
+          'note': kExternalMemberViewNote,
+        };
+      }
       final snapshot = groups.snapshotOf(memberId);
       return {
         'groupId': groupId,
@@ -2487,6 +2600,7 @@ Future<HeadlessCore> buildHeadlessCore({
   // 文件夹选择对话框的缺省起点（返工任务 12.2）：省略 = `ConfigService.homeDir`。
   String? homeDir,
   ModelCatalogProbe? probe,
+  ExternalMcpServer? externalMcpServer,
 }) async {
   if (openDatabase != null) await openDatabase();
 
@@ -2525,6 +2639,34 @@ Future<HeadlessCore> buildHeadlessCore({
   unawaited(McpManager.instance.applyConfig(config.mcp));
 
   late final AgentFactory factory;
+  final memberRepo = GroupMemberRepository();
+  // 外部 harness 的 MCP 桥（change 任务 6/7/8/14）：令牌表 + 交卷 bridge + 应用工具面
+  // 都挂在无头核心的同一个 loopback 监听器上（`/mcp/<token>`）。
+  final bridgeRegistry = GroupReactBridgeRegistry();
+  final routeBridgeRegistry = GroupRouteBridgeRegistry();
+  final toolBridgeRegistry = ExternalMcpToolRegistry();
+  final roundRegistry = ExternalMcpRoundRegistry();
+  final mcpServer = externalMcpServer ??
+      ExternalMcpServer(
+        tokens: ExternalMcpTokenRegistry(),
+        handler: bridgeRegistry.handle,
+        routeHandler: routeBridgeRegistry.handle,
+        appTools: toolBridgeRegistry,
+        rounds: roundRegistry,
+      );
+  mcpServer.handler ??= bridgeRegistry.handle;
+  mcpServer.routeHandler ??= routeBridgeRegistry.handle;
+  mcpServer.appTools ??= toolBridgeRegistry;
+  mcpServer.rounds ??= roundRegistry;
+  // `tools/list` 是否挂 `group_route`：按库里的群主行现查（群主变更下一轮可见）。
+  mcpServer.isGroupOwner ??= (identity) async {
+    final groupId = identity.groupId;
+    final memberId = identity.memberId;
+    if (groupId == null || memberId == null) return false;
+    final session = await sessionRepo.get(groupId);
+    return session?.ownerMemberId == memberId;
+  };
+  late final HeadlessCore core;
   final subagentRunner =
       SubagentRunner(factory: () => factory, sidecar: sidecar);
   factory = AgentFactory(
@@ -2540,6 +2682,14 @@ Future<HeadlessCore> buildHeadlessCore({
     // 真实谓词：数据库已打开（本函数要求 openDatabase 已完成）⇒ true。
     summaryStoreOpen: () => DatabaseService.isOpen,
     subagentRunner: subagentRunner,
+    // change `add-external-harness-agent` 任务 7.3 / 14.x：外部 runner 的协作对象。
+    memberRepo: memberRepo,
+    mcpTokens: mcpServer.tokens,
+    groupReactBridges: bridgeRegistry,
+    groupRouteBridges: routeBridgeRegistry,
+    mcpToolBridges: toolBridgeRegistry,
+    mcpRounds: roundRegistry,
+    mcpBaseUrlProvider: () => core.externalMcpUrl,
   );
 
   // 会话模板切换 / 删除互斥的协调者（design D3）。组合根构造一次，RPC 层复用；
@@ -2559,11 +2709,10 @@ Future<HeadlessCore> buildHeadlessCore({
 
   // 组服务（change `agent-group-chat` §5）。回调晚绑定到 core：成员事件的
   // groupId/memberId 由 core 的 `callbacksForMember` 组装。
-  late final HeadlessCore core;
   final groups = GroupService(
     sidecar: sidecar,
     sessionRepo: sessionRepo,
-    memberRepo: GroupMemberRepository(),
+    memberRepo: memberRepo,
     messageRepo: messageRepo,
     summaryNodeRepo: summaryNodeRepo,
     agents: agents,
@@ -2632,6 +2781,7 @@ Future<HeadlessCore> buildHeadlessCore({
     homeDir: homeDir,
     probe: probe ?? HttpModelCatalogProbe(),
     ready: toolsReady.future,
+    externalMcpServer: mcpServer,
   );
   return core;
 }

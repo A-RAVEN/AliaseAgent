@@ -42,7 +42,7 @@ export function memberRunState(args: {
 // 紧凑环的状态（design D5 / D6）
 // ---------------------------------------------------------------------------
 
-export type MemberRingStateKind = 'ok' | 'loading' | 'empty' | 'error';
+export type MemberRingStateKind = 'ok' | 'loading' | 'empty' | 'error' | 'external';
 
 export interface MemberRingState {
   kind: MemberRingStateKind;
@@ -61,6 +61,10 @@ export interface MemberRingState {
 export function memberRingState(
   snapshot: MemberSnapshotState | undefined,
 ): MemberRingState {
+  if (snapshot?.status === 'external') {
+    // 外部 harness 成员没有本产品占用环：连占位环都不画。
+    return { kind: 'external', drawSlices: false, drawTrack: false };
+  }
   if (snapshot === undefined || snapshot.status !== 'ok') {
     return { kind: snapshot?.status ?? 'loading', drawSlices: false, drawTrack: false };
   }

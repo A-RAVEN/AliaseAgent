@@ -26,6 +26,7 @@ import 'package:alias_agent/models/model_catalog_entry.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/user_profile.dart';
 import 'package:alias_agent/services/agent_config_resolver.dart';
+import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_template_controller.dart';
 import 'package:alias_agent/services/config_service.dart';
 import 'package:alias_agent/services/database_service.dart';
@@ -354,8 +355,13 @@ void main() {
       Object? afterSync;
       try {
         final candidate = core.factory.resolveCandidate('alt');
-        _obs('同步后 resolveCandidate("alt") 的 provider', candidate.provider.apiKey);
-        expect(candidate.provider.apiKey, 'key-q');
+        // 候选是密封类型：HTTP 与外部候选都带 provider；这里只看 HTTP 模板。
+        final provider = switch (candidate) {
+          AgentCandidate c => c.provider,
+          ExternalCandidate c => c.provider,
+        };
+        _obs('同步后 resolveCandidate("alt") 的 provider', provider.apiKey);
+        expect(provider.apiKey, 'key-q');
       } catch (e) {
         afterSync = e;
       }

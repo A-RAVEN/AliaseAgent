@@ -16,6 +16,7 @@ import 'package:alias_agent/main.dart';
 import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/provider_config.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
 import 'package:alias_agent/services/database_service.dart';
@@ -146,7 +147,7 @@ void main() {
     }
 
     final state = tester.state<ChatScreenState>(find.byType(ChatScreen));
-    final parentAgent = agents.lookup(parentId);
+    final parentAgent = agents.lookup(parentId) as Agent?;
     // ignore: avoid_print
     print('[OBS] loaded=$loaded currentSessionId=${state.currentSessionId} '
         'agentHandles=${agents.handles} '

@@ -15,6 +15,7 @@ import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
@@ -116,7 +117,8 @@ void main() {
       );
 
   test('空 / 纯空白 / 缺失 task：invalid_task，且不创建子会话或子上下文', () async {
-    final parent = await factory.create(session('parent-1', agentType: 'writer'));
+    final parent =
+        (await factory.create(session('parent-1', agentType: 'writer'))) as Agent;
     final before = counts();
 
     for (final input in <Map<String, dynamic>>[
@@ -147,7 +149,7 @@ void main() {
     final before = counts();
 
     final prepared = await runner.prepare(
-        parent: parent,
+        parent: parent as Agent,
         input: {'task': '查一下', 'agent_type': 'ghost-template'});
     // ignore: avoid_print
     print('  [OBS] 非法模板 -> ok=${prepared.ok} failure=${prepared.failure}');
@@ -167,7 +169,7 @@ void main() {
     sidecar.workspaceFailureCode = 'unknown_context';
 
     final prepared = await runner.prepare(
-        parent: parent, input: {'task': '查一下', 'agent_type': 'general'});
+        parent: parent as Agent, input: {'task': '查一下', 'agent_type': 'general'});
     // ignore: avoid_print
     print('  [OBS] 工作区读取失败 -> ok=${prepared.ok} '
         'failure=${prepared.failure} 查询句柄=${sidecar.getWorkspaceCalls}');
@@ -184,7 +186,8 @@ void main() {
   });
 
   test('省略 agent_type 继承父模板；子会话带父会话 id', () async {
-    final parent = await factory.create(session('parent-1', agentType: 'writer'));
+    final parent =
+        (await factory.create(session('parent-1', agentType: 'writer'))) as Agent;
     sidecar.stubWorkspace('parent-1', 'E:/parent-workspace');
     final sessionsBefore = sessionRepo.sessions.length;
 
@@ -213,7 +216,8 @@ void main() {
 
   test('子实例冻结配置：工具排除 spawn_subagent、角色说明附加，父模板与父实例不变',
       () async {
-    final parent = await factory.create(session('parent-1', agentType: 'writer'));
+    final parent =
+        (await factory.create(session('parent-1', agentType: 'writer'))) as Agent;
     sidecar.stubWorkspace('parent-1', 'E:/parent-workspace');
     final parentToolsBefore = List<String>.from(parent.config.tools);
     final writerTemplateBefore =
@@ -223,7 +227,7 @@ void main() {
         parent: parent,
         input: {'task': '做一件事', 'agent_type': 'general'});
     expect(prepared.ok, isTrue);
-    final child = prepared.child!;
+    final child = prepared.child! as Agent;
     // ignore: avoid_print
     print('  [OBS] 子配置模板=${child.config.templateName} '
         'model=${child.config.model} effort=${child.config.thinkingEffort} '

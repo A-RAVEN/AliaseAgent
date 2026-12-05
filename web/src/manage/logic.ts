@@ -57,6 +57,11 @@ export function formatSwitchFailure(failure: AgentSwitchFailure): string {
 export interface ProviderSummary {
   baseUrl: string;
   hasApiKey: boolean;
+  /** 缺席/空 = HTTP provider；`codex` = 外部 Codex harness（change 任务 9.1）。 */
+  kind?: string;
+  command?: string | null;
+  startupTimeoutMs?: number;
+  shutdownTimeoutMs?: number;
 }
 
 export interface ProviderDraft {
@@ -66,20 +71,100 @@ export interface ProviderDraft {
   baseUrl: string;
   /** 空串 = 沿用原密钥（不提交 api_key 字段）。 */
   apiKey: string;
+  /** `http`（缺省）/ `codex`。 */
+  kind?: 'http' | 'codex';
+  /** Codex provider 的可选命令；空串 = 自动发现链。 */
+  command?: string;
+  /** Codex provider 的超时（界面是文本框；空串 = 用核心缺省）。 */
+  startupTimeoutMs?: string;
+  shutdownTimeoutMs?: string;
+}
+
+/** 该 provider 是不是外部 Codex harness。 */
+export function isCodexProvider(provider: { kind?: string | null } | null | undefined): boolean {
+  return provider?.kind === 'codex';
+}
+
+/** 一条 provider 的列表摘要（Codex 不显示网关/密钥，改显示命令与超时）。 */
+export function providerSummaryText(provider: {
+  baseUrl?: string;
+  hasApiKey?: boolean;
+  kind?: string | null;
+  command?: string | null;
+  startupTimeoutMs?: number;
+  shutdownTimeoutMs?: number;
+  models?: unknown[];
+  discoveredAt?: string | null;
+}): string {
+  const models = provider.models?.length ?? 0;
+  const suffix =
+    `${models} 条` +
+    (provider.discoveredAt ? ` · 探测于 ${provider.discoveredAt}` : '');
+  if (isCodexProvider(provider)) {
+    return (
+      `Codex · 命令 ${provider.command?.trim() || '自动发现'} · ` +
+      `启动超时 ${provider.startupTimeoutMs ?? 60000}ms · ` +
+      `关闭超时 ${provider.shutdownTimeoutMs ?? 5000}ms · 目录 ${suffix}`
+    );
+  }
+  return (
+    `${provider.baseUrl ?? ''} · 密钥 ${
+      provider.hasApiKey ? '已配置（不回显）' : '未配置'
+    } · 目录 ${suffix}`
+  );
 }
 
 /** `config.save` 的 providers 表（整份提交，缺省 = 删除）。 */
 export type ProviderSaveTable = Record<
   string,
-  { base_url: string; api_key?: string; rename_from?: string }
+  {
+    base_url?: string;
+    api_key?: string;
+    rename_from?: string;
+    kind?: string;
+    command?: string;
+    startup_timeout_ms?: number;
+    shutdown_timeout_ms?: number;
+  }
 >;
+
+function codexDraftEntry(
+  draft: ProviderDraft,
+): { kind: string; command?: string; startup_timeout_ms?: number; shutdown_timeout_ms?: number } {
+  const entry: {
+    kind: string;
+    command?: string;
+    startup_timeout_ms?: number;
+    shutdown_timeout_ms?: number;
+  } = { kind: 'codex' };
+  const command = (draft.command ?? '').trim();
+  if (command.length > 0) entry.command = command;
+  const startup = (draft.startupTimeoutMs ?? '').trim();
+  if (startup.length > 0) {
+    const value = Number(startup);
+    if (!Number.isInteger(value) || value <= 0) {
+      throw new Error(`启动超时必须是正整数毫秒（当前「${startup}」）`);
+    }
+    entry.startup_timeout_ms = value;
+  }
+  const shutdown = (draft.shutdownTimeoutMs ?? '').trim();
+  if (shutdown.length > 0) {
+    const value = Number(shutdown);
+    if (!Number.isInteger(value) || value <= 0) {
+      throw new Error(`关闭超时必须是正整数毫秒（当前「${shutdown}」）`);
+    }
+    entry.shutdown_timeout_ms = value;
+  }
+  return entry;
+}
 
 /**
  * 一次 provider 保存的整表 payload。
  *
  * 语义（与核心 `config.save` 对齐）：整表 = 期望的完整 provider 表；密钥留空 ⇒ 不带
  * `api_key`（核心沿用原密钥）；改名 ⇒ 旧键不提交、新键带 `rename_from`（核心在同一
- * 保存动作里级联改写引用模板）。
+ * 保存动作里级联改写引用模板）。Codex provider 不写 `base_url` / `api_key`，写
+ * `kind` / `command` / 两个超时。
  */
 export function providerSavePayload(options: {
   existing: Record<string, ProviderSummary>;
@@ -93,11 +178,25 @@ export function providerSavePayload(options: {
   for (const [existingName, summary] of Object.entries(existing)) {
     if (existingName === name) continue;
     if (renaming && existingName === draft.originalName) continue;
-    table[existingName] = { base_url: summary.baseUrl };
+    if (isCodexProvider(summary)) {
+      table[existingName] = {
+        kind: 'codex',
+        ...(summary.command ? { command: summary.command } : {}),
+        ...(summary.startupTimeoutMs
+          ? { startup_timeout_ms: summary.startupTimeoutMs }
+          : {}),
+        ...(summary.shutdownTimeoutMs
+          ? { shutdown_timeout_ms: summary.shutdownTimeoutMs }
+          : {}),
+      };
+    } else {
+      table[existingName] = { base_url: summary.baseUrl };
+    }
   }
-  const entry: { base_url: string; api_key?: string; rename_from?: string } = {
-    base_url: draft.baseUrl.trim(),
-  };
+  const entry: ProviderSaveTable[string] =
+    (draft.kind ?? 'http') === 'codex'
+      ? codexDraftEntry(draft)
+      : { base_url: draft.baseUrl.trim() };
   const typedKey = draft.apiKey.trim();
   if (typedKey.length > 0) entry.api_key = typedKey;
   if (renaming) entry.rename_from = draft.originalName as string;
@@ -113,7 +212,20 @@ export function providerDeletePayload(
   const table: ProviderSaveTable = {};
   for (const [existingName, summary] of Object.entries(existing)) {
     if (existingName === name) continue;
-    table[existingName] = { base_url: summary.baseUrl };
+    if (isCodexProvider(summary)) {
+      table[existingName] = {
+        kind: 'codex',
+        ...(summary.command ? { command: summary.command } : {}),
+        ...(summary.startupTimeoutMs
+          ? { startup_timeout_ms: summary.startupTimeoutMs }
+          : {}),
+        ...(summary.shutdownTimeoutMs
+          ? { shutdown_timeout_ms: summary.shutdownTimeoutMs }
+          : {}),
+      };
+    } else {
+      table[existingName] = { base_url: summary.baseUrl };
+    }
   }
   return table;
 }
@@ -153,8 +265,7 @@ function parsePercentField(raw: string, label: string): number | undefined {
  * 为什么在这里挡 NaN：`JSON.stringify(NaN)` 会变成 `null`，核心看到 null 会当成"没
  * 填"，于是用户输错一个阈值就被静默忽略 —— 那正是"静默降级"。
  */
-export function templateSavePayload(form: TemplateFormState): Record<string, unknown> {
-  const payload: Record<string, unknown> = {
+export function templateSavePayload(form: TemplateFormState): Record<string, unknown> {  const payload: Record<string, unknown> = {
     name: form.name.trim(),
     provider: form.provider,
     model: form.model.trim(),
@@ -170,6 +281,45 @@ export function templateSavePayload(form: TemplateFormState): Record<string, unk
   const wait = parsePercentField(form.compactionWaitThresholdPercent, '等待阈值');
   if (wait !== undefined) payload.compactionWaitThresholdPercent = wait;
   return payload;
+}
+
+// ---------------------------------------------------------------------------
+// 模板编辑器：provider 驱动的模型与档位（change 任务 9.2）
+// ---------------------------------------------------------------------------
+
+/** Codex provider 下这些控件隐藏（字段本产品不消费）；`tools` 与内置同语义，保留。 */
+export const CODEX_HIDDEN_TEMPLATE_FIELDS = [
+  'inputModalities',
+  'maxContextTokens',
+  'compactionThresholdPercent',
+  'compactionWaitThresholdPercent',
+] as const;
+
+/** 某目录模型的档位选项（去重、保序）；缺失时回退到本产品既有档位集合。 */
+export function effortOptionsForCatalogEntry(
+  entry: { supported_reasoning_levels?: { effort?: string }[] } | undefined,
+  fallback: string[],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const level of entry?.supported_reasoning_levels ?? []) {
+    const effort = level?.effort;
+    if (typeof effort === 'string' && effort.length > 0 && !seen.has(effort)) {
+      seen.add(effort);
+      out.push(effort);
+    }
+  }
+  return out.length > 0 ? out : [...fallback];
+}
+
+/** 某目录模型的默认档位；目录没给就用档位列表第一项；都没有 = 空串（关闭）。 */
+export function defaultEffortForCatalogEntry(
+  entry: { default_reasoning_effort?: string; supported_reasoning_levels?: { effort?: string }[] } | undefined,
+  fallback: string[],
+): string {
+  const preferred = entry?.default_reasoning_effort;
+  if (typeof preferred === 'string' && preferred.length > 0) return preferred;
+  return effortOptionsForCatalogEntry(entry, fallback)[0] ?? '';
 }
 
 // ---------------------------------------------------------------------------

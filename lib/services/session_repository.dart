@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/session.dart';
 import 'database_service.dart';
+import 'external/external_thread_state.dart';
 
 /// 把会话改到另一个 Agent 模板时，**没有更新到唯一既有行**。
 ///
@@ -240,8 +241,7 @@ class SessionRepository {
     );
   }
 
-  /// 原地写工作路径设置值（`sessions.workspace`，change `custom-workspace` design D4）。
-  ///
+  /// 原地写工作路径设置值（`sessions.workspace`，change `custom-workspace` design D4）。  ///
   /// 返回受影响行数：**调用方必须核对恰好一行**。0 行（会话不存在 / 已被删除）或多行
   /// （主键重复）都由调用方显式失败（[SessionWorkspaceUpdateException]），仓储不静默
   /// no-op、也不假报成功。[workspace] 为 `null` = 写 NULL（未设置；本 change 的 RPC
@@ -252,6 +252,34 @@ class SessionRepository {
     final db = await DatabaseService.database;
     return db.update('sessions', {'workspace': workspace},
         where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// 原地写外部线程状态（`sessions.external_thread_id` / `external_last_seq`，
+  /// change `add-external-harness-agent` D8 / 任务 2.3）。
+  ///
+  /// [threadId] / [lastSeq] 都为 `null` = 清空两列（切模板 / 新建实例 ⇒ 新 thread +
+  /// bootstrap）。**核对恰好一行**：0 行（会话不存在 / 已删除）或多行（主键重复）显式
+  /// 抛 [ExternalStateUpdateException]，不静默 no-op、也不假报成功。只写这两列，不碰
+  /// 标题、模板、工作路径与 `updated_at`。
+  Future<void> updateExternalState(
+    String id, {
+    required String? threadId,
+    required int? lastSeq,
+  }) async {
+    final db = await DatabaseService.database;
+    final updated = await db.update(
+      'sessions',
+      {'external_thread_id': threadId, 'external_last_seq': lastSeq},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    if (updated != 1) {
+      throw ExternalStateUpdateException(
+        table: 'sessions',
+        id: id,
+        updatedRows: updated,
+      );
+    }
   }
 
   /// 把会话的 `agent_type` 改成 [agentType]，**重新读取该行**并返回。

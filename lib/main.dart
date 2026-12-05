@@ -12,6 +12,7 @@ import 'models/message.dart';
 import 'models/session.dart';
 import 'models/tool_call_activity.dart';
 import 'services/agent.dart';
+import 'services/agent_runner.dart';
 import 'services/agent_config_resolver.dart';
 import 'services/agent_factory.dart';
 import 'services/agent_registry.dart';
@@ -296,7 +297,7 @@ class ChatScreenState extends State<ChatScreen> {
   ContextSnapshot? get contextSnapshot => _contextSnapshot;
 
   /// 当前会话的 Agent（没有会话时为 null）。
-  Agent? get _currentAgent =>
+  AgentRunner? get _currentAgent =>
       _currentId == null ? null : _agents.lookup(_currentId!);
 
   /// 当前会话（列表里那一行；没有当前会话时为 null）。
@@ -310,7 +311,7 @@ class ChatScreenState extends State<ChatScreen> {
   }
 
   /// 当前会话的运行实例（只读出口：实机与集成测试据此确认切换真的替换了对象）。
-  Agent? get currentAgent => _currentAgent;
+  AgentRunner? get currentAgent => _currentAgent;
 
   /// 当前会话是否正在切换 Agent 模板（只读出口，给测试与界面判断）。
   bool get isSwitchingTemplate => _switchingTemplate;
@@ -760,7 +761,7 @@ class ChatScreenState extends State<ChatScreen> {
   /// （`agent-group-chat` D16：堵死投影之外的第二条出口）。
   bool get _currentIsGroup => _currentSession?.isGroup ?? false;
 
-  Future<Agent?> _ensureAgentFor(Session session) async {
+  Future<AgentRunner?> _ensureAgentFor(Session session) async {
     if (session.isGroup) {
       debugPrint('[AliasAgent] 会话 "${session.id}" 是组会话（kind=group）：'
           '跳过单 Agent 实例创建/恢复（组视图在 web 端）');
@@ -919,6 +920,12 @@ class ChatScreenState extends State<ChatScreen> {
             entry.key: entry.value.discoveredAt,
         },
         availableTools: ToolCatalog.instance.names,
+        // change `add-external-harness-agent` 任务 9.5：Codex provider 的模板在桌面端
+        // 只读（提示去 web 管理屏编辑），避免按 HTTP 目录/密钥误判。
+        externalProviders: {
+          for (final entry in _templateController.config.providers.entries)
+            if (entry.value.isExternal) entry.key,
+        },
         onCancel: () => Navigator.of(dialogContext).pop(),
         onSave: (draft) async {
           final result = _templateController.save(draft);

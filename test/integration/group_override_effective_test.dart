@@ -7,6 +7,8 @@
 //   ③ 模型与窗口不被覆盖层改变。
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:alias_agent/services/agent.dart';
+
 import 'package:alias_agent/models/instance_overrides.dart';
 
 import 'group_harness.dart';
@@ -112,7 +114,7 @@ void main() {
         'thinkingEffort': 'max',
       }),
     );
-    final agent = harness.agents.lookup(member.handle)!;
+    final agent = harness.agents.lookup(member.handle)! as Agent;
     // ignore: avoid_print
     print('[OBS] model=${agent.config.model} window=${agent.config.maxContextTokens} '
         'template=${agent.agentTypeName}');

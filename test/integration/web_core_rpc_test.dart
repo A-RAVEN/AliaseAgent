@@ -16,6 +16,7 @@ import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/provider_config.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/message_repository.dart';
 import 'package:alias_agent/services/skills/skill_catalog_service.dart';
@@ -353,7 +354,7 @@ void main() {
 
         final agent = core.agents.lookup(session.id);
         _obs('实例模板 / summaryStoreOpen',
-            '${agent?.agentTypeName} / ${agent?.summaryStoreOpen}');
+            '${agent?.agentTypeName} / ${(agent as Agent?)?.summaryStoreOpen}');
         expect(agent, isNotNull);
         expect(agent!.agentTypeName, 'general');
         expect(agent.summaryStoreOpen, isTrue,

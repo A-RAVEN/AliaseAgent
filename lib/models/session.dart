@@ -104,6 +104,18 @@ class Session {
   /// 单会话行也带该列，但值不影响单 Agent 的任何行为。
   final String? ownerMemberId;
 
+  /// 外部 harness 的 native thread id（`sessions.external_thread_id`，可空；
+  /// change `add-external-harness-agent` D8 / schema v15）。
+  ///
+  /// `null` = 未启动过 / 内置种类；非空 = 该单聊会话的外部 thread（重启后用
+  /// `thread/resume` 续上）。它只对 provider `kind=codex` 的会话有意义。
+  final String? externalThreadId;
+
+  /// 外部 harness 的增量投递水位（`sessions.external_last_seq`，可空）。
+  ///
+  /// 只在外部 turn `turn/completed` 成功后推进；NULL 语义同 [externalThreadId]。
+  final int? externalLastSeq;
+
   const Session({
     required this.id,
     required this.title,
@@ -118,6 +130,8 @@ class Session {
     this.workspace,
     this.parallelEnabled = true,
     this.ownerMemberId,
+    this.externalThreadId,
+    this.externalLastSeq,
   }) : assert(
           kind == kindSingle || kind == kindGroup,
           'kind 只能是 single 或 group：收到 "$kind"',
@@ -157,6 +171,9 @@ class Session {
       workspace: row['workspace'] as String?,
       // 群主（v14）：缺列同样读成 null = 无群主（不猜）。
       ownerMemberId: row['owner_member_id'] as String?,
+      // 外部线程（v15）：缺列 / NULL 都读成 null = 未启动过 / 内置（不猜）。
+      externalThreadId: row['external_thread_id'] as String?,
+      externalLastSeq: row['external_last_seq'] as int?,
     );
   }
 
@@ -174,6 +191,8 @@ class Session {
         'workspace': workspace,
         'parallel_enabled': parallelEnabled ? 1 : 0,
         'owner_member_id': ownerMemberId,
+        'external_thread_id': externalThreadId,
+        'external_last_seq': externalLastSeq,
       };
 
   Session copyWith({
@@ -190,6 +209,10 @@ class Session {
     bool? parallelEnabled,
     String? ownerMemberId,
     bool clearOwnerMemberId = false,
+    String? externalThreadId,
+    int? externalLastSeq,
+    bool clearExternalThreadId = false,
+    bool clearExternalLastSeq = false,
   }) {
     return Session(
       id: id,
@@ -211,6 +234,13 @@ class Session {
       // 群主同理：`null` 与「不传」不可区分，取消群主要显式传 `clearOwnerMemberId: true`。
       ownerMemberId:
           clearOwnerMemberId ? null : (ownerMemberId ?? this.ownerMemberId),
+      // 外部线程状态同理：清空要在重建实例时发生，必须用显式开关表达。
+      externalThreadId: clearExternalThreadId
+          ? null
+          : (externalThreadId ?? this.externalThreadId),
+      externalLastSeq: clearExternalLastSeq
+          ? null
+          : (externalLastSeq ?? this.externalLastSeq),
     );
   }
 }

@@ -6,11 +6,16 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CODEX_HIDDEN_TEMPLATE_FIELDS,
+  defaultEffortForCatalogEntry,
+  effortOptionsForCatalogEntry,
   formatSwitchFailure,
+  isCodexProvider,
   parseAgentSwitchError,
   pickDefaultModel,
   providerDeletePayload,
   providerSavePayload,
+  providerSummaryText,
   templateSavePayload,
   wizardProviderPayload,
   wizardTemplatePayload,
@@ -239,5 +244,190 @@ describe('首启向导（3.5 / design D11）', () => {
     expect(payload.providers.magpie.base_url).toBe('http://127.0.0.1:3425');
     expect(payload.providers.magpie.api_key).toBe('k');
     expect(payload.providers.magpie.models).toEqual([{ id: 'm' }]);
+  });
+});
+
+describe('provider kind（change 任务 9.1：Codex provider）', () => {
+  it('HTTP provider 的保存 payload 逐字不变（不带 kind / codex 键）', () => {
+    const table = providerSavePayload({
+      existing: {
+        http: { baseUrl: 'https://api.example.test', hasApiKey: true },
+      },
+      draft: {
+        originalName: 'http',
+        name: 'http',
+        baseUrl: 'https://api.example.test',
+        apiKey: '',
+        kind: 'http',
+      },
+    });
+    console.log('[Codex provider] HTTP payload', JSON.stringify(table));
+    expect(table.http).toEqual({ base_url: 'https://api.example.test' });
+    expect(table.http.kind).toBeUndefined();
+  });
+
+  it('新建 Codex provider：写 kind/command/超时，不写 base_url/api_key', () => {
+    const table = providerSavePayload({
+      existing: {
+        old: { baseUrl: 'https://a.example', hasApiKey: true },
+      },
+      draft: {
+        originalName: null,
+        name: 'codex-local',
+        baseUrl: '',
+        apiKey: '',
+        kind: 'codex',
+        command: 'C:\\tools\\codex.exe',
+        startupTimeoutMs: '12000',
+        shutdownTimeoutMs: '800',
+      },
+    });
+    console.log('[Codex provider] payload', JSON.stringify(table));
+    expect(table.old).toEqual({ base_url: 'https://a.example' });
+    expect(table['codex-local']).toEqual({
+      kind: 'codex',
+      command: 'C:\\tools\\codex.exe',
+      startup_timeout_ms: 12000,
+      shutdown_timeout_ms: 800,
+    });
+    expect(table['codex-local'].base_url).toBeUndefined();
+    expect(table['codex-local'].api_key).toBeUndefined();
+  });
+
+  it('保留既有 Codex provider 的 kind/command/超时（编辑其它 provider 时不降级成 HTTP）', () => {
+    const table = providerSavePayload({
+      existing: {
+        'codex-local': {
+          baseUrl: '',
+          hasApiKey: false,
+          kind: 'codex',
+          command: 'D:\\codex.exe',
+          startupTimeoutMs: 3000,
+          shutdownTimeoutMs: 700,
+        },
+      },
+      draft: {
+        originalName: null,
+        name: 'new-http',
+        baseUrl: 'https://b.example',
+        apiKey: 'sk-b',
+        kind: 'http',
+      },
+    });
+    console.log('[Codex provider] 保留既有', JSON.stringify(table));
+    expect(table['codex-local']).toEqual({
+      kind: 'codex',
+      command: 'D:\\codex.exe',
+      startup_timeout_ms: 3000,
+      shutdown_timeout_ms: 700,
+    });
+    expect(table['new-http']).toEqual({
+      base_url: 'https://b.example',
+      api_key: 'sk-b',
+    });
+  });
+
+  it('删除 provider 时其余 Codex 条目仍按 Codex 写回（不丢 kind）', () => {
+    const table = providerDeletePayload(
+      {
+        http: { baseUrl: 'https://a.example', hasApiKey: true },
+        'codex-local': { baseUrl: '', hasApiKey: false, kind: 'codex' },
+      },
+      'http',
+    );
+    expect(table['codex-local']).toEqual({ kind: 'codex' });
+    expect(table.http).toBeUndefined();
+  });
+
+  it('列表摘要：Codex 不显示网关/密钥，显示命令与超时缺省', () => {
+    expect(isCodexProvider({ kind: 'codex' })).toBe(true);
+    expect(isCodexProvider({ kind: '' })).toBe(false);
+    expect(isCodexProvider({})).toBe(false);
+    const text = providerSummaryText({
+      kind: 'codex',
+      command: null,
+      models: [],
+      discoveredAt: null,
+    });
+    console.log('[Codex provider] 摘要', text);
+    expect(text).toContain('Codex');
+    expect(text).toContain('自动发现');
+    expect(text).toContain('60000');
+    expect(text).toContain('5000');
+    expect(text).not.toContain('密钥');
+  });
+
+  it('非法超时可归因（不静默当成缺省）', () => {
+    expect(() =>
+      providerSavePayload({
+        existing: {},
+        draft: {
+          originalName: null,
+          name: 'codex-bad',
+          baseUrl: '',
+          apiKey: '',
+          kind: 'codex',
+          startupTimeoutMs: '0',
+        },
+      }),
+    ).toThrow(/启动超时/);
+  });
+});
+
+describe('模板编辑器：provider 驱动的模型与档位（change 任务 9.2）', () => {
+  it('档位选项来自目录条目；缺省预选 default_reasoning_effort', () => {
+    const entry = {
+      id: 'gpt',
+      supported_reasoning_levels: [
+        { effort: 'low' },
+        { effort: 'high' },
+        { effort: 'ultra' },
+      ],
+      default_reasoning_effort: 'high',
+    };
+    console.log('[模板档位]', JSON.stringify(entry));
+    expect(effortOptionsForCatalogEntry(entry, ['low', 'medium'])).toEqual([
+      'low',
+      'high',
+      'ultra',
+    ]);
+    expect(defaultEffortForCatalogEntry(entry, ['low'])).toBe('high');
+    // 目录缺失 ⇒ 回退本产品既有档位（不发明空列表）。
+    expect(effortOptionsForCatalogEntry(undefined, ['low', 'high'])).toEqual([
+      'low',
+      'high',
+    ]);
+    expect(defaultEffortForCatalogEntry(undefined, ['low', 'high'])).toBe('low');
+  });
+
+  it('Codex provider 下隐藏模态/窗口/压缩控件，但工具保留（与内置同语义）', () => {
+    expect([...CODEX_HIDDEN_TEMPLATE_FIELDS]).toEqual([
+      'inputModalities',
+      'maxContextTokens',
+      'compactionThresholdPercent',
+      'compactionWaitThresholdPercent',
+    ]);
+    expect([...CODEX_HIDDEN_TEMPLATE_FIELDS]).not.toContain('tools');
+  });
+
+  it('template.save payload 仍然不带模板级 kind，且 Codex 模板保留 provider/model', () => {
+    const payload = templateSavePayload({
+      originalName: null,
+      name: 'codex-writer',
+      provider: 'codex-local',
+      model: 'gpt-6.2-sol',
+      thinkingEffort: 'ultra',
+      systemPrompt: '你是写作者',
+      tools: [],
+      maxContextTokens: '',
+      inputModalities: ['text'],
+      compactionThresholdPercent: '',
+      compactionWaitThresholdPercent: '',
+    });
+    console.log('[模板 payload]', JSON.stringify(payload));
+    expect(payload.provider).toBe('codex-local');
+    expect(payload.model).toBe('gpt-6.2-sol');
+    expect(payload.thinkingEffort).toBe('ultra');
+    expect('kind' in payload).toBe(false);
   });
 });

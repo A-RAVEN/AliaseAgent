@@ -156,13 +156,49 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 
 > 上面的 `max_context_tokens` 是**可选的覆盖值**：不写就以网关目录的 `context_window` 为准；写小了也不会生效（目录优先，只会多一行"覆盖值被忽略"的日志）。真正需要它的场合只有一个：这个 Provider 没探测过、或目录里没有这个模型。
 
+### Codex 型 Provider（外部 harness）
+
+把 Codex 这类**外部 agent harness** 当成一种特殊 provider：用 `kind: "codex"` 的 provider 建普通模板，模板仍按 provider 名字引用（模板侧没有新字段）。它不需要 `api_key` / `base_url`；模型与思考档位来自 Codex 自己（`model/list`，失败时回退 `~/.codex/models_cache.json`）。完整用法、限制与失败症状见 [外部 harness agent](external-harness-agent.md)。
+
+```json
+{
+  "version": 1,
+  "providers": {
+    "codex-local": {
+      "kind": "codex",
+      "command": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_2p2nqsd0c76g0\\app\\resources\\codex.exe",
+      "startup_timeout_ms": 60000,
+      "shutdown_timeout_ms": 5000,
+      "models": [
+        {"id": "gpt-6.2-sol", "display_name": "GPT 6.2 Sol", "modalities": {"input": ["text"], "output": ["text"]}, "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}], "default_reasoning_effort": "high"}
+      ],
+      "discovered_at": "2026-12-04T00:00:00.000Z"
+    }
+  },
+  "agent_types": {
+    "codex-writer": {
+      "provider": "codex-local",
+      "model": "gpt-6.2-sol",
+      "thinking_effort": "high",
+      "system_prompt": "你是一名严谨的技术写作者。"
+    }
+  }
+}
+```
+
+> 上面的 `command` 只是**示例**：MSIX 商店包的 `InstallLocation` 含版本号，商店一更新就变；产品**不会**写死它 —— 不写这个键时每次启动现解析。只有想指定自己的安装路径时才写 `command`。
+
 | 键 | 在哪一层 | 含义 | 不写会怎样 |
 |---|---|---|---|
 | `version` | 顶层 | 配置格式版本，目前是 `1` | 按 `1` 处理 |
 | `providers` | 顶层 | 供应商表，键名随便起（上面用了 `magpie`） | 没有可用供应商，发消息会报错 |
-| `api_key` | 每个供应商 | 模型服务的 key | 必填，缺了会报数据结构错误 |
-| `base_url` | 每个供应商 | 服务地址 | 空字符串 |
-| `models` | 每个供应商 | 模型目录快照：上一次"探测"从网关 `GET /v1/models` 取回的条目数组；没探测过就不写这个键（按空目录读） | 空目录（`Providers` 页显示"未探测"） |
+| `kind` | 每个供应商 | 供应商类型。**不写 / 空串 = HTTP provider**（走网关地址 + 密钥）；`codex` = 外部 Codex harness（Codex CLI 在自己的进程里跑，不用网关地址与密钥）。其它非空值会在保存 / 配置校验 / 候选预检三处被**可归因拒绝**并列出当前支持的类型（`codex`），不会被静默当成 HTTP | HTTP provider |
+| `command` | Codex provider | Codex CLI 的可执行文件（可选）。**显式配置优先**；不写（或写 `codex`）时走自动发现链：PATH → MSIX 商店包（`Get-AppxPackage -Name OpenAI.Codex` → `<InstallLocation>\app\resources\codex.exe`）→ npm 全局 → 版本管理器 shim（volta / fnm / scoop），每个候选都要 `--version` 成功才采纳。MSIX 的安装路径随商店更新变化，**每次启动现解析、不写死版本目录**。对 HTTP provider 不适用（出现时只忽略并留一行日志） | 自动发现 |
+| `startup_timeout_ms` | Codex provider | 启动 / 握手等待上限（毫秒）。缺失或非法（非整数 / 越界）回落 `60000` 并留一行日志；范围 `1000..600000`。缺省与范围复用 `lib/models/mcp_config.dart` 里 MCP 连接的既有常量（`kMcpDefaultConnectTimeoutMs` 等），不另编数字。对 HTTP provider 不适用 | `60000` |
+| `shutdown_timeout_ms` | Codex provider | 关闭外部进程与等待取消中断的上限（毫秒）。缺失或非法回落 `5000` 并留一行日志；范围 `100..60000`。缺省与范围复用 `kMcpDefaultShutdownTimeoutMs` 等 MCP 关闭常量。对 HTTP provider 不适用 | `5000` |
+| `api_key` | 每个 HTTP provider | 模型服务的 key | HTTP provider 必填，缺了会报数据结构错误；Codex provider 不需要（也不写回） |
+| `base_url` | 每个 HTTP provider | 服务地址 | HTTP provider 空字符串；Codex provider 不需要（也不写回） |
+| `models` | 每个供应商 | 模型目录快照：HTTP provider 来自上一次"探测"从网关 `GET /v1/models` 取回的条目数组；Codex provider 来自 `model/list`（失败回退 `~/.codex/models_cache.json`）。没探测过就不写这个键（按空目录读） | 空目录（`Providers` 页显示"未探测"） |
 | `discovered_at` | 每个供应商 | 上一次探测成功的时刻（UTC ISO 8601）；没探测过就不写这个键 | 从未探测 |
 | `agent_types` | 顶层 | agent 模板表；每个会话按自己保存的模板名选一个（历史会话没有记录时用 `general`）。每个会话用的模板名保存在数据库 `sessions.agent_type` 列里 | 会话引用的模板不存在时，创建 Agent 失败并显示模板名，不会悄悄改用 `general` |
 | `provider` | 每个 agent | 用哪个供应商（对应 `providers` 里的键名） | 必填；引用了未定义的 provider 会拒绝创建实例 |

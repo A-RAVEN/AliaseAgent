@@ -156,7 +156,8 @@ void main() {
             'parallel=${row['parallel_enabled']} '
             'reactions=${row['reactions_enabled']} '
             'max=${row['max_reaction_rounds']} workspace=${row['workspace']}'));
-    expect(version, 14, reason: 'schema 版本必须从 13 升到 14');
+    expect(version, 15,
+        reason: 'schema 版本必须从 13 升到 15（v14 群主列 + v15 四列 external 线程状态）');
     expect(names, contains('owner_member_id'));
 
     final column = cols.firstWhere((row) => row['name'] == 'owner_member_id');
@@ -181,14 +182,14 @@ void main() {
     expect(serializeSession(Session.fromRow(groupRow))['ownerMemberId'], isNull,
         reason: 'group.list / session.list 的 JSON 必须带 ownerMemberId=null');
 
-    // 二次打开：版本仍是 14、不重复迁移（重复 ADD COLUMN 会抛 duplicate column）。
+    // 二次打开：版本仍是 15、不重复迁移（重复 ADD COLUMN 会抛 duplicate column）。
     await DatabaseService.close();
     await DatabaseService.openAt(tempDir.path);
     final reopened = await DatabaseService.database;
     final reopenedVersion = await reopened.getVersion();
     final reopenedRows = await reopened.query('sessions', orderBy: 'id');
     _obs('二次打开 version / 行数', '$reopenedVersion / ${reopenedRows.length}');
-    expect(reopenedVersion, 14);
+    expect(reopenedVersion, 15);
     expect(reopenedRows.length, 2);
     expect(
         reopenedRows.firstWhere((row) => row['id'] == 'v13-group')

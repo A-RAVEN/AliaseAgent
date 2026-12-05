@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../models/session.dart';
 import 'agent.dart';
+import 'agent_runner.dart';
 import 'agent_config_resolver.dart';
 import 'agent_factory.dart';
 import 'session_repository.dart';
@@ -57,19 +58,19 @@ class AgentSessionController {
   AgentSessionController({
     required this.factory,
     required this.sessionRepo,
-    Future<void> Function(Agent agent)? retireAgent,
+    Future<void> Function(AgentRunner agent)? retireAgent,
   }) : _retireAgent = retireAgent ?? _defaultRetire;
 
   final AgentFactory factory;
   final SessionRepository sessionRepo;
 
   /// 退役动作。生产路径就是 [Agent.retire]；测试用它注入退役失败。
-  final Future<void> Function(Agent agent) _retireAgent;
+  final Future<void> Function(AgentRunner agent) _retireAgent;
 
-  static Future<void> _defaultRetire(Agent agent) => agent.retire();
+  static Future<void> _defaultRetire(AgentRunner agent) => agent.retire();
 
   /// 正在切换的 Session → 切换 Future。
-  final Map<String, Future<Agent>> _switching = {};
+  final Map<String, Future<AgentRunner>> _switching = {};
 
   /// 正在删除的 Session（此期间拒绝切换）。
   final Set<String> _deleting = {};
@@ -78,7 +79,7 @@ class AgentSessionController {
 
   bool isDeleting(String sessionId) => _deleting.contains(sessionId);
 
-  Agent? agentFor(String sessionId) => factory.registry.lookup(sessionId);
+  AgentRunner? agentFor(String sessionId) => factory.registry.lookup(sessionId);
 
   /// 该 Session 是否有一个切换正在进行（界面据此禁用发送）。
   bool isSwitchInProgress(String sessionId) => _switching.containsKey(sessionId);
@@ -89,27 +90,27 @@ class AgentSessionController {
   /// 新实例靠它把消息送到聊天区；传默认空回调会让切换后的回复看不见。
   ///
   /// 失败抛 [AgentSwitchException]：`stage` 指出卡在哪一步，`candidateName` 是候选名。
-  Future<Agent> switchTemplate(
+  Future<AgentRunner> switchTemplate(
     Session session,
     String candidateName, {
     required AgentCallbacks callbacks,
   }) {
     final sessionId = session.id;
     if (_deleting.contains(sessionId)) {
-      return Future<Agent>.error(AgentSwitchException(
+      return Future<AgentRunner>.error(AgentSwitchException(
         stage: AgentSwitchStage.deleting,
         candidateName: candidateName,
         message: '会话 "$sessionId" 正在删除：拒绝切换模板。',
       ));
     }
     if (_switching.containsKey(sessionId)) {
-      return Future<Agent>.error(AgentSwitchException(
+      return Future<AgentRunner>.error(AgentSwitchException(
         stage: AgentSwitchStage.busy,
         candidateName: candidateName,
         message: '会话 "$sessionId" 已经有一个切换正在进行：拒绝重复切换。',
       ));
     }
-    final completer = Completer<Agent>();
+    final completer = Completer<AgentRunner>();
     final tracked = completer.future;
     // 先同步登记，再开始异步工作：这样同一帧里的第二个切换会看到"已在切换"。
     _switching[sessionId] = tracked;
@@ -124,7 +125,7 @@ class AgentSessionController {
     Session session,
     String candidateName,
     AgentCallbacks callbacks,
-    Completer<Agent> completer,
+    Completer<AgentRunner> completer,
   ) async {
     try {
       // ① 候选名与当前相同：无需操作（实例已在则直接返回；没有才补建一个）。
@@ -175,6 +176,20 @@ class AgentSessionController {
       try {
         await sessionRepo.updateAgentType(session.id, candidateName);
         reread = await sessionRepo.get(session.id);
+        // change `add-external-harness-agent` 任务 7.5：切到 / 切离 Codex provider
+        // 都是换了执行形态 ⇒ 旧外部 thread 不再被引用，清空持久状态（下一次从
+        // bootstrap 开始）。只动这两列；同一模板的普通轮不清。
+        final wasExternal =
+            factory.templateUsesExternalProvider(session.agentType);
+        final willBeExternal =
+            factory.templateUsesExternalProvider(candidateName);
+        if (wasExternal || willBeExternal) {
+          await sessionRepo.updateExternalState(
+            session.id,
+            threadId: null,
+            lastSeq: null,
+          );
+        }
       } catch (e) {
         throw AgentSwitchException(
           stage: AgentSwitchStage.persist,
@@ -198,7 +213,7 @@ class AgentSessionController {
       }
 
       // ⑤ 用重读后的 Session 与**该 Session 的界面回调**创建新实例。
-      Agent agent;
+      AgentRunner agent;
       try {
         agent = await factory.create(reread, callbacks: callbacks);
       } catch (e) {

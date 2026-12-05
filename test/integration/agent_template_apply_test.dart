@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:alias_agent/main.dart';
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/session.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/agent_template_controller.dart';
@@ -137,7 +138,7 @@ void main() {
 
   test('保存后新实例用新配置；运行中的实例保持旧配置；完整配置可读回', () async {
     final f = factory();
-    final running = await f.create(session('s1'));
+    final running = (await f.create(session('s1'))) as Agent;
     final before = running.config;
     sidecar.queueChunk('旧回复');
     sidecar.queueDone();
@@ -180,7 +181,7 @@ void main() {
         reason: 'D7：推理强度从下一条消息起对运行中对话生效');
 
     // 2）之后创建的实例用新配置，未编辑字段仍保留原值。
-    final later = await f.create(session('s2'));
+    final later = (await f.create(session('s2'))) as Agent;
     // ignore: avoid_print
     print('  [OBS] 保存后新实例：model=${later.config.model} '
         'effort=${later.config.thinkingEffort} window=${later.config.maxContextTokens} '

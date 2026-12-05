@@ -160,10 +160,10 @@ void main() {
         summaryStoreOpen: () => false,
       );
 
-  Future<Agent> buildAgent(String id) async => buildFactory().create(
+  Future<Agent> buildAgent(String id) async => (await buildFactory().create(
         session(id),
         callbacks: AgentCallbacks(onToolResult: activities.add),
-      );
+      )) as Agent;
 
   List<String> sentToolNames() {
     final tools = jsonDecode(sidecar.lastToolsJson ?? '[]') as List<dynamic>;
@@ -303,11 +303,11 @@ void main() {
 
     final factory = buildFactory();
     final runner = SubagentRunner(factory: () => factory, sidecar: sidecar);
-    final parent = await factory.create(
+    final parent = (await factory.create(
       session('s6'),
       callbacks: AgentCallbacks(onToolResult: activities.add),
       child: null,
-    );
+    )) as Agent;
     final subResult = await runner.run(
         parent: parent, input: <String, dynamic>{'task': '子任务'});
     _obs('子运行结果', subResult);
@@ -348,7 +348,7 @@ void main() {
       workspace: Directory.current.path,
       viewLoader: GroupViewLoader(groupId: 'g1', messageRepo: msgRepo),
     );
-    final memberNames = namesOf(member);
+    final memberNames = namesOf(member as Agent);
     _obs('群成员的工具名', memberNames);
     expect(memberNames, contains('read_file'));
     expect(memberNames, isNot(contains('write_file')),

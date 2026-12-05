@@ -214,6 +214,9 @@ const _otherCodeNames = <String, String>{
   // 状态都由 group_reaction.dart / group_service.dart 产生；用户文档讲「怎么沉默」时
   // 会用反引号写出它们。
   'group_react': 'lib/services/group_reaction.dart',
+  // 外部 harness 的 CLI 名（change dd-external-harness-agent 10.5）：用户文档用
+  // 反引号写它；产品代码里的发现链真实存在这个可执行文件名。
+  'codex': 'lib/services/external/codex_locator.dart',
   'missing_group_react': 'lib/services/group_reaction.dart',
   'invalid_group_react': 'lib/services/group_reaction.dart',
   'message': 'lib/services/group_reaction.dart',

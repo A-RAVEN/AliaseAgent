@@ -23,6 +23,13 @@ class GroupMember {
 
   final int createdAt;
 
+  /// 外部 harness 的 native thread id（`group_members.external_thread_id`，可空；
+  /// change `add-external-harness-agent` D8 / schema v15）。NULL = 未启动过 / 内置。
+  final String? externalThreadId;
+
+  /// 外部 harness 的增量投递水位（`group_members.external_last_seq`，可空）。
+  final int? externalLastSeq;
+
   const GroupMember({
     required this.id,
     required this.groupSessionId,
@@ -31,6 +38,8 @@ class GroupMember {
     this.overridesJson,
     this.removedAt,
     required this.createdAt,
+    this.externalThreadId,
+    this.externalLastSeq,
   });
 
   bool get isRemoved => removedAt != null;
@@ -47,6 +56,9 @@ class GroupMember {
         overridesJson: row['overrides_json'] as String?,
         removedAt: row['removed_at'] as int?,
         createdAt: row['created_at'] as int,
+        // 缺列（旧库 / 手工夹具）与 NULL 都读成 null = 未启动过 / 内置。
+        externalThreadId: row['external_thread_id'] as String?,
+        externalLastSeq: row['external_last_seq'] as int?,
       );
 
   Map<String, dynamic> toRow() => {
@@ -57,6 +69,8 @@ class GroupMember {
         'overrides_json': overridesJson,
         'removed_at': removedAt,
         'created_at': createdAt,
+        'external_thread_id': externalThreadId,
+        'external_last_seq': externalLastSeq,
       };
 
   GroupMember copyWith({
@@ -65,6 +79,10 @@ class GroupMember {
     String? overridesJson,
     bool clearOverrides = false,
     int? removedAt,
+    String? externalThreadId,
+    int? externalLastSeq,
+    bool clearExternalThreadId = false,
+    bool clearExternalLastSeq = false,
   }) =>
       GroupMember(
         id: id,
@@ -75,6 +93,12 @@ class GroupMember {
             clearOverrides ? null : (overridesJson ?? this.overridesJson),
         removedAt: removedAt ?? this.removedAt,
         createdAt: createdAt,
+        externalThreadId: clearExternalThreadId
+            ? null
+            : (externalThreadId ?? this.externalThreadId),
+        externalLastSeq: clearExternalLastSeq
+            ? null
+            : (externalLastSeq ?? this.externalLastSeq),
       );
 
   /// 成员实例的**专属句柄**（sidecar 上下文键 + 注册表键 + 取消目标）。

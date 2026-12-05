@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/group_member.dart';
 import 'database_service.dart';
+import 'external/external_thread_state.dart';
 
 /// 成员名冲突 / 空名：可归因，且**不做任何改动**（不静默改名、不留半行数据）。
 class GroupMemberNameConflictException implements Exception {
@@ -186,8 +187,34 @@ class GroupMemberRepository {
     return updated;
   }
 
-  /// 软删：写 `removed_at`，行与历史一律保留（同名重建因此是新 id）。
+  /// 原地写外部线程状态（`group_members.external_thread_id` /
+  /// `external_last_seq`，change `add-external-harness-agent` D8 / 任务 2.3）。
   ///
+  /// 语义与 `SessionRepository.updateExternalState` 完全一致：两参数都为 `null` = 清空
+  /// （成员改模板 / 覆盖层重建实例 ⇒ 新 thread + bootstrap）；**核对恰好一行**，0 行
+  /// 显式抛 [ExternalStateUpdateException]。只写这两列。
+  Future<void> updateExternalState(
+    String memberId, {
+    required String? threadId,
+    required int? lastSeq,
+  }) async {
+    final db = await DatabaseService.database;
+    final updated = await db.update(
+      'group_members',
+      {'external_thread_id': threadId, 'external_last_seq': lastSeq},
+      where: 'id = ?',
+      whereArgs: [memberId],
+    );
+    if (updated != 1) {
+      throw ExternalStateUpdateException(
+        table: 'group_members',
+        id: memberId,
+        updatedRows: updated,
+      );
+    }
+  }
+
+  /// 软删：写 `removed_at`，行与历史一律保留（同名重建因此是新 id）。  ///
   /// change `group-smart-routing` D6 ①：组的**群主清空下沉到这里**——与软删在**同一个
   /// 事务**内执行，覆盖全部软删路径（`removeMember` 正常路径 + `addMember` 建实例失败
   /// 的回滚路径），不留"指向已移除成员"的悬空群主。条件 `owner_member_id = ?` 保证

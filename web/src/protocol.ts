@@ -108,6 +108,10 @@ export interface CatalogEntry {
   display_name?: string;
   context_window?: number | null;
   modalities?: { input?: string[] };
+  /** Codex 目录：支持的推理档位（`[{effort}]`）。 */
+  supported_reasoning_levels?: { effort?: string }[];
+  /** Codex 目录：默认档位（`default_reasoning_effort`，没有则缺省）。 */
+  default_reasoning_effort?: string;
 }
 
 /** 浏览器截图配置块（change `browser-headless-panel`；`config.get` 的顶层 `browser`）。 */
@@ -126,6 +130,11 @@ export interface ConfigGetResult {
     {
       baseUrl?: string;
       hasApiKey?: boolean;
+      /** HTTP provider 缺席/空 = HTTP；`codex` = 外部 Codex harness。 */
+      kind?: string;
+      command?: string | null;
+      startupTimeoutMs?: number;
+      shutdownTimeoutMs?: number;
       models?: CatalogEntry[];
       discoveredAt?: string | null;
     }
@@ -545,6 +554,8 @@ export interface EffectiveMemberConfig {
   model?: string;
   maxContextTokens?: number;
   error?: string;
+  /** 外部 harness 成员：provider 类型（`codex`）；此时不声称本产品工具/窗口。 */
+  providerKind?: string;
 }
 
 export interface GroupMemberSummary {
@@ -690,6 +701,10 @@ export interface GroupViewResult {
   groupId: string;
   memberId: string;
   snapshot: SnapshotEventData | null;
+  /** 外部 harness 成员：true = 本视图是外部占位（无快照、不画环）。 */
+  external?: boolean;
+  /** 外部占位的可读说明（核心给同一句，web 不复制文案）。 */
+  note?: string;
 }
 
 /** `agent.cancel` 在组会话上的结果形状。 */

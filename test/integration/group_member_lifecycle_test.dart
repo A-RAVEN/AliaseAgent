@@ -7,6 +7,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alias_agent/models/instance_overrides.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/group_member_context.dart';
 import 'package:alias_agent/services/group_prompts.dart';
 
@@ -26,7 +27,7 @@ void main() {
       }),
     );
 
-    final agent = harness.agents.lookup(member.handle);
+    final agent = harness.agents.lookup(member.handle) as Agent?;
     // ignore: avoid_print
     print('[OBS] 实例=${agent != null} handle=${member.handle} '
         'tools=${agent?.config.tools} effort=${agent?.config.thinkingEffort}');
@@ -58,7 +59,7 @@ void main() {
     expect(harness.support.sidecar.disposeContextCalls,
         isNot(contains(member.handle)),
         reason: '回合结束不销毁上下文');
-    expect(after!.config.systemPrompt, contains(kGroupMemberRolePrompt));
+    expect((after as Agent?)!.config.systemPrompt, contains(kGroupMemberRolePrompt));
     await harness.dispose();
   });
 

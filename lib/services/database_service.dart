@@ -14,7 +14,12 @@ class DatabaseService {
   ///
   /// change `group-smart-routing`：v13 → v14 只加 `sessions.owner_member_id TEXT`
   /// （组群主成员 id；可空、无回填，NULL = 无群主 = 既有「全员可反应」行为）。
-  static const _schemaVersion = 14;
+  ///
+  /// change `add-external-harness-agent`：v14 → v15 加四列（全部可空、无回填）：
+  /// `sessions.external_thread_id` / `sessions.external_last_seq` /
+  /// `group_members.external_thread_id` / `group_members.external_last_seq`
+  /// （外部 harness 的 native thread 与增量投递水位；NULL = 未启动过 / 内置）。
+  static const _schemaVersion = 15;
   static Database? _db;
 
   /// Whether a database is currently open. Compaction-tree persistence
@@ -78,7 +83,9 @@ class DatabaseService {
         max_reaction_rounds INTEGER,
         workspace TEXT,
         parallel_enabled INTEGER NOT NULL DEFAULT 0,
-        owner_member_id TEXT
+        owner_member_id TEXT,
+        external_thread_id TEXT,
+        external_last_seq INTEGER
       )
     ''');
     await db.execute('''
@@ -123,7 +130,9 @@ class DatabaseService {
         template_name TEXT NOT NULL,
         overrides_json TEXT,
         removed_at INTEGER,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        external_thread_id TEXT,
+        external_last_seq INTEGER
       )
     ''');
     await db.execute(
@@ -299,6 +308,31 @@ class DatabaseService {
       // 只加**可空**列，既有行保持 NULL（= 无群主 = 编排未开启，行为与引入前逐字一致）；
       // **不回填**任何猜测值（谁当群主是用户的选择，不是迁移能拍的）。不删行、不改既有列。
       await db.execute('ALTER TABLE sessions ADD COLUMN owner_member_id TEXT');
+    }
+    if (oldV <= 14) {
+      // v14 → v15：外部 harness 的 native thread 与增量水位（change
+      // `add-external-harness-agent` D8）。四列全部**可空、无回填**；NULL 的语义是
+      // 「未启动过 / 内置种类」，迁移不猜值、不删行、不改既有列。
+      //
+      // 从非常老的库（v8 及更早）升上来时，上面的 `oldV <= 8` 分支已经用**当前**的
+      // `_createGroupMembers` 建过 group_members（它现在带这两列）—— 所以逐列检查
+      // 「已存在就跳过」，避免 duplicate column（同一路径也保证幂等）。
+      Future<void> addIfMissing(String table, String column, String type) async {
+        // 手工夹具 / 极老库可能根本没有这张表：没有表就跳过（不制造空表）。
+        final tableExists = (await db.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                [table]))
+            .isNotEmpty;
+        if (!tableExists) return;
+        final cols = await db.rawQuery('PRAGMA table_info($table)');
+        if (cols.any((row) => row['name'] == column)) return;
+        await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+      }
+
+      await addIfMissing('sessions', 'external_thread_id', 'TEXT');
+      await addIfMissing('sessions', 'external_last_seq', 'INTEGER');
+      await addIfMissing('group_members', 'external_thread_id', 'TEXT');
+      await addIfMissing('group_members', 'external_last_seq', 'INTEGER');
     }
     if (oldV < 1 || oldV > _schemaVersion) {
       await db.execute('DROP TABLE IF EXISTS messages');

@@ -1,0 +1,184 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:alias_agent/models/group_member.dart';
+import 'package:alias_agent/services/group_router.dart';
+
+import 'helpers/external_group_harness.dart';
+
+/// 外部成员担任群主（change `add-external-harness-agent` 任务 14.4 / design D3）。
+///
+/// 真无头核心 + 真 WS + 假 sidecar + 假 App Server：外部群主的合并轮由 runner 执行，
+/// `group_route` 经 MCP 桥交卷；名字收窄 / 自提名过滤 / 波次屏障 / 预算全部复用
+/// `group_service` 既有逻辑。交卷纪律与 `group_react` 同款。
+void main() {
+  late ExternalGroupHarness harness;
+
+  tearDown(() async {
+    await harness.stop();
+  });
+
+  void obs(String line) {
+    // ignore: avoid_print
+    print('  [OBS] $line');
+  }
+
+  Future<({String groupId, String externalId, String builtinId})> buildGroup({
+    required String script,
+    String routeMembers = '内置',
+    bool parallel = false,
+    int maxRounds = 1,
+  }) async {
+    harness = await ExternalGroupHarness.start(
+      reactScript: script,
+      parallel: parallel,
+      extraEnv: [
+        'set FAKE_CODEX_ROUTE_MEMBERS_B64=${base64Encode(utf8.encode(routeMembers))}',
+      ],
+    );
+    final groupId = await harness.createGroup(
+      title: '外部群主组',
+      reactionsEnabled: true,
+      maxRounds: maxRounds,
+      parallelEnabled: parallel,
+    );
+    final externalId =
+        await harness.addMember(groupId, '外部', templateName: 'external');
+    final builtinId = await harness.addMember(groupId, '内置');
+    final updated = await harness.ws.request('group.update', {
+      'groupId': groupId,
+      'ownerMemberId': externalId,
+    });
+    obs('group.update owner=${updated['result']} error=${updated['error']}');
+    expect(updated['error'], isNull,
+        reason: '外部成员与内置成员同语义：可被设为群主（2026-12-05 用户裁定）');
+    final group = ((updated['result'] as Map)['group'] as Map);
+    expect(group['ownerMemberId'], externalId);
+    return (groupId: groupId, externalId: externalId, builtinId: builtinId);
+  }
+
+  void queueBuiltinReply(String groupId, String builtinId, String message) {
+    final handle = GroupMember.memberHandle(groupId, builtinId);
+    harness.sidecar
+      ..queueGroupReactFor(handle, pass: false, message: message)
+      ..queueDoneFor(handle);
+  }
+
+  test('外部群主主持一轮：group_route 收窄成员起跑、波次顺序与公开行正确', () async {
+    final ids = await buildGroup(
+      script: 'route',
+      routeMembers: '外部,内置', // 写自己必须被过滤
+    );
+    queueBuiltinReply(ids.groupId, ids.builtinId, '内置接话');
+    await harness.ws.request(
+        'group.send', {'groupId': ids.groupId, 'text': '大家开会'});
+    final chain = await harness.waitForChain(ids.groupId);
+    final steps = (chain['steps'] as List).cast<Map>();
+    obs('链=${chain['status']} steps='
+        '${steps.map((s) => '${s['memberId']}/${s['status']}/${s['source']}').toList()}');
+    expect(chain['status'], 'completed');
+    expect(steps, hasLength(2));
+
+    // 波次顺序：群主先交卷（replied），被选中的内置成员随后 replied。
+    expect(steps[0]['memberId'], ids.externalId);
+    expect(steps[0]['status'], 'replied');
+    expect(steps[1]['memberId'], ids.builtinId);
+    expect(steps[1]['status'], 'replied');
+
+    final decisions = (chain['routingDecisions'] as List).cast<Map>();
+    obs('routingDecisions=$decisions');
+    expect(decisions, hasLength(1));
+    expect(decisions.single['ownerMemberId'], ids.externalId);
+    expect((decisions.single['selectedMemberIds'] as List), [ids.builtinId],
+        reason: '自提名（外部）必须被过滤，只选中内置成员');
+    expect(decisions.single['fallback'], isFalse);
+
+    final messages = (await harness.ws.request('message.query', {
+      'sessionId': ids.groupId,
+      'pageSize': 100,
+    }))['result'] as Map;
+    final rows = (messages['messages'] as List).cast<Map>();
+    final publicAssistant = rows
+        .where((m) => m['role'] == 'assistant' && m['visibility'] == 'public')
+        .toList();
+    obs('公开回复=${publicAssistant.map((m) => '${m['author']}/"${m['content']}"').toList()}');
+    expect(publicAssistant, hasLength(2));
+    expect(publicAssistant.first['author'], ids.externalId);
+    expect(publicAssistant.first['content'], '第 1 轮群主发言');
+    expect(publicAssistant.last['author'], ids.builtinId);
+    expect(publicAssistant.last['content'], '内置接话');
+
+    // 合并轮 turn 输入 = 路由纪律段 + 群名册（含自己），与内置同语义。
+    final inputs = harness.turnInputs();
+    obs('turn 输入首段=${inputs.first.split('\n').take(3).toList()}');
+    expect(inputs.first, contains(kGroupRouteInstruction));
+    expect(inputs.first, contains('本群成员：外部、内置。'));
+    expect(inputs.first, contains('你是「外部」。'));
+    expect(inputs.first, contains('大家开会'));
+  });
+
+  test('非法 group_route 回 isError；提醒 turn 恰为「请以 group_route 收尾。」后合法交卷',
+      () async {
+    final ids = await buildGroup(script: 'route-invalid;route');
+    queueBuiltinReply(ids.groupId, ids.builtinId, '内置接话');
+    await harness.ws.request(
+        'group.send', {'groupId': ids.groupId, 'text': '开会'});
+    final chain = await harness.waitForChain(ids.groupId);
+    final steps = (chain['steps'] as List).cast<Map>();
+    expect(chain['status'], 'completed');
+    expect(steps.first['status'], 'replied',
+        reason: '非法调用不计数、不改终态；提醒后合法交卷');
+    expect(steps.first['error'], isNull);
+
+    final inputs = harness.turnInputs();
+    obs('turn 输入（${inputs.length} 轮）=${inputs.map((i) => i.split('\n').first).toList()}');
+    expect(inputs, hasLength(2));
+    expect(inputs[1], '请以 group_route 收尾。',
+        reason: '提醒轮输入必须恰为这一句（无上限）');
+    final routeCalls =
+        harness.mcpCalls().where((c) => c['tool'] == 'group_route').toList();
+    obs('route 调用=${routeCalls.map((c) => c['response']).toList()}');
+    expect(routeCalls, hasLength(2));
+    final first = ((routeCalls[0]['response'] as Map)['result'] as Map);
+    expect(first['isError'], isTrue);
+    final firstText = '${(first['content'] as List).single['text']}';
+    expect(firstText, contains('修正后重新调用 group_route。'));
+    expect(firstText, contains('名单：外部、内置'));
+    final second = ((routeCalls[1]['response'] as Map)['result'] as Map);
+    expect(second['isError'], isFalse);
+  });
+
+  test('首个合法 group_route 闩锁：同 turn 后续调用回「本轮已交卷」', () async {
+    final ids = await buildGroup(script: 'route-extra');
+    queueBuiltinReply(ids.groupId, ids.builtinId, '内置接话');
+    await harness.ws.request(
+        'group.send', {'groupId': ids.groupId, 'text': '开会'});
+    final chain = await harness.waitForChain(ids.groupId);
+    expect(chain['status'], 'completed');
+    final routeCalls =
+        harness.mcpCalls().where((c) => c['tool'] == 'group_route').toList();
+    expect(routeCalls, hasLength(2));
+    final second = ((routeCalls[1]['response'] as Map)['result'] as Map);
+    obs('第二次 route 响应=${second['content']}');
+    expect(second['isError'], isTrue);
+    expect((second['content'] as List).single['text'],
+        '本轮已交卷，后续调用被忽略。');
+  });
+
+  test('群主轮调用 group_react：isError 一行点名本轮该用 group_route', () async {
+    final ids = await buildGroup(script: 'route-then-react');
+    queueBuiltinReply(ids.groupId, ids.builtinId, '内置接话');
+    await harness.ws.request(
+        'group.send', {'groupId': ids.groupId, 'text': '开会'});
+    await harness.waitForChain(ids.groupId);
+    final reactCalls =
+        harness.mcpCalls().where((c) => c['tool'] == 'group_react').toList();
+    expect(reactCalls, hasLength(1));
+    final result = ((reactCalls.single['response'] as Map)['result'] as Map);
+    obs('group_react 响应=${result['content']}');
+    expect(result['isError'], isTrue);
+    expect('${(result['content'] as List).single['text']}',
+        contains('本轮是群主合并轮：请用 group_route 交卷'));
+  });
+}

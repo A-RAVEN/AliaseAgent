@@ -95,7 +95,7 @@ void main() {
     expect(identical(fresh, oldAgent), isFalse, reason: '必须换成新实例');
     expect(fresh.agentTypeName, 'reviewer');
     expect(oldAgent.isRetiring, isTrue, reason: '旧 Agent 对象必须已退役');
-    expect(oldAgent.isDisposed, isFalse, reason: '退役不等于销毁');
+    expect((oldAgent as Agent).isDisposed, isFalse, reason: '退役不等于销毁');
     expect(sessionRepo.sessions.first.agentType, 'reviewer',
         reason: '数据库 sessions.agent_type 必须已更新');
     expect(state.contextSnapshot, isNull, reason: '旧实例的占用快照必须清除');
@@ -654,12 +654,12 @@ class _TestFactory extends AgentFactory {
   @override
   Future<Agent> create(Session session,
       {AgentCallbacks callbacks = const AgentCallbacks(),
-      ChildRunOptions? child}) {
+      ChildRunOptions? child}) async {
     if (failNextCreate) {
       failNextCreate = false;
       throw StateError('创建注入失败');
     }
-    return super.create(session, callbacks: callbacks, child: child);
+    return (await super.create(session, callbacks: callbacks, child: child)) as Agent;
   }
 }
 

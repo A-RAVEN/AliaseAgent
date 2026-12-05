@@ -1,3 +1,7 @@
+// Agent 实现 AgentRunner 的 23 个成员：字段/方法在抽取接口前就存在（不属于本次新写），
+// 统一在本文件关掉 annotate_overrides，避免给每个既有成员补一行 @override 噪声。
+// ignore_for_file: annotate_overrides
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -12,7 +16,9 @@ import '../models/provider_config.dart' as provider_model;
 import '../models/resolved_agent_config.dart';
 import '../models/tool_call_activity.dart';
 import 'agent_config_resolver.dart';
+import 'agent_runner.dart';
 import 'api_message_builder.dart';
+import 'app_tool_executor.dart';
 import 'compaction/compaction_plan.dart';
 import 'compaction/guard_anchors.dart';
 import 'compaction/seam_selector.dart';
@@ -29,9 +35,7 @@ import 'group_router.dart';
 import 'group_view_loader.dart';
 import 'logging.dart';
 import 'mcp/mcp_manager.dart';
-import 'mcp/mcp_tools.dart';
 import 'message_repository.dart';
-import 'search_text_assembly.dart';
 import 'session_repository.dart';
 import 'sidecar_bridge.dart';
 import 'skills/skill_catalog_service.dart';
@@ -271,7 +275,7 @@ class AgentRetiredException implements Exception {
 ///
 /// **并发约定**：同一实例同一时刻只允许一轮（与原来"正在发送时忽略新发送"一致）。
 /// 不同实例之间没有共享的可变列表或请求队列：消息历史各一份，句柄各自一个。
-class Agent {
+class Agent implements AgentRunner {
   /// **DB 作用域**：消息、摘要、会话行都按它归属。组会话里它是组 id。
   final String sessionId;
 
@@ -457,6 +461,10 @@ class Agent {
 
   /// 这个实例能不能接收图片输入（来自它自己的生效配置，不读注册表）。
   bool get acceptsImages => config.acceptsImages;
+
+  /// 当前生效模型名（AgentRunner.modelName；路由/计量日志用）。
+  @override
+  String get modelName => config.model;
 
   // ---------------------------------------------------------------------------
   // 生命周期
@@ -2740,8 +2748,11 @@ class Agent {
   /// 逐个段 / 段长 1 的执行入口：与并行化之前完全同一条路径。
   Future<Map<String, dynamic>> _executeTool(
       Map<String, dynamic> toolCall) async {
-    final resultJson = await _dispatchToolCall(toolCall, onWorker: false);
-    return _postProcessToolResult(toolCall, resultJson);
+    return _toolExecutor.execute(
+      (toolCall['name'] as String?) ?? '',
+      (toolCall['input'] as Map<String, dynamic>?) ?? {},
+      onWorker: false,
+    );
   }
 
   /// 并发段里单个成员的执行：任何异常都转成带工具名与原因的 ok:false（design D5），
@@ -2750,13 +2761,31 @@ class Agent {
       Map<String, dynamic> toolCall) async {
     final name = (toolCall['name'] as String?) ?? '';
     try {
-      final resultJson = await _dispatchToolCall(toolCall, onWorker: true);
-      return _postProcessToolResult(toolCall, resultJson);
+      return await _toolExecutor.execute(
+        name,
+        (toolCall['input'] as Map<String, dynamic>?) ?? {},
+        onWorker: true,
+      );
     } catch (e) {
       // 不许用不含原因的通用文案顶替：工具名 + 异常原文都要在。
       return <String, dynamic>{'ok': false, 'error': '$name: $e'};
     }
   }
+
+  /// 应用工具执行器（change 任务 14.1：与外部 MCP 桥共用同一入口）。
+  late final AppToolExecutor _toolExecutor = AppToolExecutor(
+    sidecar: sidecar,
+    handle: handle,
+    commandTimeoutMs: config.commandTimeoutMs,
+    commandMaxTimeoutMs: config.commandMaxTimeoutMs,
+    spillPreviewChars: config.spillPreviewChars,
+    acceptsImages: config.acceptsImages,
+    model: config.model,
+    workspaceWriteLockKey: () => workspaceWriteLockKey,
+    spawnSubagent: subagentRunner == null
+        ? null
+        : (input) => subagentRunner!.run(parent: this, input: input),
+  );
 
   /// 本实例**文件写工具**的写锁键（change `group-parallel-reactions` D6 / 任务 3.1）。
   ///
@@ -2774,408 +2803,6 @@ class Agent {
     } catch (_) {
       return null;
     }
-  }
-
-  /// 在**工作区写锁**内执行一个文件写工具（D6：读并行、写串行）。
-  ///
-  /// 只有 `write_file` / `edit_file` 走这里；`run_command` 不取锁（已知限制）。
-  Future<String> _withWorkspaceWriteLock(
-      FutureOr<String> Function() action) async {
-    final key = workspaceWriteLockKey;
-    if (key == null) {
-      debugPrint('[AliasAgent] 写工具取不到工作区锁键（句柄 $handle）：'
-          '本次不排队（写工具越界会由 sidecar 拒绝）');
-      return await action();
-    }
-    return WorkspaceWriteLock.run(key, () async => await action());
-  }
-
-  /// 把一次工具调用派给 sidecar。`onWorker` 为真时，六个同步只读工具改走 worker
-  /// isolate（只有并发段会这么调，段长 ≥2 才真正重叠）；其余工具本来就有独立的
-  /// 异步入口，`get_current_time` 是纯 Dart，都在主 isolate 完成。
-  Future<String> _dispatchToolCall(
-      Map<String, dynamic> toolCall, {required bool onWorker}) async {
-    final name = toolCall['name'] as String?;
-    final input = (toolCall['input'] as Map<String, dynamic>?) ?? {};
-
-    // MCP 工具（change `add-mcp-client` design D4/D9）：命中 `mcp__` 前缀就交给
-    // manager，**在 switch 之前**分流。未连上 / 不存在 / 已移除都由 manager 给出
-    // 可归因失败文案，绝不落到下面 `default` 的通用 `Unknown tool`。
-    if (name != null && name.startsWith(kMcpToolNamePrefix)) {
-      return jsonEncode(await McpManager.instance.callTool(name, input));
-    }
-
-    final path = (input['path'] as String?) ?? '';
-
-    String resultJson;
-    switch (name) {
-      case 'read_file':        final readReq = <String, dynamic>{'path': path};
-        final offset = input['offset'];
-        final limit = input['limit'];
-        if (offset is int) readReq['offset'] = offset;
-        if (limit is int) readReq['limit'] = limit;
-        final requestJson = jsonEncode(readReq);
-        resultJson = onWorker
-            ? await sidecar.callToolOnWorker('read_file', handle, requestJson)
-            : sidecar.readFile(handle, requestJson);
-      case 'write_file':
-        // D6：同一工作区跨成员的文件写经写锁串行（读不取锁；run_command 不取锁）。
-        resultJson = await _withWorkspaceWriteLock(() => sidecar.writeFile(handle, jsonEncode({
-              'path': path,
-              'content': input['content'] ?? '',
-            })));
-      case 'edit_file':
-        final edits = input['edits'];
-        if (edits is! List || edits.isEmpty) {
-          resultJson =
-              '{"ok":false,"error":"edits must contain at least one replacement"}';
-        } else {
-          resultJson = await _withWorkspaceWriteLock(() => sidecar.editFile(
-              handle, jsonEncode({'path': path, 'edits': edits})));
-        }
-      case 'list_dir':
-        resultJson = onWorker
-            ? await sidecar.callToolOnWorker('list_dir', handle, path)
-            : sidecar.listDir(handle, path);
-      case 'glob_file':
-        final requestJson = jsonEncode({
-          'pattern': input['pattern'] ?? '',
-          'max_results': input['max_results'] ?? 200,
-        });
-        resultJson = onWorker
-            ? await sidecar.callToolOnWorker('glob_file', handle, requestJson)
-            : sidecar.globFile(handle, requestJson);
-      case 'grep_file':
-        final requestJson = jsonEncode({
-          'pattern': input['pattern'] ?? '',
-          'glob': input['glob'] ?? '',
-          'ignore_case': input['ignore_case'] ?? false,
-          'max_results': input['max_results'] ?? 100,
-        });
-        resultJson = onWorker
-            ? await sidecar.callToolOnWorker('grep_file', handle, requestJson)
-            : sidecar.grepFile(handle, requestJson);
-      case 'web_search':
-        final request = jsonEncode({
-          'query': input['query'] ?? '',
-          'providers': input['providers'] ?? <String>[],
-          'depth': input['depth'] ?? 'basic',
-          'max_results': input['max_results'] ?? 5,
-        });
-        resultJson = await sidecar.webSearch(handle, request);
-      case 'web_fetch':
-        // `preview_chars` 与 `run_command` 同形态随请求传下去（C++ 侧按它决定
-        // 头尾各留多少字符；缺省回落是 `spill::kDefaultPreviewChars`）。值来自顶层
-        // 配置 `spill.preview_chars`，执行侧不读配置文件。
-        final request = jsonEncode({
-          'url': input['url'] ?? '',
-          'preview_chars': config.spillPreviewChars,
-        });
-        resultJson = await sidecar.webFetch(handle, request);
-      case 'browser_navigate':
-        resultJson = await sidecar.browserNavigate(
-            handle, jsonEncode({'url': input['url'] ?? ''}));
-      case 'browser_click':
-        resultJson = await sidecar.browserClick(
-            handle, jsonEncode({'selector': input['selector'] ?? ''}));
-      case 'browser_type':
-        resultJson = await sidecar.browserType(handle, jsonEncode({
-          'selector': input['selector'] ?? '',
-          'text': input['text'] ?? '',
-        }));
-      case 'browser_snapshot':
-        resultJson = await sidecar.browserSnapshot(handle, jsonEncode({}));
-      case 'run_command':
-        final request = <String, dynamic>{
-          'command': input['command'] ?? '',
-        };
-        if (input['workdir'] is String &&
-            (input['workdir'] as String).isNotEmpty) {
-          request['workdir'] = input['workdir'];
-        }
-        request['timeout_ms'] =
-            (input['timeout_ms'] as int?) ?? config.commandTimeoutMs;
-        request['max_timeout_ms'] = config.commandMaxTimeoutMs;
-        request['preview_chars'] = config.spillPreviewChars;
-        resultJson = await sidecar.runCommand(handle, jsonEncode(request));
-      case 'read_spill':
-        final requestJson = jsonEncode({
-          'ref': input['ref'] ?? '',
-          if (input['offset'] is int) 'offset': input['offset'],
-          if (input['limit'] is int) 'limit': input['limit'],
-          'preview_chars': config.spillPreviewChars,
-        });
-        resultJson = onWorker
-            ? await sidecar.callToolOnWorker('read_spill', handle, requestJson)
-            : sidecar.readSpill(handle, requestJson);
-      case 'load_skill':
-        // 第一道闸（change `add-skill-mechanism` design D6）：技能名必须在本进程的
-        // **生效技能集合**里。目录存在但校验失败的技能也在这里被挡下 —— 它的正文
-        // 不许交给模型。不在集合时不触 FFI，直接给带原因的 `ok:false`。
-        final skillName = (input['skill'] as String?) ?? '';
-        final skillService = SkillCatalogService.instance;
-        if (!skillService.isActive(skillName)) {
-          final failureReason = skillService.failureReasonFor(skillName);
-          final reason = failureReason != null
-              ? '校验失败：$failureReason'
-              : '不在技能目录的生效集合里（当前生效技能：'
-                  '${skillService.activeSkillNames.isEmpty ? '无' : skillService.activeSkillNames.join('、')}）';
-          resultJson = jsonEncode(<String, dynamic>{
-            'ok': false,
-            'error': '技能 "$skillName" 未生效：$reason',
-          });
-        } else {
-          final request = <String, dynamic>{'skill': skillName};
-          final file = input['file'];
-          if (file is String && file.isNotEmpty) request['file'] = file;
-          // `preview_chars` 与 `web_fetch` 同形透传（C++ 侧缺省回落
-          // `spill::kDefaultPreviewChars`；执行侧不读配置文件）。
-          request['preview_chars'] = config.spillPreviewChars;
-          resultJson = await sidecar.loadSkill(handle, jsonEncode(request));
-        }
-      case 'get_current_time':
-        final now = DateTime.now();
-        final dt = now.toIso8601String();
-        final date =
-            '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-        final time =
-            '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
-        final tz = now.timeZoneOffset;
-        final tzStr =
-            '${tz.isNegative ? '-' : '+'}${tz.inHours.abs().toString().padLeft(2, '0')}:${tz.inMinutes.abs().remainder(60).toString().padLeft(2, '0')}';
-        resultJson = jsonEncode({
-          'ok': true,
-          'datetime': dt,
-          'date': date,
-          'time': time,
-          'timezone': tzStr,
-          'content': 'Current time: $date $time $tzStr',
-        });
-      case 'read_image':
-        if (!config.acceptsImages) {
-          resultJson = jsonEncode({
-            'ok': false,
-            'error': 'cannot read "$path" as an image: model "${config.model}" does not '
-                'declare image input (input_modalities)',
-          });
-        } else {
-          final requestJson = jsonEncode({'path': path});
-          resultJson = onWorker
-              ? await sidecar.callToolOnWorker('read_image', handle, requestJson)
-              : sidecar.readImage(handle, requestJson);
-        }
-      case 'spawn_subagent':
-        final runner = subagentRunner;
-        if (runner == null) {
-          resultJson = jsonEncode({
-            'ok': false,
-            'error': 'spawn_subagent 未接入子运行服务：拒绝假装执行',
-          });
-        } else {
-          final subResult = await runner.run(parent: this, input: input);
-          resultJson = jsonEncode(subResult);
-        }
-      default:
-        resultJson = '{"ok":false,"error":"Unknown tool: $name"}';
-    }
-    return resultJson;
-  }
-
-  /// 结果后处理：解析 sidecar 返回的 JSON，并按工具补上给模型看的展示文本。
-  ///
-  /// 解析失败时错误文本必须带工具名与实际异常（design D5：不得用不含原因的通用
-  /// 文案顶替 —— 并行化之前这里只写一句 'Failed to parse tool result'）。
-  Map<String, dynamic> _postProcessToolResult(
-      Map<String, dynamic> toolCall, String resultJson) {
-    final name = toolCall['name'] as String?;
-    final input = (toolCall['input'] as Map<String, dynamic>?) ?? {};
-    final path = (input['path'] as String?) ?? '';
-    try {
-      final parsed = jsonDecode(resultJson) as Map<String, dynamic>;
-      if (name == 'web_search') {
-        parsed['content'] = _formatSearchResultForDisplay(name!, parsed);
-      } else if (name == 'web_fetch') {
-        // 正文由 C++ 侧 spill 形状决定，这里只负责外壳拼装（标题 / 网址 / 引用行）。
-        parsed['content'] = _composeWebFetchResultText(parsed);
-      } else if (name == 'browser_navigate' ||
-          name == 'browser_click' ||
-          name == 'browser_type' ||
-          name == 'browser_snapshot') {
-        final snap = (parsed['snapshot'] as String?) ?? '';
-        final url = (parsed['url'] as String?) ?? '';
-        final title = (parsed['title'] as String?) ?? '';
-        // 用户接管 divergence 已随 change browser-headless-panel 退役（headless 无窗口、
-        // 用户不上手）：worker 不再发 `divergent`/`note`，这里也不再读那两个字段
-        // （留在代码里只会是恒为空串的死分支）。
-        final sb = StringBuffer();
-        if (title.isNotEmpty) sb.writeln(title);
-        if (url.isNotEmpty) sb.writeln(url);
-        sb.write(snap);
-        parsed['content'] = sb.toString().trim().isEmpty
-            ? '(no page text captured)'
-            : sb.toString().trim();
-      } else if (name == 'run_command') {
-        parsed['content'] = composeCommandResultText(parsed);
-      } else if (name == 'write_file') {
-        final bytes = parsed['bytes_written'] as int? ?? 0;
-        final created = parsed['created'] as bool? ?? false;
-        final p = (parsed['path'] as String?) ?? path;
-        parsed['content'] =
-            created ? 'Created $p ($bytes bytes)' : 'Wrote $p ($bytes bytes)';
-      } else if (name == 'edit_file') {
-        final reps = parsed['replacements'] as int? ?? 0;
-        final matchedWith = parsed['matched_with'] as String?;
-        var content = 'Edited $path ($reps replacement${reps == 1 ? '' : 's'})';
-        if (matchedWith != null) content += ' — matched with $matchedWith';
-        final hunks = parsed['hunks'];
-        if (parsed['ok'] == true && hunks is List) {
-          content += editLineSuffix(hunks);
-        }
-        parsed['content'] = content;
-      } else if (name == 'glob_file') {
-        final maxResults = (input['max_results'] as int?) ?? 200;
-        final paths = parsed['paths'] as List? ?? [];
-        final truncated = parsed['truncated'] == true;
-        final sb = StringBuffer();
-        for (final p in paths.take(maxResults)) {
-          sb.writeln(p);
-        }
-        if (truncated) {
-          sb.writeln('... (truncated: only the first $maxResults entries are shown; '
-              'to get more, call glob_file again with max_results=${maxResults * 2})');
-        }
-        parsed['content'] = sb.toString().trim().isEmpty
-            ? '(no files matched)'
-            : sb.toString().trim();
-      } else if (name == 'grep_file') {
-        final maxResults = (input['max_results'] as int?) ?? 100;
-        final matches = parsed['matches'] as List? ?? [];
-        final truncated = parsed['truncated'] == true;
-        final sb = StringBuffer();
-        for (final m in matches.take(maxResults)) {
-          final mm = m is Map<String, dynamic> ? m : <String, dynamic>{};
-          final p = mm['path'] ?? '?';
-          final l = mm['line'];
-          final t = (mm['text'] ?? '').toString().trimRight();
-          sb.writeln('$p:${l ?? '?'}: $t');
-        }
-        if (truncated) {
-          sb.writeln('... (truncated: only the first $maxResults matches are shown; '
-              'to get more, call grep_file again with max_results=${maxResults * 2}, '
-              'or narrow the pattern/glob)');
-        }
-        parsed['content'] = sb.toString().trim().isEmpty
-            ? '(no matches)'
-            : sb.toString().trim();
-      } else if (name == 'read_spill') {
-        parsed['content'] = (parsed['text'] as String?) ?? '';
-      } else if (name == 'load_skill' && parsed['ok'] == true) {
-        // 成功结果的模型可见正文：首行说明加载了哪个技能（或哪个附属文件），正文是
-        // C++ 侧 spill 形状后的文本，落了盘时**最后一行**是 spill 引用（截断可见、
-        // `read_spill` 可恢复）。失败结果不带正文，交给 `error` 字段。
-        parsed['content'] = _composeSkillResultText(parsed, input);
-      }
-      return parsed;
-    } catch (e) {
-      debugPrint('[AliasAgent] _executeTool parse error: $e');
-      return {
-        'ok': false,
-        'error': '${name ?? 'unknown'}: 工具结果解析失败：$e',
-      };
-    }
-  }
-
-  String _formatSearchResultForDisplay(
-      String toolName, Map<String, dynamic> result) {
-    if (result['ok'] != true) {
-      final error = (result['error'] as String?) ?? 'Unknown error';
-      return error.length > 200 ? '${error.substring(0, 200)}...' : error;
-    }
-    if (toolName == 'web_search') {
-      return assembleSearchText(result, budget: kToolResultElisionThreshold);
-    }
-    // `web_fetch` 不再走这里：正文是 C++ 侧 spill 形状后的文本，外壳（标题 / 网址 /
-    // 引用行）由 `_composeWebFetchResultText` 拼，旧的 2000 字符硬切随之删除。
-    return '';
-  }
-
-  /// `web_fetch` 的**模型可见正文**（delta spec「web_fetch 结果交付给模型的形态」）：
-  /// 第一行标题（`title` 为空时用网址）、第二行网址、正文（C++ 侧 spill 形状后的
-  /// 内联文本），落了盘时**最后一行**是 spill 引用行。
-  ///
-  /// 引用行必须放最后：重放阶段通用省略只保头尾，放中间等于被自己掐掉；它同时是
-  /// [bodyHasSpillRefs] 判断"中段还能不能按 read_spill 读回"的依据。
-  ///
-  /// 旧行为"正文超过 2000 字符就切成前 2000 个加三个点"已删除 —— 那个数字没有出处，
-  /// 且切完既不说略去多少、也不给取回办法（违反"砍内容必须可见、可见之后必须可
-  /// 恢复"）。空正文的 `(fetched empty page)` 提示保留，且此时不产生 spill 引用。
-  String _composeWebFetchResultText(Map<String, dynamic> result) {
-    final body = (result['content'] as String?) ?? '';
-    final title = (result['title'] as String?) ?? '';
-    final url = (result['url'] as String?) ?? '';
-
-    final sb = StringBuffer();
-    final firstLine = title.isNotEmpty ? title : url;
-    if (firstLine.isNotEmpty) sb.writeln(firstLine);
-    if (url.isNotEmpty) sb.writeln(url);
-    if (body.isEmpty) {
-      sb.write('(fetched empty page)');
-      return sb.toString().trimRight();
-    }
-    sb.write(body);
-
-    final spill = result['spill'];
-    if (spill is Map) {
-      final env = spill['content'];
-      if (env is Map) {
-        final ref = (env['ref'] as String?) ?? '';
-        if (ref.isNotEmpty) {
-          final total = env['total_bytes'] ?? 0;
-          final omitted = env['omitted_bytes'] ?? 0;
-          sb.writeln();
-          sb.write('$kSpillRefsMarker content=$ref ($total bytes, $omitted omitted) — '
-              'read any byte range back with read_spill(ref, offset, limit)]');
-        }
-      }
-    }
-    return sb.toString().trimRight();
-  }
-
-  /// `load_skill` 的**模型可见正文**（change `add-skill-mechanism` 任务 5.2）：
-  /// 首行 `skill "<name>"`（带 `file` 时是 `skill "<name>" (file: <相对路径>)`），
-  /// 正文是 C++ 侧 spill 形状后的文本，落了盘时**最后一行**是 spill 引用说明。
-  ///
-  /// 引用行放最后的理由与 `web_fetch` 相同：重放阶段的通用省略只保头尾，放中间会被
-  /// 自己掐掉；它也是 [bodyHasSpillRefs] 判断"中段还能不能按 read_spill 读回"的依据。
-  String _composeSkillResultText(
-      Map<String, dynamic> result, Map<String, dynamic> input) {
-    final skill = (input['skill'] as String?) ?? '';
-    final file = (input['file'] as String?) ?? '';
-    final sb = StringBuffer();
-    sb.write(file.isEmpty
-        ? 'skill "$skill"'
-        : 'skill "$skill" (file: $file)');
-    final body = (result['content'] as String?) ?? '';
-    if (body.isNotEmpty) {
-      sb.write('\n');
-      sb.write(body);
-    }
-
-    final spill = result['spill'];
-    if (spill is Map) {
-      final env = spill['skill'];
-      if (env is Map) {
-        final ref = (env['ref'] as String?) ?? '';
-        if (ref.isNotEmpty) {
-          final total = env['total_bytes'] ?? 0;
-          final omitted = env['omitted_bytes'] ?? 0;
-          sb.write('\n');
-          sb.write('$kSpillRefsMarker skill=$ref ($total bytes, $omitted omitted) — '
-              'read any byte range back with read_spill(ref, offset, limit)]');
-        }
-      }
-    }
-    return sb.toString().trimRight();
   }
 
   List<ResultSection> _buildResultSections(

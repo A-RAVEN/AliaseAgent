@@ -8,8 +8,10 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import {
+  isCodexProvider,
   providerDeletePayload,
   providerSavePayload,
+  providerSummaryText,
   type ProviderSummary,
 } from '../manage/logic';
 import type { CoreClient } from '../protocol';
@@ -25,6 +27,11 @@ interface ProviderDraftState {
   name: string;
   baseUrl: string;
   apiKey: string;
+  /** `http`（缺省）/ `codex`。 */
+  kind: 'http' | 'codex';
+  command: string;
+  startupTimeoutMs: string;
+  shutdownTimeoutMs: string;
 }
 
 export interface ProvidersPageProps {
@@ -52,6 +59,10 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
         {
           baseUrl: string;
           hasApiKey: boolean;
+          kind?: string;
+          command?: string | null;
+          startupTimeoutMs?: number;
+          shutdownTimeoutMs?: number;
           models: { id?: string; display_name?: string }[];
           discoveredAt: string | null;
         }
@@ -62,6 +73,10 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
         name,
         baseUrl: value.baseUrl,
         hasApiKey: value.hasApiKey,
+        kind: value.kind,
+        command: value.command ?? null,
+        startupTimeoutMs: value.startupTimeoutMs,
+        shutdownTimeoutMs: value.shutdownTimeoutMs,
         models: value.models ?? [],
         discoveredAt: value.discoveredAt,
       })),
@@ -75,7 +90,14 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
   const summaryOf = (): Record<string, ProviderSummary> => {
     const summary: Record<string, ProviderSummary> = {};
     for (const provider of providers) {
-      summary[provider.name] = { baseUrl: provider.baseUrl, hasApiKey: provider.hasApiKey };
+      summary[provider.name] = {
+        baseUrl: provider.baseUrl,
+        hasApiKey: provider.hasApiKey,
+        kind: provider.kind,
+        command: provider.command,
+        startupTimeoutMs: provider.startupTimeoutMs,
+        shutdownTimeoutMs: provider.shutdownTimeoutMs,
+      };
     }
     return summary;
   };
@@ -120,6 +142,10 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
           name: draft.name,
           baseUrl: draft.baseUrl,
           apiKey: draft.apiKey,
+          kind: draft.kind,
+          command: draft.command,
+          startupTimeoutMs: draft.startupTimeoutMs,
+          shutdownTimeoutMs: draft.shutdownTimeoutMs,
         },
       });
       await client.request('config.save', { providers: table });
@@ -172,7 +198,16 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
             data-testid="provider-add"
             onClick={() => {
               setError(null);
-              setDraft({ originalName: null, name: '', baseUrl: '', apiKey: '' });
+              setDraft({
+                originalName: null,
+                name: '',
+                baseUrl: '',
+                apiKey: '',
+                kind: 'http',
+                command: '',
+                startupTimeoutMs: '',
+                shutdownTimeoutMs: '',
+              });
             }}
             className="rounded-card bg-accent px-3 py-1 text-sm font-semibold text-bg"
           >
@@ -211,26 +246,85 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
               />
             </label>
             <label className="text-xs text-muted">
-              网关地址
-              <input
-                data-testid="provider-form-base-url"
-                value={draft.baseUrl}
-                onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
-                placeholder="http://127.0.0.1:3425"
+              类型
+              <select
+                data-testid="provider-form-kind"
+                value={draft.kind}
+                onChange={(event) =>
+                  setDraft({ ...draft, kind: event.target.value as 'http' | 'codex' })
+                }
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-              />
+              >
+                <option value="http">HTTP（网关 + 密钥）</option>
+                <option value="codex">Codex（外部 harness）</option>
+              </select>
             </label>
-            <label className="col-span-2 text-xs text-muted">
-              API Key（留空 = 沿用原密钥；新增必须填）
-              <input
-                data-testid="provider-form-api-key"
-                type="password"
-                value={draft.apiKey}
-                onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
-                placeholder={draft.originalName ? '(留空沿用原密钥)' : ''}
-                className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-              />
-            </label>
+            {draft.kind === 'http' ? (
+              <>
+                <label className="text-xs text-muted">
+                  网关地址
+                  <input
+                    data-testid="provider-form-base-url"
+                    value={draft.baseUrl}
+                    onChange={(event) =>
+                      setDraft({ ...draft, baseUrl: event.target.value })
+                    }
+                    placeholder="http://127.0.0.1:3425"
+                    className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  />
+                </label>
+                <label className="col-span-2 text-xs text-muted">
+                  API Key（留空 = 沿用原密钥；新增必须填）
+                  <input
+                    data-testid="provider-form-api-key"
+                    type="password"
+                    value={draft.apiKey}
+                    onChange={(event) =>
+                      setDraft({ ...draft, apiKey: event.target.value })
+                    }
+                    placeholder={draft.originalName ? '(留空沿用原密钥)' : ''}
+                    className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label className="col-span-2 text-xs text-muted">
+                  命令（可选；留空 = 自动发现：PATH → MSIX 商店包 → npm → 版本管理器）
+                  <input
+                    data-testid="provider-form-command"
+                    value={draft.command}
+                    onChange={(event) =>
+                      setDraft({ ...draft, command: event.target.value })
+                    }
+                    placeholder="C:\...\codex.exe（留空自动发现）"
+                    className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  />
+                </label>
+                <label className="text-xs text-muted">
+                  启动超时（毫秒，留空 = 60000）
+                  <input
+                    data-testid="provider-form-startup-timeout"
+                    value={draft.startupTimeoutMs}
+                    onChange={(event) =>
+                      setDraft({ ...draft, startupTimeoutMs: event.target.value })
+                    }
+                    className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  />
+                </label>
+                <label className="text-xs text-muted">
+                  关闭超时（毫秒，留空 = 5000）
+                  <input
+                    data-testid="provider-form-shutdown-timeout"
+                    value={draft.shutdownTimeoutMs}
+                    onChange={(event) =>
+                      setDraft({ ...draft, shutdownTimeoutMs: event.target.value })
+                    }
+                    className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  />
+                </label>
+              </>
+            )}
           </div>
           <div className="mt-2 flex justify-end gap-2">
             <button
@@ -270,9 +364,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-fg">{provider.name}</p>
                     <p className="truncate text-xs text-muted">
-                      {provider.baseUrl} · 密钥 {provider.hasApiKey ? '已配置（不回显）' : '未配置'} ·
-                      目录 {provider.models.length} 条
-                      {provider.discoveredAt ? ` · 探测于 ${provider.discoveredAt}` : ''}
+                      {providerSummaryText(provider)}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -294,6 +386,16 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
                           name: provider.name,
                           baseUrl: provider.baseUrl,
                           apiKey: '',
+                          kind: isCodexProvider(provider) ? 'codex' : 'http',
+                          command: provider.command ?? '',
+                          startupTimeoutMs:
+                            provider.startupTimeoutMs === undefined
+                              ? ''
+                              : String(provider.startupTimeoutMs),
+                          shutdownTimeoutMs:
+                            provider.shutdownTimeoutMs === undefined
+                              ? ''
+                              : String(provider.shutdownTimeoutMs),
                         });
                       }}
                       className="rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"

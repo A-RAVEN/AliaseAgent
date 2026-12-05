@@ -10,7 +10,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { uploadAvatarFile } from '../avatars/upload';
-import { templateSavePayload, type TemplateFormState } from '../manage/logic';
+import {
+  defaultEffortForCatalogEntry,
+  effortOptionsForCatalogEntry,
+  isCodexProvider,
+  templateSavePayload,
+  type TemplateFormState,
+} from '../manage/logic';
 import { avatarSizes } from '../tokens';
 import type {
   CatalogEntry,
@@ -94,6 +100,8 @@ export function TemplatesPage({
   const [allowedModalities, setAllowedModalities] = useState<string[]>(['text', 'image']);
   const [effectiveNote, setEffectiveNote] = useState('');
   const [catalogs, setCatalogs] = useState<Record<string, CatalogEntry[]>>({});
+  const [providerKinds, setProviderKinds] = useState<Record<string, string | undefined>>({});
+  const [probingProvider, setProbingProvider] = useState<string | null>(null);
   const [form, setForm] = useState<TemplateFormState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deleteErrors, setDeleteErrors] = useState<Record<string, string>>({});
@@ -117,10 +125,13 @@ export function TemplatesPage({
     }
     setEffectiveNote(list.effectiveNote ?? '');
     const catalogMap: Record<string, CatalogEntry[]> = {};
+    const kindMap: Record<string, string | undefined> = {};
     for (const [name, provider] of Object.entries(config.providers)) {
       catalogMap[name] = provider.models ?? [];
+      kindMap[name] = provider.kind;
     }
     setCatalogs(catalogMap);
+    setProviderKinds(kindMap);
   }, [client]);
 
   useEffect(() => {
@@ -151,20 +162,53 @@ export function TemplatesPage({
 
   /** 目录里的模型条目（当前 form 的 provider）。 */
   const catalog = form ? (catalogs[form.provider] ?? []) : [];
+  const providerIsCodex = form
+    ? isCodexProvider({ kind: providerKinds[form.provider] })
+    : false;
+  const selectedEntry = form
+    ? catalog.find((entry) => entry.id === form.model)
+    : undefined;
+  const effortOptions = providerIsCodex
+    ? effortOptionsForCatalogEntry(selectedEntry, thinkingEfforts)
+    : thinkingEfforts;
+
+  /** Codex provider 的模型目录为空：先探测一次（loading 可见；失败退回自由文本）。 */
+  const ensureCodexCatalog = useCallback(
+    async (providerName: string) => {
+      if (!providerName) return;
+      if (isCodexProvider({ kind: providerKinds[providerName] }) !== true) return;
+      if ((catalogs[providerName] ?? []).length > 0) return;
+      setProbingProvider(providerName);
+      try {
+        await client.request('provider.probe', { providerName });
+        await load();
+      } catch {
+        // 失败不阻塞保存：界面会退回模型自由文本 + 可见提示。
+      } finally {
+        setProbingProvider(null);
+      }
+    },
+    [catalogs, client, load, providerKinds],
+  );
 
   const onPickCatalogModel = (modelId: string) => {
     if (!form) return;
     const entry = catalog.find((item) => item.id === modelId);
     const next: TemplateFormState = { ...form, model: modelId };
     if (entry) {
-      // 与 Flutter 编辑器同一口径的**动作时**回填（目录后续刷新不改已保存模板）。
-      if (typeof entry.context_window === 'number' && entry.context_window > 0) {
-        next.maxContextTokens = String(entry.context_window);
+      if (providerIsCodex) {
+        // Codex：档位来自该模型的 supportedReasoningEfforts；缺省预选默认档。
+        next.thinkingEffort = defaultEffortForCatalogEntry(entry, thinkingEfforts);
+      } else {
+        // 与 Flutter 编辑器同一口径的**动作时**回填（目录后续刷新不改已保存模板）。
+        if (typeof entry.context_window === 'number' && entry.context_window > 0) {
+          next.maxContextTokens = String(entry.context_window);
+        }
+        const input = (entry.modalities?.input ?? []).filter((value) =>
+          allowedModalities.includes(value),
+        );
+        if (input.length > 0) next.inputModalities = input;
       }
-      const input = (entry.modalities?.input ?? []).filter((value) =>
-        allowedModalities.includes(value),
-      );
-      if (input.length > 0) next.inputModalities = input;
     }
     setForm(next);
   };
@@ -294,9 +338,11 @@ export function TemplatesPage({
               <select
                 data-testid="template-form-provider"
                 value={form.provider}
-                onChange={(event) =>
-                  setForm({ ...form, provider: event.target.value, model: '' })
-                }
+                onChange={(event) => {
+                  const provider = event.target.value;
+                  setForm({ ...form, provider, model: '', thinkingEffort: '' });
+                  void ensureCodexCatalog(provider);
+                }}
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
               >
                 {providers.map((name) => (
@@ -307,14 +353,37 @@ export function TemplatesPage({
               </select>
             </label>
             <label className="text-xs text-muted">
-              模型（可从目录选，也可手输）
-              <input
-                data-testid="template-form-model"
-                list="template-model-options"
-                value={form.model}
-                onChange={(event) => setForm({ ...form, model: event.target.value })}
-                className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-              />
+              {providerIsCodex
+                ? catalog.length > 0
+                  ? '模型（Codex 目录）'
+                  : '模型（目录不可用：自由文本）'
+                : '模型（可从目录选，也可手输）'}
+              {providerIsCodex && catalog.length > 0 ? (
+                <select
+                  data-testid="template-form-model"
+                  value={form.model}
+                  onChange={(event) => onPickCatalogModel(event.target.value)}
+                  className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                >
+                  <option value="">（选择模型）</option>
+                  {catalog.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.display_name ?? entry.id}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  data-testid="template-form-model"
+                  data-free-text={providerIsCodex ? 'true' : 'false'}
+                  list="template-model-options"
+                  value={form.model}
+                  onChange={(event) =>
+                    setForm({ ...form, model: event.target.value })
+                  }
+                  className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                />
+              )}
               <datalist id="template-model-options">
                 {catalog.map((entry) => (
                   <option key={entry.id} value={entry.id}>
@@ -323,22 +392,24 @@ export function TemplatesPage({
                 ))}
               </datalist>
             </label>
-            <label className="text-xs text-muted">
-              从目录选模型（回填窗口与模态）
-              <select
-                data-testid="template-form-catalog-model"
-                value=""
-                onChange={(event) => onPickCatalogModel(event.target.value)}
-                className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-              >
-                <option value="">（目录 {catalog.length} 条）</option>
-                {catalog.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.display_name ?? entry.id}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {!providerIsCodex && (
+              <label className="text-xs text-muted">
+                从目录选模型（回填窗口与模态）
+                <select
+                  data-testid="template-form-catalog-model"
+                  value=""
+                  onChange={(event) => onPickCatalogModel(event.target.value)}
+                  className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                >
+                  <option value="">（目录 {catalog.length} 条）</option>
+                  {catalog.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.display_name ?? entry.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="text-xs text-muted">
               推理强度
               <select
@@ -350,24 +421,43 @@ export function TemplatesPage({
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
               >
                 <option value="">关闭</option>
-                {thinkingEfforts.map((effort) => (
+                {effortOptions.map((effort) => (
                   <option key={effort} value={effort}>
                     {effort}
                   </option>
                 ))}
               </select>
             </label>
-            <label className="text-xs text-muted">
-              上下文窗口覆盖（留空 = 用目录窗口）
-              <input
-                data-testid="template-form-max-context"
-                value={form.maxContextTokens}
-                onChange={(event) =>
-                  setForm({ ...form, maxContextTokens: event.target.value })
-                }
-                className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-              />
-            </label>
+            {providerIsCodex && catalog.length === 0 && (
+              <p
+                data-testid="template-codex-model-fallback"
+                className="col-span-2 text-xs text-muted"
+              >
+                {probingProvider === form.provider
+                  ? '正在探测 Codex 模型目录…'
+                  : '无法获取 Codex 模型目录（探测与缓存都失败）：请手填模型名，保存仍可用。'}
+              </p>
+            )}
+            {providerIsCodex && catalog.length > 0 && (
+              <p className="col-span-2 text-xs text-muted">
+                工具与内置同语义：勾选的工具经 MCP 桥暴露给 Codex 进程（可被成员工具子集
+                进一步收紧）；输入模态、上下文窗口与压缩参数对 Codex provider 不适用，
+                保存时原样保留、不参与执行。
+              </p>
+            )}
+            {!providerIsCodex && (
+              <label className="text-xs text-muted">
+                上下文窗口覆盖（留空 = 用目录窗口）
+                <input
+                  data-testid="template-form-max-context"
+                  value={form.maxContextTokens}
+                  onChange={(event) =>
+                    setForm({ ...form, maxContextTokens: event.target.value })
+                  }
+                  className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                />
+              </label>
+            )}
             <label className="col-span-2 text-xs text-muted">
               系统提示词
               <textarea
@@ -424,53 +514,57 @@ export function TemplatesPage({
                 />
               </div>
             </div>
-            <div className="text-xs text-muted">
-              输入模态
-              <div data-testid="template-form-modalities" className="mt-1 flex gap-3">
-                {allowedModalities.map((modality) => (
-                  <label key={modality} className="flex items-center gap-1 text-sm text-fg">
-                    <input
-                      type="checkbox"
-                      data-testid={`template-modality-${modality}`}
-                      checked={form.inputModalities.includes(modality)}
-                      onChange={() =>
-                        setForm({
-                          ...form,
-                          inputModalities: toggle(form.inputModalities, modality),
-                        })
-                      }
-                    />
-                    {modality}
-                  </label>
-                ))}
+            {!providerIsCodex && (
+              <div className="text-xs text-muted">
+                输入模态
+                <div data-testid="template-form-modalities" className="mt-1 flex gap-3">
+                  {allowedModalities.map((modality) => (
+                    <label key={modality} className="flex items-center gap-1 text-sm text-fg">
+                      <input
+                        type="checkbox"
+                        data-testid={`template-modality-${modality}`}
+                        checked={form.inputModalities.includes(modality)}
+                        onChange={() =>
+                          setForm({
+                            ...form,
+                            inputModalities: toggle(form.inputModalities, modality),
+                          })
+                        }
+                      />
+                      {modality}
+                    </label>
+                  ))}
+                </div>
               </div>
-            </div>
-            <div className="text-xs text-muted">
-              压缩阈值 / 等待阈值（1..100，留空 = 沿用既有值）
-              <div className="mt-1 flex gap-2">
-                <input
-                  data-testid="template-form-compaction"
-                  value={form.compactionThresholdPercent}
-                  onChange={(event) =>
-                    setForm({ ...form, compactionThresholdPercent: event.target.value })
-                  }
-                  className="h-8 w-20 rounded-card border border-line bg-surface px-2 text-sm text-fg"
-                />
-                <input
-                  data-testid="template-form-compaction-wait"
-                  value={form.compactionWaitThresholdPercent}
-                  onChange={(event) =>
-                    setForm({
-                      ...form,
-                      compactionWaitThresholdPercent: event.target.value,
-                    })
-                  }
-                  className="h-8 w-20 rounded-card border border-line bg-surface px-2 text-sm text-fg"
-                />
+            )}
+            {!providerIsCodex && (
+              <div className="text-xs text-muted">
+                压缩阈值 / 等待阈值（1..100，留空 = 沿用既有值）
+                <div className="mt-1 flex gap-2">
+                  <input
+                    data-testid="template-form-compaction"
+                    value={form.compactionThresholdPercent}
+                    onChange={(event) =>
+                      setForm({ ...form, compactionThresholdPercent: event.target.value })
+                    }
+                    className="h-8 w-20 rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  />
+                  <input
+                    data-testid="template-form-compaction-wait"
+                    value={form.compactionWaitThresholdPercent}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        compactionWaitThresholdPercent: event.target.value,
+                      })
+                    }
+                    className="h-8 w-20 rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  />
+                </div>
               </div>
-            </div>
+            )}
             <div className="col-span-2 text-xs text-muted">
-              工具
+              工具（Codex provider 下经 MCP 桥暴露，与内置同语义）
               <div data-testid="template-form-tools" className="mt-1 flex flex-wrap gap-2">
                 {tools.map((tool) => (
                   <label key={tool} className="flex items-center gap-1 text-xs text-fg">

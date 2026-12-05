@@ -156,6 +156,23 @@ class FakeSessionRepository implements SessionRepository {
     sessions[i] = sessions[i].copyWith(agentType: agentType);
     return sessions[i];
   }
+
+  /// 外部线程状态（change `add-external-harness-agent` 任务 2.3）：假仓库同步内存行。
+  @override
+  Future<void> updateExternalState(
+    String id, {
+    required String? threadId,
+    required int? lastSeq,
+  }) async {
+    final i = sessions.indexWhere((s) => s.id == id);
+    if (i < 0) return;
+    sessions[i] = sessions[i].copyWith(
+      externalThreadId: threadId,
+      externalLastSeq: lastSeq,
+      clearExternalThreadId: threadId == null,
+      clearExternalLastSeq: lastSeq == null,
+    );
+  }
 }
 
 class FakeMessageRepository implements MessageRepository {

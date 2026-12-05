@@ -446,8 +446,9 @@ class AppConfig {
     final providers = <String, ProviderConfig>{};
     if (json['providers'] is Map<String, dynamic>) {
       for (final entry in (json['providers'] as Map<String, dynamic>).entries) {
-        providers[entry.key] =
-            ProviderConfig.fromJson(entry.value as Map<String, dynamic>);
+        providers[entry.key] = ProviderConfig.fromJson(
+            entry.value as Map<String, dynamic>,
+            name: entry.key);
       }
     }
 

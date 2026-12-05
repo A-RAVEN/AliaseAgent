@@ -10,6 +10,7 @@ import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
@@ -125,8 +126,10 @@ void main() {
     };
     addTearDown(() => debugPrint = originalDebugPrint);
 
-    final a = await factory().create(session('real-agent-a', 'alpha'));
-    final b = await factory().create(session('real-agent-b', 'beta'));
+    final a =
+        (await factory().create(session('real-agent-a', 'alpha'))) as Agent;
+    final b =
+        (await factory().create(session('real-agent-b', 'beta'))) as Agent;
 
     await a.send('甲的真实请求');
     await b.send('乙的真实请求');
@@ -202,8 +205,10 @@ void main() {
     server.slowDelayMs = 120;
     server.delayMs = 10;
     server.chunkSize = 16;
-    final a = await factory().create(session('real-agent-a', 'alpha'));
-    final b = await factory().create(session('real-agent-b', 'beta'));
+    final a =
+        (await factory().create(session('real-agent-a', 'alpha'))) as Agent;
+    final b =
+        (await factory().create(session('real-agent-b', 'beta'))) as Agent;
 
     final sendA = a.send('甲的慢请求');
     // 等甲的请求真的开始（服务端收到连接）再发乙。

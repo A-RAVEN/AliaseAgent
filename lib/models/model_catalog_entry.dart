@@ -26,6 +26,14 @@ class ModelCatalogEntry {
   /// `supported_reasoning_levels[].effort`。null = 字段缺失（未知）；`[]` = 无已知档位。
   final List<String>? reasoningEfforts;
 
+  /// 该模型的**默认推理档位**（change `add-external-harness-agent` 任务 1.2）。
+  ///
+  /// Codex 的模型目录才有这个字段：`model/list` 的 `Model.defaultReasoningEffort` /
+  /// `models_cache.json` 的 `default_reasoning_level`。magpie 的 `/v1/models` 没有它，
+  /// 读作未知（null）且写回时整键省略 —— 与 `context_window` / `pricing` 同口径，
+  /// 不让"未知"在下一轮读回时变成"已知空值"。
+  final String? defaultReasoningEffort;
+
   /// `native_endpoints`。null = 未知（不补空集合）。
   final List<String>? nativeEndpoints;
 
@@ -40,6 +48,7 @@ class ModelCatalogEntry {
     this.inputModalities = const [],
     this.outputModalities = const [],
     this.reasoningEfforts,
+    this.defaultReasoningEffort,
     this.nativeEndpoints,
     this.pricing,
   });
@@ -98,9 +107,21 @@ class ModelCatalogEntry {
       inputModalities: List<String>.unmodifiable(input),
       outputModalities: List<String>.unmodifiable(output),
       reasoningEfforts: efforts,
+      defaultReasoningEffort: _parseDefaultReasoningEffort(raw),
       nativeEndpoints: endpoints,
       pricing: pricing,
     );
+  }
+
+  /// 默认档位：两种来源都认 —— Codex RPC / 缓存用 `default_reasoning_effort`，
+  /// `Model` 对象本身叫 `defaultReasoningEffort`；snake_case 优先。只有非空字符串
+  /// 才算已知，其余（缺失 / 空串 / 非字符串）读作未知。
+  static String? _parseDefaultReasoningEffort(Map raw) {
+    for (final key in const ['default_reasoning_effort', 'defaultReasoningEffort']) {
+      final value = raw[key];
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+    }
+    return null;
   }
 
   static int? _positiveInt(Object? raw) =>
@@ -127,6 +148,9 @@ class ModelCatalogEntry {
           'supported_reasoning_levels': [
             for (final effort in reasoningEfforts!) {'effort': effort},
           ],
+        // 默认档位只在已知时写回：magpie 目录没有它，不该被补一个空值。
+        if (defaultReasoningEffort != null)
+          'default_reasoning_effort': defaultReasoningEffort,
         if (nativeEndpoints != null) 'native_endpoints': nativeEndpoints,
         if (pricing != null) 'pricing': pricing,
       };
@@ -141,6 +165,7 @@ class ModelCatalogEntry {
       _listEquals(other.inputModalities, inputModalities) &&
       _listEquals(other.outputModalities, outputModalities) &&
       _listEquals(other.reasoningEfforts, reasoningEfforts) &&
+      other.defaultReasoningEffort == defaultReasoningEffort &&
       _listEquals(other.nativeEndpoints, nativeEndpoints) &&
       _mapEquals(other.pricing, pricing);
 
@@ -153,6 +178,7 @@ class ModelCatalogEntry {
         Object.hashAll(inputModalities),
         Object.hashAll(outputModalities),
         reasoningEfforts == null ? null : Object.hashAll(reasoningEfforts!),
+        defaultReasoningEffort,
         nativeEndpoints == null ? null : Object.hashAll(nativeEndpoints!),
         pricing == null ? null : Object.hashAll(pricing!.entries.map((e) => '${e.key}=${e.value}')),
       );
@@ -161,6 +187,7 @@ class ModelCatalogEntry {
   String toString() => 'ModelCatalogEntry(id=$id, displayName=$displayName, '
       'contextWindow=$contextWindow, inputModalities=$inputModalities, '
       'reasoningEfforts=$reasoningEfforts, nativeEndpoints=$nativeEndpoints, '
+      'defaultReasoningEffort=$defaultReasoningEffort, '
       'pricing=$pricing)';
 }
 

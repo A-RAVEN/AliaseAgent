@@ -96,8 +96,8 @@ void main() {
 
   test('两个实例交替执行：请求、工具结果、摘要与写库各归各会话', () async {
     final f = factory();
-    final a1 = await f.create(session('s1'));
-    final a2 = await f.create(session('s2'));
+    final a1 = (await f.create(session('s1'))) as Agent;
+    final a2 = (await f.create(session('s2'))) as Agent;
 
     // 甲这一轮先带一个工具调用，再给最终回复。
     sidecar.queueToolCall('{"type":"tool_use","id":"tc1","name":"read_file",'
@@ -169,8 +169,8 @@ void main() {
 
   test('取消与销毁按实例归属：取消甲不结束乙的请求', () async {
     final f = factory();
-    final a1 = await f.create(session('s1'));
-    final a2 = await f.create(session('s2'));
+    final a1 = (await f.create(session('s1'))) as Agent;
+    final a2 = (await f.create(session('s2'))) as Agent;
 
     sidecar.queueChunk('甲回复');
     sidecar.queueDone();
@@ -220,7 +220,7 @@ void main() {
       onStreamingChanged: streamingEvents.add,
       onToolResult: (activity) => toolEvents.add(activity.toolName),
     );
-    final a1 = await factory().create(session('s1'), callbacks: callbacks);
+    final a1 = (await factory().create(session('s1'), callbacks: callbacks)) as Agent;
     // setUp 为压缩用例种了 80 条长历史：这里只统计本用例新写的行。
     final baseline = msgRepo.messages.length;
 

@@ -124,8 +124,8 @@ void main() {
       backgroundFoldEnabled: false,
       summaryStoreOpen: () => false,
     );
-    return factory.create(session(id),
-        callbacks: AgentCallbacks(onToolResult: activities.add));
+    return (await factory.create(session(id),
+        callbacks: AgentCallbacks(onToolResult: activities.add))) as Agent;
   }
 
   /// 从第二次请求的 messagesJson 里取出 tool_result 的 content 文本。

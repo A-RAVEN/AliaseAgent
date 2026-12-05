@@ -72,6 +72,24 @@ class _RecordingSessionRepo implements SessionRepository {
   @override
   Future<void> updateOverrides(String id, String? json) async {}
 
+  /// 外部线程状态（change `add-external-harness-agent` 任务 2.3）：本用例不观察它，
+  /// 但仍改到内存行以保持假仓库行为一致（不谎报成功以外的语义）。
+  @override
+  Future<void> updateExternalState(
+    String id, {
+    required String? threadId,
+    required int? lastSeq,
+  }) async {
+    final i = sessions.indexWhere((s) => s.id == id);
+    if (i < 0) return;
+    sessions[i] = sessions[i].copyWith(
+      externalThreadId: threadId,
+      externalLastSeq: lastSeq,
+      clearExternalThreadId: threadId == null,
+      clearExternalLastSeq: lastSeq == null,
+    );
+  }
+
   /// 自发反应开关（change `group-reactive-mode`）：本用例盯的是删除与写库的先后，
   /// 不读开关；改到对应行并记一条台账，既不谎报成功也不引入新的观察点。
   @override

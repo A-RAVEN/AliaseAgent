@@ -9,6 +9,7 @@ import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/model_catalog_entry.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/agent_template_controller.dart';
@@ -116,7 +117,7 @@ void main() {
   });
 
   test('保存模板改强度：第一条消息旧档、第二条消息新档；模型与窗口不热更新', () async {
-    final agent = await factory().create(session('s-hot', 'general'));
+    final agent = (await factory().create(session('s-hot', 'general'))) as Agent;
 
     // 第一条消息：创建时的显式档 high。
     sidecar.queueChunk('第一条回复');
@@ -191,7 +192,7 @@ void main() {
       maxContextTokens: 200000,
     ));
 
-    final agent = await factory().create(session('s-dir', 'general'));
+    final agent = (await factory().create(session('s-dir', 'general'))) as Agent;
     sidecar.queueChunk('一');
     sidecar.queueDone();
     await agent.send('第一条');

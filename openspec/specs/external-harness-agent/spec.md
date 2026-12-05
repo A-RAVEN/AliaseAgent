@@ -1,0 +1,334 @@
+# external-harness-agent Specification
+
+## Purpose
+
+外部 harness 是 **provider 的一种特殊类型**：`providers.<名字>.kind` 标识它（首接 `codex`），用户用该 provider 创建普通模板，模板侧零新字段；外部 harness 在自己的长驻进程里运行，带自己的工具、沙箱、会话历史与压缩，对外仍可单聊、进群聊（@mention / 工作区 / 头像 / 群主路由等既有机制照常）。
+
+首接只有 Codex；Gemini CLI 只保留同一适配器接口，本能力不实现；Claude Code 明确不做、不提供半成品 stub。
+
+**外部成员与内置成员权限完全对齐（2026-12-05 用户裁定）**：模板勾选的全部应用工具经 MCP 桥真实暴露（与内置同一 `ToolCatalog` 与勾选语义），外部成员可担任群主（群主合并轮经 runner 执行、`group_route` 经桥交卷）。本能力 MUST NOT 出现「外部成员暂不能担任群主」「工具对 Codex provider 不适用」或「v1 只能……」之类的旧口径——那是助手自造的缩水，用户已否决并记入 `Docs/rejected-approaches.md`。
+
+## Requirements
+
+### Requirement: Codex provider 与适配器边界
+
+`providers.<名字>.kind` SHALL 是可选字符串：缺席、空串或 `null` 时该 provider 是 **HTTP provider**，其 `api_key` / `base_url` / 目录探测与既有行为 MUST 逐字不变；`kind = "codex"` 时该 provider 是**外部 Codex harness provider**；其它非空 `kind` 值 SHALL 被可归因拒绝并列出当前支持的类型，MUST NOT 被静默当作 HTTP provider。**模板侧零新字段**：`agent_types.<名字>.provider` 仍必填且必须引用已定义的 provider，MUST NOT 因为 provider 是 Codex 型而允许省略；模板的 `model` SHALL 作为 Codex 的模型选择，`thinking_effort` SHALL 作为 Codex 的 effort（档位集合遵守 Codex 模型规范，见 `provider-model-discovery`；MUST NOT 再套本产品五档白名单），`system_prompt` SHALL 作为人格，`avatar_path` SHALL 只影响界面。
+
+Codex provider 下模板的 `tools` 与内置成员**同语义**（2026-12-05 用户裁定）：勾选的工具经下方 MCP 桥真实暴露给外部进程，未勾选的不暴露；`input_modalities` / `max_context_tokens` / `compaction_threshold_percent` / `compaction_wait_threshold_percent` MUST NOT 影响执行（这些是内置管线概念，由外部 harness 自管上下文）；这些不适用的键若存在 SHALL 原样保留在配置中，并在实例创建时打一行日志点名「对 Codex provider 不适用」，MUST NOT 静默删除用户配置。Codex provider 的 `api_key` / `base_url` MUST NOT 被要求；`kind` 的合法性 SHALL 在 provider 保存 / 候选预检 / 实例创建三处一致校验；`AppConfig` 解析 MUST NOT 因未知 `kind` 让应用启动失败。
+
+系统 SHALL 只有一条通用外部执行路径，每家 harness 一个薄适配器；适配器边界 SHALL 覆盖启动/停止、开 thread / 续 thread、跑一轮并流式回调、取消、能力与限制。首接只有 Codex；Gemini CLI MUST NOT 在本能力内实现（只保留同一适配器接口）；Claude Code MUST NOT 提供适配器或半成品 stub。
+
+Codex provider 的进程发现与超时 SHALL 是 **provider 条目字段**：`providers.<名字>.command`（字符串；显式配置优先，缺省/`codex` 走自动发现链：PATH → MSIX 商店包（`Get-AppxPackage -Name OpenAI.Codex` 或 `C:\Program Files\WindowsApps\OpenAI.Codex_*` 前缀匹配 → `<InstallLocation>\app\resources\codex.exe`，**每次启动现解析，MUST NOT 写死版本路径**）→ npm 全局 → 版本管理器 shim（volta / fnm / scoop）；每个候选 SHALL 跑 `--version` 验证可用才采纳，全部落空 SHALL 给可归因错误并列出该 provider 名、试过的位置与结果）、`startup_timeout_ms`（整数，缺省 60000，范围 1000..600000）、`shutdown_timeout_ms`（整数，缺省 5000，范围 100..60000）。后两者的缺省与范围**复用** `lib/models/mcp_config.dart` 的 MCP 连接/关闭超时常量（`kMcpDefaultConnectTimeoutMs` 等），不另编数字。配置结构不拒绝多个 Codex provider 条目，但语义按单个 Codex provider 走（见 `agent-config` 的 Provider definition）；每个条目的 `command` 各自解析；非法值 SHALL 回落缺省并逐键打一行日志；三键 SHALL 写回该 provider 的配置并登记进 `Docs/user-guide/configuration.md` 的键表。进程启动 SHALL 允许使用 `-c, --config <key=value>`（本机 help 已核实 app-server 接受 dotted path）作为备选注入面。
+
+#### Scenario: 旧 HTTP provider 无 kind 逐字不变
+
+- **WHEN** 一份既有配置的所有 provider 都没有 `kind` 键
+- **THEN** 全部 provider 按 HTTP 加载，`api_key` / `base_url` / 目录探测与行为与本能力引入前逐字一致，`toJson` 不新增 `kind` 键
+
+#### Scenario: Codex provider 不需要 api_key/base_url
+
+- **WHEN** 用户保存 `{"kind":"codex","command":"...","startup_timeout_ms":60000}` 的 provider，没有 `api_key` / `base_url`
+- **THEN** provider 保存成功；配置里该条目没有 `api_key` / `base_url`，`kind` / `command` / 超时原样写回；引用它的模板才需要提供 `provider`
+
+#### Scenario: 模板引用 Codex provider 时 provider 仍必填
+
+- **WHEN** 用户保存一个 `model` 非空、`provider` 为空或未提供的模板
+- **THEN** 模板保存/创建被拒绝并指出 provider 必填；MUST NOT 因为系统里存在 Codex provider 就允许模板省略 provider
+
+#### Scenario: 未知 provider kind 可归因拒绝
+
+- **WHEN** 用户把 provider 的 `kind` 写成 `"gemini"`（本版未实现）或 `"claude-code"`
+- **THEN** provider 保存/候选预检被拒绝，错误文本点名该值并列出当前支持的类型（`codex`），MUST NOT 落成 HTTP provider、MUST NOT 崩溃
+
+#### Scenario: Codex provider 下不适用的模板键保留且可见
+
+- **WHEN** 一个引用 Codex provider 的模板同时带着 `tools`、`max_context_tokens` 与压缩阈值
+- **THEN** 这些键仍在配置里原样保留；创建实例时日志有一行点名它们对 Codex provider 不适用；执行不使用它们
+
+#### Scenario: provider 配置键有缺省与范围
+
+- **WHEN** 某个 Codex provider 的 `startup_timeout_ms` 写成 0 或字符串
+- **THEN** 生效值回落 60000，日志点名该 provider、键与原始值；`configuration.md` 的键表能查到该键、缺省与范围
+
+#### Scenario: provider 显式 command 优先
+
+- **WHEN** 某个 Codex provider 显式写了 `command`（例如一个可用的绝对路径）
+- **THEN** 发现链 MUST NOT 覆盖它；启动使用该路径，且仍以 `--version` 成功作为可用判据
+
+#### Scenario: 缺省 command 走发现链并逐个验证
+
+- **WHEN** 某个 Codex provider 没有显式 `command`（或为 `codex`），PATH 上没有 codex，但本机存在 MSIX 商店包
+- **THEN** 发现链按 PATH → MSIX（`Get-AppxPackage` / `WindowsApps\OpenAI.Codex_*` → `<InstallLocation>\app\resources\codex.exe`）→ npm → 版本管理器的顺序探测；只有 `--version` 成功的候选被采纳；全部落空时错误列出该 provider 名、试过的位置与结果，MUST NOT 回落到一个未经 `--version` 验证的路径
+
+#### Scenario: 多个 Codex 条目不被拒绝、命令互不覆盖
+
+- **WHEN** 配置里出现两条 Codex provider，各自 `command` 指向不同路径
+- **THEN** 结构不拒绝；两条 provider 各自解析/启动自己的命令，互不覆盖；一个 provider 的命令失败不影响另一个（语义按单个 Codex provider 走，此场景只钉「不拒绝、互不污染」的健壮性）
+
+#### Scenario: MSIX 版本目录变化后重新解析
+
+- **WHEN** 商店更新使 `InstallLocation` 的版本号目录变化
+- **THEN** 下一次启动发现链重新解析出新路径并启动成功；实现里 MUST NOT 存在写死的旧版本路径常量
+
+### Requirement: 每成员独立 App Server 进程与生命周期
+
+每个外部成员（群成员）与每个使用 **Codex provider 模板**的单聊会话 SHALL 各自拥有**一个独立的 App Server 进程**；同一成员同时 MUST NOT 有两个进程。进程 SHALL 在第一次需要发轮时懒启动，MUST NOT 在应用启动时批量拉起。一个 runner 同时 MUST NOT 有两个在途 turn。
+
+进程 SHALL 通过 stdio 交换 newline-delimited JSON、JSON-RPC 2.0（线上不带 `"jsonrpc":"2.0"` 字段），并在任何其它方法之前完成 `initialize` 请求与 `initialized` 通知。客户端 SHALL 为每个请求分配唯一 id 并正确配对响应与通知；MUST NOT 把 A 请求的响应交给 B。stdout 里的非 JSON 行 SHALL 记一行日志后继续读下一行（MUST NOT 因一行坏数据把整轮判死）；stderr 逐行进日志但 MUST NOT 被当成失败信号。进程的工作目录 SHALL 是该外部成员/会话的工作区，且同一进程的 `thread/start` SHALL 使用同一路径。
+
+进程生命周期 SHALL 由实例生命周期驱动：移除群成员、删除组、删除会话、应用停机 SHALL 关闭对应进程；关闭顺序 SHALL 是「关闭 stdin → 等待不超过 `shutdown_timeout_ms` → 强制终止进程树（Windows 上含子进程）」，MUST NOT 留下孤儿进程。关闭期间在途 turn SHALL 以可归因失败/取消结束，MUST NOT 永远挂起。启动失败（命令不存在、退出码非零、握手超时）SHALL 产生点名命令、退出码或超时、以及 stderr 尾部的可归因错误；MUST NOT 静默回落到内置执行。
+
+启动命令 SHALL 来自自动发现链或显式配置；MSIX 商店包内是原生 `codex.exe`（`<InstallLocation>\app\resources\codex.exe`），`InstallLocation` 含版本号，SHALL 每次启动现解析，MUST NOT 写死版本路径；npm 的 `.cmd` / `.bat` 包装 SHALL 用 `cmd.exe /c` 启动（参数仍按列表传，MUST NOT 拼 shell 字符串）。
+
+本机 CLI 的 `daemon`（本地 app-server 守护进程管理）与 `proxy`（stdio 桥到运行中的 control socket）形态 SHALL NOT 作为实现前提；SHALL 每成员直接起 `codex app-server` 的 stdio 子进程，是否/如何复用共享 daemon 留后续。
+
+#### Scenario: 一个成员一个进程
+
+- **WHEN** 一个组里有 2 个外部成员，且两者都开始过轮
+- **THEN** 存在 2 个独立的 App Server 进程，各自的 cwd 与配置互不覆盖；同一成员的第二轮复用同一进程
+
+#### Scenario: 握手顺序正确
+
+- **WHEN** runner 启动进程并发送第一个业务请求
+- **THEN** 该请求之前已经发出 `initialize` 并收到响应、随后发出 `initialized`；未握手就发业务请求会被假服务端拒绝并被适配器报告为启动失败
+
+#### Scenario: 启动失败可归因且不回落内置
+
+- **WHEN** 某个 Codex provider 的 `command` 指向一个不存在的可执行文件
+- **THEN** 该轮失败，错误文本点名该 provider、命令、原因与（若有）退出码；没有发生任何 HTTP 模型请求，也没有写公开回复
+
+#### Scenario: 销毁杀进程树不留孤儿
+
+- **WHEN** 一个外部成员进程自己再起一个子进程，随后该成员被移除或应用停机
+- **THEN** 关闭返回后两个进程都不在运行（按 pid 检查），关闭耗时不超过 `shutdown_timeout_ms` 加合理余量
+
+### Requirement: native-thread 增量上下文与 bootstrap
+
+每个外部成员（单聊会话同理）SHALL 对应一条持久的外部 thread；`thread_id` SHALL 落库（`sessions.external_thread_id` 或 `group_members.external_thread_id`），进程重启/替换后 SHALL 用 `thread/resume` 续上。
+
+新 thread SHALL 在 `thread/start` 带人格（`developerInstructions`，见「人格注入与工作区纪律」）；其第一条 turn SHALL 是 **bootstrap 情境**：情境（单聊或群名、当前工作区路径）、群聊时的成员名册（只含显示名），以及当前触发它的公开消息（若有）。bootstrap MUST NOT 发明「最近 N 条」窗口；文本 SHALL 明确说明「更早的 native 历史不在本 thread 里」。
+
+首轮之后 SHALL 只发增量，且 MUST 可追溯到持久水位 `external_last_seq`：
+
+- 单聊：自水位之后的**新用户消息**；助手自己的回复 MUST NOT 回灌。
+- 群聊：自水位之后的**新公开行**，SHALL 经既有的逐成员投影规则过滤（剔除他人私有行；他人公开行加「Y 说：」归属；用户消息原样），并 MUST 去掉作者是本人的公开行（它已在 native thread 里）。这一批 SHALL 按 `seq` 升序拼成一次输入。
+
+水位 SHALL 只在 `turn/completed` 成功后推进；turn 失败/被取消时水位 MUST NOT 前进（下一轮可能重发同一批增量，这是有意的 at-least-once 语义，MUST NOT 被实现成丢消息）。外部成员的 thread 压缩 SHALL 由外部 harness 自己负责：本产品 MUST NOT 为它创建 `summary_nodes`、MUST NOT 产出 `ContextBreakdown`、MUST NOT 画占用环。
+
+#### Scenario: 首轮 bootstrap
+
+- **WHEN** 一个新加入组的外部成员第一次被触发反应
+- **THEN** 该 turn 之前先执行 `thread/start` 且其 `developerInstructions` 含人格；turn 输入含群名册、当前工作区与触发消息
+
+#### Scenario: 第二轮只发增量
+
+- **WHEN** 同一外部成员在首轮成功后又收到一条新的用户消息与两条他人公开回复
+- **THEN** 第二次 turn 的输入只含这三条新内容（带归属），MUST NOT 重发首轮已投递的历史，MUST NOT 包含该成员自己此前的回复
+
+#### Scenario: 他人私有行永不进入外部输入
+
+- **WHEN** 同组的内置成员产生了 thinking 与工具调用私有行，随后外部成员起跑
+- **THEN** 发给 App Server 的 turn 文本里不含这些私有内容（正文、工具名、结果都没有），只含公开行
+
+#### Scenario: 水位跨重启保留
+
+- **WHEN** 核心重启后同一个外部成员再次起跑
+- **THEN** 从数据库读回 `external_thread_id` 与 `external_last_seq`，先 `thread/resume`，只投递水位之后的公开行，MUST NOT 从头重发
+
+#### Scenario: turn 失败不推进水位
+
+- **WHEN** 一次外部 turn 在 `turn/completed` 之前失败
+- **THEN** `external_last_seq` 保持原值；下一轮会再次投递同一批增量（日志可见重复投递是预期）
+
+### Requirement: 人格注入与工作区纪律
+
+外部成员的人格 SHALL 由模板 `system_prompt` 注入；群聊时 SHALL 追加成员显示名的自我身份锚与群成员角色纪律（与 `kGroupMemberIdentityPrompt` / `kGroupMemberRolePrompt` 同义），MUST NOT 把模板名/角色名作为身份写进模型可见处。人格注入 MUST NOT 写 `AGENTS.md`、MUST NOT 修改用户工作区里的任何指令文件。
+
+人格的主通道 SHALL 是 `thread/start` 与 `thread/resume` 的 thread 级 `developerInstructions` 参数（本机 v2 schema 已核实这两个参数对象都含该字段；`TurnStartParams` 没有该字段）。新 thread SHALL 在 `thread/start` 供给当前人格；进程重启 / resume SHALL 在 `thread/resume` **重新供给同一值**；模板或成员重建后的新 thread SHALL 用新值。进程级 `config.toml` 的 `developer_instructions` SHALL 只作为备选（仅在 live 发现 thread 级参数不生效时用），MUST NOT 作为默认路径。每轮会变的部分（自愿/必应纪律、当前群名册、身份提醒）SHALL 放在 turn 输入的情境头里，MUST NOT 作为人格的唯一载体。
+
+群成员名册 SHALL 每轮现读（未移除成员的显示名、加入顺序）；改名/加人/移除 SHALL 在下一轮外部输入里可见，MUST NOT 缓存成进程启动那一刻的名单。模板或成员覆盖层变化后，实例重建 SHALL 让新 thread 使用新人格（`thread/start` 重新供给 `developerInstructions`）；仅保存模板而不重建实例时，运行中的外部成员 MUST NOT 被声称已热更新。
+
+#### Scenario: 人格来自模板且不写 AGENTS.md
+
+- **WHEN** 一个引用 Codex provider 的模板的 `system_prompt` 是「你是审稿人」，该成员第一次起跑
+- **THEN** 发给 App Server 的 `thread/start` 参数里 `developerInstructions` 含这段人格；工作区里没有新建或修改 `AGENTS.md`（文件不存在或逐字未变）
+
+#### Scenario: resume 重新供给人格
+
+- **WHEN** 进程重启后对同一 thread 调 `thread/resume`
+- **THEN** 请求带当前模板的 `developerInstructions`（与 `thread/start` 同值，或模板重建后的新值），MUST NOT 省略该字段让 Codex 沿用旧人格
+
+#### Scenario: 名册变更下一轮可见
+
+- **WHEN** 组里新增成员「丁」后，外部成员「甲」再次起跑
+- **THEN** 本轮情境头里的名册包含「丁」，MUST NOT 仍只列旧名册
+
+#### Scenario: 模板名不进模型可见处
+
+- **WHEN** 捕获外部成员一轮实际发出的 `thread/start` / `thread/resume` 参数与 turn 文本
+- **THEN** 其中不含该成员的模板名（身份只用显示名）；MUST NOT 出现「你是模板 X」这类句子
+
+### Requirement: Codex 事件翻译与历史落库
+
+适配器 SHALL 消费 App Server 的 thread / turn / item 通知，并翻译成现有的 `AgentCallbacks` 事件与历史行。翻译规则：
+
+- `thread/started`（或 `thread/start` 结果）⇒ 记录并持久化 thread id；
+- turn 开始 ⇒ 流式状态置真；
+- reasoning 项 ⇒ 群成员写 `private-to-author` 的 thinking 行；单聊按内置中间 assistant 行形态；
+- 工具项（command execution / file change / MCP tool call / web search / plan）⇒ `ToolCallActivity` 与 `onToolCall` / `onToolResult`；群成员写 `private-to-author` 行，单聊写 public 中间 assistant 行；**其中 `group_react` 自身的调用 MUST NOT 写 tool 行**（与内置结构化终态工具一致）；
+- `item/agentMessage/delta` ⇒ 文本增量回调；
+- final agent message ⇒ 单聊写助手消息；群成员写**公开回复**（`author` = 成员 id、`visibility=public`、**只存正文**，`tool_calls` / `thinking_json` 为 NULL）——**除非本轮 `group_react` 判定为沉默**，此时 MUST NOT 写公开行（语义见「作为 MCP server 的 group_react 桥」）；
+- `turn/completed` 的 usage ⇒ 计量记录（本机 v2 schema 已核实 `ThreadTokenUsage` = `{last, total, modelContextWindow}`；`last`/`total` 到我们的 input/output 计的映射待 live 确认；字段缺失时按 0 并打一行日志，MUST NOT 编造数字）；
+- `turn/failed` / `error` ⇒ `AgentRunResult.failed`，错误文本含 turn id 与原因，MUST NOT 写公开成功行。
+
+未知 item 类型或未知通知类型 MUST NOT 被静默丢弃：SHALL 写一条可见的私有文本行注明类型名（每类型只打一次日志，避免刷屏）。整轮失败/取消时 MUST NOT 写「成功」的公开行；已产生的私有行保留。
+
+#### Scenario: 思考与工具落私有行、最终回复公开
+
+- **WHEN** 一个外部群成员一轮里产生 reasoning、一次命令执行与最终回复「结论是 A」
+- **THEN** reasoning 与命令执行各落一条 `private-to-author` 行（author 为该成员），最终公开行只含「结论是 A」、`tool_calls` 与 `thinking_json` 为 NULL
+
+#### Scenario: 事件增量回调可见
+
+- **WHEN** App Server 流式发出 agent message 的多个 delta
+- **THEN** 界面收到对应的流式文本回调（`onChunk`），最终消息只落库一次
+
+#### Scenario: usage 映射计量
+
+- **WHEN** `turn/completed` 带 `input_tokens` / `output_tokens`
+- **THEN** 该轮计量记录累加这两个数并计一次请求；缺失字段时对应值为 0 且日志有一行点名缺失
+
+#### Scenario: 未知 item 类型可见
+
+- **WHEN** App Server 发来一个适配器不认识的 `item/completed` 类型
+- **THEN** 库里出现一条私有文本行点名该类型，日志只打一次；该轮继续完成，MUST NOT 崩
+
+#### Scenario: 失败不写成功行
+
+- **WHEN** 一轮以 `turn/failed` 结束
+- **THEN** 该轮结果为 failed、错误文本含 turn id 与原因；没有公开回复行，链步骤按既有失败口径记录
+
+### Requirement: 零审批全权限与工作目录
+
+外部 harness 的工具 SHALL 由外部 harness 自己执行；本产品 MUST NOT 为 Codex provider 增加审批弹窗、权限模式开关、危险命令拦截或沙箱设置。发起的 thread SHALL 使用 `approvalPolicy = "never"` 与全盘访问档（`sandbox = "danger-full-access"`）；外部 harness 以本应用用户的权限运行，产品 MUST 在用户文档里如实写明「没有沙箱、没有审批提示、效果不可撤销」。
+
+外部成员的工作目录 SHALL 等于会话/组的工作区（单聊取 `sessions.workspace`，群成员取组的共享工作区；NULL 时用产品既有缺省 `ConfigService.homeDir`），成员 MUST NOT 有私有工作区。若外部 harness 要求工作目录是 Git 仓库且没有可用的关闭配置，启动/该轮 SHALL 失败并给出点名工作区路径与「要求 git 仓库」的可归因错误；产品 MUST NOT 擅自在用户工作区执行 `git init`，MUST NOT 把工作区描述成沙箱。
+
+MUST NOT 把图片附件发给外部 harness（本 change 不含图片输入）：`acceptsImages` 为假，界面 SHALL 走既有的「图片未发送」可见提示，MUST NOT 静默丢图。
+
+#### Scenario: 请求带零审批全权限
+
+- **WHEN** 外部成员开 thread
+- **THEN** 请求里 `approvalPolicy` 为 `never`、`sandbox` 为 `danger-full-access`；执行路径上没有「等待用户确认」的分支
+
+#### Scenario: 工作目录是会话/组工作区
+
+- **WHEN** 群组工作区被切换到 `<目录 B>`，外部成员随后起跑
+- **THEN** 该进程/thread 的 cwd 是 `<目录 B>`，MUST NOT 是成员私有目录或旧工作区
+
+#### Scenario: 非 git 工作区失败可归因
+
+- **WHEN** 外部 harness 拒绝非 Git 工作区且没有关闭检查的配置
+- **THEN** 该轮失败，错误文本点名工作区路径与「Codex 要求 git 仓库」；工作区里没有多出 `.git` 目录
+
+#### Scenario: 图片不静默丢
+
+- **WHEN** 用户给一个 provider 为 Codex 的单聊会话贴图并发送
+- **THEN** 界面显示「图片未发送」的可见提示；实际发给外部 harness 的输入不含该图片，MUST NOT 假装发送成功
+
+### Requirement: 取消、进程回收与 thread 丢失恢复
+
+取消一个在途外部 turn SHALL 优先调用外部 harness 的中断 RPC（Codex 为 `turn/interrupt`；本机 `codex-cli 0.171.0-alpha.13.2` 的 v2 schema 已核实 `TurnInterruptParams` / `TurnInterruptResponse` 存在），并在 `shutdown_timeout_ms` 内等待该 turn 以 `interrupted` 状态收尾（等待上界复用同一个配置键，不另造数）；中断 RPC 无响应、报错或超时 SHALL 兜底终止进程树。取消 SHALL 返回取消结果、MUST NOT 挂起，MUST NOT 写公开成功行。
+
+进程被终止后若 rollout 里留下未完成的 turn，下一次起跑 SHALL 先尝试 `thread/resume`；resume 成功则只发水位之后的增量、并在 resume 请求里重新供给当前 `developerInstructions`。resume 失败（rollout 被删、损坏、thread id 失效）SHALL 走恢复路径：开新 thread（`thread/start` 带当前人格）+ bootstrap 情境（群名册、当前触发消息），更新持久化的 thread id 与水位，并打一行点名旧 thread id 与失败原因的可归因日志。恢复 MUST NOT 假装旧历史仍存在；UI/文档 SHALL 说明「更早的 native 历史不可恢复」。
+
+系统 MUST NOT 为恢复发明自动重试次数或退避间隔：每次恢复由一次用户轮触发，失败就如实失败，下一轮再试。
+
+#### Scenario: 取消优先走中断 RPC
+
+- **WHEN** 一个外部 turn 在途时用户取消
+- **THEN** 适配器发出中断 RPC；收到 `interrupted` 后该轮以 cancelled 结束，没有公开回复行
+
+#### Scenario: 中断失败兜底杀进程
+
+- **WHEN** 中断 RPC 超时或报错
+- **THEN** 适配器终止该进程树，该轮以 cancelled 结束；后续再次起跑会重新启动进程
+
+#### Scenario: thread 丢失后新 thread 恢复
+
+- **WHEN** 持久化的 thread id 已失效，下一次 `thread/resume` 返回错误
+- **THEN** 系统开新 thread、发 bootstrap、把新 thread id 与水位置回数据库；日志点名旧 id 与失败原因，该轮正常完成而不是失败
+
+#### Scenario: 恢复不伪造历史
+
+- **WHEN** thread 丢失后恢复并再次提问
+- **THEN** bootstrap/文档明确说明更早的 native 历史不在新 thread 里；MUST NOT 声称「已恢复全部历史」
+
+### Requirement: 作为 MCP server 的通用工具桥
+
+无头核心 SHALL 在既有 loopback HTTP 监听器上提供 Streamable HTTP MCP server（独立路径、每令牌一方）。桥是**通用工具面**（2026-12-05 用户裁定：外部成员拥有全部工具调用权限），工具分三类：① `group_react`（群成员反应轮交卷，`input_schema` 与内置逐字一致：`{pass: boolean, message: string}`，两者必填）；② `group_route`（仅群主成员挂，群主合并轮交卷，三字段 `{pass, message, members}` 与内置逐字一致）；③ **模板勾选的全部应用工具**（与内置同一 `ToolCatalog` 目录、同一份勾选语义，含 browser 四件套 / 文件 / 命令 / `spawn_subagent`）。MCP server MUST NOT 依赖 Flutter、MUST NOT 新开第二个对外端口（复用核心 HTTP 监听器）。
+
+每个外部进程（群成员与单聊会话）SHALL 被注入该 MCP server 的配置（`mcp_servers` 的 Streamable HTTP 端点）。调用者身份 SHALL 由**令牌**决定（令牌在 URL 路径里、只在内存中映射到 `(groupId, memberId)` 或单聊 `sessionId`），MUST NOT 由工具参数里的 id 决定。未知或失效令牌 SHALL 得到 MCP 错误，MUST NOT 改动任何状态、MUST NOT 写任何行；令牌 MUST NOT 出现在日志、错误文本、消息行或 RPC 返回里。单聊会话 SHALL 注入桥但**只挂第 ③ 类应用工具**（交卷工具没有单聊语义，MUST NOT 挂）。
+
+第 ③ 类工具的 `tools/list` SHALL 按该成员（或单聊会话）模板的 `tools` 勾选生成；成员覆盖层的 `tools` 子集与内置同语义（收窄暴露面）。`tools/call` SHALL 转发 sidecar 既有工具执行路径（按成员/会话句柄的工具执行专用上下文，工作区与 runner 对齐路径同源）；结果文本与截断标记 SHALL 原样透传；执行错误 SHALL 回 `isError: true` 的极简一行（原因 + 重调提示），MUST NOT 复述 schema、MUST NOT 静默吞错。
+
+`group_react` 的语义 SHALL 与内置完全一致：`pass=true` ⇒ 本轮沉默、不写公开行、工具本身不写 tool 行；`pass=false` + 非空 `message` ⇒ 公开 `message`；`pass=false` + 空 `message` ⇒ `empty`（强制轮 `forced_empty`）；强制轮 `pass=true` ⇒ `forced_pass`。交卷纪律 SHALL 与内置现行口径一致（错误走返回值、无上限；旧的 `kMaxGroupReactRetries` 纠正轮/超限 failed 机制已废除，MUST NOT 引用）：合法调用 SHALL 被闩锁（首个合法调用生效，同 turn 后续调用回 `isError`「本轮已交卷，后续调用被忽略。」）；非法调用 SHALL 回 `isError: true` 的 MCP 结果，文本为极简一行（原因 + 「修正后重新调用 group_react。」），MUST NOT 另加纠正提示词、MUST NOT 复述 schema、MUST NOT 计数；turn 结束仍无合法交卷 ⇒ SHALL 追加一个输入恰为「请以 group_react 收尾。」的新 turn，无次数上限，直到合法交卷或用户取消；轮 MUST NOT 因「未交卷」记 `failed`；MUST NOT 回退到文本 `[PASS]` 匹配。
+
+#### Scenario: 工具调用按令牌归属成员
+
+- **WHEN** 外部成员「甲」的进程调用 `group_react {pass:false, message:"我补充一点"}`
+- **THEN** MCP server 用令牌解析出 `(groupId, 甲)`，在本轮记录该决定；`group.chain` 该步为 `replied`，公开行作者是「甲」
+
+#### Scenario: 未知令牌被拒
+
+- **WHEN** 一个带随机 token 的请求调用 `group_react`
+- **THEN** 返回 MCP 错误；没有任何群状态变化、没有消息行；日志不包含该 token
+
+#### Scenario: PASS 不写公开行
+
+- **WHEN** 外部成员调用 `group_react {pass:true, message:"我这轮不发言"}`
+- **THEN** 不写公开行、不发公开事件，该步为 `passed`；MUST NOT 出现任何「我 PASS」文本
+
+#### Scenario: 非法 group_react 回 isError、无上限
+
+- **WHEN** 外部成员连续 3 次调用非法 `group_react`（如 `pass=false` 缺 `message`），第 4 次合法
+- **THEN** 前 3 次各回 `isError: true` 的 MCP 结果（一行：原因 + 「修正后重新调用 group_react。」）；不计数、不追加纠正提示词、不记 `failed`；第 4 次合法调用正常闩锁收尾
+
+#### Scenario: turn 结束未交卷收到提醒 turn
+
+- **WHEN** 外部成员一个 turn 完成但没有任何合法 `group_react` 交卷
+- **THEN** runner 追加一个输入恰为「请以 group_react 收尾。」的新 turn（不落库、无上限）；仍不交卷就继续提醒，直到合法交卷或用户取消；该步 MUST NOT 因未交卷记 `failed`
+
+#### Scenario: 合法交卷后再调被忽略
+
+- **WHEN** 外部成员合法调用 `group_react {pass:false, message:"A"}` 后，同一 turn 又调用 `group_react {pass:false, message:"B"}`
+- **THEN** 以首个合法调用为准（公开行为「A」）；第二次调用回 `isError`「本轮已交卷，后续调用被忽略。」
+
+#### Scenario: 单聊注入应用工具、无交卷工具
+
+- **WHEN** 一个 provider 为 Codex 的单聊会话起跑，其模板勾选了 browser 四件套
+- **THEN** 它的进程配置里注入 MCP server，`tools/list` 含四个 browser 工具、不含 `group_react` / `group_route`；调用 `browser_navigate` 经桥在 sidecar 执行并原样返回页面文字
+
+#### Scenario: 群主轮的 group_route 交卷
+
+- **WHEN** 外部成员被设为群主并触发群主合并轮，它经桥调用 `group_route {pass:false, message:"先让甲说", members:["甲"]}`
+- **THEN** 桥闩锁该路由决定，`group.chain` 记录与内置群主同形状的路由结果，「甲」按波次起跑；该轮若调用 `group_react` 则回 `isError` 一行点名本轮该用 `group_route`
+
+#### Scenario: 未勾选的工具不暴露
+
+- **WHEN** 外部成员的模板只勾选了 `read_file`，它经桥请求 `tools/list`
+- **THEN** 清单只含 `read_file`（群成员另含交卷工具）；调用未勾选的 `run_command` 得到 MCP 未知工具错误
+
+### Requirement: 可观察性与可归因
+
+Codex provider 的启动、握手、thread 创建/恢复、turn 开始/结束、取消、thread 丢失恢复、进程退出 SHALL 各写一行日志，含成员/会话标识、thread id、turn id 与原因；日志 MUST NOT 含 MCP 令牌、provider 密钥或 Codex 登录态。进程退出 SHALL 记录退出码与 stderr 尾部（脱敏后）。`group.chain` 的步骤状态 SHALL 沿用既有封闭取值，不新增第二套状态；外部成员失败 SHALL 在 `steps[].error` 里带可归因文本。
+
+#### Scenario: 日志能串起一轮
+
+- **WHEN** 一个外部成员完成一轮
+- **THEN** 日志里能按成员标识找到「进程启动 / 握手 / thread / turn 开始 / turn 完成」这几行，且这些行不含令牌或密钥
+
+#### Scenario: 失败在链里可归因
+
+- **WHEN** 外部成员一轮失败（进程崩溃或 turn failed）
+- **THEN** `group.chain` 对应步骤 `status=failed` 且 `error` 非空点名原因；MUST NOT 只有 `failed` 而没有原因

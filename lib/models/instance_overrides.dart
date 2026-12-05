@@ -253,8 +253,10 @@ class AgentInstanceOverrides {
   void validateForSave({
     required AgentTypeConfig template,
     required Set<String> knownTools,
+    bool skipToolsValidation = false,
+    bool skipEffortValidation = false,
   }) {
-    if (hasToolsSubset) {
+    if (hasToolsSubset && !skipToolsValidation) {
       final subset = toolsSubset ?? const <String>[];
       final duplicates = <String>{};
       final seen = <String>{};
@@ -288,7 +290,7 @@ class AgentInstanceOverrides {
             '（覆盖层只能在模板上收紧）');
       }
     }
-    if (hasThinkingEffort) {
+    if (hasThinkingEffort && !skipEffortValidation) {
       final effort = thinkingEffort ?? '';
       if (effort.isNotEmpty &&
           !AgentConfigResolver.kThinkingEfforts.contains(effort)) {

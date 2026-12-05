@@ -48,7 +48,8 @@ void main() {
       role: 'user',
       content: '用户说：讲个笑话',
     );
-    final agent = await harness.groups.ensureMemberAgent(member);
+    final agent =
+        (await harness.groups.ensureMemberAgent(member)) as Agent;
     return (harness: harness, groupId: groupId, memberId: member.id, agent: agent);
   }
 
@@ -58,9 +59,9 @@ void main() {
     final b = await harness.addMember('乙');
     final c = await harness.addMember('丙');
     final agents = <String, Agent>{
-      '甲': await harness.groups.ensureMemberAgent(a),
-      '乙': await harness.groups.ensureMemberAgent(b),
-      '丙': await harness.groups.ensureMemberAgent(c),
+      '甲': (await harness.groups.ensureMemberAgent(a)) as Agent,
+      '乙': (await harness.groups.ensureMemberAgent(b)) as Agent,
+      '丙': (await harness.groups.ensureMemberAgent(c)) as Agent,
     };
     for (final entry in agents.entries) {
       final prompt = entry.value.config.systemPrompt;

@@ -31,7 +31,12 @@ import { SessionList } from './components/SessionList';
 import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
 import { GroupView } from './group/GroupView';
-import { loadingMemberSnapshot, splitGroupMessages, type MemberSnapshotState } from './group/model';
+import {
+  loadingMemberSnapshot,
+  snapshotStateFromView,
+  splitGroupMessages,
+  type MemberSnapshotState,
+} from './group/model';
 import { workspaceMode } from './layout/model';
 import { ProvidersPage } from './components/ProvidersPage';
 import { TemplatesPage } from './components/TemplatesPage';
@@ -390,9 +395,7 @@ export default function App() {
             if (!isCurrent()) return false;
             setGroupSnapshots((previous) => ({
               ...previous,
-              [member.id]: memberView.snapshot
-                ? { status: 'ok', snapshot: memberView.snapshot, error: null }
-                : { status: 'empty', snapshot: null, error: null },
+              [member.id]: snapshotStateFromView(memberView),
             }));
           } catch (viewError: unknown) {
             if (!isCurrent()) return false;
@@ -462,9 +465,7 @@ export default function App() {
         if (!isCurrent()) return;
         setGroupSnapshots((previous) => ({
           ...previous,
-          [memberId]: memberView.snapshot
-            ? { status: 'ok', snapshot: memberView.snapshot, error: null }
-            : { status: 'empty', snapshot: null, error: null },
+          [memberId]: snapshotStateFromView(memberView),
         }));
       } catch (viewError: unknown) {
         if (!isCurrent()) return;

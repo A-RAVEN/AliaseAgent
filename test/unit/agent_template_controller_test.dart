@@ -329,4 +329,213 @@ void main() {
         '名字=${listed.map((t) => t.name).toList()}');
     expect(registry.listNames().toSet(), {'general', 'reviewer', 'writer'});
   });
+
+  // ---------------------------------------------------------------------------
+  // change `add-external-harness-agent` 任务 1.3 / design D1：按 provider kind 分支。
+  //
+  // 独立的配置夹具（不往 baseJson 里加 provider，避免改动既有断言）：
+  //   - codex-local：kind=codex，无 api_key/base_url；
+  //   - gemini-local：未知 kind（本版未实现），用于证明模板保存校验也拒绝它。
+  // 模板侧仍然**零新字段**：provider 必填且已定义这条不变量对 Codex provider 同样成立。
+  // ---------------------------------------------------------------------------
+  group('Codex provider 分支（按 provider kind 分流校验）', () {
+    late AgentTemplateController codexController;
+    late AgentTypeRegistry codexRegistry;
+
+    setUp(() {
+      final json = baseJson();
+      (json['providers'] as Map)['codex-local'] = {
+        'kind': 'codex',
+        'command': r'C:\tools\codex.exe',
+      };
+      (json['providers'] as Map)['gemini-local'] = {'kind': 'gemini'};
+      File(configPath).writeAsStringSync(
+          const JsonEncoder.withIndent('  ').convert(json));
+      final loaded = ConfigService.load(configPath: configPath);
+      expect(loaded.status, ConfigStatus.ok);
+      codexRegistry = AgentTypeRegistry();
+      loaded.config!.agentTypes.values.forEach(codexRegistry.register);
+      codexController = AgentTemplateController(
+        registry: codexRegistry,
+        config: loaded.config!,
+        configPath: configPath,
+        knownTools: () => knownTools,
+      );
+    });
+
+    AgentTemplateDraft codexDraft({
+      String provider = 'codex-local',
+      String model = 'gpt-6.2-sol',
+      String effort = 'ultra',
+      List<String> tools = const ['read_file'],
+      String window = '',
+      int? compaction,
+    }) =>
+        AgentTemplateDraft(
+          name: 'codex-writer',
+          provider: provider,
+          model: model,
+          thinkingEffort: effort,
+          systemPrompt: '你是 Codex 写作者',
+          tools: tools,
+          maxContextTokensText: window,
+          compactionThresholdPercent: compaction,
+        );
+
+    Map<String, dynamic> rereadCodex() => jsonDecode(
+        File(configPath).readAsStringSync()) as Map<String, dynamic>;
+
+    test('模板仍必须有已定义 provider：provider 为空被拒绝（有 Codex provider 也不例外）', () {
+      final before = File(configPath).readAsStringSync();
+      var message = '';
+      try {
+        codexController.save(codexDraft(provider: ''));
+        fail('provider 为空必须被拒绝');
+      } on AgentTemplateValidationException catch (e) {
+        expect(e.field, 'provider');
+        message = e.message;
+      }
+      // ignore: avoid_print
+      print('  [OBS] provider 空 ⇒ 拒绝消息=$message');
+      expect(message, contains('未定义'));
+      expect(File(configPath).readAsStringSync(), before);
+
+      // 引用不存在的 provider 同样拒绝（不变量对 Codex 存在与否不敏感）。
+      var unknown = '';
+      try {
+        codexController.save(codexDraft(provider: 'ghost'));
+        fail('未定义 provider 必须被拒绝');
+      } on AgentTemplateValidationException catch (e) {
+        unknown = e.message;
+      }
+      // ignore: avoid_print
+      print('  [OBS] 未定义 provider ⇒ 拒绝消息=$unknown');
+      expect(unknown, contains('未定义'));
+    });
+
+    test('未知 provider kind 在模板保存校验里被可归因拒绝', () {
+      final before = File(configPath).readAsStringSync();
+      var message = '';
+      try {
+        codexController.save(codexDraft(provider: 'gemini-local'));
+        fail('未知 kind 必须被拒绝');
+      } on AgentTemplateValidationException catch (e) {
+        expect(e.field, 'provider');
+        message = e.message;
+      }
+      // ignore: avoid_print
+      print('  [OBS] gemini kind ⇒ 拒绝消息=$message');
+      expect(message, contains('gemini'));
+      expect(message, contains('codex'));
+      expect(File(configPath).readAsStringSync(), before);
+    });
+
+    test('Codex provider 下未知工具照常拒绝（工具经桥真实暴露，2026-12-05 裁定）', () {
+      final before = File(configPath).readAsStringSync();
+      var message = '';
+      try {
+        codexController.save(codexDraft(
+          tools: const ['rm_rf', 'read_file'],
+          effort: 'ultra',
+          window: '640000',
+        ));
+        fail('未知工具名必须被拒绝（工具会经 MCP 桥真实暴露，不能静默放行）');
+      } on AgentTemplateValidationException catch (e) {
+        expect(e.field, '工具');
+        message = e.message;
+      }
+      // ignore: avoid_print
+      print('  [OBS] Codex 未知工具 ⇒ 拒绝消息=$message');
+      expect(message, contains('rm_rf'));
+      expect(File(configPath).readAsStringSync(), before,
+          reason: '拒绝时配置一个字段都不改');
+
+      // 合法工具名照常保存（与内置同语义）。
+      final result = codexController.save(codexDraft(
+        tools: const ['read_file'],
+        effort: 'ultra',
+        window: '640000',
+      ));
+      final raw = rereadCodex();
+      final saved = (raw['agent_types'] as Map)['codex-writer'] as Map;
+      // ignore: avoid_print
+      print('  [OBS] Codex 模板保存成功：tools=${saved['tools']} '
+          'thinking_effort=${saved['thinking_effort']} '
+          'max_context_tokens=${saved['max_context_tokens']} '
+          'provider=${saved['provider']}');
+      expect(result.created, isTrue);
+      expect(saved['tools'], ['read_file']);
+      expect(saved['provider'], 'codex-local');
+    });
+
+    test('Codex provider 下 effort 不按五档白名单拒绝（ultra 原样保留）', () {
+      codexController.save(codexDraft(effort: 'ultra'));
+      final raw = rereadCodex();
+      final saved = (raw['agent_types'] as Map)['codex-writer'] as Map;
+      // ignore: avoid_print
+      print('  [OBS] Codex effort=ultra ⇒ ${saved['thinking_effort']}');
+      expect(saved['thinking_effort'], 'ultra');
+
+      // 空串 = 关闭推理，也合法。
+      final controller2 = AgentTemplateController(
+        registry: codexRegistry,
+        config: ConfigService.load(configPath: configPath).config!,
+        configPath: configPath,
+        knownTools: () => knownTools,
+      );
+      controller2.save(AgentTemplateDraft(
+        originalName: 'codex-writer',
+        name: 'codex-writer',
+        provider: 'codex-local',
+        model: 'gpt-6.2-sol',
+        thinkingEffort: '',
+        systemPrompt: '你是 Codex 写作者',
+        tools: const ['read_file'],
+        maxContextTokensText: '',
+      ));
+      final cleared = ((jsonDecode(File(configPath).readAsStringSync())
+              as Map<String, dynamic>)['agent_types'] as Map)['codex-writer']
+          as Map;
+      // ignore: avoid_print
+      print('  [OBS] Codex effort 空串 ⇒ containsKey=${cleared.containsKey('thinking_effort')}');
+      expect(cleared.containsKey('thinking_effort'), isFalse);
+    });
+
+    test('Codex provider 下窗口 / 压缩参数不按内置规则拒绝，无效值不写回', () {
+      codexController.save(codexDraft(
+        window: '不是数字',
+        compaction: 999,
+      ));
+      final raw = rereadCodex();
+      final saved = (raw['agent_types'] as Map)['codex-writer'] as Map;
+      // ignore: avoid_print
+      print('  [OBS] Codex 窗口/压缩无效值保存后：'
+          'hasWindow=${saved.containsKey('max_context_tokens')} '
+          'compaction=${saved['compaction_threshold_percent']}');
+      expect(saved.containsKey('max_context_tokens'), isFalse,
+          reason: '无效 / 不适用的窗口不写回，但也不拒绝保存');
+      expect(saved['compaction_threshold_percent'], 40,
+          reason: '无效的压缩百分比回落基准值（新模板的基准是 general 的 40），'
+              '不拒绝保存、不写 999');
+    });
+
+    test('HTTP provider 的校验逐字不变：未知工具 / 非法窗口 / 非法档位仍拒绝', () {
+      for (final d in <AgentTemplateDraft>[
+        draft(provider: 'deepseek', tools: const ['rm_rf']),
+        draft(provider: 'deepseek', window: '0'),
+        draft(provider: 'deepseek', effort: 'turbo'),
+      ]) {
+        var rejected = false;
+        try {
+          codexController.save(d);
+        } on AgentTemplateValidationException {
+          rejected = true;
+        }
+        // ignore: avoid_print
+        print('  [OBS] HTTP 模板 tools=${d.tools} window=${d.maxContextTokensText} '
+            'effort=${d.thinkingEffort} ⇒ rejected=$rejected');
+        expect(rejected, isTrue);
+      }
+    });
+  });
 }

@@ -1,4 +1,4 @@
-﻿// 一次性子 Agent 的运行服务（change `add-spawn-subagent-tool`）。
+// 一次性子 Agent 的运行服务（change `add-spawn-subagent-tool`）。
 //
 // 职责边界：
 //   - 校验工具输入与候选模板（与普通创建共用 `AgentFactory.resolveCandidate`）；
@@ -13,6 +13,7 @@ import '../models/session.dart';
 import 'agent.dart';
 import 'agent_config_resolver.dart';
 import 'agent_factory.dart';
+import 'agent_runner.dart';
 import 'logging.dart';
 import 'sidecar_bridge.dart';
 import 'tool_catalog.dart';
@@ -43,7 +44,7 @@ class SubagentFailure {
 /// 子运行准备结果：成功时 [child] 与 [childSession] 已创建，失败时 [failure] 非空。
 class SubagentPreparation {
   const SubagentPreparation.ready({
-    required Agent this.child,
+    required AgentRunner this.child,
     required Session this.childSession,
     required String this.templateName,
     required String this.workspace,
@@ -55,7 +56,7 @@ class SubagentPreparation {
         templateName = null,
         workspace = null;
 
-  final Agent? child;
+  final AgentRunner? child;
   final Session? childSession;
   final String? templateName;
   final String? workspace;
@@ -121,7 +122,7 @@ class SubagentRunner {
   ///
   /// 失败时返回可区分错误（调用方不得当成成功）；无论成败都从注册表移除并解除
   /// 活动关系，子会话数据库记录**不**删除。
-  Future<SubagentFailure?> _cleanupChild(Agent child) async {
+  Future<SubagentFailure?> _cleanupChild(AgentRunner child) async {
     try {
       await child.dispose();
       _factory.registry.remove(child.sessionId);
@@ -138,7 +139,7 @@ class SubagentRunner {
   /// 任何一步失败都**不**留下子会话、子上下文或运行实例。父模板名、父实例配置和
   /// 共享工具目录都不会被改写。
   Future<SubagentPreparation> prepare({
-    required Agent parent,
+    required AgentRunner parent,
     required Map<String, dynamic> input,
   }) async {
     // ① 任务必须是非空字符串：在碰任何外部状态之前判掉。
@@ -204,8 +205,9 @@ class SubagentRunner {
     }
 
     // ⑥ 用同一个工厂创建子实例：无父界面回调、子角色说明、工具清单排除
-    //    spawn_subagent、上下文初始化到父工作区。
-    final Agent child;
+    //    spawn_subagent、上下文初始化到父上下文的工作区。内置与外部父运行都走
+    //    这里（`AgentRunner` 接口）；父是外部 harness 时子实例仍是同一形态。
+    final AgentRunner child;
     try {
       child = await factory.create(
         childSession,
@@ -236,7 +238,7 @@ class SubagentRunner {
   /// 第一版的结果形状最小化；完整的 `child_session_id` / 模板 / 模型 / 计量与
   /// 可区分错误码在后续任务里补齐。失败一律 `ok:false`，不伪装成功。
   Future<Map<String, dynamic>> run({
-    required Agent parent,
+    required AgentRunner parent,
     required Map<String, dynamic> input,
   }) async {
     final prepared = await prepare(parent: parent, input: input);
@@ -291,7 +293,7 @@ class SubagentRunner {
   /// 子 Agent 计量作为额外键返回（只用于父工具活动与 `toolCallsJson`，不进入父模型
   /// 可见的 `tool_result.content`）。失败一律 `ok:false` + 可区分 `code`；空最终
   /// 文本映射为 `empty_final_response`，不得当成成功空串。
-  static Map<String, dynamic> mapRunResult(Agent child, AgentRunResult result) {
+  static Map<String, dynamic> mapRunResult(AgentRunner child, AgentRunResult result) {
     final base = <String, dynamic>{'child_session_id': child.sessionId};
     switch (result.status) {
       case AgentRunStatus.completed:
@@ -309,7 +311,7 @@ class SubagentRunner {
           'ok': true,
           'content': text,
           'agent_type': child.agentTypeName,
-          'model': child.config.model,
+          'model': child.modelName,
           'metering': result.metering.toJson(),
         };
       case AgentRunStatus.failed:

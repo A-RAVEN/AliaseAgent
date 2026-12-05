@@ -100,6 +100,10 @@ class ModelDiscoveryReport {
 
   final String? discoveredAt;
 
+  /// 目录来源：`model/list` / `models_cache`（Codex provider），HTTP 探测与失败时为 null。
+  /// change `add-external-harness-agent` 任务 3.6：缓存回退必须在状态里标明来源。
+  final String? source;
+
   /// 成功 = 写回后的完整配置；失败 = 传入的配置原样。
   final AppConfig config;
 
@@ -118,6 +122,7 @@ class ModelDiscoveryReport {
     this.omittedChars,
     this.errorFilePath,
     this.discoveredAt,
+    this.source,
   });
 
   /// 界面直接显示的一行结果（成功时是四类计数，失败时是原因）。

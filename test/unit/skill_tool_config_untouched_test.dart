@@ -16,6 +16,7 @@ import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
@@ -148,7 +149,7 @@ void main() {
       backgroundFoldEnabled: false,
       summaryStoreOpen: () => false,
     );
-    final agent = await factory.create(session('s1'));
+    final agent = (await factory.create(session('s1'))) as Agent;
     sidecar.queueChunk('ok');
     sidecar.queueDone();
     await agent.send('你好');

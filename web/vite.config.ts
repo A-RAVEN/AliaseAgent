@@ -27,7 +27,8 @@ export default defineConfig(({ mode }) => {
     // ——jsdom 没有布局引擎，那些走 `e2e/layout.mjs` 的 puppeteer 真实渲染。
     test: {
       environment: 'node',
-      include: ['src/**/*.test.ts'],
+      // 组件测试用文件头的 `// @vitest-environment jsdom` 显式切换环境；纯逻辑仍走 node。
+      include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
       reporters: ['default'],
     },
   };

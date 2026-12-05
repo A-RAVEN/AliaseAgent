@@ -168,7 +168,8 @@ void main() {
         // change `custom-workspace` 再升到 12（v12 加 sessions.workspace）；
         // change `group-parallel-reactions` 升到 13（v13 加 sessions.parallel_enabled）。
         // 这里验的是「全新建库也带 attachments」，版本号取当前 schema 版本。
-        expect(await freshDb.getVersion(), 14);
+        // change `add-external-harness-agent` 再升到 15（v15 加四列 external 线程状态）。
+        expect(await freshDb.getVersion(), 15);
       } finally {
         await DatabaseService.close();
         if (freshDir.existsSync()) {
@@ -270,7 +271,8 @@ void main() {
       // v10/v11/v12/v13（group-reactive-mode + custom-workspace +
       // group-parallel-reactions）再往上加四版：
       // 本用例只验 v8 的列在升级产物里。
-      expect(await db.getVersion(), 14);
+      // change `add-external-harness-agent` 再升到 15（四列 external 线程状态）。
+      expect(await db.getVersion(), 15);
 
       final sessions = await db.query('sessions');
       // ignore: avoid_print
@@ -321,7 +323,8 @@ void main() {
         // 当前 schema 版本（v13 = group-parallel-reactions 的 sessions.parallel_enabled；
         // v12 = custom-workspace 的 sessions.workspace；v11 = group-reactive-mode 的
         // sessions.max_reaction_rounds）。
-        expect(await db.getVersion(), 14);
+        // change `add-external-harness-agent` 再升到 15（v15 加四列 external 线程状态）。
+        expect(await db.getVersion(), 15);
 
         final repo = SessionRepository();
         final parent = await repo.create(title: '父会话');
@@ -676,7 +679,7 @@ void _v10MigrationTests() {
       expect(added['dflt_value'], isNull);
 
       // ② 版本号必须到 13（v10→v11 补上限列，v12 补 workspace，v13 补并行开关）。
-      expect(version, 14, reason: 'schema 版本必须是 14（v10→v11 补列 + v12 补 workspace + v13 补 parallel_enabled + v14 补 owner_member_id）');
+      expect(version, 15, reason: 'schema 版本必须是 15（v10→v11 补列 + v12 补 workspace + v13 补 parallel_enabled + v14 补 owner_member_id + v15 补四列 external 线程状态）');
 
       // ③ 迁移不删行、不改既有值：旧组仍是安静态（同步实现的回填结果保留）。
       expect(sessions.length, 2, reason: '迁移不删行');
@@ -742,8 +745,8 @@ void _v10MigrationTests() {
       print('  [OBS] v10 messages => '
           '${messages.map((r) => '${r['id']}: ${r['content']}').join(' | ')}');
 
-      expect(version, 14,
-          reason: 'schema 版本必须是 14（v9→v10 两列 + v10→v11 补上限列 + v12 补 workspace + v13 补 parallel_enabled + v14 补 owner_member_id）');
+      expect(version, 15,
+          reason: 'schema 版本必须是 15（v9→v10 两列 + v10→v11 补上限列 + v12 补 workspace + v13 补 parallel_enabled + v14 补 owner_member_id + v15 补四列 external 线程状态）');
       expect(sessions.length, 2, reason: '迁移不删行');
       expect(messages.length, 2, reason: '迁移不删行');
       expect(summaries.length, 1, reason: '迁移不删行');
@@ -1036,7 +1039,7 @@ void _v9MigrationTests() {
       // v10/v11/v12/v13（group-reactive-mode + custom-workspace +
       // group-parallel-reactions）：v9 库再往上升，终点是 13；本用例验的是 v9 的列
       // （kind / overrides_json / author / visibility / member_id）都还在。
-      expect(version, 14);
+      expect(version, 15);
       expect(sessions.length, 1, reason: '迁移不删行');
       expect(messages.length, 1, reason: '迁移不删行');
       expect(summaries.length, 1, reason: '迁移不删行');

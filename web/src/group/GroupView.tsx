@@ -21,12 +21,15 @@ import type {
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
 import {
   chainIsRunning,
+  externalEffortOptions,
   kDefaultMaxReactionRounds,
   kMaxMaxReactionRounds,
   kMinMaxReactionRounds,
   kOwnerBadgeText,
   kOwnerMeaningText,
   memberCardOwnerBadge,
+  memberEditorMode,
+  memberIsExternal,
   ownerControls,
   ownerLabel,
   ownerUpdateParams,
@@ -427,10 +430,11 @@ export function GroupView({
   const saveOverrides = async (member: GroupMemberSummary) => {
     // 已移除成员的面板是只读的：保存不发任何写请求（D5）。
     if (member.removedAt !== null) return;
-    const overrides: InstanceOverrides = {
-      toolsSubset: subset[member.id] ?? [],
-      systemPromptAppend: append[member.id] ?? '',
-    };
+    const overrides: InstanceOverrides = {};
+    if (!memberIsExternal(member)) {
+      overrides.toolsSubset = subset[member.id] ?? [];
+    }
+    overrides.systemPromptAppend = append[member.id] ?? '';
     const effortValue = effort[member.id] ?? '';
     if (effortValue !== '') overrides.thinkingEffort = effortValue;
     setBusy(true);
@@ -1064,6 +1068,15 @@ export function GroupView({
                             {kOwnerBadgeText}
                           </span>
                         )}
+                        {/* 外部成员（任务 9.3）：可读「外部」徽标，不画占用环。 */}
+                        {memberIsExternal(member) && (
+                          <span
+                            className="shrink-0 rounded-card border border-line px-1 text-xs text-muted"
+                            data-testid={`member-external-badge-${member.id}`}
+                          >
+                            外部
+                          </span>
+                        )}
                         {/* 状态点：running 绿点带脉冲 / idle 灰点；运行中不只靠颜色表达。 */}
                         <span
                           data-testid={`member-status-${member.id}`}
@@ -1083,7 +1096,9 @@ export function GroupView({
                         )}
                       </div>
                     </div>
-                    <MemberRing memberId={member.id} snapshot={snapshots[member.id]} />
+                    {!memberIsExternal(member) && (
+                      <MemberRing memberId={member.id} snapshot={snapshots[member.id]} />
+                    )}
                     <button
                       type="button"
                       data-testid={`member-edit-${member.id}`}
@@ -1124,27 +1139,31 @@ export function GroupView({
                           ))}
                         </select>
                       </label>
-                      <div className="font-semibold text-muted">工具子集（只能收紧）</div>
-                      {toolNames.map((tool) => (
-                        <label key={tool} className="flex items-center gap-1">
-                          <input
-                            type="checkbox"
-                            data-testid={`tool-${member.id}-${tool}`}
-                            checked={(subset[member.id] ?? []).includes(tool)}
-                            disabled={busy || controls.controlsDisabled}
-                            onChange={(event) => {
-                              const next = new Set(subset[member.id] ?? []);
-                              if (event.target.checked) next.add(tool);
-                              else next.delete(tool);
-                              setSubset((previous) => ({
-                                ...previous,
-                                [member.id]: [...next],
-                              }));
-                            }}
-                          />
-                          <span>{tool}</span>
-                        </label>
-                      ))}
+                      {memberEditorMode(member).showToolsSubset && (
+                        <>
+                          <div className="font-semibold text-muted">工具子集（只能收紧）</div>
+                          {toolNames.map((tool) => (
+                            <label key={tool} className="flex items-center gap-1">
+                              <input
+                                type="checkbox"
+                                data-testid={`tool-${member.id}-${tool}`}
+                                checked={(subset[member.id] ?? []).includes(tool)}
+                                disabled={busy || controls.controlsDisabled}
+                                onChange={(event) => {
+                                  const next = new Set(subset[member.id] ?? []);
+                                  if (event.target.checked) next.add(tool);
+                                  else next.delete(tool);
+                                  setSubset((previous) => ({
+                                    ...previous,
+                                    [member.id]: [...next],
+                                  }));
+                                }}
+                              />
+                              <span>{tool}</span>
+                            </label>
+                          ))}
+                        </>
+                      )}
                       <label className="block">
                         提示词追加
                         <input
@@ -1177,7 +1196,10 @@ export function GroupView({
                         >
                           <option value="">（无覆盖）</option>
                           <option value="">关闭思考（空串）</option>
-                          {thinkingEfforts.map((value) => (
+                          {externalEffortOptions(
+                            member,
+                            thinkingEfforts,
+                          ).map((value) => (
                             <option key={value} value={value}>
                               {value}
                             </option>
@@ -1187,12 +1209,12 @@ export function GroupView({
                       {/* 生效结果只在面板里（卡面不再摊开长列表）。已移除成员也保留它。 */}
                       <div className="font-semibold text-muted">生效结果</div>
                       <p className="text-muted" data-testid={`effective-${member.id}`}>
-                        生效工具：
-                        {(member.effective?.tools ?? []).join('、') || '（无）'} · 思考：
-                        {member.effective?.thinkingMode ?? 'disabled'}
-                        {member.effective?.thinkingEffort
-                          ? `/${member.effective.thinkingEffort}`
-                          : ''}
+                        {memberEditorMode(member).external
+                          ? memberEditorMode(member).effectiveText
+                          : `生效工具：` +
+                            `${(member.effective?.tools ?? []).join('、') || '（无）'} · 思考：` +
+                            `${member.effective?.thinkingMode ?? 'disabled'}` +
+                            `${member.effective?.thinkingEffort ? `/${member.effective.thinkingEffort}` : ''}`}
                       </p>
                       <div className="flex gap-2">
                         <button
@@ -1383,6 +1405,10 @@ export function GroupView({
                     重试
                   </button>
                 </div>
+              ) : snapshotState.status === 'external' ? (
+                <p className="text-sm text-muted" data-testid="member-external-note">
+                  {snapshotState.note}
+                </p>
               ) : snapshotState.status === 'empty' ? (
                 <p className="text-sm text-muted" data-testid="member-no-snapshot">
                   本次运行内没发过言（重启后为空是既定语义）。

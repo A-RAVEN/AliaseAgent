@@ -7,6 +7,7 @@ import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/agent.dart';
+import 'package:alias_agent/services/agent_runner.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/agent_session_controller.dart';
@@ -105,7 +106,7 @@ void main() {
       );
 
   AgentSessionController controllerFor(AgentFactory f,
-          {Future<void> Function(Agent agent)? retireAgent}) =>
+          {Future<void> Function(AgentRunner agent)? retireAgent}) =>
       AgentSessionController(
         factory: f,
         sessionRepo: sessionRepo,
@@ -162,7 +163,7 @@ void main() {
         'ensureContext=${sidecar.ensureContextCalls}');
     expect(events, ['retire-start', 'retire-end', 'persist']);
     expect(fresh.agentTypeName, 'reviewer');
-    expect(fresh.config.model, 'reviewer-model');
+    expect((fresh as Agent).config.model, 'reviewer-model');
     expect(old.isRetiring, isTrue, reason: '旧对象必须已进入退役状态');
     expect(identical(agents.lookup('s1'), fresh), isTrue);
     expect(sessionRepo.sessions.single.agentType, 'reviewer');
@@ -376,7 +377,7 @@ void main() {
 
     sidecar.releaseGate();
     await switchFuture;
-    switched.add(agents.lookup('s1')!);
+    switched.add(agents.lookup('s1')! as Agent);
     await sendFuture;
 
     // ignore: avoid_print
@@ -392,7 +393,7 @@ void main() {
         reason: '旧实例与新实例用的是同一个 Session 句柄');
     expect(replies, ['在途回复'], reason: '旧实例的在途整轮自然完成，回复照常送达');
     expect(received, ['在途消息']);
-    expect(old.isDisposed, isFalse, reason: '退役不等于销毁');
+    expect((old as Agent).isDisposed, isFalse, reason: '退役不等于销毁');
   });
 
   test('删除进行中切换被拒绝；切换进行中删除等待结束后重读 Session', () async {
@@ -439,7 +440,7 @@ void main() {
 }
 
 /// 取一次切换失败的具体异常（同时断言它确实是 [AgentSwitchException]）。
-Future<AgentSwitchException> _errorOf(Future<Agent> future) async {
+Future<AgentSwitchException> _errorOf(Future<AgentRunner> future) async {
   try {
     await future;
   } on AgentSwitchException catch (e) {
@@ -491,7 +492,7 @@ class _FailingCreateFactory extends AgentFactory {
   bool failNextCreate = false;
 
   @override
-  Future<Agent> create(Session session,
+  Future<AgentRunner> create(Session session,
       {AgentCallbacks callbacks = const AgentCallbacks(),
       ChildRunOptions? child}) {
     if (failNextCreate) {

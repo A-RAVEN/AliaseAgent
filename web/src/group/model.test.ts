@@ -9,6 +9,7 @@ import type {
 } from '../protocol';
 import {
   chainIsRunning,
+  externalEffortOptions,
   failedMemberNames,
   kDefaultMaxReactionRounds,
   kMaxMaxReactionRounds,
@@ -17,6 +18,8 @@ import {
   kOwnerMeaningText,
   kOwnerUnsetLabel,
   memberCardOwnerBadge,
+  memberEditorMode,
+  memberIsExternal,
   ownerControls,
   ownerLabel,
   ownerUpdateParams,
@@ -24,6 +27,7 @@ import {
   partialFailureNotice,
   ringDenominator,
   routingNotice,
+  snapshotStateFromView,
   splitGroupMessages,
   validateSpeaker,
 } from './model';
@@ -542,5 +546,77 @@ describe('群主：管理入口的禁用与 payload', () => {
     expect(set).toEqual({ groupId: 'g-1', ownerMemberId: 'b' });
     expect(clear).toEqual({ groupId: 'g-1', ownerMemberId: null });
     expect(Object.keys(clear)).toContain('ownerMemberId');
+  });
+});
+
+describe('外部成员（change 任务 9.3/9.4：不画环、外部占位、编辑面板）', () => {
+  const externalMember = {
+    id: 'm-ext',
+    name: '外部',
+    template: 'external',
+    removedAt: null,
+    overrides: null,
+    effective: {
+      providerKind: 'codex',
+      model: 'gpt-6.2-sol',
+      thinkingEffort: 'ultra',
+    },
+  } as unknown as GroupMemberSummary;
+  const httpMember = {
+    id: 'm-http',
+    name: '内置',
+    template: 'builtin',
+    removedAt: null,
+    overrides: null,
+    effective: {
+      tools: ['read_file'],
+      thinkingMode: 'disabled',
+      model: 'claude-x',
+      maxContextTokens: 200000,
+    },
+  } as unknown as GroupMemberSummary;
+
+  it('memberIsExternal 只认 providerKind=codex', () => {
+    console.log('[外部成员]', {
+      external: memberIsExternal(externalMember),
+      http: memberIsExternal(httpMember),
+    });
+    expect(memberIsExternal(externalMember)).toBe(true);
+    expect(memberIsExternal(httpMember)).toBe(false);
+  });
+
+  it('group.view 外部占位 → external 状态（不是 empty / 假快照）', () => {
+    const state = snapshotStateFromView({
+      snapshot: null,
+      external: true,
+      note: '上下文由 Codex 原生 thread 管理',
+    });
+    console.log('[外部成员] 快照状态', JSON.stringify(state));
+    expect(state.status).toBe('external');
+    expect(state.status === 'external' && state.note).toContain('Codex');
+    const empty = snapshotStateFromView({ snapshot: null });
+    expect(empty.status).toBe('empty');
+  });
+
+  it('编辑面板：外部成员恢复工具子集控件，生效结果不声称本产品工具', () => {
+    const external = memberEditorMode(externalMember);
+    const http = memberEditorMode(httpMember);
+    console.log('[外部成员] 编辑模式', { external, http });
+    expect(external.showToolsSubset).toBe(true);
+    expect(external.effectiveText).toContain('provider=codex');
+    expect(external.effectiveText).toContain('模型=gpt-6.2-sol');
+    expect(external.effectiveText).toContain('思考=/ultra');
+    expect(external.effectiveText).toContain('工具经 MCP 桥暴露');
+    expect(http.showToolsSubset).toBe(true);
+    expect(http.effectiveText).toBe('');
+  });
+
+  it('外部成员的档位下拉含实际生效档位（不丢 ultra），去重保序', () => {
+    expect(externalEffortOptions(externalMember, ['low', 'high'])).toEqual([
+      'low',
+      'high',
+      'ultra',
+    ]);
+    expect(externalEffortOptions(httpMember, ['low'])).toEqual(['low']);
   });
 });

@@ -21,6 +21,7 @@ import '../models/instance_overrides.dart';
 import '../models/message.dart';
 import '../models/session.dart';
 import 'agent.dart';
+import 'agent_runner.dart';
 import 'agent_factory.dart';
 import 'agent_registry.dart';
 import 'agent_type_registry.dart';
@@ -36,6 +37,14 @@ import 'sidecar_bridge.dart';
 import 'summary_node_repository.dart';
 import 'tool_catalog.dart';
 import 'workspace.dart';
+
+/// 外部成员的 `group.view` 占位说明（界面直接显示这一句；不得显示成「本次运行内
+/// 没发过言」，也不得用历史拼一份假快照）。
+///
+/// change `add-external-harness-agent` 任务 8.4。
+const String kExternalMemberViewNote =
+    '上下文由 Codex 原生 thread 管理：本视图不显示占用环；thread 丢失后更早的 '
+    'native 历史不可恢复。';
 
 /// 可归因的组服务错误（RPC 层直接转成 JSON-RPC 错误）。
 class GroupException implements Exception {
@@ -304,7 +313,7 @@ class _GroupExecutorState {
   final Set<Future<void>> inFlight = <Future<void>>{};
 
   /// 成员 id → 在跑的实例（取消时**全部**取消；串行也最多一个）。
-  final Map<String, Agent> runningAgents = <String, Agent>{};
+  final Map<String, AgentRunner> runningAgents = <String, AgentRunner>{};
 
   /// 排队新用户请求的唤醒信号（并行分支在等待在途回合时被新请求叫醒）。
   Completer<void>? wakeUp;
@@ -325,7 +334,7 @@ class _GroupExecutorState {
   String? lastMemberId;
 
   /// 当前成员的实例（停链时要 cancel 它）。
-  Agent? currentAgent;
+  AgentRunner? currentAgent;
 
   /// 群主合并轮是否正在跑（并行分支同一时刻至多一个；串行在规划里同步跑）。
   bool ownerRoundInFlight = false;
@@ -673,10 +682,17 @@ class GroupService {
     final effectiveOverrides = clearOverrides
         ? null
         : (overrides ?? existing.overrides);
+    final isExternalTemplate =
+        factory.templateUsesExternalProvider(resolvedTemplateName);
     if (effectiveOverrides != null && !effectiveOverrides.isEmpty) {
       try {
         effectiveOverrides.validateForSave(
-            template: template, knownTools: knownToolNames);
+          template: template,
+          knownTools: knownToolNames,
+          // 外部 harness 的 tools 子集与内置同语义（2026-12-05 用户裁定）：
+          // 只收窄该成员经 MCP 桥暴露的应用工具面，照常校验名字。
+          skipEffortValidation: isExternalTemplate,
+        );
       } on AgentOverridesException catch (e) {
         throw GroupException('invalid_overrides', '$e');
       }
@@ -695,6 +711,16 @@ class GroupService {
     if (old != null) {
       old.cancel();
       await agents.disposeAndRemove(existing.handle);
+    }
+    // change `add-external-harness-agent` 任务 8.5：新人格 / 新进程 ⇒ 旧 thread 不再
+    // 被引用，重建时清空该成员行的 external 状态（下一次从 bootstrap 开始）。
+    if (isExternalTemplate ||
+        factory.templateUsesExternalProvider(existing.templateName)) {
+      await memberRepo.updateExternalState(
+        memberId,
+        threadId: null,
+        lastSeq: null,
+      );
     }
     // 名称/模板/覆盖层都在下一个实例上生效；这里顺带重建一次，让"改了但没生效"
     // 不可能发生（界面显示与请求对得上）。
@@ -721,7 +747,7 @@ class GroupService {
   }
 
   /// 取（必要时创建）成员实例。
-  Future<Agent> ensureMemberAgent(GroupMember member) async {
+  Future<AgentRunner> ensureMemberAgent(GroupMember member) async {
     final existing = agents.lookup(member.handle);
     if (existing != null) return existing;
     final group = await requireGroup(member.groupSessionId);
@@ -768,6 +794,16 @@ class GroupService {
     return agent;
   }
 
+  /// 该成员是否使用外部 harness（Codex provider）的模板。
+  ///
+  /// change `add-external-harness-agent` 任务 8.4：`group.view` 据此返回外部占位，
+  /// `group.list` / 成员编辑面板据此不声称本产品的工具清单与窗口。
+  Future<bool> isExternalMember(String groupId, String memberId) async {
+    final member = await memberRepo.get(memberId);
+    if (member == null || member.groupSessionId != groupId) return false;
+    return factory.templateUsesExternalProvider(member.templateName);
+  }
+
   /// 成员 id → 显示名（**含已移除成员**：历史行一直要有归属）。
   Future<Map<String, String>> displayNamesOf(String groupId) async {
     final members = await memberRepo.listByGroup(groupId);
@@ -783,18 +819,35 @@ class GroupService {
       Map<String, dynamic>? effective;
       if (template != null) {
         try {
-          final candidate =
-              factory.resolveCandidate(member.templateName, overrides: member.overrides);
+          final candidate = factory.resolveCandidate(member.templateName,
+              overrides: member.overrides);
           final thinking = member.overrides?.effectiveThinking();
-          effective = {
-            'tools': candidate.resolved.tools,
-            'systemPrompt': candidate.resolved.systemPrompt,
-            'thinkingMode': thinking?.mode ?? candidate.resolved.thinkingMode,
-            'thinkingEffort':
-                thinking?.effort ?? candidate.resolved.thinkingEffort,
-            'model': candidate.resolved.model,
-            'maxContextTokens': candidate.resolved.maxContextTokens,
-          };
+          if (candidate is ExternalCandidate) {
+            // change 任务 8.4：外部成员不声称本产品的工具/窗口；档位不套五档白名单。
+            final override = member.overrides;
+            final externalEffort = override?.hasThinkingEffort == true
+                ? ((override!.thinkingEffort ?? '').isEmpty
+                    ? null
+                    : override.thinkingEffort)
+                : candidate.template.thinkingEffort;
+            effective = {
+              'providerKind': candidate.provider.kind,
+              'model': candidate.template.model,
+              'thinkingEffort': externalEffort,
+            };
+          } else {
+            final httpCandidate = candidate as AgentCandidate;
+            effective = {
+              'tools': httpCandidate.resolved.tools,
+              'systemPrompt': httpCandidate.resolved.systemPrompt,
+              'thinkingMode':
+                  thinking?.mode ?? httpCandidate.resolved.thinkingMode,
+              'thinkingEffort':
+                  thinking?.effort ?? httpCandidate.resolved.thinkingEffort,
+              'model': httpCandidate.resolved.model,
+              'maxContextTokens': httpCandidate.resolved.maxContextTokens,
+            };
+          }
         } catch (e) {
           effective = {'error': '$e'};
         }
@@ -1020,12 +1073,19 @@ class GroupService {
       final agent = agents.lookup(member.handle);
       if (agent == null) continue; // 还没建过实例：下一轮创建时直接用组值
       try {
-        // 上下文丢失时直接建对；已存在时 ensure 不覆盖，随后 set 显式改。
-        await agent.ensureContext(defaultWorkspace: setting);
-        final memberError = sidecar.setWorkspace(member.handle, setting);
-        if (memberError != null && memberError.isNotEmpty) {
-          throw GroupException(
-              'workspace_unavailable', '成员上下文拒绝该路径（set_workspace）：$memberError');
+        if (factory.templateUsesExternalProvider(member.templateName)) {
+          // change `add-external-harness-agent` 13.3：外部成员没有 sidecar
+          // 上下文，传播走 runner 接口；对它调 sidecar.set_workspace 只会
+          // 得到 unknown_context。
+          await agent.setWorkspace(setting);
+        } else {
+          // 上下文丢失时直接建对；已存在时 ensure 不覆盖，随后 set 显式改。
+          await agent.ensureContext(defaultWorkspace: setting);
+          final memberError = sidecar.setWorkspace(member.handle, setting);
+          if (memberError != null && memberError.isNotEmpty) {
+            throw GroupException('workspace_unavailable',
+                '成员上下文拒绝该路径（set_workspace）：$memberError');
+          }
         }
       } catch (e) {
         failures.add('${member.name}（${member.id}）：$e');
@@ -2096,7 +2156,7 @@ class GroupService {
     required Map<String, int> lastReactedSeq,
     required bool forced,
   }) async {
-    final Agent instance;
+    final AgentRunner instance;
     try {
       instance = await ensureMemberAgent(owner);
       await _alignMemberWorkspace(
@@ -2152,7 +2212,7 @@ class GroupService {
       failure: failure,
       inputTokens: after.inputTokens - before.inputTokens,
       outputTokens: after.outputTokens - before.outputTokens,
-      model: instance.config.model,
+      model: instance.modelName,
       lastReactedSeq: lastReactedSeq,
     );
   }
@@ -2286,7 +2346,7 @@ class GroupService {
   ///
   /// 两个都抛**可归因**错误、都在发请求**之前**：绝不发空 messages、绝不退化成
   /// prefill 续写（spec「空视图不许发」「本人 assistant 结尾不许 prefill」）。
-  Future<void> _assertDirectedGates(Agent agent, GroupMember member) async {
+  Future<void> _assertDirectedGates(AgentRunner agent, GroupMember member) async {
     final view = await agent.memberViewForRound();
     if (view.isEmpty) {
       throw GroupException('empty_view',
@@ -2311,7 +2371,7 @@ class GroupService {
   Future<void> _alignMemberWorkspace({
     required Session group,
     required GroupMember member,
-    required Agent instance,
+    required AgentRunner instance,
   }) async {
     await ensureGroupContext(group.id, workspace: group.workspace);
     final groupWorkspace = sidecar.getWorkspace(group.id);
@@ -2329,6 +2389,24 @@ class GroupService {
         '组 "${group.id}" 的工作区为空（get_workspace 返回 ok 但为空串）：'
             '拒绝让成员 "${member.name}" 在空工作区里发言（不能用别的目录顶替）',
       );
+    }
+    // change `add-external-harness-agent` 13.3：外部成员**没有** sidecar 上下文
+    // （design D10：ensureContext 不建 sidecar 上下文），工作区由 runner 自己记录；
+    // 对它调 sidecar.get/set_workspace 只会得到 unknown_context（真实 DLL 严格，
+    // 假桩 set_workspace 的宽容默认值曾掩盖此洞）。对齐走统一接口。
+    if (factory.templateUsesExternalProvider(member.templateName)) {
+      try {
+        await instance.setWorkspace(groupPath);
+      } catch (e) {
+        throw GroupException(
+          'workspace_unavailable',
+          '成员 "${member.name}"（${member.id}）对齐组工作区「$groupPath」失败'
+              '（外部 runner setWorkspace）：$e',
+        );
+      }
+      debugPrint('[AliasAgent] 成员轮对齐工作区（外部）：${member.name}'
+          '（${member.id}）→ 「$groupPath」');
+      return;
     }
     final memberWorkspace = sidecar.getWorkspace(instance.handle);
     final memberPath =
@@ -2362,7 +2440,7 @@ class GroupService {
     required bool mustRespond,
     required bool writeUserMessage,
     String text = '',
-    Agent? agent,
+    AgentRunner? agent,
     bool groupRoute = false,
   }) async {
     final instance = agent ?? await ensureMemberAgent(member);
@@ -2404,7 +2482,7 @@ class GroupService {
             afterMetering.inputTokens - beforeMetering.inputTokens;
         chain.ownerRoundOutputTokens =
             afterMetering.outputTokens - beforeMetering.outputTokens;
-        chain.ownerRoundModel = instance.config.model;
+        chain.ownerRoundModel = instance.modelName;
       }
       // 反应轮**也算真实发出**：`group.view` 必须返回它实际发出的那份上下文。
       final snapshot = instance.contextSnapshot;
@@ -2467,7 +2545,7 @@ class GroupService {
     // wave 屏障随停链清空（不让链等一个不会再跑的 wave）。
     chain.waveMemberIds = const [];
     chain.ownerRoundInFlight = false;
-    final agents = <Agent>{
+    final agents = <AgentRunner>{
       ...chain.runningAgents.values,
       if (chain.currentAgent != null) chain.currentAgent!,
     };

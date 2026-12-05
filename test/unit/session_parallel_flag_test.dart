@@ -138,7 +138,8 @@ void main() {
         sessions.map((row) => '${row['id']}: parallel=${row['parallel_enabled']} '
             'reactions=${row['reactions_enabled']} '
             'max=${row['max_reaction_rounds']} workspace=${row['workspace']}'));
-    expect(version, 14, reason: 'schema 版本必须从 12 升到当前版本 14（v13 并行开关 + v14 群主列）');
+    expect(version, 15,
+        reason: 'schema 版本必须从 12 升到当前版本 15（v13 并行开关 + v14 群主列 + v15 external 线程状态）');
     expect(names, contains('parallel_enabled'));
 
     final column =
@@ -165,7 +166,7 @@ void main() {
     expect(serializeSession(Session.fromRow(groupRow))['parallelEnabled'],
         isFalse);
 
-    // 二次打开：版本仍是当前版本（14）、不重复迁移（重复 ADD COLUMN 会抛 duplicate column）、
+    // 二次打开：版本仍是当前版本（15）、不重复迁移（重复 ADD COLUMN 会抛 duplicate column）、
     // 行数与值都不变。
     await DatabaseService.close();
     await DatabaseService.openAt(tempDir.path);
@@ -174,7 +175,7 @@ void main() {
     final reopenedRows = await reopened.query('sessions', orderBy: 'id');
     _obs('二次打开 version / 行数',
         '$reopenedVersion / ${reopenedRows.length}');
-    expect(reopenedVersion, 14);
+    expect(reopenedVersion, 15);
     expect(reopenedRows.length, 2);
     expect(
         reopenedRows.firstWhere((row) => row['id'] == 'v12-group')

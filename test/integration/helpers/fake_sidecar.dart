@@ -608,10 +608,21 @@ class FakeSidecar implements ISidecar {
     onDone(0, null, 'end_turn', 0, 0);
   }
 
+  /// 严格模式（change `add-external-harness-agent` 13.3）：真实 DLL 对**未注册
+  /// 句柄**的 `set_workspace` 返回 `unknown_context`；默认宽容（历史行为，失败
+  /// 处置由真实 DLL 的 `sidecar_bridge_test` 覆盖）。外部成员没有 sidecar 上下文，
+  /// 「对它直接调 sidecar.setWorkspace」这类产品缺陷只有严格模式才暴露——真实
+  /// GUI 验收正是被宽容默认值放过、在用户机器上以 unknown_context 硬失败。
+  bool strictSetWorkspace = false;
+
   @override
   String? setWorkspace(String handle, String path) {
     toolHandles.add(handle);
     setWorkspaceCalls.add((handle: handle, path: path));
+    if (strictSetWorkspace && !_ensured.contains(handle)) {
+      return 'unknown_context: fake: unknown context: $handle'
+          '（严格模式，对齐真实 DLL）';
+    }
     // 真实 `set_workspace` 成功即改写该上下文保存的工作区，随后 `get_workspace`
     // 读回的就是它。桩照做（否则组切换传播 / 成员轮对齐只能读调用记录、读不到
     // "生效值"，与 PRODUCT 路径的断言口径不一致）。失败处置不在这里模拟 ——

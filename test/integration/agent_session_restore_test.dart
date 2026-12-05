@@ -7,6 +7,7 @@ import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/agent_config_resolver.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
@@ -104,7 +105,8 @@ void main() {
 
   test('非 general 会话用自己模板的模型与配置执行', () async {
     final f = factory();
-    final reviewer = await f.create(session('s-review', 'reviewer'));
+    final reviewer =
+        (await f.create(session('s-review', 'reviewer'))) as Agent;
     sidecar.queueChunk('ok');
     sidecar.queueDone();
     await reviewer.send('评审一下');
@@ -130,7 +132,7 @@ void main() {
       // 故意没有 agent_type 列值
     });
     expect(restored.agentType, 'general');
-    final agent = await factory().create(restored);
+    final agent = (await factory().create(restored)) as Agent;
     // ignore: avoid_print
     print('  [OBS] 旧会话恢复模板=${agent.config.templateName} '
         'model=${agent.config.model}');
@@ -196,7 +198,7 @@ void main() {
     // ignore: avoid_print
     print('  [OBS] 新建会话 agentType=${created.agentType}');
     expect(created.agentType, 'general');
-    final agent = await f.create(created);
+    final agent = (await f.create(created)) as Agent;
     expect(agent.config.templateName, 'general');
   });
 
@@ -209,7 +211,8 @@ void main() {
       content: '之前问过的问题',
     ));
     final f1 = factory();
-    final first = await f1.create(session('s-review', 'reviewer'));
+    final first =
+        (await f1.create(session('s-review', 'reviewer'))) as Agent;
     expect(first.messageHistory.single.content, '之前问过的问题');
 
     // 重启：新的工厂 / 注册表，从同一份会话与消息库恢复。
@@ -227,7 +230,8 @@ void main() {
       backgroundFoldEnabled: false,
       summaryStoreOpen: () => false,
     );
-    final restored = await f2.ensure(session('s-review', 'reviewer'));
+    final restored =
+        (await f2.ensure(session('s-review', 'reviewer'))) as Agent;
     sidecar.queueChunk('恢复后的回复');
     sidecar.queueDone();
     await restored.send('继续');
@@ -245,7 +249,7 @@ void main() {
 
   test('ensure 不复用模板名不一致的实例，也不复用退役中的实例', () async {
     final f = factory();
-    final agent = await f.create(session('s-review', 'reviewer'));
+    final agent = (await f.create(session('s-review', 'reviewer'))) as Agent;
 
     // 数据库里这个会话被改成了 general（例如别处直接改了库，没走显式切换路径）。
     var mismatch = '';
@@ -301,6 +305,15 @@ class _FakeCreateSessionRepository implements SessionRepository {
 
   @override
   Future<void> updateOverrides(String id, String? json) async {}
+
+  /// 外部线程状态（change `add-external-harness-agent` 任务 2.3）：这个假仓库不保存
+  /// 任何行，外部状态不是本用例的观察对象 ⇒ no-op。
+  @override
+  Future<void> updateExternalState(
+    String id, {
+    required String? threadId,
+    required int? lastSeq,
+  }) async {}
 
   /// 自发反应开关（change `group-reactive-mode`）：这个假仓库不保存任何行，所以是
   /// no-op —— 该用例只验 `create` 的缺省 agentType，开关不是它的观察对象。

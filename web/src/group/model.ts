@@ -43,7 +43,79 @@ export type MemberSnapshotState =
   | { status: 'loading'; snapshot: null; error: null }
   | { status: 'empty'; snapshot: null; error: null }
   | { status: 'ok'; snapshot: SnapshotEventData; error: null }
-  | { status: 'error'; snapshot: null; error: string };
+  | { status: 'error'; snapshot: null; error: string }
+  // change `add-external-harness-agent` 任务 9.3：外部 harness 成员不画环、不用历史拼
+  // 假快照，显示核心给的同一句说明。
+  | { status: 'external'; snapshot: null; error: null; note: string };
+
+/** `group.view` → 界面四态（+ 外部占位）。 */
+export function snapshotStateFromView(view: {
+  snapshot: SnapshotEventData | null;
+  external?: boolean;
+  note?: string;
+}): MemberSnapshotState {
+  if (view.external === true) {
+    return {
+      status: 'external',
+      snapshot: null,
+      error: null,
+      note: view.note ?? '上下文由外部 harness 的原生 thread 管理。',
+    };
+  }
+  return view.snapshot
+    ? { status: 'ok', snapshot: view.snapshot, error: null }
+    : { status: 'empty', snapshot: null, error: null };
+}
+
+/** 该成员是否使用外部 harness（Codex provider）的模板。 */
+export function memberIsExternal(member: GroupMemberSummary): boolean {
+  return member.effective?.providerKind === 'codex';
+}
+
+/**
+ * 成员编辑面板的模式（任务 9.4 / 14.5）：外部成员**恢复**工具子集控件（与内置同语义，
+ * 收窄桥上暴露的应用工具面）；生效结果只显示 provider 类型/模型/思考强度，不声称
+ * 本产品的工具清单。
+ */
+export function memberEditorMode(member: GroupMemberSummary): {
+  external: boolean;
+  showToolsSubset: boolean;
+  effectiveText: string;
+} {
+  const effective = member.effective;
+  if (!memberIsExternal(member)) {
+    return {
+      external: false,
+      showToolsSubset: true,
+      effectiveText: '',
+    };
+  }
+  const effort =
+    typeof effective?.thinkingEffort === 'string' && effective.thinkingEffort.length > 0
+      ? `/${effective.thinkingEffort}`
+      : '';
+  return {
+    external: true,
+    showToolsSubset: true,
+    effectiveText:
+      `provider=${effective?.providerKind ?? 'codex'} · ` +
+      `模型=${effective?.model ?? '（未知）'} · 思考=${effort || '关闭'} · ` +
+      '工具经 MCP 桥暴露（受模板勾选与工具子集约束）',
+  };
+}
+
+/** 外部成员的思考档位选项：本产品档位 + 该成员实际生效的档位（去重保序）。 */
+export function externalEffortOptions(
+  member: GroupMemberSummary,
+  base: string[],
+): string[] {
+  const out = [...base];
+  const current = member.effective?.thinkingEffort;
+  if (typeof current === 'string' && current.length > 0 && !out.includes(current)) {
+    out.push(current);
+  }
+  return out;
+}
 
 /** 载入中的成员快照（`group.view` 还没回来）。 */
 export function loadingMemberSnapshot(): MemberSnapshotState {

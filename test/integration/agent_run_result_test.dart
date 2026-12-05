@@ -15,6 +15,7 @@ import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/agent.dart';
+import 'package:alias_agent/services/agent_runner.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
@@ -122,11 +123,11 @@ void main() {
         summaryStoreOpen: () => false,
       );
 
-  Future<Agent> create({MessageRepository? messageRepo}) =>
+  Future<AgentRunner> create({MessageRepository? messageRepo}) =>
       factory(messageRepo: messageRepo).create(session('s1'), callbacks: callbacks);
 
   /// 等实例真的进入流式状态（send 的第一次 await 之后才置位）。
-  Future<void> waitStreaming(Agent agent) async {
+  Future<void> waitStreaming(AgentRunner agent) async {
     for (var i = 0; i < 100; i++) {
       if (agent.isStreaming) return;
       await Future<void>.delayed(Duration.zero);

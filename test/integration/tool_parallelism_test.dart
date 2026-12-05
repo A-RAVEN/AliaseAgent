@@ -252,12 +252,12 @@ void main() {
     SubagentRunner? runner,
     MessageRepository? messageRepo,
     String sessionId = 's1',
-  }) {
-    return makeFactory(
+  }) async {
+    return (await makeFactory(
       toolParallelMax: toolParallelMax,
       runner: runner,
       messageRepo: messageRepo,
-    ).create(session(sessionId), callbacks: callbacks);
+    ).create(session(sessionId), callbacks: callbacks)) as Agent;
   }
 
   void queueToolCall(String id, String name, Map<String, dynamic> input) {

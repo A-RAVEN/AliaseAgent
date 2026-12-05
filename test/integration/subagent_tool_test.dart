@@ -218,7 +218,7 @@ void main() {
     final parent = await factory.create(session('parent-1', 'general'),
         callbacks: callbacks);
     sidecar.stubWorkspace('parent-1', 'E:/parent-workspace');
-    return (parent, factory);
+    return (parent as Agent, factory);
   }
 
   Map<String, dynamic> queueSpawnToolCall() {

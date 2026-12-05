@@ -5,6 +5,7 @@ import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
@@ -78,8 +79,8 @@ void main() {
     sidecar.stubCreated('s-existing', false);
     final f = factory();
 
-    final fresh = await f.create(session('s-fresh'));
-    final existing = await f.create(session('s-existing'));
+    final fresh = (await f.create(session('s-fresh'))) as Agent;
+    final existing = (await f.create(session('s-existing'))) as Agent;
 
     // ignore: avoid_print
     print('  [OBS] ensureContext 收到的缺省工作区=${sidecar.ensureContextDefaultWorkspaces}；'
@@ -98,7 +99,7 @@ void main() {
 
   test('运行实例按句柄登记；再次 ensure 复用同一实例', () async {
     final f = factory();
-    final a1 = await f.create(session('s1'));
+    final a1 = (await f.create(session('s1'))) as Agent;
     final a2 = await f.ensure(session('s1'));
     final a3 = await f.create(session('s2'));
 
@@ -120,8 +121,8 @@ void main() {
     final recording = _RecordingDisposeSidecar(msgRepo);
     sidecar = recording;
     final f = factory();
-    final a1 = await f.create(session('s1'));
-    final a2 = await f.create(session('s2'));
+    final a1 = (await f.create(session('s1'))) as Agent;
+    final a2 = (await f.create(session('s2'))) as Agent;
 
     // 甲这一轮卡在 sendMessage 里：用户消息已经写库，整轮还没结束。
     sidecar.queueChunk('reply');

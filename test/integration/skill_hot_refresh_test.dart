@@ -181,7 +181,7 @@ void main() {
       backgroundFoldEnabled: false,
       summaryStoreOpen: () => false,
     );
-    return factory.create(session(id));
+    return (await factory.create(session(id))) as Agent;
   }
 
   void queueTurn({String chunk = 'ok'}) {

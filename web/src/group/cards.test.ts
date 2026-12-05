@@ -201,13 +201,25 @@ describe('快照四态 → 紧凑环状态', () => {
     expect(missing.kind).toBe('loading');
   });
 
+  it('外部成员：连占位环都不画（status=external，drawSlices/drawTrack 全 false）', () => {
+    const external = memberRingState({
+      status: 'external',
+      snapshot: null,
+      error: null,
+      note: '上下文由 Codex 原生 thread 管理',
+    });
+    console.log('[环状态] external', external);
+    expect(external.kind).toBe('external');
+    expect(external.drawSlices).toBe(false);
+    expect(external.drawTrack).toBe(false);
+  });
+
   it('ok 且 breakdown 非空 ⇒ 画三瓣 + 常驻轨道', () => {
     const ok = memberRingState(okState(someBreakdown));
     console.log('[环状态] ok', ok);
     expect(ok.kind).toBe('ok');
     expect(ok.drawSlices).toBe(true);
-    expect(ok.drawTrack).toBe(true);
-    expect(ringSegments(someBreakdown).map((segment) => segment.tokens)).toEqual([100, 200, 300]);
+    expect(ok.drawTrack).toBe(true);    expect(ringSegments(someBreakdown).map((segment) => segment.tokens)).toEqual([100, 200, 300]);
   });
 
   it('ok 且三段全为 0 ⇒ 不画三瓣但**仍画轨道**（不是空白盒）', () => {

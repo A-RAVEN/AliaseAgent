@@ -3,6 +3,7 @@ import '../models/app_config.dart';
 import 'agent_config_resolver.dart';
 import 'agent_type_registry.dart';
 import 'config_service.dart';
+import 'logging.dart';
 
 /// 模板生效时机的唯一正文（界面与用户文档说同一句话）。
 ///
@@ -160,9 +161,23 @@ class AgentTemplateController {
       throw AgentTemplateValidationException(
           'provider', 'provider "$provider" 未定义：请从已配置的 provider 中选择');
     }
+    // change `add-external-harness-agent` D1：kind 的合法性在 provider 保存 / 配置校验 /
+    // 候选预检三处一致校验。模板保存写的是整份配置，这里拒绝未知 kind，不让一个手误的
+    // 值被静默当 HTTP provider 使用。
+    final providerConfig = _config.providers[provider]!;
+    final kindError = providerConfig.kindValidationError;
+    if (kindError != null) {
+      throw AgentTemplateValidationException(
+          'provider', 'provider "$provider"：$kindError');
+    }
+    // change `add-external-harness-agent` D1 / 任务 14.5：Codex provider 的模板
+    // 窗口/压缩/档位白名单不是它的配置面（跳过），但 `tools` 与内置**同语义**——
+    // 勾选的工具会经 MCP 桥真实暴露，所以名字照常校验（2026-12-05 用户裁定）。
+    final isCodex = providerConfig.isCodex;
 
     final effort = draft.thinkingEffort.trim();
-    if (effort.isNotEmpty &&
+    if (!isCodex &&
+        effort.isNotEmpty &&
         !AgentConfigResolver.kThinkingEfforts.contains(effort)) {
       throw AgentTemplateValidationException(
           '推理强度',
@@ -174,20 +189,28 @@ class AgentTemplateController {
     // 缺席从此是合法状态（change `model-truth-from-gateway` D1/D3）：窗口覆盖是可选的，
     // 不写就用网关目录值。只有"写了但写错"才拒绝 —— 静默吞掉非法输入等于把用户
     // 亲手写的覆盖值丢掉，那比报错更糟。
+    // Codex provider 下窗口不参与执行：无效值只记一行日志、不写回（也不拒绝保存）。
     final int? window;
     if (windowText.isEmpty) {
       window = null;
     } else {
       final parsed = int.tryParse(windowText);
       if (parsed == null || parsed <= 0) {
-        throw const AgentTemplateValidationException(
-            '上下文窗口',
-            '上下文窗口必须是正整数（当前输入不合法）：留空表示用网关目录的窗口，'
-            '填了就是目录缺失时的覆盖值');
+        if (!isCodex) {
+          throw const AgentTemplateValidationException(
+              '上下文窗口',
+              '上下文窗口必须是正整数（当前输入不合法）：留空表示用网关目录的窗口，'
+              '填了就是目录缺失时的覆盖值');
+        }
+        debugPrint('[AliasAgent] 模板 "$name" 的 max_context_tokens="$windowText" '
+            '对 Codex provider 不适用且不是正整数：忽略，不写回');
+        window = null;
+      } else {
+        window = parsed;
       }
-      window = parsed;
     }
 
+    // 工具名两类 provider 都校验（未知名字必须显式拒绝，不静默删除）。
     final unknownTools = <String>[
       for (final t in draft.tools)
         if (!knownTools().contains(t)) t,
@@ -255,12 +278,14 @@ class AgentTemplateController {
         base?.compactionThresholdPercent ??
             AgentTypeConfig.kDefaultCompactionThresholdPercent,
         '压缩阈值',
+        strict: !isCodex,
       ),
       compactionWaitThresholdPercent: _compactionPercent(
         draft.compactionWaitThresholdPercent,
         base?.compactionWaitThresholdPercent ??
             AgentTypeConfig.kDefaultCompactionWaitThresholdPercent,
         '等待阈值',
+        strict: !isCodex,
       ),
       inputModalities: List<String>.unmodifiable(modalities),
       avatarPath: avatarPath,
@@ -273,9 +298,18 @@ class AgentTemplateController {
   }
 
   /// 校验一个压缩百分比草稿值：null = 沿用 [fallback]；非 1..100 整数 = 可归因拒绝。
-  int _compactionPercent(int? draft, int fallback, String fieldLabel) {
+  ///
+  /// [strict] 为假（Codex provider，压缩不参与执行）时不拒绝：回落 [fallback] 并打
+  /// 一行日志（值不适用，但用户不该因为一个不适用的字段保存失败）。
+  int _compactionPercent(int? draft, int fallback, String fieldLabel,
+      {bool strict = true}) {
     if (draft == null) return fallback;
     if (draft < 1 || draft > 100) {
+      if (!strict) {
+        debugPrint('[AliasAgent] $fieldLabel=$draft 对 Codex provider 不适用且越界：'
+            '回落 $fallback');
+        return fallback;
+      }
       throw AgentTemplateValidationException(
           fieldLabel, '$fieldLabel 必须是 1 到 100 的整数（当前 $draft）');
     }

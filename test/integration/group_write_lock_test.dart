@@ -56,7 +56,7 @@ void main() {
     final harness = await GroupHarness.create(
         reactionsEnabled: true, parallelEnabled: true);
     final a = await harness.addMember('甲');
-    final agentA = await harness.groups.ensureMemberAgent(a);
+    final agentA = (await harness.groups.ensureMemberAgent(a)) as Agent;
     final workspace =
         harness.support.sidecar.getWorkspace(a.handle).workspace!;
     final expected = normalizeWorkspaceLockKey(workspace);
@@ -74,13 +74,13 @@ void main() {
       title: '子 Agent 运行',
       parentSessionId: harness.group.id,
     );
-    final child = await harness.factory.create(
+    final child = (await harness.factory.create(
       childSession,
       child: ChildRunOptions(
         workspace: workspace,
         systemPromptSuffix: '你是一次性子 Agent。',
       ),
-    );
+    )) as Agent;
     _obs('子 Agent 锁键', child.workspaceWriteLockKey);
     expect(child.workspaceWriteLockKey, agentA.workspaceWriteLockKey,
         reason: 'D6：子 Agent 继承父工作区 ⇒ 同一把写锁（不逃逸）');
@@ -91,7 +91,7 @@ void main() {
     final harness = await GroupHarness.create(
         reactionsEnabled: true, parallelEnabled: true);
     final a = await harness.addMember('甲');
-    final agentA = await harness.groups.ensureMemberAgent(a);
+    final agentA = (await harness.groups.ensureMemberAgent(a)) as Agent;
 
     Future<void> runOne(String toolName, Map<String, dynamic> input) async {
       _queueOneToolTurn(harness, agentA.handle,
@@ -132,8 +132,8 @@ void main() {
         reactionsEnabled: true, parallelEnabled: true);
     final a = await harness.addMember('甲');
     final b = await harness.addMember('乙');
-    final agentA = await harness.groups.ensureMemberAgent(a);
-    final agentB = await harness.groups.ensureMemberAgent(b);
+    final agentA = (await harness.groups.ensureMemberAgent(a)) as Agent;
+    final agentB = (await harness.groups.ensureMemberAgent(b)) as Agent;
     // 写工具是同步 FFI；用测试构造的延迟放大时间窗（不是产品限制）。
     harness.support.sidecar.stubToolDelay('write_file', const Duration(milliseconds: 60));
     _queueOneToolTurn(harness, agentA.handle,
@@ -171,8 +171,8 @@ void main() {
         reactionsEnabled: true, parallelEnabled: true);
     final a = await harness.addMember('甲');
     final b = await harness.addMember('乙');
-    final agentA = await harness.groups.ensureMemberAgent(a);
-    final agentB = await harness.groups.ensureMemberAgent(b);
+    final agentA = (await harness.groups.ensureMemberAgent(a)) as Agent;
+    final agentB = (await harness.groups.ensureMemberAgent(b)) as Agent;
     harness.support.sidecar
         .stubToolDelay('run_command', const Duration(milliseconds: 150));
     _queueOneToolTurn(harness, agentA.handle,

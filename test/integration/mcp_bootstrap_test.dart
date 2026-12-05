@@ -23,6 +23,7 @@ import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/mcp_config.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
+import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/mcp/mcp_manager.dart';
 import 'package:alias_agent/services/skills/skill_catalog_service.dart';
@@ -220,7 +221,7 @@ void main() {
       'MCP 发现完成',
     );
     _obs('MCP 状态', McpManager.instance.statuses.map((s) => s.toJson()).toList());
-    final agent = await core.factory.create(session('s2'));
+    final agent = (await core.factory.create(session('s2'))) as Agent;
     final names = [
       for (final definition in agent.toolDefinitions) definition['name'],
     ];
