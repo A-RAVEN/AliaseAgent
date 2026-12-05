@@ -3,7 +3,7 @@ setlocal enabledelayedexpansion
 REM ============================================================================
 REM AliasAgent Clean Rebuild Script (Batch)
 REM Rebuilds C++ sidecar DLL via Flutter CMake's sidecar_build target,
-REM then deploys the DLL to additional locations.
+REM then publishes the development DLL and its dependencies.
 REM
 REM Usage:
 REM   rebuild_sidecar.bat [Debug|Release] [--asan] [run]
@@ -15,12 +15,13 @@ set "RUN_AFTER="
 
 :parse_args
 if "%~1"=="" goto :args_done
-if /i "%~1"=="Debug"   set "BUILD_TYPE=Debug"   & shift & goto :parse_args
-if /i "%~1"=="Release"  set "BUILD_TYPE=Release"  & shift & goto :parse_args
-if /i "%~1"=="Profile"  set "BUILD_TYPE=Profile"  & shift & goto :parse_args
-if /i "%~1"=="--asan"   set "ENABLE_ASAN=1"       & shift & goto :parse_args
-if /i "%~1"=="run"      set "RUN_AFTER=run"       & shift & goto :parse_args
-shift & goto :parse_args
+if /i "%~1"=="Debug"   set "BUILD_TYPE=Debug"
+if /i "%~1"=="Release" set "BUILD_TYPE=Release"
+if /i "%~1"=="Profile" set "BUILD_TYPE=Profile"
+if /i "%~1"=="--asan"  set "ENABLE_ASAN=1"
+if /i "%~1"=="run"     set "RUN_AFTER=run"
+shift
+goto :parse_args
 :args_done
 
 REM Validate: --asan only with Debug
@@ -34,9 +35,6 @@ set "SID_SRC=%PROJECT_ROOT%\sidecar"
 set "SID_BUILD=%SID_SRC%\build\windows"
 set "ASAN_BUILD_DIR=%SID_SRC%\build\asan"
 set "FLUTTER_BUILD_DIR=%PROJECT_ROOT%\build\windows\x64"
-set "RUNNER_DIR=%FLUTTER_BUILD_DIR%\runner\%BUILD_TYPE%"
-set "WINDOWS_DIR=%PROJECT_ROOT%\windows"
-set "TEST_DIR=%PROJECT_ROOT%\test"
 
 REM ============================================================================
 REM 1. Clean previous build artifacts (prevents generator mismatch)
@@ -74,31 +72,8 @@ REM 4. Deploy DLL to all target directories
 REM ============================================================================
 echo [*] Deploying DLL...
 
-REM Runner dir (used by flutter run)
-copy /y "%DLL_PATH%" "%RUNNER_DIR%\sidecar.dll" >nul 2>&1
-echo    -^> %RUNNER_DIR%\sidecar.dll
-
-REM windows/ dir (used by flutter build for bundling)
-copy /y "%DLL_PATH%" "%WINDOWS_DIR%\sidecar.dll" >nul 2>&1
-echo    -^> %WINDOWS_DIR%\sidecar.dll
-
-REM Project root (for testing)
-copy /y "%DLL_PATH%" "%PROJECT_ROOT%\sidecar.dll" >nul 2>&1
-echo    -^> %PROJECT_ROOT%\sidecar.dll
-
-REM test/ dir
-if exist "%TEST_DIR%" (
-    copy /y "%DLL_PATH%" "%TEST_DIR%\sidecar.dll" >nul 2>&1
-    echo    -^> %TEST_DIR%\sidecar.dll
-)
-
-REM Dependency DLLs
-for %%d in (libcurl.dll zlib1.dll) do (
-    if exist "%WINDOWS_DIR%\%%d" (
-        copy /y "%WINDOWS_DIR%\%%d" "%RUNNER_DIR%\%%d" >nul 2>&1
-        copy /y "%WINDOWS_DIR%\%%d" "%PROJECT_ROOT%\%%d" >nul 2>&1
-    )
-)
+powershell -NoProfile -File "%~dp0sync_sidecar_dll.ps1" -SourceDirectory "%SID_BUILD%\%BUILD_TYPE%"
+if errorlevel 1 exit /b 1
 
 echo [*] DLL deployed.
 
@@ -132,9 +107,10 @@ REM ============================================================================
 if /i "%RUN_AFTER%"=="run" (
     echo [*] Starting Flutter app...
     cd /d "%PROJECT_ROOT%"
+    set "ALIASAGENT_PROFILE=dev"
     flutter run -d windows
 )
 
-echo [*] Next: flutter run -d windows
+echo [*] Next: run.bat
 
 endlocal

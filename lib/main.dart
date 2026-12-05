@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'core/core_cli.dart';
+import 'core/core_lock.dart';
 import 'models/agent_type_config.dart';
 import 'models/app_config.dart';
 import 'models/chat_item.dart';
@@ -24,6 +27,7 @@ import 'services/compaction/guard_anchors.dart';
 import 'services/compaction/seam_selector.dart';
 import 'services/compaction/summary_provider.dart';
 import 'services/config_service.dart';
+import 'services/runtime_paths.dart';
 import 'services/context_snapshot.dart';
 import 'services/database_service.dart';
 import 'services/message_repository.dart';
@@ -52,7 +56,25 @@ import 'ui/setup_dialog.dart';
 final registry = AgentTypeRegistry();
 ProviderResolver? resolver;
 
-void main() {
+Future<void> main([List<String> args = const []]) async {
+  final options = parseCoreArgs(args);
+  final runtime = options.profile != null || options.dataRoot != null
+      ? RuntimePaths.resolve(profile: options.profile, testParent: options.dataRoot)
+      : RuntimePaths.current;
+  runtime.activate();
+  final lock = CoreInstanceLock(defaultCoreLockPath);
+  final lockError = await lock.acquire();
+  if (lockError != null) {
+    runtime.dispose();
+    throw StateError(lockError);
+  }
+  WidgetsFlutterBinding.ensureInitialized();
+  AppLifecycleListener(onExitRequested: () async {
+    await DatabaseService.close();
+    await lock.release();
+    runtime.dispose();
+    return AppExitResponse.exit;
+  });
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
   // 无主的 spill 目录（`no-session` 与测试留下的 `_it_*`）对应不到任何会话，
@@ -497,7 +519,7 @@ class ChatScreenState extends State<ChatScreen> {
     if (agent != null) {
       await agent.ensureContext();
     } else {
-      await _sidecar.ensureContext(id, defaultWorkspace: ConfigService.homeDir);
+      await _sidecar.ensureContext(id, defaultWorkspace: ConfigService.workspaceDir);
     }
     return _sidecar.setWorkspace(id, path);
   }

@@ -28,7 +28,6 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:alias_agent/main.dart';
 import 'package:alias_agent/services/config_service.dart';
 import 'package:alias_agent/services/database_service.dart';
-import 'package:alias_agent/services/sidecar_bridge.dart';
 import 'package:alias_agent/ui/chat_area.dart';
 
 import 'live_observability.dart';
@@ -127,7 +126,7 @@ void main() {
           .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(decoded));
       // ignore: avoid_print
       print('  [OBS] 已临时移除 input_modalities；现在的配置 => '
-          '${File(ConfigService.configPath).readAsStringSync()}');
+          'configuration source=live fixture');
       // 用产品代码自己的解析路径复核（不手写字段名）
       final check = ConfigService.load();
       if (check.status != ConfigStatus.ok) {

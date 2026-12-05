@@ -33,9 +33,8 @@ DynamicLibrary _open() {
 }
 
 Map<String, String>? _readConfig() {
-  final configPath = Platform.isWindows
-      ? '${Platform.environment['USERPROFILE']}/.aliasagent/config.json'
-      : '${Platform.environment['HOME']}/.aliasagent/config.json';
+  final configPath = Platform.environment['ALIASAGENT_LIVE_CONFIG'];
+  if (configPath == null || configPath.trim().isEmpty) return null;
   final f = File(configPath);
   if (!f.existsSync()) return null;
   final cfg = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
@@ -79,7 +78,7 @@ void main() async {
   final logDir = '$home/.aliasagent/logs';
 
   final hasKey = apiKey.isNotEmpty;
-  print('API key configured: ${hasKey ? 'yes (${apiKey.substring(0, apiKey.length.clamp(0, 12))}...)' : 'no'}');
+  print('API key configured: ${hasKey ? 'yes' : 'no'}');
   print('Base URL: $baseUrl');
   print('Model: $cfgModel');
   print('');

@@ -8,10 +8,12 @@ library;
 //   flutter test --tags live --run-skipped integration_test/live_external_harness_test.dart -d windows
 //
 // 隔离：临时 DB / 临时工作区 / 本脚本自己的 App Server 进程；CODEX_HOME 使用真实
-// `~/.codex`（登录态只读复用，方案 B 的 `-c` 注入不写用户 config.toml）。跑完必须
+// 显式指定的独立临时登录态（方案 B 通过 `-c` 注入）。跑完必须
 // `read_image` 读 `test/live_visual/external-harness-live.png`。
 import 'dart:async';
 import 'dart:io';
+
+import 'package:alias_agent/services/runtime_paths.dart';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -47,6 +49,10 @@ void main() {
   databaseFactory = databaseFactoryFfi;
 
   testWidgets('真实 Codex：探针 / 建文件 / 中断 / resume / MCP 反应', (tester) async {
+    if (!Platform.environment.containsKey('ALIASAGENT_LIVE_CODEX_HOME')) {
+      markTestSkipped('Requires explicit ALIASAGENT_LIVE_CODEX_HOME');
+      return;
+    }
     final lines = <String>[];
     void obs(String line) {
       lines.add(line);
@@ -74,7 +80,6 @@ void main() {
     }
     obs('发现 Codex：${codex.path}（source=${codex.source}，version=${codex.version}）');
     // 非 git 工作区探针：Codex 接受就记录，拒绝就记录错误文本（都是实测结果）。
-    final repoRoot = Directory.current.path;
 
     final provider = ProviderConfig(
       kind: 'codex',
@@ -103,8 +108,7 @@ void main() {
     var groupText = '';
     var groupDecision = '(未观测到)';
     var cancelResult = '(未观测到)';
-    final realCodexHome =
-        p.join(Platform.environment['USERPROFILE'] ?? '', '.codex');
+    final realCodexHome = RuntimePaths.current.codexHome;
 
     Future<Map<String, dynamic>?> waitTurn(
       AppServerConnection conn,
@@ -152,7 +156,7 @@ void main() {
     await runShell(['git', 'init'], workspace.path);
 
     try {
-      connection = await host.ensureStarted(workspace: repoRoot);
+      connection = await host.ensureStarted(workspace: workspace.path);
       obs('握手完成 pid=${host.pid}');
       adapter = CodexAdapter(client: connection, label: 'live-probe');
       final models = await connection.request('model/list', params: const {});
@@ -233,7 +237,7 @@ void main() {
       // 杀进程后 resume（同一 CODEX_HOME 的 rollout）。
       await host.dispose();
       host = manager();
-      connection = await host.ensureStarted(workspace: repoRoot);
+      connection = await host.ensureStarted(workspace: workspace.path);
       adapter = CodexAdapter(client: connection, label: 'live-probe');
       final resumed = await adapter.resumeThread(
         threadId: threadId,

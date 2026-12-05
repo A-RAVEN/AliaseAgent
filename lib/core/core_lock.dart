@@ -21,9 +21,11 @@ String get defaultCoreLockPath =>
 
 /// 锁文件单实例守卫。
 class CoreInstanceLock {
-  CoreInstanceLock(this.path);
+  CoreInstanceLock(this.path, {String? additionalPath})
+      : _additionalLock = additionalPath == null ? null : CoreInstanceLock(additionalPath);
 
   final String path;
+  final CoreInstanceLock? _additionalLock;
   RandomAccessFile? _handle;
 
   /// 当前进程是否持有锁。
@@ -67,11 +69,14 @@ class CoreInstanceLock {
       // pid 只是诊断信息；写不进去不影响锁本身的有效性。
     }
     _handle = handle;
-    return null;
+    final error = await _additionalLock?.acquire();
+    if (error != null) await release();
+    return error;
   }
 
   /// 释放锁并关闭文件（进程退出时 OS 也会释放，但正常退出要显式做）。
   Future<void> release() async {
+    await _additionalLock?.release();
     final handle = _handle;
     _handle = null;
     if (handle == null) return;

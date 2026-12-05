@@ -3,14 +3,12 @@
 ## Purpose
 
 规定 AliasAgent 的无头 Dart 核心（复用现有业务 services 与 C++ sidecar）与 web 客户端之间的端到端契约：同一回环 HTTP 服务上提供 WebSocket/JSON-RPC 通道与本机静态服务，并以完整 web 聊天屏完成「发消息 → 流式回复 → 工具卡片」的端到端流程。聊天屏的完整 UI 行为契约（消息/工具轮渲染与折叠、贴底跟随与跳底、会话虚拟滚动、消息分页加载、自动重连）见 `web-chat-screen` 能力；本能力只规定静态服务与端到端连通。
-
 ## Requirements
-
 ### Requirement: 无头核心进程独立启动并回显访问地址
 
 系统 SHALL 提供一个不依赖 Flutter 渲染的无头 Dart 核心入口，复用现有业务 services 与 dart:ffi 加载的 C++ sidecar。核心 SHALL 仅绑定回环地址。
 
-监听端口 SHALL 按以下优先级决定：显式 `--port <n>` > 配置项 `core.port` > 具名默认常量（出厂 16705，登记在用户文档的配置键表）。`--port 0` SHALL 保留「交回 OS 分配」的调试与测试形态。端口值 MUST NOT 以裸数字出现在代码里，SHALL 来自配置项默认值或具名常量。合法范围 SHALL 是 1–65535（TCP 端口域）。`<1024` 的低端口 MUST NOT 被描述成「需要管理员权限」——Windows 上没有 Unix 式特权端口（对抗审查实测非提权绑定 80 与 1023 均成功），它只是容易与系统服务相撞，文档 SHALL 写「不推荐」而不是「需要提权」。配置项 `core.port` 缺席、不是整数或越界时 SHALL 回落默认常量并留一行日志（回落可见，不静默），MUST NOT 因此拒绝启动；`--port` 是显式输入，非法时 SHALL 报错退出（不猜用户意图）。
+监听端口 SHALL 按以下优先级决定：显式 `--port <n>` > 配置项 `core.port` > 环境的具名默认端口（日常出厂 16705、开发使用独立固定默认值，均登记在用户文档）。`--port 0` SHALL 保留「交回 OS 分配」的调试与测试形态。端口值 MUST NOT 以裸数字出现在代码里，SHALL 来自配置项默认值或具名常量。合法范围 SHALL 是 1–65535（TCP 端口域）。`<1024` 的低端口 MUST NOT 被描述成「需要管理员权限」——Windows 上没有 Unix 式特权端口（对抗审查实测非提权绑定 80 与 1023 均成功），它只是容易与系统服务相撞，文档 SHALL 写「不推荐」而不是「需要提权」。配置项 `core.port` 缺席、不是整数或越界时 SHALL 回落默认常量并留一行日志（回落可见，不静默），MUST NOT 因此拒绝启动；`--port` 是显式输入，非法时 SHALL 报错退出（不猜用户意图）。
 
 启动输出 SHALL 回显实际可访问的 `http://127.0.0.1:<port>` 地址。端口被占用导致绑定失败时，核心 SHALL 抛可归因的启动失败（消息含端口号与「改 `core.port` 或用 `--port` 指定另一个端口」），MUST NOT 静默改用其它端口。**配置文件不存在时 SHALL 以空配置启动并 serve 首启向导**（web-management-ui 引入，修改原 notFound 拒启动门），使 web 端能独立完成首启；配置 malformed 仍 SHALL 可归因失败。
 
@@ -58,6 +56,10 @@
 
 - **WHEN** 配置文件存在但 malformed
 - **THEN** 核心可归因失败（指明配置损坏），不静默以空配置覆盖
+
+#### Scenario: 发布布局启动核心
+- **WHEN** 壳指定当前环境并使用清单中的核心入口从发布目录启动
+- **THEN** 核心找到同一版本的 sidecar 和静态页面，使用指定环境的数据根、锁和监听端口
 
 ### Requirement: 核心业务层与 Flutter foundation 解耦且行为不变
 核心 services **及其传递依赖的 models** SHALL 能在纯 Dart VM（`dart run`）下运行，不依赖 `package:flutter`。解耦 SHALL 仅替换 `debugPrint` 与 `@visibleForTesting` 的来源（日志 shim + `package:meta`），MUST NOT 改变任何业务逻辑。debugPrint shim SHALL 是与 foundation 同签名 `(String?, {int? wrapWidth})` 的**可重赋值全局函数变量**，以保住既有日志捕获测试。解耦后既有全量测试 MUST 原样全部通过。
@@ -164,19 +166,19 @@
 - **THEN** 核心 serve web 客户端构建产物（index.html 与资源），客户端可加载运行
 
 ### Requirement: 与 Flutter 界面并行共存
-无头核心 SHALL 与现有 Flutter 界面灰度共存，本能力 MUST NOT 删除或修改 Flutter UI 的行为。无头核心启动 SHALL 取单实例守卫（锁文件/命名互斥体），检测到已有核心运行时 MUST 显式失败退出并提示，MUST NOT 双开导致 sqlite 双写或 dispose_context 删除另一进程在用的 spill 目录。"同一时刻只跑一个核心"约定 SHALL 写入用户文档。
+无头核心 SHALL 与现有 Flutter 界面灰度共存，本能力 MUST NOT 删除或修改 Flutter UI 的行为。无头核心启动 SHALL 取单实例守卫（锁文件/命名互斥体），检测到该数据根已有核心运行时 MUST 显式失败退出并提示，MUST NOT 双开导致 sqlite 双写或 dispose_context 删除另一进程在用的 spill 目录。"同一数据根同一时刻只跑一个核心"约定 SHALL 写入用户文档。
 
 #### Scenario: 不启动无头核心即回退
 - **WHEN** 用户不启动无头核心进程
 - **THEN** 现有 Flutter 应用照常可用，无数据迁移、无行为变化
 
 #### Scenario: 双开被守卫拒绝
-- **WHEN** 已有核心运行时再启动一个无头核心
+- **WHEN** 同一数据根已有核心运行时再启动一个无头核心
 - **THEN** 第二个进程显式失败退出并提示"已有核心在运行"，不触碰 DB/spill 目录
 
 #### Scenario: 文档写明单核心约定
 - **WHEN** 用户查阅无头核心用户文档
-- **THEN** 文档明确"同一时刻只跑一个核心"的约定、单实例守卫行为与启动/回退方式
+- **THEN** 文档明确"同一数据根同一时刻只跑一个核心"的约定、单实例守卫行为与启动/回退方式
 
 ### Requirement: 错误路径可观察
 核心的启动失败、sidecar 加载失败、RPC 方法失败 SHALL 产生可归因的错误信息（输出或 JSON-RPC 错误响应），MUST NOT 静默失败。测试 SHALL 能在断言前观察到实际事件/调用与错误现场。

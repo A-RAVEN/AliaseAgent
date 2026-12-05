@@ -12,6 +12,7 @@
 //   - 默认值只有一个来源：`AppConfig.kDefaultCorePort`（本文件不写第二份字面量）。
 import '../models/app_config.dart';
 import '../services/config_service.dart';
+import '../services/runtime_paths.dart';
 import 'headless_core.dart';
 
 /// `--help` 的全文（入口与测试同源；启动命令来自 [kCoreEntryCommand]）。
@@ -22,13 +23,15 @@ AliasAgent 无头核心（web UI 后端）
 
 选项：
   --port <n>         监听端口（1–${AppConfig.kMaxCorePort}；0 = 交回 OS 分配，仅调试/测试用）
-                     优先级：--port > 配置 core.port > 默认 ${AppConfig.kDefaultCorePort}
-  --config <path>    指定配置文件（默认 ~/.aliasagent/config.json）
-  --lock <path>      指定单实例锁文件（默认 ~/.aliasagent/core.lock）
+                     优先级：--port > 配置 core.port > daily ${AppConfig.kDefaultCorePort} / dev ${AppConfig.kDevCorePort} / test 0
+  --profile <name>   daily | dev | test
+  --data-root <path>  Absolute test parent directory
+  --config <path>    配置文件（默认环境数据根下的 config.json）
+  --lock <path>      附加锁文件（始终获取环境数据根下的 core.lock）
   --web-root <path>  web 客户端构建产物目录（默认 <CWD>/web/dist）
   -h, --help         显示本帮助
 
-注意：CWD 必须包含仓库根的 sidecar.dll（裸名字加载）。
+源码启动需从仓库根运行。发布版本从程序目录加载 sidecar.dll 和 Web 文件。
 ''';
 
 /// 命令行错误：入口打印 [message] + 用法并以 2 退出（与既有「参数错误 = 2」一致）。
@@ -44,6 +47,8 @@ class CoreCliException implements Exception {
 /// 解析后的命令行。`port == null` = 用户没给 `--port`（不是 0）。
 class CoreCliOptions {
   const CoreCliOptions({
+    this.profile,
+    this.dataRoot,
     this.configPath,
     this.lockPath,
     this.webRoot,
@@ -51,6 +56,8 @@ class CoreCliOptions {
     this.help = false,
   });
 
+  final String? profile;
+  final String? dataRoot;
   final String? configPath;
   final String? lockPath;
   final String? webRoot;
@@ -94,6 +101,8 @@ class CorePortResolution {
 
 /// 解析命令行。成功返回选项；任何非法输入抛 [CoreCliException]（不猜默认值）。
 CoreCliOptions parseCoreArgs(List<String> args) {
+  String? profile;
+  String? dataRoot;
   String? configPath;
   String? lockPath;
   String? webRoot;
@@ -112,6 +121,15 @@ CoreCliOptions parseCoreArgs(List<String> args) {
     }
 
     switch (arg) {
+      case '--profile':
+        if (profile != null) throw const CoreCliException('Duplicate --profile');
+        profile = takeValue();
+        if (!RuntimeProfile.values.asNameMap().containsKey(profile)) {
+          throw CoreCliException('Unknown profile: $profile');
+        }
+      case '--data-root':
+        if (dataRoot != null) throw const CoreCliException('Duplicate --data-root');
+        dataRoot = takeValue();
       case '--config':
         configPath = takeValue();
       case '--lock':
@@ -129,6 +147,8 @@ CoreCliOptions parseCoreArgs(List<String> args) {
   }
 
   return CoreCliOptions(
+    profile: profile,
+    dataRoot: dataRoot,
     configPath: configPath,
     lockPath: lockPath,
     webRoot: webRoot,
@@ -173,12 +193,13 @@ CorePortResolution resolveCorePortWithSource({
     return CorePortResolution(port: cliPort, source: CorePortSource.cli);
   }
 
+  final defaultPort = RuntimePaths.current.defaultPort;
   final result = ConfigService.load(configPath: configPath);
   if (result.status == ConfigStatus.ok) {
     final config = result.config!;
-    if (config.corePort == AppConfig.kDefaultCorePort) {
-      return const CorePortResolution(
-        port: AppConfig.kDefaultCorePort,
+    if (config.corePort == defaultPort) {
+      return CorePortResolution(
+        port: defaultPort,
         source: CorePortSource.defaultConstant,
         note: '配置文件里没有合法的 core.port（回落实现在 AppConfig，那里留了一行日志）',
       );
@@ -189,7 +210,7 @@ CorePortResolution resolveCorePortWithSource({
     );
   }
   return CorePortResolution(
-    port: AppConfig.kDefaultCorePort,
+    port: defaultPort,
     source: CorePortSource.defaultConstant,
     note: result.status == ConfigStatus.malformed
         ? '配置文件无法解析（核心启动时会以可归因错误退出）'

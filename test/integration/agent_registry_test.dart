@@ -89,7 +89,7 @@ void main() {
 
     expect(sidecar.ensureContextCalls, containsAll(['s-fresh', 's-existing']));
     expect(sidecar.ensureContextDefaultWorkspaces,
-        everyElement(ConfigService.homeDir),
+        everyElement(ConfigService.workspaceDir),
         reason: '工厂把用户主目录作为缺省工作区交下去');
     expect(fresh.workspaceInitialized, isTrue,
         reason: 'created:true ⇒ 这个实例确实设置了缺省工作区');

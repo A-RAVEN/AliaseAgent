@@ -97,6 +97,26 @@ public class DartExecutableResolverTests
         Assert.Equal(new[] { "/C" }, executable.PrefixArguments);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FlutterShimUsesCachedSdkUnlessExplicitlyRequested(bool explicitOverride)
+    {
+        const string shim = @"C:\flutter\bin\dart.bat";
+        const string sdk = @"C:\flutter\bin\cache\dart-sdk\bin\dart.exe";
+        var env = new Dictionary<string, string>();
+        if (explicitOverride) env["ALIASAGENT_DART"] = shim;
+        var resolver = Resolver(env, @"C:\flutter\bin", new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            shim, sdk, @"C:\flutter\bin\flutter.bat",
+        });
+
+        var executable = resolver.Resolve();
+        Dump("Flutter SDK shim", executable);
+        Assert.Equal(explicitOverride ? shim : sdk, executable.Path);
+        Assert.Equal(explicitOverride, executable.RequiresCmdWrapper);
+    }
+
     [Fact]
     public void CmdOnPathIsAlsoWrappedThroughCmdExe()
     {

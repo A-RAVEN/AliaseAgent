@@ -2,11 +2,12 @@
 
 ## Purpose
 Keep the core's health observable and recoverable from outside the process: a heartbeat file that stops when the event loop stalls, a two-signal liveness probe in the desktop shell (WS `core.ping` plus heartbeat freshness), an evidence ladder (VM service stacks → full MiniDump → shell-side snapshot) captured into an incident package before any recovery action, rate-limited automatic restart for a judged hang, per-request attribution for a stalled model stream, and a gated `debug.stall` fault-injection hook. Process death stays on the existing shell crash path (explicit restart); this capability covers the "process alive but not working" family and defines the one canonical location for incident evidence.
-
 ## Requirements
 ### Requirement: 核心心跳
 
-核心 SHALL 在启动后按 `core.health.heartbeat_interval_ms`（默认 5000，合法范围 1000–60000）周期写心跳文件 `~/.aliasagent/core.heartbeat`（内容含时间戳与递增序号），由 Dart `Timer` 驱动——事件循环停摆则心跳停更，使「进程活着但事件循环死了」在进程外可判。心跳写入失败 SHALL 只记日志、MUST NOT 影响核心其它功能。心跳是探测信号，MUST NOT 被当作业务状态载体。
+核心 SHALL 在启动后按 `core.health.heartbeat_interval_ms`（默认 5000，合法范围 1000–60000）周期写心跳文件 `<数据根>/core.heartbeat`（内容含时间戳与递增序号），由 Dart `Timer` 驱动——事件循环停摆则心跳停更，使「进程活着但事件循环死了」在进程外可判。心跳写入失败 SHALL 只记日志、MUST NOT 影响核心其它功能。心跳是探测信号，MUST NOT 被当作业务状态载体。
+
+本要求的 `<数据根>` SHALL 取当前环境的有效目录；日常模式沿用 `~/.aliasagent`。
 
 #### Scenario: 正常运行的核心心跳常新
 
@@ -34,12 +35,14 @@ Keep the core's health observable and recoverable from outside the process: a he
 
 ### Requirement: VM service 带外诊断通道
 
-核心 SHALL 以启用 VM service 的方式启动（localhost、自动端口），启动后把 service URI 写入 `~/.aliasagent/core.vmuri`（文件落盘，MUST NOT 只经 stdout 传递——stdout 本身可能是故障点）。壳在判定假死后 SHALL 经 VM service（WS JSON-RPC）枚举 isolate 并抓取调用栈，写入事件包。`core.health.vm_service`（默认 true）可关闭该通道；关闭时证据阶梯从 MiniDump 级开始。VM service 只绑 127.0.0.1；其无鉴权 localhost 攻击面 SHALL 在用户文档写明。
+核心 SHALL 以启用 VM service 的方式启动（localhost、自动端口），启动后把 service URI 写入 `<数据根>/core.vmuri`（文件落盘，MUST NOT 只经 stdout 传递——stdout 本身可能是故障点）。壳在判定假死后 SHALL 经 VM service（WS JSON-RPC）枚举 isolate 并抓取调用栈，写入事件包。`core.health.vm_service`（默认 true）可关闭该通道；关闭时证据阶梯从 MiniDump 级开始。VM service 只绑 127.0.0.1；其无鉴权 localhost 攻击面 SHALL 在用户文档写明。
+
+本要求的 `<数据根>` SHALL 取当前环境的有效目录；日常模式沿用 `~/.aliasagent`。
 
 #### Scenario: URI 落盘可发现
 
 - **WHEN** 核心以 VM service 启用启动
-- **THEN** `~/.aliasagent/core.vmuri` 存在且含可连接的 ws URI；stdout 不可用时该文件仍可用
+- **THEN** `<数据根>/core.vmuri` 存在且含可连接的 ws URI；stdout 不可用时该文件仍可用
 
 #### Scenario: 主 isolate 阻塞时尝试取栈
 
@@ -48,7 +51,9 @@ Keep the core's health observable and recoverable from outside the process: a he
 
 ### Requirement: 证据阶梯与事件包
 
-判定假死后、恢复动作之前，壳 SHALL 按阶梯采集证据并落事件包 `~/.aliasagent/logs/incidents/<yyyyMMdd-HHmmss>/`：① VM service 全 isolate 栈（`stacks.txt`，不可得时记录原因）；② `MiniDumpWriteDump` 全 dump（壳 P/Invoke dbghelp，无需外部工具； VM service 失败时它是主证据，原生栈等待目标可区分等锁/等管道写/等 socket）；③ 壳侧快照（netstat 中核心连接分布、线程状态、core 与 sidecar 日志尾部、心跳读数）；④ `incident.json`（判定类别、双信号读数、各阶梯成败、时间线）。事件包按 `core.health.incident_keep`（默认 20，范围 1–100）轮转删最旧。dump 含进程内存（可能有密钥），SHALL 只在事件包目录留存并在用户文档写明敏感性，MUST NOT 外传。
+判定假死后、恢复动作之前，壳 SHALL 按阶梯采集证据并落事件包 `<数据根>/logs/incidents/<yyyyMMdd-HHmmss>/`：① VM service 全 isolate 栈（`stacks.txt`，不可得时记录原因）；② `MiniDumpWriteDump` 全 dump（壳 P/Invoke dbghelp，无需外部工具； VM service 失败时它是主证据，原生栈等待目标可区分等锁/等管道写/等 socket）；③ 壳侧快照（netstat 中核心连接分布、线程状态、core 与 sidecar 日志尾部、心跳读数）；④ `incident.json`（判定类别、双信号读数、各阶梯成败、时间线）。事件包按 `core.health.incident_keep`（默认 20，范围 1–100）轮转删最旧。dump 含进程内存（可能有密钥），SHALL 只在事件包目录留存并在用户文档写明敏感性，MUST NOT 外传。
+
+本要求的 `<数据根>` SHALL 取当前环境的有效目录；日常模式沿用 `~/.aliasagent`。
 
 #### Scenario: 事件包完整可归因
 
@@ -123,7 +128,9 @@ Keep the core's health observable and recoverable from outside the process: a he
 
 ### Requirement: 异常现场的唯一规范位置
 
-一切异常证据 SHALL 只落在 `~/.aliasagent/` 下的固定路径：事件包 `logs/incidents/<yyyyMMdd-HHmmss>/`、壳日志 `logs/desktop-shell.log`、C++ 日志 `logs/sidecar.log`、C++ dump `crashes/`。这些路径 SHALL 来自代码常量（壳 `ShellPaths` 与核心配置目录解析），MUST NOT 散落第二处、MUST NOT 使用时间戳以外的随机命名。`CLAUDE.md` 的「异常现场地图」条与 `Docs/user-guide/troubleshooting.md` SHALL 写明同一张有序查找图（事件包 → 壳日志 → sidecar 日志 → crashes → 进程/端口实况）与假死特征（0 CPU + 日志停更 + 端口接受不应答），使用户报告异常时助手无需反问即可直查。文档中的每个现场路径 SHALL 与代码常量双向一致（守卫测试：文档写了代码没有 → 红；代码定义了文档没写 → 红）。
+一切异常证据 SHALL 只落在 `<数据根>/` 下的固定路径：事件包 `logs/incidents/<yyyyMMdd-HHmmss>/`、壳日志 `logs/desktop-shell.log`、C++ 日志 `logs/sidecar.log`、C++ dump `crashes/`。这些路径 SHALL 来自代码常量（壳 `ShellPaths` 与核心配置目录解析），MUST NOT 散落第二处、MUST NOT 使用时间戳以外的随机命名。`CLAUDE.md` 的「异常现场地图」条与 `Docs/user-guide/troubleshooting.md` SHALL 写明同一张有序查找图（事件包 → 壳日志 → sidecar 日志 → crashes → 进程/端口实况）与假死特征（0 CPU + 日志停更 + 端口接受不应答），使用户报告异常时助手无需反问即可直查。文档中的每个现场路径 SHALL 与代码常量双向一致（守卫测试：文档写了代码没有 → 红；代码定义了文档没写 → 红）。
+
+本要求的 `<数据根>` SHALL 取当前环境的有效目录；日常模式沿用 `~/.aliasagent`。
 
 #### Scenario: 事件包路径是常量不是约定
 

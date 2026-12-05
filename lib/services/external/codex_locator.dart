@@ -11,6 +11,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../runtime_paths.dart';
+
 /// 一次 `--version` 探测用什么执行（可注入；生产走 [Process.run]）。
 typedef CodexVersionRunner = Future<ProcessResult> Function(
     String executable, List<String> arguments);
@@ -146,12 +148,17 @@ class CodexDiscoveryEnvironment {
   /// 字符串）；其它形态直接起进程。
   static Future<ProcessResult> _defaultRunVersion(
       String executable, List<String> arguments) {
+    final runtime = RuntimePaths.current;
+    final inherit = runtime.profile == RuntimeProfile.daily;
+    final environment = runtime.subprocessEnvironment;
     if (Platform.isWindows &&
         (executable.toLowerCase().endsWith('.cmd') ||
             executable.toLowerCase().endsWith('.bat'))) {
-      return Process.run('cmd.exe', ['/c', executable, ...arguments]);
+      return Process.run('cmd.exe', ['/c', executable, ...arguments],
+          environment: environment, includeParentEnvironment: inherit);
     }
-    return Process.run(executable, arguments);
+    return Process.run(executable, arguments,
+        environment: environment, includeParentEnvironment: inherit);
   }
 
   static Future<List<String>> _defaultListDir(String directory) async {

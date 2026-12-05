@@ -11,11 +11,10 @@
 - 同一个回环 HTTP 服务上：
   - `/`：serve `web/` 的构建产物（**完整聊天屏**）；
   - `/ws`：WebSocket + JSON-RPC 2.0 通道（发消息、流式事件、工具事件、会话/消息查询）；
-  - 监听端口是**固定且可配**的：优先级 `--port` > 配置 `core.port` > 默认值 `16705`；
+  - 监听端口是**固定且可配**的：优先级 `--port` > 配置 `core.port` > 环境默认值（日常 `16705`，开发 `16706`）；
     `--port 0` 是**核心自己的**调试/测试形态（交回 OS 分配）。Windows 桌面壳会把这套值
     显式传给核心，所以壳导航的地址与核心实际监听的端口必然一致。
-- 与 Flutter 应用**灰度共存**：同一份配置（`~/.aliasagent/config.json`）、同一个 SQLite
-  数据库、同一个 sidecar。回退 = 不启动无头核心进程。
+- 源码核心默认进入开发环境。传 `--profile daily` 可打开原有的日常配置和会话。每个环境的配置、SQLite、锁和原生日志都归自己的数据根。
 
 ## 前置条件
 
@@ -23,8 +22,7 @@
    web 页会显示首启向导（填 provider 三要素 → 探测 → 建 general），见
    [web 管理屏](web-management.md) 的「首启向导」。配置文件存在但 JSON 坏掉（malformed）
    时核心仍**可归因失败**（打印「配置文件无法解析」并退出），不会静默当成空配置覆盖它。
-2. **进程 CWD 必须是仓库根**：sidecar 以裸名字 `DynamicLibrary.open('sidecar.dll')` 加载，
-   DLL 就在仓库根。CWD 不对会在启动时报「sidecar 加载失败 … CWD=…」。
+2. **源码运行时从仓库根启动**。开发和测试用 `scripts/sync_sidecar_dll.ps1` 发布开发 DLL。完整 Windows 版本从程序目录的清单取核心、Web 和 DLL。
 3. web 构建产物存在：
 
    ```powershell
@@ -51,23 +49,25 @@ AliasAgent 无头核心已启动
 ```
 
 其中 `http://127.0.0.1:<port>` 的 `<port>` 是**这次实际监听的端口**：默认取配置
-`core.port`，没有就取默认值 `16705`；`--port <n>` 覆盖它们。端口被占用时核心**可归因失败**
+`core.port`，没有就取环境默认值（日常 `16705`，开发 `16706`）；`--port <n>` 覆盖它们。端口被占用时核心**可归因失败**
 （点名端口 + 给出「改 `core.port` 或用 `--port`」的出路），**不会静默改用别的端口**。
 
 端口的三锚点（优先级从高到低）：
 
 1. `--port <n>` —— 显式参数（`--port 0` = 交回 OS 分配，仅调试/测试用）；
 2. `core.port` —— 配置文件里的固定端口（1–65535；缺席 / 非法 ⇒ 回落默认并留一行日志）；
-3. 默认值 `16705`（具名常量 `kDefaultCorePort`；Windows 桌面壳用自己的 `DefaultCorePort`，
+3. 环境默认值（日常 `16705`，开发 `16706`）（具名常量 `kDefaultCorePort`；Windows 桌面壳用自己的 `DefaultCorePort`，
    两处同值且有守卫绑死）。
 
 可选参数：
 
 ```text
 --port <n>         监听端口（1–65535；0 = 交回 OS 分配，仅调试/测试用）
---config <path>    指定配置文件（默认 ~/.aliasagent/config.json）
---lock <path>      指定单实例锁文件（默认 ~/.aliasagent/core.lock）
---web-root <path>  web 客户端构建产物目录（默认 <CWD>/web/dist）
+--profile <name>   选择 daily、dev 或 test（源码默认 dev，发布目录默认 daily）
+--data-root <dir>  指定 test 临时目录的绝对父路径，每次运行新建独立子目录
+--config <path>    指定配置文件（默认当前环境数据目录中的 config.json）
+--lock <path>      指定额外锁文件（核心始终持有当前数据目录中的 core.lock）
+--web-root <path>  指定 Web 静态文件目录（源码使用 web/dist，发布壳使用清单中的目录）
 -h, --help         显示帮助
 ```
 
@@ -211,9 +211,9 @@ $env:VITE_HEARTBEAT_PERIOD_MS = "10000"
 npm run build
 ```
 
-## 同一时刻只跑一个核心
+## 同一时刻只跑一个核心（按数据根）
 
-无头核心启动时会在 `~/.aliasagent/core.lock` 上取**排他锁文件**。已有一个核心在运行时，
+同一数据根同一时刻只跑一个核心。无头核心启动时会在当前数据根的 `core.lock`（日常版为 `~/.aliasagent/core.lock`）上取**排他锁文件**。已有一个核心在运行时，
 第二个进程会直接失败退出并打印：
 
 ```text

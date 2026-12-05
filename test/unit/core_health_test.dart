@@ -10,6 +10,7 @@
 //   6. `core.vmuri`：`vm_service=false` 不写**且删掉旧文件**；启用时写 http + ws 两个
 //      URI（ws 由 http 派生，实测形态 `.../TOKEN=/` ⇒ `.../TOKEN=/ws`）；
 //   7. `CoreHealthServices.stop()` 两样都收干净（停心跳 + 删 URI 文件）。
+import 'package:alias_agent/services/config_service.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -235,7 +236,7 @@ void main() {
     _obs('coreVmUriPathIn', coreVmUriPathIn(root));
     expect(coreHeartbeatPathIn(root), p.join(root, 'core.heartbeat'));
     expect(coreVmUriPathIn(root), p.join(root, 'core.vmuri'));
-    expect(defaultCoreHeartbeatPath, endsWith(p.join('.aliasagent', 'core.heartbeat')));
-    expect(defaultCoreVmUriPath, endsWith(p.join('.aliasagent', 'core.vmuri')));
+    expect(defaultCoreHeartbeatPath, p.join(ConfigService.configDir, 'core.heartbeat'));
+    expect(defaultCoreVmUriPath, p.join(ConfigService.configDir, 'core.vmuri'));
   });
 }

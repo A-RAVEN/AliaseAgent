@@ -237,6 +237,7 @@ class AppConfig {
   /// **这是唯一一处 Dart 侧字面量**：`test/unit/desktop_shell_docs_test.dart` 会扫描
   /// `lib/**/*.dart`，别处再写一个同样的数字即红。
   static const int kDefaultCorePort = 16705;
+  static const int kDevCorePort = 16706;
 
   /// 端口合法范围（TCP 端口域，平台硬限）。
   static const int kMinCorePort = 1;
@@ -391,14 +392,14 @@ class AppConfig {
   }
 
   /// 解析 `core.port`：只有"1–65535 的整数"才生效，其它值一律回落默认（不阻塞启动）。
-  static int _parseCorePort(Object? raw) {
+  static int _parseCorePort(Object? raw, int defaultPort) {
     if (raw is int && raw >= kMinCorePort && raw <= kMaxCorePort) return raw;
     if (!_illegalCorePortReported) {
       _illegalCorePortReported = true;
       debugPrint('[AliasAgent] core.port=$raw is absent or not an integer in '
-          '$kMinCorePort..$kMaxCorePort — using the default $kDefaultCorePort');
+          '$kMinCorePort..$kMaxCorePort — using the default $defaultPort');
     }
-    return kDefaultCorePort;
+    return defaultPort;
   }
 
   /// 只在第一次遇到非法的 `tool.parallel_max` 时打印一行，免得每次读配置都喊一次。
@@ -442,7 +443,8 @@ class AppConfig {
     this.browserScreenshotIntervalMs = kDefaultBrowserScreenshotIntervalMs,
   });
 
-  factory AppConfig.fromJson(Map<String, dynamic> json) {
+  factory AppConfig.fromJson(Map<String, dynamic> json,
+      {int defaultCorePort = kDefaultCorePort}) {
     final providers = <String, ProviderConfig>{};
     if (json['providers'] is Map<String, dynamic>) {
       for (final entry in (json['providers'] as Map<String, dynamic>).entries) {
@@ -481,7 +483,7 @@ class AppConfig {
     // 同一块里还有 `health` 子块与 `debug_hooks`（change `core-health-watchdog` 1.1）。
     final core = json['core'];
     final corePort =
-        _parseCorePort(core is Map<String, dynamic> ? core['port'] : null);
+        _parseCorePort(core is Map<String, dynamic> ? core['port'] : null, defaultCorePort);
     final coreHealth = _parseCoreHealth(core);
     final debugHooks = _parseDebugHooks(core);
 

@@ -8,7 +8,7 @@
 // 另外三条：
 //   ② 同进程幂等（上下文仍在，`created:false`）不覆盖已设的自定义工作区；
 //   ③ 自定义工作区**已持久化**（change `custom-workspace`）：重启后仍落在该目录，
-//      不再回落缺省 `ConfigService.homeDir`；目录已被删时重注册以可归因
+//      不再回落缺省 `ConfigService.workspaceDir`；目录已被删时重注册以可归因
 //      `workspace_unavailable` 拒绝，不建空工作区成员；
 //   ④ `ensureContext` 的 `StateError` 被包成可归因 `GroupException`；`get_workspace`
 //      返回 ok 但空串时按可归因错误拒绝，不静默以空工作区建成员。
@@ -134,7 +134,7 @@ void main() {
   test('R.14 同进程幂等：上下文仍在时再次 ensureGroupContext 不覆盖自定义工作区',
       () async {
     final custom = Directory(p.join(harness.root.path, 'custom-ws'))..createSync(recursive: true);
-    expect(custom.path, isNot(ConfigService.homeDir),
+    expect(custom.path, isNot(ConfigService.workspaceDir),
         reason: '夹具必须用与缺省不同的自定义工作区，否则断言空转');
     final seeded = await seed(workspace: custom.path, names: const ['甲']);
     final groupId = seeded.groupId;
@@ -201,12 +201,12 @@ void main() {
 
     final readBack = harness.sidecar.getWorkspace(groupId);
     _obs('重启后组工作区（应保留）', readBack);
-    _obs('缺省工作区', ConfigService.homeDir);
+    _obs('缺省工作区', ConfigService.workspaceDir);
     expect(readBack.ok, isTrue);
     expect(p.equals(readBack.workspace!, custom.path), isTrue,
         reason: 'workspace 已持久化：重启后上下文新建（created:true）必须用组行的值；'
             '断言读 getWorkspace，不读 fake 的 defaultWorkspaceByHandle map');
-    expect(p.equals(readBack.workspace!, ConfigService.homeDir), isFalse,
+    expect(p.equals(readBack.workspace!, ConfigService.workspaceDir), isFalse,
         reason: '不再回落缺省 homeDir（D13 的已知限制已被本 change 修掉）');
   }, timeout: Timeout(kRestoreChainTimeout));
 

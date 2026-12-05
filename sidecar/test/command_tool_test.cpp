@@ -181,7 +181,7 @@ TEST_CASE("run_command: 超长输出头尾都保留、并给出 spill 引用", "
     REQUIRE(r.contains("spill"));
     const std::string ref = r["spill"]["stdout"]["ref"].get<std::string>();
     INFO("引用 = " << ref);
-    REQUIRE(ref.find(".aliasagent") != std::string::npos);
+    REQUIRE(ref.find(spill::root()) == 0);
     REQUIRE(file_exists(ref));
     // 文件里两头的标记都在（它就是"完整输出"）
     std::ifstream f(ref, std::ios::binary);
@@ -239,7 +239,7 @@ TEST_CASE("run_command: 超长输出头尾都进结果、并给出 spill 引用"
     REQUIRE(r.contains("full_output_paths") == false);
     REQUIRE(r.contains("stdout_original_chars") == false);
     REQUIRE(r.contains("stdout_kept_chars") == false);
-    REQUIRE(ref.find(".aliasagent") != std::string::npos);
+    REQUIRE(ref.find(spill::root()) == 0);
     REQUIRE(ref.find("spill") != std::string::npos);
     REQUIRE(full_output_files() == before);
 
@@ -439,9 +439,10 @@ TEST_CASE("run_command: 超时终止整棵进程树（子进程不残留）", "[
         "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/C','ping -n 60 127.0.0.1' "
         "-PassThru -WindowStyle Hidden\n"
         "Write-Output ('CHILD-PID=' + $p.Id)\n"
-        "[System.Threading.Thread]::Sleep(20000)\n";
-    const json r = run_req(json{{"command", cmd}, {"timeout_ms", 3000}}.dump());
-    INFO("r = " << r.dump());
+        "[System.Threading.Thread]::Sleep(60000)\n";
+    // PowerShell cold start shares this deadline with the command. Let the child
+    // print its PID even on a build machine running the other test suites.
+    const json r = run_req(json{{"command", cmd}, {"timeout_ms", 12000}}.dump());
     INFO("r = " << r.dump());
     REQUIRE(r["ok"] == true);
     REQUIRE(r["timed_out"] == true);
@@ -459,7 +460,9 @@ TEST_CASE("run_command: 超时终止整棵进程树（子进程不残留）", "[
     Sleep(1500);
     const std::string cmdline = "cmd.exe /C tasklist /FI \"PID eq " + pid + "\"";
     const json check = run_req(json{{"command", cmdline}}.dump());
+    REQUIRE(check["ok"] == true);
     const std::string listing = check["stdout"].get<std::string>();
+    REQUIRE_FALSE(listing.empty());
     INFO("孙进程 PID = " << pid);
     INFO("tasklist 输出:\n" << listing);
     REQUIRE(listing.find(pid) == std::string::npos);  // 不残留

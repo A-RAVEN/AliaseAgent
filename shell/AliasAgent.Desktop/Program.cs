@@ -50,10 +50,28 @@ internal static class Program
             return 0;
         }
 
+        LaunchLayout layout;
+        RuntimeProfile profile;
+        try
+        {
+            layout = LaunchLayout.Resolve(options);
+            profile = RuntimeProfile.Resolve(options, layout);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(options.SelfTest ? $"[SELFTEST] 预检失败：{e.Message}" : e.Message);
+            if (!options.SelfTest)
+                MessageBox.Show(e.Message, "AliasAgent 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return ExitCodeOptionError;
+        }
+
+        using var profileLifetime = profile;
+        ShellPaths.CurrentProfile = profile;
+
         // 自检：不取壳互斥体、不建窗口/托盘、不读用户配置（任务 4.4）。
         if (options.SelfTest)
         {
-            return SelfTestRunner.Run(options);
+            return SelfTestRunner.Run(layout, profile);
         }
 
         Application.EnableVisualStyles();
@@ -68,7 +86,11 @@ internal static class Program
         }
 
         using var logger = new ShellLogger(ShellPaths.LogPath);
-        using var singleInstance = new SingleInstance(logger.Write, new Win32WindowActivator());
+        var suffix = profile.InstanceSuffix;
+        using var singleInstance = new SingleInstance(logger.Write, new Win32WindowActivator(),
+            SingleInstance.DefaultMutexName + suffix,
+            SingleInstance.DefaultEventName + suffix,
+            SingleInstance.DefaultStateName + suffix);
         if (!singleInstance.IsFirst)
         {
             // 第二实例：允许第一个实例抢前台 → 置「打开窗口」事件 → 自己退出 0。
@@ -77,7 +99,8 @@ internal static class Program
             return 0;
         }
 
-        var app = new ShellApplication(options, singleInstance, logger);
+        singleInstance.WriteOwnPid(Environment.ProcessId);
+        var app = new ShellApplication(options, singleInstance, logger, layout, profile);
         Application.Run(app);
         return Environment.ExitCode;
     }

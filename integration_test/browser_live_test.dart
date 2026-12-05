@@ -23,7 +23,7 @@ library;
 //
 // Run explicitly (skipped by default via dart_test.yaml tags.live.skip):
 //   flutter test --tags live --run-skipped integration_test/browser_live_test.dart -d windows
-// Requires a complete `general` agent config in ~/.aliasagent/config.json AND a
+// Requires an explicit ALIASAGENT_LIVE_CONFIG with a complete `general` agent AND a
 // usable browser runtime (Playwright + Edge) — otherwise per-test markTestSkipped
 // gates skip gracefully (TESTING.md §3.2).
 //
@@ -85,10 +85,7 @@ Future<void> _pumpUntilFound(
 
 /// The sidecar.log file (or null if unavailable).
 File? _sidecarLogFile() {
-  final home = Platform.environment['USERPROFILE'] ??
-      Platform.environment['HOME'] ??
-      '';
-  final log = File('$home/.aliasagent/logs/sidecar.log');
+  final log = File('${ConfigService.configDir}/logs/sidecar.log');
   return log.existsSync() ? log : null;
 }
 

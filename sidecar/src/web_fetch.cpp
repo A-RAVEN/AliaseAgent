@@ -1,3 +1,4 @@
+#include "runtime_paths.h"
 #include "web_fetch.h"
 #include "context.h"
 #include "logger.h"
@@ -154,6 +155,7 @@ static void detect_python() { web_fetch_run_python_probe(g_python_probe); }
 /// Locate fetch_worker.py relative to the sidecar DLL/SO location.
 /// Searches: ../scripts/ (dev layout), ../share/aliasagent/scripts/ (installed layout)
 static std::string resolve_script_path() {
+  if (auto file = runtime_paths::release_file("scripts/fetch_worker.py")) return *file;
 #ifdef _WIN32
   char dll_path[MAX_PATH] = {0};
   HMODULE hModule = nullptr;

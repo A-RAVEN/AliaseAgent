@@ -37,9 +37,12 @@ public class CorePingClient
 
     private readonly Action<string> _log;
 
-    public CorePingClient(Action<string>? log = null)
+    private readonly Func<string?>? _getExpectedLaunchId;
+
+    public CorePingClient(Action<string>? log = null, Func<string?>? getExpectedLaunchId = null)
     {
         _log = log ?? (_ => { });
+        _getExpectedLaunchId = getExpectedLaunchId;
     }
 
     /// <summary>
@@ -49,6 +52,7 @@ public class CorePingClient
     public virtual async Task<CorePingOutcome> PingAsync(
         int port, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        var expectedLaunchId = _getExpectedLaunchId?.Invoke();
         using var socket = new ClientWebSocket();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(timeout);
@@ -84,7 +88,9 @@ public class CorePingClient
                 payload.TryGetProperty("ok", out var ok) &&
                 ok.ValueKind == JsonValueKind.True)
             {
-                return CorePingOutcome.Ok;
+                return CoreReadinessProbe.MatchesLaunch(payload, expectedLaunchId)
+                    ? CorePingOutcome.Ok
+                    : CorePingOutcome.NotResponding;
             }
 
             _log($"[shell] watchdog：core.ping 响应没有 result.ok=true：{text}");

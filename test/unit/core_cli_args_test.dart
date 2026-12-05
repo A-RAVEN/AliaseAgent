@@ -5,7 +5,7 @@
 //   2. `--port` 非整数 / 负数 / 超 65535 / 缺值 ⇒ 可归因错误（`CoreCliException`，
 //      消息含 `--port` 与收到的原值），**不猜默认值**；未知参数同样报错；
 //   3. `resolveCorePort` 的优先级 `--port` > 配置 `core.port` > 具名默认
-//      （`AppConfig.kDefaultCorePort`），且 `--port 0` 不会被默认值顶掉；
+//      （`RuntimePaths.current.defaultPort`），且 `--port 0` 不会被默认值顶掉；
 //   4. 帮助文案含 `--port`，且启动命令与 `kCoreEntryCommand` **同源**（同一个常量，
 //      不是手抄副本）。
 //
@@ -13,6 +13,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:alias_agent/services/runtime_paths.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:alias_agent/core/core_cli.dart';
@@ -153,8 +154,8 @@ void main() {
       final detail =
           resolveCorePortWithSource(cliPort: null, configPath: missing);
       _obs('配置不存在 ⇒', '${detail.port} (${detail.source.name}) '
-          'AppConfig.kDefaultCorePort=$AppConfig.kDefaultCorePort');
-      expect(detail.port, AppConfig.kDefaultCorePort);
+          'RuntimePaths.current.defaultPort=$RuntimePaths.current.defaultPort');
+      expect(detail.port, RuntimePaths.current.defaultPort);
       expect(detail.source, CorePortSource.defaultConstant);
     });
 
@@ -164,13 +165,13 @@ void main() {
       final noBlock =
           resolveCorePortWithSource(cliPort: null, configPath: configPath);
       _obs('无 core 块 ⇒', '${noBlock.port} (${noBlock.source.name})');
-      expect(noBlock.port, AppConfig.kDefaultCorePort);
+      expect(noBlock.port, RuntimePaths.current.defaultPort);
 
       writeConfigWithPort('"9100"');
       final bad =
           resolveCorePortWithSource(cliPort: null, configPath: configPath);
       _obs('core.port 是字符串 ⇒', '${bad.port} (${bad.source.name})');
-      expect(bad.port, AppConfig.kDefaultCorePort);
+      expect(bad.port, RuntimePaths.current.defaultPort);
     });
 
     test('--port 0 是显式值，不被配置或默认顶掉', () {

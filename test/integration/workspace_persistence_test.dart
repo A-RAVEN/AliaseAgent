@@ -196,14 +196,14 @@ void main() {
       _obs('恢复时 ensureContext 的 defaultWorkspace', ensureDefault);
       _obs('getWorkspace(handle)', readBack);
       expect(ensureDefault, workspaceA.path,
-          reason: '恢复必须把持久化工作区作为上下文缺省（不是 ConfigService.homeDir）');
+          reason: '恢复必须把持久化工作区作为上下文缺省（不是 ConfigService.workspaceDir）');
       expect(readBack.ok, isTrue);
       expect(readBack.workspace, workspaceA.path);
-      expect(readBack.workspace, isNot(ConfigService.homeDir));
+      expect(readBack.workspace, isNot(ConfigService.workspaceDir));
       await registry.disposeAll();
     });
 
-    test('旧行 workspace = NULL ⇒ 传给 ensureContext 的是 ConfigService.homeDir（缺省不变）', () async {
+    test('旧行 workspace = NULL ⇒ 传给 ensureContext 的是 ConfigService.workspaceDir（缺省不变）', () async {
       final session = await harness.support.sessionRepo.create(title: '旧行单聊');
       harness.support.sidecar.simulateSidecarRestart();
 
@@ -213,12 +213,12 @@ void main() {
       final ensureDefault =
           harness.support.sidecar.ensureContextDefaultWorkspaces.last;
       _obs('旧行恢复的 defaultWorkspace', ensureDefault);
-      _obs('ConfigService.homeDir', ConfigService.homeDir);
+      _obs('ConfigService.workspaceDir', ConfigService.workspaceDir);
       expect(session.workspace, isNull, reason: '前置：这条会话的 workspace 是 NULL');
-      expect(ensureDefault, ConfigService.homeDir,
+      expect(ensureDefault, ConfigService.workspaceDir,
           reason: 'NULL = 未设置，沿用既有缺省口径（本 change 不改 homeDir）');
       expect(harness.support.sidecar.getWorkspace(agent.handle).workspace,
-          ConfigService.homeDir);
+          ConfigService.workspaceDir);
       await registry.disposeAll();
     });
 

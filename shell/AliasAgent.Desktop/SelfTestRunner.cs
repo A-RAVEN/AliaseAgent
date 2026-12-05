@@ -1,7 +1,5 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 
 namespace AliasAgent.Desktop;
 
@@ -11,7 +9,7 @@ namespace AliasAgent.Desktop;
 /// 必须能与「用户此刻正开着壳」并存，因此四件事一起做：
 ///   1. **不取壳的命名互斥体**：分流发生在 `Program` 取互斥体**之前**；
 ///   2. **不读用户真实配置**：显式传 `--config &lt;临时目录&gt;\config.json`；
-///   3. **不碰用户数据与日志**：子进程 `USERPROFILE` 指向临时目录，并显式传
+///   3. **不碰用户数据与日志**：子进程选择 test 环境及其独立数据根，并显式传
 ///      `--lock &lt;临时目录&gt;\core.lock`；自检自己的日志也写临时目录；
 ///   4. **不抢配置里的固定端口**：当场 `TcpListener` 绑 0 取一个空闲端口、释放后
 ///      显式传给核心。
@@ -27,14 +25,14 @@ namespace AliasAgent.Desktop;
 internal static class SelfTestRunner
 {
     private const string StepPrefix = "[SELFTEST]";
-    private static readonly TimeSpan kReadyBudget = TimeSpan.FromSeconds(CoreReadinessProbe.TotalBudgetMs);
+    private static readonly TimeSpan kReadyBudget = TimeSpan.FromMilliseconds(CoreReadinessProbe.TotalBudgetMs);
     private static readonly TimeSpan kExitTimeout = TimeSpan.FromSeconds(15);
 
-    public static int Run(DesktopOptions options)
+    public static int Run(LaunchLayout layout, RuntimeProfile profile)
     {
         try
         {
-            return RunAsync(options).GetAwaiter().GetResult();
+            return RunAsync(layout, profile).GetAwaiter().GetResult();
         }
         catch (Exception e)
         {
@@ -43,15 +41,13 @@ internal static class SelfTestRunner
         }
     }
 
-    private static async Task<int> RunAsync(DesktopOptions options)
+    private static async Task<int> RunAsync(LaunchLayout layout, RuntimeProfile profile)
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(),
-            "aliasagent_selftest_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempRoot);
-        var configPath = Path.Combine(tempRoot, "config.json");
-        var lockPath = Path.Combine(tempRoot, "core.lock");
+        var tempRoot = profile.DataRoot;
+        var configPath = profile.ConfigPath;
+        var lockPath = profile.LockPath;
         var logPath = Path.Combine(tempRoot, "desktop-shell-selftest.log");
-        using var logger = new ShellLogger(logPath);
+        using var logger = new ShellLogger(logPath, echoToConsole: true);
         void Log(string line)
         {
             logger.Write(line);
@@ -62,48 +58,22 @@ internal static class SelfTestRunner
 
         CoreLauncher? first = null;
         CoreLauncher? second = null;
+        JobObject? firstJob = null;
+        JobObject? secondJob = null;
         try
         {
-            // ① 仓库根
-            string repoRoot;
-            try
-            {
-                repoRoot = options.RepoRoot ?? new RepoRootLocator().Locate();
-            }
-            catch (RepoRootNotFoundException e)
-            {
-                return Fail("仓库根", e.Message);
-            }
-
-            Ok("仓库根", repoRoot);
-
-            // ② web 产物
-            var webIndex = Path.Combine(repoRoot, "web", "dist", "index.html");
+            Ok("程序目录", layout.Root);
+            var webIndex = Path.Combine(layout.WebRoot, "index.html");
             if (!File.Exists(webIndex))
-            {
-                return Fail("web 产物", $"不存在：{webIndex}。先构建：cd web && npm install && npm run build");
-            }
-
+                return Fail("web 产物", $"不存在：{webIndex}。请在 web 目录运行 npm install 和 npm run build。");
             Ok("web 产物", webIndex);
-
-            // ③ dart
-            DartExecutable dart;
-            try
-            {
-                dart = new DartExecutableResolver().Resolve();
-            }
-            catch (DartNotFoundException e)
-            {
-                return Fail("dart 解析", e.Message);
-            }
-
-            Ok("dart 解析", dart.Path + (dart.RequiresCmdWrapper ? "（经 cmd.exe /C）" : string.Empty));
 
             // ④ 当场取空闲端口（TOCTOU 竞态如实记录，不做换端口重试）。
             int port;
             try
             {
                 port = GrabFreePort();
+                CorePortResolver.EnsureAvailable(port);
             }
             catch (Exception e)
             {
@@ -117,17 +87,8 @@ internal static class SelfTestRunner
             // ⑤ 临时配置（空配置启动：核心 serve 首启向导，静态页照样 200）。
             File.WriteAllText(configPath, "{\"version\": 1}");
             Ok("临时配置", configPath);
-            Log($"[selftest] 子进程 USERPROFILE={tempRoot}（用户真实 ~/.aliasagent 不参与）");
             Log($"[selftest] 临时单实例锁={lockPath}");
-
-            // ⑥ 第 1 个核心（临时 config / 临时锁 / 临时 USERPROFILE 全部注入）。
-            var environment = new Dictionary<string, string>
-            {
-                ["USERPROFILE"] = tempRoot,
-                ["HOME"] = tempRoot,
-            };
-            var command = CoreCommandBuilder.Build(
-                dart, repoRoot, port, configPath, environment, lockPath);
+            var command = layout.BuildCommand(profile, port, RuntimeProfile.NewLaunchId());
 
             first = new CoreLauncher(command, Log,
                 gracefulStop: null,
@@ -135,7 +96,7 @@ internal static class SelfTestRunner
                 killTimeout: kExitTimeout);
             try
             {
-                first.Start();
+                firstJob = JobObject.TryAttach(first.Start(), Log);
             }
             catch (Exception e)
             {
@@ -171,7 +132,7 @@ internal static class SelfTestRunner
             Ok("HTTP GET /", $"200，正文含 <div id=\"root\">（{page.Body.Length} 字符）");
 
             // ⑧ 礼停第 1 个
-            if (!await RequestShutdownAsync(port, Log))
+            if (!await RequestShutdownAsync(first, Log))
             {
                 return Fail("core.shutdown（第 1 个）", "没有收到 {ok:true}");
             }
@@ -191,15 +152,14 @@ internal static class SelfTestRunner
             Ok("第 1 个核心退出", "exit=0（礼停成功，锁应已释放）");
 
             // ⑨ 同锁再启动（第 2 个）：证明锁确实释放了。
-            var secondCommand = CoreCommandBuilder.Build(
-                dart, repoRoot, port, configPath, environment, lockPath);
+            var secondCommand = layout.BuildCommand(profile, port, RuntimeProfile.NewLaunchId());
             second = new CoreLauncher(secondCommand, Log,
                 gracefulStop: null,
                 gracefulStopTimeout: TimeSpan.FromSeconds(0),
                 killTimeout: kExitTimeout);
             try
             {
-                second.Start();
+                secondJob = JobObject.TryAttach(second.Start(), Log);
             }
             catch (Exception e)
             {
@@ -217,7 +177,7 @@ internal static class SelfTestRunner
             Ok("core.ping（第 2 个）", "ok");
 
             // ⑩ 第 2 个也必须被礼停并等退出（不许为验锁释放留孤儿核心）。
-            if (!await RequestShutdownAsync(port, Log))
+            if (!await RequestShutdownAsync(second, Log))
             {
                 return Fail("core.shutdown（第 2 个）", "没有收到 {ok:true}");
             }
@@ -247,11 +207,8 @@ internal static class SelfTestRunner
                 if (launcher?.Process == null) continue;
                 try
                 {
-                    if (!launcher.Process.HasExited)
-                    {
-                        Log("[selftest] 收尾：停止残留核心");
-                        await launcher.StopAsync();
-                    }
+                    if (!launcher.Process.HasExited) Log("[selftest] 收尾：停止残留核心");
+                    await launcher.StopAsync();
                 }
                 catch
                 {
@@ -259,14 +216,8 @@ internal static class SelfTestRunner
                 }
             }
 
-            try
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
-            catch
-            {
-                // 目录被占用（日志句柄）时留给人看：路径已打印在 [SELFTEST] 里。
-            }
+            secondJob?.Dispose();
+            firstJob?.Dispose();
         }
     }
 
@@ -280,12 +231,14 @@ internal static class SelfTestRunner
     private static async Task<(ReadyOutcome Outcome, int? ExitCode)> WaitReadyOrExitAsync(
         CoreLauncher launcher, int port, Action<string> log)
     {
-        var probe = new CoreReadinessProbe(log);
-        var readyTask = probe.WaitUntilReadyAsync(port);
+        using var readinessLifetime = new CancellationTokenSource();
+        var probe = new CoreReadinessProbe(log, expectedLaunchId: launcher.Command.LaunchId);
+        var readyTask = probe.WaitUntilReadyAsync(port, readinessLifetime.Token);
         var process = launcher.Process!;
-        var exitTask = process.WaitForExitAsync();
+        var exitTask = process.WaitForExitAsync(readinessLifetime.Token);
         var first = await Task.WhenAny(readyTask, exitTask);
-        if (first == exitTask)
+        await readinessLifetime.CancelAsync();
+        if (first == exitTask || process.HasExited)
         {
             var exitCode = process.HasExited ? process.ExitCode : (int?)null;
             return (ReadyOutcome.Exited, exitCode);
@@ -309,10 +262,10 @@ internal static class SelfTestRunner
         }
     }
 
-    private static async Task<bool> RequestShutdownAsync(int port, Action<string> log)
+    private static async Task<bool> RequestShutdownAsync(CoreLauncher launcher, Action<string> log)
     {
-        var sender = new WebSocketCoreShutdownSender(log);
-        return await sender.RequestShutdownAsync(port, TimeSpan.FromSeconds(5), CancellationToken.None);
+        var sender = new WebSocketCoreShutdownSender(log, launcher.Command.LaunchId);
+        return await sender.RequestShutdownAsync(launcher.Command.Port, TimeSpan.FromSeconds(5), CancellationToken.None);
     }
 
     private static int GrabFreePort()

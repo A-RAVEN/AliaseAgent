@@ -1,4 +1,5 @@
 #include "logger.h"
+#include "runtime_paths.h"
 #include <chrono>
 #include <ctime>
 #include <iomanip>
@@ -6,14 +7,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-
-#ifdef _WIN32
-#include <direct.h>
-#include <windows.h>
-#define mkdir(p, m) _mkdir(p)
-#else
-#include <sys/stat.h>
-#endif
 
 Logger& Logger::instance() {
   static Logger inst;
@@ -27,41 +20,23 @@ std::string Logger::crash_dir() {
 }
 
 static void ensure_dir(const std::string& path) {
-  std::string p = path;
-  for (size_t i = 1; i < p.size(); ++i) {
-    if (p[i] == '/' || p[i] == '\\') {
-      p[i] = '\0';
-      mkdir(p.c_str(), 0755);
-      p[i] = '/';
-    }
-  }
-  mkdir(p.c_str(), 0755);
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(path), ec);
 }
 
 static void rotate_logs(const std::string& log_path) {
   namespace fs = std::filesystem;
   std::error_code ec;
-  auto sz = fs::file_size(log_path, ec);
-  if (ec || sz < 10 * 1024 * 1024) return; // < 10MB, no rotation
-
-  // Rotate: .log → .1.log → .2.log, delete .3.log
-  fs::path p(log_path);
-  fs::path p3 = fs::path(log_path + ".3");  // actually we need .3.log, but simpler: base.3.log
-  // Proper naming: sidecar.log → sidecar.1.log → sidecar.2.log
-  std::string base = log_path;
-  // sidecar.log → remove .log → sidecar
-  std::string stem;
-  if (base.size() > 4 && base.substr(base.size() - 4) == ".log") {
-    stem = base.substr(0, base.size() - 4);
-  } else {
-    stem = base;
-  }
-
-  // Delete oldest
-  fs::remove(stem + ".2.log", ec);
-  // Shift
-  fs::rename(stem + ".1.log", stem + ".2.log", ec);
-  fs::rename(log_path, stem + ".1.log", ec);
+  auto path = fs::u8path(log_path);
+  auto sz = fs::file_size(path, ec);
+  if (ec || sz < 10 * 1024 * 1024) return;
+  auto first = path;
+  auto second = path;
+  first.replace_extension(".1.log");
+  second.replace_extension(".2.log");
+  fs::remove(second, ec);
+  fs::rename(first, second, ec);
+  fs::rename(path, first, ec);
 }
 
 void Logger::init(const std::string& log_dir) {
@@ -105,22 +80,27 @@ void Logger::init(const std::string& log_dir) {
   // Log rotation: check size, rotate if > 10MB
   rotate_logs(filename);
 
-  file_.open(filename, std::ios::out | std::ios::app);
+  file_.open(std::filesystem::u8path(filename), std::ios::out | std::ios::app);
+  if (runtime_paths::environment_path("ALIASAGENT_PROFILE") == "test") {
+    // A test owns its directory and cleans it before its host process exits.
+    temporary_log_ = filename;
+    file_.close();
+  }
   initialized_ = true;
 }
 
 void Logger::log(Level level, const std::string& message) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (!file_.is_open()) return;
-  file_ << timestamp() << " [" << level_str(level) << "] " << message << std::endl;
-  file_.flush();
+  log_raw(timestamp() + " [" + level_str(level) + "] " + message);
 }
 
 void Logger::log_raw(const std::string& message) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!file_.is_open()) return;
-  file_ << message << std::endl;
-  file_.flush();
+  if (!temporary_log_.empty()) {
+    std::ofstream stream(std::filesystem::u8path(temporary_log_), std::ios::app);
+    stream << message << '\n';
+  } else if (file_.is_open()) {
+    file_ << message << std::endl;
+  }
 }
 
 std::string Logger::timestamp() {

@@ -6,6 +6,9 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
+import 'package:path/path.dart' as p;
+
+import 'runtime_paths.dart';
 
 // ---------------------------------------------------------------------------
 // Native C function signatures (must match sidecar_api.h exactly)
@@ -331,7 +334,8 @@ class SidecarBridge implements ISidecar {
   static bool cancelFailureForTests = false;
 
   SidecarBridge._() {
-    _lib = _openLibrary();
+    if (Platform.isWindows) _loadWindowsLibrary(libraryPath);
+    _lib = DynamicLibrary.open(libraryPath);
     _createContextFn =
         _lib.lookupFunction<CreateContextNative, CreateContextDart>('create_context');
     _disposeContextFn =
@@ -462,6 +466,7 @@ class SidecarBridge implements ISidecar {
 
     final receivePort = ReceivePort();
     await Isolate.spawn(_webWorkerMain, {
+      'libraryPath': libraryPath,
       'sendPort': receivePort.sendPort,
       'handle': sessionId,
       'requestJson': '',
@@ -628,6 +633,7 @@ class SidecarBridge implements ISidecar {
     );
 
     await Isolate.spawn(_workerMain, {
+      'libraryPath': libraryPath,
       'handle': handle,
       'apiKey': apiKey,
       'baseUrl': baseUrl,
@@ -709,7 +715,7 @@ class SidecarBridge implements ISidecar {
     final onDonePtr = Pointer<NativeFunction<OnDoneNative>>.fromAddress(onDoneAddr);
 
     try {
-      final lib = _openLibrary();
+      final lib = DynamicLibrary.open(args['libraryPath'] as String);
       final sendMessageFn =
           lib.lookupFunction<SendMessageNative, SendMessageDart>('send_message');
 
@@ -846,6 +852,7 @@ class SidecarBridge implements ISidecar {
   Future<String> loadSkill(String handle, String requestJson) async {
     final receivePort = ReceivePort();
     await Isolate.spawn(_webWorkerMain, {
+      'libraryPath': libraryPath,
       'sendPort': receivePort.sendPort,
       'handle': handle,
       'requestJson': requestJson,
@@ -939,6 +946,7 @@ class SidecarBridge implements ISidecar {
   Future<String> browserAvailable() async {
     final receivePort = ReceivePort();
     await Isolate.spawn(_webWorkerMain, {
+      'libraryPath': libraryPath,
       'sendPort': receivePort.sendPort,
       'handle': '',
       'requestJson': '',
@@ -1003,6 +1011,7 @@ class SidecarBridge implements ISidecar {
     }
     final receivePort = ReceivePort();
     await Isolate.spawn(_webWorkerMain, {
+      'libraryPath': libraryPath,
       'sendPort': receivePort.sendPort,
       'handle': handle,
       'requestJson': payload,
@@ -1020,6 +1029,7 @@ class SidecarBridge implements ISidecar {
       {required String onTimeout}) async {
     final receivePort = ReceivePort();
     await Isolate.spawn(_webWorkerMain, {
+      'libraryPath': libraryPath,
       'sendPort': receivePort.sendPort,
       'handle': handle,
       'requestJson': requestJson,
@@ -1039,7 +1049,7 @@ class SidecarBridge implements ISidecar {
     final workerType = args['workerType'] as String;
 
     try {
-      final lib = _openLibrary();
+      final lib = DynamicLibrary.open(args['libraryPath'] as String);
       final Pointer<Utf8> handlePtr =
           handle.isEmpty ? nullptr : handle.toNativeUtf8();
       final ptr = requestJson.isEmpty ? null : requestJson.toNativeUtf8();
@@ -1143,10 +1153,66 @@ class SidecarBridge implements ISidecar {
 
   // -- internal --
 
-  static DynamicLibrary _openLibrary() {
-    if (Platform.isWindows) return DynamicLibrary.open('sidecar.dll');
-    if (Platform.isMacOS) return DynamicLibrary.open('libsidecar.dylib');
-    if (Platform.isLinux) return DynamicLibrary.open('libsidecar.so');
+  late final String libraryPath = _resolveLibraryPath();
+
+  static void _loadWindowsLibrary(String path) {
+    final kernel = DynamicLibrary.open('kernel32.dll');
+    final load = kernel.lookupFunction<
+        Pointer<Void> Function(Pointer<Utf16>, Pointer<Void>, Uint32),
+        Pointer<Void> Function(Pointer<Utf16>, Pointer<Void>, int)>(
+        'LoadLibraryExW');
+    final lastError = kernel.lookupFunction<Uint32 Function(), int Function()>(
+        'GetLastError');
+    const dllLoadDirectory = 0x100;
+    const system32 = 0x800;
+    final filename = path.toNativeUtf16();
+    try {
+      // Keep the module loaded while worker isolates call its native functions.
+      final module = load(filename, nullptr, dllLoadDirectory | system32);
+      if (module == nullptr) {
+        throw StateError('LoadLibraryExW failed for $path (Win32 ${lastError()})');
+      }
+    } finally {
+      calloc.free(filename);
+    }
+  }
+
+  static String _resolveLibraryPath() {
+    if (Platform.isWindows) {
+      return windowsLibraryPath(RuntimePaths.current,
+          workingDirectory: Directory.current.path,
+          executable: Platform.resolvedExecutable);
+    }
+    if (Platform.isMacOS) return 'libsidecar.dylib';
+    if (Platform.isLinux) return 'libsidecar.so';
     throw UnsupportedError('Unsupported platform');
+  }
+
+  @visibleForTesting
+  static String windowsLibraryPath(RuntimePaths runtime, {
+    required String workingDirectory,
+    required String executable,
+  }) {
+    final program = runtime.programRoot;
+    if (program != null) return p.join(program, 'native', 'sidecar.dll');
+    final devRoot = p.join(workingDirectory, 'build', 'dev-native');
+    final pointer = File(p.join(devRoot, 'current.txt'));
+    if (runtime.profile == RuntimeProfile.daily) {
+      if (p.basename(executable).toLowerCase() == 'alias_agent.exe') {
+        final adjacent = p.join(p.dirname(executable), 'sidecar.dll');
+        if (File(adjacent).existsSync()) return adjacent;
+      }
+      final legacy = p.join(workingDirectory, 'sidecar.dll');
+      if (File(legacy).existsSync() || !pointer.existsSync()) return legacy;
+    }
+    if (!pointer.existsSync()) {
+      throw StateError('Missing ${pointer.path}. '
+          'Run scripts/sync_sidecar_dll.ps1 after building sidecar.');
+    }
+    final version = pointer.readAsStringSync().trim();
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(version)) {
+      throw FormatException('Invalid sidecar version in ${pointer.path}');
+    }
+    return p.join(devRoot, version, 'sidecar.dll');
   }
 }

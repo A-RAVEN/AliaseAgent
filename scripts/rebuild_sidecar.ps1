@@ -1,7 +1,7 @@
 # ============================================================================
 # AliasAgent Clean Rebuild Script (PowerShell)
 # Rebuilds C++ sidecar DLL via Flutter CMake's sidecar_build target,
-# then deploys the DLL to additional locations.
+# then publishes the development DLL and its dependencies.
 # ============================================================================
 param(
     [ValidateSet("Debug", "Release", "Profile")]
@@ -22,9 +22,6 @@ $ProjectRoot    = "$PSScriptRoot\.."
 $SidSrc         = "$ProjectRoot\sidecar"
 $SidBuild       = "$SidSrc\build\windows"
 $FlutterBuildDir = "$ProjectRoot\build\windows\x64"
-$RunnerDir      = "$FlutterBuildDir\runner\$BuildType"
-$WindowsDir     = "$ProjectRoot\windows"
-$TestDir        = "$ProjectRoot\test"
 
 # ============================================================================
 # 1. Clean previous build artifacts (prevents generator mismatch)
@@ -66,39 +63,10 @@ Write-Host "     Build succeeded: $DllPath" -ForegroundColor Green
 # ============================================================================
 Write-Host "[*] Deploying DLL..." -ForegroundColor Green
 
-$targets = @(
-    "$RunnerDir\sidecar.dll",
-    "$WindowsDir\sidecar.dll",
-    "$ProjectRoot\sidecar.dll"
-)
-if (Test-Path $TestDir) {
-    $targets += "$TestDir\sidecar.dll"
-}
+& "$PSScriptRoot/sync_sidecar_dll.ps1" -SourceDirectory (Split-Path -Parent $DllPath)
 
-foreach ($t in $targets) {
-    $destDir = Split-Path $t -Parent
-    if ($destDir -and -not (Test-Path $destDir)) {
-        New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-    }
-    Copy-Item -Force "$DllPath" "$t"
-    Write-Host "  -> $t"
-}
-
-# Copy dependency DLLs
-foreach ($dll in @("libcurl.dll", "zlib1.dll")) {
-    $src = "$WindowsDir\$dll"
-    if (Test-Path $src) {
-        Copy-Item -Force $src "$RunnerDir\$dll" -ErrorAction SilentlyContinue
-        Copy-Item -Force $src "$ProjectRoot\$dll" -ErrorAction SilentlyContinue
-    }
-}
-
-# ============================================================================
-# 5.5 — ASan build (optional, Debug only)
-# ============================================================================
 if ($Asan) {
     $AsanBuildDir = "$SidSrc\build\asan"
-
     Write-Host "[*] Building sidecar_tests with ASan..." -ForegroundColor Green
     if (Test-Path $AsanBuildDir) {
         Remove-Item -Recurse -Force $AsanBuildDir
@@ -133,7 +101,13 @@ Push-Location $ProjectRoot
 try {
     if ($Run) {
         Write-Host "[*] Starting Flutter app..." -ForegroundColor Green
-        flutter run -d windows
+        $previousProfile = $env:ALIASAGENT_PROFILE
+        try {
+            $env:ALIASAGENT_PROFILE = 'dev'
+            flutter run -d windows
+        } finally {
+            $env:ALIASAGENT_PROFILE = $previousProfile
+        }
     }
 } finally {
     Pop-Location

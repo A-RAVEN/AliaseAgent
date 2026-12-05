@@ -94,7 +94,7 @@ void main() {
           reason: '启动输出里没有 VM service 监听行：壳/入口没有传 --enable-vm-service=0');
 
       // ② URI 落盘（与核心同一个 ~/.aliasagent）。
-      final vmUriPath = p.join(home.path, '.aliasagent', 'core.vmuri');
+      final vmUriPath = p.join(home.path, 'core.vmuri');
       final deadline = DateTime.now().add(const Duration(seconds: 20));
       while (!File(vmUriPath).existsSync() && DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -156,7 +156,7 @@ void main() {
       },
     }));
     // 预埋一个「上次运行留下的」URI 文件：关闭通道时必须被删。
-    final vmUriPath = p.join(home.path, '.aliasagent', 'core.vmuri');
+    final vmUriPath = p.join(home.path, 'core.vmuri');
     Directory(p.dirname(vmUriPath)).createSync(recursive: true);
     File(vmUriPath).writeAsStringSync('{"ws":"ws://127.0.0.1:1/stale/ws"}');
 

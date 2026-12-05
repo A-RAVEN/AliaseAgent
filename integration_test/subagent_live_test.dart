@@ -620,7 +620,7 @@ void _dumpParentChildRecords({
 }
 
 /// 真实 provider 解析（沿用 compact_quality_live_test.dart 的既有形状）：
-/// 环境变量优先，其次 `ConfigService.load()`。返回 null 表示配置不完整 → 跳过。
+/// 由本次验收配置提供。返回 null 表示配置不完整 → 跳过。
 ///
 /// 比既有解析多要一项 `max_context_tokens`：模板没有合法窗口时
 /// `AgentFactory.resolveCandidate` 会拒绝创建实例，AppShell 也会弹首启补问框，
@@ -628,35 +628,6 @@ void _dumpParentChildRecords({
 ({String providerName, String apiKey, String baseUrl, String model,
     int maxContextTokens})? _resolveLiveConfig() {
   final loaded = ConfigService.load();
-  int? realWindow;
-  if (loaded.status == ConfigStatus.ok && loaded.config != null) {
-    final types = loaded.config!.agentTypes;
-    final base = types['general'] ?? (types.isNotEmpty ? types.values.first : null);
-    final window = base?.maxContextTokens;
-    if (window != null && window > 0) realWindow = window;
-  }
-
-  final overrideKey = Platform.environment['ALIASAGENT_API_KEY']?.trim();
-  final overrideBase = Platform.environment['ALIASAGENT_BASE_URL']?.trim();
-  final overrideModel = Platform.environment['ALIASAGENT_MODEL']?.trim();
-  if (overrideKey != null && overrideKey.isNotEmpty) {
-    // 严格判定：api_key + base_url + model 缺一不可（不回落到缺省端点）。
-    if (overrideBase == null ||
-        overrideBase.isEmpty ||
-        overrideModel == null ||
-        overrideModel.isEmpty) {
-      return null;
-    }
-    if (realWindow == null) return null;
-    return (
-      providerName: 'live',
-      apiKey: overrideKey,
-      baseUrl: overrideBase,
-      model: overrideModel,
-      maxContextTokens: realWindow,
-    );
-  }
-
   if (loaded.status != ConfigStatus.ok || loaded.config == null) return null;
   final appConfig = loaded.config!;
   final base = appConfig.agentTypes['general'] ??

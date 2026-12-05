@@ -58,8 +58,8 @@ class HealthCoreProcess {
       ['/c', 'dart', ...args],
       workingDirectory: Directory.current.path,
       environment: {
-        'USERPROFILE': tempHome,
-        'HOME': tempHome,
+        'ALIASAGENT_PROFILE': 'test',
+        'ALIASAGENT_DATA_ROOT': tempHome,
       },
     );
     return HealthCoreProcess(process, <String>[], <String>[]);
@@ -187,8 +187,8 @@ class HealthCoreProcess {
 
 /// 本机前置：仓库根有 sidecar.dll 且 `dart` 可解析。
 Future<String?> healthSubprocessPrerequisite() async {
-  if (!File(p.join(Directory.current.path, 'sidecar.dll')).existsSync()) {
-    return '仓库根没有 sidecar.dll';
+  if (!File(p.join(Directory.current.path, 'build', 'dev-native', 'current.txt')).existsSync()) {
+    return '未同步开发 sidecar；先运行 scripts/sync_sidecar_dll.ps1';
   }
   try {
     final probe = await Process.run('cmd', ['/c', 'dart', '--version'])

@@ -82,29 +82,28 @@ void main() {
   });
 
   test('超时被终止且带回已收集的输出（覆盖 4）', () async {
-    // 判据是"超时之前已经写出来的输出要带回来"，所以要让"写出"与"超时"之间的
-    // 间隔足够确定：写成脚本文件（首行是空行，命令从第 2 行开始），先输出、
-    // 停 500 毫秒让输出确实进了管道，再长睡到超时。
-    // 早先这条用例在整机负载高时会假红（实测：单跑通过，全量跑时 800 毫秒不够
-    // 覆盖 PowerShell 的启动开销，输出还没写出来就被杀了）。
+    // 给 PowerShell 冷启动留余量。脚本立即刷新标记，再睡到远超过命令超时，
+    // 这样能同时验证已输出内容被保留，以及命令在自然结束前被终止。
+    const timeoutMs = 12000;
     final script = File('${tmp.path}\\timeout-probe.ps1')
-      ..writeAsStringSync('\nWrite-Output "BEFORE-TIMEOUT"\n'
-          '[System.Threading.Thread]::Sleep(500)\n'
-          '[System.Threading.Thread]::Sleep(10000)\n');
+      ..writeAsStringSync('[Console]::Out.WriteLine("BEFORE-TIMEOUT")\n'
+          '[Console]::Out.Flush()\n'
+          '[System.Threading.Thread]::Sleep(60000)\n');
     final command = '& \'${script.path}\'';
     // ignore: avoid_print
-    print('[命令工具] 实际执行的命令: $command（超时 2500 毫秒）');
+    print('[命令工具] 实际执行的命令: $command（超时 $timeoutMs 毫秒）');
     final r = await bridge
-        .runCommand(ctx, jsonEncode({'command': command, 'timeout_ms': 2500}))
+        .runCommand(ctx, jsonEncode({'command': command, 'timeout_ms': timeoutMs}))
         .then(jsonDecode);
     // ignore: avoid_print
     print('[命令工具] 实测读数: timed_out=${r['timed_out']} '
         'duration_ms=${r['duration_ms']} stdout=${jsonEncode(r['stdout'])}');
     expect(r['ok'], isTrue);
-    expect(r['timed_out'], isTrue, reason: '整条命令跑满 10 秒，超时 2500 毫秒必然到点');
+    expect(r['timed_out'], isTrue);
     expect(r['stdout'], contains('BEFORE-TIMEOUT'),
         reason: '超时之前写出来的输出必须带回来');
-    expect(r['duration_ms'] as int, lessThan(9000), reason: '不该等满 10 秒');
+    expect(r['duration_ms'] as int, lessThan(timeoutMs + 7000),
+        reason: '进程需在自然结束前由超时路径回收');
   });
 
   test('越界 workdir 被拒绝且命令未执行（覆盖 5）', () async {

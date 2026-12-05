@@ -17,6 +17,7 @@ import 'package:path/path.dart' as p;
 
 import '../config_service.dart';
 import '../logging.dart';
+import '../runtime_paths.dart';
 
 /// 外部成员的 `CODEX_HOME` 稳定目录（默认在应用数据目录的 `external/<memberId>`）。
 String externalCodexHomeDirFor(String memberId, {String? baseDir}) {
@@ -49,11 +50,7 @@ class ExternalMcpInjection {
   /// 测试注入替身目录；生产走缺省解析。
   final String sourceCodexHomeDir;
 
-  static String _defaultSourceCodexHome() {
-    final fromEnv = Platform.environment['CODEX_HOME'];
-    if (fromEnv != null && fromEnv.trim().isNotEmpty) return fromEnv;
-    return p.join(ConfigService.homeDir, '.codex');
-  }
+  static String _defaultSourceCodexHome() => RuntimePaths.current.codexHome;
 
   /// true = 方案 B（共用用户 CODEX_HOME，`-c` 注入）；false = 方案 A。
   final bool useConfigArgs;
@@ -75,7 +72,11 @@ class ExternalMcpInjection {
   /// 不覆盖其它 host。
   Map<String, String> get environment {
     final base = <String, String>{};
-    if (!useConfigArgs) base['CODEX_HOME'] = codexHomeDir;
+    if (!useConfigArgs) {
+      base['CODEX_HOME'] = codexHomeDir;
+    } else if (RuntimePaths.current.profile != RuntimeProfile.daily) {
+      base['CODEX_HOME'] = RuntimePaths.current.codexHome;
+    }
     final existing = Platform.environment['NO_PROXY'] ??
         Platform.environment['no_proxy'] ??
         '';
@@ -126,7 +127,7 @@ class ExternalMcpInjection {
     final source = File(p.join(sourceCodexHomeDir, 'auth.json'));
     final dest = File(p.join(codexHomeDir, 'auth.json'));
     if (!source.existsSync()) {
-      debugPrint('[AliasAgent] 未找到 Codex 登录态（${source.path} 不存在）：'
+      debugPrint('[AliasAgent] 未找到 Codex 登录态（source=${RuntimePaths.current.profile.name} 不存在）：'
           '外部成员进程可能未认证（若用环境变量认证可忽略）');
       return;
     }
@@ -136,7 +137,7 @@ class ExternalMcpInjection {
     }
     source.copySync(dest.path);
     debugPrint('[AliasAgent] 已同步 Codex 登录态 auth.json 到成员 CODEX_HOME'
-        '（$codexHomeDir；内容不打印）');
+        '(source=${RuntimePaths.current.profile.name})');
   }
 
   /// TOML 基本字符串：与 JSON 字符串转义兼容（URL 里不会出现需特殊处理的字符）。

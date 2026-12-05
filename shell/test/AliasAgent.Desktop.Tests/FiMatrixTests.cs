@@ -16,7 +16,7 @@ namespace AliasAgent.Desktop.Tests;
 /// 不在应用内方案的覆盖范围（用户文档写明）。F 的「真杀 renderer」属 UI 层人工核，
 /// 这里验的是 handler 的日志与重载逻辑（真实事件订阅另有源码守卫）。
 ///
-/// 隔离：每一类用独立临时根目录（config / USERPROFILE / lock / 事件包全在里面）。
+/// 隔离：每一类用独立临时根目录（config / test 数据根 / lock / 事件包全在里面）。
 /// </summary>
 public class FiMatrixTests
 {

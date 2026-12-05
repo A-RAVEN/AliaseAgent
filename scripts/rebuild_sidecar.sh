@@ -2,7 +2,7 @@
 # ============================================================================
 # AliasAgent Clean Rebuild Script
 # Rebuilds C++ sidecar DLL via Flutter CMake's sidecar_build target,
-# then deploys the DLL to additional locations.
+# then publishes the development DLL and its dependencies.
 # ============================================================================
 set -euo pipefail
 
@@ -60,58 +60,23 @@ fi
 step "Build succeeded: $DLL_PATH"
 
 # ---------------------------------------------------------------------------
-# 4. Copy DLL to deployment locations
+# 4. Publish the same development DLL generation as the other launchers
 # ---------------------------------------------------------------------------
-step "Deploying DLL..."
-
-# Location 1: Flutter runner directory (loaded by flutter run)
-RUNNER_DIR="$FLUTTER_BUILD_DIR/runner/$BUILD_TYPE"
-if [ -d "$RUNNER_DIR" ]; then
-  cp -f "$DLL_PATH" "$RUNNER_DIR/sidecar.dll"
-  step "  -> $RUNNER_DIR/sidecar.dll"
-else
-  warn "  Runner dir not found: $RUNNER_DIR (skipped)"
-fi
-
-# Location 2: windows/ dir (used by flutter build for bundling)
-WINDOWS_DIR="$PROJECT_ROOT/windows"
-cp -f "$DLL_PATH" "$WINDOWS_DIR/sidecar.dll"
-step "  -> $WINDOWS_DIR/sidecar.dll"
-
-# Location 3: Project root (for direct dart run / testing)
-cp -f "$DLL_PATH" "$PROJECT_ROOT/sidecar.dll"
-step "  -> $PROJECT_ROOT/sidecar.dll"
-
-# Location 4: test/ dir
-TEST_DIR="$PROJECT_ROOT/test"
-if [ -d "$TEST_DIR" ]; then
-  cp -f "$DLL_PATH" "$TEST_DIR/sidecar.dll"
-  step "  -> $TEST_DIR/sidecar.dll"
-fi
-
-# ---------------------------------------------------------------------------
-# 5. Copy dependent DLLs (libcurl, zlib) if present
-# ---------------------------------------------------------------------------
-for dll in libcurl.dll zlib1.dll; do
-  if [ -f "$WINDOWS_DIR/$dll" ]; then
-    cp -f "$WINDOWS_DIR/$dll" "$RUNNER_DIR/$dll" 2>/dev/null || true
-    cp -f "$WINDOWS_DIR/$dll" "$PROJECT_ROOT/$dll" 2>/dev/null || true
-  fi
-done
+step "Publishing development DLL..."
+cd "$PROJECT_ROOT"
+powershell.exe -NoProfile -File scripts/sync_sidecar_dll.ps1 -SourceDirectory "sidecar/build/windows/$BUILD_TYPE"
 
 # ---------------------------------------------------------------------------
 # 6. Optional: Flutter run
 # ---------------------------------------------------------------------------
 if [ "$RUN_AFTER" = "true" ]; then
   step "Starting Flutter app..."
-  cd "$PROJECT_ROOT"
-  flutter run -d windows
+  ALIASAGENT_PROFILE=dev flutter run -d windows
 fi
 
 # ---------------------------------------------------------------------------
 step "=== Done! ==="
 echo ""
 echo "  Sidecar DLL: $DLL_PATH"
-echo "  Runner dir:  $RUNNER_DIR/sidecar.dll"
 echo ""
-echo "  Next: flutter run -d windows"
+echo "  Next: ALIASAGENT_PROFILE=dev flutter run -d windows"

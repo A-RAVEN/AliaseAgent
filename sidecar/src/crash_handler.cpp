@@ -8,6 +8,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <filesystem>
 #include <dbghelp.h>
 #include <string>
 #include <algorithm>
@@ -59,8 +60,8 @@ void crash_log(const char* msg) {
 void crash_rotate_dumps(const char* crash_dir, int max_files) {
   // Enumerate .dmp files, sort by modification time, delete oldest if over limit
   std::string pattern = std::string(crash_dir) + "\\*.dmp";
-  WIN32_FIND_DATAA fd;
-  HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(std::filesystem::u8path(pattern).c_str(), &fd);
   if (h == INVALID_HANDLE_VALUE) return;
 
   struct DmpInfo {
@@ -71,10 +72,10 @@ void crash_rotate_dumps(const char* crash_dir, int max_files) {
 
   do {
     DmpInfo info;
-    info.name = fd.cFileName;
+    info.name = std::filesystem::path(fd.cFileName).u8string();
     info.ft = fd.ftLastWriteTime;
     dmps.push_back(info);
-  } while (FindNextFileA(h, &fd));
+  } while (FindNextFileW(h, &fd));
   FindClose(h);
 
   if ((int)dmps.size() <= max_files) return;
@@ -88,7 +89,7 @@ void crash_rotate_dumps(const char* crash_dir, int max_files) {
   int to_delete = (int)dmps.size() - max_files;
   for (int i = 0; i < to_delete; ++i) {
     std::string full = std::string(crash_dir) + "\\" + dmps[i].name;
-    DeleteFileA(full.c_str());
+    DeleteFileW(std::filesystem::u8path(full).c_str());
   }
 }
 #else
@@ -152,7 +153,9 @@ void crash_write_dump() {
   char filename[512];
   snprintf(filename, sizeof(filename), "%s\\sidecar_crash_%s.dmp", g_crash_dir, ts);
 
-  HANDLE file = CreateFileA(filename, GENERIC_WRITE, 0, nullptr,
+  wchar_t wide_filename[512];
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, wide_filename, 512)) return;
+  HANDLE file = CreateFileW(wide_filename, GENERIC_WRITE, 0, nullptr,
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE) return;
 
@@ -207,8 +210,8 @@ void crash_init(const char* crash_dir) {
   // Open crash log file
   char log_path[512];
   snprintf(log_path, sizeof(log_path), "%s\\crash.log", g_crash_dir);
-  g_crash_log_handle = CreateFileA(log_path, FILE_APPEND_DATA,
-      FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+  g_crash_log_handle = CreateFileW(std::filesystem::u8path(log_path).c_str(), FILE_APPEND_DATA,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
   // Register handlers

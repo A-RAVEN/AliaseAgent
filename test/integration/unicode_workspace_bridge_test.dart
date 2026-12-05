@@ -27,7 +27,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:alias_agent/services/sidecar_bridge.dart';
 
-/// 读取 Windows 已加载模块的完整路径。`DynamicLibrary.open('sidecar.dll')`
+/// 读取 Windows 已加载模块的完整路径。`DynamicLibrary.open(SidecarBridge.instance.libraryPath)`
 /// 是按裸名字加载的，实际命中的文件由加载时的搜索路径决定，所以这里问
 /// kernel32 要真实路径，而不是猜仓库根那一份。
 String _loadedSidecarPath() {
@@ -52,7 +52,7 @@ String _loadedSidecarPath() {
       if (module == 0) {
         // Fallback: locate the module from an exported symbol address. This
         // works even if the loader recorded the file under another base name.
-        final lib = DynamicLibrary.open('sidecar.dll');
+        final lib = DynamicLibrary.open(SidecarBridge.instance.libraryPath);
         final ping = lib.lookup<NativeFunction<Void Function()>>('ping');
         getModuleHandleEx(0x00000006, // FROM_ADDRESS | UNCHANGED_REFCOUNT
             Pointer<Utf16>.fromAddress(ping.address), moduleOut);

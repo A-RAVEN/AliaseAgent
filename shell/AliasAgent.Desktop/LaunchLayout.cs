@@ -1,0 +1,144 @@
+using System.Globalization;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace AliasAgent.Desktop;
+
+internal sealed class LaunchLayout
+{
+    internal const string ManifestName = "release-manifest.json";
+    private static readonly bool IsReleaseBuild = typeof(LaunchLayout).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Any(attribute => attribute.Key == "AliasAgentReleaseLayout" && attribute.Value == "true");
+
+    public required string Root { get; init; }
+    public required bool IsRelease { get; init; }
+    private string? Runtime { get; init; }
+    private string? Core { get; init; }
+    private string? ReleaseWebRoot { get; init; }
+    public string WebRoot => ReleaseWebRoot ?? Path.Combine(Root, "web", "dist");
+
+    public static LaunchLayout Resolve(DesktopOptions options, string? executableDirectory = null)
+    {
+        var directory = RuntimeProfile.Canonicalize(executableDirectory ?? AppContext.BaseDirectory);
+        var manifest = Path.Combine(directory, ManifestName);
+        if (IsReleaseBuild || File.Exists(manifest) || Directory.Exists(manifest))
+        {
+            if (options.RepoRoot != null)
+                throw new DesktopOptionException("发布版不支持 --repo-root。");
+            try
+            {
+                return ReadRelease(directory, manifest);
+            }
+            catch (Exception e) when (e is not DesktopOptionException)
+            {
+                throw new DesktopOptionException($"发布目录预检失败：{manifest}。请重新解压完整版本。{e.Message}");
+            }
+        }
+
+        var root = RuntimeProfile.Canonicalize(options.RepoRoot ?? new RepoRootLocator(() => directory).Locate());
+        if (!RepoRootLocator.IsRepoRoot(root))
+            throw new DesktopOptionException($"找不到有效仓库根：{root}。请用 --repo-root 指定仓库的绝对路径。");
+        return new LaunchLayout { Root = root, IsRelease = false };
+    }
+
+    private static LaunchLayout ReadRelease(string directory, string manifest)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllBytes(manifest));
+        var root = document.RootElement;
+        if (root.GetProperty("architecture").GetString() != "win-x64" ||
+            string.IsNullOrWhiteSpace(root.GetProperty("version").GetString()))
+            throw new InvalidDataException("发布版本或体系结构无效。");
+
+        string ResolveEntry(string? entry)
+        {
+            if (string.IsNullOrWhiteSpace(entry) || Path.IsPathRooted(entry) ||
+                entry.Split('/', '\\').Any(part => part is "" or "." or ".." || part.Contains(':')))
+                throw new InvalidDataException($"非法发布路径：{entry}");
+            var absolute = RuntimeProfile.Canonicalize(Path.Combine(directory, entry));
+            if (!RuntimeProfile.Contains(directory, absolute))
+                throw new InvalidDataException($"发布路径越界：{entry}");
+            return absolute;
+        }
+
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in root.GetProperty("files").EnumerateArray())
+        {
+            var path = ResolveEntry(entry.GetProperty("path").GetString());
+            if (!files.Add(path) || !File.Exists(path))
+                throw new InvalidDataException($"发布文件缺失或重复：{path}");
+            using var stream = File.OpenRead(path);
+            var hash = Convert.ToHexString(SHA256.HashData(stream));
+            if (!hash.Equals(entry.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"发布文件校验失败：{path}");
+        }
+
+        string RequiredFile(string path)
+        {
+            if (!files.Contains(path))
+                throw new InvalidDataException($"发布清单缺少必需文件：{path}");
+            return path;
+        }
+
+        string RequiredEntry(string key, string expected)
+        {
+            var entry = root.GetProperty(key).GetString();
+            if (entry != expected)
+                throw new InvalidDataException($"发布清单的 {key} 应为 {expected}，实际为 {entry}。");
+            return ResolveEntry(entry);
+        }
+
+        RequiredFile(RequiredEntry("shell", "AliasAgent.Desktop.exe"));
+        var runtime = RequiredFile(RequiredEntry("runtime", "core/dartvm.exe"));
+        var core = RequiredFile(RequiredEntry("core", "core/alias_agent_core.dill"));
+        var webRoot = RequiredEntry("webRoot", "web/dist");
+        RequiredFile(RuntimeProfile.Canonicalize(Path.Combine(webRoot, "index.html")));
+        var assets = Path.Combine(webRoot, "assets");
+        if (!files.Any(path => RuntimeProfile.Contains(assets, path) &&
+                               Path.GetExtension(path).Equals(".js", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException($"发布清单缺少 Web JavaScript：{assets}");
+        foreach (var component in new[]
+        {
+            "WebView2Loader.dll", "core/snapshots/dartdev_aot.dart.snapshot",
+            "native/sidecar.dll", "native/libcurl.dll", "native/zlib1.dll", "native/msvcp140.dll",
+            "native/vcruntime140.dll", "native/vcruntime140_1.dll", "tools/rg.exe",
+            "scripts/fetch_worker.py", "scripts/browser_worker.py", "scripts/requirements.txt",
+        })
+            RequiredFile(ResolveEntry(component));
+        return new LaunchLayout
+        {
+            IsRelease = true, Root = directory, Runtime = runtime, Core = core, ReleaseWebRoot = webRoot,
+        };
+    }
+
+    public CoreCommand BuildCommand(RuntimeProfile profile, int port, string launchId, bool enableVmService = false)
+    {
+        var environment = new Dictionary<string, string>
+        {
+            ["ALIASAGENT_PROFILE"] = profile.Name,
+            ["ALIASAGENT_DATA_ROOT"] = profile.DataRoot,
+            ["ALIASAGENT_LAUNCH_ID"] = launchId,
+            ["ALIASAGENT_PROGRAM_ROOT"] = IsRelease ? Root : string.Empty,
+        };
+        if (!IsRelease)
+        {
+            var dart = new DartExecutableResolver().Resolve();
+            var preflight = new Preflight().Check(new PreflightInputs { RepoRoot = Root, Dart = dart });
+            if (!preflight.Ok)
+                throw new DesktopOptionException(string.Join("\n\n", preflight.Problems));
+            return CoreCommandBuilder.Build(dart, Root, port, profile.ConfigPath, environment, profile.LockPath,
+                enableVmService);
+        }
+
+        var args = new List<string>();
+        if (enableVmService) args.AddRange(["--enable-vm-service=0", "--no-dds"]);
+        args.AddRange([Core!, "--port", port.ToString(CultureInfo.InvariantCulture), "--config", profile.ConfigPath,
+            "--lock", profile.LockPath, "--web-root", WebRoot]);
+        return new CoreCommand
+        {
+            FileName = Runtime!, ArgumentList = args, WorkingDirectory = Root, Port = port,
+            Environment = environment, PreviewText = Runtime + " " + string.Join(" ", args),
+        };
+    }
+}

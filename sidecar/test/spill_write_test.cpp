@@ -258,13 +258,9 @@ TEST_CASE("run_command: 输出超过预览阈值时写盘失败 ⇒ 报错且不
 // ---------------------------------------------------------------------------
 
 TEST_CASE("spill: spill 根目录之外的引用被拒（拿真实文件试）", "[spill][spill_write]") {
-    // 这一条**不**改 spill 根：用真实的 `~/.aliasagent/spill` 与真实存在的目录外文件。
-    // 拿两个 ref 各试一次：
-    //   ① 任务点名的 `~/.aliasagent/config.json`（应用跑过就一定在）；
-    //   ② 本测试可执行文件自己（一定存在，保证"存在但不该被读"这个条件成立）。
-    const char* home = std::getenv("USERPROFILE");
-    REQUIRE(home != nullptr);
-    const std::string config_ref = std::string(home) + "\\.aliasagent\\config.json";
+    TempDir other;
+    other.write("config.json", "private sentinel");
+    const std::string config_ref = other.path() + "/config.json";
 
     char self[MAX_PATH];
     const DWORD n = GetModuleFileNameA(nullptr, self, MAX_PATH);

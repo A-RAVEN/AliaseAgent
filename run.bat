@@ -1,4 +1,5 @@
 @echo off
+setlocal
 cd /d "%~dp0"
 
 set "APP_DIR=build\windows\x64\runner\Debug"
@@ -53,15 +54,9 @@ echo [2/5] Validating build products...
 if not exist "%APP_EXE%" goto no_exe
 if not exist "%APP_DIR%\sidecar.dll" goto no_sidecar
 
-echo [3/5] Refreshing Debug sidecar and dependency DLLs to project root...
-copy /Y "%APP_DIR%\sidecar.dll" . >nul
+echo [3/5] Publishing development sidecar and dependency DLLs...
+powershell -NoProfile -File scripts\sync_sidecar_dll.ps1 -SourceDirectory "%APP_DIR%"
 if errorlevel 1 goto copy_failed
-for %%f in ("%APP_DIR%\libcurl*.dll" "%APP_DIR%\zlib*.dll") do (
-  if exist "%%~f" (
-    copy /Y "%%~f" . >nul
-    if errorlevel 1 goto copy_failed
-  )
-)
 
 :: ---- Step 4: Smoke test ----
 echo [4/5] Smoke test...
@@ -80,6 +75,7 @@ if errorlevel 1 goto web_build_failed
 :: ---- Step 5: Launch ----
 echo [5/5] Launching...
 if not exist "%APP_EXE%" goto no_exe
+set "ALIASAGENT_PROFILE=dev"
 start "AliasAgent" "%APP_EXE%"
 echo Done.
 pause
@@ -110,7 +106,7 @@ pause
 exit /b 1
 
 :copy_failed
-echo [ERROR] Failed to copy the sidecar / dependency DLLs to the project root.
+echo [ERROR] Failed to publish the development sidecar bundle.
 pause
 exit /b 1
 

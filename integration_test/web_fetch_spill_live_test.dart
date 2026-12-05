@@ -17,6 +17,7 @@ library;
 // 跑法（监督者执行，需 magpie 网关与目标 URL 可达）：
 //   flutter test --tags live --run-skipped integration_test/web_fetch_spill_live_test.dart -d windows
 // 跑完看 `test/live_visual/web_fetch_spill_live.png`。
+import 'package:alias_agent/services/sidecar_bridge.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
@@ -72,7 +73,7 @@ Future<ToolCallActivity> _pollWebFetchDone(WidgetTester tester,
 /// 句柄用当前会话 id（产品就是按它建上下文的），读回必须按本上下文目录放行。
 ({bool ok, String text, String error}) _readSpill(
     String handle, String ref, int offset, int limit) {
-  final dylib = DynamicLibrary.open('sidecar.dll');
+  final dylib = DynamicLibrary.open(SidecarBridge.instance.libraryPath);
   final fn = dylib.lookupFunction<
       Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>),
       Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('read_spill');
@@ -163,7 +164,7 @@ void main() {
 
         // 观察通道：与 app 同一进程、同一 sidecar 实例，直接读后端清单——
         // 分清"清单为空（闸门/配置问题）"与"清单非空但工具没进模型目录（装配问题）"。
-        final probeLib = DynamicLibrary.open('sidecar.dll');
+        final probeLib = DynamicLibrary.open(SidecarBridge.instance.libraryPath);
         final getProviders = probeLib.lookupFunction<
             Pointer<Utf8> Function(),
             Pointer<Utf8> Function()>('get_search_providers');

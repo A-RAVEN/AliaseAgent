@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:alias_agent/services/spill_paths.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -416,11 +418,7 @@ void main() {
   test('真实文件：切换后旧 read_spill 引用仍可读，新溢出文件不覆盖旧引用', () async {
     final bridge = SidecarBridge.instance;
     const ctx = 'it-switch-spill';
-    final home = Platform.environment['USERPROFILE'] ??
-        Platform.environment['HOME'] ??
-        '';
-    expect(home.isNotEmpty, isTrue, reason: '拿不到用户主目录就没法定位 spill 根');
-    final spillDir = Directory('$home/.aliasagent/spill/$ctx');
+    final spillDir = Directory('${spillRoot()}/$ctx');
 
     Future<Map<String, dynamic>> runBig(String marker) async {
       final raw = await bridge.runCommand(

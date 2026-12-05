@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:alias_agent/services/spill_paths.dart';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,15 +22,11 @@ void main() {
   const ctx = 'it-roundtrip';
 
   /// spill 根目录，与产品一致：`~/.aliasagent/spill/`。
-  final home = Platform.environment['USERPROFILE'] ??
-      Platform.environment['HOME'] ??
-      '';
   late Directory sessionDir;
 
   setUpAll(() async {
     await bridge.ensureContext(ctx, defaultWorkspace: '.');
-    expect(home.isNotEmpty, isTrue, reason: '拿不到用户主目录就没法定位 spill 根');
-    sessionDir = Directory('$home/.aliasagent/spill/$ctx');
+    sessionDir = Directory('${spillRoot()}/$ctx');
     if (sessionDir.existsSync()) sessionDir.deleteSync(recursive: true);
     sessionDir.createSync(recursive: true);
   });

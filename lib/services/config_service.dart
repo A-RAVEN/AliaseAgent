@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/app_config.dart';
+import 'runtime_paths.dart';
 
 enum ConfigStatus { ok, notFound, malformed }
 
@@ -23,20 +24,9 @@ class ConfigResult {
 }
 
 class ConfigService {
-  static String get _homeDir {
-    final env = Platform.environment;
-    if (Platform.isWindows) {
-      final userProfile = env['USERPROFILE'];
-      if (userProfile != null && userProfile.isNotEmpty) return userProfile;
-      final homeDrive = env['HOMEDRIVE'] ?? '';
-      final homePath = env['HOMEPATH'] ?? '';
-      return '$homeDrive$homePath';
-    }
-    return env['HOME'] ?? '';
-  }
-
-  static String get homeDir => _homeDir;
-  static String get configDir => '$_homeDir${Platform.pathSeparator}.aliasagent';
+  static String get homeDir => RuntimePaths.current.userHome;
+  static String get workspaceDir => RuntimePaths.current.workspace;
+  static String get configDir => RuntimePaths.current.dataRoot;
   static String get configPath => '$configDir${Platform.pathSeparator}config.json';
 
   /// 贴进输入区的图片落盘的位置（add-image-input）。
@@ -54,7 +44,7 @@ class ConfigService {
     try {
       final content = file.readAsStringSync();
       final json = jsonDecode(content) as Map<String, dynamic>;
-      return ConfigResult.ok(AppConfig.fromJson(json));
+      return ConfigResult.ok(AppConfig.fromJson(json, defaultCorePort: RuntimePaths.current.defaultPort));
     } on FormatException catch (e) {
       return ConfigResult.malformed('Invalid JSON in $resolvedPath: ${e.message}');
     } on TypeError catch (e) {

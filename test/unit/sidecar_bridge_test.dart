@@ -24,33 +24,26 @@ void main() {
   // 1.1 DLL load
   // =========================================================================
   test('sidecar DLL loads via DynamicLibrary.open', () {
-    DynamicLibrary? lib;
-    String lastError = '';
-    for (final path in ['sidecar.dll', r'build\windows\x64\runner\Debug\sidecar.dll']) {
-      try { lib = DynamicLibrary.open(path); break; }
-      on ArgumentError catch (e) { lastError = e.message; }
-    }
-    expect(lib, isNotNull,
-        reason: 'Cannot load sidecar.dll. $lastError');
+    final lib = DynamicLibrary.open(SidecarBridge.instance.libraryPath);
 
     // Verify key symbols resolve
     expect(
-      () => lib!.lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>('ping'),
+      () => lib.lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>('ping'),
       returnsNormally,
       reason: 'ping symbol should resolve',
     );
     expect(
-      () => lib!.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('read_file'),
+      () => lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('read_file'),
       returnsNormally,
       reason: 'read_file symbol should resolve',
     );
     expect(
-      () => lib!.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('glob_file'),
+      () => lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('glob_file'),
       returnsNormally,
       reason: 'glob_file symbol should resolve',
     );
     expect(
-      () => lib!.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('grep_file'),
+      () => lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('grep_file'),
       returnsNormally,
       reason: 'grep_file symbol should resolve',
     );
@@ -60,14 +53,8 @@ void main() {
   // 1.2 ping
   // =========================================================================
   test('ping returns pong', () {
-    DynamicLibrary? lib;
-    for (final path in ['sidecar.dll', r'build\windows\x64\runner\Debug\sidecar.dll']) {
-      try { lib = DynamicLibrary.open(path); break; }
-      on ArgumentError { /* try next */ }
-    }
-    expect(lib, isNotNull, reason: 'Cannot load sidecar.dll');
-
-    final pingFn = lib!.lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>('ping');
+    final lib = DynamicLibrary.open(SidecarBridge.instance.libraryPath);
+    final pingFn = lib.lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>('ping');
     final resultPtr = pingFn();
     final result = resultPtr.toDartString();
     expect(result, equals('pong'));

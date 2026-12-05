@@ -35,6 +35,7 @@ import '../services/agent_session_controller.dart';
 import '../services/agent_template_controller.dart';
 import '../services/agent_type_registry.dart';
 import '../services/config_service.dart';
+import '../services/runtime_paths.dart';
 import '../services/external/codex_model_discovery.dart';
 import '../services/external/group_react_bridge.dart';
 import '../services/external/group_route_bridge.dart';
@@ -209,7 +210,7 @@ class HeadlessCore {
     required Future<void> ready,
     this.externalMcpServer,
   })  : _ready = ready,
-        homeDir = homeDir ?? ConfigService.homeDir;
+        homeDir = homeDir ?? ConfigService.workspaceDir;
 
   /// 当前配置（可变：配置写盘后由 [applyConfig] 进程内同步）。
   AppConfig config;
@@ -251,7 +252,7 @@ class HeadlessCore {
 
   /// 文件夹选择对话框的缺省起点（返工任务 12.2）。
   ///
-  /// 生产 = `ConfigService.homeDir`（与缺省工作区同一口径，不发明第二个「主目录」）；
+  /// 生产 = `ConfigService.workspaceDir`（与缺省工作区同一口径，不发明第二个「主目录」）；
   /// 测试注入临时目录 —— 用例**不得**去列举用户真实主目录。
   final String homeDir;
 
@@ -734,6 +735,8 @@ class HeadlessCore {
         'service': 'alias-agent-headless-core',
         'protocolVersion': kCoreProtocolVersion,
         'pid': pid,
+        if (RuntimePaths.current.launchId != null)
+          'launchId': RuntimePaths.current.launchId,
       };
 
   /// `mcp.status`（change `add-mcp-client`）：只读快照，按名字排序。
@@ -2063,7 +2066,7 @@ class HeadlessCore {
     // 子 Agent 的运行记录不持久化工作区（它继承父上下文），沿 parentSessionId 找到
     // 实际工作区；找不到才是产品缺省主目录。
     final workspace = await _effectiveWorkspaceSetting(session) ??
-        ConfigService.homeDir;
+        ConfigService.workspaceDir;
     final fileAbs = _resolveToolImagePath(imagePath, workspace: workspace);
     final bytes = _readToolImageBytes(fileAbs);
     final info = probeImageBytes(bytes);
@@ -2914,12 +2917,13 @@ Future<HeadlessCore> buildHeadlessCore({
   required ISidecar sidecar,
   Future<void> Function()? openDatabase,
   Future<ToolBootstrapResult> Function()? bootstrapTools,
+  bool deferToolBootstrap = false,
   MessageRepository? messageRepository,
   SessionRepository? sessionRepository,
   bool backgroundFoldEnabled = true,
   String? configPath,
   String? attachmentsDir,
-  // 文件夹选择对话框的缺省起点（返工任务 12.2）：省略 = `ConfigService.homeDir`。
+  // 文件夹选择对话框的缺省起点（返工任务 12.2）：省略 = `ConfigService.workspaceDir`。
   String? homeDir,
   ModelCatalogProbe? probe,
   ExternalMcpServer? externalMcpServer,
@@ -2930,29 +2934,40 @@ Future<HeadlessCore> buildHeadlessCore({
   for (final template in config.agentTypes.values) {
     templates.register(template);
   }
-  final providers = ProviderResolverRef(ProviderResolver(config));  final sessionRepo = sessionRepository ?? SessionRepository();
+  final providers = ProviderResolverRef(ProviderResolver(config));
+  final sessionRepo = sessionRepository ?? SessionRepository();
   final messageRepo = messageRepository ?? MessageRepository();
   final summaryNodeRepo = SummaryNodeRepository();
   final agents = AgentRegistry();
 
   final toolsReady = Completer<void>();
-  try {
-    final result = await (bootstrapTools ??
-        () => initSearchAndTools(
-              config: config,
-              sidecar: sidecar,
-              templates: templates,
-              providerResolver: () => providers.current,
-            ))();
-    for (final line in result.skillNoticeLines) {
-      debugPrint('[AliasAgent] $line');
+  Future<void> seedTools() async {
+    try {
+      final result = await (bootstrapTools ??
+          () => initSearchAndTools(
+                config: config,
+                sidecar: sidecar,
+                templates: templates,
+                providerResolver: () => providers.current,
+              ))();
+      for (final line in result.skillNoticeLines) {
+        debugPrint('[AliasAgent] $line');
+      }
+      if (result.skillFailureNotice != null) {
+        debugPrint('[AliasAgent] 技能目录提示：${result.skillFailureNotice}');
+      }
+    } finally {
+      toolsReady.complete();
     }
-    if (result.skillFailureNotice != null) {
-      debugPrint('[AliasAgent] 技能目录提示：${result.skillFailureNotice}');
-    }
-  } finally {
-    // 即使播种抛错也要放行门禁：服务器本来就没起来，但任何已连接的路径不该死等。
-    if (!toolsReady.isCompleted) toolsReady.complete();
+  }
+  if (deferToolBootstrap) {
+    // The listener can answer readiness and shutdown while optional runtimes
+    // are probed. Agent sends still wait for the tool catalog.
+    unawaited(seedTools().catchError((Object error) {
+      debugPrint('[AliasAgent] 工具目录初始化失败：$error');
+    }));
+  } else {
+    await seedTools();
   }
 
   // MCP 连接与发现**不进门禁**（change `add-mcp-client` D8 / `startup-tool-readiness`）：
@@ -3117,6 +3132,7 @@ class HeadlessCoreRunner {
   static Future<HeadlessCore> start({
     String? configPath,
     String? lockPath,
+    bool enforceDataLock = false,
     String? webRoot,
     int port = 0,
     AppConfig? configOverride,
@@ -3130,7 +3146,13 @@ class HeadlessCoreRunner {
     String? healthRoot,
   }) async {
     // ① 单实例守卫必须在任何 DB / spill 操作之前。
-    final lock = CoreInstanceLock(lockPath ?? defaultCoreLockPath);
+    final lock = CoreInstanceLock(
+      enforceDataLock ? defaultCoreLockPath : lockPath ?? defaultCoreLockPath,
+      additionalPath: enforceDataLock && lockPath != null &&
+              !p.equals(lockPath, defaultCoreLockPath)
+          ? lockPath
+          : null,
+    );
     final lockError = await lock.acquire();
     if (lockError != null) {
       throw HeadlessCoreStartupException(lockError);
@@ -3151,7 +3173,7 @@ class HeadlessCoreRunner {
             // design D2（change `web-management-ui`）：配置文件不存在时以**空配置**
             // 启动并 serve 首启向导，而不是拒启动。原「先运行一次 Flutter 应用完成
             // 首启配置」的门把 web 独立首启挡死了。
-            config = const AppConfig(version: 1);
+            config = AppConfig(version: 1, corePort: RuntimePaths.current.defaultPort);
             startupNotice = '配置文件不存在：${configPath ?? ConfigService.configPath}\n'
                 '以空配置启动：web 端会显示首启向导（填 provider 三要素 → 探测 → '
                 '建 general 模板）。配置写回后运行中的核心会进程内同步。';
@@ -3179,14 +3201,14 @@ class HeadlessCoreRunner {
       } catch (e) {
         throw HeadlessCoreStartupException(
             'sidecar 加载失败：$e\n'
-            '以裸名字 DynamicLibrary.open(\'sidecar.dll\') 加载，'
-            '要求进程 CWD 包含仓库根的 sidecar.dll（当前 CWD=${Directory.current.path}）。');
+            '检查发布目录或源码目录下已构建的 sidecar 动态库。');
       }
 
       // ③ 依赖图 + 工具播种 + 发送门禁 + summaryStoreOpen 真实谓词。
       core = await buildHeadlessCore(
         config: config,
         sidecar: sidecar,
+        deferToolBootstrap: enforceDataLock,
         backgroundFoldEnabled: backgroundFoldEnabled,
         configPath: configPath,
         attachmentsDir: attachmentsDir,
@@ -3194,9 +3216,12 @@ class HeadlessCoreRunner {
       );
       core._lock = lock;
       core.startupNotice = startupNotice;
+      if (enforceDataLock && sidecar is SidecarBridge) {
+        stdout.writeln('Sidecar DLL: ${sidecar.libraryPath}');
+      }
       await core.start(
         port: port,
-        webRoot: webRoot ?? p.join(Directory.current.path, 'web', 'dist'),
+        webRoot: webRoot ?? p.join(RuntimePaths.current.programRoot ?? Directory.current.path, 'web', 'dist'),
         healthRoot: healthRoot,
       );
       return core;
@@ -3204,7 +3229,11 @@ class HeadlessCoreRunner {
       if (core != null) {
         await core.stop();
       } else {
-        await lock.release();
+        try {
+          if (openDatabaseOverride == null) await DatabaseService.close();
+        } finally {
+          await lock.release();
+        }
       }
       rethrow;
     }

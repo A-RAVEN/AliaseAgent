@@ -404,30 +404,10 @@ Future<void> pumpUntilReplyOrTurnDone(WidgetTester tester,
   throw TimeoutException('这一轮 ${timeoutSec}s 还没结束');
 }
 
-/// 从真实 config（或环境变量覆盖）里取 provider / model / key；取不到返回 null。
+/// 从本次验收配置里取 provider / model / key；取不到返回 null。
 ({String agentName, String providerName, String apiKey, String baseUrl,
     String model, String systemPrompt, List<String> standingRequirements})?
     _resolveLiveConfig() {
-  final overrideKey = Platform.environment['ALIASAGENT_API_KEY']?.trim();
-  final overrideBase = Platform.environment['ALIASAGENT_BASE_URL']?.trim();
-  final overrideModel = Platform.environment['ALIASAGENT_MODEL']?.trim();
-  if (overrideKey != null && overrideKey.isNotEmpty) {
-    if (overrideBase == null ||
-        overrideBase.isEmpty ||
-        overrideModel == null ||
-        overrideModel.isEmpty) {
-      return null;
-    }
-    return (
-      agentName: 'general',
-      providerName: 'live',
-      apiKey: overrideKey,
-      baseUrl: overrideBase,
-      model: overrideModel,
-      systemPrompt: '',
-      standingRequirements: const [],
-    );
-  }
   final result = ConfigService.load();
   if (result.status != ConfigStatus.ok || result.config == null) return null;
   final appConfig = result.config!;

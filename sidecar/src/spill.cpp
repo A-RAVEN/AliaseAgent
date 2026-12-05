@@ -1,3 +1,4 @@
+#include "runtime_paths.h"
 #include "spill.h"
 
 #include <algorithm>
@@ -32,17 +33,6 @@ namespace {
 size_t g_fail_after = kNoInjectedFailure;
 
 std::string g_root_override;
-
-std::string home_dir() {
-#ifdef _WIN32
-    const char* h = std::getenv("USERPROFILE");
-    if (!h || !*h) h = std::getenv("HOMEDRIVE");
-    return (h && *h) ? std::string(h) : std::string(".");
-#else
-    const char* h = std::getenv("HOME");
-    return (h && *h) ? std::string(h) : std::string(".");
-#endif
-}
 
 /// 统一成原生分隔符：Windows 上后续所有文件操作都用 `\`。
 std::string native(std::string p) {
@@ -85,7 +75,7 @@ std::string last_os_error() {
 
 bool make_dir(const std::string& path) {
 #ifdef _WIN32
-    return _mkdir(path.c_str()) == 0 || errno == EEXIST;
+    return _wmkdir(std::filesystem::u8path(path).c_str()) == 0 || errno == EEXIST;
 #else
     return mkdir(path.c_str(), 0755) == 0 || errno == EEXIST;
 #endif
@@ -121,8 +111,8 @@ bool make_dirs(const std::string& path) {
 bool dir_readable(const std::string& path) {
 #ifdef _WIN32
     const std::string pattern = native(path + "/*");
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(std::filesystem::u8path(pattern).c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return false;
     FindClose(h);
     return true;
@@ -137,13 +127,9 @@ bool dir_readable(const std::string& path) {
 /// 规范化为绝对路径（不要求文件存在）。失败返回空串。
 std::string canonical(const std::string& path) {
 #ifdef _WIN32
-    const size_t need = GetFullPathNameA(path.c_str(), 0, nullptr, nullptr);
-    if (need == 0) return std::string();
-    std::string buf(need + 1, '\0');
-    const DWORD n = GetFullPathNameA(path.c_str(), static_cast<DWORD>(buf.size()), &buf[0], nullptr);
-    if (n == 0 || n >= buf.size()) return std::string();
-    buf.resize(n);
-    return buf;
+    std::error_code ec;
+    auto full = std::filesystem::absolute(std::filesystem::u8path(path), ec);
+    return ec ? std::string() : full.lexically_normal().u8string();
 #else
     if (!path.empty() && path[0] == '/') return path;
     char cwd[4096];
@@ -199,7 +185,7 @@ bool is_char_start(const std::string& s, size_t i) {
 
 std::string root() {
     if (!g_root_override.empty()) return native(g_root_override);
-    return native(home_dir() + "/.aliasagent/spill");
+    return native((runtime_paths::data_root() / "spill").u8string());
 }
 
 void set_root_for_tests(const std::string& path) { g_root_override = path; }
@@ -243,13 +229,13 @@ std::vector<std::string> list_files(const std::string& dir) {
     std::vector<std::string> names;
 #ifdef _WIN32
     const std::string pattern = native(dir + "/*");
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(std::filesystem::u8path(pattern).c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return names;
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        names.push_back(fd.cFileName);
-    } while (FindNextFileA(h, &fd));
+        names.push_back(std::filesystem::path(fd.cFileName).u8string());
+    } while (FindNextFileW(h, &fd));
     FindClose(h);
 #else
     DIR* d = opendir(dir.c_str());
@@ -267,7 +253,7 @@ std::vector<std::string> list_files(const std::string& dir) {
 
 bool path_is_file(const std::string& path) {
 #ifdef _WIN32
-    const DWORD attr = GetFileAttributesA(path.c_str());
+    const DWORD attr = GetFileAttributesW(std::filesystem::u8path(path).c_str());
     return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
 #else
     struct stat st;
@@ -326,10 +312,10 @@ void remove_context_dir(const std::string& key) {
     const std::string dir = context_dir(key);
     if (dir.empty()) return;
     for (const auto& name : list_files(dir)) {
-        std::remove(join(dir, name).c_str());
+        runtime_paths::remove_file(join(dir, name));
     }
 #ifdef _WIN32
-    _rmdir(dir.c_str());
+    _wrmdir(std::filesystem::u8path(dir).c_str());
 #else
     rmdir(dir.c_str());
 #endif
@@ -370,7 +356,7 @@ Written write_for_context(context::Context& ctx, const std::string& session,
   const std::string final_path = path_for(session, tag, seq);
   const std::string tmp_path = final_path + ".tmp";
 
-  FILE* f = std::fopen(tmp_path.c_str(), "wb");
+  FILE* f = runtime_paths::open_file(tmp_path, "wb");
   if (!f) {
     w.error = "无法打开 spill 临时文件：" + tmp_path + "（" + last_os_error() + "）";
     return w;
@@ -382,7 +368,7 @@ Written write_for_context(context::Context& ctx, const std::string& session,
   bool ok = (std::fflush(f) == 0);
   if (std::fclose(f) != 0) ok = false;
   if (!ok || written != budget || budget != content.size()) {
-    std::remove(tmp_path.c_str());
+    runtime_paths::remove_file(tmp_path);
     if (budget != content.size() && ok) {
       w.error = "写入 spill 文件失败：" + tmp_path + "（模拟写盘中断：只写出 " +
                 std::to_string(written) + " / " + std::to_string(content.size()) + " 字节）";
@@ -392,7 +378,7 @@ Written write_for_context(context::Context& ctx, const std::string& session,
     return w;
   }
   if (!replace_file(tmp_path, final_path)) {
-    std::remove(tmp_path.c_str());
+    runtime_paths::remove_file(tmp_path);
     w.error = "无法把 spill 临时文件改名到：" + final_path + "（" + last_os_error() + "）";
     return w;
   }
@@ -516,7 +502,7 @@ std::string read_request(const context::Context& ctx, const std::string& request
     // ④ 引用存在（在根与上下文目录都判定之后再看存在性：不存在的引用要报
     //    「引用不存在」，不能被规范化失败误报成越界）
     if (!path_is_file(want)) return fail("引用不存在：" + want);
-    FILE* f = std::fopen(want.c_str(), "rb");
+    FILE* f = runtime_paths::open_file(want, "rb");
     if (!f) return fail("引用不存在：" + want);
     std::string bytes;
     {

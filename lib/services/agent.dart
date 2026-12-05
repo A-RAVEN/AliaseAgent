@@ -500,7 +500,7 @@ class Agent implements AgentRunner {
       }
     }
     final created = await sidecar.ensureContext(handle,
-        defaultWorkspace: defaultWorkspace ?? ConfigService.homeDir);
+        defaultWorkspace: defaultWorkspace ?? ConfigService.workspaceDir);
     if (created) _workspaceInitialized = true;
     return created;
   }

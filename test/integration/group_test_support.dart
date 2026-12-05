@@ -70,10 +70,9 @@ class FileFingerprint {
       modifiedMs == other.modifiedMs;
 }
 
-/// 用户真实 `~/.aliasagent` 的基线（只读；用来证明测试没有写它）。
+/// 测试启动时播种的日常目录哨兵基线。
 ///
-/// 只覆盖 **db / config / core.lock** 三项。`logs/` 是已知副作用：这里只记录
-/// 目录里文件的个数与最后修改时间，供报告使用，不参与"必须不变"的断言。
+/// 核对 **db / config / core.lock** 三项，日志目录读数仅供观察。
 class RealUserDirBaseline {
   RealUserDirBaseline._(this.db, this.config, this.lock, this.logsSummary);
 
@@ -82,10 +81,10 @@ class RealUserDirBaseline {
   final FileFingerprint lock;
   final String logsSummary;
 
-  static String get dir => ConfigService.configDir;
+  static String get dir => p.join(ConfigService.configDir, 'daily-canary');
 
   factory RealUserDirBaseline.capture() {
-    final dir = ConfigService.configDir;
+    final dir = RealUserDirBaseline.dir;
     final logs = Directory(p.join(dir, 'logs'));
     var summary = '（没有 logs 目录）';
     if (logs.existsSync()) {
@@ -126,7 +125,7 @@ class RealUserDirBaseline {
   }
 
   String describe() =>
-      '真实目录 $dir：db=${db.toJson()} config=${config.toJson()} '
+      '日常目录哨兵 $dir：db=${db.toJson()} config=${config.toJson()} '
       'core.lock=${lock.toJson()} logs=$logsSummary';
 }
 
@@ -243,8 +242,8 @@ class GroupTestSupport {
       ..writeln('[隔离] lockPath=$lockPath')
       ..writeln('[隔离] ${baseline.describe()}')
       ..writeln(diffs.isEmpty
-          ? '[隔离] 真实目录 db/config/core.lock 运行前后未变 ✔'
-          : '[隔离] 真实目录被改动：${diffs.join(' ; ')}');
+          ? '[隔离] 日常目录哨兵 db/config/core.lock 运行前后未变 ✔'
+          : '[隔离] 日常目录哨兵被改动：${diffs.join(' ; ')}');
     return buffer.toString();
   }
 

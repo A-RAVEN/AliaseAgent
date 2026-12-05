@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/services/external/mcp_injection.dart';
 import 'package:alias_agent/services/external/process_manager.dart';
+import 'package:alias_agent/services/runtime_paths.dart';
 
 /// 向外部成员进程注入 MCP server 配置（change `add-external-harness-agent` 任务 6.4 /
 /// design D5）。
@@ -70,6 +71,7 @@ void main() {
       ['/c', 'dart', fixture, ...arguments],
       workingDirectory: workingDirectory,
       environment: environment,
+      includeParentEnvironment: false,
     );
   }
 
@@ -84,7 +86,6 @@ void main() {
     final configFile =
         File(p.join(codexHome, ExternalMcpInjection.configFileName));
     obs('codexHome=$codexHome');
-    obs('config.toml=\n${configFile.readAsStringSync()}');
     expect(configFile.existsSync(), isTrue);
     final text = configFile.readAsStringSync();
     expect(text, contains('[mcp_servers.aliasagent]'));
@@ -96,15 +97,15 @@ void main() {
       provider: provider(),
       launcher: recordingLauncher,
     );
+    addTearDown(manager.dispose);
     await manager.ensureStarted(
       workspace: dir.path,
       environment: injection.environment,
       extraArguments: injection.extraArguments,
     );
     final start = starts.single;
-    obs('捕获的启动：args=${start['arguments']} env=${start['environment']}');
-    expect(start['arguments'], ['app-server'],
-        reason: '方案 A 不传 --config（配置在 CODEX_HOME/config.toml）');
+    expect(start['arguments'],
+        ['app-server', '-c', 'cli_auth_credentials_store="file"']);
     expect((start['environment'] as Map)['CODEX_HOME'], codexHome);
     await manager.dispose();
   });
@@ -123,21 +124,23 @@ void main() {
       provider: provider(),
       launcher: recordingLauncher,
     );
+    addTearDown(manager.dispose);
     await manager.ensureStarted(
       workspace: dir.path,
       environment: injection.environment,
       extraArguments: injection.extraArguments,
     );
     final start = starts.single;
-    obs('捕获的启动：args=${start['arguments']} env=${start['environment']}');
     expect(start['arguments'], [
       'app-server',
+      '-c',
+      'cli_auth_credentials_store="file"',
       '-c',
       'mcp_servers.aliasagent.url="http://127.0.0.1:16705/mcp/$token"',
     ]);
     final env = start['environment'] as Map<String, String>;
-    expect(env.containsKey('CODEX_HOME'), isFalse,
-        reason: '方案 B 不设独立 CODEX_HOME');
+    expect(env['CODEX_HOME'], RuntimePaths.current.codexHome);
+    expect(env['ALIASAGENT_DATA_ROOT'], RuntimePaths.current.dataRoot);
     // 环回 MCP 必须绕过用户代理（真实 Codex 实测：否则 initialize 被代理打回 502）。
     expect(env['NO_PROXY'], contains('127.0.0.1'));
     expect(env['NO_PROXY'], contains('localhost'));
@@ -151,11 +154,13 @@ void main() {
       provider: provider(),
       launcher: recordingLauncher,
     );
+    addTearDown(manager.dispose);
     await manager.ensureStarted(workspace: dir.path);
     final start = starts.single;
-    obs('单聊启动：args=${start['arguments']} env=${start['environment']}');
-    expect(start['arguments'], ['app-server']);
-    expect(start['environment'], isNull);
+    expect(start['arguments'],
+        ['app-server', '-c', 'cli_auth_credentials_store="file"']);
+    expect((start['environment'] as Map)['CODEX_HOME'],
+        RuntimePaths.current.codexHome);
     await manager.dispose();
   });
 

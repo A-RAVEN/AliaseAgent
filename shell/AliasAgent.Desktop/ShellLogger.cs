@@ -8,7 +8,9 @@ public static class ShellPaths
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>产品配置目录（`~/.aliasagent`，与 Flutter / 核心共用同一份）。</summary>
-    public static string ConfigDir => Path.Combine(UserHome, ".aliasagent");
+    internal static RuntimeProfile? CurrentProfile { get; set; }
+
+    public static string ConfigDir => CurrentProfile?.DataRoot ?? Path.Combine(UserHome, ".aliasagent");
 
     /// <summary>配置文件路径（与 `CorePortResolver.DefaultConfigPath` 同源）。</summary>
     public static string ConfigPath => Path.Combine(ConfigDir, "config.json");
@@ -73,10 +75,12 @@ public static class ShellPaths
         Path.GetRelativePath(ConfigDir, absolute).Replace('\\', '/');
 
     /// <summary>
-    /// WebView2 用户数据目录：放**本机应用数据**目录，不放 `~/.aliasagent`
-    /// （避免浏览器缓存与配置/数据库混放，也便于整目录删除）。
+    /// daily 沿用本机应用数据下的 WebView2 目录，dev/test 使用各自数据根。
     /// </summary>
-    public static string WebView2UserDataFolder => Path.Combine(
+    public static string WebView2UserDataFolder =>
+        CurrentProfile is { Name: not "daily" } profile
+            ? Path.Combine(profile.DataRoot, "WebView2")
+            : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "AliasAgent",
         "WebView2");

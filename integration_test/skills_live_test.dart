@@ -22,6 +22,7 @@ library;
 //   flutter test --tags live --run-skipped integration_test/skills_live_test.dart -d windows
 // 跑完看 test/live_visual/skills_live.png。
 
+import 'package:alias_agent/services/sidecar_bridge.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
@@ -96,7 +97,7 @@ Future<ToolCallActivity> _pollToolDone(WidgetTester tester, String toolName,
 /// 产品按它建上下文——web_fetch_spill_live_test 同形先例）。
 ({bool ok, String text, String error}) _readSpill(
     String handle, String ref, int offset, int limit) {
-  final dylib = DynamicLibrary.open('sidecar.dll');
+  final dylib = DynamicLibrary.open(SidecarBridge.instance.libraryPath);
   final fn = dylib.lookupFunction<
       Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>),
       Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>)>('read_spill');

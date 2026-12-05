@@ -27,7 +27,7 @@
 
 ### 2.1 单元测试（`test/unit/`）
 - `test()` + `group('Name', ...)`。纯内存，无 I/O（config_service 用真实临时文件）。
-- **唯一不 hermetic 的**：`test/unit/sidecar_bridge_test.dart` 是真冒烟——`DynamicLibrary.open('sidecar.dll')`，验符号解析、ping、setWorkspace、readFile/listDir、**web_fetch SSRF 预拦截**(`192.168.1.1`/`127.0.0.1`/`file://`/`localhost`)。要求 DLL 在盘上。
+- **唯一不 hermetic 的**：`test/unit/sidecar_bridge_test.dart` 是真冒烟——`SidecarBridge.instance.libraryPath`，验符号解析、ping、setWorkspace、readFile/listDir、**web_fetch SSRF 预拦截**(`192.168.1.1`/`127.0.0.1`/`file://`/`localhost`)。要求 DLL 在盘上。
 - 运行：`flutter test test/unit/`。
 
 ### 2.2 Widget 测试（`test/widget/`）
@@ -66,7 +66,7 @@
 - **Catch2 v3**;`test_main.cpp` 自建 runner(`CATCH_CONFIG_RUNNER` + main 里 `WSAStartup` + `curl_global_init`)。**链接 11 个生产源文件，不链接 `sidecar.dll`**（避免 `__declspec(dllimport)` 冲突，`sidecar_api.cpp` 不参与 → `send_message` 层面不在范围内）。
 - 命名 `TEST_CASE("Area: behavior", "[tag]")`;标签如 `[sse_parser]`/`[http_client]`/`[tool_execution]`/`[web_fetch]`/`[ssrf]`/`[subprocess]`/`[ffi_tracing]`/`[live]`/`[zhipuai][rate-guard]`/`[searxng][mock]`/`[searxng][live]` 等。**注意**：`ctest -R` 按**测试名**过滤(Catch2 tag 不是 ctest 名;只注册了 1 个 `sidecar_tests`),要跑单个 suite 得**直接调二进制 + tag 参数**(见下)。
 - 工具结果解析 `parse_result()` → 断言 `j["ok"]`/`j["error"]`/`j["diagnosis"]`...;**精确错误串断言**(如 `old_text not found in file`、`Workspace path is empty`、`path traversal not allowed (..)`)。
-- `mock_server.h` 内嵌 TCP mock(回放假 SSE fixture)+ `temp_dir.h` RAII `TempDir`/`WorkspaceGuard`;fixture 在 `sidecar/test/fixtures/sse/`(22 个);`test_utils/` 下有 `api_key_loader.h`(读 `~/.aliasagent/config.json` 的 search key)+ `searxng_harness.h`(live SearXNG 测试)。
+- `mock_server.h` 内嵌 TCP mock(回放假 SSE fixture)+ `temp_dir.h` RAII `TempDir`/`WorkspaceGuard`;fixture 在 `sidecar/test/fixtures/sse/`(22 个);`test_utils/` 下有 `api_key_loader.h`(从 `ALIASAGENT_LIVE_CONFIG` 指定的测试配置读 search key)+ `searxng_harness.h`(live SearXNG 测试)。
 - **环境缺失自动自跳(SUCCEED+WARN)而非失败**：`is_rg_missing`(glob/grep 无 rg)、`is_configured()`(live，如 zhipuai/kimi/SearXNG 无 key)、SearXNG 不可达。
 - 构建/运行（**构建目录在 `sidecar/build/windows`，不是项目根 `build/windows`**）：
   ```bash
@@ -124,7 +124,7 @@
 ### 3.3 Log / 截屏 / dmp 输出
 - **log**：`[OBS]`(可观测)、`[TEST]`(pass 行，如 `[TEST 3] OK — ...`)、`[SHOT]`(截图)。sidecar 日志级别见 §4.1。
 - **截屏**：`captureLiveShot` → `test/live_visual/<name>.png`，字节下限 `_kMinShotBytes=2048`(仅拒零长/损坏，非 blank 检测器);`setUpAll(clearLiveVisualDir)` 清旧；失败 delete-on-fail 非致命。截屏放在 try/finally，不放 addTearDown。
-- **dmp**：崩溃自动生成 `%USERPROFILE%\.aliasagent\crashes\sidecar_crash_*.dmp`(`MiniDumpNormal`，无堆、无 API key)+ `crash.log` + `crash_backtrace_*.log`。**读法见 §4.2——用工具自读，别再让人工开 WinDbg**。
+- **dmp**：崩溃自动生成当前环境的 `crashes/sidecar_crash_*.dmp`(`MiniDumpNormal`，无堆、无 API key)+ `crash.log` + `crash_backtrace_*.log`。**读法见 §4.2——用工具自读，别再让人工开 WinDbg**。
 
 ### 3.4 禁止改验收标准 / 诚实报告
 - **禁止修改验收标准**：不得为通过而改测试代码 / tasks.md / spec / design，含隐藏用例、删失败测试、**批量打勾**、降断言标准、改 spec 使代码"符合"。
@@ -137,10 +137,25 @@
 
 ---
 
+## Windows 环境隔离
+
+直接执行 `flutter test` 和真实核心的 Web 端到端测试时，测试数据使用各自的临时目录。开发 DLL 构建后运行 `powershell -NoProfile -File scripts/sync_sidecar_dll.ps1`，再开始测试。测试与开发使用 `build/dev-native/current.txt` 选择的 DLL 版本。
+普通验证用本地测试提供方。需要真实模型时，通过 `ALIASAGENT_LIVE_CONFIG` 显式指定本次验收专用的配置文件；测试结束后移除这个环境变量。Windows 版本目录的构建、检查与恢复方式见[桌面壳指南](user-guide/desktop-shell.md)。
+
+构建版本目录并安装 `web` 的开发依赖后，可以从仓库根验证发布版。第一条用例会把程序复制到只读的中文路径，从无关目录启动，使用本地模型测试服务完成 Web 对话、文件工具、附件和重启回读。第二条用例还需要已构建的 Debug sidecar 和 MSVC 工具链，会在临时目录重链接开发 DLL，并在日常版对话进行中重启开发核心。
+
+```powershell
+$releaseDir = './build/windows-release/AliasAgent-0.1.0-win-x64'
+node web/e2e/windows_release.mjs $releaseDir
+node web/e2e/windows_profile_coexistence.mjs $releaseDir
+```
+
+把示例中的版本目录换成本次构建的实际路径。净机验收在独立的 Windows x64 环境另行执行，记录系统前置和实际加载模块。
+
 ## 4. 怎么看调试数据
 
 ### 4.1 sidecar 日志
-- 路径：Windows `%USERPROFILE%\.aliasagent\logs\sidecar.log`；POSIX `~/.aliasagent/logs/sidecar.log`。**自己读，别叫用户看**(CLAUDE.md)。
+- 路径为当前环境数据目录下的 `logs/sidecar.log`。**自己读，别叫用户看**(CLAUDE.md)。
 - 级别：`TRACE=0 / INFO=1(默认) / WARN=2 / ERROR=3`。**无 DEBUG 级**。`ERROR` 输出为字符串 `"ERROR"`。行格式 `<时间> [LEVEL] <msg>`。
 - 开 TRACE(看 FFI 边界 / SSE 线 / Dart→C 入口，敏感数据已红act `api_key=<REDACTED>`)：
   ```bash
@@ -155,7 +170,7 @@
 - 轮转(`logger.cpp rotate_logs()`，启动时若 `sidecar.log` >10MB)：`remove .2.log` → `rename .1.log → .2.log` → `rename sidecar.log → .1.log`。**实际最多保留 2 个历史**(`.1.log`/`.2.log`);源代码里的 `.3.log` 是**死代码**(从未创建/删除)。注：DEBUGGING.md 写的 "delete .3.log / max 3 historical" 是遗留注释,与实际实现不符,以 `logger.cpp` 为准。
 
 ### 4.2 崩溃数据（crash artifacts）
-`~/.aliasagent/crashes/`：
+当前环境数据目录下的 `crashes/`：
 - `sidecar_crash_*.dmp`：`MiniDumpNormal`(调用栈 + 寄存器 + 模块，~1-5MB，**无堆内存→无 API key**)。需要 PDB(`sidecar\build\windows\Debug\sidecar.pdb`)做符号;最多保留 10 个。
 - `crash.log`(可重入 `crash_log()` 写)：Windows 崩溃行 `Unhandled exception: code=0x%08lX addr=%p thread=%lu` / `std::terminate called`;然后是 **FFI 环形缓冲 dump**(最后 256 次 C→Dart 回调，`  [<ts>] <chunk|tool_call|thinking|done> payload=<size>`)，后接 `Minidump written: <path>`。Linux/macOS 加 `Signal %d (%s) at address=%p` + `Backtrace written: <path>`。
 - `crash_backtrace_*.log`(Linux/macOS)：`backtrace()/backtrace_symbols()` 文本栈；`c++filt < crash_backtrace_*.log` 反解。

@@ -37,13 +37,63 @@ class DatabaseService {
   static Future<Database> _init() async {
     final dir = ConfigService.configDir;
     await Directory(dir).create(recursive: true);
-    return openDatabase(
-      p.join(dir, 'aliasagent.db'),
-      version: _schemaVersion,
-      onConfigure: _onConfigure,
-      onCreate: _onCreate,
-      onUpgrade: _onUpgrade,
-    );
+    return _openAt(dir);
+  }
+
+  static Future<Database> _openAt(String dir) async {
+    final path = p.join(dir, 'aliasagent.db');
+    String? backup;
+    try {
+      return await openDatabase(
+        path,
+        version: _schemaVersion,
+        onConfigure: (db) async {
+          await db.execute('PRAGMA foreign_keys = ON');
+          final version = await db.getVersion();
+          if (version > _schemaVersion) {
+            throw StateError('数据库版本 $version 高于当前支持的 $_schemaVersion，请使用较新的程序打开 $path');
+          }
+          if (version == _schemaVersion) return;
+          if (version == 0) {
+            if ((await db.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"))
+                .isNotEmpty) {
+              throw StateError('已有数据库缺少版本号，保留原文件：$path');
+            }
+            return;
+          }
+          // VACUUM INTO also captures committed pages that are still in the WAL.
+          final backups = await Directory(p.join(dir, 'backups')).create(recursive: true);
+          final folder = await backups.createTemp('v$version-');
+          final snapshot = p.join(folder.path, 'aliasagent.db');
+          final pending = '$snapshot.partial';
+          await db.execute('VACUUM INTO ?', [pending]);
+          await db.execute('ATTACH DATABASE ? AS migration_backup', [pending]);
+          try {
+            final integrity = await db.rawQuery('PRAGMA migration_backup.quick_check');
+            final saved = await db.rawQuery('PRAGMA migration_backup.user_version');
+            if (integrity.length != 1 || integrity.single.values.single != 'ok' ||
+                saved.single.values.single != version) {
+              throw StateError('迁移备份校验失败：$snapshot');
+            }
+          } finally {
+            await db.execute('DETACH DATABASE migration_backup');
+          }
+          await File(pending).rename(snapshot);
+          backup = snapshot;
+        },
+        onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
+        onDowngrade: (db, oldVersion, _) async {
+          throw StateError('拒绝降级数据库 $path（版本 $oldVersion）');
+        },
+      );
+    } catch (error) {
+      if (backup != null) {
+        throw StateError('迁移失败：$error。关闭应用后可从备份恢复：$backup');
+      }
+      rethrow;
+    }
   }
 
   /// Only for testing — inject a database opened at a custom path.
@@ -53,20 +103,8 @@ class DatabaseService {
   /// 用例隔离要求）。
   static Future<void> openAt(String dirPath) async {
     await _db?.close();
-    _db = await openDatabase(
-      p.join(dirPath, 'aliasagent.db'),
-      version: _schemaVersion,
-      onConfigure: _onConfigure,
-      onCreate: _onCreate,
-      onUpgrade: _onUpgrade,
-    );
-  }
-
-  /// 每条连接都要显式打开外键：SQLite 默认关闭，关闭时删除父会话不会级联删除
-  /// 子运行记录、消息与摘要（`REFERENCES … ON DELETE CASCADE` 形同虚设）。
-  /// onConfigure 在 onCreate / onUpgrade 之前执行，生产与测试走同一条路径。
-  static Future<void> _onConfigure(Database db) async {
-    await db.execute('PRAGMA foreign_keys = ON');
+    _db = null;
+    _db = await _openAt(dirPath);
   }
 
   /// Create the current schema. Used by both _init and openAt so the test path
@@ -339,10 +377,7 @@ class DatabaseService {
       await addIfMissing('group_members', 'external_thread_id', 'TEXT');
       await addIfMissing('group_members', 'external_last_seq', 'INTEGER');
     }
-    if (oldV < 1 || oldV > _schemaVersion) {
-      await db.execute('DROP TABLE IF EXISTS messages');
-      await db.execute('DROP TABLE IF EXISTS sessions');
-    }
+
   }
 
   /// Only for testing — reset singleton.

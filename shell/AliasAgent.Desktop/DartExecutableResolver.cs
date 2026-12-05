@@ -91,7 +91,17 @@ public sealed class DartExecutableResolver
             foreach (var directory in directories)
             {
                 var candidate = Path.Combine(directory, name);
-                if (_fileExists(candidate)) return new DartExecutable(candidate, true);
+                if (!_fileExists(candidate)) continue;
+
+                // Flutter's shim can wait for its SDK bootstrap lock. Use the installed Dart SDK
+                // directly when the Flutter distribution and its cached executable are present.
+                if (name == "dart.bat" && _fileExists(Path.Combine(directory, "flutter.bat")))
+                {
+                    var cached = Path.Combine(directory, "cache", "dart-sdk", "bin", "dart.exe");
+                    if (_fileExists(cached)) return new DartExecutable(cached, false);
+                }
+
+                return new DartExecutable(candidate, true);
             }
         }
 

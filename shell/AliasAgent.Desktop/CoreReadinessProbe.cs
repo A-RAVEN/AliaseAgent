@@ -36,16 +36,19 @@ public sealed class CoreReadinessProbe
     private readonly int _retryIntervalMs;
     private readonly int _perAttemptTimeoutMs;
     private readonly int _totalBudgetMs;
+    private readonly string? _expectedLaunchId;
 
     public CoreReadinessProbe(
         Action<string>? log = null,
         int? retryIntervalMs = null,
         int? perAttemptTimeoutMs = null,
-        int? totalBudgetMs = null)
+        int? totalBudgetMs = null,
+        string? expectedLaunchId = null)
     {
         _log = log ?? (_ => { });
         _retryIntervalMs = retryIntervalMs ?? RetryIntervalMs;
         _perAttemptTimeoutMs = perAttemptTimeoutMs ?? PerAttemptTimeoutMs;
+        _expectedLaunchId = expectedLaunchId;
         _totalBudgetMs = totalBudgetMs ?? TotalBudgetMs;
     }
 
@@ -67,6 +70,7 @@ public sealed class CoreReadinessProbe
                 case AttemptOutcome.Ready:
                     _log($"[shell] 核心就绪：core.ping ok（端口 {port}，第 {attempt} 次尝试）");
                     return true;
+                case AttemptOutcome.WrongCore:
                 case AttemptOutcome.JsonRpcError:
                     return false;
                 case AttemptOutcome.NotReady:
@@ -95,7 +99,14 @@ public sealed class CoreReadinessProbe
         Ready,
         NotReady,
         JsonRpcError,
+        WrongCore,
     }
+
+    internal static bool MatchesLaunch(JsonElement payload, string? expectedLaunchId) =>
+        expectedLaunchId == null ||
+        (payload.TryGetProperty("launchId", out var id) &&
+         id.ValueKind == JsonValueKind.String &&
+         string.Equals(id.GetString(), expectedLaunchId, StringComparison.Ordinal));
 
     private async Task<AttemptOutcome> AttemptOnceAsync(int port, int timeoutMs, CancellationToken cancellationToken)
     {
@@ -134,7 +145,9 @@ public sealed class CoreReadinessProbe
                 payload.TryGetProperty("ok", out var ok) &&
                 ok.ValueKind == JsonValueKind.True)
             {
-                return AttemptOutcome.Ready;
+                if (MatchesLaunch(payload, _expectedLaunchId)) return AttemptOutcome.Ready;
+                _log($"[shell] 端口 {port} 已由其他核心占用，拒绝连接。");
+                return AttemptOutcome.WrongCore;
             }
 
             _log($"[shell] core.ping 响应没有 result.ok=true：{text}");

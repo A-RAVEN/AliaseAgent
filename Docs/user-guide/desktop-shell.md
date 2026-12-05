@@ -7,7 +7,7 @@
 
 `AliasAgent.Desktop.exe` 把原来三步（开终端 → 起无头核心 → 开浏览器）收成**一次双击**：
 
-1. 壳解析仓库根与端口，做预检（`web/dist`、dart、仓库根）；
+1. 壳检查当前版本的程序文件，读取本环境的配置和端口；
 2. **先建托盘图标**（冷启动期间你就看得见它在跑），再起 Dart 无头核心子进程；
 3. 等 `core.ping` 通，然后在自己的窗口（WebView2）里加载
    `http://127.0.0.1:<port>/`。
@@ -19,7 +19,30 @@
 与 web 标签页图标、Flutter 程序图标同一图案，由产品的身份图案算法按种子 `Alias Agent`
 生成（不再是系统默认图标或 Flutter 默认 logo）。
 
-## 前置条件
+## 日常使用和开发并行
+
+日常使用时复制整个 Windows x64 版本目录，在其中双击 `AliasAgent.Desktop.exe`。可以移动整个目录。程序文件可设为只读，聊天和设置保存在用户目录。目标机需要 WebView2 Evergreen Runtime，Windows 自带的 SQLite 由核心直接加载。Python、浏览器工作进程所需的包、Codex CLI 和自配 MCP 服务按使用的功能另行准备。
+
+| 启动方式 | 数据位置 | 默认端口 |
+|---|---|---|
+| 版本目录中的壳，默认 `daily` | `%USERPROFILE%\.aliasagent`，沿用历史记录 | 16705 |
+| 仓库构建的壳，默认 `dev` | `%USERPROFILE%\.aliasagent-dev` | 16706 |
+| `--selftest` | 每次新建专属临时目录，关闭后清理 | 为本次选取可用端口 |
+
+开发和测试的默认文件工作区是各自数据目录下的 `workspace`。同一环境再次打开会激活已有窗口。可以同时启动日常版和开发版，分别打开配置、会话和工具记录。想在源码入口继续旧会话时，先退出日常版，再显式传入 `--profile daily`。
+
+### 构建完整版本目录
+
+在有 Flutter/Dart、.NET SDK、Node/npm、CMake、MSVC 和 vcpkg 的 Windows x64 构建机上，从仓库根运行以下命令。将 `VCPKG_ROOT` 指向已安装 x64 curl 和 zlib 的 vcpkg 目录。首次检出仓库后，将 Windows x64 版 ripgrep 的 `rg.exe` 放到 `tools/rg.exe`，构建脚本会把它复制进发布目录。本次实测的随包 Dart VM 为 3.11.5。构建脚本默认使用 Visual Studio 2026 的 CMake 生成器，使用其他已安装版本时可传 `-VisualStudioGenerator`。
+
+```powershell
+./scripts/build_windows_release.ps1 -Version 0.1.0
+./scripts/test_windows_release.ps1 -ProgramRoot ./build/windows-release/AliasAgent-0.1.0-win-x64
+```
+
+版本已存在时选择新的版本号。升级时退出旧壳并从新目录启动。数据库需要迁移时，核心先在数据根的 `backups/v<旧版本>-*/aliasagent.db` 创建并校验快照。需要恢复时退出使用该环境的全部进程，把数据根里的 `aliasagent.db` 及同名 `-wal`、`-shm` 文件一起移到留存目录，再把快照复制为数据根的 `aliasagent.db`，使用支持该版本的程序打开。保留原有附件文件夹和配置；SQLite 快照只包含数据库。程序提示数据版本过高时，改用写入该库的新版打开。
+
+## 源码构建的前置条件
 
 | 什么时候要 | 要什么 | 缺了会怎样 |
 |---|---|---|
@@ -54,14 +77,16 @@ shell\dist\AliasAgent.Desktop.exe
 双击即可。也可以带参数：
 
 ```text
-AliasAgent.Desktop.exe [--config <path>] [--port <n>] [--repo-root <path>] [--selftest]
+AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>] [--config <path>] [--port <n>] [--repo-root <path>] [--selftest]
 ```
 
 | 参数 | 作用 |
 |---|---|
-| `--config <path>` | 指定配置文件（默认 `%USERPROFILE%\.aliasagent\config.json`）。壳读它取端口，并把同一份显式传给核心 |
+| `--config <path>` | 指定配置文件（默认取当前环境的 `config.json`）。壳读它取端口，并把同一份显式传给核心 |
 | `--port <n>` | 显式端口（1–65535）。**壳不接受 `--port 0`**：0 只用于核心侧调试/测试 |
-| `--repo-root <path>` | 指定仓库根（默认从可执行文件目录向上找含 `pubspec.yaml` 与 `bin/alias_agent_core.dart` 的目录） |
+| `--profile <name>` | 指定 daily、dev 或 test。每个环境的默认路径和端口见上表 |
+| `--data-root <path>` | 指定 test 模式的临时父目录，每次启动创建并清理自己的子目录 |
+| `--repo-root <path>` | 源码壳可显式指定仓库根。发布壳从自身目录读取版本清单 |
 | `--selftest` | 无窗口自检（见下） |
 
 ## 双击后看到什么
@@ -95,7 +120,7 @@ AliasAgent.Desktop.exe [--config <path>] [--port <n>] [--repo-root <path>] [--se
 
 ## 固定端口怎么改
 
-端口按优先级决定：**`--port` > 配置 `core.port` > 默认 `16705`**。
+端口按优先级决定：**`--port` > 配置 `core.port` > 当前环境默认值（日常 `16705`、开发 `16706`）**。
 
 ```jsonc
 // %USERPROFILE%\.aliasagent\config.json

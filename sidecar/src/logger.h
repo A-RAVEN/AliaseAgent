@@ -29,6 +29,7 @@ private:
 
   std::mutex mutex_;
   std::ofstream file_;
+  std::string temporary_log_;
   bool initialized_ = false;
   std::atomic<int> current_level_{INFO};
   static std::string crash_dir_;

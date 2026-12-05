@@ -52,6 +52,30 @@ public class CoreReadinessProbeTests
     }
 
     [Fact]
+    public async Task ExistingCoreCannotSatisfyReadinessOrReceiveShutdown()
+    {
+        await using var server = FakeWebSocketServer.Start(FakeWebSocketServer.Mode.PingOk);
+        var methods = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        server.OnTextReceived = text =>
+        {
+            using var request = JsonDocument.Parse(text);
+            methods.Enqueue(request.RootElement.GetProperty("method").GetString()!);
+        };
+
+        var conflict = Assert.Throws<DesktopOptionException>(() => CorePortResolver.EnsureAvailable(server.Port));
+        Assert.Contains(server.Port.ToString(), conflict.Message);
+        Assert.Empty(methods);
+
+        var probe = new CoreReadinessProbe(totalBudgetMs: 2000, expectedLaunchId: "new-core");
+        Assert.False(await probe.WaitUntilReadyAsync(server.Port));
+        var sender = new WebSocketCoreShutdownSender(expectedLaunchId: "new-core");
+        Assert.False(await sender.RequestShutdownAsync(server.Port, TimeSpan.FromSeconds(2), CancellationToken.None));
+        Assert.Equal(new[] { "core.ping", "core.ping" }, methods);
+
+        Assert.True(await new CoreReadinessProbe(totalBudgetMs: 2000).WaitUntilReadyAsync(server.Port));
+    }
+
+    [Fact]
     public async Task SilentServerExhaustsBudgetAndReturnsFalse()
     {
         await using var server = FakeWebSocketServer.Start(FakeWebSocketServer.Mode.Silent);
@@ -59,7 +83,7 @@ public class CoreReadinessProbeTests
         server.OnConnection = () => Interlocked.Increment(ref attempts);
 
         var probe = new CoreReadinessProbe(message => _output.WriteLine($"[PROBE] {message}"),
-            retryIntervalMs: 40, perAttemptTimeoutMs: 80, totalBudgetMs: 400);
+            retryIntervalMs: 40, perAttemptTimeoutMs: 500, totalBudgetMs: 2500);
         var ready = await probe.WaitUntilReadyAsync(server.Port).WaitAsync(TimeSpan.FromSeconds(20));
 
         _output.WriteLine($"[PROBE] ready={ready} 连接次数={attempts}");

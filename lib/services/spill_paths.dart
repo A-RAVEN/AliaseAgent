@@ -13,15 +13,15 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'config_service.dart';
+
 /// 主目录（Windows 是 `USERPROFILE`，其它平台是 `HOME`）。
 String homeDir() =>
-    Platform.environment['USERPROFILE'] ??
-    Platform.environment['HOME'] ??
-    '.';
+    ConfigService.homeDir;
 
 /// spill 根目录：`<主目录>/.aliasagent/spill`。
 String spillRoot() =>
-    '${homeDir()}${Platform.pathSeparator}.aliasagent${Platform.pathSeparator}spill';
+    '${ConfigService.configDir}${Platform.pathSeparator}spill';
 
 /// 上下文句柄 → 目录名：只留 `[a-z0-9_-]`，其余字节写成 `%XX`（大写十六进制）；
 /// 空名字落到 `no-session`。

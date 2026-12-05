@@ -12,7 +12,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:alias_agent/services/config_service.dart';
 import 'package:alias_agent/services/database_service.dart';
 
 import 'group_test_support.dart';
@@ -30,7 +29,7 @@ void main() {
     });
 
     test('四项注入都指向临时目录，且写数据不碰用户真实 db/config/core.lock', () async {
-      final realConfigDir = p.normalize(ConfigService.configDir);
+      final realConfigDir = p.normalize(RealUserDirBaseline.dir);
 
       // ① 路径全在临时根目录下（逐项打印，失败可归因）。
       final paths = <String, String>{

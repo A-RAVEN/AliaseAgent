@@ -199,6 +199,68 @@ void main() {
     'group_members': 'external_thread_id',
   };
 
+  test('迁移前快照可以独立恢复单聊、群聊、附件和配置', () async {
+    await createV14Database(tempDir);
+    final path = p.join(tempDir.path, 'aliasagent.db');
+    final config = File(p.join(tempDir.path, 'config.json'))..writeAsStringSync('{"model":"fixture"}');
+    final attachments = await Directory(p.join(tempDir.path, 'attachments')).create();
+    final image = File(p.join(attachments.path, 'sentinel.png'))..writeAsBytesSync([1, 2, 3]);
+    final seed = await openDatabase(path, singleInstance: false);
+    await seed.rawQuery('PRAGMA journal_mode = WAL');
+    await seed.update('messages', {'attachments': image.path}, where: 'id = ?', whereArgs: ['v14-msg']);
+    try {
+      expect(File('$path-wal').lengthSync(), greaterThan(0));
+      await DatabaseService.openAt(tempDir.path);
+    } finally {
+      await seed.close();
+    }
+    await DatabaseService.close();
+
+    final backups = Directory(p.join(tempDir.path, 'backups'));
+    final snapshot = backups.listSync(recursive: true).whereType<File>().single;
+    await snapshot.copy(path);
+    final restored = await openReadOnlyDatabase(path);
+    try {
+      expect(await restored.getVersion(), 14);
+      expect(await restored.query('sessions'), hasLength(2));
+      expect((await restored.query('group_members')).map((row) => row['name']),
+          unorderedEquals(['甲', '乙（已移除）']));
+      expect((await restored.query('messages')).single['attachments'], image.path);
+      expect(image.readAsBytesSync(), [1, 2, 3]);
+      expect(config.readAsStringSync(), '{"model":"fixture"}');
+    } finally {
+      await restored.close();
+    }
+  });
+
+  test('迁移失败保留旧库和已验证快照，遇未来版本拒绝写入', () async {
+    final path = p.join(tempDir.path, 'aliasagent.db');
+    final seed = await openDatabase(path);
+    await seed.execute('CREATE TABLE sentinel(value TEXT)');
+    await seed.insert('sentinel', {'value': 'preserve'});
+    await seed.setVersion(1); // Missing legacy tables deliberately fail the first ALTER.
+    await seed.close();
+    await expectLater(DatabaseService.openAt(tempDir.path),
+        throwsA(predicate((error) => error.toString().contains('备份恢复'))));
+    expect(DatabaseService.isOpen, isFalse);
+    final snapshots = Directory(p.join(tempDir.path, 'backups')).listSync(recursive: true).whereType<File>();
+    final saved = await openReadOnlyDatabase(snapshots.single.path);
+    expect((await saved.query('sentinel')).single['value'], 'preserve');
+    await saved.close();
+
+    final old = await openDatabase(path);
+    expect(await old.getVersion(), 1);
+    expect((await old.query('sentinel')).single['value'], 'preserve');
+    await old.setVersion(9999);
+    await old.close();
+    await expectLater(DatabaseService.openAt(tempDir.path),
+        throwsA(predicate((error) => error.toString().contains('9999'))));
+    final future = await openReadOnlyDatabase(path);
+    expect(await future.getVersion(), 9999);
+    expect((await future.query('sentinel')).single['value'], 'preserve');
+    await future.close();
+  });
+
   test('v14 库无损升级：四列 NULL、行数不变、版本 15', () async {
     await createV14Database(tempDir);
     final probe = await openDatabase(p.join(tempDir.path, 'aliasagent.db'));

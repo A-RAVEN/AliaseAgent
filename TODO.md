@@ -110,6 +110,10 @@
 
 ## 接下来要做的事（顺序见 `Docs/RoadMap.md`）
 
+### [ ] 将 Windows 发布目录接入 GitHub Releases（候选）
+
+在 GitHub Actions 中手动选择分支、输入版本号，从选定的提交调用 `scripts/build_windows_release.ps1`，并对产物运行 `web/e2e/windows_release.mjs` 冒烟测试。通过后，将版本标签指向该提交，把完整 Windows x64 目录打成 ZIP，连同 SHA-256 校验文件上传到 Release 草稿，由维护者确认后发布。
+
 ### [x] 大工具输出的交付契约 —— **已完成并归档**：`openspec/changes/archive/2026-10-25-spill-large-tool-output`
 
 - 现状痛点（已解决）：`run_command` 只留尾部（构建的第一条 error 在头部，必被砍）、临时文件无保留策略、占位不带量。

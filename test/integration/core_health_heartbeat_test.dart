@@ -57,7 +57,7 @@ void main() {
     final home = healthTempHome('heartbeat');
     final configPath = p.join(home.path, 'config.json');
     File(configPath).writeAsStringSync(_configJson(debugHooks: true));
-    final heartbeatPath = p.join(home.path, '.aliasagent', 'core.heartbeat');
+    final heartbeatPath = p.join(home.path, 'core.heartbeat');
     final port = await healthFreePort();
     final core = await HealthCoreProcess.start(
       tempHome: home.path,
@@ -125,7 +125,7 @@ void main() {
     final home = healthTempHome('hooks_off');
     final configPath = p.join(home.path, 'config.json');
     File(configPath).writeAsStringSync(_configJson(debugHooks: false));
-    final heartbeatPath = p.join(home.path, '.aliasagent', 'core.heartbeat');
+    final heartbeatPath = p.join(home.path, 'core.heartbeat');
     final port = await healthFreePort();
     final core = await HealthCoreProcess.start(
       tempHome: home.path,

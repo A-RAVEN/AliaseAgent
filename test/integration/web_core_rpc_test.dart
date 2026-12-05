@@ -399,7 +399,7 @@ void main() {
       expect(caught, isNotNull);
       expect(caught!.message, contains('sidecar 加载失败'));
       expect(caught.message, contains('sidecar.dll'));
-      expect(caught.message, contains('CWD'));
+      expect(caught.message, contains('发布目录或源码目录'));
 
       final lock = CoreInstanceLock(lockPath);
       final lockResult = await lock.acquire();

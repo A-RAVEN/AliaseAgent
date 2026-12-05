@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:alias_agent/services/runtime_paths.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 用户文档 ↔ 代码 的一致性检查（change `add-user-docs`，design D4）。
@@ -386,6 +387,8 @@ void main() {
           where = '工具定义';
         } else if (configKeys.contains(name)) {
           where = '配置键';
+        } else if (RuntimeProfile.values.asNameMap().containsKey(name)) {
+          where = '运行环境';
         } else if (_otherCodeNames.containsKey(name)) {
           where = _otherCodeNames[name]!;
         }

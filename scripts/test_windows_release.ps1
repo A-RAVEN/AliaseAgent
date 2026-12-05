@@ -1,0 +1,67 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$ProgramRoot)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$rootItem = Get-Item -LiteralPath $ProgramRoot
+if (!$rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "Release root is not a normal directory: $ProgramRoot"
+}
+$rootPath = $rootItem.FullName
+$manifestFile = Join-Path $rootPath 'release-manifest.json'
+$manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+$requiredEntries = @{
+    architecture = 'win-x64'
+    shell = 'AliasAgent.Desktop.exe'
+    runtime = 'core/dartvm.exe'
+    core = 'core/alias_agent_core.dill'
+    webRoot = 'web/dist'
+}
+if ($manifest.version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?\z') {
+    throw 'Invalid release version.'
+}
+foreach ($entry in $requiredEntries.GetEnumerator()) {
+    if ($manifest.($entry.Key) -cne $entry.Value) { throw "Unexpected manifest value for $($entry.Key)." }
+}
+
+$listed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($file in $manifest.files) {
+    $relativePath = [string]$file.path
+    if ($relativePath -notmatch '\A[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\z' -or
+        $relativePath -match '(^|/)\.{1,2}(/|$)' -or $relativePath -match '\.(/|$)' -or
+        $file.sha256 -notmatch '\A[0-9a-f]{64}\z' -or !$listed.Add($relativePath)) {
+        throw "Invalid manifest file entry: $relativePath"
+    }
+    $fullPath = $rootPath
+    foreach ($segment in $relativePath.Split('/')) {
+        $fullPath = Join-Path $fullPath $segment
+        $part = Get-Item -LiteralPath $fullPath -ErrorAction SilentlyContinue
+        if (!$part) { throw "Missing release file: $relativePath" }
+        if ($part.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked release file: $relativePath" }
+    }
+    if ($part.PSIsContainer) { throw "Expected release file: $relativePath" }
+    if ((Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash -ne $file.sha256) {
+        throw "Mismatched release file: $relativePath"
+    }
+}
+
+$requiredFiles = @(
+    $manifest.shell, $manifest.runtime, $manifest.core, "$($manifest.webRoot)/index.html",
+    'WebView2Loader.dll', 'core/snapshots/dartdev_aot.dart.snapshot',
+    'native/sidecar.dll', 'native/libcurl.dll', 'native/zlib1.dll',
+    'native/msvcp140.dll', 'native/vcruntime140.dll', 'native/vcruntime140_1.dll',
+    'scripts/browser_worker.py', 'scripts/fetch_worker.py', 'scripts/requirements.txt', 'tools/rg.exe'
+)
+foreach ($required in $requiredFiles) {
+    if (!$listed.Contains($required)) { throw "Required release file missing from manifest: $required" }
+}
+if (!($listed | Where-Object { $_ -like 'web/dist/assets/*.js' })) {
+    throw 'The manifest has no Web JavaScript bundle.'
+}
+foreach ($file in Get-ChildItem -LiteralPath $rootPath -Recurse -File -Force) {
+    $relativePath = $file.FullName.Substring($rootPath.Length + 1).Replace('\', '/')
+    if ($relativePath -ne 'release-manifest.json' -and !$listed.Contains($relativePath)) {
+        throw "Unlisted release file: $relativePath"
+    }
+}
+Write-Output "Verified release $($manifest.version), $($listed.Count) files."

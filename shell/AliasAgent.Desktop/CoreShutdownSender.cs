@@ -22,9 +22,12 @@ public sealed class WebSocketCoreShutdownSender : ICoreShutdownSender
 {
     private readonly Action<string> _log;
 
-    public WebSocketCoreShutdownSender(Action<string>? log = null)
+    private readonly string? _expectedLaunchId;
+
+    public WebSocketCoreShutdownSender(Action<string>? log = null, string? expectedLaunchId = null)
     {
         _log = log ?? (_ => { });
+        _expectedLaunchId = expectedLaunchId;
     }
 
     public async Task<bool> RequestShutdownAsync(int port, TimeSpan timeout,
@@ -38,27 +41,27 @@ public sealed class WebSocketCoreShutdownSender : ICoreShutdownSender
             await socket.ConnectAsync(
                 new Uri($"ws://127.0.0.1:{port}{CoreReadinessProbe.WebSocketPath}"),
                 timeoutCts.Token).ConfigureAwait(false);
-            var request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"core.shutdown\",\"params\":{}}";
-            await socket.SendAsync(Encoding.UTF8.GetBytes(request), WebSocketMessageType.Text, true,
-                timeoutCts.Token).ConfigureAwait(false);
-
-            var buffer = new byte[8192];
-            using var messageStream = new MemoryStream();
-            WebSocketReceiveResult result;
-            do
+            if (_expectedLaunchId != null)
             {
-                result = await socket.ReceiveAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
-                if (result.MessageType == WebSocketMessageType.Close) return false;
-                messageStream.Write(buffer, 0, result.Count);
-            } while (!result.EndOfMessage);
+                using var ping = await RequestAsync(socket, CoreReadinessProbe.PingMethod, 1, timeoutCts.Token)
+                    .ConfigureAwait(false);
+                if (!ping.RootElement.TryGetProperty("result", out var pingResult) ||
+                    pingResult.ValueKind != JsonValueKind.Object ||
+                    !pingResult.TryGetProperty("ok", out var pingOk) || pingOk.ValueKind != JsonValueKind.True ||
+                    !CoreReadinessProbe.MatchesLaunch(pingResult, _expectedLaunchId))
+                {
+                    _log($"[shell] 端口 {port} 上的核心归属不匹配，跳过礼停。");
+                    return false;
+                }
+            }
 
-            var text = Encoding.UTF8.GetString(messageStream.ToArray());
-            using var document = JsonDocument.Parse(text);
+            using var document = await RequestAsync(socket, "core.shutdown", 2, timeoutCts.Token)
+                .ConfigureAwait(false);
             var ok = document.RootElement.TryGetProperty("result", out var payload) &&
                      payload.ValueKind == JsonValueKind.Object &&
                      payload.TryGetProperty("ok", out var okElement) &&
                      okElement.ValueKind == JsonValueKind.True;
-            _log($"[shell] core.shutdown 响应：{text}（ok={ok}）");
+            _log($"[shell] core.shutdown 响应：{document.RootElement.GetRawText()}（ok={ok}）");
             return ok;
         }
         catch (Exception e)
@@ -66,5 +69,25 @@ public sealed class WebSocketCoreShutdownSender : ICoreShutdownSender
             _log($"[shell] core.shutdown 请求失败：{e.GetType().Name}: {e.Message}");
             return false;
         }
+    }
+
+    private static async Task<JsonDocument> RequestAsync(
+        ClientWebSocket socket, string method, int id, CancellationToken cancellationToken)
+    {
+        var request = $"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"{method}\",\"params\":{{}}}}";
+        await socket.SendAsync(Encoding.UTF8.GetBytes(request), WebSocketMessageType.Text, true,
+            cancellationToken).ConfigureAwait(false);
+
+        var buffer = new byte[8192];
+        using var message = new MemoryStream();
+        WebSocketReceiveResult result;
+        do
+        {
+            result = await socket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (result.MessageType == WebSocketMessageType.Close)
+                throw new WebSocketException($"核心断开连接：{method}");
+            message.Write(buffer, 0, result.Count);
+        } while (!result.EndOfMessage);
+        return JsonDocument.Parse(message.ToArray());
     }
 }

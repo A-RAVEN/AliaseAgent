@@ -1,8 +1,8 @@
 # AliasAgent
 
-Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库。
+Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库。Windows 日常版可直接从完整版本目录双击运行。源码开发版使用独立的会话、配置和端口。构建、搬移和恢复步骤见[Windows 桌面壳指南](Docs/user-guide/desktop-shell.md)。
 
-## 环境要求
+## 源码开发环境
 
 - Flutter 3.x+
 - Visual Studio 2022（Windows 桌面开发）
@@ -12,16 +12,13 @@ Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库。
 
 ## 构建 & 运行
 
-Sidecar C++ 动态库需要单独编译，构建后 DLL 会自动部署到 Flutter runner 目录。
+Windows 日常版请复制整个版本目录，双击其中的 `AliasAgent.Desktop.exe`。以下命令用于源码开发。
 
 ### 快速开始
 
-```bash
-# 1. 编译 sidecar DLL（clean rebuild）
-bash scripts/rebuild_sidecar.sh
-
-# 2. 运行应用
-flutter run -d windows
+```powershell
+# 在 Windows 仓库根目录编译并启动开发版
+./run.bat
 ```
 
 ### Rebuild 脚本
@@ -38,20 +35,15 @@ flutter run -d windows
 
 | 脚本 | Debug 构建 | Release 构建 | 构建后 run |
 |------|-----------|-------------|-----------|
-| `.sh` | `bash scripts/rebuild_sidecar.sh` | `bash scripts/rebuild_sidecar.sh Release` | `bash scripts/rebuild_sidecar.sh Debug false true` |
+| `.sh` | `bash scripts/rebuild_sidecar.sh` | `bash scripts/rebuild_sidecar.sh Release` | `bash scripts/rebuild_sidecar.sh Debug true` |
 | `.ps1` | `.\scripts\rebuild_sidecar.ps1` | `.\scripts\rebuild_sidecar.ps1 -BuildType Release` | `.\scripts\rebuild_sidecar.ps1 -Run` |
 | `.bat` | `scripts\rebuild_sidecar.bat` | `scripts\rebuild_sidecar.bat Release` | `scripts\rebuild_sidecar.bat Debug run` |
 
-Windows 上还有仓库根的 `run.bat`：一键 `flutter build windows --debug` → 构建 Release sidecar 并拷 DLL → 跑单元冒烟 `flutter test test\unit\sidecar_bridge_test.dart` → 启动 app。要完整测试层次（含窗口 live、视觉回归、C++ 测试）见 [Docs/TESTING.md](Docs/TESTING.md)。
-
-**部署目标目录：**
-- `build/windows/x64/runner/Debug/sidecar.dll` — `flutter run` 加载
-- `windows/sidecar.dll` — `flutter build` 打包
-- `sidecar.dll` — 项目根目录
+仓库根的 `run.bat` 构建 Windows 应用、发布开发 DLL、运行 FFI 冒烟测试、构建 Web 客户端，然后以 dev 环境启动。手动运行 Flutter 开发版时，在该终端设置 `ALIASAGENT_PROFILE=dev`。开发和测试入口根据 `build/dev-native/current.txt` 加载对应版本的 DLL 和依赖。发布版从自身的 `native` 目录加载。完整测试流程见[测试指南](Docs/TESTING.md)。
 
 ## 配置
 
-首次启动应用会弹出一个两步向导：先填 Provider 的名字、网关地址与 API key，再填上下文窗口。配置文件保存在 `~/.aliasagent/config.json`；之后要增删改 Provider 或探测网关的模型目录，用会话侧栏的 `Providers` 入口。
+首次启动应用会弹出一个两步向导，先填 Provider 的名字、网关地址与 API key，再填上下文窗口。日常版沿用 `~/.aliasagent/config.json`，开发版写入 `~/.aliasagent-dev/config.json`。之后可以在会话侧栏的 `Providers` 入口管理 Provider 和探测网关的模型目录。
 
 ## 功能文档索引
 

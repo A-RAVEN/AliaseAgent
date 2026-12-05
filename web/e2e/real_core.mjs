@@ -4,9 +4,8 @@
 // 加载与事件重载。假核心可以伪造任何数据，钉不住真实分页形状。
 //
 // 隔离（最高优先级）：
-//   - 每个脚本在 `os.tmpdir()` 下建独立临时根；`USERPROFILE` 指到它的 `home`，
-//     于是 ConfigService.configDir / 数据库 / 日志 / 锁全落在临时目录，
-//     **绝不触碰用户真实 `~/.aliasagent` 的 db/config/core.lock**；
+//   - 每个脚本在 ALIASAGENT_TEST_PARENT 或系统临时目录下创建独立 test 根。
+//     核心收到已经分配的 ALIASAGENT_DATA_ROOT，配置、数据库、日志和锁都写入该根。
 //   - 端口用 `--port 0` 交回 OS 分配（不碰用户正在跑的 16705）；
 //   - 进程只由本脚本启动并按 PID 关闭；不按镜像名杀进程。
 //
@@ -16,6 +15,7 @@
 //
 // 依赖：Node >= 22.5（`node:sqlite`）。不可用时给出可归因错误，不静默跳过。
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -132,7 +132,7 @@ export function writeTempConfig(configDir, { port = 0, providerBaseUrl = 'http:/
 }
 
 /**
- * 在临时 USERPROFILE 下起一个真实核心，返回访问地址与隔离路径。
+ * 在独立 test 环境下起一个真实核心，返回访问地址与隔离路径。
  *
  * 核心的 stdout/stderr 重定向到临时日志文件（不用管道：管道在受限执行环境下会被拒）。
  */
@@ -143,17 +143,36 @@ export async function startRealCore({
   // 不需要模型时也不会误连外网）。需要假模型端点的脚本先起端点，再把地址传进来。
   providerBaseUrl = 'http://127.0.0.1:1',
 } = {}) {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), tempPrefix));
-  const home = path.join(tempRoot, 'home');
-  const configDir = path.join(home, '.aliasagent');
+  const testParent = process.env.ALIASAGENT_TEST_PARENT ?? os.tmpdir();
+  if (!path.isAbsolute(testParent)) throw new Error('Test parent must be absolute');
+  const parent = fs.realpathSync.native(testParent);
+  for (const name of ['.aliasagent', '.aliasagent-dev']) {
+    const candidate = path.join(os.homedir(), name);
+    const protectedRoot = fs.existsSync(candidate)
+      ? fs.realpathSync.native(candidate)
+      : candidate;
+    const includes = (outer, inner) => {
+      const relative = path.relative(outer, inner);
+      return relative === '' || (!path.isAbsolute(relative) &&
+        relative !== '..' && !relative.startsWith(`..${path.sep}`));
+    };
+    if (includes(parent, protectedRoot) || includes(protectedRoot, parent)) {
+      throw new Error('Test parent overlaps a persistent data root');
+    }
+  }
+  const launchId = randomUUID();
+  const dart = findDart();
+  const tempRoot = fs.mkdtempSync(path.join(parent, tempPrefix));
+  const configDir = path.join(tempRoot, 'data');
   fs.mkdirSync(configDir, { recursive: true });
   const configPath = writeTempConfig(configDir, { providerBaseUrl });
   const logPath = path.join(tempRoot, 'core.log');
   const outFd = fs.openSync(logPath, 'w');
-  const dart = findDart();
   const args = [
     'run',
     'bin/alias_agent_core.dart',
+    '--profile',
+    'test',
     '--config',
     configPath,
     '--lock',
@@ -166,48 +185,59 @@ export async function startRealCore({
   const child = spawn(dart, args, {
     cwd: REPO_ROOT,
     env: {
-      ...process.env,
-      USERPROFILE: home,
-      HOMEDRIVE: path.parse(home).root.replace(/\\$/, ''),
-      HOMEPATH: home.slice(path.parse(home).root.length - 1),
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+        !/key|token|secret|credential|password|codex_home|^git_config_|^aliasagent_/i.test(key))),
+      ALIASAGENT_PROFILE: 'test',
+      ALIASAGENT_DATA_ROOT: configDir,
+      ALIASAGENT_LAUNCH_ID: launchId,
     },
     stdio: ['ignore', outFd, outFd],
     windowsHide: true,
   });
   fs.closeSync(outFd);
 
-  const failWithLog = (reason) => {
+  let spawnError;
+  child.on('error', (error) => { spawnError = error; });
+  const removeRun = () => fs.rmSync(tempRoot, {
+    recursive: true, force: true, maxRetries: 5, retryDelay: 100,
+  });
+  const failWithLog = async (reason) => {
     const output = tail(readText(logPath));
-    try {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
       child.kill();
-    } catch {
-      // 已退出。
+      await waitFor(() => child.exitCode !== null || child.signalCode !== null,
+        '核心进程被终止', 10000);
     }
+    removeRun();
     throw new Error(`${reason}\n--- 核心日志（尾部）---\n${output}`);
   };
 
   let match = null;
   const deadline = Date.now() + startupTimeoutMs;
   while (Date.now() < deadline) {
+    if (spawnError) await failWithLog(`核心启动失败（${spawnError.message}）`);
     if (child.exitCode !== null) {
-      failWithLog(`核心启动即退出（code=${child.exitCode}）`);
+      await failWithLog(`核心启动即退出（code=${child.exitCode}）`);
     }
     const text = readText(logPath);
     match = /URL:\s+(http:\/\/127\.0\.0\.1:\d+)/.exec(text);
     if (match) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  if (!match) failWithLog(`等待核心回显 URL 超时（${startupTimeoutMs}ms）`);
+  if (!match) await failWithLog(`等待核心回显 URL 超时（${startupTimeoutMs}ms）`);
   const url = match[1];
   const wsUrl = `${url.replace(/^http/, 'ws')}/ws`;
   const dbPath = path.join(configDir, 'aliasagent.db');
-  await waitFor(() => fs.existsSync(dbPath), '核心打开临时数据库', 30000);
+  if (!fs.existsSync(dbPath)) await failWithLog('核心没有打开临时数据库');
 
   const stop = async () => {
     try {
       const rpc = await Rpc.connect(wsUrl, 3000);
       try {
-        await rpc.request('core.shutdown');
+        const ping = await rpc.request('core.ping');
+        if (ping.launchId === launchId && child.exitCode === null) {
+          await rpc.request('core.shutdown');
+        }
       } finally {
         rpc.close();
       }
@@ -224,15 +254,10 @@ export async function startRealCore({
       }
       await waitFor(() => child.exitCode !== null, '核心进程被终止', 10000, 100).catch(() => {});
     }
-    // 临时目录可能被核心占用片刻：删不掉不影响断言（不删用户数据，只删本脚本的临时根）。
-    try {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-    } catch {
-      // 忽略 Windows 文件锁。
-    }
+    removeRun();
   };
 
-  return { tempRoot, home, configDir, configPath, dbPath, logPath, url, wsUrl, child, stop };
+  return { tempRoot, configDir, configPath, dbPath, logPath, url, wsUrl, child, stop };
 }
 
 /** 最小 WS JSON-RPC 客户端（脚本自己触发事件 / 停机用；页面另有一条连接）。 */

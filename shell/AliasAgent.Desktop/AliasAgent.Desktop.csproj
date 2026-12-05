@@ -16,6 +16,10 @@
     <ApplicationIcon>..\..\assets\brand\alias-agent-icon.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <ItemGroup Condition="'$(AliasAgentReleaseLayout)' == 'true'">
+    <AssemblyMetadata Include="AliasAgentReleaseLayout" Value="true" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- 托盘 / 窗口图标从程序集内嵌资源读（自包含发布不依赖盘上文件）；LogicalName
          是 AppIcon.cs 的唯一资源名，改名要两边一起改。 -->

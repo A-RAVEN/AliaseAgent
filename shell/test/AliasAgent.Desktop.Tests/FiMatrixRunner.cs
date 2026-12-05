@@ -37,7 +37,7 @@ public sealed class FiEvidence
 /// 互不掩盖），11.6 把五类全跑一遍做汇总断言（**不依赖其它用例的执行顺序** —— 汇总
 /// 断言自己产出证据，才叫「防矩阵名存实亡」）。
 ///
-/// 所有用例都用临时 config / 临时 USERPROFILE / 临时 lock / 临时事件包根目录：
+/// 所有用例都用临时 config / test 数据根 / 临时 lock / 临时事件包根目录：
 /// 一个字节都不落到用户真实 `~/.aliasagent`。
 /// </summary>
 public static class FiMatrixRunner
@@ -59,20 +59,10 @@ public static class FiMatrixRunner
         return port;
     }
 
-    /// <summary>
-    /// FI 用的健康路径：核心按 `USERPROFILE/.aliasagent` 解析输出目录（`ConfigService.configDir`），
-    /// 所以临时根目录下**真正的现场**是 `&lt;root&gt;/.aliasagent`（不是 `&lt;root&gt;` 本身）。
-    /// 搞错这一层会让「心跳文件缺失」看起来像假死证据，实际只是路径没对上。
-    /// </summary>
-    public static CoreHealthPaths HealthPathsFor(string root) =>
-        CoreHealthPaths.ForConfigDir(Path.Combine(root, ".aliasagent"));
+    /// <summary>FI 使用本次运行专属 test 数据根中的健康路径。</summary>
+    public static CoreHealthPaths HealthPathsFor(string root) => CoreHealthPaths.ForConfigDir(root);
 
-    /// <summary>
-    /// 起一个**真核心**（`dart run bin/alias_agent_core.dart`），并等到 `core.ping` 就绪。
-    ///
-    /// 环境隔离：`USERPROFILE`/`HOME` 指向临时根 ⇒ 核心的心跳 / VM service URI / 数据库 /
-    /// 锁全落在临时目录；`--lock` 也显式给临时路径。
-    /// </summary>
+    /// <summary>启动隔离的 test 核心并确认 core.ping 来自本次启动。</summary>
     public static async Task<(CoreLauncher Launcher, int Port, List<string> Logs)> StartRealCoreAsync(
         string root,
         string configJson,
@@ -87,10 +77,13 @@ public static class FiMatrixRunner
         File.WriteAllText(configPath, configJson);
         var lockPath = Path.Combine(root, "core.lock");
         var chosenPort = port ?? GrabFreePort();
+        var launchId = RuntimeProfile.NewLaunchId();
         var environment = new Dictionary<string, string>
         {
-            ["USERPROFILE"] = root,
-            ["HOME"] = root,
+            ["ALIASAGENT_PROFILE"] = "test",
+            ["ALIASAGENT_DATA_ROOT"] = root,
+            ["ALIASAGENT_LAUNCH_ID"] = launchId,
+            ["ALIASAGENT_PROGRAM_ROOT"] = string.Empty,
         };
         var command = CoreCommandBuilder.Build(
             dart, repoRoot, chosenPort, configPath, environment, lockPath, enableVmService);
@@ -102,7 +95,7 @@ public static class FiMatrixRunner
                 lock (logs) logs.Add(line);
                 log(line);
             },
-            gracefulStop: new WebSocketCoreShutdownSender(line => log(line)).RequestShutdownAsync,
+            gracefulStop: new WebSocketCoreShutdownSender(line => log(line), launchId).RequestShutdownAsync,
             gracefulStopTimeout: TimeSpan.FromMilliseconds(1200),
             killTimeout: TimeSpan.FromMilliseconds(8000),
             drain: drain);
@@ -113,7 +106,7 @@ public static class FiMatrixRunner
         {
             lock (logs) logs.Add(line);
             log(line);
-        }, retryIntervalMs: 500, perAttemptTimeoutMs: 5000, totalBudgetMs: 120_000);
+        }, retryIntervalMs: 500, perAttemptTimeoutMs: 5000, totalBudgetMs: 120_000, expectedLaunchId: launchId);
         var ready = await probe.WaitUntilReadyAsync(chosenPort);
         if (!ready)
         {
@@ -244,13 +237,6 @@ public static class FiMatrixRunner
         var healthConfig = CoreHealthConfig.Load(configPath, log);
         var paths = HealthPathsFor(root);
 
-        var repoRoot = new RepoRootLocator().Locate();
-        var dart = new DartExecutableResolver().Resolve();
-        var lockPath = Path.Combine(root, "core.lock");
-        var environment = new Dictionary<string, string> { ["USERPROFILE"] = root, ["HOME"] = root };
-        var command = CoreCommandBuilder.Build(
-            dart, repoRoot, GrabFreePort(), configPath, environment, lockPath);
-
         var logs = new List<string>();
         // 用 ping.exe 当核心替身：验的是真实的 Process.Exited → UnexpectedExit 链路。
         var fakeCommand = new CoreCommand
@@ -259,7 +245,7 @@ public static class FiMatrixRunner
             ArgumentList = new[] { "-n", "120", "127.0.0.1" },
             WorkingDirectory = Path.GetTempPath(),
             PreviewText = "ping.exe -n 120 127.0.0.1（FI-A 核心替身）",
-            Port = command.Port,
+            Port = GrabFreePort(),
         };
         var launcher = new CoreLauncher(fakeCommand, line =>
         {
@@ -280,7 +266,7 @@ public static class FiMatrixRunner
             {
                 Category = CoreHealthText.CategoryStalled,
                 CorePid = process.Id,
-                CorePort = command.Port,
+                CorePort = fakeCommand.Port,
                 ConsecutivePingFailures = 1,
                 PingFailuresThreshold = healthConfig.PingFailures,
                 Heartbeat = HeartbeatReading.FromFile(paths.HeartbeatPath),
@@ -303,7 +289,7 @@ public static class FiMatrixRunner
             log,
             coreStartedAt: () => launcher.Process?.StartTime);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var loopTask = loop.RunAsync(() => command.Port, (_, token) =>
+        var loopTask = loop.RunAsync(() => fakeCommand.Port, (_, token) =>
         {
             Interlocked.Increment(ref judgeCount);
             return supervisor.HandleJudgedAsync(token);

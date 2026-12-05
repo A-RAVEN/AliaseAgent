@@ -1,3 +1,4 @@
+#include "runtime_paths.h"
 #include "skill_tool.h"
 
 #include <algorithm>
@@ -29,20 +30,6 @@ namespace {
 /// 测试注入的技能根（空串 = 用缺省 `<主目录>/.aliasagent/skills`）。
 std::string g_root_override;
 
-/// 主目录解析：与 `spill.cpp` 的 `home_dir()` 逐字同源（Windows 取 `USERPROFILE`，
-/// 回落到 `HOMEDRIVE`，再回落到 `.`）。两侧必须算出同一个家目录，否则 Dart 扫描到
-/// 的目录与 C++ 读的目录会是两个地方。
-std::string home_dir() {
-#ifdef _WIN32
-    const char* h = std::getenv("USERPROFILE");
-    if (!h || !*h) h = std::getenv("HOMEDRIVE");
-    return (h && *h) ? std::string(h) : std::string(".");
-#else
-    const char* h = std::getenv("HOME");
-    return (h && *h) ? std::string(h) : std::string(".");
-#endif
-}
-
 /// 统一成原生分隔符（与 `spill.cpp` 同法）。
 std::string native(std::string p) {
 #ifdef _WIN32
@@ -58,7 +45,7 @@ std::string join(const std::string& dir, const std::string& name) {
 
 bool path_is_file(const std::string& path) {
 #ifdef _WIN32
-    const DWORD attr = GetFileAttributesA(path.c_str());
+    const DWORD attr = GetFileAttributesW(std::filesystem::u8path(path).c_str());
     return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
 #else
     struct stat st;
@@ -71,13 +58,9 @@ bool path_is_file(const std::string& path) {
 /// 因此 `..` 会被词汇化消解 —— 越界判定靠它，不靠字符串前缀猜。
 std::string canonical(const std::string& path) {
 #ifdef _WIN32
-    const size_t need = GetFullPathNameA(path.c_str(), 0, nullptr, nullptr);
-    if (need == 0) return std::string();
-    std::string buf(need + 1, '\0');
-    const DWORD n = GetFullPathNameA(path.c_str(), static_cast<DWORD>(buf.size()), &buf[0], nullptr);
-    if (n == 0 || n >= buf.size()) return std::string();
-    buf.resize(n);
-    return buf;
+    std::error_code ec;
+    auto full = std::filesystem::absolute(std::filesystem::u8path(path), ec);
+    return ec ? std::string() : full.lexically_normal().u8string();
 #else
     if (!path.empty() && path[0] == '/') return path;
     char cwd[4096];
@@ -121,7 +104,7 @@ bool looks_absolute(const std::string& rel) {
 }
 
 bool read_whole_file(const std::string& path, std::string* out, std::string* error) {
-    FILE* f = std::fopen(path.c_str(), "rb");
+    FILE* f = runtime_paths::open_file(path, "rb");
     if (!f) {
         *error = "打不开文件：" + path;
         return false;
@@ -158,7 +141,7 @@ bool is_delimiter_line(const std::string& raw, size_t start, size_t end) {
 
 std::string root() {
     if (!g_root_override.empty()) return native(g_root_override);
-    return native(home_dir() + "/.aliasagent/skills");
+    return native((runtime_paths::data_root() / "skills").u8string());
 }
 
 void set_root_for_tests(const std::string& path) { g_root_override = path; }

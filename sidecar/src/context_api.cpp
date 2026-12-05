@@ -131,11 +131,13 @@ const char* create_context_json(const char* name) {
   result_buffer::Slot& slot = op_slot(kSlotCreateContext);
   const std::string handle = name ? name : "";
   if (handle.empty()) {
+    LOG_ERR("create_context: empty context name");
     return slot.set(json_dump(nlohmann::json{{"ok", false},
                                              {"code", "empty_context"},
                                              {"error", "context name is empty"}}));
   }
   if (handle == "no-session" || handle.rfind("_it_", 0) == 0) {
+    LOG_ERR("create_context: reserved context name");
     return slot.set(json_dump(nlohmann::json{
         {"ok", false},
         {"code", "reserved_context"},

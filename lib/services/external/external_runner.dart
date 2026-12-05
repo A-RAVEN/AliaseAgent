@@ -193,7 +193,7 @@ class ExternalHarnessRunner implements AgentRunner {
       }
       _workspace = defaultWorkspace;
     }
-    _workspace ??= ConfigService.homeDir;
+    _workspace ??= ConfigService.workspaceDir;
     // 任务 14.2：工具执行专用 sidecar 上下文（工作区 = 当前工作区）。它只承载经桥
     // 转发的应用工具调用，不做消息投影 / 不建 LLM 上下文。
     await toolBridge?.ensureContext(_workspace!);
@@ -455,7 +455,7 @@ class ExternalHarnessRunner implements AgentRunner {
       final injection = mcpInjection;
       if (injection != null) await injection.prepare();
       final connection = await host.ensureStarted(
-        workspace: _workspace ?? ConfigService.homeDir,
+        workspace: _workspace ?? ConfigService.workspaceDir,
         extraArguments: injection?.extraArguments ?? const <String>[],
         environment: injection?.environment,
       );
@@ -474,7 +474,7 @@ class ExternalHarnessRunner implements AgentRunner {
       ).ensureThread(
         threadId: plan.threadId,
         model: config.model,
-        cwd: _workspace ?? ConfigService.homeDir,
+        cwd: _workspace ?? ConfigService.workspaceDir,
         developerInstructions: developerInstructions,
       );
       _threadId = thread.threadId;
@@ -827,7 +827,7 @@ class ExternalHarnessRunner implements AgentRunner {
     if (groupMember == null) {
       return _assembler.planForSingle(
         session: session,
-        workspace: _workspace ?? ConfigService.homeDir,
+        workspace: _workspace ?? ConfigService.workspaceDir,
         triggerMessage: triggerMessage,
         forceBootstrap: forceBootstrap,
       );
@@ -843,7 +843,7 @@ class ExternalHarnessRunner implements AgentRunner {
         createdAt: 0,
       ),
       roster: roster,
-      workspace: _workspace ?? ConfigService.homeDir,
+      workspace: _workspace ?? ConfigService.workspaceDir,
       triggerMessage: triggerMessage,
       forceBootstrap: forceBootstrap,
     );

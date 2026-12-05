@@ -1,3 +1,4 @@
+#include "runtime_paths.h"
 #include "tools.h"
 #include "context.h"
 #include "logger.h"
@@ -1452,6 +1453,7 @@ static const int SEARCH_TIMEOUT_SEC = 30;
 /// Locate the rg binary. Windows: DLL-relative + CWD-relative candidate paths
 /// (no PATH fallback — matching resolve_script_path pattern); POSIX: PATH probe.
 static std::string resolve_rg_path() {
+  if (auto file = runtime_paths::release_file("tools/rg.exe")) return *file;
 #ifdef _WIN32
   wchar_t dll_path[MAX_PATH] = {0};
   HMODULE hModule = nullptr;

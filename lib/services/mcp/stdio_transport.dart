@@ -8,6 +8,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../runtime_paths.dart';
+
 import '../logging.dart';
 import 'mcp_transport.dart';
 
@@ -243,11 +245,16 @@ class StdioMcpTransport extends McpTransport {
   /// 父环境清洗：剔除名字匹配 [kMcpSecretEnvPattern] 的变量，再合并配置里的 `env`。
   static Map<String, String> _scrubbedEnvironment(Map<String, String> extra) {
     final environment = <String, String>{};
-    for (final entry in Platform.environment.entries) {
+    final runtime = RuntimePaths.current;
+    final inherited = runtime.profile == RuntimeProfile.daily
+        ? Platform.environment
+        : runtime.subprocessEnvironment;
+    for (final entry in inherited.entries) {
       if (kMcpSecretEnvPattern.hasMatch(entry.key)) continue;
       environment[entry.key] = entry.value;
     }
     environment.addAll(extra);
+    environment.addAll(runtime.childContext);
     return environment;
   }
 

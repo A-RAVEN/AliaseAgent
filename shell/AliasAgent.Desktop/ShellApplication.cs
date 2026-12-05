@@ -24,6 +24,8 @@ internal sealed class ShellApplication : ApplicationContext
     private static readonly TimeSpan kGracefulStopTimeout = TimeSpan.FromMilliseconds(5000);
 
     private readonly DesktopOptions _options;
+    private readonly LaunchLayout? _layout;
+    private readonly RuntimeProfile? _profile;
     private readonly SingleInstance _singleInstance;
     private readonly ShellLogger _logger;
     private readonly ShellStateMachine _state;
@@ -74,6 +76,14 @@ internal sealed class ShellApplication : ApplicationContext
     public ShellApplication(DesktopOptions options, SingleInstance singleInstance, ShellLogger logger)
         : this(options, singleInstance, logger, startupOverride: null, startupFailureDialog: null)
     {
+    }
+
+    internal ShellApplication(DesktopOptions options, SingleInstance singleInstance, ShellLogger logger,
+        LaunchLayout layout, RuntimeProfile profile)
+        : this(options, singleInstance, logger, startupOverride: null, startupFailureDialog: null)
+    {
+        _layout = layout;
+        _profile = profile;
     }
 
     /// <summary>
@@ -183,27 +193,27 @@ internal sealed class ShellApplication : ApplicationContext
 
     private async Task StartupCoreAsync(StartupMode mode)
     {
-        // ① 解析仓库根（显式 --repo-root 优先）。
-        string repoRoot;
+        LaunchLayout layout;
+        RuntimeProfile? fallbackProfile = null;
         try
         {
-            repoRoot = _options.RepoRoot ?? new RepoRootLocator().Locate();
+            layout = _layout ?? LaunchLayout.Resolve(_options);
+            if (_profile == null) fallbackProfile = RuntimeProfile.Resolve(_options, layout);
         }
-        catch (RepoRootNotFoundException e)
+        catch (Exception e) when (e is DesktopOptionException or RepoRootNotFoundException)
         {
-            Log($"[shell] 仓库根定位失败：{e.Message}");
-            await FailStartupAsync(mode, "启动失败：找不到仓库根", e.Message, includeCoreDetails: false)
+            await FailStartupAsync(mode, "启动失败：环境不满足", e.Message, includeCoreDetails: false)
                 .ConfigureAwait(true);
             return;
         }
 
-        Log($"[shell] 仓库根={repoRoot}");
+        using var fallbackLifetime = fallbackProfile;
+        var profile = _profile ?? fallbackProfile!;
+        Log($"[shell] 环境={profile.Name} 数据目录={profile.DataRoot} 程序目录={layout.Root}");
 
-        // ② 端口（--port > 配置 core.port > 默认）；配置那一级的回落日志由 resolver 写。
-        var configPath = _options.ConfigPath ?? ShellPaths.ConfigPath;
-        var resolver = new CorePortResolver(Log);
-        var configuredPort = resolver.Resolve(configPath);
-        _port = _options.CliPort ?? configuredPort;
+        var configPath = profile.ConfigPath;
+        var resolver = new CorePortResolver(Log, profile.DefaultPort);
+        _port = _options.CliPort ?? resolver.Resolve(configPath);
         Log($"[shell] 端口={_port}（来源：{(_options.CliPort.HasValue ? "--port 显式参数" : "配置/默认")}；" +
             $"配置文件={configPath}）");
 
@@ -216,30 +226,17 @@ internal sealed class ShellApplication : ApplicationContext
             $"autoRestart={_healthConfig.AutoRestart} cooldown={_healthConfig.AutoRestartCooldownMs}ms " +
             $"vmService={_healthConfig.VmService} debugHooks={_healthConfig.DebugHooks}");
 
-        // ③ 预检：web 产物、dart、仓库根。缺一项都不继续（否则窗口里只有 503 文本）。
-        DartExecutable? dart = null;
-        string? dartError = null;
+        CoreCommand command;
+        var launchId = RuntimeProfile.NewLaunchId();
         try
         {
-            dart = new DartExecutableResolver().Resolve();
+            command = layout.BuildCommand(profile, _port, launchId, _healthConfig.VmService);
+            CorePortResolver.EnsureAvailable(_port);
         }
-        catch (DartNotFoundException e)
+        catch (Exception e) when (e is DesktopOptionException or DartNotFoundException
+                                       or CoreCommandException or System.Net.Sockets.SocketException)
         {
-            dartError = e.Message;
-            Log($"[shell] dart 解析失败：{e.Message}");
-        }
-
-        var preflight = new Preflight().Check(new PreflightInputs
-        {
-            RepoRoot = repoRoot,
-            Dart = dart,
-            DartError = dartError,
-        });
-        if (!preflight.Ok)
-        {
-            var message = string.Join("\n\n", preflight.Problems);
-            Log($"[shell] 预检失败：{message}");
-            await FailStartupAsync(mode, "启动失败：环境不满足", message, includeCoreDetails: false)
+            await FailStartupAsync(mode, "启动失败：环境不满足", e.Message, includeCoreDetails: false)
                 .ConfigureAwait(true);
             return;
         }
@@ -250,9 +247,7 @@ internal sealed class ShellApplication : ApplicationContext
         RefreshTrayMenu();
 
         // ⑤ 起核心子进程（带 VM service：假死时才有第 3 级证据；配置可关）。
-        var command = CoreCommandBuilder.Build(dart!, repoRoot, _port, configPath,
-            enableVmService: _healthConfig.VmService);
-        var shutdownSender = new WebSocketCoreShutdownSender(Log);
+        var shutdownSender = new WebSocketCoreShutdownSender(Log, launchId);
         var launcher = new CoreLauncher(
             command,
             Log,
@@ -282,17 +277,16 @@ internal sealed class ShellApplication : ApplicationContext
         RefreshTrayMenu();
 
         // ⑥ 就绪探测与「子进程已退出」同时监听，先到者决定结果。
-        var exitTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnExit(int code) => exitTcs.TrySetResult(code);
-        _launcher.UnexpectedExit += OnExit;
-        var probe = new CoreReadinessProbe(Log);
-        var readyTask = probe.WaitUntilReadyAsync(_port, _cts.Token);
-        var first = await Task.WhenAny(readyTask, exitTcs.Task).ConfigureAwait(true);
-        _launcher.UnexpectedExit -= OnExit;
+        using var readinessLifetime = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        var exitTask = process.WaitForExitAsync(readinessLifetime.Token);
+        var probe = new CoreReadinessProbe(Log, expectedLaunchId: launchId);
+        var readyTask = probe.WaitUntilReadyAsync(_port, readinessLifetime.Token);
+        await Task.WhenAny(readyTask, exitTask).ConfigureAwait(true);
+        await readinessLifetime.CancelAsync().ConfigureAwait(true);
 
-        if (first == exitTcs.Task)
+        if (process.HasExited)
         {
-            var exitCode = await exitTcs.Task.ConfigureAwait(true);
+            var exitCode = process.ExitCode;
             var lastLine = _launcher.LastOutputLine ?? "(无输出)";
             Log($"[shell] 核心在就绪前退出（exit={exitCode}）：{lastLine}");
             await FailStartupAsync(
@@ -300,7 +294,7 @@ internal sealed class ShellApplication : ApplicationContext
                 "启动失败：核心在就绪前退出",
                 $"核心进程退出码 {exitCode}。\n最后一行输出：{lastLine}\n" +
                 $"日志：{_logger.LogPath}\n\n常见原因：已有核心在运行（单实例锁被占）、" +
-                $"端口 {_port} 被占用、或配置损坏。",
+                $"端口 {_port} 被占用（请调整 core.port 或 --port）、或配置损坏。",
                 includeCoreDetails: true).ConfigureAwait(true);
             return;
         }
@@ -322,7 +316,7 @@ internal sealed class ShellApplication : ApplicationContext
             await FailStartupAsync(
                 mode,
                 "启动失败：核心没有就绪",
-                $"核心在 {CoreReadinessProbe.TotalBudgetMs} 毫秒内没有响应 core.ping。\n" +
+                $"core.ping 未确认此核心（端口冲突或未在 {CoreReadinessProbe.TotalBudgetMs} 毫秒内应答）。\n" +
                 $"端口：{_port}\n日志：{_logger.LogPath}",
                 includeCoreDetails: true).ConfigureAwait(true);
             return;
@@ -334,8 +328,7 @@ internal sealed class ShellApplication : ApplicationContext
             return;
         }
 
-        // ⑧ 第一实例：把 pid 写进命名共享内存 + 后台等「打开窗口」事件。
-        _singleInstance.WriteOwnPid(Environment.ProcessId);
+        // ⑧ 开始处理启动期间排队及后续的「打开窗口」事件。
         StartSecondInstanceWatcher();
         Log("[shell] 启动完成：窗口已显示");
     }
@@ -409,7 +402,7 @@ internal sealed class ShellApplication : ApplicationContext
         }
 
         // 运行态：窗口已就绪，把「核心非预期退出」永久接到 UI 线程的崩溃处理（任务 6.1b）。
-        // 启动期的临时 OnExit 已在上面解绑；从这一刻起核心再退出就是崩溃，不是启动失败。
+        // 就绪阶段的退出监听已结束；从这一刻起核心退出进入运行期崩溃处理。
         AttachCoreCrashHandler(launcher);
 
         // 6.1c：窗口显示后必须刷新托盘菜单。最后一次刷新停在 `CoreProcessStarted`
@@ -442,7 +435,7 @@ internal sealed class ShellApplication : ApplicationContext
         }
 
         _watchdog = new CoreHealthWatchdog(_healthConfig, Log);
-        var ping = new CorePingClient(Log);
+        var ping = new CorePingClient(Log, () => _launcher?.Command.LaunchId);
         var loop = new CoreHealthWatchdogLoop(
             _healthConfig,
             _watchdog,

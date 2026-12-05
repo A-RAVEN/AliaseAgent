@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:alias_agent/services/spill_paths.dart' as paths;
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alias_agent/main.dart';
@@ -24,8 +26,7 @@ void main() {
   /// 本文件的会话名。**必须传**：不传就会落到真实的 `no-session` 目录，
   /// 于是每跑一次测试就往用户主目录里留一堆 spill 文件（tasks 10.2）。
   const testSession = 'it-envelope';
-  final spillRoot = Directory('${Platform.environment['USERPROFILE']}'
-      '${Platform.pathSeparator}.aliasagent${Platform.pathSeparator}spill');
+  final spillRoot = Directory(paths.spillRoot());
   int noSessionFilesBefore = 0;
 
   setUpAll(() async {

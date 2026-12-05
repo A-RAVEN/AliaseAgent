@@ -1,3 +1,4 @@
+#include "test_utils/api_key_loader.h"
 #include <catch2/catch_all.hpp>
 #include "mock_server.h"
 #include "search_provider.h"
@@ -1821,26 +1822,8 @@ static void inject_live_config() {
   // 产品默认地址见 sidecar/src/kimi_search.h 的 `base_url_` 缺省值。
   kimi->set_base_url("https://api.moonshot.cn/v1/chat/completions");
 
-  std::string config_path;
-#ifdef _WIN32
-  const char* userprofile = std::getenv("USERPROFILE");
-  if (userprofile) config_path = std::string(userprofile) + "\\.aliasagent\\config.json";
-#else
-  const char* home = std::getenv("HOME");
-  if (home) config_path = std::string(home) + "/.aliasagent/config.json";
-#endif
-
-  if (config_path.empty()) return;
-
-  std::ifstream f(config_path);
-  if (!f.is_open()) return;
-
-  std::ostringstream ss;
-  ss << f.rdbuf();
-  std::string raw = ss.str();
-
   try {
-    auto config = json::parse(raw);
+    auto config = ApiKeyLoader::load_config();
     if (!config.contains("search")) return;
     auto& search = config["search"];
 

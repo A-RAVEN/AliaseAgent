@@ -26,9 +26,11 @@ public sealed class CoreCommand
     public required int Port { get; init; }
 
     /// <summary>
-    /// 额外的子进程环境变量（自检把 `USERPROFILE` 指向临时目录，保证不碰用户数据）。
+    /// 传给子进程的运行环境，包括 profile、数据目录和启动标识。
     /// </summary>
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
+
+    internal string? LaunchId => Environment?.GetValueOrDefault("ALIASAGENT_LAUNCH_ID");
 }
 
 /// <summary>
@@ -319,7 +321,10 @@ public sealed class CoreLauncher
         {
             foreach (var pair in Command.Environment)
             {
-                startInfo.Environment[pair.Key] = pair.Value;
+                if (pair.Key == "ALIASAGENT_PROGRAM_ROOT" && pair.Value.Length == 0)
+                    startInfo.Environment.Remove(pair.Key);
+                else
+                    startInfo.Environment[pair.Key] = pair.Value;
             }
         }
 

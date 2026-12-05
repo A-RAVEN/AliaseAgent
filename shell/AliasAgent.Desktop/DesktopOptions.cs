@@ -18,6 +18,7 @@ public sealed class DesktopOptions
     /// `shell/**/*.cs`，别处再写一个同样的数字即红。数字出处见 design 附录 B。
     /// </summary>
     public const int DefaultCorePort = 16705;
+    public const int DevCorePort = 16706;
 
     /// <summary>合法端口下界（TCP 端口域）。</summary>
     public const int MinPort = 1;
@@ -26,6 +27,10 @@ public sealed class DesktopOptions
     public const int MaxPort = 65535;
 
     /// <summary>`--config`：配置文件路径；null = 核心自己用产品默认路径。</summary>
+    public string? Profile { get; private init; }
+
+    public string? DataRoot { get; private init; }
+
     public string? ConfigPath { get; private init; }
 
     /// <summary>`--port`：显式端口；null = 按配置 / 默认算（0 不允许出现在这里）。</summary>
@@ -47,7 +52,9 @@ public sealed class DesktopOptions
         用法：AliasAgent.Desktop.exe [选项]
 
         选项：
-          --config <path>    指定配置文件（默认 ~/.aliasagent/config.json）
+          --profile <name>   daily、dev 或 test（发布默认 daily，源码默认 dev）
+          --data-root <path> test 专用：绝对路径，作为本次独立目录的父目录
+          --config <path>    指定配置文件（默认当前环境目录下的 config.json；dev/test 要求绝对路径）
           --port <n>         显式端口（1–65535）。0 仅核心调试可用，壳不接受
           --repo-root <path> 指定仓库根（默认从可执行文件目录向上找 pubspec.yaml）
           --selftest         无窗口自检：起核心 → core.ping → 静态页 → 停机（不开窗、不建托盘）
@@ -59,6 +66,8 @@ public sealed class DesktopOptions
     /// </summary>
     public static DesktopOptions Parse(string[] args)
     {
+        string? profile = null;
+        string? dataRoot = null;
         string? configPath = null;
         int? cliPort = null;
         string? repoRoot = null;
@@ -81,6 +90,14 @@ public sealed class DesktopOptions
 
             switch (arg)
             {
+                case "--profile":
+                    profile = TakeValue();
+                    if (profile is not ("daily" or "dev" or "test"))
+                        throw new DesktopOptionException($"未知环境：{profile}。请选择 daily、dev 或 test。");
+                    break;
+                case "--data-root":
+                    dataRoot = TakeValue();
+                    break;
                 case "--config":
                     configPath = TakeValue();
                     break;
@@ -104,6 +121,8 @@ public sealed class DesktopOptions
 
         return new DesktopOptions
         {
+            Profile = profile,
+            DataRoot = dataRoot,
             ConfigPath = configPath,
             CliPort = cliPort,
             RepoRoot = repoRoot,

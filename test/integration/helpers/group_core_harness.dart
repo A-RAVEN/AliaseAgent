@@ -239,9 +239,9 @@ class GroupCoreHarness {
     } catch (_) {}
   }
 
-  /// 用户真实目录基线（这条装置也验隔离）。
+  /// 本次测试日常目录哨兵基线。
   static Map<String, Object?> realUserDirFingerprint() {
-    final dir = ConfigService.configDir;
+    final dir = '${ConfigService.configDir}${Platform.pathSeparator}daily-canary';
     final out = <String, Object?>{};
     for (final name in ['aliasagent.db', 'config.json', 'core.lock']) {
       final file = File('$dir${Platform.pathSeparator}$name');

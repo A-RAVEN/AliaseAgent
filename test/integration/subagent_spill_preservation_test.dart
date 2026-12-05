@@ -8,6 +8,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:alias_agent/services/spill_paths.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alias_agent/services/sidecar_bridge.dart';
@@ -17,12 +19,8 @@ void main() {
     final bridge = SidecarBridge.instance;
     const parentHandle = 'it-subagent-spill-parent';
     const childHandle = 'it-subagent-spill-child';
-    final home = Platform.environment['USERPROFILE'] ??
-        Platform.environment['HOME'] ??
-        '';
-    expect(home.isNotEmpty, isTrue, reason: '拿不到用户主目录就没法定位 spill 根');
-    final parentSpillDir = Directory('$home/.aliasagent/spill/$parentHandle');
-    final childSpillDir = Directory('$home/.aliasagent/spill/$childHandle');
+    final parentSpillDir = Directory('${spillRoot()}/$parentHandle');
+    final childSpillDir = Directory('${spillRoot()}/$childHandle');
     final parentWs = Directory.systemTemp.createTempSync('spill_parent_');
     final childWs = Directory.systemTemp.createTempSync('spill_child_');
 

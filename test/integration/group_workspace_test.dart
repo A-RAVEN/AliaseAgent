@@ -3,7 +3,7 @@
 //
 // 三条路径断言：
 //   ① `group.create` 带 workspace ⇒ 组上下文的工作区就是它；
-//   ② 不带 workspace ⇒ 复用产品既有缺省（`ConfigService.homeDir`，不发明第二个缺省）；
+//   ② 不带 workspace ⇒ 复用产品既有缺省（`ConfigService.workspaceDir`，不发明第二个缺省）；
 //   ③ 成员创建经 `sidecar.getWorkspace(groupId)` **继承**组工作区（走生产路径，
 //      不靠夹具手工 setWorkspace）。
 // 5.8：两个成员的上下文工作区逐字相同，真实临时目录里的文件两边读到同一内容。
@@ -65,11 +65,11 @@ void main() {
     final group = await harness.groups.createGroup(title: '缺省工作区');
     final ensureCall = harness.support.sidecar.ensureContextDefaultWorkspaces.last;
     // ignore: avoid_print
-    print('[OBS] 缺省工作区=$ensureCall ConfigService.homeDir=${ConfigService.homeDir}');
-    expect(ensureCall, ConfigService.homeDir,
+    print('[OBS] 缺省工作区=$ensureCall ConfigService.workspaceDir=${ConfigService.workspaceDir}');
+    expect(ensureCall, ConfigService.workspaceDir,
         reason: '缺省必须复用 Agent.ensureContext 的既有口径，不发明第二个缺省值');
     expect(harness.support.sidecar.getWorkspace(group.id).workspace,
-        ConfigService.homeDir);
+        ConfigService.workspaceDir);
     await harness.dispose();
   });
 

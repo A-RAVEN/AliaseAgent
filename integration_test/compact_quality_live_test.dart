@@ -757,31 +757,10 @@ Future<void> pumpUntilReplyOrTurnDone(WidgetTester tester,
   throw TimeoutException('Conversation still streaming after ${timeoutSec}s'); // (c)
 }
 
-/// Resolve the live provider/model/apiKey (env-overridable). Null → offline.
+/// Resolve the live provider/model from the isolated fixture. Null → offline.
 ({String agentName, String providerName, String apiKey, String baseUrl,
     String model, String systemPrompt, List<String> standingRequirements})?
     _resolveLiveConfig() {
-  final overrideKey = Platform.environment['ALIASAGENT_API_KEY']?.trim();
-  final overrideBase = Platform.environment['ALIASAGENT_BASE_URL']?.trim();
-  final overrideModel = Platform.environment['ALIASAGENT_MODEL']?.trim();
-  if (overrideKey != null && overrideKey.isNotEmpty) {
-    // Strict hasCompleteConfig (TESTING.md §2.4:58): NO fallback to a default
-    // endpoint/model — api_key + base_url + model must ALL be present, else skip.
-    // An empty base_url would otherwise silently target the wrong provider.
-    if (overrideBase == null || overrideBase.isEmpty ||
-        overrideModel == null || overrideModel.isEmpty) {
-      return null;
-    }
-    return (
-      agentName: 'general',
-      providerName: 'live',
-      apiKey: overrideKey,
-      baseUrl: overrideBase,
-      model: overrideModel,
-      systemPrompt: '',
-      standingRequirements: const [],
-    );
-  }
   final result = ConfigService.load();
   if (result.status != ConfigStatus.ok || result.config == null) return null;
   final appConfig = result.config!;

@@ -487,7 +487,7 @@ class GroupService {
   // ---------------------------------------------------------------------------
 
   /// 建组：会话行（`kind = group`）+ **组上下文**（工作区来自 RPC 可选参数，缺省
-  /// 复用 `Agent.ensureContext` 的既有缺省 `ConfigService.homeDir`，不发明第二个缺省）。
+  /// 复用 `Agent.ensureContext` 的既有缺省 `ConfigService.workspaceDir`，不发明第二个缺省）。
   ///
   /// change `custom-workspace` design D4 / D6：带 `workspace` 时**先校验再建行**
   /// （绝对路径 / 存在 / 是目录），不合法抛 `GroupException('invalid_workspace', …)`
@@ -544,7 +544,7 @@ class GroupService {
   /// 返回 sidecar 的 `created` 语义：`true` = 本次新建上下文（工作区由 [workspace]
   /// 落定）；`false` = 上下文已存在（**不覆盖**已有工作区，同进程幂等）。
   ///
-  /// [workspace] 省略 / 空串 = 产品既有缺省 `ConfigService.homeDir`（不发明第二个
+  /// [workspace] 省略 / 空串 = 产品既有缺省 `ConfigService.workspaceDir`（不发明第二个
   /// 缺省）。change `custom-workspace` design D4：非空时**先校验**，不合法抛
   /// `GroupException('workspace_unavailable', …)`（不建上下文、不静默用别的目录）。
   ///
@@ -552,7 +552,7 @@ class GroupService {
   /// 否则 member.add / send 的 `on GroupException` 接不住，会变成 -32603。
   Future<bool> ensureGroupContext(String groupId, {String? workspace}) async {
     final resolvedWorkspace = (workspace == null || workspace.trim().isEmpty)
-        ? ConfigService.homeDir
+        ? ConfigService.workspaceDir
         : stripWorkspaceInput(workspace);
     final problem = workspaceProblem(resolvedWorkspace);
     if (problem != null) {

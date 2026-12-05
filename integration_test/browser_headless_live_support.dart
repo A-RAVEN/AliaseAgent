@@ -13,7 +13,7 @@
 //   - `test/live/browser_headless_live_test.dart`（无窗口跑法：`flutter test` 直接跑
 //     同一个 suite，不需要 `-d windows`）。
 //
-// 前置：`%USERPROFILE%\.aliasagent\config.json` 有完整 general provider 配置；
+// 前置：`ALIASAGENT_LIVE_CONFIG` 有完整 general provider 配置；
 //       仓库根有最新 `sidecar.dll`（先跑 scripts/sync_sidecar_dll.ps1）；
 //       本机 Playwright + Edge 可用。缺任何一项 ⇒ markTestSkipped 并写明原因。
 import 'dart:async';
@@ -53,10 +53,7 @@ void _obs(String label, Object? value) {
 String get _repoRoot => Directory.current.path;
 String get _shotPath => p.join(_repoRoot, 'test', 'live_visual', '$_shotName.jpg');
 String get _sidecarLogPath {
-  final home = Platform.environment['USERPROFILE'] ??
-      Platform.environment['HOME'] ??
-      '';
-  return p.join(home, '.aliasagent', 'logs', 'sidecar.log');
+  return p.join(ConfigService.configDir, 'logs', 'sidecar.log');
 }
 
 /// 严格的 live 配置门（与 web_core_shim_live_support 同口径）。

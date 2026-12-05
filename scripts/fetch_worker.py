@@ -19,10 +19,7 @@ def _log(msg: str) -> None:
     print(f"WORKER: {msg}", file=sys.stderr, flush=True)
 
 
-# Dump all environment variables for debugging (once per invocation)
 _log(f"python={sys.executable} cwd={os.getcwd()}")
-for _k, _v in sorted(os.environ.items()):
-    _log(f"ENV: {_k}={_v}")
 
 from crawl4ai import AsyncWebCrawler
 
@@ -41,7 +38,7 @@ async def _fetch(url: str) -> dict:
     """Fetch a URL via crawl4ai and return structured result."""
     _log("creating AsyncWebCrawler...")
     async with AsyncWebCrawler() as crawler:
-        _log(f"crawler created, fetching {url}")
+        _log("crawler created, fetching page")
         result = await crawler.arun(url)
         _log(f"fetch complete, markdown length={len(result.markdown or '')}")
         title = ""

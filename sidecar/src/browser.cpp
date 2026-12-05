@@ -1,3 +1,4 @@
+#include "runtime_paths.h"
 #include "browser.h"
 #include "context.h"
 #include "tools.h"
@@ -89,6 +90,7 @@ static void detect_python() {
 // ============================================================================
 
 static std::string resolve_script_path() {
+  if (auto file = runtime_paths::release_file("scripts/browser_worker.py")) return *file;
 #ifdef _WIN32
   char dll_path[MAX_PATH] = {0};
   HMODULE hModule = nullptr;
@@ -344,7 +346,7 @@ static bool start_worker() {
   SetHandleInformation(hStdOutRd, HANDLE_FLAG_INHERIT, 0);
   SetHandleInformation(hStdErrRd, HANDLE_FLAG_INHERIT, 0);
 
-  STARTUPINFOA si = {};
+  STARTUPINFOW si = {};
   si.cb = sizeof(si);
   si.hStdInput = hStdinRd;
   si.hStdOutput = hStdOutWr;
@@ -380,12 +382,9 @@ static bool start_worker() {
 
   std::string script = resolve_script_path();
   std::vector<std::string> worker_argv{python_bin, script};
-  std::string args = subprocess::build_command_line(worker_argv);
-  std::vector<char> cmd_buf(args.begin(), args.end());
-  cmd_buf.push_back('\0');
-
+  auto cmd_buf = subprocess::build_command_line_wide(worker_argv);
   PROCESS_INFORMATION pi = {};
-  BOOL ok = CreateProcessA(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
+  BOOL ok = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
                            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
   CloseHandle(hStdinRd);
   CloseHandle(hStdOutWr);

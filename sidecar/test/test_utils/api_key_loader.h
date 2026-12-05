@@ -1,6 +1,7 @@
 #ifndef API_KEY_LOADER_H
 #define API_KEY_LOADER_H
 
+#include "runtime_paths.h"
 #include <string>
 #include <fstream>
 #include <sstream>
@@ -13,13 +14,12 @@
 
 class ApiKeyLoader {
 public:
-  /// Load the full config.json from the user's home directory.
+  /// Load the full config.json from the explicitly selected live fixture.
   /// Returns parsed JSON, or empty object on failure.
   static nlohmann::json load_config() {
-    std::string config_path = get_config_path();
-    if (config_path.empty()) return nlohmann::json::object();
-
-    std::ifstream f(config_path);
+    const auto path = runtime_paths::environment_path("ALIASAGENT_LIVE_CONFIG");
+    if (path.empty()) return nlohmann::json::object();
+    std::ifstream f(path);
     if (!f.is_open()) return nlohmann::json::object();
 
     try {
@@ -51,16 +51,6 @@ public:
     return "";
   }
 
-private:
-  static std::string get_config_path() {
-#ifdef _WIN32
-    const char* home = getenv("USERPROFILE");
-#else
-    const char* home = getenv("HOME");
-#endif
-    if (!home) return "";
-    return std::string(home) + "/.aliasagent/config.json";
-  }
 };
 
 #endif

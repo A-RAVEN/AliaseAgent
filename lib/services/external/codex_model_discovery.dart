@@ -19,6 +19,7 @@ import '../../models/app_config.dart';
 import '../../models/model_catalog_entry.dart';
 import '../../models/provider_config.dart';
 import '../config_service.dart';
+import '../runtime_paths.dart';
 import '../logging.dart';
 import '../model_discovery_service.dart';
 import 'process_manager.dart';
@@ -80,7 +81,7 @@ class AppServerCodexModelListSource implements CodexModelListSource {
     bool includeHidden = true,
   }) async {
     final client = await manager.ensureStarted(
-      workspace: workspace ?? ConfigService.homeDir,
+      workspace: workspace ?? ConfigService.workspaceDir,
       environment: environment,
     );
     final result = await client.request(
@@ -134,7 +135,7 @@ class CodexModelDiscovery implements ProviderCatalogDiscovery {
 
   String get _resolvedCachePath =>
       modelsCachePath ??
-      p.join(ConfigService.homeDir, '.codex', 'models_cache.json');
+      p.join(RuntimePaths.current.codexHome, 'models_cache.json');
 
   @override
   Future<ModelDiscoveryReport> discover(

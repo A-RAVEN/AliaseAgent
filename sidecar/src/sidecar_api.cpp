@@ -1,3 +1,4 @@
+#include "runtime_paths.h"
 #include "sidecar_api.h"
 
 #include <cstdlib>
@@ -24,15 +25,7 @@ std::once_flag g_debug_infra_once;
 
 void ensure_log() {
   std::call_once(g_log_once, []() {
-    const char* home = nullptr;
-#ifdef _WIN32
-    home = std::getenv("USERPROFILE");
-#else
-    home = std::getenv("HOME");
-#endif
-    if (home) {
-      Logger::instance().init(std::string(home) + "/.aliasagent/logs");
-    }
+    Logger::instance().init((runtime_paths::data_root() / "logs").u8string());
   });
 }
 

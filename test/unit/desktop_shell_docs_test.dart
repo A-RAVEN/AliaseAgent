@@ -20,6 +20,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:alias_agent/core/core_cli.dart';
 import 'package:alias_agent/models/app_config.dart';
+import 'package:alias_agent/services/runtime_paths.dart';
 
 void _obs(String label, Object? value) {
   // ignore: avoid_print
@@ -123,6 +124,21 @@ void main() {
         reason: '配置键表 core.port 行必须写出默认值 $dartPort');
   });
 
+  test('发布和开发指南使用实际构建入口及两端一致的开发端口', () {
+    final document = shellDocFile.readAsStringSync();
+    final declaration = RegExp(r'DevCorePort\s*=\s*(\d+)')
+        .firstMatch(desktopOptionsFile.readAsStringSync());
+    expect(int.parse(declaration!.group(1)!), AppConfig.kDevCorePort);
+    expect(document, contains('${AppConfig.kDevCorePort}'));
+    for (final script in ['build_windows_release.ps1', 'test_windows_release.ps1']) {
+      expect(File('scripts/$script').existsSync(), isTrue);
+      expect(document, contains('./scripts/$script'));
+    }
+    expect(document, contains('.aliasagent-dev'));
+    expect(document, contains('--profile daily'));
+    expect(document, contains('backups/v'));
+  });
+
   test('16705 只允许出现在两处常量声明里（第三份字面量即红）', () {
     final portLiteral = '${AppConfig.kDefaultCorePort}';
     _obs('被守卫的字面量', portLiteral);
@@ -156,8 +172,12 @@ void main() {
         p.join(repoRoot, 'no-such-dir-for-desktop-shell-guard', 'config.json');
     final resolved = resolveCorePort(cliPort: null, configPath: missingConfig);
     _obs('resolveCorePort(configPath 不存在) ⇒', resolved);
-    expect(resolved, AppConfig.kDefaultCorePort,
-        reason: '实现里必须用同一个具名常量，不许另写一个数字');
+    expect(resolved, 0, reason: '直接 flutter test 由系统分配端口');
+    final home = {'USERPROFILE': repoRoot, 'HOME': repoRoot};
+    expect(RuntimePaths.resolve(profile: 'daily', environment: home).defaultPort,
+        AppConfig.kDefaultCorePort);
+    expect(RuntimePaths.resolve(profile: 'dev', environment: home).defaultPort,
+        AppConfig.kDevCorePort);
   });
 
   test('配置键表 core.port 行含范围 1–65535 与「非法回落」说明', () {

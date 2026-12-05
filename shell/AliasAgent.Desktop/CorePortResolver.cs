@@ -18,6 +18,26 @@ public sealed class CorePortResolver
     private readonly Action<string> _log;
     private readonly int _defaultPort;
 
+    internal static void EnsureAvailable(int port)
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port)
+        {
+            ExclusiveAddressUse = true,
+        };
+        try
+        {
+            listener.Start();
+        }
+        catch (System.Net.Sockets.SocketException e)
+        {
+            throw new DesktopOptionException($"无法绑定端口 {port}：{e.Message}。请调整 core.port 或 --port。");
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
     public CorePortResolver(Action<string> log, int defaultPort = DesktopOptions.DefaultCorePort)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));

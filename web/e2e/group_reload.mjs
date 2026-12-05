@@ -118,7 +118,7 @@ async function main() {
   let rpc = null;
   try {
     await seed(core.dbPath);
-    log('真实核心', { url: core.url, db: core.dbPath, home: core.home });
+    log('真实核心', { url: core.url, db: core.dbPath, dataRoot: core.configDir });
 
     browser = await puppeteer.launch({
       executablePath: edge,

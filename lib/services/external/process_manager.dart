@@ -13,6 +13,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../runtime_paths.dart';
+
 import '../../models/provider_config.dart';
 import '../logging.dart';
 import 'app_server_client.dart';
@@ -268,9 +270,17 @@ class AppServerProcessManager implements ExternalProcessHost {
       );
     }
     _executable = executable;
-    final arguments = <String>['app-server', ...extraArguments];
+    final runtime = RuntimePaths.current;
+    final arguments = <String>[
+      'app-server',
+      if (runtime.profile != RuntimeProfile.daily) ...[
+        '-c',
+        'cli_auth_credentials_store="file"',
+      ],
+      ...extraArguments,
+    ];
     debugPrint('[AliasAgent] app-server($label) 启动：'
-        '${executable.path} ${arguments.join(' ')}（cwd=$workspace，'
+        '${executable.path} app-server（cwd=$workspace，'
         'source=${executable.source}，version=${executable.version}）');
     Process process;
     try {
@@ -278,7 +288,11 @@ class AppServerProcessManager implements ExternalProcessHost {
         executable.path,
         arguments,
         workingDirectory: workspace,
-        environment: environment,
+        environment: {
+          ...runtime.subprocessEnvironment,
+          ...?environment,
+          ...runtime.childContext,
+        },
       );
     } catch (e) {
       throw ExternalStartupException(
@@ -327,6 +341,7 @@ class AppServerProcessManager implements ExternalProcessHost {
     String? workingDirectory,
     Map<String, String>? environment,
   }) {
+    final inherit = RuntimePaths.current.profile == RuntimeProfile.daily;
     final isBatch = Platform.isWindows &&
         (executable.toLowerCase().endsWith('.cmd') ||
             executable.toLowerCase().endsWith('.bat'));
@@ -336,6 +351,7 @@ class AppServerProcessManager implements ExternalProcessHost {
         <String>['/c', executable, ...arguments],
         workingDirectory: workingDirectory,
         environment: environment,
+        includeParentEnvironment: inherit,
       );
     }
     return Process.start(
@@ -343,6 +359,7 @@ class AppServerProcessManager implements ExternalProcessHost {
       arguments,
       workingDirectory: workingDirectory,
       environment: environment,
+      includeParentEnvironment: inherit,
     );
   }
 
