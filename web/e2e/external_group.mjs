@@ -42,8 +42,7 @@ const TEMPLATE = 'codex-e2e-template';
 const MEMBER_NAME = '外部成员';
 
 async function click(page, testId) {
-  await page.waitForSelector(`[data-testid="${testId}"]`, { timeout: 20000 });
-  await page.click(`[data-testid="${testId}"]`);
+  await page.locator(`[data-testid="${testId}"]`).setTimeout(20000).click();
 }
 
 async function typeInto(page, testId, text) {

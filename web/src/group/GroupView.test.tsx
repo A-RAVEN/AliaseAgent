@@ -6,7 +6,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { GroupView } from './GroupView';
+import { GroupView, type GroupViewProps } from './GroupView';
+import { mergeGroupActivities, type GroupActivity } from './activity';
+import { mergeMemberToolEvent, removePersistedMemberTools } from './memberPrivate';
 import type { Message, GroupMemberSummary, GroupSummary, CoreClient } from '../protocol';
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
 
@@ -79,6 +81,10 @@ function pressComposingEnter(element: Element) {
 function renderGroup(options: {
   members: GroupMemberSummary[];
   timeline?: GroupTimelineItem[];
+  activities?: GroupActivity[];
+  chain?: GroupViewProps['chain'];
+  hasEarlier?: boolean;
+  onLoadEarlier?: () => void;
   lanes?: GroupLane[];
   snapshots?: Record<string, MemberSnapshotState>;
   onError?: (message: string) => void;
@@ -94,30 +100,33 @@ function renderGroup(options: {
   const snapshots: Record<string, MemberSnapshotState> =
     options.snapshots ??
     Object.fromEntries(options.members.map((entry) => [entry.id, readySnapshot]));
-  render(
+  const view = (changes: Partial<GroupViewProps> = {}) => (
     <GroupView
       client={client}
       group={groupOf(options.members)}
       members={options.members}
       timeline={options.timeline ?? []}
+      activities={options.activities}
       lanes={options.lanes ?? []}
       snapshots={snapshots}
       templates={['general']}
       thinkingEfforts={['high']}
       toolNames={['read_file', 'group_react']}
       streamingMembers={[]}
-      chain={null}
+      chain={options.chain ?? null}
       chainCompletedTick={0}
-      hasEarlier={false}
+      hasEarlier={options.hasEarlier ?? false}
       loadingEarlier={false}
       error={null}
-      onLoadEarlier={() => {}}
+      onLoadEarlier={options.onLoadEarlier ?? (() => {})}
       onReload={onReload}
       onReloadMemberSnapshot={() => {}}
       onError={onError}
-    />,
+      {...changes}
+    />
   );
-  return { onReload, onError, client };
+  const { rerender } = render(view());
+  return { onReload, onError, client, update: (changes: Partial<GroupViewProps>) => rerender(view(changes)) };
 }
 
 describe('GroupView：群输入手势与输入法', () => {
@@ -250,6 +259,7 @@ describe('GroupView：成员私有工具详情与隐私', () => {
     fireEvent.click(screen.getByTestId('group-tab-members'));
     fireEvent.click(screen.getByTestId('member-select-mem-a'));
     const laneA = screen.getByTestId('member-private-section');
+    fireEvent.click(within(laneA).getByTestId('tool-group-toggle'));
     expect(within(laneA).getByText('read_file')).toBeTruthy();
     expect(within(laneA).queryByText('group_react')).toBeNull();
     const rowsA = screen.getAllByTestId('member-private-row');
@@ -264,6 +274,7 @@ describe('GroupView：成员私有工具详情与隐私', () => {
 
     fireEvent.click(screen.getByTestId('member-select-mem-b'));
     const laneB = screen.getByTestId('member-private-section');
+    fireEvent.click(within(laneB).getByTestId('tool-group-toggle'));
     expect(within(laneB).getByText('group_react')).toBeTruthy();
     expect(within(laneB).queryByText('read_file')).toBeNull();
     const rowsB = screen.getAllByTestId('member-private-row');
@@ -280,4 +291,286 @@ describe('GroupView：成员私有工具详情与隐私', () => {
     expect(timelineText).not.toContain('read_file');
     expect(timelineText).not.toContain('group_react');
   });
+});
+
+describe('GroupView activity projection', () => {
+  it('keeps interleaved summaries in place through terminal events, paging and tab changes', () => {
+    const members = [member('a', '甲'), member('b', '乙')];
+    const timeline: GroupTimelineItem[] = [
+      { seq: 10, role: 'user', author: null, authorName: null, content: '用户' },
+      { seq: 20, role: 'assistant', author: 'a', authorName: '甲', content: '公开回应' },
+    ];
+    const call = (order: number, memberId: string, afterSeq = 10) => ({
+      id: String(order), order, memberId, afterSeq, runId: 'run', toolName: 'read_file',
+      status: 'executing' as const,
+      command: 'PRIVATE_COMMAND', input: { path: 'PRIVATE_PATH' },
+      result: 'PRIVATE_OUTPUT', thinking: 'PRIVATE_THINKING', error: 'PRIVATE_ERROR',
+    });
+    const a = call(1, 'a');
+    const b1 = call(2, 'b');
+    const b2 = call(3, 'b');
+    const b3 = call(4, 'b', 20);
+    const activities = mergeGroupActivities([], [b2, a, b3, b1]);
+    const privateMessage = message({
+      id: 'private', seq: 15, author: 'b', visibility: 'private-to-author', content: 'PRIVATE_THINKING',
+      toolCalls: [{ id: 'b1', toolName: 'read_file', input: b1.input, result: b1.result }],
+    });
+    const { update } = renderGroup({
+      members, activities, timeline,
+      lanes: [{ memberId: 'b', name: '乙', removed: false, messages: [privateMessage] }],
+    });
+    const list = screen.getByTestId('group-timeline');
+    const assertPrivacy = () => {
+      expect(screen.getByTestId('group-view').outerHTML).not.toMatch(/PRIVATE_(COMMAND|PATH|OUTPUT|THINKING|ERROR)/);
+    };
+    const rows = () => [...list.querySelectorAll<HTMLElement>('[data-timeline-key]')]
+      .map((row) => row.dataset.memberId ?? row.dataset.seq);
+    expect(rows()).toEqual(['10', 'a', 'b', '20', 'b']);
+    const bRow = screen.getAllByTestId('group-member-activity')[1];
+    const toggle = within(bRow).getByRole('button', { name: /乙.*执行中.*read_file.*2 次调用/ });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    assertPrivacy();
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.tagName).toBe('BUTTON');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    assertPrivacy();
+    const current = mergeGroupActivities(activities, [
+      { ...b2, status: 'error' }, { ...b1, status: 'done' }, b2,
+    ]);
+    update({ activities: current });
+    expect(rows()).toEqual(['10', 'a', 'b', '20', 'b']);
+    expect(bRow.dataset.failed).toBe('1');
+    expect(within(bRow).getAllByTestId('group-member-activity-call').map((row) => row.dataset.status))
+      .toEqual(['done', 'error']);
+    fireEvent.click(screen.getByTestId('group-tab-members'));
+    fireEvent.click(screen.getByTestId('member-select-b'));
+    fireEvent.click(within(screen.getAllByTestId('member-private-row')[0]).getByTestId('tool-group-toggle'));
+    fireEvent.click(within(screen.getAllByTestId('member-private-row')[0]).getByRole('button', { name: /read_file/ }));
+    expect(screen.getByTestId('member-private-section').textContent).toContain('PRIVATE_OUTPUT');
+    fireEvent.click(screen.getByTestId('group-tab-chat'));
+    assertPrivacy();
+    update({ activities: current, timeline: [{ ...timeline[0], seq: 2 }, ...timeline] });
+    expect(rows()).toEqual(['2', '10', 'a', 'b', '20', 'b']);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('attributes an owner readiness failure to the member and routing tool', () => {
+    renderGroup({
+      members: [member('b', '乙')],
+      chain: {
+        groupId: 'g-1', sessionId: 'g-1', status: 'completed', triggerSeq: 3,
+        rounds: 0, stopReason: 'no_members', steps: [{
+          memberId: 'b', source: 'reaction', status: 'failed', triggerSeq: 3,
+          publicSeq: null, error: 'Bad state: 群主工具同步失败：等待 Codex 工具目录超时',
+        }],
+      },
+    });
+    expect(screen.getByTestId('group-chain-error').textContent).toMatch(/乙.*group_route.*超时/);
+    expect(screen.queryByTestId('reaction-active')).toBeNull();
+  });
+});
+
+it('splits a member’s private tool groups at thinking, text and run boundaries', () => {
+  const members = [member('a', '甲'), member('b', '乙')];
+  const privateRow = (id: string, overrides: Partial<Message> = {}) => message({
+    id, author: 'a', visibility: 'private-to-author', ...overrides,
+  });
+  const tool = (id: string, runId: string, status = 'done') => ({
+    id, runId, toolName: 'read_file', result: id + ' result', status,
+  });
+  renderGroup({
+    members,
+    lanes: [
+      { memberId: 'a', name: '甲', removed: false, messages: [
+        privateRow('intro', { content: '私有说明' }),
+        privateRow('first', { toolCalls: [tool('first', 'round-1')] }),
+        privateRow('second', { toolCalls: [tool('second', 'round-1', 'error')] }),
+        privateRow('thinking', { thinking: [{ text: '私有思考' }] }),
+        privateRow('third', { toolCalls: [tool('third', 'round-1')] }),
+        privateRow('fourth', { toolCalls: [tool('fourth', 'round-2')] }),
+        privateRow('text', { content: '纯文字结尾' }),
+      ] },
+      { memberId: 'b', name: '乙', removed: false, messages: [
+        privateRow('first', { author: 'b', toolCalls: [tool('first', 'round-1')] }),
+      ] },
+    ],
+  });
+  fireEvent.click(screen.getByTestId('group-tab-members'));
+  const rows = screen.getAllByTestId('member-private-row');
+  expect(rows.map((row) => row.dataset.toolCount)).toEqual(['0', '2', '0', '1', '1', '0']);
+  expect(rows[0].textContent).toContain('私有说明');
+  expect(rows[5].textContent).toContain('纯文字结尾');
+  const firstGroup = within(rows[1]).getByTestId('tool-group');
+  expect(firstGroup.dataset.failed).toBe('1');
+  fireEvent.click(within(firstGroup).getByTestId('tool-group-toggle'));
+  fireEvent.click(within(firstGroup).getAllByRole('button', { name: /read_file/ })[0]);
+  expect(firstGroup.textContent).toContain('参数信息不可用');
+  expect(firstGroup.textContent).toContain('first result');
+  fireEvent.click(screen.getByTestId('member-select-b'));
+  expect(screen.getByTestId('tool-group').dataset.expanded).toBe('false');
+  fireEvent.click(screen.getByTestId('member-select-a'));
+  expect(screen.getAllByTestId('tool-group')[0].dataset.expanded).toBe('true');
+});
+
+it('preserves the timeline anchor after prepending a page and while switching tabs', () => {
+  const first: GroupTimelineItem = { seq: 4, role: 'user', author: null, authorName: null, content: '在读消息' };
+  const onLoadEarlier = vi.fn();
+  const { update } = renderGroup({ members: [], timeline: [first], hasEarlier: true, onLoadEarlier });
+  const timeline = screen.getByTestId('group-timeline');
+  const row = screen.getByTestId('timeline-item');
+  timeline.scrollTop = 80;
+  let pageHeight = 0;
+  vi.spyOn(timeline, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 50, 400, 400));
+  vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() =>
+    new DOMRect(0, 120 + pageHeight - timeline.scrollTop, 400, 40));
+  fireEvent.click(screen.getByTestId('group-load-earlier'));
+  expect(onLoadEarlier).toHaveBeenCalledOnce();
+  update({ loadingEarlier: true });
+  pageHeight = 200;
+  update({ timeline: [{ ...first, seq: 1, content: '更早消息' }, first] });
+  expect(timeline.scrollTop).toBe(280);
+  fireEvent.click(screen.getByTestId('group-tab-members'));
+  timeline.scrollTop = 0;
+  fireEvent.click(screen.getByTestId('group-tab-chat'));
+  expect(timeline.scrollTop).toBe(280);
+});
+
+it('keeps private live tool details scoped to the member and merges the saved result in place', () => {
+  const members = [member('a', '甲'), member('b', '乙')];
+  const activity: GroupActivity = {
+    id: 'public-id', memberId: 'a', runId: 'a-run', toolName: 'read_file',
+    afterSeq: 0, order: 1, status: 'executing',
+  };
+  const event = {
+    sessionId: 'g-1', groupId: 'g-1', memberId: 'a', type: 'tool.call',
+    data: { id: 'shared-tool-id', runId: 'a-run', toolName: 'read_file',
+      input: { path: 'private-active-path' }, status: 'executing' },
+  };
+  const liveTools = mergeMemberToolEvent({}, event);
+  const { update } = renderGroup({ members, activities: [activity] });
+  fireEvent.click(screen.getByTestId('group-tab-members'));
+  expect(screen.getByTestId('tool-group').dataset.running).toBe('true');
+  update({ liveTools });
+  fireEvent.click(screen.getByTestId('tool-group-toggle'));
+  expect(screen.getByTestId('member-private-section').textContent).toContain('private-active-path');
+  fireEvent.click(screen.getByTestId('member-select-b'));
+  expect(screen.queryByTestId('tool-group')).toBeNull();
+  expect(screen.getByTestId('member-private-section').textContent).not.toContain('private-active-path');
+  fireEvent.click(screen.getByTestId('member-select-a'));
+  const terminal = mergeMemberToolEvent(liveTools, {
+    ...event, type: 'tool.result', data: { ...event.data, status: 'done', result: 'private-final-result' },
+  });
+  update({ liveTools: terminal });
+  const group = screen.getByTestId('tool-group');
+  expect(group.dataset.running).toBe('false');
+  const saved = message({
+    id: 'saved-private-row', author: 'a', visibility: 'private-to-author',
+    toolCalls: [{ ...event.data, status: 'done', result: 'private-final-result' }],
+  });
+  update({
+    liveTools: removePersistedMemberTools(terminal, [saved]),
+    lanes: [{ memberId: 'a', name: '甲', removed: false, messages: [saved] }],
+  });
+  expect(screen.getByTestId('tool-group')).toBe(group);
+  expect(group.dataset.count).toBe('1');
+  expect(group.dataset.expanded).toBe('true');
+});
+
+it('distinguishes cancellations, failures and unknown status when collapsed and expanded', () => {
+  const activities = (['cancelled', 'error', 'unknown'] as const).map((status, order) => ({
+    id: String(order), memberId: 'a', runId: 'run', toolName: 'read_file',
+    afterSeq: 0, order, status,
+  }));
+  renderGroup({ members: [member('a', '甲')], activities: mergeGroupActivities([], activities) });
+  const row = screen.getByTestId('group-member-activity');
+  const toggle = within(row).getByRole('button', { name: /1 失败.*1 已取消.*1 状态未知/ });
+  expect(row.dataset.failed).toBe('1');
+  fireEvent.click(toggle);
+  expect(within(row).getAllByTestId('group-member-activity-call')
+    .map((call) => [call.dataset.status, call.textContent])).toEqual([
+    ['cancelled', 'read_file已取消'],
+    ['error', 'read_file失败'],
+    ['unknown', 'read_file状态未知'],
+  ]);
+});
+
+it('orders private commands by start across reverse completion, saves and reload', () => {
+  const members = [member('a', '甲')];
+  const start = (id: string, toolName: string, startOrder: number, startedAfterSeq = 1) => ({
+    sessionId: 'g-1', groupId: 'g-1', memberId: 'a', type: 'tool.call',
+    data: { id, runId: 'run', toolName, status: 'executing', startOrder, startedAfterSeq },
+  });
+  const command = start('first', 'command', 10);
+  const read = start('second', 'read_file', 11);
+  const late = start('third', 'find_files', 12, 4);
+  let live = [command, read, late].reduce(mergeMemberToolEvent, {});
+  const privateRow = (id: string, seq: number, overrides: Partial<Message> = {}) => message({
+    id, seq, author: 'a', visibility: 'private-to-author', ...overrides,
+  });
+  const intro = privateRow('intro', 1, { content: '介绍' });
+  const thought = privateRow('thought', 4, { thinking: [{ text: '重新考虑' }] });
+  const result = (event: typeof command, seq: number) => {
+    const data = { ...event.data, status: 'done', result: event.data.toolName + ' result' };
+    live = mergeMemberToolEvent(live, { ...event, type: 'tool.result', data });
+    return privateRow(event.data.id, seq, { toolCalls: [data] });
+  };
+  let messages = [intro, thought];
+  const lanes = () => [{ memberId: 'a', name: '甲', removed: false, messages }];
+  const { update } = renderGroup({ members, lanes: lanes() });
+  update({ liveTools: live });
+  fireEvent.click(screen.getByTestId('group-tab-members'));
+  const groups = () => screen.getAllByTestId('tool-group');
+  const firstGroup = groups()[0];
+  fireEvent.click(within(firstGroup).getByTestId('tool-group-toggle'));
+  fireEvent.click(within(firstGroup).getByRole('button', { name: /command/ }));
+  const assertOrder = (group: HTMLElement) => {
+    const names = within(group).getAllByRole('button').map((button) => button.textContent);
+    expect(names[1]).toMatch(/command/);
+    expect(names[2]).toMatch(/read_file/);
+    expect(group.dataset.count).toBe('2');
+    expect(groups()[1].dataset.count).toBe('1');
+  };
+  assertOrder(firstGroup);
+
+  messages = [intro, result(read, 3), thought];
+  live = removePersistedMemberTools(live, messages);
+  update({ liveTools: live, lanes: lanes() });
+  expect(groups()[0]).toBe(firstGroup);
+  assertOrder(firstGroup);
+
+  messages = [...messages, result(command, 5), result(late, 6)];
+  update({ liveTools: {}, lanes: lanes() });
+  expect(groups()[0]).toBe(firstGroup);
+  assertOrder(firstGroup);
+  expect(within(firstGroup).getByTestId('tool-result-text').textContent).toBe('command result');
+
+  cleanup();
+  renderGroup({ members, lanes: lanes() });
+  fireEvent.click(screen.getByTestId('group-tab-members'));
+  fireEvent.click(within(groups()[0]).getByTestId('tool-group-toggle'));
+  assertOrder(groups()[0]);
+});
+
+it('preserves a missing in-flight call when reopening a partially persisted run', () => {
+  const members = [member('a', '甲')];
+  const saved = message({
+    id: 'saved', seq: 3, author: 'a', visibility: 'private-to-author',
+    toolCalls: [{ id: 'private-id', runId: 'run', toolName: 'command',
+      startOrder: 10, startedAfterSeq: 1, status: 'done' }],
+  });
+  const activities: GroupActivity[] = [
+    { id: 'unrelated-public-id', memberId: 'a', runId: 'run', toolName: 'command',
+      afterSeq: 1, order: 10, status: 'executing' },
+    { id: 'second-public-id', memberId: 'a', runId: 'run', toolName: 'read_file',
+      afterSeq: 1, order: 11, status: 'executing' },
+  ];
+  renderGroup({ members, activities, lanes: [{ memberId: 'a', name: '甲', removed: false, messages: [saved] }] });
+  fireEvent.click(screen.getByTestId('group-tab-members'));
+  const group = screen.getByTestId('tool-group');
+  expect(group.dataset.count).toBe('2');
+  fireEvent.click(within(group).getByTestId('tool-group-toggle'));
+  fireEvent.click(within(group).getAllByRole('button', { name: /read_file/ }).at(-1)!);
+  expect(within(group).getByTestId('tool-input-unavailable')).toBeTruthy();
 });

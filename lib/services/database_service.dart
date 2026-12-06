@@ -20,7 +20,7 @@ class DatabaseService {
   /// `group_members.external_thread_id` / `group_members.external_last_seq`
   /// （外部 harness 的 native thread 与增量投递水位；NULL = 未启动过 / 内置）。
   /// v16 adds optional per-turn presentation order to messages.
-  static const _schemaVersion = 16;
+  static const _schemaVersion = 17;
   static Database? _db;
 
   /// Whether a database is currently open. Compaction-tree persistence
@@ -219,6 +219,31 @@ class DatabaseService {
         'CREATE INDEX IF NOT EXISTS idx_summary_nodes_span ON summary_nodes(session_id, member_id, level, start_seq, end_seq)');
     await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_summary_nodes_leaf_owner ON summary_nodes(session_id, member_id, covered_min_seq, covered_max_seq)');
+    await _createGroupActivities(db);
+  }
+
+  static Future<void> _createGroupActivities(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS group_activities (
+        activity_order INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        group_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        member_id TEXT NOT NULL REFERENCES group_members(id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL,
+        process_id TEXT NOT NULL,
+        call_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        after_seq INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        control INTEGER NOT NULL,
+        UNIQUE(group_id, member_id, run_id, call_id)
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_group_activity_page ON group_activities(group_id, position)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_group_activity_run ON group_activities(group_id, run_id)');
   }
 
   /// Migrate schema versions 1→current sequentially.
@@ -382,6 +407,7 @@ class DatabaseService {
     if (oldV < 16) {
       await db.execute('ALTER TABLE messages ADD COLUMN display_parts TEXT');
     }
+    if (oldV < 17) await _createGroupActivities(db);
 
   }
 

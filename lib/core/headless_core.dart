@@ -25,6 +25,7 @@ import '../models/provider_config.dart';
 import '../models/group_member.dart';
 import '../models/instance_overrides.dart';
 import '../models/session.dart';
+import '../models/tool_call_activity.dart';
 import '../models/user_profile.dart';
 import '../services/agent.dart';
 import '../services/agent_runner.dart';
@@ -40,6 +41,7 @@ import '../services/external/codex_model_discovery.dart';
 import '../services/external/group_react_bridge.dart';
 import '../services/external/group_route_bridge.dart';
 import '../services/external/mcp_server.dart';
+import '../services/group_activity_repository.dart';
 import '../services/group_member_repository.dart';
 import '../services/group_service.dart';
 import '../services/database_service.dart';
@@ -266,6 +268,13 @@ class HeadlessCore {
   String? startupNotice;
   final SessionRepository sessionRepo;
   final MessageRepository messageRepo;
+  final _groupActivities = GroupActivityRepository();
+  final _groupActivityWrites = <Future<void>>{};
+
+  void _trackGroupActivityWrite(Future<void> write) {
+    _groupActivityWrites.add(write);
+    unawaited(write.whenComplete(() => _groupActivityWrites.remove(write)));
+  }
   final SummaryNodeRepository summaryNodeRepo;
   final AgentTypeRegistry templates;
   final AgentRegistry agents;
@@ -437,6 +446,8 @@ class HeadlessCore {
         warnings.add('等待 Agent ${agent.handle} 收尾失败：$e');
       }
     }
+
+    await Future.wait(_groupActivityWrites.toList());
 
     // ③ 断开 WS 客户端。
     for (final client in List<WebSocket>.from(_clients)) {
@@ -1133,13 +1144,64 @@ class HeadlessCore {
         pageSize: pageSize,
       );
     }
+    final messages = [
+      for (final message in page.messages) serializeMessage(message),
+    ];
+    if (session.kind == Session.kindGroup) {
+      await _addPrivateToolAnchors(sessionId, messages);
+    }
+
     return {
       'sessionId': sessionId,
       'pageSize': pageSize,
-      'messages': [for (final message in page.messages) serializeMessage(message)],
+      'messages': messages,
       'nextCursor': page.nextCursor,
       'prevCursor': page.prevCursor,
+      if (session.kind == Session.kindGroup)
+        'groupActivities': await _groupActivities.page(
+          sessionId,
+          lower: cursor ?? page.prevCursor,
+          upper: before ??
+              ((cursor != null || anchorRaw == 'head') && page.nextCursor != null
+                  ? page.nextCursor! + 1
+                  : null),
+        ),
     };
+  }
+
+  Future<void> _addPrivateToolAnchors(
+      String groupId, List<Map<String, dynamic>> messages) async {
+    final tools = <({GroupActivityKey key, Map<String, dynamic> call})>[];
+    for (final message in messages) {
+      if (message['visibility'] != 'private-to-author' ||
+          message['author'] is! String ||
+          message['toolCalls'] is! List) {
+        continue;
+      }
+      final memberId = message['author'] as String;
+      for (final call in message['toolCalls'] as List) {
+        if (call is Map<String, dynamic> &&
+            call['runId'] is String &&
+            call['id'] is String) {
+          tools.add((
+            key: (
+              memberId: memberId,
+              runId: call['runId'] as String,
+              callId: call['id'] as String,
+            ),
+            call: call,
+          ));
+        }
+      }
+    }
+    final anchors =
+        await _groupActivities.privateAnchors(groupId, {
+          for (final tool in tools) tool.key.runId,
+        });
+    for (final tool in tools) {
+      final anchor = anchors[tool.key];
+      if (anchor != null) tool.call.addAll(anchor);
+    }
   }
 
   Future<Map<String, dynamic>> _handleAgentSend(
@@ -2800,6 +2862,32 @@ class HeadlessCore {
           groupId: groupId,
           memberId: memberId,
         );
+    String? groupRunId;
+    void toolEvent(String type, ToolCallActivity activity) {
+      if (groupId == null || memberId == null) {
+        event(type, activity.toJson());
+        return;
+      }
+      final runId = groupRunId ??= GroupActivityRepository.newRunId();
+      final privateData = {...activity.toJson(), 'runId': runId};
+      _trackGroupActivityWrite(_groupActivities.record(
+        groupId: groupId,
+        memberId: memberId,
+        runId: runId,
+        callId: activity.id,
+        toolName: activity.toolName,
+        isStart: type == 'tool.call',
+        status: activity.cancelled ? 'cancelled' : activity.status.name,
+      ).then<void>((update) {
+        event(type, {...privateData, ...update.anchor});
+        final summary = update.summary;
+        if (summary != null) event('group.activity', summary);
+      }, onError: (Object error, StackTrace stack) {
+        event(type, privateData);
+        debugPrint('[AliasAgent] group activity persistence failed: $error');
+      }));
+    }
+
     return AgentCallbacks(
       onDisplayPart: (type, data, part) =>
           event(type, {...data, 'displayPart': part}),
@@ -2817,10 +2905,35 @@ class HeadlessCore {
         'thinking': thinking,
         'signature': signature,
       }),
-      onToolCall: (activity) => event('tool.call', activity.toJson()),
-      onToolResult: (activity) => event('tool.result', activity.toJson()),
-      onStreamingChanged: (streaming) =>
-          event('agent.streaming', {'streaming': streaming}),
+      groupActivityRunId: groupId == null ? null : () => groupRunId,
+      onGroupActivityRunCompleted: groupId == null || memberId == null
+          ? null
+          : (cancelled) async {
+              final runId = groupRunId;
+              groupRunId = null;
+              if (runId == null) return;
+              try {
+                final summaries = await _groupActivities.finish(
+                  groupId,
+                  memberId,
+                  runId,
+                  cancelled: cancelled,
+                );
+                for (final summary in summaries) {
+                  event('group.activity', summary);
+                }
+              } catch (error) {
+                debugPrint('[AliasAgent] group activity settlement failed: $error');
+              }
+            },
+      onToolCall: (activity) => toolEvent('tool.call', activity),
+      onToolResult: (activity) => toolEvent('tool.result', activity),
+      onStreamingChanged: (streaming) {
+        if (streaming && groupId != null) {
+          groupRunId ??= GroupActivityRepository.newRunId();
+        }
+        event('agent.streaming', {'streaming': streaming});
+      },
       onTurnCompleted: () => event('turn.completed', const {}),
       onSnapshot: (snapshot) {
         // 技能失败明细必须随快照推送（逐条名+原因），不能只剩计数（design D9 / M8）。

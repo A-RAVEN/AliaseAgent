@@ -21,6 +21,7 @@ class ExternalHistoryWriter {
     required this.sessionRepo,
     required this.sessionId,
     this.memberId,
+    this.groupActivityRunId,
     String? userMessageId,
   }) : display = memberId == null && userMessageId != null
            ? DisplayTurn(userMessageId)
@@ -34,6 +35,7 @@ class ExternalHistoryWriter {
 
   /// 群成员 id；null = 单聊。
   final String? memberId;
+  final String? groupActivityRunId;
 
   bool get isMember => memberId != null;
   final DisplayTurn? display;
@@ -111,11 +113,30 @@ class ExternalHistoryWriter {
     return activity;
   }
 
+  Future<List<ToolCallActivity>> cancelPendingGroupTools() async {
+    if (!isMember) return const [];
+    final cancelled = <ToolCallActivity>[];
+    for (final pending in _pendingTools.values.toList()) {
+      final result = await recordToolEnd(
+        ToolEndAction(
+          id: pending.id,
+          toolName: pending.toolName,
+          result: '因取消未取回结果（本轮被取消，该工具结果未取回）。',
+          isError: true,
+        ),
+        cancelled: true,
+      );
+      if (result != null) cancelled.add(result);
+    }
+    return cancelled;
+  }
+
   /// 工具结束：落一行（群成员 private；单聊 public 中间行），并累计到整轮列表。
   ///
   /// 返回落库的**同一条**活动（实时回调与 SQLite 回读因此一致）；重复的结束通知
   /// 返回 null，不重复写行。结束先于开始时按"参数不可用"落库，不伪造空参数。
-  Future<ToolCallActivity?> recordToolEnd(ToolEndAction action) async {
+  Future<ToolCallActivity?> recordToolEnd(ToolEndAction action,
+      {bool cancelled = false}) async {
     if (!_completedToolIds.add(action.id)) return null;
     final started = _pendingTools.remove(action.id);
     final endInput = action.input;
@@ -130,6 +151,7 @@ class ExternalHistoryWriter {
             : Map<String, dynamic>.from(endInput),
         inputAvailable: endInput != null,
         status: action.isError ? ToolCallStatus.error : ToolCallStatus.done,
+        cancelled: cancelled,
         result: action.result,
       );
     } else {
@@ -139,6 +161,7 @@ class ExternalHistoryWriter {
           endInput ?? const <String, dynamic>{},
         ),
         status: action.isError ? ToolCallStatus.error : ToolCallStatus.done,
+        cancelled: cancelled,
         result: action.result,
       );
     }
@@ -146,7 +169,9 @@ class ExternalHistoryWriter {
     final toolPart = display?.tool(activity.id);
     await _insertRow(
       content: '',
-      toolCallsJson: jsonEncode([activity.toJson()]),
+      toolCallsJson: jsonEncode([
+        {...activity.toJson(), 'runId': ?groupActivityRunId},
+      ]),
       thinkingJson: isMember ? null : _takeThinkingJson(),
       displayParts: [
         ..._thinkingParts,

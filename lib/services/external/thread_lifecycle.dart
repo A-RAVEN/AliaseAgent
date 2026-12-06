@@ -45,12 +45,15 @@ class ExternalThreadKeeper {
     required String model,
     required String cwd,
     required String developerInstructions,
+    bool preserveThread = false,
+    Duration? timeout,
   }) async {
     if (threadId == null || threadId.isEmpty) {
       final created = await adapter.startThread(
         model: model,
         cwd: cwd,
         developerInstructions: developerInstructions,
+        timeout: timeout,
       );
       return ExternalThreadResult(threadId: created, recovered: false);
     }
@@ -60,15 +63,23 @@ class ExternalThreadKeeper {
         model: model,
         cwd: cwd,
         developerInstructions: developerInstructions,
+        timeout: timeout,
       );
+      if (preserveThread && resumed != threadId) {
+        throw StateError('thread/resume 返回了不同的会话');
+      }
       return ExternalThreadResult(threadId: resumed, recovered: false);
     } catch (e) {
-      debugPrint('[AliasAgent] external($label) thread 恢复：旧 thread "$threadId" '
-          '的 resume 失败（$e）—— 新开 thread + bootstrap；更早的 native 历史不可恢复');
+      if (preserveThread) rethrow;
+      debugPrint(
+        '[AliasAgent] external($label) thread 恢复：旧 thread "$threadId" '
+        '的 resume 失败（$e）—— 新开 thread + bootstrap；更早的 native 历史不可恢复',
+      );
       final created = await adapter.startThread(
         model: model,
         cwd: cwd,
         developerInstructions: developerInstructions,
+        timeout: timeout,
       );
       debugPrint('[AliasAgent] external($label) thread 已恢复为新 thread "$created"'
           '（旧 "$threadId" 被放弃）');

@@ -156,8 +156,7 @@ void main() {
             'parallel=${row['parallel_enabled']} '
             'reactions=${row['reactions_enabled']} '
             'max=${row['max_reaction_rounds']} workspace=${row['workspace']}'));
-    expect(version, 16,
-        reason: 'schema 版本必须从 13 升到 16（v14 群主列 + v15 四列 external 线程状态）');
+    expect(version, 17, reason: '旧库应升级到包含群工具活动表的版本');
     expect(names, contains('owner_member_id'));
 
     final column = cols.firstWhere((row) => row['name'] == 'owner_member_id');
@@ -189,7 +188,7 @@ void main() {
     final reopenedVersion = await reopened.getVersion();
     final reopenedRows = await reopened.query('sessions', orderBy: 'id');
     _obs('二次打开 version / 行数', '$reopenedVersion / ${reopenedRows.length}');
-    expect(reopenedVersion, 16);
+    expect(reopenedVersion, 17);
     expect(reopenedRows.length, 2);
     expect(
         reopenedRows.firstWhere((row) => row['id'] == 'v13-group')

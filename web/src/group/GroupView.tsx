@@ -7,7 +7,7 @@
 //
 // 组件是**纯展示 + 动作**：数据由 App 注入（它在真实 WS 上拉 group.list /
 // message.query / group.view），动作直接走 `group.*` RPC 再让 App 重拉。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 
 import type {
@@ -19,9 +19,13 @@ import type {
   InstanceOverrides,
 } from '../protocol';
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
-import { normalizeToolCalls } from '../chat/model';
+import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
+import { groupTimelineRows, type GroupActivity } from './activity';
+import { GroupActivityRow } from './GroupActivityRow';
+import { ThinkingCard } from '../components/ThinkingCard';
+import { ToolTurnGroup } from '../components/ToolTurnGroup';
 import { shouldSendOnEnter } from '../chat/send';
-import { ToolCard } from '../components/ToolCard';
+import type { ReadToolImage } from '../components/ToolCard';
 import {
   chainIsRunning,
   externalEffortOptions,
@@ -74,6 +78,9 @@ export interface GroupViewProps {
   group: GroupSummary;
   members: GroupMemberSummary[];
   timeline: GroupTimelineItem[];
+  activities?: GroupActivity[];
+  liveTools?: Record<string, MemberLiveTool>;
+  readToolImage?: ReadToolImage;
   lanes: GroupLane[];
   snapshots: Record<string, MemberSnapshotState>;
   templates: string[];
@@ -114,6 +121,9 @@ export function GroupView({
   group,
   members,
   timeline,
+  activities,
+  liveTools,
+  readToolImage,
   lanes,
   snapshots,
   templates,
@@ -136,6 +146,9 @@ export function GroupView({
   const [newTemplate, setNewTemplate] = useState(templates[0] ?? 'general');
   const [speaker, setSpeaker] = useState<string>('');
   const [draft, setDraft] = useState('');
+  const [expandedPrivateGroups, setExpandedPrivateGroups] = useState<Record<string, boolean>>({});
+  const [expandedPrivateTools, setExpandedPrivateTools] = useState<Record<string, boolean>>({});
+  const publicRows = useMemo(() => groupTimelineRows(timeline, activities ?? []), [timeline, activities]);
   // 空群引导（change `improve-chat-tool-experience` 4.2）：按钮直接聚焦加入成员的
   // 「显示名」输入框。非 xl 的成员名单是抽屉，先打开再聚焦。
   const addNameInputRef = useRef<HTMLInputElement | null>(null);
@@ -200,6 +213,7 @@ export function GroupView({
   // 在盒子被销毁时会把 scrollTop 归零 —— 切回群聊时按存档恢复（见下方 effect）。
   const timelineRef = useRef<HTMLElement | null>(null);
   const timelineScrollRef = useRef(0);
+  const timelinePageAnchor = useRef<{ key: string; offset: number } | null>(null);
   // R.9：成员视图与成员名单的滚动存档（时间线之外的两个滚动容器）。
   const memberViewRef = useRef<HTMLDivElement | null>(null);
   const memberViewScrollRef = useRef(0);
@@ -310,8 +324,12 @@ export function GroupView({
       setChainError(chain.error);
       return;
     }
-    setChainError(null);
-  }, [chain]);
+    const ownerFailure = chain?.steps.find((step) =>
+      step.status === 'failed' && step.error?.includes('群主工具同步失败'));
+    setChainError(ownerFailure
+      ? `${members.find((member) => member.id === ownerFailure.memberId)?.name ?? '群主'} · group_route：${ownerFailure.error}`
+      : null);
+  }, [chain, members]);
 
   const toggleReactions = async (next: boolean) => {
     setTogglingReactions(true);
@@ -587,6 +605,14 @@ export function GroupView({
     selectedMemberId === null
       ? null
       : lanes.find((lane) => lane.memberId === selectedMemberId) ?? null;
+  const privateSegments = panelState.tab === 'members' && selectedMember
+    ? memberPrivateSegments(
+        selectedLane?.messages ?? [],
+        group.id,
+        Object.values(liveTools ?? {}).filter(({ tool }) => tool.memberId === selectedMember.id),
+        (activities ?? []).filter((activity) => activity.memberId === selectedMember.id),
+      )
+    : [];
   const memberIds = new Set(members.map((member) => member.id));
   const unknownLanes = lanes.filter((lane) => !memberIds.has(lane.memberId));
   const snapshotState =
@@ -655,6 +681,35 @@ export function GroupView({
     const panel = membersPanelRef.current;
     if (panel !== null) panel.scrollTop = membersScrollRef.current;
   }, [membersOpen]);
+
+  const loadEarlierFromTimeline = () => {
+    const scroller = timelineRef.current;
+    if (scroller) {
+      const top = scroller.getBoundingClientRect().top;
+      const firstVisible = Array.from(scroller.querySelectorAll<HTMLElement>('[data-timeline-key]'))
+        .find((row) => row.getBoundingClientRect().bottom > top);
+      if (firstVisible?.dataset.timelineKey) {
+        timelinePageAnchor.current = {
+          key: firstVisible.dataset.timelineKey,
+          offset: firstVisible.getBoundingClientRect().top - top,
+        };
+      }
+    }
+    onLoadEarlier();
+  };
+
+  useLayoutEffect(() => {
+    const anchor = timelinePageAnchor.current;
+    const scroller = timelineRef.current;
+    if (loadingEarlier || tab !== 'chat' || !anchor || !scroller) return;
+    timelinePageAnchor.current = null;
+    const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-timeline-key]'))
+      .find((entry) => entry.dataset.timelineKey === anchor.key);
+    if (row) {
+      scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+      timelineScrollRef.current = scroller.scrollTop;
+    }
+  }, [loadingEarlier, publicRows, tab]);
 
   return (
     <div
@@ -876,14 +931,14 @@ export function GroupView({
                   type="button"
                   data-testid="group-load-earlier"
                   disabled={loadingEarlier}
-                  onClick={onLoadEarlier}
+                  onClick={loadEarlierFromTimeline}
                   className="min-h-6 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg disabled:opacity-40"
                 >
                   {loadingEarlier ? '正在加载更早的消息…' : '加载更早的消息'}
                 </button>
               )}
             </div>
-            {timeline.length === 0 &&
+            {publicRows.length === 0 &&
               (activeMembers.length === 0 ? (
                 <div
                   data-testid="group-empty-members"
@@ -908,7 +963,12 @@ export function GroupView({
                 </p>
               ))}
             <ul className="space-y-2">
-              {timeline.map((item, index) => {
+              {publicRows.map((row) => {
+                if (row.kind === 'activity') {
+                  return <GroupActivityRow key={row.key} row={row.activity}
+                    memberName={members.find((member) => member.id === row.activity.memberId)?.name ?? '未知成员'} />;
+                }
+                const item = row.message;
                 const author = item.author;
                 const isUser = author === null;
                 const avatar = isUser
@@ -916,7 +976,8 @@ export function GroupView({
                   : memberAvatars[author] ?? fallbackAvatar(author);
                 return (
                   <li
-                    key={`${item.seq ?? index}-${index}`}
+                    key={row.key}
+                    data-timeline-key={row.key}
                     data-testid="timeline-item"
                     data-seq={item.seq ?? ''}
                     data-bubble-side={isUser ? 'user' : 'member'}
@@ -1448,7 +1509,7 @@ export function GroupView({
           </div>
         )}
 
-        {selectedMember && (
+        {tab === 'members' && selectedMember && (
           <>
             <section data-testid="member-context-section" className="mt-4">
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
@@ -1502,45 +1563,54 @@ export function GroupView({
                 私有过程（仅该成员可见）
               </h2>
               <ul data-testid="member-private-rows" className="space-y-1">
-                {(selectedLane?.messages ?? []).map((message, index) => {
-                  // 复用聊天屏同一套工具归一 + `ToolCard`（4.2）：成员私有区显示真实
-                  // 工具名 / 状态 / 参数 / 结果，不为群聊复制第二套结构化卡。
-                  const tools = normalizeToolCalls(message.toolCalls, {
-                    sessionId: group.id,
-                    groupId: group.id,
-                    memberId: message.author ?? undefined,
-                  });
-                  const hasContent = message.content.trim().length > 0;
+                {privateSegments.map(({ key: segmentKey, author, seq, content, thinking, tools, runId }) => {
+                  const hasContent = content.trim().length > 0;
+                  const key = JSON.stringify([selectedMember.id, segmentKey]);
+                  const turnKey = runId ? JSON.stringify([selectedMember.id, runId]) : key;
+                  const groupKeys = tools.map((tool) => JSON.stringify([turnKey, tool.id]));
+                  const expanded = groupKeys.some((groupKey) => expandedPrivateGroups[groupKey]);
                   return (
                     <li
-                      key={`${message.id}-${index}`}
+                      key={key}
                       data-testid="member-private-row"
-                      data-seq={message.seq ?? ''}
+                      data-seq={seq ?? ''}
                       // R.13：作者必须取 `message.author`（不能写 lane.memberId，否则恒真自证）。
-                      data-author={message.author ?? ''}
+                      data-author={author ?? ''}
                       data-tool-count={tools.length}
                       className="rounded-card border border-line/60 bg-surface px-3 py-2 text-xs text-muted"
                     >
-                      {hasContent && <div className="whitespace-pre-wrap">{message.content}</div>}
+                      {thinking.map((block) => <ThinkingCard key={block.index} thinking={block} />)}
+                      {hasContent && <div className="whitespace-pre-wrap">{content}</div>}
                       {tools.length > 0 && (
                         <div
                           data-testid="member-private-tools"
                           data-tool-count={tools.length}
                           className={hasContent ? 'mt-1 space-y-1' : 'space-y-1'}
                         >
-                          {tools.map((tool) => (
-                            <ToolCard key={tool.id} tool={tool} />
-                          ))}
+                          <ToolTurnGroup
+                            turnKey={turnKey}
+                            tools={tools}
+                            running={tools.some((tool) => tool.status === 'executing')}
+                            expanded={expanded}
+                            onToggle={() => setExpandedPrivateGroups((prior) => ({
+                              ...prior,
+                              ...Object.fromEntries(groupKeys.map((groupKey) => [groupKey, !expanded])),
+                            }))}
+                            expandedTools={expandedPrivateTools}
+                            onToggleTool={(toolKey) =>
+                              setExpandedPrivateTools((prior) => ({ ...prior, [toolKey]: !prior[toolKey] }))}
+                            readToolImage={readToolImage}
+                          />
                         </div>
                       )}
-                      {!hasContent && tools.length === 0 && (
+                      {!hasContent && thinking.length === 0 && tools.length === 0 && (
                         <span>（私有过程：思考 / 工具调用）</span>
                       )}
                     </li>
                   );
                 })}
               </ul>
-              {(selectedLane?.messages.length ?? 0) === 0 && (
+              {privateSegments.length === 0 && (
                 <p className="text-sm text-muted" data-testid="member-private-empty">
                   本次已加载页里没有私有行
                 </p>

@@ -244,6 +244,25 @@ void main() {
     expect(logs.where((l) => l.contains('futureThing')).length, 1);
   });
 
+  test('Codex goal cleanup stays quiet and MCP result errors fail the tool', () {
+    final translator = CodexEventTranslator();
+    expect(translator.translate({'method': 'thread/goal/cleared'}), isEmpty);
+    final result = translator.translate({
+      'method': 'item/completed',
+      'params': {
+        'item': {
+          'id': 'mcp-1',
+          'type': 'mcpToolCall',
+          'server': 'bridge',
+          'tool': 'read_file',
+          'status': 'completed',
+          'result': {'isError': true, 'content': []},
+        },
+      },
+    });
+    expect((result.single as ToolEndAction).isError, isTrue);
+  });
+
   test('未知通知类型：给 unknown 动作（带方法名），每类型只记一次', () {
     logs.clear();
     final first = translator.translate({'method': 'future/notification'});

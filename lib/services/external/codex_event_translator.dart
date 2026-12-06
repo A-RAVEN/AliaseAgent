@@ -154,6 +154,7 @@ class CodexEventTranslator {
       case 'thread/started':
       case 'turn/started':
       case 'thread/compacted':
+      case 'thread/goal/cleared':
         // 状态类通知：runner 自己订阅它们（流式状态等），翻译器不产出内容动作。
         return const [];
       case 'mcpServer/startupStatus/updated':
@@ -265,7 +266,9 @@ class CodexEventTranslator {
                   id: id,
                   toolName: name,
                   result: _mcpResult(item),
-                  isError: item['status'] == 'failed' || item['error'] != null,
+                  isError: item['status'] == 'failed' ||
+                      item['error'] != null ||
+                      (item['result'] is Map && item['result']['isError'] == true),
                   // completed item 通常重带 arguments：开始通知缺失时仍能补回参数
                   // （形状与 ToolStartAction 的 `arguments` 包装保持一致）。
                   input: item['arguments'] is Map

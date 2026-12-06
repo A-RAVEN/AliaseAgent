@@ -22,6 +22,7 @@ class CodexAdapter {
     required String model,
     required String cwd,
     required String developerInstructions,
+    Duration? timeout,
   }) async {
     final result = await client.request(
       'thread/start',
@@ -34,6 +35,7 @@ class CodexAdapter {
         'sandbox': 'danger-full-access',
         'developerInstructions': developerInstructions,
       },
+      timeout: timeout,
     );
     final threadId = _requireThreadId(result, 'thread/start');
     debugPrint('[AliasAgent] external($label) thread 已创建：$threadId'
@@ -47,6 +49,7 @@ class CodexAdapter {
     required String model,
     required String cwd,
     required String developerInstructions,
+    Duration? timeout,
   }) async {
     final result = await client.request(
       'thread/resume',
@@ -58,10 +61,42 @@ class CodexAdapter {
         'sandbox': 'danger-full-access',
         'developerInstructions': developerInstructions,
       },
+      timeout: timeout,
     );
     final resumed = _requireThreadId(result, 'thread/resume');
     debugPrint('[AliasAgent] external($label) thread 已恢复：$resumed');
     return resumed;
+  }
+
+  /// Read the model's thread MCP catalog through its existing connection.
+  Future<bool> hasGroupRoleTools({
+    required String threadId,
+    required String serverName,
+    required bool owner,
+    required Duration timeout,
+  }) async {
+    final result = await client.request(
+      'mcpServerStatus/list',
+      params: {
+        'threadId': threadId,
+        'serverName': serverName,
+        'detail': 'toolsAndAuthOnly',
+      },
+      timeout: timeout,
+    );
+    final servers = result['data'];
+    if (servers is! List) return false;
+    return servers.any((server) {
+      if (server is! Map ||
+          server['name'] != serverName ||
+          server['toolsError'] != null) {
+        return false;
+      }
+      final tools = server['tools'];
+      return tools is Map &&
+          tools.containsKey('group_react') &&
+          tools.containsKey('group_route') == owner;
+    });
   }
 
   /// 在 thread 上跑一轮；[model] / [effort] / [cwd] 给出时逐轮覆盖。

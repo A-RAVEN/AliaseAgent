@@ -37,6 +37,8 @@ import { SessionList } from './components/SessionList';
 import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
 import { GroupView } from './group/GroupView';
+import { mergeMemberToolEvent, removePersistedMemberTools, type MemberLiveTool } from './group/memberPrivate';
+import { mergeGroupActivities, type GroupActivity } from './group/activity';
 import {
   loadingMemberSnapshot,
   snapshotStateFromView,
@@ -170,6 +172,8 @@ export default function App() {
   // 成员快照。时间线与成员视图由 `splitGroupMessages` 从同一份列表派生 —— 上翻补页时
   // 两处同步补、按 author/visibility 归位、不丢不重。
   const [groupSummary, setGroupSummary] = useState<GroupSummary | null>(null);
+  const [groupLiveTools, setGroupLiveTools] = useState<Record<string, MemberLiveTool>>({});
+  const [groupActivities, setGroupActivities] = useState<GroupActivity[]>([]);
   const [groupMessages, setGroupMessages] = useState<Message[]>([]);
   const [groupEarlierCursor, setGroupEarlierCursor] = useState<number | null>(null);
   const [groupLoadingEarlier, setGroupLoadingEarlier] = useState(false);
@@ -441,6 +445,10 @@ export default function App() {
     }
   }, [client, earlierCursor, loadingEarlier]);
 
+  useEffect(() => {
+    setGroupLiveTools((previous) => removePersistedMemberTools(previous, groupMessages));
+  }, [groupMessages]);
+
   const groupSplit = useMemo(
     () => splitGroupMessages(groupMessages, groupSummary?.members ?? []),
     [groupMessages, groupSummary],
@@ -481,6 +489,7 @@ export default function App() {
         if (!isCurrent()) return false;
         // 分段提交（D2）：摘要只在首屏消息成功后提交，占位以 firstPageReady 为准。
         setGroupSummary(summary);
+        setGroupActivities((previous) => mergeGroupActivities(previous, page.groupActivities));
         // change `fix-history-tool-card-attribution` D5：事件重载的成功路径是**合并**
         // （保留已上翻加载的更早消息、按 id 更新/追加），不是用最新一页整体替换 ——
         // 否则用户已加载的历史会被收回「加载更早的消息」后面。切群首屏仍是替换：
@@ -545,6 +554,8 @@ export default function App() {
         if (!preserveLoadedContent) {
           // 首屏首次失败：清空并保留 GroupLoading 占位（不得用空时间线冒充完成）。
           setGroupSummary(null);
+          setGroupLiveTools({});
+          setGroupActivities([]);
           setGroupMessages([]);
           setGroupEarlierCursor(null);
           setGroupSnapshots({});
@@ -611,6 +622,7 @@ export default function App() {
       setGroupMessages(
         (previous) => prependOlder(previous, page.messages) as Message[],
       );
+      setGroupActivities((previous) => mergeGroupActivities(previous, page.groupActivities));
       setGroupEarlierCursor(page.earlierCursor);
     } catch (loadError: unknown) {
       setError(`加载更早消息失败：${errorText(loadError)}`);
@@ -645,6 +657,8 @@ export default function App() {
       setGroupStreamingMembers([]);
       setGroupChain(null);
       setGroupSummary(null);
+      setGroupLiveTools({});
+      setGroupActivities([]);
       setGroupMessages([]);
       setGroupEarlierCursor(null);
       setGroupLoadingEarlier(false);
@@ -724,6 +738,14 @@ export default function App() {
     // 组事件按 payload（groupId/memberId）归位：消息类事件到达时重拉组数据，
     // 不依赖 DOM 选中的标签（design D11 的 payload 判据）。
     if (event.groupId && event.groupId === currentSessionIdRef.current) {
+      if (event.type === 'tool.call' || event.type === 'tool.result') {
+        setGroupLiveTools((previous) => mergeMemberToolEvent(previous, event));
+        return;
+      }
+      if (event.type === 'group.activity') {
+        setGroupActivities((previous) => mergeGroupActivities(previous, [event.data]));
+        return;
+      }
       if (event.type === 'agent.streaming') {
         // 流式指示按 `memberId` 归位（change `group-reactive-mode` D10）：
         // 它不是"消息事件"，不需要重拉数据，但决定"谁正在反应"。
@@ -1398,6 +1420,9 @@ export default function App() {
             group={groupSummary}
             members={groupSummary.members}
             timeline={groupSplit.timeline}
+            activities={groupActivities}
+            liveTools={groupLiveTools}
+            readToolImage={requestToolImage}
             lanes={groupSplit.lanes}
             hasEarlier={groupEarlierCursor !== null}
             loadingEarlier={groupLoadingEarlier}

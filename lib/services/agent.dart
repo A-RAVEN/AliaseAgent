@@ -64,6 +64,8 @@ class AgentCallbacks {
   final void Function(Message message, bool isFinal)? onAssistantMessage;
   final void Function(Message message)? onUserMessage;
   final void Function(bool streaming)? onStreamingChanged;
+  final String? Function()? groupActivityRunId;
+  final Future<void> Function(bool cancelled)? onGroupActivityRunCompleted;
 
   /// 一次模型请求结束（一次工具轮 / 最终轮）：界面据此把流式文本与"正在思考"
   /// 标记收尾，但**整轮还没结束**（工具轮后还会再发一次请求）。
@@ -84,6 +86,8 @@ class AgentCallbacks {
     this.onAssistantMessage,
     this.onUserMessage,
     this.onStreamingChanged,
+    this.groupActivityRunId,
+    this.onGroupActivityRunCompleted,
     this.onTurnCompleted,
     this.onSnapshot,
     this.onCompactionStatusChanged,
@@ -811,7 +815,11 @@ class Agent implements AgentRunner {
         writeUserMessage: writeUserMessage,
         reaction: reaction,
         mustRespond: mustRespond,
-        groupRoute: groupRoute);
+        groupRoute: groupRoute).then((result) async {
+      await callbacks.onGroupActivityRunCompleted
+          ?.call(result.status == AgentRunStatus.cancelled);
+      return result;
+    });
     _registerRound(round);
     return await round;
   }
@@ -1305,6 +1313,19 @@ class Agent implements AgentRunner {
       for (var i = 0; i < calls.length; i++) {
         final call = calls[i];
         final id = (call['id'] as String?) ?? 'group_react_call_$i';
+        if (callbacks.groupActivityRunId != null) {
+          callbacks.emitTool(
+            'tool.result',
+            ToolCallActivity(
+              id: id,
+              toolName: kGroupReactToolName,
+              input: (call['input'] as Map<String, dynamic>?) ?? {},
+              status: ToolCallStatus.error,
+              result: groupReactErrorResult(error),
+            ),
+            null,
+          );
+        }
         blocks.add({
           'type': call['type'] ?? 'tool_use',
           'id': id,
@@ -1366,6 +1387,19 @@ class Agent implements AgentRunner {
       for (var i = 0; i < routeCalls.length; i++) {
         final call = routeCalls[i];
         final id = (call['id'] as String?) ?? 'group_route_call_$i';
+        if (callbacks.groupActivityRunId != null) {
+          callbacks.emitTool(
+            'tool.result',
+            ToolCallActivity(
+              id: id,
+              toolName: kGroupRouteToolName,
+              input: (call['input'] as Map<String, dynamic>?) ?? {},
+              status: ToolCallStatus.error,
+              result: groupRouteErrorResult(error, rosterNames),
+            ),
+            null,
+          );
+        }
         blocks.add({
           'type': call['type'] ?? 'tool_use',
           'id': id,
@@ -1548,6 +1582,8 @@ class Agent implements AgentRunner {
                 reactCalls.add(tc);
                 return;
               }
+              final runId = callbacks.groupActivityRunId?.call();
+              if (runId != null) tc['runId'] = runId;
               turnToolCalls.add(tc);
               metering.toolCalls++;
               callbacks.onMeteringChanged?.call();
@@ -2774,6 +2810,7 @@ class Agent implements AgentRunner {
       toolName: (tc['name'] as String?) ?? '',
       input: (tc['input'] as Map<String, dynamic>?) ?? {},
       status: ToolCallStatus.error,
+      cancelled: true,
       result: note,
       resultPreview: note,
     );

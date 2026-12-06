@@ -130,6 +130,7 @@ class ExternalHarnessRunner implements AgentRunner {
   String? _workspace;
   String? _threadId;
   AppServerConnection? _connection;
+  bool? _catalogOwner;
   String? _currentTurnId;
   Future<AgentRunResult>? _currentRound;
   Future<void>? _retireFuture;
@@ -410,7 +411,11 @@ class ExternalHarnessRunner implements AgentRunner {
       reaction: reaction,
       mustRespond: mustRespond,
       groupRoute: groupRoute,
-    );
+    ).then((result) async {
+      await callbacks.onGroupActivityRunCompleted
+          ?.call(result.status == AgentRunStatus.cancelled);
+      return result;
+    });
     _currentRound = round;
     return round.whenComplete(() {
       _streaming = false;
@@ -430,6 +435,7 @@ class ExternalHarnessRunner implements AgentRunner {
     required bool mustRespond,
     bool groupRoute = false,
   }) async {
+    var synchronizingRole = false;
     try {
       if (_cancelRequested) return _cancelledAfterReclaim();
       // 单聊：先把用户消息落库（与内置一致；群成员轮由 group service 负责）。
@@ -455,6 +461,21 @@ class ExternalHarnessRunner implements AgentRunner {
       if (_cancelRequested) return _cancelledAfterReclaim();
 
       final injection = mcpInjection;
+      final owner = member != null && injection != null
+          ? (await sessionRepo.get(sessionId))?.ownerMemberId == member!.memberId
+          : null;
+      final roleChanged = _catalogOwner != null && _catalogOwner != owner;
+      synchronizingRole = roleChanged || owner == true;
+      final syncTimeout = Duration(
+        milliseconds: provider.startupTimeoutMs.clamp(1, 10000),
+      );
+      if (_cancelRequested) return _cancelledAfterReclaim();
+      if (roleChanged && host.isRunning) {
+        // A live Codex thread can keep its original MCP catalog. Reopen only
+        // this member's process and resume the same thread before sending input.
+        await host.forceKill(reason: '群主身份变更，刷新工具目录');
+        if (_cancelRequested) return _cancelledAfterReclaim();
+      }
       if (injection != null) await injection.prepare();
       final connection = await host.ensureStarted(
         workspace: _workspace ?? ConfigService.workspaceDir,
@@ -467,6 +488,7 @@ class ExternalHarnessRunner implements AgentRunner {
         await _reclaimLateStart();
         return _cancelledAfterReclaim();
       }
+      final connectionChanged = !identical(_connection, connection);
       _connection = connection;
       final adapter = CodexAdapter(client: connection, label: _label);
 
@@ -478,8 +500,37 @@ class ExternalHarnessRunner implements AgentRunner {
         model: config.model,
         cwd: _workspace ?? ConfigService.workspaceDir,
         developerInstructions: developerInstructions,
+        preserveThread: roleChanged,
+        timeout: synchronizingRole ? syncTimeout : null,
       );
       _threadId = thread.threadId;
+      if (_cancelRequested) return _cancelledAfterReclaim();
+      if (owner != null &&
+          (roleChanged ||
+              (owner && (connectionChanged || _catalogOwner != true)))) {
+        bool ready;
+        try {
+          ready = await adapter.hasGroupRoleTools(
+            threadId: thread.threadId,
+            serverName: ExternalMcpInjection.serverName,
+            owner: owner,
+            timeout: syncTimeout,
+          );
+        } on AppServerTimeoutException {
+          throw const _GroupRoleSyncFailure('群主工具同步失败：等待 Codex 工具目录超时');
+        } on AppServerException {
+          throw const _GroupRoleSyncFailure('群主工具同步失败：无法读取 Codex 工具目录');
+        }
+        if (!ready) {
+          throw _GroupRoleSyncFailure(
+            owner
+                ? '群主工具同步失败：Codex 工具目录缺少 group_route'
+                : '群主工具同步失败：Codex 工具目录未更新为普通成员权限',
+          );
+        }
+      }
+      _catalogOwner = owner;
+      synchronizingRole = false;
       if (_cancelRequested) return _cancelledAfterReclaim();
       if (thread.recovered) {
         // 恢复：本轮必须发 bootstrap（不是增量），水位重置到 bootstrap 覆盖处。
@@ -490,14 +541,24 @@ class ExternalHarnessRunner implements AgentRunner {
       final writer = ExternalHistoryWriter(
         messageRepo: messageRepo,
         sessionRepo: sessionRepo,
+        groupActivityRunId: callbacks.groupActivityRunId?.call(),
         sessionId: sessionId,
         memberId: member?.memberId,
         userMessageId: userMessageId,
       );
 
-      if (reaction && member != null) {
-        if (groupRoute) {
-          return await _runOwnerRound(
+      try {
+        if (reaction && member != null) {
+          if (groupRoute) {
+            return await _runOwnerRound(
+              adapter: adapter,
+              connection: connection,
+              writer: writer,
+              plan: plan,
+              mustRespond: mustRespond,
+            );
+          }
+          return await _runReaction(
             adapter: adapter,
             connection: connection,
             writer: writer,
@@ -505,24 +566,35 @@ class ExternalHarnessRunner implements AgentRunner {
             mustRespond: mustRespond,
           );
         }
-        return await _runReaction(
+        return await _runNormalTurn(
           adapter: adapter,
           connection: connection,
           writer: writer,
           plan: plan,
-          mustRespond: mustRespond,
+          developerInstructions: developerInstructions,
         );
+      } finally {
+        if (_cancelRequested) {
+          for (final activity in await writer.cancelPendingGroupTools()) {
+            callbacks.emitTool('tool.result', activity, null);
+          }
+        }
       }
-      return await _runNormalTurn(
-        adapter: adapter,
-        connection: connection,
-        writer: writer,
-        plan: plan,
-        developerInstructions: developerInstructions,
-      );
     } catch (e) {
       debugPrint('[AliasAgent] external($_label) 一轮失败：$e');
       if (_cancelRequested) return _cancelledAfterReclaim();
+      if (synchronizingRole) {
+        // The process might already have discovered the new role. Discard it
+        // so a subsequent role change cannot reuse a partially updated catalog.
+        await host.forceKill(reason: '群主工具同步失败');
+        final stage = e is AppServerTimeoutException
+            ? '等待 Codex 会话超时'
+            : '无法启动或恢复 Codex 会话';
+        return AgentRunResult.failed(
+          error: e is _GroupRoleSyncFailure ? e.message : '群主工具同步失败：$stage',
+          metering: AgentMeteringSnapshot.of(metering),
+        );
+      }
       return AgentRunResult.failed(
         error: '$e',
         metering: AgentMeteringSnapshot.of(metering),
@@ -880,6 +952,15 @@ class ExternalHarnessRunner implements AgentRunner {
     }
     return last;
   }
+}
+
+class _GroupRoleSyncFailure implements Exception {
+  const _GroupRoleSyncFailure(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 /// `turn/start` 竞态里"取消先赢"的哨兵（不是错误，不写失败行）。

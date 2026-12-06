@@ -91,6 +91,7 @@ class ToolCallActivity {
   final bool inputAvailable;
 
   final ToolCallStatus status;
+  final bool cancelled;
   final String? result;
   final String? resultPreview;
   final List<ResultSection>? resultSections;
@@ -123,6 +124,7 @@ class ToolCallActivity {
     required this.input,
     this.inputAvailable = true,
     this.status = ToolCallStatus.executing,
+    this.cancelled = false,
     this.result,
     this.resultPreview,
     this.resultSections,
@@ -141,6 +143,7 @@ class ToolCallActivity {
     Map<String, dynamic>? input,
     bool? inputAvailable,
     ToolCallStatus? status,
+    bool? cancelled,
     String? result,
     String? resultPreview,
     List<ResultSection>? resultSections,
@@ -158,6 +161,7 @@ class ToolCallActivity {
       input: input ?? this.input,
       inputAvailable: inputAvailable ?? this.inputAvailable,
       status: status ?? this.status,
+      cancelled: cancelled ?? this.cancelled,
       result: result ?? this.result,
       resultPreview: resultPreview ?? this.resultPreview,
       resultSections: resultSections ?? this.resultSections,
@@ -185,6 +189,7 @@ class ToolCallActivity {
         // 只有"参数未知"才写这个键；真无参/有参的历史形状保持不变。
         if (!inputAvailable) 'inputAvailable': false,
         'status': status.name,
+        if (cancelled) 'cancelled': true,
         'result': result,
         'resultPreview': resultPreview,
         if (resultSections != null)
@@ -216,6 +221,7 @@ class ToolCallActivity {
       status: ToolCallStatus.values.byName(
         (json['status'] as String?) ?? 'executing',
       ),
+      cancelled: json['cancelled'] == true,
       result: json['result'] as String?,
       resultPreview: json['resultPreview'] as String?,
       resultSections: (json['resultSections'] as List<dynamic>?)

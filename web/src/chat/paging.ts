@@ -13,6 +13,7 @@ export type RequestFn = <T = unknown>(
 
 export interface MessagePageResult {
   messages: RawMessage[];
+  groupActivities?: unknown[];
   nextCursor: number | null;
   prevCursor: number | null;
 }
@@ -20,6 +21,7 @@ export interface MessagePageResult {
 /** 一页窗口：本页消息 + 更早一页的反向游标（null = 没有更早页）。 */
 export interface PageWindow {
   messages: RawMessage[];
+  groupActivities?: unknown[];
   earlierCursor: number | null;
   hasEarlier: boolean;
 }
@@ -28,6 +30,7 @@ function toWindow(result: MessagePageResult): PageWindow {
   const earlierCursor = result.prevCursor ?? null;
   return {
     messages: result.messages ?? [],
+    groupActivities: result.groupActivities,
     earlierCursor,
     hasEarlier: earlierCursor !== null,
   };

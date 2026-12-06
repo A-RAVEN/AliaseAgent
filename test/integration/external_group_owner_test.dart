@@ -29,12 +29,15 @@ void main() {
     String routeMembers = '内置',
     bool parallel = false,
     int maxRounds = 1,
+    bool setOwner = true,
+    List<String> extraEnv = const [],
   }) async {
     harness = await ExternalGroupHarness.start(
       reactScript: script,
       parallel: parallel,
       extraEnv: [
         'set FAKE_CODEX_ROUTE_MEMBERS_B64=${base64Encode(utf8.encode(routeMembers))}',
+        ...extraEnv,
       ],
     );
     final groupId = await harness.createGroup(
@@ -46,6 +49,9 @@ void main() {
     final externalId =
         await harness.addMember(groupId, '外部', templateName: 'external');
     final builtinId = await harness.addMember(groupId, '内置');
+    if (!setOwner) {
+      return (groupId: groupId, externalId: externalId, builtinId: builtinId);
+    }
     final updated = await harness.ws.request('group.update', {
       'groupId': groupId,
       'ownerMemberId': externalId,
@@ -64,6 +70,160 @@ void main() {
       ..queueGroupReactFor(handle, pass: false, message: message)
       ..queueDoneFor(handle);
   }
+
+  test(
+    'warmed Codex refreshes its thread catalog on promotion and revocation',
+    () async {
+      final ids = await buildGroup(
+        script: 'route-by-role',
+        setOwner: false,
+        extraEnv: ['set FAKE_CODEX_CACHE_TOOLS=1'],
+      );
+      Future<void> setOwner(String? owner) async {
+        final updated = await harness.ws.request('group.update', {
+          'groupId': ids.groupId,
+          'ownerMemberId': owner,
+        });
+        expect(updated['error'], isNull);
+      }
+
+      Future<Map<String, dynamic>> send(
+        String text, {
+        bool ordinary = false,
+      }) async {
+        if (ordinary) {
+          final handle = GroupMember.memberHandle(ids.groupId, ids.builtinId);
+          harness.sidecar
+            ..queueGroupReactFor(handle, pass: true)
+            ..queueDoneFor(handle);
+        }
+        final result = await harness.ws.request('group.send', {
+          'groupId': ids.groupId,
+          'text': text,
+          if (ordinary) 'speaker': ids.externalId,
+        });
+        expect(result['error'], isNull);
+        return harness.waitForChain(ids.groupId);
+      }
+
+      final repo = harness.core.groups.memberRepo;
+      await send('ORDINARY_BASELINE', ordinary: true);
+      final baseline = (await repo.get(ids.externalId))!;
+      expect(baseline.externalThreadId, isNotNull);
+      expect(baseline.externalLastSeq, isNotNull);
+      final firstList = harness.mcpToolLists().first['response'] as Map;
+      expect(
+        (firstList['result']['tools'] as List).map((tool) => tool['name']),
+        isNot(contains('group_route')),
+      );
+
+      await setOwner(ids.externalId);
+      queueBuiltinReply(ids.groupId, ids.builtinId, '接到派工');
+      final routed = await send('PROMOTED_TRIGGER');
+      expect((routed['routingDecisions'] as List).single['selectedMemberIds'], [
+        ids.builtinId,
+      ]);
+      expect(harness.turnInputs().last, contains(kGroupRouteInstruction));
+      expect(harness.turnInputs().last, isNot(contains('ORDINARY_BASELINE')));
+      final promoted = (await repo.get(ids.externalId))!;
+      expect(promoted.externalThreadId, baseline.externalThreadId);
+      expect(promoted.externalLastSeq, greaterThan(baseline.externalLastSeq!));
+
+      await setOwner(null);
+      await send('DEMOTED_TRIGGER', ordinary: true);
+      final demoted = (await repo.get(ids.externalId))!;
+      expect(demoted.externalThreadId, baseline.externalThreadId);
+      expect(demoted.externalLastSeq, greaterThan(promoted.externalLastSeq!));
+      final attempted =
+          harness.mcpCalls().lastWhere(
+                (call) => call['tool'] == 'group_route',
+              )['response']
+              as Map;
+      expect(attempted['result']['isError'], isTrue);
+      expect(attempted['result']['content'].single['text'], contains('只有群主'));
+      final lastList = harness.mcpToolLists().last['response'] as Map;
+      expect(
+        (lastList['result']['tools'] as List).map((tool) => tool['name']),
+        isNot(contains('group_route')),
+      );
+
+      await setOwner(ids.externalId);
+      queueBuiltinReply(ids.groupId, ids.builtinId, '再次接到派工');
+      final routedAgain = await send('REPROMOTED_TRIGGER');
+      expect(
+        (routedAgain['routingDecisions'] as List).single['selectedMemberIds'],
+        [ids.builtinId],
+      );
+      expect(
+        (await repo.get(ids.externalId))!.externalThreadId,
+        baseline.externalThreadId,
+      );
+    },
+  );
+
+  for (final (env, expected) in [
+    ('FAKE_CODEX_MISSING_ROUTE=1', '缺少 group_route'),
+    ('FAKE_CODEX_HANG_METHOD=mcpServerStatus/list', '工具目录超时'),
+  ]) {
+    test(
+      'owner discovery failure ends without reminder turns ($expected)',
+      () async {
+        final ids = await buildGroup(script: 'valid', extraEnv: ['set $env']);
+        final response = await harness.ws.request('group.send', {
+          'groupId': ids.groupId,
+          'text': '尝试派工',
+        });
+        expect(response['error'], isNull);
+        if (env.startsWith('FAKE_CODEX_HANG_METHOD')) {
+          final rejected = await harness.ws.request('group.update', {
+            'groupId': ids.groupId,
+            'ownerMemberId': ids.builtinId,
+          });
+          expect(rejected['error'].toString(), contains('busy'));
+          expect((await harness.core.groups.sessionRepo.get(ids.groupId))!.ownerMemberId,
+              ids.externalId);
+        }
+        final chain = await harness.waitForChain(ids.groupId);
+        expect(chain['status'], 'completed');
+        expect((chain['steps'] as List).single['error'], contains(expected));
+        expect(chain['routingDecisions'], isEmpty);
+        expect(harness.turnInputs(), isEmpty);
+        if (env.startsWith('FAKE_CODEX_MISSING_ROUTE')) {
+          final bridgeList = harness.mcpToolLists().single['response'] as Map;
+          expect(
+            (bridgeList['result']['tools'] as List).map((tool) => tool['name']),
+            contains('group_route'),
+          );
+        }
+        final cleared = await harness.ws.request('group.update', {
+          'groupId': ids.groupId,
+          'ownerMemberId': null,
+        });
+        expect(cleared['error'], isNull);
+        queueBuiltinReply(ids.groupId, ids.builtinId, '继续接话');
+        final sent = await harness.ws.request('group.send', {
+          'groupId': ids.groupId,
+          'text': '继续发送',
+          'speaker': ids.builtinId,
+        });
+        expect(sent['error'], isNull);
+        await harness.waitForChain(ids.groupId);
+      },
+    );
+  }
+
+  test('ready owner catalog preserves the reminder for an omitted call', () async {
+    final ids = await buildGroup(script: 'text;route');
+    queueBuiltinReply(ids.groupId, ids.builtinId, '内置接话');
+    await harness.ws.request('group.send', {
+      'groupId': ids.groupId,
+      'text': '开会',
+    });
+    final chain = await harness.waitForChain(ids.groupId);
+    expect(chain['routingDecisions'], hasLength(1));
+    expect(harness.turnInputs(), hasLength(2));
+    expect(harness.turnInputs().last, '请以 group_route 收尾。');
+  });
 
   test('外部群主主持一轮：group_route 收窄成员起跑、波次顺序与公开行正确', () async {
     final ids = await buildGroup(

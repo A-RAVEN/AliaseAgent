@@ -194,9 +194,10 @@ Future<void> main(List<String> args) async {
       callMcp('group_react', arguments);
 
   /// 像真实 Codex 一样请求 tools/list（任务 14.1：调用方只能看到模板勾选的工具）。
-  Future<void> listMcpTools() async {
+  Map<String, dynamic>? discoveredTools;
+  Future<Map<String, dynamic>> listMcpTools() async {
     final url = await resolveMcpUrl();
-    if (url == null || url.isEmpty) return;
+    if (url == null || url.isEmpty) return {};
     final client = HttpClient();
     try {
       final request = await client.postUrl(Uri.parse(url));
@@ -211,12 +212,15 @@ Future<void> main(List<String> args) async {
       })));
       final response = await request.close();
       final body = await utf8.decoder.bind(response).join();
-      record({
-        'direction': 'mcp-list',
-        'response': jsonDecode(body),
-      });
+      final decoded = jsonDecode(body) as Map;
+      record({'direction': 'mcp-list', 'response': decoded});
+      return {
+        for (final tool in (decoded['result']?['tools'] as List? ?? const []))
+          tool['name'] as String: tool,
+      };
     } catch (e) {
       record({'direction': 'mcp-list', 'error': '$e'});
+      return {};
     } finally {
       client.close(force: true);
     }
@@ -244,7 +248,7 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  Future<void> runReactScript(int turnIndex) async {
+  Future<void> runReactScript(int turnIndex, String input) async {
     await runAppToolScript();
     if (Platform.environment['FAKE_CODEX_LIST_TOOLS'] == '1') {
       await listMcpTools();
@@ -252,8 +256,23 @@ Future<void> main(List<String> args) async {
     final script = Platform.environment['FAKE_CODEX_REACT_SCRIPT'];
     if (script == null || script.isEmpty) return;
     final parts = script.split(';');
-    final behavior =
-        turnIndex - 1 < parts.length ? parts[turnIndex - 1].trim() : 'text';
+    var behavior = turnIndex - 1 < parts.length
+        ? parts[turnIndex - 1].trim()
+        : 'text';
+    final routeTurn = input.contains('group_route');
+    if (behavior == 'route-by-role') {
+      if (!routeTurn) {
+        // Also try a stale direct call so the bridge's authorization is tested.
+        await callMcp('group_route', {'pass': true, 'members': []});
+      }
+      behavior = routeTurn ? 'route' : 'valid';
+    }
+    if (routeTurn &&
+        Platform.environment['FAKE_CODEX_CACHE_TOOLS'] == '1' &&
+        !(discoveredTools?.containsKey('group_route') ?? false)) {
+      record({'direction': 'mcp-unavailable', 'tool': 'group_route'});
+      return;
+    }
     final routeMembersRaw =
         Platform.environment['FAKE_CODEX_ROUTE_MEMBERS_B64'] != null
             ? utf8.decode(base64Decode(
@@ -402,9 +421,22 @@ Future<void> main(List<String> args) async {
           'thread': {'id': currentThreadId, 'turns': []},
           'model': params['model'] ?? 'fake-model',
         });
+      case 'mcpServerStatus/list':
+        final tools = {...(discoveredTools ??= await listMcpTools())};
+        if (Platform.environment['FAKE_CODEX_MISSING_ROUTE'] == '1') {
+          tools.remove('group_route');
+        }
+        respond(id, {
+          'data': [
+            {'name': 'aliasagent', 'tools': tools},
+          ],
+        });
       case 'thread/started':
         break;
       case 'turn/start':
+        if (Platform.environment['FAKE_CODEX_CACHE_TOOLS'] == '1') {
+          discoveredTools ??= await listMcpTools();
+        }
         turnCounter++;
         final turnId = 'turn-fake-$turnCounter';
         final threadId = currentThreadId ?? 'thr-fake-1';
@@ -650,7 +682,12 @@ Future<void> main(List<String> args) async {
         }
         if (status == 'completed') {
           // 模拟真实 Codex：tool 调用经我们自己的 MCP server（group_react）。
-          await runReactScript(turnCounter);
+          await runReactScript(
+            turnCounter,
+            (params['input'] as List? ?? const [])
+                .map((item) => item['text'])
+                .join('\n'),
+          );
         }
         if (!noAssistant && status == 'completed') {
           notify('item/completed', {
