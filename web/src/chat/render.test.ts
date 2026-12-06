@@ -6,8 +6,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { applyAgentEvent } from './events';
-import type { RawMessage } from './model';
-import { emptyChatView, renderMessages, type ChatItem, type ChatView } from './render';
+import type { DisplayPart, RawMessage } from './model';
+import { emptyChatView, renderMessages, retainToolGroupKeys, type ChatItem, type ChatView } from './render';
 
 function obs(label: string, value: unknown): void {
   console.log(`[渲染] ${label}: ${JSON.stringify(value)}`);
@@ -91,7 +91,7 @@ describe('空气泡修复 + 单轮执行过程入口', () => {
     expect(group.turnKey).toBe('turn:start');
   });
 
-  it('最终正文到达并重复携带中间记录：正文在组上方，组内每个调用只出现一次', () => {
+  it('旧中间记录按消息顺序显示，最终聚合工具不重复', () => {
     const items = renderMessages({
       ...emptyChatView,
       messages: [
@@ -104,12 +104,12 @@ describe('空气泡修复 + 单轮执行过程入口', () => {
     expect(project(items)).toEqual([
       'user:读一下文件',
       'thinking:先看文件',
-      'assistant:结论：有两个工具在干活。',
       'group:read_file:done,grep_file:done',
+      'assistant:结论：有两个工具在干活。',
     ]);
     const bodyIndex = items.findIndex((item) => item.kind === 'assistant');
     const groupIndex = items.findIndex((item) => item.kind === 'tool-group');
-    expect(bodyIndex).toBeLessThan(groupIndex);
+    expect(bodyIndex).toBeGreaterThan(groupIndex);
     expect(groupOf(items).tools).toHaveLength(2);
   });
 
@@ -128,7 +128,7 @@ describe('空气泡修复 + 单轮执行过程入口', () => {
     obs('九调用 items', project(items));
     expect(items.filter((item) => item.kind === 'tool-group')).toHaveLength(1);
     expect(groupOf(items).tools).toHaveLength(9);
-    expect(items[items.length - 1].kind).toBe('tool-group');
+    expect(items[items.length - 2].kind).toBe('tool-group');
   });
 
   it('两条 user 轮：各轮工具归各自组，不串轮', () => {
@@ -298,7 +298,7 @@ describe('live 与 history 归一后同形状', () => {
     obs('live items', project(liveItems));
     obs('history items', project(historyItems));
     expect(project(liveItems)).toEqual(project(historyItems));
-    expect(project(historyItems).at(-1)).toBe('group:read_file:done,grep_file:done');
+    expect(project(historyItems).at(-2)).toBe('group:read_file:done,grep_file:done');
   });
 
   it('同一 activity id：后到的 tool.result 覆盖执行中状态，不新增一项', () => {
@@ -401,5 +401,114 @@ describe('运行中一行当前动作 + 流式正文位置', () => {
     obs('旧记录工具', tool);
     expect(tool.inputAvailable).toBe(false);
     expect(tool.input).toEqual({});
+  });
+});
+
+describe('持久展示段落', () => {
+  const u: RawMessage = { id: 'ordered-user', role: 'user', content: '开始' };
+  const part = (order: number, body: Omit<Extract<DisplayPart, { kind: 'text' }>, 'turnId' | 'order' | 'id'>
+    | Omit<Extract<DisplayPart, { kind: 'tool' }>, 'turnId' | 'order' | 'id'>
+    | Omit<Extract<DisplayPart, { kind: 'thinking' }>, 'turnId' | 'order' | 'id'>): DisplayPart =>
+    ({ turnId: u.id, id: String(order), order, ...body });
+  const a = part(0, { kind: 'text', text: '重复文本' });
+  const t1 = part(1, { kind: 'tool', toolId: 't1' });
+  const t2 = part(2, { kind: 'tool', toolId: 't2' });
+  const b = part(3, { kind: 'text', text: '重复文本' });
+  const t3 = part(4, { kind: 'tool', toolId: 't3' });
+  const thinking = part(5, { kind: 'thinking', text: '思考', index: 0 });
+  const t4 = part(6, { kind: 'tool', toolId: 't4' });
+
+  it('用完整段落更新增量，逆序结果和最终聚合保持首次出现顺序', () => {
+    let view: ChatView = { ...emptyChatView, messages: [u] };
+    const emit = (type: string, data: Record<string, unknown>) => {
+      view = applyAgentEvent(view, { type, data });
+    };
+    const call = (displayPart: DisplayPart, id: string, name: string, status: string) =>
+      emit(status === 'executing' ? 'tool.call' : 'tool.result', { ...enrichedTool(id, name, {}, status, ''), displayPart });
+
+    emit('agent.streaming', { streaming: true });
+    emit('assistant.chunk', { displayPart: { ...a, text: '重复' }, text: '重复' });
+    call(t1, 't1', 'first', 'executing');
+    emit('assistant.chunk', { displayPart: a, text: '' });
+    call(t2, 't2', 'second', 'executing');
+    emit('turn.completed', {});
+    emit('assistant.chunk', { displayPart: { ...b, text: ' ' }, text: ' ' });
+    call(t2, 't2', 'second', 'error');
+    call(t1, 't1', 'first', 'done');
+    expect(project(renderMessages(view))).toEqual([
+      'user:开始', 'streaming:重复文本', 'group:first:done,second:error',
+    ]);
+
+    emit('assistant.chunk', { displayPart: b, text: b.kind === 'text' ? b.text : '' });
+    const middle: RawMessage = {
+      id: 'middle', role: 'assistant', content: '重复文本', displayParts: [a, t1, t2],
+      toolCalls: [rawTool('t1', 'first'), rawTool('t2', 'second')], isFinal: false,
+    };
+    const before = renderMessages(view);
+    emit('assistant.message', { ...middle });
+    const after = renderMessages(view);
+    expect(after.map((item) => item.key)).toEqual(before.map((item) => item.key));
+    expect(project(after)).toEqual([
+      'user:开始', 'assistant:重复文本', 'group:first:done,second:error', 'streaming:重复文本',
+    ]);
+
+    call(t3, 't3', 'third', 'done');
+    emit('thinking.block', { displayPart: thinking });
+    call(t4, 't4', 'fourth', 'done');
+    const final: RawMessage = {
+      id: 'final', role: 'assistant', content: '重复文本', displayParts: [b, t3, thinking, t4],
+      toolCalls: [
+        enrichedTool('t2', 'second', {}, 'error', ''),
+        enrichedTool('t1', 'first', {}, 'done', ''),
+        enrichedTool('t3', 'third', {}, 'done', ''),
+        enrichedTool('t4', 'fourth', {}, 'done', ''),
+      ],
+    };
+    emit('assistant.message', { ...final });
+    emit('agent.streaming', { streaming: false });
+    const expected = [
+      'user:开始', 'assistant:重复文本', 'group:first:done,second:error',
+      'assistant:重复文本', 'group:third:done', 'thinking:思考', 'group:fourth:done',
+    ];
+    expect(project(renderMessages(view))).toEqual(expected);
+    expect(project(renderMessages({ ...emptyChatView, messages: [u, middle, final] }))).toEqual(expected);
+  });
+
+  it('部分历史页只显示有位置的工具，补页保留现有工具组的行标识', () => {
+    const last: RawMessage = {
+      id: 'last', role: 'assistant', content: '重复文本',
+      displayParts: [t2, b], toolCalls: [rawTool('t1', 'first'), rawTool('t2', 'second')],
+    };
+    const first: RawMessage = {
+      id: 'first', role: 'assistant', content: '重复文本', displayParts: [a, t1],
+      toolCalls: [rawTool('t1', 'first')],
+    };
+    const partial = renderMessages({ ...emptyChatView, messages: [last] });
+    expect(project(partial)).toEqual(['group:second:executing', 'assistant:重复文本']);
+    const full = renderMessages({ ...emptyChatView, messages: [u, first, last] });
+    expect(project(full)).toEqual([
+      'user:开始', 'assistant:重复文本', 'group:first:executing,second:executing', 'assistant:重复文本',
+    ]);
+    expect(groupOf(retainToolGroupKeys(full, partial)).key).toBe(groupOf(partial).key);
+  });
+
+  it('工具活动 id 跨轮复用时，各轮结果仍独立更新', () => {
+    const nextUser: RawMessage = { id: 'next-user', role: 'user', content: '再来一次' };
+    const first: RawMessage = {
+      id: 'first', role: 'assistant', content: '', displayParts: [t1],
+      toolCalls: [rawTool('t1', 'first')],
+    };
+    let view: ChatView = { ...emptyChatView, messages: [u, first, nextUser] };
+    view = applyAgentEvent(view, {
+      type: 'tool.call',
+      data: { ...rawTool('t1', 'second'), displayPart: { ...t1, turnId: nextUser.id } },
+    });
+    view = applyAgentEvent(view, {
+      type: 'tool.result',
+      data: { ...enrichedTool('t1', 'first', {}, 'done', ''), displayPart: t1 },
+    });
+    expect(project(renderMessages(view))).toEqual([
+      'user:开始', 'group:first:done', 'user:再来一次', 'group:second:executing',
+    ]);
   });
 });

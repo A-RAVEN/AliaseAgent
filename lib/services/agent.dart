@@ -9,6 +9,7 @@ import '../core/model_stall_watch.dart';
 import '../models/agent_type_config.dart';
 import '../models/compaction_status.dart';
 import '../models/context_breakdown.dart';
+import '../models/display_turn.dart';
 import '../models/instance_overrides.dart';
 import '../models/message.dart';
 import '../models/model_catalog_entry.dart';
@@ -52,6 +53,8 @@ import 'workspace_write_lock.dart';
 /// Agent 是执行与写库的**所有者**；界面只接收这里的事件去更新自己那份展示状态。
 /// 事件不带"当前会话"判断 —— 那份判断属于界面，Agent 不读界面当前选中了谁。
 class AgentCallbacks {
+  final void Function(String type, Map<String, dynamic> data,
+      Map<String, dynamic> part)? onDisplayPart;
   final void Function(String text)? onChunk;
   final void Function(ToolCallActivity activity)? onToolCall;
   final void Function(int index, String delta)? onThinkingDelta;
@@ -72,6 +75,7 @@ class AgentCallbacks {
   final void Function()? onMeteringChanged;
 
   const AgentCallbacks({
+    this.onDisplayPart,
     this.onChunk,
     this.onToolCall,
     this.onThinkingDelta,
@@ -86,6 +90,38 @@ class AgentCallbacks {
     this.onTitleChanged,
     this.onMeteringChanged,
   });
+
+  void emitChunk(String delta, Map<String, dynamic>? part) {
+    if (part != null && onDisplayPart != null) {
+      onDisplayPart!('assistant.chunk', {'text': delta}, part);
+    } else {
+      onChunk?.call(delta);
+    }
+  }
+
+  void emitTool(String type, ToolCallActivity activity, Map<String, dynamic>? part) {
+    if (part != null && onDisplayPart != null) {
+      onDisplayPart!(type, activity.toJson(), part);
+    } else {
+      (type == 'tool.call' ? onToolCall : onToolResult)?.call(activity);
+    }
+  }
+
+  void emitThinkingDelta(int index, String delta, Map<String, dynamic>? part) {
+    if (part != null && onDisplayPart != null) {
+      onDisplayPart!('thinking.delta', {'index': index, 'delta': delta}, part);
+    } else {
+      onThinkingDelta?.call(index, delta);
+    }
+  }
+
+  void emitThinkingBlock(int index, String text, String? signature, Map<String, dynamic>? part) {
+    if (part != null && onDisplayPart != null) {
+      onDisplayPart!('thinking.block', {'index': index, 'thinking': text, 'signature': signature}, part);
+    } else {
+      onThinkingBlock?.call(index, text, signature);
+    }
+  }
 }
 
 /// 一个 Agent 实例的计量（这一轮 / 累计）。
@@ -789,6 +825,7 @@ class Agent implements AgentRunner {
     bool groupRoute = false,
   }) async {
     final epoch = ++_requestEpoch;
+    DisplayTurn? display;
     if (writeUserMessage) {
       // 用户消息：author 一律为空（用户没有成员作者）、公开可见。组会话里也**只写一次**
       // —— 由这一轮写入，不重复写（spec「不带用户消息的点名」的另一面）。
@@ -808,6 +845,7 @@ class Agent implements AgentRunner {
       } else {
         _history.add(userMsg);
       }
+      if (member == null) display = DisplayTurn(userMsg.id);
       callbacks.onUserMessage?.call(userMsg);
 
       final titleUpdated = await sessionRepo.updateTitleIfDefault(sessionId, text);
@@ -826,6 +864,7 @@ class Agent implements AgentRunner {
     try {
       return await _callModel(
         messages: snapshotMessages,
+        display: display,
         epoch: epoch,
         reaction: reaction,
         mustRespond: mustRespond,
@@ -1143,6 +1182,7 @@ class Agent implements AgentRunner {
   // ---------------------------------------------------------------------------
 
   Future<AgentRunResult> _callModel({
+    required DisplayTurn? display,
     required List<Message> messages,
     required int epoch,
     bool reaction = false,
@@ -1356,6 +1396,7 @@ class Agent implements AgentRunner {
       );
       final messagesJson = jsonEncode(guardedMessages);
 
+      final firstPart = display?.length ?? 0;
       var turnText = '';
       final turnToolCalls = <Map<String, dynamic>>[];
       // 终态控制工具（被拦截，不进工具执行器、不写 tool 行）：
@@ -1486,7 +1527,9 @@ class Agent implements AgentRunner {
           onChunk: (text) {
             stallTicket.noteBytes(text.length);
             turnText += text;
-            if (_isActive(epoch)) callbacks.onChunk?.call(text);
+            if (_isActive(epoch)) {
+              callbacks.emitChunk(text, display?.appendText('request:$turn', text));
+            }
           },
           onToolCall: (json) {
             stallTicket.noteBytes(json.length);
@@ -1509,11 +1552,12 @@ class Agent implements AgentRunner {
               metering.toolCalls++;
               callbacks.onMeteringChanged?.call();
               if (_isActive(epoch)) {
-                callbacks.onToolCall?.call(ToolCallActivity(
+                final activity = ToolCallActivity(
                   id: tc['id'] as String,
                   toolName: (tc['name'] as String?) ?? 'unknown',
                   input: (tc['input'] as Map<String, dynamic>?) ?? {},
-                ));
+                );
+                callbacks.emitTool('tool.call', activity, display?.tool(activity.id));
               }
             } catch (e) {
               debugPrint('[AliasAgent] onToolCall parse error: $e\nraw: $json');
@@ -1527,12 +1571,16 @@ class Agent implements AgentRunner {
               final idx = (th['index'] as num?)?.toInt() ?? 0;
               if (type == 'thinking_delta') {
                 final delta = (th['delta'] as String?) ?? '';
-                if (_isActive(epoch)) callbacks.onThinkingDelta?.call(idx, delta);
+                if (_isActive(epoch)) {
+                  callbacks.emitThinkingDelta(idx, delta,
+                      display?.thinking('$turn:$idx', idx, delta, append: true));
+                }
               } else if (type == 'thinking') {
                 turnThinkingBlocks.add(_thinkingBlockWithoutIndex(th));
                 if (_isActive(epoch)) {
-                  callbacks.onThinkingBlock?.call(idx,
-                      (th['thinking'] as String?) ?? '', th['signature'] as String?);
+                  final text = (th['thinking'] as String?) ?? '';
+                  callbacks.emitThinkingBlock(idx, text, th['signature'] as String?,
+                      display?.thinking('$turn:$idx', idx, text));
                 }
               } else {
                 debugPrint('[AliasAgent] onThinking: unknown event type: $type');
@@ -1670,6 +1718,7 @@ class Agent implements AgentRunner {
             sessionId: sessionId,
             role: 'assistant',
             content: turnText,
+            displayPartsJson: display == null ? null : jsonEncode(display.partsSince(firstPart)),
             toolCallsJson: isGroupMember ? null : toolCallsJson,
             thinkingJson: isGroupMember ? null : thinkingJsonStr,
             tokenCount: lastInputTokens,
@@ -1706,6 +1755,7 @@ class Agent implements AgentRunner {
         sessionId: sessionId,
         role: 'assistant',
         content: turnText,
+        displayPartsJson: display == null ? null : jsonEncode(display.partsSince(firstPart)),
         toolCallsJson: turnJson,
         thinkingJson: thinkingJsonStr,
         tokenCount: lastInputTokens,
@@ -1760,7 +1810,7 @@ class Agent implements AgentRunner {
             toolsCancelled = true;
             break;
           }
-          _deliverToolResult(tc, result, toolResults, turnToolCalls);
+          _deliverToolResult(tc, result, toolResults, turnToolCalls, display);
         } else {
           final members = turnToolCalls.sublist(group.start, group.end);
           // 并发启动、按段内原始顺序收集：`Future.wait` 的结果顺序就是启动顺序，
@@ -1774,7 +1824,7 @@ class Agent implements AgentRunner {
             break;
           }
           for (var i = 0; i < members.length; i++) {
-            _deliverToolResult(members[i], results[i], toolResults, turnToolCalls);
+            _deliverToolResult(members[i], results[i], toolResults, turnToolCalls, display);
           }
         }
       }
@@ -1783,7 +1833,7 @@ class Agent implements AgentRunner {
         // 调用（跑完被丢弃的、以及后面还没轮到就取消的）都要在卡片与 toolCallsJson
         // 里留下同一条取消说明 —— 否则历史重放会把它读成"工具返回了空"（D4）。
         for (final tc in turnToolCalls) {
-          if (tc['result'] == null) _markToolCancelled(tc);
+          if (tc['result'] == null) _markToolCancelled(tc, display);
         }
       }
 
@@ -1828,22 +1878,7 @@ class Agent implements AgentRunner {
   void _replaceHistoryMessage(String id, String toolCallsJson) {
     final index = _history.indexWhere((m) => m.id == id);
     if (index < 0) return;
-    final old = _history[index];
-    _history[index] = Message(
-      id: old.id,
-      seq: old.seq,
-      sessionId: old.sessionId,
-      role: old.role,
-      content: old.content,
-      toolCallsJson: toolCallsJson,
-      thinkingJson: old.thinkingJson,
-      tokenCount: old.tokenCount,
-      outputTokenCount: old.outputTokenCount,
-      createdAt: old.createdAt,
-      attachments: old.attachments,
-      author: old.author,
-      visibility: old.visibility,
-    );
+    _history[index] = _history[index].copyWith(toolCallsJson: toolCallsJson);
   }
 
   /// Strip the internal `index` key from a thinking block before persisting
@@ -2676,6 +2711,7 @@ class Agent implements AgentRunner {
     Map<String, dynamic> result,
     List<Map<String, dynamic>> toolResults,
     List<Map<String, dynamic>> turnToolCalls,
+    DisplayTurn? display,
   ) {
     final resultContent = result['ok'] == true
         ? (result['content'] as String? ?? '')
@@ -2705,7 +2741,7 @@ class Agent implements AgentRunner {
           ? Map<String, dynamic>.from(result['metering'] as Map)
           : null,
     );
-    callbacks.onToolResult?.call(activity);
+    callbacks.emitTool('tool.result', activity, display?.tool(activity.id));
 
     toolResults.add({
       'type': 'tool_result',
@@ -2729,7 +2765,7 @@ class Agent implements AgentRunner {
   ///
   /// 这里**不**检查 `_isActive`：取消收尾的目的正是把还停在"执行中"的卡片清掉，
   /// 让界面与历史都看得出"这个工具没有结果、原因是取消"，而不是一片空文本。
-  void _markToolCancelled(Map<String, dynamic> tc) {
+  void _markToolCancelled(Map<String, dynamic> tc, DisplayTurn? display) {
     // 两个说法都来自 delta spec：Requirement 要求写「本轮被取消，该工具结果未取回」，
     // 场景要求带「因取消未取回结果」的说明 —— 一句话里两段都在。
     const note = '因取消未取回结果（本轮被取消，该工具结果未取回）。';
@@ -2741,7 +2777,7 @@ class Agent implements AgentRunner {
       result: note,
       resultPreview: note,
     );
-    callbacks.onToolResult?.call(activity);
+    callbacks.emitTool('tool.result', activity, display?.tool(activity.id));
     tc.addAll(activity.toJson());
   }
 

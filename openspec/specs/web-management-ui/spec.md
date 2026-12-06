@@ -140,9 +140,13 @@ web SHALL 渲染占用环（二级摘要/一级摘要/原文三瓣，复用 ring
 - **THEN** 可归因拒绝，general 保留
 
 ### Requirement: 首启向导（空配置可启动）
-核心 SHALL 允许配置文件不存在时以空配置启动并 serve 向导（修改启动门，见 web-core-shim MODIFIED）。web 向导 SHALL：填 provider 三要素 → provider.probeFetch（只探测不写盘）→ 选 catalog 首项模型（MUST NOT 硬编码）→ 建 general（模态可选 image）→ Start 时 config.save + 组合根同步 → 随后可正常聊天。补问 SHALL NOT 改写既有模型字段。
+核心 SHALL 允许配置文件不存在时以空配置启动并 serve 向导（修改启动门，见 web-core-shim MODIFIED）。检测到可执行的本地 Codex 时，首启向导和新增模板 SHALL 提供「本地 Codex」。用户选择后可直接建立模板，无需配置网关或指定模型。选择网关时，web 向导 SHALL：填 provider 三要素 → provider.probeFetch（只探测不写盘）→ 选 catalog 首项模型（MUST NOT 硬编码）→ 建 general（模态可选 image）→ Start 时 config.save + 组合根同步 → 随后可正常聊天。补问 SHALL NOT 改写既有模型字段。
 
-#### Scenario: 空配置首启建 general
+#### Scenario: 本地 Codex 首启
+- **WHEN** 本机安装了 Codex，配置文件缺失，用户点「使用本地 Codex」
+- **THEN** 保存使用 Codex 默认模型的 general 模板，允许继续创建命名模板和会话，配置中无需添加 Provider 条目
+
+#### Scenario: 空配置首启通过网关建 general
 - **WHEN** 配置文件不存在时启动核心并打开 web 完成向导
 - **THEN** 核心以空配置启动 serve 向导；完成后建 general（model=catalog 首项）写回配置并同步运行中核心，随后可正常聊天
 

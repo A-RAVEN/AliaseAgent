@@ -94,6 +94,7 @@ export function TemplatesPage({
 }: TemplatesPageProps) {
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [tools, setTools] = useState<string[]>([]);
+  const [localCodex, setLocalCodex] = useState<string>();
   const [providers, setProviders] = useState<string[]>([]);
   const [defaultTools, setDefaultTools] = useState<string[]>([]);
   const [thinkingEfforts, setThinkingEfforts] = useState<string[]>([]);
@@ -112,12 +113,13 @@ export function TemplatesPage({
 
   const load = useCallback(async () => {
     const [list, config] = await Promise.all([
-      client.request<TemplateListResult>('template.list'),
+      client.request<TemplateListResult>('template.list', { includeLocalCodex: true }),
       client.request<ConfigGetResult>('config.get'),
     ]);
     setTemplates(list.templates);
     setTools(list.tools);
-    setProviders(list.providers);
+    setLocalCodex(list.localCodex);
+    setProviders(list.localCodex ? [...list.providers, list.localCodex] : list.providers);
     setDefaultTools(list.defaultTools ?? []);
     setThinkingEfforts(list.thinkingEfforts ?? []);
     if ((list.allowedModalities ?? []).length > 0) {
@@ -131,6 +133,7 @@ export function TemplatesPage({
       kindMap[name] = provider.kind;
     }
     setCatalogs(catalogMap);
+    if (list.localCodex) kindMap[list.localCodex] = 'codex';
     setProviderKinds(kindMap);
   }, [client]);
 
@@ -190,6 +193,18 @@ export function TemplatesPage({
     },
     [catalogs, client, load, providerKinds],
   );
+
+  const selectedProvider = form?.provider;
+  useEffect(() => {
+    if (!localCodex || selectedProvider !== localCodex) return;
+    let active = true;
+    client.request<{ entries: CatalogEntry[] }>('provider.probe', { providerName: localCodex })
+      .then(result => {
+        if (active) setCatalogs(previous => ({ ...previous, [localCodex]: result.entries }));
+      })
+      .catch(() => {}); // The CLI default and manual model ID are available offline.
+    return () => { active = false; };
+  }, [client, selectedProvider, localCodex]);
 
   const onPickCatalogModel = (modelId: string) => {
     if (!form) return;
@@ -285,6 +300,7 @@ export function TemplatesPage({
           <button
             type="button"
             data-testid="template-add"
+            disabled={providers.length === 0}
             onClick={() => {
               setError(null);
               setAvatarDraft(undefined);
@@ -334,31 +350,31 @@ export function TemplatesPage({
               />
             </label>
             <label className="text-xs text-muted">
-              provider
+              执行方式
               <select
                 data-testid="template-form-provider"
                 value={form.provider}
                 onChange={(event) => {
                   const provider = event.target.value;
                   setForm({ ...form, provider, model: '', thinkingEffort: '' });
-                  void ensureCodexCatalog(provider);
+                  if (provider !== localCodex) void ensureCodexCatalog(provider);
                 }}
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
               >
                 {providers.map((name) => (
                   <option key={name} value={name}>
-                    {name}
+                    {name === localCodex ? '本地 Codex' : name}
                   </option>
                 ))}
               </select>
             </label>
             <label className="text-xs text-muted">
-              {providerIsCodex
+              {form.provider === localCodex ? '模型（留空使用 Codex 默认值）' : providerIsCodex
                 ? catalog.length > 0
                   ? '模型（Codex 目录）'
                   : '模型（目录不可用：自由文本）'
                 : '模型（可从目录选，也可手输）'}
-              {providerIsCodex && catalog.length > 0 ? (
+              {providerIsCodex && form.provider !== localCodex && catalog.length > 0 ? (
                 <select
                   data-testid="template-form-model"
                   value={form.model}
@@ -366,6 +382,9 @@ export function TemplatesPage({
                   className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                 >
                   <option value="">（选择模型）</option>
+                  {form.model && !catalog.some(entry => entry.id === form.model) && (
+                    <option value={form.model}>{form.model}</option>
+                  )}
                   {catalog.map((entry) => (
                     <option key={entry.id} value={entry.id}>
                       {entry.display_name ?? entry.id}
@@ -376,6 +395,7 @@ export function TemplatesPage({
                 <input
                   data-testid="template-form-model"
                   data-free-text={providerIsCodex ? 'true' : 'false'}
+                  placeholder={form.provider === localCodex ? '使用 Codex 默认模型' : undefined}
                   list="template-model-options"
                   value={form.model}
                   onChange={(event) =>
@@ -428,7 +448,7 @@ export function TemplatesPage({
                 ))}
               </select>
             </label>
-            {providerIsCodex && catalog.length === 0 && (
+            {providerIsCodex && form.provider !== localCodex && catalog.length === 0 && (
               <p
                 data-testid="template-codex-model-fallback"
                 className="col-span-2 text-xs text-muted"
@@ -642,7 +662,7 @@ export function TemplatesPage({
                       )}
                     </p>
                     <p className="truncate text-xs text-muted">
-                      {template.provider} · {template.model} · 推理{' '}
+                      {localCodex && template.provider === localCodex ? '本地 Codex' : template.provider} · {template.model || '默认模型'} · 推理{' '}
                       {template.thinking_effort || '关闭'} · 模态{' '}
                       {(template.input_modalities ?? ['text']).join('+')}
                     </p>

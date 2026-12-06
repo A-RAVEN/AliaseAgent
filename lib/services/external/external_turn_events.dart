@@ -100,6 +100,9 @@ class ExternalTurnEventPump {
   Future<void> _tail = Future<void>.value();
   bool _streaming = false;
   String? _finalText;
+  bool _explicitFinal = false;
+  final _completedText = <String, (String, String?)>{};
+  final _thinkingIndexes = <String, int>{};
   String? _lastError;
 
   /// 本轮 turn id（任务 1.1）：绑定后只处理这一轮的通知，旧轮迟到事件一律忽略。
@@ -166,23 +169,49 @@ class ExternalTurnEventPump {
     for (final action in actions) {
       switch (action) {
         case ThinkingAction():
-          callbacks.onThinkingBlock?.call(thinkingIndex, action.text, null);
-          await writer.recordThinking(action);
+          final display = writer.display;
+          final index = display == null
+              ? thinkingIndex
+              : _thinkingIndexes.putIfAbsent(
+                  action.itemId,
+                  () => thinkingIndex + _thinkingIndexes.length,
+                );
+          final part = display?.thinking(action.itemId, index, action.text);
+          callbacks.emitThinkingBlock(index, action.text, null, part);
+          await writer.recordThinking(action, displayPart: part);
         case ToolStartAction():
           // 开始参数必须进历史（任务 1.2）：只发回调不落库正是参数丢失的根因。
           final started = writer.recordToolStart(action);
-          if (started != null) callbacks.onToolCall?.call(started);
+          if (started != null) {
+            callbacks.emitTool(
+              'tool.call',
+              started,
+              writer.display?.tool(started.id),
+            );
+          }
         case ToolEndAction():
           // 由历史写入器给出**同一条**活动：实时回调与 SQLite 回读完全一致。
           final activity = await writer.recordToolEnd(action);
           if (activity != null) {
             metering.toolCalls++;
-            callbacks.onToolResult?.call(activity);
+            callbacks.emitTool(
+              'tool.result',
+              activity,
+              writer.display?.tool(activity.id),
+            );
           }
         case TextDeltaAction():
-          callbacks.onChunk?.call(action.delta);
+          if (writer.display != null &&
+              action.itemId.isNotEmpty &&
+              _completedText.containsKey(action.itemId)) {
+            continue;
+          }
+          callbacks.emitChunk(
+            action.delta,
+            writer.display?.appendText(action.itemId, action.delta),
+          );
         case FinalMessageAction():
-          _finalText = action.text;
+          _completeText(action);
         case UsageAction():
           metering.inputTokens += action.inputTokens;
           metering.outputTokens += action.outputTokens;
@@ -193,11 +222,47 @@ class ExternalTurnEventPump {
           // 先记住错误；是否算整轮失败看 turn/completed 的 status。
           _lastError = action.message;
         case UnknownAction():
-          await writer.recordUnknown(action);
+          final notice = await writer.recordUnknown(action);
+          if (writer.display != null && callbacks.onDisplayPart != null) {
+            callbacks.onAssistantMessage?.call(notice, false);
+          }
       }
     }
     if (method == 'turn/completed') {
       await _finishTurn(notification);
+    }
+  }
+
+  void _completeText(FinalMessageAction action) {
+    final display = writer.display;
+    if (display == null) {
+      _finalText = action.text;
+      return;
+    }
+    final completion = (action.text, action.phase);
+    if (action.itemId.isNotEmpty &&
+        _completedText[action.itemId] == completion) {
+      return;
+    }
+    _completedText[action.itemId] = completion;
+    if (action.phase == 'final_answer' ||
+        (!_explicitFinal && action.phase != 'commentary')) {
+      _finalText = action.text;
+      _explicitFinal = action.phase == 'final_answer';
+    }
+    final before = {
+      for (final part in display.partsForText(action.itemId))
+        part['id']: part['text'] as String,
+    };
+    display.completeText(action.itemId, action.text);
+    for (final part in display.partsForText(action.itemId)) {
+      final previous = before[part['id']] ?? '';
+      final text = part['text'] as String;
+      if (previous == text) continue;
+      final delta = text.startsWith(previous)
+          ? text.substring(previous.length)
+          : '';
+      callbacks.onDisplayPart?.call('assistant.chunk', {'text': delta}, part);
     }
   }
 
@@ -252,12 +317,16 @@ class ExternalTurnEventPump {
     }
 
     Message? publicMessage;
-    if (status == 'completed' &&
-        writeFinalMessage &&
-        _finalText != null &&
-        _finalText!.trim().isNotEmpty) {
-      publicMessage = await writer.writeFinal(_finalText!);
-      callbacks.onAssistantMessage?.call(publicMessage, true);
+    if (status == 'completed' && writeFinalMessage) {
+      if (_finalText != null && _finalText!.trim().isNotEmpty) {
+        publicMessage = await writer.writeFinal(_finalText!);
+        callbacks.onAssistantMessage?.call(publicMessage, true);
+      } else {
+        final remainder = await writer.writeDisplayRemainder();
+        if (remainder != null) {
+          callbacks.onAssistantMessage?.call(remainder, false);
+        }
+      }
     }
     if (_streaming) {
       _streaming = false;

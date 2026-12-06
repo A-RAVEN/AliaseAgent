@@ -7,6 +7,7 @@
 // （周期 core.ping，超时判死）**。四个参数取 `tokens.ts` 的可配常量，不在本文件
 // 里写数字（design D12）；重连成功由 `onReconnected` 通知 App 重拉当前页。
 import { layoutConfig, type LayoutConfig } from './tokens';
+import type { DisplayPart } from './chat/model';
 
 export interface JsonRpcError {
   code: number;
@@ -170,6 +171,7 @@ export interface TemplateSummary {
 
 /** `template.list` 的返回形状（含编辑器下拉的选项来源与生效时机说明）。 */
 export interface TemplateListResult {
+  localCodex?: string;
   templates: TemplateSummary[];
   tools: string[];
   providers: string[];
@@ -200,6 +202,7 @@ export interface Message {
   content: string;
   toolCalls: unknown;
   thinking: unknown;
+  displayParts?: DisplayPart[] | null;
   tokenCount: number | null;
   outputTokenCount: number | null;
   createdAt: number;

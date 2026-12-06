@@ -19,8 +19,10 @@ import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/message_repository.dart';
+import 'package:alias_agent/services/sidecar_bridge.dart';
 import 'package:alias_agent/services/skills/skill_catalog_service.dart';
 import 'package:alias_agent/services/tool_catalog.dart';
+import 'package:alias_agent/services/tool_bootstrap.dart';
 import 'package:alias_agent/services/workspace.dart';
 
 import 'helpers/fake_sidecar.dart';
@@ -206,6 +208,102 @@ class _Harness {
 }
 
 void main() {
+  test('真实 SSE 网关的连续工具在实时事件与逐页 SQLite 读数中顺序一致', () async {
+    final dir = await Directory.systemTemp.createTemp('gateway-display-');
+    addTearDown(() => dir.delete(recursive: true));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var requestCount = 0;
+    server.listen((request) async {
+      final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+      final messages = body['messages'] as List;
+      final priorResults = messages.expand((m) => m['content'] is List
+          ? m['content'] as List : const []).whereType<Map>()
+          .where((block) => block['type'] == 'tool_result').length;
+      requestCount++;
+      _obs('网关收到请求', requestCount);
+      final res = request.response;
+      res.headers.contentType = ContentType('text', 'event-stream');
+      void send(String type, [Map<String, dynamic> fields = const {}]) {
+        res.write('data: ${jsonEncode({'type': type, ...fields})}\n\n');
+      }
+      send('message_start', {'message': {'usage': {'input_tokens': 10}}});
+      var index = 0;
+      void block(Map<String, dynamic> start, Map<String, dynamic> delta) {
+        send('content_block_start', {'index': index, 'content_block': start});
+        send('content_block_delta', {'index': index, 'delta': delta});
+        send('content_block_stop', {'index': index++});
+      }
+      if (priorResults != 1) {
+        block({'type': 'text', 'text': ''},
+            {'type': 'text_delta', 'text': priorResults == 0 ? 'A' : 'B'});
+      }
+      if (priorResults < 2) {
+        block({'type': 'tool_use', 'id': 't$priorResults', 'name': 'read_file', 'input': {}},
+            {'type': 'input_json_delta', 'partial_json': jsonEncode({
+              'path': priorResults == 0 ? 'seed.txt' : 'missing.txt',
+            })});
+      }
+      send('message_delta', {'delta': {'stop_reason': priorResults < 2 ? 'tool_use' : 'end_turn'},
+        'usage': {'output_tokens': 3}});
+      send('message_stop');
+      await res.close();
+    });
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    _obs('启动隔离的网关测试核心', dir.path);
+    final core = await buildHeadlessCore(
+      config: _testConfig.copyWith(providers: {'p': ProviderConfig(apiKey: 'fixture',
+          baseUrl: 'http://127.0.0.1:${server.port}')}), sidecar: SidecarBridge.instance,
+      openDatabase: () => DatabaseService.openAt(dir.path),
+      bootstrapTools: () async {
+        ToolCatalog.instance.seed({'read_file': {
+          'name': 'read_file', 'description': 'read a file',
+          'input_schema': {'type': 'object', 'properties': {'path': {'type': 'string'}}},
+        }});
+        return const ToolBootstrapResult(browserAvailable: false,
+            searchProviderNames: [], skillNoticeLines: [], skillFailureNotice: null);
+      },
+      backgroundFoldEnabled: false, configPath: p.join(dir.path, 'config.json'),
+      attachmentsDir: p.join(dir.path, 'attachments'), homeDir: dir.path);
+    await core.start();
+    _obs('测试核心已监听', core.websocketUrl);
+    addTearDown(core.stop);
+    final ws = await _WsClient.connect(core.websocketUrl);
+    addTearDown(ws.close);
+    final session = await core.sessionRepo.create();
+    await File(p.join(dir.path, 'seed.txt')).writeAsString('fixture');
+    final workspace = await ws.request('session.setWorkspace',
+        {'sessionId': session.id, 'workspace': dir.path});
+    expect(workspace['error'], isNull, reason: '$workspace');
+    final sent = await ws.request('agent.send', {'sessionId': session.id, 'text': 'fixture'});
+    expect(sent['result']['status'], 'completed');
+    expect(requestCount, 3);
+    final events = ws.events;
+    final firstSeen = <String, Map>{};
+    for (final event in events) {
+      final part = event['data']['displayPart'];
+      if (part is Map) firstSeen[part['id'] as String] = part;
+    }
+    final parts = firstSeen.values.toList();
+    _obs('网关展示顺序', parts);
+    expect(parts.map((p) => p['text'] ?? p['toolId']), ['A', 't0', 't1', 'B']);
+    expect(events.where((e) => e['type'] == 'tool.result')
+        .map((e) => e['data']['status']), ['done', 'error']);
+    final persisted = <Map>[];
+    int? before;
+    do {
+      final result = (await ws.request('message.query',
+          {'sessionId': session.id, 'pageSize': 1, if (before != null) 'before': before}))['result'];
+      final rows = result['messages'] as List;
+      if (rows.isEmpty) break;
+      persisted.insertAll(0, ((rows.single['displayParts'] as List?) ?? []).cast<Map>());
+      final cursor = result['prevCursor'] as int?;
+      if (before != null && cursor != null) expect(cursor, lessThan(before));
+      before = cursor;
+    } while (before != null);
+    expect(persisted, parts);
+  }, timeout: const Timeout(Duration(minutes: 2)));
   // 本文件全部是 `test()` + 真实 IO（HttpServer/WebSocket/sqlite）。**不要**初始化
   // `TestWidgetsFlutterBinding`：它会安装拦截网络请求的 HttpOverrides（一律回 400），
   // 静态服务用例就测不到真实响应了。
@@ -517,6 +615,12 @@ void main() {
       expect(chunks, '你好');
       expect((assistant['data'] as Map)['isFinal'], isTrue);
       expect((assistant['data'] as Map)['content'], '你好');
+      final part = ((assistant['data'] as Map)['displayParts'] as List).single as Map;
+      expect(part['kind'], 'text');
+      expect(part['text'], chunks);
+      final liveIds = harness.ws.events.where((e) => e['type'] == 'assistant.chunk')
+          .map((e) => e['data']['displayPart']['id']).toSet();
+      expect(liveIds, {part['id']});
       expect((assistant['data'] as Map)['sessionId'], sessionId);
       for (final event in harness.ws.events) {
         expect(event['sessionId'], sessionId,

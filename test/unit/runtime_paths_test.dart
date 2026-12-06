@@ -50,6 +50,32 @@ void main() {
     expect(dev.workspace, p.join(dev.dataRoot, 'workspace'));
     expect(dev.defaultPort, 16706);
     expect(dev.codexHome, p.join(dev.dataRoot, 'codex'));
+    expect(dev.codexAccountHome, p.join(home, '.codex'));
+    expect(daily.codexAccountHome, dev.codexAccountHome);
+  });
+
+  test('only interactive Codex uses the configured native home', () {
+    final native = p.join(home, 'custom-codex');
+    final environment = {...env, 'CODEX_HOME': native};
+    final parent = Directory(p.join(fixture.path, 'test-parent'))..createSync();
+    for (final profile in ['daily', 'dev', 'test']) {
+      final runtime = RuntimePaths.resolve(
+        profile: profile,
+        environment: environment,
+        testParent: profile == 'test' ? parent.path : null,
+      );
+      try {
+        expect(
+          runtime.codexAccountHome,
+          profile == 'test' ? runtime.codexHome : native,
+        );
+        if (profile != 'daily') {
+          expect(runtime.subprocessEnvironment['CODEX_HOME'], isNot(native));
+        }
+      } finally {
+        runtime.dispose();
+      }
+    }
   });
 
   test('invalid profile and paths fail before a database can be created', () {

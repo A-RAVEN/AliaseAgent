@@ -437,18 +437,74 @@ Future<void> main(List<String> args) async {
           await stdout.flush();
           exit(7);
         }
-        final hangFirst = Platform.environment['FAKE_CODEX_TURN_HANG_FIRST'] == '1' &&
+        final hangFirst =
+            Platform.environment['FAKE_CODEX_TURN_HANG_FIRST'] == '1' &&
             turnCounter == 1;
         if (Platform.environment['FAKE_CODEX_TURN_HANG'] == '1' || hangFirst) {
           // 停在 inProgress：等 turn/interrupt（或取消超时后进程被杀）。
           return;
         }
-        final text = Platform.environment['FAKE_CODEX_TURN_TEXT_PER_TURN'] == '1'
+        final text =
+            Platform.environment['FAKE_CODEX_TURN_TEXT_PER_TURN'] == '1'
             ? 'reply-$turnCounter'
             : (Platform.environment['FAKE_CODEX_TURN_TEXT'] ??
-                'fake assistant reply');
+                  'fake assistant reply');
         final noAssistant =
             Platform.environment['FAKE_CODEX_NO_ASSISTANT'] == '1';
+        if (Platform.environment['FAKE_CODEX_ORDERED_TURN'] == '1') {
+          void ordered(String method, Map<String, dynamic> data) {
+            notify(method, {'threadId': threadId, 'turnId': turnId, ...data});
+          }
+
+          void message(String id, String text, String phase) {
+            ordered('item/completed', {
+              'item': {
+                'id': id,
+                'type': 'agentMessage',
+                'text': text,
+                'phase': phase,
+              },
+            });
+          }
+
+          void command(String id, {required bool ended, int exitCode = 0}) {
+            ordered(ended ? 'item/completed' : 'item/started', {
+              'item': {
+                'id': id,
+                'type': 'commandExecution',
+                'command': 'echo $id',
+                'status': ended ? 'completed' : 'inProgress',
+                if (ended) 'exitCode': exitCode,
+                if (ended) 'aggregatedOutput': 'output $id',
+              },
+            });
+          }
+
+          final split = Platform.environment['FAKE_CODEX_SPLIT_ITEM'] == '1';
+          if (split) {
+            ordered('item/agentMessage/delta', {
+              'itemId': 'reply',
+              'delta': 'A',
+            });
+          } else {
+            message('intro', 'A', 'commentary');
+          }
+          command('t1', ended: false);
+          command('t2', ended: false);
+          ordered('item/agentMessage/delta', {'itemId': 'reply', 'delta': 'B'});
+          command('t2', ended: true, exitCode: 1);
+          command('t1', ended: true);
+          command('t2', ended: true, exitCode: 1);
+          if (Platform.environment['FAKE_CODEX_COMMENTARY_ONLY'] == '1') {
+            message('reply', 'B', 'commentary');
+          } else {
+            message('reply', split ? 'AB' : 'B', 'final_answer');
+          }
+          ordered('turn/completed', {
+            'turn': {'id': turnId, 'status': status, 'items': []},
+          });
+          return;
+        }
         // 工具执行中取消：先发一个工具 item/started，然后停住等 interrupt。
         if (Platform.environment['FAKE_CODEX_TOOL_HANG'] == '1' ||
             (Platform.environment['FAKE_CODEX_TOOL_HANG_FIRST'] == '1' &&
@@ -673,6 +729,27 @@ Future<void> main(List<String> args) async {
           'threadId': threadId,
           'turn': {'id': turnId, 'status': 'interrupted', 'items': []},
         });
+        if (Platform.environment['FAKE_CODEX_LATE_AFTER_INTERRUPT'] == '1') {
+          notify('item/completed', {
+            'threadId': threadId,
+            'turnId': turnId,
+            'item': {
+              'id': 'late-reply',
+              'type': 'agentMessage',
+              'text': 'Late reply',
+              'phase': 'final_answer',
+            },
+          });
+          notify('item/completed', {
+            'threadId': threadId,
+            'turnId': turnId,
+            'item': {
+              'id': 'late-tool',
+              'type': 'commandExecution',
+              'exitCode': 0,
+            },
+          });
+        }
       case 'model/list':
         if (Platform.environment['FAKE_CODEX_MODEL_PAGING'] == '1') {
           final cursor = params['cursor'];

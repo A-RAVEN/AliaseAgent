@@ -26,7 +26,7 @@ class CodexAdapter {
     final result = await client.request(
       'thread/start',
       params: {
-        'model': model,
+        if (model.isNotEmpty) 'model': model,
         'cwd': cwd,
         // design D6：零审批全权限。取值已由本机 v2 schema 核实
         // （AskForApproval 含 never；SandboxMode 含 danger-full-access）。
@@ -52,7 +52,7 @@ class CodexAdapter {
       'thread/resume',
       params: {
         'threadId': threadId,
-        'model': model,
+        if (model.isNotEmpty) 'model': model,
         'cwd': cwd,
         'approvalPolicy': 'never',
         'sandbox': 'danger-full-access',

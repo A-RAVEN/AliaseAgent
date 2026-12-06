@@ -255,6 +255,52 @@ void main() {
     obs('源缺失时：config.toml 已写、auth.json 未造、prepare 未抛错');
   });
 
+  test('系统代理注入子进程 env：有代理且未自设⇒注入；已自设⇒不覆盖；代理关⇒不注入；分协议串取 https（15.1）',
+      () {
+    ExternalMcpInjection build(String? proxy, Map<String, String> env) =>
+        ExternalMcpInjection(
+          serverUrl: 'http://127.0.0.1:16705/mcp/token-proxy',
+          codexHomeDir: externalCodexHomeDirFor('member-proxy', baseDir: dir.path),
+          systemProxyProvider: () => proxy,
+          envProvider: () => env,
+        );
+
+    // ① 有系统代理、用户没自设 ⇒ 四个键都注入，NO_PROXY 仍含 loopback。
+    final injected = build('127.0.0.1:7890', const {}).environment;
+    obs('注入结果 HTTP_PROXY=${injected['HTTP_PROXY']} '
+        'HTTPS_PROXY=${injected['HTTPS_PROXY']} NO_PROXY=${injected['NO_PROXY']}');
+    expect(injected['HTTPS_PROXY'], 'http://127.0.0.1:7890',
+        reason: 'Codex 0.173 的 WebSocket 传输只认 HTTP(S)_PROXY env，'
+            '不注入则每进程首轮白等 WS 重试 ~110 秒');
+    expect(injected['HTTP_PROXY'], 'http://127.0.0.1:7890');
+    expect(injected['https_proxy'], 'http://127.0.0.1:7890');
+    expect(injected['http_proxy'], 'http://127.0.0.1:7890');
+    expect(injected['NO_PROXY'], contains('127.0.0.1'),
+        reason: 'MCP 桥走 loopback，必须继续绕过代理');
+
+    // ② 用户已自设代理 env ⇒ 一个键都不塞（子进程经父环境继承用户的值）。
+    final kept =
+        build('127.0.0.1:7890', const {'HTTPS_PROXY': 'http://10.0.0.1:1'})
+            .environment;
+    obs('已自设时 env 里的代理键='
+        '${kept.keys.where((k) => k.toLowerCase().contains('proxy') && k.toUpperCase() != 'NO_PROXY').toList()}');
+    expect(kept.containsKey('HTTP_PROXY'), isFalse);
+    expect(kept.containsKey('HTTPS_PROXY'), isFalse);
+    expect(kept.containsKey('http_proxy'), isFalse);
+    expect(kept.containsKey('https_proxy'), isFalse);
+
+    // ③ 代理关闭（读不到）⇒ 不注入。
+    final off = build(null, const {}).environment;
+    expect(off.containsKey('HTTPS_PROXY'), isFalse);
+    expect(off.containsKey('HTTP_PROXY'), isFalse);
+
+    // ④ 分协议形式（IE 旧式 "http=..;https=.."）⇒ 取 https 项。
+    final perProtocol =
+        build('http=10.0.0.1:80;https=10.0.0.2:443', const {}).environment;
+    obs('分协议串注入=https=${perProtocol['HTTPS_PROXY']}');
+    expect(perProtocol['HTTPS_PROXY'], 'http://10.0.0.2:443');
+  });
+
   test('成员 CODEX_HOME 路径稳定（同一成员重启复用同一目录）', () {
     final first =
         externalCodexHomeDirFor('member-stable', baseDir: dir.path);

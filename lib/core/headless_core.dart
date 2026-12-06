@@ -51,6 +51,7 @@ import '../services/message_page.dart';
 import '../services/message_repository.dart';
 import '../services/model_discovery_service.dart';
 import '../services/provider_resolver.dart';
+import '../services/external/codex_locator.dart';
 import '../services/session_repository.dart';
 import '../services/sidecar_bridge.dart';
 import '../services/skills/skill_catalog_service.dart';
@@ -1358,6 +1359,9 @@ class HeadlessCore {
             JsonRpcErrorCode.invalidParams, 'provider 名不能为空');
       }
       final name = rawName.trim();
+      if (name == localCodexTarget && !current.providers.containsKey(name)) {
+        throw const JsonRpcException(JsonRpcErrorCode.invalidParams, '该名称已用于内置的本地 Codex');
+      }
       final spec = entry.value;
       if (spec is! Map) {
         throw JsonRpcException(JsonRpcErrorCode.invalidParams,
@@ -1581,16 +1585,17 @@ class HeadlessCore {
       Map<String, dynamic> params) async {
     final providerName = _requireString(params, 'providerName');
     final latest = _readLatestConfig();
-    if (!latest.providers.containsKey(providerName)) {
+    final provider = ProviderResolver(latest).resolve(providerName);
+    if (provider == null) {
       throw JsonRpcException(JsonRpcErrorCode.invalidParams,
           'provider "$providerName" 不存在：探测被拒绝（先保存 provider）');
     }
     // change `add-external-harness-agent` 任务 3.6：Codex provider 的「探测」走
     // `model/list` → `models_cache.json` 回退，不向 base_url 发 GET /v1/models。
-    if (latest.providers[providerName]!.isCodex) {
+    if (provider.isCodex) {
       final codexDiscovery = CodexModelDiscovery(configPath: configPath);
       final report = await codexDiscovery.discover(latest, providerName);
-      if (report.success) applyConfig(report.config);
+      if (report.success && !identical(provider, localCodexRuntime)) applyConfig(report.config);
       return {
         'ok': report.success,
         'providerName': report.providerName,
@@ -1675,7 +1680,19 @@ class HeadlessCore {
   Future<Map<String, dynamic>> _handleTemplateList(
       Map<String, dynamic> params) async {
     final latest = _readLatestConfig();
+    String? localTarget;
+    if (params['includeLocalCodex'] == true && !latest.providers.containsKey(localCodexTarget)) {
+      try {
+        await CodexLocator(providerName: localCodexTarget).locate();
+        localTarget = localCodexTarget;
+      } on CodexLocatorException {
+        if (latest.agentTypes.values.any((t) => t.provider == localCodexTarget)) {
+          localTarget = localCodexTarget;
+        }
+      }
+    }
     return {
+      'localCodex': ?localTarget,
       'templates': [
         for (final entry in latest.agentTypes.entries)
           {...entry.value.toJson(), 'name': entry.key},
@@ -2784,6 +2801,8 @@ class HeadlessCore {
           memberId: memberId,
         );
     return AgentCallbacks(
+      onDisplayPart: (type, data, part) =>
+          event(type, {...data, 'displayPart': part}),
       onUserMessage: (message) =>
           event('user.message', serializeMessage(message)),
       onAssistantMessage: (message, isFinal) => event('assistant.message', {

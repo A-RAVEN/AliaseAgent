@@ -12,6 +12,7 @@ class MessageRepository {
     required String content,
     String? toolCallsJson,
     String? thinkingJson,
+    String? displayPartsJson,
     int? tokenCount,
     int? outputTokenCount,
     List<String> attachments = const [],
@@ -26,6 +27,7 @@ class MessageRepository {
       content: content,
       toolCallsJson: toolCallsJson,
       thinkingJson: thinkingJson,
+      displayPartsJson: displayPartsJson,
       tokenCount: tokenCount,
       outputTokenCount: outputTokenCount,
       createdAt: DateTime.now().millisecondsSinceEpoch,
@@ -37,8 +39,12 @@ class MessageRepository {
     // rowid (monotonic per insert, unique even under same-millisecond inserts)
     // so compaction tree spans are stable. Two-step: insert (seq NULL) then
     // set seq = rowid.
-    final rowId = await db.insert('messages', msg.toRow());
-    await db.update('messages', {'seq': rowId}, where: 'id = ?', whereArgs: [msg.id]);
+    final rowId = await db.transaction((txn) async {
+      final seq = await txn.insert('messages', msg.toRow());
+      await txn.update('messages', {'seq': seq},
+          where: 'id = ?', whereArgs: [msg.id]);
+      return seq;
+    });
     final inserted = Message(
       id: msg.id,
       seq: rowId,
@@ -47,6 +53,7 @@ class MessageRepository {
       content: content,
       toolCallsJson: toolCallsJson,
       thinkingJson: thinkingJson,
+      displayPartsJson: displayPartsJson,
       tokenCount: tokenCount,
       outputTokenCount: outputTokenCount,
       createdAt: msg.createdAt,

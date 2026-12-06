@@ -134,6 +134,18 @@ void main() {
     expect(agents.lookup('s-http-template'), same(agent));
   });
 
+  test('无 Provider 配置的本地模板用 Codex 默认模型创建实例', () async {
+    config = config.copyWith(providers: {});
+    factory.config = config;
+    templates.register(AgentTypeConfig.fromJson('local', {
+      'provider': localCodexTarget, 'model': '', 'tools': ['read_file'],
+    }));
+    final runner = await factory.create(sessionFor('local')) as ExternalHarnessRunner;
+    expect(runner.modelName, isEmpty);
+    expect(runner.toolBridge?.toolNames, ['read_file']);
+    expect(config.providers, isEmpty);
+  });
+
   test('Codex provider 创建外部 runner：不要求密钥、工具勾选进入工具桥', () async {
     final candidate = factory.resolveCandidate('codex-template');
     obs('codex 候选类型=${candidate.runtimeType}');

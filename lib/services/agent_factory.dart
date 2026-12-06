@@ -312,7 +312,7 @@ class AgentFactory {
         '（当前支持 codex）',
       );
     }
-    if (template.model.trim().isEmpty) {
+    if (template.model.trim().isEmpty && !identical(provider, localCodexRuntime)) {
       throw AgentConfigException(template.name, '模型不能为空');
     }
     // 2026-12-05 用户裁定：模板 tools 与内置同语义（勾选的工具经 MCP 桥真实暴露）。

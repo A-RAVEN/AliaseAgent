@@ -45,6 +45,7 @@ export interface ToolIdentity {
 }
 
 export interface ToolCardModel {
+  displayTurnId?: string;
   id: string;
   toolName: string;
   input: Record<string, unknown>;
@@ -80,6 +81,44 @@ export interface ThinkingCardModel {
   signature?: string | null;
 }
 
+export type DisplayPart = {
+  turnId: string;
+  id: string;
+  order: number;
+} & (
+  | { kind: 'text'; text: string }
+  | { kind: 'thinking'; text: string; index?: number; signature?: string | null }
+  | { kind: 'tool'; toolId: string }
+);
+
+export function isDisplayPart(value: unknown): value is DisplayPart {
+  const part = asRecord(value);
+  if (!part || typeof part.turnId !== 'string' || typeof part.id !== 'string'
+    || typeof part.order !== 'number' || !Number.isFinite(part.order)) return false;
+  if (part.kind === 'tool') return typeof part.toolId === 'string';
+  return (part.kind === 'text' || part.kind === 'thinking') && typeof part.text === 'string';
+}
+
+export function displayPartKey(part: DisplayPart): string {
+  return JSON.stringify([part.turnId, part.id, part.kind === 'thinking' ? part.index ?? 0 : null]);
+}
+
+export function messageDisplayParts(message: RawMessage): DisplayPart[] {
+  return Array.isArray(message.displayParts) ? message.displayParts.filter(isDisplayPart) : [];
+}
+
+export function toolActivityKey(tool: ToolCardModel): string {
+  return tool.displayTurnId === undefined ? tool.id : JSON.stringify([tool.displayTurnId, tool.id]);
+}
+
+function messageTurnIds(messages: RawMessage[]): (string | undefined)[] {
+  let turnId: string | undefined;
+  return messages.map((message) => {
+    if (message.role === 'user') turnId = message.id;
+    return messageDisplayParts(message)[0]?.turnId ?? turnId;
+  });
+}
+
 /** 线上消息形状（`serializeMessage`：驼峰，toolCalls/thinking 已解码）。 */
 export interface RawMessage {
   id: string;
@@ -91,6 +130,7 @@ export interface RawMessage {
   thinking?: unknown;
   createdAt?: number;
   isFinal?: boolean;
+  displayParts?: DisplayPart[] | null;
   /** 附件路径（change `web-management-ui` 2.2）：渲染缩略图要靠 `attachment.read`。 */
   attachments?: string[];
   /** 消息作者（群成员 id；用户消息 / 单聊为 null）。change `browser-headless-panel`：
@@ -109,6 +149,7 @@ export interface NormalizedMessage {
 }
 
 export interface ChatView {
+  liveDisplayParts?: DisplayPart[];
   /** 已落定的消息（history 页 + live 的 user.message/assistant.message）。 */
   messages: RawMessage[];
   /** live 工具事件（还没并进任何消息的那些，按 id）。 */
@@ -371,6 +412,7 @@ export function mergeToolModels(
     sessionId: incoming.sessionId ?? existing.sessionId,
     groupId: incoming.groupId ?? existing.groupId,
     memberId: incoming.memberId ?? existing.memberId,
+    displayTurnId: incoming.displayTurnId ?? existing.displayTurnId,
   };
 }
 
@@ -380,7 +422,9 @@ export function updateToolInMessages(
   tool: ToolCardModel,
 ): RawMessage[] | null {
   let changed = false;
-  const next = messages.map((message) => {
+  const turns = tool.displayTurnId === undefined ? null : messageTurnIds(messages);
+  const next = messages.map((message, index) => {
+    if (turns && turns[index] !== tool.displayTurnId) return message;
     if (!Array.isArray(message.toolCalls)) return message;
     let messageChanged = false;
     const toolCalls = message.toolCalls.map((entry) => {
@@ -426,8 +470,12 @@ export function dropToolsMergedIntoMessages(
   messages: RawMessage[],
 ): Record<string, ToolCardModel> {
   const mergedIds = new Set<string>();
-  for (const message of messages) {
-    for (const tool of normalizeToolCalls(message.toolCalls)) mergedIds.add(tool.id);
+  const turns = messageTurnIds(messages);
+  for (const [index, message] of messages.entries()) {
+    for (const tool of normalizeToolCalls(message.toolCalls)) {
+      mergedIds.add(tool.id);
+      mergedIds.add(toolActivityKey({ ...tool, displayTurnId: turns[index] }));
+    }
   }
   const remaining: Record<string, ToolCardModel> = {};
   for (const [id, tool] of Object.entries(tools)) {

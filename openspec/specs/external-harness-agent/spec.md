@@ -10,7 +10,7 @@
 ## Requirements
 ### Requirement: Codex provider 与适配器边界
 
-`providers.<名字>.kind` SHALL 是可选字符串：缺席、空串或 `null` 时该 provider 是 **HTTP provider**，其 `api_key` / `base_url` / 目录探测与既有行为 MUST 逐字不变；`kind = "codex"` 时该 provider 是**外部 Codex harness provider**；其它非空 `kind` 值 SHALL 被可归因拒绝并列出当前支持的类型，MUST NOT 被静默当作 HTTP provider。**模板侧零新字段**：`agent_types.<名字>.provider` 仍必填且必须引用已定义的 provider，MUST NOT 因为 provider 是 Codex 型而允许省略；模板的 `model` SHALL 作为 Codex 的模型选择，`thinking_effort` SHALL 作为 Codex 的 effort（档位集合遵守 Codex 模型规范，见 `provider-model-discovery`；MUST NOT 再套本产品五档白名单），`system_prompt` SHALL 作为人格，`avatar_path` SHALL 只影响界面。
+`providers.<名字>.kind` SHALL 是可选字符串：缺席、空串或 `null` 时该 provider 是 **HTTP provider**，其 `api_key` / `base_url` / 目录探测与既有行为 MUST 逐字不变；`kind = "codex"` 时该 provider 是**外部 Codex harness provider**；其它非空 `kind` 值 SHALL 被可归因拒绝并列出当前支持的类型，MUST NOT 被静默当作 HTTP provider。**模板侧零新字段**：`agent_types.<名字>.provider` SHALL 引用已配置的 provider 或内置执行方式 `@local/codex`。选择本地 Codex 时 SHALL 复用 CLI 自动发现，允许 `model` 为空并在创建线程、恢复和发送时省略模型覆盖。模型探测与模板保存 SHALL 保持 `providers` 中的用户条目不变；模板的 `model` SHALL 作为 Codex 的模型选择，`thinking_effort` SHALL 作为 Codex 的 effort（档位集合遵守 Codex 模型规范，见 `provider-model-discovery`；MUST NOT 再套本产品五档白名单），`system_prompt` SHALL 作为人格，`avatar_path` SHALL 只影响界面。
 
 Codex provider 下模板的 `tools` 与内置成员**同语义**（2026-12-05 用户裁定）：勾选的工具经下方 MCP 桥真实暴露给外部进程，未勾选的不暴露；`input_modalities` / `max_context_tokens` / `compaction_threshold_percent` / `compaction_wait_threshold_percent` MUST NOT 影响执行（这些是内置管线概念，由外部 harness 自管上下文）；这些不适用的键若存在 SHALL 原样保留在配置中，并在实例创建时打一行日志点名「对 Codex provider 不适用」，MUST NOT 静默删除用户配置。Codex provider 的 `api_key` / `base_url` MUST NOT 被要求；`kind` 的合法性 SHALL 在 provider 保存 / 候选预检 / 实例创建三处一致校验；`AppConfig` 解析 MUST NOT 因未知 `kind` 让应用启动失败。
 

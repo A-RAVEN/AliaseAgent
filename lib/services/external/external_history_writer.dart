@@ -8,6 +8,7 @@
 //     聚合整轮的 `toolCallsJson` / 最后一轮 `thinkingJson`（与内置分轮口径一致）。
 import 'dart:convert';
 
+import '../../models/display_turn.dart';
 import '../../models/message.dart';
 import '../../models/tool_call_activity.dart';
 import '../message_repository.dart';
@@ -20,7 +21,10 @@ class ExternalHistoryWriter {
     required this.sessionRepo,
     required this.sessionId,
     this.memberId,
-  });
+    String? userMessageId,
+  }) : display = memberId == null && userMessageId != null
+           ? DisplayTurn(userMessageId)
+           : null;
 
   final MessageRepository messageRepo;
   final SessionRepository sessionRepo;
@@ -32,12 +36,16 @@ class ExternalHistoryWriter {
   final String? memberId;
 
   bool get isMember => memberId != null;
+  final DisplayTurn? display;
+  final _writtenParts = <String>{};
+  final _thinkingParts = <Map<String, dynamic>>[];
 
   /// 单聊：还没落库的 thinking 块（下一行中间消息 / 最终消息带走）。
   final List<Map<String, dynamic>> _thinkingBuffer = <Map<String, dynamic>>[];
 
   /// 整轮工具活动（最终单聊行要聚合；群成员的最终公开行不带）。
-  final List<Map<String, dynamic>> _allToolActivities = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> _allToolActivities =
+      <Map<String, dynamic>>[];
 
   /// 已开始、未结束的工具（ToolEnd 补齐 input）。
   final Map<String, ToolCallActivity> _pendingTools =
@@ -60,7 +68,10 @@ class ExternalHistoryWriter {
   int _outputTokens = 0;
 
   /// reasoning 项 ⇒ 群成员立刻落一条 private thinking 行；单聊先缓冲。
-  Future<void> recordThinking(ThinkingAction action) async {
+  Future<void> recordThinking(
+    ThinkingAction action, {
+    Map<String, dynamic>? displayPart,
+  }) async {
     final block = <String, dynamic>{
       'type': 'thinking',
       'thinking': action.text,
@@ -74,6 +85,7 @@ class ExternalHistoryWriter {
       return;
     }
     _thinkingBuffer.add(block);
+    if (displayPart != null) _thinkingParts.add(displayPart);
   }
 
   /// 工具开始：只记在内存里（ToolEnd 时落一行完整活动）。
@@ -95,6 +107,7 @@ class ExternalHistoryWriter {
       status: ToolCallStatus.executing,
     );
     _pendingTools[action.id] = activity;
+    display?.tool(action.id);
     return activity;
   }
 
@@ -122,20 +135,28 @@ class ExternalHistoryWriter {
     } else {
       activity = started.copyWith(
         input: mergeToolInput(
-            started.input, endInput ?? const <String, dynamic>{}),
+          started.input,
+          endInput ?? const <String, dynamic>{},
+        ),
         status: action.isError ? ToolCallStatus.error : ToolCallStatus.done,
         result: action.result,
       );
     }
     _allToolActivities.add(activity.toJson());
+    final toolPart = display?.tool(activity.id);
     await _insertRow(
       content: '',
       toolCallsJson: jsonEncode([activity.toJson()]),
       thinkingJson: isMember ? null : _takeThinkingJson(),
+      displayParts: [
+        ..._thinkingParts,
+        ?toolPart,
+      ],
       visibility: isMember
           ? Message.visibilityPrivateToAuthor
           : Message.visibilityPublic,
     );
+    _thinkingParts.clear();
     return activity;
   }
 
@@ -146,9 +167,11 @@ class ExternalHistoryWriter {
   }
 
   /// 未知事件：写一条**可见**的文本行（群成员 private；单聊 public 中间行）。
-  Future<void> recordUnknown(UnknownAction action) async {
-    await _insertRow(
-      content: '[外部事件] ${action.type}（${action.detail}）',
+  Future<Message> recordUnknown(UnknownAction action) {
+    final text = '[外部事件] ${action.type}（${action.detail}）';
+    return _insertRow(
+      content: text,
+      displayParts: [?display?.standaloneText(text)],
       visibility: isMember
           ? Message.visibilityPrivateToAuthor
           : Message.visibilityPublic,
@@ -162,17 +185,31 @@ class ExternalHistoryWriter {
     final thinkingJson = isMember ? null : _takeThinkingJson();
     final toolCallsJson = isMember
         ? null
-        : (_allToolActivities.isEmpty
-            ? null
-            : jsonEncode(_allToolActivities));
+        : (_allToolActivities.isEmpty ? null : jsonEncode(_allToolActivities));
     final message = await _insertRow(
       content: text,
       toolCallsJson: toolCallsJson,
       thinkingJson: thinkingJson,
+      // Completed items can correct deltas on either side of a tool call.
+      displayParts: _unwrittenDisplayParts(),
       visibility: Message.visibilityPublic,
       role: 'assistant',
     );
     return message;
+  }
+
+  Future<Message?> writeDisplayRemainder() async {
+    final parts = _unwrittenDisplayParts();
+    if (parts.isEmpty) return null;
+    return _insertRow(
+      content: '',
+      visibility: Message.visibilityPublic,
+      displayParts: parts,
+      thinkingJson: _takeThinkingJson(),
+      toolCallsJson: _pendingTools.isEmpty
+          ? null
+          : jsonEncode(_pendingTools.values.map((tool) => tool.toJson()).toList()),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -183,6 +220,7 @@ class ExternalHistoryWriter {
     required String content,
     String? toolCallsJson,
     String? thinkingJson,
+    List<Map<String, dynamic>> displayParts = const [],
     required String visibility,
     String role = 'assistant',
   }) async {
@@ -192,14 +230,21 @@ class ExternalHistoryWriter {
       content: content,
       toolCallsJson: toolCallsJson,
       thinkingJson: thinkingJson,
+      displayPartsJson: displayParts.isEmpty ? null : jsonEncode(displayParts),
       tokenCount: _inputTokens,
       outputTokenCount: _outputTokens,
       author: memberId,
       visibility: visibility,
     );
+    _writtenParts.addAll(displayParts.map((part) => part['id'] as String));
     await sessionRepo.touch(sessionId);
     return message;
   }
+
+  List<Map<String, dynamic>> _unwrittenDisplayParts() => [
+        for (final part in display?.partsSince(0) ?? const <Map<String, dynamic>>[])
+          if (!_writtenParts.contains(part['id'])) part,
+      ];
 
   String? _takeThinkingJson() {
     if (_thinkingBuffer.isEmpty) return null;

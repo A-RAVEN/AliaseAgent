@@ -21,6 +21,8 @@ class Message {
   final String content;
   final String? toolCallsJson;
   final String? thinkingJson;
+  /// Ordered UI segments for single chat, independent of model context.
+  final String? displayPartsJson;
   final int? tokenCount;
   final int? outputTokenCount;
   final int createdAt;
@@ -51,6 +53,7 @@ class Message {
     required this.content,
     this.toolCallsJson,
     this.thinkingJson,
+    this.displayPartsJson,
     this.tokenCount,
     this.outputTokenCount,
     required this.createdAt,
@@ -82,6 +85,7 @@ class Message {
       content: row['content'] as String,
       toolCallsJson: row['tool_calls'] as String?,
       thinkingJson: row['thinking_json'] as String?,
+      displayPartsJson: row['display_parts'] as String?,
       tokenCount: row['token_count'] as int?,
       outputTokenCount: row['output_token_count'] as int?,
       createdAt: row['created_at'] as int,
@@ -137,6 +141,7 @@ class Message {
         'content': content,
         'tool_calls': toolCallsJson,
         'thinking_json': thinkingJson,
+        if (displayPartsJson != null) 'display_parts': displayPartsJson,
         'token_count': tokenCount,
         if (outputTokenCount != null) 'output_token_count': outputTokenCount,
         'created_at': createdAt,
@@ -166,6 +171,7 @@ class Message {
         content: content ?? this.content,
         toolCallsJson: toolCallsJson ?? this.toolCallsJson,
         thinkingJson: thinkingJson ?? this.thinkingJson,
+        displayPartsJson: displayPartsJson,
         tokenCount: tokenCount,
         outputTokenCount: outputTokenCount,
         createdAt: createdAt,

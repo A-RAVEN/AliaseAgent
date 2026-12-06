@@ -34,6 +34,7 @@ export function Wizard({ client, onDone }: WizardProps) {
   const [providerName, setProviderName] = useState('magpie');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [localCodex, setLocalCodex] = useState<string>();
   const [step, setStep] = useState<'provider' | 'model'>('provider');
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
@@ -44,8 +45,11 @@ export function Wizard({ client, onDone }: WizardProps) {
 
   useEffect(() => {
     client
-      .request<{ defaultTools: string[] }>('template.list')
-      .then((result) => setDefaultTools(result.defaultTools ?? []))
+      .request<{ defaultTools: string[]; localCodex?: string }>('template.list', { includeLocalCodex: true })
+      .then((result) => {
+        setDefaultTools(result.defaultTools ?? []);
+        setLocalCodex(result.localCodex);
+      })
       .catch(() => setDefaultTools([]));
   }, [client]);
 
@@ -90,6 +94,22 @@ export function Wizard({ client, onDone }: WizardProps) {
     }
   };
 
+  const startLocal = async () => {
+    if (!localCodex) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.request('template.save', wizardTemplatePayload({
+        providerName: localCodex, model: '', includeImage: false, defaultTools,
+      }));
+      onDone();
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const start = async () => {
     setError(null);
     if (!selectedModel) {
@@ -128,9 +148,9 @@ export function Wizard({ client, onDone }: WizardProps) {
       className="mx-auto mt-16 w-full max-w-xl rounded-panel border border-line bg-surface p-6 text-fg shadow-e2"
       aria-label="首启向导"
     >
-      <h2 className="text-xl font-semibold">首次启动：配置一个 Provider</h2>
+      <h2 className="text-xl font-semibold">首次启动：选择 Agent 的运行方式</h2>
       <p className="mt-1 text-xs text-muted">
-        配置文件不存在时核心以空配置启动；填完这一页就能在 web 里直接开始聊天。
+        可以连接模型网关，也可以使用检测到的本地 Codex。
       </p>
 
       {error && (
@@ -142,6 +162,12 @@ export function Wizard({ client, onDone }: WizardProps) {
         </p>
       )}
 
+      {step === 'provider' && localCodex && (
+        <button type="button" disabled={busy} onClick={() => void startLocal()}
+          className="mt-4 rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg">
+          使用本地 Codex
+        </button>
+      )}
       {step === 'provider' ? (
         <div className="mt-4 space-y-2">
           <label className="block text-xs text-muted">

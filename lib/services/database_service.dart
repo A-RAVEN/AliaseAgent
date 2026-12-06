@@ -19,7 +19,8 @@ class DatabaseService {
   /// `sessions.external_thread_id` / `sessions.external_last_seq` /
   /// `group_members.external_thread_id` / `group_members.external_last_seq`
   /// （外部 harness 的 native thread 与增量投递水位；NULL = 未启动过 / 内置）。
-  static const _schemaVersion = 15;
+  /// v16 adds optional per-turn presentation order to messages.
+  static const _schemaVersion = 16;
   static Database? _db;
 
   /// Whether a database is currently open. Compaction-tree persistence
@@ -145,7 +146,8 @@ class DatabaseService {
         attachments TEXT,
         created_at INTEGER NOT NULL,
         author TEXT,
-        visibility TEXT NOT NULL DEFAULT 'public'
+        visibility TEXT NOT NULL DEFAULT 'public',
+        display_parts TEXT
       )
     ''');
     await db.execute(
@@ -376,6 +378,9 @@ class DatabaseService {
       await addIfMissing('sessions', 'external_last_seq', 'INTEGER');
       await addIfMissing('group_members', 'external_thread_id', 'TEXT');
       await addIfMissing('group_members', 'external_last_seq', 'INTEGER');
+    }
+    if (oldV < 16) {
+      await db.execute('ALTER TABLE messages ADD COLUMN display_parts TEXT');
     }
 
   }

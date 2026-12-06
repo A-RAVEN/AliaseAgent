@@ -87,6 +87,15 @@ void main() {
     expect(params['developerInstructions'], '你是审稿人。');
   });
 
+  test('本地默认模型：建线程、恢复及发消息都省略 model', () async {
+    final id = await adapter.startThread(model: '', cwd: dir.path, developerInstructions: '');
+    await adapter.resumeThread(threadId: id, model: '', cwd: dir.path, developerInstructions: '');
+    await adapter.startTurn(threadId: id, model: '', text: 'hello');
+    for (final method in ['thread/start', 'thread/resume', 'turn/start']) {
+      expect(paramsOf(method).containsKey('model'), isFalse);
+    }
+  });
+
   test('thread/resume：带 threadId，并重新供给当前 developerInstructions', () async {
     await adapter.startThread(
       model: 'gpt-6.2-sol',

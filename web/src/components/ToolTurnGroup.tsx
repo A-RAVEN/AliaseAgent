@@ -1,8 +1,8 @@
-// 一轮的「执行过程」入口（change `improve-chat-tool-experience` 3.2 / design D2）。
+// 相邻工具的「执行过程」入口。
 //
 // 默认收起为一行（24px）：运行中露出当前动作与调用数，完成后露出总数与失败数；
-// 展开后逐项列出该轮全部工具（名称 / 状态 / 输入摘要 / 详情）。展开状态由
-// `MessageList` 按稳定 turn key 持有，虚拟滚动卸载、上翻分页都不会丢。
+// 展开后逐项列出组内工具（名称 / 状态 / 输入摘要 / 详情）。展开状态由
+// `MessageList` 持有，虚拟滚动卸载及上翻分页时保留。
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
 import type { ToolCardModel } from '../chat/model';

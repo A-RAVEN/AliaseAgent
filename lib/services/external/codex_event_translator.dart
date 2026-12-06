@@ -17,9 +17,10 @@ sealed class CodexTranslationAction {
 
 /// 思考内容（群成员落 private-to-author 的 thinking 行）。
 class ThinkingAction extends CodexTranslationAction {
-  const ThinkingAction(this.text);
+  const ThinkingAction(this.text, {this.itemId = ''});
 
   final String text;
+  final String itemId;
 }
 
 /// 工具调用开始。
@@ -57,16 +58,19 @@ class ToolEndAction extends CodexTranslationAction {
 
 /// agent message 的流式文本增量。
 class TextDeltaAction extends CodexTranslationAction {
-  const TextDeltaAction(this.delta);
+  const TextDeltaAction(this.delta, {this.itemId = ''});
 
   final String delta;
+  final String itemId;
 }
 
 /// 一条完整的 agent message（单聊助手消息 / 群成员公开回复的候选正文）。
 class FinalMessageAction extends CodexTranslationAction {
-  const FinalMessageAction(this.text);
+  const FinalMessageAction(this.text, {this.itemId = '', this.phase});
 
   final String text;
+  final String itemId;
+  final String? phase;
 }
 
 /// token usage（`thread/tokenUsage/updated` 的 `last`）。
@@ -132,10 +136,14 @@ class CodexEventTranslator {
         return _translateItem(params, started: true);
       case 'item/completed':
         return _translateItem(params, started: false);
+      case 'item/commandExecution/outputDelta':
+        // Command stdout belongs to the tool. Its completed item carries
+        // aggregatedOutput for the existing tool card.
+        return const [];
       case 'item/agentMessage/delta':
         final delta = params['delta'];
         return delta is String && delta.isNotEmpty
-            ? [TextDeltaAction(delta)]
+            ? [TextDeltaAction(delta, itemId: '${params['itemId'] ?? ''}')]
             : const [];
       case 'thread/tokenUsage/updated':
         return [_usageAction(params)];
@@ -181,8 +189,10 @@ class CodexEventTranslator {
   // item
   // ---------------------------------------------------------------------------
 
-  List<CodexTranslationAction> _translateItem(Map<String, dynamic> params,
-      {required bool started}) {
+  List<CodexTranslationAction> _translateItem(
+    Map<String, dynamic> params, {
+    required bool started,
+  }) {
     final rawItem = params['item'];
     if (rawItem is! Map) return const [];
     final item = Map<String, dynamic>.from(rawItem);
@@ -194,7 +204,7 @@ class CodexEventTranslator {
       case 'reasoning':
         if (started) return const [];
         final text = _reasoningText(item);
-        return text.isEmpty ? const [] : [ThinkingAction(text)];
+        return text.isEmpty ? const [] : [ThinkingAction(text, itemId: id)];
       case 'commandExecution':
         return started
             ? [
@@ -318,12 +328,12 @@ class CodexEventTranslator {
                   result: item['contentItems'] is List
                       ? jsonEncode(item['contentItems'])
                       : null,
-                  isError: item['success'] == false ||
-                      item['status'] == 'failed',
+                  isError:
+                      item['success'] == false || item['status'] == 'failed',
                   input: item['arguments'] is Map
                       ? {'arguments': item['arguments']}
                       : null,
-                )
+                ),
               ];
       case 'functionCallOutput':
         return started
@@ -344,7 +354,13 @@ class CodexEventTranslator {
         if (started) return const [];
         final text = item['text'];
         return text is String && text.isNotEmpty
-            ? [FinalMessageAction(text)]
+            ? [
+                FinalMessageAction(
+                  text,
+                  itemId: id,
+                  phase: item['phase'] is String ? item['phase'] as String : null,
+                ),
+              ]
             : const [];
       case 'userMessage':
       case 'hookPrompt':

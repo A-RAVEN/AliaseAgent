@@ -20,6 +20,7 @@ import '../../models/model_catalog_entry.dart';
 import '../../models/provider_config.dart';
 import '../config_service.dart';
 import '../runtime_paths.dart';
+import '../provider_resolver.dart';
 import '../logging.dart';
 import '../model_discovery_service.dart';
 import 'process_manager.dart';
@@ -80,6 +81,10 @@ class AppServerCodexModelListSource implements CodexModelListSource {
     String? cursor,
     bool includeHidden = true,
   }) async {
+    final runtime = RuntimePaths.current;
+    if (runtime.profile == RuntimeProfile.test) {
+      await Directory(runtime.codexHome).create(recursive: true);
+    }
     final client = await manager.ensureStarted(
       workspace: workspace ?? ConfigService.workspaceDir,
       environment: environment,
@@ -135,12 +140,12 @@ class CodexModelDiscovery implements ProviderCatalogDiscovery {
 
   String get _resolvedCachePath =>
       modelsCachePath ??
-      p.join(RuntimePaths.current.codexHome, 'models_cache.json');
+      p.join(RuntimePaths.current.codexAccountHome, 'models_cache.json');
 
   @override
   Future<ModelDiscoveryReport> discover(
       AppConfig config, String providerName) async {
-    final provider = config.providers[providerName];
+    final provider = ProviderResolver(config).resolve(providerName);
     if (provider == null) {
       return ModelDiscoveryReport(
         success: false,
@@ -257,13 +262,14 @@ class CodexModelDiscovery implements ProviderCatalogDiscovery {
     final removed = oldById.keys.where((id) => !newById.containsKey(id)).length;
 
     final stableEntries = List<ModelCatalogEntry>.unmodifiable(entries);
-    final providers = Map<String, ProviderConfig>.from(config.providers);
-    providers[providerName] = provider.copyWith(
-      models: stableEntries,
-      discoveredAt: discoveredAt,
-    );
-    final next = config.copyWith(providers: providers);
-    ConfigService.save(next, configPath: configPath);
+    var next = config;
+    if (!identical(provider, localCodexRuntime)) {
+      next = config.copyWith(providers: {
+        ...config.providers,
+        providerName: provider.copyWith(models: stableEntries, discoveredAt: discoveredAt),
+      });
+      ConfigService.save(next, configPath: configPath);
+    }
     debugPrint('[AliasAgent] Codex provider "$providerName" 模型发现成功'
         '（source=$source，models=${stableEntries.length}，dropped=$dropped）');
 

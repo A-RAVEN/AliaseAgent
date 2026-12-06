@@ -6,9 +6,13 @@
 // React 里绕 useState 稳定得多；App 只负责把事件交进来、把状态渲染出去。
 import {
   dropToolsMergedIntoMessages,
+  displayPartKey,
+  isDisplayPart,
+  messageDisplayParts,
   mergeMessages,
   mergeToolModels,
   normalizeToolCalls,
+  toolActivityKey,
   updateToolInMessages,
   type ChatView,
   type RawMessage,
@@ -57,15 +61,39 @@ function mergeThinking(
  */
 export function applyAgentEvent(view: ChatView, event: AgentEventLike): ChatView {
   const data = (event.data ?? {}) as Record<string, unknown>;
+  const part = isDisplayPart(data.displayPart) ? data.displayPart : undefined;
+  if (part && (event.type === 'assistant.chunk' || event.type === 'thinking.delta'
+    || event.type === 'thinking.block' || event.type === 'tool.call' || event.type === 'tool.result')) {
+    const key = displayPartKey(part);
+    const inHistory = view.messages.some((message) =>
+      messageDisplayParts(message).some((entry) => displayPartKey(entry) === key),
+    );
+    if (!inHistory) {
+      view = {
+        ...view,
+        liveDisplayParts: [
+          ...(view.liveDisplayParts ?? []).filter((entry) => displayPartKey(entry) !== key),
+          part,
+        ],
+      };
+    }
+    if (part.kind !== 'tool') return view;
+  }
   switch (event.type) {
     case 'user.message':
     case 'assistant.message': {
       const message = data as unknown as RawMessage;
       if (!message || typeof message.id !== 'string') return view;
-      const messages = mergeMessages(view.messages, [message]);
+      let messages = mergeMessages(view.messages, [message]);
+      for (const tool of Object.values(view.tools)) {
+        messages = updateToolInMessages(messages, tool) ?? messages;
+      }
+      const settled = new Set(messageDisplayParts(message).map(displayPartKey));
+      const liveDisplayParts = view.liveDisplayParts?.filter((entry) => !settled.has(displayPartKey(entry)));
       return {
         ...view,
         messages,
+        ...(liveDisplayParts ? { liveDisplayParts } : {}),
         streamingText: '',
         liveThinking: [],
         tools: dropToolsMergedIntoMessages(view.tools, messages),
@@ -77,30 +105,34 @@ export function applyAgentEvent(view: ChatView, event: AgentEventLike): ChatView
     }
     case 'tool.call':
     case 'tool.result': {
-      const [tool] = normalizeToolCalls([data], {
+      const [normalized] = normalizeToolCalls([data], {
         sessionId: event.sessionId,
         groupId: event.groupId,
         memberId: event.memberId,
       });
-      if (!tool) return view;
+      if (!normalized) return view;
+      const tool = part?.kind === 'tool'
+        ? { ...normalized, displayTurnId: part.turnId }
+        : normalized;
+      const toolKey = toolActivityKey(tool);
       const updatedMessages = updateToolInMessages(view.messages, tool);
       if (updatedMessages) {
         // 已经并进历史消息的同 id 工具不能继续留在 live 表里：否则渲染归一取到
         // 旧副本，会把刚合并的终态/结果又盖回去。
         let tools = view.tools;
-        if (tools[tool.id] !== undefined) {
+        if (tools[toolKey] !== undefined) {
           const nextTools = { ...tools };
-          delete nextTools[tool.id];
+          delete nextTools[toolKey];
           tools = nextTools;
         }
         return { ...view, messages: updatedMessages, tools };
       }
-      const existing = view.tools[tool.id];
+      const existing = view.tools[toolKey];
       return {
         ...view,
         tools: {
           ...view.tools,
-          [tool.id]: existing === undefined ? tool : mergeToolModels(existing, tool),
+          [toolKey]: existing === undefined ? tool : mergeToolModels(existing, tool),
         },
       };
     }

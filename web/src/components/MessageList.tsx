@@ -10,7 +10,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import type { ChatItem } from '../chat/render';
+import { retainToolGroupKeys, type ChatItem } from '../chat/render';
 import { attachmentRowModel } from '../chat/attachments';
 import type { BrowserScreenshotParams } from '../browser/panel';
 import { avatarSizes, layoutConfig } from '../tokens';
@@ -158,8 +158,8 @@ function MessageItem({
           turnKey={turnKey}
           tools={item.tools ?? []}
           running={item.running === true}
-          expanded={expandedTurns[turnKey] === true}
-          onToggle={() => onToggleTurn(turnKey)}
+          expanded={expandedTurns[item.key] === true}
+          onToggle={() => onToggleTurn(item.key)}
           expandedTools={expandedTools}
           onToggleTool={onToggleTool}
           readToolImage={readToolImage}
@@ -181,7 +181,7 @@ function MessageItem({
 }
 
 export function MessageList({
-  items,
+  items: renderedItems,
   hasEarlier,
   loadingEarlier,
   onLoadEarlier,
@@ -198,12 +198,15 @@ export function MessageList({
   // 虚拟滚动卸载、上翻分页重算 item 都不会把用户正在看的步骤收起来。
   const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
-  // 上翻加载更早页前记下"距底距离"：插入更早内容后用它还原，阅读位置不跳。
-  const pendingFromBottom = useRef<number | null>(null);
+  const previousItems = useRef<ChatItem[]>([]);
+  const items = retainToolGroupKeys(renderedItems, previousItems.current);
+  useLayoutEffect(() => {
+    previousItems.current = items;
+  }, [items]);
+  const pendingAnchor = useRef<{ key: string; offset: number } | null>(null);
   // 同步防重入：React 的 loadingEarlier 是异步 state，滚到顶时连续 scroll 事件
   // 会在同一批里重复触发加载（核心分页是幂等的，但会白拉一页并打乱游标）。
   const earlierRequested = useRef(false);
-  const previousCount = useRef(items.length);
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -233,20 +236,18 @@ export function MessageList({
     return () => cancelAnimationFrame(frame);
   }, [signature, totalSize, atBottom, scrollToBottom]);
 
-  // 上翻加载更早页：保持"距底距离"不变 —— 插入的内容全在可视区上方，距底量不变
-  // 就等于阅读位置不变（虚拟列表的总高先按估算、测量后由 react-virtual 校正）。
+  // Use the visible row as an anchor even when paging only adds members to a group.
   useLayoutEffect(() => {
-    const grew = items.length > previousCount.current;
-    previousCount.current = items.length;
-    const fromBottom = pendingFromBottom.current;
-    if (!grew) return;
+    if (loadingEarlier || !earlierRequested.current) return;
     earlierRequested.current = false;
-    if (fromBottom === null) return;
-    pendingFromBottom.current = null;
-    const element = scrollRef.current;
-    if (!element) return;
-    element.scrollTop = Math.max(0, element.scrollHeight - fromBottom);
-  }, [items, virtualizer]);
+    const anchor = pendingAnchor.current;
+    pendingAnchor.current = null;
+    if (!anchor) return;
+    const index = items.findIndex((item) => item.key === anchor.key);
+    if (index < 0) return;
+    const target = virtualizer.getOffsetForIndex(index, 'start');
+    if (target) virtualizer.scrollToOffset(target[0] + anchor.offset);
+  }, [items, loadingEarlier, virtualizer]);
 
   const handleScroll = () => {
     const element = scrollRef.current;
@@ -254,12 +255,15 @@ export function MessageList({
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
     setAtBottom(distance <= layoutConfig.bottomThresholdPx);
     if (element.scrollTop > 0) {
-      earlierRequested.current = false;
       return;
     }
     if (hasEarlier && !loadingEarlier && !earlierRequested.current) {
       earlierRequested.current = true;
-      pendingFromBottom.current = element.scrollHeight - element.scrollTop;
+      const row = virtualizer.getVirtualItems().find((item) => item.end > element.scrollTop);
+      pendingAnchor.current = row
+        ? { key: items[row.index].key, offset: element.scrollTop - row.start }
+        : null;
+      setAtBottom(false);
       onLoadEarlier();
     }
   };

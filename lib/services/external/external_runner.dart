@@ -433,12 +433,14 @@ class ExternalHarnessRunner implements AgentRunner {
     try {
       if (_cancelRequested) return _cancelledAfterReclaim();
       // 单聊：先把用户消息落库（与内置一致；群成员轮由 group service 负责）。
+      String? userMessageId;
       if (writeUserMessage && member == null && text.trim().isNotEmpty) {
         final userMessage = await messageRepo.insert(
           sessionId: sessionId,
           role: 'user',
           content: text,
         );
+        userMessageId = userMessage.id;
         // 13.5：与内置一致（agent.dart 落库后发 onUserMessage）——不发这个事件，
         // 单聊界面看不到自己刚发的消息，要刷新才出现（真实 GUI 验收抓到）。
         callbacks.onUserMessage?.call(userMessage);
@@ -490,6 +492,7 @@ class ExternalHarnessRunner implements AgentRunner {
         sessionRepo: sessionRepo,
         sessionId: sessionId,
         memberId: member?.memberId,
+        userMessageId: userMessageId,
       );
 
       if (reaction && member != null) {

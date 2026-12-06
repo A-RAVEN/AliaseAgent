@@ -26,6 +26,7 @@ Map<String, dynamic> serializeMessage(Message message) {
     'sessionId': message.sessionId,
     'role': message.role,
     'content': message.content,
+    if (message.displayPartsJson != null) 'displayParts': _tryDecode(message.displayPartsJson),
     'toolCalls': toolCalls,
     if (message.toolCallsJson != null && toolCalls == null)
       'toolCallsRaw': message.toolCallsJson,

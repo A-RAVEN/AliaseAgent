@@ -199,6 +199,34 @@ void main() {
     'group_members': 'external_thread_id',
   };
 
+  test('v15 聊天库升级保留旧正文和工具记录，展示顺序缺省为空', () async {
+    await createV14Database(tempDir);
+    final path = p.join(tempDir.path, 'aliasagent.db');
+    final old = await openDatabase(path);
+    for (final table in ['sessions', 'group_members']) {
+      await old.execute('ALTER TABLE $table ADD COLUMN external_thread_id TEXT');
+      await old.execute('ALTER TABLE $table ADD COLUMN external_last_seq INTEGER');
+    }
+    const tools = '[{"id":"old-call","name":"read_file"}]';
+    await old.update('messages', {'tool_calls': tools}, where: 'id = ?', whereArgs: ['v14-msg']);
+    final before = (await old.query('messages')).single;
+    await old.setVersion(15);
+    await old.close();
+    await DatabaseService.openAt(tempDir.path);
+    final db = await DatabaseService.database;
+    expect(await db.getVersion(), 16);
+    expect((await db.query('messages')).single, {...before, 'display_parts': null});
+    final backup = Directory(p.join(tempDir.path, 'backups'))
+        .listSync(recursive: true).whereType<File>().single;
+    final saved = await openReadOnlyDatabase(backup.path);
+    try {
+      expect(await saved.getVersion(), 15);
+      expect((await saved.query('messages')).single, before);
+    } finally {
+      await saved.close();
+    }
+  });
+
   test('迁移前快照可以独立恢复单聊、群聊、附件和配置', () async {
     await createV14Database(tempDir);
     final path = p.join(tempDir.path, 'aliasagent.db');
@@ -261,7 +289,7 @@ void main() {
     await future.close();
   });
 
-  test('v14 库无损升级：四列 NULL、行数不变、版本 15', () async {
+  test('v14 库无损升级：四列 NULL、行数不变、版本 16', () async {
     await createV14Database(tempDir);
     final probe = await openDatabase(p.join(tempDir.path, 'aliasagent.db'));
     final before = await rowCounts(probe);
@@ -291,7 +319,7 @@ void main() {
     obs('sessions external 列=${sessionCols.where((c) => '${c['name']}'.startsWith('external_')).toList()}');
     obs('group_members external 列=${memberCols.where((c) => '${c['name']}'.startsWith('external_')).toList()}');
 
-    expect(version, 15);
+    expect(version, 16);
     expect(after, equals(before), reason: '迁移只加列，不删行');
 
     for (final table in ['sessions', 'group_members']) {
@@ -335,7 +363,7 @@ void main() {
     expect((await db.query('group_members')).length, 2);
   });
 
-  test('重复打开幂等：不重复加列、版本停在 15、行数不变', () async {
+  test('重复打开幂等：不重复加列、版本停在 16、行数不变', () async {
     await createV14Database(tempDir);
     await DatabaseService.openAt(tempDir.path);
     final firstCounts =
@@ -351,13 +379,13 @@ void main() {
     ];
     obs('第二次打开 version=$version 行数=$secondCounts '
         'external_thread_id 出现次数=${sessionCols.where((n) => n == 'external_thread_id').length}');
-    expect(version, 15);
+    expect(version, 16);
     expect(secondCounts, equals(firstCounts));
     expect(sessionCols.where((n) => n == 'external_thread_id').length, 1);
     expect(sessionCols.where((n) => n == 'external_last_seq').length, 1);
   });
 
-  test('新建 v15 库直接含四列：与升级产物逐列（类型/非空/默认）一致', () async {
+  test('新建 v16 库直接含四列：与升级产物逐列（类型/非空/默认）一致', () async {
     await createV14Database(tempDir);
     await DatabaseService.openAt(tempDir.path);
     final upgradedDb = await DatabaseService.database;
@@ -394,7 +422,7 @@ void main() {
       };
       obs('新建库 version=$version；sessions 列=${fresh['sessions']!.keys.join(",")}');
       obs('group_members 列=${fresh['group_members']!.keys.join(",")}');
-      expect(version, 15);
+      expect(version, 16);
       for (final table in ['sessions', 'group_members']) {
         expect(fresh[table]!.keys.toSet(), equals(upgraded[table]!.keys.toSet()),
             reason: '$table 的列名集合在「v14 升级产物」与「全新建库」之间不一致');

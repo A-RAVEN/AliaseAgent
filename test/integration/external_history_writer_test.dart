@@ -130,6 +130,7 @@ void main() {
       expect(publicRow.toolCallsJson, isNull,
           reason: '群成员最终公开行只存正文（隐私证据只在 private 行）');
       expect(publicRow.thinkingJson, isNull);
+      expect(recorded.every((row) => row.displayPartsJson == null), isTrue);
       expect(publicRow.tokenCount, 12);
       expect(publicRow.outputTokenCount, 7);
 
@@ -162,6 +163,70 @@ void main() {
         sessionId: single.id,
       );
     });
+
+    test(
+      'SQLite reopen keeps ordered parts and the original model text',
+      () async {
+        final user = await messages.insert(
+          sessionId: single.id,
+          role: 'user',
+          content: 'Run command',
+        );
+        writer = ExternalHistoryWriter(
+          messageRepo: messages,
+          sessionRepo: sessions,
+          sessionId: single.id,
+          userMessageId: user.id,
+        );
+        final display = writer.display!;
+        display.completeText('intro', 'A');
+        final thought = display.thinking('thinking', 0, 'Check the command');
+        await writer.recordThinking(
+          const ThinkingAction('Check the command'),
+          displayPart: thought,
+        );
+        await writer.recordToolEnd(
+          const ToolEndAction(
+            id: 'end-only',
+            toolName: 'command',
+            result: 'output',
+            isError: false,
+          ),
+        );
+        final notice = await writer.recordUnknown(
+          const UnknownAction(type: 'newItem', detail: 'test'),
+        );
+        display.completeText('reply', 'B');
+        await writer.writeFinal('B');
+
+        await DatabaseService.close();
+        await DatabaseService.openAt(tempDir.path);
+        final rows = await allRows(single.id);
+        expect(rows.map((row) => row.content), ['Run command', '', notice.content, 'B']);
+        final endOnly = (jsonDecode(rows[1].toolCallsJson!) as List).single as Map;
+        expect(endOnly['inputAvailable'], isFalse);
+        final parts = [
+          for (final row in rows)
+            if (row.displayPartsJson case final String json)
+              ...(jsonDecode(json) as List).cast<Map>(),
+        ]..sort((a, b) => (a['order'] as int).compareTo(b['order'] as int));
+        expect(parts.map((part) => part['kind']), [
+          'text',
+          'thinking',
+          'tool',
+          'text',
+          'text',
+        ]);
+        expect(parts.map((part) => part['text'] ?? part['toolId']), [
+          'A',
+          'Check the command',
+          'end-only',
+          notice.content,
+          'B',
+        ]);
+        expect(parts.every((part) => part['turnId'] == user.id), isTrue);
+      },
+    );
 
     test('中间 assistant 行带 toolCallsJson，最终行聚合 toolCallsJson / thinkingJson', () async {
       await writer.recordThinking(const ThinkingAction('第一段思考'));

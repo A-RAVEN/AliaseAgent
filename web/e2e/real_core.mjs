@@ -142,6 +142,8 @@ export async function startRealCore({
   // 临时配置里 provider 的 base_url（默认指向必然连不上的 127.0.0.1:1：真实核心
   // 不需要模型时也不会误连外网）。需要假模型端点的脚本先起端点，再把地址传进来。
   providerBaseUrl = 'http://127.0.0.1:1',
+  prepareConfig,
+  restartRoot,
 } = {}) {
   const testParent = process.env.ALIASAGENT_TEST_PARENT ?? os.tmpdir();
   if (!path.isAbsolute(testParent)) throw new Error('Test parent must be absolute');
@@ -162,10 +164,16 @@ export async function startRealCore({
   }
   const launchId = randomUUID();
   const dart = findDart();
-  const tempRoot = fs.mkdtempSync(path.join(parent, tempPrefix));
+  const tempRoot = restartRoot ?? fs.mkdtempSync(path.join(parent, tempPrefix));
+  if (path.dirname(tempRoot) !== parent || !path.basename(tempRoot).startsWith(tempPrefix)) {
+    throw new Error('Restart root must be an isolated test directory');
+  }
   const configDir = path.join(tempRoot, 'data');
   fs.mkdirSync(configDir, { recursive: true });
-  const configPath = writeTempConfig(configDir, { providerBaseUrl });
+  const configPath = restartRoot
+    ? path.join(configDir, 'config.json')
+    : writeTempConfig(configDir, { providerBaseUrl });
+  if (!restartRoot) prepareConfig?.(configPath);
   const logPath = path.join(tempRoot, 'core.log');
   const outFd = fs.openSync(logPath, 'w');
   const args = [
@@ -230,7 +238,7 @@ export async function startRealCore({
   const dbPath = path.join(configDir, 'aliasagent.db');
   if (!fs.existsSync(dbPath)) await failWithLog('核心没有打开临时数据库');
 
-  const stop = async () => {
+  const stop = async ({ keepData = false } = {}) => {
     try {
       const rpc = await Rpc.connect(wsUrl, 3000);
       try {
@@ -254,7 +262,7 @@ export async function startRealCore({
       }
       await waitFor(() => child.exitCode !== null, '核心进程被终止', 10000, 100).catch(() => {});
     }
-    removeRun();
+    if (!keepData) removeRun();
   };
 
   return { tempRoot, configDir, configPath, dbPath, logPath, url, wsUrl, child, stop };

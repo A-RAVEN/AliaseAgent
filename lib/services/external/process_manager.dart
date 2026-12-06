@@ -273,7 +273,7 @@ class AppServerProcessManager implements ExternalProcessHost {
     final runtime = RuntimePaths.current;
     final arguments = <String>[
       'app-server',
-      if (runtime.profile != RuntimeProfile.daily) ...[
+      if (runtime.profile == RuntimeProfile.test) ...[
         '-c',
         'cli_auth_credentials_store="file"',
       ],
@@ -290,6 +290,11 @@ class AppServerProcessManager implements ExternalProcessHost {
         workingDirectory: workspace,
         environment: {
           ...runtime.subprocessEnvironment,
+          if (runtime.profile == RuntimeProfile.dev) ...{
+            'CODEX_HOME': runtime.codexAccountHome,
+            for (final key in ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN'])
+              key: ?Platform.environment[key],
+          },
           ...?environment,
           ...runtime.childContext,
         },

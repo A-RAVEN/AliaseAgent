@@ -16,6 +16,7 @@ class RuntimePaths {
     this._ownedRoot,
     this.launchId,
     this.userHome,
+    this._configuredCodexHome,
   );
 
   final RuntimeProfile profile;
@@ -24,6 +25,7 @@ class RuntimePaths {
   final Directory? _ownedRoot;
   final String? launchId;
   final String userHome;
+  final String? _configuredCodexHome;
   String? _testPath;
 
   static RuntimePaths? _current;
@@ -37,10 +39,10 @@ class RuntimePaths {
       ? _configuredCodexHome ?? p.join(userHome, '.codex')
       : p.join(dataRoot, 'codex');
 
-  String? get _configuredCodexHome {
-    final value = Platform.environment['CODEX_HOME'];
-    return value == null || value.trim().isEmpty ? null : value;
-  }
+  /// Only interactive Codex processes use the user's native credential store.
+  String get codexAccountHome => profile == RuntimeProfile.test
+      ? codexHome
+      : _configuredCodexHome ?? p.join(userHome, '.codex');
 
   int get defaultPort => switch (profile) {
     RuntimeProfile.daily => AppConfig.kDefaultCorePort,
@@ -109,6 +111,7 @@ class RuntimePaths {
       owned,
       env['ALIASAGENT_LAUNCH_ID'],
       home,
+      (env['CODEX_HOME'] ?? '').trim().isEmpty ? null : env['CODEX_HOME'],
     );
   }
 

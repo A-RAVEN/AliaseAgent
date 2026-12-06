@@ -24,6 +24,80 @@ void main() {
     await harness.stop();
   });
 
+  for (final (split, commentaryOnly) in [(false, false), (true, false), (false, true)]) {
+    test(
+      'Codex display order (split=$split, commentaryOnly=$commentaryOnly)',
+      () async {
+        harness = await _Harness.start(
+          envLines: [
+            'set FAKE_CODEX_ORDERED_TURN=1',
+            if (split) 'set FAKE_CODEX_SPLIT_ITEM=1',
+          if (commentaryOnly) 'set FAKE_CODEX_COMMENTARY_ONLY=1',
+          ],
+        );
+        final session = await harness.createExternalSession();
+        final sent = await harness.ws.request('agent.send', {
+          'sessionId': session['id'],
+          'text': 'Run two commands',
+        });
+        final finalText = commentaryOnly ? '' : (split ? 'AB' : 'B');
+        expect((sent['result'] as Map)['finalText'], finalText);
+
+        List<Object?> ordered(Iterable<Map> parts) {
+          final byOrder = <int, Map>{};
+          for (final part in parts) {
+            byOrder[part['order'] as int] = part;
+          }
+          return [
+            for (final order in byOrder.keys.toList()..sort())
+              byOrder[order]!['text'] ?? byOrder[order]!['toolId'],
+          ];
+        }
+
+        final live = [
+          for (final event in harness.ws.events)
+            if ((event['data'] as Map?)?['displayPart'] case final Map part)
+              part,
+        ];
+        final queried =
+            (await harness.ws.request('message.query', {
+                  'sessionId': session['id'],
+                  'pageSize': 50,
+                }))['result']
+                as Map;
+        final messages = (queried['messages'] as List).cast<Map>();
+        final saved = [
+          for (final message in messages)
+            if (message['displayParts'] case final List parts)
+              ...parts.cast<Map>(),
+        ];
+        harness.obs('live parts=$live saved parts=$saved');
+        expect(live.take(4).map((part) => part['text'] ?? part['toolId']), [
+          'A',
+          't1',
+          't2',
+          'B',
+        ]);
+        expect(ordered(live), ['A', 't1', 't2', 'B']);
+        expect(ordered(saved), ['A', 't1', 't2', 'B']);
+        expect(
+          harness.ws.eventTypes.where((type) => type == 'tool.result'),
+          hasLength(2),
+        );
+        final published = harness.ws.events.where((event) =>
+            event['type'] == 'assistant.message' &&
+            (event['data'] as Map)['isFinal'] == true);
+        expect(published, hasLength(commentaryOnly ? 0 : 1));
+        if (commentaryOnly) {
+          expect(messages.where((row) =>
+              row['role'] == 'assistant' && row['content'] != ''), isEmpty);
+        } else {
+          expect(messages.where((row) => row['content'] == finalText), hasLength(1));
+        }
+      },
+    );
+  }
+
   test('成功：agent.send 走外部 runner，写用户 + 助手行并返回 completed', () async {
     harness = await _Harness.start(envLines: [
       'set FAKE_CODEX_TURN_TEXT=external reply',
@@ -86,7 +160,10 @@ void main() {
   });
 
   test('busy + 取消：在途时第二次 send 返回 busy；cancel 走 interrupt 返回 cancelled', () async {
-    harness = await _Harness.start(envLines: ['set FAKE_CODEX_TURN_HANG=1']);
+    harness = await _Harness.start(envLines: [
+      'set FAKE_CODEX_TURN_HANG=1',
+      'set FAKE_CODEX_LATE_AFTER_INTERRUPT=1',
+    ]);
     final session = await harness.createExternalSession();
     final sessionId = session['id'] as String;
     final first = harness.ws.request('agent.send', {
@@ -120,6 +197,15 @@ void main() {
     final firstResult = (await first)['result'] as Map;
     harness.obs('第一次 send 最终=${firstResult['status']}');
     expect(firstResult['status'], 'cancelled');
+
+    final afterCancel = (await harness.ws.request('message.query', {
+      'sessionId': sessionId,
+      'pageSize': 50,
+    }))['result'] as Map;
+    final rows = (afterCancel['messages'] as List).cast<Map>();
+    expect(rows.map((row) => row['role']), ['user']);
+    expect(harness.ws.eventTypes, isNot(contains('tool.result')));
+    expect(harness.ws.eventTypes, isNot(contains('assistant.chunk')));
   });
 
   group('harness 自检', () {

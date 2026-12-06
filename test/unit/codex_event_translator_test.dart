@@ -71,6 +71,10 @@ void main() {
         'status': 'inProgress',
       },
     ));
+    expect(translator.translate({
+      'method': 'item/commandExecution/outputDelta',
+      'params': {'itemId': 'c1', 'delta': 'hi'},
+    }), isEmpty, reason: '命令输出应留在工具详情内，不能插入一条未知事件并拆开工具组');
     final end = translator.translate(itemNotification(item: {
       'id': 'c1',
       'type': 'commandExecution',
@@ -120,15 +124,22 @@ void main() {
         'delta': '结论',
       },
     });
-    final finalMsg = translator.translate(itemNotification(item: {
-      'id': 'item-1',
-      'type': 'agentMessage',
-      'text': '结论是 A',
-      'phase': 'final_answer',
-    }));
+    final finalMsg = translator.translate(
+      itemNotification(
+        item: {
+          'id': 'item-1',
+          'type': 'agentMessage',
+          'text': '结论是 A',
+          'phase': 'final_answer',
+        },
+      ),
+    );
     obs('delta=$delta final=$finalMsg');
     expect((delta.single as TextDeltaAction).delta, '结论');
+    expect((delta.single as TextDeltaAction).itemId, 'item-1');
     expect((finalMsg.single as FinalMessageAction).text, '结论是 A');
+    expect((finalMsg.single as FinalMessageAction).itemId, 'item-1');
+    expect((finalMsg.single as FinalMessageAction).phase, 'final_answer');
   });
 
   test('thread/tokenUsage/updated ⇒ usage 动作（last 的输入/输出等）', () {

@@ -4,6 +4,7 @@ import 'agent_config_resolver.dart';
 import 'agent_type_registry.dart';
 import 'config_service.dart';
 import 'logging.dart';
+import 'provider_resolver.dart';
 
 /// 模板生效时机的唯一正文（界面与用户文档说同一句话）。
 ///
@@ -152,19 +153,19 @@ class AgentTemplateController {
     }
 
     final model = draft.model.trim();
-    if (model.isEmpty) {
+    final provider = draft.provider.trim();
+    final providerConfig = ProviderResolver(_config).resolve(provider);
+    if (model.isEmpty && !identical(providerConfig, localCodexRuntime)) {
       throw const AgentTemplateValidationException('模型', '模型不能为空');
     }
 
-    final provider = draft.provider.trim();
-    if (provider.isEmpty || !_config.providers.containsKey(provider)) {
+    if (providerConfig == null) {
       throw AgentTemplateValidationException(
           'provider', 'provider "$provider" 未定义：请从已配置的 provider 中选择');
     }
     // change `add-external-harness-agent` D1：kind 的合法性在 provider 保存 / 配置校验 /
     // 候选预检三处一致校验。模板保存写的是整份配置，这里拒绝未知 kind，不让一个手误的
     // 值被静默当 HTTP provider 使用。
-    final providerConfig = _config.providers[provider]!;
     final kindError = providerConfig.kindValidationError;
     if (kindError != null) {
       throw AgentTemplateValidationException(

@@ -229,6 +229,36 @@ describe('命令卡：标题态与空流路径的阅读区', () => {
 });
 
 describe('执行过程摘要：失败数与单卡终态同源', () => {
+  it('连续 19 次调用默认折为一个摘要，展开后保留 5 项失败的顺序和详情', () => {
+    const tools = Array.from({ length: 19 }, (_, index) => tool({
+      id: `tool-${index}`,
+      toolName: `read_file_${index}`,
+      status: index % 4 === 0 ? 'error' : 'done',
+      result: index % 4 === 0 ? `读取失败 ${index}` : `文件内容 ${index}`,
+    }));
+    const group = (expanded: boolean) => (
+      <ToolTurnGroup
+        turnKey="turn:many"
+        tools={tools}
+        running={false}
+        expanded={expanded}
+        onToggle={() => {}}
+        expandedTools={{ 'turn:many:tool-0': true }}
+        onToggleTool={() => {}}
+      />
+    );
+    const { rerender } = render(group(false));
+    expect(screen.getByTestId('tool-group-count').textContent).toBe('19 次调用');
+    expect(screen.getByTestId('tool-group-failures').textContent).toBe('5 失败');
+    expect(screen.queryByTestId('tool-card')).toBeNull();
+    rerender(group(true));
+    expect(screen.getAllByTestId('tool-card').map((card) => card.dataset.toolName))
+      .toEqual(tools.map((entry) => entry.toolName));
+    expect(screen.getAllByTestId('tool-card-status').filter((status) => status.textContent === '失败'))
+      .toHaveLength(5);
+    expect(screen.getByText('读取失败 0')).toBeTruthy();
+  });
+
   it('真实验收的最小现场：一轮 1 次 run_command(exit 7) ⇒ 1 次调用 1 失败', () => {
     render(
       <ToolTurnGroup
