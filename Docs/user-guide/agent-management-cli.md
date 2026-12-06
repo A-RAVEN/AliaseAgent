@@ -17,7 +17,7 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 ## 创建独立角色
 
-1. 查询当前环境的模板目录，按返回的 `executionTargets`、`tools` 和 `defaultTools` 选择执行方式、模型和工具。若已发现可用的本地 Codex，模型可留空。模板工具选择控制 AliasAgent 的业务工具；内置网关运行时还会按既有规则装配技能工具，Codex 也有原生能力。
+1. 查询当前环境的模板目录，从 `executionTargets` 选择执行方式与模型，取该目标的 `recommendedTools` 作为新角色的起点。若已发现可用的本地 Codex，模型可留空。
 2. 用 `template.save` 创建模板。指定角色名、`provider`、`model`、`systemPrompt` 和 `tools`。例如把审稿员的职责写成“先读取样稿，列出事实，再给一句修改意见”，工具选 `read_file`。
 3. 用 `session.create` 将 `agentType` 设为模板名，`workspace` 指向样稿所在的目录。用返回的会话 ID 调用 `agent.send`。查看 `status`、`finalText` 和 `message.query` 的工具结果，可以核对角色是否真的读到了样稿。
 4. 只改职责时用 `template.patch`，创建独立角色时用 `template.derive`。两个操作都通过核心应用变更。未指定字段继承当前值，重复创建同名角色会得到错误。修改提示词、工具或模型后新建单聊验证；对已运行实例，只有推理强度从下一条消息起生效。
@@ -33,6 +33,21 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 ```
 
 在开发应用左下角选择「设置 → 模板配置」，打开角色核对配置。从终端切回已打开的桌面窗口时，侧栏和模板列表会刷新；可以直接选择 CLI 刚创建的会话或群，此前正在输入的草稿也会保留。
+
+
+## 按职能组选择工具
+
+模板页按职能展示查找与读取文件、写入与编辑文件、搜索与读取网页、操作浏览器、执行命令和辅助工具。新注册的工具也可能出现在「其他」组。展开组可查看用途和逐项微调。搜索匹配名字和用途，搜索期间的批量操作只影响匹配项。
+
+CLI 从同一目录的 `toolGroups` 读取稳定的组 ID、显示名称和用途。按 `toolGroups[].id` 查找组，取组内的 `tools[].name`，按职责增删后把具体名字交给 `template.save`、`template.patch` 或 `template.derive`。显式提交 `[]` 可以清空。旧调用方仍可读取 `tools` 与 `defaultTools`。
+
+以下脚本从当前环境的 `file-read` 组读取成员，去掉 `read_image`，保存角色后读回核对。将提供方和模型换成目录中的值，每次运行使用新角色名。
+
+```powershell
+& .\scripts\agent_management\create_file_reader.ps1 -Profile dev -Name 读稿员 -Provider '网关名称' -Model '模型名称'
+```
+
+重新打开该角色时，「查找与读取文件」组显示已保存的勾选。网关沿用基础建议并自动装配 `load_skill`。本地与已登记的 Codex 使用同一套建议，初始略去重叠的文件查找、文本读写与命令执行工具。可以逐项勾回，例如 `read_file`。勾选决定工具桥向 Codex 提供的 AliasAgent 工具。Codex 自身的读写和命令能力由其运行时配置决定。群聊身份工具按群角色另行提供。
 
 ## 复用模板组群
 

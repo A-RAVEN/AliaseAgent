@@ -52,6 +52,96 @@ class ToolCatalog {
   /// 当前目录里的工具名集合（只读，供模板校验使用）。
   Set<String> get nameSet => Set<String>.unmodifiable(_defs.keys);
 
+  static const _groups = [
+    (
+      id: 'file-read',
+      label: '查找与读取文件',
+      summaries: {
+        'list_dir': '列出目录中的文件与子目录',
+        'glob_file': '按路径通配符查找文件',
+        'grep_file': '在文件内容中搜索匹配的文本',
+        'read_file': '读取文本文件，可指定行范围',
+        'read_image': '读取图片文件供模型查看',
+      },
+    ),
+    (
+      id: 'file-write',
+      label: '写入与编辑文件',
+      summaries: {'write_file': '创建文件或覆盖其内容', 'edit_file': '替换文件中匹配的文本'},
+    ),
+    (
+      id: 'web',
+      label: '搜索与读取网页',
+      summaries: {'web_search': '搜索网页并返回相关结果', 'web_fetch': '读取指定网址的网页内容'},
+    ),
+    (
+      id: 'browser',
+      label: '操作浏览器',
+      summaries: {
+        'browser_navigate': '在浏览器中打开网址',
+        'browser_click': '点击页面元素',
+        'browser_type': '在页面元素中输入文本',
+        'browser_snapshot': '查看当前页面的结构与内容',
+      },
+    ),
+    (id: 'command', label: '执行命令', summaries: {'run_command': '运行本机命令并读取执行结果'}),
+    (
+      id: 'utilities',
+      label: '辅助工具',
+      summaries: {
+        'get_current_time': '查询当前时间',
+        'read_spill': '读取保存在溢写文件中的完整工具输出',
+        'spawn_subagent': '将任务委派给子 agent',
+        'load_skill': '加载技能说明。网关会自动提供此工具，取消勾选后仍可使用',
+      },
+    ),
+  ];
+
+  /// 将当前已注册的可选工具按用途分组，供模板目录返回。
+  List<Map<String, Object>> get toolGroups {
+    final ungrouped = Map.of(_defs);
+    final groups = <Map<String, Object>>[];
+    for (final group in _groups) {
+      final tools = [
+        for (final entry in group.summaries.entries)
+          if (ungrouped.remove(entry.key) != null)
+            {'name': entry.key, 'summary': entry.value},
+      ];
+      if (tools.isNotEmpty) {
+        groups.add({'id': group.id, 'label': group.label, 'tools': tools});
+      }
+    }
+    if (ungrouped.isNotEmpty) {
+      groups.add({
+        'id': 'other',
+        'label': '其他',
+        'tools': [
+          for (final entry in ungrouped.entries)
+            {
+              'name': entry.key,
+              'summary': entry.value['description']?.toString() ?? entry.key,
+            },
+        ],
+      });
+    }
+    return groups;
+  }
+
+  static const _codexOverlaps = {
+    'read_file',
+    'list_dir',
+    'glob_file',
+    'grep_file',
+    'write_file',
+    'edit_file',
+    'run_command',
+  };
+
+  List<String> recommendedTools({required bool isCodex}) => [
+    for (final name in kBaseToolNames)
+      if (contains(name) && (!isCodex || !_codexOverlaps.contains(name))) name,
+  ];
+
   /// 用一份完整定义表替换目录内容（`_initSearchAndTools()` 同步/条件注册后调用）。
   void seed(Map<String, Map<String, dynamic>> defs) {
     _defs
@@ -145,7 +235,9 @@ class ToolListMigration {
     final types = <String, AgentTypeConfig>{};
     for (final entry in config.agentTypes.entries) {
       final template = entry.value;
-      if (!ToolCatalog.isLegacyDefaultTools(template.tools)) {
+      if (entry.key != 'general' ||
+          template.toolsExplicit ||
+          !ToolCatalog.isLegacyDefaultTools(template.tools)) {
         types[entry.key] = template;
         continue;
       }

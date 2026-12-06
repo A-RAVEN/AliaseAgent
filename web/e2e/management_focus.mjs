@@ -31,7 +31,18 @@ try {
   await otherTab.bringToFront();
   await page.waitForFunction(() => !document.hasFocus());
 
-  call('template.derive', { source: 'general', name: 'CLI reviewer', changes: {} });
+  const savedReviewer = JSON.parse(execFileSync('powershell.exe', [
+    '-NoProfile', '-File', 'scripts/agent_management/create_file_reader.ps1',
+    '-Profile', 'test', '-Port', new URL(core.url).port,
+    '-Name', 'CLI reviewer', '-Provider', 'e2e-provider', '-Model', 'e2e-model',
+  ], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, ALIASAGENT_PROFILE: 'test', ALIASAGENT_DATA_ROOT: core.configDir },
+    encoding: 'utf8',
+    windowsHide: true,
+  }));
+  assert.ok(savedReviewer.tools.includes('read_file'));
+  assert.ok(!savedReviewer.tools.includes('read_image'));
   const { session: external } = call('session.create', {
     title: 'CLI conversation', agentType: 'CLI reviewer',
   });
@@ -48,6 +59,10 @@ try {
   await page.locator(byId('global-settings-button')).click();
   await page.locator(byId('global-settings-item-templates')).click();
   await page.locator(`${templateRow('CLI reviewer')} ${byId('template-edit')}`).click();
+  await page.waitForSelector(byId('template-tool-read_file'));
+  const checkedTools = await page.$$eval('input[data-testid^="template-tool-"]:checked',
+    inputs => inputs.map(input => input.dataset.testid.slice('template-tool-'.length)));
+  assert.deepEqual(checkedTools.sort(), [...savedReviewer.tools].sort());
   const templateDraft = '未保存的审稿职责';
   await page.locator(byId('template-form-system-prompt')).fill(templateDraft);
   await otherTab.bringToFront();
@@ -58,6 +73,7 @@ try {
   await page.waitForSelector(templateRow('CLI editor'));
   assert.equal(await page.$eval(byId('template-form-system-prompt'), el => el.value), templateDraft);
   console.log('CLI sessions, group, and templates reload on focus while selection and drafts are preserved.');
+  console.log('The GUI read back the exact CLI tool selection:', checkedTools.join(', '));
 } finally {
   await browser?.close();
   await core.stop();

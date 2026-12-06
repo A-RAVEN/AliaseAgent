@@ -1711,6 +1711,7 @@ class HeadlessCore {
         }
       }
     }
+    final catalog = ToolCatalog.instance;
     return {
       'localCodex': ?localTarget,
       'executionTargets': [
@@ -1721,6 +1722,8 @@ class HeadlessCore {
               'kind': entry.value.isCodex ? 'codex' : 'gateway',
               'models': [for (final model in entry.value.models) model.toJson()],
               'modelRequired': true,
+              'recommendedTools':
+                  catalog.recommendedTools(isCodex: entry.value.isCodex),
             },
         if (localAvailable)
           {
@@ -1728,6 +1731,7 @@ class HeadlessCore {
             'kind': 'localCodex',
             'models': [],
             'modelRequired': false,
+            'recommendedTools': catalog.recommendedTools(isCodex: true),
           },
       ],
       'fields': _templateFields,
@@ -1736,7 +1740,8 @@ class HeadlessCore {
         for (final entry in latest.agentTypes.entries)
           {...entry.value.toJson(), 'name': entry.key},
       ],
-      'tools': (ToolCatalog.instance.names.toList()..sort()),
+      'tools': (catalog.names.toList()..sort()),
+      'toolGroups': catalog.toolGroups,
       'providers': latest.providers.keys.toList(),
       // 新模板/向导要用的默认工具清单（产品数据，来源唯一：ToolCatalog）。
       'defaultTools': ToolCatalog.kBaseToolNames,

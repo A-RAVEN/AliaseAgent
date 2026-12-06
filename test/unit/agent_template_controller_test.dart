@@ -7,6 +7,7 @@ import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/services/agent_template_controller.dart';
 import 'package:alias_agent/services/agent_type_registry.dart';
 import 'package:alias_agent/services/config_service.dart';
+import 'package:alias_agent/services/tool_catalog.dart';
 
 /// 模板保存路径（change `add-agent-object-and-templates` 任务 1.2）。
 ///
@@ -143,6 +144,17 @@ void main() {
     expect(writer['command_timeout_ms'], 15000);
     expect(writer['compaction_threshold_percent'], 40);
     expect(writer['standing_requirements'], ['不许删除用户文件']);
+  });
+
+  test('模板编辑器保存的两项文件工具重启后仍为显式选择', () {
+    const tools = ['list_dir', 'read_file'];
+    controller.save(draft(originalName: 'general', name: 'general', tools: tools));
+    controller.save(draft(name: 'reader', tools: tools));
+    final reopened = ConfigService.load(configPath: configPath).config!;
+    final migration = ToolListMigration.migrate(reopened);
+    expect(migration.migratedTemplates, isEmpty);
+    expect(migration.config.agentTypes['general']!.tools, tools);
+    expect(migration.config.agentTypes['reader']!.tools, tools);
   });
 
   test('修改模板：只有被编辑字段变化，其它字段与其它模板都不变', () {

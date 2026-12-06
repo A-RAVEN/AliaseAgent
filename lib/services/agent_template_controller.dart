@@ -5,6 +5,7 @@ import 'agent_type_registry.dart';
 import 'config_service.dart';
 import 'logging.dart';
 import 'provider_resolver.dart';
+import 'tool_catalog.dart';
 
 /// 模板生效时机的唯一正文（界面与用户文档说同一句话）。
 ///
@@ -270,6 +271,7 @@ class AgentTemplateController {
       model: model,
       systemPrompt: draft.systemPrompt,
       tools: List<String>.unmodifiable(draft.tools),
+      toolsExplicit: name == 'general' && ToolCatalog.isLegacyDefaultTools(draft.tools),
       thinkingEffort: effort.isEmpty ? null : effort,
       maxContextTokens: window,
       compactionThresholdPercent: _compactionPercent(

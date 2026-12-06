@@ -85,6 +85,8 @@
 
   **2026-12-06 已交付。** 管理 CLI 已在开发版完成独立模板创建、修改、派生、读稿试跑和混合群派工验收。Windows 仓库入口为 `scripts/aliasagent.cmd`。[命令和可执行示例](user-guide/agent-management-cli.md)
 
+  **模板工具库（2026-12-06 已在开发版验收）。** 桌面模板页和管理 CLI 共用按职能分组的工具目录，新建 Codex 模板默认略去重叠的应用工具。网关与本地 Codex 已分别完成中文样稿读取。后续可推进 agent 自助注册 MCP，扩充可用工具来源。[验收记录与截图](../openspec/changes/archive/2026-12-06-add-template-tool-library/acceptance.md)
+
 - **技能（已定方向，2026-11-06 用户拍板）**：加载技能全文由一个专门工具承担——不给 `read_file` 开工作区边界例外，也不把技能文件放进工作区来绕开工具；首版只做全局安装的技能目录，不做工作区一级的技能。目录注入与按需加载在 `TODO.md` 对应条目。
 - **落地状态（2026-11-11）**：技能机制、每轮热刷新、创建简则、斜杠触发均已归档（`add-skill-mechanism` / `refresh-skill-catalog-each-turn` / `add-slash-commands`）；技能名 Tab 补全已实现并归档（`slash-command-completion`，2026-11-12，提交 `3e5ec1c`）。
 

@@ -105,9 +105,11 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
   `input_modalities` 模态勾选（勾 image 才能收图）、压缩阈值与等待阈值（1..100，留空 =
   沿用既有值）、**头像**（见下一条）。**控件由所选 provider 的类型决定，模板本身没有
   类型字段**：选中 Codex provider 时，模型与推理强度改为目录驱动的下拉（目录不可用则
-  退回自由文本 + 可见提示），**工具勾选保留且与内置同语义**（勾选的工具经 MCP 桥暴露
-  给 Codex 进程）；输入模态、上下文窗口与压缩阈值隐藏（由 Codex 自带）；
+  退回自由文本 + 可见提示），选中的 AliasAgent 工具由 MCP 桥提供给 Codex 进程。
+  Codex 的原生能力由其运行时配置决定；输入模态、上下文窗口与压缩阈值由 Codex 自带；
   选中 HTTP provider 时就是上面这些字段。
+- **工具库**：按职能展开或收起分组，查看用途与每组已选数。点击组复选框可以补齐或取消整组，也可以逐项调整。按工具名或用途搜索时，组复选框只调整匹配项。先前保存的工具如果当前不可用，页面会显示原名和状态，可主动移除。
+- **新模板的建议**：新建且未操作过工具的草稿随执行方式更新建议。本地与已登记的 Codex 使用相同建议，初始略去重叠的常规文件查找、文本读写与命令执行工具，仍可手动勾回。网关使用基础建议，运行时自动装配 `load_skill`。一旦手动选择，切换执行方式或刷新目录会保留勾选。已有模板和独立副本回显已保存的清单，包含空清单。
 - **模板头像**：编辑器里有头像预览、「选择图片」与「清除头像」。选图先经核心的附件接口
   上传、拿到路径；保存模板时把该路径作为头像提交，重新打开编辑器看到的就是这张图。点
   「清除头像」并保存会把配置里的头像键去掉，预览回到身份图案。**没碰头像的保存不带这个
@@ -173,7 +175,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `group.member.update` | `{groupId, memberId, name?, templateName?, overrides?, clearOverrides?}` | 原地改并重建实例（先停链） |
 | `group.send` | `{groupId, speaker?, text?}` | `{groupId, sessionId, status, triggerSeq}`；**异步且永不 busy**：写完用户消息后立刻回 `started`（链在后台跑，进度查 `group.chain`）；链/执行器运行中再发也接受（入队/被吸收），不回 `busy`；`speaker` 可选（省略 = 纯触发反应链 / 关闭态按 `@mention` 定向） |
 | `group.view` | `{groupId, memberId}` | `{snapshot\|null}`；本次运行内最近一次真实发出的快照（反应轮也算） |
-| `template.list` | `{includeLocalCodex?}` | `{templates, tools, providers, defaultTools, thinkingEfforts, allowedModalities, effectiveNote, executionTargets, fields, localCodex?}` |
+| `template.list` | `{includeLocalCodex?}` | `{templates, tools, toolGroups, providers, defaultTools, thinkingEfforts, allowedModalities, effectiveNote, executionTargets, fields, localCodex?}` |
 | `template.save` | `{originalName?, name, provider, model, thinkingEffort, systemPrompt, tools, maxContextTokens, inputModalities, compactionThresholdPercent?, compactionWaitThresholdPercent?, avatarPath?}` | `{template, created}`；校验失败消息含字段名；`avatarPath` 三态：省略 / null = 不改、`''` = 清除、非空 = 设成附件目录内的真实文件（类型错 / 越界 / 不存在 / 是目录 ⇒ `-32602`） |
 | `template.patch` | `{name, changes}`，只提交要改的 `template.save` 字段 | `{template, created: false}` |
 | `template.derive` | `{source, name, changes}`，复制源模板后应用修改 | `{template, created: true}` |

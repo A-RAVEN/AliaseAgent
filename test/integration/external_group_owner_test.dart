@@ -31,10 +31,12 @@ void main() {
     int maxRounds = 1,
     bool setOwner = true,
     List<String> extraEnv = const [],
+    List<String> externalTools = const [],
   }) async {
     harness = await ExternalGroupHarness.start(
       reactScript: script,
       parallel: parallel,
+      externalTools: externalTools,
       extraEnv: [
         'set FAKE_CODEX_ROUTE_MEMBERS_B64=${base64Encode(utf8.encode(routeMembers))}',
         ...extraEnv,
@@ -78,6 +80,7 @@ void main() {
         script: 'route-by-role',
         setOwner: false,
         extraEnv: ['set FAKE_CODEX_CACHE_TOOLS=1'],
+        externalTools: ['read_file'],
       );
       Future<void> setOwner(String? owner) async {
         final updated = await harness.ws.request('group.update', {
@@ -107,15 +110,18 @@ void main() {
       }
 
       final repo = harness.core.groups.memberRepo;
+      List<Object?> listedNames(int index) {
+        final response = harness.mcpToolLists()[index]['response'] as Map;
+        return (response['result']['tools'] as List)
+            .map((tool) => (tool as Map)['name'])
+            .toList();
+      }
+
       await send('ORDINARY_BASELINE', ordinary: true);
       final baseline = (await repo.get(ids.externalId))!;
       expect(baseline.externalThreadId, isNotNull);
       expect(baseline.externalLastSeq, isNotNull);
-      final firstList = harness.mcpToolLists().first['response'] as Map;
-      expect(
-        (firstList['result']['tools'] as List).map((tool) => tool['name']),
-        isNot(contains('group_route')),
-      );
+      expect(listedNames(0), unorderedEquals(['read_file', 'group_react']));
 
       await setOwner(ids.externalId);
       queueBuiltinReply(ids.groupId, ids.builtinId, '接到派工');
@@ -128,6 +134,10 @@ void main() {
       final promoted = (await repo.get(ids.externalId))!;
       expect(promoted.externalThreadId, baseline.externalThreadId);
       expect(promoted.externalLastSeq, greaterThan(baseline.externalLastSeq!));
+      expect(
+        listedNames(harness.mcpToolLists().length - 1),
+        unorderedEquals(['read_file', 'group_react', 'group_route']),
+      );
 
       await setOwner(null);
       await send('DEMOTED_TRIGGER', ordinary: true);
@@ -141,10 +151,9 @@ void main() {
               as Map;
       expect(attempted['result']['isError'], isTrue);
       expect(attempted['result']['content'].single['text'], contains('只有群主'));
-      final lastList = harness.mcpToolLists().last['response'] as Map;
       expect(
-        (lastList['result']['tools'] as List).map((tool) => tool['name']),
-        isNot(contains('group_route')),
+        listedNames(harness.mcpToolLists().length - 1),
+        unorderedEquals(['read_file', 'group_react']),
       );
 
       await setOwner(ids.externalId);

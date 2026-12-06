@@ -20,6 +20,60 @@ void main() {
   setUp(() => ToolCatalog.instance.reset());
   tearDown(() => ToolCatalog.instance.reset());
 
+  test('工具组覆盖注册目录，条件缺席与新工具回退随目录变化', () {
+    final catalog = ToolCatalog.instance;
+    catalog.seed({
+      for (final name in ToolCatalog.kBaseToolNames) name: def(name),
+      'load_skill': def('load_skill'),
+      'new_tool': def('new_tool'),
+    });
+    final initial = catalog.toolGroups;
+    expect(initial.map((group) => group['id']), [
+      'file-read',
+      'file-write',
+      'command',
+      'utilities',
+      'other',
+    ]);
+    expect(initial.last['tools'], [
+      {'name': 'new_tool', 'summary': 'definition of new_tool'},
+    ]);
+    catalog.registerDynamic('web_fetch', def('web_fetch'));
+    catalog.registerDynamic('browser_snapshot', def('browser_snapshot'));
+    final groups = catalog.toolGroups;
+    expect(groups.map((group) => group['id']), [
+      'file-read',
+      'file-write',
+      'web',
+      'browser',
+      'command',
+      'utilities',
+      'other',
+    ]);
+    final tools = groups.expand(
+      (group) => group['tools'] as List<Map<String, String>>,
+    );
+    expect(tools.map((tool) => tool['name']), unorderedEquals(catalog.names));
+    expect(
+      tools.singleWhere((tool) => tool['name'] == 'load_skill')['summary'],
+      contains('网关会自动提供'),
+    );
+  });
+
+  test('推荐工具限于已注册的基础工具，Codex 保留图片读取', () {
+    final catalog = ToolCatalog.instance;
+    catalog.seed({
+      'read_file': def('read_file'),
+      'read_image': def('read_image'),
+      'web_search': def('web_search'),
+    });
+    expect(catalog.recommendedTools(isCodex: false), [
+      'read_file',
+      'read_image',
+    ]);
+    expect(catalog.recommendedTools(isCodex: true), ['read_image']);
+  });
+
   test('注册与读取的是同一份目录：names 与 definitions 的键完全一致', () {
     ToolCatalog.instance.seed({
       'alpha': def('alpha'),

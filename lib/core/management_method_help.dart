@@ -21,13 +21,23 @@ const managementMethodHelp = <String, Map<String, Object>>{
             {'id': 'example-model'},
           ],
           'modelRequired': true,
+          'recommendedTools': ['read_file'],
         },
       ],
       'tools': ['read_file'],
       'defaultTools': ['read_file'],
+      'toolGroups': [
+        {
+          'id': 'file-read',
+          'label': '查找与读取文件',
+          'tools': [
+            {'name': 'read_file', 'summary': '读取文本文件'},
+          ],
+        },
+      ],
     },
     'notes':
-        '使用 executionTargets、fields、tools、defaultTools、thinkingEfforts 和 allowedModalities 取得当前选择。includeLocalCodex 探测本机可执行文件。',
+        '按 toolGroups[].id 找到组，再取组内 tools[].name。新模板的建议取所选 executionTargets[].recommendedTools。提交 tools 时使用具体工具名。仍可通过 tools、defaultTools、fields、thinkingEfforts 和 allowedModalities 取得原有选择。includeLocalCodex 探测本机可执行文件。',
   },
   'template.save': {
     'required': ['name', 'provider'],

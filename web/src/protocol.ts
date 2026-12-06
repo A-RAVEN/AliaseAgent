@@ -170,12 +170,20 @@ export interface TemplateSummary {
 }
 
 /** `template.list` 的返回形状（含编辑器下拉的选项来源与生效时机说明）。 */
+export interface TemplateToolGroup {
+  id: string;
+  label: string;
+  tools: { name: string; summary: string }[];
+}
+
 export interface TemplateListResult {
   localCodex?: string;
   templates: TemplateSummary[];
   tools: string[];
   providers: string[];
   defaultTools: string[];
+  toolGroups?: TemplateToolGroup[];
+  executionTargets?: { provider: string; recommendedTools?: string[] }[];
   thinkingEfforts: string[];
   allowedModalities: string[];
   effectiveNote: string;

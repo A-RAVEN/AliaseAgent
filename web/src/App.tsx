@@ -146,6 +146,8 @@ export default function App() {
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [sessions, setSessions] = useState<Session[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [creatingSession, setCreatingSession] = useState(false);
+  const creatingSessionRef = useRef(false);
   const [view, setView] = useState<ChatView>(emptyChatView);
   const [earlierCursor, setEarlierCursor] = useState<number | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -892,6 +894,12 @@ export default function App() {
   };
 
   const send = (text: string, images: PendingImage[] = []): Promise<SendOutcome> => {
+    if (creatingSessionRef.current) {
+      return Promise.resolve({
+        ok: false,
+        failure: { message: '正在新建会话，请稍候', templateName: null, missingTools: [] },
+      });
+    }
     const sessionId = currentSessionIdRef.current;
     if (!sessionId) {
       return Promise.resolve<SendOutcome>({
@@ -1119,26 +1127,33 @@ export default function App() {
   }, [status, reloadSessions, loadTemplates]);
 
   const createSession = async () => {
+    if (creatingSessionRef.current) return;
+    creatingSessionRef.current = true;
+    setCreatingSession(true);
     setError(null);
     setSwitchFailure(null);
     setPanel(null);
-    let created: SessionResult;
     try {
-      // 操作 try **只包操作 RPC**（R.1）：加载失败/列表刷新失败不得被误报成「新建失败」。
-      created = await client.request<SessionResult>('session.create', {});
-    } catch (createError: unknown) {
-      setError(`新建会话失败：${errorText(createError)}`);
-      return;
+      let created: SessionResult;
+      try {
+        created = await client.request<SessionResult>('session.create', {});
+      } catch (createError: unknown) {
+        setError(`新建会话失败：${errorText(createError)}`);
+        return;
+      }
+      // 列表刷新单独报错（R.1）：session.list 挂了不影响激活新会话。
+      let listError: string | null = null;
+      try {
+        await reloadSessions();
+      } catch (refreshError: unknown) {
+        listError = `列表刷新失败：${errorText(refreshError)}`;
+      }
+      await activateSession(created.session);
+      if (listError !== null) setError(listError);
+    } finally {
+      creatingSessionRef.current = false;
+      setCreatingSession(false);
     }
-    // 列表刷新单独报错（R.1）：session.list 挂了不影响激活新会话。
-    let listError: string | null = null;
-    try {
-      await reloadSessions();
-    } catch (refreshError: unknown) {
-      listError = `列表刷新失败：${errorText(refreshError)}`;
-    }
-    await activateSession(created.session);
-    if (listError !== null) setError(listError);
   };
 
   /** 新建组（会话列表的「＋ 组」入口）。 */
@@ -1249,6 +1264,7 @@ export default function App() {
   };
 
   const switchTemplate = async (templateName: string) => {
+    if (creatingSessionRef.current) return;
     const sessionId = currentSessionIdRef.current;
     if (!sessionId) return;
     // 群聊模板由各成员决定：界面已禁用，这里再兜一层，绝不对群发切换（D8）。
@@ -1467,6 +1483,7 @@ export default function App() {
           status={status}
           sessionTitle={currentSession?.title ?? null}
           sessionSelected={mode === 'chat'}
+          composerDisabled={creatingSession}
           view={view}
           hasEarlier={earlierCursor !== null}
           loadingEarlier={loadingEarlier}

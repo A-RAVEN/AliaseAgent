@@ -271,7 +271,7 @@ export function templateSavePayload(form: TemplateFormState): Record<string, unk
     model: form.model.trim(),
     thinkingEffort: form.thinkingEffort,
     systemPrompt: form.systemPrompt,
-    tools: form.tools,
+    tools: [...new Set(form.tools)],
     maxContextTokens: form.maxContextTokens.trim(),
     inputModalities: form.inputModalities,
   };

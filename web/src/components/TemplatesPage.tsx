@@ -24,8 +24,10 @@ import type {
   CoreClient,
   TemplateListResult,
   TemplateSummary,
+  TemplateToolGroup,
 } from '../protocol';
 import { Avatar } from './Avatar';
+import { TemplateToolLibrary } from './TemplateToolLibrary';
 
 export interface TemplatesPageProps {
   client: CoreClient;
@@ -93,7 +95,8 @@ export function TemplatesPage({
   onResolveAvatar,
 }: TemplatesPageProps) {
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
-  const [tools, setTools] = useState<string[]>([]);
+  const [toolGroups, setToolGroups] = useState<TemplateToolGroup[]>([]);
+  const [targets, setTargets] = useState<TemplateListResult['executionTargets']>();
   const [localCodex, setLocalCodex] = useState<string>();
   const [providers, setProviders] = useState<string[]>([]);
   const [defaultTools, setDefaultTools] = useState<string[]>([]);
@@ -104,6 +107,8 @@ export function TemplatesPage({
   const [providerKinds, setProviderKinds] = useState<Record<string, string | undefined>>({});
   const [probingProvider, setProbingProvider] = useState<string | null>(null);
   const [form, setForm] = useState<TemplateFormState | null>(null);
+  const [toolsEdited, setToolsEdited] = useState(false);
+  const [formVersion, setFormVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [deleteErrors, setDeleteErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -117,7 +122,12 @@ export function TemplatesPage({
       client.request<ConfigGetResult>('config.get'),
     ]);
     setTemplates(list.templates);
-    setTools(list.tools);
+    setToolGroups(list.toolGroups ?? [{
+      id: 'all',
+      label: '可选工具',
+      tools: list.tools.map((name) => ({ name, summary: '' })),
+    }]);
+    setTargets(list.executionTargets);
     setLocalCodex(list.localCodex);
     setProviders(list.localCodex ? [...list.providers, list.localCodex] : list.providers);
     setDefaultTools(list.defaultTools ?? []);
@@ -240,6 +250,9 @@ export function TemplatesPage({
   const toggle = (list: string[], value: string): string[] =>
     list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 
+  const recommendedTools = (provider: string) =>
+    [...new Set(targets?.find((target) => target.provider === provider)?.recommendedTools ?? defaultTools)];
+
   const save = async () => {
     if (!form) return;
     setError(null);
@@ -313,11 +326,12 @@ export function TemplatesPage({
             onClick={() => {
               setError(null);
               setAvatarDraft(undefined);
+              setToolsEdited(false);
+              setFormVersion((version) => version + 1);
               setForm({
                 ...EMPTY_FORM,
-                provider: providers[0] ?? '',
-                // 新模板默认勾上核心给的默认工具清单（与 Flutter 首启同一份数据）。
-                tools: [...defaultTools],
+                provider: providers[0],
+                tools: recommendedTools(providers[0]),
               });
             }}
             className="rounded-card bg-accent px-3 py-1 text-sm font-semibold text-bg"
@@ -345,7 +359,7 @@ export function TemplatesPage({
       )}
 
       {form && (
-        <div className="max-h-64 overflow-y-auto border-b border-line px-4 py-3">
+        <div className="min-h-0 flex-3 overflow-y-auto border-b border-line px-4 py-3">
           <div className="grid grid-cols-2 gap-2">
             <label className="text-xs text-muted">
               模板名（创建后不可改）
@@ -365,7 +379,15 @@ export function TemplatesPage({
                 value={form.provider}
                 onChange={(event) => {
                   const provider = event.target.value;
-                  setForm({ ...form, provider, model: '', thinkingEffort: '' });
+                  setForm({
+                    ...form,
+                    provider,
+                    model: '',
+                    thinkingEffort: '',
+                    tools: form.originalName === null && !toolsEdited && provider !== form.provider
+                      ? recommendedTools(provider)
+                      : form.tools,
+                  });
                   if (provider !== localCodex) void ensureCodexCatalog(provider);
                 }}
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
@@ -469,9 +491,7 @@ export function TemplatesPage({
             )}
             {providerIsCodex && catalog.length > 0 && (
               <p className="col-span-2 text-xs text-muted">
-                工具与内置同语义：勾选的工具经 MCP 桥暴露给 Codex 进程（可被成员工具子集
-                进一步收紧）；输入模态、上下文窗口与压缩参数对 Codex provider 不适用，
-                保存时原样保留、不参与执行。
+                Codex 的输入模态、上下文窗口与压缩参数由运行时管理。
               </p>
             )}
             {!providerIsCodex && (
@@ -592,24 +612,16 @@ export function TemplatesPage({
                 </div>
               </div>
             )}
-            <div className="col-span-2 text-xs text-muted">
-              工具（Codex provider 下经 MCP 桥暴露，与内置同语义）
-              <div data-testid="template-form-tools" className="mt-1 flex flex-wrap gap-2">
-                {tools.map((tool) => (
-                  <label key={tool} className="flex items-center gap-1 text-xs text-fg">
-                    <input
-                      type="checkbox"
-                      data-testid={`template-tool-${tool}`}
-                      checked={form.tools.includes(tool)}
-                      onChange={() =>
-                        setForm({ ...form, tools: toggle(form.tools, tool) })
-                      }
-                    />
-                    {tool}
-                  </label>
-                ))}
-              </div>
-            </div>
+            <TemplateToolLibrary
+              key={formVersion}
+              groups={toolGroups}
+              selected={form.tools}
+              codex={providerIsCodex}
+              onChange={(tools) => {
+                setToolsEdited(true);
+                setForm({ ...form, tools });
+              }}
+            />
           </div>
           <div className="mt-2 flex justify-end gap-2">
             <button
@@ -684,6 +696,7 @@ export function TemplatesPage({
                     onClick={() => {
                       setError(null);
                       setAvatarDraft(undefined);
+                      setFormVersion((version) => version + 1);
                       setForm(formFromTemplate(template));
                     }}
                     className="rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"

@@ -171,6 +171,10 @@
 ### [ ] MCP 客户端接入 —— 候选，独立
 
 - 由 AliasAgent 作为客户端发现外部工具并转成现有工具定义；不要求模型服务支持服务端工具，也不是子 agent 的前置。
+### [x] 模板工具库与按职能选配 —— 2026-12-06 开发版验收通过
+
+桌面模板页与管理 CLI 共用职能分组，新建网关与 Codex 模板按执行方式推荐应用工具。[提案与验收范围](openspec/changes/archive/2026-12-06-add-template-tool-library/proposal.md)
+
 ### [x] Agent 友好 CLI（外部 agent 当管家）—— 2026-12-06 完成模板、单聊和群聊验收
 
 - 方向（2026-11-28 用户拍板记录）：暂不做应用内自持管家；给应用全部操作补 agent 友好 CLI，由外部 agent（如 DSH）当管家。形态 = 薄 JSON-RPC 客户端（WebSocket `/ws`），复用无头核心 34 个管理 RPC；generic `call` + `methods`（与 `kCoreRpcMethodNames` 同源），不写逐方法子命令；JSON 进出 + 退出码、长参数走 stdin、端口解析复用 `resolveCorePort`、核心不在报可归因错误（v1 不自动拉起）。

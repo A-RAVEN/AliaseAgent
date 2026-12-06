@@ -8,6 +8,8 @@ class AgentTypeConfig {
   final String model;
   final String systemPrompt;
   final List<String> tools;
+  /// The editor recorded a deliberate selection identical to the old seed.
+  final bool toolsExplicit;
   final String? thinkingEffort;
   final int? maxContextTokens;
 
@@ -211,6 +213,7 @@ class AgentTypeConfig {
     required this.model,
     required this.systemPrompt,
     this.tools = const [],
+    this.toolsExplicit = false,
     this.thinkingEffort,
     this.maxContextTokens,
     this.compactionThresholdPercent = kDefaultCompactionThresholdPercent,
@@ -239,6 +242,7 @@ class AgentTypeConfig {
               .toList() ??
           [],
       thinkingEffort: json['thinking_effort'] as String?,
+      toolsExplicit: json['tools_explicit'] == true,
       maxContextTokens: json['max_context_tokens'] as int?,
       compactionThresholdPercent:
           _parseCompactionThresholdPercent(json['compaction_threshold_percent']),
@@ -265,6 +269,7 @@ class AgentTypeConfig {
         'model': model,
         'system_prompt': systemPrompt,
         'tools': tools,
+        if (toolsExplicit) 'tools_explicit': true,
         if (thinkingEffort != null) 'thinking_effort': thinkingEffort,
         if (maxContextTokens != null) 'max_context_tokens': maxContextTokens,
         // Always written (there is no UI for it), so the knob is discoverable in

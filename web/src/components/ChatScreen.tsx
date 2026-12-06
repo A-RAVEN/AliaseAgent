@@ -44,6 +44,7 @@ export interface ChatScreenProps {
   sessionTitle: string | null;
   /** 是否有选中会话（决定输入是否可用、是否渲染空态标题）。 */
   sessionSelected: boolean;
+  composerDisabled?: boolean;
   view: ChatView;
   hasEarlier: boolean;
   loadingEarlier: boolean;
@@ -127,6 +128,7 @@ export function ChatScreen({
   status,
   sessionTitle,
   sessionSelected,
+  composerDisabled = false,
   view,
   hasEarlier,
   loadingEarlier,
@@ -318,7 +320,7 @@ export function ChatScreen({
         )}
 
         <Composer
-          disabled={status !== 'open' || !sessionSelected}
+          disabled={status !== 'open' || !sessionSelected || composerDisabled}
           onSend={onSend}
           sessionId={sessionId}
           sessionSelected={sessionSelected}

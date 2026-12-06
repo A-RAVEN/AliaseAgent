@@ -2,13 +2,15 @@
 // 模板编辑器：Codex provider 下恢复工具勾选控件（change `add-external-harness-agent`
 // 任务 14.5）。判据：控件真实渲染、勾选进入 `template.save` payload、页面上不再出现
 // 「工具不适用」的旧口径。
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { TemplatesPage } from './TemplatesPage';
-import type { CoreClient } from '../protocol';
+import type { CoreClient, TemplateListResult } from '../protocol';
 
-function fakeClient() {
+afterEach(cleanup);
+
+function fakeClient(overrides: Partial<TemplateListResult> = {}) {
   const requests: { method: string; params: unknown }[] = [];
   const client = {
     request: vi.fn(async (method: string, params?: unknown) => {
@@ -22,11 +24,13 @@ function fakeClient() {
           thinkingEfforts: ['low', 'high', 'ultra'],
           allowedModalities: ['text', 'image'],
           effectiveNote: '只有推理强度从下一条消息起生效。',
+          ...overrides,
         };
       }
       if (method === 'config.get') {
         return {
           providers: {
+            gateway: {},
             'codex-local': {
               kind: 'codex',
               models: [
@@ -44,6 +48,7 @@ function fakeClient() {
           },
         };
       }
+      if (method === 'provider.probe') return { entries: [] };
       return {};
     }),
   };
@@ -79,5 +84,127 @@ describe('模板编辑器：Codex provider 的工具勾选（任务 14.5）', ()
     expect(payload.model).toBe('gpt-6.2-sol');
     expect(payload.tools).toEqual(['read_file']);
     expect(payload).not.toHaveProperty('kind');
+  });
+});
+
+describe('模板工具库', () => {
+  const readGroup = {
+    id: 'file-read',
+    label: '查找与读取文件',
+    tools: [
+      { name: 'read_file', summary: '读取文本' },
+      { name: 'list_dir', summary: '列出目录' },
+      { name: 'read_image', summary: '查看图片' },
+    ],
+  };
+  const commandGroup = {
+    id: 'commands',
+    label: '执行命令',
+    tools: [{ name: 'run_command', summary: '运行命令' }],
+  };
+  function setup(templates: TemplateListResult['templates'] = []) {
+    const directory: Partial<TemplateListResult> = {
+      templates,
+      tools: ['read_file', 'list_dir', 'read_image', 'run_command'],
+      toolGroups: [readGroup, commandGroup],
+      providers: ['gateway', 'codex-local'],
+      localCodex: '@local',
+      executionTargets: [
+        { provider: 'gateway', recommendedTools: ['read_file', 'list_dir', 'run_command'] },
+        { provider: 'codex-local', recommendedTools: ['read_image'] },
+        { provider: '@local', recommendedTools: ['read_image'] },
+      ],
+    };
+    const { client, requests } = fakeClient(directory);
+    render(<TemplatesPage client={client} onClose={() => {}} onChanged={() => {}} />);
+    return { directory, requests };
+  }
+
+  const tool = (name: string) => screen.getByTestId<HTMLInputElement>(`template-tool-${name}`);
+  const target = (value: string) => fireEvent.change(screen.getByTestId('template-form-provider'), {
+    target: { value },
+  });
+  async function add() {
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>('template-add').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('template-add'));
+  }
+
+  it('keeps recommendations until manual selection and keeps selections on directory refresh', async () => {
+    const { directory } = setup();
+    await add();
+    expect(tool('run_command').checked).toBe(true);
+    target('@local');
+    expect(screen.getByText('提供给 Codex 的 AliasAgent 工具')).toBeTruthy();
+    expect(tool('read_file').checked).toBe(false);
+    expect(tool('run_command').checked).toBe(false);
+    expect(tool('read_image').checked).toBe(true);
+    target('codex-local');
+    expect(tool('read_image').checked).toBe(true);
+    fireEvent.click(tool('read_file'));
+    target('gateway');
+    expect(tool('read_image').checked).toBe(true);
+    expect(tool('run_command').checked).toBe(false);
+
+    directory.toolGroups = [{ ...readGroup, tools: readGroup.tools.slice(1) }, commandGroup];
+    window.dispatchEvent(new Event('focus'));
+    expect(await screen.findByRole('button', { name: '移除 read_file' })).toBeTruthy();
+    expect(tool('read_image').checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '移除 read_file' }));
+    expect(screen.queryByRole('button', { name: '移除 read_file' })).toBeNull();
+  });
+
+  it('reflects mixed selection and only adjusts matches when searching by purpose', async () => {
+    const { requests } = setup();
+    await add();
+    const grouped = screen.getByRole<HTMLInputElement>('checkbox', { name: '查找与读取文件，选择整组' });
+    expect(grouped.indeterminate).toBe(true);
+    fireEvent.click(grouped);
+    expect(grouped.checked).toBe(true);
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: '读取文本' } });
+    expect(screen.getByText('查找与读取文件（3/3）')).toBeTruthy();
+    expect(screen.queryByTestId('template-tool-list_dir')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '查找与读取文件，选择匹配项' }));
+    fireEvent.change(search, { target: { value: '' } });
+    expect(tool('read_file').checked).toBe(false);
+    expect(tool('list_dir').checked).toBe(true);
+    const group = screen.getByRole('button', { name: '查找与读取文件（2/3）' });
+    fireEvent.click(group);
+    expect(group.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.change(search, { target: { value: 'read_image' } });
+    expect(tool('read_image').checked).toBe(true);
+    fireEvent.change(search, { target: { value: '' } });
+
+    fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: 'reader' } });
+    fireEvent.click(screen.getByTestId('template-form-save'));
+    expect(requests.find(({ method }) => method === 'template.save')?.params).toMatchObject({
+      tools: ['list_dir', 'run_command', 'read_image'],
+    });
+    await waitFor(() => expect(screen.queryByTestId('template-form-save')).toBeNull());
+  });
+
+  it('opens saved and derived templates with their explicit tools and saves an explicit empty array', async () => {
+    const { requests } = setup([
+      { name: 'reader', provider: 'gateway', tools: ['read_file', 'list_dir'] },
+      { name: 'reader-copy', provider: 'gateway', tools: [] },
+    ]);
+    const [source, copy] = await screen.findAllByTestId('template-edit');
+    fireEvent.click(copy);
+    target('@local');
+    expect(tool('read_image').checked).toBe(false);
+    expect(tool('read_file').checked).toBe(false);
+
+    fireEvent.click(source);
+    target('codex-local');
+    expect(tool('read_file').checked).toBe(true);
+    expect(tool('list_dir').checked).toBe(true);
+    expect(tool('read_image').checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '清空所有选择' }));
+    fireEvent.click(screen.getByTestId('template-form-save'));
+    expect(requests.find(({ method }) => method === 'template.save')?.params).toMatchObject({
+      name: 'reader',
+      tools: [],
+    });
+    await waitFor(() => expect(screen.queryByTestId('template-form-save')).toBeNull());
   });
 });

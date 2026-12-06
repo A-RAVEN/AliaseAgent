@@ -173,6 +173,7 @@ const sessions = [];
 const groups = new Map();
 const singleMessages = new Map();
 const rpcLog = [];
+let finishSessionCreate;
 const responseLog = [];
 let sockets = [];
 let nextId = 1;
@@ -449,6 +450,10 @@ function handleRpc(socket, request) {
   }
   if (method === 'session.list') {
     return reply(socket, id, { sessions });
+  }
+  if (method === 'session.create') {
+    finishSessionCreate = () => fail(socket, id, '测试：新建会话失败');
+    return;
   }
   if (method === 'message.query') {
     const group = groups.get(params.sessionId);
@@ -778,6 +783,41 @@ async function finishTurns() {
 // ---------------------------------------------------------------------------
 // 用例
 // ---------------------------------------------------------------------------
+
+await run('新建会话等待期间锁定旧会话的模板和发送，失败后恢复', async () => {
+  const page = await openPage();
+  try {
+    await clickSession(page, singleNormal.title);
+    await waitForComposer(page);
+    await page.type('[data-testid="composer"]', '保留这份草稿');
+    const beforeSwitch = rpcCount('session.switchTemplate');
+    const beforeSend = rpcCount('agent.send');
+
+    await page.click('[data-testid="session-create"]');
+    await waitFor(() => typeof finishSessionCreate === 'function', '等待收到暂缓处理的新建请求');
+    const disabled = await page.evaluate(() => ({
+      template: document.querySelector('[data-testid="composer-template-select"]')?.disabled,
+      input: document.querySelector('[data-testid="composer"]')?.disabled,
+      send: document.querySelector('[data-testid="send"]')?.disabled,
+    }));
+    assert(disabled.template && disabled.input && disabled.send, '新建期间必须锁定旧会话操作');
+    // Puppeteer 可派发程序化 change，即使原生下拉已禁用。
+    await page.select('[data-testid="composer-template-select"]', 'broken');
+    await page.keyboard.press('Enter');
+
+    finishSessionCreate();
+    finishSessionCreate = undefined;
+    await page.waitForFunction(() =>
+      document.body.textContent?.includes('测试：新建会话失败') &&
+      !document.querySelector('[data-testid="composer-template-select"]')?.disabled);
+    assert(rpcCount('session.switchTemplate') === beforeSwitch, '等待期间旧会话不得切换模板');
+    assert(rpcCount('agent.send') === beforeSend, '等待期间旧会话不得误发草稿');
+    assert(await page.$eval('[data-testid="composer"]', (node) =>
+      !node.disabled && node.value === '保留这份草稿'), '失败后旧会话应保留草稿并恢复使用');
+  } finally {
+    await page.close();
+  }
+});
 
 await run('4.1 单聊：首轮停止 → 停止中 → 原会话续发，迟到旧空闲不重置新轮', async () => {
   const page = await openPage();
@@ -1114,10 +1154,9 @@ await run('4.2/4.3 混合群：成员私有工具详情可展开，公开区与�
     await clickSession(page, '混合群');
     await page.waitForSelector('[data-testid="group-view"]', { timeout: 15000 });
     await page.click('[data-testid="group-tab-members"]');
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="member-private-section"]') !== null,
-      { timeout: 15000 },
-    );
+    const privateGroupToggle = '[data-testid="member-private-tools"] [data-testid="tool-group-toggle"]';
+    await page.waitForSelector(privateGroupToggle, { timeout: 15000 });
+    await page.click(privateGroupToggle);
     const memberACards = await page.$$eval(
       '[data-testid="member-private-tools"] [data-testid="tool-card"]',
       (nodes) => nodes.map((node) => node.textContent ?? ''),
@@ -1153,13 +1192,8 @@ await run('4.2/4.3 混合群：成员私有工具详情可展开，公开区与�
     assert(expandedText.includes('GREEN-271'), '展开后必须显示结果');
 
     await page.click('[data-testid="member-select-mem-b"]');
-    await page.waitForFunction(
-      () =>
-        document
-          .querySelector('[data-testid="member-private-section"]')
-          ?.textContent?.includes('group_react') === true,
-      { timeout: 5000 },
-    );
+    await page.waitForSelector(`${privateGroupToggle}[aria-expanded="false"]`, { timeout: 5000 });
+    await page.click(privateGroupToggle);
     const privateBSection = await page.$eval(
       '[data-testid="member-private-section"]',
       (element) => element.textContent ?? '',

@@ -1050,7 +1050,15 @@ void main() {
       }
       final harness = await _Harness.start(
         useRunner: false,
-        config: _configForTemplateRpc,
+        config: _configForTemplateRpc.copyWith(providers: {
+          ..._configForTemplateRpc.providers,
+          'registered-codex': const ProviderConfig(
+            apiKey: '',
+            baseUrl: '',
+            kind: 'codex',
+            command: 'codex',
+          ),
+        }),
         codexDiscoveryEnvironment: CodexDiscoveryEnvironment(
           isWindows: true,
           pathDirs: [bin.path],
@@ -1069,8 +1077,18 @@ void main() {
       _obs('模板目录', listed);
       final catalog = listed['result'] as Map;
       final targets = catalog['executionTargets'] as List;
-      expect(targets.where((target) => target['kind'] == 'gateway'),
-          isNotEmpty);
+      final gateway = targets.firstWhere((target) => target['kind'] == 'gateway');
+      expect(gateway['recommendedTools'], catalog['defaultTools']);
+      final registered = targets.singleWhere((target) => target['kind'] == 'codex');
+      expect(registered['recommendedTools'],
+          ['get_current_time', 'read_image', 'read_spill', 'spawn_subagent']);
+      final groups = (catalog['toolGroups'] as List).cast<Map>();
+      expect(
+        groups.expand((group) => group['tools'] as List).map((tool) => tool['name']),
+        unorderedEquals(catalog['tools'] as List),
+      );
+      expect(groups.singleWhere((group) => group['id'] == 'file-read')['tools'],
+          contains(containsPair('name', 'read_file')));
       expect(catalog['fields'], containsPair('systemPrompt', isA<String>()));
       final local = targets.where((target) => target['provider'] == localCodexTarget);
       if (!installed) {
@@ -1079,6 +1097,7 @@ void main() {
         return;
       }
       expect(local.single['modelRequired'], isFalse);
+      expect(local.single['recommendedTools'], registered['recommendedTools']);
       final created = await harness.ws.request('template.save', {
         'name': 'codex-reviewer',
         'provider': localCodexTarget,
@@ -1091,6 +1110,20 @@ void main() {
       expect(stored.providers, isNot(contains(localCodexTarget)));
       expect(stored.agentTypes['codex-reviewer']!.model, '');
       expect(stored.agentTypes['codex-reviewer']!.tools, ['read_file']);
+      final legacyPatch = await harness.ws.request('template.patch', {
+        'name': 'codex-reviewer',
+        'changes': {'systemPrompt': '更新提示词'},
+      });
+      expect((legacyPatch['result'] as Map)['template']['tools'], ['read_file']);
+      final cleared = await harness.ws.request('template.patch', {
+        'name': 'codex-reviewer',
+        'changes': {'tools': []},
+      });
+      expect((cleared['result'] as Map)['template']['tools'], isEmpty);
+      final reloaded = await harness.ws.request('template.list');
+      final templates = (reloaded['result'] as Map)['templates'] as List;
+      expect(templates.singleWhere((t) => t['name'] == 'codex-reviewer')['tools'],
+          isEmpty);
     });
   }
 

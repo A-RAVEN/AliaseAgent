@@ -81,6 +81,16 @@ try {
     Assert-That ($created.template.system_prompt -ceq $prompt) 'Prompt differs in save response'
     $saved = (Invoke-Call $dev 'template.list' @{}).templates | Where-Object { $_.name -ceq $name }
     Assert-That ($saved.system_prompt -ceq $prompt) 'Prompt differs when read back from disk'
+    Select-Core $test
+    $example = Join-Path $repo 'scripts/agent_management/create_file_reader.ps1'
+    $fileReader = & $example -Profile test -Port $test.Port -Name 'file-reader-fixture' -Provider 'fixture' -Model 'model' |
+        ConvertFrom-Json
+    $group = (Invoke-Call $test 'template.list' @{} 0 $test.Port).toolGroups |
+        Where-Object id -ceq 'file-read'
+    $expectedNames = @($group.tools.name | Where-Object { $_ -cne 'read_image' })
+    Assert-That ($expectedNames.Count -gt 0 -and 'read_file' -cin $fileReader.tools -and
+        'read_image' -cnotin $fileReader.tools -and
+        !(Compare-Object $expectedNames @($fileReader.tools) -CaseSensitive)) 'File reader tools differ from the live group'
     Assert-That ((Invoke-Call $dev 'template.save' $params 4).kind -eq 'rpc') 'Expected duplicate-name RPC error'
     $inputError = Join-Path $fixture 'input-error.txt'
     $value = '[]' | & $cli call template.save 2>$inputError
