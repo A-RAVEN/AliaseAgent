@@ -32,6 +32,8 @@ import 'package:alias_agent/services/agent_template_controller.dart';
 import 'package:alias_agent/services/config_service.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/image_budget.dart';
+import 'package:alias_agent/services/external/codex_locator.dart';
+import 'package:alias_agent/services/provider_resolver.dart';
 import 'package:alias_agent/services/model_discovery_service.dart';
 
 import 'helpers/fake_sidecar.dart';
@@ -100,6 +102,7 @@ final AppConfig _configForTemplateRpc = _configWithQ.copyWith(
       systemPrompt: '',
       tools: ['read_file'],
       maxContextTokens: 100000,
+      avatarPath: 'C:/attachments/spare.png',
       commandTimeoutMs: 999999,
       standingRequirements: ['keep-me'],
     ),
@@ -254,6 +257,7 @@ class _Harness {
     FakeSidecar? sidecar,
     ModelCatalogProbeResult? probeResult,
     bool useRunner = true,
+    CodexDiscoveryEnvironment? codexDiscoveryEnvironment,
   }) async {
     final dir = Directory.systemTemp.createTempSync('web_management_rpc_');
     final configPath = p.join(dir.path, 'config.json');
@@ -290,6 +294,7 @@ class _Harness {
         attachmentsDir: attachmentsDir,
         probe: probe,
         openDatabase: () => DatabaseService.openAt(dbDir.path),
+        codexDiscoveryEnvironment: codexDiscoveryEnvironment,
       );
       await core.start(webRoot: p.join(dir.path, 'no-such-web-root'));
     }
@@ -1036,6 +1041,59 @@ void main() {
     });
   });
 
+  for (final installed in [false, true]) {
+    test('template.list 本机 Codex 安装状态 $installed', () async {
+      final bin = Directory.systemTemp.createTempSync('template_codex_');
+      addTearDown(() => bin.deleteSync(recursive: true));
+      if (installed) {
+        File(p.join(bin.path, 'codex.exe')).writeAsStringSync('fake');
+      }
+      final harness = await _Harness.start(
+        useRunner: false,
+        config: _configForTemplateRpc,
+        codexDiscoveryEnvironment: CodexDiscoveryEnvironment(
+          isWindows: true,
+          pathDirs: [bin.path],
+          appDataDir: null,
+          localAppDataDir: null,
+          userProfileDir: null,
+          windowsAppsDirs: [],
+          queryMsixInstallLocation: () async => null,
+          runVersion: (_, _) async => ProcessResult(0, 0, 'codex-cli 1.0.0', ''),
+        ),
+      );
+      addTearDown(harness.stop);
+      final listed = await harness.ws.request('template.list', {
+        'includeLocalCodex': true,
+      });
+      _obs('模板目录', listed);
+      final catalog = listed['result'] as Map;
+      final targets = catalog['executionTargets'] as List;
+      expect(targets.where((target) => target['kind'] == 'gateway'),
+          isNotEmpty);
+      expect(catalog['fields'], containsPair('systemPrompt', isA<String>()));
+      final local = targets.where((target) => target['provider'] == localCodexTarget);
+      if (!installed) {
+        expect(local, isEmpty);
+        expect(catalog['localCodex'], isNull);
+        return;
+      }
+      expect(local.single['modelRequired'], isFalse);
+      final created = await harness.ws.request('template.save', {
+        'name': 'codex-reviewer',
+        'provider': localCodexTarget,
+        'model': '',
+        'tools': ['read_file'],
+      });
+      _obs('本机 Codex 模板', created);
+      expect(created['error'], isNull);
+      final stored = ConfigService.load(configPath: harness.configPath).config!;
+      expect(stored.providers, isNot(contains(localCodexTarget)));
+      expect(stored.agentTypes['codex-reviewer']!.model, '');
+      expect(stored.agentTypes['codex-reviewer']!.tools, ['read_file']);
+    });
+  }
+
   group('3.2 模板 RPC（D9 / D10）', () {
     late _Harness harness;
 
@@ -1066,6 +1124,72 @@ void main() {
       expect(result['allowedModalities'], containsAll(['text', 'image']));
       expect(result['effectiveNote'], kAgentTemplateEffectiveNote,
           reason: '生效时机提示必须与 Flutter 用同一个常量（单一口径）');
+    });
+
+    test('template.patch 合并并发修改，template.derive 保留源模板未修改字段', () async {
+      final prompt = '检查样稿。\n按“事实、疑问”分段。';
+      final replies = await Future.wait([
+        harness.ws.request('template.patch', {
+          'name': 'spare',
+          'changes': {'systemPrompt': prompt},
+        }),
+        harness.ws.request('template.patch', {
+          'name': 'spare',
+          'changes': {'tools': ['list_dir']},
+        }),
+      ]);
+      _obs('并发修改', replies);
+      for (final reply in replies) {
+        expect(reply['error'], isNull);
+      }
+      final source = {
+        ..._configForTemplateRpc.agentTypes['spare']!.toJson(),
+        'system_prompt': prompt,
+        'tools': ['list_dir'],
+      };
+      final derived = await harness.ws.request('template.derive', {
+        'source': 'spare',
+        'name': 'technical',
+        'changes': {'tools': []},
+      });
+      _obs('派生结果', derived);
+      expect(derived['result'], {
+        'template': {...source, 'name': 'technical', 'tools': []},
+        'created': true,
+      });
+
+      final rejected = await Future.wait([
+        harness.ws.request('template.derive', {
+          'source': 'spare',
+          'name': 'technical',
+          'changes': {},
+        }),
+        harness.ws.request('template.patch', {
+          'name': 'spare',
+          'changes': {'tools': ['unknown_tool']},
+        }),
+        harness.ws.request('template.patch', {
+          'name': 'spare',
+          'changes': {'name': 'renamed'},
+        }),
+      ]);
+      _obs('校验失败', rejected);
+      for (final reply in rejected) {
+        expect((reply['error'] as Map)['code'], -32602);
+      }
+      final modified = await harness.ws.request('template.patch', {
+        'name': 'technical',
+        'changes': {'avatarPath': '', 'systemPrompt': '', 'maxContextTokens': ''},
+      });
+      _obs('清除副本字段', modified);
+      expect(modified['error'], isNull);
+      final stored = ConfigService.load(configPath: harness.configPath).config!;
+      expect(stored.agentTypes['spare']!.toJson(), source);
+      expect(stored.agentTypes['technical']!.toJson(), {
+        ...source,
+        'system_prompt': '',
+        'tools': [],
+      }..remove('avatar_path')..remove('max_context_tokens'));
     });
 
     test('template.save 新增：input_modalities 与压缩阈值都落盘（含模态勾选）', () async {

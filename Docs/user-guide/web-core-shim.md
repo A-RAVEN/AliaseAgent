@@ -255,7 +255,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 
 | 方法 | 参数 | 返回 |
 |---|---|---|
-| `core.ping` | 无 | `{ok, service, protocolVersion, pid}` |
+| `core.ping` | 无 | `{ok, service, protocolVersion, pid, profile, dataRoot, launchId?}` |
 | `core.shutdown` | 无 | `{ok: true}`。**先回包、再停机**：服务端先把这条响应刷出、关掉这条连接，然后断开客户端、关服务器、销毁 Agent、关数据库、释放单实例锁。任何本机进程（含本机网页）都能调用它关停核心——这是本机回环无鉴权服务的已知边界，见「已知限制」。停机期间若销毁 Agent / 关库出错，告警进停机报告并写日志，进程以非 0 码（3）退出 |
 | `debug.stall` | `{seconds}` | `{ok: true, stalledSeconds}`。**故障注入**：让核心主 isolate 用 `sleep()` 同步阻塞指定秒数（复现「进程活着但事件循环不工作」的现场，用于假死探测与证据阶梯的演练/验收）。seconds 必须是正整数。**只由配置键 `core.debug_hooks=true` 打开**（默认 false，生产不要打开）；未打开时返回可归因 `-32602`（消息点名要开的键），核心行为不受影响。阻塞期间本方法**不会**回包（这正是要复现的现象），响应在阻塞结束后才发出 |
 | `session.list` | 无 | `{sessions: [{id,title,agentType,parentSessionId,createdAt,updatedAt,kind,overrides,reactionsEnabled,maxRounds,workspace}]}`（只含顶层会话，按最近更新倒序）；「kind」 为 「single」 / 「group」，客户端据此分流到聊天屏或组视图；`reactionsEnabled` 组与单会话都写（客户端只对组使用）；`workspace` 是该会话的工作路径设置值（字符串或 null，null = 未设置、用缺省主目录） |
@@ -273,8 +273,10 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `profile.save` | `{avatarPath}` | `{profile}`；`avatarPath` **必填字符串**：`''` = 清除用户头像、非空 = 设为附件目录内真实存在的文件；省略 / null / 其它类型 ⇒ `-32602`；整份配置写回，不参与运行中 Agent 装配 |
 | `provider.probe` | `{providerName}` | 探测报告（新增/更新/移除/丢弃 + `discovered_at`），成功写回目录 |
 | `provider.probeFetch` | `{providerName?, baseUrl, apiKey}` | 探测结果，**只探测不写盘**（首启向导用） |
-| `template.list` | 无 | `{templates, tools, providers, defaultTools, thinkingEfforts, allowedModalities, effectiveNote}` |
+| `template.list` | `{includeLocalCodex?}` | `{templates, tools, providers, defaultTools, thinkingEfforts, allowedModalities, effectiveNote, executionTargets, fields, localCodex?}` |
 | `template.save` | `{originalName?, name, provider, model, thinkingEffort, systemPrompt, tools, maxContextTokens, inputModalities, compactionThresholdPercent?, compactionWaitThresholdPercent?, avatarPath?}` | `{template, created}`；校验失败可归因（含字段名）；`avatarPath` 三态：省略 / null = 不改、`''` = 清除、非空 = 附件目录内的真实文件（类型错 / 越界 / 不存在 / 目录 ⇒ `-32602`） |
+| `template.patch` | `{name, changes}`，只提交要改的 `template.save` 字段 | `{template, created: false}` |
+| `template.derive` | `{source, name, changes}`，复制源模板后应用修改 | `{template, created: true}` |
 | `template.delete` | `{templateName}` | `{templateName, deleted}`；general 不可删、被会话引用拒删（名单在错误里） |
 | `attachment.upload` | `{filename, base64}` | `{path, bytes, format, mediaType, width, height}`；单张上限与文件头魔数校验见管理屏文档 |
 | `attachment.read` | `{path}` | `{path, bytes, base64, mediaType}`；只读附件目录内文件 |

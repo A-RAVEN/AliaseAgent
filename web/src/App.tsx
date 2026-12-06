@@ -316,13 +316,14 @@ export default function App() {
   );
 
   /** 模板名列表（会话侧栏的切换下拉用）；核心没提供 `template.list` 时明确提示。 */
-  const loadTemplates = useCallback(async () => {
+  const loadTemplates = useCallback(async (preserveOnError = false) => {
     try {
       const result = await client.request<TemplateListResult>('template.list');
       setTemplates(result.templates.map((template) => template.name));
       // 模板摘要留着建"模板 → 上传头像路径"映射（design D2：头像数据来源不改 RPC）。
       setTemplateSummaries(result.templates);
     } catch (templateError: unknown) {
+      if (preserveOnError) return;
       setTemplates([]);
       setTemplateSummaries([]);
       setNotice(`模板列表不可用：${errorText(templateError)}`);
@@ -1104,6 +1105,18 @@ export default function App() {
     setSessions(result.sessions);
     return result.sessions;
   }, [client]);
+
+  // Changes made by another client can appear in the sidebar without reopening
+  // the current conversation or resetting its composer.
+  useEffect(() => {
+    if (status !== 'open') return;
+    const refreshLists = () => {
+      void reloadSessions().catch(() => undefined);
+      void loadTemplates(true);
+    };
+    window.addEventListener('focus', refreshLists);
+    return () => window.removeEventListener('focus', refreshLists);
+  }, [status, reloadSessions, loadTemplates]);
 
   const createSession = async () => {
     setError(null);

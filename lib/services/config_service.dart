@@ -36,15 +36,18 @@ class ConfigService {
   static String get attachmentsDir =>
       '$configDir${Platform.pathSeparator}attachments';
 
-  static ConfigResult load({String? configPath}) {
-    final file = File(configPath ?? ConfigService.configPath);
+  static ConfigResult load({String? configPath, RuntimePaths? runtime}) {
+    final paths = runtime ?? RuntimePaths.current;
+    final file = File(
+      configPath ?? '${paths.dataRoot}${Platform.pathSeparator}config.json',
+    );
     if (!file.existsSync()) return ConfigResult.notFound();
 
     final resolvedPath = file.path;
     try {
       final content = file.readAsStringSync();
       final json = jsonDecode(content) as Map<String, dynamic>;
-      return ConfigResult.ok(AppConfig.fromJson(json, defaultCorePort: RuntimePaths.current.defaultPort));
+      return ConfigResult.ok(AppConfig.fromJson(json, defaultCorePort: paths.defaultPort));
     } on FormatException catch (e) {
       return ConfigResult.malformed('Invalid JSON in $resolvedPath: ${e.message}');
     } on TypeError catch (e) {

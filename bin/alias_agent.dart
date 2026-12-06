@@ -1,0 +1,231 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:alias_agent/core/core_cli.dart';
+import 'package:alias_agent/core/core_protocol.dart';
+import 'package:alias_agent/core/management_method_help.dart';
+import 'package:alias_agent/services/logging.dart';
+import 'package:alias_agent/services/runtime_paths.dart';
+
+const _usage = '''
+AliasAgent CLI
+aliasagent [--profile daily|dev|test] [--port N] [--config PATH] methods [NAME]
+aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--empty]
+
+methods 列举方法或显示指定方法的说明，无需连接核心。
+call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。
+先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
+退出码：2 输入错误，3 连接或身份错误，4 核心方法错误。诊断写入 stderr。
+''';
+
+Future<void> main(List<String> args) async {
+  stdout.encoding = utf8;
+  stderr.encoding = utf8;
+  debugPrint = (message, {wrapWidth}) => stderr.writeln(message);
+  RuntimePaths? runtime;
+  String? target;
+  try {
+    final index = args.indexWhere((arg) => arg == 'methods' || arg == 'call');
+    final options = parseCoreArgs(index < 0 ? args : args.take(index).toList());
+    if (options.help) {
+      stdout.write(_usage);
+      return;
+    }
+    if (index < 0 ||
+        options.dataRoot != null ||
+        options.lockPath != null ||
+        options.webRoot != null) {
+      throw const CoreCliException(_usage);
+    }
+
+    final command = args[index];
+    final trailing = args.skip(index + 1).toList();
+    if (command == 'methods' && trailing.isEmpty) {
+      stdout.writeln(jsonEncode(kCoreRpcMethodNames));
+      return;
+    }
+    final empty =
+        command == 'call' && trailing.length == 2 && trailing.last == '--empty';
+    if ((!empty && trailing.length != 1) ||
+        !kCoreRpcMethodNames.contains(trailing.first)) {
+      throw CoreCliException(
+        trailing.isEmpty ? _usage : '方法或参数无效：${trailing.join(' ')}',
+      );
+    }
+
+    final method = trailing.first;
+    if (command == 'methods') {
+      stdout.writeln(
+        jsonEncode({
+          'method': method,
+          'documentation': 'Docs/user-guide/web-core-shim.md',
+          ...?managementMethodHelp[method],
+        }),
+      );
+      return;
+    }
+
+    final raw = empty ? '' : await utf8.decoder.bind(stdin).join();
+    final input = raw.trim().isEmpty ? <String, dynamic>{} : jsonDecode(raw);
+    if (input is! Map<String, dynamic>) {
+      throw const CoreCliException('标准输入必须是 UTF-8 JSON 对象');
+    }
+
+    runtime = RuntimePaths.resolve(
+      profile: options.profile,
+      defaultProfile:
+          Platform.environment.containsKey('ALIASAGENT_PROGRAM_ROOT')
+          ? RuntimeProfile.daily
+          : RuntimeProfile.dev,
+    );
+    final configPath = runtime.validateOverride(options.configPath);
+    final port = resolveCorePortWithSource(
+      cliPort: options.port,
+      configPath: configPath,
+      runtime: runtime,
+    ).port;
+    if (port == 0) {
+      throw const CoreCliException('连接需要实际监听端口，请用 --port 指定');
+    }
+    final uri = Uri(
+      scheme: 'ws',
+      host: kCoreBindHost,
+      port: port,
+      path: kCoreWebSocketPath,
+    );
+    target = '${runtime.profile.name} $uri';
+    final checkDataRoot =
+        runtime.profile != RuntimeProfile.test ||
+        (Platform.environment['ALIASAGENT_PROFILE'] == 'test' &&
+            Platform.environment.containsKey('ALIASAGENT_DATA_ROOT'));
+    final result = await _call(uri, runtime, checkDataRoot, method, input);
+    stdout.writeln(jsonEncode(result));
+  } on CoreCliException catch (error) {
+    _fail(2, 'input', error.message);
+  } on FormatException catch (error) {
+    _fail(2, 'input', error.message);
+  } on _MethodError catch (error) {
+    _fail(4, 'rpc', error.error, target: target);
+  } on Exception catch (error) {
+    _fail(3, 'connection', error.toString(), target: target);
+  } finally {
+    runtime?.dispose();
+  }
+}
+
+void _fail(int code, String kind, Object error, {String? target}) {
+  exitCode = code;
+  stderr.writeln(jsonEncode({'kind': kind, 'target': ?target, 'error': error}));
+}
+
+class _MethodError implements Exception {
+  const _MethodError(this.error);
+
+  final Object error;
+}
+
+Future<Object?> _call(
+  Uri uri,
+  RuntimePaths runtime,
+  bool checkDataRoot,
+  String method,
+  Map<String, dynamic> params,
+) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+  WebSocket? socket;
+  StreamIterator<dynamic>? incoming;
+  StreamSubscription<dynamic>? subscription;
+  try {
+    final connection = await WebSocket.connect(
+      uri.toString(),
+      customClient: client,
+    ).timeout(const Duration(seconds: 5));
+    socket = connection;
+    final messages = StreamController<dynamic>();
+    subscription = connection.listen(
+      messages.add,
+      onError: messages.addError,
+      onDone: messages.close,
+    );
+    final frames = StreamIterator<dynamic>(messages.stream);
+    incoming = frames;
+
+    Future<Object?> request(
+      int id,
+      String name,
+      Map<String, dynamic> args,
+      Duration timeout,
+    ) async {
+      connection.add(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': id,
+          'method': name,
+          'params': args,
+        }),
+      );
+      final deadline = Stopwatch()..start();
+      while (await frames.moveNext().timeout(timeout - deadline.elapsed)) {
+        final frame = frames.current;
+        if (frame is! String) {
+          throw const WebSocketException('核心返回了非文本消息');
+        }
+        final Object? response;
+        try {
+          response = jsonDecode(frame);
+        } on FormatException {
+          throw const WebSocketException('核心返回无效 JSON');
+        }
+        if (response is! Map<String, dynamic> || response['jsonrpc'] != '2.0') {
+          throw const WebSocketException('核心返回无效 RPC 消息');
+        }
+        if (response['id'] != id) continue; // 核心也会在同一通道发送事件。
+        final error = response['error'];
+        if (error is Map<String, dynamic>) {
+          if (id == 1) {
+            throw WebSocketException('核心身份核验失败：${jsonEncode(error)}');
+          }
+          throw _MethodError(error);
+        }
+        if (!response.containsKey('result')) {
+          throw const WebSocketException('RPC 响应缺少 result');
+        }
+        return response['result'];
+      }
+      throw const WebSocketException('核心关闭了连接');
+    }
+
+    final identity = await request(
+      1,
+      'core.ping',
+      {},
+      const Duration(seconds: 5),
+    );
+    if (identity is! Map<String, dynamic> ||
+        identity['ok'] != true ||
+        identity['service'] != kCoreService ||
+        identity['protocolVersion'] != kCoreProtocolVersion ||
+        identity['profile'] != runtime.profile.name) {
+      throw WebSocketException('核心身份不匹配：${jsonEncode(identity)}');
+    }
+    final root = identity['dataRoot'];
+    if (checkDataRoot &&
+        (root is! String ||
+            !RuntimePaths.contains(runtime.dataRoot, root) ||
+            !RuntimePaths.contains(root, runtime.dataRoot))) {
+      throw WebSocketException('核心数据根不匹配：期望 ${runtime.dataRoot}，收到 $root');
+    }
+    if (method == 'core.ping' && params.isEmpty) return identity;
+    return await request(2, method, params, const Duration(minutes: 5));
+  } finally {
+    final closing = socket?.close();
+    client.close(force: true);
+    try {
+      await closing?.timeout(const Duration(seconds: 1), onTimeout: () {});
+    } finally {
+      await subscription?.cancel();
+      await incoming?.cancel();
+    }
+  }
+}

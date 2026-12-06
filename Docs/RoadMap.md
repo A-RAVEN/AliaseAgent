@@ -79,7 +79,11 @@
 
 **混合群换任群主与成员工具动态（2026-12-06 已在 Windows 开发版验收）。** 网关和 Codex 共用群聊工具摘要，结果返回时更新原行，成员页可展开命令和结果。同一三人群已验证网关派工、已发言的 Codex 升任后首次派工，以及换回后 Codex 接续原题。一般漏交卷的进度提示与线程丢失后的恢复体验留待后续评估。[验收记录与截图](../openspec/changes/archive/2026-12-06-show-group-member-tool-activity/acceptance.md)
 
-系统提示词分层、技能、斜杠命令与 MCP 是彼此独立的能力候选，不是句柄化、子 agent 或多 agent 消息的前置。具体待办见 `TODO.md`；确定要做时分别单独立项。CLI 与群聊目前不列待办、不排阶段。
+系统提示词分层、技能、斜杠命令与 MCP 是彼此独立的能力候选，不是句柄化、子 agent 或多 agent 消息的前置。具体待办见 `TODO.md`；确定要做时分别单独立项。群聊已实现并归档（见下文 GUI web 化节）；管理 CLI 已交付，见下条。
+
+- **Agent 友好 CLI（2026-11-28 explore 定方向，用户拍板记录）**：暂不做应用内自持管家，改为给应用全部操作补一套 agent 友好 CLI，让外部 agent（如 DSH）当管家——接 provider、建模板、开对话、派任务拿结论都走它。形态是**薄 JSON-RPC 客户端**（WebSocket `/ws`），复用无头核心已有的 34 个管理 RPC（`kCoreRpcMethodNames`）：generic `call` + `methods` 发现，不写逐方法子命令（JSON 是模型的母语，flag 翻译层是幻觉面，且新增 RPC 自动可用）；JSON 进出 + 退出码、长参数走 stdin、端口解析复用 `resolveCorePort`、核心不在报可归因错误（v1 不自动拉起，生命周期归桌面壳）。关键事实（已核代码）：`agent.send` 的响应本来就阻塞到整轮结束、返回 `{status, finalText, error, metering}`，「任务 → 结论」形状协议层已在，CLI 不需要事件订阅（`--follow` 观察通道留后续）；`config.save` 是全量替换语义（缺省的现存 provider 视为删除），外部管家必须 get→合并→save。**为什么独立且便宜**：前置 `web-core-shim` 已归档，操作层零新增；核心 Dart→TS 迁移（④）时 WS 协议不变，薄客户端不受影响；MCP 管理形状等 `add-mcp-client` 落定后 generic call 自动暴露、CLI 零改动。**与既有决策的关系**：不推翻「子 agent 不需要 CLI」（那条指进程内子 agent；本 CLI 的消费者是外部 agent），但反转「CLI 不列待办」——现在有了具体消费者。应用内管家是暂缓不是否决：操作层同一份，将来想要随时可加。待办见 `TODO.md` 对应条目。
+
+  **2026-12-06 已交付。** 管理 CLI 已在开发版完成独立模板创建、修改、派生、读稿试跑和混合群派工验收。Windows 仓库入口为 `scripts/aliasagent.cmd`。[命令和可执行示例](user-guide/agent-management-cli.md)
 
 - **技能（已定方向，2026-11-06 用户拍板）**：加载技能全文由一个专门工具承担——不给 `read_file` 开工作区边界例外，也不把技能文件放进工作区来绕开工具；首版只做全局安装的技能目录，不做工作区一级的技能。目录注入与按需加载在 `TODO.md` 对应条目。
 - **落地状态（2026-11-11）**：技能机制、每轮热刷新、创建简则、斜杠触发均已归档（`add-skill-mechanism` / `refresh-skill-catalog-each-turn` / `add-slash-commands`）；技能名 Tab 补全已实现并归档（`slash-command-completion`，2026-11-12，提交 `3e5ec1c`）。

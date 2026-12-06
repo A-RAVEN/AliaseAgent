@@ -130,7 +130,7 @@ class AgentTemplateController {
   }
 
   /// 只校验，不落盘。编辑器在保存前调它，失败时保留用户输入。
-  AgentTypeConfig validate(AgentTemplateDraft draft) {
+  AgentTypeConfig validate(AgentTemplateDraft draft, {AgentTypeConfig? source}) {
     final name = draft.name.trim();
     if (name.isEmpty) {
       throw const AgentTemplateValidationException('模板名', '模板名不能为空');
@@ -221,11 +221,10 @@ class AgentTemplateController {
           '工具', '未知工具：${unknownTools.join("、")}（不在工具目录中，不会被静默删除）');
     }
 
-    // 未开放编辑的受支持字段：修改时原样保留；添加时沿用 general 的当前取值
-    // （没有 general 就用 AgentTypeConfig 的缺省值），不拿一份新产品缺省配置覆盖。
+    // 修改和派生保留模板已有的高级字段；从零添加时沿用 general 的当前取值。
     final base = draft.isNew
-        ? (_config.agentTypes['general'])
-        : existing;
+        ? (source ?? _config.agentTypes['general'])
+        : _config.agentTypes[name];
 
     // 输入模态：编辑器传来的值必须仍只放行 text/image（目录里的 video 等
     // 在编辑器回填时就已经剔除并打日志，不会到这里）。未传时沿用 base。
@@ -255,11 +254,10 @@ class AgentTemplateController {
     }
 
     // 头像（change `chat-bubbles-avatars` D3）：三态语义与"新模板不继承头像"。
-    // 省略（null）= 不改：**新增模板**刻意不走"从 general 继承缺省字段"那条路 ——
-    // 头像属于"身份"而不是"缺省行为"，继承过来会让人以为新模板跟 general 同一个人。
+    // 从零添加不继承 general 的头像；派生时沿用指定源模板的头像。
     final String? avatarPath;
     if (draft.avatarPath == null) {
-      avatarPath = draft.isNew ? null : existing?.avatarPath;
+      avatarPath = draft.isNew ? source?.avatarPath : base?.avatarPath;
     } else if (draft.avatarPath!.trim().isEmpty) {
       avatarPath = null;
     } else {
@@ -294,7 +292,8 @@ class AgentTemplateController {
           base?.commandTimeoutMs ?? AgentTypeConfig.kDefaultCommandTimeoutMs,
       commandMaxTimeoutMs: base?.commandMaxTimeoutMs ??
           AgentTypeConfig.kDefaultCommandMaxTimeoutMs,
-      standingRequirements: base?.standingRequirements ?? const [],
+      standingRequirements:
+          List.unmodifiable(base?.standingRequirements ?? const []),
     );
   }
 
@@ -319,8 +318,9 @@ class AgentTemplateController {
 
   /// 校验并保存。写回的是**完整** `AppConfig`（providers / search / spill / 其它模板
   /// 全部原样保留），然后才更新内存注册表 —— 写盘失败时注册表也不会先变。
-  AgentTemplateSaveResult save(AgentTemplateDraft draft) {
-    final template = validate(draft);
+  AgentTemplateSaveResult save(AgentTemplateDraft draft,
+      {AgentTypeConfig? source}) {
+    final template = validate(draft, source: source);
     final types = Map<String, AgentTypeConfig>.from(_config.agentTypes)
       ..[template.name] = template;
     final next = _config.copyWith(agentTypes: types);

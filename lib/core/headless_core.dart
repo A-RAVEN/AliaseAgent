@@ -68,77 +68,9 @@ import 'event_serialization.dart';
 import 'json_rpc.dart';
 import 'model_stall_watch.dart';
 
-/// 通道协议版本（不是产品版本）：客户端可用 `core.ping` 核对。
-const int kCoreProtocolVersion = 1;
+import 'core_protocol.dart';
 
-/// 只绑回环地址（本机信任边界，无鉴权；见用户文档的已知限制）。
-const String kCoreBindHost = '127.0.0.1';
-
-/// 启动回显的 URL 形状（`<port>` 是**实际监听端口**的占位；端口来自 `--port` >
-/// `core.port` > 具名默认，见 `lib/core/core_cli.dart`。文档守卫读它）。
-const String kCoreUrlTemplate = 'http://$kCoreBindHost:<port>';
-
-/// 启动命令（用户文档与 `--help` 同源，文档守卫读它）。
-const String kCoreEntryCommand = 'dart run bin/alias_agent_core.dart';
-
-/// 暴露的 JSON-RPC 方法名（注册表与文档守卫共用这一份清单）。
-///
-/// change `web-management-ui`：`_registerMethods` 里少一个实现就抛 `StateError`
-/// （清单与实现必须一致）；文档守卫要求每个名字都出现在用户文档的 RPC 表里。
-const List<String> kCoreRpcMethodNames = <String>[
-  'core.ping',
-  // 优雅停机（change `windows-desktop-shell` 2.2）：先回 `{ok:true}` 刷出，再停机。
-  'core.shutdown',
-  // 故障注入（change `core-health-watchdog` D7 / 5.1）：`core.debug_hooks=true` 时才
-  // 真的阻塞主 isolate；默认关闭时返回可归因错误。门控在实现里（`_handleDebugStall`），
-  // 所以本清单与 `_registerMethods` 始终一一对应（注册一致性守卫不为它开特例）。
-  'debug.stall',
-  'session.list',
-  'session.create',
-  'session.delete',
-  'session.rename',
-  'session.switchTemplate',
-  // 工作路径（change `custom-workspace`）：单聊原地切换（组用 `group.setWorkspace`）。
-  'session.setWorkspace',
-  // 文件夹选择对话框的列目录（change `custom-workspace` 返工任务 12.2）：只列子目录，
-  // 省略 `path` 时起点是应用主目录。单聊 / 群共用同一份浏览数据源。
-  'workspace.listDirs',
-  'message.query',
-  'agent.send',
-  'agent.cancel',
-  'config.get',
-  'config.save',
-  // 用户资料（change `chat-bubbles-avatars`）：只写 `profile` 块，不进模型请求。
-  'profile.save',
-  'provider.probe',
-  'provider.probeFetch',
-  'template.list',
-  'template.save',
-  'template.delete',
-  'attachment.upload',
-  'attachment.read',
-  // 群聊（change `agent-group-chat` §7；change `group-reactive-mode` 加 `group.update`
-  // 与 `group.chain`；change `custom-workspace` 加 `group.setWorkspace`）：
-  // 十一个方法，实现与清单必须一致。
-  'group.create',
-  'group.update',
-  'group.chain',
-  'group.list',
-  'group.delete',
-  'group.member.add',
-  'group.member.remove',
-  'group.member.update',
-  'group.send',
-  'group.view',
-  'group.setWorkspace',
-  // 外部 MCP 服务器状态（change `add-mcp-client`）：只读，未配置时返回空表。
-  'mcp.status',
-  // 浏览器按需截图（change `browser-headless-panel`）：请求-响应，应用内浮窗轮询。
-  'browser.screenshot',
-];
-
-/// WebSocket 路径（与 web 客户端一致）。
-const String kCoreWebSocketPath = '/ws';
+export 'core_protocol.dart';
 
 /// 停机期间出现告警时的进程退出码（change `windows-desktop-shell` 2.1 / design D3）。
 ///
@@ -212,6 +144,7 @@ class HeadlessCore {
     required this.probe,
     required Future<void> ready,
     this.externalMcpServer,
+    this.codexDiscoveryEnvironment,
   })  : _ready = ready,
         homeDir = homeDir ?? ConfigService.workspaceDir;
 
@@ -221,6 +154,7 @@ class HeadlessCore {
   /// 外部 harness 的 MCP server（`/mcp/<token>`；change `add-external-harness-agent`
   /// 任务 6.1）。null = 不挂这条路由（测试最小核心 / 旧调用方）。
   final ExternalMcpServer? externalMcpServer;
+  final CodexDiscoveryEnvironment? codexDiscoveryEnvironment;
 
   /// 外部成员进程要注入的 MCP 端点根（`http://127.0.0.1:<实际端口>`）。
   ///
@@ -715,6 +649,10 @@ class HeadlessCore {
       'provider.probeFetch': _handleProviderProbeFetch,
       'template.list': _handleTemplateList,
       'template.save': _handleTemplateSave,
+      'template.patch': (params) =>
+          _handleTemplateChanges(params, derive: false),
+      'template.derive': (params) =>
+          _handleTemplateChanges(params, derive: true),
       'template.delete': _handleTemplateDelete,
       'attachment.upload': _handleAttachmentUpload,
       'attachment.read': _handleAttachmentRead,
@@ -744,7 +682,9 @@ class HeadlessCore {
 
   Map<String, dynamic> _handlePing(Map<String, dynamic> params) => {
         'ok': true,
-        'service': 'alias-agent-headless-core',
+        'service': kCoreService,
+        'profile': RuntimePaths.current.profile.name,
+        'dataRoot': RuntimePaths.current.dataRoot,
         'protocolVersion': kCoreProtocolVersion,
         'pid': pid,
         if (RuntimePaths.current.launchId != null)
@@ -1738,15 +1678,33 @@ class HeadlessCore {
   // 模板（change `web-management-ui` 任务 3.2 / design D9 / D10）
   // ---------------------------------------------------------------------------
 
+  static const _templateFields = {
+    'provider': '执行目标名称',
+    'model': '模型名称，本机 Codex 可留空以沿用其默认模型',
+    'systemPrompt': '系统提示词，保留换行',
+    'tools': 'AliasAgent 工具名称数组，[] 清空；Codex 通过 MCP 接收这些工具，其自带能力独立提供',
+    'thinkingEffort': '推理强度，空串关闭',
+    'maxContextTokens': '正整数或数字字符串，空串清除覆盖值',
+    'inputModalities': '输入模态数组，[] 恢复默认输入模态',
+    'compactionThresholdPercent': '压缩阈值百分比，1 到 100 的整数',
+    'compactionWaitThresholdPercent': '等待阈值百分比，1 到 100 的整数',
+    'avatarPath': '已上传的头像绝对路径，空串清除',
+  };
+
   /// `template.list`：模板表 + 工具目录 + provider 名 + 生效时机说明（同一句常量）。
   Future<Map<String, dynamic>> _handleTemplateList(
       Map<String, dynamic> params) async {
     final latest = _readLatestConfig();
     String? localTarget;
+    var localAvailable = false;
     if (params['includeLocalCodex'] == true && !latest.providers.containsKey(localCodexTarget)) {
       try {
-        await CodexLocator(providerName: localCodexTarget).locate();
+        await CodexLocator(
+          providerName: localCodexTarget,
+          environment: codexDiscoveryEnvironment,
+        ).locate();
         localTarget = localCodexTarget;
+        localAvailable = true;
       } on CodexLocatorException {
         if (latest.agentTypes.values.any((t) => t.provider == localCodexTarget)) {
           localTarget = localCodexTarget;
@@ -1755,6 +1713,25 @@ class HeadlessCore {
     }
     return {
       'localCodex': ?localTarget,
+      'executionTargets': [
+        for (final entry in latest.providers.entries)
+          if (entry.value.kindValidationError == null)
+            {
+              'provider': entry.key,
+              'kind': entry.value.isCodex ? 'codex' : 'gateway',
+              'models': [for (final model in entry.value.models) model.toJson()],
+              'modelRequired': true,
+            },
+        if (localAvailable)
+          {
+            'provider': localCodexTarget,
+            'kind': 'localCodex',
+            'models': [],
+            'modelRequired': false,
+          },
+      ],
+      'fields': _templateFields,
+
       'templates': [
         for (final entry in latest.agentTypes.entries)
           {...entry.value.toJson(), 'name': entry.key},
@@ -1777,6 +1754,52 @@ class HeadlessCore {
   /// maxContextTokens / inputModalities / 压缩与等待阈值；模板名创建后不可改。
   Future<Map<String, dynamic>> _handleTemplateSave(
       Map<String, dynamic> params) async {
+    return _saveTemplate(params, _readLatestConfig());
+  }
+
+  Future<Map<String, dynamic>> _handleTemplateChanges(
+    Map<String, dynamic> params, {
+    required bool derive,
+  }) async {
+    final name = _requireString(params, 'name').trim();
+    final source = derive ? _requireString(params, 'source').trim() : name;
+    final changes = params['changes'];
+    if (changes is! Map<String, dynamic>) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'Invalid params: changes 必须是 JSON 对象');
+    }
+    for (final field in changes.keys) {
+      if (!_templateFields.containsKey(field)) {
+        throw JsonRpcException(JsonRpcErrorCode.invalidParams,
+            'Invalid params: changes.$field 不是可编辑的模板字段');
+      }
+    }
+    // 读取、合并和写回均为同步操作，两个 RPC 不会交错使用同一个旧快照。
+    final latest = _readLatestConfig();
+    final base = latest.agentTypes[source];
+    if (base == null) {
+      throw JsonRpcException(
+          JsonRpcErrorCode.invalidParams, '模板 "$source" 不存在');
+    }
+    return _saveTemplate({
+      'name': name,
+      if (!derive) 'originalName': name,
+      'provider': base.provider,
+      'model': base.model,
+      'thinkingEffort': base.thinkingEffort,
+      'systemPrompt': base.systemPrompt,
+      'tools': base.tools,
+      'maxContextTokens': base.maxContextTokens,
+      for (final entry in changes.entries)
+        if (entry.value != null) entry.key: entry.value,
+    }, latest, source: derive ? base : null);
+  }
+
+  Map<String, dynamic> _saveTemplate(
+    Map<String, dynamic> params,
+    AppConfig latest, {
+    AgentTypeConfig? source,
+  }) {
     // change `add-external-harness-agent` D1：模板侧**零新字段**。类型入口是 provider
     // 的 `kind`，模板不再有 kind；显式传它说明调用方还按旧草案写，宁可可归因拒绝，
     // 也不静默忽略成"保存成功"。
@@ -1846,7 +1869,13 @@ class HeadlessCore {
     }
 
     // 从盘上重读最新配置：不要拿内存旧快照盖掉用户刚写进去的 providers。
-    templateController.replaceConfig(_readLatestConfig());
+    templateController.replaceConfig(latest);
+    for (final field in ['provider', 'model', 'thinkingEffort', 'systemPrompt']) {
+      if (params[field] != null && params[field] is! String) {
+        throw JsonRpcException(JsonRpcErrorCode.invalidParams,
+            'Invalid params: $field 必须是字符串');
+      }
+    }
     final draft = AgentTemplateDraft(
       originalName: rawOriginal as String?,
       name: name,
@@ -1862,7 +1891,7 @@ class HeadlessCore {
       avatarPath: avatarPathDraft,
     );
     try {
-      final result = templateController.save(draft);
+      final result = templateController.save(draft, source: source);
       applyConfig(result.config);
       return {
         'template': {...result.template.toJson(), 'name': result.template.name},
@@ -3059,6 +3088,7 @@ Future<HeadlessCore> buildHeadlessCore({
   String? homeDir,
   ModelCatalogProbe? probe,
   ExternalMcpServer? externalMcpServer,
+  CodexDiscoveryEnvironment? codexDiscoveryEnvironment,
 }) async {
   if (openDatabase != null) await openDatabase();
 
@@ -3249,6 +3279,7 @@ Future<HeadlessCore> buildHeadlessCore({
     attachmentsDir: attachmentsDir ?? ConfigService.attachmentsDir,
     homeDir: homeDir,
     probe: probe ?? HttpModelCatalogProbe(),
+    codexDiscoveryEnvironment: codexDiscoveryEnvironment,
     ready: toolsReady.future,
     externalMcpServer: mcpServer,
   );

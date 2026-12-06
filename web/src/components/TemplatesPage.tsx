@@ -132,13 +132,22 @@ export function TemplatesPage({
       catalogMap[name] = provider.models ?? [];
       kindMap[name] = provider.kind;
     }
-    setCatalogs(catalogMap);
+    setCatalogs((previous) => {
+      const localCatalog = list.localCodex && previous[list.localCodex];
+      return list.localCodex && localCatalog
+        ? { ...catalogMap, [list.localCodex]: localCatalog }
+        : catalogMap;
+    });
     if (list.localCodex) kindMap[list.localCodex] = 'codex';
     setProviderKinds(kindMap);
   }, [client]);
 
   useEffect(() => {
     load().catch((loadError: unknown) => setError(errorText(loadError)));
+    // Refresh the catalog while leaving the form and avatar drafts intact.
+    const refreshCatalog = () => void load().catch(() => undefined);
+    window.addEventListener('focus', refreshCatalog);
+    return () => window.removeEventListener('focus', refreshCatalog);
   }, [load]);
 
   // 列表里各模板的头像字节交给 App 层共用缓存去取（组件不自己发 attachment.read）。

@@ -171,6 +171,12 @@
 ### [ ] MCP 客户端接入 —— 候选，独立
 
 - 由 AliasAgent 作为客户端发现外部工具并转成现有工具定义；不要求模型服务支持服务端工具，也不是子 agent 的前置。
+### [x] Agent 友好 CLI（外部 agent 当管家）—— 2026-12-06 完成模板、单聊和群聊验收
+
+- 方向（2026-11-28 用户拍板记录）：暂不做应用内自持管家；给应用全部操作补 agent 友好 CLI，由外部 agent（如 DSH）当管家。形态 = 薄 JSON-RPC 客户端（WebSocket `/ws`），复用无头核心 34 个管理 RPC；generic `call` + `methods`（与 `kCoreRpcMethodNames` 同源），不写逐方法子命令；JSON 进出 + 退出码、长参数走 stdin、端口解析复用 `resolveCorePort`、核心不在报可归因错误（v1 不自动拉起）。
+- 关键事实（已核代码）：`agent.send` 响应阻塞到整轮结束、返回 `{status, finalText, error, metering}`，CLI 不需要事件订阅（`--follow` 留后续）；`config.save` 全量替换语义，外部管家必须 get→合并→save。
+- 实现见 `add-agent-management-cli`。Windows 的 `scripts/aliasagent.cmd` 可按环境调用核心，独立创建、修改与派生模板，再用同一批模板进入单聊和群聊。[使用指南与两份可运行示例](Docs/user-guide/agent-management-cli.md)
+
 
 ### [ ] GUI web 化（路线 C）—— 核心 shim/聊天屏/管理界面已归档，余规模优化/TS 迁移/原生壳
 

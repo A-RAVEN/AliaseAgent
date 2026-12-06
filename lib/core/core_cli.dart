@@ -13,7 +13,7 @@
 import '../models/app_config.dart';
 import '../services/config_service.dart';
 import '../services/runtime_paths.dart';
-import 'headless_core.dart';
+import 'core_protocol.dart';
 
 /// `--help` 的全文（入口与测试同源；启动命令来自 [kCoreEntryCommand]）。
 const String kCoreCliUsage = '''
@@ -185,6 +185,7 @@ int _parseCliPort(String raw) {
 CorePortResolution resolveCorePortWithSource({
   int? cliPort,
   String? configPath,
+  RuntimePaths? runtime,
 }) {
   if (cliPort != null) {
     if (cliPort < 0 || cliPort > AppConfig.kMaxCorePort) {
@@ -193,8 +194,9 @@ CorePortResolution resolveCorePortWithSource({
     return CorePortResolution(port: cliPort, source: CorePortSource.cli);
   }
 
-  final defaultPort = RuntimePaths.current.defaultPort;
-  final result = ConfigService.load(configPath: configPath);
+  final paths = runtime ?? RuntimePaths.current;
+  final defaultPort = paths.defaultPort;
+  final result = ConfigService.load(configPath: configPath, runtime: paths);
   if (result.status == ConfigStatus.ok) {
     final config = result.config!;
     if (config.corePort == defaultPort) {

@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import puppeteer from 'puppeteer-core';
+import { findDart, findEdge, REPO_ROOT, startRealCore } from './real_core.mjs';
+
+const core = await startRealCore({ tempPrefix: 'management-focus-' });
+let browser;
+
+const byId = id => `[data-testid="${id}"]`;
+const row = id => `${byId('session-row')}[data-session-id="${id}"]`;
+const templateRow = name => `${byId('template-row')}[data-name="${name}"]`;
+
+function call(method, params) {
+  const { ALIASAGENT_DATA_ROOT: ignored, ...environment } = process.env;
+  return JSON.parse(execFileSync(findDart(), [
+    'bin/alias_agent.dart', '--profile', 'test', '--port', new URL(core.url).port,
+    'call', method,
+  ], { cwd: REPO_ROOT, env: environment, input: JSON.stringify(params), encoding: 'utf8' }));
+}
+
+try {
+  const { session: initial } = call('session.create', { title: 'Already open' });
+  browser = await puppeteer.launch({ executablePath: findEdge(), headless: true });
+  const page = await browser.newPage();
+  await page.goto(core.url);
+  await page.waitForSelector(`${row(initial.id)}[aria-current="true"]`);
+  const draft = '待发送的中文草稿';
+  await page.locator(byId('composer')).fill(draft);
+
+  const otherTab = await browser.newPage();
+  await otherTab.bringToFront();
+  await page.waitForFunction(() => !document.hasFocus());
+
+  call('template.derive', { source: 'general', name: 'CLI reviewer', changes: {} });
+  const { session: external } = call('session.create', {
+    title: 'CLI conversation', agentType: 'CLI reviewer',
+  });
+  const { group } = call('group.create', { title: 'CLI group' });
+  assert.equal(await page.$(row(external.id)), null);
+
+  await page.bringToFront();
+  await page.waitForSelector(row(external.id));
+  await page.waitForSelector(row(group.id));
+  await page.waitForSelector(`${byId('composer-template-select')} option[value="CLI reviewer"]`);
+  assert.equal(await page.$eval(row(initial.id), el => el.getAttribute('aria-current')), 'true');
+  assert.equal(await page.$eval(byId('composer'), el => el.value), draft);
+
+  await page.locator(byId('global-settings-button')).click();
+  await page.locator(byId('global-settings-item-templates')).click();
+  await page.locator(`${templateRow('CLI reviewer')} ${byId('template-edit')}`).click();
+  const templateDraft = '未保存的审稿职责';
+  await page.locator(byId('template-form-system-prompt')).fill(templateDraft);
+  await otherTab.bringToFront();
+  await page.waitForFunction(() => !document.hasFocus());
+  call('template.derive', { source: 'CLI reviewer', name: 'CLI editor', changes: {} });
+  assert.equal(await page.$(templateRow('CLI editor')), null);
+  await page.bringToFront();
+  await page.waitForSelector(templateRow('CLI editor'));
+  assert.equal(await page.$eval(byId('template-form-system-prompt'), el => el.value), templateDraft);
+  console.log('CLI sessions, group, and templates reload on focus while selection and drafts are preserved.');
+} finally {
+  await browser?.close();
+  await core.stop();
+}
