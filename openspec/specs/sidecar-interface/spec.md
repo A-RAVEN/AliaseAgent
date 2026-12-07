@@ -1,6 +1,6 @@
 ## Purpose
 
-约束 C++ 侧边进程的接口契约：接口定义与实现一致、失败形状统一。
+规定 Dart 的 ISidecar 接口与 SidecarBridge 公共方法的签名契约，以及 ChatScreen 默认使用真实桥接实例并允许注入替代实现的行为。
 
 ## Requirements
 

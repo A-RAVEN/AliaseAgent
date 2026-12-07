@@ -1,6 +1,6 @@
 ## Purpose
 
-约束键盘交互：Enter 发送、Shift+Enter 换行、快捷键不互相吞。
+验证聊天输入框的键盘行为：Enter 提交非空消息并清空输入，空白输入不发送；Shift+Enter 插入换行，连续按键可保留多个换行且不触发发送。
 
 ## Requirements
 

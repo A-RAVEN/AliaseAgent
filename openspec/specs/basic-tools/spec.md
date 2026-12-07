@@ -1,7 +1,7 @@
 # Basic Tools — Spec
 
 ## Purpose
-本文件规定最基础的三个文件工具（读文件、列目录、工具执行隔离）的行为与边界。
+规定 C++ Sidecar 的文件读取、目录列举和工具执行隔离，涵盖工作区路径限制、Unicode 路径及大文件续读，并规定 Dart 工具定义始终注册本地时间查询。
 ## Requirements
 ### Requirement: Read file tool
 The C++ Sidecar SHALL implement a `read_file` tool that reads the content of a file at a given path and returns it as a string. The path SHALL be restricted to the current workspace directory.

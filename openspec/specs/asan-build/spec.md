@@ -2,7 +2,7 @@
 
 ## Purpose
 
-约束 ASan 构建开关：能在 CMake 里打开、生成单独产物、失败时给出可读诊断。
+规定 CMake 与重建脚本如何为 sidecar_tests 启用 AddressSanitizer，包括 Windows 测试运行时及依赖的链接方式，并限定应用加载的 sidecar.dll 保持无 ASan 插桩。
 
 ## Requirements
 

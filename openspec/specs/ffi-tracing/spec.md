@@ -2,7 +2,7 @@
 
 ## Purpose
 
-约束 FFI 调用追踪：C 到 Dart 的回调可追踪、可按开关关闭。
+规定 Dart 与 C++ Sidecar 双向调用的 TRACE 日志，以及各上下文如何独立保存最近的回调元数据，供崩溃处理器从最近注册的存活网关写入诊断日志。
 
 ## Requirements
 
