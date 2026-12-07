@@ -20,7 +20,7 @@ class DatabaseService {
   /// `group_members.external_thread_id` / `group_members.external_last_seq`
   /// （外部 harness 的 native thread 与增量投递水位；NULL = 未启动过 / 内置）。
   /// v16 adds optional per-turn presentation order to messages.
-  static const _schemaVersion = 17;
+  static const _schemaVersion = 18;
   static Database? _db;
 
   /// Whether a database is currently open. Compaction-tree persistence
@@ -159,6 +159,53 @@ class DatabaseService {
         'CREATE INDEX idx_sessions_updated ON sessions(updated_at DESC)');
     await _createSummaryNodes(db);
     await _createGroupMembers(db);
+    await _createScenarioPromptLibrary(db);
+  }
+
+  static Future<void> _createScenarioPromptLibrary(Database db) async {
+    await db.execute('''
+      CREATE TABLE prompt_scenes (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL
+      )
+    ''');
+    await db.insert('prompt_scenes', {'id': 'shared', 'name': '共享库'});
+    await db.execute('''
+      CREATE TABLE prompt_items (
+        id TEXT PRIMARY KEY,
+        scene_id TEXT NOT NULL REFERENCES prompt_scenes(id),
+        kind TEXT NOT NULL CHECK(kind IN ('role', 'fragment')),
+        archived INTEGER NOT NULL DEFAULT 0,
+        latest_revision INTEGER NOT NULL,
+        published_from_id TEXT,
+        published_from_revision INTEGER,
+        UNIQUE(published_from_id, published_from_revision)
+      )
+    ''');
+    await db.execute('CREATE INDEX idx_prompt_items_scene ON prompt_items(scene_id, archived)');
+    await db.execute('''
+      CREATE TABLE prompt_revisions (
+        item_id TEXT NOT NULL REFERENCES prompt_items(id),
+        revision INTEGER NOT NULL,
+        content_json TEXT NOT NULL,
+        PRIMARY KEY(item_id, revision)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE prompt_common_notes (
+        session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        body TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE prompt_snapshots (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        recipient_key TEXT NOT NULL,
+        member_id TEXT REFERENCES group_members(id) ON DELETE CASCADE,
+        snapshot_json TEXT NOT NULL,
+        PRIMARY KEY(session_id, recipient_key)
+      )
+    ''');
   }
 
   /// 组成员表（change `agent-group-chat` D14 / D17）。
@@ -408,6 +455,7 @@ class DatabaseService {
       await db.execute('ALTER TABLE messages ADD COLUMN display_parts TEXT');
     }
     if (oldV < 17) await _createGroupActivities(db);
+    if (oldV < 18) await _createScenarioPromptLibrary(db);
 
   }
 

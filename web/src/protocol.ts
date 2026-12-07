@@ -167,6 +167,17 @@ export interface ConfigGetResult {
  *
  * 头像键是配置键 `avatar_path`（snake）；`template.save` 的**参数**名是 `avatarPath`。
  */
+export interface PromptRef {
+  id: string;
+  revision: number;
+}
+
+export interface PromptComposition {
+  sceneId: string;
+  role?: PromptRef;
+  fragments: PromptRef[];
+}
+
 export interface TemplateSummary {
   image_generation_model?: ImageGenerationTarget | null;
   name: string;
@@ -174,6 +185,7 @@ export interface TemplateSummary {
   model?: string;
   thinking_effort?: string | null;
   system_prompt?: string;
+  promptComposition?: PromptComposition;
   tools?: string[];
   max_context_tokens?: number | null;
   input_modalities?: string[];
@@ -210,6 +222,7 @@ export interface SessionDeleteResult {
 
 /** `session.switchTemplate` 的结果形状。 */
 export interface SessionSwitchResult {
+  promptSnapshotRetained?: boolean;
   sessionId: string;
   agentType: string;
   templateName: string;
@@ -604,6 +617,7 @@ export interface GroupMemberSummary {
 }
 
 export interface GroupSummary extends Session {
+  commonNotes?: string | null;
   members: GroupMemberSummary[];
   /**
    * 组级单运行门当前是否被占用（change `group-reactive-mode` D7 / D9）。

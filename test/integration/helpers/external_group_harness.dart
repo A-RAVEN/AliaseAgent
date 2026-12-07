@@ -30,7 +30,7 @@ class ExternalGroupHarness {
 
   final Directory root;
   HeadlessCore core;
-  final WsRpcClient ws;
+  WsRpcClient ws;
   final FakeSidecar sidecar;
 
   /// 假 App Server 的请求日志（每个外部进程都写这里）。
@@ -252,6 +252,23 @@ class ExternalGroupHarness {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     throw StateError('进程 $pid 在 $timeout 内仍存活（疑似孤儿）');
+  }
+
+  Future<void> restartCore() async {
+    await ws.close();
+    await core.stop();
+    final configPath = p.join(root.path, 'config.json');
+    core = await buildHeadlessCore(
+      config: AppConfig.fromJson(
+        jsonDecode(File(configPath).readAsStringSync()) as Map<String, dynamic>,
+      ),
+      sidecar: sidecar,
+      openDatabase: () => DatabaseService.openAt(p.join(root.path, 'db')),
+      configPath: configPath,
+      attachmentsDir: p.join(root.path, 'attachments'),
+    );
+    await core.start(webRoot: p.join(root.path, 'no-web'));
+    ws = await WsRpcClient.connect(core.websocketUrl);
   }
 
   Future<void> stop() async {

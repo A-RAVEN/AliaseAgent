@@ -7,6 +7,102 @@ const managementMethodHelp = <String, Map<String, Object>>{
     'resultExample': {'target': {'provider_id':'P','model':'qwen-token-plan/example','source':'catalog'}},
     'notes': 'target 可为 null 以清除默认目标。Provider 稳定 ID 见 config.get。模板级覆盖使用 template.patch 的 imageGenerationModel。',
   },
+  'scene.list': {
+    'required': [],
+    'paramsExample': {},
+    'resultExample': {
+      'scenes': [
+        {'id': 'S', 'name': '开发协作'},
+      ],
+    },
+    'notes': '列出当前环境的场景。共享素材目录使用保留 ID shared。',
+  },
+  'scene.create': {
+    'required': ['name'],
+    'paramsExample': {'name': '开发协作'},
+    'resultExample': {
+      'scene': {'id': 'S', 'name': '开发协作'},
+    },
+    'notes': '创建场景，后续使用返回的 ID。',
+  },
+  'prompt.search': {
+    'required': ['sceneId'],
+    'paramsExample': {'sceneId': 'S', 'query': '验收'},
+    'resultExample': {
+      'items': [
+        {'id': 'R', 'kind': 'role', 'name': '验收员', 'revision': 1},
+      ],
+    },
+    'notes': '按场景检索摘要。要查看共享库，请明确传入 shared。',
+  },
+  'prompt.read': {
+    'required': ['sceneId', 'id', 'revision'],
+    'paramsExample': {'sceneId': 'S', 'id': 'R', 'revision': 1},
+    'resultExample': {
+      'item': {'id': 'R', 'revision': 1, 'body': '复核交付记录。'},
+    },
+    'notes': '读取指定修订的正文。',
+  },
+  'prompt.save': {
+    'required': ['sceneId', 'name', 'kind', 'summary', 'body'],
+    'paramsExample': {
+      'sceneId': 'S',
+      'kind': 'role',
+      'name': '验收员',
+      'summary': '复核交付',
+      'body': '核对证据后给出结论。',
+      'capabilities': ['read_file'],
+    },
+    'resultExample': {
+      'item': {'id': 'R', 'revision': 1},
+    },
+    'notes':
+        '新建时省略 id，修订时同时传 id 与 baseRevision。角色支持 duties、deliverables、capabilities 字符串数组。',
+  },
+  'prompt.archive': {
+    'required': ['sceneId', 'id', 'revision'],
+    'paramsExample': {'sceneId': 'S', 'id': 'R', 'revision': 1},
+    'resultExample': {'ok': true},
+    'notes': '归档后默认搜索不再列出，原修订保留。',
+  },
+  'prompt.publish': {
+    'required': ['sceneId', 'id', 'revision'],
+    'paramsExample': {'sceneId': 'S', 'id': 'R', 'revision': 1},
+    'resultExample': {
+      'item': {'id': 'SH', 'sceneId': 'shared', 'revision': 1},
+    },
+    'notes': '把指定修订作为独立的可复用素材发布到共享库。',
+  },
+  'prompt.preview': {
+    'required': [],
+    'paramsExample': {
+      'promptComposition': {
+        'sceneId': 'S',
+        'role': {'id': 'R', 'revision': 1},
+        'fragments': [],
+      },
+      'systemPrompt': '阅读工件。',
+      'tools': ['read_file'],
+    },
+    'resultExample': {
+      'rendered': '阅读工件。\n\n核对证据后给出结论。',
+      'segments': [
+        {'source': 'system_prompt', 'text': '阅读工件。'},
+        {'source': 'role', 'id': 'R', 'revision': 1, 'sceneId': 'S', 'name': '验收员', 'text': '核对证据后给出结论。'},
+      ],
+      'missingCapabilities': [],
+    },
+    'notes':
+        '预览草稿不落盘。可传 promptComposition、systemPrompt、tools、commonNotes、privateNotes 和 systemPromptAppend。已建群用 groupId 读取群共用说明。',
+  },
+  'prompt.snapshot': {
+    'required': ['sessionId'],
+    'paramsExample': {'sessionId': 'G', 'memberId': 'M'},
+    'resultExample': {
+      'snapshot': {'rendered': '该成员定稿的实际文本', 'segments': []},
+    },
+    'notes': '读取已保存的实例快照。单聊省略 memberId，无快照时返回 null。',
+  },
   'core.ping': {
     'required': [],
     'paramsExample': {},
@@ -158,7 +254,7 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'group': {'id': 'G1', 'ownerMemberId': 'M1'},
     },
     'notes':
-        '至少提供一个要改的字段。ownerMemberId 使用 group.member.add 返回的 member.id。显式 null 取消群主。',
+        '至少提供一个要改的字段。ownerMemberId 使用 group.member.add 返回的 member.id。显式 null 取消群主。commonNotes 为群公告，省略时保留原值，空串清空。',
   },
   'group.send': {
     'required': ['groupId'],

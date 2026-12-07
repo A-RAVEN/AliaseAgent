@@ -574,3 +574,91 @@ it('preserves a missing in-flight call when reopening a partially persisted run'
   fireEvent.click(within(group).getAllByRole('button', { name: /read_file/ }).at(-1)!);
   expect(within(group).getByTestId('tool-input-unavailable')).toBeTruthy();
 });
+describe('群信息和编辑窗口', () => {
+  it('工作路径、公告和名单依次展示，打开公告后可清空，失败保留原内容和草稿', async () => {
+    const request = vi.fn().mockRejectedValueOnce(new Error('保存失败')).mockResolvedValue({});
+    const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
+    update({ group: { ...groupOf([]), commonNotes: '原公告' } });
+    const trigger = screen.getByTestId('group-announcement-open');
+    expect(screen.getByTestId('group-workspace').compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(trigger.compareDocumentPosition(screen.getByTestId('group-members-list')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(trigger);
+    const input = screen.getByRole('textbox', { name: '公告内容' }) as HTMLTextAreaElement;
+    expect(input.value).toBe('原公告');
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('group-announcement-save'));
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '保存失败');
+    expect(input.value).toBe('');
+    expect(trigger.textContent).toBe('原公告');
+    fireEvent.click(screen.getByTestId('group-announcement-save'));
+    await waitFor(() => expect(screen.queryByTestId('group-announcement-dialog')).toBeNull());
+    expect(request).toHaveBeenLastCalledWith('group.update', { groupId: 'g-1', commonNotes: '' });
+  });
+
+  it('公告取消后保留已发布值，重开查看完整公告，保存后从群设置刷新摘要', async () => {
+    const request = vi.fn().mockResolvedValue({});
+    const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
+    const trigger = screen.getByTestId('group-announcement-open');
+    expect(trigger.textContent).toBe('设置群公告');
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByLabelText('公告内容'), { target: { value: '未发布' } });
+    fireEvent.click(within(screen.getByTestId('group-announcement-dialog')).getByText('取消'));
+    expect(request).not.toHaveBeenCalled();
+    expect(trigger.textContent).toBe('设置群公告');
+    const full = '第一行\n第二行\n第三行';
+    update({ group: { ...groupOf([]), commonNotes: full } });
+    fireEvent.click(trigger);
+    const input = screen.getByLabelText('公告内容') as HTMLTextAreaElement;
+    expect(input.value).toBe(full);
+    fireEvent.change(input, { target: { value: '先复核再汇总' } });
+    fireEvent.click(screen.getByTestId('group-announcement-save'));
+    await waitFor(() => expect(screen.queryByTestId('group-announcement-dialog')).toBeNull());
+    expect(request).toHaveBeenCalledWith('group.update', { groupId: 'g-1', commonNotes: '先复核再汇总' });
+    update({ group: { ...groupOf([]), commonNotes: '先复核再汇总' } });
+    expect(trigger.textContent).toBe('先复核再汇总');
+  });
+
+  it('成员模板建议名随选择更新，手填后保留，取消清理草稿和恢复焦点', async () => {
+    const { update } = renderGroup({ members: [] });
+    update({ templates: ['网关', 'Codex'] });
+    const trigger = screen.getByRole('button', { name: '添加成员' });
+    fireEvent.click(trigger);
+    const name = screen.getByLabelText('显示名') as HTMLInputElement;
+    const template = screen.getByLabelText('Agent 模板');
+    expect(name.value).toBe('网关');
+    fireEvent.change(template, { target: { value: 'Codex' } });
+    expect(name.value).toBe('Codex');
+    fireEvent.change(name, { target: { value: '策划' } });
+    fireEvent.change(template, { target: { value: '网关' } });
+    expect(name.value).toBe('策划');
+    fireEvent.keyDown(name, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    fireEvent.click(trigger);
+    expect((screen.getByLabelText('显示名') as HTMLInputElement).value).toBe('网关');
+  });
+
+  it('加人仅提交一次；工具子集与私有说明在失败后可重试', async () => {
+    let resolve!: () => void;
+    const request = vi.fn().mockRejectedValueOnce(new Error('暂时不可用'))
+      .mockImplementationOnce(() => new Promise<void>(done => { resolve = done; }));
+    const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
+    update({ templateSummaries: [{ name: 'general', tools: ['read_file', 'write_file'] }] });
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    fireEvent.click(screen.getByText('配置成员提示词'));
+    fireEvent.change(screen.getByLabelText('本次专属说明'), { target: { value: '只负责核对' } });
+    fireEvent.click(screen.getByText('配置成员工具'));
+    fireEvent.click(screen.getByLabelText('自定义工具子集'));
+    fireEvent.click(screen.getByLabelText('write_file'));
+    const add = screen.getByTestId('member-add');
+    fireEvent.click(add);
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '暂时不可用');
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenLastCalledWith('group.member.add', {
+      groupId: 'g-1', templateName: 'general', name: 'general', overrides: { toolsSubset: ['read_file'] }, privateNotes: '只负责核对',
+    });
+    resolve();
+    await waitFor(() => expect(screen.queryByTestId('member-add-dialog')).toBeNull());
+  });
+});

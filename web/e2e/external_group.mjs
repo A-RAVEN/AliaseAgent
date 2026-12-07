@@ -162,10 +162,11 @@ async function main() {
     await click(page, 'group-create');
     await page.waitForSelector('[data-testid="group-view"]');
     // xl 宽度下成员名单常驻，没有抽屉；窄屏才需要点「成员」。
-    if ((await page.$('[data-testid="group-members"]')) === null) {
+    if (await page.$eval('[data-testid="group-members-toggle"]', node => node.checkVisibility())) {
       await click(page, 'group-members-toggle');
     }
     await page.waitForSelector('[data-testid="group-members"]');
+    await click(page, 'member-add-open');
     await typeInto(page, 'member-name-input', MEMBER_NAME);
     await page.select('[data-testid="member-template-select"]', TEMPLATE);
     await click(page, 'member-add');

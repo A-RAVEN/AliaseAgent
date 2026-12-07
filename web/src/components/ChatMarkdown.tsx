@@ -52,27 +52,32 @@ function label(children: ReactNode, href: string, fallback: string) {
   const value = Array.isArray(children) && children.length === 1 ? children[0] : children;
   return typeof value === 'string' && decode(value).replaceAll('\\', '/') === decode(href).replaceAll('\\', '/') ? fallback : children;
 }
+const MessageScope = createContext<ReferenceScope>({});
+
+function MarkdownLink({href = '', children}: {href?: string; children?: ReactNode}) {
+  const open = useContext(OpenReference);
+  const scope = useContext(MessageScope);
+  if (/^https?:\/\//i.test(href)) {
+    try {
+      const url = new URL(href);
+      return <a href={url.href} target="_blank" rel="noopener noreferrer" title={href}>{label(children, href, url.host)}</a>;
+    } catch { return <>{children}</>; }
+  }
+  const path = decode(href).replaceAll('\\', '/');
+  const filePath = path.replace(/(\.[\w-]+)(?::|#L)[1-9]\d*$/, '$1');
+  if (!path || path.startsWith('#') || path.startsWith('//') ||
+      (/^[a-z][\w+.-]*:/i.test(filePath) && !/^[a-z]:\//i.test(filePath))) return <>{children}</>;
+  return <button className="file-reference" type="button" title={scope.seq == null ? '消息保存后可预览 · ' + path : path}
+    disabled={!open || scope.seq == null} onClick={e => open?.(href, scope, e.currentTarget)}>
+    <FileText size={14} aria-hidden="true"/>{label(children, href, path.split('/').at(-1) || path)}</button>;
+}
+
 export function ChatMarkdown({text, scope = {}, components, rehypePlugins}: {
   text: string; scope?: ReferenceScope; components?: Options['components']; rehypePlugins?: Options['rehypePlugins'];
 }) {
-  const open = useContext(OpenReference);
-  return <div className="markdown-body chat-markdown"><ReactMarkdown
+  return <MessageScope.Provider value={scope}><div className="markdown-body chat-markdown"><ReactMarkdown
     remarkPlugins={[() => (tree: Root) => detectBareReferences(tree, text)]}
     rehypePlugins={rehypePlugins} urlTransform={(url, key) => key === 'href' ? url : ''}
     components={{img: ({alt}) => <span>{alt}</span>, ...components,
-      a: ({href = '', children}) => {
-        if (/^https?:\/\//i.test(href)) {
-          try {
-            const url = new URL(href);
-            return <a href={url.href} target="_blank" rel="noopener noreferrer" title={href}>{label(children, href, url.host)}</a>;
-          } catch { return <>{children}</>; }
-        }
-        const path = decode(href).replaceAll('\\', '/');
-        const filePath = path.replace(/(\.[\w-]+)(?::|#L)[1-9]\d*$/, '$1');
-        if (!path || path.startsWith('#') || path.startsWith('//') ||
-            (/^[a-z][\w+.-]*:/i.test(filePath) && !/^[a-z]:\//i.test(filePath))) return <>{children}</>;
-        return <button className="file-reference" type="button" title={scope.seq == null ? '消息保存后可预览 · ' + path : path}
-          disabled={!open || scope.seq == null} onClick={e => open?.(href, scope, e.currentTarget)}>
-          <FileText size={14} aria-hidden="true"/>{label(children, href, path.split('/').at(-1) || path)}</button>;
-      }}}>{text}</ReactMarkdown></div>;
+      a: MarkdownLink}}>{text}</ReactMarkdown></div></MessageScope.Provider>;
 }

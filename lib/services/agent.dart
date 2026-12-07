@@ -340,6 +340,7 @@ class Agent implements AgentRunner {
   /// 返回当前未移除成员的显示名（加入顺序）。每次 `_callModel` 装配系统提示词时调用，
   /// 所以成员增减下一轮就生效，不做实例级缓存。单会话为 null。
   final Future<List<String>> Function()? groupRosterProvider;
+  final Future<String> Function()? groupSystemPrompt;
 
   /// 实例级覆盖层（单会话来自 `sessions.overrides_json`，成员来自成员行）。
   ///
@@ -436,6 +437,7 @@ class Agent implements AgentRunner {
     this.member,
     this.viewLoader,
     this.groupRosterProvider,
+    this.groupSystemPrompt,
     this.overrides,
     this.overridesLookup,
     required this.agentTypeName,
@@ -1485,7 +1487,7 @@ class Agent implements AgentRunner {
       // 下一轮系统提示词就更新；已移除成员不进名单（历史归属仍保留）。
       final rosterSection = await _groupRosterSection();
       final systemPromptBuffer = StringBuffer()
-        ..write(config.systemPrompt);
+        ..write(await groupSystemPrompt?.call() ?? config.systemPrompt);
       if (rosterSection != null) {
         systemPromptBuffer
           ..write('\n\n')

@@ -23,6 +23,7 @@ export interface SessionListProps {
   onSelect: (sessionId: string) => void;
   /** 新建会话（核心 `session.create`）。 */
   onCreate: () => void;
+  onConfigureCreate?: () => void;
   /** 新建组（核心 `group.create`）；不传 = 不显示入口。 */
   onCreateGroup?: () => void;
   /** 重命名（核心 `session.rename`）；页面负责继续拼 `session.title`。 */
@@ -38,6 +39,7 @@ export function SessionList({
   currentSessionId,
   onSelect,
   onCreate,
+  onConfigureCreate,
   onCreateGroup,
   onRename,
   onDelete,
@@ -77,6 +79,8 @@ export function SessionList({
       <div className="flex items-center justify-between px-3 py-2">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">会话</h2>
         <div className="flex items-center gap-1">
+          {onConfigureCreate && <button type="button" disabled={disabled} onClick={onConfigureCreate}
+            className="rounded-card border border-line px-1 py-1 text-xs text-muted disabled:opacity-40">配置新建</button>}
           {onCreateGroup && (
             <button
               type="button"

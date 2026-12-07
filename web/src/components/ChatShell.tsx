@@ -1,3 +1,4 @@
+import { PanelSeparator } from './PanelSeparator';
 // 应用壳层（change `group-chat-layout` 任务 1.1 / design D1；R.6 主地标）。
 //
 // 只做布局，不持有数据：左列常驻会话列表、右列主区；管理页（Provider / 模板）
@@ -22,11 +23,12 @@ export function ChatShell({ sidebar, sidebarFooter = null, overlay = null, child
     <div className="flex h-full min-h-0 bg-bg text-fg">
       <aside
         data-testid="session-sidebar"
-        className="flex w-56 shrink-0 flex-col border-r border-line bg-surface"
+        className="session-sidebar flex w-56 shrink-0 flex-col border-r border-line bg-surface"
       >
         <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
         {sidebarFooter}
       </aside>
+      <PanelSeparator panel="sessions" />
       <main
         data-testid="main-area"
         className="relative flex min-w-0 flex-1 flex-col"

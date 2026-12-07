@@ -48,11 +48,13 @@ class ExternalHarnessConfig {
     required this.model,
     required this.systemPrompt,
     this.thinkingEffort,
+    this.preserveSystemPrompt = false,
     this.acceptsImages = false,
   });
 
   final String model;
   final String systemPrompt;
+  final bool preserveSystemPrompt;
   final bool acceptsImages;
   final String? thinkingEffort;
 }
@@ -71,6 +73,7 @@ class ExternalHarnessRunner implements AgentRunner {
     required this.messageRepo,
     required this.host,
     this.member,
+    this.groupAnnouncement,
     this.mcpInjection,
     this.bridgeRegistry,
     this.routeBridgeRegistry,
@@ -92,6 +95,8 @@ class ExternalHarnessRunner implements AgentRunner {
 
   @override
   final GroupMemberContext? member;
+
+  final Future<String?> Function()? groupAnnouncement;
 
   final ExternalHarnessConfig config;
   final ProviderConfig provider;
@@ -371,7 +376,12 @@ class ExternalHarnessRunner implements AgentRunner {
   Future<void> _cancelRound(
       AppServerConnection connection, String threadId, String turnId) async {
     try {
-      final adapter = CodexAdapter(client: connection, label: _label);
+      final adapter = CodexAdapter(
+          client: connection,
+          label: _label,
+          groupAnnouncement: groupAnnouncement,
+          memberName: member?.displayName,
+        );
       final canceller = ExternalTurnCanceller(
         adapter: adapter,
         manager: host,
@@ -532,7 +542,12 @@ class ExternalHarnessRunner implements AgentRunner {
       }
       final connectionChanged = !identical(_connection, connection);
       _connection = connection;
-      final adapter = CodexAdapter(client: connection, label: _label);
+      final adapter = CodexAdapter(
+        client: connection,
+        label: _label,
+        groupAnnouncement: groupAnnouncement,
+        memberName: member?.displayName,
+      );
 
       final thread = await ExternalThreadKeeper(
         adapter: adapter,
@@ -614,7 +629,6 @@ class ExternalHarnessRunner implements AgentRunner {
           connection: connection,
           writer: writer,
           plan: plan,
-          developerInstructions: developerInstructions,
         );
       } finally {
         if (_cancelRequested) {
@@ -650,7 +664,6 @@ class ExternalHarnessRunner implements AgentRunner {
     required AppServerConnection connection,
     required ExternalHistoryWriter writer,
     required ExternalTurnPlan plan,
-    required String developerInstructions,
   }) async {
     if (_cancelRequested) return _cancelledAfterReclaim();
     final pump = ExternalTurnEventPump(
@@ -921,9 +934,10 @@ class ExternalHarnessRunner implements AgentRunner {
   // ---------------------------------------------------------------------------
 
   String get _developerInstructions {
-    final parts = <String>[
-      if (config.systemPrompt.trim().isNotEmpty) config.systemPrompt.trim(),
-    ];
+    final applicationPrompt = config.preserveSystemPrompt
+        ? config.systemPrompt
+        : config.systemPrompt.trim();
+    final parts = <String>[if (applicationPrompt.isNotEmpty) applicationPrompt];
     final groupMember = member;
     if (groupMember != null) {
       // 与内置同一套身份锚 / 角色纪律；模板名不进模型可见处。

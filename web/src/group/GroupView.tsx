@@ -1,3 +1,4 @@
+import { PanelSeparator } from '../components/PanelSeparator';
 // 群视图（change `agent-group-chat` 任务 8.3~8.7；change `group-chat-layout` 2.1~2.5 布局重构）。
 //
 // 真实应用里的组屏幕：**两行头部 + `[群聊 | 成员视图]` 双标签**。
@@ -9,6 +10,8 @@
 // message.query / group.view），动作直接走 `group.*` RPC 再让 App 重拉。
 import { ReferencePreview } from '../components/ReferencePreview';
 import { ChatMarkdown } from '../components/ChatMarkdown';
+import { AddMemberDialog, AnnouncementEditor } from './GroupEditors';
+import { SavedPrompt } from '../components/PromptLibrary';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 
@@ -77,6 +80,7 @@ function fallbackAvatar(seed: string): AvatarData {
 }
 
 export interface GroupViewProps {
+  templateSummaries?: import('../protocol').TemplateSummary[];
   client: CoreClient;
   group: GroupSummary;
   members: GroupMemberSummary[];
@@ -132,6 +136,7 @@ export function GroupView({
   templates,
   thinkingEfforts,
   toolNames,
+  templateSummaries,
   streamingMembers,
   chain,
   chainCompletedTick,
@@ -145,17 +150,21 @@ export function GroupView({
   memberAvatars = {},
   userAvatar = fallbackAvatar(''),
 }: GroupViewProps) {
-  const [newName, setNewName] = useState('');
-  const [newTemplate, setNewTemplate] = useState(templates[0] ?? 'general');
+  const [editor, setEditor] = useState<'member' | 'announcement' | null>(null);
+  const editorTrigger = useRef<HTMLElement | null>(null);
+  function openEditor(kind: 'member' | 'announcement', trigger: HTMLElement) {
+    editorTrigger.current = trigger;
+    setEditor(kind);
+  }
+  function closeEditor() {
+    setEditor(null);
+    requestAnimationFrame(() => editorTrigger.current?.focus());
+  }
   const [speaker, setSpeaker] = useState<string>('');
   const [draft, setDraft] = useState('');
   const [expandedPrivateGroups, setExpandedPrivateGroups] = useState<Record<string, boolean>>({});
   const [expandedPrivateTools, setExpandedPrivateTools] = useState<Record<string, boolean>>({});
   const publicRows = useMemo(() => groupTimelineRows(timeline, activities ?? []), [timeline, activities]);
-  // 空群引导（change `improve-chat-tool-experience` 4.2）：按钮直接聚焦加入成员的
-  // 「显示名」输入框。非 xl 的成员名单是抽屉，先打开再聚焦。
-  const addNameInputRef = useRef<HTMLInputElement | null>(null);
-  const [focusAddNameNonce, setFocusAddNameNonce] = useState(0);
   const sendingRef = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [subset, setSubset] = useState<Record<string, string[]>>({});
@@ -223,11 +232,6 @@ export function GroupView({
   const membersScrollRef = useRef(0);
 
   const activeMembers = members.filter((member) => member.removedAt === null);
-  /** 空群「添加第一位成员」：打开成员名单并聚焦「显示名」输入框。 */
-  const focusFirstMember = () => {
-    setMembersOpen(true);
-    setFocusAddNameNonce((nonce) => nonce + 1);
-  };
   const chainRunning = chainIsRunning({
     busy: group.busy,
     chainStatus: chain?.status ?? null,
@@ -419,28 +423,6 @@ export function GroupView({
     }
   };
 
-  const addMember = async () => {
-    const name = newName.trim();
-    if (!name) {
-      onError('成员名不能为空');
-      return;
-    }
-    setBusy(true);
-    try {
-      await client.request('group.member.add', {
-        groupId: group.id,
-        name,
-        templateName: newTemplate,
-      });
-      setNewName('');
-      await onReload();
-    } catch (error) {
-      onError(`加入成员失败：${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const beginEdit = (member: GroupMemberSummary) => {
     setEditing(member.id);
     setSubset((previous) => ({
@@ -593,12 +575,6 @@ export function GroupView({
     // `closeMembersDrawer` 每帧重建，但它只读写 ref / setter；跟随 membersOpen 订阅即可。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [membersOpen]);
-
-  // 空群引导的聚焦放在抽屉「焦点进入」之后：否则后者会把焦点从显示名输入框抢到侧栏。
-  useEffect(() => {
-    if (focusAddNameNonce === 0) return;
-    addNameInputRef.current?.focus();
-  }, [focusAddNameNonce]);
 
   const tab = panelState.tab;
   const selectedMemberId = panelState.memberId;
@@ -954,7 +930,7 @@ export function GroupView({
                   <button
                     type="button"
                     data-testid="empty-group-add-member"
-                    onClick={focusFirstMember}
+                    onClick={e => openEditor('member', e.currentTarget)}
                     className="mt-3 rounded-card border border-accent px-3 py-2 text-sm font-semibold text-accent"
                   >
                     添加第一位成员
@@ -1088,6 +1064,7 @@ export function GroupView({
             className="absolute inset-0 z-10 bg-bg/60 xl:hidden"
           />
         )}
+        <PanelSeparator panel="members" />
         <aside
           ref={membersPanelRef}
           id="group-members"
@@ -1134,8 +1111,18 @@ export function GroupView({
               {workspaceLabel(group.workspace)}
             </p>
           </div>
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">成员</h2>
+          <section className="mb-3 rounded-card border border-line bg-bg/40 p-2">
+            <h2 className="text-xs font-semibold text-muted">群公告</h2>
+            <button type="button" data-testid="group-announcement-open" onClick={e => openEditor('announcement', e.currentTarget)}
+              className="mt-1 block w-full text-left text-sm hover:text-accent">
+              <span className="line-clamp-2 whitespace-pre-wrap break-words">{group.commonNotes || '设置群公告'}</span>
+            </button>
+          </section>
+          <div className="mb-2 flex items-center gap-2">
+            <h2 className="mr-auto text-xs font-semibold text-muted">成员（{activeMembers.length}）</h2>
+            <button type="button" aria-label="添加成员" title="添加成员" data-testid="member-add-open"
+              className="h-7 w-7 rounded-card border border-line hover:text-accent"
+              onClick={e => openEditor('member', e.currentTarget)}>＋</button>
             <button
               type="button"
               data-testid="group-members-close"
@@ -1426,38 +1413,6 @@ export function GroupView({
             })}
           </ul>
 
-          <div className="mt-4 space-y-1 border-t border-line pt-3 text-xs">
-            <h2 className="font-semibold uppercase tracking-wide text-muted">加入成员</h2>
-            <input
-              ref={addNameInputRef}
-              data-testid="member-name-input"
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-              placeholder="显示名"
-              className="h-7 w-full rounded-card border border-line bg-bg px-2"
-            />
-            <select
-              data-testid="member-template-select"
-              value={newTemplate}
-              onChange={(event) => setNewTemplate(event.target.value)}
-              className="h-7 w-full rounded-card border border-line bg-bg px-1"
-            >
-              {templates.map((template) => (
-                <option key={template} value={template}>
-                  {template}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              data-testid="member-add"
-              disabled={busy}
-              onClick={() => void addMember()}
-              className="w-full rounded-card border border-accent px-2 py-1 text-accent disabled:opacity-40"
-            >
-              加入
-            </button>
-          </div>
         </aside>
       </div>
 
@@ -1517,6 +1472,7 @@ export function GroupView({
 
         {tab === 'members' && selectedMember && (
           <>
+            <SavedPrompt key={selectedMember.id} client={client} sessionId={group.id} memberId={selectedMember.id} />
             {timeline.some(item => item.author === selectedMember.id && item.seq !== null) && (
               <section className="mt-4 space-y-2" aria-label="公开发言">
                 <h2 className="text-xs font-semibold text-muted">公开发言</h2>
@@ -1647,6 +1603,13 @@ export function GroupView({
 
       {/* 文件夹选择对话框（返工 12.6）：模态、`z-50` 盖住本视图顶栏（z-30）与管理页
           覆盖层（z-40）；确认走 `group.setWorkspace`（传播到所有在册成员）。 */}
+      {editor === 'member' && <AddMemberDialog client={client} groupId={group.id} commonNotes={group.commonNotes}
+        templates={templates} summaries={templateSummaries} onSaved={() => void onReload()} onClose={closeEditor} />}
+      {editor === 'announcement' && <AnnouncementEditor value={group.commonNotes ?? ''} onClose={closeEditor}
+        onSave={async commonNotes => {
+          await client.request('group.update', { groupId: group.id, commonNotes });
+          await onReload();
+        }} />}
       {workspacePickerOpen && (
         <FolderPickerDialog
           title="选择群工作路径"

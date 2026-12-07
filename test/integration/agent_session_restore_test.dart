@@ -1,3 +1,4 @@
+import 'package:sqflite_common/sqflite.dart' show DatabaseExecutor;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alias_agent/main.dart';
@@ -288,20 +289,31 @@ void main() {
 /// 只用于验证 `SessionRepository.create` 的缺省 agentType（与生产实现同义）。
 class _FakeCreateSessionRepository implements SessionRepository {
   @override
-  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace, bool parallelEnabled = true, String? ownerMemberId}) async =>
-      Session(
-        id: 'new-default',
-        title: title ?? 'New Chat',
-        agentType: agentType ?? 'general',
-        parentSessionId: parentSessionId,
-        createdAt: 1,
-        updatedAt: 1,
-        reactionsEnabled: reactionsEnabled,
-        maxRounds: maxRounds,
-        workspace: workspace,
-        parallelEnabled: parallelEnabled,
-        ownerMemberId: ownerMemberId,
-      );
+  Future<Session> create({
+    String? title,
+    String? agentType,
+    String? parentSessionId,
+    String kind = Session.kindSingle,
+    String? overridesJson,
+    bool reactionsEnabled = true,
+    int? maxRounds,
+    String? workspace,
+    bool parallelEnabled = true,
+    String? ownerMemberId,
+    Future<void> Function(DatabaseExecutor, Session)? onInsert,
+  }) async => Session(
+    id: 'new-default',
+    title: title ?? 'New Chat',
+    agentType: agentType ?? 'general',
+    parentSessionId: parentSessionId,
+    createdAt: 1,
+    updatedAt: 1,
+    reactionsEnabled: reactionsEnabled,
+    maxRounds: maxRounds,
+    workspace: workspace,
+    parallelEnabled: parallelEnabled,
+    ownerMemberId: ownerMemberId,
+  );
 
   @override
   Future<void> updateOverrides(String id, String? json) async {}

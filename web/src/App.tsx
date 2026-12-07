@@ -48,6 +48,7 @@ import {
 } from './group/model';
 import { workspaceMode } from './layout/model';
 import { ProvidersPage } from './components/ProvidersPage';
+import { ConfiguredCreation, SavedPrompt } from './components/PromptLibrary';
 import { TemplatesPage } from './components/TemplatesPage';
 import { Wizard } from './components/Wizard';
 import { parseAgentSwitchError, type AgentSwitchFailure } from './manage/logic';
@@ -169,7 +170,7 @@ export default function App() {
   const [browserScreenshotIntervalMs, setBrowserScreenshotIntervalMs] =
     useState<number | null>(null);
   const [templateSummaries, setTemplateSummaries] = useState<TemplateSummary[]>([]);
-  const [panel, setPanel] = useState<'providers' | 'templates' | null>(null);
+  const [panel, setPanel] = useState<'providers' | 'templates' | 'configure-create' | null>(null);
   const [configMissing, setConfigMissing] = useState(false);
   // 群视图状态（change `agent-group-chat`）：组成员、**原始消息列表**（分页的单一来源）、
   // 成员快照。时间线与成员视图由 `splitGroupMessages` 从同一份列表派生 —— 上翻补页时
@@ -1127,20 +1128,21 @@ export default function App() {
     return () => window.removeEventListener('focus', refreshLists);
   }, [status, reloadSessions, loadTemplates]);
 
-  const createSession = async () => {
-    if (creatingSessionRef.current) return;
+  const createSession = async (params: Record<string, unknown> = {}, configured = false) => {
+    if (creatingSessionRef.current) return false;
     creatingSessionRef.current = true;
     setCreatingSession(true);
     setError(null);
     setSwitchFailure(null);
-    setPanel(null);
+    if (!configured) setPanel(null);
     try {
       let created: SessionResult;
       try {
-        created = await client.request<SessionResult>('session.create', {});
+        created = await client.request<SessionResult>('session.create', params);
       } catch (createError: unknown) {
+        if (configured) throw createError;
         setError(`新建会话失败：${errorText(createError)}`);
-        return;
+        return false;
       }
       // 列表刷新单独报错（R.1）：session.list 挂了不影响激活新会话。
       let listError: string | null = null;
@@ -1151,6 +1153,7 @@ export default function App() {
       }
       await activateSession(created.session);
       if (listError !== null) setError(listError);
+      return true;
     } finally {
       creatingSessionRef.current = false;
       setCreatingSession(false);
@@ -1158,16 +1161,17 @@ export default function App() {
   };
 
   /** 新建组（会话列表的「＋ 组」入口）。 */
-  const createGroup = async () => {
+  const createGroup = async (params: Record<string, unknown> = {}, configured = false) => {
     setError(null);
     setSwitchFailure(null);
-    setPanel(null);
+    if (!configured) setPanel(null);
     let created: { group: Session };
     try {
-      created = await client.request<{ group: Session }>('group.create', {});
+      created = await client.request<{ group: Session }>('group.create', params);
     } catch (createError: unknown) {
+      if (configured) throw createError;
       setError(`新建组失败：${errorText(createError)}`);
-      return;
+      return false;
     }
     let listError: string | null = null;
     try {
@@ -1177,6 +1181,7 @@ export default function App() {
     }
     await activateSession(created.group);
     if (listError !== null) setError(listError);
+    return true;
   };
 
   const renameSession = async (sessionId: string, title: string) => {
@@ -1278,6 +1283,9 @@ export default function App() {
         sessionId,
         templateName,
       });
+      if (result.promptSnapshotRetained) {
+        setNotice('已切换执行模板。当前会话继续使用创建时保存的提示词。');
+      }
       setSessions((previous) =>
         previous.map((session) =>
           session.id === sessionId ? { ...session, agentType: result.agentType } : session,
@@ -1386,6 +1394,7 @@ export default function App() {
           currentSessionId={currentSessionId}
           onSelect={(sessionId) => void selectSession(sessionId)}
           onCreate={() => void createSession()}
+          onConfigureCreate={() => setPanel('configure-create')}
           onCreateGroup={() => void createGroup()}
           onRename={(sessionId, title) => void renameSession(sessionId, title)}
           onDelete={(session) => void deleteSession(session)}
@@ -1416,7 +1425,11 @@ export default function App() {
         </>
       }
       overlay={
-        panel === 'providers' ? (
+        panel === 'configure-create' ? (
+          <ConfiguredCreation client={client} templates={templateSummaries}
+            onClose={() => setPanel(null)}
+            onCreate={(kind, params) => kind === 'single' ? createSession(params, true) : createGroup(params, true)} />
+        ) : panel === 'providers' ? (
           <ProvidersPage
             client={client}
             onClose={() => setPanel(null)}
@@ -1459,6 +1472,7 @@ export default function App() {
             onLoadEarlier={() => void loadGroupEarlier()}
             snapshots={groupSnapshots}
             templates={templates}
+            templateSummaries={templateSummaries}
             thinkingEfforts={groupEfforts}
             toolNames={groupToolNames}
             streamingMembers={groupStreamingMembers}
@@ -1483,6 +1497,9 @@ export default function App() {
         <ChatScreen
           status={status}
           sessionTitle={currentSession?.title ?? null}
+          savedPrompt={mode === 'chat' && currentSessionId !== null
+            ? <SavedPrompt key={currentSessionId} client={client} sessionId={currentSessionId} />
+            : null}
           sessionSelected={mode === 'chat'}
           composerDisabled={creatingSession}
           view={view}

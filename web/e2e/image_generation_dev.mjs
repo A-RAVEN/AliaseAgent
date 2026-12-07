@@ -89,6 +89,7 @@ async function group() {
   await shown(id('group-view'));
   if (await page.$eval(id('group-members-toggle'),e=>e.getClientRects().length>0)) await click(id('group-members-toggle'));
   for (const [name,template] of [['主编','general'],['美术',external]]) {
+    await click(id('member-add-open'));
     await fill(id('member-name-input'), name);
     await select(id('member-template-select'),template);
     await click(id('member-add'));

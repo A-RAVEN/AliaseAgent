@@ -58,6 +58,7 @@ try {
     await click(name);
     return (await page.waitForSelector('iframe.preview-html')).contentFrame();
   };
+  await page.setViewport({width:1400,height:850});
   await page.goto(fixture);
   const probePort = endpoint.address().port;
   for (const host of ['127.0.0.1', 'localhost']) {
@@ -97,6 +98,17 @@ try {
   assert.equal(await frame.$eval('h1', node => getComputedStyle(node).color), 'rgb(255, 0, 0)');
   assert.equal(await frame.$eval('#result', node => node.dataset.capabilities), 'undefined,undefined,undefined,undefined');
   await frame.select('#month', '2');
+  await waitForMonth(2);
+  const separator = await page.$('[data-testid="resize-preview"]');
+  const bounds = await separator.boundingBox();
+  const oldWidth = await page.$eval('.reference-preview', el => el.offsetWidth);
+  const x = bounds.x + bounds.width / 2;
+  await page.mouse.move(x, 200);
+  await page.mouse.down();
+  await page.mouse.move(x + 120, 300, {steps:4});
+  await page.mouse.up();
+  assert.equal(await page.$eval('.reference-preview', el => el.offsetWidth), oldWidth - 120);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.panelDragging), undefined);
   await waitForMonth(2);
   assert.equal(await frame.$eval('#bar', node => node.getAttribute('width')), '60');
   assert.deepEqual(await frame.$eval('canvas', node => [...node.getContext('2d').getImageData(0, 0, 1, 1).data]), [255, 0, 0, 255]);

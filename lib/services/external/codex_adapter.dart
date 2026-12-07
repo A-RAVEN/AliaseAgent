@@ -10,7 +10,15 @@ import 'app_server_client.dart';
 
 /// Codex App Server 适配器（无状态；进程/客户端生命归 process manager + runner）。
 class CodexAdapter {
-  const CodexAdapter({required this.client, required this.label});
+  const CodexAdapter({
+    required this.client,
+    required this.label,
+    this.groupAnnouncement,
+    this.memberName,
+  });
+
+  final Future<String?> Function()? groupAnnouncement;
+  final String? memberName;
 
   final AppServerConnection client;
 
@@ -109,18 +117,34 @@ class CodexAdapter {
     String? effort,
     String? cwd,
   }) async {
-    final result = await client.request(
-      'turn/start',
-      params: {
-        'threadId': threadId,
-        'input': [
-          {'type': 'text', 'text': text},
-        ],
-        if (model != null && model.isNotEmpty) 'model': model,
-        if (effort != null && effort.isNotEmpty) 'effort': effort,
-        if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
-      },
-    );
+    final readAnnouncement = groupAnnouncement;
+    late Map<String, dynamic> result;
+    try {
+      final announcement = await readAnnouncement?.call();
+      result = await client.request(
+        'turn/start',
+        params: {
+          'threadId': threadId,
+          'input': [
+            {'type': 'text', 'text': text},
+          ],
+          if (model != null && model.isNotEmpty) 'model': model,
+          if (effort != null && effort.isNotEmpty) 'effort': effort,
+          if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
+          if (readAnnouncement != null) 'additionalContext': {
+            'aliasagent_group_announcement': {
+              'kind': 'application',
+              'value': announcement == null || announcement.isEmpty
+                  ? '本群当前没有群公告。此前群公告的要求均已撤销。成员自己的角色和私有说明继续有效。'
+                  : '这是本群当前的群公告，取代全部旧版群公告。\n$announcement',
+            },
+          },
+        },
+      );
+    } catch (e) {
+      if (readAnnouncement == null) rethrow;
+      throw StateError('${memberName ?? label} 无法以当前群公告开始 Codex turn，可在原群重试：$e');
+    }
     final turnId = _requireTurnId(result, 'turn/start');
     debugPrint('[AliasAgent] external($label) turn 已开始：$turnId'
         '（thread=$threadId，model=${model ?? '(thread 默认)'}，'

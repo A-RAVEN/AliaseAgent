@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:path/path.dart' as p;
 
 import 'context_snapshot.dart';
+import 'database_service.dart';
 import '../models/agent_type_config.dart';
 import '../models/group_member.dart';
 import '../models/instance_overrides.dart';
@@ -32,6 +33,7 @@ import 'group_router.dart';
 import 'group_view_loader.dart';
 import 'logging.dart';
 import 'message_repository.dart';
+import 'scenario_prompt_service.dart';
 import 'session_repository.dart';
 import 'sidecar_bridge.dart';
 import 'summary_node_repository.dart';
@@ -511,14 +513,14 @@ class GroupService {
     bool? reactionsEnabled,
     int? maxRounds,
     bool? parallelEnabled,
+    String? commonNotes,
   }) async {
     // 先校验再建行：非法路径不许留下半个组（没有会话行、没有上下文）。
     final setting = stripWorkspaceInput(workspace ?? '');
     if (setting.isNotEmpty) {
       final problem = workspaceProblem(setting);
       if (problem != null) {
-        throw GroupException(
-            'invalid_workspace', '建组的工作路径被拒绝：$problem');
+        throw GroupException('invalid_workspace', '建组的工作路径被拒绝：$problem');
       }
     }
     final session = await sessionRepo.create(
@@ -528,6 +530,13 @@ class GroupService {
       maxRounds: maxRounds,
       workspace: setting.isEmpty ? null : setting,
       parallelEnabled: parallelEnabled ?? true,
+      onInsert: commonNotes == null
+          ? null
+          : (txn, session) => const ScenarioPromptService().writeCommonNotes(
+              txn,
+              session.id,
+              commonNotes,
+            ),
     );
     await ensureGroupContext(session.id, workspace: setting);
     final reread = await sessionRepo.get(session.id);
@@ -616,26 +625,65 @@ class GroupService {
     required String name,
     required String templateName,
     AgentInstanceOverrides? overrides,
+    Map<String, dynamic>? promptComposition,
+    bool replacePromptComposition = false,
+    String? commonNotes,
+    String? privateNotes,
   }) async {
     await requireGroup(groupId);
     final AgentTypeConfig? template = templates.lookup(templateName);
     if (template == null) {
-      throw GroupException('template_not_found',
-          'Agent 模板 "$templateName" 不存在：拒绝加入成员（不会退回 general）');
+      throw GroupException(
+        'template_not_found',
+        'Agent 模板 "$templateName" 不存在：拒绝加入成员（不会退回 general）',
+      );
     }
     if (overrides != null && !overrides.isEmpty) {
       try {
         overrides.validateForSave(
-            template: template, knownTools: knownToolNames);
+          template: template,
+          knownTools: knownToolNames,
+          skipEffortValidation: factory.templateUsesExternalProvider(
+            templateName,
+          ),
+        );
       } on AgentOverridesException catch (e) {
         throw GroupException('invalid_overrides', '$e');
       }
     }
+    const library = ScenarioPromptService();
+    final composition = replacePromptComposition
+        ? promptComposition
+        : promptComposition ?? template.promptComposition;
+    final memberNotes =
+        await library.commonNotesForMember(groupId, commonNotes) ?? '';
+    final snapshot =
+        composition != null ||
+            memberNotes.isNotEmpty ||
+            (privateNotes?.trim().isNotEmpty ?? false)
+        ? await library.preview({
+            'promptComposition': composition,
+            'systemPrompt': template.systemPrompt,
+            'tools':
+                overrides?.effectiveTools(template.tools) ?? template.tools,
+            'commonNotes': memberNotes,
+            'privateNotes': privateNotes,
+            'systemPromptAppend': overrides?.systemPromptAppend,
+          })
+        : null;
     final member = await memberRepo.add(
       groupId: groupId,
       name: name,
       templateName: templateName,
       overridesJson: overrides?.toJsonString(),
+      onInsert: snapshot == null
+          ? null
+          : (txn, member) => library.writeSnapshot(
+              txn,
+              sessionId: groupId,
+              memberId: member.id,
+              snapshot: snapshot,
+            ),
     );
     try {
       await ensureMemberAgent(member);
@@ -935,14 +983,19 @@ class GroupService {
     bool setParallelEnabled = false,
     String? ownerMemberId,
     bool setOwnerMemberId = false,
+    String? commonNotes,
   }) async {
-    await requireGroup(groupId);
+    final group = await requireGroup(groupId);
     if (reactionsEnabled == null &&
         !setMaxRounds &&
         !setParallelEnabled &&
         !setOwnerMemberId) {
+      if (commonNotes != null) {
+        await const ScenarioPromptService().writeCommonNotes(await DatabaseService.database, groupId, commonNotes);
+        return group;
+      }
       throw const GroupException('invalid_params',
-          'group.update 至少要给一个字段（reactionsEnabled / maxRounds / parallelEnabled / ownerMemberId）');
+          'group.update 至少要给一个字段（reactionsEnabled / maxRounds / parallelEnabled / ownerMemberId / commonNotes）');
     }
     if (setMaxRounds && !isValidMaxReactionRounds(maxRounds)) {
       throw GroupException(
@@ -973,6 +1026,27 @@ class GroupService {
                   '组设置未改动');
         }
       }
+    }
+    if (commonNotes != null) {
+      // A request can edit the announcement and routing settings together.
+      // Keep their validation and commit atomic if saving either value fails.
+      final db = await DatabaseService.database;
+      await db.transaction((txn) async {
+        final requireOwner = setOwnerMemberId && ownerMemberId != null;
+        final changed = await txn.update('sessions', {
+          if (setOwnerMemberId) 'owner_member_id': ownerMemberId,
+          if (reactionsEnabled != null) 'reactions_enabled': reactionsEnabled ? 1 : 0,
+          if (setMaxRounds) 'max_reaction_rounds': maxRounds,
+          if (setParallelEnabled) 'parallel_enabled': parallelEnabled == true ? 1 : 0,
+        }, where: requireOwner
+            ? 'id = ? AND EXISTS (SELECT 1 FROM group_members WHERE id = ? AND group_session_id = ? AND removed_at IS NULL)'
+            : 'id = ?', whereArgs: [groupId, if (requireOwner) ...[ownerMemberId, groupId]]);
+        if (changed != 1) throw const GroupException('invalid_owner_member', '群或指定的群主已失效，请刷新后重试');
+        await const ScenarioPromptService().writeCommonNotes(txn, groupId, commonNotes);
+      });
+      return requireGroup(groupId);
+    }
+    if (setOwnerMemberId) {
       final written = await sessionRepo.updateOwnerMember(groupId, ownerMemberId);
       if (written != 1) {
         // 原子条件写入未命中：校验通过但写入时目标已被移除（并发软删），或会话行消失。

@@ -2157,7 +2157,8 @@ await run('8.4 操作面：加两个成员、编辑覆盖层（生效可核）�
     await page.waitForSelector('[data-testid="group-view"]', { timeout: 15000 });
 
     for (const name of ['甲', '乙']) {
-      await page.type('[data-testid="member-name-input"]', name);
+      await clickByTestId(page, 'member-add-open');
+      await page.locator('[data-testid="member-name-input"]').fill(name);
       await clickByTestId(page, 'member-add');
       await page.waitForFunction(
         (label) =>
@@ -2494,7 +2495,7 @@ await run('8.7 布局：1280 宽与窄屏不重叠/不溢出 + 成员名单右�
       // 在 720 的测法由 2.4「先开抽屉再量」，这里 720 只量常驻控件。
       const controlSelector =
         width >= 1280
-          ? '[data-testid="group-send"], [data-testid="member-add"], [data-testid="speaker-select"]'
+          ? '[data-testid="group-send"], [data-testid="member-add-open"], [data-testid="speaker-select"]'
           : '[data-testid="group-send"], [data-testid="speaker-select"]';
       const tooSmall = await page.evaluate((selector) =>
         [...document.querySelectorAll(selector)].some(
@@ -3427,7 +3428,7 @@ await run('2.4 窄屏抽屉、头部流式成员名与 aria', async () => {
     const opened = await page.evaluate(() => {
       const members = document.querySelector('[data-testid="group-members"]');
       const toggle = document.querySelector('[data-testid="group-members-toggle"]');
-      const add = document.querySelector('[data-testid="member-add"]');
+      const add = document.querySelector('[data-testid="member-add-open"]');
       return {
         id: members?.id ?? null,
         expanded: toggle?.getAttribute('aria-expanded') ?? null,
@@ -3474,7 +3475,7 @@ await run('2.4 窄屏抽屉、头部流式成员名与 aria', async () => {
         document.querySelector('[data-testid="group-members-toggle"]')?.getBoundingClientRect()
           .width ?? 0,
       memberAddHeight:
-        document.querySelector('[data-testid="member-add"]')?.getBoundingClientRect().height ?? 0,
+        document.querySelector('[data-testid="member-add-open"]')?.getBoundingClientRect().height ?? 0,
       overflow: document.documentElement.scrollWidth <= window.innerWidth + 1,
     }));
     obs('1280px 成员名单', state);

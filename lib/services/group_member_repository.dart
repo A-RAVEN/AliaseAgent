@@ -3,7 +3,8 @@
 // 所有成员身份行为都在真 SQLite 上证明（唯一约束 / 软删 / 同名重建 / 级联删除）。
 // 应用层在写入前给出**可归因**错误（点名冲突的名字），不把 SQLite 的唯一约束错误
 // 直接甩给界面。
-import 'package:sqflite_common/sqflite.dart' show DatabaseException;
+import 'package:sqflite_common/sqflite.dart'
+    show DatabaseException, DatabaseExecutor;
 import 'package:uuid/uuid.dart';
 
 import '../models/group_member.dart';
@@ -49,6 +50,7 @@ class GroupMemberRepository {
     required String name,
     required String templateName,
     String? overridesJson,
+    Future<void> Function(DatabaseExecutor, GroupMember)? onInsert,
   }) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
@@ -75,19 +77,30 @@ class GroupMemberRepository {
       overridesJson: overridesJson,
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
-    try {
-      await db.insert('group_members', member.toRow());
-    } on DatabaseException catch (e) {
-      // 应用层查过一次，但两个并发请求仍可能同时通过：唯一索引是最后一道守卫，
-      // 撞上时同样给出可归因错误（不把 SQL 错误甩给界面）。
-      if ('$e'.toLowerCase().contains('unique')) {
-        throw GroupMemberNameConflictException(
-          groupSessionId: groupId,
-          name: trimmed,
-          reason: 'duplicate',
-        );
+    Future<void> insertMember(DatabaseExecutor executor) async {
+      try {
+        await executor.insert('group_members', member.toRow());
+      } on DatabaseException catch (e) {
+        // 应用层查过一次，但两个并发请求仍可能同时通过：唯一索引是最后一道守卫，
+        // 撞上时同样给出可归因错误（不把 SQL 错误甩给界面）。
+        if ('$e'.toLowerCase().contains('unique')) {
+          throw GroupMemberNameConflictException(
+            groupSessionId: groupId,
+            name: trimmed,
+            reason: 'duplicate',
+          );
+        }
+        rethrow;
       }
-      rethrow;
+    }
+
+    if (onInsert == null) {
+      await insertMember(db);
+    } else {
+      await db.transaction((txn) async {
+        await insertMember(txn);
+        await onInsert(txn, member);
+      });
     }
     return member;
   }

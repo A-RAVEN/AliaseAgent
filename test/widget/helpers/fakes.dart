@@ -1,3 +1,4 @@
+import 'package:sqflite_common/sqflite.dart' show DatabaseExecutor;
 import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/session_repository.dart';
@@ -8,7 +9,19 @@ class FakeSessionRepository implements SessionRepository {
   FakeSessionRepository(this.sessions);
 
   @override
-  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace, bool parallelEnabled = true, String? ownerMemberId}) async {
+  Future<Session> create({
+    String? title,
+    String? agentType,
+    String? parentSessionId,
+    String kind = Session.kindSingle,
+    String? overridesJson,
+    bool reactionsEnabled = true,
+    int? maxRounds,
+    String? workspace,
+    bool parallelEnabled = true,
+    String? ownerMemberId,
+    Future<void> Function(DatabaseExecutor, Session)? onInsert,
+  }) async {
     final s = Session(
       id: 'new-${sessions.length}',
       title: title ?? 'New Chat',

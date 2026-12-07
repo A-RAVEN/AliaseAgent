@@ -30,6 +30,8 @@ import 'group_view_loader.dart';
 import 'logging.dart';
 import 'message_repository.dart';
 import 'provider_resolver.dart';
+import 'database_service.dart';
+import 'scenario_prompt_service.dart';
 import 'session_repository.dart';
 import 'sidecar_bridge.dart';
 import 'subagent_runner.dart';
@@ -338,16 +340,25 @@ class AgentFactory {
   /// 传了 [child] 时按一次性子运行的规则创建：上下文用父上下文的工作区初始化，
   /// 系统提示词附加子角色说明，工具清单在**实例配置副本**里排除指定工具。父模板、
   /// 父实例与共享目录都不被改写。
-  Future<AgentRunner> create(Session session,
-      {AgentCallbacks callbacks = const AgentCallbacks(),
-      ChildRunOptions? child}) async {
+  Future<AgentRunner> create(
+    Session session, {
+    AgentCallbacks callbacks = const AgentCallbacks(),
+    ChildRunOptions? child,
+  }) async {
+    final snapshot = DatabaseService.isOpen
+        ? await const ScenarioPromptService().readSnapshot(session.id)
+        : null;
+    final prompt = snapshot?['rendered'] as String?;
     final sessionOverrides = session.overrides;
-    final candidate =
-        resolveCandidate(session.agentType, overrides: sessionOverrides);
+    final candidate = resolveCandidate(
+      session.agentType,
+      overrides: sessionOverrides,
+    );
     if (candidate is ExternalCandidate) {
       return _createExternal(
         candidate,
         session: session,
+        snapshotPrompt: prompt,
         workspace: child?.workspace ?? session.workspace,
         overrides: sessionOverrides,
         callbacks: callbacks,
@@ -357,6 +368,7 @@ class AgentFactory {
     final httpCandidate = candidate as AgentCandidate;
     final template = httpCandidate.template;
     var resolved = httpCandidate.resolved;
+    if (prompt != null) resolved = resolved.copyWith(systemPrompt: prompt);
     if (child != null) {
       resolved = resolved.copyWith(
         systemPrompt: '${resolved.systemPrompt}\n\n${child.systemPromptSuffix}'
@@ -426,6 +438,7 @@ class AgentFactory {
   Future<AgentRunner> _createExternal(
     ExternalCandidate candidate, {
     required Session session,
+    String? snapshotPrompt,
     GroupMember? member,
     required String? workspace,
     AgentInstanceOverrides? overrides,
@@ -478,10 +491,13 @@ class AgentFactory {
         ? (overrides!.thinkingEffort ?? '')
         : null;
     final promptParts = <String>[
-      if (template.systemPrompt.trim().isNotEmpty) template.systemPrompt.trim(),
+      if (snapshotPrompt != null)
+        snapshotPrompt
+      else if (template.systemPrompt.trim().isNotEmpty)
+        template.systemPrompt.trim(),
     ];
     final append = overrides?.systemPromptAppend?.trim() ?? '';
-    if (append.isNotEmpty) promptParts.add(append);
+    if (snapshotPrompt == null && append.isNotEmpty) promptParts.add(append);
     if (child != null) promptParts.add(child.systemPromptSuffix);
 
     // 生效工具 = 模板勾选 ∩ 成员/会话覆盖层子集（与内置同语义）；一次性子运行
@@ -548,12 +564,16 @@ class AgentFactory {
         acceptsImages: template.inputModalities.contains('image'),
         model: template.model,
         systemPrompt: promptParts.join('\n\n'),
+        preserveSystemPrompt: snapshotPrompt != null,
         thinkingEffort: overrideEffort != null
             ? (overrideEffort.isEmpty ? null : overrideEffort)
             : template.thinkingEffort,
       ),
       provider: candidate.provider,
       workspace: workspace ?? ConfigService.workspaceDir,
+      groupAnnouncement: isMember && DatabaseService.isOpen
+          ? () => const ScenarioPromptService().readCommonNotes(session.id)
+          : null,
       member: isMember ? GroupMemberContext.fromMember(member) : null,
       sessionRepo: sessionRepo,
       memberRepo: memberRepo ?? GroupMemberRepository(),
@@ -593,13 +613,22 @@ class AgentFactory {
     Future<AgentInstanceOverrides?> Function()? overridesLookup,
     AgentCallbacks callbacks = const AgentCallbacks(),
   }) async {
+    final snapshot = DatabaseService.isOpen
+        ? await const ScenarioPromptService().readSnapshot(group.id, memberId: member.id)
+        : null;
+    final prompt = snapshot?['rendered'] as String?;
     final overrides = member.overrides;
-    final candidate =
-        resolveCandidate(member.templateName, overrides: overrides);
+    final candidate = resolveCandidate(
+      member.templateName,
+      overrides: overrides,
+    );
     if (candidate is ExternalCandidate) {
       return _createExternal(
         candidate,
         session: group,
+        // Codex records the thread persona in native history. The editable
+        // announcement travels at turn/start, separately from that persona.
+        snapshotPrompt: snapshot == null ? null : ScenarioPromptService.renderGroupPrompt(snapshot, '', null),
         member: member,
         workspace: workspace,
         overrides: overrides,
@@ -609,22 +638,31 @@ class AgentFactory {
     final httpCandidate = candidate as AgentCandidate;
     final template = httpCandidate.template;
     var resolved = httpCandidate.resolved;
+    final fallbackPrompt = resolved.systemPrompt.trim();
+    final applicationPrompt = prompt ?? fallbackPrompt;
     resolved = resolved.copyWith(
-      systemPrompt: '${resolved.systemPrompt}\n\n'
-              '${kGroupMemberIdentityPrompt(member.name)}\n\n'
-              '$kGroupMemberRolePrompt'
-          .trim(),
+      systemPrompt: [
+        if (applicationPrompt.isNotEmpty) applicationPrompt,
+        kGroupMemberIdentityPrompt(member.name),
+        kGroupMemberRolePrompt,
+      ].join('\n\n'),
     );
 
     final guardForAgent = guard ?? _guardFrom(template);
     final injectedSummary = summaryProvider != null;
-    final summary = summaryProvider ??
+    final summary =
+        summaryProvider ??
         ModelSummaryProvider(
-            sidecar: sidecar, resolver: httpCandidate.providers);
-    final seams = seamSelector ??
+          sidecar: sidecar,
+          resolver: httpCandidate.providers,
+        );
+    final seams =
+        seamSelector ??
         (!injectedSummary
             ? ModelSeamSelector(
-                sidecar: sidecar, resolver: httpCandidate.providers)
+                sidecar: sidecar,
+                resolver: httpCandidate.providers,
+              )
             : null);
 
     final context = GroupMemberContext.fromMember(member);
@@ -634,6 +672,11 @@ class AgentFactory {
       member: context,
       viewLoader: viewLoader,
       groupRosterProvider: groupRosterProvider,
+      groupSystemPrompt: DatabaseService.isOpen ? () async => [
+        await const ScenarioPromptService().groupPrompt(group.id, snapshot, fallbackPrompt),
+        kGroupMemberIdentityPrompt(member.name),
+        kGroupMemberRolePrompt,
+      ].where((part) => part.isNotEmpty).join('\n\n') : null,
       overrides: overrides,
       overridesLookup: overridesLookup,
       agentTypeName: template.name,

@@ -1,3 +1,4 @@
+import '../../src/index.css';
 import { createRoot } from 'react-dom/client';
 import { ChatMarkdown } from '../../src/components/ChatMarkdown';
 import { GeneratedImageClient } from '../../src/components/GeneratedImage';

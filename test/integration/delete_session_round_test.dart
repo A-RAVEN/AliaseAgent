@@ -1,3 +1,4 @@
+import 'package:sqflite_common/sqflite.dart' show DatabaseExecutor;
 import 'dart:async';
 import 'dart:io';
 
@@ -51,7 +52,19 @@ class _RecordingSessionRepo implements SessionRepository {
   final List<Session> sessions;
 
   @override
-  Future<Session> create({String? title, String? agentType, String? parentSessionId, String kind = Session.kindSingle, String? overridesJson, bool reactionsEnabled = true, int? maxRounds, String? workspace, bool parallelEnabled = true, String? ownerMemberId}) async {
+  Future<Session> create({
+    String? title,
+    String? agentType,
+    String? parentSessionId,
+    String kind = Session.kindSingle,
+    String? overridesJson,
+    bool reactionsEnabled = true,
+    int? maxRounds,
+    String? workspace,
+    bool parallelEnabled = true,
+    String? ownerMemberId,
+    Future<void> Function(DatabaseExecutor, Session)? onInsert,
+  }) async {
     final s = Session(
       id: 'new-${sessions.length}',
       title: title ?? 'New Chat',

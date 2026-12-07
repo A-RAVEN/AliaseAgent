@@ -38,6 +38,8 @@ class AgentTemplateDraft {
   final String systemPrompt;
   final ImageGenerationTarget? imageGenerationModel;
   final bool replaceImageGenerationModel;
+  final Map<String, dynamic>? promptComposition;
+  final bool replacePromptComposition;
   final List<String> tools;
 
   /// 窗口**覆盖值**的输入文本。空串 = 不写 `max_context_tokens`（缺席合法：生效窗口
@@ -71,6 +73,8 @@ class AgentTemplateDraft {
     required this.systemPrompt,
     this.imageGenerationModel,
     this.replaceImageGenerationModel = false,
+    this.promptComposition,
+    this.replacePromptComposition = false,
     required this.tools,
     required this.maxContextTokensText,
     this.inputModalities,
@@ -276,6 +280,11 @@ class AgentTemplateController {
       model: model,
       systemPrompt: draft.systemPrompt,
       imageGenerationModel: draft.replaceImageGenerationModel ? draft.imageGenerationModel : (source ?? existing)?.imageGenerationModel,
+      promptComposition: draft.replacePromptComposition
+          ? draft.promptComposition
+          : draft.promptComposition ??
+                source?.promptComposition ??
+                existing?.promptComposition,
       tools: List<String>.unmodifiable(draft.tools),
       toolsExplicit:
           name == 'general' && ToolCatalog.isLegacyDefaultTools(draft.tools),

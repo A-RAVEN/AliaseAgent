@@ -137,6 +137,7 @@ try {
     if (await visible(id('group-members-toggle'))) await click(id('group-members-toggle'));
     await workspace('group-workspace-edit');
     async function add(name, template) {
+      await click(id('member-add-open'));
       await fill(id('member-name-input'), name);
       await select(id('member-template-select'), template);
       await click(id('member-add'));

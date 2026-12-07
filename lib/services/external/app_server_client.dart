@@ -171,6 +171,7 @@ class AppServerClient implements AppServerConnection {
     await request(
       'initialize',
       params: {
+        'capabilities': {'experimentalApi': true},
         'clientInfo': {
           'name': 'aliasagent',
           'title': 'AliasAgent',

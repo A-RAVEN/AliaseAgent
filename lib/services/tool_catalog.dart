@@ -247,6 +247,7 @@ class ToolListMigration {
         provider: template.provider,
         model: template.model,
         systemPrompt: template.systemPrompt,
+        promptComposition: template.promptComposition,
         imageGenerationModel: template.imageGenerationModel,
         tools: List<String>.unmodifiable(ToolCatalog.kBaseToolNames),
         thinkingEffort: template.thinkingEffort,

@@ -44,6 +44,7 @@ export interface ChatScreenProps {
   status: ConnectionStatus;
   /** 当前会话标题；null = 没有选中会话（空聊天屏）。 */
   sessionTitle: string | null;
+  savedPrompt?: React.ReactNode;
   /** 是否有选中会话（决定输入是否可用、是否渲染空态标题）。 */
   sessionSelected: boolean;
   composerDisabled?: boolean;
@@ -129,6 +130,7 @@ export interface ChatScreenProps {
 export function ChatScreen({
   status,
   sessionTitle,
+  savedPrompt,
   sessionSelected,
   composerDisabled = false,
   view,
@@ -203,6 +205,7 @@ export function ChatScreen({
           >
             {currentTitle}
           </p>
+          {savedPrompt}
           {/* 工作路径（change `custom-workspace` D8 / 返工 12.6）：标题旁一行，单行截断
               + title 全文；「切换」弹文件夹选择对话框（不手输）。 */}
           {showWorkspace && (

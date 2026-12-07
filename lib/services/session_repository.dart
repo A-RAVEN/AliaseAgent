@@ -1,4 +1,5 @@
 import 'package:uuid/uuid.dart';
+import 'package:sqflite_common/sqflite.dart' show DatabaseExecutor;
 
 import '../models/session.dart';
 import 'database_service.dart';
@@ -87,6 +88,7 @@ class SessionRepository {
     String? workspace,
     bool parallelEnabled = true,
     String? ownerMemberId,
+    Future<void> Function(DatabaseExecutor, Session)? onInsert,
   }) async {
     final db = await DatabaseService.database;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -105,7 +107,14 @@ class SessionRepository {
       parallelEnabled: parallelEnabled,
       ownerMemberId: ownerMemberId,
     );
-    await db.insert('sessions', session.toRow());
+    if (onInsert == null) {
+      await db.insert('sessions', session.toRow());
+    } else {
+      await db.transaction((txn) async {
+        await txn.insert('sessions', session.toRow());
+        await onInsert(txn, session);
+      });
+    }
     return session;
   }
 

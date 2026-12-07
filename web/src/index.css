@@ -179,3 +179,41 @@ body {
     animation: none;
   }
 }
+
+/* Panel widths are capped against their own flex container so both boundaries
+   preserve room for the conversation when the window is narrowed. */
+.panel-separator {
+  display: none; flex: 0 0 6px; position: relative; z-index: 1;
+  cursor: col-resize; touch-action: none; user-select: none;
+}
+.panel-separator::after {
+  content: ""; position: absolute; inset: 0 2px; border-radius: 2px;
+}
+.panel-separator:is(:hover, :focus-visible, :active)::after { background: var(--color-accent); }
+html[data-panel-dragging] { cursor: col-resize; user-select: none; }
+html[data-panel-dragging] iframe { pointer-events: none; }
+@media (min-width: 961px) {
+  .resize-sessions, .resize-preview { display: block; }
+  .session-sidebar { width: min(var(--panel-preference, 14rem), min(480px, 38%)); }
+  .reference-preview { width: clamp(280px, var(--panel-preference, min(42rem, 44%)), min(1200px, calc(100% - 328px))); }
+  .reference-layout[data-preview-overlay] .resize-preview { display: none; }
+  .reference-layout[data-preview-overlay] .reference-preview { position: absolute; inset: 0; width: 100%; }
+  .reference-layout[data-preview-open=true] .resize-members { display: none; }
+}
+@media (min-width: 80rem) {
+  .resize-members { display: block; }
+  #group-members { width: min(var(--panel-preference, 18rem), min(600px, calc(100% - 328px))); }
+}
+
+:root { color-scheme: dark; }
+@media (forced-colors: none) {
+  * {
+    scrollbar-color: var(--color-muted) var(--color-surface);
+  }
+  :where(:focus-visible) { outline-color: var(--color-accent); }
+}
+@media (forced-colors: active) {
+  .panel-separator:is(:hover, :focus-visible, :active)::after { background: Highlight; }
+}
+.preview-html { color-scheme: normal; }
+.group-editor-dialog { width: min(32rem, 92vw); max-height: 82dvh; }

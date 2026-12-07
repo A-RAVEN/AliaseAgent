@@ -1,3 +1,4 @@
+import { PanelSeparator } from './PanelSeparator';
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Copy, FileText, X } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -80,7 +81,7 @@ export function ReferencePreview({children, sessionId, view}: {children:ReactNod
   const result = selection?.result;
   const displayPath = result?.path || selection?.path || '';
   const filename = displayPath.split(/[\\/]/).at(-1);
-  return <OpenReference.Provider value={open}><div className="reference-layout" data-preview-open={isOpen}>{children}{selection &&
+  return <OpenReference.Provider value={open}><div className="reference-layout" data-preview-open={isOpen}>{children}{selection && <PanelSeparator panel="preview" />}{selection &&
     <aside className="reference-preview" role="dialog" aria-label="文件预览">
       <header><FileText size={18}/><strong>{filename}</strong>
         <button type="button" aria-label="关闭预览" ref={closeButton} onClick={close}><X size={20}/></button></header>

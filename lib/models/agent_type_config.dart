@@ -9,6 +9,7 @@ class AgentTypeConfig {
   final String model;
   final String systemPrompt;
   final ImageGenerationTarget? imageGenerationModel;
+  final Map<String, dynamic>? promptComposition;
   final List<String> tools;
   /// The editor recorded a deliberate selection identical to the old seed.
   final bool toolsExplicit;
@@ -215,6 +216,7 @@ class AgentTypeConfig {
     required this.model,
     required this.systemPrompt,
     this.imageGenerationModel,
+    this.promptComposition,
     this.tools = const [],
     this.toolsExplicit = false,
     this.thinkingEffort,
@@ -241,6 +243,8 @@ class AgentTypeConfig {
       model: json['model'] as String,
       systemPrompt: json['system_prompt'] as String? ?? '',
       imageGenerationModel: ImageGenerationTarget.parse(json['image_generation_model']),
+      promptComposition: (json['prompt_composition'] as Map?)
+          ?.cast<String, dynamic>(),
       tools: (json['tools'] as List<dynamic>?)
               ?.map((t) => t as String)
               .toList() ??
@@ -273,6 +277,7 @@ class AgentTypeConfig {
         'model': model,
         'system_prompt': systemPrompt,
         if (imageGenerationModel != null) 'image_generation_model': imageGenerationModel!.toJson(),
+        if (promptComposition != null) 'prompt_composition': promptComposition,
         'tools': tools,
         if (toolsExplicit) 'tools_explicit': true,
         if (thinkingEffort != null) 'thinking_effort': thinkingEffort,

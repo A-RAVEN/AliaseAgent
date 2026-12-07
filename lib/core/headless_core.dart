@@ -35,6 +35,7 @@ import '../services/agent_factory.dart';
 import '../services/agent_registry.dart';
 import '../services/agent_session_controller.dart';
 import '../services/agent_template_controller.dart';
+import '../services/scenario_prompt_service.dart';
 import '../services/agent_type_registry.dart';
 import '../services/config_service.dart';
 import '../services/runtime_paths.dart';
@@ -70,6 +71,7 @@ import 'core_lock.dart';
 import 'core_health.dart';
 import 'event_serialization.dart';
 import 'json_rpc.dart';
+import 'prompt_library_rpc.dart';
 import 'reference_preview.dart';
 import 'model_stall_watch.dart';
 
@@ -637,7 +639,17 @@ class HeadlessCore {
   // ---------------------------------------------------------------------------
 
   void _registerMethods() {
+    final prompts = PromptLibraryRpc();
     final handlers = <String, JsonRpcMethod>{
+      'scene.list': prompts.listScenes,
+      'scene.create': prompts.createScene,
+      'prompt.search': prompts.search,
+      'prompt.read': prompts.read,
+      'prompt.save': prompts.save,
+      'prompt.archive': prompts.archive,
+      'prompt.publish': prompts.publish,
+      'prompt.preview': prompts.preview,
+      'prompt.snapshot': prompts.snapshot,
       'core.ping': _handlePing,
       'core.shutdown': _handleCoreShutdown,
       'debug.stall': _handleDebugStall,
@@ -775,6 +787,24 @@ class HeadlessCore {
   // ---------------------------------------------------------------------------
 
   /// `session.create`：建一条顶层会话（默认 `general`），返回完整会话行。
+  Map<String, dynamic>? _readRuntimeComposition(Map<String, dynamic> params) {
+    final value = params['promptComposition'];
+    if (value == null) return null;
+    if (value is Map<String, dynamic>) return value;
+    throw const JsonRpcException(
+      JsonRpcErrorCode.invalidParams, 'promptComposition 必须是对象或 null',
+    );
+  }
+
+  String? _readRuntimeNotes(Map<String, dynamic> params, String field) {
+    final value = params[field];
+    if (value == null) return null;
+    if (value is String) return value.trim().isEmpty ? null : value;
+    throw JsonRpcException(
+      JsonRpcErrorCode.invalidParams, field + ' 必须是字符串',
+    );
+  }
+
   Future<Map<String, dynamic>> _handleSessionCreate(
       Map<String, dynamic> params) async {
     final rawTitle = params['title'];
@@ -814,12 +844,56 @@ class HeadlessCore {
             '工作路径被拒绝：$problem（收到 "$workspaceSetting"）');
       }
     }
-    final session = await sessionRepo.create(
-      title: (title == null || title.isEmpty) ? null : title,
-      agentType: agentType,
-      workspace: workspaceSetting.isEmpty ? null : workspaceSetting,
-    );
-    return {'session': serializeSession(session)};
+    const library = ScenarioPromptService();
+    final template = templates.lookup(agentType ?? 'general');
+    final composition = params.containsKey('promptComposition')
+        ? _readRuntimeComposition(params)
+        : template?.promptComposition;
+    final commonNotes = _readRuntimeNotes(params, 'commonNotes');
+    final privateNotes = _readRuntimeNotes(params, 'privateNotes');
+    final overrides = _optionalOverrides(params, 'overrides');
+    Map<String, dynamic>? snapshot;
+    try {
+      if (overrides != null && template != null) {
+        overrides.validateForSave(
+          template: template, knownTools: ToolCatalog.instance.names.toSet(),
+          skipEffortValidation: factory.templateUsesExternalProvider(template.name),
+        );
+      }
+      if (composition != null || commonNotes != null || privateNotes != null) {
+        snapshot = await library.preview({
+          'promptComposition': composition,
+          'commonNotes': commonNotes,
+          'privateNotes': privateNotes,
+          'systemPrompt': template?.systemPrompt ?? '',
+          'tools': overrides?.effectiveTools(template?.tools ?? const []) ??
+              template?.tools ?? const <String>[],
+          'systemPromptAppend': overrides?.systemPromptAppend,
+        });
+      }
+    } on PromptLibraryException catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, e.message);
+    } on AgentOverridesException catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, e.message);
+    }
+    final boundSnapshot = snapshot;
+    try {
+      final session = await sessionRepo.create(
+        overridesJson: overrides?.toJsonString(),
+        onInsert: boundSnapshot == null ? null : (txn, session) async {
+          if (commonNotes != null) {
+            await library.writeCommonNotes(txn, session.id, commonNotes);
+          }
+          await library.writeSnapshot(txn, sessionId: session.id, snapshot: boundSnapshot);
+        },
+        title: (title == null || title.isEmpty) ? null : title,
+        agentType: agentType,
+        workspace: workspaceSetting.isEmpty ? null : workspaceSetting,
+      );
+      return {'session': serializeSession(session)};
+    } on PromptLibraryException catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.internalError, e.message);
+    }
   }
 
   /// `session.rename`：**自查存在性**（`SessionRepository.updateTitle` 对不存在的 id
@@ -905,6 +979,9 @@ class HeadlessCore {
       );
     }
     try {
+      final snapshot = DatabaseService.isOpen
+          ? await const ScenarioPromptService().readSnapshot(sessionId)
+          : null;
       final agent = await sessionController.switchTemplate(
         session,
         templateName,
@@ -914,6 +991,7 @@ class HeadlessCore {
         'sessionId': sessionId,
         'agentType': agent.agentTypeName,
         'templateName': templateName,
+        if (snapshot != null) 'promptSnapshotRetained': true,
       };
     } on AgentSwitchException catch (e) {
       throw JsonRpcException(
@@ -1738,6 +1816,7 @@ class HeadlessCore {
     'model': '模型名称，本机 Codex 可留空以沿用其默认模型',
     'systemPrompt': '系统提示词，保留换行',
     'imageGenerationModel': '固定的生图目标，null 跟随全局',
+    'promptComposition': '场景及角色卡和片段版本引用，null 清除',
     'tools': 'AliasAgent 工具名称数组，[] 清空；Codex 通过 MCP 接收这些工具，其自带能力独立提供',
     'thinkingEffort': '推理强度，空串关闭',
     'maxContextTokens': '正整数或数字字符串，空串清除覆盖值',
@@ -1794,7 +1873,12 @@ class HeadlessCore {
 
       'templates': [
         for (final entry in latest.agentTypes.entries)
-          {...entry.value.toJson(), 'name': entry.key},
+          {
+            ...entry.value.toJson(),
+            'name': entry.key,
+            if (entry.value.promptComposition != null)
+              'promptComposition': entry.value.promptComposition,
+          },
       ],
       'tools': (catalog.names.toList()..sort()),
       'toolGroups': catalog.toolGroups,
@@ -1835,7 +1919,6 @@ class HeadlessCore {
             'Invalid params: changes.$field 不是可编辑的模板字段');
       }
     }
-    // 读取、合并和写回均为同步操作，两个 RPC 不会交错使用同一个旧快照。
     final latest = _readLatestConfig();
     final base = latest.agentTypes[source];
     if (base == null) {
@@ -1852,16 +1935,16 @@ class HeadlessCore {
       'tools': base.tools,
       'maxContextTokens': base.maxContextTokens,
       for (final entry in changes.entries)
-        if (entry.value != null || entry.key == 'imageGenerationModel')
+        if (entry.value != null || entry.key == 'promptComposition' || entry.key == 'imageGenerationModel')
           entry.key: entry.value,
     }, latest, source: derive ? base : null);
   }
 
-  Map<String, dynamic> _saveTemplate(
+  Future<Map<String, dynamic>> _saveTemplate(
     Map<String, dynamic> params,
     AppConfig latest, {
     AgentTypeConfig? source,
-  }) {
+  }) async {
     // change `add-external-harness-agent` D1：模板侧**零新字段**。类型入口是 provider
     // 的 `kind`，模板不再有 kind；显式传它说明调用方还按旧草案写，宁可可归因拒绝，
     // 也不静默忽略成"保存成功"。
@@ -1938,7 +2021,13 @@ class HeadlessCore {
             'Invalid params: $field 必须是字符串');
       }
     }
+    final replaceComposition = params.containsKey('promptComposition');
+    final composition = replaceComposition
+        ? _readRuntimeComposition(params)
+        : (source ?? latest.agentTypes[rawOriginal])?.promptComposition;
     final draft = AgentTemplateDraft(
+      promptComposition: composition,
+      replacePromptComposition: replaceComposition,
       replaceImageGenerationModel: params.containsKey('imageGenerationModel'),
       imageGenerationModel: _imageTarget(params['imageGenerationModel'], latest),
       originalName: rawOriginal as String?,
@@ -1955,12 +2044,26 @@ class HeadlessCore {
       avatarPath: avatarPathDraft,
     );
     try {
+      if (composition != null) {
+        await const ScenarioPromptService().validateComposition(composition);
+        if (jsonEncode(_readLatestConfig().toJson()) != jsonEncode(latest.toJson())) {
+          throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+              '配置已更新，请重新读取模板再保存');
+        }
+      }
       final result = templateController.save(draft, source: source);
       applyConfig(result.config);
       return {
-        'template': {...result.template.toJson(), 'name': result.template.name},
+        'template': {
+          ...result.template.toJson(),
+          'name': result.template.name,
+          if (result.template.promptComposition != null)
+            'promptComposition': result.template.promptComposition,
+        },
         'created': result.created,
       };
+    } on PromptLibraryException catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, e.message);
     } on AgentTemplateValidationException catch (e) {
       throw JsonRpcException(JsonRpcErrorCode.invalidParams,
           '模板校验失败（${e.field}）：${e.message}');
@@ -2586,8 +2689,14 @@ class HeadlessCore {
         reactionsEnabled: rawReactions as bool?,
         maxRounds: maxRounds,
         parallelEnabled: rawParallel as bool?,
+        commonNotes: _readRuntimeNotes(params, 'commonNotes'),
       );
-      return {'group': serializeSession(session)};
+      return {'group': {
+        ...serializeSession(session),
+        'commonNotes': _readRuntimeNotes(params, 'commonNotes'),
+      }};
+    } on PromptLibraryException catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.internalError, e.message);
     } on GroupException catch (e) {
       throw _groupError(e);
     }
@@ -2635,9 +2744,14 @@ class HeadlessCore {
       throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
           'Invalid params: ownerMemberId 不能是空串（取消群主请用显式 null）');
     }
-    if (!hasReactions && !hasMaxRounds && !hasParallel && !hasOwner) {
+    final hasNotes = params.containsKey('commonNotes');
+    final notes = params['commonNotes'];
+    if (hasNotes && notes is! String) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams, 'commonNotes 必须是字符串，清空请传空串');
+    }
+    if (!hasNotes && !hasReactions && !hasMaxRounds && !hasParallel && !hasOwner) {
       throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
-          'Invalid params: group.update 至少要给一个字段（reactionsEnabled / maxRounds / parallelEnabled / ownerMemberId）');
+          'Invalid params: group.update 至少要给一个字段（reactionsEnabled / maxRounds / parallelEnabled / ownerMemberId / commonNotes）');
     }
     try {
       final session = await groups.updateGroupSettings(
@@ -2649,8 +2763,14 @@ class HeadlessCore {
         setParallelEnabled: hasParallel,
         ownerMemberId: (rawOwner as String?)?.trim(),
         setOwnerMemberId: hasOwner,
+        commonNotes: notes as String?,
       );
-      return {'group': serializeSession(session)};
+      return {'group': {
+        ...serializeSession(session),
+        'commonNotes': await const ScenarioPromptService().readCommonNotes(groupId),
+      }};
+    } on PromptLibraryException catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.internalError, e.message);
     } on GroupException catch (e) {
       throw _groupError(e);
     }
@@ -2676,6 +2796,7 @@ class HeadlessCore {
     for (final entry in entries) {
       out.add({
         ...serializeSession(entry.session),
+        'commonNotes': await const ScenarioPromptService().readCommonNotes(entry.session.id),
         'members': await groups.describeMembers(entry.session.id),
         // 只读忙碌状态（change `group-reactive-mode` D7 / D9）：断线重连后的 web 靠
         // 它判断"链在跑/谁在跑"，从而启用取消按钮（不依赖本地 sending 状态）。
@@ -2736,6 +2857,10 @@ class HeadlessCore {
     final overrides = _optionalOverrides(params, 'overrides');
     try {
       final member = await groups.addMember(
+        promptComposition: _readRuntimeComposition(params),
+        replacePromptComposition: params.containsKey('promptComposition'),
+        commonNotes: _readRuntimeNotes(params, 'commonNotes'),
+        privateNotes: _readRuntimeNotes(params, 'privateNotes'),
         groupId: groupId,
         name: name,
         templateName: templateName,
@@ -2750,6 +2875,13 @@ class HeadlessCore {
           JsonRpcErrorCode.invalidParams, '加入成员被拒绝：$e');
     } on GroupException catch (e) {
       throw _groupError(e);
+    } on PromptLibraryException catch (e) {
+      throw JsonRpcException(
+        e.code == 'storage'
+            ? JsonRpcErrorCode.internalError
+            : JsonRpcErrorCode.invalidParams,
+        e.message,
+      );
     } on AgentConfigException catch (e) {
       throw JsonRpcException(
           JsonRpcErrorCode.invalidParams, '成员实例创建失败：$e');
@@ -2800,8 +2932,11 @@ class HeadlessCore {
         overrides: overrides,
         clearOverrides: rawClear == true,
       );
+      final snapshot = await const ScenarioPromptService()
+          .readSnapshot(groupId, memberId: member.id);
       return {
         'groupId': groupId,
+        if (snapshot != null) 'promptSnapshotRetained': true,
         'member': await _describeSingleMember(groupId, member.id),
       };
     } on GroupMemberNameConflictException catch (e) {
