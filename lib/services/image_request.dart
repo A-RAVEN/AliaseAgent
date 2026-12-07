@@ -32,27 +32,28 @@ class ImageRequestParts {
 ///
 /// 失败一律**降级成可见文本**而不是跳过：文件不在 → `[图片已丢失：<path>]`；
 /// 读不出来或认不出格式 → 一句说明它为什么读不出来的标记。静默少发一张图是缺陷。
-ImageRequestParts buildImageRequestParts(String path, {int index = 1}) {
+ImageRequestParts buildImageRequestParts(String path, {int index = 1, String? label}) {
+  final display = label ?? path;
   Uint8List bytes;
   try {
     bytes = File(path).readAsBytesSync();
   } on FileSystemException {
-    return ImageRequestParts(note: '[图片已丢失：$path]');
+    return ImageRequestParts(note: '[图片已丢失：$display]');
   } catch (_) {
-    return ImageRequestParts(note: '[图片已丢失：$path]');
+    return ImageRequestParts(note: '[图片已丢失：$display]');
   }
 
   final info = probeImageBytes(bytes);
   if (!info.ok) {
     return ImageRequestParts(
-      note: '[图片 $index 读不出来：$path（不是可识别的 PNG/JPEG/GIF/WebP，'
+      note: '[图片 $index 读不出来：$display（不是可识别的 PNG/JPEG/GIF/WebP，'
           '或文件头已损坏）]',
     );
   }
 
   return ImageRequestParts(
     note: '[图片 $index：${info.mediaType}，${info.width}x${info.height}px，'
-        '${info.bytes} 字节，路径：$path]',
+        '${info.bytes} 字节，路径：$display]',
     info: info,
     block: {
       'type': 'image',

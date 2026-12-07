@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alias_agent/services/tool_catalog.dart';
+import 'package:alias_agent/models/agent_type_config.dart';
+import 'package:alias_agent/models/app_config.dart';
 
 /// 工具目录（change `add-agent-object-and-templates` 任务 1.3）。
 ///
@@ -19,6 +21,22 @@ void main() {
 
   setUp(() => ToolCatalog.instance.reset());
   tearDown(() => ToolCatalog.instance.reset());
+
+  test('已有模板缺省工具及旧工具迁移均不会授权生图', () {
+    final catalog = ToolCatalog.instance;
+    catalog.seed({for (final name in [...ToolCatalog.kBaseToolNames, 'generate_image']) name:def(name)});
+    for (final tools in [null, <String>[], ['read_file'], ['read_file','list_dir']]) {
+      final template = AgentTypeConfig.fromJson('general', {
+        'provider':'p','model':'chat', if (tools != null) 'tools': tools,
+      });
+      final old = AppConfig(version:1,providers:const {},agentTypes:{'general':template});
+      final upgraded = ToolListMigration.migrate(old).config.agentTypes['general']!;
+      expect(upgraded.tools,isNot(contains('generate_image')));
+      expect(catalog.resolve(upgraded.tools).map((e)=>e['name']),isNot(contains('generate_image')));
+    }
+    expect(catalog.recommendedTools(isCodex:false),isNot(contains('generate_image')));
+    expect(catalog.recommendedTools(isCodex:true),isNot(contains('generate_image')));
+  });
 
   test('工具组覆盖注册目录，条件缺席与新工具回退随目录变化', () {
     final catalog = ToolCatalog.instance;

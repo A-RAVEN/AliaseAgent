@@ -405,6 +405,17 @@ describe('运行中一行当前动作 + 流式正文位置', () => {
 });
 
 describe('持久展示段落', () => {
+  it('only attaches each saved picture to its own completed text segment', () => {
+    const view = { ...emptyChatView, messages: [{
+      id: 'final', role: 'assistant' as const, content: '正文', sessionId: 'session',
+      attachment_ids: ['img_a', 'img_b'],
+      displayParts: [
+        { kind: 'text' as const, turnId: 'u', id: 'a', order: 0, text: '![A](attachment:img_a)' },
+        { kind: 'text' as const, turnId: 'u', id: 'b', order: 1, text: '![B](attachment:img_b)' },
+      ],
+    }] };
+    expect(renderMessages(view).map(item => item.savedImages?.ids)).toEqual([['img_a'], ['img_b']]);
+  });
   const u: RawMessage = { id: 'ordered-user', role: 'user', content: '开始' };
   const part = (order: number, body: Omit<Extract<DisplayPart, { kind: 'text' }>, 'turnId' | 'order' | 'id'>
     | Omit<Extract<DisplayPart, { kind: 'tool' }>, 'turnId' | 'order' | 'id'>

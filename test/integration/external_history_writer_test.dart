@@ -9,6 +9,9 @@ import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/external/codex_event_translator.dart';
 import 'package:alias_agent/services/external/external_history_writer.dart';
+import 'package:alias_agent/services/generated_image_store.dart';
+import 'package:alias_agent/services/local_image_delivery.dart';
+import 'package:alias_agent/services/legacy_codex_images.dart';
 import 'package:alias_agent/services/group_member_repository.dart';
 import 'package:alias_agent/services/message_repository.dart';
 import 'package:alias_agent/services/session_repository.dart';
@@ -55,6 +58,68 @@ void main() {
 
   Future<List<Message>> allRows(String sessionId) =>
       messages.queryBySession(sessionId);
+
+  test('native output stays private until a linked local copy is shared; bytes survive deletion', () async {
+    final outside = Directory.systemTemp.createTempSync('codex_files_');
+    addTearDown(() => outside.deleteSync(recursive: true));
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=';
+    final file = File('${outside.path}/草图 (A).png')..writeAsBytesSync(base64Decode(png));
+    final writer = ExternalHistoryWriter(messageRepo: messages, sessionRepo: sessions,
+        sessionId: groupSession.id, memberId: memberId);
+    final actions = CodexEventTranslator().translate({
+      'method':'item/completed', 'params':{'item':{
+        'id':'native-call', 'type':'imageGeneration', 'status':'completed', 'savedPath':file.path,
+      }},
+    });
+    final activity = await writer.recordToolEnd(actions.single as ToolEndAction);
+    final id = jsonDecode(activity!.result!)['attachment_id'];
+    final private = (await allRows(groupSession.id)).single;
+    expect(private.visibility, Message.visibilityPrivateToAuthor);
+    expect(private.toolCallsJson, isNot(contains(png)));
+    expect(GeneratedImageStore.current.owns(groupSession.id, 'other-member', id), isFalse);
+    final copy = await file.copy('${outside.path}/副本 B.png');
+    final share = await writer.writeFinal('文字 A\n\n[看图](<${copy.path}>)\n\n文字 B');
+    expect(share.attachmentIds, [id]);
+    expect(share.content, '文字 A\n\n![看图](attachment:$id)\n\n文字 B');
+    await file.delete();
+    await copy.delete();
+    expect((await GeneratedImageStore.current.read(groupSession.id, memberId, id))['base64'], png);
+
+    final single = await sessions.create(title:'单聊');
+    final singleWriter = ExternalHistoryWriter(messageRepo:messages, sessionRepo:sessions, sessionId:single.id);
+    final inline = CodexEventTranslator().translate({'method':'item/completed', 'params':{'item':{
+      'id':'inline','type':'imageGeneration','status':'completed','result':png,
+    }}});
+    final singleTool = await singleWriter.recordToolEnd(inline.single as ToolEndAction);
+    final singleId = jsonDecode(singleTool!.result!)['attachment_id'];
+    expect((await GeneratedImageStore.current.read(single.id, null, singleId))['base64'], png);
+    await file.writeAsBytes(base64Decode(png));
+    final linked = await singleWriter.writeFinal('单聊插图 ![草图](<${file.path}>)');
+    expect(linked.attachmentIds, [singleId]);
+    expect(linked.content, contains('![草图](attachment:$singleId)'));
+  });
+
+  test('historical links must match native bytes from the same author and round', () async {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=';
+    final thread = 'test-' + memberId;
+    await members.updateExternalState(memberId, threadId:thread, lastSeq:null);
+    final source = File(nativeImageCandidates(thread, 'exec-1', memberId).last);
+    await source.parent.create(recursive:true);
+    addTearDown(() => source.parent.deleteSync(recursive:true));
+    await source.writeAsBytes(base64Decode(png));
+    final copy = await source.copy('${tempDir.path}/published.png');
+    final other = File('${tempDir.path}/another.png')..writeAsBytesSync([...base64Decode(png), 1]);
+    await messages.insert(sessionId:groupSession.id, author:memberId, role:'assistant',
+        visibility:Message.visibilityPrivateToAuthor,content:'[外部事件] imageGeneration（未知 item 类型 "imageGeneration"（id=exec-1））');
+    final prior = await messages.insert(sessionId:groupSession.id,author:memberId,role:'assistant',
+        content:'[公开图](<${copy.path}>) 和 `![例子](<${copy.path}>)` [其他](<${other.path}>)');
+    final recovered = await restoreNativeImageLinks(prior, null);
+    expect(recovered.attachmentIds, hasLength(1));
+    expect(recovered.content, contains('![公开图](attachment:'));
+    expect(recovered.content, contains('`![例子](<${copy.path}>)`'));
+    expect(recovered.content, contains('[其他](<${other.path}>)'));
+    expect((await allRows(groupSession.id)).last.attachmentIds, recovered.attachmentIds);
+  });
 
   group('群成员', () {
     late ExternalHistoryWriter writer;

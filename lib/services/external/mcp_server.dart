@@ -24,6 +24,7 @@ import 'dart:io';
 import 'package:uuid/uuid.dart';
 
 import '../group_reaction.dart';
+import '../image_request.dart';
 import '../group_router.dart';
 import '../logging.dart';
 import '../sidecar_bridge.dart';
@@ -47,14 +48,16 @@ class ExternalGroupReactCall {
 
 /// 一次工具调用的 MCP 结果（`content` + `isError`）。
 class ExternalToolCallResult {
-  const ExternalToolCallResult({required this.text, this.isError = false});
+  const ExternalToolCallResult({required this.text, this.isError = false, this.image});
 
   final String text;
   final bool isError;
+  final Map<String, dynamic>? image;
 
   Map<String, dynamic> toMcpResult() => {
         'content': [
           {'type': 'text', 'text': text},
+          ?image,
         ],
         'isError': isError,
       };
@@ -224,8 +227,9 @@ class ExternalToolBridge {
 
   Future<ExternalToolCallResult> call(
     String name,
-    Map<String, dynamic> arguments,
-  ) async {
+    Map<String, dynamic> arguments, {
+    String? callId,
+  }) async {
     if (!toolNames.contains(name)) {
       return ExternalToolCallResult(
         text: '工具 "$name" 不在该成员的生效工具清单里：本次调用未被记录。',
@@ -233,13 +237,41 @@ class ExternalToolBridge {
       );
     }
     try {
-      final result = await executor.execute(name, arguments, onWorker: false);
+      final result = await executor.execute(name, arguments, onWorker: false,callId:callId);
       final ok = result['ok'] == true;
+      if (ok && name == 'read_image') {
+        var block = result['readImageBlock'];
+        var note = result['content'] as String? ?? '';
+        if (block == null && result['image'] is Map) {
+          final path = result['image']['path'];
+          if (path is String) {
+            final parts = buildImageRequestParts(path);
+            block = parts.block;
+            note = parts.note;
+          }
+        }
+        final source = block is Map ? block['source'] : null;
+        if (source is! Map) {
+          return ExternalToolCallResult(
+            text: note.isEmpty ? '图片读取失败' : note,
+            isError: true,
+          );
+        }
+        return ExternalToolCallResult(
+          text: note,
+          image: {
+            'type': 'image',
+            'data': source['data'],
+            'mimeType': source['media_type'],
+          },
+        );
+      }
       final rawText = result['content'];
       final text = rawText is String && rawText.isNotEmpty
           ? rawText
           : jsonEncode(result);
       if (ok) return ExternalToolCallResult(text: text);
+      if (name == 'generate_image') return ExternalToolCallResult(text: '${result['error'] ?? text}', isError:true);
       final reason = '${result['error'] ?? text}'.replaceAll('\n', ' ').trim();
       return ExternalToolCallResult(
         text: '${reason.isEmpty ? '工具执行失败' : reason}；修正后重新调用 $name。',
@@ -286,17 +318,9 @@ class ExternalMcpToolRegistry {
 
 /// `group_react` 的工具定义（与内置要求完全一致：`pass` / `message` 都必填）。
 Map<String, dynamic> get kGroupReactMcpToolDefinition => {
-      'name': 'group_react',
-      'description': '以结构化方式交卷本轮发言：pass=true 表示本轮不发言；'
-          'pass=false 时 message 是本轮公开回复的正文（必须非空）。',
-      'inputSchema': {
-        'type': 'object',
-        'properties': {
-          'pass': {'type': 'boolean', 'description': '本轮是否沉默（不说话）'},
-          'message': {'type': 'string', 'description': '公开回复正文；pass=true 时会被忽略'},
-        },
-        'required': ['pass', 'message'],
-      },
+      'name': kGroupReactToolDefinition['name'],
+      'description': kGroupReactToolDefinition['description'],
+      'inputSchema': kGroupReactToolDefinition['input_schema'],
     };
 
 /// Streamable HTTP MCP server（无状态、单端点；工具面按令牌身份生成）。
@@ -589,7 +613,7 @@ class ExternalMcpServer {
     }
     // 日志只点名成员/会话 id（不是令牌）。
     debugPrint('[AliasAgent] MCP 应用工具：${bridge.identity.key} tool=$name');
-    final result = await bridge.call(name, arguments);
+    final result = await bridge.call(name, arguments, callId: id == null ? null : jsonEncode(id));
     await _writeRpcResult(response, id, result.toMcpResult());
   }
 

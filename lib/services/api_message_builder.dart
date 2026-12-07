@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import '../models/message.dart';
 import 'image_budget.dart';
+import 'public_image_context.dart';
 import 'image_request.dart';
 import 'logging.dart';
 import 'skills/skill_catalog_service.dart';
@@ -123,10 +124,12 @@ List<Map<String, dynamic>> buildApiMessages(
       content.add({'type': 'text', 'text': text});
     }
 
-    if (msg.role == 'user' && msg.attachments.isNotEmpty) {
+    final publicImages = publicImageReferenceNote(msg);
+    if (publicImages != null) content.add({'type': 'text', 'text': publicImages});
+    if (preparedByMsg.containsKey(mi)) {
       final partsList = preparedByMsg[mi]!;
       final omitted = omittedByMsg[mi]!;
-      for (var i = 0; i < msg.attachments.length; i++) {
+      for (var i = 0; i < partsList.length; i++) {
         final path = msg.attachments[i];
         final parts = partsList[i];
         final omission = omitted[i];

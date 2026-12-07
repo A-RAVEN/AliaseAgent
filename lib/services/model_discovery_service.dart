@@ -44,8 +44,9 @@ class ModelCatalogProbeResult {
   });
 
   factory ModelCatalogProbeResult.success(
-          List<ModelCatalogEntry> entries, int dropped) =>
-      ModelCatalogProbeResult._(ok: true, entries: entries, dropped: dropped);
+    List<ModelCatalogEntry> entries,
+    int dropped,
+  ) => ModelCatalogProbeResult._(ok: true, entries: entries, dropped: dropped);
 
   factory ModelCatalogProbeResult.failure(String error) =>
       ModelCatalogProbeResult._(ok: false, error: error);
@@ -56,15 +57,14 @@ class ModelCatalogProbeResult {
     required int totalChars,
     required int omittedChars,
     required String errorFilePath,
-  }) =>
-      ModelCatalogProbeResult._(
-        ok: false,
-        error: error,
-        preview: preview,
-        totalChars: totalChars,
-        omittedChars: omittedChars,
-        errorFilePath: errorFilePath,
-      );
+  }) => ModelCatalogProbeResult._(
+    ok: false,
+    error: error,
+    preview: preview,
+    totalChars: totalChars,
+    omittedChars: omittedChars,
+    errorFilePath: errorFilePath,
+  );
 }
 
 /// 探测动作的可替换入口：界面注入假实现，测试不必起真网关。
@@ -146,22 +146,34 @@ class HttpModelCatalogProbe implements ModelCatalogProbe {
   final DateTime Function() clock;
 
   HttpModelCatalogProbe({this.logsDir, DateTime Function()? clock})
-      : clock = clock ?? DateTime.now;
+    : clock = clock ?? DateTime.now;
 
   String get _resolvedLogsDir =>
-      logsDir ??
-      '${ConfigService.configDir}${Platform.pathSeparator}logs';
+      logsDir ?? '${ConfigService.configDir}${Platform.pathSeparator}logs';
 
   @override
   Future<ModelCatalogProbeResult> fetch({
     required String baseUrl,
     required String apiKey,
     required int previewChars,
+  }) => fetchDirectory(
+    baseUrl: baseUrl,
+    apiKey: apiKey,
+    previewChars: previewChars,
+  );
+
+  Future<ModelCatalogProbeResult> fetchDirectory({
+    required String baseUrl,
+    required String apiKey,
+    required int previewChars,
+    bool image = false,
   }) async {
     final normalized = normalizeBaseUrl(baseUrl);
     final Uri uri;
     try {
-      uri = Uri.parse('$normalized/v1/models');
+      uri = Uri.parse(
+        '$normalized/v1/models',
+      ).replace(queryParameters: image ? {'kind': 'image'} : null);
     } on FormatException catch (e) {
       return ModelCatalogProbeResult.failure('网关地址无法解析：${e.message}');
     }
@@ -172,11 +184,12 @@ class HttpModelCatalogProbe implements ModelCatalogProbe {
       final request = await client
           .getUrl(uri)
           .timeout(const Duration(seconds: kConnectTimeoutSeconds));
+      if (image) request.followRedirects = false;
       request.headers.set('x-api-key', apiKey);
       request.headers.set('anthropic-version', '2023-06-01');
-      final response = await request
-          .close()
-          .timeout(const Duration(seconds: kReadTimeoutSeconds));
+      final response = await request.close().timeout(
+        const Duration(seconds: kReadTimeoutSeconds),
+      );
       final bytes = await response
           .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk))
           .timeout(const Duration(seconds: kReadTimeoutSeconds));
@@ -186,10 +199,17 @@ class HttpModelCatalogProbe implements ModelCatalogProbe {
         // 只带状态码：响应体可能回显请求头，密钥不得进入错误消息与日志。
         return ModelCatalogProbeResult.failure('HTTP ${response.statusCode}');
       }
+      if (image) {
+        final d = jsonDecode(raw);
+        if (d is! Map || d['data'] is! List) {
+          return ModelCatalogProbeResult.failure('无有效生图目录');
+        }
+      }
       return _parse(raw, previewChars);
     } on TimeoutException {
       return ModelCatalogProbeResult.failure(
-          '连接或读取超时（连接 $kConnectTimeoutSeconds 秒 / 读取 $kReadTimeoutSeconds 秒）');
+        '连接或读取超时（连接 $kConnectTimeoutSeconds 秒 / 读取 $kReadTimeoutSeconds 秒）',
+      );
     } on SocketException catch (e) {
       return ModelCatalogProbeResult.failure('连接失败：${e.message}');
     } on HttpException catch (e) {
@@ -225,7 +245,9 @@ class HttpModelCatalogProbe implements ModelCatalogProbe {
       }
     }
     return ModelCatalogProbeResult.success(
-        List<ModelCatalogEntry>.unmodifiable(entries), dropped);
+      List<ModelCatalogEntry>.unmodifiable(entries),
+      dropped,
+    );
   }
 
   /// 非标准目录：完整原文落盘，界面拿到"总字符数 / 已略去 M 字符 / 文件路径"。
@@ -241,18 +263,21 @@ class HttpModelCatalogProbe implements ModelCatalogProbe {
           .toIso8601String()
           .replaceAll(':', '-')
           .replaceAll('.', '-');
-      final file =
-          File('${dir.path}${Platform.pathSeparator}model_discovery_error_$stamp.txt');
+      final file = File(
+        '${dir.path}${Platform.pathSeparator}model_discovery_error_$stamp.txt',
+      );
       file.writeAsStringSync(raw);
       path = file.path;
     } catch (e) {
       // 落盘失败也必须说清："完整内容"取不回来时不能让界面假装能取回。
       return ModelCatalogProbeResult.failure(
-          '该端点不是 magpie 标准目录：共 ${raw.length} 字符，'
-          '完整响应写入失败（$e）');
+        '该端点不是 magpie 标准目录：共 ${raw.length} 字符，'
+        '完整响应写入失败（$e）',
+      );
     }
     return ModelCatalogProbeResult.nonStandard(
-      error: '该端点不是 magpie 标准目录：共 ${raw.length} 字符，'
+      error:
+          '该端点不是 magpie 标准目录：共 ${raw.length} 字符，'
           '已略去 $omitted 字符，完整内容见 $path',
       preview: preview,
       totalChars: raw.length,
@@ -282,6 +307,7 @@ abstract class ProviderCatalogDiscovery {
 /// 写回走 `AppConfig.copyWith` + `ConfigService.save`，`version`、其它 Provider、
 /// `agent_types`、`search`、`spill` 全部原样保留；失败时不写盘、不清空旧目录。
 class ModelDiscoveryService implements ProviderCatalogDiscovery {
+  static final _active = <(String, String), Object>{};
   final ModelCatalogProbe probe;
 
   /// 写回哪份配置；null = 产品默认的 `~/.aliasagent/config.json`。
@@ -293,12 +319,15 @@ class ModelDiscoveryService implements ProviderCatalogDiscovery {
     ModelCatalogProbe? probe,
     this.configPath,
     DateTime Function()? clock,
-  })  : probe = probe ?? HttpModelCatalogProbe(),
-        clock = clock ?? DateTime.now;
+  }) : probe = probe ?? HttpModelCatalogProbe(),
+       clock = clock ?? DateTime.now;
 
   @override
   Future<ModelDiscoveryReport> discover(
-      AppConfig config, String providerName) async {
+    AppConfig config,
+    String providerName, {
+    ModelCatalogProbeResult? savedChatCatalog,
+  }) async {
     final provider = config.providers[providerName];
     if (provider == null) {
       return ModelDiscoveryReport(
@@ -314,12 +343,127 @@ class ModelDiscoveryService implements ProviderCatalogDiscovery {
       );
     }
 
-    final result = await probe.fetch(
-      baseUrl: provider.baseUrl,
-      apiKey: provider.apiKey,
-      previewChars: config.spillPreviewChars,
+    final key = (
+      configPath ?? ConfigService.configPath,
+      provider.providerId ?? providerName,
     );
+    final ticket = Object();
+    _active[key] = ticket;
+    AppConfig? latestIfCurrent() {
+      if (_active[key] != ticket) return null;
+      final snapshot = ConfigService.load(configPath: configPath);
+      if (snapshot.status == ConfigStatus.malformed) return null;
+      final latest = snapshot.config ?? config;
+      final current = latest.providers[providerName];
+      if (current == null ||
+          current.baseUrl != provider.baseUrl ||
+          current.apiKey != provider.apiKey ||
+          current.credentialRevision != provider.credentialRevision ||
+          (provider.providerId != null &&
+              current.providerId != provider.providerId)) {
+        return null;
+      }
+      return latest;
+    }
 
+    void update(ProviderConfig Function(ProviderConfig) change) {
+      final latest = latestIfCurrent();
+      if (latest == null) return;
+      final next = latest.copyWith(
+        providers: {
+          ...latest.providers,
+          providerName: change(latest.providers[providerName]!),
+        },
+      );
+      ConfigService.save(next, configPath: configPath);
+    }
+
+    final now = clock().toUtc().toIso8601String();
+    final http = probe;
+    final chatFuture = savedChatCatalog == null
+        ? probe.fetch(
+            baseUrl: provider.baseUrl,
+            apiKey: provider.apiKey,
+            previewChars: config.spillPreviewChars,
+          )
+        : Future.value(savedChatCatalog);
+    final imageFuture = http is HttpModelCatalogProbe
+        ? http.fetchDirectory(
+            baseUrl: provider.baseUrl,
+            apiKey: provider.apiKey,
+            previewChars: config.spillPreviewChars,
+            image: true,
+          )
+        : Future<ModelCatalogProbeResult?>.value(null);
+
+    Future<ModelCatalogProbeResult> commitChat() async {
+      final result = await chatFuture;
+      if (result.ok) {
+        update((p) => p.copyWith(models: result.entries, discoveredAt: now));
+      }
+      return result;
+    }
+
+    Future<void> commitImages() async {
+      final image = await imageFuture;
+      if (image == null) return;
+      final ids = image.entries
+          .where((m) => m.generatesImages)
+          .map((m) => m.id)
+          .toSet();
+      update((p) {
+        final authoritativeEmpty =
+            image.ok &&
+            image.dropped == 0 &&
+            image.entries.isEmpty &&
+            p.imageFilterVerified;
+        final known = image.ok && (ids.isNotEmpty || authoritativeEmpty);
+        return p.copyWith(
+          imageModels: known ? ids.toList() : null,
+          imageDiscoveredAt: known ? now : null,
+          imageDiscoveryStatus: !image.ok
+              ? 'error'
+              : (known ? 'ready' : 'unknown'),
+        );
+      });
+      if (image.ok &&
+          image.dropped == 0 &&
+          ids.isNotEmpty &&
+          image.entries.every((e) => e.generatesImages) &&
+          !provider.imageFilterVerified) {
+        final chat = await chatFuture;
+        if (chat.ok &&
+            chat.entries.any(
+              (e) => !e.generatesImages && !ids.contains(e.id),
+            )) {
+          update((p) => p.copyWith(imageFilterVerified: true));
+        }
+      }
+    }
+
+    late ModelCatalogProbeResult result;
+    late AppConfig next;
+    try {
+      final responses = await (commitChat(), commitImages()).wait;
+      result = responses.$1;
+      final latest = latestIfCurrent();
+      if (latest == null) {
+        return ModelDiscoveryReport(
+          success: false,
+          providerName: providerName,
+          entries: provider.models,
+          added: 0,
+          updated: 0,
+          removed: 0,
+          dropped: 0,
+          error: '探测结果已过期',
+          config: ConfigService.load(configPath: configPath).config ?? config,
+        );
+      }
+      next = latest;
+    } finally {
+      if (_active[key] == ticket) _active.remove(key);
+    }
     if (!result.ok) {
       return ModelDiscoveryReport(
         success: false,
@@ -335,7 +479,7 @@ class ModelDiscoveryService implements ProviderCatalogDiscovery {
         omittedChars: result.omittedChars,
         errorFilePath: result.errorFilePath,
         discoveredAt: provider.discoveredAt,
-        config: config,
+        config: next,
       );
     }
 
@@ -347,14 +491,7 @@ class ModelDiscoveryService implements ProviderCatalogDiscovery {
         .length;
     final removed = oldById.keys.where((id) => !newById.containsKey(id)).length;
 
-    final discoveredAt = clock().toUtc().toIso8601String();
-    final providers = Map<String, ProviderConfig>.from(config.providers);
-    providers[providerName] = provider.copyWith(
-      models: result.entries,
-      discoveredAt: discoveredAt,
-    );
-    final next = config.copyWith(providers: providers);
-    ConfigService.save(next, configPath: configPath);
+    final discoveredAt = now;
 
     return ModelDiscoveryReport(
       success: true,

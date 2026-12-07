@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/model_catalog_entry.dart';
+import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/services/config_service.dart';
 import 'package:alias_agent/services/model_discovery_service.dart';
 import 'package:alias_agent/ui/providers_page.dart';
@@ -68,7 +70,7 @@ void main() {
         '目录=${report.entries.map((e) => e.id).toList()} '
         'discoveredAt=${report.discoveredAt}');
 
-    expect(server.requests, 1);
+    expect(server.requests, 2);
     expect(server.lastPath, '/v1/models',
         reason: '地址尾部 /v1 必须先剥掉，否则会拼成 /v1/v1/models');
     expect(server.lastHeaders?['x-api-key'], 'sk-secret-key');
@@ -94,6 +96,87 @@ void main() {
     expect(report.discoveredAt, '2026-11-04T02:00:00.000Z');
   });
 
+  test('生图目录按配置证据区分已验证空列表，并保留斜杠 ID', () async {
+    final server = await _FakeMagpieServer.start();
+    addTearDown(server.close);
+    server.body = '{"data":[{"id":"chat","kind":"chat"}]}';
+    server.imageBody = '{"data":[]}';
+    ConfigService.save(_baseConfig(port:server.port),configPath:configPath);
+    final svc = _service(configPath,logsDir);
+    Future<AppConfig> refresh() async => (await svc.discover(ConfigService.load(configPath:configPath).config!,'magpie')).config;
+    expect((await refresh()).providers['magpie']!.imageDiscoveryStatus,'unknown');
+    server.imageBody = '{"data":[{"id":"qwen/paint","kind":"image"}]}';
+    final p = (await refresh()).providers['magpie']!;
+    expect(p.imageModels,['qwen/paint']);
+    expect(p.imageFilterVerified,isTrue);
+    server.imageBody = '{"data":[]}';
+    final empty = (await refresh()).providers['magpie']!;
+    expect(empty.imageDiscoveryStatus,'ready');
+    expect(empty.imageModels,isEmpty);
+    expect(empty.providerId,p.providerId);
+  });
+
+  test('凭据或地址变更清除图片证据，首次空仍未知；纯改名保留证据', () async {
+    final server = await _FakeMagpieServer.start();
+    addTearDown(server.close);
+    server.body = '{"data":[{"id":"chat","kind":"chat"}]}';
+    server.imageBody = '{"data":[{"id":"image","kind":"image"}]}';
+    ConfigService.save(_baseConfig(port: server.port), configPath: configPath);
+    AppConfig latest() => ConfigService.load(configPath: configPath).config!;
+    final svc = _service(configPath,logsDir);
+    await svc.discover(latest(),'magpie');
+    final old = latest().providers['magpie']!;
+    expect(old.imageFilterVerified,isTrue);
+    ProviderConfig saveAs(String key, String url) => ProviderConfig.savedHttp(
+      previous:old,apiKey:key,baseUrl:url,models:old.models,discoveredAt:old.discoveredAt);
+    final same = saveAs(old.apiKey, old.baseUrl);
+    expect(same.imageFilterVerified,isTrue);
+    expect(same.providerId,old.providerId);
+    for (final edited in [saveAs('new-key',old.baseUrl), saveAs(old.apiKey,'${normalizeBaseUrl(old.baseUrl)}/other')]) {
+      expect(edited.providerId,old.providerId);
+      expect(edited.credentialRevision,greaterThan(old.credentialRevision));
+      expect(edited.imageModels,isEmpty);
+      expect(edited.imageDiscoveredAt,isNull);
+      ConfigService.save(latest().copyWith(providers:{'magpie':edited}),configPath:configPath);
+      server.imageBody = '{"data":[]}';
+      final refreshed = (await svc.discover(latest(),'magpie')).config.providers['magpie']!;
+      expect(refreshed.imageDiscoveryStatus,'unknown');
+      expect(refreshed.imageFilterVerified,isFalse);
+    }
+  });
+
+  test('旧探测迟到不能覆盖新目录；并行的聊天错误不撤销图片结果', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force:true));
+    final started = Completer<void>();
+    final release = Completer<void>();
+    var imageCalls = 0;
+    server.listen((req) async {
+      if (req.uri.queryParameters['kind'] != 'image') {
+        req.response.statusCode = HttpStatus.unauthorized;
+      } else {
+        final first = ++imageCalls == 1;
+        if (first) {
+          started.complete();
+          await release.future;
+        }
+        req.response.write(jsonEncode({'data':[{'kind':'image','id':first ? 'old' : 'new'}]}));
+      }
+      await req.response.close();
+    });
+    ConfigService.save(_baseConfig(port:server.port),configPath:configPath);
+    final svc = _service(configPath,logsDir);
+    AppConfig latest() => ConfigService.load(configPath:configPath).config!;
+    final early = svc.discover(latest(),'magpie');
+    await started.future;
+    final recent = await svc.discover(latest(),'magpie');
+    expect(recent.success,isFalse);
+    expect(latest().providers['magpie']!.imageModels,['new']);
+    release.complete();
+    expect((await early).error,contains('过期'));
+    expect(latest().providers['magpie']!.imageModels,['new']);
+  });
+
   test('401：错误只带状态码，密钥不进入错误消息，失败不写盘', () async {
     final server = await _FakeMagpieServer.start();
     addTearDown(() async => server.close());
@@ -103,7 +186,7 @@ void main() {
     final config =
         _baseConfig(port: server.port, withCatalog: true);
     ConfigService.save(config, configPath: configPath);
-    final before = File(configPath).readAsStringSync();
+    final before = ConfigService.load(configPath:configPath).config!.toJson();
 
     final report = await _service(configPath, logsDir)
         .discover(ConfigService.load(configPath: configPath).config!, 'magpie');
@@ -118,8 +201,10 @@ void main() {
     expect(report.entries.map((e) => e.id).toList(),
         ['deepseek/deepseek-flash', 'gone/model'],
         reason: '失败时旧目录原样返回');
-    expect(File(configPath).readAsStringSync(), before,
-        reason: '失败不写盘，旧目录与其它配置原样保留');
+    final after = ConfigService.load(configPath:configPath).config!.toJson();
+    expect(after['providers']['magpie']['image_discovery_status'], 'error');
+    after['providers']['magpie']['image_discovery_status'] = 'unknown';
+    expect(after, before, reason: '保留旧目录与其它配置，仅更新生图刷新状态');
   });
 
   test('非标准响应：旧目录保留、总字符数与略去数可见、完整原文逐字节落盘、预览长度取自 spill.preview_chars',
@@ -132,7 +217,7 @@ void main() {
     final config =
         _baseConfig(port: server.port, withCatalog: true, previewChars: 40);
     ConfigService.save(config, configPath: configPath);
-    final before = File(configPath).readAsStringSync();
+    final before = ConfigService.load(configPath:configPath).config!.toJson();
 
     final report = await _service(configPath, logsDir)
         .discover(ConfigService.load(configPath: configPath).config!, 'magpie');
@@ -153,8 +238,10 @@ void main() {
     expect(report.preview, hasLength(40),
         reason: '预览长度取自 spill.preview_chars=40');
     expect(report.preview, contains('…'));
-    expect(File(configPath).readAsStringSync(), before,
-        reason: '非标准响应整体作废，旧目录不变');
+    final after = ConfigService.load(configPath:configPath).config!.toJson();
+    expect(after['providers']['magpie']['image_discovery_status'], 'error');
+    after['providers']['magpie']['image_discovery_status'] = 'unknown';
+    expect(after, before, reason: '保留旧目录与其它配置，仅更新生图刷新状态');
 
     expect(report.errorFilePath, isNotNull);
     final file = File(report.errorFilePath!);
@@ -244,8 +331,7 @@ void main() {
 
     final config = _baseConfig(port: server.port);
     ConfigService.save(config, configPath: configPath);
-    final beforeJson =
-        jsonDecode(File(configPath).readAsStringSync()) as Map<String, dynamic>;
+    final beforeJson = ConfigService.load(configPath: configPath).config!.toJson();
 
     await _service(configPath, logsDir)
         .discover(ConfigService.load(configPath: configPath).config!, 'magpie');
@@ -290,7 +376,7 @@ void main() {
     await service.discover(loaded, 'magpie');
     // ignore: avoid_print
     print('  [OBS] 手动探测一次后请求计数=${server.requests}');
-    expect(server.requests, 1, reason: '一次探测动作只发一个请求');
+    expect(server.requests, 2, reason: '对话与生图目录各发一个请求');
   });
 
   testWidgets('界面初始化不探测；保存 Provider 后自动探测恰一次', (tester) async {
@@ -439,6 +525,7 @@ class _FakeMagpieServer {
   int requests = 0;
   int status = 200;
   String body = '{"data":[]}';
+  String? imageBody;
   String? lastPath;
   Map<String, String>? lastHeaders;
 
@@ -451,7 +538,7 @@ class _FakeMagpieServer {
           name: request.headers.value(name) ?? '',
       };
       request.response.statusCode = status;
-      request.response.write(body);
+      request.response.write(request.uri.queryParameters['kind'] == 'image' ? imageBody ?? body : body);
       await request.response.close();
     });
   }

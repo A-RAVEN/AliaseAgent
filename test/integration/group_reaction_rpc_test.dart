@@ -12,6 +12,14 @@
 //   - 组服务写的 user.message 不带 memberId；forced_pass 不发 turn.failed；
 //   - `group.view(乙)` 反应轮后非空且 systemPrompt 含反应提示词。
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:alias_agent/services/generated_image_store.dart';
+import 'package:alias_agent/models/agent_type_config.dart';
+import 'package:alias_agent/services/app_tool_executor.dart';
+import 'package:alias_agent/services/external/mcp_server.dart';
+import 'package:alias_agent/services/external/codex_event_translator.dart';
+import 'package:alias_agent/services/tool_catalog.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -59,6 +67,208 @@ void main() {
     }
     return (groupId: groupId, a: ids[0], b: ids.length > 1 ? ids[1] : ids[0]);
   }
+
+  test('公开图片由交卷关联授权，读取私图与公开图使用独立作用域', () async {
+    final group = await seed(reactionsEnabled: true, maxRounds: 1);
+    final store = GeneratedImageStore.current;
+    final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=');
+    final id = store.save(group.groupId, group.a, png)['attachment_id'] as String;
+    final http = HttpClient();
+    addTearDown(() => http.close(force: true));
+    Future<(int, List<int>)> preview(Map<String, String> scope,
+        {String site = 'same-origin'}) async {
+      final request = await http.getUrl(harness.core.url.replace(
+        path: '/generated-image',
+        queryParameters: {'sessionId': group.groupId, 'attachmentId': id, ...scope},
+      ));
+      request.headers.set('sec-fetch-site', site);
+      final response = await request.close();
+      return (response.statusCode, await response.expand((chunk) => chunk).toList());
+    }
+    expect((await preview({'memberId': group.a})).$2, png);
+    expect((await preview({'memberId': group.b})).$1, 404);
+    expect((await preview({'publicSeq': '1'})).$1, 404);
+    Future<Map<String,dynamic>> read(Map<String,dynamic> scope) => harness.ws.request(
+      'generatedImage.read', {'sessionId': group.groupId, 'attachmentId': id, ...scope});
+    expect((await read({'memberId':group.a}))['result']['base64'], base64Encode(png));
+    expect((await read({'memberId':group.b}))['error'], isNotNull);
+    expect((await read({'publicSeq':1}))['error'], isNotNull);
+    final raw = await harness.ws.request('attachment.read', {
+      'path':store.fileFor(group.groupId, group.a, id).path,
+    });
+    expect(raw['error'], isNotNull);
+    final handle = '${group.groupId}::${group.a}';
+    harness.sidecar.queueToolCallFor(handle,jsonEncode({
+      'type':'tool_use','id':'share-image','name':'group_react',
+      'input':{'pass':false,'message':'','attachment_ids':[id]},
+    }));
+    harness.sidecar.queueDoneFor(handle);
+    harness.sidecar.queueGroupReactFor('${group.groupId}::${group.b}', pass:true);
+    harness.sidecar.queueDoneFor('${group.groupId}::${group.b}');
+    final sent = await harness.ws.request('group.send', {'groupId':group.groupId,'speaker':group.a,'text':'请分享'});
+    expect(sent['error'], isNull);
+    await harness.core.groups.waitForChain(group.groupId).timeout(kRpcChainTimeout);
+    final rows = await harness.core.messageRepo.queryBySession(group.groupId);
+    final public = rows.singleWhere((m)=>m.attachmentIds.contains(id));
+    expect(public.content,isEmpty);
+    expect((await preview({'publicSeq': public.seq.toString()})).$2, png);
+    expect((await preview({'publicSeq': public.seq.toString(), 'memberId': group.b})).$1, 404);
+    expect((await preview({'memberId': group.a}, site: 'cross-site')).$1, 403);
+    expect((await read({'publicSeq':public.seq}))['result']['base64'], base64Encode(png));
+    expect((await read({'publicSeq':public.seq,'memberId':group.b}))['error'],isNotNull);
+  });
+
+  test('公开引用只在发起 read_image 后交付像素，重开后仍按成员授权', () async {
+    const vision = AgentTypeConfig(
+      name: 'general',
+      provider: 'p',
+      model: 'vision',
+      systemPrompt: '',
+      maxContextTokens: 100000,
+      tools: ['read_image'],
+      inputModalities: ['text', 'image'],
+    );
+    harness.core.applyConfig(
+      kGroupTestConfig.copyWith(agentTypes: {'general': vision}),
+    );
+    ToolCatalog.instance.seed({
+      'read_image': {'name': 'read_image'},
+    });
+    final g = await seed(reactionsEnabled: false, maxRounds: 1);
+    final bytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=',
+    );
+    final payload = base64Encode(bytes);
+    final store = GeneratedImageStore.current;
+    final id = store.save(g.groupId, g.a, bytes)['attachment_id'] as String;
+    final ref = 'attachment:$id';
+    final input = {'path': ref, 'memberId': g.a, 'sessionId': g.groupId};
+    ExternalToolBridge bridge(
+      String session,
+      String member, {
+      bool vision = true,
+    }) => ExternalToolBridge(
+      identity: ExternalMcpIdentity(
+        sessionId: session,
+        groupId: session,
+        memberId: member,
+      ),
+      sidecar: harness.sidecar,
+      handle: member,
+      toolNames: ['read_image'],
+      executor: AppToolExecutor(
+        sidecar: harness.sidecar,
+        handle: member,
+        commandTimeoutMs: 10,
+        commandMaxTimeoutMs: 10,
+        spillPreviewChars: 100,
+        acceptsImages: vision,
+        model: 'test',
+        imageScope: (session, member),
+      ),
+    );
+    await harness.core.messageRepo.insert(
+      sessionId: g.groupId,
+      role: 'assistant',
+      author: g.b,
+      content: '转述 $ref',
+    );
+    expect(
+      (await bridge(g.groupId, g.b).call('read_image', input)).isError,
+      isTrue,
+    );
+    expect(
+      (await bridge(g.groupId, g.a).call('read_image', input)).isError,
+      isFalse,
+    );
+    await harness.core.messageRepo.insert(
+      sessionId: g.groupId,
+      role: 'assistant',
+      author: g.a,
+      content: '甲的图',
+      attachmentIds: [id],
+    );
+    final handle = '${g.groupId}::${g.b}';
+    harness.sidecar.queueToolCallFor(
+      handle,
+      jsonEncode({
+        'type': 'tool_use',
+        'id': 'see',
+        'name': 'read_image',
+        'input': {'path': ref},
+      }),
+    );
+    harness.sidecar.queueDoneFor(handle, stopReason: 'tool_use');
+    harness.sidecar.queueGroupReactFor(handle, pass: false, message: '我读到了图片');
+    harness.sidecar.queueDoneFor(handle);
+    await harness.ws.request('group.send', {
+      'groupId': g.groupId,
+      'speaker': g.b,
+      'text': '请读图',
+    });
+    await harness.core.groups.waitForChain(g.groupId).timeout(kRpcChainTimeout);
+    final requests = harness.sidecar.sendRequests
+        .where((r) => r.handle == handle)
+        .toList();
+    expect(requests.length, greaterThanOrEqualTo(2));
+    expect(requests.first.messagesJson, contains(ref));
+    expect(requests.first.messagesJson, isNot(contains(payload)));
+    expect(requests[1].messagesJson, contains(payload));
+    final records = await harness.core.messageRepo.queryBySession(g.groupId);
+    expect(records.map((r) => r.toolCallsJson).join(), contains('已读取图片'));
+    expect(
+      records.map((r) => r.toolCallsJson).join(),
+      isNot(contains(payload)),
+    );
+    await harness.restart();
+    final response = (await bridge(
+      g.groupId,
+      g.b,
+    ).call('read_image', input)).toMcpResult();
+    final block = (response['content'] as List).last;
+    expect(block, {'type': 'image', 'data': payload, 'mimeType': 'image/png'});
+    final translated =
+        CodexEventTranslator().translate({
+              'method': 'item/completed',
+              'params': {
+                'item': {
+                  'type': 'mcpToolCall',
+                  'id': 'call',
+                  'tool': 'read_image',
+                  'server': 'aliasagent',
+                  'arguments': input,
+                  'result': {
+                    'content': [
+                      {'type': 'text', 'text': jsonEncode(response)},
+                    ],
+                  },
+                },
+              },
+            }).single
+            as ToolEndAction;
+    expect(translated.result, contains(ref));
+    expect(translated.result, isNot(contains(payload)));
+    expect(
+      (await bridge('other', g.b).call('read_image', input)).isError,
+      isTrue,
+    );
+    final textOnly = await bridge(
+      g.groupId,
+      g.b,
+      vision: false,
+    ).call('read_image', input);
+    expect(textOnly.isError, isTrue);
+    expect(textOnly.text, contains('input_modalities'));
+    expect(textOnly.image, isNull);
+    final failure = CodexEventTranslator().translate({
+      'method': 'item/completed', 'params': {'item': {
+        'type': 'mcpToolCall', 'id': 'denied', 'server': 'aliasagent', 'tool': 'read_image',
+        'arguments': input, 'result': {'content': [{'type': 'text', 'text': jsonEncode(textOnly.toMcpResult())}]},
+      }}
+    }).single as ToolEndAction;
+    expect(failure.isError, isTrue);
+    expect(failure.result, contains('input_modalities'));
+  });
 
   Future<void> waitForSends(int count) async {
     final deadline = DateTime.now().add(const Duration(seconds: 5));

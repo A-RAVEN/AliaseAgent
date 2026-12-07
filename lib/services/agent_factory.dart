@@ -11,6 +11,7 @@ import 'agent_config_resolver.dart';
 import 'agent_registry.dart';
 import 'agent_type_registry.dart';
 import 'app_tool_executor.dart';
+import 'image_generation_tool.dart';
 import 'compaction/guard_anchors.dart';
 import 'compaction/model_summary_provider.dart';
 import 'compaction/seam_selector.dart';
@@ -148,6 +149,7 @@ class ChildRunOptions {
 class AgentFactory {
   /// 模板注册表（只装 `AgentTypeConfig`）。
   final AgentTypeRegistry templates;
+  final String? configPath;
 
   /// provider 引用表（provider 只在创建时解析一次，密钥交给实例当私有依赖）。
   final ProviderResolver? Function() providerResolver;
@@ -199,6 +201,7 @@ class AgentFactory {
 
   AgentFactory({
     required this.templates,
+    this.configPath,
     required this.providerResolver,
     required this.config,
     required this.sidecar,
@@ -384,6 +387,7 @@ class AgentFactory {
       overridesLookup: () async => (await sessionRepo.get(session.id))?.overrides,
       agentTypeName: template.name,
       config: resolved,
+      imageConfigPath: configPath,
       template: template,
       // D7：注入两个**当前引用**查找器 —— 模板按名字读注册表、目录按 provider 名读
       // ProviderResolver。Agent 每轮装配各查一次，因此模板保存后下一轮生效；
@@ -453,6 +457,7 @@ class AgentFactory {
       }
       injection = ExternalMcpInjection(
         serverUrl: '$baseUrl/mcp/$token',
+        imageToolTimeout: (overrides?.effectiveTools(template.tools) ?? template.tools).contains('generate_image') ? Duration(milliseconds:template.commandMaxTimeoutMs) : null,
         codexHomeDir: codexHomeDir,
         onDispose: () async => tokens.revoke(token),
       );
@@ -498,13 +503,17 @@ class AgentFactory {
 
     late final ExternalHarnessRunner runner;
     final executor = AppToolExecutor(
+      imageTool: toolNames.contains('generate_image')
+          ? ImageGenerationTool.forAgent(session.id, member?.id, template, messageRepo, configPath:configPath)
+          : null,
       sidecar: sidecar,
       handle: label,
       commandTimeoutMs: template.commandTimeoutMs,
       commandMaxTimeoutMs: template.commandMaxTimeoutMs,
       spillPreviewChars: config.spillPreviewChars,
-      // 外部 harness 不接收图片附件：read_image 与内置 acceptsImages=false 同款拒绝。
-      acceptsImages: false,
+      imageScope: toolNames.contains('read_image') ? (session.id, member?.id) : null,
+      resolveImageCapability: () => runner.canReadImages(),
+      acceptsImages: template.inputModalities.contains('image'),
       model: template.model,
       workspaceWriteLockKey: () {
         try {
@@ -536,6 +545,7 @@ class AgentFactory {
       handle: label,
       agentTypeName: template.name,
       config: ExternalHarnessConfig(
+        acceptsImages: template.inputModalities.contains('image'),
         model: template.model,
         systemPrompt: promptParts.join('\n\n'),
         thinkingEffort: overrideEffort != null
@@ -628,6 +638,7 @@ class AgentFactory {
       overridesLookup: overridesLookup,
       agentTypeName: template.name,
       config: resolved,
+      imageConfigPath: configPath,
       template: template,
       templateLookup: templates.lookup,
       providerLookup: (name) => providerResolver()?.resolve(name),

@@ -44,6 +44,9 @@ class Message {
   /// 源文件被改名、移动或覆盖之后，那些数字只会撒谎。发请求与渲染时现读文件。
   /// 代价写在 `Docs/user-guide/chat.md` 的"限制"里。
   final List<String> attachments;
+  final List<String> attachmentIds;
+  /// Original author on a synthetic user message, used only in model projection.
+  final String? attachmentAuthor;
 
   const Message({
     required this.id,
@@ -58,6 +61,8 @@ class Message {
     this.outputTokenCount,
     required this.createdAt,
     this.attachments = const [],
+    this.attachmentIds = const [],
+    this.attachmentAuthor,
     this.author,
     this.visibility = visibilityPublic,
   }) : assert(
@@ -77,6 +82,7 @@ class Message {
     final visibility = kVisibilityValues.contains(rawVisibility)
         ? rawVisibility!
         : visibilityPublic;
+    final links = _parseAttachments(row['attachments'], messageId: row['id'] as String?);
     return Message(
       id: row['id'] as String,
       seq: row['seq'] as int?,
@@ -89,7 +95,8 @@ class Message {
       tokenCount: row['token_count'] as int?,
       outputTokenCount: row['output_token_count'] as int?,
       createdAt: row['created_at'] as int,
-      attachments: _parseAttachments(row['attachments'], messageId: row['id'] as String?),
+      attachments: links.paths,
+      attachmentIds: links.ids,
       author: row['author'] as String?,
       visibility: visibility,
     );
@@ -100,10 +107,10 @@ class Message {
   /// NULL 或空串 → 空列表（正常情况：这条消息没有图）。坏 JSON、"不是数组"、
   /// 元素缺 `path` 或 `path` 为空 → 空列表 **加一行日志**。坏元素不逐条跳过：
   /// 跳过等于悄悄少发一张图，那正是本项目禁止的静默降级。
-  static List<String> _parseAttachments(Object? raw, {String? messageId}) {
-    if (raw == null) return const [];
+  static ({List<String> paths, List<String> ids}) _parseAttachments(Object? raw, {String? messageId}) {
+    if (raw == null) return (paths: const [], ids: const []);
     final text = raw is String ? raw : raw.toString();
-    if (text.trim().isEmpty) return const [];
+    if (text.trim().isEmpty) return (paths: const [], ids: const []);
 
     final where = 'message ${messageId ?? '?'} 的 attachments 列';
     Object? decoded;
@@ -111,26 +118,31 @@ class Message {
       decoded = jsonDecode(text);
     } catch (e) {
       debugPrint('[AliasAgent] $where 不是合法 JSON（${e.runtimeType}）— 按空附件处理');
-      return const [];
+      return (paths: const [], ids: const []);
     }
     if (decoded is! List) {
       debugPrint('[AliasAgent] $where 不是数组 — 按空附件处理');
-      return const [];
+      return (paths: const [], ids: const []);
     }
     final paths = <String>[];
+    final ids = <String>[];
     for (final element in decoded) {
       if (element is! Map) {
         debugPrint('[AliasAgent] $where 里有不是对象的元素 — 按空附件处理');
-        return const [];
+        return (paths: const [], ids: const []);
+      }
+      if (element['id'] case final String id when id.isNotEmpty) {
+        ids.add(id);
+        continue;
       }
       final path = element['path'];
       if (path is! String || path.trim().isEmpty) {
         debugPrint('[AliasAgent] $where 里有元素缺少非空的 path — 按空附件处理');
-        return const [];
+        return (paths: const [], ids: const []);
       }
       paths.add(path);
     }
-    return List<String>.unmodifiable(paths);
+    return (paths: List<String>.unmodifiable(paths), ids: List<String>.unmodifiable(ids));
   }
 
   Map<String, dynamic> toRow() => {
@@ -149,9 +161,9 @@ class Message {
         'author': author,
         'visibility': visibility,
         // 只写路径：`[{"path":"…"}]`。没有附件时写 NULL。
-        'attachments': attachments.isEmpty
+        'attachments': attachments.isEmpty && attachmentIds.isEmpty
             ? null
-            : jsonEncode(attachments.map((path) => {'path': path}).toList()),
+            : jsonEncode([for (final path in attachments) {'path': path}, for (final id in attachmentIds) {'id': id}]),
       };
 
   /// 派生副本：只换可见性/作者（投影与写入路径用；其余字段原样带过来）。
@@ -162,6 +174,7 @@ class Message {
     Object? author = _unset,
     String? visibility,
     List<String>? attachments,
+    List<String>? attachmentIds,
   }) =>
       Message(
         id: id,
@@ -176,6 +189,8 @@ class Message {
         outputTokenCount: outputTokenCount,
         createdAt: createdAt,
         attachments: attachments ?? this.attachments,
+        attachmentIds: attachmentIds ?? this.attachmentIds,
+        attachmentAuthor: attachmentAuthor,
         author: identical(author, _unset) ? this.author : author as String?,
         visibility: visibility ?? this.visibility,
       );

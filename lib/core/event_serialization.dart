@@ -37,6 +37,7 @@ Map<String, dynamic> serializeMessage(Message message) {
     'outputTokenCount': message.outputTokenCount,
     'createdAt': message.createdAt,
     'attachments': List<String>.unmodifiable(message.attachments),
+    if (message.attachmentIds.isNotEmpty) 'attachment_ids': message.attachmentIds,
     // 群聊（agent-group-chat 7.2）：可空字段如实写出 —— author 为 NULL 表示用户写的，
     // visibility 缺省 public；MUST NOT 静默丢弃。
     'author': message.author,

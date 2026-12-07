@@ -1,3 +1,4 @@
+import '../models/image_generation_target.dart';
 import '../models/agent_type_config.dart';
 import '../models/app_config.dart';
 import 'agent_config_resolver.dart';
@@ -35,6 +36,8 @@ class AgentTemplateDraft {
   final String thinkingEffort;
 
   final String systemPrompt;
+  final ImageGenerationTarget? imageGenerationModel;
+  final bool replaceImageGenerationModel;
   final List<String> tools;
 
   /// 窗口**覆盖值**的输入文本。空串 = 不写 `max_context_tokens`（缺席合法：生效窗口
@@ -66,6 +69,8 @@ class AgentTemplateDraft {
     required this.model,
     required this.thinkingEffort,
     required this.systemPrompt,
+    this.imageGenerationModel,
+    this.replaceImageGenerationModel = false,
     required this.tools,
     required this.maxContextTokensText,
     this.inputModalities,
@@ -270,8 +275,10 @@ class AgentTemplateController {
       provider: provider,
       model: model,
       systemPrompt: draft.systemPrompt,
+      imageGenerationModel: draft.replaceImageGenerationModel ? draft.imageGenerationModel : (source ?? existing)?.imageGenerationModel,
       tools: List<String>.unmodifiable(draft.tools),
-      toolsExplicit: name == 'general' && ToolCatalog.isLegacyDefaultTools(draft.tools),
+      toolsExplicit:
+          name == 'general' && ToolCatalog.isLegacyDefaultTools(draft.tools),
       thinkingEffort: effort.isEmpty ? null : effort,
       maxContextTokens: window,
       compactionThresholdPercent: _compactionPercent(

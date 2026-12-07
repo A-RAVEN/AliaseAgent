@@ -1,3 +1,4 @@
+import 'image_generation_target.dart';
 import 'package:meta/meta.dart';
 
 import '../services/logging.dart';
@@ -130,6 +131,22 @@ class CoreHealthSettings {
 }
 
 class AppConfig {
+  final ImageGenerationTarget? imageGenerationDefault;
+
+  ({String providerName, ProviderConfig provider, String model}) resolveImageTarget(ImageGenerationTarget? override) {
+    final target = override ?? imageGenerationDefault;
+    if (target == null) throw StateError('请先在工具设置中选择默认生图模型，或在模板中指定模型');
+    for (final entry in providers.entries) {
+      final p = entry.value;
+      if (p.isExternal || p.providerId != target.providerId) continue;
+      if (target.source == 'catalog' && !p.imageModels.contains(target.model)) {
+        throw StateError('${entry.key} 的生图目录缺少 ${target.model}，请重选或手填模型');
+      }
+      return (providerName: entry.key, provider: p, model: target.model);
+    }
+    throw StateError('生图 Provider 已不存在，请重新选择 ${target.model} 的 Provider');
+  }
+
   final int version;
   final Map<String, ProviderConfig> providers;
   final Map<String, AgentTypeConfig> agentTypes;
@@ -430,6 +447,7 @@ class AppConfig {
     required this.version,
     this.providers = const {},
     this.agentTypes = const {},
+    this.imageGenerationDefault,
     this.search,
     this.profile,
     this.mcp,
@@ -536,6 +554,7 @@ class AppConfig {
       version: json['version'] as int? ?? 1,
       providers: providers,
       agentTypes: agentTypes,
+      imageGenerationDefault: ImageGenerationTarget.parse(json['image_generation_default']),
       search: json['search'] as Map<String, dynamic>?,
       profile: profile,
       // `mcp` 是可选的顶层块（change `add-mcp-client` D2）：缺席 ⇒ null；非对象 /
@@ -561,6 +580,7 @@ class AppConfig {
   Map<String, dynamic> toJson() {
     final m = <String, dynamic>{
       'version': version,
+      if (imageGenerationDefault != null) 'image_generation_default': imageGenerationDefault!.toJson(),
       'providers': providers.map((k, v) => MapEntry(k, v.toJson())),
       'agent_types': agentTypes.map((k, v) => MapEntry(k, v.toJson())),
       'spill': {'preview_chars': spillPreviewChars},
@@ -603,6 +623,8 @@ class AppConfig {
   /// 模板保存与首启补问都必须走"在现有配置上换掉必要字段"，而不是拿一份新的缺省
   /// 配置整份覆盖 —— 后者会静默丢掉 providers / search / spill / 其它模板。
   AppConfig copyWith({
+    ImageGenerationTarget? imageGenerationDefault,
+    bool clearImageGenerationDefault = false,
     int? version,
     Map<String, ProviderConfig>? providers,
     Map<String, AgentTypeConfig>? agentTypes,
@@ -621,6 +643,7 @@ class AppConfig {
     int? browserScreenshotIntervalMs,
   }) {
     return AppConfig(
+      imageGenerationDefault: clearImageGenerationDefault ? null : imageGenerationDefault ?? this.imageGenerationDefault,
       version: version ?? this.version,
       providers: providers ?? this.providers,
       agentTypes: agentTypes ?? this.agentTypes,

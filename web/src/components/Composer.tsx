@@ -7,7 +7,7 @@
 //   - 运行中提供停止入口，`stopping` 时显示「停止中…」并等真实终态（不提前假装空闲）；
 //   - 发送失败显示原因与重试；模板缺当前工具时给出换模板 / 编辑模板入口；
 //   - Enter 发送、Shift+Enter 换行、输入法组词确认不发送（与群输入同一判据）。
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type ChangeEvent, type KeyboardEvent, type Ref } from 'react';
 
 import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
 import {
@@ -20,6 +20,7 @@ import { formatSwitchFailure, type AgentSwitchFailure } from '../manage/logic';
 import { shouldRenderTemplateSelector, templateOptions } from '../manage/templateSelector';
 
 export interface ComposerProps {
+  imageDraftRef?: Ref<(name: string, url: string) => void>;
   disabled: boolean;
   /**
    * 发送（App 注入）：只有核心确认接收用户消息后才算成功。
@@ -89,6 +90,7 @@ interface Draft {
 const kEmptyDraft: Draft = { input: '', images: [], attachError: null };
 
 export function Composer({
+  imageDraftRef,
   disabled,
   onSend,
   sessionId = null,
@@ -146,6 +148,10 @@ export function Composer({
   const setAttachError = (value: string | null) => {
     updateDraftFor(sessionKey, (current) => ({ ...current, attachError: value }));
   };
+  useImperativeHandle(imageDraftRef, () => (name, url) => {
+    const image = pendingImageFromDataUrl(name, url);
+    setImages(previous => [...previous, image]);
+  });
 
   const showTemplateSelector =
     onSwitchTemplate !== undefined && shouldRenderTemplateSelector(sessionSelected, templates);

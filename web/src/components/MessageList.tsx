@@ -16,6 +16,7 @@ import type { BrowserScreenshotParams } from '../browser/panel';
 import { avatarSizes, layoutConfig } from '../tokens';
 import type { AvatarData } from './Avatar';
 import { Markdown } from './Markdown';
+import { PublicImageMessage } from './GeneratedImage';
 import { MessageBubble } from './MessageBubble';
 import { ThinkingCard } from './ThinkingCard';
 import { ToolTurnGroup } from './ToolTurnGroup';
@@ -137,7 +138,10 @@ function MessageItem({
           avatarSize={avatarSizes.bubble}
           testId="assistant-message"
         >
-          <Markdown text={item.text ?? ''} />
+          {item.savedImages
+            ? <PublicImageMessage text={item.text ?? ''} attachmentIds={item.savedImages.ids}
+                scope={{ sessionId: item.savedImages.sessionId }} />
+            : <Markdown text={item.text ?? ''} />}
         </MessageBubble>
       );
     case 'streaming':

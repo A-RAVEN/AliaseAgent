@@ -1,3 +1,4 @@
+import 'group_generated_images.dart';
 // 自发反应（reactive group chat）的**纯原语**：结构化 PASS 终态工具、`@显示名` 解析、
 // 反应轮规划、steps 的封闭枚举（change `group-reactive-mode` R.10 / design D3、D5、D9）。
 //
@@ -50,18 +51,19 @@ const Map<String, dynamic> kGroupReactToolDefinition = {
   'name': kGroupReactToolName,
   'description': '本轮终态控制工具：结束这一轮并声明是否发言。'
       'pass=true 表示本轮沉默（不写公开内容，message 被忽略）；'
-      'pass=false 表示本轮发言，公开内容只取 message 字段。'
+      'pass=false 表示本轮发言，公开内容取 message 和可选 attachment_ids。'
       '每轮必须恰好调用一次。',
   'input_schema': {
     'type': 'object',
     'properties': {
+      'attachment_ids': groupAttachmentSchema,
       'pass': {
         'type': 'boolean',
         'description': 'true = 本轮沉默（不说话）；false = 本轮发言。必填。',
       },
       'message': {
         'type': 'string',
-        'description': 'pass=false 时唯一会公开的内容（自包含：结论 + 文件指针）；'
+        'description': 'pass=false 时公开正文（自包含：结论 + 文件指针）；'
             'pass=true 时可空且被忽略。必填。',
       },
     },
@@ -75,13 +77,13 @@ const Map<String, dynamic> kGroupReactToolDefinition = {
 /// 失败（[isFailed]，带 `missing_group_react` / `invalid_group_react`）。
 /// 失败**不写公开行**，也**不回退到** `[PASS]` 文本匹配。
 class GroupReactDecision {
-  const GroupReactDecision._({required this.kind, this.message, this.error});
+  const GroupReactDecision._({required this.kind, this.message, this.error, this.attachmentIds = const []});
 
   const GroupReactDecision.pass([String? message])
       : this._(kind: GroupReactDecision.passKind, message: message);
 
-  const GroupReactDecision.speak(String message)
-      : this._(kind: GroupReactDecision.speakKind, message: message);
+  const GroupReactDecision.speak(String message, [List<String> attachmentIds = const []])
+      : this._(kind: GroupReactDecision.speakKind, message: message, attachmentIds: attachmentIds);
 
   const GroupReactDecision.failure(String error)
       : this._(kind: GroupReactDecision.failureKind, error: error);
@@ -94,6 +96,7 @@ class GroupReactDecision {
 
   /// `isSpeak` 时是 `group_react.message`（可能为空串）；其它状态为 null。
   final String? message;
+  final List<String> attachmentIds;
 
   /// `isFailed` 时的可归因错误码。
   final String? error;
@@ -113,7 +116,7 @@ class GroupReactDecision {
 ///   - `pass=false` 且 `message` 是字符串 ⇒ [GroupReactDecision.speak]（可为空串）；
 ///   - 零次 ⇒ `missing_group_react`；多次 / 参数非法 ⇒ `invalid_group_react`。
 GroupReactDecision parseGroupReactDecision(
-    List<Map<String, dynamic>> calls) {
+    List<Map<String, dynamic>> calls, {bool Function(String)? owns}) {
   if (calls.isEmpty) {
     return const GroupReactDecision.failure(kMissingGroupReactError);
   }
@@ -138,7 +141,9 @@ GroupReactDecision parseGroupReactDecision(
   if (message is! String) {
     return const GroupReactDecision.failure(kInvalidGroupReactError);
   }
-  return GroupReactDecision.speak(message);
+  final ids = parseGroupAttachmentIds(input, owns);
+  if (ids == null) return const GroupReactDecision.failure('invalid_group_react：图片引用无效或不属于本成员');
+  return GroupReactDecision.speak(message, ids);
 }
 
 /// 反应链 step 的来源（封闭枚举，RPC 契约；spec「群聊 RPC 面」/ design D9）。

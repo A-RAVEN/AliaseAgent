@@ -131,15 +131,11 @@ void main() {
     // ignore: avoid_print
     print('[就绪门槛] 未就绪那一刻的工具清单（${unreadyNames.length} 个）：$unreadyNames');
     expect(state.toolsReady, isFalse, reason: '这一刻就是"未就绪"');
-    // 本地那 12 个：在 await 之前就同步装好了，所以**清单不是空的**
-    // （第 9 个是 `read_spill`（spill-large-tool-output 加进来的本地工具），
-    //  第 11 个是 `spawn_subagent`（add-spawn-subagent-tool 加进来的本地工具），
-    //  第 12 个是 `load_skill`（add-skill-mechanism：按 design D9 在装配层无条件交付，
-    //  定义却同步注册进目录，所以未就绪也在场））
+    // 基础工具、技能工具和生图工具在动态探测前注册到目录。
     for (final local in const [
       'read_file', 'write_file', 'edit_file', 'list_dir',
       'get_current_time', 'glob_file', 'grep_file', 'run_command',
-      'read_spill', 'spawn_subagent', 'load_skill',
+      'read_spill', 'spawn_subagent', 'load_skill', 'generate_image',
     ]) {
       expect(unreadyNames, contains(local),
           reason: '本地工具 $local 在 await 之前就装好了，未就绪那一刻必须在场');
@@ -149,14 +145,7 @@ void main() {
         reason: 'web_search 是 await 之后才加进清单的 —— 未就绪那一刻不该有');
     expect(unreadyNames, isNot(contains('web_fetch')),
         reason: 'web_fetch 同上');
-    // change `add-skill-mechanism` 6.1：`load_skill` 是在 `_initSearchAndTools()` 的
-    // **同步段**（与 `spawn_subagent` 同处）注册进目录的，所以它属于"未就绪也在场"
-    // 的那批 —— 未就绪清单从 11 变 12（不是 13，两个搜索工具仍未注册）。
-    expect(unreadyNames, contains('load_skill'),
-        reason: 'load_skill 在 await 之前就注册进目录，未就绪那一刻必须在场');
-    expect(unreadyNames.length, 12,
-        reason: '未就绪那一刻恰好是"12 个本地工具"这种残缺状态（11 项基础 + load_skill；'
-            '不是空清单、也不是完整清单）');
+    expect(unreadyNames.length, 13, reason: '含 11 个基础工具、技能工具和生图工具');
 
     // ---- 放行探测，就绪 ----
     gate.complete();

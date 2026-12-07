@@ -163,6 +163,20 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 
 > 上面的 `max_context_tokens` 是**可选的覆盖值**：不写就以网关目录的 `context_window` 为准；写小了也不会生效（目录优先，只会多一行"覆盖值被忽略"的日志）。真正需要它的场合只有一个：这个 Provider 没探测过、或目录里没有这个模型。
 
+### 生成图片的 Provider 和模型
+
+在 Providers 页保存网关或点“探测”会查询聊天目录和 `/v1/models?kind=image`。生图目录依据明确的图片生成能力识别模型，探测不消耗生成额度。首次收到空列表会显示“未能确认”。同一地址和凭据曾验证过分类查询时，后续空列表才表示 0 个模型。更换地址或密钥后会重新验证。
+
+在全局工具设置中，从汇总列表直接选择生图模型，每项会显示来源 Provider。模板勾选 `generate_image` 后可以跟随全局，或为这个角色固定目标。全局修改从下一次跟随调用生效，模板覆盖在实例创建或恢复时生效。界面支持在兼容网关目录未列出所需模型时手填完整 ID，包括 ID 中的斜杠。固定模型无法使用时，错误中会显示目标和原因。
+
+通过管理 CLI 可用 `config.get` 读取每个 Provider 的 `provider_id`、`image_models`、`image_discovery_status` 和最近成功时间 `image_discovered_at`。全局配置键为 `image_generation_default`，模板持久化键为 `image_generation_model`。这两处都只保存稳定 Provider ID、完整模型 ID 和选择来源，凭据仍由 Provider 管理。用 `imageGeneration.setDefault` 提交下列 JSON，将 ID 替换成从 `config.get` 读到的值。清除默认用 `{"target":null}`。
+
+```json
+{"target":{"provider_id":"替换为 Provider ID","model":"qwen-token-plan/qwen-image-3.0-pro","source":"catalog"}}
+```
+
+模板使用 `template.patch` 的 `changes.imageGenerationModel` 设置同形对象。手填选择用 `source: "manual"`；提交 `imageGenerationModel: null` 恢复跟随全局。派生时省略该字段会保留源模板选择，Provider 改名会保留原身份。旧模板需要显式勾选生成工具才可使用。
+
 ### Codex 型 Provider（外部 harness）
 
 把 Codex 这类**外部 agent harness** 当成一种特殊 provider：用 `kind: "codex"` 的 provider 建普通模板，模板仍按 provider 名字引用（模板侧没有新字段）。它不需要 `api_key` / `base_url`；模型与思考档位来自 Codex 自己（`model/list`，失败时回退 `~/.codex/models_cache.json`）。完整用法、限制与失败症状见 [外部 harness agent](external-harness-agent.md)。

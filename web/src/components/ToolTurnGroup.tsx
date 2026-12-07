@@ -7,7 +7,8 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 
 import type { ToolCardModel } from '../chat/model';
 import type { BrowserScreenshotParams } from '../browser/panel';
-import { effectiveToolStatus } from '../chat/toolResult';
+import { effectiveToolStatus, unwrapMcpResult } from '../chat/toolResult';
+import { GeneratedToolImage } from './GeneratedImage';
 import { ToolCard, type ReadToolImage } from './ToolCard';
 
 /** 运行中优先报“仍在执行”的那一个；工具都结束后报“正在生成答复”。 */
@@ -46,6 +47,15 @@ export function ToolTurnGroup({
   // 超时 / 无标记失败、MCP isError 都算失败；执行中不提前计入。
   const failed = tools.filter((tool) => effectiveToolStatus(tool) === 'error').length;
   const active = currentTool(tools);
+  const images = tools.flatMap(tool => {
+    if (!tool.sessionId || !tool.result || effectiveToolStatus(tool) !== 'done'
+        || !['generate_image', 'mcp:aliasagent/generate_image', 'imageGeneration'].includes(tool.toolName)) return [];
+    try {
+      const { attachment_id: id } = JSON.parse(unwrapMcpResult(tool.result).text);
+      return typeof id === 'string' ? [<GeneratedToolImage key={tool.id} id={id}
+        scope={{ sessionId: tool.sessionId, memberId: tool.memberId }} />] : [];
+    } catch { return []; }
+  });
   const headline = running
     ? active === null
       ? '正在生成答复'
@@ -107,6 +117,7 @@ export function ToolTurnGroup({
           })}
         </div>
       )}
+      {images}
     </div>
   );
 }

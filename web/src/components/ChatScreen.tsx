@@ -17,7 +17,8 @@
 // 点选目录：点「切换」→ `FolderPickerDialog` → 核心的 `workspace.listDirs` 列子目录 →
 // 「选择此目录」走 `onSetWorkspace`。组件仍是纯展示容器：路径与动作全由 App 注入，
 // 不传回调时不渲染该控件（既有注入式挂架与别的宿主不受影响）。
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { ReuseGeneratedImage } from './GeneratedImage';
 
 import type { ChatView } from '../chat/model';
 import type { PendingImage } from '../chat/attachments';
@@ -166,6 +167,7 @@ export function ChatScreen({
 }: ChatScreenProps) {
   const items = useMemo(() => renderMessages(view), [view]);
   const [showRealContext, setShowRealContext] = useState(false);
+  const imageDraftRef = useRef<((name: string, url: string) => void) | null>(null);
   // 「看页面」浮窗的归属参数（null = 浮窗关闭）：只属本组件，不上升。
   const [browserPanel, setBrowserPanel] = useState<BrowserScreenshotParams | null>(null);
   const currentTitle = sessionSelected ? (sessionTitle ?? '（未选择会话）') : '（未选择会话）';
@@ -266,6 +268,7 @@ export function ChatScreen({
           </div>
         )}
 
+        <ReuseGeneratedImage.Provider value={(name, url) => imageDraftRef.current?.(name, url)}>
         <MessageList
           items={items}
           hasEarlier={hasEarlier}
@@ -280,6 +283,7 @@ export function ChatScreen({
           }
           readToolImage={readToolImage}
         />
+        </ReuseGeneratedImage.Provider>
 
         {loadingEarlier && (
           <div className="border-t border-line bg-surface px-4 py-1 text-xs text-muted">
@@ -320,6 +324,7 @@ export function ChatScreen({
         )}
 
         <Composer
+          imageDraftRef={imageDraftRef}
           disabled={status !== 'open' || !sessionSelected || composerDisabled}
           onSend={onSend}
           sessionId={sessionId}

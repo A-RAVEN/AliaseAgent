@@ -121,6 +121,7 @@ function messageTurnIds(messages: RawMessage[]): (string | undefined)[] {
 
 /** 线上消息形状（`serializeMessage`：驼峰，toolCalls/thinking 已解码）。 */
 export interface RawMessage {
+  attachment_ids?: string[];
   id: string;
   role: 'user' | 'assistant';
   content: string;

@@ -1,6 +1,12 @@
 /// Offline help for the authoring and collaboration workflow.
 /// Live catalog values (providers, models, tools) come from template.list.
 const managementMethodHelp = <String, Map<String, Object>>{
+  'imageGeneration.setDefault': {
+    'required': ['target'],
+    'paramsExample': {'target': {'provider_id':'P','model':'qwen-token-plan/example','source':'catalog'}},
+    'resultExample': {'target': {'provider_id':'P','model':'qwen-token-plan/example','source':'catalog'}},
+    'notes': 'target 可为 null 以清除默认目标。Provider 稳定 ID 见 config.get。模板级覆盖使用 template.patch 的 imageGenerationModel。',
+  },
   'core.ping': {
     'required': [],
     'paramsExample': {},
@@ -53,7 +59,7 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'created': true,
     },
     'notes':
-        '从 template.list 选执行目标、模型和工具。执行目标要求模型时，model 必填。本机 Codex 可留空模型。新增时省略 originalName。',
+        '从 template.list 选执行目标、模型和工具。执行目标要求模型时，model 必填。本机 Codex 可留空模型。新增时省略 originalName。可选 imageGenerationModel 使用 {provider_id,model,source}，null 跟随全局。',
   },
   'template.patch': {
     'required': ['name', 'changes'],
@@ -65,7 +71,7 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'template': {'name': '审稿员', 'system_prompt': '先核对引文，再总结。'},
       'created': false,
     },
-    'notes': 'changes 使用 template.list 的 fields 中的键。tools 替换整表，[] 清空。省略的字段保留。',
+    'notes': 'changes 使用 template.list 的 fields 中的键。tools 替换整表，[] 清空。省略的字段保留。changes.imageGenerationModel 可固定 {provider_id,model,source} 或传 null 跟随全局。',
   },
   'template.derive': {
     'required': ['source', 'name', 'changes'],
@@ -78,7 +84,7 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'template': {'name': '事实核查员', 'system_prompt': '核对事实与引文。'},
       'created': true,
     },
-    'notes': 'name 必须是新名称。使用 changes: {} 可复制原模板。',
+    'notes': 'name 必须是新名称。使用 changes: {} 可复制原模板及生图覆盖，changes.imageGenerationModel 可替换或清除覆盖。',
   },
   'session.create': {
     'required': [],

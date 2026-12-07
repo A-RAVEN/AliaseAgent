@@ -68,6 +68,14 @@ try {
     $help = & $cli --profile daily methods template.save | ConvertFrom-Json
     Assert-That ($help.method -eq 'template.save') 'Offline help should work'
     $names = @(& $cli --profile daily methods | ConvertFrom-Json)
+    Assert-That ($names -contains 'imageGeneration.setDefault') 'Image settings must be listed'
+    $imageHelp = & $cli --profile daily methods imageGeneration.setDefault | ConvertFrom-Json
+    Assert-That ($imageHelp.required -contains 'target') 'Image default requires target'
+    Assert-That ($imageHelp.paramsExample.target.source -eq 'catalog') 'Default help example must identify its source'
+    foreach ($method in @('template.save','template.patch','template.derive')) {
+        $templateHelp = & $cli --profile daily methods $method | ConvertFrom-Json
+        Assert-That ($templateHelp.notes.Contains('imageGenerationModel')) "$method must document per-template image model selection"
+    }
     $registration = (Get-Content (Join-Path $dev.Root 'out.txt') | Select-String '^\s+RPC:\s+(.*)$').Matches[0].Groups[1].Value
     Assert-That (($names -join ', ') -ceq $registration) 'Discovery differs from live registration'
 

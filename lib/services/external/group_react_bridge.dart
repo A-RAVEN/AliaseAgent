@@ -11,6 +11,7 @@
 // 这里不做 PASS 的公开行写入：写不写、写什么由组服务按 `GroupReactDecision` 决定。
 import '../group_reaction.dart';
 import 'mcp_server.dart';
+import '../generated_image_store.dart';
 
 /// 一个成员**当前 turn** 的待定决定（闩锁）。
 class GroupReactBridge {
@@ -48,7 +49,9 @@ class GroupReactBridge {
     if (message is! String) {
       return _invalid('pass=false 时 message 必须是字符串');
     }
-    _decision = GroupReactDecision.speak(message);
+    final parsed = parseGroupReactDecision([{'input': call.arguments}], owns: (id) => GeneratedImageStore.current.owns(groupId, memberId, id));
+    if (parsed.isFailed) return _invalid(parsed.error!);
+    _decision = parsed;
     return const ExternalToolCallResult(text: '已记录：本轮发言。');
   }
 

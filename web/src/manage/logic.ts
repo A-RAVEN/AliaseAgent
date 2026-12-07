@@ -235,6 +235,7 @@ export function providerDeletePayload(
 // ---------------------------------------------------------------------------
 
 export interface TemplateFormState {
+  imageGenerationModel?: import('../protocol').ImageGenerationTarget | null;
   originalName: string | null;
   name: string;
   provider: string;
@@ -276,6 +277,7 @@ export function templateSavePayload(form: TemplateFormState): Record<string, unk
     inputModalities: form.inputModalities,
   };
   if (form.originalName !== null) payload.originalName = form.originalName;
+  if (form.imageGenerationModel !== undefined) payload.imageGenerationModel = form.imageGenerationModel;
   const threshold = parsePercentField(form.compactionThresholdPercent, '压缩阈值');
   if (threshold !== undefined) payload.compactionThresholdPercent = threshold;
   const wait = parsePercentField(form.compactionWaitThresholdPercent, '等待阈值');

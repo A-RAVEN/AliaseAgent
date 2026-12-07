@@ -120,7 +120,7 @@ void main() {
     expect(tool['name'], 'group_react');
     final schema = tool['inputSchema'] as Map;
     expect(schema['type'], 'object');
-    expect((schema['properties'] as Map).keys.toSet(), {'pass', 'message'});
+    expect((schema['properties'] as Map).keys.toSet(), {'pass', 'message', 'attachment_ids'});
     expect(schema['required'], containsAll(['pass', 'message']));
   });
 

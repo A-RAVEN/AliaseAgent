@@ -163,6 +163,8 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `config.get` | 无 | `{missing, configPath, providers, agentTypes, tools, profile, browser}`；**api_key 永不回显**（只给 hasApiKey）；`profile` = `{avatarPath, userId, identitySeed}`（`identitySeed` 是读取期派生值，不写回配置）；`browser` = `{screenshot: {quality, maxWidth, intervalMs}}`（生效的截图配置，见 [配置](configuration.md)） |
 | `config.save` | `{providers}` | `{config}`；providers 是**整份表**（没提交的现存 provider = 删除），值可带 `api_key`（留空 = 沿用）、`rename_from`（改名级联）、`models` + `discovered_at`（向导写目录） |
 | `profile.save` | `{avatarPath}` | `{profile}`；`avatarPath` **必填字符串**：`''` = 清除、非空 = 设成附件目录内一个真实存在的文件；省略 / null / 其它类型 ⇒ `-32602`。整份配置写回（providers / agent_types 原样保留），不参与运行中 Agent 的装配 |
+| `generatedImage.read` | `{sessionId, attachmentId, memberId?, publicSeq?}` | 按会话、成员视图或公开消息读取生成图片，成员视图与公开消息参数互斥 |
+| `imageGeneration.setDefault` | `{target}`，对象含 provider_id、model、source，null 清除 | `{target}`，保存全局生图默认 |
 | `provider.probe` | `{providerName}` | 探测报告（新增/更新/移除/丢弃/`discovered_at`），成功写回目录 |
 | `provider.probeFetch` | `{providerName?, baseUrl, apiKey}` | 探测结果（**只探测不写盘**，向导用） |
 | `group.create` | `{title?, workspace?, reactionsEnabled?, maxRounds?}` | `{group}`；建组并建立组上下文（`reactionsEnabled` 省略 = 新建组开启自发反应；`maxRounds` 省略 / null = 默认 8，范围 1..50） |
@@ -176,7 +178,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `group.send` | `{groupId, speaker?, text?}` | `{groupId, sessionId, status, triggerSeq}`；**异步且永不 busy**：写完用户消息后立刻回 `started`（链在后台跑，进度查 `group.chain`）；链/执行器运行中再发也接受（入队/被吸收），不回 `busy`；`speaker` 可选（省略 = 纯触发反应链 / 关闭态按 `@mention` 定向） |
 | `group.view` | `{groupId, memberId}` | `{snapshot\|null}`；本次运行内最近一次真实发出的快照（反应轮也算） |
 | `template.list` | `{includeLocalCodex?}` | `{templates, tools, toolGroups, providers, defaultTools, thinkingEfforts, allowedModalities, effectiveNote, executionTargets, fields, localCodex?}` |
-| `template.save` | `{originalName?, name, provider, model, thinkingEffort, systemPrompt, tools, maxContextTokens, inputModalities, compactionThresholdPercent?, compactionWaitThresholdPercent?, avatarPath?}` | `{template, created}`；校验失败消息含字段名；`avatarPath` 三态：省略 / null = 不改、`''` = 清除、非空 = 设成附件目录内的真实文件（类型错 / 越界 / 不存在 / 是目录 ⇒ `-32602`） |
+| `template.save` | `{originalName?, name, provider, model, thinkingEffort, systemPrompt, tools, maxContextTokens, inputModalities, compactionThresholdPercent?, compactionWaitThresholdPercent?, avatarPath?, imageGenerationModel?}` | `{template, created}`；校验失败消息含字段名；`avatarPath` 三态：省略 / null = 不改、`''` = 清除、非空 = 设成附件目录内的真实文件（类型错 / 越界 / 不存在 / 是目录 ⇒ `-32602`） |
 | `template.patch` | `{name, changes}`，只提交要改的 `template.save` 字段 | `{template, created: false}` |
 | `template.derive` | `{source, name, changes}`，复制源模板后应用修改 | `{template, created: true}` |
 | `template.delete` | `{templateName}` | `{templateName, deleted:true}`；general 不可删、被会话引用拒删（名单在错误消息里） |

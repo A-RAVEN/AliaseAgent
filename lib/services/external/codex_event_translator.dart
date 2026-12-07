@@ -44,12 +44,14 @@ class ToolEndAction extends CodexTranslationAction {
     required this.result,
     required this.isError,
     this.input,
+    this.nativeImage,
   });
 
   final String id;
   final String toolName;
   final String? result;
   final bool isError;
+  final ({String? path, String? base64, String? threadId})? nativeImage;
 
   /// 结束通知里携带的开始参数（Codex 的 completed item 通常重带 arguments）。
   /// null = 该通知没有这个键（与"参数确实是空对象"区分开，任务 1.2）。
@@ -155,6 +157,8 @@ class CodexEventTranslator {
       case 'turn/started':
       case 'thread/compacted':
       case 'thread/goal/cleared':
+      case 'thread/attachment/updated':
+      case 'item/imageGeneration/partialImage':
         // 状态类通知：runner 自己订阅它们（流式状态等），翻译器不产出内容动作。
         return const [];
       case 'mcpServer/startupStatus/updated':
@@ -202,6 +206,20 @@ class CodexEventTranslator {
     final id = '${item['id'] ?? ''}';
 
     switch (type) {
+      case 'imageGeneration':
+        if (started) {
+          return [ToolStartAction(id: id, toolName: 'imageGeneration', input: const {})];
+        }
+        final failed = item['failure'] != null ||
+            const {'failed', 'cancelled', 'canceled', 'interrupted'}.contains(item['status']);
+        return [ToolEndAction(id: id, toolName: 'imageGeneration',
+          result: failed ? 'Codex 生图未完成' : null, isError: failed,
+          nativeImage: failed ? null : (
+            path: item['savedPath'] is String ? item['savedPath'] as String : null,
+            base64: item['result'] is String ? item['result'] as String : null,
+            threadId: params['threadId'] is String ? params['threadId'] as String : null,
+          ),
+        )];
       case 'reasoning':
         if (started) return const [];
         final text = _reasoningText(item);
@@ -253,6 +271,9 @@ class CodexEventTranslator {
         final server = '${item['server'] ?? ''}';
         final tool = '${item['tool'] ?? ''}';
         final name = server.isEmpty ? 'mcp:$tool' : 'mcp:$server/$tool';
+        final result = server == 'aliasagent' && tool == 'read_image'
+            ? _imageReadEnvelope(item['result'])
+            : item['result'];
         return started
             ? [
                 ToolStartAction(
@@ -265,10 +286,10 @@ class CodexEventTranslator {
                 ToolEndAction(
                   id: id,
                   toolName: name,
-                  result: _mcpResult(item),
+                  result: _mcpResult(item, result),
                   isError: item['status'] == 'failed' ||
                       item['error'] != null ||
-                      (item['result'] is Map && item['result']['isError'] == true),
+                      (result is Map && result['isError'] == true),
                   // completed item 通常重带 arguments：开始通知缺失时仍能补回参数
                   // （形状与 ToolStartAction 的 `arguments` 包装保持一致）。
                   input: item['arguments'] is Map
@@ -398,10 +419,52 @@ class CodexEventTranslator {
     return item['status'] == 'failed' || item['status'] == 'declined';
   }
 
-  static String? _mcpResult(Map<String, dynamic> item) {
+  // Decode short wrapped errors to preserve their reason. Large image payloads
+  // are never parsed for history; the tool arguments suffice for a receipt.
+  static Object? _imageReadEnvelope(Object? result) {
+    if (result is! Map || result['isError'] == true) return result;
+    final parts = result['content'];
+    if (parts is List && parts.length == 1 && parts.first is Map) {
+      final text = parts.first['text'];
+      if (text is String && text.length < 8192 && text.startsWith('{')) {
+        try {
+          final inner = jsonDecode(text);
+          if (inner is Map && inner['isError'] is bool) return inner;
+        } on FormatException {
+          // App Server can truncate an encoded result.
+        }
+      }
+    }
+    return result;
+  }
+
+  static String? _mcpResult(Map<String, dynamic> item, Object? result) {
     final error = item['error'];
     if (error != null) return '$error';
-    final result = item['result'];
+    // App Server can wrap or truncate a large MCP response inside a text block.
+    // Never persist that transport representation for our image reader.
+    if (item['server'] == 'aliasagent' && item['tool'] == 'read_image') {
+      final args = item['arguments'];
+      final path = args is Map ? args['path'] : null;
+      final label = path is String ? ' $path' : '';
+      if (result != null && item['status'] != 'failed' &&
+          !(result is Map && result['isError'] == true)) {
+        return '已读取图片$label';
+      }
+      if (result is Map && result['content'] is List) {
+        for (final part in result['content']) {
+          if (part is Map && part['type'] == 'text') {
+            final text = part['text'];
+            if (text is String &&
+                text.length < 1000 &&
+                !text.trimLeft().startsWith('{')) {
+              return text;
+            }
+          }
+        }
+      }
+      return '图片读取失败$label';
+    }
     if (result is String) return result;
     if (result != null) return jsonEncode(result);
     return null;

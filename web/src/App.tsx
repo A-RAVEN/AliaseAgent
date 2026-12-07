@@ -33,6 +33,7 @@ import type { BrowserScreenshotParams, BrowserScreenshotResult } from './browser
 import { ChatScreen } from './components/ChatScreen';
 import { ChatShell } from './components/ChatShell';
 import { GlobalSettingsMenu } from './components/GlobalSettingsMenu';
+import { GeneratedImageClient } from './components/GeneratedImage';
 import { SessionList } from './components/SessionList';
 import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
@@ -1378,7 +1379,7 @@ export default function App() {
   }
 
   return (
-    <ChatShell
+    <GeneratedImageClient.Provider value={client}><ChatShell
       sidebar={
         <SessionList
           sessions={sessions}
@@ -1526,6 +1527,6 @@ export default function App() {
           readToolImage={requestToolImage}
         />
       )}
-    </ChatShell>
+    </ChatShell></GeneratedImageClient.Provider>
   );
 }

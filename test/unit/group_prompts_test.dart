@@ -134,7 +134,7 @@ void main() {
     // ⑤ 结构化纪律：指示 group_react，message 是唯一公开内容，禁止元话术。
     expect(prompt, contains('group_react'));
     expect(prompt, contains('恰好一次'));
-    expect(prompt, contains('message 是唯一会公开的内容'));
+    expect(prompt, contains('message 是公开正文'));
     expect(prompt, contains('不要在正文里写'));
     expect(prompt, contains('我 PASS'));
     expect(prompt, contains('我不发言'));

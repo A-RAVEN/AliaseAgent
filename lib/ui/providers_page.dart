@@ -85,7 +85,9 @@ class ProvidersPageState extends State<ProvidersPage> {
       _probing.remove(name);
       _reports[name] = report;
     });
-    if (report.success) _replaceConfig(report.config);
+    if (report.success || !identical(_config, report.config)) {
+      _replaceConfig(report.config);
+    }
   }
 
   Future<void> _openForm({String? originalName}) async {
@@ -111,12 +113,10 @@ class ProvidersPageState extends State<ProvidersPage> {
         ? null
         : _config.providers[result.originalName];
 
-    providers[result.name] = ProviderConfig(
-      // 编辑时留空 = 沿用原密钥；新增时表单已强制非空。
-      apiKey: result.apiKey.isEmpty && before != null
-          ? before.apiKey
-          : result.apiKey,
-      baseUrl: normalizeBaseUrl(result.baseUrl),
+    providers[result.name] = ProviderConfig.savedHttp(
+      previous: before,
+      apiKey: result.apiKey.isEmpty ? before?.apiKey ?? '' : result.apiKey,
+      baseUrl: result.baseUrl,
       models: before?.models ?? const [],
       discoveredAt: before?.discoveredAt,
     );
@@ -153,6 +153,11 @@ class ProvidersPageState extends State<ProvidersPage> {
       for (final entry in _config.agentTypes.entries)
         if (entry.value.provider == name) entry.key,
     ];
+    final id = _config.providers[name]?.providerId;
+    if (id != null) {
+      if (_config.imageGenerationDefault?.providerId == id) refs.add('全局生图默认');
+      refs.addAll(_config.agentTypes.entries.where((e) => e.value.imageGenerationModel?.providerId == id).map((e) => e.key));
+    }
     if (refs.isNotEmpty) {
       setState(() {
         _deleteErrors[name] = '被 ${refs.join("、")} 引用，不能删除';

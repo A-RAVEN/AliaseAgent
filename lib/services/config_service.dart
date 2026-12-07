@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:uuid/uuid.dart';
 
 import '../models/app_config.dart';
 import 'runtime_paths.dart';
@@ -47,7 +48,36 @@ class ConfigService {
     try {
       final content = file.readAsStringSync();
       final json = jsonDecode(content) as Map<String, dynamic>;
-      return ConfigResult.ok(AppConfig.fromJson(json, defaultCorePort: paths.defaultPort));
+      final providers = json['providers'];
+      var migrated = false;
+      if (providers is Map) {
+        for (final item in providers.values.whereType<Map>()) {
+          if (item['kind'] == null && item['provider_id'] == null) {
+            item['provider_id'] = const Uuid().v4();
+            migrated = true;
+          }
+        }
+      }
+      void migrateTarget(Object? value) {
+        if (value is! Map || value.containsKey('provider_id') || providers is! Map) return;
+        final provider = providers[value['provider']];
+        if (provider is Map && provider['provider_id'] is String) {
+          value['provider_id'] = provider['provider_id'];
+          value.remove('provider');
+          value.putIfAbsent('source', () => 'catalog');
+          migrated = true;
+        }
+      }
+      migrateTarget(json['image_generation_default']);
+      final templates = json['agent_types'];
+      if (templates is Map) {
+        for (final item in templates.values.whereType<Map>()) {
+          migrateTarget(item['image_generation_model']);
+        }
+      }
+      final config = AppConfig.fromJson(json, defaultCorePort: paths.defaultPort);
+      if (migrated) _write(file.path, json);
+      return ConfigResult.ok(config);
     } on FormatException catch (e) {
       return ConfigResult.malformed('Invalid JSON in $resolvedPath: ${e.message}');
     } on TypeError catch (e) {
@@ -57,8 +87,18 @@ class ConfigService {
 
   static void save(AppConfig config, {String? configPath}) {
     final path = configPath ?? ConfigService.configPath;
+    _write(path, config.toJson());
+  }
+
+  static void _write(String path, Map<String, dynamic> json) {
     final dir = Directory(path).parent;
     if (!dir.existsSync()) dir.createSync(recursive: true);
-    File(path).writeAsStringSync(const JsonEncoder.withIndent('  ').convert(config.toJson()));
+    final temp = File('$path.${const Uuid().v4()}.tmp');
+    try {
+      temp.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(json), flush: true);
+      temp.renameSync(path);
+    } finally {
+      if (temp.existsSync()) temp.deleteSync();
+    }
   }
 }

@@ -14,7 +14,8 @@ import {
   providerSummaryText,
   type ProviderSummary,
 } from '../manage/logic';
-import type { CoreClient } from '../protocol';
+import type { CoreClient, ConfigGetResult, ImageGenerationTarget } from '../protocol';
+import { ImageModelPicker, imageTargetLabel } from './ImageModelPicker';
 
 interface ProviderView extends ProviderSummary {
   name: string;
@@ -51,34 +52,23 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
   const [notices, setNotices] = useState<Record<string, string>>({});
   const [deleteErrors, setDeleteErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [imageConfig, setImageConfig] = useState<ConfigGetResult>();
+  const [imageDraft, setImageDraft] = useState<ImageGenerationTarget | null | undefined>();
 
   const load = useCallback(async () => {
-    const result = await client.request<{
-      providers: Record<
-        string,
-        {
-          baseUrl: string;
-          hasApiKey: boolean;
-          kind?: string;
-          command?: string | null;
-          startupTimeoutMs?: number;
-          shutdownTimeoutMs?: number;
-          models: { id?: string; display_name?: string }[];
-          discoveredAt: string | null;
-        }
-      >;
-    }>('config.get');
+    const result = await client.request<ConfigGetResult>('config.get');
+    setImageConfig(result);
     setProviders(
       Object.entries(result.providers).map(([name, value]) => ({
         name,
-        baseUrl: value.baseUrl,
-        hasApiKey: value.hasApiKey,
+        baseUrl: value.baseUrl ?? '',
+        hasApiKey: value.hasApiKey ?? false,
         kind: value.kind,
         command: value.command ?? null,
         startupTimeoutMs: value.startupTimeoutMs,
         shutdownTimeoutMs: value.shutdownTimeoutMs,
         models: value.models ?? [],
-        discoveredAt: value.discoveredAt,
+        discoveredAt: value.discoveredAt ?? null,
       })),
     );
   }, [client]);
@@ -233,6 +223,30 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
         </p>
       )}
 
+      {imageConfig && <details className="border-b border-line px-4 py-2">
+        <summary className="cursor-pointer text-sm">全局工具设置 · 图片生成</summary>
+        <div className="mt-2 max-w-xl space-y-2">
+          <ImageModelPicker global providers={imageConfig.providers}
+            value={imageDraft === undefined ? imageConfig.image_generation_default ?? null : imageDraft}
+            onChange={setImageDraft} />
+          <div className="flex items-center gap-2">
+            <button type="button" className="rounded-card border border-line px-3 py-1 text-sm"
+              disabled={busy || imageDraft === undefined || (imageDraft !== null && !imageDraft.model.trim())}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await client.request('imageGeneration.setDefault', { target: imageDraft });
+                  await load();
+                  setImageDraft(undefined);
+                  onChanged();
+                } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+              }}>保存默认模型</button>
+            <span className="text-xs text-muted">当前：{imageTargetLabel(imageConfig.image_generation_default ?? null, imageConfig.providers)}</span>
+          </div>
+        </div>
+      </details>}
+
       {draft && (
         <div className="border-b border-line px-4 py-3">
           <div className="grid grid-cols-2 gap-2">
@@ -366,6 +380,13 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
                     <p className="truncate text-xs text-muted">
                       {providerSummaryText(provider)}
                     </p>
+                    {!isCodexProvider(provider) && <p className="text-xs text-muted">
+                      生图目录 · {imageConfig?.providers[provider.name]?.image_discovery_status === 'ready'
+                        ? (imageConfig.providers[provider.name].image_models?.length ?? 0) + ' 个模型'
+                        : imageConfig?.providers[provider.name]?.image_discovery_status === 'error' ? '探测失败' : '未能确认'}
+                      {imageConfig?.providers[provider.name]?.image_discovered_at &&
+                        ' · 最近成功 ' + imageConfig.providers[provider.name].image_discovered_at}
+                    </p>}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <button

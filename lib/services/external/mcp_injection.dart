@@ -24,6 +24,7 @@ class ExternalMcpInjection {
     required this.codexHomeDir,
     bool? useConfigArgs,
     this.onDispose,
+    this.imageToolTimeout,
     String? sourceCodexHomeDir,
     String? Function()? systemProxyProvider,
     Map<String, String> Function()? envProvider,
@@ -41,6 +42,11 @@ class ExternalMcpInjection {
 
   /// 该成员的 MCP 端点（含令牌；**只进配置文件/参数，不进日志**）。
   final String serverUrl;
+  final Duration? imageToolTimeout;
+
+  int? get _toolTimeoutSeconds => imageToolTimeout == null
+      ? null
+      : (imageToolTimeout!.inMilliseconds / 1000).ceil();
 
   /// 该成员的稳定 `CODEX_HOME`。
   final String codexHomeDir;
@@ -169,7 +175,12 @@ class ExternalMcpInjection {
 
   /// 追加在 `app-server` 之后的参数：方案 B 是 `-c mcp_servers.aliasagent.url=...`。
   List<String> get extraArguments => useConfigArgs
-      ? ['-c', 'mcp_servers.$serverName.url="$serverUrl"']
+      ? [
+          '-c', 'mcp_servers.$serverName.url="$serverUrl"',
+          if (_toolTimeoutSeconds != null) ...[
+            '-c', 'mcp_servers.$serverName.tool_timeout_sec=$_toolTimeoutSeconds',
+          ],
+        ]
       : const <String>[];
 
   /// 方案 A：写 `CODEX_HOME/config.toml`（幂等；目录不存在则创建）。
@@ -186,7 +197,8 @@ class ExternalMcpInjection {
     final file = File(p.join(dir.path, configFileName));
     file.writeAsStringSync(
       '[mcp_servers.$serverName]\n'
-      'url = ${_tomlString(serverUrl)}\n',
+      'url = ${_tomlString(serverUrl)}\n'
+      '${_toolTimeoutSeconds == null ? "" : "tool_timeout_sec = $_toolTimeoutSeconds\n"}',
       flush: true,
     );
     // 只点名 server 与目录：URL 里有令牌，绝不打印。

@@ -8,8 +8,11 @@
 // 不读界面状态；`load_skill` 的技能目录与 `mcp__*` 工具仍走进程级单例（与内置一致）。
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'logging.dart';
+import 'image_generation_tool.dart';
+import 'generated_image_store.dart';
 import 'mcp/mcp_manager.dart';
 import 'mcp/mcp_tools.dart';
 import 'search_text_assembly.dart';
@@ -32,9 +35,15 @@ class AppToolExecutor {
     required this.acceptsImages,
     required this.model,
     this.workspaceWriteLockKey,
+    this.imageTool,
+    this.imageScope,
+    this.resolveImageCapability,
     this.spawnSubagent,
   });
 
+  final (String, String?)? imageScope;
+  final Future<bool> Function()? resolveImageCapability;
+  final ImageGenerationTool? imageTool;
   final ISidecar sidecar;
   final String handle;
   final int commandTimeoutMs;
@@ -57,7 +66,52 @@ class AppToolExecutor {
     String name,
     Map<String, dynamic> input, {
     required bool onWorker,
+    String? callId,
   }) async {
+    if (name == 'read_image') {
+      final path = input['path'];
+      if (path is! String || path.isEmpty) {
+        return {'ok': false, 'error': 'read_image 需要图片路径或 attachment:ID'};
+      }
+      final enabled = await resolveImageCapability?.call() ?? acceptsImages;
+      if (!enabled) {
+        return {
+          'ok': false,
+          'error':
+              'cannot read "$path" as an image: model "$model" does not declare image input (input_modalities)',
+        };
+      }
+      if (path.startsWith('attachment:')) {
+        final scope = imageScope;
+        if (scope == null) return {'ok': false, 'error': '当前实例未启用附件读图'};
+        try {
+          final image = await GeneratedImageStore.current.readVisible(
+            scope.$1,
+            scope.$2,
+            path.substring('attachment:'.length),
+          );
+          return {
+            'ok': true,
+            'content': '已读取图片 $path',
+            'readImageBlock': {
+              'type': 'image',
+              'source': {
+                'type': 'base64',
+                'media_type': image['mediaType'],
+                'data': image['base64'],
+              },
+            },
+          };
+        } on FormatException catch (e) {
+          return {'ok': false, 'error': e.message};
+        } on FileSystemException {
+          return {'ok': false, 'error': '图片不存在或不可见'};
+        }
+      }
+    }
+    if (name == 'generate_image') {
+      return await imageTool?.execute(input,callId) ?? {'ok':false,'error':'当前实例未启用生图工具'};
+    }
     final resultJson = await _dispatch(name, input, onWorker: onWorker);
     return _postProcess(name, input, resultJson);
   }
@@ -221,18 +275,10 @@ class AppToolExecutor {
           'content': 'Current time: $date $time $tzStr',
         });
       case 'read_image':
-        if (!acceptsImages) {
-          resultJson = jsonEncode({
-            'ok': false,
-            'error': 'cannot read "$path" as an image: model "$model" does not '
-                'declare image input (input_modalities)',
-          });
-        } else {
-          final requestJson = jsonEncode({'path': path});
-          resultJson = onWorker
-              ? await sidecar.callToolOnWorker('read_image', handle, requestJson)
-              : sidecar.readImage(handle, requestJson);
-        }
+        final requestJson = jsonEncode({'path': path});
+        resultJson = onWorker
+            ? await sidecar.callToolOnWorker('read_image', handle, requestJson)
+            : sidecar.readImage(handle, requestJson);
       case 'spawn_subagent':
         final runner = spawnSubagent;
         if (runner == null) {

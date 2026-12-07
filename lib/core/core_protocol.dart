@@ -40,6 +40,7 @@ const List<String> kCoreRpcMethodNames = <String>[
   'config.save',
   // 用户资料（change `chat-bubbles-avatars`）：只写 `profile` 块，不进模型请求。
   'profile.save',
+  'imageGeneration.setDefault',
   'provider.probe',
   'provider.probeFetch',
   'template.list',
@@ -49,6 +50,7 @@ const List<String> kCoreRpcMethodNames = <String>[
   'template.delete',
   'attachment.upload',
   'attachment.read',
+  'generatedImage.read',
   // 群聊（change `agent-group-chat` §7；change `group-reactive-mode` 加 `group.update`
   // 与 `group.chain`；change `custom-workspace` 加 `group.setWorkspace`）：
   // 十一个方法，实现与清单必须一致。

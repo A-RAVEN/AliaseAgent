@@ -1,3 +1,4 @@
+import 'image_generation_target.dart';
 import 'package:meta/meta.dart';
 
 import '../services/logging.dart';
@@ -7,6 +8,7 @@ class AgentTypeConfig {
   final String provider;
   final String model;
   final String systemPrompt;
+  final ImageGenerationTarget? imageGenerationModel;
   final List<String> tools;
   /// The editor recorded a deliberate selection identical to the old seed.
   final bool toolsExplicit;
@@ -212,6 +214,7 @@ class AgentTypeConfig {
     required this.provider,
     required this.model,
     required this.systemPrompt,
+    this.imageGenerationModel,
     this.tools = const [],
     this.toolsExplicit = false,
     this.thinkingEffort,
@@ -237,6 +240,7 @@ class AgentTypeConfig {
       provider: json['provider'] as String,
       model: json['model'] as String,
       systemPrompt: json['system_prompt'] as String? ?? '',
+      imageGenerationModel: ImageGenerationTarget.parse(json['image_generation_model']),
       tools: (json['tools'] as List<dynamic>?)
               ?.map((t) => t as String)
               .toList() ??
@@ -268,6 +272,7 @@ class AgentTypeConfig {
         'provider': provider,
         'model': model,
         'system_prompt': systemPrompt,
+        if (imageGenerationModel != null) 'image_generation_model': imageGenerationModel!.toJson(),
         'tools': tools,
         if (toolsExplicit) 'tools_explicit': true,
         if (thinkingEffort != null) 'thinking_effort': thinkingEffort,

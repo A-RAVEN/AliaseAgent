@@ -100,10 +100,10 @@ class GroupViewProjection {
     }
     if (row.author == memberId) {
       // 自己的公开回复：assistant 轮、第一人称、无前缀。
-      return row.content.isEmpty ? null : row;
+      return row.content.isEmpty && row.attachmentIds.isEmpty ? null : row;
     }
     // 其他成员的公开回复：user 轮 + 「Y 说：」前缀。
-    if (row.content.isEmpty) return null;
+    if (row.content.isEmpty && row.attachmentIds.isEmpty) return null;
     final name = displayNames[row.author];
     if (name == null || name.isEmpty) {
       debugPrint('[AliasAgent] 视图投影：消息 seq=${row.seq} 的作者 '
@@ -115,6 +115,8 @@ class GroupViewProjection {
       seq: row.seq,
       sessionId: row.sessionId,
       role: 'user',
+      attachmentIds: row.attachmentIds,
+      attachmentAuthor: row.author,
       content: '${attributionPrefix(display)}${row.content}',
       createdAt: row.createdAt,
       visibility: Message.visibilityPublic,

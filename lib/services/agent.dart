@@ -20,6 +20,7 @@ import 'agent_config_resolver.dart';
 import 'agent_runner.dart';
 import 'api_message_builder.dart';
 import 'app_tool_executor.dart';
+import 'image_generation_tool.dart';
 import 'compaction/compaction_plan.dart';
 import 'compaction/guard_anchors.dart';
 import 'compaction/seam_selector.dart';
@@ -32,6 +33,8 @@ import 'database_service.dart';
 import 'group_member_context.dart';
 import 'group_prompts.dart';
 import 'group_reaction.dart';
+import 'generated_image_store.dart';
+import 'local_image_delivery.dart';
 import 'group_router.dart';
 import 'group_view_loader.dart';
 import 'logging.dart';
@@ -355,6 +358,7 @@ class Agent implements AgentRunner {
 
   /// 创建时冻结的模板副本（摘要提供者接口仍按模板取模型等字段）。
   final AgentTypeConfig template;
+  final String? imageConfigPath;
 
   /// 每轮装配重解析思考档用的**模板查找器**（change `model-truth-from-gateway` D7）。
   ///
@@ -437,6 +441,7 @@ class Agent implements AgentRunner {
     required this.agentTypeName,
     required this.config,
     required this.template,
+    this.imageConfigPath,
     this.templateLookup,
     this.providerLookup,
     required provider_model.ProviderConfig provider,
@@ -697,6 +702,7 @@ class Agent implements AgentRunner {
   /// 先取消本实例正在运行的活动子 Agent，再取消自己的请求：父不留下仍在跑的子树。
   void cancel() {
     subagentRunner?.cancelChildrenOf(sessionId);
+    _toolExecutor.imageTool?.cancel();
     _cancelledEpoch = _requestEpoch;
     _foldGen++;
     _foldIdleTimer?.cancel();
@@ -716,6 +722,7 @@ class Agent implements AgentRunner {
     _foldIdleTimer?.cancel();
     _foldIdleTimer = null;
     _cancelledEpoch = _requestEpoch;
+    _toolExecutor.imageTool?.cancel();
     try {
       sidecar.cancelRequest(handle);
     } catch (_) {}
@@ -834,6 +841,7 @@ class Agent implements AgentRunner {
   }) async {
     final epoch = ++_requestEpoch;
     DisplayTurn? display;
+    String? imageRequestId;
     if (writeUserMessage) {
       // 用户消息：author 一律为空（用户没有成员作者）、公开可见。组会话里也**只写一次**
       // —— 由这一轮写入，不重复写（spec「不带用户消息的点名」的另一面）。
@@ -853,6 +861,7 @@ class Agent implements AgentRunner {
       } else {
         _history.add(userMsg);
       }
+      imageRequestId = userMsg.id;
       if (member == null) display = DisplayTurn(userMsg.id);
       callbacks.onUserMessage?.call(userMsg);
 
@@ -863,6 +872,7 @@ class Agent implements AgentRunner {
       }
     }
     _setStreaming(true);
+    await _toolExecutor.imageTool?.beginRound(imageRequestId);
 
     // 成员请求的输入是**该成员的视图**（驻留视图 + 按需读回的覆盖区间）；
     // 单会话保持变更前的行为（`_history` 全量常驻）。
@@ -944,6 +954,20 @@ class Agent implements AgentRunner {
     return workspacePromptSection(path);
   }
 
+  bool _ownsGeneratedImage(String id) => member != null && GeneratedImageStore.current.owns(sessionId, member!.memberId, id);
+
+  Future<ImageDelivery> _publicImages(String text, List<String> ids) async {
+    final author = member?.memberId;
+    if (!text.contains('](') || !_canShareLocalImages) {
+      return (text: text, ids: ids);
+    }
+    return importLinkedImages(text, sessionId, author,
+        workspace: workspaceWriteLockKey, attachmentIds: ids);
+  }
+
+  bool get _canShareLocalImages =>
+      config.tools.any(const {'read_image', 'read_file', 'run_command'}.contains);
+
   /// 反应轮的结构化收尾（R.10 / design D5）：读 `group_react` 的 `pass` / `message`，
   /// 决定是否写公开行。**绝不回退到 `[PASS]` 文本匹配**，也不为 `group_react` 写 tool 行。
   Future<AgentRunResult> _finishStructuredReaction({
@@ -954,7 +978,7 @@ class Agent implements AgentRunner {
     required String? thinkingJsonStr,
     required List<Map<String, dynamic>> allTurnToolCalls,
   }) async {
-    final decision = parseGroupReactDecision(reactCalls);
+    final decision = parseGroupReactDecision(reactCalls, owns: _ownsGeneratedImage);
     if (decision.isFailed) {
       if (!_isActive(epoch)) {
         _endStreaming();
@@ -970,17 +994,19 @@ class Agent implements AgentRunner {
     // `pass=true` 时 message 被忽略（连「我这回合不发言」这类元话术一起吞掉），
     // 只用它作为 finalText 供调用方观察；时间线看不到。
     final message = decision.message ?? '';
-    final blank = decision.isSpeak && message.trim().isEmpty;
+    final blank = decision.isSpeak && message.trim().isEmpty && decision.attachmentIds.isEmpty;
     Message? publicMessage;
     if (decision.isSpeak && !blank) {
       final toolCallsJson = allTurnToolCalls.isNotEmpty
           ? jsonEncode(allTurnToolCalls)
           : null;
       final isGroupMember = member != null;
+      final delivery = await _publicImages(message, decision.attachmentIds);
       final assistantMsg = await messageRepo.insert(
         sessionId: sessionId,
         role: 'assistant',
-        content: message,
+        content: delivery.text,
+        attachmentIds: delivery.ids,
         toolCallsJson: isGroupMember ? null : toolCallsJson,
         thinkingJson: isGroupMember ? null : thinkingJsonStr,
         tokenCount: inputTokens,
@@ -1022,15 +1048,17 @@ class Agent implements AgentRunner {
   }) async {
     final names = List<String>.unmodifiable(decision.names);
     final message = decision.message;
-    final silent = decision.pass || message.trim().isEmpty;
+    final silent = decision.pass || (message.trim().isEmpty && decision.attachmentIds.isEmpty);
     Message? publicMessage;
     if (!silent) {
       final isGroupMember = member != null;
+      final delivery = await _publicImages(message, decision.attachmentIds);
       final assistantMsg = await messageRepo.insert(
         sessionId: sessionId,
         role: 'assistant',
-        content: message,
-        // 组成员的公开行只存正文（与 `_finishStructuredReaction` 同口径）。
+        content: delivery.text,
+        attachmentIds: delivery.ids,
+        // 公开回复只携带交卷正文和已分享的图片。
         toolCallsJson: null,
         thinkingJson: null,
         tokenCount: inputTokens,
@@ -1681,7 +1709,7 @@ class Agent implements AgentRunner {
       if (groupRoute && routeCalls.isNotEmpty) {
         final roster = await _groupRosterNames();
         final GroupRouteParse parsed =
-            parseGroupRouteCalls(routeCalls, roster);
+            parseGroupRouteCalls(routeCalls, roster, owns: _ownsGeneratedImage);
         if (!parsed.isOk) {
           logRouteResponseShape(
             error: parsed.error!,
@@ -1708,7 +1736,7 @@ class Agent implements AgentRunner {
       // **结构化终态**（group_react，12.4 同型）：非法调用 ⇒ is_error tool_result，
       // 无纠正提示词文本块、无上限；合法 ⇒ 按 pass/message 收尾。
       if (reactCalls.isNotEmpty) {
-        final decision = parseGroupReactDecision(reactCalls);
+        final decision = parseGroupReactDecision(reactCalls, owns: _ownsGeneratedImage);
         if (decision.isFailed) {
           appendGroupReactErrorResult(
             error: decision.error ?? kInvalidGroupReactError,
@@ -1750,11 +1778,19 @@ class Agent implements AgentRunner {
           // 都是 NULL、无附件 —— 私有证据只落 private 行，隐私不靠"映射时记得过滤"。
           // 单会话保持变更前的行为（该会话不存在跨成员投影）。
           final isGroupMember = member != null;
+          final parts = display?.partsSince(firstPart) ?? const <Map<String, dynamic>>[];
+          final hasLinks = turnText.contains('](') || parts.any((part) =>
+              part['kind'] == 'text' && part['text'].toString().contains(']('));
+          final delivery = _canShareLocalImages && hasLinks
+              ? await prepareImageMessage(turnText, sessionId, member?.memberId, parts,
+                  workspace: workspaceWriteLockKey)
+              : (text: turnText, ids: const <String>[], parts: parts);
           final assistantMsg = await messageRepo.insert(
             sessionId: sessionId,
             role: 'assistant',
-            content: turnText,
-            displayPartsJson: display == null ? null : jsonEncode(display.partsSince(firstPart)),
+            content: delivery.text,
+            attachmentIds: delivery.ids,
+            displayPartsJson: display == null ? null : jsonEncode(delivery.parts),
             toolCallsJson: isGroupMember ? null : toolCallsJson,
             thinkingJson: isGroupMember ? null : thinkingJsonStr,
             tokenCount: lastInputTokens,
@@ -2782,10 +2818,12 @@ class Agent implements AgentRunner {
     toolResults.add({
       'type': 'tool_result',
       'tool_use_id': tc['id'] ?? '',
-      'content': _toolResultContent(
-        text: resultContent,
-        imagePath: _toolImagePath(result),
-      ),
+      'content': toolName2 == 'read_image' && result['readImageBlock'] != null
+          ? [{'type': 'text', 'text': resultContent}, result['readImageBlock']]
+          : _toolResultContent(
+              text: resultContent,
+              imagePath: _toolImagePath(result),
+            ),
     });
 
     // 工具结果只写进这一轮的 toolCallsJson（DB）与请求体。
@@ -2824,6 +2862,7 @@ class Agent implements AgentRunner {
     return _toolExecutor.execute(
       (toolCall['name'] as String?) ?? '',
       (toolCall['input'] as Map<String, dynamic>?) ?? {},
+      callId: toolCall['id'] as String?,
       onWorker: false,
     );
   }
@@ -2847,6 +2886,10 @@ class Agent implements AgentRunner {
 
   /// 应用工具执行器（change 任务 14.1：与外部 MCP 桥共用同一入口）。
   late final AppToolExecutor _toolExecutor = AppToolExecutor(
+    imageScope: config.tools.contains('read_image') ? (sessionId, member?.memberId) : null,
+    imageTool: config.tools.contains('generate_image')
+        ? ImageGenerationTool.forAgent(sessionId, member?.memberId, template, messageRepo,configPath:imageConfigPath)
+        : null,
     sidecar: sidecar,
     handle: handle,
     commandTimeoutMs: config.commandTimeoutMs,
@@ -2942,6 +2985,7 @@ class Agent implements AgentRunner {
   /// 清掉流式展示状态并取消在途请求（与原来的 `_endStreaming` 等价）。
   void _endStreaming() {
     if (_disposed) return;
+    _toolExecutor.imageTool?.endRound();
     sidecar.cancelRequest(handle);
     _setStreaming(false);
   }

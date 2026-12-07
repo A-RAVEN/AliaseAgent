@@ -80,6 +80,7 @@ export interface Session {
  */
 export interface CoreClient {
   request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
+  generatedImageUrl?(params: URLSearchParams): URL | null;
 }
 
 /** `session.create` / `session.rename` 的结果形状（与核心 handler 一致）。 */
@@ -123,7 +124,14 @@ export interface BrowserScreenshotConfig {
 }
 
 /** `config.get` 的返回形状（api_key 已脱敏，只给 hasApiKey）。 */
+export interface ImageGenerationTarget {
+  provider_id: string;
+  model: string;
+  source: 'catalog' | 'manual';
+}
+
 export interface ConfigGetResult {
+  image_generation_default?: ImageGenerationTarget | null;
   missing: boolean;
   configPath?: string;
   providers: Record<
@@ -137,6 +145,10 @@ export interface ConfigGetResult {
       startupTimeoutMs?: number;
       shutdownTimeoutMs?: number;
       models?: CatalogEntry[];
+      provider_id?: string;
+      image_models?: string[];
+      image_discovery_status?: 'unknown' | 'ready' | 'error';
+      image_discovered_at?: string | null;
       discoveredAt?: string | null;
     }
   >;
@@ -156,6 +168,7 @@ export interface ConfigGetResult {
  * 头像键是配置键 `avatar_path`（snake）；`template.save` 的**参数**名是 `avatarPath`。
  */
 export interface TemplateSummary {
+  image_generation_model?: ImageGenerationTarget | null;
   name: string;
   provider?: string;
   model?: string;
@@ -215,6 +228,7 @@ export interface Message {
   outputTokenCount: number | null;
   createdAt: number;
   attachments: string[];
+  attachment_ids?: string[];
   /** 稳定成员 id（用户消息为 null）。 */
   author: string | null;
   /** public / private-to-author。 */
@@ -285,6 +299,16 @@ export interface RpcClientOptions {
 const SOCKET_OPEN = 1;
 
 export class RpcClient {
+  /** Keep full-size previews off the heartbeat and RPC socket. */
+  generatedImageUrl(params: URLSearchParams): URL | null {
+    if (!this.url) return null;
+    const url = new URL('/generated-image', this.url);
+    url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+    if (url.origin !== location.origin) return null;
+    url.search = params.toString();
+    return url;
+  }
+
   constructor(options: RpcClientOptions = {}) {
     this.config = options.config ?? layoutConfig;
     this.createSocket =

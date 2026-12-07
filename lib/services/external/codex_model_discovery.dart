@@ -24,6 +24,7 @@ import '../provider_resolver.dart';
 import '../logging.dart';
 import '../model_discovery_service.dart';
 import 'process_manager.dart';
+import 'app_server_client.dart';
 
 /// 一页 `model/list` 响应（`data` / `nextCursor`）。
 class CodexModelListPage {
@@ -89,6 +90,11 @@ class AppServerCodexModelListSource implements CodexModelListSource {
       workspace: workspace ?? ConfigService.workspaceDir,
       environment: environment,
     );
+    return fetchConnectedPage(client, cursor: cursor, includeHidden: includeHidden);
+  }
+
+  static Future<CodexModelListPage> fetchConnectedPage(AppServerConnection client,
+      {String? cursor, bool includeHidden = true}) async {
     final result = await client.request(
       'model/list',
       params: {

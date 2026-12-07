@@ -12,6 +12,7 @@
 import '../group_router.dart';
 import '../logging.dart';
 import 'mcp_server.dart';
+import '../generated_image_store.dart';
 
 class GroupRouteBridge {
   GroupRouteBridge({
@@ -43,7 +44,7 @@ class GroupRouteBridge {
       [
         {'input': call.arguments},
       ],
-      rosterNames,
+      rosterNames, owns: (id) => GeneratedImageStore.current.owns(groupId, memberId, id),
     );
     if (!parse.isOk) {
       // 可归因：非法调用不闩锁，模型可以改正后重试（不计数）。

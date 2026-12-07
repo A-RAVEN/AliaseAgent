@@ -48,6 +48,10 @@ Future<ToolBootstrapResult> initSearchAndTools({
   required ProviderResolver? Function() providerResolver,
 }) async {
     final base = <String, Map<String, dynamic>>{
+      'generate_image': const {
+        'name':'generate_image','description':'Generate one image from a text prompt. Returns attachment_id for display or sharing. If the outcome is unknown, report it to the user and do not retry.',
+        'input_schema': {'type':'object','required':['prompt'],'additionalProperties':false,'properties':{'prompt':{'type':'string'}}},
+      },
       'read_file': const {
         'name': 'read_file',
         'description': 'Read the contents of a file within the workspace. '
@@ -224,7 +228,7 @@ Future<ToolBootstrapResult> initSearchAndTools({
       // 比"工具不存在"更容易让模型改口。
       'read_image': const {
         'name': 'read_image',
-        'description': 'Read a PNG/JPEG/GIF/WebP image file inside the workspace '
+        'description': 'Read a shared attachment:ID or a PNG/JPEG/GIF/WebP image file inside the workspace '
             'and return the image itself so you can look at it. Large images are '
             'downscaled by the provider automatically; do not install image '
             'libraries or create thumbnails to inspect an image. The result also '
@@ -234,7 +238,7 @@ Future<ToolBootstrapResult> initSearchAndTools({
           'properties': {
             'path': {
               'type': 'string',
-              'description': 'Path to the image file relative to the workspace root.',
+              'description': 'Workspace image path or an attachment:ID from a message or your own tool result.',
             },
           },
           'required': ['path'],

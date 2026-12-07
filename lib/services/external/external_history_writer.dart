@@ -7,6 +7,10 @@
 //   - 单聊：中间 assistant 行带 `toolCallsJson`（+ 当轮 thinking），最终 assistant 行
 //     聚合整轮的 `toolCallsJson` / 最后一轮 `thinkingJson`（与内置分轮口径一致）。
 import 'dart:convert';
+import 'dart:io';
+import '../image_budget.dart';
+import '../local_image_delivery.dart';
+import '../generated_image_store.dart';
 
 import '../../models/display_turn.dart';
 import '../../models/message.dart';
@@ -22,6 +26,7 @@ class ExternalHistoryWriter {
     required this.sessionId,
     this.memberId,
     this.groupActivityRunId,
+    this.workspace,
     String? userMessageId,
   }) : display = memberId == null && userMessageId != null
            ? DisplayTurn(userMessageId)
@@ -36,6 +41,7 @@ class ExternalHistoryWriter {
   /// 群成员 id；null = 单聊。
   final String? memberId;
   final String? groupActivityRunId;
+  final String? workspace;
 
   bool get isMember => memberId != null;
   final DisplayTurn? display;
@@ -138,6 +144,31 @@ class ExternalHistoryWriter {
   Future<ToolCallActivity?> recordToolEnd(ToolEndAction action,
       {bool cancelled = false}) async {
     if (!_completedToolIds.add(action.id)) return null;
+    final native = action.nativeImage;
+    if (native != null) {
+      final store = GeneratedImageStore.current;
+      String? id;
+      final sources = [
+        if (native.path != null) native.path!,
+        ...nativeImageCandidates(native.threadId, action.id, memberId),
+      ];
+      for (final path in sources) {
+        try {
+          id = store.importBytes(sessionId, memberId, await store.localImageBytes(path));
+          break;
+        } on FileSystemException { continue; } on FormatException { continue; }
+      }
+      final encoded = native.base64;
+      if (id == null && encoded != null && encoded.isNotEmpty &&
+          encoded.length <= ((kMaxImageBytes + 2) ~/ 3) * 4) {
+        try {
+          id = store.importBytes(sessionId, memberId, base64Decode(encoded));
+        } on FormatException { /* Display an unavailable result below. */ }
+      }
+      action = ToolEndAction(id: action.id, toolName: action.toolName,
+        input: const {}, isError: id == null,
+        result: id == null ? '无法读取 Codex 生成的图片文件' : jsonEncode({'attachment_id': id}));
+    }
     final started = _pendingTools.remove(action.id);
     final endInput = action.input;
     final ToolCallActivity activity;
@@ -206,12 +237,13 @@ class ExternalHistoryWriter {
   /// 写最终回复：单聊 = 助手消息；群成员 = 公开回复（只存正文）。
   ///
   /// 调用方负责"turn 失败/取消时不调用它"（失败路径 MUST NOT 写公开成功行）。
-  Future<Message> writeFinal(String text) async {
+  Future<Message> writeFinal(String text, {List<String> attachmentIds = const []}) async {
     final thinkingJson = isMember ? null : _takeThinkingJson();
     final toolCallsJson = isMember
         ? null
         : (_allToolActivities.isEmpty ? null : jsonEncode(_allToolActivities));
     final message = await _insertRow(
+      attachmentIds: attachmentIds,
       content: text,
       toolCallsJson: toolCallsJson,
       thinkingJson: thinkingJson,
@@ -242,6 +274,7 @@ class ExternalHistoryWriter {
   // ---------------------------------------------------------------------------
 
   Future<Message> _insertRow({
+    List<String> attachmentIds = const [],
     required String content,
     String? toolCallsJson,
     String? thinkingJson,
@@ -249,7 +282,15 @@ class ExternalHistoryWriter {
     required String visibility,
     String role = 'assistant',
   }) async {
+    if (visibility == Message.visibilityPublic && role == 'assistant') {
+      final delivery = await prepareImageMessage(content, sessionId, memberId, displayParts,
+          workspace: workspace, ids: attachmentIds);
+      content = delivery.text;
+      attachmentIds = delivery.ids;
+      displayParts = delivery.parts;
+    }
     final message = await messageRepo.insert(
+      attachmentIds: attachmentIds,
       sessionId: sessionId,
       role: role,
       content: content,

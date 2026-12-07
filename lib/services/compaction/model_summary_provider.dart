@@ -213,7 +213,7 @@ class ModelSummaryProvider implements SummaryProvider {
   static int _countImages(List<Message> folded) {
     var count = 0;
     for (final m in folded) {
-      count += m.attachments.length;
+      count += m.attachments.length + m.attachmentIds.toSet().length;
       final toolCalls = m.toolCallsJson;
       if (toolCalls != null && toolCalls.contains('"image"')) {
         try {

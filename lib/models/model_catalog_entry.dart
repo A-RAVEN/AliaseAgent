@@ -9,6 +9,8 @@ import '../services/logging.dart';
 /// （null），**不补齐成空集合冒充已知**——该网关文档原文是"未知就整个省略"。
 class ModelCatalogEntry {
   final String id;
+  final String? kind;
+  bool get generatesImages => kind == 'image' || nativeEndpoints?.contains('/v1/images/generations') == true;
   final String? displayName;
 
   /// 窗口未知时为 null（不是 0）。
@@ -42,6 +44,7 @@ class ModelCatalogEntry {
 
   const ModelCatalogEntry({
     required this.id,
+    this.kind,
     this.displayName,
     this.contextWindow,
     this.maxOutputTokens,
@@ -101,6 +104,7 @@ class ModelCatalogEntry {
 
     return ModelCatalogEntry(
       id: rawId,
+      kind: raw['kind'] is String ? raw['kind'] as String : null,
       displayName: rawDisplayName is String ? rawDisplayName : null,
       contextWindow: _positiveInt(raw['context_window']),
       maxOutputTokens: _positiveInt(raw['max_output_tokens']),
@@ -137,6 +141,7 @@ class ModelCatalogEntry {
   /// 与网关文档"未知就整个省略"的语义一致，也不会让"未知"在下一轮读回时变成"已知空集合"。
   Map<String, dynamic> toJson() => {
         'id': id,
+        if (kind != null) 'kind': kind,
         if (displayName != null) 'display_name': displayName,
         if (contextWindow != null) 'context_window': contextWindow,
         if (maxOutputTokens != null) 'max_output_tokens': maxOutputTokens,
@@ -158,7 +163,7 @@ class ModelCatalogEntry {
   @override
   bool operator ==(Object other) =>
       other is ModelCatalogEntry &&
-      other.id == id &&
+      other.id == id && other.kind == kind &&
       other.contextWindow == contextWindow &&
       other.maxOutputTokens == maxOutputTokens &&
       other.displayName == displayName &&
@@ -172,6 +177,7 @@ class ModelCatalogEntry {
   @override
   int get hashCode => Object.hash(
         id,
+        kind,
         displayName,
         contextWindow,
         maxOutputTokens,

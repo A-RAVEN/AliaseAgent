@@ -10,6 +10,7 @@
 // 水位只在外部 turn 成功后由调用方写库（本文件只计算，不落库）：失败时水位不动，
 // 下一轮会重发同一批增量（at-least-once，宁可重复不可丢）。
 import '../../models/message.dart';
+import '../public_image_context.dart';
 
 /// 一次增量投递的结果。
 class ExternalIncrement {
@@ -54,6 +55,8 @@ ExternalIncrement assembleGroupIncrement({
     }
     final name = displayNames[message.author] ?? message.author!;
     lines.add('$name 说：${message.content}');
+    final images = publicImageReferenceNote(message);
+    if (images != null) lines.add(images);
   }
   return ExternalIncrement(text: lines.join('\n'), watermark: nextWatermark);
 }

@@ -16,6 +16,7 @@ import 'package:alias_agent/services/compaction/guard_anchors.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
 import 'package:alias_agent/services/group_member_context.dart';
 import 'package:alias_agent/services/group_router.dart';
+import 'package:alias_agent/services/generated_image_store.dart';
 import 'package:alias_agent/services/group_view_loader.dart';
 import 'package:alias_agent/services/summary_node_repository.dart';
 import 'package:alias_agent/services/tool_catalog.dart';
@@ -139,6 +140,28 @@ void main() {
         for (final row in msgRepo.messages)
           if (!row.id.startsWith('seed-')) row,
       ];
+
+  test('群主以图片交卷并派单，混入他人私图的首次交卷整次拒绝', () async {
+    final store = GeneratedImageStore.current;
+    final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=');
+    final own = store.save(_groupId, _ownerId, png)['attachment_id'];
+    final other = store.save(_groupId, '乙', png)['attachment_id'];
+    void submit(String id, List<Object?> pictures, String target) {
+      sidecar.queueToolCallFor(_ownerHandle, jsonEncode({
+        'type':'tool_use', 'name':'group_route', 'id':id,
+        'input':{'pass':false,'message':'','members':[target],'attachment_ids':pictures}
+      }));
+      sidecar.queueDoneFor(_ownerHandle);
+    }
+    submit('bad', [own,other], '乙');
+    submit('ok', [own], '丙');
+    final result = await ownerRound(buildMember());
+    expect(result.isCompleted, isTrue);
+    expect(result.routeNames, ['丙']);
+    expect(result.publicMessage!.attachmentIds, [own]);
+    expect(newRows().where((m) => m.visibility == Message.visibilityPublic), hasLength(1));
+    expect(result.publicMessage!.content, isEmpty);
+  });
 
   test('10.3 合并轮工具面：生效工具 + group_route，不注入 group_react；提示词含合并轮段',
       () async {

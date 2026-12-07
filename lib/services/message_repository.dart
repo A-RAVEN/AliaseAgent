@@ -16,6 +16,7 @@ class MessageRepository {
     int? tokenCount,
     int? outputTokenCount,
     List<String> attachments = const [],
+    List<String> attachmentIds = const [],
     String? author,
     String visibility = Message.visibilityPublic,
   }) async {
@@ -32,6 +33,7 @@ class MessageRepository {
       outputTokenCount: outputTokenCount,
       createdAt: DateTime.now().millisecondsSinceEpoch,
       attachments: attachments,
+      attachmentIds: attachmentIds,
       author: author,
       visibility: visibility,
     );
@@ -58,6 +60,7 @@ class MessageRepository {
       outputTokenCount: outputTokenCount,
       createdAt: msg.createdAt,
       attachments: attachments,
+      attachmentIds: attachmentIds,
       author: author,
       visibility: visibility,
     );

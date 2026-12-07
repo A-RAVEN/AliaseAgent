@@ -1,3 +1,4 @@
+import 'group_generated_images.dart';
 // **持久群主的路由轮契约 + 归因记录**（change `persistent-group-owner` D2 / D4 / D7 / D13）。
 //
 // 本文件装两件事：
@@ -42,7 +43,7 @@ const String kInvalidGroupRouteError = 'invalid_group_route';
 const Map<String, dynamic> kGroupRouteToolDefinition = {
   'name': kGroupRouteToolName,
   'description': '本轮终态控制工具（合并轮）：同时决定你自己说不说、说什么，以及安排谁接话。'
-      'pass=true 表示你这轮沉默（message 被忽略）；pass=false 表示你这轮发言，公开内容只取 message。'
+      'pass=true 表示你这轮沉默（message 被忽略）；pass=false 表示你这轮发言，公开内容取 message 和可选 attachment_ids。'
       'members 是本群未移除成员的**显示名**数组，**有序** = 下一波起跑优先级；'
       '名字与成员名单**空白不敏感**匹配（不要写模板名、角色名或成员 id）；'
       '没有人需要接话就给空数组 []。写你自己不会生效——你这一轮说不说只由 pass 决定。'
@@ -53,13 +54,14 @@ const Map<String, dynamic> kGroupRouteToolDefinition = {
   'input_schema': {
     'type': 'object',
     'properties': {
+      'attachment_ids': groupAttachmentSchema,
       'pass': {
         'type': 'boolean',
         'description': 'true = 你这轮沉默（message 被忽略）；false = 你这轮发言。必填。',
       },
       'message': {
         'type': 'string',
-        'description': 'pass=false 时唯一会公开的内容（自包含：结论 + 文件指针）；'
+        'description': 'pass=false 时公开正文（自包含：结论 + 文件指针）；'
             'pass=true 时被忽略。必填。',
       },
       'members': {
@@ -83,6 +85,7 @@ const String kGroupRouteInstruction = '这一轮你是**本群的主持人**（�
     '（不要写模板名、角色名或成员 id）。'
     'members 数组**有序** = 下一波起跑优先级；**写你自己不会生效**——'
     '你这一轮说不说只由 pass 决定。'
+    '$kGroupImageDeliveryInstruction'
     '本轮必须**恰好调用一次** group_route，不要用正文代替结论。';
 
 /// 纯文本轮（没有调用任何工具）时追加的一句话提醒（12.3；不落库、无上限）。
@@ -109,12 +112,14 @@ class GroupRouteParse {
     required this.pass,
     required this.message,
     required this.names,
+    this.attachmentIds = const [],
   }) : error = null;
 
   const GroupRouteParse.invalid(this.error)
       : pass = false,
         message = '',
-        names = const [];
+        names = const [],
+        attachmentIds = const [];
 
   /// 群主这一轮**自己**是否沉默（`pass=true` 时 `message` 忽略）。
   final bool pass;
@@ -124,6 +129,7 @@ class GroupRouteParse {
 
   /// 安排的成员**显示名**（有序 = 下一波优先级；空 = 无人需要接话，**合法**）。
   final List<String> names;
+  final List<String> attachmentIds;
 
   /// 非法的可归因原因（缺调用 / 多次调用 / 形状不对 / 未知名字）。
   final String? error;
@@ -143,7 +149,7 @@ class GroupRouteParse {
 ///   - 重复名字按规范名去重（保持首次出现顺序）；`members: []` 合法。
 GroupRouteParse parseGroupRouteCalls(
   List<Map<String, dynamic>> calls,
-  List<String> rosterNames,
+  List<String> rosterNames, {bool Function(String)? owns}
 ) {
   if (calls.isEmpty) {
     return const GroupRouteParse.invalid(kMissingGroupRouteError);
@@ -201,7 +207,10 @@ GroupRouteParse parseGroupRouteCalls(
     if (!selected.contains(canonical)) selected.add(canonical);
   }
   // 自点名**不在校验层拒绝**：调度方消费时过滤并写日志（design D2）。
+  final ids = parseGroupAttachmentIds(input, owns);
+  if (ids == null) return const GroupRouteParse.invalid('$kInvalidGroupRouteError：图片引用无效或不属于本成员');
   return GroupRouteParse.ok(
+    attachmentIds: ids,
     pass: pass,
     message: message,
     names: selected,

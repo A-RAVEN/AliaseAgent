@@ -28,6 +28,7 @@ import '../session_repository.dart';
 import '../workspace.dart';
 import 'app_server_client.dart';
 import 'codex_adapter.dart';
+import 'codex_model_discovery.dart';
 import 'codex_event_translator.dart';
 import 'external_history_writer.dart';
 import 'external_turn_events.dart';
@@ -47,10 +48,12 @@ class ExternalHarnessConfig {
     required this.model,
     required this.systemPrompt,
     this.thinkingEffort,
+    this.acceptsImages = false,
   });
 
   final String model;
   final String systemPrompt;
+  final bool acceptsImages;
   final String? thinkingEffort;
 }
 
@@ -130,6 +133,42 @@ class ExternalHarnessRunner implements AgentRunner {
   String? _workspace;
   String? _threadId;
   AppServerConnection? _connection;
+
+  /// Ask the running harness about its selected (or default) model on demand.
+  Future<bool> canReadImages() async {
+    final client = _connection;
+    if (client != null) {
+      final cursors = <String>{};
+      String? cursor;
+      try {
+        do {
+          final page = await AppServerCodexModelListSource.fetchConnectedPage(
+            client,
+            cursor: cursor,
+          );
+          for (final entry in page.data) {
+            final selected = config.model.isEmpty
+                ? entry['isDefault'] == true
+                : entry['id'] == config.model || entry['model'] == config.model;
+            final modalities = entry['inputModalities'];
+            if (selected && modalities is List) {
+              return modalities.contains('image');
+            }
+          }
+          cursor = page.nextCursor;
+        } while (cursor != null && cursors.add(cursor));
+      } catch (e) {
+        debugPrint('[AliasAgent] Codex model/list 读取图片能力失败：$e');
+      }
+    }
+    final cached = provider.models
+        .where((m) => m.id == config.model)
+        .firstOrNull;
+    if (cached != null && cached.inputModalities.isNotEmpty) {
+      return cached.inputModalities.contains('image');
+    }
+    return config.acceptsImages;
+  }
   bool? _catalogOwner;
   String? _currentTurnId;
   Future<AgentRunResult>? _currentRound;
@@ -251,6 +290,7 @@ class ExternalHarnessRunner implements AgentRunner {
     if (_disposed || _retiring) return;
     // 空闲时按"取消"不许顺手杀掉已经预热的进程：只有本轮在跑才需要收尾。
     if (!_streaming) return;
+    toolBridge?.executor.imageTool?.cancel();
     // 取消可能早于第一个 turn 真正开始（用户手快 / 进程还在启动）：先记下来，
     // 各异步边界看到它就直接收尾 —— 不能让「取消」静默丢掉。
     _cancelRequested = true;
@@ -418,6 +458,7 @@ class ExternalHarnessRunner implements AgentRunner {
     });
     _currentRound = round;
     return round.whenComplete(() {
+      toolBridge?.executor.imageTool?.endRound();
       _streaming = false;
       _currentRound = null;
       _roundCancel = null;
@@ -452,6 +493,7 @@ class ExternalHarnessRunner implements AgentRunner {
         callbacks.onUserMessage?.call(userMessage);
       }
       if (_cancelRequested) return _cancelledAfterReclaim();
+      await toolBridge?.executor.imageTool?.beginRound(userMessageId);
       final trigger = text.trim().isNotEmpty
           ? text
           : await _lastPublicUserMessage(sessionId);
@@ -539,6 +581,7 @@ class ExternalHarnessRunner implements AgentRunner {
       }
 
       final writer = ExternalHistoryWriter(
+        workspace: _workspace,
         messageRepo: messageRepo,
         sessionRepo: sessionRepo,
         groupActivityRunId: callbacks.groupActivityRunId?.call(),
@@ -770,8 +813,8 @@ class ExternalHarnessRunner implements AgentRunner {
       }
       final decision = loopResult.decision!;
       Message? publicMessage;
-      if (!decision.isPass && (decision.message ?? '').trim().isNotEmpty) {
-        publicMessage = await writer.writeFinal(decision.message!);
+      if (!decision.isPass && ((decision.message ?? '').trim().isNotEmpty || decision.attachmentIds.isNotEmpty)) {
+        publicMessage = await writer.writeFinal(decision.message!, attachmentIds: decision.attachmentIds);
         callbacks.onAssistantMessage?.call(publicMessage, true);
       }
       await _commit(plan.watermark, _threadId!);
@@ -853,9 +896,9 @@ class ExternalHarnessRunner implements AgentRunner {
       }
       final decision = loopResult.routeDecision!;
       Message? publicMessage;
-      final silent = decision.pass || decision.message.trim().isEmpty;
+      final silent = decision.pass || (decision.message.trim().isEmpty && decision.attachmentIds.isEmpty);
       if (!silent) {
-        publicMessage = await writer.writeFinal(decision.message);
+        publicMessage = await writer.writeFinal(decision.message, attachmentIds: decision.attachmentIds);
         callbacks.onAssistantMessage?.call(publicMessage, true);
       }
       await _commit(plan.watermark, _threadId!);

@@ -59,6 +59,7 @@ import { Avatar } from '../components/Avatar';
 import { ContextRing, MemberRing } from '../components/ContextRing';
 import { FolderPickerDialog } from '../components/FolderPickerDialog';
 import { MessageBubble } from '../components/MessageBubble';
+import { PublicImageMessage } from '../components/GeneratedImage';
 import { RealContextView } from '../components/RealContextView';
 import { avatarSizes } from '../tokens';
 import { workspaceLabel } from '../workspace/model';
@@ -989,7 +990,10 @@ export function GroupView({
                       testId={isUser ? 'timeline-user-message' : 'timeline-member-message'}
                       name={isUser ? null : item.authorName}
                     >
-                      <div className="whitespace-pre-wrap text-sm">{item.content}</div>
+                      {isUser || item.seq === null
+                        ? <div className="whitespace-pre-wrap text-sm">{item.content}</div>
+                        : <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []}
+                            scope={{ sessionId: group.id, publicSeq: item.seq }} />}
                     </MessageBubble>
                   </li>
                 );

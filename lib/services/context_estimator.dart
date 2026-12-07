@@ -54,7 +54,7 @@ class ContextEstimator {
       t += estimateTokens(m.thinkingJson!) + _thinkingOverhead;
     }
     // 用户消息带的图（贴进来的）：同理，库里只有路径。
-    t += m.attachments.length * kImageTokens;
+    t += (m.attachments.length + m.attachmentIds.length) * kImageTokens;
     return t;
   }
 

@@ -12,6 +12,7 @@ import '../group_member_repository.dart';
 import '../message_repository.dart';
 import '../session_repository.dart';
 import 'bootstrap_prompt.dart';
+import '../public_image_context.dart';
 import 'external_delivery.dart';
 
 /// 一次外部 turn 的输入计划。
@@ -69,7 +70,15 @@ class ExternalTurnAssembler {
       for (final member in roster) member.id: member.name,
     };
 
-    if (forceBootstrap || current.externalThreadId == null) {
+    final bootstrap = forceBootstrap || current.externalThreadId == null;
+    if (bootstrap) {
+      final latestImage = rows.reversed
+          .where(
+            (row) =>
+                row.author != member.id &&
+                publicImageReferenceNote(row) != null,
+          )
+          .firstOrNull;
       final activeNames = <String>[
         for (final member in roster)
           if (!member.isRemoved) member.name,
@@ -77,13 +86,17 @@ class ExternalTurnAssembler {
       return ExternalTurnPlan(
         threadId: null,
         isBootstrap: true,
-        text: buildBootstrapPrompt(
-          isGroup: true,
-          groupName: group.title,
-          workspace: workspace,
-          rosterDisplayNames: activeNames,
-          triggerMessage: triggerMessage,
-        ),
+        text: [
+          buildBootstrapPrompt(
+            isGroup: true,
+            groupName: group.title,
+            workspace: workspace,
+            rosterDisplayNames: activeNames,
+            triggerMessage: triggerMessage,
+          ),
+          if (latestImage != null)
+            '${displayNames[latestImage.author] ?? latestImage.author}：${publicImageReferenceNote(latestImage)}',
+        ].join('\n'),
         watermark: maxSeq,
       );
     }

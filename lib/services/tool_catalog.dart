@@ -53,6 +53,7 @@ class ToolCatalog {
   Set<String> get nameSet => Set<String>.unmodifiable(_defs.keys);
 
   static const _groups = [
+    (id:'image-generation',label:'图片生成',summaries:{'generate_image':'按提示生成一张会话图片'}),
     (
       id: 'file-read',
       label: '查找与读取文件',
@@ -246,6 +247,7 @@ class ToolListMigration {
         provider: template.provider,
         model: template.model,
         systemPrompt: template.systemPrompt,
+        imageGenerationModel: template.imageGenerationModel,
         tools: List<String>.unmodifiable(ToolCatalog.kBaseToolNames),
         thinkingEffort: template.thinkingEffort,
         maxContextTokens: template.maxContextTokens,

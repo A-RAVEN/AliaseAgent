@@ -22,6 +22,7 @@ export type ChatItemKind =
   | 'indicator';
 
 export interface ChatItem {
+  savedImages?: { sessionId: string; ids: string[] };
   /** 稳定 key（React list 用；展开状态也按它持有）。 */
   key: string;
   kind: ChatItemKind;
@@ -62,7 +63,7 @@ interface TurnDraft {
   key: string;
   user: NormalizedMessage | null;
   legacy: (ChatItem | string)[];
-  parts: Map<string, { part: DisplayPart; live: boolean }>;
+  parts: Map<string, { part: DisplayPart; live: boolean; savedImages?: ChatItem['savedImages'] }>;
   tools: Map<string, ToolCardModel>;
 }
 
@@ -75,7 +76,7 @@ function addToolToTurn(turn: TurnDraft, tool: ToolCardModel): void {
   turn.tools.set(tool.id, existing ? mergeToolModels(existing, tool) : tool);
 }
 
-function addMessageBody(turn: TurnDraft, message: NormalizedMessage): void {
+function addMessageBody(turn: TurnDraft, message: NormalizedMessage, savedImages?: ChatItem['savedImages']): void {
   for (const block of message.thinking) {
     if (!block.text.trim()) continue;
     turn.legacy.push({
@@ -85,7 +86,8 @@ function addMessageBody(turn: TurnDraft, message: NormalizedMessage): void {
     });
   }
   if (message.content.trim().length > 0) {
-    turn.legacy.push({ key: `assistant:${message.id}`, kind: 'assistant', text: message.content });
+    turn.legacy.push({ key: `assistant:${message.id}`, kind: 'assistant', text: message.content,
+      ...(savedImages && { savedImages }) });
   }
 }
 
@@ -110,13 +112,18 @@ function groupTurns(view: ChatView): TurnDraft[] {
       turns.push(current);
     }
     const parts = messageDisplayParts(raw);
+    const savedImages = raw.sessionId && raw.attachment_ids?.length
+      ? { sessionId: raw.sessionId, ids: raw.attachment_ids } : undefined;
     if (parts.length > 0) {
       for (const part of parts) {
         owners.set(part.turnId, current);
-        current.parts.set(displayPartKey(part), { part, live: false });
+        const ids = part.kind === 'text'
+          ? savedImages?.ids.filter(id => part.text.includes('(attachment:' + id + ')')) : undefined;
+        current.parts.set(displayPartKey(part), { part, live: false,
+          ...(savedImages && ids?.length && { savedImages: { ...savedImages, ids } }) });
       }
     } else {
-      addMessageBody(current, message);
+      addMessageBody(current, message, savedImages);
       const hasLaterAssistant = view.messages[index + 1]?.role === 'assistant';
       if (raw.isFinal === false || (raw.isFinal !== true && hasLaterAssistant)) {
         current.legacy.push(...message.toolCalls.map((tool) => tool.id));
@@ -193,7 +200,7 @@ function orderedTurnItems(turn: TurnDraft, streamingText: string, running: boole
     if (typeof item === 'string') addTool(item);
     else addBody(item);
   }
-  for (const { part, live } of parts) {
+  for (const { part, live, savedImages } of parts) {
     if (part.kind === 'tool') {
       addTool(part.toolId);
       continue;
@@ -202,7 +209,8 @@ function orderedTurnItems(turn: TurnDraft, streamingText: string, running: boole
     const key = `display:${displayPartKey(part)}`;
     addBody(part.kind === 'thinking'
       ? { key, kind: 'thinking', thinking: { text: part.text, index: part.index ?? 0, signature: part.signature } }
-      : { key, kind: live ? 'streaming' : 'assistant', text: part.text });
+      : { key, kind: live ? 'streaming' : 'assistant', text: part.text,
+          ...(savedImages && { savedImages }) });
   }
   if (streamingText.trim()) addBody({ key: 'streaming', kind: 'streaming', text: streamingText });
   if (parts.length === 0) {

@@ -63,6 +63,54 @@ void main() {
         visibility: visibility,
       );
 
+  test('Codex 首轮与增量逐条携带公开引用，私有引用不投递', () async {
+    final group = await sessions.create(title: '读图', kind: Session.kindGroup);
+    final a = await members.add(
+      groupId: group.id,
+      name: '甲',
+      templateName: 'general',
+    );
+    final b = await members.add(
+      groupId: group.id,
+      name: '乙',
+      templateName: 'general',
+    );
+    Future<Message> post(String id, {bool private = false}) => messages.insert(
+      sessionId: group.id,
+      author: a.id,
+      role: 'assistant',
+      content: '',
+      visibility: private
+          ? Message.visibilityPrivateToAuthor
+          : Message.visibilityPublic,
+      attachmentIds: [id],
+    );
+    Future<ExternalTurnPlan> plan() => assembler.planForGroupMember(
+      group: group,
+      member: b,
+      roster: [a, b],
+      workspace: tempDir.path,
+      triggerMessage: '看图',
+    );
+    await post('img_first');
+    await post('img_secret', private: true);
+    await msg(group.id, content: '看图');
+    final initial = await plan();
+    expect(initial.text, contains('attachment:img_first'));
+    expect(initial.text, isNot(contains('img_secret')));
+    expect(initial.text, isNot(contains('base64,')));
+    await assembler.commitGroupMember(
+      memberId: b.id,
+      threadId: 'thr',
+      watermark: initial.watermark,
+    );
+    await post('img_second');
+    final next = await plan();
+    expect(next.text, contains('attachment:img_second'));
+    expect(next.text, isNot(contains('img_first')));
+    expect(next.text, isNot(contains('base64,')));
+  });
+
   test('群成员：首轮 bootstrap → 只增量 → 失败不推进水位 → 重启按水位续发', () async {
     final group = await sessions.create(
         title: '周会', kind: Session.kindGroup);

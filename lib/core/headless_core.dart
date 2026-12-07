@@ -9,6 +9,7 @@
 //     `event_serialization.dart`（D9）；
 //   - serve `web/` 构建产物（默认 `<cwd>/web/dist`），缺产物时显式 503，不假装就绪；
 //   - 单实例锁文件（D11）：在任何 DB / spill 操作之前取得。
+import '../models/image_generation_target.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -46,6 +47,9 @@ import '../services/group_member_repository.dart';
 import '../services/group_service.dart';
 import '../services/database_service.dart';
 import '../services/image_budget.dart';
+import '../services/generated_image_store.dart';
+import '../services/legacy_codex_images.dart';
+import '../models/message.dart' show Message;
 import '../services/image_probe.dart';
 import '../services/logging.dart';
 import '../services/mcp/mcp_manager.dart';
@@ -474,6 +478,10 @@ class HeadlessCore {
         await _handleWebSocket(request);
         return;
       }
+      if (request.uri.path == '/generated-image') {
+        await _serveGeneratedImage(request);
+        return;
+      }
       // 外部 harness 的 Streamable HTTP MCP server（change 6.1）：复用同一个 loopback
       // 监听器，路径 `/mcp/<token>`；不是这条路径就交回静态服务。
       final mcp = externalMcpServer;
@@ -642,6 +650,7 @@ class HeadlessCore {
       'message.query': _handleMessageQuery,
       'agent.send': _handleAgentSend,
       'agent.cancel': _handleAgentCancel,
+      'imageGeneration.setDefault': _handleImageGenerationDefault,
       'config.get': _handleConfigGet,
       'config.save': _handleConfigSave,
       'profile.save': _handleProfileSave,
@@ -656,6 +665,7 @@ class HeadlessCore {
       'template.delete': _handleTemplateDelete,
       'attachment.upload': _handleAttachmentUpload,
       'attachment.read': _handleAttachmentRead,
+      'generatedImage.read': _handleGeneratedImageRead,
       'group.create': _handleGroupCreate,
       'group.update': _handleGroupUpdate,
       'group.chain': _handleGroupChain,
@@ -1085,7 +1095,10 @@ class HeadlessCore {
       );
     }
     final messages = [
-      for (final message in page.messages) serializeMessage(message),
+      for (final message in page.messages)
+        serializeMessage(session.isGroup
+            ? await restoreNativeImageLinks(message, session.workspace)
+            : message),
     ];
     if (session.kind == Session.kindGroup) {
       await _addPrivateToolAnchors(sessionId, messages);
@@ -1262,6 +1275,7 @@ class HeadlessCore {
 
   /// 对外配置视图：**api_key 脱敏**（只报 hasApiKey，不回显任何片段）。
   Map<String, dynamic> _redactedConfig(AppConfig source) => {
+        'image_generation_default': source.imageGenerationDefault?.toJson(),
         'missing': !File(configPath).existsSync(),
         'configPath': configPath,
         'providers': {
@@ -1271,6 +1285,7 @@ class HeadlessCore {
               // 配置进视图（密钥仍然只报 hasApiKey，不回显任何片段）。
               if (entry.value.kind != null) 'kind': entry.value.kind,
               'baseUrl': entry.value.baseUrl,
+              if (!entry.value.isExternal) ...entry.value.imageCatalogJson,
               'hasApiKey': entry.value.apiKey.isNotEmpty,
               if (entry.value.isExternal) 'command': entry.value.command,
               if (entry.value.isExternal)
@@ -1353,6 +1368,7 @@ class HeadlessCore {
     }
     final current = _readLatestConfig();
     final nextProviders = <String, ProviderConfig>{};
+    final savedChatCatalogs = <String, ModelCatalogProbeResult>{};
     final renames = <String, String>{};
     for (final entry in rawProviders.entries) {
       final rawName = entry.key;
@@ -1469,6 +1485,7 @@ class HeadlessCore {
           parsed.add(entry);
         }
         models = List<ModelCatalogEntry>.unmodifiable(parsed);
+        if (!isCodex && probe is HttpModelCatalogProbe) savedChatCatalogs[name] = ModelCatalogProbeResult.success(models, 0);
         final rawDiscoveredAt = spec['discovered_at'];
         if (rawDiscoveredAt != null && rawDiscoveredAt is! String) {
           throw JsonRpcException(JsonRpcErrorCode.invalidParams,
@@ -1493,9 +1510,10 @@ class HeadlessCore {
         nextProviders[name] =
             parsed.copyWith(models: models, discoveredAt: discoveredAt);
       } else {
-        nextProviders[name] = ProviderConfig(
+        nextProviders[name] = ProviderConfig.savedHttp(
+          previous: before,
           apiKey: apiKey,
-          baseUrl: normalizeBaseUrl(baseUrl),
+          baseUrl: baseUrl,
           models: models,
           discoveredAt: discoveredAt,
         );
@@ -1518,13 +1536,19 @@ class HeadlessCore {
     // 删除：现存但没提交、也不是被改名旧名。被模板引用 ⇒ 拒绝并点名引用名单。
     final removed = <String>[
       for (final name in current.providers.keys)
-        if (!nextProviders.containsKey(name) && !renames.containsKey(name)) name,
+        if ((!nextProviders.containsKey(name) && !renames.containsKey(name)) ||
+            (current.providers[name]?.providerId != null && nextProviders[name]?.isExternal == true)) name,
     ];
     for (final name in removed) {
       final refs = <String>[
         for (final template in types.entries)
-          if (template.value.provider == name) template.key,
+          if (!nextProviders.containsKey(name) && template.value.provider == name) template.key,
       ];
+      final providerId = current.providers[name]?.providerId;
+      if (providerId != null) {
+        if (current.imageGenerationDefault?.providerId == providerId) refs.add('全局生图默认');
+        refs.addAll(types.entries.where((e) => e.value.imageGenerationModel?.providerId == providerId).map((e) => e.key));
+      }
       if (refs.isNotEmpty) {
         throw JsonRpcException(
           JsonRpcErrorCode.invalidParams,
@@ -1537,7 +1561,13 @@ class HeadlessCore {
     final next = current.copyWith(providers: nextProviders, agentTypes: types);
     ConfigService.save(next, configPath: configPath);
     applyConfig(next);
-    return {'config': _redactedConfig(next)};
+    for (final entry in savedChatCatalogs.entries) {
+      final discovery = ModelDiscoveryService(probe: probe, configPath: configPath);
+      await discovery.discover(_readLatestConfig(), entry.key, savedChatCatalog: entry.value);
+    }
+    final committed = savedChatCatalogs.isEmpty ? next : _readLatestConfig();
+    if (savedChatCatalogs.isNotEmpty) applyConfig(committed);
+    return {'config': _redactedConfig(committed)};
   }
 
   /// `profile.save{avatarPath}`：写用户资料块（change `chat-bubbles-avatars` D3）。
@@ -1618,8 +1648,9 @@ class HeadlessCore {
     final discovery =
         ModelDiscoveryService(probe: probe, configPath: configPath);
     final report = await discovery.discover(latest, providerName);
-    if (report.success) applyConfig(report.config);
+    applyConfig(report.config);
     return {
+      ...?report.config.providers[providerName]?.imageCatalogJson,
       'ok': report.success,
       'providerName': report.providerName,
       'entries': [for (final model in report.entries) model.toJson()],
@@ -1678,10 +1709,33 @@ class HeadlessCore {
   // 模板（change `web-management-ui` 任务 3.2 / design D9 / D10）
   // ---------------------------------------------------------------------------
 
+  ImageGenerationTarget? _imageTarget(Object? raw, AppConfig latest) {
+    try {
+      final target = ImageGenerationTarget.parse(raw);
+      if (target != null) latest.resolveImageTarget(target);
+      return target;
+    } on FormatException catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, e.message);
+    } on StateError catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, e.message);
+    }
+  }
+
+  Future<Map<String, dynamic>> _handleImageGenerationDefault(Map<String, dynamic> params) async {
+    if (!params.containsKey('target')) throw const JsonRpcException(JsonRpcErrorCode.invalidParams, '缺 target 字段');
+    final latest = _readLatestConfig();
+    final target = _imageTarget(params['target'], latest);
+    final next = latest.copyWith(imageGenerationDefault: target, clearImageGenerationDefault: target == null);
+    ConfigService.save(next, configPath: configPath);
+    applyConfig(next);
+    return {'target': target?.toJson()};
+  }
+
   static const _templateFields = {
     'provider': '执行目标名称',
     'model': '模型名称，本机 Codex 可留空以沿用其默认模型',
     'systemPrompt': '系统提示词，保留换行',
+    'imageGenerationModel': '固定的生图目标，null 跟随全局',
     'tools': 'AliasAgent 工具名称数组，[] 清空；Codex 通过 MCP 接收这些工具，其自带能力独立提供',
     'thinkingEffort': '推理强度，空串关闭',
     'maxContextTokens': '正整数或数字字符串，空串清除覆盖值',
@@ -1796,7 +1850,8 @@ class HeadlessCore {
       'tools': base.tools,
       'maxContextTokens': base.maxContextTokens,
       for (final entry in changes.entries)
-        if (entry.value != null) entry.key: entry.value,
+        if (entry.value != null || entry.key == 'imageGenerationModel')
+          entry.key: entry.value,
     }, latest, source: derive ? base : null);
   }
 
@@ -1882,6 +1937,8 @@ class HeadlessCore {
       }
     }
     final draft = AgentTemplateDraft(
+      replaceImageGenerationModel: params.containsKey('imageGenerationModel'),
+      imageGenerationModel: _imageTarget(params['imageGenerationModel'], latest),
       originalName: rawOriginal as String?,
       name: name,
       provider: (params['provider'] as String?) ?? '',
@@ -1950,6 +2007,79 @@ class HeadlessCore {
   // ---------------------------------------------------------------------------
   // 附件（change `web-management-ui` 任务 2.1 / design D12）
   // ---------------------------------------------------------------------------
+
+  Future<(String, String?, String)> _resolveGeneratedImageScope(
+      Map<String, dynamic> params) async {
+    final sessionId = _requireString(params, 'sessionId');
+    final id = _requireString(params, 'attachmentId');
+    final session = await sessionRepo.get(sessionId);
+    final scope = params['memberId'];
+    final seq = params['publicSeq'];
+    const denied = '图片不存在或不属于当前视图';
+    if (session == null || (scope != null && scope is! String) ||
+        (seq != null && seq is! int) || (seq != null && scope != null)) {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, denied);
+    }
+    String? author = scope as String?;
+    if (seq is int) {
+      final rows = await messageRepo.queryRawInRange(sessionId, seq, seq);
+      final message = rows.map(Message.fromRow).where((m) =>
+          m.visibility == Message.visibilityPublic && m.role == 'assistant' &&
+          m.author != null && m.attachmentIds.contains(id)).firstOrNull;
+      if (!session.isGroup || message == null) {
+        throw JsonRpcException(JsonRpcErrorCode.invalidParams, denied);
+      }
+      author = message.author;
+    } else if (session.isGroup != (author != null)) {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, denied);
+    }
+    return (sessionId, author, id);
+  }
+
+  Future<Map<String, dynamic>> _handleGeneratedImageRead(
+      Map<String, dynamic> params) async {
+    final (sessionId, author, id) = await _resolveGeneratedImageScope(params);
+    const denied = '图片不存在或不属于当前视图';
+    try {
+      return await GeneratedImageStore.current.read(sessionId, author, id);
+    } on FormatException {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, denied);
+    } on FileSystemException {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, denied);
+    }
+  }
+
+  Future<void> _serveGeneratedImage(HttpRequest request) async {
+    final response = request.response;
+    response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+    response.headers.set('X-Content-Type-Options', 'nosniff');
+    response.headers.set('Cache-Control', 'private, no-store');
+    final site = request.headers.value('sec-fetch-site');
+    if (request.method != 'GET' ||
+        !{'127.0.0.1', 'localhost', '::1'}.contains(request.requestedUri.host) ||
+        (site != null && site != 'same-origin')) {
+      _writeText(response, HttpStatus.forbidden, '图片读取被拒绝');
+      return;
+    }
+    try {
+      final params = <String, dynamic>{...request.uri.queryParameters};
+      if (params.containsKey('publicSeq')) {
+        params['publicSeq'] = int.parse(params['publicSeq'] as String);
+      }
+      final (session, author, id) = await _resolveGeneratedImageScope(params);
+      final (info, bytes) = await GeneratedImageStore.current.readBytes(session, author, id);
+      response.headers.contentType = ContentType.parse(info.mediaType);
+      response.contentLength = bytes.length;
+      response.add(bytes);
+      await response.close();
+    } on JsonRpcException {
+      _writeText(response, HttpStatus.notFound, '图片不存在或不属于当前视图');
+    } on FormatException {
+      _writeText(response, HttpStatus.notFound, '图片不存在或不属于当前视图');
+    } on FileSystemException {
+      _writeText(response, HttpStatus.notFound, '图片不存在或不属于当前视图');
+    }
+  }
 
   /// `attachment.upload{filename, base64}`：把一张图片写进注入的 `attachmentsDir`。
   ///
@@ -3174,6 +3304,7 @@ Future<HeadlessCore> buildHeadlessCore({
   final subagentRunner =
       SubagentRunner(factory: () => factory, sidecar: sidecar);
   factory = AgentFactory(
+    configPath:configPath,
     templates: templates,
     providerResolver: () => providers.current,
     config: config,

@@ -210,6 +210,7 @@ class _RecordingMessageRepo implements MessageRepository {
     String? displayPartsJson,
     int? tokenCount,
     int? outputTokenCount,
+    List<String> attachmentIds = const [],
     List<String> attachments = const [],
     String? author,
     String visibility = Message.visibilityPublic,
@@ -228,6 +229,7 @@ class _RecordingMessageRepo implements MessageRepository {
       tokenCount: tokenCount,
       outputTokenCount: outputTokenCount,
       createdAt: DateTime.now().millisecondsSinceEpoch,
+      attachmentIds: attachmentIds,
       attachments: attachments,
     );
     messages.add(msg);

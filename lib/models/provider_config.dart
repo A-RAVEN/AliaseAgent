@@ -1,3 +1,4 @@
+import 'package:uuid/uuid.dart';
 import '../services/logging.dart';
 import 'mcp_config.dart';
 import 'model_catalog_entry.dart';
@@ -32,6 +33,19 @@ const String kProviderKindCodex = 'codex';
 /// [kMcpDefaultShutdownTimeoutMs] / [kMcpMinShutdownTimeoutMs] /
 /// [kMcpMaxShutdownTimeoutMs]（同一产品里既有的启动等待 / 关闭常量），不另编数字。
 class ProviderConfig {
+  final String? providerId;
+  final List<String> imageModels;
+  final String imageDiscoveryStatus;
+  final String? imageDiscoveredAt;
+  final bool imageFilterVerified;
+  final int credentialRevision;
+
+  Map<String, dynamic> get imageCatalogJson => {
+    if (providerId != null) 'provider_id': providerId,
+    'image_models': imageModels,
+    'image_discovery_status': imageDiscoveryStatus,
+    if (imageDiscoveredAt != null) 'image_discovered_at': imageDiscoveredAt,
+  };
   final String apiKey;
   final String baseUrl;
   final List<ModelCatalogEntry> models;
@@ -52,6 +66,12 @@ class ProviderConfig {
   final int shutdownTimeoutMs;
 
   const ProviderConfig({
+    this.providerId,
+    this.imageModels = const [],
+    this.imageDiscoveryStatus = 'unknown',
+    this.imageDiscoveredAt,
+    this.imageFilterVerified = false,
+    this.credentialRevision = 0,
     required this.apiKey,
     required this.baseUrl,
     this.models = const [],
@@ -112,6 +132,12 @@ class ProviderConfig {
         }
       }
       return ProviderConfig(
+        providerId: json['provider_id'] as String?,
+        imageModels: (json['image_models'] as List?)?.cast<String>() ?? const [],
+        imageDiscoveryStatus: json['image_discovery_status'] as String? ?? 'unknown',
+        imageDiscoveredAt: json['image_discovered_at'] as String?,
+        imageFilterVerified: json['image_filter_verified'] == true,
+        credentialRevision: json['credential_revision'] as int? ?? 0,
         apiKey: json['api_key'] as String,
         baseUrl: json['base_url'] as String? ?? '',
         models: _parseModels(json['models']),
@@ -216,6 +242,9 @@ class ProviderConfig {
       map['shutdown_timeout_ms'] = shutdownTimeoutMs;
     } else {
       // HTTP provider：与引入 kind 之前逐字一致。
+      if (providerId != null || imageDiscoveryStatus != 'unknown') map.addAll(imageCatalogJson);
+      if (credentialRevision != 0) map['credential_revision'] = credentialRevision;
+      if (imageFilterVerified) map['image_filter_verified'] = true;
       map['api_key'] = apiKey;
       map['base_url'] = baseUrl;
     }
@@ -230,7 +259,38 @@ class ProviderConfig {
     return map;
   }
 
+  /// Both management surfaces save the image evidence against the same HTTP identity.
+  factory ProviderConfig.savedHttp({
+    required ProviderConfig? previous,
+    required String apiKey,
+    required String baseUrl,
+    required List<ModelCatalogEntry> models,
+    required String? discoveredAt,
+  }) {
+    final before = previous?.isExternal == false ? previous : null;
+    final endpoint = normalizeBaseUrl(baseUrl);
+    final same = before != null && before.apiKey == apiKey &&
+        normalizeBaseUrl(before.baseUrl) == endpoint;
+    return ProviderConfig(
+      apiKey: apiKey,
+      baseUrl: endpoint,
+      models: models,
+      discoveredAt: discoveredAt,
+      providerId: before?.providerId ?? const Uuid().v4(),
+      imageModels: same ? before.imageModels : const [],
+      imageDiscoveredAt: same ? before.imageDiscoveredAt : null,
+      imageDiscoveryStatus: same ? before.imageDiscoveryStatus : 'unknown',
+      imageFilterVerified: same && before.imageFilterVerified,
+      credentialRevision: same ? before.credentialRevision : (before?.credentialRevision ?? 0) + 1,
+    );
+  }
+
   ProviderConfig copyWith({
+    String? providerId,
+    List<String>? imageModels,
+    String? imageDiscoveryStatus,
+    String? imageDiscoveredAt,
+    bool? imageFilterVerified,
     String? apiKey,
     String? baseUrl,
     List<ModelCatalogEntry>? models,
@@ -242,6 +302,12 @@ class ProviderConfig {
     int? shutdownTimeoutMs,
   }) {
     return ProviderConfig(
+      providerId: providerId ?? this.providerId,
+      imageModels: imageModels ?? this.imageModels,
+      imageDiscoveryStatus: imageDiscoveryStatus ?? this.imageDiscoveryStatus,
+      imageDiscoveredAt: imageDiscoveredAt ?? this.imageDiscoveredAt,
+      imageFilterVerified: imageFilterVerified ?? this.imageFilterVerified,
+      credentialRevision: credentialRevision,
       apiKey: apiKey ?? this.apiKey,
       baseUrl: baseUrl ?? this.baseUrl,
       models: models ?? this.models,

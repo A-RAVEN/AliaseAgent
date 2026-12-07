@@ -43,6 +43,7 @@ class _NoFullQueryRepo implements MessageRepository {
     String? displayPartsJson,
     int? tokenCount,
     int? outputTokenCount,
+    List<String> attachmentIds = const [],
     List<String> attachments = const [],
     String? author,
     String visibility = Message.visibilityPublic,
@@ -56,7 +57,8 @@ class _NoFullQueryRepo implements MessageRepository {
         displayPartsJson: displayPartsJson,
         tokenCount: tokenCount,
         outputTokenCount: outputTokenCount,
-        attachments: attachments,
+        attachmentIds: attachmentIds,
+      attachments: attachments,
         author: author,
         visibility: visibility,
       );

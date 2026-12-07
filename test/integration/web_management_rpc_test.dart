@@ -968,6 +968,37 @@ void main() {
           reason: '组合根同步后运行中的模板表也指向新名');
     });
 
+    test('固定生图目标跨改名与旧名复用，派生、清除以及删除检查', () async {
+      Future<Map> call(String method, Map<String,dynamic> params) async {
+        final reply = await harness.ws.request(method, params);
+        expect(reply['error'], isNull, reason: '$method failed: ${reply['error']}');
+        return reply['result'] as Map;
+      }
+      const p = {'base_url':'http://127.0.0.1:1'};
+      const image = {'base_url':'http://127.0.0.1:9','api_key':'image-secret'};
+      await call('config.save', {'providers': {'p':p,'A':image}});
+      final cfg = await call('config.get',{});
+      final id = cfg['providers']['A']['provider_id'];
+      final target = {'provider_id':id,'model':'qwen/token/image','source':'manual'};
+      await call('imageGeneration.setDefault', {'target':target});
+      await call('template.patch',{'name':'general','changes':{'imageGenerationModel':target}});
+      await call('template.derive',{'name':'copy','source':'general','changes':{}});
+      AppConfig disk() => ConfigService.load(configPath:harness.configPath).config!;
+      final frozen = disk().agentTypes['copy']!.imageGenerationModel!;
+      expect(frozen.providerId,id);
+      await call('config.save',{'providers':{'p':p,'B':{...image,'rename_from':'A'}}});
+      await call('config.save',{'providers':{'p':p,'B':image,'A':image}});
+      expect(disk().resolveImageTarget(frozen).providerName,'B');
+      final blocked = await harness.ws.request('config.save',{'providers':{'p':p,'A':image}});
+      expect('${blocked['error']}',contains('全局生图默认'));
+      for(final name in ['copy','general']) {
+        await call('template.patch',{'name':name,'changes':{'imageGenerationModel':null}});
+      }
+      await call('imageGeneration.setDefault',{'target':null});
+      await call('config.save',{'providers':{'p':p,'A':image}});
+      expect(()=>disk().resolveImageTarget(frozen),throwsStateError);
+    });
+
     test('provider.probe = discover：写回 catalog + discovered_at 并同步', () async {
       harness.probe.result = _catalogResult(['m3', 'm4']);
       final response =

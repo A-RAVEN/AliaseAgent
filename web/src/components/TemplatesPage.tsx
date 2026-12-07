@@ -28,6 +28,7 @@ import type {
 } from '../protocol';
 import { Avatar } from './Avatar';
 import { TemplateToolLibrary } from './TemplateToolLibrary';
+import { ImageModelPicker } from './ImageModelPicker';
 
 export interface TemplatesPageProps {
   client: CoreClient;
@@ -48,6 +49,7 @@ function errorText(error: unknown): string {
 
 function formFromTemplate(template: TemplateSummary): TemplateFormState {
   return {
+    imageGenerationModel: template.image_generation_model ?? null,
     originalName: template.name,
     name: template.name,
     provider: template.provider ?? '',
@@ -99,6 +101,7 @@ export function TemplatesPage({
   const [targets, setTargets] = useState<TemplateListResult['executionTargets']>();
   const [localCodex, setLocalCodex] = useState<string>();
   const [providers, setProviders] = useState<string[]>([]);
+  const [imageConfig, setImageConfig] = useState<ConfigGetResult>();
   const [defaultTools, setDefaultTools] = useState<string[]>([]);
   const [thinkingEfforts, setThinkingEfforts] = useState<string[]>([]);
   const [allowedModalities, setAllowedModalities] = useState<string[]>(['text', 'image']);
@@ -122,6 +125,7 @@ export function TemplatesPage({
       client.request<ConfigGetResult>('config.get'),
     ]);
     setTemplates(list.templates);
+    setImageConfig(config);
     setToolGroups(list.toolGroups ?? [{
       id: 'all',
       label: '可选工具',
@@ -622,6 +626,10 @@ export function TemplatesPage({
                 setForm({ ...form, tools });
               }}
             />
+            {form.tools.includes('generate_image') && imageConfig && <ImageModelPicker
+              providers={imageConfig.providers} defaultTarget={imageConfig.image_generation_default}
+              value={form.imageGenerationModel ?? null}
+              onChange={imageGenerationModel => setForm({ ...form, imageGenerationModel })} />}
           </div>
           <div className="mt-2 flex justify-end gap-2">
             <button
