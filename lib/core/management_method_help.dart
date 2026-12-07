@@ -203,7 +203,18 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'finalText': '已读完。',
       'error': null,
     },
-    'notes': '等待单聊执行结果。检查 status 和 error。',
+    'notes': '等待单聊执行结果。可带 clientSendId，并用 send.status 独立核对。检查 status 和 error。',
+  },
+  'send.status': {
+    'required': ['sessionId', 'clientSendId'],
+    'paramsExample': {'sessionId': 'S1', 'clientSendId': 'submit-1'},
+    'resultExample': {
+      'sessionId': 'S1',
+      'clientSendId': 'submit-1',
+      'status': 'accepted',
+      'userSeq': 22,
+    },
+    'notes': '查询已接受、终态或未知状态。群聊的 sessionId 使用 groupId。',
   },
   'message.query': {
     'required': ['sessionId', 'pageSize'],

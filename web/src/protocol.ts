@@ -7,6 +7,7 @@
 // （周期 core.ping，超时判死）**。四个参数取 `tokens.ts` 的可配常量，不在本文件
 // 里写数字（design D12）；重连成功由 `onReconnected` 通知 App 重拉当前页。
 import { layoutConfig, type LayoutConfig } from './tokens';
+import { isPhoneViewport, PHONE_QUERY } from './layout/phone';
 import type { DisplayPart } from './chat/model';
 
 export interface JsonRpcError {
@@ -268,6 +269,8 @@ export interface ToolActivity {
 }
 
 export interface SnapshotEventData {
+  detailSessionId?: string;
+  detailMemberId?: string;
   sessionId: string;
   model: string;
   thinkingMode: string;
@@ -330,6 +333,13 @@ export class RpcClient {
 
   private readonly config: LayoutConfig;
   private readonly createSocket: (url: string) => WebSocket;
+  private viewport?: MediaQueryList;
+  private readonly viewportChanged = (event: MediaQueryListEvent) => {
+    // Adjust broadcasts without dropping an in-flight send on resize/rotation.
+    if (this.socket?.readyState === SOCKET_OPEN) {
+      void this.request('core.ping', { compactEvents: event.matches }).catch(() => {});
+    }
+  };
   private socket: WebSocket | null = null;
   private url: string | null = null;
   private nextId = 1;
@@ -364,10 +374,21 @@ export class RpcClient {
   }
 
   connect(url: string): Promise<void> {
+    if (!this.viewport && typeof window !== 'undefined') {
+      this.viewport = window.matchMedia?.(PHONE_QUERY);
+      this.viewport?.addEventListener?.('change', this.viewportChanged);
+    }
     this.url = url;
     this.closedByUser = false;
     this.emitStatus(this.hasConnectedBefore ? 'reconnecting' : 'connecting');
     return this.openSocket();
+  }
+
+  /** Probe a potentially stale socket immediately when the tab returns to the foreground. */
+  resumeHeartbeat(): boolean {
+    if (this.socket?.readyState !== SOCKET_OPEN) return false;
+    this.sendHeartbeat();
+    return true;
   }
 
   request<T = unknown>(
@@ -384,11 +405,14 @@ export class RpcClient {
         resolve: (value) => resolve(value as T),
         reject,
       });
-      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+      const compact = isPhoneViewport() && (method === 'message.query' || method === 'group.view');
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params: compact ? { ...params, compact } : params }));
     });
   }
 
   close(): void {
+    this.viewport?.removeEventListener?.('change', this.viewportChanged);
+    this.viewport = undefined;
     this.closedByUser = true;
     this.clearReconnectTimer();
     this.stopHeartbeat();
@@ -414,7 +438,9 @@ export class RpcClient {
     if (!url) return Promise.reject(new Error('没有 WebSocket 地址'));
     return new Promise((resolve, reject) => {
       let settled = false;
-      const socket = this.createSocket(url);
+      const endpoint = new URL(url, globalThis.location?.href);
+      if (isPhoneViewport()) endpoint.searchParams.set('chat', 'compact');
+      const socket = this.createSocket(endpoint.toString());
       this.socket = socket;
 
       socket.onopen = () => {

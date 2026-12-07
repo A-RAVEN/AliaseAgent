@@ -45,6 +45,8 @@ export interface ToolIdentity {
 }
 
 export interface ToolCardModel {
+  detailRef?: string;
+  detailMessageId?: string;
   displayTurnId?: string;
   id: string;
   toolName: string;
@@ -290,6 +292,8 @@ export function normalizeToolCalls(
       imagePath !== null;
     const tool: ToolCardModel = {
       id,
+      detailRef: asStringOrNull(record.detailRef) ?? undefined,
+      detailMessageId: asStringOrNull(record.detailMessageId) ?? undefined,
       toolName: typeof name === 'string' && name.length > 0 ? name : 'unknown',
       input: input ?? {},
       inputAvailable,

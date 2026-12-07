@@ -7,7 +7,9 @@
 //   - 运行中提供停止入口，`stopping` 时显示「停止中…」并等真实终态（不提前假装空闲）；
 //   - 发送失败显示原因与重试；模板缺当前工具时给出换模板 / 编辑模板入口；
 //   - Enter 发送、Shift+Enter 换行、输入法组词确认不发送（与群输入同一判据）。
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type ChangeEvent, type KeyboardEvent, type Ref } from 'react';
+import { DraftStore } from '../chat/drafts';
+import { usePhonePages } from '../layout/phoneNavigation';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ChangeEvent, type KeyboardEvent, type Ref } from 'react';
 
 import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
 import {
@@ -22,6 +24,8 @@ import { shouldRenderTemplateSelector, templateOptions } from '../manage/templat
 export interface ComposerProps {
   imageDraftRef?: Ref<(name: string, url: string) => void>;
   disabled: boolean;
+  sendDisabled?: boolean;
+  draftStore?: DraftStore<Draft>;
   /**
    * 发送（App 注入）：只有核心确认接收用户消息后才算成功。
    *
@@ -81,7 +85,7 @@ function templateFailureText(templateName: string, missing: string[]): string {
 }
 
 /** 一个会话的本地草稿（切走再回来仍可恢复）。 */
-interface Draft {
+export interface Draft {
   input: string;
   images: PendingImage[];
   attachError: string | null;
@@ -92,6 +96,8 @@ const kEmptyDraft: Draft = { input: '', images: [], attachError: null };
 export function Composer({
   imageDraftRef,
   disabled,
+  sendDisabled = false,
+  draftStore,
   onSend,
   sessionId = null,
   sessionSelected = false,
@@ -111,9 +117,12 @@ export function Composer({
 }: ComposerProps) {
   // 草稿按会话保存（change `improve-chat-tool-experience` 4.1）：切走再回来仍拿回
   // 未发送的原文 / 图片；迟到的失败回执也只补回**原会话**的提交快照，不碰新会话。
+  const phone = usePhonePages()?.phone === true;
   const sessionKey = sessionId ?? '';
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const draft = drafts[sessionKey] ?? kEmptyDraft;
+  const [localDraftStore] = useState(() => new DraftStore<Draft>());
+  const store = draftStore ?? localDraftStore;
+  const drafts = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const draft = drafts.get(sessionKey) ?? kEmptyDraft;
   const { input, images, attachError } = draft;
   const [sendingSessions, setSendingSessions] = useState<string[]>([]);
   const sending = sendingSessions.includes(sessionKey);
@@ -129,7 +138,7 @@ export function Composer({
     key: string,
     update: (current: Draft) => Draft,
   ) => {
-    setDrafts((previous) => ({ ...previous, [key]: update(previous[key] ?? kEmptyDraft) }));
+    store.update(key, (current) => update(current ?? kEmptyDraft));
   };
   const setInput = (value: string | ((current: string) => string)) => {
     updateDraftFor(sessionKey, (current) => ({
@@ -209,7 +218,7 @@ export function Composer({
    * 失败时保留原文与附件（用户已改写的部分继续保留，不被旧快照覆盖）。
    */
   const submit = async () => {
-    if (disabled || running || sendingRef.current.has(sessionKey)) return;
+    if (disabled || sendDisabled || running || sendingRef.current.has(sessionKey)) return;
     const text = input.trim();
     const snapshotText = input;
     const snapshotImages = images;
@@ -226,12 +235,15 @@ export function Composer({
       return next;
     });
     try {
-      const rawOutcome: unknown = await Promise.resolve(onSend(text, snapshotImages));
+      const submission = Promise.resolve(onSend(text, snapshotImages));
+      if (draftStore) updateDraftFor(submitSession, () => kEmptyDraft);
+      const rawOutcome: unknown = await submission;
       const outcome =
         rawOutcome === undefined || rawOutcome === null
           ? undefined
           : (rawOutcome as SendOutcome);
       if (outcome === undefined || outcome.ok) {
+        if (draftStore) return;
         const submittedIds = new Set(snapshotImages.map((image) => image.id));
         updateDraftFor(submitSession, (current) => ({
           ...current,
@@ -253,6 +265,14 @@ export function Composer({
         };
       });
     } catch (error: unknown) {
+      if (draftStore) updateDraftFor(submitSession, (current) => {
+        const existing = new Set(current.images.map((image) => image.id));
+        return {
+          ...current,
+          input: current.input || snapshotText,
+          images: [...snapshotImages.filter((image) => !existing.has(image.id)), ...current.images],
+        };
+      });
       const message = error instanceof Error ? error.message : String(error);
       setLocalFailures((previous) => ({
         ...previous,
@@ -273,6 +293,7 @@ export function Composer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (phone) return;
     if (
       shouldSendOnEnter({
         key: event.key,
@@ -396,7 +417,7 @@ export function Composer({
             <button
               type="button"
               data-testid="send-retry"
-              disabled={sending || disabled || running}
+              disabled={sending || disabled || sendDisabled || running}
               onClick={() => void submit()}
               className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-danger disabled:opacity-40"
             >
@@ -521,7 +542,7 @@ export function Composer({
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-          placeholder="输入一句话（可粘贴图片），Enter 发送（Shift+Enter 换行）"
+          placeholder={phone ? '输入消息（可粘贴图片）' : '输入一句话（可粘贴图片），Enter 发送（Shift+Enter 换行）'}
           rows={2}
           className="min-h-12 flex-1 resize-none rounded-card border border-line bg-surface px-3 py-2 text-base text-fg outline-none placeholder:text-muted focus:border-accent"
         />
@@ -541,10 +562,10 @@ export function Composer({
             type="button"
             data-testid="send"
             onClick={() => void submit()}
-            disabled={disabled || sending || (input.trim().length === 0 && images.length === 0)}
+            disabled={disabled || sendDisabled || sending || (input.trim().length === 0 && images.length === 0)}
             className="rounded-card bg-accent px-4 py-2 text-sm font-semibold text-bg disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {sending ? '发送中…' : '发送'}
+            {sending && !draftStore ? '发送中…' : '发送'}
           </button>
         )}
       </div>

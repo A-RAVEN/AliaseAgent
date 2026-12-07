@@ -138,7 +138,7 @@ void main() {
         sessions.map((row) => '${row['id']}: parallel=${row['parallel_enabled']} '
             'reactions=${row['reactions_enabled']} '
             'max=${row['max_reaction_rounds']} workspace=${row['workspace']}'));
-    expect(version, 18, reason: '旧库应升级到包含群工具活动表的版本');
+    expect(version, 19, reason: '旧库应升级到包含群工具活动表的版本');
     expect(names, contains('parallel_enabled'));
 
     final column =

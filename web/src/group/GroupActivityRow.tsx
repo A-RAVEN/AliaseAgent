@@ -2,8 +2,10 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { activityStatusText, type ActivityRow } from './activity';
 
-export function GroupActivityRow({ row, memberName }: { row: ActivityRow; memberName: string }) {
-  const [expanded, setExpanded] = useState(false);
+export function GroupActivityRow({ row, memberName, reading }: {
+  row: ActivityRow; memberName: string; reading?: Record<string, boolean>;
+}) {
+  const [expanded, setExpanded] = useState(reading?.[row.key] ?? false);
   const active = [...row.calls].reverse().find((call) => call.status === 'executing');
   const failed = row.calls.filter((call) => call.status === 'error').length;
   const cancelled = row.calls.filter((call) => call.status === 'cancelled').length;
@@ -23,7 +25,10 @@ export function GroupActivityRow({ row, memberName }: { row: ActivityRow; member
         type="button"
         data-testid="group-member-activity-toggle"
         aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}
+        onClick={() => {
+          if (reading) reading[row.key] = !expanded;
+          setExpanded(!expanded);
+        }}
         className="flex min-h-7 w-full items-center gap-1 rounded-card px-2 py-1 text-left text-xs hover:bg-surface-2 focus-visible:outline focus-visible:outline-accent"
       >
         <Chevron size={12} aria-hidden="true" className="shrink-0" />

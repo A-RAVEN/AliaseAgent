@@ -7,7 +7,7 @@
 // `assistant-message` / `streaming-message`）且**含头像**；内层气泡单独一个元素，
 // `data-testid="bubble"` + `data-bubble-side`，**纯气泡、不含头像**。布局断言只量
 // 内层气泡（整行天然占满宽度，量不出东西）。
-import type { ReactNode } from 'react';
+import type { MouseEventHandler, ReactNode } from 'react';
 
 import { Avatar, type AvatarData } from './Avatar';
 
@@ -21,6 +21,7 @@ export interface MessageBubbleProps {
   testId: string;
   /** 只有群聊传名字（单聊只有一个 agent，名字是噪音）。 */
   name?: string | null;
+  onAvatarClick?: MouseEventHandler<HTMLButtonElement>;
   children: ReactNode;
 }
 
@@ -30,20 +31,24 @@ export function MessageBubble({
   avatarSize,
   testId,
   name = null,
+  onAvatarClick,
   children,
 }: MessageBubbleProps) {
   const user = side === 'user';
+  const avatarNode = <Avatar
+    {...avatar}
+    size={avatarSize}
+    label={user ? '用户头像' : name !== null ? `${name}的头像` : '助手头像'}
+  />;
   return (
     <div
       data-testid={testId}
       data-message-side={side}
       className={user ? 'flex flex-row-reverse items-start gap-2' : 'flex items-start gap-2'}
     >
-      <Avatar
-        {...avatar}
-        size={avatarSize}
-        label={user ? '用户头像' : name !== null ? `${name}的头像` : '助手头像'}
-      />
+      {onAvatarClick
+        ? <button type="button" className="shrink-0" aria-label={`查看成员 ${name ?? ''}`} onClick={onAvatarClick}>{avatarNode}</button>
+        : avatarNode}
       {/* 气泡列：内层气泡贴着它自己的列缘（布局断言量它，不量整行）。 */}
       <div
         data-testid="bubble-column"

@@ -56,6 +56,7 @@ import '../services/logging.dart';
 import '../services/mcp/mcp_manager.dart';
 import '../services/message_page.dart';
 import '../services/message_repository.dart';
+import '../services/send_receipt.dart';
 import '../services/model_discovery_service.dart';
 import '../services/provider_resolver.dart';
 import '../services/external/codex_locator.dart';
@@ -68,6 +69,7 @@ import '../services/tool_bootstrap.dart';
 import '../services/tool_catalog.dart';
 import '../services/workspace.dart';
 import 'core_lock.dart';
+import 'compact_chat.dart';
 import 'core_health.dart';
 import 'event_serialization.dart';
 import 'json_rpc.dart';
@@ -227,6 +229,8 @@ class HeadlessCore {
 
   final JsonRpcDispatcher _rpc = JsonRpcDispatcher();
   final Set<WebSocket> _clients = <WebSocket>{};
+  final _compactClients = <WebSocket>{};
+  static final _setCompactDelivery = Object();
 
   HttpServer? _server;
   String? _webRoot;
@@ -509,10 +513,19 @@ class HeadlessCore {
     }
     final socket = await WebSocketTransformer.upgrade(request);
     _clients.add(socket);
+    if (request.uri.queryParameters['chat'] == 'compact') _compactClients.add(socket);
     socket.listen((data) async {
       String? response;
       if (data is String) {
-        response = await _rpc.handleRawText(data);
+        response = await runZoned(() => _rpc.handleRawText(data), zoneValues: {
+          _setCompactDelivery: (bool compact) {
+            if (compact) {
+              _compactClients.add(socket);
+            } else {
+              _compactClients.remove(socket);
+            }
+          },
+        });
       } else {
         response = jsonEncode(<String, dynamic>{
           'jsonrpc': '2.0',
@@ -543,8 +556,10 @@ class HeadlessCore {
       }
     }, onDone: () {
       _clients.remove(socket);
+      _compactClients.remove(socket);
     }, onError: (Object _, StackTrace _) {
       _clients.remove(socket);
+      _compactClients.remove(socket);
     });
   }
 
@@ -661,7 +676,10 @@ class HeadlessCore {
       'session.setWorkspace': _handleSessionSetWorkspace,
       'workspace.listDirs': _handleWorkspaceListDirs,
       'message.query': _handleMessageQuery,
+      'tool.detail': _handleToolDetail,
+      'context.detail': _handleContextDetail,
       'agent.send': _handleAgentSend,
+      'send.status': _handleSendStatus,
       'agent.cancel': _handleAgentCancel,
       'imageGeneration.setDefault': _handleImageGenerationDefault,
       'config.get': _handleConfigGet,
@@ -704,7 +722,13 @@ class HeadlessCore {
     }
   }
 
-  Map<String, dynamic> _handlePing(Map<String, dynamic> params) => {
+  Map<String, dynamic> _handlePing(Map<String, dynamic> params) {
+    final compact = params['compactEvents'];
+    if (compact is bool) {
+      final update = Zone.current[_setCompactDelivery] as void Function(bool)?;
+      update?.call(compact);
+    }
+    return {
         'ok': true,
         'service': kCoreService,
         'profile': RuntimePaths.current.profile.name,
@@ -714,6 +738,7 @@ class HeadlessCore {
         if (RuntimePaths.current.launchId != null)
           'launchId': RuntimePaths.current.launchId,
       };
+  }
 
   /// `mcp.status`（change `add-mcp-client`）：只读快照，按名字排序。
   ///
@@ -1187,7 +1212,7 @@ class HeadlessCore {
     return {
       'sessionId': sessionId,
       'pageSize': pageSize,
-      'messages': messages,
+      'messages': params['compact'] == true ? messages.map(compactMessage).toList() : messages,
       'nextCursor': page.nextCursor,
       'prevCursor': page.prevCursor,
       if (session.kind == Session.kindGroup)
@@ -1248,6 +1273,14 @@ class HeadlessCore {
           JsonRpcErrorCode.invalidParams, 'Invalid params: 缺字符串 text');
     }
     final attachments = _optionalStringList(params, 'attachments');
+    final receipt = _optionalSendReceipt(
+        params, sessionId, 'agent', [text, attachments]);
+    return _trackSend(
+        receipt, () => _sendAgent(sessionId, text, attachments, receipt));
+  }
+
+  Future<Map<String, dynamic>> _sendAgent(String sessionId, String text,
+      List<String> attachments, SendReceipt? receipt) async {
     final session = await sessionRepo.get(sessionId);
     if (session == null) {
       throw JsonRpcException(
@@ -1278,7 +1311,7 @@ class HeadlessCore {
     // WS 订阅者（广播到所有当前连接），否则重连后事件发往旧回调。
     agent.callbacks = callbacks;
     try {
-      final result = await agent.send(text, attachments: attachments);
+      final result = await agent.send(text, attachments: attachments, receipt: receipt);
       if (result.isFailed) {
         _sendEvent(sessionId, 'turn.failed', {
           'error': result.error ?? '(整轮失败但没有错误文本)',
@@ -1297,6 +1330,100 @@ class HeadlessCore {
       throw JsonRpcException(
           JsonRpcErrorCode.internalError, 'agent.send 失败：$e');
     }
+  }
+
+  final _pendingSends = <(String, String),
+      (SendReceipt, Future<Map<String, dynamic>>)>{};
+
+  SendReceipt? _optionalSendReceipt(Map<String, dynamic> params,
+      String sessionId, String kind, List<Object?> payload) {
+    if (!params.containsKey('clientSendId')) return null;
+    return SendReceipt(
+        sessionId, _requireString(params, 'clientSendId'), kind, payload);
+  }
+
+  Future<Map<String, dynamic>> _handleSendStatus(
+      Map<String, dynamic> params) async {
+    final sessionId = _requireString(params, 'sessionId');
+    final clientSendId = _requireString(params, 'clientSendId');
+    return SendReceipt.describe(sessionId, clientSendId,
+        await SendReceipt.read(sessionId, clientSendId));
+  }
+
+  void _checkSendFingerprint(
+      SendReceipt receipt, Object? kind, Object? fingerprint) {
+    if (receipt.kind != kind || receipt.fingerprint != fingerprint) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'clientSendId 已用于不同的发送载荷');
+    }
+  }
+
+  Future<Map<String, dynamic>> _trackSend(SendReceipt? receipt,
+      Future<Map<String, dynamic>> Function() dispatch) async {
+    if (receipt == null) return dispatch();
+    final key = (receipt.sessionId, receipt.clientSendId);
+    final pending = _pendingSends[key];
+    if (pending != null) {
+      _checkSendFingerprint(receipt, pending.$1.kind, pending.$1.fingerprint);
+      return pending.$2;
+    }
+    final future = _dispatchTrackedSend(receipt, dispatch);
+    _pendingSends[key] = (receipt, future);
+    try {
+      return await future;
+    } finally {
+      _pendingSends.remove(key);
+    }
+  }
+
+  Future<Map<String, dynamic>> _dispatchTrackedSend(SendReceipt receipt,
+      Future<Map<String, dynamic>> Function() dispatch) async {
+    final row = await SendReceipt.read(receipt.sessionId, receipt.clientSendId);
+    if (row != null) {
+      _checkSendFingerprint(receipt, row['kind'], row['fingerprint']);
+      final status =
+          SendReceipt.describe(receipt.sessionId, receipt.clientSendId, row);
+      return {
+        if (receipt.kind == 'group') ...{
+          'groupId': receipt.sessionId,
+          'sessionId': receipt.sessionId,
+          'status': 'started',
+          'triggerSeq': status['userSeq'],
+        } else if (status['result'] case Map<String, dynamic> result)
+          ...result
+        else ...{
+          'sessionId': receipt.sessionId,
+          'status': 'failed',
+          'finalText': null,
+          'error': '核心重启中断了原发送',
+          'metering': AgentMeteringSnapshot.of(AgentMetering()).toJson(),
+        },
+        'receipt': status,
+      };
+    }
+    final Map<String, dynamic> result;
+    try {
+      result = await dispatch();
+    } catch (error) {
+      await receipt.finish('failed', {
+        'sessionId': receipt.sessionId,
+        'status': 'failed',
+        'finalText': null,
+        'error': '$error',
+        'metering': AgentMeteringSnapshot.of(AgentMetering()).toJson(),
+      });
+      rethrow;
+    }
+    if (receipt.kind == 'agent') {
+      if (result['status'] == 'busy') return result;
+      await receipt.finish(
+          result['status'] == 'failed' ? 'failed' : 'completed', result);
+    }
+    final status = await receipt.status();
+    return {
+      ...result,
+      if (status['status'] != 'unknown') 'receipt': status,
+    };
   }
 
   Future<Map<String, dynamic>> _handleAgentCancel(
@@ -2970,11 +3097,20 @@ class HeadlessCore {
       throw const JsonRpcException(
           JsonRpcErrorCode.invalidParams, 'Invalid params: text 必须是字符串或省略');
     }
+    final text = (rawText as String?) ?? '';
+    final receipt = _optionalSendReceipt(
+        params, groupId, 'group', [speaker, text.trim().isEmpty ? '' : text]);
+    return _trackSend(receipt, () => _sendGroup(groupId, speaker, text, receipt));
+  }
+
+  Future<Map<String, dynamic>> _sendGroup(
+      String groupId, String? speaker, String text, SendReceipt? receipt) async {
     try {
       final outcome = await groups.send(
         groupId: groupId,
         memberId: speaker,
-        text: rawText as String?,
+        text: text,
+        receipt: receipt,
       );
       // 异步契约（change `group-reactive-mode` R.3/R.8 / D9）：只返回
       // `{groupId, sessionId, status: started, triggerSeq}`（永不 busy）；步骤、轮数、
@@ -3019,6 +3155,37 @@ class HeadlessCore {
     }
   }
 
+  Future<Map<String, dynamic>> _handleToolDetail(Map<String, dynamic> params) async {
+    final sessionId = _requireString(params, 'sessionId');
+    final session = await sessionRepo.get(sessionId);
+    final member = params['memberId'];
+    if (session == null || (session.isGroup ? member is! String : member != null)) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams, '请从原会话或成员视图读取工具结果');
+    }
+    return readToolDetail(sessionId: sessionId, callId: _requireString(params, 'toolCallId'),
+        ref: _requireString(params, 'detailRef'), memberId: member as String?,
+        messageId: params['messageId'] == null ? null : _requireString(params, 'messageId'));
+  }
+
+  Future<Map<String, dynamic>> _handleContextDetail(Map<String, dynamic> params) async {
+    final sessionId = _requireString(params, 'sessionId');
+    final memberId = params['memberId'];
+    final session = await sessionRepo.get(sessionId);
+    if (session == null || (session.isGroup ? memberId is! String : memberId != null)) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams, '会话与快照归属不匹配');
+    }
+    final member = memberId is String ? await groups.requireMember(sessionId, memberId) : null;
+    final active = agents.lookup(member?.handle ?? sessionId)?.contextSnapshot;
+    final retained = member == null ? null : groups.snapshotOf(member.id);
+    final capturedAt = _requireString(params, 'capturedAt');
+    for (final snapshot in [active, retained]) {
+      if (snapshot != null && snapshot.capturedAt.toIso8601String() == capturedAt) {
+        return snapshot.toRawJson();
+      }
+    }
+    throw const JsonRpcException(JsonRpcErrorCode.invalidParams, '此快照已更新，请打开最新快照');
+  }
+
   Future<Map<String, dynamic>> _handleGroupView(
       Map<String, dynamic> params) async {
     final groupId = _requireString(params, 'groupId');
@@ -3043,7 +3210,9 @@ class HeadlessCore {
         'memberId': memberId,
         // 本次运行内没发过言（或已重启）⇒ null：界面显示占位，绝不用历史拼一份
         // "没发过的上下文"。
-        'snapshot': snapshot == null ? null : serializeContextSnapshot(snapshot),
+        'snapshot': snapshot == null ? null : params['compact'] == true
+            ? compactSnapshot(serializeContextSnapshot(snapshot), groupId, memberId)
+            : serializeContextSnapshot(snapshot),
       };
     } on GroupException catch (e) {
       throw _groupError(e);
@@ -3314,13 +3483,20 @@ class HeadlessCore {
 
   void _broadcast(String method, Map<String, dynamic> params) {
     if (_clients.isEmpty) return;
-    final payload = jsonEncode({
+    String encode(Map<String, dynamic> body) => jsonEncode({
       'jsonrpc': '2.0',
       'method': method,
-      'params': params,
+      'params': body,
     });
+    String? full;
+    String? compact;
     for (final client in _clients) {
-      if (client.readyState == WebSocket.open) client.add(payload);
+      if (client.readyState != WebSocket.open) continue;
+      if (method == 'agent.event' && _compactClients.contains(client)) {
+        client.add(compact ??= encode(compactEvent(params)));
+      } else {
+        client.add(full ??= encode(params));
+      }
     }
   }
 }

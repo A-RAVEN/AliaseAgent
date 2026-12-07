@@ -24,6 +24,7 @@ import '../group_member_repository.dart';
 import '../group_prompts.dart';
 import '../logging.dart';
 import '../message_repository.dart';
+import '../send_receipt.dart';
 import '../session_repository.dart';
 import '../workspace.dart';
 import 'app_server_client.dart';
@@ -433,6 +434,7 @@ class ExternalHarnessRunner implements AgentRunner {
     bool reaction = false,
     bool mustRespond = false,
     bool groupRoute = false,
+    SendReceipt? receipt,
   }) {
     // 合并轮是反应轮的一种形态（与内置同一参数校验）。
     if (groupRoute && !reaction) {
@@ -461,6 +463,7 @@ class ExternalHarnessRunner implements AgentRunner {
       reaction: reaction,
       mustRespond: mustRespond,
       groupRoute: groupRoute,
+      receipt: receipt,
     ).then((result) async {
       await callbacks.onGroupActivityRunCompleted
           ?.call(result.status == AgentRunStatus.cancelled);
@@ -485,6 +488,7 @@ class ExternalHarnessRunner implements AgentRunner {
     required bool reaction,
     required bool mustRespond,
     bool groupRoute = false,
+    SendReceipt? receipt,
   }) async {
     var synchronizingRole = false;
     try {
@@ -496,11 +500,14 @@ class ExternalHarnessRunner implements AgentRunner {
           sessionId: sessionId,
           role: 'user',
           content: text,
+          receipt: receipt,
         );
         userMessageId = userMessage.id;
         // 13.5：与内置一致（agent.dart 落库后发 onUserMessage）——不发这个事件，
         // 单聊界面看不到自己刚发的消息，要刷新才出现（真实 GUI 验收抓到）。
         callbacks.onUserMessage?.call(userMessage);
+      } else {
+        await receipt?.acceptWithoutMessage();
       }
       if (_cancelRequested) return _cancelledAfterReclaim();
       await toolBridge?.executor.imageTool?.beginRound(userMessageId);

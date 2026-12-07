@@ -11,7 +11,9 @@
 // 开关仍是卡内**第一个** button（既有 e2e 用 `[data-testid="tool-card"] button`
 // 点折叠，顺序保证它点的还是折叠），入口用 `order-first` 提到**视觉最左**。
 import { ChevronDown, ChevronRight, Eye } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { GeneratedImageClient } from './GeneratedImage';
+import { normalizeToolCalls } from '../chat/model';
 import { createPortal } from 'react-dom';
 
 import type { EditHunkModel, ToolCardModel } from '../chat/model';
@@ -48,6 +50,7 @@ const statusClass = {
 
 /** 折叠态摘要：输入的前两个键值（超出部分在展开里看，不静默省略）。 */
 export function toolSummary(tool: ToolCardModel): string {
+  if (tool.detailRef) return '展开读取详情';
   if (tool.inputAvailable === false) return '参数信息不可用';
   const entries = Object.entries(tool.input ?? {});
   if (entries.length === 0) return '（无输入）';
@@ -205,7 +208,7 @@ function HunkBlock({ hunk }: { hunk: EditHunkModel }) {
 }
 
 export function ToolCard({
-  tool,
+  tool: summary,
   onViewBrowserPage,
   expanded,
   onToggle,
@@ -214,6 +217,25 @@ export function ToolCard({
   const [internalExpanded, setInternalExpanded] = useState(false);
   const [showRawMcp, setShowRawMcp] = useState(false);
   const isExpanded = expanded ?? internalExpanded;
+  const client = useContext(GeneratedImageClient);
+  const { detailRef, detailMessageId, id, sessionId, memberId } = summary;
+  const detailKey = JSON.stringify([detailRef, id, sessionId, memberId]);
+  const [detail, setDetail] = useState<{key: string; tool?: ToolCardModel; error?: string}>();
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!isExpanded || !detailRef || !client) return;
+    let active = true;
+    setDetail(undefined);
+    client.request('tool.detail', { sessionId, memberId, toolCallId: id, detailRef, messageId: detailMessageId })
+      .then(result => {
+        const [full] = normalizeToolCalls([result], { sessionId, memberId });
+        if (!full) throw new Error('工具结果格式无效');
+        if (active) setDetail({key: detailKey, tool: full});
+      }).catch(error => { if (active) setDetail({key: detailKey, error: String(error)}); });
+    return () => { active = false; };
+  }, [client, isExpanded, detailRef, detailMessageId, detailKey, sessionId, memberId, id, retry]);
+  const resolved = detail?.key === detailKey ? detail : undefined;
+  const tool = resolved?.tool ? { ...summary, ...resolved.tool, groupId: summary.groupId } : summary;
   const toggleExpanded = onToggle ?? (() => setInternalExpanded((value) => !value));
   const fullResult = tool.result ?? tool.resultPreview ?? '';
   const viewParams =
@@ -318,7 +340,10 @@ export function ToolCard({
           </button>
         )}
       </div>
-      {isExpanded && (
+      {isExpanded && detailRef && !resolved?.tool && <div role="status" className="p-2 text-sm text-muted">
+        {resolved?.error ? <>{resolved.error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></> : '正在读取工具详情…'}
+      </div>}
+      {isExpanded && (!detailRef || resolved?.tool) && (
         <div
           data-testid="tool-card-details"
           className="rounded-b-card border-x border-b border-line bg-surface px-2 py-2"

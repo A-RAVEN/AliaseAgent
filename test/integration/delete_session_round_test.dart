@@ -20,6 +20,7 @@ import 'package:alias_agent/services/agent_session_controller.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/message_repository.dart';
+import 'package:alias_agent/services/send_receipt.dart';
 import 'package:alias_agent/services/provider_resolver.dart';
 import 'package:alias_agent/services/session_repository.dart';
 import 'package:alias_agent/services/sidecar_bridge.dart';
@@ -215,6 +216,7 @@ class _RecordingMessageRepo implements MessageRepository {
 
   @override
   Future<Message> insert({
+    SendReceipt? receipt,
     required String sessionId,
     required String role,
     required String content,

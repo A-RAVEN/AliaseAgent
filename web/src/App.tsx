@@ -9,9 +9,14 @@
 //
 // change `group-chat-layout`：会话列表的宿主上提到 `ChatShell`（常驻左列），主区
 // 按选中会话的 `kind` 切换；群加载带代次守卫，激活会话按统一清单重置旧状态。
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { applyAgentEvent, type AgentEventLike } from './chat/events';
+import { DraftStore } from './chat/drafts';
+import { coreChatStorageScope } from './chat/coreStorage';
+import type { Draft } from './components/Composer';
+import { SendProgress } from './chat/SendProgress';
+import { sendIsTerminal, SendTracker } from './chat/sendTracker';
 import type { PendingImage } from './chat/attachments';
 import {
   parseSendFailure,
@@ -19,6 +24,7 @@ import {
   type SendOutcome,
 } from './chat/send';
 import {
+  bridgeLatestPage,
   extendToTurnStart,
   loadEarlierPage,
   loadInitialPage,
@@ -32,12 +38,14 @@ import type { ToolImageParams, ToolImageResult } from './chat/toolImage';
 import type { BrowserScreenshotParams, BrowserScreenshotResult } from './browser/panel';
 import { ChatScreen } from './components/ChatScreen';
 import { ChatShell } from './components/ChatShell';
+import { PhoneNavigation, usePhoneNavigation } from './layout/phoneNavigation';
 import { GlobalSettingsMenu } from './components/GlobalSettingsMenu';
-import { GeneratedImageClient } from './components/GeneratedImage';
+import { GeneratedImageClient, ReadChatAttachment } from './components/GeneratedImage';
+import { isPhoneViewport } from './layout/phone';
 import { SessionList } from './components/SessionList';
 import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
-import { GroupView } from './group/GroupView';
+import { GroupView, type GroupComposerDraft } from './group/GroupView';
 import { mergeMemberToolEvent, removePersistedMemberTools, type MemberLiveTool } from './group/memberPrivate';
 import { mergeGroupActivities, type GroupActivity } from './group/activity';
 import {
@@ -78,9 +86,38 @@ import { workspaceDirsParams, type WorkspaceDirsResult } from './workspace/picke
 // 核心不提供默认值），不是核心的隐藏默认页大小。
 const HISTORY_PAGE_SIZE = 30;
 
+function newestPersistedSeq(messages: ChatView['messages']): number | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const seq = messages[index].seq;
+    if (typeof seq === 'number') return seq;
+  }
+  return undefined;
+}
+
 const coreWsUrl: string =
   (import.meta.env.VITE_CORE_WS as string | undefined) ??
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+type CoreIdentity = { profile?: string; dataRoot?: string };
+
+function createChatStorage(client: RpcClient, scope: string | undefined, isVerified: () => boolean) {
+  const request = <T,>(method: string, params?: Record<string, unknown>): Promise<T> =>
+    isVerified()
+      ? client.request<T>(method, params)
+      : Promise.reject(new Error('WebSocket 未连接'));
+  return {
+    scope,
+    request,
+    sends: new SendTracker(request, scope && `aliasagent:pending-sends:${scope}`),
+    singleDrafts: new DraftStore<Draft>(scope ? {
+      key: `aliasagent:single-drafts:${scope}`,
+      snapshot: (draft) => draft.input ? { input: draft.input, images: [], attachError: null } : undefined,
+    } : undefined),
+    groupDrafts: new DraftStore<GroupComposerDraft>(scope ? {
+      key: `aliasagent:group-drafts:${scope}`,
+      snapshot: (draft) => draft.text || draft.speaker ? draft : undefined,
+    } : undefined),
+  };
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -112,39 +149,15 @@ function GroupLoading({ error }: { error: string | null }) {
   );
 }
 
-/**
- * 一次在途发送（change `improve-chat-tool-experience` 4.1）。
- *
- * 提交快照按会话保存：用户消息事件到达即视为「核心已接收」，可以清本地草稿；
- * 迟到的失败 / 终态只按原会话处理，不覆盖用户在新会话或新草稿上的输入。
- */
-interface ActiveSend {
-  sessionId: string;
-  text: string;
-  images: PendingImage[];
-  attachments: string[];
-  templateName: string | null;
-  settled: boolean;
-  resolve: (outcome: SendOutcome) => void;
-}
-
-/** 用户消息事件是否就是本次提交（字面内容 + 附件路径都按提交快照核对）。 */
-function eventMatchesSend(
-  attempt: ActiveSend,
-  data: Record<string, unknown>,
-): boolean {
-  const content = typeof data.content === 'string' ? data.content : '';
-  if (content !== attempt.text) return false;
-  const attachments = Array.isArray(data.attachments)
-    ? data.attachments.filter((path): path is string => typeof path === 'string')
-    : [];
-  if (attachments.length !== attempt.attachments.length) return false;
-  return attempt.attachments.every((path, index) => attachments[index] === path);
-}
-
 export default function App() {
   // 重连/心跳四参数来自 tokens（可配、有文档键表），不在这里写数字。
   const client = useMemo(() => new RpcClient({ config: layoutConfig }), []);
+  const [storage, setStorage] = useState(() => createChatStorage(client, undefined, () => false));
+  const knownStorage = useRef<typeof storage | null>(null);
+  const verifiedStorage = useRef<typeof storage | null>(null);
+  const initializedStorage = useRef<typeof storage | null>(null);
+  const { sends: sendTracker, singleDrafts, groupDrafts } = storage;
+  const trackedSends = useSyncExternalStore(sendTracker.subscribe, sendTracker.getSnapshot);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [sessions, setSessions] = useState<Session[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
@@ -171,6 +184,32 @@ export default function App() {
     useState<number | null>(null);
   const [templateSummaries, setTemplateSummaries] = useState<TemplateSummary[]>([]);
   const [panel, setPanel] = useState<'providers' | 'templates' | 'configure-create' | null>(null);
+  const phoneNavigation = usePhoneNavigation();
+  const readingSequences = phoneNavigation.readingSequences.current;
+  const openPanel = (next: NonNullable<typeof panel>) => {
+    phoneNavigation.open({ name: next, enter: () => setPanel(next), leave: () => setPanel(null) });
+  };
+  const closePanel = () => {
+    if (panel && phoneNavigation.top === panel) phoneNavigation.back(panel);
+    else setPanel(null);
+  };
+  const openPhoneChat = (session: Session, configured = false) => {
+    if (!phoneNavigation.phone) return;
+    phoneNavigation.open({
+      name: 'chat',
+      enter: () => {
+        if (currentSessionIdRef.current !== session.id) void activateSession(session);
+      },
+    }, configured);
+  };
+  const previousPhone = useRef(phoneNavigation.phone);
+  useEffect(() => {
+    const enteringPhone = !previousPhone.current && phoneNavigation.phone;
+    previousPhone.current = phoneNavigation.phone;
+    if (!enteringPhone || phoneNavigation.main) return;
+    if (currentSessionIdRef.current) phoneNavigation.open({ name: 'chat' });
+    if (panel) openPanel(panel);
+  }, [phoneNavigation.phone]);
   const [configMissing, setConfigMissing] = useState(false);
   // 群视图状态（change `agent-group-chat`）：组成员、**原始消息列表**（分页的单一来源）、
   // 成员快照。时间线与成员视图由 `splitGroupMessages` 从同一份列表派生 —— 上翻补页时
@@ -179,6 +218,7 @@ export default function App() {
   const [groupLiveTools, setGroupLiveTools] = useState<Record<string, MemberLiveTool>>({});
   const [groupActivities, setGroupActivities] = useState<GroupActivity[]>([]);
   const [groupMessages, setGroupMessages] = useState<Message[]>([]);
+  const highWater = useRef<{ sessionId: string | null; seq?: number }>({ sessionId: null });
   const [groupEarlierCursor, setGroupEarlierCursor] = useState<number | null>(null);
   const [groupLoadingEarlier, setGroupLoadingEarlier] = useState(false);
   const [groupSnapshots, setGroupSnapshots] = useState<Record<string, MemberSnapshotState>>({});
@@ -202,8 +242,6 @@ export default function App() {
   // 单聊发送与停止（change `improve-chat-tool-experience` 4.1）：
   //   - 在途发送按会话各一份；回执按提交快照与会话核对，跨会话不串；
   //   - 终态（用户消息已接收）之前显示停止；已请求停止但未收到终态时显示停止中。
-  const activeSendsRef = useRef<Map<string, ActiveSend>>(new Map());
-  const [turnSessionIds, setTurnSessionIds] = useState<string[]>([]);
   const [sendFailures, setSendFailures] = useState<Record<string, SendFailureInfo>>({});
   const [stoppingSessionIds, setStoppingSessionIds] = useState<string[]>([]);
   const [stopErrors, setStopErrors] = useState<Record<string, string>>({});
@@ -223,24 +261,21 @@ export default function App() {
     currentSessionId === null ? null : sendFailures[currentSessionId] ?? null;
   const currentStopError =
     currentSessionId === null ? null : stopErrors[currentSessionId] ?? null;
-  const running =
-    view.isStreaming ||
-    (currentSessionId !== null && turnSessionIds.includes(currentSessionId));
+  const sessionSends = trackedSends.filter((send) => send.sessionId === currentSessionId);
+  const blockedSend = sessionSends.some((send) =>
+    ['uploading', 'sending', 'checking', 'retry'].includes(send.phase));
+  const running = view.isStreaming || sessionSends.some((send) =>
+    send.method === 'agent.send' && ['sending', 'accepted'].includes(send.phase));
+  const progressMessages = mode === 'group' ? groupMessages : view.messages;
+  highWater.current = { sessionId: currentSessionId, seq: newestPersistedSeq(progressMessages) };
+  const sendProgress = <SendProgress tracker={sendTracker} sends={sessionSends}
+    online={status === 'open'}
+    messageSeqs={new Set(progressMessages.flatMap((message) =>
+      typeof message.seq === 'number' ? [message.seq] : []))} />;
   const stopping =
     currentSessionId !== null && stoppingSessionIds.includes(currentSessionId);
   const cancelled =
     currentSessionId !== null && cancelledSessions.includes(currentSessionId);
-
-  const markTurnActive = useCallback((sessionId: string, active: boolean) => {
-    setTurnSessionIds((previous) => {
-      if (active) {
-        return previous.includes(sessionId) ? previous : [...previous, sessionId];
-      }
-      return previous.includes(sessionId)
-        ? previous.filter((entry) => entry !== sessionId)
-        : previous;
-    });
-  }, []);
 
   const clearSendFailure = useCallback((sessionId: string) => {
     setSendFailures((previous) => {
@@ -250,22 +285,6 @@ export default function App() {
       return next;
     });
   }, []);
-
-  const settleSend = useCallback((attempt: ActiveSend, outcome: SendOutcome) => {
-    if (attempt.settled) return;
-    attempt.settled = true;
-    attempt.resolve(outcome);
-  }, []);
-
-  /** 发送未被接收：保留 Composer 草稿，并把可归因原因交给当前 / 原会话。 */
-  const failSend = useCallback(
-    (attempt: ActiveSend, message: string) => {
-      const failure = parseSendFailure(message, attempt.templateName);
-      setSendFailures((previous) => ({ ...previous, [attempt.sessionId]: failure }));
-      settleSend(attempt, { ok: false, failure });
-    },
-    [settleSend],
-  );
 
   /** 配置文件是否存在：不存在 ⇒ 打开首启向导（design D2 / D11）。 */
   const checkConfig = useCallback(async () => {
@@ -300,8 +319,9 @@ export default function App() {
 
   /** 历史附件：逐条 `attachment.read` 取字节（文件丢失记为 null ⇒ 显示「图片已丢失」）。 */
   const resolveAttachments = useCallback(
-    async (paths: string[]) => {
+    async (paths: string[], retry = false) => {
       for (const path of paths) {
+        if (retry) requestedAttachments.current.delete(path);
         if (!path || requestedAttachments.current.has(path)) continue;
         requestedAttachments.current.add(path);
         try {
@@ -385,13 +405,26 @@ export default function App() {
   const loadLatestPage = useCallback(
     async (sessionId: string) => {
       try {
+        const generation = loadGenerationRef.current;
+        const isCurrent = () => currentSessionIdRef.current === sessionId &&
+          loadGenerationRef.current === generation;
         const tail = await loadInitialPage(
           (method, params) => client.request(method, params),
           sessionId,
           HISTORY_PAGE_SIZE,
         );
+        const pages = await bridgeLatestPage(tail, readingSequences.get(sessionId),
+          before => loadEarlierPage(
+            (method, params) => client.request(method, params),
+            sessionId, HISTORY_PAGE_SIZE, before,
+          ), isCurrent);
+        if (!isCurrent()) return;
         // 轮次对齐（D1）：任何轮次都不被切在已加载/未加载边界上，工具卡归属才稳定。
-        const page = await extendToTurnStart(tail, (beforeSeq) =>
+        const page = await extendToTurnStart({
+          ...tail,
+          messages: pages.flatMap(part => part.messages),
+          earlierCursor: pages[0].earlierCursor,
+        }, (beforeSeq) =>
           loadEarlierPage(
             (method, params) => client.request(method, params),
             sessionId,
@@ -400,7 +433,7 @@ export default function App() {
           ),
         );
         // 切会话竞态：晚到的旧页不得挂到新会话下（change `group-chat-layout` D2）。
-        if (currentSessionIdRef.current !== sessionId) return;
+        if (!isCurrent()) return;
         setView({ ...emptyChatView, messages: page.messages });
         setEarlierCursor(page.earlierCursor);
         setLoadingEarlier(false);
@@ -411,7 +444,7 @@ export default function App() {
         setError(`加载会话失败：${errorText(loadError)}`);
       }
     },
-    [client],
+    [client, readingSequences],
   );
 
   /**
@@ -476,6 +509,7 @@ export default function App() {
       // 必须直接返回 —— 否则它会把新群在途加载的代次顶掉，新群永久占位。
       if (currentSessionIdRef.current !== sessionId) return false;
       const preserveLoadedContent = options.preserveLoadedContent === true;
+      const lastSeenSeq = highWater.current.sessionId === sessionId ? highWater.current.seq : undefined;
       const generation = ++loadGenerationRef.current;
       const isCurrent = () =>
         generation === loadGenerationRef.current &&
@@ -492,19 +526,27 @@ export default function App() {
           HISTORY_PAGE_SIZE,
         );
         if (!isCurrent()) return false;
+        const pages = await bridgeLatestPage(page,
+          preserveLoadedContent ? lastSeenSeq : readingSequences.get(sessionId),
+          (before) => loadEarlierPage((method, params) => client.request(method, params),
+            sessionId, HISTORY_PAGE_SIZE, before), isCurrent);
+        if (!isCurrent()) return false;
         // 分段提交（D2）：摘要只在首屏消息成功后提交，占位以 firstPageReady 为准。
         setGroupSummary(summary);
-        setGroupActivities((previous) => mergeGroupActivities(previous, page.groupActivities));
+        setGroupActivities((previous) => pages.reduce(
+          (activities, part) => mergeGroupActivities(activities, part.groupActivities), previous));
         // change `fix-history-tool-card-attribution` D5：事件重载的成功路径是**合并**
         // （保留已上翻加载的更早消息、按 id 更新/追加），不是用最新一页整体替换 ——
         // 否则用户已加载的历史会被收回「加载更早的消息」后面。切群首屏仍是替换：
         // `activateSession` 已先清空消息，空列表合并结果恰好就是最新一页。
         setGroupMessages(
-          (previous) => mergeGroupLatest(previous, page) as Message[],
+          (previous) => pages.reduce(
+            (messages, part) => mergeGroupLatest(messages, part) as Message[], previous),
         );
         // 游标只向前（更早）移动，不因重拉最新页后退。
         setGroupEarlierCursor((current) =>
-          mergeGroupEarlierCursor(current, page.earlierCursor),
+          preserveLoadedContent && lastSeenSeq !== undefined
+            ? current : mergeGroupEarlierCursor(current, pages[0].earlierCursor),
         );
         const snapshots: Record<string, MemberSnapshotState> = {};
         for (const member of summary?.members ?? []) {
@@ -570,7 +612,7 @@ export default function App() {
         return false;
       }
     },
-    [client],
+    [client, readingSequences],
   );
 
   /** 只重拉一个成员的快照（成员视图的「重试」，不重载整条时间线）。 */
@@ -716,14 +758,9 @@ export default function App() {
 
   const onEvent = useCallback((event: AgentEvent) => {
     const data = event.data ?? {};
-    // 发送确认（change `improve-chat-tool-experience` 4.1）：单聊用户消息事件按提交
-    // 快照（文本 + 附件路径）核对，只确认**本次**提交。即使页面已经切到别的会话，
-    // 也按原 `sessionId` 确认原草稿的提交（新会话的输入由 Composer 按会话分开保存）。
-    if (event.type === 'user.message' && event.groupId === undefined) {
-      const attempt = activeSendsRef.current.get(event.sessionId);
-      if (attempt !== undefined && !attempt.settled && eventMatchesSend(attempt, data)) {
-        settleSend(attempt, { ok: true });
-      }
+    if (event.type === 'user.message' || event.type === 'turn.completed' ||
+        event.type === 'turn.failed' || (event.type === 'agent.streaming' && !data.streaming)) {
+      void verifiedStorage.current?.sends.reconcile();
     }
     if (event.sessionId !== currentSessionIdRef.current) return;
     // 标题事件同时更新列表与当前群摘要（change `group-chat-layout` D2）：群的
@@ -825,21 +862,30 @@ export default function App() {
         // 未消费的事件（元数据等）忽略；事件本身仍在通道里可见。
         break;
     }
-  }, [settleSend]);
+  }, []);
 
   /**
    * 重连成功后补状态（design D12）：重拉会话列表 + 尾锚页，并按 id 合并进现有消息
    * （断线期间落库的消息补上，已上翻加载的旧页不丢）。
    */
   const refreshAfterReconnect = useCallback(async () => {
+    const verified = verifiedStorage.current;
+    if (!verified) return;
     const sessionId = currentSessionIdRef.current;
+    const generation = loadGenerationRef.current;
+    const isCurrent = () => currentSessionIdRef.current === sessionId &&
+      loadGenerationRef.current === generation && verifiedStorage.current === verified;
+    const lastSeenSeq = highWater.current.sessionId === sessionId ? highWater.current.seq : undefined;
     try {
       const sessionsResult = await client.request<{ sessions: Session[] }>('session.list');
+      if (!isCurrent()) return;
       setSessions(sessionsResult.sessions);
-      if (!sessionId) return;
+      if (!sessionId || !isCurrent()) return;
       // 组会话：重拉组数据恢复 `busy` / `runningMemberId`（本地 `sending` 与
       // `streamingMembers` 在断线时都丢了，取消按钮靠核心的只读状态恢复可用）。
       const current = sessionsResult.sessions.find((session) => session.id === sessionId);
+      await verified.sends.reconcile();
+      if (!isCurrent()) return;
       if (current?.kind === 'group') {
         setGroupStreamingMembers([]);
         await loadGroup(sessionId, { preserveLoadedContent: true });
@@ -850,49 +896,112 @@ export default function App() {
         sessionId,
         HISTORY_PAGE_SIZE,
       );
-      if (currentSessionIdRef.current !== sessionId) return;
-      setView((previous) => ({
-        ...previous,
-        messages: restoreMessages(previous.messages, page.messages),
-      }));
+      const pages = await bridgeLatestPage(page, lastSeenSeq,
+        (before) => loadEarlierPage((method, params) => client.request(method, params),
+          sessionId, HISTORY_PAGE_SIZE, before), isCurrent);
+      if (!isCurrent()) return;
+      const sends = verified.sends.getSnapshot().filter((send) =>
+        send.sessionId === sessionId && send.method === 'agent.send');
+      const latestSend = sends.at(-1);
+      setView((previous) => {
+        const messages = pages.reduce((rows, part) => restoreMessages(rows, part.messages), previous.messages);
+        const userSeq = latestSend?.userSeq;
+        const ended = latestSend && sendIsTerminal(latestSend) && userSeq !== undefined &&
+          !messages.some((message) => message.role === 'user' && (message.seq ?? 0) > userSeq);
+        const hasFinal = ended && messages.some((message) =>
+          message.role === 'assistant' && message.isFinal !== false && (message.seq ?? 0) > userSeq);
+        return {
+          ...previous,
+          ...(ended ? { isStreaming: false } : {}),
+          ...(hasFinal ? { streamingText: '', liveThinking: [] } : {}),
+          messages,
+        };
+      });
+      if (lastSeenSeq === undefined) setEarlierCursor(page.earlierCursor);
     } catch (refreshError: unknown) {
-      setError(errorText(refreshError));
+      if (isCurrent()) setError(errorText(refreshError));
     }
   }, [client, loadGroup]);
 
   useEffect(() => {
-    const offStatus = client.onStatus(setStatus);
-    const offEvent = client.onEvent(onEvent);
-    // 重连成功：重拉当前页 + 会话列表恢复状态（design D12）。后续事件由核心
-    // `_broadcast` 直接发到当前连接（没有 ensure/subscribe RPC）。
-    const offReconnected = client.onReconnected(() => {
-      void refreshAfterReconnect();
+    let connectionGeneration = 0;
+    const initialize = async (generation: number) => {
+      let identity: CoreIdentity | undefined;
+      try {
+        identity = await client.request<CoreIdentity>('core.ping');
+      } catch (error) {
+        if (!errorText(error).startsWith('[-32601]')) throw error;
+      }
+      if (generation !== connectionGeneration) return;
+      const scope = coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
+      const previous = knownStorage.current;
+      const sameCore = previous !== null && previous.scope === scope;
+      const next: typeof storage = sameCore ? previous : createChatStorage(client, scope,
+        () => verifiedStorage.current === next);
+      verifiedStorage.current = next;
+      knownStorage.current = next;
+      setStorage(next);
+      setStatus('open');
+      void next.sends.reconcile();
+      if (initializedStorage.current === next) {
+        await refreshAfterReconnect();
+        return;
+      }
+      if (previous && !sameCore) {
+        setPanel(null);
+        setSessions([]);
+        await activateSession(null);
+      }
+      // Preload identity data before opening a transcript, so its first render has avatars.
+      await loadTemplates();
+      if (generation !== connectionGeneration) return;
+      await loadProfile();
+      if (generation !== connectionGeneration) return;
+      await loadSessions();
+      if (generation !== connectionGeneration) return;
+      initializedStorage.current = next;
+      await loadGroupOptions();
+      await checkConfig();
+    };
+    const offStatus = client.onStatus((nextStatus) => {
+      const generation = ++connectionGeneration;
+      verifiedStorage.current = null;
+      if (nextStatus !== 'open') {
+        setStatus(nextStatus);
+        return;
+      }
+      void initialize(generation).catch((error: unknown) => {
+        if (generation === connectionGeneration) setError(errorText(error));
+      });
     });
-    client
-      .connect(coreWsUrl)
-      .then(async () => {
-        // 模板与用户资料先于会话加载：头像映射要在群/单聊首帧之前就绪，否则第一帧会
-        // 画身份图案再"闪"成上传图（change `chat-bubbles-avatars` D2）。
-        await loadTemplates();
-        await loadProfile();
-        await loadSessions();
-        await loadGroupOptions();
-        await checkConfig();
-      })
-      .catch((connectError: unknown) => setError(errorText(connectError)));
+    const offEvent = client.onEvent((event) => {
+      if (verifiedStorage.current) onEvent(event);
+    });
+    const onForeground = () => {
+      if (document.visibilityState === 'visible' && client.resumeHeartbeat()) {
+        void refreshAfterReconnect();
+      }
+    };
+    document.addEventListener('visibilitychange', onForeground);
+    const poll = window.setInterval(() => void verifiedStorage.current?.sends.reconcile(), 2000);
+    client.connect(coreWsUrl).catch((error: unknown) => setError(errorText(error)));
     return () => {
+      connectionGeneration++;
+      verifiedStorage.current = null;
+      document.removeEventListener('visibilitychange', onForeground);
+      window.clearInterval(poll);
       offStatus();
       offEvent();
-      offReconnected();
       client.close();
     };
-  }, [client, loadSessions, loadTemplates, loadProfile, checkConfig, onEvent, refreshAfterReconnect]);
+  }, [activateSession, client, loadSessions, loadTemplates, loadProfile, checkConfig, onEvent, refreshAfterReconnect]);
 
   const selectSession = async (sessionId: string) => {
     const selected = sessions.find((session) => session.id === sessionId) ?? null;
     if (!selected) return;
     setPanel(null);
-    await activateSession(selected);
+    if (phoneNavigation.phone) openPhoneChat(selected);
+    else await activateSession(selected);
   };
 
   const send = (text: string, images: PendingImage[] = []): Promise<SendOutcome> => {
@@ -919,32 +1028,13 @@ export default function App() {
         },
       });
     }
-    const inFlight = activeSendsRef.current.get(sessionId);
-    if (inFlight !== undefined) {
-      return Promise.resolve<SendOutcome>({
+    if (status !== 'open' || verifiedStorage.current !== storage || sendTracker.getSnapshot().some((entry) =>
+      entry.sessionId === sessionId && ['uploading', 'sending', 'checking', 'retry', 'accepted'].includes(entry.phase))) {
+      return Promise.resolve({
         ok: false,
-        failure: {
-          message: '上一条消息还在运行：请先停止或等它结束再发送',
-          templateName: currentAgentType,
-          missingTools: [],
-        },
+        failure: parseSendFailure('暂时无法发送，请检查连接及上一条消息的状态', currentAgentType),
       });
     }
-    let resolve!: (outcome: SendOutcome) => void;
-    const promise = new Promise<SendOutcome>((done) => {
-      resolve = done;
-    });
-    const attempt: ActiveSend = {
-      sessionId,
-      text,
-      images,
-      attachments: [],
-      templateName: currentAgentType,
-      settled: false,
-      resolve,
-    };
-    activeSendsRef.current.set(sessionId, attempt);
-    markTurnActive(sessionId, true);
     clearSendFailure(sessionId);
     stopRequestsRef.current.delete(sessionId);
     cancelAcceptedRef.current.delete(sessionId);
@@ -967,60 +1057,24 @@ export default function App() {
     setError(null);
     setNotice(null);
 
-    void (async () => {
-      try {
-        // 图片先经 `attachment.upload` 落盘（核心校验上限与文件头魔数），再把路径交给
-        // `agent.send` 的 attachments —— 消息里只存路径（与 Flutter 侧同一形状）。
+    return sendTracker.submit('agent.send', sessionId, { sessionId, text, attachments: [] },
+      images.length === 0 ? undefined : async () => {
+        const attachments: string[] = [];
         for (const image of images) {
-          const uploaded = await client.request<{ path: string }>('attachment.upload', {
+          const uploaded = await storage.request<{ path: string }>('attachment.upload', {
             filename: image.name,
             base64: image.base64,
           });
-          attempt.attachments.push(uploaded.path);
+          attachments.push(uploaded.path);
           requestedAttachments.current.add(uploaded.path);
-          setAttachmentDataUrls((previous) => ({
-            ...previous,
-            [uploaded.path]: image.dataUrl,
-          }));
+          setAttachmentDataUrls((previous) => ({ ...previous, [uploaded.path]: image.dataUrl }));
         }
-        const result = await client.request<{ status?: string; error?: string | null }>(
-          'agent.send',
-          { sessionId, text, attachments: attempt.attachments },
-        );
-        // `busy` = 本次没有开始、也没有写用户消息：按「未接收」处理，草稿保留。
-        if (result.status === 'busy') {
-          failSend(attempt, '实例正忙：上一条消息尚未结束，本次没有发送');
-          return;
-        }
-        // 取消发生在用户消息写入前：没有用户消息事件就等于没有确认接收，保留草稿。
-        if (result.status === 'cancelled' && !attempt.settled) {
-          failSend(attempt, '发送在核心确认接收前被取消：草稿与附件已保留，可重试');
-          return;
-        }
-        // 用户消息事件没到也按 RPC 的完成态兜底：completed / failed / cancelled 都表示
-        // 本轮已经跑过（用户消息已写），不能让 Composer 永远停在发送中。
-        settleSend(attempt, { ok: true });
-        if (result.status === 'failed') {
-          setError(`整轮失败：${result.error ?? '(没有错误文本)'}`);
-        }
-      } catch (sendError: unknown) {
-        const message = errorText(sendError);
-        if (attempt.settled) {
-          // 用户消息已确认接收后的失败是「整轮失败」，不是「发送被拒」：不把已清空的
-          // 草稿再塞回去（那会与时间线里的用户消息重复），由错误横幅显示原因。
-          setError(`整轮失败：${message}`);
-        } else {
-          failSend(attempt, message);
-        }
-      } finally {
-        if (activeSendsRef.current.get(sessionId) === attempt) {
-          activeSendsRef.current.delete(sessionId);
-        }
-        markTurnActive(sessionId, false);
-      }
-    })();
-
-    return promise;
+        return { attachments };
+      }).then<SendOutcome, SendOutcome>(() => ({ ok: true }), (error: unknown) => {
+        const failure = parseSendFailure(errorText(error), currentAgentType);
+        setSendFailures((previous) => ({ ...previous, [sessionId]: failure }));
+        return { ok: false, failure };
+      });
   };
 
   /**
@@ -1152,6 +1206,7 @@ export default function App() {
         listError = `列表刷新失败：${errorText(refreshError)}`;
       }
       await activateSession(created.session);
+      openPhoneChat(created.session, configured);
       if (listError !== null) setError(listError);
       return true;
     } finally {
@@ -1180,6 +1235,7 @@ export default function App() {
       listError = `列表刷新失败：${errorText(refreshError)}`;
     }
     await activateSession(created.group);
+    openPhoneChat(created.group, configured);
     if (listError !== null) setError(listError);
     return true;
   };
@@ -1253,6 +1309,8 @@ export default function App() {
       return;
     }
     // R.10：删除**成功**分支关管理面板（失败分支已 return，保留面板与错误）。
+    readingSequences.delete(session.id);
+    phoneNavigation.readingStates.current.delete(`${session.kind === 'group' ? 'group' : 'single'}:${session.id}`);
     setPanel(null);
     let remaining: Session[] | null = null;
     let listError: string | null = null;
@@ -1307,6 +1365,7 @@ export default function App() {
 
   useEffect(() => {
     const paths: string[] = [];
+    if (isPhoneViewport()) return;
     for (const message of view.messages) {
       if (message.role !== 'user') continue;
       for (const path of message.attachments ?? []) paths.push(path);
@@ -1387,14 +1446,14 @@ export default function App() {
   }
 
   return (
-    <GeneratedImageClient.Provider value={client}><ChatShell
+    <PhoneNavigation.Provider value={phoneNavigation}><GeneratedImageClient.Provider value={client}><ReadChatAttachment.Provider value={resolveAttachments}><ChatShell
       sidebar={
         <SessionList
           sessions={sessions}
           currentSessionId={currentSessionId}
           onSelect={(sessionId) => void selectSession(sessionId)}
           onCreate={() => void createSession()}
-          onConfigureCreate={() => setPanel('configure-create')}
+          onConfigureCreate={() => openPanel('configure-create')}
           onCreateGroup={() => void createGroup()}
           onRename={(sessionId, title) => void renameSession(sessionId, title)}
           onDelete={(session) => void deleteSession(session)}
@@ -1406,8 +1465,8 @@ export default function App() {
           {/* 管理入口收归左栏底部（change `global-settings-menu` D1/D5）：菜单在用户头像块
               之上，<aside> 常驻 ⇒ 单聊 / 群聊 / 空选中都能开管理页。 */}
           <GlobalSettingsMenu
-            onOpenProviders={() => setPanel('providers')}
-            onOpenTemplates={() => setPanel('templates')}
+            onOpenProviders={() => openPanel('providers')}
+            onOpenTemplates={() => openPanel('templates')}
           />
           <UserAvatarBlock
             client={client}
@@ -1427,12 +1486,12 @@ export default function App() {
       overlay={
         panel === 'configure-create' ? (
           <ConfiguredCreation client={client} templates={templateSummaries}
-            onClose={() => setPanel(null)}
+            onClose={closePanel}
             onCreate={(kind, params) => kind === 'single' ? createSession(params, true) : createGroup(params, true)} />
         ) : panel === 'providers' ? (
           <ProvidersPage
             client={client}
-            onClose={() => setPanel(null)}
+            onClose={closePanel}
             onChanged={() => {
               void loadTemplates();
               void loadImagesSupported(currentAgentType);
@@ -1441,7 +1500,7 @@ export default function App() {
         ) : panel === 'templates' ? (
           <TemplatesPage
             client={client}
-            onClose={() => setPanel(null)}
+            onClose={closePanel}
             avatarDataUrls={attachmentDataUrls}
             onResolveAvatar={(paths) => void resolveAttachments(paths)}
             onChanged={() => {
@@ -1460,6 +1519,10 @@ export default function App() {
             // 换群重置由 `groupFirstPageReady` 门保证：`activateSession` 会先把它置假，
             // 主区经 GroupLoading 卸载再重挂（R.8：`key` 是冗余的，且不是重放修复手段）。
             client={client}
+            draftStore={groupDrafts}
+            sendTracker={sendTracker}
+            sendBlocked={blockedSend || status !== 'open'}
+            sendProgress={sendProgress}
             group={groupSummary}
             members={groupSummary.members}
             timeline={groupSplit.timeline}
@@ -1481,7 +1544,9 @@ export default function App() {
             error={error}
             onReload={() => loadGroup(groupSummary.id, { preserveLoadedContent: true })}
             onReloadMemberSnapshot={(memberId) => void reloadMemberSnapshot(memberId)}
-            onError={(message) => setError(message)}
+            onError={(message) => {
+              if (currentSessionIdRef.current === groupSummary.id) setError(message);
+            }}
             userAvatar={userAvatar}
             memberAvatars={Object.fromEntries(
               (groupSummary.members ?? []).map((member) => [
@@ -1512,6 +1577,9 @@ export default function App() {
           snapshot={snapshot}
           metering={metering}
           onSend={send}
+          sendProgress={sendProgress}
+          sendBlocked={blockedSend}
+          draftStore={singleDrafts}
           sessionId={currentSessionId}
           // 停止（4.1）：运行中显示停止；stopping 只在真实终态到达后解除。
           running={running}
@@ -1522,7 +1590,7 @@ export default function App() {
           sendFailure={currentSendFailure}
           templateTools={currentTemplateTools}
           availableTools={groupToolNames}
-          onEditTemplate={() => setPanel('templates')}
+          onEditTemplate={() => openPanel('templates')}
           // 模板切换链改道输入区（change `gui-polish-batch` D3）：四个值原样交给
           // ChatScreen → Composer；会话侧栏不再承载模板职责。
           templates={templates}
@@ -1544,6 +1612,6 @@ export default function App() {
           readToolImage={requestToolImage}
         />
       )}
-    </ChatShell></GeneratedImageClient.Provider>
+    </ChatShell></ReadChatAttachment.Provider></GeneratedImageClient.Provider></PhoneNavigation.Provider>
   );
 }

@@ -2,11 +2,13 @@ import 'package:uuid/uuid.dart';
 
 import '../models/message.dart';
 import 'database_service.dart';
+import 'send_receipt.dart';
 
 class MessageRepository {
   static const _uuid = Uuid();
 
   Future<Message> insert({
+    SendReceipt? receipt,
     required String sessionId,
     required String role,
     required String content,
@@ -45,6 +47,7 @@ class MessageRepository {
       final seq = await txn.insert('messages', msg.toRow());
       await txn.update('messages', {'seq': seq},
           where: 'id = ?', whereArgs: [msg.id]);
+      await receipt?.accept(txn, userSeq: seq);
       return seq;
     });
     final inserted = Message(

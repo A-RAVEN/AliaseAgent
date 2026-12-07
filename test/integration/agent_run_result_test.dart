@@ -20,6 +20,7 @@ import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
 import 'package:alias_agent/services/message_repository.dart';
+import 'package:alias_agent/services/send_receipt.dart';
 import 'package:alias_agent/services/provider_resolver.dart';
 import 'package:alias_agent/services/summary_node_repository.dart';
 
@@ -31,6 +32,7 @@ import 'helpers/fake_sidecar.dart';
 class _ExplodingAssistantRepo extends FakeMessageRepository {
   @override
   Future<Message> insert({
+    SendReceipt? receipt,
     required String sessionId,
     required String role,
     required String content,

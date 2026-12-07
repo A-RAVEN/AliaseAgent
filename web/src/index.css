@@ -22,6 +22,68 @@
 @media(min-width: 961px) { .reference-layout[data-preview-open=true] #group-members { display: none; } }
 @media(max-width: 960px) { .reference-preview { position: fixed; inset: 0; width: 100%; } }
 
+.phone-back { display: none; }
+
+@media (width < 640px) {
+  .chat-shell {
+    position: fixed;
+    inset: var(--phone-top, 0px) 0 auto;
+    height: var(--phone-height, 100dvh);
+    overflow: hidden;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  html[data-keyboard-open=true] .chat-shell { padding-bottom: 0; }
+  .chat-shell > [data-testid="session-sidebar"],
+  .chat-shell > [data-testid="main-area"] { width: 100%; border: 0; }
+  .chat-shell[data-phone-page="list"] > main,
+  .chat-shell[data-phone-page="main"] > aside {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .chat-shell > [role="separator"], .group-view-tabs, .group-view-controls { display: none; }
+  .phone-back {
+    display: block;
+    align-self: start;
+    flex: none;
+    min-height: 40px;
+    padding-inline: 1rem;
+    color: var(--color-accent);
+  }
+  .chat-shell main:has([data-testid="group-view"]) > .phone-back {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 31;
+  }
+  .group-header { padding-top: .45rem; padding-bottom: .45rem; }
+  .group-header > :first-child { padding-inline-start: 4rem; min-height: 26px; }
+  .group-header h1 { font-size: 1rem; }
+  [data-phone-details="true"] .group-view-controls { display: flex; }
+  [data-phone-details="true"] .group-conversation { visibility: hidden; }
+  [data-phone-details="true"] #group-members { inset: 0; width: 100%; border: 0; }
+  .reference-preview {
+    position: fixed;
+    inset: calc(var(--phone-top, 0px) + env(safe-area-inset-top)) env(safe-area-inset-right) auto env(safe-area-inset-left);
+    height: calc(var(--phone-height, 100dvh) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    width: auto;
+    border: 0;
+  }
+  .reference-layout[data-preview-open="true"] > :first-child { visibility: hidden; }
+  .chat-shell textarea { font-size: 16px; min-width: 0; }
+  .group-composer-row { flex-wrap: wrap; }
+  .group-composer-row > label { flex-basis: 100%; min-width: 0; }
+  .group-composer-row select { max-width: 75%; }
+  .group-composer-row textarea { height: 3.25rem; }
+  .chat-shell [data-bubble-side] { max-width: 100%; overflow-wrap: anywhere; }
+  .chat-shell [data-testid="composer-footer"] { max-height: 55%; overflow: auto; }
+  .chat-shell [data-testid="composer-footer"] select { min-width: 0; max-width: 60%; }
+  .chat-shell [data-testid="folder-picker"], .group-editor-dialog {
+    max-height: calc(var(--phone-height, 100dvh) - 1rem);
+  }
+}
+
 /* 显式声明扫描范围：生产构建（vite root=web）靠自动探测也能扫到 src，但 harness
    构建的 vite root 是 `test/harness`，自动探测不到 `src/components` —— 不写这一行，
    布局测试量到的会是"没有 Tailwind 工具类"的裸元素高度（实测 36px 而不是 24px）。 */

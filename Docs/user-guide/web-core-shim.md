@@ -266,7 +266,10 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `session.rename` | `{sessionId, title}` | `{session}`；不存在的会话 → 可归因 `-32602` |
 | `session.switchTemplate` | `{sessionId, templateName}` | `{sessionId, agentType, templateName}`；失败消息含阶段与候选名 |
 | `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?}` | `{sessionId,pageSize,messages,nextCursor,prevCursor}`。`pageSize` **请求方必填且为正整数**，缺参/非法返回 `-32602`；核心不提供默认页大小，也不发明上限。`anchor`：`tail`（缺省，取**最新一页**）或 `head`（从最旧开始）；`cursor` = 上一页的 `nextCursor`（前向，seq 升序）；`before` = 上一页的 `prevCursor`（反向，取更早一页）；`cursor` 与 `before` 不能同时出现。`prevCursor` 是本页首条 seq（没有更早页时为 null）。 |
-| `agent.send` | `{sessionId, text, attachments?}` | `{sessionId,status,finalText,error,metering}`；复用 `Agent.send` / `AgentFactory.ensure`。 |
+| `agent.send` | `{sessionId, text, attachments?, clientSendId?}` | `{sessionId,status,finalText,error,metering}`；复用 `Agent.send` / `AgentFactory.ensure`。 |
+| `send.status` | `{sessionId, clientSendId}` | 查询持久化发送回执，群聊使用群会话 ID。 |
+| `tool.detail` | `{sessionId, memberId?, toolCallId, messageId?, detailRef}` | 按消息或活动标识与版本读取完整工具内容，群私有活动须提供对应成员。 |
+| `context.detail` | `{sessionId, memberId?, capturedAt}` | 按查看范围读取该时间的实际上下文，已被替换的快照返回明确错误。 |
 | `agent.cancel` | `{sessionId, memberId?}` | `{sessionId,cancelled,reason?,memberId?,groupId?,reactionChainStopped?}`。单会话按实例表；**组会话按组路由**：链运行中停整条反应链并回 `reactionChainStopped: true`（带当前成员）；带 `memberId` 且该成员**在链里排队未轮到** ⇒ 停链但 `cancelled:false`（不谎报）；带 `memberId` 且该成员既不在链里也没在运行 ⇒ 「当前没有在运行」，链继续；组内没有成员在运行时说明「该组当前没有成员在运行」（不是"查不到实例"）。 |
 | `config.get` | 无 | `{missing, configPath, providers, agentTypes, tools, profile, browser}`；**api_key 不回显**（只给 hasApiKey）；`profile` = `{avatarPath, userId, identitySeed}`（`identitySeed` 是读取期派生值，不写回配置）；`browser` = `{screenshot: {quality, maxWidth, intervalMs}}`（生效的截图配置，浮窗据此定轮询间隔；写路径仍是 `config.json` 本体） |
 | `config.save` | `{providers}` | `{config}`；整份 provider 表（没提交的现存 provider = 删除），支持 `rename_from` 改名级联与向导写目录 |
@@ -292,10 +295,12 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `group.member.add` | `{groupId, name, templateName, overrides?}` | `{groupId, member}`；重名/空名/未知模板/非法覆盖层都可归因拒绝 |
 | `group.member.remove` | `{groupId, memberId}` | `{groupId, memberId, removed:true}`；先停反应链，再软删（行与历史保留，同名重建是新 id） |
 | `group.member.update` | `{groupId, memberId, name?, templateName?, overrides?, clearOverrides?}` | `{groupId, member}`；先停反应链，原地改（id 不变）并重建实例 |
-| `group.send` | `{groupId, speaker?, text?}` | **异步且永不 busy**：`{groupId, sessionId, status, triggerSeq}`。`speaker` **可选**（出现时必须是非空字符串，类型/空串不对 ⇒ `-32602`）：省略 = 开启态纯触发反应链 / 关闭态按用户文本里的 `@mention` 定向。完成同步前置校验与用户消息写入后**立刻**回 `status: started`（`triggerSeq` = 用户消息 seq；`speaker`-only 时为 null）；执行器运行中再发也**照常接受**（入队/被吸收），不会回 `busy`，也不会改写到别人。结果**不带** `steps` / `rounds` / `finalText` / `memberId` —— 链进度查 `group.chain`，终态看 `group.chain.completed` |
+| `group.send` | `{groupId, speaker?, text?, clientSendId?}` | **异步且永不 busy**：`{groupId, sessionId, status, triggerSeq}`。`speaker` **可选**（出现时必须是非空字符串，类型/空串不对 ⇒ `-32602`）：省略 = 开启态纯触发反应链 / 关闭态按用户文本里的 `@mention` 定向。完成同步前置校验与用户消息写入后**立刻**回 `status: started`（`triggerSeq` = 用户消息 seq；`speaker`-only 时为 null）；执行器运行中再发也**照常接受**（入队/被吸收），不会回 `busy`，也不会改写到别人。结果**不带** `steps` / `rounds` / `finalText` / `memberId` —— 链进度查 `group.chain`，终态看 `group.chain.completed` |
 | `group.view` | `{groupId, memberId}` | `{groupId, memberId, snapshot\|null}`；只给该成员**本次运行内**最近一次真实发出的快照（**反应轮也算真实发出**；重启后为空） |
 | `mcp.status` | 无 | `{servers: [{name, transport, state, era, protocolVersion, toolCount, lastError, lastConnectedAt}]}`。外部 MCP 服务器状态（change `add-mcp-client`）：`transport` 是 `stdio` 或 `streamable-http`；`state ∈ {disabled, connecting, connected, failed}`（闭集）；`era ∈ {modern, legacy}`（未连接为 null）；`toolCount` 为该服务器当前暴露给模型的工具数（未连接为 0）；`lastError` 为最近一次失败原因或 null；`lastConnectedAt` 为最近成功连接的 ISO-8601 时间或 null。**服务端列表按名字排序**；未配置 `mcp` 块时返回 `{servers: []}`（成功响应，不是错误码）；**只读**：调用不会触发连接或重连 |
 | `browser.screenshot` | `{sessionId, groupId?, memberId?, quality?, maxWidth?}` | `{ok:true, image, mime, width, height, byteLength, url, title}`：该会话浏览器**当前页**的 JPEG（`image` = base64，`mime` = `image/jpeg`，`byteLength` = 解码后字节数）。**按浏览器 context 句柄路由**：`groupId`+`memberId` 齐全 ⇒ 核心构造 `groupId::memberId`（群成员句柄），否则 `handle = sessionId`（单聊）；**MUST NOT 把组 id 当成员 context 名**（群成员的 `sessionId` 就是组 id）。`quality`（1–100，省略/越界用配置缺省）与 `maxWidth`（正整数宽上限，只缩不放）省略时取 `browser.screenshot.*` 配置。**不隐式开浏览器会话**：无存活会话（未知/死亡/代次陈旧/从未开过，例如组 context 本身）⇒ 可归因 `-32603`（消息含 handle 与 `no_session` 原因），不返回空图、不偷偷开一张空白页。请求-响应形状，浮窗按 `browser.screenshot.interval_ms` 轮询它（没有新增推送通道） |
+
+手机浏览器用 `/ws?chat=compact` 接收紧凑事件，给 `message.query` 和 `group.view` 传入 `compact: true` 获取同样的历史摘要。工具详情、原图、快照正文与文件预览在查看时读取。[手机本地验收](mobile-web.md)
 
 `group.chain` 的 `steps` 每条：`source ∈ {speaker, mention, reaction}`、
 `status ∈ {replied, passed, forced_pass, forced_empty, empty, failed, cancelled}`，另有
@@ -308,6 +313,23 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 
 > 管理类方法的参数 / 返回细节、以及各管理屏怎么操作，见
 > [web 管理屏](web-management.md) 的「管理 RPC 表」。
+
+### 发送回执
+
+客户端每次主动提交生成一个新的 `clientSendId`。连接中断后可用
+`send.status` 查询，或使用同一个标识和原载荷重试。标识按会话隔离。复用标识时
+更改文本、指定的群成员或单聊附件路径会收到 `-32602`。
+
+回执返回 `sessionId`、`clientSendId` 和 `status`。状态为
+`unknown`（尚未接受）、`accepted`（已接受或执行中）、`completed`（执行已结束）、
+`failed`（执行失败）或 `interrupted`（核心重启时执行结果不可知）。落库时若产生
+用户消息，回执包含 `userSeq`。终态可携带 `result`，其中单聊沿用最终运行结果，
+群聊提供执行链的状态、结束原因和错误。取消可通过 `result.status` 识别。
+重启后查询或重试中断的标识不会重新执行。
+
+携带标识的发送在既有返回中附带 `receipt`。单聊发送仍可等待最终结果，同时允许
+独立查询已接受状态。群发送在入队后返回 `started`，终态随吸收该请求的执行链记录。
+群聊纯点名没有用户消息，因此没有 `userSeq`。旧客户端仍可省略标识。
 
 ## 事件（服务端 → 客户端 notification）
 

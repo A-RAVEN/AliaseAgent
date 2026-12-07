@@ -8,6 +8,7 @@ import '../models/message.dart';
 import 'context_snapshot.dart';
 import 'group_member_context.dart';
 import 'agent.dart';
+import 'send_receipt.dart';
 
 abstract interface class AgentRunner {
   // ---------------------------------------------------------------------------
@@ -88,5 +89,6 @@ abstract interface class AgentRunner {
     bool reaction = false,
     bool mustRespond = false,
     bool groupRoute = false,
+    SendReceipt? receipt,
   });
 }

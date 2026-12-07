@@ -6,6 +6,7 @@ import { PanelSeparator } from './PanelSeparator';
 // 始终恰好一个 `<main>`：主地标就在壳层（R.6），`ChatScreen` / `GroupView` /
 // `GroupLoading` 内部都不再写 `<main>`。
 import type { ReactNode } from 'react';
+import { usePhonePages, usePhoneViewport } from '../layout/phoneNavigation';
 
 export interface ChatShellProps {
   /** 左侧常驻会话列表（由应用入口渲染 `SessionList`，壳不复制它的状态）。 */
@@ -19,10 +20,15 @@ export interface ChatShellProps {
 }
 
 export function ChatShell({ sidebar, sidebarFooter = null, overlay = null, children }: ChatShellProps) {
+  const navigation = usePhonePages();
+  const phone = navigation?.phone === true;
+  const list = phone && !navigation.main && !overlay;
+  usePhoneViewport(phone);
   return (
-    <div className="flex h-full min-h-0 bg-bg text-fg">
+    <div className="chat-shell flex h-full min-h-0 bg-bg text-fg" data-phone-page={list ? 'list' : 'main'}>
       <aside
         data-testid="session-sidebar"
+        inert={phone && !list}
         className="session-sidebar flex w-56 shrink-0 flex-col border-r border-line bg-surface"
       >
         <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
@@ -31,9 +37,15 @@ export function ChatShell({ sidebar, sidebarFooter = null, overlay = null, child
       <PanelSeparator panel="sessions" />
       <main
         data-testid="main-area"
+        inert={list}
         className="relative flex min-w-0 flex-1 flex-col"
       >
-        {children}
+        {phone && !list && !overlay && (
+          <button type="button" className="phone-back" onClick={() => navigation.back()}>
+            ‹ 返回
+          </button>
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={phone && Boolean(overlay)}>{children}</div>
         {overlay ? (
           // `z-40`：管理页必须真的盖住主区（change `global-settings-menu` 发现的既有层级漏洞）——
           // `GroupView` 的 header 是 `relative z-30`，旧值 `z-20` 会让群视图的顶栏画在管理页

@@ -40,6 +40,7 @@ import 'group_view_loader.dart';
 import 'logging.dart';
 import 'mcp/mcp_manager.dart';
 import 'message_repository.dart';
+import 'send_receipt.dart';
 import 'session_repository.dart';
 import 'sidecar_bridge.dart';
 import 'skills/skill_catalog_service.dart';
@@ -415,6 +416,7 @@ class Agent implements AgentRunner {
   Object? _compactionOwner;
 
   bool _streaming = false;
+  bool _sendInFlight = false;
   bool _disposed = false;
   bool _restored = false;
   bool _workspaceInitialized = false;
@@ -797,14 +799,15 @@ class Agent implements AgentRunner {
       bool writeUserMessage = true,
       bool reaction = false,
       bool mustRespond = false,
-      bool groupRoute = false}) async {
+      bool groupRoute = false,
+      SendReceipt? receipt}) async {
     if (_disposed) throw AgentDisposedException(sessionId);
     if (_retiring) throw AgentRetiredException(sessionId, agentTypeName);
     if (groupRoute && !reaction) {
       // 合并轮是反应轮的一种形态：没有 reaction 就没有反应语义与预算口径。
       throw ArgumentError('groupRoute: true 必须与 reaction: true 同时使用（合并轮=反应轮形态）');
     }
-    if (_streaming) {
+    if (_streaming || _sendInFlight) {
       // 实例正忙：这次调用没有开始，也没有产生任何消息。
       return AgentRunResult.busy(metering: _meteringSnapshot());
     }
@@ -817,18 +820,26 @@ class Agent implements AgentRunner {
       _foldIdleTimer?.cancel();
       _foldIdleTimer = null;
     }
-    if (!_restored) await restore();
-    final round = _sendMessageRound(
-        text: text,
-        attachments: attachments,
-        writeUserMessage: writeUserMessage,
-        reaction: reaction,
-        mustRespond: mustRespond,
-        groupRoute: groupRoute).then((result) async {
-      await callbacks.onGroupActivityRunCompleted
-          ?.call(result.status == AgentRunStatus.cancelled);
-      return result;
-    });
+    _sendInFlight = true;
+    final round = () async {
+      try {
+        if (!_restored) await restore();
+        final result = await _sendMessageRound(
+          text: text,
+          attachments: attachments,
+          writeUserMessage: writeUserMessage,
+          reaction: reaction,
+          mustRespond: mustRespond,
+          groupRoute: groupRoute,
+          receipt: receipt,
+        );
+        await callbacks.onGroupActivityRunCompleted
+            ?.call(result.status == AgentRunStatus.cancelled);
+        return result;
+      } finally {
+        _sendInFlight = false;
+      }
+    }();
     _registerRound(round);
     return await round;
   }
@@ -840,6 +851,7 @@ class Agent implements AgentRunner {
     bool reaction = false,
     bool mustRespond = false,
     bool groupRoute = false,
+    SendReceipt? receipt,
   }) async {
     final epoch = ++_requestEpoch;
     DisplayTurn? display;
@@ -848,6 +860,7 @@ class Agent implements AgentRunner {
       // 用户消息：author 一律为空（用户没有成员作者）、公开可见。组会话里也**只写一次**
       // —— 由这一轮写入，不重复写（spec「不带用户消息的点名」的另一面）。
       final userMsg = await messageRepo.insert(
+        receipt: receipt,
         sessionId: sessionId,
         role: 'user',
         content: text,

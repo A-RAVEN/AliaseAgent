@@ -151,13 +151,26 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | 方法 | 参数 | 返回 |
 |---|---|---|
 | `core.ping` | 无 | `{ok, service, protocolVersion, pid}` |
+| `scene.list` | 无 | `{scenes: [{id, name}]}` |
+| `scene.create` | `name` | `{scene: {id, name}}` |
+| `prompt.search` | `sceneId` | `{items: [{id, revision, name, summary, tags, kind, sceneId}]}` |
+| `prompt.read` | `sceneId`、`id`、`revision` | `{item: {id, revision, body, …}}` |
+| `prompt.save` | `sceneId`、`name`、`kind`、`summary`、`body` | `{item: {id, revision, …}}` |
+| `prompt.archive` | `sceneId`、`id`、`revision` | `{ok: true}` |
+| `prompt.publish` | `sceneId`、`id`、`revision` | `{item: {id, sceneId, revision, …}}` |
+| `prompt.preview` | `promptComposition?`、系统提示词、可选本次说明与工具 | `{rendered, segments, missingCapabilities}` |
+| `prompt.snapshot` | `sessionId` | `{snapshot: {rendered, segments, …} 或 null}` |
 | `core.shutdown` | 无 | `{ok: true}`；**先回包、再停机**（停 WS/服务器、销毁 Agent、关库、放锁）。任何本机进程都能调它关停核心——这是无鉴权回环服务的已知边界（见 web-core-shim 文档的已知限制）。本表**不是**逐行核对的对象：管理文档的守卫只查整篇子串 |
 | `session.list` | 无 | `{sessions: [...]}`（顶层会话，按最近更新倒序） |
 | `session.create` | `{title?, agentType?}` | `{session}`；`agentType` 必须是已存在的模板 |
 | `session.rename` | `{sessionId, title}` | `{session}`；会话不存在 → `-32602` 可归因错误（不静默 no-op） |
 | `session.delete` | `{sessionId}` | `{sessionId, deleted:true}`；走 beginDelete/endDelete 守卫，删除进行中的切换被拒 |
 | `session.switchTemplate` | `{sessionId, templateName}` | `{sessionId, agentType, templateName}`；失败消息含阶段与候选名 |
-| `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?}` | 分页（详见 web-core-shim 文档） |
+| `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?, compact?}` | 分页；手机端可先取紧凑工具摘要 |
+| `tool.detail` | `{sessionId, memberId?, toolCallId, messageId?, detailRef}` | 读取该视图中匹配版本的完整工具活动 |
+| `reference.preview` | `{sessionId, target, seq, memberId?}` | 从当前消息引用读取 PC 文件预览 |
+| `context.detail` | `{sessionId, memberId?, capturedAt}` | 按快照时间读取原始上下文 |
+| `send.status` | `{sessionId, clientSendId}` | 手机重连后核对 PC 是否已经接受该次发送，详见[手机聊天指南](mobile-web.md) |
 | `agent.send` | `{sessionId, text, attachments?}` | `{sessionId, status, finalText, error, metering}`；`attachments` 是 `attachment.upload` 返回的路径数组 |
 | `agent.cancel` | `{sessionId, memberId?}` | `{sessionId, cancelled, reason?, memberId?, reactionChainStopped?}`；组会话按组路由（链运行中停整条链并回 `reactionChainStopped`，成员在链里排队时 `cancelled:false`） |
 | `config.get` | 无 | `{missing, configPath, providers, agentTypes, tools, profile, browser}`；**api_key 永不回显**（只给 hasApiKey）；`profile` = `{avatarPath, userId, identitySeed}`（`identitySeed` 是读取期派生值，不写回配置）；`browser` = `{screenshot: {quality, maxWidth, intervalMs}}`（生效的截图配置，见 [配置](configuration.md)） |

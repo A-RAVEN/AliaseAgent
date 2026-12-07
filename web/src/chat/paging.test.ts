@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RawMessage } from './model';
 import {
+  bridgeLatestPage,
   extendToTurnStart,
   loadEarlierPage,
   loadInitialPage,
@@ -293,6 +294,25 @@ describe('群聊事件重载：合并已加载窗口（design D5）', () => {
 });
 
 describe('重连恢复当前页（design D12：重拉当前页 + 核心广播，无 ensure RPC）', () => {
+  it('fills every missed page and sorts it before events already delivered on the new socket', async () => {
+    const window = (sequences: number[], earlierCursor: number | null): PageWindow => ({
+      messages: sequences.map(seq => message('m-' + seq, seq)),
+      earlierCursor,
+      hasEarlier: earlierCursor !== null,
+    });
+    const requests: number[] = [];
+    const pages = await bridgeLatestPage(window([8, 9], 8), 3, async before => {
+      requests.push(before);
+      if (before === 8) return window([6, 7], 6);
+      if (before === 6) return window([4, 5], 4);
+      return window([2, 3], 2);
+    }, () => true);
+    const merged = pages.reduce((rows, page) => restoreMessages(rows, page.messages),
+      window([1, 2, 3, 9, 10], null).messages);
+    expect(requests).toEqual([8, 6, 4]);
+    expect(merged.map(row => row.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
   it('重拉尾锚页并与已加载页合并：旧页不丢、新消息追加', async () => {
     const { request, calls } = fakeRequest({
       messages: [message('m-31', 31, '新版本'), message('m-32', 32)],

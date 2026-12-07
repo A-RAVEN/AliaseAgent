@@ -5,6 +5,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import ReactMarkdown from 'react-markdown';
 import { GeneratedImageClient } from './GeneratedImage';
 import { OpenReference, type ReferenceScope } from './ChatMarkdown';
+import { usePhonePages } from '../layout/phoneNavigation';
 
 type FilePreview = {path:string; content:string; truncated:boolean; line:number|null; kind:'code'|'markdown'|'html'|'text'};
 type Selection = {path:string; result?:FilePreview; error?:string};
@@ -42,21 +43,41 @@ function PreviewBody({file, close}: {file:FilePreview; close:() => void}) {
 
 export function ReferencePreview({children, sessionId, view}: {children:ReactNode; sessionId?:string|null; view?:string}) {
   const client = useContext(GeneratedImageClient);
+  const navigation = usePhonePages();
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
   const [selection,setSelection] = useState<Selection|null>(null);
   const anchor = useRef<HTMLElement|null>(null);
   const token = useRef(0);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [copied,setCopied] = useState('');
+  const retry = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     setSelection(null);
     return () => { token.current++; };
   }, [sessionId,view]);
-  const close = useCallback(() => {
+  const dismiss = useCallback(() => {
     token.current++;
     setSelection(null);
-    anchor.current?.focus({preventScroll:true});
+    const restoreFocus = () => anchor.current?.focus({preventScroll:true});
+    if (navigationRef.current?.phone) requestAnimationFrame(restoreFocus);
+    else restoreFocus();
   }, []);
+  const close = useCallback(() => {
+    const route = navigationRef.current;
+    if (route?.top === 'reference-preview') route.back('reference-preview');
+    else dismiss();
+  }, [dismiss]);
   const isOpen = selection !== null;
+  useLayoutEffect(() => {
+    const route = navigationRef.current;
+    if (!isOpen || !route || route.phone) return;
+    return route.registerDesktopLayer({
+      name: 'reference-preview',
+      enter: () => retry.current?.(),
+      leave: dismiss,
+    }, 20);
+  }, [isOpen, navigation?.phone, dismiss]);
   useEffect(() => {
     if (!isOpen) return;
     closeButton.current?.focus({preventScroll:true});
@@ -64,7 +85,7 @@ export function ReferencePreview({children, sessionId, view}: {children:ReactNod
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
   }, [isOpen,close]);
-  const open = useCallback((target:string, scope:ReferenceScope, source:HTMLElement) => {
+  const read = useCallback((target:string, scope:ReferenceScope, source:HTMLElement) => {
     const request = ++token.current;
     const path = source.title || target;
     anchor.current = source;
@@ -78,11 +99,18 @@ export function ReferencePreview({children, sessionId, view}: {children:ReactNod
       if (token.current === request) setSelection({path,error:message.replace(/^\[-?\d+\]\s*/, '')});
     });
   },[client,sessionId]);
+  const open = useCallback((target:string, scope:ReferenceScope, source:HTMLElement) => {
+    const enter = () => read(target, scope, source);
+    retry.current = enter;
+    const route = navigationRef.current;
+    if (route?.phone) route.open({ name: 'reference-preview', enter, leave: dismiss });
+    else enter();
+  }, [dismiss, read]);
   const result = selection?.result;
   const displayPath = result?.path || selection?.path || '';
   const filename = displayPath.split(/[\\/]/).at(-1);
   return <OpenReference.Provider value={open}><div className="reference-layout" data-preview-open={isOpen}>{children}{selection && <PanelSeparator panel="preview" />}{selection &&
-    <aside className="reference-preview" role="dialog" aria-label="文件预览">
+    <aside className="reference-preview" role="dialog" aria-modal={navigation?.phone || undefined} aria-label="文件预览">
       <header><FileText size={18}/><strong>{filename}</strong>
         <button type="button" aria-label="关闭预览" ref={closeButton} onClick={close}><X size={20}/></button></header>
       {displayPath && <details className="reference-path"><summary>{result ? '文件路径' : '引用路径'}</summary>
@@ -90,7 +118,10 @@ export function ReferencePreview({children, sessionId, view}: {children:ReactNod
           try {await navigator.clipboard.writeText(displayPath); setCopied('已复制');} catch {setCopied('复制失败');}
         }}><Copy size={14}/></button> {copied}</div></details>}
       {result?.truncated && <p role="status" className="px-4 py-2 text-warn">文件较大，内容已截断{result.kind === 'html' ? '，仅显示源码片段' : ''}</p>}
-      <section className="reference-content">{selection.error ? <p role="alert" className="p-4 text-warn">{selection.error}</p>
+      <section className="reference-content">{selection.error ? <div className="p-4">
+        <p role="alert" className="text-warn">{selection.error}</p>
+        <button type="button" className="mt-2 rounded-card border border-line px-3 py-2" onClick={() => retry.current?.()}>重试</button>
+      </div>
         : result ? <PreviewBody file={result} close={close}/> : <p role="status" className="p-4 text-muted">正在读取文件…</p>}</section>
     </aside>}</div></OpenReference.Provider>;
 }

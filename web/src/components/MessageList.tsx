@@ -11,12 +11,14 @@ import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { retainToolGroupKeys, type ChatItem } from '../chat/render';
+import { usePhonePages, useReadingState } from '../layout/phoneNavigation';
 import { attachmentRowModel } from '../chat/attachments';
 import type { BrowserScreenshotParams } from '../browser/panel';
 import { avatarSizes, layoutConfig } from '../tokens';
 import type { AvatarData } from './Avatar';
 import { ChatMarkdown } from './ChatMarkdown';
-import { PublicImageMessage } from './GeneratedImage';
+import { AttachmentLink, PublicImageMessage } from './GeneratedImage';
+import { isPhoneViewport } from '../layout/phone';
 import { MessageBubble } from './MessageBubble';
 import { ThinkingCard } from './ThinkingCard';
 import { ToolTurnGroup } from './ToolTurnGroup';
@@ -26,6 +28,7 @@ import type { ReadToolImage } from './ToolCard';
 const FALLBACK_AVATAR: AvatarData = { dataUrl: null, source: 'identicon', seed: '' };
 
 export interface MessageListProps {
+  sessionId?: string | null;
   items: ChatItem[];
   hasEarlier: boolean;
   loadingEarlier: boolean;
@@ -102,6 +105,8 @@ function MessageItem({
           testId="user-message"
         >
           <ChatMarkdown text={item.text ?? ''} scope={{seq: item.referenceSeq}} />
+          {isPhoneViewport() && item.attachments?.map((path, index) => !attachments[path] &&
+            <AttachmentLink key={path} path={path} index={index} failed={attachments[path] === null}/>)}
           {rowModel.thumbnails.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
               {rowModel.thumbnails.map((thumbnail) => (
@@ -185,6 +190,7 @@ function MessageItem({
 }
 
 export function MessageList({
+  sessionId,
   items: renderedItems,
   hasEarlier,
   loadingEarlier,
@@ -196,12 +202,20 @@ export function MessageList({
   onViewBrowserPage,
   readToolImage,
 }: MessageListProps) {
+  const sequences = usePhonePages()?.readingSequences.current;
+  const reading = useReadingState(`single:${sessionId ?? ''}`, () => ({
+    anchor: null as { key: string; offset: number } | null,
+    atBottom: true,
+    turns: {} as Record<string, boolean>,
+    tools: {} as Record<string, boolean>,
+  }));
+  const restoring = useRef(reading.atBottom ? null : reading.anchor);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [atBottom, setAtBottom] = useState(true);
+  const [atBottom, setAtBottom] = useState(reading.atBottom);
   // 展开状态按**稳定轮次 key / 工具活动 key** 持有（不是 ToolCard 局部 state）：
   // 虚拟滚动卸载、上翻分页重算 item 都不会把用户正在看的步骤收起来。
-  const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
-  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  const [expandedTurns, setExpandedTurns] = useState(reading.turns);
+  const [expandedTools, setExpandedTools] = useState(reading.tools);
   const previousItems = useRef<ChatItem[]>([]);
   const items = retainToolGroupKeys(renderedItems, previousItems.current);
   useLayoutEffect(() => {
@@ -234,6 +248,24 @@ export function MessageList({
   // 量完总高度会变大；只按内容签名滚一次会停在半路（实测 distance=342px）。
   const totalSize = virtualizer.getTotalSize();
   useLayoutEffect(() => {
+    const anchor = restoring.current;
+    if (!anchor || !items.length) return;
+    const index = items.findIndex(item => item.key === anchor.key);
+    if (index < 0) {
+      restoring.current = null;
+      reading.anchor = null;
+      reading.atBottom = true;
+      if (sessionId) sequences?.delete(sessionId);
+      setAtBottom(true);
+      return;
+    }
+    const target = virtualizer.getOffsetForIndex(index, 'start');
+    if (target) {
+      restoring.current = null;
+      virtualizer.scrollToOffset(target[0] + anchor.offset);
+    }
+  }, [items, virtualizer, reading, sequences, sessionId]);
+  useLayoutEffect(() => {
     if (!atBottom) return undefined;
     scrollToBottom();
     const frame = requestAnimationFrame(() => scrollToBottom());
@@ -257,6 +289,21 @@ export function MessageList({
     const element = scrollRef.current;
     if (!element) return;
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+    if (restoring.current) return;
+    const visible = virtualizer.getVirtualItems().find(item => item.end > element.scrollTop);
+    reading.atBottom = distance <= layoutConfig.bottomThresholdPx;
+    if (visible) reading.anchor = { key: items[visible.index].key, offset: element.scrollTop - visible.start };
+    if (sessionId && sequences) {
+      if (reading.atBottom) sequences.delete(sessionId);
+      else if (visible) {
+        for (let index = visible.index; index >= 0; index--) {
+          const seq = items[index].referenceSeq;
+          if (seq === undefined) continue;
+          sequences.set(sessionId, seq);
+          break;
+        }
+      }
+    }
     setAtBottom(distance <= layoutConfig.bottomThresholdPx);
     if (element.scrollTop > 0) {
       return;
@@ -273,6 +320,9 @@ export function MessageList({
   };
 
   const jumpToBottom = () => {
+    restoring.current = null;
+    reading.atBottom = true;
+    if (sessionId) sequences?.delete(sessionId);
     setAtBottom(true);
     scrollToBottom();
     requestAnimationFrame(() => scrollToBottom());
@@ -282,19 +332,27 @@ export function MessageList({
   // 用户刚点开的那一行会被顶出屏幕（阅读位置被夺走）。
   const toggleTurn = (turnKey: string) => {
     const next = expandedTurns[turnKey] !== true;
-    if (next) setAtBottom(false);
-    setExpandedTurns((previous) => ({ ...previous, [turnKey]: next }));
+    if (next) {
+      reading.atBottom = false;
+      setAtBottom(false);
+    }
+    reading.turns = { ...expandedTurns, [turnKey]: next };
+    setExpandedTurns(reading.turns);
   };
 
   const toggleTool = (key: string) => {
     const next = expandedTools[key] !== true;
-    if (next) setAtBottom(false);
-    setExpandedTools((previous) => ({ ...previous, [key]: next }));
+    if (next) {
+      reading.atBottom = false;
+      setAtBottom(false);
+    }
+    reading.tools = { ...expandedTools, [key]: next };
+    setExpandedTools(reading.tools);
   };
 
   useEffect(() => {
     // 会话切换（items 清零）后回到"贴底"初始态。
-    if (items.length === 0) setAtBottom(true);
+    if (items.length === 0 && !restoring.current) setAtBottom(true);
   }, [items.length]);
 
   return (

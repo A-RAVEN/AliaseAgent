@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/services/group_view_loader.dart';
 import 'package:alias_agent/services/message_repository.dart';
+import 'package:alias_agent/services/send_receipt.dart';
 
 import '../widget/helpers/fakes.dart';
 
@@ -35,6 +36,7 @@ class _NoFullQueryRepo implements MessageRepository {
 
   @override
   Future<Message> insert({
+    SendReceipt? receipt,
     required String sessionId,
     required String role,
     required String content,

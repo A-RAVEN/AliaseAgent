@@ -18,6 +18,7 @@
 // 「选择此目录」走 `onSetWorkspace`。组件仍是纯展示容器：路径与动作全由 App 注入，
 // 不传回调时不渲染该控件（既有注入式挂架与别的宿主不受影响）。
 import { ReferencePreview } from './ReferencePreview';
+import { usePhonePages } from '../layout/phoneNavigation';
 import { useMemo, useRef, useState } from 'react';
 import { ReuseGeneratedImage } from './GeneratedImage';
 
@@ -33,7 +34,8 @@ import { workspaceLabel } from '../workspace/model';
 import type { AgentSwitchFailure } from '../manage/logic';
 import type { AvatarData } from './Avatar';
 import { BrowserScreenshotPanel } from './BrowserScreenshotPanel';
-import { Composer } from './Composer';
+import type { DraftStore } from '../chat/drafts';
+import { Composer, type Draft } from './Composer';
 import { ConnectionBadge } from './ConnectionBadge';
 import { ContextRing } from './ContextRing';
 import { FolderPickerDialog } from './FolderPickerDialog';
@@ -41,6 +43,9 @@ import { MessageList } from './MessageList';
 import { RealContextView } from './RealContextView';
 
 export interface ChatScreenProps {
+  sendProgress?: React.ReactNode;
+  sendBlocked?: boolean;
+  draftStore?: DraftStore<Draft>;
   status: ConnectionStatus;
   /** 当前会话标题；null = 没有选中会话（空聊天屏）。 */
   sessionTitle: string | null;
@@ -150,6 +155,9 @@ export function ChatScreen({
   cancelled = false,
   onStop,
   sendFailure = null,
+  sendProgress,
+  sendBlocked = false,
+  draftStore,
   templateTools = [],
   availableTools = [],
   onEditTemplate,
@@ -168,6 +176,7 @@ export function ChatScreen({
   browserScreenshotIntervalMs = null,
   readToolImage,
 }: ChatScreenProps) {
+  const navigation = usePhonePages();
   const items = useMemo(() => renderMessages(view), [view]);
   const [showRealContext, setShowRealContext] = useState(false);
   const imageDraftRef = useRef<((name: string, url: string) => void) | null>(null);
@@ -176,6 +185,22 @@ export function ChatScreen({
   const currentTitle = sessionSelected ? (sessionTitle ?? '（未选择会话）') : '（未选择会话）';
   // 文件夹选择对话框的开关（返工任务 12.6）：只属本组件，不上升。
   const [pickerOpen, setPickerOpen] = useState(false);
+  const openPicker = () => {
+    if (navigation?.phone) navigation.open({
+      name: 'chat-workspace',
+      enter: () => setPickerOpen(true),
+      leave: () => setPickerOpen(false),
+    });
+    else setPickerOpen(true);
+  };
+  const openBrowserPanel = (params: BrowserScreenshotParams) => {
+    if (navigation?.phone) navigation.open({
+      name: 'browser-screenshot',
+      enter: () => setBrowserPanel(params),
+      leave: () => setBrowserPanel(null),
+    });
+    else setBrowserPanel(params);
+  };
   // 空选中 / 未注入回调时不渲染该控件（群聊主区根本不渲染本组件）。
   const showWorkspace =
     onSetWorkspace !== undefined && onListWorkspaceDirs !== undefined && sessionSelected;
@@ -221,7 +246,7 @@ export function ChatScreen({
               <button
                 type="button"
                 data-testid="workspace-edit"
-                onClick={() => setPickerOpen(true)}
+                onClick={openPicker}
                 className="shrink-0 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
               >
                 切换
@@ -274,6 +299,8 @@ export function ChatScreen({
 
         <ReuseGeneratedImage.Provider value={(name, url) => imageDraftRef.current?.(name, url)}>
         <MessageList
+          key={sessionId}
+          sessionId={sessionId}
           items={items}
           hasEarlier={hasEarlier}
           loadingEarlier={loadingEarlier}
@@ -283,7 +310,7 @@ export function ChatScreen({
           userAvatar={userAvatar}
           agentAvatar={agentAvatar}
           onViewBrowserPage={
-            browserScreenshot === undefined ? undefined : setBrowserPanel
+            browserScreenshot === undefined ? undefined : openBrowserPanel
           }
           readToolImage={readToolImage}
         />
@@ -327,9 +354,12 @@ export function ChatScreen({
           </section>
         )}
 
+        {sendProgress}
         <Composer
           imageDraftRef={imageDraftRef}
-          disabled={status !== 'open' || !sessionSelected || composerDisabled}
+          disabled={!sessionSelected || composerDisabled}
+          sendDisabled={status !== 'open' || sendBlocked}
+          draftStore={draftStore}
           onSend={onSend}
           sessionId={sessionId}
           sessionSelected={sessionSelected}
@@ -356,7 +386,8 @@ export function ChatScreen({
           params={browserPanel}
           request={browserScreenshot}
           intervalMs={browserScreenshotIntervalMs}
-          onClose={() => setBrowserPanel(null)}
+          onClose={() => navigation?.top === 'browser-screenshot'
+            ? navigation.back('browser-screenshot') : setBrowserPanel(null)}
         />
       )}
 
@@ -368,7 +399,8 @@ export function ChatScreen({
           initialPath={pickerStartPath(workspace)}
           listDirs={onListWorkspaceDirs}
           onConfirm={saveWorkspace}
-          onClose={() => setPickerOpen(false)}
+          onClose={() => navigation?.top === 'chat-workspace'
+            ? navigation.back('chat-workspace') : setPickerOpen(false)}
         />
       )}
     </div></ReferencePreview>

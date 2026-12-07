@@ -69,6 +69,7 @@ Windows 日常版请复制整个版本目录，双击其中的 `AliasAgent.Deskt
 | [无头核心与 web 客户端（完整聊天屏）](Docs/user-guide/web-core-shim.md) | 无头 Dart 核心 + WebSocket JSON-RPC + 本机静态服务 + 完整聊天屏（卡片折叠/贴底跟随/跳底按钮/虚拟滚动/分页/自动重连与心跳）；固定端口（`--port` > `core.port` > 默认 16705）、`core.shutdown` 优雅停机、单实例守卫、回退方式、开发期 Vite 代理、参数键表与已知限制 |
 | [Windows 桌面壳](Docs/user-guide/desktop-shell.md) | 双击 `AliasAgent.Desktop.exe` 得到窗口：托盘常驻、关窗只隐藏、托盘「退出」才停核心；固定端口怎么改、`--selftest` 无窗口自检、启动失败会看到什么、两把锁的区别、已知限制与回滚 |
 | [web 管理屏](Docs/user-guide/web-management.md) | 在浏览器里管会话（新建/改名/删除/切模板）、贴图片、看占用环与真实上下文、管 Provider 与 Agent 模板、空配置首启向导；密钥不回显、模板与 Provider 删除带引用守卫、图片上限取既有常量 |
+| [手机 Web 聊天](Docs/user-guide/mobile-web.md) | 在手机上访问 PC 的会话、群资料和文件预览，使用 USB 做本地验收 |
 | [群聊（组会话与成员）](Docs/user-guide/group-chat.md) | web 组视图：建组/加成员/编辑覆盖层/**群工作路径（右栏顶部显示与切换，落库、重启后保留、切换传播到成员）**/**自发反应（默认开）/ 并行反应（新建组默认开、旧组升级后关；成员空闲即起跑，慢成员不挡别人）/ 异步发送永不拒绝用户（链中再发被吸收或排队）/ 每组轮数上限（默认 8，每条用户触发一份预算；并行下只停新启动、不打断在途）/ 点名**；成员共享一份原文、各自只看得到自己的私有过程；并行链按完成顺序落 steps、部分失败在链结束提示中点名失败成员、可取消（取消全部在途成员）、达上限优雅停；共享工作区写排队（`write_file`/`edit_file`）、逐成员真实上下文与占用环、已知限制 |
 | [常见现象与排查](Docs/user-guide/troubleshooting.md) | 看到某个报错是什么意思、下一步做什么、日志在哪 |
 | [MCP 服务器（外部工具）](Docs/user-guide/mcp.md) | 在 `config.json` 的 `mcp` 块接外部 MCP 服务端（stdio 子进程 / Streamable HTTP）：工具名形状 `mcp__<服务器>__<工具>`、两代协议自动协商、`mcp.status` 看状态、失败长什么样、没有沙箱/审批的已知限制 |

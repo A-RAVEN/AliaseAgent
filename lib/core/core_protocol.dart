@@ -34,7 +34,10 @@ const List<String> kCoreRpcMethodNames = <String>[
   // 省略 `path` 时起点是应用主目录。单聊 / 群共用同一份浏览数据源。
   'workspace.listDirs',
   'message.query',
+  'tool.detail',
+  'context.detail',
   'agent.send',
+  'send.status',
   'agent.cancel',
   'config.get',
   'config.save',

@@ -65,6 +65,25 @@ export async function loadEarlierPage(
   return toWindow(result);
 }
 
+/** Extend a refreshed tail back to the last persisted row already in memory. */
+export async function bridgeLatestPage(
+  tail: PageWindow,
+  lastSeenSeq: number | undefined,
+  loadEarlier: (beforeSeq: number) => Promise<PageWindow>,
+  isCurrent: () => boolean,
+): Promise<PageWindow[]> {
+  const pages = [tail];
+  let page = tail;
+  while (isCurrent() && lastSeenSeq !== undefined && page.earlierCursor !== null &&
+         page.earlierCursor > lastSeenSeq) {
+    const older = await loadEarlier(page.earlierCursor);
+    if (!isCurrent() || (older.earlierCursor !== null && older.earlierCursor >= page.earlierCursor)) break;
+    pages.unshift(older);
+    page = older;
+  }
+  return pages;
+}
+
 /**
  * 轮次对齐（design D1）：一页的最早消息落在轮次中段（assistant）时，继续用反向
  * 游标取更早页，直到把该轮次的 user 消息纳入、或已无更早页。
@@ -106,7 +125,10 @@ export function prependOlder(existing: RawMessage[], older: RawMessage[]): RawMe
 
 /** 重连重拉当前页：按 id 更新已存在消息、追加新消息（不丢已上翻加载的旧页）。 */
 export function mergeLatest(existing: RawMessage[], latest: RawMessage[]): RawMessage[] {
-  return mergeMessages(existing, latest);
+  // A fresh live event can arrive before a reconnect fetch completes. Insert
+  // missed rows before that event using the persisted sequence, never arrival order.
+  return mergeMessages(existing, latest).sort((left, right) =>
+    (left.seq ?? Number.MAX_SAFE_INTEGER) - (right.seq ?? Number.MAX_SAFE_INTEGER));
 }
 
 /**
@@ -128,7 +150,7 @@ export function restoreMessages(existing: RawMessage[], latestPage: RawMessage[]
  * 合并结果恰好就是最新一页（不是另一条分支）。
  */
 export function mergeGroupLatest(existing: RawMessage[], latest: PageWindow): RawMessage[] {
-  return mergeMessages(existing, latest.messages);
+  return mergeLatest(existing, latest.messages);
 }
 
 /**

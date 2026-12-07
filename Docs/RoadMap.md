@@ -77,6 +77,8 @@
 
 ## 三、独立能力候选（不阻塞上述主线）
 
+**移动端 Web 聊天与弱网恢复（2026-12-07 已实现，USB 安卓真机待验）。** 手机使用 PC 核心的现有会话，小屏单页导航覆盖群聊、成员、群资料和文件预览。已用隔离核心与 Edge 验证阅读返回、限速加载、发送回执丢失及工具执行期间断线。后续在安卓真机确认输入法、系统返回与锁屏恢复；公网接入服务选型与 APK 封装另行评估。[本地验收与截图](../openspec/changes/archive/2026-12-07-add-mobile-web-chat/acceptance.md) · [手机访问指南](user-guide/mobile-web.md)
+
 **聊天面板与群信息（2026-12-07 已在 Windows 开发版实现、验收并归档）。** 接续文件预览，分别记住会话栏、群信息栏和文件预览的拖动宽度，统一深色滚动条。群信息按「群工作路径、群公告、成员」排列，加号打开成员配置窗口。建群共用说明作为初始公告，保存后的下一次网关请求或 Codex turn 使用当前值，覆盖在册成员、新成员和群主路由。保留创建时的实例快照，当前公告在每轮调用时生效。[开发版截图与验收](../openspec/changes/archive/2026-12-07-refine-chat-panels-and-group-announcements/acceptance.md) · [OpenSpec 提案](../openspec/changes/archive/2026-12-07-refine-chat-panels-and-group-announcements/proposal.md)
 
 **聊天引用与文件预览（2026-12-07 开发版已验收、已归档）。** 优先改善群聊简报和工件交付的阅读体验。单聊与群聊共用短引用样式，有标题时显示标题，裸网址显示域名，本地文件显示文件名。点击网页来源打开浏览器，点击本地文本、代码、Markdown 或 HTML 时在聊天右侧预览。自包含 HTML 报告可运行内嵌 JavaScript，直接操作图表和筛选条件。验收覆盖含长网址和中文路径的无图群消息、文中插图及交互报告。[OpenSpec 提案](../openspec/changes/archive/2026-12-07-add-chat-reference-preview/proposal.md)

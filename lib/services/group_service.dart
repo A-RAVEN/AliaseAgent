@@ -33,6 +33,7 @@ import 'group_router.dart';
 import 'group_view_loader.dart';
 import 'logging.dart';
 import 'message_repository.dart';
+import 'send_receipt.dart';
 import 'scenario_prompt_service.dart';
 import 'session_repository.dart';
 import 'sidecar_bridge.dart';
@@ -280,6 +281,7 @@ class _GroupExecutorState {
 
   /// 当前触发 seq。
   int? triggerSeq;
+  final receipts = <SendReceipt>[];
 
   /// **当前用户触发**已消耗的反应轮数；吸收新用户请求时重置 0。
   int rounds = 0;
@@ -1198,18 +1200,17 @@ class GroupService {
   /// 上界由调用方控制（测试侧按 design 推导公式给 `timeout`），这里不写产品上限。
   Future<void> waitForChain(String groupId) {
     final chain = _chains[groupId];
-    if (chain == null || chain.status != 'running') {
-      return Future<void>.value();
-    }
-    return chain.done.future;
+    return chain?.done.future ?? Future<void>.value();
   }
 
   /// 写一条用户公开消息（组服务路径：`author` 空、`public`），并做标题与事件。
   ///
   /// **只写一次**：开启态的每次发送由这里写（caller 之后用 `writeUserMessage:false`
   /// 跑成员轮），关闭态只有"仅 @mention"那条路径由这里写。
-  Future<Message> _writeUserMessage(Session group, String text) async {
+  Future<Message> _writeUserMessage(Session group, String text,
+      {SendReceipt? receipt}) async {
     final message = await messageRepo.insert(
+      receipt: receipt,
       sessionId: group.id,
       role: 'user',
       content: text,
@@ -1236,6 +1237,7 @@ class GroupService {
     required String groupId,
     required String? memberId,
     String? text,
+    SendReceipt? receipt,
   }) async {
     final group = await requireGroup(groupId);
     final rawText = text ?? '';
@@ -1276,14 +1278,26 @@ class GroupService {
     }
     // 用户消息：**所有发送**都由组服务在返回前写一次（design D2）。
     if (trimmed.isNotEmpty) {
-      final userMessage = await _writeUserMessage(group, rawText);
+      final userMessage = await _writeUserMessage(group, rawText, receipt: receipt);
       userSeq = userMessage.seq;
+    } else {
+      await receipt?.acceptWithoutMessage();
     }
 
     // 入队 + 唤醒执行器（**不因执行器在跑而拒绝**）。请求按到达顺序入队；
     // 执行器在轮边界吸收它（更新触发、重置该用户触发的预算）。并行分支在等待在途
     // 回合时靠这个唤醒信号立刻吸收新消息（不让 30 分钟长任务拖住新触发）。
+    // A terminal chain is still finalizing until its receipts are durable.
+    // Wait before reusing the mutable executor state for a new chain.
+    var previous = _chains[groupId];
+    while (previous != null &&
+        previous.status != 'running' &&
+        !previous.done.isCompleted) {
+      await previous.done.future;
+      previous = _chains[groupId];
+    }
     final executor = _executorFor(groupId, members);
+    if (receipt != null) executor.receipts.add(receipt);
     executor.queue.add(_QueuedGroupRequest(
       speakerId: speaker?.id,
       mentioned: mentioned,
@@ -1371,7 +1385,7 @@ class GroupService {
       } catch (error) {
         _failChainFromException(state, error);
       } finally {
-        _finishExecutor(state);
+        await _finishExecutor(state);
       }
     });
   }
@@ -2404,16 +2418,32 @@ class GroupService {
 
   /// 执行器收尾：终态（若循环忘了写就按实现缺陷记 failed，不静默）+ 释放忙碌状态 +
   /// 发 `group.chain.completed`（`steps` 不塞事件，需要时查 `group.chain`）。
-  void _finishExecutor(_GroupExecutorState chain) {
+  Future<void> _finishExecutor(_GroupExecutorState chain) async {
     if (chain.status == 'running') {
       chain.status = 'failed';
       chain.stopReason = 'failed';
       chain.error ??= '执行器在后台跑完却没有写终态（实现缺陷）';
     }
+    final snapshot = chain.snapshot();
+    for (final receipt in chain.receipts) {
+      try {
+        await receipt.finish(
+          snapshot.status == 'failed' ? 'failed' : 'completed',
+          {
+            'status': snapshot.status,
+            'stopReason': snapshot.stopReason,
+            'error': snapshot.error,
+          },
+        );
+      } catch (error) {
+        debugPrint('[AliasAgent] send receipt completion failed: $error');
+      }
+    }
+    chain.receipts.clear();
     chain.loopStarted = false;
     _runningGroups.remove(chain.groupId);
     if (!chain.done.isCompleted) chain.done.complete();
-    onChainCompleted?.call(chain.snapshot());
+    onChainCompleted?.call(snapshot);
   }
 
   /// 定向轮的两个前置门（不带文本时）：空视图 / 本人 assistant 结尾。

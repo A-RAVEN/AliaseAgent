@@ -9,17 +9,17 @@ import { PanelSeparator } from '../components/PanelSeparator';
 // 组件是**纯展示 + 动作**：数据由 App 注入（它在真实 WS 上拉 group.list /
 // message.query / group.view），动作直接走 `group.*` RPC 再让 App 重拉。
 import { ReferencePreview } from '../components/ReferencePreview';
+import { usePhonePages, useReadingState } from '../layout/phoneNavigation';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 import { AddMemberDialog, AnnouncementEditor } from './GroupEditors';
 import { SavedPrompt } from '../components/PromptLibrary';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Settings } from 'lucide-react';
 
 import type {
   CoreClient,
   GroupChainResult,
   GroupMemberSummary,
-  GroupSendResult,
   GroupSummary,
   InstanceOverrides,
 } from '../protocol';
@@ -29,8 +29,11 @@ import { groupTimelineRows, type GroupActivity } from './activity';
 import { GroupActivityRow } from './GroupActivityRow';
 import { ThinkingCard } from '../components/ThinkingCard';
 import { ToolTurnGroup } from '../components/ToolTurnGroup';
+import { DraftStore } from '../chat/drafts';
+import type { SendTracker } from '../chat/sendTracker';
 import { shouldSendOnEnter } from '../chat/send';
 import type { ReadToolImage } from '../components/ToolCard';
+
 import {
   chainIsRunning,
   externalEffortOptions,
@@ -74,12 +77,39 @@ import {
   type WorkspaceDirsResult,
 } from '../workspace/picker';
 
+type TimelineAnchor = { key: string; offset: number };
+
+function captureTimelineAnchor(scroller: HTMLElement): TimelineAnchor | null {
+  const top = scroller.getBoundingClientRect().top;
+  const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-timeline-key]'))
+    .find(element => element.getBoundingClientRect().bottom > top);
+  return row?.dataset.timelineKey
+    ? { key: row.dataset.timelineKey, offset: row.getBoundingClientRect().top - top }
+    : null;
+}
+
+function restoreTimelineAnchor(scroller: HTMLElement, anchor: TimelineAnchor | null): boolean {
+  if (!anchor) return false;
+  const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-timeline-key]'))
+    .find(element => element.dataset.timelineKey === anchor.key);
+  if (!row) return false;
+  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+  return true;
+}
+
 /** 没传成员头像时的兜底：身份图案（种子 = 成员 id，不阻断渲染）。 */
 function fallbackAvatar(seed: string): AvatarData {
   return { dataUrl: null, source: 'identicon', seed };
 }
 
+export interface GroupComposerDraft { text: string; speaker: string }
+const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
+
 export interface GroupViewProps {
+  sendTracker?: SendTracker;
+  sendBlocked?: boolean;
+  sendProgress?: React.ReactNode;
+  draftStore?: DraftStore<GroupComposerDraft>;
   templateSummaries?: import('../protocol').TemplateSummary[];
   client: CoreClient;
   group: GroupSummary;
@@ -145,25 +175,57 @@ export function GroupView({
   error,
   onLoadEarlier,
   onReload,
+  sendTracker,
+  sendBlocked = false,
+  sendProgress,
+  draftStore,
   onReloadMemberSnapshot,
   onError,
   memberAvatars = {},
   userAvatar = fallbackAvatar(''),
 }: GroupViewProps) {
+  const navigation = usePhonePages();
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
+  const phone = navigation?.phone === true;
+  const reading = useReadingState(`group:${group.id}`, () => ({
+    anchor: null as TimelineAnchor | null,
+    follow: true,
+    members: new Map<string | null, number>(),
+    detailsOffset: 0,
+    groups: {} as Record<string, boolean>,
+    tools: {} as Record<string, boolean>,
+    activities: {} as Record<string, boolean>,
+  }));
   const [editor, setEditor] = useState<'member' | 'announcement' | null>(null);
   const editorTrigger = useRef<HTMLElement | null>(null);
   function openEditor(kind: 'member' | 'announcement', trigger: HTMLElement) {
     editorTrigger.current = trigger;
-    setEditor(kind);
+    if (phone) navigation.open({ name: 'group-editor', enter: () => setEditor(kind), leave: dismissEditor });
+    else setEditor(kind);
+  }
+  function dismissEditor() {
+    setEditor(null);
+    requestAnimationFrame(() => editorTrigger.current?.focus({ preventScroll: true }));
   }
   function closeEditor() {
-    setEditor(null);
-    requestAnimationFrame(() => editorTrigger.current?.focus());
+    if (navigation?.top === 'group-editor') navigation.back('group-editor');
+    else dismissEditor();
   }
-  const [speaker, setSpeaker] = useState<string>('');
-  const [draft, setDraft] = useState('');
-  const [expandedPrivateGroups, setExpandedPrivateGroups] = useState<Record<string, boolean>>({});
-  const [expandedPrivateTools, setExpandedPrivateTools] = useState<Record<string, boolean>>({});
+  const [localDraftStore] = useState(() => new DraftStore<GroupComposerDraft>());
+  const groupDraftStore = draftStore ?? localDraftStore;
+  const drafts = useSyncExternalStore(groupDraftStore.subscribe, groupDraftStore.getSnapshot);
+  const { text: draft, speaker } = drafts.get(group.id) ?? emptyGroupDraft;
+  const setDraft = (text: string) =>
+    groupDraftStore.update(group.id, (current) => ({ ...current ?? emptyGroupDraft, text }));
+  const setSpeaker = (value: string) =>
+    groupDraftStore.update(group.id, (current) => ({ ...current ?? emptyGroupDraft, speaker: value }));
+  const [expandedPrivateGroups, setExpandedPrivateGroups] = useState(reading.groups);
+  const [expandedPrivateTools, setExpandedPrivateTools] = useState(reading.tools);
+  useLayoutEffect(() => {
+    reading.groups = expandedPrivateGroups;
+    reading.tools = expandedPrivateTools;
+  }, [reading, expandedPrivateGroups, expandedPrivateTools]);
   const publicRows = useMemo(() => groupTimelineRows(timeline, activities ?? []), [timeline, activities]);
   const sendingRef = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -208,6 +270,14 @@ export function GroupView({
   // —— 文案常量 `kDefaultWorkspaceLabel` 在 `web/src/workspace/model.ts`（与单聊
   // 标题旁共用同一份，不在组件里另写一份）。
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
+  const openWorkspace = () => {
+    if (phone) navigation.open({
+      name: 'group-workspace',
+      enter: () => setWorkspacePickerOpen(true),
+      leave: () => setWorkspacePickerOpen(false),
+    });
+    else setWorkspacePickerOpen(true);
+  };
   // R.8：一次性提示游标的**挂载基线**是挂载时的 tick，不是 0。否则换群重挂后
   // 旧的 `chainCompletedTick`（全局单调）会立刻越过 0，把上一次链的提示重放一遍。
   const lastCompletedTick = useRef(chainCompletedTick);
@@ -225,11 +295,30 @@ export function GroupView({
   // 在盒子被销毁时会把 scrollTop 归零 —— 切回群聊时按存档恢复（见下方 effect）。
   const timelineRef = useRef<HTMLElement | null>(null);
   const timelineScrollRef = useRef(0);
-  const timelinePageAnchor = useRef<{ key: string; offset: number } | null>(null);
+  const timelineVisitAnchor = useRef(reading.anchor);
+  const followTimeline = useRef(reading.follow);
+  const previousTimelineTail = useRef<string | undefined>(undefined);
+  const [newTimelineRows, setNewTimelineRows] = useState(false);
+  const timelinePageAnchor = useRef<TimelineAnchor | null>(null);
   // R.9：成员视图与成员名单的滚动存档（时间线之外的两个滚动容器）。
   const memberViewRef = useRef<HTMLDivElement | null>(null);
   const memberViewScrollRef = useRef(0);
-  const membersScrollRef = useRef(0);
+  const membersScrollRef = useRef(reading.detailsOffset);
+
+  const timelineTail = publicRows.at(-1)?.key;
+  useLayoutEffect(() => {
+    const previous = previousTimelineTail.current;
+    previousTimelineTail.current = timelineTail;
+    if (!phone) return;
+    if (!timelineTail || timelineTail === previous) return;
+    if (followTimeline.current) {
+      const scroller = timelineRef.current;
+      if (scroller?.clientHeight) {
+        scroller.scrollTop = scroller.scrollHeight;
+        timelineScrollRef.current = scroller.scrollTop;
+      }
+    } else if (previous) setNewTimelineRows(true);
+  }, [phone, timelineTail]);
 
   const activeMembers = members.filter((member) => member.removedAt === null);
   const chainRunning = chainIsRunning({
@@ -493,7 +582,8 @@ export function GroupView({
 
   const send = async () => {
     // 防重入：Enter 与「发送」按钮可能在同一批事件里各触发一次。
-    if (sendingRef.current) return;
+    if (sendingRef.current || sendBlocked || sendTracker?.getSnapshot().some((entry) =>
+      entry.sessionId === group.id && ['sending', 'checking', 'retry'].includes(entry.phase))) return;
     // 本地校验按开关分流（design D10）：开启态发言人可选（空 + 有文本 = 纯触发）；
     // 关闭态含 `@` 允许空发言人（有效性由核心裁决，前端不复制 mention 解析规则）。
     const snapshot = draft;
@@ -525,15 +615,21 @@ export function GroupView({
         text: snapshot,
       };
       if (speaker.length > 0) params.speaker = speaker;
-      await client.request<GroupSendResult>('group.send', params);
-      // R.8：`group.send` **永不返回 busy**（链运行中也照常接受，新消息由执行器
-      // 吸收/排队）；这里不再有「发送未开始」分支。
-      // **`started` 即解除发送态**（design D10 / R.4）：链在后台跑，发送态不等链结束。
-      // 链活动/取消由 `chain.status` + `group.busy` + 流式成员 + 事件驱动。
-      // 只清本次提交的快照：用户在中途继续写的内容不能被旧回执擦掉。
-      setDraft((current) => (current === snapshot ? '' : current));
+      if (sendTracker) {
+        const submission = sendTracker.submit('group.send', group.id, params);
+        setDraft('');
+        await submission;
+      } else {
+        await client.request('group.send', params);
+        groupDraftStore.update(group.id, (current) =>
+          current?.text === snapshot ? { ...current, text: '' } : current ?? emptyGroupDraft);
+      }
       await onReload();
     } catch (sendError) {
+      if (sendTracker) {
+        groupDraftStore.update(group.id, (current) =>
+          current?.text ? current : { ...current ?? emptyGroupDraft, text: snapshot });
+      }
       onError(`发送失败：${sendError instanceof Error ? sendError.message : String(sendError)}`);
     } finally {
       sendingRef.current = false;
@@ -543,10 +639,25 @@ export function GroupView({
 
   /** 关抽屉并把焦点还给触发按钮（背景 / 关闭按钮 / Escape 三条路径共用）。 */
   const closeMembersDrawer = () => {
+    if (navigation?.top === 'group-details') {
+      navigation.back('group-details');
+      return;
+    }
     // R.9：关抽屉前存成员名单的滚动位置（再打开时恢复）。
     membersScrollRef.current = membersPanelRef.current?.scrollTop ?? 0;
     setMembersOpen(false);
     membersToggleRef.current?.focus();
+  };
+  const openDetails = () => {
+    navigation?.open({
+      name: 'group-details',
+      enter: () => setMembersOpen(true),
+      leave: () => {
+        membersScrollRef.current = membersPanelRef.current?.scrollTop ?? 0;
+        setMembersOpen(false);
+        requestAnimationFrame(() => membersToggleRef.current?.focus({ preventScroll: true }));
+      },
+    });
   };
 
   // R.5：断点监听 —— Tailwind v4 的 xl 是 80rem；跨到 xl 时收起抽屉（否则打开态
@@ -556,7 +667,7 @@ export function GroupView({
     const query = window.matchMedia('(min-width: 80rem)');
     const onChange = () => {
       // 只在跨到 xl 时收抽屉；缩回窄屏时保持关闭（不自行重开）。
-      if (query.matches) setMembersOpen(false);
+      if (query.matches && navigationRef.current?.top !== 'group-details') setMembersOpen(false);
     };
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
@@ -564,7 +675,7 @@ export function GroupView({
 
   // R.5：抽屉打开时的对话框语义：焦点进入抽屉、Escape 关闭并回到触发按钮。
   useEffect(() => {
-    if (!membersOpen) return undefined;
+    if (!membersOpen || phone) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       closeMembersDrawer();
@@ -574,10 +685,42 @@ export function GroupView({
     return () => document.removeEventListener('keydown', onKeyDown);
     // `closeMembersDrawer` 每帧重建，但它只读写 ref / setter；跟随 membersOpen 订阅即可。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [membersOpen]);
+  }, [membersOpen, phone]);
 
   const tab = panelState.tab;
   const selectedMemberId = panelState.memberId;
+  const memberScroll = useRef(reading.members);
+  const openMember = (memberId: string, trigger: HTMLElement) => {
+    const previous = panelState;
+    const saveMemberScroll = (id: string | null) => {
+      memberScroll.current.set(id, memberViewRef.current?.scrollTop ?? 0);
+    };
+    const restoreMemberScroll = (id: string | null) => {
+      requestAnimationFrame(() => {
+        if (memberViewRef.current) memberViewRef.current.scrollTop = memberScroll.current.get(id) ?? 0;
+      });
+    };
+    navigation?.open({
+      name: 'group-member',
+      enter: () => {
+        if (previous.tab === 'chat') {
+          const scroller = timelineRef.current;
+          timelineScrollRef.current = scroller?.scrollTop ?? 0;
+          if (scroller && !followTimeline.current) timelineVisitAnchor.current = captureTimelineAnchor(scroller);
+          if (membersOpen) membersScrollRef.current = membersPanelRef.current?.scrollTop ?? 0;
+        } else saveMemberScroll(previous.memberId);
+        setPanelState(selectGroupMember({ ...previous, tab: 'members' }, memberId, members));
+        restoreMemberScroll(memberId);
+        requestAnimationFrame(() => memberViewRef.current?.focus({ preventScroll: true }));
+      },
+      leave: () => {
+        saveMemberScroll(memberId);
+        setPanelState(previous);
+        if (previous.tab === 'members') restoreMemberScroll(previous.memberId);
+        requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+      },
+    });
+  };
   const selectedMember =
     members.find((member) => member.id === selectedMemberId) ?? null;
   const selectedLane =
@@ -628,14 +771,27 @@ export function GroupView({
     setMembersOpen(false);
     if (nextTab === 'chat') setChatUnread(false);
   };
+  useLayoutEffect(() => {
+    const route = navigationRef.current;
+    if (!route || phone || tab !== 'members') return;
+    return route.registerDesktopLayer({
+      name: 'group-member',
+      enter: () => switchTab('members'),
+      leave: () => switchTab('chat'),
+    }, 10);
+  }, [phone, tab, selectedMemberId]);
 
   // 切回群聊后恢复时间线滚动位置（display:none 期间 scrollTop 会被重置）。
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (tab !== 'chat') return;
-    if (timelineRef.current && timelineRef.current.scrollTop !== timelineScrollRef.current) {
-      timelineRef.current.scrollTop = timelineScrollRef.current;
+    const scroller = timelineRef.current;
+    if (!scroller) return;
+    const anchor = timelineVisitAnchor.current;
+    timelineVisitAnchor.current = null;
+    if (!restoreTimelineAnchor(scroller, anchor) && scroller.scrollTop !== timelineScrollRef.current) {
+      scroller.scrollTop = phone && followTimeline.current ? scroller.scrollHeight : timelineScrollRef.current;
     }
-  }, [tab]);
+  }, [tab, phone]);
 
   // R.9：成员视图 / 成员名单的滚动恢复必须在容器**可见后**写回（同一 tick 写入会被
   // display:none 忽略或清掉）。
@@ -658,22 +814,15 @@ export function GroupView({
   useEffect(() => {
     if (!membersOpen) return;
     const panel = membersPanelRef.current;
-    if (panel !== null) panel.scrollTop = membersScrollRef.current;
-  }, [membersOpen]);
+    if (panel !== null) {
+      panel.scrollTop = membersScrollRef.current;
+      if (phone) panel.focus({ preventScroll: true });
+    }
+  }, [membersOpen, phone]);
 
   const loadEarlierFromTimeline = () => {
     const scroller = timelineRef.current;
-    if (scroller) {
-      const top = scroller.getBoundingClientRect().top;
-      const firstVisible = Array.from(scroller.querySelectorAll<HTMLElement>('[data-timeline-key]'))
-        .find((row) => row.getBoundingClientRect().bottom > top);
-      if (firstVisible?.dataset.timelineKey) {
-        timelinePageAnchor.current = {
-          key: firstVisible.dataset.timelineKey,
-          offset: firstVisible.getBoundingClientRect().top - top,
-        };
-      }
-    }
+    if (scroller) timelinePageAnchor.current = captureTimelineAnchor(scroller);
     onLoadEarlier();
   };
 
@@ -682,28 +831,31 @@ export function GroupView({
     const scroller = timelineRef.current;
     if (loadingEarlier || tab !== 'chat' || !anchor || !scroller) return;
     timelinePageAnchor.current = null;
-    const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-timeline-key]'))
-      .find((entry) => entry.dataset.timelineKey === anchor.key);
-    if (row) {
-      scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+    if (restoreTimelineAnchor(scroller, anchor)) {
       timelineScrollRef.current = scroller.scrollTop;
     }
   }, [loadingEarlier, publicRows, tab]);
 
   return (
     <ReferencePreview sessionId={group.id} view={JSON.stringify([tab,selectedMemberId])}><div
+      data-phone-details={phone && membersOpen && tab === 'chat'}
       className="relative flex h-full min-h-0 flex-col bg-bg text-fg"
       data-testid="group-view"
       data-active-tab={tab}
     >
-      <header className="relative z-30 border-b border-line px-4 py-3">
+      <header className="group-header relative z-30 border-b border-line px-4 py-3">
         {/* 第一行：身份与全局动作（窄屏可换行，不为宽屏再写一套） */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="truncate text-xl font-semibold">组视图 · {group.title}</h1>
-            <p className="text-xs text-muted">
+            <h1 className="truncate text-xl font-semibold">{phone ? (
+              tab === 'chat' && !membersOpen
+                ? <button type="button" ref={membersToggleRef} data-testid="phone-group-details"
+                    className="max-w-full truncate" onClick={openDetails}>{group.title} <span className="text-xs text-muted">· {activeMembers.length} 人 ›</span></button>
+                : tab === 'members' ? selectedMember?.name ?? '成员视图' : group.title
+            ) : `组视图 · ${group.title}`}</h1>
+            {!phone && <p className="text-xs text-muted">
               成员共享一份原文；每个成员只看得到自己的私有过程。
-            </p>
+            </p>}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {chainRunning && (
@@ -711,7 +863,7 @@ export function GroupView({
                 {reactionText}
               </span>
             )}
-            <button
+            {(!phone || chainRunning) && <button
               type="button"
               data-testid="group-cancel"
               disabled={!cancelEnabled}
@@ -719,13 +871,13 @@ export function GroupView({
               className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-xs text-danger/80 hover:text-danger disabled:opacity-40"
             >
               取消反应链
-            </button>
-            <span className="text-xs text-muted" data-testid="group-kind">
+            </button>}
+            {!phone && <span className="text-xs text-muted" data-testid="group-kind">
               kind={group.kind}
-            </span>
+            </span>}
             {/* R.7：「成员」按钮只在群聊标签渲染/可用（成员视图里抽屉没有意义，
                 `aria-expanded` 也只会说谎）。 */}
-            {tab === 'chat' && (
+            {!phone && tab === 'chat' && (
               <button
                 type="button"
                 ref={membersToggleRef}
@@ -741,8 +893,8 @@ export function GroupView({
           </div>
         </div>
         {/* 第二行：标签 + 组设置 */}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <div role="tablist" aria-label="群聊视图" className="flex items-center gap-1">
+        <div className="group-view-controls mt-2 flex flex-wrap items-center justify-between gap-2">
+          <div role="tablist" aria-label="群聊视图" className="group-view-tabs flex items-center gap-1">
             <button
               type="button"
               role="tab"
@@ -895,14 +1047,35 @@ export function GroupView({
         className={tab === 'chat' ? 'relative flex min-h-0 flex-1' : 'relative hidden'}
       >
         {/* R.6：主地标由 `ChatShell` 提供，这里用 section（时间线列不写 main）。 */}
-        <section className="flex min-w-0 flex-1 flex-col">
+        <section className="group-conversation flex min-w-0 flex-1 flex-col" inert={phone && membersOpen}>
           <section
             ref={timelineRef}
             className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
             data-testid="group-timeline"
+            onScroll={event => {
+              if (!event.currentTarget.clientHeight) return;
+              const scroller = event.currentTarget;
+              followTimeline.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
+              reading.follow = followTimeline.current;
+              if (followTimeline.current) {
+                reading.anchor = null;
+                navigation?.readingSequences.current.delete(group.id);
+                setNewTimelineRows(false);
+              } else {
+                reading.anchor = captureTimelineAnchor(scroller);
+                const visible = publicRows.findIndex(row => row.key === reading.anchor?.key);
+                for (let index = visible; index >= 0; index--) {
+                  const row = publicRows[index];
+                  const seq = row.kind === 'message' ? row.message.seq : row.activity.calls[0]?.afterSeq;
+                  if (seq == null) continue;
+                  navigation?.readingSequences.current.set(group.id, seq);
+                  break;
+                }
+              }
+            }}
           >
             <div className="mb-2 flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+              <h2 className={phone ? 'sr-only' : 'text-xs font-semibold uppercase tracking-wide text-muted'}>
                 公开时间线
               </h2>
               {hasEarlier && (
@@ -944,7 +1117,7 @@ export function GroupView({
             <ul className="space-y-2">
               {publicRows.map((row) => {
                 if (row.kind === 'activity') {
-                  return <GroupActivityRow key={row.key} row={row.activity}
+                  return <GroupActivityRow key={row.key} row={row.activity} reading={reading.activities}
                     memberName={members.find((member) => member.id === row.activity.memberId)?.name ?? '未知成员'} />;
                 }
                 const item = row.message;
@@ -967,6 +1140,9 @@ export function GroupView({
                       avatarSize={avatarSizes.bubble}
                       testId={isUser ? 'timeline-user-message' : 'timeline-member-message'}
                       name={isUser ? null : item.authorName}
+                      onAvatarClick={phone && author && memberIds.has(author)
+                        ? event => openMember(author, event.currentTarget)
+                        : undefined}
                     >
                       {isUser
                         ? <ChatMarkdown text={item.content} scope={{seq: item.seq ?? undefined}} />
@@ -978,6 +1154,20 @@ export function GroupView({
               })}
             </ul>
           </section>
+          {phone && newTimelineRows && (
+            <button type="button" className="self-center rounded-card border border-line px-3 py-2 text-sm text-accent"
+              onClick={() => {
+                const scroller = timelineRef.current;
+                if (scroller) scroller.scrollTop = scroller.scrollHeight;
+                followTimeline.current = true;
+                reading.follow = true;
+                reading.anchor = null;
+                navigation?.readingSequences.current.delete(group.id);
+                setNewTimelineRows(false);
+              }}>
+              有新消息 · 跳到最新
+            </button>
+          )}
 
           <div className="border-t border-line px-4 py-2">
             {forcedNotice !== null && (
@@ -996,7 +1186,7 @@ export function GroupView({
                 {partialFailure}
               </p>
             )}
-            <div className="flex items-center gap-2">
+            <div className="group-composer-row flex items-center gap-2">
               <label className="flex items-center gap-1 text-xs text-muted">
                 发言人
                 <select
@@ -1022,6 +1212,7 @@ export function GroupView({
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (
+                    !phone &&
                     shouldSendOnEnter({
                       key: event.key,
                       shiftKey: event.shiftKey,
@@ -1036,6 +1227,7 @@ export function GroupView({
                 placeholder={
                   activeMembers.length === 0
                     ? '先添加第一位成员'
+                    : phone ? '输入消息（可留空仅点名）'
                     : group.reactionsEnabled
                       ? '发给全群：Enter 发送，Shift+Enter 换行（可留空仅点名）'
                       : '点名回复：Enter 发送，Shift+Enter 换行（可留空仅点名）'
@@ -1045,18 +1237,19 @@ export function GroupView({
               <button
                 type="button"
                 data-testid="group-send"
-                disabled={sending || activeMembers.length === 0}
+                disabled={sending || sendBlocked || activeMembers.length === 0}
                 onClick={() => void send()}
                 className="rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg disabled:opacity-40"
               >
-                {sending ? '发送中…' : '发送'}
+                {sending && !sendTracker ? '发送中…' : '发送'}
               </button>
             </div>
+            {sendProgress}
           </div>
         </section>
 
         {/* 成员名单（右置；< xl 时同一份 DOM 变成右侧抽屉） */}
-        {membersOpen && (
+        {membersOpen && !phone && (
           <div
             data-testid="group-members-backdrop"
             aria-hidden="true"
@@ -1067,10 +1260,13 @@ export function GroupView({
         <PanelSeparator panel="members" />
         <aside
           ref={membersPanelRef}
+          onScroll={event => {
+            if (event.currentTarget.clientHeight) reading.detailsOffset = event.currentTarget.scrollTop;
+          }}
           id="group-members"
           data-testid="group-members"
-          role={membersOpen ? 'dialog' : undefined}
-          aria-modal={membersOpen ? 'true' : undefined}
+          role={membersOpen && !phone ? 'dialog' : undefined}
+          aria-modal={membersOpen && !phone ? 'true' : undefined}
           aria-label={membersOpen ? '成员名单' : undefined}
           tabIndex={membersOpen ? -1 : undefined}
           className={
@@ -1097,7 +1293,7 @@ export function GroupView({
                     ? '链运行中：不能切换工作路径（先取消，或等链结束）'
                     : '打开文件夹选择框'
                 }
-                onClick={() => setWorkspacePickerOpen(true)}
+                onClick={openWorkspace}
                 className="min-h-6 shrink-0 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg disabled:opacity-40"
               >
                 切换
@@ -1160,8 +1356,12 @@ export function GroupView({
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1">
+                        {phone && <button type="button" onClick={event => openMember(member.id, event.currentTarget)}
+                          className="min-w-0 flex-1 truncate text-left text-sm" aria-label={`查看成员 ${member.name}`}>
+                          {member.name} ›
+                        </button>}
                         <span
-                          className="min-w-0 truncate text-sm"
+                          className={phone ? 'hidden' : 'min-w-0 truncate text-sm'}
                           data-testid={`member-name-${member.id}`}
                         >
                           {member.name}
@@ -1423,6 +1623,10 @@ export function GroupView({
         role="tabpanel"
         aria-labelledby="group-tab-members"
         data-testid="member-view"
+        tabIndex={phone ? -1 : undefined}
+        onScroll={event => {
+          if (event.currentTarget.clientHeight) memberScroll.current.set(selectedMemberId, event.currentTarget.scrollTop);
+        }}
         aria-hidden={tab !== 'members' ? 'true' : undefined}
         className={tab === 'members' ? 'min-h-0 flex-1 overflow-y-auto px-4 py-3' : 'hidden'}
       >
@@ -1438,9 +1642,10 @@ export function GroupView({
               type="button"
               data-testid={`member-select-${member.id}`}
               aria-pressed={selectedMemberId === member.id}
-              onClick={() =>
-                setPanelState((previous) => selectGroupMember(previous, member.id, members))
-              }
+              onClick={event => {
+                if (phone && member.id !== selectedMemberId) openMember(member.id, event.currentTarget);
+                else setPanelState((previous) => selectGroupMember(previous, member.id, members));
+              }}
               className={
                 selectedMemberId === member.id
                   ? 'flex min-h-6 items-center gap-1 rounded-card border border-accent bg-surface-2 px-2 py-1 text-xs text-fg'
@@ -1616,7 +1821,8 @@ export function GroupView({
           initialPath={pickerStartPath(group.workspace)}
           listDirs={listWorkspaceDirs}
           onConfirm={applyWorkspace}
-          onClose={() => setWorkspacePickerOpen(false)}
+          onClose={() => navigation?.top === 'group-workspace'
+            ? navigation.back('group-workspace') : setWorkspacePickerOpen(false)}
         />
       )}
     </div></ReferencePreview>

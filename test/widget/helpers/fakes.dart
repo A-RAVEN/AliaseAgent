@@ -3,6 +3,7 @@ import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/session_repository.dart';
 import 'package:alias_agent/services/message_repository.dart';
+import 'package:alias_agent/services/send_receipt.dart';
 
 class FakeSessionRepository implements SessionRepository {
   List<Session> sessions;
@@ -196,6 +197,7 @@ class FakeMessageRepository implements MessageRepository {
 
   @override
   Future<Message> insert({
+    SendReceipt? receipt,
     required String sessionId,
     required String role,
     required String content,

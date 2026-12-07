@@ -23,7 +23,7 @@ import { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const DIST = path.join(ROOT, 'dist');
+const DIST = process.env.GROUP_TEST_DIST ?? path.join(ROOT, 'dist');
 
 const results = [];
 let failureCount = 0;
@@ -64,6 +64,7 @@ function assertNoPageErrors(pages) {
 }
 
 async function run(name, fn) {
+  if (process.env.GROUP_TEST_FILTER && !name.includes(process.env.GROUP_TEST_FILTER)) return;
   const started = Date.now();
   const pageMark = pagesOpened.length;
   try {
@@ -702,6 +703,9 @@ function fail(socket, id, message) {
 function handleRpc(socket, request) {
   const { id, method, params = {} } = request;
   rpcLog.push({ method, params, at: Date.now() });
+  if (method === 'reference.preview' && params?.target === 'mobile-report.md') {
+    return reply(socket, id, { kind: 'markdown', path: 'mobile-report.md', content: '手机报告正文', line: null, truncated: false });
+  }
   if (method === 'core.ping') return reply(socket, id, { ok: true });
   if (method === 'config.get') {
     return reply(socket, id, {
@@ -1405,6 +1409,19 @@ function startServer() {
         content: '甲的公开结论（工作路径夹具）',
         author: group.members[0].id,
       });
+      if (seeded.title === 'Mobile-reading') {
+        for (let index = 0; index < 85; index++) {
+          pushMessage(group, { role: 'user', content: `阅读位置 ${index}` });
+        }
+        pushMessage(group, { role: 'user', content: '[报告](mobile-report.md)' });
+        pushMessage(group, {
+          role: 'assistant', content: '', author: group.members[0].id, visibility: 'private-to-author',
+        });
+        group.messages.at(-1).toolCalls = [{
+          id: 'mobile-fixture-tool', name: 'read_file', input: { path: 'report.md' },
+          status: 'done', result: '阅读测试的工具结果',
+        }];
+      }
       const index = sessions.findIndex((session) => session.id === seeded.id);
       if (index >= 0) {
         const [entry] = sessions.splice(index, 1);
@@ -7964,6 +7981,188 @@ if (process.env.WORKSPACE_SHOT_SINGLE) {
     await page.close();
   }
 }
+
+await run('手机群聊：单页断点、资料与成员原路返回、草稿保留', async () => {
+  const seeded = await fetch(`${staticServer.url}__seed_workspace_group?title=Mobile-navigation`)
+    .then(response => response.json());
+  const page = await openPage(639, 800);
+  try {
+    const sidebar = '[data-testid="session-sidebar"]';
+    const timeline = '[data-testid="group-timeline"]';
+    const details = '[data-phone-details="true"]';
+    const member = '[data-testid="member-view"]';
+    const visible = selector => page.waitForSelector(selector, { visible: true });
+    const hidden = selector => page.waitForSelector(selector, { hidden: true });
+    const back = () => page.evaluate(() => history.back());
+    await visible(sidebar);
+    await hidden(timeline);
+    await page.waitForFunction(label => [...document.querySelectorAll('[data-testid="session-row"]')]
+      .some(row => row.textContent?.includes(label)), {}, seeded.title);
+    await page.evaluate(label => [...document.querySelectorAll('[data-testid="session-row"]')]
+      .find(row => row.textContent?.includes(label))?.click(), seeded.title);
+    await visible(timeline);
+    await hidden(sidebar);
+
+    const draft = '[data-testid="group-chat-panel"] textarea';
+    await page.type(draft, '第一行');
+    await page.keyboard.press('Enter');
+    await page.type(draft, '第二行');
+    await page.click('[aria-label="查看成员 甲"]');
+    await visible(member);
+    await back();
+    await visible(timeline);
+    await clickByTestId(page, 'phone-group-details');
+    await visible(details);
+    await hidden(timeline);
+    await page.click(`${details} [aria-label="查看成员 乙"]`);
+    await visible(member);
+    await back();
+    await visible(details);
+    await clickByTestId(page, 'member-add-open');
+    await visible('[data-testid="member-add-dialog"]');
+    await back();
+    await hidden('[data-testid="member-add-dialog"]');
+    await visible(details);
+    await page.click(`${details} [data-testid="group-workspace"] button`);
+    await visible('[data-testid="folder-picker-cancel"]');
+    await back();
+    await hidden('[data-testid="folder-picker-cancel"]');
+    await visible(details);
+    await page.click('.phone-back');
+    await visible(timeline);
+    assert(await page.$eval(draft, node => node.value) === '第一行\n第二行', '返回后应保留多行草稿');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), '手机页面不得整体横向溢出');
+
+    await page.setViewport({ width: 640, height: 800 });
+    await visible(sidebar);
+    await visible(timeline);
+    await hidden('.phone-back');
+    await page.setViewport({ width: 720, height: 800 });
+    await clickByTestId(page, 'group-members-toggle');
+    await visible('[data-testid="group-members"]');
+    await visible(sidebar);
+
+    await page.setViewport({ width: 1400, height: 800 });
+    const separator = '[data-testid="resize-sessions"]';
+    await visible(separator);
+    const originalWidth = await page.$eval(sidebar, node => node.offsetWidth);
+    await page.focus(separator);
+    await page.keyboard.press('ArrowRight');
+    const preferredWidth = await page.$eval(sidebar, node => node.offsetWidth);
+    assert(preferredWidth > originalWidth, '宽屏侧栏应可调节');
+    await page.setViewport({ width: 390, height: 800 });
+    await visible('.phone-back');
+    await hidden(sidebar);
+    await page.setViewport({ width: 1400, height: 800 });
+    await visible(sidebar);
+    assert(await page.$eval(sidebar, node => node.offsetWidth) === preferredWidth, '桌面侧栏宽度偏好应保留');
+
+    await page.setViewport({ width: 360, height: 800 });
+    await visible('.phone-back');
+    await page.click('.phone-back');
+    await visible(sidebar);
+    await openProvidersPage(page);
+    await visible('[data-testid="providers-page"]');
+    await hidden(sidebar);
+    await back();
+    await visible(sidebar);
+    await clickByTestId(page, 'session-create');
+    await visible('[data-testid="composer-footer"]');
+    await hidden(sidebar);
+    await back();
+    await visible(sidebar);
+    await clickByTestId(page, 'group-create');
+    await visible(timeline);
+    await hidden(sidebar);
+  } finally {
+    await page.close();
+  }
+});
+
+await run('手机群聊：桌面成员及预览跨断点返回与会话阅读位置', async () => {
+  const seeded = await fetch(`${staticServer.url}__seed_workspace_group?title=Mobile-reading`)
+    .then(response => response.json());
+  const page = await openPage(1400, 800);
+  try {
+    const timeline = '[data-testid="group-timeline"]';
+    const sidebar = '[data-testid="session-sidebar"]';
+    const preview = '[aria-label="文件预览"]';
+    const waitVisible = selector => page.waitForSelector(selector, { visible: true });
+    const waitHidden = selector => page.waitForSelector(selector, { hidden: true });
+    const back = () => page.evaluate(() => history.back());
+    await waitVisible(timeline);
+    await clickByTestId(page, 'group-tab-members');
+    const member = '[data-testid="member-view"]';
+    await waitVisible(member);
+    await page.setViewport({ width: 390, height: 800 });
+    await waitHidden(sidebar);
+    await waitVisible(member);
+    await back();
+    await waitVisible(timeline);
+    await waitHidden(member);
+    await page.setViewport({ width: 1400, height: 800 });
+    await waitVisible(sidebar);
+    await page.$eval('[title="mobile-report.md"]', node => node.click());
+    await waitVisible(preview);
+    await page.setViewport({ width: 390, height: 800 });
+    await waitHidden(timeline);
+    await back();
+    await waitHidden(preview);
+    await waitVisible(timeline);
+    const privateToolGroup = '[data-testid="member-private-tools"] [data-testid="tool-group-toggle"]';
+    await clickByTestId(page, 'phone-group-details');
+    await page.click('#group-members [aria-label="查看成员 甲"]');
+    await waitVisible(privateToolGroup);
+    await page.$eval(privateToolGroup, node => node.click());
+    const toolToggle = '[data-testid="tool-card-toggle"]';
+    await waitVisible(toolToggle);
+    await page.$eval(toolToggle, node => node.click());
+    const expandedTool = '[data-testid="tool-card-toggle"][aria-expanded="true"]';
+    await page.waitForSelector(expandedTool, { visible: true, timeout: 8000 })
+      .catch(error => { throw new Error(`首次展开工具：${error.message}`); });
+    await back();
+    await waitHidden(member);
+    await back();
+    await waitVisible(timeline);
+
+    const earlier = '[data-testid="group-load-earlier"]';
+    await waitVisible(earlier);
+    await page.$eval(earlier, node => node.click());
+    await page.waitForFunction(() => document.querySelector('[data-testid="timeline-item"][data-seq="30"]'));
+    await page.$eval(earlier, node => node.click());
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-timeline-key]')]
+      .some(row => row.textContent?.includes('阅读位置 12')));
+    const rowSelector = '[data-testid="timeline-item"][data-seq="15"]';
+    await page.$eval(rowSelector, node => node.scrollIntoView({ block: 'start' }));
+    const measure = () => page.$eval(rowSelector, node =>
+      node.getBoundingClientRect().top - node.closest('[data-testid="group-timeline"]').getBoundingClientRect().top);
+    const offset = await measure();
+    await page.click('.phone-back');
+    await waitVisible(sidebar);
+    await clickByTestId(page, 'session-create');
+    await waitVisible('[data-testid="composer-footer"]');
+    await back();
+    await waitVisible(sidebar);
+    await clickSessionRow(page, seeded.title);
+    await waitVisible(timeline);
+    await waitVisible(rowSelector);
+    assert(Math.abs(await measure() - offset) < 2, '重新进入会话应补页并恢复原消息的可见偏移');
+    await clickByTestId(page, 'phone-group-details');
+    await page.click('#group-members [aria-label="查看成员 甲"]');
+    await page.waitForSelector(expandedTool, { visible: true, timeout: 8000 })
+      .catch(async error => {
+        const state = await page.$eval(member, node => ({
+          text: node.textContent,
+          expanded: [...node.querySelectorAll('[aria-expanded]')].map(button => [
+            button.getAttribute('data-testid'), button.getAttribute('aria-expanded'),
+          ]),
+        }));
+        throw new Error(`恢复工具展开状态：${error.message} ${JSON.stringify(state)}`);
+      });
+  } finally {
+    await page.close();
+  }
+});
 
 if (process.env.WORKSPACE_SHOT_GROUP) {
   await resetToBaseSingle('WS 截图基础单聊');

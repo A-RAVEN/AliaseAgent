@@ -1,12 +1,26 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatMarkdown } from './ChatMarkdown';
+import { isPhoneViewport } from '../layout/phone';
 import type { Element, Root } from 'hast';
+import type { Components } from 'react-markdown';
 import type { CoreClient } from '../protocol';
 import { toolImageDataUrl, type ToolImageResult } from '../chat/toolImage';
 
 export const GeneratedImageClient = createContext<CoreClient | null>(null);
+export const ReadChatAttachment = createContext<((paths: string[], retry?: boolean) => Promise<void>) | null>(null);
 export const ReuseGeneratedImage = createContext<((name: string, url: string) => void) | null>(null);
+
+export function AttachmentLink({path, index, failed}: {path: string; index: number; failed: boolean}) {
+  const read = useContext(ReadChatAttachment);
+  const [loading, setLoading] = useState(false);
+  if (!read) return null;
+  return <button type="button" disabled={loading} className="rounded-card border border-line p-2 text-sm"
+    onClick={async () => {
+      setLoading(true);
+      try { await read([path], failed); } finally { setLoading(false); }
+    }}>{loading ? '正在读取…' : failed ? '重试读取' : '查看图片'} · 附件 {index + 1}</button>;
+}
 
 interface ImageScope {
   sessionId: string;
@@ -50,6 +64,7 @@ function useImageReader({ sessionId, memberId, publicSeq }: ImageScope) {
           return url;
         });
         requests.set(attachmentId, request);
+        request.catch(() => requests.delete(attachmentId));
       }
       return request;
     };
@@ -61,23 +76,28 @@ function Thumbnail({ id, alt, read }: {
 }) {
   const [result, setResult] = useState<{ url?: string; error?: string }>();
   const [open, setOpen] = useState(false);
+  const [requested, setRequested] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const deferred = isPhoneViewport() && requested !== id;
   const reuse = useContext(ReuseGeneratedImage);
   useEffect(() => {
     let active = true;
     setResult(undefined);
     setOpen(false);
+    if (deferred) return;
     read(id).then(url => active && setResult({ url }),
       error => active && setResult({ error: error instanceof Error ? error.message : String(error) }));
     return () => { active = false; };
-  }, [id, read]);
+  }, [id, read, deferred, retry]);
   useEffect(() => {
     if (!open) return;
     const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
     document.addEventListener('keydown', close);
     return () => document.removeEventListener('keydown', close);
   }, [open]);
+  if (deferred) return <button type="button" className="rounded-card border border-line p-2 text-sm" onClick={() => setRequested(id)}>查看图片 · {alt}</button>;
   if (!result) return <span className="text-xs text-muted">正在读取图片…</span>;
-  if (!result.url) return <span className="text-xs text-warn">图片无法显示：{result.error}</span>;
+  if (!result.url) return <span className="text-xs text-warn">图片无法显示：{result.error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></span>;
   return <>
     <button type="button" title="打开图片" onClick={() => setOpen(true)}
       className="block max-w-full rounded-card border border-line">
@@ -129,12 +149,16 @@ export function PublicImageMessage({ text, attachmentIds, scope, referenceSeq, r
   text: string; attachmentIds: readonly string[]; scope: ImageScope; referenceSeq?:number; referenceMember?:string;
 }) {
   const read = useImageReader(scope);
+  // Keep the renderer type stable across session refreshes. Otherwise React
+  // remounts an in-flight thumbnail and resets the user's tap to load it.
+  const components = useMemo<Components>(() => ({
+    img: ({ node, alt }) => {
+      const id = node?.properties.attachmentId;
+      return typeof id === 'string'
+        ? <Thumbnail id={id} read={read} alt={alt || '生成的图片'} />
+        : <span>{alt || '未附图片'}</span>;
+    },
+  }), [read]);
   return <ChatMarkdown text={text} scope={{seq:referenceSeq ?? scope.publicSeq, memberId:referenceMember}}
-    rehypePlugins={[() => (root: Root) => placeImages(root, new Set(attachmentIds))]}
-    components={{ img: ({ node, alt }) => {
-        const id = node?.properties.attachmentId;
-        return typeof id === 'string'
-          ? <Thumbnail id={id} read={read} alt={alt || '生成的图片'} />
-          : <span>{alt || '未附图片'}</span>;
-      } }} />;
+    rehypePlugins={[() => (root: Root) => placeImages(root, new Set(attachmentIds))]} components={components}/>;
 }

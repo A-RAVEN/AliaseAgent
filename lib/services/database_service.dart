@@ -20,7 +20,7 @@ class DatabaseService {
   /// `group_members.external_thread_id` / `group_members.external_last_seq`
   /// （外部 harness 的 native thread 与增量投递水位；NULL = 未启动过 / 内置）。
   /// v16 adds optional per-turn presentation order to messages.
-  static const _schemaVersion = 18;
+  static const _schemaVersion = 19;
   static Database? _db;
 
   /// Whether a database is currently open. Compaction-tree persistence
@@ -85,6 +85,11 @@ class DatabaseService {
         },
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
+        onOpen: (db) async {
+          // The runtime lock keeps this database exclusive to one core.
+          await db.update('send_receipts', {'status': 'interrupted'},
+              where: "status = 'accepted'");
+        },
         onDowngrade: (db, oldVersion, _) async {
           throw StateError('拒绝降级数据库 $path（版本 $oldVersion）');
         },
@@ -160,6 +165,22 @@ class DatabaseService {
     await _createSummaryNodes(db);
     await _createGroupMembers(db);
     await _createScenarioPromptLibrary(db);
+    await _createSendReceipts(db);
+  }
+
+  static Future<void> _createSendReceipts(Database db) async {
+    await db.execute("""
+      CREATE TABLE send_receipts (
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        client_send_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        user_seq INTEGER,
+        status TEXT NOT NULL,
+        result_json TEXT,
+        PRIMARY KEY(session_id, client_send_id)
+      )
+    """);
   }
 
   static Future<void> _createScenarioPromptLibrary(Database db) async {
@@ -456,6 +477,7 @@ class DatabaseService {
     }
     if (oldV < 17) await _createGroupActivities(db);
     if (oldV < 18) await _createScenarioPromptLibrary(db);
+    if (oldV < 19) await _createSendReceipts(db);
 
   }
 
