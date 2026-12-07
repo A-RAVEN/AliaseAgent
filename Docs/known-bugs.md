@@ -388,3 +388,5 @@ web 验证页里"很多 agent 回复直接不显示"，并出现大量空的 ASS
 **修复复验（2026-12-06）。** 本机 Codex CLI 在活跃线程上重新加载 MCP 配置后仍返回旧工具目录。现在成员角色变化时会重启该成员的 App Server，用原 thread ID 恢复，再检查客户端的实际工具目录。开发版三人群中，已执行过两条命令的 Codex 升任后首轮成功交卷，选中的网关成员实际计算并公开回复 4731。交还群主后，同一 Codex 成员记得先前的商为 41，并执行命令得到 43。两个复验群均保留在开发版。[验收记录与截图](../openspec/changes/archive/2026-12-06-show-group-member-tool-activity/acceptance.md)
 
 **已复现：群公开发言中的 Markdown 链接不能点击。** 计算员发出的「计算记录」以原始 Markdown 与完整路径显示，该气泡没有链接元素，加粗标记也按原文显示。`web/src/group/GroupView.tsx` 的公开消息气泡直接渲染纯文本。
+
+**开发版复验（2026-12-07）。** 网关与 Codex 的无图群发言现在使用同一个 Markdown 渲染器。带标题的新闻来源和本地文件均显示短标签，文件引用可在群聊右侧打开。复验覆盖成员视图和重开的历史消息。[群聊实测截图](../openspec/changes/archive/2026-12-07-add-chat-reference-preview/evidence/4.2-group-markdown.png)

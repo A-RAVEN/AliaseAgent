@@ -17,6 +17,7 @@
 // 点选目录：点「切换」→ `FolderPickerDialog` → 核心的 `workspace.listDirs` 列子目录 →
 // 「选择此目录」走 `onSetWorkspace`。组件仍是纯展示容器：路径与动作全由 App 注入，
 // 不传回调时不渲染该控件（既有注入式挂架与别的宿主不受影响）。
+import { ReferencePreview } from './ReferencePreview';
 import { useMemo, useRef, useState } from 'react';
 import { ReuseGeneratedImage } from './GeneratedImage';
 
@@ -185,7 +186,7 @@ export function ChatScreen({
   };
 
   return (
-    <div
+    <ReferencePreview sessionId={sessionId}><div
       className="flex h-full min-h-0 flex-col bg-bg text-fg"
       data-streaming={view.isStreaming ? 'true' : 'false'}
     >
@@ -367,6 +368,6 @@ export function ChatScreen({
           onClose={() => setPickerOpen(false)}
         />
       )}
-    </div>
+    </div></ReferencePreview>
   );
 }

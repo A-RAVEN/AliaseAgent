@@ -15,7 +15,7 @@ import { attachmentRowModel } from '../chat/attachments';
 import type { BrowserScreenshotParams } from '../browser/panel';
 import { avatarSizes, layoutConfig } from '../tokens';
 import type { AvatarData } from './Avatar';
-import { Markdown } from './Markdown';
+import { ChatMarkdown } from './ChatMarkdown';
 import { PublicImageMessage } from './GeneratedImage';
 import { MessageBubble } from './MessageBubble';
 import { ThinkingCard } from './ThinkingCard';
@@ -101,7 +101,7 @@ function MessageItem({
           avatarSize={avatarSizes.bubble}
           testId="user-message"
         >
-          <Markdown text={item.text ?? ''} />
+          <ChatMarkdown text={item.text ?? ''} scope={{seq: item.referenceSeq}} />
           {rowModel.thumbnails.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
               {rowModel.thumbnails.map((thumbnail) => (
@@ -140,8 +140,8 @@ function MessageItem({
         >
           {item.savedImages
             ? <PublicImageMessage text={item.text ?? ''} attachmentIds={item.savedImages.ids}
-                scope={{ sessionId: item.savedImages.sessionId }} />
-            : <Markdown text={item.text ?? ''} />}
+                referenceSeq={item.referenceSeq} scope={{ sessionId: item.savedImages.sessionId }} />
+            : <ChatMarkdown text={item.text ?? ''} scope={{seq:item.referenceSeq}} />}
         </MessageBubble>
       );
     case 'streaming':
@@ -152,7 +152,7 @@ function MessageItem({
           avatarSize={avatarSizes.bubble}
           testId="streaming-message"
         >
-          <Markdown text={item.text ?? ''} />
+          <ChatMarkdown text={item.text ?? ''} />
         </MessageBubble>
       );
     case 'tool-group': {

@@ -7,6 +7,8 @@
 //
 // 组件是**纯展示 + 动作**：数据由 App 注入（它在真实 WS 上拉 group.list /
 // message.query / group.view），动作直接走 `group.*` RPC 再让 App 重拉。
+import { ReferencePreview } from '../components/ReferencePreview';
+import { ChatMarkdown } from '../components/ChatMarkdown';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Settings } from 'lucide-react';
 
@@ -713,7 +715,7 @@ export function GroupView({
   }, [loadingEarlier, publicRows, tab]);
 
   return (
-    <div
+    <ReferencePreview sessionId={group.id} view={JSON.stringify([tab,selectedMemberId])}><div
       className="relative flex h-full min-h-0 flex-col bg-bg text-fg"
       data-testid="group-view"
       data-active-tab={tab}
@@ -990,10 +992,10 @@ export function GroupView({
                       testId={isUser ? 'timeline-user-message' : 'timeline-member-message'}
                       name={isUser ? null : item.authorName}
                     >
-                      {isUser || item.seq === null
-                        ? <div className="whitespace-pre-wrap text-sm">{item.content}</div>
+                      {isUser
+                        ? <ChatMarkdown text={item.content} scope={{seq: item.seq ?? undefined}} />
                         : <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []}
-                            scope={{ sessionId: group.id, publicSeq: item.seq }} />}
+                            scope={{ sessionId: group.id, publicSeq: item.seq ?? undefined }} />}
                     </MessageBubble>
                   </li>
                 );
@@ -1515,6 +1517,14 @@ export function GroupView({
 
         {tab === 'members' && selectedMember && (
           <>
+            {timeline.some(item => item.author === selectedMember.id && item.seq !== null) && (
+              <section className="mt-4 space-y-2" aria-label="公开发言">
+                <h2 className="text-xs font-semibold text-muted">公开发言</h2>
+                {timeline.filter(item => item.author === selectedMember.id && item.seq !== null)
+                  .map(item => <PublicImageMessage key={item.seq} text={item.content} attachmentIds={item.attachmentIds ?? []} referenceMember={selectedMember.id}
+                    scope={{ sessionId: group.id, publicSeq: item.seq! }} />)}
+              </section>
+            )}
             <section data-testid="member-context-section" className="mt-4">
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
                 真实上下文与占用
@@ -1584,7 +1594,7 @@ export function GroupView({
                       className="rounded-card border border-line/60 bg-surface px-3 py-2 text-xs text-muted"
                     >
                       {thinking.map((block) => <ThinkingCard key={block.index} thinking={block} />)}
-                      {hasContent && <div className="whitespace-pre-wrap">{content}</div>}
+                      {hasContent && <ChatMarkdown text={content} scope={{seq: seq ?? undefined, memberId: selectedMember.id}} />}
                       {tools.length > 0 && (
                         <div
                           data-testid="member-private-tools"
@@ -1646,6 +1656,6 @@ export function GroupView({
           onClose={() => setWorkspacePickerOpen(false)}
         />
       )}
-    </div>
+    </div></ReferencePreview>
   );
 }

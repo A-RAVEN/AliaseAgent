@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import ReactMarkdown from 'react-markdown';
+import { ChatMarkdown } from './ChatMarkdown';
 import type { Element, Root } from 'hast';
 import type { CoreClient } from '../protocol';
 import { toolImageDataUrl, type ToolImageResult } from '../chat/toolImage';
@@ -125,20 +125,16 @@ function placeImages(root: Root, allowed: ReadonlySet<string>) {
   }
 }
 
-export function PublicImageMessage({ text, attachmentIds, scope }: {
-  text: string; attachmentIds: readonly string[]; scope: ImageScope;
+export function PublicImageMessage({ text, attachmentIds, scope, referenceSeq, referenceMember }: {
+  text: string; attachmentIds: readonly string[]; scope: ImageScope; referenceSeq?:number; referenceMember?:string;
 }) {
   const read = useImageReader(scope);
-  if (!attachmentIds.length && !text.includes('attachment:')) {
-    return <div className="whitespace-pre-wrap text-sm">{text}</div>;
-  }
-  return <div className="markdown-body text-sm">
-    <ReactMarkdown rehypePlugins={[() => (root: Root) => placeImages(root, new Set(attachmentIds))]}
-      components={{ img: ({ node, alt }) => {
+  return <ChatMarkdown text={text} scope={{seq:referenceSeq ?? scope.publicSeq, memberId:referenceMember}}
+    rehypePlugins={[() => (root: Root) => placeImages(root, new Set(attachmentIds))]}
+    components={{ img: ({ node, alt }) => {
         const id = node?.properties.attachmentId;
         return typeof id === 'string'
           ? <Thumbnail id={id} read={read} alt={alt || '生成的图片'} />
           : <span>{alt || '未附图片'}</span>;
-      } }}>{text}</ReactMarkdown>
-  </div>;
+      } }} />;
 }

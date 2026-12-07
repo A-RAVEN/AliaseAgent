@@ -273,6 +273,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `profile.save` | `{avatarPath}` | `{profile}`；`avatarPath` **必填字符串**：`''` = 清除用户头像、非空 = 设为附件目录内真实存在的文件；省略 / null / 其它类型 ⇒ `-32602`；整份配置写回，不参与运行中 Agent 装配 |
 | `imageGeneration.setDefault` | `{target: {provider_id, model, source} 或 null}`；source 取 catalog/manual | `{target}`，保存下一次生图调用的全局默认 |
 | `generatedImage.read` | `{sessionId, attachmentId, memberId?, publicSeq?}` | 按会话、成员视图或公开消息读取生成图片，成员视图与公开消息参数互斥 |
+| `reference.preview` | `{sessionId, seq, target, memberId?}` | 按已保存消息中的引用读取工作区文件或该消息关联的受控附件。返回 `{path, kind, content, line, truncated}`。读取上限为 2 MiB，截断的 HTML 以源码展示。 |
 | `provider.probe` | `{providerName}` | 探测报告（新增/更新/移除/丢弃 + `discovered_at`），成功写回目录 |
 | `provider.probeFetch` | `{providerName?, baseUrl, apiKey}` | 探测结果，**只探测不写盘**（首启向导用） |
 | `template.list` | `{includeLocalCodex?}` | `{templates, tools, toolGroups, providers, defaultTools, thinkingEfforts, allowedModalities, effectiveNote, executionTargets, fields, localCodex?}` |

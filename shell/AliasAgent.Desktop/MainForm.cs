@@ -87,6 +87,18 @@ internal sealed class MainForm : Form
             showError: (title, detail, hint) => ShowErrorPage(title, detail, hint),
             logPath: () => ShellPaths.LogPath);
         core.ProcessFailed += OnProcessFailed;
+        core.NewWindowRequested += (_, e) =>
+        {
+            e.Handled = true;
+            if (!e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)
+                || !(uri.Scheme == "http" || uri.Scheme == "https")) return;
+            var frame = e.OriginalSourceFrameInfo;
+            if (frame == null || frame.FrameKind != CoreWebView2FrameKind.MainFrame
+                || !Uri.TryCreate(frame.Source, UriKind.Absolute, out var source)
+                || source.GetLeftPart(UriPartial.Authority) != new Uri(_url).GetLeftPart(UriPartial.Authority)) return;
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+            catch (Exception ex) { _log($"[shell] 无法打开默认浏览器：{ex.Message}"); }
+        };
         core.Navigate(_url);
         _log($"[shell] 窗口已导航到 {_url}");
         return true;

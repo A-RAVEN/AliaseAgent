@@ -1,5 +1,27 @@
 @import "tailwindcss";
 
+.chat-markdown { min-width: 0; overflow-wrap: anywhere; }
+.file-reference { display: inline; color: var(--color-accent, #62b7ff); cursor: pointer; text-align: start; }
+.file-reference:hover, .chat-markdown a:hover { text-decoration: underline; }
+.file-reference svg { display: inline-block; vertical-align: -.13em; margin-inline-end: .25em; }
+.file-reference:disabled { opacity: .75; cursor: default; }
+.reference-layout { position: relative; display: flex; min-height: 0; height: 100%; width: 100%; flex: 1; }
+.reference-layout > :first-child { flex: 1; min-width: 0; }
+.reference-preview { position: relative; z-index: 45; flex: none; width: min(42rem, 44%); background: var(--color-surface); color: var(--color-fg); border-left: 1px solid var(--color-line); display: flex; flex-direction: column; }
+.reference-preview header { display: flex; align-items: center; gap: .65rem; padding: .85rem 1rem; border-bottom: 1px solid var(--color-line); }
+.reference-preview header strong { flex: 1; overflow-wrap: anywhere; }
+.reference-preview header button { padding: .4rem; cursor: pointer; }
+.reference-path { font-size: .8rem; padding: .55rem 1rem; border-bottom: 1px solid var(--color-line); color: var(--color-muted); overflow-wrap: anywhere; }
+.reference-path button svg { display: inline; }
+.reference-content { min-height: 0; flex: 1; overflow: auto; }
+.reference-code { font: .82rem/22px monospace; height: 100%; overflow: auto; }
+.code-line { position: absolute; top: 0; left: 0; white-space: pre; width: max-content; min-width: 100%; }
+.reference-code div[data-selected=true] { background: #4687a844; }
+.reference-code div span { display: inline-block; color: var(--color-muted); width: 5ch; margin-right: 2ch; user-select: none; text-align: right; }
+.preview-html { display: block; width: 100%; height: 100%; border: 0; background: white; }
+@media(min-width: 961px) { .reference-layout[data-preview-open=true] #group-members { display: none; } }
+@media(max-width: 960px) { .reference-preview { position: fixed; inset: 0; width: 100%; } }
+
 /* 显式声明扫描范围：生产构建（vite root=web）靠自动探测也能扫到 src，但 harness
    构建的 vite root 是 `test/harness`，自动探测不到 `src/components` —— 不写这一行，
    布局测试量到的会是"没有 Tailwind 工具类"的裸元素高度（实测 36px 而不是 24px）。 */

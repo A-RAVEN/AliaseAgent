@@ -1,0 +1,78 @@
+import { createContext, useContext, type ReactNode } from 'react';
+import ReactMarkdown, { type Options } from 'react-markdown';
+import { FileText } from 'lucide-react';
+import type { Root, RootContent, PhrasingContent } from 'mdast';
+
+export type ReferenceScope = { seq?: number; memberId?: string };
+export const OpenReference = createContext<((target: string, scope: ReferenceScope, anchor: HTMLElement) => void) | null>(null);
+
+// A segment cannot consume a separator. This keeps long prose and paths linear.
+const candidates = /https?:\/\/[^\s<>，。；！？、）】]+|(?:[a-z]:[\\/]|\.{0,2}[\\/]|[\p{L}\p{N}_-]+[\\/])(?:[^\s\\/<>|"'()?，。；！？、]+[\\/])*[^\s<>|"'()?，。；！？、\\/]+\.[a-z\d]+(?::\d+|#L\d+)?/giu;
+
+function detectBareReferences(tree: Root, source: string) {
+  function visit(parent: { children: RootContent[] }) {
+    parent.children = parent.children.flatMap((node): RootContent[] => {
+      if (node.type !== 'text') {
+        if ('children' in node && !['link', 'linkReference', 'code', 'inlineCode'].includes(node.type)) visit(node);
+        return [node];
+      }
+      const result: PhrasingContent[] = [];
+      let index = 0;
+      const raw = source.slice(node.position?.start.offset, node.position?.end.offset);
+      const escapedLinks = [...raw.matchAll(/\\\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+)\)/g)];
+      let rawIndex = 0;
+      for (const match of node.value.matchAll(candidates)) {
+        const at = match.index!;
+        const rawAt = raw.indexOf(match[0], rawIndex);
+        if (rawAt >= 0) rawIndex = rawAt + match[0].length;
+        if ((at && /[\p{L}\p{N}_:\\/.&%~-]/u.test(node.value[at - 1])) ||
+            (rawAt > 0 && raw[rawAt - 1] === '\\') ||
+            escapedLinks.some(escape => rawAt >= escape.index! && rawAt < escape.index! + escape[0].length)) continue;
+        let url = match[0].replace(/[.,;!?，。；！？、）】]+$/u, '');
+        if (/^https?:/i.test(url)) {
+          url = url.split(/[，。；！？、）】]/u)[0];
+          while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1);
+        }
+        result.push({type:'text', value:node.value.slice(index, at)},
+          {type:'link', url, children:[{type:'text', value:url}]});
+        index = at + url.length;
+      }
+      if (!index) return [node];
+      result.push({type:'text', value:node.value.slice(index)});
+      return result;
+    });
+  }
+  visit(tree);
+}
+
+function decode(value: string) {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+function label(children: ReactNode, href: string, fallback: string) {
+  const value = Array.isArray(children) && children.length === 1 ? children[0] : children;
+  return typeof value === 'string' && decode(value).replaceAll('\\', '/') === decode(href).replaceAll('\\', '/') ? fallback : children;
+}
+export function ChatMarkdown({text, scope = {}, components, rehypePlugins}: {
+  text: string; scope?: ReferenceScope; components?: Options['components']; rehypePlugins?: Options['rehypePlugins'];
+}) {
+  const open = useContext(OpenReference);
+  return <div className="markdown-body chat-markdown"><ReactMarkdown
+    remarkPlugins={[() => (tree: Root) => detectBareReferences(tree, text)]}
+    rehypePlugins={rehypePlugins} urlTransform={(url, key) => key === 'href' ? url : ''}
+    components={{img: ({alt}) => <span>{alt}</span>, ...components,
+      a: ({href = '', children}) => {
+        if (/^https?:\/\//i.test(href)) {
+          try {
+            const url = new URL(href);
+            return <a href={url.href} target="_blank" rel="noopener noreferrer" title={href}>{label(children, href, url.host)}</a>;
+          } catch { return <>{children}</>; }
+        }
+        const path = decode(href).replaceAll('\\', '/');
+        const filePath = path.replace(/(\.[\w-]+)(?::|#L)[1-9]\d*$/, '$1');
+        if (!path || path.startsWith('#') || path.startsWith('//') ||
+            (/^[a-z][\w+.-]*:/i.test(filePath) && !/^[a-z]:\//i.test(filePath))) return <>{children}</>;
+        return <button className="file-reference" type="button" title={scope.seq == null ? '消息保存后可预览 · ' + path : path}
+          disabled={!open || scope.seq == null} onClick={e => open?.(href, scope, e.currentTarget)}>
+          <FileText size={14} aria-hidden="true"/>{label(children, href, path.split('/').at(-1) || path)}</button>;
+      }}}>{text}</ReactMarkdown></div>;
+}

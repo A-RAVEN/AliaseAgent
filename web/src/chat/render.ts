@@ -22,6 +22,7 @@ export type ChatItemKind =
   | 'indicator';
 
 export interface ChatItem {
+  referenceSeq?: number;
   savedImages?: { sessionId: string; ids: string[] };
   /** 稳定 key（React list 用；展开状态也按它持有）。 */
   key: string;
@@ -63,7 +64,7 @@ interface TurnDraft {
   key: string;
   user: NormalizedMessage | null;
   legacy: (ChatItem | string)[];
-  parts: Map<string, { part: DisplayPart; live: boolean; savedImages?: ChatItem['savedImages'] }>;
+  parts: Map<string, { part: DisplayPart; live: boolean; referenceSeq?: number; savedImages?: ChatItem['savedImages'] }>;
   tools: Map<string, ToolCardModel>;
 }
 
@@ -87,6 +88,7 @@ function addMessageBody(turn: TurnDraft, message: NormalizedMessage, savedImages
   }
   if (message.content.trim().length > 0) {
     turn.legacy.push({ key: `assistant:${message.id}`, kind: 'assistant', text: message.content,
+      ...(message.seq != null && {referenceSeq: message.seq}),
       ...(savedImages && { savedImages }) });
   }
 }
@@ -119,7 +121,7 @@ function groupTurns(view: ChatView): TurnDraft[] {
         owners.set(part.turnId, current);
         const ids = part.kind === 'text'
           ? savedImages?.ids.filter(id => part.text.includes('(attachment:' + id + ')')) : undefined;
-        current.parts.set(displayPartKey(part), { part, live: false,
+        current.parts.set(displayPartKey(part), { part, live: false, ...(raw.seq != null && {referenceSeq: raw.seq}),
           ...(savedImages && ids?.length && { savedImages: { ...savedImages, ids } }) });
       }
     } else {
@@ -200,7 +202,7 @@ function orderedTurnItems(turn: TurnDraft, streamingText: string, running: boole
     if (typeof item === 'string') addTool(item);
     else addBody(item);
   }
-  for (const { part, live, savedImages } of parts) {
+  for (const { part, live, savedImages, referenceSeq } of parts) {
     if (part.kind === 'tool') {
       addTool(part.toolId);
       continue;
@@ -210,6 +212,7 @@ function orderedTurnItems(turn: TurnDraft, streamingText: string, running: boole
     addBody(part.kind === 'thinking'
       ? { key, kind: 'thinking', thinking: { text: part.text, index: part.index ?? 0, signature: part.signature } }
       : { key, kind: live ? 'streaming' : 'assistant', text: part.text,
+          ...(referenceSeq != null && {referenceSeq}),
           ...(savedImages && { savedImages }) });
   }
   if (streamingText.trim()) addBody({ key: 'streaming', kind: 'streaming', text: streamingText });
@@ -239,6 +242,7 @@ export function renderMessages(view: ChatView): ChatItem[] {
         key: `user:${turn.user.id}`,
         kind: 'user',
         text: turn.user.content,
+        ...(turn.user.seq != null && {referenceSeq: turn.user.seq}),
         attachments: turn.user.attachments,
       });
     }

@@ -70,6 +70,7 @@ import 'core_lock.dart';
 import 'core_health.dart';
 import 'event_serialization.dart';
 import 'json_rpc.dart';
+import 'reference_preview.dart';
 import 'model_stall_watch.dart';
 
 import 'core_protocol.dart';
@@ -666,6 +667,7 @@ class HeadlessCore {
       'attachment.upload': _handleAttachmentUpload,
       'attachment.read': _handleAttachmentRead,
       'generatedImage.read': _handleGeneratedImageRead,
+      'reference.preview': _handleReferencePreview,
       'group.create': _handleGroupCreate,
       'group.update': _handleGroupUpdate,
       'group.chain': _handleGroupChain,
@@ -2007,6 +2009,46 @@ class HeadlessCore {
   // ---------------------------------------------------------------------------
   // 附件（change `web-management-ui` 任务 2.1 / design D12）
   // ---------------------------------------------------------------------------
+
+  Future<Map<String, dynamic>> _handleReferencePreview(
+      Map<String, dynamic> params) async {
+    final sessionId = _requireString(params, 'sessionId');
+    final target = _requireString(params, 'target');
+    final seq = params['seq'];
+    final member = params['memberId'];
+    final session = await sessionRepo.get(sessionId);
+    if (session == null ||
+        seq is! int ||
+        seq < 1 ||
+        (member != null && (member is! String || !session.isGroup))) {
+      throw const JsonRpcException(
+          JsonRpcErrorCode.invalidParams, '找不到当前视图中的文件引用');
+    }
+    if (member is String) {
+      try {
+        await groups.requireMember(sessionId, member);
+      } on GroupException catch (error) {
+        throw _groupError(error);
+      }
+    }
+    final rows = await messageRepo.queryRawInRange(sessionId, seq, seq);
+    final message = rows.map(Message.fromRow).where((m) {
+      if (m.seq != seq || (m.role != 'assistant' && m.role != 'user')) {
+        return false;
+      }
+      return member == null
+          ? !m.isPrivate
+          : m.role == 'assistant' && m.author == member;
+    }).firstOrNull;
+    if (message == null || !messageReferencesFile(message, target)) {
+      throw const JsonRpcException(
+          JsonRpcErrorCode.invalidParams, '文件引用不属于当前消息');
+    }
+    final workspace = await _effectiveWorkspaceSetting(session) ??
+        ConfigService.workspaceDir;
+    return readReferenceFile(
+        target, workspace, attachmentsDir, message.attachments);
+  }
 
   Future<(String, String?, String)> _resolveGeneratedImageScope(
       Map<String, dynamic> params) async {

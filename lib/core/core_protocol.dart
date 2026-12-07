@@ -51,6 +51,7 @@ const List<String> kCoreRpcMethodNames = <String>[
   'attachment.upload',
   'attachment.read',
   'generatedImage.read',
+  'reference.preview',
   // 群聊（change `agent-group-chat` §7；change `group-reactive-mode` 加 `group.update`
   // 与 `group.chain`；change `custom-workspace` 加 `group.setWorkspace`）：
   // 十一个方法，实现与清单必须一致。
