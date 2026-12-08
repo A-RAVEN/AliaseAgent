@@ -40,6 +40,7 @@ import { ChatScreen } from './components/ChatScreen';
 import { ChatShell } from './components/ChatShell';
 import { PhoneNavigation, usePhoneNavigation } from './layout/phoneNavigation';
 import { GlobalSettingsMenu } from './components/GlobalSettingsMenu';
+import { MobileAccess } from './components/MobileAccess';
 import { GeneratedImageClient, ReadChatAttachment } from './components/GeneratedImage';
 import { isPhoneViewport } from './layout/phone';
 import { SessionList } from './components/SessionList';
@@ -94,10 +95,19 @@ function newestPersistedSeq(messages: ChatView['messages']): number | undefined 
   return undefined;
 }
 
-const coreWsUrl: string =
+const remoteMobile = !!document.querySelector('meta[name="aliasagent-mobile-access"]');
+async function renewMobile() {
+  const result = await fetch('/pair/renew', { method:'POST', cache:'no-store' });
+  if (result.status === 401 || result.status === 403) {
+    location.replace('/pair');
+    throw new Error('设备需要重新配对');
+  }
+  if (!result.ok) throw new Error('移动访问暂时不可用');
+}
+const coreWsUrl: string = remoteMobile ? `wss://${location.host}/ws` :
   (import.meta.env.VITE_CORE_WS as string | undefined) ??
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-type CoreIdentity = { profile?: string; dataRoot?: string };
+type CoreIdentity = { profile?: string; dataRoot?: string; sessionListEvents?: boolean };
 
 function createChatStorage(client: RpcClient, scope: string | undefined, isVerified: () => boolean) {
   const request = <T,>(method: string, params?: Record<string, unknown>): Promise<T> =>
@@ -151,7 +161,8 @@ function GroupLoading({ error }: { error: string | null }) {
 
 export default function App() {
   // 重连/心跳四参数来自 tokens（可配、有文档键表），不在这里写数字。
-  const client = useMemo(() => new RpcClient({ config: layoutConfig }), []);
+  const client = useMemo(() => new RpcClient({ config: layoutConfig, beforeConnect: remoteMobile ? renewMobile : undefined }), []);
+  const [mobileAccess,setMobileAccess] = useState(!remoteMobile && location.pathname === '/mobile-access');
   const [storage, setStorage] = useState(() => createChatStorage(client, undefined, () => false));
   const knownStorage = useRef<typeof storage | null>(null);
   const verifiedStorage = useRef<typeof storage | null>(null);
@@ -163,6 +174,7 @@ export default function App() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [creatingSession, setCreatingSession] = useState(false);
   const creatingSessionRef = useRef(false);
+  const hasSessionListEvents = useRef(false);
   const [view, setView] = useState<ChatView>(emptyChatView);
   const [earlierCursor, setEarlierCursor] = useState<number | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -756,13 +768,32 @@ export default function App() {
     }
   }, [client]);
 
+  const reloadSessions = useCallback(async (): Promise<Session[]> => {
+    const scope = verifiedStorage.current;
+    const result = await client.request<{ sessions: Session[] }>('session.list');
+    if (scope && verifiedStorage.current === scope) {
+      setSessions(result.sessions);
+      if (result.sessions.length && !currentSessionIdRef.current) setNotice(null);
+    }
+    return result.sessions;
+  }, [client]);
+
   const onEvent = useCallback((event: AgentEvent) => {
     const data = event.data ?? {};
     if (event.type === 'user.message' || event.type === 'turn.completed' ||
         event.type === 'turn.failed' || (event.type === 'agent.streaming' && !data.streaming)) {
       void verifiedStorage.current?.sends.reconcile();
     }
-    if (event.sessionId !== currentSessionIdRef.current) return;
+    if (event.type === 'session.list.changed') {
+      const scope = verifiedStorage.current;
+      void reloadSessions().then((rows) => {
+        if (data.deleted === true && scope === verifiedStorage.current &&
+            currentSessionIdRef.current === event.sessionId) {
+          void activateSession(rows[0] ?? null);
+        }
+      }).catch(() => undefined);
+      return;
+    }
     // 标题事件同时更新列表与当前群摘要（change `group-chat-layout` D2）：群的
     // 第一条用户消息自动命名也走这条，群主区标题不许停在旧值。
     if (event.type === 'session.title') {
@@ -777,6 +808,7 @@ export default function App() {
       );
       return;
     }
+    if (event.sessionId !== currentSessionIdRef.current) return;
     // 组事件按 payload（groupId/memberId）归位：消息类事件到达时重拉组数据，
     // 不依赖 DOM 选中的标签（design D11 的 payload 判据）。
     if (event.groupId && event.groupId === currentSessionIdRef.current) {
@@ -819,6 +851,7 @@ export default function App() {
         return;
       }
       if (
+        event.type === 'group.settings.changed' ||
         event.type === 'user.message' ||
         event.type === 'assistant.message' ||
         event.type === 'turn.completed'
@@ -862,7 +895,7 @@ export default function App() {
         // 未消费的事件（元数据等）忽略；事件本身仍在通道里可见。
         break;
     }
-  }, []);
+  }, [reloadSessions, activateSession, loadGroup]);
 
   /**
    * 重连成功后补状态（design D12）：重拉会话列表 + 尾锚页，并按 id 合并进现有消息
@@ -884,6 +917,10 @@ export default function App() {
       // 组会话：重拉组数据恢复 `busy` / `runningMemberId`（本地 `sending` 与
       // `streamingMembers` 在断线时都丢了，取消按钮靠核心的只读状态恢复可用）。
       const current = sessionsResult.sessions.find((session) => session.id === sessionId);
+      if (!current) {
+        await activateSession(sessionsResult.sessions[0] ?? null);
+        return;
+      }
       await verified.sends.reconcile();
       if (!isCurrent()) return;
       if (current?.kind === 'group') {
@@ -921,7 +958,7 @@ export default function App() {
     } catch (refreshError: unknown) {
       if (isCurrent()) setError(errorText(refreshError));
     }
-  }, [client, loadGroup]);
+  }, [client, loadGroup, activateSession]);
 
   useEffect(() => {
     let connectionGeneration = 0;
@@ -933,6 +970,7 @@ export default function App() {
         if (!errorText(error).startsWith('[-32601]')) throw error;
       }
       if (generation !== connectionGeneration) return;
+      hasSessionListEvents.current = identity?.sessionListEvents === true;
       const scope = coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
       const previous = knownStorage.current;
       const sameCore = previous !== null && previous.scope === scope;
@@ -1164,12 +1202,6 @@ export default function App() {
   // change `group-chat-layout` D2/D8：按 kind 删除、删除后按 kind 激活）
   // ---------------------------------------------------------------------------
 
-  const reloadSessions = useCallback(async (): Promise<Session[]> => {
-    const result = await client.request<{ sessions: Session[] }>('session.list');
-    setSessions(result.sessions);
-    return result.sessions;
-  }, [client]);
-
   // Changes made by another client can appear in the sidebar without reopening
   // the current conversation or resetting its composer.
   useEffect(() => {
@@ -1179,7 +1211,16 @@ export default function App() {
       void loadTemplates(true);
     };
     window.addEventListener('focus', refreshLists);
-    return () => window.removeEventListener('focus', refreshLists);
+    // A desktop core may serve updated web assets before its next restart.
+    const timer = !remoteMobile && !hasSessionListEvents.current
+      ? window.setInterval(() => {
+          if (document.visibilityState === 'visible') void reloadSessions().catch(() => undefined);
+        }, 5000)
+      : undefined;
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshLists);
+    };
   }, [status, reloadSessions, loadTemplates]);
 
   const createSession = async (params: Record<string, unknown> = {}, configured = false) => {
@@ -1453,7 +1494,7 @@ export default function App() {
           currentSessionId={currentSessionId}
           onSelect={(sessionId) => void selectSession(sessionId)}
           onCreate={() => void createSession()}
-          onConfigureCreate={() => openPanel('configure-create')}
+          onConfigureCreate={remoteMobile ? undefined : () => openPanel('configure-create')}
           onCreateGroup={() => void createGroup()}
           onRename={(sessionId, title) => void renameSession(sessionId, title)}
           onDelete={(session) => void deleteSession(session)}
@@ -1464,11 +1505,11 @@ export default function App() {
         <>
           {/* 管理入口收归左栏底部（change `global-settings-menu` D1/D5）：菜单在用户头像块
               之上，<aside> 常驻 ⇒ 单聊 / 群聊 / 空选中都能开管理页。 */}
-          <GlobalSettingsMenu
+          {!remoteMobile && <><button className="w-full px-3 py-2 text-left text-sm text-muted hover:text-fg" onClick={()=>setMobileAccess(true)}>移动访问</button><GlobalSettingsMenu
             onOpenProviders={() => openPanel('providers')}
             onOpenTemplates={() => openPanel('templates')}
-          />
-          <UserAvatarBlock
+          /></>}
+          {!remoteMobile && <UserAvatarBlock
             client={client}
             profile={profile}
             avatar={userAvatar}
@@ -1480,11 +1521,11 @@ export default function App() {
               if (next.avatarPath !== null) void resolveAttachments([next.avatarPath]);
             }}
             onRetry={() => void loadProfile()}
-          />
+          />}
         </>
       }
       overlay={
-        panel === 'configure-create' ? (
+        mobileAccess ? <MobileAccess onClose={()=>setMobileAccess(false)}/> : panel === 'configure-create' ? (
           <ConfiguredCreation client={client} templates={templateSummaries}
             onClose={closePanel}
             onCreate={(kind, params) => kind === 'single' ? createSession(params, true) : createGroup(params, true)} />
@@ -1516,6 +1557,7 @@ export default function App() {
       {mode === 'group' ? (
         groupSummary !== null && groupFirstPageReady ? (
           <GroupView
+            remoteMobile={remoteMobile}
             // 换群重置由 `groupFirstPageReady` 门保证：`activateSession` 会先把它置假，
             // 主区经 GroupLoading 卸载再重挂（R.8：`key` 是冗余的，且不是重放修复手段）。
             client={client}
@@ -1560,9 +1602,10 @@ export default function App() {
         )
       ) : (
         <ChatScreen
+          allowRawContext={!remoteMobile || !snapshot?.detailSessionId}
           status={status}
           sessionTitle={currentSession?.title ?? null}
-          savedPrompt={mode === 'chat' && currentSessionId !== null
+          savedPrompt={!remoteMobile && mode === 'chat' && currentSessionId !== null
             ? <SavedPrompt key={currentSessionId} client={client} sessionId={currentSessionId} />
             : null}
           sessionSelected={mode === 'chat'}
@@ -1604,8 +1647,8 @@ export default function App() {
           // 工作路径（change `custom-workspace` D8）：路径来自 session.list 的
           // `workspace`（null = 用缺省）；保存走 session.setWorkspace。
           workspace={currentSession?.workspace ?? null}
-          onSetWorkspace={setSessionWorkspace}
-          onListWorkspaceDirs={listWorkspaceDirs}
+          onSetWorkspace={remoteMobile ? undefined : setSessionWorkspace}
+          onListWorkspaceDirs={remoteMobile ? undefined : listWorkspaceDirs}
           // 浏览器「看页面」（change `browser-headless-panel` 6.3）：RPC + 配置间隔。
           browserScreenshot={requestBrowserScreenshot}
           browserScreenshotIntervalMs={browserScreenshotIntervalMs}

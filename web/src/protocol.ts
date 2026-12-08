@@ -305,6 +305,7 @@ type Pending = {
 };
 
 export interface RpcClientOptions {
+  beforeConnect?: () => Promise<void>;
   /** 重连/心跳参数（默认取 tokens 的 `layoutConfig`，测试可注入小值）。 */
   config?: LayoutConfig;
   /** WebSocket 构造（默认浏览器全局；vitest 里注入 `ws` 的实现）。 */
@@ -326,12 +327,14 @@ export class RpcClient {
   }
 
   constructor(options: RpcClientOptions = {}) {
+    this.beforeConnect = options.beforeConnect;
     this.config = options.config ?? layoutConfig;
     this.createSocket =
       options.webSocketFactory ?? ((url: string) => new WebSocket(url));
   }
 
   private readonly config: LayoutConfig;
+  private readonly beforeConnect?: () => Promise<void>;
   private readonly createSocket: (url: string) => WebSocket;
   private viewport?: MediaQueryList;
   private readonly viewportChanged = (event: MediaQueryListEvent) => {
@@ -433,7 +436,12 @@ export class RpcClient {
   // 连接 / 重连
   // -------------------------------------------------------------------------
 
-  private openSocket(): Promise<void> {
+  private async openSocket(): Promise<void> {
+    if (this.beforeConnect) {
+      try { await this.beforeConnect(); }
+      catch (error) { this.scheduleReconnect(); throw error; }
+      if (this.closedByUser) return;
+    }
     const url = this.url;
     if (!url) return Promise.reject(new Error('没有 WebSocket 地址'));
     return new Promise((resolve, reject) => {

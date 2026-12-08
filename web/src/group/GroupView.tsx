@@ -106,6 +106,7 @@ export interface GroupComposerDraft { text: string; speaker: string }
 const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
 
 export interface GroupViewProps {
+  remoteMobile?: boolean;
   sendTracker?: SendTracker;
   sendBlocked?: boolean;
   sendProgress?: React.ReactNode;
@@ -154,6 +155,7 @@ export interface GroupViewProps {
 }
 
 export function GroupView({
+  remoteMobile = false,
   client,
   group,
   members,
@@ -336,7 +338,11 @@ export function GroupView({
   // 目录）。确认走 `group.setWorkspace`，成功后重拉组数据；失败把可归因文本交回框内
   // （框不关、已保存路径不变）。
   const listWorkspaceDirs = async (path: string | null): Promise<WorkspaceDirsResult> =>
-    client.request<WorkspaceDirsResult>('workspace.listDirs', workspaceDirsParams(path));
+    remoteMobile
+      ? client.request<WorkspaceDirsResult>('group.workspaceDirectories', {
+          groupId: group.id, ...workspaceDirsParams(path),
+        })
+      : client.request<WorkspaceDirsResult>('workspace.listDirs', workspaceDirsParams(path));
 
   const applyWorkspace = async (path: string): Promise<string | null> => {
     try {
@@ -1328,6 +1334,18 @@ export function GroupView({
               关闭
             </button>
           </div>
+          <label className="mb-2 flex items-center gap-3 text-sm">
+            群主
+            <select aria-label="群主" data-testid="group-owner-select" value={group.ownerMemberId ?? ''}
+              disabled={savingOwner || ownerControlState.setOwnerDisabled}
+              title={ownerControlState.reason ?? undefined}
+              onChange={event => void applyOwner(event.target.value || null)}
+              className="min-h-10 min-w-0 flex-1 rounded-card border border-line bg-bg px-2">
+              <option value="">未指定</option>
+              {activeMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+            </select>
+          </label>
+          {ownerControlState.reason && <p className="mb-2 text-xs text-muted">{ownerControlState.reason}</p>}
           <ul className="space-y-2" data-testid="group-members-list">
             {members.map((member) => {
               const runState = memberRunState({
@@ -1417,7 +1435,7 @@ export function GroupView({
                     {!memberIsExternal(member) && (
                       <MemberRing memberId={member.id} snapshot={snapshots[member.id]} />
                     )}
-                    <button
+                    {!remoteMobile && <button
                       type="button"
                       data-testid={`member-edit-${member.id}`}
                       aria-expanded={editing === member.id}
@@ -1428,7 +1446,7 @@ export function GroupView({
                       aria-label={`${member.name}的成员设置`}
                     >
                       <Settings size={16} aria-hidden="true" />
-                    </button>
+                    </button>}
                   </div>
                   {editing === member.id && (
                     <div

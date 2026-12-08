@@ -43,6 +43,7 @@ import { MessageList } from './MessageList';
 import { RealContextView } from './RealContextView';
 
 export interface ChatScreenProps {
+  allowRawContext?: boolean;
   sendProgress?: React.ReactNode;
   sendBlocked?: boolean;
   draftStore?: DraftStore<Draft>;
@@ -146,6 +147,7 @@ export function ChatScreen({
   notice,
   skillFailures,
   snapshot,
+  allowRawContext = true,
   metering,
   onSend,
   sessionId = null,
@@ -178,7 +180,10 @@ export function ChatScreen({
 }: ChatScreenProps) {
   const navigation = usePhonePages();
   const items = useMemo(() => renderMessages(view), [view]);
-  const [showRealContext, setShowRealContext] = useState(false);
+  const contextPage = `single-context:${sessionId}`;
+  const phone = navigation?.phone === true;
+  const viewingContext = phone && snapshot !== null && navigation.top === contextPage;
+  const contextButton = useRef<HTMLButtonElement>(null);
   const imageDraftRef = useRef<((name: string, url: string) => void) | null>(null);
   // 「看页面」浮窗的归属参数（null = 浮窗关闭）：只属本组件，不上升。
   const [browserPanel, setBrowserPanel] = useState<BrowserScreenshotParams | null>(null);
@@ -214,10 +219,10 @@ export function ChatScreen({
 
   return (
     <ReferencePreview sessionId={sessionId}><div
-      className="flex h-full min-h-0 flex-col bg-bg text-fg"
+      className="relative flex h-full min-h-0 flex-col bg-bg text-fg"
       data-streaming={view.isStreaming ? 'true' : 'false'}
     >
-      <header className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
+      <header inert={viewingContext} className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
         {/* min-w-0 + flex-1：让标题列真的被约束住，truncate 才有东西可截 ——
             只写 min-w-0 时这一列按内容宽度撑开（实测 118 字符标题把 <p> 撑到 1054px，
             design_audit 判「单行 176 字符」）。 */}
@@ -255,7 +260,17 @@ export function ChatScreen({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-3 text-xs text-muted">
-          {metering && (
+          {phone && snapshot && (
+            <button type="button" ref={contextButton} data-testid="phone-context-button"
+              className="min-h-11 rounded-card px-2 text-xs text-accent"
+              aria-label="查看上下文用量"
+              onClick={() => navigation.open({ name: contextPage,
+                leave: () => requestAnimationFrame(() => contextButton.current?.focus({ preventScroll: true })),
+              })}>
+              上下文
+            </button>
+          )}
+          {!phone && metering && (
             <span>
               in {String(metering.input_tokens ?? 0)} / out{' '}
               {String(metering.output_tokens ?? 0)} tokens
@@ -266,7 +281,7 @@ export function ChatScreen({
       </header>
 
       {/* R.6：主地标由 `ChatShell` 的 <main> 提供，这里不再写第二个 main。 */}
-      <section className="flex min-h-0 flex-1 flex-col">
+      <section inert={viewingContext} className="flex min-h-0 flex-1 flex-col">
         {error && (
           <div
             data-testid="error-banner"
@@ -322,37 +337,7 @@ export function ChatScreen({
           </div>
         )}
 
-        {snapshot && (
-          <section
-            data-testid="context-snapshot"
-            className="border-t border-line px-4 py-2 text-xs text-muted"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span>
-                上下文窗口 {snapshot.windowTokens} tokens · 模板 {snapshot.agentType} · 合计{' '}
-                {snapshot.breakdown?.usedTokens ?? 0}
-              </span>
-              <button
-                type="button"
-                data-testid="toggle-real-context"
-                onClick={() => setShowRealContext((previous) => !previous)}
-                className="rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
-              >
-                {showRealContext ? '收起真实上下文' : '真实上下文'}
-              </button>
-            </div>
-            {snapshot.breakdown ? (
-              <div className="mt-2">
-                <ContextRing breakdown={snapshot.breakdown} />
-              </div>
-            ) : (
-              <p data-testid="no-breakdown" className="mt-1 text-warn">
-                本次快照没有占用拆分数据：不渲染占用环（不静默当成 0）。
-              </p>
-            )}
-            {showRealContext && <RealContextView snapshot={snapshot} />}
-          </section>
-        )}
+        {!phone && snapshot && <SnapshotPanel key={sessionId} snapshot={snapshot} allowRawContext={allowRawContext} />}
 
         {sendProgress}
         <Composer
@@ -379,6 +364,16 @@ export function ChatScreen({
         />
       </section>
 
+      {viewingContext && snapshot && (
+        <section aria-label="上下文用量" className="absolute inset-0 overflow-auto bg-bg">
+          <h2 tabIndex={-1} ref={focusContextHeading} className="px-4 py-3 font-semibold">上下文用量</h2>
+          <SnapshotPanel snapshot={snapshot} allowRawContext={allowRawContext} />
+          {metering && <p className="px-4 py-2 text-xs text-muted">
+            本轮输入 {String(metering.input_tokens ?? 0)} tokens · 输出 {String(metering.output_tokens ?? 0)} tokens
+          </p>}
+        </section>
+      )}
+
       {/* 浏览器「看页面」应用内浮窗（change `browser-headless-panel` 6.3）：不是 OS
           小窗；关掉只停轮询，浏览器后台继续。 */}
       {browserPanel !== null && browserScreenshot !== undefined && (
@@ -404,5 +399,45 @@ export function ChatScreen({
         />
       )}
     </div></ReferencePreview>
+  );
+}
+
+
+function focusContextHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus({ preventScroll: true });
+}
+
+function SnapshotPanel({ snapshot, allowRawContext }: { snapshot: SnapshotEventData; allowRawContext: boolean }) {
+  const [showRealContext, setShowRealContext] = useState(false);
+  return (
+    <section
+      data-testid="context-snapshot"
+      className="border-t border-line px-4 py-2 text-xs text-muted"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span>
+          上下文窗口 {snapshot.windowTokens} tokens · 模板 {snapshot.agentType} · 合计{' '}
+          {snapshot.breakdown?.usedTokens ?? '未知'}
+        </span>
+        {allowRawContext && <button
+          type="button"
+          data-testid="toggle-real-context"
+          onClick={() => setShowRealContext((previous) => !previous)}
+          className="rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
+        >
+          {showRealContext ? '收起真实上下文' : '真实上下文'}
+        </button>}
+      </div>
+      {snapshot.breakdown ? (
+        <div className="mt-2">
+          <ContextRing breakdown={snapshot.breakdown} />
+        </div>
+      ) : (
+        <p data-testid="no-breakdown" className="mt-1 text-warn">
+          本次快照没有占用拆分数据：不渲染占用环（不静默当成 0）。
+        </p>
+      )}
+      {showRealContext && <RealContextView snapshot={snapshot} />}
+    </section>
   );
 }

@@ -73,6 +73,8 @@ import 'compact_chat.dart';
 import 'core_health.dart';
 import 'event_serialization.dart';
 import 'json_rpc.dart';
+import 'mobile_gateway.dart';
+import 'mobile_tunnel.dart';
 import 'prompt_library_rpc.dart';
 import 'reference_preview.dart';
 import 'model_stall_watch.dart';
@@ -80,6 +82,8 @@ import 'model_stall_watch.dart';
 import 'core_protocol.dart';
 
 export 'core_protocol.dart';
+
+part 'mobile_chat_rpc.dart';
 
 /// 停机期间出现告警时的进程退出码（change `windows-desktop-shell` 2.1 / design D3）。
 ///
@@ -229,6 +233,20 @@ class HeadlessCore {
 
   final JsonRpcDispatcher _rpc = JsonRpcDispatcher();
   final Set<WebSocket> _clients = <WebSocket>{};
+  final _remoteRpc = JsonRpcDispatcher();
+  final _remoteSessions = <WebSocket,String>{};
+  final _mobileUploads = <String,({String device, DateTime until})>{};
+  static final _mobileDevice = Object();
+  MobileGateway? _ownedMobile;
+  MobileGateway get _mobile => _ownedMobile!;
+  MobileGateway _createMobile(String root, MobileTunnel Function()? tunnel, Future<bool> Function(Uri,String)? verify) => MobileGateway(
+    Directory(p.join(root, 'mobile-access')),
+    allowCpolar: tunnel != null || RuntimePaths.current.profile != RuntimeProfile.test,
+    tunnelFactory:tunnel, verify:verify,
+    serveAsset: (r) => r.uri.path == '/generated-image'
+      ? _serveGeneratedImage(r, remote:true) : _serveStatic(r, remote:true),
+    serveSocket: (r,id,key) => _handleWebSocket(r, device:id, session:key),
+  );
   final _compactClients = <WebSocket>{};
   static final _setCompactDelivery = Object();
 
@@ -308,8 +326,10 @@ class HeadlessCore {
   /// 消息点名端口号并给出改法（改 `core.port` 或用 `--port`），**不静默换端口** ——
   /// 固定端口的全部价值就是地址稳定。裸 `SocketException` 会让壳只能显示一句
   /// 「启动失败」，用户无从下手。
-  Future<void> start({int port = 0, String? webRoot, String? healthRoot}) async {
+  Future<void> start({int port = 0, String? webRoot, String? healthRoot,
+      MobileTunnel Function()? mobileTunnel, Future<bool> Function(Uri,String)? verifyMobileEndpoint}) async {
     if (_server != null) throw StateError('无头核心已经启动');
+    _ownedMobile=_createMobile(healthRoot ?? File(configPath).parent.path,mobileTunnel,verifyMobileEndpoint);
     _webRoot = webRoot;
     _registerMethods();
 
@@ -342,6 +362,7 @@ class HeadlessCore {
     }, onError: (Object error, StackTrace st) {
       debugPrint('[AliasAgent] 无头核心 HTTP 监听错误：$error\n$st');
     });
+    await _mobile.restore();
   }
 
   /// 停机（可重入）。顺序是**产品语义**，不许调换（design D3 / spec `core.shutdown`）：
@@ -359,6 +380,7 @@ class HeadlessCore {
     if (_stopped) return previous ?? const ShutdownReport();
     _stopped = true;
     final warnings = <String>[];
+    try { await _ownedMobile?.shutdown(); } catch (_) {warnings.add('移动访问关闭失败');}
 
     // ⓪ 先停健康输出：心跳与事件循环的存活是同一件事，停机一开始就让它停更/删文件，
     //    免得壳在「正在停机」的窗口里把它读成假死（壳侧也在发起停机后停止探测）。
@@ -481,6 +503,10 @@ class HeadlessCore {
 
   Future<void> _handleHttpRequest(HttpRequest request) async {
     try {
+      if (request.uri.path.startsWith('/mobile-control/')) {
+        await _mobile.control(request);
+        return;
+      }
       if (request.uri.path == kCoreWebSocketPath) {
         await _handleWebSocket(request);
         return;
@@ -505,19 +531,28 @@ class HeadlessCore {
     }
   }
 
-  Future<void> _handleWebSocket(HttpRequest request) async {
+  Future<void> _handleWebSocket(HttpRequest request, {String? device,String? session}) async {
     if (!WebSocketTransformer.isUpgradeRequest(request)) {
       _writeText(request.response, HttpStatus.badRequest,
           'WebSocket upgrade required at $kCoreWebSocketPath');
       return;
     }
     final socket = await WebSocketTransformer.upgrade(request);
+    if (device != null) {
+      _mobile.track(socket,device,session!);
+      _remoteSessions[socket]=session;
+      _compactClients.add(socket);
+    }
     _clients.add(socket);
     if (request.uri.queryParameters['chat'] == 'compact') _compactClients.add(socket);
     socket.listen((data) async {
+      if (session != null && !_mobile.validSession(session)) {
+        await socket.close(4001,'renew'); return;
+      }
       String? response;
       if (data is String) {
-        response = await runZoned(() => _rpc.handleRawText(data), zoneValues: {
+        response = await runZoned(() => (device == null ? _rpc : _remoteRpc).handleRawText(data), zoneValues: {
+          _mobileDevice: device,
           _setCompactDelivery: (bool compact) {
             if (compact) {
               _compactClients.add(socket);
@@ -540,8 +575,8 @@ class HeadlessCore {
       // 登记请求，这里先把响应 `add` 进发送队列，再 `await socket.close()` ——
       // Dart 的 `WebSocket.close()` 会先把排队消息发完，因此调用方一定先收到
       // `{ok:true}`，之后才看到连接关闭。MUST NOT 反过来（先 stop 会把响应吞掉）。
-      final shutdownAfterWrite = _shutdownResponsePending;
-      if (response != null && socket.readyState == WebSocket.open) {
+      final shutdownAfterWrite = device == null && _shutdownResponsePending;
+      if (response != null && socket.readyState == WebSocket.open && (session == null || _mobile.validSession(session))) {
         socket.add(response);
       }
       if (shutdownAfterWrite) {
@@ -555,16 +590,18 @@ class HeadlessCore {
         markShutdownResponseFlushed();
       }
     }, onDone: () {
+      _mobile.untrack(socket); _remoteSessions.remove(socket);
       _clients.remove(socket);
       _compactClients.remove(socket);
     }, onError: (Object _, StackTrace _) {
+      _mobile.untrack(socket); _remoteSessions.remove(socket);
       _clients.remove(socket);
       _compactClients.remove(socket);
     });
   }
 
   /// 静态服务：生产 serve `web/` 构建产物；缺产物时 503 + 可归因提示。
-  Future<void> _serveStatic(HttpRequest request) async {
+  Future<void> _serveStatic(HttpRequest request, {bool remote=false}) async {
     final response = request.response;
     if (request.method != 'GET' && request.method != 'HEAD') {
       _writeText(response, HttpStatus.methodNotAllowed,
@@ -608,7 +645,11 @@ class HeadlessCore {
       await response.close();
       return;
     }
-    await response.addStream(file.openRead());
+    if(remote && file.path == p.join(rootAbs,'index.html')){
+      response.write((await file.readAsString()).replaceFirst('<head>', '<head><meta name="aliasagent-mobile-access" content="paired">'));
+    } else {
+      await response.addStream(file.openRead());
+    }
     await response.close();
   }
 
@@ -720,6 +761,7 @@ class HeadlessCore {
       }
       _rpc.register(name, handler);
     }
+    _registerMobileMethods(handlers);
   }
 
   Map<String, dynamic> _handlePing(Map<String, dynamic> params) {
@@ -734,6 +776,7 @@ class HeadlessCore {
         'profile': RuntimePaths.current.profile.name,
         'dataRoot': RuntimePaths.current.dataRoot,
         'protocolVersion': kCoreProtocolVersion,
+        'sessionListEvents': true,
         'pid': pid,
         if (RuntimePaths.current.launchId != null)
           'launchId': RuntimePaths.current.launchId,
@@ -915,6 +958,7 @@ class HeadlessCore {
         agentType: agentType,
         workspace: workspaceSetting.isEmpty ? null : workspaceSetting,
       );
+      _sendEvent(session.id, 'session.list.changed', const {});
       return {'session': serializeSession(session)};
     } on PromptLibraryException catch (e) {
       throw JsonRpcException(JsonRpcErrorCode.internalError, e.message);
@@ -947,6 +991,7 @@ class HeadlessCore {
       throw JsonRpcException(JsonRpcErrorCode.invalidParams,
           '会话 "$sessionId" 在重命名过程中被删除：未能确认新标题落库');
     }
+    _sendEvent(sessionId, 'session.title', {'title': reread.title});
     return {'session': serializeSession(reread)};
   }
 
@@ -979,6 +1024,7 @@ class HeadlessCore {
       }
       // 最后才删数据库行：数据库删除晚于所有写入。
       await sessionRepo.delete(sessionId);
+      _sendEvent(sessionId, 'session.list.changed', {'deleted': true});
       return {'sessionId': sessionId, 'deleted': true};
     } finally {
       sessionController.endDelete(sessionId);
@@ -2321,14 +2367,14 @@ class HeadlessCore {
     }
   }
 
-  Future<void> _serveGeneratedImage(HttpRequest request) async {
+  Future<void> _serveGeneratedImage(HttpRequest request, {bool remote=false}) async {
     final response = request.response;
     response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
     response.headers.set('X-Content-Type-Options', 'nosniff');
     response.headers.set('Cache-Control', 'private, no-store');
     final site = request.headers.value('sec-fetch-site');
     if (request.method != 'GET' ||
-        !{'127.0.0.1', 'localhost', '::1'}.contains(request.requestedUri.host) ||
+        (!remote && !{'127.0.0.1', 'localhost', '::1'}.contains(request.requestedUri.host)) ||
         (site != null && site != 'same-origin')) {
       _writeText(response, HttpStatus.forbidden, '图片读取被拒绝');
       return;
@@ -2818,6 +2864,7 @@ class HeadlessCore {
         parallelEnabled: rawParallel as bool?,
         commonNotes: _readRuntimeNotes(params, 'commonNotes'),
       );
+      _sendEvent(session.id, 'session.list.changed', const {});
       return {'group': {
         ...serializeSession(session),
         'commonNotes': _readRuntimeNotes(params, 'commonNotes'),
@@ -2892,6 +2939,7 @@ class HeadlessCore {
         setOwnerMemberId: hasOwner,
         commonNotes: notes as String?,
       );
+      _sendEvent(groupId, 'group.settings.changed', const {}, groupId: groupId);
       return {'group': {
         ...serializeSession(session),
         'commonNotes': await const ScenarioPromptService().readCommonNotes(groupId),
@@ -2942,6 +2990,7 @@ class HeadlessCore {
     final groupId = _requireString(params, 'groupId');
     try {
       await groups.deleteGroup(groupId);
+      _sendEvent(groupId, 'session.list.changed', {'deleted': true});
       return {'groupId': groupId, 'deleted': true};
     } on GroupException catch (e) {
       throw _groupError(e);
@@ -3149,6 +3198,7 @@ class HeadlessCore {
     }
     try {
       final session = await groups.setWorkspace(groupId, rawWorkspace);
+      _sendEvent(groupId, 'group.settings.changed', const {}, groupId: groupId);
       return {'group': serializeSession(session)};
     } on GroupException catch (e) {
       throw _groupError(e);
@@ -3492,6 +3542,8 @@ class HeadlessCore {
     String? compact;
     for (final client in _clients) {
       if (client.readyState != WebSocket.open) continue;
+      final session=_remoteSessions[client];
+      if(session!=null && (method!='agent.event' || !_mobile.validSession(session))) continue;
       if (method == 'agent.event' && _compactClients.contains(client)) {
         client.add(compact ??= encode(compactEvent(params)));
       } else {
