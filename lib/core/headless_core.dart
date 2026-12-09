@@ -1752,7 +1752,7 @@ class HeadlessCore {
       if (isCodex) {
         // 复用读取侧的解析（command 的缺省 / 非法值回落 + 逐键日志与读取完全同源），
         // 再补上共享的模型目录字段。
-        final parsed = ProviderConfig.fromJson({
+        var parsed = ProviderConfig.fromJson({
           'kind': kProviderKindCodex,
           if (spec.containsKey('command')) 'command': spec['command'],
           if (spec.containsKey('startup_timeout_ms'))
@@ -1760,6 +1760,38 @@ class HeadlessCore {
           if (spec.containsKey('shutdown_timeout_ms'))
             'shutdown_timeout_ms': spec['shutdown_timeout_ms'],
         }, name: name);
+        final command = parsed.command;
+        if (Zone.current[_mobileDevice] != null &&
+            command != null &&
+            command.isNotEmpty &&
+            command != 'codex' &&
+            command != before?.command) {
+          CodexExecutable? discovered;
+          if (p.isAbsolute(command)) {
+            try {
+              discovered = await CodexLocator(
+                providerName: name,
+                environment: codexDiscoveryEnvironment,
+              ).locate(installedPath: command);
+            } on CodexLocatorException {
+              // The requested command is never probed outside discovery paths.
+            }
+          }
+          if (discovered == null) {
+            throw const JsonRpcException(
+              JsonRpcErrorCode.invalidParams,
+              '远程设置的 Codex 路径必须与电脑自动发现的 Codex 安装一致',
+            );
+          }
+          parsed = parsed.copyWith(command: discovered.path);
+          if (jsonEncode(_readLatestConfig().toJson()) !=
+              jsonEncode(current.toJson())) {
+            throw const JsonRpcException(
+              JsonRpcErrorCode.invalidParams,
+              '配置已更新，请重新读取 Provider 再保存',
+            );
+          }
+        }
         nextProviders[name] =
             parsed.copyWith(models: models, discoveredAt: discoveredAt);
       } else {
@@ -3042,6 +3074,7 @@ class HeadlessCore {
         templateName: templateName,
         overrides: overrides,
       );
+      _sendEvent(groupId, 'group.settings.changed', const {}, groupId: groupId);
       return {
         'groupId': groupId,
         'member': await _describeSingleMember(groupId, member.id),
@@ -3073,6 +3106,7 @@ class HeadlessCore {
     final memberId = _requireString(params, 'memberId');
     try {
       await groups.removeMember(groupId, memberId);
+      _sendEvent(groupId, 'group.settings.changed', const {}, groupId: groupId);
       return {'groupId': groupId, 'memberId': memberId, 'removed': true};
     } on GroupException catch (e) {
       throw _groupError(e);
@@ -3093,6 +3127,11 @@ class HeadlessCore {
       throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
           'Invalid params: templateName 必须是字符串或省略');
     }
+    final expectedRevision = params['expectedRevision'];
+    if (expectedRevision != null && expectedRevision is! String) {
+      throw const JsonRpcException(
+          JsonRpcErrorCode.invalidParams, 'Invalid params: expectedRevision 必须是字符串或省略');
+    }
     final rawClear = params['clearOverrides'];
     if (rawClear != null && rawClear is! bool) {
       throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
@@ -3107,14 +3146,19 @@ class HeadlessCore {
         templateName: rawTemplate as String?,
         overrides: overrides,
         clearOverrides: rawClear == true,
+        expectedRevision: expectedRevision as String?,
       );
+      _sendEvent(groupId, 'group.settings.changed', const {}, groupId: groupId);
       final snapshot = await const ScenarioPromptService()
           .readSnapshot(groupId, memberId: member.id);
       return {
         'groupId': groupId,
         if (snapshot != null) 'promptSnapshotRetained': true,
+        'configRevision': member.configRevision,
         'member': await _describeSingleMember(groupId, member.id),
       };
+    } on GroupMemberChangedException catch (e) {
+      throw JsonRpcException(JsonRpcErrorCode.invalidParams, e.toString());
     } on GroupMemberNameConflictException catch (e) {
       throw JsonRpcException(
           JsonRpcErrorCode.invalidParams, '修改成员被拒绝：$e');

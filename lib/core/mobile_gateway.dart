@@ -53,6 +53,14 @@ class MobileGateway {
     try {
       final data = jsonDecode(_settings.readAsStringSync()) as Map;
       options = MobileTunnelOptions.parse(data);
+      if (data['verifiedDigest'] case final Object digest) {
+        if (options.executable.isEmpty ||
+            digest is! String ||
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+          throw const FormatException('无效的 cpolar 文件摘要');
+        }
+        options = options.withVerifiedDigest(digest);
+      }
       if (data['enabled'] == true && allowCpolar) await enable(options);
     } catch (_) {
       state = '无法恢复移动访问，请在桌面检查设置';
@@ -66,14 +74,17 @@ class MobileGateway {
     'options': options.toJson(),
     'devices': credentials.devices,
   };
-  Future<void> enable(MobileTunnelOptions next) => _serial(() async {
+  Future<void> enable(MobileTunnelOptions next) => _serial(() => _enable(next));
+
+  Future<void> _enable(MobileTunnelOptions next) async {
     if (!allowCpolar) throw StateError('测试环境不能连接真实 cpolar 账号');
     await _stop();
     options = next;
     _enabled = true;
-    saveMobileJson(_settings, {'enabled': true, ...options.toJson()});
+    _saveSettings(enabled: true);
     await _start();
-  });
+  }
+
   Future<void> _start() async {
     final generation = ++_generation;
     try {
@@ -184,13 +195,51 @@ class MobileGateway {
   }
 
   Future<void> shutdown() => _serial(_stop);
-  Future<void> disable() => _serial(() async {
-    saveMobileJson(_settings, {'enabled': false, ...options.toJson()});
+  Future<void> disable() => _serial(_disable);
+
+  Future<void> _disable() async {
+    _saveSettings(enabled: false);
     _enabled = false;
     await _stop();
     state = '已关闭';
     _attempts = 0;
-  });
+  }
+
+  void _saveSettings({required bool enabled}) {
+    saveMobileJson(_settings, {
+      'enabled': enabled,
+      ...options.toJson(),
+      'verifiedDigest': ?options.verifiedDigest,
+    });
+  }
+
+  Future<MobileTunnelOptions> _verifyRemoteOptions(Map body) async {
+    final next = MobileTunnelOptions.parse({
+      'executable': options.executable,
+      ...body,
+    });
+    if (next.executable.isEmpty) return next;
+    final tunnel = _tunnel ?? newTunnel();
+    final digest = await tunnel.clientDigest(next.executable);
+    if (digest == options.verifiedDigest)
+      return next.withVerifiedDigest(digest);
+    final installed = tunnel.findExecutable('', localOnly: true);
+    final selected =
+        options.verifiedDigest == null && options.executable.isNotEmpty
+        ? tunnel.findExecutable(options.executable, localOnly: true)
+        : null;
+    final trustedPaths = {?selected, ?installed};
+    if (trustedPaths.isEmpty && options.verifiedDigest == null) {
+      throw StateError('找不到电脑已信任的 cpolar，请先安装或在电脑上配置客户端');
+    }
+    for (final path in trustedPaths) {
+      if (digest == await tunnel.clientDigest(path)) {
+        return next.withVerifiedDigest(digest);
+      }
+    }
+    throw StateError('所选文件与电脑上已信任的 cpolar 客户端内容不一致');
+  }
+
   bool validSession(String key) => credentials.authorize(key) != null;
   void track(WebSocket socket, String device, String session) {
     if (!validSession(session)) {
@@ -241,18 +290,68 @@ class MobileGateway {
       await _reply(r, 403);
       return;
     }
+    await _applyControl(r);
+  }
+
+  Future<void> _applyControl(HttpRequest r, {String? session}) async {
     r.response.headers.set('cache-control', 'no-store');
     r.response.headers.contentType = ContentType.json;
     try {
       final body = jsonDecode(await _body(r)) as Map;
+      if (session != null && !validSession(session)) {
+        await _reply(r, 401);
+        return;
+      }
       Object result;
       switch (r.uri.path) {
         case '/mobile-control/status':
           result = status();
         case '/mobile-control/enable':
+          if (session != null) {
+            await _serial(() async {
+              if (!validSession(session)) {
+                await _reply(r, 401);
+                return;
+              }
+              if (!allowCpolar) throw StateError('此环境未启用隧道');
+              final next = await _verifyRemoteOptions(body);
+              if (!validSession(session)) {
+                await _reply(r, 401);
+                return;
+              }
+              await _reply(
+                r,
+                202,
+                jsonEncode({...status(), 'state': '正在应用新的入口设置'}),
+              );
+              await _enable(next);
+            });
+            return;
+          }
           await enable(MobileTunnelOptions.parse(body));
           result = status();
         case '/mobile-control/disable':
+          if (session != null) {
+            await _serial(() async {
+              if (!validSession(session)) {
+                await _reply(r, 401);
+                return;
+              }
+              // Flush the acknowledgement before closing this very HTTP listener.
+              await _reply(
+                r,
+                202,
+                jsonEncode({
+                  ...status(),
+                  'enabled': false,
+                  'origin': null,
+                  'state': '正在关闭远程访问',
+                }),
+              );
+              await _disable();
+            });
+            return;
+          }
           await disable();
           result = status();
         case '/mobile-control/pair':
@@ -346,6 +445,14 @@ class MobileGateway {
         }
         return;
       }
+      if (path.startsWith('/mobile-control/')) {
+        if (r.method != 'POST' || r.headers.value('origin') != origin.origin) {
+          await _reply(r, 403);
+          return;
+        }
+        await _applyControl(r, session: key!);
+        return;
+      }
       if (path == '/ws') {
         if (r.headers.value('origin') != origin.origin) {
           await _reply(r, 403);
@@ -379,16 +486,19 @@ String _deviceLabel(String agent) {
 }
 
 const _pairPage =
-    '''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    '''<!doctype html><html lang="zh-CN" data-aliasagent-mobile="pairing"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>连接 AliasAgent</title><style>body{color-scheme:dark;background:#111521;color:#e7ebf3;font:1rem/1.6 system-ui;margin:12vh auto;max-width:30rem;padding:1.5rem}button{font:inherit;padding:.4em 1em}</style>
 <h1>连接 AliasAgent</h1><p id="status" role="status">正在连接电脑…</p><button hidden id="retry">重试连接</button>
 <script>const code=location.hash.slice(1);history.replaceState(null,'','/pair');
 window.addEventListener('hashchange',()=>{if(location.hash)location.reload()});
 const retry=document.getElementById('retry'),statusText=document.getElementById('status');
-async function connect(){retry.hidden=true;try {
+const mobile=document.documentElement.dataset;
+async function connect(){mobile.aliasagentMobile='pairing';retry.hidden=true;statusText.textContent='正在连接电脑…';try {
 async function post(path,body){return fetch(path,{method:'POST',body,cache:'no-store'})}
 let res=await post('/pair/renew');if(res.status===401&&code)res=await post('/pair/exchange',code);
 if(res.ok){location.replace('/');return}
+mobile.aliasagentMobile=res.status===401?'unauthorized':'offline';
+retry.hidden=res.status===401;
 statusText.textContent=res.status===401?'请在电脑的「移动访问」中生成新二维码，用手机相机扫码。':'连接失败，请检查电脑上的移动访问状态。';
-}catch{statusText.textContent='暂时连不上电脑，请检查网络后重试。';retry.hidden=false}}
+}catch{mobile.aliasagentMobile='offline';statusText.textContent='暂时连不上电脑，请检查网络后重试。';retry.hidden=false}}
 retry.onclick=connect;connect()</script></html>''';

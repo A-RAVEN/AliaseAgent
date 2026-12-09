@@ -1,3 +1,4 @@
+import { copyText } from '../clipboard';
 // 真实上下文视图（change `web-management-ui` 任务 2.3 / design D13）。
 //
 // 显示这一步**实际发给模型**的原始 JSON（system / messages / tools），可滚可复制。
@@ -33,7 +34,7 @@ function DeferredContext({snapshot}: {snapshot: SnapshotEventData}) {
 }
 
 function ContextBody({ snapshot }: { snapshot: SnapshotEventData }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState('复制');
   const raw = {
     system: snapshot.system ?? '',
     messages: snapshot.messages ?? [],
@@ -42,13 +43,7 @@ function ContextBody({ snapshot }: { snapshot: SnapshotEventData }) {
   const text = JSON.stringify(raw, null, 2);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      // 剪贴板不可用（无权限/非安全上下文）：内容仍在 <pre> 里，可以手动选中复制。
-      setCopied(false);
-    }
+    setCopied(await copyText(text) ? '已复制' : '复制失败');
   };
 
   return (
@@ -61,7 +56,7 @@ function ContextBody({ snapshot }: { snapshot: SnapshotEventData }) {
           onClick={() => void copy()}
           className="rounded-card border border-line px-2 text-xs text-muted hover:text-fg"
         >
-          {copied ? '已复制' : '复制'}
+          {copied}
         </button>
       </div>
       <pre

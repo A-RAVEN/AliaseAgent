@@ -18,10 +18,13 @@ const hash = createHash('sha1').update(Buffer.from('6ba7b8119dad11d180b400c04fd4
 hash[6]=(hash[6]&15)|80; hash[8]=(hash[8]&63)|128;
 const owner = hash.subarray(0,16).toString('hex').replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
 const imageDir = path.join(core.configDir,'generated-images',owner);
+const uploadedImage = path.join(core.configDir, 'attachments', '路线照片.png');
 let browser, rpc;
 try {
   const ws = path.join(core.configDir, 'workspace');
   fs.mkdirSync(ws, {recursive:true});
+  fs.mkdirSync(path.dirname(uploadedImage), {recursive:true});
+  fs.writeFileSync(uploadedImage, pixel);
   fs.writeFileSync(path.join(ws, '海岸采风简报.md'), '# 海岸采风简报\n\n从潮间带出发，沿旧栈桥步行到白色灯塔。\n\n## 沿途观察点\n\n1. 潮间带，观察退潮后的小型潮池。\n2. 旧栈桥，记录港湾与海岸的交界。\n3. 日落前到达灯塔，留出返程时间。');
   const db = await openTempDb(core.dbPath);
   try {
@@ -39,6 +42,7 @@ try {
     groupRow(5,'assistant','[海岸采风简报](海岸采风简报.md)',{author:'lin'});
     db.prepare('UPDATE messages SET attachments = ? WHERE id = ?').run(JSON.stringify([{id:imageId}]),'g5');
     insertMessageRow(db,{id:'s1',seq:1,sessionId:'single',role:'user',content:'帮我读一下路线记录。'});
+    db.prepare('UPDATE messages SET attachments = ? WHERE id = ?').run(JSON.stringify([{path: uploadedImage}]), 's1');
     insertMessageRow(db,{id:'s2',seq:2,sessionId:'single',role:'assistant',content:'路线已核对。',toolCalls:[toolCall]});
   } finally { db.close(); }
 
@@ -120,6 +124,12 @@ try {
     }
     await page.waitForSelector('button[title="打开图片"] img',{visible:true});
     assert.equal(imageRequests.length,width===360?2:1);
+    await page.locator('button[title="打开图片"]').click();
+    const generatedPreview = '[role="dialog"][aria-label="生成的图片"]';
+    await page.waitForSelector(generatedPreview, {visible:true});
+    assert.equal(await page.evaluate(() => window.dispatchEvent(
+      new Event('aliasagent:back', {cancelable:true}))), false);
+    await page.waitForSelector(generatedPreview, {hidden:true});
     await page.locator('.file-reference').click();
     await page.waitForSelector('.reference-preview h1',{visible:true});
     await shot('report-'+width);
@@ -132,6 +142,18 @@ try {
     await page.goBack();
     await page.locator('.phone-back').click();
     await page.locator('[data-session-id="single"]').click();
+    await page.locator(data('user-message') + ' button::-p-text(查看图片 · 附件)').click();
+    const thumbnail = data('attachment-thumbnail');
+    await page.waitForSelector(thumbnail, {visible:true});
+    const uploadedUrl = await page.$eval(thumbnail, node => node.src);
+    await page.locator(thumbnail).click();
+    const uploadPreview = '[role="dialog"][aria-label^="附件 "]';
+    await page.waitForSelector(uploadPreview, {visible:true});
+    assert.equal(await page.$eval(uploadPreview + ' img', node => node.src), uploadedUrl);
+    await page.goBack();
+    await page.waitForSelector(uploadPreview, {hidden:true});
+    await page.waitForSelector(thumbnail, {visible:true});
+    assert.equal(requests.filter(r=>r.method==='attachment.read' && r.params.path===uploadedImage).length,1);
     await page.locator(data('tool-group-toggle')).click();
     await page.locator(data('tool-card-toggle')).click();
     await page.waitForFunction(()=>document.body.innerText.includes('结束标志'));

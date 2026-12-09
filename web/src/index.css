@@ -71,13 +71,66 @@
     border: 0;
   }
   .reference-layout[data-preview-open="true"] > :first-child { visibility: hidden; }
+  .chat-shell [data-testid="panel-overlay"] {
+    overflow: hidden;
+  }
+  .chat-shell :is([data-testid="providers-page"], [data-testid="templates-page"]) {
+    display: block;
+    overflow-y: auto;
+  }
+  .chat-shell :is([data-testid="providers-page"], [data-testid="templates-page"]) > header {
+    align-items: start;
+    flex-wrap: wrap;
+    gap: .5rem;
+  }
+  .chat-shell [data-testid="panel-overlay"] :is(label, fieldset, input, select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .chat-shell [data-testid="panel-overlay"] :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .chat-shell [data-testid="panel-overlay"] button,
+  .chat-shell > aside button {
+    min-height: 36px;
+  }
+  .chat-shell [data-testid="panel-overlay"] pre {
+    max-width: 100%;
+    overflow: auto;
+  }
   .chat-shell textarea { font-size: 16px; min-width: 0; }
   .group-composer-row { flex-wrap: wrap; }
   .group-composer-row > label { flex-basis: 100%; min-width: 0; }
   .group-composer-row select { max-width: 75%; }
   .group-composer-row textarea { height: 3.25rem; }
   .chat-shell [data-bubble-side] { max-width: 100%; overflow-wrap: anywhere; }
-  .chat-shell [data-testid="composer-footer"] { max-height: 55%; overflow: auto; }
+  .chat-shell .single-chat-info {
+    flex: none;
+    max-height: max(3rem, 32%);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    align-items: start;
+  }
+  .chat-shell .single-chat-content {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .chat-shell [data-testid="composer-footer"] {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    max-height: max(5rem, 55%);
+  }
+  .chat-shell .single-composer-extras {
+    display: block;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .chat-shell .single-composer-row { flex: none; }
   .chat-shell [data-testid="composer-footer"] select { min-width: 0; max-width: 60%; }
   .chat-shell [data-testid="folder-picker"], .group-editor-dialog {
     max-height: calc(var(--phone-height, 100dvh) - 1rem);

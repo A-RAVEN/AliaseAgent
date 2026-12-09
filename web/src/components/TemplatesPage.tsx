@@ -1,3 +1,4 @@
+import { usePhoneEditor, usePhonePages } from '../layout/phoneNavigation';
 // 模板编辑页（change `web-management-ui` 任务 3.4 / design D9）。
 //
 // 字段：provider / model / tools / systemPrompt / thinkingEffort（执行层合法集合，
@@ -21,17 +22,22 @@ import { avatarSizes } from '../tokens';
 import type {
   CatalogEntry,
   ConfigGetResult,
+  ConnectionStatus,
   CoreClient,
+  PromptComposition,
   TemplateListResult,
   TemplateSummary,
   TemplateToolGroup,
 } from '../protocol';
 import { Avatar } from './Avatar';
+import { CompositionEditor, PromptLibrary, PromptPreview } from './PromptLibrary';
 import { TemplateToolLibrary } from './TemplateToolLibrary';
 import { ImageModelPicker } from './ImageModelPicker';
+import { ConfigurationPageLoadStatus, useConfigurationPageLoad } from './ConfigurationPageLoad';
 
 export interface TemplatesPageProps {
   client: CoreClient;
+  connectionStatus?: ConnectionStatus;
   onClose: () => void;
   onChanged: () => void;
   /**
@@ -91,11 +97,32 @@ const EMPTY_FORM: TemplateFormState = {
 
 export function TemplatesPage({
   client,
+  connectionStatus = 'open',
   onClose,
   onChanged,
   avatarDataUrls,
   onResolveAvatar,
 }: TemplatesPageProps) {
+  const [deriveSource, setDeriveSource] = useState<string>();
+  const navigation = usePhonePages();
+  const [showLibrary, setShowLibrary] = useState(false);
+  const openLibrary = () => {
+    if (navigation?.phone) {
+      navigation.open({
+        name: 'prompt-library',
+        enter: () => setShowLibrary(true),
+        leave: () => setShowLibrary(false),
+      });
+    } else {
+      setShowLibrary(true);
+    }
+  };
+  const closeLibrary = () => {
+    if (navigation?.top === 'prompt-library') navigation.back('prompt-library');
+    else setShowLibrary(false);
+  };
+  const [showComposition, setShowComposition] = useState(false);
+  const [composition, setComposition] = useState<PromptComposition | null>();
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [toolGroups, setToolGroups] = useState<TemplateToolGroup[]>([]);
   const [targets, setTargets] = useState<TemplateListResult['executionTargets']>();
@@ -110,6 +137,7 @@ export function TemplatesPage({
   const [providerKinds, setProviderKinds] = useState<Record<string, string | undefined>>({});
   const [probingProvider, setProbingProvider] = useState<string | null>(null);
   const [form, setForm] = useState<TemplateFormState | null>(null);
+  const phoneEditing = usePhoneEditor('template-editor', form, setForm, null);
   const [toolsEdited, setToolsEdited] = useState(false);
   const [formVersion, setFormVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -119,50 +147,46 @@ export function TemplatesPage({
   const [avatarDraft, setAvatarDraft] = useState<string | null | undefined>(undefined);
   const avatarFileRef = useRef<HTMLInputElement | null>(null);
 
-  const load = useCallback(async () => {
+  const read = useCallback(async () => {
     const [list, config] = await Promise.all([
       client.request<TemplateListResult>('template.list', { includeLocalCodex: true }),
       client.request<ConfigGetResult>('config.get'),
     ]);
-    setTemplates(list.templates);
-    setImageConfig(config);
-    setToolGroups(list.toolGroups ?? [{
-      id: 'all',
-      label: '可选工具',
-      tools: list.tools.map((name) => ({ name, summary: '' })),
-    }]);
-    setTargets(list.executionTargets);
-    setLocalCodex(list.localCodex);
-    setProviders(list.localCodex ? [...list.providers, list.localCodex] : list.providers);
-    setDefaultTools(list.defaultTools ?? []);
-    setThinkingEfforts(list.thinkingEfforts ?? []);
-    if ((list.allowedModalities ?? []).length > 0) {
-      setAllowedModalities(list.allowedModalities);
-    }
-    setEffectiveNote(list.effectiveNote ?? '');
-    const catalogMap: Record<string, CatalogEntry[]> = {};
-    const kindMap: Record<string, string | undefined> = {};
-    for (const [name, provider] of Object.entries(config.providers)) {
-      catalogMap[name] = provider.models ?? [];
-      kindMap[name] = provider.kind;
-    }
-    setCatalogs((previous) => {
-      const localCatalog = list.localCodex && previous[list.localCodex];
-      return list.localCodex && localCatalog
-        ? { ...catalogMap, [list.localCodex]: localCatalog }
-        : catalogMap;
-    });
-    if (list.localCodex) kindMap[list.localCodex] = 'codex';
-    setProviderKinds(kindMap);
+    return () => {
+      setTemplates(list.templates);
+      setImageConfig(config);
+      setToolGroups(list.toolGroups ?? [{
+        id: 'all',
+        label: '可选工具',
+        tools: list.tools.map((name) => ({ name, summary: '' })),
+      }]);
+      setTargets(list.executionTargets);
+      setLocalCodex(list.localCodex);
+      setProviders(list.localCodex ? [...list.providers, list.localCodex] : list.providers);
+      setDefaultTools(list.defaultTools ?? []);
+      setThinkingEfforts(list.thinkingEfforts ?? []);
+      if ((list.allowedModalities ?? []).length > 0) {
+        setAllowedModalities(list.allowedModalities);
+      }
+      setEffectiveNote(list.effectiveNote ?? '');
+      const catalogMap: Record<string, CatalogEntry[]> = {};
+      const kindMap: Record<string, string | undefined> = {};
+      for (const [name, provider] of Object.entries(config.providers)) {
+        catalogMap[name] = provider.models ?? [];
+        kindMap[name] = provider.kind;
+      }
+      setCatalogs((previous) => {
+        const localCatalog = list.localCodex && previous[list.localCodex];
+        return list.localCodex && localCatalog
+          ? { ...catalogMap, [list.localCodex]: localCatalog }
+          : catalogMap;
+      });
+      if (list.localCodex) kindMap[list.localCodex] = 'codex';
+      setProviderKinds(kindMap);
+    };
   }, [client]);
-
-  useEffect(() => {
-    load().catch((loadError: unknown) => setError(errorText(loadError)));
-    // Refresh the catalog while leaving the form and avatar drafts intact.
-    const refreshCatalog = () => void load().catch(() => undefined);
-    window.addEventListener('focus', refreshCatalog);
-    return () => window.removeEventListener('focus', refreshCatalog);
-  }, [load]);
+  const list = useConfigurationPageLoad(connectionStatus, read, true);
+  const { load } = list;
 
   // 列表里各模板的头像字节交给 App 层共用缓存去取（组件不自己发 attachment.read）。
   useEffect(() => {
@@ -183,7 +207,7 @@ export function TemplatesPage({
 
   /** 预览用路径：草稿优先（undefined = 没碰，看已保存值）。 */
   const previewPath =
-    avatarDraft === undefined ? savedAvatarPath(form?.originalName) : avatarDraft;
+    avatarDraft === undefined ? savedAvatarPath(form?.originalName ?? deriveSource) : avatarDraft;
   const previewDataUrl = previewPath !== null ? avatarDataUrls?.[previewPath] ?? null : null;
 
   /** 目录里的模型条目（当前 form 的 provider）。 */
@@ -219,7 +243,7 @@ export function TemplatesPage({
 
   const selectedProvider = form?.provider;
   useEffect(() => {
-    if (!localCodex || selectedProvider !== localCodex) return;
+    if (connectionStatus !== 'open' || !localCodex || selectedProvider !== localCodex) return;
     let active = true;
     client.request<{ entries: CatalogEntry[] }>('provider.probe', { providerName: localCodex })
       .then(result => {
@@ -227,7 +251,7 @@ export function TemplatesPage({
       })
       .catch(() => {}); // The CLI default and manual model ID are available offline.
     return () => { active = false; };
-  }, [client, selectedProvider, localCodex]);
+  }, [client, connectionStatus, selectedProvider, localCodex]);
 
   const onPickCatalogModel = (modelId: string) => {
     if (!form) return;
@@ -263,9 +287,15 @@ export function TemplatesPage({
     setBusy(true);
     try {
       const payload = templateSavePayload(form);
+      if (composition !== undefined) payload.promptComposition = composition;
       // 头像三态（design D3）：没碰 ⇒ 不带（= 不改）；清除 ⇒ 空串；设置 ⇒ 该路径。
       if (avatarDraft !== undefined) payload.avatarPath = avatarDraft ?? '';
-      await client.request('template.save', payload);
+      if (deriveSource) {
+        const { name, ...changes } = payload;
+        await client.request('template.derive', { source: deriveSource, name, changes });
+      } else {
+        await client.request('template.save', payload);
+      }
       setForm(null);
       setAvatarDraft(undefined);
       await load();
@@ -309,6 +339,8 @@ export function TemplatesPage({
     }
   };
 
+  if (showLibrary) return <PromptLibrary client={client} onClose={closeLibrary} />;
+
   return (
     <section
       data-testid="templates-page"
@@ -323,6 +355,8 @@ export function TemplatesPage({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" className="rounded-card border border-line px-3 py-1 text-sm"
+            onClick={openLibrary}>场景素材库</button>
           <button
             type="button"
             data-testid="template-add"
@@ -331,6 +365,9 @@ export function TemplatesPage({
               setError(null);
               setAvatarDraft(undefined);
               setToolsEdited(false);
+              setDeriveSource(undefined);
+              setComposition(undefined);
+              setShowComposition(false);
               setFormVersion((version) => version + 1);
               setForm({
                 ...EMPTY_FORM,
@@ -345,7 +382,7 @@ export function TemplatesPage({
           <button
             type="button"
             data-testid="templates-close"
-            onClick={onClose}
+            onClick={phoneEditing ? () => setForm(null) : onClose}
             className="rounded-card border border-line px-3 py-1 text-sm text-muted hover:text-fg"
           >
             关闭
@@ -353,6 +390,7 @@ export function TemplatesPage({
         </div>
       </header>
 
+      <ConfigurationPageLoadStatus status={connectionStatus} result={list} />
       {error && (
         <p
           data-testid="templates-error"
@@ -364,7 +402,7 @@ export function TemplatesPage({
 
       {form && (
         <div className="min-h-0 flex-3 overflow-y-auto border-b border-line px-4 py-3">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="text-xs text-muted">
               模板名（创建后不可改）
               <input
@@ -486,7 +524,7 @@ export function TemplatesPage({
             {providerIsCodex && form.provider !== localCodex && catalog.length === 0 && (
               <p
                 data-testid="template-codex-model-fallback"
-                className="col-span-2 text-xs text-muted"
+                className="col-span-full text-xs text-muted"
               >
                 {probingProvider === form.provider
                   ? '正在探测 Codex 模型目录…'
@@ -494,7 +532,7 @@ export function TemplatesPage({
               </p>
             )}
             {providerIsCodex && catalog.length > 0 && (
-              <p className="col-span-2 text-xs text-muted">
+              <p className="col-span-full text-xs text-muted">
                 Codex 的输入模态、上下文窗口与压缩参数由运行时管理。
               </p>
             )}
@@ -511,7 +549,7 @@ export function TemplatesPage({
                 />
               </label>
             )}
-            <label className="col-span-2 text-xs text-muted">
+            <label className="col-span-full text-xs text-muted">
               系统提示词
               <textarea
                 data-testid="template-form-system-prompt"
@@ -523,7 +561,13 @@ export function TemplatesPage({
                 className="mt-1 w-full rounded-card border border-line bg-surface px-2 py-1 text-sm text-fg"
               />
             </label>
-            <div className="col-span-2 text-xs text-muted">
+            <div className="col-span-full space-y-2 rounded-card border border-line p-2 text-xs">
+              <button type="button" className="rounded-card border border-line px-2 py-1"
+                onClick={() => setShowComposition(!showComposition)}>场景组合</button>
+              {showComposition && <CompositionEditor client={client} value={composition} onChange={setComposition} />}
+              <PromptPreview client={client} draft={{ promptComposition: composition, systemPrompt: form.systemPrompt, tools: form.tools }} />
+            </div>
+            <div className="col-span-full text-xs text-muted">
               头像（上传图优先，否则按模板名生成身份图案）
               <div className="mt-1 flex items-center gap-2">
                 <div data-testid="template-avatar-preview" className="shrink-0">
@@ -646,7 +690,7 @@ export function TemplatesPage({
             <button
               type="button"
               data-testid="template-form-save"
-              disabled={busy}
+              disabled={busy || !list.current}
               onClick={() => void save()}
               className="rounded-card bg-accent px-3 py-1 text-sm font-semibold text-bg disabled:opacity-40"
             >
@@ -706,14 +750,30 @@ export function TemplatesPage({
                       setAvatarDraft(undefined);
                       setFormVersion((version) => version + 1);
                       setForm(formFromTemplate(template));
+                      setDeriveSource(undefined);
+                      setToolsEdited(true);
+                      setComposition(template.promptComposition);
+                      setShowComposition(false);
                     }}
                     className="rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
                   >
                     编辑
                   </button>
+                  <button type="button" className="rounded-card border border-line px-2 py-1 text-xs"
+                    onClick={() => {
+                      setError(null);
+                      setAvatarDraft(undefined);
+                      setToolsEdited(true);
+                      setFormVersion((version) => version + 1);
+                      setForm({ ...formFromTemplate(template), originalName: null, name: '' });
+                      setDeriveSource(template.name);
+                      setComposition(template.promptComposition);
+                      setShowComposition(false);
+                    }}>派生</button>
                   <button
                     type="button"
                     data-testid="template-delete"
+                    disabled={!list.current}
                     onClick={() => void remove(template.name)}
                     className="rounded-card border border-danger/40 px-2 py-1 text-xs text-danger"
                   >

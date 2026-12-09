@@ -1,6 +1,6 @@
 part of 'headless_core.dart';
 
-/// The public gateway gets its own dispatcher. Register chat methods explicitly.
+/// Expose the desktop application methods on the paired dispatcher explicitly.
 extension on HeadlessCore {
   void _registerMobileMethods(Map<String, JsonRpcMethod> handlers) {
     for (final name in const [
@@ -15,6 +15,33 @@ extension on HeadlessCore {
       'tool.detail',
       'reference.preview',
       'generatedImage.read',
+      'session.switchTemplate',
+      'session.rename',
+      'session.delete',
+      'context.detail',
+      'group.update',
+      'group.delete',
+      'group.member.add',
+      'group.member.remove',
+      'group.member.update',
+      'browser.screenshot',
+      'config.get',
+      'config.save',
+      'provider.probe',
+      'provider.probeFetch',
+      'imageGeneration.setDefault',
+      'template.list',
+      'template.delete',
+      'mcp.status',
+      'scene.list',
+      'scene.create',
+      'prompt.search',
+      'prompt.read',
+      'prompt.save',
+      'prompt.archive',
+      'prompt.publish',
+      'prompt.preview',
+      'prompt.snapshot',
     ]) {
       _remoteRpc.register(name, handlers[name]!);
     }
@@ -29,24 +56,7 @@ extension on HeadlessCore {
         'sessionListEvents': true,
       },
     );
-    _remoteRpc.register(
-      'config.get',
-      (_) => {
-        'missing': false,
-        'profile': _profilePayload(config.profile),
-        'agentTypes': {
-          for (final e in config.agentTypes.entries)
-            e.key: {'input_modalities': e.value.inputModalities},
-        },
-      },
-    );
     _remoteRpc.register('group.workspaceDirectories', (params) async {
-      if (params.keys.any((key) => key != 'groupId' && key != 'path')) {
-        throw const JsonRpcException(
-          JsonRpcErrorCode.invalidParams,
-          '群目录选择参数无效',
-        );
-      }
       final groupId = _requireString(params, 'groupId');
       try {
         await groups.requireGroup(groupId);
@@ -56,59 +66,33 @@ extension on HeadlessCore {
       _checkMobileWorkspacePath(params['path']);
       return _handleWorkspaceListDirs(params);
     });
-    _remoteRpc.register(
-      'template.list',
-      (_) => {
-        'templates': [
-          for (final e in config.agentTypes.entries)
-            {
-              'name': e.key,
-              'avatar_path': e.value.avatarPath,
-              'tools': e.value.tools,
-            },
-        ],
-      },
-    );
-    for (final name in [
+    for (final name in const [
       'session.create',
-      'session.switchTemplate',
+      'session.setWorkspace',
       'group.create',
-      'group.member.add',
-      'group.update',
       'group.setWorkspace',
-      'group.member.remove',
-      'session.rename',
-      'session.delete',
-      'group.delete',
+      'workspace.listDirs',
     ]) {
-      final keys = switch (name) {
-        'session.create' => {'title', 'agentType'},
-        'session.switchTemplate' => {'sessionId', 'templateName'},
-        'group.create' => {'title'},
-        'group.setWorkspace' => {'groupId', 'workspace'},
-        'group.member.add' => {'groupId', 'templateName', 'name'},
-        'group.update' => {
-          'groupId',
-          'ownerMemberId',
-          'maxRounds',
-          'parallelEnabled',
-          'reactionsEnabled',
-          'commonNotes',
-        },
-        'group.member.remove' => {'groupId', 'memberId'},
-        'session.rename' => {'sessionId', 'title'},
-        'session.delete' => {'sessionId'},
-        _ => {'groupId'},
-      };
       _remoteRpc.register(name, (params) {
-        if (params.keys.any((k) => !keys.contains(k))) {
-          throw const JsonRpcException(
-            JsonRpcErrorCode.invalidParams,
-            '此设置仅可在电脑上修改',
-          );
-        }
-        if (name == 'group.setWorkspace') {
-          _checkMobileWorkspacePath(params['workspace']);
+        _checkMobileWorkspacePath(
+          params[name == 'workspace.listDirs' ? 'path' : 'workspace'],
+        );
+        return handlers[name]!(params);
+      });
+    }
+    for (final name in const [
+      'profile.save',
+      'template.save',
+      'template.patch',
+      'template.derive',
+    ]) {
+      _remoteRpc.register(name, (params) async {
+        final fields = name == 'template.patch' || name == 'template.derive'
+            ? params['changes']
+            : params;
+        final avatar = fields is Map ? fields['avatarPath'] : null;
+        if (avatar case final String path when path.trim().isNotEmpty) {
+          await _checkMobileAttachment(_requireAvatarPath(path.trim()));
         }
         return handlers[name]!(params);
       });
@@ -117,11 +101,12 @@ extension on HeadlessCore {
       final device = Zone.current[HeadlessCore._mobileDevice] as String;
       final uploaded = await _handleAttachmentUpload(params);
       _mobileUploads.removeWhere((_, v) => v.until.isBefore(DateTime.now()));
-      _mobileUploads[uploaded['path'] as String] = (
+      final path = p.normalize(p.absolute(uploaded['path'] as String));
+      _mobileUploads[path] = (
         device: device,
         until: DateTime.now().add(const Duration(hours: 1)),
       );
-      return uploaded;
+      return {...uploaded, 'path': path};
     });
     _remoteRpc.register('agent.send', (params) async {
       for (final path in _optionalStringList(params, 'attachments')) {
@@ -139,9 +124,11 @@ extension on HeadlessCore {
 
   void _checkMobileWorkspacePath(Object? value) {
     if (value == null || value == kWorkspaceDrivesRoot) return;
-    if (value is! String ||
+    final path = value is String ? stripWorkspaceInput(value) : null;
+    if (path == null ||
         (Platform.isWindows &&
-            !RegExp(r'^[A-Za-z]:[\\/]').hasMatch(stripWorkspaceInput(value)))) {
+            path.isNotEmpty &&
+            !RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path))) {
       throw const JsonRpcException(
         JsonRpcErrorCode.invalidParams,
         '请选择电脑上的本地目录',
@@ -164,14 +151,15 @@ extension on HeadlessCore {
         await file.length() > kMaxImageBytes) {
       throw denied;
     }
-    final upload = _mobileUploads[path];
+    final upload = _mobileUploads[p.normalize(p.absolute(path))];
     if (upload != null &&
         upload.device == Zone.current[HeadlessCore._mobileDevice] &&
         upload.until.isAfter(DateTime.now())) {
       return;
     }
-    if (config.profile?.avatarPath == path ||
-        config.agentTypes.values.any((t) => t.avatarPath == path)) {
+    final current = _readLatestConfig();
+    if (current.profile?.avatarPath == path ||
+        current.agentTypes.values.any((t) => t.avatarPath == path)) {
       return;
     }
     final db = await DatabaseService.database;

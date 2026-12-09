@@ -1,3 +1,4 @@
+import { copyText } from '../clipboard';
 import { PanelSeparator } from './PanelSeparator';
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Copy, FileText, X } from 'lucide-react';
@@ -115,7 +116,7 @@ export function ReferencePreview({children, sessionId, view}: {children:ReactNod
         <button type="button" aria-label="关闭预览" ref={closeButton} onClick={close}><X size={20}/></button></header>
       {displayPath && <details className="reference-path"><summary>{result ? '文件路径' : '引用路径'}</summary>
         <div>{displayPath} <button title={result ? '复制完整路径' : '复制引用路径'} onClick={async () => {
-          try {await navigator.clipboard.writeText(displayPath); setCopied('已复制');} catch {setCopied('复制失败');}
+          setCopied(await copyText(displayPath) ? '已复制' : '复制失败');
         }}><Copy size={14}/></button> {copied}</div></details>}
       {result?.truncated && <p role="status" className="px-4 py-2 text-warn">文件较大，内容已截断{result.kind === 'html' ? '，仅显示源码片段' : ''}</p>}
       <section className="reference-content">{selection.error ? <div className="p-4">

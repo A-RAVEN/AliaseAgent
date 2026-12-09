@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { ChatMarkdown } from './ChatMarkdown';
+import { ImageThumbnail } from './ImageThumbnail';
 import { isPhoneViewport } from '../layout/phone';
 import type { Element, Root } from 'hast';
 import type { Components } from 'react-markdown';
@@ -75,7 +75,6 @@ function Thumbnail({ id, alt, read }: {
   id: string; alt: string; read: (id: string) => Promise<string>;
 }) {
   const [result, setResult] = useState<{ url?: string; error?: string }>();
-  const [open, setOpen] = useState(false);
   const [requested, setRequested] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const deferred = isPhoneViewport() && requested !== id;
@@ -83,35 +82,18 @@ function Thumbnail({ id, alt, read }: {
   useEffect(() => {
     let active = true;
     setResult(undefined);
-    setOpen(false);
     if (deferred) return;
     read(id).then(url => active && setResult({ url }),
       error => active && setResult({ error: error instanceof Error ? error.message : String(error) }));
     return () => { active = false; };
   }, [id, read, deferred, retry]);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
-    document.addEventListener('keydown', close);
-    return () => document.removeEventListener('keydown', close);
-  }, [open]);
   if (deferred) return <button type="button" className="rounded-card border border-line p-2 text-sm" onClick={() => setRequested(id)}>查看图片 · {alt}</button>;
   if (!result) return <span className="text-xs text-muted">正在读取图片…</span>;
   if (!result.url) return <span className="text-xs text-warn">图片无法显示：{result.error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></span>;
-  return <>
-    <button type="button" title="打开图片" onClick={() => setOpen(true)}
-      className="block max-w-full rounded-card border border-line">
-      <img alt={alt} src={result.url} className="max-h-64 max-w-full rounded-card object-contain" />
-    </button>
-    {open && createPortal(<div role="dialog" aria-label={alt} aria-modal="true"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 p-4">
-      <img src={result.url} alt={alt} className="min-h-0 max-w-full flex-1 object-contain" />
-      {reuse && <button type="button" className="mt-2 rounded-card bg-surface px-3 py-2"
-        onClick={() => { reuse(id, result.url!); setOpen(false); }}>添加到下一条消息</button>}
-      <button autoFocus type="button" className="mt-2 rounded-card bg-surface px-3 py-2"
-        onClick={() => setOpen(false)}>关闭</button>
-    </div>, document.body)}
-  </>;
+  const url = result.url;
+  return <ImageThumbnail url={url} alt={alt}
+    imageClassName="max-h-64 max-w-full rounded-card object-contain"
+    onReuse={reuse ? () => reuse(id, url) : undefined} />;
 }
 
 export function GeneratedToolImage({ id, scope }: { id: string; scope: ImageScope }) {

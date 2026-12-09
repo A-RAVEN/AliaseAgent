@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GroupView, type GroupViewProps } from './GroupView';
+import { PhoneNavigation } from '../layout/phoneNavigation';
 import { mergeGroupActivities, type GroupActivity } from './activity';
 import { mergeMemberToolEvent, removePersistedMemberTools } from './memberPrivate';
 import type { Message, GroupMemberSummary, GroupSummary, CoreClient } from '../protocol';
@@ -89,6 +90,7 @@ function renderGroup(options: {
   snapshots?: Record<string, MemberSnapshotState>;
   onError?: (message: string) => void;
   client?: CoreClient;
+  navigation?: React.ContextType<typeof PhoneNavigation>;
 }) {
   const onReload = vi.fn(async () => true);
   const onError: (message: string) => void = options.onError ?? (() => {});
@@ -101,7 +103,7 @@ function renderGroup(options: {
     options.snapshots ??
     Object.fromEntries(options.members.map((entry) => [entry.id, readySnapshot]));
   const view = (changes: Partial<GroupViewProps> = {}) => (
-    <GroupView
+    <PhoneNavigation.Provider value={options.navigation ?? null}><GroupView
       client={client}
       group={groupOf(options.members)}
       members={options.members}
@@ -111,7 +113,7 @@ function renderGroup(options: {
       snapshots={snapshots}
       templates={['general']}
       thinkingEfforts={['high']}
-      toolNames={['read_file', 'group_react']}
+      toolNames={['read_file', 'list_dir', 'write_file', 'edit_file', 'group_react']}
       streamingMembers={[]}
       chain={options.chain ?? null}
       chainCompletedTick={0}
@@ -123,7 +125,7 @@ function renderGroup(options: {
       onReloadMemberSnapshot={() => {}}
       onError={onError}
       {...changes}
-    />
+    /></PhoneNavigation.Provider>
   );
   const { rerender } = render(view());
   return { onReload, onError, client, update: (changes: Partial<GroupViewProps>) => rerender(view(changes)) };
@@ -660,5 +662,122 @@ describe('群信息和编辑窗口', () => {
     });
     resolve();
     await waitFor(() => expect(screen.queryByTestId('member-add-dialog')).toBeNull());
+  });
+});
+
+
+it('窄屏长名移除成员有独立标记，且仍可打开其历史', () => {
+  const name = '需要被截断但不能盖住移除标记的成员'.repeat(6);
+  const removed = { ...member('a', name), removedAt: 123 };
+  const open = vi.fn((route: { enter?: () => void }) => route.enter?.());
+  renderGroup({
+    members: [removed],
+    navigation: { phone: true, open, readingStates: { current: new Map() } } as unknown as
+      React.ContextType<typeof PhoneNavigation>,
+  });
+  fireEvent.click(screen.getByTestId('phone-group-details'));
+  const link = screen.getByRole('button', { name: `查看成员 ${name}` });
+  const badge = screen.getByTestId('member-removed-a');
+  expect(link.classList.contains('truncate')).toBe(true);
+  expect(link.contains(badge)).toBe(false);
+  expect(badge.textContent).toBe('（已移除）');
+  expect(badge.classList.contains('shrink-0')).toBe(true);
+  fireEvent.click(link);
+  expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ name: expect.stringContaining('member') }));
+  expect(screen.getByTestId('member-view').hasAttribute('hidden')).toBe(false);
+});
+
+describe('群成员工具覆盖仅来自当前模板', () => {
+  const templates = ['general', 'other'];
+  const templateSummaries = [
+    { name: 'general', tools: ['read_file', 'list_dir'] },
+    { name: 'other', tools: ['list_dir', 'write_file'] },
+  ];
+
+  it('打开时读取最新成员，保留本地草稿并用原修订保护保存', async () => {
+    const shown = { ...member('a', '甲'), configRevision: 'old' };
+    const current = { ...shown, configRevision: 'latest',
+      overrides: { toolsSubset: ['read_file'], systemPromptAppend: 'R' } };
+    const onReadMember = vi.fn(async () => current);
+    const onError = vi.fn();
+    const request = vi.fn(async () => { throw new Error('成员配置已在其他窗口更新'); });
+    const { update } = renderGroup({ members: [shown], onError, client: { request } as unknown as CoreClient });
+    update({ templates, templateSummaries, onReadMember });
+    fireEvent.click(screen.getByTestId('member-edit-a'));
+    const append = await screen.findByTestId('append-a') as HTMLInputElement;
+    expect(onReadMember).toHaveBeenCalledWith('a');
+    expect(append.value).toBe('R');
+    expect((screen.getByTestId('tool-a-list_dir') as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.change(append, { target: { value: '我的草稿' } });
+    const newer = { ...current, configRevision: 'newer', overrides: { systemPromptAppend: '其他设备' } };
+    update({ templates, templateSummaries, onReadMember, members: [newer] });
+    expect(append.value).toBe('我的草稿');
+    fireEvent.click(screen.getByTestId('member-save-a'));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('其他窗口更新')));
+    expect(request).toHaveBeenCalledWith('group.member.update', {
+      groupId: 'g-1', memberId: 'a', templateName: 'general', expectedRevision: 'latest',
+      overrides: { toolsSubset: ['read_file'], systemPromptAppend: '我的草稿' },
+    });
+    expect(append.value).toBe('我的草稿');
+  });
+
+  it('继承不提交子集，修改时只可取消授权工具', async () => {
+    const { client, update } = renderGroup({ members: [member('a', '甲')] });
+    update({ templates, templateSummaries });
+    fireEvent.click(screen.getByTestId('member-edit-a'));
+    expect(screen.queryByTestId('tool-a-edit_file')).toBeNull();
+    expect((screen.getByTestId('tool-a-read_file') as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(screen.getByTestId('append-a'), { target: { value: '说明' } });
+    fireEvent.click(screen.getByTestId('member-save-a'));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
+      groupId: 'g-1', memberId: 'a', templateName: 'general', overrides: { systemPromptAppend: '说明' },
+    }));
+    await waitFor(() => expect((screen.getByTestId('member-save-a') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('tool-a-list_dir'));
+    fireEvent.click(screen.getByTestId('member-save-a'));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
+      groupId: 'g-1', memberId: 'a', templateName: 'general',
+      overrides: { systemPromptAppend: '说明', toolsSubset: ['read_file'] },
+    }));
+  });
+
+  it('切换模板投影历史子集，空交集与显式恢复继承分别提交', async () => {
+    const stored = { ...member('a', '甲'), overrides: { toolsSubset: ['read_file', 'edit_file'] } };
+    const { client, update } = renderGroup({ members: [stored] });
+    update({ templates, templateSummaries });
+    fireEvent.click(screen.getByTestId('member-edit-a'));
+    expect(screen.queryByTestId('tool-a-edit_file')).toBeNull();
+    fireEvent.change(screen.getByTestId('member-template-a'), { target: { value: 'other' } });
+    expect((screen.getByTestId('tool-a-list_dir') as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByTestId('tool-a-write_file') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByTestId('member-save-a'));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
+      groupId: 'g-1', memberId: 'a', templateName: 'other',
+      overrides: { systemPromptAppend: '', toolsSubset: [] },
+    }));
+    await waitFor(() => expect((screen.getByTestId('member-save-a') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByLabelText('自定义工具子集'));
+    expect((screen.getByTestId('tool-a-write_file') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByTestId('member-save-a'));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
+      groupId: 'g-1', memberId: 'a', templateName: 'other', overrides: { systemPromptAppend: '' },
+    }));
+  });
+
+  it('添加成员切换模板时也保留约束并重新投影', async () => {
+    const { client, update } = renderGroup({ members: [] });
+    update({ templates, templateSummaries });
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    fireEvent.click(screen.getByText('配置成员工具'));
+    fireEvent.click(screen.getByLabelText('read_file'));
+    fireEvent.change(screen.getByTestId('member-template-select'), { target: { value: 'other' } });
+    expect(screen.queryByLabelText('read_file')).toBeNull();
+    expect((screen.getByLabelText('list_dir') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('write_file') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByTestId('member-add'));
+    await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.add', {
+      groupId: 'g-1', name: 'other', templateName: 'other', overrides: { toolsSubset: ['list_dir'] },
+    }));
   });
 });

@@ -15,6 +15,7 @@ import { useContext, useEffect, useState } from 'react';
 import { GeneratedImageClient } from './GeneratedImage';
 import { normalizeToolCalls } from '../chat/model';
 import { createPortal } from 'react-dom';
+import { externalLinkTarget } from '../layout/externalLinkTarget';
 
 import type { EditHunkModel, ToolCardModel } from '../chat/model';
 import { browserScreenshotParams, type BrowserScreenshotParams } from '../browser/panel';
@@ -412,7 +413,7 @@ export function ToolCard({
                               <a
                                 data-testid="result-item-link"
                                 href={href}
-                                target="_blank"
+                                target={externalLinkTarget()}
                                 rel="noopener noreferrer"
                                 className="break-all text-accent underline underline-offset-2"
                               >

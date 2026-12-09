@@ -981,7 +981,7 @@ await run('单聊输入区：当前模板不在候选仍显示「（不在列表
   }
 });
 
-await run('单聊输入区：断线时模板下拉与输入框都禁用', async () => {
+await run('单聊输入区：断线时可编辑草稿，不能发送或切换模板', async () => {
   const page = await openPage({
     sessions: [
       {
@@ -994,18 +994,37 @@ await run('单聊输入区：断线时模板下拉与输入框都禁用', async 
       },
     ],
     messages: [],
-    templates: ['general'],
+    templates: ['general', 'alt'],
     status: 'closed',
   });
   try {
     await page.waitForSelector('[data-testid="composer-template-select"]', { timeout: 15000 });
+    await page.type('[data-testid="composer"]', 'offline draft');
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Enter');
+    await page.keyboard.up('Shift');
+    await page.type('[data-testid="composer"]', 'second line');
+    await page.keyboard.press('Enter');
+    await page.click('[data-testid="send"]');
     const disabled = await page.evaluate(() => ({
       select: document.querySelector('[data-testid="composer-template-select"]')?.disabled ?? null,
       composer: document.querySelector('[data-testid="composer"]')?.disabled ?? null,
+      send: document.querySelector('[data-testid="send"]')?.disabled ?? null,
+      draft: document.querySelector('[data-testid="composer"]')?.value,
     }));
     obs('断线时的 disabled', disabled);
     assert(disabled.select === true, '断线时模板下拉必须禁用');
-    assert(disabled.composer === true, '断线时输入框必须禁用');
+    assert(disabled.composer === false, '断线时输入框必须保留编辑能力');
+    assert(disabled.send === true, '已有草稿时断线仍应禁用发送');
+    assert(disabled.draft === 'offline draft\nsecond line', '断线编辑和尝试发送后应保留多行草稿');
+    const blockedCalls = await page.evaluate(() => {
+      const select = document.querySelector('[data-testid="composer-template-select"]');
+      select.value = 'alt';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return window.__harness.calls().filter(call =>
+        call.startsWith('session.switchTemplate:') || call.startsWith('agent.send:'));
+    });
+    assert(blockedCalls.length === 0, `离线不应调用发送或切换模板，实测 ${JSON.stringify(blockedCalls)}`);
   } finally {
     await page.close();
   }
@@ -1019,6 +1038,66 @@ const PIXEL_PNG = path.join(ROOT, 'test', 'fixtures', 'pixel.png');
 const PIXEL_DATA_URL =
   'data:image/png;base64,' +
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/2y6JAAAAAElFTkSuQmCC';
+
+await run('手机软键盘：展开长提示词后依然能输入和发送，桌面完整展开', async () => {
+  const page = await openPage({
+    savedPromptFixture: true,
+    sessions: [
+      { id: 's-1', title: '提示词与软键盘', agentType: 'general', parentSessionId: null, createdAt: 1, updatedAt: 1 },
+    ],
+    messages: [],
+    templates: ['general'],
+  }, 360, 760);
+  try {
+    await page.locator('::-p-xpath(//summary[normalize-space(.)="已保存的提示词"])').click();
+    await page.waitForFunction(() => document.querySelectorAll('.single-chat-info ol pre').length === 4);
+    const input = '[data-testid="composer"]';
+    const send = '[data-testid="send"]';
+    await page.locator(input).fill('键盘可见时发出');
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty('--phone-height', '300px');
+      document.documentElement.dataset.keyboardOpen = 'true';
+    });
+    const bounds = await page.evaluate((input, send) => {
+      const header = document.querySelector('.single-chat-info');
+      const messages = document.querySelector('[data-testid="message-list"]').getBoundingClientRect();
+      const draft = document.querySelector(input).getBoundingClientRect();
+      const button = document.querySelector(send);
+      const submit = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(submit.left + submit.width / 2, submit.top + submit.height / 2);
+      header.scrollTop = 80;
+      return {
+        headerScroll: header.scrollTop,
+        historyHeight: messages.height,
+        historyBottom: messages.bottom,
+        draftTop: draft.top,
+        draftBottom: draft.bottom,
+        sendHeight: submit.height,
+        sendBottom: submit.bottom,
+        sendHit: hit === button || button.contains(hit),
+        viewportBottom: document.querySelector('.chat-shell').getBoundingClientRect().bottom,
+      };
+    }, input, send);
+    obs('短视口提示词/历史/发送区域', bounds);
+    assert(bounds.headerScroll > 0 && bounds.historyHeight >= 24, '提示词区可单独滚动且历史保留可读高度');
+    assert(bounds.historyBottom <= bounds.draftTop, '空历史不应覆盖文本框');
+    assert(bounds.sendHeight >= 32 && bounds.sendHit, '发送按钮应完整显示并可点击');
+    assert(Math.max(bounds.sendBottom, bounds.draftBottom) <= bounds.viewportBottom, '输入与发送不能落到键盘后方');
+    await page.locator(send).click();
+    await page.waitForFunction(() => window.__harness.calls().includes('agent.send:键盘可见时发出:0'));
+
+    await page.setViewport({ width: 1100, height: 900 });
+    const desktop = await page.$eval('.single-chat-info', header => ({
+      maxHeight: getComputedStyle(header).maxHeight,
+      scrollHeight: header.scrollHeight,
+      clientHeight: header.clientHeight,
+    }));
+    obs('桌面提示词区', desktop);
+    assert(desktop.maxHeight === 'none' && desktop.scrollHeight <= desktop.clientHeight + 1, '桌面展开内容不裁剪');
+  } finally {
+    await page.close();
+  }
+});
 
 await run('图片输入：选择图片→预览→可移除→发送带附件→消息渲染缩略图', async () => {
   const page = await openPage({
@@ -1067,6 +1146,17 @@ await run('图片输入：选择图片→预览→可移除→发送带附件→
     const thumbnails = await page.$$eval('[data-testid="attachment-thumbnail"]', (nodes) => nodes.length);
     obs('消息里的缩略图数', thumbnails);
     assert(thumbnails === 1, `发送后用户消息必须渲染附件缩略图，实测 ${thumbnails}`);
+    const attachment = '[data-testid="attachment-thumbnail"]';
+    const original = await page.$eval(attachment, node => node.src);
+    const preview = '[role="dialog"][aria-label^="附件 "]';
+    await page.click(attachment);
+    await page.waitForSelector(preview, { visible: true });
+    assert(await page.$eval(preview + ' img', node => node.src) === original,
+      '点击消息附件应在预览中打开同一张原图');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(preview, { hidden: true });
+    assert(await page.$eval(attachment, node => node.closest('button') === document.activeElement),
+      '关闭预览后焦点应返回消息附件');
     assert(
       (await page.$$eval('[data-testid="pending-image"]', (nodes) => nodes.length)) === 0,
       '发送后预览必须清空',
@@ -1436,6 +1526,64 @@ const templatesScenario = {
     },
   },
 };
+
+await run('窄屏管理草稿：模板和 Provider 字段同宽，系统返回保留列表', async () => {
+  const cases = [
+    [templatesScenario, 'templates-page', '::-p-xpath(//*[@data-name="general"]//button[normalize-space(.)="派生"])',
+      ['template-form-name', 'template-form-provider', 'template-form-model', 'template-form-system-prompt']],
+    [providersScenario, 'providers-page', '[data-testid="provider-add"]',
+      ['provider-form-name', 'provider-form-kind', 'provider-form-base-url', 'provider-form-api-key']],
+  ];
+  for (const [scenario, panel, open, fields] of cases) {
+    const page = await openPage(scenario, 360, 660);
+    try {
+      const selector = id => `[data-testid="${id}"]`;
+      await page.locator(open).click();
+      await page.waitForSelector(selector(fields[0]), { visible: true });
+      const boxes = await page.evaluate(ids => ids.map(id => {
+        const rect = document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+        return { width: rect.width, left: rect.left, right: rect.right, top: rect.top };
+      }), fields);
+      obs(panel, boxes);
+      for (let index = 0; index < boxes.length; index++) {
+        const box = boxes[index];
+        assert(box.width >= 280 && box.left >= 0 && box.right <= 360, `${fields[index]} 溢出或被挤窄`);
+        if (index) assert(box.top > boxes[index - 1].top, `${fields[index]} 应在下一行`);
+      }
+      await page.evaluate(() => window.dispatchEvent(new Event('aliasagent:back', { cancelable: true })));
+      await page.waitForSelector(selector(fields[0]), { hidden: true });
+      await page.waitForSelector(selector(panel), { visible: true });
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+await run('窄屏角色卡：正文编辑完整可用，系统返回停在素材库', async () => {
+  const page = await openPage(templatesScenario, 360, 660);
+  try {
+    await page.locator('::-p-xpath(//button[normalize-space(.)="场景素材库"])').click();
+    const library = '[aria-label="场景素材库"]';
+    const scene = `${library} select`;
+    await page.waitForSelector(`${scene} option[value="narrow-form"]`);
+    await page.select(scene, 'narrow-form');
+    await page.locator('::-p-xpath(//button[normalize-space(.)="新建素材"])').click();
+    const fields = `${library} textarea`;
+    await page.waitForSelector(fields, { visible: true });
+    const widths = await page.$$eval(fields, elements =>
+      elements.map(field => field.getBoundingClientRect().width));
+    obs('角色卡字段宽度', widths);
+    assert(widths.length >= 3 && widths.every(width => width >= 280 && width <= 360),
+      '角色卡表单必须在窄屏内保留可输入宽度');
+    await page.evaluate(() => window.dispatchEvent(new Event('aliasagent:back', { cancelable: true })));
+    await page.waitForSelector(fields, { hidden: true });
+    await page.waitForSelector(library, { visible: true });
+    await page.evaluate(() => window.dispatchEvent(new Event('aliasagent:back', { cancelable: true })));
+    await page.waitForSelector('[data-testid="templates-page"]', { visible: true });
+  } finally {
+    await page.close();
+  }
+});
 
 await run('模板页：字段齐全 + 生效时机提示 + 目录回填 + 模态勾选 + general 不可删', async () => {
   const page = await openPage(templatesScenario);

@@ -8,6 +8,22 @@ import { ReferencePreview } from './ReferencePreview';
 
 afterEach(cleanup);
 
+it('keeps user message line breaks without changing assistant Markdown or link handling', () => {
+  const open = vi.fn();
+  const text = 'E\n**Km** docs/notes.md\n[不安全](javascript:alert%281%29)';
+  const { container } = render(<OpenReference.Provider value={open}>
+    <ChatMarkdown preserveLineBreaks text={text} scope={{seq: 12}} />
+    <ChatMarkdown text={text} scope={{seq: 13}} />
+  </OpenReference.Provider>);
+  const [user, assistant] = container.querySelectorAll('.chat-markdown');
+  expect(user.querySelectorAll('p > br')).toHaveLength(2);
+  expect(assistant.querySelectorAll('br')).toHaveLength(0);
+  expect(user.querySelector('strong')?.textContent).toBe('Km');
+  expect(user.querySelector('a')).toBeNull();
+  fireEvent.click(user.querySelector('button')!);
+  expect(open).toHaveBeenCalledWith('docs/notes.md', {seq: 12}, user.querySelector('button'));
+});
+
 it('renders a group brief with short actionable references and no image', () => {
   const open = vi.fn();
   const url = 'https://news.example/part/%E7%AE%80%E6%8A%A5?ref=week#sources';
@@ -59,6 +75,17 @@ it('preserves line references on a filename and only navigates HTTP sources', ()
   expect(links).toHaveLength(1);
   expect(links[0].getAttribute('target')).toBe('_blank');
   expect(links[0].getAttribute('href')).toBe('https://example.org/code#history');
+});
+
+it('lets the Android shell handle external links in the main frame', () => {
+  const userAgent = vi.spyOn(navigator, 'userAgent', 'get')
+    .mockReturnValue('Mozilla/5.0 (Linux; Android) AliasAgentAndroid/1');
+  try {
+    render(<ChatMarkdown text="[仓库](https://example.org/code)" />);
+    expect(screen.getByRole('link', { name: '仓库' }).getAttribute('target')).toBe('_self');
+  } finally {
+    userAgent.mockRestore();
+  }
 });
 
 it('keeps the latest selection on late responses, restores focus and clears the previous view', async () => {

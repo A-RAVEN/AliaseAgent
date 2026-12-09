@@ -32,7 +32,7 @@ export function TemplateToolLibrary({ groups, selected, codex, onChange }: Templ
   }
 
   return (
-    <fieldset data-testid="template-form-tools" className="col-span-2 min-w-0 space-y-2 text-sm">
+    <fieldset data-testid="template-form-tools" className="col-span-full min-w-0 space-y-2 text-sm">
       <legend className="font-semibold">
         {codex ? '提供给 Codex 的 AliasAgent 工具' : 'AliasAgent 工具库'}
       </legend>

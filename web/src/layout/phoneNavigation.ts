@@ -60,8 +60,24 @@ export function usePhoneNavigation() {
       const next: number[] = event.state?.aliasChat ?? [];
       move(next.filter(id => entries.current.has(id)));
     };
+    const onAndroidBack = (event: Event) => {
+      if (stack.current.length) {
+        event.preventDefault();
+        back();
+        return;
+      }
+      const top = [...desktopLayers.current.values()].sort((a, b) => b.order - a.order)[0];
+      if (top?.page.leave) {
+        event.preventDefault();
+        top.page.leave();
+      }
+    };
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    window.addEventListener('aliasagent:back', onAndroidBack);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('aliasagent:back', onAndroidBack);
+    };
   }, []);
 
   function open(page: Page, replace = false) {
@@ -101,6 +117,31 @@ export function usePhoneNavigation() {
 
 export const PhoneNavigation = createContext<ReturnType<typeof usePhoneNavigation> | null>(null);
 export const usePhonePages = () => useContext(PhoneNavigation);
+
+export function usePhoneEditor<T>(
+  name: string,
+  draft: T,
+  setDraft: (draft: T) => void,
+  closed: T,
+) {
+  const navigation = usePhonePages();
+  const active = draft !== closed;
+  const phone = navigation?.phone;
+  useEffect(() => {
+    if (!navigation || !phone) return;
+    if (!active) {
+      navigation.back(name);
+    } else if (navigation.top !== name) {
+      navigation.open({
+        name,
+        enter: () => setDraft(draft),
+        leave: () => setDraft(closed),
+      });
+    }
+  }, [active, phone]);
+
+  return phone && active;
+}
 
 export function useReadingState<T>(key: string, initial: () => T): T {
   const cache = usePhonePages()?.readingStates.current;

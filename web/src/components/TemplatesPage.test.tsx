@@ -208,3 +208,32 @@ describe('模板工具库', () => {
     await waitFor(() => expect(screen.queryByTestId('template-form-save')).toBeNull());
   });
 });
+
+describe('场景组合模板草稿', () => {
+  it('取消派生不写入，派生保留自由文本、工具和固定版本', async () => {
+    const promptComposition = { sceneId: 'dev', role: { id: 'role', revision: 3 }, fragments: [] };
+    const { client, requests } = fakeClient({
+      templates: [{
+        name: '实现者', provider: 'codex-local', system_prompt: '保留自由文本',
+        tools: ['read_file'], promptComposition,
+      }],
+    });
+    render(<TemplatesPage client={client} onClose={() => {}} onChanged={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: '派生' }));
+    fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: '取消的草稿' } });
+    fireEvent.click(screen.getByTestId('template-form-cancel'));
+    expect(requests.some(({ method }) => method === 'template.derive')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '派生' }));
+    fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: '验收员' } });
+    fireEvent.click(screen.getByTestId('template-form-save'));
+    await waitFor(() => expect(requests).toContainEqual({
+      method: 'template.derive',
+      params: {
+        source: '实现者', name: '验收员',
+        changes: expect.objectContaining({
+          promptComposition, systemPrompt: '保留自由文本', tools: ['read_file'],
+        }),
+      },
+    }));
+  });
+});

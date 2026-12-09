@@ -99,6 +99,7 @@ const remoteMobile = !!document.querySelector('meta[name="aliasagent-mobile-acce
 async function renewMobile() {
   const result = await fetch('/pair/renew', { method:'POST', cache:'no-store' });
   if (result.status === 401 || result.status === 403) {
+    document.documentElement.dataset.aliasagentMobile = 'unauthorized';
     location.replace('/pair');
     throw new Error('设备需要重新配对');
   }
@@ -162,7 +163,6 @@ function GroupLoading({ error }: { error: string | null }) {
 export default function App() {
   // 重连/心跳四参数来自 tokens（可配、有文档键表），不在这里写数字。
   const client = useMemo(() => new RpcClient({ config: layoutConfig, beforeConnect: remoteMobile ? renewMobile : undefined }), []);
-  const [mobileAccess,setMobileAccess] = useState(!remoteMobile && location.pathname === '/mobile-access');
   const [storage, setStorage] = useState(() => createChatStorage(client, undefined, () => false));
   const knownStorage = useRef<typeof storage | null>(null);
   const verifiedStorage = useRef<typeof storage | null>(null);
@@ -195,18 +195,23 @@ export default function App() {
   const [browserScreenshotIntervalMs, setBrowserScreenshotIntervalMs] =
     useState<number | null>(null);
   const [templateSummaries, setTemplateSummaries] = useState<TemplateSummary[]>([]);
-  const [panel, setPanel] = useState<'providers' | 'templates' | 'configure-create' | null>(null);
+  const [panel, setPanel] = useState<'providers' | 'templates' | 'configure-create' | 'mobile-access' | null>(
+    location.pathname === '/mobile-access' ? 'mobile-access' : null,
+  );
   const phoneNavigation = usePhoneNavigation();
   const readingSequences = phoneNavigation.readingSequences.current;
   const openPanel = (next: NonNullable<typeof panel>) => {
     phoneNavigation.open({ name: next, enter: () => setPanel(next), leave: () => setPanel(null) });
   };
   const closePanel = () => {
-    if (panel && phoneNavigation.top === panel) phoneNavigation.back(panel);
+    if (panel && phoneNavigation.phone) phoneNavigation.back(panel);
     else setPanel(null);
   };
   const openPhoneChat = (session: Session, configured = false) => {
-    if (!phoneNavigation.phone) return;
+    if (!phoneNavigation.phone) {
+      if (configured) setPanel(null);
+      return;
+    }
     phoneNavigation.open({
       name: 'chat',
       enter: () => {
@@ -214,6 +219,13 @@ export default function App() {
       },
     }, configured);
   };
+  useEffect(() => {
+    if (location.pathname === '/mobile-access' && phoneNavigation.phone) openPanel('mobile-access');
+  }, []);
+  useEffect(() => {
+    if (!panel || phoneNavigation.phone) return;
+    return phoneNavigation.registerDesktopLayer({ name: panel, leave: () => setPanel(null) }, 5);
+  }, [panel, phoneNavigation.phone]);
   const previousPhone = useRef(phoneNavigation.phone);
   useEffect(() => {
     const enteringPhone = !previousPhone.current && phoneNavigation.phone;
@@ -998,6 +1010,7 @@ export default function App() {
       await loadSessions();
       if (generation !== connectionGeneration) return;
       initializedStorage.current = next;
+      if (remoteMobile) document.documentElement.dataset.aliasagentMobile = 'ready';
       await loadGroupOptions();
       await checkConfig();
     };
@@ -1369,7 +1382,7 @@ export default function App() {
   };
 
   const switchTemplate = async (templateName: string) => {
-    if (creatingSessionRef.current) return;
+    if (status !== 'open' || creatingSessionRef.current) return;
     const sessionId = currentSessionIdRef.current;
     if (!sessionId) return;
     // 群聊模板由各成员决定：界面已禁用，这里再兜一层，绝不对群发切换（D8）。
@@ -1494,7 +1507,7 @@ export default function App() {
           currentSessionId={currentSessionId}
           onSelect={(sessionId) => void selectSession(sessionId)}
           onCreate={() => void createSession()}
-          onConfigureCreate={remoteMobile ? undefined : () => openPanel('configure-create')}
+          onConfigureCreate={() => openPanel('configure-create')}
           onCreateGroup={() => void createGroup()}
           onRename={(sessionId, title) => void renameSession(sessionId, title)}
           onDelete={(session) => void deleteSession(session)}
@@ -1505,11 +1518,12 @@ export default function App() {
         <>
           {/* 管理入口收归左栏底部（change `global-settings-menu` D1/D5）：菜单在用户头像块
               之上，<aside> 常驻 ⇒ 单聊 / 群聊 / 空选中都能开管理页。 */}
-          {!remoteMobile && <><button className="w-full px-3 py-2 text-left text-sm text-muted hover:text-fg" onClick={()=>setMobileAccess(true)}>移动访问</button><GlobalSettingsMenu
+          <button className="w-full px-3 py-2 text-left text-sm text-muted hover:text-fg" onClick={() => openPanel('mobile-access')}>移动访问</button>
+          <GlobalSettingsMenu
             onOpenProviders={() => openPanel('providers')}
             onOpenTemplates={() => openPanel('templates')}
-          /></>}
-          {!remoteMobile && <UserAvatarBlock
+          />
+          <UserAvatarBlock
             client={client}
             profile={profile}
             avatar={userAvatar}
@@ -1521,17 +1535,18 @@ export default function App() {
               if (next.avatarPath !== null) void resolveAttachments([next.avatarPath]);
             }}
             onRetry={() => void loadProfile()}
-          />}
+          />
         </>
       }
       overlay={
-        mobileAccess ? <MobileAccess onClose={()=>setMobileAccess(false)}/> : panel === 'configure-create' ? (
+        panel === 'mobile-access' ? <MobileAccess onClose={closePanel} remote={remoteMobile} /> : panel === 'configure-create' ? (
           <ConfiguredCreation client={client} templates={templateSummaries}
             onClose={closePanel}
             onCreate={(kind, params) => kind === 'single' ? createSession(params, true) : createGroup(params, true)} />
         ) : panel === 'providers' ? (
           <ProvidersPage
             client={client}
+            connectionStatus={status}
             onClose={closePanel}
             onChanged={() => {
               void loadTemplates();
@@ -1541,6 +1556,7 @@ export default function App() {
         ) : panel === 'templates' ? (
           <TemplatesPage
             client={client}
+            connectionStatus={status}
             onClose={closePanel}
             avatarDataUrls={attachmentDataUrls}
             onResolveAvatar={(paths) => void resolveAttachments(paths)}
@@ -1557,7 +1573,6 @@ export default function App() {
       {mode === 'group' ? (
         groupSummary !== null && groupFirstPageReady ? (
           <GroupView
-            remoteMobile={remoteMobile}
             // 换群重置由 `groupFirstPageReady` 门保证：`activateSession` 会先把它置假，
             // 主区经 GroupLoading 卸载再重挂（R.8：`key` 是冗余的，且不是重放修复手段）。
             client={client}
@@ -1585,6 +1600,17 @@ export default function App() {
             chainCompletedTick={groupChainCompletedTick}
             error={error}
             onReload={() => loadGroup(groupSummary.id, { preserveLoadedContent: true })}
+            onReadMember={async (memberId) => {
+              const groupId = groupSummary.id;
+              const generation = loadGenerationRef.current;
+              const { groups } = await client.request<GroupListResult>('group.list');
+              if (currentSessionIdRef.current !== groupId) return null;
+              const latest = groups.find(group => group.id === groupId);
+              if (latest && generation === loadGenerationRef.current) {
+                setGroupSummary(previous => previous?.id === groupId ? latest : previous);
+              }
+              return latest?.members?.find(member => member.id === memberId) ?? null;
+            }}
             onReloadMemberSnapshot={(memberId) => void reloadMemberSnapshot(memberId)}
             onError={(message) => {
               if (currentSessionIdRef.current === groupSummary.id) setError(message);
@@ -1602,10 +1628,9 @@ export default function App() {
         )
       ) : (
         <ChatScreen
-          allowRawContext={!remoteMobile || !snapshot?.detailSessionId}
           status={status}
           sessionTitle={currentSession?.title ?? null}
-          savedPrompt={!remoteMobile && mode === 'chat' && currentSessionId !== null
+          savedPrompt={mode === 'chat' && currentSessionId !== null
             ? <SavedPrompt key={currentSessionId} client={client} sessionId={currentSessionId} />
             : null}
           sessionSelected={mode === 'chat'}
@@ -1647,8 +1672,8 @@ export default function App() {
           // 工作路径（change `custom-workspace` D8）：路径来自 session.list 的
           // `workspace`（null = 用缺省）；保存走 session.setWorkspace。
           workspace={currentSession?.workspace ?? null}
-          onSetWorkspace={remoteMobile ? undefined : setSessionWorkspace}
-          onListWorkspaceDirs={remoteMobile ? undefined : listWorkspaceDirs}
+          onSetWorkspace={setSessionWorkspace}
+          onListWorkspaceDirs={listWorkspaceDirs}
           // 浏览器「看页面」（change `browser-headless-panel` 6.3）：RPC + 配置间隔。
           browserScreenshot={requestBrowserScreenshot}
           browserScreenshotIntervalMs={browserScreenshotIntervalMs}

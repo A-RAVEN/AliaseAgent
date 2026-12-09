@@ -641,6 +641,7 @@ export interface EffectiveMemberConfig {
 }
 
 export interface GroupMemberSummary {
+  configRevision?: string;
   id: string;
   name: string;
   template: string;

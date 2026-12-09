@@ -11,7 +11,7 @@ import { PanelSeparator } from '../components/PanelSeparator';
 import { ReferencePreview } from '../components/ReferencePreview';
 import { usePhonePages, useReadingState } from '../layout/phoneNavigation';
 import { ChatMarkdown } from '../components/ChatMarkdown';
-import { AddMemberDialog, AnnouncementEditor } from './GroupEditors';
+import { AddMemberDialog, AnnouncementEditor, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
 import { SavedPrompt } from '../components/PromptLibrary';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Settings } from 'lucide-react';
@@ -106,7 +106,6 @@ export interface GroupComposerDraft { text: string; speaker: string }
 const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
 
 export interface GroupViewProps {
-  remoteMobile?: boolean;
   sendTracker?: SendTracker;
   sendBlocked?: boolean;
   sendProgress?: React.ReactNode;
@@ -146,6 +145,7 @@ export interface GroupViewProps {
   /** 重拉组数据（`loadGroup` 的返回值 = 成功/失败，供 R.8 的 tick bump 判断）。 */
   onReload: () => Promise<boolean> | void;
   /** 只重拉一个成员的快照（成员视图的「重试」，不重载整条时间线）。 */
+  onReadMember?: (memberId: string) => Promise<GroupMemberSummary | null>;
   onReloadMemberSnapshot: (memberId: string) => void;
   onError: (message: string) => void;
   /** 成员头像（App 层按「成员 id + 所属模板的 avatar_path」+ 字节缓存算出，D2）。 */
@@ -155,7 +155,6 @@ export interface GroupViewProps {
 }
 
 export function GroupView({
-  remoteMobile = false,
   client,
   group,
   members,
@@ -181,6 +180,7 @@ export function GroupView({
   sendBlocked = false,
   sendProgress,
   draftStore,
+  onReadMember,
   onReloadMemberSnapshot,
   onError,
   memberAvatars = {},
@@ -231,7 +231,9 @@ export function GroupView({
   const publicRows = useMemo(() => groupTimelineRows(timeline, activities ?? []), [timeline, activities]);
   const sendingRef = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const [subset, setSubset] = useState<Record<string, string[]>>({});
+  const [readingEditor, setReadingEditor] = useState(false);
+  const editorRevision = useRef<string | undefined>(undefined);
+  const [subset, setSubset] = useState<Record<string, string[] | undefined>>({});
   const [append, setAppend] = useState<Record<string, string>>({});
   const [effort, setEffort] = useState<Record<string, string>>({});
   // 齿轮面板里的模板草稿（D5：改模板后保存必须把 templateName 发给核心）。
@@ -338,11 +340,7 @@ export function GroupView({
   // 目录）。确认走 `group.setWorkspace`，成功后重拉组数据；失败把可归因文本交回框内
   // （框不关、已保存路径不变）。
   const listWorkspaceDirs = async (path: string | null): Promise<WorkspaceDirsResult> =>
-    remoteMobile
-      ? client.request<WorkspaceDirsResult>('group.workspaceDirectories', {
-          groupId: group.id, ...workspaceDirsParams(path),
-        })
-      : client.request<WorkspaceDirsResult>('workspace.listDirs', workspaceDirsParams(path));
+    client.request<WorkspaceDirsResult>('workspace.listDirs', workspaceDirsParams(path));
 
   const applyWorkspace = async (path: string): Promise<string | null> => {
     try {
@@ -518,11 +516,31 @@ export function GroupView({
     }
   };
 
-  const beginEdit = (member: GroupMemberSummary) => {
+  const beginEdit = async (shown: GroupMemberSummary) => {
+    let member = shown;
+    if (onReadMember) {
+      setReadingEditor(true);
+      try {
+        const current = await onReadMember(shown.id);
+        if (!current) return;
+        if (current.removedAt !== null && shown.removedAt === null) {
+          await onReload();
+          onError('成员已被移除，请重新打开成员设置');
+          return;
+        }
+        member = current;
+      } catch (error) {
+        onError(`读取成员设置失败：${error instanceof Error ? error.message : String(error)}`);
+        return;
+      } finally {
+        setReadingEditor(false);
+      }
+    }
+    editorRevision.current = member.configRevision;
     setEditing(member.id);
     setSubset((previous) => ({
       ...previous,
-      [member.id]: member.overrides?.toolsSubset ?? toolNames,
+      [member.id]: member.overrides?.toolsSubset ?? undefined,
     }));
     setAppend((previous) => ({
       ...previous,
@@ -542,21 +560,28 @@ export function GroupView({
     // 已移除成员的面板是只读的：保存不发任何写请求（D5）。
     if (member.removedAt !== null) return;
     const overrides: InstanceOverrides = {};
-    if (!memberIsExternal(member)) {
-      overrides.toolsSubset = subset[member.id] ?? [];
+    const selectedTemplate = templateDraft[member.id] ?? member.template;
+    const tools = templateMemberTools(templateSummaries, selectedTemplate, toolNames);
+    if (tools === undefined && selectedTemplate !== member.template && subset[member.id] !== undefined) {
+      onError('无法读取目标模板的工具清单，请刷新后重试');
+      return;
     }
+    const projected = projectMemberToolSubset(tools, subset[member.id]);
+    if (projected !== undefined) overrides.toolsSubset = projected;
     overrides.systemPromptAppend = append[member.id] ?? '';
     const effortValue = effort[member.id] ?? '';
     if (effortValue !== '') overrides.thinkingEffort = effortValue;
     setBusy(true);
     try {
-      await client.request('group.member.update', {
+      const result = await client.request<{ configRevision?: string }>('group.member.update', {
         groupId: group.id,
         memberId: member.id,
         // 面板里换模板也要真的提交（只改本地状态会让下拉成摆设，D5）。
-        templateName: templateDraft[member.id] ?? member.template,
+        templateName: selectedTemplate,
         overrides,
+        ...(editorRevision.current === undefined ? {} : { expectedRevision: editorRevision.current }),
       });
+      editorRevision.current = result?.configRevision ?? editorRevision.current;
       // **保存后不自动收起面板**：用户要能立刻看到新的生效工具与思考强度（既有 8.4 也依赖）。
       await onReload();
     } catch (error) {
@@ -1151,7 +1176,7 @@ export function GroupView({
                         : undefined}
                     >
                       {isUser
-                        ? <ChatMarkdown text={item.content} scope={{seq: item.seq ?? undefined}} />
+                        ? <ChatMarkdown preserveLineBreaks text={item.content} scope={{seq: item.seq ?? undefined}} />
                         : <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []}
                             scope={{ sessionId: group.id, publicSeq: item.seq ?? undefined }} />}
                     </MessageBubble>
@@ -1358,6 +1383,10 @@ export function GroupView({
                   group.parallelEnabled ? group.runningMemberIds : undefined,
               });
               const controls = memberPanelControls({ removed: member.removedAt !== null });
+              const selectedTemplate = templateDraft[member.id] ?? member.template;
+              const authorizedTools = editing === member.id
+                ? templateMemberTools(templateSummaries, selectedTemplate, toolNames)
+                : undefined;
               const avatar = memberAvatars[member.id] ?? fallbackAvatar(member.id);
               return (
                 <li
@@ -1374,24 +1403,23 @@ export function GroupView({
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1">
-                        {phone && <button type="button" onClick={event => openMember(member.id, event.currentTarget)}
-                          className="min-w-0 flex-1 truncate text-left text-sm" aria-label={`查看成员 ${member.name}`}>
-                          {member.name} ›
-                        </button>}
-                        <span
-                          className={phone ? 'hidden' : 'min-w-0 truncate text-sm'}
-                          data-testid={`member-name-${member.id}`}
-                        >
-                          {member.name}
-                          {member.removedAt !== null && (
-                            <span
-                              className="ml-1 text-warn"
-                              data-testid={`member-removed-${member.id}`}
-                            >
-                              （已移除）
-                            </span>
-                          )}
-                        </span>
+                        {phone ? (
+                          <button type="button" onClick={event => openMember(member.id, event.currentTarget)}
+                            className="min-w-0 truncate text-left text-sm" aria-label={`查看成员 ${member.name}`}
+                            data-testid={`member-name-${member.id}`}>
+                            {member.name} ›
+                          </button>
+                        ) : (
+                          <span className="min-w-0 truncate text-sm" data-testid={`member-name-${member.id}`}>
+                            {member.name}
+                          </span>
+                        )}
+                        {member.removedAt !== null && (
+                          <span className="shrink-0 whitespace-nowrap text-xs text-warn"
+                            data-testid={`member-removed-${member.id}`}>
+                            （已移除）
+                          </span>
+                        )}
                         {/* 群主徽标（D7）：可读文本，不是仅颜色。 */}
                         {memberCardOwnerBadge({
                           ownerMemberId: group.ownerMemberId,
@@ -1435,18 +1463,19 @@ export function GroupView({
                     {!memberIsExternal(member) && (
                       <MemberRing memberId={member.id} snapshot={snapshots[member.id]} />
                     )}
-                    {!remoteMobile && <button
+                    <button
                       type="button"
                       data-testid={`member-edit-${member.id}`}
                       aria-expanded={editing === member.id}
                       aria-controls={`override-editor-${member.id}`}
-                      onClick={() => (editing === member.id ? setEditing(null) : beginEdit(member))}
+                      disabled={readingEditor || busy}
+                      onClick={() => (editing === member.id ? setEditing(null) : void beginEdit(member))}
                       className="flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-card border border-line px-1 text-muted hover:text-fg"
                       title="成员设置"
                       aria-label={`${member.name}的成员设置`}
                     >
                       <Settings size={16} aria-hidden="true" />
-                    </button>}
+                    </button>
                   </div>
                   {editing === member.id && (
                     <div
@@ -1458,7 +1487,7 @@ export function GroupView({
                         模板
                         <select
                           data-testid={`member-template-${member.id}`}
-                          value={templateDraft[member.id] ?? member.template}
+                          value={selectedTemplate}
                           disabled={busy || controls.controlsDisabled}
                           onChange={(event) =>
                             setTemplateDraft((previous) => ({
@@ -1478,26 +1507,10 @@ export function GroupView({
                       {memberEditorMode(member).showToolsSubset && (
                         <>
                           <div className="font-semibold text-muted">工具子集（只能收紧）</div>
-                          {toolNames.map((tool) => (
-                            <label key={tool} className="flex items-center gap-1">
-                              <input
-                                type="checkbox"
-                                data-testid={`tool-${member.id}-${tool}`}
-                                checked={(subset[member.id] ?? []).includes(tool)}
-                                disabled={busy || controls.controlsDisabled}
-                                onChange={(event) => {
-                                  const next = new Set(subset[member.id] ?? []);
-                                  if (event.target.checked) next.add(tool);
-                                  else next.delete(tool);
-                                  setSubset((previous) => ({
-                                    ...previous,
-                                    [member.id]: [...next],
-                                  }));
-                                }}
-                              />
-                              <span>{tool}</span>
-                            </label>
-                          ))}
+                          <MemberToolSubset memberId={member.id}
+                            tools={authorizedTools ?? []}
+                            subset={subset[member.id]} disabled={busy || controls.controlsDisabled || authorizedTools === undefined}
+                            onChange={value => setSubset(previous => ({ ...previous, [member.id]: value }))} />
                         </>
                       )}
                       <label className="block">
@@ -1827,7 +1840,7 @@ export function GroupView({
       {/* 文件夹选择对话框（返工 12.6）：模态、`z-50` 盖住本视图顶栏（z-30）与管理页
           覆盖层（z-40）；确认走 `group.setWorkspace`（传播到所有在册成员）。 */}
       {editor === 'member' && <AddMemberDialog client={client} groupId={group.id} commonNotes={group.commonNotes}
-        templates={templates} summaries={templateSummaries} onSaved={() => void onReload()} onClose={closeEditor} />}
+        templates={templates} summaries={templateSummaries} toolNames={toolNames} onSaved={() => void onReload()} onClose={closeEditor} />}
       {editor === 'announcement' && <AnnouncementEditor value={group.commonNotes ?? ''} onClose={closeEditor}
         onSave={async commonNotes => {
           await client.request('group.update', { groupId: group.id, commonNotes });

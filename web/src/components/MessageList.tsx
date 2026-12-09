@@ -18,6 +18,7 @@ import { avatarSizes, layoutConfig } from '../tokens';
 import type { AvatarData } from './Avatar';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AttachmentLink, PublicImageMessage } from './GeneratedImage';
+import { ImageThumbnail } from './ImageThumbnail';
 import { isPhoneViewport } from '../layout/phone';
 import { MessageBubble } from './MessageBubble';
 import { ThinkingCard } from './ThinkingCard';
@@ -104,19 +105,19 @@ function MessageItem({
           avatarSize={avatarSizes.bubble}
           testId="user-message"
         >
-          <ChatMarkdown text={item.text ?? ''} scope={{seq: item.referenceSeq}} />
+          <ChatMarkdown preserveLineBreaks text={item.text ?? ''} scope={{seq: item.referenceSeq}} />
           {isPhoneViewport() && item.attachments?.map((path, index) => !attachments[path] &&
             <AttachmentLink key={path} path={path} index={index} failed={attachments[path] === null}/>)}
           {rowModel.thumbnails.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
               {rowModel.thumbnails.map((thumbnail) => (
-                <img
+                <ImageThumbnail
                   key={thumbnail.path}
-                  data-testid="attachment-thumbnail"
-                  src={thumbnail.dataUrl}
+                  testId="attachment-thumbnail"
+                  url={thumbnail.dataUrl}
                   alt={`附件 ${thumbnail.path}`}
-                  title={thumbnail.path}
-                  className="h-16 w-16 rounded-card border border-line object-cover"
+                  imageTitle={thumbnail.path}
+                  imageClassName="h-16 w-16 rounded-card object-cover"
                 />
               ))}
             </div>

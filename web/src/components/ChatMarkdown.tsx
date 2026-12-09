@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import ReactMarkdown, { type Options } from 'react-markdown';
 import { FileText } from 'lucide-react';
 import type { Root, RootContent, PhrasingContent } from 'mdast';
+import { externalLinkTarget } from '../layout/externalLinkTarget';
 
 export type ReferenceScope = { seq?: number; memberId?: string };
 export const OpenReference = createContext<((target: string, scope: ReferenceScope, anchor: HTMLElement) => void) | null>(null);
@@ -45,6 +46,20 @@ function detectBareReferences(tree: Root, source: string) {
   visit(tree);
 }
 
+function keepSoftBreaks(parent: { children: RootContent[] }) {
+  parent.children = parent.children.flatMap((node): RootContent[] => {
+    if ('children' in node) {
+      keepSoftBreaks(node);
+      return [node];
+    }
+    if (node.type !== 'text' || !node.value.includes('\n')) return [node];
+    return node.value.split('\n').flatMap((line, index): PhrasingContent[] => [
+      ...(index ? [{ type: 'break' } as const] : []),
+      ...(line ? [{ type: 'text', value: line } as const] : []),
+    ]);
+  });
+}
+
 function decode(value: string) {
   try { return decodeURIComponent(value); } catch { return value; }
 }
@@ -60,7 +75,7 @@ function MarkdownLink({href = '', children}: {href?: string; children?: ReactNod
   if (/^https?:\/\//i.test(href)) {
     try {
       const url = new URL(href);
-      return <a href={url.href} target="_blank" rel="noopener noreferrer" title={href}>{label(children, href, url.host)}</a>;
+      return <a href={url.href} target={externalLinkTarget()} rel="noopener noreferrer" title={href}>{label(children, href, url.host)}</a>;
     } catch { return <>{children}</>; }
   }
   const path = decode(href).replaceAll('\\', '/');
@@ -72,11 +87,15 @@ function MarkdownLink({href = '', children}: {href?: string; children?: ReactNod
     <FileText size={14} aria-hidden="true"/>{label(children, href, path.split('/').at(-1) || path)}</button>;
 }
 
-export function ChatMarkdown({text, scope = {}, components, rehypePlugins}: {
+export function ChatMarkdown({text, scope = {}, components, rehypePlugins, preserveLineBreaks = false}: {
   text: string; scope?: ReferenceScope; components?: Options['components']; rehypePlugins?: Options['rehypePlugins'];
+  preserveLineBreaks?: boolean;
 }) {
   return <MessageScope.Provider value={scope}><div className="markdown-body chat-markdown"><ReactMarkdown
-    remarkPlugins={[() => (tree: Root) => detectBareReferences(tree, text)]}
+    remarkPlugins={[() => (tree: Root) => {
+      detectBareReferences(tree, text);
+      if (preserveLineBreaks) keepSoftBreaks(tree);
+    }]}
     rehypePlugins={rehypePlugins} urlTransform={(url, key) => key === 'href' ? url : ''}
     components={{img: ({alt}) => <span>{alt}</span>, ...components,
       a: MarkdownLink}}>{text}</ReactMarkdown></div></MessageScope.Provider>;

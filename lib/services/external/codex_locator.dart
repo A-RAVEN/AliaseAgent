@@ -214,7 +214,7 @@ class CodexLocator {
   /// 可注入的发现环境；`null` = 生产环境。
   final CodexDiscoveryEnvironment? environment;
 
-  Future<CodexExecutable> locate() async {
+  Future<CodexExecutable> locate({String? installedPath}) async {
     final env = environment ?? CodexDiscoveryEnvironment.system();
     final explicit = command?.trim();
     if (explicit != null && explicit.isNotEmpty && explicit != 'codex') {
@@ -318,6 +318,9 @@ class CodexLocator {
     searched.add('版本管理器：${shimDirs.isEmpty ? '(没有可探测的 shim 目录)' : shimDirs.join("、")}');
 
     for (final candidate in candidates) {
+      if (installedPath != null &&
+          (!p.isAbsolute(candidate.$2) ||
+              !p.equals(installedPath, candidate.$2))) continue;
       final ok = await _probe(env, candidate.$2, candidate.$1);
       if (ok != null) return ok;
     }

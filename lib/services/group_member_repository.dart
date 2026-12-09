@@ -41,6 +41,13 @@ class GroupMemberNotFoundException implements Exception {
   String toString() => '组成员 "$memberId" 不存在（或不属于该组）：拒绝操作';
 }
 
+class GroupMemberChangedException implements Exception {
+  const GroupMemberChangedException();
+
+  @override
+  String toString() => '成员配置已在其他窗口更新。请关闭编辑面板并重新打开后再保存。';
+}
+
 class GroupMemberRepository {
   static const _uuid = Uuid();
 
@@ -155,9 +162,13 @@ class GroupMemberRepository {
     String? templateName,
     String? overridesJson,
     bool clearOverrides = false,
+    String? expectedRevision,
   }) async {
     final existing = await get(memberId);
     if (existing == null) throw GroupMemberNotFoundException(memberId);
+    if (expectedRevision != null && existing.configRevision != expectedRevision) {
+      throw const GroupMemberChangedException();
+    }
     var newName = existing.name;
     if (name != null) {
       newName = name.trim();
@@ -187,16 +198,31 @@ class GroupMemberRepository {
       clearOverrides: clearOverrides,
     );
     final db = await DatabaseService.database;
-    await db.update(
+    final changed = await db.update(
       'group_members',
       {
         'name': updated.name,
         'template_name': updated.templateName,
         'overrides_json': updated.overridesJson,
       },
-      where: 'id = ?',
-      whereArgs: [memberId],
+      where: expectedRevision == null
+          ? 'id = ?'
+          : 'id = ? AND name = ? AND template_name = ? '
+              'AND overrides_json IS ${existing.overridesJson == null ? 'NULL' : '?'} '
+              'AND removed_at IS ${existing.removedAt == null ? 'NULL' : '?'}',
+      whereArgs: [
+        memberId,
+        if (expectedRevision != null) ...[
+          existing.name,
+          existing.templateName,
+          if (existing.overridesJson != null) existing.overridesJson,
+          if (existing.removedAt != null) existing.removedAt,
+        ],
+      ],
     );
+    if (expectedRevision != null && changed != 1) {
+      throw const GroupMemberChangedException();
+    }
     return updated;
   }
 

@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import 'instance_overrides.dart';
 
 /// 组会话的一个成员（change `agent-group-chat` / design D17）。
@@ -43,6 +47,10 @@ class GroupMember {
   });
 
   bool get isRemoved => removedAt != null;
+
+  String get configRevision => sha256
+      .convert(utf8.encode(jsonEncode([name, templateName, overridesJson, removedAt])))
+      .toString();
 
   /// 成员覆盖层（与单会话覆盖层同一个解析器）。
   AgentInstanceOverrides? get overrides =>

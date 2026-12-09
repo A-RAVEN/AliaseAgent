@@ -68,6 +68,61 @@ void main() {
     return (groupId: groupId, a: ids[0], b: ids.length > 1 ? ids[1] : ids[0]);
   }
 
+  test('成员增删改同步到另一客户端，并拒绝旧编辑版本', () async {
+    final created = await harness.createGroup(title: '同步群');
+    final groupId = created['result']['group']['id'] as String;
+    final peer = await WsRpcClient.connect(harness.core.websocketUrl);
+    addTearDown(peer.close);
+
+    Future<List<dynamic>> readMembers() async {
+      final reply = await peer.request('group.list');
+      final groups = reply['result']['groups'] as List;
+      return groups.singleWhere((group) => group['id'] == groupId)['members'] as List;
+    }
+
+    int eventCount() => peer.events.where((event) =>
+        event['type'] == 'group.settings.changed' &&
+        event['groupId'] == groupId &&
+        event['sessionId'] == groupId).length;
+
+    final added = await harness.addMember(groupId, '甲');
+    final memberId = added['result']['member']['id'] as String;
+    final original = (await readMembers()).single;
+    expect(eventCount(), 1);
+
+    final changed = await harness.ws.request('group.member.update', {
+      'groupId': groupId,
+      'memberId': memberId,
+      'expectedRevision': original['configRevision'],
+      'overrides': {'toolsSubset': ['read_file'], 'systemPromptAppend': 'R'},
+    });
+    expect(changed['error'], isNull);
+    final current = (await readMembers()).single;
+    expect(eventCount(), 2);
+    expect(current['configRevision'], isNot(original['configRevision']));
+    expect(changed['result']['configRevision'], current['configRevision']);
+    expect(current['overrides'], {
+      'toolsSubset': ['read_file'], 'systemPromptAppend': 'R',
+    });
+
+    final stale = await peer.request('group.member.update', {
+      'groupId': groupId,
+      'memberId': memberId,
+      'expectedRevision': original['configRevision'],
+      'overrides': {'systemPromptAppend': '过期编辑'},
+    });
+    expect(stale['error']['message'], contains('其他窗口更新'));
+    expect((await readMembers()).single['overrides'], current['overrides']);
+    expect(eventCount(), 2);
+
+    final removed = await harness.ws.request('group.member.remove', {
+      'groupId': groupId, 'memberId': memberId,
+    });
+    expect(removed['error'], isNull);
+    expect((await readMembers()).single['removedAt'], isNotNull);
+    expect(eventCount(), 3);
+  });
+
   test('公开图片由交卷关联授权，读取私图与公开图使用独立作用域', () async {
     final group = await seed(reactionsEnabled: true, maxRounds: 1);
     final store = GeneratedImageStore.current;
@@ -571,6 +626,7 @@ void main() {
   test('R.3 链结束事件 group.chain.completed：只在终态发、带 stopReason、steps 不进事件',
       () async {
     final seeded = await seed(reactionsEnabled: true);
+    final beforeSend = harness.ws.events.length;
     queueSpeak('甲的公开回复');
 
     queuePass();
@@ -599,6 +655,7 @@ void main() {
     expect(events.single['sessionId'], seeded.groupId);
     // 事件类型封闭：唯一新增的就是它（其余仍是既有类型）。
     final otherNew = harness.ws.events
+        .skip(beforeSend)
         .map((event) => event['type'])
         .whereType<String>()
         .where((type) => type.startsWith('group.'))

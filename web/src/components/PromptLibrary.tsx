@@ -1,3 +1,4 @@
+import { usePhoneEditor } from '../layout/phoneNavigation';
 import { useEffect, useState } from 'react';
 import type { CoreClient, PromptComposition, PromptRef, TemplateSummary } from '../protocol';
 interface Scene { id: string; name: string }
@@ -27,7 +28,7 @@ export interface InstancePromptDraft {
 
 const shared = 'shared';
 const button = 'rounded-card border border-line px-2 py-1 text-xs hover:bg-surface-2 disabled:opacity-40';
-const field = 'w-full rounded-card border border-line bg-bg px-2 py-1 text-sm';
+const field = 'min-w-0 w-full rounded-card border border-line bg-bg px-2 py-1 text-sm';
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const refOf = ({ id, revision }: PromptRef): PromptRef => ({ id, revision });
 
@@ -67,10 +68,10 @@ function Search({ client, sceneId, refresh = 0, onPick }: {
     {error && <p role="alert">{error}</p>}
     {result?.items.length === 0 && <p className="text-muted">没有匹配素材</p>}
     {result?.items.map((item) => <div key={item.id} className="flex items-center justify-between gap-2 rounded-card border border-line p-2">
-      <span>{item.name} · {item.kind === 'role' ? '角色卡' : '片段'} · v{item.revision}
+      <span className="min-w-0 wrap-anywhere">{item.name} · {item.kind === 'role' ? '角色卡' : '片段'} · v{item.revision}
         <small className="block text-muted">{[item.summary, ...item.tags].filter(Boolean).join(' · ')}</small>
       </span>
-      <button type="button" className={button} onClick={() => onPick(item)}>查看</button>
+      <button type="button" className={button + ' shrink-0'} onClick={() => onPick(item)}>查看</button>
     </div>)}
   </div>;
 }
@@ -95,6 +96,7 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
   const [sceneId, setSceneId] = useState('');
   const [name, setName] = useState('');
   const [draft, setDraft] = useState<Item>();
+  const phoneEditing = usePhoneEditor('prompt-item-editor', draft, setDraft, undefined);
   const [selected, setSelected] = useState<PromptRef>();
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
@@ -119,7 +121,7 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
   };
   return <section aria-label="场景素材库" className="h-full space-y-3 overflow-y-auto bg-bg p-4 text-sm">
     <header className="flex justify-between"><h2 className="text-xl font-semibold">场景素材库</h2>
-      <button type="button" className={button} onClick={onClose}>关闭</button></header>
+      <button type="button" className={button} onClick={phoneEditing ? () => setDraft(undefined) : onClose}>关闭</button></header>
     {(error || scenesError) && <p role="alert">{error || scenesError}</p>}
     <fieldset disabled={busy} className="space-y-2">
       <label>场景<select className={field} value={sceneId} onChange={(e) => selectScene(e.target.value)}>
@@ -154,7 +156,7 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
             setSelected(undefined);
           })}>归档</button>
         </>}</ReadItem>}
-        {draft && <div className="space-y-2 rounded-card border border-line p-3">
+        {draft && <div className="min-w-0 space-y-2 rounded-card border border-line p-3">
           <label>素材类型<select className={field} value={draft.kind} disabled={!!draft.id}
             onChange={(e) => setDraft({ ...draft, kind: e.target.value as Item['kind'] })}>
             <option value="role">角色卡</option><option value="fragment">片段</option>

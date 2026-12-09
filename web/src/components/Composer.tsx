@@ -25,6 +25,7 @@ export interface ComposerProps {
   imageDraftRef?: Ref<(name: string, url: string) => void>;
   disabled: boolean;
   sendDisabled?: boolean;
+  templateSwitchDisabled?: boolean;
   draftStore?: DraftStore<Draft>;
   /**
    * 发送（App 注入）：只有核心确认接收用户消息后才算成功。
@@ -97,6 +98,7 @@ export function Composer({
   imageDraftRef,
   disabled,
   sendDisabled = false,
+  templateSwitchDisabled = false,
   draftStore,
   onSend,
   sessionId = null,
@@ -164,6 +166,7 @@ export function Composer({
 
   const showTemplateSelector =
     onSwitchTemplate !== undefined && shouldRenderTemplateSelector(sessionSelected, templates);
+  const canSwitchTemplate = !disabled && !templateSwitchDisabled;
   const missingTools = useMemo(
     () => missingTemplateTools(templateTools, availableTools),
     [templateTools, availableTools],
@@ -343,6 +346,7 @@ export function Composer({
 
   return (
     <footer data-testid="composer-footer" className="border-t border-line p-3">
+      <div className="single-composer-extras contents">
       {images.length > 0 && (
         <div data-testid="pending-images" className="mb-2 flex flex-wrap gap-2">
           {images.map((image) => (
@@ -427,6 +431,7 @@ export function Composer({
               <button
                 type="button"
                 data-testid="send-failure-switch-template"
+                disabled={!canSwitchTemplate}
                 onClick={focusTemplateSelect}
                 className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-danger"
               >
@@ -456,6 +461,7 @@ export function Composer({
               <button
                 type="button"
                 data-testid="template-switch-focus"
+                disabled={!canSwitchTemplate}
                 onClick={focusTemplateSelect}
                 className="min-h-6 rounded-card border border-warn/40 px-2 py-1 text-warn"
               >
@@ -501,8 +507,10 @@ export function Composer({
               ref={templateSelectRef}
               data-testid="composer-template-select"
               value={currentAgentType ?? ''}
-              disabled={disabled}
-              onChange={(event) => onSwitchTemplate?.(event.target.value)}
+              disabled={!canSwitchTemplate}
+              onChange={(event) => {
+                if (canSwitchTemplate) onSwitchTemplate?.(event.target.value);
+              }}
               className="h-7 rounded-card border border-line bg-surface px-1 text-xs"
             >
               {templateOptions(templates, currentAgentType).map((option) => (
@@ -514,7 +522,8 @@ export function Composer({
           </label>
         </div>
       )}
-      <div className="flex items-end gap-2">
+      </div>
+      <div className="single-composer-row flex items-end gap-2">
         <button
           type="button"
           data-testid="image-button"

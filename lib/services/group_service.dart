@@ -719,10 +719,12 @@ class GroupService {
     String? templateName,
     AgentInstanceOverrides? overrides,
     bool clearOverrides = false,
+    String? expectedRevision,
   }) async {
     final existing = await requireMember(groupId, memberId);
-    // 编辑成员会重建实例：先停链，避免链在半途调到一个已销毁的实例。
-    _stopChain(groupId);
+    if (expectedRevision != null && existing.configRevision != expectedRevision) {
+      throw const GroupMemberChangedException();
+    }
     final resolvedTemplateName = templateName ?? existing.templateName;
     final AgentTypeConfig? template = templates.lookup(resolvedTemplateName);
     if (template == null) {
@@ -755,7 +757,10 @@ class GroupService {
           ? null
           : (overrides == null ? existing.overridesJson : overrides.toJsonString()),
       clearOverrides: clearOverrides,
+      expectedRevision: expectedRevision,
     );
+    // 编辑成员会重建实例，先停止链再销毁原实例。
+    _stopChain(groupId);
     // 编辑即重建：销毁旧实例（先取消在跑的请求），下一次发言按新配置创建。
     final old = agents.lookup(existing.handle);
     if (old != null) {
@@ -904,6 +909,7 @@ class GroupService {
       }
       out.add({
         'id': member.id,
+        'configRevision': member.configRevision,
         'name': member.name,
         'template': member.templateName,
         'removedAt': member.removedAt,

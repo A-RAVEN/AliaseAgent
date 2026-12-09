@@ -23,6 +23,28 @@ class FixtureProcess extends Fake implements Process {
 }
 
 void main() {
+  test('reserved name, legacy full host and clearing the reservation', () {
+    MobileTunnelOptions parse(Map values) => MobileTunnelOptions.parse(values);
+    final fixed = parse({'reservedSubdomain': ' My-App ', 'region': 'cn'});
+    expect(parse(fixed.toJson()).subdomain, 'my-app');
+    final legacy = parse({'fixedHost': 'demo.cpolar.cn', 'region': 'cn'});
+    expect(parse(legacy.toJson()).fixedHost, 'demo.cpolar.cn');
+    expect(
+      parse({
+        'reservedSubdomain': 'https://demo.cpolar.cn/',
+        'region': 'cn',
+      }).fixedHost,
+      'demo.cpolar.cn',
+    );
+    final cleared = parse({...legacy.toJson(), 'reservedSubdomain': ' '});
+    expect(cleared.subdomain, isEmpty);
+    expect(cleared.region, isEmpty);
+    expect(() => parse({'reservedSubdomain': 'my-app'}), throwsFormatException);
+    expect(
+      () => parse({'reservedSubdomain': 'bad_name', 'region': 'cn'}),
+      throwsFormatException,
+    );
+  });
   test('isolated cpolar account, named HTTPS endpoint and ownership', () async {
     final home = Directory.systemTemp.createTempSync('aa-mobile-cpolar-');
     addTearDown(() => home.deleteSync(recursive: true));
@@ -31,11 +53,14 @@ void main() {
     final account = File('${accountDir.path}/cpolar.yml');
     const other = 'authtoken: fixture-only\ntunnels:\n  unrelated: {}\n';
     final fixed = MobileTunnelOptions.parse({
-      'fixedHost': 'demo.cpolar.top',
+      'reservedSubdomain': 'demo',
       'region': 'cn',
       'executable': exe.path,
     });
-    expect(()=>MobileTunnelOptions.parse({'mode':'fixed','region':'cn'}),throwsFormatException);
+    expect(
+      () => MobileTunnelOptions.parse({'mode': 'fixed', 'region': 'cn'}),
+      throwsFormatException,
+    );
     final child = FixtureProcess();
     final root = Directory('${home.path}/profile');
     final tunnel = MobileTunnel(
@@ -71,6 +96,43 @@ void main() {
     expect(child.stopped.isCompleted, isTrue);
     expect(account.readAsStringSync(), other);
     expect(File('${root.path}/cpolar.private.yml').existsSync(), isFalse);
+  });
+
+  test('launch uses a private copy of the bytes verified by digest', () async {
+    final home = Directory.systemTemp.createTempSync('aa-verified-cpolar-');
+    addTearDown(() => home.deleteSync(recursive: true));
+    final source = File('${home.path}/cpolar.exe')
+      ..writeAsStringSync('approved client');
+    final account = File('${home.path}/.cpolar/cpolar.yml')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('authtoken: fixture-only\n');
+    expect(account.existsSync(), true);
+    final root = Directory('${home.path}/profile');
+    final child = FixtureProcess();
+    String? launched;
+    final tunnel = MobileTunnel(
+      environment: {'USERPROFILE': home.path},
+      launch: (path, args, dir) async {
+        expect(path, isNot(source.path));
+        source.writeAsStringSync('changed before process launch');
+        expect(File(path).readAsStringSync(), 'approved client');
+        launched = path;
+        return child;
+      },
+    );
+    addTearDown(tunnel.stop);
+    final digest = await tunnel.clientDigest(source.path);
+    final options = MobileTunnelOptions(
+      executable: source.path,
+      verifiedDigest: digest,
+    );
+    await tunnel.start(root, 12345, options, (_) {}, (_) {});
+    await tunnel.stop();
+    expect(File(launched!).existsSync(), false);
+    await expectLater(
+      tunnel.start(root, 12345, options, (_) {}, (_) {}),
+      throwsStateError,
+    );
   });
 
   test(

@@ -6,6 +6,47 @@ const field = 'block w-full rounded-card border border-line bg-bg px-2 py-2';
 const secondary = 'rounded-card border border-line px-3 py-2';
 const primary = 'rounded-card bg-accent px-3 py-2 text-bg disabled:opacity-50';
 
+export function templateMemberTools(
+  summaries: TemplateSummary[] | undefined,
+  template: string,
+  catalog: string[],
+): string[] | undefined {
+  const authorized = summaries?.find(item => item.name === template)?.tools;
+  return authorized && [...new Set(authorized)].filter(tool => catalog.includes(tool));
+}
+
+export function projectMemberToolSubset(
+  tools: string[] | undefined,
+  subset: string[] | undefined,
+): string[] | undefined {
+  if (tools === undefined || subset === undefined) return subset;
+  return tools.filter(tool => subset.includes(tool));
+}
+
+export function MemberToolSubset({ tools, subset, disabled = false, memberId, onChange }: {
+  tools: string[];
+  subset: string[] | undefined;
+  disabled?: boolean;
+  memberId?: string;
+  onChange: (subset: string[] | undefined) => void;
+}) {
+  const selected = projectMemberToolSubset(tools, subset) ?? tools;
+  return <>
+    <label className="block py-1">
+      <input type="checkbox" checked={subset !== undefined} disabled={disabled}
+        onChange={e => onChange(e.target.checked ? [...tools] : undefined)} /> 自定义工具子集
+    </label>
+    {tools.map(tool => <label key={tool} className="flex items-center gap-1">
+      <input type="checkbox" checked={selected.includes(tool)} disabled={disabled}
+        data-testid={memberId && `tool-${memberId}-${tool}`}
+        onChange={e => onChange(e.target.checked
+          ? [...selected, tool]
+          : selected.filter(value => value !== tool))} />
+      <span>{tool}</span>
+    </label>)}
+  </>;
+}
+
 function Editor({ title, testId, action, onSave, onClose, children }: {
   title: string; testId: string; action: string; onSave: () => Promise<void>;
   onClose: () => void; children: ReactNode;
@@ -69,9 +110,9 @@ export function AnnouncementEditor({ value, onSave, onClose }: {
   </Editor>;
 }
 
-export function AddMemberDialog({ client, groupId, commonNotes, templates, summaries, onSaved, onClose }: {
+export function AddMemberDialog({ client, groupId, commonNotes, templates, summaries, toolNames, onSaved, onClose }: {
   client: CoreClient; groupId: string; commonNotes?: string | null; templates: string[]; summaries?: TemplateSummary[];
-  onSaved: () => void; onClose: () => void;
+  toolNames: string[]; onSaved: () => void; onClose: () => void;
 }) {
   const [template, setTemplate] = useState(templates[0] ?? '');
   const [name, setName] = useState(template);
@@ -80,13 +121,15 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
   const [draft, setDraft] = useState<InstancePromptDraft>({});
   const [subset, setSubset] = useState<string[] | undefined>();
   const selected = summaries?.find(item => item.name === template);
-  const tools = selected?.tools ?? [];
+  const tools = templateMemberTools(summaries, template, toolNames);
+  const projected = projectMemberToolSubset(tools, subset);
   async function add() {
     if (!template) throw new Error('请选择 Agent 模板');
     if (!name.trim()) throw new Error('请输入成员显示名');
+    if (tools === undefined && subset !== undefined) throw new Error('无法读取目标模板的工具清单，请刷新后重试');
     const overrides: InstanceOverrides = {};
     if (draft.systemPromptAppend) overrides.systemPromptAppend = draft.systemPromptAppend;
-    if (subset !== undefined) overrides.toolsSubset = subset;
+    if (projected !== undefined) overrides.toolsSubset = projected;
     await client.request('group.member.add', {
       groupId, name: name.trim(), templateName: template,
       ...(draft.promptComposition !== undefined && { promptComposition: draft.promptComposition }),
@@ -100,7 +143,6 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
       const value = e.target.value;
       setTemplate(value);
       if (!named) setName(value);
-      setSubset(undefined);
       setDraft(({ promptComposition: _, ...rest }) => rest);
     }}>{templates.map(value => <option key={value}>{value}</option>)}</select></label>
     <label className="block">显示名<input data-initial-focus data-testid="member-name-input" value={name} className={field}
@@ -109,14 +151,9 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
       {expanded ? '收起成员提示词' : '配置成员提示词'}
     </button>
     {expanded && <InstancePromptFields key={template} client={client} groupId={groupId} groupCommonNotes={commonNotes}
-      template={selected} tools={subset} draft={draft} onChange={setDraft} />}
-    {tools.length > 0 && <details><summary>配置成员工具</summary>
-      <label className="block py-1"><input type="checkbox" checked={subset !== undefined}
-        onChange={e => setSubset(e.target.checked ? [...tools] : undefined)} /> 自定义工具子集</label>
-      {subset && tools.map(tool => <label key={tool} className="block">
-        <input type="checkbox" checked={subset.includes(tool)}
-          onChange={e => setSubset(e.target.checked ? [...subset, tool] : subset.filter(value => value !== tool))} /> {tool}
-      </label>)}
+      template={selected} tools={projected} draft={draft} onChange={setDraft} />}
+    {((tools?.length ?? 0) > 0 || subset !== undefined) && <details><summary>配置成员工具</summary>
+      <MemberToolSubset tools={tools ?? []} subset={subset} disabled={tools === undefined} onChange={setSubset} />
     </details>}
   </Editor>;
 }

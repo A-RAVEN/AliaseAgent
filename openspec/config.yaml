@@ -1,4 +1,8 @@
 schema: spec-driven
+rules:
+  tasks:
+    - 涉及移动端开发时，以 PC 客户端全部用户操作为基线，按 Docs/TESTING.md 在可见 PC 窗口与已配对移动客户端用鼠标逐项实测，并交付逐项移动端实拍截图及可打开的验收索引。
+    - 脚本注入、ADB 输入、直接调用 RPC 和自动化回归不得替代上述鼠标验收。缺少实测或截图的操作保留待验，验收范围例外由用户明确决定。
 
 # Project context (optional)
 # This is shown to AI when creating artifacts.

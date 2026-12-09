@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
@@ -8,34 +11,56 @@ class MobileTunnelOptions {
   MobileTunnelOptions({
     this.region = '',
     this.fixedHost = '',
+    this.reservedSubdomain = '',
     this.executable = '',
+    this.verifiedDigest,
   });
-  final String region, fixedHost, executable;
+  final String region, fixedHost, reservedSubdomain, executable;
+  final String? verifiedDigest;
+  MobileTunnelOptions withVerifiedDigest(String? digest) => MobileTunnelOptions(
+    region: region,
+    fixedHost: fixedHost,
+    reservedSubdomain: reservedSubdomain,
+    executable: executable,
+    verifiedDigest: digest,
+  );
+  String get subdomain =>
+      fixedHost.isEmpty ? reservedSubdomain : fixedHost.split('.').first;
   factory MobileTunnelOptions.parse(Map values) {
     String field(String key) => (values[key] as String? ?? '').trim();
-    final raw = field('fixedHost').toLowerCase();
+    final raw = field(
+      values.containsKey('reservedSubdomain')
+          ? 'reservedSubdomain'
+          : 'fixedHost',
+    ).toLowerCase();
     final host = raw
         .replaceFirst(RegExp(r'^https://'), '')
         .replaceFirst(RegExp(r'/$'), '');
-    final region = field('region');
+    final shortName =
+        values.containsKey('reservedSubdomain') &&
+        RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$').hasMatch(raw);
+    final region = raw.isEmpty ? '' : field('region');
     if (values['mode'] == 'fixed' && host.isEmpty) {
       throw const FormatException('固定模式需要完整的预留域名');
     }
-    if (host.isNotEmpty && (!validCpolarHost(host) || region.isEmpty)) {
-      throw const FormatException('固定模式需要完整的 cpolar 预留域名和地区');
+    if (raw.isNotEmpty &&
+        ((!shortName && !validCpolarHost(host)) || region.isEmpty)) {
+      throw const FormatException('请填写有效的 cpolar 预留名称及其对应地区');
     }
     if (region.isNotEmpty && !RegExp(r'^[a-z0-9_]{1,30}$').hasMatch(region)) {
       throw const FormatException('cpolar 地区格式无效');
     }
     return MobileTunnelOptions(
       region: region,
-      fixedHost: host,
+      fixedHost: shortName ? '' : host,
+      reservedSubdomain: shortName ? raw : '',
       executable: field('executable'),
     );
   }
   Map<String, String> toJson() => {
     'region': region,
     'fixedHost': fixedHost,
+    if (reservedSubdomain.isNotEmpty) 'reservedSubdomain': reservedSubdomain,
     'executable': executable,
   };
 }
@@ -52,17 +77,13 @@ class MobileTunnel {
   final Future<Process> Function(String, List<String>, String)? launch;
   Process? _child;
   File? _config;
-  Future<void> start(
-    Directory root,
-    int port,
-    MobileTunnelOptions options,
-    void Function(Uri) onAddress,
-    void Function(String) onFailure,
-  ) async {
+  Directory? _verifiedClient;
+
+  String? findExecutable(String executable, {bool localOnly = false}) {
     final env = environment;
     final candidates = [
-      if (options.executable.isNotEmpty) options.executable,
-      if (options.executable.isEmpty) ...[
+      if (executable.isNotEmpty) executable,
+      if (executable.isEmpty) ...[
         for (final dir in [
           env['LOCALAPPDATA'],
           env['ProgramFiles'],
@@ -78,9 +99,129 @@ class MobileTunnel {
           p.join(dir, Platform.isWindows ? 'cpolar.exe' : 'cpolar'),
       ],
     ];
-    final exe = candidates
-        .where((s) => p.isAbsolute(s) && File(s).existsSync())
+    return candidates
+        .where(
+          (path) =>
+              p.isAbsolute(path) &&
+              (!localOnly || _localPath(path)) &&
+              File(path).existsSync(),
+        )
         .firstOrNull;
+  }
+
+  Future<String> clientDigest(String executable) async =>
+      sha256.convert(await _readLocalClient(executable)).toString();
+
+  static bool _localPath(String path) {
+    if (!Platform.isWindows)
+      return p.isAbsolute(path) && !path.startsWith('//');
+    if (!RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path) ||
+        path.substring(2).contains(':'))
+      return false;
+    final query = ffi.DynamicLibrary.open('kernel32.dll')
+        .lookupFunction<
+          ffi.Uint32 Function(ffi.Pointer<Utf16>),
+          int Function(ffi.Pointer<Utf16>)
+        >('GetDriveTypeW');
+    final drive = '${path.substring(0, 2)}\\'.toNativeUtf16();
+    try {
+      if (!const {2, 3, 5, 6}.contains(query(drive))) return false;
+    } finally {
+      malloc.free(drive);
+    }
+    // Reject reparse points before opening any descendant. A mapped drive is
+    // covered above; a junction or symbolic link can also refer to a share.
+    final attributes = ffi.DynamicLibrary.open('kernel32.dll')
+        .lookupFunction<
+          ffi.Uint32 Function(ffi.Pointer<Utf16>),
+          int Function(ffi.Pointer<Utf16>)
+        >('GetFileAttributesW');
+    final parts = p.split(path);
+    var prefix = parts.first;
+    for (final part in parts.skip(1)) {
+      if (part == '.' ||
+          part == '..' ||
+          part.trimRight() != part ||
+          part.endsWith('.'))
+        return false;
+      prefix = p.join(prefix, part);
+      final native = prefix.toNativeUtf16();
+      try {
+        final flags = attributes(native);
+        if (flags == 0xffffffff || flags & 0x400 != 0) return false;
+      } finally {
+        malloc.free(native);
+      }
+    }
+    return true;
+  }
+
+  static Future<List<int>> _readLocalClient(String path) async {
+    const error = '请选择本机磁盘上的 cpolar 可执行文件';
+    if (!_localPath(path) ||
+        (Platform.isWindows && p.extension(path).toLowerCase() != '.exe')) {
+      throw StateError(error);
+    }
+    try {
+      final canonical = await File(path).resolveSymbolicLinks();
+      if (!_localPath(canonical) ||
+          await FileSystemEntity.type(canonical) != FileSystemEntityType.file) {
+        throw StateError(error);
+      }
+      final file = await File(canonical).open();
+      try {
+        const limit = 128 * 1024 * 1024;
+        final size = await file.length();
+        if (size == 0 || size > limit) throw StateError(error);
+        final bytes = await file.read(size + 1);
+        if (bytes.length != size) throw StateError(error);
+        return bytes;
+      } finally {
+        await file.close();
+      }
+    } on FileSystemException {
+      throw StateError(error);
+    }
+  }
+
+  Future<String> _stageVerifiedClient(
+    Directory root,
+    String executable,
+    String digest,
+  ) async {
+    final bytes = await _readLocalClient(executable);
+    if (sha256.convert(bytes).toString() != digest) {
+      throw StateError('cpolar 文件内容已变更，请重新选择已安装的 cpolar 客户端');
+    }
+    await root.create(recursive: true);
+    final dir = _verifiedClient = await root.createTemp('verified-cpolar-');
+    if (!Platform.isWindows) {
+      final result = await Process.run('/bin/chmod', ['700', dir.path]);
+      if (result.exitCode != 0) throw StateError('无法保护 cpolar 临时目录');
+    }
+    final binary = File(
+      p.join(dir.path, Platform.isWindows ? 'cpolar.exe' : 'cpolar'),
+    );
+    await binary.writeAsBytes(bytes, flush: true);
+    if (!Platform.isWindows) {
+      final result = await Process.run('/bin/chmod', ['700', binary.path]);
+      if (result.exitCode != 0) throw StateError('无法启动经过验证的 cpolar 副本');
+    }
+    return binary.path;
+  }
+
+  Future<void> start(
+    Directory root,
+    int port,
+    MobileTunnelOptions options,
+    void Function(Uri) onAddress,
+    void Function(String) onFailure,
+  ) async {
+    final env = environment;
+    final digest = options.verifiedDigest;
+    final exe = digest == null
+        ? findExecutable(options.executable)
+        : await _stageVerifiedClient(root, options.executable, digest);
     if (exe == null) throw StateError('找不到 cpolar，请安装客户端或指定可执行文件');
     final home = env['USERPROFILE'] ?? env['HOME'];
     final account = File(p.join(home ?? '', '.cpolar', 'cpolar.yml'));
@@ -107,8 +248,7 @@ class MobileTunnel {
         '    inspect: false',
         '    redirect_https: true',
         if (options.region.isNotEmpty) '    region: ${options.region}',
-        if (options.fixedHost.isNotEmpty)
-          '    subdomain: ${options.fixedHost.split(".").first}',
+        if (options.subdomain.isNotEmpty) '    subdomain: ${options.subdomain}',
       ].join('\n'),
       flush: true,
     );
@@ -131,6 +271,8 @@ class MobileTunnel {
       if (match != null) {
         final origin = Uri.parse(match.group(1)!);
         if (!validCpolarHost(origin.host) ||
+            (options.subdomain.isNotEmpty &&
+                origin.host.split('.').first != options.subdomain) ||
             (options.fixedHost.isNotEmpty &&
                 origin.host != options.fixedHost)) {
           onFailure('实际域名与预留域名不符，请核对地区、名称和配额');
@@ -178,5 +320,8 @@ class MobileTunnel {
     final file = _config;
     _config = null;
     if (file != null && file.existsSync()) file.deleteSync();
+    final verified = _verifiedClient;
+    _verifiedClient = null;
+    if (verified != null) await verified.delete(recursive: true);
   }
 }

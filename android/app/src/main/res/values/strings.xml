@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">AliasAgent</string>
+    <string name="scan_instructions">将电脑上的配对二维码对准取景框</string>
+    <string name="scan_cancel">取消扫描</string>
+    <string name="scan_permission_required">扫描配对二维码需要相机权限。</string>
+    <string name="scan_permission_settings">请在应用设置中允许 AliasAgent 使用相机，再重新扫码。</string>
+    <string name="scan_settings">打开设置</string>
+    <string name="scan_retry">重试</string>
+    <string name="scan_camera_error">无法打开相机。请确认相机可用后重新扫码。</string>
+</resources>

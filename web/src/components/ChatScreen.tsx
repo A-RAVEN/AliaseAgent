@@ -222,7 +222,8 @@ export function ChatScreen({
       className="relative flex h-full min-h-0 flex-col bg-bg text-fg"
       data-streaming={view.isStreaming ? 'true' : 'false'}
     >
-      <header inert={viewingContext} className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
+      <header inert={viewingContext} tabIndex={phone ? 0 : undefined} aria-label="会话信息"
+        className="single-chat-info flex items-center justify-between gap-4 border-b border-line px-4 py-3">
         {/* min-w-0 + flex-1：让标题列真的被约束住，truncate 才有东西可截 ——
             只写 min-w-0 时这一列按内容宽度撑开（实测 118 字符标题把 <p> 撑到 1054px，
             design_audit 判「单行 176 字符」）。 */}
@@ -282,6 +283,7 @@ export function ChatScreen({
 
       {/* R.6：主地标由 `ChatShell` 的 <main> 提供，这里不再写第二个 main。 */}
       <section inert={viewingContext} className="flex min-h-0 flex-1 flex-col">
+        <div className="single-chat-content contents">
         {error && (
           <div
             data-testid="error-banner"
@@ -340,10 +342,12 @@ export function ChatScreen({
         {!phone && snapshot && <SnapshotPanel key={sessionId} snapshot={snapshot} allowRawContext={allowRawContext} />}
 
         {sendProgress}
+        </div>
         <Composer
           imageDraftRef={imageDraftRef}
           disabled={!sessionSelected || composerDisabled}
           sendDisabled={status !== 'open' || sendBlocked}
+          templateSwitchDisabled={status !== 'open'}
           draftStore={draftStore}
           onSend={onSend}
           sessionId={sessionId}

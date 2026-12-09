@@ -1,3 +1,4 @@
+import { usePhoneEditor } from '../layout/phoneNavigation';
 // Provider 管理页（change `web-management-ui` 任务 3.3 / design D8）。
 //
 // 复用 provider-model-discovery 规范的四项守卫：
@@ -5,7 +6,7 @@
 //   ② 改名在同一保存动作里级联改写引用模板（payload 带 rename_from）；
 //   ③ 密钥不明文：列表只显示 hasApiKey，编辑框是 password 且不回填原值，留空 = 沿用；
 //   ④ 保存成功后自动探测一次（与 Flutter Providers 页同一行为）。
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import {
   isCodexProvider,
@@ -14,7 +15,8 @@ import {
   providerSummaryText,
   type ProviderSummary,
 } from '../manage/logic';
-import type { CoreClient, ConfigGetResult, ImageGenerationTarget } from '../protocol';
+import type { ConnectionStatus, CoreClient, ConfigGetResult, ImageGenerationTarget } from '../protocol';
+import { ConfigurationPageLoadStatus, useConfigurationPageLoad } from './ConfigurationPageLoad';
 import { ImageModelPicker, imageTargetLabel } from './ImageModelPicker';
 
 interface ProviderView extends ProviderSummary {
@@ -37,6 +39,7 @@ interface ProviderDraftState {
 
 export interface ProvidersPageProps {
   client: CoreClient;
+  connectionStatus?: ConnectionStatus;
   onClose: () => void;
   onChanged: () => void;
 }
@@ -45,9 +48,12 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps) {
+export function ProvidersPage({
+  client, connectionStatus = 'open', onClose, onChanged,
+}: ProvidersPageProps) {
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const [draft, setDraft] = useState<ProviderDraftState | null>(null);
+  const phoneEditing = usePhoneEditor('provider-editor', draft, setDraft, null);
   const [error, setError] = useState<string | null>(null);
   const [notices, setNotices] = useState<Record<string, string>>({});
   const [deleteErrors, setDeleteErrors] = useState<Record<string, string>>({});
@@ -55,10 +61,9 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
   const [imageConfig, setImageConfig] = useState<ConfigGetResult>();
   const [imageDraft, setImageDraft] = useState<ImageGenerationTarget | null | undefined>();
 
-  const load = useCallback(async () => {
+  const read = useCallback(async () => {
     const result = await client.request<ConfigGetResult>('config.get');
-    setImageConfig(result);
-    setProviders(
+    const rows =
       Object.entries(result.providers).map(([name, value]) => ({
         name,
         baseUrl: value.baseUrl ?? '',
@@ -69,13 +74,14 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
         shutdownTimeoutMs: value.shutdownTimeoutMs,
         models: value.models ?? [],
         discoveredAt: value.discoveredAt ?? null,
-      })),
-    );
+      }));
+    return () => {
+      setImageConfig(result);
+      setProviders(rows);
+    };
   }, [client]);
-
-  useEffect(() => {
-    load().catch((loadError: unknown) => setError(errorText(loadError)));
-  }, [load]);
+  const list = useConfigurationPageLoad(connectionStatus, read);
+  const { load } = list;
 
   const summaryOf = (): Record<string, ProviderSummary> => {
     const summary: Record<string, ProviderSummary> = {};
@@ -186,6 +192,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
           <button
             type="button"
             data-testid="provider-add"
+            disabled={!list.loaded}
             onClick={() => {
               setError(null);
               setDraft({
@@ -206,7 +213,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
           <button
             type="button"
             data-testid="providers-close"
-            onClick={onClose}
+            onClick={phoneEditing ? () => setDraft(null) : onClose}
             className="rounded-card border border-line px-3 py-1 text-sm text-muted hover:text-fg"
           >
             关闭
@@ -214,6 +221,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
         </div>
       </header>
 
+      <ConfigurationPageLoadStatus status={connectionStatus} result={list} />
       {error && (
         <p
           data-testid="providers-error"
@@ -231,7 +239,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
             onChange={setImageDraft} />
           <div className="flex items-center gap-2">
             <button type="button" className="rounded-card border border-line px-3 py-1 text-sm"
-              disabled={busy || imageDraft === undefined || (imageDraft !== null && !imageDraft.model.trim())}
+              disabled={busy || !list.current || imageDraft === undefined || (imageDraft !== null && !imageDraft.model.trim())}
               onClick={async () => {
                 setBusy(true);
                 setError(null);
@@ -249,7 +257,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
 
       {draft && (
         <div className="border-b border-line px-4 py-3">
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="text-xs text-muted">
               Provider 名
               <input
@@ -287,7 +295,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
                     className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                   />
                 </label>
-                <label className="col-span-2 text-xs text-muted">
+                <label className="col-span-full text-xs text-muted">
                   API Key（留空 = 沿用原密钥；新增必须填）
                   <input
                     data-testid="provider-form-api-key"
@@ -303,7 +311,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
               </>
             ) : (
               <>
-                <label className="col-span-2 text-xs text-muted">
+                <label className="col-span-full text-xs text-muted">
                   命令（可选；留空 = 自动发现：PATH → MSIX 商店包 → npm → 版本管理器）
                   <input
                     data-testid="provider-form-command"
@@ -352,7 +360,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
             <button
               type="button"
               data-testid="provider-form-save"
-              disabled={busy}
+              disabled={busy || !list.current}
               onClick={() => void save()}
               className="rounded-card bg-accent px-3 py-1 text-sm font-semibold text-bg disabled:opacity-40"
             >
@@ -364,7 +372,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {providers.length === 0 ? (
-          <p className="text-sm text-muted">还没有任何 Provider：点「添加 Provider」开始。</p>
+          list.current && <p className="text-sm text-muted">还没有任何 Provider：点「添加 Provider」开始。</p>
         ) : (
           <ul className="space-y-2">
             {providers.map((provider) => (
@@ -392,6 +400,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
                     <button
                       type="button"
                       data-testid="provider-probe"
+                      disabled={!list.current}
                       onClick={() => void probe(provider.name)}
                       className="rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
                     >
@@ -426,6 +435,7 @@ export function ProvidersPage({ client, onClose, onChanged }: ProvidersPageProps
                     <button
                       type="button"
                       data-testid="provider-delete"
+                      disabled={!list.current}
                       onClick={() => void remove(provider.name)}
                       className="rounded-card border border-danger/40 px-2 py-1 text-xs text-danger"
                     >

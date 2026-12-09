@@ -5,9 +5,11 @@ import 'package:alias_agent/core/mobile_credentials.dart';
 import 'package:alias_agent/core/mobile_tunnel.dart';
 import 'package:alias_agent/core/headless_core.dart';
 import 'package:alias_agent/services/database_service.dart';
+import 'package:alias_agent/services/external/codex_locator.dart';
 import 'package:alias_agent/services/generated_image_store.dart';
 import 'package:alias_agent/services/tool_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'helpers/fake_sidecar.dart';
 import 'helpers/group_core_harness.dart';
@@ -103,7 +105,8 @@ void main() {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .forEach((line) {
-            if (line.startsWith('https://127.0.0.1:')) {
+            if (line.startsWith('https://127.0.0.1:') ||
+                line == 'https://aliasagent-fixture.cpolar.cn') {
               tunnel.frontend = Uri.parse(line);
             } else {
               output.add(line);
@@ -169,12 +172,36 @@ void main() {
       );
       addTearDown(() => root.deleteSync(recursive: true));
       final tunnel = _LoopbackTunnel();
+      final installedCodex = p.join(
+        root.path,
+        Platform.isWindows ? 'codex.exe' : 'codex',
+      );
+      final probedCommands = <String>[];
       final core = await buildHeadlessCore(
         config: kGroupTestConfig,
-        sidecar: FakeSidecar(),
+        sidecar: FakeSidecar()
+          ..stubBrowserScreenshot(
+            '{"ok":true,"image":"fixture-screenshot","mime":"image/jpeg"}',
+          )
+          ..queueChunk('Paired context reply')
+          ..queueDone(),
         openDatabase: () => DatabaseService.openAt(root.path),
         configPath: '${root.path}/config.json',
         attachmentsDir: '${root.path}/attachments',
+        codexDiscoveryEnvironment: CodexDiscoveryEnvironment(
+          isWindows: Platform.isWindows,
+          pathDirs: [root.path],
+          appDataDir: null,
+          localAppDataDir: null,
+          userProfileDir: null,
+          windowsAppsDirs: [],
+          queryMsixInstallLocation: () async => null,
+          isFile: (path) => path == installedCodex,
+          runVersion: (executable, _) async {
+            probedCommands.add(executable);
+            return ProcessResult(0, 0, 'codex fixture', '');
+          },
+        ),
       );
       await core.start(
         mobileTunnel: () => tunnel,
@@ -224,10 +251,41 @@ void main() {
         )).code,
         403,
       );
-      await control('enable');
+      final selectedClient = '${root.path}/approved/cpolar.exe';
+      final matchingClient = '${root.path}/same-client/cpolar.exe';
+      final differentClient = '${root.path}/unapproved/cpolar.exe';
+      for (final entry in {
+        selectedClient: 'trusted client fixture',
+        matchingClient: 'trusted client fixture',
+        differentClient: 'different client fixture',
+      }.entries) {
+        final file = File(entry.key);
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync(entry.value);
+      }
+      await control('enable', {'executable': selectedClient});
       expect((await control('status'))['origin'], tunnel.origin);
-      Future<String> pair() async {
-        final link = Uri.parse((await control('pair'))['url'] as String);
+      Future<({int code, String text, String cookie})> remoteControl(
+        String action,
+        String cookie, [
+        Map body = const {},
+      ]) => req(
+        tunnel.local.resolve('/mobile-control/$action'),
+        body: jsonEncode(body),
+        cookie: cookie,
+        origin: tunnel.origin,
+      );
+
+      Future<String> pair({String? inviter}) async {
+        final Map invitation;
+        if (inviter == null) {
+          invitation = await control('pair');
+        } else {
+          final result = await remoteControl('pair', inviter);
+          expect(result.code, 200);
+          invitation = jsonDecode(result.text) as Map;
+        }
+        final link = Uri.parse(invitation['url'] as String);
         final redeem = tunnel.local.resolve('/pair/exchange');
         final result = await req(
           redeem,
@@ -251,7 +309,7 @@ void main() {
       expect((await req(tunnel.local)).code, 303);
       expect((await req(tunnel.local.resolve('/generated-image'))).code, 401);
       await expectLater(ws(''), throwsA(isA<WebSocketException>()));
-      final a = await pair(), b = await pair();
+      final a = await pair(), b = await pair(inviter: a);
       await expectLater(
         ws(a, 'https://wrong.example'),
         throwsA(isA<WebSocketException>()),
@@ -263,11 +321,50 @@ void main() {
           cookie: a,
           origin: tunnel.origin,
         )).code,
-        404,
+        200,
+      );
+      for (final action in ['status', 'pair', 'revoke', 'enable', 'disable']) {
+        final uri = tunnel.local.resolve('/mobile-control/$action');
+        expect((await req(uri, body: '{}', origin: tunnel.origin)).code, 401);
+        expect(
+          (await req(
+            uri,
+            body: '{}',
+            origin: 'https://wrong.example',
+            cookie: a,
+          )).code,
+          403,
+        );
+      }
+      final unapproved = await remoteControl('enable', a, {
+        'executable': differentClient,
+      });
+      expect(unapproved.code, 400);
+      expect(
+        (await remoteControl('enable', a, {
+          'executable': r'\\fixture.invalid\shared\cpolar.exe',
+        })).code,
+        400,
+      );
+      expect(
+        (await control('status'))['options']['executable'],
+        selectedClient,
       );
       final first = await ws(a), second = await ws(b);
       addTearDown(() => second.close());
       final stream = StreamIterator(second);
+      final events = <Map>[];
+      Future<Map> nextMessage() async {
+        if (await stream.moveNext()) {
+          final value = jsonDecode(stream.current as String) as Map;
+          if (value['method'] == 'agent.event') {
+            events.add(value['params'] as Map);
+          }
+          return value;
+        }
+        throw StateError('socket closed');
+      }
+
       Future<Map> rpc(String name, [Map params = const {}]) async {
         second.add(
           jsonEncode({
@@ -277,22 +374,100 @@ void main() {
             'params': params,
           }),
         );
-        while (await stream.moveNext()) {
-          final v = jsonDecode(stream.current as String) as Map;
+        while (true) {
+          final v = await nextMessage();
           if (v['id'] == 1) return v;
         }
-        throw StateError('socket closed');
       }
 
       expect((await rpc('core.shutdown'))['error']['code'], -32601);
-      expect((await rpc('workspace.listDirs'))['error']['code'], -32601);
+      expect((await rpc('debug.stall'))['error']['code'], -32601);
+      final config = (await rpc('config.get'))['result'] as Map;
+      final provider = config['providers']['p'] as Map;
+      expect(provider['hasApiKey'], true);
+      expect(provider.containsKey('api_key'), false);
+      expect(provider.containsKey('apiKey'), false);
+      final saved =
+          (await rpc('config.save', {
+                'providers': {
+                  'p': {'base_url': provider['baseUrl']},
+                },
+              }))['result']
+              as Map;
+      expect(saved['config']['providers']['p']['hasApiKey'], true);
+      Future<Map> saveCodexCommand(String command) => rpc('config.save', {
+        'providers': {
+          'p': {'base_url': provider['baseUrl']},
+          'codex-fixture': {'kind': 'codex', 'command': command},
+        },
+      });
+      expect(
+        (await saveCodexCommand(differentClient))['error']['code'],
+        -32602,
+      );
+      expect(
+        (await saveCodexCommand(
+          installedCodex,
+        ))['result']['config']['providers']['codex-fixture']['command'],
+        installedCodex,
+      );
+      expect(probedCommands, [installedCodex]);
+      final templates = (await rpc('template.list'))['result'] as Map;
+      expect(templates['fields'], contains('systemPrompt'));
+      expect(
+        (await rpc('template.derive', {
+          'name': 'paired-template',
+          'source': 'general',
+          'changes': {'systemPrompt': 'Paired configuration'},
+        }))['result']['template']['system_prompt'],
+        'Paired configuration',
+      );
+      expect(
+        (await rpc('scene.create', {'name': 'Paired scene'}))['result'],
+        isNotNull,
+      );
+      expect(
+        (await rpc('workspace.listDirs', {
+          'path': root.path,
+        }))['result']['directories'],
+        isA<List>(),
+      );
+      expect(
+        (await rpc('workspace.listDirs', {'path': false}))['error']['code'],
+        -32602,
+      );
       expect(
         (await rpc('group.workspaceDirectories', {
           'groupId': 'missing',
         }))['error'],
         isNotNull,
       );
-      final groupId = (await rpc('group.create'))['result']['group']['id'];
+      final group =
+          (await rpc('group.create', {
+                'workspace': root.path,
+                'reactionsEnabled': false,
+                'commonNotes': 'Shared notes',
+              }))['result']['group']
+              as Map;
+      expect(group['commonNotes'], 'Shared notes');
+      final groupId = group['id'];
+      final member =
+          (await rpc('group.member.add', {
+                'groupId': groupId,
+                'name': 'Fixture',
+                'templateName': 'paired-template',
+                'overrides': {'systemPromptAppend': 'Initial override'},
+              }))['result']['member']
+              as Map;
+      expect(member['overrides']['systemPromptAppend'], 'Initial override');
+      final updated =
+          (await rpc('group.member.update', {
+                'groupId': groupId,
+                'memberId': member['id'],
+                'overrides': {'systemPromptAppend': 'Updated override'},
+              }))['result']['member']
+              as Map;
+      expect(updated['overrides']['systemPromptAppend'], 'Updated override');
       final directoryParams = {'groupId': groupId, 'path': root.path};
       Directory('${root.path}/selectable').createSync();
       File('${root.path}/private.txt').writeAsStringSync('fixture');
@@ -312,13 +487,61 @@ void main() {
         }))['error'],
         isNotNull,
       );
+      final sessionId =
+          (await rpc('session.create', {
+                'workspace': root.path,
+                'agentType': 'paired-template',
+                'overrides': {'systemPromptAppend': 'Single-chat override'},
+              }))['result']['session']['id']
+              as String;
       expect(
-        (await rpc('session.create', {'workspace': root.path}))['error'],
+        (await rpc('session.setWorkspace', {
+          'sessionId': sessionId,
+          'workspace': '${root.path}/selectable',
+        }))['result'],
         isNotNull,
       );
-      final sessionId =
-          (await rpc('session.create'))['result']['session']['id'] as String;
+      expect(
+        (await rpc('browser.screenshot', {
+          'sessionId': sessionId,
+        }))['result']['image'],
+        'fixture-screenshot',
+      );
+      expect(
+        (await rpc('context.detail', {
+          'sessionId': sessionId,
+          'capturedAt': 'no-current-snapshot',
+        }))['error']['code'],
+        -32602,
+      );
       expect(sessionId, isNotEmpty);
+      expect(
+        (await rpc('agent.send', {
+          'sessionId': sessionId,
+          'text': 'Capture a paired context',
+        }))['result'],
+        isNotNull,
+      );
+      Map? snapshotEvent() => events
+          .where(
+            (event) =>
+                event['sessionId'] == sessionId &&
+                event['type'] == 'context.snapshot',
+          )
+          .lastOrNull;
+      while (snapshotEvent() == null) {
+        await nextMessage().timeout(const Duration(seconds: 5));
+      }
+      final snapshot = snapshotEvent()!['data'] as Map;
+      expect(snapshot.containsKey('system'), false);
+      final raw =
+          (await rpc('context.detail', {
+                'sessionId': sessionId,
+                'capturedAt': snapshot['capturedAt'],
+              }))['result']
+              as Map;
+      expect(raw['messages'], isA<List>());
+      expect(raw['system'], isNotNull);
       const imageId = 'img_00000000-0000-4000-8000-000000000001';
       final png = base64Decode(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgQIAHl6u2QAAAABJRU5ErkJggg==',
@@ -355,6 +578,28 @@ void main() {
         (await rpc('attachment.read', {'path': detached.path}))['error'],
         isNotNull,
       );
+      expect(
+        (await rpc('profile.save', {
+          'avatarPath': detached.path,
+        }))['error']['code'],
+        -32602,
+      );
+      final avatar =
+          (await rpc('attachment.upload', {
+                'filename': 'paired-avatar.png',
+                'base64': base64Encode(png),
+              }))['result']['path']
+              as String;
+      expect(
+        (await rpc('profile.save', {
+          'avatarPath': avatar,
+        }))['result']['profile']['avatarPath'],
+        avatar,
+      );
+      expect(
+        (await rpc('config.get'))['result']['profile']['avatarPath'],
+        avatar,
+      );
       await core.messageRepo.insert(
         sessionId: sessionId,
         role: 'user',
@@ -378,7 +623,7 @@ void main() {
       );
       final closed = first.drain<void>();
       final id = (await control('status'))['devices'][0]['id'];
-      await control('revoke', {'id': id});
+      expect((await remoteControl('revoke', b, {'id': id})).code, 200);
       await closed.timeout(const Duration(seconds: 5));
       expect(first.closeCode, 4003);
       expect(
@@ -391,8 +636,32 @@ void main() {
         401,
       );
       expect((await rpc('core.ping'))['result']['ok'], true);
+      expect((await remoteControl('pair', a)).code, 401);
       await stream.cancel();
-      await control('disable');
+      final changed = await remoteControl('enable', b, {
+        'reservedSubdomain': 'paired-subdomain',
+        'region': 'cn',
+        'executable': matchingClient,
+      });
+      expect(changed.code, 202);
+      for (var attempt = 0; attempt < 50; attempt++) {
+        final status = await control('status');
+        if (status['origin'] != null &&
+            status['options']['reservedSubdomain'] == 'paired-subdomain') {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final updatedTunnel = await control('status');
+      expect(updatedTunnel['options']['executable'], matchingClient);
+      expect(updatedTunnel['options']['reservedSubdomain'], 'paired-subdomain');
+      expect(updatedTunnel['origin'], tunnel.origin);
+      final renewed = await pair();
+      expect((await remoteControl('disable', renewed)).code, 202);
+      for (var attempt = 0; attempt < 50; attempt++) {
+        if ((await control('status'))['enabled'] == false) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
       expect((await control('status'))['enabled'], false);
     },
   );

@@ -1,3 +1,5 @@
+import { SavedPrompt } from '../../src/components/PromptLibrary';
+import { PhoneNavigation, usePhoneNavigation } from '../../src/layout/phoneNavigation';
 // 布局/滚动测试的 harness 入口（change `web-chat-screen` 任务 2.1 / design D13）。
 //
 // 为什么单独一个入口：puppeteer 要的是**真实布局引擎**（jsdom 的
@@ -95,6 +97,7 @@ interface HarnessScenario {
   notice?: string | null;
   /** 连接状态（change `gui-polish-batch` 3.3）：缺省 open；`closed` 用来验禁用口径。 */
   status?: ConnectionStatus;
+  savedPromptFixture?: boolean;
   /** ChatScreen 的「有技能未生效」提示行（change `group-chat-layout` 1.1）。 */
   skillFailures?: string[];
   snapshot?: SnapshotEventData | null;
@@ -311,6 +314,10 @@ function makeFakeClient(
           if (!result) throw new Error('没有预置的 probeFetch 结果');
           return result as unknown as T;
         }
+        case 'scene.list':
+          return { scenes: [{ id: 'narrow-form', name: '窄屏表单测试场景' }] } as T;
+        case 'prompt.search':
+          return { items: [] } as T;
         case 'template.list':
           return state.templates as unknown as T;
         case 'template.save': {
@@ -359,6 +366,11 @@ function makeChatFakeClient(options: {
     async request<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
       calls.push(`${method}:${JSON.stringify(params)}`);
       switch (method) {
+        case 'prompt.snapshot': {
+          const segments = ['template', 'common_notes', 'private_notes', 'append'].map(source =>
+            ({ source, text: `测试提示词 ${source}\n`.repeat(8) }));
+          return { snapshot: { rendered: segments.map(segment => segment.text).join(''), segments } } as T;
+        }
         // change `browser-headless-panel` 6.3：浮窗轮询的截图 RPC。回一张 1x1 JPEG
         // （内联 base64）；路由参数由上面的 `calls()` 记录留给 e2e 断言。
         case 'browser.screenshot': {
@@ -467,6 +479,7 @@ function makeChatFakeClient(options: {
 
 /** 管理屏 harness：真实组件 + 假核心（布局/交互断言在 e2e）。 */
 function ManagementHarness({ scenario }: { scenario: HarnessScenario }) {
+  const navigation = usePhoneNavigation();
   const callsRef = useRef<string[]>([]);
   const stateRef = useRef<FakeCoreState>({
     config: {
@@ -534,7 +547,7 @@ function ManagementHarness({ scenario }: { scenario: HarnessScenario }) {
   }, []);
 
   return (
-    <div className="h-full bg-bg text-fg">
+    <PhoneNavigation.Provider value={navigation}><div className="h-full bg-bg text-fg">
       {scenario.mode === 'providers' && (
         <ProvidersPage
           client={client}
@@ -557,11 +570,16 @@ function ManagementHarness({ scenario }: { scenario: HarnessScenario }) {
           onDone={() => callsRef.current.push('wizard.done')}
         />
       )}
-    </div>
+    </div></PhoneNavigation.Provider>
   );
 }
 
 function Harness({ scenario }: { scenario: HarnessScenario }) {
+  const navigation = usePhoneNavigation();
+  useEffect(() => {
+    if (scenario.savedPromptFixture && navigation.phone) navigation.open({ name: 'chat' });
+  }, []);
+
   const [sessions, setSessions] = useState<Session[]>(
     () => scenario.sessions ?? makeSessions(1),
   );
@@ -787,7 +805,7 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
     currentSession?.agentType ? templateAvatars[currentSession.agentType] ?? null : null,
   );
   return (
-    <ChatShell
+    <PhoneNavigation.Provider value={scenario.savedPromptFixture ? navigation : null}><ChatShell
       sidebarFooter={
         <UserAvatarBlock
           client={client}
@@ -817,6 +835,8 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
         status={status}
         sessionTitle={currentSession?.title ?? null}
         sessionSelected={currentSession !== null}
+        savedPrompt={scenario.savedPromptFixture && currentSession
+          ? <SavedPrompt client={client} sessionId={currentSession.id} /> : null}
         view={view}
         hasEarlier={hasEarlier}
         loadingEarlier={loadingEarlier}
@@ -860,7 +880,7 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
           });
         }}
       />
-    </ChatShell>
+    </ChatShell></PhoneNavigation.Provider>
   );
 }
 
