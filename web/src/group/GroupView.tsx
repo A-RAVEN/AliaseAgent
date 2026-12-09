@@ -27,6 +27,7 @@ import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model'
 import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
 import { groupTimelineRows, type GroupActivity } from './activity';
 import { GroupActivityRow } from './GroupActivityRow';
+import { GroupCorrectionNotice } from './GroupCorrectionNotice';
 import { ThinkingCard } from '../components/ThinkingCard';
 import { ToolTurnGroup } from '../components/ToolTurnGroup';
 import { DraftStore } from '../chat/drafts';
@@ -309,7 +310,10 @@ export function GroupView({
   const memberViewScrollRef = useRef(0);
   const membersScrollRef = useRef(reading.detailsOffset);
 
-  const timelineTail = publicRows.at(-1)?.key;
+  const correctionTail = chain?.steps.filter(step => step.reasonCode === 'protocol_corrections_exhausted')
+    .map(step => [step.stepId, step.attemptId, step.resolution]);
+  const timelineTail = publicRows.length || correctionTail?.length
+    ? JSON.stringify([publicRows.at(-1)?.key, correctionTail ?? []]) : undefined;
   useLayoutEffect(() => {
     const previous = previousTimelineTail.current;
     previousTimelineTail.current = timelineTail;
@@ -400,7 +404,7 @@ export function GroupView({
     const nextPartialFailure = partialFailureNotice({
       status: chain?.status ?? null,
       stopReason: chain?.stopReason ?? null,
-      steps,
+      steps: steps.filter(step => step.reasonCode !== 'protocol_corrections_exhausted'),
       members,
     });
     setForcedNotice(nextForcedNotice);
@@ -420,7 +424,10 @@ export function GroupView({
   // R.15：链失败真因跟随当前 `group.chain` —— 只有 failed 且有 error 时显示；
   // completed / cancelled / running / idle 一律清掉（旧错不许残留）。
   useEffect(() => {
-    if (chain?.status === 'failed' && chain.error) {
+    const failedSteps = chain?.steps.filter(step => step.status === 'failed') ?? [];
+    const allFailuresShown = failedSteps.length > 0 &&
+      failedSteps.every(step => step.reasonCode === 'protocol_corrections_exhausted');
+    if (chain?.status === 'failed' && chain.error && !allFailuresShown) {
       setChainError(chain.error);
       return;
     }
@@ -720,6 +727,12 @@ export function GroupView({
 
   const tab = panelState.tab;
   const selectedMemberId = panelState.memberId;
+  const correctionNotices = (chain?.steps ?? [])
+    .filter(step => step.reasonCode === 'protocol_corrections_exhausted' &&
+      (tab === 'chat' || step.memberId === selectedMemberId))
+    .map(step => <GroupCorrectionNotice key={JSON.stringify([step.stepId, step.attemptId])}
+      step={step} member={members.find(member => member.id === step.memberId)}
+      groupId={group.id} client={client} offline={sendBlocked} refresh={onReload} />);
   const memberScroll = useRef(reading.members);
   const openMember = (memberId: string, trigger: HTMLElement) => {
     const previous = panelState;
@@ -1184,6 +1197,7 @@ export function GroupView({
                 );
               })}
             </ul>
+            {tab === 'chat' && correctionNotices}
           </section>
           {phone && newTimelineRows && (
             <button type="button" className="self-center rounded-card border border-line px-3 py-2 text-sm text-accent"
@@ -1708,6 +1722,7 @@ export function GroupView({
 
         {tab === 'members' && selectedMember && (
           <>
+            {correctionNotices}
             <SavedPrompt key={selectedMember.id} client={client} sessionId={group.id} memberId={selectedMember.id} />
             {timeline.some(item => item.author === selectedMember.id && item.seq !== null) && (
               <section className="mt-4 space-y-2" aria-label="公开发言">

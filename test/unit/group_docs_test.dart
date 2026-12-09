@@ -57,7 +57,7 @@ void main() {
         reason: 'README 的功能文档索引必须加入群聊文档');
   });
 
-  test('① 解析 RPC 表行：十一个群聊方法逐个出现在第一列', () {
+  test('① 解析 RPC 表行：十三个群聊方法逐个出现在第一列', () {
     final markdown = doc.readAsStringSync();
     final rows = tableRows(markdown);
     // ignore: avoid_print
@@ -73,8 +73,8 @@ void main() {
     _obs('代码里的群聊方法', kCoreRpcMethodNames.where((m) => m.startsWith('group.')).toList());
     _obs('表格第一列', firstColumn);
     _obs('表里缺的方法', missing);
-    expect(kCoreRpcMethodNames.where((m) => m.startsWith('group.')).length, 11,
-        reason: 'group.setWorkspace 是第十一个群聊方法（切换共享工作路径）');
+    expect(kCoreRpcMethodNames.where((m) => m.startsWith('group.')).length, 13,
+        reason: '群聊方法包括重试和结束暂停步骤的 group.step.retry 与 group.step.end');
     expect(missing, isEmpty,
         reason: '群聊 RPC 表必须逐行列出这些方法（第一列），文档任意处出现不算过：$missing');
     expect(firstColumn, contains('group.update'),
@@ -533,7 +533,7 @@ void main() {
       '等这一波被点名的成员',
       '群主轮同样计 1',
       '群主轮的错误走返回值',
-      '没有次数上限',
+      '同一群主步骤最多自动纠正四次',
       '请以 group_route 收尾。',
       '静默失败',
       '零接话',
@@ -557,6 +557,8 @@ void main() {
       '最近若干条',
       '降级为全员可反应',
       '全员（降级）',
+      '没有次数上限',
+      '没有重试上限',
     ]) {
       _obs('旧口径（必须不存在）', old);
       expect(markdown, isNot(contains(old)),

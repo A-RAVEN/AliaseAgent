@@ -216,11 +216,13 @@ describe('断线期间的请求', () => {
 // ---------------------------------------------------------------------------
 
 describe('群聊协议形状', () => {
-  it('十一个群聊方法名在客户端清单里齐备（与核心 kCoreRpcMethodNames 同步）', () => {
+  it('群聊方法名在客户端清单里齐备（与核心 kCoreRpcMethodNames 同步）', () => {
     expect([...GROUP_RPC_METHODS]).toEqual([
       'group.create',
       'group.update',
       'group.chain',
+      'group.step.retry',
+      'group.step.end',
       'group.list',
       'group.delete',
       'group.member.add',

@@ -6,6 +6,18 @@ import { SendTracker } from './sendTracker';
 beforeEach(() => localStorage.clear());
 
 describe('weak-network send reconciliation', () => {
+  it('retains the terminal cause for the accepted group send after polling', async () => {
+    const request = async (method: string) => method === 'send.status'
+      ? { status: 'failed', result: { status: 'failed', error: '步骤暂停', reasonCode: 'protocol_corrections_exhausted' } }
+      : { receipt: { status: 'accepted' } };
+    const tracker = new SendTracker(request as RequestFn);
+    await tracker.submit('group.send', 'g', { speaker: 'member' });
+    await tracker.reconcile();
+    expect(tracker.getSnapshot()[0]).toMatchObject({
+      sessionId: 'g', phase: 'failed', error: '步骤暂停', reasonCode: 'protocol_corrections_exhausted',
+    });
+  });
+
   it.each(['agent.send', 'group.send'] as const)(
     'retries %s with the original id and payload when the first request never arrived',
     async (method) => {

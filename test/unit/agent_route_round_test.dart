@@ -15,6 +15,7 @@ import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/compaction/guard_anchors.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
 import 'package:alias_agent/services/group_member_context.dart';
+import 'package:alias_agent/services/group_reaction.dart';
 import 'package:alias_agent/services/group_router.dart';
 import 'package:alias_agent/services/generated_image_store.dart';
 import 'package:alias_agent/services/group_view_loader.dart';
@@ -140,6 +141,30 @@ void main() {
         for (final row in msgRepo.messages)
           if (!row.id.startsWith('seed-')) row,
       ];
+
+  for (final owner in [false, true]) {
+    test('空流只发一次模型请求（群主=$owner）', () async {
+      sidecar.queueDoneFor(_ownerHandle);
+      // Prevent a broken correction loop from running indefinitely in this test.
+      sidecar.queueDoneFor(_ownerHandle, code: 1, error: 'unexpected retry');
+      final agent = buildMember();
+
+      final result = await agent.send('', writeUserMessage: false,
+          reaction: true, groupRoute: owner, mustRespond: true);
+
+      expect(result.isFailed, isTrue);
+      expect(result.error, contains('模型响应没有可识别'));
+      expect(sidecar.sendRequests, hasLength(1));
+      expect(agent.isStreaming, isFalse);
+      final publicRows = newRows()
+          .where((row) => row.visibility == Message.visibilityPublic);
+      if (owner) {
+        expect(publicRows, isEmpty);
+      } else {
+        expect(publicRows.single.content, contains('模型响应没有可识别'));
+      }
+    });
+  }
 
   test('群主以图片交卷并派单，混入他人私图的首次交卷整次拒绝', () async {
     final store = GeneratedImageStore.current;
@@ -346,7 +371,7 @@ void main() {
         reason: '不得再有重试计数日志');
   });
 
-  test('12.2 无上限：连续 4 次非法后第 5 次合法 ⇒ 成功（旧上限 2 会红）', () async {
+  test('12.2 连续 4 次非法后第 5 次合法 ⇒ 成功', () async {
     for (var i = 0; i < 4; i++) {
       sidecar.queueGroupRouteFor(_ownerHandle, members: ['小D'], pass: true);
       sidecar.queueDoneFor(_ownerHandle, inputTokens: 2, outputTokens: 1);
@@ -368,7 +393,7 @@ void main() {
     _obs('结果', result);
     _obs('请求数', sidecar.sendRequests.length);
     expect(sidecar.sendRequests.length, 5,
-        reason: '4 次非法 + 1 次合法 = 5 次请求；无上限不得提前 failed');
+        reason: '最后一次机会仍然可以正常交卷');
     expect(result.isCompleted, isTrue);
     expect(result.routeNames, ['丙']);
     expect(result.isFailed, isFalse);
@@ -377,7 +402,93 @@ void main() {
     expect(rows.where((row) => row.content.contains('小D')), isEmpty);
   });
 
-  test('12.3 纯文本轮：每轮追加固定一句话提醒，直到交卷（3 次纯文本 + 第 4 次交卷）',
+  for (final owner in [false, true]) {
+    final expected = owner ? kGroupRouteToolName : kGroupReactToolName;
+    final wrong = owner ? kGroupReactToolName : kGroupRouteToolName;
+    test('错用 $wrong 每批计一次，保留普通工具与原 id', () async {
+      for (var i = 0; i < 5; i++) {
+        if (i == 4) {
+          sidecar.queueToolCallFor(_ownerHandle, jsonEncode({
+            'id': 'read-once', 'name': 'read_file', 'input': {'path': 'notes.md'},
+          }));
+        }
+        for (var j = 0; j < 2; j++) {
+          sidecar.queueToolCallFor(_ownerHandle, jsonEncode({
+            'id': 'wrong-$i-$j', 'name': wrong, 'input': {'pass': true, 'members': []},
+          }));
+        }
+        sidecar.queueDoneFor(_ownerHandle);
+      }
+      if (owner) {
+        sidecar.queueGroupRouteFor(_ownerHandle, members: [], pass: true);
+      } else {
+        sidecar.queueGroupReactFor(_ownerHandle, pass: true);
+      }
+      sidecar.queueDoneFor(_ownerHandle);
+      final agent = buildMember();
+      final paused = await agent.send('', reaction: true, groupRoute: owner, writeUserMessage: false);
+      expect(paused.isProtocolExhausted, isTrue);
+      expect(paused.correctionsUsed, 4);
+      expect(paused.error, contains(expected));
+      expect(sidecar.sendRequests, hasLength(5));
+      expect(sidecar.countOf('read_file'), 1);
+      expect(sidecar.countOf(wrong), 0);
+      final resumed = await paused.resumeProtocolStep!();
+      expect(resumed.isCompleted, isTrue);
+      expect(sidecar.countOf('read_file'), 1);
+      final messages = jsonDecode(sidecar.sendRequests.last.messagesJson) as List;
+      final calls = (messages[messages.length - 2]['content'] as List).cast<Map>();
+      final results = (messages.last['content'] as List).cast<Map>();
+      for (var j = 0; j < 2; j++) {
+        final id = 'wrong-4-$j';
+        expect(calls.singleWhere((b) => b['id'] == id)['name'], wrong);
+        expect(results.singleWhere((b) => b['tool_use_id'] == id)['is_error'], isTrue);
+      }
+      expect(results.where((b) => b['tool_use_id'] == 'read-once'), hasLength(1));
+    });
+  }
+
+  for (final mode in ['text', 'invalid', 'mixed']) {
+    test('群主超出交卷预算后暂停并可继续原工作记录：$mode', () async {
+      for (var i = 0; i < 5; i++) {
+        if (i == 2) {
+          sidecar.queueToolCallFor(_ownerHandle, jsonEncode({
+            'type': 'tool_use',
+            'id': 'ordinary-read',
+            'name': 'read_file',
+            'input': {'path': 'notes.md'},
+          }));
+          sidecar.queueDoneFor(_ownerHandle);
+        }
+        if (mode == 'text' || (mode == 'mixed' && i.isEven)) {
+          sidecar.queueChunkFor(_ownerHandle, 'still working');
+        } else {
+          sidecar.queueGroupRouteFor(_ownerHandle, members: ['unknown'], pass: true);
+        }
+        sidecar.queueDoneFor(_ownerHandle);
+      }
+      sidecar.queueGroupRouteFor(_ownerHandle, members: ['丙'], pass: true);
+      sidecar.queueDoneFor(_ownerHandle);
+      final agent = buildMember();
+      final paused = await ownerRound(agent);
+      expect(paused.isFailed, isTrue);
+      expect(paused.isProtocolExhausted, isTrue);
+      expect(paused.correctionsUsed, 4);
+      expect(paused.routeNames, isNull);
+      expect(paused.publicMessage, isNull);
+      expect(agent.isStreaming, isFalse);
+      expect(sidecar.sendRequests, hasLength(6)); // 1 work + initial + 4 corrections.
+      expect(newRows().single.toolCallsJson, contains('ordinary-read'));
+      final resumed = await paused.resumeProtocolStep!();
+      expect(resumed.routeNames, ['丙']);
+      expect(sidecar.sendRequests.last.messagesJson, contains('ordinary-read'));
+      expect(sidecar.countOf('read_file'), 1);
+      expect((await paused.resumeProtocolStep!()).isFailed, isTrue);
+      expect(sidecar.sendRequests, hasLength(7));
+    });
+  }
+
+  test('12.3 纯文本轮：每轮追加固定一句话提醒（3 次纯文本 + 第 4 次交卷）',
       () async {
     for (var i = 0; i < 3; i++) {
       sidecar.queueChunkFor(_ownerHandle, '我先想一想，稍后再说。');

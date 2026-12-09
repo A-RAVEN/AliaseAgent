@@ -135,11 +135,19 @@
 - `pass=true` ⇒ 沉默：不写公开行，时间线里看不到；`message` 写什么都被忽略（连「我这回合  不发言」这类元话术也一起吞掉）。`pass=true` 不是失败，是群聊礼仪。
 - `pass=false` ⇒ 公开发言：公开行**只写 `message`**（正文里的解释、`[PASS]` 之类都不会进  时间线）。
 - `pass=false` + 空 `message` ⇒ 不写公开行（自愿轮记 `empty`，被点名轮记 `forced_empty`）。
-- **没有调用 `group_react` / 参数非法 / 同一轮多次调用** ⇒ 产品像普通工具错误一样处理：参数非法时该次调用收到一条 `is_error` 的**极简错误返回值**（一行，只写原因 +「修正后重新调用 group_react。」）；只回正文、没调任何工具时追加一句「请以 group_react 收尾。」。**没有重试上限**——模型看返回值自然重试，轮只在**有效交卷**或**用户取消**时结束；不写公开行、不回退到 `[PASS]` 文本匹配。错误返回值与纯文本提醒都不进时间线。**普通轮不受影响**：单会话、关闭态纯 speaker（没开自发反应）等非反应轮**不注入**`group_react`、不做 PASS 判定；在那些轮里 `[PASS]` 只是普通正文，照常进时间线。**提示词怎么要求沉默**：开启态的自愿反应轮按「**默认沉默**」写——沉默是常态、发言是例外；大多数轮应当返回 `pass=true`，只有一条非说不可、别人没说过的实质新信息才`pass=false`。`pass=true` 不是失败，是群聊礼仪。提示词列了 4 个该沉默的样板（别人已说过 / 纯表态无新依据 / 对话已收尾 / 与你的角色无关）与相关性门槛。**这是经验性的**：模型仍可能话多，`round_cap` 是可靠兜底；"全 round_cap、零 all_passed"只说明该模型偏话多，不是故障。**被点名却仍不回应**（`pass=true`、或空 `message`）记 `forced_pass` / `forced_empty`：产物里**不写公开行**、**不发 `turn.failed`**（它不是整轮失败）。它们只在 `group.chain`的 `steps` 里可观察，web 在收到 `group.chain.completed` 事件后提示「被点名的成员没有回应」。**这个提示不持久**：刷新页面后历史里没有它（没有对应的公开行）。**取消**：链运行中顶部的「取消反应链」可用（核心说该组 `busy`，或 `group.chain` 为`running`，或本页看到某成员正在流式 —— 三者任一成立）。它发 `agent.cancel {sessionId: 组 id}`，停整条链并**清空排队**（已写入的用户消息保留，可重发）：
+- **没有调用 `group_react` / 参数非法 / 同一轮多次调用** ⇒ 产品像普通工具错误一样处理：参数非法时该次调用收到一条 `is_error` 的**极简错误返回值**（一行，只写原因 +「修正后重新调用 group_react。」）；只回正文、没调任何工具时追加一句「请以 group_react 收尾。」。同一成员步骤最多自动纠正四次。最后一次机会仍无有效交卷时，界面显示「自动纠正已暂停」；不写公开行、不回退到 `[PASS]` 文本匹配。错误返回值与纯文本提醒都不进时间线。**普通轮不受影响**：单会话、关闭态纯 speaker（没开自发反应）等非反应轮**不注入**`group_react`、不做 PASS 判定；在那些轮里 `[PASS]` 只是普通正文，照常进时间线。**提示词怎么要求沉默**：开启态的自愿反应轮按「**默认沉默**」写——沉默是常态、发言是例外；大多数轮应当返回 `pass=true`，只有一条非说不可、别人没说过的实质新信息才`pass=false`。`pass=true` 不是失败，是群聊礼仪。提示词列了 4 个该沉默的样板（别人已说过 / 纯表态无新依据 / 对话已收尾 / 与你的角色无关）与相关性门槛。**这是经验性的**：模型仍可能话多，`round_cap` 是可靠兜底；"全 round_cap、零 all_passed"只说明该模型偏话多，不是故障。**被点名却仍不回应**（`pass=true`、或空 `message`）记 `forced_pass` / `forced_empty`：产物里**不写公开行**、**不发 `turn.failed`**（它不是整轮失败）。它们只在 `group.chain`的 `steps` 里可观察，web 在收到 `group.chain.completed` 事件后提示「被点名的成员没有回应」。**这个提示不持久**：刷新页面后历史里没有它（没有对应的公开行）。**取消**：链运行中顶部的「取消反应链」可用（核心说该组 `busy`，或 `group.chain` 为`running`，或本页看到某成员正在流式 —— 三者任一成立）。它发 `agent.cancel {sessionId: 组 id}`，停整条链并**清空排队**（已写入的用户消息保留，可重发）：
 - 不带 `memberId`：停链 + 取消**全部在途成员**（并行组同时有多名在跑时一并取消），回包  `cancelled: true` + `reactionChainStopped: true`；
 - 带 `memberId` 且该成员**正在跑**：取消它并停整条链（并行组其余在途成员一并取消、不再  启动新成员），`cancelled: true`；
 - 带 `memberId` 且该成员在链里**排队未轮到**：停整条链，但 `cancelled: false`  （它确实没在运行，不谎报）+ `reactionChainStopped: true`；
 - 带 `memberId` 但该成员既不在链里也没在运行：可归因「当前没有在运行」，链继续跑。`group.list` 的每个组项带 `busy`（布尔）、`runningMemberId`（当前运行成员，成员间隙为「null」）与 `runningMemberIds`（在途成员 id 数组；并行组可同时多个，串行组至多一个，`runningMemberId` = 数组首元素）。**它们只是状态指示，不是发送拒绝条件**：`busy=true` 时照样可以 `group.send`，新请求会入队/被吸收。**断线重连后**本地发送状态会丢，但重新拉`group.list` / `group.chain` 就能恢复「链在跑」的显示（并行组按 `runningMemberIds` 恢复**多成员**运行态，不只首元素）并让取消按钮可用。
+
+### 成员自动纠正已暂停
+
+群总览和对应成员视图会显示成员名与已用次数。已暂停表示模型没有按本轮要求提交有效回复或路由决定；正常沉默、用户取消和工具未连接都有各自的状态。其它成员已经完成的工作继续保留。
+
+- 点「重试此步骤」让这个成员继续原步骤，重新获得四次自动纠正机会。之前已经执行过的工具可能有实际效果，成员也可能主动调用新工具。
+- 点「结束此步骤」结束这一次尝试。原触发、身份或执行记录已经失效时，可回到群聊重新点名。切换到另一个群工作目录也会结束旧目录里的暂停步骤，以免续跑时读写另一处同名文件。
+- 两端通过 `group.step.retry` 和 `group.step.end` 处理同一尝试，显示同一操作结果。连接中断后先等状态刷新，再查看当前仍可用的操作。
 
 > **关闭自发反应时，只选 speaker、没有 `@` 的定向轮不注入 `group_react`**：此时 speaker 定向轮是普通轮，不做 PASS 判定；在提示词里要求它调用 `group_react` 会因本轮工具清单里没有它而被拒绝，这是规格内的正常结果，不是群聊故障。需要结构化交卷时请开启自发反应；定向轮可直接用公开回复交付。
 
@@ -191,8 +199,8 @@
 
 **成本**：群主这一轮是它作为成员的一次**正常反应**，**占**该组的「反应轮数上限」（并行模式每启动一名成员计 1、串行模式每轮计 1——群主轮同样计 1；第一版遗留的「群主轮豁免预算」已废除）。群主无限点名会被轮数上限截停（在途成员跑完）。代价：群主轮吃它**自己的上下文窗口**，长群聊里比别的成员增长快，由既有的成员级压缩兜底。token 计量记在 `group.chain` 的 `routingDecisions` 里（`inputTokens` / `outputTokens` 是**这一轮的增量**，`model` 是群主实例的生效模型），可查。
 
-**群主轮的错误走返回值（不是考试、没有重试上限）**：
-- **参数类错误**（`group_route` 调用多次 / 参数形状不对 / 名字不在成员名单里）⇒ 该次调用收到一条 `is_error` 的**极简错误返回值**（一行：原因 + 名单 +「修正后重新调用 group_route。」）；只回正文、没调任何工具 ⇒ 追加一句「请以 group_route 收尾。」。**没有次数上限**——模型像处理普通工具错误一样自然重试，轮只在**有效交卷**或**用户取消**时结束；不写公开行、不 failed，错误返回值与提醒都不进时间线。
+**群主轮的错误走返回值**：
+- **参数类错误**（`group_route` 调用多次 / 参数形状不对 / 名字不在成员名单里）⇒ 该次调用收到一条 `is_error` 的**极简错误返回值**（一行：原因 + 名单 +「修正后重新调用 group_route。」）；只回正文、没调任何工具 ⇒ 追加一句「请以 group_route 收尾。」。同一群主步骤最多自动纠正四次；仍未提交有效决定时会暂停该步骤，不派发任务。错误返回值与提醒留在成员自己的工作记录中。
 - **外部失败**（群主模板 / provider 不可达、成员实例建不出来、悬空群主）⇒ 本轮**零接话**、静默失败：群主步骤只在 `group.chain` 的 `steps` 里记 `failed`（`error` 点名 provider / 实例原因），**不产生 `routingDecisions`**，界面「群主路由」保持上一个状态（`data-testid="group-owner-routing"`，不会显示假的选择）；链以 `completed` + `stopReason = no_members` 收尾（不 `failed`、不阻塞），下一条触发照常再试。失败现场只写核心日志供排查；**不写公开错误行、不加告警条**。
 - **取消不算失败**：链被取消时，在途的群主轮一并取消，该触发**不记** `routingDecisions`，链按 `cancelled` 收尾。
 
@@ -242,7 +250,7 @@
 - **执行与上下文由 Codex 自己管**：每个外部成员一个独立的 Codex 进程，带它自己的上下文与压缩；本产品**不做**它的层级压缩，也**不画占用环**。应用工具经桥暴露（见下一条），Codex 自带工具并存。
 - **成员卡**：显示可读的「外部」徽标；**没有**紧凑占用环（本产品拿不到它的窗口占用）。工作状态徽标照旧。
 - **成员视图**：不显示「本次运行内没发过言」，而是显示一句外部说明（上下文由 Codex 原生 thread 管理、本视图不显示占用环、thread 丢失后更早的 native 历史不可恢复）。这是正常占位，不是错误。
-- **沉默 / 发言**：用结构化的 `group_react` 工具交卷（`pass=true` = 不发言；`pass=false` + 正文 = 发言），不是文本 `[PASS]`；未交卷会追加「请以 group_react 收尾。」的提醒 turn，没有次数上限。
+- **沉默 / 发言**：用结构化的 `group_react` 工具交卷（`pass=true` = 不发言；`pass=false` + 正文 = 发言），不是文本 `[PASS]`；未交卷会追加「请以 group_react 收尾。」的提醒 turn，与非法交卷共享本步骤的四次自动纠正机会。
 - **应用工具与内置同语义**：模板勾选的工具经 **MCP 桥**暴露给 Codex 进程，文件 / 命令 /
   browser 四件套 / `spawn_subagent` 都能用；执行走本产品的 sidecar（同一工作区边界），
   结果文本原样返回。成员编辑面板的「工具子集」还能在此基础上继续收紧——控件与内置
@@ -271,7 +279,7 @@
 - **达到每组轮数上限**：链以 `completed` + `stopReason = round_cap` 停止（不是报错），  界面提示「已达轮数上限」；后续点名 / 定向发送照常可用，也可以把该组的上限调大。
 - **组内没有成员在运行**时点「取消反应链」：返回「该组当前没有成员在运行」（真话）；带  `memberId` 且该成员不在运行时会指名它。
 - **链运行中改派工设置**：`group.update` 返回可归因 busy（不排队），设置值不变；**链运行中改群主**同样 busy。
-- **群主路由参数非法**：该次调用收 `is_error` 的极简 `tool_result`（原因 + 名单 + 重调），纯文本轮追加「请以 group_route 收尾。」；**无上限**直到有效交卷；不写公开行、不 failed、不加告警。外部失败（provider / 实例不可用）才静默 failed（`completed/no_members`，下一条触发再试）。
+- **群主路由参数非法**：该次调用收 `is_error` 的极简 `tool_result`（原因 + 名单 + 重调），纯文本轮追加「请以 group_route 收尾。」；四次自动纠正后仍未交卷则暂停，不写公开发言、不产生路由决定。外部失败（provider / 实例不可用）按原故障收尾（`completed/no_members`，下一条触发再试）。
 - **移除群主成员**：编排自动关闭并提示「群主已被移除，编排已关闭」；后续触发回退全员反应（`group.list` 的 `ownerMemberId` 为 null）。
 - **群工作路径保存失败**：核心拒绝所选目录（没有访问权限 / 目录刚被删等）时，文件夹选择框里  就地显示错误（含路径与原因），框不关、已保存路径不变；链运行中「切换」按钮本身是禁用的。
 - **重启后组工作目录已被删**：核心会以可归因的 `workspace_unavailable` 拒绝建成员 / 跑成员轮  （消息里点名该路径），不会偷偷用主目录或空工作区顶替；把工作路径切到一个存在的目录即可恢复。
@@ -283,6 +291,8 @@
 | `group.create` | `title?` / `workspace?` / `commonNotes?` / `reactionsEnabled?` / `maxRounds?` / `parallelEnabled?` | 建组并建立组上下文；给了 `workspace` 时**先校验再落库**（重启后保留，见「群工作路径」），省略 / 只有空白 = 视为未设置（用缺省主目录）；`reactionsEnabled` 省略 = 新建组**开启**自发反应；`parallelEnabled` 省略 = 新建组**开启**并行反应；`maxRounds` 省略 / 显式 null = 产品默认（100），范围 1..100，越界 `-32602` |
 | `group.setWorkspace` | `groupId` / `workspace` | 切换组的共享工作路径：校验（绝对 / 存在 / 是目录）→ 组上下文生效 → 落库（核对恰好一行）→ **传播到所有在册成员实例** → 返回 `{group}`（含 `workspace`）。非法路径 / 单聊 id ⇒ `-32602`；反应链或任一成员运行中 ⇒ 可归因 busy（不排队、不改值） |
 | `group.update` | `groupId` / `reactionsEnabled?` / `maxRounds?` / `parallelEnabled?` / `ownerMemberId?` / `commonNotes?` | `commonNotes` 更新群公告，省略保留，空串清空。只改公告可在链运行中保存。改组的运行设置（至少给一个字段）；`maxRounds` 显式「null」 = 恢复默认（与**字段缺席**不同：缺席 = 不改）；`ownerMemberId` 必须是该组**未移除成员**的 id（原子条件写入，写入时复核），显式「null」 = 取消群主、字段缺席 = 不改；缺字段 / 类型不对 / 越界 / 目标成员已被移除 ⇒ `-32602`；链运行中修改运行设置 ⇒ 可归因 busy |
+| `group.step.retry` | `{groupId, stepId, attemptId}` | 从原成员的暂停步骤继续，返回最新群反应链快照。重复提交同一尝试只执行一次。 |
+| `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新群反应链快照，保留其他成员的结果。 |
 | `group.chain` | `groupId` | 当前 / 最近一条链的只读状态：`groupId` / `sessionId` / `status` / `triggerSeq` / `rounds` / `stopReason` / `error` / `runningMemberIds` / `steps` / `routingDecisions`。`status ∈ {idle, running, completed, cancelled, failed}`；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members}`（运行中为 null）；`error` 为字符串或 null（`failed` 时非空且含可归因文本，`completed` / `cancelled` 为 null）；`runningMemberIds` 是当前在途成员 id 数组（并行组可多个、空数组 = 无人在跑）；`routingDecisions` 是本次链的群主路由决策数组（无群主 / 未走路由 = 空数组，每项 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`）；核心重启后为 `idle` |
 | `group.list` | — | 全部组 + 每组成员清单（id / 显示名 / 模板 / `removedAt` / 「overrides」 / 「effective」）；组项另带 `commonNotes`（群公告）、`reactionsEnabled`、`maxRounds`、`parallelEnabled`、`ownerMemberId`（群主成员 id 或 null）、`busy`（布尔）、`runningMemberId`（`runningMemberIds` 首元素或 null）、`runningMemberIds`（在途成员 id 数组）与 `workspace`（组的工作路径设置值，字符串或 null） |
 | `group.delete` | `groupId` | 删组：成员 / 消息 / 摘要随外键级联删除（先停反应链、再取消并销毁成员实例） |

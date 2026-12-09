@@ -146,7 +146,7 @@ Future<void> main(List<String> args) async {
   /// 像真实 Codex 一样，通过 Streamable HTTP 调我们的 MCP server。
   Future<Map<String, dynamic>?> callMcp(
     String toolName,
-    Map<String, dynamic> arguments,
+    Map<String, dynamic> arguments, {int? requestId}
   ) async {
     final url = await resolveMcpUrl();
     if (url == null || url.isEmpty) return null;
@@ -159,7 +159,7 @@ Future<void> main(List<String> args) async {
       mcpRequestCounter++;
       request.add(utf8.encode(jsonEncode({
         'jsonrpc': '2.0',
-        'id': 9000 + mcpRequestCounter,
+        'id': requestId ?? 9000 + mcpRequestCounter,
         'method': 'tools/call',
         'params': {
           'name': toolName,
@@ -283,6 +283,16 @@ Future<void> main(List<String> args) async {
         if (name.trim().isNotEmpty) name.trim(),
     ];
     switch (behavior) {
+      case 'five-invalid':
+        final tool = routeTurn ? 'group_route' : 'group_react';
+        for (var i = 0; i < 5; i++) {
+          await callMcp(tool, {'pass': 'invalid'});
+        }
+        await callMcp(tool, {'pass': true, 'members': []});
+      case 'duplicate-invalid':
+        for (var i = 0; i < 6; i++) {
+          await callMcp('group_react', {'pass': false}, requestId: 7003);
+        }
       case 'invalid':
         await callGroupReact({'pass': false});
       case 'empty':
@@ -423,6 +433,7 @@ Future<void> main(List<String> args) async {
         });
       case 'mcpServerStatus/list':
         final tools = {...(discoveredTools ??= await listMcpTools())};
+        if (Platform.environment['FAKE_CODEX_CATALOG_MODE'] == 'bridge-failure') tools.clear();
         if (Platform.environment['FAKE_CODEX_MISSING_ROUTE'] == '1') {
           tools.remove('group_route');
         }
@@ -688,6 +699,11 @@ Future<void> main(List<String> args) async {
                 .map((item) => item['text'])
                 .join('\n'),
           );
+        }
+        if (Platform.environment['FAKE_CODEX_REACT_SCRIPT']?.split(';')
+                .elementAtOrNull(turnCounter - 1) == 'five-invalid') {
+          // Stay in progress until the host interrupts the exhausted attempt.
+          return;
         }
         if (!noAssistant && status == 'completed') {
           notify('item/completed', {

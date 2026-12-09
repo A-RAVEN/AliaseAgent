@@ -29,8 +29,9 @@ void main() {
     required String script,
     required String text,
     bool mention = false,
+    List<String> extraEnv = const [],
   }) async {
-    harness = await ExternalGroupHarness.start(reactScript: script);
+    harness = await ExternalGroupHarness.start(reactScript: script, extraEnv: extraEnv);
     final groupId = await harness.createGroup(
       title: '反应组',
       reactionsEnabled: true,
@@ -58,6 +59,14 @@ void main() {
     expect(steps.single['memberId'], externalId);
     return (groupId: groupId, steps: steps, rows: rows);
   }
+
+  test('普通成员工具桥初始化失败不会向模型发出提醒或占用纠正', () async {
+    final result = await runScenario(script: 'text', text: '开会',
+        extraEnv: ['set FAKE_CODEX_CATALOG_MODE=bridge-failure']);
+    expect(result.steps.single['error'], contains('工具'));
+    expect(result.steps.single['correctionsUsed'], isNull);
+    expect(harness.turnInputs(), isEmpty);
+  });
 
   test('自愿轮 pass=true ⇒ passed，无公开行', () async {
     final result = await runScenario(script: 'pass', text: '随便聊聊');

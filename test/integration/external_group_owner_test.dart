@@ -234,6 +234,34 @@ void main() {
     expect(harness.turnInputs().last, '请以 group_route 收尾。');
   });
 
+  test('群主同一 turn 耗尽后停止且没有业务派发', () async {
+    final ids = await buildGroup(script: 'five-invalid;route-pass', routeMembers: '');
+    await harness.ws.request('group.send', {'groupId': ids.groupId, 'text': '开会'});
+    final chain = await harness.waitForChain(ids.groupId);
+    final step = (chain['steps'] as List).single;
+    expect(step['status'], 'failed');
+    expect(step['reasonCode'], 'protocol_corrections_exhausted');
+    expect(step['correctionsUsed'], 4);
+    expect(step['error'], contains('pass'));
+    expect(chain['routingDecisions'], isEmpty);
+    expect(harness.turnInputs(), hasLength(1));
+    expect(harness.mcpCalls().last['response']['result']['isError'], isTrue);
+    expect(harness.appServerRequests().where((e) => e['direction'] == 'in' &&
+        e['payload']['method'] == 'turn/interrupt'), hasLength(1));
+    expect(step['canRetry'], isTrue);
+    final retried = await harness.ws.request('group.step.retry', {
+      'groupId': ids.groupId, 'stepId': step['stepId'], 'attemptId': step['attemptId'],
+    });
+    expect(retried['error'], isNull);
+    final resumed = await harness.waitForChain(ids.groupId);
+    expect(resumed['routingDecisions'], hasLength(1));
+    expect(harness.turnInputs(), hasLength(2));
+    expect(harness.turnInputs().last, kGroupRouteReminder);
+    final threadRequests = harness.appServerRequests().where((e) =>
+        e['direction'] == 'in' && e['payload']['method'] == 'thread/start');
+    expect(threadRequests, hasLength(1));
+  });
+
   test('外部群主主持一轮：group_route 收窄成员起跑、波次顺序与公开行正确', () async {
     final ids = await buildGroup(
       script: 'route',
@@ -297,14 +325,14 @@ void main() {
     final steps = (chain['steps'] as List).cast<Map>();
     expect(chain['status'], 'completed');
     expect(steps.first['status'], 'replied',
-        reason: '非法调用不计数、不改终态；提醒后合法交卷');
+        reason: '非法调用可修正；提醒后合法交卷');
     expect(steps.first['error'], isNull);
 
     final inputs = harness.turnInputs();
     obs('turn 输入（${inputs.length} 轮）=${inputs.map((i) => i.split('\n').first).toList()}');
     expect(inputs, hasLength(2));
     expect(inputs[1], '请以 group_route 收尾。',
-        reason: '提醒轮输入必须恰为这一句（无上限）');
+        reason: '提醒轮输入必须恰为这一句');
     final routeCalls =
         harness.mcpCalls().where((c) => c['tool'] == 'group_route').toList();
     obs('route 调用=${routeCalls.map((c) => c['response']).toList()}');

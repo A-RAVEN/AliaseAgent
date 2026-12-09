@@ -21,7 +21,7 @@ import 'package:alias_agent/services/session_repository.dart';
 /// 反应轮纪律 + 交卷循环（change `add-external-harness-agent` 任务 6.3 / design D5）。
 ///
 /// 假 App Server 像真实 Codex 一样通过我们的 Streamable HTTP MCP server 调
-/// `group_react`：纯文本轮收提醒轮（输入恰为「请以 group_react 收尾。」，无上限）、
+/// `group_react`：纯文本轮收提醒轮（输入恰为「请以 group_react 收尾。」）、
 /// 非法调用得到 isError 后可改正、首个合法调用闩锁、交卷后再调被忽略。
 void main() {
   sqfliteFfiInit();
@@ -111,6 +111,8 @@ void main() {
   Future<ExternalReactionLoopResult> runLoop({
     required String script,
     bool mustRespond = false,
+    bool Function()? isCancelled,
+    void Function(String id)? onTurnStarted,
   }) async {
     if (requestLog.existsSync()) requestLog.deleteSync();
     process = await Process.start(
@@ -147,6 +149,8 @@ void main() {
       callbacks: const AgentCallbacks(),
       metering: AgentMetering(),
       bridge: bridge,
+      isCancelled: isCancelled,
+      onTurnStarted: onTurnStarted,
     );
     return loop.run(
       threadId: thread,
@@ -155,7 +159,7 @@ void main() {
     );
   }
 
-  test('纯文本轮收提醒（恰为 kGroupReactReminder，无上限），第 3 轮交卷', () async {
+  test('纯文本轮收提醒（恰为 kGroupReactReminder），第 3 轮交卷', () async {
     final result = await runLoop(script: 'text;text;valid');
     obs('结果：ok=${result.ok} turns=${result.turns} '
         'decision=${result.decision?.kind}/${result.decision?.message} '
@@ -178,7 +182,7 @@ void main() {
     expect(calls.single['arguments']['message'], '第 3 轮发言');
   });
 
-  test('非法调用回 isError、同一轮内改正后合法交卷（不计数、不 failed）', () async {
+  test('非法调用回 isError、同一轮内改正后合法交卷', () async {
     final result = await runLoop(script: 'invalid-valid');
     obs('结果：ok=${result.ok} turns=${result.turns} '
         'decision=${result.decision?.message}');
@@ -212,6 +216,45 @@ void main() {
     expect(second['isError'], isTrue);
     expect((second['content'] as List).single['text'],
         '本轮已交卷，后续调用被忽略。');
+  });
+
+  test('重复请求与非法交卷所在 turn 的完成共享同一次纠正', () async {
+    final result = await runLoop(script: 'duplicate-invalid;text;invalid;text;valid');
+    expect(result.ok, isTrue);
+    expect(result.turns, 5);
+    expect(bridge.budget.used, 4);
+    expect(mcpCalls(), hasLength(8));
+  });
+
+  test('同一原生 turn 五次非法调用后中断，迟到的有效调用无效', () async {
+    final result = await runLoop(script: 'five-invalid');
+    expect(result.cancelled, isFalse);
+    expect(result.ok, isFalse);
+    expect(result.turns, 1);
+    expect(bridge.budget.used, 4);
+    expect(bridge.pauseReason, isNotNull);
+    expect(bridge.decision, isNull);
+    expect(mcpCalls().last['response']['result']['isError'], isTrue);
+    expect(logEntries().where((e) => e['direction'] == 'in' &&
+        e['payload']['method'] == 'turn/interrupt'), hasLength(1));
+  });
+
+  test('纯文本五轮后暂停', () async {
+    final result = await runLoop(script: 'text');
+    expect(result.ok, isFalse);
+    expect(result.turns, 5);
+    expect(bridge.budget.used, 4);
+    expect(bridge.pauseReason, contains('未调用'));
+  });
+
+  test('取消到达后 MCP 交卷无效', () async {
+    var cancelled = false;
+    final result = await runLoop(script: 'valid',
+        isCancelled: () => cancelled, onTurnStarted: (_) => cancelled = true);
+    expect(result.cancelled, isTrue);
+    expect(mcpCalls().single['response']['result']['isError'], isTrue);
+    expect(bridge.decision, isNull);
+    expect(bridge.budget.used, 0);
   });
 
   test('pass=false + 空 message：闩锁为 speak("")（empty 分支）', () async {

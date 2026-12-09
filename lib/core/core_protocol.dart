@@ -70,6 +70,8 @@ const List<String> kCoreRpcMethodNames = <String>[
   'group.create',
   'group.update',
   'group.chain',
+  'group.step.retry',
+  'group.step.end',
   'group.list',
   'group.delete',
   'group.member.add',

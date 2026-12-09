@@ -117,6 +117,25 @@ void main() {
         summaryStoreOpen: () => false,
       );
 
+  for (final reaction in [false, true]) {
+    test('真实 SSE：HTTP 200 的未知事件不会触发重发（reaction=$reaction）',
+        () async {
+      server.firstResponse = 'data: {"type":"unknown_event"}\n\n';
+      server.followupResponse =
+          'data: {"type":"error","error":{"message":"unexpected retry"}}\n\n';
+      final agent =
+          (await factory().create(session('real-agent-a', 'alpha'))) as Agent;
+
+      final result = await agent.send('测试不可识别的 SSE', reaction: reaction);
+
+      expect(result.isFailed, isTrue);
+      expect(result.error, contains('模型响应没有可识别'));
+      expect(server.requests, hasLength(1));
+      expect(agent.isStreaming, isFalse);
+      expect(SidecarBridge.instance.pendingRequests('real-agent-a'), 0);
+    });
+  }
+
   test('真实 FFI：两个实例的模型、推理、系统提示词、工具与句柄都从各自生效配置出发', () async {
     final logs = <String>[];
     final originalDebugPrint = debugPrint;
@@ -260,13 +279,15 @@ class _SseServer {
 
   int delayMs = 20;
   int chunkSize = 64;
+  String? firstResponse;
+  String? followupResponse;
 
   /// 让某个模型的回复刻意变慢（重叠测试用）：请求体里出现这个模型名就走
   /// [slowDelayMs]，否则走 [delayMs]。
   String? slowModel;
   int slowDelayMs = 20;
 
-  static const String body =
+  static const String defaultBody =
       'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"real-bridge-reply"}}\n\n'
       'data: {"type":"message_stop"}\n\n';
 
@@ -330,6 +351,8 @@ class _SseServer {
   }
 
   void _respond(Socket client, List<int> requestBody) {
+    final body = (requests.length == 1 ? firstResponse : followupResponse) ??
+        defaultBody;
     var delay = delayMs;
     final slow = slowModel;
     if (slow != null) {

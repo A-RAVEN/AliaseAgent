@@ -982,7 +982,7 @@ web 客户端 SHALL 在**真实应用**里提供可达的组视图（不是只�
 - `pass=true` ⇒ 本轮沉默：SHALL NOT 写公开行、SHALL NOT 发 `assistant.message`；`attachment_ids` 被忽略，无论 `message` 写了什么（包括「我这回合不发言，等其它模型」这类元话术）都 SHALL 被吞掉。
 - `pass=false` ⇒ 本轮发言：公开行 SHALL 写 `message` 字段内容（不是模型正文里的解释），提交的图片引用按「成员可以随公开发言分享自己的生成图」校验；正文为空且无附件才走空输出分支。
 - 反应轮模型正文里的叙述（包括「我选择 PASS」「[PASS]」）SHALL NOT 直接进入公开时间线；只有 `message` 和交卷中明确提交的合法图片引用能公开。
-- **错误走返回值、无上限（12 交卷普通工具化，取代旧的上限语义）**：没有调用 `group_react` 且本轮没有普通工具调用 ⇒ SHALL 追加一句话「请以 group_react 收尾。」（不落库、无次数上限）；调用参数非法 / 同一轮多次调用 ⇒ SHALL 把被拒调用按工具协议回显，并给每个 `tool_use` 紧跟同 id 的 `is_error: true` `tool_result`（极简一行：原因 + 「修正后重新调用 group_react。」），MUST NOT 另加纠正提示词文本块、MUST NOT 复述 schema、MUST NOT 计数；轮 SHALL 只在**有效交卷**或**用户取消**时结束，MUST NOT 因「超限」记 failed。旧的「超限即 failed」机制正式退休。
+- 普通成员仅输出正文时 SHALL 使用「请以 group_react 收尾。」私下提醒；非法或重复交卷按工具协议紧跟同 id 的一行 is_error 结果（原因和重新调用提示）。两者共用「群聊步骤的有界交卷纠正」预算。
 - 旧的 `isReactionPass` 文本全等逻辑与 `[PASS]` 哨兵主路径 SHALL 废弃（`kGroupPassSentinel` 不再参与判定）；普通轮（关闭态纯 speaker、单会话）不注入 `group_react`，`[PASS]` 按旧行为是普通正文。
 
 **适用面**：开启态 speaker 强制轮、两态 `@mention` 强制轮、开启态自愿反应轮 SHALL 注入并解析 `group_react`；**关闭态纯 speaker（无 @）普通轮 SHALL NOT 注入、不做结构化判定**。强制轮 `pass=true` ⇒ `forced_pass`；强制轮 `pass=false` + `message` 空且无附件 ⇒ `forced_empty`；自愿轮 `pass=false` + `message` 空且无附件 ⇒ `empty`；三者都 SHALL NOT 写公开行。`forced_pass` / `forced_empty` SHALL NOT 用 `turn.failed` 表达，只在 `group.chain` 的 `steps` 里可观察。私有工具轮在沉默/空输出时 SHALL 照常落库。
@@ -1012,15 +1012,15 @@ web 客户端 SHALL 在**真实应用**里提供可达的组视图（不是只�
 - **WHEN** 开启态 speaker 强制轮或 `@mention` 强制轮调用 `group_react {pass: true, ...}`
 - **THEN** 不写公开行，步状态为 `forced_pass`（可归因失败）；`group.chain` 可观察，SHALL NOT 发 `turn.failed`
 
-#### Scenario: 非法 group_react 走 tool_result、无上限
+#### Scenario: 前四次交卷非法后纠正成功
 
 - **WHEN** 成员反应轮连续 4 次返回非法 `group_react`，第 5 次返回合法 `pass/message`
-- **THEN** 每次非法调用的回显紧跟同 id 的 `is_error` `tool_result`（一行：原因 +「修正后重新调用 group_react。」）；不追加纠正提示词、不 failed、无次数上限；第 5 次合法调用正常收尾
+- **THEN** 前四次逐一返回对应 id 的 is_error 结果，第五次合法交卷正常收尾且只提交一次
 
 #### Scenario: group_react 纯文本轮收到一句话提醒
 
 - **WHEN** 成员反应轮只回正文、没有调用任何工具
-- **THEN** 请求上下文追加 user 消息「请以 group_react 收尾。」（不落库、无上限）；模型继续纯文本就继续提醒，直到它返回 `group_react`
+- **THEN** 在预算内追加一句私有提醒「请以 group_react 收尾。」；预算耗尽时停止自动请求，按步骤范围报告暂停
 
 #### Scenario: 错误返回值不泄漏元话术
 
@@ -1481,7 +1481,7 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 **收敛**：群主一轮 `pass=true` 且 `members=[]`（过滤后）且无在途成员 ⇒ 群主判断「无人需要回应」：无候选、链以 `all_passed` 收尾，决策记 `selectedMemberIds: []` + `fallback: false` + 说明选空的 `reason`（MUST NOT 当成失败）。若 `pass=false` 且有公开回复，该公开回复**不推进触发**（见 Wave 条款）；触发只由被点名成员的公开回复推进。
 
-**错误走返回值、无上限（12 交卷普通工具化）**：群主轮 `group_route` 调用多次 / 参数形状非法 / 含不存在或已移除成员的显示名 ⇒ SHALL 把被拒调用按工具协议回显，并给每个 `tool_use` 紧跟同 id 的 `is_error: true` `tool_result`，内容为**极简一行**（原因 + 名单 + 「修正后重新调用 group_route。」），MUST NOT 另加纠正提示词文本块、MUST NOT 复述 schema、MUST NOT 计数；纯文本轮（没调任何工具）⇒ SHALL 追加一句话「请以 group_route 收尾。」（不落库、无次数上限）；轮 SHALL 只在**有效交卷**或**用户取消**时结束，MUST NOT 因「超限」记 failed。**群主实例不可用**（悬空 / `createMember` 失败 / 模型调用硬失败 / 轮前装配失败）⇒ 仍记 failed 步骤、零接话、不记 `routingDecisions`；失败 MUST NOT 写公开错误行、不加告警条；链以 `completed/no_members` 收尾（不 failed、不阻塞），下一条触发再试。**取消不是失败**：链被取消时在途群主轮一并取消，该触发 MUST NOT 记 `routingDecisions`，链按 `cancelled` 收尾。
+群主纯文本收尾时 SHALL 使用「请以 group_route 收尾。」作为私有提醒。多次调用、形状错误或点到无效成员时，SHALL 向每个被拒调用回送匹配 id 的极简错误结果，含原因、名单和修正建议。两条路径共用步骤纠正预算。耗尽时记录为可手动处理的步骤失败，本次不派发。**群主实例不可用**（悬空 / `createMember` 失败 / 模型调用硬失败 / 轮前装配失败）⇒ 仍记 failed 步骤、零接话、不记 `routingDecisions`；失败 MUST NOT 写公开错误行、不加告警条；链以 `completed/no_members` 收尾（不 failed、不阻塞），下一条触发再试。**取消不是失败**：链被取消时在途群主轮一并取消，该触发 MUST NOT 记 `routingDecisions`，链按 `cancelled` 收尾。
 
 **预算口径**：群主合并轮是群主作为成员的一次**正常反应**，SHALL 计入该组 `maxRounds`：并行模式每次成员启动计 1（群主轮同样计 1）；串行模式按既有「每反应轮计 1」口径（群主轮所在的一轮计 1）。MUST NOT 保留「群主轮不占 `maxRounds`」的豁免。闸新不闸旧：预算耗尽只停新启动，在途成员（含群主在途轮）跑完；群主无限点名会被轮数上限截停。被点名成员的起跑照旧按既有模式口径计数。
 
@@ -1524,10 +1524,10 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 - **WHEN** 有群主的并行组 `maxRounds = 1`，一条触发让群主点名两名成员
 - **THEN** 群主轮计 1 份预算、被点名成员各自起跑（按并行口径各计 1）；预算耗尽只停新启动，在途跑完；群主继续点名不会突破上限（`stopReason = round_cap`）
 
-#### Scenario: 参数非法走 tool_result（无上限）；外部失败才 failed 步骤
+#### Scenario: 群主纠正成功或发生运行错误
 
 - **WHEN** 群主合并轮连续 4 次返回非法 `group_route`，第 5 次合法；或群主实例不可用 / provider 错误
-- **THEN** 每次非法调用收 `is_error` `tool_result`（一行：原因 + 名单 + 重调），无纠正提示词、无上限、不 failed；第 5 次合法正常收尾。外部失败才让群主步骤记 `failed` + 可归因 `error`，**不产生 `routingDecisions` 条目**、本轮无成员起跑、不写公开错误行；链 `completed` + `stopReason = no_members`（不 `failed`）；下一条触发再试
+- **THEN** 前四次非法调用各收到一行 is_error 结果，第五次合法调用正常收尾；外部失败时记录 failed 和可归因的 error，无路由决定、公开错误行或派发；该次无成员时按 completed/no_members 收尾
 
 #### Scenario: 群主轮选空且不发言 ⇒ 自然收敛
 
@@ -1575,7 +1575,7 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 **工具契约（三必填）**：名字 `group_route`；`input_schema` 为对象，必填 `pass`（boolean）/ `message`（string）/ `members`（string[]），可选 `attachment_ids`（string[]）。`pass`/`message` 与显式提交的合法图片 是群主**自己作为普通成员**的反应（`pass=true` 忽略正文与附件；`pass=false` 且正文或合法附件非空 ⇒ 公开回复；`pass=false` 且正文和附件均空 按既有 `empty` 口径）；`members` 是**有序**（= 起跑优先级）的显示名数组，与未移除成员显示名**空白不敏感匹配**（两侧去掉全部空白后相等即命中，按名单**规范名**收敛），重复按规范名去重，`members: []` 合法。**包含群主自己的规范名 ⇒ MUST 剔除并写一行核心日志**（群主说不说只由 `pass` 决定）。结论 MUST 只来自该工具的参数，MUST NOT 解析正文。
 
-**群主轮工具面**：群主合并轮的 `toolsJson` SHALL 含该成员**生效工具** + `group_route`，且 MUST NOT 注入 `group_react`（本轮的终态控制工具是 `group_route`）。普通成员轮的 `group_react` 工具面与提示词逐字不变。`group_route` 调用**恰好一次**：多次 / 形状非法 / 未知名字 ⇒ 该次调用收 `is_error` `tool_result`（极简一行，含原因 + 名单 + 重调），**无纠正提示词、无重试上限**；纯文本轮追加「请以 group_route 收尾。」；轮只在有效交卷或取消时结束。工具轮（调用普通工具）先执行并回投 `tool_result`。
+**群主轮工具面**：群主合并轮的 `toolsJson` SHALL 含该成员**生效工具** + `group_route`，且 MUST NOT 注入 `group_react`（本轮的终态控制工具是 `group_route`）。普通成员轮的 `group_react` 工具面与提示词逐字不变。`group_route` 调用**恰好一次**：多次 / 形状非法 / 未知名字 ⇒ 该次调用收 `is_error` `tool_result`（极简一行，含原因 + 名单 + 重调），与纯文本提醒共用步骤纠正预算。纯文本轮追加「请以 group_route 收尾。」；仅含普通工具的工作轮先执行并回投结果。
 
 **危险区守卫 v2（思考模式）**：当本次请求的思考模式开启时，请求中「**最后一条 user 消息之后的整段 assistant 连续段**」里的**每一条** assistant 消息都 SHALL 带 thinking 块（实证：P1 `[纯文本, THINK]`⇒400 / P2 `[THINK, THINK]`⇒200 / P3 `[THINK, 纯文本]`⇒400 / P4 `[纯文本]`⇒400；用户真实库 270 条视图原样 POST=400）。守卫 SHALL 对该段内**每一条**无 thinking 的 assistant 改写为 **user 角色注记**：`{'role':'user','content':'（系统注：这是你刚才的公开发言，原样保留）\n<原文>'}`；MUST NOT 丢弃该行内容；MUST NOT 修改数据库；每条改写的行 SHALL 写一行核心日志（点名 seq 与原因）。带 thinking 的 assistant 与尾段之外的历史 MUST NOT 被改写。思考模式关闭时 MUST NOT 改写。守卫作用于**所有**模型请求（普通成员轮 / 群主合并轮 / 工具轮循环里的每一次请求），因为普通成员的并行时序同样会产出危险区形状。
 
@@ -1594,15 +1594,15 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 - **WHEN** 名单是「甲、乙、丙」、群主是「甲」，返回 `members: ["甲", "丙"]`
 - **THEN** 校验通过，安排列表为 `["丙"]`；`routingDecisions.selectedMemberIds` 为 `[丙]`；核心日志写明「群主把自己写进 members，已忽略」
 
-#### Scenario: 非法调用走 tool_result，无上限直到交卷
+#### Scenario: 群主在预算内纠正后派发
 
 - **WHEN** 群主轮连续 4 次返回未知名字 `["小D"]`，第 5 次返回合法 `members: ["丙"]`
-- **THEN** 每次非法调用的回显 `group_route` 紧跟同 id 的 `is_error` `tool_result`（一行：原因 + 名单 + 重调）；不追加纠正提示词、不 failed、无次数上限；第 5 次合法调用正常收尾，`fallback: false`
+- **THEN** 前四次各回匹配 id 的 is_error 结果；第五次合法调用正常收尾且仅派发一次，fallback 为 false
 
 #### Scenario: 纯文本轮得到一句话提醒
 
 - **WHEN** 群主合并轮返回纯文本、没有调用任何工具
-- **THEN** 请求上下文追加 user 消息「请以 group_route 收尾。」（不落库、无上限）；模型之后的纯文本轮继续收到同一句提醒，直到它返回 `group_route`
+- **THEN** 在预算内追加私有 user 消息「请以 group_route 收尾。」；耗尽时标明本轮自动纠正已暂停
 
 #### Scenario: 危险区 P1 形状被改写
 
@@ -1659,13 +1659,13 @@ web 组视图 SHALL 提供群主管理：成员名单/成员卡上可把任一�
 
 外部成员的上下文 SHALL 按「native-thread 增量上下文与 bootstrap」投递：`thread/start` 带人格；首轮 turn 发 bootstrap 情境（群名册 + 触发消息），之后只投递该成员 `external_last_seq` 之后的新公开行，并 MUST 经逐成员投影过滤（他人私有行剔除、他人公开行加「Y 说：」、用户消息原样），且 MUST 去掉作者是本人的公开行。群成员名册 SHALL 每轮现读，成员增删/改名在下一轮外部输入里可见。外部成员 MUST NOT 参与本产品的层级压缩：`summary_nodes` MUST NOT 出现它的成员作用域行；它 MUST NOT 产出 `ContextBreakdown` 或占用环。
 
-外部成员的反应轮 SHALL 通过 MCP 工具 `group_react` 表达沉默/发言（见「作为 MCP server 的 group_react 桥」），语义与内置完全一致：`pass=true` ⇒ 不写公开行；`pass=false` 且正文或合法附件非空 ⇒ 公开交卷正文与所选图片；两者均空 ⇒ `empty` / `forced_empty`；强制轮 `pass=true` ⇒ `forced_pass`；交卷纪律与内置现行口径一致——非法调用回 `isError` 一行结果、无上限，turn 结束未交卷追加输入恰为「请以 group_react 收尾。」的提醒 turn、无上限，轮只在有效交卷或用户取消时结束，MUST NOT 因未交卷记 `failed`。最终公开行 SHALL 存交卷正文与已核准的公开图片引用、`author` 为该成员 id、`visibility=public`；思考与工具过程 SHALL 落 `private-to-author` 行。MUST NOT 回退到文本 `[PASS]` 匹配。
+外部成员的反应轮 SHALL 通过 MCP 工具 `group_react` 表达沉默/发言（见「作为 MCP server 的 group_react 桥」），语义与内置完全一致：`pass=true` ⇒ 不写公开行；`pass=false` 且正文或合法附件非空 ⇒ 公开交卷正文与所选图片；两者均空 ⇒ `empty` / `forced_empty`；强制轮 `pass=true` ⇒ `forced_pass`；交卷 SHALL 遵守同一有界预算，非法调用回一行 isError 结果，缺交卷时的私有提醒为「请以 group_react 收尾。」。最终公开行 SHALL 存交卷正文与已核准的公开图片引用、`author` 为该成员 id、`visibility=public`；思考与工具过程 SHALL 落 `private-to-author` 行。MUST NOT 回退到文本 `[PASS]` 匹配。
 
 **界面（覆盖既有「成员卡必须有占用环」「成员视图按快照显示」的适用范围）**：外部成员的成员卡 MUST NOT 画占用环（紧凑环与完整环都不画），SHALL 显示可读的「外部」徽标（文本，非仅颜色）；工作状态徽标照旧。`group.view` 对外部成员 MUST NOT 返回用历史拼的假快照，也 MUST NOT 复用「本次运行内没发过言」的文案；它 SHALL 返回外部占位（`external: true` 与一段可读说明：上下文由外部 harness 原生 thread 管理、本视图不显示占用环、thread 丢失后更早的 native 历史不可恢复）。`group.list` 的成员 `effective` 对外部成员 SHALL 给 `{providerKind, model, thinkingEffort}` 一类可读字段，MUST NOT 声称它使用本产品的工具清单或窗口；成员编辑面板的「生效结果」对外部成员 MUST NOT 渲染本产品的工具清单/思考模式，SHALL 改为显示 provider 类型、模型、思考强度与一句「工具由外部 harness 自带」。
 
 外部成员的覆盖层 SHALL 应用「提示词追加」「思考强度」与「`tools` 子集」三项，与内置成员同语义（2026-12-05 用户裁定；`tools` 子集收窄该成员经 MCP 桥暴露的应用工具面）；成员编辑面板 SHALL 对外部成员提供该控件。移除外部成员、删除组、删除会话与应用停机 SHALL 按实例生命周期回收其外部进程（见 `external-harness-agent`），MUST NOT 留下孤儿。
 
-**外部成员可担任群主（2026-12-05 用户裁定；旧「不能当群主」为用户已否决的废案）**：`group.update {ownerMemberId}` 对外部成员与内置成员**同语义**接受。外部群主的合并轮 SHALL 由其 runner 执行：turn 输入带路由纪律与群名册，`group_route` 经 MCP 桥交卷（三项必填与可选附件字段的 schema 与内置逐字一致；交卷纪律与 `group_react` 同款——闩锁 / `isError` 一行 / 提醒 turn 无上限，提醒句为「请以 group_route 收尾。」）；自我提名过滤、空白不敏感名单匹配、波次屏障、预算计次全部复用 `group_service` 既有逻辑，MUST NOT 因群主是外部成员而特判或跳过。群主选择入口 SHALL 对外部成员照常可选。
+**外部成员可担任群主（2026-12-05 用户裁定；旧「不能当群主」为用户已否决的废案）**：`group.update {ownerMemberId}` 对外部成员与内置成员**同语义**接受。外部群主的合并轮 SHALL 由其 runner 执行：turn 输入带路由纪律与群名册，`group_route` 经 MCP 桥交卷（三项必填与可选附件字段的 schema 与内置逐字一致；交卷纪律与 `group_react` 同款——闩锁 / `isError` 一行 / 有界纠正，提醒句为「请以 group_route 收尾。」）；自我提名过滤、空白不敏感名单匹配、波次屏障、预算计次全部复用 `group_service` 既有逻辑，MUST NOT 因群主是外部成员而特判或跳过。群主选择入口 SHALL 对外部成员照常可选。
 
 #### Scenario: 混合组里外部成员照常反应
 
@@ -1692,10 +1692,10 @@ web 组视图 SHALL 提供群主管理：成员名单/成员卡上可把任一�
 - **WHEN** 外部成员调用 `group_react {pass:true, message:"这轮不补充"}`
 - **THEN** 不写公开行、时间线看不到这句话，`group.chain` 该步为 `passed`（强制轮为 `forced_pass`）
 
-#### Scenario: 未交卷提醒循环、不记 failed
+#### Scenario: 提醒 turn 中交卷成功
 
 - **WHEN** 外部成员一个 turn 结束时没有合法 `group_react` 交卷，随后在提醒 turn 里交卷
-- **THEN** 每个未交卷的 turn 之后各追加一个输入恰为「请以 group_react 收尾。」的提醒 turn（无上限、不落库）；合法交卷后正常收尾，该步不记 `failed`；`pass=true` 时不写公开行
+- **THEN** 在预算内发送单句私有提醒 turn；合法交卷后正常收尾，pass=true 时不写公开行
 
 #### Scenario: 成员卡不画环且有外部徽标
 
@@ -1915,3 +1915,23 @@ Web SHALL 在用户点击空群引导时打开添加成员对话框以配置首�
 
 - **WHEN** 修改公告后取消或保存失败
 - **THEN** 群摘要及成员下次调用仍使用此前已保存的内容；保存失败时编辑器提供原因并允许重试
+
+### Requirement: 群聊步骤的有界交卷纠正
+
+系统 SHALL 对每个触发下每个成员步骤单独授予四次自动纠正机会，适用于普通成员、定向成员和群主。首次正常请求不占用机会；漏交卷而需再发提醒、或被拒交卷后需要模型修正，各占一次。网关同一响应批次仅计一次纠正，外部桥同一请求的重传去重，外部 turn 已因非法交卷扣除的最后一次纠正不得在该 turn 结束时重复扣除。普通工具工作不消耗或重置预算。四次纠正后的下一次合规交卷 SHALL 正常提交，仍无效则停止该步骤自动请求，记录 failed、可机器识别原因、成员、触发与已用次数。公开正文及路由只来自合法交卷。
+
+#### Scenario: 纯文本与非法调用交替
+- **WHEN** 同一成员先返回正文，再交非法参数，随后继续在两类错误间切换，四次纠正后仍无有效交卷
+- **THEN** 群总览和成员步骤显示该成员已暂停及已纠正四次，核心停止请求；同一触发不会自动再起此步骤。群主未交卷时不派发；已在途的其他成员可结束各自工作
+
+#### Scenario: 正常使用工具后在最后一次机会成功
+- **WHEN** 某成员在本步执行多轮普通工具，并在第四次纠正后的响应提交有效交卷
+- **THEN** 普通工具工作不减少纠正机会，公开或沉默按原协议生效一次，其他成员各自的预算独立
+
+#### Scenario: 两端同时重试或选择结束
+- **WHEN** PC 和已配对手机同时要求重试同一暂停步骤，或一次重试请求因网络中断被重发
+- **THEN** 仅在成员、身份、群、原触发及尝试版本仍有效时新开一个有界尝试，以原步骤展示两端一致的结果；已提交的发言、工具结果和派单不由宿主重放。用户选择结束后旧请求不得复活该尝试
+
+#### Scenario: 取消、重连和历史兼容
+- **WHEN** 用户在纠正期间取消，或界面在暂停后重新连接并打开群
+- **THEN** 已接受的取消终止后续请求，迟到结果不能再公开或派发。重连从核心读取当前有效操作，过期步骤仅供查看。无纠正字段的历史步骤继续呈现原有状态

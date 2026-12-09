@@ -1,6 +1,6 @@
 ## Context
 
-现行群聊规格明确要求无限纠正。网关在 Agent 内循环，Codex 还可能在同一个原生 turn 里多次调用 MCP，或在 turn 完成后由宿主发起提醒。群反应轮数限制作用于成员调度，单靠它无法结束本次复现。[验收现场](../add-android-mobile-client/acceptance.md#群聊模型交卷的已知问题)
+现行群聊规格明确要求无限纠正。网关在 Agent 内循环，Codex 还可能在同一个原生 turn 里多次调用 MCP，或在 turn 完成后由宿主发起提醒。群反应轮数限制作用于成员调度，单靠它无法结束本次复现。[验收现场](../../add-android-mobile-client/acceptance.md#群聊模型交卷的已知问题)
 
 ## Goals / Non-Goals
 

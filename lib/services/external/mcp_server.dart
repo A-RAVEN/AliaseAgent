@@ -37,10 +37,15 @@ class ExternalGroupReactCall {
     required this.groupId,
     required this.memberId,
     required this.arguments,
+    this.requestId,
+    this.protocolError,
   });
 
   final String groupId;
   final String memberId;
+
+  final Object? requestId;
+  final String? protocolError;
 
   /// 模型给的原始参数（校验与闩锁在 bridge 里做）。
   final Map<String, dynamic> arguments;
@@ -140,8 +145,13 @@ class ExternalMcpRoundRegistry {
   final Map<String, ExternalMcpRoundMode> _byKey =
       <String, ExternalMcpRoundMode>{};
 
-  void setMember(String memberId, ExternalMcpRoundMode mode) {
+  final _rejections = <String, ExternalMcpToolHandler>{};
+
+  void setMember(String memberId, ExternalMcpRoundMode mode,
+      {ExternalMcpToolHandler? onWrongMode}) {
     final key = 'member:$memberId';
+    _rejections.remove(key);
+    if (onWrongMode != null) _rejections[key] = onWrongMode;
     if (mode == ExternalMcpRoundMode.idle) {
       _byKey.remove(key);
     } else {
@@ -572,7 +582,15 @@ class ExternalMcpServer {
         return;
       }
       if (name == kGroupRouteToolName) {
-        if (!await _ownerOf(identity)) {
+        final activeAttempt = rounds?._rejections[identity.key];
+        final owner = await _ownerOf(identity);
+        if (!identical(activeAttempt, rounds?._rejections[identity.key])) {
+          await _writeRpcResult(response, id, const ExternalToolCallResult(
+            text: '原交卷步骤已结束。', isError: true,
+          ).toMcpResult());
+          return;
+        }
+        if (!owner && rounds?.modeFor(identity) != ExternalMcpRoundMode.reaction) {
           await _writeRpcResult(
             response,
             id,
@@ -590,7 +608,7 @@ class ExternalMcpServer {
           name: name,
           arguments: arguments,
           expected: ExternalMcpRoundMode.ownerRoute,
-          wrongModeText:
+          wrongModeText: !owner ? '只有群主可以调用 group_route：请用 group_react 交卷。' :
               '本轮是反应轮：请用 group_react 交卷（group_route 只用于群主合并轮）。',
         );
         return;
@@ -627,27 +645,23 @@ class ExternalMcpServer {
     required String wrongModeText,
   }) async {
     final mode = rounds?.modeFor(identity) ?? ExternalMcpRoundMode.idle;
-    if (mode != expected && mode != ExternalMcpRoundMode.idle) {
-      await _writeRpcResult(
-        response,
-        id,
-        ExternalToolCallResult(text: wrongModeText, isError: true).toMcpResult(),
-      );
-      return;
-    }
+    final wrongMode = mode != expected && mode != ExternalMcpRoundMode.idle;
     final call = ExternalGroupReactCall(
       groupId: identity.groupId ?? identity.sessionId,
       memberId: identity.memberId!,
       arguments: arguments,
+      requestId: id,
+      protocolError: wrongMode ? wrongModeText : null,
     );
-    final activeHandler =
-        name == kGroupRouteToolName ? routeHandler : handler;
+    final activeHandler = wrongMode
+        ? rounds?._rejections[identity.key]
+        : (name == kGroupRouteToolName ? routeHandler : handler);
     if (activeHandler == null) {
       await _writeRpcResult(
         response,
         id,
-        const ExternalToolCallResult(
-          text: '当前没有等待该成员交卷的轮次：本次调用未被记录。',
+        ExternalToolCallResult(
+          text: wrongMode ? wrongModeText : '当前没有等待该成员交卷的轮次：本次调用未被记录。',
           isError: true,
         ).toMcpResult(),
       );

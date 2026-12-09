@@ -293,6 +293,7 @@ export default function App() {
   const progressMessages = mode === 'group' ? groupMessages : view.messages;
   highWater.current = { sessionId: currentSessionId, seq: newestPersistedSeq(progressMessages) };
   const sendProgress = <SendProgress tracker={sendTracker} sends={sessionSends}
+    chain={mode === 'group' ? groupChain : null}
     online={status === 'open'}
     messageSeqs={new Set(progressMessages.flatMap((message) =>
       typeof message.seq === 'number' ? [message.seq] : []))} />;
@@ -863,6 +864,7 @@ export default function App() {
         return;
       }
       if (
+        event.type === 'group.step.changed' ||
         event.type === 'group.settings.changed' ||
         event.type === 'user.message' ||
         event.type === 'assistant.message' ||

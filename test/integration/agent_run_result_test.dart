@@ -226,8 +226,8 @@ void main() {
 
   test('空最终文本：完成但文本为空，不伪造助手消息', () async {
     final agent = await create();
-    // 只有 done、没有任何文本：模型循环自然结束但没有最终文本。
-    sidecar.queueDone();
+    // 有明确的普通轮结束标记，但没有正文。
+    sidecar.queueDone(stopReason: 'end_turn');
 
     final result = await agent.send('得到一个空回复');
     dump('空最终文本', result);
@@ -238,6 +238,19 @@ void main() {
         msgRepo.messages.where((m) => m.role == 'assistant'), isEmpty,
         reason: '空文本不写助手消息（与既有界面行为一致）');
     expect(assistantEvents, isEmpty);
+    expect(agent.isStreaming, isFalse);
+  });
+
+  test('不可识别的空响应只发送一次，并结束单聊流', () async {
+    final agent = await create();
+    sidecar.queueToolCall('{"type":"tool_use","input":{}}');
+    sidecar.queueDone();
+
+    final result = await agent.send('不可识别的响应');
+
+    expect(result.isFailed, isTrue);
+    expect(result.error, contains('模型响应没有可识别'));
+    expect(sidecar.sendRequests, hasLength(1));
     expect(agent.isStreaming, isFalse);
   });
 

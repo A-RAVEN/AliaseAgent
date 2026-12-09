@@ -182,6 +182,8 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `provider.probeFetch` | `{providerName?, baseUrl, apiKey}` | 探测结果（**只探测不写盘**，向导用） |
 | `group.create` | `{title?, workspace?, reactionsEnabled?, maxRounds?}` | `{group}`；建组并建立组上下文（`reactionsEnabled` 省略 = 新建组开启自发反应；`maxRounds` 省略 / null = 默认 8，范围 1..50） |
 | `group.update` | `{groupId, reactionsEnabled?, maxRounds?}` | `{group}`；改组的运行设置（至少一个字段；`maxRounds` 显式 null = 恢复默认；缺字段/类型不对/越界 ⇒ `-32602`，链运行中 ⇒ busy） |
+| `group.step.retry` | `{groupId, stepId, attemptId}` | 从原成员的暂停步骤继续，返回最新群反应链快照。重复提交同一尝试只执行一次。 |
+| `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新群反应链快照，保留其他成员的结果。 |
 | `group.chain` | `{groupId}` | `{groupId, sessionId, status, triggerSeq, rounds, stopReason, steps}`；当前 / 最近一条链（核心重启后 `idle`） |
 | `group.list` | 无 | `{groups:[{...session, reactionsEnabled, maxRounds, busy, runningMemberId, members:[...]}]}`；成员带 `removedAt` / 「overrides」 / 「effective」 |
 | `group.delete` | `{groupId}` | `{groupId, deleted:true}`；先停链，级联删除成员/消息/摘要 |

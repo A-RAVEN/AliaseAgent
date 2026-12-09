@@ -131,6 +131,33 @@ function renderGroup(options: {
   return { onReload, onError, client, update: (changes: Partial<GroupViewProps>) => rerender(view(changes)) };
 }
 
+describe('群聊交卷暂停', () => {
+  it('重连读回暂停状态，操作绑定原尝试，结束后收起动作', async () => {
+    const request = vi.fn(async () => ({}));
+    const client = { request } as unknown as CoreClient;
+    const step = { memberId: 'a', source: 'reaction' as const, status: 'failed' as const,
+      triggerSeq: 2, publicSeq: null, stepId: 'step-a', attemptId: 'attempt-1',
+      reasonCode: 'protocol_corrections_exhausted', correctionsUsed: 4, canRetry: true, canEnd: true };
+    const chain = { groupId: 'g-1', sessionId: 'g-1', status: 'completed', triggerSeq: 2, rounds: 1,
+      stopReason: 'all_passed', steps: [step] };
+    const { update, onReload } = renderGroup({ members: [member('a', '小柯')], chain, client });
+    const notice = screen.getByRole('region', { name: '成员交卷状态' });
+    expect(notice.textContent).toContain('小柯 · 自动纠正已暂停');
+    expect(notice.textContent).toContain('4 次');
+    const retry = within(notice).getByRole('button', { name: '重试此步骤' });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() => expect(onReload).toHaveBeenCalledOnce());
+    expect(request.mock.calls.filter(([method]: unknown[]) => method === 'group.step.retry')).toHaveLength(1);
+    fireEvent.click(within(notice).getByRole('button', { name: '结束此步骤' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('group.step.end',
+      { groupId: 'g-1', stepId: 'step-a', attemptId: 'attempt-1' }));
+    update({ chain: { ...chain, steps: [{ ...step, resolution: 'ended', canRetry: false, canEnd: false }] } });
+    expect(screen.getByText(/本次纠正已结束/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '重试此步骤' })).toBeNull();
+  });
+});
+
 describe('GroupView：群输入手势与输入法', () => {
   it('Shift+Enter 换行不发送；输入法组词确认不发送；Enter 只发送一次', async () => {
     const requests: { method: string; params?: Record<string, unknown> }[] = [];

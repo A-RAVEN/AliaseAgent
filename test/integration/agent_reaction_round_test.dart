@@ -380,7 +380,7 @@ void main() {
     await env.harness.dispose();
   });
 
-  test('12.4 无上限：连续 4 次非法后第 5 次合法 ⇒ 成功', () async {
+  test('12.4 连续 4 次非法后第 5 次合法 ⇒ 成功', () async {
     final env = await setUpMember();
     for (var i = 0; i < 4; i++) {
       _queueRawReact(env.harness, {'pass': i, 'message': i});
@@ -392,12 +392,36 @@ void main() {
         .where((request) => request.handle == env.agent.handle)
         .length;
     // ignore: avoid_print
-    print('[OBS] 12.4 无上限 status=${result.status} 请求数=$sends');
-    expect(sends, 5, reason: '无上限：4 次非法后第 5 次仍必须继续');
+    print('[OBS] 12.4 status=${result.status} 请求数=$sends');
+    expect(sends, 5, reason: '4 次非法后第 5 次仍必须继续');
     expect(result.isCompleted, isTrue);
     expect(result.publicMessage!.content, '第 5 次终于合法');
     await env.harness.dispose();
   });
+
+  for (final mode in ['text', 'invalid', 'mixed']) {
+    test('成员纠正额度耗尽（$mode），取消后旧恢复操作无效', () async {
+      final env = await setUpMember();
+      addTearDown(env.harness.dispose);
+      for (var i = 0; i < 5; i++) {
+        if (mode == 'text' || (mode == 'mixed' && i.isEven)) {
+          env.harness.queueFinal('still working');
+        } else {
+          _queueRawReact(env.harness, {'pass': i, 'message': i});
+        }
+      }
+      env.harness.queueReact(pass: false, message: 'must not publish');
+      final result = await env.agent.send('', writeUserMessage: false, reaction: true);
+      expect(result.correctionsUsed, 4);
+      expect(result.isFailed, isTrue);
+      expect(result.publicMessage, isNull);
+      expect(result.canRetryCorrection, isTrue);
+      env.agent.cancel();
+      expect((await result.resumeProtocolStep!()).isFailed, isTrue);
+      expect(env.harness.support.sidecar.sendRequests
+          .where((request) => request.handle == env.agent.handle), hasLength(5));
+    });
+  }
 
   test('纠正重试不泄漏元话术：首次说「我这回合不发言」，重试 pass=true ⇒ 时间线无它', () async {
     final env = await setUpMember();

@@ -1,20 +1,10 @@
-// `group_react` 的 MCP 桥（change `add-external-harness-agent` 任务 6.2 / design D5）。
-//
-// 语义与内置完全一致：
-//   - 首个**合法**调用即闩锁（内置在有效交卷处结束本轮；外部 MCP 调用的等价物）；
-//   - 同 turn 后续调用回 `isError`「本轮已交卷，后续调用被忽略。」；
-//   - 非法调用（pass 非布尔 / pass=false 时 message 非字符串）回 `isError: true` 的
-//     极简一行（原因 + 「修正后重新调用 group_react。」），不计数、不闩锁、可改正重试；
-//   - pass=true 忽略 message；pass=false + 空 message ⇒ speak("")（上层记 empty /
-//     forced_empty）。
-//
-// 这里不做 PASS 的公开行写入：写不写、写什么由组服务按 `GroupReactDecision` 决定。
 import '../group_reaction.dart';
 import 'mcp_server.dart';
+import 'submission_attempt.dart';
 import '../generated_image_store.dart';
 
 /// 一个成员**当前 turn** 的待定决定（闩锁）。
-class GroupReactBridge {
+class GroupReactBridge with SubmissionAttempt {
   GroupReactBridge({required this.groupId, required this.memberId});
 
   final String groupId;
@@ -29,13 +19,10 @@ class GroupReactBridge {
   GroupReactDecision? get decision => _decision;
 
   /// MCP server 的 `tools/call` 入口。
-  ExternalToolCallResult handle(ExternalGroupReactCall call) {
-    if (latched) {
-      return const ExternalToolCallResult(
-        text: '本轮已交卷，后续调用被忽略。',
-        isError: true,
-      );
-    }
+  ExternalToolCallResult handle(ExternalGroupReactCall call) =>
+      submit(call, latched: latched, parse: () => _parse(call));
+
+  ExternalToolCallResult _parse(ExternalGroupReactCall call) {
     final pass = call.arguments['pass'];
     if (pass is! bool) {
       return _invalid('pass 必须是布尔值');

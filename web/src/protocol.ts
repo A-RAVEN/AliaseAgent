@@ -706,6 +706,13 @@ export interface GroupSendStep {
   publicSeq: number | null;
   finalText?: string | null;
   error?: string | null;
+  stepId?: string;
+  attemptId?: string;
+  reasonCode?: string;
+  correctionsUsed?: number;
+  canRetry?: boolean;
+  canEnd?: boolean;
+  resolution?: 'ended' | 'retrying' | 'expired';
 }
 
 /**
@@ -805,6 +812,8 @@ export const GROUP_RPC_METHODS = [
   'group.create',
   'group.update',
   'group.chain',
+  'group.step.retry',
+  'group.step.end',
   'group.list',
   'group.delete',
   'group.member.add',

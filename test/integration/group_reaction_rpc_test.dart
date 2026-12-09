@@ -14,6 +14,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'package:alias_agent/services/generated_image_store.dart';
 import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/services/app_tool_executor.dart';
@@ -348,11 +349,329 @@ void main() {
     harness.sidecar.queueDone(inputTokens: 1, outputTokens: 1);
   }
 
-  test('R.3 十一个群聊方法注册且与 kCoreRpcMethodNames 一致', () async {
+  void exhaust(String handle) {
+    for (var i = 0; i <= 4; i++) {
+      harness.sidecar.queueChunkFor(handle, '缺少交卷 $i');
+      harness.sidecar.queueDoneFor(handle);
+    }
+  }
+
+  Future<Map<String, dynamic>> pauseMember(
+    String groupId,
+    String memberId,
+  ) async {
+    exhaust('$groupId::$memberId');
+    await harness.ws.request('group.send', {
+      'groupId': groupId,
+      'speaker': memberId,
+      'text': '请交卷',
+    });
+    final chain = await harness.waitForChain(groupId);
+    final step =
+        chain['steps'].firstWhere((s) => s['memberId'] == memberId) as Map;
+    expect(step['correctionsUsed'], 4);
+    expect(step['reasonCode'], 'protocol_corrections_exhausted');
+    expect(step['canRetry'], true);
+    return {
+      'groupId': groupId,
+      'stepId': step['stepId'],
+      'attemptId': step['attemptId'],
+    };
+  }
+
+  test('纯协议暂停归属于点名发送回执，结束及普通执行失败可区分', () async {
+    final g = await seed(names: ['甲']);
+    await harness.core.messageRepo.insert(sessionId: g.groupId, role: 'user', content: '已有上下文');
+    final handle = '${g.groupId}::${g.a}';
+    exhaust(handle);
+    await harness.ws.request('group.send', {
+      'groupId': g.groupId, 'speaker': g.a, 'clientSendId': 'directed',
+    });
+    await harness.core.groups.waitForChain(g.groupId).timeout(kRpcChainTimeout);
+    final paused = await harness.groupChain(g.groupId);
+    final step = paused['steps'].single;
+    expect(step['triggerSeq'], isNull);
+    await harness.ws.request('group.step.end', {
+      'groupId': g.groupId, 'stepId': step['stepId'], 'attemptId': step['attemptId'],
+    });
+    harness.sidecar.queueDoneFor(handle, code: 1, error: 'provider broke');
+    await harness.ws.request('group.send', {
+      'groupId': g.groupId, 'speaker': g.a, 'text': '重新点名', 'clientSendId': 'new',
+    });
+    await harness.core.groups.waitForChain(g.groupId).timeout(kRpcChainTimeout);
+    Future<dynamic> receipt(String id) async => (await harness.ws.request('send.status', {
+      'sessionId': g.groupId, 'clientSendId': id,
+    }))['result'];
+    final first = await receipt('directed');
+    expect(first['userSeq'], isNull);
+    expect(first['result']['reasonCode'], 'protocol_corrections_exhausted');
+    expect((await receipt('new'))['result']['reasonCode'], 'group_execution_failed');
+  });
+
+  test('暂停步骤两端同时重试、重连读回且不重放工具', () async {
+    final g = await seed(names: ['甲']);
+    final handle = '${g.groupId}::${g.a}';
+    harness.sidecar.queueToolCallFor(
+      handle,
+      jsonEncode({
+        'type': 'tool_use',
+        'id': 'one-read',
+        'name': 'read_file',
+        'input': {'path': 'saved.txt'},
+      }),
+    );
+    harness.sidecar.queueDoneFor(handle, stopReason: 'tool_use');
+    final action = await pauseMember(g.groupId, g.a);
+    expect(harness.sidecar.countOf('read_file'), 1);
+    final peer = await WsRpcClient.connect(harness.core.websocketUrl);
+    addTearDown(peer.close);
+    final read = await peer.request('group.chain', {'groupId': g.groupId});
+    expect(read['result']['steps'].single['attemptId'], action['attemptId']);
+    harness.sidecar.queueGroupReactFor(handle, pass: false, message: '完成一次');
+    harness.sidecar.queueDoneFor(handle);
+    await Future.wait([
+      peer.request('group.step.retry', action),
+      harness.ws.request('group.step.retry', action),
+    ]);
+    final finalChain = await harness.waitForChain(g.groupId);
+    expect(finalChain['steps'].single['status'], 'replied');
+    expect(finalChain['steps'].single['stepId'], action['stepId']);
+    expect(finalChain['steps'].single['attemptId'], isNot(action['attemptId']));
+    expect(harness.sidecar.countOf('read_file'), 1);
+    await peer.request('group.step.end', action);
+    await peer.request('group.step.retry', action);
+    expect(harness.sidecar.sendRequests.length, 7);
+    final rows = await harness.core.messageRepo.queryBySession(g.groupId);
+    expect(rows.where((row) => row.content == '完成一次'), hasLength(1));
+  });
+
+  test('手动重试仍有界，新的暂停只接受新的尝试令牌', () async {
+    final g = await seed(names: ['甲']);
+    final first = await pauseMember(g.groupId, g.a);
+    exhaust('${g.groupId}::${g.a}');
+    await harness.ws.request('group.step.retry', first);
+    final snapshot = await harness.waitForChain(g.groupId);
+    final next = snapshot['steps'].single as Map;
+    expect(next['stepId'], first['stepId']);
+    expect(next['attemptId'], isNot(first['attemptId']));
+    expect(next['correctionsUsed'], 4);
+    expect(next['canRetry'], true);
+    final stale = await harness.ws.request('group.step.end', first);
+    expect(stale['result']['steps'].single['canEnd'], true);
+    final latest = {...first, 'attemptId': next['attemptId']};
+    final ended = await harness.ws.request('group.step.end', latest);
+    expect(ended['result']['steps'].single['resolution'], 'ended');
+    expect(harness.sidecar.sendRequests.length, 10);
+  });
+
+  for (final change in ['end', 'owner', 'remove', 'trigger']) {
+    test('暂停步骤在 $change 后旧令牌失效', () async {
+      final g = await seed();
+      final action = await pauseMember(g.groupId, g.a);
+      switch (change) {
+        case 'end':
+          await harness.ws.request('group.step.end', action);
+        case 'owner':
+          await harness.ws.request('group.update', {
+            'groupId': g.groupId,
+            'ownerMemberId': g.b,
+          });
+        case 'remove':
+          await harness.ws.request('group.member.remove', {
+            'groupId': g.groupId,
+            'memberId': g.a,
+          });
+        case 'trigger':
+          queuePass();
+          queuePass();
+          await harness.ws.request('group.send', {
+            'groupId': g.groupId,
+            'text': '新触发',
+          });
+          await harness.waitForChain(g.groupId);
+      }
+      final count = harness.sidecar.sendRequests.length;
+      final stale = await harness.ws.request('group.step.retry', action);
+      expect(stale['error'], isNull);
+      expect(stale['result']['status'], isNot('running'));
+      if (change != 'trigger') {
+        expect(stale['result']['steps'].first['canRetry'], false);
+        expect(
+          stale['result']['steps'].first['resolution'],
+          change == 'end' ? 'ended' : 'expired',
+        );
+      }
+      expect(harness.sidecar.sendRequests.length, count);
+    });
+  }
+
+  test('切换工作目录抢先时重试等待，跨端读回旧步骤过期', () async {
+    final g = await seed(names: ['甲']);
+    final action = await pauseMember(g.groupId, g.a);
+    final sends = harness.sidecar.sendRequests.length;
+    final peer = await WsRpcClient.connect(harness.core.websocketUrl);
+    addTearDown(peer.close);
+    final target = harness.root.createTempSync('new-workspace-');
+    final gate = Completer<void>();
+    addTearDown(() { if (!gate.isCompleted) gate.complete(); });
+    harness.sidecar.nextEnsureContextGate = gate;
+    final switching = harness.ws.request('group.setWorkspace', {
+      'groupId': g.groupId, 'workspace': target.path,
+    });
+    while (harness.sidecar.nextEnsureContextGate != null) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    final retry = peer.request('group.step.retry', action);
+    await peer.request('group.chain', {'groupId': g.groupId});
+    gate.complete();
+    expect((await switching)['error'], isNull);
+    final step = (await retry)['result']['steps'].single;
+    expect(step['resolution'], 'expired');
+    expect(step['canRetry'], false);
+    final reread = await peer.request('group.chain', {'groupId': g.groupId});
+    expect(reread['result']['steps'].single['resolution'], 'expired');
+    expect(peer.events.where((e) => e['type'] == 'group.step.changed' &&
+        e['groupId'] == g.groupId), hasLength(1));
+    expect(harness.sidecar.sendRequests, hasLength(sends));
+  }, timeout: Timeout(kRpcChainTimeout));
+
+  test('等价工作目录保留暂停步骤，先获得重试时更换目录返回 busy', () async {
+    final g = await seed(names: ['甲']);
+    final action = await pauseMember(g.groupId, g.a);
+    final original = harness.sidecar.getWorkspace(g.groupId).workspace!;
+    final spelling = ' "${p.join(original, 'subdir', '..')}" ';
+    final same = await harness.ws.request('group.setWorkspace', {
+      'groupId': g.groupId, 'workspace': spelling,
+    });
+    expect(same['error'], isNull);
+    expect((await harness.groupChain(g.groupId))['steps'].single['canRetry'], true);
+    expect(harness.ws.events.where((e) => e['type'] == 'group.step.changed'), isEmpty);
+    final handle = '${g.groupId}::${g.a}';
+    harness.sidecar.gateNextSendFor(handle);
+    harness.sidecar.queueGroupReactFor(handle, pass: true);
+    harness.sidecar.queueDoneFor(handle);
+    expect((await harness.ws.request('group.step.retry', action))['result']['status'], 'running');
+    final target = harness.root.createTempSync('other-');
+    try {
+      final rejected = await harness.ws.request('group.setWorkspace', {
+        'groupId': g.groupId, 'workspace': target.path,
+      });
+      expect(rejected['error']['message'], contains('busy'));
+      expect(p.equals(harness.sidecar.getWorkspace(g.groupId).workspace!, original), true);
+    } finally {
+      while (harness.sidecar.awaitingGateCountFor(handle) == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+      harness.sidecar.releaseGateFor(handle);
+    }
+    final chain = await harness.waitForChain(g.groupId);
+    expect(chain['steps'].single['status'], 'forced_pass');
+  }, timeout: Timeout(kRpcChainTimeout));
+
+  test('目录变动后读回失败仍会广播过期；无效目录保留原尝试', () async {
+    final g = await seed(names: ['甲']);
+    await pauseMember(g.groupId, g.a);
+    final invalid = await harness.ws.request('group.setWorkspace', {
+      'groupId': g.groupId, 'workspace': p.join(harness.root.path, 'missing'),
+    });
+    expect(invalid['error'], isNotNull);
+    expect((await harness.groupChain(g.groupId))['steps'].single['canRetry'], true);
+    final target = harness.root.createTempSync('readback-failure-');
+    harness.sidecar.workspaceFailureCode = 'fixture_readback_failure';
+    final failed = await harness.ws.request('group.setWorkspace', {
+      'groupId': g.groupId, 'workspace': target.path,
+    });
+    expect(failed['error'], isNotNull);
+    final chain = await harness.groupChain(g.groupId);
+    expect(chain['steps'].single['resolution'], 'expired');
+    expect(harness.ws.events.where((e) => e['type'] == 'group.step.changed' &&
+        e['groupId'] == g.groupId), hasLength(1));
+  });
+
+  test('暂停步骤释放并行波次，重试只恢复该成员', () async {
+    final g = await seed(maxRounds: 2);
+    final first = '${g.groupId}::${g.a}';
+    final second = '${g.groupId}::${g.b}';
+    await harness.ws.request('group.update', {
+      'groupId': g.groupId,
+      'parallelEnabled': true,
+    });
+    exhaust(first);
+    harness.sidecar.queueGroupReactFor(second, pass: false, message: '已完成的同伴');
+    harness.sidecar.queueDoneFor(second);
+    await harness.ws.request('group.send', {
+      'groupId': g.groupId,
+      'text': '请两位汇报',
+    });
+    final paused = await harness.waitForChain(g.groupId);
+    final steps = paused['steps'] as List;
+    expect(steps, hasLength(2));
+    final completed = steps.singleWhere((s) => s['memberId'] == g.b);
+    final failed = steps.singleWhere((s) => s['memberId'] == g.a);
+    expect(completed['status'], 'replied');
+    expect(paused['runningMemberIds'], isEmpty);
+    harness.sidecar.queueGroupReactFor(first, pass: true);
+    harness.sidecar.queueDoneFor(first);
+    await harness.ws.request('group.step.retry', {
+      'groupId': g.groupId,
+      'stepId': failed['stepId'],
+      'attemptId': failed['attemptId'],
+    });
+    final recovered = await harness.waitForChain(g.groupId);
+    expect(
+      (recovered['steps'] as List).singleWhere((s) => s['memberId'] == g.b),
+      equals(completed),
+    );
+    expect(recovered['steps'], hasLength(2));
+    expect(
+      harness.sidecar.sendRequests.where((r) => r.handle == second),
+      hasLength(1),
+    );
+    final rows = await harness.core.messageRepo.queryBySession(g.groupId);
+    expect(rows.where((r) => r.content == '已完成的同伴'), hasLength(1));
+  });
+
+  test('暂停步骤群主恢复仅派发新决定，具有同一逻辑步骤编号', () async {
+    final g = await seed(maxRounds: 1);
+    final owner = '${g.groupId}::${g.a}';
+    final member = '${g.groupId}::${g.b}';
+    await harness.ws.request('group.update', {
+      'groupId': g.groupId,
+      'ownerMemberId': g.a,
+    });
+    exhaust(owner);
+    await harness.ws.request('group.send', {
+      'groupId': g.groupId,
+      'text': '分配任务',
+    });
+    final paused = await harness.waitForChain(g.groupId);
+    expect(paused['routingDecisions'], isEmpty);
+    final original = paused['steps'].single;
+    harness.sidecar.queueGroupRouteFor(owner, members: ['乙']);
+    harness.sidecar.queueDoneFor(owner);
+    harness.sidecar.queueGroupReactFor(member, pass: true);
+    harness.sidecar.queueDoneFor(member);
+    await harness.ws.request('group.step.retry', {
+      'groupId': g.groupId,
+      'stepId': original['stepId'],
+      'attemptId': original['attemptId'],
+    });
+    final result = await harness.waitForChain(g.groupId);
+    expect(result['routingDecisions'].single['selectedMemberIds'], [g.b]);
+    expect(result['steps'].first['stepId'], original['stepId']);
+    expect(
+      harness.sidecar.sendRequests.where((r) => r.handle == member),
+      hasLength(1),
+    );
+  });
+
+  test('R.3 群聊方法注册且与 kCoreRpcMethodNames 一致', () async {
     const expected = [
       'group.create',
       'group.update',
       'group.chain',
+      'group.step.retry',
+      'group.step.end',
       'group.list',
       'group.delete',
       'group.member.add',
@@ -365,12 +684,11 @@ void main() {
     // ignore: avoid_print
     print('[OBS] 核心注册的群聊方法='
         '${harness.core.rpcMethods.where((m) => m.startsWith('group.')).toList()}');
-    expect(expected.length, 11);
     for (final method in expected) {
       expect(kCoreRpcMethodNames, contains(method));
       expect(harness.core.rpcMethods, contains(method));
     }
-    expect(kCoreRpcMethodNames.where((m) => m.startsWith('group.')).length, 11);
+    expect(kCoreRpcMethodNames.where((m) => m.startsWith('group.')), unorderedEquals(expected));
   });
 
   test('R.3 group.create 带 reactionsEnabled / maxRounds 可回读；越界 -32602', () async {

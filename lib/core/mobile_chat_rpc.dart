@@ -11,6 +11,8 @@ extension on HeadlessCore {
       'group.list',
       'group.view',
       'group.chain',
+      'group.step.retry',
+      'group.step.end',
       'group.send',
       'tool.detail',
       'reference.preview',

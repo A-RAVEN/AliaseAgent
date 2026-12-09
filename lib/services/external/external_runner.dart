@@ -39,6 +39,7 @@ import 'mcp_injection.dart';
 import 'mcp_server.dart';
 import 'process_manager.dart';
 import 'reaction_loop.dart';
+import 'submission_attempt.dart';
 import 'thread_lifecycle.dart';
 import 'turn_assembly.dart';
 import 'turn_cancel.dart';
@@ -138,6 +139,7 @@ class ExternalHarnessRunner implements AgentRunner {
 
   String? _workspace;
   String? _threadId;
+  int _roundGeneration = 0;
   AppServerConnection? _connection;
 
   /// Ask the running harness about its selected (or default) model on demand.
@@ -435,6 +437,19 @@ class ExternalHarnessRunner implements AgentRunner {
     bool mustRespond = false,
     bool groupRoute = false,
     SendReceipt? receipt,
+  }) => _beginSend(text, attachments: attachments,
+      writeUserMessage: writeUserMessage, reaction: reaction,
+      mustRespond: mustRespond, groupRoute: groupRoute, receipt: receipt);
+
+  Future<AgentRunResult> _beginSend(
+    String text, {
+    List<String> attachments = const [],
+    bool writeUserMessage = true,
+    bool reaction = false,
+    bool mustRespond = false,
+    bool groupRoute = false,
+    SendReceipt? receipt,
+    ExternalTurnPlan? continuation,
   }) {
     // 合并轮是反应轮的一种形态（与内置同一参数校验）。
     if (groupRoute && !reaction) {
@@ -450,6 +465,7 @@ class ExternalHarnessRunner implements AgentRunner {
       debugPrint('[AliasAgent] external($_label) v1 不转发图片附件：'
           '${attachments.length} 张（界面按既有提示显示「图片未发送」）');
     }
+    _roundGeneration++;
     _cancelRequested = false;
     _preTurnTeardown = null;
     _cancelFuture = null;
@@ -459,6 +475,7 @@ class ExternalHarnessRunner implements AgentRunner {
     _roundCancel = Completer<void>();
     final round = _runRound(
       text: text,
+      continuation: continuation,
       writeUserMessage: writeUserMessage,
       reaction: reaction,
       mustRespond: mustRespond,
@@ -484,6 +501,7 @@ class ExternalHarnessRunner implements AgentRunner {
 
   Future<AgentRunResult> _runRound({
     required String text,
+    ExternalTurnPlan? continuation,
     required bool writeUserMessage,
     required bool reaction,
     required bool mustRespond,
@@ -516,15 +534,18 @@ class ExternalHarnessRunner implements AgentRunner {
           : await _lastPublicUserMessage(sessionId);
       final developerInstructions = _developerInstructions;
 
-      var plan = await _plan(triggerMessage: trigger);
+      var plan = continuation ?? await _plan(triggerMessage: trigger);
       if (_cancelRequested) return _cancelledAfterReclaim();
 
       final injection = mcpInjection;
       final owner = member != null && injection != null
           ? (await sessionRepo.get(sessionId))?.ownerMemberId == member!.memberId
           : null;
+      if (continuation != null && owner != null && _catalogOwner != owner) {
+        throw StateError('成员身份已变更，本次已结束，可重新点名。');
+      }
       final roleChanged = _catalogOwner != null && _catalogOwner != owner;
-      synchronizingRole = roleChanged || owner == true;
+      synchronizingRole = roleChanged || owner == true || (reaction && owner != null);
       final syncTimeout = Duration(
         milliseconds: provider.startupTimeoutMs.clamp(1, 10000),
       );
@@ -564,13 +585,13 @@ class ExternalHarnessRunner implements AgentRunner {
         model: config.model,
         cwd: _workspace ?? ConfigService.workspaceDir,
         developerInstructions: developerInstructions,
-        preserveThread: roleChanged,
+        preserveThread: continuation != null || roleChanged,
         timeout: synchronizingRole ? syncTimeout : null,
       );
       _threadId = thread.threadId;
       if (_cancelRequested) return _cancelledAfterReclaim();
       if (owner != null &&
-          (roleChanged ||
+          (reaction || roleChanged ||
               (owner && (connectionChanged || _catalogOwner != true)))) {
         bool ready;
         try {
@@ -621,6 +642,7 @@ class ExternalHarnessRunner implements AgentRunner {
               writer: writer,
               plan: plan,
               mustRespond: mustRespond,
+              resumeSubmission: continuation != null,
             );
           }
           return await _runReaction(
@@ -629,6 +651,7 @@ class ExternalHarnessRunner implements AgentRunner {
             writer: writer,
             plan: plan,
             mustRespond: mustRespond,
+              resumeSubmission: continuation != null,
           );
         }
         return await _runNormalTurn(
@@ -779,12 +802,35 @@ class ExternalHarnessRunner implements AgentRunner {
     }
   }
 
+  AgentRunResult _protocolFailure(SubmissionAttempt attempt, ExternalTurnPlan plan,
+      {required bool mustRespond, required bool groupRoute, required bool resumable}) {
+    final generation = _roundGeneration;
+    final threadId = _threadId!;
+    final continuation = ExternalTurnPlan(threadId: threadId, isBootstrap: false,
+        text: '', watermark: plan.watermark);
+    return AgentRunResult.protocolExhausted(
+      error: attempt.pauseReason!,
+      correctionsUsed: attempt.budget.used,
+      metering: AgentMeteringSnapshot.of(metering),
+      resumeProtocolStep: !resumable ? null : () async {
+        if (_disposed || _retiring || _roundGeneration != generation ||
+            _streaming || _threadId != threadId) {
+          return AgentRunResult.failed(error: '原工作记录已失效，本次已结束，可重新点名。',
+              metering: AgentMeteringSnapshot.of(metering));
+        }
+        return _beginSend('', writeUserMessage: false, reaction: true,
+            groupRoute: groupRoute, mustRespond: mustRespond, continuation: continuation);
+      },
+    );
+  }
+
   Future<AgentRunResult> _runReaction({
     required CodexAdapter adapter,
     required AppServerConnection connection,
     required ExternalHistoryWriter writer,
     required ExternalTurnPlan plan,
     required bool mustRespond,
+    required bool resumeSubmission,
   }) async {
     final registry = bridgeRegistry;
     if (registry == null) {
@@ -796,7 +842,7 @@ class ExternalHarnessRunner implements AgentRunner {
     );
     registry.attach(bridge);
     mcpRounds?.setMember(
-        member!.memberId, ExternalMcpRoundMode.reaction);
+        member!.memberId, ExternalMcpRoundMode.reaction, onWrongMode: bridge.handle);
     try {
       final loop = ExternalReactionLoop(
         client: connection,
@@ -805,6 +851,8 @@ class ExternalHarnessRunner implements AgentRunner {
         callbacks: callbacks,
         metering: metering,
         bridge: bridge,
+        onTurnFinished: () => _currentTurnId = null,
+        interruptTurn: (id) => _ensureCancelRound(connection, _threadId!, id),
         isCancelled: () => _cancelRequested,
         onTurnStarted: (turnId) {
           _currentTurnId = turnId;
@@ -815,6 +863,7 @@ class ExternalHarnessRunner implements AgentRunner {
       );
       final loopResult = await loop.run(
         threadId: _threadId!,
+        resumeSubmission: resumeSubmission,
         contextInput: plan.text,
         mustRespond: mustRespond,
         model: config.model,
@@ -826,6 +875,10 @@ class ExternalHarnessRunner implements AgentRunner {
       }
       if (!loopResult.ok) {
         if (_cancelRequested) return _cancelledAfterReclaim();
+        if (bridge.pauseReason != null) {
+          return _protocolFailure(bridge, plan, mustRespond: mustRespond,
+              groupRoute: false, resumable: loopResult.lastTurn?.status != 'failed' && !connection.isClosed);
+        }
         return AgentRunResult.failed(
           error: loopResult.error ?? '外部反应轮失败',
           metering: AgentMeteringSnapshot.of(metering),
@@ -860,6 +913,7 @@ class ExternalHarnessRunner implements AgentRunner {
     required ExternalHistoryWriter writer,
     required ExternalTurnPlan plan,
     required bool mustRespond,
+    required bool resumeSubmission,
   }) async {
     final registry = routeBridgeRegistry;
     if (registry == null) {
@@ -877,7 +931,7 @@ class ExternalHarnessRunner implements AgentRunner {
     );
     registry.attach(bridge);
     mcpRounds?.setMember(
-        member!.memberId, ExternalMcpRoundMode.ownerRoute);
+        member!.memberId, ExternalMcpRoundMode.ownerRoute, onWrongMode: bridge.handle);
     try {
       final loop = ExternalReactionLoop(
         client: connection,
@@ -886,8 +940,10 @@ class ExternalHarnessRunner implements AgentRunner {
         callbacks: callbacks,
         metering: metering,
         routeBridge: bridge,
+        onTurnFinished: () => _currentTurnId = null,
         rosterNames: rosterNames,
         selfName: member!.displayName,
+        interruptTurn: (id) => _ensureCancelRound(connection, _threadId!, id),
         isCancelled: () => _cancelRequested,
         onTurnStarted: (turnId) {
           _currentTurnId = turnId;
@@ -898,6 +954,7 @@ class ExternalHarnessRunner implements AgentRunner {
       );
       final loopResult = await loop.run(
         threadId: _threadId!,
+        resumeSubmission: resumeSubmission,
         contextInput: plan.text,
         mustRespond: mustRespond,
         model: config.model,
@@ -909,6 +966,10 @@ class ExternalHarnessRunner implements AgentRunner {
       }
       if (!loopResult.ok) {
         if (_cancelRequested) return _cancelledAfterReclaim();
+        if (bridge.pauseReason != null) {
+          return _protocolFailure(bridge, plan, mustRespond: mustRespond,
+              groupRoute: true, resumable: loopResult.lastTurn?.status != 'failed' && !connection.isClosed);
+        }
         return AgentRunResult.failed(
           error: loopResult.error ?? '外部群主合并轮失败',
           metering: AgentMeteringSnapshot.of(metering),

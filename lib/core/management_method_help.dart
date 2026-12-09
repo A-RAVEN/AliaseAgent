@@ -278,6 +278,18 @@ const managementMethodHelp = <String, Map<String, Object>>{
     },
     'notes': '开启反应链时，省略 speaker 发起不点名任务。用返回的 triggerSeq 匹配 group.chain。',
   },
+  'group.step.retry': {
+    'required': ['groupId', 'stepId', 'attemptId'],
+    'paramsExample': {'groupId': 'G1', 'stepId': 'S1', 'attemptId': 'A1'},
+    'resultExample': {'groupId': 'G1', 'status': 'running'},
+    'notes': '从 group.chain 的 canRetry 步骤取两个标识。返回最新链快照，旧版本重发不会重复执行。',
+  },
+  'group.step.end': {
+    'required': ['groupId', 'stepId', 'attemptId'],
+    'paramsExample': {'groupId': 'G1', 'stepId': 'S1', 'attemptId': 'A1'},
+    'resultExample': {'groupId': 'G1', 'status': 'completed'},
+    'notes': '结束 canEnd 的暂停步骤，保留已完成工作并返回最新链快照。',
+  },
   'group.chain': {
     'required': ['groupId'],
     'paramsExample': {'groupId': 'G1'},

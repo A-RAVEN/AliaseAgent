@@ -8,7 +8,7 @@ export type SendPhase = 'uploading' | 'sending' | 'checking' | 'retry' | 'accept
 interface Receipt {
   status: ReceiptStatus;
   userSeq?: number;
-  result?: { status?: string; error?: string | null };
+  result?: { status?: string; error?: string | null; reasonCode?: string };
 }
 
 export interface TrackedSend {
@@ -19,6 +19,7 @@ export interface TrackedSend {
   phase: SendPhase;
   userSeq?: number;
   error?: string;
+  reasonCode?: string;
 }
 
 interface RuntimeSend {
@@ -143,8 +144,10 @@ export class SendTracker {
       ? 'cancelled' : receipt.status;
     const userSeq = receipt.userSeq ?? record.userSeq;
     const error = receipt.result?.error ?? undefined;
-    if (phase !== record.phase || userSeq !== record.userSeq || error !== record.error) {
-      this.update({ ...record, phase, userSeq, error });
+    const reasonCode = receipt.result?.reasonCode;
+    if (phase !== record.phase || userSeq !== record.userSeq || error !== record.error ||
+        reasonCode !== record.reasonCode) {
+      this.update({ ...record, phase, userSeq, error, reasonCode });
     }
   }
 

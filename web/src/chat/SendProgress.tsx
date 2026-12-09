@@ -1,4 +1,6 @@
 import { sendIsTerminal, type SendTracker, type TrackedSend } from './sendTracker';
+import type { GroupChainResult } from '../protocol';
+import { useEffect, useRef } from 'react';
 
 const labels = {
   uploading: '正在上传附件…',
@@ -12,16 +14,33 @@ const labels = {
   cancelled: '已取消',
 };
 
-export function SendProgress({ tracker, sends, online, messageSeqs }: {
+export function SendProgress({ tracker, sends, online, messageSeqs, chain }: {
   tracker: SendTracker;
   sends: TrackedSend[];
   online: boolean;
   messageSeqs: ReadonlySet<number>;
+  chain?: GroupChainResult | null;
 }) {
+  // Older receipts have no typed cause. Match their accepted user message to
+  // the failed step, and remember that attribution across a retry of the step.
+  const knownPauses = useRef(new Set<string>());
+  const failures = chain?.steps.filter(step => step.status === 'failed') ?? [];
+  const visible = sends.filter(send => {
+    if (send.method !== 'group.send' || send.phase !== 'failed') return true;
+    if (send.reasonCode) return send.reasonCode !== 'protocol_corrections_exhausted';
+    if (knownPauses.current.has(send.clientSendId)) return false;
+    return !(chain?.groupId === send.sessionId && chain.status === 'failed' &&
+      send.userSeq != null && !!send.error && chain.error === send.error &&
+      failures.some(step => step.triggerSeq === send.userSeq) &&
+      failures.every(step => step.reasonCode === 'protocol_corrections_exhausted'));
+  });
+  useEffect(() => {
+    knownPauses.current = new Set(sends.filter(send => !visible.includes(send)).map(send => send.clientSendId));
+  }, [sends, visible]);
   const latest = sends.at(-1);
-  if (!latest) return null;
+  if (!visible.length) return null;
   return <div aria-live="polite">
-    {sends.filter((send) => send === latest || !sendIsTerminal(send))
+    {visible.filter((send) => send === latest || !sendIsTerminal(send))
       .map((send) => {
         const optimistic = ['uploading', 'sending', 'checking', 'retry', 'accepted'].includes(send.phase) &&
           (send.userSeq === undefined || !messageSeqs.has(send.userSeq));

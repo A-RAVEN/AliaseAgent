@@ -177,14 +177,15 @@ void main() {
         Platform.isWindows ? 'codex.exe' : 'codex',
       );
       final probedCommands = <String>[];
+      final sidecar = FakeSidecar()
+        ..stubBrowserScreenshot(
+          '{"ok":true,"image":"fixture-screenshot","mime":"image/jpeg"}',
+        )
+        ..queueChunk('Paired context reply')
+        ..queueDone();
       final core = await buildHeadlessCore(
         config: kGroupTestConfig,
-        sidecar: FakeSidecar()
-          ..stubBrowserScreenshot(
-            '{"ok":true,"image":"fixture-screenshot","mime":"image/jpeg"}',
-          )
-          ..queueChunk('Paired context reply')
-          ..queueDone(),
+        sidecar: sidecar,
         openDatabase: () => DatabaseService.openAt(root.path),
         configPath: '${root.path}/config.json',
         attachmentsDir: '${root.path}/attachments',
@@ -468,6 +469,19 @@ void main() {
               }))['result']['member']
               as Map;
       expect(updated['overrides']['systemPromptAppend'], 'Updated override');
+      final handle = "$groupId::${member['id']}";
+      for (var i = 0; i < 5; i++) {
+        sidecar.queueChunkFor(handle, '等待有效交卷');
+        sidecar.queueDoneFor(handle);
+      }
+      await core.groups.send(groupId: groupId, memberId: null, text: '@Fixture 请回应');
+      await core.groups.waitForChain(groupId).timeout(kTestChainTimeout);
+      final step = (await rpc('group.chain', {'groupId': groupId}))['result']['steps'].single;
+      expect(step['canEnd'], true);
+      final action = {'groupId': groupId, 'stepId': step['stepId'], 'attemptId': step['attemptId']};
+      expect((await rpc('group.step.end', action))['result']['steps'].single['resolution'], 'ended');
+      expect((await rpc('group.step.retry', action))['result']['steps'].single['canRetry'], false);
+      expect(core.groups.chainOf(groupId).steps.single.toJson()['resolution'], 'ended');
       final directoryParams = {'groupId': groupId, 'path': root.path};
       Directory('${root.path}/selectable').createSync();
       File('${root.path}/private.txt').writeAsStringSync('fixture');

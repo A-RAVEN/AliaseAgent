@@ -436,10 +436,14 @@ class FakeSidecar implements ISidecar {
   /// `GroupException`（否则 RPC 层 `on GroupException` 接不住，会变成 -32603）。
   /// 字符串会被包成 [StateError]（真实 bridge 的失败形态）；一次性，触发后清空。
   Object? nextEnsureContextError;
+  Completer<void>? nextEnsureContextGate;
 
   @override
   Future<bool> ensureContext(String sessionId, {String? defaultWorkspace}) async {
     ensureContextCalls.add(sessionId);
+    final gate = nextEnsureContextGate;
+    nextEnsureContextGate = null;
+    if (gate != null) await gate.future;
     ensureContextDefaultWorkspaces.add(defaultWorkspace);
     defaultWorkspaceByHandle[sessionId] = defaultWorkspace;
     final injectedError = nextEnsureContextError;

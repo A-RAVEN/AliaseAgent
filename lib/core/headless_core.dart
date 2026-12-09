@@ -742,6 +742,8 @@ class HeadlessCore {
       'group.create': _handleGroupCreate,
       'group.update': _handleGroupUpdate,
       'group.chain': _handleGroupChain,
+      'group.step.retry': (params) => _handleGroupStep(params, retry: true),
+      'group.step.end': (params) => _handleGroupStep(params, retry: false),
       'group.list': _handleGroupList,
       'group.delete': _handleGroupDelete,
       'group.member.add': _handleGroupMemberAdd,
@@ -2996,6 +2998,23 @@ class HeadlessCore {
     }
   }
 
+  Future<Map<String, dynamic>> _handleGroupStep(
+    Map<String, dynamic> params, {
+    required bool retry,
+  }) async {
+    try {
+      final snapshot = await groups.resolveStep(
+        _requireString(params, 'groupId'),
+        _requireString(params, 'stepId'),
+        _requireString(params, 'attemptId'),
+        retry: retry,
+      );
+      return snapshot.toJson();
+    } on GroupException catch (e) {
+      throw _groupError(e);
+    }
+  }
+
   Future<Map<String, dynamic>> _handleGroupList(
       Map<String, dynamic> params) async {
     final entries = await groups.listGroups();
@@ -3820,6 +3839,8 @@ Future<HeadlessCore> buildHeadlessCore({
     // 链进入终态 ⇒ 唯一新增的事件类型 `group.chain.completed`（payload 带
     // groupId/sessionId/status/stopReason/rounds/triggerSeq；**steps 不进事件**，
     // 需要时查 `group.chain`）。change `group-reactive-mode` R.2 / R.3 / D7。
+    onStepChanged: (groupId) =>
+        core._sendEvent(groupId, 'group.step.changed', const {}, groupId: groupId),
     onChainCompleted: (chain) => core._sendEvent(
       chain.groupId,
       'group.chain.completed',
