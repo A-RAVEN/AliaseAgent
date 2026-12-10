@@ -73,7 +73,7 @@ async function openGroup() {
 }
 async function snapshot() {
   return page.$$eval(timeline + ' ' + summary + ', ' + timeline + ' [data-testid="timeline-member-message"]', nodes => nodes.map(node =>
-    node.dataset.testid === 'timeline-member-message' ? node.innerText.trim() :
+    node.dataset.testid === 'timeline-member-message' ? node.innerText.trim().replace(/\n+/g, '\n') :
     [node.dataset.memberId, Number(node.dataset.count), Number(node.dataset.failed)]));
 }
 async function readingAnchor() {

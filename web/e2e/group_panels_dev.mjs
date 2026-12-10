@@ -170,7 +170,9 @@ async function checkModels() {
     await waitFor(async () => (await groupRecord(groupId)).ownerMemberId === owner, 'appointed owner');
     await tap('member-edit-' + owner);
   }
+  await tap('group-settings');
   if (await page.$eval(id('reactions-toggle'), el => el.checked)) await tap('reactions-toggle');
+  await tap('group-settings-close');
   const countReplies = author => page.$$eval(id('timeline-member-message'), (rows, author) => rows
     .filter(row => row.querySelector('[data-testid="bubble-name"]')?.textContent === author).length, author);
   const ask = async (member, author, expected) => {

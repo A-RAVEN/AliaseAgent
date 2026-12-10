@@ -123,6 +123,7 @@ function messageTurnIds(messages: RawMessage[]): (string | undefined)[] {
 
 /** 线上消息形状（`serializeMessage`：驼峰，toolCalls/thinking 已解码）。 */
 export interface RawMessage {
+  imagesSupportedAtSend?: boolean;
   attachment_ids?: string[];
   id: string;
   role: 'user' | 'assistant';
@@ -142,6 +143,7 @@ export interface RawMessage {
 }
 
 export interface NormalizedMessage {
+  imagesSupportedAtSend?: boolean;
   id: string;
   role: 'user' | 'assistant';
   content: string;
@@ -348,6 +350,7 @@ export function normalizeMessage(raw: RawMessage): NormalizedMessage {
     seq: typeof raw.seq === 'number' ? raw.seq : null,
     toolCalls: normalizeToolCalls(raw.toolCalls, identity),
     thinking: normalizeThinking(raw.thinking),
+    ...(typeof raw.imagesSupportedAtSend === 'boolean' && { imagesSupportedAtSend: raw.imagesSupportedAtSend }),
     attachments: Array.isArray(raw.attachments)
       ? raw.attachments.filter((path): path is string => typeof path === 'string')
       : [],

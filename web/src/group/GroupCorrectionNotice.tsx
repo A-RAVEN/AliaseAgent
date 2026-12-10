@@ -32,24 +32,42 @@ function publicCorrectionReason(error: GroupSendStep['error']) {
   return correctionReasons.get(reason) ?? '成员未提交有效的回复或决定';
 }
 
-export function GroupCorrectionNotice({ step, member, groupId, client, offline, refresh }: {
+const stepStatus: Record<GroupSendStep['status'], string> = {
+  replied: '已回复',
+  passed: '已跳过',
+  forced_pass: '已跳过',
+  forced_empty: '已跳过',
+  empty: '未回复',
+  failed: '失败',
+  cancelled: '已结束',
+};
+
+export function GroupCorrectionNotice({ step, member, groupId, client, offline, refresh, memberView = false, openMember }: {
   step: GroupSendStep;
   member?: GroupMemberSummary;
   groupId: string;
   client: CoreClient;
   offline: boolean;
   refresh: () => Promise<boolean> | void;
+  memberView?: boolean;
+  openMember?: (trigger: HTMLElement) => void;
 }) {
   const busy = useRef(false);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState('');
   const resolved = step.resolution;
+  const correction = step.reasonCode === 'protocol_corrections_exhausted' ||
+    step.correctionsUsed !== undefined || step.canRetry || step.canEnd || resolved !== undefined;
   const summary = resolved === 'ended' ? '本次纠正已结束'
     : resolved === 'expired' ? '本次已结束，可重新点名'
     : resolved === 'retrying' ? '正在重试此步骤'
-    : '自动纠正已暂停';
+    : correction && step.status === 'failed' ? '自动纠正已暂停' : stepStatus[step.status];
 
-  const reason = publicCorrectionReason(step.error);
+  const actionable = Boolean(step.stepId && step.attemptId && !resolved);
+  const mayRetry = actionable && step.canRetry;
+  const mayEnd = actionable && step.canEnd;
+  const needsDetail = correction || step.status === 'failed';
+  const reason = correction ? publicCorrectionReason(step.error) : '成员未能完成本次回复';
 
   async function act(method: 'group.step.retry' | 'group.step.end') {
     if (busy.current || offline || !step.stepId || !step.attemptId) return;
@@ -62,7 +80,9 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
       setProblem('操作未能确认，请查看刷新后的步骤状态。');
     } finally {
       try {
-        await refresh();
+        if (await refresh() === false) setProblem('无法刷新步骤状态，请稍后查看。');
+      } catch {
+        setProblem('无法刷新步骤状态，请稍后查看。');
       } finally {
         busy.current = false;
         setPending(false);
@@ -70,15 +90,30 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
     }
   }
 
-  return <section aria-label="成员交卷状态" className="my-2 rounded-card border border-line bg-surface px-3 py-2 text-sm">
-    <p role="status"><strong>{member?.name ?? '群成员'}</strong> · {summary}</p>
-    <p className="mt-1 text-xs text-muted">{reason}，已自动纠正 {step.correctionsUsed} 次。</p>
-    {step.canRetry && <p className="mt-1 text-xs text-muted">重试只继续这一步。此前的工具可能已经执行。</p>}
-    {!!(step.canRetry || step.canEnd) && <div className="mt-2 flex flex-wrap gap-2">
-      {step.canRetry && <button type="button" disabled={offline || pending} onClick={() => void act('group.step.retry')}
-        className="rounded-card border border-accent px-3 py-2 text-accent disabled:opacity-50">重试此步骤</button>}
-      {step.canEnd && <button type="button" disabled={offline || pending} onClick={() => void act('group.step.end')}
-        className="rounded-card border border-line px-3 py-2 disabled:opacity-50">结束此步骤</button>}
+  return <section aria-label="成员交卷状态"
+    className={`group-step-status my-1 w-fit max-w-full text-xs ${needsDetail ? 'rounded-card border border-line bg-surface px-2 py-1' : ''}`}>
+    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
+      <p role="status">
+        {openMember ? <button type="button" className="text-accent underline-offset-2 hover:underline focus-visible:underline"
+          title="查看成员" onClick={event => openMember(event.currentTarget)}>{member?.name ?? '群成员'}</button>
+          : <strong>{member?.name ?? '群成员'}</strong>}
+        {' · '}{summary}{member?.removedAt != null && ' · 已移除'}
+      </p>
+      {needsDetail && <span className="text-muted">{reason}
+        {step.correctionsUsed !== undefined && ` · 纠正 ${step.correctionsUsed} 次`}</span>}
+    </div>
+    {memberView && needsDetail && <details className="mt-1 text-muted">
+      <summary className="cursor-pointer">查看诊断</summary>
+      <p className="[overflow-wrap:anywhere]">{correction ? reason : step.error || reason}</p>
+      {mayRetry && <p>重试只继续这一步。此前的工具可能已经执行。</p>}
+      {!correction && <p>可重新点名发起新的回复。</p>}
+    </details>}
+    {(mayRetry || mayEnd) && <div className="mt-1 flex flex-wrap gap-1">
+      {mayRetry && <button type="button" disabled={offline || pending} onClick={() => void act('group.step.retry')}
+        title="重试只继续这一步。此前的工具可能已经执行。"
+        className="group-step-action rounded-card border border-accent px-2 py-1 text-accent disabled:opacity-50">重试此步骤</button>}
+      {mayEnd && <button type="button" disabled={offline || pending} onClick={() => void act('group.step.end')}
+        className="group-step-action rounded-card border border-line px-2 py-1 disabled:opacity-50">结束此步骤</button>}
     </div>}
     {problem && <p role="alert" className="mt-1 text-xs text-danger">{problem}</p>}
   </section>;

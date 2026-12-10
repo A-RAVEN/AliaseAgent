@@ -156,6 +156,106 @@ describe('群聊交卷暂停', () => {
     expect(screen.getByText(/本次纠正已结束/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: '重试此步骤' })).toBeNull();
   });
+
+  it('另一端已重试时，旧卡仍只请求旧尝试，新暂停卡保持可操作', async () => {
+    let rejectOld!: (error: Error) => void;
+    const request = vi.fn(() => new Promise((_resolve, reject) => { rejectOld = reject; }));
+    const step = { memberId: 'b', source: 'reaction' as const, status: 'failed' as const,
+      triggerSeq: 2, publicSeq: null, stepId: 'step-b', attemptId: 'attempt-1',
+      reasonCode: 'protocol_corrections_exhausted', correctionsUsed: 4, canRetry: true, canEnd: true };
+    const completed = { ...step, memberId: 'a', status: 'replied' as const, publicSeq: 3,
+      stepId: 'step-a', attemptId: undefined, reasonCode: undefined, correctionsUsed: undefined,
+      canRetry: false, canEnd: false };
+    const chain = { groupId: 'g-1', sessionId: 'g-1', status: 'completed', triggerSeq: 2, rounds: 1,
+      stopReason: 'all_passed', steps: [completed, step] };
+    const { update, onReload } = renderGroup({
+      members: [member('a', '甲'), member('b', '乙')], chain, client: { request } as unknown as CoreClient,
+    });
+    fireEvent.click(screen.getByRole('button', { name: '重试此步骤' }));
+    update({ chain: { ...chain, steps: [completed, { ...step, attemptId: 'attempt-2' }] } });
+    rejectOld(new Error('stale attempt'));
+    await waitFor(() => expect(onReload).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenCalledExactlyOnceWith('group.step.retry',
+      { groupId: 'g-1', stepId: 'step-b', attemptId: 'attempt-1' });
+    const statuses = screen.getAllByRole('status').map(node => node.textContent);
+    expect(statuses).toContain('甲 · 已回复');
+    expect(statuses).toContain('乙 · 自动纠正已暂停');
+    expect((screen.getByRole('button', { name: '重试此步骤' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+it('保留八行草稿，只列出有效回复者，并在群设置内管理反应', async () => {
+  const members = [member('a', '甲'), { ...member('b', '乙'), removedAt: 12 }];
+  const { update, client } = renderGroup({ members });
+  const draft = Array.from({ length: 8 }, (_, index) => `第 ${index + 1} 行`).join('\n');
+  const input = screen.getByTestId('group-input') as HTMLTextAreaElement;
+  const expand = screen.getByTestId('group-expand-composer');
+  const speaker = screen.getByRole('combobox', { name: '请谁回复' });
+  expect(within(speaker).getAllByRole('option').map(option => option.textContent)).toEqual(['自动选择', '甲']);
+  expect(screen.getByText('由成员自行决定是否回复')).toBeTruthy();
+  fireEvent.click(expand);
+  expect(input.rows).toBe(8);
+  fireEvent.change(input, { target: { value: draft } });
+  fireEvent.click(expand);
+  expect(input.rows).toBe(1);
+  expect(input.value).toBe(draft);
+  expect(screen.queryByTestId('reactions-toggle')).toBeNull();
+  fireEvent.click(screen.getByTestId('group-settings'));
+  const settings = screen.getByRole('dialog', { name: '群设置' });
+  expect(screen.getByTestId('parallel-toggle')).toBeTruthy();
+  expect(screen.getByTestId('group-round-cap')).toBeTruthy();
+  fireEvent.click(within(settings).getByRole('button', { name: '关闭' }));
+  update({ group: { ...groupOf(members), reactionsEnabled: false } });
+  fireEvent.click(screen.getByTestId('group-send'));
+  expect(screen.getByRole('alert')).toBeTruthy();
+  expect(input.value).toBe(draft);
+  fireEvent.change(speaker, { target: { value: 'a' } });
+  fireEvent.click(screen.getByTestId('group-send'));
+  await waitFor(() => expect(client.request).toHaveBeenCalledWith('group.send',
+    { groupId: 'g-1', text: draft, speaker: 'a' }));
+});
+
+it('指针展开时保留编辑焦点，未在编辑时允许正常聚焦按钮', () => {
+  renderGroup({ members: [member('a', '甲')] });
+  const input = screen.getByTestId('group-input') as HTMLTextAreaElement;
+  const expand = screen.getByTestId('group-expand-composer');
+  const pointerDown = () => new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+  expect(fireEvent(expand, pointerDown())).toBe(true);
+  input.focus();
+  expect(fireEvent(expand, pointerDown())).toBe(false);
+  fireEvent.click(expand);
+  expect(input.rows).toBe(8);
+  expect(document.activeElement).toBe(input);
+  expand.focus();
+  fireEvent.click(expand);
+  expect(input.rows).toBe(1);
+  expect(document.activeElement).toBe(expand);
+});
+
+it('回执待确认时仍可主动发送相同正文，旧提交结束不会改写新草稿', async () => {
+  const submissions: Array<() => void> = [];
+  const submit = vi.fn(() => new Promise<void>(resolve => { submissions.push(resolve); }));
+  const tracker = { submit } as unknown as NonNullable<GroupViewProps['sendTracker']>;
+  const members = [member('a', '甲')];
+  const { update, onReload } = renderGroup({ members });
+  update({ sendTracker: tracker, group: { ...groupOf(members), busy: true } });
+  const input = screen.getByTestId('group-input') as HTMLTextAreaElement;
+  const send = screen.getByTestId('group-send') as HTMLButtonElement;
+  fireEvent.change(input, { target: { value: '相同文字' } });
+  fireEvent.click(send);
+  fireEvent.click(send);
+  expect(submit).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(send.disabled).toBe(false));
+  fireEvent.change(input, { target: { value: '相同文字' } });
+  fireEvent.click(send);
+  expect(submit).toHaveBeenCalledTimes(2);
+  fireEvent.change(input, { target: { value: '新草稿' } });
+  submissions[0]();
+  await waitFor(() => expect(onReload).toHaveBeenCalledOnce());
+  expect(input.value).toBe('新草稿');
+  submissions[1]();
+  await waitFor(() => expect(onReload).toHaveBeenCalledTimes(2));
+  expect(input.value).toBe('新草稿');
 });
 
 describe('GroupView：群输入手势与输入法', () => {

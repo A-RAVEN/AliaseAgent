@@ -176,10 +176,12 @@ async function main() {
     }, group.title);
     await page.waitForSelector('[data-testid="group-view"]', { timeout: 30000 });
 
+    await page.click('[data-testid="group-settings"]');
     const toggle = await page.$eval(
       '[data-testid="reactions-toggle"]',
       (element) => element.checked,
     );
+    await page.click('[data-testid="group-settings-close"]');
     log('自发反应开关', toggle);
     if (toggle !== true) {
       throw new Error('「自发反应」开关不是开启状态：新建组默认必须开启');

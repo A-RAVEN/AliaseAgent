@@ -29,6 +29,7 @@ import type { ReadToolImage } from './ToolCard';
 const FALLBACK_AVATAR: AvatarData = { dataUrl: null, source: 'identicon', seed: '' };
 
 export interface MessageListProps {
+  sendProgressForMessage?: (seq: number) => React.ReactNode;
   sessionId?: string | null;
   items: ChatItem[];
   hasEarlier: boolean;
@@ -96,7 +97,7 @@ function MessageItem({
       const rowModel = attachmentRowModel({
         attachments: item.attachments ?? [],
         dataUrls: attachments,
-        imagesSupported,
+        imagesSupported: item.imagesSupportedAtSend ?? imagesSupported,
       });
       return (
         <MessageBubble
@@ -191,6 +192,7 @@ function MessageItem({
 }
 
 export function MessageList({
+  sendProgressForMessage,
   sessionId,
   items: renderedItems,
   hasEarlier,
@@ -272,6 +274,15 @@ export function MessageList({
     const frame = requestAnimationFrame(() => scrollToBottom());
     return () => cancelAnimationFrame(frame);
   }, [signature, totalSize, atBottom, scrollToBottom]);
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (reading.atBottom) scrollToBottom();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [reading, scrollToBottom]);
 
   // Use the visible row as an anchor even when paging only adds members to a group.
   useLayoutEffect(() => {
@@ -397,6 +408,8 @@ export function MessageList({
                       onToggleTurn={toggleTurn}
                       onToggleTool={toggleTool}
                     />
+                    {item.kind === 'user' && item.referenceSeq !== undefined &&
+                      sendProgressForMessage?.(item.referenceSeq)}
                   </div>
                 </div>
               );

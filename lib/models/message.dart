@@ -23,6 +23,11 @@ class Message {
   final String? thinkingJson;
   /// Ordered UI segments for single chat, independent of model context.
   final String? displayPartsJson;
+
+  /// User rows with attachments record the input mode at their original send.
+  /// Older rows have no record and can still display their attachment previews.
+  static String imageInputDisplayMetadata(bool acceptsImages) =>
+      jsonEncode({'imagesSupportedAtSend': acceptsImages});
   final int? tokenCount;
   final int? outputTokenCount;
   final int createdAt;

@@ -1,0 +1,6 @@
+INPUT model=fixture-model blocks=text
+FIXTURE reply text
+INPUT model=fixture-model blocks=text,image
+FIXTURE reply text
+INPUT model=fixture-model blocks=text,image
+FIXTURE reply text

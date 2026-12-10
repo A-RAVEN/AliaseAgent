@@ -1,0 +1,47 @@
+.group-composer-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "speaker help expand" "draft draft send";
+  align-items: end;
+  gap: .25rem .5rem;
+}
+
+.group-composer-row .group-speaker { grid-area: speaker; min-width: 0; align-self: center; }
+.group-speaker select { max-width: clamp(5rem, 20vw, 12rem); }
+.group-reply-help { grid-area: help; justify-self: start; align-self: center; position: relative; }
+.group-reply-help summary { width: 28px; height: 28px; }
+.group-reply-help summary::-webkit-details-marker { display: none; }
+.group-reply-help p {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + .25rem);
+  left: 50%;
+  width: min(14rem, 65vw);
+  transform: translateX(-50%);
+  overflow-wrap: anywhere;
+}
+.group-expand-composer { grid-area: expand; min-height: 28px; }
+.group-composer-row .group-draft {
+  grid-area: draft;
+  height: auto;
+  min-height: 2.5rem;
+  max-height: min(32dvh, 14rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  line-height: 1.45;
+}
+.group-send { grid-area: send; }
+
+@media (width < 640px) {
+  .group-composer { padding-block: .25rem; }
+  .group-composer-row .group-speaker { white-space: nowrap; }
+  .group-composer-row .group-speaker select { min-width: 44px; min-height: 44px; max-width: 34vw; }
+  .group-composer-row .group-draft { max-height: min(14rem, max(44px, calc(var(--phone-height, 100dvh) * .26))); }
+  .group-send, .group-expand-composer, .group-settings-trigger { min-height: 44px; }
+  .group-reply-help summary { width: 44px; height: 44px; }
+  .group-expand-composer { justify-self: end; }
+  .group-step-action { min-height: 32px; }
+  html[data-keyboard-open=true] .group-composer-row .group-draft:not([data-auto-grow]) {
+    max-height: min(6rem, max(44px, calc(var(--phone-height, 100dvh) * .24)));
+  }
+}

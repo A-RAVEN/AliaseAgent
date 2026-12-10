@@ -5,6 +5,7 @@ extension on HeadlessCore {
   void _registerMobileMethods(Map<String, JsonRpcMethod> handlers) {
     for (final name in const [
       'session.list',
+      'session.imageCapability',
       'message.query',
       'agent.cancel',
       'send.status',

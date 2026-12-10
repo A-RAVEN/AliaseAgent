@@ -20,13 +20,17 @@ import '../services/context_snapshot.dart';
 Map<String, dynamic> serializeMessage(Message message) {
   final toolCalls = _tryDecode(message.toolCallsJson);
   final thinking = _tryDecode(message.thinkingJson);
+  final displayParts = _tryDecode(message.displayPartsJson);
   return <String, dynamic>{
     'id': message.id,
     'seq': message.seq,
     'sessionId': message.sessionId,
     'role': message.role,
     'content': message.content,
-    if (message.displayPartsJson != null) 'displayParts': _tryDecode(message.displayPartsJson),
+    if (displayParts is Map && displayParts['imagesSupportedAtSend'] is bool)
+      'imagesSupportedAtSend': displayParts['imagesSupportedAtSend']
+    else if (message.displayPartsJson != null)
+      'displayParts': displayParts,
     'toolCalls': toolCalls,
     if (message.toolCallsJson != null && toolCalls == null)
       'toolCallsRaw': message.toolCallsJson,

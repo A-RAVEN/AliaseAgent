@@ -19,7 +19,7 @@ import { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const DIST = path.join(ROOT, 'dist');
+const DIST = process.env.CHAT_OPS_DIST ? path.resolve(process.env.CHAT_OPS_DIST) : path.join(ROOT, 'dist');
 
 const results = [];
 let failureCount = 0;
@@ -263,6 +263,11 @@ function pushMessage(group, { role, content, author = null, visibility = 'public
 
 const singleNormal = newSingle('s-single', '单聊-正常', 'general');
 const singleBroken = newSingle('s-broken', '单聊-缺工具', 'broken');
+const singleUnknown = newSingle('s-unknown', '单聊-回执未知', 'broken');
+const singleImage = newSingle('s-image', '单聊-图片', 'general');
+const catalogSession = newSingle('s-catalog', '单聊-模板目录', 'general');
+let catalogAddition = null;
+let catalogSessionImagesSupported = false;
 const emptyGroup = newGroup('g-empty', '空群');
 const mixedGroup = newGroup('g-mixed', '混合群');
 addGroupMember(mixedGroup, 'mem-a', '甲');
@@ -328,7 +333,9 @@ function describeGroup(group) {
 const singleState = {
   mode: 'hold', // hold = 等 /__finish_turns；complete = 自动完成
   pending: new Map(), // sessionId -> { message, socket, id, cancelled }
+  receipts: new Map(),
 };
+const uploadedImages = new Map();
 
 function broadcast(event) {
   const payload = JSON.stringify({ jsonrpc: '2.0', method: 'agent.event', params: event });
@@ -381,15 +388,20 @@ function finishSingle(sessionId, status) {
     });
   }
   broadcast({ sessionId, type: 'agent.streaming', data: { streaming: false } });
-  reply(pending.socket, pending.id, {
+  const result = {
     sessionId,
     status,
     finalText: status === 'completed' ? `收到：${pending.message}` : null,
     error: null,
-  });
+  };
+  const receipt = {
+    sessionId, clientSendId: pending.clientSendId, status: 'completed', userSeq: pending.userSeq, result,
+  };
+  singleState.receipts.set(pending.clientSendId, receipt);
+  reply(pending.socket, pending.id, { ...result, receipt });
 }
 
-function pushSingleUserMessage(sessionId, text, attachments) {
+function pushSingleUserMessage(sessionId, text, attachments, imagesSupported) {
   const messages = singleMessages.get(sessionId) ?? [];
   const message = {
     id: `m-${sessionId}-${messages.length + 1}`,
@@ -403,6 +415,7 @@ function pushSingleUserMessage(sessionId, text, attachments) {
     outputTokenCount: null,
     createdAt: Date.now(),
     attachments,
+    ...(attachments.length ? { imagesSupportedAtSend: imagesSupported } : {}),
     author: null,
     visibility: 'public',
   };
@@ -429,6 +442,7 @@ function handleRpc(socket, request) {
       agentTypes: {
         general: { input_modalities: ['text'] },
         broken: { input_modalities: ['text'] },
+        vision: { input_modalities: ['text', 'image'] },
       },
       tools: ['read_file'],
       profile: { avatarPath: null, userId: null, identitySeed: 'local-user' },
@@ -439,17 +453,28 @@ function handleRpc(socket, request) {
       templates: [
         { name: 'general', tools: ['read_file'] },
         { name: 'broken', tools: ['read_file', 'browser_click'] },
+        { name: 'vision', tools: ['read_file'] },
+        ...(catalogAddition ? [{ name: catalogAddition, tools: ['read_file'] }] : []),
       ],
       tools: ['read_file'],
       providers: ['fake'],
       defaultTools: ['read_file'],
       thinkingEfforts: ['low', 'high'],
-      allowedModalities: ['text'],
+      allowedModalities: ['text', 'image'],
       effectiveNote: '测试夹具：模板工具与当前工具目录不同即缺工具。',
     });
   }
   if (method === 'session.list') {
     return reply(socket, id, { sessions });
+  }
+  if (method === 'session.imageCapability') {
+    const session = sessions.find((entry) => entry.id === params.sessionId);
+    if (!session) return fail(socket, id, '会话不存在');
+    return reply(socket, id, {
+      templateName: session.agentType,
+      imagesSupported: session.agentType === 'vision' ||
+        (session.id === catalogSession.id && catalogSessionImagesSupported),
+    });
   }
   if (method === 'session.create') {
     finishSessionCreate = () => fail(socket, id, '测试：新建会话失败');
@@ -541,11 +566,19 @@ function handleRpc(socket, request) {
       templateName: session.agentType,
     });
   }
+  if (method === 'send.status') {
+    return reply(socket, id, singleState.receipts.get(params.clientSendId) ??
+      { ...params, status: 'unknown' });
+  }
   if (method === 'agent.send') {
     const session = sessions.find((entry) => entry.id === params.sessionId);
     if (!session) return fail(socket, id, `会话 ${params.sessionId} 不存在`);
     const text = String(params.text ?? '');
     const attachments = Array.isArray(params.attachments) ? params.attachments : [];
+    const imagesSupported = session.agentType === 'vision';
+    if (attachments.length && params.expectImagesSupported !== imagesSupported) {
+      return fail(socket, id, '当前模板的图片输入能力已变化，请重新查询后发送');
+    }
     if (session.agentType === 'broken') {
       // 与核心 `UnknownToolsException` 的真实文案同形：模板名 + 缺失工具。
       return fail(
@@ -555,13 +588,23 @@ function handleRpc(socket, request) {
           '不会静默丢弃；请修正模板的工具清单。',
       );
     }
-    pushSingleUserMessage(session.id, text, attachments);
+    if (singleState.mode === 'busy') {
+      return reply(socket, id, { sessionId: session.id, status: 'busy', error: null });
+    }
+    const prior = singleState.receipts.get(params.clientSendId);
+    if (prior) return reply(socket, id, { ...prior.result, receipt: prior });
+    const user = pushSingleUserMessage(session.id, text, attachments, imagesSupported);
+    singleState.receipts.set(params.clientSendId, {
+      sessionId: session.id, clientSendId: params.clientSendId, status: 'accepted', userSeq: user.seq,
+    });
     broadcast({ sessionId: session.id, type: 'agent.streaming', data: { streaming: true } });
     singleState.pending.set(session.id, {
       message: text,
       socket,
       id,
       cancelled: false,
+      userSeq: user.seq,
+      clientSendId: params.clientSendId,
     });
     if (singleState.mode === 'complete') {
       setTimeout(() => finishSingle(session.id, 'completed'), 60);
@@ -582,13 +625,18 @@ function handleRpc(socket, request) {
     return reply(socket, id, { sessionId: params.sessionId, cancelled: true });
   }
   if (method === 'attachment.upload') {
+    const path = `uploaded/${String(params.filename ?? 'image.png')}`;
+    const image = { base64: params.base64, mediaType: 'image/png' };
+    uploadedImages.set(path, image);
     return reply(socket, id, {
-      path: `uploaded/${String(params.filename ?? 'image.png')}`,
-      bytes: 0,
-      mediaType: 'image/png',
+      path,
+      bytes: Buffer.from(image.base64, 'base64').length,
+      mediaType: image.mediaType,
     });
   }
   if (method === 'attachment.read') {
+    const image = uploadedImages.get(params.path);
+    if (image) return reply(socket, id, image);
     return fail(socket, id, `附件不存在：${params.path}`);
   }
   return fail(socket, id, `fake core 未实现 ${method}`);
@@ -602,6 +650,13 @@ function startServer() {
   const server = http.createServer((request, response) => {
     const requestPath = decodeURIComponent((request.url ?? '/').split('?')[0]);
     const query = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams;
+    if (requestPath === '/__edit_catalog') {
+      catalogAddition = query.get('name');
+      catalogSessionImagesSupported = query.get('images') === 'true';
+      if (query.get('notify') === 'true') broadcast({ sessionId: '', type: 'config.changed', data: {} });
+      response.writeHead(204).end();
+      return;
+    }
     if (requestPath === '/__set_single_mode') {
       singleState.mode = query.get('mode') ?? 'hold';
       response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -912,130 +967,182 @@ await run('4.1 单聊：首轮停止 → 停止中 → 原会话续发，迟到�
   }
 });
 
-await run('4.1 单聊：模板缺工具首发失败不丢草稿与图片，预检/失败合并后只发一次', async () => {
+await run('4.1 单聊：缺工具预检后换模板保留原图，首次提交只执行一次', async () => {
   const page = await openPage();
   const tempImage = path.join(os.tmpdir(), `chat-ops-${Date.now()}.png`);
-  fs.writeFileSync(
-    tempImage,
-    Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/2y6JAAAAAElFTkSuQmCC',
-      'base64',
-    ),
-  );
+  fs.writeFileSync(tempImage, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/2y6JAAAAAElFTkSuQmCC',
+    'base64',
+  ));
+  const editor = '[data-testid="composer"]';
+  const send = '[data-testid="send"]';
   try {
     await clickSession(page, '单聊-缺工具');
     await waitForComposer(page);
-    await page.waitForSelector('[data-testid="template-tool-warning"]', { timeout: 15000 });
-    const warning = await page.$eval(
-      '[data-testid="template-tool-warning"]',
-      (element) => element.textContent ?? '',
-    );
-    obs('选模板时的缺工具提示', warning);
-    assert(warning.includes('browser_click'), '选模板时就应提示缺失的 browser_click');
+    await page.waitForSelector('[data-testid="template-tool-warning"]');
+    const warning = await page.$eval('[data-testid="template-tool-warning"]', element => element.textContent ?? '');
+    obs('单一缺工具提示', warning);
+    assert(warning.includes('broken') && warning.includes('browser_click'), '预检必须点明模板与缺失工具');
+    assert((warning.match(/browser_click/g) ?? []).length === 1, '缺失工具只显示一次');
 
     await (await page.$('[data-testid="image-input"]')).uploadFile(tempImage);
-    await page.waitForSelector('[data-testid="pending-image"]', { timeout: 15000 });
-    await page.type('[data-testid="composer"]', '请读取 shared/a.txt');
-
-    const sendCallsBefore = rpcCount('agent.send', (entry) => entry.params?.sessionId === singleBroken.id);
-    await page.click('[data-testid="send"]');
-    await page.waitForSelector('[data-testid="send-failure"]', { timeout: 15000 });
-    const failed = await page.evaluate(() => ({
-      text: document.querySelector('[data-testid="composer"]')?.value ?? null,
-      images: document.querySelectorAll('[data-testid="pending-image"]').length,
-      failure: document.querySelector('[data-testid="send-failure"]')?.textContent ?? '',
-    }));
-    obs('首发失败后的输入区', failed);
-    assert(failed.text === '请读取 shared/a.txt', '发送被拒后必须保留原文');
-    assert(failed.images === 1, `发送被拒后必须保留图片，实测 ${failed.images}`);
-    assert(failed.failure.includes('broken'), '失败提示必须指明模板');
-    assert(failed.failure.includes('browser_click'), '失败提示必须列出缺失工具');
-    assert(sendCallsBefore === 0, '失败前不应有 agent.send（夹具从零开始）');
-
-    // 预检与失败必须合并：同一模板/工具只出现一次，换模板/编辑模板也只有一组。
-    const guidance = await page.evaluate(() => {
-      const warnings = [...document.querySelectorAll('[data-testid="template-tool-warning"]')];
-      const buttons = [...document.querySelectorAll('button')];
-      const text = document.body.textContent ?? '';
-      return {
-        failures: document.querySelectorAll('[data-testid="send-failure"]').length,
-        warnings: warnings.length,
-        standaloneWarnings: warnings.filter(
-          (node) => node.closest('[data-testid="send-failure"]') === null,
-        ).length,
-        switchButtons: buttons.filter((button) => button.textContent?.trim() === '换模板').length,
-        editButtons: buttons.filter((button) => button.textContent?.trim() === '编辑模板').length,
-        retryButtons: buttons.filter((button) => button.textContent?.trim() === '重试').length,
-        browserClickCount: (text.match(/browser_click/g) ?? []).length,
-      };
-    });
-    obs('失败后的合并引导', guidance);
-    assert(guidance.failures === 1, `失败提示必须只有一块，实测 ${guidance.failures}`);
-    assert(guidance.warnings === 1, `模板缺工具提示必须只有一份，实测 ${guidance.warnings}`);
-    assert(
-      guidance.standaloneWarnings === 0,
-      '失败后不得再留一块独立的模板预检（必须合并进 send-failure）',
-    );
-    assert(guidance.switchButtons === 1, `「换模板」只能出现一次，实测 ${guidance.switchButtons}`);
-    assert(guidance.editButtons === 1, `「编辑模板」只能出现一次，实测 ${guidance.editButtons}`);
-    assert(guidance.retryButtons === 1, `「重试」只能出现一次，实测 ${guidance.retryButtons}`);
-    assert(
-      guidance.browserClickCount === 1,
-      `同一缺失工具名不应重复堆叠，实测 browser_click 出现 ${guidance.browserClickCount} 次`,
-    );
-
-    // 转编辑：真实打开模板管理页再关闭，草稿仍在。
-    await page.click('[data-testid="send-failure-edit-template"]');
-    await page.waitForSelector('[data-testid="templates-page"]', { timeout: 15000 });
-    obs('转编辑入口', 'templates-page 已打开');
+    await page.waitForSelector('[data-testid="pending-image"]');
+    await page.waitForSelector('[data-testid="send-text-fallback"]');
+    await page.type(editor, '请读取 shared/a.txt');
+    assert(await page.$eval(send, element => element.disabled), '纯文本模板的普通发送不得悄悄降级');
+    await page.click('[data-testid="template-edit-entry"]');
+    await page.waitForSelector('[data-testid="templates-page"]');
     await page.click('[data-testid="templates-close"]');
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="templates-page"]') === null,
-      { timeout: 15000 },
-    );
-    assert(
-      (await page.$eval('[data-testid="composer"]', (element) => element.value)) ===
-        '请读取 shared/a.txt',
-      '打开 / 关闭模板管理不得清空草稿',
-    );
+    await page.waitForSelector('[data-testid="templates-page"]', { hidden: true });
+    await page.click('[data-testid="template-switch-focus"]');
+    assert(await page.$eval('[data-testid="composer-template-select"]', element => element === document.activeElement),
+      '换模板入口聚焦唯一模板下拉');
 
-    // 换模板：真实 select 变化 → session.switchTemplate；失败提示与缺工具警告都消失。
-    await page.select('[data-testid="composer-template-select"]', 'general');
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="template-tool-warning"]') === null,
-      { timeout: 15000 },
-    );
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="send-failure"]') === null,
-      { timeout: 15000 },
-    );
-    assert(
-      (await page.$eval('[data-testid="composer"]', (element) => element.value)) ===
-        '请读取 shared/a.txt',
-      '换模板不得清空草稿',
-    );
+    await page.select('[data-testid="composer-template-select"]', 'vision');
+    await page.waitForSelector('[data-testid="template-tool-warning"]', { hidden: true });
+    await page.waitForSelector('[data-testid="image-preflight"]', { hidden: true });
+    await page.waitForSelector(send + ':enabled');
+    assert(await page.$eval(editor, element => element.value) === '请读取 shared/a.txt', '管理和换模板保留原稿');
+    assert((await page.$$('[data-testid="pending-image"]')).length === 1, '换模板保留原图');
 
     await setSingleMode('complete');
-    await page.click('[data-testid="send"]');
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="composer"]')?.value === '',
-      { timeout: 15000 },
-    );
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="composer-stop"]') === null,
-      { timeout: 15000 },
-    );
-    const sent = await messagesOf(singleBroken.id);
-    const userMessages = sent.messages.filter((message) => message.role === 'user');
-    obs('改正后重试的用户消息', userMessages);
-    assert(userMessages.length === 1, `改正后只发送一次，实测用户消息 ${userMessages.length} 条`);
-    const sendCallsAfter = rpcCount(
-      'agent.send',
-      (entry) => entry.params?.sessionId === singleBroken.id,
-    );
-    obs('agent.send 次数（含首次被拒）', sendCallsAfter);
-    assert(sendCallsAfter === 2, `应为「首次被拒 + 重试一次」两次 RPC，实测 ${sendCallsAfter}`);
+    await page.click(send);
+    await page.waitForSelector('[data-testid="send-progress"][data-phase="completed"]');
+    const userMessages = (await messagesOf(singleBroken.id)).messages.filter(message => message.role === 'user');
+    assert(userMessages.length === 1 && userMessages[0].attachments.length === 1 &&
+      userMessages[0].imagesSupportedAtSend === true, '读图模板应接收一次原消息和原图片');
+    const submissions = rpcLog.filter(entry => entry.method === 'agent.send' && entry.params.sessionId === singleBroken.id);
+    assert(submissions.length === 1 && submissions[0].params.expectImagesSupported === true,
+      '预检期间不得发送，读图能力必须绑定到唯一原始提交');
   } finally {
+    fs.rmSync(tempImage, { force: true });
+    await page.close();
+  }
+});
+
+await run('单聊图片明确降级，忙碌后用原标识重试并保留后续草稿', async () => {
+  const page = await openPage();
+  const tempImage = path.join(os.tmpdir(), `chat-ops-busy-${Date.now()}.png`);
+  fs.writeFileSync(tempImage, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/2y6JAAAAAElFTkSuQmCC',
+    'base64',
+  ));
+  const editor = '[data-testid="composer"]';
+  try {
+    await clickSession(page, '单聊-图片');
+    await waitForComposer(page);
+    await (await page.$('[data-testid="image-input"]')).uploadFile(tempImage);
+    await page.waitForSelector('[data-testid="send-text-fallback"]');
+    await page.type(editor, '原消息');
+    await setSingleMode('busy');
+    const uploadsBefore = rpcCount('attachment.upload');
+    await page.click('[data-testid="send-text-fallback"]');
+    const retry = '[data-testid="send-progress"][data-phase="retry"]';
+    await page.waitForSelector(retry);
+    const pending = await page.$eval(retry, element => element.textContent);
+    assert(pending.includes('原消息') && pending.includes('实例正忙'), '原待发项必须显示内容和拒绝原因');
+    assert((await messagesOf(singleImage.id)).messages.length === 0, '忙碌时核心未落库');
+    await page.type(editor, '后续草稿');
+    await setSingleMode('complete');
+    await page.locator('::-p-text(重试原消息)').click();
+    await page.waitForSelector('[data-testid="send-progress"][data-phase="completed"]');
+    await page.waitForSelector('[data-testid="attachment-not-sent"]');
+    const submissions = rpcLog.filter(entry => entry.method === 'agent.send' && entry.params.sessionId === singleImage.id);
+    assert(submissions.length === 2 && JSON.stringify(submissions[0].params) === JSON.stringify(submissions[1].params),
+      '重试必须复用原标识、原文字和附件引用');
+    assert(submissions[0].params.expectImagesSupported === false, '发送绑定已确认的文字降级');
+    assert(rpcCount('attachment.upload') === uploadsBefore + 1, '重试不得重复上传');
+    const userMessages = (await messagesOf(singleImage.id)).messages.filter(message => message.role === 'user');
+    assert(userMessages.length === 1 && userMessages[0].imagesSupportedAtSend === false, '历史只记录一次实际降级');
+    assert(await page.$eval(editor, element => element.value) === '后续草稿', '原发送完成后保留后续草稿');
+    await page.waitForSelector('[data-testid="attachment-thumbnail"]');
+    const capabilityChecks = () => rpcCount('session.imageCapability', entry => entry.params.sessionId === singleImage.id);
+    const checksBeforeSwitch = capabilityChecks();
+    await page.select('[data-testid="composer-template-select"]', 'vision');
+    await waitFor(() => capabilityChecks() > checksBeforeSwitch, '换模板后核对新模板图片能力');
+    await (await page.$('[data-testid="image-input"]')).uploadFile(tempImage);
+    await page.waitForSelector('[data-testid="pending-image"]');
+    await page.waitForSelector('[data-testid="send"]:enabled');
+    assert(await page.$('[data-testid="attachment-not-sent"]'), '换到读图模板后，原历史仍显示实际降级');
+  } finally {
+    fs.rmSync(tempImage, { force: true });
+    await page.close();
+  }
+});
+
+await run('单聊返回通用错误且回执未知，查询原标识而不发送后续草稿', async () => {
+  const page = await openPage();
+  const editor = '[data-testid="composer"]';
+  const progress = '[data-testid="send-progress"][data-phase="checking"]';
+  try {
+    await clickSession(page, '单聊-回执未知');
+    await waitForComposer(page);
+    await page.type(editor, '原提交');
+    await page.click('[data-testid="send"]');
+    await page.waitForSelector(progress);
+    await page.type(editor, '后续草稿');
+    const original = rpcLog.find(entry => entry.method === 'agent.send' && entry.params.sessionId === singleUnknown.id);
+    assert(original?.params.clientSendId && original.params.text === '原提交', '核对必须有真实的原提交标识');
+    const checks = () => rpcCount('send.status', entry =>
+      entry.params?.sessionId === singleUnknown.id && entry.params?.clientSendId === original.params.clientSendId);
+    await waitFor(() => checks() > 0, '发送异常后核对原提交');
+    const before = checks();
+    await page.locator('::-p-text(查询回执)').click();
+    await waitFor(() => checks() > before, '手动查询仍使用原标识');
+    await page.waitForSelector(progress);
+    const pending = await page.$eval(progress, node => node.textContent);
+    assert(pending.includes('原提交') && !pending.includes('重试') && !pending.includes('后续草稿'),
+      '待确认项只显示原提交与核对入口');
+    assert(await page.$eval(editor, element => element.value) === '后续草稿', '查询回执时保留后续草稿');
+    assert(rpcCount('agent.send', entry => entry.params?.sessionId === singleUnknown.id) === 1,
+      '未知回执不得触发重放或发送后续草稿');
+  } finally {
+    await page.close();
+  }
+});
+
+await run('手机重开同一会话及接收配置事件时刷新模板与图片能力，保留草稿', async () => {
+  const page = await openPage(390, 820);
+  const input = '[data-testid="composer"]';
+  const select = '[data-testid="composer-template-select"]';
+  const tempImage = path.join(os.tmpdir(), `chat-ops-catalog-${Date.now()}.png`);
+  fs.writeFileSync(tempImage, Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/2y6JAAAAAElFTkSuQmCC',
+    'base64',
+  ));
+  const editCatalog = async (query) => {
+    const response = await fetch(`${staticServer.url}__edit_catalog?${query}`);
+    assert(response.ok, '模拟另一客户端保存模板成功');
+  };
+  const verifyDraft = async () => {
+    assert(await page.$eval(input, editor => editor.value) === '继续核对这张图', '目录刷新保留原文字');
+    assert((await page.$$('[data-testid="pending-image"]')).length === 1, '目录刷新保留原图片');
+    assert(await page.$eval(select, control => control.value) === 'general', '刷新目录保留原模板选择');
+  };
+  try {
+    await clickSession(page, catalogSession.title);
+    await page.waitForSelector(select, { visible: true });
+    await page.type(input, '继续核对这张图');
+    await (await page.$('[data-testid="image-input"]')).uploadFile(tempImage);
+    await page.waitForSelector('[data-testid="send-text-fallback"]');
+    await page.click('.phone-back');
+    await page.waitForSelector('.phone-back', { hidden: true });
+
+    // Older core versions may update the catalog without sending a notification.
+    await editCatalog('name=old-core-vision&images=true');
+    await clickSession(page, catalogSession.title);
+    await page.waitForSelector(select + ' option[value="old-core-vision"]');
+    await page.waitForSelector('[data-testid="send"]:enabled');
+    await verifyDraft();
+
+    // Modern cores signal config changes proactively, while the same chat is open.
+    await editCatalog('name=workspace-vision&images=false&notify=true');
+    await page.waitForSelector(select + ' option[value="workspace-vision"]');
+    await page.waitForSelector('[data-testid="send-text-fallback"]');
+    assert((await page.$(select + ' option[value="old-core-vision"]')) === null, '刷新后移除旧目录选项');
+    await verifyDraft();
+  } finally {
+    await editCatalog('');
     fs.rmSync(tempImage, { force: true });
     await page.close();
   }

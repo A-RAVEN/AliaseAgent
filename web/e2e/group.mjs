@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import puppeteer from 'puppeteer-core';
+import { checkDraftAutoGrow } from './draftAutoGrow.mjs';
 import { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -2199,6 +2200,7 @@ await run('8.4 操作面：加两个成员、编辑覆盖层（生效可核）�
     // 本用例验的是**关闭态纯点名**（旧语义）：先把自发反应关掉，这样只有被点名的
     // 成员跑一轮、乙保持"本次运行内没发过言"（8.6 的占位断言依赖它）。
     // 开关本身的行为由 9.1 单独验。
+    await openGroupSettings(page);
     const toggleChecked = await page.$eval(
       '[data-testid="reactions-toggle"]',
       (element) => element.checked,
@@ -2211,6 +2213,7 @@ await run('8.4 操作面：加两个成员、编辑覆盖层（生效可核）�
         { timeout: 15000 },
       );
     }
+    await closeGroupSettings(page);
 
     // 编辑甲的覆盖层：只留 read_file + 追加提示词 + high。
     await clickByTestId(page, `member-edit-${memberA}`);
@@ -3558,12 +3561,14 @@ await run('2.5 反应进行中的成员指示 + 成员视图未读提示（round
 
     // ③ round_cap 同样要有未读点：用链启动闸门先切到成员视图再放行整条链。
     const updatesBefore = rpcLog.filter((entry) => entry.method === 'group.update').length;
+    await openGroupSettings(page);
     await setRoundCap(page, '1');
     await waitForRpcCount('group.update', updatesBefore + 1);
     await page.waitForFunction(
       () => document.querySelector('[data-testid="group-round-cap"]')?.value === '1',
       { timeout: 15000 },
     );
+    await closeGroupSettings(page);
     await fetch(`${staticServer.url}__gate_chain_start`);
     await page.type('[data-testid="group-input"]', '只跑一轮');
     await clickByTestId(page, 'group-send');
@@ -3604,8 +3609,30 @@ async function seedReactionGroup(title) {
   return seeded;
 }
 
+async function openGroupSettings(page) {
+  await clickByTestId(page, 'group-settings');
+  await page.waitForSelector('[data-testid="group-settings-dialog"][open]', { visible: true });
+}
+
+async function closeGroupSettings(page) {
+  await clickByTestId(page, 'group-settings-close');
+  await page.waitForSelector('[data-testid="group-settings-dialog"]', { hidden: true });
+}
+
+async function readGroupSetting(page, name) {
+  if (await page.$('[data-testid="group-settings-dialog"]')) {
+    return page.$eval(`[data-testid="${name}"]`, element => element.checked);
+  }
+  await openGroupSettings(page);
+  try {
+    return await page.$eval(`[data-testid="${name}"]`, element => element.checked);
+  } finally {
+    await closeGroupSettings(page);
+  }
+}
+
 async function toggleChecked(page) {
-  return page.$eval('[data-testid="reactions-toggle"]', (element) => element.checked);
+  return readGroupSetting(page, 'reactions-toggle');
 }
 
 async function waitForToggle(page, expected) {
@@ -3629,6 +3656,7 @@ await run('9.1 自发反应开关：新建组默认开启；点开关发出 grou
   const page = await openPage();
   try {
     await openExistingGroup(page, '反应组开关');
+    await openGroupSettings(page);
     const initial = await toggleChecked(page);
     obs('打开组时的开关初始值', initial);
     assert(initial === true, '新建组默认必须开启自发反应（开关 checked）');
@@ -3673,8 +3701,8 @@ await run('9.2 开启态不选发言人发送：speaker 缺省 + 成员分步出
     );
     obs('发言人第一项文案', firstOption);
     assert(
-      firstOption.includes('不点名'),
-      `开启态第一项应是「（不点名，仅触发反应）」，实测 ${firstOption}`,
+      firstOption === '自动选择',
+      `开启态第一项应是「自动选择」，实测 ${firstOption}`,
     );
 
     await page.type('[data-testid="group-input"]', '讲个笑话，大家评价');
@@ -3868,7 +3896,11 @@ await run('R.15 失败链显示真因：group-chain-error 可见含文本、不�
       (element) => element.textContent ?? '',
     );
     obs('group-chain-error 文案', shown);
-    assert(shown.includes(reason), `失败提示必须含真因，实测 ${shown}`);
+    assert(shown.includes('成员视图') && !shown.includes(reason), '群公开提示应引导查看成员视图');
+    await clickByTestId(page, 'group-tab-members');
+    await page.waitForFunction(text => [...document.querySelectorAll('[aria-label="成员交卷状态"] details')]
+      .some(details => details.textContent.includes(text)), { timeout: 15000 }, reason);
+    await clickByTestId(page, 'group-tab-chat');
     const chainResponse = responseLog
       .filter((entry) => entry.method === 'group.chain' && entry.result?.groupId === seeded.id)
       .at(-1);
@@ -3983,6 +4015,7 @@ await run('9.5 反应轮数上限：填 6 发 maxRounds=6，留空发 maxRounds=
   const page = await openPage();
   try {
     await openExistingGroup(page, '反应组上限');
+    await openGroupSettings(page);
     const initial = await page.$eval('[data-testid="group-round-cap"]', (element) => ({
       value: element.value,
       placeholder: element.placeholder,
@@ -4090,8 +4123,10 @@ await run('9.7 达轮数上限：round_cap 可归因提示 + 上限外的成员�
   try {
     await openExistingGroup(page, '反应组上限停');
     const beforeSet = rpcLog.filter((entry) => entry.method === 'group.update').length;
+    await openGroupSettings(page);
     await setRoundCap(page, '1');
     await waitForRpcCount('group.update', beforeSet + 1);
+    await closeGroupSettings(page);
     await page.type('[data-testid="group-input"]', '只跑一轮');
     await clickByTestId(page, 'group-send');
     await page.waitForSelector('[data-testid="round-cap-notice"]', { timeout: 15000 });
@@ -4594,6 +4629,7 @@ await run('R.2 群加载入口先判归属再自增代次（旧群续体 / 重�
 
     // ① 旧群 `onReload` 续体：`group.update` 回包延迟卡住 A 的续体，
     //    同一 event loop 里先点 A 的开关、再点 B 行。
+    await openGroupSettings(page);
     await setGroupFlags('reset=1&groupUpdateDelayMs=400&groupListDelayMs=900');
     const mark = rpcLog.length;
     await page.evaluate(() => {
@@ -6945,6 +6981,98 @@ await run('WS.3 空选中：单聊工作路径控件不渲染（节点数 0）',
   }
 });
 
+await run('群工作区布局：桌面和手机保留草稿、回复对象及 PC 目录', async () => {
+  await resetToBaseSingle('布局基础单聊');
+  await seedWorkspaceGroup('布局测试群', WORKSPACE_GROUP_NEW);
+  for (const width of [1280, 390]) {
+    const page = await openPage(width, 740);
+    try {
+      if (width === 390) await clickSessionRow(page, '布局测试群');
+      await openExistingGroup(page, '布局测试群');
+      const speakerSelect = '[data-testid="speaker-select"]';
+      await page.waitForSelector(speakerSelect, { visible: true });
+      const speaker = await page.$eval(speakerSelect, select => select.options[1].value);
+      await page.select(speakerSelect, speaker);
+      const heights = await page.evaluate(() => ({
+        speaker: document.querySelector('[data-testid="speaker-select"]').getBoundingClientRect().height,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      }));
+      assert(heights.speaker === (width === 390 ? 44 : 28), `回复对象高度 ${JSON.stringify(heights)}`);
+      assert(!heights.overflow, '群页不能横向溢出');
+      const draft = Array.from({ length: 8 }, (_, index) => `Draft line ${index + 1}`).join('\n');
+      await checkDraftAutoGrow(page, '[data-testid="group-input"]');
+      const expandHit = await page.$eval('[data-testid="group-expand-composer"]', button => {
+        const rect = button.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.dataset.testid;
+      });
+      obs(`输入区 ${width}px`, { ...heights, expandHit });
+      assert(expandHit === 'group-expand-composer', '展开输入按钮应可独立点击');
+      await clickByTestId(page, 'group-expand-composer');
+      await page.waitForFunction(() => document.querySelector('[data-testid="group-input"]')?.rows === 8,
+        { timeout: 3000 });
+      await page.focus('[data-testid="group-input"]');
+      await page.keyboard.sendCharacter(draft);
+      if (width === 390) {
+        // Simulate the available viewport only. The native keyboard is verified separately.
+        await page.evaluate(() => {
+          document.documentElement.style.setProperty('--phone-height', '325px');
+          document.documentElement.dataset.keyboardOpen = 'true';
+        });
+        await page.waitForFunction(() => document.querySelector('.chat-shell').clientHeight <= 325);
+        await clickByTestId(page, 'group-expand-composer');
+        await page.waitForFunction(() => document.querySelector('[data-testid="group-input"]').rows === 1);
+        await clickByTestId(page, 'group-expand-composer');
+        await page.waitForFunction(() => document.querySelector('[data-testid="group-input"]').rows === 8);
+        const view = await page.evaluate(() => {
+          const input = document.querySelector('[data-testid="group-input"]');
+          const send = document.querySelector('[data-testid="group-send"]').getBoundingClientRect();
+          const reply = document.querySelector('[data-testid="timeline-member-message"]').getBoundingClientRect();
+          const reading = document.querySelector('[data-testid="group-timeline"]').getBoundingClientRect();
+          return {
+            replyPixels: Math.min(reply.bottom, reading.bottom) - Math.max(reply.top, reading.top),
+            sendBottom: send.bottom,
+            editing: document.activeElement === input,
+            draftScrolls: input.scrollHeight > input.clientHeight,
+          };
+        });
+        obs('手机键盘后等效可见区', view);
+        assert(view.replyPixels >= 20 && view.sendBottom <= 325 && view.editing && view.draftScrolls,
+          '键盘后可见区必须同时保留正文、编辑行和发送按钮，并允许滚动草稿');
+        await page.evaluate(() => {
+          document.documentElement.style.setProperty('--phone-height', `${innerHeight}px`);
+          document.documentElement.dataset.keyboardOpen = 'false';
+        });
+      }
+      await openGroupSettings(page);
+      if (width === 390) {
+        const helper = await page.$eval('[data-testid="group-owner-meaning"]', text => {
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const lines = [...range.getClientRects()];
+          return { lineCount: lines.length, clipped: lines.some(rect => rect.right > text.getBoundingClientRect().right + 1) };
+        });
+        assert(helper.lineCount > 1 && !helper.clipped, '窄屏群设置中的群主说明应换行，且不可被截断');
+      }
+      await closeGroupSettings(page);
+      if (width === 390) await clickByTestId(page, 'phone-group-details');
+      const workspace = await page.$eval('[data-testid="group-workspace"]', card => ({
+        heading: card.querySelector('h2').textContent.trim(),
+        summary: card.querySelector('summary').textContent.trim(),
+      }));
+      assert(workspace.heading.includes('PC') && workspace.summary.includes('beta'), 'PC 目录应显示末级目录');
+      await clickByTestId(page, 'group-workspace-path');
+      assert(await page.$eval('[data-testid="group-workspace-path"]', summary =>
+        summary.parentElement.open && summary.nextElementSibling.textContent === summary.title), '应能展开完整路径');
+      if (width === 390) await clickByTestId(page, 'group-members-close');
+      await clickByTestId(page, 'group-expand-composer');
+      assert(await page.$eval('[data-testid="group-input"]', input => input.value) === draft, '返回后应保留八行草稿');
+      assert(await page.$eval(speakerSelect, select => select.value) === speaker, '返回后应保留指定的回复者');
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 await run('WS.4 群右栏「群工作路径」：在成员名单之上 + 切换 payload + 刷新不丢 + 只装工作路径', async () => {
   await resetToBaseSingle('WS4 基础单聊');
   const seeded = await seedWorkspaceGroup('WS4 工作区组', LONG_WORKSPACE);
@@ -6969,7 +7097,12 @@ await run('WS.4 群右栏「群工作路径」：在成员名单之上 + 切换 
       };
     });
     obs('群工作路径栏几何与显示', layout);
-    assert(layout.path === LONG_WORKSPACE, `群路径必须逐字显示，实测「${layout.path}」`);
+    assert(layout.path.includes('C:'), `长路径摘要应保留盘符，实测「${layout.path}」`);
+    await clickByTestId(page, 'group-workspace-path');
+    const expanded = await page.$eval('[data-testid="group-workspace-path"]', summary => ({
+      open: summary.parentElement.open, full: summary.nextElementSibling.textContent,
+    }));
+    assert(expanded.open && expanded.full === LONG_WORKSPACE, '展开应逐字显示 PC 上的完整目录');
     assert(layout.title === LONG_WORKSPACE, `群路径 title 必须是全文，实测「${layout.title}」`);
     assert(layout.cardTop < layout.listTop, '「群工作路径」栏必须在成员名单之上');
     assert(layout.insideAside, '该栏必须在 id=group-members 的右栏内');
@@ -7053,7 +7186,7 @@ await run('WS.4 群右栏「群工作路径」：在成员名单之上 + 切换 
     );
     await page.waitForFunction(
       (expected) =>
-        document.querySelector('[data-testid="group-workspace-path"]')?.textContent === expected,
+        document.querySelector('[data-testid="group-workspace-path"]')?.title === expected,
       { timeout: 15000 },
       WORKSPACE_GROUP_NEW,
     );
@@ -7099,7 +7232,7 @@ await run('WS.5 群工作路径：选择框内失败可归因；链运行中「�
     await page.waitForSelector('[data-testid="folder-picker-error"]', { timeout: 15000 });
     const failure = await page.evaluate(() => ({
       error: document.querySelector('[data-testid="folder-picker-error"]')?.textContent ?? '',
-      path: document.querySelector('[data-testid="group-workspace-path"]')?.textContent ?? '',
+      path: document.querySelector('[data-testid="group-workspace-path"]')?.title ?? '',
       open: document.querySelector('[data-testid="folder-picker"]') !== null,
     }));
     obs('群保存失败后', failure);
@@ -7631,7 +7764,7 @@ await run('WS.9 可编辑地址栏：值与当前文件夹同步；合法路径�
 // ---------------------------------------------------------------------------
 
 async function parallelToggleChecked(page) {
-  return page.$eval('[data-testid="parallel-toggle"]', (element) => element.checked);
+  return readGroupSetting(page, 'parallel-toggle');
 }
 
 async function waitForParallelToggle(page, expected) {
@@ -7788,6 +7921,7 @@ await run('10.2 「并行反应」开关：渲染、group.update 保存、刷新
   const page = await openPage();
   try {
     await openExistingGroup(page, '并行开关组');
+    await openGroupSettings(page);
     assert(
       (await parallelToggleChecked(page)) === true,
       '新建组默认必须开启并行反应',
@@ -7821,12 +7955,14 @@ await run('10.2 「并行反应」开关：渲染、group.update 保存、刷新
     await page.waitForSelector('[data-testid="session-list"]', { timeout: 15000 });
     await clickSessionRow(page, '并行开关组');
     await page.waitForSelector('[data-testid="group-view"]', { timeout: 15000 });
+    await openGroupSettings(page);
     await waitForParallelToggle(page, false);
     obs('刷新后的并行开关', await parallelToggleChecked(page));
 
     // 链运行中：开关必须禁用（中途改会让链的语义不可解释）。
     await clickByTestId(page, 'parallel-toggle');
     await waitForParallelToggle(page, true);
+    await closeGroupSettings(page);
     await page.type('[data-testid="group-input"]', '#parallel-hold 链中禁用');
     await clickByTestId(page, 'group-send');
     await page.waitForFunction(
@@ -7836,12 +7972,14 @@ await run('10.2 「并行反应」开关：渲染、group.update 保存、刷新
         ).length >= 1,
       { timeout: 15000 },
     );
+    await openGroupSettings(page);
     const disabled = await page.$eval(
       '[data-testid="parallel-toggle"]',
       (element) => element.disabled,
     );
     obs('链运行中并行开关 disabled', disabled);
     assert(disabled === true, '链运行中「并行反应」开关必须禁用');
+    await closeGroupSettings(page);
     await fetch(`${staticServer.url}__release_send`).catch(() => {});
     try {
       await page.waitForFunction(

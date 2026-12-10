@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { checkDraftAutoGrow } from './draftAutoGrow.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -1039,35 +1040,56 @@ const PIXEL_DATA_URL =
   'data:image/png;base64,' +
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/2y6JAAAAAElFTkSuQmCC';
 
-await run('手机软键盘：展开长提示词后依然能输入和发送，桌面完整展开', async () => {
+await run('手机软键盘：查看长提示词后返回原稿，桌面展开编辑并查看详情', async () => {
   const page = await openPage({
     savedPromptFixture: true,
     sessions: [
       { id: 's-1', title: '提示词与软键盘', agentType: 'general', parentSessionId: null, createdAt: 1, updatedAt: 1 },
     ],
-    messages: [],
+    messages: [{ id: 'previous', role: 'assistant', content: '上一条回复正文' }],
     templates: ['general'],
   }, 360, 760);
   try {
-    await page.locator('::-p-xpath(//summary[normalize-space(.)="已保存的提示词"])').click();
-    await page.waitForFunction(() => document.querySelectorAll('.single-chat-info ol pre').length === 4);
     const input = '[data-testid="composer"]';
     const send = '[data-testid="send"]';
-    await page.locator(input).fill('键盘可见时发出');
+    const openPrompt = 'button[aria-label="已保存的提示词"]';
+    const prompt = 'section[aria-label="已保存的提示词"]';
+    const longDraft = Array.from({ length: 8 }, (_, i) => `键盘可见时发出 第${i + 1}行`).join('\n');
+    await checkDraftAutoGrow(page, input);
+    await page.locator(input).fill(longDraft);
     await page.evaluate(() => {
       document.documentElement.style.setProperty('--phone-height', '300px');
       document.documentElement.dataset.keyboardOpen = 'true';
     });
+    await page.locator(openPrompt).click();
+    await page.waitForFunction(selector => document.querySelectorAll(selector + ' ol pre').length === 4, {}, prompt);
+    const promptScroll = await page.$eval(prompt, panel => {
+      panel.scrollTop = 80;
+      return panel.scrollTop;
+    });
+    assert(promptScroll > 0, '短视口里的提示词详情可独立滚动');
+    await page.evaluate(() => dispatchEvent(new Event('aliasagent:back', { cancelable: true })));
+    await page.waitForSelector(prompt, { hidden: true });
+    assert(await page.$eval(input, node => node.value) === longDraft, '返回提示词详情后必须保留八行原稿');
     const bounds = await page.evaluate((input, send) => {
-      const header = document.querySelector('.single-chat-info');
       const messages = document.querySelector('[data-testid="message-list"]').getBoundingClientRect();
-      const draft = document.querySelector(input).getBoundingClientRect();
+      const editor = document.querySelector(input);
+      const draft = editor.getBoundingClientRect();
       const button = document.querySelector(send);
       const submit = button.getBoundingClientRect();
       const hit = document.elementFromPoint(submit.left + submit.width / 2, submit.top + submit.height / 2);
-      header.scrollTop = 80;
+      const previous = document.querySelector('[data-testid="assistant-message"]').getBoundingClientRect();
+      const select = document.querySelector('[data-testid="composer-template-select"]').getBoundingClientRect();
+      editor.scrollTop = editor.scrollHeight;
       return {
-        headerScroll: header.scrollTop,
+        previousVisible: Math.min(messages.bottom, previous.bottom) - Math.max(messages.top, previous.top),
+        draftScroll: editor.scrollTop,
+        horizontalOverflow: document.documentElement.scrollWidth - innerWidth,
+        selectWidth: select.width,
+        selectHeight: select.height,
+        selectTop: select.top,
+        selectRight: select.right,
+        sendLeft: submit.left,
         historyHeight: messages.height,
         historyBottom: messages.bottom,
         draftTop: draft.top,
@@ -1079,21 +1101,31 @@ await run('手机软键盘：展开长提示词后依然能输入和发送，桌
       };
     }, input, send);
     obs('短视口提示词/历史/发送区域', bounds);
-    assert(bounds.headerScroll > 0 && bounds.historyHeight >= 24, '提示词区可单独滚动且历史保留可读高度');
-    assert(bounds.historyBottom <= bounds.draftTop, '空历史不应覆盖文本框');
-    assert(bounds.sendHeight >= 32 && bounds.sendHit, '发送按钮应完整显示并可点击');
+    assert(bounds.historyHeight >= 24 && bounds.previousVisible >= 20, '上一条回复保留至少一行可读正文');
+    assert(bounds.draftScroll > 0 && bounds.horizontalOverflow === 0, '长原稿可独立滚动，页面无横向溢出');
+    assert(bounds.historyBottom <= bounds.draftTop, '历史不应覆盖文本框');
+    assert(bounds.sendHeight >= 44 && bounds.sendHit, '发送按钮应完整显示并可点击');
+    assert(bounds.selectHeight >= 44 && bounds.selectWidth >= 44 &&
+      bounds.selectTop >= bounds.draftBottom && bounds.selectRight < bounds.sendLeft, '模板触控区至少 44×44 且与输入和发送分开');
     assert(Math.max(bounds.sendBottom, bounds.draftBottom) <= bounds.viewportBottom, '输入与发送不能落到键盘后方');
     await page.locator(send).click();
-    await page.waitForFunction(() => window.__harness.calls().includes('agent.send:键盘可见时发出:0'));
+    await page.waitForFunction(text => window.__harness.calls().includes(`agent.send:${text}:0`), {}, longDraft);
 
     await page.setViewport({ width: 1100, height: 900 });
-    const desktop = await page.$eval('.single-chat-info', header => ({
-      maxHeight: getComputedStyle(header).maxHeight,
-      scrollHeight: header.scrollHeight,
-      clientHeight: header.clientHeight,
+    await page.locator('::-p-text(展开编辑器)').click();
+    await page.locator(input).fill(longDraft);
+    assert(await page.$eval(input, editor => editor.rows) === 8, '桌面展开后编辑器容纳八行');
+    await page.locator(openPrompt).click();
+    await page.waitForFunction(selector => document.querySelectorAll(selector + ' ol pre').length === 4, {}, prompt);
+    const desktop = await page.$eval(prompt, panel => ({
+      scrollHeight: panel.scrollHeight,
+      clientHeight: panel.clientHeight,
     }));
-    obs('桌面提示词区', desktop);
-    assert(desktop.maxHeight === 'none' && desktop.scrollHeight <= desktop.clientHeight + 1, '桌面展开内容不裁剪');
+    obs('桌面提示词详情', desktop);
+    assert(desktop.scrollHeight <= desktop.clientHeight + 1, '桌面详情完整可读');
+    await page.locator('::-p-text(返回聊天)').click();
+    await page.locator('::-p-text(收起编辑器)').click();
+    assert(await page.$eval(input, editor => editor.value) === longDraft, '收起编辑器后保留八行原稿');
   } finally {
     await page.close();
   }
@@ -1245,6 +1277,7 @@ const ringScenario = {
 await run('占用环：三瓣比例 + 超窗口整圈钳制（超出不画、tokens 保留）', async () => {
   const page = await openPage(ringScenario);
   try {
+    await page.click('[data-testid="context-button"]');
     await page.waitForSelector('[data-testid="context-ring"]', { timeout: 15000 });
     const svgBox = await page.$eval('[data-testid="context-ring"]', (node) => {
       const rect = node.getBoundingClientRect();
@@ -1297,6 +1330,7 @@ await run('占用环：三瓣比例 + 超窗口整圈钳制（超出不画、tok
 await run('真实上下文视图：显示 system/messages/tools 原始 JSON 且可复制', async () => {
   const page = await openPage(ringScenario);
   try {
+    await page.click('[data-testid="context-button"]');
     await page.waitForSelector('[data-testid="toggle-real-context"]', { timeout: 15000 });
     assert(
       (await page.$('[data-testid="real-context"]')) === null,
@@ -1343,6 +1377,7 @@ await run('快照没有 breakdown：显式提示不渲染环（不静默当成 0
     },
   });
   try {
+    await page.click('[data-testid="context-button"]');
     await page.waitForSelector('[data-testid="no-breakdown"]', { timeout: 15000 });
     assert((await page.$('[data-testid="context-ring"]')) === null, '没有拆解时不得渲染环');
   } finally {

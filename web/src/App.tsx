@@ -79,6 +79,7 @@ import {
   type SnapshotEventData,
   type TemplateListResult,
   type TemplateSummary,
+  RpcNotSentError,
 } from './protocol';
 import { layoutConfig } from './tokens';
 import { workspaceDirsParams, type WorkspaceDirsResult } from './workspace/picker';
@@ -114,14 +115,14 @@ function createChatStorage(client: RpcClient, scope: string | undefined, isVerif
   const request = <T,>(method: string, params?: Record<string, unknown>): Promise<T> =>
     isVerified()
       ? client.request<T>(method, params)
-      : Promise.reject(new Error('WebSocket 未连接'));
+      : Promise.reject(new RpcNotSentError('WebSocket 未连接'));
   return {
     scope,
     request,
     sends: new SendTracker(request, scope && `aliasagent:pending-sends:${scope}`),
     singleDrafts: new DraftStore<Draft>(scope ? {
       key: `aliasagent:single-drafts:${scope}`,
-      snapshot: (draft) => draft.input ? { input: draft.input, images: [], attachError: null } : undefined,
+      snapshot: (draft) => draft.input || draft.images.length ? { ...draft, attachError: null } : undefined,
     } : undefined),
     groupDrafts: new DraftStore<GroupComposerDraft>(scope ? {
       key: `aliasagent:group-drafts:${scope}`,
@@ -184,9 +185,14 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [templates, setTemplates] = useState<string[]>([]);
+  const templateRequest = useRef(0);
+  const [capabilityRevision, refreshCapability] = useState(0);
   const [switchFailure, setSwitchFailure] = useState<AgentSwitchFailure | null>(null);
   const [attachmentDataUrls, setAttachmentDataUrls] = useState<Record<string, string | null>>({});
-  const [imagesSupported, setImagesSupported] = useState<boolean | null>(null);
+  const [imageCapability, setImageCapability] = useState<{
+    sessionId: string; templateName: string; supported: boolean;
+  } | null>(null);
+  const capabilityRequest = useRef(0);
   // 用户资料与模板摘要（change `chat-bubbles-avatars`）：头像路径从这两处来。
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -215,6 +221,7 @@ export default function App() {
     phoneNavigation.open({
       name: 'chat',
       enter: () => {
+        refreshChatConfiguration();
         if (currentSessionIdRef.current !== session.id) void activateSession(session);
       },
     }, configured);
@@ -292,11 +299,18 @@ export default function App() {
     send.method === 'agent.send' && ['sending', 'accepted'].includes(send.phase));
   const progressMessages = mode === 'group' ? groupMessages : view.messages;
   highWater.current = { sessionId: currentSessionId, seq: newestPersistedSeq(progressMessages) };
-  const sendProgress = <SendProgress tracker={sendTracker} sends={sessionSends}
+  const messageSeqs = new Set(progressMessages.flatMap((message) =>
+    typeof message.seq === 'number' ? [message.seq] : []));
+  const renderSendProgress = (sends: typeof sessionSends) => <SendProgress tracker={sendTracker} sends={sends}
     chain={mode === 'group' ? groupChain : null}
     online={status === 'open'}
-    messageSeqs={new Set(progressMessages.flatMap((message) =>
-      typeof message.seq === 'number' ? [message.seq] : []))} />;
+    messageSeqs={messageSeqs} />;
+  const sendProgress = renderSendProgress(sessionSends.filter((send) =>
+    send.userSeq == null || (!messageSeqs.has(send.userSeq) && !sendIsTerminal(send))));
+  const sendProgressForMessage = (seq: number) => {
+    const sends = sessionSends.filter((send) => send.userSeq === seq);
+    return sends.length > 0 ? renderSendProgress(sends) : null;
+  };
   const stopping =
     currentSessionId !== null && stoppingSessionIds.includes(currentSessionId);
   const cancelled =
@@ -321,26 +335,26 @@ export default function App() {
     }
   }, [client]);
 
-  /** 当前模板是否声明 image 模态（决定「图片未发送」提示行；未知时不乱提示）。 */
-  const loadImagesSupported = useCallback(
-    async (agentType: string | null) => {
-      if (!agentType) {
-        setImagesSupported(null);
-        return;
+  const imagesSupported = status === 'open' && imageCapability &&
+    imageCapability.sessionId === currentSessionId && imageCapability.templateName === currentAgentType
+      ? imageCapability.supported : null;
+  const loadImagesSupported = useCallback(async () => {
+    const request = ++capabilityRequest.current;
+    setImageCapability(null);
+    if (status !== 'open' || !currentSessionId || !currentAgentType || mode !== 'chat') return;
+    try {
+      const capability = await client.request<{ templateName: string; imagesSupported: boolean }>(
+        'session.imageCapability', { sessionId: currentSessionId },
+      );
+      if (request === capabilityRequest.current && capability.templateName === currentAgentType &&
+          typeof capability.imagesSupported === 'boolean') {
+        setImageCapability({ sessionId: currentSessionId, templateName: currentAgentType,
+          supported: capability.imagesSupported });
       }
-      try {
-        const result = await client.request<ConfigGetResult>('config.get');
-        const raw = result.agentTypes[agentType]?.input_modalities;
-        const modalities = Array.isArray(raw)
-          ? raw.filter((value): value is string => typeof value === 'string')
-          : [];
-        setImagesSupported(modalities.includes('image'));
-      } catch {
-        setImagesSupported(null);
-      }
-    },
-    [client],
-  );
+    } catch {
+      // The composer keeps the pending attachment and offers a capability refresh.
+    }
+  }, [client, currentAgentType, currentSessionId, mode, status]);
 
   /** 历史附件：逐条 `attachment.read` 取字节（文件丢失记为 null ⇒ 显示「图片已丢失」）。 */
   const resolveAttachments = useCallback(
@@ -366,18 +380,30 @@ export default function App() {
 
   /** 模板名列表（会话侧栏的切换下拉用）；核心没提供 `template.list` 时明确提示。 */
   const loadTemplates = useCallback(async (preserveOnError = false) => {
+    const request = ++templateRequest.current;
+    const scope = verifiedStorage.current;
+    const isCurrent = () => request === templateRequest.current && scope === verifiedStorage.current;
     try {
       const result = await client.request<TemplateListResult>('template.list');
+      if (!isCurrent()) return;
       setTemplates(result.templates.map((template) => template.name));
       // 模板摘要留着建"模板 → 上传头像路径"映射（design D2：头像数据来源不改 RPC）。
       setTemplateSummaries(result.templates);
     } catch (templateError: unknown) {
-      if (preserveOnError) return;
+      if (!isCurrent() || preserveOnError) return;
       setTemplates([]);
       setTemplateSummaries([]);
       setNotice(`模板列表不可用：${errorText(templateError)}`);
     }
   }, [client]);
+
+  const refreshChatConfiguration = useCallback(() => {
+    if (!verifiedStorage.current) return;
+    void loadTemplates(true);
+    capabilityRequest.current++;
+    setImageCapability(null);
+    refreshCapability((revision) => revision + 1);
+  }, [loadTemplates]);
 
   /**
    * 用户资料（`config.get` 的 `profile`）。
@@ -793,6 +819,10 @@ export default function App() {
 
   const onEvent = useCallback((event: AgentEvent) => {
     const data = event.data ?? {};
+    if (event.type === 'config.changed') {
+      refreshChatConfiguration();
+      return;
+    }
     if (event.type === 'user.message' || event.type === 'turn.completed' ||
         event.type === 'turn.failed' || (event.type === 'agent.streaming' && !data.streaming)) {
       void verifiedStorage.current?.sends.reconcile();
@@ -909,7 +939,7 @@ export default function App() {
         // 未消费的事件（元数据等）忽略；事件本身仍在通道里可见。
         break;
     }
-  }, [reloadSessions, activateSession, loadGroup]);
+  }, [reloadSessions, activateSession, loadGroup, refreshChatConfiguration]);
 
   /**
    * 重连成功后补状态（design D12）：重拉会话列表 + 尾锚页，并按 id 合并进现有消息
@@ -996,6 +1026,7 @@ export default function App() {
       setStatus('open');
       void next.sends.reconcile();
       if (initializedStorage.current === next) {
+        refreshChatConfiguration();
         await refreshAfterReconnect();
         return;
       }
@@ -1018,6 +1049,7 @@ export default function App() {
     };
     const offStatus = client.onStatus((nextStatus) => {
       const generation = ++connectionGeneration;
+      templateRequest.current++;
       verifiedStorage.current = null;
       if (nextStatus !== 'open') {
         setStatus(nextStatus);
@@ -1047,17 +1079,20 @@ export default function App() {
       offEvent();
       client.close();
     };
-  }, [activateSession, client, loadSessions, loadTemplates, loadProfile, checkConfig, onEvent, refreshAfterReconnect]);
+  }, [activateSession, client, loadSessions, loadTemplates, loadProfile, checkConfig, onEvent, refreshAfterReconnect, refreshChatConfiguration]);
 
   const selectSession = async (sessionId: string) => {
     const selected = sessions.find((session) => session.id === sessionId) ?? null;
     if (!selected) return;
     setPanel(null);
     if (phoneNavigation.phone) openPhoneChat(selected);
-    else await activateSession(selected);
+    else {
+      refreshChatConfiguration();
+      await activateSession(selected);
+    }
   };
 
-  const send = (text: string, images: PendingImage[] = []): Promise<SendOutcome> => {
+  const send = (text: string, images: PendingImage[] = [], expectImagesSupported?: boolean): Promise<SendOutcome> => {
     if (creatingSessionRef.current) {
       return Promise.resolve({
         ok: false,
@@ -1110,20 +1145,13 @@ export default function App() {
     setError(null);
     setNotice(null);
 
-    return sendTracker.submit('agent.send', sessionId, { sessionId, text, attachments: [] },
-      images.length === 0 ? undefined : async () => {
-        const attachments: string[] = [];
-        for (const image of images) {
-          const uploaded = await storage.request<{ path: string }>('attachment.upload', {
-            filename: image.name,
-            base64: image.base64,
-          });
-          attachments.push(uploaded.path);
-          requestedAttachments.current.add(uploaded.path);
-          setAttachmentDataUrls((previous) => ({ ...previous, [uploaded.path]: image.dataUrl }));
-        }
-        return { attachments };
-      }).then<SendOutcome, SendOutcome>(() => ({ ok: true }), (error: unknown) => {
+    return sendTracker.submit('agent.send', sessionId, { sessionId, text, attachments: [],
+      ...(images.length && expectImagesSupported !== undefined ? { expectImagesSupported } : {}),
+    },
+      images.length === 0 ? undefined : images.map((image) => ({
+        filename: image.name,
+        base64: image.base64,
+      }))).then<SendOutcome, SendOutcome>(() => ({ ok: true }), (error: unknown) => {
         const failure = parseSendFailure(errorText(error), currentAgentType);
         setSendFailures((previous) => ({ ...previous, [sessionId]: failure }));
         return { ok: false, failure };
@@ -1223,7 +1251,7 @@ export default function App() {
     if (status !== 'open') return;
     const refreshLists = () => {
       void reloadSessions().catch(() => undefined);
-      void loadTemplates(true);
+      refreshChatConfiguration();
     };
     window.addEventListener('focus', refreshLists);
     // A desktop core may serve updated web assets before its next restart.
@@ -1236,7 +1264,7 @@ export default function App() {
       window.clearInterval(timer);
       window.removeEventListener('focus', refreshLists);
     };
-  }, [status, reloadSessions, loadTemplates]);
+  }, [status, reloadSessions, refreshChatConfiguration]);
 
   const createSession = async (params: Record<string, unknown> = {}, configured = false) => {
     if (creatingSessionRef.current) return false;
@@ -1416,8 +1444,9 @@ export default function App() {
 
   // 图片模态（决定「图片未发送」提示）随当前模板变化重查；附件字节随消息补取。
   useEffect(() => {
-    void loadImagesSupported(currentAgentType);
-  }, [currentAgentType, loadImagesSupported]);
+    void loadImagesSupported();
+    return () => { capabilityRequest.current++; };
+  }, [loadImagesSupported, capabilityRevision]);
 
   useEffect(() => {
     const paths: string[] = [];
@@ -1552,7 +1581,7 @@ export default function App() {
             onClose={closePanel}
             onChanged={() => {
               void loadTemplates();
-              void loadImagesSupported(currentAgentType);
+              void loadImagesSupported();
             }}
           />
         ) : panel === 'templates' ? (
@@ -1564,7 +1593,7 @@ export default function App() {
             onResolveAvatar={(paths) => void resolveAttachments(paths)}
             onChanged={() => {
               void loadTemplates();
-              void loadImagesSupported(currentAgentType);
+              void loadImagesSupported();
               // 模板改完后旧失败（缺工具 / 发送被拒）不再代表当前环境。
               setSendFailures({});
             }}
@@ -1580,8 +1609,9 @@ export default function App() {
             client={client}
             draftStore={groupDrafts}
             sendTracker={sendTracker}
-            sendBlocked={blockedSend || status !== 'open'}
+            sendBlocked={status !== 'open'}
             sendProgress={sendProgress}
+            sendProgressForMessage={sendProgressForMessage}
             group={groupSummary}
             members={groupSummary.members}
             timeline={groupSplit.timeline}
@@ -1633,7 +1663,7 @@ export default function App() {
           status={status}
           sessionTitle={currentSession?.title ?? null}
           savedPrompt={mode === 'chat' && currentSessionId !== null
-            ? <SavedPrompt key={currentSessionId} client={client} sessionId={currentSessionId} />
+            ? <SavedPrompt inline key={currentSessionId} client={client} sessionId={currentSessionId} />
             : null}
           sessionSelected={mode === 'chat'}
           composerDisabled={creatingSession}
@@ -1648,6 +1678,7 @@ export default function App() {
           metering={metering}
           onSend={send}
           sendProgress={sendProgress}
+          sendProgressForMessage={sendProgressForMessage}
           sendBlocked={blockedSend}
           draftStore={singleDrafts}
           sessionId={currentSessionId}
@@ -1669,6 +1700,7 @@ export default function App() {
           switchFailure={switchFailure}
           attachments={attachmentDataUrls}
           imagesSupported={imagesSupported}
+          onRefreshImageCapability={loadImagesSupported}
           userAvatar={userAvatar}
           agentAvatar={agentAvatar}
           // 工作路径（change `custom-workspace` D8）：路径来自 session.list 的

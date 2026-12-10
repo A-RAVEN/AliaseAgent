@@ -836,7 +836,7 @@ function Harness({ scenario }: { scenario: HarnessScenario }) {
         sessionTitle={currentSession?.title ?? null}
         sessionSelected={currentSession !== null}
         savedPrompt={scenario.savedPromptFixture && currentSession
-          ? <SavedPrompt client={client} sessionId={currentSession.id} /> : null}
+          ? <SavedPrompt inline client={client} sessionId={currentSession.id} /> : null}
         view={view}
         hasEarlier={hasEarlier}
         loadingEarlier={loadingEarlier}

@@ -213,6 +213,10 @@ try {
   await page.locator('[data-testid=phone-group-details]').click();
   const owner = '[data-testid=group-owner-select]';
   const workspace = '[data-testid=group-workspace-path]';
+  const settings = '[data-testid=group-settings]';
+  const closeSettings = '[data-testid=group-settings-close]';
+  await page.locator(settings).click();
+  await pc.locator(settings).click();
   await page.waitForSelector(owner,{visible:true});
   await page.select(owner,member);
   await pc.waitForFunction((selector,id)=>document.querySelector(selector)?.value===id,{},owner,member);
@@ -224,6 +228,8 @@ try {
   }
   await pc.select(owner,'');
   await page.waitForFunction(selector=>document.querySelector(selector)?.value==='',{},owner);
+  await pc.locator(closeSettings).click();
+  await page.locator(closeSettings).click();
   const project = path.join(root,'group-project');
   await page.locator('[data-testid=group-workspace-edit]').click();
   await page.locator('[data-testid=folder-picker-entry][data-name=group-project]').click();

@@ -1,3 +1,5 @@
+import './GroupView.css';
+import { ChatDraftInput } from '../components/ChatDraftInput';
 import { PanelSeparator } from '../components/PanelSeparator';
 // 群视图（change `agent-group-chat` 任务 8.3~8.7；change `group-chat-layout` 2.1~2.5 布局重构）。
 //
@@ -11,7 +13,7 @@ import { PanelSeparator } from '../components/PanelSeparator';
 import { ReferencePreview } from '../components/ReferencePreview';
 import { usePhonePages, useReadingState } from '../layout/phoneNavigation';
 import { ChatMarkdown } from '../components/ChatMarkdown';
-import { AddMemberDialog, AnnouncementEditor, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
+import { AddMemberDialog, AnnouncementEditor, GroupSettingsDialog, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
 import { SavedPrompt } from '../components/PromptLibrary';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Settings } from 'lucide-react';
@@ -71,7 +73,7 @@ import { MessageBubble } from '../components/MessageBubble';
 import { PublicImageMessage } from '../components/GeneratedImage';
 import { RealContextView } from '../components/RealContextView';
 import { avatarSizes } from '../tokens';
-import { workspaceLabel } from '../workspace/model';
+import { workspaceLabel, workspaceSummary } from '../workspace/model';
 import {
   pickerStartPath,
   workspaceDirsParams,
@@ -110,6 +112,7 @@ export interface GroupViewProps {
   sendTracker?: SendTracker;
   sendBlocked?: boolean;
   sendProgress?: React.ReactNode;
+  sendProgressForMessage?: (seq: number) => React.ReactNode;
   draftStore?: DraftStore<GroupComposerDraft>;
   templateSummaries?: import('../protocol').TemplateSummary[];
   client: CoreClient;
@@ -180,6 +183,7 @@ export function GroupView({
   sendTracker,
   sendBlocked = false,
   sendProgress,
+  sendProgressForMessage,
   draftStore,
   onReadMember,
   onReloadMemberSnapshot,
@@ -196,13 +200,17 @@ export function GroupView({
     follow: true,
     members: new Map<string | null, number>(),
     detailsOffset: 0,
+    composerExpanded: false,
     groups: {} as Record<string, boolean>,
     tools: {} as Record<string, boolean>,
     activities: {} as Record<string, boolean>,
   }));
-  const [editor, setEditor] = useState<'member' | 'announcement' | null>(null);
+  const [composerExpanded, setComposerExpanded] = useState(reading.composerExpanded);
+  const draftInput = useRef<HTMLTextAreaElement>(null);
+  const [speakerError, setSpeakerError] = useState<string | null>(null);
+  const [editor, setEditor] = useState<'member' | 'announcement' | 'settings' | null>(null);
   const editorTrigger = useRef<HTMLElement | null>(null);
-  function openEditor(kind: 'member' | 'announcement', trigger: HTMLElement) {
+  function openEditor(kind: 'member' | 'announcement' | 'settings', trigger: HTMLElement) {
     editorTrigger.current = trigger;
     if (phone) navigation.open({ name: 'group-editor', enter: () => setEditor(kind), leave: dismissEditor });
     else setEditor(kind);
@@ -310,8 +318,7 @@ export function GroupView({
   const memberViewScrollRef = useRef(0);
   const membersScrollRef = useRef(reading.detailsOffset);
 
-  const correctionTail = chain?.steps.filter(step => step.reasonCode === 'protocol_corrections_exhausted')
-    .map(step => [step.stepId, step.attemptId, step.resolution]);
+  const correctionTail = chain?.steps.map(step => [step.memberId, step.stepId, step.attemptId, step.status, step.resolution]);
   const timelineTail = publicRows.length || correctionTail?.length
     ? JSON.stringify([publicRows.at(-1)?.key, correctionTail ?? []]) : undefined;
   useLayoutEffect(() => {
@@ -329,6 +336,12 @@ export function GroupView({
   }, [phone, timelineTail]);
 
   const activeMembers = members.filter((member) => member.removedAt === null);
+  const activeSpeaker = activeMembers.some(member => member.id === speaker) ? speaker : '';
+  const owner = activeMembers.find(member => member.id === group.ownerMemberId);
+  const autoReplyMeaning = !activeMembers.length ? '先添加群成员'
+    : !group.reactionsEnabled ? '自发反应已关闭，请选择成员或在正文中 @ 成员'
+    : owner ? `由群主 ${owner.name} 编排，可能无人回复`
+    : '由成员自行决定是否回复';
   const chainRunning = chainIsRunning({
     busy: group.busy,
     chainStatus: chain?.status ?? null,
@@ -428,13 +441,15 @@ export function GroupView({
     const allFailuresShown = failedSteps.length > 0 &&
       failedSteps.every(step => step.reasonCode === 'protocol_corrections_exhausted');
     if (chain?.status === 'failed' && chain.error && !allFailuresShown) {
-      setChainError(chain.error);
+      setChainError(failedSteps.length
+        ? '有成员未完成回复，可在成员视图查看原因'
+        : chain.error);
       return;
     }
     const ownerFailure = chain?.steps.find((step) =>
       step.status === 'failed' && step.error?.includes('群主工具同步失败'));
     setChainError(ownerFailure
-      ? `${members.find((member) => member.id === ownerFailure.memberId)?.name ?? '群主'} · group_route：${ownerFailure.error}`
+      ? `${members.find((member) => member.id === ownerFailure.memberId)?.name ?? '群主'} · group_route：工具同步${ownerFailure.error?.includes('超时') ? '超时' : '失败'}`
       : null);
   }, [chain, members]);
 
@@ -478,6 +493,7 @@ export function GroupView({
       onError(parsed.error);
       return;
     }
+    if (parsed.value === group.maxRounds || chainRunning) return;
     setSavingRoundCap(true);
     try {
       await client.request('group.update', {
@@ -620,13 +636,12 @@ export function GroupView({
 
   const send = async () => {
     // 防重入：Enter 与「发送」按钮可能在同一批事件里各触发一次。
-    if (sendingRef.current || sendBlocked || sendTracker?.getSnapshot().some((entry) =>
-      entry.sessionId === group.id && ['sending', 'checking', 'retry'].includes(entry.phase))) return;
+    if (sendingRef.current || sendBlocked) return;
     // 本地校验按开关分流（design D10）：开启态发言人可选（空 + 有文本 = 纯触发）；
     // 关闭态含 `@` 允许空发言人（有效性由核心裁决，前端不复制 mention 解析规则）。
     const snapshot = draft;
     const error = validateSpeaker({
-      speaker: speaker.length > 0 ? speaker : null,
+      speaker: activeSpeaker || null,
       text: snapshot,
       viewMessages: [],
       reactionsEnabled: group.reactionsEnabled,
@@ -634,9 +649,10 @@ export function GroupView({
     // 选了发言人且不带文本时的两个退化前置门由核心裁决（本地没有该成员视图，
     // 不能凭空调 viewMessages 之外的判断）；这里只拦截"必填项缺失"。
     if (error && (error.code === 'no_speaker' || error.code === 'no_trigger')) {
-      onError(error.message);
+      setSpeakerError(error.message);
       return;
     }
+    setSpeakerError(null);
     if (activeMembers.length === 0) {
       onError('群里还没有成员：先添加第一位成员再发送');
       return;
@@ -652,10 +668,14 @@ export function GroupView({
         groupId: group.id,
         text: snapshot,
       };
-      if (speaker.length > 0) params.speaker = speaker;
+      if (activeSpeaker) params.speaker = activeSpeaker;
       if (sendTracker) {
         const submission = sendTracker.submit('group.send', group.id, params);
         setDraft('');
+        queueMicrotask(() => {
+          sendingRef.current = false;
+          setSending(false);
+        });
         await submission;
       } else {
         await client.request('group.send', params);
@@ -664,14 +684,12 @@ export function GroupView({
       }
       await onReload();
     } catch (sendError) {
-      if (sendTracker) {
-        groupDraftStore.update(group.id, (current) =>
-          current?.text ? current : { ...current ?? emptyGroupDraft, text: snapshot });
-      }
       onError(`发送失败：${sendError instanceof Error ? sendError.message : String(sendError)}`);
     } finally {
-      sendingRef.current = false;
-      setSending(false);
+      if (!sendTracker) {
+        sendingRef.current = false;
+        setSending(false);
+      }
     }
   };
 
@@ -727,12 +745,6 @@ export function GroupView({
 
   const tab = panelState.tab;
   const selectedMemberId = panelState.memberId;
-  const correctionNotices = (chain?.steps ?? [])
-    .filter(step => step.reasonCode === 'protocol_corrections_exhausted' &&
-      (tab === 'chat' || step.memberId === selectedMemberId))
-    .map(step => <GroupCorrectionNotice key={JSON.stringify([step.stepId, step.attemptId])}
-      step={step} member={members.find(member => member.id === step.memberId)}
-      groupId={group.id} client={client} offline={sendBlocked} refresh={onReload} />);
   const memberScroll = useRef(reading.members);
   const openMember = (memberId: string, trigger: HTMLElement) => {
     const previous = panelState;
@@ -767,6 +779,35 @@ export function GroupView({
   };
   const selectedMember =
     members.find((member) => member.id === selectedMemberId) ?? null;
+  const runningIds = new Set([
+    ...streamingMembers,
+    ...(chain?.status === 'running' ? chain.runningMemberIds ?? [] : []),
+    ...(group.runningMemberIds ?? []),
+    ...(group.runningMemberId ? [group.runningMemberId] : []),
+  ]);
+  const openMemberFromStatus = (memberId: string, trigger: HTMLElement) => {
+    if (phone) {
+      openMember(memberId, trigger);
+    } else {
+      timelineScrollRef.current = timelineRef.current?.scrollTop ?? 0;
+      setPanelState(previous => selectGroupMember({ ...previous, tab: 'members' }, memberId, members));
+    }
+  };
+  const correctionNotices = (chain?.steps ?? [])
+    .map((step, index) => {
+      if (tab === 'members' && step.memberId !== selectedMemberId) return null;
+      const member = members.find(member => member.id === step.memberId);
+      return <GroupCorrectionNotice
+        key={JSON.stringify([chain?.groupId, step.stepId ?? index, step.attemptId])}
+        step={step} member={member} groupId={chain?.groupId ?? group.id} client={client}
+        memberView={tab === 'members'} offline={sendBlocked} refresh={onReload}
+        openMember={tab === 'chat' && member ? trigger => openMemberFromStatus(member.id, trigger) : undefined} />;
+    });
+  const runningNotices = members
+    .filter(member => runningIds.has(member.id) && (tab === 'chat' || member.id === selectedMemberId))
+    .map(member => <p key={member.id} role="status" className="my-2 text-xs text-accent">
+      {member.name} · 响应中
+    </p>);
   const selectedLane =
     selectedMemberId === null
       ? null
@@ -798,8 +839,8 @@ export function GroupView({
     streamingNames.length > 0 ? streamingNames : fallbackName !== null ? [fallbackName] : [];
   const reactionText =
     reactingNames.length > 0
-      ? `反应链进行中…（正在反应：${reactingNames.join('、')}）`
-      : '反应链进行中…（可取消）';
+      ? `回复中 · ${reactingNames.join('、')}`
+      : '反应链进行中';
 
   const switchTab = (nextTab: 'chat' | 'members') => {
     if (panelState.tab === 'chat' && nextTab === 'members') {
@@ -880,6 +921,17 @@ export function GroupView({
     }
   }, [loadingEarlier, publicRows, tab]);
 
+  useEffect(() => {
+    const scroller = timelineRef.current;
+    if (!phone || tab !== 'chat' || membersOpen || !scroller || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (followTimeline.current) scroller.scrollTop = scroller.scrollHeight;
+      else restoreTimelineAnchor(scroller, reading.anchor);
+    });
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [phone, tab, membersOpen, reading]);
+
   return (
     <ReferencePreview sessionId={group.id} view={JSON.stringify([tab,selectedMemberId])}><div
       data-phone-details={phone && membersOpen && tab === 'chat'}
@@ -887,7 +939,7 @@ export function GroupView({
       data-testid="group-view"
       data-active-tab={tab}
     >
-      <header className="group-header relative z-30 border-b border-line px-4 py-3">
+      <header className="group-header relative z-30 border-b border-line px-4 py-2">
         {/* 第一行：身份与全局动作（窄屏可换行，不为宽屏再写一套） */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
@@ -896,10 +948,7 @@ export function GroupView({
                 ? <button type="button" ref={membersToggleRef} data-testid="phone-group-details"
                     className="max-w-full truncate" onClick={openDetails}>{group.title} <span className="text-xs text-muted">· {activeMembers.length} 人 ›</span></button>
                 : tab === 'members' ? selectedMember?.name ?? '成员视图' : group.title
-            ) : `组视图 · ${group.title}`}</h1>
-            {!phone && <p className="text-xs text-muted">
-              成员共享一份原文；每个成员只看得到自己的私有过程。
-            </p>}
+            ) : group.title}</h1>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {chainRunning && (
@@ -916,7 +965,11 @@ export function GroupView({
             >
               取消反应链
             </button>}
-            {!phone && <span className="text-xs text-muted" data-testid="group-kind">
+            <button type="button" data-testid="group-settings" onClick={event => openEditor('settings', event.currentTarget)}
+              className="group-settings-trigger rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg">
+              群设置
+            </button>
+            {!phone && <span className="sr-only" data-testid="group-kind">
               kind={group.kind}
             </span>}
             {/* R.7：「成员」按钮只在群聊标签渲染/可用（成员视图里抽屉没有意义，
@@ -988,62 +1041,12 @@ export function GroupView({
             <span className="text-xs text-muted" data-testid="group-owner">
               {ownerLabel(group.ownerMemberId, members)}
             </span>
-            <span
-              className="max-w-sm truncate text-xs text-muted"
-              data-testid="group-owner-meaning"
-              title={kOwnerMeaningText}
-            >
-              {kOwnerMeaningText}
-            </span>
             {/* 链活动指示里的最近一次群主路由（D7）；无群主 / 本链无决策时不显示。 */}
             {ownerRoutingText !== null && (
               <span className="text-xs text-accent" data-testid="group-owner-routing">
                 {ownerRoutingText}
               </span>
             )}
-            {/* 自发反应开关（change `group-reactive-mode` D10）：链运行中禁用。 */}
-            <label className="flex items-center gap-1 text-xs text-muted">
-              <input
-                type="checkbox"
-                data-testid="reactions-toggle"
-                checked={group.reactionsEnabled}
-                disabled={chainRunning || togglingReactions}
-                onChange={(event) => void toggleReactions(event.target.checked)}
-              />
-              自发反应（默认开）
-            </label>
-            {/* 并行反应开关（change `group-parallel-reactions` D7）：与自发反应同排，
-                链运行中禁用；新建组默认开、旧组升级后默认关。 */}
-            <label className="flex items-center gap-1 text-xs text-muted">
-              <input
-                type="checkbox"
-                data-testid="parallel-toggle"
-                checked={group.parallelEnabled}
-                disabled={chainRunning || togglingParallel}
-                onChange={(event) => void toggleParallel(event.target.checked)}
-              />
-              并行反应（默认开）
-            </label>
-            {/* 反应轮数上限（change `group-reactive-mode` R.4 / D13）：null = 默认占位；
-                留空保存 ⇒ maxRounds: null（恢复默认）；链运行中禁用。 */}
-            <label className="flex items-center gap-1 text-xs text-muted">
-              反应轮数上限
-              <input
-                type="number"
-                min={kMinMaxReactionRounds}
-                max={kMaxMaxReactionRounds}
-                data-testid="group-round-cap"
-                value={roundCapDraft}
-                placeholder={`默认 ${kDefaultMaxReactionRounds}`}
-                disabled={chainRunning || savingRoundCap}
-                onChange={(event) => setRoundCapDraft(event.target.value)}
-                onBlur={() => void saveRoundCap()}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
-                }}
-                className="h-7 w-16 rounded-card border border-line bg-surface px-1 text-xs"
-              />
-            </label>
           </div>
         </div>
       </header>
@@ -1193,11 +1196,12 @@ export function GroupView({
                         : <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []}
                             scope={{ sessionId: group.id, publicSeq: item.seq ?? undefined }} />}
                     </MessageBubble>
+                    {isUser && item.seq !== null && sendProgressForMessage?.(item.seq)}
                   </li>
                 );
               })}
             </ul>
-            {tab === 'chat' && correctionNotices}
+            {tab === 'chat' && <>{runningNotices}{correctionNotices}</>}
           </section>
           {phone && newTimelineRows && (
             <button type="button" className="self-center rounded-card border border-line px-3 py-2 text-sm text-accent"
@@ -1214,7 +1218,7 @@ export function GroupView({
             </button>
           )}
 
-          <div className="border-t border-line px-4 py-2">
+          <div className="group-composer border-t border-line px-4 py-2">
             {forcedNotice !== null && (
               <p className="mb-1 text-xs text-warn" data-testid="forced-notice">
                 {forcedNotice}
@@ -1231,18 +1235,22 @@ export function GroupView({
                 {partialFailure}
               </p>
             )}
-            <div className="group-composer-row flex items-center gap-2">
-              <label className="flex items-center gap-1 text-xs text-muted">
-                发言人
+            {speakerError && <p role="alert" className="mb-1 text-xs text-warn">{speakerError}</p>}
+            <div className="group-composer-row">
+              <label className="group-speaker flex items-center gap-1 text-xs text-muted">
+                请谁回复
                 <select
                   data-testid="speaker-select"
-                  value={speaker}
-                  onChange={(event) => setSpeaker(event.target.value)}
-                  className="h-7 rounded-card border border-line bg-surface px-1 text-xs"
+                  value={activeSpeaker}
+                  aria-describedby="group-reply-help"
+                  disabled={!activeMembers.length}
+                  onChange={(event) => {
+                    setSpeaker(event.target.value);
+                    setSpeakerError(null);
+                  }}
+                  className="h-7 min-w-0 rounded-card border border-line bg-surface px-1 text-xs"
                 >
-                  <option value="">
-                    {group.reactionsEnabled ? '（不点名，仅触发反应）' : '（未选择）'}
-                  </option>
+                  <option value="" title={autoReplyMeaning}>自动选择</option>
                   {activeMembers.map((member) => (
                     <option key={member.id} value={member.id}>
                       {member.name}
@@ -1250,11 +1258,39 @@ export function GroupView({
                   ))}
                 </select>
               </label>
-              <textarea
+              <details className="group-reply-help">
+                <summary aria-label="自动回复规则" title={autoReplyMeaning}
+                  className="flex cursor-pointer list-none items-center justify-center rounded-card text-sm text-muted hover:text-fg">ⓘ</summary>
+                <p id="group-reply-help" className="rounded-card border border-line bg-surface p-2 text-xs text-muted shadow-lg">
+                  {autoReplyMeaning}
+                </p>
+              </details>
+              <button type="button" data-testid="group-expand-composer" aria-controls="group-draft"
+                onPointerDown={event => {
+                  if (event.button === 0 && document.activeElement === draftInput.current) event.preventDefault();
+                }}
+                aria-expanded={composerExpanded} onClick={() => {
+                  const scroller = timelineRef.current;
+                  const anchor = scroller ? captureTimelineAnchor(scroller) : null;
+                  const expanded = !composerExpanded;
+                  reading.composerExpanded = expanded;
+                  setComposerExpanded(expanded);
+                  requestAnimationFrame(() => {
+                    if (!scroller) return;
+                    if (followTimeline.current) scroller.scrollTop = scroller.scrollHeight;
+                    else restoreTimelineAnchor(scroller, anchor);
+                  });
+                }} className="group-expand-composer rounded-card border border-line px-2 text-xs text-muted">
+                {composerExpanded ? '收起输入' : '展开输入'}
+              </button>
+              <ChatDraftInput
+                inputRef={draftInput}
+                id="group-draft"
+                expanded={composerExpanded}
                 data-testid="group-input"
                 value={draft}
                 disabled={activeMembers.length === 0}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => { setDraft(event.target.value); setSpeakerError(null); }}
                 onKeyDown={(event) => {
                   if (
                     !phone &&
@@ -1272,19 +1308,16 @@ export function GroupView({
                 placeholder={
                   activeMembers.length === 0
                     ? '先添加第一位成员'
-                    : phone ? '输入消息（可留空仅点名）'
-                    : group.reactionsEnabled
-                      ? '发给全群：Enter 发送，Shift+Enter 换行（可留空仅点名）'
-                      : '点名回复：Enter 发送，Shift+Enter 换行（可留空仅点名）'
+                    : '输入消息'
                 }
-                className="h-10 min-w-0 flex-1 resize-none rounded-card border border-line bg-surface px-2 py-1 text-sm"
+                className="group-draft min-w-0 resize-none rounded-card border border-line bg-surface px-2 py-1 text-sm"
               />
               <button
                 type="button"
                 data-testid="group-send"
                 disabled={sending || sendBlocked || activeMembers.length === 0}
                 onClick={() => void send()}
-                className="rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg disabled:opacity-40"
+                className="group-send rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg disabled:opacity-40"
               >
                 {sending && !sendTracker ? '发送中…' : '发送'}
               </button>
@@ -1326,7 +1359,7 @@ export function GroupView({
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                群工作路径
+                PC 上的群工作目录
               </h2>
               <button
                 type="button"
@@ -1344,13 +1377,14 @@ export function GroupView({
                 切换
               </button>
             </div>
-            <p
-              className="mt-1 truncate text-xs text-muted"
-              data-testid="group-workspace-path"
-              title={workspaceLabel(group.workspace)}
-            >
-              {workspaceLabel(group.workspace)}
-            </p>
+            <details key={group.workspace} className="mt-1 min-w-0 text-xs text-muted">
+              <summary className="cursor-pointer truncate" data-testid="group-workspace-path"
+                title={workspaceLabel(group.workspace)}>
+                {workspaceSummary(group.workspace)}
+              </summary>
+              <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{workspaceLabel(group.workspace)}</p>
+            </details>
+            {chainRunning && <p className="mt-1 text-xs text-muted">链运行中，结束后可切换目录</p>}
           </div>
           <section className="mb-3 rounded-card border border-line bg-bg/40 p-2">
             <h2 className="text-xs font-semibold text-muted">群公告</h2>
@@ -1373,18 +1407,6 @@ export function GroupView({
               关闭
             </button>
           </div>
-          <label className="mb-2 flex items-center gap-3 text-sm">
-            群主
-            <select aria-label="群主" data-testid="group-owner-select" value={group.ownerMemberId ?? ''}
-              disabled={savingOwner || ownerControlState.setOwnerDisabled}
-              title={ownerControlState.reason ?? undefined}
-              onChange={event => void applyOwner(event.target.value || null)}
-              className="min-h-10 min-w-0 flex-1 rounded-card border border-line bg-bg px-2">
-              <option value="">未指定</option>
-              {activeMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
-            </select>
-          </label>
-          {ownerControlState.reason && <p className="mb-2 text-xs text-muted">{ownerControlState.reason}</p>}
           <ul className="space-y-2" data-testid="group-members-list">
             {members.map((member) => {
               const runState = memberRunState({
@@ -1722,6 +1744,7 @@ export function GroupView({
 
         {tab === 'members' && selectedMember && (
           <>
+            {runningNotices}
             {correctionNotices}
             <SavedPrompt key={selectedMember.id} client={client} sessionId={group.id} memberId={selectedMember.id} />
             {timeline.some(item => item.author === selectedMember.id && item.seq !== null) && (
@@ -1854,6 +1877,72 @@ export function GroupView({
 
       {/* 文件夹选择对话框（返工 12.6）：模态、`z-50` 盖住本视图顶栏（z-30）与管理页
           覆盖层（z-40）；确认走 `group.setWorkspace`（传播到所有在册成员）。 */}
+      {editor === 'settings' && <GroupSettingsDialog onClose={closeEditor}>
+          <label className="mb-2 flex items-center gap-3 text-sm">
+            群主
+            <select aria-label="群主" data-testid="group-owner-select" value={group.ownerMemberId ?? ''}
+              disabled={savingOwner || ownerControlState.setOwnerDisabled}
+              title={ownerControlState.reason ?? undefined}
+              onChange={event => void applyOwner(event.target.value || null)}
+              className="min-h-10 min-w-0 flex-1 rounded-card border border-line bg-bg px-2">
+              <option value="">未指定</option>
+              {activeMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+            </select>
+          </label>
+          {ownerControlState.reason && <p className="mb-2 text-xs text-muted">{ownerControlState.reason}</p>}
+            <p
+              className="text-xs text-muted [overflow-wrap:anywhere]"
+              data-testid="group-owner-meaning"
+              title={kOwnerMeaningText}
+            >
+              {kOwnerMeaningText}
+            </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+            {/* 自发反应开关（change `group-reactive-mode` D10）：链运行中禁用。 */}
+            <label className="flex items-center gap-1 text-xs text-muted">
+              <input
+                type="checkbox"
+                data-testid="reactions-toggle"
+                checked={group.reactionsEnabled}
+                disabled={chainRunning || togglingReactions}
+                onChange={(event) => void toggleReactions(event.target.checked)}
+              />
+              自发反应
+            </label>
+            {/* 并行反应开关（change `group-parallel-reactions` D7）：与自发反应同排，
+                链运行中禁用；新建组默认开、旧组升级后默认关。 */}
+            <label className="flex items-center gap-1 text-xs text-muted">
+              <input
+                type="checkbox"
+                data-testid="parallel-toggle"
+                checked={group.parallelEnabled}
+                disabled={chainRunning || togglingParallel}
+                onChange={(event) => void toggleParallel(event.target.checked)}
+              />
+              并行反应
+            </label>
+            {/* 反应轮数上限（change `group-reactive-mode` R.4 / D13）：null = 默认占位；
+                留空保存 ⇒ maxRounds: null（恢复默认）；链运行中禁用。 */}
+            <label className="flex items-center gap-1 text-xs text-muted">
+              反应轮数上限
+              <input
+                type="number"
+                min={kMinMaxReactionRounds}
+                max={kMaxMaxReactionRounds}
+                data-testid="group-round-cap"
+                value={roundCapDraft}
+                placeholder={`默认 ${kDefaultMaxReactionRounds}`}
+                disabled={chainRunning || savingRoundCap}
+                onChange={(event) => setRoundCapDraft(event.target.value)}
+                onBlur={() => void saveRoundCap()}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                }}
+                className="h-7 w-16 rounded-card border border-line bg-surface px-1 text-xs"
+              />
+            </label>
+        </div>
+      </GroupSettingsDialog>}
       {editor === 'member' && <AddMemberDialog client={client} groupId={group.id} commonNotes={group.commonNotes}
         templates={templates} summaries={templateSummaries} toolNames={toolNames} onSaved={() => void onReload()} onClose={closeEditor} />}
       {editor === 'announcement' && <AnnouncementEditor value={group.commonNotes ?? ''} onClose={closeEditor}

@@ -325,8 +325,9 @@ export function PromptPreview({ client, draft }: { client: CoreClient; draft: In
   </div>;
 }
 
-export function SavedPrompt({ client, sessionId, memberId }: { client: CoreClient; sessionId: string; memberId?: string }) {
+export function SavedPrompt({ client, sessionId, memberId, inline }: { client: CoreClient; sessionId: string; memberId?: string; inline?: boolean }) {
   const [open, setOpen] = useState(false);
+  if (inline) return <SavedPromptBody client={client} sessionId={sessionId} memberId={memberId} />;
   return <details onToggle={(e) => setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer text-xs text-muted">已保存的提示词</summary>
     {open && <SavedPromptBody client={client} sessionId={sessionId} memberId={memberId} />}

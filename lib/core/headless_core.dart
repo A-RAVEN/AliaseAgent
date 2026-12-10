@@ -313,6 +313,7 @@ class HeadlessCore {
     // MCP 服务器同步（change `add-mcp-client` D8）：按 server diff 原地重连，
     // 不阻塞调用方（`config.save` 的响应不被一个慢服务器拖住）。
     unawaited(McpManager.instance.applyConfig(next.mcp));
+    _sendEvent('', 'config.changed', const {});
   }
 
   /// 绑定回环地址并开始服务。[port] 默认 0 = 由 OS 分配（测试形态）。
@@ -710,6 +711,7 @@ class HeadlessCore {
       'core.shutdown': _handleCoreShutdown,
       'debug.stall': _handleDebugStall,
       'session.list': _handleSessionList,
+      'session.imageCapability': _handleSessionImageCapability,
       'session.create': _handleSessionCreate,
       'session.delete': _handleSessionDelete,
       'session.rename': _handleSessionRename,
@@ -1060,6 +1062,7 @@ class HeadlessCore {
         templateName,
         callbacks: callbacksFor(sessionId),
       );
+      _sendEvent(sessionId, 'session.list.changed', const {});
       return {
         'sessionId': sessionId,
         'agentType': agent.agentTypeName,
@@ -1310,6 +1313,33 @@ class HeadlessCore {
     }
   }
 
+  Future<Map<String, dynamic>> _handleSessionImageCapability(
+      Map<String, dynamic> params) async {
+    await _ready;
+    final sessionId = _requireString(params, 'sessionId');
+    final session = await sessionRepo.get(sessionId);
+    if (session == null || session.isGroup) {
+      throw const JsonRpcException(
+          JsonRpcErrorCode.invalidParams, '单聊会话不存在');
+    }
+    final existing = agents.lookup(sessionId);
+    final bool imagesSupported;
+    if (existing != null) {
+      imagesSupported = existing.acceptsImages;
+    } else {
+      final candidate = factory.resolveCandidate(
+        session.agentType,
+        overrides: session.overrides,
+      );
+      imagesSupported =
+          candidate is AgentCandidate && candidate.resolved.acceptsImages;
+    }
+    return {
+      'templateName': session.agentType,
+      'imagesSupported': imagesSupported,
+    };
+  }
+
   Future<Map<String, dynamic>> _handleAgentSend(
       Map<String, dynamic> params) async {
     // 发送门禁：工具目录（含条件注册）没播完之前不放行。
@@ -1321,14 +1351,27 @@ class HeadlessCore {
           JsonRpcErrorCode.invalidParams, 'Invalid params: 缺字符串 text');
     }
     final attachments = _optionalStringList(params, 'attachments');
-    final receipt = _optionalSendReceipt(
-        params, sessionId, 'agent', [text, attachments]);
+    final expectImagesSupported = params['expectImagesSupported'];
+    if (params.containsKey('expectImagesSupported') &&
+        (expectImagesSupported is! bool || attachments.isEmpty)) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'expectImagesSupported 需要布尔值和至少一个附件');
+    }
+    final receipt = _optionalSendReceipt(params, sessionId, 'agent', [
+      text,
+      attachments,
+      if (expectImagesSupported != null) expectImagesSupported,
+    ]);
     return _trackSend(
-        receipt, () => _sendAgent(sessionId, text, attachments, receipt));
+      receipt,
+      () => _sendAgent(
+          sessionId, text, attachments, receipt, expectImagesSupported as bool?),
+    );
   }
 
   Future<Map<String, dynamic>> _sendAgent(String sessionId, String text,
-      List<String> attachments, SendReceipt? receipt) async {
+      List<String> attachments, SendReceipt? receipt,
+      bool? expectImagesSupported) async {
     final session = await sessionRepo.get(sessionId);
     if (session == null) {
       throw JsonRpcException(
@@ -1354,6 +1397,11 @@ class HeadlessCore {
       // ⇒ 可归因 -32602（含路径与出路）；不静默回落缺省目录、不在空工作区里发请求。
       throw JsonRpcException(
           JsonRpcErrorCode.invalidParams, 'agent.send 无法开始：$e');
+    }
+    if (expectImagesSupported != null &&
+        expectImagesSupported != agent.acceptsImages) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          '当前模板的图片输入能力已变化，请重新查询后发送');
     }
     // T5：ensure 复用已存在实例时不会重赋 callbacks —— 这里必须把回调指向当前
     // WS 订阅者（广播到所有当前连接），否则重连后事件发往旧回调。

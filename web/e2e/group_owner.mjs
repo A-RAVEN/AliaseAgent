@@ -20,7 +20,7 @@
 //   ② 点「设为群主」⇒ 发的 payload 是 `group.update {groupId, ownerMemberId: 乙}`，
 //      页面出现乙的「群主」徽标、组设置区变成「群主：乙」；
 //   ③ 发一条消息 ⇒ 路由选中甲丙（乙是群主，写自己会被忽略）⇒ 链活动显示「群主路由：甲、丙」；
-//   ④ 让假模型对路由请求返回 500 ⇒ 下一条链显示「群主路由：全员（降级）」；
+//   ④ 让假模型对路由请求返回 500 ⇒ 群主步骤失败，本轮无人接话且无路由决策；
 //   ⑤ 点「取消群主」⇒ payload `ownerMemberId: null`，徽标与路由指示消失；
 //   ⑥ 链运行中群主入口禁用并显示可读原因。
 import fs from 'node:fs';
@@ -45,11 +45,11 @@ import {
 } from './real_core.mjs';
 
 const SHOT = path.join(REPO_ROOT, 'test', 'live_visual', 'group_owner_e2e.png');
-const SHOT_DEGRADED = path.join(
+const SHOT_FAILED = path.join(
   REPO_ROOT,
   'test',
   'live_visual',
-  'group_owner_e2e_degraded.png',
+  'group_owner_e2e_failed.png',
 );
 const SHOT_REMOVED = path.join(
   REPO_ROOT,
@@ -70,7 +70,7 @@ const MEMBER_C = 'e2e-owner-c';
  * 模式：
  *   - `normal`：路由请求回 `group_route {members: ["甲","丙"]}`；成员请求回
  *     `group_react {pass:true}`
- *   - `routerFail`：路由请求回 HTTP 500（验可见降级）
+ *   - `routerFail`：路由请求回 HTTP 500（验群主失败归属）
  *   - `hold`：所有响应延迟 `delayMs` 才发（验「链运行中禁用」）
  */
 function startFakeModel() {
@@ -301,12 +301,14 @@ async function main() {
 
     // ① 初始：未设置群主、无徽标、无路由指示。
     await waitForText(page, '[data-testid="group-owner"]', '群主：未设置');
+    await page.click('[data-testid="group-settings"]');
     assert(
       (await page.$('[data-testid="group-owner-meaning"]')) !== null,
       '组设置区必须显示群主含义说明',
     );
     const meaning = await textOf(page, '[data-testid="group-owner-meaning"]');
     assert(meaning.includes('指定即开启发言路由'), `含义说明不对：${meaning}`);
+    await page.click('[data-testid="group-settings-close"]');
     assert(
       (await page.$(`[data-testid="member-owner-badge-${MEMBER_B}"]`)) === null,
       '初始不应有群主徽标',
@@ -395,23 +397,24 @@ async function main() {
     await page.screenshot({ path: SHOT });
     log('截图（群主路由显示）', SHOT);
 
-    // ④ 让路由请求失败 ⇒ 可见降级为全员。
+    // ④ 群主失败留在该成员的步骤，本轮无路由决策且不启动其他成员。
     fakeModel.setMode('routerFail');
+    const memberCallsBeforeFailure = fakeModel.state.memberCalls;
     await page.type('[data-testid="group-input"]', '再发一条，这次路由会失败');
     await page.click('[data-testid="group-send"]');
-    await waitForText(page, '[data-testid="group-owner-routing"]', '全员（降级）', 30000);
-    const degradedText = await textOf(page, '[data-testid="group-owner-routing"]');
-    log('降级后的路由指示', degradedText);
-    const chainAfterDegrade = await rpc.request('group.chain', { groupId: GROUP_ID });
-    const degradedDecision = (chainAfterDegrade.routingDecisions ?? []).at(-1);
-    log('降级决策', degradedDecision);
-    assert(degradedDecision.fallback === true, '降级决策必须 fallback=true');
+    await waitForText(page, '[aria-label="成员交卷状态"] [role="status"]', '乙 · 失败', 30000);
+    const failedChain = await rpc.request('group.chain', { groupId: GROUP_ID });
+    log('失败归属', failedChain.steps);
     assert(
-      String(degradedDecision.reason ?? '').length > 0,
-      '降级必须带原因（reason）',
+      failedChain.status === 'completed' && failedChain.stopReason === 'no_members',
+      '群主失败后链应结束为 completed/no_members',
     );
-    await page.screenshot({ path: SHOT_DEGRADED });
-    log('截图（降级显示）', SHOT_DEGRADED);
+    assert(failedChain.steps.some(step => step.memberId === MEMBER_B && step.status === 'failed'),
+      '失败步骤应属于群主');
+    assert((failedChain.routingDecisions ?? []).length === 0, '失败链不产生路由决策');
+    assert(fakeModel.state.memberCalls === memberCallsBeforeFailure, '群主失败后本轮无人接话');
+    assert((await page.$('[data-testid="group-owner-routing"]')) === null, '失败链不保留上一次的路由指示');
+    await page.screenshot({ path: SHOT_FAILED });
     fakeModel.setMode('normal');
 
     // ⑤ 取消群主：payload 显式 null，徽标与路由指示消失。
@@ -509,14 +512,13 @@ async function main() {
       owner: await textOf(page, '[data-testid="group-owner"]'),
       setPayload,
       routingText,
-      degradedText,
       removedNotice,
-      decisions: { routed: decision, degraded: degradedDecision },
+      decisions: { routed: decision, failedSteps: failedChain.steps },
       fakeModel: {
         routerCalls: fakeModel.state.routerCalls,
         memberCalls: fakeModel.state.memberCalls,
       },
-      screenshots: [SHOT, SHOT_DEGRADED, SHOT_REMOVED],
+      screenshots: [SHOT, SHOT_FAILED, SHOT_REMOVED],
     };
     console.log(`\n== 4.4 摘要 ==\n${JSON.stringify(summary, null, 2)}`);
   } finally {

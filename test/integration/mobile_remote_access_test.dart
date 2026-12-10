@@ -396,6 +396,10 @@ void main() {
               }))['result']
               as Map;
       expect(saved['config']['providers']['p']['hasApiKey'], true);
+      final configEvent = events.singleWhere(
+        (event) => event['type'] == 'config.changed',
+      );
+      expect(configEvent['data'], isEmpty);
       Future<Map> saveCodexCommand(String command) => rpc('config.save', {
         'providers': {
           'p': {'base_url': provider['baseUrl']},
@@ -482,6 +486,115 @@ void main() {
       expect((await rpc('group.step.end', action))['result']['steps'].single['resolution'], 'ended');
       expect((await rpc('group.step.retry', action))['result']['steps'].single['canRetry'], false);
       expect(core.groups.chainOf(groupId).steps.single.toJson()['resolution'], 'ended');
+
+      // The original paired socket never reads its acknowledgement. Another
+      // connection using the same grant can query before that request arrives.
+      final original = await ws(b);
+      addTearDown(original.close);
+      final receiptParams = {
+        'sessionId': groupId,
+        'clientSendId': 'paired-late-send',
+      };
+      final originalPayload = {
+        'groupId': groupId,
+        'speaker': member['id'],
+        'text': 'Paired late send',
+        'clientSendId': receiptParams['clientSendId'],
+      };
+      var originalRequests = 0;
+      final readsBefore = sidecar.countOf('read_file');
+      expect(
+        (await rpc('send.status', receiptParams))['result']['status'],
+        'unknown',
+      );
+      expect(originalRequests, 0);
+      expect(sidecar.countOf('read_file'), readsBefore);
+      sidecar
+        ..stubReadFile('{"ok":true,"content":"saved content"}')
+        ..queueToolCallFor(
+          handle,
+          jsonEncode({
+            'type': 'tool_use',
+            'id': 'paired-read',
+            'name': 'read_file',
+            'input': {'path': 'saved.txt'},
+          }),
+        )
+        ..queueDoneFor(handle, stopReason: 'tool_use')
+        ..queueGroupReactFor(
+          handle,
+          pass: false,
+          message: 'Paired read complete',
+        )
+        ..queueDoneFor(handle);
+      originalRequests++;
+      original.add(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 42,
+          'method': 'group.send',
+          'params': originalPayload,
+        }),
+      );
+      final deadline = DateTime.now().add(kTestChainTimeout);
+      Map receipt;
+      do {
+        receipt = (await rpc('send.status', receiptParams))['result'] as Map;
+        if (receipt['status'] != 'unknown') break;
+        if (DateTime.now().isAfter(deadline))
+          fail('Paired send was never accepted');
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      } while (true);
+      await original.close();
+      await core.groups.waitForChain(groupId).timeout(kTestChainTimeout);
+      final beforeReconnect = (await rpc('group.chain', {
+        'groupId': groupId,
+      }))['result']['steps'].single;
+      final reconnected = await ws(b);
+      addTearDown(reconnected.close);
+      final resumed = StreamIterator(reconnected);
+      Future<Map> resumeRpc(String method, Map params, int id) async {
+        reconnected.add(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': id,
+            'method': method,
+            'params': params,
+          }),
+        );
+        while (await resumed.moveNext().timeout(kTestChainTimeout)) {
+          final response = jsonDecode(resumed.current as String) as Map;
+          if (response['id'] == id) {
+            expect(response['error'], isNull, reason: method);
+            return response['result'] as Map;
+          }
+        }
+        throw StateError('Reconnected socket closed');
+      }
+
+      final settled = await resumeRpc('send.status', receiptParams, 1);
+      expect(settled['clientSendId'], receiptParams['clientSendId']);
+      expect(settled['userSeq'], receipt['userSeq']);
+      final resumedChain = await resumeRpc('group.chain', {
+        'groupId': groupId,
+      }, 2);
+      final resumedStep = resumedChain['steps'].single;
+      expect(resumedStep['stepId'], beforeReconnect['stepId']);
+      expect(resumedStep['attemptId'], beforeReconnect['attemptId']);
+      expect(resumedStep['triggerSeq'], settled['userSeq']);
+      final history = await resumeRpc('message.query', {
+        'sessionId': groupId,
+        'pageSize': 50,
+      }, 3);
+      final messages = (history['messages'] as List).where(
+        (row) => row['content'] == originalPayload['text'],
+      );
+      expect(messages.single['seq'], settled['userSeq']);
+      expect(originalRequests, 1);
+      expect(sidecar.countOf('read_file'), readsBefore + 1);
+      await resumed.cancel();
+      await reconnected.close();
+
       final directoryParams = {'groupId': groupId, 'path': root.path};
       Directory('${root.path}/selectable').createSync();
       File('${root.path}/private.txt').writeAsStringSync('fixture');

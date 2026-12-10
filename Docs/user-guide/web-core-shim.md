@@ -259,6 +259,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `core.shutdown` | 无 | `{ok: true}`。**先回包、再停机**：服务端先把这条响应刷出、关掉这条连接，然后断开客户端、关服务器、销毁 Agent、关数据库、释放单实例锁。任何本机进程（含本机网页）都能调用它关停核心——这是本机回环无鉴权服务的已知边界，见「已知限制」。停机期间若销毁 Agent / 关库出错，告警进停机报告并写日志，进程以非 0 码（3）退出 |
 | `debug.stall` | `{seconds}` | `{ok: true, stalledSeconds}`。**故障注入**：让核心主 isolate 用 `sleep()` 同步阻塞指定秒数（复现「进程活着但事件循环不工作」的现场，用于假死探测与证据阶梯的演练/验收）。seconds 必须是正整数。**只由配置键 `core.debug_hooks=true` 打开**（默认 false，生产不要打开）；未打开时返回可归因 `-32602`（消息点名要开的键），核心行为不受影响。阻塞期间本方法**不会**回包（这正是要复现的现象），响应在阻塞结束后才发出 |
 | `session.list` | 无 | `{sessions: [{id,title,agentType,parentSessionId,createdAt,updatedAt,kind,overrides,reactionsEnabled,maxRounds,workspace}]}`（只含顶层会话，按最近更新倒序）；「kind」 为 「single」 / 「group」，客户端据此分流到聊天屏或组视图；`reactionsEnabled` 组与单会话都写（客户端只对组使用）；`workspace` 是该会话的工作路径设置值（字符串或 null，null = 未设置、用缺省主目录） |
+| `session.imageCapability` | `sessionId` | `{templateName, imagesSupported}`，读取单聊有效的图片输入能力。未创建实例时按当前模板和实例覆盖解析。 |
 | `session.create` | `{title?, agentType?, workspace?}` | `{session}`；`agentType` 必须是已存在的模板；`workspace` 可选：给了就**先校验再落库**（绝对路径 / 存在 / 是目录），非法 ⇒ `-32602` 且**不建会话行**；只有空白 = 省略（写 NULL、用缺省） |
 | `session.setWorkspace` | `{sessionId, workspace}` | `{session}`；单聊专用。校验 → 有在册实例则同步切该实例上下文 → 落库（核对恰好一行）→ 重读返回。非法路径 / 组会话（指明改用 `group.setWorkspace`）/ 会话不存在 ⇒ `-32602`；实例流式中 / 替换模板中 / 删除中 ⇒ 可归因 busy（不排队、不改值）。失败时数据库与运行上下文都不变 |
 | `workspace.listDirs` | `{path?}` | `{path, parent, directories:[{name,path}], exists, isDirectory}`；**文件夹选择框的数据源**。`path` 省略 / 只有空白 ⇒ 起点是**应用主目录**；只列**子目录**（不含文件），按名字排序；`parent` 是上级绝对路径（POSIX 根 / UNC 共享根时为空，界面据此禁用「上级」）；`path` 为 `"@drives"` ⇒ Windows「此电脑」虚拟根：`directories` 是本机盘符（`name` 如 `C:`、`path` 如 `C:\`），`parent` 为 null、`isDirectory` 为 false（不是真实目录、不可被选成工作路径）；Windows 盘符根（`C:\`）的 `parent` 是 `"@drives"`（「上级」可回「此电脑」切换其它盘），POSIX 调 `"@drives"` ⇒ 可归因 `-32602`；不合法路径（不存在 / 是文件 / 相对路径 / 类型不对）⇒ `-32602`（消息含该路径与原因），**不静默返回空列表**；文件夹选择框的地址栏跳转也走它校验（合法才导航） |
@@ -266,7 +267,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `session.rename` | `{sessionId, title}` | `{session}`；不存在的会话 → 可归因 `-32602` |
 | `session.switchTemplate` | `{sessionId, templateName}` | `{sessionId, agentType, templateName}`；失败消息含阶段与候选名 |
 | `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?}` | `{sessionId,pageSize,messages,nextCursor,prevCursor}`。`pageSize` **请求方必填且为正整数**，缺参/非法返回 `-32602`；核心不提供默认页大小，也不发明上限。`anchor`：`tail`（缺省，取**最新一页**）或 `head`（从最旧开始）；`cursor` = 上一页的 `nextCursor`（前向，seq 升序）；`before` = 上一页的 `prevCursor`（反向，取更早一页）；`cursor` 与 `before` 不能同时出现。`prevCursor` 是本页首条 seq（没有更早页时为 null）。 |
-| `agent.send` | `{sessionId, text, attachments?, clientSendId?}` | `{sessionId,status,finalText,error,metering}`；复用 `Agent.send` / `AgentFactory.ensure`。 |
+| `agent.send` | `{sessionId, text, attachments?, clientSendId?, expectImagesSupported?}` | `{sessionId,status,finalText,error,metering}`；有附件时可传预检确认的布尔值。若实例能力已变化，核心在受理前拒绝。 |
 | `send.status` | `{sessionId, clientSendId}` | 查询持久化发送回执，群聊使用群会话 ID。 |
 | `tool.detail` | `{sessionId, memberId?, toolCallId, messageId?, detailRef}` | 按消息或活动标识与版本读取完整工具内容，群私有活动须提供对应成员。 |
 | `context.detail` | `{sessionId, memberId?, capturedAt}` | 按查看范围读取该时间的实际上下文，已被替换的快照返回明确错误。 |

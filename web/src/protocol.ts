@@ -238,6 +238,7 @@ export interface Message {
   toolCalls: unknown;
   thinking: unknown;
   displayParts?: DisplayPart[] | null;
+  imagesSupportedAtSend?: boolean;
   tokenCount: number | null;
   outputTokenCount: number | null;
   createdAt: number;
@@ -314,6 +315,8 @@ export interface RpcClientOptions {
 
 /** WHATWG WebSocket 的 OPEN 常量（平台值，不是业务魔数）。 */
 const SOCKET_OPEN = 1;
+
+export class RpcNotSentError extends Error {}
 
 export class RpcClient {
   /** Keep full-size previews off the heartbeat and RPC socket. */
@@ -400,7 +403,7 @@ export class RpcClient {
   ): Promise<T> {
     const socket = this.socket;
     if (!socket || socket.readyState !== SOCKET_OPEN) {
-      return Promise.reject(new Error('WebSocket 未连接'));
+      return Promise.reject(new RpcNotSentError('WebSocket 未连接'));
     }
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {

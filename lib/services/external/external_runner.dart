@@ -475,6 +475,7 @@ class ExternalHarnessRunner implements AgentRunner {
     _roundCancel = Completer<void>();
     final round = _runRound(
       text: text,
+      attachments: attachments,
       continuation: continuation,
       writeUserMessage: writeUserMessage,
       reaction: reaction,
@@ -501,6 +502,7 @@ class ExternalHarnessRunner implements AgentRunner {
 
   Future<AgentRunResult> _runRound({
     required String text,
+    required List<String> attachments,
     ExternalTurnPlan? continuation,
     required bool writeUserMessage,
     required bool reaction,
@@ -513,11 +515,16 @@ class ExternalHarnessRunner implements AgentRunner {
       if (_cancelRequested) return _cancelledAfterReclaim();
       // 单聊：先把用户消息落库（与内置一致；群成员轮由 group service 负责）。
       String? userMessageId;
-      if (writeUserMessage && member == null && text.trim().isNotEmpty) {
+      if (writeUserMessage && member == null &&
+          (text.trim().isNotEmpty || attachments.isNotEmpty)) {
         final userMessage = await messageRepo.insert(
           sessionId: sessionId,
           role: 'user',
           content: text,
+          attachments: attachments,
+          displayPartsJson: attachments.isEmpty
+              ? null
+              : Message.imageInputDisplayMetadata(false),
           receipt: receipt,
         );
         userMessageId = userMessage.id;
@@ -529,9 +536,15 @@ class ExternalHarnessRunner implements AgentRunner {
       }
       if (_cancelRequested) return _cancelledAfterReclaim();
       await toolBridge?.executor.imageTool?.beginRound(userMessageId);
-      final trigger = text.trim().isNotEmpty
-          ? text
-          : await _lastPublicUserMessage(sessionId);
+      final trigger = attachments.isNotEmpty && writeUserMessage && member == null
+          ? [
+              if (text.trim().isNotEmpty) text,
+              for (final path in attachments)
+                '[图片未发送：当前模型不接收图片输入；图片路径：$path]',
+            ].join('\n')
+          : text.trim().isNotEmpty
+              ? text
+              : await _lastPublicUserMessage(sessionId);
       final developerInstructions = _developerInstructions;
 
       var plan = continuation ?? await _plan(triggerMessage: trigger);

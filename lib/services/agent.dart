@@ -893,6 +893,9 @@ class Agent implements AgentRunner {
         role: 'user',
         content: text,
         attachments: attachments,
+        displayPartsJson: attachments.isEmpty
+            ? null
+            : Message.imageInputDisplayMetadata(acceptsImages),
         author: null,
         visibility: Message.visibilityPublic,
       );

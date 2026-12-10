@@ -23,8 +23,7 @@ import { useMemo, useRef, useState } from 'react';
 import { ReuseGeneratedImage } from './GeneratedImage';
 
 import type { ChatView } from '../chat/model';
-import type { PendingImage } from '../chat/attachments';
-import type { SendFailureInfo, SendOutcome } from '../chat/send';
+import type { SendFailureInfo } from '../chat/send';
 import { renderMessages } from '../chat/render';
 import type { BrowserScreenshotParams, BrowserScreenshotResult } from '../browser/panel';
 import type { ToolImageParams, ToolImageResult } from '../chat/toolImage';
@@ -35,7 +34,7 @@ import type { AgentSwitchFailure } from '../manage/logic';
 import type { AvatarData } from './Avatar';
 import { BrowserScreenshotPanel } from './BrowserScreenshotPanel';
 import type { DraftStore } from '../chat/drafts';
-import { Composer, type Draft } from './Composer';
+import { Composer, type ComposerProps, type Draft } from './Composer';
 import { ConnectionBadge } from './ConnectionBadge';
 import { ContextRing } from './ContextRing';
 import { FolderPickerDialog } from './FolderPickerDialog';
@@ -45,6 +44,7 @@ import { RealContextView } from './RealContextView';
 export interface ChatScreenProps {
   allowRawContext?: boolean;
   sendProgress?: React.ReactNode;
+  sendProgressForMessage?: (seq: number) => React.ReactNode;
   sendBlocked?: boolean;
   draftStore?: DraftStore<Draft>;
   status: ConnectionStatus;
@@ -63,7 +63,7 @@ export interface ChatScreenProps {
   skillFailures: string[];
   snapshot: SnapshotEventData | null;
   metering: Record<string, unknown> | null;
-  onSend: (text: string, images?: PendingImage[]) => Promise<SendOutcome> | SendOutcome | void;
+  onSend: ComposerProps['onSend'];
   /** 当前会话 id（Composer 用它丢弃跨会话的迟到发送回执）。 */
   sessionId?: string | null;
   /** 运行中（含已提交、核心尚未回报终态）。 */
@@ -97,6 +97,7 @@ export interface ChatScreenProps {
   attachments?: Record<string, string | null>;
   /** 当前模板是否声明 image 模态（null = 未知 ⇒ 不提示「图片未发送」）。 */
   imagesSupported?: boolean | null;
+  onRefreshImageCapability?: () => void;
   /** 单聊用户 / agent 头像（change `chat-bubbles-avatars` 4.4；App 层算好，组件不持 client）。 */
   userAvatar?: AvatarData;
   agentAvatar?: AvatarData;
@@ -158,6 +159,7 @@ export function ChatScreen({
   onStop,
   sendFailure = null,
   sendProgress,
+  sendProgressForMessage,
   sendBlocked = false,
   draftStore,
   templateTools = [],
@@ -168,7 +170,8 @@ export function ChatScreen({
   onSwitchTemplate,
   switchFailure = null,
   attachments = {},
-  imagesSupported = null,
+  imagesSupported,
+  onRefreshImageCapability,
   userAvatar,
   agentAvatar,
   workspace = null,
@@ -180,10 +183,29 @@ export function ChatScreen({
 }: ChatScreenProps) {
   const navigation = usePhonePages();
   const items = useMemo(() => renderMessages(view), [view]);
-  const contextPage = `single-context:${sessionId}`;
   const phone = navigation?.phone === true;
-  const viewingContext = phone && snapshot !== null && navigation.top === contextPage;
-  const contextButton = useRef<HTMLButtonElement>(null);
+  const [panel, setPanel] = useState<{ sessionId: string | null; kind: 'prompt' | 'context' } | null>(null);
+  const details = panel?.sessionId === sessionId ? panel.kind : null;
+  const detailsPage = `single-details:${sessionId}`;
+  const detailsButton = useRef<HTMLButtonElement | null>(null);
+  const dismissDetails = () => {
+    setPanel(null);
+    requestAnimationFrame(() => detailsButton.current?.focus({ preventScroll: true }));
+  };
+  const openDetails = (kind: 'prompt' | 'context', button: HTMLButtonElement) => {
+    detailsButton.current = button;
+    const enter = () => setPanel({ sessionId, kind });
+    if (navigation?.phone) navigation.open({
+      name: detailsPage,
+      enter,
+      leave: dismissDetails,
+    });
+    else enter();
+  };
+  const closeDetails = () => {
+    if (navigation?.phone) navigation.back(detailsPage);
+    else dismissDetails();
+  };
   const imageDraftRef = useRef<((name: string, url: string) => void) | null>(null);
   // 「看页面」浮窗的归属参数（null = 浮窗关闭）：只属本组件，不上升。
   const [browserPanel, setBrowserPanel] = useState<BrowserScreenshotParams | null>(null);
@@ -207,8 +229,7 @@ export function ChatScreen({
     else setBrowserPanel(params);
   };
   // 空选中 / 未注入回调时不渲染该控件（群聊主区根本不渲染本组件）。
-  const showWorkspace =
-    onSetWorkspace !== undefined && onListWorkspaceDirs !== undefined && sessionSelected;
+  const canEditWorkspace = onSetWorkspace !== undefined && onListWorkspaceDirs !== undefined;
 
   const saveWorkspace = async (path: string): Promise<string | null> => {
     if (onSetWorkspace === undefined) {
@@ -222,67 +243,65 @@ export function ChatScreen({
       className="relative flex h-full min-h-0 flex-col bg-bg text-fg"
       data-streaming={view.isStreaming ? 'true' : 'false'}
     >
-      <header inert={viewingContext} tabIndex={phone ? 0 : undefined} aria-label="会话信息"
-        className="single-chat-info flex items-center justify-between gap-4 border-b border-line px-4 py-3">
+      <header inert={details !== null} tabIndex={phone ? 0 : undefined} aria-label="会话信息"
+        className="single-chat-info flex items-center justify-between gap-2 border-b border-line px-3 py-1">
         {/* min-w-0 + flex-1：让标题列真的被约束住，truncate 才有东西可截 ——
             只写 min-w-0 时这一列按内容宽度撑开（实测 118 字符标题把 <p> 撑到 1054px，
             design_audit 判「单行 176 字符」）。 */}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl font-semibold">AliasAgent</h1>
-          <p
-            className="max-w-sm truncate text-xs text-muted"
+          <h1
+            className="truncate text-base font-semibold"
             data-testid="current-session-title"
             title={currentTitle}
           >
             {currentTitle}
-          </p>
-          {savedPrompt}
+          </h1>
           {/* 工作路径（change `custom-workspace` D8 / 返工 12.6）：标题旁一行，单行截断
               + title 全文；「切换」弹文件夹选择对话框（不手输）。 */}
-          {showWorkspace && (
-            <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
-              <span className="shrink-0">工作路径</span>
+          {sessionSelected && (
+            <div className="flex min-w-0 items-center gap-2 text-xs text-muted">
               <span
                 className="min-w-0 max-w-sm truncate"
                 data-testid="workspace-path"
+                aria-label="工作路径"
                 title={workspaceLabel(workspace)}
               >
                 {workspaceLabel(workspace)}
               </span>
-              <button
+              {canEditWorkspace && <button
                 type="button"
                 data-testid="workspace-edit"
                 onClick={openPicker}
-                className="shrink-0 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
+                aria-label="切换工作路径"
+                className="shrink-0 px-1 text-xs text-muted hover:text-fg"
               >
                 切换
-              </button>
+              </button>}
             </div>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-3 text-xs text-muted">
-          {phone && snapshot && (
-            <button type="button" ref={contextButton} data-testid="phone-context-button"
-              className="min-h-11 rounded-card px-2 text-xs text-accent"
-              aria-label="查看上下文用量"
-              onClick={() => navigation.open({ name: contextPage,
-                leave: () => requestAnimationFrame(() => contextButton.current?.focus({ preventScroll: true })),
-              })}>
-              上下文
+        <div className="flex shrink-0 items-center gap-1 text-xs text-muted sm:gap-2">
+          {savedPrompt && (
+            <button type="button" aria-label="已保存的提示词"
+              onClick={(event) => openDetails('prompt', event.currentTarget)}
+              className="min-h-11 px-1 text-xs text-accent sm:min-h-7">
+              提示词
             </button>
           )}
-          {!phone && metering && (
-            <span>
-              in {String(metering.input_tokens ?? 0)} / out{' '}
-              {String(metering.output_tokens ?? 0)} tokens
-            </span>
+          {(snapshot || metering) && (
+            <button type="button" data-testid={phone ? 'phone-context-button' : 'context-button'}
+              className="min-h-11 px-1 text-xs text-accent sm:min-h-7"
+              aria-label="查看上下文用量"
+              onClick={(event) => openDetails('context', event.currentTarget)}>
+              上下文
+            </button>
           )}
           <ConnectionBadge status={status} />
         </div>
       </header>
 
       {/* R.6：主地标由 `ChatShell` 的 <main> 提供，这里不再写第二个 main。 */}
-      <section inert={viewingContext} className="flex min-h-0 flex-1 flex-col">
+      <section inert={details !== null} className="flex min-h-0 flex-1 flex-col">
         <div className="single-chat-content contents">
         {error && (
           <div
@@ -324,6 +343,7 @@ export function ChatScreen({
           onLoadEarlier={onLoadEarlier}
           attachments={attachments}
           imagesSupported={imagesSupported}
+          sendProgressForMessage={sendProgressForMessage}
           userAvatar={userAvatar}
           agentAvatar={agentAvatar}
           onViewBrowserPage={
@@ -339,12 +359,12 @@ export function ChatScreen({
           </div>
         )}
 
-        {!phone && snapshot && <SnapshotPanel key={sessionId} snapshot={snapshot} allowRawContext={allowRawContext} />}
-
         {sendProgress}
         </div>
         <Composer
           imageDraftRef={imageDraftRef}
+          imagesSupported={imagesSupported}
+          onRefreshImageCapability={onRefreshImageCapability}
           disabled={!sessionSelected || composerDisabled}
           sendDisabled={status !== 'open' || sendBlocked}
           templateSwitchDisabled={status !== 'open'}
@@ -368,13 +388,21 @@ export function ChatScreen({
         />
       </section>
 
-      {viewingContext && snapshot && (
-        <section aria-label="上下文用量" className="absolute inset-0 overflow-auto bg-bg">
-          <h2 tabIndex={-1} ref={focusContextHeading} className="px-4 py-3 font-semibold">上下文用量</h2>
-          <SnapshotPanel snapshot={snapshot} allowRawContext={allowRawContext} />
-          {metering && <p className="px-4 py-2 text-xs text-muted">
-            本轮输入 {String(metering.input_tokens ?? 0)} tokens · 输出 {String(metering.output_tokens ?? 0)} tokens
-          </p>}
+      {details !== null && (
+        <section aria-label={details === 'prompt' ? '已保存的提示词' : '上下文用量'}
+          className="absolute inset-0 z-20 overflow-auto bg-bg">
+          <header className="sticky top-0 flex items-center justify-between border-b border-line bg-bg px-4">
+            <h2 tabIndex={-1} ref={focusDetailsHeading}
+              className="font-semibold">{details === 'prompt' ? '已保存的提示词' : '上下文用量'}</h2>
+            <button type="button"
+              className="min-h-11 px-2 text-sm text-accent" onClick={closeDetails}>返回聊天</button>
+          </header>
+          {details === 'prompt' ? <div className="p-4 text-sm">{savedPrompt}</div> : <>
+            {snapshot && <SnapshotPanel snapshot={snapshot} allowRawContext={allowRawContext} />}
+            {metering && <p className="px-4 py-2 text-xs text-muted">
+              本轮输入 {String(metering.input_tokens ?? 0)} tokens · 输出 {String(metering.output_tokens ?? 0)} tokens
+            </p>}
+          </>}
         </section>
       )}
 
@@ -392,7 +420,7 @@ export function ChatScreen({
 
       {/* 文件夹选择对话框（返工 12.6）：模态、盖住主区（z-50 > 群顶栏 z-30 /
           管理页覆盖层 z-40）；确认后由 App 走 `session.setWorkspace`。 */}
-      {showWorkspace && pickerOpen && onListWorkspaceDirs !== undefined && (
+      {sessionSelected && canEditWorkspace && pickerOpen && onListWorkspaceDirs !== undefined && (
         <FolderPickerDialog
           title="选择工作路径（单聊）"
           initialPath={pickerStartPath(workspace)}
@@ -407,7 +435,7 @@ export function ChatScreen({
 }
 
 
-function focusContextHeading(heading: HTMLHeadingElement | null) {
+function focusDetailsHeading(heading: HTMLHeadingElement | null) {
   heading?.focus({ preventScroll: true });
 }
 

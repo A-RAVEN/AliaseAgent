@@ -203,7 +203,13 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'finalText': '已读完。',
       'error': null,
     },
-    'notes': '等待单聊执行结果。可带 clientSendId，并用 send.status 独立核对。检查 status 和 error。',
+    'notes': '等待单聊执行结果。可带 clientSendId，并用 send.status 独立核对。带附件时可用 expectImagesSupported 声明已确认的图片输入能力，实例能力变化会在受理前拒绝。',
+  },
+  'session.imageCapability': {
+    'required': ['sessionId'],
+    'paramsExample': {'sessionId': 'S1'},
+    'resultExample': {'templateName': 'general', 'imagesSupported': true},
+    'notes': '读取活动单聊实例的图片输入能力。未创建实例时按当前模板解析。',
   },
   'send.status': {
     'required': ['sessionId', 'clientSendId'],

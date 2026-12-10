@@ -1,3 +1,4 @@
+import { RpcNotSentError } from '../protocol';
 import type { RequestFn } from './paging';
 
 type SendMethod = 'agent.send' | 'group.send';
@@ -7,6 +8,8 @@ export type SendPhase = 'uploading' | 'sending' | 'checking' | 'retry' | 'accept
 
 interface Receipt {
   status: ReceiptStatus;
+  sessionId?: string;
+  clientSendId?: string;
   userSeq?: number;
   result?: { status?: string; error?: string | null; reasonCode?: string };
 }
@@ -20,11 +23,8 @@ export interface TrackedSend {
   userSeq?: number;
   error?: string;
   reasonCode?: string;
-}
-
-interface RuntimeSend {
-  resolve: () => void;
-  reject: (error: unknown) => void;
+  retryConfirmed?: true;
+  pendingUploads?: { filename: string; base64: string }[];
 }
 
 export function sendIsTerminal(send: TrackedSend): boolean {
@@ -33,9 +33,8 @@ export function sendIsTerminal(send: TrackedSend): boolean {
 
 export class SendTracker {
   private readonly records = new Map<string, TrackedSend>();
-  private readonly runtime = new Map<string, RuntimeSend>();
-  private readonly rpcRejections = new Map<string, Error>();
-  private readonly submitting = new Set<string>();
+  private readonly runtime = new Map<string, () => void>();
+  private readonly groupSubmissions = new Set<string>();
   private readonly checking = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private snapshot: TrackedSend[] = [];
@@ -48,10 +47,12 @@ export class SendTracker {
         const key = localStorage.key(index);
         if (!key?.startsWith(prefix)) continue;
         const record = JSON.parse(localStorage.getItem(key) ?? 'null') as TrackedSend | null;
-        if (!record || key !== this.storageRecordKey(record.clientSendId) || sendIsTerminal(record)) continue;
+        if (!record || key !== this.storageRecordKey(record.clientSendId)) continue;
         this.records.set(record.clientSendId, {
           ...record,
-          phase: record.phase === 'accepted' ? 'accepted' : 'checking',
+          phase: record.phase === 'uploading' && record.pendingUploads?.length ? 'retry' :
+            sendIsTerminal(record) || record.phase === 'accepted' ||
+              (record.phase === 'retry' && record.retryConfirmed) ? record.phase : 'checking',
         });
       }
     } catch {
@@ -71,41 +72,50 @@ export class SendTracker {
     method: SendMethod,
     sessionId: string,
     params: Record<string, unknown>,
-    prepare?: () => Promise<Record<string, unknown>>,
+    pendingUploads?: TrackedSend['pendingUploads'],
   ): Promise<void> {
+    const locked = method === 'group.send' ? this.groupSubmissions.has(sessionId) :
+      [...this.records.values()].some((record) => record.sessionId === sessionId && !sendIsTerminal(record));
+    if (locked) {
+      throw new Error('上一条消息仍在处理中');
+    }
+    if (method === 'group.send') {
+      this.groupSubmissions.add(sessionId);
+      queueMicrotask(() => this.groupSubmissions.delete(sessionId));
+    }
     const clientSendId = globalThis.crypto?.randomUUID?.() ??
       Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
         (byte) => byte.toString(16).padStart(2, '0')).join('');
-    let record: TrackedSend = {
+    const record: TrackedSend = {
       method, sessionId, clientSendId, params: { ...params, clientSendId },
-      phase: prepare ? 'uploading' : 'sending',
+      phase: pendingUploads?.length ? 'uploading' : 'sending',
+      pendingUploads,
     };
-    for (const old of this.records.values()) {
-      if (old.sessionId === sessionId && sendIsTerminal(old)) this.records.delete(old.clientSendId);
-    }
     this.update(record);
-    if (prepare) {
-      try {
-        record = { ...record, params: { ...record.params, ...await prepare() }, phase: 'sending' };
-      } catch (error) {
-        this.fail(record, error);
-        throw error;
-      }
-    }
-    return new Promise<void>((resolve, reject) => {
-      this.runtime.set(clientSendId, { resolve, reject });
-      void this.dispatch(record);
+    return new Promise<void>((resolve) => {
+      this.runtime.set(clientSendId, resolve);
+      void this.prepareAndDispatch(record);
     });
   }
 
   retry = (id: string) => {
     const record = this.records.get(id);
-    if (record?.phase === 'retry') void this.dispatch(record);
+    if (record?.phase === 'retry') void this.prepareAndDispatch(record);
   };
+
+  cancelUnsent = (id: string) => {
+    const record = this.records.get(id);
+    if (record?.phase !== 'retry') return;
+    this.update({ ...record, phase: 'cancelled', error: undefined, pendingUploads: undefined });
+    this.runtime.get(id)?.();
+    this.runtime.delete(id);
+  };
+
+  query = (id: string) => this.check(id);
 
   reconcile = async () => {
     await Promise.all([...this.records.values()]
-      .filter((record) => !sendIsTerminal(record) && record.phase !== 'uploading')
+      .filter((record) => !sendIsTerminal(record) && !['uploading', 'retry'].includes(record.phase))
       .map((record) => this.check(record.clientSendId)));
   };
 
@@ -115,8 +125,8 @@ export class SendTracker {
     if (this.storageKey) {
       try {
         const key = this.storageRecordKey(record.clientSendId);
-        if (sendIsTerminal(record)) localStorage.removeItem(key);
-        else if (record.phase !== 'uploading') localStorage.setItem(key, JSON.stringify(record));
+        if (sendIsTerminal(record)) localStorage.setItem(key, JSON.stringify({ ...record, params: {} }));
+        else localStorage.setItem(key, JSON.stringify(record));
       } catch {
         // The live operation remains tracked even if browser storage is full.
       }
@@ -128,17 +138,28 @@ export class SendTracker {
     return this.storageKey + ':' + id;
   }
 
-  private fail(record: TrackedSend, error: unknown) {
-    this.rpcRejections.delete(record.clientSendId);
-    this.update({ ...record, phase: 'failed', error: String(error instanceof Error ? error.message : error) });
-    this.runtime.get(record.clientSendId)?.reject(error);
-    this.runtime.delete(record.clientSendId);
+  private async prepareAndDispatch(record: TrackedSend) {
+    if (!record.pendingUploads?.length) return this.dispatch(record);
+    this.update({ ...record, phase: 'uploading', error: undefined });
+    const attachments: string[] = [];
+    try {
+      for (const upload of record.pendingUploads) {
+        const { path } = await this.request<{ path: string }>('attachment.upload', upload);
+        attachments.push(path);
+      }
+    } catch (error) {
+      this.update({ ...record, phase: 'retry', retryConfirmed: true,
+        error: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    return this.dispatch({ ...record, params: { ...record.params, attachments }, pendingUploads: undefined });
   }
 
   private apply(record: TrackedSend, receipt: Receipt) {
-    if (receipt.status === 'unknown') return;
-    this.rpcRejections.delete(record.clientSendId);
-    this.runtime.get(record.clientSendId)?.resolve();
+    if (receipt.status === 'unknown' ||
+        (receipt.clientSendId != null && receipt.clientSendId !== record.clientSendId) ||
+        (receipt.sessionId != null && receipt.sessionId !== record.sessionId)) return false;
+    this.runtime.get(record.clientSendId)?.();
     this.runtime.delete(record.clientSendId);
     const phase = receipt.status === 'completed' && receipt.result?.status === 'cancelled'
       ? 'cancelled' : receipt.status;
@@ -149,48 +170,47 @@ export class SendTracker {
         reasonCode !== record.reasonCode) {
       this.update({ ...record, phase, userSeq, error, reasonCode });
     }
+    return true;
   }
 
   private async dispatch(record: TrackedSend) {
     const id = record.clientSendId;
-    this.submitting.add(id);
-    this.update({ ...record, phase: 'sending' });
+    this.update({ ...record, phase: 'sending', error: undefined, retryConfirmed: undefined });
     try {
-      const result = await this.request<{ status?: string; error?: string | null; receipt?: Receipt }>(
+      const result = await this.request<{ status?: string; error?: string | null; receipt?: Receipt; triggerSeq?: number }>(
         record.method, record.params,
       );
       const current = this.records.get(id);
       if (!current || sendIsTerminal(current)) return;
       if (result.receipt) {
-        this.apply(current, result.receipt);
-      } else if (result.status === 'busy' || result.status === 'cancelled') {
-        this.fail(current, new Error(result.status === 'busy' ? '实例正忙，本次没有发送' : '发送已取消'));
-      } else if (result.status === 'failed' && current.phase !== 'accepted') {
-        this.fail(current, new Error(result.error ?? '核心未接收本次发送'));
+        if (!this.apply(current, result.receipt) && current.phase !== 'accepted') {
+          this.update({ ...current, phase: 'checking' });
+          await this.check(id);
+        }
+      } else if (result.status === 'busy' && record.method === 'agent.send' && current.phase !== 'accepted') {
+        this.update({ ...current, phase: 'retry', retryConfirmed: true, error: '实例正忙，本次没有发送' });
       } else {
         const status = record.method === 'group.send' ? 'accepted' :
           result.status === 'failed' ? 'failed' : 'completed';
-        this.apply(current, { status, result });
+        this.apply(current, { status, result, userSeq: result.triggerSeq });
       }
     } catch (error) {
       const current = this.records.get(id);
       if (!current || sendIsTerminal(current)) return;
-      if (error instanceof Error && /^\[-?\d+\]/.test(error.message)) {
-        this.rpcRejections.set(id, error);
+      if (error instanceof RpcNotSentError && current.phase !== 'accepted') {
+        this.update({ ...current, phase: 'retry', retryConfirmed: true, error: error.message });
+        return;
       }
       if (current.phase !== 'accepted') this.update({ ...current, phase: 'checking' });
       // RPC errors may arrive after the durable accept boundary, so query before reporting rejection.
       await this.check(id);
-    } finally {
-      this.submitting.delete(id);
-      if (this.records.get(id)?.phase === 'checking') void this.check(id);
     }
   }
 
   private async check(id: string) {
     if (this.checking.has(id)) return;
     const record = this.records.get(id);
-    if (!record || sendIsTerminal(record)) return;
+    if (!record || sendIsTerminal(record) || ['uploading', 'retry'].includes(record.phase)) return;
     this.checking.add(id);
     try {
       const receipt = await this.request<Receipt>('send.status', {
@@ -198,14 +218,7 @@ export class SendTracker {
       });
       // An older query must not overwrite a newer send transition.
       if (this.records.get(id) !== record) return;
-      const rejection = this.rpcRejections.get(id);
-      if (receipt.status !== 'unknown') {
-        this.apply(record, receipt);
-      } else if (rejection) {
-        this.fail(record, rejection);
-      } else if (!this.submitting.has(id) && record.phase !== 'accepted' && record.phase !== 'retry') {
-        this.update({ ...record, phase: 'retry' });
-      }
+      this.apply(record, receipt);
     } catch {
       // Reconnect and foreground reconciliation repeat only the query.
     } finally {

@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private var pendingInvite: String? = null
     private val forgetInvite = Runnable { pendingInvite = null }
     private var ready = false
+    private var imeVisible = false
     private var navigation = 0
     private var deadline = 0L
     private val timeout = Runnable { showFailure("暂时连不上电脑", "请检查网络及电脑上的移动访问，再重试原地址。") }
@@ -77,10 +78,19 @@ class MainActivity : Activity() {
                 setOnApplyWindowInsetsListener { view, insets ->
                     val safe = insets.getInsets(WindowInsets.Type.systemBars() or
                         WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                    updateKeyboardVisibility(insets.isVisible(WindowInsets.Type.ime()))
                     view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
                     WindowInsets.CONSUMED
                 }
-            } else fitsSystemWindows = true
+            } else {
+                fitsSystemWindows = true
+                setOnApplyWindowInsetsListener { view, insets ->
+                    // On API 26–29 adjustResize reports the keyboard above the stable navigation inset.
+                    @Suppress("DEPRECATION")
+                    updateKeyboardVisibility(insets.systemWindowInsetBottom > insets.stableInsetBottom)
+                    view.onApplyWindowInsets(insets)
+                }
+            }
         }
         bar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -101,6 +111,11 @@ class MainActivity : Activity() {
         setContentView(root)
         val previous = savedOrigin
         if (previous != null) connect(previous, "$previous/") else welcome()
+    }
+
+    private fun updateKeyboardVisibility(visible: Boolean) {
+        imeVisible = visible
+        if (::bar.isInitialized && ready) bar.visibility = if (visible) View.GONE else View.VISIBLE
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -408,7 +423,7 @@ class MainActivity : Activity() {
                     preferences.edit().putString("origin", target).apply()
                     CookieManager.getInstance().flush()
                     panel.visibility = View.GONE
-                    bar.visibility = View.VISIBLE
+                    bar.visibility = if (imeVisible) View.GONE else View.VISIBLE
                     hostLabel.text = target.removePrefix("https://")
                     view.visibility = View.VISIBLE
                 }

@@ -13,6 +13,7 @@ import {
   isWorkspaceSubmissionValid,
   kDefaultWorkspaceLabel,
   workspaceLabel,
+  workspaceSummary,
 } from './model';
 
 function obs(label: string, value: unknown): void {
@@ -32,6 +33,23 @@ describe('workspaceLabel：缺省文案与自定义路径', () => {
     expect(workspaceLabel(path)).toBe(path);
     const posix = '/home/user/project';
     expect(workspaceLabel(posix)).toBe(posix);
+  });
+});
+
+describe('workspaceSummary', () => {
+  it('keeps the folder name visible and distinguishes adjacent directories', () => {
+    const prefix = 'C:\\common\\a-very-long-project-prefix\\';
+    expect(workspaceSummary(prefix + 'alpha')).toBe('alpha · C:');
+    expect(workspaceSummary(prefix + 'beta')).toBe('beta · C:');
+    expect(workspaceSummary(prefix + 'a-very-long-terminal-name-beta')).toContain('name-beta');
+  });
+
+  it('preserves default, drive, and UNC share roots', () => {
+    expect(workspaceSummary(null)).toBe(kDefaultWorkspaceLabel);
+    expect(workspaceSummary('C:\\')).toBe('C:\\');
+    const share = '\\\\a-very-long-pc-name\\shared-folder\\';
+    expect(workspaceSummary(share)).toBe(share);
+    expect(workspaceSummary(share + 'alpha')).toMatch(/^alpha/);
   });
 });
 

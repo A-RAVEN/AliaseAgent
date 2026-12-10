@@ -8,6 +8,7 @@
 //   - 发送失败显示原因与重试；模板缺当前工具时给出换模板 / 编辑模板入口；
 //   - Enter 发送、Shift+Enter 换行、输入法组词确认不发送（与群输入同一判据）。
 import { DraftStore } from '../chat/drafts';
+import { ChatDraftInput } from './ChatDraftInput';
 import { usePhonePages } from '../layout/phoneNavigation';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ChangeEvent, type KeyboardEvent, type Ref } from 'react';
 
@@ -22,6 +23,8 @@ import { formatSwitchFailure, type AgentSwitchFailure } from '../manage/logic';
 import { shouldRenderTemplateSelector, templateOptions } from '../manage/templateSelector';
 
 export interface ComposerProps {
+  imagesSupported?: boolean | null;
+  onRefreshImageCapability?: () => void;
   imageDraftRef?: Ref<(name: string, url: string) => void>;
   disabled: boolean;
   sendDisabled?: boolean;
@@ -32,7 +35,7 @@ export interface ComposerProps {
    *
    * 兼容既有注入式挂架：返回 `undefined` / `void` 视为立即成功（旧挂架没有收执）。
    */
-  onSend: (text: string, images?: PendingImage[]) => Promise<SendOutcome> | SendOutcome | void;
+  onSend: (text: string, images?: PendingImage[], expectImagesSupported?: boolean) => Promise<SendOutcome> | SendOutcome | void;
   /** 当前会话 id：切换会话时清空本地草稿，并丢弃旧会话的迟到回执。 */
   sessionId?: string | null;
   /** 是否有选中会话（空聊天屏不渲染模板下拉）。 */
@@ -95,6 +98,8 @@ export interface Draft {
 const kEmptyDraft: Draft = { input: '', images: [], attachError: null };
 
 export function Composer({
+  imagesSupported,
+  onRefreshImageCapability,
   imageDraftRef,
   disabled,
   sendDisabled = false,
@@ -120,12 +125,15 @@ export function Composer({
   // 草稿按会话保存（change `improve-chat-tool-experience` 4.1）：切走再回来仍拿回
   // 未发送的原文 / 图片；迟到的失败回执也只补回**原会话**的提交快照，不碰新会话。
   const phone = usePhonePages()?.phone === true;
+  const [expanded, setExpanded] = useState(false);
   const sessionKey = sessionId ?? '';
   const [localDraftStore] = useState(() => new DraftStore<Draft>());
   const store = draftStore ?? localDraftStore;
   const drafts = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const draft = drafts.get(sessionKey) ?? kEmptyDraft;
   const { input, images, attachError } = draft;
+  const capabilityPending = images.length > 0 && imagesSupported === null;
+  const needsTextConfirmation = images.length > 0 && imagesSupported === false;
   const [sendingSessions, setSendingSessions] = useState<string[]>([]);
   const sending = sendingSessions.includes(sessionKey);
   // 本地失败（`onSend` 返回失败时的即时展示）；App 注入的 `sendFailure` 优先。
@@ -220,7 +228,8 @@ export function Composer({
    * 不在点击时清空：`onSend` 成功（核心确认接收）才清掉**本次提交的那一份**；
    * 失败时保留原文与附件（用户已改写的部分继续保留，不被旧快照覆盖）。
    */
-  const submit = async () => {
+  const submit = async (confirmTextFallback = false) => {
+    if (capabilityPending || (needsTextConfirmation && !confirmTextFallback)) return;
     if (disabled || sendDisabled || running || sendingRef.current.has(sessionKey)) return;
     const text = input.trim();
     const snapshotText = input;
@@ -238,7 +247,10 @@ export function Composer({
       return next;
     });
     try {
-      const submission = Promise.resolve(onSend(text, snapshotImages));
+      const expected = snapshotImages.length > 0 ? imagesSupported : undefined;
+      const submission = Promise.resolve(typeof expected === 'boolean'
+        ? onSend(text, snapshotImages, expected)
+        : onSend(text, snapshotImages));
       if (draftStore) updateDraftFor(submitSession, () => kEmptyDraft);
       const rawOutcome: unknown = await submission;
       const outcome =
@@ -296,7 +308,7 @@ export function Composer({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (phone) return;
+    if (phone || expanded) return;
     if (
       shouldSendOnEnter({
         key: event.key,
@@ -345,15 +357,15 @@ export function Composer({
   const stopLabel = stopping ? '停止中…' : stopError !== null ? '重试停止' : '停止';
 
   return (
-    <footer data-testid="composer-footer" className="border-t border-line p-3">
-      <div className="single-composer-extras contents">
+    <footer data-testid="composer-footer" className="flex single-composer-footer shrink-0 flex-col border-t border-line px-3 py-2">
+      <div className="single-composer-extras min-h-0 overflow-y-auto overscroll-contain">
       {images.length > 0 && (
-        <div data-testid="pending-images" className="mb-2 flex flex-wrap gap-2">
+        <div data-testid="pending-images" className="mb-2 flex gap-2 overflow-x-auto">
           {images.map((image) => (
             <div
               key={image.id}
               data-testid="pending-image"
-              className="relative h-16 w-16 overflow-hidden rounded-card border border-line"
+              className="relative h-16 w-16 shrink-0 overflow-hidden rounded-card border border-line"
             >
               <img src={image.dataUrl} alt={image.name} className="h-full w-full object-cover" />
               <button
@@ -362,12 +374,33 @@ export function Composer({
                 title={`移除 ${image.name}`}
                 aria-label={`移除 ${image.name}`}
                 onClick={() => removeImage(image.id)}
-                className="absolute right-0 top-0 flex h-5 w-5 items-center justify-center rounded-card bg-bg/80 text-xs text-danger"
+                className="absolute right-0 top-0 flex size-11 items-center justify-center rounded-card bg-bg/80 text-xs text-danger sm:size-5"
               >
                 ×
               </button>
             </div>
           ))}
+        </div>
+      )}
+      {(capabilityPending || needsTextConfirmation) && (
+        <div data-testid="image-preflight" className="mb-2 flex flex-wrap items-center gap-x-2 text-xs text-warn">
+          <p role="status">
+            {capabilityPending
+              ? '图片输入能力待确认。'
+              : '当前模板只能接收文字。可换模板、移除图片，或用文字说明替代图片。'}
+          </p>
+          {capabilityPending && onRefreshImageCapability && (
+            <button type="button" onClick={onRefreshImageCapability} disabled={disabled || templateSwitchDisabled}
+              className="min-h-11 px-2 text-accent sm:min-h-7">
+              重新查询
+            </button>
+          )}
+          {needsTextConfirmation && !running && (
+            <button type="button" data-testid="send-text-fallback" onClick={() => void submit(true)}
+              disabled={disabled || sendDisabled || sending} className="min-h-11 px-2 text-accent disabled:opacity-40 sm:min-h-7">
+              按文字发送
+            </button>
+          )}
         </div>
       )}
       {attachError && (
@@ -498,10 +531,22 @@ export function Composer({
           已停止本轮，可继续发送。
         </p>
       )}
-      {/* 模板工具行（design D1）：独立一行放在图片/文本/发送之上，形态与群聊发言人下拉一致。 */}
-      {showTemplateSelector && (
-        <div className="mb-2 flex items-center gap-2">
-          <label className="flex items-center gap-1 text-xs text-muted">
+      </div>
+      <div className="single-composer-row flex min-h-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <ChatDraftInput
+          data-testid="composer"
+          aria-label="输入消息"
+          value={input}
+          disabled={disabled}
+          onChange={(event) => setInput(event.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+          placeholder={phone ? '输入消息（可粘贴图片）' : '输入一句话（可粘贴图片），Enter 发送（Shift+Enter 换行）'}
+          expanded={expanded && !phone}
+          className="min-h-11 single-composer-draft min-w-0 basis-full resize-none overflow-y-auto overscroll-contain rounded-card border border-line bg-surface px-3 py-1 text-base text-fg outline-none placeholder:text-muted focus:border-accent"
+        />
+        {showTemplateSelector && (
+          <label className="flex min-w-0 single-template-label items-center gap-1 text-xs whitespace-nowrap text-muted">
             模板
             <select
               ref={templateSelectRef}
@@ -511,7 +556,7 @@ export function Composer({
               onChange={(event) => {
                 if (canSwitchTemplate) onSwitchTemplate?.(event.target.value);
               }}
-              className="h-7 rounded-card border border-line bg-surface px-1 text-xs"
+              className="h-11 min-w-11 rounded-card border border-line bg-surface px-1 text-xs sm:h-7"
             >
               {templateOptions(templates, currentAgentType).map((option) => (
                 <option key={option.value} value={option.value}>
@@ -520,10 +565,7 @@ export function Composer({
               ))}
             </select>
           </label>
-        </div>
-      )}
-      </div>
-      <div className="single-composer-row flex items-end gap-2">
+        )}
         <button
           type="button"
           data-testid="image-button"
@@ -531,10 +573,16 @@ export function Composer({
           aria-label="选择图片"
           disabled={disabled}
           onClick={() => fileInputRef.current?.click()}
-          className="rounded-card border border-line px-3 py-2 text-sm text-muted hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
+          className="min-h-11 min-w-11 shrink-0 rounded-card border border-line px-2 text-xs text-muted hover:text-fg disabled:opacity-40 sm:min-h-7"
         >
           图片
         </button>
+        {!phone && (
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded((previous) => !previous)}
+            className="min-h-7 rounded-card border border-line px-2 text-xs text-muted hover:text-fg">
+            {expanded ? '收起编辑器' : '展开编辑器'}
+          </button>
+        )}
         <input
           ref={fileInputRef}
           data-testid="image-input"
@@ -544,25 +592,17 @@ export function Composer({
           onChange={onPickFiles}
           className="hidden"
         />
-        <textarea
-          data-testid="composer"
-          value={input}
-          disabled={disabled}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          placeholder={phone ? '输入消息（可粘贴图片）' : '输入一句话（可粘贴图片），Enter 发送（Shift+Enter 换行）'}
-          rows={2}
-          className="min-h-12 flex-1 resize-none rounded-card border border-line bg-surface px-3 py-2 text-base text-fg outline-none placeholder:text-muted focus:border-accent"
-        />
         {running ? (
           <button
             type="button"
             data-testid="composer-stop"
             disabled={stopping || disabled || onStop === undefined}
-            onClick={onStop}
+            onClick={(event) => {
+              // The second click of a double-click on Send can land on Stop.
+              if (event.detail <= 1) onStop?.();
+            }}
             title={stopError ?? '请求停止本轮；真实终态到达前保持停止中'}
-            className="rounded-card border border-danger/40 px-4 py-2 text-sm font-semibold text-danger disabled:cursor-not-allowed disabled:opacity-40"
+            className="ml-auto min-h-11 shrink-0 rounded-card border border-danger/40 px-3 text-sm font-semibold text-danger disabled:opacity-40 sm:min-h-8"
           >
             {stopLabel}
           </button>
@@ -571,8 +611,8 @@ export function Composer({
             type="button"
             data-testid="send"
             onClick={() => void submit()}
-            disabled={disabled || sendDisabled || sending || (input.trim().length === 0 && images.length === 0)}
-            className="rounded-card bg-accent px-4 py-2 text-sm font-semibold text-bg disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={disabled || sendDisabled || sending || capabilityPending || needsTextConfirmation || (input.trim().length === 0 && images.length === 0)}
+            className="ml-auto min-h-11 shrink-0 rounded-card bg-accent px-3 text-sm font-semibold text-bg disabled:opacity-40 sm:min-h-8"
           >
             {sending && !draftStore ? '发送中…' : '发送'}
           </button>

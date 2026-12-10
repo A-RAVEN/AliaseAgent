@@ -44,6 +44,20 @@ function pressComposingEnter(element: Element) {
 }
 
 describe('Composer：发送手势与输入法', () => {
+  it('展开编辑器可用 Enter 换行，收起后保留原稿', () => {
+    const onSend = vi.fn();
+    render(<Composer disabled={false} onSend={onSend} />);
+    const editor = screen.getByTestId('composer') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole('button', { name: '展开编辑器' }));
+    expect(editor.rows).toBe(8);
+    const draft = Array.from({ length: 8 }, (_, index) => `第${index + 1}行`).join('\n');
+    fireEvent.change(editor, { target: { value: draft } });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '收起编辑器' }));
+    expect(editor.rows).toBe(1);
+    expect(editor.value).toBe(draft);
+  });
   it('Enter 只发送一次；Shift+Enter 不发送', async () => {
     const onSend = vi.fn(() => ({ ok: true }) as SendOutcome);
     render(<Composer disabled={false} onSend={onSend} />);
@@ -74,6 +88,44 @@ describe('Composer：发送手势与输入法', () => {
     fireEvent.keyDown(composer, { key: 'Enter' });
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     console.log('[量] 组词确认后 onSend 次数', onSend.mock.calls.length);
+  });
+});
+
+describe('Composer：图片输入预检', () => {
+  it('能力待确认可重查，换模板后保留并发送原文字和附件', async () => {
+    const onSend = vi.fn();
+    const onRefreshImageCapability = vi.fn();
+    const props = { disabled: false, onSend, onRefreshImageCapability };
+    const { rerender } = render(<Composer {...props} imagesSupported={null} />);
+    const editor = screen.getByTestId('composer') as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: '原稿' } });
+    await addPendingImage();
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '重新查询' }));
+    expect(onRefreshImageCapability).toHaveBeenCalledOnce();
+
+    rerender(<Composer {...props} imagesSupported={false} />);
+    expect(screen.getByTestId('image-preflight').textContent).toContain('只能接收文字');
+    expect((screen.getByTestId('send') as HTMLButtonElement).disabled).toBe(true);
+    rerender(<Composer {...props} imagesSupported={true} />);
+    expect(screen.queryByTestId('image-preflight')).toBeNull();
+    fireEvent.click(screen.getByTestId('send'));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('原稿', [
+      expect.objectContaining({ name: 'dot.png' }),
+    ], true));
+  });
+
+  it('只有明确选择文字替代才把原附件交给核心生成替代块', async () => {
+    const onSend = vi.fn();
+    render(<Composer disabled={false} onSend={onSend} imagesSupported={false} />);
+    await addPendingImage();
+    fireEvent.click(screen.getByTestId('send'));
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('send-text-fallback'));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('', [
+      expect.objectContaining({ name: 'dot.png' }),
+    ], false));
   });
 });
 
@@ -256,6 +308,22 @@ describe('Composer：模板缺工具与停止状态', () => {
     fireEvent.click(screen.getByTestId('send-failure-edit-template'));
     expect(onEditTemplate).toHaveBeenCalledTimes(1);
     console.log('[量] 发送失败提示', failure.textContent);
+  });
+
+  it('双击发送的第二击不能取消刚开始的请求，随后单击仍可以停止', async () => {
+    const onSend = vi.fn(() => ({ ok: true } as SendOutcome));
+    const onStop = vi.fn();
+    const props = { disabled: false, onSend, onStop };
+    const view = render(<Composer {...props} />);
+    fireEvent.change(screen.getByTestId('composer'), { target: { value: '开始' } });
+    fireEvent.click(screen.getByTestId('send'), { detail: 1 });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    view.rerender(<Composer {...props} running />);
+    const stop = screen.getByTestId('composer-stop');
+    fireEvent.click(stop, { detail: 2 });
+    expect(onStop).not.toHaveBeenCalled();
+    fireEvent.click(stop, { detail: 1 });
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 
   it('运行中显示停止；停止中禁用并显示进度；停止失败显示原因且可重试', () => {

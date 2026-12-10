@@ -13,6 +13,19 @@ export function workspaceLabel(workspace: string | null): string {
   return workspace ?? kDefaultWorkspaceLabel;
 }
 
+export function workspaceSummary(workspace: string | null): string {
+  const full = workspaceLabel(workspace);
+  if (workspace === null || full.length <= 26) return full;
+  const root = /^(?:[\\/]{2}[^\\/]+[\\/]+[^\\/]+|[a-z]:|[\\/])/i.exec(full)?.[0] ?? '';
+  const parts = full.slice(root.length).split(/[\\/]+/).filter(Boolean);
+  const leaf = parts.at(-1);
+  if (!leaf) return full;
+  const shortLeaf = leaf.length > 21 ? `${leaf.slice(0, 9)}…${leaf.slice(-10)}` : leaf;
+  // Keep the directory's distinguishing name ahead of an arbitrarily long share name.
+  const shortRoot = root.length > 10 ? `${root.slice(0, 9)}…` : root;
+  return parts.length > 1 || shortRoot ? `${shortLeaf} · ${shortRoot || '…'}` : shortLeaf;
+}
+
 /**
  * 待提交的目录是否可用：空串 / 纯空白为假。
  *

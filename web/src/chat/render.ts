@@ -22,6 +22,7 @@ export type ChatItemKind =
   | 'indicator';
 
 export interface ChatItem {
+  imagesSupportedAtSend?: boolean;
   referenceSeq?: number;
   savedImages?: { sessionId: string; ids: string[] };
   /** 稳定 key（React list 用；展开状态也按它持有）。 */
@@ -241,6 +242,7 @@ export function renderMessages(view: ChatView): ChatItem[] {
       items.push({
         key: `user:${turn.user.id}`,
         kind: 'user',
+        imagesSupportedAtSend: turn.user.imagesSupportedAtSend,
         text: turn.user.content,
         ...(turn.user.seq != null && {referenceSeq: turn.user.seq}),
         attachments: turn.user.attachments,

@@ -25,7 +25,7 @@ import WebSocket from 'ws';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, '..');
 export const REPO_ROOT = path.resolve(ROOT, '..');
-export const DIST = path.join(ROOT, 'dist');
+export const DIST = path.resolve(process.env.ALIASAGENT_E2E_WEB_ROOT ?? path.join(ROOT, 'dist'));
 
 export function log(label, value) {
   const text = typeof value === 'string' ? value : JSON.stringify(value);

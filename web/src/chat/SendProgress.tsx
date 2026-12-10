@@ -51,8 +51,14 @@ export function SendProgress({ tracker, sends, online, messageSeqs, chain }: {
           className="my-1 flex flex-wrap items-baseline gap-x-2 text-xs [overflow-wrap:anywhere]">
           {summary && <span className="line-clamp-2 whitespace-pre-wrap">{summary}</span>}
           <span>{labels[send.phase]}{send.error && `：${send.error}`}</span>
-          {send.phase === 'retry' && <button type="button" disabled={!online}
-            className="underline" onClick={() => tracker.retry(send.clientSendId)}>重试原消息</button>}
+          {send.phase === 'retry' && <>
+            <button type="button" disabled={!online}
+              className="underline" onClick={() => tracker.retry(send.clientSendId)}>重试原消息</button>
+            <button type="button" className="underline"
+              onClick={() => tracker.cancelUnsent(send.clientSendId)}>放弃本次发送</button>
+          </>}
+          {send.phase === 'checking' && <button type="button" disabled={!online}
+            className="underline" onClick={() => void tracker.query(send.clientSendId)}>查询回执</button>}
         </div>;
       })}
   </div>;

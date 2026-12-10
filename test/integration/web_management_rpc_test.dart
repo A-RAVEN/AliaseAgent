@@ -651,6 +651,89 @@ void main() {
       await harness.stop();
     });
 
+    test('图片预检按当前实例生效，历史按原提交记录文字替代', () async {
+      final session = await harness.core.sessionRepo.create();
+      final params = {'sessionId': session.id};
+      final upload = await harness.ws.request('attachment.upload', {
+        'filename': 'shot.png',
+        'base64': base64Encode(_tinyPng(width: 7, height: 9)),
+      });
+      final attachment = (upload['result'] as Map)['path'];
+      final before = await harness.ws.request('session.imageCapability', params);
+      expect(before['result'], {'templateName': 'general', 'imagesSupported': false});
+      final sendParams = {
+        ...params,
+        'clientSendId': 'picture-preflight',
+        'text': '请检查附件',
+        'attachments': [attachment],
+      };
+      final rejected = await harness.ws.request('agent.send', {
+        ...sendParams,
+        'expectImagesSupported': true,
+      });
+      expect((rejected['error'] as Map)['code'], -32602);
+      expect(harness.sidecar.lastMessagesJson, isNull);
+      expect(await harness.core.messageRepo.queryBySession(session.id), isEmpty);
+
+      harness.sidecar..queueChunk('收到')..queueDone();
+      final sent = await harness.ws.request('agent.send', {
+        ...sendParams,
+        'expectImagesSupported': false,
+      });
+      expect((sent['result'] as Map)['status'], 'completed');
+      expect(harness.sidecar.lastMessagesJson, contains('图片未发送'));
+      expect(harness.sidecar.lastMessagesJson, isNot(contains('"type":"image"')));
+
+      final changed = await harness.ws.request('template.save', {
+        'originalName': 'general',
+        'name': 'general',
+        'provider': 'p',
+        'model': 'm',
+        'tools': ['read_file'],
+        'maxContextTokens': '100000',
+        'inputModalities': ['text', 'image'],
+      });
+      expect(changed['error'], isNull);
+      final existing = await harness.ws.request('session.imageCapability', params);
+      expect((existing['result'] as Map)['imagesSupported'], isFalse);
+      final newSession = await harness.core.sessionRepo.create();
+      final fresh = await harness.ws.request(
+          'session.imageCapability', {'sessionId': newSession.id});
+      expect((fresh['result'] as Map)['imagesSupported'], isTrue);
+
+      final stale = await harness.ws.request('agent.send', {
+        ...sendParams,
+        'sessionId': newSession.id,
+        'expectImagesSupported': false,
+      });
+      expect((stale['error'] as Map)['code'], -32602);
+      expect(await harness.core.messageRepo.queryBySession(newSession.id), isEmpty);
+      harness.sidecar..queueChunk('看到图片')..queueDone();
+      final visionSend = {
+        ...sendParams,
+        'sessionId': newSession.id,
+        'expectImagesSupported': true,
+      };
+      final vision = await harness.ws.request('agent.send', visionSend);
+      expect((vision['result'] as Map)['status'], 'completed');
+      expect(harness.sidecar.lastMessagesJson, contains('"type":"image"'));
+      final duplicate = await harness.ws.request('agent.send', visionSend);
+      expect((duplicate['result'] as Map)['status'], 'completed');
+      final conflictingDuplicate = await harness.ws.request(
+          'agent.send', {...visionSend, 'expectImagesSupported': false});
+      expect((conflictingDuplicate['error'] as Map)['code'], -32602);
+      final visionRows = await harness.core.messageRepo.queryBySession(newSession.id);
+      expect(visionRows.where((row) => row.role == 'user'), hasLength(1));
+
+      final query = await harness.ws.request('message.query', {
+        ...params, 'pageSize': 20, 'anchor': 'tail',
+      });
+      final user = ((query['result'] as Map)['messages'] as List)
+          .singleWhere((row) => row['role'] == 'user') as Map;
+      expect(user['imagesSupportedAtSend'], isFalse);
+      expect(user['attachments'], [attachment]);
+    });
+
     test('attachment.upload：图片落盘到注入的临时 attachmentsDir 并返回路径', () async {
       final png = _tinyPng(width: 7, height: 9);
       final response = await harness.ws.request('attachment.upload', {
@@ -1254,6 +1337,28 @@ void main() {
         'system_prompt': '',
         'tools': [],
       }..remove('avatar_path')..remove('max_context_tokens'));
+    });
+
+    test('另一客户端在配置事件后可以读到新模板', () async {
+      final observer = await _WsClient.connect(harness.core.websocketUrl);
+      addTearDown(observer.close);
+      final created = await harness.ws.request('template.save', {
+        'name': 'workspace-vision',
+        'provider': 'p',
+        'model': 'm',
+        'tools': ['read_file'],
+        'maxContextTokens': '100000',
+        'inputModalities': ['text', 'image'],
+      });
+      expect(created['error'], isNull);
+      await _waitUntil(
+          () => observer.eventTypes.contains('config.changed'), '配置事件');
+      final event = observer.events.singleWhere((e) => e['type'] == 'config.changed');
+      expect(event['data'], isEmpty);
+      final listed = await observer.request('template.list');
+      final summaries = (listed['result'] as Map)['templates'] as List;
+      expect(summaries.singleWhere((entry) => entry['name'] == 'workspace-vision')['input_modalities'],
+          ['text', 'image']);
     });
 
     test('template.save 新增：input_modalities 与压缩阈值都落盘（含模态勾选）', () async {

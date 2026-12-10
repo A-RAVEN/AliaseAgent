@@ -24,6 +24,7 @@ const List<String> kCoreRpcMethodNames = <String>[
   // 所以本清单与 `_registerMethods` 始终一一对应（注册一致性守卫不为它开特例）。
   'debug.stall',
   'session.list',
+  'session.imageCapability',
   'session.create',
   'session.delete',
   'session.rename',

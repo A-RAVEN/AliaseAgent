@@ -99,6 +99,25 @@ function Editor({ title, testId, action, onSave, onClose, children }: {
   </dialog>;
 }
 
+export function GroupSettingsDialog({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current!;
+    if (node.showModal) node.showModal();
+    else node.setAttribute('open', '');
+    return () => { if (node.open && node.close) node.close(); };
+  }, []);
+  return <dialog ref={dialog} data-testid="group-settings-dialog" aria-label="群设置" aria-modal="true"
+    onCancel={event => { event.preventDefault(); onClose(); }}
+    className="fixed inset-0 m-auto group-editor-dialog overflow-y-auto rounded-panel border border-line bg-surface p-4 text-sm text-fg backdrop:bg-black/60">
+    <h2 className="mb-3 text-base font-semibold">群设置</h2>
+    {children}
+    <div className="mt-4 flex justify-end">
+      <button type="button" data-testid="group-settings-close" className={secondary} onClick={onClose}>关闭</button>
+    </div>
+  </dialog>;
+}
+
 export function AnnouncementEditor({ value, onSave, onClose }: {
   value: string; onSave: (value: string) => Promise<void>; onClose: () => void;
 }) {
