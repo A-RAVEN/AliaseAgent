@@ -131,6 +131,23 @@
 - **进度（2026-11-28，两个 web 界面 / 核心契约 change 归档，条目在 `TODO.md` 的 GUI web 化节）**：① `global-settings-menu` 已归档（2026-11-25 立项，15/15，`openspec/changes/archive/2026-11-28-global-settings-menu`）——把 web 管理入口从单聊头部两个小按钮收归**左栏底部全局设置菜单**（恰好两项：Provider 配置 / 模板配置，复用既有 `ProvidersPage` / `TemplatesPage` 与 `App.panel`），群视图与空选中都可达；**插在 `web-management-ui` 之后、`windows-desktop-shell` 之前**——它只改管理入口的宿主位置与形态，前置是管理页已存在（没有 `ProvidersPage` / `TemplatesPage` 就没有可复用的两项），而入口搬家牵动 e2e 与两份文档守卫锚点，先在壳之前收口可避免壳侧文档再跟着改一遍。② `custom-workspace` 已归档（2026-11-27 立项，47/47 含 12.1~12.13 返工，`openspec/changes/archive/2026-11-28-custom-workspace`）——工作路径变成单聊 / 群可见可切：`sessions.workspace`（v11→v12 只加列）+ `session.setWorkspace` / `group.setWorkspace` / `workspace.listDirs` + 每轮系统提示注入当前工作区 + 群切换传播到成员 + web 单聊头部 / 群右栏顶部两处入口（应用内文件夹选择框、可编辑地址栏、固定 70dvh 高、「此电脑」可跨盘）；**插在桌面壳之后、④ Dart→TS 迁移之前**——它复用已稳定的 web 界面与核心 RPC，不引入新的界面范式；而 `sessions.workspace` 与三个工作路径 RPC 是核心契约的一部分，必须在 ④ 把核心迁到 TS 前定稿，否则迁移要连带改一遍契约。两者都只动 web / Dart 层，C++ sidecar 未改；主 spec 已同步（`web-management-ui` / `web-chat-screen` / `session-persistence` / `web-core-shim` / `agent-group-chat` / `agent-runtime` / `user-documentation`），`openspec validate --specs` 67 → 67 passed；④ 仍未开始。
 - **进度（2026-11-29，`gui-polish-batch` 归档，条目在 `TODO.md` 的 GUI web 化节）**：两条攒批的观感待办一次收口 —— ① 单聊模板选择器从会话侧栏页脚移到单聊输入区（label + `h-7` 小下拉，与群聊「发言人」下拉同形态），会话侧栏页脚只剩全局设置菜单 + 用户头像块，切换失败「阶段 + 候选名」提示跟着进输入区；② 品牌程序图标 = `identicon('Alias Agent')`（哈希 `0x4411BCF6`、colorIndex 0、网格 `.###./.###./##.##/.###./##.##`、深色底 `#0F172A`），由零依赖脚本产出 SVG + 16/32/48/256 PNG + 32bpp BMP 帧 ICO，壳 exe `ApplicationIcon` / 窗口 / 托盘、Flutter `app_icon.ico`、web favicon 全部换成产品图案。归档于 `openspec/changes/archive/2026-11-29-gui-polish-batch`（27/27）。**不是新阶段**：纯观感 + 静态资产，复用既有 web 界面与壳结构，不动 RPC / 投影 / 调度，不新增 npm / NuGet / Dart 依赖；四份 delta 已同步（`web-chat-screen` / `web-management-ui` / `agent-group-chat` / `desktop-shell`），`openspec validate --specs` 68 → 68 passed；④ Dart→TS 迁移仍未开始。
 
+### Windows 核心从 Dart 分阶段迁往 Rust（2026-12-11 规划，待立项）
+
+当前优先验证 Rust。上文 11 月记录的 Dart→TS 是较早的候选方向。首个发布里程碑只覆盖下表的 0、1 两阶段；连接入口稳定运行后，再决定是否启动后续业务迁移。这个顺序来自正式版的实际故障：Dart 3.11.5 在 Windows 上可能耗尽接收新连接的请求。先替换监听入口，就能独立验证收益，也给群聊和上下文压缩留下逐项比对的时间。
+
+| 阶段 | 迁移范围与先后理由 | 进入下一阶段的依据 |
+|---|---|---|
+| 0．固定行为基线 | 复用现有测试、隔离数据库副本和协议样例，记录单聊、群主派工、工具事件顺序、任务续查和压缩后成员身份。 | 同一套检查可以指向两种核心；模型回复按成员、工具、顺序和交付归属比对。 |
+| 1．Rust 接管连接，单独发布 | C# 桌面壳启动 Rust，Rust 经本机进程管道与 Dart 业务进程通信。Rust 接管本机 HTTP/WebSocket 和 cpolar 使用的移动入口，分别执行原有权限规则；兼容现有 RPC、MCP 地址、网页、图片与文件预览，以及手机配对和撤销。沿用现有 Web 界面和安卓客户端，Dart 继续负责业务与数据库写入。 | 长时运行中，已有连接持续收消息，新客户端仍能接入。手机断线重连期间群任务能够完成，CLI 按原 ID 查回同一份交付。健康检查能区分入口可用与 Dart 业务进程失去响应。 |
+| 2．单聊与工具执行 | 先迁普通网关的模型流、工具调用、取消与历史恢复，复用 C++ 工具接口；随后接入 Codex 等外部 Agent 的子进程。 | 在正式版用网关和 Codex 分别完成含真实工具的单聊，核对文字与工具的先后顺序、图片引用、取消结果及重启读回。 |
+| 3．群聊调度 | 单聊稳定后独立迁移群主路由、并行成员、消息可见范围、按发送 ID 归因和显式重试。 | 两次交错派工的工具与交付各归其主；手机重连后可续查，重试失败成员时成功成员的回复只出现一次。 |
+| 4．原创上下文压缩 | 先迁预算、切点和身份锚定，再迁摘要生成与写回。用同一段历史和同一份模型摘要输出比对新旧实现。 | 多轮压缩后群主与成员的身份、任务归属及未完成事项仍正确，私有内容保持原有可见范围。 |
+| 5．移除随包 Dart 依赖 | 迁完剩余配置、模板、后台任务及管理 CLI，再移除 Windows 发布目录中的 Dart VM 与核心产物。 | 在未装 Dart/Flutter SDK 的 Windows 机器上，以发布目录完成启动、旧数据升级、单聊、群聊、手机重连和 CLI 管理。 |
+
+**数据与回退。** 每类数据在任一时刻只有一个写入方。过渡期 Rust 可以经管道调用现有 Dart 存储层；事务、回执和重试通过对照后，才移交写入权。每个里程碑在隔离副本上验证旧版读回或备份恢复，再切换日常版。
+
+**双端验收。** 涉及界面操作的里程碑按项目现行规矩，在 PC 和移动端逐项实际交互并留截图；连接、派工与重启读回另用 CLI 和运行记录核对。
+
 ## 四、明确不做
 
 | 不做 | 原因 |
