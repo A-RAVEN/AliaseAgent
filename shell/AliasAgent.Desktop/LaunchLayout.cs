@@ -83,13 +83,14 @@ internal sealed class LaunchLayout
 
         string RequiredEntry(string key, string expected)
         {
-            var entry = root.GetProperty(key).GetString();
+            var entry = root.TryGetProperty(key, out var value) ? value.GetString() : null;
             if (entry != expected)
                 throw new InvalidDataException($"发布清单的 {key} 应为 {expected}，实际为 {entry}。");
             return ResolveEntry(entry);
         }
 
         RequiredFile(RequiredEntry("shell", "AliasAgent.Desktop.exe"));
+        RequiredFile(RequiredEntry("cli", "aliasagent.exe"));
         var runtime = RequiredFile(RequiredEntry("runtime", "core/dartvm.exe"));
         var core = RequiredFile(RequiredEntry("core", "core/alias_agent_core.dill"));
         var webRoot = RequiredEntry("webRoot", "web/dist");

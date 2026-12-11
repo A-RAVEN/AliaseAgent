@@ -58,7 +58,7 @@ void main() {
       expect(recovered?.title, 'Legacy');
       expect(recovered?.externalThreadId, 'codex-thread');
       expect(await library.readSnapshot('legacy-session'), isNull);
-      expect(await (await DatabaseService.database).getVersion(), 18);
+      expect(await (await DatabaseService.database).getVersion(), 21);
       final scene = await library.createScene('Development');
       await library.save({
         'sceneId': scene['id'],

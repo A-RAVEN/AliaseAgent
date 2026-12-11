@@ -3,52 +3,38 @@
 import subprocess
 import time
 
-from common import ManagementError, client, emit, history, parser, sample_request
+from uuid import uuid4
+
+from common import ManagementError, client, emit, parser, sample_request
 
 
 def inspect(call, report, timeout):
-    group_id, trigger = report["groupId"], report["triggerSeq"]
+    key = {"groupId": report["groupId"], "clientSendId": report["clientSendId"]}
     deadline = time.monotonic() + timeout
-    report["status"] = "pending"
     while (remaining := deadline - time.monotonic()) > 0:
         try:
-            chain = call("group.chain", groupId=group_id, timeout=remaining)
+            result = call("group.task.get", **key, timeout=remaining)
         except subprocess.TimeoutExpired:
             break
-        # The snapshot can advance to a member reply. Decisions and steps still
-        # reference the originating trigger, while a new user turn has its own.
-        linked = {trigger}
-        steps = []
-        for step in chain["steps"]:
-            if step["triggerSeq"] in linked:
-                steps.append(step)
-                if step["publicSeq"] is not None:
-                    linked.add(step["publicSeq"])
-        routes = [route for route in chain["routingDecisions"] if route["triggerSeq"] in linked]
-        if chain["triggerSeq"] not in linked:
-            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
-            continue
-        report["chain"] = chain
-        report["routingDecisions"] = routes
-        report["steps"] = steps
-        report["failedSteps"] = [step for step in steps if step["status"] == "failed"]
-        if chain["status"] in ("completed", "cancelled", "failed"):
-            messages, activities = history(call, group_id, after=trigger)
-            report["publicMessages"] = [
-                row for row in messages if row["visibility"] == "public" and row["seq"] in linked
-            ]
-            report["toolSummaries"] = [item for item in activities if item["afterSeq"] in linked]
+        report["chain"] = result
+        if result["status"] not in ("unknown", "accepted", "running"):
+            for field in ("steps", "routingDecisions", "publicMessages", "toolSummaries"):
+                report[field] = list(result[field])
+            cursor = result.get("nextCursor")
+            while cursor is not None:
+                page = call("group.task.get", **key, cursor=cursor)
+                for field in ("steps", "routingDecisions", "publicMessages", "toolSummaries"):
+                    report[field].extend(page[field])
+                cursor = page.get("nextCursor")
             reviewer = report["reviewerMemberId"]
-            routed = any(
-                route["ownerMemberId"] == report["ownerMemberId"]
-                and reviewer in route["selectedMemberIds"]
-                and not route["fallback"]
-                for route in routes
-            )
-            read = any(item["memberId"] == reviewer and item["toolName"] == "read_file"
-                       and item["status"] == "done" for item in report["toolSummaries"])
-            replied = any(row["author"] == reviewer for row in report["publicMessages"])
-            if chain["status"] != "completed" or report["failedSteps"]:
+            report["failedSteps"] = [s for s in report["steps"] if s["status"] == "failed"]
+            routed = any(r["ownerMemberId"] == report["ownerMemberId"]
+                         and reviewer in r["selectedMemberIds"] and not r["fallback"]
+                         for r in report["routingDecisions"])
+            read = any(t["memberId"] == reviewer and t["toolName"] == "read_file"
+                       and t["status"] == "done" for t in report["toolSummaries"])
+            replied = any(m["author"] == reviewer for m in report["publicMessages"])
+            if result["status"] != "completed":
                 report["status"] = "failed"
             elif routed and read and replied:
                 report["status"] = "completed"
@@ -78,7 +64,8 @@ def run(args):
         report["ownerMemberId"] = ids["主编"]
         report["reviewerMemberId"] = ids["审稿员"]
         call("group.update", groupId=group_id, ownerMemberId=ids["主编"])
-        report["accepted"] = call("group.send", groupId=group_id, text=text)
+        report["clientSendId"] = str(uuid4())
+        report["accepted"] = call("group.send", groupId=group_id, text=text, clientSendId=report["clientSendId"])
         report["triggerSeq"] = report["accepted"]["triggerSeq"]
         inspect(call, report, args.timeout)
     except (ManagementError, OSError, ValueError) as error:

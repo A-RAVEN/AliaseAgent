@@ -269,6 +269,88 @@ void main() {
     },
   );
 
+  test('被后续触发取代的任务可结束等待，不冒领下一轮证据', () async {
+    final h = await GroupCoreHarness.start();
+    addTearDown(h.stop);
+    final created = await h.createGroup(reactionsEnabled: true, maxRounds: 1);
+    final group = created['result']['group']['id'] as String;
+    final member = (await h.addMember(group, '执行员'))['result']['member']['id'];
+    Future<Map> send(String key, {bool directed = false}) =>
+        h.ws.request('group.send', {'groupId': group, 'text': key,
+          if (directed) 'speaker': member, 'clientSendId': key});
+    Future<Map> task(String key) async => (await h.ws.request('group.task.get',
+        {'groupId': group, 'clientSendId': key}))['result'] as Map;
+    h.sidecar
+      ..gateNextSend()
+      ..queueGroupReact(pass: false, message: '先前在途工作完成')
+      ..queueDone()
+      ..queueGroupReact(pass: false, message: 'B 的交付')
+      ..queueDone();
+    await send('先前', directed: true);
+    try {
+      await waitUntil(() => h.sidecar.awaitingGateCount == 1);
+      await send('A');
+      await send('B');
+    } finally {
+      h.sidecar.releaseGate();
+    }
+    await h.core.groups.waitForChain(group);
+    await h.restart();
+    final a = await task('A'), b = await task('B'), first = await task('先前');
+    // ignore: avoid_print
+    print('[OBS] 取代及晚到证据: A=$a B=$b first=$first');
+    expect(a['status'], 'superseded');
+    for (final field in ['steps', 'routingDecisions', 'publicMessages', 'toolSummaries']) {
+      expect(a[field], isEmpty);
+    }
+    expect(b['status'], 'completed');
+    expect(b['publicMessages'].single['content'], 'B 的交付');
+    expect(first['publicMessages'].single['content'], '先前在途工作完成');
+  });
+
+  test('并行 A 的晚到工具和回复仍归 A，B 的失败仅归 B', () async {
+    final h = await GroupCoreHarness.start();
+    addTearDown(h.stop);
+    final group = (await h.createGroup(reactionsEnabled: true, parallelEnabled: true,
+        maxRounds: 1))['result']['group']['id'] as String;
+    final a = (await h.addMember(group, '甲'))['result']['member']['id'];
+    final b = (await h.addMember(group, '乙'))['result']['member']['id'];
+    final handleA = '$group::$a', handleB = '$group::$b';
+    final fake = h.sidecar;
+    fake
+      ..gateNextSendFor(handleA)
+      ..queueToolCallFor(handleA, jsonEncode({'type': 'tool_use', 'id': 'late-read',
+        'name': 'read_file', 'input': {'path': 'late.txt'}}))
+      ..queueDoneFor(handleA, stopReason: 'tool_use')
+      ..queueGroupReactFor(handleA, pass: false, message: 'A 的晚到交付')
+      ..queueDoneFor(handleA)
+      ..queueDoneFor(handleB, code: 500, error: 'B member error');
+    Future<Map> send(String id) => h.ws.request('group.send',
+        {'groupId': group, 'text': id, 'clientSendId': id});
+    Future<Map> task(String id) async => (await h.ws.request('group.task.get',
+        {'groupId': group, 'clientSendId': id}))['result'] as Map;
+    await send('A');
+    try {
+      await waitUntil(() => fake.awaitingGateCountFor(handleA) == 1);
+      await send('B');
+      await waitUntil(() async => ((await task('B'))['steps'] as List).isNotEmpty);
+    } finally {
+      fake.releaseGateFor(handleA);
+    }
+    await h.core.groups.waitForChain(group);
+    await h.restart();
+    final resultA = await task('A'), resultB = await task('B');
+    // ignore: avoid_print
+    print('[OBS] A/B 因果归属 $resultA $resultB');
+    expect(resultA['status'], 'completed');
+    expect(resultB['status'], 'failed');
+    expect(resultA['publicMessages'].single['content'], 'A 的晚到交付');
+    expect(resultA['toolSummaries'].where((t) => t['toolName'] == 'read_file'), hasLength(1));
+    expect(resultB['toolSummaries'].where((t) => t['toolName'] == 'read_file'), isEmpty);
+    expect(resultA['steps'].single['memberId'], a);
+    expect(resultB['steps'].single['memberId'], b);
+  });
+
   test(
     'v18 upgrade preserves history and rejects a second message atomically',
     () async {
@@ -285,7 +367,7 @@ void main() {
       await db.execute('DROP TABLE send_receipts');
       await db.setVersion(18);
       await h.restart();
-      expect(await (await DatabaseService.database).getVersion(), 20);
+      expect(await (await DatabaseService.database).getVersion(), 21);
       expect(
         (await repository.queryBySession(sessionId)).single.id,
         original.id,

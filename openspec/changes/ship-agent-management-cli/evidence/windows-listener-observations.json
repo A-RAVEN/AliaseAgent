@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-11",
+  "serverRefusals": {
+    "16705": [
+      {
+        "time": "23:03:57.567",
+        "event": 1553,
+        "Succeeded": "1",
+        "Redirected": "0"
+      },
+      {
+        "time": "23:03:57.567",
+        "event": 1214,
+        "Reason": "30"
+      },
+      {
+        "time": "23:03:57.567",
+        "event": 1479,
+        "Reason": "2"
+      }
+    ],
+    "16706": [
+      {
+        "time": "23:03:59.606",
+        "event": 1553,
+        "Succeeded": "1",
+        "Redirected": "0"
+      },
+      {
+        "time": "23:03:59.606",
+        "event": 1214,
+        "Reason": "30"
+      },
+      {
+        "time": "23:03:59.606",
+        "event": 1479,
+        "Reason": "2"
+      }
+    ]
+  },
+  "acceptCancellations": [
+    {
+      "pid": 3752,
+      "listenerPort": 59775,
+      "threadId": 60384,
+      "lastSamplePresent": "23:17:23.660",
+      "acceptCancelledAt": "23:17:28.517",
+      "firstSampleAbsent": "23:17:28.735",
+      "afdEventId": 1026,
+      "status": "STATUS_CANCELLED"
+    },
+    {
+      "pid": 3752,
+      "listenerPort": 59775,
+      "threadId": 55632,
+      "lastSamplePresent": "23:19:39.021",
+      "acceptCancelledAt": "23:19:48.272",
+      "firstSampleAbsent": "23:19:48.601",
+      "afdEventId": 1026,
+      "status": "STATUS_CANCELLED"
+    },
+    {
+      "pid": 18224,
+      "listenerPort": 56273,
+      "threadId": 36308,
+      "lastSamplePresent": "23:19:46.136",
+      "acceptCancelledAt": "23:19:50.846",
+      "firstSampleAbsent": "23:19:51.187",
+      "afdEventId": 1026,
+      "status": "STATUS_CANCELLED"
+    }
+  ],
+  "sourceTraceSha256": {
+    "connect.etl": "2f0e9d5591987871ecf424e4bbb6a12c47742276bcc0d5513a09e03f58f7cc45",
+    "idle.etl": "bee952408ed82ef3b7c24a5777300e21c0966b34c865215049b4e9d7f90d761f"
+  }
+}

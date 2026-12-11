@@ -278,6 +278,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?}` | `{sessionId,pageSize,messages,nextCursor,prevCursor}`。`pageSize` **请求方必填且为正整数**，缺参/非法返回 `-32602`；核心不提供默认页大小，也不发明上限。`anchor`：`tail`（缺省，取**最新一页**）或 `head`（从最旧开始）；`cursor` = 上一页的 `nextCursor`（前向，seq 升序）；`before` = 上一页的 `prevCursor`（反向，取更早一页）；`cursor` 与 `before` 不能同时出现。`prevCursor` 是本页首条 seq（没有更早页时为 null）。 |
 | `agent.send` | `{sessionId, text, attachments?, clientSendId?, expectImagesSupported?}` | `{sessionId,status,finalText,error,metering}`；有附件时可传预检确认的布尔值。若实例能力已变化，核心在受理前拒绝。 |
 | `send.status` | `{sessionId, clientSendId}` | 查询持久化发送回执，群聊使用群会话 ID。 |
+| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 只读查询一次派工。首页含状态、停止原因、证据完整性和公开证据。按 nextCursor 继续翻页，pageSize 为 1..100。重试后返回最新任务结论和历次步骤，send.status 保留原回执。 |
 | `tool.detail` | `{sessionId, memberId?, toolCallId, messageId?, detailRef}` | 按消息或活动标识与版本读取完整工具内容，群私有活动须提供对应成员。 |
 | `context.detail` | `{sessionId, memberId?, capturedAt}` | 按查看范围读取该时间的实际上下文，已被替换的快照返回明确错误。 |
 | `agent.cancel` | `{sessionId, memberId?}` | `{sessionId,cancelled,reason?,memberId?,groupId?,reactionChainStopped?}`。单会话按实例表；**组会话按组路由**：链运行中停整条反应链并回 `reactionChainStopped: true`（带当前成员）；带 `memberId` 且该成员**在链里排队未轮到** ⇒ 停链但 `cancelled:false`（不谎报）；带 `memberId` 且该成员既不在链里也没在运行 ⇒ 「当前没有在运行」，链继续；组内没有成员在运行时说明「该组当前没有成员在运行」（不是"查不到实例"）。 |

@@ -75,6 +75,15 @@ try {
     $pubArguments = @('pub', 'get', '--enforce-lockfile')
     if ($Offline) { $pubArguments += '--offline' }
     Invoke-BuildCommand flutter.bat $pubArguments
+    # The CLI uses no native assets. Compile outside the Flutter package so the
+    # CLI compiler does not attempt to run the desktop SQLite build hook.
+    Push-Location ([IO.Path]::GetTempPath())
+    try {
+        Invoke-BuildCommand (Join-Path $DartSdk 'bin/dart.exe') @(
+            'compile', 'exe', '--target-arch=x64', '-DALIASAGENT_PACKAGED_CLI=true',
+            "-DALIASAGENT_RELEASE_VERSION=$Version", "--packages=$repo/.dart_tool/package_config.json",
+            '-o', (Join-Path $stage 'aliasagent.exe'), (Join-Path $repo 'bin/alias_agent.dart'))
+    } finally { Pop-Location }
     # Match pubspec.yaml's Windows system SQLite hook in the standalone kernel.
     $nativeAssets = Join-Path $work 'native-assets.json'
     '{"format-version":[1,0,0],"native-assets":{"windows_x64":{"package:sqlite3/src/ffi/libsqlite3.g.dart":["system","winsqlite3.dll"]}}}' |
@@ -139,6 +148,7 @@ try {
         version = $Version
         architecture = 'win-x64'
         shell = 'AliasAgent.Desktop.exe'
+        cli = 'aliasagent.exe'
         runtime = 'core/dartvm.exe'
         core = 'core/alias_agent_core.dill'
         webRoot = 'web/dist'

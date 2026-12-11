@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 import 'database_service.dart';
+import 'group_task_store.dart';
 
 typedef GroupActivityKey = ({String memberId, String runId, String callId});
 typedef GroupActivityUpdate = ({
@@ -22,6 +23,7 @@ class GroupActivityRepository {
     required String runId,
     required String callId,
     required String toolName,
+    GroupTaskStore? task,
     required bool isStart,
     required String status,
   }) async {
@@ -49,8 +51,10 @@ class GroupActivityRepository {
           where: 'id = ?',
           whereArgs: [row['id']],
         );
+        final summary = project({...row, 'status': status});
+        if (summary != null) await task?.linkTool(txn, row['id'] as String);
         return (
-          summary: _summary({...row, 'status': status}),
+          summary: summary,
           anchor: _anchor(row),
         );
       }
@@ -82,7 +86,9 @@ class GroupActivityRepository {
       // Control calls are exposed only on error, at the observed failure point.
       final order = await txn.insert('group_activities', row);
       final inserted = {...row, 'activity_order': order};
-      return (summary: _summary(inserted), anchor: _anchor(inserted));
+      final summary = project(inserted);
+      if (summary != null) await task?.linkTool(txn, row['id'] as String);
+      return (summary: summary, anchor: _anchor(inserted));
     });
   }
 
@@ -112,7 +118,7 @@ class GroupActivityRepository {
         );
       }
       return [
-        for (final row in rows) ?_summary({...row, 'status': status}),
+        for (final row in rows) ?project({...row, 'status': status}),
       ];
     });
   }
@@ -135,7 +141,7 @@ class GroupActivityRepository {
       whereArgs: [groupId, ?lower, ?upper],
       orderBy: 'activity_order ASC',
     );
-    return [for (final row in rows) _summary(row)!];
+    return [for (final row in rows) project(row)!];
   }
 
   Future<Map<GroupActivityKey, Map<String, int>>> privateAnchors(
@@ -186,7 +192,7 @@ class GroupActivityRepository {
           };
   }
 
-  Map<String, Object?>? _summary(Map<String, Object?> row) {
+  Map<String, Object?>? project(Map<String, Object?> row) {
     if (row['position'] == -1) return null;
     final status =
         row['status'] == 'executing' && row['process_id'] != _processId

@@ -440,7 +440,7 @@ void _foregroundTests() {
       }
       await _reopen(h);
       final upgraded = await DatabaseService.database;
-      expect(await upgraded.getVersion(), 20);
+      expect(await upgraded.getVersion(), 21);
       expect(
         await upgraded.query('messages', orderBy: 'seq'),
         equals(sourceRows),

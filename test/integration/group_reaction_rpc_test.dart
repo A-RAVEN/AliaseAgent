@@ -25,6 +25,7 @@ import 'package:alias_agent/services/tool_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alias_agent/core/headless_core.dart';
+import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/group_prompts.dart';
 import 'package:alias_agent/services/group_reaction.dart';
 
@@ -358,13 +359,14 @@ void main() {
 
   Future<Map<String, dynamic>> pauseMember(
     String groupId,
-    String memberId,
+    String memberId, {String? sendId}
   ) async {
     exhaust('$groupId::$memberId');
     await harness.ws.request('group.send', {
       'groupId': groupId,
       'speaker': memberId,
       'text': '请交卷',
+      'clientSendId': ?sendId,
     });
     final chain = await harness.waitForChain(groupId);
     final step =
@@ -447,7 +449,7 @@ void main() {
 
   test('手动重试仍有界，新的暂停只接受新的尝试令牌', () async {
     final g = await seed(names: ['甲']);
-    final first = await pauseMember(g.groupId, g.a);
+    final first = await pauseMember(g.groupId, g.a, sendId: 'retry-fails');
     exhaust('${g.groupId}::${g.a}');
     await harness.ws.request('group.step.retry', first);
     final snapshot = await harness.waitForChain(g.groupId);
@@ -456,12 +458,50 @@ void main() {
     expect(next['attemptId'], isNot(first['attemptId']));
     expect(next['correctionsUsed'], 4);
     expect(next['canRetry'], true);
+    await harness.core.groups.waitForChain(g.groupId);
+    final history = (await harness.ws.request('group.task.get',
+        {'groupId': g.groupId, 'clientSendId': 'retry-fails'}))['result'];
+    expect(history['status'], 'failed');
+    expect((history['steps'] as List).map((s) => s['attemptId']),
+        [first['attemptId'], next['attemptId']]);
     final stale = await harness.ws.request('group.step.end', first);
     expect(stale['result']['steps'].single['canEnd'], true);
     final latest = {...first, 'attemptId': next['attemptId']};
     final ended = await harness.ws.request('group.step.end', latest);
     expect(ended['result']['steps'].single['resolution'], 'ended');
     expect(harness.sidecar.sendRequests.length, 10);
+  });
+
+  test('重试运行中断时按磁盘快照恢复原任务及历史', () async {
+    final g = await seed(names: ['甲']);
+    final action = await pauseMember(g.groupId, g.a, sendId: 'case-restart');
+    final worker = '${g.groupId}::${g.a}';
+    final savedRoot = await Directory.systemTemp.createTemp('group_task_reopen_');
+    harness.sidecar
+      ..gateNextSendFor(worker)
+      ..queueGroupReactFor(worker, pass: true)
+      ..queueDoneFor(worker);
+    Future<Map> task() async => (await harness.ws.request('group.task.get',
+        {'groupId': g.groupId, 'clientSendId': 'case-restart'}))['result'] as Map;
+    await harness.ws.request('group.step.retry', action);
+    try {
+      expect((await task())['status'], 'running');
+      final db = await DatabaseService.database;
+      final name = File(db.path).uri.pathSegments.last;
+      // Capture exactly what survived at the point of interruption, including WAL data.
+      await db.execute('VACUUM INTO ?', [File.fromUri(savedRoot.uri.resolve(name)).path]);
+    } finally {
+      harness.sidecar.releaseGateFor(worker);
+    }
+    await harness.core.groups.waitForChain(g.groupId);
+    await harness.stop();
+    harness = await GroupCoreHarness.start(root: savedRoot);
+    final result = await task();
+    _obs('重试中断的持久化结果', result);
+    expect(result['status'], 'interrupted');
+    expect(result['steps'].single['attemptId'], action['attemptId']);
+    expect(result['receipt']['status'], 'failed');
+    expect(harness.sidecar.sendRequests, isEmpty);
   });
 
   for (final change in ['end', 'owner', 'remove', 'trigger']) {
@@ -601,9 +641,29 @@ void main() {
     harness.sidecar.queueDoneFor(second);
     await harness.ws.request('group.send', {
       'groupId': g.groupId,
-      'text': '请两位汇报',
+      'text': '请两位汇报', 'clientSendId': 'review',
     });
     final paused = await harness.waitForChain(g.groupId);
+    await harness.core.groups.waitForChain(g.groupId);
+    Future<Map> task() async => (await harness.ws.request('group.task.get',
+        {'groupId': g.groupId, 'clientSendId': 'review'}))['result'] as Map;
+    final before = await task();
+    expect(before['status'], 'failed');
+    Future<Map> waitFromCli(int expectedCode) async {
+      final identity = (await harness.ws.request('core.ping', {}))['result'] as Map;
+      final compiled = Platform.environment['ALIASAGENT_TEST_CLI'];
+      final result = await Process.run(compiled ?? 'dart', [
+        if (compiled == null) ...['--packages=.dart_tool/package_config.json', 'bin/alias_agent.dart'],
+        '--profile', identity['profile'] as String, '--port', '${harness.core.port}',
+        'task', 'wait', '--group', g.groupId, '--send-id', 'review',
+      ], runInShell: compiled == null && Platform.isWindows, stdoutEncoding: utf8, stderrEncoding: utf8,
+        environment: {'ALIASAGENT_PROFILE': identity['profile'] as String,
+          'ALIASAGENT_DATA_ROOT': identity['dataRoot'] as String});
+      expect(result.exitCode, expectedCode, reason: '${result.stdout} ${result.stderr}');
+      return jsonDecode(result.stdout as String) as Map;
+    }
+    expect((await waitFromCli(6))['status'], 'failed');
+    expect((before['publicMessages'] as List).single['content'], '已完成的同伴');
     final steps = paused['steps'] as List;
     expect(steps, hasLength(2));
     final completed = steps.singleWhere((s) => s['memberId'] == g.b);
@@ -627,9 +687,21 @@ void main() {
       harness.sidecar.sendRequests.where((r) => r.handle == second),
       hasLength(1),
     );
+    await harness.core.groups.waitForChain(g.groupId);
+    expect((await waitFromCli(0))['status'], 'completed');
+    await harness.restart();
+    final after = await task();
+    expect((await waitFromCli(0))['steps'], after['steps']);
+    _obs('失败恢复后的历史', after);
+    expect(after['status'], 'completed');
+    expect(after['receipt'], before['receipt']);
+    final history = (after['steps'] as List).where((s) => s['memberId'] == g.a).toList();
+    expect(history.map((s) => s['status']), ['failed','passed']);
+    expect(history.map((s) => s['attemptId']).toSet(), hasLength(2));
+    expect(history.map((s) => s['stepId']).toSet(), hasLength(1));
     final rows = await harness.core.messageRepo.queryBySession(g.groupId);
     expect(rows.where((r) => r.content == '已完成的同伴'), hasLength(1));
-  });
+  }, timeout: const Timeout(Duration(minutes: 2))); // Includes three CLI process launches.
 
   test('暂停步骤群主恢复仅派发新决定，具有同一逻辑步骤编号', () async {
     final g = await seed(maxRounds: 1);
@@ -642,10 +714,17 @@ void main() {
     exhaust(owner);
     await harness.ws.request('group.send', {
       'groupId': g.groupId,
-      'text': '分配任务',
+      'text': '分配任务', 'clientSendId': 'route',
     });
     final paused = await harness.waitForChain(g.groupId);
     expect(paused['routingDecisions'], isEmpty);
+    await harness.core.groups.waitForChain(g.groupId);
+    final task = (await harness.ws.request('group.task.get',
+        {'groupId': g.groupId, 'clientSendId': 'route'}))['result'];
+    _obs('群主失败且零派发', task);
+    expect(task['status'], 'failed');
+    expect(task['routingDecisions'], isEmpty);
+    expect(task['steps'].single['memberId'], g.a);
     final original = paused['steps'].single;
     harness.sidecar.queueGroupRouteFor(owner, members: ['乙']);
     harness.sidecar.queueDoneFor(owner);
@@ -670,6 +749,7 @@ void main() {
       'group.create',
       'group.update',
       'group.chain',
+      'group.task.get',
       'group.step.retry',
       'group.step.end',
       'group.list',

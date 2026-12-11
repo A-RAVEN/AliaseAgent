@@ -33,11 +33,24 @@
 
 ### 构建完整版本目录
 
+带管理 CLI 的版本在桌面程序旁提供 `aliasagent.exe`。在版本目录打开 PowerShell，运行 `.\aliasagent.exe methods` 可离线列出方法。打开桌面应用后，运行 `.\aliasagent.exe call core.ping --empty` 核对日常核心身份，或用 `.\aliasagent.exe --profile dev call core.ping --empty` 连接开发版。也可以在其他目录使用可执行文件的完整路径。
+
 在有 Flutter/Dart、.NET SDK、Node/npm、CMake、MSVC 和 vcpkg 的 Windows x64 构建机上，从仓库根运行以下命令。将 `VCPKG_ROOT` 指向已安装 x64 curl 和 zlib 的 vcpkg 目录。首次检出仓库后，将 Windows x64 版 ripgrep 的 `rg.exe` 放到 `tools/rg.exe`，构建脚本会把它复制进发布目录。本次实测的随包 Dart VM 为 3.11.5。构建脚本默认使用 Visual Studio 2026 的 CMake 生成器，使用其他已安装版本时可传 `-VisualStudioGenerator`。
 
 ```powershell
-./scripts/build_windows_release.ps1 -Version 0.1.0
-./scripts/test_windows_release.ps1 -ProgramRoot ./build/windows-release/AliasAgent-0.1.0-win-x64
+$version = '1.1.0'
+./scripts/build_windows_release.ps1 -Version $version -OutputRoot ./build/release-candidates
+$candidate = "./build/release-candidates/AliasAgent-$version-win-x64"
+$manifestHash = (Get-FileHash -Algorithm SHA256 "$candidate/release-manifest.json").Hash
+$cliHash = (Get-FileHash -Algorithm SHA256 "$candidate/aliasagent.exe").Hash
+node web/e2e/windows_release.mjs $candidate
+```
+
+将版本、源提交、构建时工作树状态和上面两个哈希保存在候选目录外的验收记录中。完成仓库外运行及真实群聊验收后，把同一候选目录完整复制到新的正式版本路径，用验收记录中的哈希校验最终副本。目录有变动时，重新验收新候选。在同一 PowerShell 会话中可这样校验：
+
+```powershell
+$release = "./build/windows-release/AliasAgent-$version-win-x64"
+./scripts/test_windows_release.ps1 -ProgramRoot $release -ExpectedManifestSha256 $manifestHash -ExpectedCliSha256 $cliHash
 ```
 
 版本已存在时选择新的版本号。升级时退出旧壳并从新目录启动。数据库需要迁移时，核心先在数据根的 `backups/v<旧版本>-*/aliasagent.db` 创建并校验快照。需要恢复时退出使用该环境的全部进程，把数据根里的 `aliasagent.db` 及同名 `-wal`、`-shm` 文件一起移到留存目录，再把快照复制为数据根的 `aliasagent.db`，使用支持该版本的程序打开。保留原有附件文件夹和配置；SQLite 快照只包含数据库。程序提示数据版本过高时，改用写入该库的新版打开。

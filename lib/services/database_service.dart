@@ -20,7 +20,7 @@ class DatabaseService {
   /// `group_members.external_thread_id` / `group_members.external_last_seq`
   /// （外部 harness 的 native thread 与增量投递水位；NULL = 未启动过 / 内置）。
   /// v16 adds optional per-turn presentation order to messages.
-  static const _schemaVersion = 20;
+  static const _schemaVersion = 21;
   static Database? _db;
 
   /// Whether a database is currently open. Compaction-tree persistence
@@ -87,6 +87,8 @@ class DatabaseService {
         onUpgrade: _onUpgrade,
         onOpen: (db) async {
           // The runtime lock keeps this database exclusive to one core.
+          await db.update('group_tasks', {'status': 'interrupted', 'stop_reason': 'interrupted'},
+              where: "status IN ('accepted','running')");
           await db.update('send_receipts', {'status': 'interrupted'},
               where: "status = 'accepted'");
         },
@@ -167,6 +169,36 @@ class DatabaseService {
     await _installSummaryIntegrity(db);
     await _createScenarioPromptLibrary(db);
     await _createSendReceipts(db);
+    await _createGroupTasks(db);
+  }
+
+  static Future<void> _createGroupTasks(Database db) async {
+    await db.execute("""
+      CREATE TABLE IF NOT EXISTS group_tasks (
+        group_id TEXT NOT NULL, client_send_id TEXT NOT NULL,
+        status TEXT NOT NULL, stop_reason TEXT,
+        PRIMARY KEY(group_id,client_send_id),
+        FOREIGN KEY(group_id,client_send_id) REFERENCES send_receipts(session_id,client_send_id) ON DELETE CASCADE
+      )
+    """);
+    // The existing receipt insert atomically accepts both text and speaker-only sends.
+    await db.execute("""
+      CREATE TRIGGER IF NOT EXISTS accept_group_task AFTER INSERT ON send_receipts
+      WHEN NEW.kind = 'group' BEGIN
+        INSERT INTO group_tasks(group_id,client_send_id,status)
+        VALUES(NEW.session_id,NEW.client_send_id,'accepted');
+      END
+    """);
+    await db.execute("""
+      CREATE TABLE IF NOT EXISTS group_task_evidence (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id TEXT NOT NULL, client_send_id TEXT NOT NULL,
+        kind TEXT NOT NULL, ref TEXT, detail TEXT,
+        FOREIGN KEY(group_id,client_send_id) REFERENCES group_tasks ON DELETE CASCADE,
+        UNIQUE(group_id,client_send_id,kind,ref)
+      )
+    """);
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_group_task_page ON group_task_evidence(group_id,client_send_id,id)');
   }
 
   static Future<void> _createSendReceipts(Database db) async {
@@ -558,6 +590,7 @@ class DatabaseService {
     if (oldV < 18) await _createScenarioPromptLibrary(db);
     if (oldV < 19) await _createSendReceipts(db);
     if (oldV < 20) await _installSummaryIntegrity(db);
+    if (oldV < 21) await _createGroupTasks(db);
 
   }
 

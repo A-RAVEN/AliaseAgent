@@ -57,7 +57,7 @@ void main() {
         reason: 'README 的功能文档索引必须加入群聊文档');
   });
 
-  test('① 解析 RPC 表行：十三个群聊方法逐个出现在第一列', () {
+  test('① 解析 RPC 表行：十四个群聊方法逐个出现在第一列', () {
     final markdown = doc.readAsStringSync();
     final rows = tableRows(markdown);
     // ignore: avoid_print
@@ -73,8 +73,8 @@ void main() {
     _obs('代码里的群聊方法', kCoreRpcMethodNames.where((m) => m.startsWith('group.')).toList());
     _obs('表格第一列', firstColumn);
     _obs('表里缺的方法', missing);
-    expect(kCoreRpcMethodNames.where((m) => m.startsWith('group.')).length, 13,
-        reason: '群聊方法包括重试和结束暂停步骤的 group.step.retry 与 group.step.end');
+    expect(kCoreRpcMethodNames.where((m) => m.startsWith('group.')).length, 14,
+        reason: '群聊方法包括按发送 ID 查询的 group.task.get 及暂停步骤恢复操作');
     expect(missing, isEmpty,
         reason: '群聊 RPC 表必须逐行列出这些方法（第一列），文档任意处出现不算过：$missing');
     expect(firstColumn, contains('group.update'),

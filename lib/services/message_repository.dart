@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/message.dart';
 import 'database_service.dart';
+import 'group_task_store.dart';
 import 'send_receipt.dart';
 
 class MessageRepository {
@@ -48,6 +49,11 @@ class MessageRepository {
       await txn.update('messages', {'seq': seq},
           where: 'id = ?', whereArgs: [msg.id]);
       await receipt?.accept(txn, userSeq: seq);
+      final task = GroupTaskStore.current;
+      if (task != null && task.groupId == sessionId && author != null &&
+          role == 'assistant' && visibility == Message.visibilityPublic) {
+        await task.linkPublicMessage(txn, seq);
+      }
       return seq;
     });
     final inserted = Message(

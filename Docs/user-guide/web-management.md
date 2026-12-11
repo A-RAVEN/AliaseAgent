@@ -161,6 +161,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `prompt.preview` | `promptComposition?`、系统提示词、可选本次说明与工具 | `{rendered, segments, missingCapabilities}` |
 | `prompt.snapshot` | `sessionId` | `{snapshot: {rendered, segments, …} 或 null}` |
 | `core.shutdown` | 无 | `{ok: true}`；**先回包、再停机**（停 WS/服务器、销毁 Agent、关库、放锁）。任何本机进程都能调它关停核心——这是无鉴权回环服务的已知边界（见 web-core-shim 文档的已知限制）。本表**不是**逐行核对的对象：管理文档的守卫只查整篇子串 |
+| `session.imageCapability` | `sessionId` | `{templateName, imagesSupported}`，读取单聊有效的图片输入能力。未创建实例时按当前模板和实例覆盖解析。 |
 | `session.list` | 无 | `{sessions: [...]}`（顶层会话，按最近更新倒序） |
 | `session.create` | `{title?, agentType?}` | `{session}`；`agentType` 必须是已存在的模板 |
 | `session.rename` | `{sessionId, title}` | `{session}`；会话不存在 → `-32602` 可归因错误（不静默 no-op） |
@@ -184,6 +185,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `group.update` | `{groupId, reactionsEnabled?, maxRounds?}` | `{group}`；改组的运行设置（至少一个字段；`maxRounds` 显式 null = 恢复默认；缺字段/类型不对/越界 ⇒ `-32602`，链运行中 ⇒ busy） |
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 从原成员的暂停步骤继续，返回最新群反应链快照。重复提交同一尝试只执行一次。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新群反应链快照，保留其他成员的结果。 |
+| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 只读查询一次派工。首页含状态、停止原因、证据完整性和公开证据。按 nextCursor 继续翻页，pageSize 为 1..100。重试后返回最新任务结论和历次步骤，send.status 保留原回执。 |
 | `group.chain` | `{groupId}` | `{groupId, sessionId, status, triggerSeq, rounds, stopReason, steps}`；当前 / 最近一条链（核心重启后 `idle`） |
 | `group.list` | 无 | `{groups:[{...session, reactionsEnabled, maxRounds, busy, runningMemberId, members:[...]}]}`；成员带 `removedAt` / 「overrides」 / 「effective」 |
 | `group.delete` | `{groupId}` | `{groupId, deleted:true}`；先停链，级联删除成员/消息/摘要 |

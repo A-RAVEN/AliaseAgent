@@ -35,6 +35,7 @@ import 'group_view_loader.dart';
 import 'logging.dart';
 import 'message_repository.dart';
 import 'send_receipt.dart';
+import 'group_task_store.dart';
 import 'scenario_prompt_service.dart';
 import 'session_repository.dart';
 import 'sidecar_bridge.dart';
@@ -297,17 +298,39 @@ class GroupCancelOutcome {
       };
 }
 
+class _GroupTask {
+  _GroupTask(this.store);
+  final GroupTaskStore store;
+  bool absorbed = false;
+  bool started = false;
+  bool settled = false;
+  int inFlight = 0;
+  final Set<String> failedSteps = {};
+
+  Future<void> finish(String status, String reason) async {
+    if (settled) return;
+    settled = true;
+    if (failedSteps.isNotEmpty && status == 'completed') {
+      status = 'failed';
+      reason = 'member_failed';
+    }
+    await store.setStatus(status, stopReason: reason);
+  }
+}
+
 /// 一条**用户请求**在组执行器里的排队条目（change `group-reactive-mode` R.8 / D3）。
 ///
 /// `group.send` 永不因执行器在跑而拒绝：请求写进队列，由执行器在轮边界吸收。
 class _QueuedGroupRequest {
   const _QueuedGroupRequest({
+    required this.task,
     required this.speakerId,
     required this.mentioned,
     required this.userSeq,
     required this.reactionsEnabled,
   });
 
+  final _GroupTask? task;
   final String? speakerId;
   final List<String> mentioned;
   final int? userSeq;
@@ -354,6 +377,22 @@ class _GroupExecutorState {
       }
     }
     return changed;
+  }
+
+  final tasks = <_GroupTask>[];
+  final retryOrigins = <String, _GroupTask>{};
+  final origins = <int, _GroupTask>{};
+  final activeMemberTasks = <String, _GroupTask>{};
+  _GroupTask? currentRequest;
+
+  // Parallel turns capture their own origin even when a directed-only send
+  // has no user sequence, or an untracked turn outlives a tracked one.
+  _GroupTask? origin(int? seq) {
+    if (seq != null) return origins[seq];
+    if (Zone.current[#parallelTask] == true) {
+      return Zone.current[#groupRequest] as _GroupTask?;
+    }
+    return currentRequest;
   }
 
   final receipts = <SendReceipt, int>{};
@@ -1379,6 +1418,12 @@ class GroupService {
       if (chain.parallel) chain.parallelRunningMemberIds.add(member.id);
       chain.runningAgents[member.id] = runner;
       _runningGroups.add(groupId);
+      final task = chain.retryOrigins[attempt.stepId];
+      chain.currentRequest = task;
+      if (task != null) {
+        task.settled = false;
+        await task.store.setStatus('running');
+      }
       onStepChanged?.call(groupId);
       unawaited(
         _resumeStep(chain, group, members, index, step, runner, resume, previousStopReason),
@@ -1405,7 +1450,7 @@ class GroupService {
     try {
       AgentRunResult result;
       try {
-        result = await resume();
+        result = await _runForTask(chain, step.memberId, chain.retryOrigins[attempt.stepId], resume);
       } catch (error) {
         result = AgentRunResult.failed(
           error: '$error',
@@ -1432,6 +1477,7 @@ class GroupService {
         stepId: attempt.stepId,
         attemptId: attempt.attemptId,
       );
+      await _recordTaskStep(chain, chain.steps[index]);
       if (chain.cancelled || result.isCancelled) {
         _cancelChain(chain);
       } else {
@@ -1491,7 +1537,7 @@ class GroupService {
         }
       }
     } catch (error) {
-      _failChainFromException(chain, error);
+      await _failChainFromException(chain, error);
     } finally {
       await _finishExecutor(chain);
     }
@@ -1594,7 +1640,15 @@ class GroupService {
     executor.expireCorrections();
     executor.requestsAccepted++;
     if (receipt != null) executor.receipts[receipt] = executor.requestsAccepted;
+    final task = receipt == null
+        ? null
+        : _GroupTask(GroupTaskStore(groupId, receipt.clientSendId));
+    if (task != null) {
+      executor.tasks.add(task);
+      if (userSeq != null) executor.origins[userSeq] = task;
+    }
     executor.queue.add(_QueuedGroupRequest(
+      task: task,
       speakerId: speaker?.id,
       mentioned: mentioned,
       userSeq: userSeq,
@@ -1624,6 +1678,11 @@ class GroupService {
     // `group.chain` 的 `rounds` 是新用户触发的预算）。
     existing
       ..participants = participants
+      ..tasks.clear()
+      ..origins.clear()
+      ..retryOrigins.clear()
+      ..activeMemberTasks.clear()
+      ..currentRequest = null
       ..requestsStarted = 0
       ..requestsAccepted = 0
       ..failedInMemberRound = false
@@ -1682,7 +1741,7 @@ class GroupService {
           await _executorLoop(state, group);
         }
       } catch (error) {
-        _failChainFromException(state, error);
+        await _failChainFromException(state, error);
       } finally {
         await _finishExecutor(state);
       }
@@ -1697,7 +1756,35 @@ class GroupService {
     wake.complete();
   }
 
-  /// 并行分支：等"任一在途回合完成 / 有新请求排队"（事件驱动，无轮末屏障）。
+  /// A trigger displaced by a later message can finish before the shared chain.
+  Future<void> _settleDisplaced(_GroupExecutorState state, int? triggerSeq) async {
+    final current = state.origin(triggerSeq);
+    for (final task in state.tasks.toList()) {
+      if (task.settled || !task.absorbed || task.inFlight != 0 ||
+          identical(task, current)) {
+        continue;
+      }
+      await task.finish(task.started ? 'completed' : 'superseded',
+          task.started ? 'trigger_advanced' : 'superseded');
+    }
+  }
+
+  GroupTaskStore? taskForMember(String groupId, String memberId) =>
+      _chains[groupId]?.activeMemberTasks[memberId]?.store;
+
+  Future<AgentRunResult> _runForTask(_GroupExecutorState? state, String memberId,
+      _GroupTask? task, Future<AgentRunResult> Function() run) async {
+    if (task == null || state == null) return run();
+    task.started = true;
+    state.activeMemberTasks[memberId] = task;
+    try {
+      return await runZoned(run, zoneValues: {GroupTaskStore.zoneKey: task.store});
+    } finally {
+      state.activeMemberTasks.remove(memberId);
+    }
+  }
+
+  /// 并行分支：等任一在途回合完成或新请求排队。
   Future<void> _waitForParallelEvent(_GroupExecutorState state) async {
     final wake = Completer<void>();
     state.wakeUp = wake;
@@ -1733,11 +1820,15 @@ class GroupService {
         return;
       }
 
+      await _settleDisplaced(state, triggerSeq);
       // ① 吸收排队中的用户请求（按到达顺序，定向 / mention 请求逐条执行）。
       if (state.queue.isNotEmpty) {
         final request = state.queue.removeAt(0);
         ownerWaveAlreadyCounted = false;
         state.requestsStarted++;
+        state.currentRequest = request.task;
+        request.task?.absorbed = true;
+        await request.task?.store.setStatus('running');
         final fresh = await sessionRepo.get(state.groupId) ?? group;
         state.maxRounds = fresh.maxRounds ?? kDefaultMaxReactionRounds;
         state.reactionsEnabled = request.reactionsEnabled;
@@ -1774,7 +1865,7 @@ class GroupService {
             mustRespond: true,
             writeUserMessage: false,
           );
-          _addStep(
+          await _addStep(
             state,
             _stepFor(speaker, 'speaker',
                 forced: true, result: result, triggerSeq: request.userSeq),
@@ -1884,7 +1975,7 @@ class GroupService {
         );
         state.waveMemberIds = List<String>.unmodifiable(
             state.waveMemberIds.where((id) => id != target.member.id));
-        _addStep(
+        await _addStep(
           state,
           _stepFor(
             target.member,
@@ -1968,10 +2059,14 @@ class GroupService {
         return;
       }
 
+      await _settleDisplaced(state, triggerSeq);
       // ① 吸收排队中的用户请求（与串行同口径：更新触发、重置该用户触发的预算）。
       if (state.queue.isNotEmpty) {
         final request = state.queue.removeAt(0);
         state.requestsStarted++;
+        state.currentRequest = request.task;
+        request.task?.absorbed = true;
+        await request.task?.store.setStatus('running');
         final fresh = await sessionRepo.get(state.groupId) ?? group;
         state.maxRounds = fresh.maxRounds ?? kDefaultMaxReactionRounds;
         state.reactionsEnabled = request.reactionsEnabled;
@@ -2124,7 +2219,9 @@ class GroupService {
     }
     final gate = Completer<void>();
     state.inFlight.add(gate.future);
-    unawaited(() async {
+    final origin = state.origin(reactToSeq);
+    if (origin != null) origin.inFlight++;
+    unawaited(runZoned(() async {
       try {
         final result = await _runMemberRound(
           group: group,
@@ -2139,9 +2236,9 @@ class GroupService {
             forced: forced, result: result, triggerSeq: reactToSeq, ownerRound: groupRoute);
         if (groupRoute && result.isFailed) {
           // 群主失败是内部编排失败：只落 steps、不发 `turn.failed`（用户不需要看到）。
-          state.steps.add(step);
+          await _addStep(state, step, notifyFailure: false);
         } else {
-          _addStep(state, step);
+          await _addStep(state, step);
         }
         if (result.isCancelled || state.cancelled) {
           // 取消由执行器循环统一收尾（它会把整链标 cancelled）。
@@ -2186,7 +2283,7 @@ class GroupService {
           error: '$error',
         );
         if (groupRoute) {
-          state.steps.add(step);
+          await _addStep(state, step, notifyFailure: false);
           await _applyOwnerRoundResult(
             state: state,
             group: group,
@@ -2202,18 +2299,19 @@ class GroupService {
           );
         } else {
           state.failureCount += 1;
-          _addStep(state, step);
+          await _addStep(state, step);
         }
       } finally {
         if (reactToSeq != null) lastReactedSeq[member.id] = reactToSeq;
         state.waveMemberIds = List<String>.unmodifiable(
             state.waveMemberIds.where((id) => id != member.id));
         state.parallelRunningMemberIds.remove(member.id);
+        if (origin != null) origin.inFlight--;
         state.inFlight.remove(gate.future);
         if (!gate.isCompleted) gate.complete();
         _wakeExecutor(state);
       }
-    }());
+    }, zoneValues: {#groupRequest: origin, #parallelTask: true}));
   }
 
   /// 并行分支的终态判定（quiescent 出口；D4 / D5）。
@@ -2269,7 +2367,7 @@ class GroupService {
         mustRespond: false,
         writeUserMessage: false,
       );
-      _addStep(
+      await _addStep(
         state,
         _stepFor(speaker, 'speaker',
             forced: false, result: result, triggerSeq: request.userSeq),
@@ -2297,7 +2395,7 @@ class GroupService {
         mustRespond: true,
         writeUserMessage: false,
       );
-      _addStep(
+      await _addStep(
         state,
         _stepFor(member, 'mention',
             forced: true, result: result, triggerSeq: request.userSeq),
@@ -2383,7 +2481,7 @@ class GroupService {
       if (owner == null) {
         // 悬空群主（理论上不会发生：softRemove 同事务清空）：记 failed 步骤，
         // **不降级全员**、不记决策；本轮零接话。
-        _recordOwnerFailureStep(
+        await _recordOwnerFailureStep(
           state: state,
           ownerMemberId: group.ownerMemberId!,
           source: 'reaction',
@@ -2500,22 +2598,22 @@ class GroupService {
   }
 
   /// 群主轮失败：记 failed step（**不触发 turn.failed 事件**，用户不需要看到群主失败）。
-  void _recordOwnerFailureStep({
+  Future<void> _recordOwnerFailureStep({
     required _GroupExecutorState state,
     required String ownerMemberId,
     required String source,
     required int triggerSeq,
     required String error,
-  }) {
+  }) async {
     // 直接入 steps，不走 `_addStep`：后者会对 failed 步骤发 `turn.failed`，
     // 而群主轮失败是**内部编排失败**（用户不需要看到告警）。steps 仍可归因。
-    state.steps.add(GroupSendStep(
+    await _addStep(state, GroupSendStep(
       memberId: ownerMemberId,
       source: source,
       status: 'failed',
       triggerSeq: triggerSeq,
       error: error,
-    ));
+    ), notifyFailure: false);
   }
 
   /// 群主轮失败收口（11.5/11.6）：零接话、不记决策、不降级；链 completed/no_members。
@@ -2556,7 +2654,7 @@ class GroupService {
           group: group, member: owner, instance: instance);
       await instance.assembleMemberView();
     } catch (error) {
-      _recordOwnerFailureStep(
+      await _recordOwnerFailureStep(
         state: state,
         ownerMemberId: owner.id,
         source: forced ? 'mention' : 'reaction',
@@ -2580,13 +2678,13 @@ class GroupService {
     state.runningAgents[owner.id] = instance;
     try {
       state.expireCorrections(memberId: owner.id);
-      result = await instance.send(
+      result = await _runForTask(state, owner.id, state.origin(triggerSeq), () => instance.send(
         '',
         writeUserMessage: false,
         reaction: true,
         groupRoute: true,
         mustRespond: forced,
-      );
+      ));
     } catch (error) {
       failure = error;
     } finally {
@@ -2604,9 +2702,9 @@ class GroupService {
         forced: forced, result: stepResult, triggerSeq: triggerSeq, ownerRound: true);
     if (stepResult.isFailed) {
       // 群主失败是内部编排失败：只落 steps、不发 `turn.failed`（用户不需要看到）。
-      state.steps.add(step);
+      await _addStep(state, step, notifyFailure: false);
     } else {
-      _addStep(state, step);
+      await _addStep(state, step);
     }
     await _applyOwnerRoundResult(
       state: state,
@@ -2671,7 +2769,7 @@ class GroupService {
         'owner=${owner.name}（${owner.id}） pass=${result.reactionPassed} '
         'public=${result.publicMessage?.seq} members=${result.routeNames} '
         'filtered=$filtered model=$model in=$inputTokens out=$outputTokens');
-    state.routingDecisions.add(GroupRoutingDecision(
+    final decision = GroupRoutingDecision(
       triggerSeq: triggerSeq,
       ownerMemberId: owner.id,
       selectedMemberIds: List<String>.unmodifiable(filtered),
@@ -2680,7 +2778,9 @@ class GroupService {
       model: model,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
-    ));
+    );
+    state.routingDecisions.add(decision);
+    await state.origin(triggerSeq)?.store.route(decision.toJson());
     state.routedTriggerSeq = triggerSeq;
     state.routingSelection = filtered.toSet();
     state.routingOrder = List<String>.unmodifiable(filtered);
@@ -2689,10 +2789,28 @@ class GroupService {
     lastReactedSeq[owner.id] = triggerSeq;
   }
 
-  void _addStep(_GroupExecutorState chain, GroupSendStep step) {
+  Future<void> _recordTaskStep(_GroupExecutorState chain, GroupSendStep step) async {
+    final task = chain.origin(step.triggerSeq);
+    if (task == null) return;
+    task.started = true;
+    final json = step.toJson(allowActions: false);
+    final stepId = json['stepId'] ??= const Uuid().v4();
+    json['attemptId'] ??= const Uuid().v4();
+    if (step.isFailure) {
+      task.failedSteps.add(stepId as String);
+    } else {
+      task.failedSteps.remove(stepId);
+    }
+    if (step._correction != null) chain.retryOrigins[step._correction.stepId] = task;
+    if (step.publicSeq != null) chain.origins[step.publicSeq!] = task;
+    await task.store.step(json);
+  }
+
+  Future<void> _addStep(_GroupExecutorState chain, GroupSendStep step, {bool notifyFailure = true}) async {
     chain.steps.add(step);
     // `turn.failed` 只按**真实失败**步骤发（forced_pass / forced_empty 不是整轮失败）。
-    if (step.isFailure && step._correction == null) onTurnFailed?.call(chain.groupId, step);
+    if (notifyFailure && step.isFailure && step._correction == null) onTurnFailed?.call(chain.groupId, step);
+    await _recordTaskStep(chain, step);
   }
 
   void _failChain(_GroupExecutorState chain, AgentRunResult result) {
@@ -2706,7 +2824,7 @@ class GroupService {
   ///
   /// change `custom-workspace`：`GroupException` 的可归因**错误码**要一起进链错误文本
   /// （例如 `workspace_unavailable`），否则界面 / 测试只看到一句人话、拿不到码。
-  void _failChainFromException(_GroupExecutorState chain, Object error) {
+  Future<void> _failChainFromException(_GroupExecutorState chain, Object error) async {
     chain.failedInMemberRound = false;
     chain.status = 'failed';
     chain.stopReason = 'failed';
@@ -2718,7 +2836,7 @@ class GroupService {
         chain.lastMemberId;
     if (memberId != null &&
         !chain.steps.any((step) => step.memberId == memberId && step.isFailure)) {
-      _addStep(
+      await _addStep(
         chain,
         GroupSendStep(
           memberId: memberId,
@@ -2743,6 +2861,17 @@ class GroupService {
       chain.status = 'failed';
       chain.stopReason = 'failed';
       chain.error ??= '执行器在后台跑完却没有写终态（实现缺陷）';
+    }
+    for (final task in chain.tasks) {
+      final cancelled = chain.cancelled || !task.absorbed;
+      final failed = chain.status == 'failed' && identical(task, chain.origin(chain.triggerSeq));
+      final status = cancelled ? 'cancelled' : failed ? 'failed' : 'completed';
+      try {
+        await task.finish(status, cancelled ? 'cancelled' : chain.stopReason ?? status);
+      } catch (error) {
+        // Keep the legacy receipt and executor completion paths alive on disk errors.
+        debugPrint('[AliasAgent] group task completion failed: $error');
+      }
     }
     final snapshot = chain.snapshot();
     final failures = snapshot.steps.where((step) => step.isFailure);
@@ -2878,6 +3007,9 @@ class GroupService {
     bool groupRoute = false,
   }) async {
     final generation = chain?.requestsStarted;
+    final task = Zone.current[#parallelTask] == true
+        ? Zone.current[#groupRequest] as _GroupTask?
+        : chain?.origin(chain.triggerSeq);
     final instance = agent ?? await ensureMemberAgent(member);
     // 双保险的第二道：即时传播失败 / 上下文被别处改过时，成员轮开始前回正。
     await _alignMemberWorkspace(group: group, member: member, instance: instance);
@@ -2905,13 +3037,13 @@ class GroupService {
       final beforeMetering =
           groupRoute ? AgentMeteringSnapshot.of(instance.metering) : null;
       chain?.expireCorrections(memberId: member.id);
-      final result = await instance.send(
+      final result = await _runForTask(chain, member.id, task, () => instance.send(
         text,
         writeUserMessage: writeUserMessage,
         reaction: reaction,
         mustRespond: mustRespond,
         groupRoute: groupRoute,
-      );
+      ));
       if (result.isProtocolExhausted && generation != null) {
         _correctionRequests[result] = generation;
       }

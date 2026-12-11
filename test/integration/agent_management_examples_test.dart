@@ -1,3 +1,6 @@
+@Timeout(Duration(minutes: 5))
+library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -26,7 +29,39 @@ List<Map> _toolResults(Map body) => (body['messages'] as List)
     .toList();
 
 void main() {
-  test('实际 CLI 示例创建、修改、读取样稿和归因群派工', () async {
+  late String executable;
+  setUpAll(() async {
+    final prebuilt = Platform.environment['ALIASAGENT_TEST_CLI'];
+    if (prebuilt != null) {
+      executable = prebuilt;
+      return;
+    }
+    final buildDir = Directory.systemTemp.createTempSync(
+      'management-cli-build-',
+    );
+    addTearDown(() => buildDir.delete(recursive: true));
+    final compiler = await Process.run('dart', [
+      'build',
+      'cli',
+      '-t',
+      'bin/alias_agent.dart',
+      '-o',
+      buildDir.path,
+    ], runInShell: Platform.isWindows);
+    expect(
+      compiler.exitCode,
+      0,
+      reason: '${compiler.stdout}\n${compiler.stderr}',
+    );
+    executable = p.join(
+      buildDir.path,
+      'bundle',
+      'bin',
+      Platform.isWindows ? 'alias_agent.exe' : 'alias_agent',
+    );
+  });
+
+  Future<void> exercise(String scenario) async {
     final parent = Directory.systemTemp.createTempSync('management-examples-');
     addTearDown(() => parent.delete(recursive: true));
     final runtime = RuntimePaths.resolve(
@@ -36,43 +71,31 @@ void main() {
     final fixture = Directory(p.join(runtime.dataRoot, 'fixture'))
       ..createSync();
     final configPath = p.join(runtime.dataRoot, 'config.json');
-    final buildDir = p.join(parent.path, 'cli-build');
-    final compiler = await Process.run('dart', [
-      'build',
-      'cli',
-      '-t',
-      'bin/alias_agent.dart',
-      '-o',
-      buildDir,
-    ], runInShell: Platform.isWindows);
-    expect(
-      compiler.exitCode,
-      0,
-      reason: '${compiler.stdout}\n${compiler.stderr}',
-    );
-    final executable = p.join(
-      buildDir,
-      'bundle',
-      'bin',
-      Platform.isWindows ? 'alias_agent.exe' : 'alias_agent',
-    );
     await File(p.join(fixture.path, 'sample.txt')).writeAsString(_sample);
     final gateway = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => gateway.close(force: true));
     final bodies = <Map>[];
     var failReviewer = false;
+    var ownerPasses = false;
+    var failOwner = false;
+    var reviewerPasses = false;
     Completer<void>? holdRoute;
     gateway.listen((request) async {
       final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
       bodies.add(body);
       final tools = (body['tools'] as List).map((item) => item['name']).toSet();
       final response = request.response;
-      if (failReviewer && tools.contains('group_react')) {
+      if (failReviewer && tools.contains('group_react') ||
+          failOwner && tools.contains('group_route')) {
         response.statusCode = HttpStatus.badRequest;
         response.headers.contentType = ContentType.json;
         response.write(
           jsonEncode({
-            'error': {'message': 'fixture reviewer rejected'},
+            'error': {
+              'message': failOwner
+                  ? 'fixture owner rejected'
+                  : 'fixture reviewer rejected',
+            },
           }),
         );
         await response.close();
@@ -96,7 +119,7 @@ void main() {
           'args': {
             'pass': true,
             'message': '',
-            'members': ['审稿员'],
+            'members': [if (!ownerPasses) '审稿员'],
           },
         };
       } else if (results.isEmpty) {
@@ -107,7 +130,10 @@ void main() {
       } else if (tools.contains('group_react')) {
         call = {
           'name': 'group_react',
-          'args': {'pass': false, 'message': '审稿结论：$_sample'},
+          'args': {
+            'pass': reviewerPasses,
+            'message': reviewerPasses ? '' : '审稿结论：$_sample',
+          },
         };
       }
 
@@ -154,8 +180,16 @@ void main() {
           ],
         ),
       },
-      agentTypes: const {
-        'editor': AgentTypeConfig(
+      agentTypes: {
+        if (scenario != 'single')
+          'reviewer': const AgentTypeConfig(
+            name: 'reviewer',
+            provider: 'fixture',
+            model: 'fixture-model',
+            systemPrompt: '审稿员负责读稿。',
+            tools: ['read_file'],
+          ),
+        'editor': const AgentTypeConfig(
           name: 'editor',
           provider: 'fixture',
           model: 'fixture-model',
@@ -249,93 +283,206 @@ void main() {
     }
 
     expect(await core.groups.listGroups(), isEmpty);
-    final single = await example('create_reviewer', [
-      '--name',
-      'reviewer',
-      '--provider',
-      'fixture',
-      '--model',
-      'fixture-model',
-    ], 0);
-    final trials = (single['trials'] as List).cast<Map>();
-    expect(trials.map((item) => item['sessionId']).toSet(), hasLength(2));
-    final starts = bodies.where((body) => _toolResults(body).isEmpty).toList();
-    expect(starts, hasLength(2));
-    for (var index = 0; index < starts.length; index++) {
-      final prompt = trials[index]['template']['system_prompt'];
+    if (scenario == 'single') {
+      final single = await example('create_reviewer', [
+        '--name',
+        'reviewer',
+        '--provider',
+        'fixture',
+        '--model',
+        'fixture-model',
+      ], 0);
+      final trials = (single['trials'] as List).cast<Map>();
+      expect(trials.map((item) => item['sessionId']).toSet(), hasLength(2));
+      final starts = bodies
+          .where((body) => _toolResults(body).isEmpty)
+          .toList();
+      expect(starts, hasLength(2));
+      for (var index = 0; index < starts.length; index++) {
+        final prompt = trials[index]['template']['system_prompt'];
+        expect(
+          jsonEncode(starts[index]['system']),
+          contains(
+            jsonEncode(prompt).substring(1, jsonEncode(prompt).length - 1),
+          ),
+        );
+        expect((starts[index]['tools'] as List).map((item) => item['name']), [
+          'read_file',
+          'load_skill',
+        ]);
+      }
       expect(
-        jsonEncode(starts[index]['system']),
-        contains(
-          jsonEncode(prompt).substring(1, jsonEncode(prompt).length - 1),
-        ),
+        bodies
+            .expand(_toolResults)
+            .map(jsonEncode)
+            .where((value) => value.contains(_sample)),
+        hasLength(2),
       );
-      expect((starts[index]['tools'] as List).map((item) => item['name']), [
-        'read_file',
-        'load_skill',
-      ]);
-    }
-    expect(
-      bodies
-          .expand(_toolResults)
-          .map(jsonEncode)
-          .where((value) => value.contains(_sample)),
-      hasLength(2),
-    );
-    expect(trials.first['template']['system_prompt'], contains('三条修改意见'));
-    expect(trials.last['template']['system_prompt'], contains('一条修改意见'));
+      expect(trials.first['template']['system_prompt'], contains('三条修改意见'));
+      expect(trials.last['template']['system_prompt'], contains('一条修改意见'));
 
+      return;
+    }
     const groupArgs = ['--editor', 'editor', '--reviewer', 'reviewer'];
-    final success = await example('review_group', groupArgs, 0);
-    final reviewer = success['reviewerMemberId'];
-    final route = (success['routingDecisions'] as List).first;
-    expect(route['ownerMemberId'], success['ownerMemberId']);
-    expect(route['selectedMemberIds'], [reviewer]);
-    expect(route['fallback'], false);
-    expect(
-      (success['steps'] as List)
-          .where((step) => step['memberId'] == reviewer)
-          .single['source'],
-      'reaction',
-    );
-    expect((success['toolSummaries'] as List).single['memberId'], reviewer);
-    expect((success['publicMessages'] as List).single['author'], reviewer);
-    expect(jsonEncode(success['publicMessages']), contains(_sample));
+    if (scenario == 'group') {
+      final success = await example('review_group', groupArgs, 0);
+      final reviewer = success['reviewerMemberId'];
+      final route = (success['routingDecisions'] as List).first;
+      expect(route['ownerMemberId'], success['ownerMemberId']);
+      expect(route['selectedMemberIds'], [reviewer]);
+      expect(route['fallback'], false);
+      expect(
+        (success['steps'] as List)
+            .where((step) => step['memberId'] == reviewer)
+            .single['source'],
+        'reaction',
+      );
+      expect((success['toolSummaries'] as List).single['memberId'], reviewer);
+      expect((success['publicMessages'] as List).single['author'], reviewer);
+      expect(jsonEncode(success['publicMessages']), contains(_sample));
 
-    failReviewer = true;
-    final failed = await example('review_group', groupArgs, 1);
-    expect(failed['accepted']['status'], 'started');
-    expect(
-      (failed['failedSteps'] as List).single['memberId'],
-      failed['reviewerMemberId'],
-    );
-    expect(
-      jsonEncode(failed['failedSteps']),
-      contains('fixture reviewer rejected'),
-    );
-    holdRoute = Completer<void>();
-    try {
-      final timedOut = await example('review_group', [
-        ...groupArgs,
-        '--timeout',
-        '12',
-      ], 2);
-      expect(timedOut['status'], 'timeout');
-      expect(timedOut['groupId'], isNotEmpty);
-      expect(timedOut['triggerSeq'], isA<int>());
-      expect(timedOut['chain']['status'], 'running');
-    } finally {
-      holdRoute.complete();
+      Future<Map> cli(
+        List<String> args, [
+        Map? params,
+        int expectedCode = 0,
+      ]) async {
+        final process = await Process.start(
+          executable,
+          ['--profile', 'test', '--port', '${core.port}', ...args],
+          environment: runtime.subprocessEnvironment,
+          includeParentEnvironment: false,
+        );
+        final out = utf8.decoder.bind(process.stdout).join();
+        final err = utf8.decoder.bind(process.stderr).join();
+        if (params != null) process.stdin.add(utf8.encode(jsonEncode(params)));
+        await process.stdin.close();
+        expect(await process.exitCode, expectedCode, reason: await err);
+        return jsonDecode(await out) as Map;
+      }
+
+      ownerPasses = true;
+      await cli(
+        ['call', 'group.send'],
+        {
+          'groupId': success['groupId'],
+          'text': '无需回复',
+          'clientSendId': 'second',
+        },
+      );
+      final quiet = await cli([
+        'task',
+        'wait',
+        '--group',
+        success['groupId'],
+        '--send-id',
+        'second',
+      ]);
+      expect(quiet['status'], 'completed');
+      expect(quiet['publicMessages'], isEmpty);
+      final earlier = await cli([
+        'task',
+        'status',
+        '--group',
+        success['groupId'],
+        '--send-id',
+        success['clientSendId'],
+      ]);
+      expect(earlier['publicMessages'], success['publicMessages']);
+      ownerPasses = false;
+      failOwner = true;
+      await cli(
+        ['call', 'group.send'],
+        {
+          'groupId': success['groupId'],
+          'clientSendId': 'owner-failed',
+          'text': '请群主派工',
+        },
+      );
+      final ownerFailure = await cli(
+        [
+          'task',
+          'wait',
+          '--group',
+          success['groupId'],
+          '--send-id',
+          'owner-failed',
+        ],
+        null,
+        6,
+      );
+      expect(ownerFailure['status'], 'failed');
+      expect(ownerFailure['routingDecisions'], isEmpty);
+      expect(
+        (ownerFailure['steps'] as List).single['memberId'],
+        success['ownerMemberId'],
+      );
+      failOwner = false;
+      reviewerPasses = true;
+      final toolsOnly = await example('review_group', groupArgs, 1);
+      expect(toolsOnly['status'], 'incomplete');
+      expect(toolsOnly['toolSummaries'], isNotEmpty);
+      expect(toolsOnly['publicMessages'], isEmpty);
+      return;
     }
-    final composition = await Process.run('python', [
-      'scripts/agent_management/compose_scenario.py',
-      '--cli', executable, '--profile', 'test', '--port', '${core.port}',
-      '--source', 'editor',
-    ], stdoutEncoding: utf8, stderrEncoding: utf8,
-       environment: runtime.subprocessEnvironment, includeParentEnvironment: false);
-    expect(composition.exitCode, 0, reason: '${composition.stdout}\n${composition.stderr}');
+    if (scenario == 'failures') {
+      failReviewer = true;
+      final failed = await example('review_group', groupArgs, 1);
+      expect(failed['accepted']['status'], 'started');
+      expect(
+        (failed['failedSteps'] as List).single['memberId'],
+        failed['reviewerMemberId'],
+      );
+      expect(
+        jsonEncode(failed['failedSteps']),
+        contains('fixture reviewer rejected'),
+      );
+      holdRoute = Completer<void>();
+      try {
+        final timedOut = await example('review_group', [
+          ...groupArgs,
+          '--timeout',
+          '12',
+        ], 2);
+        expect(timedOut['status'], 'timeout');
+        expect(timedOut['groupId'], isNotEmpty);
+        expect(timedOut['triggerSeq'], isA<int>());
+        expect(timedOut['chain']['status'], 'running');
+      } finally {
+        holdRoute.complete();
+      }
+      return;
+    }
+    final composition = await Process.run(
+      'python',
+      [
+        'scripts/agent_management/compose_scenario.py',
+        '--cli',
+        executable,
+        '--profile',
+        'test',
+        '--port',
+        '${core.port}',
+        '--source',
+        'editor',
+      ],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+      environment: runtime.subprocessEnvironment,
+      includeParentEnvironment: false,
+    );
+    expect(
+      composition.exitCode,
+      0,
+      reason: '${composition.stdout}\n${composition.stderr}',
+    );
     final composed = jsonDecode(composition.stdout as String) as Map;
     expect(composed['memberId'], isNotEmpty);
     expect(composed['rendered'], contains('主编负责派工。'));
     expect(composed['rendered'], contains('核对本次清单。'));
-  }, timeout: const Timeout(Duration(minutes: 5)));
+  }
+
+  test('CLI 示例创建、修改模板并读取样稿', () => exercise('single'));
+  test('CLI 群派工按任务归因并区分公开交付与工具调用', () => exercise('group'));
+  test('CLI 群派工报告成员失败与等待超时', () => exercise('failures'));
+  test('CLI 从现有模板组装群场景', () => exercise('composition'));
 }

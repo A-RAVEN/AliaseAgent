@@ -45,6 +45,7 @@ import '../services/external/group_react_bridge.dart';
 import '../services/external/group_route_bridge.dart';
 import '../services/external/mcp_server.dart';
 import '../services/group_activity_repository.dart';
+import '../services/group_task_store.dart';
 import '../services/group_member_repository.dart';
 import '../services/group_service.dart';
 import '../services/database_service.dart';
@@ -789,6 +790,7 @@ class HeadlessCore {
       'group.create': _handleGroupCreate,
       'group.update': _handleGroupUpdate,
       'group.chain': _handleGroupChain,
+      'group.task.get': _handleGroupTask,
       'group.step.retry': (params) => _handleGroupStep(params, retry: true),
       'group.step.end': (params) => _handleGroupStep(params, retry: false),
       'group.list': _handleGroupList,
@@ -3080,6 +3082,19 @@ class HeadlessCore {
     }
   }
 
+  Future<Map<String, dynamic>> _handleGroupTask(Map<String, dynamic> params) async {
+    final groupId = _requireString(params, 'groupId');
+    final sendId = _requireString(params, 'clientSendId');
+    final cursor = params['cursor'] ?? 0;
+    final size = params['pageSize'] ?? 50;
+    if (cursor is! int || cursor < 0 || size is! int || size < 1 || size > 100) {
+      throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+          'cursor must be a non-negative integer and pageSize must be 1..100');
+    }
+    return GroupTaskStore(groupId, sendId).get(
+      cursor: cursor, pageSize: size, activities: _groupActivities);
+  }
+
   /// `group.chain`：返回当前 / 最近一条链的只读状态（change `group-reactive-mode`
   /// R.3 / D9）。核心重启后为 `idle`（本进程内语义）。
   Future<Map<String, dynamic>> _handleGroupChain(
@@ -3588,7 +3603,9 @@ class HeadlessCore {
       }
       final runId = groupRunId ??= GroupActivityRepository.newRunId();
       final privateData = {...activity.toJson(), 'runId': runId};
+      final task = GroupTaskStore.current ?? groups.taskForMember(groupId, memberId);
       _trackGroupActivityWrite(_groupActivities.record(
+        task: task,
         groupId: groupId,
         memberId: memberId,
         runId: runId,

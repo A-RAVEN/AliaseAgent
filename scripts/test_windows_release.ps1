@@ -1,5 +1,9 @@
-[CmdletBinding()]
-param([Parameter(Mandatory)][string]$ProgramRoot)
+[CmdletBinding(DefaultParameterSetName='Inventory')]
+param(
+    [Parameter(Mandatory)][string]$ProgramRoot,
+    [Parameter(Mandatory, ParameterSetName='Accepted')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedManifestSha256,
+    [Parameter(Mandatory, ParameterSetName='Accepted')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedCliSha256
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -9,10 +13,18 @@ if (!$rootItem.PSIsContainer -or ($rootItem.Attributes -band [IO.FileAttributes]
 }
 $rootPath = $rootItem.FullName
 $manifestFile = Join-Path $rootPath 'release-manifest.json'
+if ($PSCmdlet.ParameterSetName -eq 'Accepted') {
+    foreach ($entry in @{'release-manifest.json' = $ExpectedManifestSha256; 'aliasagent.exe' = $ExpectedCliSha256}.GetEnumerator()) {
+        if ((Get-FileHash -LiteralPath (Join-Path $rootPath $entry.Key) -Algorithm SHA256).Hash -ne $entry.Value) {
+            throw "File differs from accepted candidate: $($entry.Key)"
+        }
+    }
+}
 $manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
 $requiredEntries = @{
     architecture = 'win-x64'
     shell = 'AliasAgent.Desktop.exe'
+    cli = 'aliasagent.exe'
     runtime = 'core/dartvm.exe'
     core = 'core/alias_agent_core.dill'
     webRoot = 'web/dist'
@@ -21,7 +33,10 @@ if ($manifest.version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-
     throw 'Invalid release version.'
 }
 foreach ($entry in $requiredEntries.GetEnumerator()) {
-    if ($manifest.($entry.Key) -cne $entry.Value) { throw "Unexpected manifest value for $($entry.Key)." }
+    $property = $manifest.PSObject.Properties[$entry.Key]
+    if ($null -eq $property -or $property.Value -cne $entry.Value) {
+        throw "Expected release manifest entry $($entry.Key) = $($entry.Value)."
+    }
 }
 
 $listed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -46,7 +61,7 @@ foreach ($file in $manifest.files) {
 }
 
 $requiredFiles = @(
-    $manifest.shell, $manifest.runtime, $manifest.core, "$($manifest.webRoot)/index.html",
+    $manifest.shell, $manifest.cli, $manifest.runtime, $manifest.core, "$($manifest.webRoot)/index.html",
     'WebView2Loader.dll', 'core/snapshots/dartdev_aot.dart.snapshot',
     'native/sidecar.dll', 'native/libcurl.dll', 'native/zlib1.dll',
     'native/msvcp140.dll', 'native/vcruntime140.dll', 'native/vcruntime140_1.dll',

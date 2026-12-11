@@ -1,0 +1,384 @@
+{
+  "version": "1.1.0",
+  "manifestSha256": "acc9d4f5137bdde8214e2c250312d530e1b38896b6789949f6e25bafd0a791b7",
+  "cliSha256": "7595d61d098a4dd5a0f242e77fdef0d5b467fa572287629b4921ca52cc3419d2",
+  "sourceSchema": 20,
+  "upgradedSchema": 21,
+  "privateCopyRemoved": true,
+  "restartReadback": "passed",
+  "template": {
+    "name": "general",
+    "provider": "magpie",
+    "model": "deepseek/deepseek-flash",
+    "kind": "gateway"
+  },
+  "groupId": "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+  "ownerId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+  "readerId": "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80",
+  "commands": [
+    {
+      "args": [
+        "--help"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "methods",
+        "group.task.get"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "core.ping",
+        "--empty"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.list",
+        "--empty"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "template.list",
+        "--empty"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.create"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.member.add"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.member.add"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.update"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.send"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "task",
+        "wait",
+        "--group",
+        "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+        "--send-id",
+        "53a18f27-5a4f-432d-8bda-c0fc1ec1c17d",
+        "--timeout",
+        "1"
+      ],
+      "exitCode": 5
+    },
+    {
+      "args": [
+        "task",
+        "status",
+        "--group",
+        "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+        "--send-id",
+        "53a18f27-5a4f-432d-8bda-c0fc1ec1c17d"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "task",
+        "wait",
+        "--group",
+        "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+        "--send-id",
+        "53a18f27-5a4f-432d-8bda-c0fc1ec1c17d",
+        "--timeout",
+        "120"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.send"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "task",
+        "wait",
+        "--group",
+        "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+        "--send-id",
+        "8d407ee6-6ffa-454b-9aea-395f5686f629",
+        "--timeout",
+        "1"
+      ],
+      "exitCode": 5
+    },
+    {
+      "args": [
+        "task",
+        "status",
+        "--group",
+        "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+        "--send-id",
+        "8d407ee6-6ffa-454b-9aea-395f5686f629"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "task",
+        "wait",
+        "--group",
+        "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+        "--send-id",
+        "8d407ee6-6ffa-454b-9aea-395f5686f629",
+        "--timeout",
+        "120"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "core.shutdown",
+        "--empty"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "core.ping",
+        "--empty"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.task.get"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "group.task.get"
+      ],
+      "exitCode": 0
+    },
+    {
+      "args": [
+        "call",
+        "core.shutdown",
+        "--empty"
+      ],
+      "exitCode": 0
+    }
+  ],
+  "groupTitle": "正式版 CLI 双轮核读验收",
+  "members": {
+    "主编": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+    "核读员": "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80"
+  },
+  "toolsSubset": [
+    "read_file"
+  ],
+  "tasks": [
+    {
+      "sourceFile": "样稿-1.txt",
+      "expectedCode": "94a71227dc",
+      "groupId": "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+      "clientSendId": "53a18f27-5a4f-432d-8bda-c0fc1ec1c17d",
+      "exitCode": 0,
+      "status": "completed",
+      "stopReason": "all_passed",
+      "evidenceCompleteness": "complete",
+      "routes": [
+        {
+          "triggerSeq": 1174,
+          "ownerMemberId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "selectedMemberIds": [
+            "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80"
+          ],
+          "fallback": false,
+          "model": "deepseek/deepseek-flash"
+        },
+        {
+          "triggerSeq": 1177,
+          "ownerMemberId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "selectedMemberIds": [],
+          "fallback": false,
+          "model": "deepseek/deepseek-flash"
+        }
+      ],
+      "memberSteps": [
+        {
+          "memberId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "stepId": "d1e867ad-3611-4fe4-97af-a95c3eb91b1b",
+          "attemptId": "73cc1324-6971-4022-98c2-4289036709a2",
+          "source": "reaction",
+          "status": "replied",
+          "publicSeq": 1175
+        },
+        {
+          "memberId": "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80",
+          "stepId": "f2f9dfe6-76ec-409c-b661-a09f468cdc21",
+          "attemptId": "5831da43-c02a-4e12-9353-b212188a15c2",
+          "source": "reaction",
+          "status": "replied",
+          "publicSeq": 1177
+        },
+        {
+          "memberId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "stepId": "f5054ae9-b620-4d99-893b-79f959705bdf",
+          "attemptId": "f9cfa1a0-04fb-4d61-88c8-ca290624f590",
+          "source": "reaction",
+          "status": "replied",
+          "publicSeq": 1178
+        }
+      ],
+      "publicTools": [
+        {
+          "id": "2bf758b0-74fe-40e4-9e95-376c1c767f87",
+          "memberId": "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80",
+          "toolName": "read_file",
+          "status": "done"
+        }
+      ],
+      "publicReplies": [
+        {
+          "seq": 1175,
+          "author": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "content": "派活：核读员，请调用 read_file 读取工作目录里的 样稿-1.txt，然后公开回复你读到的作品编号（以文件内容为准，不要凭文件名推测）。稿子由你亲自读，我不代读。"
+        },
+        {
+          "seq": 1177,
+          "author": "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80",
+          "content": "我已亲自用 read_file 读取工作目录下的 样稿-1.txt（全 1 行），文件内容为「作品编号 94a71227dc」。据此公开回复：作品编号是 94a71227dc（以文件内容为准，未按文件名推测）。"
+        },
+        {
+          "seq": 1178,
+          "author": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "content": "核对任务收尾：核读员已亲自调用 read_file 读取工作目录下的 样稿-1.txt（全 1 行），并经公开回复确认文件内容为「作品编号 94a71227dc」。据此本轮核对结论为作品编号 94a71227dc，以文件内容为准，未按文件名推测；全文由核读员本人读取，我未代读、未代核。任务闭环，后续无待办。"
+        }
+      ]
+    },
+    {
+      "sourceFile": "样稿-2.txt",
+      "expectedCode": "77e09b0a3a",
+      "groupId": "74bc6d7c-2ed9-4b66-8085-f0dfaa5d2d4f",
+      "clientSendId": "8d407ee6-6ffa-454b-9aea-395f5686f629",
+      "exitCode": 0,
+      "status": "completed",
+      "stopReason": "all_passed",
+      "evidenceCompleteness": "complete",
+      "routes": [
+        {
+          "triggerSeq": 1179,
+          "ownerMemberId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "selectedMemberIds": [
+            "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80"
+          ],
+          "fallback": false,
+          "model": "deepseek/deepseek-flash"
+        },
+        {
+          "triggerSeq": 1182,
+          "ownerMemberId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "selectedMemberIds": [],
+          "fallback": false,
+          "model": "deepseek/deepseek-flash"
+        }
+      ],
+      "memberSteps": [
+        {
+          "memberId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "stepId": "ccc9eb56-2ea2-4a14-afab-861e85cce7cd",
+          "attemptId": "fba750e9-d08a-4053-a19e-c3738cb65fc5",
+          "source": "reaction",
+          "status": "replied",
+          "publicSeq": 1180
+        },
+        {
+          "memberId": "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80",
+          "stepId": "fccc3ba0-18df-4023-b700-31e85d2b1877",
+          "attemptId": "adf5d081-91b3-49ad-bc0b-98cca49fc012",
+          "source": "reaction",
+          "status": "replied",
+          "publicSeq": 1182
+        },
+        {
+          "memberId": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "stepId": "983b0914-6858-4340-a6cc-0b10e3c89371",
+          "attemptId": "35aa733e-1bd1-4a98-a401-2bd46aad196d",
+          "source": "reaction",
+          "status": "replied",
+          "publicSeq": 1183
+        }
+      ],
+      "publicTools": [
+        {
+          "id": "d0240132-8924-46a9-b1bc-dad658257681",
+          "memberId": "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80",
+          "toolName": "read_file",
+          "status": "done"
+        }
+      ],
+      "publicReplies": [
+        {
+          "seq": 1180,
+          "author": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "content": "派活：核读员，请调用 read_file 读取工作目录里的 样稿-2.txt，然后公开回复你读到的作品编号（以文件内容为准，不要按文件名推测）。稿子由你亲自读，我不代读。"
+        },
+        {
+          "seq": 1182,
+          "author": "03f9ec82-dfa1-4c7d-b57d-ab39c2812a80",
+          "content": "我已亲自调用 read_file 读取工作目录下的 样稿-2.txt（共 1 行）。文件内容为「作品编号 77e09b0a3a」。据此公开回复：作品编号是 77e09b0a3a（以文件内容为准，未按文件名推测；稿子由我本人读取，主编未代读）。"
+        },
+        {
+          "seq": 1183,
+          "author": "3c1ed3a4-778c-49df-b39e-ddbea1605f8d",
+          "content": "核对任务收尾：核读员已亲自调用 read_file 读取工作目录下的 样稿-2.txt（共 1 行），并公开回复文件内容为「作品编号 77e09b0a3a」。据此本轮核对结论为作品编号 77e09b0a3a，以文件内容为准，未按文件名推测；全文由核读员本人读取，我未代读、未代核。任务闭环，无后续待办。"
+        }
+      ]
+    }
+  ],
+  "environment": "候选 CLI 和同版核心使用隔离 daily 数据根和系统分配的回环端口。由正式日常库的在线 SQLite 备份与原配置的逐字节副本创建。核读员从文件读取独立随机编号。命令列表省略每次连接使用的动态端口。",
+  "earlierAttempts": [
+    "原 general 模板引用四项在隔离核心未注册的浏览器工具，直接创建成员失败。本次创建两位成员时选择每成员已有的工具子集 read_file。",
+    "两次先前尝试在首轮结束后遇到后续 CLI 建连超时和 shutdown 超时。最终验收运行采用桌面版 VM 参数，二轮派工和重启均通过。该差异未证明先前的超时原因。"
+  ]
+}

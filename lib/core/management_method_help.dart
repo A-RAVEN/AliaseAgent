@@ -1,11 +1,253 @@
 /// Offline help for the authoring and collaboration workflow.
 /// Live catalog values (providers, models, tools) come from template.list.
-const managementMethodHelp = <String, Map<String, Object>>{
+const _examples = <String, Map<String, Object>>{
+  'core.shutdown': {
+    'required': [],
+    'paramsExample': {},
+    'resultExample': {'ok': true},
+    'notes': '先返回，再关闭所连接的核心。',
+  },
+  'debug.stall': {
+    'required': ['seconds'],
+    'paramsExample': {'seconds': 1},
+    'resultExample': {'ok': true, 'stalledSeconds': 1},
+    'notes': '仅 core.debug_hooks=true 可用，秒数必须为正整数。',
+  },
+  'session.list': {
+    'required': [],
+    'paramsExample': {},
+    'resultExample': {'sessions': []},
+    'notes': '按更新时间列出顶层会话。',
+  },
+  'session.delete': {
+    'required': ['sessionId'],
+    'paramsExample': {'sessionId': 'S'},
+    'resultExample': {'sessionId': 'S', 'deleted': true},
+    'notes': '使用 session.list 取得单聊标识。',
+  },
+  'session.rename': {
+    'required': ['sessionId', 'title'],
+    'paramsExample': {'sessionId': 'S', 'title': '工作记录'},
+    'resultExample': {
+      'session': {'id': 'S', 'title': '工作记录'},
+    },
+    'notes': '返回更新后的会话。',
+  },
+  'session.switchTemplate': {
+    'required': ['sessionId', 'templateName'],
+    'paramsExample': {'sessionId': 'S', 'templateName': 'general'},
+    'resultExample': {
+      'sessionId': 'S',
+      'agentType': 'general',
+      'templateName': 'general',
+    },
+    'notes': '使用已有模板，目标为单聊。',
+  },
+  'session.setWorkspace': {
+    'required': ['sessionId', 'workspace'],
+    'paramsExample': {'sessionId': 'S', 'workspace': 'C:/稿件'},
+    'resultExample': {
+      'session': {'id': 'S', 'workspace': 'C:/稿件'},
+    },
+    'notes': '使用 PC 上存在的绝对目录，运行中可能被拒绝。',
+  },
+  'workspace.listDirs': {
+    'required': [],
+    'paramsExample': {},
+    'resultExample': {
+      'path': 'C:/',
+      'parent': null,
+      'directories': [],
+      'exists': true,
+      'isDirectory': true,
+    },
+    'notes': '省略路径使用应用目录，@drives 列出 Windows 盘符。',
+  },
+  'tool.detail': {
+    'required': ['sessionId', 'toolCallId', 'detailRef'],
+    'paramsExample': {'sessionId': 'S', 'toolCallId': 'T', 'detailRef': 'R'},
+    'resultExample': {'id': 'T', 'name': 'read_file'},
+    'notes': '从原消息的紧凑工具记录取 detailRef，详情版本或归属不符会拒绝。',
+  },
+  'context.detail': {
+    'required': ['sessionId', 'capturedAt'],
+    'paramsExample': {
+      'sessionId': 'S',
+      'capturedAt': '2026-12-11T00:00:00.000Z',
+    },
+    'resultExample': {'messages': [], 'tools': []},
+    'notes': '时间取自最近一次快照，版本已变化需重新查询。',
+  },
+  'agent.cancel': {
+    'required': ['sessionId'],
+    'paramsExample': {'sessionId': 'S'},
+    'resultExample': {'sessionId': 'S', 'cancelled': false},
+    'notes': '群中可指定 memberId；检查 cancelled、reason 和 reactionChainStopped。',
+  },
+  'config.get': {
+    'required': [],
+    'paramsExample': {},
+    'resultExample': {'missing': false, 'providers': {}, 'agentTypes': {}},
+    'notes': '返回经过脱敏的生效配置。',
+  },
+  'config.save': {
+    'required': ['providers'],
+    'paramsExample': {
+      'providers': {
+        'gateway': {'base_url': 'https://example.org'},
+      },
+    },
+    'resultExample': {
+      'config': {'providers': {}},
+    },
+    'notes': '提交完整供应商表；遗漏已有项会删除，省略已有密钥可保留原值。',
+  },
+  'profile.save': {
+    'required': ['avatarPath'],
+    'paramsExample': {'avatarPath': ''},
+    'resultExample': {
+      'profile': {'avatarPath': null},
+    },
+    'notes': '空串清除头像；非空时使用已上传附件的路径。',
+  },
+  'provider.probe': {
+    'required': ['providerName'],
+    'paramsExample': {'providerName': 'gateway'},
+    'resultExample': {'ok': true, 'entries': [], 'added': 0},
+    'notes': '探测已保存的供应商并更新目录；失败原因见 error。',
+  },
+  'provider.probeFetch': {
+    'required': ['baseUrl', 'apiKey'],
+    'paramsExample': {'baseUrl': 'https://example.org', 'apiKey': 'example'},
+    'resultExample': {'ok': true, 'entries': []},
+    'notes': '仅探测网关目录，返回 ok 和 error。',
+  },
+  'template.delete': {
+    'required': ['templateName'],
+    'paramsExample': {'templateName': '审阅员'},
+    'resultExample': {'templateName': '审阅员', 'deleted': true},
+    'notes': '默认模板和在用模板无法删除。',
+  },
+  'attachment.upload': {
+    'required': ['filename', 'base64'],
+    'paramsExample': {'filename': 'sample.png', 'base64': '<base64>'},
+    'resultExample': {
+      'path': 'C:/附件/sample.png',
+      'bytes': 100,
+      'mediaType': 'image/png',
+    },
+    'notes': '传入完整受支持图片的 base64 编码。',
+  },
+  'attachment.read': {
+    'required': [],
+    'paramsExample': {'path': 'C:/附件/sample.png'},
+    'resultExample': {
+      'bytes': 100,
+      'mediaType': 'image/png',
+      'base64': '<base64>',
+    },
+    'notes': '按附件路径读取，或按工具所属会话和调用标识读取。',
+  },
+  'generatedImage.read': {
+    'required': ['sessionId', 'attachmentId'],
+    'paramsExample': {'sessionId': 'S', 'attachmentId': 'A'},
+    'resultExample': {'mediaType': 'image/png', 'base64': '<base64>'},
+    'notes': '群内指定 memberId 或 publicSeq，分别读取所属成员或公开消息中的图片。',
+  },
+  'reference.preview': {
+    'required': ['sessionId', 'seq', 'target'],
+    'paramsExample': {'sessionId': 'S', 'seq': 1, 'target': 'note.md'},
+    'resultExample': {
+      'path': 'note.md',
+      'kind': 'markdown',
+      'content': '稿件',
+      'truncated': false,
+    },
+    'notes': 'target 必须来自该条消息的文件引用。',
+  },
+  'group.delete': {
+    'required': ['groupId'],
+    'paramsExample': {'groupId': 'G'},
+    'resultExample': {'groupId': 'G', 'deleted': true},
+    'notes': '停止反应链并删除该群及关联历史。',
+  },
+  'group.member.remove': {
+    'required': ['groupId', 'memberId'],
+    'paramsExample': {'groupId': 'G', 'memberId': 'M'},
+    'resultExample': {'groupId': 'G', 'memberId': 'M', 'removed': true},
+    'notes': '移除成员，已有群消息保留。',
+  },
+  'group.member.update': {
+    'required': ['groupId', 'memberId'],
+    'paramsExample': {'groupId': 'G', 'memberId': 'M', 'name': '审稿员'},
+    'resultExample': {
+      'groupId': 'G',
+      'member': {'id': 'M', 'name': '审稿员'},
+    },
+    'notes': '省略字段保留；expectedRevision 可检查并发修改。',
+  },
+  'group.view': {
+    'required': ['groupId', 'memberId'],
+    'paramsExample': {'groupId': 'G', 'memberId': 'M'},
+    'resultExample': {'groupId': 'G', 'memberId': 'M', 'snapshot': null},
+    'notes': '返回该成员本次运行最近一次上下文；外部成员返回说明。',
+  },
+  'group.setWorkspace': {
+    'required': ['groupId', 'workspace'],
+    'paramsExample': {'groupId': 'G', 'workspace': 'C:/稿件'},
+    'resultExample': {
+      'group': {'id': 'G', 'workspace': 'C:/稿件'},
+    },
+    'notes': '设置全组的已有绝对目录，运行中返回 busy。',
+  },
+  'mcp.status': {
+    'required': [],
+    'paramsExample': {},
+    'resultExample': {'servers': []},
+    'notes': '读取已配置 MCP 服务的连接状态。',
+  },
+  'browser.screenshot': {
+    'required': ['sessionId'],
+    'paramsExample': {'sessionId': 'S'},
+    'resultExample': {'ok': true, 'mime': 'image/jpeg', 'image': '<base64>'},
+    'notes': '只读取现有浏览器会话，无存活页面时返回错误。',
+  },
+  'group.task.get': {
+    'required': ['groupId', 'clientSendId'],
+    'paramsExample': {'groupId': 'G', 'clientSendId': 'send-1'},
+    'resultExample': {
+      'groupId': 'G',
+      'clientSendId': 'send-1',
+      'status': 'unknown',
+      'userSeq': null,
+      'stopReason': null,
+      'evidenceCompleteness': 'unknown',
+      'routingDecisions': [],
+      'steps': [],
+      'publicMessages': [],
+      'toolSummaries': [],
+      'nextCursor': null,
+    },
+    'notes': '按 nextCursor 续查各页。accepted、running 和 unknown 可等待；completed 表示执行结束，查看 publicMessages 核对交付。失败、取消、中断、触发被取代和旧证据不足分别返回 failed、cancelled、interrupted、superseded、indeterminate。',
+  },
   'imageGeneration.setDefault': {
     'required': ['target'],
-    'paramsExample': {'target': {'provider_id':'P','model':'qwen-token-plan/example','source':'catalog'}},
-    'resultExample': {'target': {'provider_id':'P','model':'qwen-token-plan/example','source':'catalog'}},
-    'notes': 'target 可为 null 以清除默认目标。Provider 稳定 ID 见 config.get。模板级覆盖使用 template.patch 的 imageGenerationModel。',
+    'paramsExample': {
+      'target': {
+        'provider_id': 'P',
+        'model': 'qwen-token-plan/example',
+        'source': 'catalog',
+      },
+    },
+    'resultExample': {
+      'target': {
+        'provider_id': 'P',
+        'model': 'qwen-token-plan/example',
+        'source': 'catalog',
+      },
+    },
+    'notes':
+        'target 可为 null 以清除默认目标。Provider 稳定 ID 见 config.get。模板级覆盖使用 template.patch 的 imageGenerationModel。',
   },
   'scene.list': {
     'required': [],
@@ -88,7 +330,14 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'rendered': '阅读工件。\n\n核对证据后给出结论。',
       'segments': [
         {'source': 'system_prompt', 'text': '阅读工件。'},
-        {'source': 'role', 'id': 'R', 'revision': 1, 'sceneId': 'S', 'name': '验收员', 'text': '核对证据后给出结论。'},
+        {
+          'source': 'role',
+          'id': 'R',
+          'revision': 1,
+          'sceneId': 'S',
+          'name': '验收员',
+          'text': '核对证据后给出结论。',
+        },
       ],
       'missingCapabilities': [],
     },
@@ -167,7 +416,8 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'template': {'name': '审稿员', 'system_prompt': '先核对引文，再总结。'},
       'created': false,
     },
-    'notes': 'changes 使用 template.list 的 fields 中的键。tools 替换整表，[] 清空。省略的字段保留。changes.imageGenerationModel 可固定 {provider_id,model,source} 或传 null 跟随全局。',
+    'notes':
+        'changes 使用 template.list 的 fields 中的键。tools 替换整表，[] 清空。省略的字段保留。changes.imageGenerationModel 可固定 {provider_id,model,source} 或传 null 跟随全局。',
   },
   'template.derive': {
     'required': ['source', 'name', 'changes'],
@@ -180,7 +430,8 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'template': {'name': '事实核查员', 'system_prompt': '核对事实与引文。'},
       'created': true,
     },
-    'notes': 'name 必须是新名称。使用 changes: {} 可复制原模板及生图覆盖，changes.imageGenerationModel 可替换或清除覆盖。',
+    'notes':
+        'name 必须是新名称。使用 changes: {} 可复制原模板及生图覆盖，changes.imageGenerationModel 可替换或清除覆盖。',
   },
   'session.create': {
     'required': [],
@@ -203,7 +454,8 @@ const managementMethodHelp = <String, Map<String, Object>>{
       'finalText': '已读完。',
       'error': null,
     },
-    'notes': '等待单聊执行结果。可带 clientSendId，并用 send.status 独立核对。带附件时可用 expectImagesSupported 声明已确认的图片输入能力，实例能力变化会在受理前拒绝。',
+    'notes':
+        '等待单聊执行结果。可带 clientSendId，并用 send.status 独立核对。带附件时可用 expectImagesSupported 声明已确认的图片输入能力，实例能力变化会在受理前拒绝。',
   },
   'session.imageCapability': {
     'required': ['sessionId'],
@@ -330,4 +582,151 @@ const managementMethodHelp = <String, Map<String, Object>>{
     'notes':
         '仅返回当前或最近一条链。先匹配 triggerSeq，再检查 status 和 steps；group.send 的 started 只表示已接受。',
   },
+};
+
+// Parameter types absent from the minimal call example, and nullable fields.
+const _parameterTypes = <String, Map<String, String>>{
+  'core.ping': {'compactEvents': 'boolean', 'desktopChallenge': 'string'},
+  'workspace.listDirs': {'path': 'string'},
+  'tool.detail': {'memberId': 'string', 'messageId': 'string'},
+  'context.detail': {'memberId': 'string'},
+  'agent.cancel': {'memberId': 'string'},
+  'provider.probeFetch': {'providerName': 'string'},
+  'attachment.read': {
+    'path': 'string',
+    'sessionId': 'string',
+    'toolCallId': 'string',
+    'memberId': 'string',
+  },
+  'generatedImage.read': {'memberId': 'string', 'publicSeq': 'integer'},
+  'reference.preview': {'memberId': 'string'},
+  'group.member.update': {
+    'name': 'string',
+    'templateName': 'string',
+    'overrides': 'object',
+    'clearOverrides': 'boolean',
+    'expectedRevision': 'string',
+  },
+  'group.view': {'compact': 'boolean'},
+  'browser.screenshot': {
+    'groupId': 'string',
+    'memberId': 'string',
+    'quality': 'integer',
+    'maxWidth': 'integer',
+  },
+  'group.task.get': {'cursor': 'integer', 'pageSize': 'integer'},
+  'imageGeneration.setDefault': {'target': 'object|null'},
+  'prompt.search': {'tags': 'string[]', 'kind': 'string', 'query': 'string'},
+  'prompt.save': {
+    'tags': 'string[]',
+    'capabilities': 'string[]',
+    'deliverables': 'string[]',
+    'duties': 'string[]',
+    'baseRevision': 'integer',
+    'id': 'string',
+  },
+  'prompt.archive': {'baseRevision': 'integer'},
+  'prompt.preview': {
+    'promptComposition': 'object|null',
+    'tools': 'string[]',
+    'systemPrompt': 'string',
+    'commonNotes': 'string',
+    'privateNotes': 'string',
+    'systemPromptAppend': 'string',
+    'groupId': 'string',
+    'sessionId': 'string',
+    'memberId': 'string',
+  },
+  'template.save': {
+    'model': 'string',
+    'thinkingEffort': 'string',
+    'inputModalities': 'string[]',
+    'maxContextTokens': 'integer|string',
+    'compactionThresholdPercent': 'integer',
+    'compactionWaitThresholdPercent': 'integer',
+    'originalName': 'string',
+    'avatarPath': 'string',
+    'imageGenerationModel': 'object|null',
+    'promptComposition': 'object|null',
+    'tools': 'string[]',
+  },
+  'session.create': {
+    'overrides': 'object',
+    'promptComposition': 'object|null',
+    'commonNotes': 'string',
+    'privateNotes': 'string',
+  },
+  'agent.send': {
+    'attachments': 'string[]',
+    'clientSendId': 'string',
+    'expectImagesSupported': 'boolean',
+  },
+  'message.query': {
+    'cursor': 'integer',
+    'before': 'integer',
+    'compact': 'boolean',
+  },
+  'group.create': {
+    'commonNotes': 'string',
+    'parallelEnabled': 'boolean',
+    'maxRounds': 'integer|null',
+  },
+  'group.member.add': {
+    'overrides': 'object',
+    'promptComposition': 'object|null',
+    'commonNotes': 'string',
+    'privateNotes': 'string',
+  },
+  'group.update': {
+    'reactionsEnabled': 'boolean',
+    'parallelEnabled': 'boolean',
+    'maxRounds': 'integer|null',
+    'ownerMemberId': 'string|null',
+    'commonNotes': 'string',
+  },
+  'group.send': {'speaker': 'string', 'clientSendId': 'string'},
+};
+
+const _conditions = <String, String>{
+  'tool.detail': '群聊必传 memberId；单聊省略 memberId。',
+  'context.detail': '群聊必传 memberId；单聊省略 memberId。',
+  'attachment.read': '传 path，或者同时传 sessionId 和 toolCallId。群成员工具图片另传 memberId。',
+  'generatedImage.read': '群聊必须在 memberId 和 publicSeq 中选择一个。',
+  'browser.screenshot': '群成员页面同时传 groupId 和 memberId。',
+  'template.save': '网关必须提供 model，本机 Codex 可省略。',
+  'agent.send': 'expectImagesSupported 仅在含附件时接受。',
+  'group.update': '至少提供一个设置字段。',
+  'group.send': '无文本须指定 speaker；关闭反应时须指定 speaker 或正文 @成员。',
+  'message.query': 'cursor 和 before 互斥；pageSize 为正整数。',
+  'prompt.save':
+      '新建需要 kind、name、summary、body；修订需要 id 与 baseRevision，可只提交更改的内容。',
+  'prompt.archive': 'revision 或 baseRevision 提供当前修订号。',
+  'group.task.get': 'pageSize 范围 1..100；续页传上一页 nextCursor。',
+};
+
+String _jsonType(Object? value) => switch (value) {
+  String() => 'string',
+  int() => 'integer',
+  bool() => 'boolean',
+  List() => 'array',
+  Map() => 'object',
+  _ => 'null',
+};
+
+final managementMethodHelp = <String, Map<String, Object>>{
+  for (final entry in _examples.entries)
+    entry.key: {
+      ...entry.value,
+      'parameters': {
+        for (final param in (entry.value['paramsExample'] as Map).entries)
+          param.key as String: _jsonType(param.value),
+        ...?_parameterTypes[entry.key],
+      },
+      'conditions': [?_conditions[entry.key]],
+      'errors': {
+        '-32601': '目标核心未注册此方法，请核对版本。',
+        '-32602': '参数或目标状态不符合要求，详见核心返回的 message。',
+        '-32603': '核心执行错误，详见 message。',
+      },
+    },
 };

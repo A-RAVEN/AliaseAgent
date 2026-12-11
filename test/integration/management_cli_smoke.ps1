@@ -67,7 +67,7 @@ try {
     }
     $help = & $cli --profile daily methods template.save | ConvertFrom-Json
     Assert-That ($help.method -eq 'template.save') 'Offline help should work'
-    $names = @(& $cli --profile daily methods | ConvertFrom-Json)
+    $names = ConvertFrom-Json -InputObject (& $cli --profile daily methods)
     Assert-That ($names -contains 'imageGeneration.setDefault') 'Image settings must be listed'
     $imageHelp = & $cli --profile daily methods imageGeneration.setDefault | ConvertFrom-Json
     Assert-That ($imageHelp.required -contains 'target') 'Image default requires target'
@@ -104,6 +104,9 @@ try {
     $value = '[]' | & $cli call template.save 2>$inputError
     Assert-That ($LASTEXITCODE -eq 2 -and -not $value) 'Expected input error for non-object JSON'
     Assert-That ((Get-Content $inputError -Raw | ConvertFrom-Json).kind -eq 'input') 'Missing input error kind'
+
+    & dart test/integration/management_task_cli_fixture.dart $cli
+    Assert-That ($LASTEXITCODE -eq 0) 'Task query/wait wire scenarios failed'
 
     foreach ($core in $cores) {
         Invoke-Call $core 'core.shutdown' @{} | Out-Null

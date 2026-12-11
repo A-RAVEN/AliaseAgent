@@ -8,15 +8,23 @@ import 'package:alias_agent/core/management_method_help.dart';
 import 'package:alias_agent/services/logging.dart';
 import 'package:alias_agent/services/runtime_paths.dart';
 
-const _usage = '''
-AliasAgent CLI
+const _packaged = bool.fromEnvironment('ALIASAGENT_PACKAGED_CLI');
+const _version = String.fromEnvironment(
+  'ALIASAGENT_RELEASE_VERSION',
+  defaultValue: 'dev',
+);
+const _usage =
+    '''
+AliasAgent CLI $_version
 aliasagent [--profile daily|dev|test] [--port N] [--config PATH] methods [NAME]
 aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--empty]
+aliasagent [环境选项] task status --group G --send-id K
+aliasagent [环境选项] task wait --group G --send-id K [--timeout 秒]
 
 methods 列举方法或显示指定方法的说明，无需连接核心。
 call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。
 先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
-退出码：2 输入错误，3 连接或身份错误，4 核心方法错误。诊断写入 stderr。
+退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足。任务结果写 stdout，诊断写 stderr。
 ''';
 
 Future<void> main(List<String> args) async {
@@ -26,7 +34,7 @@ Future<void> main(List<String> args) async {
   RuntimePaths? runtime;
   String? target;
   try {
-    final index = args.indexWhere((arg) => arg == 'methods' || arg == 'call');
+    final index = args.indexWhere(const {'methods', 'call', 'task'}.contains);
     final options = parseCoreArgs(index < 0 ? args : args.take(index).toList());
     if (options.help) {
       stdout.write(_usage);
@@ -47,14 +55,16 @@ Future<void> main(List<String> args) async {
     }
     final empty =
         command == 'call' && trailing.length == 2 && trailing.last == '--empty';
-    if ((!empty && trailing.length != 1) ||
-        !kCoreRpcMethodNames.contains(trailing.first)) {
+    final task = command == 'task' ? _TaskQuery.parse(trailing) : null;
+    if (task == null &&
+        ((!empty && trailing.length != 1) ||
+            !kCoreRpcMethodNames.contains(trailing.first))) {
       throw CoreCliException(
         trailing.isEmpty ? _usage : '方法或参数无效：${trailing.join(' ')}',
       );
     }
 
-    final method = trailing.first;
+    final method = task == null ? trailing.first : 'group.task.get';
     if (command == 'methods') {
       stdout.writeln(
         jsonEncode({
@@ -66,8 +76,12 @@ Future<void> main(List<String> args) async {
       return;
     }
 
-    final raw = empty ? '' : await utf8.decoder.bind(stdin).join();
-    final input = raw.trim().isEmpty ? <String, dynamic>{} : jsonDecode(raw);
+    final raw = empty || task != null
+        ? ''
+        : await utf8.decoder.bind(stdin).join();
+    final input =
+        task?.params ??
+        (raw.trim().isEmpty ? <String, dynamic>{} : jsonDecode(raw));
     if (input is! Map<String, dynamic>) {
       throw const CoreCliException('标准输入必须是 UTF-8 JSON 对象');
     }
@@ -75,7 +89,8 @@ Future<void> main(List<String> args) async {
     runtime = RuntimePaths.resolve(
       profile: options.profile,
       defaultProfile:
-          Platform.environment.containsKey('ALIASAGENT_PROGRAM_ROOT')
+          _packaged ||
+              Platform.environment.containsKey('ALIASAGENT_PROGRAM_ROOT')
           ? RuntimeProfile.daily
           : RuntimeProfile.dev,
     );
@@ -99,7 +114,18 @@ Future<void> main(List<String> args) async {
         runtime.profile != RuntimeProfile.test ||
         (Platform.environment['ALIASAGENT_PROFILE'] == 'test' &&
             Platform.environment.containsKey('ALIASAGENT_DATA_ROOT'));
-    final result = await _call(uri, runtime, checkDataRoot, method, input);
+    final result = task != null && task.wait
+        ? await task.untilFinished(
+            (remaining) => _call(
+              uri,
+              runtime!,
+              checkDataRoot,
+              method,
+              input,
+              remaining: remaining,
+            ),
+          )
+        : await _call(uri, runtime, checkDataRoot, method, input);
     stdout.writeln(jsonEncode(result));
   } on CoreCliException catch (error) {
     _fail(2, 'input', error.message);
@@ -111,6 +137,87 @@ Future<void> main(List<String> args) async {
     _fail(3, 'connection', error.toString(), target: target);
   } finally {
     runtime?.dispose();
+  }
+}
+
+class _TaskQuery {
+  const _TaskQuery(this.params, this.wait, this.timeout);
+  final Map<String, dynamic> params;
+  final bool wait;
+  final Duration timeout;
+
+  factory _TaskQuery.parse(List<String> args) {
+    if (args.isEmpty || !{'status', 'wait'}.contains(args.first)) {
+      throw const CoreCliException(_usage);
+    }
+    final wait = args.first == 'wait';
+    final options = <String, String>{};
+    final allowed = {'--group', '--send-id', if (wait) '--timeout'};
+    for (var i = 1; i < args.length; i += 2) {
+      final key = args[i];
+      if (!allowed.contains(key) ||
+          options.containsKey(key) ||
+          i + 1 >= args.length ||
+          args[i + 1].trim().isEmpty ||
+          allowed.contains(args[i + 1])) {
+        throw const CoreCliException(_usage);
+      }
+      options[key] = args[i + 1];
+    }
+    final seconds = int.tryParse(options['--timeout'] ?? '60');
+    if (!options.containsKey('--group') ||
+        !options.containsKey('--send-id') ||
+        seconds == null ||
+        seconds <= 0 ||
+        Duration(seconds: seconds).inSeconds != seconds) {
+      throw const CoreCliException(_usage);
+    }
+    return _TaskQuery(
+      {'groupId': options['--group'], 'clientSendId': options['--send-id']},
+      wait,
+      Duration(seconds: seconds),
+    );
+  }
+
+  Future<Object?> untilFinished(Future<Object?> Function(Duration) read) async {
+    final clock = Stopwatch()..start();
+    Map<String, dynamic>? last;
+    while (clock.elapsed < timeout) {
+      try {
+        final value = await read(timeout - clock.elapsed);
+        if (value is! Map<String, dynamic>) {
+          throw const _MethodError('group.task.get 的结果必须是 JSON 对象');
+        }
+        last = value;
+        switch (value['status']) {
+          case 'completed':
+            return value;
+          case 'failed':
+          case 'superseded':
+          case 'cancelled':
+          case 'interrupted':
+          case 'indeterminate':
+            exitCode = 6;
+            return value;
+          case 'unknown':
+          case 'accepted':
+          case 'running':
+            break;
+          default:
+            throw _MethodError('group.task.get 返回未知状态 ${value['status']}');
+        }
+      } on TimeoutException {
+        if (clock.elapsed < timeout) rethrow;
+        break;
+      }
+      final remaining = timeout - clock.elapsed;
+      if (remaining > Duration.zero) {
+        const interval = Duration(milliseconds: 250);
+        await Future<void>.delayed(remaining < interval ? remaining : interval);
+      }
+    }
+    exitCode = 5;
+    return {...params, ...?last, 'timedOut': true};
   }
 }
 
@@ -130,8 +237,16 @@ Future<Object?> _call(
   RuntimePaths runtime,
   bool checkDataRoot,
   String method,
-  Map<String, dynamic> params,
-) async {
+  Map<String, dynamic> params, {
+  Duration? remaining,
+}) async {
+  final elapsed = Stopwatch()..start();
+  Duration limit(Duration normal) {
+    if (remaining == null) return normal;
+    final left = remaining - elapsed.elapsed;
+    return left < normal ? left : normal;
+  }
+
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
   WebSocket? socket;
   StreamIterator<dynamic>? incoming;
@@ -140,7 +255,7 @@ Future<Object?> _call(
     final connection = await WebSocket.connect(
       uri.toString(),
       customClient: client,
-    ).timeout(const Duration(seconds: 5));
+    ).timeout(limit(const Duration(seconds: 5)));
     socket = connection;
     final messages = StreamController<dynamic>();
     subscription = connection.listen(
@@ -166,7 +281,9 @@ Future<Object?> _call(
         }),
       );
       final deadline = Stopwatch()..start();
-      while (await frames.moveNext().timeout(timeout - deadline.elapsed)) {
+      while (await frames.moveNext().timeout(
+        limit(timeout - deadline.elapsed),
+      )) {
         final frame = frames.current;
         if (frame is! String) {
           throw const WebSocketException('核心返回了非文本消息');
@@ -186,7 +303,15 @@ Future<Object?> _call(
           if (id == 1) {
             throw WebSocketException('核心身份核验失败：${jsonEncode(error)}');
           }
-          throw _MethodError(error);
+          throw _MethodError(
+            name == 'group.task.get' && error['code'] == -32601
+                ? {
+                    ...error,
+                    'method': name,
+                    'hint': '目标核心未提供群任务查询，请核对核心与 CLI 版本。',
+                  }
+                : error,
+          );
         }
         if (!response.containsKey('result')) {
           throw const WebSocketException('RPC 响应缺少 result');

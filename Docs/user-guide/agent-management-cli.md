@@ -1,5 +1,14 @@
 # 用 CLI 搭建 Agent 模板
 
+Windows 正式版从 1.1.0 起在程序目录提供 `aliasagent.exe`。在该目录打开 PowerShell 即可运行以下命令。帮助在核心关闭时也可用。打开同版本桌面应用后即可管理日常会话；源码入口默认连接开发版。
+
+```powershell
+.\aliasagent.exe --help
+.\aliasagent.exe methods group.task.get
+.\aliasagent.exe call core.ping --empty
+.\aliasagent.exe call group.list --empty
+```
+
 在仓库根目录打开 PowerShell，启动目标环境的 AliasAgent，再运行管理命令。以下例子使用开发版。目标环境的模板、会话和群可以在同一环境的桌面应用里继续编辑和使用。
 
 ```powershell
@@ -53,7 +62,22 @@ CLI 从同一目录的 `toolGroups` 读取稳定的组 ID、显示名称和用�
 
 用 `group.create` 建群并指定工作目录，然后用 `group.member.add` 为主编和审稿员各选一个模板。用返回的**成员 ID** 调用 `group.update` 设置 `ownerMemberId`。调用 `group.send` 时省略 `speaker`，由主编自己选择人手。
 
-发送返回的 `triggerSeq` 标记这次请求已被接收。查询 `group.chain` 核对路由、步骤和错误，再从 `message.query` 读取本轮公开发言及工具摘要。已有别的请求开始时，先核对触发标识。遇到超时保留群 ID 与触发标识，继续查询同一轮。
+在正式版目录执行下例。将群 ID 替换成上一步 `group.list` 返回的目标群 ID。先保存自选的发送 ID，连接中断或等待超时后仍可用同一对标识续查。
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$groupId = '填写已有群的 ID'
+$sendId = [guid]::NewGuid().ToString()
+@{groupId=$groupId; clientSendId=$sendId; text='请群主安排成员读稿并在群里给出结论。'} |
+  ConvertTo-Json -Compress | .\aliasagent.exe call group.send
+.\aliasagent.exe task status --group $groupId --send-id $sendId
+.\aliasagent.exe task wait --group $groupId --send-id $sendId --timeout 1
+.\aliasagent.exe task wait --group $groupId --send-id $sendId --timeout 120
+```
+
+`task status` 读取一次。暂时查不到会返回 `unknown`，进程退出 0。`task wait` 默认等待 60 秒，会继续查询尚未落库的回执。任务正常结束时退出 0；全员 pass 时公开交付为空。退出 5 表示到期，可凭原 ID 续查。退出 6 表示任务失败、取消、中断、尚未起跑就被下一次触发取代，或旧回执缺少判断本次任务所需的证据。部分成员失败时，响应保留其他成员的公开交付。退出 2、3、4 分别表示输入、连接或身份、RPC 错误；旧核心缺少新方法时可在错误里看到方法名。
+
+从结果中的 `routingDecisions`、`steps`、`toolSummaries` 和 `publicMessages` 核对实际交付。如果 `nextCursor` 有值，将它作为 `cursor` 与原群 ID、发送 ID 一起传给 `call group.task.get` 读取下一页。成员步骤明确支持重试时，调用 `group.step.retry` 后可用原发送 ID 再次等待。原发送回执可用 `send.status` 查询。
 
 需要改用日常版时显式选择 `--profile daily`。测试核心使用 `--profile test --port <已分配的端口>`。核心未启动时请先打开所选环境。
 
