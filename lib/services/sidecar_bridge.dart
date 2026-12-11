@@ -655,7 +655,7 @@ class SidecarBridge implements ISidecar {
       if (finished) return;
       timedOut = true;
       // ignore: avoid_print
-      print('[SidecarBridge] request #$requestId on "$handle" timed out after '
+      stderr.writeln('[SidecarBridge] request #$requestId on "$handle" timed out after '
           '${receiveTimeout.inSeconds}s — cancelling');
       if (!cancelFailureForTests) {
         final handlePtr = handle.toNativeUtf8();
@@ -674,7 +674,7 @@ class SidecarBridge implements ISidecar {
         decrementPending();
         _poisoned.add(handle);
         // ignore: avoid_print
-        print('[SidecarBridge] FALLBACK: no done on "$handle" after cancel — '
+        stderr.writeln('[SidecarBridge] FALLBACK: no done on "$handle" after cancel — '
             'marking context_poisoned without synthesising onDone');
         completer.completeError(StateError(
             'context_poisoned: $handle (no done after cancel; dispose or restart required)'));
@@ -761,7 +761,7 @@ class SidecarBridge implements ISidecar {
       // Deliver done(-1) via the on_done native pointer so the main isolate
       // completes the request and the serialization gate releases.
       // ignore: avoid_print
-      print('[SidecarBridge] worker error: $e\n$st');
+      stderr.writeln('[SidecarBridge] worker error: $e\n$st');
       try {
         final onDoneDart = onDonePtr
             .cast<NativeFunction<OnDoneNative>>()

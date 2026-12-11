@@ -137,6 +137,8 @@
 
 **当前进度**　阶段 0 已完成。Dart 源码核心与已安装的 Windows 1.1.0 发布核心通过同一套隔离验收。阶段 1 接管连接入口。[基线验收](../openspec/changes/archive/2026-12-11-baseline-rust-core-compatibility/verification.md) · [阶段清单](../TODO.md#rust-核心迁移)
 
+阶段 1 的首个切片已在 Windows x64 通过验收。test profile 可使用 Rust 本机 WebSocket 入口，Dart 经进程管道执行业务。已验证同根恢复与闲置后的并发新连接。下一步接入 HTTP 资源与 MCP，然后接入移动端、桌面壳与发布流程。[监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md)
+
 | 阶段 | 迁移范围与先后理由 | 进入下一阶段的依据 |
 |---|---|---|
 | 0．固定行为基线 | 复用现有测试、隔离数据库副本和协议样例，记录单聊、群主派工、工具事件顺序、任务续查和压缩后成员身份。 | 同一套检查可以指向两种核心；模型回复按成员、工具、顺序和交付归属比对。 |

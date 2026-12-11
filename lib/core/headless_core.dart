@@ -274,8 +274,10 @@ class HeadlessCore {
   /// [serveUntilShutdown] 收到信号后才执行 [stop]。
   final Completer<void> _shutdownSignal = Completer<void>();
 
-  /// 已受理、但响应还没刷出的 `core.shutdown` 请求（WS 侧在刷出后据此收尾）。
-  bool _shutdownResponsePending = false;
+  /// Marks the dispatch that accepted a shutdown request, including a batch.
+  static final _requestShutdown = Object();
+  final _pipeClients = <CorePipeConnection>{};
+  bool _pipeWorker = false;
 
   /// 实际监听端口（未启动时抛 StateError）。
   int get port {
@@ -332,9 +334,10 @@ class HeadlessCore {
   /// 固定端口的全部价值就是地址稳定。裸 `SocketException` 会让壳只能显示一句
   /// 「启动失败」，用户无从下手。
   Future<void> start({int port = 0, String? webRoot, String? healthRoot,
-      bool allowDesktopAttachment = false,
+      bool allowDesktopAttachment = false, bool pipeWorker = false,
       MobileTunnel Function()? mobileTunnel, Future<bool> Function(Uri,String)? verifyMobileEndpoint}) async {
-    if (_server != null) throw StateError('无头核心已经启动');
+    if (_listenPort != null) throw StateError('无头核心已经启动');
+    _pipeWorker = pipeWorker;
     _ownedMobile=_createMobile(healthRoot ?? File(configPath).parent.path,mobileTunnel,verifyMobileEndpoint);
     _webRoot = webRoot;
     _registerMethods();
@@ -350,6 +353,12 @@ class HeadlessCore {
         settings: config.coreHealth,
         log: (line) => debugPrint(line),
       );
+    }
+
+    if (pipeWorker) {
+      // Rust owns this address. Do not bind or restore the mobile gateway.
+      _listenPort = port;
+      return;
     }
 
     final HttpServer server;
@@ -464,6 +473,10 @@ class HeadlessCore {
       }
     }
     _clients.clear();
+    for (final peer in _pipeClients.toList()) {
+      peer.close(WebSocketStatus.goingAway, 'core stopping');
+    }
+    _pipeClients.clear();
     // ④ 关服务器。
     final server = _server;
     _server = null;
@@ -596,42 +609,29 @@ class HeadlessCore {
       if (session != null && !_mobile.validSession(session)) {
         await socket.close(4001,'renew'); return;
       }
-      String? response;
-      if (data is String) {
-        response = await runZoned(() => (device == null ? _rpc : _remoteRpc).handleRawText(data), zoneValues: {
-          _mobileDevice: device,
-          _setCompactDelivery: (bool compact) {
-            if (compact) {
-              _compactClients.add(socket);
-            } else {
-              _compactClients.remove(socket);
-            }
-          },
-        });
-      } else {
-        response = jsonEncode(<String, dynamic>{
-          'jsonrpc': '2.0',
-          'id': null,
-          'error': <String, dynamic>{
-            'code': JsonRpcErrorCode.invalidRequest,
-            'message': 'Invalid Request: 通道只接受 JSON 文本帧',
-          },
-        });
-      }
-      // `core.shutdown` 的收尾必须发生在**响应刷出之后**（design D3）：handler 只
-      // 登记请求，这里先把响应 `add` 进发送队列，再 `await socket.close()` ——
-      // Dart 的 `WebSocket.close()` 会先把排队消息发完，因此调用方一定先收到
-      // `{ok:true}`，之后才看到连接关闭。MUST NOT 反过来（先 stop 会把响应吞掉）。
-      final shutdownAfterWrite = device == null && _shutdownResponsePending;
-      if (response != null && socket.readyState == WebSocket.open && (session == null || _mobile.validSession(session))) {
+      final result = await _dispatchTransportRequest(
+        data is String ? data : null,
+        device: device,
+        setCompact: (compact) {
+          if (compact) {
+            _compactClients.add(socket);
+          } else {
+            _compactClients.remove(socket);
+          }
+        },
+      );
+      if (result.response case final response? when
+          socket.readyState == WebSocket.open &&
+          (session == null || _mobile.validSession(session))) {
         socket.add(response);
       }
-      if (shutdownAfterWrite) {
+      if (result.shutdown) {
         try {
           await socket.close(
-              WebSocketStatus.normalClosure, 'core shutting down');
+              WebSocketStatus.normalClosure, 'core shutting down')
+              .timeout(const Duration(seconds: 5));
         } catch (_) {
-          // 已经断开：忽略。
+          // A disconnected or slow peer cannot prevent shutdown.
         }
         _clients.remove(socket);
         markShutdownResponseFlushed();
@@ -645,6 +645,44 @@ class HeadlessCore {
       _clients.remove(socket);
       _compactClients.remove(socket);
     });
+  }
+
+  Future<({String? response, bool shutdown})> _dispatchTransportRequest(
+    String? data, {
+    String? device,
+    required void Function(bool) setCompact,
+  }) async {
+    if (data == null) {
+      return (response: jsonEncode({
+        'jsonrpc': '2.0',
+        'id': null,
+        'error': {
+          'code': JsonRpcErrorCode.invalidRequest,
+          'message': 'Invalid Request: 通道只接受 JSON 文本帧',
+        },
+      }), shutdown: false);
+    }
+    var shutdown = false;
+    final response = await runZoned(
+      () => (device == null ? _rpc : _remoteRpc).handleRawText(data),
+      zoneValues: {
+        _mobileDevice: device,
+        _setCompactDelivery: setCompact,
+        _requestShutdown: () { shutdown = true; },
+      },
+    );
+    return (response: response, shutdown: device == null && shutdown);
+  }
+
+  CorePipeConnection? openPipeConnection({
+    required bool compact,
+    required void Function(String) send,
+    required void Function(int, String) close,
+  }) {
+    if (!_pipeWorker || _stopped) return null;
+    final client = CorePipeConnection._(this, compact, send, close);
+    _pipeClients.add(client);
+    return client;
   }
 
   /// 静态服务：生产 serve `web/` 构建产物；缺产物时 503 + 可归因提示。
@@ -858,7 +896,7 @@ class HeadlessCore {
   /// 反过来（handler 里先 stop）会把客户端以 going-away 关掉，而响应还在队列里 ——
   /// 调用方看到的是「调了但没回」。所以这里 MUST NOT 调 stop。
   Map<String, dynamic> _handleCoreShutdown(Map<String, dynamic> params) {
-    _shutdownResponsePending = true;
+    (Zone.current[_requestShutdown] as void Function()?)?.call();
     debugPrint('[AliasAgent] 收到 core.shutdown：先回包，响应刷出后停机');
     return {'ok': true};
   }
@@ -3707,7 +3745,7 @@ class HeadlessCore {
   }
 
   void _broadcast(String method, Map<String, dynamic> params) {
-    if (_clients.isEmpty) return;
+    if (_clients.isEmpty && _pipeClients.isEmpty) return;
     String encode(Map<String, dynamic> body) => jsonEncode({
       'jsonrpc': '2.0',
       'method': method,
@@ -3724,6 +3762,51 @@ class HeadlessCore {
       } else {
         client.add(full ??= encode(params));
       }
+    }
+    for (final client in _pipeClients.toList()) {
+      if (method == 'agent.event' && client.compact) {
+        client.send(compact ??= encode(compactEvent(params)));
+      } else {
+        client.send(full ??= encode(params));
+      }
+    }
+  }
+}
+
+/// One local RPC connection represented by a peer on the private core pipe.
+class CorePipeConnection {
+  CorePipeConnection._(this._core, this.compact, this._send, this._close);
+
+  final HeadlessCore _core;
+  final void Function(String) _send;
+  final void Function(int, String) _close;
+  bool compact;
+  bool _closed = false;
+
+  void send(String text) {
+    if (!_closed) _send(text);
+  }
+
+  void disconnect() {
+    _closed = true;
+    _core._pipeClients.remove(this);
+  }
+
+  void close(int code, String reason) {
+    if (_closed) return;
+    disconnect();
+    _close(code, reason);
+  }
+
+  Future<void> receive(String? text) async {
+    if (_closed) return;
+    final result = await _core._dispatchTransportRequest(
+      text, setCompact: (value) => compact = value,
+    );
+    if (result.response case final response?) send(response);
+    if (result.shutdown) {
+      close(WebSocketStatus.normalClosure, 'core shutting down');
+      _core.markShutdownResponseFlushed();
     }
   }
 }
@@ -4025,6 +4108,7 @@ class HeadlessCoreRunner {
     // 健康输出根目录（`~/.aliasagent` 的等价物）：生产入口传
     // `ConfigService.configDir`；测试传临时目录或不传（不写健康文件）。
     String? healthRoot,
+    bool pipeWorker = false,
   }) async {
     // ① 单实例守卫必须在任何 DB / spill 操作之前。
     final lock = CoreInstanceLock(
@@ -4098,13 +4182,14 @@ class HeadlessCoreRunner {
       core._lock = lock;
       core.startupNotice = startupNotice;
       if (enforceDataLock && sidecar is SidecarBridge) {
-        stdout.writeln('Sidecar DLL: ${sidecar.libraryPath}');
+        (pipeWorker ? stderr : stdout).writeln('Sidecar DLL: ${sidecar.libraryPath}');
       }
       final runtime = RuntimePaths.current;
       await core.start(
         port: port,
         webRoot: webRoot ?? p.join(RuntimePaths.current.programRoot ?? Directory.current.path, 'web', 'dist'),
         healthRoot: healthRoot,
+        pipeWorker: pipeWorker,
         allowDesktopAttachment: enforceDataLock && runtime.profile == RuntimeProfile.dev &&
             runtime.launchId == null && healthRoot == runtime.dataRoot,
       );

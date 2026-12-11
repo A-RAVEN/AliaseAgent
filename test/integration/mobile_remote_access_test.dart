@@ -546,7 +546,20 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       } while (true);
       await original.close();
-      await core.groups.waitForChain(groupId).timeout(kTestChainTimeout);
+      // Receipt acceptance can precede registration of the running group chain.
+      // Observe this send's durable outcome from the other client after disconnect.
+      final completionDeadline = DateTime.now().add(kTestChainTimeout);
+      while (true) {
+        final response = await rpc('send.status', receiptParams);
+        expect(response['error'], isNull, reason: 'Read the paired send receipt');
+        final task = response['result'] as Map;
+        if (task['status'] == 'completed') break;
+        if (!{'unknown', 'accepted', 'queued', 'running'}.contains(task['status']) ||
+            DateTime.now().isAfter(completionDeadline)) {
+          fail('Disconnected mobile task did not complete: ${task['status']}');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       final beforeReconnect = (await rpc('group.chain', {
         'groupId': groupId,
       }))['result']['steps'].single;

@@ -1,12 +1,28 @@
 // Headless runtime entry. Source defaults to dev, packaged launches default to
 // daily, and tests use a private test root. The core serves loopback HTTP/WS.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:alias_agent/core/core_cli.dart';
+import 'package:alias_agent/core/core_pipe.dart';
 import 'package:alias_agent/core/headless_core.dart';
 import 'package:alias_agent/services/runtime_paths.dart';
 
 Future<void> main(List<String> args) async {
+  final pipeWorker = Platform.environment['ALIASAGENT_PIPE_WORKER'] == '1';
+  if (!pipeWorker) {
+    await _run(args);
+    return;
+  }
+  await runZoned(
+    () => _run(args, pipeWorker: true),
+    zoneSpecification: ZoneSpecification(
+      print: (_, _, _, line) => stderr.writeln(line),
+    ),
+  );
+}
+
+Future<void> _run(List<String> args, {bool pipeWorker = false}) async {
   final CoreCliOptions options;
   try {
     options = parseCoreArgs(args);
@@ -17,7 +33,23 @@ Future<void> main(List<String> args) async {
     return;
   }
   if (options.help) {
-    stdout.write(kCoreCliUsage);
+    (pipeWorker ? stderr : stdout).write(kCoreCliUsage);
+    return;
+  }
+
+  final pipePort = pipeWorker
+      ? int.tryParse(Platform.environment['ALIASAGENT_PIPE_PORT'] ?? '')
+      : null;
+  if (pipeWorker &&
+      ((options.profile ?? Platform.environment['ALIASAGENT_PROFILE']) !=
+              'test' ||
+          pipePort == null ||
+          pipePort < 1 ||
+          pipePort > 65535)) {
+    stderr.writeln(
+      'Core pipe requires a test profile and a valid listener port',
+    );
+    exitCode = 2;
     return;
   }
 
@@ -26,7 +58,8 @@ Future<void> main(List<String> args) async {
     runtime = RuntimePaths.resolve(
       profile: options.profile,
       testParent: options.dataRoot,
-      defaultProfile: Platform.environment.containsKey('ALIASAGENT_PROGRAM_ROOT')
+      defaultProfile:
+          Platform.environment.containsKey('ALIASAGENT_PROGRAM_ROOT')
           ? RuntimeProfile.daily
           : RuntimeProfile.dev,
     );
@@ -34,7 +67,7 @@ Future<void> main(List<String> args) async {
     final lockPath = runtime.validateOverride(options.lockPath);
     final webRoot = runtime.validateOverride(options.webRoot, web: true);
     runtime.activate();
-    await _serve(options, configPath, lockPath, webRoot, runtime);
+    await _serve(options, configPath, lockPath, webRoot, runtime, pipePort);
   } on FormatException catch (e) {
     stderr.writeln(e.message);
     exitCode = 2;
@@ -43,8 +76,14 @@ Future<void> main(List<String> args) async {
   }
 }
 
-Future<void> _serve(CoreCliOptions options, String? configPath, String? lockPath,
-    String? webRoot, RuntimePaths runtime) async {
+Future<void> _serve(
+  CoreCliOptions options,
+  String? configPath,
+  String? lockPath,
+  String? webRoot,
+  RuntimePaths runtime,
+  int? pipePort,
+) async {
   final CorePortResolution resolution;
   try {
     resolution = resolveCorePortWithSource(
@@ -64,7 +103,8 @@ Future<void> _serve(CoreCliOptions options, String? configPath, String? lockPath
       lockPath: lockPath,
       enforceDataLock: true,
       webRoot: webRoot,
-      port: resolution.port,
+      port: pipePort ?? resolution.port,
+      pipeWorker: pipePort != null,
       // 健康输出（change `core-health-watchdog` 2.1 / 3.1）：心跳与 VM service URI 都
       // 落在 `~/.aliasagent/` 下（与配置/锁同目录）。**只有这条生产入口会传根目录**：
       // 测试若也默认开始写，就会写进用户真实目录（铁律：测试必须隔离）。
@@ -77,6 +117,17 @@ Future<void> _serve(CoreCliOptions options, String? configPath, String? lockPath
   } catch (e, st) {
     stderr.writeln('无头核心启动失败：$e\n$st');
     exitCode = 1;
+    return;
+  }
+
+  if (pipePort != null) {
+    try {
+      final report = await serveCorePipe(core, stdin, stdout);
+      exitCode = report.exitCode;
+    } catch (error) {
+      stderr.writeln(error);
+      exitCode = 1;
+    }
     return;
   }
 

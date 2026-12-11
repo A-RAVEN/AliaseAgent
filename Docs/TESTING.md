@@ -18,6 +18,24 @@ node web/e2e/core_compatibility.mjs --release $program --report "$env:TEMP/alias
 
 后续候选可用 `--core <可执行文件>` 代替 `--release`。每个附加启动参数单独用 `--core-arg=<值>` 传入；测试入口会追加 profile、配置、锁、静态资源和端口参数。业务场景与断言对各目标相同。桌面和移动端操作仍按下一节验收。
 
+### Windows Rust 本机监听候选
+
+在仓库根的 PowerShell 中执行。需要 Windows x64 的 Rust MSVC 工具链、Visual C++ 构建工具，以及此项目已配置的 Dart、Web 和 sidecar 开发依赖。
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path $PWD 'build/rust-target'
+cargo build --locked --manifest-path rust/core-host/Cargo.toml
+./scripts/build_windows_core_kernel.ps1 -OutputFile build/rust-worker/worker.dill
+$core = Join-Path $env:CARGO_TARGET_DIR 'debug/aliasagent-core.exe'
+$flutterBin = Split-Path -Parent (Get-Command flutter.bat).Source
+$vm = Join-Path $flutterBin 'cache/dart-sdk/bin/dartvm.exe'
+$kernel = (Resolve-Path build/rust-worker/worker.dill).Path
+node web/e2e/core_compatibility.mjs --core $core "--core-arg=--worker" "--core-arg=$vm" "--core-arg=--worker-arg=$kernel" --report "$env:TEMP/aliasagent-rust.json"
+node web/e2e/rust_listener_lifecycle.mjs $core $vm $kernel
+```
+
+Rust 监听本机 WebSocket，Dart 通过子进程管道执行业务。此切片只开放 test profile，适合验证聊天协议和进程生命周期。正式版与开发版的桌面启动方式见发布指南。
+
 ## GUI 功能的桌面与移动端验收
 
 发布版用于用户的日常会话。开发和桌面 GUI 验收共用任务栏里的 AliasAgent 开发版。开发版已经运行时，直接在现有窗口的验收会话里操作。需要模拟断网、模型报错或回执丢失时，可用独立测试核心复现故障。

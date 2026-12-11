@@ -84,23 +84,8 @@ try {
             "-DALIASAGENT_RELEASE_VERSION=$Version", "--packages=$repo/.dart_tool/package_config.json",
             '-o', (Join-Path $stage 'aliasagent.exe'), (Join-Path $repo 'bin/alias_agent.dart'))
     } finally { Pop-Location }
-    # Match pubspec.yaml's Windows system SQLite hook in the standalone kernel.
-    $nativeAssets = Join-Path $work 'native-assets.json'
-    '{"format-version":[1,0,0],"native-assets":{"windows_x64":{"package:sqlite3/src/ffi/libsqlite3.g.dart":["system","winsqlite3.dll"]}}}' |
-        Set-Content -LiteralPath $nativeAssets -Encoding Ascii
-    $sdkInternal = Join-Path $DartSdk 'lib/_internal'
-    $platform = ([uri](Join-Path $sdkInternal 'vm_platform_strong.dill')).AbsoluteUri
     $kernel = Join-Path $stage 'core/alias_agent_core.dill'
-    $compilerArguments = @(
-        (Join-Path $DartSdk 'bin/snapshots/frontend_server_aot.dart.snapshot'),
-        '--sdk-root', $sdkInternal, '--platform', $platform, '--target=vm',
-        '--packages', (Join-Path $repo '.dart_tool/package_config.json'),
-        '--native-assets', $nativeAssets, '--output-dill', $kernel,
-        (Join-Path $repo 'bin/alias_agent_core.dart'))
-    $compilerOutput = & (Join-Path $DartSdk 'bin/dartaotruntime.exe') @compilerArguments
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $kernel -PathType Leaf)) {
-        throw ("Standalone kernel compilation failed:`n" + ($compilerOutput | Select-Object -Last 30 | Out-String))
-    }
+    & (Join-Path $PSScriptRoot 'build_windows_core_kernel.ps1') -DartSdk $DartSdk -OutputFile $kernel
     Copy-Item -LiteralPath $dartVm -Destination (Join-Path $stage 'core')
     Copy-Item -LiteralPath (Join-Path $DartSdk 'bin/snapshots/dartdev_aot.dart.snapshot') -Destination (Join-Path $stage 'core/snapshots')
     Copy-Item -LiteralPath (Join-Path $DartSdk 'LICENSE') -Destination (Join-Path $stage 'core/LICENSE')
