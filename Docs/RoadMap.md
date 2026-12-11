@@ -77,6 +77,12 @@
 
 ## 三、独立能力候选（不阻塞上述主线）
 
+**群成员压缩摘要的固定视角（2026-12-11 已实现）。** 普通网关群成员的私有摘要按稳定成员 ID 确定归属。一级摘要记录本人的行为时写成 `你[成员名]`；二级合并继续读取并保存带名正文。其他成员沿用各自署名，用户称“用户”，直接引语保留原话。[OpenSpec 提案](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/proposal.md) · [群聊读回验收](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/acceptance.md) · [真实摘要生成验收](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/generation-acceptance.md)
+
+组装该成员的行动请求时，只把摘要叙述中明确指向本人的标记读成“你”。例如小林的库存摘要“你[小林]答应阿岚修改文件”，发给小林时显示为“你答应阿岚修改文件”。转换仅作用于本次请求里的摘要副本，引语、他人署名和历史原文保持原样；成员改名后仍按原成员 ID 识别归属。
+
+验收使用生产格式的摘要，从同一群聊快照对照两种读法，分别核对成员是否被叫起、谁实际写了哪个文件、结果是否符合要求。“继续吧”和明确要求执行原分工分别统计。DeepSeek 复测中，明确执行时两种读法均有 9/9 按分工准确写入，足以支持方案可行，尚不足以认定剥离名字能提高交付率。[实验与夹具复核](experiments/2026-12-11-compaction-readback-audit/README.md)
+
 **移动端 Web 聊天与弱网恢复（2026-12-07 已实现，USB 安卓真机待验）。** 手机使用 PC 核心的现有会话，小屏单页导航覆盖群聊、成员、群资料和文件预览。已用隔离核心与 Edge 验证阅读返回、限速加载、发送回执丢失及工具执行期间断线。后续在安卓真机确认输入法、系统返回与锁屏恢复；公网接入服务选型与 APK 封装另行评估。[本地验收与截图](../openspec/changes/archive/2026-12-07-add-mobile-web-chat/acceptance.md) · [手机访问指南](user-guide/mobile-web.md)
 
 **聊天面板与群信息（2026-12-07 已在 Windows 开发版实现、验收并归档）。** 接续文件预览，分别记住会话栏、群信息栏和文件预览的拖动宽度，统一深色滚动条。群信息按「群工作路径、群公告、成员」排列，加号打开成员配置窗口。建群共用说明作为初始公告，保存后的下一次网关请求或 Codex turn 使用当前值，覆盖在册成员、新成员和群主路由。保留创建时的实例快照，当前公告在每轮调用时生效。[开发版截图与验收](../openspec/changes/archive/2026-12-07-refine-chat-panels-and-group-announcements/acceptance.md) · [OpenSpec 提案](../openspec/changes/archive/2026-12-07-refine-chat-panels-and-group-announcements/proposal.md)

@@ -84,6 +84,10 @@ class RecordingSidecar implements ISidecar {
 
   final ISidecar inner;
 
+  /// Optional experiment hook at the last boundary before the real gateway.
+  String Function(String handle, String mode, String messages)? projectRequest;
+  void Function(int request, String handle, String call)? observeToolCall;
+
   final List<
       ({
         String handle,
@@ -145,6 +149,8 @@ class RecordingSidecar implements ISidecar {
     OnThinkingCallback? onThinking,
     required OnDoneCallback onDone,
   }) {
+    messagesJson =
+        projectRequest?.call(handle, thinkingMode, messagesJson) ?? messagesJson;
     requests.add((
       handle: handle,
       thinkingMode: thinkingMode,
@@ -165,7 +171,10 @@ class RecordingSidecar implements ISidecar {
       thinkingMode: thinkingMode,
       thinkingEffort: thinkingEffort,
       onChunk: onChunk,
-      onToolCall: onToolCall,
+      onToolCall: (json) {
+        observeToolCall?.call(requestIndex, handle, json);
+        onToolCall(json);
+      },
       onThinking: onThinking,
       onDone: (code, error, stopReason, inputTokens, outputTokens) {
         requestCompletions[requestIndex] = (code: code, stopReason: stopReason);

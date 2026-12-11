@@ -288,11 +288,22 @@ void registerCompactionQualityComparison() {
 String _qualitySummary(SummaryResult result, int count, int level) {
   expect(result.text.trim(), isNotEmpty);
   expect(result.tokens, greaterThan(0));
+  // Published nodes contain the body. Agent adds the level marker on projection.
+  final legacy = Platform.environment['ALIAS_VOICE_LEGACY_ENVELOPE'] == '1';
   return jsonEncode({
     'role': 'user',
-    kSummaryTokenCostIncludesLocalNote: true,
+    if (!legacy) kSummaryTokenCostIncludesLocalNote: true,
     'content': [
-      {'type': 'text', 'text': result.text},
+      {
+        'type': 'text',
+        'text': legacy
+            ? buildSummaryContent(
+                result: result,
+                foldedCount: count,
+                level: level,
+              )
+            : result.text,
+      },
     ],
   });
 }

@@ -4,6 +4,7 @@ import '../../models/agent_type_config.dart';
 import '../../models/message.dart';
 import '../context_estimator.dart';
 import 'summary_reference.dart';
+import 'summary_perspective.dart';
 
 /// Result of a summarization request.
 class SummaryResult {
@@ -25,11 +26,19 @@ class SummaryResult {
   /// References actually sent by a provider that supports reference recovery.
   final List<SummaryReference>? usedReferences;
 
+  final SummaryPerspective? perspective;
+
+  /// Replace the body estimate while retaining the projection's message and
+  /// summary-marker costs.
+  int get requestTokenAdjustment =>
+      perspective == null ? tokens - ContextEstimator.estimateTokens(text) : 0;
+
   const SummaryResult({
     required this.text,
     required this.tokens,
     this.inputTokens = 0,
     this.usedReferences,
+    this.perspective,
   });
 }
 

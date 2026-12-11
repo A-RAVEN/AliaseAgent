@@ -147,6 +147,7 @@ class SummaryNodeRepository {
     required String model,
     required bool Function() isCurrent,
     List<int> dependencyIds = const [],
+    int summaryPromptVersion = 1,
   }) async {
     if (sources.isEmpty || sources.any((m) => m.seq == null || m.sessionId != sessionId)) {
       throw StateError('Missing summary sources in session $sessionId');
@@ -207,7 +208,7 @@ class SummaryNodeRepository {
         'session_id': sessionId, 'member_id': memberId, 'level': level,
         'start_seq': lo, 'end_seq': hi, 'covered_min_seq': lo, 'covered_max_seq': hi,
         'node_type': 'summary', 'summary_json': summaryJson, 'token_cost': tokenCost,
-        'summary_prompt_version': 1, 'model': model, 'source_proof': expected,
+        'summary_prompt_version': summaryPromptVersion, 'model': model, 'source_proof': expected,
       };
       final id = await txn.insert('summary_nodes', row);
       if (dependencies.isNotEmpty) {

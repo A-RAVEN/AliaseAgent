@@ -12,6 +12,7 @@ import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/summary_node.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
 import 'package:alias_agent/services/compaction/summary_provider.dart';
+import 'package:alias_agent/services/compaction/summary_perspective.dart';
 import 'package:alias_agent/services/compaction/summary_reference.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/group_view_projection.dart';
@@ -117,8 +118,9 @@ Future<void> _seed(GroupHarness h, {GroupMember? privateMiddle}) async {
   }
 }
 
-String _json(String value) => jsonEncode({
+String _json(String value, {SummaryPerspective? perspective}) => jsonEncode({
   'role': 'user',
+  if (perspective != null) 'perspective': perspective.toJson(),
   'content': [
     {'type': 'text', 'text': value},
   ],
@@ -131,6 +133,7 @@ Future<void> _node(
   int hi,
   String label, {
   bool trusted = true,
+  bool typed = false,
   int level = 1,
   int cost = 4,
 }) async {
@@ -161,7 +164,9 @@ Future<void> _node(
     memberId: member.id,
     level: level,
     sources: view.messages.where((m) => m.seq! >= lo && m.seq! <= hi).toList(),
-    summaryJson: _json(label),
+    summaryJson: _json(label, perspective: typed ? SummaryPerspective.fromParts(
+        memberId: member.id, name: member.name, parts: [label]) : null),
+    summaryPromptVersion: typed ? 2 : 1,
     tokenCost: cost,
     model: 'test-model',
     isCurrent: () => true,
@@ -284,8 +289,8 @@ void _foregroundTests() {
     () async {
       final b = await h.addMember('B');
       await _seed(h, privateMiddle: b);
-      await _node(h, a, 1, 2, 'left', cost: 140);
-      await _node(h, a, 5, 6, 'right', cost: 140);
+      await _node(h, a, 1, 2, 'left', cost: 140, typed: true);
+      await _node(h, a, 5, 6, 'right', cost: 140, typed: true);
       final request = await _send(h, a);
       expect(
         wire.merges.any((s) => s.contains('left') && s.contains('right')),
@@ -536,8 +541,8 @@ void _foregroundTests() {
           await _seed(h);
           wire.rejectedCode = stop == 'unexpected_eof' ? -1 : 0;
           if (level == 2) {
-            await _node(h, a, 1, 2, 'LEFT-VALID', cost: 140);
-            await _node(h, a, 3, 4, 'RIGHT-VALID', cost: 140);
+            await _node(h, a, 1, 2, 'LEFT-VALID', cost: 140, typed: true);
+            await _node(h, a, 3, 4, 'RIGHT-VALID', cost: 140, typed: true);
             wire.l2Reason = stop;
           } else {
             wire.l1Reason = stop;

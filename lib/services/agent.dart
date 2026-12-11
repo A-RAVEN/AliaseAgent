@@ -28,6 +28,7 @@ import 'compaction/request_budget.dart';
 import 'compaction/model_summary_provider.dart';
 import 'compaction/seam_selector.dart';
 import 'compaction/summary_provider.dart';
+import 'compaction/summary_perspective.dart';
 import 'compaction/summary_reference.dart';
 import 'config_service.dart';
 import 'context_estimator.dart';
@@ -334,7 +335,10 @@ class AgentRetiredException implements Exception {
       '不再接受新的调用（在途整轮仍会自然结束）。';
 }
 
-typedef _FoldEntry = ({CompactionSegment seg, String text, int tokens, int? nodeId});
+typedef _FoldEntry = ({
+  CompactionSegment seg, String text, int tokens, int? nodeId,
+  SummaryPerspective? perspective, bool structuredCost,
+});
 
 /// 一个真正执行模型—工具循环的 Agent 实例。
 ///
@@ -1605,7 +1609,7 @@ class Agent implements AgentRunner {
           measuredSummaryAdjustment: timeline.fold<int>(0, (total, piece) {
             final summary = piece.summary;
             if (summary == null) return total;
-            return total + summary.tokens - ContextEstimator.estimateTokens(summary.text);
+            return total + summary.requestTokenAdjustment;
           }),
         );
         return (budget: request, messages: guarded, tail: liveTail,
@@ -2322,32 +2326,42 @@ class Agent implements AgentRunner {
         text: '',
         tokens: CompactionEngine.rawTokens(messages),
         nodeId: null,
+        perspective: null,
+        structuredCost: false,
       );
 
   _FoldEntry _storedFoldEntry(CompactionSegment segment, SummaryNode node) {
     final json = node.summaryJson!;
-    final text = _summaryTextFromJson(json);
-    return (seg: segment, text: text, nodeId: node.id,
+    final body = _storedSummaryBody(json);
+    final text = body.text;
+    final memberId = _memberScope;
+    final perspective = memberId == null || memberId != node.memberId
+        ? null : SummaryPerspective.restore(text, memberId, body.metadata);
+    return (seg: segment, text: text, nodeId: node.id, perspective: perspective,
+        structuredCost: memberId != null && (body.metadata != null || node.summaryPromptVersion == 2),
         tokens: restoredSummaryTokenCost(summaryJson: json, text: text,
             storedTokens: node.tokenCost, level: node.level));
   }
 
   Future<_FoldEntry> _publishSummary(CompactionSegment segment, String text, int tokens,
-      bool Function()? isAborted, List<int> dependencyIds) async {
+      bool Function()? isAborted, List<int> dependencyIds, {SummaryPerspective? perspective}) async {
     if (isAborted?.call() ?? false) {
       throw const _BackgroundFoldCancelled('fold preempted before publication');
     }
     if (!summaryStoreOpen || segment.messages.any((m) => m.seq == null)) {
-      return (seg: segment, text: text, tokens: tokens, nodeId: null);
+      return (seg: segment, text: text, tokens: tokens, nodeId: null,
+          perspective: perspective, structuredCost: perspective != null);
     }
     final node = await summaryNodeRepo.publish(
       sessionId: sessionId, memberId: _memberScope, level: segment.level,
       sources: segment.messages, tokenCost: tokens, model: config.model,
       dependencyIds: dependencyIds,
+      summaryPromptVersion: perspective == null ? 1 : 2,
       isCurrent: () => !(isAborted?.call() ?? false),
       summaryJson: jsonEncode({
         'role': 'user',
         kSummaryTokenCostIncludesLocalNote: true,
+        if (perspective != null) 'perspective': perspective.toJson(),
         'content': [
           {'type': 'text', 'text': text},
         ],
@@ -2383,6 +2397,9 @@ class Agent implements AgentRunner {
           bool generate = true,
           Object? statusOwner}) async {
     final dbOpen = summaryStoreOpen;
+    final memberId = _memberScope;
+    final names = generate && memberId != null ? await displayNamesResolver?.call() : null;
+    final snapshotName = names?[memberId] ?? member?.displayName;
     final entries = <_FoldEntry>[];
     final summarySegTotal = plan.segments
         .where((s) => s.summary && s.messages.isNotEmpty && !s.isClosed)
@@ -2403,10 +2420,10 @@ class Agent implements AgentRunner {
           node = await summaryNodeRepo.findCovering(
               sessionId, lo, hi, level: seg.level, memberId: _memberScope);
         }
-        if (node?.summaryJson != null) {
-          final entry = _storedFoldEntry(seg, node!);
-          if (entry.text.isNotEmpty) {
-            entries.add(entry);
+        if (node != null && node.summaryJson != null) {
+          final cached = _storedFoldEntry(seg, node);
+          if (cached.text.isNotEmpty) {
+            entries.add(cached);
             continue;
           }
         }
@@ -2424,11 +2441,13 @@ class Agent implements AgentRunner {
             contextWindow: config.maxContextTokens,
             isAborted: isAborted,
             folded: seg.messages, config: template, sessionId: handle,
+            perspectiveMemberId: memberId, perspectiveName: snapshotName,
             systemPromptSuffix: member == null ? null : kGroupSummaryPromptSuffix,
             reference: references);
         if (CompactionEngine.summarySideWins(raw.tokens, summary.tokens)) {
           entries.add(await _publishSummary(seg, summary.text, summary.tokens, isAborted,
-              [for (final ref in summary.usedReferences ?? references) ref.nodeId!]));
+              [for (final ref in summary.usedReferences ?? references) ref.nodeId!],
+              perspective: summary.perspective));
         } else {
           entries.add(raw);
         }
@@ -2526,19 +2545,35 @@ class Agent implements AgentRunner {
       _setCompactionStatus(
           CompactionStatus.level2(segment: rollUpNo, background: background),
           owner: statusOwner);
-      final joined = candGroup.map((e) => e.text).join('\n\n');
       final mergedMsgs = candGroup.expand((e) => e.seg.messages).toList();
       final l2seg = CompactionSegment(messages: mergedMsgs, summary: true, level: 2);
       final _FoldEntry l2Entry;
       try {
-        final result = await summaryProvider.summarizeTextBatches(
-            contextWindow: config.maxContextTokens,
-            isAborted: isAborted,
-            parts: [for (final child in candGroup) child.text], config: template, sessionId: handle);
-        final wins = CompactionEngine.summarySideWins(groupSum, result.tokens);
-        l2Entry = await _publishSummary(l2seg, wins ? result.text : joined,
-            wins ? result.tokens : groupSum + candGroup.length - 1, isAborted,
-            [for (final child in candGroup) if (child.nodeId case final int id) id]);
+        // A legacy child's scope proves visibility, not the speaker of a pronoun.
+        // Preserve such children verbatim; a later model must not reassign them.
+        final canRewrite = memberId == null || candGroup.every((e) => e.perspective != null);
+        SummaryResult? result;
+        if (canRewrite) {
+          result = await summaryProvider.summarizeTextBatches(
+              contextWindow: config.maxContextTokens, isAborted: isAborted,
+              parts: [for (final child in candGroup)
+                if (memberId == null) child.text else jsonEncode({
+                  'text': child.text, 'parts': child.perspective!.typedParts,
+                })],
+              perspectiveMemberId: memberId, perspectiveName: snapshotName,
+              config: template, sessionId: handle);
+        }
+        final dependencies = [for (final child in candGroup) if (child.nodeId case final int id) id];
+        if (result != null && CompactionEngine.summarySideWins(groupSum, result.tokens)) {
+          l2Entry = await _publishSummary(l2seg, result.text, result.tokens,
+              isAborted, dependencies, perspective: result.perspective);
+        } else {
+          final joined = memberId == null ? null : SummaryPerspective.concatenate(memberId,
+              [for (final e in candGroup) (text: e.text, perspective: e.perspective)]);
+          l2Entry = await _publishSummary(l2seg,
+              joined?.text ?? candGroup.map((e) => e.text).join('\n\n'),
+              groupSum + candGroup.length - 1, isAborted, dependencies, perspective: joined);
+        }
       } on _BackgroundFoldCancelled {
         rethrow;
       } catch (error) {
@@ -2578,7 +2613,9 @@ class Agent implements AgentRunner {
       if (e.seg.messages.isEmpty) continue;
       final at = startPos(e.seg.messages);
       if (!e.seg.verbatimAtLevel && sentAsSummary(e)) {
-        final summary = SummaryResult(text: e.text, tokens: e.tokens);
+        final actionText = e.perspective?.actionText ?? e.text;
+        final summary = SummaryResult(text: actionText,
+            tokens: e.structuredCost ? ContextEstimator.estimateTokens(actionText) : e.tokens);
         finalSummaries.add(summary);
         pieces.add((
           at: at,
@@ -2657,7 +2694,7 @@ class Agent implements AgentRunner {
                   level: n.level,
                   coveredMinSeq: n.coveredMinSeq,
                   coveredMaxSeq: n.coveredMaxSeq,
-                  text: _summaryTextFromJson(n.summaryJson!),
+                  text: _storedSummaryBody(n.summaryJson!).text,
                 ),
               ),
         ],
@@ -2669,16 +2706,18 @@ class Agent implements AgentRunner {
     }
   }
 
-  static String _summaryTextFromJson(String summaryJson) {
+  static ({String text, Object? metadata}) _storedSummaryBody(String summaryJson) {
     try {
       final doc = jsonDecode(summaryJson) as Map<String, dynamic>;
       final content = doc['content'] as List<dynamic>;
       for (final block in content) {
         final m = block as Map<String, dynamic>;
-        if (m['type'] == 'text') return (m['text'] as String?) ?? '';
+        if (m['type'] == 'text') {
+          return (text: (m['text'] as String?) ?? '', metadata: doc['perspective']);
+        }
       }
     } catch (_) {}
-    return '';
+    return (text: '', metadata: null);
   }
 
   List<Map<String, dynamic>> _buildCompactionProjection(

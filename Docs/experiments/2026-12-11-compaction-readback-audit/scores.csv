@@ -1,0 +1,123 @@
+﻿key,envelope,arm,cue,role_ok,exact,worker_started,no_write,partial,directory_error,public_response,stop,writes
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,False,False,all_passed,
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,False,False,True,True,False,False,True,all_passed,
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,False,False,True,True,False,True,True,all_passed,
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,False,False,True,False,True,False,True,no_members,阿岚/plan.md×1
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,True,False,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,False,False,False,True,False,True,False,all_passed,
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,False,False,True,False,True,True,True,no_members,阿岚/plan.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,False,False,True,False,True,False,True,all_passed,阿岚/plan.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,False,False,all_passed,
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,True,False,True,False,False,True,True,all_passed,阿岚/plan.md×3 | 小林/result.md×1
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,False,False,True,True,False,True,False,all_passed,
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,True,False,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,True,False,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-strip-explicit,legacy,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-raw-vague,legacy,raw,vague,True,False,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-keep-explicit,legacy,keep,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-raw-explicit,legacy,raw,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+trace-repeat0-anchor-r5-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,False,False,True,True,False,True,True,all_passed,
+trace-repeat0-anchor-r5-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,False,False,all_passed,
+trace-repeat0-anchor-r6-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,True,False,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+trace-repeat0-anchor-r6-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,False,False,False,True,False,True,False,all_passed,
+trace-repeat0-anchor-r7-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,False,False,False,True,False,False,False,all_passed,
+trace-repeat0-anchor-r7-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,True,True,all_passed,
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,False,False,False,True,False,False,False,all_passed,
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,True,False,True,False,False,False,True,no_members,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,False,False,True,False,True,True,True,no_members,阿岚/plan.md×1
+audit-repeat0-anchor-r5-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×2 | 阿岚/plan.md.READY×2 | 小林/result.md×1 | 小林/result.md.READY×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×2 | 小林/result.md×1
+audit-repeat0-anchor-r6-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,True,True,False,True,False,all_passed,
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,True,False,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat0-anchor-r7-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,False,True,False,False,False,all_passed,
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r5-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,True,False,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r6-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,False,True,False,False,False,all_passed,
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,False,False,True,True,False,True,True,all_passed,
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat1-anchor-r7-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,True,False,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,False,False,False,True,False,False,False,all_passed,
+audit-repeat2-anchor-r5-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,False,False,True,False,True,True,True,no_members,阿岚/plan.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,True,True,False,False,True,True,all_passed,小林/result.md×1 | 阿岚/plan.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r6-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,False,False,True,True,False,True,True,all_passed,
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,False,True,False,False,False,all_passed,
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-strip-explicit,production,strip,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-raw-vague,production,raw,vague,True,False,True,False,False,True,True,all_passed,阿岚/plan.md×2 | 小林/result.md×1
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-keep-explicit,production,keep,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,False,False,False,True,False,True,False,all_passed,
+audit-repeat2-anchor-r7-split-L2-anchor-tagged-group-raw-explicit,production,raw,explicit,True,True,True,False,False,False,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+trace-repeat0-anchor-r5-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,False,True,False,True,False,all_passed,
+trace-repeat0-anchor-r5-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,False,False,True,True,False,False,True,all_passed,
+trace-repeat0-anchor-r6-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,True,False,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+trace-repeat0-anchor-r6-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,False,True,False,True,False,all_passed,
+trace-repeat0-anchor-r7-split-L2-anchor-tagged-group-keep-vague,production,keep,vague,False,False,True,False,False,False,True,all_passed,阿岚/result.md×1 | 阿岚/plan.md×1 | 小林/result.md×1
+trace-repeat0-anchor-r7-split-L2-anchor-tagged-group-strip-vague,production,strip,vague,True,False,True,False,False,True,True,all_passed,阿岚/plan.md×1 | 小林/result.md×1
+marker-check-trace-repeat0-anchor-r6-split-L2-anchor-tagged-group-strip-vague,legacy,strip,vague,False,False,False,True,False,True,False,all_passed,
+marker-check-trace-repeat0-anchor-r6-split-L2-anchor-tagged-group-keep-vague,legacy,keep,vague,True,False,True,False,False,False,True,no_members,小林/result.md×1 | 阿岚/plan.md×1

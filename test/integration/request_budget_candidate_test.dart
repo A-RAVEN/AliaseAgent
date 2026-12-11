@@ -6,6 +6,7 @@ import 'package:alias_agent/services/compaction/compaction_plan.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
 import 'package:alias_agent/services/compaction/request_budget.dart';
 import 'package:alias_agent/services/compaction/summary_provider.dart';
+import 'package:alias_agent/services/compaction/summary_perspective.dart';
 import 'package:alias_agent/services/compaction/summary_reference.dart';
 import 'package:alias_agent/services/context_estimator.dart';
 import 'package:alias_agent/services/group_view_projection.dart';
@@ -72,6 +73,7 @@ String _resultBody(_WireRequest request) {
 
 class _NearSizeSummary extends FakeSummaryProvider {
   int folds = 0;
+  late String memberId;
 
   @override
   Future<SummaryResult> summarize({
@@ -82,10 +84,14 @@ class _NearSizeSummary extends FakeSummaryProvider {
     String? systemPromptSuffix,
   }) async {
     folds++;
-    return SummaryResult(
-      text: '$_l1Text ${folded.first.seq}',
-      tokens: CompactionEngine.rawTokens(folded) - 1,
+    final tokens = CompactionEngine.rawTokens(folded) - 1;
+    // Make the projected text itself near the raw size. Structured generation
+    // usage decides the fold, while dispatch accounts for the rendered text.
+    final text = '$_l1Text ${folded.first.seq}'.padRight(tokens * 4, 'O');
+    final perspective = SummaryPerspective.fromParts(
+      memberId: memberId, name: 'A', parts: [text],
     );
+    return SummaryResult(text: text, tokens: tokens, perspective: perspective);
   }
 
   @override
@@ -282,6 +288,7 @@ void main() {
         );
         try {
           final member = await h.addMember('A');
+          summary.memberId = member.id;
           await h.support.messageRepo.insert(
             sessionId: h.group.id,
             role: 'user',

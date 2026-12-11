@@ -44,6 +44,145 @@ ProviderResolver _resolver() => ProviderResolver(const AppConfig(
     ));
 
 void main() {
+  group('member-scoped group summary', () {
+    late FakeSidecar sidecar;
+    late SummaryProvider provider;
+
+    setUp(() {
+      sidecar = FakeSidecar();
+      provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
+    });
+
+    test('L1 uses explicit authors and retains literals, tools and local notes', () async {
+      sidecar
+        ..queueChunk('[{"self":"You"}," read the file. Alice reported success and quoted You[Sana]."]')
+        ..queueDone(stopReason: 'end_turn', inputTokens: 200, outputTokens: 42);
+      final result = await provider.summarizeWithinWindow(
+        folded: const [
+          Message(id: 'a', sessionId: 's', role: 'user', createdAt: 0,
+              attachmentAuthor: 'alice', content: 'Alice says: I am Sana'),
+          Message(id: 's', sessionId: 's', role: 'assistant', createdAt: 1,
+              author: 'sana', content: 'Reading the file.',
+              attachments: ['image.png'],
+              toolCallsJson: '[{"name":"read_file","input":{"path":"/work/a"},"result":"success"}]'),
+        ],
+        reference: const [
+          SummaryReference(level: 1, coveredMinSeq: 1, coveredMaxSeq: 2,
+              text: 'Only background'),
+        ],
+        config: _config(), contextWindow: 2048,
+        perspectiveMemberId: 'sana', perspectiveName: 'Sana',
+      );
+      final note = summaryImageOmissionNote(1);
+      expect(result.text,
+          'You[Sana] read the file. Alice reported success and quoted You[Sana].$note');
+      expect(result.perspective!.actionText,
+          'You read the file. Alice reported success and quoted You[Sana].$note');
+      expect(result.tokens, 42 + ContextEstimator.estimateTokens(note));
+      expect(result.inputTokens, 200);
+      expect(result.requestTokenAdjustment, 0);
+      final request = sidecar.sendRequests.single;
+      final messages = jsonDecode(request.messagesJson) as List;
+      expect(messages[0]['content'], contains('Only background'));
+      final lines = (messages[1]['content'] as String).split('\n');
+      expect(jsonDecode(lines[1])['speaker'], 'other member');
+      expect(jsonDecode(lines[1])['authorId'], 'alice');
+      expect(jsonDecode(lines[2])['speaker'], 'view member');
+      expect(jsonDecode(lines[2])['tools'], contains('/work/a'));
+    });
+
+    test('L1 rejects markers when attribution only appears in references', () async {
+      sidecar
+        ..queueChunk('[{"self":"You"}," edited the file."]')
+        ..queueDone(stopReason: 'end_turn');
+      await expectLater(provider.summarizeWithinWindow(
+        folded: [_msg('user', 'Continue?')],
+        reference: const [
+          SummaryReference(level: 1, coveredMinSeq: 1, coveredMaxSeq: 2,
+              text: 'You[Sana] edited the file.'),
+        ],
+        config: _config(), contextWindow: 2048,
+        perspectiveMemberId: 'sana', perspectiveName: 'Sana',
+      ), throwsFormatException);
+    });
+
+    Future<SummaryResult> summarizeForRetry({bool Function()? isAborted}) =>
+        provider.summarizeWithinWindow(
+          folded: [_msg('user', 'Continue?')],
+          config: _config(),
+          contextWindow: 2048,
+          perspectiveMemberId: 'sana',
+          perspectiveName: 'Sana',
+          isAborted: isAborted,
+        );
+
+    test('structured format retry keeps source and counts only accepted output', () async {
+      sidecar
+        ..queueChunk('plain text')
+        ..queueDone(stopReason: 'end_turn', inputTokens: 111, outputTokens: 17)
+        ..queueChunk('["Valid summary."]')
+        ..queueDone(stopReason: 'end_turn', inputTokens: 112, outputTokens: 9);
+      final result = await summarizeForRetry();
+      expect(sidecar.sendRequests, hasLength(2));
+      expect(sidecar.sendRequests.last.messagesJson,
+          sidecar.sendRequests.first.messagesJson);
+      expect(result.text, 'Valid summary.');
+      expect(result.inputTokens, 223);
+      expect(result.tokens, 9);
+    });
+
+    test('structured format retry stops after two invalid responses', () async {
+      sidecar
+        ..queueDone(stopReason: 'end_turn')
+        ..queueChunk('[{"invalid":"entry"}]')
+        ..queueDone(stopReason: 'end_turn');
+      await expectLater(summarizeForRetry(), throwsFormatException);
+      expect(sidecar.sendRequests, hasLength(2));
+    });
+
+    test('cancellation after an invalid response prevents retry', () async {
+      sidecar
+        ..queueChunk('plain text')
+        ..queueDone(stopReason: 'end_turn');
+      await expectLater(
+        summarizeForRetry(isAborted: () => sidecar.sendRequests.isNotEmpty),
+        throwsStateError,
+      );
+      expect(sidecar.sendRequests, hasLength(1));
+    });
+
+    test('incomplete group responses are not retried', () async {
+      sidecar
+        ..queueChunk('["partial')
+        ..queueDone(stopReason: 'max_tokens');
+      await expectLater(summarizeForRetry(), throwsStateError);
+      expect(sidecar.sendRequests, hasLength(1));
+    });
+
+    test('L2 preserves spans across batches and uses the current name', () async {
+      sidecar
+        ..queueChunk('[{"self":"你"},"读了文件。"]')
+        ..queueDone(stopReason: 'end_turn', inputTokens: 150, outputTokens: 13)
+        ..queueChunk('["引语：你[旧名]。"]')
+        ..queueDone(stopReason: 'end_turn', inputTokens: 160, outputTokens: 12);
+      final result = await provider.summarizeTextBatches(
+        parts: [
+          jsonEncode({'text': '你[旧名]读了文件。${'甲' * 800}',
+            'parts': [{'self': '你'}, '读了文件。${'甲' * 800}']}),
+          jsonEncode({'text': '引语：你[旧名]。${'乙' * 800}',
+            'parts': ['引语：你[旧名]。${'乙' * 800}']}),
+        ],
+        config: _config(), contextWindow: 740,
+        perspectiveMemberId: 'sana', perspectiveName: '新名',
+      );
+      expect(sidecar.sendRequests, hasLength(2));
+      expect(result.text, '你[新名]读了文件。\n\n引语：你[旧名]。');
+      expect(result.perspective!.actionText, '你读了文件。\n\n引语：你[旧名]。');
+      expect(result.inputTokens, 310);
+      expect(result.tokens, 26);
+    });
+  });
+
   group('auxiliary dispatch budget', () {
     const window = 280;
     late FakeSidecar sidecar;
@@ -272,7 +411,7 @@ void main() {
         systemPrompt: '',
         toolsJson: '[]',
         messages: messages,
-        measuredSummaryAdjustment: result.tokens - ContextEstimator.estimateTokens(result.text),
+        measuredSummaryAdjustment: result.requestTokenAdjustment,
       );
       expect(budget.messageTokens, greaterThan(result.tokens),
           reason: 'the outbound wrapper remains part of the input budget');

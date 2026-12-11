@@ -21,6 +21,7 @@ mixin InMemorySummaryPublication implements SummaryNodeRepository {
     required String model,
     required bool Function() isCurrent,
     List<int> dependencyIds = const [],
+    int summaryPromptVersion = 1,
   }) {
     if (!isCurrent()) throw StateError('fold preempted');
     return materialize(
@@ -28,6 +29,6 @@ mixin InMemorySummaryPublication implements SummaryNodeRepository {
         startSeq: sources.first.seq!, endSeq: sources.last.seq!,
         coveredMinSeq: sources.first.seq!, coveredMaxSeq: sources.last.seq!,
         nodeType: 'summary', summaryJson: summaryJson, tokenCost: tokenCost,
-        summaryPromptVersion: 1, model: model);
+        summaryPromptVersion: summaryPromptVersion, model: model);
   }
 }
