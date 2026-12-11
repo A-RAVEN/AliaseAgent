@@ -20,7 +20,7 @@ class DatabaseService {
   /// `group_members.external_thread_id` / `group_members.external_last_seq`
   /// （外部 harness 的 native thread 与增量投递水位；NULL = 未启动过 / 内置）。
   /// v16 adds optional per-turn presentation order to messages.
-  static const _schemaVersion = 19;
+  static const _schemaVersion = 20;
   static Database? _db;
 
   /// Whether a database is currently open. Compaction-tree persistence
@@ -164,6 +164,7 @@ class DatabaseService {
         'CREATE INDEX idx_sessions_updated ON sessions(updated_at DESC)');
     await _createSummaryNodes(db);
     await _createGroupMembers(db);
+    await _installSummaryIntegrity(db);
     await _createScenarioPromptLibrary(db);
     await _createSendReceipts(db);
   }
@@ -312,6 +313,84 @@ class DatabaseService {
         'CREATE INDEX IF NOT EXISTS idx_group_activity_page ON group_activities(group_id, position)');
     await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_group_activity_run ON group_activities(group_id, run_id)');
+  }
+
+  /// A null proof marks a historical or invalidated row. Invalidation executes
+  /// in the statement that changes the source, including during rollback.
+  static Future<void> _installSummaryIntegrity(Database db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(summary_nodes)');
+    if (cols.isEmpty) return; // Partial historical database fixtures.
+    if (!cols.any((row) => row['name'] == 'source_proof')) {
+      await db.execute('ALTER TABLE summary_nodes ADD COLUMN source_proof TEXT');
+    }
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS summary_dependencies (
+        node_id INTEGER NOT NULL REFERENCES summary_nodes(id) ON DELETE CASCADE,
+        source_id INTEGER NOT NULL REFERENCES summary_nodes(id) ON DELETE CASCADE,
+        PRIMARY KEY(node_id, source_id)
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_summary_dependency_source '
+        'ON summary_dependencies(source_id)');
+    // A reference can precede the new L1 span; its dependents cannot be
+    // found by a source-message range alone. Walk all generations in one SQL
+    // statement, independent of SQLite's recursive_triggers setting.
+    const invalidateDependents = '''
+      UPDATE summary_nodes SET source_proof = NULL
+      WHERE source_proof IS NOT NULL AND id IN (
+        WITH RECURSIVE dependents(id) AS (
+          SELECT node_id FROM summary_dependencies WHERE source_id = OLD.id
+          UNION
+          SELECT edge.node_id FROM summary_dependencies edge
+            JOIN dependents ON edge.source_id = dependents.id
+        ) SELECT id FROM dependents);
+    ''';
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS invalidate_summary_dependents
+      AFTER UPDATE OF source_proof ON summary_nodes
+      WHEN OLD.source_proof IS NOT NULL AND NEW.source_proof IS NULL
+      BEGIN $invalidateDependents END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS invalidate_deleted_summary_dependents
+      BEFORE DELETE ON summary_nodes WHEN OLD.source_proof IS NOT NULL
+      BEGIN $invalidateDependents END
+    ''');
+    // Match both old and new visibility: moving a message between members
+    // invalidates its old owner's projection as well as its new owner's.
+    String covers(String row) =>
+        '''session_id = $row.session_id AND $row.seq BETWEEN covered_min_seq AND covered_max_seq
+           AND (member_id IS NULL OR $row.visibility != 'private-to-author' OR member_id = $row.author)''';
+
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS invalidate_summary_on_edit AFTER UPDATE OF
+        seq, session_id, content, role, author, visibility, attachments, tool_calls, thinking_json ON messages
+      BEGIN
+        UPDATE summary_nodes SET source_proof = NULL
+        WHERE source_proof IS NOT NULL AND ( (${covers('OLD')}) OR (${covers('NEW')}) );
+      END
+    ''');
+    for (final event in ['INSERT', 'DELETE']) {
+      final row = event == 'INSERT' ? 'NEW' : 'OLD';
+      await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS invalidate_summary_on_$event AFTER $event ON messages
+        BEGIN
+          UPDATE summary_nodes SET source_proof = NULL
+          WHERE source_proof IS NOT NULL AND ${covers(row)};
+        END
+      ''');
+    }
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS invalidate_summary_on_rename AFTER UPDATE OF name ON group_members
+      WHEN OLD.name != NEW.name
+      BEGIN
+        UPDATE summary_nodes SET source_proof = NULL
+        WHERE source_proof IS NOT NULL AND session_id = NEW.group_session_id
+          AND member_id != NEW.id AND EXISTS (
+            SELECT 1 FROM messages WHERE session_id = NEW.group_session_id AND author = NEW.id
+            AND visibility = 'public' AND seq BETWEEN covered_min_seq AND covered_max_seq);
+      END
+    ''');
   }
 
   /// Migrate schema versions 1→current sequentially.
@@ -478,6 +557,7 @@ class DatabaseService {
     if (oldV < 17) await _createGroupActivities(db);
     if (oldV < 18) await _createScenarioPromptLibrary(db);
     if (oldV < 19) await _createSendReceipts(db);
+    if (oldV < 20) await _installSummaryIntegrity(db);
 
   }
 

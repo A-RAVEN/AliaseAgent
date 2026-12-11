@@ -4,6 +4,7 @@
 /// 硬约束（见 design 的第一条决定）：最多两条、只取覆盖范围严格早于本批的、
 /// 按覆盖范围去重（较细那条被较粗那条完全盖住时只留较粗的）、不随会话变长。
 class SummaryReference {
+  final int? nodeId;
   /// 1 = 一级摘要，2 = 二级摘要（"层级最高"的那条通常是 2，但不保证）。
   final int level;
 
@@ -16,6 +17,7 @@ class SummaryReference {
   final String text;
 
   const SummaryReference({
+    this.nodeId,
     required this.level,
     required this.coveredMinSeq,
     required this.coveredMaxSeq,

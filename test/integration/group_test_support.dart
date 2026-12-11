@@ -202,6 +202,8 @@ class GroupTestSupport {
     String provider = 'test-provider',
     String model = 'test-model',
     int window = 200000,
+    int? thresholdPercent,
+    int? waitPercent,
     List<String> tools = const ['read_file', 'write_file', 'list_dir'],
     String systemPrompt = '你是测试模板。',
     String templateName = 'general',
@@ -221,6 +223,10 @@ class GroupTestSupport {
           'system_prompt': systemPrompt,
           'tools': tools,
           'max_context_tokens': window,
+          if (thresholdPercent != null)
+            'compaction_threshold_percent': thresholdPercent,
+          if (waitPercent != null)
+            'compaction_wait_threshold_percent': waitPercent,
         },
       },
     });

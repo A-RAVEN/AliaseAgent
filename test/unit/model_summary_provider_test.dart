@@ -42,6 +42,32 @@ ProviderResolver _resolver() => ProviderResolver(const AppConfig(
     ));
 
 void main() {
+  for (final level in [1, 2]) {
+    test('L$level requires completed summary text', () async {
+      for (final sample in [
+        (text: 'body', reason: 'end_turn', code: 0, accepted: true),
+        (text: 'body', reason: 'max_tokens', code: 0, accepted: false),
+        (text: 'body', reason: 'end_turn', code: -1, accepted: false),
+        (text: 'body', reason: 'tool_use', code: 0, accepted: false),
+        (text: 'body', reason: null, code: 0, accepted: false),
+        (text: 'body', reason: null, code: -1, accepted: false),
+        (text: '  ', reason: 'end_turn', code: 0, accepted: false),
+      ]) {
+        final sidecar = FakeSidecar()
+          ..queueChunk(sample.text)
+          ..queueDone(code: sample.code, stopReason: sample.reason);
+        final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
+        final response = level == 1
+            ? provider.summarize(folded: [_msg('user', 'source')], config: _config())
+            : provider.summarizeText(text: 'child summaries', config: _config());
+        if (sample.accepted) {
+          expect((await response).text, sample.text);
+        } else {
+          await expectLater(response, throwsStateError, reason: sample.toString());
+        }
+      }
+    });
+  }
   group('ModelSummaryProvider — tool-round summarizer CONTRACT', () {
     // NOTE scope: this is a summarizer CONTRACT test — it feeds a pre-built folded
     // list directly, so it does NOT exercise the production `_buildChatItems`
@@ -57,7 +83,7 @@ void main() {
       // missing the tool round entirely).
       final sidecar = FakeSidecar()
         ..queueChunk('摘要：读取了 config.dart 并把连接超时改成了 30 秒。')
-        ..queueDone(outputTokens: 24);
+        ..queueDone(stopReason: 'end_turn', outputTokens: 24);
       final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
 
       final toolAssistant = _msg('assistant', '',
@@ -91,7 +117,7 @@ void main() {
     test('被折叠的段里有一张图 ⇒ 摘要末尾追加"本段另有 1 张图片"', () async {
       final sidecar = FakeSidecar()
         ..queueChunk('摘要：用户贴了一张截图，问了配色。')
-        ..queueDone(outputTokens: 20);
+        ..queueDone(stopReason: 'end_turn', outputTokens: 20);
       final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
 
       final withImage = Message(
@@ -119,7 +145,7 @@ void main() {
     test('被折叠的段里没有图 ⇒ 一个字都不加', () async {
       final sidecar = FakeSidecar()
         ..queueChunk('摘要：只是聊天。')
-        ..queueDone(outputTokens: 12);
+        ..queueDone(stopReason: 'end_turn', outputTokens: 12);
       final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
 
       final result = await provider.summarize(
@@ -132,7 +158,7 @@ void main() {
     test('工具轮带回来的图也算在内（用户贴的 + 工具读的 = 2 张）', () async {
       final sidecar = FakeSidecar()
         ..queueChunk('摘要：贴了一张、又让模型读了一张。')
-        ..queueDone(outputTokens: 18);
+        ..queueDone(stopReason: 'end_turn', outputTokens: 18);
       final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
 
       final userImage = Message(
@@ -177,14 +203,14 @@ void main() {
       try {
         final sidecar1 = FakeSidecar()
           ..queueChunk('摘要一：读了配置文件。')
-          ..queueDone(inputTokens: 421, outputTokens: 99);
+          ..queueDone(stopReason: 'end_turn', inputTokens: 421, outputTokens: 99);
         final p1 = ModelSummaryProvider(sidecar: sidecar1, resolver: _resolver());
         foldResult =
             await p1.summarize(folded: [_msg('user', '读一下配置')], config: _config());
 
         final sidecar2 = FakeSidecar()
           ..queueChunk('摘要二：把两条一级摘要合成一条。')
-          ..queueDone(inputTokens: 421, outputTokens: 99);
+          ..queueDone(stopReason: 'end_turn', inputTokens: 421, outputTokens: 99);
         final p2 = ModelSummaryProvider(sidecar: sidecar2, resolver: _resolver());
         rollUpResult =
             await p2.summarizeText(text: '一级摘要一\n\n一级摘要二', config: _config());
@@ -217,7 +243,7 @@ void main() {
         () async {
       final sidecar = FakeSidecar()
         ..queueChunk('摘要')
-        ..queueDone(inputTokens: 10, outputTokens: 5);
+        ..queueDone(stopReason: 'end_turn', inputTokens: 10, outputTokens: 5);
       final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
       final r = await provider.summarize(
         folded: [_msg('user', '这一段的正文')],
@@ -260,7 +286,7 @@ void main() {
     test('没有参考时：system 与消息形状与过去逐字相同', () async {
       final sidecar = FakeSidecar()
         ..queueChunk('摘要')
-        ..queueDone(inputTokens: 10, outputTokens: 5);
+        ..queueDone(stopReason: 'end_turn', inputTokens: 10, outputTokens: 5);
       final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
       await provider.summarize(
           folded: [_msg('user', '正文一'), _msg('assistant', '正文二')], config: _config());
@@ -293,7 +319,7 @@ void main() {
       ]) {
         final sidecar = FakeSidecar()
           ..queueChunk(pair[0])
-          ..queueDone(inputTokens: 10, outputTokens: 5);
+          ..queueDone(stopReason: 'end_turn', inputTokens: 10, outputTokens: 5);
         final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
         final r = await provider.summarize(
             folded: [_msg('user', '正文')], config: _config());
@@ -305,7 +331,7 @@ void main() {
     test('二级合一那条路径同样削（两个方法都要覆盖）', () async {
       final sidecar = FakeSidecar()
         ..queueChunk('ASSISTANT: 合成结果')
-        ..queueDone(inputTokens: 10, outputTokens: 5);
+        ..queueDone(stopReason: 'end_turn', inputTokens: 10, outputTokens: 5);
       final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
       final r = await provider.summarizeText(text: '两条一级摘要', config: _config());
       expect(r.text, '合成结果');
@@ -318,7 +344,7 @@ void main() {
       ]) {
         final sidecar = FakeSidecar()
           ..queueChunk(keep)
-          ..queueDone(inputTokens: 10, outputTokens: 5);
+          ..queueDone(stopReason: 'end_turn', inputTokens: 10, outputTokens: 5);
         final provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
         final r = await provider.summarize(
             folded: [_msg('user', '正文')], config: _config());

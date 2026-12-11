@@ -65,8 +65,10 @@ static void s_on_done(int c, const char* e, const char* r_ptr,
     }
 }
 
-static SseResult run_fixture(const std::string& fixture_name) {
+static SseResult run_fixture(const std::string& fixture_name,
+                             const char* mode = "", const std::string& body = "") {
     MockServer server;
+    if (!body.empty()) server.set_response_body(body);
     server.start(fixture(fixture_name));
     server.wait_ready();
 
@@ -78,13 +80,38 @@ static SseResult run_fixture(const std::string& fixture_name) {
 
     gw.execute(
         "sk-test", server.base_url().c_str(), "claude-sonnet-4-6",
-        "", R"([{"role":"user","content":"hello"}])", "", "", "",
+        "", R"([{"role":"user","content":"hello"}])", "", mode, "",
         s_on_chunk, s_on_tool_call, s_on_thinking, s_on_done
     );
 
     server.join();
     s_r = nullptr;
     return r;
+}
+
+TEST_CASE("Summary SSE distinguishes terminal markers from EOF", "[sse_parser][summary]") {
+    const std::string text = R"(data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"body"}})" "\n\n";
+    const std::string normal = R"(data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}})" "\n\n";
+    const std::string limit = R"(data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}})" "\n\n";
+    const std::string stop = R"(data: {"type":"message_stop"})" "\n\n";
+    SseResult result;
+    SECTION("protocol end") {
+        result = run_fixture("", "summary", text + normal + stop);
+        REQUIRE(result.done_code == 0);
+        REQUIRE(result.done_stop_reason == "end_turn");
+    }
+    SECTION("length cap followed by terminal marker") {
+        result = run_fixture("", "summary", text + limit + "data: [DONE]\n\n");
+        REQUIRE(result.done_code == 0);
+        REQUIRE(result.done_stop_reason == "max_tokens");
+    }
+    SECTION("end_turn followed by EOF") {
+        result = run_fixture("", "summary", text + normal);
+        REQUIRE(result.done_code != 0);
+        REQUIRE_FALSE(result.done_err.empty());
+    }
+    REQUIRE(result.chunks == std::vector<std::string>{"body"});
+    REQUIRE(result.done_count == 1);
 }
 
 // ============================================================================

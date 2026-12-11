@@ -44,7 +44,7 @@ void main() {
 
     sidecar
       ..queueChunk('会话甲的摘要')
-      ..queueDone(outputTokens: 3);
+      ..queueDone(stopReason: 'end_turn', outputTokens: 3);
     final s1 = await provider.summarize(
         folded: [msg('甲的内容')], config: config(), sessionId: 'session-a');
     debugPrint('[2.8] 第一次摘要 handle -> ${sidecar.sendHandles}');
@@ -52,7 +52,7 @@ void main() {
 
     sidecar
       ..queueChunk('会话乙的摘要')
-      ..queueDone(outputTokens: 3);
+      ..queueDone(stopReason: 'end_turn', outputTokens: 3);
     await provider.summarize(
         folded: [msg('乙的内容')], config: config(), sessionId: 'session-b');
 
@@ -62,7 +62,7 @@ void main() {
     // 2-pass 摘要同样带句柄。
     sidecar
       ..queueChunk('二级摘要')
-      ..queueDone(outputTokens: 2);
+      ..queueDone(stopReason: 'end_turn', outputTokens: 2);
     await provider.summarizeText(
         text: '一级摘要的拼接', config: config(), sessionId: 'session-c');
     expect(sidecar.sendHandles, ['session-a', 'session-b', 'session-c']);
@@ -75,7 +75,7 @@ void main() {
     final provider = ModelSummaryProvider(sidecar: sidecar, resolver: resolver());
     sidecar
       ..queueChunk('摘要')
-      ..queueDone(outputTokens: 1);
+      ..queueDone(stopReason: 'end_turn', outputTokens: 1);
     await provider.summarize(folded: [msg('内容')], config: config());
     // ignore: avoid_print
     debugPrint('[2.8] 未传 sessionId 时的 handle -> ${sidecar.sendHandles}');

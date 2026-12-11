@@ -837,11 +837,15 @@ int ModelGateway::execute(
       dispatch_done(impl_, -1, err, "");
     }
   } else if (!impl_->done_dispatched) {
-    // Success path — the stream's message_stop/[DONE] already delivered the
-    // done callback in real-time; fallback guard for streams that end without
-    // either marker.
+    // A clean HTTP EOF can still truncate the SSE protocol. Summary callers
+    // need this distinction before committing text for future turns.
     impl_->done_dispatched = true;
-    dispatch_done(impl_, 0, "", impl_->last_stop_reason);
+    if (summary_mode) {
+      dispatch_done(impl_, -1, "summary stream ended before terminal event",
+                    impl_->last_stop_reason);
+    } else {
+      dispatch_done(impl_, 0, "", impl_->last_stop_reason);
+    }
   }
 
   if (!cancelled) {

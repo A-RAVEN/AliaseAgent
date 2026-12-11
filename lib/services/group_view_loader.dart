@@ -62,6 +62,7 @@ class GroupViewLoader {
 
   /// 每个成员已装配到的高水位 `seq`（第二轮只读它之后的行）。
   final Map<String, int> _highWater = <String, int>{};
+  final Map<String, int> _evictedThrough = <String, int>{};
 
   /// 每个成员的驻留视图（未被摘要覆盖的可见项，按 seq 升序）。
   final Map<String, List<Message>> _resident = <String, List<Message>>{};
@@ -113,6 +114,10 @@ class GroupViewLoader {
       rows: rows.length,
     ));
     _highWater[memberId] = maxSeq;
+    final evicted = coveredThrough.clamp(0, maxSeq);
+    if (evicted > (_evictedThrough[memberId] ?? 0)) {
+      _evictedThrough[memberId] = evicted;
+    }
     final merged = <Message>[
       ...?_resident[memberId],
       ...appended,
@@ -132,30 +137,40 @@ class GroupViewLoader {
     required Map<String, String> displayNames,
     required List<({int min, int max})> coveredSpans,
   }) async {
-    final pieces = <Message>[];
-    for (final span in coveredSpans) {
+    final bySeq = {
+      for (final row in _resident[memberId] ?? const <Message>[]) row.seq!: row,
+    };
+    // Eviction discarded a prefix, including any raw holes between nodes.
+    // Recover that prefix even when a covering node has since become stale.
+    final evicted = _evictedThrough[memberId] ?? 0;
+    final spans = [
+      if (evicted > 0) (min: 1, max: evicted),
+      ...coveredSpans,
+    ]..sort((a, b) => a.min.compareTo(b.min));
+    final ranges = <({int min, int max})>[];
+    for (final span in spans) {
+      if (ranges.isEmpty || span.min > ranges.last.max + 1) {
+        ranges.add(span);
+      } else if (span.max > ranges.last.max) {
+        ranges[ranges.length - 1] = (min: ranges.last.min, max: span.max);
+      }
+    }
+    for (final span in ranges) {
+      bySeq.removeWhere((seq, _) => seq >= span.min && seq <= span.max);
       final rows =
           await messageRepo.queryRawInRange(groupId, span.min, span.max);
       for (final row in rows) {
-        final mapped = _mapRow(
-          row,
+        // Source rows may have been edited since this member assembled its
+        // resident view. Re-project the current DB contents for these ranges.
+        final mapped = GroupViewProjection.mapParsedRow(
+          Message.fromRow(row),
           memberId: memberId,
           displayNames: displayNames,
         );
-        if (mapped != null) pieces.add(mapped);
+        if (mapped != null) bySeq[mapped.seq!] = mapped;
       }
     }
-    pieces.addAll(_resident[memberId] ?? const <Message>[]);
-    pieces.sort((a, b) => (a.seq ?? 0).compareTo(b.seq ?? 0));
-    // 同一 seq 只留一份（覆盖区间与驻留视图不应重叠，这里防御性去重）。
-    final seen = <int>{};
-    final out = <Message>[];
-    for (final message in pieces) {
-      final seq = message.seq ?? 0;
-      if (!seen.add(seq)) continue;
-      out.add(message);
-    }
-    return out;
+    return bySeq.values.toList()..sort((a, b) => a.seq!.compareTo(b.seq!));
   }
 
   /// 单行映射：他人私有行剔除、他人公开行合成 user 行、其余原样。

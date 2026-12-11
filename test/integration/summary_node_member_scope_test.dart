@@ -22,6 +22,9 @@ void main() {
     nodes = support.summaryNodeRepo;
     final session = await support.sessionRepo.create(title: '组', kind: 'group');
     sessionId = session.id;
+    for (var i = 1; i <= 10; i++) {
+      await support.messageRepo.insert(sessionId: sessionId, role: 'user', content: 'original $i');
+    }
   });
 
   tearDown(() async {
@@ -34,21 +37,19 @@ void main() {
     int lo = 1,
     int hi = 10,
     int level = 1,
-  }) =>
-      nodes.materialize(
-        sessionId: sessionId,
-        memberId: memberId,
-        level: level,
-        startSeq: lo,
-        endSeq: hi,
-        nodeType: 'summary',
+  }) async {
+    final previous = await nodes.findCovering(sessionId, lo, hi, memberId: memberId);
+    if (previous != null) {
+      // A new version of an actual source permits this scope to republish.
+      final first = (await support.messageRepo.queryBySession(sessionId)).first;
+      await support.messageRepo.updateToolCalls(first.id, text);
+    }
+    final source = await support.messageRepo.queryBySession(sessionId);
+    await nodes.publish(sessionId: sessionId, memberId: memberId, level: level,
+        sources: source.where((m) => m.seq! >= lo && m.seq! <= hi).toList(),
         summaryJson: '{"role":"user","content":[{"type":"text","text":"$text"}]}',
-        tokenCost: 5,
-        summaryPromptVersion: 1,
-        model: 'test-model',
-        coveredMinSeq: lo,
-        coveredMaxSeq: hi,
-      );
+        tokenCost: 4, model: 'test-model', isCurrent: () => true);
+  }
 
   group('summary_nodes 的成员作用域', () {
     test('同一 span 两成员各一行、互不删除', () async {

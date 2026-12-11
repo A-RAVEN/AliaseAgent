@@ -21,6 +21,7 @@ import 'package:alias_agent/ui/compaction_status_banner.dart';
 
 import '../widget/helpers/fakes.dart';
 import '../widget/helpers/test_utils.dart';
+import 'helpers/in_memory_summary_publication.dart';
 import 'helpers/fake_sidecar.dart';
 import 'helpers/real_context_fixture.dart';
 
@@ -327,7 +328,7 @@ class _RecordingSummaryProvider implements SummaryProvider {
 /// "pipeline → repository call shape" (what it presets, what it writes back);
 /// "repository → real SQLite" is covered by `summary_node_repository_test.dart`,
 /// which uses a plain `test()` and a real temp database.
-class _FakeSummaryNodeRepository implements SummaryNodeRepository {
+class _FakeSummaryNodeRepository with InMemorySummaryPublication {
   final List<SummaryNode> nodes = [];
   int _nextId = 1;
   final Map<String, int> _treeVersion = {};

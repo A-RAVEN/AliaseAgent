@@ -120,7 +120,8 @@ class ModelSummaryProvider implements SummaryProvider {
     summaryMessages.add({'role': 'user', 'content': kSummarizeInstruction});
 
     var text = StringBuffer();
-    int doneCode = 0;
+    int? doneCode;
+    String? stopReason;
     String doneErr = '';
     // Real measured usage from the summary call (Anthropic-format /v1/messages
     // input_tokens/output_tokens). The summary's SIZE is the provider's actual
@@ -161,6 +162,7 @@ class ModelSummaryProvider implements SummaryProvider {
         onDone: (code, err, stop, inTok, outTok) {
           stallTicket.end();
           doneCode = code;
+          stopReason = stop;
           doneErr = err ?? '';
           outTokens = outTok ?? 0;
           inTokens = inTok ?? 0;
@@ -174,21 +176,7 @@ class ModelSummaryProvider implements SummaryProvider {
     // so a failing call's spend stays attributable.
     debugPrint('[OBS] summary in=$inTokens/out=$outTokens (level-1 fold)');
 
-    // A failed summarization must NOT silently replace the folded context with a
-    // placeholder. Surface the failure so the caller falls back to sending the
-    // full conversation verbatim (no worse than pre-compaction).
-    if (doneCode != 0) {
-      throw StateError('Summarization failed (code=$doneCode): ${doneErr.isEmpty ? 'unknown' : doneErr}');
-    }
-    final content = stripLeadingRoleLabel(text.toString().trim());
-    if (content.isEmpty) {
-      // R1-5: a SUCCESSFUL (code==0) but EMPTY summary must NOT silently become the
-      // "(empty summary)" placeholder — that would replace the folded context with
-      // garbage. Throw so the caller's _callModel catch falls back to sending the
-      // conversation verbatim (never a silent placeholder). This closes the
-      // done==0 + empty-content gap in the R1-5 fix, which only handled done!=0.
-      throw StateError('Summarization returned empty content (code=0, no text)');
-    }
+    final content = _completedText(1, text, doneCode, doneErr, stopReason);
     // 图片被压掉时要说出来（add-image-input 10.3）：摘要只发纯文本，原来那几张图
     // 一个都没进摘要。不点名就是静默降级；点名并给出恢复路径（本地数据库 +
     // 「真实上下文」那一屏）才算"砍内容可见、可见之后可恢复"。
@@ -251,7 +239,8 @@ class ModelSummaryProvider implements SummaryProvider {
     ];
 
     var out = StringBuffer();
-    int doneCode = 0;
+    int? doneCode;
+    String? stopReason;
     String doneErr = '';
     int outTokens = 0;
     int inTokens = 0;
@@ -282,6 +271,7 @@ class ModelSummaryProvider implements SummaryProvider {
         onDone: (code, err, stop, inTok, outTok) {
           stallTicket.end();
           doneCode = code;
+          stopReason = stop;
           doneErr = err ?? '';
           outTokens = outTok ?? 0;
           inTokens = inTok ?? 0;
@@ -291,21 +281,26 @@ class ModelSummaryProvider implements SummaryProvider {
       stallTicket.end();
     }
     debugPrint('[OBS] summary in=$inTokens/out=$outTokens (level-2 roll-up)');
-    if (doneCode != 0) {
-      throw StateError(
-          'level-2 summarization failed (code=$doneCode): ${doneErr.isEmpty ? 'unknown' : doneErr}');
-    }
-    final content = stripLeadingRoleLabel(out.toString().trim());
-    if (content.isEmpty) {
-      // R1-5: never a silent "(empty summary)" placeholder (see summarize).
-      throw StateError('level-2 summarization returned empty content (code=0, no text)');
-    }
+    final content = _completedText(2, out, doneCode, doneErr, stopReason);
     return SummaryResult(
       text: content,
       // Real measured size (no compression-ratio estimate).
       tokens: outTokens > 0 ? outTokens : ContextEstimator.estimateTokens(content),
       inputTokens: inTokens,
     );
+  }
+
+  static String _completedText(
+      int level, StringBuffer output, int? code, String error, String? reason) {
+    if (code != 0 || reason != 'end_turn') {
+      throw StateError('L$level summarization incomplete '
+          '(code=$code, stop_reason=$reason): $error');
+    }
+    final content = stripLeadingRoleLabel(output.toString().trim()).trim();
+    if (content.isEmpty) {
+      throw StateError('L$level summarization returned empty content');
+    }
+    return content;
   }
 
   /// Render the reference context as its own message body: header + one block per

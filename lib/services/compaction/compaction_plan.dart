@@ -35,13 +35,11 @@ class CompactionSegment {
   final bool summary; // true → folded to a summary; false → verbatim
   final int level; // 1 = level-1 segment summary, 2 = level-2 summary-of-summaries, 0 = verbatim
   final ClosedSummary? reuse; // non-null → this (closed) segment reuses a cached summary
-  final List<List<int>>? l2SubSpans; // level-2 only: each [startSeq, endSeq] of a
-                                     // level-1 sub-span, for 2-pass "summary of summaries".
 
   /// 这一级的内容是**它自己的原文**（压缩后不比压缩前短，"取小者"取中了压缩前那一侧）。
   ///
-  /// 它照样按 [level] 参与层级（能进合成更粗的一级、参与阈值累积），但**渲染永远走
-  /// 原文**（`_buildApiMessages`），不许把它拼成一段文本当摘要发 —— `context-compaction`
+  /// 保留原文的区段隔开两侧的 L2 候选。渲染走原文
+  /// （`_buildApiMessages`），不许把它拼成一段文本当摘要发 —— `context-compaction`
   /// 的「Compressed output is plain text」明令摘要不带 tool_use / tool_result / thinking
   /// 块，文本化等于把它们换成一段文字。
   final bool verbatimAtLevel;
@@ -51,7 +49,6 @@ class CompactionSegment {
     required this.summary,
     this.level = 1,
     this.reuse,
-    this.l2SubSpans,
     this.verbatimAtLevel = false,
   });
 
@@ -65,7 +62,8 @@ class CompactionSegment {
   /// Note this says nothing about whether the segment still COUNTS AS COVERED. It
   /// always does: every loaded node's span is already covered, so the verbatim
   /// (原文) under it is never compressed a second time.
-  bool get rollable => summary && level == 1;
+  bool get rollable => summary && level == 1 && !verbatimAtLevel &&
+      (reuse?.rollable ?? true);
 }
 
 /// A conversation segment already delimited by two cut markers — FIXED history
@@ -86,15 +84,17 @@ class ClosedSummary {
   final int coveredMinSeq;
   final int coveredMaxSeq;
   final int tokenCost; // proxy cost of the cached summary token (budget accounting)
+  final bool coveredByLevel2;
   const ClosedSummary({
     required this.level,
     required this.coveredMinSeq,
     required this.coveredMaxSeq,
     required this.tokenCost,
+    this.coveredByLevel2 = false,
   });
 
   /// Whether this already-persisted summary may be rolled up into a level-2.
-  bool get rollable => level == 1;
+  bool get rollable => level == 1 && !coveredByLevel2;
 }
 
 /// The deterministic fold plan (decision/execution separation).
@@ -332,6 +332,7 @@ class CompactionEngine {
     required int maxContextTokens,
     List<ClosedSummary> closed = const [],
     int? coverageFloorSeq,
+    Set<int> rebuildSeqs = const {},
     L1SeamChooser? seamChooser,
     int? thresholdPercent,
   }) {
@@ -350,14 +351,38 @@ class CompactionEngine {
     ];
     // 已闭合区间里，没有被选中的摘要盖住的那部分按原文发（见 [_coveredRegionInOrder]）。
     final coveredRegion = history.sublist(0, history.length - t.tail.length);
-    final coveredSegments = _coveredRegionInOrder(coveredRegion, closedSegments);
+    final threshold = thresholdTokens(maxContextTokens, thresholdPercent);
+    final coveredSegments = <CompactionSegment>[];
+    for (final segment in _coveredRegionInOrder(coveredRegion, closedSegments)) {
+      if (segment.isClosed || rebuildSeqs.isEmpty) {
+        coveredSegments.add(segment);
+        continue;
+      }
+      // Rebuild eligible holes independently of already verified later nodes.
+      final rows = segment.messages;
+      var start = 0;
+      while (start < rows.length) {
+        final rebuild = rebuildSeqs.contains(rows[start].seq);
+        var end = start + 1;
+        while (end < rows.length && rebuildSeqs.contains(rows[end].seq) == rebuild) {
+          end++;
+        }
+        final run = rows.sublist(start, end);
+        if (rebuild) {
+          coveredSegments.addAll(_foldTail(run, maxContextTokens, threshold, seamChooser).segments);
+        } else {
+          coveredSegments.add(CompactionSegment(messages: run, summary: false));
+        }
+        start = end;
+      }
+    }
     final gapRaw = coveredSegments
-        .where((s) => !s.summary)
+        .where((s) => !s.isClosed)
         .fold(0, (m, s) => m + rawTokens(s.messages));
     final tailPlan = _foldTail(
         t.tail,
         t.budget,
-        thresholdTokens(maxContextTokens, thresholdPercent),
+        threshold,
         seamChooser);
     return CompactionPlan(
       segments: [
@@ -796,10 +821,4 @@ class CompactionEngine {
     return 0;
   }
 
-  /// [startSeq, endSeq] span of a segment's messages, for recording an L2's
-  /// underlying L1 sub-spans (l2SubSpans).
-  static List<int> segmentSpan(CompactionSegment s) {
-    if (s.messages.isEmpty) return [0, 0];
-    return [(s.messages.first.seq ?? 0), (s.messages.last.seq ?? 0)];
-  }
 }

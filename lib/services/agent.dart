@@ -15,6 +15,7 @@ import '../models/message.dart';
 import '../models/model_catalog_entry.dart';
 import '../models/provider_config.dart' as provider_model;
 import '../models/resolved_agent_config.dart';
+import '../models/summary_node.dart';
 import '../models/tool_call_activity.dart';
 import 'agent_config_resolver.dart';
 import 'agent_runner.dart';
@@ -29,7 +30,6 @@ import 'compaction/summary_reference.dart';
 import 'config_service.dart';
 import 'context_estimator.dart';
 import 'context_snapshot.dart';
-import 'database_service.dart';
 import 'group_member_context.dart';
 import 'group_prompts.dart';
 import 'group_reaction.dart';
@@ -331,6 +331,8 @@ class AgentRetiredException implements Exception {
   String toString() => 'Agent($sessionId, 模板 "$agentTypeName") 已退役：'
       '不再接受新的调用（在途整轮仍会自然结束）。';
 }
+
+typedef _FoldEntry = ({CompactionSegment seg, String text, int tokens, int? nodeId});
 
 /// 一个真正执行模型—工具循环的 Agent 实例。
 ///
@@ -698,10 +700,16 @@ class Agent implements AgentRunner {
         Future<Map<String, String>>.value(
             <String, String>{groupMember.memberId: groupMember.displayName}));
     final covered = await _memberCoveredSpans();
+    final stale = summaryStoreOpen
+        ? await summaryNodeRepo.unverifiedBySession(sessionId, memberId: groupMember.memberId)
+        : const <SummaryNode>[];
     return loader.fullViewForCompaction(
       memberId: groupMember.memberId,
       displayNames: names,
-      coveredSpans: covered.spans,
+      coveredSpans: [
+        ...covered.spans,
+        for (final n in stale) (min: n.coveredMinSeq, max: n.coveredMaxSeq),
+      ],
     );
   }
 
@@ -1331,7 +1339,7 @@ class Agent implements AgentRunner {
         summaryMeasuredTokens: loaded.projected.map((c) => c.tokenCost),
         rawTail: [
           for (final m in messages)
-            if ((m.seq ?? 0) > loaded.coveredThrough) m,
+            if (!loaded.projectedSeqs.contains(m.seq)) m,
         ],
       );
       final waitForCompaction = CompactionEngine.exceedsWaitBound(
@@ -1345,13 +1353,15 @@ class Agent implements AgentRunner {
           '$waitPercent%）⇒ ${waitForCompaction ? "这一轮等它压完再发" : "不等：照原文发，压缩留给空闲后台"}');
       final seamChooser = waitForCompaction
           ? await _prepareSeamChooser(messages, loaded.projected,
-              coverageFloorSeq: loaded.coveredThrough)
+              coverageFloorSeq: loaded.coveredThrough,
+              isAborted: () => !_isActive(epoch) || _retiring)
           : null;
       final planned = CompactionEngine.buildTree(
         history: messages,
         maxContextTokens: maxContextTokens,
         closed: loaded.projected,
         coverageFloorSeq: loaded.coveredThrough,
+        rebuildSeqs: loaded.rebuildSeqs,
         seamChooser: seamChooser,
         thresholdPercent: config.compactionThresholdPercent,
       );
@@ -1363,7 +1373,8 @@ class Agent implements AgentRunner {
             resolved = (timeline: const [], summaries: const []);
         try {
           resolved = await _resolveSummaries(plan,
-              history: messages, generate: waitForCompaction);
+              history: messages, generate: waitForCompaction,
+              isAborted: () => !_isActive(epoch) || _retiring);
         } catch (e) {
           debugPrint('[AliasAgent] compaction summary failed, sending verbatim: $e');
           resolved = (timeline: const [], summaries: const []);
@@ -1957,17 +1968,6 @@ class Agent implements AgentRunner {
       final enrichedJson = jsonEncode(turnToolCalls);
       await messageRepo.updateToolCalls(intermediateMsg.id, enrichedJson);
       _replaceHistoryMessage(intermediateMsg.id, enrichedJson);
-      if (DatabaseService.isOpen) {
-        try {
-          final dirtySeq = intermediateMsg.seq;
-          if (dirtySeq != null) {
-            await summaryNodeRepo.markDirty(sessionId, dirtySeq);
-          }
-        } catch (e) {
-          debugPrint('[AliasAgent] mark dirty watermark failed: $e');
-        }
-      }
-
       // 取消的那一轮到此为止：不把 tool_result 交给模型，也不发下一轮请求。
       if (toolsCancelled) return _cancelledRun();
 
@@ -2073,6 +2073,7 @@ class Agent implements AgentRunner {
         maxContextTokens: config.maxContextTokens,
         closed: loaded.projected,
         coverageFloorSeq: loaded.coveredThrough,
+        rebuildSeqs: loaded.rebuildSeqs,
         seamChooser: seamChooser,
         thresholdPercent: config.compactionThresholdPercent,
       );
@@ -2098,11 +2099,12 @@ class Agent implements AgentRunner {
     }
   }
 
-  Future<({List<ClosedSummary> projected, int coveredThrough})>
+  Future<({List<ClosedSummary> projected, int coveredThrough,
+      Set<int> rebuildSeqs, Set<int> projectedSeqs})>
       _loadClosedSegments(List<Message> history) async {
-    if (!summaryStoreOpen) {
-      return (projected: const <ClosedSummary>[], coveredThrough: -1);
-    }
+    const empty = (projected: <ClosedSummary>[], coveredThrough: -1,
+        rebuildSeqs: <int>{}, projectedSeqs: <int>{});
+    if (!summaryStoreOpen) return empty;
     try {
       final nodes = await summaryNodeRepo.queryBySession(sessionId,
           memberId: _memberScope);
@@ -2111,7 +2113,7 @@ class Agent implements AgentRunner {
               n.level >= 1 && n.summaryJson != null && n.coveredMinSeq > 0)
           .toList();
       if (candidates.isEmpty) {
-        return (projected: const <ClosedSummary>[], coveredThrough: -1);
+        return empty;
       }
       final coveredThrough =
           candidates.map((n) => n.coveredMaxSeq).reduce((a, b) => a > b ? a : b);
@@ -2126,6 +2128,10 @@ class Agent implements AgentRunner {
           if (d != 0) return d;
           return b.level - a.level;
         });
+      final stale = await summaryNodeRepo.unverifiedBySession(sessionId, memberId: _memberScope);
+      final rebuildSeqs = <int>{};
+      final projectedSeqs = <int>{};
+      int coveredByLevel2Through = -1;
       final picked = <ClosedSummary>[];
       var lastMax = 0;
       for (final n in sorted) {
@@ -2139,19 +2145,39 @@ class Agent implements AgentRunner {
               level: n.level,
               t: t,
             );
+        if (span == null) continue;
+        if (n.level == 2) coveredByLevel2Through = n.coveredMaxSeq;
         if (!farEnough && n.level >= 2) continue;
+        for (var i = span.oldest; i <= span.newest; i++) {
+          if (history[i].seq case final int seq) projectedSeqs.add(seq);
+        }
         picked.add(ClosedSummary(
           level: n.level,
           coveredMinSeq: n.coveredMinSeq,
           coveredMaxSeq: n.coveredMaxSeq,
           tokenCost: n.tokenCost ?? 0,
+          coveredByLevel2: n.coveredMaxSeq <= coveredByLevel2Through,
         ));
         lastMax = n.coveredMaxSeq;
       }
-      return (projected: picked, coveredThrough: coveredThrough);
+      // Only stale spans inside the previously closed prefix need separate
+      // repair. The normal tail planner already visits everything after it.
+      for (final node in stale) {
+        if (node.coveredMinSeq > coveredThrough) continue;
+        final span = CompactionEngine.spanIndices(history,
+            node.coveredMinSeq, node.coveredMaxSeq);
+        if (span == null) continue;
+        for (var i = span.oldest; i <= span.newest; i++) {
+          if (history[i].seq case final int seq when !projectedSeqs.contains(seq)) {
+            rebuildSeqs.add(seq);
+          }
+        }
+      }
+      return (projected: picked, coveredThrough: coveredThrough,
+          rebuildSeqs: rebuildSeqs, projectedSeqs: projectedSeqs);
     } catch (e) {
       debugPrint('[AliasAgent] closed segments load failed: $e');
-      return (projected: const <ClosedSummary>[], coveredThrough: -1);
+      return empty;
     }
   }
 
@@ -2193,100 +2219,35 @@ class Agent implements AgentRunner {
     }
   }
 
-  Future<String> _l1SummaryText(
-      bool dbOpen, int dirtySince, List<Message> msgs,
-      {bool Function()? isAborted}) async {
-    if (msgs.isEmpty) return '';
-    final minSeq = msgs.first.seq;
-    final maxSeq = msgs.last.seq;
-    if (dbOpen && minSeq != null && maxSeq != null) {
-      try {
-        final node = await summaryNodeRepo.findCovering(sessionId, minSeq, maxSeq,
-            level: 1, memberId: _memberScope);
-        if (node != null &&
-            node.summaryJson != null &&
-            (dirtySince == 0 || node.coveredMaxSeq < dirtySince)) {
-          final t = _summaryTextFromJson(node.summaryJson!);
-          if (t.isNotEmpty) return t;
-        }
-      } catch (e) {
-        debugPrint('[AliasAgent] L1 sub-span reuse failed: $e');
-      }
-    }
-    if (isAborted?.call() ?? false) {
-      throw const _BackgroundFoldCancelled(
-          'background fold aborted during L1 sub-span');
-    }
-    final s = await summaryProvider.summarize(
-        folded: msgs, config: template, sessionId: handle);
-    if (dbOpen && minSeq != null && maxSeq != null) {
-      try {
-        await summaryNodeRepo.materialize(
-          sessionId: sessionId,
-          memberId: _memberScope,
-          level: 1,
-          startSeq: minSeq,
-          endSeq: maxSeq,
-          nodeType: 'summary',
-          summaryJson: jsonEncode({
-            'role': 'user',
-            'content': [
-              {'type': 'text', 'text': s.text},
-            ],
-          }),
-          tokenCost: s.tokens,
-          summaryPromptVersion: 1,
-          model: config.model,
-          coveredMinSeq: minSeq,
-          coveredMaxSeq: maxSeq,
-        );
-      } catch (e) {
-        debugPrint('[AliasAgent] L1 sub-span persist failed: $e');
-      }
-    }
-    return s.text;
-  }
+  _FoldEntry _rawFoldEntry(List<Message> messages) => (
+        seg: CompactionSegment(messages: messages, summary: true, verbatimAtLevel: true),
+        text: '',
+        tokens: CompactionEngine.rawTokens(messages),
+        nodeId: null,
+      );
 
-  Future<List<({CompactionSegment seg, String text, int tokens, bool isClosed})>>
-      _resolveOpenLevel1(List<Message> msgs,
-          {bool Function()? isAborted,
-          void Function(int minSeq, int maxSeq)? onNotResummarized,
-          List<SummaryReference> reference = const []}) async {
+  Future<_FoldEntry> _publishSummary(CompactionSegment segment, String text, int tokens,
+      bool Function()? isAborted, List<int> dependencyIds) async {
     if (isAborted?.call() ?? false) {
-      throw const _BackgroundFoldCancelled(
-          'background fold aborted during open-batch resolve');
+      throw const _BackgroundFoldCancelled('fold preempted before publication');
     }
-    if (msgs.isEmpty) return const [];
-    final raw = CompactionEngine.rawTokens(msgs);
-    final summary = await summaryProvider.summarize(
-        folded: msgs,
-        config: template,
-        reference: reference,
-        sessionId: handle,
-        // 组成员的摘要必须保留「Y 说」归属（摘要私有，但只要归属纪律，
-        // 不带「自包含 + 文件指针」那条公开回复纪律）。
-        systemPromptSuffix: member == null ? null : kGroupSummaryPromptSuffix);
-    if (CompactionEngine.summarySideWins(raw, summary.tokens)) {
-      return [
-        (seg: CompactionSegment(messages: msgs, summary: true, level: 1),
-            text: summary.text, tokens: summary.tokens, isClosed: false),
-      ];
+    if (!summaryStoreOpen || segment.messages.any((m) => m.seq == null)) {
+      return (seg: segment, text: text, tokens: tokens, nodeId: null);
     }
-    if (onNotResummarized != null && msgs.isNotEmpty) {
-      onNotResummarized(msgs.first.seq ?? 0, msgs.last.seq ?? 0);
-    }
-    return [
-      (
-        seg: CompactionSegment(
-            messages: msgs, summary: true, level: 1, verbatimAtLevel: true),
-        text: msgs
-            .map((m) => m.content)
-            .where((c) => c.isNotEmpty)
-            .join('\n\n'),
-        tokens: raw,
-        isClosed: false,
-      ),
-    ];
+    final node = await summaryNodeRepo.publish(
+      sessionId: sessionId, memberId: _memberScope, level: segment.level,
+      sources: segment.messages, tokenCost: tokens, model: config.model,
+      dependencyIds: dependencyIds,
+      isCurrent: () => !(isAborted?.call() ?? false),
+      summaryJson: jsonEncode({
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': text},
+        ],
+      }),
+    );
+    return (seg: segment, text: _summaryTextFromJson(node.summaryJson!),
+        tokens: node.tokenCost!, nodeId: node.id);
   }
 
   Future<({List<ProjectionPiece> timeline, List<SummaryResult> summaries})>
@@ -2316,202 +2277,77 @@ class Agent implements AgentRunner {
           bool generate = true,
           Object? statusOwner}) async {
     final dbOpen = summaryStoreOpen;
-    var dirtySince = 0;
-    if (dbOpen) {
-      try {
-        dirtySince = await summaryNodeRepo.dirtySinceSeq(sessionId);
-      } catch (e) {
-        debugPrint('[AliasAgent] dirty watermark read failed: $e');
-      }
-    }
-    var persistFailed = false;
-
-    final entries =
-        <({CompactionSegment seg, String text, int tokens, bool isClosed})>[];
+    final entries = <_FoldEntry>[];
     final summarySegTotal = plan.segments
-        .where((s) => s.summary && s.messages.isNotEmpty && s.reuse == null)
+        .where((s) => s.summary && s.messages.isNotEmpty && !s.isClosed)
         .length;
     var summarySegNo = 0;
-    final referenceCandidates = await _loadReferenceCandidates(dbOpen);
+    final referenceCandidates = generate ? await _loadReferenceCandidates(dbOpen) : const <SummaryReference>[];
     for (final seg in plan.segments) {
       if (isAborted?.call() ?? false) {
-        throw const _BackgroundFoldCancelled(
-            'background fold aborted between segments');
+        throw const _BackgroundFoldCancelled('fold preempted between segments');
       }
       if (!seg.summary || seg.messages.isEmpty) continue;
-      if (seg.reuse == null) {
-        summarySegNo++;
-        _setCompactionStatus(
-            CompactionStatus.level1(
-                segment: summarySegNo,
-                total: summarySegTotal,
-                background: background),
+      final lo = seg.messages.first.seq;
+      final hi = seg.messages.last.seq;
+      final raw = _rawFoldEntry(seg.messages);
+      try {
+        SummaryNode? node;
+        if (dbOpen && lo != null && hi != null) {
+          node = await summaryNodeRepo.findCovering(
+              sessionId, lo, hi, level: seg.level, memberId: _memberScope);
+        }
+        if (node?.summaryJson case final String json) {
+          final text = _summaryTextFromJson(json);
+          if (text.isNotEmpty) {
+            entries.add((seg: seg, text: text, tokens: node!.tokenCost ?? 0, nodeId: node.id));
+            continue;
+          }
+        }
+        // A planned cache hit can go stale while the foreground is preparing
+        // its request. Preserve this segment until the next fold can rebuild it.
+        if (!generate || seg.isClosed) {
+          entries.add(raw);
+          continue;
+        }
+        _setCompactionStatus(CompactionStatus.level1(
+            segment: ++summarySegNo, total: summarySegTotal, background: background),
             owner: statusOwner);
-      }
-      final minSeq = seg.messages.first.seq;
-      final maxSeq = seg.messages.last.seq;
-
-      if (seg.reuse != null) {
-        if (!dbOpen) {
-          throw StateError('closed segment ${seg.reuse!.coveredMinSeq}..'
-              '${seg.reuse!.coveredMaxSeq} cache lookup requires an open DB');
+        final references = await _referencesForBatch(referenceCandidates, lo ?? 0);
+        final summary = await summaryProvider.summarize(
+            folded: seg.messages, config: template, sessionId: handle,
+            systemPromptSuffix: member == null ? null : kGroupSummaryPromptSuffix,
+            reference: references);
+        if (CompactionEngine.summarySideWins(raw.tokens, summary.tokens)) {
+          entries.add(await _publishSummary(seg, summary.text, summary.tokens, isAborted,
+              [for (final ref in references) ref.nodeId!]));
+        } else {
+          entries.add(raw);
         }
-        final node = await summaryNodeRepo.findCovering(sessionId,
-            seg.reuse!.coveredMinSeq, seg.reuse!.coveredMaxSeq,
-            level: seg.reuse!.level, memberId: _memberScope);
-        if (node == null || node.summaryJson == null) {
-          throw StateError('closed segment ${seg.reuse!.coveredMinSeq}..'
-              '${seg.reuse!.coveredMaxSeq} has no persisted summary — cannot re-summarize an immutable segment');
-        }
-        final text = _summaryTextFromJson(node.summaryJson!);
-        if (text.isEmpty) {
-          throw StateError('closed segment ${seg.reuse!.coveredMinSeq}..'
-              '${seg.reuse!.coveredMaxSeq} persisted summary is empty');
-        }
-        entries
-            .add((seg: seg, text: text, tokens: node.tokenCost ?? 0, isClosed: true));
-        continue;
-      }
-      if (dbOpen && minSeq != null && maxSeq != null) {
-        try {
-          final node = await summaryNodeRepo.findCovering(
-              sessionId, minSeq, maxSeq,
-              level: seg.level, memberId: _memberScope);
-          if (node != null &&
-              node.summaryJson != null &&
-              (dirtySince == 0 || node.coveredMaxSeq < dirtySince)) {
-            final text = _summaryTextFromJson(node.summaryJson!);
-            if (text.isNotEmpty) {
-              entries.add((
-                seg: seg,
-                text: text,
-                tokens: node.tokenCost ?? 0,
-                isClosed: false
-              ));
-              continue;
-            }
-          }
-        } catch (e) {
-          debugPrint('[AliasAgent] summary reuse read failed: $e');
-        }
-      }
-
-      if (seg.level == 2 &&
-          seg.l2SubSpans != null &&
-          seg.l2SubSpans!.isNotEmpty) {
-        final l1Texts = <String>[];
-        for (final span in seg.l2SubSpans!) {
-          final lo = span[0];
-          final hi = span[1];
-          final l1Msgs = seg.messages
-              .where((m) {
-                final s = m.seq ?? 0;
-                return s >= lo && s <= hi;
-              })
-              .toList();
-          if (l1Msgs.isEmpty) continue;
-          l1Texts.add(await _l1SummaryText(dbOpen, dirtySince, l1Msgs,
-              isAborted: isAborted));
-        }
-        final summary = await summaryProvider.summarizeText(
-            text: l1Texts.join('\n\n'), config: template,
-            sessionId: handle);
-        if (dbOpen && minSeq != null && maxSeq != null) {
-          debugPrint('[AliasAgent] folding ${seg.messages.length} messages '
-              '(seq $minSeq..$maxSeq) into a level-${seg.level} summary');
-          try {
-            await summaryNodeRepo.materialize(
-              sessionId: sessionId,
-              memberId: _memberScope,
-              level: seg.level,
-              startSeq: minSeq,
-              endSeq: maxSeq,
-              nodeType: 'summary',
-              summaryJson: jsonEncode({
-                'role': 'user',
-                'content': [
-                  {'type': 'text', 'text': summary.text},
-                ],
-              }),
-              tokenCost: summary.tokens,
-              summaryPromptVersion: 1,
-              model: config.model,
-              coveredMinSeq: minSeq,
-              coveredMaxSeq: maxSeq,
-            );
-          } catch (e) {
-            persistFailed = true;
-            debugPrint('[AliasAgent] persist summary failed: $e');
-          }
-        }
-        entries.add(
-            (seg: seg, text: summary.text, tokens: summary.tokens, isClosed: false));
-        continue;
-      }
-
-      final leafEntries = await _resolveOpenLevel1(seg.messages,
-          isAborted: isAborted,
-          reference: selectSummaryReferences(
-              persisted: referenceCandidates, batchOldestSeq: minSeq ?? 0),
-          onNotResummarized: (minSeq, maxSeq) {
-            if (dirtySince > 0 && maxSeq >= dirtySince) persistFailed = true;
-          });
-      for (final leaf in leafEntries) {
-        if (dbOpen &&
-            !leaf.seg.verbatimAtLevel &&
-            leaf.seg.messages.isNotEmpty &&
-            leaf.seg.messages.first.seq != null &&
-            leaf.seg.messages.last.seq != null) {
-          final lo = leaf.seg.messages.first.seq!;
-          final hi = leaf.seg.messages.last.seq!;
-          debugPrint('[AliasAgent] folding ${leaf.seg.messages.length} messages '
-              '(seq $lo..$hi) into a level-${leaf.seg.level} summary');
-          try {
-            await summaryNodeRepo.materialize(
-              sessionId: sessionId,
-              memberId: _memberScope,
-              level: leaf.seg.level,
-              startSeq: lo,
-              endSeq: hi,
-              nodeType: 'summary',
-              summaryJson: jsonEncode({
-                'role': 'user',
-                'content': [
-                  {'type': 'text', 'text': leaf.text},
-                ],
-              }),
-              tokenCost: leaf.tokens,
-              summaryPromptVersion: 1,
-              model: config.model,
-              coveredMinSeq: lo,
-              coveredMaxSeq: hi,
-            );
-          } catch (e) {
-            persistFailed = true;
-            debugPrint('[AliasAgent] persist summary failed: $e');
-          }
-        }
-        entries.add(leaf);
+      } on _BackgroundFoldCancelled {
+        rethrow;
+      } catch (error) {
+        debugPrint('[AliasAgent] L1 seq $lo..$hi: keeping original messages: $error');
+        entries.add(raw);
       }
     }
 
-    final verbatimRaw = CompactionEngine.rawTokens(plan.verbatim);
     final T = CompactionEngine.thresholdTokens(
         config.maxContextTokens, config.compactionThresholdPercent);
     final distances = CompactionEngine.distancesFromNewest(history);
+    final posOf = {for (var i = 0; i < history.length; i++) history[i]: i};
     final spanCache =
         Map<CompactionSegment, ({int oldest, int newest})?>.identity();
     ({int oldest, int newest})? spanOf(CompactionSegment seg) =>
         spanCache.putIfAbsent(seg, () {
           if (seg.messages.isEmpty) return null;
-          final oldest = history.indexOf(seg.messages.first);
-          final newest = history.indexOf(seg.messages.last);
+          final oldest = posOf[seg.messages.first] ?? -1;
+          final newest = posOf[seg.messages.last] ?? -1;
           if (oldest < 0 || newest < 0) return null;
           return (oldest: oldest, newest: newest);
         });
 
-    bool sentAsSummary(
-        ({CompactionSegment seg, String text, int tokens, bool isClosed}) e) {
+    bool sentAsSummary(_FoldEntry e) {
       final span = spanOf(e.seg);
       if (span == null) return false;
       return CompactionEngine.substitutesSpan(
@@ -2522,68 +2358,59 @@ class Agent implements AgentRunner {
       );
     }
 
-    int projectedTotal(
-            List<({CompactionSegment seg, String text, int tokens, bool isClosed})>
-                t) =>
-        t.fold(
-            0,
-            (m, e) =>
-                m +
-                (sentAsSummary(e)
-                    ? e.tokens
-                    : CompactionEngine.rawTokens(e.seg.messages))) +
-        verbatimRaw;
-
     var table = List.of(entries);
-    var total = projectedTotal(table);
-    bool omittable(
-            ({CompactionSegment seg, String text, int tokens, bool isClosed}) e) =>
-        CompactionEngine.mayBeLeftOut(
-            level: e.seg.level, sentAsSummary: sentAsSummary(e));
-    final attempted = Set<Object>.identity();
+    final attempted = <CompactionSegment>{};
+    bool eligible(_FoldEntry entry) =>
+        entry.seg.rollable && !attempted.contains(entry.seg);
+    Future<bool> stillPublished(_FoldEntry entry) async {
+      if (entry.nodeId == null) return true;
+      final messages = entry.seg.messages;
+      final current = await summaryNodeRepo.findCovering(sessionId,
+          messages.first.seq!, messages.last.seq!, level: entry.seg.level,
+          memberId: _memberScope);
+      return current?.id == entry.nodeId;
+    }
     var rollUpNo = 0;
     while (generate && table.isNotEmpty) {
       if (isAborted?.call() ?? false) {
         throw const _BackgroundFoldCancelled(
             'background fold aborted during coarsen');
       }
-      final overCapacity = total > config.maxContextTokens;
       var candStart = -1;
       var candCount = 0;
-      var candGroup =
-          <({CompactionSegment seg, String text, int tokens, bool isClosed})>[];
+      var candGroup = <_FoldEntry>[];
       var i = 0;
       while (i < table.length) {
-        if (!table[i].seg.rollable) {
+        if (!eligible(table[i])) {
           i++;
           continue;
         }
-        final runStart = i;
-        while (i < table.length && table[i].seg.rollable) {
+        final runStart = i++;
+        while (i < table.length && eligible(table[i])) {
+          final prev = spanOf(table[i - 1].seg);
+          final next = spanOf(table[i].seg);
+          if (prev == null || next == null || prev.newest + 1 != next.oldest) break;
           i++;
         }
-        var fresh = runStart;
-        while (fresh < i && attempted.contains(table[fresh])) {
-          fresh++;
-        }
-        if (fresh >= i) continue;
-        final freshTokens = <int>[
-          for (var k = fresh; k < i; k++) table[k].tokens,
-        ];
-        final count = CompactionEngine.l2GroupCount(freshTokens, T);
+        final tokens = [for (var k = runStart; k < i; k++) table[k].tokens];
+        final count = CompactionEngine.l2GroupCount(tokens, T);
         if (count > 0) {
-          candStart = fresh;
+          candStart = runStart;
           candCount = count;
-          candGroup = table.sublist(fresh, fresh + count);
+          candGroup = table.sublist(runStart, runStart + count);
           break;
         }
       }
-      if (candStart < 0) {
-        if (!overCapacity) break;
-        final dropAt = table.indexWhere(omittable);
-        if (dropAt < 0) break;
-        table.removeAt(dropAt);
-        total = projectedTotal(table);
+      if (candStart < 0) break;
+      var changed = false;
+      for (var k = 0; k < candCount; k++) {
+        final child = candGroup[k];
+        if (!await stillPublished(child)) {
+          table[candStart + k] = _rawFoldEntry(child.seg.messages);
+          changed = true;
+        }
+      }
+      if (changed) {
         continue;
       }
       final groupSum = candGroup.fold(0, (m, e) => m + e.tokens);
@@ -2591,54 +2418,23 @@ class Agent implements AgentRunner {
       _setCompactionStatus(
           CompactionStatus.level2(segment: rollUpNo, background: background),
           owner: statusOwner);
-      final l2 = await summaryProvider.summarizeText(
-          text: candGroup.map((e) => e.text).join('\n\n'),
-          config: template,
-          sessionId: handle);
-      final l2Wins = CompactionEngine.summarySideWins(groupSum, l2.tokens);
-      final l2IsVerbatim = candGroup.any((e) => e.seg.verbatimAtLevel);
-      final l2Text = l2Wins ? l2.text : candGroup.map((e) => e.text).join('\n\n');
-      final l2Tokens = l2Wins ? l2.tokens : groupSum;
+      final joined = candGroup.map((e) => e.text).join('\n\n');
       final mergedMsgs = candGroup.expand((e) => e.seg.messages).toList();
-      final l2seg = CompactionSegment(
-          messages: mergedMsgs,
-          summary: true,
-          level: 2,
-          verbatimAtLevel: l2IsVerbatim,
-          l2SubSpans:
-              candGroup.map((e) => CompactionEngine.segmentSpan(e.seg)).toList());
-      final l2Entry = (seg: l2seg, text: l2Text, tokens: l2Tokens, isClosed: false);
-      if (dbOpen &&
-          !l2IsVerbatim &&
-          mergedMsgs.isNotEmpty &&
-          mergedMsgs.first.seq != null &&
-          mergedMsgs.last.seq != null) {
-        final lo = mergedMsgs.first.seq!;
-        final hi = mergedMsgs.last.seq!;
-        try {
-          await summaryNodeRepo.materialize(
-            sessionId: sessionId,
-            memberId: _memberScope,
-            level: 2,
-            startSeq: lo,
-            endSeq: hi,
-            nodeType: 'summary',
-            summaryJson: jsonEncode({
-              'role': 'user',
-              'content': [
-                {'type': 'text', 'text': l2Text},
-              ],
-            }),
-            tokenCost: l2Tokens,
-            summaryPromptVersion: 1,
-            model: config.model,
-            coveredMinSeq: lo,
-            coveredMaxSeq: hi,
-          );
-        } catch (e) {
-          persistFailed = true;
-          debugPrint('[AliasAgent] persist level-2 summary failed: $e');
-        }
+      final l2seg = CompactionSegment(messages: mergedMsgs, summary: true, level: 2);
+      final _FoldEntry l2Entry;
+      try {
+        final result = await summaryProvider.summarizeText(
+            text: joined, config: template, sessionId: handle);
+        final wins = CompactionEngine.summarySideWins(groupSum, result.tokens);
+        l2Entry = await _publishSummary(l2seg, wins ? result.text : joined,
+            wins ? result.tokens : groupSum, isAborted,
+            [for (final child in candGroup) if (child.nodeId case final int id) id]);
+      } on _BackgroundFoldCancelled {
+        rethrow;
+      } catch (error) {
+        debugPrint('[AliasAgent] L2: keeping verified children: $error');
+        attempted.addAll(candGroup.map((e) => e.seg));
+        continue;
       }
       if (sentAsSummary(l2Entry)) {
         table = [
@@ -2648,28 +2444,27 @@ class Agent implements AgentRunner {
         ];
       } else {
         for (final e in candGroup) {
-          attempted.add(e);
+          attempted.add(e.seg);
         }
       }
-      total = projectedTotal(table);
-    }
-    if (total > config.maxContextTokens) {
-      debugPrint('[AliasAgent] compaction projection still over budget by '
-          '${total - config.maxContextTokens} tokens (frozen level-2 summaries + newest '
-          'verbatim alone exceed maxContextTokens; sending best-effort projection — '
-          'a pathological known limit)');
     }
 
     final pieces = <({int at, ProjectionPiece piece})>[];
     final finalSummaries = <SummaryResult>[];
-    final posOf = Map<Message, int>.identity();
-    for (var i = 0; i < history.length; i++) {
-      posOf[history[i]] = i;
-    }
     int startPos(List<Message> msgs) =>
         msgs.isEmpty ? -1 : (posOf[msgs.first] ?? -1);
 
-    for (final e in table) {
+    // Model calls yield between segments. Select the final projection against
+    // one fresh set of published IDs, including the children of a rejected L2.
+    final liveIds = <int>{};
+    if (table.any((entry) => entry.nodeId != null)) {
+      final nodes = await summaryNodeRepo.queryBySession(sessionId, memberId: _memberScope);
+      liveIds.addAll(nodes.map((node) => node.id));
+    }
+    for (final entry in table) {
+      final e = entry.nodeId != null && !liveIds.contains(entry.nodeId)
+          ? _rawFoldEntry(entry.seg.messages)
+          : entry;
       if (e.seg.messages.isEmpty) continue;
       final at = startPos(e.seg.messages);
       if (!e.seg.verbatimAtLevel && sentAsSummary(e)) {
@@ -2694,6 +2489,20 @@ class Agent implements AgentRunner {
     }
     pieces.sort((a, b) => a.at - b.at);
 
+    if (generate) {
+      var projectedTokens = pieces.fold<int>(0, (total, item) =>
+          total + (item.piece.summary?.tokens ??
+              CompactionEngine.rawTokens(item.piece.segment.messages)));
+      while (projectedTokens > config.maxContextTokens) {
+        final oldest = pieces.indexWhere((item) => CompactionEngine.mayBeLeftOut(
+            level: item.piece.segment.level, sentAsSummary: item.piece.summary != null));
+        if (oldest < 0) break;
+        final summary = pieces.removeAt(oldest).piece.summary!;
+        projectedTokens -= summary.tokens;
+        finalSummaries.remove(summary);
+      }
+    }
+
     final orderedTimeline = <ProjectionPiece>[];
     for (final p in pieces) {
       final piece = p.piece;
@@ -2712,14 +2521,25 @@ class Agent implements AgentRunner {
       orderedTimeline.add(piece);
     }
 
-    if (dbOpen && !persistFailed) {
-      try {
-        await summaryNodeRepo.clearDirty(sessionId);
-      } catch (e) {
-        debugPrint('[AliasAgent] clear dirty watermark failed: $e');
-      }
-    }
     return (timeline: orderedTimeline, summaries: finalSummaries);
+  }
+
+  Future<List<SummaryReference>> _referencesForBatch(
+      List<SummaryReference> candidates, int oldest) async {
+    // A previous model call may have yielded long enough for an edit or a
+    // rebuild. Recheck the selected IDs before placing their text on the wire.
+    while (candidates.isNotEmpty) {
+      final selected = selectSummaryReferences(persisted: candidates, batchOldestSeq: oldest);
+      final stale = <SummaryReference>[];
+      for (final ref in selected) {
+        final node = await summaryNodeRepo.findCovering(sessionId,
+            ref.coveredMinSeq, ref.coveredMaxSeq, level: ref.level, memberId: _memberScope);
+        if (node?.id != ref.nodeId) stale.add(ref);
+      }
+      if (stale.isEmpty) return selected;
+      candidates.removeWhere(stale.contains);
+    }
+    return const [];
   }
 
   Future<List<SummaryReference>> _loadReferenceCandidates(bool dbOpen) async {
@@ -2737,6 +2557,7 @@ class Agent implements AgentRunner {
               (
                 memberId: n.memberId,
                 reference: SummaryReference(
+                  nodeId: n.id,
                   level: n.level,
                   coveredMinSeq: n.coveredMinSeq,
                   coveredMaxSeq: n.coveredMaxSeq,

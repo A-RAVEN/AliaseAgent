@@ -207,7 +207,7 @@ void main() {
       );
       // 摘要调用走 sidecar：排一次 chunk + done。
       harness.support.sidecar.queueChunk('摘要正文');
-      harness.support.sidecar.queueDone(inputTokens: 3, outputTokens: 2);
+      harness.support.sidecar.queueDone(stopReason: 'end_turn', inputTokens: 3, outputTokens: 2);
       final folded = [
         Message(
           id: 'm1',

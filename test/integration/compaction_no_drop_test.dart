@@ -16,6 +16,7 @@ import 'package:alias_agent/services/summary_node_repository.dart';
 
 import '../widget/helpers/fakes.dart';
 import '../widget/helpers/test_utils.dart';
+import 'helpers/in_memory_summary_publication.dart';
 import 'helpers/fake_sidecar.dart';
 
 /// 本变更（never-drop-content-when-compacting）的端到端判据。
@@ -182,7 +183,7 @@ class _AlwaysBiggerSummaryProvider implements SummaryProvider {
 }
 
 /// 内存版 `summary_nodes` 仓库（`testWidgets` 的假时钟下真 sqflite 永远不返回）。
-class _FakeSummaryNodeRepository implements SummaryNodeRepository {
+class _FakeSummaryNodeRepository with InMemorySummaryPublication {
   final List<SummaryNode> nodes = [];
   int _nextId = 1;
   final Map<String, int> _treeVersion = {};

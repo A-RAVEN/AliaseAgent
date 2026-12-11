@@ -89,35 +89,11 @@ void main() {
     });
   });
 
-  // 本变更不动二级那条链：`summarizeText`（2-pass 合一）与 `_l1SummaryText`（二级保底
-  // 路径里产出一级摘要）都不接参考。**如实说明**：那条保底路径在当前代码里几乎跑不到
-  // （`l2SubSpans` 只由收拢循环设置），行为用例构造不出来，所以这里用源码扫描 + 类型
-  // 约束两条：谁给那条链加上参考，这两条里必有一条红（`summarizeText` 加参数会直接
-  // 编译不过，`_l1SummaryText` 的调用点加参数会被下面的扫描抓住）。
-  group('二级那条链不接参考（源码扫描，替代构造不出来的行为用例）', () {
-    test('summarizeText 没有参考参数，_l1SummaryText 的调用点也没有传参考', () {
-      final interfaceSrc =
-          File('lib/services/compaction/summary_provider.dart').readAsStringSync();
-      final textDecl = interfaceSrc.substring(
-          interfaceSrc.indexOf('Future<SummaryResult> summarizeText('));
-      final textDeclHead = textDecl.substring(0, textDecl.indexOf('}'));
-      expect(textDeclHead.contains('reference'),
-          isFalse,
-          reason: 'summarizeText（二级合一）不该有参考参数');
-
-      // 执行代码已迁入 Agent（change add-agent-object-and-templates 任务 2.2），
-      // 扫描对象跟着换文件；判据不变：保底路径调 _l1SummaryText 时不许传参考。
-      final mainSrc = File('lib/services/agent.dart').readAsStringSync();
-      final callAt = mainSrc.indexOf('_l1SummaryText(dbOpen');
-      expect(callAt, isNot(-1), reason: '保底路径的调用点必须还在（否则这条扫描指错了对象）');
-      final callSite = mainSrc.substring(callAt, callAt + 200);
-      expect(callSite.contains('reference'),
-          isFalse,
-          reason: '二级保底路径产出一级摘要时不接参考 —— 二级那条链的输入构成不变');
-      // ignore: avoid_print
-      print('[OBS] summarizeText 声明=${textDeclHead.replaceAll('\n', ' ')}');
-      // ignore: avoid_print
-      print('[OBS] _l1SummaryText 调用点=${callSite.split('\n').take(3).join(' ')}');
-    });
+  test('二级摘要只接收已选一级摘要正文', () {
+    final source = File('lib/services/compaction/summary_provider.dart').readAsStringSync();
+    final method = source.substring(source.indexOf('Future<SummaryResult> summarizeText('));
+    final parameters = method.substring(0, method.indexOf('}'));
+    expect(parameters, contains('required String text'));
+    expect(parameters, isNot(contains('reference')));
   });
 }

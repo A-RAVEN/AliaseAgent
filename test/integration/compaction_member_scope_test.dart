@@ -23,6 +23,9 @@ void main() {
     repo = support.summaryNodeRepo;
     final session = await support.sessionRepo.create(title: '组', kind: 'group');
     sessionId = session.id;
+    for (var i = 1; i <= 10; i++) {
+      await support.messageRepo.insert(sessionId: sessionId, role: 'user', content: 'original $i');
+    }
   });
 
   tearDown(() async {
@@ -34,21 +37,19 @@ void main() {
     required String text,
     int lo = 1,
     int hi = 8,
-  }) =>
-      repo.materialize(
-        sessionId: sessionId,
-        memberId: memberId,
-        level: 1,
-        startSeq: lo,
-        endSeq: hi,
-        nodeType: 'summary',
+  }) async {
+    final previous = await repo.findCovering(sessionId, lo, hi, memberId: memberId);
+    if (previous != null) {
+      // A new version of an actual source permits this scope to republish.
+      final first = (await support.messageRepo.queryBySession(sessionId)).first;
+      await support.messageRepo.updateToolCalls(first.id, text);
+    }
+    final source = await support.messageRepo.queryBySession(sessionId);
+    await repo.publish(sessionId: sessionId, memberId: memberId, level: 1,
+        sources: source.where((m) => m.seq! >= lo && m.seq! <= hi).toList(),
         summaryJson: '{"role":"user","content":[{"type":"text","text":"$text"}]}',
-        tokenCost: 4,
-        summaryPromptVersion: 1,
-        model: 'test-model',
-        coveredMinSeq: lo,
-        coveredMaxSeq: hi,
-      );
+        tokenCost: 4, model: 'test-model', isCurrent: () => true);
+  }
 
   test('同一句柄两个成员各自的摘要不互相顶替', () async {
     await put(memberId: 'member-a', text: '甲的视图摘要 A-MARK');

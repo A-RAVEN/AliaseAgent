@@ -20,7 +20,7 @@ void main() {
   test('系统文本含归属纪律、被折叠文本保留「甲 说：」', () async {
     final sidecar = FakeSidecar();
     sidecar.queueChunk('甲说改完了 lib/a.dart；乙随后确认。');
-    sidecar.queueDone(inputTokens: 12, outputTokens: 8);
+    sidecar.queueDone(stopReason: 'end_turn', inputTokens: 12, outputTokens: 8);
 
     final config = AppConfig(
       version: 1,

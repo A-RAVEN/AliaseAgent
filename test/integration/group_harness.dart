@@ -14,6 +14,7 @@ import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
+import 'package:alias_agent/services/compaction/summary_provider.dart';
 import 'package:alias_agent/services/agent_registry.dart';
 import 'package:alias_agent/services/agent_type_registry.dart';
 import 'package:alias_agent/services/group_member_repository.dart';
@@ -52,7 +53,7 @@ class GroupHarness {
 
   late final Session group;
 
-  bool get backgroundFold => false;
+  bool get backgroundFold => factory.backgroundFoldEnabled;
 
   /// 组服务自己写入用户消息的回调记录（change `group-reactive-mode` 任务 3.4）：
   /// 只带 groupId，**不带 memberId**（这条消息没有成员作者）。
@@ -82,6 +83,10 @@ class GroupHarness {
     String groupTitle = '测试组',
     String? workspace,
     int window = 200000,
+    int? thresholdPercent,
+    int? waitPercent,
+    SummaryProvider? summaryProvider,
+    bool backgroundFoldEnabled = false,
     List<String> tools = const ['read_file', 'list_dir', 'run_command', 'write_file'],
     bool createGroup = true,
     bool reactionsEnabled = false,
@@ -96,6 +101,8 @@ class GroupHarness {
     });
     final config = support.minimalConfig(
       window: window,
+      thresholdPercent: thresholdPercent,
+      waitPercent: waitPercent,
       tools: tools,
       systemPrompt: '你是测试模板。',
     );
@@ -122,8 +129,8 @@ class GroupHarness {
       messageRepo: support.messageRepo,
       summaryNodeRepo: support.summaryNodeRepo,
       registry: agents,
-      summaryProvider: support.summary,
-      backgroundFoldEnabled: false,
+      summaryProvider: summaryProvider ?? support.summary,
+      backgroundFoldEnabled: backgroundFoldEnabled,
       summaryStoreOpen: () => true,
     );
     final memberRepo = GroupMemberRepository();

@@ -254,7 +254,7 @@ void main() {
       await db.execute('DROP TABLE send_receipts');
       await db.setVersion(18);
       await h.restart();
-      expect(await (await DatabaseService.database).getVersion(), 19);
+      expect(await (await DatabaseService.database).getVersion(), 20);
       expect(
         (await repository.queryBySession(sessionId)).single.id,
         original.id,

@@ -214,7 +214,7 @@ void main() {
     await old.close();
     await DatabaseService.openAt(tempDir.path);
     final db = await DatabaseService.database;
-    expect(await db.getVersion(), 19);
+    expect(await db.getVersion(), 20);
     expect((await db.query('messages')).single, {...before, 'display_parts': null});
     final backup = Directory(p.join(tempDir.path, 'backups'))
         .listSync(recursive: true).whereType<File>().single;
@@ -319,7 +319,7 @@ void main() {
     obs('sessions external 列=${sessionCols.where((c) => '${c['name']}'.startsWith('external_')).toList()}');
     obs('group_members external 列=${memberCols.where((c) => '${c['name']}'.startsWith('external_')).toList()}');
 
-    expect(version, 19);
+    expect(version, 20);
     expect(after, equals(before), reason: '迁移只加列，不删行');
 
     for (final table in ['sessions', 'group_members']) {
@@ -379,7 +379,7 @@ void main() {
     ];
     obs('第二次打开 version=$version 行数=$secondCounts '
         'external_thread_id 出现次数=${sessionCols.where((n) => n == 'external_thread_id').length}');
-    expect(version, 19);
+    expect(version, 20);
     expect(secondCounts, equals(firstCounts));
     expect(sessionCols.where((n) => n == 'external_thread_id').length, 1);
     expect(sessionCols.where((n) => n == 'external_last_seq').length, 1);
@@ -422,7 +422,7 @@ void main() {
       };
       obs('新建库 version=$version；sessions 列=${fresh['sessions']!.keys.join(",")}');
       obs('group_members 列=${fresh['group_members']!.keys.join(",")}');
-      expect(version, 19);
+      expect(version, 20);
       for (final table in ['sessions', 'group_members']) {
         expect(fresh[table]!.keys.toSet(), equals(upgraded[table]!.keys.toSet()),
             reason: '$table 的列名集合在「v14 升级产物」与「全新建库」之间不一致');

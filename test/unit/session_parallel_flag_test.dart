@@ -138,7 +138,7 @@ void main() {
         sessions.map((row) => '${row['id']}: parallel=${row['parallel_enabled']} '
             'reactions=${row['reactions_enabled']} '
             'max=${row['max_reaction_rounds']} workspace=${row['workspace']}'));
-    expect(version, 19, reason: '旧库应升级到包含群工具活动表的版本');
+    expect(version, 20, reason: '旧库应升级到包含群工具活动表的版本');
     expect(names, contains('parallel_enabled'));
 
     final column =
@@ -174,7 +174,7 @@ void main() {
     final reopenedRows = await reopened.query('sessions', orderBy: 'id');
     _obs('二次打开 version / 行数',
         '$reopenedVersion / ${reopenedRows.length}');
-    expect(reopenedVersion, 18);
+    expect(reopenedVersion, version);
     expect(reopenedRows.length, 2);
     expect(
         reopenedRows.firstWhere((row) => row['id'] == 'v12-group')

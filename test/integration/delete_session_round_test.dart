@@ -25,6 +25,7 @@ import 'package:alias_agent/services/provider_resolver.dart';
 import 'package:alias_agent/services/session_repository.dart';
 import 'package:alias_agent/services/sidecar_bridge.dart';
 import 'package:alias_agent/services/summary_node_repository.dart';
+import 'helpers/in_memory_summary_publication.dart';
 
 import 'helpers/fake_sidecar.dart';
 
@@ -372,7 +373,7 @@ class _SubagentDeleteSidecar extends FakeSidecar {
 
 /// 摘要树仓库替身：`materialize` 可以停在 Completer 上（模拟后台压缩正在写库），
 /// 每次写库都记进同一本事件台账，用来核对「删库」与「最后一次写库」的先后。
-class _RecordingSummaryRepo implements SummaryNodeRepository {
+class _RecordingSummaryRepo with InMemorySummaryPublication {
   _RecordingSummaryRepo(this.ledger);
 
   final _Ledger ledger;

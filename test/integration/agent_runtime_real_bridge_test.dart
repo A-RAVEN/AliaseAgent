@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:alias_agent/main.dart';
 import 'package:alias_agent/models/agent_type_config.dart';
 import 'package:alias_agent/models/app_config.dart';
+import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/agent.dart';
@@ -133,6 +134,38 @@ void main() {
       expect(server.requests, hasLength(1));
       expect(agent.isStreaming, isFalse);
       expect(SidecarBridge.instance.pendingRequests('real-agent-a'), 0);
+    });
+  }
+
+  for (final sample in [
+    (reason: 'end_turn', terminal: 'data: {"type":"message_stop"}\n\n', accepted: true),
+    (reason: 'max_tokens', terminal: 'data: [DONE]\n\n', accepted: false),
+    (reason: 'end_turn', terminal: '', accepted: false),
+  ]) {
+    test('summary DLL to L1/L2: ${sample.reason}, terminal=${sample.terminal.trim()}', () async {
+      final body = 'data: {"type":"content_block_delta","index":0,'
+          '"delta":{"type":"text_delta","text":"body"}}\n\n'
+          'data: {"type":"message_delta","delta":{"stop_reason":"${sample.reason}"}}\n\n'
+          '${sample.terminal}';
+      server.firstResponse = server.followupResponse = body;
+      final provider = ModelSummaryProvider(
+          sidecar: SidecarBridge.instance, resolver: resolver!);
+      final config = registry.lookup('alpha')!;
+      for (final level in [1, 2]) {
+        final future = level == 1
+            ? provider.summarize(
+                folded: [Message(id: 'm', sessionId: 'real-agent-a', role: 'user',
+                    content: 'source', createdAt: 1)],
+                config: config, sessionId: 'real-agent-a')
+            : provider.summarizeText(text: 'children', config: config,
+                sessionId: 'real-agent-a');
+        if (sample.accepted) {
+          expect((await future).text, 'body');
+        } else {
+          await expectLater(future, throwsStateError);
+        }
+      }
+      expect(server.requests, hasLength(2));
     });
   }
 

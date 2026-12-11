@@ -60,7 +60,7 @@ Windows 日常版请复制整个版本目录，双击其中的 `AliasAgent.Deskt
 | [子 Agent](Docs/user-guide/agent-subagents.md) | `spawn_subagent`：一次性子 Agent 怎么用、同步等待、独立历史、工作区继承、只回传结论、取消与限制 |
 | [对话](Docs/user-guide/chat.md) | 新建/删除会话、发消息、**贴图片给模型看**、工具卡片与思考卡片、会话标题 |
 | [真实上下文视图](Docs/user-guide/real-context-view.md) | 看模型这一步**实际**收到了什么（系统提示词、工具、每条消息） |
-| [上下文压缩](Docs/user-guide/context-compaction.md) | 对话变长后什么时候压、怎么认出来、阈值怎么调 |
+| [上下文压缩](Docs/user-guide/context-compaction.md) | 压缩时机、阈值设置、群聊摘要和旧会话恢复 |
 | [文件工具](Docs/user-guide/tools-file.md) | 读写/编辑/查找文件这七个工具（含 `read_image` 让模型看图）、工作区边界、各类拒绝 |
 | [联网工具](Docs/user-guide/tools-web.md) | 搜索、抓网页、当前时间；搜索可以走 DeepSeek 自己的（不用另买 key），也可以配付费服务 |
 | [浏览器工具](Docs/user-guide/tools-browser.md) | 开真实浏览器窗口操作网页；下载与权限请求会被拦 |

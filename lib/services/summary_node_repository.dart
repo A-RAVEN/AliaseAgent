@@ -1,5 +1,11 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
+import '../models/message.dart';
 import '../models/summary_node.dart';
 import 'database_service.dart';
+import 'group_view_projection.dart';
 
 /// Persists the compaction tree (summary_nodes) and the per-session tree_version.
 ///
@@ -40,8 +46,8 @@ class SummaryNodeRepository {
     );
   }
 
-  /// Atomic materialization: insert the summary node AND bump tree_version in a
-  /// single transaction.
+  /// Legacy-format materialization. Rows without a source proof are available
+  /// for audit and recovery only. New completed candidates use [publish].
   ///
   /// [memberId] 是成员作用域：单 Agent 会话为 null（按 `IS NULL` 匹配），组成员
   /// 传入成员 id。delete-before-insert 与写入都带同一作用域 —— 一个成员的
@@ -129,6 +135,107 @@ class SummaryNodeRepository {
     return inserted!;
   }
 
+  /// Publish a completed candidate only while its input is still the complete
+  /// ordered projection of the authoritative rows inside the transaction.
+  Future<SummaryNode> publish({
+    required String sessionId,
+    String? memberId,
+    required int level,
+    required List<Message> sources,
+    required String summaryJson,
+    required int tokenCost,
+    required String model,
+    required bool Function() isCurrent,
+    List<int> dependencyIds = const [],
+  }) async {
+    if (sources.isEmpty || sources.any((m) => m.seq == null || m.sessionId != sessionId)) {
+      throw StateError('Missing summary sources in session $sessionId');
+    }
+    final lo = sources.first.seq!;
+    final hi = sources.last.seq!;
+    final expected = _proof(sources);
+    final scope = _memberScope(memberId);
+    final db = await DatabaseService.database;
+    return db.transaction((txn) async {
+      void checkCurrent() {
+        if (!isCurrent()) throw StateError('Summary fold has been superseded');
+      }
+      checkCurrent();
+      final rows = await txn.query('messages',
+          where: 'session_id = ? AND seq BETWEEN ? AND ?', whereArgs: [sessionId, lo, hi],
+          orderBy: 'seq ASC');
+      var visible = rows.map(Message.fromRow).toList();
+      if (memberId != null) {
+        final members = await txn.query('group_members', columns: ['id', 'name'],
+            where: 'group_session_id = ?', whereArgs: [sessionId]);
+        final names = {for (final m in members) m['id'] as String: m['name'] as String};
+        visible = GroupViewProjection.project(raw: visible, memberId: memberId, displayNames: names).messages;
+      }
+      if (_proof(visible) != expected) {
+        throw StateError('Summary input changed or coverage is incomplete');
+      }
+      final where = 'session_id = ? AND ${scope.sql} AND level = ? '
+          'AND covered_min_seq = ? AND covered_max_seq = ?';
+      final args = [sessionId, ...scope.args, level, lo, hi];
+      final dependencies = dependencyIds.toSet();
+      if (dependencies.isNotEmpty) {
+        final verified = await txn.rawQuery(
+          'SELECT COUNT(*) AS n FROM summary_nodes '
+          'WHERE session_id = ? AND ${scope.sql} AND source_proof IS NOT NULL '
+          'AND id IN (SELECT value FROM json_each(?))',
+          [sessionId, ...scope.args, jsonEncode(dependencies.toList())],
+        );
+        if (verified.single['n'] != dependencies.length) {
+          throw StateError('Summary input node changed before publication');
+        }
+      }
+      final existing = await txn.query('summary_nodes', where: '$where AND source_proof = ?',
+          whereArgs: [...args, expected], limit: 1);
+      checkCurrent();
+      if (existing.isNotEmpty) return SummaryNode.fromRow(existing.single);
+      // Another fold can close a differently partitioned span while this
+      // model call is in flight. Frozen siblings may not overlap.
+      final overlapping = await txn.query('summary_nodes', columns: ['id'],
+          where: 'session_id = ? AND ${scope.sql} AND level = ? '
+              'AND source_proof IS NOT NULL AND covered_min_seq <= ? AND covered_max_seq >= ?',
+          whereArgs: [sessionId, ...scope.args, level, hi, lo], limit: 1);
+      if (overlapping.isNotEmpty) {
+        throw StateError('Summary span already closed by another fold');
+      }
+      await txn.delete('summary_nodes', where: where, whereArgs: args);
+      final row = <String, Object?>{
+        'session_id': sessionId, 'member_id': memberId, 'level': level,
+        'start_seq': lo, 'end_seq': hi, 'covered_min_seq': lo, 'covered_max_seq': hi,
+        'node_type': 'summary', 'summary_json': summaryJson, 'token_cost': tokenCost,
+        'summary_prompt_version': 1, 'model': model, 'source_proof': expected,
+      };
+      final id = await txn.insert('summary_nodes', row);
+      if (dependencies.isNotEmpty) {
+        await txn.rawInsert('INSERT INTO summary_dependencies(node_id, source_id) '
+            'SELECT ?, value FROM json_each(?)', [id, jsonEncode(dependencies.toList())]);
+      }
+      await txn.rawUpdate('UPDATE sessions SET tree_version = tree_version + 1 WHERE id = ?', [sessionId]);
+      checkCurrent();
+      return SummaryNode.fromRow({...row, 'id': id});
+    });
+  }
+
+  static String _proof(List<Message> messages) => sha256.convert(utf8.encode(jsonEncode([
+    for (final m in messages)
+      [m.seq, m.role, m.author, m.attachmentAuthor, m.content, m.thinkingJson,
+       m.toolCallsJson, m.attachments, m.attachmentIds],
+  ]))).toString();
+
+  /// Untrusted rows supply rebuild ranges only. Their text is never input.
+  Future<List<SummaryNode>> unverifiedBySession(String sessionId, {String? memberId}) async {
+    final db = await DatabaseService.database;
+    final scope = _memberScope(memberId);
+    final rows = await db.query('summary_nodes',
+        where: 'session_id = ? AND ${scope.sql} AND source_proof IS NULL',
+        whereArgs: [sessionId, ...scope.args], orderBy: 'start_seq ASC');
+    return rows.map(SummaryNode.fromRow).toList();
+  }
+
   /// 某会话**全部作用域**的摘要节点（诊断 / 审计用：例如证明组会话里没有
   /// `member_id` 为空的共享摘要行）。运行时的读路径一律走带作用域的
   /// [queryBySession]，不读全部。
@@ -143,7 +250,7 @@ class SummaryNodeRepository {
     return rows.map(SummaryNode.fromRow).toList();
   }
 
-  /// 某会话在**某个成员作用域**里的全部摘要节点。
+  /// Read verified and current summaries only, in one session/member scope.
   ///
   /// [memberId] 为 null = 单 Agent 会话（`member_id IS NULL`）。
   Future<List<SummaryNode>> queryBySession(String sessionId,
@@ -152,7 +259,7 @@ class SummaryNodeRepository {
     final scope = _memberScope(memberId);
     final rows = await db.query(
       'summary_nodes',
-      where: 'session_id = ? AND ${scope.sql}',
+      where: 'session_id = ? AND ${scope.sql} AND source_proof IS NOT NULL',
       whereArgs: [sessionId, ...scope.args],
       orderBy: 'level ASC, start_seq ASC',
     );
@@ -170,7 +277,7 @@ class SummaryNodeRepository {
     final scope = _memberScope(memberId);
     final rows = await db.query(
       'summary_nodes',
-      where: 'session_id = ? AND ${scope.sql} '
+      where: 'session_id = ? AND ${scope.sql} AND source_proof IS NOT NULL '
           'AND covered_min_seq = ? AND covered_max_seq = ?'
           '${level != null ? ' AND level = ?' : ''}',
       whereArgs: [
