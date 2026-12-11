@@ -63,7 +63,7 @@ void main() {
   test('普通成员工具桥初始化失败不会向模型发出提醒或占用纠正', () async {
     final result = await runScenario(script: 'text', text: '开会',
         extraEnv: ['set FAKE_CODEX_CATALOG_MODE=bridge-failure']);
-    expect(result.steps.single['error'], contains('工具'));
+    expect(result.steps.single['error'], contains('无法连接本地工具服务'));
     expect(result.steps.single['correctionsUsed'], isNull);
     expect(harness.turnInputs(), isEmpty);
   });

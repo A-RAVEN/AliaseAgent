@@ -9,6 +9,7 @@
 //
 // 不做自动重试/退避：每次恢复由一次用户轮触发；失败就如实失败，下一轮再试。
 import '../logging.dart';
+import 'app_server_client.dart';
 import 'codex_adapter.dart';
 
 /// 一次 thread 确保的结果。
@@ -57,6 +58,7 @@ class ExternalThreadKeeper {
       );
       return ExternalThreadResult(threadId: created, recovered: false);
     }
+    final elapsed = Stopwatch()..start();
     try {
       final resumed = await adapter.resumeThread(
         threadId: threadId,
@@ -70,7 +72,11 @@ class ExternalThreadKeeper {
       }
       return ExternalThreadResult(threadId: resumed, recovered: false);
     } catch (e) {
-      if (preserveThread) rethrow;
+      if (preserveThread || e is AppServerTimeoutException) rethrow;
+      final remaining = timeout == null ? null : timeout - elapsed.elapsed;
+      if (remaining != null && remaining <= Duration.zero) {
+        throw AppServerTimeoutException(method: 'thread/resume', timeout: timeout!);
+      }
       debugPrint(
         '[AliasAgent] external($label) thread 恢复：旧 thread "$threadId" '
         '的 resume 失败（$e）—— 新开 thread + bootstrap；更早的 native 历史不可恢复',
@@ -79,7 +85,7 @@ class ExternalThreadKeeper {
         model: model,
         cwd: cwd,
         developerInstructions: developerInstructions,
-        timeout: timeout,
+        timeout: remaining,
       );
       debugPrint('[AliasAgent] external($label) thread 已恢复为新 thread "$created"'
           '（旧 "$threadId" 被放弃）');

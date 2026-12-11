@@ -87,6 +87,14 @@ class ToolCatalog {
     ),
     (id: 'command', label: '执行命令', summaries: {'run_command': '运行本机命令并读取执行结果'}),
     (
+      id: 'prompt-library',
+      label: '角色卡与提示词',
+      summaries: {
+        'prompt_lookup': '查找当前场景的素材或查看自己的组合',
+        'prompt_draft': '在当前场景起草可复用的角色卡与规则片段',
+      },
+    ),
+    (
       id: 'utilities',
       label: '辅助工具',
       summaries: {

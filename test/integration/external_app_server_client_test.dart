@@ -240,6 +240,55 @@ void main() {
     client.dispose();
   });
 
+  test('MCP initialization evidence retains stage but masks every endpoint token', () async {
+    const token = 'fictional-member-token';
+    const endpoint = 'http://127.0.0.1:16706/mcp/$token';
+    final event = jsonEncode({'fields': {
+      'server_name': 'aliasagent',
+      'message': 'MCP server startup failed',
+      'endpoint_path': '/mcp/$token',
+      'error': 'handshaking with MCP server failed: error sending request for url ($endpoint)',
+    }});
+    final logs = <String>[];
+    final previous = debugPrint;
+    debugPrint = (String? msg, {int? wrapWidth}) {
+      if (msg != null) logs.add(msg);
+    };
+    addTearDown(() => debugPrint = previous);
+    final child = File(p.join(dir.path, 'diagnostic.dart'));
+    child.writeAsStringSync("""
+import 'dart:io';
+void main() async {
+  stderr.writeln(Platform.environment['TEST_EVENT']);
+  await stderr.flush();
+  await stdin.first;
+}
+""");
+    final process = await Process.start('dart', [child.path],
+        environment: {'TEST_EVENT': event});
+    processes.add(process);
+    final client = AppServerClient.attach(process,
+        label: 'member', startupTimeout: const Duration(seconds: 5));
+    addTearDown(client.dispose);
+    final clock = Stopwatch()..start();
+    while (client.stderrTail == null && clock.elapsed < const Duration(seconds: 10)) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    expect(client.memberMcpInitFailureCount(endpoint), 1);
+    expect(client.memberMcpInitFailureCount('$endpoint-other'), 0);
+    expect(client.stderrTail, contains('127.0.0.1:16706/mcp/[redacted]'));
+    expect(client.stderrTail, isNot(contains(token)));
+    expect(logs.join('\n'), isNot(contains(token)));
+    await expectLater(
+      client.request('test'),
+      throwsA(isA<AppServerExitedException>().having(
+        (e) => e.message,
+        'propagated error',
+        allOf(contains('startup failed'), isNot(contains(token))),
+      )),
+    );
+  });
+
   test('握手超时：可归因（点名方法、超时值与 provider 启动超时键同源）', () async {
     final process = await startFake(env: {'FAKE_CODEX_IGNORE_INITIALIZE': '1'});
     final client = AppServerClient.attach(

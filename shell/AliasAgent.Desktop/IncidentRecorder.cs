@@ -213,6 +213,59 @@ public sealed class IncidentRecorder
         return candidate;
     }
 
+    public string WriteConnectionOutage(CoreConnectionOutage outage, int launcherPid)
+    {
+        var (corePid, pidSource) = CorePidProbe.Resolve(_paths, launcherPid);
+        var path = Path.Combine(CreateIncidentDirectory(outage.DetectedAt), "connection.json");
+        var observation = outage.Observation;
+        var metadata = new
+        {
+            firstFailureAt = outage.FirstFailureAt,
+            detectedAt = outage.DetectedAt,
+            port = outage.Port,
+            corePid,
+            pidSource,
+            launcherPid,
+            listeners = ObserveListeners(outage.Port),
+            pingOutcome = observation.Ping.ToString(),
+            failureCategory = outage.FailureCategory,
+            consecutivePingFailures = observation.ConsecutivePingFailures,
+            pingFailuresThreshold = _config.PingFailures,
+            heartbeatExists = observation.Heartbeat.Exists,
+            heartbeatAgeMs = observation.Heartbeat.Age?.TotalMilliseconds,
+            heartbeatStaleAfterMs = _config.HeartbeatStaleAfter.TotalMilliseconds,
+        };
+        File.WriteAllText(path, JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }));
+        Rotate(_paths.IncidentsRoot, _config.IncidentKeep, _log);
+        return path;
+    }
+
+    public static void WriteConnectionRecovery(string path, DateTime recoveredAt)
+    {
+        var metadata = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        metadata["recoveredAt"] = recoveredAt;
+        var temporaryPath = path + ".tmp";
+        File.WriteAllText(temporaryPath, metadata.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temporaryPath, path, overwrite: true);
+    }
+
+    private static object ObserveListeners(int port)
+    {
+        try
+        {
+            var endpoints = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Where(endpoint => endpoint.Port == port)
+                .Select(endpoint => endpoint.ToString())
+                .ToArray();
+            return new { endpoints };
+        }
+        catch (Exception e)
+        {
+            return new { error = e.GetType().Name };
+        }
+    }
+
     /// <summary>壳侧快照（D2 第 5 级）：netstat、线程状态、两份日志尾部、心跳读数。</summary>
     public IncidentStepResult WriteSnapshot(string path, IncidentContext context)
     {

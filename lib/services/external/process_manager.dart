@@ -143,6 +143,7 @@ class AppServerProcessManager implements ExternalProcessHost {
     required String workspace,
     List<String> extraArguments = const <String>[],
     Map<String, String>? environment,
+    Duration? startupBudget,
   }) {
     if (_disposed) {
       throw StateError('App Server 进程管理器（$label）已释放：拒绝重新启动');
@@ -155,6 +156,7 @@ class AppServerProcessManager implements ExternalProcessHost {
       workspace: workspace,
       extraArguments: extraArguments,
       environment: environment,
+      startupBudget: startupBudget,
     );
     _starting = future;
     return future.whenComplete(() {
@@ -257,7 +259,9 @@ class AppServerProcessManager implements ExternalProcessHost {
     required String workspace,
     required List<String> extraArguments,
     required Map<String, String>? environment,
+    required Duration? startupBudget,
   }) async {
+    final elapsed = Stopwatch()..start();
     final CodexExecutable executable;
     try {
       executable = await _locatorFactory().locate();
@@ -308,13 +312,23 @@ class AppServerProcessManager implements ExternalProcessHost {
       );
     }
     _process = process;
+    final configured = Duration(milliseconds: provider.startupTimeoutMs);
+    final remaining = startupBudget == null
+        ? configured
+        : startupBudget - elapsed.elapsed;
     final client = AppServerClient.attach(
       process,
       label: label,
-      startupTimeout: Duration(milliseconds: provider.startupTimeoutMs),
+      startupTimeout: remaining < configured ? remaining : configured,
     );
     _client = client;
     try {
+      if (remaining <= Duration.zero) {
+        throw AppServerTimeoutException(
+          method: 'initialize',
+          timeout: startupBudget ?? configured,
+        );
+      }
       await client.handshake();
       return client;
     } catch (e) {

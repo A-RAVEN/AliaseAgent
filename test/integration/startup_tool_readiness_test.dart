@@ -131,11 +131,12 @@ void main() {
     // ignore: avoid_print
     print('[就绪门槛] 未就绪那一刻的工具清单（${unreadyNames.length} 个）：$unreadyNames');
     expect(state.toolsReady, isFalse, reason: '这一刻就是"未就绪"');
-    // 基础工具、技能工具和生图工具在动态探测前注册到目录。
+    // 基础工具、技能工具和场景资料工具在动态探测前注册到目录。
     for (final local in const [
       'read_file', 'write_file', 'edit_file', 'list_dir',
       'get_current_time', 'glob_file', 'grep_file', 'run_command',
-      'read_spill', 'spawn_subagent', 'load_skill', 'generate_image',
+      'read_spill', 'spawn_subagent', 'load_skill',
+      'prompt_lookup', 'prompt_draft', 'generate_image',
     ]) {
       expect(unreadyNames, contains(local),
           reason: '本地工具 $local 在 await 之前就装好了，未就绪那一刻必须在场');
@@ -145,7 +146,8 @@ void main() {
         reason: 'web_search 是 await 之后才加进清单的 —— 未就绪那一刻不该有');
     expect(unreadyNames, isNot(contains('web_fetch')),
         reason: 'web_fetch 同上');
-    expect(unreadyNames.length, 13, reason: '含 11 个基础工具、技能工具和生图工具');
+    expect(unreadyNames.length, 15,
+        reason: '未就绪目录包含 11 个基础工具、技能工具、生图工具和两个场景资料工具');
 
     // ---- 放行探测，就绪 ----
     gate.complete();

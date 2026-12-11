@@ -14,6 +14,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'desktop_attachment.dart';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -251,7 +252,9 @@ class HeadlessCore {
   static final _setCompactDelivery = Object();
 
   HttpServer? _server;
+  int? _listenPort;
   String? _webRoot;
+  DesktopAttachment? _desktopAttachment;
   CoreInstanceLock? _lock;
   bool _stopped = false;
   ShutdownReport? _lastShutdownReport;
@@ -275,9 +278,9 @@ class HeadlessCore {
 
   /// 实际监听端口（未启动时抛 StateError）。
   int get port {
-    final server = _server;
-    if (server == null) throw StateError('无头核心尚未启动');
-    return server.port;
+    final bound = _listenPort;
+    if (bound == null) throw StateError('无头核心尚未启动');
+    return bound;
   }
 
   /// 回显给用户的回环 URL（OS 实际分配的端口）。
@@ -328,6 +331,7 @@ class HeadlessCore {
   /// 固定端口的全部价值就是地址稳定。裸 `SocketException` 会让壳只能显示一句
   /// 「启动失败」，用户无从下手。
   Future<void> start({int port = 0, String? webRoot, String? healthRoot,
+      bool allowDesktopAttachment = false,
       MobileTunnel Function()? mobileTunnel, Future<bool> Function(Uri,String)? verifyMobileEndpoint}) async {
     if (_server != null) throw StateError('无头核心已经启动');
     _ownedMobile=_createMobile(healthRoot ?? File(configPath).parent.path,mobileTunnel,verifyMobileEndpoint);
@@ -357,13 +361,46 @@ class HeadlessCore {
         '指定另一个端口后重新启动；核心不会静默改用其它端口。',
       );
     }
+    _listenPort = server.port;
+    _listen(server);
+    if (allowDesktopAttachment) {
+      _desktopAttachment = DesktopAttachment.publish(
+          RuntimePaths.current, server.port, configPath, webRoot!);
+    }
+    await _mobile.restore();
+  }
+
+  void _listen(HttpServer server) {
     _server = server;
     server.listen((request) {
       unawaited(_handleHttpRequest(request));
     }, onError: (Object error, StackTrace st) {
       debugPrint('[AliasAgent] 无头核心 HTTP 监听错误：$error\n$st');
+    }, onDone: () {
+      if (!_stopped && identical(_server, server)) {
+        unawaited(_restoreListener(server, port));
+      }
     });
-    await _mobile.restore();
+  }
+
+  // Closing a listening socket leaves upgraded WebSockets alive. Restore only
+  // the listener on its original port, keeping the core and its members intact.
+  Future<void> _restoreListener(HttpServer previous, int boundPort) async {
+    debugPrint('[AliasAgent] 核心本地监听已结束，尝试恢复端口 $boundPort');
+    try {
+      await previous.close();
+      if (_stopped) return;
+      final next = await HttpServer.bind(InternetAddress.loopbackIPv4, boundPort);
+      if (_stopped) {
+        await next.close(force: true);
+        return;
+      }
+      _listen(next);
+      debugPrint('[AliasAgent] 核心本地监听已恢复，端口 $boundPort');
+    } on SocketException catch (error) {
+      debugPrint('[AliasAgent] 核心本地端口 $boundPort 恢复失败：${error.message}。'
+          '请从托盘退出后重新打开应用。');
+    }
   }
 
   /// 停机（可重入）。顺序是**产品语义**，不许调换（design D3 / spec `core.shutdown`）：
@@ -429,6 +466,7 @@ class HeadlessCore {
     // ④ 关服务器。
     final server = _server;
     _server = null;
+    _listenPort = null;
     try {
       await server?.close(force: true);
     } catch (e) {
@@ -453,6 +491,13 @@ class HeadlessCore {
     } catch (e) {
       warnings.add('关闭 MCP 服务器失败：$e');
     }
+    // Remove discovery while this process still owns the data lock.
+    try {
+      _desktopAttachment?.file.deleteSync();
+    } on FileSystemException catch (e) {
+      warnings.add('清理开发版核心连接记录失败：$e');
+    }
+    _desktopAttachment = null;
     // ⑦ 释放单实例锁。
     final lock = _lock;
     _lock = null;
@@ -782,6 +827,8 @@ class HeadlessCore {
         'protocolVersion': kCoreProtocolVersion,
         'sessionListEvents': true,
         'pid': pid,
+        if (_desktopAttachment?.prove(params['desktopChallenge']) case final String proof)
+          'desktopProof': proof,
         if (RuntimePaths.current.launchId != null)
           'launchId': RuntimePaths.current.launchId,
       };
@@ -4036,10 +4083,13 @@ class HeadlessCoreRunner {
       if (enforceDataLock && sidecar is SidecarBridge) {
         stdout.writeln('Sidecar DLL: ${sidecar.libraryPath}');
       }
+      final runtime = RuntimePaths.current;
       await core.start(
         port: port,
         webRoot: webRoot ?? p.join(RuntimePaths.current.programRoot ?? Directory.current.path, 'web', 'dist'),
         healthRoot: healthRoot,
+        allowDesktopAttachment: enforceDataLock && runtime.profile == RuntimeProfile.dev &&
+            runtime.launchId == null && healthRoot == runtime.dataRoot,
       );
       return core;
     } catch (_) {

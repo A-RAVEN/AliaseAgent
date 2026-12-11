@@ -256,6 +256,15 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | 方法 | 参数 | 返回 |
 |---|---|---|
 | `core.ping` | 无 | `{ok, service, protocolVersion, pid, profile, dataRoot, launchId?}` |
+| `scene.list` | 无 | `{scenes: [{id, name}]}` |
+| `scene.create` | `name` | `{scene: {id, name}}` |
+| `prompt.search` | `sceneId` | `{items: [{id, revision, name, summary, tags, kind, sceneId}]}` |
+| `prompt.read` | `sceneId`、`id`、`revision` | `{item: {id, revision, body, …}}` |
+| `prompt.save` | `sceneId`、`name`、`kind`、`summary`、`body` | `{item: {id, revision, …}}` |
+| `prompt.archive` | `sceneId`、`id`、`revision` | `{ok: true}` |
+| `prompt.publish` | `sceneId`、`id`、`revision` | `{item: {id, sceneId, revision, …}}` |
+| `prompt.preview` | `promptComposition?`、系统提示词、可选本次说明与工具 | `{rendered, segments, missingCapabilities}` |
+| `prompt.snapshot` | `sessionId` | `{snapshot: {rendered, segments, …} 或 null}` |
 | `core.shutdown` | 无 | `{ok: true}`。**先回包、再停机**：服务端先把这条响应刷出、关掉这条连接，然后断开客户端、关服务器、销毁 Agent、关数据库、释放单实例锁。任何本机进程（含本机网页）都能调用它关停核心——这是本机回环无鉴权服务的已知边界，见「已知限制」。停机期间若销毁 Agent / 关库出错，告警进停机报告并写日志，进程以非 0 码（3）退出 |
 | `debug.stall` | `{seconds}` | `{ok: true, stalledSeconds}`。**故障注入**：让核心主 isolate 用 `sleep()` 同步阻塞指定秒数（复现「进程活着但事件循环不工作」的现场，用于假死探测与证据阶梯的演练/验收）。seconds 必须是正整数。**只由配置键 `core.debug_hooks=true` 打开**（默认 false，生产不要打开）；未打开时返回可归因 `-32602`（消息点名要开的键），核心行为不受影响。阻塞期间本方法**不会**回包（这正是要复现的现象），响应在阻塞结束后才发出 |
 | `session.list` | 无 | `{sessions: [{id,title,agentType,parentSessionId,createdAt,updatedAt,kind,overrides,reactionsEnabled,maxRounds,workspace}]}`（只含顶层会话，按最近更新倒序）；「kind」 为 「single」 / 「group」，客户端据此分流到聊天屏或组视图；`reactionsEnabled` 组与单会话都写（客户端只对组使用）；`workspace` 是该会话的工作路径设置值（字符串或 null，null = 未设置、用缺省主目录） |

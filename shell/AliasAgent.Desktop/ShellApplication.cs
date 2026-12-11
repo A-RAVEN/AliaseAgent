@@ -43,6 +43,7 @@ internal sealed class ShellApplication : ApplicationContext
     private NotifyIcon? _tray;
     private MainForm? _form;
     private CoreLauncher? _launcher;
+    private Process? _standaloneCore;
 
     /// <summary>
     /// 当前挂着**永久崩溃订阅**的 launcher（任务 6.1b）。重启会新建 launcher，换订前先把
@@ -231,7 +232,16 @@ internal sealed class ShellApplication : ApplicationContext
         try
         {
             command = layout.BuildCommand(profile, _port, launchId, _healthConfig.VmService);
-            CorePortResolver.EnsureAvailable(_port);
+            try
+            {
+                CorePortResolver.EnsureAvailable(_port);
+            }
+            catch (DesktopOptionException)
+            {
+                if (await TryOpenStandaloneAsync(profile, layout, mode)) return;
+                if (_exitRequested) return;
+                throw;
+            }
         }
         catch (Exception e) when (e is DesktopOptionException or DartNotFoundException
                                        or CoreCommandException or System.Net.Sockets.SocketException)
@@ -286,6 +296,7 @@ internal sealed class ShellApplication : ApplicationContext
 
         if (process.HasExited)
         {
+            if (await TryOpenStandaloneAsync(profile, layout, mode)) return;
             var exitCode = process.ExitCode;
             var lastLine = _launcher.LastOutputLine ?? "(无输出)";
             Log($"[shell] 核心在就绪前退出（exit={exitCode}）：{lastLine}");
@@ -333,6 +344,50 @@ internal sealed class ShellApplication : ApplicationContext
         Log("[shell] 启动完成：窗口已显示");
     }
 
+    private async Task<bool> TryOpenStandaloneAsync(RuntimeProfile profile, LaunchLayout layout, StartupMode mode)
+    {
+        var core = await StandaloneCore.FindAsync(profile, layout, _port, Log, _cts.Token);
+        if (core == null) return false;
+        if (_exitRequested) { core.Dispose(); return true; }
+
+        // Only a launcher we created can ever receive shutdown or enter a Job.
+        await StopCoreAndReleaseJobAsync("切换至独立核心");
+        await StopHealthMonitoringAsync();
+        if (_exitRequested) { core.Dispose(); return true; }
+        _standaloneCore = core;
+        CreateTray();
+        if (_state.State != ShellState.WaitingReady)
+        {
+            _state.Transition(ShellEvent.StartCoreRequested);
+            _state.Transition(ShellEvent.CoreProcessStarted);
+        }
+        Log($"[shell] 已验证开发版独立核心 pid={core.Id}，退出桌面窗口时保留核心");
+        if (await ShowWindowAfterReadyAsync(null, showWindow: true, mode) &&
+            !_exitRequested && ReferenceEquals(core, _standaloneCore))
+        {
+            core.Exited += OnStandaloneExited;
+            core.EnableRaisingEvents = true;
+            StartSecondInstanceWatcher();
+        }
+        return true;
+    }
+
+    private void OnStandaloneExited(object? sender, EventArgs args) => _uiMarshaller.Post(() =>
+    {
+        if (_exitRequested || _standaloneCore == null || !ReferenceEquals(sender, _standaloneCore)) return;
+        var code = _standaloneCore.ExitCode;
+        DetachStandalone();
+        HandleCoreCrashed(code);
+    });
+
+    private void DetachStandalone()
+    {
+        if (_standaloneCore == null) return;
+        _standaloneCore.Exited -= OnStandaloneExited;
+        _standaloneCore.Dispose();
+        _standaloneCore = null;
+    }
+
     /// <summary>
     /// 核心已就绪之后的真实接线（启动与重启共用；任务 6.1c / 6.1d）。
     ///
@@ -349,7 +404,7 @@ internal sealed class ShellApplication : ApplicationContext
     /// 两种情况下调用方都不许继续写 pid / 开监听。
     /// </summary>
     private async Task<bool> ShowWindowAfterReadyAsync(
-        CoreLauncher launcher,
+        CoreLauncher? launcher,
         bool showWindow,
         StartupMode mode)
     {
@@ -390,6 +445,7 @@ internal sealed class ShellApplication : ApplicationContext
         }
 
         MainForm = _form;
+        _form!.Text = _standaloneCore == null ? "AliasAgent" : "AliasAgent · 已连接独立核心";
         if (showWindow)
         {
             _form!.Show();
@@ -403,7 +459,7 @@ internal sealed class ShellApplication : ApplicationContext
 
         // 运行态：窗口已就绪，把「核心非预期退出」永久接到 UI 线程的崩溃处理（任务 6.1b）。
         // 就绪阶段的退出监听已结束；从这一刻起核心退出进入运行期崩溃处理。
-        AttachCoreCrashHandler(launcher);
+        if (launcher != null) AttachCoreCrashHandler(launcher);
 
         // 6.1c：窗口显示后必须刷新托盘菜单。最后一次刷新停在 `CoreProcessStarted`
         // （`WaitingReady` 态只有「退出」），不补这一次，启动完成后的右键菜单就会缺
@@ -412,7 +468,7 @@ internal sealed class ShellApplication : ApplicationContext
 
         // 8.x：核心已就绪 ⇒ 开始双信号监控（只在第一次启动时接线；重启后复用同一个
         // watchdog 与循环 —— 循环读的是「当前 launcher」，重启不需要重建监控）。
-        StartHealthMonitoring();
+        if (launcher != null) StartHealthMonitoring();
         return true;
     }
 
@@ -436,6 +492,8 @@ internal sealed class ShellApplication : ApplicationContext
 
         _watchdog = new CoreHealthWatchdog(_healthConfig, Log);
         var ping = new CorePingClient(Log, () => _launcher?.Command.LaunchId);
+        var recorder = new IncidentRecorder(_healthPaths, _healthConfig, Log);
+        string? connectionIncidentPath = null;
         var loop = new CoreHealthWatchdogLoop(
             _healthConfig,
             _watchdog,
@@ -443,7 +501,41 @@ internal sealed class ShellApplication : ApplicationContext
             () => HeartbeatReading.FromFile(_healthPaths.HeartbeatPath),
             () => _launcher?.Process is { HasExited: false },
             Log,
-            coreStartedAt: () => _coreStartedAt);
+            coreStartedAt: () => _coreStartedAt,
+            onConnectionOutage: outage =>
+            {
+                Log($"[shell] 本地核心连接异常：firstFailureAt={outage.FirstFailureAt:O} " +
+                    $"port={outage.Port} {outage.Observation.Describe()}");
+                try
+                {
+                    connectionIncidentPath = recorder.WriteConnectionOutage(outage, _launcher?.Process?.Id ?? -1);
+                    Log($"[shell] 本地核心连接现场：{connectionIncidentPath}");
+                }
+                catch (Exception e)
+                {
+                    Log($"[shell] 本地核心连接现场写入失败：{e.GetType().Name}");
+                }
+
+                var location = connectionIncidentPath ?? _healthPaths.ShellLogPath;
+                ShowBalloon("本地核心连接异常",
+                    $"请右键托盘图标选择「退出」，再打开同一版本的 AliasAgent。日志：{location}",
+                    ToolTipIcon.Warning);
+            },
+            onConnectionRecovered: recoveredAt =>
+            {
+                var path = connectionIncidentPath;
+                connectionIncidentPath = null;
+                Log($"[shell] 本地核心连接已恢复：recoveredAt={recoveredAt:O}");
+                if (path == null) return;
+                try
+                {
+                    IncidentRecorder.WriteConnectionRecovery(path, recoveredAt);
+                }
+                catch (Exception e)
+                {
+                    Log($"[shell] 本地核心连接恢复时刻写入失败：{e.GetType().Name}");
+                }
+            });
         _supervisor = new CoreHealthSupervisor(
             _healthConfig,
             _healthPaths,
@@ -658,6 +750,7 @@ internal sealed class ShellApplication : ApplicationContext
             ShellState.StartingCore => "AliasAgent 正在启动核心",
             ShellState.WaitingReady => "AliasAgent 正在等待核心就绪",
             ShellState.CoreCrashed => "AliasAgent（核心已退出）",
+            _ when _standaloneCore != null => "AliasAgent · 已连接独立核心",
             _ => "AliasAgent",
         };
     }
@@ -730,7 +823,11 @@ internal sealed class ShellApplication : ApplicationContext
                     {
                         // 监听线程 → 消息循环起来之后捕获的 UI 上下文 → OnOpenWindowRequested。
                         // 未捕获时 Post 返回 false 并写日志（不静默丢；6.2(g) 的教训）。
-                        if (!_uiMarshaller.Post(OnOpenWindowRequested))
+                        if (!_uiMarshaller.Post(() =>
+                        {
+                            if (_profile?.Name == "dev" && _state.State == ShellState.CoreCrashed) _ = RestartCoreAsync();
+                            else OnOpenWindowRequested();
+                        }))
                         {
                             Log("[shell] 第二实例的打开请求没有投递到 UI 线程（见上一条日志）");
                         }
@@ -859,9 +956,11 @@ internal sealed class ShellApplication : ApplicationContext
         _state.Transition(ShellEvent.ExitRequested);
         RefreshTrayMenu();
         _cts.Cancel();
+        var wasAttached = _standaloneCore != null;
+        DetachStandalone();
         // 先停监控再礼停核心：否则「我们自己让核心停」会被双信号读成假死。
         await StopHealthMonitoringAsync().ConfigureAwait(true);
-        Log("[shell] 用户要求退出：先礼停核心");
+        Log(wasAttached ? "[shell] 桌面壳退出，保留独立运行的核心" : "[shell] 用户要求退出：先礼停核心");
 
         if (_launcher != null)
         {
@@ -1046,6 +1145,7 @@ internal sealed class ShellApplication : ApplicationContext
     /// </summary>
     private async Task<CoreStopReport?> StopCoreAndReleaseJobAsync(string context)
     {
+        DetachStandalone();
         var launcher = _launcher;
         _launcher = null;
         CoreStopReport? report = null;

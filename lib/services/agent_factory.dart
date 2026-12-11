@@ -12,6 +12,7 @@ import 'agent_registry.dart';
 import 'agent_type_registry.dart';
 import 'app_tool_executor.dart';
 import 'image_generation_tool.dart';
+import 'prompt_library_tools.dart';
 import 'compaction/guard_anchors.dart';
 import 'compaction/model_summary_provider.dart';
 import 'compaction/seam_selector.dart';
@@ -522,6 +523,7 @@ class AgentFactory {
       imageTool: toolNames.contains('generate_image')
           ? ImageGenerationTool.forAgent(session.id, member?.id, template, messageRepo, configPath:configPath)
           : null,
+      promptContext: PromptToolContext(session.id, member?.id, toolNames),
       sidecar: sidecar,
       handle: label,
       commandTimeoutMs: template.commandTimeoutMs,

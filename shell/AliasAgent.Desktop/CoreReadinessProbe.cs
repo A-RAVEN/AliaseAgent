@@ -108,7 +108,13 @@ public sealed class CoreReadinessProbe
          id.ValueKind == JsonValueKind.String &&
          string.Equals(id.GetString(), expectedLaunchId, StringComparison.Ordinal));
 
-    private async Task<AttemptOutcome> AttemptOnceAsync(int port, int timeoutMs, CancellationToken cancellationToken)
+    internal async Task<bool> VerifyAttachmentAsync(int port, string challenge,
+        Func<JsonElement, bool> verify, CancellationToken cancellationToken) =>
+        await AttemptOnceAsync(port, PerAttemptTimeoutMs, cancellationToken, challenge, verify)
+            .ConfigureAwait(false) == AttemptOutcome.Ready;
+
+    private async Task<AttemptOutcome> AttemptOnceAsync(int port, int timeoutMs, CancellationToken cancellationToken,
+        string? challenge = null, Func<JsonElement, bool>? verify = null)
     {
         using var socket = new ClientWebSocket();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -117,7 +123,8 @@ public sealed class CoreReadinessProbe
         {
             await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}{WebSocketPath}"), timeoutCts.Token)
                 .ConfigureAwait(false);
-            var request = $"{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{PingMethod}\",\"params\":{{}}}}";
+            var parameters = challenge == null ? "{}" : JsonSerializer.Serialize(new { desktopChallenge = challenge });
+            var request = $"{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{PingMethod}\",\"params\":{parameters}}}";
             await socket.SendAsync(Encoding.UTF8.GetBytes(request), WebSocketMessageType.Text, true,
                 timeoutCts.Token).ConfigureAwait(false);
 
@@ -128,6 +135,7 @@ public sealed class CoreReadinessProbe
             {
                 result = await socket.ReceiveAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
                 if (result.MessageType == WebSocketMessageType.Close) return AttemptOutcome.NotReady;
+                if (messageStream.Length + result.Count > 65536) return AttemptOutcome.NotReady;
                 messageStream.Write(buffer, 0, result.Count);
             } while (!result.EndOfMessage);
 
@@ -145,6 +153,8 @@ public sealed class CoreReadinessProbe
                 payload.TryGetProperty("ok", out var ok) &&
                 ok.ValueKind == JsonValueKind.True)
             {
+                if (verify != null)
+                    return verify(payload) ? AttemptOutcome.Ready : AttemptOutcome.WrongCore;
                 if (MatchesLaunch(payload, _expectedLaunchId)) return AttemptOutcome.Ready;
                 _log($"[shell] 端口 {port} 已由其他核心占用，拒绝连接。");
                 return AttemptOutcome.WrongCore;

@@ -22,6 +22,7 @@ import 'agent_runner.dart';
 import 'api_message_builder.dart';
 import 'app_tool_executor.dart';
 import 'image_generation_tool.dart';
+import 'prompt_library_tools.dart';
 import 'compaction/compaction_plan.dart';
 import 'compaction/guard_anchors.dart';
 import 'compaction/request_budget.dart';
@@ -2894,6 +2895,7 @@ class Agent implements AgentRunner {
     imageTool: config.tools.contains('generate_image')
         ? ImageGenerationTool.forAgent(sessionId, member?.memberId, template, messageRepo,configPath:imageConfigPath)
         : null,
+    promptContext: PromptToolContext(sessionId, member?.memberId, config.tools),
     sidecar: sidecar,
     handle: handle,
     commandTimeoutMs: config.commandTimeoutMs,

@@ -168,12 +168,46 @@
 - **追加立项（2026-11-11 用户拍板，反转 2026-11-06「输入补全弹菜单不在首版」）**：斜杠技能名 Tab 补全，change `slash-command-completion` —— **已实现并归档（2026-11-12，提交 `3e5ec1c`）**。
 - **同批已机制化（2026-11-10，change `model-truth-from-gateway` 已归档）**：模型上下文窗口与缺省思考强度以 magpie 网关目录为事实源；首启向导探测门；脏模型名可见；推理强度每轮重解析（改完下一条消息生效）。
 
-### [ ] MCP 客户端接入 —— 候选，独立
+### [x] MCP 客户端接入 —— **已完成并归档**：`openspec/changes/archive/2026-11-28-add-mcp-client`（37/37）。主 spec `mcp-client` 新建（带 `## Purpose`），`agent-runtime` / `startup-tool-readiness` / `web-core-shim` / `user-documentation` 四份 delta 已同步，`openspec validate --specs` 67 → 68 passed；用户文档 `Docs/user-guide/mcp.md`，协议事实源 `Docs/MCPDoc.md`。原条目保留作历史。
 
 - 由 AliasAgent 作为客户端发现外部工具并转成现有工具定义；不要求模型服务支持服务端工具，也不是子 agent 的前置。
+
+### [ ] agent 自助注册 MCP —— 已立项待做：change `add-agent-mcp-registration`（2026-11-29）
+
+- 方向（用户提出）：agent 自己注册/注销 MCP 服务器，免得用户手编 config.json，注册完立刻生效。热生效机制已就位（`McpManager.applyConfig` 差量重连 + 装配每轮现读），只缺写入口与工具面。
+- 形态：`mcp_register` / `mcp_unregister` / `mcp_list` 三薄工具（进基础清单，描述含「改持久配置 / 无沙箱无审批」告知）+ 唯一写路径（校验先于写盘 → 写回 → applyConfig → await 发现）+ 结果三分支（校验失败不写盘 / connected 带工具清单 / failed 保留条目）+ RPC `mcp.register` / `mcp.unregister`（与工具共用实现）。
+- 信任定性与 `run_command` 同级（零审批全权限）；即时生效 = 下一次装配带新工具（当前在途请求不变）。
+- spec delta 全落 `mcp-client`（ADDED×4）；测试：test/unit + test/integration（fake_mcp_server 夹具）+ integration_test live + 文档守卫。方向见 `Docs/RoadMap.md` 三节；实现待发话 apply。
+
+### [ ] 持久群主（路由走群主自己的成员实例）—— 已立项待做：change `persistent-group-owner`（2026-12-02 用户拍板，优先级高于 add-external-harness-agent）
+
+- 方向：重做 group-smart-routing 的核心决策——路由从「借群主模板配置的无状态裸调用（成员名单+最近5条公开行，无记忆）」改为**群主自己的成员实例跑私有路由轮**，结构化输出走 `group_route` 工具（镜像 `group_react` 机制），无状态路由器（`group_router.dart` 裸调用路径）退役。
+- 关键决策（2026-12-02 用户确认的设计骨架）：路由轮私有（不进公开时间线）、`routingDecisions` 归因保留；路由轮只暴露 `group_route` 一个工具；不占 `maxRounds` 但占群主自己的上下文；mention 强制首轮优先于路由收窄；群主失败沿用可见兜底全员；群主未指定 = 全员反应现状。
+- 连锁收益：本 change 落地后「外部成员不能当群主」的前提消失（外部群主用自己的 harness thread 跑路由轮，`group_route` 经 external change 的 MCP 桥暴露）。
+- 风险：群主上下文增长变快（每条触发消息多一轮），压缩机制兜底，文档如实写。
+- **已立项**：change `persistent-group-owner` 工件生成中；实现待用户发话 apply。
+
+### [ ] 外部 harness agent 种类（首接 Codex，后续 Gemini；Claude 暂不考虑）—— 已立项待做：change `add-external-harness-agent`（2026-11-30 explore 定方向；2026-12-02 用户两次修订：决策① native-thread + provider 抽象；**排在 persistent-group-owner 之后**）
+
+- 方向：走各家官方路径把外部 harness 包成 AliasAgent 的 agent 种类，可单聊可进群聊。**首接 Codex**（App Server / `codex exec --json` / config.toml `[mcp_servers]`）；**后续考虑 Gemini CLI**（`gemini -p --output-format json` / ACP / `mcpServers`，个人 Google 免费额度对群聊最友好）；**Claude Code 暂不考虑**（2026-11-30 用户明确）。设计按通用种类做：一个执行路径（支持 full-view / native-thread 两种上下文模式）+ 每家薄适配器声明用哪种，不做 Codex 专用。先例：magpie 驱动 claude 二进制 + MCP 桥；DSH subagent external 模式。
+- 关键决策（① 于 2026-12-02 用户修订，②③ 各家通用）：① **Codex 走 native-thread 增量特例**——用它的持久 thread（2026-12-02 核官方文档：`codex exec` 默认把 rollout 落盘 `~/.codex/sessions`、`--json` 首事件 `thread.started` 带 thread_id、`codex exec resume <SESSION_ID>` 续跑复用工作目录/沙箱、SDK `resumeThread` 可从磁盘重建），AliasAgent 每轮只发增量（单聊=新消息；群=成员 lastReactedSeq 以来的新公共行+@我），逐成员投影照常过滤（隐私不失守），压缩主权让渡给 Codex 自己的 auto-compact；② `group_react` 走内置 MCP server 桥（结构化 PASS 保留，台账 #29）③ 工具用外部自带、工作目录对齐、事件翻译成 private-to-author 行、取消 = 杀进程。
+- 人格注入（2026-12-02 核官方 config-reference）：`developer_instructions` 配置键（"Additional developer instructions injected into the session"），每次调用经 `-c` / SDK `config:{}` 现传——指令信封非会话历史，推断 compact 压不掉（resume 时是否需每轮重传待实测）；`model_instructions_file` 可整体替换内置指令；AGENTS.md 为工作区级持久指令。
+- 集成路径倾向 App Server（2026-12-02 核官方 app-server 文档）：长驻 JSON-RPC、thread 一等对象——`thread/resume` / `thread/fork` / `thread/revert`（可收回已发出的轮）/ `thread/inject_items`（不开轮直接向模型可见历史注入条目）/ 分页历史；exec+resume 优势只剩无长驻进程、崩了好恢复。
+- 代价与让渡：每轮仍是一次外部进程/调用启动（延迟高于原生成员），增量投喂 + 前缀稳定吃 prompt caching 后 token 成本接近原生、不再是「每轮全量视图」；压缩主权让渡（我们的层级摘要/占用环不适用，`turn.completed` 带 usage 可显示每轮用量）；可观察性改道 rollout JSONL（落盘可读、Codex 格式）；缓解=外部成员默认 mention-only。
+- 待解设计问题：thread_id 持久化（单聊 sessions / 群成员各一份 `external_thread_id`）；thread 丢失恢复（开新 thread + bootstrap 消息带近期上下文/摘要）；杀进程留半个 turn 在 rollout 里的 resume 行为待实测；同成员 resume 不可并发（现有执行器串行天然满足）。
+- 配置形态（2026-12-02 用户拍板，推翻 11-30 的「新 agent 种类（非 provider）」）：**Codex 抽象成一种特殊 provider**——provider 条目加判别 kind，用户用它创建 agent 模板；模型选项走 `model/list` RPC（回退 `~/.codex/models_cache.json`），推理强度档位按所选模型的 `supportedReasoningEfforts`（两者均已从本机 schema 核实）；多个 Codex 条目结构不拒绝、v1 按单个 provider 走（无设计用途，2026-12-02 用户确认）。集成路径已定 App Server（每成员一进程）；本机 MSIX 版 CLI 实测可用（`OpenAI.Codex_2p2nqsd0c76g0` 包内 `codex.exe`，0.171.0-alpha.13.2），命令走自动发现链（PATH→MSIX→npm→shim）。
+- 开放问题（余项）：Gemini 走哪种上下文模式、事件翻译保真、速率限制、auth/CODEX_HOME 复用等 live 待实测项（完整清单见 change design）。协同：`add-background-command-jobs`（进程管理）、`add-agent-mcp-registration`（MCP 桥）。方向见 `Docs/RoadMap.md` 三节；**已立项**：change `add-external-harness-agent` 完整工件已出（validate --strict 通过），实现待用户发话 apply。
+
 ### [x] 模板工具库与按职能选配 —— 2026-12-06 开发版验收通过
 
 桌面模板页与管理 CLI 共用职能分组，新建网关与 Codex 模板按执行方式推荐应用工具。[提案与验收范围](openspec/changes/archive/2026-12-06-add-template-tool-library/proposal.md)
+
+### [ ] 在应用内弹窗中新建和编辑 Agent 模板
+
+当前表单在列表页内展开，滚到工具库时容易看不清正在编辑哪个角色。「添加模板」和「编辑」共用一个大弹窗，沿用现有字段和工具分组。
+
+- 表单独立滚动。滚到工具库底部时，顶部仍显示「新建模板」或「编辑模板 · 角色名」，底部仍可点「取消」「保存」。
+- 有未保存修改时，按 Esc 或点关闭先确认是否放弃。编辑结束后恢复列表滚动位置和焦点；新建保存成功后定位到新模板。
 
 ### [x] Agent 友好 CLI（外部 agent 当管家）—— 2026-12-06 完成模板、单聊和群聊验收
 
@@ -181,6 +215,26 @@
 - 关键事实（已核代码）：`agent.send` 响应阻塞到整轮结束、返回 `{status, finalText, error, metering}`，CLI 不需要事件订阅（`--follow` 留后续）；`config.save` 全量替换语义，外部管家必须 get→合并→save。
 - 实现见 `add-agent-management-cli`。Windows 的 `scripts/aliasagent.cmd` 可按环境调用核心，独立创建、修改与派生模板，再用同一批模板进入单聊和群聊。[使用指南与两份可运行示例](Docs/user-guide/agent-management-cli.md)
 
+### [ ] 群聊并行反应（事件驱动·无屏障）—— 候选，独立（2026-11-28 explore 定方向，用户拍板）
+
+- 方向：群聊反应链改无屏障独立反应——成员空闲即起跑、并行干活，慢成员（长任务）只占用自己不挡别人。投递 queue（轮初快照，同伴回复下次装配 / catch-up 看到）；收敛 quiescent（无人运行 + 无未反应新消息）；预算闸新不闸旧（耗尽只停新反应，在途跑完，长任务不被自动取消）；react-to-latest（lastReactedSeq，无触发风暴）；显式 cancel 才停在途。曾提的「轮末屏障」作废（会令慢成员挡所有人下一轮）。
+- 硬不变量：自动收敛只 drain 在途绝不取消；group.send 永不 busy、每组单吸收式执行器（台账 #27/#28）。
+- 执行器改事件驱动（启动空闲成员 → 完成即重规划 → 预算闸新 → quiescent）；每成员轮机制（assembleMemberView / send / group_react）不变。spec delta：SHALL NOT 并行反转、串行可见性 → 跨轮 / catch-up、轮末 trigger / round_cap / all_passed → 最新刺激 / 反应预算 / quiescent、runningMemberId 复数、失败 / 取消口径。
+- 待敲定（倾向）：失败隔离 vs 中止整链、强制成员保序与否、共享工作区写锁（读并行写排队）、并发上限默认、每组 parallel 开关（沿用 reactionsEnabled 迁移）。
+- 前置均已归档；正是 GUI web 化节留待后续的「并行反应 / 自动编排」。方向与理由见 `Docs/RoadMap.md` 三节；确定要做时单独立项（含 user-guide 与单元 / 集成 / live 测试）。
+
+### [ ] 旧聊天工具卡归属修复 —— 已立项待做：change `fix-history-tool-card-attribution`（2026-11-29）
+
+- 缺陷（用户实测，根因与复现见 `Docs/known-bugs.md`「web 聊天屏：长会话上翻加载时工具卡归属随分页漂移」）：长会话上翻时聚合轮工具卡「6→0」跳动、看起来被重置只剩一两条；工具总数守恒非真丢。
+- 修法（change design D1）：轮次对齐的分页加载（前端 `web/src/App.tsx` / `web/src/chat/paging.ts`，轮次不切页）；现有全局去重对完整轮次即正确，不改后端与去重算法。spec delta：`web-chat-screen` 分页加载 + 渲染一致两条。
+- 测试：vitest（轮次对齐 + 归属稳定 + 单消息轮）、`test/integration/web_core_rpc_test.dart`（长轮次跨页数据完整）、puppeteer 长会话上翻真实渲染。方向与理由见 `Docs/RoadMap.md` 三节；实现待用户发话 apply。
+
+### [ ] 命令行 grace 转后台 + job + 完成通知 —— 已立项待做：change `add-background-command-jobs`（2026-11-29）
+
+- 方向（用户拍板）：`run_command` grace 到点转后台不杀（快命令同步秒回、长命令成 job 继续跑、grace 内流式输出）；grace 归全局总控 `command.grace_ms`（agent 不传 `timeout_ms`）；job 完成通知触发 agent 主动回报。DSH pwsh 已验证此机制。
+- 范围：C++ 异步 subprocess + per-context job 登记处（job object 避孤儿）+ 流式 spill；`job_output`/`job_kill`/`job_list` 工具；完成通知（job-settled 署名）触发轮（空闲→新轮 / 在跑→排队 / 吸收排序 / 防循环）；独立通用设置面 grace 旋钮（不动「恰好两项」菜单）。
+- 待用户定：grace 默认值（「几秒」）与范围、grace UI 宿主、写竞争取写锁还是串行。
+- spec：command-tool 改 + background-jobs 新 + tool-output-spill / agent-runtime / web-management-ui 改。测试：sidecar/test + test/unit + test/integration + integration_test live + web vitest/puppeteer。方向见 `Docs/RoadMap.md` 三节；实现待发话 apply。
 
 ### [ ] GUI web 化（路线 C）—— 核心 shim/聊天屏/管理界面已归档，余规模优化/TS 迁移/原生壳
 
@@ -197,8 +251,7 @@
   - [x] 群聊界面微信化 change `group-chat-layout`（2026-11-23 立项，2026-11-24 归档）：会话列表抬到应用层常驻（群/单聊混排）+ 群聊作为普通会话只换主区 + 成员名单右置 + `[群聊 | 成员视图]` 双标签（成员视图独立：选择器+私有行+真实上下文+占用环）+ 窄屏成员抽屉 + 删除底部私有分栏。返工 R.1~R.17：单聊加载错误出口 / 群加载代次入口 / 重载保留已加载内容 / 抽屉跨断点 / main 地标 / 成员按钮只在群聊标签 / 换群不重放旧链提示 / 滚动存档 / 删除关面板 / 测试质量 / 群上下文跨核心重启存活（`ensureGroupContext` 按需重注册；自定义工作区不持久化、重启回落缺省为已知限制）/ `group.chain` 失败可归因（error 字段 + `group-chain-error`）。**已完成**：43/43 + 主循环复核（web 115+20+39、flutter 1192、变异独立红、真核心老群重启后反应正常、隔离核心 reactions 脚本 exit 0 + 成员视图视觉验收）；提交 `0132c5f`；agent-group-chat / web-chat-screen delta 同步。
   - [x] 群聊观感精修 change `chat-bubbles-avatars`（2026-11-24 用户确认 SVG 样式稿立项，当日归档）：① 头像（模板 + 用户，默认 GitHub 式 identicon 哈希 5×5 对称图案 + 可选上传覆盖）② 聊天气泡（用户靠右 / 成员靠左带头像名字，单聊群聊一致）③ 右侧成员卡片重设计（头像 + 工作状态徽标 + 占用环只画环悬停看详情 + 齿轮 ⚙ 收纳，隐藏工具长列表）。**已完成**：41/41 + 主循环复核（web 137+24+40、flutter 1222、identicon 变异独立红、四图视觉验收、design_audit）；提交 `5750c83`；6 份 delta（agent-config/agent-template-management/agent-group-chat/web-chat-screen/web-management-ui/context-occupancy-ring）同步。
   - [x] Windows 桌面壳 change `windows-desktop-shell`（2026-11-24 用户拍板方向 B 立项，2026-11-25 归档）：WebView2 独立窗口 + 系统托盘后台运行（关窗隐藏到托盘、托盘菜单「打开窗口/退出」、双击重开、退出停核心子进程）+ 固定端口（`core.port` / `--port` 覆盖，壳拒绝 `--port 0`）+ 核心子进程管理（就绪探测 / 崩溃可归因 / 仅显式重启）+ 单实例（第二次双击唤起已有窗口）+ `--selftest` 无窗口自检。解决「每次开界面都要助手手动开网页」痛点。**已完成**：43/43 任务（含 6.1a–e 五条返工）；归档于 `openspec/changes/archive/2026-11-25-windows-desktop-shell`；主 spec `desktop-shell` 新建（带 `## Purpose`），`web-core-shim`（MODIFIED+ADDED）与 `desktop-build`（ADDED）已同步，`openspec validate --specs` 66 → 67 passed。壳选型 C# WinForms+WebView2+NotifyIcon（net10.0-windows，自包含发布 `scripts/build_desktop_shell.ps1`）；是路线 C 轻量原生壳（Tauri 正式壳留后续）。
-  - [ ] 输入区/侧栏小 UI 精修（攒批，2026-11-25 用户提出「这个修改太小，多攒几个一起修比较划算」）：① 单聊模板选择器从侧栏页脚挪到输入框边上（`web/src/components/Composer.tsx`），样式对齐群聊「发言人」选择器（`GroupView` 的 `speaker-select`：label + `h-7` 小下拉），让单聊/群聊输入框旁都有一个下拉、GUI 手感一致；② 侧栏页脚（`SessionList` 页脚 `template-select`）的模板选择器整个去掉——群聊里它只 `disabled` 不隐藏仍是 clutter（用户实测指出），单聊挪走后页脚只剩设置菜单 + 用户头像块；③ 切换失败「阶段+候选名」提示（`switch-failure`）跟着挪到输入区附近。碰 `web-chat-screen`（Composer）/ `group-chat-layout` / `web-management-ui`（侧栏页脚）spec。待攒够几个小修改一起立 change，不单独提案。
-  - [ ] 程序图标（2026-11-26 用户提出「AliasAgent 还缺个程序图标，帮我设计一个」）：现状三处都没有自己的标识——Flutter 应用 `windows/runner/resources/app_icon.ico` 实读是 **Flutter 默认 logo**；桌面壳托盘/窗口用 `SystemIcons.Application` 系统默认（`desktop-shell` design D4 明写首版不做美术资源）；web `index.html` 无 favicon。设计方向（2026-11-27 用户拍板：参考头像 identicon 算法对「Alias Agent」哈希）：复用 `web/src/avatars/identicon.ts`（FNV-1a 32 → 低 15 位定 5×5 镜像网格 → `(h>>>0)%3` 取 `avatarTints` 色），种子取 `'Alias Agent'` → 哈希 `0x4411BCF6`、colorIndex 0 = `#38BDF8`（恰为产品强调色）、网格 `.###./.###./##.##/.###./##.##`。主循环已算出 SVG 草稿（透明底，与头像同口径）与深色圆角底（`#0F172A`）应用图标效果，16px 托盘到 256px 均清晰。产出 SVG 源 + 多尺寸 `.ico`（16/32/48/256）；集成点：壳 exe `ApplicationIcon`、`NotifyIcon.Icon`、`MainForm.Icon`、web favicon、Flutter `app_icon.ico` 替换。与上条输入区/侧栏精修攒批一起立 change（或独立小 change）。
+  - [x] 输入区/侧栏小 UI 精修 + 程序图标 change `gui-polish-batch`（2026-11-25 / 2026-11-26 攒批立项，2026-11-29 归档）：① 单聊模板选择器从会话侧栏页脚挪到单聊输入区（label + `h-7` 小下拉，与群聊「发言人」下拉同形态），侧栏页脚只剩全局设置菜单 + 用户头像块，切换失败「阶段 + 候选名」提示跟着进输入区；② 品牌程序图标 = `identicon('Alias Agent')`（哈希 `0x4411BCF6`、colorIndex 0、网格 `.###./.###./##.##/.###./##.##`、深色底 `#0F172A`），零依赖生成脚本产出 SVG + 16/32/48/256 PNG + 32bpp BMP 帧 ICO，壳 exe `ApplicationIcon` / 窗口 / 托盘、Flutter `app_icon.ico`、web favicon 全部换成产品图案。**已完成**：27/27 任务；归档于 `openspec/changes/archive/2026-11-29-gui-polish-batch`；四份 delta 已同步（`web-chat-screen` ADDED×2 + MODIFIED、`web-management-ui` MODIFIED、`agent-group-chat` ADDED、`desktop-shell` ADDED），`openspec validate --specs` 68 → 68 passed。
   - [x] 全局设置菜单 change `global-settings-menu`（2026-11-25 立项，2026-11-28 归档）：把 web 管理入口收归**左栏底部唯一入口**——「设置」按钮点击在按钮上方浮出圆角菜单，**恰好两项**「Provider 配置 / 模板配置」，复用既有 `ProvidersPage` / `TemplatesPage` 与 `App.panel`，不新建管理屏、不加第三项；**BREAKING（界面入口变更）**撤掉单聊头部 `open-providers` / `open-templates` 两个按钮（单一入口），群视图与空选中都可达（修复群视图无管理入口）。**已完成**：15/15 任务（含群聊 e2e 新增用例、4 处旧入口改走新 helper、两份文档守卫锚点换新口径）；归档于 `openspec/changes/archive/2026-11-28-global-settings-menu`；主 spec `web-management-ui`（ADDED「全局设置菜单（左栏底部唯一管理入口）」+ MODIFIED「管理屏视觉验收」）与 `web-chat-screen`（ADDED「单聊头部不承载管理入口」）delta 已同步，`openspec validate --specs` 67 → 67 passed。
   - [x] 工作路径 change `custom-workspace`（2026-11-27 立项，2026-11-28 归档）：工作路径变成单聊 / 群可见可切——`sessions.workspace`（schema v11→v12，只 `ADD COLUMN`、不回填）+ `session.create` 可选 `workspace` + `session.setWorkspace` / `group.setWorkspace` / `workspace.listDirs` + 每轮系统提示词注入当前工作区（切换下一轮生效）+ 群切换传播到全部在册成员实例（成员轮开始对齐）+ web 单聊头部标题旁与群视图右栏顶部「群工作路径」栏；配套修 `SidecarBridge.ensureContext` 设置工作区失败被静默吞掉（不留 allow-all 空工作区上下文）。返工 12.1~12.13：12.1~12.9 把「手输路径」改成应用内文件夹选择对话框（目录由核心 `workspace.listDirs` 提供，浏览器拿不到本机绝对路径）；12.10 框被 30+ 子目录撑到满屏 → 70dvh；12.11 加「此电脑」虚拟根 `@drives` 支持跨盘；12.12 框高由 max-height 改固定高度（换目录不跳变）；12.13 按用户明令加回可编辑路径地址栏并与显示文件夹双向同步。**已完成**：47/47 任务（含真模型 live 注入 / 切换与两张截图视觉验收）；归档于 `openspec/changes/archive/2026-11-28-custom-workspace`；6 份 delta（`session-persistence` / `web-core-shim` / `agent-group-chat` / `agent-runtime` / `web-chat-screen` / `user-documentation`）已同步，`openspec validate --specs` 67 → 67 passed。
   - [ ] 规模优化（`agent-group-chat` 前置已落地一部分：成员视图按需装配 + 解析缓存随驻留视图淘汰）：单会话 `Agent.restore` / `_history` 发送/创建路径仍全量载入历史并常驻属现状，待后续定边界。
@@ -280,7 +333,7 @@
 
 **⚠️ round-10 更正（12.26(15)）**：本条原先写「仍未实现，需先 spike」「尚处 PARTIAL / 需 spike」「下一步：先跑聚焦验证…再开 change 立项」——**均已过期**。该 change 已立项并落地、现已归档（`openspec/changes/archive/2026-09-13-add-browser-tool/`，含 `.openspec.yaml` + proposal/design/specs/tasks；`scripts/browser_worker.py`、`sidecar/src/browser.cpp` 均已实现）。**12.34 在归档前已勾**（2026-10-25 核：该 tasks.md 里 `- [x] 12.34`）；**12.1 已按用户裁定结案（口径是「未复现」，不是「已修复」）**；12.30 / 12.33 已完成。剩下的只有 **live 真实桌面验证**这一条活的待办，见下面「add-browser-tool live 真实桌面验证未通过」。（**⚠️ 更正历史：round-12 / round-13 写的「12.1 与 12.30」、以及「剩余未完成项只有 12.34」都已过期 —— 以归档 tasks.md 的 checklist 为准。**）
 
-**决策**：选 **外置浏览器窗口**（路线甲），非内嵌。内嵌（WebView2）是**另一条独立替代路线**，暂缓，不是“增强”。
+**决策**：选 **外置浏览器窗口**（路线甲），非内嵌。内嵌（WebView2）是**另一条独立替代路线**，暂缓，不是“增强”。（2026-11-28 更新：内嵌化方向已定——headless + 应用内按需面板，非 WebView2 路线，见下方「浏览器工具 headless 化 + 按需小窗」条；本条原决策保留作历史。）
 
 **性质**：新功能。**定位精确**：一个**独立于 `web_search` 的 sidecar 工具**，agent 可自由用于“搜索 / 导航 / 填表 / 看 JS 页 / 别的事”；**不是**把浏览器塞进 `web_search` 当免费搜索替代（此前 C1/C3 反证的是那个错误表述，不构成否决）。**已被 `add-browser-tool` 实现**（见上）。
 
@@ -330,6 +383,21 @@
 **来源**：`integration_test/browser_live_test.dart`、`sidecar/src/browser.cpp`（browser_available subprocess probe、run_browser_op 进程管理）、`lib/main.dart`（_initSearchAndTools 异步化）。
 
 ---
+
+### [ ] 浏览器工具 headless 化 + 按需小窗 —— 已立项待做：change `browser-headless-panel`（2026-11-29）
+
+- 方向（用户原话：「暂时不用我上手操作，甚至不用我看见，可以做成一个我点击后才会打开的小窗」）：默认全隐 headless，无 OS 窗口；可见性是可选功能——点浏览器工具卡上的按钮开**应用内浮动面板**，经新增 `browser.screenshot` RPC 轮询截图（请求-响应，零新推送通道），关掉停拉、浏览器继续后台跑。不做接管/输入转发；screencast 实时帧、会话级常驻指示器、OS 小窗均留作后续可选升级。
+- 减法改造：worker `headless=False` 翻转 + 删放置/重钉/DPI/遮挡机制族（台账 1–9、16–19 条的问题类被溶解）；模型侧契约不变（仍文本 snapshot）。截图尺寸/质量/刷新间隔做配置键，不写魔数。
+- 仍在范围：headless 判别 spike（拿用户实际站点验）；孤儿进程可靠清理（上方缺陷条 `in_job=false` 那半）；headless 化后重跑 live 验证以关闭上方「白屏卡死」条。probe 超时另案（与 headed/headless 无关）。
+- spec delta：browser-tool 的 headed/user-visible → headless、关窗 watchdog → 进程 watchdog、用户接管信号 REMOVE、stay-hidden 变结构性保证、Purpose 的 out-of-scope in-app page display 拿进来。方向与理由见 `Docs/RoadMap.md` 三节。
+- **立项（2026-11-29）**：change `browser-headless-panel` 完整工件已出（proposal/design/specs delta×4/tasks，`validate --strict` 通过，主规范 68/0），10 组任务按执行序：headless spike → worker 翻转/删放置族 → C++ 删减/截图 export → worker 截图命令 → Dart 桥/配置/RPC → web 浮窗 → 孤儿清理 → live 重验 → 文档 → 全量验证。**live 验证改走无头核心**（`agent.send` + browser-record 通道，取代已坏的 Flutter 窗口版 `browser_live_test.dart`），为下方「退役 Flutter 窗口」立范式。实现待用户发话 apply。
+
+### [ ] 退役 Flutter 窗口（live 测试迁无头核心 + 删 Flutter UI 层）—— 候选，独立（2026-11-29 用户拍板「之后应该要退役flutter窗口」）
+
+- **关键事实（已核代码）**：Flutter 窗口**已不是产品**——产品核心是 `dart run bin/alias_agent_core.dart --port … --config …`（C# 壳 `CoreLauncher.cs` 拉起），GUI 是 web，壳是 C# WinForms+WebView2，整条产品链路不经过 Flutter exe / windows runner。Flutter 窗口（`lib/ui/`、`lib/main.dart` 的 `MyApp`/`ChatScreen`、`windows/` runner）现在**只靠 live 测试吊着**：`integration_test/` 下约 25 个用例仍 `pumpWidget(MyApp)` / `-d windows`，且不少自句柄化后已坏（"no current session"，见 `Docs/known-bugs.md`）。
+- **两步**：① 把窗口版 live 测试迁到无头核心 harness——`browser-headless-panel` 的 8.1/8.4 是第一个（browser live 改走 `agent.send` + browser-record 通道），立范式后推广到其余 ~25 个；② 迁完删 Flutter UI 层（`lib/ui/`、`MyApp`/`ChatScreen`、`windows/` runner、Flutter app 构建）。**核心 Dart 层（`lib/services/`、`lib/core/`）留着**，那是 web GUI 在用的业务层，到 ④ TS 迁移才动。
+- **位置**：`browser-headless-panel` 之后的跟进候选，**独立于 ④ TS 迁移**（Flutter UI 现在就是死重，可先退，不必等核心换语言）。等无头核心 live 范式跑通验证了再单独立项 `retire-flutter-window`。方向与理由见 `Docs/RoadMap.md` 三节。
+- **注意**：① 视觉验收证据形态会变——窗口版靠 `captureLiveShot` 截 Flutter 窗，无头核心版换证据（browser 用 `browser.screenshot` 页面 PNG；别的用例可能要真实上下文视图 RPC 或 web GUI 截图）；② 测 Flutter UI 本身的用例（image paste click、context ring 渲染、`screenshot_test`）主体随 UI 退役，是删除/换 web 等价物，不是迁移。
 
 ### [ ] 给 `stripLeadingRoleLabel` 补一条守卫用例（2026-10-25 从「L1 泄漏 ASSISTANT」条目拆出）
 

@@ -201,7 +201,8 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
       "provider": "codex-local",
       "model": "gpt-6.2-sol",
       "thinking_effort": "high",
-      "system_prompt": "你是一名严谨的技术写作者。"
+      "system_prompt": "你是一名严谨的技术写作者。",
+      "prompt_composition": null
     }
   }
 }
@@ -225,6 +226,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | `provider` | 每个 agent | 用哪个供应商（对应 `providers` 里的键名） | 必填；引用了未定义的 provider 会拒绝创建实例 |
 | `model` | 每个 agent | 模型名 | 必填 |
 | `system_prompt` | 每个 agent | 系统提示词 | 空字符串 |
+| `prompt_composition` | 每个 agent，可选 | 场景 ID、角色卡及有序片段的版本引用。通过桌面或管理 CLI 选择，正文保存在当前环境的素材库。实例创建时保存实际组合。 | 省略时使用原有提示词 |
 | `tools` | 每个 agent | 允许模型调用的工具名清单；只能写工具目录里存在的名字 | 空清单（模型没有工具可用）；写了不存在的工具会拒绝创建实例并列出名字 |
 | `thinking_effort` | 每个 agent | 思考强度：low、medium、high、xhigh、max 之一；其它值按"关闭"处理 | 关闭（不传） |
 | `max_context_tokens` | 每个 agent | **窗口的覆盖值**（可选，正整数）。生效窗口的规矩：所属 Provider 的目录里该模型有正数 `context_window` ⇒ **一律以目录为准**（这个覆盖值会被忽略并打一行日志点名）；目录缺失（没探测 / 目录没这个模型 / 值非正）⇒ 用这里的正整数；两者都没有 ⇒ **拒绝创建 Agent** 并显示模板名 | 缺席是**合法**状态（= 窗口从目录读）。只有"目录也拿不到、又没写覆盖"时才会拒绝创建；不再因为缺这个键弹任何对话框 |

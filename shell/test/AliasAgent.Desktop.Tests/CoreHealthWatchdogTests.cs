@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using AliasAgent.Desktop;
 using Xunit;
 using Xunit.Abstractions;
@@ -76,6 +78,116 @@ public class CoreHealthWatchdogTests
         Assert.Equal(WatchdogVerdict.SingleSignal, observation.Verdict);
         Assert.Contains(logs, line => line.Contains("仅心跳异常", StringComparison.Ordinal));
         Assert.DoesNotContain(logs, line => line.Contains("判定核心假死", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void StaleHeartbeatWithOneFailedPingReportsActualProbeAndCount()
+    {
+        var watchdog = new CoreHealthWatchdog(Config());
+        var observation = watchdog.Observe(CorePingOutcome.NotResponding, Stale(TimeSpan.FromMinutes(1)));
+
+        Assert.Equal(WatchdogVerdict.SingleSignal, observation.Verdict);
+        Assert.Contains("本次 ping=NotResponding", observation.Reason);
+        Assert.Contains("连续失败 1/3", observation.Reason);
+    }
+
+    [Fact]
+    public async Task ReportsConnectionOutagesOnceUntilPingRecovers()
+    {
+        var config = Config();
+        var outages = new List<CoreConnectionOutage>();
+        var recoveries = new List<DateTime>();
+        var outcome = CorePingOutcome.NotResponding;
+        var heartbeat = Fresh(TimeSpan.Zero);
+        var now = new DateTime(2026, 12, 7, 10, 18, 0, DateTimeKind.Local);
+        var loop = new CoreHealthWatchdogLoop(config, new CoreHealthWatchdog(config),
+            new ScriptedPing(_ => outcome), () => heartbeat, () => true, _ => { }, clock: () => now,
+            onConnectionOutage: outages.Add, onConnectionRecovered: recoveries.Add);
+
+        await loop.IterateOnceAsync(16706, CancellationToken.None);
+        outcome = CorePingOutcome.Ok;
+        await loop.IterateOnceAsync(16706, CancellationToken.None);
+        Assert.Empty(outages);
+        Assert.Empty(recoveries);
+
+        outcome = CorePingOutcome.NotResponding;
+        var firstFailureAt = now.AddSeconds(1);
+        for (var i = 0; i < config.PingFailures + 2; i++)
+        {
+            now = now.AddSeconds(1);
+            var observation = await loop.IterateOnceAsync(16706, CancellationToken.None);
+            Assert.NotEqual(WatchdogVerdict.JudgedStalled, observation.Verdict);
+        }
+
+        var outage = Assert.Single(outages);
+        Assert.Equal(firstFailureAt, outage.FirstFailureAt);
+        Assert.Equal(16706, outage.Port);
+        Assert.Equal(config.PingFailures, outage.Observation.ConsecutivePingFailures);
+        Assert.Empty(recoveries);
+
+        heartbeat = Stale(TimeSpan.FromMinutes(1));
+        var stalled = await loop.IterateOnceAsync(16706, CancellationToken.None);
+        Assert.Equal(WatchdogVerdict.JudgedStalled, stalled.Verdict);
+        Assert.Single(outages);
+
+        outcome = CorePingOutcome.Ok;
+        heartbeat = Fresh(TimeSpan.Zero);
+        now = now.AddSeconds(1);
+        await loop.IterateOnceAsync(16706, CancellationToken.None);
+        Assert.Equal(now, Assert.Single(recoveries));
+
+        outcome = CorePingOutcome.NotResponding;
+        for (var i = 0; i < config.PingFailures; i++)
+        {
+            await loop.IterateOnceAsync(16706, CancellationToken.None);
+        }
+        Assert.Equal(2, outages.Count);
+    }
+
+    [Fact]
+    public void WrappedConnectionRefusalIsDistinctFromProbeTimeout()
+    {
+        const string secret = "fake-mcp-member-token";
+        var refused = new WebSocketException(WebSocketError.Faulted, secret,
+            new HttpRequestException(secret, new SocketException((int)SocketError.ConnectionRefused)));
+        var timeout = new OperationCanceledException(secret);
+
+        Assert.Equal("ConnectionRefused", CorePingClient.ClassifyFailure(refused));
+        Assert.Equal("Timeout", CorePingClient.ClassifyFailure(timeout));
+    }
+
+    [Fact]
+    public void ConnectionSnapshotKeepsReadingsWithoutRawDiagnostics()
+    {
+        const string secret = "fake-mcp-member-token";
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = CoreHealthPaths.ForConfigDir(directory.FullName);
+            var config = Config();
+            var recorder = new IncidentRecorder(paths, config, _ => { });
+            var now = DateTime.Now;
+            var heartbeat = new HeartbeatReading(true, TimeSpan.FromMilliseconds(100), secret);
+            var observation = new WatchdogObservation(WatchdogVerdict.SingleSignal, CoreHealthState.Suspect,
+                config.PingFailures, CorePingOutcome.NotResponding, heartbeat, secret);
+            var outage = new CoreConnectionOutage(16706, now.AddSeconds(-1), now, "Timeout", observation);
+            var path = recorder.WriteConnectionOutage(outage, Environment.ProcessId);
+            IncidentRecorder.WriteConnectionRecovery(path, now.AddSeconds(1));
+
+            var text = File.ReadAllText(path);
+            Assert.DoesNotContain(secret, text);
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            var evidence = document.RootElement;
+            Assert.Equal("Timeout", evidence.GetProperty("failureCategory").GetString());
+            Assert.Equal(16706, evidence.GetProperty("port").GetInt32());
+            Assert.Equal(Environment.ProcessId, evidence.GetProperty("corePid").GetInt32());
+            Assert.Equal(100, evidence.GetProperty("heartbeatAgeMs").GetDouble());
+            Assert.Equal(now.AddSeconds(1), evidence.GetProperty("recoveredAt").GetDateTime());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Fact]

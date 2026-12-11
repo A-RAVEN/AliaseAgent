@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -39,6 +40,8 @@ public class CorePingClient
 
     private readonly Func<string?>? _getExpectedLaunchId;
 
+    internal string? LastFailureCategory { get; private set; }
+
     public CorePingClient(Action<string>? log = null, Func<string?>? getExpectedLaunchId = null)
     {
         _log = log ?? (_ => { });
@@ -52,6 +55,7 @@ public class CorePingClient
     public virtual async Task<CorePingOutcome> PingAsync(
         int port, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        LastFailureCategory = null;
         var expectedLaunchId = _getExpectedLaunchId?.Invoke();
         using var socket = new ClientWebSocket();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -70,16 +74,20 @@ public class CorePingClient
             do
             {
                 result = await socket.ReceiveAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
-                if (result.MessageType == WebSocketMessageType.Close) return CorePingOutcome.NotResponding;
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    LastFailureCategory = "PeerClosed";
+                    return CorePingOutcome.NotResponding;
+                }
                 messageStream.Write(buffer, 0, result.Count);
             } while (!result.EndOfMessage);
 
             var text = Encoding.UTF8.GetString(messageStream.ToArray());
             using var document = JsonDocument.Parse(text);
             var root = document.RootElement;
-            if (root.TryGetProperty("error", out var error))
+            if (root.TryGetProperty("error", out _))
             {
-                _log($"[shell] watchdog：core.ping 回了 JSON-RPC 错误：{error.GetRawText()}");
+                _log("[shell] watchdog：core.ping 回了 JSON-RPC 错误");
                 return CorePingOutcome.JsonRpcError;
             }
 
@@ -88,23 +96,41 @@ public class CorePingClient
                 payload.TryGetProperty("ok", out var ok) &&
                 ok.ValueKind == JsonValueKind.True)
             {
-                return CoreReadinessProbe.MatchesLaunch(payload, expectedLaunchId)
-                    ? CorePingOutcome.Ok
-                    : CorePingOutcome.NotResponding;
+                if (CoreReadinessProbe.MatchesLaunch(payload, expectedLaunchId)) return CorePingOutcome.Ok;
+                LastFailureCategory = "LaunchIdMismatch";
+                return CorePingOutcome.NotResponding;
             }
 
-            _log($"[shell] watchdog：core.ping 响应没有 result.ok=true：{text}");
+            _log("[shell] watchdog：core.ping 响应没有 result.ok=true");
+            LastFailureCategory = "UnexpectedResponse";
             return CorePingOutcome.NotResponding;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException e)
         {
+            LastFailureCategory = ClassifyFailure(e);
             return CorePingOutcome.NotResponding;
         }
         catch (Exception e)
         {
-            _log($"[shell] watchdog：core.ping 连接/收发失败：{e.GetType().Name}: {e.Message}");
+            LastFailureCategory = ClassifyFailure(e);
+            _log($"[shell] watchdog：core.ping 连接/收发失败：{LastFailureCategory}");
             return CorePingOutcome.NotResponding;
         }
+    }
+
+    internal static string ClassifyFailure(Exception error)
+    {
+        for (Exception? cause = error; cause != null; cause = cause.InnerException)
+        {
+            if (cause is SocketException socketError) return socketError.SocketErrorCode.ToString();
+        }
+
+        return error switch
+        {
+            OperationCanceledException => "Timeout",
+            WebSocketException webSocketError => webSocketError.WebSocketErrorCode.ToString(),
+            _ => error.GetType().Name,
+        };
     }
 }
 
@@ -319,7 +345,8 @@ public sealed class CoreHealthWatchdog
         {
             var reason = pingBad
                 ? $"仅 ping 异常：连续失败 {ConsecutivePingFailures}/{_config.PingFailures}，心跳仍新鲜（{heartbeat.Describe()}）"
-                : $"仅心跳异常：{heartbeat.Describe()}，停更阈值 {_config.HeartbeatStaleAfter.TotalMilliseconds:F0}ms；ping 正常";
+                : $"仅心跳异常：{heartbeat.Describe()}，停更阈值 {_config.HeartbeatStaleAfter.TotalMilliseconds:F0}ms；" +
+                  $"本次 ping={ping}，连续失败 {ConsecutivePingFailures}/{_config.PingFailures}";
             var wasSuspect = _state == CoreHealthState.Suspect;
             _state = CoreHealthState.Suspect;
             if (!wasSuspect)
@@ -333,12 +360,14 @@ public sealed class CoreHealthWatchdog
 
         if (_state != CoreHealthState.Healthy)
         {
-            _log("[shell] watchdog 回到健康（两路信号都正常）");
+            _log($"[shell] watchdog 回到健康（未达到异常阈值）：本次 ping={ping}，" +
+                 $"连续失败 {ConsecutivePingFailures}/{_config.PingFailures}");
         }
 
         _state = CoreHealthState.Healthy;
         return new WatchdogObservation(WatchdogVerdict.Healthy, _state,
-            ConsecutivePingFailures, ping, heartbeat, "两路信号都正常");
+            ConsecutivePingFailures, ping, heartbeat,
+            $"未达到异常阈值：本次 ping={ping}，连续失败 {ConsecutivePingFailures}/{_config.PingFailures}");
     }
 
     /// <summary>supervisor 开始抓证据 / 重启：暂停观察（别把自己杀进程读成假死）。</summary>
@@ -364,6 +393,9 @@ public sealed class CoreHealthWatchdog
     }
 }
 
+public sealed record CoreConnectionOutage(
+    int Port, DateTime FirstFailureAt, DateTime DetectedAt, string FailureCategory, WatchdogObservation Observation);
+
 /// <summary>
 /// 探测循环（change `core-health-watchdog` 任务 7.1 / 7.2）。
 ///
@@ -386,6 +418,10 @@ public sealed class CoreHealthWatchdogLoop
     private readonly Func<DateTime?> _coreStartedAt;
     private readonly Action<string> _log;
     private readonly Func<DateTime> _clock;
+    private readonly Action<CoreConnectionOutage>? _onConnectionOutage;
+    private readonly Action<DateTime>? _onConnectionRecovered;
+    private DateTime? _firstConnectionFailureAt;
+    private bool _reportedConnectionOutage;
 
     public CoreHealthWatchdogLoop(
         CoreHealthConfig config,
@@ -395,7 +431,9 @@ public sealed class CoreHealthWatchdogLoop
         Func<bool> coreAlive,
         Action<string> log,
         Func<DateTime>? clock = null,
-        Func<DateTime?>? coreStartedAt = null)
+        Func<DateTime?>? coreStartedAt = null,
+        Action<CoreConnectionOutage>? onConnectionOutage = null,
+        Action<DateTime>? onConnectionRecovered = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _watchdog = watchdog ?? throw new ArgumentNullException(nameof(watchdog));
@@ -405,25 +443,20 @@ public sealed class CoreHealthWatchdogLoop
         _log = log ?? (_ => { });
         _clock = clock ?? (() => DateTime.Now);
         _coreStartedAt = coreStartedAt ?? (() => null);
+        _onConnectionOutage = onConnectionOutage;
+        _onConnectionRecovered = onConnectionRecovered;
     }
 
     /// <summary>一次探测（测试可直接调它，按序列断言判定与时机）。</summary>
     public async Task<WatchdogObservation> IterateOnceAsync(int port, CancellationToken cancellationToken)
     {
-        HeartbeatReading heartbeat;
-        try
-        {
-            heartbeat = _heartbeat();
-        }
-        catch (Exception e)
-        {
-            heartbeat = HeartbeatReading.Missing($"读心跳失败：{e.GetType().Name}: {e.Message}");
-        }
-
+        var probeStartedAt = _clock();
         CorePingOutcome ping;
+        string? failureCategory;
         try
         {
             ping = await _ping.PingAsync(port, _config.PingTimeout, cancellationToken).ConfigureAwait(false);
+            failureCategory = _ping.LastFailureCategory;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -432,8 +465,20 @@ public sealed class CoreHealthWatchdogLoop
         catch (Exception e)
         {
             // 任务 7.2：ping 客户端异常**不许**让循环退出；这一次算「没应答」。
-            _log($"[shell] watchdog：ping 客户端异常（按一次失败计，循环继续）：{e.GetType().Name}: {e.Message}");
+            _log($"[shell] watchdog：ping 客户端异常（按一次失败计，循环继续）：{e.GetType().Name}");
             ping = CorePingOutcome.NotResponding;
+            failureCategory = e.GetType().Name;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        HeartbeatReading heartbeat;
+        try
+        {
+            heartbeat = _heartbeat();
+        }
+        catch (Exception e)
+        {
+            heartbeat = HeartbeatReading.Missing($"读心跳失败：{e.GetType().Name}");
         }
 
         var observation = _watchdog.Observe(ping, heartbeat, CurrentUptime());
@@ -448,12 +493,46 @@ public sealed class CoreHealthWatchdogLoop
                 "进程已退出：让位给崩溃路径");
         }
 
-        if (observation.Verdict != WatchdogVerdict.Healthy)
+        if (observation.Verdict != WatchdogVerdict.Healthy || ping != CorePingOutcome.Ok)
         {
             _log($"[shell] watchdog 观察：{observation.Describe()}");
         }
 
+        if (observation.Verdict != WatchdogVerdict.Suppressed)
+        {
+            TrackConnectionOutage(port, probeStartedAt, failureCategory, observation);
+        }
+
         return observation;
+    }
+
+    private void TrackConnectionOutage(
+        int port, DateTime probeStartedAt, string? failureCategory, WatchdogObservation observation)
+    {
+        if (observation.Ping == CorePingOutcome.Ok)
+        {
+            var wasReported = _reportedConnectionOutage;
+            _reportedConnectionOutage = false;
+            _firstConnectionFailureAt = null;
+            if (wasReported) _onConnectionRecovered?.Invoke(_clock());
+            return;
+        }
+
+        if (observation.Ping != CorePingOutcome.NotResponding) return;
+
+        _firstConnectionFailureAt ??= probeStartedAt;
+        if (_reportedConnectionOutage ||
+            observation.Verdict != WatchdogVerdict.SingleSignal ||
+            observation.ConsecutivePingFailures < _config.PingFailures ||
+            observation.Heartbeat.IsStale(_config.HeartbeatStaleAfter) ||
+            !_coreAlive())
+        {
+            return;
+        }
+
+        _reportedConnectionOutage = true;
+        _onConnectionOutage?.Invoke(new CoreConnectionOutage(
+            port, _firstConnectionFailureAt.Value, _clock(), failureCategory ?? observation.Ping.ToString(), observation));
     }
 
     /// <summary>核心已运行多久（拿到起始时刻才给；否则 null = 不知道）。</summary>

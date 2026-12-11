@@ -38,6 +38,19 @@ Windows 上就是 `C:\Users\你的名字\.aliasagent\logs\sidecar.log`。应用�
 | 日志里 `browser_available probe failed: ...` | 启动时探测浏览器环境时抛了异常 | 按后面的异常信息查；四个浏览器工具这次不会出现 |
 | 日志里 `Search infra init failed` / `Failed to parse search config: ...` | `search` 这一块的配置有问题 | 对照 [配置](configuration.md) 检查 `search` 段 |
 
+## Codex 群主没有开始派工
+
+群成员列表中的「群主」徽标表示任命已保存。应用会把内部派工工具 `group_route` 交给现任群主，无需在模板里勾选它。本轮在获取工具目录时失败，其他成员就会等不到任务。请根据群聊顶部的失败原因处理。
+
+| 群聊或桌面提示 | 怎么恢复 |
+|---|---|
+| 无法连接本地工具服务 | 连接恢复后，在原群重新发送任务。若持续失败，等其他任务收尾，从系统托盘右键「退出」，再打开同一版本的应用，回到原群发送。 |
+| 无法读取 Codex 工具目录，或等待读取超时 | 在原群重新发送。如果反复失败，记下时间和成员名，查看该环境的 `logs/desktop-shell.log`。 |
+| Codex 工具目录缺少 `group_route` | 查看成员旁的群主徽标，确认目标成员后在原群重试。如果任命正确仍报错，保留群聊和错误记录，便于定位目录同步问题。 |
+| 桌面提示本地核心连接异常，但窗口还能显示原对话 | 现有窗口连接有时还能工作，而新连接已经失败。使用托盘「退出」后重新打开同一版本。桌面壳会在该环境的 `logs/incidents/` 下保留一次轻量连接诊断。 |
+
+开发版查看 `%USERPROFILE%\.aliasagent-dev\logs\desktop-shell.log`，日常版查看 `%USERPROFILE%\.aliasagent\logs\desktop-shell.log`。同一日志目录下的 `incidents/<时间戳>/connection.json` 记录首次连接故障和端口观测。恢复后在原群重新发送即可继续派工。
+
 ## 核心假死 / 无响应
 
 **现象**：界面一直在转圈 / 发不出消息 / 页面不再更新，但应用（AliasAgent）没有退出、托盘图标还在；任务管理器里核心进程（dart）还在，CPU 接近 0，端口在听但没有任何应答。

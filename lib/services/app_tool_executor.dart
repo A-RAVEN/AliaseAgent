@@ -15,6 +15,7 @@ import 'image_generation_tool.dart';
 import 'generated_image_store.dart';
 import 'mcp/mcp_manager.dart';
 import 'mcp/mcp_tools.dart';
+import 'prompt_library_tools.dart';
 import 'search_text_assembly.dart';
 import 'sidecar_bridge.dart';
 import 'skills/skill_catalog_service.dart';
@@ -35,6 +36,7 @@ class AppToolExecutor {
     required this.acceptsImages,
     required this.model,
     this.workspaceWriteLockKey,
+    this.promptContext,
     this.imageTool,
     this.imageScope,
     this.resolveImageCapability,
@@ -45,6 +47,7 @@ class AppToolExecutor {
   final Future<bool> Function()? resolveImageCapability;
   final ImageGenerationTool? imageTool;
   final ISidecar sidecar;
+  final PromptToolContext? promptContext;
   final String handle;
   final int commandTimeoutMs;
   final int commandMaxTimeoutMs;
@@ -111,6 +114,16 @@ class AppToolExecutor {
     }
     if (name == 'generate_image') {
       return await imageTool?.execute(input,callId) ?? {'ok':false,'error':'当前实例未启用生图工具'};
+    }
+    if (name == promptLookupTool || name == promptDraftTool) {
+      try {
+        final context = promptContext;
+        if (context == null) throw StateError('当前实例未绑定资料工具上下文');
+        final result = await context.call(name, input);
+        return {'ok': true, 'content': jsonEncode(result)};
+      } catch (e) {
+        return {'ok': false, 'error': e.toString()};
+      }
     }
     final resultJson = await _dispatch(name, input, onWorker: onWorker);
     return _postProcess(name, input, resultJson);

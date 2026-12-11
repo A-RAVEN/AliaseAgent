@@ -15,7 +15,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:uuid/uuid.dart';
+
 import '../logging.dart';
+
+// The same capability URL can appear as endpoint_path and inside a nested
+// transport error. Keep the host, port and diagnostic context for support.
+final _memberEndpoint = RegExp(r'/mcp/[A-Za-z0-9_-]+');
+
+String _redactMemberEndpoint(String value) =>
+    value.replaceAll(_memberEndpoint, '/mcp/[redacted]');
 
 /// 客户端协议错误（与服务端 RPC 错误区分开）。
 class AppServerException implements Exception {
@@ -134,6 +143,14 @@ class AppServerClient implements AppServerConnection {
   int? _exitCode;
   String? _stderrTail;
   int _stderrLineCount = 0;
+  String? _failedEndpointId;
+  int _initFailures = 0;
+
+  /// Only final handshake failures naming this member's endpoint count.
+  int memberMcpInitFailureCount(String endpoint) =>
+      _failedEndpointId == const Uuid().v5(Namespace.url.value, endpoint)
+          ? _initFailures
+          : 0;
 
   /// 服务端通知（`method` + `params`，无 `id`）。
   @override
@@ -284,11 +301,11 @@ class AppServerClient implements AppServerConnection {
       decoded = jsonDecode(trimmed);
     } catch (_) {
       // design D2：非 JSON 行记一行日志后继续，不因一行坏数据把整轮判死。
-      debugPrint('[AliasAgent] app-server($label) 丢弃非 JSON 的 stdout 行：$trimmed');
+      debugPrint('[AliasAgent] app-server($label) 丢弃非 JSON 的 stdout 行：${_redactMemberEndpoint(trimmed)}');
       return;
     }
     if (decoded is! Map) {
-      debugPrint('[AliasAgent] app-server($label) 丢弃非对象消息：$trimmed');
+      debugPrint('[AliasAgent] app-server($label) 丢弃非对象消息：${_redactMemberEndpoint(trimmed)}');
       return;
     }
     final message = Map<String, dynamic>.from(decoded);
@@ -306,8 +323,8 @@ class AppServerClient implements AppServerConnection {
         completer.completeError(AppServerRpcException(
           method: method,
           code: error['code'] is int ? error['code'] as int : -1,
-          rpcMessage: '${error['message']}',
-          data: error['data'],
+          rpcMessage: _redactMemberEndpoint('${error['message']}'),
+          data: jsonDecode(_redactMemberEndpoint(jsonEncode(error['data']))),
         ));
       } else {
         final result = message['result'];
@@ -327,15 +344,43 @@ class AppServerClient implements AppServerConnection {
       if (!_notifications.isClosed) _notifications.add(message);
       return;
     }
-    debugPrint('[AliasAgent] app-server($label) 收到无法分类的消息：$trimmed');
+    debugPrint('[AliasAgent] app-server($label) 收到无法分类的消息：${_redactMemberEndpoint(trimmed)}');
   }
 
   void _onStderrLine(String line) {
     // design D2：stderr 逐行进日志，**不是**失败信号。行内容不驻留（只留最后一行做
     // 退出原因的"尾部"），避免长跑进程把内存吃光。
     _stderrLineCount++;
-    _stderrTail = line;
-    debugPrint('[AliasAgent] app-server($label) stderr: $line');
+    if (line.contains('MCP server startup failed')) {
+      _recordMcpInitFailure(line);
+    }
+    _stderrTail = _redactMemberEndpoint(line);
+    debugPrint('[AliasAgent] app-server($label) stderr: $_stderrTail');
+  }
+
+  void _recordMcpInitFailure(String line) {
+    Object? event;
+    try {
+      event = jsonDecode(line);
+    } on FormatException {
+      return;
+    }
+    if (event is! Map || event['fields'] is! Map) return;
+    final fields = event['fields'] as Map;
+    final error = fields['error'];
+    if (fields['server_name'] != 'aliasagent' ||
+        fields['message'] != 'MCP server startup failed' ||
+        error is! String ||
+        !error.contains('handshaking with MCP server failed') ||
+        !error.contains('error sending request for url')) {
+      return;
+    }
+    final endpoint = RegExp(r'http://127\.0\.0\.1:\d+/mcp/[A-Za-z0-9_-]+')
+        .firstMatch(error)?.group(0);
+    if (endpoint == null) return;
+    final key = const Uuid().v5(Namespace.url.value, endpoint);
+    _initFailures = _failedEndpointId == key ? _initFailures + 1 : 1;
+    _failedEndpointId = key;
   }
 
   void _onExit(int code) {

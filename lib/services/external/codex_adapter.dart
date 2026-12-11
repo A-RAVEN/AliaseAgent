@@ -8,6 +8,19 @@
 import '../logging.dart';
 import 'app_server_client.dart';
 
+enum GroupRoleCatalogStatus {
+  ready,
+  serverMissing,
+  serverError,
+  invalid,
+  timedOut,
+  unreadable,
+  bridgeUnavailable,
+  missingReact,
+  missingRoute,
+  staleOwnerPermissions,
+}
+
 /// Codex App Server 适配器（无状态；进程/客户端生命归 process manager + runner）。
 class CodexAdapter {
   const CodexAdapter({
@@ -76,35 +89,87 @@ class CodexAdapter {
     return resumed;
   }
 
-  /// Read the model's thread MCP catalog through its existing connection.
-  Future<bool> hasGroupRoleTools({
+  /// Read the catalog for the specified server on the current native thread.
+  Future<GroupRoleCatalogStatus> readGroupRoleCatalog({
     required String threadId,
     required String serverName,
     required bool owner,
     required Duration timeout,
+    required bool Function() hasMemberInitFailure,
   }) async {
-    final result = await client.request(
-      'mcpServerStatus/list',
-      params: {
-        'threadId': threadId,
-        'serverName': serverName,
-        'detail': 'toolsAndAuthOnly',
-      },
-      timeout: timeout,
-    );
-    final servers = result['data'];
-    if (servers is! List) return false;
-    return servers.any((server) {
-      if (server is! Map ||
-          server['name'] != serverName ||
-          server['toolsError'] != null) {
-        return false;
+    final elapsed = Stopwatch()..start();
+    var outcome = GroupRoleCatalogStatus.invalid;
+    String? cursor;
+    final seenCursors = <String>{};
+    Map? target;
+    try {
+      do {
+        final remaining = timeout - elapsed.elapsed;
+        if (remaining <= Duration.zero) {
+          return GroupRoleCatalogStatus.timedOut;
+        }
+        final result = await client.request(
+          'mcpServerStatus/list',
+          params: {
+            'threadId': threadId,
+            'serverName': serverName,
+            'detail': 'toolsAndAuthOnly',
+            'cursor': ?cursor,
+          },
+          timeout: remaining,
+        );
+        final servers = result['data'];
+        final next = result['nextCursor'];
+        if (servers is! List ||
+            (next != null &&
+                (next is! String || next.isEmpty || !seenCursors.add(next)))) {
+          return GroupRoleCatalogStatus.invalid;
+        }
+        for (final server in servers) {
+          if (server is! Map || server['name'] is! String) {
+            return GroupRoleCatalogStatus.invalid;
+          }
+          if (server['name'] != serverName) continue;
+          if (target != null) return GroupRoleCatalogStatus.invalid;
+          target = server;
+        }
+        cursor = next as String?;
+      } while (cursor != null);
+
+      final tools = target?['tools'];
+      final toolsError = target?['toolsError'];
+      if (target == null) {
+        outcome = GroupRoleCatalogStatus.serverMissing;
+      } else if (toolsError is String && toolsError.isNotEmpty) {
+        outcome = GroupRoleCatalogStatus.serverError;
+      } else if (toolsError == null &&
+          tools is Map &&
+          tools.entries.every((entry) {
+            final tool = entry.value;
+            return entry.key is String &&
+                tool is Map &&
+                tool['name'] == entry.key &&
+                tool['inputSchema'] is Map;
+          })) {
+        if (owner && !tools.containsKey('group_route')) {
+          return GroupRoleCatalogStatus.missingRoute;
+        }
+        if (!owner && tools.containsKey('group_route')) {
+          return GroupRoleCatalogStatus.staleOwnerPermissions;
+        }
+        if (!tools.containsKey('group_react')) {
+          return GroupRoleCatalogStatus.missingReact;
+        }
+        return GroupRoleCatalogStatus.ready;
       }
-      final tools = server['tools'];
-      return tools is Map &&
-          tools.containsKey('group_react') &&
-          tools.containsKey('group_route') == owner;
-    });
+    } on AppServerTimeoutException {
+      outcome = GroupRoleCatalogStatus.timedOut;
+    } on AppServerException {
+      outcome = GroupRoleCatalogStatus.unreadable;
+    }
+    return hasMemberInitFailure()
+        ? GroupRoleCatalogStatus.bridgeUnavailable
+        : outcome;
   }
 
   /// 在 thread 上跑一轮；[model] / [effort] / [cwd] 给出时逐轮覆盖。

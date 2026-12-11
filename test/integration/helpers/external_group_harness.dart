@@ -43,6 +43,7 @@ class ExternalGroupHarness {
     bool parallel = false,
     List<String> externalTools = const <String>[],
     bool browserTools = false,
+    bool monitorHealth = false,
   }) async {
     final root = Directory.systemTemp.createTempSync('external_group_');
     final fixture = p.join(Directory.current.path, 'test', 'integration',
@@ -60,6 +61,8 @@ class ExternalGroupHarness {
     final configPath = p.join(root.path, 'config.json');
     final config = AppConfig.fromJson({
       'version': 1,
+      if (monitorHealth)
+        'core': {'health': {'heartbeat_interval_ms': 1000, 'vm_service': false}},
       'providers': {
         'http-one': {'api_key': 'sk-x', 'base_url': 'http://127.0.0.1:1'},
         'codex-local': {
@@ -100,7 +103,8 @@ class ExternalGroupHarness {
       configPath: configPath,
       attachmentsDir: p.join(root.path, 'attachments'),
     );
-    await core.start(webRoot: p.join(root.path, 'no-web'));
+    await core.start(webRoot: p.join(root.path, 'no-web'),
+        healthRoot: monitorHealth ? root.path : null);
     final ws = await WsRpcClient.connect(core.websocketUrl);
     return ExternalGroupHarness._(
       root: root,

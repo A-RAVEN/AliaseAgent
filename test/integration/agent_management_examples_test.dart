@@ -326,5 +326,16 @@ void main() {
     } finally {
       holdRoute.complete();
     }
+    final composition = await Process.run('python', [
+      'scripts/agent_management/compose_scenario.py',
+      '--cli', executable, '--profile', 'test', '--port', '${core.port}',
+      '--source', 'editor',
+    ], stdoutEncoding: utf8, stderrEncoding: utf8,
+       environment: runtime.subprocessEnvironment, includeParentEnvironment: false);
+    expect(composition.exitCode, 0, reason: '${composition.stdout}\n${composition.stderr}');
+    final composed = jsonDecode(composition.stdout as String) as Map;
+    expect(composed['memberId'], isNotEmpty);
+    expect(composed['rendered'], contains('主编负责派工。'));
+    expect(composed['rendered'], contains('核对本次清单。'));
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

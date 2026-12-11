@@ -195,6 +195,18 @@ Future<void> main(List<String> args) async {
 
   /// 像真实 Codex 一样请求 tools/list（任务 14.1：调用方只能看到模板勾选的工具）。
   Map<String, dynamic>? discoveredTools;
+  String? discoveryError;
+  void failMcpInitialization(String url) {
+    discoveryError = 'MCP initialize failed';
+    stderr.writeln(jsonEncode({
+      'fields': {
+        'message': 'MCP server startup failed',
+        'server_name': 'aliasagent',
+        'error': 'handshaking with MCP server failed: error sending request for url ($url)',
+      },
+    }));
+  }
+
   Future<Map<String, dynamic>> listMcpTools() async {
     final url = await resolveMcpUrl();
     if (url == null || url.isEmpty) return {};
@@ -214,12 +226,18 @@ Future<void> main(List<String> args) async {
       final body = await utf8.decoder.bind(response).join();
       final decoded = jsonDecode(body) as Map;
       record({'direction': 'mcp-list', 'response': decoded});
+      if (decoded['error'] != null) discoveryError = 'MCP tools/list failed';
       return {
         for (final tool in (decoded['result']?['tools'] as List? ?? const []))
           tool['name'] as String: tool,
       };
     } catch (e) {
-      record({'direction': 'mcp-list', 'error': '$e'});
+      record({'direction': 'mcp-list', 'error': e.runtimeType.toString()});
+      if (e is IOException) {
+        failMcpInitialization(url);
+      } else {
+        discoveryError = 'MCP tools/list failed';
+      }
       return {};
     } finally {
       client.close(force: true);
@@ -432,14 +450,35 @@ Future<void> main(List<String> args) async {
           'model': params['model'] ?? 'fake-model',
         });
       case 'mcpServerStatus/list':
-        final tools = {...(discoveredTools ??= await listMcpTools())};
-        if (Platform.environment['FAKE_CODEX_CATALOG_MODE'] == 'bridge-failure') tools.clear();
+        final mode = Platform.environment['FAKE_CODEX_CATALOG_MODE'];
+        if (mode == 'bridge-failure' || mode == 'bridge-fail-once' ||
+            mode == 'bridge-toggle') {
+          final marker = File('$logPath.mcp-init-failure');
+          final markerExists = logPath != null && marker.existsSync();
+          if (mode == 'bridge-failure' ||
+              (mode == 'bridge-fail-once' && !markerExists) ||
+              (mode == 'bridge-toggle' && markerExists)) {
+            if (mode == 'bridge-fail-once') marker.writeAsStringSync('failed');
+            failMcpInitialization((await resolveMcpUrl())!);
+            // Let the stderr event become visible before the status response.
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+        }
+        final directory = discoveredTools ??=
+            discoveryError == null ? await listMcpTools() : <String, dynamic>{};
+        final tools = {...directory};
         if (Platform.environment['FAKE_CODEX_MISSING_ROUTE'] == '1') {
           tools.remove('group_route');
         }
         respond(id, {
           'data': [
-            {'name': 'aliasagent', 'tools': tools},
+            if (mode != 'missing-server')
+              {
+                'name': 'aliasagent',
+                'tools': mode == 'invalid-tools' ? [] : tools,
+                if (discoveryError != null || mode == 'server-error')
+                  'toolsError': discoveryError ?? 'MCP tools/list failed',
+              },
           ],
         });
       case 'thread/started':

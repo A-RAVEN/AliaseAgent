@@ -511,6 +511,7 @@ class ExternalHarnessRunner implements AgentRunner {
     SendReceipt? receipt,
   }) async {
     var synchronizingRole = false;
+    _GroupRoleSyncFailure? bridgeFailure;
     try {
       if (_cancelRequested) return _cancelledAfterReclaim();
       // 单聊：先把用户消息落库（与内置一致；群成员轮由 group service 负责）。
@@ -559,9 +560,10 @@ class ExternalHarnessRunner implements AgentRunner {
       }
       final roleChanged = _catalogOwner != null && _catalogOwner != owner;
       synchronizingRole = roleChanged || owner == true || (reaction && owner != null);
-      final syncTimeout = Duration(
-        milliseconds: provider.startupTimeoutMs.clamp(1, 10000),
+      final startupBudget = Duration(
+        milliseconds: provider.startupTimeoutMs.clamp(1, 1 << 31),
       );
+      const catalogTimeout = Duration(seconds: 10);
       if (_cancelRequested) return _cancelledAfterReclaim();
       if (roleChanged && host.isRunning) {
         // A live Codex thread can keep its original MCP catalog. Reopen only
@@ -569,63 +571,120 @@ class ExternalHarnessRunner implements AgentRunner {
         await host.forceKill(reason: '群主身份变更，刷新工具目录');
         if (_cancelRequested) return _cancelledAfterReclaim();
       }
-      if (injection != null) await injection.prepare();
-      final connection = await host.ensureStarted(
-        workspace: _workspace ?? ConfigService.workspaceDir,
-        extraArguments: injection?.extraArguments ?? const <String>[],
-        environment: injection?.environment,
-      );
-      if (_cancelRequested) {
-        // 取消发生在 spawn 之前：迟到 spawn 的进程属于本轮，必须先回收再交还。
-        _connection = connection;
-        await _reclaimLateStart();
-        return _cancelledAfterReclaim();
+      final budget = Stopwatch()..start();
+      Duration timeLeft() => startupBudget - budget.elapsed;
+      Duration remaining() {
+        final left = timeLeft();
+        if (left > Duration.zero) return left;
+        throw AppServerTimeoutException(
+          method: '准备群主工具',
+          timeout: startupBudget,
+        );
       }
-      final connectionChanged = !identical(_connection, connection);
-      _connection = connection;
-      final adapter = CodexAdapter(
-        client: connection,
-        label: _label,
-        groupAnnouncement: groupAnnouncement,
-        memberName: member?.displayName,
-      );
 
-      final thread = await ExternalThreadKeeper(
-        adapter: adapter,
-        label: _label,
-      ).ensureThread(
-        threadId: plan.threadId,
-        model: config.model,
-        cwd: _workspace ?? ConfigService.workspaceDir,
-        developerInstructions: developerInstructions,
-        preserveThread: continuation != null || roleChanged,
-        timeout: synchronizingRole ? syncTimeout : null,
-      );
-      _threadId = thread.threadId;
+      Duration catalogTimeLeft() {
+        final left = remaining();
+        return left < catalogTimeout ? left : catalogTimeout;
+      }
+
+      if (injection != null) await injection.prepare();
       if (_cancelRequested) return _cancelledAfterReclaim();
-      if (owner != null &&
-          (reaction || roleChanged ||
-              (owner && (connectionChanged || _catalogOwner != true)))) {
-        bool ready;
-        try {
-          ready = await adapter.hasGroupRoleTools(
+      final workspace = _workspace ?? ConfigService.workspaceDir;
+      final extraArguments = injection?.extraArguments ?? const <String>[];
+      final endpoint = injection?.serverUrl;
+      late AppServerConnection connection;
+      late CodexAdapter adapter;
+      late ExternalThreadResult thread;
+      for (var attempt = 0; ; attempt++) {
+        final processHost = host;
+        final existing = _connection;
+        final failureBaseline = existing is AppServerClient && endpoint != null
+            ? existing.memberMcpInitFailureCount(endpoint)
+            : 0;
+        final threadId = attempt == 0 ? plan.threadId : thread.threadId;
+        connection = synchronizingRole && processHost is AppServerProcessManager
+            ? await processHost.ensureStarted(
+                workspace: workspace,
+                extraArguments: extraArguments,
+                environment: injection?.environment,
+                startupBudget: remaining(),
+              )
+            : await processHost.ensureStarted(
+                workspace: workspace,
+                extraArguments: extraArguments,
+                environment: injection?.environment,
+              );
+        if (_cancelRequested) {
+          _connection = connection;
+          await _reclaimLateStart();
+          return _cancelledAfterReclaim();
+        }
+        final connectionChanged = !identical(existing, connection);
+        _connection = connection;
+        adapter = CodexAdapter(
+          client: connection,
+          label: _label,
+          groupAnnouncement: groupAnnouncement,
+          memberName: member?.displayName,
+        );
+
+        final previousRecovery = attempt > 0 && thread.recovered;
+        thread = await ExternalThreadKeeper(
+          adapter: adapter,
+          label: _label,
+        ).ensureThread(
+          threadId: threadId,
+          model: config.model,
+          cwd: workspace,
+          developerInstructions: developerInstructions,
+          preserveThread: continuation != null || roleChanged || attempt > 0,
+          timeout: synchronizingRole ? catalogTimeLeft() : null,
+        );
+        _threadId = thread.threadId;
+        if (_cancelRequested) return _cancelledAfterReclaim();
+        if (previousRecovery) {
+          plan = await _plan(triggerMessage: trigger, forceBootstrap: true);
+          if (_cancelRequested) return _cancelledAfterReclaim();
+        }
+        if (!synchronizingRole) break;
+
+        final catalog = await Future.any<GroupRoleCatalogStatus?>([
+          adapter.readGroupRoleCatalog(
             threadId: thread.threadId,
             serverName: ExternalMcpInjection.serverName,
-            owner: owner,
-            timeout: syncTimeout,
-          );
-        } on AppServerTimeoutException {
-          throw const _GroupRoleSyncFailure('群主工具同步失败：等待 Codex 工具目录超时');
-        } on AppServerException {
-          throw const _GroupRoleSyncFailure('群主工具同步失败：无法读取 Codex 工具目录');
+            owner: owner!,
+            timeout: catalogTimeLeft(),
+            hasMemberInitFailure: () {
+              final current = connection;
+              return current is AppServerClient &&
+                  endpoint != null &&
+                  current.memberMcpInitFailureCount(endpoint) >
+                      (connectionChanged ? 0 : failureBaseline);
+            },
+          ),
+          _roundCancel!.future.then((_) => null),
+        ]);
+        if (_cancelRequested) return _cancelledAfterReclaim();
+        if (catalog == GroupRoleCatalogStatus.ready) break;
+        final failure = _catalogFailure(catalog!);
+        if (catalog != GroupRoleCatalogStatus.bridgeUnavailable || attempt > 0) {
+          if (catalog == GroupRoleCatalogStatus.timedOut && bridgeFailure != null) {
+            throw bridgeFailure;
+          }
+          throw failure;
         }
-        if (!ready) {
-          throw _GroupRoleSyncFailure(
-            owner
-                ? '群主工具同步失败：Codex 工具目录缺少 group_route'
-                : '群主工具同步失败：Codex 工具目录未更新为普通成员权限',
-          );
-        }
+        bridgeFailure = failure;
+
+        // Codex can retain a failed MCP initialization on a live thread.
+        // Reopen this member's process once, before submitting any model input.
+        await host.forceKill(reason: '重新连接群主本地工具服务');
+        if (_cancelRequested) return _cancelledAfterReclaim();
+        if (timeLeft() <= Duration.zero) throw failure;
+      }
+
+      if (groupRoute && owner != null &&
+          (await sessionRepo.get(sessionId))?.ownerMemberId != member!.memberId) {
+        throw const _GroupRoleSyncFailure('群主身份已变更，请重新发送。');
       }
       _catalogOwner = owner;
       synchronizingRole = false;
@@ -691,7 +750,9 @@ class ExternalHarnessRunner implements AgentRunner {
             ? '等待 Codex 会话超时'
             : '无法启动或恢复 Codex 会话';
         return AgentRunResult.failed(
-          error: e is _GroupRoleSyncFailure ? e.message : '群主工具同步失败：$stage',
+          error: e is _GroupRoleSyncFailure
+              ? e.message
+              : bridgeFailure?.message ?? '群主工具同步失败：$stage',
           metering: AgentMeteringSnapshot.of(metering),
         );
       }
@@ -700,6 +761,29 @@ class ExternalHarnessRunner implements AgentRunner {
         metering: AgentMeteringSnapshot.of(metering),
       );
     }
+  }
+
+  _GroupRoleSyncFailure _catalogFailure(GroupRoleCatalogStatus status) {
+    final reason = switch (status) {
+      GroupRoleCatalogStatus.bridgeUnavailable =>
+        '无法连接本地工具服务。恢复连接后请在原群重新发送。若持续失败，请从托盘退出应用，再打开同一版本。',
+      GroupRoleCatalogStatus.serverMissing =>
+        '无法读取 Codex 工具目录，未发现 AliasAgent 工具服务。请重新发送。',
+      GroupRoleCatalogStatus.serverError =>
+        '无法读取 Codex 工具目录，AliasAgent 工具服务返回错误。请重新发送。',
+      GroupRoleCatalogStatus.invalid =>
+        '无法读取 Codex 工具目录，响应无效或不完整。请重新发送。',
+      GroupRoleCatalogStatus.timedOut => '等待 Codex 工具目录超时。请重新发送。',
+      GroupRoleCatalogStatus.unreadable => '无法读取 Codex 工具目录。请重新发送。',
+      GroupRoleCatalogStatus.missingRoute =>
+        'Codex 工具目录缺少 group_route。请重新发送以刷新目录。',
+      GroupRoleCatalogStatus.missingReact =>
+        'Codex 工具目录缺少 group_react。请在群设置中确认成员后重新发送。',
+      GroupRoleCatalogStatus.staleOwnerPermissions =>
+        'Codex 工具目录未更新为普通成员权限。请重新发送。',
+      GroupRoleCatalogStatus.ready => throw StateError('工具目录已就绪'),
+    };
+    return _GroupRoleSyncFailure('群主工具同步失败：$reason');
   }
 
   Future<AgentRunResult> _runNormalTurn({

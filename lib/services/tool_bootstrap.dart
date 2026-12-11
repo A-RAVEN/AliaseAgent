@@ -13,6 +13,7 @@ import '../models/app_config.dart';
 import 'agent_type_registry.dart';
 import 'logging.dart';
 import 'provider_resolver.dart';
+import 'prompt_library_tools.dart';
 import 'sidecar_bridge.dart';
 import 'skills/skill_catalog_service.dart';
 import 'tool_catalog.dart';
@@ -47,10 +48,54 @@ Future<ToolBootstrapResult> initSearchAndTools({
   required AgentTypeRegistry templates,
   required ProviderResolver? Function() providerResolver,
 }) async {
+    const promptStringField = {'type': 'string'};
+    const promptStringList = {'type': 'array', 'items': promptStringField};
     final base = <String, Map<String, dynamic>>{
       'generate_image': const {
         'name':'generate_image','description':'Generate one image from a text prompt. Returns attachment_id for display or sharing. If the outcome is unknown, report it to the user and do not retry.',
         'input_schema': {'type':'object','required':['prompt'],'additionalProperties':false,'properties':{'prompt':{'type':'string'}}},
+      },
+      promptLookupTool: const {
+        'name': 'prompt_lookup',
+        'description':
+            'Search reusable material in your scene, read a specific revision, or preview your own bound instructions.',
+        'input_schema': {
+          'type': 'object',
+          'additionalProperties': false,
+          'required': ['action'],
+          'properties': {
+            'action': {
+              'type': 'string',
+              'enum': ['search', 'read', 'preview'],
+            },
+            'query': promptStringField,
+            'id': promptStringField,
+            'revision': {'type': 'integer', 'minimum': 1},
+          },
+        },
+      },
+      promptDraftTool: const {
+        'name': 'prompt_draft',
+        'description':
+            'Create reusable material in your current scene. Other agents in this scene can find it. Use only reusable content suitable for those recipients.',
+        'input_schema': {
+          'type': 'object',
+          'additionalProperties': false,
+          'required': ['kind', 'name', 'summary', 'body'],
+          'properties': {
+            'kind': {
+              'type': 'string',
+              'enum': ['role', 'fragment'],
+            },
+            'name': promptStringField,
+            'summary': promptStringField,
+            'body': promptStringField,
+            'tags': promptStringList,
+            'duties': promptStringList,
+            'deliverables': promptStringList,
+            'capabilities': promptStringList,
+          },
+        },
       },
       'read_file': const {
         'name': 'read_file',

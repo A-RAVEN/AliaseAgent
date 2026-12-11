@@ -91,6 +91,50 @@ public class CoreReadinessProbeTests
         Assert.True(attempts > 1, $"应当重试到预算耗尽（实际连接 {attempts} 次）");
     }
 
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("wrong-key", false)]
+    [InlineData("other-root", false)]
+    [InlineData("shell-owned", false)]
+    public async Task DevShellAuthenticatesOnlyItsStandaloneCore(string scenario, bool expected)
+    {
+        var home = Directory.CreateTempSubdirectory();
+        try
+        {
+            var layout = new LaunchLayout { Root = TestRepoRoot.Find(), IsRelease = false };
+            using var profile = RuntimeProfile.Resolve(DesktopOptions.Parse(["--profile", "dev"]), layout, home.FullName);
+            Directory.CreateDirectory(profile.DataRoot);
+            var key = RandomNumberGenerator.GetBytes(32);
+            await using var server = FakeWebSocketServer.Start(FakeWebSocketServer.Mode.PingOk);
+            File.WriteAllText(Path.Combine(profile.DataRoot, "core.desktop.json"), JsonSerializer.Serialize(new
+            {
+                key, port = server.Port, pid = Environment.ProcessId,
+                config = profile.ConfigPath, webRoot = RuntimeProfile.Canonicalize(layout.WebRoot),
+            }));
+            server.PingResponse = request =>
+            {
+                using var doc = JsonDocument.Parse(request);
+                var challenge = doc.RootElement.GetProperty("params").GetProperty("desktopChallenge").GetString()!;
+                var result = new Dictionary<string, object>
+                {
+                    ["ok"] = true, ["service"] = "alias-agent-headless-core", ["protocolVersion"] = 1,
+                    ["profile"] = "dev", ["pid"] = Environment.ProcessId,
+                    ["dataRoot"] = scenario == "other-root" ? home.FullName : profile.DataRoot,
+                    ["desktopProof"] = HMACSHA256.HashData(scenario == "wrong-key" ? new byte[32] : key,
+                        Encoding.UTF8.GetBytes(challenge)),
+                };
+                if (scenario == "shell-owned") result["launchId"] = "another-shell";
+                return JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, result });
+            };
+            using var process = await StandaloneCore.FindAsync(profile, layout, server.Port, _ => { }, default);
+            Assert.Equal(expected, process != null);
+        }
+        finally
+        {
+            home.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task JsonRpcErrorIsNotReady()
     {
@@ -159,6 +203,7 @@ internal sealed class FakeWebSocketServer : IAsyncDisposable
     public int Port { get; private init; }
 
     public Action<string>? OnTextReceived { get; set; }
+    public Func<string, string>? PingResponse { get; set; }
 
     public Action? OnConnection { get; set; }
 
@@ -225,7 +270,8 @@ internal sealed class FakeWebSocketServer : IAsyncDisposable
                         break;
                     case Mode.PingOk:
                         var id = ReadId(text);
-                        var ok = $"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"ok\":true}}}}";
+                        var ok = PingResponse?.Invoke(text) ??
+                                 $"{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"ok\":true}}}}";
                         await socket.SendAsync(Encoding.UTF8.GetBytes(ok), WebSocketMessageType.Text,
                             true, token);
                         // 让客户端有时间读到响应再断开。

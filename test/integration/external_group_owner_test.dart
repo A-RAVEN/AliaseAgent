@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -173,6 +174,10 @@ void main() {
   for (final (env, expected) in [
     ('FAKE_CODEX_MISSING_ROUTE=1', '缺少 group_route'),
     ('FAKE_CODEX_HANG_METHOD=mcpServerStatus/list', '工具目录超时'),
+    ('FAKE_CODEX_CATALOG_MODE=missing-server', '未发现 AliasAgent 工具服务'),
+    ('FAKE_CODEX_CATALOG_MODE=server-error', 'AliasAgent 工具服务返回错误'),
+    ('FAKE_CODEX_CATALOG_MODE=invalid-tools', '响应无效或不完整'),
+    ('FAKE_CODEX_CATALOG_MODE=bridge-failure', '无法连接本地工具服务'),
   ]) {
     test(
       'owner discovery failure ends without reminder turns ($expected)',
@@ -194,7 +199,11 @@ void main() {
         }
         final chain = await harness.waitForChain(ids.groupId);
         expect(chain['status'], 'completed');
-        expect((chain['steps'] as List).single['error'], contains(expected));
+        final step = (chain['steps'] as List).single;
+        expect(step['correctionsUsed'], isNull);
+        final error = step['error'];
+        expect(error, contains(expected));
+        expect(error, contains('重新发送'));
         expect(chain['routingDecisions'], isEmpty);
         expect(harness.turnInputs(), isEmpty);
         if (env.startsWith('FAKE_CODEX_MISSING_ROUTE')) {
@@ -220,6 +229,120 @@ void main() {
       },
     );
   }
+
+  test('transient MCP initialization failure retries before the first model turn', () async {
+    final ids = await buildGroup(
+      script: 'route',
+      extraEnv: ['set FAKE_CODEX_CATALOG_MODE=bridge-fail-once'],
+    );
+    queueBuiltinReply(ids.groupId, ids.builtinId, '接到派工');
+    final sent = await harness.ws.request('group.send', {
+      'groupId': ids.groupId,
+      'text': '只执行一次这项派工',
+    });
+    expect(sent['error'], isNull);
+    final chain = await harness.waitForChain(ids.groupId);
+    expect((chain['routingDecisions'] as List).single['selectedMemberIds'], [
+      ids.builtinId,
+    ]);
+    expect(harness.turnInputs(), hasLength(1));
+    expect(harness.mcpCalls().where((call) => call['tool'] == 'group_route'),
+        hasLength(1));
+  });
+
+  test('recovery keeps the warmed thread and preserves the delivery watermark', () async {
+    final ids = await buildGroup(
+      script: 'route-by-role',
+      setOwner: false,
+      extraEnv: [
+        'set FAKE_CODEX_CATALOG_MODE=bridge-toggle',
+        'set FAKE_CODEX_CACHE_TOOLS=1',
+      ],
+    );
+    Future<Map<String, dynamic>> send(String text, {String? speaker}) async {
+      final response = await harness.ws.request('group.send', {
+        'groupId': ids.groupId,
+        'text': text,
+        'speaker': ?speaker,
+      });
+      expect(response['error'], isNull);
+      return harness.waitForChain(ids.groupId);
+    }
+
+    final builtin = GroupMember.memberHandle(ids.groupId, ids.builtinId);
+    harness.sidecar
+      ..queueGroupReactFor(builtin, pass: true)
+      ..queueDoneFor(builtin);
+    await send('WARMED_TRIGGER', speaker: ids.externalId);
+    final repo = harness.core.groups.memberRepo;
+    final ordinary = (await repo.get(ids.externalId))!;
+    expect(ordinary.externalThreadId, isNotNull);
+    final updated = await harness.ws.request('group.update', {
+      'groupId': ids.groupId,
+      'ownerMemberId': ids.externalId,
+    });
+    expect(updated['error'], isNull);
+    queueBuiltinReply(ids.groupId, ids.builtinId, '初次派工成功');
+    final warmOwner = await send('OWNER_WARMED_TRIGGER');
+    expect(warmOwner['routingDecisions'], hasLength(1));
+    final baseline = (await repo.get(ids.externalId))!;
+    expect(baseline.externalThreadId, ordinary.externalThreadId);
+
+    final block = File('${harness.appServerLog.path}.mcp-init-failure')
+      ..writeAsStringSync('block');
+    final failed = await send('FAILED_TRIGGER');
+    expect((failed['steps'] as List).single['error'], contains('无法连接本地工具服务'));
+    expect(failed['routingDecisions'], isEmpty);
+    final afterFailure = (await repo.get(ids.externalId))!;
+    expect(afterFailure.externalThreadId, baseline.externalThreadId);
+    expect(afterFailure.externalLastSeq, baseline.externalLastSeq);
+    expect(harness.turnInputs(), hasLength(2));
+
+    block.deleteSync();
+    queueBuiltinReply(ids.groupId, ids.builtinId, '连接恢复后接到派工');
+    final recovered = await send('RECOVERED_TRIGGER');
+    expect((recovered['routingDecisions'] as List).single['selectedMemberIds'], [
+      ids.builtinId,
+    ]);
+    final afterRecovery = (await repo.get(ids.externalId))!;
+    expect(afterRecovery.externalThreadId, baseline.externalThreadId);
+    expect(afterRecovery.externalLastSeq, greaterThan(baseline.externalLastSeq!));
+    expect(harness.turnInputs(), hasLength(3));
+    expect(harness.turnInputs().last, contains('RECOVERED_TRIGGER'));
+    expect(harness.turnInputs().last, isNot(contains('WARMED_TRIGGER')));
+  });
+
+  test('cancellation during catalog discovery cannot submit a late model turn', () async {
+    final ids = await buildGroup(
+      script: 'valid',
+      extraEnv: [
+        'set FAKE_CODEX_DELAY_METHOD=mcpServerStatus/list',
+        'set FAKE_CODEX_DELAY_MS=8000',
+      ],
+    );
+    final response = await harness.ws.request('group.send', {
+      'groupId': ids.groupId,
+      'text': '取消这次派工',
+    });
+    expect(response['error'], isNull);
+    final deadline = DateTime.now().add(const Duration(seconds: 12));
+    while (!harness.appServerRequests().any((entry) =>
+        entry['direction'] == 'in' &&
+        (entry['payload'] as Map)['method'] == 'mcpServerStatus/list')) {
+      if (DateTime.now().isAfter(deadline)) fail('catalog request was never sent');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final cancelled = await harness.ws.request('agent.cancel', {
+      'sessionId': ids.groupId,
+    });
+    expect(cancelled['error'], isNull);
+    expect((cancelled['result'] as Map)['cancelled'], isTrue);
+    final chain = await harness.waitForChain(ids.groupId);
+    expect(chain['routingDecisions'], isEmpty);
+    expect(harness.turnInputs(), isEmpty);
+    final member = (await harness.core.groups.memberRepo.get(ids.externalId))!;
+    expect(member.externalLastSeq, isNull);
+  });
 
   test('ready owner catalog preserves the reminder for an omitted call', () async {
     final ids = await buildGroup(script: 'text;route');
