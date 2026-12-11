@@ -1,5 +1,11 @@
 # Known Bugs
 
+## 网关成员可能执行工具子集之外的工具
+
+2026-12-11 在 Windows 1.1.0 发布核心的隔离副本上，普通网关群主的持久化 `toolsSubset` 只有 `read_file`。同一成员的活动与消息记录中出现两次已完成的 `run_command` 和对应输出。群任务发送 ID 为 `cfacf992-db5e-479c-abaa-15a592bf58ec`。当次没有记录发给供应商的工具定义清单。
+
+群主的附加工具是 `group_route`。现有 `Agent` 执行路径把模型返回的工具名交给执行器时缺少成员权限复核。阶段 2 迁移工具执行时，按每轮实际授权集合在分派前校验，覆盖串行和并发路径，并验证拒绝后没有工具副作用。
+
 ## model_gateway: SSE dispatch overwrites HTTP error on_done code
 
 **来源**: `add-cpp-sidecar-tests` proposal（已归档）

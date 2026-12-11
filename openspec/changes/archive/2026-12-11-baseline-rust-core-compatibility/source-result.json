@@ -1,0 +1,53 @@
+{
+  "target": {
+    "kind": "source",
+    "revision": "31f24f0f7626aaac034e6cea9444dd6d7329087e",
+    "modified": true
+  },
+  "startedAt": "2026-12-11T16:02:55.939Z",
+  "scenarios": {
+    "chat": {
+      "passed": true,
+      "observations": {
+        "single": {
+          "stream": [
+            "text",
+            "tool.call",
+            "tool.result",
+            "text",
+            "streaming stopped"
+          ],
+          "tool": "read_file",
+          "historyVerified": true,
+          "restartVerified": true
+        },
+        "group": {
+          "dispatches": [
+            {
+              "member": "Amber",
+              "tool": "read_file",
+              "publicDeliveryVerified": true
+            },
+            {
+              "member": "Violet",
+              "tool": "read_file",
+              "publicDeliveryVerified": true
+            }
+          ],
+          "reconnectVerified": true,
+          "replayDeduplicated": true,
+          "restartVerified": true
+        }
+      }
+    },
+    "compaction": {
+      "passed": true,
+      "observations": {
+        "memberViews": 2,
+        "gatewayRequests": 2
+      }
+    }
+  },
+  "passed": true,
+  "finishedAt": "2026-12-11T16:03:25.421Z"
+}

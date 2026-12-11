@@ -5,6 +5,19 @@
 
 ---
 
+## Rust 核心迁移的兼容基线
+
+在仓库根用 Node 22 及项目的 Web 依赖运行。每次运行使用自己的临时 test 数据根、随机端口和环回模型服务。命令会在首次业务调用前核对本次核心身份。退出码 0 表示所有场景通过，失败的场景会写入报告。
+
+```powershell
+node --test web/e2e/core_target_identity.test.mjs
+node web/e2e/core_compatibility.mjs --report "$env:TEMP/aliasagent-source.json"
+$program = Join-Path $env:LOCALAPPDATA 'Programs/AliasAgent/AliasAgent-1.1.0-win-x64'
+node web/e2e/core_compatibility.mjs --release $program --report "$env:TEMP/aliasagent-release.json"
+```
+
+后续候选可用 `--core <可执行文件>` 代替 `--release`。每个附加启动参数单独用 `--core-arg=<值>` 传入；测试入口会追加 profile、配置、锁、静态资源和端口参数。业务场景与断言对各目标相同。桌面和移动端操作仍按下一节验收。
+
 ## GUI 功能的桌面与移动端验收
 
 发布版用于用户的日常会话。开发和桌面 GUI 验收共用任务栏里的 AliasAgent 开发版。开发版已经运行时，直接在现有窗口的验收会话里操作。需要模拟断网、模型报错或回执丢失时，可用独立测试核心复现故障。

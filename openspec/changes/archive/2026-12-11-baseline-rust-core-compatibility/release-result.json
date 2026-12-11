@@ -1,0 +1,55 @@
+{
+  "target": {
+    "kind": "release",
+    "version": "1.1.0",
+    "manifestSha256": "acc9d4f5137bdde8214e2c250312d530e1b38896b6789949f6e25bafd0a791b7",
+    "runtimeSha256": "7bc22f7f156b34f00d5060ee96607fef7e7cebf76ec1f4f2caa529fedec3fec9",
+    "coreSha256": "4d4f634a1889a4e94332558021ecef8e6eb2dc024689a16b6a4e92604c35543c"
+  },
+  "startedAt": "2026-12-11T16:02:55.852Z",
+  "scenarios": {
+    "chat": {
+      "passed": true,
+      "observations": {
+        "single": {
+          "stream": [
+            "text",
+            "tool.call",
+            "tool.result",
+            "text",
+            "streaming stopped"
+          ],
+          "tool": "read_file",
+          "historyVerified": true,
+          "restartVerified": true
+        },
+        "group": {
+          "dispatches": [
+            {
+              "member": "Amber",
+              "tool": "read_file",
+              "publicDeliveryVerified": true
+            },
+            {
+              "member": "Violet",
+              "tool": "read_file",
+              "publicDeliveryVerified": true
+            }
+          ],
+          "reconnectVerified": true,
+          "replayDeduplicated": true,
+          "restartVerified": true
+        }
+      }
+    },
+    "compaction": {
+      "passed": true,
+      "observations": {
+        "memberViews": 2,
+        "gatewayRequests": 2
+      }
+    }
+  },
+  "passed": true,
+  "finishedAt": "2026-12-11T16:03:07.263Z"
+}

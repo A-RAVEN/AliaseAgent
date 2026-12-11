@@ -131,9 +131,11 @@
 - **进度（2026-11-28，两个 web 界面 / 核心契约 change 归档，条目在 `TODO.md` 的 GUI web 化节）**：① `global-settings-menu` 已归档（2026-11-25 立项，15/15，`openspec/changes/archive/2026-11-28-global-settings-menu`）——把 web 管理入口从单聊头部两个小按钮收归**左栏底部全局设置菜单**（恰好两项：Provider 配置 / 模板配置，复用既有 `ProvidersPage` / `TemplatesPage` 与 `App.panel`），群视图与空选中都可达；**插在 `web-management-ui` 之后、`windows-desktop-shell` 之前**——它只改管理入口的宿主位置与形态，前置是管理页已存在（没有 `ProvidersPage` / `TemplatesPage` 就没有可复用的两项），而入口搬家牵动 e2e 与两份文档守卫锚点，先在壳之前收口可避免壳侧文档再跟着改一遍。② `custom-workspace` 已归档（2026-11-27 立项，47/47 含 12.1~12.13 返工，`openspec/changes/archive/2026-11-28-custom-workspace`）——工作路径变成单聊 / 群可见可切：`sessions.workspace`（v11→v12 只加列）+ `session.setWorkspace` / `group.setWorkspace` / `workspace.listDirs` + 每轮系统提示注入当前工作区 + 群切换传播到成员 + web 单聊头部 / 群右栏顶部两处入口（应用内文件夹选择框、可编辑地址栏、固定 70dvh 高、「此电脑」可跨盘）；**插在桌面壳之后、④ Dart→TS 迁移之前**——它复用已稳定的 web 界面与核心 RPC，不引入新的界面范式；而 `sessions.workspace` 与三个工作路径 RPC 是核心契约的一部分，必须在 ④ 把核心迁到 TS 前定稿，否则迁移要连带改一遍契约。两者都只动 web / Dart 层，C++ sidecar 未改；主 spec 已同步（`web-management-ui` / `web-chat-screen` / `session-persistence` / `web-core-shim` / `agent-group-chat` / `agent-runtime` / `user-documentation`），`openspec validate --specs` 67 → 67 passed；④ 仍未开始。
 - **进度（2026-11-29，`gui-polish-batch` 归档，条目在 `TODO.md` 的 GUI web 化节）**：两条攒批的观感待办一次收口 —— ① 单聊模板选择器从会话侧栏页脚移到单聊输入区（label + `h-7` 小下拉，与群聊「发言人」下拉同形态），会话侧栏页脚只剩全局设置菜单 + 用户头像块，切换失败「阶段 + 候选名」提示跟着进输入区；② 品牌程序图标 = `identicon('Alias Agent')`（哈希 `0x4411BCF6`、colorIndex 0、网格 `.###./.###./##.##/.###./##.##`、深色底 `#0F172A`），由零依赖脚本产出 SVG + 16/32/48/256 PNG + 32bpp BMP 帧 ICO，壳 exe `ApplicationIcon` / 窗口 / 托盘、Flutter `app_icon.ico`、web favicon 全部换成产品图案。归档于 `openspec/changes/archive/2026-11-29-gui-polish-batch`（27/27）。**不是新阶段**：纯观感 + 静态资产，复用既有 web 界面与壳结构，不动 RPC / 投影 / 调度，不新增 npm / NuGet / Dart 依赖；四份 delta 已同步（`web-chat-screen` / `web-management-ui` / `agent-group-chat` / `desktop-shell`），`openspec validate --specs` 68 → 68 passed；④ Dart→TS 迁移仍未开始。
 
-### Windows 核心从 Dart 分阶段迁往 Rust（2026-12-11 规划，待立项）
+### Windows 核心从 Dart 分阶段迁往 Rust
 
-当前优先验证 Rust。上文 11 月记录的 Dart→TS 是较早的候选方向。首个发布里程碑只覆盖下表的 0、1 两阶段；连接入口稳定运行后，再决定是否启动后续业务迁移。这个顺序来自正式版的实际故障：Dart 3.11.5 在 Windows 上可能耗尽接收新连接的请求。先替换监听入口，就能独立验证收益，也给群聊和上下文压缩留下逐项比对的时间。
+2026-12-11 确定在 `codex/rust-migration` 分支按顺序执行阶段 0 至 5。首个发布里程碑覆盖阶段 0、1。正式版的 Dart 3.11.5 在 Windows 上出现过新连接无法接入，因此先迁连接入口，再迁单聊、群聊与上下文压缩。每次变更独立审查，测试通过后归档、更新进度并提交，再提下一项。
+
+**当前进度**　阶段 0 已完成。Dart 源码核心与已安装的 Windows 1.1.0 发布核心通过同一套隔离验收。阶段 1 接管连接入口。[基线验收](../openspec/changes/archive/2026-12-11-baseline-rust-core-compatibility/verification.md) · [阶段清单](../TODO.md#rust-核心迁移)
 
 | 阶段 | 迁移范围与先后理由 | 进入下一阶段的依据 |
 |---|---|---|

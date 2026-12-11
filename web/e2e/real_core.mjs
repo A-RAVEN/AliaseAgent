@@ -144,6 +144,7 @@ export async function startRealCore({
   providerBaseUrl = 'http://127.0.0.1:1',
   prepareConfig,
   restartRoot,
+  coreCommand,
 } = {}) {
   const testParent = process.env.ALIASAGENT_TEST_PARENT ?? os.tmpdir();
   if (!path.isAbsolute(testParent)) throw new Error('Test parent must be absolute');
@@ -163,7 +164,7 @@ export async function startRealCore({
     }
   }
   const launchId = randomUUID();
-  const dart = findDart();
+  const executable = coreCommand?.executable ?? findDart();
   const tempRoot = restartRoot ?? fs.mkdtempSync(path.join(parent, tempPrefix));
   if (path.dirname(tempRoot) !== parent || !path.basename(tempRoot).startsWith(tempPrefix)) {
     throw new Error('Restart root must be an isolated test directory');
@@ -177,8 +178,7 @@ export async function startRealCore({
   const logPath = path.join(tempRoot, 'core.log');
   const outFd = fs.openSync(logPath, 'w');
   const args = [
-    'run',
-    'bin/alias_agent_core.dart',
+    ...(coreCommand ? coreCommand.args ?? [] : ['run', 'bin/alias_agent_core.dart']),
     '--profile',
     'test',
     '--config',
@@ -186,18 +186,19 @@ export async function startRealCore({
     '--lock',
     path.join(configDir, 'core.lock'),
     '--web-root',
-    DIST,
+    coreCommand?.webRoot ?? DIST,
     '--port',
     '0',
   ];
-  const child = spawn(dart, args, {
-    cwd: REPO_ROOT,
+  const child = spawn(executable, args, {
+    cwd: coreCommand?.programRoot ?? REPO_ROOT,
     env: {
       ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
         !/key|token|secret|credential|password|codex_home|^git_config_|^aliasagent_/i.test(key))),
       ALIASAGENT_PROFILE: 'test',
       ALIASAGENT_DATA_ROOT: configDir,
       ALIASAGENT_LAUNCH_ID: launchId,
+      ...(coreCommand?.programRoot && { ALIASAGENT_PROGRAM_ROOT: coreCommand.programRoot }),
     },
     stdio: ['ignore', outFd, outFd],
     windowsHide: true,
@@ -206,15 +207,15 @@ export async function startRealCore({
 
   let spawnError;
   child.on('error', (error) => { spawnError = error; });
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
   const removeRun = () => fs.rmSync(tempRoot, {
     recursive: true, force: true, maxRetries: 5, retryDelay: 100,
   });
   const failWithLog = async (reason) => {
     const output = tail(readText(logPath));
-    if (child.pid && child.exitCode === null && child.signalCode === null) {
+    if (child.pid && !exited()) {
       child.kill();
-      await waitFor(() => child.exitCode !== null || child.signalCode !== null,
-        '核心进程被终止', 10000);
+      await waitFor(exited, '核心进程被终止', 10000);
     }
     removeRun();
     throw new Error(`${reason}\n--- 核心日志（尾部）---\n${output}`);
@@ -224,7 +225,7 @@ export async function startRealCore({
   const deadline = Date.now() + startupTimeoutMs;
   while (Date.now() < deadline) {
     if (spawnError) await failWithLog(`核心启动失败（${spawnError.message}）`);
-    if (child.exitCode !== null) {
+    if (exited()) {
       await failWithLog(`核心启动即退出（code=${child.exitCode}）`);
     }
     const text = readText(logPath);
@@ -235,6 +236,22 @@ export async function startRealCore({
   if (!match) await failWithLog(`等待核心回显 URL 超时（${startupTimeoutMs}ms）`);
   const url = match[1];
   const wsUrl = `${url.replace(/^http/, 'ws')}/ws`;
+  try {
+    const rpc = await Rpc.connect(wsUrl, 3000);
+    try {
+      const identity = await rpc.request('core.ping', {}, 3000);
+      if (identity.ok !== true || identity.service !== 'alias-agent-headless-core' || identity.protocolVersion !== 1 ||
+          identity.profile !== 'test' || identity.launchId !== launchId ||
+          typeof identity.dataRoot !== 'string' ||
+          path.relative(fs.realpathSync.native(configDir), fs.realpathSync.native(identity.dataRoot)) !== '') {
+        throw new Error('测试核心身份不符');
+      }
+    } finally {
+      rpc.close();
+    }
+  } catch (error) {
+    await failWithLog(`核心身份验证失败：${error.message}`);
+  }
   const dbPath = path.join(configDir, 'aliasagent.db');
   if (!fs.existsSync(dbPath)) await failWithLog('核心没有打开临时数据库');
 
@@ -243,7 +260,7 @@ export async function startRealCore({
       const rpc = await Rpc.connect(wsUrl, 3000);
       try {
         const ping = await rpc.request('core.ping');
-        if (ping.launchId === launchId && child.exitCode === null) {
+        if (ping.launchId === launchId && !exited()) {
           await rpc.request('core.shutdown');
         }
       } finally {
@@ -253,19 +270,19 @@ export async function startRealCore({
       // 关不掉就走 kill。
     }
     try {
-      await waitFor(() => child.exitCode !== null, '核心进程退出', 15000, 100);
+      await waitFor(exited, '核心进程退出', 15000, 100);
     } catch {
       try {
         child.kill('SIGTERM');
       } catch {
         // 已退出。
       }
-      await waitFor(() => child.exitCode !== null, '核心进程被终止', 10000, 100).catch(() => {});
+      await waitFor(exited, '核心进程被终止', 10000, 100);
     }
     if (!keepData) removeRun();
   };
 
-  return { tempRoot, configDir, configPath, dbPath, logPath, url, wsUrl, child, stop };
+  return { tempRoot, configDir, configPath, dbPath, logPath, url, wsUrl, launchId, child, stop };
 }
 
 /** 最小 WS JSON-RPC 客户端（脚本自己触发事件 / 停机用；页面另有一条连接）。 */
@@ -297,7 +314,10 @@ export class Rpc {
   static async connect(url, timeoutMs = 15000) {
     const socket = new WebSocket(url);
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`WS 连接超时：${url}`)), timeoutMs);
+      const timer = setTimeout(() => {
+        socket.terminate();
+        reject(new Error(`WS 连接超时：${url}`));
+      }, timeoutMs);
       socket.once('open', () => {
         clearTimeout(timer);
         resolve();
