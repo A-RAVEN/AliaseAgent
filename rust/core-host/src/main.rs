@@ -2,15 +2,23 @@ mod bridge;
 mod cli;
 mod listener;
 mod pipe;
+mod resources;
+mod static_files;
 
 use std::{
     io::{self, Write},
     net::Ipv4Addr,
+    path::PathBuf,
     process::{ExitStatus, Stdio},
     time::Duration,
 };
 
-use axum::{Router, routing::get};
+use axum::{
+    Router,
+    extract::Request,
+    http::StatusCode,
+    routing::{any, get},
+};
 use tokio::{
     io::{AsyncWriteExt, BufReader},
     net::TcpListener,
@@ -21,11 +29,13 @@ use tokio::{
 
 use bridge::{Bridge, ToWorker};
 use cli::Options;
-use pipe::{WorkerFrame, read_frame};
+use pipe::{HostFrame, WorkerFrame, read_frame};
+use resources::{Outgoing, Resources};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 const PIPE_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const PRIORITY_BURST: usize = 8;
 
 #[tokio::main]
 async fn main() {
@@ -108,10 +118,28 @@ async fn run(options: Options) -> io::Result<i32> {
     }
 
     let (bridge, frames, mut bridge_error) = Bridge::new();
-    let router = Router::new()
-        .route("/", get(|| async { "AliasAgent test worker ready\n" }))
+    let (resources, resource_frames) = Resources::new();
+    let web_root = options.web_root.or_else(|| {
+        let program_root = std::env::var_os("ALIASAGENT_PROGRAM_ROOT").map(PathBuf::from);
+        Some(program_root.unwrap_or_default().join("web").join("dist"))
+    });
+    let ws = Router::new()
         .route("/ws", get(bridge::websocket))
         .with_state(bridge.clone());
+    let http = Router::new()
+        .route("/generated-image", any(resources::generated_image))
+        .route("/mcp", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/mcp/", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/mcp/{*path}", any(resources::mcp))
+        .route("/mobile-control", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/mobile-control/", any(|| async { StatusCode::NOT_FOUND }))
+        .route(
+            "/mobile-control/{*path}",
+            any(|| async { StatusCode::NOT_FOUND }),
+        )
+        .with_state(resources.clone())
+        .fallback(move |request: Request| static_files::serve(web_root.clone(), request));
+    let router = ws.merge(http);
     println!("  URL:       http://{address}");
     println!("  WebSocket: ws://{address}/ws");
     io::stdout().flush()?;
@@ -121,12 +149,16 @@ async fn run(options: Options) -> io::Result<i32> {
         let serve = axum::serve(listener::LoopbackListener::new(listener), router).into_future();
         let read = async {
             while let Some(frame) = read_frame(&mut output).await? {
-                bridge.dispatch(frame)?;
+                if let Some(rid) = frame.resource_id() {
+                    resources.dispatch(rid, frame)?;
+                } else {
+                    bridge.dispatch(frame)?;
+                }
             }
             Ok(Stop::WorkerEof)
         };
         let write = async {
-            match write_frames(input, frames).await {
+            match write_frames(input, frames, resource_frames, &resources).await {
                 Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
                     // The worker can close stdin while stdout still contains
                     // responses and close frames from a normal shutdown.
@@ -161,6 +193,7 @@ async fn run(options: Options) -> io::Result<i32> {
     };
 
     bridge.stop_accepting(reason.is_ok());
+    resources.stop();
     let (result, drained) = tokio::join!(
         async {
             match reason {
@@ -193,12 +226,59 @@ enum Stop {
     WorkerEof,
 }
 
+enum PipeWrite<T> {
+    WebSocket(T),
+    Resource(HostFrame),
+}
+
+async fn next_pipe_frame<T>(
+    ws: &mut mpsc::Receiver<T>,
+    resources: &mut Outgoing,
+    priority: &mut usize,
+) -> Option<PipeWrite<T>> {
+    if *priority >= PRIORITY_BURST
+        && let Ok(frame) = resources.frames.try_recv()
+    {
+        *priority = 0;
+        return Some(PipeWrite::Resource(frame));
+    }
+    let frame = tokio::select! {
+        biased;
+        Some(frame) = resources.controls.recv() => PipeWrite::Resource(frame),
+        Some(frame) = ws.recv() => PipeWrite::WebSocket(frame),
+        Some(frame) = resources.frames.recv() => {
+            *priority = 0;
+            return Some(PipeWrite::Resource(frame));
+        }
+        else => return None,
+    };
+    *priority = (*priority + 1).min(PRIORITY_BURST);
+    Some(frame)
+}
+
 async fn write_frames(
     mut input: tokio::process::ChildStdin,
     mut frames: mpsc::Receiver<ToWorker>,
+    mut resources: Outgoing,
+    active: &Resources,
 ) -> io::Result<()> {
-    while let Some(frame) = frames.recv().await {
-        let mut bytes = serde_json::to_vec(&frame.frame)?;
+    let mut priority = 0;
+    while let Some(next) = next_pipe_frame(&mut frames, &mut resources, &mut priority).await {
+        let frame = match &next {
+            PipeWrite::WebSocket(frame) => &frame.frame,
+            PipeWrite::Resource(frame) => frame,
+        };
+        let rid = match frame {
+            HostFrame::ResourceOpen { rid, .. }
+            | HostFrame::ResourceChunk { rid, .. }
+            | HostFrame::ResourceEnd { rid }
+            | HostFrame::ResourceCredit { rid, .. } => Some(*rid),
+            _ => None,
+        };
+        if rid.is_some_and(|rid| !active.active(rid)) {
+            continue;
+        }
+        let mut bytes = serde_json::to_vec(frame)?;
         bytes.push(b'\n');
         timeout(PIPE_WRITE_TIMEOUT, input.write_all(&bytes))
             .await
@@ -232,4 +312,48 @@ async fn terminate(child: &mut Child) {
 
 fn nonzero(status: ExitStatus) -> i32 {
     status.code().filter(|&code| code != 0).unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pipe_prioritizes_controls_and_websocket_then_gives_resources_a_turn() {
+        let (ws_tx, mut ws) = mpsc::channel(PRIORITY_BURST + 1);
+        let (data_tx, frames) = mpsc::channel(2);
+        let (control_tx, controls) = mpsc::channel(2);
+        let mut outgoing = Outgoing { frames, controls };
+        let mut priority = 0;
+        data_tx.try_send(HostFrame::ResourceEnd { rid: 1 }).unwrap();
+        data_tx.try_send(HostFrame::ResourceEnd { rid: 2 }).unwrap();
+        control_tx
+            .try_send(HostFrame::ResourceCancel { rid: 3 })
+            .unwrap();
+        for n in 0..PRIORITY_BURST {
+            ws_tx.try_send(n).unwrap();
+        }
+        assert!(matches!(
+            next_pipe_frame(&mut ws, &mut outgoing, &mut priority).await,
+            Some(PipeWrite::Resource(HostFrame::ResourceCancel { rid: 3 }))
+        ));
+        for n in 0..PRIORITY_BURST - 1 {
+            assert!(
+                matches!(next_pipe_frame(&mut ws, &mut outgoing, &mut priority).await,
+                Some(PipeWrite::WebSocket(value)) if value == n)
+            );
+        }
+        assert!(matches!(
+            next_pipe_frame(&mut ws, &mut outgoing, &mut priority).await,
+            Some(PipeWrite::Resource(HostFrame::ResourceEnd { rid: 1 }))
+        ));
+        assert!(
+            matches!(next_pipe_frame(&mut ws, &mut outgoing, &mut priority).await,
+            Some(PipeWrite::WebSocket(value)) if value == PRIORITY_BURST - 1)
+        );
+        assert!(matches!(
+            next_pipe_frame(&mut ws, &mut outgoing, &mut priority).await,
+            Some(PipeWrite::Resource(HostFrame::ResourceEnd { rid: 2 }))
+        ));
+    }
 }

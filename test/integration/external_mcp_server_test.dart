@@ -349,14 +349,44 @@ void main() {
       expect(getResponse.statusCode, 200);
       expect(getResponse.headers.contentType?.mimeType, 'text/event-stream');
 
+      final heartbeats = await utf8.decoder
+          .bind(getResponse)
+          .transform(const LineSplitter())
+          .where((line) => line == ': ping')
+          .take(2)
+          .toList()
+          .timeout(const Duration(seconds: 35));
+      expect(heartbeats, [': ping', ': ping']);
+
       final delete = await client.deleteUrl(
           Uri.parse('http://127.0.0.1:${server.port}/mcp/$token'));
       final deleteResponse = await delete.close();
       await utf8.decoder.bind(deleteResponse).join();
       obs('DELETE ⇒ ${deleteResponse.statusCode}');
       expect(deleteResponse.statusCode, 405);
+
+    } finally {
+      client.close(force: true);
+    }
+  }, timeout: const Timeout(Duration(seconds: 45)));
+
+  test('active direct MCP SSE ends when the server shuts down', () async {
+    final token = tokens.issue(groupId: 'g-1', memberId: 'm-1');
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(
+        Uri.parse('http://127.0.0.1:${server.port}/mcp/$token'),
+      );
+      final response = await request.close().timeout(const Duration(seconds: 2));
+      expect(response.statusCode, 200);
+      mcp.closeEventStreams();
+      final remaining = await utf8.decoder.bind(response).join().timeout(
+        const Duration(seconds: 2),
+      );
+      expect(remaining, ':\n\n');
     } finally {
       client.close(force: true);
     }
   });
+
 }

@@ -12,10 +12,10 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
 };
 
-const TCP_CONNECTIONS: usize = 64;
+const TCP_CONNECTIONS: usize = 96;
 
-// Keep half the TCP slots free for HTTP and pending handshakes even if all
-// WebSocket slots are occupied. An upgraded stream retains its TCP permit.
+// Leave TCP capacity for short HTTP requests and pending handshakes with
+// 32 WebSockets, 32 SSE streams and 16 active resource requests.
 pub struct LoopbackListener {
     listener: TcpListener,
     slots: std::sync::Arc<Semaphore>,

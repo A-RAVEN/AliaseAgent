@@ -20,7 +20,7 @@ use tokio::{
     time::timeout,
 };
 
-use crate::pipe::{HostFrame, MAX_TEXT, WorkerFrame};
+use crate::pipe::{HostFrame, MAX_TEXT, WorkerFrame, fits_text_frame};
 
 const CLIENTS: u32 = 32;
 const PIPE_QUEUE: usize = 64;
@@ -121,6 +121,7 @@ impl Bridge {
                 }
                 Ok(())
             }
+            _ => unreachable!("resource frame was routed as a WebSocket frame"),
         }
     }
 
@@ -244,7 +245,13 @@ impl Bridge {
                     },
                     incoming = socket.recv(), if terminal.is_none() => {
                         let frame = match incoming {
-                            Some(Ok(Message::Text(text))) => HostFrame::Text { id, text: text.to_string() },
+                            Some(Ok(Message::Text(text))) => {
+                                if !fits_text_frame(text.as_str()) {
+                                    let _ = send(&mut socket, Message::Close(Some(close(1009, "pipe text limit")))).await;
+                                    break;
+                                }
+                                HostFrame::Text { id, text: text.to_string() }
+                            }
                             Some(Ok(Message::Binary(_))) => HostFrame::Binary { id },
                             Some(Ok(Message::Close(_))) => {
                                 let _ = timeout(CLIENT_TIMEOUT, socket.flush()).await;

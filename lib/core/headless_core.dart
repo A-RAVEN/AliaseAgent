@@ -55,6 +55,7 @@ import '../services/legacy_codex_images.dart';
 import '../models/message.dart' show Message;
 import '../services/image_probe.dart';
 import '../services/logging.dart';
+import '../services/local_resource_response.dart';
 import '../services/mcp/mcp_manager.dart';
 import '../services/message_page.dart';
 import '../services/message_repository.dart';
@@ -478,6 +479,7 @@ class HeadlessCore {
     }
     _pipeClients.clear();
     // ④ 关服务器。
+    externalMcpServer?.closeEventStreams();
     final server = _server;
     _server = null;
     _listenPort = null;
@@ -2537,34 +2539,51 @@ class HeadlessCore {
   }
 
   Future<void> _serveGeneratedImage(HttpRequest request, {bool remote=false}) async {
-    final response = request.response;
-    response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
-    response.headers.set('X-Content-Type-Options', 'nosniff');
-    response.headers.set('Cache-Control', 'private, no-store');
-    final site = request.headers.value('sec-fetch-site');
-    if (request.method != 'GET' ||
-        (!remote && !{'127.0.0.1', 'localhost', '::1'}.contains(request.requestedUri.host)) ||
-        (site != null && site != 'same-origin')) {
-      _writeText(response, HttpStatus.forbidden, '图片读取被拒绝');
-      return;
+    final result = await readGeneratedImageResource(
+      request.method,
+      host: request.requestedUri.host,
+      fetchSite: request.headers.value('sec-fetch-site'),
+      query: request.uri.query,
+      remote: remote,
+    );
+    await result.writeHttp(request.response);
+  }
+
+  Future<LocalResourceResponse> readGeneratedImageResource(
+    String method, {
+    required String host,
+    required String? fetchSite,
+    required String query,
+    bool remote = false,
+  }) async {
+    const headers = {
+      'cross-origin-resource-policy': 'same-origin',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'private, no-store',
+    };
+    if (method != 'GET' ||
+        (!remote && !{'127.0.0.1', 'localhost', '::1'}.contains(host)) ||
+        (fetchSite != null && fetchSite != 'same-origin')) {
+      return LocalResourceResponse.text(403, '图片读取被拒绝', headers: headers);
     }
     try {
-      final params = <String, dynamic>{...request.uri.queryParameters};
+      final params = <String, dynamic>{...Uri.splitQueryString(query)};
       if (params.containsKey('publicSeq')) {
         params['publicSeq'] = int.parse(params['publicSeq'] as String);
       }
       final (session, author, id) = await _resolveGeneratedImageScope(params);
       final (info, bytes) = await GeneratedImageStore.current.readBytes(session, author, id);
-      response.headers.contentType = ContentType.parse(info.mediaType);
-      response.contentLength = bytes.length;
-      response.add(bytes);
-      await response.close();
+      return LocalResourceResponse(200, {
+        ...headers,
+        'content-type': info.mediaType,
+        'content-length': '${bytes.length}',
+      }, bytes: bytes);
     } on JsonRpcException {
-      _writeText(response, HttpStatus.notFound, '图片不存在或不属于当前视图');
+      return LocalResourceResponse.text(404, '图片不存在或不属于当前视图', headers: headers);
     } on FormatException {
-      _writeText(response, HttpStatus.notFound, '图片不存在或不属于当前视图');
+      return LocalResourceResponse.text(404, '图片不存在或不属于当前视图', headers: headers);
     } on FileSystemException {
-      _writeText(response, HttpStatus.notFound, '图片不存在或不属于当前视图');
+      return LocalResourceResponse.text(404, '图片不存在或不属于当前视图', headers: headers);
     }
   }
 

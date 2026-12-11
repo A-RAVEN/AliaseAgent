@@ -36,6 +36,15 @@ node web/e2e/rust_listener_lifecycle.mjs $core $vm $kernel
 
 Rust 监听本机 WebSocket，Dart 通过子进程管道执行业务。此切片只开放 test profile，适合验证聊天协议和进程生命周期。正式版与开发版的桌面启动方式见发布指南。
 
+本机 HTTP 资源使用相同的测试数据分别检查 Dart 和 Rust。测试读取实际构建的页面、图片资源和外部 Agent 工具桥，完成后清理临时数据。
+
+```powershell
+node web/e2e/local_core_resource_compatibility.mjs
+node web/e2e/local_core_resource_compatibility.mjs $core $vm $kernel
+```
+
+进行可见界面验收时，在同一条 Rust 命令的脚本名后添加 `--gui-fixture`。保持该进程运行，在浏览器打开打印的本机地址，点击「本机图片资源验收」会话查看原图。完成后在启动终端按回车结束这次测试实例。
+
 ## GUI 功能的桌面与移动端验收
 
 发布版用于用户的日常会话。开发和桌面 GUI 验收共用任务栏里的 AliasAgent 开发版。开发版已经运行时，直接在现有窗口的验收会话里操作。需要模拟断网、模型报错或回执丢失时，可用独立测试核心复现故障。

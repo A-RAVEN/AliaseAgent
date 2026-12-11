@@ -1,0 +1,50 @@
+{
+  "exitCode": 0,
+  "profile": "test",
+  "staticHttp": {
+    "get": 200,
+    "head": 200,
+    "spaFallback": 200,
+    "missingAsset": 404,
+    "unsupportedMethod": 405,
+    "missingWebRoot": 503
+  },
+  "image": {
+    "bytes": 33554432,
+    "sha256": "a88af0b9f1fe9172c07b08f58672c75840fde4a845950cbfdd0eb95e268d3605",
+    "ownerScope": 200,
+    "publicScope": 200,
+    "wrongScope": 404,
+    "deniedRequest": 403,
+    "webSocketAttachmentRoundTrip": true
+  },
+  "mcp": {
+    "initialize": 200,
+    "toolsList": 200,
+    "notification": 202,
+    "readFile": 200,
+    "readFileCalls": 1,
+    "ownerSubmissionDenied": true,
+    "memberPublicSubmission": true,
+    "unsupportedMethod": 405,
+    "invalidJsonRpcCode": -32700,
+    "unknownGet": 401,
+    "unknownPostRpcCode": -32001,
+    "revokedGet": 401,
+    "revokedPostRpcCode": -32001,
+    "revokedCheckElapsedMs": 4107,
+    "sseHeartbeatElapsedMs": 15015,
+    "sseReconnect": true,
+    "longToolHttpStatus": 200,
+    "longToolElapsedMs": 18224
+  },
+  "concurrency": {
+    "pausedMaximumImage": true,
+    "existingWebSocketPing": true,
+    "newWebSocketPing": true,
+    "staticHttp": 200,
+    "mcpPing": 200,
+    "shutdownReplyReceivedWithSseAndImageOpen": true,
+    "shutdownExitCode": 0
+  }
+}

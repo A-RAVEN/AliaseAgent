@@ -4,9 +4,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'core_pipe_resources.dart';
 import 'headless_core.dart';
 
-const _maxTextBytes = 32 * 1024 * 1024;
+// The largest supported raw attachment needs 42.67 MiB as Base64, plus JSON.
+const _maxTextBytes = 48 * 1024 * 1024;
 const _maxLineBytes = 256 * 1024 * 1024;
 const _maxClients = 128;
 const _maxRequestsPerClient = 64;
@@ -42,6 +44,21 @@ class _CorePipe {
   final IOSink output;
   final peers = <int, _PipePeer>{};
   final queue = Queue<({int? id, List<int> bytes})>();
+  final _resourceQueue =
+      Queue<
+        ({
+          int id,
+          List<int> bytes,
+          Completer<bool> flushed,
+          void Function()? beforeWrite,
+        })
+      >();
+  late final _resources = CorePipeResources(
+    core,
+    send: _sendResource,
+    discard: _discardResource,
+  );
+  int _consecutiveWsFrames = 0;
   final int maxQueuedTextBytes;
   int queuedTextBytes = 0;
   int queuedControls = 0;
@@ -91,6 +108,12 @@ class _CorePipe {
     if (ended) return;
     try {
       final frame = jsonDecode(line);
+      if (frame is Map &&
+          frame['kind'] is String &&
+          (frame['kind'] as String).startsWith('resource.')) {
+        _resources.receive(frame, line);
+        return;
+      }
       if (frame is! Map || frame['id'] is! int || (frame['id'] as int) <= 0) {
         throw const FormatException('Invalid core pipe connection ID');
       }
@@ -238,9 +261,49 @@ class _CorePipe {
     writer ??= _write();
   }
 
+  Future<bool> _sendResource(
+    Map<String, Object> frame, {
+    void Function()? beforeWrite,
+  }) {
+    if (ended || _resourceQueue.length >= 128) return Future.value(false);
+    final complete = Completer<bool>();
+    _resourceQueue.add((
+      id: frame['rid'] as int,
+      bytes: encode(frame),
+      flushed: complete,
+      beforeWrite: beforeWrite,
+    ));
+    writer ??= _write();
+    return complete.future;
+  }
+
+  void _discardResource(int id) {
+    _resourceQueue.removeWhere((frame) {
+      if (frame.id != id) return false;
+      frame.flushed.complete(false);
+      return true;
+    });
+  }
+
   Future<void> _write() async {
     try {
-      while (queue.isNotEmpty && !ended) {
+      while ((queue.isNotEmpty || _resourceQueue.isNotEmpty) && !ended) {
+        if (_resourceQueue.isNotEmpty &&
+            (queue.isEmpty || _consecutiveWsFrames >= 8)) {
+          final frame = _resourceQueue.removeFirst();
+          _consecutiveWsFrames = 0;
+          try {
+            frame.beforeWrite?.call();
+            output.add(frame.bytes);
+            await output.flush().timeout(_outputTimeout);
+            frame.flushed.complete(true);
+          } catch (_) {
+            frame.flushed.complete(false);
+            rethrow;
+          }
+          continue;
+        }
+        _consecutiveWsFrames++;
         final frame = queue.removeFirst();
         output.add(frame.bytes);
         await output.flush().timeout(_outputTimeout);
@@ -265,6 +328,10 @@ class _CorePipe {
   void end() {
     if (ended) return;
     ended = true;
+    _resources.stop();
+    while (_resourceQueue.isNotEmpty) {
+      _resourceQueue.removeFirst().flushed.complete(false);
+    }
     for (final peer in peers.values) {
       peer.connection.disconnect();
     }
@@ -278,6 +345,7 @@ class _CorePipe {
   }
 
   Future<void> finish() async {
+    _resources.stop();
     await writer;
     end();
     if (error case final failure?) {

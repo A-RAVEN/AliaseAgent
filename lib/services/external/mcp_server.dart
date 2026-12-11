@@ -17,6 +17,8 @@
 // 调用者身份由**每成员/每会话 UUID 令牌**决定（URL 路径里），工具参数里没有成员 id
 // （模型无法伪造别人的身份）。未知令牌 ⇒ MCP 错误，不改群状态、不写行。
 // 令牌 MUST NOT 进日志/错误文本/响应。
+import '../local_resource_response.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -333,6 +335,8 @@ Map<String, dynamic> get kGroupReactMcpToolDefinition => {
       'inputSchema': kGroupReactToolDefinition['input_schema'],
     };
 
+typedef _McpRespond = Future<void> Function(LocalResourceResponse);
+
 /// Streamable HTTP MCP server（无状态、单端点；工具面按令牌身份生成）。
 class ExternalMcpServer {
   ExternalMcpServer({
@@ -364,67 +368,119 @@ class ExternalMcpServer {
 
   final String serverName;
 
+  final _eventStreams = <void Function()>{};
+  bool _closingEventStreams = false;
+
+  /// Stop direct HTTP SSE writers before the HTTP listener is closed.
+  void closeEventStreams() {
+    _closingEventStreams = true;
+    for (final close in _eventStreams) {
+      close();
+    }
+    _eventStreams.clear();
+  }
+
   /// 处理一个 HTTP 请求。返回 false = 不是 `/mcp/` 路径（交回核心的静态服务）。
   Future<bool> handle(HttpRequest request) async {
     final segments = request.uri.pathSegments;
     if (segments.length != 2 || segments.first != 'mcp') return false;
-    final token = segments[1];
+    final result = await handleLocalResource(
+      request.method,
+      segments[1],
+      request.method == 'POST' ? await utf8.decoder.bind(request).join() : '',
+    );
+    if (!result.sse) {
+      await result.writeHttp(request.response);
+      return true;
+    }
+    final response = request.response;
+    if (_closingEventStreams) {
+      await LocalResourceResponse.text(503, 'MCP 服务正在关闭').writeHttp(response);
+      return true;
+    }
+    result.writeHead(response);
+    response.headers.set('connection', 'keep-alive');
+    response.bufferOutput = false;
+    Timer? heartbeat;
+    Future<dynamic>? pendingWrite;
 
-    if (request.method == 'GET') {
-      // Streamable HTTP 的**服务端事件流**支路：真实 Codex 的 rmcp 客户端会先开一条
-      // GET SSE 用于 tool-list 变更通知。只回心跳、不发业务事件；令牌无效仍拒绝，
-      // 但这里不是 JSON-RPC（GET 没有 body），按 HTTP 401 处理。
-      if (tokens.resolve(token) == null) {
-        request.response.statusCode = HttpStatus.unauthorized;
-        request.response.headers.contentType =
-            ContentType('text', 'plain', charset: 'utf-8');
-        request.response.write('未知或失效的 MCP 令牌');
-        await request.response.close();
-        return true;
-      }
-      request.response.statusCode = HttpStatus.ok;
-      request.response.headers.contentType =
-          ContentType('text', 'event-stream', charset: 'utf-8');
-      request.response.headers.set('cache-control', 'no-cache');
-      request.response.headers.set('connection', 'keep-alive');
-      await request.response.flush();
-      final heartbeat = Timer.periodic(const Duration(seconds: 15), (_) {
+    void close() {
+      heartbeat?.cancel();
+      // Dart's IOSink rejects close() while a flush is in flight.
+      Future.sync(() async {
         try {
-          request.response.write(': ping\n\n');
+          await pendingWrite;
+        } finally {
+          await response.close();
+        }
+      }).ignore();
+    }
+
+    Future<void> write(String comment) async {
+      response.write(comment);
+      final flushed = pendingWrite = response.flush();
+      try {
+        await flushed;
+      } finally {
+        pendingWrite = null;
+      }
+    }
+
+    _eventStreams.add(close);
+    try {
+      // A flush without body data does not commit Dart HTTP response headers.
+      // An empty SSE comment opens the stream without a business event.
+      await write(':\n\n');
+      if (_closingEventStreams) return true;
+      heartbeat = Timer.periodic(const Duration(seconds: 15), (_) async {
+        if (pendingWrite != null) return;
+        try {
+          await write(': ping\n\n');
         } catch (_) {
-          // 客户端已断开：done 会正常返回。
+          heartbeat?.cancel();
         }
       });
-      try {
-        await request.response.done;
-      } catch (_) {
-        // 断开是正常生命周期。
-      } finally {
-        heartbeat.cancel();
-      }
-      return true;
+      await response.done;
+    } catch (_) {
+      // A disconnected SSE client ends the stream.
+    } finally {
+      heartbeat?.cancel();
+      _eventStreams.remove(close);
     }
-    if (request.method != 'POST') {
-      request.response.statusCode = HttpStatus.methodNotAllowed;
-      request.response.headers.contentType =
-          ContentType('text', 'plain', charset: 'utf-8');
-      request.response.write('MCP 端点只接受 POST（GET 为 SSE 事件流）');
-      await request.response.close();
-      return true;
-    }
+    return true;
+  }
 
-    final body = await utf8.decoder.bind(request).join();
+  Future<LocalResourceResponse> handleLocalResource(
+    String httpMethod, String token, String body,
+  ) async {
+    if (httpMethod == 'GET') {
+      return tokens.resolve(token) == null
+          ? LocalResourceResponse.text(401, '未知或失效的 MCP 令牌')
+          : const LocalResourceResponse(200, {
+              'content-type': 'text/event-stream; charset=utf-8',
+              'cache-control': 'no-cache',
+            }, sse: true);
+    }
+    if (httpMethod != 'POST') {
+      return LocalResourceResponse.text(405, 'MCP 端点只接受 POST（GET 为 SSE 事件流）');
+    }
+    late LocalResourceResponse result;
+    await _handlePost(token, body, (response) async { result = response; });
+    return result;
+  }
+
+  Future<void> _handlePost(String token, String body, _McpRespond response) async {
     Object? decoded;
     try {
       decoded = jsonDecode(body);
     } on FormatException {
-      await _writeRpcError(request.response, null, -32700, 'JSON 解析失败');
-      return true;
+      await _writeRpcError(response, null, -32700, 'JSON 解析失败');
+      return;
     }
     if (decoded is! Map) {
       await _writeRpcError(
-          request.response, null, -32600, '请求必须是单个 JSON-RPC 对象');
-      return true;
+          response, null, -32600, '请求必须是单个 JSON-RPC 对象');
+      return;
     }
     final message = Map<String, dynamic>.from(decoded);
     final id = message['id'];
@@ -435,27 +491,26 @@ class ExternalMcpServer {
 
     // 通知（无 id）：接受即 202 无 body。
     if (id == null) {
-      request.response.statusCode = HttpStatus.accepted;
-      await request.response.close();
-      return true;
+      await response(const LocalResourceResponse(202, {}));
+      return;
     }
     if (method is! String) {
-      await _writeRpcError(request.response, id, -32600, '缺少字符串 method');
-      return true;
+      await _writeRpcError(response, id, -32600, '缺少字符串 method');
+      return;
     }
 
     final identity = tokens.resolve(token);
     if (identity == null) {
       // 不点名令牌（它可能是别人猜的，也可能只是失效）。
       debugPrint('[AliasAgent] MCP：未知/失效令牌的请求被拒（不改任何群状态）');
-      await _writeRpcError(request.response, id, -32001, '未知或失效的 MCP 令牌');
-      return true;
+      await _writeRpcError(response, id, -32001, '未知或失效的 MCP 令牌');
+      return;
     }
 
     switch (method) {
       case 'initialize':
         final requested = params['protocolVersion'];
-        await _writeRpcResult(request.response, id, {
+        await _writeRpcResult(response, id, {
           'protocolVersion':
               requested is String && requested.isNotEmpty ? requested : '2025-06-18',
           'capabilities': {
@@ -463,27 +518,27 @@ class ExternalMcpServer {
           },
           'serverInfo': {'name': serverName, 'version': '1.0.0'},
         });
-        return true;
+        return;
       case 'ping':
-        await _writeRpcResult(request.response, id, const <String, dynamic>{});
-        return true;
+        await _writeRpcResult(response, id, const <String, dynamic>{});
+        return;
       case 'tools/list':
-        await _writeRpcResult(request.response, id, {
+        await _writeRpcResult(response, id, {
           'tools': await _toolsFor(identity),
         });
-        return true;
+        return;
       case 'tools/call':
         await _handleToolCall(
-          request.response,
+          response,
           id,
           identity,
           params,
         );
-        return true;
+        return;
       default:
         await _writeRpcError(
-            request.response, id, -32601, 'Method not found: $method');
-        return true;
+            response, id, -32601, 'Method not found: $method');
+        return;
     }
   }
 
@@ -552,7 +607,7 @@ class ExternalMcpServer {
   }
 
   Future<void> _handleToolCall(
-    HttpResponse response,
+    _McpRespond response,
     Object? id,
     ExternalMcpIdentity identity,
     Map<String, dynamic> params,
@@ -636,7 +691,7 @@ class ExternalMcpServer {
   }
 
   Future<void> _callSubmission({
-    required HttpResponse response,
+    required _McpRespond response,
     required Object? id,
     required ExternalMcpIdentity identity,
     required String name,
@@ -686,28 +741,17 @@ class ExternalMcpServer {
   }
 
   Future<void> _writeRpcResult(
-      HttpResponse response, Object? id, Map<String, dynamic> result) async {
-    response.statusCode = HttpStatus.ok;
-    response.headers.contentType =
-        ContentType('application', 'json', charset: 'utf-8');
-    response.write(jsonEncode({
-      'jsonrpc': '2.0',
-      'id': id,
-      'result': result,
-    }));
-    await response.close();
-  }
+    _McpRespond response, Object? id, Map<String, dynamic> result,
+  ) => _writeRpc(response, {'jsonrpc': '2.0', 'id': id, 'result': result});
 
   Future<void> _writeRpcError(
-      HttpResponse response, Object? id, int code, String message) async {
-    response.statusCode = HttpStatus.ok;
-    response.headers.contentType =
-        ContentType('application', 'json', charset: 'utf-8');
-    response.write(jsonEncode({
-      'jsonrpc': '2.0',
-      'id': id,
-      'error': {'code': code, 'message': message},
-    }));
-    await response.close();
-  }
+    _McpRespond response, Object? id, int code, String message,
+  ) => _writeRpc(response, {
+    'jsonrpc': '2.0', 'id': id, 'error': {'code': code, 'message': message},
+  });
+
+  Future<void> _writeRpc(_McpRespond response, Map<String, dynamic> message) =>
+      response(LocalResourceResponse(200, {
+        'content-type': 'application/json; charset=utf-8',
+      }, bytes: utf8.encode(jsonEncode(message))));
 }

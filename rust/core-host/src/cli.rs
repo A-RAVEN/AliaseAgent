@@ -7,6 +7,7 @@ pub struct Options {
     pub worker: PathBuf,
     pub args: Vec<OsString>,
     pub port: u16,
+    pub web_root: Option<PathBuf>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, &'static str> {
@@ -16,6 +17,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, &'stat
     let mut forwarded = Vec::new();
     let mut profile = None;
     let mut port = None;
+    let mut web_root = None;
 
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -51,7 +53,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, &'stat
                 profile = Some(());
                 forwarded.extend([arg, value]);
             }
-            Some("--data-root" | "--config" | "--lock" | "--web-root") => {
+            Some("--web-root") => {
+                let value = args.next().ok_or("--web-root requires a path")?;
+                web_root = Some(PathBuf::from(&value));
+                forwarded.extend([arg, value]);
+            }
+            Some("--data-root" | "--config" | "--lock") => {
                 let value = args
                     .next()
                     .ok_or("A Dart core option is missing its value")?;
@@ -81,6 +88,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, &'stat
         worker,
         args: worker_args,
         port: port.unwrap_or(0),
+        web_root,
     })
 }
 

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { crc32 } from 'node:zlib';
 import { DIST, REPO_ROOT, Rpc, log, startRealCore, waitFor, writeTempConfig } from './real_core.mjs';
 
 const argv = process.argv.slice(2);
@@ -20,6 +21,8 @@ const runOptions = {
   coreCommand: { executable: host, args: hostArgs },
 };
 const runs = [];
+const maxAttachmentBytes = 32 * 1024 * 1024;
+const maxWebSocketBytes = 48 * 1024 * 1024;
 
 function processInfo(pid) {
   const raw = execFileSync('powershell.exe', ['-NoProfile', '-Command',
@@ -87,13 +90,14 @@ async function checkClients(run) {
     const newcomer = await connect();
     const replies = await Promise.all([a.request('core.ping'), b.request('core.ping'), newcomer.request('core.ping')]);
     assert.ok(replies.every((reply) => reply.launchId === run.launchId));
+    await checkAttachment(a);
     const closed = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('oversized WS frame was not closed')), 10000);
       newcomer.socket.once('close', (code) => {
         clearTimeout(timer);
         resolve(code);
       });
-      newcomer.socket.send('x'.repeat(32 * 1024 * 1024 + 1));
+      newcomer.socket.send('x'.repeat(maxWebSocketBytes + 1));
     });
     const oversizedClose = await closed;
     assert.ok([1006, 1009].includes(oversizedClose), 'Oversized WS frame must close the offending client');
@@ -102,6 +106,31 @@ async function checkClients(run) {
   } finally {
     for (const client of clients) client.close();
   }
+}
+
+async function checkAttachment(rpc) {
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOc8AAAAASUVORK5CYII=', 'base64');
+  const raw = Buffer.alloc(maxAttachmentBytes, 0x61);
+  const end = raw.length - 12;
+  const offset = pixel.copy(raw, 0, 0, pixel.length - 12);
+  raw.writeUInt32BE(end - offset - 12, offset);
+  raw.write('tEXtComment\0', offset + 4);
+  raw.writeUInt32BE(crc32(raw.subarray(offset + 4, end - 4)), end - 4);
+  pixel.copy(raw, end, pixel.length - 12);
+  const base64 = raw.toString('base64');
+  const uploaded = await rpc.request('attachment.upload', { filename: 'limit.png', base64 }, 30000);
+  assert.equal(uploaded.bytes, maxAttachmentBytes);
+  assert.equal(uploaded.mediaType, 'image/png');
+  const read = await rpc.request('attachment.read', { path: uploaded.path }, 30000);
+  const responseBytes = Buffer.from(read.base64, 'base64');
+  assert.equal(responseBytes.length, maxAttachmentBytes);
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  assert.equal(digest(responseBytes), digest(raw));
+  const oversizedImage = Buffer.concat([raw, Buffer.from([0])]).toString('base64');
+  await assert.rejects(rpc.request('attachment.upload', { filename: 'oversized.png', base64: oversizedImage }, 30000),
+    /超过单张上限/);
+  log('attachment boundary', { rawBytes: raw.length, encodedBytes: base64.length,
+    verifiedSha256: digest(raw), oversizedImageRejected: true });
 }
 
 async function assertReleased(run) {

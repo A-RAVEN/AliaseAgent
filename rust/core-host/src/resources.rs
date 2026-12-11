@@ -1,0 +1,909 @@
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    body::{Body, Bytes},
+    extract::{Request, State},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::{StreamExt, stream};
+use percent_encoding::percent_decode_str;
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
+    time::{Instant, timeout},
+};
+
+use crate::pipe::{
+    CHUNK, CREDITS, HostFrame, META, ResourceError, ResourceMetadata, ResourceMode, ResourceRoute,
+    WorkerFrame,
+};
+
+const ACTIVE: usize = 16;
+const SSE_STREAMS: usize = 32;
+const RESOURCE_QUEUE: usize = ACTIVE * (CREDITS + 3);
+const CONTROL_QUEUE: usize = ACTIVE * (CREDITS + 2);
+const REQUEST_MAX: usize = 32 * 1024 * 1024;
+const IMAGE_MAX: usize = 32 * 1024 * 1024;
+const RESPONSE_MAX: usize = 64 * 1024 * 1024;
+const IO_TIMEOUT: Duration = Duration::from_secs(15);
+const HEARTBEAT: Duration = Duration::from_secs(15);
+
+struct Head {
+    status: StatusCode,
+    headers: HeaderMap,
+    mode: ResourceMode,
+    length: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Terminal {
+    Active,
+    End,
+    Error(StatusCode),
+}
+
+struct Peer {
+    _slot: OwnedSemaphorePermit,
+    _monitor_end: oneshot::Sender<()>,
+    cancel: mpsc::OwnedPermit<HostFrame>,
+    upload: Arc<Semaphore>,
+    post: bool,
+    mcp_get: bool,
+    image: bool,
+    request_ended: bool,
+    head: Option<oneshot::Sender<Result<Head, StatusCode>>>,
+    body: Option<mpsc::Sender<Bytes>>,
+    terminal: watch::Sender<Terminal>,
+    mode: Option<ResourceMode>,
+    credit: usize,
+    received: usize,
+    length: Option<usize>,
+    pending: usize,
+    progress: Instant,
+}
+
+struct Peers {
+    next: u64,
+    stopped: bool,
+    live: HashMap<u64, Peer>,
+}
+
+pub struct Resources {
+    peers: Mutex<Peers>,
+    slots: Arc<Semaphore>,
+    sse: Arc<Semaphore>,
+    frames: mpsc::Sender<HostFrame>,
+    controls: mpsc::Sender<HostFrame>,
+}
+
+pub struct Outgoing {
+    pub frames: mpsc::Receiver<HostFrame>,
+    pub controls: mpsc::Receiver<HostFrame>,
+}
+
+struct ResourceLease {
+    shared: Arc<Resources>,
+    rid: u64,
+}
+
+impl Drop for ResourceLease {
+    fn drop(&mut self) {
+        self.shared.remove(self.rid, true);
+    }
+}
+
+struct Transfer {
+    lease: ResourceLease,
+    upload: Arc<Semaphore>,
+    head: oneshot::Receiver<Result<Head, StatusCode>>,
+    body: mpsc::Receiver<Bytes>,
+    terminal: watch::Receiver<Terminal>,
+    monitor_end: oneshot::Receiver<()>,
+}
+
+impl Resources {
+    pub fn new() -> (Arc<Self>, Outgoing) {
+        let (frames, read_frames) = mpsc::channel(RESOURCE_QUEUE);
+        let (controls, read_controls) = mpsc::channel(CONTROL_QUEUE);
+        let resources = Arc::new(Self {
+            peers: Mutex::new(Peers {
+                next: 1,
+                stopped: false,
+                live: HashMap::new(),
+            }),
+            slots: Arc::new(Semaphore::new(ACTIVE)),
+            sse: Arc::new(Semaphore::new(SSE_STREAMS)),
+            frames,
+            controls,
+        });
+        (
+            resources,
+            Outgoing {
+                frames: read_frames,
+                controls: read_controls,
+            },
+        )
+    }
+
+    fn begin(
+        self: &Arc<Self>,
+        route: ResourceRoute,
+        method: &Method,
+        metadata: ResourceMetadata,
+    ) -> Result<Transfer, StatusCode> {
+        let slot = self
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let cancel = self
+            .controls
+            .clone()
+            .try_reserve_owned()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let (head_tx, head) = oneshot::channel();
+        let (body_tx, body) = mpsc::channel(CREDITS);
+        let (terminal_tx, terminal) = watch::channel(Terminal::Active);
+        let (monitor_tx, monitor_end) = oneshot::channel();
+        let upload = Arc::new(Semaphore::new(0));
+        let mut peers = self.peers.lock().unwrap();
+        if peers.stopped {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        let rid = peers.next;
+        peers.next += 1;
+        let open = HostFrame::ResourceOpen {
+            rid,
+            route,
+            method: method.to_string(),
+            metadata,
+        };
+        if serde_json::to_vec(&open)
+            .map_err(|_| StatusCode::BAD_REQUEST)?
+            .len()
+            > META
+        {
+            return Err(StatusCode::URI_TOO_LONG);
+        }
+        // Serialize registration and enqueueing so Open IDs are increasing on the wire.
+        self.frames
+            .try_send(open)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        peers.live.insert(
+            rid,
+            Peer {
+                _slot: slot,
+                _monitor_end: monitor_tx,
+                cancel,
+                upload: upload.clone(),
+                post: route == ResourceRoute::Mcp && method == Method::POST,
+                mcp_get: route == ResourceRoute::Mcp && method == Method::GET,
+                image: route == ResourceRoute::GeneratedImage,
+                request_ended: false,
+                head: Some(head_tx),
+                body: Some(body_tx),
+                terminal: terminal_tx,
+                mode: None,
+                credit: 0,
+                received: 0,
+                length: None,
+                pending: 0,
+                progress: Instant::now(),
+            },
+        );
+        Ok(Transfer {
+            lease: ResourceLease {
+                shared: self.clone(),
+                rid,
+            },
+            upload,
+            head,
+            body,
+            terminal,
+            monitor_end,
+        })
+    }
+
+    pub fn active(&self, rid: u64) -> bool {
+        self.peers.lock().unwrap().live.contains_key(&rid)
+    }
+
+    fn remove(&self, rid: u64, cancel: bool) {
+        if let Some(peer) = self.peers.lock().unwrap().live.remove(&rid)
+            && cancel
+            && *peer.terminal.borrow() == Terminal::Active
+        {
+            peer.cancel.send(HostFrame::ResourceCancel { rid });
+        }
+    }
+
+    pub fn stop(&self) {
+        let mut peers = self.peers.lock().unwrap();
+        peers.stopped = true;
+        for (_, peer) in peers.live.drain() {
+            if *peer.terminal.borrow() == Terminal::Active {
+                peer.terminal
+                    .send_replace(Terminal::Error(StatusCode::SERVICE_UNAVAILABLE));
+            }
+        }
+    }
+
+    pub fn dispatch(&self, rid: u64, frame: WorkerFrame) -> io::Result<()> {
+        let mut peers = self.peers.lock().unwrap();
+        if rid == 0 || rid >= peers.next {
+            return Err(invalid("worker used an unassigned resource ID"));
+        }
+        let Some(peer) = peers.live.get_mut(&rid) else {
+            return Ok(());
+        };
+        if *peer.terminal.borrow() != Terminal::Active {
+            // Credit already queued in the other direction may cross a terminal frame.
+            return if matches!(frame, WorkerFrame::ResourceCredit { .. }) {
+                Ok(())
+            } else {
+                Err(invalid("worker sent a frame after resource termination"))
+            };
+        }
+
+        match frame {
+            WorkerFrame::ResourceCredit { chunks, .. } => {
+                if !peer.post || chunks == 0 || chunks > CREDITS {
+                    return Err(invalid("invalid resource upload credit"));
+                }
+                // Credit from already written chunks can reach us after requestEnd.
+                if !peer.request_ended {
+                    if peer.upload.available_permits() + chunks > CREDITS {
+                        return Err(invalid("resource upload credit exceeds window"));
+                    }
+                    peer.upload.add_permits(chunks);
+                }
+            }
+            WorkerFrame::ResourceHead {
+                status,
+                headers,
+                mode,
+                ..
+            } => {
+                let Some(sender) = peer.head.take() else {
+                    return Err(invalid("duplicate resource head"));
+                };
+                if !peer.request_ended {
+                    return Err(invalid("resource head precedes request end"));
+                }
+                let head = parse_head(status, headers, mode, peer.mcp_get, peer.limit())?;
+                peer.mode = Some(mode);
+                peer.length = head.length;
+                let _ = sender.send(Ok(head));
+            }
+            WorkerFrame::ResourceChunk { data, .. } => {
+                if peer.mode != Some(ResourceMode::Body) || peer.credit == 0 {
+                    return Err(invalid("resource chunk without head or credit"));
+                }
+                if data.len() > CHUNK.div_ceil(3) * 4 {
+                    return Err(invalid("resource chunk exceeds size limit"));
+                }
+                let raw = STANDARD
+                    .decode(data)
+                    .map_err(|_| invalid("invalid resource chunk encoding"))?;
+                if raw.is_empty() || raw.len() > CHUNK {
+                    return Err(invalid("invalid resource chunk size"));
+                }
+                peer.credit -= 1;
+                peer.received += raw.len();
+                if peer.received > peer.length.unwrap_or(peer.limit()) {
+                    let peer = peers.live.remove(&rid).unwrap();
+                    peer.abort(rid, StatusCode::BAD_GATEWAY);
+                } else {
+                    if peer.pending == 0 {
+                        peer.progress = Instant::now();
+                    }
+                    peer.pending += 1;
+                    // Receiver disappearance schedules cancellation through the lease.
+                    if matches!(
+                        peer.body.as_ref().unwrap().try_send(Bytes::from(raw)),
+                        Err(mpsc::error::TrySendError::Full(_))
+                    ) {
+                        return Err(invalid("resource chunk exceeds receive window"));
+                    }
+                }
+            }
+            WorkerFrame::ResourceEnd { .. } => {
+                if peer.mode.is_none() {
+                    return Err(invalid("resource end precedes head"));
+                }
+                let terminal = if peer.length.is_some_and(|length| length != peer.received) {
+                    Terminal::Error(StatusCode::BAD_GATEWAY)
+                } else {
+                    Terminal::End
+                };
+                peer.terminal.send_replace(terminal);
+                peer.body.take();
+            }
+            WorkerFrame::ResourceError { category, .. } => {
+                let status = match category {
+                    ResourceError::BadRequest => StatusCode::BAD_REQUEST,
+                    ResourceError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+                    ResourceError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+                };
+                if let Some(sender) = peer.head.take() {
+                    let _ = sender.send(Err(status));
+                }
+                peer.terminal.send_replace(Terminal::Error(status));
+                peer.body.take();
+            }
+            _ => unreachable!("non-resource frame was routed as a resource"),
+        }
+        Ok(())
+    }
+
+    async fn send(&self, frame: HostFrame) -> Result<(), StatusCode> {
+        timeout(IO_TIMEOUT, self.frames.send(frame))
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+    }
+
+    async fn end_request(&self, rid: u64) -> Result<(), StatusCode> {
+        let mut slots = timeout(IO_TIMEOUT, self.frames.reserve_many(2))
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let mut peers = self.peers.lock().unwrap();
+        let peer = peers
+            .live
+            .get_mut(&rid)
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        peer.request_ended = true;
+        peer.credit = CREDITS;
+        slots.next().unwrap().send(HostFrame::ResourceEnd { rid });
+        slots.next().unwrap().send(HostFrame::ResourceCredit {
+            rid,
+            chunks: CREDITS,
+        });
+        Ok(())
+    }
+
+    fn consumed(&self, rid: u64, grant: bool) {
+        let mut peers = self.peers.lock().unwrap();
+        let Some(peer) = peers.live.get_mut(&rid) else {
+            return;
+        };
+        peer.pending -= 1;
+        peer.progress = Instant::now();
+        if grant && *peer.terminal.borrow() == Terminal::Active {
+            if self
+                .controls
+                .try_send(HostFrame::ResourceCredit { rid, chunks: 1 })
+                .is_ok()
+            {
+                peer.credit += 1;
+            } else {
+                // A reserved cancel slot remains available even under control pressure.
+                let peer = peers.live.remove(&rid).unwrap();
+                peer.abort(rid, StatusCode::SERVICE_UNAVAILABLE);
+            }
+        }
+    }
+
+    async fn monitor(self: Arc<Self>, rid: u64, mut end: oneshot::Receiver<()>) {
+        loop {
+            tokio::select! {
+                _ = &mut end => return,
+                _ = tokio::time::sleep(IO_TIMEOUT) => {}
+            }
+            let mut peers = self.peers.lock().unwrap();
+            let Some(peer) = peers.live.get(&rid) else {
+                return;
+            };
+            if peer.pending != 0 && peer.progress.elapsed() >= IO_TIMEOUT {
+                let peer = peers.live.remove(&rid).unwrap();
+                peer.abort(rid, StatusCode::GATEWAY_TIMEOUT);
+                return;
+            }
+        }
+    }
+}
+
+impl Peer {
+    fn limit(&self) -> usize {
+        if self.image { IMAGE_MAX } else { RESPONSE_MAX }
+    }
+
+    fn abort(self, rid: u64, status: StatusCode) {
+        let active = *self.terminal.borrow() == Terminal::Active;
+        self.terminal.send_replace(Terminal::Error(status));
+        if active {
+            self.cancel.send(HostFrame::ResourceCancel { rid });
+        }
+    }
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn parse_head(
+    status: u16,
+    headers: BTreeMap<String, String>,
+    mode: ResourceMode,
+    mcp_get: bool,
+    max: usize,
+) -> io::Result<Head> {
+    let status =
+        StatusCode::from_u16(status).map_err(|_| invalid("invalid resource response status"))?;
+    if status.as_u16() < 200
+        || status.as_u16() >= 600
+        || mode == ResourceMode::Sse && (!mcp_get || status != StatusCode::OK)
+    {
+        return Err(invalid("invalid resource response mode or status"));
+    }
+    let mut result = HeaderMap::new();
+    let mut length = None;
+    for (name, value) in headers {
+        let name = name.to_ascii_lowercase();
+        if !matches!(
+            name.as_str(),
+            "content-type"
+                | "content-length"
+                | "cache-control"
+                | "cross-origin-resource-policy"
+                | "x-content-type-options"
+        ) {
+            return Err(invalid("unexpected worker resource response header"));
+        }
+        if name == "content-length" {
+            let size = value
+                .parse::<usize>()
+                .map_err(|_| invalid("invalid resource response length"))?;
+            if size > max || mode == ResourceMode::Sse {
+                return Err(invalid("unexpected resource response length"));
+            }
+            length = Some(size);
+        }
+        let name = HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| invalid("invalid resource header name"))?;
+        let value =
+            HeaderValue::from_str(&value).map_err(|_| invalid("invalid resource header value"))?;
+        if result.insert(name, value).is_some() {
+            return Err(invalid("duplicate worker resource header"));
+        }
+    }
+    if mode == ResourceMode::Sse
+        && !result
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.split(';').next() == Some("text/event-stream"))
+    {
+        return Err(invalid("invalid SSE media type"));
+    }
+    Ok(Head {
+        status,
+        headers: result,
+        mode,
+        length,
+    })
+}
+
+pub async fn generated_image(
+    State(resources): State<Arc<Resources>>,
+    request: Request,
+) -> Response {
+    let authority = request
+        .headers()
+        .get(header::HOST)
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<axum::http::uri::Authority>().ok())
+        })
+        .unwrap_or_else(|| request.uri().authority().cloned());
+    let host = authority
+        .as_ref()
+        .map(|value| value.host().trim_matches(['[', ']']).to_ascii_lowercase())
+        .unwrap_or_default();
+    let fetch_site = request
+        .headers()
+        .get("sec-fetch-site")
+        .map(|value| value.to_str().unwrap_or("invalid").to_owned());
+    let query = request.uri().query().unwrap_or_default().to_owned();
+    serve_resource(
+        resources,
+        ResourceRoute::GeneratedImage,
+        ResourceMetadata::Image {
+            host,
+            fetch_site,
+            query,
+        },
+        request,
+    )
+    .await
+}
+
+pub async fn mcp(State(resources): State<Arc<Resources>>, request: Request) -> Response {
+    let Some(raw) = request.uri().path().strip_prefix("/mcp/") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if raw.is_empty() || raw.contains('/') {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(token) = percent_decode_str(raw).decode_utf8() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !matches!(*request.method(), Method::GET | Method::POST) {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            "MCP endpoint requires GET or POST",
+        )
+            .into_response();
+    }
+    serve_resource(
+        resources,
+        ResourceRoute::Mcp,
+        ResourceMetadata::Mcp {
+            token: token.into_owned(),
+        },
+        request,
+    )
+    .await
+}
+
+async fn serve_resource(
+    resources: Arc<Resources>,
+    route: ResourceRoute,
+    metadata: ResourceMetadata,
+    request: Request,
+) -> Response {
+    match exchange(resources, route, metadata, request).await {
+        Ok(response) => response,
+        Err(status) => status.into_response(),
+    }
+}
+
+async fn exchange(
+    resources: Arc<Resources>,
+    route: ResourceRoute,
+    metadata: ResourceMetadata,
+    request: Request,
+) -> Result<Response, StatusCode> {
+    let is_head = request.method() == Method::HEAD;
+    let post = route == ResourceRoute::Mcp && request.method() == Method::POST;
+    if post
+        && request
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|value| value > REQUEST_MAX as u64)
+    {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    let Transfer {
+        lease,
+        upload,
+        mut head,
+        body,
+        terminal,
+        monitor_end,
+    } = resources.begin(route, request.method(), metadata)?;
+    let rid = lease.rid;
+    let request_body = request.into_body();
+    let send = async {
+        if post {
+            send_upload(&resources, rid, upload, request_body).await?;
+        }
+        resources.end_request(rid).await
+    };
+    let head = tokio::select! {
+        result = &mut head => result.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??,
+        result = send => {
+            result?;
+            head.await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)??
+        }
+    };
+
+    let response_body = if head.mode == ResourceMode::Sse {
+        await_end(terminal).await?;
+        drop(lease);
+        let slot = resources
+            .sse
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        Body::from_stream(stream::unfold(slot, |slot| async {
+            tokio::time::sleep(HEARTBEAT).await;
+            Some((Ok::<_, io::Error>(Bytes::from_static(b": ping\n\n")), slot))
+        }))
+    } else if head.length == Some(0)
+        || head.status == StatusCode::NO_CONTENT
+        || head.status == StatusCode::NOT_MODIFIED
+    {
+        await_end(terminal).await?;
+        Body::empty()
+    } else if is_head {
+        Body::empty()
+    } else {
+        tokio::spawn(resources.clone().monitor(rid, monitor_end));
+        let download = Download {
+            lease,
+            body,
+            terminal,
+            left: head.length,
+        };
+        Body::from_stream(stream::unfold(Some(download), |state| async {
+            let mut download = state?;
+            match download.next().await {
+                Ok(Some(bytes)) => Some((Ok(bytes), Some(download))),
+                Ok(None) => None,
+                Err(status) => Some((Err(io::Error::other(status.as_str().to_owned())), None)),
+            }
+        }))
+    };
+    let mut response = Response::new(response_body);
+    *response.status_mut() = head.status;
+    *response.headers_mut() = head.headers;
+    Ok(response)
+}
+
+async fn send_upload(
+    resources: &Resources,
+    rid: u64,
+    credit: Arc<Semaphore>,
+    body: Body,
+) -> Result<(), StatusCode> {
+    let mut incoming = body.into_data_stream();
+    let mut total = 0;
+    while let Some(bytes) = timeout(IO_TIMEOUT, incoming.next())
+        .await
+        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    {
+        let bytes = bytes.map_err(|_| StatusCode::BAD_REQUEST)?;
+        total += bytes.len();
+        if total > REQUEST_MAX {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        for chunk in bytes.chunks(CHUNK) {
+            timeout(IO_TIMEOUT, credit.acquire())
+                .await
+                .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .forget();
+            resources
+                .send(HostFrame::ResourceChunk {
+                    rid,
+                    data: STANDARD.encode(chunk),
+                })
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+struct Download {
+    lease: ResourceLease,
+    body: mpsc::Receiver<Bytes>,
+    terminal: watch::Receiver<Terminal>,
+    left: Option<usize>,
+}
+
+impl Download {
+    async fn next(&mut self) -> Result<Option<Bytes>, StatusCode> {
+        loop {
+            if let Terminal::Error(status) = *self.terminal.borrow_and_update() {
+                return Err(status);
+            }
+            tokio::select! {
+                biased;
+                Ok(()) = self.terminal.changed() => {}
+                chunk = timeout(IO_TIMEOUT, self.body.recv()) => {
+                    let Some(chunk) = chunk.map_err(|_| StatusCode::GATEWAY_TIMEOUT)? else {
+                        return match *self.terminal.borrow() {
+                            Terminal::End => Ok(None),
+                            Terminal::Error(status) => Err(status),
+                            Terminal::Active => Err(StatusCode::SERVICE_UNAVAILABLE),
+                        };
+                    };
+                    let mut final_chunk = false;
+                    if let Some(left) = &mut self.left {
+                        *left -= chunk.len();
+                        final_chunk = *left == 0;
+                    }
+                    if final_chunk {
+                        // Hyper may stop polling once Content-Length is satisfied.
+                        // Require End before offering the final bytes.
+                        await_end(self.terminal.clone()).await?;
+                    }
+                    self.lease.shared.consumed(self.lease.rid, !final_chunk);
+                    return Ok(Some(chunk));
+                }
+            }
+        }
+    }
+}
+
+async fn await_end(mut terminal: watch::Receiver<Terminal>) -> Result<(), StatusCode> {
+    timeout(IO_TIMEOUT, async {
+        loop {
+            match *terminal.borrow_and_update() {
+                Terminal::End => return Ok(()),
+                Terminal::Error(status) => return Err(status),
+                Terminal::Active => {}
+            }
+            terminal
+                .changed()
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        }
+    })
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image() -> ResourceMetadata {
+        ResourceMetadata::Image {
+            host: "127.0.0.1".into(),
+            fetch_site: None,
+            query: String::new(),
+        }
+    }
+
+    fn image_head(rid: u64, size: usize) -> WorkerFrame {
+        WorkerFrame::ResourceHead {
+            rid,
+            status: 200,
+            mode: ResourceMode::Body,
+            headers: BTreeMap::from([("content-length".into(), size.to_string())]),
+        }
+    }
+
+    fn chunk(rid: u64, bytes: &[u8]) -> WorkerFrame {
+        WorkerFrame::ResourceChunk {
+            rid,
+            data: STANDARD.encode(bytes),
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_uses_reserved_control_and_ignores_late_frames() {
+        let (resources, mut outbound) = Resources::new();
+        let transfer = resources
+            .begin(ResourceRoute::GeneratedImage, &Method::GET, image())
+            .unwrap();
+        let rid = transfer.lease.rid;
+        assert!(matches!(
+            outbound.frames.recv().await,
+            Some(HostFrame::ResourceOpen { rid: 1, .. })
+        ));
+        for _ in 0..CONTROL_QUEUE - 1 {
+            resources
+                .controls
+                .try_send(HostFrame::ResourceCredit { rid, chunks: 1 })
+                .unwrap();
+        }
+        drop(transfer);
+        for _ in 0..CONTROL_QUEUE - 1 {
+            assert!(matches!(
+                outbound.controls.recv().await,
+                Some(HostFrame::ResourceCredit { .. })
+            ));
+        }
+        assert!(matches!(
+            outbound.controls.recv().await,
+            Some(HostFrame::ResourceCancel { rid: 1 })
+        ));
+        assert_eq!(resources.slots.available_permits(), ACTIVE);
+        resources.dispatch(rid, image_head(rid, 0)).unwrap();
+        assert!(resources.dispatch(rid + 1, image_head(rid + 1, 0)).is_err());
+    }
+
+    #[tokio::test]
+    async fn chunks_obey_credit_and_only_consumption_replenishes_it() {
+        let (resources, mut outbound) = Resources::new();
+        let Transfer {
+            lease,
+            head,
+            body,
+            terminal,
+            ..
+        } = resources
+            .begin(ResourceRoute::GeneratedImage, &Method::GET, image())
+            .unwrap();
+        let rid = lease.rid;
+        resources.end_request(rid).await.unwrap();
+        resources.dispatch(rid, image_head(rid, 3)).unwrap();
+        head.await.unwrap().unwrap();
+        resources.dispatch(rid, chunk(rid, b"a")).unwrap();
+        resources.dispatch(rid, chunk(rid, b"b")).unwrap();
+        assert!(resources.dispatch(rid, chunk(rid, b"c")).is_err());
+        let mut download = Download {
+            lease,
+            body,
+            terminal,
+            left: Some(3),
+        };
+        assert_eq!(download.next().await.unwrap().unwrap(), "a");
+        assert!(matches!(
+            outbound.controls.recv().await,
+            Some(HostFrame::ResourceCredit { rid: 1, chunks: 1 })
+        ));
+        resources.dispatch(rid, chunk(rid, b"c")).unwrap();
+        resources
+            .dispatch(rid, WorkerFrame::ResourceEnd { rid })
+            .unwrap();
+        assert_eq!(download.next().await.unwrap().unwrap(), "b");
+        assert_eq!(download.next().await.unwrap().unwrap(), "c");
+        assert!(download.next().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn length_mismatch_does_not_emit_a_clean_body_end() {
+        for length in [1, 3] {
+            let (resources, _outbound) = Resources::new();
+            let Transfer {
+                lease,
+                head,
+                body,
+                terminal,
+                ..
+            } = resources
+                .begin(ResourceRoute::GeneratedImage, &Method::GET, image())
+                .unwrap();
+            let rid = lease.rid;
+            resources.end_request(rid).await.unwrap();
+            resources.dispatch(rid, image_head(rid, length)).unwrap();
+            head.await.unwrap().unwrap();
+            resources.dispatch(rid, chunk(rid, b"ab")).unwrap();
+            resources
+                .dispatch(rid, WorkerFrame::ResourceEnd { rid })
+                .unwrap();
+            let mut download = Download {
+                lease,
+                body,
+                terminal,
+                left: Some(length),
+            };
+            assert_eq!(download.next().await.unwrap_err(), StatusCode::BAD_GATEWAY);
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_overflow_never_sends_request_end() {
+        let (resources, mut outbound) = Resources::new();
+        let request = Request::post("/mcp/synthetic")
+            .body(Body::from(vec![0; REQUEST_MAX + 1]))
+            .unwrap();
+        assert_eq!(
+            exchange(
+                resources,
+                ResourceRoute::Mcp,
+                ResourceMetadata::Mcp {
+                    token: "synthetic".into()
+                },
+                request
+            )
+            .await
+            .unwrap_err(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        assert!(matches!(
+            outbound.frames.try_recv(),
+            Ok(HostFrame::ResourceOpen { .. })
+        ));
+        assert!(outbound.frames.try_recv().is_err());
+        assert!(matches!(
+            outbound.controls.try_recv(),
+            Ok(HostFrame::ResourceCancel { .. })
+        ));
+    }
+}

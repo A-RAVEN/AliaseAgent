@@ -137,7 +137,7 @@
 
 **当前进度**　阶段 0 已完成。Dart 源码核心与已安装的 Windows 1.1.0 发布核心通过同一套隔离验收。阶段 1 接管连接入口。[基线验收](../openspec/changes/archive/2026-12-11-baseline-rust-core-compatibility/verification.md) · [阶段清单](../TODO.md#rust-核心迁移)
 
-阶段 1 的首个切片已在 Windows x64 通过验收。test profile 可使用 Rust 本机 WebSocket 入口，Dart 经进程管道执行业务。已验证同根恢复与闲置后的并发新连接。下一步接入 HTTP 资源与 MCP，然后接入移动端、桌面壳与发布流程。[监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md)
+阶段 1 已归档两个 Windows x64 切片。Rust 在 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，Dart 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回，以及长工具和慢下载并行时的心跳与关停。下一步迁移配对手机使用的连接入口，之后接入桌面壳，验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
 
 | 阶段 | 迁移范围与先后理由 | 进入下一阶段的依据 |
 |---|---|---|
