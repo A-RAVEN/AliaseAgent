@@ -23,7 +23,11 @@ import '../integration/helpers/fake_sidecar.dart';
 /// Register the `general` agent the test drives. `maxContextTokens` is a REQUIRED
 /// positive integer since change `add-agent-object-and-templates`: a missing/zero
 /// window now refuses to create the Agent instead of silently sending verbatim.
-void _setupAgentRegistry({int maxContextTokens = 100000}) {
+void _setupAgentRegistry({
+  int maxContextTokens = 100000,
+  int thresholdPercent = 25,
+  int waitPercent = 75,
+}) {
   registry.clear();
   registry.register(AgentTypeConfig(
     name: 'general',
@@ -31,6 +35,8 @@ void _setupAgentRegistry({int maxContextTokens = 100000}) {
     model: 'test-model',
     systemPrompt: '',
     maxContextTokens: maxContextTokens,
+    compactionThresholdPercent: thresholdPercent,
+    compactionWaitThresholdPercent: waitPercent,
   ));
   resolver = ProviderResolver(const AppConfig(
     version: 1,
@@ -209,7 +215,11 @@ void main() {
 
     testWidgets('4.1(ii) + 4.2: compaction round — snapshot captures the folded '
         'projection and ContextView renders the summary block', (tester) async {
-      _setupAgentRegistry(maxContextTokens: 200);
+      _setupAgentRegistry(
+        maxContextTokens: 5000,
+        thresholdPercent: 1,
+        waitPercent: 1,
+      );
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 

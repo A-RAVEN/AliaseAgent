@@ -25,17 +25,12 @@ import 'helpers/in_memory_summary_publication.dart';
 import 'helpers/fake_sidecar.dart';
 import 'helpers/real_context_fixture.dart';
 
-/// 注册这个文件用的 general agent。
-///
-/// **[waitPercent] 的缺省值不是生产缺省**：本文件绝大多数用例验的是压缩与投影**规则
-/// 本身**（怎么分批、按距离分档、每段恰好一种表示、阈值到了就合成），它们的前提是
-/// "这一轮会在发送前压"。而生产缺省是 75%（用户 2026-10-02 的要求：不压就发的投影
-/// 占比不到 75% 就不等），本文件那些几何大多只占容量的 30%～40%，用生产缺省就压不起来。
-/// 所以这里把等待门槛缺省调到 1%（等于"永远等"），几何与判据一个字都不用动 ——
-/// 这不是放松判据，而是把"这一轮会压"这个前提显式化。
-/// **要验证"不等"那条路径的用例，必须显式传 `waitPercent: 75`（生产缺省）**。
+/// 注册投影用例的 Agent。窗口包含输出预留，折叠门槛单独控制分批几何。
+/// 普通分档用例把等待百分比设为 1，确保一旦有合格批次就尝试压缩。
+/// 软门槛用例会显式设置等待百分比。
 void _setupAgentRegistry({
-  int maxContextTokens = 200,
+  int maxContextTokens = 5000,
+  int thresholdPercent = 1,
   List<String> standingRequirements = const [],
   int waitPercent = 1,
 }) {
@@ -46,6 +41,7 @@ void _setupAgentRegistry({
     model: 'test-model',
     systemPrompt: '',
     maxContextTokens: maxContextTokens,
+    compactionThresholdPercent: thresholdPercent,
     compactionWaitThresholdPercent: waitPercent,
     standingRequirements: standingRequirements,
   ));
@@ -465,7 +461,7 @@ void main() {
       // never contained it and the summarizer never saw the tool input. Pumps a
       // real ChatScreen with the message repo so the message goes through
       // `_loadMessages` -> `_buildChatItems`, then triggers an over-budget fold.
-      _setupAgentRegistry(maxContextTokens: 200);
+      _setupAgentRegistry();
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -543,7 +539,7 @@ void main() {
       // would carry the same tool_use_id/tool_result TWICE. This drives the REAL
       // send path (under budget -> _buildApiMessages) and asserts exactly one
       // tool_use + one tool_result for the id. Reverting the dedup makes it fail.
-      _setupAgentRegistry(maxContextTokens: 100000); // under budget -> verbatim send
+      _setupAgentRegistry(maxContextTokens: 100000, thresholdPercent: 25); // under budget -> verbatim send
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -613,7 +609,7 @@ void main() {
 
     testWidgets('over-budget conversation is compacted into summary + near verbatim',
         (tester) async {
-      _setupAgentRegistry(maxContextTokens: 200);
+      _setupAgentRegistry();
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -672,7 +668,7 @@ void main() {
       // fired. This verifies initState now seeds the guard from the active agent
       // type's explicit standingRequirements.
       _setupAgentRegistry(
-        maxContextTokens: 100000, // under budget -> no folding, focus on guard
+        maxContextTokens: 100000, thresholdPercent: 25, // under budget -> no folding, focus on guard
         standingRequirements: ['keep the workspace root', 'never fold the config'],
       );
       tester.view.physicalSize = const Size(1280, 720);
@@ -710,7 +706,7 @@ void main() {
     });
 
     testWidgets('multi-segment projection has no consecutive role:user messages', (tester) async {
-      _setupAgentRegistry(maxContextTokens: 400);
+      _setupAgentRegistry(maxContextTokens: 5000, thresholdPercent: 2);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -749,7 +745,7 @@ void main() {
     });
 
     testWidgets('under-budget conversation is sent verbatim (no summary)', (tester) async {
-      _setupAgentRegistry(maxContextTokens: 100000);
+      _setupAgentRegistry(maxContextTokens: 100000, thresholdPercent: 25);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -786,14 +782,14 @@ void main() {
 
     testWidgets('一条 L1 摘要自己就超过阈值时仍然尝试合成更粗的 L2（不再被"至少两条"拦下）',
         (tester) async {
-      // 阈值只认 token：模型容量 400 ⇒ 阈值 = 400 × 25 ÷ 100 = 100。
-      // 每条消息 raw = 60；共 9 条 = 540 raw > 容量 400 ⇒ 进入压缩路径。
+      // 阈值只认 token：窗口 10000，折叠阈值 = 10000 × 1 ÷ 100 = 100。
+      // 每条消息 raw = 60；共 9 条 = 540 raw > 折叠阈值 100 ⇒ 进入压缩路径。
       // 远端被切成 4 批、每批 2 条 = 120 raw；假摘要器给每条 L1 报 110 token
       // （110 < 120 ⇒ 是有效压缩；110 > 阈值 100 ⇒ 它自己就超过阈值）。
       // 于是"要合成的这一组"只有 1 条。改之前有一道"至少两条"的条数门槛，会
       // 把这种情形直接跳过、一次 summarizeText 都不调；只有 token 判据才该管
       // 这件事，所以这里断言它真的被尝试调用。
-      _setupAgentRegistry(maxContextTokens: 400);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 1);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -834,14 +830,14 @@ void main() {
 
     testWidgets('合成只试一次：二级不比那几条一级短 ⇒ 用压缩前那一侧，这一趟正常结束',
         timeout: const Timeout(Duration(seconds: 20)), (tester) async {
-      // 容量 4000 ⇒ 阈值 = 1000。15 条 × 100 raw = 1500 已过阈值 ⇒ 远端 11 条
+      // 窗口 10000 ⇒ 阈值 = 1000。15 条 × 100 raw = 1500 已过阈值 ⇒ 远端 11 条
       // （1100 raw）压成一条 L1。假摘要器给这条 L1 报 1050（< 1100，是有效压缩），
       // 给"合成出来的更粗那条"报 1200（不小于它要替换的 1050）。
       // **旧规则**：这条二级"被拒"，靠"被拒即不再重试"结束这一趟。
       // **新规则**：不存在"被拒"这个态 —— 取小者取中了压缩前那一侧（1050 < 1200），
       // 二级的正文 = 那条一级的文本，这一趟照样结束（一组只试一次）。
       // 那条二级此刻还不够远（距离 400 < 2T = 2000）⇒ 这一趟先不顶替那条一级。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -890,12 +886,12 @@ void main() {
 
     testWidgets('3.4/6.4 跨轮次累加：上一轮的两条层级 1 + 本轮新压的一条 ⇒ 合成同一条更粗的',
         (tester) async {
-      // 容量 4000 ⇒ 阈值 1000。库里预置两条上一轮的层级 1（各 400，覆盖 seq 1..4 /
+      // 窗口 10000 ⇒ 阈值 1000。库里预置两条上一轮的层级 1（各 400，覆盖 seq 1..4 /
       // 5..8）。这一轮的消息 seq 1..19（每条 100 raw）：已覆盖到 seq 8，尾部
       // seq 9..19 共 1100 raw 超过阈值 ⇒ 本轮新压出一批层级 1（报 500）。
       // 合并看：连续三段层级 1 合计 400+400+500 = 1300 > 阈值 ⇒ 应该被合成成
       // **同一条**覆盖 seq 1..19 的更粗摘要 —— 这就是"累加能跨轮次攒到阈值"。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -987,13 +983,13 @@ void main() {
 
     testWidgets('3.2/3.3/6.5 交错场景：层级 1 照常成组合成，层级 2 不参与，条目顺序严格从旧到新',
         (tester) async {
-      // 容量 4000 ⇒ 阈值 1000。库里预置：层级 1 覆盖 seq 1..4（600）、层级 1 覆盖
+      // 窗口 10000 ⇒ 阈值 1000。库里预置：层级 1 覆盖 seq 1..4（600）、层级 1 覆盖
       // seq 5..8（600）、层级 2 覆盖 seq 9..12（500）。
       //  - 前两条是同一段连续的层级 1，合计 1200 > 阈值 ⇒ 应该被合成成一条覆盖
       //    seq 1..8 的层级 2；
       //  - 那条已落盘的层级 2 是"冻结"的：只打断成组，自己绝不再被拿去合成；
       //  - 发给模型的条目，覆盖范围必须严格从旧到新递增。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1106,7 +1102,7 @@ void main() {
       // 库里预置：2 级 [1..40]，它最新端 seq 40 的距离是 9006 ≤ 2T ⇒ 整段还没落到
       // 最远档；它盖住的两条 1 级 [1..15]、[16..40] 起点都够远 ⇒ 该由它们表示。
       // 期望：投影里发的是那两条 1 级（1 级标记在、2 级标记不在），每一段恰好一种表示。
-      _setupAgentRegistry(maxContextTokens: 20000);
+      _setupAgentRegistry(maxContextTokens: 20000, thresholdPercent: 25);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1209,7 +1205,7 @@ void main() {
       // 库里预置：2 级 [1..26]，最新端 seq 26 的距离是 10406 > 2T ⇒ 整段落到最远档，
       // 可以用；它盖住的两条 1 级 [1..12]、[13..26] 不许再单独出现；另有一条中距的
       // 1 级 [31..60]（整段在 T 之外、没到 2T）该照常发。
-      _setupAgentRegistry(maxContextTokens: 20000);
+      _setupAgentRegistry(maxContextTokens: 20000, thresholdPercent: 25);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1313,7 +1309,7 @@ void main() {
       // 对应的 1 级节点可回落。期望：seq 1..40 这一段按原文发出去 —— 不许在投影里凭空
       // 消失（改之前这一段谁都不管：它不在任何已选摘要里，又被"已覆盖到 seq 40"挡在
       // 尾部之外，发出去的内容里根本没有它）。
-      _setupAgentRegistry(maxContextTokens: 20000);
+      _setupAgentRegistry(maxContextTokens: 20000, thresholdPercent: 25);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1404,7 +1400,7 @@ void main() {
       // 存在（这就是那条去重规则要处理的重复）。它们必须落在**同一段原文**里：拼装一旦把它
       // 们切开，`_buildApiMessages` 会各自合成一次 tool_result，同一条 tool_use 就被发两遍，
       // 请求非法。
-      _setupAgentRegistry(maxContextTokens: 20000);
+      _setupAgentRegistry(maxContextTokens: 20000, thresholdPercent: 25);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1537,34 +1533,27 @@ void main() {
 
     testWidgets('7.2 某段回落成原文时，容量判定按原文算（不是按那条不会发的摘要算）',
         (tester) async {
-      // 几何：容量 4000 ⇒ 阈值 1000；对话 200 条 × 100 raw（seq 1..200）+ 当前这条用户消息。
-      // 距离按"它后面还有多少原文"算 ⇒ distance(seq s) = 100 × (200 − s) + 6。
-      // 库里预置四条 1 级：
-      //   · [1..60] / [61..130] / [131..190]，各实测 1200 —— 起点距离分别是 19906 / 13906 /
-      //     6906，都超过阈值 ⇒ 够远（1 级的档按它**最旧那条消息**算），这一趟当摘要发，可丢；
-      //   · [191..200]，实测 100 —— 起点距离只有 906 ≤ 1000 ⇒ **还不够远**，这一趟按原文发
-      //     （1000 估算 token），它**不可以**被丢（丢了就是内容凭空消失）。
-      // 两种口径的差别：按原文算 = 3600 + 1000 + 6 = 4606 > 容量 4000 ⇒ 超容量 ⇒ 丢掉最旧的
-      // 那条可丢摘要（丢完 3406，装得下，停手）；按"存下来了、这一趟却不会发"的摘要实测算
-      // = 3600 + 100 + 6 = 3706 ≤ 4000 ⇒ 判定为装得下 ⇒ 什么都不丢。
-      // （那条更粗的摘要这一趟合不出来：假摘要器给它报 5000，不小于它要替换的 1200 ⇒ 被拒，
-      // 所以容量压力不会被"合一条更小的"化解掉，只能看丢弃判定。）
-      _setupAgentRegistry(maxContextTokens: 4000);
+      // 窗口 9000，折叠阈值 990，预留输出 4096。最旧的 L2 和两个 L1 已够远，
+      // 合计约 3600 token。最近的 10 条离起点约 906 token，仍应按原文投影。
+      // 加最近原文约 1000 token、所有包装、系统和工具定义即超窗。
+      // 若误用未发送的近段摘要成本（100 token），则会误判为可发送。
+      _setupAgentRegistry(maxContextTokens: 9000, thresholdPercent: 11);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
       final repo = _FakeSummaryNodeRepository();
       const dbSessionId = 's1';
-      Future<void> put(int lo, int hi, int tokens) => repo.materialize(
+      Future<void> put(int lo, int hi, int tokens, {int level = 1}) =>
+          repo.materialize(
             sessionId: dbSessionId,
-            level: 1,
+            level: level,
             startSeq: lo,
             endSeq: hi,
             nodeType: 'summary',
             summaryJson: jsonEncode({
               'role': 'user',
               'content': [
-                {'type': 'text', 'text': '层级 1 摘要 seq $lo..$hi'},
+                {'type': 'text', 'text': '层级 $level 摘要 seq $lo..$hi'},
               ],
             }),
             tokenCost: tokens,
@@ -1573,16 +1562,16 @@ void main() {
             coveredMinSeq: lo,
             coveredMaxSeq: hi,
           );
-      await put(1, 60, 1200); // 够远、当摘要发、可丢（最旧）
-      await put(61, 130, 1200); // 同上
-      await put(131, 190, 1200); // 同上
+      await put(1, 60, 1200, level: 2); // 够远、当摘要发、可丢（最旧）
+      await put(61, 130, 1200); // 保留 L1
+      await put(131, 190, 1200); // 保留 L1
       await put(191, 200, 100); // 还不够远 ⇒ 这一趟发原文，不许丢
 
       final sessionRepo = FakeSessionRepository(testSessions(1));
       final msgRepo = FakeMessageRepository(_convLabeled(200, 100));
       final sidecar = FakeSidecar()..queueChunk('Reply')..queueDone();
       // 假摘要器报的尺寸有讲究：1 级报 1200（大于阈值 1000 ⇒ 会触发"再合成一条更粗的"），
-      // 2 级报 5000（**不小于**它要替换的那条 ⇒ 合成被拒，容量压力只能靠丢弃解决）——
+      // 2 级报 5000（**不小于**它要替换的那条 ⇒ 合成被拒，容量压力由省略最旧 L2 解决）——
       // 这样"按哪种口径算容量"就成了唯一能决定丢不丢的东西。
       final summaryProvider = _EchoSummaryProvider(l1Tokens: 1200, l2Tokens: 5000);
 
@@ -1618,7 +1607,7 @@ void main() {
       expect(spans, isNot(contains((lo: 191, hi: 200))),
           reason: '那一条"还不够远"的不许以摘要形式出现（它这一趟发原文）');
       expect(account.missing, [for (var s = 1; s <= 60; s++) s],
-          reason: '按原文算 ⇒ 超容量 ⇒ 最旧那条够远的摘要被丢（这正是"按原文算"的可观测'
+          reason: '按原文算 ⇒ 超容量 ⇒ 最旧那条够远的 L2 被省略（这正是"按原文算"的可观测'
               '结果）；按摘要实测算就会判定为装得下、什么都不丢，那时这条会红');
       expect(account.doubled, isEmpty, reason: '同一段不许出现两种表示');
       // 反过来，回落成原文的那一段（191..200）一条都不许少 —— 丢内容是不允许的。
@@ -1638,7 +1627,7 @@ void main() {
       //   · 这一趟的可折尾部必须从 seq 9 开始 —— 交给摘要器的每一批都不许碰到 1..8；
       //   · 折完之后库里的同等级摘要（1 级与 1 级、2 级与 2 级）跨度都不许重叠。
       // 判据是"摘要器实际收到的每一批"（真实调用记录），不是从计划里推的。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1756,8 +1745,8 @@ void main() {
       // 每条消息 29 raw ⇒ 每批 2 条（58 > 50）⇒ 24 条切成 12 批 L1。
       // 假摘要器给每条 L1 报 30（< 58 ⇒ 是有效压缩，不会触发"拆半重压"），
       // 给合成出来的那条报 20（< 两条之和 60 ⇒ 是**更粗**的）⇒ 合成被接受，
-      // 12×30 = 360 > 容量 200 ⇒ 会持续合成直到装得下。
-      _setupAgentRegistry(maxContextTokens: 200);
+      // 12×30 = 360 > 折叠阈值 50 ⇒ 会尝试合成 L2。
+      _setupAgentRegistry();
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1818,7 +1807,7 @@ void main() {
       // 正文就是那几条一级文本按原顺序拼接，照常落盘；模型给的那条正文一个字都不用。
       // 断言不许放松：仍然要断言"模型那条更长的正文没进投影"，并且**新增**断言
       // "那条二级确实以拼接后的正文进了投影"（旧写法只断言了前者，后者正是新行为）。
-      _setupAgentRegistry(maxContextTokens: 200);
+      _setupAgentRegistry();
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1872,7 +1861,7 @@ void main() {
       // 于是投影里那一整段内容一条表示都没有。
       // **新规则（用户 2026-10-05：取小者、没有特殊情况）**：压缩前那一侧赢 ⇒ 那一级的
       // 内容就是这批原文本身，按原文渲染路径发出去，工具块与思考块都保留。没有折半。
-      _setupAgentRegistry(maxContextTokens: 200);
+      _setupAgentRegistry(maxContextTokens: 6000, thresholdPercent: 1);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1923,7 +1912,7 @@ void main() {
       // placeholder ("(empty summary)" / a provider-not-found text). The throwing
       // provider simulates done!=0 / empty-content; _callModel must catch it and send
       // the FULL conversation verbatim (no summary marker, no placeholder).
-      _setupAgentRegistry(maxContextTokens: 200);
+      _setupAgentRegistry(maxContextTokens: 6000, thresholdPercent: 1);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1968,11 +1957,11 @@ void main() {
   // ── 触发口径：只看 token 累计有没有超过阈值（不等窗口装满）────────────────
   group('阈值触发（不等窗口装满）', () {
     testWidgets('6.1 原文攒够阈值就压：内容远没到模型容量、但已超过阈值', (tester) async {
-      // 模型容量 4000 ⇒ 阈值 = 4000 × 25 ÷ 100 = 1000。
+      // 模型窗口 10000 ⇒ 阈值 = 10000 × 10 ÷ 100 = 1000。
       // 对话 15 条 × 100 raw = 1500 raw —— 只占容量的 37.5%，还空着一大半，
       // 但已经超过阈值 ⇒ 按用户钉死的规则就该压。改之前这里什么都不做：
       // 内容没超容量就直接原样全发，一条摘要都不会产出。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -1999,7 +1988,7 @@ void main() {
       final projected = sidecar.lastMessagesJson ?? '';
       final raw = ContextEstimator.estimateConversation(msgRepo.messages);
       // ignore: avoid_print
-      print('  [OBS] 6.1 阈值 1000 / 容量 4000 / 原文 raw=$raw '
+      print('  [OBS] 6.1 阈值 1000 / 窗口 10000 / 原文 raw=$raw '
           'lastFolded=${summaryProvider.lastFolded?.length} '
           'hasSummaryMarker=${projected.contains(kSummaryMarker)} '
           'hasContinue=${projected.contains('continue')}');
@@ -2030,12 +2019,12 @@ void main() {
 
     testWidgets('6.2 没超容量也合成更粗的摘要：库里两条 L1 实测相加超过阈值',
         (tester) async {
-      // 模型容量 4000 ⇒ 阈值 = 1000。库里已有两条上一轮压出来的 L1 摘要，
+      // 模型窗口 10000 ⇒ 阈值 = 1000。库里已有两条上一轮压出来的 L1 摘要，
       // 各 600 token，合计 1200 > 阈值 ⇒ 即使当前投影离容量还差得远，也应该
       // 把它们合成一条更粗的摘要。改之前：这两条被当成"已冻结"、根本不参与
       // 合成，而且收拢循环的进入条件是"还超容量"，所以一条层级 2 的摘要都
       // 不会出现。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2068,7 +2057,7 @@ void main() {
               '=${n.tokenCost}').join(' | ')}');
 
       // 消息 seq 1..10（每条 100 raw）；已冻结范围只到 seq 8，所以 seq 9/10
-      // 与当前这条用户消息留在尾部原样发送。整体 raw ≈ 1200，容量 4000。
+      // 与当前这条用户消息留在尾部原样发送。整体 raw ≈ 1200，窗口 10000。
       final sessionRepo = FakeSessionRepository(testSessions(1));
       final msgRepo = FakeMessageRepository(_convLabeled(10, 100));
       final sidecar = FakeSidecar()..queueChunk('Reply')..queueDone();
@@ -2120,10 +2109,10 @@ void main() {
     testWidgets('参考上下文 · 折叠真的把上一条摘要传给了摘要模型（接线判据）',
         (tester) async {
       // 接线判据：挑选函数写对、但 main.dart 一处都不接线（一律传空）时，这条必红。
-      // 几何：容量 2000 ⇒ 阈值 500；seq 1..10 各 100 raw；库里预置一条覆盖 seq 1..4 的
+      // 几何：窗口 10000 ⇒ 阈值 500；seq 1..10 各 100 raw；库里预置一条覆盖 seq 1..4 的
       // 上一轮一级摘要（已冻结、已落盘）⇒ 这一趟要折的是尾部（累加首次超过 500 的那一段），
       // 它的参考只可能是那条 1..4 的摘要。
-      _setupAgentRegistry(maxContextTokens: 2000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 5);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2186,10 +2175,10 @@ void main() {
 
     testWidgets('压缩提示 · 发送前这条路径：卡住摘要期间对话视图出现提示，放行后消失',
         (tester) async {
-      // 容量 4000 ⇒ 阈值 1000；15 条 × 100 raw = 1500 > 1000 ⇒ 这次发送要压。
+      // 窗口 10000 ⇒ 阈值 1000；15 条 × 100 raw = 1500 > 1000 ⇒ 这次发送要压。
       // 摘要生成被卡住 ⇒ 压缩正在进行，这段时间界面上必须能看到提示；而且此时请求
       // **还没发给模型**（FakeSidecar 什么都没收到）—— 说明用户等的是压缩，不是模型。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2242,12 +2231,12 @@ void main() {
     });
 
     testWidgets('压缩提示 · 没触发压缩的普通发送：整场都不出现提示', (tester) async {
-      // 容量 4000 ⇒ 阈值 1000；历史只有 4 条 × 100 raw = 400，远低于阈值 ⇒ 不压。
+      // 窗口 10000 ⇒ 阈值 1000；历史只有 4 条 × 100 raw = 400，远低于阈值 ⇒ 不压。
       // **它的正向对照是同文件的「压缩提示 · 发送前这条路径」与 8.2②**：那两条用同一类
       // 几何断言"该压的那一轮提示确实出现"。本条只钉"不压 ⇒ 不亮"这一侧，所以单看它
       // 自己无法区分"提示坏了"与"确实不该亮" —— 判据的可失败性由那两条对照 + 5.1 的
       // 变异（把提示改成从"正在发送"推断 ⇒ 本条变红）共同保证。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2289,9 +2278,9 @@ void main() {
       // 发送前这条路径读的是**界面上那串消息**（`_chatItemsToMessages`），不是库里的
       // 全量历史 —— 所以这里靠两轮长回复把界面上的历史撑过阈值，而不是往库里塞消息
       // （往库里塞只对后台那条路径有效，background_fold_test 用的是那个办法）。
-      // 容量 4000 ⇒ 阈值 1000。逐轮估算：400（预置 4 条）→ 第 1 轮发出时 ≈406、
+      // 窗口 10000 ⇒ 阈值 1000。逐轮估算：400（预置 4 条）→ 第 1 轮发出时 ≈406、
       // 第 2 轮 ≈915（都低于阈值，不压）→ 第 3 轮 ≈1425（超阈值 ⇒ 要压）。
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2384,7 +2373,7 @@ void main() {
 
     testWidgets('压缩提示 · 真实上下文视图：还没有任何快照时，提示与占位并存',
         (tester) async {
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2427,7 +2416,7 @@ void main() {
 
     testWidgets('压缩提示 · 挑选分段主题：冷缓存时显示这一步，选完换成生成摘要',
         (tester) async {
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2487,7 +2476,7 @@ void main() {
     });
 
     testWidgets('压缩提示 · 挑选分段主题：热缓存时不亮（不闪）', (tester) async {
-      _setupAgentRegistry(maxContextTokens: 4000);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2526,11 +2515,11 @@ void main() {
 
     testWidgets('8.1 攒过阈值但这趟占比不到等待阈值 ⇒ 不等：零摘要调用、那段按原文发、界面无提示',
         (tester) async {
-      // 容量 4000 ⇒ 压缩阈值 1000（4000 × 25%）、等待上界 3000（4000 × 75%）。
-      // 这一趟"不压就发"的估算总量 = 15 条 × 100 = 1500 ⇒ 占比 37.8%：
+      // 窗口 10000 ⇒ 压缩阈值 1000（10000 × 10%）、等待上界 3000（10000 × 30%）。
+      // 15 条原文约 1500 token，加上系统、工具定义和消息结构仍低于等待上界。
       // 已经超过压缩阈值（按钉死的规则，压缩动作本身照做），但远不到等待上界
       // ⇒ 这一轮不该为它等待，也不该为此发任何一次摘要调用。
-      _setupAgentRegistry(maxContextTokens: 4000, waitPercent: 75);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10, waitPercent: 30);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2565,16 +2554,16 @@ void main() {
           .toSet();
       final rawBefore = ContextEstimator.estimateConversation(msgRepo.messages);
       // ignore: avoid_print
-      print('  [OBS] 8.1 不压就发的估算总量≈$rawBefore（容量 4000 ⇒ 压缩阈值 1000、'
+      print('  [OBS] 8.1 不压就发的估算总量≈$rawBefore（窗口 10000 ⇒ 压缩阈值 1000、'
           '等待上界 3000，占比 '
-          '${(rawBefore * 100 / 4000).toStringAsFixed(1)}%）；'
+          '${(rawBefore * 100 / 10000).toStringAsFixed(1)}%）；'
           '摘要调用次数=${provider.summarizeCalls}；'
           '逐字出现的 seq=$rawSeqs；界面提示节点数=${banner.evaluate().length}；'
           '已发给模型=${sidecar.lastMessagesJson != null}');
       expect(sidecar.lastMessagesJson, isNotEmpty,
           reason: '前提：这一轮必须真的发出去了，否则"没提示"是空跑');
       expect(provider.summarizeCalls, 0,
-          reason: '占比约 37.8% 不到等待上界 3000 ⇒ 这一轮一次摘要调用都不许发');
+          reason: '完整输入低于等待上界 3000 ⇒ 这一轮一次摘要调用都不许发');
       expect(rawSeqs, containsAll(<int>[for (var i = 1; i <= 11; i++) i]),
           reason: '那批已经攒过压缩阈值、但这一轮不等的内容（seq 1..11）要按原文发');
       expect(banner, findsNothing,
@@ -2589,9 +2578,9 @@ void main() {
 
     testWidgets('8.2② 这趟占比超过等待上界 ⇒ 照旧等待：真的压、提示在、请求等它压完才发',
         (tester) async {
-      // 容量 4000 ⇒ 压缩阈值 1000、等待上界 3000；历史 40 条 × 100 = 4000 raw
-      // ⇒ 不压就发的占比 100% > 75% ⇒ 这一轮要等。
-      _setupAgentRegistry(maxContextTokens: 4000, waitPercent: 75);
+      // 窗口 10000 ⇒ 压缩阈值 1000、等待上界 3000；历史 40 条 × 100 = 4000 raw
+      // ⇒ 不压就发的完整输入超过等待上界 3000 ⇒ 这一轮要等。
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10, waitPercent: 30);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2616,11 +2605,11 @@ void main() {
       await tester.pump();
 
       // ignore: avoid_print
-      print('  [OBS] 8.2② 占比 100% > 75% ⇒ 该等：摘要调用次数=${provider.summarizeCalls}；'
+      print('  [OBS] 8.2② 完整输入超过等待上界 3000 ⇒ 该等：摘要调用次数=${provider.summarizeCalls}；'
           '已发给模型=${sidecar.lastMessagesJson != null}；'
           '界面提示节点数=${banner.evaluate().length}（压缩中）');
       expect(provider.summarizeCalls, greaterThanOrEqualTo(1),
-          reason: '占比 100% 超过等待上界 ⇒ 这一轮必须真的压');
+          reason: '完整输入超过等待上界 ⇒ 这一轮必须真的压');
       expect(sidecar.lastMessagesJson, isNull,
           reason: '压缩还没结束，请求不该已经发出去');
       expect(banner, findsOneWidget, reason: '这一轮在为压缩等待 ⇒ 提示必须在');
@@ -2638,10 +2627,10 @@ void main() {
     });
 
     testWidgets('8.2③ 占比超过等待上界 ⇒ 等完照发，且一条内容都不许丢', (tester) async {
-      // 容量 4000 ⇒ 阈值 1000、等待上界 3000。历史 40 条 × 100 = 4000 raw（占比 100% ⇒ 该等）。
+      // 窗口 10000 ⇒ 阈值 1000、等待上界 3000。历史 40 条 × 100 = 4000 raw（完整输入超过等待上界）。
       // 摘要实测 200（远端每批约 1100 raw ⇒ 摘要比它小、合法；2 级给 5000 让它被拒）。
       // 这一条钉的是"等"不等于"丢"：等完之后投影是照既有规则拼的，一条内容都不许少。
-      _setupAgentRegistry(maxContextTokens: 4000, waitPercent: 75);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10, waitPercent: 30);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -2680,30 +2669,26 @@ void main() {
       // ignore: avoid_print
       print('  [OBS] 8.2③ 摘要调用次数=${provider.summarizeCalls}；摘要覆盖=$spans；'
           '尾部原文估算=$tailRaw ⇒ 压完投影估算≈$projectedTotal'
-          '（等待上界 3000、容量 4000）；已发给模型=${sidecar.lastMessagesJson != null}');
+          '（等待上界 3000、窗口 10000）；已发给模型=${sidecar.lastMessagesJson != null}');
       expect(sidecar.lastMessagesJson, isNotEmpty, reason: '这一轮必须真的发出去');
       expect(provider.summarizeCalls, greaterThanOrEqualTo(1),
-          reason: '前提：占比 100% 超过等待上界，这一轮确实压了');
+          reason: '前提：完整输入超过等待上界，这一轮确实压了');
       expect(projectedTotal, lessThan(3000),
           reason: '几何前提：压完降到等待上界 3000 以下 —— 这正是"该等"要达到的效果');
       // 等不等于丢：这一轮不许有任何一段内容凭空消失。
       _expectEveryMessageExactlyOnce(projected, upToSeq: 40);
     });
 
-    testWidgets('8.2④ 压完仍超过容量 ⇒ 按既有规则省略最旧，请求照发（不死等）',
-        (tester) async {
-      // 容量 2000 ⇒ 阈值 500、等待上界 1500。历史 30 条 × 100 = 3000 raw（占比 150%）。
-      // 摘要按 400 实测（比它替换的每批约 1100 raw 小 ⇒ 合法），收拢成一条 2 级按 1900 实测
-      // （比它替换的 6 条 1 级合计小 ⇒ 合法）⇒ 压完投影 ≈ 1900 + 尾部 ≈ 2600 > 容量 2000
-      // ⇒ 必须有内容被留出这一轮投影，但请求必须照发（不许死等）。
-      _setupAgentRegistry(maxContextTokens: 2000, waitPercent: 75);
+    testWidgets('8.2④ 输出预留单独超窗时拒发，原文仍保留', (tester) async {
+      // 2000 token 的窗口小于 disabled 的 4096 token 输出预留。
+      _setupAgentRegistry(maxContextTokens: 2000, thresholdPercent: 25, waitPercent: 75);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
-
       final sessionRepo = FakeSessionRepository(testSessions(1));
-      final msgRepo = FakeMessageRepository(_convLabeled(30, 100));
+      final history = _convLabeled(30, 100);
+      final msgRepo = FakeMessageRepository(history);
       final sidecar = FakeSidecar()..queueChunk('Reply')..queueDone();
-      final provider = _EchoSummaryProvider(l1Tokens: 400, l2Tokens: 1900);
+      final provider = _EchoSummaryProvider();
 
       await tester.pumpWidget(_buildApp(
         sessionRepo: sessionRepo,
@@ -2720,36 +2705,18 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      final projected = sidecar.lastMessagesJson ?? '';
-      final rawSeqs = RegExp(r'm(\d+):')
-          .allMatches(projected)
-          .map((m) => int.parse(m.group(1)!))
-          .toSet();
-      final covered = <int>{};
-      for (final s in _summarySpansIn(projected)) {
-        for (var i = s.lo; i <= s.hi; i++) {
-          covered.add(i);
-        }
-      }
-      final represented = <int>{...rawSeqs, ...covered};
-      // ignore: avoid_print
-      print('  [OBS] 8.2④ 逐字出现的 seq=$rawSeqs；摘要覆盖=$covered；'
-          '这一轮有表示的 seq=${represented.length} 个（历史 30 条）；'
-          '已发给模型=${sidecar.lastMessagesJson != null}');
-      expect(sidecar.lastMessagesJson, isNotEmpty,
-          reason: '不许死等：压完仍超容量也要照发');
-      expect(represented.contains(1), isFalse,
-          reason: '超容量 ⇒ 最旧那段被留出这一轮投影（数据仍在磁盘）');
-      expect(represented.length, lessThan(30),
-          reason: '超容量 ⇒ 必须有内容被留出这一轮投影，'
-              '不许把 30 条原文一条不少地全塞进去');
+      expect(sidecar.lastMessagesJson, isNull);
+      expect(provider.summarizeCalls, 0);
+      expect(msgRepo.messages.map((m) => m.content), containsAllInOrder(
+        history.map((m) => m.content),
+      ));
     });
 
     testWidgets('8.12 不等的那一轮：连分段选择请求都不发', (tester) async {
-      // 占比 37.8% < 75% ⇒ 这一轮不等。分叉点必须在 `_prepareSeamChooser` **之前**：
+      // 完整输入小于等待上界 3000 ⇒ 这一轮不等。分叉点必须在 `_prepareSeamChooser` **之前**：
       // 生产环境的分段选择器自己要发一次模型请求（冷缓存时），放在它后面就等于
       // 没做到"不等" —— 而只看"假摘要器零调用"的用例查不出这件事。
-      _setupAgentRegistry(maxContextTokens: 4000, waitPercent: 75);
+      _setupAgentRegistry(maxContextTokens: 10000, thresholdPercent: 10, waitPercent: 30);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 

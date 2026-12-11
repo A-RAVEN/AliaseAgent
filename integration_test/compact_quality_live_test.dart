@@ -29,6 +29,7 @@ import 'package:alias_agent/ui/compaction_status_banner.dart';
 import 'package:alias_agent/ui/context_ring.dart';
 
 import '../test/integration/helpers/real_context_fixture.dart';
+import '../test/integration/helpers/compaction_quality_checks.dart';
 import 'live_observability.dart';
 
 /// A-2 — live real-context compression QUALITY test, in the COMPLIANT window
@@ -53,12 +54,8 @@ import 'live_observability.dart';
 /// its own temp DB (`SummaryNodeRepository.queryBySession`) and asserts it
 /// preserves the re-execution keys — the "摘要措辞质量" signal the user asked for.
 ///
-/// LIVE (needs a real apiKey + network). Skipped only when: (a) no real
-/// provider key/model is configured (offline, test kept), or (b) the model
-/// endpoint ERRORS (`Error:`-prefix reply — environmental, prevents a quality
-/// verdict). A summary that RETURNS but does NOT preserve the keys — or an empty
-/// `summary_nodes` (bloat-omit / fold-error) — is a REAL QUALITY failure and
-/// FAILS (never fabricated into a skip/pass).
+/// Requires an isolated live provider configuration. Request errors,
+/// missing replies and missing summary nodes fail the quality check.
 ///
 /// Honest calibration (docs/context-compression-reference.md:165, design.md:87):
 /// this is a LITERAL key-presence rod — STRONGER than the design's lossy
@@ -87,11 +84,6 @@ void main() {
   setUp(() async {
     tempDir = Directory.systemTemp.createTempSync('aliasagent_compact_');
     await DatabaseService.openAt(tempDir.path);
-    // Remove every PNG left by a prior run BEFORE anything can be captured, so a
-    // stale file can never be read as this run's screenshot. Load-bearing for the
-    // skip path: `_resolveLiveConfig()` returning null bails out BEFORE the
-    // try/finally that captures, so neither delete-on-fail nor capture runs —
-    // without this the previous run's PNG would sit there looking like a result.
     clearLiveVisualDir();
   });
 
@@ -109,12 +101,9 @@ void main() {
   testWidgets('real summarizer preserves re-execution keys in summary_nodes (window live)',
       (tester) async {
     // ------------------------------------------------------------------
-    // Config gate (offline → skip). Resolve the real provider/model/apiKey.
     final cfg = _resolveLiveConfig();
     if (cfg == null) {
-      markTestSkipped('no real provider apiKey/model (offline): A-2 needs a live model '
-          'to judge summary quality — skipped, test kept for networked runs.');
-      return;
+      fail('Set ALIASAGENT_LIVE_CONFIG to an isolated provider fixture with a model.');
     }
 
     // ------------------------------------------------------------------
@@ -160,17 +149,16 @@ void main() {
       ),
     ];
     final totalRaw = CompactionEngine.rawTokens(preHistory);
-    // 2026-09-20: the threshold is 25% of the allowance, so the allowance is set to
-    // ~1.5x the raw total to land the far span in a handful of LARGE batches (few,
-    // big compression targets). A too-small allowance makes the threshold tiny and
-    // fragments the far into dozens of tiny batches — that is what produced the
-    // earlier 33-call cascade that never finished.
-    final kBudget = (totalRaw * 2) ~/ 3;
+    // Leave room for the full output reserve after folding. Set the batch
+    // percentage independently so the fixture still produces long summary spans.
+    final kBudget = totalRaw + 1200;
+    const thresholdPercent = 15;
 
     // Pre-send fold classification ([OBS] + assert): A-1 ② (fold triggers) +
     // A-1 ① (keys in the foldable far span / NOT the newest verbatim chunk).
     final prePlan =
-        CompactionEngine.buildTree(history: preHistory, maxContextTokens: kBudget);
+        CompactionEngine.buildTree(history: preHistory, maxContextTokens: kBudget,
+            thresholdPercent: thresholdPercent);
     final preFar = prePlan.folded;
     final preNear = prePlan.verbatim;
     final preFarText = preFar.map((m) => m.content).join('\n');
@@ -182,7 +170,7 @@ void main() {
     final firstSegRaw =
         firstSegMsgs.isEmpty ? 0 : CompactionEngine.rawTokens(firstSegMsgs);
     debugPrint('[OBS] pre-send totalRaw=$totalRaw kBudget=$kBudget '
-        'T=${CompactionEngine.thresholdTokens(kBudget, null)} '
+        'T=${CompactionEngine.thresholdTokens(kBudget, thresholdPercent)} '
         'shouldCompact=${prePlan.shouldCompact} farMsgs=${preFar.length} '
         'nearMsgs=${preNear.length} summarySegments=${preSummarySegs.length} '
         'firstSegMsgs=${firstSegMsgs.length} firstSegRaw=$firstSegRaw');
@@ -242,6 +230,7 @@ void main() {
           model: cfg.model,
           systemPrompt: cfg.systemPrompt,
           maxContextTokens: kBudget,
+          compactionThresholdPercent: thresholdPercent,
           standingRequirements: cfg.standingRequirements,
         ),
       },
@@ -336,21 +325,11 @@ void main() {
       }
 
       // ------------------------------------------------------------------
-      // Gates (TESTING.md §3.2 mirror of real_api_test.dart:177-182): ONLY an
-      // Error: reply is environmental → skip. Silent completion / empty summary /
-      // missing keys are REAL quality verdicts → fail.
-      final reply = readFinalAssistantReply(tester);
-      if (reply == null) {
-        await dumpToolCards(tester, phase: 'compact_quality silent completion');
-        fail('no assistant reply (silent completion) — model empty reply or internal '
-            'exception (see [OBS] dump and sidecar log)');
+      final candidate = readFinalAssistantReply(tester);
+      if (candidate == null || candidate.trim().isEmpty || candidate.startsWith('Error:')) {
+        await dumpToolCards(tester, phase: 'compact_quality failed reply');
       }
-      debugPrint('[OBS] final assistant reply (${reply.length} chars):\n$reply');
-      if (reply.startsWith('Error:')) {
-        await dumpToolCards(tester, phase: 'compact_quality API error reply');
-        markTestSkipped('API unavailable: $reply');
-        return;
-      }
+      final reply = expectQualityReply(candidate, _snapshotMessagesJson(tester));
 
       // [OBS] dump the REAL context-view snapshot (system + messages + tools) of
       // the model request that actually ran this turn — the live/real-model path of
@@ -480,13 +459,13 @@ void main() {
       debugPrint('[OBS] ④ 层级 2：层级 1 条数=${l1Nodes.length} '
           '层级 1 实测 token 合计=$l1TokenSum '
           '层级 2 条数=${l2Nodes.length} '
-          '阈值=${CompactionEngine.thresholdTokens(kBudget, null)}');
+          '阈值=${CompactionEngine.thresholdTokens(kBudget, thresholdPercent)}');
       expect(l1Nodes.length, greaterThanOrEqualTo(2),
           reason: '④ 前提：至少要有两条层级 1 摘要，才谈得上"再合成一条更粗的"');
       expect(l1TokenSum, greaterThan(0),
           reason: '④ 前提：这些摘要的实测 token 要被记下来（否则拿什么跟阈值比）');
       expect(l1TokenSum,
-          greaterThan(CompactionEngine.thresholdTokens(kBudget, null)),
+          greaterThan(CompactionEngine.thresholdTokens(kBudget, thresholdPercent)),
           reason: '④ 前提：这几条层级 1 的实测合计确实超过了阈值 —— 这正是"够得着"的'
               '证据；够不着就说明阈值取值或实现有问题，必须如实红出来');
       expect(l2Nodes, isNotEmpty,
@@ -501,7 +480,7 @@ void main() {
       // coveredMaxSeq），这条不是规则的要求，规则算出来的范围更小 ⇒ 按规则改写成**精确相等**。
       final l1Sorted = List.of(l1Nodes)
         ..sort((a, b) => a.coveredMinSeq - b.coveredMinSeq);
-      final tNow = CompactionEngine.thresholdTokens(kBudget, null);
+      final tNow = CompactionEngine.thresholdTokens(kBudget, thresholdPercent);
       var acc = 0;
       var groupEnd = -1;
       for (var i = 0; i < l1Sorted.length; i++) {
@@ -556,7 +535,7 @@ void main() {
       // **整段**是不是都已经落到最远档（最旧端与最新端距离都超过 2T）。够远就必须出现；
       // 不够远就必须不出现，那一段由它盖住的层级 1 摘要表示。判据由产品代码自己算
       // （`CompactionEngine.spanIndices` + `substitutesSpan`），不靠人眼读数。
-      final t = CompactionEngine.thresholdTokens(kBudget, null);
+      final t = CompactionEngine.thresholdTokens(kBudget, thresholdPercent);
       final distances = CompactionEngine.distancesFromNewest(preHistory);
       final l2Span = CompactionEngine.spanIndices(
           preHistory, oldestL2.coveredMinSeq, oldestL2.coveredMaxSeq);

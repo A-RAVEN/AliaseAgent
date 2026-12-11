@@ -25,8 +25,8 @@ import 'package:alias_agent/services/provider_resolver.dart';
 import 'package:alias_agent/services/session_repository.dart';
 import 'package:alias_agent/services/sidecar_bridge.dart';
 import 'package:alias_agent/services/summary_node_repository.dart';
-import 'helpers/in_memory_summary_publication.dart';
 
+import 'helpers/in_memory_summary_publication.dart';
 import 'helpers/fake_sidecar.dart';
 
 /// 删除会话必须等**整轮**结束才删数据库（change `add-context-handles` 任务 2.9）。
@@ -485,7 +485,11 @@ class _RecordingSummaryRepo with InMemorySummaryPublication {
       );
 }
 
-void _setupRegistry({int maxContextTokens = 100000}) {
+void _setupRegistry({
+  int maxContextTokens = 100000,
+  int thresholdPercent = 25,
+  int waitPercent = 75,
+}) {
   registry.clear();
   registry.register(AgentTypeConfig(
     name: 'general',
@@ -493,6 +497,8 @@ void _setupRegistry({int maxContextTokens = 100000}) {
     model: 'test-model',
     systemPrompt: '',
     maxContextTokens: maxContextTokens,
+    compactionThresholdPercent: thresholdPercent,
+    compactionWaitThresholdPercent: waitPercent,
   ));
   resolver = ProviderResolver(const AppConfig(
     version: 1,
@@ -657,7 +663,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     // 小窗口 + 长历史 = 后台压缩一定会落一条一级摘要（写摘要库）。
-    _setupRegistry(maxContextTokens: 2000);
+    _setupRegistry(maxContextTokens: 10000, thresholdPercent: 5, waitPercent: 15);
 
     final ledger = _Ledger();
     final sessions = [_session('s1')];

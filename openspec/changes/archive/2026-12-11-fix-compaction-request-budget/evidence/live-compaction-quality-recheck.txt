@@ -1,0 +1,40 @@
+00:00 +0: group decision continuation from raw
+[OBS] quality raw auxiliary usage: []
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 5167, systemTokens: 821, toolTokens: 610, messageTokens: 3736, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=1 {contextWindow: 16000, inputTokens: 5263, systemTokens: 821, toolTokens: 610, messageTokens: 3832, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[OBS] quality raw 甲: {model: deepseek/deepseek-flash, mainRequests: 2, usage: [(inputTokens: 4322, outputTokens: 58), (inputTokens: 203, outputTokens: 188)], artifact: retry=7, protectedSha256: b1778eaf3a61a27b5b55af3c9cf89db6e78785c0cf195cf53c9671d8a8913fcf, writes: 1, status: completed}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 5546, systemTokens: 1030, toolTokens: 610, messageTokens: 3906, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 5036, systemTokens: 700, toolTokens: 501, messageTokens: 3835, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=1 {contextWindow: 16000, inputTokens: 5132, systemTokens: 700, toolTokens: 501, messageTokens: 3931, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 5628, systemTokens: 1030, toolTokens: 610, messageTokens: 3988, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[OBS] quality raw 乙: {model: deepseek/deepseek-flash, mainRequests: 2, usage: [(inputTokens: 4019, outputTokens: 58), (inputTokens: 155, outputTokens: 180)], artifact: retry=7, protectedSha256: b1778eaf3a61a27b5b55af3c9cf89db6e78785c0cf195cf53c9671d8a8913fcf, writes: 1, status: completed}
+00:14 +1: group decision continuation from L1
+[OBS] L1 summary budget {contextWindow: 16000, inputTokens: 683, systemTokens: 22, toolTokens: 1, messageTokens: 660, imageCount: 0, imageTokens: 0, reservedOutputTokens: 800, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=224/out=240 (level-1)
+[OBS] L1 summary budget {contextWindow: 16000, inputTokens: 682, systemTokens: 22, toolTokens: 1, messageTokens: 659, imageCount: 0, imageTokens: 0, reservedOutputTokens: 800, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=227/out=156 (level-1)
+[OBS] quality L1 auxiliary usage: [(inputTokens: 224, outputTokens: 240), (inputTokens: 227, outputTokens: 156)]
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 4433, systemTokens: 821, toolTokens: 610, messageTokens: 3002, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=1 {contextWindow: 16000, inputTokens: 4529, systemTokens: 821, toolTokens: 610, messageTokens: 3098, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[OBS] quality L1 甲: {model: deepseek/deepseek-flash, mainRequests: 2, usage: [(inputTokens: 4051, outputTokens: 58), (inputTokens: 186, outputTokens: 213)], artifact: retry=7, protectedSha256: b1778eaf3a61a27b5b55af3c9cf89db6e78785c0cf195cf53c9671d8a8913fcf, writes: 1, status: completed}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 4837, systemTokens: 1030, toolTokens: 610, messageTokens: 3197, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 4328, systemTokens: 700, toolTokens: 501, messageTokens: 3127, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=1 {contextWindow: 16000, inputTokens: 4423, systemTokens: 700, toolTokens: 501, messageTokens: 3222, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 4938, systemTokens: 1030, toolTokens: 610, messageTokens: 3298, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[OBS] quality L1 乙: {model: deepseek/deepseek-flash, mainRequests: 2, usage: [(inputTokens: 3774, outputTokens: 58), (inputTokens: 164, outputTokens: 209)], artifact: retry=7, protectedSha256: b1778eaf3a61a27b5b55af3c9cf89db6e78785c0cf195cf53c9671d8a8913fcf, writes: 1, status: completed}
+00:27 +2: group decision continuation from L2
+[OBS] L1 summary budget {contextWindow: 16000, inputTokens: 683, systemTokens: 22, toolTokens: 1, messageTokens: 660, imageCount: 0, imageTokens: 0, reservedOutputTokens: 800, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=224/out=196 (level-1)
+[OBS] L1 summary budget {contextWindow: 16000, inputTokens: 682, systemTokens: 22, toolTokens: 1, messageTokens: 659, imageCount: 0, imageTokens: 0, reservedOutputTokens: 800, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=227/out=325 (level-1)
+[OBS] L2 summary budget {contextWindow: 16000, inputTokens: 355, systemTokens: 15, toolTokens: 1, messageTokens: 339, imageCount: 0, imageTokens: 0, reservedOutputTokens: 800, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=744/out=502 (level-2)
+[OBS] quality L2 auxiliary usage: [(inputTokens: 224, outputTokens: 196), (inputTokens: 227, outputTokens: 325), (inputTokens: 744, outputTokens: 502)]
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 16000, inputTokens: 4527, systemTokens: 821, toolTokens: 610, messageTokens: 3096, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[OBS] quality L2 甲: {model: deepseek/deepseek-flash, mainRequests: 1, usage: [(inputTokens: 4139, outputTokens: 282)], artifact: retry=12, protectedSha256: b1778eaf3a61a27b5b55af3c9cf89db6e78785c0cf195cf53c9671d8a8913fcf, writes: 0, status: completed}
+00:35 +2 -1: group decision continuation from L2 [E]
+  Expected: 'retry=7'
+    Actual: 'retry=12'
+            Expected: retry=7
+              Actual: retry=12
+00:35 +2 -1: Some tests failed.

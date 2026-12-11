@@ -40,6 +40,37 @@ Future<String> createSingle(WsRpcClient ws) async {
 }
 
 void main() {
+  test('capacity rejection returns the failed receipt and keeps one user row', () async {
+    final h = await GroupCoreHarness.start();
+    addTearDown(h.stop);
+    final sessionId = await createSingle(h.ws);
+    const id = 'capacity-rejected';
+    final text = 'required current input ${'X' * 400000}';
+    final payload = {
+      'sessionId': sessionId,
+      'text': text,
+      'clientSendId': id,
+    };
+    final response = await h.ws.request('agent.send', payload);
+    expect(response['error'], isNull);
+    final result = response['result'] as Map<String, dynamic>;
+    expect(result['status'], 'failed');
+    expect(result['error'], contains('上下文容量不足'));
+    expect(result['error'], contains('输出预留 4096'));
+    final status = await receipt(h.ws, sessionId, id);
+    expect(status, result['receipt']);
+    expect(status['status'], 'failed');
+    expect(status['result']['error'], result['error']);
+
+    final retried = await h.ws.request('agent.send', payload);
+    expect(retried['result'], result);
+    expect(h.sidecar.sendRequests, isEmpty);
+    final rows = await MessageRepository().queryBySession(sessionId);
+    final storedUser = rows.where((row) => row.role == 'user').single;
+    expect(storedUser.seq, status['userSeq']);
+    expect(storedUser.content, text);
+  });
+
   test(
     'single send survives a lost reply and concurrent retries with an image',
     () async {

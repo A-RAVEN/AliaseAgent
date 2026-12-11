@@ -8,7 +8,7 @@ import 'group_harness.dart';
 
 void main() {
   test('两个成员各压一次：摘要按成员作用域落库、无共享摘要行、参考块不跨成员', () async {
-    final harness = await GroupHarness.create(window: 2000);
+    final harness = await GroupHarness.create(window: 10000, thresholdPercent: 5, waitPercent: 15);
     final a = await harness.addMember('甲');
     final b = await harness.addMember('乙');
     // 一段足够长的共享原文（用户 + 甲的公开回复交替），两个成员视图都能看到。
@@ -66,7 +66,7 @@ void main() {
   });
 
   test('单会话 NULL 分支：摘要 member_id 为空、重复 materialize 只留一行', () async {
-    final harness = await GroupHarness.create(window: 2000, createGroup: false);
+    final harness = await GroupHarness.create(window: 10000, thresholdPercent: 5, waitPercent: 15, createGroup: false);
     final session = await harness.support.sessionRepo.create(title: '单会话');
     for (var i = 0; i < 80; i++) {
       await harness.support.messageRepo.insert(

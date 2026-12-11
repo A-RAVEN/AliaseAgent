@@ -18,14 +18,16 @@ import '../widget/helpers/fakes.dart';
 import '../widget/helpers/test_utils.dart';
 import 'helpers/fake_sidecar.dart';
 
-void _setupAgentRegistry(int maxContextTokens) {
+void _setupAgentRegistry({int waitPercent = 75}) {
   registry.clear();
   registry.register(AgentTypeConfig(
     name: 'general',
     provider: 'test',
     model: 'test-model',
     systemPrompt: '',
-    maxContextTokens: maxContextTokens,
+    maxContextTokens: 10000,
+    compactionThresholdPercent: 5,
+    compactionWaitThresholdPercent: waitPercent,
   ));
   resolver = ProviderResolver(const AppConfig(
     version: 1,
@@ -114,7 +116,7 @@ void main() {
 
     testWidgets('background fold runs when idle and folds the far span',
         (tester) async {
-      _setupAgentRegistry(2000);
+      _setupAgentRegistry();
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -173,7 +175,7 @@ void main() {
       // flight — asserted with a reset so it FAILS if the preempt block were removed),
       // and (c) the user's turn still completed. This is an honest subset, not a claim
       // of "not delayed" (which a serializing sidecar would be needed to prove).
-      _setupAgentRegistry(2000);
+      _setupAgentRegistry();
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -256,7 +258,7 @@ void main() {
     });
 
     testWidgets('压缩期间对话视图出现提示，结束后消失（后台这条路径）', (tester) async {
-      _setupAgentRegistry(2000);
+      _setupAgentRegistry();
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -340,9 +342,9 @@ void main() {
     });
 
     testWidgets('压缩提示：后台压缩无事可做时不亮（历史没到阈值）', (tester) async {
-      // 容量 2000 ⇒ 阈值 500。两条 100 raw 的预置消息 + 一轮短对话 ≈ 215 raw，
+      // 窗口 10000 ⇒ 折叠阈值 500。两条 100 raw 的预置消息 + 一轮短对话 ≈ 215 raw，
       // 远低于阈值 ⇒ 每轮结束后那次后台压缩都会跑一遍"发现没事做就返回"。
-      _setupAgentRegistry(2000);
+      _setupAgentRegistry();
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -397,7 +399,7 @@ void main() {
         if (message != null) logs.add(message);
       };
       try {
-        _setupAgentRegistry(2000);
+        _setupAgentRegistry();
         tester.view.physicalSize = const Size(1280, 720);
         tester.view.devicePixelRatio = 1.0;
 
@@ -451,7 +453,7 @@ void main() {
       // 两趟压缩同时存在：空闲 2 秒后后台那趟先跑起来（第 1 次摘要调用被卡住），
       // 用户随后发送 ⇒ 抢占它、并开始自己的发送前压缩（第 2 次调用被卡住）。
       // 这时让后台那趟以"被取消"结束：它收尾时**不许**清掉用户那趟正在显示的提示。
-      _setupAgentRegistry(2000);
+      _setupAgentRegistry(waitPercent: 22);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -460,7 +462,7 @@ void main() {
       final sidecar = FakeSidecar();
       final provider = _PerCallGatedSummaryProvider()..gateOnlyFirst = 2;
       // 40 条 × 29 raw（`growConversation` 每条是 'A'×100 ⇒ 估算 29，不是 100）≈ 1160：
-      // 已经超过压缩阈值（容量 2000 ⇒ 阈值 500），但占容量的 58% < 75% ⇒ 第 1 轮不会被
+      // 已经超过压缩阈值（窗口 10000 ⇒ 折叠阈值 500），且完整输入低于等待上界 2200 ⇒ 第 1 轮不会被
       // "发送前压缩"拦住；而空闲后的后台折叠读的是库里的历史（> 500）⇒ 它照样会压。
       // 这样才构造得出"两趟同时存在"。
       await growConversation(mgr, 40);
@@ -470,7 +472,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      // 第 1 轮：占比 60% ⇒ 不该压；回复一条 2000 字的，把界面历史撑到 75% 以上。
+      // 第 1 轮的完整输入未达等待上界。加入 2000 字的回复，第二轮才超过上界。
       sidecar
         ..queueChunk('R' * 2000)
         ..queueDone();
@@ -480,10 +482,10 @@ void main() {
       await tester.pump();
       await tester.pump();
       // ignore: avoid_print
-      print('  [OBS] 8.11① 第 1 轮（占比 60%）：调用次数=${provider.calls} '
+      print('  [OBS] 8.11① 第 1 轮（低于等待上界）：调用次数=${provider.calls} '
           'banner=${banner.evaluate().length} [expect 0 / 0]');
       expect(provider.calls, 0,
-          reason: '前提：第 1 轮占比不到 75% ⇒ 这一轮不压（走"不等"那条路径）');
+          reason: '前提：第 1 轮完整输入低于等待上界 ⇒ 这一轮不压（走"不等"那条路径）');
 
       // 空闲 2 秒 ⇒ 后台那趟启动，卡在第 1 次摘要调用上。
       await tester.pump(const Duration(seconds: 3));
@@ -536,7 +538,7 @@ void main() {
         (tester) async {
       // 发送前那趟压缩被卡住（提示在），然后切到另一个会话 —— 那个提示属于旧会话，
       // 不许挂在新会话界面上。
-      _setupAgentRegistry(2000);
+      _setupAgentRegistry(waitPercent: 22);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -544,7 +546,7 @@ void main() {
       final mgr = FakeMessageRepository();
       final sidecar = FakeSidecar()..queueChunk('Reply')..queueDone();
       final provider = _PerCallGatedSummaryProvider()..gateOnlyFirst = 1;
-      // 60 条 × 29 raw ≈ 1740 ⇒ 占容量 2000 的 87% > 75% ⇒ 这一轮该等（会压）。
+      // 60 条原文约 1740 token。装配系统和工具后超过等待上界 2200。
       await growConversation(mgr, 60);
 
       await tester.pumpWidget(buildApp(

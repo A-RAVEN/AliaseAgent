@@ -349,6 +349,10 @@ TEST_CASE("api_error: 读不出原因时不编（纯函数）", "[http_client][a
     REQUIRE(plain.find("Bad Gateway Timeout") != std::string::npos);
     // 结构化的原因优先
     REQUIRE(describe_api_error_reason("{\"error\":{\"message\":\"boom\"}}") == "boom");
+    REQUIRE(describe_api_error_reason(R"({"error":{"code":"context_length_exceeded","message":"invalid input"}})") ==
+            "context_length_exceeded: invalid input");
+    REQUIRE(describe_api_error_reason(R"({"error":{"type":"context_length_exceeded"}})") ==
+            "context_length_exceeded");
     REQUIRE(describe_api_error_reason("{\"message\":\"flat boom\"}") == "flat boom");
 }
 

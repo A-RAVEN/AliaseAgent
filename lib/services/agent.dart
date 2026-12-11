@@ -24,6 +24,8 @@ import 'app_tool_executor.dart';
 import 'image_generation_tool.dart';
 import 'compaction/compaction_plan.dart';
 import 'compaction/guard_anchors.dart';
+import 'compaction/request_budget.dart';
+import 'compaction/model_summary_provider.dart';
 import 'compaction/seam_selector.dart';
 import 'compaction/summary_provider.dart';
 import 'compaction/summary_reference.dart';
@@ -946,7 +948,8 @@ class Agent implements AgentRunner {
       // 未预期异常（例如写库失败）不许把流式标记永远留在 true，也不许当成空成功；
       // 这里不额外写一条错误消息（界面路径原本也不写，避免同一错误重复写库）。
       debugPrint('[AliasAgent] _callModel error: $e\n$st');
-      if (_isActive(epoch)) _endStreaming();
+      if (!_isActive(epoch)) return _cancelledRun();
+      _endStreaming();
       return AgentRunResult.failed(
         error: '未预期异常：$e',
         metering: _meteringSnapshot(),
@@ -1273,6 +1276,98 @@ class Agent implements AgentRunner {
   // 模型调用与工具循环（原 `lib/main.dart` 的 `_callModel`）
   // ---------------------------------------------------------------------------
 
+  Future<List<ProjectionPiece>> _requestTimeline(
+      List<Message> history, int epoch, {required bool generate}) async {
+    final loaded = await _loadClosedSegments(history);
+    final chooser = generate
+        ? await _prepareSeamChooser(history, loaded.projected,
+            coverageFloorSeq: loaded.coveredThrough,
+            isAborted: () => !_isActive(epoch) || _retiring)
+        : null;
+    final tree = CompactionEngine.buildTree(
+      history: history,
+      maxContextTokens: config.maxContextTokens,
+      closed: loaded.projected,
+      coverageFloorSeq: loaded.coveredThrough,
+      rebuildSeqs: loaded.rebuildSeqs,
+      seamChooser: chooser,
+      thresholdPercent: config.compactionThresholdPercent,
+    );
+    final plan = generate ? tree : CompactionEngine.projectionWithoutNewSummaries(tree);
+    if (plan.shouldCompact) {
+      try {
+        final resolved = await _resolveSummaries(plan, history: history,
+            generate: generate, isAborted: () => !_isActive(epoch) || _retiring);
+        return resolved.timeline;
+      } catch (error) {
+        if (!_isActive(epoch)) rethrow;
+        debugPrint('[AliasAgent] summary projection unavailable; checking verbatim budget: $error');
+      }
+    }
+    return [ProjectionPiece(segment: CompactionSegment(messages: history, summary: false))];
+  }
+
+  static bool _isProviderContextOverflow(String error) {
+    // An ordinary 400, exhausted output or a transport failure is not evidence
+    // that reducing this input can fix the request.
+    if (error.startsWith('Connection error:')) return false;
+    final http = RegExp(r'^API returned HTTP (\d{3}) — (.*)$', dotAll: true)
+        .firstMatch(error);
+    if (http != null && !const {'400', '413', '422'}.contains(http.group(1))) {
+      return false;
+    }
+    final reason = (http?.group(2) ?? error).trim();
+    return RegExp(
+      r'^(?:context_length_exceeded|prompt_too_long)(?:$|:)'
+      r'|^(?:the |your )?prompt is too long\b|^context window exceeded\b'
+      r"|^(?:this model's |the )?maximum context length is \d+"
+      r'|^(?:input|prompt|request)(?: length)? exceeds (?:the )?(?:maximum )?context (?:length|window)\b'
+      r'|^输入上下文(?:长度)?超(?:出|过)(?:模型)?(?:窗口|上限)|^上下文长度超限',
+      caseSensitive: false,
+    ).hasMatch(reason);
+  }
+
+  // Apply the same retrievable text preview as history replay. Never alter the
+  // persisted result, image blocks, protocol reminders or subagent conclusions.
+  static List<Map<String, dynamic>> _elideLiveToolResults(List<Map<String, dynamic>> tail) {
+    final uses = <String, Map>{};
+    return [
+      for (final message in tail)
+        if (message['content'] case final List blocks)
+          {...message, 'content': [
+            for (final block in blocks)
+              _elideLiveBlock(block, uses),
+          ]}
+        else message,
+    ];
+  }
+
+  static dynamic _elideLiveBlock(dynamic block, Map<String, Map> uses) {
+    if (block is! Map) return block;
+    if (block['type'] == 'tool_use' && block['id'] is String) {
+      uses[block['id'] as String] = block;
+    }
+    if (block['type'] != 'tool_result') return block;
+    final call = uses[block['tool_use_id']];
+    if (call == null || call['name'] == 'spawn_subagent' ||
+        block['is_error'] == true) {
+      return block;
+    }
+    final input = call['input'];
+    final path = input is Map ? input['path'] ?? input['url'] ?? '' : '';
+    String preview(String body) =>
+        elideOversizedToolResult(name: '${call['name']}', path: '$path', body: body);
+    final content = block['content'];
+    if (content is String) return {...block, 'content': preview(content)};
+    if (content is! List) return block;
+    return {...block, 'content': [
+      for (final part in content)
+        if (part is Map && part['type'] == 'text' && part['text'] is String)
+          {...part, 'text': preview(part['text'] as String)}
+        else part,
+    ]};
+  }
+
   Future<AgentRunResult> _callModel({
     required DisplayTurn? display,
     required List<Message> messages,
@@ -1281,8 +1376,7 @@ class Agent implements AgentRunner {
     bool mustRespond = false,
     bool groupRoute = false,
     ({
-      List<Map<String, dynamic>> apiMessages,
-      int projectionMessageCount,
+      List<Map<String, dynamic>> tail,
       List<ProjectionPiece> timeline,
       List<Map<String, dynamic>> toolCalls,
       int toolTurn,
@@ -1327,77 +1421,22 @@ class Agent implements AgentRunner {
     final toolsJson = jsonEncode(effectiveToolDefinitions);
 
     final maxContextTokens = config.maxContextTokens;
-    final List<Map<String, dynamic>> apiMessages;
-    List<ProjectionPiece> projectionTimeline = const [];
-    if (resumed != null) {
-      apiMessages = resumed.apiMessages;
-      projectionTimeline = resumed.timeline;
-    } else if (maxContextTokens > 0) {
-      final loaded = await _loadClosedSegments(messages);
-      final waitPercent = config.compactionWaitThresholdPercent;
-      final shareTokens = CompactionEngine.estimatedProjectionTokens(
-        summaryMeasuredTokens: loaded.projected.map((c) => c.tokenCost),
-        rawTail: [
-          for (final m in messages)
-            if (!loaded.projectedSeqs.contains(m.seq)) m,
-        ],
-      );
-      final waitForCompaction = CompactionEngine.exceedsWaitBound(
-        projectedTokens: shareTokens,
-        maxContextTokens: maxContextTokens,
-        waitPercent: waitPercent,
-      );
-      debugPrint('[AliasAgent] 压缩等待门槛：不压就发的投影≈$shareTokens token / '
-          '模型容量 $maxContextTokens（等待上界 '
-          '${CompactionEngine.waitBoundTokens(maxContextTokens, waitPercent)}，'
-          '$waitPercent%）⇒ ${waitForCompaction ? "这一轮等它压完再发" : "不等：照原文发，压缩留给空闲后台"}');
-      final seamChooser = waitForCompaction
-          ? await _prepareSeamChooser(messages, loaded.projected,
-              coverageFloorSeq: loaded.coveredThrough,
-              isAborted: () => !_isActive(epoch) || _retiring)
-          : null;
-      final planned = CompactionEngine.buildTree(
-        history: messages,
-        maxContextTokens: maxContextTokens,
-        closed: loaded.projected,
-        coverageFloorSeq: loaded.coveredThrough,
-        rebuildSeqs: loaded.rebuildSeqs,
-        seamChooser: seamChooser,
-        thresholdPercent: config.compactionThresholdPercent,
-      );
-      final plan = waitForCompaction
-          ? planned
-          : CompactionEngine.projectionWithoutNewSummaries(planned);
-      if (plan.shouldCompact) {
-        ({List<ProjectionPiece> timeline, List<SummaryResult> summaries})
-            resolved = (timeline: const [], summaries: const []);
-        try {
-          resolved = await _resolveSummaries(plan,
-              history: messages, generate: waitForCompaction,
-              isAborted: () => !_isActive(epoch) || _retiring);
-        } catch (e) {
-          debugPrint('[AliasAgent] compaction summary failed, sending verbatim: $e');
-          resolved = (timeline: const [], summaries: const []);
-        }
-        if (resolved.timeline.isEmpty) {
-          debugPrint('[AliasAgent] compaction produced no projection (far fully '
-              'omit-worthy, no verbatim tail) — resending the full over-budget '
-              'conversation (known pathological limit)');
-          apiMessages = _buildApiMessages(messages);
-        } else {
-          apiMessages = _buildCompactionProjection(resolved.timeline);
-          projectionTimeline = resolved.timeline;
-        }
-      } else {
-        apiMessages = _buildApiMessages(messages);
-      }
-    } else {
-      apiMessages = _buildApiMessages(messages);
-    }
-
+    // Only this prefix may be rebuilt from the frozen member-visible history.
+    // The live tail owns all events produced after it, including unsaved corrections.
+    var projectionTimeline = resumed?.timeline ??
+        await _requestTimeline(messages, epoch, generate: false);
+    var prefix = _buildCompactionProjection(projectionTimeline);
+    final tail = resumed?.tail ?? <Map<String, dynamic>>[];
     final allTurnToolCalls = resumed?.toolCalls ?? <Map<String, dynamic>>[];
-    final projectionMessageCount =
-        resumed?.projectionMessageCount ?? apiMessages.length;
+    var foldAttempted = false;
+    ({int inputTokens, String reason, String system, String messages})? providerRejection;
+
+    Future<AgentRunResult> failRequest(String reason) async {
+      if (!_isActive(epoch)) return _cancelledRun();
+      _endStreaming();
+      if (!groupRoute) await _storeError(reason);
+      return _failedRun(reason);
+    }
 
     /// 群主轮不合规/失败时的**响应形态现场**（change `persistent-group-owner` 11.1/11.2）。
     ///
@@ -1454,9 +1493,8 @@ class Agent implements AgentRunner {
                 mustRespond: mustRespond,
                 groupRoute: groupRoute,
                 resumed: (
-                  apiMessages: apiMessages,
+                  tail: tail,
                   timeline: projectionTimeline,
-                  projectionMessageCount: projectionMessageCount,
                   toolCalls: allTurnToolCalls,
                   toolTurn: turn,
                 ),
@@ -1472,15 +1510,6 @@ class Agent implements AgentRunner {
     }
     while (true) {
       if (!_isActive(epoch)) return _cancelledRun();
-      // 危险区守卫 v2：思考开启时，「最后一条 user 之后的整段 assistant 连续段」里
-      // 每条无 thinking 的 assistant 都改写为 user 注记（不丢弃、DB 不动）。
-      final guardedMessages = _guardPoisonedAssistantTail(
-        apiMessages: apiMessages,
-        sourceMessages: messages,
-        thinkingEnabled: roundThinking.mode != 'disabled',
-      );
-      final messagesJson = jsonEncode(guardedMessages);
-
       final firstPart = display?.length ?? 0;
       var turnText = '';
       final turnToolCalls = <Map<String, dynamic>>[];
@@ -1491,6 +1520,7 @@ class Agent implements AgentRunner {
       int? doneCode;
       String? doneError;
       String? doneStopReason;
+      var receivedStreamContent = false;
       var lastInputTokens = 0;
       var lastOutputTokens = 0;
 
@@ -1551,26 +1581,92 @@ class Agent implements AgentRunner {
       }
       final systemPrompt = systemPromptBuffer.toString();
 
-      // 快照与拆分在同一次赋值里落定：两者描述同一份请求。
-      final fixedOverheadTokens =
-          ContextEstimator.estimateTokens(systemPrompt) +
-              ContextEstimator.estimateTokens(toolsJson);
-      final trailingRawMessages = apiMessages.sublist(projectionMessageCount);
-      final breakdown = maxContextTokens <= 0
-          ? null
-          : projectionTimeline.isEmpty
-              ? ContextBreakdown.verbatim(
-                  messages: messages,
-                  windowTokens: maxContextTokens,
-                  fixedOverheadTokens: fixedOverheadTokens,
-                  trailingRawMessages: trailingRawMessages,
-                )
-              : ContextBreakdown.fromTimeline(
-                  timeline: projectionTimeline,
-                  windowTokens: maxContextTokens,
-                  fixedOverheadTokens: fixedOverheadTokens,
-                  trailingRawMessages: trailingRawMessages,
-                );
+      // Keep the last legal candidate intact while comparing recovery options.
+      // Each estimate describes the exact guarded blocks the gateway would receive.
+      ({
+        RequestBudget budget,
+        List<Map<String, dynamic>> messages,
+        List<Map<String, dynamic>> tail,
+        List<Map<String, dynamic>> prefix,
+        List<ProjectionPiece> timeline,
+      }) assemble(List<ProjectionPiece> timeline, List<Map<String, dynamic>> head,
+          List<Map<String, dynamic>> liveTail) {
+        final guarded = _guardPoisonedAssistantTail(
+          apiMessages: [...head, ...liveTail],
+          sourceMessages: messages,
+          thinkingEnabled: thinkingMode != 'disabled',
+        );
+        final request = RequestBudget.estimate(
+          contextWindow: maxContextTokens,
+          thinkingMode: thinkingMode,
+          systemPrompt: systemPrompt,
+          toolsJson: toolsJson,
+          messages: guarded,
+          measuredSummaryAdjustment: timeline.fold<int>(0, (total, piece) {
+            final summary = piece.summary;
+            if (summary == null) return total;
+            return total + summary.tokens - ContextEstimator.estimateTokens(summary.text);
+          }),
+        );
+        return (budget: request, messages: guarded, tail: liveTail,
+            prefix: head, timeline: timeline);
+      }
+
+      final initial = assemble(projectionTimeline, prefix, tail);
+      var candidate = initial;
+      final rejection = providerRejection;
+      bool needsRecovery(RequestBudget request) => !request.fits ||
+          (rejection != null && request.inputTokens >= rejection.inputTokens);
+      final fixedOverheadTokens = initial.budget.systemTokens + initial.budget.toolTokens;
+      if (fixedOverheadTokens + initial.budget.reservedOutputTokens <= maxContextTokens) {
+        if (!foldAttempted && (needsRecovery(initial.budget) || CompactionEngine.exceedsWaitBound(
+            projectedTokens: initial.budget.inputTokens, maxContextTokens: maxContextTokens,
+            waitPercent: config.compactionWaitThresholdPercent))) {
+          foldAttempted = true;
+          final folded = await _requestTimeline(messages, epoch, generate: true);
+          projectionTimeline = folded;
+          prefix = _buildCompactionProjection(folded);
+          candidate = assemble(folded, prefix, tail);
+        }
+        if (needsRecovery(candidate.budget) && tail.isNotEmpty) {
+          final preview = assemble(candidate.timeline, candidate.prefix, _elideLiveToolResults(tail));
+          if (preview.budget.inputTokens < candidate.budget.inputTokens) candidate = preview;
+        }
+        while (needsRecovery(candidate.budget)) {
+          final oldest = candidate.timeline.indexWhere((piece) =>
+              piece.summary != null && piece.segment.level == 2);
+          if (oldest < 0) break;
+          final kept = List.of(candidate.timeline)..removeAt(oldest);
+          candidate = assemble(kept, _buildCompactionProjection(kept), candidate.tail);
+        }
+        if (needsRecovery(candidate.budget) && !needsRecovery(initial.budget)) {
+          candidate = initial;
+          projectionTimeline = initial.timeline;
+          prefix = initial.prefix;
+        }
+      }
+      final request = candidate.budget;
+      final guardedMessages = candidate.messages;
+      if (!_isActive(epoch)) return _cancelledRun();
+      debugPrint('[AliasAgent] request budget model=${config.model} '
+          'toolTurn=$turn ${request.diagnostic}');
+      if (needsRecovery(request)) {
+        return failRequest(rejection?.reason ?? '上下文容量不足：'
+            '输入 ${request.inputTokens}（系统与工具定义 $fixedOverheadTokens），'
+            '输出预留 ${request.reservedOutputTokens}，窗口 $maxContextTokens，'
+            '超出 ${request.excessTokens} token。');
+      }
+      final messagesJson = jsonEncode(guardedMessages);
+      if (rejection != null && rejection.system == systemPrompt &&
+          rejection.messages == messagesJson) {
+        return failRequest(rejection.reason);
+      }
+      final breakdown = ContextBreakdown.fromTimeline(
+        timeline: candidate.timeline,
+        windowTokens: maxContextTokens,
+        fixedOverheadTokens: fixedOverheadTokens,
+        trailingRawMessages: candidate.tail,
+      );
       final snapshot = ContextSnapshot(
         sessionId: sessionId,
         systemPrompt: systemPrompt,
@@ -1610,6 +1706,7 @@ class Agent implements AgentRunner {
           thinkingMode: thinkingMode,
           thinkingEffort: thinkingEffort,
           onChunk: (text) {
+            receivedStreamContent = true;
             stallTicket.noteBytes(text.length);
             turnText += text;
             if (_isActive(epoch)) {
@@ -1617,6 +1714,7 @@ class Agent implements AgentRunner {
             }
           },
           onToolCall: (json) {
+            receivedStreamContent = true;
             stallTicket.noteBytes(json.length);
             try {
               final tc = jsonDecode(json) as Map<String, dynamic>;
@@ -1655,6 +1753,7 @@ class Agent implements AgentRunner {
             }
           },
           onThinking: (json) {
+            receivedStreamContent = true;
             stallTicket.noteBytes(json.length);
             try {
               final th = jsonDecode(json) as Map<String, dynamic>;
@@ -1709,20 +1808,18 @@ class Agent implements AgentRunner {
       }
 
       if (doneCode != 0 || doneError != null) {
-        final switchCancelled = !_isActive(epoch) || doneError == 'cancelled';
-        if (!switchCancelled) _endStreaming();
-        if (switchCancelled) return _cancelledRun();
+        if (!_isActive(epoch) || doneError == 'cancelled') return _cancelledRun();
         final error = doneError ?? 'Unknown error';
-        if (groupRoute) {
-          // 群主合并轮失败**只降级**（调度方处理），MUST NOT 写公开错误行。
-          debugPrint('[AliasAgent] 群主轮 provider 错误（不写公开行，交由调度方处理）：'
-              '$error；thinkingMode=$thinkingMode；请求尾段='
-              '${messagesJson.length > 800 ? messagesJson.substring(messagesJson.length - 800) : messagesJson}');
-        } else {
-          await _storeError(error);
+        if (rejection == null && !receivedStreamContent &&
+            _isProviderContextOverflow(error)) {
+          providerRejection = (inputTokens: request.inputTokens, reason: error,
+              system: systemPrompt, messages: messagesJson);
+          continue;
         }
-        return _failedRun(error);
+        final reason = rejection == null ? error : '${rejection.reason}；缩小请求后：$error';
+        return failRequest(reason);
       }
+      providerRejection = null;
 
       if (!_isActive(epoch)) {
         _endStreaming();
@@ -1796,8 +1893,8 @@ class Agent implements AgentRunner {
           }
         }
         if (turnToolCalls.isEmpty) {
-          apiMessages.add({'role': 'assistant', 'content': rejectedBlocks});
-          apiMessages.add({'role': 'user', 'content': rejectedResults});
+          tail.add({'role': 'assistant', 'content': rejectedBlocks});
+          tail.add({'role': 'user', 'content': rejectedResults});
           final paused = correctOrPause(submissionError);
           if (paused != null) return paused;
           continue;
@@ -1810,7 +1907,7 @@ class Agent implements AgentRunner {
       // 普通轮才落最终回复。
       if (turnToolCalls.isEmpty) {
         if (reaction) {
-          apiMessages.add({
+          tail.add({
             'role': 'user',
             'content': groupRoute ? kGroupRouteReminder : kGroupReactReminder,
           });
@@ -1912,7 +2009,7 @@ class Agent implements AgentRunner {
         });
       }
       assistantBlocks.addAll(rejectedBlocks);
-      apiMessages.add({'role': 'assistant', 'content': assistantBlocks});
+      tail.add({'role': 'assistant', 'content': assistantBlocks});
 
       final toolResults = <Map<String, dynamic>>[];
       // 执行分组（design D1/D6）：连续的只读调用合并成一个并发段，写类 / 有状态 /
@@ -1972,7 +2069,7 @@ class Agent implements AgentRunner {
       if (toolsCancelled) return _cancelledRun();
 
       toolResults.addAll(rejectedResults);
-      apiMessages.add({'role': 'user', 'content': toolResults});
+      tail.add({'role': 'user', 'content': toolResults});
 
       turnText = '';
       turnToolCalls.clear();
@@ -2100,10 +2197,10 @@ class Agent implements AgentRunner {
   }
 
   Future<({List<ClosedSummary> projected, int coveredThrough,
-      Set<int> rebuildSeqs, Set<int> projectedSeqs})>
+      Set<int> rebuildSeqs})>
       _loadClosedSegments(List<Message> history) async {
     const empty = (projected: <ClosedSummary>[], coveredThrough: -1,
-        rebuildSeqs: <int>{}, projectedSeqs: <int>{});
+        rebuildSeqs: <int>{});
     if (!summaryStoreOpen) return empty;
     try {
       final nodes = await summaryNodeRepo.queryBySession(sessionId,
@@ -2174,7 +2271,7 @@ class Agent implements AgentRunner {
         }
       }
       return (projected: picked, coveredThrough: coveredThrough,
-          rebuildSeqs: rebuildSeqs, projectedSeqs: projectedSeqs);
+          rebuildSeqs: rebuildSeqs);
     } catch (e) {
       debugPrint('[AliasAgent] closed segments load failed: $e');
       return empty;
@@ -2207,7 +2304,8 @@ class Agent implements AgentRunner {
           owner: seamOwner);
     }
     try {
-      await seamSel.ensure(
+      await seamSel.ensureWithinWindow(
+          contextWindow: config.maxContextTokens,
           far: seamInputs.far, k: seamInputs.k, config: template,
           sessionId: handle);
       return (far, k) => seamSel.memoizedSeams(far: far, k: k) ?? const [];
@@ -2226,6 +2324,14 @@ class Agent implements AgentRunner {
         nodeId: null,
       );
 
+  _FoldEntry _storedFoldEntry(CompactionSegment segment, SummaryNode node) {
+    final json = node.summaryJson!;
+    final text = _summaryTextFromJson(json);
+    return (seg: segment, text: text, nodeId: node.id,
+        tokens: restoredSummaryTokenCost(summaryJson: json, text: text,
+            storedTokens: node.tokenCost, level: node.level));
+  }
+
   Future<_FoldEntry> _publishSummary(CompactionSegment segment, String text, int tokens,
       bool Function()? isAborted, List<int> dependencyIds) async {
     if (isAborted?.call() ?? false) {
@@ -2241,13 +2347,13 @@ class Agent implements AgentRunner {
       isCurrent: () => !(isAborted?.call() ?? false),
       summaryJson: jsonEncode({
         'role': 'user',
+        kSummaryTokenCostIncludesLocalNote: true,
         'content': [
           {'type': 'text', 'text': text},
         ],
       }),
     );
-    return (seg: segment, text: _summaryTextFromJson(node.summaryJson!),
-        tokens: node.tokenCost!, nodeId: node.id);
+    return _storedFoldEntry(segment, node);
   }
 
   Future<({List<ProjectionPiece> timeline, List<SummaryResult> summaries})>
@@ -2297,10 +2403,10 @@ class Agent implements AgentRunner {
           node = await summaryNodeRepo.findCovering(
               sessionId, lo, hi, level: seg.level, memberId: _memberScope);
         }
-        if (node?.summaryJson case final String json) {
-          final text = _summaryTextFromJson(json);
-          if (text.isNotEmpty) {
-            entries.add((seg: seg, text: text, tokens: node!.tokenCost ?? 0, nodeId: node.id));
+        if (node?.summaryJson != null) {
+          final entry = _storedFoldEntry(seg, node!);
+          if (entry.text.isNotEmpty) {
+            entries.add(entry);
             continue;
           }
         }
@@ -2314,13 +2420,15 @@ class Agent implements AgentRunner {
             segment: ++summarySegNo, total: summarySegTotal, background: background),
             owner: statusOwner);
         final references = await _referencesForBatch(referenceCandidates, lo ?? 0);
-        final summary = await summaryProvider.summarize(
+        final summary = await summaryProvider.summarizeWithinWindow(
+            contextWindow: config.maxContextTokens,
+            isAborted: isAborted,
             folded: seg.messages, config: template, sessionId: handle,
             systemPromptSuffix: member == null ? null : kGroupSummaryPromptSuffix,
             reference: references);
         if (CompactionEngine.summarySideWins(raw.tokens, summary.tokens)) {
           entries.add(await _publishSummary(seg, summary.text, summary.tokens, isAborted,
-              [for (final ref in references) ref.nodeId!]));
+              [for (final ref in summary.usedReferences ?? references) ref.nodeId!]));
         } else {
           entries.add(raw);
         }
@@ -2423,11 +2531,13 @@ class Agent implements AgentRunner {
       final l2seg = CompactionSegment(messages: mergedMsgs, summary: true, level: 2);
       final _FoldEntry l2Entry;
       try {
-        final result = await summaryProvider.summarizeText(
-            text: joined, config: template, sessionId: handle);
+        final result = await summaryProvider.summarizeTextBatches(
+            contextWindow: config.maxContextTokens,
+            isAborted: isAborted,
+            parts: [for (final child in candGroup) child.text], config: template, sessionId: handle);
         final wins = CompactionEngine.summarySideWins(groupSum, result.tokens);
         l2Entry = await _publishSummary(l2seg, wins ? result.text : joined,
-            wins ? result.tokens : groupSum, isAborted,
+            wins ? result.tokens : groupSum + candGroup.length - 1, isAborted,
             [for (final child in candGroup) if (child.nodeId case final int id) id]);
       } on _BackgroundFoldCancelled {
         rethrow;
@@ -2488,20 +2598,6 @@ class Agent implements AgentRunner {
       pieces.add((at: startPos(seg.messages), piece: ProjectionPiece(segment: seg)));
     }
     pieces.sort((a, b) => a.at - b.at);
-
-    if (generate) {
-      var projectedTokens = pieces.fold<int>(0, (total, item) =>
-          total + (item.piece.summary?.tokens ??
-              CompactionEngine.rawTokens(item.piece.segment.messages)));
-      while (projectedTokens > config.maxContextTokens) {
-        final oldest = pieces.indexWhere((item) => CompactionEngine.mayBeLeftOut(
-            level: item.piece.segment.level, sentAsSummary: item.piece.summary != null));
-        if (oldest < 0) break;
-        final summary = pieces.removeAt(oldest).piece.summary!;
-        projectedTokens -= summary.tokens;
-        finalSummaries.remove(summary);
-      }
-    }
 
     final orderedTimeline = <ProjectionPiece>[];
     for (final p in pieces) {

@@ -58,7 +58,9 @@ void main() {
       provider: 'test',
       model: 'test-model',
       systemPrompt: '你是助手',
-      maxContextTokens: 2000,
+      maxContextTokens: 10000,
+      compactionThresholdPercent: 5,
+      compactionWaitThresholdPercent: 15,
     ));
     resolver = ProviderResolver(const AppConfig(
       version: 1,

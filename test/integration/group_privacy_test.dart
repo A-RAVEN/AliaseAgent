@@ -22,7 +22,7 @@ const String kNewPrivMark = 'A-NEW-PRIV-MARK-77bd';
 
 void main() {
   test('A 的私有标记不进 B 的视图/快照/摘要输入；A 自己的视图里仍在', () async {
-    final harness = await GroupHarness.create(window: 2000);
+    final harness = await GroupHarness.create(window: 10000, thresholdPercent: 5, waitPercent: 15);
     final a = await harness.addMember('甲');
     final b = await harness.addMember('乙');
 

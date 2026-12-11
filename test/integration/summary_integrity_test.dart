@@ -201,16 +201,16 @@ void main() {
     () async {
       final wire = _SummaryWire();
       final h = await GroupHarness.create(
-        window: 1000,
-        thresholdPercent: 25,
-        waitPercent: 75,
+        window: 12500,
+        thresholdPercent: 2,
+        waitPercent: 12,
         tools: [],
         summaryProvider: wire,
         backgroundFoldEnabled: true,
       );
       addTearDown(h.dispose);
       final a = await h.addMember('A');
-      // T=250, W=750: the foreground request can run immediately, while
+      // T=250, W=1500: the foreground request can run immediately, while
       // the idle fold has work to do. Hold the summary across the next send.
       await h.seedHistory(count: 8, chars: 244);
       final gate = Completer<SummaryResult>();
@@ -241,9 +241,9 @@ void _foregroundTests() {
   setUp(() async {
     wire = _SummaryWire();
     h = await GroupHarness.create(
-      window: 1000,
-      thresholdPercent: 25,
-      waitPercent: 1,
+      window: 12500,
+      thresholdPercent: 2,
+      waitPercent: 6,
       tools: [],
       summaryProvider: wire,
     );

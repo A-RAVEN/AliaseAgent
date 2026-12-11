@@ -17,6 +17,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -28,17 +29,25 @@ import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/services/config_service.dart';
+import 'package:alias_agent/services/compaction/model_summary_provider.dart';
+import 'package:alias_agent/services/compaction/compaction_plan.dart';
+import 'package:alias_agent/services/compaction/summary_provider.dart';
+import 'package:alias_agent/services/provider_resolver.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/group_reaction.dart'
     show kGroupReactToolName, kReactionStepStatuses;
 import 'package:alias_agent/services/group_router.dart';
+import 'package:alias_agent/services/group_view_projection.dart';
 import 'package:alias_agent/services/sidecar_bridge.dart';
 import 'package:alias_agent/services/tool_catalog.dart';
 
 // 真实用户目录的运行前后指纹核对 + 无窗口 live 的基础设施（与既有 live suite 共用同一份
 // 实现，不复制第二套）。
+import '../test/integration/helpers/compaction_quality_checks.dart';
 import '../test/integration/group_test_support.dart' show RealUserDirBaseline;
 import 'group_reaction_live_support.dart' show LiveWs, RecordingSidecar, waitChain;
+
+part 'compact_quality_group_live_support.dart';
 
 void _obs(String label, Object? value) {
   // ignore: avoid_print

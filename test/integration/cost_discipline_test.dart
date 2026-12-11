@@ -15,14 +15,16 @@ import '../widget/helpers/fakes.dart';
 import '../widget/helpers/test_utils.dart';
 import 'helpers/fake_sidecar.dart';
 
-void _setupAgentRegistry(int maxContextTokens) {
+void _setupAgentRegistry() {
   registry.clear();
   registry.register(AgentTypeConfig(
     name: 'general',
     provider: 'test',
     model: 'test-model',
     systemPrompt: '',
-    maxContextTokens: maxContextTokens,
+    maxContextTokens: 5000,
+    compactionThresholdPercent: 1,
+    compactionWaitThresholdPercent: 1,
   ));
   resolver = ProviderResolver(const AppConfig(
     version: 1,
@@ -88,7 +90,7 @@ void main() {
   // single batch.
   testWidgets('5.2 break-even: fold input repaid by per-request savings within bound',
       (tester) async {
-    _setupAgentRegistry(200);
+    _setupAgentRegistry();
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1.0;
 
@@ -114,8 +116,9 @@ void main() {
     await tester.pump();
     await tester.pump();
 
+    expect(sidecar.lastMessagesJson, contains('## 更早上下文'));
     expect(summaryProvider.totalFoldedRaw, greaterThan(0),
-        reason: 'an over-budget conversation must fold a non-empty span');
+        reason: 'history above the fold threshold must yield a non-empty span');
     final savingsPerRequest =
         summaryProvider.totalFoldedRaw - summaryProvider.totalSummaryTokens;
     const kBreakEvenRequests = 8; // amortized: fold repaid within 8 requests

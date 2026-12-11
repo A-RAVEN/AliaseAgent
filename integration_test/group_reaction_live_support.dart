@@ -99,6 +99,7 @@ class RecordingSidecar implements ISidecar {
   /// `inputTokens` / `outputTokens` 对齐：增量 = 这一轮请求自己的 token，累计 = 该
   /// 实例全部请求之和 —— 两者只有靠逐请求读数才能分辨。
   final List<({int inputTokens, int outputTokens})> requestTokens = [];
+  final Map<int, ({int code, String? stopReason})> requestCompletions = {};
 
   List<Map<String, dynamic>> get summaryRequests => [
         for (final request in requests)
@@ -167,6 +168,7 @@ class RecordingSidecar implements ISidecar {
       onToolCall: onToolCall,
       onThinking: onThinking,
       onDone: (code, error, stopReason, inputTokens, outputTokens) {
+        requestCompletions[requestIndex] = (code: code, stopReason: stopReason);
         requestTokens[requestIndex] = (
           inputTokens: inputTokens ?? 0,
           outputTokens: outputTokens ?? 0,

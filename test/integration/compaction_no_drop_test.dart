@@ -32,15 +32,20 @@ import 'helpers/fake_sidecar.dart';
 /// 每条断言之前都先打印现场（投影里的 seq、库里 summary_nodes 的行数、日志那几行），
 /// 失败时能直接看出这一趟实际发生了什么。
 
-void _setupAgentRegistry({int maxContextTokens = 200, int waitPercent = 1}) {
+void _setupAgentRegistry({
+  int maxContextTokens = 10000,
+  required int thresholdPercent,
+  String systemPrompt = '',
+}) {
   registry.clear();
   registry.register(AgentTypeConfig(
     name: 'general',
     provider: 'test',
     model: 'test-model',
-    systemPrompt: '',
+    systemPrompt: systemPrompt,
     maxContextTokens: maxContextTokens,
-    compactionWaitThresholdPercent: waitPercent,
+    compactionThresholdPercent: thresholdPercent,
+    compactionWaitThresholdPercent: 1,
   ));
   resolver = ProviderResolver(const AppConfig(
     version: 1,
@@ -318,7 +323,7 @@ void main() {
     });
 
     testWidgets('① 小批压不短 ⇒ 按原文发出去，不丢、也不发那条更长的摘要', (tester) async {
-      // 几何：maxContextTokens=1200 ⇒ 阈值 T = 300 raw token。24 条、每条约 29 raw，
+      // 几何：maxContextTokens=10000 × 3% ⇒ 阈值 T = 300 raw token。24 条、每条约 29 raw，
       // 合计约 700 raw —— **投影装得下**（不触发"超容量丢最旧的二级"那条允许的丢弃），
       // 所以这一条只测"压不短"那一支。按 T 切批：每批 11 条左右，两批 + 尾巴。
       //
@@ -328,7 +333,7 @@ void main() {
       //
       // 旧实现下这条用例是红的：折半递归到原子批、然后把每一条都丢掉，
       // 投影里那一整段内容一条表示都没有（实测 0/24）。
-      _setupAgentRegistry(maxContextTokens: 1200);
+      _setupAgentRegistry(thresholdPercent: 3);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -381,13 +386,13 @@ void main() {
     });
 
     testWidgets('④ 二级压不短 ⇒ 取那几条一级（内容仍是原文），不是一段拼接文本', (tester) async {
-      // 几何：maxContextTokens=2000 ⇒ T = 500 raw；60 条、每条约 29 raw（合计约 1740，
+      // 几何：maxContextTokens=10000 × 5% ⇒ T = 500 raw；60 条、每条约 29 raw（合计约 1740，
       // **装得下**，不触发超容量丢弃）。按 T 切批：每批 18 条（522 raw），3 批 + 尾巴 6 条。
       // 假 provider 两级都报 5000（远大于任何一批的 raw，也远大于几条一级之和）：
       // 一级压不短 ⇒ 一级的内容是原文（verbatimAtLevel）；累积超过 T 触发合成，
       // 二级也压不短 ⇒ 二级取"那几条一级"这一侧，并且**必须把 verbatimAtLevel 往上传**，
       // 否则那 18 条原文会被当成一段拼接文本发出去（工具块、思考块全没了）。
-      _setupAgentRegistry(maxContextTokens: 2000);
+      _setupAgentRegistry(thresholdPercent: 5);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -444,7 +449,7 @@ void main() {
       // R8-c：一段因为"压不短"而走了原文那一侧的区间，这一趟**没有重新生成摘要**，
       // 所以调用方不许消费脏水位 —— 否则下一趟会复用一条陈旧的缓存摘要。
       // 几何与用例① 相同（每一批都压不短），再预置一个脏水位 seq=1。
-      _setupAgentRegistry(maxContextTokens: 1200);
+      _setupAgentRegistry(thresholdPercent: 3);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -489,11 +494,12 @@ void main() {
     });
 
     testWidgets('②⑥ 超容量 ⇒ 只丢最旧的二级摘要；库里一行不少', (tester) async {
-      // 几何：maxContextTokens=200 ⇒ T = 50；24 条、每条约 29 raw（合计约 700）。
-      // 假 provider 一级二级都报 40：一级 40 < 58（每批 2 条）⇒ 摘要那一侧赢，是**真**一级；
-      // 二级 40 < 80（两条一级）⇒ 也是真的二级。12 条一级 → 6 条二级，6 × 40 = 240 > 200
-      // ⇒ 超容量，于是从**最旧**那条二级开始拿掉，拿到装得下。
-      _setupAgentRegistry(maxContextTokens: 200);
+      // C = 5000，T = 50，保留原批次大小。系统提示、工具定义和 4096
+      // 输出预留计入容量，装配好的投影需要移出最旧的二级摘要才能发送。
+      _setupAgentRegistry(
+        maxContextTokens: 5000,
+        thresholdPercent: 1,
+      );
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 
@@ -535,7 +541,7 @@ void main() {
 
       // ② 被拿掉的是**最旧**的那几条二级：投影里剩下的区间标签，最小起点必须 > 1，
       // 而且标签总数必须少于这一趟真的压出来的二级条数（说明确实拿掉了几条）。
-      final starts = RegExp(r'seq (\d+)\.\.')
+      final starts = RegExp(r'L2\[L1 summary seq (\d+)\.\.')
           .allMatches(projected)
           .map((m) => int.parse(m.group(1)!))
           .toList()
@@ -545,6 +551,8 @@ void main() {
       expect(starts, isNotEmpty, reason: '全部被拿光说明几何或规则出了问题');
       expect(projected.contains('seq 1..'), isFalse,
           reason: '最旧的那条二级被拿掉 ⇒ 从 seq 1 起的那一段不该出现在投影里');
+      expect(starts.every((seq) => l2Rows.any((row) => row.coveredMinSeq == seq)),
+          isTrue, reason: '请求中的二级摘要均对应原覆盖区间');
       expect(starts.first, greaterThan(1),
           reason: '剩下的区间必须从更晚的地方开始 —— 只许从最旧开始拿');
       expect(starts.length, lessThan(l2Rows.length),
@@ -556,8 +564,60 @@ void main() {
           reason: '库里总行数不该因为这一趟的丢弃而减少');
     });
 
+    testWidgets('合格的 L2 用尽后仍超限，原文与摘要节点均保留', (tester) async {
+      _setupAgentRegistry(
+        maxContextTokens: 5000,
+        thresholdPercent: 1,
+        systemPrompt: '规则文字' * 170,
+      );
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final sessionRepo = FakeSessionRepository(testSessions(1));
+      final seed = _convLabeled(24, 29);
+      final msgRepo = FakeMessageRepository(List.of(seed));
+      final sidecar = FakeSidecar();
+      final summaryProvider = _AlwaysBiggerSummaryProvider(
+        bigTokens: 40, l2BigTokens: 40, echoL2: true,
+      );
+      final nodeRepo = _FakeSummaryNodeRepository();
+      await tester.pumpWidget(_buildApp(
+        sessionRepo: sessionRepo,
+        msgRepo: msgRepo,
+        sidecar: sidecar,
+        summaryProvider: summaryProvider,
+        summaryNodeRepo: nodeRepo,
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField), 'continue');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(sidecar.sendRequests, isEmpty);
+      expect(summaryProvider.summarizeCalls, 12);
+      expect(summaryProvider.summarizeTextCalls, 6);
+      expect(nodeRepo.level1Count, 12);
+      expect(nodeRepo.level2Count, 6);
+      final l2 = nodeRepo.nodes.where((n) => n.level == 2).toList();
+      expect(l2.map((n) => (n.coveredMinSeq, n.coveredMaxSeq)),
+          [(1, 4), (5, 8), (9, 12), (13, 16), (17, 20), (21, 24)]);
+      final rows = await msgRepo.queryBySession('s1');
+      expect(rows.take(seed.length).map((m) => m.content),
+          seed.map((m) => m.content));
+      expect(rows.where((m) => m.content == 'continue'), hasLength(1));
+      // The 8-token deficit is the protected-content budget after all eligible
+      // L2 blocks are removed. A retained L2 adds its 40 measured tokens plus
+      // the request wrapper.
+      expect(rows.last.content, contains('上下文容量不足'));
+      expect(rows.last.content, contains('超出 8 token'));
+    });
+
     testWidgets('③ 反向：压缩后更短 ⇒ 照旧用摘要，且不出现相邻两条 role:user', (tester) async {
-      _setupAgentRegistry(maxContextTokens: 1200);
+      _setupAgentRegistry(thresholdPercent: 3);
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
 

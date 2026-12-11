@@ -21,6 +21,18 @@ using json = nlohmann::json;
 // API 报错原因（fix-silent-truncation 8.6）
 // ---------------------------------------------------------------------------
 
+static std::string provider_error_message(const json& error) {
+  if (!error.is_object()) return {};
+  const auto message = error.find("message");
+  const std::string detail = message != error.end() && message->is_string()
+      ? message->get<std::string>() : "";
+  if (error.value("code", json()) == "context_length_exceeded" ||
+      error.value("type", json()) == "context_length_exceeded") {
+    return detail.empty() ? "context_length_exceeded" : "context_length_exceeded: " + detail;
+  }
+  return detail;
+}
+
 std::string describe_api_error_reason(const std::string& raw_body) {
   if (raw_body.empty()) return std::string();
   bool parsed_as_json = false;
@@ -28,9 +40,9 @@ std::string describe_api_error_reason(const std::string& raw_body) {
     const auto j = json::parse(raw_body);
     parsed_as_json = true;
     if (j.is_object()) {
-      if (j.contains("error") && j["error"].is_object() &&
-          j["error"].contains("message") && j["error"]["message"].is_string()) {
-        return j["error"]["message"].get<std::string>();
+      if (j.contains("error") && j["error"].is_object()) {
+        const auto detail = provider_error_message(j["error"]);
+        if (!detail.empty()) return detail;
       }
       if (j.contains("error") && j["error"].is_string()) {
         return j["error"].get<std::string>();
@@ -329,7 +341,8 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
             }
           }
           else if (type == "error") {
-            std::string msg = ev.value("error", json::object()).value("message", "Unknown API error");
+            std::string msg = provider_error_message(ev.value("error", json::object()));
+            if (msg.empty()) msg = "Unknown API error";
             LOG_ERR("SSE: error \"" + msg + "\"");
             // API-level error (HTTP 200 with error event): unconditional error done
             if (!impl->done_dispatched) {

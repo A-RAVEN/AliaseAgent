@@ -44,7 +44,8 @@ class ContextEstimator {
     var t = estimateTokens(m.content) + _messageOverhead;
     if (m.toolCallsJson != null && m.toolCallsJson!.isNotEmpty) {
       // Tool round overhead: the round + its synthetic tool_result user message.
-      t += estimateTokens(_withoutEditHunks(m.toolCallsJson!)) +
+      t +=
+          estimateTokens(_withoutEditHunks(m.toolCallsJson!)) +
           _toolRoundOverhead;
       // 工具轮里带回来的图片（`read_image`）：库里只存路径，正文一个字节都没进
       // 这个 JSON，所以按张数补计；一张图会真的以 base64 进请求。
@@ -83,28 +84,54 @@ class ContextEstimator {
   /// 每张图统一按 [kImageTokens] 计。不这么处理的话，一张 1MB 的截图光 base64 就
   /// 会被估成 25 万 token，占用环直接爆表。
   static int estimateApiMessages(List<Map<String, dynamic>> messages) {
-    var images = 0;
-    final stripped = <Map<String, dynamic>>[];
-    for (final message in messages) {
-      final content = message['content'];
-      if (content is! List) {
-        stripped.add(message);
-        continue;
+    final cost = measureApiMessages(messages, omitEditHunks: true);
+    return cost.textTokens + cost.imageCount * kImageTokens;
+  }
+
+  /// Counts the serialized message text and the image blocks separately.
+  static ({int textTokens, int imageCount}) measureApiMessages(
+    List<Map<String, dynamic>> messages, {
+    bool omitEditHunks = false,
+  }) {
+    var imageCount = 0;
+    Object? measureBlock(Object? block, {required bool topLevel}) {
+      if (block is! Map) return block;
+      if (block['type'] == 'image') {
+        imageCount++;
+        return {'type': 'image'};
       }
-      final blocks = <Object?>[];
-      for (final block in content) {
-        if (block is Map && block['type'] == 'image') {
-          images++;
-          blocks.add(<String, dynamic>{'type': 'image'});
-        } else {
-          // `hunks` / `hunksOmitted` 只给界面画 diff，从不进入请求体。这条路径上
-          // 出现的它们多半来自持久化残留，算进预算会把"没发出去的东西"计入占用率。
-          blocks.add(block is Map ? _withoutEditHunksDeep(block) : block);
-        }
+      final content = block['content'];
+      if (topLevel && block['type'] == 'tool_result' && content is List) {
+        return {
+          ...block,
+          'content': [
+            for (final child in content) measureBlock(child, topLevel: false),
+          ],
+        };
       }
-      stripped.add({...message, 'content': blocks});
+      return block;
     }
-    return estimateTokens(jsonEncode(stripped)) + images * kImageTokens;
+
+    final normalized = [
+      for (final message in messages)
+        if (message['content'] case final List blocks)
+          {
+            ...message,
+            'content': [
+              for (final block in blocks)
+                if (omitEditHunks)
+                  _withoutEditHunksDeep(measureBlock(block, topLevel: true))
+                else
+                  measureBlock(block, topLevel: true),
+            ],
+          }
+        else
+          message,
+    ];
+    return (
+      textTokens: estimateTokens(jsonEncode(normalized)),
+      imageCount: imageCount,
+    );
   }
 
   /// 递归去掉 `hunks` / `hunksOmitted`（值类型不确定，所以要下钻）。

@@ -341,6 +341,19 @@ void main() {
   });
 
   group('随实例冻结的字段', () {
+    test('刷新模型目录只改变随后创建实例的窗口', () {
+      final tpl = template(provider: 'magpie', model: 'fixed/model');
+      ResolvedAgentConfig resolveWindow(int window) =>
+          AgentConfigResolver(providersWithCatalog([
+            ModelCatalogEntry(id: tpl.model, contextWindow: window),
+          ])).resolve(template: tpl, spillPreviewChars: 1000);
+
+      final existing = resolveWindow(8192);
+      final refreshed = resolveWindow(32768);
+      expect(existing.maxContextTokens, 8192);
+      expect(refreshed.maxContextTokens, 32768);
+    });
+
     test('图片模态、命令超时、不可压缩要求在模板保存往返后仍保持创建时取值', () {
       final before = AgentConfigResolver(providers()).resolve(
           template: template(), spillPreviewChars: 1000);

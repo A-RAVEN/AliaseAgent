@@ -8,8 +8,10 @@ import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
+import 'package:alias_agent/services/compaction/request_budget.dart';
 import 'package:alias_agent/services/compaction/summary_provider.dart';
 import 'package:alias_agent/services/compaction/summary_reference.dart';
+import 'package:alias_agent/services/context_estimator.dart';
 import 'package:alias_agent/services/provider_resolver.dart';
 
 import '../integration/helpers/fake_sidecar.dart';
@@ -42,6 +44,115 @@ ProviderResolver _resolver() => ProviderResolver(const AppConfig(
     ));
 
 void main() {
+  group('auxiliary dispatch budget', () {
+    const window = 280;
+    late FakeSidecar sidecar;
+    late ModelSummaryProvider provider;
+
+    setUp(() {
+      sidecar = FakeSidecar();
+      provider = ModelSummaryProvider(sidecar: sidecar, resolver: _resolver());
+    });
+
+    void assertEveryRequestFits() {
+      for (final request in sidecar.sendRequests) {
+        final messages = (jsonDecode(request.messagesJson) as List)
+            .cast<Map<String, dynamic>>();
+        final budget = RequestBudget.estimate(
+          contextWindow: window,
+          thinkingMode: sidecar.lastThinkingMode!,
+          systemPrompt: request.systemPrompt,
+          toolsJson: request.toolsJson,
+          messages: messages,
+        );
+        expect(budget.fits, isTrue, reason: budget.diagnostic.toString());
+        expect(budget.reservedOutputTokens, 14);
+        expect(budget.outputSource, RequestOutputSource.estimatedDefault);
+      }
+    }
+
+    void queueTwoSummaries() {
+      sidecar
+        ..queueChunk('first summary')
+        ..queueDone(stopReason: 'end_turn', inputTokens: 150, outputTokens: 8)
+        ..queueChunk('second summary')
+        ..queueDone(stopReason: 'end_turn', inputTokens: 160, outputTokens: 9);
+    }
+
+    test('L1 bypasses an oversized reference and retains the usable one', () async {
+      final earlier = SummaryReference(
+        level: 2, coveredMinSeq: 1, coveredMaxSeq: 3, text: '大' * 800,
+      );
+      const later = SummaryReference(
+        level: 1, coveredMinSeq: 4, coveredMaxSeq: 5, text: 'usable background',
+      );
+      sidecar..queueChunk('body')..queueDone(stopReason: 'end_turn');
+      final result = await provider.summarizeWithinWindow(
+        folded: [_msg('user', 'required source', seq: 6)],
+        config: _config(), contextWindow: window, reference: [earlier, later],
+      );
+      expect(result.usedReferences, [later]);
+      final request = sidecar.sendRequests.single;
+      expect(request.messagesJson, contains('usable background'));
+      expect(request.messagesJson, contains('required source'));
+      expect(request.messagesJson, isNot(contains(earlier.text)));
+      assertEveryRequestFits();
+    });
+
+    test('L1 keeps a tool round intact across safe batches', () async {
+      queueTwoSummaries();
+      final result = await provider.summarizeWithinWindow(
+        folded: [
+          _msg('user', 'first source ${'甲' * 280}'),
+          _msg('assistant', '', toolCallsJson: '[{"name":"read_file","result":"first-tool-result"}]'),
+          _msg('user', 'second source ${'乙' * 330}'),
+        ],
+        config: _config(), contextWindow: window,
+      );
+      expect(result.text, 'first summary\n\nsecond summary');
+      expect(result.inputTokens, 310);
+      final requests = sidecar.sendRequests.map((r) => r.messagesJson).toList();
+      expect(requests, hasLength(2));
+      expect(requests[0], contains('first source'));
+      expect(requests[0], contains('first-tool-result'));
+      expect(requests[0], isNot(contains('second source')));
+      expect(requests[1], contains('second source'));
+      expect(requests[1], isNot(contains('first-tool-result')));
+      assertEveryRequestFits();
+    });
+
+    test('L2 batches whole children in order', () async {
+      queueTwoSummaries();
+      final result = await provider.summarizeTextBatches(
+        parts: ['first child ${'甲' * 360}', 'second child ${'乙' * 360}'],
+        config: _config(), contextWindow: window,
+      );
+      final requests = sidecar.sendRequests.map((r) => r.messagesJson).toList();
+      expect(requests, hasLength(2));
+      expect(requests[0], contains('first child'));
+      expect(requests[0], isNot(contains('second child')));
+      expect(requests[1], contains('second child'));
+      expect(requests[1], isNot(contains('first child')));
+      expect(result.text, 'first summary\n\nsecond summary');
+      assertEveryRequestFits();
+    });
+
+    test('L1 and L2 decline an indivisible oversized unit before sending any part', () async {
+      await expectLater(provider.summarizeWithinWindow(
+        folded: [
+          _msg('user', 'fits alone'),
+          _msg('user', 'too large ${'甲' * 1200}'),
+          _msg('assistant', 'could not split the previous message'),
+        ],
+        config: _config(), contextWindow: window,
+      ), throwsStateError);
+      await expectLater(provider.summarizeTextBatches(
+        parts: ['fits alone', 'too large ${'甲' * 1200}'],
+        config: _config(), contextWindow: window,
+      ), throwsStateError);
+      expect(sidecar.sendRequests, isEmpty);
+    });
+  });
   for (final level in [1, 2]) {
     test('L$level requires completed summary text', () async {
       for (final sample in [
@@ -140,6 +251,59 @@ void main() {
       expect(result.text, contains('原始记录仍在本地数据库'),
           reason: '砍掉的内容要给出可恢复的去处');
       expect(result.text, contains('真实上下文'));
+      final note = summaryImageOmissionNote(1);
+      expect(result.text, endsWith(note));
+      expect(result.tokens, 20 + ContextEstimator.estimateTokens(note));
+
+      final messages = [
+        {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': buildSummaryContent(
+              result: result,
+              foldedCount: 2,
+            )},
+          ],
+        },
+      ];
+      final budget = RequestBudget.estimate(
+        contextWindow: 8192,
+        thinkingMode: 'disabled',
+        systemPrompt: '',
+        toolsJson: '[]',
+        messages: messages,
+        measuredSummaryAdjustment: result.tokens - ContextEstimator.estimateTokens(result.text),
+      );
+      expect(budget.messageTokens, greaterThan(result.tokens),
+          reason: 'the outbound wrapper remains part of the input budget');
+    });
+
+    test('回放旧图片摘要时只补计尚未计入的图片附注', () {
+      final note = summaryImageOmissionNote(12);
+      final text = '摘要：曾核对了用户给出的图片。$note';
+      final fallback = ContextEstimator.estimateTokens(text);
+      final noteTokens = ContextEstimator.estimateTokens(note);
+      const usageTokens = 30;
+      int restored(int? storedTokens, {bool includesLocalNote = false}) =>
+          restoredSummaryTokenCost(
+            summaryJson: jsonEncode({
+              if (includesLocalNote)
+                kSummaryTokenCostIncludesLocalNote: true,
+              'role': 'user',
+              'content': [{'type': 'text', 'text': text}],
+            }),
+            text: text,
+            storedTokens: storedTokens,
+            level: 1,
+          );
+
+      expect(restored(usageTokens), usageTokens + noteTokens);
+      expect(restored(fallback), fallback);
+      expect(restored(null), fallback);
+      expect(
+        restored(usageTokens + noteTokens, includesLocalNote: true),
+        usageTokens + noteTokens,
+      );
     });
 
     test('被折叠的段里没有图 ⇒ 一个字都不加', () async {

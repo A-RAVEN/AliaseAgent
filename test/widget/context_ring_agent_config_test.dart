@@ -134,7 +134,7 @@ void main() {
       thinkingEffort: '',
       systemPrompt: '',
       tools: ['read_file'],
-      maxContextTokensText: '2000',
+      maxContextTokensText: '8000',
     ));
 
     sidecar.queueChunk('old-again');
@@ -142,7 +142,7 @@ void main() {
     await old.send('第二次');
     final oldWindowAfter = old.contextSnapshot!.windowTokens;
     // ignore: avoid_print
-    print('  [OBS] 保存窗口=2000 后旧实例再发：窗口=$oldWindowAfter '
+    print('  [OBS] 保存窗口=8000 后旧实例再发：窗口=$oldWindowAfter '
         '拆分窗口=${old.contextSnapshot!.breakdown!.windowTokens}');
     expect(oldWindow, 200000);
     expect(oldWindowAfter, 200000, reason: '旧实例不许跟着模板换分母');
@@ -156,8 +156,8 @@ void main() {
     // ignore: avoid_print
     print('  [OBS] 新实例快照窗口=${fresh.contextSnapshot!.windowTokens} '
         '拆分窗口=${fresh.contextSnapshot!.breakdown!.windowTokens}');
-    expect(fresh.contextSnapshot!.windowTokens, 2000);
-    expect(fresh.contextSnapshot!.breakdown!.windowTokens, 2000);
+    expect(fresh.contextSnapshot!.windowTokens, 8000);
+    expect(fresh.contextSnapshot!.breakdown!.windowTokens, 8000);
 
     for (final agent in [old, fresh]) {
       final label = ContextRingLabeled.labelOf(agent.contextSnapshot!.breakdown);
@@ -242,7 +242,7 @@ void main() {
       thinkingEffort: '',
       systemPrompt: '',
       tools: ['read_file'],
-      maxContextTokensText: '2000',
+      maxContextTokensText: '8000',
     ));
     await tester.tap(find.text('真实上下文'));
     await tester.pump();
@@ -251,9 +251,9 @@ void main() {
     final ringAfter =
         tester.widget<ContextRing>(find.byType(ContextRing));
     // ignore: avoid_print
-    print('  [OBS] 保存窗口=2000 后旧快照环窗口=${ringAfter.breakdown?.windowTokens}');
+    print('  [OBS] 保存窗口=8000 后旧快照环窗口=${ringAfter.breakdown?.windowTokens}');
     expect(ringAfter.breakdown?.windowTokens, 200000,
-        reason: '绘制时重新读取模板窗口就会在这里变成 2000');
+        reason: '绘制时重新读取模板窗口就会在这里变成 8000');
 
     // 新会话：新实例用新窗口。
     sidecar.queueChunk('reply2');
@@ -269,7 +269,7 @@ void main() {
     final ringNew = tester.widget<ContextRing>(find.byType(ContextRing));
     // ignore: avoid_print
     print('  [OBS] 新会话环窗口=${ringNew.breakdown?.windowTokens}');
-    expect(ringNew.breakdown?.windowTokens, 2000);
+    expect(ringNew.breakdown?.windowTokens, 8000);
   });
 
   testWidgets('非法窗口：创建时显式失败并在界面报出模板名，不靠隐藏圆环掩盖', (tester) async {

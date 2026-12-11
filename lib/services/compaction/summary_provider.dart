@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import '../../models/agent_type_config.dart';
 import '../../models/message.dart';
+import '../context_estimator.dart';
 import 'summary_reference.dart';
 
 /// Result of a summarization request.
@@ -19,7 +22,55 @@ class SummaryResult {
   /// measured output size).
   final int inputTokens;
 
-  const SummaryResult({required this.text, required this.tokens, this.inputTokens = 0});
+  /// References actually sent by a provider that supports reference recovery.
+  final List<SummaryReference>? usedReferences;
+
+  const SummaryResult({
+    required this.text,
+    required this.tokens,
+    this.inputTokens = 0,
+    this.usedReferences,
+  });
+}
+
+/// Set on newly published summaries whose token cost includes local additions.
+const kSummaryTokenCostIncludesLocalNote = 'token_cost_includes_local_note';
+
+const _imageNotePrefix = '\n\n（本段另有 ';
+const _imageNoteSuffix = ' 张图片，已随原文压缩省略；'
+    '原始记录仍在本地数据库，可用「真实上下文」查看）';
+
+String summaryImageOmissionNote(int imageCount) => imageCount == 0
+    ? ''
+    : '$_imageNotePrefix$imageCount$_imageNoteSuffix';
+
+final _imageOmissionNote = RegExp(
+  RegExp.escape(_imageNotePrefix) +
+      r'[1-9]\d*' +
+      RegExp.escape(_imageNoteSuffix) +
+      r'$',
+);
+
+/// Recover the body cost of a stored summary. Legacy L1 rows with usage stored
+/// the model's output count alone. Legacy rows without usage stored the estimate
+/// of the complete body, which already accounts for the note.
+int restoredSummaryTokenCost({
+  required String summaryJson,
+  required String text,
+  required int? storedTokens,
+  required int level,
+}) {
+  final estimated = ContextEstimator.estimateTokens(text);
+  if (storedTokens == null || storedTokens <= 0) return estimated;
+  if (level != 1 || storedTokens == estimated) return storedTokens;
+  final note = _imageOmissionNote.firstMatch(text)?.group(0);
+  if (note == null) return storedTokens;
+  final document = jsonDecode(summaryJson);
+  if (document is Map &&
+      document[kSummaryTokenCostIncludesLocalNote] == true) {
+    return storedTokens;
+  }
+  return storedTokens + ContextEstimator.estimateTokens(note);
 }
 
 /// The execution side of the decision/execution split: buildTree decides WHICH

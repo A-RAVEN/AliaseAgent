@@ -1,0 +1,7 @@
+00:00 +0: local capacity rejection fails instead of treating it as unavailable
+00:00 +1: reachable provider rejects request with HTTP 400 invalid request body
+00:00 +2: reachable provider rejects request with HTTP 400 context length exceeded
+00:00 +3: successful-looking reply without a main request fails
+00:00 +4: wrong outbound history projection fails
+00:00 +5: missing continuation artifact fails
+00:00 +6: All tests passed!

@@ -1,0 +1,19 @@
+[OBS] pre-send totalRaw=12991 kBudget=8660 T=2165 shouldCompact=true farMsgs=807 nearMsgs=159 summarySegments=5 firstSegMsgs=159 firstSegRaw=2170
+[OBS] pre-send keysInFar=true keysInNear=false keyFieldInFar=true
+[OBS] seam budget {contextWindow: 8660, inputTokens: 11593, systemTokens: 12, toolTokens: 1, messageTokens: 11580, imageCount: 0, imageTokens: 0, reservedOutputTokens: 433, outputSource: estimatedDefault, excessTokens: 3366}
+[OBS] L1 summary budget {contextWindow: 8660, inputTokens: 3153, systemTokens: 15, toolTokens: 1, messageTokens: 3137, imageCount: 0, imageTokens: 0, reservedOutputTokens: 433, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4338/out=437 (level-1)
+[OBS] L1 summary budget {contextWindow: 8660, inputTokens: 3184, systemTokens: 15, toolTokens: 1, messageTokens: 3168, imageCount: 0, imageTokens: 0, reservedOutputTokens: 433, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4356/out=863 (level-1)
+[OBS] L1 summary budget {contextWindow: 8660, inputTokens: 3174, systemTokens: 15, toolTokens: 1, messageTokens: 3158, imageCount: 0, imageTokens: 0, reservedOutputTokens: 433, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4325/out=472 (level-1)
+[OBS] L1 summary budget {contextWindow: 8660, inputTokens: 3186, systemTokens: 15, toolTokens: 1, messageTokens: 3170, imageCount: 0, imageTokens: 0, reservedOutputTokens: 433, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4339/out=851 (level-1)
+[OBS] L1 summary budget {contextWindow: 8660, inputTokens: 3184, systemTokens: 15, toolTokens: 1, messageTokens: 3168, imageCount: 0, imageTokens: 0, reservedOutputTokens: 433, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4346/out=403 (level-1)
+[OBS] L2 summary budget {contextWindow: 8660, inputTokens: 1390, systemTokens: 15, toolTokens: 1, messageTokens: 1374, imageCount: 0, imageTokens: 0, reservedOutputTokens: 433, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=2846/out=563 (level-2)
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 8660, inputTokens: 7392, systemTokens: 352, toolTokens: 252, messageTokens: 6788, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 2828}
+Expected a successful model reply. Received: Error: 上下文容量不足：输入 7392（系统与工具定义 604），输出预留 4096，窗口
+8660，超出 2828 token。
+01:25 +0 -1: Some tests failed.

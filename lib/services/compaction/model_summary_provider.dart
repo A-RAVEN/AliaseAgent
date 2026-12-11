@@ -7,6 +7,8 @@ import '../provider_resolver.dart';
 import '../sidecar_bridge.dart';
 import '../../models/agent_type_config.dart';
 import '../../models/message.dart';
+import 'compaction_plan.dart';
+import 'request_budget.dart';
 import 'summary_provider.dart';
 import 'summary_reference.dart';
 
@@ -74,19 +76,77 @@ class ModelSummaryProvider implements SummaryProvider {
     List<SummaryReference> reference = const [],
     String? sessionId,
     String? systemPromptSuffix,
+  }) => summarizeWithinWindow(
+        folded: folded,
+        config: config,
+        reference: reference,
+        sessionId: sessionId,
+        systemPromptSuffix: systemPromptSuffix,
+        contextWindow: config.maxContextTokens ?? 0,
+      );
+
+  Future<SummaryResult> summarizeWithinWindow({
+    required List<Message> folded,
+    required AgentTypeConfig config,
+    required int contextWindow,
+    bool Function()? isAborted,
+    List<SummaryReference> reference = const [],
+    String? sessionId,
+    String? systemPromptSuffix,
   }) async {
-    final provider = _resolver.resolve(config.provider);
-    if (provider == null) {
-      // R1-5: never silently replace the folded context with a placeholder. A
-      // missing provider is a hard error → the caller's _callModel provider guard
-      // (main.dart) short-circuits before the fold, but belt-and-suspenders: throw
-      // so it falls back to sending the conversation verbatim, never a placeholder.
-      throw StateError('provider "${config.provider}" not found — cannot summarize');
+    _SummaryInput inputFor(List<Message> messages, List<SummaryReference> refs) =>
+        _SummaryInput(
+          'L1',
+          contextWindow,
+          [
+            refs.isEmpty
+                ? kSummarySystemPrompt
+                : kSummarySystemPrompt + kReferenceOnlyProhibition,
+            if (systemPromptSuffix != null && systemPromptSuffix.isNotEmpty)
+              systemPromptSuffix,
+          ].join('\n'),
+          _summaryMessages(messages, refs),
+        );
+
+    var usedReferences = reference;
+    var input = inputFor(folded, usedReferences);
+    if (!input.budget.fits && reference.isNotEmpty) {
+      for (final refs in [
+        if (reference.length > 1)
+          for (final ref in reference.reversed) [ref],
+        const <SummaryReference>[],
+      ]) {
+        input.report();
+        usedReferences = refs;
+        input = inputFor(folded, refs);
+        if (input.budget.fits) break;
+      }
     }
+    final inputs = input.budget.fits
+        ? [input]
+        : _batchInputs(
+            input,
+            [
+              for (var i = 1; i < folded.length; i++)
+                if (CompactionEngine.isSafeBoundary(folded[i])) i,
+              folded.length,
+            ],
+            (start, end) => inputFor(folded.sublist(start, end), const []),
+          );
+    final foldedImages = _countImages(folded);
+    return _summarizeInputs(
+      inputs,
+      config,
+      sessionId,
+      level: 1,
+      isAborted: isAborted,
+      usedReferences: List.unmodifiable(usedReferences),
+      suffix: summaryImageOmissionNote(foldedImages),
+    );
+  }
 
-    final apiKey = provider.apiKey;
-    final baseUrl = provider.baseUrl;
-
+  static List<Map<String, dynamic>> _summaryMessages(
+      List<Message> folded, List<SummaryReference> reference) {
     // Build the conversation to summarize: folded messages (oldest → newest) as
     // plain role-qualified transcript + the summarize instruction. Tool rounds
     // are represented inline (assistant tool_use + derived user tool_result) so
@@ -119,82 +179,7 @@ class ModelSummaryProvider implements SummaryProvider {
     }
     summaryMessages.add({'role': 'user', 'content': kSummarizeInstruction});
 
-    var text = StringBuffer();
-    int? doneCode;
-    String? stopReason;
-    String doneErr = '';
-    // Real measured usage from the summary call (Anthropic-format /v1/messages
-    // input_tokens/output_tokens). The summary's SIZE is the provider's actual
-    // output_tokens — NOT an estimate (no compression-ratio assumption, D3/D4);
-    // the INPUT count is observation only (what this call cost to send), never a
-    // validity criterion.
-    int outTokens = 0;
-    int inTokens = 0;
-    // 模型流停滞归因（change `core-health-watchdog` D6 / 任务 4.1）：摘要请求同样是
-    // 「在途模型请求」，用途标成「摘要」——上游无声不断连时这行 WARN 要能点名它。
-    final stallTicket = ModelStallWatch.instance.begin(
-      provider: config.provider,
-      model: config.model,
-      purpose: kModelStallPurposeSummary,
-    );
-    try {
-      await _sidecar.sendMessage(
-        handle: sessionId ?? '',
-        apiKey: apiKey,
-        baseUrl: baseUrl,
-        model: config.model,
-        systemPrompt: [
-          reference.isEmpty
-              ? kSummarySystemPrompt
-              : kSummarySystemPrompt + kReferenceOnlyProhibition,
-          if (systemPromptSuffix != null && systemPromptSuffix.isNotEmpty)
-            systemPromptSuffix,
-        ].join('\n'),
-        messagesJson: jsonEncode(summaryMessages),
-        toolsJson: '[]',
-        thinkingMode: 'summary', // summary profile: thinking disabled, no max_tokens sent
-        thinkingEffort: '',
-        onChunk: (t) {
-          stallTicket.noteBytes(t.length);
-          text.write(t);
-        },
-        onToolCall: (_) {}, // never expected on a summary profile
-        onDone: (code, err, stop, inTok, outTok) {
-          stallTicket.end();
-          doneCode = code;
-          stopReason = stop;
-          doneErr = err ?? '';
-          outTokens = outTok ?? 0;
-          inTokens = inTok ?? 0;
-        },
-      );
-    } finally {
-      stallTicket.end();
-    }
-    // Per-call observability (never model-visible): what this summarization call
-    // cost to SEND, next to what it produced. Printed even when the call failed,
-    // so a failing call's spend stays attributable.
-    debugPrint('[OBS] summary in=$inTokens/out=$outTokens (level-1 fold)');
-
-    final content = _completedText(1, text, doneCode, doneErr, stopReason);
-    // 图片被压掉时要说出来（add-image-input 10.3）：摘要只发纯文本，原来那几张图
-    // 一个都没进摘要。不点名就是静默降级；点名并给出恢复路径（本地数据库 +
-    // 「真实上下文」那一屏）才算"砍内容可见、可见之后可恢复"。
-    final foldedImages = _countImages(folded);
-    final withImageNote = foldedImages == 0
-        ? content
-        : '$content\n\n（本段另有 $foldedImages 张图片，已随原文压缩省略；'
-            '原始记录仍在本地数据库，可用「真实上下文」查看）';
-    return SummaryResult(
-      text: withImageNote,
-      // Real measured size; if the provider didn't report usage (0), fall back to
-      // a deterministic tokenizer estimate so the budget check still has a size.
-      // 注意：`outTokens` 是模型实测的输出量，**不含**上面追加的这句图片说明
-      // （它是本地拼的）。这几百字节的量级与"实测 vs 估算"的口径差异不能混，
-      // 所以只在没有实测值时用估算。
-      tokens: outTokens > 0 ? outTokens : ContextEstimator.estimateTokens(withImageNote),
-      inputTokens: inTokens,
-    );
+    return summaryMessages;
   }
 
   /// 数一批被折叠消息里有多少张图：用户消息的 `attachments` 加上工具轮里的 `image`。
@@ -224,69 +209,159 @@ class ModelSummaryProvider implements SummaryProvider {
     required String text,
     required AgentTypeConfig config,
     String? sessionId,
+  }) => summarizeTextBatches(
+        parts: [text],
+        config: config,
+        sessionId: sessionId,
+        contextWindow: config.maxContextTokens ?? 0,
+      );
+
+  Future<SummaryResult> summarizeTextBatches({
+    required List<String> parts,
+    required AgentTypeConfig config,
+    required int contextWindow,
+    bool Function()? isAborted,
+    String? sessionId,
+  }) async {
+    _SummaryInput inputFor(int start, int end) {
+      final joined = parts.sublist(start, end).join('\n\n');
+      return _SummaryInput(
+        'L2',
+        contextWindow,
+        '你是 AliasAgent 的对话摘要器。请忠实、精简地用纯文本总结提供的这些摘要。'
+        '请用与对话正文相同的语言输出摘要。',
+        [
+          {'role': 'user', 'content': '$joined\n\n$kSummarizeInstruction'},
+        ],
+      );
+    }
+
+    final input = inputFor(0, parts.length);
+    final inputs = input.budget.fits
+        ? [input]
+        : _batchInputs(input, [for (var i = 1; i <= parts.length; i++) i], inputFor);
+    return _summarizeInputs(
+      inputs, config, sessionId, level: 2, isAborted: isAborted,
+    );
+  }
+
+  // Plan every batch before dispatch so an oversized indivisible unit leaves
+  // the whole source span untouched and costs no partial model calls.
+  static List<_SummaryInput> _batchInputs(
+    _SummaryInput full,
+    List<int> ends,
+    _SummaryInput Function(int start, int end) inputFor,
+  ) {
+    full.report();
+    final chunks = <_SummaryInput>[];
+    var start = 0;
+    var firstEnd = 0;
+    while (firstEnd < ends.length) {
+      var best = inputFor(start, ends[firstEnd]);
+      if (!best.budget.fits) {
+        best.report();
+        throw StateError('Summary capacity exceeded (${best.budget.diagnostic})');
+      }
+      // For fixed instructions each added whole source unit increases input
+      // cost. Find the longest legal prefix without rendering every prefix.
+      var bestEnd = firstEnd;
+      var low = firstEnd + 1;
+      var high = ends.length - 1;
+      while (low <= high) {
+        final middle = (low + high) ~/ 2;
+        final candidate = inputFor(start, ends[middle]);
+        if (candidate.budget.fits) {
+          bestEnd = middle;
+          best = candidate;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
+      }
+      chunks.add(best);
+      start = ends[bestEnd];
+      firstEnd = bestEnd + 1;
+    }
+    return chunks;
+  }
+
+  Future<SummaryResult> _summarizeInputs(
+    List<_SummaryInput> inputs,
+    AgentTypeConfig config,
+    String? sessionId, {
+    required int level,
+    bool Function()? isAborted,
+    List<SummaryReference>? usedReferences,
+    String suffix = '',
   }) async {
     final provider = _resolver.resolve(config.provider);
     if (provider == null) {
-      // R1-5: never a silent placeholder (see summarize).
       throw StateError('provider "${config.provider}" not found — cannot summarize');
     }
-
-    // 2-pass "summary of summaries": the input is the joined level-1 summary
-    // texts. Send it as a single user message + the summarize instruction on the
-    // summary profile (thinking disabled; no max_tokens sent).
-    final summaryMessages = <Map<String, dynamic>>[
-      {'role': 'user', 'content': '$text\n\n$kSummarizeInstruction'},
-    ];
-
-    var out = StringBuffer();
-    int? doneCode;
-    String? stopReason;
-    String doneErr = '';
-    int outTokens = 0;
-    int inTokens = 0;
-    // 二级摘要（摘要的摘要）同样是「在途模型请求」：用途标成「摘要」。
-    final stallTicket = ModelStallWatch.instance.begin(
-      provider: config.provider,
-      model: config.model,
-      purpose: kModelStallPurposeSummary,
-    );
-    try {
-      await _sidecar.sendMessage(
-        handle: sessionId ?? '',
-        apiKey: provider.apiKey,
-        baseUrl: provider.baseUrl,
+    final parts = <String>[];
+    var totalOutput = 0;
+    var measured = false;
+    var totalInput = 0;
+    for (final input in inputs) {
+      if (isAborted?.call() ?? false) {
+        throw StateError('Summary cancelled');
+      }
+      input.report();
+      final out = StringBuffer();
+      int? doneCode;
+      String? stopReason;
+      String doneErr = '';
+      int outTokens = 0;
+      int inTokens = 0;
+      final stallTicket = ModelStallWatch.instance.begin(
+        provider: config.provider,
         model: config.model,
-        systemPrompt:
-            '你是 AliasAgent 的对话摘要器。请忠实、精简地用纯文本总结提供的这些摘要。'
-            '请用与对话正文相同的语言输出摘要。',
-        messagesJson: jsonEncode(summaryMessages),
-        toolsJson: '[]',
-        thinkingMode: 'summary',
-        thinkingEffort: '',
-        onChunk: (t) {
-          stallTicket.noteBytes(t.length);
-          out.write(t);
-        },
-        onToolCall: (_) {},
-        onDone: (code, err, stop, inTok, outTok) {
-          stallTicket.end();
-          doneCode = code;
-          stopReason = stop;
-          doneErr = err ?? '';
-          outTokens = outTok ?? 0;
-          inTokens = inTok ?? 0;
-        },
+        purpose: kModelStallPurposeSummary,
       );
-    } finally {
-      stallTicket.end();
+      try {
+        await _sidecar.sendMessage(
+          handle: sessionId ?? '',
+          apiKey: provider.apiKey,
+          baseUrl: provider.baseUrl,
+          model: config.model,
+          systemPrompt: input.systemPrompt,
+          messagesJson: jsonEncode(input.messages),
+          toolsJson: '[]',
+          thinkingMode: 'summary',
+          thinkingEffort: '',
+          onChunk: (t) {
+            stallTicket.noteBytes(t.length);
+            out.write(t);
+          },
+          onToolCall: (_) {},
+          onDone: (code, err, stop, inTok, outTok) {
+            stallTicket.end();
+            doneCode = code;
+            stopReason = stop;
+            doneErr = err ?? '';
+            outTokens = outTok ?? 0;
+            inTokens = inTok ?? 0;
+          },
+        );
+      } finally {
+        stallTicket.end();
+      }
+      debugPrint('[OBS] summary in=$inTokens/out=$outTokens (level-$level)');
+      final content = _completedText(level, out, doneCode, doneErr, stopReason);
+      parts.add(content);
+      totalInput += inTokens;
+      measured |= outTokens > 0;
+      totalOutput += outTokens > 0 ? outTokens : ContextEstimator.estimateTokens(content);
     }
-    debugPrint('[OBS] summary in=$inTokens/out=$outTokens (level-2 roll-up)');
-    final content = _completedText(2, out, doneCode, doneErr, stopReason);
+    final text = parts.join('\n\n') + suffix;
     return SummaryResult(
-      text: content,
-      // Real measured size (no compression-ratio estimate).
-      tokens: outTokens > 0 ? outTokens : ContextEstimator.estimateTokens(content),
-      inputTokens: inTokens,
+      text: text,
+      tokens: measured
+          ? totalOutput + parts.length - 1 +
+                (suffix.isEmpty ? 0 : ContextEstimator.estimateTokens(suffix))
+          : ContextEstimator.estimateTokens(text),
+      inputTokens: totalInput,
+      usedReferences: usedReferences,
     );
   }
 
@@ -342,6 +417,80 @@ class ModelSummaryProvider implements SummaryProvider {
       buf.write('[unparseable tool_calls json]\n');
     }
     return buf.toString();
+  }
+}
+
+class _SummaryInput {
+  final String phase;
+  final String systemPrompt;
+  final List<Map<String, dynamic>> messages;
+  final RequestBudget budget;
+
+  _SummaryInput(this.phase, int contextWindow, this.systemPrompt, this.messages)
+      : budget = RequestBudget.estimate(
+          contextWindow: contextWindow,
+          thinkingMode: 'summary',
+          systemPrompt: systemPrompt,
+          toolsJson: '[]',
+          messages: messages,
+        );
+
+  void report() => debugPrint('[OBS] $phase summary budget ${budget.diagnostic}');
+}
+
+extension BudgetedSummaryProvider on SummaryProvider {
+  Future<SummaryResult> summarizeWithinWindow({
+    required List<Message> folded,
+    required AgentTypeConfig config,
+    required int contextWindow,
+    bool Function()? isAborted,
+    List<SummaryReference> reference = const [],
+    String? sessionId,
+    String? systemPromptSuffix,
+  }) {
+    final provider = this;
+    if (provider is ModelSummaryProvider) {
+      return provider.summarizeWithinWindow(
+        folded: folded,
+        config: config,
+        contextWindow: contextWindow,
+        isAborted: isAborted,
+        reference: reference,
+        sessionId: sessionId,
+        systemPromptSuffix: systemPromptSuffix,
+      );
+    }
+    return summarize(
+      folded: folded,
+      config: config,
+      reference: reference,
+      sessionId: sessionId,
+      systemPromptSuffix: systemPromptSuffix,
+    );
+  }
+
+  Future<SummaryResult> summarizeTextBatches({
+    required List<String> parts,
+    required AgentTypeConfig config,
+    required int contextWindow,
+    bool Function()? isAborted,
+    String? sessionId,
+  }) {
+    final provider = this;
+    if (provider is ModelSummaryProvider) {
+      return provider.summarizeTextBatches(
+        parts: parts,
+        config: config,
+        contextWindow: contextWindow,
+        isAborted: isAborted,
+        sessionId: sessionId,
+      );
+    }
+    return summarizeText(
+      text: parts.join('\n\n'),
+      config: config,
+      sessionId: sessionId,
+    );
   }
 }
 

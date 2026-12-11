@@ -17,6 +17,8 @@ import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/models/message.dart';
 import 'package:alias_agent/models/provider_config.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
+import 'package:alias_agent/services/compaction/request_budget.dart';
+import 'package:alias_agent/services/context_estimator.dart';
 import 'package:alias_agent/services/provider_resolver.dart';
 
 import '../widget/helpers/fakes.dart';
@@ -73,11 +75,13 @@ void main() {
     required List<Message> history,
     required String text,
     required String sessionId,
+    FakeSidecar? gateway,
+    FakeMessageRepository? messages,
   }) async {
     final sessions = testSessions(1);
     final sessionRepo = FakeSessionRepository(sessions);
-    final msgRepo = FakeMessageRepository(history);
-    final sidecar = FakeSidecar()..queueChunk('Reply')..queueDone();
+    final msgRepo = messages ?? FakeMessageRepository(history);
+    final sidecar = gateway ?? (FakeSidecar()..queueChunk('Reply')..queueDone());
 
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
@@ -107,6 +111,15 @@ void main() {
     expect(raw, isNotEmpty, reason: '请求必须真的发出去了');
     return jsonDecode(raw) as List<dynamic>;
   }
+
+  RequestBudget measure(List<dynamic> messages, {FakeSidecar? gateway}) =>
+      RequestBudget.estimate(
+        contextWindow: 100000,
+        thinkingMode: gateway?.lastThinkingMode ?? 'disabled',
+        systemPrompt: gateway?.lastSystemPrompt ?? '',
+        toolsJson: gateway?.lastToolsJson ?? '[]',
+        messages: messages.cast<Map<String, dynamic>>(),
+      );
 
   testWidgets('带文字带图：块顺序是 text → 说明文本 → image', (tester) async {
     final path = writePng();
@@ -149,6 +162,10 @@ void main() {
     expect(note, contains(path));
     expect(note, contains('image/png'));
     expect(note, contains('4x3px'));
+    final originalBudget = measure(body);
+    expect(originalBudget.imageCount, 1);
+    source['data'] = (source['data'] as String) * 100;
+    expect(measure(body).inputTokens, originalBudget.inputTokens);
   });
 
   testWidgets('只有图片：不发空的 text 块', (tester) async {
@@ -234,6 +251,100 @@ void main() {
     expect(text, contains('text-only-model'));
     expect(text, contains(path));
     expect(text, contains('input_modalities'));
+    final budget = measure(body);
+    expect(budget.imageCount, 0);
+    expect(budget.messageTokens, ContextEstimator.estimateTokens(jsonEncode(body)));
+  });
+
+  testWidgets('read_image 续轮和持久化回放各预算一次图片', (tester) async {
+    final path = writePng(name: 'read_image_round.png');
+    final sessionId = testSessions(1).first.id;
+    final messages = FakeMessageRepository();
+    final gateway = FakeSidecar()
+      ..stubReadImage(jsonEncode({
+        'ok': true,
+        'content': '<path>$path</path>\nimage/png 4x3',
+        'image': {
+          'path': path,
+          'media_type': 'image/png',
+          'width': 4,
+          'height': 3,
+          'bytes': File(path).lengthSync(),
+        },
+      }))
+      ..queueToolCall(jsonEncode({
+        'id': 'read_image_once',
+        'name': 'read_image',
+        'input': {'path': path},
+      }))
+      ..queueChunk('图像已读取')
+      ..queueDone();
+    final continuation = await sendAndCaptureRequest(
+      tester,
+      history: const [],
+      text: '读取图片',
+      sessionId: sessionId,
+      messages: messages,
+      gateway: gateway,
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.readImageCallCount, 1);
+
+    void checkImage(List<dynamic> body, FakeSidecar wire) {
+      final toolResult = body
+          .expand((m) => m['content'] as List)
+          .singleWhere((b) => b['type'] == 'tool_result' &&
+              b['tool_use_id'] == 'read_image_once');
+      final image = (toolResult['content'] as List)
+          .singleWhere((b) => b['type'] == 'image');
+      final budget = measure(body, gateway: wire);
+      final messages = body.cast<Map<String, dynamic>>();
+      final occupancy = ContextEstimator.estimateApiMessages(messages);
+      expect(budget.imageCount, 1);
+      expect(budget.imageTokens, ContextEstimator.kImageTokens);
+      image['source']['data'] = (image['source']['data'] as String) * 100;
+      expect(measure(body, gateway: wire).inputTokens, budget.inputTokens);
+      expect(ContextEstimator.estimateApiMessages(messages), occupancy);
+    }
+
+    checkImage(continuation, gateway);
+    expect(messages.messages.any((m) => m.toolCallsJson?.contains('read_image_once') ?? false), isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    final replayGateway = FakeSidecar()..queueChunk('回放完毕')..queueDone();
+    final replay = await sendAndCaptureRequest(
+      tester,
+      history: messages.messages,
+      text: '继续',
+      sessionId: sessionId,
+      gateway: replayGateway,
+    );
+    checkImage(replay, replayGateway);
+    expect(replayGateway.readImageCallCount, 0);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    registry.clear();
+    registry.register(const AgentTypeConfig(
+      name: 'general',
+      provider: 'test',
+      model: 'text-only-model',
+      systemPrompt: '',
+      maxContextTokens: 100000,
+      tools: ['read_file', 'list_dir'],
+    ));
+    final degraded = await sendAndCaptureRequest(
+      tester,
+      history: messages.messages,
+      text: '继续',
+      sessionId: sessionId,
+    );
+    expect(jsonEncode(degraded), contains('图片未发送'));
+    final degradedBudget = measure(degraded);
+    expect(degradedBudget.imageCount, 0);
+    expect(degradedBudget.messageTokens,
+        ContextEstimator.estimateTokens(jsonEncode(degraded)));
   });
 
   testWidgets('源文件被删掉：该位置是 [图片已丢失：<path>]，其余照发', (tester) async {

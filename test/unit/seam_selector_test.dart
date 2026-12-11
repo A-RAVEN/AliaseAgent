@@ -39,6 +39,17 @@ ProviderResolver _resolver() => ProviderResolver(const AppConfig(
 
 void main() {
   group('ModelSeamSelector', () {
+    test('oversized seam input memoizes deterministic fallback without dispatch', () async {
+      final sidecar = FakeSidecar();
+      final selector = ModelSeamSelector(sidecar: sidecar, resolver: _resolver());
+      final far = [_msg('user', '甲' * 900), _msg('assistant', 'terminal response')];
+      await selector.ensure(far: far, k: 2, config: _config());
+      await selector.ensure(far: far, k: 2, config: _config());
+      expect(selector.memoizedSeams(far: far, k: 2), isEmpty);
+      expect(selector.llmCallCount, 0);
+      expect(sidecar.sendRequests, isEmpty);
+    });
+
     test('memo: a rebuild uses the cache and does NOT re-call the LLM', () async {
       final sidecar = FakeSidecar()..queueChunk('{"seams":[2]}')..queueDone();
       final sel = ModelSeamSelector(sidecar: sidecar, resolver: _resolver());
@@ -133,7 +144,9 @@ void main() {
       final seamInputs =
           CompactionEngine.resolveFoldSeamInputs(history: history, maxContextTokens: 24000);
       expect(seamInputs, isNotNull);
-      await sel.ensure(far: seamInputs!.far, k: seamInputs.k, config: _config());
+      await sel.ensureWithinWindow(
+        far: seamInputs!.far, k: seamInputs.k, config: _config(), contextWindow: 24000,
+      );
       // ignore: avoid_print
       print('  [OBS] seamInputs.k=${seamInputs.k} farLen=${seamInputs.far.length} '
           'memoized=${sel.memoizedSeams(far: seamInputs.far, k: seamInputs.k)}');

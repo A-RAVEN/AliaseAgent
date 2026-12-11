@@ -13,7 +13,7 @@ import 'group_harness.dart';
 
 void main() {
   test('折叠输入是视图、摘要锚定原始 seq、两成员各一条、无共享摘要', () async {
-    final harness = await GroupHarness.create(window: 2000);
+    final harness = await GroupHarness.create(window: 10000, thresholdPercent: 5, waitPercent: 15);
     final a = await harness.addMember('甲');
     final b = await harness.addMember('乙');
 

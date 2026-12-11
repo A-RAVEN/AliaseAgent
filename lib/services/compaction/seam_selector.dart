@@ -3,9 +3,11 @@ import 'dart:convert';
 import '../../core/model_stall_watch.dart';
 import '../../models/agent_type_config.dart';
 import '../../models/message.dart';
+import '../logging.dart';
 import '../provider_resolver.dart';
 import '../sidecar_bridge.dart';
 import 'compaction_plan.dart';
+import 'request_budget.dart';
 
 /// Selects the interior level-1 seams of a far span (design D5 option A:
 /// "AI picks the topic seam"). This is the ONLY LLM-assisted point that may move
@@ -82,6 +84,20 @@ class ModelSeamSelector implements SeamSelector {
     required int k,
     required AgentTypeConfig config,
     String? sessionId,
+  }) => ensureWithinWindow(
+        far: far,
+        k: k,
+        config: config,
+        contextWindow: config.maxContextTokens ?? 0,
+        sessionId: sessionId,
+      );
+
+  Future<void> ensureWithinWindow({
+    required List<Message> far,
+    required int k,
+    required AgentTypeConfig config,
+    required int contextWindow,
+    String? sessionId,
   }) async {
     final key = _key(far, k);
     // Warm memo → no LLM call.
@@ -121,12 +137,26 @@ class ModelSeamSelector implements SeamSelector {
       prompt.writeln('[$i] ${far[i].role.toUpperCase()}: ${far[i].content}');
     }
 
-    final messagesJson = jsonEncode([
+    const systemPrompt =
+        '你是 AliasAgent 的对话分缝器。给定一段消息区间和一组安全边界下标，请挑选话题分缝。';
+    final messages = <Map<String, dynamic>>[
       {'role': 'user', 'content': prompt.toString()},
-    ]);
+    ];
+    final budget = RequestBudget.estimate(
+      contextWindow: contextWindow,
+      thinkingMode: 'summary',
+      systemPrompt: systemPrompt,
+      toolsJson: '[]',
+      messages: messages,
+    );
+    debugPrint('[OBS] seam budget ${budget.diagnostic}');
+    if (!budget.fits) {
+      _memo[key] = const [];
+      return;
+    }
 
     var text = StringBuffer();
-    int doneCode = 0;
+    int? doneCode;
     // 分缝请求也是一种「在途模型请求」（用途归到「摘要」这一族）：上游无声不断连时
     // 这行 WARN 要能点名它，而不是只看到「压缩很慢」（change `core-health-watchdog` 4.1）。
     final stallTicket = ModelStallWatch.instance.begin(
@@ -135,14 +165,14 @@ class ModelSeamSelector implements SeamSelector {
       purpose: kModelStallPurposeSummary,
     );
     try {
+      _llmCalls++;
       await _sidecar.sendMessage(
         handle: sessionId ?? '',
         apiKey: provider.apiKey,
         baseUrl: provider.baseUrl,
         model: config.model,
-        systemPrompt:
-            '你是 AliasAgent 的对话分缝器。给定一段消息区间和一组安全边界下标，请挑选话题分缝。',
-        messagesJson: messagesJson,
+        systemPrompt: systemPrompt,
+        messagesJson: jsonEncode(messages),
         toolsJson: '[]',
         thinkingMode: 'summary', // summary profile: thinking disabled, no max_tokens sent
         thinkingEffort: '',
@@ -154,9 +184,9 @@ class ModelSeamSelector implements SeamSelector {
         onDone: (code, err, stop, inTok, outTok) {
           stallTicket.end();
           doneCode = code;
+          debugPrint('[OBS] seam in=$inTok/out=$outTok');
         },
       );
-      _llmCalls++;
     } catch (_) {
       _memo[key] = const [];
       return;
@@ -203,6 +233,28 @@ class ModelSeamSelector implements SeamSelector {
       prev = s;
     }
     return true;
+  }
+}
+
+extension BudgetedSeamSelector on SeamSelector {
+  Future<void> ensureWithinWindow({
+    required List<Message> far,
+    required int k,
+    required AgentTypeConfig config,
+    required int contextWindow,
+    String? sessionId,
+  }) {
+    final selector = this;
+    if (selector is ModelSeamSelector) {
+      return selector.ensureWithinWindow(
+        far: far,
+        k: k,
+        config: config,
+        contextWindow: contextWindow,
+        sessionId: sessionId,
+      );
+    }
+    return ensure(far: far, k: k, config: config, sessionId: sessionId);
   }
 }
 

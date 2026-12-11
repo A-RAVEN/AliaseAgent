@@ -1,0 +1,36 @@
+[OBS] pre-send totalRaw=12991 kBudget=14191 T=2128 shouldCompact=true farMsgs=954 nearMsgs=12 summarySegments=6 firstSegMsgs=157 firstSegRaw=2144
+[OBS] pre-send keysInFar=true keysInNear=false keyFieldInFar=true
+[OBS] seam budget {contextWindow: 14191, inputTokens: 13706, systemTokens: 12, toolTokens: 1, messageTokens: 13693, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 225}
+[OBS] L1 summary budget {contextWindow: 14191, inputTokens: 3116, systemTokens: 15, toolTokens: 1, messageTokens: 3100, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 0}
+[SHOT] captured test/live_visual/compact_quality_status_conversation.png (81203 bytes)
+[SHOT] captured test/live_visual/compact_quality_status_real_context.png (35519 bytes)
+[OBS] summary in=443/out=525 (level-1)
+[OBS] L1 summary budget {contextWindow: 14191, inputTokens: 3132, systemTokens: 15, toolTokens: 1, messageTokens: 3116, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4293/out=878 (level-1)
+[OBS] L1 summary budget {contextWindow: 14191, inputTokens: 3125, systemTokens: 15, toolTokens: 1, messageTokens: 3109, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4256/out=581 (level-1)
+[OBS] L1 summary budget {contextWindow: 14191, inputTokens: 3134, systemTokens: 15, toolTokens: 1, messageTokens: 3118, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4278/out=648 (level-1)
+[OBS] L1 summary budget {contextWindow: 14191, inputTokens: 3144, systemTokens: 15, toolTokens: 1, messageTokens: 3128, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4289/out=653 (level-1)
+[OBS] L1 summary budget {contextWindow: 14191, inputTokens: 3126, systemTokens: 15, toolTokens: 1, messageTokens: 3110, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=4253/out=600 (level-1)
+[OBS] L2 summary budget {contextWindow: 14191, inputTokens: 1385, systemTokens: 15, toolTokens: 1, messageTokens: 1369, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 0}
+[OBS] summary in=2855/out=949 (level-2)
+[AliasAgent] request budget model=deepseek/deepseek-flash toolTurn=0 {contextWindow: 14191, inputTokens: 3147, systemTokens: 352, toolTokens: 252, messageTokens: 2543, imageCount: 0, imageTokens: 0, reservedOutputTokens: 4096, outputSource: explicitLimit, excessTokens: 0}
+[OBS] key-bearing node found=true
+[OBS] key node token_cost=525 rawBatch=2144 validCompression=true
+[OBS] reply references preserved key: true
+[OBS] ④ 层级 2：层级 1 条数=6 层级 1 实测 token 合计=3885 层级 2 条数=1 阈值=2128
+[OBS] ④ 按规则算出的合成范围：从 seq 1 到 seq 635（最旧起前 4 条的实测累计 2632，阈值 2128）
+[OBS] ④ sent messages contain L2 marker=true contain L1 marker=true sentChars=5541
+[OBS] ④ 这条 2 级这一趟该不该进投影=true （它覆盖 seq 1..635，最旧端距离=12966、最新端距离=4439，最远档下界 2T=4256）；投影里实际有没有=true
+[OBS] ⑪ 压缩之后环上：level2=949 level1=1253 raw=161 固定=604 窗口=14191 弧度=[0.4202, 0.5548, 0.0713]
+[SHOT] captured test/live_visual/ring_l2.png (79808 bytes)
+[OBS] ④ 被 2 级盖住的层级 1 共 4 条，其中单独出现在投影里的=0 条
+[OBS] L1 summary budget {contextWindow: 14191, inputTokens: 3074, systemTokens: 34, toolTokens: 1, messageTokens: 3039, imageCount: 0, imageTokens: 0, reservedOutputTokens: 710, outputSource: estimatedDefault, excessTokens: 0}
+[SHOT] captured test/live_visual/compact_quality_status_background.png (81639 bytes)
+[OBS] summary in=6180/out=495 (level-1)
+[OBS] ④ 真实上下文视图可用=true
+[SHOT] captured test/live_visual/compact_quality_live.png (60510 bytes)
+01:31 +1: All tests passed!
