@@ -15,7 +15,13 @@ import { gatewayAcceptance } from './edit_heartbeat_stage2_gateway.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const execFileAsync = promisify(execFile);
+const packageName = 'com.aliasagent.mobile.acceptance';
 const [releaseArg, reportName, workerArg, ...modes] = process.argv.slice(2);
+if (releaseArg === '--android-window-report') {
+  assert(reportName === undefined, 'Pass a read-only dumpsys window capture on stdin');
+  console.log(JSON.stringify(inspectWindowDump(fs.readFileSync(0, 'utf8')), null, 2));
+  process.exit(0);
+}
 assert(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(reportName ?? ''), 'Expected an isolated report name');
 const output = path.join(repo, 'build', '1d-transport-discovery', reportName);
 if (releaseArg === '--checkpoint') {
@@ -45,9 +51,11 @@ if (releaseArg === '--checkpoint') {
   process.exit(0);
 }
 assert(releaseArg && workerArg && new Set(modes).size === modes.length &&
-  modes.every(mode => ['--preflight', '--stage2', '--android-diagnostics'].includes(mode)),
-  'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <test-worker.dill> [--stage2] [--preflight] [--android-diagnostics]');
-const stage2 = modes.includes('--stage2');
+  modes.every(mode => ['--preflight', '--stage2', '--stage3', '--android-diagnostics'].includes(mode)),
+  'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <test-worker.dill> [--stage2 | --stage3] [--preflight] [--android-diagnostics]');
+const stage3 = modes.includes('--stage3');
+assert(!(stage3 && modes.includes('--stage2')), 'Select one acceptance stage');
+const stage2 = modes.includes('--stage2') || stage3;
 const diagnosticsOnly = modes.includes('--android-diagnostics');
 assert(!diagnosticsOnly || stage2, 'Android diagnostics require --stage2');
 const fixture = path.join(repo, 'build', 'cli-gui-proof-b7566878');
@@ -59,7 +67,6 @@ const root = path.join(process.env.TEMP, 'aliasagent-advanced-preview-n6Bk4l', '
 const tlsDir = path.join(process.env.TEMP, 'aliasagent-mobile-test-tls-a9aefdc3f4cb4bc1b0e3e536c0173d1d');
 const domain = 'aliasagent-fixture.cpolar.cn';
 const avd = 'rustmobile';
-const packageName = 'com.aliasagent.mobile.acceptance';
 const serial = 'emulator-5558';
 const consolePort = 5558;
 const corePort = 55224;
@@ -294,6 +301,39 @@ let apkLaunchAttempted = false;
 let privateDiagnostics;
 const foregroundDiagnostics = { onLaunch: 'not-attempted', beforeFailureCleanup: 'not-attempted' };
 const androidState = {};
+let lastObservedApkPid;
+
+function inspectWindowDump(windows) {
+  if (!windows) return { windowFocus: 'unavailable', activityFrame: 'unknown' };
+  const focus = windows.split('\n').find(line => /mCurrentFocus=/.test(line));
+  const windowFocus = !focus || /mCurrentFocus=null/.test(focus) ? 'unavailable'
+    : focus.includes(packageName + '/') ? 'acceptance-apk'
+    : focus.includes(packageName) && /Splash Screen|Starting/.test(focus) ? 'acceptance-starting-window'
+    : 'system-or-other';
+  const blocks = windows.split(/^\s*Window #\d+ Window\{/m).slice(1);
+  const windowsForPackage = blocks.filter(block => block.split('\n')[0].includes(packageName));
+  const starting = windowsForPackage.filter(block =>
+    /Splash Screen|Starting/.test(block.split('\n')[0]) || /\bty=APPLICATION_STARTING\b/.test(block));
+  const main = windowsForPackage.filter(block =>
+    !starting.includes(block) && block.split('\n')[0].includes(packageName + '/') &&
+    /MainActivity\}/.test(block.split('\n')[0]));
+  const visible = block => {
+    if (/\bmDestroying=true\b/.test(block)) return false;
+    // Newer WindowManager dumps report visibility on the animator's Surface.
+    const shown = /Surface:\s+shown=(true|false)\b/.exec(block);
+    if (shown) return shown[1] === 'true';
+    return /\bmHasSurface=true\b/.test(block) &&
+      (/\bmViewVisibility=0x0\b/.test(block) || /\bisOnScreen=true\b/.test(block));
+  };
+  const startingVisible = starting.some(visible);
+  const mainDrawn = main.some(block => visible(block) && /\bmDrawState=HAS_DRAWN\b/.test(block));
+  return {
+    windowFocus,
+    activityFrame: startingVisible ? (mainDrawn ? 'starting-window-over-drawn-activity' : 'starting-window-visible')
+      : mainDrawn ? 'activity-window-drawn'
+      : main.length ? 'activity-window-not-drawn' : 'unknown',
+  };
+}
 
 async function inspectAndroidWindow() {
   const query = (...args) => adbCommand('shell', ...args).catch(() => null);
@@ -306,14 +346,13 @@ async function inspectAndroidWindow() {
   const users = /^\d+$/.test(user ?? '') ? await query('dumpsys', 'user') : null;
   const userSection = users?.split(/^\s*UserInfo\{/m).find(section => section.startsWith(user + ':'));
   const unlockState = /\b(RUNNING_UNLOCKED|RUNNING_LOCKED|RUNNING_UNLOCKING)\b/.exec(userSection ?? '')?.[1];
-  const focus = windows?.split('\n').find(line => /mCurrentFocus=/.test(line));
   const pid = /^\d+$/.test(pids ?? '') ? Number(pids) : null;
+  if (pid) lastObservedApkPid = pid;
   const state = {
     bootAnimation: ['running', 'stopped', 'restarting'].includes(boot) ? boot : 'unknown',
     userUnlocked: unlockState === 'RUNNING_UNLOCKED' ? 'unlocked'
       : unlockState === 'RUNNING_LOCKED' ? 'locked' : unlockState === 'RUNNING_UNLOCKING' ? 'unlocking' : 'unknown',
-    windowFocus: !focus || /mCurrentFocus=null/.test(focus) ? 'unavailable'
-      : focus.includes(packageName + '/') ? 'acceptance-apk' : 'system-or-other',
+    ...inspectWindowDump(windows),
     apkProcess: pid ? 'running' : pids === null ? 'query-failed-or-not-running' : 'not-running',
   };
   return { state, pid };
@@ -322,8 +361,38 @@ async function inspectAndroidWindow() {
 async function inspectAndroidLogs(pid) {
   if (!pid) return { state: 'apk-pid-unavailable' };
   try {
-    const rows = await adbCommand('shell', 'logcat', '-d', '-t', '250', '--pid=' + pid, '-v', 'brief');
-    return { state: 'read',
+    const [rows, events] = await Promise.all([
+      adbCommand('shell', 'logcat', '-d', '-t', '250', '--pid=' + pid, '-v', 'brief'),
+      adbCommand('shell', 'logcat', '-b', 'events', '-d', '-t', '300', '-v', 'brief').catch(() => null),
+    ]);
+    const appEvents = events?.split('\n').filter(line => {
+      const args = line.slice(line.indexOf('[') + 1).split(',');
+      return args[1]?.trim() === String(pid) && args[2]?.trim() === packageName;
+    }) ?? [];
+    const systemReport = appEvents.some(line => /\bam_anr\b/.test(line)) ? 'anr'
+      : appEvents.some(line => /\bam_crash\b/.test(line)) || /AndroidRuntime.*FATAL EXCEPTION/.test(rows)
+        ? 'crash' : events === null ? 'unknown' : 'none-observed';
+    let stack = 'not-applicable';
+    if (systemReport === 'anr' || systemReport === 'crash') {
+      try {
+        const trace = systemReport === 'anr'
+          ? await adbCommand('shell', 'dumpsys', 'activity', 'lastanr')
+          : await adbCommand('shell', 'logcat', '-b', 'crash', '-d', '-t', '200', '--pid=' + pid, '-v', 'brief');
+        const owned = systemReport === 'crash' ||
+          (trace.includes(packageName) && new RegExp('\\b(?:pid[ =:]+' + pid + '|PID[ =:]+' + pid + ')\\b').test(trace));
+        const frames = owned ? trace.match(/\bat\s+[\w.$]+\((?:[\w.$]+:\d+|Native Method|Unknown Source)\)/g) : null;
+        if (frames?.length) {
+          const file = privateDiagnosticFile(systemReport + '-java-frames.txt');
+          fs.writeFileSync(file, frames.slice(0, 80).join('\n') + '\n', { flag: 'wx', mode: 0o600 });
+          stack = 'filtered-java-frames-saved';
+        } else {
+          stack = owned ? 'java-frames-unavailable' : 'process-ownership-unconfirmed';
+        }
+      } catch { stack = 'not-readable'; }
+    }
+    return { state: 'read', systemReport, stack,
+      webView: /\bWebViewFactory\b.*\bLoading\b/.test(rows) ? 'provider-load-observed'
+        : /\b(?:chromium|cr_WebView)\b/.test(rows) ? 'chromium-log-observed' : 'unknown',
       exceptionTypes: [...new Set(rows.match(/\b(?:[\w$]+\.)+[\w$]*(?:Exception|Error)\b/g) ?? [])].slice(0, 15),
       networkErrors: [...new Set(rows.match(/\bnet::ERR_[A-Z0-9_]+\b/g) ?? [])].slice(0, 15) };
   } catch { return { state: 'query-failed' }; }
@@ -352,6 +421,9 @@ async function captureForeground(file) {
   if (png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return 'invalid-png';
   const foreground = await foregroundState();
   if (foreground !== 'acceptance-apk') return foreground;
+  const { state } = await inspectAndroidWindow();
+  if (state.windowFocus !== 'acceptance-apk') return 'apk-not-focused';
+  if (state.activityFrame !== 'activity-window-drawn') return 'activity-first-frame-not-confirmed';
   try {
     const destination = file();
     fs.writeFileSync(destination, png, { flag: 'wx', mode: 0o600 });
@@ -360,10 +432,36 @@ async function captureForeground(file) {
 }
 
 function privateScreenshot(name) {
-  return () => {
-    privateDiagnostics ??= fs.mkdtempSync(path.join(process.env.TEMP, 'aliasagent-android-' + reportName + '-'));
-    return path.join(privateDiagnostics, name + '.png');
-  };
+  return () => privateDiagnosticFile(name + '.png');
+}
+
+function privateDiagnosticFile(name) {
+  privateDiagnostics ??= fs.mkdtempSync(path.join(process.env.TEMP, 'aliasagent-android-' + reportName + '-'));
+  return path.join(privateDiagnostics, name);
+}
+
+async function groupReadback() {
+  checkpoint = 'stage3-paired-group';
+  const {call: rpc} = gatewayAcceptance(cli, release);
+  const core = {url: 'http://127.0.0.1:' + corePort, configPath: config, configDir: root,
+    launchId, child: host, logPath: signalLog};
+  const ping = await rpc(core, 'core.ping');
+  assert(ping.launchId === launchId && ping.profile === 'test' && samePath(ping.dataRoot, root));
+  const title = '群调度验收 ' + randomUUID().slice(0, 8);
+  const {group} = await rpc(core, 'group.create', {title, parallelEnabled: true});
+  const add = async name => (await rpc(core, 'group.member.add',
+    {groupId: group.id, name, templateName: 'general'})).member.id;
+  const ownerMemberId = await add('群主');
+  const reviewer = await add('复核成员');
+  await rpc(core, 'group.update', {groupId: group.id, ownerMemberId});
+  const listed = await rpc(core, 'session.list');
+  assert(listed.sessions.some(row => row.id === group.id && row.title === title));
+  fs.writeFileSync(path.join(output, 'stage3-group.json'), JSON.stringify({
+    groupId: group.id, ownerMemberId, reviewer, title, launchId, root,
+  }, null, 2), {flag:'wx'});
+  checkpoint = 'stage3-paired-group-screenshot';
+  await delay(2500);
+  assert.equal(await captureForeground(() => path.join(output, 'android-group-list.png')), 'captured');
 }
 
 async function stage2Readback() {
@@ -550,14 +648,16 @@ try {
       const { state } = await inspectAndroidWindow();
       androidState.afterLaunch = state;
       if (foreground === 'acceptance-apk' && state.windowFocus === 'acceptance-apk' &&
-          state.bootAnimation === 'stopped' && state.userUnlocked === 'unlocked' && state.apkProcess === 'running') {
+          state.bootAnimation === 'stopped' && state.userUnlocked === 'unlocked' &&
+          state.apkProcess === 'running' && state.activityFrame === 'activity-window-drawn') {
         sawForeground = true;
         foregroundDiagnostics.onLaunch = await captureForeground(privateScreenshot('on-launch'));
       } else {
         foregroundDiagnostics.onLaunch = foreground !== 'acceptance-apk' ? foreground
           : state.windowFocus !== 'acceptance-apk' ? 'apk-not-focused'
           : state.bootAnimation !== 'stopped' ? 'boot-animation-not-stopped'
-          : state.userUnlocked !== 'unlocked' ? 'user-not-confirmed-unlocked' : 'apk-pid-not-confirmed';
+          : state.userUnlocked !== 'unlocked' ? 'user-not-confirmed-unlocked'
+          : state.apkProcess !== 'running' ? 'apk-pid-not-confirmed' : 'activity-first-frame-not-confirmed';
       }
     }
     return sawForeground && mobileUpgrade;
@@ -573,7 +673,7 @@ try {
   };
   if (stage2) {
     saveTransport();
-    if (!diagnosticsOnly) await stage2Readback();
+    if (!diagnosticsOnly) await (stage3 ? groupReadback() : stage2Readback());
   } else {
     checkpoint = 'cli-readback-and-screenshot';
     const readback = spawnOwned(process.execPath,
@@ -602,13 +702,14 @@ try {
       if (apkLaunchAttempted) {
         const { state, pid } = await inspectAndroidWindow();
         androidState.beforeCleanup = state;
-        androidState.apkLogs = await inspectAndroidLogs(pid);
+        androidState.apkLogs = await inspectAndroidLogs(pid ?? lastObservedApkPid);
       }
       if (process.exitCode === 1 && apkLaunchAttempted) {
         const foreground = await foregroundState();
-        const focus = androidState.beforeCleanup.windowFocus;
+        const { windowFocus, activityFrame } = androidState.beforeCleanup;
         foregroundDiagnostics.beforeFailureCleanup = foreground !== 'acceptance-apk' ? foreground
-          : focus !== 'acceptance-apk' ? 'apk-not-focused'
+          : windowFocus !== 'acceptance-apk' ? 'apk-not-focused'
+          : activityFrame !== 'activity-window-drawn' ? 'activity-first-frame-not-confirmed'
           : await captureForeground(privateScreenshot('before-failure-cleanup'));
       }
       if (await ownsEmulator(android) && (await adbCommand('emu', 'avd', 'name')).split('\n')[0].trim() === avd) {

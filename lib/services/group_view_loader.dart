@@ -11,6 +11,8 @@
 //
 // 公开原文行的解析结果**跨成员复用**（行不可变，按 seq 缓存）：同一行在两个视图里
 // 只解析一次；私有回放各成员一份（私有行不进公共缓存）。
+import 'dart:async';
+
 import '../models/message.dart';
 import 'group_view_projection.dart';
 import 'message_repository.dart';
@@ -73,8 +75,17 @@ class GroupViewLoader {
 
   int highWaterOf(String memberId) => _highWater[memberId] ?? 0;
 
-  List<Message> residentView(String memberId) =>
-      List<Message>.unmodifiable(_resident[memberId] ?? const <Message>[]);
+  // Keep the incremental cache complete even while a lease exposes an older
+  // snapshot. A later dispatch can then see newly arrived messages immediately.
+  Iterable<Message> _roundView(String memberId, Iterable<Message> rows) {
+    final limit = Zone.current[#aliasGroupVisibilitySeq];
+    if (limit is! int) return rows;
+    return rows.where((row) =>
+        row.author == memberId || (row.seq != null && row.seq! <= limit));
+  }
+
+  List<Message> residentView(String memberId) => List<Message>.unmodifiable(
+      _roundView(memberId, _resident[memberId] ?? const <Message>[]));
 
   /// 驻留视图的 seq 并集（缓存淘汰与规模断言的判据）。
   Set<int> residentSeqs(String memberId) => {
@@ -170,7 +181,8 @@ class GroupViewLoader {
         if (mapped != null) bySeq[mapped.seq!] = mapped;
       }
     }
-    return bySeq.values.toList()..sort((a, b) => a.seq!.compareTo(b.seq!));
+    return _roundView(memberId, bySeq.values).toList()
+      ..sort((a, b) => a.seq!.compareTo(b.seq!));
   }
 
   /// 单行映射：他人私有行剔除、他人公开行合成 user 行、其余原样。

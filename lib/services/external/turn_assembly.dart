@@ -3,6 +3,7 @@
 // 供 `ExternalHarnessRunner` 调用：首轮用 bootstrap 情境（4.2），之后用增量（4.1）。
 // **水位只在 turn/completed 成功后写库**：本类只计算 `ExternalTurnPlan.watermark`，
 // 真正的写库在 `commitGroupMember` / `commitSession`，由 runner 在成功路径调用。
+import 'dart:async';
 import 'dart:math' as math;
 
 import '../../models/group_member.dart';
@@ -64,7 +65,8 @@ class ExternalTurnAssembler {
     // 从库里重读成员行：外部状态是持久事实，不能拿调用方手里的旧快照。
     final current = await memberRepo.get(member.id) ?? member;
     final watermark = current.externalLastSeq;
-    final rows = await _loadRowsAfter(group.id, watermark);
+    final rows = await _loadRowsAfter(group.id, watermark,
+        through: Zone.current[#aliasGroupVisibilitySeq] as int?);
     final maxSeq = _maxSeq(rows) ?? watermark;
     final displayNames = <String, String>{
       for (final member in roster) member.id: member.name,
@@ -176,8 +178,13 @@ class ExternalTurnAssembler {
         lastSeq: watermark,
       );
 
-  Future<List<Message>> _loadRowsAfter(String sessionId, int? watermark) async {
-    final raw = await messageRepo.queryRawAfterSeq(sessionId, watermark ?? 0);
+  Future<List<Message>> _loadRowsAfter(String sessionId, int? watermark,
+      {int? through}) async {
+    final after = watermark ?? 0;
+    if (through != null && through <= after) return [];
+    final raw = through == null
+        ? await messageRepo.queryRawAfterSeq(sessionId, after)
+        : await messageRepo.queryRawInRange(sessionId, after + 1, through);
     return [for (final row in raw) Message.fromRow(row)];
   }
 

@@ -1,0 +1,426 @@
+use super::*;
+
+fn group() -> Group {
+    Group::new("test".to_owned(), "epoch".to_owned())
+}
+
+fn admit(
+    group: &mut Group,
+    id: &str,
+    seq: Option<u64>,
+    owner: Option<&str>,
+    mentions: &[&str],
+    parallel: bool,
+    reactions: bool,
+    max_rounds: u64,
+) {
+    let members = ["owner", "reader", "reviewer"].map(|id| json!({"id": id, "configRevision": 1}));
+    group
+        .admit(json!({
+            "groupId":"test", "requestId":id, "clientSendId":format!("send-{id}"), "userSeq":seq,
+            "visibilitySeq":seq.unwrap_or(5), "rosterRevision":1, "members":members,
+            "mentionedIds":mentions, "ownerId":owner, "parallel":parallel,
+            "reactionsEnabled":reactions, "maxRounds":max_rounds
+        }))
+        .unwrap();
+}
+
+fn leases(progress: &Value) -> &[Value] {
+    progress["dispatch"].as_array().unwrap()
+}
+
+fn complete(group: &mut Group, lease: &Value, status: &str, route: Option<&[&str]>) {
+    group
+        .complete(json!({"lease":lease,"status":status,"routeIds":route}))
+        .unwrap();
+}
+
+fn publish(group: &mut Group, lease: &Value, seq: u64) {
+    assert_eq!(
+        group.prepare(json!({"lease":lease})),
+        Ok(json!({"allowed":true}))
+    );
+    assert_eq!(
+        group.ack(json!({"lease":lease,"publicSeq":seq})),
+        Ok(json!({}))
+    );
+}
+
+#[test]
+fn delayed_owner_routes_its_own_request_and_preserves_a_later_forced_dispatch() {
+    let mut group = group();
+    admit(&mut group, "A", Some(10), Some("owner"), &[], true, true, 2);
+    let first = group.next();
+    let owner_a = &leases(&first)[0];
+    assert_eq!(owner_a["visibilitySeq"], 10);
+    assert_eq!(owner_a["requestId"], "A");
+
+    admit(
+        &mut group,
+        "B",
+        Some(11),
+        Some("owner"),
+        &["reviewer"],
+        true,
+        true,
+        2,
+    );
+    let overlap = group.next();
+    let forced_b = &leases(&overlap)[0];
+    assert_eq!(leases(&overlap).len(), 1);
+    assert_eq!(forced_b["requestId"], "B");
+    assert_eq!(forced_b["memberId"], "reviewer");
+    assert_eq!(forced_b["forced"], true);
+    assert_ne!(owner_a["waveId"], forced_b["waveId"]);
+
+    publish(&mut group, owner_a, 12);
+    complete(
+        &mut group,
+        owner_a,
+        "replied",
+        Some(&["owner", "reader", "reader"]),
+    );
+    let after_route = group.next();
+    assert_eq!(leases(&after_route).len(), 1);
+    let reader_a = &leases(&after_route)[0];
+    assert_eq!(reader_a["requestId"], "A");
+    assert_eq!(reader_a["memberId"], "reader");
+    assert_eq!(reader_a["triggerSeq"], 10);
+    assert_eq!(reader_a["visibilitySeq"], 10);
+    assert_eq!(reader_a["waveId"], owner_a["waveId"]);
+
+    complete(&mut group, reader_a, "passed", None);
+    // A's selected member released the barrier. B's forced member may still be in flight.
+    let released = group.next();
+    let owner_b = &leases(&released)[0];
+    assert_eq!(owner_b["requestId"], "B");
+    assert_eq!(owner_b["triggerSeq"], 11);
+    assert_eq!(owner_b["visibilitySeq"], 11);
+    assert_eq!(owner_b["memberId"], "owner");
+
+    complete(&mut group, owner_b, "passed", Some(&[]));
+    complete(&mut group, forced_b, "forced_pass", None);
+    let settled = group.next();
+    assert_eq!(settled["status"], "completed");
+    assert!(leases(&settled).is_empty());
+    assert!(group.active.is_empty());
+}
+
+#[test]
+fn serial_budget_counts_the_wave_and_waits_for_one_member_at_a_time() {
+    let mut group = group();
+    admit(
+        &mut group,
+        "A",
+        Some(10),
+        Some("owner"),
+        &[],
+        false,
+        true,
+        1,
+    );
+    let first = group.next();
+    assert_eq!(first["rounds"], 1);
+    let owner = &leases(&first)[0];
+    complete(&mut group, owner, "passed", Some(&["reviewer", "reader"]));
+    let second = group.next();
+    assert_eq!(leases(&second).len(), 1);
+    let reviewer = &leases(&second)[0];
+    assert_eq!(reviewer["memberId"], "reviewer");
+    assert_eq!(reviewer["waveId"], owner["waveId"]);
+    assert!(leases(&group.next()).is_empty());
+    complete(&mut group, reviewer, "passed", None);
+    let third = group.next();
+    let reader = &leases(&third)[0];
+    assert_eq!(reader["memberId"], "reader");
+    assert_eq!(third["rounds"], 1);
+    publish(&mut group, reader, 11);
+    complete(&mut group, reader, "replied", None);
+    let settled = group.next();
+    assert!(leases(&settled).is_empty());
+    assert_eq!(settled["reason"], "round_cap");
+}
+
+#[test]
+fn retry_claim_is_versioned_and_does_not_replay_a_parallel_success() {
+    let mut group = group();
+    admit(&mut group, "A", Some(10), Some("owner"), &[], true, true, 3);
+    let first = group.next();
+    let owner = &leases(&first)[0];
+    complete(&mut group, owner, "passed", Some(&["reader", "reviewer"]));
+    let second = group.next();
+    assert_eq!(leases(&second).len(), 2);
+    let reader = &leases(&second)[0];
+    let reviewer = &leases(&second)[1];
+    assert_eq!(
+        group.complete(json!({"lease":reader,"status":"correction","retryable":true})),
+        Ok(json!({}))
+    );
+    publish(&mut group, reviewer, 12);
+    complete(&mut group, reviewer, "replied", None);
+    let paused = group.next();
+    assert!(leases(&paused).is_empty());
+    assert_eq!(paused["retryable"], 1);
+    let request = json!({
+        "stepId":reader["stepId"], "attemptId":reader["attemptId"], "rosterRevision":1, "retry":true
+    });
+    let claimed = group.claim(request.clone()).unwrap();
+    let retry = &claimed["lease"];
+    assert_eq!(retry["stepId"], reader["stepId"]);
+    assert_ne!(retry["attemptId"], reader["attemptId"]);
+    assert_eq!(retry["requestId"], reader["requestId"]);
+    assert_eq!(retry["triggerSeq"], reader["triggerSeq"]);
+    assert_eq!(retry["waveId"], reader["waveId"]);
+    assert_eq!(retry["visibilitySeq"], reader["visibilitySeq"]);
+    assert_eq!(group.claim(request), Err("stale_group_attempt"));
+    assert!(leases(&group.next()).is_empty());
+    assert_eq!(
+        group.prepare(json!({"lease":reader})),
+        Err("stale_group_lease")
+    );
+    publish(&mut group, retry, 13);
+    complete(&mut group, retry, "replied", None);
+    assert!(leases(&group.next()).is_empty());
+    assert!(group.active.is_empty());
+}
+
+#[test]
+fn cancellation_invalidates_only_ungranted_publications_and_drains_a_granted_one() {
+    let mut group = group();
+    admit(
+        &mut group,
+        "A",
+        Some(10),
+        None,
+        &["reader", "reviewer"],
+        true,
+        true,
+        1,
+    );
+    let started = group.next();
+    let granted = &leases(&started)[0];
+    let revoked = &leases(&started)[1];
+    assert!(group.prepare(json!({"lease":granted})).is_ok());
+    assert!(group.invalidate(json!({"rosterRevision":2})).is_ok());
+    assert_eq!(
+        group.prepare(json!({"lease":revoked})),
+        Err("stale_group_lease")
+    );
+    assert_eq!(
+        group.complete(json!({"lease":granted,"status":"cancelled"})),
+        Err("group_publication_pending")
+    );
+    complete(&mut group, revoked, "cancelled", None);
+    assert_eq!(group.next()["status"], "running");
+    assert!(group.ack(json!({"lease":granted,"publicSeq":11})).is_ok());
+    assert_eq!(
+        group.ack(json!({"lease":granted,"publicSeq":11})),
+        Err("unexpected_group_publication")
+    );
+    complete(&mut group, granted, "replied", None);
+    // The actor also issued one regular member while the forced members were running.
+    for lease in leases(&started).iter().skip(2) {
+        complete(&mut group, lease, "cancelled", None);
+    }
+    let done = group.next();
+    assert_eq!(done["status"], "cancelled");
+    assert_eq!(done["retryable"], 0);
+    assert!(group.handle("finish", Value::Null).is_ok());
+}
+
+#[test]
+fn speaker_only_group_send_has_an_identity_and_no_trigger_seq() {
+    let mut group = group();
+    let request = json!({
+        "groupId":"test", "requestId":"A", "clientSendId":"send-A",
+        "visibilitySeq": 7, "rosterRevision":1,
+        "members":[{"id":"reader","configRevision":2}],
+        "speakerId":"reader", "mentionedIds":[], "parallel":true,
+        "reactionsEnabled":false, "maxRounds":1,
+    });
+    assert!(group.admit(request.clone()).is_ok());
+    assert_eq!(group.admit(request), Err("duplicate_group_admission"));
+    let started = group.next();
+    let speaker = &leases(&started)[0];
+    assert_eq!(speaker["requestId"], "A");
+    assert_eq!(speaker["clientSendId"], "send-A");
+    assert_eq!(speaker["triggerSeq"], Value::Null);
+    assert_eq!(speaker["visibilitySeq"], 7);
+    assert_eq!(speaker["mode"], "ordinary");
+    assert_eq!(started["rounds"], 0);
+    assert!(group.prepare(json!({"lease":speaker})).is_ok());
+    assert_eq!(
+        group.ack(json!({"lease":speaker,"publicSeq":7})),
+        Err("invalid_public_seq")
+    );
+    assert!(group.ack(json!({"lease":speaker,"publicSeq":8})).is_ok());
+    complete(&mut group, speaker, "replied", None);
+    assert_eq!(group.next()["settled"][0]["requestId"], "A");
+
+    let mut empty = Group::new("test".to_owned(), "empty".to_owned());
+    empty
+        .admit(json!({
+            "groupId":"test", "requestId":"empty",
+            "rosterRevision":1, "members":[{"id":"reader","configRevision":2}],
+            "speakerId":"reader", "mentionedIds":[], "parallel":false,
+            "reactionsEnabled":false, "maxRounds":1,
+        }))
+        .unwrap();
+    assert_eq!(leases(&empty.next())[0]["visibilitySeq"], 0);
+}
+
+#[test]
+fn parked_retry_releases_live_run_and_only_restores_the_exact_epoch() {
+    let mut registry = Registry::default();
+    let make_pause = |registry: &mut Registry, group_id: &str, epoch: &str| {
+        let mut group = registry.start(group_id, epoch, false).unwrap();
+        assert_eq!(
+            registry.start(group_id, epoch, false).err(),
+            Some("group_already_running")
+        );
+        let request = json!({
+            "groupId":group_id,"requestId":"request","userSeq":10,
+            "rosterRevision":1,"members":[{"id":"reader","configRevision":1}],
+            "mentionedIds":["reader"],"parallel":false,"reactionsEnabled":false,"maxRounds":1,
+        });
+        group.admit(request).unwrap();
+        let initial = group.next();
+        let lease = &leases(&initial)[0];
+        assert!(
+            group
+                .complete(json!({"lease":lease,"status":"failed","retryable":true}))
+                .is_ok()
+        );
+        assert_eq!(group.next()["retryable"], 1);
+        assert!(Registry::can_park(&group));
+        registry.park(group);
+        lease.clone()
+    };
+
+    let lease = make_pause(&mut registry, "primary", "original");
+    assert!(registry.live.is_empty());
+    assert_eq!(
+        registry.start("primary", "wrong", true).err(),
+        Some("stale_group_attempt")
+    );
+    let mut resumed = registry.start("primary", "original", true).unwrap();
+    assert!(leases(&resumed.next()).is_empty());
+    assert_eq!(
+        registry.start("primary", "original", true).err(),
+        Some("group_already_running")
+    );
+    let claimed = resumed.claim(json!({
+        "stepId":lease["stepId"], "attemptId":lease["attemptId"], "rosterRevision":1,"retry":true,
+    })).unwrap();
+    assert_eq!(claimed["lease"]["chainEpoch"], "original");
+    assert_ne!(claimed["lease"]["attemptId"], lease["attemptId"]);
+    assert!(!Registry::can_park(&resumed));
+    registry.finish("primary", "original");
+    assert_eq!(
+        registry.start("primary", "original", true).err(),
+        Some("stale_group_attempt")
+    );
+
+    make_pause(&mut registry, "superseded", "earlier");
+    let replacement = registry.start("superseded", "later", false).unwrap();
+    assert_eq!(replacement.epoch, "later");
+    registry.finish("superseded", "later");
+    assert_eq!(
+        registry.start("superseded", "earlier", true).err(),
+        Some("stale_group_attempt")
+    );
+
+    for number in 0..=MAX_PARKED {
+        make_pause(&mut registry, &format!("group-{number}"), "paused");
+    }
+    assert_eq!(registry.parked.len(), MAX_PARKED);
+    assert!(registry.live.is_empty());
+    assert_eq!(
+        registry.start("group-0", "paused", true).err(),
+        Some("stale_group_attempt")
+    );
+    assert!(registry.start("group-1", "paused", true).is_ok());
+}
+
+#[tokio::test]
+async fn parking_more_than_the_shared_transport_limit_keeps_new_runs_available() {
+    use crate::{
+        execution::{Context, Executions},
+        pipe::HostFrame,
+    };
+    use tokio::{sync::mpsc, time::timeout};
+
+    let generation = "group-park-regression".to_owned();
+    let (frames, mut replies) = mpsc::channel(16);
+    let mut service = Executions::new(Some(Context::for_test(&generation)), frames);
+    for number in 1..=17_u64 {
+        let run = number.to_string();
+        let group_id = format!("park-slot-test-{number}");
+        service
+            .command(
+                generation.clone(),
+                run.clone(),
+                "start".to_owned(),
+                json!({
+                    "operation":"group.chain","arguments":{"groupId":group_id,"chainEpoch":"slot"}
+                }),
+            )
+            .unwrap();
+        let admission = json!({
+            "groupId":group_id,"requestId":"original","userSeq":10,
+            "rosterRevision":1,"members":[{"id":"reader","configRevision":1}],
+            "mentionedIds":["reader"],"parallel":false,"reactionsEnabled":false,"maxRounds":1,
+        });
+        let mut lease = Value::Null;
+        for (request, method) in ["admit", "next", "complete", "next", "park"]
+            .into_iter()
+            .enumerate()
+        {
+            let params = match method {
+                "admit" => admission.clone(),
+                "complete" => json!({"lease":lease,"status":"failed","retryable":true}),
+                _ => json!({}),
+            };
+            service
+                .command(
+                    generation.clone(),
+                    run.clone(),
+                    "group".to_owned(),
+                    json!({
+                        "id": request + 1, "method": method, "params": params,
+                    }),
+                )
+                .unwrap();
+            let Some(HostFrame::ExecutionEvent {
+                sequence, event, ..
+            }) = timeout(std::time::Duration::from_secs(2), replies.recv())
+                .await
+                .unwrap()
+            else {
+                panic!("expected group reply");
+            };
+            assert_eq!(event["kind"], "groupReply");
+            assert!(event["error"].is_null());
+            if method == "next" && lease.is_null() {
+                lease = leases(&event["result"])[0].clone();
+            }
+            service
+                .command(
+                    generation.clone(),
+                    run.clone(),
+                    "ack".to_owned(),
+                    json!({"sequence":sequence}),
+                )
+                .unwrap();
+        }
+        let Some(HostFrame::ExecutionEvent { event, .. }) =
+            timeout(std::time::Duration::from_secs(2), replies.recv())
+                .await
+                .unwrap()
+        else {
+            panic!("parked group did not terminate its transport");
+        };
+        assert_eq!(event["kind"], "complete");
+        registry().lock().unwrap().discard(&group_id, "slot");
+    }
+}

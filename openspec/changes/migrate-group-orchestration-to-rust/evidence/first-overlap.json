@@ -1,0 +1,64 @@
+{
+  "version": "1.4.0-rc.1",
+  "artifacts": {
+    "manifestSha256": "761d3aa5014b304e1eae799a6504667cbf27582374eda6af8cc4211d68c85aad",
+    "hostSha256": "489763d02abfca4b4733b60036b400bb1748bde714c46c9eaa2da054aab5a72c",
+    "workerSha256": "e899f9d43cc78412d3d700fb68036a93104f694dd6aaa6e2ee05b4c7c39180ac",
+    "cliSha256": "dcd2f691a79739175da9b300f9b1e04472caa3916f3e6bb9b65906ac424687f2",
+    "sidecarSha256": "b23c0d3510698be25568f5289bc32cf6408895e5d38bb9f67772ac46ae9273fc"
+  },
+  "elapsedMs": 98426,
+  "exit": 1,
+  "finalCheckpoint": "B-accepted-before-A-delivery",
+  "rustDispatchCount": 6,
+  "CAndDSubmitted": false,
+  "readOnlySource": "SQLite task evidence in the isolated retained run",
+  "tasks": {
+    "A": {
+      "userSeq": 1,
+      "public": [
+        {
+          "seq": 4,
+          "member": "A"
+        },
+        {
+          "seq": 6,
+          "member": "B"
+        }
+      ],
+      "actualOwnerRoutes": [
+        {
+          "triggerSeq": 1,
+          "actor": "owner",
+          "selected": [
+            "A"
+          ]
+        },
+        {
+          "triggerSeq": 4,
+          "actor": "owner",
+          "selected": [
+            "B"
+          ]
+        },
+        {
+          "triggerSeq": 6,
+          "actor": "owner",
+          "selected": []
+        }
+      ]
+    },
+    "B": {
+      "userSeq": 2,
+      "public": [],
+      "actualOwnerRoutes": [
+        {
+          "triggerSeq": 2,
+          "actor": "owner",
+          "selected": []
+        }
+      ]
+    }
+  },
+  "finding": "The synthetic upstream selected B during A's follow-up triggered by public seq 4. B's own trigger seq 2 received an empty route. This run does not establish A/B delivery isolation."
+}

@@ -1,0 +1,144 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Package,
+    [Parameter(Mandatory)][string]$TestRoot,
+    [Parameter(Mandatory)][string]$EvidenceDirectory
+)
+$ErrorActionPreference = 'Stop'
+$packageRoot = (Resolve-Path -LiteralPath $Package).Path
+$original = (Resolve-Path -LiteralPath $TestRoot).Path
+if ((Split-Path -Leaf $original) -notlike 'stage3-group-overlap-*') { throw 'Expected the isolated group acceptance root' }
+$record = Get-Content -LiteralPath (Join-Path $original 'stage3-checkpoint.json') -Raw | ConvertFrom-Json
+$manifest = Join-Path $packageRoot 'release-manifest.json'
+if (!$record.groupId -or (Get-FileHash -LiteralPath $manifest).Hash -ine $record.build.manifestSha256) {
+    throw 'Group or release identity differs from the CLI run'
+}
+$shellFile = Join-Path $packageRoot 'AliasAgent.Desktop.exe'
+$cliFile = Join-Path $packageRoot 'aliasagent.exe'
+$assembly = [Reflection.Assembly]::LoadFrom((Join-Path $packageRoot 'AliasAgent.Desktop.dll'))
+$writer = [Activator]::CreateInstance($assembly.GetType('AliasAgent.Desktop.MiniDumpWriter',$true), [object[]]@(,$null))
+$data = (Resolve-Path -LiteralPath (Join-Path $original 'data')).Path
+$evidence = [IO.Directory]::CreateDirectory($EvidenceDirectory).FullName
+$image = Join-Path $evidence 'desktop-group.png'
+if (Test-Path -LiteralPath $image) { throw 'Evidence already exists' }
+$apps = Get-Process -Name 'AliasAgent.Desktop','aliasagent-core','emulator','qemu-system-x86_64' -ErrorAction SilentlyContinue
+if ($apps) { throw 'Another application occupies the acceptance slot' }
+$standalone = Get-CimInstance Win32_Process -Filter "Name='dartvm.exe' OR Name='dart.exe'" |
+    Where-Object { $_.CommandLine -match '(?:alias_agent_core\.(?:dart|dill)|bin[\\/]headless_core\.dart)' }
+if ($standalone) { throw 'A Dart core already occupies the acceptance slot' }
+# The packaged shell resolves the Windows home before starting the worker.
+# A junction under a new synthetic home points it at the previous CLI database.
+$qaHome = [IO.Directory]::CreateDirectory((Join-Path $original ('screen-' + [guid]::NewGuid().ToString('N')))).FullName
+$null = New-Item -ItemType Junction -Path (Join-Path $qaHome '.aliasagent-dev') -Target $data
+$probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$probe.Start()
+$port = $probe.LocalEndpoint.Port
+$probe.Stop()
+function New-QAProcess([string]$File, [string[]]$Arguments) {
+    $info = [Diagnostics.ProcessStartInfo]::new($File)
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $qaHome
+    foreach ($argValue in $Arguments) { $info.ArgumentList.Add($argValue) }
+    $info.Environment.Clear()
+    foreach ($key in @('SystemRoot','WINDIR','ComSpec','TEMP','TMP')) {
+        $info.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
+    }
+    $info.Environment['Path'] = (Join-Path $env:SystemRoot 'System32')
+    foreach ($key in @('USERPROFILE','HOME','LOCALAPPDATA','APPDATA')) { $info.Environment[$key] = $qaHome }
+    $info
+}
+function Invoke-GroupCLI([string]$Method, [hashtable]$Params) {
+    $arguments = @('--profile','dev','--port',"$port",'--config',(Join-Path $data 'config.json'),'call',$Method)
+    if (!$Params) { $arguments += '--empty' }
+    $info = New-QAProcess $cliFile $arguments
+    $info.Environment['ALIASAGENT_DATA_ROOT'] = $data
+    $info.Environment['ALIASAGENT_PROFILE'] = 'dev'
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($info)
+    try {
+        $stdout = $p.StandardOutput.ReadToEndAsync()
+        $stderr = $p.StandardError.ReadToEndAsync()
+        if ($Params) { $p.StandardInput.Write(($Params | ConvertTo-Json -Depth 8 -Compress)) }
+        $p.StandardInput.Close()
+        if (!$p.WaitForExit(9000)) {
+            $dump = $writer.Write($p.Id, (Join-Path $qaHome "cli-$($p.Id).dmp"), 0x1000)
+            $dump | ConvertTo-Json | Set-Content (Join-Path $qaHome "cli-$($p.Id)-dump.json")
+            $p.Kill()
+            throw "CLI timed out: $Method"
+        }
+        if ($p.ExitCode -ne 0) {
+            $failure = Join-Path $qaHome "cli-$($p.Id)-error.json"
+            [ordered]@{method=$Method; time=[DateTimeOffset]::Now; pid=$p.Id; exit=$p.ExitCode
+                error=$stderr.Result; port=$port} | ConvertTo-Json | Set-Content -LiteralPath $failure
+            throw "CLI failed: $Method ($($p.ExitCode)), see $failure"
+        }
+        $stdout.Result | ConvertFrom-Json
+    } finally { $p.Dispose() }
+}
+$shell = [Diagnostics.Process]::Start((New-QAProcess $shellFile @('--profile','dev','--port',"$port")))
+$identity = $null
+$ownedTree = $false
+try {
+    $until = [DateTime]::UtcNow.AddSeconds(70)
+    do {
+        if ($shell.HasExited) { throw "Owned shell exited early: $($shell.ExitCode)" }
+        try { $identity = Invoke-GroupCLI 'core.ping' } catch { Start-Sleep -Milliseconds 500 }
+    } until ($identity -or [DateTime]::UtcNow -gt $until)
+    if (!$identity.ok -or $identity.dataRoot -ine $data -or $identity.profile -ne 'dev') { throw 'Unexpected GUI core identity' }
+    $worker = Get-CimInstance Win32_Process -Filter "ProcessId=$($identity.pid)"
+    $hostProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$($worker.ParentProcessId)"
+    if ($hostProcess.ParentProcessId -ne $shell.Id -or $hostProcess.ExecutablePath -ine (Join-Path $packageRoot 'core/aliasagent-core.exe')) {
+        throw 'GUI core process tree differs from the package'
+    }
+    $ownedTree = $true
+    $task = Invoke-GroupCLI 'group.task.get' @{groupId=$record.groupId;clientSendId=$record.turns.A.clientSendId;pageSize=1}
+    if ($task.groupId -ne $record.groupId -or $task.clientSendId -ne $record.turns.A.clientSendId -or
+        $task.userSeq -ne $record.turns.A.triggerSeq -or $task.evidenceCompleteness -ne 'complete') {
+        throw 'Desktop did not restore the original durable task'
+    }
+    $until = [DateTime]::UtcNow.AddSeconds(15)
+    do { $shell.Refresh(); if ($shell.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 200 }
+    while ([DateTime]::UtcNow -lt $until)
+    if ($shell.MainWindowHandle -eq 0) { throw 'No visible desktop window found' }
+    Start-Sleep -Seconds 2
+    $shown = Invoke-GroupCLI 'workspace.show' @{target='group';id=$record.groupId}
+    if (!$shown.requested) { throw 'Workspace navigation failed' }
+    Start-Sleep -Seconds 2
+    & (Join-Path $PSScriptRoot 'capture_windows_release_window.ps1') -WindowPid $shell.Id -ShellPath $shellFile -Dest $image
+    [ordered]@{groupId=$record.groupId; clientSendId=$record.turns.A.clientSendId; port=$port
+        dataRoot=$data; launchId=$identity.launchId; windowPid=$shell.Id; hostPid=$hostProcess.ProcessId; workerPid=$identity.pid
+        manifestSha256=$record.build.manifestSha256; imageSha256=(Get-FileHash $image).Hash} | ConvertTo-Json
+} finally {
+    try {
+        if ($ownedTree) {
+            $live = Invoke-GroupCLI 'core.ping'
+            if ($live.launchId -ne $identity.launchId -or $live.pid -ne $identity.pid) {
+                throw 'Core identity changed before shutdown'
+            }
+            $null = Invoke-GroupCLI 'core.shutdown'
+            Wait-Process -Id $hostProcess.ProcessId -Timeout 16 -ErrorAction SilentlyContinue
+        }
+    } finally {
+        if (!$shell.HasExited) {
+            $remaining = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.Id)" |
+                Where-Object ExecutablePath -IEQ (Join-Path $packageRoot 'core/aliasagent-core.exe'))
+            foreach ($owner in $remaining) {
+                $tree = @($owner) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($owner.ProcessId)" |
+                    Where-Object ExecutablePath -IEQ (Join-Path $packageRoot 'core/dartvm.exe'))
+                foreach ($row in $tree) {
+                    $pidFile = Join-Path $qaHome "shutdown-$($row.ProcessId)"
+                    $writer.Write([int]$row.ProcessId, "$pidFile.dmp", 0x1000) |
+                        ConvertTo-Json | Set-Content "$pidFile.json"
+                }
+            }
+        }
+        if (!$shell.HasExited) { $shell.Kill(); $shell.WaitForExit() }
+        $shell.Dispose()
+        if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
+            throw 'Release port still listens after shutdown'
+        }
+    }
+}

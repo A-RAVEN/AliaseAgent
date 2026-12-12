@@ -19,13 +19,14 @@ function conversation({ system, messages }) {
       !text.startsWith('请以 group_react 收尾')));
   const input = textBlocks(messages[turn] ?? {}).join('\n');
   const control = input.match(/\[qa-(retry|end|fail-once|forced-pass|partial):([a-zA-Z0-9_-]{1,32})\]/);
-  const delivered = messages.slice(turn + 1).flatMap(textBlocks)
-    .some((text) => names.some((name) => text.startsWith(`${name} 说：${success}`)));
+  const projected = messages.slice(turn + 1).flatMap(textBlocks);
+  const delivered = projected.some((text) => names.some((name) => text.startsWith(`${name} 说：${success}`)));
   const continuation = messages.slice(turn + 1).flatMap(({ content }) =>
     Array.isArray(content) ? content : []);
   const toolResults = continuation.filter(({ type }) => type === 'tool_result');
   const toolCalls = continuation.filter(({ type }) => type === 'tool_use');
-  return { names, actor: roster?.[2], input, mode: control?.[1], tag: control?.[2], delivered, toolResults, toolCalls };
+  return { names, actor: roster?.[2], input, mode: control?.[1], tag: control?.[2], delivered,
+    projected, toolResults, toolCalls };
 }
 
 function increment(key) {
@@ -129,7 +130,8 @@ function selectReply(conversation, tools, groupReview) {
   return { text: success };
 }
 
-export async function sendFixtureChat(request, response, model, { browserUrl, groupReview } = {}) {
+export async function sendFixtureChat(request, response, model, { browserUrl, groupReview,
+  groupScenario } = {}) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of request) {
@@ -157,11 +159,14 @@ export async function sendFixtureChat(request, response, model, { browserUrl, gr
     return;
   }
   const tools = new Set(body.tools?.map(({ name }) => name));
-  const reply = (turn.names.length ? null : previewReply(turn, tools, browserUrl)) ?? selectReply(turn, tools, groupReview);
+  const reply = groupScenario?.reply?.(turn, tools) ??
+    (turn.names.length ? null : previewReply(turn, tools, browserUrl)) ??
+    selectReply(turn, tools, groupReview);
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   const event = (type, value = {}) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`);
   event('message_start', { message: { id: 'qa-fixture-turn', role: 'assistant', model,
     type: 'message', content: [], usage: { input_tokens: 10, output_tokens: 0 } } });
+  if (groupScenario?.beforeReply) await groupScenario.beforeReply(turn, tools);
   if (turn.input.includes('[qa-delay]')) await delay(4000);
   if (response.destroyed) return;
   let index = 0;

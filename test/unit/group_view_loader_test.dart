@@ -2,6 +2,8 @@
 //
 // 红靶：**全量查询即抛错**的仓库注入后，成员装配仍成功 —— 证明它按 `seq` 区间读。
 // 另外记录每次读的区间：第二轮只读高水位之后的行。
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:alias_agent/models/message.dart';
@@ -81,6 +83,27 @@ Message _msg(int seq, String role, String content, {String? author}) => Message(
     );
 
 void main() {
+  test('派工冻结外部公开水位，本轮工具回放和下轮新消息仍可读取', () async {
+    final repo = FakeMessageRepository([
+      _msg(1, 'user', 'A'),
+      _msg(2, 'user', 'B'),
+      _msg(3, 'assistant', '同伴提交', author: 'peer'),
+      Message(id: 'tool', seq: 4, sessionId: 'group-1', role: 'assistant',
+          content: '自己的工具结果', author: 'me', createdAt: 4,
+          visibility: Message.visibilityPrivateToAuthor),
+    ]);
+    final loader = GroupViewLoader(groupId: 'group-1', messageRepo: repo);
+    const names = {'me': '自己', 'peer': '同伴'};
+    await runZoned(() async {
+      await loader.assemble(memberId: 'me', displayNames: names, coveredThrough: 0);
+      expect(loader.residentView('me').map((m) => m.seq), [1, 4]);
+      final full = await loader.fullViewForCompaction(memberId: 'me',
+          displayNames: names, coveredSpans: [(min: 1, max: 4)]);
+      expect(full.map((m) => m.seq), [1, 4]);
+    }, zoneValues: {#aliasGroupVisibilitySeq: 1});
+    expect(loader.residentView('me').map((m) => m.seq), [1, 2, 3, 4]);
+  });
+
   test('全量查询即抛错的仓库下装配成功；第二轮只读高水位之后的行', () async {
     final inner = FakeMessageRepository([
       _msg(1, 'user', '用户第一句'),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -62,6 +63,24 @@ void main() {
         author: author,
         visibility: visibility,
       );
+
+  test('Codex 派工水位保留交错请求供下一次增量读取', () async {
+    final group = await sessions.create(title: '水位', kind: Session.kindGroup);
+    final member = await members.add(groupId: group.id, name: '甲', templateName: 'general');
+    final a = await msg(group.id, content: '第一份工作');
+    final b = await msg(group.id, content: '下一份工作');
+    Future<ExternalTurnPlan> plan() => assembler.planForGroupMember(
+        group: group, member: member, roster: [member], workspace: tempDir.path);
+    final initial = await runZoned(plan, zoneValues: {#aliasGroupVisibilitySeq: a.seq});
+    expect(initial.watermark, a.seq);
+    await assembler.commitGroupMember(memberId: member.id, threadId: 'existing', watermark: initial.watermark);
+    final older = await runZoned(plan, zoneValues: {#aliasGroupVisibilitySeq: 0});
+    expect(older.watermark, a.seq);
+    expect(older.text, isNot(contains(b.content)));
+    final next = await runZoned(plan, zoneValues: {#aliasGroupVisibilitySeq: b.seq});
+    expect(next.text, b.content);
+    expect(next.watermark, b.seq);
+  });
 
   test('Codex 首轮与增量逐条携带公开引用，私有引用不投递', () async {
     final group = await sessions.create(title: '读图', kind: Session.kindGroup);

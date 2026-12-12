@@ -1,0 +1,93 @@
+{
+  "build": {
+    "manifestSha256": "80e26f12e50ca849245bd6977ea807c85dd77f5b4f753824213d94d9a1685d80",
+    "hostSha256": "99b5dd6d920546a1c1181d542e0ebc56fd093bf028f095ce2e4c337f146d850f",
+    "workerSha256": "08f8103116a5341062cd3418f0e10be647b3c641161d13686648181919366ec7",
+    "cliSha256": "c47313dbbf4af70a5050f0cb480d551a6583432cea48e2cb72f7e45f0ba2be0f",
+    "sidecarSha256": "716331d1a1eb91973208c8f3c0c742c44905c18523e619bfc0b8c6edf278dab8"
+  },
+  "providerPort": 59733,
+  "turns": {
+    "A": {
+      "clientSendId": "49d0bc74-c672-4175-a48e-c26df700e0a2",
+      "text": "STAGE3_4220f199-b67_A",
+      "attempted": true,
+      "triggerSeq": 1
+    },
+    "B": {
+      "clientSendId": "115b7299-5800-4a27-93db-c2f5f24cff8d",
+      "text": "STAGE3_4220f199-b67_B",
+      "attempted": true,
+      "triggerSeq": 2
+    },
+    "C": {
+      "clientSendId": "041f9993-7abf-4b4e-864b-6bed418a506a",
+      "text": "[qa-retry:4220f199-b67-c] STAGE3_4220f199-b67_C",
+      "attempted": true,
+      "triggerSeq": 7,
+      "correction": {
+        "groupId": "8a5b5675-2391-4477-aad8-45349816620a",
+        "stepId": "a3451db9-c105-48ac-ac21-b927a154555f-3",
+        "attemptId": "a3451db9-c105-48ac-ac21-b927a154555f-3"
+      }
+    },
+    "D": {
+      "clientSendId": "3456d230-5114-4ca1-99c4-1c23d7389a68",
+      "text": "[qa-end:4220f199-b67-d] STAGE3_4220f199-b67_D",
+      "attempted": true,
+      "triggerSeq": 11,
+      "correction": {
+        "groupId": "8a5b5675-2391-4477-aad8-45349816620a",
+        "stepId": "aaef795c-3c80-4d3f-9951-f998dc947434-3",
+        "attemptId": "aaef795c-3c80-4d3f-9951-f998dc947434-3"
+      }
+    }
+  },
+  "launchId": "652cb724-d10a-4f15-8672-d65b2fdbaf50",
+  "phase": "completed",
+  "rustDispatchCount": 15,
+  "groupId": "8a5b5675-2391-4477-aad8-45349816620a",
+  "members": {
+    "owner": "62e46977-7070-4498-bdb8-7309bc6bd4cc",
+    "A": "40b58fd9-3f04-43d4-9587-e7797f2eefb4",
+    "B": "545d9292-996b-4f06-9490-6e325545ca7f"
+  },
+  "overlap": [
+    {
+      "stage": "A",
+      "status": "completed",
+      "userSeq": 1,
+      "publicSeq": 4,
+      "pages": 4
+    },
+    {
+      "stage": "B",
+      "status": "completed",
+      "userSeq": 2,
+      "publicSeq": 6,
+      "pages": 4
+    }
+  ],
+  "localRustDispatchCount": 3,
+  "parallelPartial": {
+    "reviewerStarted": true,
+    "dutyStarted": true,
+    "reviewerPublishedDuringDuty": true
+  },
+  "retry": {
+    "userSeq": 7,
+    "reviewerReads": 1,
+    "reviewerStartsAfterRetry": 0,
+    "dutyStartsAfterRetry": 1,
+    "liveMemberVisibilityVerified": true,
+    "publicSeqs": [
+      9,
+      10
+    ],
+    "pages": 6
+  },
+  "revision": {
+    "previousAttemptExpired": true,
+    "newDutyStarts": 0
+  }
+}

@@ -2,6 +2,7 @@ mod bridge;
 mod cli;
 mod codex_execution;
 mod execution;
+mod group_execution;
 mod gateway;
 mod listener;
 mod mobile;

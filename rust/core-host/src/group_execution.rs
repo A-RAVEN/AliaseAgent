@@ -1,0 +1,998 @@
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{Arc, Mutex, OnceLock},
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::execution::{ExecCommand, ExecInput, ExecSink};
+
+const MAX_QUEUE: usize = 4096;
+const MAX_MEMBERS: usize = 512;
+const MAX_ID: usize = 256;
+const MAX_PARKED: usize = 32;
+
+#[derive(Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Member {
+    id: String,
+    config_revision: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Admission {
+    group_id: String,
+    request_id: String,
+    client_send_id: Option<String>,
+    user_seq: Option<u64>,
+    visibility_seq: Option<u64>,
+    roster_revision: Value,
+    members: Vec<Member>,
+    speaker_id: Option<String>,
+    mentioned_ids: Vec<String>,
+    owner_id: Option<String>,
+    parallel: bool,
+    reactions_enabled: bool,
+    max_rounds: u64,
+}
+
+#[derive(Clone)]
+struct Candidate {
+    member: String,
+    source: &'static str,
+    mode: &'static str,
+    forced: bool,
+}
+
+enum Routing {
+    Unplanned,
+    Waiting,
+    Ready(Option<Vec<String>>),
+    Failed,
+}
+
+struct Request {
+    admission: Admission,
+    members: Arc<[Member]>,
+    ordinal: u64,
+    wave: u64,
+    trigger: Option<u64>,
+    visibility: u64,
+    last_message: Option<(u64, String)>,
+    author: Option<String>,
+    rounds: u64,
+    counted_wave: Option<u64>,
+    serial_failed: bool,
+    started: u64,
+    success: u64,
+    failures: u64,
+    capped: bool,
+    stopped: bool,
+    speaker_pending: bool,
+    mentions: VecDeque<String>,
+    planned: HashSet<String>,
+    routing: Routing,
+}
+
+impl Request {
+    fn new(admission: Admission, members: Arc<[Member]>, ordinal: u64) -> Self {
+        Self {
+            ordinal,
+            wave: 1,
+            trigger: admission.user_seq,
+            visibility: admission
+                .visibility_seq
+                .unwrap_or_default()
+                .max(admission.user_seq.unwrap_or_default()),
+            last_message: None,
+            author: None,
+            rounds: 0,
+            counted_wave: None,
+            serial_failed: false,
+            started: 0,
+            success: 0,
+            failures: 0,
+            capped: false,
+            stopped: false,
+            speaker_pending: admission.speaker_id.is_some(),
+            mentions: admission.mentioned_ids.iter().cloned().collect(),
+            planned: HashSet::new(),
+            routing: Routing::Unplanned,
+            admission,
+            members,
+        }
+    }
+
+    fn has_member(&self, id: &str) -> bool {
+        self.members.iter().any(|member| member.id == id)
+    }
+
+    fn eligible(&self, id: &str) -> bool {
+        !self.planned.contains(id) && self.author.as_deref() != Some(id) && self.has_member(id)
+    }
+
+    fn new_wave(&mut self) -> bool {
+        let Some((seq, author)) = self.last_message.take() else {
+            return false;
+        };
+        if !self.admission.reactions_enabled || self.trigger.is_some_and(|previous| previous >= seq)
+        {
+            return false;
+        }
+        self.wave += 1;
+        self.trigger = Some(seq);
+        self.visibility = self.visibility.max(seq);
+        self.author = Some(author);
+        self.routing = Routing::Unplanned;
+        self.planned.clear();
+        true
+    }
+
+    fn candidate(&mut self, busy: &HashSet<String>, owner_barrier: bool) -> Option<Candidate> {
+        if self.stopped
+            || self.serial_failed
+            || ((!self.admission.parallel || !self.admission.reactions_enabled) && !busy.is_empty())
+        {
+            return None;
+        }
+        let mode = if self.admission.reactions_enabled {
+            "reaction"
+        } else {
+            "ordinary"
+        };
+        if self.speaker_pending {
+            let speaker = self.admission.speaker_id.as_ref()?;
+            if busy.contains(speaker) {
+                return None;
+            }
+            return Some(Candidate {
+                member: speaker.clone(),
+                source: "speaker",
+                mode,
+                forced: true,
+            });
+        }
+        let owner = self.admission.owner_id.as_deref();
+        if self.admission.reactions_enabled
+            && self.trigger.is_some()
+            && matches!(self.routing, Routing::Unplanned)
+        {
+            match owner {
+                None => self.routing = Routing::Ready(None),
+                Some(owner) if !self.has_member(owner) => self.routing = Routing::Failed,
+                Some(owner) => {
+                    let forced = self.mentions.iter().any(|id| id == owner);
+                    if !busy.contains(owner)
+                        && (!owner_barrier || forced)
+                        && ((forced && self.admission.parallel) || self.can_count())
+                    {
+                        return Some(Candidate {
+                            member: owner.to_owned(),
+                            source: "reaction",
+                            mode: "owner",
+                            forced,
+                        });
+                    }
+                    if !self.can_count() && !(forced && self.admission.parallel) {
+                        self.capped = true;
+                        self.routing = Routing::Ready(Some(Vec::new()));
+                    }
+                }
+            }
+        }
+        if matches!(self.routing, Routing::Failed) {
+            return None;
+        }
+        self.mentions
+            .retain(|id| !self.planned.contains(id) && self.author.as_ref() != Some(id));
+        if self.admission.reactions_enabled && !self.admission.parallel && !self.can_count() {
+            self.capped = true;
+            return None;
+        }
+        if let Some(id) = self.mentions.iter().find(|id| {
+            !busy.contains(*id)
+                && (Some(id.as_str()) != owner
+                    || !self.admission.reactions_enabled
+                    || !matches!(self.routing, Routing::Unplanned | Routing::Waiting))
+        }) {
+            return Some(Candidate {
+                member: id.clone(),
+                source: "mention",
+                mode: "reaction",
+                forced: true,
+            });
+        }
+        if !self.admission.reactions_enabled || self.trigger.is_none() {
+            return None;
+        }
+        let Routing::Ready(allowed) = &self.routing else {
+            return None;
+        };
+        let ids: Vec<&str> = match allowed {
+            Some(ids) => ids.iter().map(String::as_str).collect(),
+            None => self
+                .members
+                .iter()
+                .map(|member| member.id.as_str())
+                .collect(),
+        };
+        let member = ids
+            .into_iter()
+            .find(|id| !busy.contains(*id) && self.eligible(id))?;
+        if !self.can_count() {
+            self.capped = true;
+            return None;
+        }
+        Some(Candidate {
+            member: member.to_owned(),
+            source: "reaction",
+            mode: "reaction",
+            forced: false,
+        })
+    }
+
+    fn can_count(&self) -> bool {
+        self.rounds < self.admission.max_rounds
+            || (!self.admission.parallel && self.counted_wave == Some(self.wave))
+    }
+
+    fn charge(&mut self, candidate: &Candidate) {
+        if candidate.source == "speaker" || !self.admission.reactions_enabled {
+            return;
+        }
+        if self.admission.parallel {
+            if !candidate.forced {
+                self.rounds += 1;
+            }
+        } else if self.counted_wave != Some(self.wave) {
+            self.counted_wave = Some(self.wave);
+            self.rounds += 1;
+        }
+    }
+
+    fn status(&self) -> (&'static str, &'static str) {
+        if self.stopped {
+            ("cancelled", "cancelled")
+        } else if matches!(self.routing, Routing::Failed) {
+            ("completed", "no_members")
+        } else if self.serial_failed || (self.failures > 0 && self.success == 0) {
+            ("failed", "failed")
+        } else if self.capped {
+            ("completed", "round_cap")
+        } else if self.started == 0 || !self.admission.reactions_enabled {
+            ("completed", "no_members")
+        } else {
+            ("completed", "all_passed")
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Lease {
+    value: Value,
+    request: String,
+    step: String,
+    attempt: String,
+    candidate: Candidate,
+    invalidated: bool,
+    publication: Publication,
+}
+
+#[derive(Clone, Copy)]
+enum Publication {
+    None,
+    Granted,
+    Resolved(Option<u64>),
+}
+
+struct Group {
+    id: String,
+    epoch: String,
+    revision: Option<Value>,
+    members: Arc<[Member]>,
+    requests: VecDeque<Request>,
+    admission_ids: HashSet<String>,
+    send_ids: HashSet<String>,
+    active: HashMap<String, Lease>,
+    paused: HashMap<String, Lease>,
+    retired: HashMap<String, Request>,
+    settled: Vec<Value>,
+    waiters: HashMap<String, Lease>,
+    ordinal: u64,
+    serial: u64,
+    cancelled: bool,
+    last: (&'static str, &'static str),
+    rounds: u64,
+    trigger: Option<u64>,
+}
+
+impl Group {
+    fn new(id: String, epoch: String) -> Self {
+        Self {
+            id,
+            epoch,
+            revision: None,
+            members: Arc::from([]),
+            requests: VecDeque::new(),
+            admission_ids: HashSet::new(),
+            send_ids: HashSet::new(),
+            active: HashMap::new(),
+            paused: HashMap::new(),
+            retired: HashMap::new(),
+            settled: Vec::new(),
+            waiters: HashMap::new(),
+            ordinal: 0,
+            serial: 0,
+            cancelled: false,
+            last: ("completed", "no_members"),
+            rounds: 0,
+            trigger: None,
+        }
+    }
+
+    fn admit(&mut self, params: Value) -> Result<Value, &'static str> {
+        let mut admission: Admission =
+            serde_json::from_value(params).map_err(|_| "invalid_group_admission")?;
+        if admission.group_id != self.id
+            || !valid_id(&admission.request_id)
+            || admission
+                .client_send_id
+                .as_deref()
+                .is_some_and(|id| !valid_id(id))
+            || !valid_revision(&admission.roster_revision)
+            || admission.max_rounds == 0
+            || admission.max_rounds > 100
+            || admission.members.len() > MAX_MEMBERS
+            || admission.mentioned_ids.len() > MAX_MEMBERS
+        {
+            return Err("invalid_group_admission");
+        }
+        if self.requests.len() >= MAX_QUEUE || self.admission_ids.len() >= MAX_QUEUE {
+            return Err("group_queue_limit");
+        }
+        let member_ids: HashSet<&str> = admission
+            .members
+            .iter()
+            .map(|member| member.id.as_str())
+            .collect();
+        if member_ids.len() != admission.members.len()
+            || admission
+                .members
+                .iter()
+                .any(|member| !valid_id(&member.id) || !valid_revision(&member.config_revision))
+            || admission
+                .speaker_id
+                .iter()
+                .chain(admission.mentioned_ids.iter())
+                .any(|id| !member_ids.contains(id.as_str()))
+        {
+            return Err("invalid_group_roster");
+        }
+        if self
+            .revision
+            .as_ref()
+            .is_some_and(|revision| revision != &admission.roster_revision)
+        {
+            return Err("group_roster_changed");
+        }
+        if self.admission_ids.contains(&admission.request_id)
+            || admission
+                .client_send_id
+                .as_ref()
+                .is_some_and(|id| self.send_ids.contains(id))
+        {
+            return Err("duplicate_group_admission");
+        }
+        if self.members.as_ref() != admission.members.as_slice() {
+            self.members = Arc::from(std::mem::take(&mut admission.members));
+        } else {
+            admission.members = Vec::new();
+        }
+        self.revision = Some(admission.roster_revision.clone());
+        self.admission_ids.insert(admission.request_id.clone());
+        if let Some(id) = &admission.client_send_id {
+            self.send_ids.insert(id.clone());
+        }
+        self.paused.clear();
+        self.retired.clear();
+        self.waiters.clear();
+        self.cancelled = false;
+        self.ordinal += 1;
+        self.trigger = admission.user_seq;
+        self.rounds = 0;
+        self.requests
+            .push_back(Request::new(admission, self.members.clone(), self.ordinal));
+        Ok(json!({"accepted": true, "ordinal": self.ordinal}))
+    }
+
+    fn lease(&mut self, request: &Request, candidate: Candidate) -> Lease {
+        self.serial += 1;
+        let attempt = format!("{}-{}", self.epoch, self.serial);
+        let step = attempt.clone();
+        let value = json!({
+            "groupId": self.id, "chainEpoch": self.epoch, "requestId": request.admission.request_id,
+            "clientSendId": request.admission.client_send_id, "ordinal": request.ordinal,
+            "waveId": format!("{}-{}", request.ordinal, request.wave),
+            "triggerSeq": request.trigger, "visibilitySeq": request.visibility,
+            "rosterRevision": request.admission.roster_revision, "memberId": candidate.member,
+            "configRevision": request.members.iter().find(|member| member.id == candidate.member).map(|member| &member.config_revision),
+            "stepId": step, "attemptId": attempt, "source": candidate.source, "mode": candidate.mode,
+            "forced": candidate.forced,
+        });
+        Lease {
+            value,
+            request: request.admission.request_id.clone(),
+            step,
+            attempt,
+            candidate,
+            invalidated: false,
+            publication: Publication::None,
+        }
+    }
+
+    fn next(&mut self) -> Value {
+        let mut dispatch = Vec::new();
+        let mut busy: HashSet<_> = self.active.keys().cloned().collect();
+        let count = self.requests.len();
+        let mut earlier_busy = false;
+        let mut owner_barrier = false;
+        for _ in 0..count {
+            let mut request = self.requests.pop_front().unwrap();
+            let request_id = &request.admission.request_id;
+            let had_active = self
+                .active
+                .values()
+                .any(|lease| &lease.request == request_id);
+            if earlier_busy && !request.admission.parallel {
+                self.requests.push_back(request);
+                continue;
+            }
+            if !request.stopped
+                && !request.speaker_pending
+                && !matches!(request.routing, Routing::Failed)
+                && request.candidate(&busy, owner_barrier).is_none()
+                && !request.blocks_owner(&self.active)
+                && (!had_active || request.admission.parallel)
+            {
+                // Once a directed wave settles, later public replies can trigger another
+                // wave while unrelated members finish their existing leases.
+                request.new_wave();
+            }
+            let dispatched_before = dispatch.len();
+            while let Some(candidate) = request.candidate(&busy, owner_barrier) {
+                if candidate.source == "speaker" {
+                    request.speaker_pending = false;
+                }
+                if candidate.mode == "owner" {
+                    request.routing = Routing::Waiting;
+                }
+                request.planned.insert(candidate.member.clone());
+                request.mentions.retain(|id| id != &candidate.member);
+                request.charge(&candidate);
+                request.started += 1;
+                let lease = self.lease(&request, candidate);
+                busy.insert(lease.candidate.member.clone());
+                dispatch.push(lease.value.clone());
+                eprintln!("[rust-core] host_group_orchestration=v1 group_dispatch");
+                self.active.insert(lease.candidate.member.clone(), lease);
+            }
+            if request.ordinal == self.ordinal {
+                self.rounds = request.rounds;
+                self.trigger = request.trigger;
+            }
+            if had_active
+                || dispatch.len() > dispatched_before
+                || request.waiting(&busy, owner_barrier)
+            {
+                earlier_busy = true;
+                owner_barrier |= request.blocks_owner(&self.active);
+                self.requests.push_back(request);
+            } else {
+                let status = request.status();
+                if request.ordinal == self.ordinal {
+                    self.last = status;
+                }
+                self.settled.push(json!({"requestId": request.admission.request_id,"status":status.0,"reason":status.1}));
+                let related: Vec<String> = self
+                    .waiters
+                    .iter()
+                    .filter(|(_, lease)| lease.request == request.admission.request_id)
+                    .map(|(step, _)| step.clone())
+                    .collect();
+                // Retain a full planning snapshot only once for paused steps of this request.
+                if !related.is_empty() && !request.stopped {
+                    self.restore_paused(request, related);
+                }
+            }
+        }
+        let idle = self.requests.is_empty() && self.active.is_empty();
+        let (status, reason) = if idle { self.last } else { ("running", "") };
+        json!({"dispatch":dispatch,"settled":std::mem::take(&mut self.settled),
+            "idle":idle,"status":status,"reason":reason,"rounds":self.rounds,
+            "triggerSeq":self.trigger,"retryable":self.paused.len()})
+    }
+}
+impl Request {
+    fn blocks_owner(&self, active: &HashMap<String, Lease>) -> bool {
+        if self.stopped {
+            return false;
+        }
+        match &self.routing {
+            Routing::Waiting => true,
+            Routing::Ready(Some(targets)) => targets.iter().any(|id| {
+                active
+                    .get(id)
+                    .is_some_and(|lease| lease.request == self.admission.request_id)
+                    || (self.eligible(id) && self.can_count())
+            }),
+            _ => false,
+        }
+    }
+
+    fn waiting(&self, busy: &HashSet<String>, earlier_busy: bool) -> bool {
+        if self.stopped || self.serial_failed {
+            return false;
+        }
+        if self.speaker_pending {
+            return true;
+        }
+        if matches!(self.routing, Routing::Failed) {
+            return false;
+        }
+        if matches!(self.routing, Routing::Waiting) {
+            return true;
+        }
+        if self.mentions.iter().any(|id| self.eligible(id))
+            && (self.admission.parallel || !self.admission.reactions_enabled || self.can_count())
+        {
+            return true;
+        }
+        if !self.admission.reactions_enabled || self.trigger.is_none() || !self.can_count() {
+            return false;
+        }
+        match &self.routing {
+            Routing::Unplanned => self
+                .admission
+                .owner_id
+                .as_ref()
+                .is_some_and(|id| earlier_busy || busy.contains(id)),
+            Routing::Ready(allowed) => self.members.iter().any(|member| {
+                self.eligible(&member.id)
+                    && busy.contains(&member.id)
+                    && allowed.as_ref().is_none_or(|ids| ids.contains(&member.id))
+            }),
+            Routing::Waiting | Routing::Failed => false,
+        }
+    }
+}
+
+impl Group {
+    fn restore_paused(&mut self, request: Request, related: Vec<String>) {
+        for step in related {
+            if let Some(lease) = self.waiters.remove(&step) {
+                self.paused.insert(step, lease);
+            }
+        }
+        self.retired
+            .insert(request.admission.request_id.clone(), request);
+    }
+
+    fn lookup(&mut self, params: &Value) -> Result<&mut Lease, &'static str> {
+        let given = &params["lease"];
+        let member = given["memberId"].as_str().ok_or("invalid_group_lease")?;
+        let actual = self.active.get_mut(member).ok_or("stale_group_lease")?;
+        if &actual.value != given {
+            return Err("stale_group_lease");
+        }
+        Ok(actual)
+    }
+
+    fn prepare(&mut self, params: Value) -> Result<Value, &'static str> {
+        let lease = self.lookup(&params)?;
+        if lease.invalidated {
+            return Err("stale_group_lease");
+        }
+        if !matches!(lease.publication, Publication::None) {
+            return Err("duplicate_group_publication");
+        }
+        lease.publication = Publication::Granted;
+        Ok(json!({"allowed":true}))
+    }
+
+    fn ack(&mut self, params: Value) -> Result<Value, &'static str> {
+        let seq = match &params["publicSeq"] {
+            Value::Null => None,
+            value => Some(
+                value
+                    .as_u64()
+                    .filter(|seq| *seq > 0)
+                    .ok_or("invalid_public_seq")?,
+            ),
+        };
+        let lease = self.lookup(&params)?;
+        if !matches!(lease.publication, Publication::Granted) {
+            return Err("unexpected_group_publication");
+        }
+        if let Some(seq) = seq {
+            if lease.value["visibilitySeq"]
+                .as_u64()
+                .is_some_and(|floor| seq <= floor)
+            {
+                return Err("invalid_public_seq");
+            }
+        }
+        lease.publication = Publication::Resolved(seq);
+        Ok(json!({}))
+    }
+
+    fn complete(&mut self, params: Value) -> Result<Value, &'static str> {
+        let status = params["status"].as_str().ok_or("invalid_group_result")?;
+        let failed = matches!(status, "failed" | "correction");
+        if !failed
+            && !matches!(
+                status,
+                "replied" | "passed" | "empty" | "forced_pass" | "forced_empty" | "cancelled"
+            )
+        {
+            return Err("invalid_group_result");
+        }
+        let retryable = params["retryable"].as_bool().unwrap_or(false);
+        if retryable && !failed {
+            return Err("invalid_group_result");
+        }
+        let route = if params["routeIds"].is_null() {
+            None
+        } else {
+            let route: Vec<String> = serde_json::from_value(params["routeIds"].clone())
+                .map_err(|_| "invalid_group_route")?;
+            if route.len() > MAX_MEMBERS || route.iter().any(|id| !valid_id(id)) {
+                return Err("invalid_group_route");
+            }
+            Some(route)
+        };
+        let lease = self.lookup(&params)?.clone();
+        if matches!(lease.publication, Publication::Granted) {
+            return Err("group_publication_pending");
+        }
+        if route.is_some() && lease.candidate.mode != "owner" {
+            return Err("invalid_group_route");
+        }
+        let committed = match lease.publication {
+            Publication::Resolved(seq) => seq,
+            _ => None,
+        };
+        if status == "replied" && committed.is_none() {
+            return Err("group_publication_missing");
+        }
+        self.active.remove(&lease.candidate.member);
+        let request = self
+            .requests
+            .iter_mut()
+            .find(|request| request.admission.request_id == lease.request)
+            .ok_or("stale_group_lease")?;
+        if let Some(seq) = committed.filter(|_| lease.candidate.mode != "owner") {
+            if request
+                .last_message
+                .as_ref()
+                .is_none_or(|(last, _)| seq > *last)
+            {
+                request.last_message = Some((seq, lease.candidate.member.clone()));
+            }
+        }
+        if request.stopped || lease.invalidated {
+            return Ok(json!({}));
+        }
+        if !request.admission.parallel && lease.candidate.source == "speaker" && committed.is_some()
+        {
+            request.new_wave();
+        }
+        if failed {
+            request.failures += 1;
+            if !request.admission.parallel && lease.candidate.mode != "owner" {
+                request.serial_failed = true;
+            }
+            if retryable && request.ordinal == self.ordinal {
+                self.waiters.insert(lease.step.clone(), lease.clone());
+            }
+        } else if status != "cancelled" {
+            request.success += 1;
+        }
+        if lease.candidate.mode == "owner" {
+            request.routing = if failed || status == "cancelled" {
+                Routing::Failed
+            } else {
+                let mut seen = HashSet::new();
+                let member = &lease.candidate.member;
+                let selected = route
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|id| id != member && request.has_member(id) && seen.insert(id.clone()))
+                    .collect();
+                Routing::Ready(Some(selected))
+            };
+        }
+        Ok(json!({}))
+    }
+
+    fn claim(&mut self, params: Value) -> Result<Value, &'static str> {
+        let step = params["stepId"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .ok_or("invalid_group_claim")?;
+        let attempt = params["attemptId"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .ok_or("invalid_group_claim")?;
+        let retry = params["retry"].as_bool().ok_or("invalid_group_claim")?;
+        if self.revision.as_ref() != params.get("rosterRevision")
+            || !self.active.is_empty()
+            || !self.requests.is_empty()
+        {
+            return Err("stale_group_attempt");
+        }
+        let paused = self.paused.get(step).ok_or("stale_group_attempt")?;
+        if paused.attempt != attempt {
+            return Err("stale_group_attempt");
+        }
+        let paused = self.paused.remove(step).unwrap();
+        if !retry {
+            if !self
+                .paused
+                .values()
+                .any(|lease| lease.request == paused.request)
+            {
+                self.retired.remove(&paused.request);
+            }
+            return Ok(json!({}));
+        }
+        let mut request = self
+            .retired
+            .remove(&paused.request)
+            .ok_or("stale_group_attempt")?;
+        request.failures = request.failures.saturating_sub(1);
+        request.serial_failed = false;
+        self.serial += 1;
+        let mut lease = paused;
+        lease.attempt = format!("{}-{}", self.epoch, self.serial);
+        lease.value["attemptId"] = json!(lease.attempt);
+        lease.invalidated = false;
+        lease.publication = Publication::None;
+        let value = lease.value.clone();
+        self.active.insert(lease.candidate.member.clone(), lease);
+        self.requests.push_back(request);
+        eprintln!("[rust-core] host_group_orchestration=v1 group_dispatch");
+        Ok(json!({"lease": value}))
+    }
+
+    fn cancel(&mut self, params: Value) -> Result<Value, &'static str> {
+        let member = match &params["memberId"] {
+            Value::Null => None,
+            value => Some(
+                value
+                    .as_str()
+                    .filter(|id| valid_id(id))
+                    .ok_or("invalid_group_member")?,
+            ),
+        };
+        let running = member.map_or_else(
+            || {
+                self.active
+                    .values()
+                    .next()
+                    .map(|lease| lease.candidate.member.clone())
+            },
+            |member| self.active.get(member).map(|_| member.to_owned()),
+        );
+        let participant =
+            member.is_none_or(|id| self.requests.iter().any(|request| request.has_member(id)));
+        if participant && (!self.requests.is_empty() || !self.active.is_empty()) {
+            self.stop();
+        }
+        Ok(
+            json!({"cancelled":running.is_some(),"reactionChainStopped":self.cancelled && participant,"memberId":running}),
+        )
+    }
+
+    fn stop(&mut self) {
+        self.cancelled = true;
+        self.last = ("cancelled", "cancelled");
+        for request in &mut self.requests {
+            request.stopped = true;
+        }
+        for lease in self.active.values_mut() {
+            lease.invalidated = true;
+        }
+        self.paused.clear();
+        self.retired.clear();
+        self.waiters.clear();
+    }
+
+    fn invalidate(&mut self, params: Value) -> Result<Value, &'static str> {
+        let revision = &params["rosterRevision"];
+        if !valid_revision(revision) {
+            return Err("invalid_group_roster");
+        }
+        self.stop();
+        self.revision = Some(revision.clone());
+        Ok(json!({}))
+    }
+
+    fn handle(&mut self, method: &str, params: Value) -> Result<Value, &'static str> {
+        match method {
+            "admit" => self.admit(params),
+            "next" => Ok(self.next()),
+            "preparePublication" => self.prepare(params),
+            "ackPublication" => self.ack(params),
+            "complete" => self.complete(params),
+            "claim" => self.claim(params),
+            "cancel" => self.cancel(params),
+            "invalidate" => self.invalidate(params),
+            "finish" if self.active.is_empty() && self.requests.is_empty() => Ok(json!({})),
+            "finish" => Err("group_not_settled"),
+            _ => Err("unknown_group_method"),
+        }
+    }
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= MAX_ID && !value.chars().any(char::is_control)
+}
+
+fn valid_revision(value: &Value) -> bool {
+    value.as_u64().is_some() || value.as_str().is_some_and(valid_id)
+}
+
+#[derive(Default)]
+struct Registry {
+    live: HashMap<String, String>,
+    parked: VecDeque<Group>,
+}
+
+impl Registry {
+    fn start(&mut self, id: &str, epoch: &str, resume: bool) -> Result<Group, &'static str> {
+        if self.live.contains_key(id) {
+            return Err("group_already_running");
+        }
+        let group = if resume {
+            let index = self
+                .parked
+                .iter()
+                .position(|group| group.id == id && group.epoch == epoch)
+                .ok_or("stale_group_attempt")?;
+            self.parked.remove(index).ok_or("stale_group_attempt")?
+        } else {
+            self.parked.retain(|group| group.id != id);
+            Group::new(id.to_owned(), epoch.to_owned())
+        };
+        self.live.insert(id.to_owned(), epoch.to_owned());
+        Ok(group)
+    }
+
+    fn can_park(group: &Group) -> bool {
+        group.requests.is_empty() && group.active.is_empty() && !group.paused.is_empty()
+    }
+
+    fn park(&mut self, group: Group) {
+        debug_assert!(Self::can_park(&group));
+        self.finish(&group.id, &group.epoch);
+        if self.parked.len() == MAX_PARKED {
+            self.parked.pop_front();
+        }
+        self.parked.push_back(group);
+    }
+
+    fn discard(&mut self, id: &str, epoch: &str) {
+        self.parked
+            .retain(|group| group.id != id || group.epoch != epoch);
+    }
+
+    fn finish(&mut self, id: &str, epoch: &str) {
+        if self.live.get(id).is_some_and(|current| current == epoch) {
+            self.live.remove(id);
+        }
+    }
+}
+
+fn registry() -> &'static Mutex<Registry> {
+    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    REGISTRY.get_or_init(Mutex::default)
+}
+
+/// The guard also covers transport cancellation while Rust is waiting on a reply credit.
+struct RunningGroup<'a> {
+    id: &'a str,
+    epoch: &'a str,
+    parked: bool,
+}
+
+impl Drop for RunningGroup<'_> {
+    fn drop(&mut self) {
+        if !self.parked {
+            if let Ok(mut registry) = registry().lock() {
+                registry.finish(self.id, self.epoch);
+            }
+        }
+    }
+}
+
+pub async fn run(data: Value, mut commands: ExecInput, sink: ExecSink) -> Result<(), &'static str> {
+    let id = data["groupId"]
+        .as_str()
+        .filter(|id| valid_id(id))
+        .ok_or("invalid_group_id")?;
+    let epoch = data["chainEpoch"]
+        .as_str()
+        .filter(|id| valid_id(id))
+        .ok_or("invalid_group_epoch")?;
+    let resume = match data.get("resume") {
+        None => false,
+        Some(value) => value.as_bool().ok_or("invalid_group_resume")?,
+    };
+    let mut group = registry()
+        .lock()
+        .map_err(|_| "group_registry_unavailable")?
+        .start(id, epoch, resume)?;
+    let mut running = RunningGroup {
+        id,
+        epoch,
+        parked: false,
+    };
+    let mut last_id = 0;
+    while let Some(command) = commands.recv().await {
+        match command {
+            ExecCommand::Action { action, payload } if action == "group" => {
+                let id = payload["id"]
+                    .as_u64()
+                    .filter(|id| *id > last_id)
+                    .ok_or("invalid_group_control_id")?;
+                last_id = id;
+                let method = payload["method"].as_str().unwrap_or_default();
+                if method == "park" && Registry::can_park(&group) {
+                    registry()
+                        .lock()
+                        .map_err(|_| "group_registry_unavailable")?
+                        .park(group);
+                    running.parked = true;
+                    if let Err(error) = sink
+                        .emit(json!({
+                            "kind": "groupReply", "id": id, "result": {"parked": true}
+                        }))
+                        .await
+                    {
+                        if let Ok(mut registry) = registry().lock() {
+                            registry.discard(running.id, running.epoch);
+                        }
+                        return Err(error);
+                    }
+                    return Ok(());
+                }
+                let result = if method == "park" {
+                    Err("group_not_paused")
+                } else {
+                    group.handle(method, payload["params"].clone())
+                };
+                let finished = method == "finish" && result.is_ok();
+                let event = match result {
+                    Ok(result) => json!({"kind":"groupReply","id":id,"result":result}),
+                    Err(error) => json!({"kind":"groupReply","id":id,"error":error}),
+                };
+                sink.emit(event).await?;
+                if finished {
+                    return Ok(());
+                }
+            }
+            ExecCommand::Action { action, .. } if action == "finish" => {
+                return group.handle("finish", Value::Null).map(|_| ());
+            }
+            ExecCommand::Cancel => return Err("cancelled"),
+            _ => return Err("unexpected_group_command"),
+        }
+    }
+    Err("worker_disconnected")
+}
+
+#[cfg(test)]
+#[path = "group_execution_tests.rs"]
+mod tests;

@@ -1,0 +1,47 @@
+{
+  "confirmed": true,
+  "failures": [],
+  "foregroundDiagnostics": {
+    "onLaunch": "activity-first-frame-not-confirmed",
+    "beforeFailureCleanup": "activity-first-frame-not-confirmed"
+  },
+  "androidState": {
+    "afterLaunch": {
+      "bootAnimation": "stopped",
+      "userUnlocked": "unlocked",
+      "windowFocus": "acceptance-apk",
+      "activityFrame": "activity-window-not-drawn",
+      "apkProcess": "running"
+    },
+    "beforeCleanup": {
+      "bootAnimation": "stopped",
+      "userUnlocked": "unlocked",
+      "windowFocus": "acceptance-apk",
+      "activityFrame": "activity-window-not-drawn",
+      "apkProcess": "running"
+    },
+    "apkLogs": {
+      "state": "read",
+      "systemReport": "none-observed",
+      "stack": "not-applicable",
+      "webView": "provider-load-observed",
+      "exceptionTypes": [],
+      "networkErrors": []
+    }
+  },
+  "relayStats": {
+    "trustedTlsConnections": 2,
+    "rejectedSni": 0,
+    "tlsErrors": 0,
+    "marker": {
+      "published": 2
+    },
+    "upstreamConnected": 2,
+    "appHttp": {
+      "200": 1,
+      "303": 1
+    },
+    "appWebSocket": {},
+    "fixtureConnects": 0
+  }
+}

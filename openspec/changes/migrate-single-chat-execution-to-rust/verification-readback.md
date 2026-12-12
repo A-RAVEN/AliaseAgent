@@ -35,8 +35,12 @@ node web/e2e/android_paired_acceptance.mjs --checkpoint stage2-android-01
 
 后续夹具以异步子进程检查 CLI、PID 和 ADB，避免检查期间暂停同一 Node 进程的 TLS 转发。端口记录按本次宿主启动时间检查，诊断区分未写入、旧文件、读写交错和已发布，并记录实际连接上游及 HTTP 状态。APK 到前台后即尝试抓取本地诊断图；失败清场前若仍在前台则再次采集。诊断图只写入系统临时目录，`cleanup.json` 只记录固定采集结果，不附图或请求内容。
 
-`stage2-android-rc2-03` 使用改动后的脚本。受信 HTTPS 恢复，读到同一原来源与 1 台已有授权设备。两次 TLS 均读取到本轮发布端口，上游分别返回 200 和 303，未观测到 WebSocket 请求。APK 前台首图采得，清场前再次查询前台失败。诊断图解码成功，离线 OCR 未识别足以区分配对页、主页或网络错误的文字。此轮没有进入 CLI 和列表验收。核心正常退出及五个监听释放均已确认。此轮恢复成功不足以确认此前失败根因。
+`stage2-android-rc2-03` 使用改动后的脚本。受信 HTTPS 恢复，读到同一原来源与 1 台已有授权设备。两次 TLS 均读取到本轮发布端口，上游分别返回 200 和 303，未观测到 WebSocket 请求。当时的前台检查只确认 Activity 已恢复；实际诊断图仍显示 Android 启动画面。清场前再次查询前台失败。此轮没有进入 CLI 和列表验收。核心正常退出及五个监听释放均已确认。此轮恢复成功不足以确认此前失败根因。
 
 在相同命令后加 `--android-diagnostics` 只核对旧授权连接和 Android 前台，不执行单聊发送。私图采集要求启动动画停止、Android 用户解锁、待验 APK 进程存活并拥有真实窗口焦点。报告保留这些枚举、同 PID 的异常类型和 `net::ERR_*` 类别，以及本机转发的 CONNECT 成功计数。
 
 `stage2-android-rc2-front` 同一轮针对 5558 的独立只读查询确认系统启动结束、启动动画停止、用户为 `RUNNING_UNLOCKED`，APK 进程存活且窗口取得焦点。中继仍为桌面探测所得 HTTP 200/303，Android CONNECT 成功计数为 0，未观测到 WebSocket 请求。同一 APK PID 尾部 250 行过滤没有异常类型和 `net::ERR_*`。本轮自动截图条件受 ADB 命令兼容性影响，未取得新图。脚本已改用本轮实测可用的 `dumpsys user` 和完整 `dumpsys window`。未进行发送、重新配对或输入。核心正常退出及五个固定监听释放均已确认。
+
+目前最早有证据的断点位于 Activity 已恢复之后，应用自己的首帧与首次 Android CONNECT 尚未共同验到。两轮是独立观察，不能用后一次焦点倒推前一次截图时间，也不能从零请求推断 TLS 或鉴权有错。新诊断要求应用主窗口有可见 Surface 和 `HAS_DRAWN`，并确认系统 Starting/Splash 窗口已退场后才采集。WebView 只记录同 APK PID 可明确归属的 provider 初始化或 Chromium 日志，缺信号保留 `unknown`。系统若报告同 APK、同 PID 的 ANR 或崩溃，脚本只尝试从系统诊断读取并在私有临时目录保留筛过的 Java 栈帧，报告记录类型和可得性。
+
+只读检验入口为 `node web/e2e/android_paired_acceptance.mjs --android-window-report`，从标准输入读取合成片段或已获授权的窗口诊断，只输出分类。已用合成窗口记录验证区分系统 Splash 和已绘制 Activity，未为这次修改启动 Android。

@@ -1,0 +1,12 @@
+{
+  "groupId": "8a5b5675-2391-4477-aad8-45349816620a",
+  "clientSendId": "49d0bc74-c672-4175-a48e-c26df700e0a2",
+  "port": 58353,
+  "dataRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\stage3-group-overlap-0fnSEI\\data",
+  "launchId": "6C487A21C0BC1A60EDCFAD2C30130E779C03622F03141C34",
+  "windowPid": 72548,
+  "hostPid": 21936,
+  "workerPid": 70732,
+  "manifestSha256": "80e26f12e50ca849245bd6977ea807c85dd77f5b4f753824213d94d9a1685d80",
+  "imageSha256": "9E66D4D467AB0D8EF6763F5EEC9FA4313110D4F11ECA2A8D045B7860000DAD5B"
+}

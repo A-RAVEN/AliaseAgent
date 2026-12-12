@@ -1170,7 +1170,10 @@ class ExternalHarnessRunner implements AgentRunner {
   }
 
   Future<String?> _lastPublicUserMessage(String sessionId) async {
-    final rows = await messageRepo.queryRawAfterSeq(sessionId, 0);
+    final limit = member == null ? null : Zone.current[#aliasGroupVisibilitySeq] as int?;
+    final rows = limit == null
+        ? await messageRepo.queryRawAfterSeq(sessionId, 0)
+        : await messageRepo.queryRawInRange(sessionId, 1, limit);
     String? last;
     for (final row in rows) {
       if (row['role'] != 'user') continue;

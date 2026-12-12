@@ -15,6 +15,8 @@ import 'dart:async';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import '../core/host_group_control.dart';
+import '../core/host_execution.dart';
 import 'context_snapshot.dart';
 import 'database_service.dart';
 import '../models/agent_type_config.dart';
@@ -50,6 +52,8 @@ import 'workspace.dart';
 const String kExternalMemberViewNote =
     '上下文由 Codex 原生 thread 管理：本视图不显示占用环；thread 丢失后更早的 '
     'native 历史不可恢复。';
+const _emptyGroupMetering = AgentMeteringSnapshot(
+    inputTokens: 0, outputTokens: 0, requests: 0, toolCalls: 0);
 
 /// 可归因的组服务错误（RPC 层直接转成 JSON-RPC 错误）。
 class GroupException implements Exception {
@@ -323,17 +327,27 @@ class _GroupTask {
 /// `group.send` 永不因执行器在跑而拒绝：请求写进队列，由执行器在轮边界吸收。
 class _QueuedGroupRequest {
   const _QueuedGroupRequest({
+    required this.id,
+    required this.ordinal,
+    required this.members,
     required this.task,
+    required this.receipt,
     required this.speakerId,
     required this.mentioned,
     required this.userSeq,
+    required this.visibilitySeq,
     required this.reactionsEnabled,
   });
 
+  final String id;
+  final int ordinal;
+  final List<GroupMember> members;
   final _GroupTask? task;
+  final SendReceipt? receipt;
   final String? speakerId;
   final List<String> mentioned;
   final int? userSeq;
+  final int? visibilitySeq;
   final bool reactionsEnabled;
 }
 
@@ -356,6 +370,16 @@ class _GroupExecutorState {
 
   /// 排队等待吸收的用户请求（有序；定向 / mention 请求按序执行）。
   final List<_QueuedGroupRequest> queue = [];
+  final hostRequests = <String, _QueuedGroupRequest>{};
+  final hostSettledRequests = <String>{};
+  final hostStepRequests = <String, String>{};
+  final hostLeasedMembers = <String>{};
+  HostGroupControl? hostControl;
+  String? hostEpoch;
+  bool hostPaused = false;
+  int hostRosterRevision = 0;
+  bool hostAdmitting = false;
+  Object? hostFailure;
 
   /// `running` / `completed` / `cancelled` / `failed`。
   String status = 'running';
@@ -813,6 +837,9 @@ class GroupService {
       await memberRepo.softRemove(member.id);
       rethrow;
     }
+    if (_chains[groupId] case final chain? when chain.status != 'running') {
+      await _expireHostCorrections(chain);
+    }
     return member;
   }
 
@@ -821,7 +848,7 @@ class GroupService {
     final member = await requireMember(groupId, memberId);
     // 结构操作先停链（change `group-reactive-mode` D7）：链不会在成员被销毁后
     // 继续调用它的实例。
-    _stopChain(groupId);
+    await _stopChain(groupId);
     final agent = agents.lookup(member.handle);
     if (agent != null) {
       agent.cancel();
@@ -879,7 +906,7 @@ class GroupService {
       expectedRevision: expectedRevision,
     );
     // 编辑成员会重建实例，先停止链再销毁原实例。
-    _stopChain(groupId);
+    await _stopChain(groupId);
     // 编辑即重建：销毁旧实例（先取消在跑的请求），下一次发言按新配置创建。
     final old = agents.lookup(existing.handle);
     if (old != null) {
@@ -905,7 +932,7 @@ class GroupService {
   /// 删除组：先停链、再销毁全部成员实例，最后删会话行（成员/消息/摘要随外键级联删除）。
   Future<void> deleteGroup(String groupId) async {
     await requireGroup(groupId);
-    _stopChain(groupId);
+    await _stopChain(groupId);
     for (final member in await memberRepo.listByGroup(groupId)) {
       final agent = agents.lookup(member.handle);
       if (agent != null) {
@@ -1045,6 +1072,7 @@ class GroupService {
 
   /// 组级单运行门：组内**任一**成员在跑就算忙（不只查目标成员）。
   bool isGroupBusy(String groupId) {
+    if (_hostClaims.containsKey(groupId)) return true;
     if (_runningGroups.contains(groupId)) return true;
     for (final agent in agents.instances) {
       if (agent.handle.startsWith('$groupId::') && agent.isStreaming) {
@@ -1177,6 +1205,7 @@ class GroupService {
         if (changed != 1) throw const GroupException('invalid_owner_member', '群或指定的群主已失效，请刷新后重试');
         await const ScenarioPromptService().writeCommonNotes(txn, groupId, commonNotes);
       });
+      if (_chains[groupId] case final chain?) await _expireHostCorrections(chain);
       return requireGroup(groupId);
     }
     if (setOwnerMemberId) {
@@ -1198,6 +1227,7 @@ class GroupService {
     if (setParallelEnabled) {
       await sessionRepo.updateParallelEnabled(groupId, parallelEnabled ?? false);
     }
+    if (_chains[groupId] case final chain?) await _expireHostCorrections(chain);
     return requireGroup(groupId);
   }
 
@@ -1265,13 +1295,14 @@ class GroupService {
     // A new context already took its root in ensureGroupContext. For an existing
     // context, a successful set is the first mutation, even if readback,
     // persistence or propagation subsequently fails.
-    void expirePreviousWorkspace() {
-      if ((previous == null || !p.equals(stripWorkspaceInput(previous), setting)) &&
-          (_chains[groupId]?.expireCorrections() ?? false)) {
-        onStepChanged?.call(groupId);
+    Future<void> expirePreviousWorkspace() async {
+      final chain = _chains[groupId];
+      if ((previous == null || !p.equals(stripWorkspaceInput(previous), setting)) && chain != null) {
+        if (chain.expireCorrections()) onStepChanged?.call(groupId);
+        await _expireHostCorrections(chain);
       }
     }
-    if (created) expirePreviousWorkspace();
+    if (created) await expirePreviousWorkspace();
     final error = sidecar.setWorkspace(groupId, setting);
     if (error != null && error.isNotEmpty) {
       throw GroupException(
@@ -1279,7 +1310,7 @@ class GroupService {
         '组 "$groupId" 的上下文拒绝该工作路径（set_workspace）：$error',
       );
     }
-    if (!created) expirePreviousWorkspace();
+    if (!created) await expirePreviousWorkspace();
     final readBack = sidecar.getWorkspace(groupId);
     final readPath = (readBack.workspace ?? '').trim();
     if (!readBack.ok || readPath.isEmpty) {
@@ -1377,6 +1408,9 @@ class GroupService {
     while (retry && _workspaceChanges.containsKey(groupId)) {
       await _workspaceChanges[groupId]!.future;
     }
+    if (chain.hostEpoch != null) {
+      return _resolveHostStep(chain, group, members, stepId, attemptId, retry: retry);
+    }
     if (chain.loopStarted) return chain.snapshot();
     final index = chain.steps.indexWhere(
       (step) =>
@@ -1432,6 +1466,121 @@ class GroupService {
     }
     onStepChanged?.call(groupId);
     return chain.snapshot();
+  }
+
+  final _hostClaims = <String, Completer<void>>{};
+  bool _hostSchedulingRequired = false;
+
+  Future<GroupChainSnapshot> _resolveHostStep(
+    _GroupExecutorState state,
+    Session group,
+    List<GroupMember> members,
+    String stepId,
+    String attemptId, {
+    required bool retry,
+  }) async {
+    if (state.loopStarted || !identical(_chains[group.id], state) ||
+        !state.hostPaused || _hostClaims.containsKey(group.id)) {
+      return state.snapshot();
+    }
+    final index = state.steps.indexWhere((step) =>
+        step._correction?.stepId == stepId && step._correction?.attemptId == attemptId);
+    if (index < 0) return state.snapshot();
+    final attempt = state.steps[index]._correction!;
+    if (attempt.resolution != null) return state.snapshot();
+    final member = members.where((member) => member.id == attempt.member.id && !member.isRemoved).firstOrNull;
+    final runner = agents.lookup(attempt.member.handle);
+    final resume = attempt.resume;
+    if (member == null || member.configRevision != attempt.member.configRevision ||
+        runner == null || !identical(runner, attempt.runner) || resume == null ||
+        (attempt.ownerRound && group.ownerMemberId != member.id)) {
+      attempt.close('expired');
+      onStepChanged?.call(group.id);
+      _pruneHostRequests(state);
+      return state.snapshot();
+    }
+    final claim = Completer<void>();
+    _hostClaims[group.id] = claim;
+    try {
+      final epoch = state.hostEpoch!;
+      final control = HostGroupControl.open(group.id, epoch, resume: true);
+      if (control == null) throw StateError('group_host_ended');
+      state.hostPaused = false;
+      Map<String, dynamic> reply;
+      try {
+        reply = await control.call('claim', {
+          'stepId': stepId, 'attemptId': attemptId, 'retry': retry,
+          'rosterRevision': state.hostRosterRevision,
+        });
+      } on StateError catch (error) {
+        try {
+          await control.close();
+        } catch (_) {
+          control.cancelTransport();
+        }
+        if (error.message != 'stale_group_attempt') rethrow;
+        _expireHostRetries(state);
+        return state.snapshot();
+      }
+      if (!retry) {
+        attempt.close('ended');
+        onStepChanged?.call(group.id);
+        if (state.steps.any((step) => step._correction?.resolution == null && step._correction != null)) {
+          await control.park();
+          state.hostPaused = true;
+        } else {
+          await control.close();
+        }
+        _pruneHostRequests(state);
+        return state.snapshot();
+      }
+      final lease = reply['lease'];
+      if (lease is! Map<String, dynamic> || lease['groupId'] != group.id ||
+          lease['chainEpoch'] != state.hostEpoch || lease['memberId'] != member.id ||
+          lease['stepId'] != stepId || lease['attemptId'] == attemptId) {
+        control.cancelTransport();
+        throw StateError('Rust returned a mismatched group retry');
+      }
+      final entry = state.hostRequests[lease['requestId']];
+      if (entry == null) {
+        control.cancelTransport();
+        throw StateError('Rust returned a retry for an unknown group request');
+      }
+      attempt.close('retrying');
+      attempt.attemptId = lease['attemptId'] as String;
+      state.hostSettledRequests.remove(entry.id);
+      state
+        ..hostControl = control
+        ..status = 'running'
+        ..stopReason = null
+        ..error = null
+        ..cancelled = false
+        ..hostFailure = null
+        ..done = Completer<void>();
+      if (entry.task case final task?) {
+        task.settled = false;
+        try {
+          await task.store.setStatus('running');
+        } catch (error) {
+          control.cancelTransport();
+          state.hostControl = null;
+          await _failChainFromException(state, error);
+          await _finishExecutor(state);
+          rethrow;
+        }
+      }
+      _launchHostDispatch(state, group, control, lease, entry, member,
+          resumeRunner: runner, resume: resume, replaceAt: index);
+      onStepChanged?.call(group.id);
+      _ensureExecutorRunning(state, group);
+      return state.snapshot();
+    } catch (_) {
+      _expireHostRetries(state);
+      rethrow;
+    } finally {
+      _hostClaims.remove(group.id);
+      claim.complete();
+    }
   }
 
   Future<void> _resumeStep(
@@ -1595,6 +1744,7 @@ class GroupService {
         : _findActiveMember(members, speakerId, groupId: groupId);
 
     int? userSeq;
+    int? visibilitySeq;
     // 模式判定（不写任何行；可归因错误）。
     if (group.reactionsEnabled) {
       if (speaker == null && trimmed.isEmpty) {
@@ -1620,7 +1770,11 @@ class GroupService {
     if (trimmed.isNotEmpty) {
       final userMessage = await _writeUserMessage(group, rawText, receipt: receipt);
       userSeq = userMessage.seq;
+      visibilitySeq = userSeq;
     } else {
+      if (_hostSchedulingRequired || HostExecution.active != null) {
+        visibilitySeq = await _latestPublicSeq(groupId);
+      }
       await receipt?.acceptWithoutMessage();
     }
 
@@ -1629,12 +1783,17 @@ class GroupService {
     // 回合时靠这个唤醒信号立刻吸收新消息（不让 30 分钟长任务拖住新触发）。
     // A terminal chain is still finalizing until its receipts are durable.
     // Wait before reusing the mutable executor state for a new chain.
-    var previous = _chains[groupId];
-    while (previous != null &&
-        previous.status != 'running' &&
-        !previous.done.isCompleted) {
-      await previous.done.future;
-      previous = _chains[groupId];
+    while (true) {
+      if (_hostClaims[groupId] case final claim?) {
+        await claim.future;
+        continue;
+      }
+      final previous = _chains[groupId];
+      if (previous != null && previous.status != 'running' && !previous.done.isCompleted) {
+        await previous.done.future;
+        continue;
+      }
+      break;
     }
     final executor = _executorFor(groupId, members);
     executor.expireCorrections();
@@ -1647,11 +1806,20 @@ class GroupService {
       executor.tasks.add(task);
       if (userSeq != null) executor.origins[userSeq] = task;
     }
+    if (!executor.loopStarted) {
+      _hostSchedulingRequired |= HostExecution.active != null;
+      executor.hostEpoch = _hostSchedulingRequired ? const Uuid().v4() : null;
+    }
     executor.queue.add(_QueuedGroupRequest(
+      id: const Uuid().v4(),
+      ordinal: executor.requestsAccepted,
+      members: members,
       task: task,
+      receipt: receipt,
       speakerId: speaker?.id,
       mentioned: mentioned,
       userSeq: userSeq,
+      visibilitySeq: visibilitySeq,
       reactionsEnabled: group.reactionsEnabled,
     ));
     _ensureExecutorRunning(executor, group);
@@ -1681,6 +1849,14 @@ class GroupService {
       ..tasks.clear()
       ..origins.clear()
       ..retryOrigins.clear()
+      ..hostRequests.clear()
+      ..hostSettledRequests.clear()
+      ..hostStepRequests.clear()
+      ..hostLeasedMembers.clear()
+      ..hostFailure = null
+      ..hostAdmitting = false
+      ..hostPaused = false
+      ..hostControl = null
       ..activeMemberTasks.clear()
       ..currentRequest = null
       ..requestsStarted = 0
@@ -1723,6 +1899,317 @@ class GroupService {
     return existing;
   }
 
+  Future<void> _hostExecutorLoop(
+    _GroupExecutorState state, Session group, HostGroupControl control,
+  ) async {
+    state.parallel = group.parallelEnabled;
+    while (true) {
+      final wake = state.wakeUp ??= Completer<void>();
+      if (state.hostFailure case final failure?) throw failure;
+      while (state.queue.isNotEmpty && !state.cancelled) {
+        final entry = state.queue.first;
+        final fresh = await sessionRepo.get(group.id) ?? group;
+        if (state.cancelled) break;
+        state.queue.removeAt(0);
+        state.hostAdmitting = true;
+        Map<String, dynamic> admitted;
+        try {
+          admitted = await control.call('admit', {
+            'groupId': state.groupId,
+            'requestId': entry.id,
+            'clientSendId': ?entry.receipt?.clientSendId,
+            'userSeq': ?entry.userSeq,
+            'visibilitySeq': entry.visibilitySeq ?? 0,
+            'rosterRevision': state.hostRosterRevision,
+            'members': [
+              for (final member in entry.members)
+                if (!member.isRemoved && state.participants.contains(member.id))
+                  {'id': member.id, 'configRevision': member.configRevision},
+            ],
+            'speakerId': ?entry.speakerId,
+            'mentionedIds': entry.mentioned,
+            'ownerId': ?fresh.ownerMemberId,
+            'parallel': state.parallel,
+            'reactionsEnabled': entry.reactionsEnabled,
+            'maxRounds': fresh.maxRounds ?? kDefaultMaxReactionRounds,
+          });
+        } finally {
+          state.hostAdmitting = false;
+        }
+        if (admitted['accepted'] != true) {
+          throw StateError('Rust did not admit the group request');
+        }
+        state.hostRequests[entry.id] = entry;
+        if (entry.task case final task?) {
+          task.absorbed = true;
+          await task.store.setStatus('running');
+        }
+      }
+      final progress = await control.call('next', {});
+      state.rounds = progress['rounds'] as int;
+      state.triggerSeq = progress['triggerSeq'] as int?;
+      for (final settled in (progress['settled'] as List).cast<Map<String, dynamic>>()) {
+        await _settleHostRequest(state, settled);
+      }
+      _pruneHostRequests(state);
+      final dispatches = (progress['dispatch'] as List).cast<Map<String, dynamic>>();
+      for (final lease in dispatches) {
+        final entry = state.hostRequests[lease['requestId']];
+        if (entry == null || lease['groupId'] != state.groupId ||
+            lease['chainEpoch'] != state.hostEpoch) {
+          throw StateError('Rust returned a mismatched group dispatch');
+        }
+        final memberId = lease['memberId'] as String;
+        final member = entry.members.firstWhere((member) => member.id == memberId && !member.isRemoved);
+        _launchHostDispatch(state, group, control, lease, entry, member);
+      }
+      final status = progress['status'] as String;
+      if (status != 'running' && state.inFlight.isEmpty && state.queue.isEmpty) {
+        state.status = status;
+        state.stopReason = progress['reason'] as String? ??
+            (status == 'completed' ? 'no_members' : status);
+        if (status == 'failed') {
+          state.failedInMemberRound = true;
+          state.error = state.steps.isEmpty ? null : state.steps.last.error;
+        }
+        if ((progress['retryable'] as int? ?? 0) > 0) {
+          await control.park();
+          state.hostPaused = true;
+        } else {
+          await control.close();
+        }
+        state.hostControl = null;
+        return;
+      }
+      if (state.queue.isEmpty) await wake.future;
+    }
+  }
+
+  Future<void> _settleHostRequest(
+      _GroupExecutorState state, Map<String, dynamic> settled) async {
+    final entry = state.hostRequests[settled['requestId']];
+    if (entry == null) throw StateError('Rust settled an unknown group request');
+    state.hostSettledRequests.add(entry.id);
+    final status = settled['status'] as String;
+    final reason = (settled['reason'] as String?) ?? status;
+    await entry.task?.finish(status, reason);
+    final receipt = entry.receipt;
+    if (receipt == null || !state.receipts.containsKey(receipt)) return;
+    final failures = state.steps.where((step) =>
+        step.isFailure && state.hostStepRequests[step.stepId] == entry.id).toList();
+    final paused = failures.isNotEmpty && failures.every((step) => step._correction != null);
+    await receipt.finish(status == 'failed' ? 'failed' : 'completed', {
+      'status': status == 'superseded' ? 'completed' : status,
+      'stopReason': reason,
+      'error': failures.isEmpty ? null : failures.last.error,
+      if (status == 'failed')
+        'reasonCode': paused ? 'protocol_corrections_exhausted' : 'group_execution_failed',
+    });
+    state.receipts.remove(receipt);
+  }
+
+  void _pruneHostRequests(_GroupExecutorState state) {
+    final retryableRequests = <String>{
+      for (final step in state.steps)
+        if (step._correction case final attempt? when attempt.resolution == null)
+          ?state.hostStepRequests[step.stepId],
+    };
+    final completed = state.hostSettledRequests.difference(retryableRequests);
+    if (completed.isEmpty) return;
+    state.hostRequests.removeWhere((id, _) => completed.contains(id));
+    state.hostStepRequests.removeWhere((_, id) => completed.contains(id));
+    state.hostSettledRequests.removeAll(completed);
+  }
+
+  void _expireHostRetries(_GroupExecutorState state) {
+    state.hostPaused = false;
+    if (state.expireCorrections()) onStepChanged?.call(state.groupId);
+    _pruneHostRequests(state);
+  }
+
+  Future<int> _latestPublicSeq(String groupId) async {
+    final db = await DatabaseService.database;
+    final rows = await db.query('messages',
+        columns: ['seq'],
+        where: 'session_id = ? AND visibility = ?',
+        whereArgs: [groupId, Message.visibilityPublic],
+        orderBy: 'seq DESC',
+        limit: 1);
+    return (rows.firstOrNull?['seq'] as int?) ?? 0;
+  }
+
+  void _launchHostDispatch(
+    _GroupExecutorState state,
+    Session group,
+    HostGroupControl control,
+    Map<String, dynamic> lease,
+    _QueuedGroupRequest entry,
+    GroupMember member, {
+    AgentRunner? resumeRunner,
+    Future<AgentRunResult> Function()? resume,
+    int? replaceAt,
+  }) {
+    if (!state.hostLeasedMembers.add(member.id)) {
+      throw StateError('Rust dispatched a group member twice while active');
+    }
+    if (state.parallel) {
+      state.parallelRunningMemberIds.add(member.id);
+    } else {
+      state.runningMemberId = member.id;
+    }
+    late final Future<void> turn;
+    turn = _runHostDispatch(state, group, control, lease, entry, member,
+        resumeRunner: resumeRunner, resume: resume, replaceAt: replaceAt)
+        .catchError((Object error, StackTrace _) {
+      state.hostFailure ??= error;
+    }).whenComplete(() {
+      state.inFlight.remove(turn);
+      state.hostLeasedMembers.remove(member.id);
+      state.parallelRunningMemberIds.remove(member.id);
+      if (state.runningMemberId == member.id) state.runningMemberId = null;
+      _wakeExecutor(state);
+    });
+    state.inFlight.add(turn);
+  }
+
+  Future<void> _runHostDispatch(
+    _GroupExecutorState state,
+    Session group,
+    HostGroupControl control,
+    Map<String, dynamic> lease,
+    _QueuedGroupRequest entry,
+    GroupMember member, {
+    AgentRunner? resumeRunner,
+    Future<AgentRunResult> Function()? resume,
+    int? replaceAt,
+  }) async {
+    final mode = lease['mode'] as String;
+    final forced = lease['forced'] as bool;
+    final trigger = lease['triggerSeq'] as int?;
+    final task = entry.task;
+    int? durableSeq;
+    Object? publicationFailure;
+    final publication = GroupPublicationGuard(
+      groupId: group.id,
+      memberId: member.id,
+      prepare: () async => (await control.call('preparePublication', {'lease': lease}))['allowed'] == true,
+      validate: (txn) async {
+        final members = await txn.query('group_members', where: 'id = ? AND group_session_id = ?',
+            whereArgs: [member.id, group.id], limit: 1);
+        if (members.isEmpty || GroupMember.fromRow(members.single).configRevision != member.configRevision) {
+          return false;
+        }
+        if (mode != 'owner') return true;
+        final groups = await txn.query('sessions', columns: ['owner_member_id'], where: 'id = ?',
+            whereArgs: [group.id], limit: 1);
+        return groups.firstOrNull?['owner_member_id'] == member.id;
+      },
+      acknowledge: (seq) async {
+        durableSeq = seq;
+        try {
+          await control.call('ackPublication', {'lease': lease, 'publicSeq': ?seq});
+        } catch (error) {
+          publicationFailure = error;
+        }
+      },
+    );
+    if (task != null) task.inFlight++;
+    try {
+      AgentRunResult result;
+      try {
+        result = await runZoned(
+          () async {
+            if (state.cancelled) return const AgentRunResult.cancelled(metering: _emptyGroupMetering);
+            if (resume != null && resumeRunner != null) {
+              final before = AgentMeteringSnapshot.of(resumeRunner.metering);
+              state.runningAgents[member.id] = resumeRunner;
+              state.currentAgent = resumeRunner;
+              try {
+                return await _runForTask(state, member.id, task, resume);
+              } finally {
+                state.runningAgents.remove(member.id);
+                if (state.runningAgents.isEmpty) state.currentAgent = null;
+                if (resumeRunner.contextSnapshot case final snapshot?) {
+                  _lastSnapshots[member.id] = snapshot;
+                }
+                if (mode == 'owner') {
+                  final after = AgentMeteringSnapshot.of(resumeRunner.metering);
+                  state.ownerRoundInputTokens = after.inputTokens - before.inputTokens;
+                  state.ownerRoundOutputTokens = after.outputTokens - before.outputTokens;
+                  state.ownerRoundModel = resumeRunner.modelName;
+                }
+              }
+            }
+            return _runMemberRound(
+              group: group,
+              member: member,
+              chain: state,
+              reaction: mode != 'ordinary',
+              mustRespond: forced,
+              writeUserMessage: false,
+              groupRoute: mode == 'owner',
+            );
+          },
+          zoneValues: {
+            #parallelTask: true,
+            #groupRequest: task,
+            #aliasGroupVisibilitySeq: lease['visibilitySeq'],
+            GroupPublicationGuard.zoneKey: publication,
+          },
+        );
+      } catch (error) {
+        result = state.cancelled
+            ? const AgentRunResult.cancelled(metering: _emptyGroupMetering)
+            : AgentRunResult.failed(error: '$error', metering: _emptyGroupMetering);
+      }
+      if (result.isProtocolExhausted) _correctionRequests[result] = entry.ordinal;
+      final step = _stepFor(
+        member,
+        lease['source'] as String,
+        forced: forced,
+        result: result,
+        triggerSeq: trigger,
+        ownerRound: mode == 'owner',
+        stepId: lease['stepId'] as String,
+        attemptId: lease['attemptId'] as String,
+        committedSeq: durableSeq,
+      );
+      state.hostStepRequests[lease['stepId'] as String] = entry.id;
+      List<String>? routeIds;
+      if (mode == 'owner' && trigger != null && !result.isFailed && !result.isCancelled) {
+        await _applyOwnerRoundResult(
+          state: state,
+          group: group,
+          owner: member,
+          members: entry.members,
+          triggerSeq: trigger,
+          result: result,
+          failure: null,
+          inputTokens: state.ownerRoundInputTokens,
+          outputTokens: state.ownerRoundOutputTokens,
+          model: state.ownerRoundModel,
+          lastReactedSeq: <String, int>{},
+        );
+        if (!state.cancelled) routeIds = state.routingOrder;
+      }
+      if (replaceAt != null) {
+        state.steps[replaceAt] = step;
+        await _recordTaskStep(state, step, hostTask: entry);
+      } else {
+        await _addStep(state, step, hostTask: entry);
+      }
+      if (publicationFailure case final failure?) throw failure;
+      await control.call('complete', {
+        'lease': lease,
+        'status': step.status,
+        'routeIds': ?routeIds,
+        if (step._correction?.resolution == null && step._correction != null) 'retryable': true,
+      });
+    } finally {
+      if (task != null) task.inFlight--;
+    }
+  }
+
   /// 启动执行器循环（若还没在跑）：异常必须写进链状态（`failed`），不能变成未处理
   /// 异常；无论怎么结束都要进入终态、释放忙碌状态并发 `group.chain.completed`。
   ///
@@ -1735,12 +2222,31 @@ class GroupService {
     // `Future(...)` 把循环推到下一个事件循环再开始：`send` 一定先返回 `started`。
     Future<void>(() async {
       try {
-        if (group.parallelEnabled) {
+        if (state.hostEpoch case final epoch?) {
+          if (state.cancelled && state.hostControl == null) {
+            state.status = 'cancelled';
+            state.stopReason = 'cancelled';
+            return;
+          }
+          final control = state.hostControl ??= HostGroupControl.open(state.groupId, epoch);
+          if (control == null) throw StateError('group_host_ended');
+          await _hostExecutorLoop(state, group, control);
+        } else if (group.parallelEnabled) {
           await _executorLoopParallel(state, group);
         } else {
           await _executorLoop(state, group);
         }
       } catch (error) {
+        if (state.hostEpoch != null) state.hostFailure ??= error;
+        if (state.hostControl case final control?) {
+          state.expireCorrections();
+          control.cancelTransport();
+          state.hostControl = null;
+          for (final agent in state.runningAgents.values.toList()) {
+            agent.cancel();
+          }
+          await Future.wait(state.inFlight.toList());
+        }
         await _failChainFromException(state, error);
       } finally {
         await _finishExecutor(state);
@@ -2789,8 +3295,8 @@ class GroupService {
     lastReactedSeq[owner.id] = triggerSeq;
   }
 
-  Future<void> _recordTaskStep(_GroupExecutorState chain, GroupSendStep step) async {
-    final task = chain.origin(step.triggerSeq);
+  Future<void> _recordTaskStep(_GroupExecutorState chain, GroupSendStep step, {_QueuedGroupRequest? hostTask}) async {
+    final task = hostTask == null ? chain.origin(step.triggerSeq) : hostTask.task;
     if (task == null) return;
     task.started = true;
     final json = step.toJson(allowActions: false);
@@ -2806,11 +3312,12 @@ class GroupService {
     await task.store.step(json);
   }
 
-  Future<void> _addStep(_GroupExecutorState chain, GroupSendStep step, {bool notifyFailure = true}) async {
+  Future<void> _addStep(_GroupExecutorState chain, GroupSendStep step,
+      {bool notifyFailure = true, _QueuedGroupRequest? hostTask}) async {
     chain.steps.add(step);
     // `turn.failed` 只按**真实失败**步骤发（forced_pass / forced_empty 不是整轮失败）。
     if (notifyFailure && step.isFailure && step._correction == null) onTurnFailed?.call(chain.groupId, step);
-    await _recordTaskStep(chain, step);
+    await _recordTaskStep(chain, step, hostTask: hostTask);
   }
 
   void _failChain(_GroupExecutorState chain, AgentRunResult result) {
@@ -2862,9 +3369,11 @@ class GroupService {
       chain.stopReason = 'failed';
       chain.error ??= '执行器在后台跑完却没有写终态（实现缺陷）';
     }
+    final hostFailed = chain.hostEpoch != null && chain.hostFailure != null;
     for (final task in chain.tasks) {
-      final cancelled = chain.cancelled || !task.absorbed;
-      final failed = chain.status == 'failed' && identical(task, chain.origin(chain.triggerSeq));
+      final cancelled = chain.cancelled || (!task.absorbed && !hostFailed);
+      final failed = hostFailed ||
+          (chain.status == 'failed' && identical(task, chain.origin(chain.triggerSeq)));
       final status = cancelled ? 'cancelled' : failed ? 'failed' : 'completed';
       try {
         await task.finish(status, cancelled ? 'cancelled' : chain.stopReason ?? status);
@@ -2899,6 +3408,10 @@ class GroupService {
       }
     }
     chain.receipts.clear();
+    if (hostFailed) {
+      chain.hostSettledRequests.addAll(chain.hostRequests.keys);
+      _expireHostRetries(chain);
+    }
     chain.loopStarted = false;
     _runningGroups.remove(chain.groupId);
     if (!chain.done.isCompleted) chain.done.complete();
@@ -3017,6 +3530,9 @@ class GroupService {
     // 并行分支里这就是"D3 的轮初快照"：起跑后同伴的回复不会插入在途视图，
     // 在该成员下一次起跑（再次装配）时才可见。
     await instance.assembleMemberView();
+    if (chain?.hostEpoch != null && (chain?.cancelled == true || chain?.hostFailure != null)) {
+      return const AgentRunResult.cancelled(metering: _emptyGroupMetering);
+    }
     var registeredHere = false;
     if (chain != null) {
       // 串行保持单数语义逐字不变；并行由 `_startParallelRound` 统一登记在途集合
@@ -3083,9 +3599,12 @@ class GroupService {
     bool ownerRound = false,
     String? stepId,
     String? attemptId,
+    int? committedSeq,
   }) {
     final String status;
-    if (result.isCancelled) {
+    if (committedSeq != null) {
+      status = 'replied';
+    } else if (result.isCancelled) {
       status = 'cancelled';
     } else if (result.isFailed) {
       status = 'failed';
@@ -3096,7 +3615,7 @@ class GroupService {
     } else {
       status = forced ? 'forced_empty' : 'empty';
     }
-    final correction = result.isProtocolExhausted
+    final correction = committedSeq == null && result.isProtocolExhausted
         ? _CorrectionAttempt(
             stepId: stepId ?? const Uuid().v4(),
             member: member,
@@ -3120,7 +3639,7 @@ class GroupService {
       source: source,
       status: status,
       triggerSeq: triggerSeq,
-      publicSeq: result.publicMessage?.seq,
+      publicSeq: committedSeq ?? result.publicMessage?.seq,
       finalText: result.finalText,
       error: result.error,
       correction: correction,
@@ -3133,10 +3652,55 @@ class GroupService {
   ///
   /// 只对**还在跑**的执行器生效：最近一条已终态的链不该被结构操作改成 cancelled。
   /// 已写入的用户消息保留（用户可以重发）。并行分支同时有多个在途回合，全部取消。
-  void _stopChain(String groupId) {
+  Future<void> _stopChain(String groupId) async {
     final chain = _chains[groupId];
-    chain?.expireCorrections();
-    if (chain == null || chain.status != 'running') return;
+    if (chain == null) return;
+    _stopLocalChain(chain);
+    await _invalidateHostChain(chain);
+  }
+
+  Future<void> _invalidateHostChain(_GroupExecutorState chain) async {
+    var control = chain.hostControl;
+    if (control == null && chain.hostPaused) {
+      chain.hostPaused = false;
+      try {
+        control = HostGroupControl.open(chain.groupId, chain.hostEpoch!, resume: true);
+      } catch (_) {
+        // Locally expired attempts remain unusable while the bounded Rust
+        // parked slot awaits eviction or a fresh admission for this group.
+        return;
+      }
+    }
+    if (control == null) return;
+    try {
+      await control.call('invalidate', {'rosterRevision': ++chain.hostRosterRevision});
+      if (!chain.loopStarted) {
+        await control.close();
+        if (identical(chain.hostControl, control)) chain.hostControl = null;
+      } else {
+        _wakeExecutor(chain);
+      }
+    } catch (error) {
+      control.cancelTransport();
+      if (!chain.loopStarted && identical(chain.hostControl, control)) {
+        chain.hostControl = null;
+      } else {
+        chain.hostFailure ??= error;
+        _wakeExecutor(chain);
+      }
+    }
+  }
+
+  Future<void> _expireHostCorrections(_GroupExecutorState chain) async {
+    if ((chain.hostControl == null && !chain.hostPaused) || chain.loopStarted) return;
+    if (chain.expireCorrections()) onStepChanged?.call(chain.groupId);
+    await _invalidateHostChain(chain);
+    _pruneHostRequests(chain);
+  }
+
+  void _stopLocalChain(_GroupExecutorState chain) {
+    chain.expireCorrections();
+    if (chain.status != 'running') return;
     chain.cancelled = true;
     chain.queue.clear();
     // wave 屏障随停链清空（不让链等一个不会再跑的 wave）。
@@ -3149,6 +3713,7 @@ class GroupService {
     for (final agent in agents) {
       agent.cancel();
     }
+    _wakeExecutor(chain);
   }
 
   /// 本次运行内该成员最近一次真实发出的快照；从未发言（或已重启）⇒ null。
@@ -3170,12 +3735,34 @@ class GroupService {
     final chain = _chains[groupId];
     // 只有**在跑**的执行器才能被取消；最近一条已终态的链不影响取消语义。
     if (chain != null && chain.status == 'running') {
+      if (chain.hostControl case final control?) {
+        final requested = memberId == null || memberId.trim().isEmpty
+            ? null : await requireMember(groupId, memberId);
+        if (chain.status != 'running' || !identical(chain.hostControl, control)) {
+          return const GroupCancelOutcome(cancelled: false, reason: '反应链已经结束');
+        }
+        final result = await control.call('cancel', {'memberId': ?requested?.id});
+        final stopped = result['reactionChainStopped'] == true ||
+            ((chain.queue.isNotEmpty || chain.hostAdmitting) &&
+                (requested == null || chain.participants.contains(requested.id)));
+        if (stopped) _stopLocalChain(chain);
+        final running = result['cancelled'] == true;
+        final target = requested?.id ?? result['memberId'] as String?;
+        return GroupCancelOutcome(
+          cancelled: running,
+          memberId: target,
+          reactionChainStopped: stopped,
+          reason: stopped
+              ? (running ? '已取消正在运行的成员，整条反应链已停止' : '已停止反应链（没有目标成员正在运行）')
+              : '该成员当前没有在运行，反应链继续运行',
+        );
+      }
       final runningIds = chain.runningMemberIds;
       final runningId = runningIds.isEmpty ? null : runningIds.first;
       if (memberId != null && memberId.trim().isNotEmpty) {
         final member = await requireMember(groupId, memberId);
         if (runningIds.contains(member.id)) {
-          _stopChain(groupId);
+          _stopLocalChain(chain);
           return GroupCancelOutcome(
             cancelled: true,
             memberId: member.id,
@@ -3184,7 +3771,7 @@ class GroupService {
           );
         }
         if (chain.participants.contains(member.id)) {
-          _stopChain(groupId);
+          _stopLocalChain(chain);
           return GroupCancelOutcome(
             cancelled: false,
             memberId: member.id,
@@ -3200,7 +3787,7 @@ class GroupService {
               '它不在反应链里，链继续运行',
         );
       }
-      _stopChain(groupId);
+      _stopLocalChain(chain);
       return GroupCancelOutcome(
         cancelled: runningId != null,
         memberId: runningId,

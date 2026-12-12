@@ -1,9 +1,31 @@
+import 'dart:async';
+
+import 'package:sqflite_common/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/message.dart';
 import 'database_service.dart';
 import 'group_task_store.dart';
 import 'send_receipt.dart';
+
+/// Lifetime of a Rust dispatch's public delivery. Private tool and thinking
+/// rows continue through their existing repositories.
+class GroupPublicationGuard {
+  const GroupPublicationGuard({
+    required this.groupId,
+    required this.memberId,
+    required this.prepare,
+    required this.validate,
+    required this.acknowledge,
+  });
+
+  static const zoneKey = #aliasGroupPublication;
+  final String groupId;
+  final String memberId;
+  final Future<bool> Function() prepare;
+  final Future<bool> Function(DatabaseExecutor txn) validate;
+  final Future<void> Function(int? publicSeq) acknowledge;
+}
 
 class MessageRepository {
   static const _uuid = Uuid();
@@ -44,18 +66,35 @@ class MessageRepository {
     // rowid (monotonic per insert, unique even under same-millisecond inserts)
     // so compaction tree spans are stable. Two-step: insert (seq NULL) then
     // set seq = rowid.
-    final rowId = await db.transaction((txn) async {
-      final seq = await txn.insert('messages', msg.toRow());
-      await txn.update('messages', {'seq': seq},
-          where: 'id = ?', whereArgs: [msg.id]);
-      await receipt?.accept(txn, userSeq: seq);
-      final task = GroupTaskStore.current;
-      if (task != null && task.groupId == sessionId && author != null &&
-          role == 'assistant' && visibility == Message.visibilityPublic) {
-        await task.linkPublicMessage(txn, seq);
-      }
-      return seq;
-    });
+    final groupPublic = author != null && role == 'assistant' &&
+        visibility == Message.visibilityPublic;
+    final guard = groupPublic
+        ? Zone.current[GroupPublicationGuard.zoneKey] as GroupPublicationGuard?
+        : null;
+    if (guard != null && (guard.groupId != sessionId || guard.memberId != author ||
+        !await guard.prepare())) {
+      throw StateError('Group publication lease is no longer current');
+    }
+    int? committedSeq;
+    try {
+      committedSeq = await db.transaction((txn) async {
+        if (guard != null && !await guard.validate(txn)) {
+          throw StateError('Group publication member or settings changed');
+        }
+        final seq = await txn.insert('messages', msg.toRow());
+        await txn.update('messages', {'seq': seq},
+            where: 'id = ?', whereArgs: [msg.id]);
+        await receipt?.accept(txn, userSeq: seq);
+        final task = GroupTaskStore.current;
+        if (task != null && task.groupId == sessionId && groupPublic) {
+          await task.linkPublicMessage(txn, seq);
+        }
+        return seq;
+      });
+    } finally {
+      await guard?.acknowledge(committedSeq);
+    }
+    final rowId = committedSeq;
     final inserted = Message(
       id: msg.id,
       seq: rowId,
