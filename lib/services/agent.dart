@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../core/model_stall_watch.dart';
+import '../core/host_compaction.dart';
 import '../core/host_execution.dart';
 import '../models/agent_type_config.dart';
 import '../models/compaction_status.dart';
@@ -26,6 +27,7 @@ import 'image_generation_tool.dart';
 import 'prompt_library_tools.dart';
 import 'compaction/compaction_plan.dart';
 import 'compaction/guard_anchors.dart';
+import 'compaction/host_plan.dart';
 import 'compaction/request_budget.dart';
 import 'compaction/model_summary_provider.dart';
 import 'compaction/seam_selector.dart';
@@ -342,6 +344,12 @@ typedef _FoldEntry = ({
   SummaryPerspective? perspective, bool structuredCost,
 });
 
+/// Preserve publication identity across budget checks, tool turns and retries.
+class _PublishedPiece extends ProjectionPiece {
+  const _PublishedPiece({required super.segment, required super.summary, required this.nodeId});
+  final int nodeId;
+}
+
 /// 一个真正执行模型—工具循环的 Agent 实例。
 ///
 /// 它持有：上下文句柄、创建时冻结的 [ResolvedAgentConfig]、私有 provider 执行依赖、
@@ -460,6 +468,7 @@ class Agent implements AgentRunner {
   int _requestEpoch = 0;
   int _cancelledEpoch = -1;
   HostGatewayTurn? _hostGateway;
+  HostExecution? _roundHost;
   final bool allowRustSingleChat;
   Completer<void>? _toolCancellation;
 
@@ -753,6 +762,7 @@ class Agent implements AgentRunner {
     _foldGen++;
     _foldIdleTimer?.cancel();
     _foldIdleTimer = null;
+    CompactionModelRequest.cancel(handle);
     sidecar.cancelRequest(handle);
     if (_streaming) _endStreaming();
   }
@@ -771,6 +781,7 @@ class Agent implements AgentRunner {
     _cancelledEpoch = _requestEpoch;
     _toolExecutor.imageTool?.cancel();
     try {
+      CompactionModelRequest.cancel(handle);
       sidecar.cancelRequest(handle);
     } catch (_) {}
     await waitForRounds();
@@ -875,12 +886,14 @@ class Agent implements AgentRunner {
     // 自己的句柄，排期中的空闲定时器也清掉。
     if (_foldInFlight || _foldIdleTimer != null) {
       _foldGen++;
+      CompactionModelRequest.cancel(handle);
       sidecar.cancelRequest(handle);
       _foldIdleTimer?.cancel();
       _foldIdleTimer = null;
     }
     _sendInFlight = true;
     final host = HostExecution.active;
+    _roundHost = host;
     if (allowRustSingleChat && member == null && host != null) {
       _hostGateway = HostGatewayTurn(host, toolParallelMax);
     }
@@ -896,6 +909,7 @@ class Agent implements AgentRunner {
           await _hostGateway?.close();
         } finally {
           _hostGateway = null;
+          _roundHost = null;
           _toolCancellation = null;
           _sendInFlight = false;
         }
@@ -1305,16 +1319,18 @@ class Agent implements AgentRunner {
   // 模型调用与工具循环（原 `lib/main.dart` 的 `_callModel`）
   // ---------------------------------------------------------------------------
 
-  Future<List<ProjectionPiece>> _requestTimeline(
-      List<Message> history, int epoch, {required bool generate}) async {
+  Future<({CompactionPlan plan, int coveredThrough})> _planTimeline(
+      List<Message> history, {required bool generate, required bool background,
+      required bool Function() isAborted}) async {
     final loaded = await _loadClosedSegments(history);
     final chooser = generate
         ? await _prepareSeamChooser(history, loaded.projected,
             coverageFloorSeq: loaded.coveredThrough,
-            isAborted: () => !_isActive(epoch) || _retiring)
+            background: background, isAborted: isAborted)
         : null;
-    final tree = CompactionEngine.buildTree(
+    final plan = await HostPlan.buildTree(
       history: history,
+      generate: generate,
       maxContextTokens: config.maxContextTokens,
       closed: loaded.projected,
       coverageFloorSeq: loaded.coveredThrough,
@@ -1322,11 +1338,19 @@ class Agent implements AgentRunner {
       seamChooser: chooser,
       thresholdPercent: config.compactionThresholdPercent,
     );
-    final plan = generate ? tree : CompactionEngine.projectionWithoutNewSummaries(tree);
+    return (plan: plan, coveredThrough: loaded.coveredThrough);
+  }
+
+  Future<List<ProjectionPiece>> _requestTimeline(
+      List<Message> history, int epoch, {required bool generate}) async {
+    bool isAborted() => !_isActive(epoch) || _retiring ||
+        !identical(_roundHost, HostExecution.active);
+    final plan = (await _planTimeline(history,
+        generate: generate, background: false, isAborted: isAborted)).plan;
     if (plan.shouldCompact) {
       try {
         final resolved = await _resolveSummaries(plan, history: history,
-            generate: generate, isAborted: () => !_isActive(epoch) || _retiring);
+            generate: generate, isAborted: isAborted);
         return resolved.timeline;
       } catch (error) {
         if (!_isActive(epoch)) rethrow;
@@ -1612,20 +1636,21 @@ class Agent implements AgentRunner {
 
       // Keep the last legal candidate intact while comparing recovery options.
       // Each estimate describes the exact guarded blocks the gateway would receive.
-      ({
+      Future<({
         RequestBudget budget,
+        ({bool needed, int omitIndex}) recovery,
         List<Map<String, dynamic>> messages,
         List<Map<String, dynamic>> tail,
         List<Map<String, dynamic>> prefix,
         List<ProjectionPiece> timeline,
-      }) assemble(List<ProjectionPiece> timeline, List<Map<String, dynamic>> head,
-          List<Map<String, dynamic>> liveTail) {
+      })> assemble(List<ProjectionPiece> timeline, List<Map<String, dynamic>> head,
+          List<Map<String, dynamic>> liveTail) async {
         final guarded = _guardPoisonedAssistantTail(
           apiMessages: [...head, ...liveTail],
           sourceMessages: messages,
           thinkingEnabled: thinkingMode != 'disabled',
         );
-        final request = RequestBudget.estimate(
+        final request = await RequestBudget.estimateAsync(
           contextWindow: maxContextTokens,
           thinkingMode: thinkingMode,
           systemPrompt: systemPrompt,
@@ -1637,38 +1662,44 @@ class Agent implements AgentRunner {
             return total + summary.requestTokenAdjustment;
           }),
         );
-        return (budget: request, messages: guarded, tail: liveTail,
+        final recovery = await HostCompaction.recovery(
+          budget: request, rejectedInput: providerRejection?.inputTokens,
+          levels: [for (final piece in timeline)
+            if (piece.summary == null) 0 else piece.segment.level],
+        );
+        return (budget: request, recovery: recovery, messages: guarded, tail: liveTail,
             prefix: head, timeline: timeline);
       }
 
-      final initial = assemble(projectionTimeline, prefix, tail);
+      final initial = await assemble(projectionTimeline, prefix, tail);
       var candidate = initial;
       final rejection = providerRejection;
-      bool needsRecovery(RequestBudget request) => !request.fits ||
-          (rejection != null && request.inputTokens >= rejection.inputTokens);
       final fixedOverheadTokens = initial.budget.systemTokens + initial.budget.toolTokens;
       if (fixedOverheadTokens + initial.budget.reservedOutputTokens <= maxContextTokens) {
-        if (!foldAttempted && (needsRecovery(initial.budget) || CompactionEngine.exceedsWaitBound(
+        if (!foldAttempted && (initial.recovery.needed || await HostPlan.exceedsWaitBound(
             projectedTokens: initial.budget.inputTokens, maxContextTokens: maxContextTokens,
             waitPercent: config.compactionWaitThresholdPercent))) {
           foldAttempted = true;
           final folded = await _requestTimeline(messages, epoch, generate: true);
           projectionTimeline = folded;
           prefix = _buildCompactionProjection(folded);
-          candidate = assemble(folded, prefix, tail);
+          candidate = await assemble(folded, prefix, tail);
         }
-        if (needsRecovery(candidate.budget) && tail.isNotEmpty) {
-          final preview = assemble(candidate.timeline, candidate.prefix, _elideLiveToolResults(tail));
+        if (candidate.recovery.needed && tail.isNotEmpty) {
+          final preview = await assemble(candidate.timeline, candidate.prefix, _elideLiveToolResults(tail));
           if (preview.budget.inputTokens < candidate.budget.inputTokens) candidate = preview;
         }
-        while (needsRecovery(candidate.budget)) {
-          final oldest = candidate.timeline.indexWhere((piece) =>
-              piece.summary != null && piece.segment.level == 2);
+        while (candidate.recovery.needed) {
+          final oldest = candidate.recovery.omitIndex;
           if (oldest < 0) break;
+          final piece = candidate.timeline[oldest];
+          if (piece.summary == null || piece.segment.level != 2) {
+            throw StateError('Invalid summary omission');
+          }
           final kept = List.of(candidate.timeline)..removeAt(oldest);
-          candidate = assemble(kept, _buildCompactionProjection(kept), candidate.tail);
+          candidate = await assemble(kept, _buildCompactionProjection(kept), candidate.tail);
         }
-        if (needsRecovery(candidate.budget) && !needsRecovery(initial.budget)) {
+        if (candidate.recovery.needed && !initial.recovery.needed) {
           candidate = initial;
           projectionTimeline = initial.timeline;
           prefix = initial.prefix;
@@ -1679,7 +1710,7 @@ class Agent implements AgentRunner {
       if (!_isActive(epoch)) return _cancelledRun();
       debugPrint('[AliasAgent] request budget model=${config.model} '
           'toolTurn=$turn ${request.diagnostic}');
-      if (needsRecovery(request)) {
+      if (candidate.recovery.needed) {
         return failRequest(rejection?.reason ?? '上下文容量不足：'
             '输入 ${request.inputTokens}（系统与工具定义 $fixedOverheadTokens），'
             '输出预留 ${request.reservedOutputTokens}，窗口 $maxContextTokens，'
@@ -1689,6 +1720,19 @@ class Agent implements AgentRunner {
       if (rejection != null && rejection.system == systemPrompt &&
           rejection.messages == messagesJson) {
         return failRequest(rejection.reason);
+      }
+      // The provider may have yielded after selecting the projection. Never
+      // dispatch a summary that was invalidated while measuring this request.
+      final published = candidate.timeline.whereType<_PublishedPiece>();
+      if (HostCompaction.active && published.isNotEmpty) {
+        final live = await _liveSummaryIds();
+        if (published.any((piece) => !live.contains(piece.nodeId))) {
+          return failRequest('发送前摘要已失效，请重新发起请求');
+        }
+      }
+      if (!_isActive(epoch)) return _cancelledRun();
+      if (!identical(_roundHost, HostExecution.active)) {
+        return failRequest('模型执行宿主已切换');
       }
       final breakdown = ContextBreakdown.fromTimeline(
         timeline: candidate.timeline,
@@ -2240,28 +2284,17 @@ class Agent implements AgentRunner {
     if (_foldInFlight || _disposed || _retiring) return;
     _foldInFlight = true;
     final myGen = _foldGen;
+    final host = HostExecution.active;
+    bool isAborted() => _foldGen != myGen || !identical(host, HostExecution.active);
     try {
       final messages = member == null
           ? await messageRepo.queryBySession(sessionId)
           : await _memberViewForRound();
       if (messages.isEmpty) return;
-      final loaded = await _loadClosedSegments(messages);
-      final topClosedMax =
-          loaded.coveredThrough < 0 ? 0 : loaded.coveredThrough;
-      final seamChooser = await _prepareSeamChooser(
-          messages, loaded.projected,
-          coverageFloorSeq: loaded.coveredThrough,
-          isAborted: () => _foldGen != myGen,
-          background: true);
-      final plan = CompactionEngine.buildTree(
-        history: messages,
-        maxContextTokens: config.maxContextTokens,
-        closed: loaded.projected,
-        coverageFloorSeq: loaded.coveredThrough,
-        rebuildSeqs: loaded.rebuildSeqs,
-        seamChooser: seamChooser,
-        thresholdPercent: config.compactionThresholdPercent,
-      );
+      final planned = await _planTimeline(messages,
+          generate: true, background: true, isAborted: isAborted);
+      final topClosedMax = planned.coveredThrough < 0 ? 0 : planned.coveredThrough;
+      final plan = planned.plan;
       if (!plan.shouldCompact) {
         debugPrint('[AliasAgent] background fold: nothing to fold — the '
             'accumulated content has not passed the threshold yet '
@@ -2271,7 +2304,7 @@ class Agent implements AgentRunner {
       final resolved = await _resolveSummaries(
         plan,
         history: messages,
-        isAborted: () => _foldGen != myGen,
+        isAborted: isAborted,
         background: true,
       );
       debugPrint('[AliasAgent] background fold: folded '
@@ -2295,73 +2328,21 @@ class Agent implements AgentRunner {
           memberId: _memberScope);
       final candidates = nodes
           .where((n) =>
-              n.level >= 1 && n.summaryJson != null && n.coveredMinSeq > 0)
+              n.memberId == _memberScope && n.level >= 1 &&
+              n.summaryJson != null && n.coveredMinSeq > 0)
           .toList();
       if (candidates.isEmpty) {
         return empty;
       }
-      final coveredThrough =
-          candidates.map((n) => n.coveredMaxSeq).reduce((a, b) => a > b ? a : b);
-      final t = CompactionEngine.thresholdTokens(
-          config.maxContextTokens, config.compactionThresholdPercent);
-      final distances = CompactionEngine.distancesFromNewest(history);
-      final sorted = List.of(candidates)
-        ..sort((a, b) {
-          final c = a.coveredMinSeq - b.coveredMinSeq;
-          if (c != 0) return c;
-          final d = b.coveredMaxSeq - a.coveredMaxSeq;
-          if (d != 0) return d;
-          return b.level - a.level;
-        });
       final stale = await summaryNodeRepo.unverifiedBySession(sessionId, memberId: _memberScope);
-      final rebuildSeqs = <int>{};
-      final projectedSeqs = <int>{};
-      int coveredByLevel2Through = -1;
-      final picked = <ClosedSummary>[];
-      var lastMax = 0;
-      for (final n in sorted) {
-        if (n.coveredMinSeq <= lastMax) continue;
-        final span = CompactionEngine.spanIndices(
-            history, n.coveredMinSeq, n.coveredMaxSeq);
-        final farEnough = span != null &&
-            CompactionEngine.substitutesSpan(
-              distanceAtOldest: distances[span.oldest],
-              distanceAtNewest: distances[span.newest],
-              level: n.level,
-              t: t,
-            );
-        if (span == null) continue;
-        if (n.level == 2) coveredByLevel2Through = n.coveredMaxSeq;
-        if (!farEnough && n.level >= 2) continue;
-        for (var i = span.oldest; i <= span.newest; i++) {
-          if (history[i].seq case final int seq) projectedSeqs.add(seq);
-        }
-        picked.add(ClosedSummary(
-          level: n.level,
-          coveredMinSeq: n.coveredMinSeq,
-          coveredMaxSeq: n.coveredMaxSeq,
-          tokenCost: n.tokenCost ?? 0,
-          coveredByLevel2: n.coveredMaxSeq <= coveredByLevel2Through,
-        ));
-        lastMax = n.coveredMaxSeq;
-      }
-      // Only stale spans inside the previously closed prefix need separate
-      // repair. The normal tail planner already visits everything after it.
-      for (final node in stale) {
-        if (node.coveredMinSeq > coveredThrough) continue;
-        final span = CompactionEngine.spanIndices(history,
-            node.coveredMinSeq, node.coveredMaxSeq);
-        if (span == null) continue;
-        for (var i = span.oldest; i <= span.newest; i++) {
-          if (history[i].seq case final int seq when !projectedSeqs.contains(seq)) {
-            rebuildSeqs.add(seq);
-          }
-        }
-      }
-      return (projected: picked, coveredThrough: coveredThrough,
-          rebuildSeqs: rebuildSeqs);
+      return await HostPlan.closed(
+        history: history, candidates: candidates, stale: stale,
+        maxContextTokens: config.maxContextTokens,
+        thresholdPercent: config.compactionThresholdPercent,
+      );
     } catch (e) {
       debugPrint('[AliasAgent] closed segments load failed: $e');
+      if (HostCompaction.active) rethrow;
       return empty;
     }
   }
@@ -2372,7 +2353,7 @@ class Agent implements AgentRunner {
       bool Function()? isAborted,
       bool background = false}) async {
     if (seamSelector == null) return null;
-    final seamInputs = CompactionEngine.resolveFoldSeamInputs(
+    final seamInputs = await HostPlan.resolveFoldSeamInputs(
         history: history,
         maxContextTokens: config.maxContextTokens,
         closed: closed,
@@ -2394,6 +2375,7 @@ class Agent implements AgentRunner {
     try {
       await seamSel.ensureWithinWindow(
           contextWindow: config.maxContextTokens,
+          isAborted: isAborted,
           far: seamInputs.far, k: seamInputs.k, config: template,
           sessionId: handle);
       return (far, k) => seamSel.memoizedSeams(far: far, k: k) ?? const [];
@@ -2408,19 +2390,22 @@ class Agent implements AgentRunner {
   _FoldEntry _rawFoldEntry(List<Message> messages) => (
         seg: CompactionSegment(messages: messages, summary: true, verbatimAtLevel: true),
         text: '',
-        tokens: CompactionEngine.rawTokens(messages),
+        tokens: ContextEstimator.estimateConversation(messages),
         nodeId: null,
         perspective: null,
         structuredCost: false,
       );
 
-  _FoldEntry _storedFoldEntry(CompactionSegment segment, SummaryNode node) {
+  Future<_FoldEntry> _storedFoldEntry(CompactionSegment segment, SummaryNode node) async {
+    if (node.sessionId != sessionId || node.memberId != _memberScope) {
+      throw StateError('Summary outside the current member scope');
+    }
     final json = node.summaryJson!;
     final body = _storedSummaryBody(json);
     final text = body.text;
     final memberId = _memberScope;
-    final perspective = memberId == null || memberId != node.memberId
-        ? null : SummaryPerspective.restore(text, memberId, body.metadata);
+    final perspective = memberId == null
+        ? null : await SummaryPerspective.restoreAsync(text, memberId, body.metadata);
     return (seg: segment, text: text, nodeId: node.id, perspective: perspective,
         structuredCost: memberId != null && (body.metadata != null || node.summaryPromptVersion == 2),
         tokens: restoredSummaryTokenCost(summaryJson: json, text: text,
@@ -2429,28 +2414,42 @@ class Agent implements AgentRunner {
 
   Future<_FoldEntry> _publishSummary(CompactionSegment segment, String text, int tokens,
       bool Function()? isAborted, List<int> dependencyIds, {SummaryPerspective? perspective}) async {
-    if (isAborted?.call() ?? false) {
+    bool isCurrent() => !(isAborted?.call() ?? false);
+    if (!isCurrent()) {
       throw const _BackgroundFoldCancelled('fold preempted before publication');
     }
     if (!summaryStoreOpen || segment.messages.any((m) => m.seq == null)) {
+      // Only the legacy in-memory fixture can use an unpublished result.
+      if (HostCompaction.active) {
+        throw StateError('Cannot publish a summary without persisted sources');
+      }
       return (seg: segment, text: text, tokens: tokens, nodeId: null,
           perspective: perspective, structuredCost: perspective != null);
     }
-    final node = await summaryNodeRepo.publish(
+    final node = await HostCompaction.publish<SummaryNode>(
       sessionId: sessionId, memberId: _memberScope, level: segment.level,
-      sources: segment.messages, tokenCost: tokens, model: config.model,
-      dependencyIds: dependencyIds,
-      summaryPromptVersion: perspective == null ? 1 : 2,
-      isCurrent: () => !(isAborted?.call() ?? false),
-      summaryJson: jsonEncode({
-        'role': 'user',
-        kSummaryTokenCostIncludesLocalNote: true,
-        if (perspective != null) 'perspective': perspective.toJson(),
-        'content': [
-          {'type': 'text', 'text': text},
-        ],
-      }),
+      seqs: [for (final source in segment.messages) source.seq!],
+      dependencyIds: dependencyIds, tokens: tokens, text: text,
+      isCurrent: isCurrent, nodeId: (stored) => stored.id,
+      commit: () => summaryNodeRepo.publish(
+        sessionId: sessionId, memberId: _memberScope, level: segment.level,
+        sources: segment.messages, tokenCost: tokens, model: config.model,
+        dependencyIds: dependencyIds,
+        summaryPromptVersion: perspective == null ? 1 : 2,
+        isCurrent: isCurrent,
+        summaryJson: jsonEncode({
+          'role': 'user',
+          kSummaryTokenCostIncludesLocalNote: true,
+          if (perspective != null) 'perspective': perspective.toJson(),
+          'content': [
+            {'type': 'text', 'text': text},
+          ],
+        }),
+      ),
     );
+    if (!isCurrent()) {
+      throw const _BackgroundFoldCancelled('fold preempted during publication');
+    }
     return _storedFoldEntry(segment, node);
   }
 
@@ -2505,7 +2504,7 @@ class Agent implements AgentRunner {
               sessionId, lo, hi, level: seg.level, memberId: _memberScope);
         }
         if (node != null && node.summaryJson != null) {
-          final cached = _storedFoldEntry(seg, node);
+          final cached = await _storedFoldEntry(seg, node);
           if (cached.text.isNotEmpty) {
             entries.add(cached);
             continue;
@@ -2513,7 +2512,8 @@ class Agent implements AgentRunner {
         }
         // A planned cache hit can go stale while the foreground is preparing
         // its request. Preserve this segment until the next fold can rebuild it.
-        if (!generate || seg.isClosed) {
+        if (!generate || seg.isClosed ||
+            (HostCompaction.active && (!dbOpen || seg.messages.any((m) => m.seq == null)))) {
           entries.add(raw);
           continue;
         }
@@ -2528,7 +2528,7 @@ class Agent implements AgentRunner {
             perspectiveMemberId: memberId, perspectiveName: snapshotName,
             systemPromptSuffix: member == null ? null : kGroupSummaryPromptSuffix,
             reference: references);
-        if (CompactionEngine.summarySideWins(raw.tokens, summary.tokens)) {
+        if (await HostCompaction.summaryWins(raw.tokens, summary.tokens)) {
           entries.add(await _publishSummary(seg, summary.text, summary.tokens, isAborted,
               [for (final ref in summary.usedReferences ?? references) ref.nodeId!],
               perspective: summary.perspective));
@@ -2543,9 +2543,8 @@ class Agent implements AgentRunner {
       }
     }
 
-    final T = CompactionEngine.thresholdTokens(
-        config.maxContextTokens, config.compactionThresholdPercent);
-    final distances = CompactionEngine.distancesFromNewest(history);
+    final bands = await HostPlan.bands(
+        history, config.maxContextTokens, config.compactionThresholdPercent);
     final posOf = {for (var i = 0; i < history.length; i++) history[i]: i};
     final spanCache =
         Map<CompactionSegment, ({int oldest, int newest})?>.identity();
@@ -2561,20 +2560,13 @@ class Agent implements AgentRunner {
     bool sentAsSummary(_FoldEntry e) {
       final span = spanOf(e.seg);
       if (span == null) return false;
-      return CompactionEngine.substitutesSpan(
-        distanceAtOldest: distances[span.oldest],
-        distanceAtNewest: distances[span.newest],
-        level: e.seg.level,
-        t: T,
-      );
+      return e.seg.level >= 2 ? bands.level2[span.newest] : bands.level1[span.oldest];
     }
 
     var table = List.of(entries);
     final attempted = <CompactionSegment>{};
-    bool eligible(_FoldEntry entry) =>
-        entry.seg.rollable && !attempted.contains(entry.seg);
     Future<bool> stillPublished(_FoldEntry entry) async {
-      if (entry.nodeId == null) return true;
+      if (entry.nodeId == null) return !HostCompaction.active;
       final messages = entry.seg.messages;
       final current = await summaryNodeRepo.findCovering(sessionId,
           messages.first.seq!, messages.last.seq!, level: entry.seg.level,
@@ -2587,32 +2579,15 @@ class Agent implements AgentRunner {
         throw const _BackgroundFoldCancelled(
             'background fold aborted during coarsen');
       }
-      var candStart = -1;
-      var candCount = 0;
-      var candGroup = <_FoldEntry>[];
-      var i = 0;
-      while (i < table.length) {
-        if (!eligible(table[i])) {
-          i++;
-          continue;
-        }
-        final runStart = i++;
-        while (i < table.length && eligible(table[i])) {
-          final prev = spanOf(table[i - 1].seg);
-          final next = spanOf(table[i].seg);
-          if (prev == null || next == null || prev.newest + 1 != next.oldest) break;
-          i++;
-        }
-        final tokens = [for (var k = runStart; k < i; k++) table[k].tokens];
-        final count = CompactionEngine.l2GroupCount(tokens, T);
-        if (count > 0) {
-          candStart = runStart;
-          candCount = count;
-          candGroup = table.sublist(runStart, runStart + count);
-          break;
-        }
-      }
-      if (candStart < 0) break;
+      final group = await HostPlan.l2Group([
+        for (final e in table)
+          (segment: e.seg, tokens: e.tokens, span: spanOf(e.seg),
+           attempted: attempted.contains(e.seg)),
+      ], bands.threshold);
+      if (group == null) break;
+      final candStart = group.start;
+      final candCount = group.count;
+      final candGroup = table.sublist(candStart, candStart + candCount);
       var changed = false;
       for (var k = 0; k < candCount; k++) {
         final child = candGroup[k];
@@ -2642,17 +2617,17 @@ class Agent implements AgentRunner {
               contextWindow: config.maxContextTokens, isAborted: isAborted,
               parts: [for (final child in candGroup)
                 if (memberId == null) child.text else jsonEncode({
-                  'text': child.text, 'parts': child.perspective!.typedParts,
+                  'text': child.text, 'parts': await child.perspective!.typedPartsAsync(),
                 })],
               perspectiveMemberId: memberId, perspectiveName: snapshotName,
               config: template, sessionId: handle);
         }
         final dependencies = [for (final child in candGroup) if (child.nodeId case final int id) id];
-        if (result != null && CompactionEngine.summarySideWins(groupSum, result.tokens)) {
+        if (await HostCompaction.summaryWins(groupSum, result?.tokens) && result != null) {
           l2Entry = await _publishSummary(l2seg, result.text, result.tokens,
               isAborted, dependencies, perspective: result.perspective);
         } else {
-          final joined = memberId == null ? null : SummaryPerspective.concatenate(memberId,
+          final joined = memberId == null ? null : await SummaryPerspective.concatenateAsync(memberId,
               [for (final e in candGroup) (text: e.text, perspective: e.perspective)]);
           l2Entry = await _publishSummary(l2seg,
               joined?.text ?? candGroup.map((e) => e.text).join('\n\n'),
@@ -2685,11 +2660,8 @@ class Agent implements AgentRunner {
 
     // Model calls yield between segments. Select the final projection against
     // one fresh set of published IDs, including the children of a rejected L2.
-    final liveIds = <int>{};
-    if (table.any((entry) => entry.nodeId != null)) {
-      final nodes = await summaryNodeRepo.queryBySession(sessionId, memberId: _memberScope);
-      liveIds.addAll(nodes.map((node) => node.id));
-    }
+    final liveIds = table.any((entry) => entry.nodeId != null)
+        ? await _liveSummaryIds() : const <int>{};
     for (final entry in table) {
       final e = entry.nodeId != null && !liveIds.contains(entry.nodeId)
           ? _rawFoldEntry(entry.seg.messages)
@@ -2697,13 +2669,15 @@ class Agent implements AgentRunner {
       if (e.seg.messages.isEmpty) continue;
       final at = startPos(e.seg.messages);
       if (!e.seg.verbatimAtLevel && sentAsSummary(e)) {
-        final actionText = e.perspective?.actionText ?? e.text;
+        final actionText = await e.perspective?.actionTextAsync() ?? e.text;
         final summary = SummaryResult(text: actionText,
             tokens: e.structuredCost ? ContextEstimator.estimateTokens(actionText) : e.tokens);
         finalSummaries.add(summary);
         pieces.add((
           at: at,
-          piece: ProjectionPiece(segment: e.seg, summary: summary),
+          piece: e.nodeId == null
+              ? ProjectionPiece(segment: e.seg, summary: summary)
+              : _PublishedPiece(segment: e.seg, summary: summary, nodeId: e.nodeId!),
         ));
       } else {
         pieces.add((
@@ -2741,12 +2715,19 @@ class Agent implements AgentRunner {
     return (timeline: orderedTimeline, summaries: finalSummaries);
   }
 
+  Future<Set<int>> _liveSummaryIds() async {
+    final nodes = await summaryNodeRepo.queryBySession(sessionId, memberId: _memberScope);
+    return {for (final n in nodes)
+      if (n.sessionId == sessionId && n.memberId == _memberScope) n.id};
+  }
+
   Future<List<SummaryReference>> _referencesForBatch(
       List<SummaryReference> candidates, int oldest) async {
     // A previous model call may have yielded long enough for an edit or a
     // rebuild. Recheck the selected IDs before placing their text on the wire.
     while (candidates.isNotEmpty) {
-      final selected = selectSummaryReferences(persisted: candidates, batchOldestSeq: oldest);
+      final indexes = await HostCompaction.referenceIndexes(candidates, oldest);
+      final selected = [for (final index in indexes) candidates[index]];
       final stale = <SummaryReference>[];
       for (final ref in selected) {
         final node = await summaryNodeRepo.findCovering(sessionId,

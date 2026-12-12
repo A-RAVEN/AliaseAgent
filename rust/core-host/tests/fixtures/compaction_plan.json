@@ -1,0 +1,67 @@
+{
+  "budget": {
+    "args": {
+      "contextWindow": 8193,
+      "thinkingMode": "summary",
+      "systemUnits": 6,
+      "toolUnits": 44,
+      "messageUnits": 361,
+      "imageCount": 2,
+      "imageTokensPerImage": 1024,
+      "effectiveDefaultMaxTokens": null,
+      "measuredSummaryAdjustment": -7
+    },
+    "result": {
+      "systemTokens": 2,
+      "toolTokens": 11,
+      "messageTokens": 84,
+      "imageCount": 2,
+      "imageTokens": 2048,
+      "reservedOutputTokens": 410,
+      "outputSource": "estimatedDefault",
+      "inputTokens": 2145,
+      "excessTokens": 0,
+      "fits": true
+    }
+  },
+  "tree": {
+    "args": {
+      "history": [
+        {"seq":1, "raw":6, "role":"user", "tools":false},
+        {"seq":3, "raw":6, "role":"user", "tools":false},
+        {"seq":5, "raw":6, "role":"user", "tools":false},
+        {"seq":7, "raw":6, "role":"user", "tools":false},
+        {"seq":8, "raw":14, "role":"assistant", "tools":true},
+        {"seq":9, "raw":6, "role":"user", "tools":false},
+        {"seq":11, "raw":6, "role":"user", "tools":false},
+        {"seq":13, "raw":6, "role":"user", "tools":false},
+        {"seq":14, "raw":6, "role":"user", "tools":false},
+        {"seq":15, "raw":6, "role":"user", "tools":false}
+      ],
+      "window":40,
+      "percent":null,
+      "closed":[{"lo":1,"hi":3,"cost":3,"level":1}],
+      "floor":3,
+      "generate":true,
+      "rebuild":[]
+    },
+    "result": {
+      "segments": [
+        {"start":0,"end":2,"summary":true,"reuse":0},
+        {"start":2,"end":5,"summary":true,"reuse":null},
+        {"start":5,"end":7,"summary":true,"reuse":null},
+        {"start":7,"end":9,"summary":true,"reuse":null},
+        {"start":9,"end":10,"summary":false,"reuse":null}
+      ],
+      "projectedTokens":59,
+      "shouldCompact":true,
+      "choices":[{"start":2,"end":9,"k":3}]
+    }
+  },
+  "seam": {"far":{"start":2,"end":9,"k":3}},
+  "bands": {
+    "threshold":10,
+    "level1":[true,true,true,true,true,true,true,true,false,false],
+    "level2":[true,true,true,true,true,true,false,false,false,false]
+  }
+}

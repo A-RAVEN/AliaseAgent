@@ -1,0 +1,12 @@
+{
+  "groupId": "195b442d-f562-422d-aa9a-a379598cee6d",
+  "clientSendId": "ba82fe03-c846-4783-9ae8-5d284ee21095",
+  "port": 64903,
+  "dataRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\stage4-compaction-j74DBl\\data",
+  "launchId": "0089166D4B61DF72F5402B7D3DF8D51BCA78BC452B235416",
+  "windowPid": 82864,
+  "hostPid": 82436,
+  "workerPid": 55528,
+  "manifestSha256": "4292ea5a810b2624a503672901f7e6592aa3431621de4dc1a237b44ceecac851",
+  "imageSha256": "B69F39A89B10F6FB86D16EF25CEE75450DB4BF6023CBD80A67AF2189C8246093"
+}

@@ -1,0 +1,429 @@
+{
+  "input": [
+    {
+      "idx": 0,
+      "textHash": "877ae967e9e5b4fd85ec822b3928146815d95b9df16c633bd3ee260a3486b1ef",
+      "triggerSeq": 1,
+      "completed": true
+    },
+    {
+      "idx": 1,
+      "textHash": "f80096ad6b8e2ebf92f682c63093e8203c26c888eef03ec0df7d20a2e46343fc",
+      "triggerSeq": 3,
+      "completed": true
+    },
+    {
+      "idx": 0,
+      "textHash": "46cbdedf79599de09223e7b34af807808c721bf935f895e8a8ffa86f04392a8b",
+      "triggerSeq": 5,
+      "completed": true
+    },
+    {
+      "idx": 1,
+      "textHash": "93fd3b9d7b1f42f38f7d89d0b478ebb173c16b46f3ac0956c4eae044a7061640",
+      "triggerSeq": 7,
+      "completed": true
+    },
+    {
+      "idx": 0,
+      "textHash": "27c95b20ab21efe6abef931c1c1ca070777ed4ae2f34f07f761cdde10d3bfa8a",
+      "triggerSeq": 9,
+      "completed": true
+    },
+    {
+      "idx": 1,
+      "textHash": "b00ebc5afe5a99596dac4f635374107f3e22ef760a82ab3d5d0433973bdcace4",
+      "triggerSeq": 11,
+      "completed": true
+    },
+    {
+      "idx": 0,
+      "textHash": "8fcca8ff3ed6b76fef045f7e1b2e0e0e4b066ac56c3136528723e35f90c6d551",
+      "triggerSeq": 13,
+      "completed": true
+    },
+    {
+      "idx": 1,
+      "textHash": "9e8bffd0634c758c0c330ccf5207e38a0f2103e446418e29dfba6d1093e6aef4",
+      "triggerSeq": 15,
+      "completed": true
+    }
+  ],
+  "rows": [
+    {
+      "idx": 0,
+      "level": 1,
+      "lo": 1,
+      "hi": 2,
+      "cost": 116,
+      "self": true,
+      "bodySha256": "2baedcf485c24f623d071135a8c1dc33efb652593c2cbf65dccc23485c1545f6"
+    },
+    {
+      "idx": 0,
+      "level": 1,
+      "lo": 3,
+      "hi": 4,
+      "cost": 116,
+      "self": false,
+      "bodySha256": "a45e76d8397c217c48af32017be02b93c65329d94f06d1587ec08142031babe9"
+    },
+    {
+      "idx": 0,
+      "level": 1,
+      "lo": 5,
+      "hi": 6,
+      "cost": 116,
+      "self": true,
+      "bodySha256": "2baedcf485c24f623d071135a8c1dc33efb652593c2cbf65dccc23485c1545f6"
+    },
+    {
+      "idx": 0,
+      "level": 1,
+      "lo": 7,
+      "hi": 8,
+      "cost": 116,
+      "self": false,
+      "bodySha256": "a45e76d8397c217c48af32017be02b93c65329d94f06d1587ec08142031babe9"
+    },
+    {
+      "idx": 0,
+      "level": 1,
+      "lo": 9,
+      "hi": 10,
+      "cost": 116,
+      "self": true,
+      "bodySha256": "2baedcf485c24f623d071135a8c1dc33efb652593c2cbf65dccc23485c1545f6"
+    },
+    {
+      "idx": 0,
+      "level": 1,
+      "lo": 11,
+      "hi": 12,
+      "cost": 116,
+      "self": false,
+      "bodySha256": "a45e76d8397c217c48af32017be02b93c65329d94f06d1587ec08142031babe9"
+    },
+    {
+      "idx": 0,
+      "level": 2,
+      "lo": 1,
+      "hi": 4,
+      "cost": 74,
+      "self": true,
+      "bodySha256": "2baedcf485c24f623d071135a8c1dc33efb652593c2cbf65dccc23485c1545f6"
+    },
+    {
+      "idx": 0,
+      "level": 2,
+      "lo": 5,
+      "hi": 8,
+      "cost": 74,
+      "self": true,
+      "bodySha256": "2baedcf485c24f623d071135a8c1dc33efb652593c2cbf65dccc23485c1545f6"
+    },
+    {
+      "idx": 0,
+      "level": 2,
+      "lo": 9,
+      "hi": 12,
+      "cost": 74,
+      "self": true,
+      "bodySha256": "2baedcf485c24f623d071135a8c1dc33efb652593c2cbf65dccc23485c1545f6"
+    },
+    {
+      "idx": 1,
+      "level": 1,
+      "lo": 1,
+      "hi": 2,
+      "cost": 116,
+      "self": false,
+      "bodySha256": "a45e76d8397c217c48af32017be02b93c65329d94f06d1587ec08142031babe9"
+    },
+    {
+      "idx": 1,
+      "level": 1,
+      "lo": 3,
+      "hi": 4,
+      "cost": 116,
+      "self": true,
+      "bodySha256": "df65d108e3291b7834878a7c55b6b9d4b979b74c4a645d5cfcf1bfdefd22f709"
+    },
+    {
+      "idx": 1,
+      "level": 1,
+      "lo": 5,
+      "hi": 6,
+      "cost": 116,
+      "self": false,
+      "bodySha256": "a45e76d8397c217c48af32017be02b93c65329d94f06d1587ec08142031babe9"
+    },
+    {
+      "idx": 1,
+      "level": 1,
+      "lo": 7,
+      "hi": 8,
+      "cost": 116,
+      "self": true,
+      "bodySha256": "df65d108e3291b7834878a7c55b6b9d4b979b74c4a645d5cfcf1bfdefd22f709"
+    },
+    {
+      "idx": 1,
+      "level": 1,
+      "lo": 9,
+      "hi": 10,
+      "cost": 116,
+      "self": false,
+      "bodySha256": "a45e76d8397c217c48af32017be02b93c65329d94f06d1587ec08142031babe9"
+    },
+    {
+      "idx": 1,
+      "level": 1,
+      "lo": 11,
+      "hi": 12,
+      "cost": 116,
+      "self": true,
+      "bodySha256": "df65d108e3291b7834878a7c55b6b9d4b979b74c4a645d5cfcf1bfdefd22f709"
+    },
+    {
+      "idx": 1,
+      "level": 2,
+      "lo": 1,
+      "hi": 4,
+      "cost": 74,
+      "self": true,
+      "bodySha256": "df65d108e3291b7834878a7c55b6b9d4b979b74c4a645d5cfcf1bfdefd22f709"
+    },
+    {
+      "idx": 1,
+      "level": 2,
+      "lo": 5,
+      "hi": 8,
+      "cost": 74,
+      "self": true,
+      "bodySha256": "df65d108e3291b7834878a7c55b6b9d4b979b74c4a645d5cfcf1bfdefd22f709"
+    },
+    {
+      "idx": 1,
+      "level": 2,
+      "lo": 9,
+      "hi": 12,
+      "cost": 74,
+      "self": true,
+      "bodySha256": "df65d108e3291b7834878a7c55b6b9d4b979b74c4a645d5cfcf1bfdefd22f709"
+    }
+  ],
+  "sameSummaryTextAndCoverage": true,
+  "runs": [
+    {
+      "build": {
+        "manifestSha256": "80e26f12e50ca849245bd6977ea807c85dd77f5b4f753824213d94d9a1685d80",
+        "version": "1.4.0-rc.2"
+      },
+      "groupId": "0f6f9f0e-327c-4fca-802d-361669dfe883",
+      "members": [
+        "3541388d-5ba3-4643-9bf4-70ad31793387",
+        "4603b37e-c4fb-4257-b23f-ea3ba0c3ffda"
+      ],
+      "clientSendIds": [
+        "c7a65024-71cd-4538-bd92-e2d376145fc2",
+        "94f6e31b-2c12-4538-9be0-3e8d729ae7c6",
+        "b2bb3d2e-20b8-4502-8380-029ece9b36b7",
+        "db205ccf-72af-4640-aba6-ade17d427c14",
+        "f97a2285-4cb7-4281-8e45-98195b834328",
+        "ab794f16-957a-4123-96f6-0b58afd1ceb7",
+        "3d098099-d8eb-4dfc-b4fa-ae998dcd8b89",
+        "af8f1d11-4897-4511-b917-053a154bf54b"
+      ],
+      "launches": [
+        {
+          "build": {
+            "manifestSha256": "80e26f12e50ca849245bd6977ea807c85dd77f5b4f753824213d94d9a1685d80",
+            "version": "1.4.0-rc.2"
+          },
+          "port": 56907,
+          "pid": 7976,
+          "launchId": "8bd101ca-15d1-497c-b752-5df5cef90a3c",
+          "exit": 0,
+          "published": 0,
+          "portReleased": true
+        },
+        {
+          "build": {
+            "manifestSha256": "80e26f12e50ca849245bd6977ea807c85dd77f5b4f753824213d94d9a1685d80",
+            "version": "1.4.0-rc.2"
+          },
+          "port": 64329,
+          "pid": 90904,
+          "launchId": "8ce26b3a-62c1-4c2f-80ce-a557a24f1bd0",
+          "exit": 0,
+          "published": 0,
+          "portReleased": true
+        }
+      ],
+      "published": 0,
+      "actions": [
+        {
+          "type": "action",
+          "idx": 0,
+          "own": false,
+          "turn": 1
+        },
+        {
+          "type": "action",
+          "idx": 1,
+          "own": false,
+          "turn": 2
+        },
+        {
+          "type": "action",
+          "idx": 0,
+          "own": true,
+          "turn": 3
+        },
+        {
+          "type": "action",
+          "idx": 1,
+          "own": true,
+          "turn": 4
+        },
+        {
+          "type": "action",
+          "idx": 0,
+          "own": true,
+          "turn": 5
+        },
+        {
+          "type": "action",
+          "idx": 1,
+          "own": true,
+          "turn": 6
+        },
+        {
+          "type": "action",
+          "idx": 0,
+          "own": true,
+          "turn": 7
+        },
+        {
+          "type": "action",
+          "idx": 1,
+          "own": true,
+          "turn": 8
+        }
+      ],
+      "rollback": false
+    },
+    {
+      "build": {
+        "manifestSha256": "4292ea5a810b2624a503672901f7e6592aa3431621de4dc1a237b44ceecac851",
+        "version": "1.5.0-rc.1"
+      },
+      "groupId": "195b442d-f562-422d-aa9a-a379598cee6d",
+      "members": [
+        "88991cb7-e279-4987-9a67-13fc6c685ac1",
+        "2913e733-d8ed-434c-9a7e-626d46877e1a"
+      ],
+      "clientSendIds": [
+        "3aa2e1b9-be4d-40e7-96e5-361b6a58b469",
+        "9228c42d-cda3-4d46-b3c4-13c374a968c1",
+        "14a55b43-7b5c-447e-bbb1-84086950f22e",
+        "d712a579-99b0-43cd-9f42-4381887f3090",
+        "c2208b9f-d013-4e95-99e9-037ec4a85586",
+        "7d32c617-ad24-4ee0-b385-d4278aa25ee4",
+        "858bcccf-03b6-4b94-a4c6-cd117d3cb827",
+        "ba82fe03-c846-4783-9ae8-5d284ee21095"
+      ],
+      "launches": [
+        {
+          "build": {
+            "manifestSha256": "4292ea5a810b2624a503672901f7e6592aa3431621de4dc1a237b44ceecac851",
+            "version": "1.5.0-rc.1"
+          },
+          "port": 63528,
+          "pid": 61668,
+          "launchId": "75e3d8c2-0ad1-45e3-992a-df318062bf73",
+          "exit": 0,
+          "published": 16,
+          "portReleased": true
+        },
+        {
+          "build": {
+            "manifestSha256": "4292ea5a810b2624a503672901f7e6592aa3431621de4dc1a237b44ceecac851",
+            "version": "1.5.0-rc.1"
+          },
+          "port": 61158,
+          "pid": 86364,
+          "launchId": "9cdabb3e-b6ff-48ae-b367-450b7d702d07",
+          "exit": 0,
+          "published": 2,
+          "portReleased": true
+        },
+        {
+          "build": {
+            "manifestSha256": "80e26f12e50ca849245bd6977ea807c85dd77f5b4f753824213d94d9a1685d80",
+            "version": "1.4.0-rc.2"
+          },
+          "port": 56572,
+          "pid": 81676,
+          "launchId": "5ef4b208-df12-4c7b-b42b-705303084469",
+          "exit": 0,
+          "published": 0,
+          "portReleased": true
+        }
+      ],
+      "published": 18,
+      "actions": [
+        {
+          "type": "action",
+          "idx": 0,
+          "own": false,
+          "turn": 1
+        },
+        {
+          "type": "action",
+          "idx": 1,
+          "own": false,
+          "turn": 2
+        },
+        {
+          "type": "action",
+          "idx": 0,
+          "own": true,
+          "turn": 3
+        },
+        {
+          "type": "action",
+          "idx": 1,
+          "own": true,
+          "turn": 4
+        },
+        {
+          "type": "action",
+          "idx": 0,
+          "own": true,
+          "turn": 5
+        },
+        {
+          "type": "action",
+          "idx": 1,
+          "own": true,
+          "turn": 6
+        },
+        {
+          "type": "action",
+          "idx": 0,
+          "own": true,
+          "turn": 7
+        },
+        {
+          "type": "action",
+          "idx": 1,
+          "own": true,
+          "turn": 8
+        }
+      ],
+      "rollback": true
+    }
+  ]
+}

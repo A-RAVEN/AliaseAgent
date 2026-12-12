@@ -907,6 +907,11 @@ int ModelGateway::execute(
       cancelled = !impl_->done_dispatched;
       if (cancelled) {
         LOG_INFO("Request #" + std::to_string(rid) + " cancelled");
+      } else {
+        // The Rust completion callback intentionally stops the HTTP carrier
+        // after the SSE terminal. Do not classify that stop as a second error.
+        if (impl_->private_transport) trace_gateway_response(impl_, "carrier_closed_after_done");
+        res = CURLE_OK;
       }
       return;
     }

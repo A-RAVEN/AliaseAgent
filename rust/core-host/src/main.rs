@@ -1,6 +1,9 @@
 mod bridge;
 mod cli;
 mod codex_execution;
+mod compaction_execution;
+mod compaction_identity;
+mod compaction_plan;
 mod execution;
 mod group_execution;
 mod gateway;

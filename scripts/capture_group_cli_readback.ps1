@@ -7,8 +7,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $packageRoot = (Resolve-Path -LiteralPath $Package).Path
 $original = (Resolve-Path -LiteralPath $TestRoot).Path
-if ((Split-Path -Leaf $original) -notlike 'stage3-group-overlap-*') { throw 'Expected the isolated group acceptance root' }
-$record = Get-Content -LiteralPath (Join-Path $original 'stage3-checkpoint.json') -Raw | ConvertFrom-Json
+$checkpoint = switch -Wildcard (Split-Path -Leaf $original) {
+    'stage3-group-overlap-*' { 'stage3-checkpoint.json' }
+    'stage4-compaction-*' { 'stage4-checkpoint.json' }
+    default { throw 'Expected the isolated group acceptance root' }
+}
+$record = Get-Content -LiteralPath (Join-Path $original $checkpoint) -Raw | ConvertFrom-Json
+$turn = if ($checkpoint -eq 'stage4-checkpoint.json') { $record.turns.H } else { $record.turns.A }
+if (!$turn.clientSendId -or !$turn.triggerSeq) { throw 'Missing CLI receipt' }
 $manifest = Join-Path $packageRoot 'release-manifest.json'
 if (!$record.groupId -or (Get-FileHash -LiteralPath $manifest).Hash -ine $record.build.manifestSha256) {
     throw 'Group or release identity differs from the CLI run'
@@ -94,9 +100,9 @@ try {
         throw 'GUI core process tree differs from the package'
     }
     $ownedTree = $true
-    $task = Invoke-GroupCLI 'group.task.get' @{groupId=$record.groupId;clientSendId=$record.turns.A.clientSendId;pageSize=1}
-    if ($task.groupId -ne $record.groupId -or $task.clientSendId -ne $record.turns.A.clientSendId -or
-        $task.userSeq -ne $record.turns.A.triggerSeq -or $task.evidenceCompleteness -ne 'complete') {
+    $task = Invoke-GroupCLI 'group.task.get' @{groupId=$record.groupId;clientSendId=$turn.clientSendId;pageSize=1}
+    if ($task.groupId -ne $record.groupId -or $task.clientSendId -ne $turn.clientSendId -or
+        $task.userSeq -ne $turn.triggerSeq -or $task.evidenceCompleteness -ne 'complete') {
         throw 'Desktop did not restore the original durable task'
     }
     $until = [DateTime]::UtcNow.AddSeconds(15)
@@ -108,7 +114,7 @@ try {
     if (!$shown.requested) { throw 'Workspace navigation failed' }
     Start-Sleep -Seconds 2
     & (Join-Path $PSScriptRoot 'capture_windows_release_window.ps1') -WindowPid $shell.Id -ShellPath $shellFile -Dest $image
-    [ordered]@{groupId=$record.groupId; clientSendId=$record.turns.A.clientSendId; port=$port
+    [ordered]@{groupId=$record.groupId; clientSendId=$turn.clientSendId; port=$port
         dataRoot=$data; launchId=$identity.launchId; windowPid=$shell.Id; hostPid=$hostProcess.ProcessId; workerPid=$identity.pid
         manifestSha256=$record.build.manifestSha256; imageSha256=(Get-FileHash $image).Hash} | ConvertTo-Json
 } finally {

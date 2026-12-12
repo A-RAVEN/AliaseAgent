@@ -551,6 +551,20 @@ mod tests {
                 );
                 return;
             }
+            if label == "summary-carrier" {
+                payload.push_str("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n");
+                connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
+                connection.write_all(payload.as_bytes()).await.unwrap();
+                let mut byte = [0];
+                assert_eq!(
+                    timeout(Duration::from_secs(8), connection.read(&mut byte))
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                    0
+                );
+                return;
+            }
             let rest = [
                 json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking"}}),
                 json!({"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":label}}),
@@ -593,6 +607,21 @@ mod tests {
             events.push(event);
         }
         events
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL pointing at the compiled sidecar"]
+    async fn summary_carrier_closes_after_a_single_success() {
+        let sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL").unwrap();
+        let gateway = Gateway::open(Path::new(&sidecar)).unwrap();
+        let (url, server) = fixture("summary-carrier", false).await;
+        let mut input = request(url, "summary-carrier");
+        input.thinking_mode = Some("summary".into());
+        let events = collect(gateway.start(input).unwrap()).await;
+        server.await.unwrap();
+        assert!(
+            matches!(events.as_slice(), [GatewayEvent::Chunk { .. }, GatewayEvent::Done { code:0,stop_reason,.. }] if stop_reason == "end_turn")
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

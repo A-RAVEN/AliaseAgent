@@ -93,6 +93,19 @@ class ContextEstimator {
     List<Map<String, dynamic>> messages, {
     bool omitEditHunks = false,
   }) {
+    final rendered = renderApiMessages(messages, omitEditHunks: omitEditHunks);
+    return (
+      textTokens: estimateTokens(rendered.json),
+      imageCount: rendered.imageCount,
+    );
+  }
+
+  /// Preserve Dart's exact JSON escaping and number formatting. The host
+  /// receives only the UTF-16 length and image count of this representation.
+  static ({String json, int imageCount}) renderApiMessages(
+    List<Map<String, dynamic>> messages, {
+    bool omitEditHunks = false,
+  }) {
     var imageCount = 0;
     Object? measureBlock(Object? block, {required bool topLevel}) {
       if (block is! Map) return block;
@@ -128,10 +141,7 @@ class ContextEstimator {
         else
           message,
     ];
-    return (
-      textTokens: estimateTokens(jsonEncode(normalized)),
-      imageCount: imageCount,
-    );
+    return (json: jsonEncode(normalized), imageCount: imageCount);
   }
 
   /// 递归去掉 `hunks` / `hunksOmitted`（值类型不确定，所以要下钻）。

@@ -349,6 +349,11 @@ impl Executions {
                 "codex.appServer" => codex_execution::run(data, commands, sink.clone()).await,
                 "gateway.turn" => gateway_turn(sidecar, data, commands, &sink).await,
                 "group.chain" => crate::group_execution::run(data, commands, sink.clone()).await,
+                "compaction.decide" | "compaction.publish" => {
+                    crate::compaction_execution::run(
+                        operation == "compaction.publish", data, commands, &sink, &sink.run
+                    ).await
+                }
                 _ => Err("unknown_execution_operation"),
             };
             let terminal = match result {

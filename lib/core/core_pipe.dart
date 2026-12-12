@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'core_pipe_mobile.dart';
 import 'core_pipe_resources.dart';
 import 'host_execution.dart';
+import 'host_compaction.dart';
 import 'headless_core.dart';
 
 // The largest supported raw attachment needs 42.67 MiB as Base64, plus JSON.
@@ -29,6 +30,7 @@ Future<ShutdownReport> serveCorePipe(
       generation != null && generation.isNotEmpty) {
     pipe.executions = HostExecution(generation, pipe.sendExecution);
     HostExecution.active = pipe.executions;
+    HostCompaction.requireHost();
   }
   unawaited(output.done.then<void>((_) {}, onError: pipe.fail));
   final subscription = input.listen(

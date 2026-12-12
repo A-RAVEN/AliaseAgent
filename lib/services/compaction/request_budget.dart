@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import '../../core/host_compaction.dart';
 import '../context_estimator.dart';
 
 enum RequestOutputSource { explicitLimit, effectiveDefault, estimatedDefault }
@@ -17,6 +18,9 @@ class RequestBudget {
     required this.imageTokens,
     required this.reservedOutputTokens,
     required this.outputSource,
+    required this.inputTokens,
+    required this.excessTokens,
+    required this.fits,
   });
 
   final int contextWindow;
@@ -28,11 +32,9 @@ class RequestBudget {
   final int reservedOutputTokens;
   final RequestOutputSource outputSource;
 
-  int get inputTokens =>
-      systemTokens + toolTokens + messageTokens + imageTokens;
-  int get excessTokens =>
-      math.max(0, inputTokens + reservedOutputTokens - contextWindow);
-  bool get fits => excessTokens == 0;
+  final int inputTokens;
+  final int excessTokens;
+  final bool fits;
 
   Map<String, Object> get diagnostic => {
     'contextWindow': contextWindow,
@@ -46,6 +48,61 @@ class RequestBudget {
     'outputSource': outputSource.name,
     'excessTokens': excessTokens,
   };
+
+  /// Production requests use the generation-bound host. The bridge sends
+  /// rendered dimensions only, never base64 data or model credentials.
+  static Future<RequestBudget> estimateAsync({
+    required int contextWindow,
+    required String thinkingMode,
+    required String systemPrompt,
+    required String toolsJson,
+    required List<Map<String, dynamic>> messages,
+    int? effectiveDefaultMaxTokens,
+    int measuredSummaryAdjustment = 0,
+    int imageTokensPerImage = ContextEstimator.kImageTokens,
+  }) async {
+    if (!HostCompaction.active) {
+      return estimate(
+        contextWindow: contextWindow,
+        thinkingMode: thinkingMode,
+        systemPrompt: systemPrompt,
+        toolsJson: toolsJson,
+        messages: messages,
+        effectiveDefaultMaxTokens: effectiveDefaultMaxTokens,
+        measuredSummaryAdjustment: measuredSummaryAdjustment,
+        imageTokensPerImage: imageTokensPerImage,
+      );
+    }
+    final rendered = ContextEstimator.renderApiMessages(messages);
+    final result = await HostCompaction.call('plan.budget', {
+      'contextWindow': contextWindow,
+      'thinkingMode': thinkingMode,
+      'systemUnits': systemPrompt.length,
+      'toolUnits': toolsJson.isEmpty
+          ? 0
+          : jsonEncode(jsonDecode(toolsJson)).length,
+      'messageUnits': rendered.json.length,
+      'imageCount': rendered.imageCount,
+      'imageTokensPerImage': imageTokensPerImage,
+      'effectiveDefaultMaxTokens': effectiveDefaultMaxTokens,
+      'measuredSummaryAdjustment': measuredSummaryAdjustment,
+    });
+    return RequestBudget._(
+      contextWindow: contextWindow,
+      systemTokens: result['systemTokens'] as int,
+      toolTokens: result['toolTokens'] as int,
+      messageTokens: result['messageTokens'] as int,
+      imageCount: result['imageCount'] as int,
+      imageTokens: result['imageTokens'] as int,
+      reservedOutputTokens: result['reservedOutputTokens'] as int,
+      outputSource: RequestOutputSource.values.byName(
+        result['outputSource'] as String,
+      ),
+      inputTokens: result['inputTokens'] as int,
+      excessTokens: result['excessTokens'] as int,
+      fits: result['fits'] as bool,
+    );
+  }
 
   /// [effectiveDefaultMaxTokens] is a verified default for this summary
   /// request. A catalog maximum is a capability, so callers leave it unset.
@@ -78,22 +135,31 @@ class RequestBudget {
     };
 
     final messageCost = ContextEstimator.measureApiMessages(messages);
+    final system = systemPrompt.isEmpty
+        ? 0
+        : ContextEstimator.estimateTokens(systemPrompt);
+    final tools = toolsJson.isEmpty
+        ? 0
+        : ContextEstimator.estimateTokens(jsonEncode(jsonDecode(toolsJson)));
+    final text = math.max(
+      1,
+      messageCost.textTokens + measuredSummaryAdjustment,
+    );
+    final images = messageCost.imageCount * imageTokensPerImage;
+    final input = system + tools + text + images;
+    final excess = math.max(0, input + reserve - contextWindow);
     return RequestBudget._(
       contextWindow: contextWindow,
-      systemTokens: systemPrompt.isEmpty
-          ? 0
-          : ContextEstimator.estimateTokens(systemPrompt),
-      toolTokens: toolsJson.isEmpty
-          ? 0
-          : ContextEstimator.estimateTokens(jsonEncode(jsonDecode(toolsJson))),
-      messageTokens: math.max(
-        1,
-        messageCost.textTokens + measuredSummaryAdjustment,
-      ),
+      systemTokens: system,
+      toolTokens: tools,
+      messageTokens: text,
       imageCount: messageCost.imageCount,
-      imageTokens: messageCost.imageCount * imageTokensPerImage,
+      imageTokens: images,
       reservedOutputTokens: reserve,
       outputSource: outputSource,
+      inputTokens: input,
+      excessTokens: excess,
+      fits: excess == 0,
     );
   }
 }

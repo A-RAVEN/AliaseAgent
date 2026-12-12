@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../core/host_compaction.dart';
+import '../../core/host_execution.dart';
 import '../../core/model_stall_watch.dart';
 import '../context_estimator.dart';
 import '../logging.dart';
@@ -8,7 +10,7 @@ import '../sidecar_bridge.dart';
 import '../../models/agent_type_config.dart';
 import '../../models/message.dart';
 import '../../models/provider_config.dart';
-import 'compaction_plan.dart';
+import 'host_plan.dart';
 import 'request_budget.dart';
 import 'summary_provider.dart';
 import 'summary_perspective.dart';
@@ -57,6 +59,83 @@ String stripLeadingRoleLabel(String text) {
   return text;
 }
 
+/// Both auxiliary requests run on the summary profile, with no tools and no
+/// continuation. Cancellation targets the turn belonging to this handle.
+abstract final class CompactionModelRequest {
+  static final _active = <String, HostGatewayTurn>{};
+
+  static void cancel(String handle) => _active[handle]?.cancel();
+
+  static Future<({
+    String text, int? code, String? reason, String error,
+    int inputTokens, int outputTokens,
+  })> run({
+    required ISidecar sidecar,
+    required String handle,
+    required ProviderConfig provider,
+    required AgentTypeConfig config,
+    required String systemPrompt,
+    required List<Map<String, dynamic>> messages,
+  }) async {
+    final HostGatewayTurn? turn;
+    if (HostCompaction.active) {
+      final host = HostExecution.active;
+      if (host == null) throw StateError('compaction_host_disconnected');
+      turn = HostGatewayTurn(host, 1);
+      _active[handle] = turn;
+    } else {
+      turn = null;
+    }
+    final text = StringBuffer();
+    int? code;
+    String? reason;
+    var error = '';
+    var input = 0;
+    var output = 0;
+    final ticket = ModelStallWatch.instance.begin(
+      provider: config.provider,
+      model: config.model,
+      purpose: kModelStallPurposeSummary,
+    );
+    try {
+      final send = turn?.sendMessage ?? sidecar.sendMessage;
+      await send(
+        handle: handle,
+        apiKey: provider.apiKey,
+        baseUrl: provider.baseUrl,
+        model: config.model,
+        systemPrompt: systemPrompt,
+        messagesJson: jsonEncode(messages),
+        toolsJson: '[]',
+        thinkingMode: 'summary',
+        thinkingEffort: '',
+        onChunk: (chunk) {
+          ticket.noteBytes(chunk.length);
+          text.write(chunk);
+        },
+        onToolCall: (_) {},
+        onDone: (status, message, stop, inTok, outTok) {
+          code = status;
+          reason = stop;
+          error = message ?? '';
+          input = inTok ?? 0;
+          output = outTok ?? 0;
+        },
+      );
+      return (
+        text: text.toString(), code: code, reason: reason, error: error,
+        inputTokens: input, outputTokens: output,
+      );
+    } finally {
+      ticket.end();
+      if (turn != null) {
+        if (identical(_active[handle], turn)) _active.remove(handle);
+        await turn.close();
+      }
+    }
+  }
+}
+
 /// The production [SummaryProvider]: routes a summarization request through the
 /// model gateway on the summary profile (thinking disabled; the request carries NO
 /// max_tokens — the output length is the model/endpoint default; see the "summary"
@@ -101,8 +180,8 @@ class ModelSummaryProvider implements SummaryProvider {
     final perspective = _SummaryPerspectiveRequest.create(
       perspectiveMemberId, perspectiveName,
     );
-    _SummaryInput inputFor(List<Message> messages, List<SummaryReference> refs) =>
-        _SummaryInput(
+    Future<_SummaryInput> inputFor(List<Message> messages, List<SummaryReference> refs) =>
+        _SummaryInput.create(
           'L1',
           contextWindow,
           [
@@ -113,12 +192,11 @@ class ModelSummaryProvider implements SummaryProvider {
               '\n$systemPromptSuffix',
           ].join(),
           _summaryMessages(messages, refs, perspective),
-          allowsSelf: perspective != null &&
-              messages.any((m) => _author(m) == perspective.memberId),
+          authors: perspective == null ? null : messages.map(_author).toList(),
         );
 
     var usedReferences = reference;
-    var input = inputFor(folded, usedReferences);
+    var input = await inputFor(folded, usedReferences);
     if (!input.budget.fits && reference.isNotEmpty) {
       for (final refs in [
         if (reference.length > 1)
@@ -127,17 +205,16 @@ class ModelSummaryProvider implements SummaryProvider {
       ]) {
         input.report();
         usedReferences = refs;
-        input = inputFor(folded, refs);
+        input = await inputFor(folded, refs);
         if (input.budget.fits) break;
       }
     }
     final inputs = input.budget.fits
         ? [input]
-        : _batchInputs(
+        : await _batchInputs(
             input,
             [
-              for (var i = 1; i < folded.length; i++)
-                if (CompactionEngine.isSafeBoundary(folded[i])) i,
+              ...await HostPlan.safeBoundariesAsync(folded),
               folded.length,
             ],
             (start, end) => inputFor(folded.sublist(start, end), const []),
@@ -261,13 +338,13 @@ class ModelSummaryProvider implements SummaryProvider {
     final perspective = _SummaryPerspectiveRequest.create(
       perspectiveMemberId, perspectiveName,
     );
-    final hasSelf = perspective == null ? null : [
+    final childParts = perspective == null ? null : [
       for (final child in parts)
-        ((jsonDecode(child) as Map)['parts'] as List).any((part) => part is Map),
+        (jsonDecode(child) as Map)['parts'] as List,
     ];
-    _SummaryInput inputFor(int start, int end) {
+    Future<_SummaryInput> inputFor(int start, int end) {
       final joined = parts.sublist(start, end).join('\n\n');
-      return _SummaryInput(
+      return _SummaryInput.create(
         'L2',
         contextWindow,
         perspective?.prompt(level: 2) ??
@@ -276,14 +353,14 @@ class ModelSummaryProvider implements SummaryProvider {
         [
           {'role': 'user', 'content': '$joined\n\n${perspective?.instruction ?? kSummarizeInstruction}'},
         ],
-        allowsSelf: hasSelf?.sublist(start, end).contains(true) ?? false,
+        childParts: childParts?.sublist(start, end),
       );
     }
 
-    final input = inputFor(0, parts.length);
+    final input = await inputFor(0, parts.length);
     final inputs = input.budget.fits
         ? [input]
-        : _batchInputs(input, [for (var i = 1; i <= parts.length; i++) i], inputFor);
+        : await _batchInputs(input, [for (var i = 1; i <= parts.length; i++) i], inputFor);
     return _summarizeInputs(
       inputs, config, sessionId, level: 2, isAborted: isAborted, perspective: perspective,
     );
@@ -291,17 +368,17 @@ class ModelSummaryProvider implements SummaryProvider {
 
   // Plan every batch before dispatch so an oversized indivisible unit leaves
   // the whole source span untouched and costs no partial model calls.
-  static List<_SummaryInput> _batchInputs(
+  static Future<List<_SummaryInput>> _batchInputs(
     _SummaryInput full,
     List<int> ends,
-    _SummaryInput Function(int start, int end) inputFor,
-  ) {
+    Future<_SummaryInput> Function(int start, int end) inputFor,
+  ) async {
     full.report();
     final chunks = <_SummaryInput>[];
     var start = 0;
     var firstEnd = 0;
     while (firstEnd < ends.length) {
-      var best = inputFor(start, ends[firstEnd]);
+      var best = await inputFor(start, ends[firstEnd]);
       if (!best.budget.fits) {
         best.report();
         throw StateError('Summary capacity exceeded (${best.budget.diagnostic})');
@@ -313,7 +390,7 @@ class ModelSummaryProvider implements SummaryProvider {
       var high = ends.length - 1;
       while (low <= high) {
         final middle = (low + high) ~/ 2;
-        final candidate = inputFor(start, ends[middle]);
+        final candidate = await inputFor(start, ends[middle]);
         if (candidate.budget.fits) {
           bestEnd = middle;
           best = candidate;
@@ -344,7 +421,7 @@ class ModelSummaryProvider implements SummaryProvider {
       throw StateError('provider "${config.provider}" not found — cannot summarize');
     }
     final parts = <String>[];
-    final typedParts = <Object>[];
+    final batches = <SummaryPerspective>[];
     var totalOutput = 0;
     var measured = false;
     var totalInput = 0;
@@ -363,28 +440,30 @@ class ModelSummaryProvider implements SummaryProvider {
 
         final SummaryPerspective? structured;
         try {
-          structured = perspective?.decode(content, allowsSelf: input.allowsSelf);
+          structured = await perspective?.decode(content, input);
         } on FormatException {
           // Retry the same source batch once. Transport errors and incomplete
           // responses are handled before decoding and keep their normal fallback.
           if (attempt == 0) continue;
           rethrow;
         }
-        if (structured != null) {
-          if (typedParts.isNotEmpty) typedParts.add('\n\n');
-          typedParts.addAll(structured.typedParts);
-        }
+        if (structured != null) batches.add(structured);
         parts.add(content);
         measured |= outTokens > 0;
         totalOutput += outTokens > 0 ? outTokens : ContextEstimator.estimateTokens(content);
         break;
       }
     }
-    final structured = perspective == null ? null : SummaryPerspective.fromParts(
-      memberId: perspective.memberId,
-      name: perspective.name,
-      parts: [...typedParts, if (suffix.isNotEmpty) suffix],
-    );
+    if (isAborted?.call() ?? false) throw StateError('Summary cancelled');
+    final structured = perspective == null ? null
+        : batches.length == 1 && suffix.isEmpty ? batches.single
+        : await SummaryPerspective.concatenateAsync(perspective.memberId, [
+            for (var i = 0; i < batches.length; i++) ...[
+              if (i > 0) (text: '\n\n', perspective: null),
+              (text: batches[i].text, perspective: batches[i]),
+            ],
+            if (suffix.isNotEmpty) (text: suffix, perspective: null),
+          ], separator: '');
     final text = structured?.text ?? parts.join('\n\n') + suffix;
     return SummaryResult(
       text: text,
@@ -408,60 +487,29 @@ class ModelSummaryProvider implements SummaryProvider {
     required bool structured,
   }) async {
     input.report();
-    final out = StringBuffer();
-    int? doneCode;
-    String? stopReason;
-    String doneErr = '';
-    int outTokens = 0;
-    int inTokens = 0;
-    final stallTicket = ModelStallWatch.instance.begin(
-      provider: config.provider,
-      model: config.model,
-      purpose: kModelStallPurposeSummary,
+    final reply = await CompactionModelRequest.run(
+      sidecar: _sidecar,
+      handle: sessionId ?? '',
+      provider: provider,
+      config: config,
+      systemPrompt: input.systemPrompt,
+      messages: input.messages,
     );
-    try {
-      await _sidecar.sendMessage(
-        handle: sessionId ?? '',
-        apiKey: provider.apiKey,
-        baseUrl: provider.baseUrl,
-        model: config.model,
-        systemPrompt: input.systemPrompt,
-        messagesJson: jsonEncode(input.messages),
-        toolsJson: '[]',
-        thinkingMode: 'summary',
-        thinkingEffort: '',
-        onChunk: (t) {
-          stallTicket.noteBytes(t.length);
-          out.write(t);
-        },
-        onToolCall: (_) {},
-        onDone: (code, err, stop, inTok, outTok) {
-          stallTicket.end();
-          doneCode = code;
-          stopReason = stop;
-          doneErr = err ?? '';
-          outTokens = outTok ?? 0;
-          inTokens = inTok ?? 0;
-        },
-      );
-    } finally {
-      stallTicket.end();
-    }
-    debugPrint('[OBS] summary in=$inTokens/out=$outTokens (level-$level)');
+    debugPrint('[OBS] summary in=${reply.inputTokens}/out=${reply.outputTokens} (level-$level)');
     final content = _completedText(
-      level, out, doneCode, doneErr, stopReason, structured: structured,
+      level, reply.text, reply.code, reply.error, reply.reason, structured: structured,
     );
-    return (content, inTokens, outTokens);
+    return (content, reply.inputTokens, reply.outputTokens);
   }
 
   static String _completedText(
-      int level, StringBuffer output, int? code, String error, String? reason,
+      int level, String output, int? code, String error, String? reason,
       {required bool structured}) {
     if (code != 0 || reason != 'end_turn') {
       throw StateError('L$level summarization incomplete '
           '(code=$code, stop_reason=$reason): $error');
     }
-    final raw = output.toString().trim();
+    final raw = output.trim();
     final content = structured ? raw : stripLeadingRoleLabel(raw).trim();
     if (content.isEmpty && !structured) {
       throw StateError('L$level summarization returned empty content');
@@ -551,13 +599,14 @@ class _SummaryPerspectiveRequest {
     '遵守系统定义的 JSON 片段输出格式。',
   );
 
-  SummaryPerspective decode(String content, {required bool allowsSelf}) {
+  Future<SummaryPerspective> decode(String content, _SummaryInput input) {
     final decoded = jsonDecode(content);
-    if (decoded is! List || (!allowsSelf && decoded.any((part) => part is Map))) {
+    if (decoded is! List) {
       throw const FormatException('Invalid group summary parts');
     }
-    return SummaryPerspective.fromParts(
+    return SummaryPerspective.generated(
       memberId: memberId, name: name, parts: decoded,
+      authors: input.authors, childParts: input.childParts,
     );
   }
 }
@@ -567,17 +616,26 @@ class _SummaryInput {
   final String systemPrompt;
   final List<Map<String, dynamic>> messages;
   final RequestBudget budget;
-  final bool allowsSelf;
+  final List<String?>? authors;
+  final List<List<dynamic>>? childParts;
 
-  _SummaryInput(this.phase, int contextWindow, this.systemPrompt, this.messages,
-      {this.allowsSelf = false})
-      : budget = RequestBudget.estimate(
-          contextWindow: contextWindow,
-          thinkingMode: 'summary',
-          systemPrompt: systemPrompt,
-          toolsJson: '[]',
-          messages: messages,
-        );
+  _SummaryInput(this.phase, this.systemPrompt, this.messages,
+      this.budget, this.authors, this.childParts);
+
+  static Future<_SummaryInput> create(
+      String phase, int contextWindow, String systemPrompt,
+      List<Map<String, dynamic>> messages, {
+      List<String?>? authors, List<List<dynamic>>? childParts,
+  }) async {
+    final budget = await RequestBudget.estimateAsync(
+      contextWindow: contextWindow,
+      thinkingMode: 'summary',
+      systemPrompt: systemPrompt,
+      toolsJson: '[]',
+      messages: messages,
+    );
+    return _SummaryInput(phase, systemPrompt, messages, budget, authors, childParts);
+  }
 
   void report() => debugPrint('[OBS] $phase summary budget ${budget.diagnostic}');
 }

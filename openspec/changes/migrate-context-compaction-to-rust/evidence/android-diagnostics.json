@@ -1,0 +1,135 @@
+{
+  "confirmed": true,
+  "failures": [],
+  "foregroundDiagnostics": {
+    "onLaunch": "activity-first-frame-not-confirmed",
+    "beforeFailureCleanup": "private-diagnostic-captured"
+  },
+  "androidState": {
+    "firstProcess": {
+      "apkPid": 1501,
+      "elapsedMs": 115839,
+      "bootAnimation": "stopped",
+      "userUnlocked": "unlocked",
+      "windowFocus": "unavailable",
+      "mainWindows": 1,
+      "focusedMain": false,
+      "window": {
+        "ownerPid": "matched",
+        "draw": "unknown",
+        "surface": "absent",
+        "hasSurface": "false",
+        "shown": "unknown",
+        "onScreen": "false",
+        "view": "unknown",
+        "destroying": "unknown"
+      },
+      "startingVisible": true,
+      "activityFrame": "starting-window-visible",
+      "apkProcess": "running",
+      "graphics": {
+        "state": "read",
+        "frames": 2
+      }
+    },
+    "afterLaunch": {
+      "apkPid": 1501,
+      "elapsedMs": 155664,
+      "bootAnimation": "stopped",
+      "userUnlocked": "unlocked",
+      "windowFocus": "acceptance-apk",
+      "mainWindows": 1,
+      "focusedMain": true,
+      "window": {
+        "ownerPid": "matched",
+        "draw": "unknown",
+        "surface": "visible",
+        "hasSurface": "true",
+        "shown": "true",
+        "onScreen": "true",
+        "view": "unknown",
+        "destroying": "unknown"
+      },
+      "startingVisible": false,
+      "activityFrame": "unknown",
+      "apkProcess": "running"
+    },
+    "beforeCleanup": {
+      "apkPid": 1501,
+      "elapsedMs": 156840,
+      "bootAnimation": "stopped",
+      "userUnlocked": "unlocked",
+      "windowFocus": "acceptance-apk",
+      "mainWindows": 1,
+      "focusedMain": true,
+      "window": {
+        "ownerPid": "matched",
+        "draw": "unknown",
+        "surface": "visible",
+        "hasSurface": "true",
+        "shown": "true",
+        "onScreen": "true",
+        "view": "unknown",
+        "destroying": "unknown"
+      },
+      "startingVisible": false,
+      "activityFrame": "unknown",
+      "apkProcess": "running",
+      "graphics": {
+        "state": "read",
+        "frames": 7
+      }
+    },
+    "apkLogs": {
+      "state": "read",
+      "systemReport": "none-observed",
+      "stack": "not-applicable",
+      "webView": "provider-load-observed",
+      "exceptionTypes": [],
+      "networkErrors": []
+    }
+  },
+  "relayStats": {
+    "trustedTlsConnections": 2,
+    "rejectedSni": 0,
+    "tlsErrors": 0,
+    "marker": {
+      "published": 2
+    },
+    "upstreamConnected": 2,
+    "appHttp": {
+      "200": 1,
+      "303": 1
+    },
+    "appWebSocket": {},
+    "proxy": {
+      "listening": 1,
+      "accepted": 2,
+      "receivedBytes": 1,
+      "ordinaryHttp": 0,
+      "parseError": 0,
+      "connect": 1,
+      "matchedHost": 0,
+      "matchedIp": 0,
+      "otherPort": 0,
+      "otherTarget": 1,
+      "upstreamConnected": 0,
+      "upstreamError": 0
+    },
+    "fixtureConnects": 0,
+    "proxyBeforeLaunch": {
+      "listening": 1,
+      "accepted": 1,
+      "receivedBytes": 0,
+      "ordinaryHttp": 0,
+      "parseError": 0,
+      "connect": 0,
+      "matchedHost": 0,
+      "matchedIp": 0,
+      "otherPort": 0,
+      "otherTarget": 0,
+      "upstreamConnected": 0,
+      "upstreamError": 0
+    }
+  }
+}

@@ -1,12 +1,13 @@
 import 'dart:convert';
 
-import '../../core/model_stall_watch.dart';
+import '../../core/host_compaction.dart';
 import '../../models/agent_type_config.dart';
 import '../../models/message.dart';
 import '../logging.dart';
 import '../provider_resolver.dart';
 import '../sidecar_bridge.dart';
-import 'compaction_plan.dart';
+import 'host_plan.dart';
+import 'model_summary_provider.dart';
 import 'request_budget.dart';
 
 /// Selects the interior level-1 seams of a far span (design D5 option A:
@@ -97,6 +98,7 @@ class ModelSeamSelector implements SeamSelector {
     required int k,
     required AgentTypeConfig config,
     required int contextWindow,
+    bool Function()? isAborted,
     String? sessionId,
   }) async {
     final key = _key(far, k);
@@ -112,10 +114,7 @@ class ModelSeamSelector implements SeamSelector {
     // Safe candidate seams: interior indices (1..far.length-1) at a safe
     // boundary (real user text / terminal assistant with no tool_use — never an
     // assistant carrying tool_calls). The model picks k-1 of these.
-    final candidates = <int>[
-      for (var i = 1; i < far.length; i++)
-        if (CompactionEngine.isSafeBoundary(far[i])) i,
-    ];
+    final candidates = await HostPlan.safeBoundariesAsync(far);
     if (candidates.length < k - 1) {
       // Not enough safe seams to split into k segments → stay on the skeleton.
       _memo[key] = const [];
@@ -142,7 +141,7 @@ class ModelSeamSelector implements SeamSelector {
     final messages = <Map<String, dynamic>>[
       {'role': 'user', 'content': prompt.toString()},
     ];
-    final budget = RequestBudget.estimate(
+    final budget = await RequestBudget.estimateAsync(
       contextWindow: contextWindow,
       thinkingMode: 'summary',
       systemPrompt: systemPrompt,
@@ -155,52 +154,34 @@ class ModelSeamSelector implements SeamSelector {
       return;
     }
 
-    var text = StringBuffer();
-    int? doneCode;
-    // 分缝请求也是一种「在途模型请求」（用途归到「摘要」这一族）：上游无声不断连时
-    // 这行 WARN 要能点名它，而不是只看到「压缩很慢」（change `core-health-watchdog` 4.1）。
-    final stallTicket = ModelStallWatch.instance.begin(
-      provider: config.provider,
-      model: config.model,
-      purpose: kModelStallPurposeSummary,
-    );
+    if (isAborted?.call() ?? false) return;
+    final String text;
     try {
       _llmCalls++;
-      await _sidecar.sendMessage(
+      final reply = await CompactionModelRequest.run(
+        sidecar: _sidecar,
         handle: sessionId ?? '',
-        apiKey: provider.apiKey,
-        baseUrl: provider.baseUrl,
-        model: config.model,
+        provider: provider,
+        config: config,
         systemPrompt: systemPrompt,
-        messagesJson: jsonEncode(messages),
-        toolsJson: '[]',
-        thinkingMode: 'summary', // summary profile: thinking disabled, no max_tokens sent
-        thinkingEffort: '',
-        onChunk: (t) {
-          stallTicket.noteBytes(t.length);
-          text.write(t);
-        },
-        onToolCall: (_) {},
-        onDone: (code, err, stop, inTok, outTok) {
-          stallTicket.end();
-          doneCode = code;
-          debugPrint('[OBS] seam in=$inTok/out=$outTok');
-        },
+        messages: messages,
       );
-    } catch (_) {
+      debugPrint('[OBS] seam in=${reply.inputTokens}/out=${reply.outputTokens}');
+      if (isAborted?.call() ?? false) return;
+      if (reply.code != 0 || (HostCompaction.active && reply.reason != 'end_turn')) {
+        _memo[key] = const [];
+        return;
+      }
+      text = reply.text;
+    } catch (error) {
+      if (isAborted?.call() ?? false) return;
+      debugPrint('[OBS] seam request failed: $error');
       _memo[key] = const [];
       return;
-    } finally {
-      stallTicket.end();
     }
 
-    if (doneCode != 0) {
-      _memo[key] = const []; // LLM failed → deterministic fallback, cache it
-      return;
-    }
-
-    final seams = _parseSeams(text.toString());
-    if (seams == null || seams.length != count || !_isValid(seams, far)) {
+    final seams = _parseSeams(text);
+    if (seams == null || seams.length != count || !_isValid(seams, candidates.toSet())) {
       _memo[key] = const []; // unparseable/wrong-count/invalid → fallback skeleton, cache it
       return;
     }
@@ -217,7 +198,7 @@ class ModelSeamSelector implements SeamSelector {
       final obj = jsonDecode(text.substring(start, end + 1));
       final raw = (obj as Map<String, dynamic>)['seams'];
       if (raw is! List) return null;
-      return raw.map((e) => e is num ? e.toInt() : null).whereType<int>().toList();
+      return raw.cast<int>().toList();
     } catch (_) {
       return null;
     }
@@ -225,11 +206,10 @@ class ModelSeamSelector implements SeamSelector {
 
   /// Seam must be strictly increasing, interior, and every chosen index must be a
   /// SAFE boundary (mirrors CompactionEngine._normalizeSeams).
-  static bool _isValid(List<int> seams, List<Message> far) {
+  static bool _isValid(List<int> seams, Set<int> candidates) {
     var prev = 0;
     for (final s in seams) {
-      if (s <= prev || s >= far.length) return false;
-      if (!CompactionEngine.isSafeBoundary(far[s])) return false;
+      if (s <= prev || !candidates.contains(s)) return false;
       prev = s;
     }
     return true;
@@ -242,6 +222,7 @@ extension BudgetedSeamSelector on SeamSelector {
     required int k,
     required AgentTypeConfig config,
     required int contextWindow,
+    bool Function()? isAborted,
     String? sessionId,
   }) {
     final selector = this;
@@ -251,6 +232,7 @@ extension BudgetedSeamSelector on SeamSelector {
         k: k,
         config: config,
         contextWindow: contextWindow,
+        isAborted: isAborted,
         sessionId: sessionId,
       );
     }
