@@ -6,24 +6,24 @@
 
 | 入口 | 替换次数 / 文件字节 | 新 TCP | 新 WebSocket 握手 | 新连接握手后的 `core.ping` | 已有连接 `core.ping` | `template.list` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Dart 源码 | 6,000 / 222,000 | 2 ms | 12,206 ms | 25 ms | 12,204 ms | 12,221 ms |
-| Rust + Dart worker | 6,000 / 222,000 | 3 ms | 4 ms | 10,429 ms | 10,425 ms | 10,426 ms |
-| Rust + Dart worker | 12,000 / 444,000 | 3 ms | 4 ms | 45,684 ms | 45,687 ms | 45,687 ms |
+| 原核心源码 | 6,000 / 222,000 | 2 ms | 12,206 ms | 25 ms | 12,204 ms | 12,221 ms |
+| Rust + 过渡版业务进程 | 6,000 / 222,000 | 3 ms | 4 ms | 10,429 ms | 10,425 ms | 10,426 ms |
+| Rust + 过渡版业务进程 | 12,000 / 444,000 | 3 ms | 4 ms | 45,684 ms | 45,687 ms | 45,687 ms |
 
-Rust 的 12,000 次用例在后两轮仍于 4–5 ms 完成 WebSocket 握手，但已有连接的业务应答仍等待约 44.7 s 和 39.7 s，三轮最终在近乎同一时间取得业务应答。Dart 源码另一次 24,000 次观测触及脚本的 165 s ping 期限，此运行未证实编辑完成。
+Rust 的 12,000 次用例在后两轮仍于 4–5 ms 完成 WebSocket 握手，但已有连接的业务应答仍等待约 44.7 s 和 39.7 s，三轮最终在近乎同一时间取得业务应答。原核心源码另一次 24,000 次观测触及脚本的 165 s ping 期限，此运行未证实编辑完成。
 
-用下方入库命令复跑 6,000 次，两端均再次完成和核对全文件。编辑事件后约 110 ms 发起的采样，Dart 握手 9,868 ms、已有连接 ping 9,894 ms。Rust 握手 4 ms、已有连接 ping 11,793 ms。
+用下方入库命令复跑 6,000 次，两端均再次完成和核对全文件。编辑事件后约 110 ms 发起的采样，旧核心 握手 9,868 ms、已有连接 ping 9,894 ms。Rust 握手 4 ms、已有连接 ping 11,793 ms。
 
-从仓库根目录运行同一份[探针](../../../../../web/e2e/edit_heartbeat_probe.mjs)。候选命令的三个实参分别为 Rust 宿主、Dart VM 和生产 worker kernel 的本机路径。每个样本创建自己的临时 profile，日志仅输出合成编辑次数、状态与时序。
+从仓库根目录运行同一份[探针](../../../../../web/e2e/edit_heartbeat_probe.mjs)。候选命令的三个实参分别为 Rust 宿主、旧虚拟机 和生产 worker kernel 的本机路径。每个样本创建自己的临时 profile，日志仅输出合成编辑次数、状态与时序。
 
 ```powershell
 $env:EDIT_TEST_COUNTS = '6000'
 node web/e2e/edit_heartbeat_probe.mjs
 $env:EDIT_TEST_COUNTS = '6000,12000'
-node web/e2e/edit_heartbeat_probe.mjs $rustHost $dartVm $workerKernel
+node web/e2e/edit_heartbeat_probe.mjs $rustHost $LegacyVm $workerKernel
 ```
 
-`edit_file` 在工作区写锁内直接进入同步 FFI。原生代码每次计算命中行号都从文件头扫描，先计算差异段并构建完整 JSON，最终才执行 1 MiB 展示预算。省略显示时，原生计算已经发生，Dart 业务 isolate 在 FFI 返回前无法服务 JSON-RPC。Rust 入口可在同一时间握手，既有和新连接的业务请求随后都经管道交给 Dart。TCP 在两个版本都能完成，故单一 TCP 探测无法说明业务进程可响应。[Dart 工具分派](../../../../../lib/services/app_tool_executor.dart#L165) · [同步 FFI](../../../../../lib/services/sidecar_bridge.dart#L832) · [原生逐行扫描](../../../../../sidecar/src/tools.cpp#L1006) · [原生差异构建与大小分支](../../../../../sidecar/src/tools.cpp#L1320) · [Rust WebSocket 转发](../../../../../rust/core-host/src/bridge.rs#L310)
+`edit_file` 在工作区写锁内直接进入同步 FFI。原生代码每次计算命中行号都从文件头扫描，先计算差异段并构建完整 JSON，最终才执行 1 MiB 展示预算。省略显示时，原生计算已经发生，旧核心 业务 isolate 在 FFI 返回前无法服务 JSON-RPC。Rust 入口可在同一时间握手，既有和新连接的业务请求随后都经管道交给 旧核心。TCP 在两个版本都能完成，故单一 TCP 探测无法说明业务进程可响应。[旧核心 工具分派](../../../../../lib/services/app_tool_executor#L165) · [同步 FFI](../../../../../lib/services/sidecar_bridge#L832) · [原生逐行扫描](../../../../../sidecar/src/tools.cpp#L1006) · [原生差异构建与大小分支](../../../../../sidecar/src/tools.cpp#L1320) · [Rust WebSocket 转发](../../../../../rust/core-host/src/bridge.rs#L310)
 
 Web 每 15 s 发一次业务 `core.ping`，等待期限 5 s，超时拒绝待处理请求并发起重连。重连通过业务 ping 后状态切回已连接，但成功刷新模板和恢复会话没有清除之前的连接错误。Windows 壳另设 3 s 健康探测期限。[Web 心跳](../../../../../web/src/protocol.ts#L534) · [模板刷新](../../../../../web/src/App.tsx#L382) · [会话恢复](../../../../../web/src/App.tsx#L948) · [连接状态恢复](../../../../../web/src/App.tsx#L1026) · [壳健康配置](../../../../../shell/AliasAgent.Desktop/CoreHealthConfig.cs#L21)
 

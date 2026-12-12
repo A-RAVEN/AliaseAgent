@@ -1,11 +1,11 @@
 ## 1. 配置键（全部阈值的可配载体）
 
-- [x] 1.1 `lib/models/app_config.dart` 解析 `core.health.*`（ping_interval_ms/ping_timeout_ms/ping_failures/heartbeat_interval_ms/model_stall_ms/incident_keep/auto_restart/auto_restart_cooldown_ms/vm_service）与 `core.debug_hooks`：缺失/非法回落缺省并留一次日志；范围按 spec「健康监控配置键」。【test/unit】
-- [x] 1.2 壳侧读取同一份配置（C# 解析 `core.health.*` 与 `core.debug_hooks`，与 Dart 侧同键同缺省）；壳侧单测覆盖有值/缺省/非法回落。【shell xunit】
+- [x] 1.1 `lib/models/app_config` 解析 `core.health.*`（ping_interval_ms/ping_timeout_ms/ping_failures/heartbeat_interval_ms/model_stall_ms/incident_keep/auto_restart/auto_restart_cooldown_ms/vm_service）与 `core.debug_hooks`：缺失/非法回落缺省并留一次日志；范围按 spec「健康监控配置键」。【test/unit】
+- [x] 1.2 壳侧读取同一份配置（C# 解析 `core.health.*` 与 `core.debug_hooks`，与 业务进程侧同键同缺省）；壳侧单测覆盖有值/缺省/非法回落。【shell xunit】
 
 ## 2. Core 侧：VM service 通道
 
-- [x] 2.1 实测 `dart run --enable-vm-service=0` 旗标形态（`dart run --help` + 实起进程验证），结论回填 design Open Questions；`bin/alias_agent_core.dart` 启动后把 `Service.getInfo()` 的 URI 写 `~/.aliasagent/core.vmuri`（`core.health.vm_service=false` 时不写且不留旧文件）。壳 `CoreLauncher` 按实测形态传旗标。【test/unit + shell xunit】
+- [x] 2.1 实测 原版命令（见迁移前记录） 旗标形态（原版命令（见迁移前记录） + 实起进程验证），结论回填 design Open Questions；`bin/alias_agent_core` 启动后把 `Service.getInfo()` 的 URI 写 `~/.aliasagent/core.vmuri`（`core.health.vm_service=false` 时不写且不留旧文件）。壳 `CoreLauncher` 按实测形态传旗标。【test/unit + shell xunit】
 - [x] 2.2 验证 URI 文件在 stdout 不可用时仍可用（隔离 USERPROFILE 起核心，断言 core.vmuri 存在且 ws URI 可连）。【test/integration】
 
 ## 3. Core 侧：心跳
@@ -69,5 +69,5 @@
 ## 13. 全量验证
 
 - [x] 13.1 `dotnet test shell/AliasAgent.Desktop.sln`（仓库根，global.json 钉 SDK）全绿。
-- [x] 13.2 `scripts/sync_sidecar_dll.ps1` → `flutter analyze`（改动文件无新增）→ `flutter test -j 1` 全量绿。
+- [x] 13.2 `scripts/sync_sidecar_dll.ps1` → 原版命令（见迁移前记录）（改动文件无新增）→ 原版命令（见迁移前记录） 全量绿。
 - [x] 13.3 FI e2e（11.2）在真机上实跑一次并附输出；事件包实物留存路径写进报告。

@@ -28,7 +28,7 @@
 **Choice**: 顶层 `old_text`/`new_text`/`replace_all` 移除，改为必填 `edits` 数组：
 
 ```json
-{"path": "lib/main.dart", "edits": [
+{"path": "lib/main", "edits": [
   {"old_text": "...", "new_text": "..."},
   {"old_text": "...", "new_text": "...", "replace_all": true}
 ]}
@@ -100,7 +100,7 @@
 - **[子进程资源]** → 超时 30s + Job Object 进程树终止（复用 web_fetch 已验证模式）。
 - **[pattern 注入]** → `--` 隔离 + CreateProcess 不经 shell + glob 字符集校验（禁 `..`/绝对路径）。残余风险：rg 对畸形正则报退出码 2 而非崩溃（已验证）。
 - **[rg --json schema 未验证]** → 解析器宽容降级（path.bytes/缺失行号），spec 不承诺字段名；实现后以实测为准并回填文档（主循环维护职责，规则 8）。
-- **[edit 批量语义回归]** → 现有 C++ 测试与 Dart 测试全部更新到新 schema；三层匹配逐对复用；空 old_text 拒绝保留（防死循环）。
+- **[edit 批量语义回归]** → 现有 C++ 测试与 旧核心 测试全部更新到新 schema；三层匹配逐对复用；空 old_text 拒绝保留（防死循环）。
 - **[大目录输出爆炸]** → max_results 截断（按 D3 消息类型判定后终止子进程）+ 超时兜底；tool def 描述明示上限。
 - **[rg 版本差异]** → 只依赖 ripgrepDoc 已验证的基础 flags；命令形态与 man page 15.2.0 一致；"1.x 全版本支持"未验证，不作为承诺。
 - **[MODIFIED 按名替换]** → delta spec 的 requirement 名称保持与主 spec 完全一致（`edit_file with exact string matching`），避免合并后新旧 requirement 并存矛盾。

@@ -176,7 +176,7 @@ Streamable HTTP 传输下，带 `x-mcp-header` 注解的工具定义 SHALL 被�
 
 断线恢复 SHALL 是**按需重连**：`tools/call` 前若连接不可用，SHALL 尝试重连一次（受 `connect_timeout_ms` 约束）并刷新工具集；仍失败则本次调用返回可归因失败。MUST NOT 在后台自动重试、MUST NOT 为重连发明退避次数或间隔常量、MUST NOT 自动重发上一次调用（工具可能非幂等）。
 
-stdio 子进程关闭 SHALL 按「关闭 stdin → 等它自行退出（不超过 `shutdown_timeout_ms`）→ 强制终止」的顺序，Windows 上强制终止 SHALL 杀进程树（例如 `taskkill /PID <pid> /T /F`），MUST NOT 留下孙进程孤儿。无头核心停机、Flutter 应用退出、以及管理器被关闭 SHALL 都执行该回收；MUST NOT 依赖「父进程退出会带走子进程」这种不成立的假设。关闭期间在途调用 SHALL 以可归因失败结束（不静默丢弃、不永远挂起）。
+stdio 子进程关闭 SHALL 按「关闭 stdin → 等它自行退出（不超过 `shutdown_timeout_ms`）→ 强制终止」的顺序，Windows 上强制终止 SHALL 杀进程树（例如 `taskkill /PID <pid> /T /F`），MUST NOT 留下孙进程孤儿。无头核心停机、旧界面框架 应用退出、以及管理器被关闭 SHALL 都执行该回收；MUST NOT 依赖「父进程退出会带走子进程」这种不成立的假设。关闭期间在途调用 SHALL 以可归因失败结束（不静默丢弃、不永远挂起）。
 
 #### Scenario: 慢/坏服务端不阻塞发送
 

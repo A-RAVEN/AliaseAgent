@@ -1,10 +1,10 @@
 ## Context
 
-`LaunchLayout.BuildCommand` 已有源码 test 专用 Rust 分支。发布路径根据 `release-manifest.json` 校验文件后仍直接运行同包 Dart VM 和 kernel。Rust 参数解析与 Dart 管道入口分别限制 `test`。监听先绑定，Rust 等 Dart 的首帧 `ready` 后启动 HTTP 服务。壳用带 `launchId` 的 `core.ping` 判断就绪并收集子进程诊断。Rust 分支已避免 VM service 的 stdout 横幅。
+`LaunchLayout.BuildCommand` 已有源码 test 专用 Rust 分支。发布路径根据 `release-manifest.json` 校验文件后仍直接运行同包 旧虚拟机 和 kernel。Rust 参数解析与 旧核心 管道入口分别限制 `test`。监听先绑定，Rust 等 旧核心 的首帧 `ready` 后启动 HTTP 服务。壳用带 `launchId` 的 `core.ping` 判断就绪并收集子进程诊断。Rust 分支已避免 VM service 的 stdout 横幅。
 
 ## Goals / Non-Goals
 
-**Goals:** Windows x64 发布目录可单独使用，原生壳启动 Rust，Rust 启动现有生产 Dart worker。已装配置、客户端协议、资源授权和回退保持兼容。
+**Goals:** Windows x64 发布目录可单独使用，原生壳启动 Rust，Rust 启动现有生产 过渡版业务进程。已装配置、客户端协议、资源授权和回退保持兼容。
 
 **Non-Goals:** 数据模型迁移、变更日常账户、改写 Android 应用、变更产品端口或引入第二个进程监督器。独立的 1A–1C 测试与源码启动保留。阶段 2 的编辑工具异步化另行推进。
 
@@ -12,15 +12,15 @@
 
 ### 发布清单决定启动链
 
-新清单沿用文件列表和哈希校验，增加明确的传输选择及 Rust 宿主相对路径。包的必需文件包括宿主、同包 VM、生产 kernel、Web、已有原生工具及声明的运行依赖。只有符合历史布局且没有 Rust 宿主声明或宿主清单项的旧清单沿用原版 Dart 布局。缺少传输字段但包含新版宿主字段或宿主清单项时，按畸形新包报错。声明 Rust 但组件不全、字段错误、路径越界或校验失败时停在预检。壳负责一套固定进程链，启动失败后不改用其他链。Rust 构建锁定依赖，纳入原子发布 staging。测试夹具 worker 与信任材料留在独立验收目录。
+新清单沿用文件列表和哈希校验，增加明确的传输选择及 Rust 宿主相对路径。包的必需文件包括宿主、同包 VM、生产 kernel、Web、已有原生工具及声明的运行依赖。只有符合历史布局且没有 Rust 宿主声明或宿主清单项的旧清单沿用原版 旧核心 布局。缺少传输字段但包含新版宿主字段或宿主清单项时，按畸形新包报错。声明 Rust 但组件不全、字段错误、路径越界或校验失败时停在预检。壳负责一套固定进程链，启动失败后不改用其他链。Rust 构建锁定依赖，纳入原子发布 staging。测试夹具 worker 与信任材料留在独立验收目录。
 
 ### 同一运行身份与所有权
 
-沿用壳现有 profile、`launchId`、数据根、配置文件、锁路径、Web 根和环回端口解析。生产 Rust 与 Dart 管道入口同时支持发布壳选择的 daily、dev、test profile 并在跨边界检查参数与环境一致，测试仍使用独立根，源码开发路径保持原来分流。壳传递结构化参数，处理含空格及非 ASCII 的目录。Rust 只持监听和管道；Dart 通过现有物理数据根锁获得唯一配置与数据库业务读写权。worker 成功锁定并初始化后才发 `ready`，壳再核对来自该 worker 的业务 ping。旧进程或相同根占用时不接管端点，也不发停机请求给别的进程。旧版与新版使用同一锁约定。
+沿用壳现有 profile、`launchId`、数据根、配置文件、锁路径、Web 根和环回端口解析。生产 Rust 与 旧核心 管道入口同时支持发布壳选择的 daily、dev、test profile 并在跨边界检查参数与环境一致，测试仍使用独立根，源码开发路径保持原来分流。壳传递结构化参数，处理含空格及非 ASCII 的目录。Rust 只持监听和管道；旧核心 通过现有物理数据根锁获得唯一配置与数据库业务读写权。worker 成功锁定并初始化后才发 `ready`，壳再核对来自该 worker 的业务 ping。旧进程或相同根占用时不接管端点，也不发停机请求给别的进程。旧版与新版使用同一锁约定。
 
 ### 业务流保持洁净，诊断按阶段记录
 
-Rust 与 Dart 沿用已验证的匿名管道和现有帧，不引入公共诊断端点。标准输出保留协议；Dart 日志、isolate 和工具日志经既有 stderr/专用日志通道发送，核对发布 VM 及其启动参数。生产 Rust 管道 worker 保留 health.vm_service 的 true/false 行为。设置启用时由 Dart 使用 dart:developer Service.controlWebServer(enable: true, silenceOutput: true) 启动带认证的环回 VM service，沿用受保护的 vmuri 交接与关闭清理。禁用时不打开 VM service。Windows 发布 VM 已做最小静默启动实验，发布握手仍须分别验证两种设置的首帧与诊断可用性。1C 源码 test 壳的已有行为保持。
+Rust 与 旧核心 沿用已验证的匿名管道和现有帧，不引入公共诊断端点。标准输出保留协议；旧核心 日志、isolate 和工具日志经既有 stderr/专用日志通道发送，核对发布 VM 及其启动参数。生产 Rust 管道 worker 保留 health.vm_service 的 true/false 行为。设置启用时由 旧核心 使用 旧核心:developer Service.controlWebServer(enable: true, silenceOutput: true) 启动带认证的环回 VM service，沿用受保护的 vmuri 交接与关闭清理。禁用时不打开 VM service。Windows 发布 VM 已做最小静默启动实验，发布握手仍须分别验证两种设置的首帧与诊断可用性。1C 源码 test 壳的已有行为保持。
 
 独立记录连接、WebSocket 握手、RPC 应答与归属、宿主/worker 退出、失败阶段和耗时。端口已绑定不表示 HTTP 已接受或业务已就绪；有握手无业务响应也不等同监听挂掉。保留现有启动预算与崩溃后的显式恢复。若满足既有假死恢复条件，先取证、限频、关停并确认原进程树与锁/端口已释放，再起同一传输实现。发布壳使用内部 --wait-for-shell 启动 Rust。宿主在绑定端口和创建 worker 前从 stdin 只读一个 0x01 字节。壳成功将宿主分配到 Job Object 后写该字节并关闭 stdin。提前关闭、EOF、无效字节或分配失败时，宿主不能继续启动。直接启动的既有测试宿主无需此开关。整树关闭按 Job 验证 Rust、worker、隧道与工具退出，故障清理只回收壳拥有的进程。诊断只写阶段、耗时和脱敏错误，不写私有帧或凭据。
 
@@ -32,7 +32,7 @@ Rust 与 Dart 沿用已验证的匿名管道和现有帧，不引入公共诊断
 
 发布壳验收记录两套制品身份。可交付目录使用生产 kernel 和常规系统信任；本机 TLS 隧道及会话故障注入使用单独的测试制品，注明复用的壳和宿主哈希。手机旧授权只在原有测试根和其测试来源使用。回退过程通过已编译的实际前版和候选版依次读取同一隔离根，禁止在生产包替换 worker 来冒充生产链读回。
 
-- 包内 Dart 依赖仍需随包发布并校验；这是阶段 1 的发布结构。
+- 包内 旧核心 依赖仍需随包发布并校验；这是阶段 1 的发布结构。
 - Rust 可接受连接而 worker 迟缓；必须分别记录握手和 RPC，保留会话恢复既有规则。
 - 测试 profile 的受控 TLS 可覆盖迁移边界；日常账户和公网服务可用性以实际本轮范围注明。
 - 不支持回退的数据改写会扩大上线风险。本切片没有计划增加持久 schema；发现前版无法读候选写入即停止发布并记录原因。

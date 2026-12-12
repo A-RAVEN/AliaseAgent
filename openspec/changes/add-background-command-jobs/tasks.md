@@ -7,14 +7,14 @@
 ## 2. command_tool grace 转后台（design D1/D4）
 
 - [ ] 2.1 `sidecar/src/command_tool.cpp`：同步 grace 期→期内退出返回正常同步结果；超 grace detach 成 job、返回 `{job_id, status:running, 部分输出, spill_ref}`（不杀）；接 `on_stdout_chunk` grace 内流式。`sidecar/test` 用例：快命令同步秒回、长命令转后台不杀（进程标识核对仍在跑）、转后台带部分输出、grace 毫秒精度。判据：还原「到点杀树」长命令用例红。
-- [ ] 2.2 `lib/services/tool_bootstrap.dart` 去掉 `run_command` 的 `timeout_ms` 入参；grace 由核心读全局配置随请求传入（与 preview_chars 同形）。
+- [ ] 2.2 `lib/services/tool_bootstrap` 去掉 `run_command` 的 `timeout_ms` 入参；grace 由核心读全局配置随请求传入（与 preview_chars 同形）。
 
-## 3. Dart 全局 grace 配置 + 迁移（design D2）
+## 3. 旧核心 全局 grace 配置 + 迁移（design D2）
 
 - [ ] 3.1 全局 `command.grace_ms` 解析（缺省/非法回落/范围，缺省值待用户定「几秒」）；per-template `command_timeout_ms`/`command_max_timeout_ms` 废弃告警 + 迁移/忽略。`test/unit` 配置解析用例（有值/缺席/非法回落/旧键告警）。判据：旧键仍控制行为则红。
 - [ ] 3.2 grace 随请求带到执行侧；执行侧不读配置文件。`test/integration` 用例：改全局 grace → 转后台时机跟着变。
 
-## 4. job 工具（Dart 薄适配器，design D3）
+## 4. job 工具（旧核心 薄适配器，design D3）
 
 - [ ] 4.1 `job_output`（增量/结果，wait 超时不杀）/`job_kill`/`job_list` 进 ToolCatalog 与模板清单，调 sidecar 导出；未知 job_id 可归因。`test/integration` job 工具用例：增量读不重复、已结束拿 exit_code/status、wait 超时 job 仍活、未知 id 报错。
 
@@ -32,4 +32,4 @@
 
 - [ ] 7.1 用户文档：`Docs/user-guide/tools-command.md`（grace 转后台、job 工具、流式输出）、`Docs/user-guide/configuration.md`（`command.grace_ms` 键 + 缺省/范围）、通用设置面说明；`README.md` 索引同步。
 - [ ] 7.2 文档守卫：user-guide 文案/配置键与代码 grep 一致（能失败的验收）。
-- [ ] 7.3 验证清单逐层跑并贴实际输出：`flutter analyze`（改动文件无新增问题）→ `scripts/sync_sidecar_dll.ps1` 后全量 `flutter test`（含 3.1/4.1/5.x 与 `test/unit/openspec_proposal_test.dart` 守卫）→ `cmake --build sidecar/build/windows` + `ctest`（1.x/2.1 的 `sidecar/test`）→ web vitest + puppeteer（6.x）+ 截图视觉验收 → `integration_test` live（长命令转后台 + 完成通知主动回报，`--tags live`，截图 `read_image` 验收）→ `openspec validate` 通过。
+- [ ] 7.3 记录分层验证结果。先检查 `python scripts/check_native_sources.py`，再按改动范围执行 `cargo test --locked --manifest-path rust/core-host/Cargo.toml` 对应的回归项→ `cmake --build sidecar/build/windows` + `ctest`（1.x/2.1 的 `sidecar/test`）→ Web 组件测试（6.x）和真实窗口截图验收 → CLI 在线验证（长命令转后台 + 完成通知主动回报，CLI 操作后只读采集双端截图）→ `openspec validate` 通过。

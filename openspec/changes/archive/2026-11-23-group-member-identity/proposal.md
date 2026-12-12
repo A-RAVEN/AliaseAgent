@@ -34,14 +34,14 @@
 
 ## Impact
 
-- 代码：`lib/services/group_prompts.dart`（身份锚函数 + 反应提示词）、
-  `lib/services/agent_factory.dart`（成员实例系统提示词注入点）。
-- 测试：`test/unit/group_prompts_test.dart`（身份句、名点纪律逐字断言）、
-  `test/integration/agent_reaction_round_test.dart`（三个成员各自系统提示词含自身名；
+- 代码：`lib/services/group_prompts`（身份锚函数 + 反应提示词）、
+  `lib/services/agent_factory`（成员实例系统提示词注入点）。
+- 测试：`test/unit/group_prompts_test`（身份句、名点纪律逐字断言）、
+  `test/integration/agent_reaction_round_test`（三个成员各自系统提示词含自身名；
   裸名点名「丙讲笑话」时甲/乙 `passed`、丙 `replied`、首个公开行 `author=丙`）。
-- live：`integration_test/group_reaction_live_support.dart`（场景改为「丙讲一个笑话，
+- live：`integration_test/group_reaction_live_support`（场景改为「丙讲一个笑话，
   甲和乙分别评价一下」，断言讲笑话的公开行 `author=丙`）。
-- 文档：`test/unit/group_docs_test.dart` 守卫 + `Docs/user-guide/group-chat.md`
+- 文档：`test/unit/group_docs_test` 守卫 + `Docs/user-guide/group-chat.md`
   说明「成员知道自己的名字」「裸名点名怎么工作」「点名别人时默认沉默」。
 - 行为兼容：显式 `speaker` / `@mention` 调度不变；关闭态纯 speaker 普通轮不追加任何
   反应提示词，也不改变 `[PASS]` 的普通正文语义。

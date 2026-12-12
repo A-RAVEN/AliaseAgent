@@ -75,20 +75,20 @@
 - [x] 7.3 Declare `web_search` / `web_fetch` / `ensure_search_infra` / `get_search_providers` with `SIDECAR_API` in `sidecar_api.h` (all snake_case, matching existing `send_message`/`read_file`/`list_dir` convention)
 - [x] 7.4 Add `get_search_providers()` function with `SIDECAR_API` → catch all exceptions (D9) → returns JSON array of configured provider `{name, description}`
 - [x] 7.5 Implement `ensure_search_infra(const char* search_config_json)`: catch all exceptions (D9), parse JSON → cache per-provider API keys + SearXNG base URL into provider instances; perform SearXNG liveness check once (TCP connect to localhost:8888, 2s timeout), cache result; use `static bool` or `std::call_once` to guarantee idempotency (repeated calls return `{"ok":true}` immediately without re-running TCP check); called once at startup before tool definition construction
-- [x] 7.6 Implement D9 exception safety: every `extern "C"` function wraps body in try/catch(std::exception&) + catch(...), returning `{"ok":false,"error":"..."}`; **error messages SHALL pass through `json_escape()` (existing `tools.cpp:146-160`, extract to `tools.h`)** before embedding in JSON; thread-safety: D9 static string pattern per-function is acceptable given serialized Dart tool execution, but add comment documenting the serialization assumption; each provider thread wraps search() in try/catch → ProviderResult with is_transient=false for unexpected errors
+- [x] 7.6 Implement D9 exception safety: every `extern "C"` function wraps body in try/catch(std::exception&) + catch(...), returning `{"ok":false,"error":"..."}`; **error messages SHALL pass through `json_escape()` (existing `tools.cpp:146-160`, extract to `tools.h`)** before embedding in JSON; thread-safety: D9 static string pattern per-function is acceptable given serialized 旧核心 tool execution, but add comment documenting the serialization assumption; each provider thread wraps search() in try/catch → ProviderResult with is_transient=false for unexpected errors
 
-## 8. Dart Tool Integration
+## 8. 旧核心 Tool Integration
 
 - [x] 8.1 Extend `AppConfig` model: add `search` field (`Map<String, dynamic>?`) to carry `search.zhipuai.api_key`, `search.kimi.api_key`, `search.searxng.baseUrl` from `config.json`; `fromJson()` reads `json['search']` as nullable map; `toJson()` conditionally includes `search` when non-null and non-empty (prevents ConfigService.save() from silently dropping the search block on unrelated config changes)
 - [x] 8.2 At startup, read search config from `ConfigService` → serialize to JSON → call C++ `ensure_search_infra` via FFI (following same path as `sendMessage`'s `api_key` parameter); only then build tool definitions
 - [x] 8.3 Refactor `_toolDefs` from `static const` to an instance-level `late final` field (or static `late final`), initialized at startup: `read_file` + `list_dir` + conditionally `web_search`/`web_fetch` (based on `get_search_providers()` result). Build `web_search` tool definition dynamically: fetch provider list from Sidecar via `get_search_providers()` → generate description with per-provider capabilities → set `providers` enum (default empty array = use all configured) and `depth` parameter
-- [x] 8.3a Change `_executeTool` signature to `Future<Map<String, dynamic>>` (from sync to async); add `await` at the tool loop call site (`lib/main.dart` line 521-522). Existing synchronous `read_file`/`list_dir` calls remain valid inside the async method
-- [x] 8.4 Add `web_fetch` tool definition to `_toolDefs` in `lib/main.dart` (v1: extract_mode only "text"), conditionally included per provider availability
+- [x] 8.3a Change `_executeTool` signature to `Future<Map<String, dynamic>>` (from sync to async); add `await` at the tool loop call site (`lib/main` line 521-522). Existing synchronous `read_file`/`list_dir` calls remain valid inside the async method
+- [x] 8.4 Add `web_fetch` tool definition to `_toolDefs` in `lib/main` (v1: extract_mode only "text"), conditionally included per provider availability
 - [x] 8.5 Add `web_search` and `web_fetch` dispatch branches to `_executeTool`; web_search/web_fetch branches use async `Isolate.spawn` + `ReceivePort` pattern; serialize content as JSON string for tool result contract compatibility
-- [x] 8.6 Conditionally include tools only when at least one search provider is configured (check per-provider keys via `get_search_providers()` result, NOT by re-reading config.json). When `AppConfig.search` is null (config.json has no `search` key), Dart SHALL pass `"{}"` to `ensure_search_infra`
-- [x] 8.7 Add `web_search` / `web_fetch` / `get_search_providers` / `ensure_search_infra` FFI bindings in `lib/services/sidecar_bridge.dart` (Dart typedefs use camelCase pointing to snake_case C symbols)
+- [x] 8.6 Conditionally include tools only when at least one search provider is configured (check per-provider keys via `get_search_providers()` result, NOT by re-reading config.json). When `AppConfig.search` is null (config.json has no `search` key), 旧核心 SHALL pass `"{}"` to `ensure_search_infra`
+- [x] 8.7 Add `web_search` / `web_fetch` / `get_search_providers` / `ensure_search_infra` FFI bindings in `lib/services/sidecar_bridge` (旧核心 typedefs use camelCase pointing to snake_case C symbols)
 - [x] 8.8 Wrap `web_search` / `web_fetch` FFI calls in worker isolates following existing `sendMessage` pattern (`Isolate.spawn` + `SendPort`/`ReceivePort`); add `.timeout(Duration(seconds: 120))` on ReceivePort to prevent isolate hang if Sidecar process crashes via SEH exception
-- [x] 8.8a Retrofit existing `sendMessage` ReceivePort (`sidecar_bridge.dart` line 136 `await for` loop) with `.timeout(Duration(seconds: 120))` — same SEH crash hang protection as 8.8, but for the main model inference path
+- [x] 8.8a Retrofit existing `sendMessage` ReceivePort (`sidecar_bridge` line 136 `await for` loop) with `.timeout(Duration(seconds: 120))` — same SEH crash hang protection as 8.8, but for the main model inference path
 - [x] 8.9 Add search result display handling for tool call cards: per-namespace display showing provider name + result count + first result preview (title + URL if present, content truncated at 200 chars per result); error namespaces show error message truncated at 200 chars; total per-namespace rendered length capped at 2000 chars with `... (N more results)` overflow indicator
 
 ⛔ **STOP HERE** — Phase 7-8 完成后停止，等用户确认 "execute phase 9"
@@ -483,10 +483,10 @@
 
 - [x] 9.34 Web search/fetch worker isolate
   - **被测行为**: spec `web-search/spec.md` "Web search execution on worker isolate" + spec `web-fetch/spec.md` "Web fetch execution on worker isolate"
-  - **策略**: 这是 Dart 侧的测试，不属于 Catch2 C++ 测试。但场景来自 C++ spec，所以在此列出并指向 Dart 测试
-  - **步骤**: (a) 在 `sidecar_bridge.dart` 中检查 `webSearch()`/`webFetch()` 方法是否通过 `Isolate.spawn` 在 worker isolate 上执行 FFI 调用；(b) 在 Dart widget 测试中验证——调用 `webSearch()` 时 UI 帧率不受阻塞
+  - **策略**: 这是 业务进程侧的测试，不属于 Catch2 C++ 测试。但场景来自 C++ spec，所以在此列出并指向 旧核心 测试
+  - **步骤**: (a) 在 `sidecar_bridge` 中检查 `webSearch()`/`webFetch()` 方法是否通过 `Isolate.spawn` 在 worker isolate 上执行 FFI 调用；(b) 在 旧核心 widget 测试中验证——调用 `webSearch()` 时 UI 帧率不受阻塞
   - **断言**: `webSearch()` 和 `webFetch()` 内部有 `Isolate.spawn` 调用，返回 `Future<String>`
-  - **说明**: 此测试的实现放在 Phase 10/11 的 Dart 测试中。C++ 测试只验证代码结构
+  - **说明**: 此测试的实现放在 Phase 10/11 的 旧核心 测试中。C++ 测试只验证代码结构
 
 - [x] 9.32 SSE line_buf 64KB cap
   - **被测行为**: design D0 — 单行超过 64KB 中止传输
@@ -528,7 +528,7 @@
 | web-search | All providers fail | 9.4b |
 | web-search | Hung provider times out | 9.2b |
 | web-search | Deep search round-trip timeout | 9.10（依赖 9.0d） |
-| web-search | Web search does not block UI | 9.34（Dart 侧） |
+| web-search | Web search does not block UI | 9.34（业务进程侧） |
 | web-search | Normalized results serialized for tool result | 9.13（SearXNG 结果映射验证了归一化） |
 | web-search | ZhipuAI basic search | 9.9 |
 | web-search | ZhipuAI deep search with partial mclick failure | 9.11（依赖 9.0d） |
@@ -565,7 +565,7 @@
 | web-fetch | Missing Content-Type defaults to raw | 9.5b |
 | web-fetch | Connection timeout | 9.7b |
 | web-fetch | HTTP error response | 9.8 |
-| web-fetch | Web fetch does not block UI | 9.34（Dart 侧） |
+| web-fetch | Web fetch does not block UI | 9.34（业务进程侧） |
 | search-provider | Provider identity | 9.3（含 name() 验证） |
 | search-provider | Provider description for AI | 9.3 |
 | search-provider | Provider configuration check | 9.3 |
@@ -591,7 +591,7 @@
 | search-provider | Registered providers listed | 9.3 |
 | search-provider | Per-provider API key check | 9.3 |
 
-## 10. Dart Widget Tests (Tier 2 — Tool Dispatch + FakeSidecar)
+## 10. 旧核心 Widget Tests (Tier 2 — Tool Dispatch + FakeSidecar)
 
 - [x] 10.1 Add `web_search` / `web_fetch` / `get_search_providers` / `ensure_search_infra` to `ISidecar` abstract interface
 - [x] 10.2 Update `FakeSidecar` with new methods returning configurable preset data
@@ -604,7 +604,7 @@
 
 ⛔ **STOP HERE** — Phase 9-10 完成后停止，等用户确认 "execute phase 11"
 
-## 11. Dart Integration Tests (Tier 3 — End-to-End + UI)
+## 11. 旧核心 Integration Tests (Tier 3 — End-to-End + UI)
 
 - [x] 11.1 web_search end-to-end: FakeSidecar returns namespaced results → verify ToolCallCard renders provider summary
 - [x] 11.2 Multi-provider display: verify namespaces visible in result card

@@ -8,7 +8,7 @@ The `read_file` tool SHALL return file content with 1-indexed line number prefix
 - **THEN** the response content SHALL have each line prefixed with its 1-indexed line number, up to 2000 lines
 
 #### Scenario: Partial read with offset and limit
-- **WHEN** `read_file` is called with `{"path": "main.dart", "offset": 100, "limit": 50}`
+- **WHEN** `read_file` is called with `{"path": "main", "offset": 100, "limit": 50}`
 - **THEN** the response SHALL contain lines 100-149 with their original line numbers
 
 #### Scenario: Large file truncation

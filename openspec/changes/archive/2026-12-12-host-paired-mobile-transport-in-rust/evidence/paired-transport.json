@@ -1,35 +1,6 @@
 {
-  "profile": "test",
-  "dart": {
-    "exitCode": 0,
-    "localListenerOwner": "Dart",
-    "pairedListenerOwner": "Dart"
-  },
-  "candidate": {
-    "exitCode": 0,
-    "localListenerOwner": "Rust",
-    "pairedListenerOwner": "Rust",
-    "workerHasNoTcpListener": true,
-    "hostSha256": "1d68135c5062aa7e566c469ddb650212d6125cd4e5594b6a2084b33541c6974c",
-    "workerSha256": "e89d1aa639088961d895a2c1a1143f4923351ff9ad5283728dda95a323afa618"
-  },
-  "checksPassedOnBoth": {
-    "tlsHealthNonceValidated": true,
-    "pairedDevices": 2,
-    "pairExchangeStatus": 204,
-    "pairedImageSha256": "f4cef5033a9a9e85c5bbbaee531377393ccd19dff1d5710c49358d02d4f74488",
-    "unpairedImageStatus": 401,
-    "ownerDispatchedWithoutFallback": true,
-    "absentExactMemberDidNotDispatch": true,
-    "userSubmissionRows": 1,
-    "memberDeliveries": 1,
-    "receiptResumedAfterDisconnectAndSameIdReplay": true,
-    "localCliAndMobilePublicSequenceMatch": true,
-    "remoteGroupTaskGetJsonRpcCode": -32601,
-    "revokedSocketCloseCode": 4003,
-    "revokedRenewalHttpStatus": 401,
-    "secondDeviceUnaffectedByRevocation": true,
-    "remoteDisableAcknowledgement": 202,
-    "localListenerRemainedUsable": true
-  }
+  "sourceCommit": "f3d9ecc45ccdd0dcb2ab72c5e40ab1bcb4036b35",
+  "originalBlob": "62443b69dc1333b2a2a4f2d210bc0ec6c0249e2e",
+  "readOriginal": "git cat-file blob 62443b69dc1333b2a2a4f2d210bc0ec6c0249e2e",
+  "note": "原始验收记录保存在返工前的提交。本文件仅提供定位信息。"
 }

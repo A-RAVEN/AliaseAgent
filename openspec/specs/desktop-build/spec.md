@@ -2,86 +2,48 @@
 
 ## Purpose
 
-规定 Windows 上现有 Flutter 启动流程的构建重试、故障分类、产物校验和 Sidecar 冒烟测试，以及独立桌面壳使用固定 SDK 与依赖版本进行自包含发布的要求。
+规定 Windows 开发入口如何构建 Rust 核心、CLI、原生库、Web 客户端与桌面壳，如何报告构建故障并在启动前验证制品。开发版按指针切换本地动态库，独立发布目录只加载本版本随包交付的依赖。
 
 ## Requirements
 
 ### Requirement: Build failure self-heal
-When `run.bat` triggers a `flutter build windows --debug` that fails, the launcher SHALL clean the stale native-assets incremental build cache under `.dart_tool\flutter_build` AND the native-assets hook cache under `.dart_tool\hooks_runner` (which holds the persisted `output.json` manifest that re-points at a removed native asset), then retry once before giving up, so a transient cache-driven failure recovers without requiring the user to run `flutter clean` manually. The self-heal SHALL NOT run a full `flutter clean` and SHALL NOT delete the `build\` output — the incremental compile artifacts remain, so the retry is an incremental rebuild. Clearing the hook cache forces the native-assets hook to re-download the sqlite3 native asset into a fresh per-process random-hash directory (the previously-downloaded native assets under `.dart_tool\hooks_runner` are discarded; this re-download is inherent churn). Recovery presupposes network access to re-download the sqlite3 native asset; when offline, the retry fails at the asset download and is surfaced as a network cause rather than recovering.
+此条限定于迁移前的桌面启动器。因已失效的资源缓存导致构建失败时，旧启动器 SHALL 只刷新相关缓存并重试一次，保留已有编译产物。当前原生构建按下节报告故障。
 
-Note: `run.bat` SHALL abort on any critical command (cache clear, `flutter pub get`, sidecar/dependency copy, smoke test) failing with a non-zero code rather than silently continuing. The Flutter build is NOT an abort-on-failure command: its first failure SHALL trigger the self-heal (clear caches + retry) and a retry failure SHALL surface+classify (see the Build-failure-self-heal and Real-build-error-surfaced requirements), rather than a bare stop.
-
-#### Scenario: Transient cache failure recovers
-- **WHEN** the first Flutter build fails because the incremental cache references an already-removed native-asset source file
-- **THEN** `run.bat` clears the `.dart_tool\flutter_build` incremental cache and the `.dart_tool\hooks_runner` native-assets hook cache, runs `flutter pub get`, retries the build, and the retried build succeeds — this recovery presupposes network access to re-download the sqlite3 native asset; if offline, the retry fails at the download step and is classified as a network cause (see the Retry-still-fails and Network-cause-classified scenarios)
-
-#### Scenario: Targeted clear preserves build output
-- **WHEN** the self-heal clears the incremental build cache and the native-assets hook cache
-- **THEN** the `build\` output is not deleted, a full `flutter clean` is not executed, and the native-assets hook cache is rebuilt by re-downloading the sqlite3 native asset on the retry (the `download-*` directories under `.dart_tool\hooks_runner` are regenerated from the re-download rather than preserved)
-
-#### Scenario: Critical command failure aborts
-- **WHEN** a critical command (cache clear, `flutter pub get`, sidecar/dependency copy, or smoke test) exits with a non-zero code
-- **THEN** `run.bat` stops with an error rather than silently continuing to the next step; the Flutter build is handled separately by the self-heal / surface-and-classify branches rather than a bare abort
-
-#### Scenario: Retry success is non-silent
-- **WHEN** the first build fails but the retried build succeeds
-- **THEN** `run.bat` prints a notice that the first build failed and was automatically retried, rather than silently proceeding
-
-#### Scenario: Retry still fails, falls through to surface and classify the cause
-- **WHEN** the retried build still fails
-- **THEN** `run.bat` proceeds to surface and classify the real error instead of showing only a build-failure shell
+#### Scenario: 旧缓存失效
+- **WHEN** 旧版增量构建引用已移除的资源
+- **THEN** 旧启动器只刷新受影响的资源缓存，重试仍失败时报告具体原因并停止
 
 ### Requirement: Real build error surfaced and classified
-When a build fails after the self-heal retry, the launcher SHALL capture a verbose build log and classify the cause into network/environment, code error, or unknown (undetermined) using narrowly-scoped signatures, guiding the user rather than showing only a wrapped build-failure message (such as `MSB8066`). Classification SHALL be applied in priority order: code-error signatures first, then network signatures; when both are present the cause SHALL be reported as a code error (so an intermittent network word does not hide a real code bug). When the cause is undetermined, the launcher SHALL guide the user to open the log and read the first `Error:`/`fatal error` line as a fallback.
+开发脚本 SHALL 保留失败步骤的实际工具输出，指出缺失前置，非零退出时停止后续步骤。
 
-#### Scenario: Code cause classified (priority over network)
-- **WHEN** the verbose build log matches compiler-error signatures (e.g. `fatal error C`, `error C`, `error LNK`, `unresolved external`), even if it also mentions download/network phrases
-- **THEN** `run.bat` reports a real code error and points the user to the log
-
-#### Scenario: Network cause classified
-- **WHEN** the verbose build log matches network/download signatures (e.g. `Could not download`, `Trying to retrieve`, `HandshakeException`, `timed out`, `network is unreachable`, `resolve host`, pub get download failure) and does not match any compiler-error signature
-- **THEN** `run.bat` reports a network/environment cause and states the app code is likely not at fault
-
-#### Scenario: Indeterminate cause guided
-- **WHEN** the verbose build log matches neither a compiler-error signature nor a network signature
-- **THEN** `run.bat` reports the cause as undetermined and guides the user to open `%TEMP%\aliasagent_build.log` and read the first `Error:`/`fatal error` line, rather than asserting a network-or-code cause
+#### Scenario: 工具链或编译失败
+- **WHEN** 缺少 Cargo、VCPKG_ROOT、rg 或编译命令失败
+- **THEN** 可区分缺件与构建错误，保留命令或依赖名，不启动旧产物
 
 ### Requirement: Consistent sidecar build (no cross-configuration overwrite)
-The launched app SHALL use a sidecar library built in the same configuration as the Flutter build, and the launcher SHALL NOT overwrite the run directory's sidecar with a different-configuration (Release) build.
+开发入口 SHALL 直接构建指定配置的 sidecar，将相同输出目录的依赖作为一组原子切换。发布目录 MUST NOT 跟随开发指针。
 
-#### Scenario: No cross-configuration overwrite
-- **WHEN** `run.bat` builds and launches the app
-- **THEN** the `sidecar.dll` in the run directory is the Debug-configuration build matching the app, and is not replaced by a Release-configuration build
-
-#### Scenario: Sidecar built by the Flutter build
-- **WHEN** `flutter build windows --debug` succeeds
-- **THEN** the C++ sidecar library and its dependencies are built and installed into the run directory in the same (Debug) configuration
+#### Scenario: 切换 DLL
+- **WHEN** 新版本的 DLL 和依赖全部就绪
+- **THEN** 开发入口读取新内容目录，旧目录和发布包保持原样
 
 ### Requirement: Build output verification before launch
-Before launching, the launcher SHALL verify the app executable and the sidecar library exist, and SHALL report an explicit actionable error (including a possible missing vcpkg toolchain) if either is missing, rather than launching an app that is missing its library.
+开发构建 SHALL 依次检查核心、CLI、原生库、Web 构建。桌面入口还须校验壳与 WebView2 加载器。
 
-#### Scenario: App executable missing
-- **WHEN** `alias_agent.exe` is absent after the build
-- **THEN** `run.bat` reports the missing executable and does not launch
-
-#### Scenario: Sidecar library missing
-- **WHEN** `sidecar.dll` is absent after the build
-- **THEN** `run.bat` reports the missing sidecar (including a likely vcpkg-not-found cause) and does not launch
+#### Scenario: 开发产物不全
+- **WHEN** 其中一个关键步骤失败
+- **THEN** 失败中止，不使用其他安装目录或旧 SDK 补件
 
 ### Requirement: Smoke test exercises the freshly built library
-The launcher SHALL ensure the smoke test loads the sidecar library built by the current build (same configuration) with its matching runtime dependency DLLs, rather than a stale copy from a prior build. To that end it SHALL refresh the project-root `sidecar.dll` and its runtime dependency DLLs (`libcurl*.dll`, `zlib*.dll`) from the run-directory build, and SHALL fail with an explicit error rather than swallowing the copy result if any of them cannot be refreshed. The Debug-configuration guarantee strictly applies to `sidecar.dll` and its `-d`-flavored dependencies (Debug-to-Debug); the `libcurl*.dll` / `zlib*.dll` wildcards also carry release-named files (`libcurl.dll`/`zlib1.dll`), which are harmless redundancy and are intentionally kept (no no-mixing claim is made for libcurl/zlib — see the change design).
+开发脚本 SHALL 在切换版本前以本次部署目录解析 sidecar 与网关导出，测试不得退回项目根遗留 DLL。
 
-#### Scenario: Smoke test validates the current build
-- **WHEN** `run.bat` refreshes the project-root `sidecar.dll` (Debug) and matching `libcurl*.dll` / `zlib*.dll` from the run-directory build, and each copy succeeds
-- **THEN** the smoke test validates the freshly built library (Debug-configuration `sidecar.dll` with its `-d` dependencies) with its current dependencies
-
-#### Scenario: Dependency refresh failure aborts
-- **WHEN** any of the dependency refreshes (sidecar or libcurl/zlib) fails with a non-zero code
-- **THEN** `run.bat` stops with an explicit error rather than launching or running the smoke test against a stale library
+#### Scenario: 当前库缺失导出
+- **WHEN** 开发 DLL 缺少必需的网关入口或依赖
+- **THEN** 脚本报错，不更新当前指针
 
 ### Requirement: 桌面壳的构建脚本与产物校验
 
-桌面壳 SHALL 由独立脚本构建（`scripts/build_desktop_shell.ps1`），产出可直接双击的产物目录，并在成功之前校验产物齐备：壳可执行文件与 WebView2 加载器（`WebView2Loader.dll`）都必须在产物目录里，缺任一即判定失败。发布形态 SHALL 是自包含的（用户不需要另外安装 .NET 桌面运行时）；首次构建需要还原依赖，这一步的失败 SHALL 被分类成网络/依赖还原原因而不是含糊的「构建失败」。
+桌面壳 SHALL 由独立脚本构建（`scripts/build_desktop_shell.ps1`），产出可直接双击的产物目录，并在成功之前校验产物齐备：壳可执行文件与 WebView2 加载器（`WebView2Loader.dll`）都必须在产物目录里，缺任一即判定失败。发布形态 SHALL 是自包含的（用户不需要另外安装 .NET 桌面运行时）；首次构建需要还原依赖，这一步的失败 SHALL 被分类成网络/依赖还原因而不是含糊的「构建失败」。
 
 构建命令 SHALL 遵循既有构建流程的「关键命令失败即中止」纪律：任一关键步骤非零退出即停止并以非零码退出，MUST NOT 继续后续步骤、MUST NOT 产出半份后宣称成功。成功后脚本 SHALL 打印产物路径与「双击哪个文件」。
 
@@ -127,22 +89,8 @@ The launcher SHALL ensure the smoke test loads the sidecar library built by the 
 - **THEN** 两条命令都在仓库根执行、都读到仓库根 `global.json` 钉住的同一个 SDK 版本；构建脚本打印的实际 SDK 版本与 `global.json` 一致
 
 ### Requirement: 壳构建与既有构建流程互不影响
+壳脚本 SHALL 可单独构建，开发入口复用同一脚本。开发输出不入库且 MUST NOT 写入已发布目录。
 
-壳的构建与运行 MUST NOT 改变既有桌面构建流程的行为：`run.bat` 的五步（构建、产物校验、刷新 DLL、单元冒烟、启动）保持原样，壳构建 SHALL NOT 被塞进这五步中的任何一步；两者互不依赖——不构建壳也能照常跑 `run.bat`，不跑 `run.bat` 也能独立构建壳。任何自动化入口（冒烟脚本、测试）SHALL NOT 因为构建壳而触发起应用窗口。
-
-壳的产物目录 SHALL 被版本控制忽略（自包含产物体积上百兆，MUST NOT 入库）；构建过程产生的中间目录同样不入库。
-
-#### Scenario: 不构建壳不影响既有流程
-
-- **WHEN** 用户只跑 `run.bat`、从未构建壳
-- **THEN** `run.bat` 的五步行为与引入壳之前逐字一致；壳的缺失不导致任何一步失败
-
-#### Scenario: 壳构建不起窗口
-
-- **WHEN** 用户运行壳构建脚本，或自动化冒烟里跑壳的自检模式
-- **THEN** 不出现应用窗口；脚本与自检只做构建、进程、HTTP 与协议层面的检查
-
-#### Scenario: 产物不入库
-
-- **WHEN** 检查版本控制状态
-- **THEN** 壳的产物目录与中间目录都被忽略，`git status` 里不出现上百兆的构建输出
+#### Scenario: 只构建开发版
+- **WHEN** 运行 `run.bat -BuildOnly`
+- **THEN** 开发壳和其余依赖齐备，未启动窗口或后台核心

@@ -42,7 +42,7 @@
 
 **为什么不做"通用命令工具"**：一条命令字符串必须由某一层来解析。若工具自称通用，模型就可能写出 `dir /b` 这类 cmd 写法或 `ls -la` 这类 bash 写法，而实际解析它的是 PowerShell —— 失败方式会是"命令语法错"这种看上去像模型写错、实际是层与层对不上的问题。给工具一个明确方言，等于把这一层的不确定性消掉。
 
-**依据**：参考实现正是这么分的（`dsh-tool-pwsh` 与 `dsh-tool-bash` 两个包，各自 README 明写"两者之间没有翻译"）。本仓库的宿主平台是 Windows（`CLAUDE.md` 开头即 Flutter Windows 桌面应用），所以只需要 PowerShell 那一个。
+**依据**：参考实现正是这么分的（`dsh-tool-pwsh` 与 `dsh-tool-bash` 两个包，各自 README 明写"两者之间没有翻译"）。本仓库的宿主平台是 Windows（`CLAUDE.md` 开头即 旧界面框架 Windows 桌面应用），所以只需要 PowerShell 那一个。
 
 **被否决的替代方案**：`cmd /c` 当默认（引号规则最脆，且能力弱于 PowerShell）；`bash` 当默认（本机 `bash` 这个名字指向 WSL 的启动器 —— 已实测 `C:\Windows\System32\bash.exe` 的文件描述是 "Microsoft Bash Launcher"，而项目自己的 `test/smoke/*.sh` 会因 WSL 里没有 `sqlite3` / `powershell` 而直接中断，真实的处置记录在 `openspec/changes/archive/2026-10-03-add-compaction-status-indicator/tasks.md`；拿 `bash` 当默认会把用户带进一个错的 Unix 环境）。
 
@@ -77,17 +77,17 @@
 
 **"完整继承系统环境变量"这件事现在就成立，别把它做成需要额外努力的目标（已实测）**：Windows 上 `CreateProcess` 的 `lpEnvironment` 传 `nullptr` 时，新进程拿到的是**调用方进程的完整环境块**，而应用进程的环境又继承自启动它的进程（通常是资源管理器）——那里面已经包含系统级变量（`SystemRoot`、`windir`、`ComSpec`、`PATHEXT`…）与用户级变量（`PATH`、`TEMP`、`USERPROFILE`…）。`sidecar/src/subprocess.cpp` 现在传的正是 `nullptr`，所以"完整继承"不是要争取的东西，而是现状。
 
-实测证据（2026-10-03，用 `sidecar_tests` 起一个子进程读自己的环境）：父进程里临时设的变量在子进程里读到了；`PATH` 长度 1513 字符且头部是 `C:\VulkanSDK\…` 这类系统内容；`SystemRoot` 为 `C:\Windows`。另外确认父进程的 `PATH` 里 `flutter` / `dart` / `git` / `python` / `cmake` 都能按名字解析到 —— 这正是命令工具要的东西。
+实测证据（2026-10-03，用 `sidecar_tests` 起一个子进程读自己的环境）：父进程里临时设的变量在子进程里读到了；`PATH` 长度 1513 字符且头部是 `C:\VulkanSDK\…` 这类系统内容；`SystemRoot` 为 `C:\Windows`。另外确认父进程的 `PATH` 里 `旧界面框架` / `旧核心` / `git` / `python` / `cmake` 都能按名字解析到 —— 这正是命令工具要的东西。
 
 **因此实现上要守住的只有两条**：
-1. **注入 = 并入，不是替换**。要加 `NO_COLOR` 这类变量时，先取父进程的环境块（`GetEnvironmentStringsW`），把要注入的键值**并入**，再把合并后的块传给 `CreateProcessW`。把"只有这三项的块"传下去会把 `PATH` 一起抹掉 —— 那样 `flutter`、`git`、`python` 全都找不到，是这套设计里最容易犯且最难查的错。
+1. **注入 = 并入，不是替换**。要加 `NO_COLOR` 这类变量时，先取父进程的环境块（`GetEnvironmentStringsW`），把要注入的键值**并入**，再把合并后的块传给 `CreateProcessW`。把"只有这三项的块"传下去会把 `PATH` 一起抹掉 —— 那样 `旧界面框架`、`git`、`python` 全都找不到，是这套设计里最容易犯且最难查的错。
 2. **键名按 Windows 的规则比较**：环境变量名大小写不敏感（`Path` 与 `PATH` 是同一个变量）。并入时要做大小写不敏感的去重与覆盖，不能既留旧的又加新的 —— 同一个块里出现两个同名变量时，新进程那边取哪个是未定义行为。
 
 **不注入的时候仍然传 `nullptr`**（最干净的继承路径），只在确实要注入时才自己拼块。另外**不读注册表去"重新取一遍全局变量"**：那是与所有正常 Windows 程序都不一样的做法，还会漏掉启动后变更与登录会话相关的东西；继承父进程就是标准做法。
 
 **为什么**：本机实际用的可执行文件是 Windows PowerShell 5.1，它默认按控制台/OEM 码页写输出，而收集端按 UTF-8 解码字节 —— 不钉就会乱码。这条不是推测，参考实现的源码注释就是为这件事写的（`dsh-pwsh-local\lib\index.js` 里 `ENCODING_PREAMBLE` 上方那段，原意：收集端按 UTF-8 解码，而 Windows PowerShell 5.1 默认写控制台/OEM 码页，会弄乱非 ASCII 输出）。前缀用 `; ` 接续在第一行之后，是为了不改变 PowerShell 报错时的行号。`PAGER=cat` 防的是 `git log` 这类命令调起翻页器把进程挂住，`NO_COLOR=1` 防的是颜色转义码污染返回给模型的文本。
 
-**前缀是给 PowerShell 用的，不是给被执行的程序用的**：它只影响 PowerShell 自己写出的文本流。被执行的程序（`flutter`、`ctest`）自己的输出编码由它自己决定，本变更不改这一点。
+**前缀是给 PowerShell 用的，不是给被执行的程序用的**：它只影响 PowerShell 自己写出的文本流。被执行的程序（`旧界面框架`、`ctest`）自己的输出编码由它自己决定，本变更不改这一点。
 
 ### D4 输出只保留尾部，超出上限写进系统临时目录并告知路径
 
@@ -97,7 +97,7 @@
 
 **为什么还留全文**：只留尾部会让"到底哪一行开始错的"变成不可查。写临时文件比丢内容好，且不往仓库里落任何东西（仓库规则要求临时产物不许留在仓库）。
 
-**为什么上限取 8000 而不是更大（这一条是把首次评估发现的冲突改掉的结果）**：发给模型之前，`lib/main.dart` 里还有一道通用截断 `_elideOversizedToolResult`，阈值是 `kToolResultElisionThreshold = 8000` 字符，做法是**掐掉中间、只留头尾**。若工具侧的上限大于它（原先写的是 100000 字节），一条长输出会在工具里先被剪成"尾部 + 全文路径"，紧接着又被那道通用截断剪一次 —— 而"全文在哪"这句话正好处在会被掐掉的中间，模型最后看到的可能只剩一句"结果被省略"，既没看到结论也不知道去哪找全文。上限取 8000 之后，整段结果落在那道阈值之内，剪裁只发生一次、由工具自己做，通知完整可见。**测得到**：规范里那一条"整段结果不超过既有阈值、全文路径一定看得见"的场景就是为它写的。
+**为什么上限取 8000 而不是更大（这一条是把首次评估发现的冲突改掉的结果）**：发给模型之前，`lib/main` 里还有一道通用截断 `_elideOversizedToolResult`，阈值是 `kToolResultElisionThreshold = 8000` 字符，做法是**掐掉中间、只留头尾**。若工具侧的上限大于它（原先写的是 100000 字节），一条长输出会在工具里先被剪成"尾部 + 全文路径"，紧接着又被那道通用截断剪一次 —— 而"全文在哪"这句话正好处在会被掐掉的中间，模型最后看到的可能只剩一句"结果被省略"，既没看到结论也不知道去哪找全文。上限取 8000 之后，整段结果落在那道阈值之内，剪裁只发生一次、由工具自己做，通知完整可见。**测得到**：规范里那一条"整段结果不超过既有阈值、全文路径一定看得见"的场景就是为它写的。
 
 ### D5 超时用毫秒、有默认值与上限，到点杀整棵进程树
 
@@ -105,7 +105,7 @@
 
 **执行器要从整秒改成毫秒**：`subprocess.h` 的 `Options` 现在是 `int timeout_seconds = 30`，`subprocess.cpp` 用整秒比较 elapsed。一条命令的超时是模型给的毫秒数（规范里有"较短的毫秒数"这类场景），整秒装不下它 —— 传 500 毫秒会被截断成 0 而立刻触发超时。所以 `Options` 增加一个毫秒字段，既有调用方不传时仍按原来的整秒语义工作（有既有用例守着）。参考实现也是毫秒入口（`timeoutMs`），并在执行器里有自己的缺省值与上限。
 
-**为什么杀整棵树**：`flutter test`、`cmake --build` 都会再拉起子进程；只杀直接子进程会留下孤儿继续占着文件锁（本仓库的浏览器工作进程就踩过这一类问题）。执行器已经用 Job Object 做到这一点（`subprocess.cpp` 里 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 与 `AssignProcessToJobObject`），并且对"宿主本身已在某个 job 里"这种失败情况有 `TerminateProcess` 兜底。
+**为什么杀整棵树**：原版命令（见迁移前记录）、`cmake --build` 都会再拉起子进程；只杀直接子进程会留下孤儿继续占着文件锁（本仓库的浏览器工作进程就踩过这一类问题）。执行器已经用 Job Object 做到这一点（`subprocess.cpp` 里 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 与 `AssignProcessToJobObject`），并且对"宿主本身已在某个 job 里"这种失败情况有 `TerminateProcess` 兜底。
 
 ### D6 `subprocess` 的 Windows 启动改走宽字符接口（本变更的前置修复）
 
@@ -129,18 +129,18 @@
 | --- | --- | --- |
 | `command_timeout_ms` | 120000 | 命令缺省超时毫秒数 |
 | `command_max_timeout_ms` | 600000 | 命令超时的上限；给得比它大就按它执行 |
-| `command_max_output_chars` | 8000 | 每条流在内存里保留的字符上限（下限 1000，与 `lib/main.dart` 的 `kToolResultElisionThreshold` 对齐） |
+| `command_max_output_chars` | 8000 | 每条流在内存里保留的字符上限（下限 1000，与 `lib/main` 的 `kToolResultElisionThreshold` 对齐） |
 | `command_output_full_chars` | 2000000 | 写临时文件的完整输出上限，超过则不写文件、只标截断 |
 
-缺省值必须经产品代码的解析路径（`lib/models/agent_type_config.dart`，与 `compaction_threshold_percent` 同样的读取与回落方式），非法值回落到缺省。用户文档里出现这四个键时，`test/unit/user_docs_test.dart` 会去解析路径里核对它们确实存在。
+缺省值必须经产品代码的解析路径（`lib/models/agent_type_config`，与 `compaction_threshold_percent` 同样的读取与回落方式），非法值回落到缺省。用户文档里出现这四个键时，`test/unit/user_docs_test` 会去解析路径里核对它们确实存在。
 
 **这四条判据测得到哪里、测不到哪里，如实写明**：`command_max_output_chars` 与 `command_output_full_chars` 有"配置改小 → 实际输出变短"这种直接可观察的判据；`command_timeout_ms` 与 `command_max_timeout_ms` 没有同等强度的判据 —— 要让"超时上限真的生效"可观察，得让一条命令真的跑过上限（缺省上限是 10 分钟），代价太大。所以这两个键的判据退到**单测层**：断言"解析出的值真的被用来算生效超时"（给一个明确小于上限的调用值，断言生效值等于它；给一个大于上限的值，断言生效值被压到上限），而不是靠跑一条 10 分钟的命令。这一点要在交付说明里如实标注，不许说成"已在真实环境验证"。
 
-**这四个值怎么到达真正执行命令的 C++ 层**（这一条不写清就会出现"配了没反应"）：`run_command` 的请求 JSON 由 Dart 侧组装，四个值作为请求字段随每次调用一起传下去（与 `grep_file` 分支把 `max_results` 拼进请求同一个套路）。C++ 侧**不读配置文件**（sidecar 里本来就没有读 `config.json` 的代码），只认请求里的字段；字段缺失或非法时用与 Dart 侧一致的缺省值兜底。这样"配置改了真的生效"有一条完整的、可以被集成测试穿过的路径。
+**这四个值怎么到达真正执行命令的 C++ 层**（这一条不写清就会出现"配了没反应"）：`run_command` 的请求 JSON 由 业务进程侧组装，四个值作为请求字段随每次调用一起传下去（与 `grep_file` 分支把 `max_results` 拼进请求同一个套路）。C++ 侧**不读配置文件**（sidecar 里本来就没有读 `config.json` 的代码），只认请求里的字段；字段缺失或非法时用与 业务进程侧一致的缺省值兜底。这样"配置改了真的生效"有一条完整的、可以被集成测试穿过的路径。
 
 ### D8 前台执行，放在 worker isolate 里，界面不卡
 
-**决定**：`run_command` 在 Dart 侧走 `sidecar_bridge.dart` 里既有的 worker isolate 通道（`web_fetch` / `browser_*` 用的同一个），不新增机制。isolate 侧的等待时长按"命令超时 + 缓冲"给，真正的超时判定仍在 sidecar 里（由执行器杀进程树）。
+**决定**：`run_command` 在 业务进程侧走 `sidecar_bridge` 里既有的 worker isolate 通道（`web_fetch` / `browser_*` 用的同一个），不新增机制。isolate 侧的等待时长按"命令超时 + 缓冲"给，真正的超时判定仍在 sidecar 里（由执行器杀进程树）。
 
 **为什么**：`_executeTool` 里的其他工具是同步 FFI 调用（"run on main isolate — they're fast, local calls"），一条能跑几分钟的构建命令若照此办理会把界面冻住。既有通道已经把这件事解决过了，照用即可。
 
@@ -156,7 +156,7 @@
 
 **决定**：`run_command` 与 `read_file`、`glob_file`、`grep_file` 一样，无条件出现在工具定义里，不挂在搜索 provider 或浏览器栈的可用性判断下。
 
-**已核实的既有缺陷（不在本变更修，但要在本变更里记账）**：配置里的 `agent_types.<名>.tools` 列表被解析、被序列化，但**全 `lib/` 范围内没有一处读它来过滤工具定义**（搜 `\.tools\b` 只命中 `agent_type_config.dart` 自己的字段定义与 `toJson`；`grep_file` 分支里那些 `toolsJson` 是另一回事）。因此"配了 tools 白名单"目前不产生任何效果。这是既有行为缺陷，与本工具无关；本变更把它记进 `Docs/known-bugs.md`（**这是一条任务，写在第 7 组**），不在这里顺手改（改了会让本变更的验收标准从"工具能跑命令"扩成"白名单生效"，两件事的可核判据不同，混在一起审不清）。
+**已核实的既有缺陷（不在本变更修，但要在本变更里记账）**：配置里的 `agent_types.<名>.tools` 列表被解析、被序列化，但**全 `lib/` 范围内没有一处读它来过滤工具定义**（搜 `\.tools\b` 只命中 `agent_type_config` 自己的字段定义与 `toJson`；`grep_file` 分支里那些 `toolsJson` 是另一回事）。因此"配了 tools 白名单"目前不产生任何效果。这是既有行为缺陷，与本工具无关；本变更把它记进 `Docs/known-bugs.md`（**这是一条任务，写在第 7 组**），不在这里顺手改（改了会让本变更的验收标准从"工具能跑命令"扩成"白名单生效"，两件事的可核判据不同，混在一起审不清）。
 
 ## Risks / Trade-offs
 
@@ -171,7 +171,7 @@
 
 ## Migration Plan
 
-本变更是纯新增 + 两处既有代码的内部修复，无数据迁移：配置里没有这四个键时按缺省值工作（`compaction_threshold_percent` 的既有做法）；不写配置也能直接用工具。回退方式是按文件回退 —— 新增文件删掉、`sidecar_api.h` / `sidecar_api.cpp` / `sidecar_bridge.dart`（含接口与测试替身两个实现）/ `main.dart` / `agent_type_config.dart` / `CMakeLists.txt` 的增量撤销即可；`subprocess.cpp` / `subprocess.h` 的宽字符、毫秒超时、环境变量三项改动可单独保留（它们自身不依赖本工具，且各自都有既有用例守着"不传新字段时行为不变"）。
+本变更是纯新增 + 两处既有代码的内部修复，无数据迁移：配置里没有这四个键时按缺省值工作（`compaction_threshold_percent` 的既有做法）；不写配置也能直接用工具。回退方式是按文件回退 —— 新增文件删掉、`sidecar_api.h` / `sidecar_api.cpp` / `sidecar_bridge`（含接口与测试替身两个实现）/ `main` / `agent_type_config` / `CMakeLists.txt` 的增量撤销即可；`subprocess.cpp` / `subprocess.h` 的宽字符、毫秒超时、环境变量三项改动可单独保留（它们自身不依赖本工具，且各自都有既有用例守着"不传新字段时行为不变"）。
 
 ## Open Questions
 

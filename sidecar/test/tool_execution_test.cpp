@@ -593,12 +593,12 @@ TEST_CASE("edit_file: edit of directory rejected", "[edit_file]") {
 
 TEST_CASE("edit_file: no match returns diagnostic info", "[edit_file]") {
     TempDir tmp;
-    tmp.write("code.dart", "  final count = 0;\n  print(count);\n");
+    tmp.write("code.rs", "  final count = 0;\n  print(count);\n");
     WorkspaceGuard ws(tmp.path());
 
-    tools::read_file("{\"path\":\"code.dart\"}");  // 先观测一次，再过守卫
+    tools::read_file("{\"path\":\"code.rs\"}");  // 先观测一次，再过守卫
     std::string result = tools::edit_file(
-        "{\"path\":\"code.dart\",\"edits\":[{\"old_text\":\"final count = 1\",\"new_text\":\"final count = 99\"}]}");
+        "{\"path\":\"code.rs\",\"edits\":[{\"old_text\":\"final count = 1\",\"new_text\":\"final count = 99\"}]}");
     auto j = parse_result(result);
     REQUIRE(j["ok"] == false);
     REQUIRE(j["error"] == "old_text not found in file");
@@ -709,16 +709,16 @@ TEST_CASE("read_file: line numbering format", "[read_file]") {
 TEST_CASE("edit_file: indentation mismatch falls through to diagnostic", "[edit_file][normalized]") {
     TempDir tmp;
     // File uses 4-space indentation
-    tmp.write("test.dart", "class Foo {\n    void bar() {\n        code();\n    }\n}\n");
+    tmp.write("test.rs", "class Foo {\n    void bar() {\n        code();\n    }\n}\n");
     WorkspaceGuard ws(tmp.path());
 
     // old_text uses 2-space indentation and slightly different code.
     // We deliberately avoid substring matches (e.g. "  void bar()" would
     // accidentally match at offset 2 inside "    void bar()" since both
     // share "  void bar()" as a common substring).
-    tools::read_file("{\"path\":\"test.dart\"}");  // 先观测一次，再过守卫
+    tools::read_file("{\"path\":\"test.rs\"}");  // 先观测一次，再过守卫
     std::string result = tools::edit_file(
-        "{\"path\":\"test.dart\",\"edits\":[{\"old_text\":\"  void bar(int x)\",\"new_text\":\"  void baz()\"}]}");
+        "{\"path\":\"test.rs\",\"edits\":[{\"old_text\":\"  void bar(int x)\",\"new_text\":\"  void baz()\"}]}");
     auto j = parse_result(result);
     // Should return diagnostic info since neither exact nor normalized match succeeds
     REQUIRE(j["ok"] == false);
@@ -733,13 +733,13 @@ TEST_CASE("edit_file: indentation mismatch falls through to diagnostic", "[edit_
 TEST_CASE("edit_file: diagnostic lists indentation differences", "[edit_file]") {
     TempDir tmp;
     // File uses 4-space indentation
-    tmp.write("test.dart", "    final count = 0;\n    print(count);\n");
+    tmp.write("test.rs", "    final count = 0;\n    print(count);\n");
     WorkspaceGuard ws(tmp.path());
 
     // old_text uses 2-space indentation + different code (avoid accidental substring match)
-    tools::read_file("{\"path\":\"test.dart\"}");  // 先观测一次，再过守卫
+    tools::read_file("{\"path\":\"test.rs\"}");  // 先观测一次，再过守卫
     std::string result = tools::edit_file(
-        "{\"path\":\"test.dart\",\"edits\":[{\"old_text\":\"  final count = 1;\",\"new_text\":\"  final count = 99;\"}]}");
+        "{\"path\":\"test.rs\",\"edits\":[{\"old_text\":\"  final count = 1;\",\"new_text\":\"  final count = 99;\"}]}");
     auto j = parse_result(result);
     REQUIRE(j["ok"] == false);
     REQUIRE(j.contains("diagnosis"));
@@ -1904,7 +1904,7 @@ TEST_CASE("read_image: success describes the image", "[image]") {
     REQUIRE(j["image"]["width"] == 4);
     REQUIRE(j["image"]["height"] == 3);
     REQUIRE(j["image"]["bytes"] == static_cast<int>(png.size()));
-    // 路径必须是**解析后的绝对路径**，不是模型给的那串 `pic.png`：Dart 侧要用它读文件
+    // 路径必须是**解析后的绝对路径**，不是模型给的那串 `pic.png`：调用侧要用它读文件
     // （卡片缩略图、下一轮请求里的 image 块），相对路径在界面进程里打不开。
     // 这条比原来严：不只比对字符串，还要求这个路径真的能读回文件。
     const std::string returned = j["image"]["path"];

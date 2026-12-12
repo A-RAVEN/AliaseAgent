@@ -20,7 +20,7 @@ public:
 
   /// Execute a streaming send_message request. Blocks until complete or error.
   /// Returns the request_id on success, -1 on error. `request_id` is caller-
-  /// supplied (Dart bridge assigns it per request); 0 auto-assigns a monotonic id
+  /// supplied (caller bridge assigns it per request); 0 auto-assigns a monotonic id
   /// (used by C++ tests).
   int execute(
     const char* api_key,

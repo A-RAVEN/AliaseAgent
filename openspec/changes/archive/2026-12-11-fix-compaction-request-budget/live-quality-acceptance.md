@@ -29,7 +29,7 @@
 共 6 项，全部通过。窗口和无头对照使用同一验收断言。注入本地预算拒绝、可达服务的 HTTP 400 请求校验错误、HTTP 400 容量错误、缺少主请求、错误投影层级及缺少产物，逐项验证实际验收断言抛出 `TestFailure`。 [故障注入结果](evidence/live-compaction-quality-gates.txt)
 
 ```powershell
-flutter test --no-pub test/integration/compaction_quality_checks_test.dart --reporter expanded
+历史窗口测试 --no-pub test/integration/compaction_quality_checks_test --reporter expanded
 ```
 
 ## 原 Windows 窗口用例
@@ -46,7 +46,7 @@ flutter test --no-pub test/integration/compaction_quality_checks_test.dart --rep
 
 ```powershell
 $env:ALIASAGENT_LIVE_CONFIG = 'C:\path\to\isolated-live-config.json'
-flutter test --no-pub --tags live --run-skipped test/live/compact_quality_group_live_test.dart --reporter expanded
-flutter test --no-pub -d windows --tags live --run-skipped integration_test/compact_quality_live_test.dart --reporter expanded
+历史窗口测试 --no-pub --tags live --run-skipped test/live/compact_quality_group_live_test --reporter expanded
+历史窗口测试 --no-pub -d windows --tags live --run-skipped integration_test/compact_quality_live_test --reporter expanded
 Remove-Item Env:ALIASAGENT_LIVE_CONFIG
 ```

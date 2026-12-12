@@ -1,6 +1,6 @@
 ## 1. 摘要身份与存储
 
-确定性用例位于 `test/unit` 和 `test/integration`。真实网关对照使用 `test/live/compaction_readback_live_test.dart`。
+确定性用例位于 `test/unit` 和 `test/integration`。真实网关对照使用 `test/live/compaction_readback_live_test`。
 
 - [x] 1.1 从群成员视图取得稳定作用域、名字快照及可见消息作者，覆盖群主、普通成员、同名和改名情形。
 - [x] 1.2 实现带类型的摘要片段、正文和标记位置的往返转换，并原子保存版本元数据。用中文、方括号、emoji 及正文中重复出现的同一标记验证边界，覆盖中英文及大小写。

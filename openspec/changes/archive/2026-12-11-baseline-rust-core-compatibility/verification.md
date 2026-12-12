@@ -5,10 +5,10 @@
 - 单聊用环回模型产生可重复的文字、读文件、工具结果与继续发言。核对实时顺序、存储归属、重启后读回。
 - 两次群派工分别路由给 Amber 和 Violet。两人实际读取自己的文件。换客户端、重发相同发送 ID、同根重启后分别查回原工具和交付，核对公开序号及交付份数。
 - 群历史来自合成 SQLite 夹具。每个成员均有一次实际出站模型请求，成员视图与请求都保留本人身份和待办，排除他人私有标记与已折叠原文。初次播种的历史没有跨过保留近期原文的阈值，断言正确报出缺失待办；加长合成历史后复测通过。
-- 错误目标单测确认只发了一次 `core.ping`。无效候选参数也返回失败。四个既有 Dart 压缩测试文件共 18 项通过。
+- 错误目标单测确认只发了一次 `core.ping`。无效候选参数也返回失败。四个既有 旧核心 压缩测试文件共 18 项通过。
 
 ```powershell
-flutter test --no-pub --reporter expanded test/integration/group_compaction_test.dart test/integration/group_compaction_projection_test.dart test/integration/summary_integrity_test.dart test/unit/model_summary_provider_group_test.dart
+历史窗口测试 --no-pub --reporter expanded test/integration/group_compaction_test test/integration/group_compaction_projection_test test/integration/summary_integrity_test test/unit/model_summary_provider_group_test
 ```
 
 ### 真实网关复核

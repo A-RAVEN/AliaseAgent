@@ -8,7 +8,7 @@
 The system SHALL render fenced code blocks in assistant messages with monospace font and a visually distinct background.
 
 #### Scenario: Fenced code block with language
-- **WHEN** an assistant MessageBubble contains a fenced code block with language identifier (e.g., ```dart)
+- **WHEN** an assistant MessageBubble contains a fenced code block with language identifier (e.g., ```旧核心)
 - **THEN** the code block is rendered with a monospace font family
 - **AND** the code block has a distinct background color from the message text
 

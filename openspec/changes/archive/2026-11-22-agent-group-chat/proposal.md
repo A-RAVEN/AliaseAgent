@@ -1,6 +1,6 @@
 ## Why
 
-现状里「会话 = 一个 Agent」是写死的：`sessions` 只有一个 `agent_type`，`messages` 没有作者/可见性，`summary_nodes` 按 `(session_id, level, start_seq, end_seq)` 全局键，无头核心的 RPC 与 Flutter 启动恢复都按 `sessionId` 找实例。唯一的多 Agent 形态是 `spawn_subagent` 的一次性子运行 —— 父看不到子过程、子看不到父历史、结束即销毁，适合分工，不适合**长期协作**。
+现状里「会话 = 一个 Agent」是写死的：`sessions` 只有一个 `agent_type`，`messages` 没有作者/可见性，`summary_nodes` 按 `(session_id, level, start_seq, end_seq)` 全局键，无头核心的 RPC 与 旧界面框架 启动恢复都按 `sessionId` 找实例。唯一的多 Agent 形态是 `spawn_subagent` 的一次性子运行 —— 父看不到子过程、子看不到父历史、结束即销毁，适合分工，不适合**长期协作**。
 
 用户要的是群聊：一个组里多个成员共享同一段对话，各成员保留自己的私有思考与工具过程，由用户逐轮点名发言。这不能靠加一个界面解决，必须先把「**单一共享原文 + 逐成员视图投影**」这条主线立起来 —— 原文只有一份（可审计、可回放、可换视图），每个成员看到的上下文是这份原文的一次投影，投影是成员模型唯一能拿到上下文的出口。
 
@@ -12,7 +12,7 @@
 - `sessions` 加 `kind`（`group` / `single`）与 `overrides_json`（单会话覆盖层）；新增 `group_members` 表（成员 id、显示名、模板名、覆盖层、`removed_at`、加入时间）。
 - `messages` 加 `author`（**稳定成员 id**；用户消息为空）与 `visibility`（`public` / `private-to-author`）两列。成员移除是**软删**（行保留、`removed_at` 标记），同名重建是新 id。
 - 组内全部公开消息 + 各成员私有活动都存**这一份原文**，单一 per-session `seq` 序列。不按成员分表、不分会话：视图是投影，不是存储分区。
-- **kind 分派守卫（新增，堵第二条出口）**：组会话出现在顶层会话列表，但**不创建/不恢复单 Agent 实例**；Flutter 启动恢复跳过它、`agent.send` 与 `session.switchTemplate` 对组会话可归因拒绝、Flutter 打开组会话显示占位；`session.list` 序列化 `kind` 供客户端分流。否则把组会话当单会话恢复，就会绕开投影、把整份原文（含他人私有行）直接喂给模型。
+- **kind 分派守卫（新增，堵第二条出口）**：组会话出现在顶层会话列表，但**不创建/不恢复单 Agent 实例**；旧界面框架 启动恢复跳过它、`agent.send` 与 `session.switchTemplate` 对组会话可归因拒绝、旧界面框架 打开组会话显示占位；`session.list` 序列化 `kind` 供客户端分流。否则把组会话当单会话恢复，就会绕开投影、把整份原文（含他人私有行）直接喂给模型。
 
 **B. 视图投影 = 唯一出口**
 - 发给成员 X 的上下文 = 对原文序列做「可见性过滤 + 主客体映射」：用户消息 → user 轮原样；X 自己的公开回复 → assistant 轮第一人称；X 自己的私有活动 → 按现有 replay 机制回放；其他成员 Y 的公开回复 → user 轮 + 文本归属前缀「Y 说：…」；其他成员的私有活动 → 整体剔除。
@@ -50,7 +50,7 @@
 **H. web 组视图（真实应用可达，route C 延续）**
 - 组视图挂进真实应用：会话列表按 `kind` 分流；组视图 = 公开时间线 + 成员私有分栏（含「已移除」栏）+ 每成员真实上下文视图（复用 `RealContextView`）+ 每成员占用环（按该成员窗口与 breakdown，复用 `ContextRing`）+ 操作面（建组 / 加成员 / 编辑覆盖层 / 选发言人并发送）。
 - 事件与发送以 payload 为证据（`group.send` 的 `speaker`、事件里的 `groupId`/`memberId` 落到哪个分栏），DOM 选中值只作辅助。
-- **本期不要求 Flutter 组界面**：组会话在 Flutter 列表里可见，打开时显示「请在 web 组视图打开」占位。
+- **本期不要求 旧界面框架 组界面**：组会话在 旧界面框架 列表里可见，打开时显示「请在 web 组视图打开」占位。
 
 **I. RPC 面（无头核心扩展）**
 - 新增 `group.create` / `group.list` / `group.delete` / `group.member.add` / `group.member.remove` / `group.member.update` / `group.send`（带 speaker）/ `group.view`（取某成员本次运行内最近一次真实发出的快照）；`kCoreRpcMethodNames` 同步。
@@ -61,7 +61,7 @@
 - 结构性加固：组成员回合的最终**公开行只存正文**（`tool_calls` 与 `thinking_json` 均为 NULL，v1 公开回复不带附件），私有证据只落 private 行。
 - 验收可失败：独特标记注入 A 的私有工具轮，断言 B 的视图、快照与摘要输入通道都不含该标记（红靶打输入通道，摘要模型输出只作附加证据）。
 
-**不做**（本期范围外，同时写进 design 的非目标）：成员轮转与主持人、自由抢话、并行发言、Flutter 组界面、`model` / 窗口级覆盖、组间共享工作区、组成员并发写同一文件的冲突裁决。
+**不做**（本期范围外，同时写进 design 的非目标）：成员轮转与主持人、自由抢话、并行发言、旧界面框架 组界面、`model` / 窗口级覆盖、组间共享工作区、组成员并发写同一文件的冲突裁决。
 
 ## Capabilities
 
@@ -78,11 +78,11 @@
 
 ## Impact
 
-- **核心（Dart）**：`lib/services/agent.dart`（实例句柄、视图装配、写入 seam、压缩作用域与参考上下文、最终公开行只存正文）、`lib/services/message_repository.dart`、`lib/services/summary_node_repository.dart`、`lib/services/database_service.dart`（schema v9）、`lib/core/headless_core.dart` + `lib/core/event_serialization.dart`（群聊 RPC、kind 序列化、取消路由、事件身份）、`lib/main.dart`（`_loadSessions`/`_ensureAgentFor` 的 kind 守卫与 Flutter 占位）；新增群会话/成员/视图装配服务。
+- **核心（旧核心）**：`lib/services/agent`（实例句柄、视图装配、写入 seam、压缩作用域与参考上下文、最终公开行只存正文）、`lib/services/message_repository`、`lib/services/summary_node_repository`、`lib/services/database_service`（schema v9）、`lib/core/headless_core` + `lib/core/event_serialization`（群聊 RPC、kind 序列化、取消路由、事件身份）、`lib/main`（`_loadSessions`/`_ensureAgentFor` 的 kind 守卫与 旧界面框架 占位）；新增群会话/成员/视图装配服务。
 - **web**：组视图组件真实挂载（`App.tsx` 路由、会话列表 kind 分流）、建组/加成员/覆盖层编辑/选人发送、`protocol.ts` 方法；复用既有 `RealContextView` / `ContextRing` / tokens；`web/e2e/group.mjs` 接进 `npm run test:all`。
 - **不动**：C++ sidecar（请求形态不变）、`subagent-tool`（spawn 保持一次性子运行）、`agent-template-management`（模板需求不变，覆盖层是新能力）。
 - **数据**：SQLite schema 8→9，非破坏迁移（只加列/加表/加索引，旧行按「公开、无作者、无覆盖、single」解释）。
 - **文档**：新增 `Docs/user-guide/group-chat.md` 与 README 索引；`configuration.md` 补成员/会话覆盖层一节；`web-core-shim.md` 与 `web-management.md` 的 RPC 表补群聊方法（两个文档守卫逐名核对 `kCoreRpcMethodNames`）。
 - **测试**：unit（投影与剔除、覆盖层解析与空值三态、模型读写、常量化提示词）、integration（真库 openAt + 假 sidecar/假 probe + 临时 configPath/attachmentsDir/lockPath：组装配、隐私输入通道、kind 守卫、软删、取消路由、事件身份、迁移结构对比）、web vitest + puppeteer（payload 通道判据）、live（真实模型组轮 + 相邻 user 轮 + 摘要输入抓取 + 截图视觉验收）。
 - **依赖**：无新增三方依赖。
-- **已知代价**：公开内容按成员各压一遍（N 份摘要算力与存储）；成员视图的内存边界必须在本期做（前置任务）。组会话在 Flutter 里只有占位（组界面走 web）。
+- **已知代价**：公开内容按成员各压一遍（N 份摘要算力与存储）；成员视图的内存边界必须在本期做（前置任务）。组会话在 旧界面框架 里只有占位（组界面走 web）。

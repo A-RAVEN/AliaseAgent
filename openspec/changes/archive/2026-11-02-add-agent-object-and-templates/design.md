@@ -1,6 +1,6 @@
 ## Context
 
-`AgentTypeConfig` 已包含 provider、model、systemPrompt、tools、thinkingEffort、maxContextTokens 等字段，`Session` 也已保存 `agent_type`。但当前执行路径仍在 `lib/main.dart` 固定 `registry.lookup('general')`，模板字段没有形成独立实例；配置只在启动时读取，文档也明确“没有图形化设置界面”。
+`AgentTypeConfig` 已包含 provider、model、systemPrompt、tools、thinkingEffort、maxContextTokens 等字段，`Session` 也已保存 `agent_type`。但当前执行路径仍在 `lib/main` 固定 `registry.lookup('general')`，模板字段没有形成独立实例；配置只在启动时读取，文档也明确“没有图形化设置界面”。
 
 `add-context-handles` 已让底层工作区、模型请求、浏览器和输出文件按句柄隔离。下一步缺少的不是另一份配置 JSON，而是三层明确分工：**可复用模板、某实例不可变的生效配置、独立运行的 Agent 对象**。
 
@@ -28,7 +28,7 @@
 
 继续用 `AgentTypeConfig` 表示可复用模板，保留 `agent_types` 配置格式。新增 `ResolvedAgentConfig` 与 `AgentConfigResolver`：输入模板和 provider 引用，输出某个实例本次创建时不可变的生效值。
 
-生效配置包含模型、推理模式与强度、系统提示词、工具清单、上下文窗口及既有压缩参数，也包含 `inputModalities`、`commandTimeoutMs`、`commandMaxTimeoutMs` 与 `standingRequirements`，使图片输入、命令超时和不可压缩要求同样不再从模板注册表现读。`thinking_effort` 的合法集合沿用当前执行路径的 `low / medium / high / xhigh / max`：合法值解析为 `adaptive`，缺失或非法值解析为 `disabled`，不再由 `lib/main.dart` 临时推导。
+生效配置包含模型、推理模式与强度、系统提示词、工具清单、上下文窗口及既有压缩参数，也包含 `inputModalities`、`commandTimeoutMs`、`commandMaxTimeoutMs` 与 `standingRequirements`，使图片输入、命令超时和不可压缩要求同样不再从模板注册表现读。`thinking_effort` 的合法集合沿用当前执行路径的 `low / medium / high / xhigh / max`：合法值解析为 `adaptive`，缺失或非法值解析为 `disabled`，不再由 `lib/main` 临时推导。
 
 每次创建 Agent 和保存模板都必须校验 `maxContextTokens` 为正整数；配置缺失、为零或为负时创建失败并显示模板名，不得按 0 继续、静默关闭压缩或整段发送。编辑模型时，编辑器要求用户当场确认新模型的窗口值，解析器则对每次创建独立校验，不依赖“上一次模型”这个不存在的输入。压缩阈值仍由窗口乘百分比实时计算，禁止引入绝对 token 阈值。
 
@@ -38,7 +38,7 @@ provider 的 `api_key` 与 `base_url` 不写入 `ResolvedAgentConfig` 的可序�
 
 ### 决策 2 —— Agent 是实际执行对象，不是配置包装壳
 
-新增 `Agent` 运行对象，持有：会话句柄、`ResolvedAgentConfig`、独立消息历史、模型—工具循环、取消与请求状态、计量和销毁状态。`lib/main.dart` 中模型执行、工具调用、摘要调用及这些调用产生的数据库写入迁入 Agent；`ChatScreen` 只保留会话列表、输入、展示和删除等界面职责，通过事件或回调呈现 Agent 状态。
+新增 `Agent` 运行对象，持有：会话句柄、`ResolvedAgentConfig`、独立消息历史、模型—工具循环、取消与请求状态、计量和销毁状态。`lib/main` 中模型执行、工具调用、摘要调用及这些调用产生的数据库写入迁入 Agent；`ChatScreen` 只保留会话列表、输入、展示和删除等界面职责，通过事件或回调呈现 Agent 状态。
 
 Agent 在创建时调用既有 `ensureContext`。销毁前先停止新调用，并等待本 Agent 的整轮 Future（模型循环、工具、`insert` / `touch` / `updateToolCalls` 与后台压缩写库）全部结束，再调用既有 `disposeContext` 排空桥内队列和 C++ 在途调用；不得把 `disposeContext` 单独当成已经覆盖整轮写库。取消、超时和摘要请求都显式使用本实例句柄，不读取 `_currentId` 顶替。恢复会话时按会话 id 加载消息，两个实例的消息历史不共用可变列表。
 
@@ -85,7 +85,7 @@ Agent 按生效配置的工具清单过滤 `ToolCatalog` 中的工具定义，�
 1. 引入 `ResolvedAgentConfig`、解析器与模板保存路径，先用单元测试固定模型、推理强度、工具与上下文窗口规则。
 2. 引入 Agent、工厂和实例注册表，把当前模型—工具循环与数据库写入迁出 `ChatScreen`；用现有集成测试和新增双实例测试证明消息、配置、取消与销毁隔离。
 3. 接通新建和恢复会话的模板选择，再接入模板菜单；用真实 `SidecarBridge` 与本地 SSE 检查实际请求中的模型和推理配置，界面测试覆盖添加、修改与失败提示。
-4. 更新用户文档后跑静态检查、同步 DLL 和完整 Dart 测试。每一步保持可编译，禁止先写实现后补任务或文档。
+4. 更新用户文档后跑静态检查、同步 DLL 和完整 旧核心 测试。每一步保持可编译，禁止先写实现后补任务或文档。
 
 ### 决策 8 —— 占用环读取实例窗口，不追随模板热改
 
@@ -95,7 +95,7 @@ Agent 按生效配置的工具清单过滤 `ToolCatalog` 中的工具定义，�
 
 当前实现只提供模板管理，没有给用户修改 `Session.agentType` 的入口；而且 `AgentFactory.ensure` 在注册表已有实例时直接复用，仅改数据库字段会继续使用旧模板。因此本次返工不能只加一个下拉框，必须把界面、持久化和运行实例替换连成一条路径。
 
-在 `lib/main.dart` 当前会话工具栏加入 `SessionAgentSwitcher`，列出模板注册表中的名字并标记当前 `Session.agentType`。新增 `AgentSessionController.switchTemplate` 统一处理切换，调用时显式传入 `_callbacksFor(session.id)`，新实例不能使用默认空回调。`AgentFactory` 提供与创建路径共用解析逻辑的 `validateCandidate`，避免预检和真正创建各写一套规则。工具目录尚未就绪、正在切换或没有当前会话时只禁用选择控件；没有当前会话时直接发送仍按既有行为自动创建 `general` Session，不得切断首条消息或删光会话后的发送路径。
+在 `lib/main` 当前会话工具栏加入 `SessionAgentSwitcher`，列出模板注册表中的名字并标记当前 `Session.agentType`。新增 `AgentSessionController.switchTemplate` 统一处理切换，调用时显式传入 `_callbacksFor(session.id)`，新实例不能使用默认空回调。`AgentFactory` 提供与创建路径共用解析逻辑的 `validateCandidate`，避免预检和真正创建各写一套规则。工具目录尚未就绪、正在切换或没有当前会话时只禁用选择控件；没有当前会话时直接发送仍按既有行为自动创建 `general` Session，不得切断首条消息或删光会话后的发送路径。
 
 切换顺序固定为：①候选名与当前相同则无需操作；②预检候选模板、provider、正整数窗口和工具目录，预检失败时旧实例、数据库与界面选择均不变；③登记该 Session 的切换 Future，在 `_submitInput` 与 `_sendMessage` 两层拒绝新发送，重复切换与“删除进行中切换”显式拒绝，“切换进行中删除”等待切换结束再重新读取并删除 Session；④退役旧 Agent 对象，随后持久化并重新读取更新后的 Session；⑤用更新后的 Session 与对应界面回调立即创建并注册新实例，重新加载同一消息历史。切换成功后，后续请求使用新实例配置，其它 Session 的实例和消息不受影响。
 

@@ -34,7 +34,7 @@
 - 主持人 agent、自由抢话、轮转、跨组反应；
 - 改动投影、逐视图压缩、私有分栏、公开行只存正文、共享工作区（全部复用）；
 - 把 `reactions_enabled` 或 `max_reaction_rounds` 做成 `config.json` 键（两者都是 `sessions` 列）；
-- Flutter 组界面（继续只有 web 组视图）。
+- 旧界面框架 组界面（继续只有 web 组视图）。
 
 ## Decisions
 
@@ -180,7 +180,7 @@ loop:
 
 ### D6 提示词常量：授权沉默与必应分工
 
-`lib/services/group_prompts.dart` 增两个常量：
+`lib/services/group_prompts` 增两个常量：
 
 - `kGroupReactionPrompt`：**开启态自愿反应轮**用（不是被点名轮）。必须指示模型用 `group_react` 工具返回 `{pass, message}`，并采用「**默认沉默**」框架：沉默是常态、发言是例外，大多数轮应返回 `pass=true`；只有非说不可、别人没说过的实质新信息才 `pass=false`；`pass=true` 不是失败，是群聊礼仪。必须覆盖：**3–4 个该 `pass=true` 的 few-shot 情形**（别人已表达过类似观点 / 纯表态无新依据 / 对话已充分收尾 / 与你的角色无关）、**相关性门槛**（只反应真正新且与你相关的信息）、有依据的同意 / 反对 / 补充 / 提问才算贡献、**不要在正文写「我 PASS / 我不发言」之类元话术**、`message` 是唯一公开内容、发言自包含（结论 + 文件指针）。它必须**强烈授权沉默**，否则模型会倾向永远接话。
 - `kGroupMustRespondPrompt`：**开启态 speaker 强制轮 + 两态下 `@mention` 强制轮**用。必须说明「用户点名了你，这一轮必须给出实质回应」，并指示调用 `group_react {pass: false, message: "..."}`；它**不包含** `pass=true` 的沉默授权，避免与必应冲突。**本轮不修改它的必应口径**。
@@ -224,7 +224,7 @@ loop:
 - `session.list` / `group.list` 的会话序列化增 `reactionsEnabled`（布尔）与 `maxRounds`（整数或 null；null 表示用默认，客户端以默认占位显示）。`group.list` 的每个组项增 `busy`（布尔）与 `runningMemberId`（字符串或 null），**只表示执行器在跑、供活动指示/取消按钮，不是发送拒绝条件**。
 - **链的 `steps`**：0..N 条，`source ∈ { speaker, mention, reaction }`；`status ∈ { replied, passed, forced_pass, forced_empty, empty, failed, cancelled }`；另有 `memberId` / `triggerSeq` / `publicSeq` / `finalText` / `error`。这些取值是 RPC 契约，代码里用常量集合定义、spec 引用它；`steps` 只用于观察与测试，**不是第二套消息存储**。
 - **`group.chain.completed` 事件**：唯一新增的事件类型（其余仍复用既有 `agent.event` 类型）。payload 为 `{groupId, sessionId, status, stopReason, rounds, triggerSeq}`；`steps` 不塞进事件，需要时查 `group.chain`。组成员运行的事件仍带 `groupId` + `memberId`；组服务写的用户消息只带 `groupId`（不伪造 memberId）；`forced_pass` / `forced_empty` 不走 `turn.failed`。
-- `kCoreRpcMethodNames` 加 `group.update` 与 `group.chain`；`web/src/protocol.ts` 的 `GROUP_RPC_METHODS` 同步；三个文档守卫一起更新：`test/unit/group_docs_test.dart` 的精确计数（8→10）、`test/unit/web_core_docs_test.dart` 与 `test/unit/web_management_docs_test.dart` 的整份文档子串清单（后者会遍历 `kCoreRpcMethodNames` 全表，**漏改 `web-management.md` 会红**）。
+- `kCoreRpcMethodNames` 加 `group.update` 与 `group.chain`；`web/src/protocol.ts` 的 `GROUP_RPC_METHODS` 同步；三个文档守卫一起更新：`test/unit/group_docs_test` 的精确计数（8→10）、`test/unit/web_core_docs_test` 与 `test/unit/web_management_docs_test` 的整份文档子串清单（后者会遍历 `kCoreRpcMethodNames` 全表，**漏改 `web-management.md` 会红**）。
 
 ### D10 web：开关、可选发言人、展开与取消
 
@@ -256,12 +256,12 @@ loop:
 
 - **unit**：`parseGroupReactDecision` 的 `{pass,message}` 解析 / 缺字段 / 非法 / 多调用、`parseMentionedMemberIds` 的最长名/边界/去重、`planReactionRound` 的作者排除 / last-reacted-seq / forced 顺序、两个提示词常量逐字（含「有理由的同意」、`group_react`、默认沉默）、Session 的 `maxRounds` 默认/范围/往返、steps 的 `source`/`status` 常量集合。
 - **integration**（真 SQLite + 假 sidecar + 临时 configPath / attachmentsDir / lockPath / 工作区，绝不写用户 `~/.aliasagent`）：
-  - `test/integration/schema_migration_test.dart`：v9→v11 无损、v10 缺上限列的库→v11 补列、旧组开关回填 false、**旧单会话行 1**、新建组 true、结构指纹一致；
-  - `test/integration/agent_reaction_round_test.dart`：`group_react` 注入与终态拦截、`pass=true` 吞元话术、`pass=false` 只公开 `message`、缺 `group_react`/非法参数记 failed、私有工具行仍在、提示词按轮次与适用面、强制轮 `pass=true`/空 `message`、普通轮不注入；
-  - `test/integration/group_reaction_scheduling_test.dart`：异步发送在链结束前返回、`group.chain` 进度、触发与轮末推进、串行可见、作者排除、全 PASS 停（`all_passed`）、达上限优雅停（`round_cap`）、last-reacted-seq、开关关闭安静（纯 speaker 的 `[PASS]` 是正文）、`@mention`（含 speaker 回复/`pass=true` 两种 trigger）、**链运行中再发→接受 `started` 且新消息被反应**、**连发多条都接受**、**新用户消息重置 cap 预算**、**内部串行无交错写**、取消（含清空排队）、失败中止（有/无 Error 行）、定向轮不受上限影响、steps 状态词表、`group.view` 反应轮快照、标题缺省判据；
-  - `test/integration/group_reaction_rpc_test.dart`：`group.update`（缺字段/非布尔/组不存在）、可空 speaker、`group.send` 异步结果形状（**永不 busy**）、`group.chain` 的 idle/running/终态与 `stopReason`/每用户触发 `rounds`、`group.chain.completed` 事件、`group.list.busy/runningMemberId`（仅状态）、事件 memberId 按事件类型、隔离同前。
+  - `test/integration/schema_migration_test`：v9→v11 无损、v10 缺上限列的库→v11 补列、旧组开关回填 false、**旧单会话行 1**、新建组 true、结构指纹一致；
+  - `test/integration/agent_reaction_round_test`：`group_react` 注入与终态拦截、`pass=true` 吞元话术、`pass=false` 只公开 `message`、缺 `group_react`/非法参数记 failed、私有工具行仍在、提示词按轮次与适用面、强制轮 `pass=true`/空 `message`、普通轮不注入；
+  - `test/integration/group_reaction_scheduling_test`：异步发送在链结束前返回、`group.chain` 进度、触发与轮末推进、串行可见、作者排除、全 PASS 停（`all_passed`）、达上限优雅停（`round_cap`）、last-reacted-seq、开关关闭安静（纯 speaker 的 `[PASS]` 是正文）、`@mention`（含 speaker 回复/`pass=true` 两种 trigger）、**链运行中再发→接受 `started` 且新消息被反应**、**连发多条都接受**、**新用户消息重置 cap 预算**、**内部串行无交错写**、取消（含清空排队）、失败中止（有/无 Error 行）、定向轮不受上限影响、steps 状态词表、`group.view` 反应轮快照、标题缺省判据；
+  - `test/integration/group_reaction_rpc_test`：`group.update`（缺字段/非布尔/组不存在）、可空 speaker、`group.send` 异步结果形状（**永不 busy**）、`group.chain` 的 idle/running/终态与 `stopReason`/每用户触发 `rounds`、`group.chain.completed` 事件、`group.list.busy/runningMemberId`（仅状态）、事件 memberId 按事件类型、隔离同前。
 - **web**：`web/src/protocol.test.ts` / `web/src/group/model.test.ts`（vitest 纯逻辑）+ `web/e2e/group.mjs`（puppeteer 假核心，payload 判据；假核心要支持异步 `group.send`、`group.chain`、`group.chain.completed`、分步广播、busy 状态）+ 新增 `web/e2e/group_reactions.mjs` 只用于真实核心的视觉/live 驱动（无组时自建组与成员）。
-- **live**：`integration_test/group_reaction_live_test.dart`（真实 sidecar + 真实模型 + 无头 Edge 截图；临时 config 副本 / 临时 DB / 临时 lock / 临时工作区）；`test/live/` 镜像入口供无窗口运行。先等 `group.send` 的 `started`，再轮询 `group.chain` 直到终态；断言 `stopReason` 合法、当前用户触发的反应轮不超上限、末轮全 `passed`/`empty` 或 `round_cap`；另在链运行中再发一条，断言被接受且被反应；**打印每轮 passed/replied 比例（沉默率观察）**，理想多数轮 passed 并出现 `all_passed`，至少优于「全 round_cap、零 all_passed」。
+- **live**：`integration_test/group_reaction_live_test`（真实 sidecar + 真实模型 + 无头 Edge 截图；临时 config 副本 / 临时 DB / 临时 lock / 临时工作区）；`test/live/` 镜像入口供无窗口运行。先等 `group.send` 的 `started`，再轮询 `group.chain` 直到终态；断言 `stopReason` 合法、当前用户触发的反应轮不超上限、末轮全 `passed`/`empty` 或 `round_cap`；另在链运行中再发一条，断言被接受且被反应；**打印每轮 passed/replied 比例（沉默率观察）**，理想多数轮 passed 并出现 `all_passed`，至少优于「全 round_cap、零 all_passed」。
 - **七个变异红靶**（详见 `tasks.md` 主循环批次）：`group_react` 结构化判定失效退回文本匹配、last-reacted-seq 失效、作者排除失效、关闭开关仍起链、**上限失效（链超上限不停）**、**发送退回同步等待（`group.send` 阻塞到链结束）**、**用户发送退回 busy 拒绝**。每条都必须能让点名的用例变红，否则该用例不算覆盖。
 
 ### D13 轮数上限：每组设置（`sessions.max_reaction_rounds`），不是配置键

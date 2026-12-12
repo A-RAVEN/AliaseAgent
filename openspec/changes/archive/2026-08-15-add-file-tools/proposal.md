@@ -26,9 +26,9 @@ Agent 的文件工具集与主流 agent（Claude Code）存在三处能力差距
 - `sidecar/src/tools.cpp`：`edit_file` 重写（edits 数组解析、全部验证、倒序应用）；新增 `glob_file`/`grep_file`（子进程执行 + rg 输出解析）
 - `sidecar/src/tools.h`、`sidecar/src/sidecar_api.cpp`：新增 FFI 导出（静态缓冲模式）
 - `sidecar/src/web_fetch.cpp`：抽提子进程执行骨架供 rg 复用
-- `lib/main.dart`：tool defs 更新（edit_file 新 schema + 两个新工具定义）
-- `lib/services/sidecar_bridge.dart`：新增 `globFile`/`grepFile` 同步调用
-- 测试：C++ 单测（edit 批量语义、glob 匹配、grep 输出）、Dart 测试（FakeSidecar + 新工具）、live 测试（AI 自然生成新工具调用）
+- `lib/main`：tool defs 更新（edit_file 新 schema + 两个新工具定义）
+- `lib/services/sidecar_bridge`：新增 `globFile`/`grepFile` 同步调用
+- 测试：C++ 单测（edit 批量语义、glob 匹配、grep 输出）、旧核心 测试（FakeSidecar + 新工具）、live 测试（AI 自然生成新工具调用）
 - 依赖：**ripgrep 二进制**随应用分发（`tools/rg.exe`；Linux/macOS 由包管理器安装）；rg 缺失时工具返回安装指引（不自动下载）。单文件体积 ~2MB 为描述性表述，未验证
 - specs：delta specs 位于 `openspec/changes/add-file-tools/specs/`（`file-edit-tools/` MODIFIED、`file-search/` ADDED），归档时同步进 `openspec/specs/`（`file-edit-tools/` 追加、新建 `file-search/spec.md`）
 - Docs：新增 `Docs/ripgrepDoc.md`（抓取自官方 man page，2026-08-10）供审查引用

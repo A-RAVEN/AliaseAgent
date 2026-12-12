@@ -18,7 +18,7 @@ The system SHALL verify that `set_workspace` FFI function can be called and retu
 The system SHALL verify that `read_file` FFI function can read a known file and return correct content.
 
 #### Scenario: read existing text file
-- **WHEN** `read_file` is called with the path to `pubspec.yaml`
+- **WHEN** `read_file` is called with the path to `旧包清单`
 - **THEN** the return JSON contains `"ok":true` and content contains the string "alias_agent"
 
 ### Requirement: list_dir FFI call returns JSON array
@@ -26,7 +26,7 @@ The system SHALL verify that `list_dir` FFI function can list a known directory.
 
 #### Scenario: list project test directory
 - **WHEN** `list_dir` is called with the path to `test/unit/`
-- **THEN** the return JSON contains `"ok":true` and content is a valid JSON array containing `sidecar_bridge_test.dart`
+- **THEN** the return JSON contains `"ok":true` and content is a valid JSON array containing `sidecar_bridge_test`
 
 ### Requirement: ensure_search_infra returns ok without hanging
 The system SHALL verify that `ensure_search_infra("{}")` completes within 5 seconds and returns success.
@@ -72,5 +72,5 @@ The system SHALL verify that `web_fetch` rejects internal/private IP addresses a
 The system SHALL call `set_workspace` before `read_file` or `list_dir` in all tests, as these functions resolve paths relative to the workspace directory.
 
 #### Scenario: read_file after set_workspace
-- **WHEN** `set_workspace` is called with the project root, then `read_file` is called with `pubspec.yaml`
+- **WHEN** `set_workspace` is called with the project root, then `read_file` is called with `旧包清单`
 - **THEN** the file content is returned successfully

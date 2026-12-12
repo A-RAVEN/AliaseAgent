@@ -1,11 +1,11 @@
 ## Context
 
-Live 测试（`integration_test/real_api_test.dart` 4 例 + `integration_test/live_file_tools_test.dart` 4 例）在**真实桌面包**（`-d windows`）用**真实模型**驱动完整 `MyApp`，断言只校验文本/状态。现状：
+Live 测试（`integration_test/real_api_test` 4 例 + `integration_test/live_file_tools_test` 4 例）在**真实桌面包**（`-d windows`）用**真实模型**驱动完整 `MyApp`，断言只校验文本/状态。现状：
 
 - 测试内**无任何截图**——渲染出的真实答案/工具卡/思考卡的画面被丢弃。
-- 既有视觉路线：`visual-assertions`（spec）+ `test/smoke/utils.sh` 的 `capture_screenshot()`（PowerShell `CopyFromScreen` 全屏）走 shell 黑盒，截的是**独立启动的 exe**，与测试内真实模型输出解耦；`visual-regression`（spec）+ `integration_test/screenshot_test.dart` 用 `RepaintBoundary.toImage()`，但配 **FakeSidecar 假事件**、固定 `1280x720` —— 看不到真实模型输出。
+- 既有视觉路线：`visual-assertions`（spec）+ `test/smoke/utils.sh` 的 `capture_screenshot()`（PowerShell `CopyFromScreen` 全屏）走 shell 黑盒，截的是**独立启动的 exe**，与测试内真实模型输出解耦；`visual-regression`（spec）+ `integration_test/screenshot_test` 用 `RepaintBoundary.toImage()`，但配 **FakeSidecar 假事件**、固定 `1280x720` —— 看不到真实模型输出。
 - CLAUDE.md 硬约束：Workflow agent 禁网络/禁 MCP 工具（`analyze_image`/`ui_diff_check` 等）。但**主循环可原生读图**（`Read` 工具直读 PNG），不受此限。
-- 现成 helper：`test/integration/helpers/screenshot_utils.dart` 已有 `captureWidgetAsPng(GlobalKey key, String path)`（`RepaintBoundary.toImage` → PNG 落盘）。
+- 现成 helper：`test/integration/helpers/screenshot_utils` 已有 `captureWidgetAsPng(GlobalKey key, String path)`（`RepaintBoundary.toImage` → PNG 落盘）。
 
 本 change 把「live 测试结尾截图 + 主循环原生视觉验收」做成一条新增能力。**Spike 优先**解决最大未知：`RepaintBoundary.toImage()` 在真实 live 窗口（真实尺寸、真实流式渲染）能否稳定出真图（非黑/空白帧）——现有 screenshot_test 只在 headless 固定尺寸下验证过，live 环境是不同的。
 
@@ -18,10 +18,10 @@ Live 测试（`integration_test/real_api_test.dart` 4 例 + `integration_test/li
 - 测试侧实现、无生产代码改动（`lib/` 不动）、无 C++ 改动、无新依赖。
 
 **Non-Goals:**
-- **不做视觉回归**（deterministic hash/pixel 比对已由现有 `screenshot_test.dart` + `visual-regression` spec 承担；本 change 不同时做）。
+- **不做视觉回归**（deterministic hash/pixel 比对已由现有 `screenshot_test` + `visual-regression` spec 承担；本 change 不同时做）。
 - **不改 `test/smoke/utils.sh` 的独立-exe 全屏路线**（那是启动 exe 的黑盒，非测试内真实模型输出）。
 - **不修 `lib/` 生产代码**；**不改 C++ sidecar**。
-- **不动 `integration_test/screenshot_test.dart` / `test/smoke/`**（FakeSidecar 像素回归保持原样）。
+- **不动 `integration_test/screenshot_test` / `test/smoke/`**（FakeSidecar 像素回归保持原样）。
 
 ## Decisions
 
@@ -31,11 +31,11 @@ Live 测试（`integration_test/real_api_test.dart` 4 例 + `integration_test/li
 
 | 方案 | 捕获对象 | 改动量 | 忠实度 | 风险 |
 |---|---|---|---|---|
-| A. `binding.takeScreenshot()` + `flutter drive` | 设备级帧 | 大（需 `test_driver/integration_test.dart` + 改 `flutter test`→`flutter drive`） | 中 | Windows 桌面 `takeScreenshot` 支持存疑 |
+| A. `binding.takeScreenshot()` + `旧界面框架 drive` | 设备级帧 | 大（需 `test_driver/integration_test` + 改 原版命令（见迁移前记录）→`旧界面框架 drive`） | 中 | Windows 桌面 `takeScreenshot` 支持存疑 |
 | **B. `RepaintBoundary.toImage()`（复用 `captureWidgetAsPng`）** | 可见组件树渲染 | 小（调用点测试侧包 `RepaintBoundary` + 每例结尾一行） | 高 | `toImage` 需树已绘制；live 窗口为真实尺寸 |
 | C. `Process.run('powershell', CopyFromScreen)` | **真实 OS 全屏像素** | 中 | 最忠实"用户所见" | 截全屏噪音；需前台窗口；headless 失败 |
 
-选 **B**：留在 `flutter test`（零 harness/driver 改动）、复用现成 helper、按用例稳定命名、捕获的恰好是应用内容（非全屏噪音）。**C 作为 B 在 spike 失败时的退路**（见 D5 决策点）。A 因 Windows 桌面支持存疑且改动最大，弃用。
+选 **B**：留在 原版命令（见迁移前记录）（零 harness/driver 改动）、复用现成 helper、按用例稳定命名、捕获的恰好是应用内容（非全屏噪音）。**C 作为 B 在 spike 失败时的退路**（见 D5 决策点）。A 因 Windows 桌面支持存疑且改动最大，弃用。
 
 ### D2: Spike 优先 —— 单用例验证 toImage 出真图（硬门槛）
 
@@ -54,7 +54,7 @@ Live 测试（`integration_test/real_api_test.dart` 4 例 + `integration_test/li
 - **时机**：在每例结尾、teardown 关闭 DB **之前**，先 `await tester.pump(...)` 让 `completedAssistant` 气泡/卡片稳定渲染再截图。live 套件禁用 `pumpAndSettle`（`StreamingDots` 无限动画会挂起），故用现有 `pump(1s)`（用例已用）再捕获；若 1s 不够，spike 时实测加按需 `pump`。
 - **目录**：`test/live_visual/`（独立，不撞 `test/smoke/output/` 的 FakeSidecar 基线）。追加 `.gitignore`（`test/live_visual/`），截图不入库。
 - **命名**：`<用例名>.png`（`3.1_basic.png`、`3.3_edit_file.png`、`livefile_t1.png` 等），主循环按名读图、明确对应关系。
-- **封装**：`screenshot_utils.dart` 新增 `captureLiveShot(tester, key, name, {pumpBefore})` 之类封装（包 RepaintBoundary 捕获 + 落盘到 live_visual + 失败打日志不抛断测试——截图失败不应反过来让测试挂），或直接用 `captureWidgetAsPng` + 调用点固定目录。
+- **封装**：`screenshot_utils` 新增 `captureLiveShot(tester, key, name, {pumpBefore})` 之类封装（包 RepaintBoundary 捕获 + 落盘到 live_visual + 失败打日志不抛断测试——截图失败不应反过来让测试挂），或直接用 `captureWidgetAsPng` + 调用点固定目录。
 
 **D3 健壮性（返工修正 2026-08-22 批判性自审 #1/#2/#3）**：
 - **fail 路径也截（#1）**：`captureLiveShot` 不能只放在断言后的最后一行——case 一旦 `fail()`/超时/Error 回复就**到不了截图行**，fail 态（空回复、Error 气泡、死锁帧）反而从不截图。改为**每用例 body 用 try/finally，`captureLiveShot` 放 finally**（或每个 `fail()`/`markTestSkipped` 前先 captlive）。helper 已非致命，pre-fail 捕获安全。
@@ -83,7 +83,7 @@ Live 测试（`integration_test/real_api_test.dart` 4 例 + `integration_test/li
 
 ### D5: 决策点 —— Spike 失败时的退路
 
-若 `RepaintBoundary.toImage()` 在真实 live 窗口出黑帧/空白/抛错（spike 失败），切 **方案 C**（`Process.run('powershell', CopyFromScreen)`，复用 `test/smoke/utils.sh` 的 `capture_screenshot` 逻辑）：在测试内用 `dart:io` 的 `Process.run` 调 PowerShell 截全屏真实像素，捕获到 `test/live_visual/`。代价：全屏噪音 + 需窗口前台。此决策点**在 spike 阶段验证后触发**，而非预设——故 design 与 proposal 均以"spike 先行、结果定机制"为措辞，不预设 B 必然可行。
+若 `RepaintBoundary.toImage()` 在真实 live 窗口出黑帧/空白/抛错（spike 失败），切 **方案 C**（`Process.run('powershell', CopyFromScreen)`，复用 `test/smoke/utils.sh` 的 `capture_screenshot` 逻辑）：在测试内用 `旧核心:io` 的 `Process.run` 调 PowerShell 截全屏真实像素，捕获到 `test/live_visual/`。代价：全屏噪音 + 需窗口前台。此决策点**在 spike 阶段验证后触发**，而非预设——故 design 与 proposal 均以"spike 先行、结果定机制"为措辞，不预设 B 必然可行。
 
 ## Risks / Trade-offs
 
@@ -96,12 +96,12 @@ Live 测试（`integration_test/real_api_test.dart` 4 例 + `integration_test/li
 
 ## Migration Plan
 
-1. **Spike（任务 1.x）**：`real_api_test` 3.1 —— 调用点包 `RepaintBoundary(key)` + 结尾 `captureWidgetAsPng` 到 `test/live_visual/3.1_basic.png`；跑 `flutter test --tags live --run-skipped integration_test/real_api_test.dart -d windows`；主循环读该 PNG 验收（出真图？能读出内容？）。
+1. **Spike（任务 1.x）**：`real_api_test` 3.1 —— 调用点包 `RepaintBoundary(key)` + 结尾 `captureWidgetAsPng` 到 `test/live_visual/3.1_basic.png`；跑 原版命令（见迁移前记录）；主循环读该 PNG 验收（出真图？能读出内容？）。
 2. **gating（与 D2 修正一致，2026-08-22 round-2 一致性审查）**：spike 通过 → **先停下向用户报告 spike 结果（附 `3.1_basic.png` 与验收观察）、交回 go/no-go；用户确认"继续"后**才进任务 2.x 铺满其余 7 例（`real_api_test` 3.2/3.3/3.4 + `live_file_tools_test` Test 1–4）；spike 失败 → **同样停下报告**，按 D5 切方案 C 并更新本 design/proposal。**非自动继续**——原 Migration Plan"spike 通过 → 铺满"读作自动继续，与 D2 修正冲突，此处订正。
 3. **封装**：在新 helper 或调用点固定输出目录 + 命名 + try/catch 不抛断测试。
 4. **验收批量**：跑完 2 个 live 套件，主循环逐张读图按 D4 清单验收，输出每例通过/异常如实报告。
 5. **诚实性审查**（Workflow 对抗验证）：spike 是否真实出图、是否真的先单例再铺满、无 lib/C++ 改动、验收清单未被弱化来"通过"、截图失败是否被如实报告而非隐藏。
-6. `flutter analyze` 通过。
+6. 原版命令（见迁移前记录） 通过。
 
 ## 批判性自审发现与返工要求（2026-08-22 critical review，Workflow 5 维）
 
@@ -114,12 +114,12 @@ Live 测试（`integration_test/real_api_test.dart` 4 例 + `integration_test/li
 - **#2 stale/空白无守卫（HIGH）**：capture 失败只打日志，覆盖写留**上一轮旧图**；无非空白/存在校验。→ D3 修正：尺寸校验 + 失败删文件。
 - **#3 jumpTo 恢复失败静默（HIGH）**：恢复视口的 `jumpTo` 在空 catch 中，静默失败时列表停在**上滚位置**、截错区域；`_scanErrorCardsWithScroll` 也不恢复。→ D3 修正：恢复后校验 offset。**（2026-08-22 对抗验证驳回：非已实证 bug——`_scanErrorCardsWithScroll` 全套件只在 Test 3 被调一次且其后先被 `dumpToolCards`→`_scanToolCards` 的 jumpTo 恢复覆盖；`hasClients+jumpTo(maxScrollExtent)` 是生产惯用法；7/7 截图内容正确。加 offset 校验为防御性冗余，不修。见 tasks.md 5.3 驳回）**
 - **#4 验收无量化阈值（MEDIUM）**："内容与已知回复一致"对真实非确定性模型 **ill-defined**。→ D4 修正：结构线索 + 阈值。
-- **#5 语义误述 + capability 重叠（MEDIUM）**：`RepaintBoundary.toImage()` 捕获**Flutter 场景**（pixelRatio 1.0、无 OS chrome/标题栏、HiDPI 失真），却反复写"真实窗口渲染/真图"；且与 `visual-assertions`/`visual-regression` 的元素验证重叠。→ **措辞修正** + 明确数据源/验收通道归属。**（2026-08-22 对抗验证：措辞修正部分仍有效且已落实——见下「RepaintBoundary 语义澄清」+ spec L4；但"验收 overclaims 能力、会向用户夸大验证文件内容"之框架经对抗**驳回**——artifacts 已把验收限定为渲染输出、明确不比对非确定文本，文件内容由 `expect()` 独立把关，图像从不声称验证内容。见 tasks.md 5.5 驳回）**
+- **#5 语义误述 + capability 重叠（MEDIUM）**：`RepaintBoundary.toImage()` 捕获**旧界面框架 场景**（pixelRatio 1.0、无 OS chrome/标题栏、HiDPI 失真），却反复写"真实窗口渲染/真图"；且与 `visual-assertions`/`visual-regression` 的元素验证重叠。→ **措辞修正** + 明确数据源/验收通道归属。**（2026-08-22 对抗验证：措辞修正部分仍有效且已落实——见下「RepaintBoundary 语义澄清」+ spec L4；但"验收 overclaims 能力、会向用户夸大验证文件内容"之框架经对抗**驳回**——artifacts 已把验收限定为渲染输出、明确不比对非确定文本，文件内容由 `expect()` 独立把关，图像从不声称验证内容。见 tasks.md 5.5 驳回）**
 - **#6 spec 过度承诺（MEDIUM）**：spec「每个用例结尾截图」SHALL，但 fail 用例无图——spec 未写"case 失败→无截图"例外。→ spec 补例外 Scenario。
 
 **B. 执行记录的事实错误：**
 - **#7 记录夸大（MEDIUM）**：tasks 3.1 "3.3 连续 3 次空回复"**不实**——实为 spike run(16:37) **通过一次**、scale(16:43) + 3.3-only 重跑(16:47) **败 2 次**（pass-then-fail-fail）。→ tasks 3.1/3.2 更正。
-- **#8 helper 放错文件（MEDIUM）**：design D3 说放 `screenshot_utils.dart`，实现却放 `live_observability.dart`。→ 二选一：移到 screenshot_utils 或对齐 design D3 措辞。
+- **#8 helper 放错文件（MEDIUM）**：design D3 说放 `screenshot_utils`，实现却放 `live_observability`。→ 二选一：移到 screenshot_utils 或对齐 design D3 措辞。
 - **#9 归因非证明（MEDIUM）**："模型空回复"是启发式、与内部异常不可区分，且 fail 路径无截图佐证。→ 保持诚实归因表述，不夸大。
 - **#10 MCP 论证非 sequitur（LOW）**：用"Workflow agent 禁 MCP"为"主循环原生读图"辩护，但该禁约束的是 workflow agent 非做验收的主循环。→ proposal 措辞改为基于 reader 自身能力。
 
@@ -128,12 +128,12 @@ Live 测试（`integration_test/real_api_test.dart` 4 例 + `integration_test/li
 
 **D. 其他：** #14（非致命 swallow + PASS 但图缺失 → 无运行期失败信号，**LOW**）、#15（D3 措辞与实现的 wrapper-vs-call-site 偏差，**LOW**）。
 
-**RepaintBoundary 语义澄清（#5 之一）**：本 change 的"截图"= Flutter 场景渲染（`RepaintBoundary.toImage(pixelRatio: 1.0)`），**不等于**"用户通过 OS 看到的窗口"（后者需要 CopyFromScreen，含标题栏/边框/OS 滚动条）。`pixelRatio: 1.0` 在 Windows 125%/150% 缩放下为逻辑像素，异于 CopyFromScreen 物理像素。因此"真实窗口渲染/真图"措辞应改为**"Flutter 场景渲染"**。
+**RepaintBoundary 语义澄清（#5 之一）**：本 change 的"截图"= 旧界面框架 场景渲染（`RepaintBoundary.toImage(pixelRatio: 1.0)`），**不等于**"用户通过 OS 看到的窗口"（后者需要 CopyFromScreen，含标题栏/边框/OS 滚动条）。`pixelRatio: 1.0` 在 Windows 125%/150% 缩放下为逻辑像素，异于 CopyFromScreen 物理像素。因此"真实窗口渲染/真图"措辞应改为**"旧界面框架 场景渲染"**。
 
 ## Open Questions
 
 1. `RepaintBoundary.toImage()` 在真实 live 窗口（真实尺寸 + 流式渲染）能否稳定出真图？——**由 spike 回答**（已通过：spike run 出 3.1_basic.png 1266×683 可读），但 **#2/#14 暴露它无空白/stale 校验**，需返工补守卫后才算可靠。
 2. 捕获时机需不需要超过既有 `pump(1s)`？——spike 实测已够，暂不回炉。
-3. `captureWidgetAsPng` 直接复用 vs 新增 live 封装之粒度？——已实现 `captureLiveShot`（live_observability.dart），**返工 #8 决定是否移回 screenshot_utils.dart**。
+3. `captureWidgetAsPng` 直接复用 vs 新增 live 封装之粒度？——已实现 `captureLiveShot`（live_observability），**返工 #8 决定是否移回 screenshot_utils**。
 4. **规则张力（新）**：spike 后"停下向用户确认再铺满"与 CLAUDE.md「apply 期间禁止停顿/一口气全部执行」如何调和？——需主循环在 memory/规则层明确"可行性门闸确认点"例外，或由用户拍板调整规则。**未决，待用户/规则层定。**
 

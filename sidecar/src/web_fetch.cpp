@@ -676,7 +676,7 @@ std::string web_fetch_impl(const std::string& request_json) {
       return "{\"ok\":false,\"error\":\"URL is empty\"}";
     }
 
-    // 头尾各留多少字符：`spill.preview_chars`（Dart 读好随请求传进来，执行侧不读
+    // 头尾各留多少字符：`spill.preview_chars`（caller 读好随请求传进来，执行侧不读
     // 配置文件 —— 与 `run_command` 同形态）。缺省用 `spill.h` 里那一份 1000，两个工具
     // 共读同一个常量。
     const long long preview_chars =

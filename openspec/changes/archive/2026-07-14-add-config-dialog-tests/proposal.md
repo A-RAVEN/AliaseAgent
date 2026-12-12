@@ -22,10 +22,10 @@ The agent config, provider, and setup dialog flows are specified in `agent-confi
 
 ## Impact
 
-- `lib/services/config_service.dart` — add optional `configPath` param to `load()` and `save()`
-- `lib/main.dart` — AppShell add optional `configLoader` param (4-5 lines)
-- `test/unit/config_service_test.dart` — new file
-- `test/unit/agent_registry_test.dart` — new file
-- `test/widget/setup_dialog_test.dart` — new file
-- `test/widget/app_shell_test.dart` — new file
+- `lib/services/config_service` — add optional `configPath` param to `load()` and `save()`
+- `lib/main` — AppShell add optional `configLoader` param (4-5 lines)
+- `test/unit/config_service_test` — new file
+- `test/unit/agent_registry_test` — new file
+- `test/widget/setup_dialog_test` — new file
+- `test/widget/app_shell_test` — new file
 - Minimal, backward-compatible production changes

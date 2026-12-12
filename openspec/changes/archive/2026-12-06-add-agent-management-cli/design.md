@@ -1,6 +1,6 @@
 ## Context
 
-现有 `bin/alias_agent_core.dart` 负责启动核心。Web 的模板编辑器从 `template.list` 读取模板、工具、默认选择和执行方式，用 `template.save` 提交完整表单。列表中配置字段与保存参数的命名不同，例如 `system_prompt` 与 `systemPrompt`。直接把列表项当作写入参数，容易丢失原来的设置。
+现有 `bin/alias_agent_core` 负责启动核心。Web 的模板编辑器从 `template.list` 读取模板、工具、默认选择和执行方式，用 `template.save` 提交完整表单。列表中配置字段与保存参数的命名不同，例如 `system_prompt` 与 `systemPrompt`。直接把列表项当作写入参数，容易丢失原来的设置。
 
 ## Goals / Non-Goals
 

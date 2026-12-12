@@ -219,8 +219,8 @@ http://localhost:8888/search?q=test&format=json
 The model can invoke `web_search` to search across configured providers:
 
 ```
-User: What's the latest news about Flutter 4.0?
-→ Model calls web_search(query="Flutter 4.0 latest news", providers=[], depth="basic")
+User: What's the latest news about 旧界面框架 4.0?
+→ Model calls web_search(query="旧界面框架 4.0 latest news", providers=[], depth="basic")
 → Sidecar queries all configured providers in parallel
 → Results returned per-namespace: {zhipuai: [...], searxng: [...], kimi: "..."}
 ```

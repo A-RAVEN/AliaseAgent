@@ -32,7 +32,7 @@ Agent Type 条目 MAY 带一个可选的 `avatar_path` 字段（字符串，指�
 
 配置文件的顶层 MAY 有一个可选的 `profile` 对象，装**本机用户的资料**：`avatar_path`（用户头像的上传覆盖路径）与 `user_id`（用户标识，用作身份图案的哈希种子）。两者 SHALL 都是字符串；**字段缺席时 SHALL 静默读作"没有该值"（不打印日志——没有资料是正常状态）**；字段存在但不是字符串、或去掉空白后为空串时 SHALL 读作"没有该值"并打印一行日志点名该字段与原始值。与 `avatar_path` 一样，这里的空串是"读取侧"的回落值，不是清除指令；写入侧见 `web-management-ui` 的「用户头像（侧栏入口与 `profile.save`）」。
 
-`profile` 块本身缺席、或不是对象时 SHALL 读作"没有用户资料"（缺席静默、类型不对打一行日志），界面按缺省的常量种子画身份图案。`user_id` 缺席时身份图案的种子 SHALL 取产品的具名常量缺省值——常量 `kDefaultUserSeed = 'local-user'` 定义在 `lib/models/user_profile.dart`；系统 MUST NOT 自动生成、MUST NOT 在保存时凭空写回一个 `user_id`（只有用户显式在配置里写了才有）。
+`profile` 块本身缺席、或不是对象时 SHALL 读作"没有用户资料"（缺席静默、类型不对打一行日志），界面按缺省的常量种子画身份图案。`user_id` 缺席时身份图案的种子 SHALL 取产品的具名常量缺省值——常量 `kDefaultUserSeed = 'local-user'` 定义在 `lib/models/user_profile`；系统 MUST NOT 自动生成、MUST NOT 在保存时凭空写回一个 `user_id`（只有用户显式在配置里写了才有）。
 
 `config.get` 返回的 `profile` SHALL 同时给出**实际生效**的身份图案种子 `identitySeed`（= `user_id` 若存在，否则等于常量缺省值），使客户端不必各自复制这个常量；`identitySeed` 是读取期派生值，MUST NOT 被写进配置文件。
 

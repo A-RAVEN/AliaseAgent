@@ -41,19 +41,19 @@ The C++ Sidecar SHALL implement a `list_dir` tool that lists the contents of a d
 - **THEN** an error message "Access denied: path outside workspace" is returned
 
 ### Requirement: Tool execution isolation
-Tool execution in the C++ Sidecar SHALL NOT block the HTTP streaming or UI. Tool results SHALL be returned synchronously to the caller (Dart or internal tool-use loop).
+Tool execution in the C++ Sidecar SHALL NOT block the HTTP streaming or UI. Tool results SHALL be returned synchronously to the caller (旧核心 or internal tool-use loop).
 
 #### Scenario: File read completes quickly
 - **WHEN** `read_file` is invoked on a small file
 - **THEN** the result is returned within a reasonable time (< 100ms for files under 1MB)
 
 ### Requirement: Workspace path configuration
-The workspace directory used for tool path restriction SHALL be passed from Dart to C++ at initialization time.
+The workspace directory used for tool path restriction SHALL be passed from 旧核心 to C++ at initialization time.
 
 #### Scenario: Workspace set at startup
 - **WHEN** the C++ Sidecar is initialized
 - **THEN** the workspace directory path is stored and used for all subsequent tool path validations
 
 #### Scenario: Workspace can be changed
-- **WHEN** Dart calls `set_workspace` with a new path
+- **WHEN** 旧核心 calls `set_workspace` with a new path
 - **THEN** the workspace directory is updated for subsequent tool calls

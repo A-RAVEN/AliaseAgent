@@ -11,7 +11,7 @@ The system SHALL define an `ISidecar` abstract interface exposing `sendMessage()
 #### Scenario: FakeSidecar implements ISidecar
 - **WHEN** `FakeSidecar` is declared as `implements ISidecar`
 - **THEN** it satisfies all method signatures required by the interface
-- **AND** Dart analyzer confirms no missing overrides
+- **AND** 旧核心 analyzer confirms no missing overrides
 
 ### Requirement: ChatScreen accepts injectable ISidecar
 The system SHALL allow `ChatScreen` to accept an optional `ISidecar` parameter, defaulting to `SidecarBridge.instance` when not provided.

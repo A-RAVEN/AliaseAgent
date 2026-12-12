@@ -8,7 +8,7 @@
 - 成功响应 SHALL 是 `{ok:true, image, mime, width, height, byteLength, url, title}`：`image` 是 base64 编码 JPEG，`mime` 为 `image/jpeg`，`byteLength` 是解码后字节数。截图 SHALL 只反映**该 handle 对应 context** 的活跃页，MUST NOT 串到别的 context。
 - `sessionId` 缺失/空白、或对应 context 无存活浏览器会话（未知/死亡/代次陈旧/已注册但从未开浏览器会话）/浏览器栈不可用 SHALL 返回可归因的 JSON-RPC 错误（指明 sessionId/handle 与原因），MUST NOT 静默返回空图、假装截了图、或隐式开空白会话。
 - 截图质量/降采样宽上限/浮窗轮询间隔 SHALL 由配置键 govern（`browser.screenshot.quality` / `browser.screenshot.max_width` / `browser.screenshot.interval_ms`），**含合法范围**（quality 1–100 JPEG 平台硬限；max_width/interval_ms 范围落配置表），缺省值与范围 SHALL 落在 `Docs/user-guide/configuration.md` 配置键表；超出范围回落缺省；MUST NOT 写死魔数。image type 固定 JPEG（枚举选择，非配置上下限）。
-- 方法名 SHALL 出现在 `kCoreRpcMethodNames` 里、与 `_registerMethods` 的实现一致（漏注册抛 `StateError`），并 SHALL 在 `Docs/user-guide/web-core-shim.md` 的 RPC 表里占独立一行（守卫 `test/unit/web_core_docs_test.dart` 按 RPC 表第一列逐行核对，整篇子串出现不算过）。
+- 方法名 SHALL 出现在 `kCoreRpcMethodNames` 里、与 `_registerMethods` 的实现一致（漏注册抛 `StateError`），并 SHALL 在 `Docs/user-guide/web-core-shim.md` 的 RPC 表里占独立一行（守卫 `test/unit/web_core_docs_test` 按 RPC 表第一列逐行核对，整篇子串出现不算过）。
 
 #### Scenario: 单聊按会话截到对应页
 - **WHEN** 单聊会话甲的浏览器在页 A、会话乙的浏览器在页 B，客户端对甲调用 `browser.screenshot {sessionId: 甲}`
@@ -24,7 +24,7 @@
 
 #### Scenario: 方法注册与文档表一致
 - **WHEN** 核心启动并注册方法，对照 `kCoreRpcMethodNames` 与 `Docs/user-guide/web-core-shim.md` 的 RPC 表
-- **THEN** `browser.screenshot` 可被调用；`kCoreRpcMethodNames` 与 `_registerMethods` 一致（漏注册抛 `StateError`）；`test/unit/web_core_docs_test.dart` 核到文档 RPC 表第一列有 `browser.screenshot` 独立一行
+- **THEN** `browser.screenshot` 可被调用；`kCoreRpcMethodNames` 与 `_registerMethods` 一致（漏注册抛 `StateError`）；`test/unit/web_core_docs_test` 核到文档 RPC 表第一列有 `browser.screenshot` 独立一行
 
 #### Scenario: 截图参数走配置缺省与范围
 - **WHEN** 客户端调用 `browser.screenshot` 省略 `quality`/`maxWidth`，或给一个超出合法范围的值

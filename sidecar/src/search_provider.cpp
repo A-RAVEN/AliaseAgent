@@ -62,7 +62,7 @@ public:
 //
 // 传给 `ensure_search_infra` 的配置 JSON 里，这两处来源的字段名是：
 //   `search.deepseek.{api_key,base_url,model}`  —— 用户自己写的
-//   `session_model.{base_url,api_key}`          —— Dart 侧把会话模型当前 provider
+//   `session_model.{base_url,api_key}`          —— 调用侧把会话模型当前 provider
 //                                                  的地址与密钥一起交下来
 // 没有 `session_model` 这一项时按"没有可回落的来源"处理（老配置、单测都走这条）。
 // ============================================================================
@@ -94,12 +94,7 @@ bool deepseek_provider_is_available(bool section_seen,
   return !session_api_key.empty();         // ② 地址确实是 DeepSeek 才允许回落
 }
 
-/// 取出"会话模型当前 provider 的地址与密钥"（Dart 侧组装，字段名
-/// `session_model.{base_url,api_key}`）。**这个函数刻意留在读配置那个函数之外**：
-/// `test/unit/user_docs_test.dart` 会从读配置那一段的源码里抽配置键名，并要求每个
-/// 键都出现在用户文档里；`session_model` 是界面自己塞进去的内部字段，不该让用户
-/// 去写，所以不放进那个扫描范围。（连带一条纪律：这一带任何注释里都不要写出那个
-/// 函数的**连续函数名**，否则扫描起点会被顶到注释上，把这里重新圈进去。）
+/// 会话模型凭据由调用方传入，不属于用户配置项。
 static void read_session_model_credentials(const json& cfg,
                                            std::string& session_key,
                                            std::string& session_base) {
@@ -233,9 +228,6 @@ std::string ensure_search_infra_impl(const std::string& search_config_json) {
 
       // DeepSeek 后端（tasks.md 3.1 / 3.2）：带凭据闸门。
       //
-      // 键名逐处写成字面量（`cfg.contains("deepseek")` / `cfg["deepseek"]`），不用
-      // 局部引用 —— `test/unit/user_docs_test.dart` 就是从这里抽配置键名的，只有
-      // 字面写出来，"代码解析了这个键 → 用户文档里必须写到它"这条反向检查才认。
       std::string deepseek_own_key;
       std::string deepseek_own_base;
       if (cfg.contains("deepseek") && cfg["deepseek"].is_object()) {

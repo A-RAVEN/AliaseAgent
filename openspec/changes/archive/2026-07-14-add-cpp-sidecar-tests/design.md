@@ -16,10 +16,10 @@ The C++ Sidecar DLL (`sidecar.dll`) is the most complex component — it handles
 
 **Non-Goals:**
 - Not testing live API calls (requires network + API key)
-- Not testing FFI boundary (Dart↔C++ interop)
+- Not testing FFI boundary (旧核心↔C++ interop)
 - Not testing HTTP connection layer (timeout, live network, DNS) — fixture-based only
 - Not achieving 100% line coverage (focus on behavior, not metrics)
-- Not testing Dart-side content block array assembly (belongs in Dart widget/unit tests)
+- Not testing 旧核心-side content block array assembly (belongs in 旧核心 widget/unit tests)
 
 ## Decisions
 

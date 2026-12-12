@@ -32,13 +32,13 @@
 - [x] 4.5 C++ 单测：符号查找、glob 过滤、ignore_case、`-` 开头 pattern 字面匹配（`--` 隔离）、非法正则（退出码 2）与**软错误（退出码 2 非正则）区分**（stderr 判别——已抽提 `classify_grep_regex_error` 直测）、截断标记（含**恰好 max_results 不截断**）、超时、rg 缺失、路径穿越拒绝、**pattern 含空格/引号的命令行转义**（第二轮 F16）、**路径去根化与宽容解析**（path.text/path.bytes/行号缺失降级——已抽提 `build_match_entry` 直测）—— **全部通过（rg 15.2.0 实测）；软错误与宽容解析以抽提函数单测覆盖，"超时"接线由 subprocess 机制测试覆盖（诚实性修正）**
 - [x] 4.6 实测验证并记录：二进制文件跳过行为、`*`/`?`/`**` glob 语义（**含 `*`——收尾轮 F5**）、`--json` 输出路径形态（绝对/相对）与字段名——与 `Docs/ripgrepDoc.md` 对照，若与 spec 场景不符则**记录差异并汇报用户，未经用户明确允许不改 spec 验收标准**（CLAUDE.md 规则）—— **实测完成（见 ripgrepDoc 2.1/9.1 节）；所有 spec 场景与实测一致，无差异需上报**
 
-## 5. FFI 导出与 Dart 集成
+## 5. FFI 导出与 旧核心 集成
 
 - [x] 5.1 `sidecar_api.cpp/.h` 导出 `glob_file`/`grep_file`（静态缓冲模式，参照 read_file）；`tools.h` 声明对应函数
-- [x] 5.2 `sidecar_bridge.dart` 增加 `globFile`/`grepFile` 同步 FFI 调用（Interface + RealSidecar + FakeSidecar）
-- [x] 5.3 `main.dart`：`edit_file` tool def 更新为 `edits` 数组 schema（描述明示批量语义、空 old_text 拒绝、上限）；新增 `glob_file`/`grep_file` tool def（无条件注册，描述含沙箱范围/glob 语法/结果上限；**grep_file 描述明示"glob 非空时绕过 gitignore 规则"**——收尾轮 F14）
+- [x] 5.2 `sidecar_bridge` 增加 `globFile`/`grepFile` 同步 FFI 调用（Interface + RealSidecar + FakeSidecar）
+- [x] 5.3 `main`：`edit_file` tool def 更新为 `edits` 数组 schema（描述明示批量语义、空 old_text 拒绝、上限）；新增 `glob_file`/`grep_file` tool def（无条件注册，描述含沙箱范围/glob 语法/结果上限；**grep_file 描述明示"glob 非空时绕过 gitignore 规则"**——收尾轮 F14）
 - [x] 5.4 `_executeTool` 更新：`edit_file` 按 `edits` 打包请求；新增 `glob_file`/`grep_file` case（透传 pattern/glob/ignore_case/max_results；模型可见 content 为逐路径/`path:line:text` 格式）
-- [x] 5.5 更新 Dart 侧 edit_file 相关测试（widget/integration，FakeSidecar）到新 schema（含空 old_text 场景）；新增 glob/grep 的 FakeSidecar stub 测试
+- [x] 5.5 更新 业务进程侧 edit_file 相关测试（widget/integration，FakeSidecar）到新 schema（含空 old_text 场景）；新增 glob/grep 的 FakeSidecar stub 测试
 
 ## 6. 分发与文档
 
@@ -49,7 +49,7 @@
 
 ## 7. 收尾
 
-- [x] 7.1 全量测试跑通：C++ 单测（220 用例非 live 全绿，含 rg 实测）+ Dart 单测（153 全绿）+ live 测试（模型自然使用新工具）——除既有 `[zhipuai][live][rate-guard]` live 测试（需真实 ZhipuAI API，与本次改动无关，属环境性失败）
+- [x] 7.1 全量测试跑通：C++ 单测（220 用例非 live 全绿，含 rg 实测）+ 旧核心 单测（153 全绿）+ live 测试（模型自然使用新工具）——除既有 `[zhipuai][live][rate-guard]` live 测试（需真实 ZhipuAI API，与本次改动无关，属环境性失败）
 - [x] 7.2 诚实性审查任务（开 Workflow 对抗验证，4 维度 12 findings 全部确认）——见第 8 节追加任务
 
 ## 8. 诚实性审查发现（2026-08-15 收尾轮 Workflow 对抗验证，12 findings 全部确认，0 驳回）
@@ -58,9 +58,9 @@
 - [x] 8.2 subprocess.cpp 忽略 `AssignProcessToJobObject` 返回值：当子进程因父进程已在其他 job 而无法放入本 job 时（CI/沙箱/计划任务），超时与 early-stop 路径的 `TerminateJobObject` 对空 job 无效，rg/crawl4ai 残留运行。修复：记录赋值结果，失败时回退 `TerminateProcess(pi.hProcess, 1)`（[2]）
 - [x] 8.3 glob_file 未实现流式 early-termination：无 on_stdout_chunk，缓冲整个 `rg --files` 输出到 EOF 才截断，违反 design D4"max_results 到达即终止"承诺；大目录下即使前 200 条已产生也会等到 30s 超时或耗尽内存。修复：用 on_stdout_chunk 流式按行解析，收集满 max_results+1 条即终止并标 truncated（[3]）
 - [x] 8.4 edit_file Tier-2 `map_norm_to_orig` 裸 CR 尾随空白不一致：normalize_whitespace 将裸 CR 先转 LF 再剥离行尾空白，但 map 的尾随判定只认 `\n`/CRLF → 裸 CR 前空白映射成过短区间 → 静默写坏文件。修复：尾随判定加裸 CR（`content[peek]=='\r'`）（[4]）—— **已修复，新增 bare-CR 回归测试**
-- [x] 8.5 main.dart glob_file 模型可见内容硬编码 `paths.take(100)`，但 max_results 默认 200 → 101-200 条静默丢弃且无 truncated 标记。修复：改为 `take(maxResults)`（[5]）
-- [x] 8.6 main.dart grep_file 模型可见内容硬编码 `matches.take(100)`，max_results 无上限时静默丢弃。修复：改为 `take(maxResults)`（[6]）
-- [x] 8.7 main.dart grep_file 行文本 `.trim()` 剥掉前导缩进（应只剥尾随换行）。修复：改 `.trimRight()`（[7]）
+- [x] 8.5 main glob_file 模型可见内容硬编码 `paths.take(100)`，但 max_results 默认 200 → 101-200 条静默丢弃且无 truncated 标记。修复：改为 `take(maxResults)`（[5]）
+- [x] 8.6 main grep_file 模型可见内容硬编码 `matches.take(100)`，max_results 无上限时静默丢弃。修复：改为 `take(maxResults)`（[6]）
+- [x] 8.7 main grep_file 行文本 `.trim()` 剥掉前导缩进（应只剥尾随换行）。修复：改 `.trimRight()`（[7]）
 - [x] 8.8 诚实性问题：tasks.md 3.5/4.5 标注 [x] 声称覆盖"30s 超时"/"软错误（退出码 2 非正则）区分"/"rg 缺失"/"宽容解析降级"测试，但 search_tools_test.cpp 无对应测试用例。修复：补齐可行的测试（grep rg 缺失、软错误 stderr 判别抽提为可测函数 `classify_grep_regex_error`、宽容解析降级抽提 `build_match_entry` 直测），并如实修正 tasks.md 3.5/4.5 注释（30s 超时改为"由 subprocess 1s 超时机制测试 + SEARCH_TIMEOUT_SEC 接线覆盖"）（[9][10][11]）
 - [x] 8.9 ripgrepDoc.md 出现重复的 `## 2. -g/--glob glob 语义` 章节（L46 与 L66），且旧 ⚠️ 注记（"无斜杠 pattern 未验证"）与新增 2.1 实测确认矛盾。修复：删除重复章节（保留 2 与 2.1）（[12]）
 - [x] 8.10 诚实性审查任务：8.1-8.9 修复后开 Workflow 做一轮对抗验证，核对 9 项修复均已落地、无回归（规则 2/8），且上轮 12 findings 全部关闭 —— **复审 Workflow 确认 0 findings（修复全部落地、无回归），审查循环终止**

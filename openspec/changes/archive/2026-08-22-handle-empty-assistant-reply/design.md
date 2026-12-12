@@ -1,17 +1,17 @@
 ## Context
 
-`integration_test/real_api_test.dart` 3.3 偶发失败。两种失败模式：
+`integration_test/real_api_test` 3.3 偶发失败。两种失败模式：
 
-1. **模型空回复**（08-18 两次全量跑，间接证据）：DeepSeek 在 thinking 模式（`thinking_effort=max` + `thinking.display="summarized"`）下偶发返回仅 thinking 块、无 text 的最终回复。应用侧 `_callModel` 最终回合路径（lib/main.dart L905-926）的 `turnText.isNotEmpty` 守卫（07-22 归档 change `fix-tool-call-card-display` 为防 tool_use-only 空气泡而设）在 `turnText` 为空时跳过建气泡 → 回合"正常完成"（`isStreaming=false`）但 UI 无回复 → 测试 `completedAssistant` 等待 150s 超时，fail 信息 `possible pipe deadlock` 与实际原因不符。**未获 TRACE 直接复现**（08-22 三次 TRACE 跑未抓到；08-18 证据为：HTTP 200 正常完成、无 120s 超时打印、无气泡）。
+1. **模型空回复**（08-18 两次全量跑，间接证据）：DeepSeek 在 thinking 模式（`thinking_effort=max` + `thinking.display="summarized"`）下偶发返回仅 thinking 块、无 text 的最终回复。应用侧 `_callModel` 最终回合路径（lib/main L905-926）的 `turnText.isNotEmpty` 守卫（07-22 归档 change `fix-tool-call-card-display` 为防 tool_use-only 空气泡而设）在 `turnText` 为空时跳过建气泡 → 回合"正常完成"（`isStreaming=false`）但 UI 无回复 → 测试 `completedAssistant` 等待 150s 超时，fail 信息 `possible pipe deadlock` 与实际原因不符。**未获 TRACE 直接复现**（08-22 三次 TRACE 跑未抓到；08-18 证据为：HTTP 200 正常完成、无 120s 超时打印、无气泡）。
 
-2. **dump 滚动回归**（08-22 TRACE 实测确认）：`live_observability.dart` 的 `_scanToolCards`（`dumpToolCards`/`dumpNoTool` 共用）收集卡片时**无条件向上滚动聊天列表最多 12×400px**（不像 `_scanErrorCardsWithScroll` 找到即停），把最新的 assistant 气泡滚出视口被 ListView.builder 回收。调用点之后读取 `latestAssistantText`（3.1/3.2/3.3/3.4 断言前 dump 均在读取前）→ 返回 null → `expect(text, isNotNull)` 失败（08-22 实测 real_api line 321）。会话越长越易触发（3.3 卡片多先踩中）。**3 轮对抗审查未抓到**（只验 dump 就位、未验滚动副作用）。
+2. **dump 滚动回归**（08-22 TRACE 实测确认）：`live_observability` 的 `_scanToolCards`（`dumpToolCards`/`dumpNoTool` 共用）收集卡片时**无条件向上滚动聊天列表最多 12×400px**（不像 `_scanErrorCardsWithScroll` 找到即停），把最新的 assistant 气泡滚出视口被 ListView.builder 回收。调用点之后读取 `latestAssistantText`（3.1/3.2/3.3/3.4 断言前 dump 均在读取前）→ 返回 null → `expect(text, isNotNull)` 失败（08-22 实测 real_api line 321）。会话越长越易触发（3.3 卡片多先踩中）。**3 轮对抗审查未抓到**（只验 dump 就位、未验滚动副作用）。
 
 **apply 前对抗审查（16 agents，10 findings 全部确认）揭示的关键约束**：
-- 「流式开始前」窗口存在：`_sendMessage`（main.dart L584-611）在 `setState(_isStreaming=true)`（L610）之前有异步 DB 前奏（`_newChat`/insert/touch），此时 `isStreaming==false` + 无气泡，与"空回合完成"不可区分 → helper 必须**先观察到流式已开始**才可判"回合完成"。
-- 「静默完成」不可区分空回复与内部异常：`_callModel` 的 catch（main.dart L625-635）对**任何异常**调 `_endStreaming()`（isStreaming=false）且**不建气泡、不写 Error**（DB insert 失败 / sendMessage 崩溃 / max-turns abort 均如此）。测试视角两者不可区分 → **统一 skip 会掩盖内部 bug**，违反 spec「Internal bugs SHALL fail」→ 采用**诚实归因策略：静默完成 → fail**。
+- 「流式开始前」窗口存在：`_sendMessage`（main L584-611）在 `setState(_isStreaming=true)`（L610）之前有异步 DB 前奏（`_newChat`/insert/touch），此时 `isStreaming==false` + 无气泡，与"空回合完成"不可区分 → helper 必须**先观察到流式已开始**才可判"回合完成"。
+- 「静默完成」不可区分空回复与内部异常：`_callModel` 的 catch（main L625-635）对**任何异常**调 `_endStreaming()`（isStreaming=false）且**不建气泡、不写 Error**（DB insert 失败 / sendMessage 崩溃 / max-turns abort 均如此）。测试视角两者不可区分 → **统一 skip 会掩盖内部 bug**，违反 spec「Internal bugs SHALL fail」→ 采用**诚实归因策略：静默完成 → fail**。
 - Error 路径竞态：API 错误时 `_endStreaming()`（同步置 false）先于 `_storeError`（异步插 Error 气泡）→ 判静默完成前需**宽限重检**气泡。
 
-**工作区透明性（round-1 审查 finding 1）**：本 apply 叠加在未提交 sibling change `add-live-test-observability` 之上——该 change 创建了 `live_observability.dart`（未跟踪）并修改了 `real_api_test.dart`、`live_file_tools_test.dart`、`DEBUGGING.md`、`CLAUDE.md`，两个 change 共享 `real_api_test.dart` 与 `live_observability.dart`。因此工作区为混合未提交状态，仅凭 `git diff` 无法隔离本 change 的改动归属，归属需读 change artifacts；本 change 自身的任务范围（无 lib/、无 C++、断言不弱化）在文件层面已由 round-1 审查核实。
+**工作区透明性（round-1 审查 finding 1）**：本 apply 叠加在未提交 sibling change `add-live-test-observability` 之上——该 change 创建了 `live_observability`（未跟踪）并修改了 `real_api_test`、`live_file_tools_test`、`DEBUGGING.md`、`CLAUDE.md`，两个 change 共享 `real_api_test` 与 `live_observability`。因此工作区为混合未提交状态，仅凭 `git diff` 无法隔离本 change 的改动归属，归属需读 change artifacts；本 change 自身的任务范围（无 lib/、无 C++、断言不弱化）在文件层面已由 round-1 审查核实。
 
 ## Goals / Non-Goals
 
@@ -32,9 +32,9 @@
 
 ### D1: 测试侧轮询等待 + 诚实归因分类（不依赖应用改动）
 
-每个 `completedAssistant` 等待（3.1/3.2/3.3/3.4）替换为轮询 helper（定义在 real_api_test.dart，复用其 `completedAssistant` finder）：
+每个 `completedAssistant` 等待（3.1/3.2/3.3/3.4）替换为轮询 helper（定义在 real_api_test，复用其 `completedAssistant` finder）：
 
-```dart
+```旧核心
 /// Pump until the conversation resolves:
 ///  (a) a completed assistant bubble appears (normal or Error reply), OR
 ///  (b) the turn completes (streaming was observed true, then false) with no
@@ -66,7 +66,7 @@ Future<void> pumpUntilReplyOrTurnDone(WidgetTester tester,
 
 调用点分类：
 
-```dart
+```旧核心
 try {
   await pumpUntilReplyOrTurnDone(tester, timeoutSec: 150);
 } on TimeoutException {
@@ -132,11 +132,11 @@ if (text!.startsWith('Error:')) { /* 既有 API 错误 skip 逻辑保留 */ }
 
 ## Migration Plan
 
-1. `integration_test/live_observability.dart`：D3 修复——`_scanToolCards` 收集后经 `tester.widget<ListView>(chatList).controller` 拿 ScrollController，`jumpTo(maxScrollExtent)` 恢复视口到底部（同步无手势、无 ballistic、零跨测试残留；首版反向 drag 方案实测破坏整个套件已弃用），恢复为 best-effort：`chatList.evaluate().isEmpty`/controller null/`hasClients` 检查 + try/catch
-2. `integration_test/real_api_test.dart`：加 `ChatArea` import + `pumpUntilReplyOrTurnDone` helper（流式守卫 + 宽限重检）+ 4 个等待替换 + 分类逻辑（静默完成 → fail 诚实归因）+ 3.3 文件清理（D1）
-3. `integration_test/real_api_test.dart`：3.3 指令硬化（D2）
+1. `integration_test/live_observability`：D3 修复——`_scanToolCards` 收集后经 `tester.widget<ListView>(chatList).controller` 拿 ScrollController，`jumpTo(maxScrollExtent)` 恢复视口到底部（同步无手势、无 ballistic、零跨测试残留；首版反向 drag 方案实测破坏整个套件已弃用），恢复为 best-effort：`chatList.evaluate().isEmpty`/controller null/`hasClients` 检查 + try/catch
+2. `integration_test/real_api_test`：加 `ChatArea` import + `pumpUntilReplyOrTurnDone` helper（流式守卫 + 宽限重检）+ 4 个等待替换 + 分类逻辑（静默完成 → fail 诚实归因）+ 3.3 文件清理（D1）
+3. `integration_test/real_api_test`：3.3 指令硬化（D2）
 4. `openspec/specs/live-ui-tests/spec.md` delta：改「Test timeout」+ 新增「Silent completion」（D4）
-5. `flutter analyze` 通过
+5. 原版命令（见迁移前记录） 通过
 6. 运行验证：live_file_tools_test + real_api_test（真实模型），确认 3.3 失败可诚实归因（挂起/静默完成/正常三分）、D3 后 `latestAssistantText` 在 dump 后不再返回 null、live_file_tools Error: skip 分支恢复生效
 7. 诚实性审查（Workflow 对抗验证）
 

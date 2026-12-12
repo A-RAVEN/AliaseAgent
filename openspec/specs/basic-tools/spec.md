@@ -1,7 +1,7 @@
 # Basic Tools — Spec
 
 ## Purpose
-规定 C++ Sidecar 的文件读取、目录列举和工具执行隔离，涵盖工作区路径限制、Unicode 路径及大文件续读，并规定 Dart 工具定义始终注册本地时间查询。
+规定 C++ Sidecar 的文件读取、目录列举和工具执行隔离，涵盖工作区路径限制、Unicode 路径及大文件续读，并规定 旧核心 工具定义始终注册本地时间查询。
 ## Requirements
 ### Requirement: Read file tool
 The C++ Sidecar SHALL implement a `read_file` tool that reads the content of a file at a given path and returns it as a string. The path SHALL be restricted to the current workspace directory.
@@ -53,25 +53,25 @@ The C++ Sidecar SHALL implement a `list_dir` tool that lists the contents of a d
 - **THEN** an error message "Access denied: path outside workspace" is returned
 
 ### Requirement: Tool execution isolation
-Tool execution in the C++ Sidecar SHALL NOT block the HTTP streaming or UI. Tool results SHALL be returned synchronously to the caller (Dart or internal tool-use loop).
+Tool execution in the C++ Sidecar SHALL NOT block the HTTP streaming or UI. Tool results SHALL be returned synchronously to the caller (旧核心 or internal tool-use loop).
 
 #### Scenario: File read completes quickly
 - **WHEN** `read_file` is invoked on a small file
 - **THEN** the result is returned within a reasonable time (< 100ms for files under 1MB)
 
 ### Requirement: Workspace path configuration
-The workspace directory used for tool path restriction SHALL be passed from Dart to C++ at initialization time.
+The workspace directory used for tool path restriction SHALL be passed from 旧核心 to C++ at initialization time.
 
 #### Scenario: Workspace set at startup
 - **WHEN** the C++ Sidecar is initialized
 - **THEN** the workspace directory path is stored and used for all subsequent tool path validations
 
 #### Scenario: Workspace can be changed
-- **WHEN** Dart calls `set_workspace` with a new path
+- **WHEN** 旧核心 calls `set_workspace` with a new path
 - **THEN** the workspace directory is updated for subsequent tool calls
 
 ### Requirement: Tool definitions
-The Dart-side `_toolDefs` SHALL include `get_current_time`, a zero-parameter tool that returns the current local date and time. This tool SHALL be always available (not conditional on search provider configuration).
+The 旧核心-side `_toolDefs` SHALL include `get_current_time`, a zero-parameter tool that returns the current local date and time. This tool SHALL be always available (not conditional on search provider configuration).
 
 #### Scenario: get_current_time is registered
 - **WHEN** `_toolDefs` is built

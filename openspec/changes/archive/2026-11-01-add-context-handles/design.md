@@ -1,6 +1,6 @@
 ## Context
 
-`sidecar` 是一个进程内的 C++ 动态库，Dart 通过 `dart:ffi` 直接调它的导出函数。它今天的所有**执行状态**都是进程级单例，因为整个应用只跑一条对话：
+`sidecar` 是一个进程内的 C++ 动态库，旧核心 通过 `原生接口` 直接调它的导出函数。它今天的所有**执行状态**都是进程级单例，因为整个应用只跑一条对话：
 
 | 状态 | 位置 | 今天的形态 |
 |---|---|---|
@@ -10,7 +10,7 @@
 | 模型网关与崩溃环形缓冲 | `sidecar/src/sidecar_api.cpp`、`model_gateway.cpp` | `g_gateway` 一个实例；`g_ffi_ring` 是指向该实例内部缓冲的进程级裸指针，析构后不清空，崩溃转储会解引用失效内存 |
 | 浏览器 | `sidecar/src/browser.cpp`、`scripts/browser_worker.py` | C++ 只有一个 Python 子进程，但 Python 的每个 `BrowserSession` 自己 `chromium.launch()`，实例化多份就是多个 Edge。死亡通知也是进程级 |
 | 搜索与抓取 | `search_provider.cpp`、各 provider、`web_fetch.cpp` | 初始化状态、provider 实例、凭据、限流计数与 Python 探测均共享；其中智谱请求已有 `g_zhipuai_mutex`，不能笼统说这些状态都不存在 |
-| Dart 请求状态 | `lib/services/sidecar_bridge.dart` | `_chain`、`_lastRequestId`、`_pendingRequests` 都只有一份；`sendMessage` / `cancelRequest` 不带上下文 |
+| 旧核心 请求状态 | `lib/services/sidecar_bridge` | `_chain`、`_lastRequestId`、`_pendingRequests` 都只有一份；`sendMessage` / `cancelRequest` 不带上下文 |
 
 当前工具循环串行，界面也用 `_isStreaming` 限制同时只有一个会话在跑，所以这些单例大多尚未成为日常可见故障。本变更针对的是下一阶段：一旦同上下文只读工具并行、不同上下文或子 agent 同时执行，现有所有权就会失效。
 
@@ -20,7 +20,7 @@
 
 - 不同上下文的工作区、文件版本、spill、模型与浏览器状态互不可见；同一上下文并发调用也不会因共享缓冲、非原子序号或注册表竞争而串结果。
 - 上下文创建、恢复、销毁都有完整生命周期；销毁不会在模型或工具仍在执行时释放资源。
-- C++ 与 Dart 桥允许两个上下文各自发模型请求；同一上下文的请求仍按序执行。
+- C++ 与 旧核心 桥允许两个上下文各自发模型请求；同一上下文的请求仍按序执行。
 - 启动恢复、切换、新建会话都能得到已初始化的上下文；机器级初始化不依赖先有上下文。
 - 每一步都可编译、可测试，第一步的内部验收入口确实能触达被测状态。
 
@@ -37,7 +37,7 @@
 
 `create_context(const char* name)` 的句柄值就是调用方传入的原始字符串；注册表按原样、区分大小写保存，不要求它等于会话 id。返回类型统一为 `const char*`，内容是 JSON：
 
-- 成功：`{"ok":true,"handle":"<原名>","created":true|false}`；`created` 让 Dart 知道要不要初始化工作区；
+- 成功：`{"ok":true,"handle":"<原名>","created":true|false}`；`created` 让 旧核心 知道要不要初始化工作区；
 - 空名字：`{"ok":false,"code":"empty_context","error":"..."}`；
 - `no-session` 与 `_it_` 前缀：`{"ok":false,"code":"reserved_context","error":"..."}`。前者与启动清理的历史目录同名，后者是测试专用目录前缀，允许它们当句柄就会被启动清理误删；
 - 同名上下文正在销毁：`{"ok":false,"code":"context_disposing","error":"..."}`，不许新旧两份同名上下文并存。
@@ -80,9 +80,9 @@
 
 ### 决策 4 —— 返回缓冲按调用线程分；上下文状态用短锁与写闸门保护
 
-**返回缓冲不能简单搬进上下文。** 同一上下文也会并发调用；即使调用期间持锁，函数返回后锁就释放了，而 Dart 随后才执行 `toDartString()`，另一个线程仍可能在这段时间改写同一份 `std::string`。所以 18 个 `g_*_result` **与 11 个函数局部 `err_static`** 全部改成每导出函数一份 `thread_local` 存储。
+**返回缓冲不能简单搬进上下文。** 同一上下文也会并发调用；即使调用期间持锁，函数返回后锁就释放了，而 旧核心 随后才执行 `toLegacyString()`，另一个线程仍可能在这段时间改写同一份 `std::string`。所以 18 个 `g_*_result` **与 11 个函数局部 `err_static`** 全部改成每导出函数一份 `thread_local` 存储。
 
-抽一个很小的 `result_buffer` 源码单元（头 + cpp），由 `sidecar_api.cpp` 与 `sidecar_tests` **共同编译**；否则 `sidecar_tests` 不链接 `sidecar_api.cpp`，验收根本碰不到返回缓冲。`sidecar_api` 的异常分支也写同一槽，不准再留局部 `err_static`。Dart 保持返回后立即同步复制，不保存指针备用。
+抽一个很小的 `result_buffer` 源码单元（头 + cpp），由 `sidecar_api.cpp` 与 `sidecar_tests` **共同编译**；否则 `sidecar_tests` 不链接 `sidecar_api.cpp`，验收根本碰不到返回缓冲。`sidecar_api` 的异常分支也写同一槽，不准再留局部 `err_static`。旧核心 保持返回后立即同步复制，不保存指针备用。
 
 **上下文内部也不能只搬变量不加锁。**
 
@@ -101,10 +101,10 @@
 
 1. 在注册表锁内把上下文标为 `disposing`，此后新调用与同名创建分别得到 `unknown_context` / `context_disposing`；旧对象仍留在表里直到清理完，避免同名新旧并存。
 2. 对该上下文的网关发起取消，并等待它的真实 done；不再发起新的模型请求。
-3. 等待在途调用计数归零（不计 dispose 自身）。计数覆盖工具、模型和浏览器调用，不能只等 Dart 的 `_chain`。
+3. 等待在途调用计数归零（不计 dispose 自身）。计数覆盖工具、模型和浏览器调用，不能只等 旧核心 的 `_chain`。
 4. 关闭该上下文的 `BrowserContext`，删除该上下文的 spill 目录，再从注册表移除并释放对象。重复销毁等待同一次清理结束后幂等返回。
 
-Dart 侧还要覆盖「已排队但尚未进入 C++」与「C++ 已 done、Dart 尚未处理回调」两层：`disposeContext` 先标记关闭并拒绝新调用，取消该上下文模型请求，等待它的 `_chain`、工具 Future 与回调处理全部结束，再通过 worker isolate 调 C++ `dispose_context` 完成底层排空和清理，最后才删队列与计数。不能在界面线程同步阻塞。
+业务进程侧还要覆盖「已排队但尚未进入 C++」与「C++ 已 done、旧核心 尚未处理回调」两层：`disposeContext` 先标记关闭并拒绝新调用，取消该上下文模型请求，等待它的 `_chain`、工具 Future 与回调处理全部结束，再通过 worker isolate 调 C++ `dispose_context` 完成底层排空和清理，最后才删队列与计数。不能在界面线程同步阻塞。
 
 删除会话时先让界面停止该会话的新发送，再取消并等待该会话的**整轮 Future**：它必须覆盖 `_sendMessage` 里 `sendMessage` 返回后的 `insert` / `touch` / `updateToolCalls`，以及后台压缩写摘要节点。桥的 `_chain` 只包 `_sendMessageInner`，回调里也只给标量赋值，单等它不能证明数据库写入已结束。整轮 Future 与 dispose 都结束后，才删数据库与更新列表。
 
@@ -126,7 +126,7 @@ Dart 侧还要覆盖「已排队但尚未进入 C++」与「C++ 已 done、Dart 
 
 `scripts/browser_worker.py` 不能再让每个 `BrowserSession` 自己 `chromium.launch()`：那会为每个上下文各起一个 Edge，和决策相反。改成 worker 持一个 `Browser`，`sessions[ctx]` 只保存该 Browser 下新建的 `BrowserContext`、页与观察字段。每条命令带 `ctx`；`open` 显式创建或重开，`close` 只关闭该 `ctx`；新增 `stats` 返回 `browser_pid` 与上下文数，供测试证明两个上下文共用同一浏览器进程。其它命令遇到未知 `ctx` 必须返回 `dead:true` 与可区分错误，**不得隐式 new_context**。
 
-C++ 仍共享一个子进程。上下文首次使用浏览器、或死亡提示后允许显式重试时，C++ 先向子进程发 `open`，成功后再发原命令；Dart 工具面不新增 `open`。每次 `start_worker` 成功都推进 `worker_generation`，每个上下文记录自己浏览器会话所属的代次：
+C++ 仍共享一个子进程。上下文首次使用浏览器、或死亡提示后允许显式重试时，C++ 先向子进程发 `open`，成功后再发原命令；旧核心 工具面不新增 `open`。每次 `start_worker` 成功都推进 `worker_generation`，每个上下文记录自己浏览器会话所属的代次：
 
 - 上下文已有浏览器会话，而当前代次不同 ⇒ 先返回一次「页面已消失」的 `dead:true`，把是否允许重开的状态记在该上下文上；
 - 只有该上下文的下一次显式重试才能发 `open` 并记录新代次；
@@ -138,21 +138,21 @@ C++ 仍共享一个子进程。上下文首次使用浏览器、或死亡提示�
 
 ### 决策 8 —— spill 以句柄为键，读回也限制在本上下文
 
-`run_command` 删除 `spill_session` 字段，直接用首参句柄计算目录与序号；`dispose_context` 在排空后删除同一键的目录，同时删除 Dart 的 `deleteSessionSpill` 函数及其调用点。`read_spill` 除了现有的「必须在 spill 根内」，还必须落在**该句柄对应的本上下文目录**内；用乙的句柄读甲的绝对路径引用要返回 `ok:false`。判断前必须先把引用规范化：Windows 用 `GetFullPathName`，POSIX 用 `realpath`（目标存在才读），不能只做字符串前缀比较，否则 `乙/../甲/文件` 会过检查而 `fopen` 解析到甲。引用不存在时要先解析父目录再拼文件名，保留「引用不存在」这条可区分错误，不能因为 `realpath` 失败误报成越界。
+`run_command` 删除 `spill_session` 字段，直接用首参句柄计算目录与序号；`dispose_context` 在排空后删除同一键的目录，同时删除 旧核心 的 `deleteSessionSpill` 函数及其调用点。`read_spill` 除了现有的「必须在 spill 根内」，还必须落在**该句柄对应的本上下文目录**内；用乙的句柄读甲的绝对路径引用要返回 `ok:false`。判断前必须先把引用规范化：Windows 用 `GetFullPathName`，POSIX 用 `realpath`（目标存在才读），不能只做字符串前缀比较，否则 `乙/../甲/文件` 会过检查而 `fopen` 解析到甲。引用不存在时要先解析父目录再拼文件名，保留「引用不存在」这条可区分错误，不能因为 `realpath` 失败误报成越界。
 
 目录名保留集收紧到 `[a-z0-9_-]`，其余字节（含大写、`.`、`%`、非 ASCII）统一写成 `%XX`（大写十六进制）：既消除旧下划线映射的有损碰撞，也避免 `..` 出根与 Windows 大小写撞目录。`create_context` 必须拒绝 `no-session` 与 `_it_` 前缀，否则合法上下文会与启动清理的无主目录撞名；`no-session/` 只作旧数据清理。
 
 **序号必须跨进程续号**：现有 `unsigned g_call_seq` 只存内存，重启从 1 开始，`MoveFileExW(REPLACE_EXISTING)` 会覆盖上次的 `000001-stdout.txt`，使旧引用读到新内容。上下文创建时扫描自己的 spill 目录里 `NNNNNN-*.txt` 的最大序号，从最大值 +1 继续；目录不存在则从 1 开始。
 
-**升级兼容**：生产会话 id 由 `SessionRepository` 的 UUID v4 生成，字符都在保留集内，所以现有真实会话的目录名不变；加上续号后旧引用仍可读取。旧版其它有损目录名无法可靠反推原始会话名，不做猜测性迁移；跨目录读回会明确报错而不是静默读别人的文件。C++ 与 Dart 的编码样例合并为一份共同读取的 `sidecar/test/spill_session_names.tsv`。
+**升级兼容**：生产会话 id 由 `SessionRepository` 的 UUID v4 生成，字符都在保留集内，所以现有真实会话的目录名不变；加上续号后旧引用仍可读取。旧版其它有损目录名无法可靠反推原始会话名，不做猜测性迁移；跨目录读回会明确报错而不是静默读别人的文件。C++ 与 旧核心 的编码样例合并为一份共同读取的 `sidecar/test/spill_session_names.tsv`。
 
 ### 决策 9 —— 上下文接口不保留旧签名，机器级接口不强行加句柄
 
-19 个上下文相关导出一次性换签名，Dart 与测试同步修改，不留「忘了传句柄就走默认上下文」的兼容入口。`ping`、`browser_available`、`ensure_search_infra`、`get_search_providers` 不需要上下文，保持原签名，避免伪造一个应用级默认上下文。
+19 个上下文相关导出一次性换签名，旧核心 与测试同步修改，不留「忘了传句柄就走默认上下文」的兼容入口。`ping`、`browser_available`、`ensure_search_infra`、`get_search_providers` 不需要上下文，保持原签名，避免伪造一个应用级默认上下文。
 
 启动顺序不假装是同步的：`initState` 里 `_initSearchAndTools()` 与 `_loadSessions()` 都不 await，搜索配置还排在 `browserAvailable()` 之后。恢复会话可以更早建好上下文，这没关系；真正的要求是**发送入口等到 `_toolsReady`**，因此任一 `web_search` / `web_fetch` 调用前搜索配置已完成。不要写成「搜索初始化先于会话加载」。
 
-### 决策 10 —— Dart 用 ensureContext 贯通启动、工具、模型与取消
+### 决策 10 —— 旧核心 用 ensureContext 贯通启动、工具、模型与取消
 
 `SidecarBridge` 增加幂等的 `ensureContext(sessionId)`：调用 `create_context`，仅在返回 `created:true` 时设置缺省工作区；`created:false` 表示 C++ 状态仍在，不得重复覆盖工作区。`disposeContext` 要解析两个函数的 JSON 返回，不能只解析创建那一半。启动恢复、`_selectSession`、`_newChat` 和每次模型/工具调用前都可重复调用。`setWorkspace` 移到上下文建立之后；搜索配置与浏览器探测仍各自独立初始化，由 `_toolsReady` 保证发送前完成。
 
@@ -169,7 +169,7 @@ C++ 仍共享一个子进程。上下文首次使用浏览器、或死亡提示�
 ### 决策 11 —— 两步迁移，但第一步就提供能触达状态的内部验收入口
 
 - **第一步**：保留现有导出面与**现有 spill 目录名/返回引用**不变，内部引入 `Context`、注册表、线程本地返回缓冲与各锁；把 `err_static` 一并迁进 `result_buffer`，该源码同时编进库与 `sidecar_tests`。新增 `context_api` 作为显式接收 `Context&` 的内部包装层，正式导出与测试都走同一实现；测试不能直接拿 `tools::read_file` 的按值返回去断言 FFI 缓冲地址。
-- **第二步**：导出 create/dispose，19 个上下文导出换签名，机器级 4 个保持不变；同一步再改 spill 键、目录编码、续号与 `read_spill` 本上下文限制；Dart 与测试同步接上。
+- **第二步**：导出 create/dispose，19 个上下文导出换签名，机器级 4 个保持不变；同一步再改 spill 键、目录编码、续号与 `read_spill` 本上下文限制；旧核心 与测试同步接上。
 
 第一步结束要求现有导出行为不变、现有测试全绿；目录编码属于公开引用，必须和 spill 键一起放到第二步，不能提前。这样每一步都能独立定位是状态搬错还是接口接错。
 

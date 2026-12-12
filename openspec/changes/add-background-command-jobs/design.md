@@ -24,7 +24,7 @@
 
 **D2：grace 归全局用户总控，agent 不传超时。** `run_command` input_schema 去掉 `timeout_ms`；grace 来自全局配置顶层 `command.grace_ms`（像 `spill`/`core.port`）。per-template `command_timeout_ms`/`command_max_timeout_ms` 迁移到全局 grace（旧键读到打废弃告警）。grace 默认值待用户定（「几秒」，建议 5000ms）+ 可配范围，不写魔数。
 
-**D3：job 登记处在 C++ sidecar，每 context 一份。** 异步 subprocess（起进程即返回句柄，输出持续 drain 到 spill）；job 登记处按 context 句柄归属；**每 context 一个 job object** 把子进程圈进去（修 `in_job=false` 孤儿缺陷）；`dispose_context` 终止本 context 全部 job。Dart 侧 `job_output`/`job_kill`/`job_list` 是薄适配器（调 sidecar 导出），与 DSH `ctx.subagents` 服务同形。
+**D3：job 登记处在 C++ sidecar，每 context 一份。** 异步 subprocess（起进程即返回句柄，输出持续 drain 到 spill）；job 登记处按 context 句柄归属；**每 context 一个 job object** 把子进程圈进去（修 `in_job=false` 孤儿缺陷）；`dispose_context` 终止本 context 全部 job。业务进程侧 `job_output`/`job_kill`/`job_list` 是薄适配器（调 sidecar 导出），与 DSH `ctx.subagents` 服务同形。
 
 **D4：grace 内流式输出。** 接上 `subprocess::on_stdout_chunk`，grace 期同步跑也实时把输出吐给界面（解「觉得死等」）；转后台后输出继续流式落 spill，`read_spill` 运行中可读。
 

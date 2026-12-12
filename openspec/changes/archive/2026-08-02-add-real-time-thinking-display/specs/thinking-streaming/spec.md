@@ -23,7 +23,7 @@ The C++ Sidecar SHALL invoke `on_chunk` immediately for each `text_delta` SSE ev
 - **THEN** each delta triggers an immediate `on_chunk` callback before curl completes
 
 ### Requirement: Callback string lifetime safety
-All strings passed to callbacks from the curl thread SHALL remain valid until the corresponding Dart callback has completed its synchronous copy. The implementation SHALL use stable-address storage (e.g., `std::deque<std::string>` with mutex) cleared only at the start of the next request, when the following hold simultaneously: (a) the previous request's curl thread has joined (its execute has released the global request mutex), and (b) the previous request's done callback has been processed by the main isolate (the Dart bridge serializes new requests behind the active request's completion — done is the last callback message, delivered in order on the isolate message queue; VM ordering is a stable implementation behavior, empirically verified).
+All strings passed to callbacks from the curl thread SHALL remain valid until the corresponding 旧核心 callback has completed its synchronous copy. The implementation SHALL use stable-address storage (e.g., `std::deque<std::string>` with mutex) cleared only at the start of the next request, when the following hold simultaneously: (a) the previous request's curl thread has joined (its execute has released the global request mutex), and (b) the previous request's done callback has been processed by the main isolate (the 旧核心 bridge serializes new requests behind the active request's completion — done is the last callback message, delivered in order on the isolate message queue; VM ordering is a stable implementation behavior, empirically verified).
 
 #### Scenario: No use-after-free across threads
 - **WHEN** the curl thread invokes callbacks while the main isolate processes them asynchronously
@@ -31,7 +31,7 @@ All strings passed to callbacks from the curl thread SHALL remain valid until th
 
 #### Scenario: Storage cleared safely
 - **WHEN** a new request starts
-- **THEN** pending string storage from the previous request is cleared only after the previous done callback was delivered and the previous curl thread has terminated (request mutex + Dart serialization gate guarantee both)
+- **THEN** pending string storage from the previous request is cleared only after the previous done callback was delivered and the previous curl thread has terminated (request mutex + 旧核心 serialization gate guarantee both)
 
 ### Requirement: Thinking card dynamic rendering
 The UI SHALL render thinking content incrementally as deltas arrive: a ThinkingCard appears when the first delta for a block arrives, and its content grows with each subsequent delta. During the turn, the card's collapsed/expanded state SHALL remain entirely user-controlled — the program SHALL NOT auto-expand or auto-collapse the card at any point (delta arrival, turn completion, or otherwise).

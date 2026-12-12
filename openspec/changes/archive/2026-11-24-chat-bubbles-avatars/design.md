@@ -9,7 +9,7 @@
 
 可复用件：
 
-- `attachment.upload` / `attachment.read`（`lib/core/headless_core.dart`）：大小上限 `kMaxImageBytes`（32 MiB，出处 `Docs/DeepSeekAPIDoc.md` §6.4.3）、类型判定 `probeImageBytes`（文件头魔数），`attachment.read` 只允许读注入的附件目录内文件，并返回 base64；
+- `attachment.upload` / `attachment.read`（`lib/core/headless_core`）：大小上限 `kMaxImageBytes`（32 MiB，出处 `Docs/DeepSeekAPIDoc.md` §6.4.3）、类型判定 `probeImageBytes`（文件头魔数），`attachment.read` 只允许读注入的附件目录内文件，并返回 base64；
 - web 的聊天图片走 **`attachmentDataUrls`（路径 → data URL，按路径去重、失败置 `null`）** 这一条既有链路：浏览器拿不到 `~/.aliasagent/attachments/` 下的文件，头像必须走同一条路径；
 - `template.list` 返回模板完整 JSON（`{...toJson(), name}`），`config.get` 返回脱敏配置；
 - `group.view` 逐成员返回该成员本次运行内最近一次真实发出的快照（含 `windowTokens` 与 `breakdown`），且 `App.loadGroup` **已经**逐成员拉取并存在四态缓存 `groupSnapshots` 里；
@@ -36,7 +36,7 @@
 
 **Non-Goals:**
 
-- **Flutter 桌面聊天屏不在本变更**：本变更说的"单聊气泡"只指 web 客户端；Flutter 侧仍按既有规范，不加头像、不改气泡。
+- **旧桌面聊天屏不在本变更**：本变更说的"单聊气泡"只指 web 客户端；旧界面框架 侧仍按既有规范，不加头像、不改气泡。
 - 不改数据库结构：成员头像取所属模板的字段，`group_members` 不加列、不加迁移。
 - 不改 `group.list` / `group.view` / `template.list` 的载荷语义（`config.get` 只**多**返回一个 `profile` 字段）。
 - 不做头像裁剪/缩放/压缩、不做头像图库、不做 Gravatar 之类外部服务；**不做成员级头像角标**（同一模板多成员共用上传图时靠名字区分，见 D2）。
@@ -78,7 +78,7 @@
 - **字节链路（P0 修订）**：头像字节统一由 **App 层**解析：路径 →（去重缓存）`attachment.read` → data URL；失败（文件被删/移走/越权）缓存 `null`。这与聊天图片的 `attachmentDataUrls`（`Record<path, dataUrl | null>`，按路径去重、失败置 null）是**同一个模式**，实现上并入同一份缓存或并列一份同形态缓存。**即使 `GroupView` 自己持有 `client: CoreClient`，头像字节也不在组件里发**——组件保持纯展示，四个调用点（单聊、群聊、侧栏、模板页）共用同一份去重缓存，同一张头像只请求一次。组件层 `Avatar` 只接收 `{dataUrl: string | null, source}`：有 dataUrl 画 `<img src={dataUrl}>`，没有画身份图案。**MUST NOT 用 `<img src="C:\\…">`、`file://` 或任何绝对路径**——静态服务拒绝 web 根外文件，浏览器拿不到。
 - **回落**：取不到字节就画身份图案，并让 `data-avatar-source="identicon"` / `data-avatar-source="upload"` 在 DOM 上可观察；不弹错误横幅（装饰性资源），文档「已知限制」写明。
 - **同一模板多成员共用上传图**：头像会一样。本变更**不加**成员级角标或 seed 叠加（那会把"头像"变成"身份标签"，用户没要）；区分靠**名字**（群聊气泡上方有名字、成员卡片有名字），规范里把"多成员靠头像 + 名字区分"写成带条件的断言：模板无上传图时图案本身不同，有上传图时靠名字。
-- **`kDefaultUserSeed` 落点**：`lib/models/user_profile.dart` 的 `static const String kDefaultUserSeed = 'local-user'`。`config.get` 返回的 `profile` 除原始 `userId` 外再给一个 **`identitySeed`**（= `userId ?? kDefaultUserSeed` 的实际生效种子），web 端不必复制这个常量、也不会两处漂移。
+- **`kDefaultUserSeed` 落点**：`lib/models/user_profile` 的 `static const String kDefaultUserSeed = 'local-user'`。`config.get` 返回的 `profile` 除原始 `userId` 外再给一个 **`identitySeed`**（= `userId ?? kDefaultUserSeed` 的实际生效种子），web 端不必复制这个常量、也不会两处漂移。
 - 头像数据来源不改任何 RPC：模板 `avatar_path` 从 `template.list`（已返回模板完整 JSON）建映射；用户头像从 `config.get` 的 `profile` 读。
 
 ### D3 上传通道、字段写回与三态语义
@@ -131,7 +131,7 @@
 
 - **不用 `arcPath`**：现状 `web/src/chat/ring.ts` 的 `arcPath` 产出的是**实心扇形**（`M center L A … Z`，从圆心出发）。紧凑环必须是**甜甜圈**：一圈有宽度的描边环 + 空心的中心。所以紧凑环用同心 `<circle>`：`stroke-dasharray = 该段占比 × 周长`、`stroke-dashoffset` 依次累加，`transform="rotate(-90 cx cy)"` 让起点在 12 点。`arcPath` 只服务默认 120 的完整环（保持现状，不动它）。
 - **铺底轨道环常驻**：先画一个整圈 `<circle>` 轨道（`stroke-line`），再叠三瓣；三段都为 0 时只剩轨道环——**不许留空白盒**（与 `context-occupancy-ring` 的「三段都为零时仍然是环」同一精神）。
-- **百分比口径的边界（2026-11-24 归档裁决）**：`context-occupancy-ring` 的「环旁 SHALL 始终显示百分比」**只约束 Flutter 桌面输入行旁那只完整环**（该能力原 Purpose 说的就是那只）。**web 的两只环都不强制百分比**：web 的完整环（成员视图标签内）保持现状——旁置「对话 / 窗口 tokens」与三瓣图例，没有百分比；紧凑环只画环，悬停/聚焦浮层给 **tokens 详情**（对话 / 窗口、三瓣 tokens、系统+工具固定开销），不要求百分比。这样既不改 web 完整环的现状外观，也不让紧凑环凭空多出一个新的百分比口径。
+- **百分比口径的边界（2026-11-24 归档裁决）**：`context-occupancy-ring` 的「环旁 SHALL 始终显示百分比」**只约束 旧桌面输入行旁那只完整环**（该能力原 Purpose 说的就是那只）。**web 的两只环都不强制百分比**：web 的完整环（成员视图标签内）保持现状——旁置「对话 / 窗口 tokens」与三瓣图例，没有百分比；紧凑环只画环，悬停/聚焦浮层给 **tokens 详情**（对话 / 窗口、三瓣 tokens、系统+工具固定开销），不要求百分比。这样既不改 web 完整环的现状外观，也不让紧凑环凭空多出一个新的百分比口径。
 - **描边宽与留白按 size 等比派生**：以默认 120 环的实测几何为基准——外径占容器 `(2×50)/120 = 83.3%`（留白 `RING_PADDING = 10`，即现状 `120/2 − 50`）。紧凑环取 `padding = size × 10 / 120`、`strokeWidth = size × 10 / 120`（同一比例），`r = size/2 − padding − strokeWidth/2`。这样 32 环的"环外径 / 容器边长"与 120 环一致，并由一条断言守住两种尺寸的比例差 ≤ 1px（**不是**两套硬编码几何）。这条断言的可失败落点在 vitest：`ringGeometry(size)` 纯函数先红（见 D9 与 tasks 5.1）。
 - **标识边界（P0 修订）**：紧凑环 `data-testid="member-ring-<id>"`，MUST NOT 输出 `context-ring`；**完整环（成员视图标签内）仍是 `context-ring`**。原因：`group.mjs` 8.6 用 `context-ring === null` 断言"没有快照的成员不渲染环"，紧凑环若也叫 `context-ring`，成员卡片一渲染该断言就假红。
 - **类名（P0 修订）**：现有完整环用 `SLICE_CLASSES = ['fill-accent','fill-ok','fill-muted']`——那是 `fill-*`（实心填充），**不能**拿来画描边；紧凑环用 `stroke-accent` / `stroke-ok` / `stroke-muted` 三个字面量类（同一组颜色令牌，不新增颜色）。
@@ -169,14 +169,14 @@
 | web 令牌守卫（vitest） | `web/src/tokens.test.ts`（改） | `pairs` 加 `avatarTints` 三档；`guardedSourceFiles()` 加 `src/avatars`；改一侧 CSS 必红 |
 | 真实渲染（puppeteer，测试挂架） | `web/e2e/layout.mjs` | 单聊：用户内层气泡**左缘 > 容器中点**、助手内层气泡左缘 ≈ 容器左缘（只量左缘，不量右缘/宽度）、头像在正确一侧、无「You/Assistant」、上传图 `<img src=dataUrl>` 真显示、**删文件后回落身份图案**（与群聊对等）；管理屏：模板页头像上传、侧栏用户头像换/恢复走 `profile.save`、`config.get` 失败显示可归因提示；新增截图开关供视觉验收 |
 | 真实应用（puppeteer，真实 `dist` + 假核心） | `web/e2e/group.mjs` | 群聊气泡左右（只量左缘）+ 头像、成员卡片头像/状态点/紧凑环（`member-ring-<id>`，且成员视图无快照时 `context-ring` 仍为 `null`）/环悬停浮层（tokens 详情，无百分比）、齿轮面板收纳（工具子集/提示词/思考强度/**模板**/移除）、卡面不再有工具长列表、已移除成员只读面板、同模板同上传图靠名字区分、`GROUP_SHOT` 截图 |
-| Dart 集成（真实 IO + 假边车） | `test/integration/web_management_rpc_test.dart` | `template.save` 带头像写回并在 `template.list` 可见；三态（省略/null 不改、`''` 清、非空设、类型错拒绝）；越界/不存在/目录路径拒绝；`profile.save` 写 profile 且 `config.get` 返回 `identitySeed`；`profile.save` 的 `avatarPath` 必填；`config.save` 不抹 profile；先读盘再 `copyWith` 的不变量 |
-| Dart 单测 | `test/unit/agent_type_config_avatar_test.dart`、`test/unit/app_config_profile_test.dart`、`test/unit/agent_template_controller_test.dart` | `avatar_path` 解析回落（缺席静默）与写回；`profile` 块缺省不写回、`clearProfile`、整份写回不丢段、字段缺席静默；控制器三态 + 新模板不继承头像 |
-| 文档守卫 | `test/unit/{group_docs,web_management_docs,web_core_docs,user_docs,agent_template_docs}_test.dart` | 真实新组件里的文案锚点；RPC 表含 `profile.save` 且 `config.get` / `template.save` 载荷行带 `profile` / `avatarPath`；配置键双向一致（`lib/models/user_profile.dart` 进 `_dartConfigSourcePaths`） |
+| 旧核心 集成（真实 IO + 假边车） | `test/integration/web_management_rpc_test` | `template.save` 带头像写回并在 `template.list` 可见；三态（省略/null 不改、`''` 清、非空设、类型错拒绝）；越界/不存在/目录路径拒绝；`profile.save` 写 profile 且 `config.get` 返回 `identitySeed`；`profile.save` 的 `avatarPath` 必填；`config.save` 不抹 profile；先读盘再 `copyWith` 的不变量 |
+| 旧核心 单测 | `test/unit/agent_type_config_avatar_test`、`test/unit/app_config_profile_test`、`test/unit/agent_template_controller_test` | `avatar_path` 解析回落（缺席静默）与写回；`profile` 块缺省不写回、`clearProfile`、整份写回不丢段、字段缺席静默；控制器三态 + 新模板不继承头像 |
+| 文档守卫 | `test/unit/{group_docs,web_management_docs,web_core_docs,user_docs,agent_template_docs}_test` | 真实新组件里的文案锚点；RPC 表含 `profile.save` 且 `config.get` / `template.save` 载荷行带 `profile` / `avatarPath`；配置键双向一致（`lib/models/user_profile` 进 `_LegacyConfigSourcePaths`） |
 
 ## Risks / Trade-offs
 
 - **[头像文件被删或移走]** → `attachment.read` 失败 → 缓存 `null` → 回落身份图案（`data-avatar-source="identicon"`），不弹错、不阻断渲染；文档「已知限制」写明。
-- **[紧凑环只画环，没有常驻百分比]** → 与 `context-occupancy-ring` 的「环旁始终显示百分比」**不冲突**（2026-11-24 归档裁决）：那条只约束 Flutter 桌面输入行旁那只完整环；web 的完整环维持现状（tokens + 图例、无百分比），紧凑环只画环、悬停浮层给 tokens 详情。本变更给该能力加一条 MODIFIED 把这个边界写死，避免后人把 web 环也套进百分比条款。
+- **[紧凑环只画环，没有常驻百分比]** → 与 `context-occupancy-ring` 的「环旁始终显示百分比」**不冲突**（2026-11-24 归档裁决）：那条只约束 旧桌面输入行旁那只完整环；web 的完整环维持现状（tokens + 图例、无百分比），紧凑环只画环、悬停浮层给 tokens 详情。本变更给该能力加一条 MODIFIED 把这个边界写死，避免后人把 web 环也套进百分比条款。
 - **[紧凑环与完整环抢 testid]** → 紧凑环 `member-ring-<id>`、完整环 `context-ring`；8.6 的 `context-ring === null` 断言保持有效。
 - **[同一模板多成员共用上传图]** → 头像相同；规范把「多成员靠头像 + 名字区分」的条件写明（无上传图时图案不同，有上传图时靠名字），本变更不做成员级角标。
 - **[成员多时逐成员快照体积]** → 现状 `App.loadGroup` 已经逐成员串行拉 `group.view`，本变更不新增任何拉取；若日后成员规模变大导致卡顿，另立变更做轻量用量字段（本变更刻意不动 RPC 载荷）。

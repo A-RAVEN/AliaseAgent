@@ -170,7 +170,7 @@
 ### D13 — 迁移 / 回退 / 验证分层
 
 - **无 DB 迁移**：`sessions.owner_member_id`（v14）已在位。
-- **代码落点顺序（后续实现）**：`group_router` 三字段 schema/校验 → `agent.dart` 合并轮（工具面/终态/删除私有行/守卫 v2）→ `group_service` 接线（两个执行器、wave、预算、失败静默、删除 `routingAgent`）→ 删除旧 `routing` 轮型 → 测试改造 → 文档。
+- **代码落点顺序（后续实现）**：`group_router` 三字段 schema/校验 → `agent` 合并轮（工具面/终态/删除私有行/守卫 v2）→ `group_service` 接线（两个执行器、wave、预算、失败静默、删除 `routingAgent`）→ 删除旧 `routing` 轮型 → 测试改造 → 文档。
 - **回退**：取消群主即回全员反应现状（无群主路径逐字未动）；整体回退代码时 `routingDecisions` 形状未变，web 无需跟着回退。
 - **验证分层**：`test/unit`（三字段契约/自点名过滤/守卫 v2 四种尾段/纠正协议/先干活再交卷）、`test/integration`（wave 时序、自点名忽略、每轮可发言、收敛、预算截停、失败静默、两次事故形状复刻）、`integration_test --tags live`（主持人循环 + 负载遵循率 + 事故群回放 + 多波 + 截图）、web（不改代码，跑 `npm test` 回归三态）。
 - **分辨力（2026-12-03 主循环变异测试补钉）**：wave 与自点名的集成判据靠**门控时序**（per-handle gate 吊住本波成员，断言群主下一条 `group_route` 请求在 gate 释放前不出现）与**决策断言**（`selectedMemberIds` 不含群主），不靠假 sidecar 瞬时顺序巧合；M2（屏障短路）/ M3（过滤短路）变异会分别把这些用例打红。

@@ -61,7 +61,7 @@ tasks.md 中 6.7 标记 `[x]`（已完成），描述为"写入 300 事件 → �
 
 **来源**: `add-widget-interaction-tests` proposal（已归档）
 **发现日期**: 2026-07-19
-**相关文件**: `test/widget/chat_screen_test.dart`
+**相关文件**: `test/widget/chat_screen_test`
 
 ### 症状
 
@@ -69,7 +69,7 @@ checkpoint C 要求 ChatScreen 至少 3 个测试场景，实际只写了 2 个�
 
 ### 修复
 
-`chat_screen_test.dart` 补至少 1 个场景。---
+`chat_screen_test` 补至少 1 个场景。---
 
 ## sidecar_api: ensure_search_infra 无限递归
 
@@ -131,7 +131,7 @@ C API 包装函数 `ensure_search_infra` 和 C++ 实现函数 `ensure_search_inf
 
 **来源**: `add-command-tool`（活跃 change，任务 8.5 记下的既有问题）
 **发现日期**: 2026-10-04
-**相关文件**: `lib/models/agent_type_config.dart`（字段与序列化）、`lib/main.dart`（`_toolDefs` 的组装）
+**相关文件**: `lib/models/agent_type_config`（字段与序列化）、`lib/main`（`_toolDefs` 的组装）
 
 ### 症状
 
@@ -141,7 +141,7 @@ C API 包装函数 `ensure_search_infra` 和 C++ 实现函数 `ensure_search_inf
 
 ### 修复思路
 
-在 `_initSearchAndTools` 组装完 `_toolDefs` 之后，按当前 Agent 的 `tools` 列表做一次过滤（空列表是"全给"还是"什么都不给"要当场定死并写进规范）。这是一处独立的行为改动（会改变模型看到的工具集合，也会影响 `test/unit/user_docs_test.dart` 的"注册的工具都在文档里"那条检查），所以不在 `add-command-tool` 里顺手改。
+在 `_initSearchAndTools` 组装完 `_toolDefs` 之后，按当前 Agent 的 `tools` 列表做一次过滤（空列表是"全给"还是"什么都不给"要当场定死并写进规范）。这是一处独立的行为改动（会改变模型看到的工具集合，也会影响 `test/unit/user_docs_test` 的"注册的工具都在文档里"那条检查），所以不在 `add-command-tool` 里顺手改。
 
 ## sidecar_test: `Rate guard` 用例依赖真实网络，离线必红
 
@@ -176,15 +176,15 @@ test cases: 343 | 342 passed | 1 failed
 
 **来源**: `add-image-input` 第二轮编译验证（tasks 17.5）
 **发现日期**: 2026-10-24
-**相关文件**: `test/integration/browser_worker_test.dart`（失败点约在 396 行的 `expect(r0['ok'], isTrue)`）、sidecar 的浏览器 worker
+**相关文件**: `test/integration/browser_worker_test`（失败点约在 396 行的 `expect(r0['ok'], isTrue)`）、sidecar 的浏览器 worker
 
 ### 症状
 
-全量 `flutter test` 偶发 1 红：
+全量 旧版测试套件 偶发 1 红：
 
 ```
 [OBS] navigate -> {"ok":false,"error":"worker response timeout"}
-test\integration\browser_worker_test.dart 396:7
+test\integration\browser_worker_test 396:7
   Expected: true
     Actual: <false>
 ```
@@ -193,7 +193,7 @@ test\integration\browser_worker_test.dart 396:7
 
 - 该文件里 `MessageBubble` / `ChatScreen` / `pumpWidget` 命中 **0** 处，与聊天界面无关；
 - **同一份代码**重复跑：第一次 `+17 -1`，第二次 `+18 All tests passed!`；
-- 把当时正在改的 `lib/ui/message_bubble.dart` 临时 stash 掉跑同一用例，也是全绿。
+- 把当时正在改的 `lib/ui/message_bubble` 临时 stash 掉跑同一用例，也是全绿。
 
 ⇒ 判断为真实浏览器子进程的响应超时抖动，不是某次改动的回归。
 
@@ -233,7 +233,7 @@ test\integration\browser_worker_test.dart 396:7
 
 ### 症状
 
-2026-11-04 `parallelize-readonly-tool-calls` 的 live 用例（`integration_test/tool_parallelism_live_test.dart`）首跑 3 秒即失败：`Expected: null / Actual: 'no current session'`（断言消息"setWorkspace(仓库根) 必须成功"）。既有窗口版 live 用例（`browser_live_test.dart`、`live_file_tools_test.dart` 四处、`live_image_read_tool_test.dart`、`live_image_capability_gate_test.dart`）用的是同一调用形态（`pumpWidget` 后立刻 `chatState.setCurrentWorkspace(...)`），自句柄化后无一实际跑过，预计同样会挂。
+2026-11-04 `parallelize-readonly-tool-calls` 的 live 用例（`integration_test/tool_parallelism_live_test`）首跑 3 秒即失败：`Expected: null / Actual: 'no current session'`（断言消息"setWorkspace(仓库根) 必须成功"）。既有窗口版 live 用例（`browser_live_test`、`live_file_tools_test` 四处、`live_image_read_tool_test`、`live_image_capability_gate_test`）用的是同一调用形态（`pumpWidget` 后立刻 `chatState.setCurrentWorkspace(...)`），自句柄化后无一实际跑过，预计同样会挂。
 
 ### 根因
 
@@ -241,7 +241,7 @@ test\integration\browser_worker_test.dart 396:7
 
 ### 期望方向
 
-已受影响用例统一补一步"点界面上真实的 New Chat 按钮建会话再 setWorkspace"（`tool_parallelism_live_test.dart` 已按此修复并实测）；更彻底的做法是给 `integration_test` 加共享的启动助手（确保当前会话），由后续 change 统一处理各用例的重复样板。
+已受影响用例统一补一步"点界面上真实的 New Chat 按钮建会话再 setWorkspace"（`tool_parallelism_live_test` 已按此修复并实测）；更彻底的做法是给 `integration_test` 加共享的启动助手（确保当前会话），由后续 change 统一处理各用例的重复样板。
 
 ### 重新考虑时机
 
@@ -273,11 +273,11 @@ test\integration\browser_worker_test.dart 396:7
 
 **来源**: `refresh-skill-catalog-each-turn` apply 阶段全量测试暴露（2026-11-08，两次全量 + 多次单跑复现）
 **发现日期**: 2026-11-08
-**相关文件**: `test/integration/sidecar_worker_test.dart`（「同一上下文并发 3 个 grep_file」用例的断言②）、`sidecar/src/tools.cpp`（`grep_file` 的 rg argv 无 `--sort`）
+**相关文件**: `test/integration/sidecar_worker_test`（「同一上下文并发 3 个 grep_file」用例的断言②）、`sidecar/src/tools.cpp`（`grep_file` 的 rg argv 无 `--sort`）
 
 ### 症状
 
-`flutter test` 全量偶发 −1：并发版与串行版 `grep_file` 的 JSON 结果"逐字节一致"断言失败，但两者的命中集完全相同，只差**文件块的先后顺序**——且每次失败时交换的位置都不一样（有时 `tool_catalog`/`tool_group_planner` 互换，有时 `agent.dart`/`setup_dialog` 互换）。单跑同一用例有时绿有时红（2026-11-08 实测：1 次绿、其后 9 次全红）。
+旧版测试套件 全量偶发 −1：并发版与串行版 `grep_file` 的 JSON 结果"逐字节一致"断言失败，但两者的命中集完全相同，只差**文件块的先后顺序**——且每次失败时交换的位置都不一样（有时 `tool_catalog`/`tool_group_planner` 互换，有时 `agent`/`setup_dialog` 互换）。单跑同一用例有时绿有时红（2026-11-08 实测：1 次绿、其后 9 次全红）。
 
 ### 根因
 
@@ -297,7 +297,7 @@ test\integration\browser_worker_test.dart 396:7
 
 **来源**: 用户实测反馈（2026-11-21，web-ui-core-shim 最小验证页）
 **发现日期**: 2026-11-21
-**相关文件**: `web/src/App.tsx`（`assistant.message` 事件处理 + `messages.map` 渲染）、`lib/core/event_serialization.dart`（`serializeMessage`）
+**相关文件**: `web/src/App.tsx`（`assistant.message` 事件处理 + `messages.map` 渲染）、`lib/core/event_serialization`（`serializeMessage`）
 
 ### 症状
 
@@ -321,7 +321,7 @@ web 验证页里"很多 agent 回复直接不显示"，并出现大量空的 ASS
 
 **来源**: web-management-ui §5.3 视觉验收后只读核库（2026-11-22）
 **发现日期**: 2026-11-22
-**相关文件**: `lib/services/database_service.dart`（`_onConfigure` PRAGMA foreign_keys / messages 表 ON DELETE CASCADE）、`lib/services/session_repository.dart`（`delete`）
+**相关文件**: `lib/services/database_service`（`_onConfigure` PRAGMA foreign_keys / messages 表 ON DELETE CASCADE）、`lib/services/session_repository`（`delete`）
 
 ### 症状
 
@@ -345,7 +345,7 @@ web 验证页里"很多 agent 回复直接不显示"，并出现大量空的 ASS
 
 **来源**: 用户实测反馈（2026-11-29，加载旧聊天记录）
 **发现日期**: 2026-11-29
-**相关文件**: `web/src/chat/render.ts`（`renderMessages` 的全局 `renderedToolIds` 去重）、`lib/services/agent.dart`（`allTurnToolCalls` 整轮聚合写进最终消息）、`web/src/App.tsx`（`HISTORY_PAGE_SIZE`）、`lib/services/message_page.dart`（分页读，已核正确）
+**相关文件**: `web/src/chat/render.ts`（`renderMessages` 的全局 `renderedToolIds` 去重）、`lib/services/agent`（`allTurnToolCalls` 整轮聚合写进最终消息）、`web/src/App.tsx`（`HISTORY_PAGE_SIZE`）、`lib/services/message_page`（分页读，已核正确）
 
 ### 症状
 
@@ -439,7 +439,7 @@ display 层工具卡只从源中间消息渲染，最终聚合消息只渲染正
 | 外部单聊早期取消后仍处于忙状态 | 真实外部 GPTSOL 新会话首轮生成中在 GUI 点停止，原会话随即成功续发；受控外部取消与历史回归 12/12。 | 通过（GUI + 12/12） |
 | 外部工具历史丢失参数 | 12 个唯一调用 ID；有参调用在实时、刷新后、SQLite 中均为实际路径；真无参显示 `（无输入参数）`，旧记录缺参显示 `参数信息不可用…`；会话 15 行，活动投影 24 条去重 12；外部取消与历史回归 12/12。 | 通过 |
 | 外部单聊本轮结束与历史重开顺序相反 | 答复在上、执行过程一行默认收起；刷新前后均为 12 次调用 / 3 失败。[现场](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/file-done.png) | 通过 |
-| 中文文件搜得到，直接读不到 | 隔离 `stage/sidecar.dll` 上 Unicode 专项 42 断言 / 3 用例 + 真实 Dart 桥 3 用例全过，中文原路径可回读 BLUE-314；工程根 DLL 仍被现有进程锁定，未替换（新库在 `sidecar/build/windows/Debug/sidecar.dll`，退出核心后可跑 `scripts/sync_sidecar_dll.ps1` 同步）。 | 通过（隔离新库） |
+| 中文文件搜得到，直接读不到 | 隔离 `stage/sidecar.dll` 上 Unicode 专项 42 断言 / 3 用例 + 真实 旧核心 桥 3 用例全过，中文原路径可回读 BLUE-314；工程根 DLL 仍被现有进程锁定，未替换（新库在 `sidecar/build/windows/Debug/sidecar.dll`，退出核心后可跑 `scripts/sync_sidecar_dll.ps1` 同步）。 | 通过（隔离新库） |
 | 外部浏览器工具漏「看页面」入口 | 内置 KIWI-570、外部 LEMON-432 各 4 步；外部四张卡均有「看页面」入口，两种运行时的面板都实际显示 1280px 宽截图；活动投影 8 条 / 4 个唯一活动。[内置](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/localbr-browser.png) · [外部](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/br-browser.png) | 通过 |
 | Web 卡片忽略已落库的结构化搜索和编辑结果 | 结构化结果与 9 次回放回归 2/2 通过。 | 通过 |
 | 连续工具调用 | 一轮 12 次调用收成答复下方一行 `执行过程 12 次调用 3 失败`，默认收起；展开逐项可见；9 次回放回归 2/2。Edge 受控事件中折叠行只一处 `正在执行：run_command` / `1 次调用`，组外无「正在生成」；等待答复才显示 `正在生成答复`；退出码到达后失败 0→1。[运行中现场](../openspec/changes/archive/2026-12-05-improve-chat-tool-experience/evidence/running-command.png) | 通过 |
@@ -454,7 +454,7 @@ display 层工具卡只从源中间消息渲染，最终聚合消息只渲染正
 
 中文路径条目的本轮复核：现有根 DLL 上，内置 glob_file 与 grep_file 正确返回「笔记.txt」，list_dir 显示「??.txt」，read_file 原样接收中文路径报文件不存在，使用 8.3 短名能读到 BLUE-314。这个结果确认了搜到文件后无法直接回读，也把失效步骤与上方既有报告的另一种乱码表现区分开来。
 
-> 2026-12-05 复测补充：同一中文路径链在新构建的隔离 `stage/sidecar.dll` 上已通过（42 断言 / 3 用例 + 真实 Dart 桥 3 用例）；工程根 `sidecar.dll` 仍被使用者现有进程占用，本轮未替换，上面这段根 DLL 旧读数原样保留。
+> 2026-12-05 复测补充：同一中文路径链在新构建的隔离 `stage/sidecar.dll` 上已通过（42 断言 / 3 用例 + 真实 旧核心 桥 3 用例）；工程根 `sidecar.dll` 仍被使用者现有进程占用，本轮未替换，上面这段根 DLL 旧读数原样保留。
 
 ## 2026-12-06 · 混合群指定与更换群主的开发版 GUI 实测
 

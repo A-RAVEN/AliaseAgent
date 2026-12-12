@@ -36,6 +36,6 @@
 
 ## Impact
 
-- `lib/main.dart` — `_ChatScreenState`：状态清理路径、mounted 检查、工具调用错误处理
-- `lib/ui/chat_area.dart` — `_ChatAreaState`：auto-scroll 动画策略
-- `lib/services/session_repository.dart` — 新增 `updateTitleIfDefault()` 方法
+- `lib/main` — `_ChatScreenState`：状态清理路径、mounted 检查、工具调用错误处理
+- `lib/ui/chat_area` — `_ChatAreaState`：auto-scroll 动画策略
+- `lib/services/session_repository` — 新增 `updateTitleIfDefault()` 方法

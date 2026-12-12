@@ -2,7 +2,7 @@
 
 ### Requirement: 无头核心进程独立启动并回显访问地址
 
-系统 SHALL 提供一个不依赖 Flutter 渲染的无头 Dart 核心入口，复用现有业务 services 与 dart:ffi 加载的 C++ sidecar。核心 SHALL 仅绑定回环地址。
+系统 SHALL 提供一个不依赖 旧界面框架 渲染的无头 原核心入口，复用现有业务 services 与 原生接口 加载的 C++ sidecar。核心 SHALL 仅绑定回环地址。
 
 监听端口 SHALL 按以下优先级决定：显式 `--port <n>` > 配置项 `core.port` > 具名默认常量（出厂 16705，登记在用户文档的配置键表）。`--port 0` SHALL 保留「交回 OS 分配」的调试与测试形态。端口值 MUST NOT 以裸数字出现在代码里，SHALL 来自配置项默认值或具名常量。合法范围 SHALL 是 1–65535（TCP 端口域）。`<1024` 的低端口 MUST NOT 被描述成「需要管理员权限」——Windows 上没有 Unix 式特权端口（对抗审查实测非提权绑定 80 与 1023 均成功），它只是容易与系统服务相撞，文档 SHALL 写「不推荐」而不是「需要提权」。配置项 `core.port` 缺席、不是整数或越界时 SHALL 回落默认常量并留一行日志（回落可见，不静默），MUST NOT 因此拒绝启动；`--port` 是显式输入，非法时 SHALL 报错退出（不猜用户意图）。
 
@@ -11,7 +11,7 @@
 #### Scenario: 启动无头核心
 
 - **WHEN** 以无头入口启动核心进程
-- **THEN** 进程不依赖 Flutter 引擎即可运行，加载 sidecar 成功，并在输出中回显一个实际可访问的回环 URL（端口与进程实际监听端口一致）
+- **THEN** 进程不依赖 旧界面框架 引擎即可运行，加载 sidecar 成功，并在输出中回显一个实际可访问的回环 URL（端口与进程实际监听端口一致）
 
 #### Scenario: 固定端口取自配置
 
@@ -57,7 +57,7 @@
 
 ### Requirement: 核心优雅停机
 
-核心 SHALL 暴露 JSON-RPC 方法 `core.shutdown`（无参数）。**时序 SHALL 是「先回包、再停机」**：handler 只返回 `{"ok": true}`（并登记「响应已刷出」回调），WebSocket 侧先把响应写出、再关闭该连接（Dart 的 `WebSocket.close()` 会先发完排队消息），然后才触发停机。MUST NOT 先停机再回包——那样连接会被提前关掉，响应留在队列里，调用方看到的是「调了但没回」。
+核心 SHALL 暴露 JSON-RPC 方法 `core.shutdown`（无参数）。**时序 SHALL 是「先回包、再停机」**：handler 只返回 `{"ok": true}`（并登记「响应已刷出」回调），WebSocket 侧先把响应写出、再关闭该连接（旧核心 的 `WebSocket.close()` 会先发完排队消息），然后才触发停机。MUST NOT 先停机再回包——那样连接会被提前关掉，响应留在队列里，调用方看到的是「调了但没回」。
 
 核心 SHALL 提供**入口与测试共用的**停机等待点 `serveUntilShutdown()`：等待「`core.shutdown` 的响应已刷出」或 SIGINT，随后执行停机并返回停机报告。测试 MUST NOT 自拼一套停机序列（否则验的是测试自己）。
 

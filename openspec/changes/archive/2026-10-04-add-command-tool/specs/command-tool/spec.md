@@ -105,7 +105,7 @@
 
 每条流在内存中保留的**字符数** SHALL 有上限；超过上限时 SHALL **保留尾部**并丢弃开头的多余部分。被截断的流 SHALL 把完整内容写入系统临时目录下的一个文件（写入上限另有一个可配置值），返回里 SHALL 给出该文件路径；超过写入上限时 SHALL NOT 写文件，并 SHALL 在截断说明里写明"没有留下完整输出文件"。截断 SHALL NOT 静默发生：返回里的截断字段 SHALL 标明哪条流被截断、原有多少字符、保留了多少字符。
 
-**上限的缺省值 SHALL 与产品代码里既有的工具结果截断阈值对齐（该阈值是 `lib/main.dart` 的 `kToolResultElisionThreshold`，8000 字符）**：发给模型之前还有一道通用的截断，超过该阈值的结果会被掐掉中间只留头尾。工具侧的上限若大于它，工具精心拼好的"截断了、全文在哪"那句话很可能正好落在被掐掉的中间，模型只看到一句"结果被省略"而不知道去哪找全文。因此工具 SHALL 在上限之内就把结果剪好，使发给模型的整段结果不超过该阈值。
+**上限的缺省值 SHALL 与产品代码里既有的工具结果截断阈值对齐（该阈值是 `lib/main` 的 `kToolResultElisionThreshold`，8000 字符）**：发给模型之前还有一道通用的截断，超过该阈值的结果会被掐掉中间只留头尾。工具侧的上限若大于它，工具精心拼好的"截断了、全文在哪"那句话很可能正好落在被掐掉的中间，模型只看到一句"结果被省略"而不知道去哪找全文。因此工具 SHALL 在上限之内就把结果剪好，使发给模型的整段结果不超过该阈值。
 
 #### Scenario: 超长输出保留尾部且标出截断
 
@@ -153,7 +153,7 @@
 
 ### Requirement: 四个配置项与缺省值，每次调用随请求带到执行侧
 
-命令工具的缺省超时毫秒数、超时上限、每条流在内存里保留的字符上限、写完整输出的字符上限 SHALL 各由一个配置项决定，配置项依次为 `command_timeout_ms`（缺省 120000）、`command_max_timeout_ms`（缺省 600000）、`command_max_output_chars`（缺省 8000，与 `lib/main.dart` 的 `kToolResultElisionThreshold` 对齐）、`command_output_full_chars`（缺省 2000000），写在 `~/.aliasagent/config.json` 的 `agent_types.<名字>` 段。缺失、非数字或非正值 SHALL 回落到缺省值，SHALL NOT 报错、SHALL NOT 让工具不可用；字符上限另有一个下限（1000），配得比它小一律按该下限执行，否则结果里连"截断了、全文在哪"这句话都放不下。
+命令工具的缺省超时毫秒数、超时上限、每条流在内存里保留的字符上限、写完整输出的字符上限 SHALL 各由一个配置项决定，配置项依次为 `command_timeout_ms`（缺省 120000）、`command_max_timeout_ms`（缺省 600000）、`command_max_output_chars`（缺省 8000，与 `lib/main` 的 `kToolResultElisionThreshold` 对齐）、`command_output_full_chars`（缺省 2000000），写在 `~/.aliasagent/config.json` 的 `agent_types.<名字>` 段。缺失、非数字或非正值 SHALL 回落到缺省值，SHALL NOT 报错、SHALL NOT 让工具不可用；字符上限另有一个下限（1000），配得比它小一律按该下限执行，否则结果里连"截断了、全文在哪"这句话都放不下。
 
 这四个值 SHALL 由发起调用的那一侧在每次调用时随请求一起交给执行侧（执行侧不读配置文件）；请求里缺失或非法的字段 SHALL 在两侧得到同一套缺省值。工具 SHALL 无条件出现在发给模型的工具定义里，SHALL NOT 依赖搜索服务或浏览器栈的可用性。
 

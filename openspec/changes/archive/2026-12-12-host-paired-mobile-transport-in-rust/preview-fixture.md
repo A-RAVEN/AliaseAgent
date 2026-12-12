@@ -18,7 +18,7 @@
 
 Android 后续从 Provider 设置接入了另一个目录夹具 `http://127.0.0.1:64597/alternate`。复现时可用 `node web/e2e/provider_catalog_fixture.mjs 0` 启动当前源码，填终端打印的环回端口。在 S16 中发 `[qa-preview:stream]`，该模型约每 900 ms 发出一段正文，共 16 段。旧的 64596 进程只产生一个文本片段；检查手机分段显示时要使用带此模式的进程。
 
-S21/S22 使用独立历史夹具时，从仓库根运行以下命令。可选三个参数指定 Rust 可执行文件、Dart VM 与正式入口内核。本脚本仅在新建隔离根放入旧格式模板和历史会话；不接触上述仍在验收的核心。用输出 URL 在可见客户端点击「历史模板缺工具验收」及实际警告的按钮。
+S21/S22 使用独立历史夹具时，从仓库根运行以下命令。可选三个参数指定 Rust 可执行文件、旧虚拟机 与正式入口内核。本脚本仅在新建隔离根放入旧格式模板和历史会话；不接触上述仍在验收的核心。用输出 URL 在可见客户端点击「历史模板缺工具验收」及实际警告的按钮。
 
 ```powershell
 node web/e2e/missing_tool_gui_fixture.mjs http://127.0.0.1:64596 $core $vm $kernel
@@ -39,7 +39,7 @@ node web/e2e/missing_tool_gui_fixture.mjs http://127.0.0.1:64596 $core $vm $kern
 复用本轮验收 APK 已信任的 CA 与证书，按测试指南设置 `ALIASAGENT_ANDROID_FIXTURE_TLS` 并编译专用 test worker。Rust 主机与配对 fixture worker 均显式传入：
 
 ```powershell
-./scripts/build_windows_core_kernel.ps1 -EntryPoint test/fixtures/mobile_transport_worker.dart -OutputFile build/advanced-paired/worker.dill
+./scripts/build_windows_core_kernel.ps1 -EntryPoint test/fixtures/mobile_transport_worker -OutputFile build/advanced-paired/worker.dill
 $advancedWorker = (Resolve-Path build/advanced-paired/worker.dill).Path
 node web/e2e/advanced_desktop_fixtures.mjs --paired-fixture=19448 $core $vm $advancedWorker
 ```
@@ -48,7 +48,7 @@ node web/e2e/advanced_desktop_fixtures.mjs --paired-fixture=19448 $core $vm $adv
 
 ## Android 预览与失效模板补充入口
 
-沿用上方的 Rust、Dart VM、移动验收 worker 参数和有效测试 TLS 目录。使用独立端口启动补充入口。
+沿用上方的 Rust、旧虚拟机、移动验收 worker 参数和有效测试 TLS 目录。使用独立端口启动补充入口。
 
 ```powershell
 node web/e2e/advanced_desktop_fixtures.mjs --paired-fixture=19455 --mobile-supplement $core $vm $advancedWorker
@@ -58,7 +58,7 @@ node web/e2e/advanced_desktop_fixtures.mjs --paired-fixture=19455 --mobile-suppl
 
 | 项目 | 正常界面路径 |
 | --- | --- |
-| V03 | 打开「验收预览 · 大差异与损坏 HTML」，发送 `[qa-preview:edit]` 查看两处小改，另发 `[qa-preview:large-edit]` 产生 24,000 次替换。大编辑可能阻塞 Dart 业务心跳，等原轮恢复后核对工具卡和差异省略提示。 |
+| V03 | 打开「验收预览 · 大差异与损坏 HTML」，发送 `[qa-preview:edit]` 查看两处小改，另发 `[qa-preview:large-edit]` 产生 24,000 次替换。大编辑可能阻塞 旧核心 业务心跳，等原轮恢复后核对工具卡和差异省略提示。 |
 | V05 | 发 `[qa-preview:html-damaged]`，点击回复的文件引用，观察 UTF-8 错误。让夹具终端执行 `restore-html`，在原预览内点重试，再点「二月」。正常对照可用 `[qa-preview:references]` 的 HTML 看板链接。 |
 | S26、S30 | 打开「验收用量 · 旧快照缺少拆分」并发送普通文字。查看用量提示和未绘制占用环的解释，同轮可观察缺少 `description` 的技能诊断。仅这一会话的移动连接省略旧版用量拆分。 |
 | S21、S22 | 先在「验收缺工具 · 换模板」由提示切换到 `general` 并验证发送。另在「验收缺工具 · 编辑模板」从提示打开编辑器，移除无效工具、添加 `read_file`，保存后在原会话验证发送。两会话原先共用同一模板，先切换再编辑，可分别保留两个入口。 |
@@ -70,11 +70,11 @@ node web/e2e/advanced_desktop_fixtures.mjs --paired-fixture=19455 --mobile-suppl
 ```powershell
 $dualTls = & ./scripts/new_mobile_acceptance_tls.ps1 -TwoOrigins
 $dualWorker = 'build/rust-worker/mobile-two-origin-fixture.dill'
-./scripts/build_windows_core_kernel.ps1 -EntryPoint test/fixtures/mobile_transport_worker.dart -OutputFile $dualWorker
+./scripts/build_windows_core_kernel.ps1 -EntryPoint test/fixtures/mobile_transport_worker -OutputFile $dualWorker
 ./android/gradlew.bat -p android :app:assembleAcceptanceDual "-PaliasagentDualAcceptanceCa=$dualTls/ca.crt" --offline
 ```
 
-在各自终端设置 TLS 目录并启动。继续使用上文的 Rust 宿主 `$core` 和 Dart VM `$vm`。两台 Windows 产品页面的本机地址各由终端输出。
+在各自终端设置 TLS 目录并启动。继续使用上文的 Rust 宿主 `$core` 和 旧虚拟机 `$vm`。两台 Windows 产品页面的本机地址各由终端输出。
 
 ```powershell
 # A
@@ -99,7 +99,7 @@ node web/e2e/dual_mobile_tls_proxy.mjs 58919 19461 19462
 
 ## 移动 HTTP 连接空闲期限
 
-从仓库根执行下列命令。`$core` 和 `$vm` 指向待验 Rust 主机及 Dart VM，`$mobileWorker` 指向以 `test/fixtures/mobile_transport_worker.dart` 为入口编译的 test worker。此模式复用严格本机 TLS、一次性合成配对和关停逻辑，走候选二进制实际的 120 秒空闲期限。一个 HTTP 连接等待首个请求，另一个完成 GET 后等待下一次请求，同时在同一已配对的 WebSocket 上定期检查 ping。超时释放后，再检查原 WebSocket 仍可用、新 HTTPS 请求成功。普通配对回归无需增加这两分钟。
+从仓库根执行下列命令。`$core` 和 `$vm` 指向待验 Rust 主机及 旧虚拟机，`$mobileWorker` 指向以 `test/fixtures/mobile_transport_worker` 为入口编译的 test worker。此模式复用严格本机 TLS、一次性合成配对和关停逻辑，走候选二进制实际的 120 秒空闲期限。一个 HTTP 连接等待首个请求，另一个完成 GET 后等待下一次请求，同时在同一已配对的 WebSocket 上定期检查 ping。超时释放后，再检查原 WebSocket 仍可用、新 HTTPS 请求成功。普通配对回归无需增加这两分钟。
 
 ```powershell
 node web/e2e/paired_mobile_transport.mjs --http-idle-probe $core $vm $mobileWorker
@@ -113,7 +113,7 @@ node web/e2e/paired_mobile_transport.mjs --http-idle-probe $core $vm $mobileWork
 | --- | --- |
 | `build/mobile-edge-review-target/debug/aliasagent-core.exe` | `407212873F93C7BF381AFD9C6AA1BAFFFF9B218DFB41E2D10F1FBDF9004D91AB` |
 | `build/rust-worker/android-final-acceptance.dill` | `93F31BD8C8C699CF61FD434D59A2E5D374AFB1B342AA5F635F78671E0CCF7D56` |
-| `dartvm.exe` | `7BC22F7F156B34F00D5060EE96607FEF7E7CEBF76EC1F4F2CAA529FEDEC3FEC9` |
+| `原虚拟机程序` | `7BC22F7F156B34F00D5060EE96607FEF7E7CEBF76EC1F4F2CAA529FEDEC3FEC9` |
 
 按本页前述配对信任设置运行 `paired_mobile_transport.mjs`，分别使用 `--wizard-fixture=19450`、`--wizard-fixture=19451` 与 `--fault-fixture=19452 --android-send-faults`。W01 和 W02–05 每次启动使用独立数据根，并断言核心配置缺失、隔离 Codex 夹具可探测。桌面产品入口和隔离邀请页会打印环回地址，打开邀请页才签发一次性测试邀请。浏览器和截图中避免保留配对 URL 片段。Android 继续使用既有验收域名和固定 CA，将该域名的设备测试映射指向本轮相应 TLS 端口。各实例控制台输入空行可正常退出。
 

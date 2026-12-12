@@ -1,11 +1,11 @@
 ## Context
 
-AliasAgent 的对话请求由 Dart 拼好后整段交给 C++ sidecar 发出去（`lib/main.dart` 的 `_buildApiMessages` → `messages_json` → `sidecar_api.h` 的 `send_message`）。今天这条链路上**没有任何地方能放图片**：
+AliasAgent 的对话请求由 旧核心 拼好后整段交给 C++ sidecar 发出去（`lib/main` 的 `_buildApiMessages` → `messages_json` → `sidecar_api.h` 的 `send_message`）。今天这条链路上**没有任何地方能放图片**：
 
-- `lib/models/message.dart` 的 `content` 是 `String`，数据库 `messages.content` 是 `TEXT`；
+- `lib/models/message` 的 `content` 是 `String`，数据库 `messages.content` 是 `TEXT`；
 - `_buildApiMessages` 给每条消息固定发一个 `{'type': 'text'}` 块；
 - 工具结果只认 `result['content']` 字符串；
-- `lib/ui/message_bubble.dart` 只渲染 `Text` / `MarkdownBody`，`lib/ui/input_bar.dart` 只有输入框和发送按钮。
+- `lib/ui/message_bubble` 只渲染 `Text` / `MarkdownBody`，`lib/ui/input_bar` 只有输入框和发送按钮。
 
 外部事实（全部有本地出处，见 `Docs/DeepSeekAPIDoc.md` §6.4，2026-10-24 抓取）：
 
@@ -43,7 +43,7 @@ AliasAgent 的对话请求由 Dart 拼好后整段交给 C++ sidecar 发出去�
 - 不做文件选择对话框（这一版只有剪贴板入口）。
 - 不支持 GIF 动图逐帧、不做 OCR、不做图像编辑。
 - 不改 `write_file` / `edit_file` / 搜索 / 浏览器 / 压缩树结构。
-- 不引入新的 Dart 包依赖。
+- 不引入新的 旧核心 包依赖。
 
 ## Decisions
 
@@ -68,9 +68,9 @@ AliasAgent 的对话请求由 Dart 拼好后整段交给 C++ sidecar 发出去�
 3. 只有 `CF_DIB*` 命中时，把自下而上的 BGRA 位图翻成自上而下、去 padding，用 `stbi_write_png` 编码成 PNG；
 4. 写到 `<dest_dir>/paste-<yyyyMMdd-HHmmss-SSS>-<序号>.png`，返回 `{"ok":true,"path":"…","width":W,"height":H,"bytes":N,"media_type":"image/png"}`；失败返回 `{"ok":false,"error":"…"}`。
 
-**理由**：Dart 侧读剪贴板图片没有官方 API（`Clipboard.getData` 只支持文本），而 sidecar 已经是本项目的 Win32 落点（`tools.cpp`、`browser.cpp` 都在调 Win32）。放这里不新增 Dart 依赖，且能用 `sidecar/test` 覆盖。
+**理由**：业务进程侧读剪贴板图片没有官方 API（`Clipboard.getData` 只支持文本），而 sidecar 已经是本项目的 Win32 落点（`tools.cpp`、`browser.cpp` 都在调 Win32）。放这里不新增 旧核心 依赖，且能用 `sidecar/test` 覆盖。
 
-**备选（被否）**：Dart 侧用平台通道自己开剪贴板——要写两份平台代码；把原始位图 base64 传回 Dart 再由 Flutter 编码 PNG——一张 1920×1080 的截图原始位图 8.3 MB，base64 后 11 MB 挤过 FFI 字符串，代价过大。
+**备选（被否）**：业务进程侧用平台通道自己开剪贴板——要写两份平台代码；把原始位图 base64 传回 旧核心 再由 旧界面框架 编码 PNG——一张 1920×1080 的截图原始位图 8.3 MB，base64 后 11 MB 挤过 FFI 字符串，代价过大。
 
 **第三方**：vendor `stb_image.h` 与 `stb_image_write.h`（public domain / MIT 双许可的单头文件）到 `sidecar/third_party/stb/`，与既有 `sidecar/third_party/json` 同一做法。`stb_image` 只用来读尺寸（`stbi_info`，不解像素）与测试里回读刚写的 PNG；`stb_image_write` 只用来编码 PNG。
 
@@ -90,7 +90,7 @@ AliasAgent 的对话请求由 Dart 拼好后整段交给 C++ sidecar 发出去�
 
 - 请求拼装时：`input_modalities` 不含 `image` ⇒ 每个 `image` 块被替换成一段文字 `[图片未发送：当前模型 <model> 未声明图片输入（input_modalities 不含 image）；图片路径：<path>]`；
 - 界面：该消息仍显示缩略图，并在下面加一行提示「模型未声明图片输入，本次没有发送图片」；
-- `read_image` 工具：Dart 在分发前先查 `input_modalities`，不含 `image` 时**直接返回错误**、不去调 sidecar —— 模型看不见图的时候让它读文件只会白烧一轮请求。
+- `read_image` 工具：旧核心 在分发前先查 `input_modalities`，不含 `image` 时**直接返回错误**、不去调 sidecar —— 模型看不见图的时候让它读文件只会白烧一轮请求。
 
 **理由**：实测证明"模型不支持"不会报错，只会答错。默认 `["text"]` 是**安全方向**（宁可少发并说明，也不静默发出去）。默认值的出处：DeepSeek Harness 的 `dsh-llm-deepseek` 包里，`catalogModelInfo` 给模型的 `inputModalities` 用的缺省就是 `["text"]`（`dsh-llm-deepseek/lib/index.js`：`inputModalities: model.inputModalities ?? ["text"]`；`dsh-llm` 通用类型里"缺省"的含义是"未知"，两者取值一致），本项目采用同一缺省，并在 `Docs/user-guide/configuration.md` 的配置键表里写清。
 
@@ -115,7 +115,7 @@ AliasAgent 的对话请求由 Dart 拼好后整段交给 C++ sidecar 发出去�
 **两条图片路径（用户贴图、`read_image`）用的是同一套检查**：
 
 - `read_image` 在 C++ 里先查前两条，好处是错误直接落在工具卡片上（早失败）；
-- Dart 拼请求时对**每一张**图再查全部五条（贴图路径没有 C++ 检查，且 `read_image` 的结果也会进请求）——这一层是兜底，不能省。
+- 旧核心 拼请求时对**每一张**图再查全部五条（贴图路径没有 C++ 检查，且 `read_image` 的结果也会进请求）——这一层是兜底，不能省。
 
 最后两条"从最旧的开始丢"沿用 DSH 的做法（`dsh-compaction-image-offload`：`offloadOldestImages` 选最老的若干处），保证同样的历史每次投影结果一致。
 
@@ -167,7 +167,7 @@ AliasAgent 的对话请求由 Dart 拼好后整段交给 C++ sidecar 发出去�
 
 ### D9 压缩摘要里的图片省略说明
 
-摘要 provider 今天只发纯文本（`model_summary_provider.dart` 的 `_messageText`）。被折进摘要的那些消息里若带图，摘要正文末尾追加一句：
+摘要 provider 今天只发纯文本（`model_summary_provider` 的 `_messageText`）。被折进摘要的那些消息里若带图，摘要正文末尾追加一句：
 `（本段另有 N 张图片，已随原文压缩省略；原始记录仍在本地数据库，可用「真实上下文」查看）`
 
 **理由**：规则要求"砍内容必须可见，可见之后必须可恢复"。恢复路径就是 `messages.attachments` 与本地的图片文件。
@@ -198,7 +198,7 @@ ALTER TABLE messages ADD COLUMN attachments TEXT;
 1. 数据库：v6 → v7 自动迁移，`ALTER TABLE ADD COLUMN`，不动既有行。
 2. 配置：老配置缺 `input_modalities` ⇒ 按 `["text"]` 解析，行为安全（贴图会被拦下并提示），不会崩。
 3. 回滚：删掉 `attachments` 列会让旧代码读不出（SQLite 不能删列，实际做法是用 v6 的 schema 打开——旧代码不认识这一列但 `SELECT *` 会带出来，`Message.fromRow` 不读它就无害）。图片文件留在 `~/.aliasagent/attachments/`，不自动清理。
-4. DLL：新导出函数需要重新构建并同步到仓库根（`scripts\sync_sidecar_dll.ps1`），否则 `flutter test` 会报 `Failed to lookup symbol 'read_clipboard_image'`。
+4. DLL：新导出函数需要重新构建并同步到仓库根（`scripts\sync_sidecar_dll.ps1`），否则 原版命令（见迁移前记录） 会报 `Failed to lookup symbol 'read_clipboard_image'`。
 
 ## Open Questions
 

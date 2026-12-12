@@ -6,9 +6,9 @@
 
 - 覆写不是原子的：`trunc` 已经清空原文件，后续写入失败或进程被杀，用户就只剩半截文件。
 - 进程里没有任何"我见过这个文件哪一版"的记忆：`edit_file` 只在**当下磁盘内容**上匹配，匹配成功就写。用户在编辑器里同时修改，或者模型拿着旧读到的原文去改，只要原文还在，就静默叠加。
-- 结果只有 `{"ok":true,"replacements":N}`：卡片（`lib/ui/tool_call_card.dart`）只显示一句 `Edited <路径> (N replacements)`，用户无法核对具体改了哪几行。
+- 结果只有 `{"ok":true,"replacements":N}`：卡片（`lib/ui/tool_call_card`）只显示一句 `Edited <路径> (N replacements)`，用户无法核对具体改了哪几行。
 
-Dart 侧的执行是串行的（`lib/main.dart` 的 `for (final tc in turnToolCalls)` 里逐个 `await _executeTool(tc)`），所以不存在同一进程内两个编辑并发写同一文件的问题——按文件加锁不在本次范围内。
+业务进程侧的执行是串行的（`lib/main` 的 `for (final tc in turnToolCalls)` 里逐个 `await _executeTool(tc)`），所以不存在同一进程内两个编辑并发写同一文件的问题——按文件加锁不在本次范围内。
 
 ## Goals / Non-Goals
 
@@ -70,7 +70,7 @@ std::unordered_map<std::string, FileVersion> g_observed;
 - **写记录**：`read_file` 的三个成功出口（空文件、`offset` 超过总行数、正常读取——三者都返回 `ok:true`）、`write_file` 成功之后、`edit_file` 成功之后，各记一次（`write_file` 记录的是写完后的版本，因此"新建/覆盖后接着 edit"不会误报未读过）。
 - **读记录 / 比对**：`edit_file` 只比对元数据，位置在读取内容**之前**，并且在存在性/目录/大小/二进制这些现有保护**之后**（见 D3 的顺序表）。
 
-**为什么是进程级而不是按会话隔离**：C++ 侧不知道会话 ID，而 Dart 侧一次会话的工具调用与其它会话共用同一个 sidecar 进程。真正防"静默覆盖"的是版本比对（D2 的值），读前校验只是防止模型凭空改没看过的文件；同一台机器、同一个用户下按进程共享，误放行的后果远小于改动面（要串会话 ID 得改 FFI 接口与所有调用点）。这条限制写进设计，不假装它是按会话精确的。
+**为什么是进程级而不是按会话隔离**：C++ 侧不知道会话 ID，而 业务进程侧一次会话的工具调用与其它会话共用同一个 sidecar 进程。真正防"静默覆盖"的是版本比对（D2 的值），读前校验只是防止模型凭空改没看过的文件；同一台机器、同一个用户下按进程共享，误放行的后果远小于改动面（要串会话 ID 得改 FFI 接口与所有调用点）。这条限制写进设计，不假装它是按会话精确的。
 
 **为什么不用文件句柄/文件 ID 做版本**：Windows 上要拿稳定文件 ID 得先开句柄，会把"只读元数据"变成"持有句柄"，与沙箱和只读文件场景冲突；修改时间 + 大小已足以发现"改过"，且 `GetFileAttributesEx` 是最便宜的一次调用。
 
@@ -78,9 +78,9 @@ std::unordered_map<std::string, FileVersion> g_observed;
 
 ### D3. 版本守卫在匹配之前，失败分两个码
 
-`edit_file` 新增两种失败，结果里带一个 `code` 字段便于 Dart 分辨（其余错误保持现有文本不变）：
+`edit_file` 新增两种失败，结果里带一个 `code` 字段便于 旧核心 分辨（其余错误保持现有文本不变）：
 
-| 情形 | `code` | sidecar 返回的 `error` 文本（Dart 原样透传给模型，不改写） |
+| 情形 | `code` | sidecar 返回的 `error` 文本（旧核心 原样透传给模型，不改写） |
 |---|---|---|
 | 该路径从来没有被观测过 | `not_observed` | `cannot edit "<路径>": read the file first` |
 | 观测过，但磁盘上的修改时间或大小变了 | `stale` | `cannot edit "<路径>": file changed since it was read; read it again before editing` |
@@ -115,7 +115,7 @@ std::unordered_map<std::string, FileVersion> g_observed;
 - `start_line` 是该处替换**在原文件中**起点所在的 1 起行号。
 - `old_text` / `new_text` 是磁盘上**真实被替换的字节**与写进去的新内容——不是模型参数里的 `old_text`：空白归一化命中时两者可能不同，卡片必须显示真实的那一份。
 - **为什么不返回整份 before/after**：上限 1MB 的文件会变成两趟大字符串穿过 FFI 再落进会话数据库；卡片只需要改动片段。
-- **为什么由 C++ 算而不是 Dart 算**：C++ 手里已经有每一处命中的字节区间，直接切出来比事后对两份全文做 diff 更准，也不用给 Dart 引入 diff 依赖。
+- **为什么由 C++ 算而不是 旧核心 算**：C++ 手里已经有每一处命中的字节区间，直接切出来比事后对两份全文做 diff 更准，也不用给 旧核心 引入 diff 依赖。
 - **为什么不带上下文行**：上下文行数是一个没有出处的常数（用户只定了显示 12 行）；行号 + 改动本身已经足够定位，需要上下文就点开文件。
 - **体积封顶**：`replace_all` 的命中数不受 100 限制（100 只限 `edits` 的条数），一个单字符替换在 1MB 文件里可能命中几十万次，`hunks` 的体积会反过来超过被否决的 before/after。因此约定：`hunks` 序列化后的字节数超过 **1MB**（复用 `edit_file` 现有的那条上限判据 `if (sz > 1024 * 1024)`，不新造数字）时，响应**不携带** `hunks`，改为携带 `"hunks_omitted": "too large"`，`replacements` 照常返回。这样既不静默（调用方能看到为什么没有 diff），也不会把几十万条记录塞进会话库。
 
@@ -124,25 +124,25 @@ std::unordered_map<std::string, FileVersion> g_observed;
 `ToolCallActivity` 新增可空字段 `List<EditHunk>? hunks`：
 
 - `toJson` 只在非空时写出；`fromJson` 缺省为 null —— 老会话的记录里没有这个键，必须照常显示原来的文本结果。
-- **折叠态不动**：卡片默认是折叠的（`lib/ui/tool_call_card.dart` 的 `_expanded = false`），折叠时仍按现有行为显示一句话结果（`resultPreview`），**不**渲染 diff —— 这样不触碰既有 spec「无结构化数据的卡片折叠时显示 resultPreview」那条场景。
+- **折叠态不动**：卡片默认是折叠的（`lib/ui/tool_call_card` 的 `_expanded = false`），折叠时仍按现有行为显示一句话结果（`resultPreview`），**不**渲染 diff —— 这样不触碰既有 spec「无结构化数据的卡片折叠时显示 resultPreview」那条场景。
 - **展开态渲染 diff**：展开结果区后，若 `hunks` 非空，渲染 diff 区块：每处先一行行号（`第 12 行`），再按行拆 `old_text`（红色、前缀 `-`）与 `new_text`（绿色、前缀 `+`）。
 - **显示上限 12 行**（用户在本次对话中选定，2026-10-18）：把展开态里全部 hunk 的行按顺序摊平，只显示前 12 行，其余折叠；折叠处写明确切数量：`还有 N 行未显示，点击展开`，点开后显示全部。不静默截断。行号行不计入这 12 行。
 - **标题行**：`edit_file` 与 `write_file` 卡片只显示 `工具名(路径)`，不再把完整参数拼进标题；`edit_file` 在标题尾部加 `+N/−M`（N/M 由 `hunks` 的新增行数与删除行数相加得出）。`+N/−M` 在折叠态也显示，这样不展开也知道改动规模；`hunks` 缺失时不显示。
-- **省略必须看得见**：`hunks` 因为超过 1MB 被省略时，卡片正文要显示一句 `diff 未显示：改动过大（N 处改动）`（N 取现有的 `replacements`），而不是看起来和"这次没有改动"一样。为此 `ToolCallActivity` 要同时带上一个可空字段 `hunksOmitted`（取响应里 `hunks_omitted` 的值），否则这个信息到 Dart 就断了。
+- **省略必须看得见**：`hunks` 因为超过 1MB 被省略时，卡片正文要显示一句 `diff 未显示：改动过大（N 处改动）`（N 取现有的 `replacements`），而不是看起来和"这次没有改动"一样。为此 `ToolCallActivity` 要同时带上一个可空字段 `hunksOmitted`（取响应里 `hunks_omitted` 的值），否则这个信息到 旧核心 就断了。
 
 ### D6. 模型可见内容带上行号（只动成功文案，不改错误文案）
 
-`lib/main.dart` 里 `edit_file` 的模型可见文本按顺序拼装：`Edited <路径> (N replacements)` + （`matched_with` 存在时）` — matched with <matched_with>` + （`hunks` 可用时）` — 第 X、Y 行`。行号取自 `hunks` 的 `start_line`（升序去重）；`hunks` 缺失或 `hunks_omitted` 时整句与改动前逐字一致（含 `matched_with` 后缀）。
+`lib/main` 里 `edit_file` 的模型可见文本按顺序拼装：`Edited <路径> (N replacements)` + （`matched_with` 存在时）` — matched with <matched_with>` + （`hunks` 可用时）` — 第 X、Y 行`。行号取自 `hunks` 的 `start_line`（升序去重）；`hunks` 缺失或 `hunks_omitted` 时整句与改动前逐字一致（含 `matched_with` 后缀）。
 
 **行号清单必须有长度上限**：`replace_all` 可以命中一两万处，把行号全列出来会有十几万字符，既进首轮请求也进后续轮次的工具结果。规则：行号文本超过 **8000 字符**（复用仓库已有的 `kToolResultElisionThreshold`，不新造数字）时，只列前若干个行号，并写明 `共 N 处改动，其余行号见卡片`——数量与去向都写清，不静默截断。
 
-**错误文本一律不改写**：`not_observed` / `stale` 的 `error` 是 sidecar 给的英文句子，Dart 原样透传给模型，与现有所有工具错误的形态一致（`File not found: …`、`old_text must not be empty` 都是英文）。`code` 只存在于 sidecar 响应与 C++ 用例里，Dart 不据它改变任何可见行为（卡片状态本来就按 `ok` 判定）。
+**错误文本一律不改写**：`not_observed` / `stale` 的 `error` 是 sidecar 给的英文句子，旧核心 原样透传给模型，与现有所有工具错误的形态一致（`File not found: …`、`old_text must not be empty` 都是英文）。`code` 只存在于 sidecar 响应与 C++ 用例里，旧核心 不据它改变任何可见行为（卡片状态本来就按 `ok` 判定）。
 
 **与既有 spec 的关系**：本 change 的两份 delta 只加要求、不改既有条目，因此在新要求里写明了优先级——`stale` 优先于既有的"匹配失败给诊断对象"那条；差异展示只作用于带 `hunks` 的 `edit_file`，既有的"非搜索工具折叠时回退字符串显示"对其它工具照旧。
 
 ### D7. `hunks` 既不进请求体，也不进任何 token 估算
 
-`hunks` 会随 `ToolCallActivity.toJson()` 进入消息的 `toolCallsJson`（`lib/main.dart` 的 `tc.addAll(ci.activity.toJson())` → `_msgRepo.updateToolCalls`），这是它持久化、重开会话还能画出 diff 的唯一来源。问题在于同一批 Map 有两处消费者：
+`hunks` 会随 `ToolCallActivity.toJson()` 进入消息的 `toolCallsJson`（`lib/main` 的 `tc.addAll(ci.activity.toJson())` → `_msgRepo.updateToolCalls`），这是它持久化、重开会话还能画出 diff 的唯一来源。问题在于同一批 Map 有两处消费者：
 
 1. **实时请求体**：`assistantBlocks.addAll(turnToolCalls)` 放进去的是**同一批 Map 的引用**，随后 `tc.addAll(...)` 会把 `hunks`、`result`、`resultPreview` 一并写进去；下一发请求 `jsonEncode(apiMessages)` 时它们就在 tool_use 块里被真的发出去。重放路径 `_buildApiMessages` 只取 `type/id/name/input`，两条路径因此不一致。
 2. **token 估算**：`ContextEstimator.estimateMessage` 按 `toolCallsJson` 的字符数 ÷ 4 计数；占用环的 `ContextBreakdown.fromTimeline` 又对原文段 `jsonEncode` 后的整段计数。
@@ -167,7 +167,7 @@ std::unordered_map<std::string, FileVersion> g_observed;
 - **展开态渲染量**：12 行只约束默认显示，用户点开后会把全部 hunk 行画出来；`hunks` 上限 1MB 时最多约两万行，展开会卡。→ 接受（用户主动操作）；折叠标记先给出精确剩余行数，用户能判断要不要展开。
 - **"读过"不等于"看完"**：`read_file` 一次最多 2000 行，但观测记的是整份文件的版本，因此读过前 2000 行就允许改第 5000 行（只要文件没变）。→ 这是本次刻意选的边界（按路径观测，不按区间），写进用户文档的限制一节。
 - **临时文件残留**：进程被杀时 `<目标>.tmp-*` 会留在用户目录。→ 每次写入前清理同目标的历史临时文件；文档里说明这类文件可删。
-- **与进行中的 `add-context-occupancy-ring` 改动面重叠**：两边都改 `lib/main.dart`（本 change 在 `_executeTool` 与执行循环、对方在发前快照与环），也都会动 `lib/models/context_breakdown.dart`（本 change 只加剔除）。→ 不并行 apply；开工前先确认这两个文件里没有别人未提交的改动，收尾的全量测试判据按"相对开工基线没有新增失败"来写。
+- **与进行中的 `add-context-occupancy-ring` 改动面重叠**：两边都改 `lib/main`（本 change 在 `_executeTool` 与执行循环、对方在发前快照与环），也都会动 `lib/models/context_breakdown`（本 change 只加剔除）。→ 不并行 apply；开工前先确认这两个文件里没有别人未提交的改动，收尾的全量测试判据按"相对开工基线没有新增失败"来写。
 
 ## Migration Plan
 

@@ -27,11 +27,12 @@ $nativeProperty = $manifest.PSObject.Properties['nativeRust']
 if ($null -eq $nativeProperty -or $nativeProperty.Value -isnot [bool] -or !$nativeProperty.Value) {
     throw 'Native release must declare nativeRust = true.'
 }
-foreach ($key in @('core', 'runtime', 'dartVersion')) {
-    if ($null -ne $manifest.PSObject.Properties[$key]) {
-        throw "Unexpected legacy field in native manifest: $key"
-    }
+$fields = @('version','architecture','shell','cli','transport','nativeRust','worker','host','webRoot','files',
+            'reusedManifestSha256','sidecarOverrideSha256')
+foreach ($key in $manifest.PSObject.Properties.Name) {
+    if ($key -cnotin $fields) { throw "Unexpected field in native manifest: $key" }
 }
+$nativeComponent = '^(?:(?:aliasagent(?:\.desktop|-core|-worker)?|createdump|rg)\.exe|(?:aliasagent\.desktop|webview2loader|sidecar|libcurl|zlib1|msvcp140|vcruntime140(?:_1)?|system(?:\..+)?|microsoft\..+|accessibility|windowsbase|netstandard|clretwrc|clrgc(?:exp)?|clrjit|coreclr|hostfxr|hostpolicy|mscordaccore(?:_amd64_amd64_[\d.]+)?|mscordbi|mscorlib|mscorrc|msquic)\.dll)$'
 $requiredEntries = @{
     architecture = 'win-x64'
     shell = 'AliasAgent.Desktop.exe'
@@ -90,8 +91,10 @@ foreach ($file in Get-ChildItem -LiteralPath $rootPath -Recurse -Force) {
     $relativePath = $file.FullName.Substring($rootPath.Length + 1).Replace('\', '/')
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked release entry: $relativePath" }
     if ($file.PSIsContainer) { continue }
-    if ($file.Name -match '^(dart(vm|aotruntime)?\.(exe|dll)|flutter(_windows)?\.dll|.*\.(dart|dill|snapshot|aot))$') {
-        throw "Unexpected Dart artifact: $relativePath"
+    if (($file.Extension -in '.dll','.exe' -and $file.Name -notmatch $nativeComponent) -or
+        ($relativePath -notlike 'core/rust-licenses/*' -and $file.Extension -notin
+         '','.txt','.md','.json','.xml','.html','.js','.css','.svg','.py','.dll','.exe','.png','.woff2','.map')) {
+        throw "Unexpected release artifact: $relativePath"
     }
     if ($relativePath -ne 'release-manifest.json' -and !$listed.Contains($relativePath)) {
         throw "Unlisted release file: $relativePath"

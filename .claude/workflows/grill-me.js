@@ -181,7 +181,7 @@ Proposal: ${CHANGE_DIR}/proposal.md
 Design: ${CHANGE_DIR}/design.md
 Tasks: ${CHANGE_DIR}/tasks.md
 Specs: under ${CHANGE_DIR}/specs/
-Main code: lib/main.dart (ChatScreenState), lib/ui/chat_area.dart (ChatAreaState), lib/services/session_repository.dart
+Main code: web/src, rust/core-host/src/native and shell/AliasAgent.Desktop
 
 ## Output format
 Return a JSON object:

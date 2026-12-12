@@ -20,7 +20,7 @@
 The system SHALL create or ensure a context and call `set_workspace` **on that same context** before `read_file` or `list_dir` in all tests, as these functions resolve paths relative to that context's workspace directory. Calling `set_workspace` on one context SHALL NOT initialize another context.
 
 #### Scenario: read_file after set_workspace
-- **WHEN** a context is created, `set_workspace` is called with the project root on that context, then `read_file` is called with `pubspec.yaml` on the same context
+- **WHEN** a context is created, `set_workspace` is called with the project root on that context, then `read_file` is called with `旧包清单` on the same context
 - **THEN** the file content is returned successfully
 
 #### Scenario: Another context is not implicitly initialized

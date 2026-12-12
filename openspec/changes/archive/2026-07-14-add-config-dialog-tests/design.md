@@ -21,7 +21,7 @@
 
 Add optional `String? configPath` parameters to `ConfigService.load()` and `save()` — each defaults to the real path, so existing callers are unaffected. Tests inject a temp path:
 
-```dart
+```旧核心
 // Production code change (backward-compatible):
 static ConfigResult load({String? configPath}) {
   final file = File(configPath ?? ConfigService.configPath);
@@ -45,7 +45,7 @@ final result = ConfigService.load(configPath: testConfigPath);
 
 Pump `SetupDialog` in a MaterialApp, enter text, tap "Start":
 
-```dart
+```旧核心
 await tester.enterText(find.byType(TextField), 'sk-ant-api-...');
 await tester.tap(find.text('Start'));
 // Verify onComplete was called
@@ -57,7 +57,7 @@ await tester.tap(find.text('Start'));
 
 `AppShell` currently calls `ConfigService.load()` synchronously in `_loadConfig()`. To test error/loading states, add an optional `ConfigResult Function()?` configLoader parameter:
 
-```dart
+```旧核心
 class AppShell extends StatefulWidget {
   final ConfigResult Function()? configLoader;
   const AppShell({super.key, this.configLoader});
@@ -66,7 +66,7 @@ class AppShell extends StatefulWidget {
 ```
 
 Test injection pattern (produces malformed/notFound states for testing):
-```dart
+```旧核心
 // Malformed config test
 await tester.pumpWidget(MaterialApp(
   home: AppShell(configLoader: () => ConfigResult.malformed('bad json')),

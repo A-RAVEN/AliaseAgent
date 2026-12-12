@@ -14,14 +14,14 @@
 ## Capabilities
 
 ### New Capabilities
-- `real-sidecar-tests`: 使用真实 sidecar.dll 的 Dart 集成测试，覆盖 ping、set_workspace、read_file、list_dir、ensure_search_infra、get_search_providers 的 FFI 调用路径，以及 web_fetch SSRF 前置检查
+- `real-sidecar-tests`: 使用真实 sidecar.dll 的 旧核心 集成测试，覆盖 ping、set_workspace、read_file、list_dir、ensure_search_infra、get_search_providers 的 FFI 调用路径，以及 web_fetch SSRF 前置检查
 
 ### Modified Capabilities
 - `smoke-test-runner`: 修复 `test/smoke/04_launch_and_verify.sh` 使其实际上可运行——启动应用验证窗口出现、进程存活、日志无错误、数据库可访问
 
 ## Impact
 
-- `test/unit/sidecar_bridge_test.dart` — 扩展现有 DLL 加载测试，新增 ping/set_workspace/read_file/list_dir
-- `test/integration/real_sidecar_test.dart` — 新增，真实 FFI 调用集成测试
+- `test/unit/sidecar_bridge_test` — 扩展现有 DLL 加载测试，新增 ping/set_workspace/read_file/list_dir
+- `test/integration/real_sidecar_test` — 新增，真实 FFI 调用集成测试
 - `test/smoke/04_launch_and_verify.sh` — 验证可通过（脚本已实现）
 - `run.bat` — 已集成 smoke test 步骤

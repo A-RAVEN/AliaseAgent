@@ -36,7 +36,7 @@
 方式，不是你对自已的称呼）/ 模板自称不代表本群身份」压住这个冲突，同时**保留**
 模板 systemPrompt 的业务内容（那是模板作者写的，不能删）。
 
-注入点选 `AgentFactory.createMember`（`agent_factory.dart`）——它已经在同一处把
+注入点选 `AgentFactory.createMember`（`agent_factory`）——它已经在同一处把
 `kGroupMemberRolePrompt` 叠进实例配置副本（`resolved.copyWith(systemPrompt: ...)`），
 `member.name` 在这里可得，且不会改模板本身。顺序为「模板提示词 → 身份锚 → 组角色说明」：
 
@@ -155,14 +155,14 @@
 
 ## 测试策略
 
-- 单元：`test/unit/group_prompts_test.dart` 断言 `kGroupMemberIdentityPrompt('甲')`/
+- 单元：`test/unit/group_prompts_test` 断言 `kGroupMemberIdentityPrompt('甲')`/
   `（'乙'）` 的逐字内容与互不相等；断言 `kGroupReactionPrompt` 含「点名其他成员」「点名
   的是**你**」「应当回应」等名点纪律。
-- 集成：`test/integration/agent_reaction_round_test.dart` 创建甲/乙/丙三个实例，断言各自
+- 集成：`test/integration/agent_reaction_round_test` 创建甲/乙/丙三个实例，断言各自
   系统提示词含自己的身份句、不含别人的身份句；再用假 sidecar 编排「丙讲个笑话，甲和乙
   评价一下」：第一轮甲/乙 `passed`、丙 `replied`，首个公开成员行 `author=丙`。
-- live：`integration_test/group_reaction_live_support.dart` 第一段改为「丙讲一个笑话，
+- live：`integration_test/group_reaction_live_support` 第一段改为「丙讲一个笑话，
   甲和乙分别评价一下」，断言第一个成员公开行的 `author` 是丙；仍然观察沉默率与
   `all_passed`/`round_cap`，并截图。
-- 文档守卫：`test/unit/group_docs_test.dart` 断言用户文档写了「成员知道自己的名字」
+- 文档守卫：`test/unit/group_docs_test` 断言用户文档写了「成员知道自己的名字」
   「裸名点名」「点名别人默认沉默」。

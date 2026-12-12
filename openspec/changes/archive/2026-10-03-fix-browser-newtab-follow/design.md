@@ -4,7 +4,7 @@
 
 - `scripts/browser_worker.py` 的 `_handle_click` 里，跟随新标签页的做法是：在 `context.expect_page(timeout=NEW_PAGE_WAIT_SEC * 1000)` 这个块里点击；`NEW_PAGE_WAIT_SEC = 1.0`（只有 1 秒）。块正常退出说明新页开了 ⇒ 跟随；块以超时退出 ⇒ 当作"这次是原地跳转"，继续用原页面。
 - **窗口的计时从点击之前就开始了**：`expect_page` 这个块一进入就开始计时，`page.click(...)` 在块内执行。所以"等 1 秒"实际是"点击之前起算的 1 秒"，点击自己耗掉的时间会从等待预算里扣掉。
-- **实测的失败**：`test/integration/browser_worker_test.dart` 的 `browser_worker: click a target=_blank link FOLLOWS the new tab (design 甲)`，**单独跑必过**；跟着**全量** `flutter test` 跑约**一半概率**失败（现场：点击后 URL 与快照都停在被点的原页面）。归档变更 `2026-09-20-align-compaction-thresholds` 的收尾记录里留着直接证据：连跑 6 次全量，**3 次绿、3 次红**，失败点每次都是同一条。
+- **实测的失败**：`test/integration/browser_worker_test` 的 `browser_worker: click a target=_blank link FOLLOWS the new tab (design 甲)`，**单独跑必过**；跟着**全量** 原版命令（见迁移前记录） 跑约**一半概率**失败（现场：点击后 URL 与快照都停在被点的原页面）。归档变更 `2026-09-20-align-compaction-thresholds` 的收尾记录里留着直接证据：连跑 6 次全量，**3 次绿、3 次红**，失败点每次都是同一条。
 - **那次记录对根因的推断没有读数支持，本设计如实标成推断**：归档里写的是"负载越高、弹窗注册越慢"，而本机唯一一条注册耗时读数是 `NEW_PAGE_WAIT_SEC` 定义处注释里的 **0.16–0.36 秒**（1.0 秒是它的 2–6 倍余量）—— 那次是在**没有负载**的单文件运行下量的。所以本设计的立场是：按"等待窗口在负载下不够长"这一条**最可能的解释**去修，并由任务 1.1 的确定性用例证明"窗口长度确实决定了一条晚到的新页会不会被跟随"；真实全量间歇失败的成因，本设计不做断言。
 - **正确性已核实的一点**：Playwright 同步 API 的 `EventInfo.value` 是 `while not self._future.done(): self._sync_base._dispatcher_fiber.switch()` —— 它是**阻塞等待**事件到达，不会提前返回空；超时会抛异常。所以"读取时机太早"**不是**根因，**根因是等待窗口太短**。
 - **事件监听是"调用时才挂上"的**：本机 Playwright 的 `Waiter.wait_for_event` 只做 `emitter.on(event, listener)`。点击**返回之后**才挂的等待者，等不到在它挂上之前就已经冲洗掉的 `page` 事件 —— 这决定了取页方式要做"先核名单、再等事件"两层（见 D2）。**本机实测到的顺序是反过来的**：同步 `target="_blank"` 点击的 `page` 事件在 `page.click()` 返回之后才到达客户端（把"立刻核名单"那一步去掉后，该用例仍在 352 毫秒内跟随成功），所以"事件已冲洗"这一支在本机复现不出来，第一层是顺序保险而非常走路径 —— 如实记在任务 2.2 的判据里。
@@ -18,7 +18,7 @@
 - worker 是长期存活的进程，点击是高频操作 —— **不能为了让判据好写就让每一次普通点击都多等几秒**。
 - 模型可见的返回内容（stdout 的 JSON）**不得新增字段**；worker 与 sidecar 之间的报文格式不变。
 - worker 的命令超时预算：`page.click` 等操作各自上限 30 秒（`OP_TIMEOUT_SEC`），sidecar 侧读 worker 回复的上限是 60 秒（`sidecar/src/browser.cpp` 的 `BROWSER_RESPONSE_TIMEOUT_MS`，超时会杀掉 worker）。**预检 + 点击 + 等待三者加起来必须留在这个预算内** —— 预检若也按 30 秒去等元素，单次点击会到 60 秒并被杀。
-- 测试侧每条命令的读数预算是 45 秒（`browser_worker_test.dart` 的 `send()` 超时），超过只会拿到 `worker response timeout`。
+- 测试侧每条命令的读数预算是 45 秒（`browser_worker_test` 的 `send()` 超时），超过只会拿到 `worker response timeout`。
 
 ## Goals / Non-Goals
 
@@ -124,10 +124,10 @@
 
 1. 先加 D5 的确定性用例，在**没改 worker** 的代码上跑一遍，贴出**连跑 3 次都红**的输出（红态先落地，并且红得可归因：打印在断言之前）。
 2. 再改 `_handle_click`（D1 预检 → D2 起算点与取页三步 → D4 记账与复位），把页面处理器改成同时登记名单，顺手把 `_install_page_handler` 里那句与代码不符的注释改对。
-3. 跑该用例 ⇒ 绿；跑整个 `browser_worker_test.dart`（含新增的"同步弹窗不白等""普通点击不多等""具名目标""记账键复位"四条）⇒ 全绿；跑 `flutter analyze` 与语法检查。
+3. 跑该用例 ⇒ 绿；跑整个 `browser_worker_test`（含新增的"同步弹窗不白等""普通点击不多等""具名目标""记账键复位"四条）⇒ 全绿；跑 原版命令（见迁移前记录） 与语法检查。
 4. 反例构造：把 `NEW_TAB_WAIT_SEC` 也改成 1.0 ⇒ 1.1 那条用例必须变红（证明红确实由"窗口太短"造成）；改回来 ⇒ 必须变绿。
-5. 全量 `flutter test` 连跑 3 次（**会开浏览器窗口，由主循环自己一次一件地跑，不派子 agent**），作为附加观测（它的区分力弱：这条用例原来约一半概率红，三次全绿有约八分之一的概率是碰巧）。
-6. live 层：跑 `integration_test/browser_live_test.dart`（真实模型驱动、正好覆盖"点搜索结果并读落地页"），读 `test/live_visual/` 下截图做视觉验收，并按 `Docs/TESTING.md` 的 OS 级窗口要求补一张全屏截图。
+5. 全量 原版命令（见迁移前记录） 连跑 3 次（**会开浏览器窗口，由主循环自己一次一件地跑，不派子 agent**），作为附加观测（它的区分力弱：这条用例原来约一半概率红，三次全绿有约八分之一的概率是碰巧）。
+6. live 层：跑 `integration_test/browser_live_test`（真实模型驱动、正好覆盖"点搜索结果并读落地页"），读 `test/live_visual/` 下截图做视觉验收，并按 `Docs/TESTING.md` 的 OS 级窗口要求补一张全屏截图。
 7. 按 CLAUDE.md 的验证清单补齐另外两层：C++ 构建与 `ctest`（如实标注改动前就红的那条联网用例）、整套冒烟 `test/smoke/run_all.sh`（逐项区分改动前就红的三项）。
 8. 回滚：还原 `scripts/browser_worker.py` 一个文件即可；新用例可以保留（它在旧代码上红）。
 

@@ -17,7 +17,7 @@ The system SHALL expose a `web_fetch` tool to the main model. The tool SHALL acc
 The `web_fetch` tool SHALL validate connection targets at the socket level via `CURLOPT_OPENSOCKETFUNCTION` callback, which fires after DNS resolution but before `connect()`. This supersedes URL-string-level checks which are vulnerable to IPv6 variants, DNS rebinding, and redirect bypass. Scheme validation SHALL be case-insensitive. The tool SHALL follow HTTP redirects (`CURLOPT_FOLLOWLOCATION=1`, max 5 hops), re-validating each redirect target through the socket callback.
 
 #### Scenario: HTTPS URL allowed
-- **WHEN** `web_fetch` is called with `https://docs.flutter.dev/get-started`
+- **WHEN** `web_fetch` is called with `https://docs.旧界面框架.dev/get-started`
 - **THEN** the fetch proceeds normally; socket callback validates the resolved IP is public
 
 #### Scenario: file:// scheme blocked
@@ -144,8 +144,8 @@ The HTTP request SHALL have a 15-second timeout (`CURLOPT_TIMEOUT` and `CURLOPT_
 - **THEN** the tool returns `{"ok":false,"error":"Fetch failed: HTTP <code>"}`
 
 ### Requirement: Web fetch execution on worker isolate
-The `web_fetch` FFI call SHALL execute on a Dart worker isolate, NOT the main UI isolate. The pattern SHALL follow the existing `sendMessage` isolate model.
+The `web_fetch` FFI call SHALL execute on a 过渡版业务进程 isolate, NOT the main UI isolate. The pattern SHALL follow the existing `sendMessage` isolate model.
 
 #### Scenario: Web fetch does not block UI
 - **WHEN** `web_fetch` is executing for 10+ seconds
-- **THEN** the Flutter UI remains responsive
+- **THEN** the 旧桌面 UI remains responsive

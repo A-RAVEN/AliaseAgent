@@ -1,8 +1,8 @@
 ## Context
 
-AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepSeek Anthropic 兼容端点)目前**对上下文无任何管理**:`_buildApiMessages`(lib/main.dart:1077-1149)把会话全量拼进 `apiMessages`,`_callModel`(main.dart:689)原样发给 sidecar;`model_gateway.cpp:500` 透传 `body["messages"]`。无截断、无压缩、无预算。
+AliasAgent(旧桌面 AI 对话应用,经 原生接口 调 C++ Sidecar,走 DeepSeek Anthropic 兼容端点)目前**对上下文无任何管理**:`_buildApiMessages`(lib/main:1077-1149)把会话全量拼进 `apiMessages`,`_callModel`(main:689)原样发给 sidecar;`model_gateway.cpp:500` 透传 `body["messages"]`。无截断、无压缩、无预算。
 
-同时**零 token 度量**:`Message.token_count` 列存在(database_service.dart:42/:92)但**无 writer**;`OnDoneCallback(int, const char*, const char*)`(sidecar_api.h:46)**不带 usage**;SSE `message_start`/`message_delta`(AnthropicAPIDoc.md:354/:372)只被 LOG_TRACE(model_gateway.cpp:278-280)。
+同时**零 token 度量**:`Message.token_count` 列存在(database_service:42/:92)但**无 writer**;`OnDoneCallback(int, const char*, const char*)`(sidecar_api.h:46)**不带 usage**;SSE `message_start`/`message_delta`(AnthropicAPIDoc.md:354/:372)只被 LOG_TRACE(model_gateway.cpp:278-280)。
 
 设计依据:本 change 全部技术决策固化于 `Docs/context-compression-reference.md`(含 6 视角对抗评审 + 6-claim N≥3 对抗验证 + 外部实现证据,含 Claude Code 参照 §5.4)。方案方向经对抗验证:6 条核心 claim 中 C2 SURVIVED、其余 5 条被 KILLED 后的**真缺陷均已修正**回写(见参考文档 §8)。
 
@@ -60,7 +60,7 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
 - 用户目标、验收标准、"don't touch X" 不变量被 pin 为**不可压缩锚点**,每轮重注入(system 或消息头部),无论多旧都不塌缩。锚点集合**有界、去重、可失效**(随用户撤销需求淘汰);来源为**显式 standing-requirements 机制**(非 LLM 从 prose 抽取,temp=1 非确定)。这与 CLAUDE.md"禁止改验收标准"呼应。
 
 **D6 折叠原子单元 = 完整工具轮 + 段边界规则 + node_type 门控**。
-- 原子单元 = 带 tool_calls 的 assistant 消息 + 紧随其后的合成 user(tool_result)(main.dart:1125-1147);绝不拆开。
+- 原子单元 = 带 tool_calls 的 assistant 消息 + 紧随其后的合成 user(tool_result)(main:1125-1147);绝不拆开。
 - 段边界只落(a)真实用户文本 / (b)无 tool_use 的 assistant 终答;绝不落带 tool_calls 的行。
 - 带 tool_calls 的叶子**永原样展开(node_type)**,无论多旧(近端超大 `tool_result` **正文**可按 Near-zone elision requirement 裁为"标记+再取记录",轮结构/工具对不变);纯文本输出,不合成 thinking/tool_use/tool_result 块(DeepSeekAPIDoc.md:199 等正确理由)。
 
@@ -69,7 +69,7 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
 
 **D8 后台折卷 idle-gated + 可抢占(request-id 定向)+ 断点续 + 事务原子落库 + 闭段冻结(渐进封口)**。
 - 单槽(模型路径);折卷与用户请求轮换共享、用户优先;`summary_nodes` 表事务写 + `tree_version` 递增;materialize == buildTree(后台路径=纯函数)。
-- **抢占 = request-id 定向 cancel(2026-08-30 实施,满足 spec "never delays")**: 初版单槽全局 `cancel_flag`(execute() 每新请求重置)无法完全定向;现改为**真正的 per-request-id cancel**——Dart bridge 每个 `sendMessage` 分配唯一 `requestId`(enqueue 前)并传入 C++ `send_message`;C++ `execute(..., request_id)` 用 `std::atomic<int> cancel_request_id`(**execute 不重置**)+ `cancel(int request_id)` 设它;execute 起始查 `cancel_request_id==rid` → 立即 abort(close **enqueue→start** 窗口),`xferinfo_cb` 亦查它(in-flight);用户请求取不同 id,**不受影响**。Dart 侧另: fold 每个模型调用点(seam/`_resolveOpenLevel1`/`_l1SummaryText`/Phase A,B)均有 isAborted gate + `_sendMessage` 抢占对 pending timer 也生效 + 导航 bump `_foldGen` 并取消待定时器。C++ 测试(http_client/sse_parser + `[reqid]` targeted-cancel 新增 2 测)离线经 local mock server 全绿。
+- **抢占 = request-id 定向 cancel(2026-08-30 实施,满足 spec "never delays")**: 初版单槽全局 `cancel_flag`(execute() 每新请求重置)无法完全定向;现改为**真正的 per-request-id cancel**——旧核心 bridge 每个 `sendMessage` 分配唯一 `requestId`(enqueue 前)并传入 C++ `send_message`;C++ `execute(..., request_id)` 用 `std::atomic<int> cancel_request_id`(**execute 不重置**)+ `cancel(int request_id)` 设它;execute 起始查 `cancel_request_id==rid` → 立即 abort(close **enqueue→start** 窗口),`xferinfo_cb` 亦查它(in-flight);用户请求取不同 id,**不受影响**。业务进程侧另: fold 每个模型调用点(seam/`_resolveOpenLevel1`/`_l1SummaryText`/Phase A,B)均有 isAborted gate + `_sendMessage` 抢占对 pending timer 也生效 + 导航 bump `_foldGen` 并取消待定时器。C++ 测试(http_client/sse_parser + `[reqid]` targeted-cancel 新增 2 测)离线经 local mock server 全绿。
 - **闭段冻结(progressive closure)**:某段被两道切分标记圈定后,其消息内容与摘要即固定为永久历史 — 摘要落库**一次**,此后逐轮从持久化节点**复用,绝不重新摘要**;dirty-seq 惰性重算**只作用于未封口的尾部**,已闭段不参与(其内容因工具轮已完结而不再被 `updateToolCalls` 触及)。`buildTree` 因此是**渐进封口**的纯函数:读入已持久化的闭段边界作为输入,只对未闭尾部决定"再封几段",绝不重塑已闭段。**注:当前 reuse-gate(复用闸门)尚无显式"已闭段强制命中缓存"逻辑——这是 tasks ⑨ 要实现的落点此处为设计目标,非现状。**
 - **`materialize` 必须 UPSERT(不是裸 INSERT)**:同一事务内先删同 `(session_id, covered_min_seq, covered_max_seq)` 的旧行再插。否则同 span 因 staleness 重算时会叠重复行 → ①违反 D9「covered 稠密非重叠」②`findCovering` 无 ORDER BY 取 `rows.first`(=旧 stale 行)→ stale reuse。此即 2026-08-28 设计一致性审计抓到的真实缺陷(见附录 A)。**渐进封口只关闭了"已闭段重复写"的常见触发路径;UPSERT 仍是 load-bearing(承载性)的——任何发生在未闭尾部/预算变化/dirty 尾部的重算都可能对同 span 再次 materialize,必须"先删旧行再插"才能维持 D9 稠密非重叠 + `findCovering` 取最新。不得弱化为"纯防御/可能不触发"。**
 - 注意:串行化的**只是模型路径**,web_search/web_fetch 在独立 worker isolate(不可与用户模型请求并发但工具/网络路径未被门控)。
@@ -85,7 +85,7 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
 ## Risks / Trade-offs
 
 - [压缩本质有损] → 摘要保留决策/结论 + 再执行钥匙(tool_input 原文/绝对路径)+ 原文留盘可 re-expand;live 连续性测试 + 对抗审查兜底。
-  - **A-2 窗口 live 定位(与 P1 行为连续性互补, corrected)**: 窗口真模型 live(`integration_test/` + `-d windows`)是 change 自规划的 **P1 行为连续性**形态——设 cap 远低于真实窗口跑 N 轮,断言不超限 + **助手能引用早期上下文/决策**(观察通道 = 实际工具调用 + 文件终态);摘要"措辞质量"好坏不单测(`Docs/context-compression-reference.md:165`),靠 live 行为 + 对抗审查兜底。A-2 在**此基础上额外**经**自身临时 DB 的 `summary_nodes`** 读回**真实摘要文本**并断言其保留再执行钥匙:调用 `SummaryNodeRepository.queryBySession`(summary_node_repository.dart:104)+ **测试侧自行解析 `node.summaryJson` 的 `content[].text`**(不能用不同 library 的私有 `ChatScreenState._summaryTextFromJson`);折叠经 **`AppShell(configLoader: () => ConfigResult.ok(小 maxContextTokens))`**(main.dart:70-71)注入触发,不用读真实 `/Users/.../config.json` 的 `const MyApp()`。**不否定行为连续性、不拆两路、不下放 offline Fake**;此为**字面 key 存在性**(强于 design 保留合同,合规有损 summarizer 会 false-fail)的补充信号,需跨 benchmark 标定。
+  - **A-2 窗口 live 定位(与 P1 行为连续性互补, corrected)**: 窗口真模型 live(`integration_test/` + `-d windows`)是 change 自规划的 **P1 行为连续性**形态——设 cap 远低于真实窗口跑 N 轮,断言不超限 + **助手能引用早期上下文/决策**(观察通道 = 实际工具调用 + 文件终态);摘要"措辞质量"好坏不单测(`Docs/context-compression-reference.md:165`),靠 live 行为 + 对抗审查兜底。A-2 在**此基础上额外**经**自身临时 DB 的 `summary_nodes`** 读回**真实摘要文本**并断言其保留再执行钥匙:调用 `SummaryNodeRepository.queryBySession`(summary_node_repository:104)+ **测试侧自行解析 `node.summaryJson` 的 `content[].text`**(不能用不同 library 的私有 `ChatScreenState._summaryTextFromJson`);折叠经 **`AppShell(configLoader: () => ConfigResult.ok(小 maxContextTokens))`**(main:70-71)注入触发,不用读真实 `/Users/.../config.json` 的 `const MyApp()`。**不否定行为连续性、不拆两路、不下放 offline Fake**;此为**字面 key 存在性**(强于 design 保留合同,合规有损 summarizer 会 false-fail)的补充信号,需跨 benchmark 标定。
 - [tool_use/tool_result 拆分导致 API 400] → 原子单元 + 边界规则 + node_type 门控 + 工具对完整属性测试。
 - [单槽折卷卡用户 / 抢占误杀用户请求] → request-id 定向 cancel + `_chain` 空时入队 + 断点续;折卷绝不进入用户关键路径。
 - [非确定摘要破坏测试确定性] → 决策/执行分离 + FakeSummarizer + memo 化;断言树形不断言措辞。
@@ -96,7 +96,7 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
 
 ## Migration Plan
 
-1. **schema v3→v4**:`messages` 加 `seq INTEGER`(backfill by created_at+rowid,best-effort)+ `(session_id, seq)` 索引;新增 `summary_nodes` 表;新增每会话 `tree_version`。**不给旧数据预建 rollup**(旧消息作未压缩叶子,惰性向前建高水位);schema 镜像到 `openAt`(database_service.dart:69-111);补 v3→v4 迁移测试。
+1. **schema v3→v4**:`messages` 加 `seq INTEGER`(backfill by created_at+rowid,best-effort)+ `(session_id, seq)` 索引;新增 `summary_nodes` 表;新增每会话 `tree_version`。**不给旧数据预建 rollup**(旧消息作未压缩叶子,惰性向前建高水位);schema 镜像到 `openAt`(database_service:69-111);补 v3→v4 迁移测试。
 2. **Phase 0 先行**:usage 遥测(解析 `/v1/messages` 的 `message_start`/`message_delta` usage → 新 FFI 回调 → `token_count`)+ seq 列 + 必填 `maxContextTokens` 配置。此阶段无压缩行为变化。
 3. **配置迁移**:首次启动设置对话框增加 `maxContextTokens` 必填项(同 apiKey 引导)。
 4. **回滚**:停用压缩(不建压缩树、直接全量)即回到现行为;树是派生索引,删除 `summary_nodes`/`tree_version` 即回到无压缩(原始 `messages` 仍在)。
@@ -120,7 +120,7 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
 - R1-3 compaction 投影不得发连续 role:user（DeepSeek 未记载 same-role merge）。已修（所有摘要并入一个 role:user 前缀）。
 - R1-4 安全段边界不得落入带 tool_calls 的 assistant。已修 `_alignToSafeBoundary`。**注意**: 仅修 far/near 缝(103)，内部 `_budgetSegments` chunk 未对齐 — 见返工 ④。
 - R1-5 摘要失败不得静默替换上下文为 "(empty summary)"。已修（ModelSummaryProvider 在 done(-1) 抛错，_callModel 回退全量 verbatim）。
-- R1-6 加 v3→v4 迁移测试。已加 schema_migration_test.dart。
+- R1-6 加 v3→v4 迁移测试。已加 schema_migration_test。
 
 ### R2（34 agents）— Round-2 发现
 
@@ -156,7 +156,7 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
 > 目的：独立核对「当前摘要生成/管理实现是否对齐 design D1-D10 + specs」。结论：**没有任何一条被多数判定为真实偏离**（isDeviation 全 False）。判定：MATCHES / DEFERRED=待办`[ ]`（非假完成）/ DEVIATED=真实偏离。
 
 - **D1/2/4（摘要形态/投影[摘要][近段原文][当前]/决策执行分离 buildTree 纯函数 + FakeSummarizer seam）= MATCHES 3/3**。
-  - 摘要 = `role:user` 文本 + 标记 `## 更早上下文(压缩xN,非用户发言)`（summary_provider.dart:35 逐字一致）；无 name:'history' 依赖、不塞 system。
+  - 摘要 = `role:user` 文本 + 标记 `## 更早上下文(压缩xN,非用户发言)`（summary_provider:35 逐字一致）；无 name:'history' 依赖、不塞 system。
   - 决策/执行分离：`buildTree(history, maxContextTokens)` 纯函数（注释明示不调模型），`_summaryProvider.summarize()` 只填已定死叶子内容。
   - 注：design D4 曾写 `buildTree(history, config, proxy_usage)` 与代码不符——返工 ⑤(a) 已裁定为**文档纠偏**（spec 明定 local estimator 触发），代码本来就对，非偏离。
 - **D3（触发预算 = maxContextTokens + 本地确定性估算器）= MATCHES 3/3**。实测 usage 只写 `token_count` 作遥测/校准，不回读驱动触发（对齐 spec）。

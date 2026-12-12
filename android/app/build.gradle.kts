@@ -24,11 +24,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // Flutter's host tests may regenerate this file in the shared workspace.
-    sourceSets.named("main") {
-        java.exclude("io/flutter/plugins/GeneratedPluginRegistrant.java")
-    }
-
     // Opt in with the public CA of a disposable, loopback-only test fixture.
     fun addAcceptanceBuild(type: String, packageSuffix: String, caPath: String) {
         buildTypes.create(type) {

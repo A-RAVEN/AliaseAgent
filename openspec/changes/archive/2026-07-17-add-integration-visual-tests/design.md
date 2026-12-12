@@ -1,6 +1,6 @@
 ## Context
 
-当前 `SidecarBridge` 是 `dart:ffi` 直接调用 C++ DLL 的单例。widget test 无法通过它驱动数据流——没有真实密钥、没有网络、没有 DLL。`add-widget-interaction-tests` 已通过 Fake repo 覆盖到 Repository 层，但消息发送→SSE 回调→状态更新的完整链路仍无法测试。
+当前 `SidecarBridge` 是 `原生接口` 直接调用 C++ DLL 的单例。widget test 无法通过它驱动数据流——没有真实密钥、没有网络、没有 DLL。`add-widget-interaction-tests` 已通过 Fake repo 覆盖到 Repository 层，但消息发送→SSE 回调→状态更新的完整链路仍无法测试。
 
 需要提取 `ISidecar` 接口，创建 `FakeSidecar` 实现，注入到 `ChatScreen`，使 integration test 能控制整个数据流。
 
@@ -24,7 +24,7 @@
 
 ### D1: 接口抽象层次
 
-```dart
+```旧核心
 abstract class ISidecar {
   Future<void> sendMessage({
     required String apiKey,
@@ -48,29 +48,29 @@ abstract class ISidecar {
 
 ### D2: FakeSidecar 事件队列
 
-```dart
+```旧核心
 class FakeSidecar implements ISidecar {
   final List<FakeEvent> _events = [];
   String? _readFileResult;
   String? _listDirResult;
-  
+
   void queueChunk(String text);
   void queueToolCall(String json);
   void queueThinking(String json);
   void queueDone({int code = 0, String? error, String? stopReason});
-  
+
   // Tool execution: set fake results for readFile/listDir
   void stubReadFile(String resultJson);
   void stubListDir(String resultJson);
-  
+
   @override
   Future<void> sendMessage(...) async {
     // 按序回放所有排队事件，调用对应 callback
   }
-  
+
   @override
   String readFile(String path) => _readFileResult ?? '{"ok":true,"content":"fake content"}';
-  
+
   @override
   String listDir(String path) => _listDirResult ?? '{"ok":true,"entries":[]}';
 }
@@ -81,11 +81,11 @@ class FakeSidecar implements ISidecar {
 **选择**: Queue + replay 模式。Test setup 时预设事件序列，`sendMessage()` 被调用时按序回放。
 **替代方案**: Stream controller 模式 → 需要管理背压，对测试过度设计。
 
-### D3: 截图策略（Flutter RepaintBoundary.toImage）
+### D3: 截图策略（旧界面框架 RepaintBoundary.toImage）
 
-使用 Flutter 内置 `RenderRepaintBoundary.toImage()` + `toByteData(format: ImageByteFormat.png)` 直接从 Widget 树渲染截图——纯内存操作，不依赖窗口/桌面/外部截图工具。
+使用 旧界面框架 内置 `RenderRepaintBoundary.toImage()` + `toByteData(format: ImageByteFormat.png)` 直接从 Widget 树渲染截图——纯内存操作，不依赖窗口/桌面/外部截图工具。
 
-```dart
+```旧核心
 Future<void> captureWidgetAsPng(GlobalKey key, String path) async {
   final boundary = key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
   final image = await boundary!.toImage(pixelRatio: 1.0);
@@ -96,8 +96,8 @@ Future<void> captureWidgetAsPng(GlobalKey key, String path) async {
 
 Integration test 中：外层包 `RepaintBoundary(key: _screenshotKey)` → 渲染完成后调 `captureWidgetAsPng` → PNG 存入 `test/smoke/output/`。
 
-**选择**: Flutter 内置 API。零外部依赖，所有平台可用，不受桌面环境影响。
-**替代方案**: PowerShell `CopyFromScreen` — 截全屏含桌面其他窗口，像素 diff 不可靠；从 Dart `Process.run('bash')` 调用需要 Git Bash 在 PATH，不可移植。
+**选择**: 旧界面框架 内置 API。零外部依赖，所有平台可用，不受桌面环境影响。
+**替代方案**: PowerShell `CopyFromScreen` — 截全屏含桌面其他窗口，像素 diff 不可靠；从 旧核心 `Process.run('bash')` 调用需要 Git Bash 在 PATH，不可移植。
 
 ### D4: Baseline 机制
 

@@ -46,7 +46,7 @@
 
 ### Requirement: 技能目录注入系统提示词
 
-系统 SHALL 在每轮请求的系统提示词里注入一段技能目录（拼接位置在 `guard.inject()` 动态段之后，装配点见 `lib/services/agent.dart` 系统提示词拼装处）：每个**生效**技能一行 `- <name>: <description>`，按 `name` 字典序排列，并附一句使用说明（提示模型先 `load_skill(skill)` 再遵循其指令）。注入不受模板工具清单影响（用户拍板原文「技能对所有 Agent 模板全量生效、无逐模板开关」，`TODO.md:162`）。没有任何生效技能时 SHALL NOT 注入目录清单（不留空悬句子、不出现 "Available skills" 标题），但 SHALL 注入一段**创建技能简则**（2026-11-08 用户拍板追加，原话「至少该给个简单说明，告诉ai怎么写一个技能」）：静态固定文本，写明技能目录位置、技能名规则（目录名即技能名）、`SKILL.md` frontmatter 字段规则（`name` / `description` 必填，`compatibility` 选填、若提供则 1–500 字符，三者长度上限 64 / 1024 / 500）、写好下一条消息生效；有生效技能时简则 SHALL 随目录清单同段注入。简则内容 SHALL 与元数据校验规则一致（不一致即缺陷）。`description` SHALL NOT 由本应用再做截断或改写（超长在校验处已挡）。目录段与 `load_skill` 工具定义 SHALL 同开同关：注入目录的那一轮，其 `tools` 数组 SHALL 含 `load_skill` 定义。目录段的 token SHALL 计入既有 `fixedOverheadTokens` 估算（现状对整段系统提示词的估算即覆盖，用例 SHALL 断言注入前后估算差与目录段文本一致增长）。
+系统 SHALL 在每轮请求的系统提示词里注入一段技能目录（拼接位置在 `guard.inject()` 动态段之后，装配点见 `lib/services/agent` 系统提示词拼装处）：每个**生效**技能一行 `- <name>: <description>`，按 `name` 字典序排列，并附一句使用说明（提示模型先 `load_skill(skill)` 再遵循其指令）。注入不受模板工具清单影响（用户拍板原文「技能对所有 Agent 模板全量生效、无逐模板开关」，`TODO.md:162`）。没有任何生效技能时 SHALL NOT 注入目录清单（不留空悬句子、不出现 "Available skills" 标题），但 SHALL 注入一段**创建技能简则**（2026-11-08 用户拍板追加，原话「至少该给个简单说明，告诉ai怎么写一个技能」）：静态固定文本，写明技能目录位置、技能名规则（目录名即技能名）、`SKILL.md` frontmatter 字段规则（`name` / `description` 必填，`compatibility` 选填、若提供则 1–500 字符，三者长度上限 64 / 1024 / 500）、写好下一条消息生效；有生效技能时简则 SHALL 随目录清单同段注入。简则内容 SHALL 与元数据校验规则一致（不一致即缺陷）。`description` SHALL NOT 由本应用再做截断或改写（超长在校验处已挡）。目录段与 `load_skill` 工具定义 SHALL 同开同关：注入目录的那一轮，其 `tools` 数组 SHALL 含 `load_skill` 定义。目录段的 token SHALL 计入既有 `fixedOverheadTokens` 估算（现状对整段系统提示词的估算即覆盖，用例 SHALL 断言注入前后估算差与目录段文本一致增长）。
 
 #### Scenario: 没有技能也给出写作简则
 - **WHEN** 生效技能集合为空（用户从未创建技能目录，或目录里没有通过校验的技能）
@@ -58,7 +58,7 @@
 
 ### Requirement: load_skill 无条件交付工具
 
-系统 SHALL 新增工具 `load_skill`，交付形态为**每轮装配时无条件附加进请求的 `tools` 数组**：不进 `ToolCatalog.kBaseToolNames`（11 项不变）、不进模板勾选清单、不改动任何用户配置——「全量生效、无逐模板开关」（`TODO.md:162`）由此实现，「既有模板选择不被覆盖」规则（`agent-template-management`）因配置零改动而不触发。执行分组上 `load_skill` SHALL NOT 进入只读并发集合 `kReadOnlyToolNames`（不在名单中的名字自动逐个段执行，落安全侧，见 `tool_group_planner.dart` 既有规则）。请求形态 SHALL 为 `{"skill": "<技能名>", "file": "<可选相对路径>", "preview_chars": <配置值>}`，`preview_chars` 由 Dart 读 `spill.preview_chars` 随请求透传（与 `web_fetch` 同形），C++ 缺省兜底用 `spill::kDefaultPreviewChars`。执行落点 SHALL 在 C++ sidecar（`sidecar_api` 导出、经 `context_api` 绑定当前上下文——`web_fetch` 同形），文件读取、frontmatter 切除与交付形状 SHALL 复用共享实现 `spill::shape_stream`（该形状的全部不变量与"信封带量、写盘失败可见"条款对 `load_skill` 同样成立，见 `tool-output-spill` 能力）。落盘 tag SHALL 为 `skill`，文件名形如 `<6 位序号>-skill.txt`，序号在同一上下文内与 `stdout`/`content` 共表自增。**生效技能集合（Dart 校验产物）是加载的把关门**：Dart 派发 `load_skill` 前 SHALL 核对技能名在生效集合内，不在（含"目录存在但校验失败"）即返回 `ok:false` 带原因，SHALL NOT 把校验失败技能的内容交给模型；C++ 侧字符集与路径校验保留为直连 FFI 的第二道闸。
+系统 SHALL 新增工具 `load_skill`，交付形态为**每轮装配时无条件附加进请求的 `tools` 数组**：不进 `ToolCatalog.kBaseToolNames`（11 项不变）、不进模板勾选清单、不改动任何用户配置——「全量生效、无逐模板开关」（`TODO.md:162`）由此实现，「既有模板选择不被覆盖」规则（`agent-template-management`）因配置零改动而不触发。执行分组上 `load_skill` SHALL NOT 进入只读并发集合 `kReadOnlyToolNames`（不在名单中的名字自动逐个段执行，落安全侧，见 `tool_group_planner` 既有规则）。请求形态 SHALL 为 `{"skill": "<技能名>", "file": "<可选相对路径>", "preview_chars": <配置值>}`，`preview_chars` 由 旧核心 读 `spill.preview_chars` 随请求透传（与 `web_fetch` 同形），C++ 缺省兜底用 `spill::kDefaultPreviewChars`。执行落点 SHALL 在 C++ sidecar（`sidecar_api` 导出、经 `context_api` 绑定当前上下文——`web_fetch` 同形），文件读取、frontmatter 切除与交付形状 SHALL 复用共享实现 `spill::shape_stream`（该形状的全部不变量与"信封带量、写盘失败可见"条款对 `load_skill` 同样成立，见 `tool-output-spill` 能力）。落盘 tag SHALL 为 `skill`，文件名形如 `<6 位序号>-skill.txt`，序号在同一上下文内与 `stdout`/`content` 共表自增。**生效技能集合（旧核心 校验产物）是加载的把关门**：旧核心 派发 `load_skill` 前 SHALL 核对技能名在生效集合内，不在（含"目录存在但校验失败"）即返回 `ok:false` 带原因，SHALL NOT 把校验失败技能的内容交给模型；C++ 侧字符集与路径校验保留为直连 FFI 的第二道闸。
 
 #### Scenario: 加载正文
 - **WHEN** 模型调用 `load_skill` 且 `skill` 指向一个合法已生效技能、不带 `file`
@@ -74,11 +74,11 @@
 
 #### Scenario: 校验失败的技能加载被挡
 - **WHEN** 磁盘上存在目录 `broken-skill/` 且其 `SKILL.md` 校验失败（如 `name` 超长），模型调用 `load_skill(skill: "broken-skill")`
-- **THEN** Dart 生效集合拦截，返回 `ok:false` 且原因指明"校验失败"（可引用启动时的失败提示），该技能正文 SHALL NOT 进入模型上下文
+- **THEN** 旧核心 生效集合拦截，返回 `ok:false` 且原因指明"校验失败"（可引用启动时的失败提示），该技能正文 SHALL NOT 进入模型上下文
 
 ### Requirement: 技能路径的双侧防护
 
-`load_skill` 的参数校验 SHALL 两道独立把关：`skill` 名在 C++ 侧 SHALL 先按规范字符集校验（`Docs/AgentSkillsDoc.md` 第一节 `name` 字段规则），不合规直接 `ok:false`（不触文件系统）；`file` 参数 SHALL 与技能目录拼接后**平台规范化**（Windows `GetFullPathName`，与 `read_spill` 引用同款规则），规范化结果 SHALL 仍位于该技能目录（规范化后的前缀比较）之内，`..`、绝对路径、盘符改写一律拒。YAML 切除规则（首行恰 `---`、切到下一独立 `---` 行）SHALL 在 Dart 校验侧与 C++ 加载侧行为一致，SHALL 用同一组边角夹具互验（首行不是 `---`、值内含引号冒号、正文中出现独立 `---` 行）。规范「File references」段的 `Keep file references one level deep from SKILL.md.` 是面向技能作者的祈使句，SHALL NOT 被本项目实现为客户端路径深度校验规则（裁剪决策见 `Docs/AgentSkillsDoc.md` 第三节）。
+`load_skill` 的参数校验 SHALL 两道独立把关：`skill` 名在 C++ 侧 SHALL 先按规范字符集校验（`Docs/AgentSkillsDoc.md` 第一节 `name` 字段规则），不合规直接 `ok:false`（不触文件系统）；`file` 参数 SHALL 与技能目录拼接后**平台规范化**（Windows `GetFullPathName`，与 `read_spill` 引用同款规则），规范化结果 SHALL 仍位于该技能目录（规范化后的前缀比较）之内，`..`、绝对路径、盘符改写一律拒。YAML 切除规则（首行恰 `---`、切到下一独立 `---` 行）SHALL 在 旧核心 校验侧与 C++ 加载侧行为一致，SHALL 用同一组边角夹具互验（首行不是 `---`、值内含引号冒号、正文中出现独立 `---` 行）。规范「File references」段的 `Keep file references one level deep from SKILL.md.` 是面向技能作者的祈使句，SHALL NOT 被本项目实现为客户端路径深度校验规则（裁剪决策见 `Docs/AgentSkillsDoc.md` 第三节）。
 
 #### Scenario: 穿越路径被拒
 - **WHEN** 模型调用 `load_skill` 带 `file: "../../config.json"`
@@ -89,8 +89,8 @@
 - **THEN** 返回 `ok:false`，校验在字符集关卡即拒
 
 #### Scenario: 两侧切除行为互验
-- **WHEN** 对同一份边角夹具（正文中含独立 `---` 行的技能）分别跑 Dart 校验侧与 C++ 加载侧测试
-- **THEN** 两侧认定的 frontmatter 边界 SHALL 一致（C++ 返回正文 SHALL 等于 Dart 侧解析后的同一区间）
+- **WHEN** 对同一份边角夹具（正文中含独立 `---` 行的技能）分别跑 旧核心 校验侧与 C++ 加载侧测试
+- **THEN** 两侧认定的 frontmatter 边界 SHALL 一致（C++ 返回正文 SHALL 等于 业务进程侧解析后的同一区间）
 
 ### Requirement: 技能对子 agent 自动可用
 

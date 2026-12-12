@@ -46,12 +46,12 @@
 
 **产品代码**
 
-- `lib/main.dart`：新增压缩状态并由 `ChatScreenState` 单点持有；在"发送前压缩"和"后台压缩"两条路径的起止边界置位 / 清除（清除那一处必须触发界面重画）；把状态传给两个视图；暴露只读 getter 供测试读取。发送前再加一道分叉：占模型总上下文的比例超过等待阈值时走现在的路径（生成摘要并等待），不到时走"只取已落盘摘要拼投影"的路径（**一次摘要调用都不发**）。
-- `lib/ui/chat_area.dart`：在输入框上方渲染这条提示。
-- `lib/ui/context_view.dart`：在这一屏顶部渲染这条提示。
+- `lib/main`：新增压缩状态并由 `ChatScreenState` 单点持有；在"发送前压缩"和"后台压缩"两条路径的起止边界置位 / 清除（清除那一处必须触发界面重画）；把状态传给两个视图；暴露只读 getter 供测试读取。发送前再加一道分叉：占模型总上下文的比例超过等待阈值时走现在的路径（生成摘要并等待），不到时走"只取已落盘摘要拼投影"的路径（**一次摘要调用都不发**）。
+- `lib/ui/chat_area`：在输入框上方渲染这条提示。
+- `lib/ui/context_view`：在这一屏顶部渲染这条提示。
 - 新增一个状态模型与一个共用的小组件 —— 两个视图共用同一份实现，避免两处各写一遍、日后改一处漏一处。
-- `lib/models/agent_type_config.dart`：新增 `compaction_wait_threshold_percent` 的解析与校验（缺省 75；非法值按缺省并在日志里说明，与既有 `compaction_threshold_percent` 同一套规则）。
-- `lib/services/compaction/compaction_plan.dart`：新增"这一趟不压就发的话占多少"的唯一计算点（纯函数、确定性、不发任何模型调用）与"是否超过等待阈值"的判定。
+- `lib/models/agent_type_config`：新增 `compaction_wait_threshold_percent` 的解析与校验（缺省 75；非法值按缺省并在日志里说明，与既有 `compaction_threshold_percent` 同一套规则）。
+- `lib/services/compaction/compaction_plan`：新增"这一趟不压就发的话占多少"的唯一计算点（纯函数、确定性、不发任何模型调用）与"是否超过等待阈值"的判定。
 
 **测试**
 

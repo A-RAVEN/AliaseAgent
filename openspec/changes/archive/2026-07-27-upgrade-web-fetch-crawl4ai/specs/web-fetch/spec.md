@@ -39,7 +39,7 @@ The system SHALL validate the target URL's resolved IP address(es) against the e
 - **THEN** the C++ sidecar SHALL check the resolved IP `127.0.0.1` against the blocklist, detect it is in `127.0.0.0/8`, and reject the request
 
 #### Scenario: Public IP allowed
-- **WHEN** `web_fetch` is called with `https://docs.flutter.dev/get-started`
+- **WHEN** `web_fetch` is called with `https://docs.旧界面框架.dev/get-started`
 - **THEN** all resolved IPs pass the blocklist check and the subprocess is spawned normally
 
 #### Scenario: file:// scheme blocked

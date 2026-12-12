@@ -2,7 +2,7 @@
 
 ## 模型调用范围
 
-全量核对生产 Dart 源码中的 `.sendMessage(` 调用点。内置原生网关的三个入口分别是 `Agent` 的主模型循环、`ModelSeamSelector` 的选段，以及 `ModelSummaryProvider` 的 L1/L2 共用摘要发送路径。群主路由由 `GroupService` 通过群主实例的 `Agent.send` 发起，路由轮及其工具续轮进入相同的主模型预算检查。`group_router.dart` 定义路由指令、控制工具、校验和归因记录。`external/group_route_bridge.dart` 与外部 Codex 的反应循环属于外部协议路径。
+全量核对生产 原核心源码中的 `.sendMessage(` 调用点。内置原生网关的三个入口分别是 `Agent` 的主模型循环、`ModelSeamSelector` 的选段，以及 `ModelSummaryProvider` 的 L1/L2 共用摘要发送路径。群主路由由 `GroupService` 通过群主实例的 `Agent.send` 发起，路由轮及其工具续轮进入相同的主模型预算检查。`group_router` 定义路由指令、控制工具、校验和归因记录。`external/group_route_bridge` 与外部 Codex 的反应循环属于外部协议路径。
 
 ## 辅助请求边界
 
@@ -30,10 +30,10 @@ L1 分批的模拟供应商用量为两次输入 150、160，输出 8、9。三�
 通过 23 项，静态分析无问题。
 
 ~~~
-flutter test test/unit/model_summary_provider_test.dart `
-  test/unit/model_summary_provider_group_test.dart test/unit/seam_selector_test.dart --reporter expanded
-dart analyze lib/services/compaction/model_summary_provider.dart lib/services/compaction/summary_provider.dart `
-  lib/services/compaction/seam_selector.dart test/unit/model_summary_provider_test.dart test/unit/seam_selector_test.dart
+历史窗口测试 test/unit/model_summary_provider_test `
+  test/unit/model_summary_provider_group_test test/unit/seam_selector_test --reporter expanded
+旧核心 analyze lib/services/compaction/model_summary_provider lib/services/compaction/summary_provider `
+  lib/services/compaction/seam_selector test/unit/model_summary_provider_test test/unit/seam_selector_test
 ~~~
 
 ### 已迁移的历史集成回归
@@ -41,9 +41,9 @@ dart analyze lib/services/compaction/model_summary_provider.dart lib/services/co
 通过 31 项，覆盖取小者、L2 最旧优先省略、群成员隐私与逐视图持久化、前后台抢占、Agent 运行和删除顺序。
 
 ~~~
-flutter test test/integration/compaction_no_drop_test.dart test/integration/group_compaction_test.dart `
-  test/integration/group_privacy_test.dart test/integration/summary_integrity_test.dart `
-  test/integration/agent_runtime_test.dart test/integration/delete_session_round_test.dart --reporter expanded
+历史窗口测试 test/integration/compaction_no_drop_test test/integration/group_compaction_test `
+  test/integration/group_privacy_test test/integration/summary_integrity_test `
+  test/integration/agent_runtime_test test/integration/delete_session_round_test --reporter expanded
 ~~~
 
 ### 扩展历史回归
@@ -51,13 +51,13 @@ flutter test test/integration/compaction_no_drop_test.dart test/integration/grou
 通过 181 项。群压缩投影继续验证原始 seq 锚点及成员隔离。工具过滤中两个 1,000 token 窗口的用例在 Agent 创建阶段验证未知工具，原夹具及断言保留。
 
 ~~~
-flutter test test/integration/group_compaction_projection_test.dart test/integration/agent_tool_filter_test.dart `
-  test/integration/compaction_fixture_test.dart test/integration/compaction_member_scope_test.dart `
-  test/integration/summary_node_member_scope_test.dart test/integration/summary_node_repository_test.dart `
-  test/integration/group_reaction_scheduling_test.dart test/integration/group_reaction_rpc_test.dart `
-  test/unit/compaction_engine_test.dart test/unit/compaction_take_smaller_test.dart `
-  test/unit/compaction_status_test.dart test/unit/group_router_test.dart test/unit/group_reaction_test.dart `
-  test/unit/summary_reference_test.dart test/unit/summary_reference_scope_test.dart test/unit/summary_handle_test.dart `
+历史窗口测试 test/integration/group_compaction_projection_test test/integration/agent_tool_filter_test `
+  test/integration/compaction_fixture_test test/integration/compaction_member_scope_test `
+  test/integration/summary_node_member_scope_test test/integration/summary_node_repository_test `
+  test/integration/group_reaction_scheduling_test test/integration/group_reaction_rpc_test `
+  test/unit/compaction_engine_test test/unit/compaction_take_smaller_test `
+  test/unit/compaction_status_test test/unit/group_router_test test/unit/group_reaction_test `
+  test/unit/summary_reference_test test/unit/summary_reference_scope_test test/unit/summary_handle_test `
   --reporter expanded
 ~~~
 
@@ -74,10 +74,10 @@ flutter test test/integration/group_compaction_projection_test.dart test/integra
 | 8,192 | 5,551 | 273 | 15 | 5,839 | 1,743 | 0 |
 
 ~~~
-flutter test test/unit/model_summary_provider_test.dart test/unit/model_summary_provider_group_test.dart `
-  test/unit/seam_selector_test.dart test/unit/request_budget_test.dart test/unit/resolved_agent_config_test.dart `
-  test/integration/compaction_request_budget_test.dart test/integration/request_budget_http_test.dart `
-  test/integration/agent_runtime_real_bridge_test.dart test/integration/image_request_test.dart --reporter expanded
+历史窗口测试 test/unit/model_summary_provider_test test/unit/model_summary_provider_group_test `
+  test/unit/seam_selector_test test/unit/request_budget_test test/unit/resolved_agent_config_test `
+  test/integration/compaction_request_budget_test test/integration/request_budget_http_test `
+  test/integration/agent_runtime_real_bridge_test test/integration/image_request_test --reporter expanded
 ~~~
 
 ### 后台折叠与界面抢占
@@ -85,7 +85,7 @@ flutter test test/unit/model_summary_provider_test.dart test/unit/model_summary_
 后台折叠 7 项与请求预算单测 5 项通过。窗口调至 10,000，折叠比例调至 5%，保留原来的 500 token 批次门槛。两例并发和切换会话用例使用 22% 等待比例。抢占夹具的首轮完整输入为 2,176，低于 W = 2,200，直接发送。空闲时产生第 1 次摘要调用，随后用户轮超过 W 并抢占后台任务，产生第 2 次摘要调用。后台收尾后用户轮提示仍在，用户轮完成后提示消失，发送预算为 I = 652、R = 4,096。
 
 ~~~
-flutter test test/integration/background_fold_test.dart test/unit/request_budget_test.dart --reporter expanded
+历史窗口测试 test/integration/background_fold_test test/unit/request_budget_test --reporter expanded
 ~~~
 
 ### 折叠成本与上下文视图
@@ -93,8 +93,8 @@ flutter test test/integration/background_fold_test.dart test/unit/request_budget
 通过 9 项。成本夹具与真实上下文视图使用 C = 5,000、T = 50，保留原有分批门槛。成本夹具实际发送折叠投影，I = 844、R = 4,096。折叠处理 696 token，摘要调用共输出 552 token，原用例的每次请求节省量估算为 144 token，在 8 次内收回折叠输入成本。真实上下文视图的折叠轮为 I = 755，快照与出站消息逐项一致。三层环沿用 C = 8,000，实际请求 I = 3,004，原文、L1 和 L2 占用均非零。模板改小用例以 C = 8,000 验证新实例和新快照使用新窗口，存活实例及其快照继续使用 C = 200,000。
 
 ~~~
-flutter test test/integration/cost_discipline_test.dart test/widget/context_view_test.dart `
-  test/integration/ring_three_tiers_test.dart test/widget/context_ring_agent_config_test.dart --reporter expanded
+历史窗口测试 test/integration/cost_discipline_test test/widget/context_view_test `
+  test/integration/ring_three_tiers_test test/widget/context_ring_agent_config_test --reporter expanded
 ~~~
 
 ### 容量恢复耗尽及 RPC 回执
@@ -110,8 +110,8 @@ flutter test test/integration/cost_discipline_test.dart test/widget/context_view
 L2 夹具用内存摘要提供器生成两级节点。供应商拒绝用例使用实际 L1 请求构造与预算逻辑，经测试 Sidecar 模拟供应商失败。表中三组主候选 R 的来源均为 `explicitLimit`。
 
 ~~~
-flutter test test/integration/request_budget_failure_test.dart test/integration/compaction_no_drop_test.dart `
-  test/integration/send_receipt_rpc_test.dart --reporter expanded
+历史窗口测试 test/integration/request_budget_failure_test test/integration/compaction_no_drop_test `
+  test/integration/send_receipt_rpc_test --reporter expanded
 ~~~
 
 ### 候选选择边界
@@ -124,23 +124,23 @@ flutter test test/integration/request_budget_failure_test.dart test/integration/
 | 原候选过软门槛且满足硬预算，折叠后超窗 | 折叠候选为 5,913 | 5,904 | W = 5,000，已生成 L1 且无可省略 L2，最终发送原有合规候选一次 |
 
 ~~~
-flutter test test/integration/request_budget_candidate_test.dart `
-  test/integration/compaction_request_budget_test.dart --reporter expanded
+历史窗口测试 test/integration/request_budget_candidate_test `
+  test/integration/compaction_request_budget_test --reporter expanded
 ~~~
 
 ## 最终核对
 
-当前工作树中，按下方范围一次运行 34 个测试文件，260 项通过。原生 HTTP 客户端与 SSE 解析另跑 50 项，222 个断言通过。变更的 Dart 生产入口静态分析通过，OpenSpec 严格校验通过。真实模型与 Windows 窗口验收见 [续做质量对照](live-quality-acceptance.md)。
+当前工作树中，按下方范围一次运行 34 个测试文件，260 项通过。原生 HTTP 客户端与 SSE 解析另跑 50 项，222 个断言通过。变更的 旧核心 生产入口静态分析通过，OpenSpec 严格校验通过。真实模型与 Windows 窗口验收见 [续做质量对照](live-quality-acceptance.md)。
 
 ```powershell
 $scope = @(rg --files test/unit test/integration test/widget | Where-Object {
-  $_ -match '(?:compact|summary|request_budget|context_estimator|context_view_test|context_ring_agent_config|cost_discipline|background_fold|image_request|resolved_agent_config|agent_reaction_round|send_receipt_rpc|seam_selector)' -and $_ -match '_test\.dart$'
+  $_ -match '(?:compact|summary|request_budget|context_estimator|context_view_test|context_ring_agent_config|cost_discipline|background_fold|image_request|resolved_agent_config|agent_reaction_round|send_receipt_rpc|seam_selector)' -and $_ -match '_test\$'
 })
-flutter test --no-pub --reporter expanded @scope
+历史窗口测试 --no-pub --reporter expanded @scope
 & sidecar/build/windows/Debug/sidecar_tests.exe '[http_client],[sse_parser]'
 openspec validate fix-compaction-request-budget --strict
 ```
 
 预算会计入应用追加的图片说明，以及将多个子摘要拼为 L2 时使用的分隔符。新摘要记录了是否已计入图片说明。旧记录缺少来源标记，旧成本与完整正文估算恰好相同时，回放沿用该估算。
 
-开发过程中还执行了一轮全仓 Flutter 测试，1,891 项通过、10 项跳过、28 项失败。这轮运行跨越了夹具迁移，不能作为最终树的全仓通过记录。后台折叠、成本回收和摘要单测在最终专项中复跑通过。浏览器点击耗时及外部进程相关的筛选用例串行复跑 11 项通过。移动配对回执用例单独复跑通过，在并发套件中曾读到空的群步骤列表。思考流会话切换两例和子 Agent 空回复一例在当前树与独立 HEAD `889888925` 上得到相同的失败断言。全仓首轮还报告了数据库迁移版本、Provider 类型、其他活跃提案及用户文档等守卫失败。
+开发过程中还执行了一轮全仓 旧界面框架 测试，1,891 项通过、10 项跳过、28 项失败。这轮运行跨越了夹具迁移，不能作为最终树的全仓通过记录。后台折叠、成本回收和摘要单测在最终专项中复跑通过。浏览器点击耗时及外部进程相关的筛选用例串行复跑 11 项通过。移动配对回执用例单独复跑通过，在并发套件中曾读到空的群步骤列表。思考流会话切换两例和子 Agent 空回复一例在当前树与独立 HEAD `889888925` 上得到相同的失败断言。全仓首轮还报告了数据库迁移版本、Provider 类型、其他活跃提案及用户文档等守卫失败。

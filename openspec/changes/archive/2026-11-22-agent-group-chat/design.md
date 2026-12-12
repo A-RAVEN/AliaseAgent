@@ -3,7 +3,7 @@
 群聊的主线是「**单一共享原文 + 逐成员视图投影**」。写这个设计之前先核过下列现状事实（全部来自仓库现有代码与本地文档，不靠记忆）：
 
 **会话与恢复路径（「会话 = 一个 Agent」的三条现状出口）**
-- Flutter 启动恢复：`main.dart` 的 `_loadSessions()` 对列表里**每个**会话调 `_ensureAgentFor(s)`，后者直接 `_agentFactory.ensure(session, callbacks: ...)`。
+- 旧界面框架 启动恢复：`main` 的 `_loadSessions()` 对列表里**每个**会话调 `_ensureAgentFor(s)`，后者直接 `_agentFactory.ensure(session, callbacks: ...)`。
 - 无头核心：`_handleAgentSend` 直接 `factory.ensure(session, ...)`；`_handleSessionSwitchTemplate` 直接 `sessionController.switchTemplate(...)`。`serializeSession` 只输出 `id/title/agentType/parentSessionId/createdAt/updatedAt`，**没有 kind**。
 - `agent.cancel` 按 `agents.lookup(sessionId)` 找实例；组会话的 sessionId 不会命中成员实例，会返回 `cancelled:false` +「该会话没有运行中的 Agent 实例」这种**假原因**。
 - `Agent.restore()` 用 `messageRepo.queryBySession(sessionId)` 把整条会话历史全量载入 `Agent._history` 并常驻；`Agent._buildApiMessages` 把每条 `Message` 行拼成 `apiMessages`（thinking 回放、`tool_calls` → `tool_use`、紧随其后的**合成 user(tool_result)**）。
@@ -11,7 +11,7 @@
 - `AgentFactory.create(child: ChildRunOptions(...))` 已提供两条 seam：`systemPromptSuffix`（先例 `kSubagentRolePrompt`）与 `ensureContext(defaultWorkspace: child.workspace)`；`subagent_runner` 用 `_sidecar.getWorkspace(parent.sessionId)` 只读读父上下文工作区。
 
 **覆盖层相关的现状口径**
-- `kAgentTemplateEffectiveNote` 原文：「只有推理强度从下一条消息起对运行中对话生效，其余字段对新会话生效。」（`agent.dart` 的 `_resolveRoundThinking` 只重解析 thinking；窗口/工具/模型/系统提示词仍读冻结的 `config`。）
+- `kAgentTemplateEffectiveNote` 原文：「只有推理强度从下一条消息起对运行中对话生效，其余字段对新会话生效。」（`agent` 的 `_resolveRoundThinking` 只重解析 thinking；窗口/工具/模型/系统提示词仍读冻结的 `config`。）
 - 模板编辑器 `AgentTemplateController.validate`：思考强度空串接受（表示关闭），**非白名单字符串可归因拒绝**并列出合法档位。
 - `AgentConfigResolver.resolveThinking`：`explicitEffort != null` 时按白名单判（非白名单 → `disabled`）；`null` 才走目录推导。所以「字段缺席」与「显式空串」在语义上必须分开表达。
 
@@ -26,7 +26,7 @@
 - `Docs/DeepSeekAPIDoc.md`：已抓取的字段明细只有 System message 变体，User/Assistant/Tool 变体**未抓取到**；该页**未记载** `messages` 可用 `name`，也**未记载**相邻同角色轮会合并。因此"DeepSeek 兼容端点也支持 name / 也会合并"都**没有本地文档依据**，不能当事实写进规范。
 
 **界面与线协议**
-- web 侧已有 `RealContextView.tsx`（吃 `context.snapshot` 的 system/messages/tools）与 `ContextRing.tsx`（吃 `breakdown`）；`event_serialization.dart` 的 `serializeMessage` / `serializeContextSnapshot` 是唯一线上形状。
+- web 侧已有 `RealContextView.tsx`（吃 `context.snapshot` 的 system/messages/tools）与 `ContextRing.tsx`（吃 `breakdown`）；`event_serialization` 的 `serializeMessage` / `serializeContextSnapshot` 是唯一线上形状。
 - `kCoreRpcMethodNames` 是 RPC 清单唯一来源。读它的守卫**强度要如实说**：核心启动时注册表与实现一致（漏注册抛 `StateError`）；`web_core_rpc_test` / `web_management_rpc_test` 断言 `rpcMethods == kCoreRpcMethodNames`；两个文档守卫（`web_core_docs_test` / `web_management_docs_test`）只做**整份文档的子串包含**（整行从宽，不是"逐行表格解析"）。所以新增方法必须同时改两份文档，否则红。
 
 **约束**（来自 `CLAUDE.md` / `TODO.md`）
@@ -48,7 +48,7 @@
 
 **Non-Goals:**
 - 成员轮转、主持人、自由抢话、并行成员发言（调度只做「用户点名一个 + 组级单运行门」）。
-- Flutter 侧组界面（Flutter 列表可见组会话，打开显示占位；组视图只做 web）。
+- 旧界面框架 侧组界面（旧界面框架 列表可见组会话，打开显示占位；组视图只做 web）。
 - 覆盖层开放 `model` / `maxContextTokens` / provider / 系统提示词替换（只做收紧与追加）。
 - 覆盖层对运行中实例的工具/提示词做逐轮热替换（v1 明确创建/恢复时生效，编辑走实例重建）。
 - 改变 `spawn_subagent` 的一次性子运行语义（群成员不是子运行；`subagent-tool` 需求不动）。
@@ -180,7 +180,7 @@
 - 组视图 = 公开时间线 + 成员私有分栏（切换/并排，含「已移除」栏）+ 每成员真实上下文视图（`RealContextView` + `group.view`）+ 每成员占用环（`ContextRing` + `ringSegments`，分母是**该成员自己的窗口**）。
 - 操作面：建组、加成员、编辑覆盖层、选发言人并发送（`group.send.speaker`）。成员管理复用既有 web 管理页形态，不新造第二套管理界面。
 - **验收以 payload 为判据**：e2e 断言 `group.send` 的 `params.speaker`、事件里的 `groupId`/`memberId` 落到哪个分栏；DOM 选中值只作辅助（`layout.mjs` 的 DOM 回退教训：页面状态对不代表参数对）。
-- Flutter：组会话在会话列表可见，打开显示「请在 web 组视图打开」占位。
+- 旧界面框架：组会话在会话列表可见，打开显示「请在 web 组视图打开」占位。
 
 ### D12 隐私不变量：结构保证 + 输入通道验收
 
@@ -191,7 +191,7 @@
 
 ### D13 明确不修改的既有能力（读过主 spec 原文后的裁定）
 
-- `real-context-view`：锚点是 Flutter 的 `ChatScreenState.contextSnapshot`（「expose it as a readable getter `ChatScreenState.contextSnapshot`」）；本期群视图只做 web。故不改。
+- `real-context-view`：锚点是 旧界面框架 的 `ChatScreenState.contextSnapshot`（「expose it as a readable getter `ChatScreenState.contextSnapshot`」）；本期群视图只做 web。故不改。
 - `context-occupancy-ring`：原文口径是「产生本次 `ContextSnapshot` 的 Agent 的实例生效窗口」，天然逐实例；每成员环只是同一口径的重复应用。故不改。
 - `subagent-tool`：spawn 保持一次性子运行，群成员不是子运行。故不改。
 - `agent-template-management`：模板仍是预设，覆盖层是外加一层。故不改。
@@ -210,15 +210,15 @@
 
 ### D15 文档同步（守卫强度如实写）
 
-- 新建 `Docs/user-guide/group-chat.md` + `README.md` 功能索引一行。已知限制写明：看不到他人私有过程、成员看不到彼此工具证据、调度只支持点名、**重启后成员真实上下文视图为空**、组会话在 Flutter 只有占位。
+- 新建 `Docs/user-guide/group-chat.md` + `README.md` 功能索引一行。已知限制写明：看不到他人私有过程、成员看不到彼此工具证据、调度只支持点名、**重启后成员真实上下文视图为空**、组会话在 旧界面框架 只有占位。
 - `configuration.md` 补「成员/会话覆盖层」：三字段（`toolsSubset` / `systemPromptAppend` / `thinkingEffort`）、空值三态、生效时机（创建/恢复 + 思考强度热更新 + 编辑重建）、并明确它们**不是** `config.json` 键（存在成员/会话行的 `overrides_json` 里）。
 - `web-core-shim.md` 与 `web-management.md` 的 RPC 表各补 8 个群聊方法（两个守卫都是**整份文档子串包含**，不解析表格，漏写即红）。
-- 文档守卫（新增 `test/unit/group_docs_test.dart`）：**解析 RPC 表的行**（不是"文档任意处出现即可"）；覆盖层字段名从代码常量取；`author` / `visibility` / `public` 登记进 `user_docs_test._otherCodeNames` 时指向**真实解析符号所在文件**（`Message.toRow` / `fromRow` 的列名），不是随手写个文件路径。
+- 文档守卫（新增 `test/unit/group_docs_test`）：**解析 RPC 表的行**（不是"文档任意处出现即可"）；覆盖层字段名从代码常量取；`author` / `visibility` / `public` 登记进 `user_docs_test._otherCodeNames` 时指向**真实解析符号所在文件**（`Message.toRow` / `fromRow` 的列名），不是随手写个文件路径。
 
 ### D16 kind 分派守卫（堵第二条出口）
 
-组会话出现在顶层列表 ⇒ 三条现状入口都会把它当单会话：`main.dart._loadSessions` 对每个会话 `_ensureAgentFor`、`_handleAgentSend` 直接 `factory.ensure`、`_handleSessionSwitchTemplate` 直接切模板。一旦命中，`Agent.restore()` 会把组原文（含他人 private 行）全量载入并喂模型 —— 这就在投影之外开了第二个出口。
-做法：`Session.kind` + 三处守卫。启动恢复与列表渲染保留组会话（可见），但**不建实例**；`agent.send` 对组会话返回可归因错误（指明走群聊 RPC）；`session.switchTemplate` 对组会话拒绝；Flutter 打开组会话显示「请在 web 组视图打开」占位。`serializeSession` 加 `kind`，`session.list` 消费者据此分流。
+组会话出现在顶层列表 ⇒ 三条现状入口都会把它当单会话：`main._loadSessions` 对每个会话 `_ensureAgentFor`、`_handleAgentSend` 直接 `factory.ensure`、`_handleSessionSwitchTemplate` 直接切模板。一旦命中，`Agent.restore()` 会把组原文（含他人 private 行）全量载入并喂模型 —— 这就在投影之外开了第二个出口。
+做法：`Session.kind` + 三处守卫。启动恢复与列表渲染保留组会话（可见），但**不建实例**；`agent.send` 对组会话返回可归因错误（指明走群聊 RPC）；`session.switchTemplate` 对组会话拒绝；旧界面框架 打开组会话显示「请在 web 组视图打开」占位。`serializeSession` 加 `kind`，`session.list` 消费者据此分流。
 **验收**：建组 → `session.list` 含组 → 单会话入口（恢复/发送/切模板）不建 Agent、不套模板；任何单 Agent 请求的 messages 不含他人 private 行。
 
 ### D17 成员身份与软删

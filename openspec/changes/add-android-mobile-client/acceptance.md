@@ -14,7 +14,7 @@
 
 ## 历史隔离桌面与移动浏览器
 
-设置 `ALIASAGENT_MOBILE_BROWSER_TEST=1` 后运行 `flutter test --no-pub test/unit/mobile_tunnel_test.dart test/integration/mobile_remote_access_test.dart`，6 项通过。测试使用临时数据库、回环 TLS 网关和确定性回复，桌面及窄屏移动界面使用两个独立的 Edge 浏览器上下文。
+设置 `ALIASAGENT_MOBILE_BROWSER_TEST=1` 后运行当时的移动端集成测试（原命令见提交 `504792b`），6 项通过。测试使用临时数据库、回环 TLS 网关和确定性回复，桌面及窄屏移动界面使用两个独立的 Edge 浏览器上下文。
 
 - 桌面面板生成二维码，移动浏览器读取对应链接并完成一次性配对。匿名文件读取遭拒。
 - 移动浏览器新建单聊并发送消息，桌面同步出现会话和标题，当前群聊及未发送草稿仍在。桌面新建群聊后，移动浏览器同步出现会话。
@@ -38,7 +38,7 @@
 1. 构建当前前端和 Android 测试包。在 Windows 运行 `android\gradlew.bat -p android :app:assembleDebug :app:assembleDebugAndroidTest`。在专用 AOSP API 35 x86_64 模拟器中安装 `app-debug.apk` 和 `app-debug-androidTest.apk`，后者需要 `adb install -t`。重复测试前清除该模拟器中的 `com.aliasagent.mobile` 应用数据。
 2. 在仓库外生成临时 CA，并签发含 `DNS:aliasagent-fixture.cpolar.cn` SAN 的服务器证书。将服务器私钥保存为 `fixture.key`，证书保存为 `fixture.crt`。用 `openssl x509 -subject_hash_old -noout -in ca.crt` 取得 Android 信任库文件名，按 `<hash>.0` 保存 CA。
 3. 仅在专用模拟器上运行 `adb -s <serial> root`。将 `/apex/com.android.conscrypt/cacerts` 复制到 `/data/local/tmp` 下的测试目录，加入 CA 文件，并设置目录权限为 0755，证书权限为 0644，所有者为 root，SELinux 上下文为 `u:object_r:system_file:s0`。在 init 和 zygote 的挂载命名空间中用 `nsenter --mount=/proc/<pid>/ns/mnt -- mount --bind <测试证书目录> /apex/com.android.conscrypt/cacerts` 生效。使用相同方法将含 `127.0.0.1 localhost aliasagent-fixture.cpolar.cn` 的临时 hosts 文件绑定到 `/system/etc/hosts`。
-4. 将证书和私钥所在目录设为 `ALIASAGENT_ANDROID_FIXTURE_TLS`，模拟器序列号设为 `ALIASAGENT_ANDROID_SERIAL`。设置 `ALIASAGENT_MOBILE_BROWSER_TEST=1`，运行 `flutter test --no-pub test/integration/mobile_remote_access_test.dart --plain-name "mobile browser pairs through TLS"`。测试自动创建并清理 ADB 转发。可选环境变量 `ALIASAGENT_ANDROID_EVIDENCE` 指定配对完成后的截图目录。
+4. 将证书和私钥所在目录设为 `ALIASAGENT_ANDROID_FIXTURE_TLS`，模拟器序列号设为 `ALIASAGENT_ANDROID_SERIAL`。设置 `ALIASAGENT_MOBILE_BROWSER_TEST=1`，运行当时的移动端集成测试（原命令见提交 `504792b`）。测试自动创建并清理 ADB 转发。可选环境变量 `ALIASAGENT_ANDROID_EVIDENCE` 指定配对完成后的截图目录。
 
 ## 历史原生异常路径
 

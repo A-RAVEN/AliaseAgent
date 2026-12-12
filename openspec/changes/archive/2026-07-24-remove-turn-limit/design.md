@@ -1,6 +1,6 @@
 ## Context
 
-`_sendMessage` 的 tool call 循环当前为 `for (int turn = 0; turn < 5; turn++)`。位于 `lib/main.dart:489`。循环尾（`:697`）后的 `// Max tool turns exceeded` 是唯一走到那的路径——表示 5 轮耗尽、模型未回复、直接 `_endStreaming()`。
+`_sendMessage` 的 tool call 循环当前为 `for (int turn = 0; turn < 5; turn++)`。位于 `lib/main:489`。循环尾（`:697`）后的 `// Max tool turns exceeded` 是唯一走到那的路径——表示 5 轮耗尽、模型未回复、直接 `_endStreaming()`。
 
 ## Goals / Non-Goals
 
@@ -16,7 +16,7 @@
 
 ### D1: `for` → `while (true)`
 
-```dart
+```旧核心
 // 之前:
 for (int turn = 0; turn < 5; turn++) { ... }
 // Max tool turns exceeded

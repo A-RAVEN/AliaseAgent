@@ -14,12 +14,12 @@
 
 ## 单聊现有记录
 
-本轮隔离核心的正式 CLI 已创建会话 `bf4d3594-b10e-4a09-891c-3766a2052098`，标题为 `CLI Alpha B7566878`。回执保存于本机测试目录 `build/cli-gui-proof-b7566878/create.json`。初始窗口截图早于此次写入，只能证明窗口已启动。恢复原隔离数据根后，单个 Windows 原生窗口显示[CLI 创建的原名](evidence/cli-session-original.png)。对同一 ID 执行一次正式管理 CLI 的 `call session.rename`，返回新标题「CLI 验收 B7566878」，[原窗口的会话列表和选中标题同步更新](evidence/cli-session-renamed.png)。截图来自同一窗口的只读捕获，裁剪至列表与标题，两次均未通过界面触发写入。该窗口由现行 C# 壳与 Dart 核心提供，证明桌面可见的 CLI 共享状态；Android 和 Rust 移动传输另列。
+本轮隔离核心的正式 CLI 已创建会话 `bf4d3594-b10e-4a09-891c-3766a2052098`，标题为 `CLI Alpha B7566878`。回执保存于本机测试目录 `build/cli-gui-proof-b7566878/create.json`。初始窗口截图早于此次写入，只能证明窗口已启动。恢复原隔离数据根后，单个 Windows 原生窗口显示[CLI 创建的原名](evidence/cli-session-original.png)。对同一 ID 执行一次正式管理 CLI 的 `call session.rename`，返回新标题「CLI 验收 B7566878」，[原窗口的会话列表和选中标题同步更新](evidence/cli-session-renamed.png)。截图来自同一窗口的只读捕获，裁剪至列表与标题，两次均未通过界面触发写入。该窗口由现行 C# 壳与 原核心提供，证明桌面可见的 CLI 共享状态；Android 和 Rust 移动传输另列。
 现有 Windows 浏览器的 AliasAgent 标签指向已释放的本机端口，无法证明该会话的当前状态。复用原有 `acceptance:5566`，通过正常入口启动已安装客户端后，系统报告安全锁屏正在显示，只读截图为黑屏。已退出本次启动的客户端。未调整账号、屏幕锁或系统信任；黑屏不纳入截图证据。
 
 ## Windows 测试壳与 Rust 传输
 
-源码测试壳首轮启动在 12:43:55 报 `invalid worker frame at byte 1`。壳给 Dart 工作进程启用 VM service，调试启动提示占用了 Rust 用来收协议帧的 stdout。修订仅影响显式选择 Rust 的源码测试壳。定向 C# 启动命令回归 1/1 通过。保持同一数据根、端口和 worker，换上修正版后，12:46:19 第一次 `core.ping` 即返回就绪，耗时 400 ms。Windows 端口 55224 归 Rust PID 32380，唯一可见壳为 PID 80292。Rust EXE SHA-256 前 12 位为 `92a078c58f6a`，Dart 移动测试 worker 为 `5a9abe831854`，壳程序集为 `13bd86e3d3c2`。
+源码测试壳首轮启动在 12:43:55 报 `invalid worker frame at byte 1`。壳给 旧核心 工作进程启用 VM service，调试启动提示占用了 Rust 用来收协议帧的 stdout。修订仅影响显式选择 Rust 的源码测试壳。定向 C# 启动命令回归 1/1 通过。保持同一数据根、端口和 worker，换上修正版后，12:46:19 第一次 `core.ping` 即返回就绪，耗时 400 ms。Windows 端口 55224 归 Rust PID 32380，唯一可见壳为 PID 80292。Rust EXE SHA-256 前 12 位为 `92a078c58f6a`，旧核心 移动测试 worker 为 `5a9abe831854`，壳程序集为 `13bd86e3d3c2`。
 
 | CLI 操作 | 同源回执与截图 |
 | --- | --- |

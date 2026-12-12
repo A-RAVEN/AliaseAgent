@@ -31,7 +31,6 @@ static const long BROWSER_RESPONSE_TIMEOUT_MS = 60000L;
 // cold-launches a headless Edge per call (the worker's `available` path), which
 // under real-desktop load can exceed 30s and spuriously report "unavailable" —
 // the root of live runs being skipped with `browser probe did not run` (12.2).
-// The Dart side waits 120s (sidecar_bridge browserAvailable isolation timeout).
 static const long AVAILABLE_TIMEOUT_SEC = 60L;
 // One-shot probe attempts before concluding unavailable: the first probe may
 // time out under load; retry once before accepting a transient failure as fact.

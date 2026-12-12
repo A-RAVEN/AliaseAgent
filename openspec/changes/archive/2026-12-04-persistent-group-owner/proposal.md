@@ -41,9 +41,9 @@
 ## Impact
 
 - **代码（后续实现，本任务只改工件）**：
-  - `lib/services/group_router.dart`：`group_route` schema 三必填；`parseGroupRouteCalls` 返回 `pass` / `message` / 过滤后的有序 `members`（自点名过滤 + 日志由调度方/调用方落）；空白不敏感匹配与纠正文案沿用。
-  - `lib/services/agent.dart`：删除 `send(..., routing)` 独立轮型语义（并入合并轮：群主轮的终态控制工具换成 `group_route`，工具面 = 全工具面 + `group_route`，不再注入 `group_react`）；删除 `_finishRouteRound` 的私有决策行写入与 `AgentRunResult.routeNames` 的旧口径（改为回传合并轮结论）；守卫 v2（尾段扫描 + 改写为 user 注记 + 逐行日志）。
-  - `lib/services/group_service.dart`：`_ensureRoutingForTrigger` 改成「群主合并轮」并接入两个执行器；wave 状态（本轮点名集合 + 等它终态）；预算计数（群主轮计入）；降级路径；删除 `routingAgent` 专用登记。
+  - `lib/services/group_router`：`group_route` schema 三必填；`parseGroupRouteCalls` 返回 `pass` / `message` / 过滤后的有序 `members`（自点名过滤 + 日志由调度方/调用方落）；空白不敏感匹配与纠正文案沿用。
+  - `lib/services/agent`：删除 `send(..., routing)` 独立轮型语义（并入合并轮：群主轮的终态控制工具换成 `group_route`，工具面 = 全工具面 + `group_route`，不再注入 `group_react`）；删除 `_finishRouteRound` 的私有决策行写入与 `AgentRunResult.routeNames` 的旧口径（改为回传合并轮结论）；守卫 v2（尾段扫描 + 改写为 user 注记 + 逐行日志）。
+  - `lib/services/group_service`：`_ensureRoutingForTrigger` 改成「群主合并轮」并接入两个执行器；wave 状态（本轮点名集合 + 等它终态）；预算计数（群主轮计入）；降级路径；删除 `routingAgent` 专用登记。
   - **测试**：`test/unit`（三字段契约 / 自点名过滤 / 合并轮请求形状 / 守卫 v2 四种尾段 / 纠正 tool_result）、`test/integration`（wave 时序、自点名忽略、每轮可发言、收敛、预算截停、降级、**两次事故形状复刻**：决策行尾行形、回复夹在危险区形）、`integration_test`（群主 live 主持人循环 + 事故复刻 + `read_image`）。
 - **文档**：`Docs/user-guide/group-chat.md` 群主节按主持人循环重写。
 - **不动**：DB schema（无迁移，`sessions.owner_member_id` 早已在 v14）、`group.update` 指定/取消与 `softRemove` 同事务清空、mention 与定向轮语义、`steps` 封闭枚举、串行/并行执行器结构、web 展示与 `protocol.ts`、MCP/压缩算法。

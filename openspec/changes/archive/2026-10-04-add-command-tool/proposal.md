@@ -15,14 +15,14 @@
 - 新增四个配置项（缺省超时、超时上限、每条流的内存上限、完整输出的写文件上限），写进 `~/.aliasagent/config.json` 的 `agent_types.general` 段。
 - 为了让上面两件事成立，`subprocess` 执行器要加三个能力：宽字符启动（现代码把 UTF-8 字节直接交给按 ANSI 码页解释的接口，中文命令行与中文工作目录在本机就是坏的）、毫秒级超时、注入额外环境变量。三个都做成"不传就与今天完全一样"，既有调用方的行为不变。
 - 同步用户文档：新增一份说明本工具用法与限制的中文文档，并登记进 `README.md` 的功能索引。
-- 新增三层测试：C++ 单测（命令构造、编码前缀、环境变量、输出取舍、毫秒超时、工作目录）、Dart 集成测试（经真实 DLL 跑真命令，并穿过配置组装路径）、文档一致性检查（新工具名与配置键必须能在工具定义与代码里核到）。
+- 新增三层测试：C++ 单测（命令构造、编码前缀、环境变量、输出取舍、毫秒超时、工作目录）、旧核心 集成测试（经真实 DLL 跑真命令，并穿过配置组装路径）、文档一致性检查（新工具名与配置键必须能在工具定义与代码里核到）。
 
 ## Capabilities
 
 ### New Capabilities
 
 - `command-tool`: 助手执行命令行程序的能力 —— 工具的参数与返回、命令怎么递进操作系统（参数数组、不经二次解析）、用它的时候是哪种方言、编码怎么钉死、输出怎么设上限与截断、超时与进程树终止、以及四个配置项（含它们怎么随每次调用到达执行侧）。
-- `command-tool-tests`: 上述能力的可失败验证方式 —— C++ 单测覆盖命令构造与输出取舍、Dart 集成测试经真实动态库跑真命令、以及"文档里的工具名与配置键必须与代码一致"的一致性检查。
+- `command-tool-tests`: 上述能力的可失败验证方式 —— C++ 单测覆盖命令构造与输出取舍、旧核心 集成测试经真实动态库跑真命令、以及"文档里的工具名与配置键必须与代码一致"的一致性检查。
 
 ### Modified Capabilities
 
@@ -30,8 +30,8 @@
 
 ## Impact
 
-- **新增**：`sidecar/src/command_tool.cpp` / `.h`（工具本体）、`sidecar/test/command_tool_test.cpp`、`test/integration/command_tool_test.dart`、`Docs/user-guide/tools-command.md`。
-- **改动**：`sidecar/src/subprocess.cpp` 与 `sidecar/src/subprocess.h`（Windows 启动改走宽字符接口 + 毫秒级超时 + 可注入额外环境变量，三项都做成"不传就与今天一样"）、`sidecar/include/sidecar_api.h`（新增 FFI 入口 `run_command` 的声明）、`sidecar/src/sidecar_api.cpp`（实现该入口）、`sidecar/CMakeLists.txt`（生产源码列表加一个文件、测试源码列表加两个文件 —— 新工具与新用例）、`lib/services/sidecar_bridge.dart`（FFI 声明 + 在 worker isolate 里执行，避免界面卡住）、`lib/main.dart`（工具定义 + `_executeTool` 分支，把四个配置值组装进请求）、`lib/models/agent_type_config.dart`（四个配置项）、`README.md`。
+- **新增**：`sidecar/src/command_tool.cpp` / `.h`（工具本体）、`sidecar/test/command_tool_test.cpp`、`test/integration/command_tool_test`、`Docs/user-guide/tools-command.md`。
+- **改动**：`sidecar/src/subprocess.cpp` 与 `sidecar/src/subprocess.h`（Windows 启动改走宽字符接口 + 毫秒级超时 + 可注入额外环境变量，三项都做成"不传就与今天一样"）、`sidecar/include/sidecar_api.h`（新增 FFI 入口 `run_command` 的声明）、`sidecar/src/sidecar_api.cpp`（实现该入口）、`sidecar/CMakeLists.txt`（生产源码列表加一个文件、测试源码列表加两个文件 —— 新工具与新用例）、`lib/services/sidecar_bridge`（FFI 声明 + 在 worker isolate 里执行，避免界面卡住）、`lib/main`（工具定义 + `_executeTool` 分支，把四个配置值组装进请求）、`lib/models/agent_type_config`（四个配置项）、`README.md`。
 - **顺带修掉的两处隐患（前置修复）**：①`subprocess` 的 Windows 启动目前用 `CreateProcessA`，命令行与工作目录都按 **ANSI 码页**解释，而本机 ANSI 码页是 1252（控制台码页 65001 是另一回事），所以中文命令行与中文工作目录**今天就是坏的**；②`Options` 只有整秒超时、也没有环境变量入口，装不下"毫秒超时"和"禁掉颜色/翻页器"。这两处修完，所有走 `subprocess::run` 的既有调用方（`web_fetch`、`glob_file`、`grep_file`、浏览器探针）一并受益。
 - **一处不修但记账**：`sidecar/src/browser.cpp` 里另有一套自己的进程创建（另一处 `CreateProcessA`，不走 `subprocess::run`），因此浏览器工作进程不受本次改造保护；本变更不改它，只把它记进 `Docs/known-bugs.md`。
 - **不改**：`web_search` / `web_fetch` / 浏览器工具的既有行为；subprocess 执行器的**调用方式**（既有调用方一行都不用改，新能力都是选填字段）。

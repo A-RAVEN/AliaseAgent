@@ -5,7 +5,7 @@
 ## Requirements
 
 ### Requirement: Dependency verification
-The system SHALL verify that all required tools (`flutter`, `dart`, `powershell`, `sqlite3`) are available on PATH before executing any verification steps.
+The system SHALL verify that all required tools (`旧界面框架`, `旧核心`, `powershell`, `sqlite3`) are available on PATH before executing any verification steps.
 
 #### Scenario: All dependencies present
 - **WHEN** `check_deps()` is called
@@ -34,7 +34,7 @@ The system SHALL provide a single script `test/smoke/run_all.sh` that executes a
 - **AND** reports which step(s) failed
 
 ### Requirement: Build verification step
-The system SHALL verify the application compiles successfully by running `flutter build windows --debug`.
+The system SHALL verify the application compiles successfully by running `run.bat -BuildOnly`.
 
 #### Scenario: Build succeeds
 - **WHEN** source code has no compile errors
@@ -46,14 +46,14 @@ The system SHALL verify the application compiles successfully by running `flutte
 - **AND** build error output is preserved in the run log
 
 ### Requirement: Static analysis step
-The system SHALL verify the application has no static analysis warnings by running `dart analyze lib/`.
+The system SHALL verify the native entry points and RPC documentation are consistent by running `python scripts/check_native_sources.py`.
 
 #### Scenario: Analysis clean
-- **WHEN** dart analyze reports no issues
+- **WHEN** the native source check reports no issues
 - **THEN** the step exits with code 0
 
 ### Requirement: Existing checkpoint integration
-The system SHALL execute all existing `test/checkpoint_X_verify.dart` scripts and report their aggregate status.
+The system SHALL execute all existing `test/checkpoint_X_verify` scripts and report their aggregate status.
 
 #### Scenario: All checkpoints pass
 - **WHEN** every checkpoint script exits with code 0

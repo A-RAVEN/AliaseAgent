@@ -1,6 +1,6 @@
 ## Purpose
 
-规定 Dart 的 ISidecar 接口与 SidecarBridge 公共方法的签名契约，以及 ChatScreen 默认使用真实桥接实例并允许注入替代实现的行为。
+规定 旧核心 的 ISidecar 接口与 SidecarBridge 公共方法的签名契约，以及 ChatScreen 默认使用真实桥接实例并允许注入替代实现的行为。
 
 ## Requirements
 
@@ -15,7 +15,7 @@ The system SHALL define an `ISidecar` abstract interface exposing `sendMessage()
 #### Scenario: FakeSidecar implements ISidecar
 - **WHEN** `FakeSidecar` is declared as `implements ISidecar`
 - **THEN** it satisfies all method signatures required by the interface
-- **AND** Dart analyzer confirms no missing overrides
+- **AND** 旧核心 analyzer confirms no missing overrides
 
 ### Requirement: ChatScreen accepts injectable ISidecar
 The system SHALL allow `ChatScreen` to accept an optional `ISidecar` parameter, defaulting to `SidecarBridge.instance` when not provided.

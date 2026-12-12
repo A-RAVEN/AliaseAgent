@@ -29,9 +29,9 @@ Agent 模板里的"用哪个模型"至今是无处校验的手打字符串：上
 
 ## Impact
 
-- **Dart 配置模型与解析**：`lib/models/provider_config.dart`（新增目录字段）、`lib/models/app_config.dart`、`lib/services/config_service.dart`、`lib/services/sidecar_bridge.dart` 不动（C++ 执行库不需要知道目录——发给模型的 `model` 字符串仍由模板携带）。
-- **界面**：新增 Provider 管理页（会话侧栏 `Providers` 入口，列表 + 增删改改名 + 逐条"探测"按钮，design D8）；`lib/ui/setup_dialog.dart` 首启与补问改为两步向导——第一步 Provider 名字/地址/密钥，第二步保留现有"上下文窗口必填正整数"步（既有窗口断言不删），"提交成功一条前不可关闭"语义延续；`lib/ui/agent_template_editor.dart`（provider 下拉取全部已配置供应商、模型下拉来自目录、回填、档位选项来自目录）、新增探测状态与错误展示的界面组件。
-- **探测实现**：Dart 侧 `dart:io` HttpClient 新增探测服务；超时对齐产品既有对外 HTTP 超时数值 15 秒（出处：`sidecar/src/web_fetch.cpp` 的 `FETCH_TIMEOUT_SEC = 15L`，连接超时同为该文件 `FETCH_CONNECT_TIMEOUT_SEC = 15L`）。
+- **旧核心 配置模型与解析**：`lib/models/provider_config`（新增目录字段）、`lib/models/app_config`、`lib/services/config_service`、`lib/services/sidecar_bridge` 不动（C++ 执行库不需要知道目录——发给模型的 `model` 字符串仍由模板携带）。
+- **界面**：新增 Provider 管理页（会话侧栏 `Providers` 入口，列表 + 增删改改名 + 逐条"探测"按钮，design D8）；`lib/ui/setup_dialog` 首启与补问改为两步向导——第一步 Provider 名字/地址/密钥，第二步保留现有"上下文窗口必填正整数"步（既有窗口断言不删），"提交成功一条前不可关闭"语义延续；`lib/ui/agent_template_editor`（provider 下拉取全部已配置供应商、模型下拉来自目录、回填、档位选项来自目录）、新增探测状态与错误展示的界面组件。
+- **探测实现**：业务进程侧 `旧核心:io` HttpClient 新增探测服务；超时对齐产品既有对外 HTTP 超时数值 15 秒（出处：`sidecar/src/web_fetch.cpp` 的 `FETCH_TIMEOUT_SEC = 15L`，连接超时同为该文件 `FETCH_CONNECT_TIMEOUT_SEC = 15L`）。
 - **配置兼容性**：既有 config.json 向后兼容——`models`/`discovered_at` 缺失即空目录，不做自动迁移探测（首次由用户在界面上点"探测"或保存 Provider 时触发）。
 - **文档**：`Docs/user-guide/provider-models.md`（新，含操作与报错说明）、`Docs/user-guide/agent-templates.md`（模型选取、档位来源、密钥显示等既有段落同步更新——CLAUDE.md 硬性同步规则）、`README.md` 功能索引、`Docs/user-guide/configuration.md` 配置键表（新增 `models`、`discovered_at` 键）、`Docs/MagpieGatewayDoc.md`（新，外部事实源）。
 - **测试**：`test/unit`（目录解析方言/回落）、`test/widget`（模板编辑器下拉与回填、Provider 管理界面）、`test/integration`（假 HTTP 服务端到端探测含失败路径）、`integration_test` + `--tags live`（真连 magpie 网关，端口不可达时按既有 live 规则跳过）。

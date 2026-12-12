@@ -11,19 +11,19 @@
 
 ## 1. 问题背景(现状)
 
-AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepSeek Anthropic 兼容端点)目前**对上下文无任何管理**:
+AliasAgent(旧桌面 AI 对话应用,经 原生接口 调 C++ Sidecar,走 DeepSeek Anthropic 兼容端点)目前**对上下文无任何管理**:
 
 | 环节 | 现状 | 依据 |
 |---|---|---|
-| 组装请求 | `_buildApiMessages`(lib/main.dart:1077-1149)把会话**全量**拼进 `apiMessages`,`_callModel`(lib/main.dart:689)原样发给 sidecar。 | 无截断、无压缩、无预算 |
+| 组装请求 | `_buildApiMessages`(lib/main:1077-1149)把会话**全量**拼进 `apiMessages`,`_callModel`(lib/main:689)原样发给 sidecar。 | 无截断、无压缩、无预算 |
 | sidecar | `model_gateway.cpp:500` `body["messages"] = json::parse(messages_json)`;`body["system"]`(:496)独立固定,不参与压缩;`body["tools"]`(:507)。 | 请求体 = 全量历史 |
 | 请求 profile | `thinking_mode == "adaptive"` 时 `max_tokens=16000`,否则 `max_tokens=4096`(model_gateway.cpp:481-493);请求**未设 `temperature`** → DeepSeek 默认 `temperature=1`(DeepSeekAPIDoc.md:235),摘要输出**非确定**。 | 影响摘要可复现 |
-| token 记账 | `Message.token_count` 列 + 字段**从未被写入**:仅出现在 schema(database_service.dart:42/:92)、模型(message.dart:8/:30/:42)、`message_repository` 的透传参数(:15/:25)与测试。**无任何 writer**。 | 零度量 |
-| usage 回传 | `OnDoneCallback(int code, const char* err, const char* stop_reason)`(sidecar/include/sidecar_api.h:19-23/:46)**不带 usage**。SSE 解析读得到 `message_start`/`message_delta` 的 usage(AnthropicAPIDoc.md:354/:372),但只在 model_gateway.cpp:278-280 处 LOG_TRACE,**并未回传 Dart**。 | 零遥测 |
+| token 记账 | `Message.token_count` 列 + 字段**从未被写入**:仅出现在 schema(database_service:42/:92)、模型(message:8/:30/:42)、`message_repository` 的透传参数(:15/:25)与测试。**无任何 writer**。 | 零度量 |
+| usage 回传 | `OnDoneCallback(int code, const char* err, const char* stop_reason)`(sidecar/include/sidecar_api.h:19-23/:46)**不带 usage**。SSE 解析读得到 `message_start`/`message_delta` 的 usage(AnthropicAPIDoc.md:354/:372),但只在 model_gateway.cpp:278-280 处 LOG_TRACE,**并未回传 旧核心**。 | 零遥测 |
 | 预算锚点 | `Docs/DeepSeekAPIDoc.md:230("输入+输出 token 总长受模型上下文长度限制")`、`:328("达到 max_tokens 或上下文长度限制")` —— **均未给出具体上下文窗口数字**。 | 锚点不可验证 |
-| 消息全序 | `messages` 无 seq/position 列;唯一排序为 `created_at`(message_repository.dart:48),值取 `DateTime.now().millisecondsSinceEpoch`(:26),id 为 UUIDv4(:20)。**工具循环内同毫秒多个插入会碰撞**,UUIDv4 不可排序。 | 树 span 无法定界 |
-| 编辑/删除 | 唯一叶子级修改是 `updateToolCalls(id, toolCallsJson)`(message_repository.dart:32-40);**无逐条 delete 路径**(仅 session 级级联删除)。 | 重算基础缺失 |
-| 并发 | sidecar **模型路径**单在飞:`static ModelGateway g_gateway`(sidecar_api.cpp:11) + `request_mutex`(model_gateway.cpp:430) + `curl_thread.join()`(:602);Dart 侧经 `SidecarBridge._enqueue`(sidecar_bridge.dart:213)串行。**工具/网络路径不走此门**(见 §3.2). | 模型路径不可并发折卷;工具/网络路径未被门控 |
+| 消息全序 | `messages` 无 seq/position 列;唯一排序为 `created_at`(message_repository:48),值取 `DateTime.now().millisecondsSinceEpoch`(:26),id 为 UUIDv4(:20)。**工具循环内同毫秒多个插入会碰撞**,UUIDv4 不可排序。 | 树 span 无法定界 |
+| 编辑/删除 | 唯一叶子级修改是 `updateToolCalls(id, toolCallsJson)`(message_repository:32-40);**无逐条 delete 路径**(仅 session 级级联删除)。 | 重算基础缺失 |
+| 并发 | sidecar **模型路径**单在飞:`static ModelGateway g_gateway`(sidecar_api.cpp:11) + `request_mutex`(model_gateway.cpp:430) + `curl_thread.join()`(:602);业务进程侧经 `SidecarBridge._enqueue`(sidecar_bridge:213)串行。**工具/网络路径不走此门**(见 §3.2). | 模型路径不可并发折卷;工具/网络路径未被门控 |
 
 **小结**: 当前是"**无界发送 + 零度量**",`token_count` 列与 usage 相关的槽都没被填上——是"欠了管线"的脚手架。
 
@@ -51,7 +51,7 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
 
 | # | 前提 | 曝光视角 | 说明 |
 |---|---|---|---|
-| 1 | **token 记账 / usage 回传** | 5/6 | 必须把 usage 从 SSE(AnthropicAPIDoc.md:354/:372)经新的 FFI 回调(或扩展 `on_done`)回传 Dart,写入现有 `token_count` 列;另备一个**本地非 LLM token 估算器**(chars/~4 或 pinned tokenizer)作为触发兜底。**无度量则压缩无法触发、也无法验收**。注:usage 字段名随端点——Anthropic-format `/v1/messages` 为 `input_tokens`(message_start)/`output_tokens`(message_delta),[UNVERIFIED] 待从 DeepSeek 官方 Anthropic 兼容文档核实;侧车**防御性解析 usage 块**(读端点实际返回的 token 字段);`prompt_tokens`/`completion_tokens` 是 chat/completions 字段。 |
+| 1 | **token 记账 / usage 回传** | 5/6 | 必须把 usage 从 SSE(AnthropicAPIDoc.md:354/:372)经新的 FFI 回调(或扩展 `on_done`)回传 旧核心,写入现有 `token_count` 列;另备一个**本地非 LLM token 估算器**(chars/~4 或 pinned tokenizer)作为触发兜底。**无度量则压缩无法触发、也无法验收**。注:usage 字段名随端点——Anthropic-format `/v1/messages` 为 `input_tokens`(message_start)/`output_tokens`(message_delta),[UNVERIFIED] 待从 DeepSeek 官方 Anthropic 兼容文档核实;侧车**防御性解析 usage 块**(读端点实际返回的 token 字段);`prompt_tokens`/`completion_tokens` 是 chat/completions 字段。 |
 | 2 | **预算上限 = 必填配置参数,无"未设"状态** | 5/6 | 上下文长度上限作为 **per-agent-type 必填配置参数** `maxContextTokens`(与 `model`/`apiKey`/`baseUrl` 一同放 config.json,如同 `apiKey` 一样必填),由用户显式设置;**无隐藏默认、无"未设置"的 fallback 模式**。触发用接口实测 usage(Anthropic-format `/v1/messages` 的 `input_tokens`/`output_tokens`,[UNVERIFIED])。**`stop_reason: length` 不作触发信号**(DeepSeekAPIDoc.md:328 它同时表示"输出到 max_tokens"或"输入到上下文长度",语义含糊,且被动撞线会先让一条真实请求失败)。**严禁**借 Anthropic 的 200K/100K。 |
 | 3 | **tool_use/tool_result 对不可拆分** | 6/6 | `_buildApiMessages`(:1125-1147)强要求每个 `tool_result` 作为 role:user 消息**紧随**其 `tool_use` 且 tool_use_id 匹配。**折叠原子单元 = 完整工具轮**(带 tool_calls 的 assistant 消息 + 紧随其后的合成 user(tool_result)),二者必须一起进出。 |
 | 4 | **消息需要稳定全序(seq)** | storage | `created_at` 同毫秒碰撞、UUIDv4 不可排序 → 树 span 无法定界。需给 `messages` 加 `seq INTEGER`(autoincrement)+ `(session_id, seq)` 索引;一切树边界用 `(session_id, start_seq, end_seq)`,`绝不`用 UUID id 参与区间逻辑。 |
@@ -72,7 +72,7 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
 - **摘要的 role 用 `user`,不是 system**(参照 Claude Code,见 §5.4)。**role 值是固定的**(Anthropic 只有 user/assistant;DeepSeek 另支持 system/tool),**不能发明 "history" 这类 role**;DeepSeek `name` 字段(文档 :221)属 **chat/completions**,`/v1/messages` 未验证,故**以正文文本标记为主**。"摘要"语义上既**不是**系统指令,也**不是**用户发言——所以:顶层 `system` 字段留给**真正的指令/固定系统提示**,摘要**不塞进去**(Claude Code 就把 system 留作不变指令、压缩前后原样存活);摘要用 **role:user 文本消息** + **明显标记**(正文写 `## 更早上下文(压缩xN,非用户发言)`)。
 - **API 层没有"层级"**:本地文档仅列 text/tool_use/tool_result/thinking(AnthropicAPIDoc.md:153-159 / DeepSeekAPIDoc.md:692),无 `summary` 块类型;且连续同角色消息自动合并(AnthropicAPIDoc.md:109)。所以**层级只能编码为文本标记**(单个 role:user summary 消息内写 `## 更早上下文(压缩xN)…`),不能靠角色/块区分;末尾为 assistant 消息会触发 prefill/续写(AnthropicAPIDoc.md:110)。
   - **⛔ 防合并(格式细节,非设计决策)**:若段切断在"真实用户文本"处,投影会是 `[user(summary), user(问题), …]`。"连续同 role 合并"**是 Anthropic 的规则**(AnthropicAPIDoc.md:109),**DeepSeek 文档未记载该行为**(DeepSeekAPIDoc.md:221),反而提供 `name` 字段区分同角色。**勿把 Anthropic 行为搬到 DeepSeek**;AliaAgent 走 DeepSeek,这套合并行为不一定适用。真正要做的是**实现层确保 summary 不与下一条 user 指令语义混淆**(注入 system/独立段落,或置为 `name` 标记、或保证边界后紧跟 assistant),属实现细节,不需用户拍板。
-  - **中断的工具循环使段不可切(潜在单体)** [R,原 RD12]:`turn>=50` 中止(main.dart:1055)/switch-epoch 取消后,轮次以合成 user(tool_result) 结尾、**无 assistant-终答**,边界规则在其中找不到合法切点 → 整段多轮循环变不可拆单体,消退式折叠对该类会话失效。需给"以未决工具循环结尾的片段"定义**兜底切点**或"整段保留/整段折叠"策略。
+  - **中断的工具循环使段不可切(潜在单体)** [R,原 RD12]:`turn>=50` 中止(main:1055)/switch-epoch 取消后,轮次以合成 user(tool_result) 结尾、**无 assistant-终答**,边界规则在其中找不到合法切点 → 整段多轮循环变不可拆单体,消退式折叠对该类会话失效。需给"以未决工具循环结尾的片段"定义**兜底切点**或"整段保留/整段折叠"策略。
 - **客户端侧边界标记(compact_boundary 类似物)** [新增,参照 Claude Code 见 §5.4]:在"压缩摘要|近端原文"之间定义客户端侧的**分隔标记**(我们的等价物:一个 split 标记 + `tree_version`/seq 高水位)。作用:①明确"哪段被压过、哪段是新的";②支撑**恢复会话时重构**压缩视图。参照:Claude Code 的 `compact_boundary`(system subtype)写在 JSONL 转录里、`--continue` 时据此重构 `[summary, boundary, recent]`——注意它是**客户端自记账**,不是以 `role:system` 真的发给 API(API 的 messages 无 system role)。
 - **压缩输出必须是纯文本**:**不合成** thinking/tool_use/tool_result 块。**理由要按 DeepSeek 正确的规则**(不能用 Anthropic 签名续接机制) [R,原 RD9]:(a) DeepSeekAPIDoc.md:199 —— 有工具调用时须回传**模型自身 prior reasoning_content**,否则 400(所以**不能把模型自己的 thinking 当普通文本改掉**);(b) 合成的 tool_use 无法配上真实 tool_result(结构性配对);(c) **DeepSeek 支持 thinking/tool_use/tool_result**(DeepSeekAPIDoc.md:692/:142-157),所以**不是"一刀切禁这些块"**,而是"**被压缩掉的工具轮/推理不可重构为这些块再渲染**"——工具轮要么原样展开,要么整段折叠成文本,不能半合成。
 - **段边界规则** [V:C1 配对部分 contract 确认;边界缺陷见 RD1/RD12]:只能在 (a) 真实用户文本消息,或 (b) 无 tool_use 的 assistant 终答消息上切断;**绝不**在带 tool_calls 的 assistant 行上切(会切断工具轮);段内不能半折叠一个工具循环;最后一个 `tool_use` 必须与其合成 `tool_result` 粘在一起。
@@ -83,12 +83,12 @@ AliasAgent(Flutter 桌面 AI 对话应用,经 dart:ffi 调 C++ Sidecar,走 DeepS
     - **真实性 tradeoff,待拍板(我的推荐:A)**:要"旧话题重拾也丝滑"就选 A——这正是你在意的;**且 A 边际 LLM 成本≈0**(边界选择嵌在同一次摘要调用里),memo/mock 反正要做。**我倾向 A**。C 只是想省事/最小复杂度时的退路,代价是**保留那个"接缝丢细节"**(也就是你不想要的那个尴尬);除非你确认不在意,否则 C 不推荐。
 - **工整性保障**:带 tool_calls 的 assistant 消息**永远原样展开**(node_type 标记或被推导为 has_tool_calls),无论多旧;包含 tool_calls 叶子的 span 一律不塌缩。
 - **近端超大 tool_result 会单独爆预算**:recency 规则保留近端原样,但近端恰好是大体落点 → 允许**近区轮内裁剪**:把大结果体替换为"截断标记 + 再取记录(path/字节/line 范围)",保住该轮的文本与工具意图。
-- **后台折卷必须 idle-gated + 可抢占 + 断点续** [V:C6 结论成立,但前提要收窄]:串行的**只是模型路径**(g_gateway/request_mutex/curl join/Dart `_enqueue`);**web_search/web_fetch 在独立 worker isolate + 本地 CURL 句柄**(web_search 还 `std::async` 扇出),**文件工具是主 isolate 同步 FFI**——所以"单在飞"≠全 sidecar [R,原 RD10]。折卷须避开模型路径;且当前抢占原始对象是**全局 `cancel_flag`(无 request-id 目标)+ FIFO `_enqueue`** → 折卷排前面会让用户请求等它;TOCTOU 下 cancel 可能**误杀用户自己的请求**。**需 request-id 定向 cancel 或独立折卷通道(见决策点 D2)**。
+- **后台折卷必须 idle-gated + 可抢占 + 断点续** [V:C6 结论成立,但前提要收窄]:串行的**只是模型路径**(g_gateway/request_mutex/curl join/旧核心 `_enqueue`);**web_search/web_fetch 在独立 worker isolate + 本地 CURL 句柄**(web_search 还 `std::async` 扇出),**文件工具是主 isolate 同步 FFI**——所以"单在飞"≠全 sidecar [R,原 RD10]。折卷须避开模型路径;且当前抢占原始对象是**全局 `cancel_flag`(无 request-id 目标)+ FIFO `_enqueue`** → 折卷排前面会让用户请求等它;TOCTOU 下 cancel 可能**误杀用户自己的请求**。**需 request-id 定向 cancel 或独立折卷通道(见决策点 D2)**。
 - **折卷是"贵的",不是默认路径**:折叠要重读本要省下的 input token。先评估便宜层——**DeepSeek prompt-caching**(`user_id`,DeepSeekAPIDoc.md:241)+ 直接裁剪远端历史;LLM 树仅作长会话升级。折卷用**专用 profile**(关 thinking、更便宜模型),**绝不**用交互式 16K 路径。(原文此处还写了 `max_tokens` 512-1024 —— **2026-09-20 作废**：摘要的输出长度不再由本设计写死，改用模型/接口自己的默认值；"摘要一定更小"这个保证只由**实测**承担。)
 - **树是派生索引,原文永不破坏** [V]>rollup 只作请求 payload 投影,原始 `messages` 表逐字保留;树节点带 `(session_id, start_seq, end_seq)` 主键 + 按需展开路径(harness 注入,非 agent 工具),否则"原文留盘"是惰的。
 - **树形与存储**:`summary_nodes` 表按 `(session_id, level, start_seq, end_seq, node_type, parent_id, summary_json, token_cost, summary_prompt_version, model, covered_min_seq, covered_max_seq)`;用 `summary_json`(role blocks)而非单段 `summary_text`;memo 化摘要(content hash + prompt version + model)保可复现;`covered_min/max_seq` 稠密非重叠 + `leaf_owner` 平面索引保 O(1) 失效;parent_id 仅作导航。
 - **失效与重算**:加每会话 `tree_version` / dirty-seq 水位线;insert / delete / updateToolCalls 会 bump 并标记受影响 span + 祖先为 stale,lazy 重算。
-- **迁移 v3→v4**:加 `seq` + rollup 表 + `tree_version`,但**不给旧数据预建 rollup**(seq 回填 best-effort,按 created_at+rowid),旧消息一律作未压缩叶子,惰性向前建高水位;schema 需**镜像到 `openAt`**(database_service.dart:69-111),并补 v3→v4 迁移测试。
+- **迁移 v3→v4**:加 `seq` + rollup 表 + `tree_version`,但**不给旧数据预建 rollup**(seq 回填 best-effort,按 created_at+rowid),旧消息一律作未压缩叶子,惰性向前建高水位;schema 需**镜像到 `openAt`**(database_service:69-111),并补 v3→v4 迁移测试。
 
 ---
 
@@ -132,7 +132,7 @@ Phase 4  成本纪律 + 便宜层
       两个写死的上限，它量的不是花费而是"已经产出过多少条摘要"（只增不减），越过一次
       就**永久关闭压缩**——比它要防的成本失控更糟，且两个阈值都撞用户明令禁止的类型
       （条数门槛 + 与窗口无关的绝对数）。**当前"成本不能失控"这个意图无人承担。**
-      删除理由与将来再加护栏必须满足的三条，见 `lib/main.dart` 中
+      删除理由与将来再加护栏必须满足的三条，见 `lib/main` 中
       `_summaryStoreOpen` 上方的注释与 `Docs/rejected-approaches.md` 第 22 条。
     - 破平衡点回归测试(折卷 input_tokens ≪ 每请求省下的 input_tokens)
     - 评估 prompt-caching(user_id / KVCache)+ 裁剪远端作为默认便宜层
@@ -161,7 +161,7 @@ Phase 5  对抗式 Workflow 诚实循环(逐轮回归核查)
 
 **最关键一条(工具对完整性属性测试)**:
 
-```dart
+```旧核心
 // 属性: 对任意工具密集对话, 折叠后仍合法交替 + tool_use 紧跟其 tool_result
 for (final fixture in toolHeavyFixtures) {
   final compacted = buildTree(fixture, config, fakeSummarizer);
@@ -179,7 +179,7 @@ for (final fixture in toolHeavyFixtures) {
 **诚实的边界**:
 - 摘要"质量好坏"无法单测——只保证结构合法 / 预算不超 / 决策保留 / 不拆对;**措辞好坏靠 live 行为 + 对抗审查兜底**。
 - A 方案语义边界若上 LLM:单测只测"边界选择被 memo/mock"(确定性),真实语义质量仍靠 live。
-- 所有测试由主循环自跑(`flutter test` / `cmake ctest` / `dart run`),无 user-in-the-loop;遵守 CLAUDE.md 观测性(先 dump 再断言)与**不修改验收标准**。
+- 所有测试由主循环自跑(原单元测试、C++ 测试和集成测试),无 user-in-the-loop;遵守 CLAUDE.md 观测性(先 dump 再断言)与**不修改验收标准**。
 
 ### 4.2 后台折卷生命周期(触发 → 折卷 → 抢占/断点 → 落库 → 下次组装)
 
@@ -274,8 +274,8 @@ for (final fixture in toolHeavyFixtures) {
 
 ## 7. 相关文件
 
-- 组装/请求: `lib/main.dart`(`_buildApiMessages` :1077-1149, `_callModel` :660-), `sidecar/src/model_gateway.cpp`(:469-517 请求体), `sidecar/include/sidecar_api.h`(:19-23/:46 回调)
-- 数据模型/库: `lib/models/message.dart`, `lib/services/database_service.dart`(schema v3, :42/:92 token_count), `lib/services/message_repository.dart`
+- 组装/请求: `lib/main`(`_buildApiMessages` :1077-1149, `_callModel` :660-), `sidecar/src/model_gateway.cpp`(:469-517 请求体), `sidecar/include/sidecar_api.h`(:19-23/:46 回调)
+- 数据模型/库: `lib/models/message`, `lib/services/database_service`(schema v3, :42/:92 token_count), `lib/services/message_repository`
 - 官方文档: `Docs/DeepSeekAPIDoc.md`(上下文限制 :230/:328;usage :310-319/:660-665 = prompt_tokens(chat/completions);prompt cache :241,:313,:662-663;thinking 往返 :199;块类型 :692), `Docs/AnthropicAPIDoc.md`(块类型 :153-159;同角色合并 :109;末尾 assistant/:110;usage :354/:372 = input_tokens(/v1/messages))
 - 相关既有变更: `openspec/changes/add-live-test-visual-acceptance`(active)
 

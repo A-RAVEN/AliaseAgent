@@ -41,8 +41,8 @@ The rebuild script SHALL accept an `--asan` flag that passes `-DENABLE_ASAN=ON` 
 - **AND** only the Debug build type accepts the `--asan` flag
 
 ### Requirement: ASan scope limited to sidecar_tests
-ASan instrumentation SHALL NOT be applied to `sidecar.dll` loaded by the Flutter process.
+ASan instrumentation SHALL NOT be applied to `sidecar.dll` loaded by the 旧界面框架 process.
 
 #### Scenario: sidecar.dll is not ASan-instrumented
 - **WHEN** ASan build is enabled
-- **THEN** `sidecar.dll` loads successfully in the Flutter process without shadow memory conflicts
+- **THEN** `sidecar.dll` loads successfully in the 旧界面框架 process without shadow memory conflicts

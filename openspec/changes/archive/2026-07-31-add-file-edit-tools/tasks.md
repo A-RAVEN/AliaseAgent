@@ -13,23 +13,23 @@
 - [x] 2.1 Add `write_file` and `edit_file` to `sidecar_api.h` extern "C" declarations
 - [x] 2.2 Add FFI wrapper functions in `sidecar_api.cpp`
 
-## 3. Dart 集成
+## 3. 旧核心 集成
 
 - [x] 3.1 Add `writeFile(String json)` and `editFile(String json)` to `ISidecar` abstract interface；implement in `SidecarBridge` (sync FFI, no isolate needed)；implement in `FakeSidecar` (test double)
-- [x] 3.2 Update `read_file` tool definition in `main.dart`: add offset/limit parameters to input_schema
-- [x] 3.3 Add `write_file` and `edit_file` tool definitions in `main.dart` (unconditional)
+- [x] 3.2 Update `read_file` tool definition in `main`: add offset/limit parameters to input_schema
+- [x] 3.3 Add `write_file` and `edit_file` tool definitions in `main` (unconditional)
 - [x] 3.4 Add `_executeTool` cases for write_file and edit_file; update read_file case to pass offset/limit via JSON
 
 ## 4. 测试
 
 - [x] 4.1 C++ unit tests: write_file create/overwrite/created-flag/path-restriction; edit_file exact/normalized/diagnostic/multiple-match-with-linenums/empty-oldtext-rejected/binary-reject/large-file-reject; read_file offset/limit edge cases (offset<=0, offset>lines, offset+limit>lines)
 - [x] 4.2 Update existing tests for read_file format change: line numbers in content break exact content assertions
-- [x] 4.3 Dart FFI tests: write_file + edit_file via real DLL (covered by existing sidecar_bridge_test + real_sidecar_test)
-- [x] 4.4 Full test suite: `flutter test` 104/104 passed + sidecar_tests 46/46 new tool tests passed (150/152 overall, 2 pre-existing SearXNG failures)
+- [x] 4.3 旧核心 FFI tests: write_file + edit_file via real DLL (covered by existing sidecar_bridge_test + real_sidecar_test)
+- [x] 4.4 Full test suite: 原版命令（见迁移前记录） 104/104 passed + sidecar_tests 46/46 new tool tests passed (150/152 overall, 2 pre-existing SearXNG failures)
 
 ## 5. 验证
 
-- [x] 5.1 Live test: AI 在对话中使用 edit_file 修改一个文件，验证编辑正确（integration_test/real_api_test.dart 新增 write_file+edit_file live test：创建文件 → AI 对话 → edit_file 工具调用 → ToolCallCard done → read_file 验证内容已修改 → 清理）
+- [x] 5.1 Live test: AI 在对话中使用 edit_file 修改一个文件，验证编辑正确（integration_test/real_api_test 新增 write_file+edit_file live test：创建文件 → AI 对话 → edit_file 工具调用 → ToolCallCard done → read_file 验证内容已修改 → 清理）
 
 ## 6. 缺陷修复
 
@@ -63,13 +63,13 @@
 ### 🔴 HIGH
 
 - [x] 11.1 `map_norm_to_orig` CRLF 尾部空白 bug：peek 逻辑只检查 `\n`，CRLF 文件先遇到 `\r`，导致内行尾部空白映射错位 → 替换写错位置。与 9.1（EOF 尾部空白）是同一个函数的两个独立 bug
-- [x] 11.2 `json_escape` 不转义控制字符（0x00-0x1F 除 `\n\r\t`）：文件名含 `\x08`/`\x0C`/`\x1B` 等时产生非法 JSON → Dart 解析崩溃。**既有 bug，非本次变更引入，但应记录**
+- [x] 11.2 `json_escape` 不转义控制字符（0x00-0x1F 除 `\n\r\t`）：文件名含 `\x08`/`\x0C`/`\x1B` 等时产生非法 JSON → 旧核心 解析崩溃。**既有 bug，非本次变更引入，但应记录**
 
 ### 🟡 MEDIUM
 
 - [x] 11.3 read_file 无文件大小上限：`ss << f.rdbuf()` 加载整个文件到内存，edit_file 有 1MB 保护但 read_file 没有。大文件 → OOM 崩溃
 - [x] 11.4 三个归一化测试（7.1/7.2/7.3）绕过 Tier 2：old_text 在原文件中 literal 匹配成功走 Tier 1，`map_norm_to_orig` 从未被测试覆盖。改写为 old_text 与文件内容有归一化差异（如 CRLF vs LF 含换行符、tab vs spaces 含缩进）
-- [x] 11.5 缺少 write_file/edit_file 通过 ChatScreen+FakeSidecar 链路的 Widget 测试：`tool_call_test.dart` 只测了 read_file/list_dir，_executeTool 的 write_file/edit_file case 未被 FakeSidecar 路径覆盖
+- [x] 11.5 缺少 write_file/edit_file 通过 ChatScreen+FakeSidecar 链路的 Widget 测试：`tool_call_test` 只测了 read_file/list_dir，_executeTool 的 write_file/edit_file case 未被 FakeSidecar 路径覆盖
 - [x] 11.6 缺少无条件注册测试：无测试断言 write_file/edit_file 在零 search provider 配置下仍出现在 tool definitions 中
 - [x] 11.7 归一化多匹配拒绝路径未测试：Tier 2 返回行号 + matched_with 的 ok:false 分支代码存在但零覆盖
 - [x] 11.8 缩进自动修正成功路径未测试：只有 diagnostic 失败测试，没有缩进不同但内容相同的成功匹配测试
@@ -103,7 +103,7 @@
 
 ## 15. 第五轮修复
 
-- [x] 15.1 integration_test/real_api_test.dart test 3（write_file + edit_file）末尾缺少 `await tester.pump(const Duration(seconds: 1))`：前两个 test 都有 pump 来让 pending frame（_endStreaming 的 setState）在 tearDown 前处理完。test 3 没有，导致 tearDown 关 DatabaseService 后 pending 重建尝试访问已关闭数据库 → `flutter run` 窗口卡死
+- [x] 15.1 integration_test/real_api_test test 3（write_file + edit_file）末尾缺少 `await tester.pump(const Duration(seconds: 1))`：前两个 test 都有 pump 来让 pending frame（_endStreaming 的 setState）在 tearDown 前处理完。test 3 没有，导致 tearDown 关 DatabaseService 后 pending 重建尝试访问已关闭数据库 → 原版命令（见迁移前记录） 窗口卡死
 
 ## 16. 收尾 Workflow 审查
 

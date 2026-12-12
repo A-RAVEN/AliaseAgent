@@ -39,8 +39,8 @@
 
 ## Impact
 
-- `lib/main.dart`：`_resolveOpenLevel1`（去掉折半与省略，改成取小者）、`_resolveSummariesInner`（收拢循环的"拒绝 + DRAIN"改成取小者；超容量时的可丢判据从"一级或新产出的段"收紧成"二级及以上、这一趟确实按摘要发出去的段"，仍然从最旧开始丢；`onOmit` 换名但保留它对脏水位的作用）。
-- `lib/services/compaction/compaction_plan.dart`：与"能不能顶替"相关的注释（若与事实不符才改）。
+- `lib/main`：`_resolveOpenLevel1`（去掉折半与省略，改成取小者）、`_resolveSummariesInner`（收拢循环的"拒绝 + DRAIN"改成取小者；超容量时的可丢判据从"一级或新产出的段"收紧成"二级及以上、这一趟确实按摘要发出去的段"，仍然从最旧开始丢；`onOmit` 换名但保留它对脏水位的作用）。
+- `lib/services/compaction/compaction_plan`：与"能不能顶替"相关的注释（若与事实不符才改）。
 - **不碰**：阈值 `T`、分批方式、触发时机、`summary_nodes` 的表结构；不删任何数据。
 - 测试：`test/unit`（取小者的纯逻辑）、`test/integration`（假 sidecar：压不短时那一段按原文出现在投影里、投影里没有洞、不出现相邻两条 `role:user`）。
 - 用户文档：`Docs/user-guide/context-compaction.md` 补一句「压缩结果永不比压缩前大；压不短时按原文发」。

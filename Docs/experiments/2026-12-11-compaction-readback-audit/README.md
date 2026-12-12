@@ -44,8 +44,4 @@
 python Docs/experiments/2026-12-11-compaction-readback-audit/review.py
 ```
 
-重新验证生产格式时，将 ALIASAGENT_LIVE_CONFIG 指向隔离网关配置，并将 ALIAS_VOICE_EVIDENCE 设到新的临时目录。在同一目录把 ALIAS_READBACK_AUDIT 依次设为 split 和 trace，每次运行下列命令；旧格式需另开目录并设 ALIAS_VOICE_LEGACY_ENVELOPE=1。
-
-```powershell
-flutter test --no-pub --tags live --run-skipped test/live/compaction_readback_live_test.dart --reporter expanded
-```
+原在线实验入口已退役。实验时的说明与测试源码可在提交 `504792b` 查阅。

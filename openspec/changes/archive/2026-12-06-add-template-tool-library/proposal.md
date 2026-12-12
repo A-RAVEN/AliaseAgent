@@ -22,4 +22,4 @@
 
 ## Impact
 
-涉及 Dart 工具目录、核心的 `template.list`、管理 CLI 方法说明与示例、React 模板页和相关测试。沿用模板的 `tools` 数组、现有配置写入接口和 Codex MCP 桥。动态 MCP 服务注册另见 `add-agent-mcp-registration`。
+涉及 旧核心 工具目录、核心的 `template.list`、管理 CLI 方法说明与示例、React 模板页和相关测试。沿用模板的 `tools` 数组、现有配置写入接口和 Codex MCP 桥。动态 MCP 服务注册另见 `add-agent-mcp-registration`。

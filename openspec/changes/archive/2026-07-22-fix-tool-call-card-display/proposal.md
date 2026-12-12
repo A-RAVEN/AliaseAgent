@@ -22,10 +22,10 @@
 
 ## Impact
 
-- **模型层**: `lib/models/tool_call_activity.dart` — 新增 `resultSections` 字段
-- **格式化层**: `lib/main.dart` — `_formatSearchResultForDisplay` 拆分为 AI 路径和 UI 路径
-- **UI 层**: `lib/ui/tool_call_card.dart` — 几乎重写，支持结构化渲染
-- **消息流层**: `lib/main.dart` — `ChatStreamingItem` 创建时机从 turn 开始改为首个 onChunk
-- **配置层**: `pubspec.yaml` — 新增 `url_launcher` 依赖
-- **持久化层**: `lib/main.dart` — 修复 tool result 数据在 session 重载后丢失的问题（当前 `toolCallsJson` 只存原始 API tool_use，不含 result/status/resultSections）
+- **模型层**: `lib/models/tool_call_activity` — 新增 `resultSections` 字段
+- **格式化层**: `lib/main` — `_formatSearchResultForDisplay` 拆分为 AI 路径和 UI 路径
+- **UI 层**: `lib/ui/tool_call_card` — 几乎重写，支持结构化渲染
+- **消息流层**: `lib/main` — `ChatStreamingItem` 创建时机从 turn 开始改为首个 onChunk
+- **配置层**: `旧包清单` — 新增 `url_launcher` 依赖
+- **持久化层**: `lib/main` — 修复 tool result 数据在 session 重载后丢失的问题（当前 `toolCallsJson` 只存原始 API tool_use，不含 result/status/resultSections）
 - **不涉及**: sidecar C++ 层、FFI bridge

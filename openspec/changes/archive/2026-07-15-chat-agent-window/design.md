@@ -2,10 +2,10 @@
 
 ## Context
 
-AliasAgent 一期目标是构建一个可对话的桌面窗口。Flutter 负责 UI（消息列表、Markdown 渲染、输入框），C++ Sidecar 负责 Anthropic-compatible API 调用（DeepSeek / Anthropic）和基础只读工具执行，两者通过 dart:ffi 同步调用 + 回调模式通信。
+AliasAgent 一期目标是构建一个可对话的桌面窗口。旧界面框架 负责 UI（消息列表、Markdown 渲染、输入框），C++ Sidecar 负责 Anthropic-compatible API 调用（DeepSeek / Anthropic）和基础只读工具执行，两者通过 原生接口 同步调用 + 回调模式通信。
 
 参考架构（来自已归档的 explore-agent-framework proposal）：
-- Flutter 桌面应用（Win/Mac/Linux）
+- 旧桌面应用（Win/Mac/Linux）
 - C++ Sidecar via FFI（系统能力层）
 - Provider 可配置的模型接入
 - Agent Type 一等公民
@@ -13,8 +13,8 @@ AliasAgent 一期目标是构建一个可对话的桌面窗口。Flutter 负责 
 ## Goals / Non-Goals
 
 **Goals:**
-- 实现端到端对话流程：用户输入 → Dart → FFI → C++ → Anthropic-compatible API → SSE stream → C++ 回调 → Dart UI 渲染
-- 搭好 dart:ffi 通信骨架，后续新增 C++ 能力只需扩展接口
+- 实现端到端对话流程：用户输入 → 旧核心 → FFI → C++ → Anthropic-compatible API → SSE stream → C++ 回调 → 旧核心 UI 渲染
+- 搭好 原生接口 通信骨架，后续新增 C++ 能力只需扩展接口
 - Agent Type 配置框架做到可扩展，一期只有 General
 - SQLite 本地持久化会话和消息
 - 支持 Anthropic 官方 API 和 DeepSeek Anthropic 兼容端点
@@ -31,7 +31,7 @@ AliasAgent 一期目标是构建一个可对话的桌面窗口。Flutter 负责 
 
 ```
 ┌──────────────────────────────────────────┐
-│  Flutter 进程 (Desktop)                   │
+│  旧界面框架 进程 (Desktop)                   │
 │                                           │
 │  Main Isolate (UI)       Worker Isolate   │
 │  ┌─────────────────┐    ┌──────────────┐ │
@@ -43,7 +43,7 @@ AliasAgent 一期目标是构建一个可对话的桌面窗口。Flutter 负责 
 │  │                  │    │       │       │ │
 │  │  ▲ SendPort      │    │       │       │ │
 │  │  │ ReceivePort   │    │       ▼       │ │
-│  │  │ await for     │    │  dart:ffi     │ │
+│  │  │ await for     │    │  原生接口     │ │
 │  │  │              │    │  (同步调用)    │ │
 │  └──┼──────────────┘    └──────┼───────┘ │
 │     │                          │          │
@@ -59,11 +59,11 @@ AliasAgent 一期目标是构建一个可对话的桌面窗口。Flutter 负责 
 └──────────────────────────────────────────┘
 ```
 
-**Decision**: C++ 编译为动态库，Flutter 进程内通过 `dart:ffi` 加载调用。`send_message`（阻塞 HTTP 调用）在 worker isolate 中执行，通过 `Isolate.spawn` + `SendPort`/`ReceivePort` 与主 isolate 通信。`set_workspace`、`read_file`、`list_dir` 等快速本地调用保留在主 isolate 直接执行。
+**Decision**: C++ 编译为动态库，旧界面框架 进程内通过 `原生接口` 加载调用。`send_message`（阻塞 HTTP 调用）在 worker isolate 中执行，通过 `Isolate.spawn` + `SendPort`/`ReceivePort` 与主 isolate 通信。`set_workspace`、`read_file`、`list_dir` 等快速本地调用保留在主 isolate 直接执行。
 
 **Alternatives considered**:
 - 独立进程 + IPC（gRPC/socket）：更隔离，崩溃不互相影响，但一期复杂度太高
-- 进程内动态库：简单，零序列化开销，崩溃会带垮 Flutter 进程，但一期可接受
+- 进程内动态库：简单，零序列化开销，崩溃会带垮 旧界面框架 进程，但一期可接受
 - 主 isolate 直接调用（原实现）：最简，但 `curl_easy_perform` 阻塞导致 UI 冻结，不可接受
 
 **Rationale**: 一期 C++ 逻辑简单（HTTP + 两个 FS 工具），进程内加载最简。Worker isolate 解决 UI 冻结问题，同时不引入独立进程的复杂度。后期 C++ 职责加重后如需隔离，可再拆独立进程，FFI 接口层抽象好了迁移成本不高。
@@ -110,8 +110,8 @@ SSE stream → C++ 解析 → impl->events 缓冲 → dispatch_events
   3. on_tool_call — 完整 tool_use JSON（累积 input_json_delta 后在 content_block_stop 时触发）
   4. on_done      — code + error + stop_reason
 
-注意: NativeCallable.listener 是异步的 — C 调用回调时 Dart 仅将消息入队，
-实际 Dart 闭包在 C 函数返回后才执行。因此传给回调的指针必须指向生命周期
+注意: NativeCallable.listener 是异步的 — C 调用回调时 旧核心 仅将消息入队，
+实际 旧核心 闭包在 C 函数返回后才执行。因此传给回调的指针必须指向生命周期
 长于 C 函数调用的内存（Impl 成员或静态存储），不能是局部变量。
 ```
 
@@ -123,9 +123,9 @@ SSE stream → C++ 解析 → impl->events 缓冲 → dispatch_events
 // 错误     → {"ok":false,"error":"..."}
 ```
 
-**Dart 侧包装**（`SidecarBridge`）:
+**业务进程侧包装**（`SidecarBridge`）:
 
-```dart
+```旧核心
 class SidecarBridge {
   Future<void> sendMessage({
     required String apiKey,
@@ -150,9 +150,9 @@ class SidecarBridge {
 1. `Isolate.spawn(_workerMain, args)` — 启动 worker isolate
 2. Worker isolate 加载 DLL、创建 `NativeCallable.listener` 回调（chunk / tool_call / thinking / done）、调用阻塞 `send_message` FFI
 3. C 回调触发时，worker 通过 `SendPort` 将事件转发到主 isolate
-4. 主 isolate `await for` 消费 `ReceivePort`，依次调用 Dart 回调 (`onChunk`/`onToolCall`/`onThinking`/`onDone`)
+4. 主 isolate `await for` 消费 `ReceivePort`，依次调用 旧核心 回调 (`onChunk`/`onToolCall`/`onThinking`/`onDone`)
 
-**Decision**: 单一入口函数 + 四个回调。用 C 风格接口（`const char*`），Dart 侧通过 `Pointer<Utf8>` 传参。JSON 序列化在 Dart 侧完成，C 侧解析。阻塞调用以 worker isolate 封装，保持 UI 响应。
+**Decision**: 单一入口函数 + 四个回调。用 C 风格接口（`const char*`），业务进程侧通过 `Pointer<Utf8>` 传参。JSON 序列化在 业务进程侧完成，C 侧解析。阻塞调用以 worker isolate 封装，保持 UI 响应。
 
 **Alternatives considered**:
 - protobuf/flatbuffers：强类型，但引入构建复杂度
@@ -167,8 +167,8 @@ class SidecarBridge {
 
 **Rationale**:
 - 给 C++ 层实质职责，验证 FFI 通路
-- Dart 侧保持纯 UI + 状态管理，不直接处理网络
-- 后期需要 C++ 侧做 tool use loop（执行工具 -> 回传结果 -> 继续对话），如果在 Dart 侧则要反复跨越 FFI
+- 业务进程侧保持纯 UI + 状态管理，不直接处理网络
+- 后期需要 C++ 侧做 tool use loop（执行工具 -> 回传结果 -> 继续对话），如果在 业务进程侧则要反复跨越 FFI
 
 ### 4. 会话数据模型
 
@@ -197,13 +197,13 @@ CREATE TABLE messages (
 
 **Alternatives considered**:
 - JSON 文件：更简单，但多会话查询不方便
-- C++ 侧 SQLite：C++ 也可以操作 SQLite，但 UI 绑数据更方便在 Dart 侧
+- C++ 侧 SQLite：C++ 也可以操作 SQLite，但 UI 绑数据更方便在 业务进程侧
 
-**Rationale**: SQLite + sqflite 是 Flutter 生态成熟方案。后面加服务端同步时，表结构可直接作为同步单元。
+**Rationale**: SQLite + sqflite 是 旧界面框架 生态成熟方案。后面加服务端同步时，表结构可直接作为同步单元。
 
 ### 5. Agent Type 注册机制
 
-```dart
+```旧核心
 // Agent Type 配置（从配置文件读取）
 class AgentTypeConfig {
   final String name;
@@ -280,9 +280,9 @@ DeepSeek Anthropic 兼容端点差异：
 
 ### 9. ChatItem 统一列表模型
 
-**Decision**: 使用 Dart 3 sealed class 而非 enum + nullable 字段。三种变体：
+**Decision**: 使用 旧核心 3 sealed class 而非 enum + nullable 字段。三种变体：
 
-```dart
+```旧核心
 sealed class ChatItem { const ChatItem(); }
 class ChatMessageItem extends ChatItem { final Message message; }
 class ChatToolCallItem extends ChatItem { final ToolCallActivity activity; }
@@ -305,13 +305,13 @@ oldVersion == ? → DROP + 重建（仅用于无法识别的版本 gap）
 
 `onCreate` 和 `openAt` 同步更新到 v2 schema（建表时直接包含 `tool_calls TEXT` 列）。
 
-**Rationale**: 当前 `database_service.dart:49-52` 的 `onUpgrade` 无条件 `DROP TABLE`，一旦 `_schemaVersion` 从 1 升到 2，所有用户聊天历史静默丢失。Spec `session-persistence` 明确要求："for known migration paths, a non-destructive migration is applied to preserve existing data"。旧会话升级后 tool_calls 列为 NULL，渲染时按无工具调用处理（向后兼容）。
+**Rationale**: 当前 `database_service:49-52` 的 `onUpgrade` 无条件 `DROP TABLE`，一旦 `_schemaVersion` 从 1 升到 2，所有用户聊天历史静默丢失。Spec `session-persistence` 明确要求："for known migration paths, a non-destructive migration is applied to preserve existing data"。旧会话升级后 tool_calls 列为 NULL，渲染时按无工具调用处理（向后兼容）。
 
 ### 11. ChatItem 重构的向后兼容
 
 **Decision**: `ChatArea` 的 public API 从三个独立参数改为单一 `List<ChatItem> items`：
 
-```dart
+```旧核心
 // Before (Phase 18.1-18.5)
 ChatArea(messages: [...], toolActivities: [...], streamingText: '...')
 
@@ -322,8 +322,8 @@ ChatArea(items: [ChatMessageItem(...), ChatToolCallItem(...), ChatStreamingItem(
 **Impact scope**:
 - `ChatArea` widget — 构造函数 + `ListView.builder` 分发逻辑
 - `_ChatScreenState` — `_messages` + `_toolActivities` → `_chatItems`；`_loadMessages()` 从 tool_calls JSON 重建 ChatToolCallItem
-- 现有 widget tests（`chat_area_test.dart` 等）— 调用点需同步更新
-- `tool_call_card_test.dart` — 不受影响（ToolCallCard 组件 API 不变）
+- 现有 widget tests（`chat_area_test` 等）— 调用点需同步更新
+- `tool_call_card_test` — 不受影响（ToolCallCard 组件 API 不变）
 
 **`_endStreaming()` 新语义**: 只移除 `ChatStreamingItem`，保留 `ChatMessageItem` 和 `ChatToolCallItem`。不再执行 `_toolActivities = []`。
 
@@ -333,14 +333,14 @@ ChatArea(items: [ChatMessageItem(...), ChatToolCallItem(...), ChatStreamingItem(
 
 | Risk | Mitigation |
 |------|------------|
-| C++ 动态库崩溃会带垮 Flutter 进程 | C++ 侧做好错误处理，避免未定义行为；后期可拆独立进程 |
+| C++ 动态库崩溃会带垮 旧界面框架 进程 | C++ 侧做好错误处理，避免未定义行为；后期可拆独立进程 |
 | SSE 解析在 C 侧，调试困难 | 加日志输出到文件（C++ 侧 log 到 `~/.aliasagent/logs/`） |
 | `NativeCallable.listener` 异步回调导致悬空指针 | 所有传给回调的字符串指针必须存储在 Impl 成员或静态存储中，不能是局部变量 `.c_str()` |
 | DB schema 升级丢失用户数据 | v1→v2 用 `ALTER TABLE ADD COLUMN` 非破坏性迁移（见 section 10）；不可识别版本才 DROP |
-| ChatItem sealed class 重构破坏现有测试 | 同步更新 `chat_area_test.dart`、integration tests 的 ChatArea 构造调用 |
+| ChatItem sealed class 重构破坏现有测试 | 同步更新 `chat_area_test`、integration tests 的 ChatArea 构造调用 |
 | FakeSidecar listDir stub 返回格式与真实 C++ 不一致 | stub 默认值从 `{"ok":true,"entries":[]}` 修正为 `{"ok":true,"content":"[]"}` |
 | Tool card 排列位置不穿插在消息之间 | ChatItem 模型按 turn 顺序插入，ToolCallCard 出现在对应 assistant message 之前 |
-| DeepSeek thinking 块必须透传 | `OnThinkingCallback` 捕获 thinking 块，Dart 侧在 assistant content 中原样回传；不传回会导致 HTTP 400 |
+| DeepSeek thinking 块必须透传 | `OnThinkingCallback` 捕获 thinking 块，业务进程侧在 assistant content 中原样回传；不传回会导致 HTTP 400 |
 | API 响应体错误信息不可见 | HTTP ≥400 时将响应体写入日志（debug-infra 提案项） |
-| flutter_markdown 对复杂内容渲染有限 | 一期接受，后续可换更丰富的渲染方案 |
+| 旧界面框架_markdown 对复杂内容渲染有限 | 一期接受，后续可换更丰富的渲染方案 |
 | Windows/Mac/Linux 三平台 FFI 构建差异 | CI 三平台构建矩阵；C++ 用 CMake 统一构建 |

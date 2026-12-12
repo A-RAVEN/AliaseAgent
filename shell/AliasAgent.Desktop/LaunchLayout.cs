@@ -8,6 +8,11 @@ namespace AliasAgent.Desktop;
 internal sealed class LaunchLayout
 {
     internal const string ManifestName = "release-manifest.json";
+    // Executable components shipped by the product, .NET and WebView2.
+    private static readonly System.Text.RegularExpressions.Regex NativeComponent = new(
+        @"^(?:(?:aliasagent(?:\.desktop|-core|-worker)?|createdump|rg)\.exe|(?:aliasagent\.desktop|webview2loader|sidecar|libcurl|zlib1|msvcp140|vcruntime140(?:_1)?|system(?:\..+)?|microsoft\..+|accessibility|windowsbase|netstandard|clretwrc|clrgc(?:exp)?|clrjit|coreclr|hostfxr|hostpolicy|mscordaccore(?:_amd64_amd64_[\d.]+)?|mscordbi|mscorlib|mscorrc|msquic)\.dll)$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
     private const string RustHostEntry = "core/aliasagent-core.exe";
     private const string NativeWorkerEntry = "core/aliasagent-worker.exe";
     private static readonly bool IsReleaseBuild = typeof(LaunchLayout).Assembly
@@ -99,9 +104,12 @@ internal sealed class LaunchLayout
         var cli = RequiredFile(RequiredEntry("cli", "aliasagent.exe"));
         if (!root.TryGetProperty("transport", out var transport) || transport.GetString() != "rust")
             throw new InvalidDataException("发布清单的 transport 应为 rust。");
-        if (root.TryGetProperty("core", out _) || root.TryGetProperty("runtime", out _) ||
-            root.TryGetProperty("dartVersion", out _))
-            throw new InvalidDataException("原生发布清单不能引用旧运行时或内核。");
+        foreach (var field in root.EnumerateObject())
+        {
+            if (field.Name is not ("version" or "architecture" or "shell" or "cli" or "transport" or
+                "nativeRust" or "worker" or "host" or "webRoot" or "files" or "reusedManifestSha256" or "sidecarOverrideSha256"))
+                throw new InvalidDataException($"原生发布清单包含未知字段：{field.Name}");
+        }
         var rustHost = RequiredFile(RequiredEntry("host", RustHostEntry));
         RequiredFile(ResolveEntry("core/vcruntime140.dll"));
         var worker = RequiredFile(RequiredEntry("worker", NativeWorkerEntry));
@@ -114,10 +122,17 @@ internal sealed class LaunchLayout
                  { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
         {
             var name = Path.GetFileName(file);
-            if (name.ToLowerInvariant() is "dart.exe" or "dartvm.exe" or "dartaotruntime.exe" or
-                "dart.dll" or "dartvm.dll" or "dartaotruntime.dll" ||
-                Path.GetExtension(name).ToLowerInvariant() is ".dart" or ".dill" or ".snapshot" or ".aot")
-                throw new InvalidDataException($"原生目录包含 Dart 产物：{file}");
+            if (name.Equals(ManifestName, StringComparison.OrdinalIgnoreCase) &&
+                Path.GetDirectoryName(file) == directory) continue;
+            if (!files.Contains(RuntimeProfile.Canonicalize(file)))
+                throw new InvalidDataException($"发布目录包含未登记的文件：{file}");
+            var extension = Path.GetExtension(name).ToLowerInvariant();
+            if (extension is not ("" or ".txt" or ".md" or ".json" or ".xml" or ".html" or ".js" or
+                ".css" or ".svg" or ".py" or ".dll" or ".exe" or ".png" or ".woff2" or ".map") &&
+                !Path.GetRelativePath(directory, file).Replace('\\', '/').StartsWith("core/rust-licenses/", StringComparison.Ordinal))
+                throw new InvalidDataException($"发布目录包含未知文件类型：{file}");
+            if (extension is ".exe" or ".dll" && !NativeComponent.IsMatch(name))
+                throw new InvalidDataException($"发布目录包含未知的本机组件：{file}");
         }
         var webRoot = RequiredEntry("webRoot", "web/dist");
         RequiredFile(RuntimeProfile.Canonicalize(Path.Combine(webRoot, "index.html")));

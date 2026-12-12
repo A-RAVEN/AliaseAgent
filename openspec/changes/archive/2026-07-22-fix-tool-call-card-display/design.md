@@ -2,7 +2,7 @@
 
 当前 `ToolCallActivity` 模型只有一个扁平的 `result` 字符串和一个截断的 `resultPreview` 字符串。`ToolCallCard` 用折叠/展开控制显示哪个字符串——但 `_formatSearchResultForDisplay` 只格式化第一条结果（为 AI context 设计），导致展开也无法看到全部数据。需要三层拆解：模型层结构化、格式化层双路径、UI 层重写。
 
-另外，`ChatStreamingItem('')` 在每轮 turn 开始时被急切创建（`main.dart:494-495`），当模型直接调用 tool 而没有文本输出时，空泡在 tool card 下方持续显示直到 `sendMessage` 返回才被移除。需要改为延迟创建。
+另外，`ChatStreamingItem('')` 在每轮 turn 开始时被急切创建（`main:494-495`），当模型直接调用 tool 而没有文本输出时，空泡在 tool card 下方持续显示直到 `sendMessage` 返回才被移除。需要改为延迟创建。
 
 ## Goals / Non-Goals
 
@@ -28,7 +28,7 @@
 
 在 `ToolCallActivity` 新增 `resultSections` 字段:
 
-```dart
+```旧核心
 class ToolCallActivity {
   // ... existing fields ...
   final List<ResultSection>? resultSections;  // null for non-structured tools
@@ -117,13 +117,13 @@ _executeTool → resultJson (原始 JSON)
 
 ### D4: URL 可点击
 
-需要添加 `url_launcher` 依赖（当前 `pubspec.yaml` 中不存在）。使用 `url_launcher` 的 `launchUrl` 打开链接。搜索结果中的 URL 在展开状态下渲染为可点击文本或带 link 图标的按钮。
+需要添加 `url_launcher` 依赖（当前 `旧包清单` 中不存在）。使用 `url_launcher` 的 `launchUrl` 打开链接。搜索结果中的 URL 在展开状态下渲染为可点击文本或带 link 图标的按钮。
 
 ### D5: ChatStreamingItem 延迟创建
 
 当前逻辑在 `sendMessage` 调用前无条件添加 `ChatStreamingItem('')`。改为：
 
-```dart
+```旧核心
 // 删除 turn 开始时的:
 // setState(() => _chatItems.add(const ChatStreamingItem('')));
 

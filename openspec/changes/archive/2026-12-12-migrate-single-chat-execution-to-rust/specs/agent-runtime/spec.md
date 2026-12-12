@@ -2,7 +2,7 @@
 
 ### Requirement: Rust 单聊保留工具、取消与同根恢复
 
-正式 Windows Rust 候选的普通网关单聊 SHALL 保持流式文本、思考、用量、模型工具顺序、错误与取消契约。Codex 单聊 SHALL 由 Rust 监督真实 App Server 进程及原线程续接，保持原选定工具和归属。原消息、工具结果、图片、发送回执和 thread 绑定 SHALL 经既有 Dart 仓库写入同一数据根，从原 CLI、桌面及已获准的远程入口读回。
+正式 Windows Rust 候选的普通网关单聊 SHALL 保持流式文本、思考、用量、模型工具顺序、错误与取消契约。Codex 单聊 SHALL 由 Rust 监督真实 App Server 进程及原线程续接，保持原选定工具和归属。原消息、工具结果、图片、发送回执和 thread 绑定 SHALL 经既有 旧核心 仓库写入同一数据根，从原 CLI、桌面及已获准的远程入口读回。
 
 #### Scenario: 普通网关真实工具与图片可读回
 

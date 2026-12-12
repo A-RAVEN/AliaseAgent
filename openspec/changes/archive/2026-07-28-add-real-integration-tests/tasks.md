@@ -1,10 +1,10 @@
-## 1. Real Sidecar FFI Tests — `test/unit/sidecar_bridge_test.dart`
+## 1. Real Sidecar FFI Tests — `test/unit/sidecar_bridge_test`
 
 - [x] 1.1 DLL load test: verify `DynamicLibrary.open('sidecar.dll')` succeeds（已有，需补 symbol resolve 断言）
 - [x] 1.2 `ping` test: call ping(), verify returns "pong"
 - [x] 1.3 `set_workspace` test: call with project root path, verify returns non-null string without crash
-- [x] 1.4 `read_file` test: **先调 set_workspace**，再读 `pubspec.yaml`，verify JSON response contains `"ok":true` and file content
-- [x] 1.5 `list_dir` test: **先调 set_workspace**，再列 `test/unit/` 目录，verify JSON response contains `"ok":true` and `sidecar_bridge_test.dart` in the array
+- [x] 1.4 `read_file` test: **先调 set_workspace**，再读 `旧包清单`，verify JSON response contains `"ok":true` and file content
+- [x] 1.5 `list_dir` test: **先调 set_workspace**，再列 `test/unit/` 目录，verify JSON response contains `"ok":true` and `sidecar_bridge_test` in the array
 - [x] 1.6 `ensure_search_infra("{}")` test: call with empty config, verify returns `{"ok":true}` within 5 seconds (no hang)（已有）
 - [x] 1.7 `get_search_providers` test: call after `ensure_search_infra`, verify returns valid JSON array（已有）
 
@@ -15,7 +15,7 @@
 - [x] 2.3 `web_fetch` SSRF file scheme: call web_fetch with `{"url":"file:///etc/passwd"}`, verify returns scheme error
 - [x] 2.4 `web_fetch` SSRF localhost: call web_fetch with `{"url":"http://localhost/admin"}`, verify returns SSRF error
 
-## 3. Real Sidecar Integration Tests — `test/integration/real_sidecar_test.dart`
+## 3. Real Sidecar Integration Tests — `test/integration/real_sidecar_test`
 
 - [x] 3.1 `read_file` integration: read a real file, verify content matches expected
 - [x] 3.2 `list_dir` integration: list real directories with files and subdirectories, verify format
@@ -32,5 +32,5 @@
 
 ## 5. Run.bat Integration
 
-- [x] 5.1 `run.bat` step 3 已运行 `flutter test test\unit\sidecar_bridge_test.dart`
+- [x] 5.1 `run.bat` step 3 已运行 原版命令（见迁移前记录）
 - [x] 5.2 Verify `run.bat` works end-to-end: build → test pass → app launches → no red screen

@@ -11,6 +11,6 @@
 
 ## 3. 回归与界面证据
 
-- [ ] 3.1 扩展 `web/src/components/MobileAccess.test.tsx` 的状态及操作断言；复用 `web/e2e/mobile_pairing.mjs` 与 `test/integration/mobile_remote_access_test.dart` 的隔离 TLS 夹具验证配对、断线、撤销与续期。Android 复用 `AcceptanceInstrumentation.kt` 检查新入口和取消返回。
+- [ ] 3.1 扩展 `web/src/components/MobileAccess.test.tsx` 的状态及操作断言；复用 `web/e2e/mobile_pairing.mjs` 与 `test/integration/mobile_remote_access_test` 的隔离 TLS 夹具验证配对、断线、撤销与续期。Android 复用 `AcceptanceInstrumentation.kt` 检查新入口和取消返回。
 - [ ] 3.2 以 M01–M12 为基线，具备 AliasAgent CLI 入口的操作由 CLI 发起，再从相同数据根的实际 GUI 读回并保留两端截图。检查邀请生成、过期及再生成、设备撤销和高级设置重开读回。移动控制仍缺 CLI 的分支登记覆盖缺口，隔离 TLS 和界面组件回归独立记录。
 - [ ] 3.3 对照 N01–N08、L07 与 L11。经 CLI 发起可用的会话和业务操作，从同根实际 GUI 读回并截图，核对首次配对、原会话与草稿、第二入口成败、同址恢复、断开时发送的最终次数、已确认换址和授权失效的实际覆盖。遮盖邀请内容，区分协议回归、模拟器、真机及真实公网。系统扫码、窗口或 App 生命周期和其它无 CLI 入口的分支单列，历史截图另列。

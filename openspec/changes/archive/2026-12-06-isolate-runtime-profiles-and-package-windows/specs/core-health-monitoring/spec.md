@@ -2,7 +2,7 @@
 
 ### Requirement: 核心心跳
 
-核心 SHALL 在启动后按 `core.health.heartbeat_interval_ms`（默认 5000，合法范围 1000–60000）周期写心跳文件 `<数据根>/core.heartbeat`（内容含时间戳与递增序号），由 Dart `Timer` 驱动——事件循环停摆则心跳停更，使「进程活着但事件循环死了」在进程外可判。心跳写入失败 SHALL 只记日志、MUST NOT 影响核心其它功能。心跳是探测信号，MUST NOT 被当作业务状态载体。
+核心 SHALL 在启动后按 `core.health.heartbeat_interval_ms`（默认 5000，合法范围 1000–60000）周期写心跳文件 `<数据根>/core.heartbeat`（内容含时间戳与递增序号），由 旧核心 `Timer` 驱动——事件循环停摆则心跳停更，使「进程活着但事件循环死了」在进程外可判。心跳写入失败 SHALL 只记日志、MUST NOT 影响核心其它功能。心跳是探测信号，MUST NOT 被当作业务状态载体。
 
 本要求的 `<数据根>` SHALL 取当前环境的有效目录；日常模式沿用 `~/.aliasagent`。
 

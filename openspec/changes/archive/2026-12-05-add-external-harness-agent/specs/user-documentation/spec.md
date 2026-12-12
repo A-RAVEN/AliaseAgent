@@ -6,19 +6,19 @@
 
 已知限制 SHALL 如实写出：外部 harness **自带**的工具由外部程序执行（经 MCP 桥转发的应用工具仍由本产品 sidecar 执行）、工作区边界对自带工具无效、**没有沙箱也没有审批提示且不可撤销**；不转发图片附件（界面提示「图片未发送」）；turn 失败后下一轮可能重复投递同一批公开行；thread 丢失后更早的 native 历史不可恢复；仅保存模板不重建实例不会热更新运行中的外部成员；每个外部成员一个 Codex 进程（内存/句柄成本随成员数增长）；MCP 令牌走 loopback、本机其它进程若拿到令牌可冒充该成员；Codex 版本/协议变化可能导致适配失败；`model/list` 依赖登录/网络，失败时会回退 `~/.codex/models_cache.json`，两者都失败只能手填模型。文档 SHALL 写明外部成员**可担任群主**、可经桥使用模板勾选的全部应用工具（2026-12-05 用户裁定），MUST NOT 再出现「外部成员暂不能担任群主」「工具对 Codex provider 不适用」的旧口径。文档 MUST NOT 声称支持 Claude Code、MUST NOT 声称本产品对外部成员做压缩或画占用环、MUST NOT 发明「最近 N 条」历史窗口、MUST NOT 再写模板级 `kind` 或 `external_harness` 顶层块。
 
-`Docs/user-guide/configuration.md` SHALL 写出 **provider 条目**的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 键表（`kind` 在 `providers.<名>` 下，缺省 = HTTP；Codex 型才用后三个键；含含义、缺省值与范围）和一段可照抄的 JSON 示例；`command` 的说明 SHALL 与自动发现链一致（显式优先、缺省按 PATH → MSIX → npm → 版本管理器探测、每个候选 `--version` 验证、MSIX 路径每次现解析）；这些键 SHALL 与 `lib/models/provider_config.dart` / `lib/models/app_config.dart` 的解析路径双向一致（代码解析了而文档没写 ⇒ 守卫失败；文档当成配置键写而代码没有 ⇒ 守卫失败）。
+`Docs/user-guide/configuration.md` SHALL 写出 **provider 条目**的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 键表（`kind` 在 `providers.<名>` 下，缺省 = HTTP；Codex 型才用后三个键；含含义、缺省值与范围）和一段可照抄的 JSON 示例；`command` 的说明 SHALL 与自动发现链一致（显式优先、缺省按 PATH → MSIX → npm → 版本管理器探测、每个候选 `--version` 验证、MSIX 路径每次现解析）；这些键 SHALL 与 `lib/models/provider_config` / `lib/models/app_config` 的解析路径双向一致（代码解析了而文档没写 ⇒ 守卫失败；文档当成配置键写而代码没有 ⇒ 守卫失败）。
 
 `README.md` 的功能文档索引 SHALL 链接 `external-harness-agent.md`（索引与目录双向一致）；`Docs/user-guide/group-chat.md` SHALL 增加外部成员一节（模板引用 Codex provider、如何参与反应/mention/路由、无占用环、成员视图外部占位），`Docs/user-guide/agent-templates.md` 与 `Docs/user-guide/web-management.md` SHALL 说明 Providers 页的 Codex 类型、模板编辑器的 provider 驱动模型/档位下拉与条件字段（MUST NOT 再写「种类」下拉）。
 
 #### Scenario: 文档存在且被索引
 
 - **WHEN** 读 `README.md` 的功能文档索引与 `Docs/user-guide/` 目录
-- **THEN** `external-harness-agent.md` 存在且被索引链接，反向没有指向不存在文件的条目（既有 `test/unit/user_docs_test.dart` 双向一致断言全绿）
+- **THEN** `external-harness-agent.md` 存在且被索引链接，反向没有指向不存在文件的条目（既有 `test/unit/user_docs_test` 双向一致断言全绿）
 
 #### Scenario: 配置键双向一致
 
-- **WHEN** 跑 `test/unit/user_docs_test.dart`
-- **THEN** provider 条目的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 都在 `configuration.md` 的 JSON 示例/键表里，且都能在 `lib/models/provider_config.dart` / `lib/models/app_config.dart` 的解析路径找到；代码解析了而文档没写的键 SHALL 让该用例失败
+- **WHEN** 跑 `test/unit/user_docs_test`
+- **THEN** provider 条目的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 都在 `configuration.md` 的 JSON 示例/键表里，且都能在 `lib/models/provider_config` / `lib/models/app_config` 的解析路径找到；代码解析了而文档没写的键 SHALL 让该用例失败
 
 #### Scenario: 不声称未实现的能力
 

@@ -1,22 +1,22 @@
 ## ADDED Requirements
 
 ### Requirement: 无头核心进程独立启动并回显访问地址
-系统 SHALL 提供一个不依赖 Flutter 渲染的无头 Dart 核心入口，复用现有业务 services 与 dart:ffi 加载的 C++ sidecar。核心 SHALL 仅绑定回环地址，监听端口由 OS 分配（port 0），并在启动输出中回显实际可访问的 `http://127.0.0.1:<port>` 地址。系统 MUST NOT 写死固定端口魔数。
+系统 SHALL 提供一个不依赖 旧界面框架 渲染的无头 原核心入口，复用现有业务 services 与 原生接口 加载的 C++ sidecar。核心 SHALL 仅绑定回环地址，监听端口由 OS 分配（port 0），并在启动输出中回显实际可访问的 `http://127.0.0.1:<port>` 地址。系统 MUST NOT 写死固定端口魔数。
 
 #### Scenario: 启动无头核心
 - **WHEN** 以无头入口启动核心进程
-- **THEN** 进程不依赖 Flutter 引擎即可运行，加载 sidecar 成功，并在输出中回显一个 OS 实际分配的回环 URL
+- **THEN** 进程不依赖 旧界面框架 引擎即可运行，加载 sidecar 成功，并在输出中回显一个 OS 实际分配的回环 URL
 
 #### Scenario: 端口由 OS 分配
 - **WHEN** 核心启动时请求监听端口
 - **THEN** 使用 port 0 让 OS 分配可用端口，回显的端口与实际监听端口一致，而非任何写死的常量
 
-### Requirement: 核心业务层与 Flutter foundation 解耦且行为不变
-核心 services **及其传递依赖的 models** SHALL 能在纯 Dart VM（`dart run`）下运行，不依赖 `package:flutter`。解耦 SHALL 仅替换 `debugPrint` 与 `@visibleForTesting` 的来源（日志 shim + `package:meta`），MUST NOT 改变任何业务逻辑。debugPrint shim SHALL 是与 foundation 同签名 `(String?, {int? wrapWidth})` 的**可重赋值全局函数变量**，以保住既有日志捕获测试。解耦后既有全量测试 MUST 原样全部通过。
+### Requirement: 核心业务层与 旧界面框架 foundation 解耦且行为不变
+核心 services **及其传递依赖的 models** SHALL 能在纯 旧虚拟机（原版命令（见迁移前记录））下运行，不依赖 `package:旧界面框架`。解耦 SHALL 仅替换 `debugPrint` 与 `@visibleForTesting` 的来源（日志 shim + `package:meta`），MUST NOT 改变任何业务逻辑。debugPrint shim SHALL 是与 foundation 同签名 `(String?, {int? wrapWidth})` 的**可重赋值全局函数变量**，以保住既有日志捕获测试。解耦后既有全量测试 MUST 原样全部通过。
 
-#### Scenario: 纯 Dart 运行核心
-- **WHEN** 在不含 Flutter 引擎的纯 Dart VM 中加载核心 services 与依赖 models
-- **THEN** 加载与运行成功，不因缺少 package:flutter 而失败
+#### Scenario: 纯 旧核心 运行核心
+- **WHEN** 在不含 旧界面框架 引擎的纯 旧虚拟机 中加载核心 services 与依赖 models
+- **THEN** 加载与运行成功，不因缺少 package:旧界面框架 而失败
 
 #### Scenario: 解耦不改行为
 - **WHEN** 完成 foundation 解耦后重跑既有全量测试
@@ -38,7 +38,7 @@
 - **THEN** 核心返回 JSON-RPC 错误响应，进程继续运行不崩溃
 
 ### Requirement: 无头组合根完整复刻启动逻辑
-无头组合根 SHALL 复刻 Flutter 入口的三段启动逻辑：sqflite ffi 工厂初始化、工具目录播种与条件注册（基础工具+load_skill+按 search/browser 可用性动态注册）、发送门禁与 summaryStoreOpen 真实谓词。默认模板 SHALL 能成功创建实例并 send，MUST NOT 因 ToolCatalog 为空抛 UnknownToolsException 或因摘要存储谓词为假静默禁用摘要。工具播种逻辑 SHALL 抽取为共享函数供 Flutter 与无头两侧调用，避免复制分叉。
+无头组合根 SHALL 复刻 旧界面框架 入口的三段启动逻辑：sqflite ffi 工厂初始化、工具目录播种与条件注册（基础工具+load_skill+按 search/browser 可用性动态注册）、发送门禁与 summaryStoreOpen 真实谓词。默认模板 SHALL 能成功创建实例并 send，MUST NOT 因 ToolCatalog 为空抛 UnknownToolsException 或因摘要存储谓词为假静默禁用摘要。工具播种逻辑 SHALL 抽取为共享函数供 旧界面框架 与无头两侧调用，避免复制分叉。
 
 #### Scenario: 默认模板可创建并发送
 - **WHEN** 无头核心以默认 general 模板创建会话并发送消息
@@ -76,7 +76,7 @@
 - **THEN** 核心推送可归因的失败事件（含原因），客户端能显示错误，MUST NOT 静默停止
 
 ### Requirement: 会话与消息查询支持分页
-核心 SHALL 暴露会话列表与消息查询的 RPC 方法。消息查询 SHALL 支持游标/分页参数，按请求方给定的页返回，**在 message.query 读路径上** MUST NOT 一次性把整条会话历史全量载入内存。页大小 SHALL 由请求方必填，缺 pageSize SHALL 返回可区分错误（JSON-RPC -32602），核心 MUST NOT 发明默认上限魔数。分页方法 SHALL 以可选扩展/新接口提供，MUST NOT 改既有 MessageRepository 接口签名（保住 implements 夹具）。既有 Flutter 与 Agent.restore 使用的全量查询方法 SHALL 保留不变；**发送/创建路径经 restore 全量载入历史属现状，不在本能力范围**（"核心进程内存只留活跃投影"是后续规模能力的目标）。
+核心 SHALL 暴露会话列表与消息查询的 RPC 方法。消息查询 SHALL 支持游标/分页参数，按请求方给定的页返回，**在 message.query 读路径上** MUST NOT 一次性把整条会话历史全量载入内存。页大小 SHALL 由请求方必填，缺 pageSize SHALL 返回可区分错误（JSON-RPC -32602），核心 MUST NOT 发明默认上限魔数。分页方法 SHALL 以可选扩展/新接口提供，MUST NOT 改既有 MessageRepository 接口签名（保住 implements 夹具）。既有 旧界面框架 与 Agent.restore 使用的全量查询方法 SHALL 保留不变；**发送/创建路径经 restore 全量载入历史属现状，不在本能力范围**（"核心进程内存只留活跃投影"是后续规模能力的目标）。
 
 #### Scenario: 分页查询消息
 - **WHEN** 客户端以游标与页大小调用消息查询
@@ -97,12 +97,12 @@
 - **WHEN** 浏览器打开回显 URL 并在验证页发送一条消息
 - **THEN** 页面经 WebSocket 收到流式回复并渲染 Markdown，若触发工具则显示工具卡片
 
-### Requirement: 与 Flutter 界面并行共存
-无头核心 SHALL 与现有 Flutter 界面灰度共存，本能力 MUST NOT 删除或修改 Flutter UI 的行为。无头核心启动 SHALL 取单实例守卫（锁文件/命名互斥体），检测到已有核心运行时 MUST 显式失败退出并提示，MUST NOT 双开导致 sqlite 双写或 dispose_context 删除另一进程在用的 spill 目录。"同一时刻只跑一个核心"约定 SHALL 写入用户文档。
+### Requirement: 与 旧桌面界面并行共存
+无头核心 SHALL 与现有 旧桌面界面灰度共存，本能力 MUST NOT 删除或修改 旧桌面 UI 的行为。无头核心启动 SHALL 取单实例守卫（锁文件/命名互斥体），检测到已有核心运行时 MUST 显式失败退出并提示，MUST NOT 双开导致 sqlite 双写或 dispose_context 删除另一进程在用的 spill 目录。"同一时刻只跑一个核心"约定 SHALL 写入用户文档。
 
 #### Scenario: 不启动无头核心即回退
 - **WHEN** 用户不启动无头核心进程
-- **THEN** 现有 Flutter 应用照常可用，无数据迁移、无行为变化
+- **THEN** 现有 旧界面框架 应用照常可用，无数据迁移、无行为变化
 
 #### Scenario: 双开被守卫拒绝
 - **WHEN** 已有核心运行时再启动一个无头核心

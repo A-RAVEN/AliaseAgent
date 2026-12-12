@@ -36,7 +36,7 @@ Claude Code 的 Edit 工具证明了一种有效的反幻觉设计：AI 必须�
 ### D2: edit_file 工具 — 三级匹配
 
 ```
-输入: {"path": "file.dart", "old_text": "...", "new_text": "...", "replace_all": false}
+输入: {"path": "file", "old_text": "...", "new_text": "...", "replace_all": false}
 输出: {"ok": true, "replacements": 1}
       或 {"ok": false, "error": "...", "diagnosis": {...}}
 ```
@@ -94,7 +94,7 @@ edit_file 在匹配前先检测文件特征：
 
 ### D4: 工具定义
 
-```dart
+```旧核心
 'write_file': {
   'name': 'write_file',
   'description': 'Create or overwrite a file in the workspace. '
@@ -160,7 +160,7 @@ edit_file 在匹配前先检测文件特征：
 
 **行号输出**: 返回 `cat -n` 格式，每行带 1-indexed 行号前缀：
 ```
-     1	import 'dart:io';
+     1	import '旧核心:io';
      2	
      3	void main() {
      4	  final count = 0;
@@ -169,7 +169,7 @@ edit_file 在匹配前先检测文件特征：
 
 **部分读取**: 新增可选参数 `offset`（起始行，1-indexed）和 `limit`（行数）：
 ```
-输入: {"path": "main.dart", "offset": 100, "limit": 50}
+输入: {"path": "main", "offset": 100, "limit": 50}
 输出: 第 100-149 行（带行号）
 ```
 
@@ -178,14 +178,14 @@ edit_file 在匹配前先检测文件特征：
 "... (file has 5000 lines, showing 1-2000. Use offset/limit to read more.)"
 ```
 
-**实现**: 在 C++ `read_file_impl` 中处理。新增参数通过 JSON 传入（`offset`、`limit`），向后兼容（不传则读全文，最多 2000 行）。行号在 C++ 侧格式化，不增加 Dart 侧复杂度。
+**实现**: 在 C++ `read_file_impl` 中处理。新增参数通过 JSON 传入（`offset`、`limit`），向后兼容（不传则读全文，最多 2000 行）。行号在 C++ 侧格式化，不增加 业务进程侧复杂度。
 
 **边界条件**: offset <= 0 → 返回错误 "offset must be >= 1"。offset > total_lines → 返回空内容 + 提示 "offset exceeds file length"。offset+limit > total_lines → 返回 offset 到文件末尾（不报错，正常截断）。
 
 **向后兼容**: 不传 offset/limit 时行为不变（之前返回整个文件内容；现在改为返回前 2000 行带行号）。这会影响任何断言 `content` 精确内容的测试——需要同步更新。
 
 **工具定义更新**:
-```dart
+```旧核心
 'read_file': {
   'input_schema': {
     'properties': {
@@ -215,7 +215,7 @@ FakeSidecar (test double)
   → + 对应实现（内存文件系统或错误注入）
 ```
 
-注意：read_file 当前签名是 `String readFile(String path)`，只接受 path 字符串。新增 offset/limit 后，需改为 `String readFile(String requestJson)` 接受 JSON，或保持签名不变而在 `_executeTool` 中做 JSON 拼接。**决定采用保持签名不变 + Dart 侧 JSON 拼接的方式**（改动最小）。
+注意：read_file 当前签名是 `String readFile(String path)`，只接受 path 字符串。新增 offset/limit 后，需改为 `String readFile(String requestJson)` 接受 JSON，或保持签名不变而在 `_executeTool` 中做 JSON 拼接。**决定采用保持签名不变 + 业务进程侧 JSON 拼接的方式**（改动最小）。
 
 ## Risks / Trade-offs
 

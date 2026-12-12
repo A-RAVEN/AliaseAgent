@@ -4,7 +4,7 @@
 
 ## 迁移范围
 
-从版本树删除 552 个 Dart 文件，分别为 lib 157、bin 2、scripts 1、test 344、integration_test 48。删除 Flutter 平台工程、包清单、旧编译和诊断入口。历史提交和独立旧版本可用于回退。现有 SDK 缓存与本机用户目录留在原处。
+从版本树删除 552 个旧源码文件，分别为 lib 157、bin 2、scripts 1、test 344、integration_test 48。删除旧平台工程、包清单、旧编译和诊断入口。历史提交和独立旧版本可用于回退。现有 SDK 缓存与本机用户目录留在原处。
 
 | 原有行为 | 当前验证位置 | 本轮证据 |
 |---|---|---|
@@ -12,12 +12,12 @@
 | 任务续查及部分交付 | `rust/core-host/tests/task_cli.rs` | 使用独立协议对端检查 Rust CLI 只轮询状态、保留发送键与部分结果 |
 | 单群聊、工具、重启与压缩 | `rust/core-host/src`、`tests/fixtures/compaction_plan.json`、`web/e2e/core_compatibility.mjs` | RC6 的 chat 与 compaction 均通过，[协议回执](evidence/retirement/wire.json)记录 4 次顺序启动、退出和端口释放 |
 | 网关回调、取消、摘要与日志归因 | Rust gateway、native/health 和桌面壳 FiMatrixTests | 独立 DLL 测试和下表的停滞、假死、输出过载 |
-| 旧桌面窗口、Widget 和 VM service | Web 组件、Windows 壳、原生转储、CLI 与双端实图 | Flutter runner、控件树与 VM 栈专属测试终止。旧版真模型、第三方搜索、浏览器和 UI 测试没有逐例移植或重跑，不能将文件删除数视为用例通过数 |
+| 旧桌面窗口、Widget 和 VM service | Web 组件、Windows 壳、原生转储、CLI 与双端实图 | 旧桌面启动器、控件树与 VM 栈专属测试终止。旧版真模型、第三方搜索、浏览器和 UI 测试没有逐例移植或重跑，不能将文件删除数视为用例通过数 |
 | 移动接入和历史回退 | `web/e2e/paired_mobile_*.mjs`、Android TLS 夹具与前版完整包 | 新的 Node 夹具 2 项、证书验证通过。本轮未在 RC6 重新配对手机或重做 Android GUI 验收 |
 
 ## 构建与检查
 
-- 测试进程 PATH 排除 Dart、Flutter 和 Pub，移除 SDK 指向变量并确认两个命令均不可解析。保留 Rust、C++、.NET、Node 及已有依赖缓存。开发构建使用 `run.bat -BuildOnly -Offline -Catch2Source sidecar/build/windows/_deps/catch2-src`。系统 CMake 4.2.3 的已有缓存里 `CMAKE_CXX_COMPILE_FEATURES` 为空，Catch2 配置失败。与发布入口统一优先使用 VS 自带 CMake 后通过。开发 DLL 目录 `941efa22…` 已验证四项网关导出，隔离注入损坏 DLL 得到 Win32 193，原指针未改变。
+- 测试进程 PATH 排除旧运行时、桌面框架和包管理器，移除 SDK 指向变量并确认两个命令均不可解析。保留 Rust、C++、.NET、Node 及已有依赖缓存。开发构建使用 `run.bat -BuildOnly -Offline -Catch2Source sidecar/build/windows/_deps/catch2-src`。系统 CMake 4.2.3 的已有缓存里 `CMAKE_CXX_COMPILE_FEATURES` 为空，Catch2 配置失败。与发布入口统一优先使用 VS 自带 CMake 后通过。开发 DLL 目录 `941efa22…` 已验证四项网关导出，隔离注入损坏 DLL 得到 Win32 193，原指针未改变。
 - 开发壳 `--selftest` 进程 79516，搜索路径仅 System32。启动、ping、HTTP 首页、关停回执与同锁重启通过，两个核心依次退出 0。常规 Rust 测试 128 项通过，另用开发 DLL 运行默认忽略的 2 项并通过。脚本 `scripts/check_native_sources.py` 检查旧 SDK 调用与 58 个方法的文档行。Windows 清单检查另在 RC5 的隔离副本验证 11 个损坏或缺件场景。
 - `scripts/build_windows_release.ps1 -Version 1.6.0-rc.6 -Offline -CargoTargetDirectory build/stage2-rust -Catch2Source sidecar/build/windows/_deps/catch2-src` 由当前源码构建 Web、桌面、sidecar 和 Rust，未复用旧包。默认产物 `build/windows-release/AliasAgent-1.6.0-rc.6-win-x64`，清单 534 个文件。Web 打包有分块体积告警。
 - 22:04 在隔离 QA 根，单一真实 WebView2 窗口由 RC6 启动，PATH 仅 System32。核对 RC5 的原始清单与发送 ID，分别执行 `group.task.get`、`send.status` 和 `workspace.show`，未重发。桌面 80088 → 宿主 42468 → 业务 3744，端口 57613。[记录与双版本哈希](evidence/retirement/readback.json) · [进程与加载模块](evidence/retirement/runtime.json) · [群聊原图](evidence/retirement/desktop-group.png) · [单聊原图](evidence/retirement/desktop-single.png)。桌面正常退出，进程与监听已清理。
@@ -32,4 +32,4 @@
 
 ## 交付边界
 
-[此前 RC5 Android 图文、群聊及浏览器验收](verification.md)按原制品记录。RC6 同根桌面读回不代替 Android 新截图。开发机隐藏 SDK 不能代替独立净机。生产 cpolar 已配对设备跨正式版本续期仍保留，旧 Dart 大编辑故障仅作历史对照。真正发布前须单独记录安装、净机和生产环境结果。
+[此前 RC5 Android 图文、群聊及浏览器验收](verification.md)按原制品记录。RC6 同根桌面读回不代替 Android 新截图。开发机隐藏 SDK 不能代替独立净机。生产 cpolar 已配对设备跨正式版本续期仍保留，旧核心 大编辑故障仅作历史对照。真正发布前须单独记录安装、净机和生产环境结果。

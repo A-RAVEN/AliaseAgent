@@ -10,9 +10,9 @@
 - [x] 2.2 `web/src/chat/render.test.ts` 增「完整轮次工具卡归属稳定 + 单消息轮工具不丢」用例：完整轮次下工具卡在源中间消息、最终消息只渲染正文；上翻prepend 更早轮次后已加载轮次归属不变；单消息轮工具卡照常渲染。判据：把单消息轮工具跳过、或令归属随 prepend 漂移，用例必须红。
 - [x] 2.3 【返工】`web/src/chat/paging.test.ts` 增「群聊事件重载合并」用例：已加载更早页 + 事件重拉最新页 → 旧消息保留在原位置、新消息按 id 追加/更新、`groupEarlierCursor` 不后退；重复重载幂等（不重复追加）；切群首屏仍是替换。判据：把合并改回整体替换（`setGroupMessages(page.messages)` 语义）这些用例必须红。
 
-## 3. 后端数据契约回归（Dart，钉住轮次对齐所依赖的分页数据）
+## 3. 后端数据契约回归（旧核心，钉住轮次对齐所依赖的分页数据）
 
-- [x] 3.1 `test/integration/web_core_rpc_test.dart` 增「长轮次跨页消息完整」用例：构造一个长于 pageSize 的轮次（多条中间 assistant + 一条聚合最终消息），`message.query` 尾锚 + 反向游标逐页取回，断言全部消息取回、不丢不重、seq 连续。判据：分页 SQL 若丢/重消息该用例红（后端虽不改，此用例钉住前端所依赖的契约）。
+- [x] 3.1 `test/integration/web_core_rpc_test` 增「长轮次跨页消息完整」用例：构造一个长于 pageSize 的轮次（多条中间 assistant + 一条聚合最终消息），`message.query` 尾锚 + 反向游标逐页取回，断言全部消息取回、不丢不重、seq 连续。判据：分页 SQL 若丢/重消息该用例红（后端虽不改，此用例钉住前端所依赖的契约）。
 
 ## 4. 真实渲染验收（puppeteer）
 
@@ -23,4 +23,4 @@
 
 - [x] 5.1 更新 `Docs/user-guide/` 聊天屏历史加载说明（轮次整体加载、工具卡归属稳定、单消息轮工具不丢、**群聊消息事件重载保留已加载窗口**）；`README.md` 功能索引如需同步。
 - [x] 5.2 文档守卫：user-guide 写的界面行为/文案与代码 grep 一致（能失败的验收）。
-- [x] 5.3 验证清单逐层跑并贴实际输出：`flutter analyze`（改动文件无新增问题）→ `scripts/sync_sidecar_dll.ps1` 后全量 `flutter test`（含 3.1 与 `test/unit/openspec_proposal_test.dart` 守卫）→ web vitest（2.1/2.2）→ puppeteer（4.1）+ 截图视觉验收；`openspec validate` 通过。
+- [x] 5.3 验证清单逐层跑并贴实际输出：原版命令（见迁移前记录）（改动文件无新增问题）→ `scripts/sync_sidecar_dll.ps1` 后全量 原版命令（见迁移前记录）（含 3.1 与 `test/unit/openspec_proposal_test` 守卫）→ web vitest（2.1/2.2）→ puppeteer（4.1）+ 截图视觉验收；`openspec validate` 通过。

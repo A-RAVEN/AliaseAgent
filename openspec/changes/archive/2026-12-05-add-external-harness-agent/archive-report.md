@@ -7,7 +7,7 @@
 **真跑，通过。** 命令：
 
 ```
-flutter test --tags live --run-skipped integration_test/live_external_harness_test.dart -d windows
+历史窗口测试 --tags live --run-skipped integration_test/live_external_harness_test -d windows
 ```
 
 - 实测环境：MSIX `OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0` 的 `codex.exe`，`codex-cli 0.171.0-alpha.13.2`（`source=msix`），ChatGPT 登录态。
@@ -37,7 +37,7 @@ flutter test --tags live --run-skipped integration_test/live_external_harness_te
 ## 14.x 返工批（2026-12-05 用户裁定：原始需求未交齐，不是新需求）
 
 - tasks.md：**71/71 已勾选**，无未勾选项；14.1–14.7（通用工具桥、工具执行上下文、单聊注入、外部群主、模板工具勾选恢复、文档同步、全量回归+真机验收）全部完成。
-- 14.7 全量回归：`flutter test` 实际输出 `+1737 ~7: All tests passed!`（1737 通过、7 跳过；日志 `E:\Temp\full_final_14.log`）。
+- 14.7 全量回归：原版命令（见迁移前记录） 实际输出 `+1737 ~7: All tests passed!`（1737 通过、7 跳过；日志 `E:\Temp\full_final_14.log`）。
 - 真机两轮验收（真实应用 `http://127.0.0.1:16705/`、真 Edge、真核心、真 Codex CLI 0.171.0-alpha.13.2、用户真实 ChatGPT 登录态；脚本 `E:\Temp\gui_accept3.mjs`，逐次轮询 OBS、失败截图）：
   1. **外部群主路由**：外部成员「小柯」被设为群主，用户发消息后群主合并轮经 MCP `group_route` 交卷，内置成员「小析」按名单收窄起跑并回复；截图 `E:\Temp\accept3_owner.png`。视觉验收：成员卡同时有「群主」「外部」徽标、无占用环；生效结果 `provider=codex, 模型=gpt-6.2-sol, 思考=/low, 工具经 MCP 桥暴露（受模板勾选与工具子集约束）`；时间线为「小柯」路由后「小析」公开回复。
   2. **外部成员经桥用浏览器工具**：单聊切到同一 Codex 模板，Codex 经 `mcp__aliasagent__browser_navigate` 打开 `https://example.com`，最终文本给出页面标题 `Example Domain` 与首行正文；截图 `E:\Temp\accept3_browser.png`。视觉验收：工具卡 `mcp__aliasagent__browser_navigate` 状态为完成，最终文本与工具返回的页面文字一致（不是模型背诵）。
@@ -48,7 +48,7 @@ flutter test --tags live --run-skipped integration_test/live_external_harness_te
 - **症状（2026-12-05 真机抓包）**：真实 Codex 的 rmcp 客户端调用 `tools/list` 时整份清单反序列化失败，所有应用工具对模型不可见（不是某一个工具不可见）。
 - **根因**：桥出口直接透传 `ToolCatalog` / Anthropic 形态的工具定义——schema 键名是 snake_case `input_schema`，且带 Anthropic 专属键。MCP Tool 规范要求 `name` / `description` / `inputSchema`（camelCase）；rmcp 对键名严格，一颗坏键让**整份** `tools/list` 失败。
 - **修复**：`ExternalMcpServer._toolsFor` 出口统一经 `_asMcpTool` 归一化——只保留 `name` / `description` / `inputSchema`，schema 同时接受 `inputSchema` 与 `input_schema` 两种来源；其它键丢弃，并按「工具名+键集合」每个组合只打一行日志（`tools/list` 会被频繁轮询，不刷屏）。应用工具与 `group_react` / `group_route` 走同一出口。
-- **回归证据**：`test/integration/external_mcp_server_test.dart` 断言工具对象键集合恰为 `{name, description, inputSchema}`、序列化结果不含 `input_schema`、丢弃键有日志。修复前该文件 **7 passed / 2 failed**（`E:\Temp\red_14_7_mcp_keys.log`），修复后 **9 passed**（`E:\Temp\green_14_7_mcp_keys.log`）；单文件复跑 **7 passed**（`E:\Temp\mcp_keys_extra.log`）。
+- **回归证据**：`test/integration/external_mcp_server_test` 断言工具对象键集合恰为 `{name, description, inputSchema}`、序列化结果不含 `input_schema`、丢弃键有日志。修复前该文件 **7 passed / 2 failed**（`E:\Temp\red_14_7_mcp_keys.log`），修复后 **9 passed**（`E:\Temp\green_14_7_mcp_keys.log`）；单文件复跑 **7 passed**（`E:\Temp\mcp_keys_extra.log`）。
 
 ## design「待实测」回填情况
 

@@ -1,6 +1,6 @@
 ## Why
 
-2026-11-29 晚，核心发生**假死**：进程活着、端口在听，但 Dart 事件循环从 22:07:32 起完全停摆（0 CPU、零日志、HTTP 接受不应答、WS 不应答），网关往 socket 里灌的 22KB 流式数据无人读取。壳的崩溃检测只看进程存活，对这种「活着但死了」完全失明；机器上没有 dump 工具，最终只定位到机制层（两个候选：同步 FFI 等锁 / stdout 管道背压），没能给出根因。用户明令（2026-11-29）：**诊断不该指望用户操作，扣子要在设计时留好；这套系统必须有足够鲁棒性，在绝大多数崩溃情况下都能立刻定位异常**。
+2026-11-29 晚，核心发生**假死**：进程活着、端口在听，但 旧核心 事件循环从 22:07:32 起完全停摆（0 CPU、零日志、HTTP 接受不应答、WS 不应答），网关往 socket 里灌的 22KB 流式数据无人读取。壳的崩溃检测只看进程存活，对这种「活着但死了」完全失明；机器上没有 dump 工具，最终只定位到机制层（两个候选：同步 FFI 等锁 / stdout 管道背压），没能给出根因。用户明令（2026-11-29）：**诊断不该指望用户操作，扣子要在设计时留好；这套系统必须有足够鲁棒性，在绝大多数崩溃情况下都能立刻定位异常**。
 
 现有兜底各管一段：进程死亡有壳的崩溃可归因（desktop-shell）、C++ 崩溃有 minidump（crash-diagnostics）、启动失败有预检+就绪门（desktop-shell）。**缺口在「进程活着但核心不工作」的整个家族**：事件循环假死、模型流停滞、stdout 背压、WebView2 渲染进程失败——这些今天要么无探测、要么无证据、要么无恢复。
 
@@ -30,9 +30,9 @@
 
 ## Impact
 
-- **代码**：`shell/AliasAgent.Desktop/`（watchdog 服务、证据采集、MiniDump P/Invoke、排水加固、ProcessFailed、限频重启）、`bin/alias_agent_core.dart` + `lib/core/headless_core.dart`（心跳、VM service URI 落盘、模型停滞探测器、debug.stall 钩子）、`lib/services/model_gateway*` 或 agent 调用点（last-byte 时间戳）、`lib/models/app_config.dart`（`core.health.*` / `core.debug_hooks` 解析）。
+- **代码**：`shell/AliasAgent.Desktop/`（watchdog 服务、证据采集、MiniDump P/Invoke、排水加固、ProcessFailed、限频重启）、`bin/alias_agent_core` + `lib/core/headless_core`（心跳、VM service URI 落盘、模型停滞探测器、debug.stall 钩子）、`lib/services/model_gateway*` 或 agent 调用点（last-byte 时间戳）、`lib/models/app_config`（`core.health.*` / `core.debug_hooks` 解析）。
 - **测试**：shell xunit（watchdog 状态机、证据阶梯、排水、ProcessFailed、限频）、`test/unit`（配置键、停滞探测器）、`test/integration`（心跳、debug.stall 门控）、**故障注入 e2e**（真核心 + debug.stall → 全链路断言）。
 - **文档**：`Docs/user-guide/configuration.md`（键表）、`Docs/user-guide/troubleshooting.md`（假死条目）、`Docs/user-guide/web-management.md` 或壳文档（自动恢复行为说明）。
-- **依赖**：不新增 NuGet / Dart / npm 依赖（dbghelp 是 Windows 系统 DLL，P/Invoke；VM service 是 Dart SDK 内建）。
+- **依赖**：不新增 NuGet / 旧核心 / npm 依赖（dbghelp 是 Windows 系统 DLL，P/Invoke；VM service 是 旧 SDK 内建）。
 - **不动**：C++ sidecar（crash-diagnostics 已覆盖进程内崩溃）、模型网关协议、web 前端（除无需改动的状态展示）。
 - **与既有裁定的关系**：desktop-shell「MUST NOT 自动重启核心」针对**进程死亡**（防掩盖），维持不变；假死自动恢复是新增类别，先抓证据再重启 + cooldown 退化，理由写进 design D4 供用户否决。

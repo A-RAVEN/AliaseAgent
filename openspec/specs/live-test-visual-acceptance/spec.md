@@ -1,15 +1,15 @@
 # live-test-visual-acceptance Specification
 
 ## Purpose
-Make a windowed live test run (real model, real desktop package, `-d windows`) leave visual evidence behind: every case captures its Flutter scene as a PNG under `test/live_visual/` — on the passing path and on the failure path — so that "All tests passed" is never the only evidence that a run worked, and a human can look at what the window actually showed. Capture is an observability aid, not an assertion: a capture that fails is logged but never turns a passing case red.
+Make a windowed live test run (real model, real desktop package, `-d windows`) leave visual evidence behind: every case captures its 旧界面框架 scene as a PNG under `test/live_visual/` — on the passing path and on the failure path — so that "All tests passed" is never the only evidence that a run worked, and a human can look at what the window actually showed. Capture is an observability aid, not an assertion: a capture that fails is logged but never turns a passing case red.
 ## Requirements
 ### Requirement: Live test end-of-case screenshot capture
-窗口版 live 测试（真实模型驱动，`-d windows` 真实桌面包）SHALL 在**每个用例**用 `RepaintBoundary.toImage()` 捕获当前 **Flutter 场景渲染**为 PNG（非 OS 窗口像素——不含标题栏/边框/OS 滚动条；`pixelRatio: 1.0` 在 Windows 高缩放下为逻辑像素，异于 CopyFromScreen 物理像素，见语义澄清），存入独立目录 `test/live_visual/`。捕获 SHALL 在测试侧包裹 `RepaintBoundary`（不经 `lib/` 生产代码），复用现有 `captureWidgetAsPng` 或轻量封装；捕获失败 SHALL 记录日志但**不得**使测试失败（截图是可观测增强，非断言）。
+窗口版 live 测试（真实模型驱动，`-d windows` 真实桌面包）SHALL 在**每个用例**用 `RepaintBoundary.toImage()` 捕获当前 **旧界面框架 场景渲染**为 PNG（非 OS 窗口像素——不含标题栏/边框/OS 滚动条；`pixelRatio: 1.0` 在 Windows 高缩放下为逻辑像素，异于 CopyFromScreen 物理像素，见语义澄清），存入独立目录 `test/live_visual/`。捕获 SHALL 在测试侧包裹 `RepaintBoundary`（不经 `lib/` 生产代码），复用现有 `captureWidgetAsPng` 或轻量封装；捕获失败 SHALL 记录日志但**不得**使测试失败（截图是可观测增强，非断言）。
 
 #### Scenario: 单用例成功路径截图
 - **WHEN** 一个 live 用例（如 `real_api_test` 3.1）完成真实模型回复并渲染
-- **THEN** 测试在 teardown 前把该 Flutter 场景捕获为 `test/live_visual/<用例名>.png`
-- **AND** 该 PNG 能反映 Flutter 场景渲染（回答气泡正确绘制，非黑/空白/裁剪帧）
+- **THEN** 测试在 teardown 前把该 旧界面框架 场景捕获为 `test/live_visual/<用例名>.png`
+- **AND** 该 PNG 能反映 旧界面框架 场景渲染（回答气泡正确绘制，非黑/空白/裁剪帧）
 
 #### Scenario: 用例失败时仍尝试截图
 - **WHEN** 一个 live 用例抛出断言失败、超时、或静默完成（诚实 fail）
@@ -70,7 +70,7 @@ live 截图**可变更** SHALL 先经 Spike 验证：先在**单个用例**（`r
 
 ### Requirement: 无头核心 live 的页面截图视觉证据
 
-无头核心 live 用例（真实模型经 `agent.send` RPC 驱动真 sidecar，无 Flutter 窗口、无 `-d windows`）SHALL 留下可目视的页面证据：通过本 change 新增的 `browser.screenshot` 通道把被浏览页面的截图（JPEG）存入 `test/live_visual/`，主循环以读图方式验收（read_image 支持 JPEG）。该证据是**被浏览页面的截图**，MUST NOT 冒充窗口版 live 的 Flutter 场景截图——本规范既有的窗口版条款（`RepaintBoundary.toImage()` 捕获 Flutter 场景、`-d windows`）不变、继续管辖窗口版用例；本要求是无头核心形态的对应物。页面截图的可观测增强定位与窗口版一致：截图失败 SHALL 记录日志但不得使测试失败；失败/通过路径都应尝试留图；捕获失败时 SHALL 删除目标文件，不留旧图被误读为当前轮。
+无头核心 live 用例（真实模型经 `agent.send` RPC 驱动真 sidecar，无 旧桌面窗口、无 `-d windows`）SHALL 留下可目视的页面证据：通过本 change 新增的 `browser.screenshot` 通道把被浏览页面的截图（JPEG）存入 `test/live_visual/`，主循环以读图方式验收（read_image 支持 JPEG）。该证据是**被浏览页面的截图**，MUST NOT 冒充窗口版 live 的 旧界面框架 场景截图——本规范既有的窗口版条款（`RepaintBoundary.toImage()` 捕获 旧界面框架 场景、`-d windows`）不变、继续管辖窗口版用例；本要求是无头核心形态的对应物。页面截图的可观测增强定位与窗口版一致：截图失败 SHALL 记录日志但不得使测试失败；失败/通过路径都应尝试留图；捕获失败时 SHALL 删除目标文件，不留旧图被误读为当前轮。
 
 #### Scenario: 无头核心 live 留页面截图并被读图验收
 
@@ -82,8 +82,8 @@ live 截图**可变更** SHALL 先经 Spike 验证：先在**单个用例**（`r
 - **WHEN** 无头核心 live 用例在浏览中途失败（断言失败/超时/模型 API 错误）
 - **THEN** 在 fail 抛出前（try/finally 或 pre-fail capture）仍尝试经 `browser.screenshot` 留图；若浏览器会话已死导致截图不可得，记录日志、不阻断，既有断言与 fail 行为不受影响
 
-#### Scenario: 页面截图不冒充 Flutter 场景截图
+#### Scenario: 页面截图不冒充 旧界面框架 场景截图
 
 - **WHEN** 核对某份页面截图证据的来源
-- **THEN** 它来自 `browser.screenshot` 通道（被浏览页面的 JPEG），MUST NOT 被引用为窗口版 live 的 Flutter 场景渲染证据；窗口版用例的既有验收（RepaintBoundary 捕获 + Flutter 场景视觉线索清单）不被本要求替代
+- **THEN** 它来自 `browser.screenshot` 通道（被浏览页面的 JPEG），MUST NOT 被引用为窗口版 live 的 旧界面框架 场景渲染证据；窗口版用例的既有验收（RepaintBoundary 捕获 + 旧界面框架 场景视觉线索清单）不被本要求替代
 

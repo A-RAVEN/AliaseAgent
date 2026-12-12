@@ -238,16 +238,16 @@
 
 ### Requirement: Codex provider 模板的桌面端只读呈现
 
-本版 Flutter 桌面端的 `Agents` 模板编辑器 MUST NOT 提供 provider 类型选择，也 MUST NOT 为引用 Codex provider 的模板走 HTTP provider 的目录/密钥/工具校验。打开一个 `provider` 指向 `kind: "codex"` provider 的模板时，编辑器 SHALL 以只读方式展示其名称、provider 名、模型、系统提示词、思考强度与头像，显示一句「Codex provider 的模板请在 web 管理屏编辑」的可读提示，并禁用保存（MUST NOT 因 HTTP 目录为空或密钥缺失误报、MUST NOT 写配置）。引用 HTTP provider 的模板，编辑器行为 MUST 逐字不变。
+本版 旧桌面端的 `Agents` 模板编辑器 MUST NOT 提供 provider 类型选择，也 MUST NOT 为引用 Codex provider 的模板走 HTTP provider 的目录/密钥/工具校验。打开一个 `provider` 指向 `kind: "codex"` provider 的模板时，编辑器 SHALL 以只读方式展示其名称、provider 名、模型、系统提示词、思考强度与头像，显示一句「Codex provider 的模板请在 web 管理屏编辑」的可读提示，并禁用保存（MUST NOT 因 HTTP 目录为空或密钥缺失误报、MUST NOT 写配置）。引用 HTTP provider 的模板，编辑器行为 MUST 逐字不变。
 
 #### Scenario: 桌面端打开 Codex provider 模板只读
 
-- **WHEN** 用户在 Flutter 桌面端打开一个 `provider` 指向 `kind: "codex"` provider 的模板
+- **WHEN** 用户在 旧桌面端打开一个 `provider` 指向 `kind: "codex"` provider 的模板
 - **THEN** 编辑器只读展示字段并提示「Codex provider 的模板请在 web 管理屏编辑」，保存不可用；没有发起任何写请求，也没有按 HTTP 目录/密钥误报
 
 #### Scenario: 桌面端 HTTP provider 模板不变
 
-- **WHEN** 用户在 Flutter 桌面端打开一个引用 HTTP provider 的既有模板
+- **WHEN** 用户在 旧桌面端打开一个引用 HTTP provider 的既有模板
 - **THEN** 字段、provider 下拉、校验与保存行为与本能力引入前一致
 
 ### Requirement: 外部 agent 可以独立搭建并试跑一个角色模板

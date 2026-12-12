@@ -1,6 +1,6 @@
 # 原生 Windows 桌面验收
 
-本轮使用独立 Windows test profile、当前 Web 构建产物和环回模型夹具。实际窗口由 WinForms 壳和 WebView2 提供。该壳仍按 1C 的现有 Dart 入口启动核心，Rust 主机与原生壳的集成留待 1D 验收。
+本轮使用独立 Windows test profile、当前 Web 构建产物和环回模型夹具。实际窗口由 WinForms 壳和 WebView2 提供。该壳仍按 1C 的现有 旧核心 入口启动核心，Rust 主机与原生壳的集成留待 1D 验收。
 
 原 57962 壳的 PID 26440 和 HWND 130030916 经 Windows 进程表核对。Computer Use 将其和另一个同名窗口归到同一旧发布路径，刷新后仍报告 `window id 130030916 no longer belongs to …; current owner is …`，其中两处路径相同。没有点击 57962 或其他同名窗口。后续分别使用唯一本地执行文件名的 52500 选择器壳和 55331 生命周期壳，两者都重新按独立 PID、HWND、可执行文件路径及环回监听核对。
 
@@ -18,7 +18,7 @@
 | L10 | 部分 | [Windows 屏幕键盘和长草稿](evidence/native/L10-keyboard-and-draft.jpg)同屏时实际[点击底部收起编辑器](evidence/native/L10-bottom-button-keyboard-visible.jpg)，随后点击发送并在[原会话看到合成正文](evidence/native/L10-send-with-keyboard.jpg)。未观察到屏幕键盘关闭后的草稿状态。 |
 | L12 | 待验 | 未获得可明确归属此实例的托盘入口。 |
 | L13 | 待验 | 未点击无法明确归属的系统托盘图标。 |
-| L14 | 部分 | 核实 55331 的 Dart 核心及 test 数据根后，用本机 CLI 让该核心退出。原生壳显示「核心已退出（退出码 0）」并指向托盘的「重启核心」。重启菜单未触发。[退出页](evidence/native/L14-core-stopped.png) |
+| L14 | 部分 | 核实 55331 的 原核心及 test 数据根后，用本机 CLI 让该核心退出。原生壳显示「核心已退出（退出码 0）」并指向托盘的「重启核心」。重启菜单未触发。[退出页](evidence/native/L14-core-stopped.png) |
 | A01 | 部分 | 鼠标点「换头像」后，真实 Windows「打开」文件选择器出现。工具未能将它绑定为可操作窗。未选图和保存。 |
 | A02 | 待验 | 没有成功上传的验收头像可用于恢复默认。 |
 | A03 | 待验 | 没有通过系统文件选择器提交无效测试文件，因此没有头像失败结果。 |
@@ -43,7 +43,7 @@
 
 ## L07 固定开发版入口实测
 
-按 [GUI 验收约定](../../../../Docs/TESTING.md#gui-功能的桌面与移动端验收)，在资源管理器用鼠标双击任务栏目录中原有的 `AliasAgent.lnk`。该快捷方式直接指向 `shell/dist/AliasAgent.Desktop.exe`，参数只有 `--profile dev`。原开发壳 PID 7608 的主窗口句柄从 0 变为 489426606。开发壳日志在 09:17:15.232 记录允许激活 PID 7608，在 09:17:15.438 记录窗口已从托盘显示并激活。环回端口 16706 仍由 PID 18224 监听。此步骤覆盖现行 WinForms 壳及 Dart 核心的唤回路径。
+按 [GUI 验收约定](../../../../Docs/TESTING.md#gui-功能的桌面与移动端验收)，在资源管理器用鼠标双击任务栏目录中原有的 `AliasAgent.lnk`。该快捷方式直接指向 `shell/dist/AliasAgent.Desktop.exe`，参数只有 `--profile dev`。原开发壳 PID 7608 的主窗口句柄从 0 变为 489426606。开发壳日志在 09:17:15.232 记录允许激活 PID 7608，在 09:17:15.438 记录窗口已从托盘显示并激活。环回端口 16706 仍由 PID 18224 监听。此步骤覆盖现行 WinForms 壳及 原核心的唤回路径。
 
 Windows 进程表确认 489426606 属于上述开发壳。Computer Use 将同一句柄归入 `build/windows-release/AliasAgent-1.0.0-profile.3-win-x64/AliasAgent.Desktop.exe`，两次绑定都报告 `window id 489426606 no longer belongs to …; current owner is …`，其中两个所有者路径相同。没有点击窗口、执行最小化或保存会话画面。标题栏关闭、同一会话与连接状态读回仍待验。发布版、账号及配置未操作。
 
@@ -51,4 +51,4 @@ Windows 进程表确认 489426606 属于上述开发壳。Computer Use 将同一
 
 ## L09 和 L10 原生补测
 
-用独立 `AliasAgent.QA.Navigation.exe`（PID 86564、环回 43709）启动 test profile。鼠标完成首启向导，使用环回合成模型和同一空白验收会话。L09 在应用内逐层退回。L10 在[输入八行合成草稿后](evidence/native/L10-long-draft.jpg)打开 Windows 自带屏幕键盘，实际点击底部按钮发送。首次点击发送时窗口归属检查提示 WebView2，重新激活并重新观察，第二次点击成功。屏幕键盘标题栏关闭按钮两次点击后仍显示键盘，因此未登记关闭后的草稿读回。此处 WinForms 壳仍使用 Dart 核心。七张 JPEG 完整解码通过，离线检查未检出二维码或疑似配对链接。
+用独立 `AliasAgent.QA.Navigation.exe`（PID 86564、环回 43709）启动 test profile。鼠标完成首启向导，使用环回合成模型和同一空白验收会话。L09 在应用内逐层退回。L10 在[输入八行合成草稿后](evidence/native/L10-long-draft.jpg)打开 Windows 自带屏幕键盘，实际点击底部按钮发送。首次点击发送时窗口归属检查提示 WebView2，重新激活并重新观察，第二次点击成功。屏幕键盘标题栏关闭按钮两次点击后仍显示键盘，因此未登记关闭后的草稿读回。此处 WinForms 壳仍使用 原核心。七张 JPEG 完整解码通过，离线检查未检出二维码或疑似配对链接。

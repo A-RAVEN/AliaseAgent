@@ -3,18 +3,18 @@
 ## Purpose
 
 Define the C++ sidecar's behavior when it calls the Anthropic-format `/v1/messages` endpoint and
-streams SSE events back to Dart over FFI.
+streams SSE events back to 旧核心 over FFI.
 ## Requirements
 ### Requirement: Usage telemetry
-The C++ Sidecar SHALL parse usage from the SSE `message_start` and `message_delta` events on the Anthropic-format `/v1/messages` endpoint and surface the measured input/output token counts to Dart. Field names follow the Anthropic `/v1/messages` usage format: `input_tokens` (message_start) and `output_tokens` (message_delta) — this exact DeepSeek field naming is **live-verified 2026-08-26**, so the sidecar SHALL parse the usage block defensively as a fallback (read whichever token-count field the endpoint returns). (`prompt_tokens`/`completion_tokens` are the DeepSeek chat/completions fields and do NOT apply to the `/v1/messages` endpoint.)
+The C++ Sidecar SHALL parse usage from the SSE `message_start` and `message_delta` events on the Anthropic-format `/v1/messages` endpoint and surface the measured input/output token counts to 旧核心. Field names follow the Anthropic `/v1/messages` usage format: `input_tokens` (message_start) and `output_tokens` (message_delta) — this exact DeepSeek field naming is **live-verified 2026-08-26**, so the sidecar SHALL parse the usage block defensively as a fallback (read whichever token-count field the endpoint returns). (`prompt_tokens`/`completion_tokens` are the DeepSeek chat/completions fields and do NOT apply to the `/v1/messages` endpoint.)
 
 #### Scenario: Input usage surfaced
 - **WHEN** the SSE stream contains `message_start` with a usage block
-- **THEN** the sidecar parses and forwards the measured input token count (`input_tokens`) to Dart
+- **THEN** the sidecar parses and forwards the measured input token count (`input_tokens`) to 旧核心
 
 #### Scenario: Output usage surfaced
 - **WHEN** the SSE stream contains `message_delta` with a usage block
-- **THEN** the sidecar forwards the measured output token count (`output_tokens`) to Dart
+- **THEN** the sidecar forwards the measured output token count (`output_tokens`) to 旧核心
 
 ### Requirement: Anthropic-compatible Messages API call
 The C++ Sidecar SHALL construct and send HTTP POST requests to the Messages API endpoint with the correct headers (`x-api-key`, `anthropic-version`, `content-type`) and JSON body (model, messages, system, tools, stream: true). The base URL is configurable to support both Anthropic official (`https://api.anthropic.com`) and DeepSeek Anthropic-compatible (`https://api.deepseek.com/anthropic`) endpoints.
@@ -25,7 +25,7 @@ The C++ Sidecar SHALL construct and send HTTP POST requests to the Messages API 
 
 #### Scenario: API key from config
 - **WHEN** constructing the request
-- **THEN** the API key is read from the provider configuration passed by Dart
+- **THEN** the API key is read from the provider configuration passed by 旧核心
 
 #### Scenario: Invalid API key
 - **WHEN** the API returns HTTP 401

@@ -1,10 +1,10 @@
 ## Context
 
-当前系统有 4 个工具 (read_file, list_dir, web_search, web_fetch)，全是 C++ FFI 调用。需要一个纯 Dart 的轻量工具让 AI 确认当前时间。
+当前系统有 4 个工具 (read_file, list_dir, web_search, web_fetch)，全是 C++ FFI 调用。需要一个纯 旧核心 的轻量工具让 AI 确认当前时间。
 
 ## Decisions
 
-### D1: 纯 Dart 实现
+### D1: 纯 旧实现
 
 不经过 sidecar FFI。`_executeTool` 中新增 case，直接调用 `DateTime.now().toIso8601String()`。无网络依赖，始终可用。
 

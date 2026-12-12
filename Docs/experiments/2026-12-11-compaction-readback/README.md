@@ -38,11 +38,4 @@
 python Docs/experiments/2026-12-11-compaction-readback/analyze.py
 ```
 
-独立复跑需设置测试专用网关配置并提供新的临时证据目录，再执行如下命令。
-
-```powershell
-$env:ALIASAGENT_LIVE_CONFIG = 'C:\path\to\isolated-live-config.json'
-$env:ALIAS_VOICE_EVIDENCE = Join-Path $env:TEMP ('alias-readback-' + [guid]::NewGuid())
-flutter test --no-pub --tags live --run-skipped test/live/compaction_readback_live_test.dart --reporter expanded
-python Docs/experiments/2026-12-11-compaction-readback/analyze.py $env:ALIAS_VOICE_EVIDENCE
-```
+原在线实验入口已退役。实验时的说明与测试源码可在提交 `504792b` 查阅。

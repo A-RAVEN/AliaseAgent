@@ -1,22 +1,6 @@
 {
-  "script": "web/e2e/paired_mobile_persistence.mjs",
-  "completedUtc": "2026-12-11T18:05:59.1105189Z",
-  "exitCode": 0,
-  "elapsedSeconds": 9.063,
-  "hostSha256": "bd19efc2276bc10f891bb99c3f7209bbd496fb89f82bbd21b79dba75774da6da",
-  "workerSha256": "c7cc739ddfafe987c8445889ed10f26edb6b4454b9d39c20d1ff92f9a88dac71",
-  "dartVmSha256": "7bc22f7f156b34f00d5060ee96607fef7e7cebf76ec1f4f2caa529fedec3fec9",
-  "observations": {
-    "sameDataRoot": true,
-    "oldProcessesExited": true,
-    "restartHealthChecks": 1,
-    "beforeRestartDevices": 2,
-    "desktopRestored": true,
-    "previousSessionDenied": 401,
-    "persistentDeviceRenewed": true,
-    "expiredCloseCode": 4001,
-    "otherDeviceUnaffected": true,
-    "expiredDeviceReconnected": true,
-    "credentialFileContainsRawSecrets": false
-  }
+  "sourceCommit": "f3d9ecc45ccdd0dcb2ab72c5e40ab1bcb4036b35",
+  "originalBlob": "cba250db3a4d36dac35fbb5038fa18d3256f717a",
+  "readOriginal": "git cat-file blob cba250db3a4d36dac35fbb5038fa18d3256f717a",
+  "note": "原始验收记录保存在返工前的提交。本文件仅提供定位信息。"
 }

@@ -1,6 +1,6 @@
 ## Why
 
-上下文句柄化已经隔离了执行状态，但当前应用仍没有独立的 Agent 运行对象：`lib/main.dart` 固定读取 `general` 模板，配置只在启动时加载，模板也无法在界面里添加或修改。现在需要先建立可配置、可创建、可销毁的 Agent 概念，否则后续 `spawn_subagent` 没有可复用的实体与配置边界。
+上下文句柄化已经隔离了执行状态，但当前应用仍没有独立的 Agent 运行对象：`lib/main` 固定读取 `general` 模板，配置只在启动时加载，模板也无法在界面里添加或修改。现在需要先建立可配置、可创建、可销毁的 Agent 概念，否则后续 `spawn_subagent` 没有可复用的实体与配置边界。
 
 ## What Changes
 
@@ -30,9 +30,9 @@
 
 ## Impact
 
-- **配置与运行模型**：`lib/models/agent_type_config.dart`、`app_config.dart`、`session.dart`；新增实例生效配置与 Agent 运行对象、工厂和实例注册表。
-- **执行与状态**：`lib/main.dart` 的模型执行与摘要调用迁入 Agent；`lib/services/sidecar_bridge.dart` 继续负责 FFI，不改变既有 C++ 导出或请求格式。
-- **模板管理**：`lib/services/config_service.dart`、`agent_type_registry.dart`，新增模板保存与编辑协调代码。
-- **界面**：`lib/ui/session_sidebar.dart` 增加模板入口，新增模板列表与编辑对话框；当前会话工具栏新增 Agent 切换控件。新增 `AgentSessionController` 协调候选校验、旧 Agent 对象退役、`Session.agentType` 持久化与新实例创建；切换保留同 Session 的上下文句柄、工作区、消息历史与工具输出溢出文件，只有删除 Session 等真正销毁上下文的路径才删除这些文件。
+- **配置与运行模型**：`lib/models/agent_type_config`、`app_config`、`session`；新增实例生效配置与 Agent 运行对象、工厂和实例注册表。
+- **执行与状态**：`lib/main` 的模型执行与摘要调用迁入 Agent；`lib/services/sidecar_bridge` 继续负责 FFI，不改变既有 C++ 导出或请求格式。
+- **模板管理**：`lib/services/config_service`、`agent_type_registry`，新增模板保存与编辑协调代码。
+- **界面**：`lib/ui/session_sidebar` 增加模板入口，新增模板列表与编辑对话框；当前会话工具栏新增 Agent 切换控件。新增 `AgentSessionController` 协调候选校验、旧 Agent 对象退役、`Session.agentType` 持久化与新实例创建；切换保留同 Session 的上下文句柄、工作区、消息历史与工具输出溢出文件，只有删除 Session 等真正销毁上下文的路径才删除这些文件。
 - **测试与文档**：`test/unit/`、`test/widget/`、`test/integration/`；新增 `Docs/user-guide/agent-templates.md`，更新 `configuration.md` 与 `README.md` 索引。
 - **明确不做**：`spawn_subagent`、模板删除、provider 密钥编辑、任意实例覆盖、进程隔离与多会话同时发送的界面改造。

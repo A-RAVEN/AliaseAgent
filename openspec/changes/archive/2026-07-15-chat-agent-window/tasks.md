@@ -23,11 +23,11 @@
 
 ## 1. Project Scaffolding
 
-- [x] 1.1 Create Flutter desktop project with Win/Mac/Linux platform targets
-- [x] 1.2 Add Flutter dependencies: `sqflite`, `path_provider`, `flutter_markdown`, `ffi`, `uuid`
+- [x] 1.1 Create 旧界面框架 desktop project with Win/Mac/Linux platform targets
+- [x] 1.2 Add 旧界面框架 dependencies: `sqflite`, `path_provider`, `旧界面框架_markdown`, `ffi`, `uuid`
 - [x] 1.3 Create C++ Sidecar project with CMake build (shared library target)
 - [x] 1.4 Set up C++ dependencies: libcurl (HTTP/SSE), nlohmann/json (JSON parsing)
-- [x] 1.5 Integrate C++ build into Flutter build: CMake invocation in Flutter build hook, output dynamic library to correct platform directory
+- [x] 1.5 Integrate C++ build into 历史界面构建: CMake invocation in 历史界面构建 hook, output dynamic library to correct platform directory
 
 > [!CAUTION]
 > ⛔ **STOP HERE** — After completing Phase 1 tasks, run the Checkpoint 1 verification below.
@@ -35,13 +35,13 @@
 
 ### 🔎 Checkpoint 1: FFI Ping
 
-> 验收目标：Flutter 加载 C++ 动态库成功，基础 FFI 通信通路打通。
+> 验收目标：旧界面框架 加载 C++ 动态库成功，基础 FFI 通信通路打通。
 
 | # | 验收项 | 通过标准 |
 |---|--------|----------|
 | A | C++ 库编译 | `cmake --build` 成功产出 `.so`/`.dylib`/`.dll` |
-| B | Flutter 加载库 | 应用启动无 `dart:ffi` 加载错误 |
-| C | Ping 往返 | Dart 调用 C `ping()` 返回预期值（如 `"pong"` 或版本号） |
+| B | 旧界面框架 加载库 | 应用启动无 `原生接口` 加载错误 |
+| C | Ping 往返 | 旧核心 调用 C `ping()` 返回预期值（如 `"pong"` 或版本号） |
 | D | 三平台 | 在当前开发平台至少通过 A-C |
 
 ---
@@ -52,7 +52,7 @@
 > ⛔ **STOP HERE** — Phase 1 must be fully verified before starting Phase 2.
 > Do NOT implement any task in this phase until the user explicitly says: "execute phase 2" or "start phase 2".
 
-- [x] 2.1 Define Dart data models: `ProviderConfig`, `AgentTypeConfig`, `AppConfig`
+- [x] 2.1 Define 旧核心 data models: `ProviderConfig`, `AgentTypeConfig`, `AppConfig`
 - [x] 2.2 Implement config file reader: read and parse `~/.aliasagent/config.json`, handle missing/malformed cases
 - [x] 2.3 Implement first-launch setup dialog: prompt for Anthropic API key, write initial config file
 - [x] 2.4 Implement `AgentTypeRegistry`: register from config, lookup by name, list names
@@ -99,27 +99,27 @@
 
 ---
 
-## 4. FFI Bridge (Dart side)
+## 4. FFI Bridge (旧核心 side)
 
 > [!CAUTION]
 > ⛔ **STOP HERE** — Phase 3 must be fully verified before starting Phase 4.
 > Do NOT implement any task in this phase until the user explicitly says: "execute phase 4" or "start phase 4".
 
-- [x] 4.1 Define C function signatures in Dart using `dart:ffi`: `send_message`, `set_workspace`
-- [x] 4.2 Define Dart callback types: `OnChunkCallback`, `OnToolCallCallback`, `OnDoneCallback`
+- [x] 4.1 Define C function signatures in 旧核心 using `原生接口`: `send_message`, `set_workspace`
+- [x] 4.2 Define 旧核心 callback types: `OnChunkCallback`, `OnToolCallCallback`, `OnDoneCallback`
 - [x] 4.3 Implement `SidecarBridge` class: load library, bind functions, expose `sendMessage()` method
-- [x] 4.4 Implement callback marshaling: convert Dart closures to C function pointers, handle thread safety
+- [x] 4.4 Implement callback marshaling: convert 旧核心 closures to C function pointers, handle thread safety
 
 ### 🔎 Checkpoint 4: FFI Contract
 
-> 验收目标：Dart ↔ C 函数签名对齐，回调线程模型正确。
+> 验收目标：旧核心 ↔ C 函数签名对齐，回调线程模型正确。
 
 | # | 验收项 | 通过标准 |
 |---|--------|----------|
-| A | 函数签名 | Dart 侧 `send_message` 签名与 C 侧头文件一致（编译期检查） |
-| B | 回调传递 | Dart 闭包成功转换为 C 函数指针，无 crash |
-| C | 回调线程 | C 侧回调能从非 UI 线程安全到达 Dart（用 mock C 函数验证） |
-| D | set_workspace | Dart 调 `set_workspace("/tmp/test")`，C 侧打印确认收到 |
+| A | 函数签名 | 业务进程侧 `send_message` 签名与 C 侧头文件一致（编译期检查） |
+| B | 回调传递 | 旧核心 闭包成功转换为 C 函数指针，无 crash |
+| C | 回调线程 | C 侧回调能从非 UI 线程安全到达 旧核心（用 mock C 函数验证） |
+| D | set_workspace | 旧核心 调 `set_workspace("/tmp/test")`，C 侧打印确认收到 |
 
 ---
 
@@ -132,13 +132,13 @@
 - [x] 5.1 Implement Anthropic API request builder: construct HTTP POST with headers (x-api-key, anthropic-version, content-type) and JSON body (model, messages, system, tools, stream: true)
 - [x] 5.2 Implement SSE stream parser: read HTTP response body line by line, parse `data:` lines, decode JSON events
 - [x] 5.3 Implement event dispatch: `content_block_delta` → on_chunk, `content_block_start` (tool_use) → on_tool_call, `message_stop` → on_done, `error` → on_done with error
-- [x] 5.4 Implement `send_message` C entry point: accept parameters from Dart, drive HTTP request and SSE parsing, invoke callbacks
+- [x] 5.4 Implement `send_message` C entry point: accept parameters from 旧核心, drive HTTP request and SSE parsing, invoke callbacks
 - [x] 5.5 Implement HTTP timeout (120s default) and connection error handling
 - [x] 5.6 Add C++ logging to file (`~/.aliasagent/logs/`) for debugging
 
 ### 🔎 Checkpoint 5: Real API Call
 
-> 验收目标：从 Dart 调用 sendMessage 到真实 Anthropic API，看到流式文本回到 Dart UI。
+> 验收目标：从 旧核心 调用 sendMessage 到真实 Anthropic API，看到流式文本回到 旧核心 UI。
 
 | # | 验收项 | 通过标准 |
 |---|--------|----------|
@@ -176,7 +176,7 @@
 
 ---
 
-## 7. Chat UI (Flutter)
+## 7. Chat UI (旧界面框架)
 
 > [!CAUTION]
 > ⛔ **STOP HERE** — Phase 5 and/or Phase 6 must be fully verified before starting Phase 7.
@@ -346,7 +346,7 @@
 流式 tool use 的标准时序：
 ```
 content_block_start  → tool_use {id:"toolu_xxx", name:"read_file", input:{}}
-content_block_delta  → input_json_delta {partial_json: "{\"path\": \"/src/main.dart\"}"}
+content_block_delta  → input_json_delta {partial_json: "{\"path\": \"/src/main\"}"}
 content_block_stop
 ```
 
@@ -395,7 +395,7 @@ content_block_stop
 
 ### 背景
 
-`NativeCallable.listener` 的 C→Dart 回调是**异步**的：C 代码调用回调时，Dart 侧只是将消息放入 isolate 事件队列，实际 Dart 闭包在 C 函数返回后才执行。因此传给 `on_done` 的指针必须在 C 函数返回后仍然有效。
+`NativeCallable.listener` 的 C→旧核心 回调是**异步**的：C 代码调用回调时，业务进程侧只是将消息放入 isolate 事件队列，实际 旧核心 闭包在 C 函数返回后才执行。因此传给 `on_done` 的指针必须在 C 函数返回后仍然有效。
 
 `dispatch_events()` 中的 DONE 事件是安全的 — `done_err` / `done_stop_reason` 存储在 `impl->events` 中，持久到下一次 `send_message` 调用。但若干 fallback `on_done` 错误路径直接使用了**局部变量**的 `.c_str()`：
 
@@ -431,7 +431,7 @@ content_block_stop
 
 ### 问题
 
-`list_dir` 返回 `{"ok":true,"entries":[...]}`，没有 `content` 字段。Dart 侧读取 `result['content']` 得到 `null` → 空字符串，导致第二轮 API 请求的 `tool_result.content` 为空，DeepSeek 返回 HTTP 400。
+`list_dir` 返回 `{"ok":true,"entries":[...]}`，没有 `content` 字段。业务进程侧读取 `result['content']` 得到 `null` → 空字符串，导致第二轮 API 请求的 `tool_result.content` 为空，DeepSeek 返回 HTTP 400。
 
 `read_file` 使用 `ok_result()` helper 返回 `{"ok":true,"content":"..."}` 没有问题。
 
@@ -461,7 +461,7 @@ DeepSeek 文档示例中即使是简单文本也使用 `[{"type":"text","text":"
 ### 修复任务
 
 - [x] 15.1 在 `model_gateway.cpp` 中增加 `LOG_INFO("body=" + body_str)` 打印实际请求体
-- [x] 15.2 将 `main.dart` 中从 DB 读取的消息 content 从纯字符串改为 `[{"type":"text","text":"..."}]` 数组格式
+- [x] 15.2 将 `main` 中从 DB 读取的消息 content 从纯字符串改为 `[{"type":"text","text":"..."}]` 数组格式
 
 ### 🔎 Checkpoint 15: DeepSeek API 兼容
 
@@ -480,7 +480,7 @@ DeepSeek 文档示例中即使是简单文本也使用 `[{"type":"text","text":"
 
 DeepSeek 默认启用思考模式（`thinking: {"type":"enabled"}`），assistant 回复的 `content[]` 中第一个元素是 `{"type":"thinking","thinking":"...","signature":"..."}` 块。同轮 tool use loop 内**必须原样传回**此块，否则 API 返回 HTTP 400（已验证：跨轮次 end_turn 后不需要，仅 tool loop 内需要）。
 
-当前 C++ SSE 解析器仅打日志忽略 thinking 块，Dart 侧构建 assistantBlocks 也不包含它，导致 thinking 块丢失。
+当前 C++ SSE 解析器仅打日志忽略 thinking 块，业务进程侧构建 assistantBlocks 也不包含它，导致 thinking 块丢失。
 
 详见 design.md Decision 2（FFI 通信协议）、Decision 8（API 兼容性），以及 specs/model-gateway（Thinking block handling）。
 
@@ -493,7 +493,7 @@ DeepSeek 默认启用思考模式（`thinking: {"type":"enabled"}`），assistan
 - [x] 16.5 `dispatch_events()` 新增 `on_thinking` 参数，处理 THINKING 事件
 - [x] 16.6 `sidecar_api.h` 新增 `OnThinkingCallback` typedef；`send_message` 新增第 10 参数；`model_gateway.h`、`sidecar_api.cpp` 同步更新签名和 `g_gateway.execute()` 调用
 - [x] 16.7 `execute()` 开头清空 `pending_thinking`、`pending_tool_uses`、`partial_jsons`（已有遗漏，顺手修复）
-- [x] 16.8 `sidecar_bridge.dart` 新增 `OnThinkingNative` / `OnThinkingCallback` 类型；`sendMessage()` 新增 `onThinking` 参数（可选）；worker isolate 新增 `NativeCallable` + `'thinking'` message type
+- [x] 16.8 `sidecar_bridge` 新增 `OnThinkingNative` / `OnThinkingCallback` 类型；`sendMessage()` 新增 `onThinking` 参数（可选）；worker isolate 新增 `NativeCallable` + `'thinking'` message type
 - [x] 16.9 `_callModel()` 新增 `turnThinkingBlocks` 列表，`onThinking` 回调捕获，每轮重置
 - [x] 16.10 assistant 消息 content 拼装顺序：`[thinking..., text, tool_use...]`
 
@@ -545,8 +545,8 @@ DeepSeek 默认启用思考模式（`thinking: {"type":"enabled"}`），assistan
 
 ### 修复任务
 
-- [x] 18.1 新建 `lib/models/tool_call_activity.dart`，定义 `ToolCallActivity` 数据类：`toolName`、`input`（Map）、`status`（executing/done/error）、`result`（String?）、`resultPreview`（String?，截断到 300 字符）
-- [x] 18.2 新建 `lib/ui/tool_call_card.dart`，实现 `ToolCallCard` 组件：显示工具名 + 输入参数摘要 + 执行状态指示器 + 结果区（默认折叠，点击展开）；视觉与 `MessageBubble` 明显区分（不同背景色 / 边框 / 图标）
+- [x] 18.1 新建 `lib/models/tool_call_activity`，定义 `ToolCallActivity` 数据类：`toolName`、`input`（Map）、`status`（executing/done/error）、`result`（String?）、`resultPreview`（String?，截断到 300 字符）
+- [x] 18.2 新建 `lib/ui/tool_call_card`，实现 `ToolCallCard` 组件：显示工具名 + 输入参数摘要 + 执行状态指示器 + 结果区（默认折叠，点击展开）；视觉与 `MessageBubble` 明显区分（不同背景色 / 边框 / 图标）
 - [x] 18.3 在 `_ChatScreenState` 中新增 `List<ToolCallActivity> _toolActivities = []`，流式开始时清空，`onToolCall` 回调中新增 executing 状态条目（用 `tool_use_id` 作为 key 以便后续匹配），工具执行完成后通过 `tool_use_id` 匹配并更新为 done + result
 - [x] 18.4 更新 `ChatArea` 接受 `List<ToolCallActivity> toolActivities` 参数；将 `ListView.builder` 改为按时间线索引分发 3 种内容类型（message → `MessageBubble`，tool_activity → `ToolCallCard`，streaming → streaming bubble），工具卡片穿插在消息列表中，按发生时间排序
 - [x] 18.5 移除 `_callModel()` 中向 `_streamingText` 写入工具活动信息的内联逻辑（行 424-433），工具信息改为仅通过 `ToolCallCard` 展示；`_streamingText` 恢复为纯文本流
@@ -555,9 +555,9 @@ DeepSeek 默认启用思考模式（`thinking: {"type":"enabled"}`），assistan
 
 > 18.1-18.5 实现了卡片 UI，但 `_toolActivities` 在 streaming 结束时被清空，工具卡片随 AI 回复完成而消失，不满足 spec "within the message list" 的持久化要求。
 
-- [x] 18.6 DB schema v2：`_schemaVersion` 升至 2；`onCreate` 和 `openAt` 的 messages 表新增 `tool_calls TEXT` 列（nullable JSON）；**`onUpgrade` 修复**：当前 `database_service.dart:49-52` 无条件 `DROP TABLE` 销毁所有数据——改为按 `oldVersion` 分支：`oldVersion == 1` 时执行 `ALTER TABLE messages ADD COLUMN tool_calls TEXT` 保留现有数据，不可识别版本才 DROP+重建
+- [x] 18.6 DB schema v2：`_schemaVersion` 升至 2；`onCreate` 和 `openAt` 的 messages 表新增 `tool_calls TEXT` 列（nullable JSON）；**`onUpgrade` 修复**：当前 `database_service:49-52` 无条件 `DROP TABLE` 销毁所有数据——改为按 `oldVersion` 分支：`oldVersion == 1` 时执行 `ALTER TABLE messages ADD COLUMN tool_calls TEXT` 保留现有数据，不可识别版本才 DROP+重建
 - [x] 18.7 `Message` 模型新增 `toolCallsJson` 字段（`String?`），`fromRow` / `toRow` 同步更新；`MessageRepository.insert()` 新增可选参数 `toolCallsJson`
-- [x] 18.8 新建 `lib/models/chat_item.dart`，定义 sealed class 层次：`ChatItem`（sealed）→ `ChatMessageItem`（含 `Message`）、`ChatToolCallItem`（含 `ToolCallActivity`）、`ChatStreamingItem`（含 `String text`）
+- [x] 18.8 新建 `lib/models/chat_item`，定义 sealed class 层次：`ChatItem`（sealed）→ `ChatMessageItem`（含 `Message`）、`ChatToolCallItem`（含 `ToolCallActivity`）、`ChatStreamingItem`（含 `String text`）
 - [x] 18.9 `_ChatScreenState` 中 `_messages` + `_toolActivities` 替换为 `List<ChatItem> _chatItems`；加载会话时解析每条 message 的 `tool_calls` JSON，在该 message 之前插入 `ChatItem.toolCall`；**每轮**工具调用对应的 assistant 消息都要序列化 `toolCallsJson` 入库（不仅是最终轮次）；`_callModel` 中 streaming 显示改为当前轮次文本（`turnText`），避免跨轮 `allText` 与已持久化的中间消息重复；构建 API 对话历史时，从 DB 加载的 Message 若含 `toolCallsJson`，需从 JSON 还原 `tool_use` 内容块拼入 content 数组，并在其后插入一条合成的 `user` role 消息携带对应的 `tool_result` 块（think 块参见 Phase 16：仅 tool loop 内需要透传，跨轮次可省略）
 - [x] 18.10 `ChatArea` 改为接收 `List<ChatItem> items`，`ListView.builder` 按 `ChatItemType` 分发三种 widget；移除 `streamingText` / `toolActivities` 单独参数
 
@@ -573,29 +573,29 @@ DeepSeek 默认启用思考模式（`thinking: {"type":"enabled"}`），assistan
 
 > 利用 `add-integration-visual-tests` 已建立的 FakeSidecar / FakeMessageRepository / FakeSessionRepository 基础设施，在不启动真实 sidecar 的情况下验证持久化行为。T2-T6 预期在代码修复前 **FAIL**，修复后全部 PASS。
 
-- [x] 18.T1 `test/integration/tool_call_test.dart` — 新增测试：tool card 出现在流式过程中
+- [x] 18.T1 `test/integration/tool_call_test` — 新增测试：tool card 出现在流式过程中
   - FakeSidecar 排队 `queueToolCall` + `queueDone`
   - pump 后验证 `find.byType(ToolCallCard)` 存在、显示 tool name
   - **无需代码修复即可 PASS**（18.1-18.5 已实现 UI）
-- [x] 18.T2 `test/integration/tool_persistence_test.dart` — 流结束后 tool card 保持可见
+- [x] 18.T2 `test/integration/tool_persistence_test` — 流结束后 tool card 保持可见
   - 同上流程，多 pump 等流结束
   - 验证 ToolCallCard **仍在 widget tree 中**
   - **当前 FAIL**：`_endStreaming()` 执行 `_toolActivities = []`
-- [x] 18.T3 `test/integration/tool_persistence_test.dart` — tool call 数据存入 MessageRepository
+- [x] 18.T3 `test/integration/tool_persistence_test` — tool call 数据存入 MessageRepository
   - 发送含 tool call 的消息 → 流结束后检查 `msgRepo.messages`
   - 验证存在 assistant role 消息，且 `toolCallsJson` 非 null
   - 解析 `toolCallsJson` JSON：验证数组结构，每条含 `id`、`name`、`input`、`status`、`result` 字段
   - 验证 `input` 为 `Map<String, dynamic>`（非 null 非空）
   - **当前 FAIL**：`_sendMessage()` 中 tool_use 路径不调用 `_msgRepo.insert()`
-- [x] 18.T4 `test/integration/tool_persistence_test.dart` — 加载会话时恢复 tool card
+- [x] 18.T4 `test/integration/tool_persistence_test` — 加载会话时恢复 tool card
   - 预填充 `msgRepo`：user 消息 + assistant(tool_use) 消息
   - 打开会话 → 验证 `ToolCallCard` 出现在 widget tree 中
   - **当前 FAIL**：`_loadMessages()` 不解析 tool_calls 列 → 不重建 `_toolActivities`
-- [x] 18.T5 `test/integration/tool_persistence_test.dart` — 会话切换后 tool card 仍在
+- [x] 18.T5 `test/integration/tool_persistence_test` — 会话切换后 tool card 仍在
   - Session A 发送含 tool call 消息 → Session B → 切回 Session A
   - 验证 ToolCallCard 仍然可见（从 msgRepo 恢复）
   - 需要在 `selectSession` 切换时重新加载；`_endStreaming()` 不应在切换时清空
-- [x] 18.T6 `test/integration/tool_persistence_test.dart` — 完整多轮对话恢复
+- [x] 18.T6 `test/integration/tool_persistence_test` — 完整多轮对话恢复
   - 预填充 msgRepo：user → tool_use(assistant) → tool_result(user) → text(assistant) 序列
   - 加载会话，验证消息顺序：`MessageBubble(user)` → `ToolCallCard` → `MessageBubble(user/tool_result)` → `MessageBubble(assistant)`
 
@@ -603,8 +603,8 @@ DeepSeek 默认启用思考模式（`thinking: {"type":"enabled"}`），assistan
 
 > 18.10 将 ChatArea 的 public API 从三个独立参数改为 `List<ChatItem> items`，现有测试需同步更新。
 
-- [x] 18.U1 更新 `test/widget/chat_area_test.dart`：将 `ChatArea(messages: [...], toolActivities: [...])` 替换为 `ChatArea(items: [ChatMessageItem(...), ChatToolCallItem(...)])`
-- [x] 18.U2 更新 `test/integration/*.dart` 中使用 ChatArea 的地方（如有）
+- [x] 18.U1 更新 `test/widget/chat_area_test`：将 `ChatArea(messages: [...], toolActivities: [...])` 替换为 `ChatArea(items: [ChatMessageItem(...), ChatToolCallItem(...)])`
+- [x] 18.U2 更新 `test/integration/*` 中使用 ChatArea 的地方（如有）
 
 ### 🔎 Checkpoint 18: 工具调用卡片
 

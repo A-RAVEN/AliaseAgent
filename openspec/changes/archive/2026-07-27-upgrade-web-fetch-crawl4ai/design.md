@@ -16,7 +16,7 @@ crawl4ai 是 Python 开源库（GitHub 50k+ stars），专门为 LLM 设计：Pl
 - 不实现 JS 渲染的动态内容抓取（crawl4ai 自身支持，但本次不暴露）
 - 不实现结构化提取（CSS/XPath/LLM schema）
 - 不实现多 URL 并发抓取
-- 不修改 Dart FFI bridge 接口
+- 不修改 旧核心 FFI bridge 接口
 - 不删除旧的 curl 实现（保留作为 fallback）
 
 ## Decisions
@@ -133,7 +133,7 @@ curl fallback 路径（与旧格式兼容，新增 `url` 和 `title` 字段保�
 {"ok":true, "url":"https://...", "title":"", "content":"stripped text..."}
 ```
 
-新增 `url`（回显请求 URL）和 `title`（页面标题，curl 路径为空字符串）。Dart 端 `_buildResultSections` 读取 `title` 字段显示在卡片上。
+新增 `url`（回显请求 URL）和 `title`（页面标题，curl 路径为空字符串）。旧核心 端 `_buildResultSections` 读取 `title` 字段显示在卡片上。
 
 ### D7: 超时与进程清理
 

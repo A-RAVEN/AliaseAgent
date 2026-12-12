@@ -5,7 +5,7 @@
 ## Requirements
 
 ### Requirement: Automated screenshot capture in test scenarios
-The system SHALL capture screenshots at defined points during integration test scenarios using Flutter's `RenderRepaintBoundary.toImage()` API.
+The system SHALL capture screenshots at defined points during integration test scenarios using 旧界面框架's `RenderRepaintBoundary.toImage()` API.
 
 #### Scenario: Screenshot after empty state render
 - **WHEN** integration test renders ChatScreen in empty state

@@ -12,7 +12,7 @@
 
 ## 3. 自动回归
 
-- [ ] 3.0 在 `test/integration/web_management_rpc_test.dart` 复核模板保存、重读和按新模板建单聊的组合路径，验证取消会话草稿时已独立保存的模板可复用，创建失败不会留下多余会话。
+- [ ] 3.0 在 `test/integration/web_management_rpc_test` 复核模板保存、重读和按新模板建单聊的组合路径，验证取消会话草稿时已独立保存的模板可复用，创建失败不会留下多余会话。
 
 - [ ] 3.1 扩展 web/src/components/TemplatesPage.test.tsx、PromptLibrary.test.tsx 及可复用的会话行测试；断言模型 ID 与窗口/模态、工具清单、草稿内容、调用顺序和次数。覆盖编辑、派生、取消、冲突修正、快速双击及失败重试。
 - [ ] 3.2 更新 web/e2e/chat_ops.mjs 与 web/e2e/management_focus.mjs 中受入口变动影响的真实操作路径；在 web 目录运行 `npm test`、`npm run build`、`npm run e2e:chat-ops` 和 `node e2e/management_focus.mjs`，记录结果。

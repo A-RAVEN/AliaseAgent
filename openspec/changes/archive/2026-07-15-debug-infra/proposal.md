@@ -2,9 +2,9 @@
 
 ## Summary
 
-当前 C++ sidecar 的排障手段非常有限——只能靠 `sidecar.log` 日志、Dart 异常栈、以及源码阅读来定位问题。在 Phase 13 的悬空指针 bug 诊断中暴露了这个问题：一个本应 10 分钟定位的内存生命周期问题，花费了大量时间推演。
+当前 C++ sidecar 的排障手段非常有限——只能靠 `sidecar.log` 日志、旧核心 异常栈、以及源码阅读来定位问题。在 Phase 13 的悬空指针 bug 诊断中暴露了这个问题：一个本应 10 分钟定位的内存生命周期问题，花费了大量时间推演。
 
-需要在 C→Dart FFI 边界加装调试基础设施。
+需要在 C→旧核心 FFI 边界加装调试基础设施。
 
 ## Motivation
 
@@ -12,7 +12,7 @@
 |------|----------|----------------|
 | `NativeCallable.listener` 悬空指针 crash | 源码推演 + 日志推测 | ASan 直接报 use-after-free，秒定位 |
 | ABI 不匹配（2 参数 vs 3 参数） | 反复验证 DLL 版本 | 函数签名日志直接暴露 |
-| 崩溃在 Dart 侧，C++ 侧无感知 | 只能从 Dart 异常反推 | C++ minidump + 符号化 |
+| 崩溃在 业务进程侧，C++ 侧无感知 | 只能从 旧核心 异常反推 | C++ minidump + 符号化 |
 | DeepSeek 400 错误消息不可见 | curl 外部测试才看到 | API 响应体日志 → 直接定位 |
 
 ## Proposed Scope
@@ -33,8 +33,8 @@
 - CMake option `-DENABLE_ASAN=ON`
 - 仅 Debug 模式可用
 - MSVC：`/fsanitize=address` → 不依赖外部 ASan DLL（使用静态 ASan 运行时）
-- **仅应用于 `sidecar_tests` 可执行文件**，不应用于被 Flutter 进程加载的 `sidecar.dll`
-  - 原因：MSVC ASan 在 DLL 加载时保留 shadow memory，可能与 Dart VM 的内存布局冲突 → 进程中止
+- **仅应用于 `sidecar_tests` 可执行文件**，不应用于被 旧界面框架 进程加载的 `sidecar.dll`
+  - 原因：MSVC ASan 在 DLL 加载时保留 shadow memory，可能与 旧虚拟机 的内存布局冲突 → 进程中止
   - `sidecar_tests` 是独立进程，无此冲突，且覆盖所有生产代码（`logger.cpp + model_gateway.cpp + tools.cpp`）
 - 自定义 vcpkg triplet `x64-windows-asan-static`：libcurl + 所有依赖以 `/fsanitize=address` 编译并静态链接
 - rebuild 脚本：`rebuild_sidecar.bat Debug --asan` → 通过 `-DENABLE_ASAN=ON` 传递至 CMake
@@ -46,7 +46,7 @@
 - 回调调用时记录：回调类型 + 线程 ID
 - **安全约束**：`send_message` 入口日志**不得**记录 `api_key` 参数值，替换为 `<REDACTED>`
 - 环形缓冲区：固定在 256 条记录，始终开启（Debug 构建），线程安全（独立于 Logger mutex 的轻量级 spinlock）
-- 内容：最近 256 次 C→Dart 回调调用记录（类型 + 参数大小 + 时间戳）
+- 内容：最近 256 次 C→旧核心 回调调用记录（类型 + 参数大小 + 时间戳）
 
 ### 4. LOG_TRACE 级别
 
@@ -89,8 +89,8 @@
 
 ## Non-Goals（不做）
 
-- 不在 Dart 侧加性能 profiling（已有 Dart DevTools）
+- 不在 业务进程侧加性能 profiling（已有 旧核心 DevTools）
 - 不加远程崩溃收集 / telemetry
 - 不加 CI 集成（后续单独提案）
-- 不添加 Worker isolate 错误处理（Dart 侧 isolate 管理 — 后续单独提案）
+- 不添加 Worker isolate 错误处理（业务进程侧 isolate 管理 — 后续单独提案）
 - 不添加 DLL 加载诊断（后续单独提案）

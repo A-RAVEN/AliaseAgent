@@ -26,7 +26,7 @@
 
 - **主要改动**：`web/src/`（App.tsx 重构 + 新增组件：消息列表/工具卡/思考卡/会话虚拟列表/跳底按钮；protocol.ts 加重连+心跳；新增设计 tokens）。
 - **复用不动**：无头核心、RPC 通道、事件序列化、agent 业务逻辑。**唯一 additive 扩展**：message.query 查询接口（尾锚+反向游标，见上），不改 agent 行为、保留前向兼容。
-- **不做**：restore/_history 内存边界（规模优化 change）、核心 Dart→TS 迁移（独立 change）、原生壳（Tauri 后置）、F-001 粘贴网址缺陷（Flutter 输入框问题，另立项）。
+- **不做**：restore/_history 内存边界（规模优化 change）、核心 旧核心→TS 迁移（独立 change）、原生壳（Tauri 后置）、F-001 粘贴网址缺陷（旧界面框架 输入框问题，另立项）。
 - **测试**：纯逻辑（renderMessages 归一/去重、protocol 重连状态机）vitest 单测；**布局/滚动断言（折叠单行高度、贴底、跳底）走 puppeteer 真实渲染**（jsdom 无布局引擎测不了高度/滚动）；心跳超时用假 WS 对端；design_audit 初态渲染审计；live 真实模型 + 无头浏览器截图视觉验收。
 - **依赖**：虚拟滚动库（@tanstack/react-virtual 候选，本地无据待装包核）、lucide-react 图标、vitest（纯逻辑测试）；puppeteer-core 已在盘。引入须有理由。
 

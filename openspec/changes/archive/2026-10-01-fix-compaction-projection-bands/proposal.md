@@ -38,14 +38,14 @@
 ## Impact
 
 - **产品代码**：
-  - `lib/services/compaction/compaction_plan.dart` —— 新增"档边界 / 一段的距离"的纯函数（唯一计算点，从 `thresholdTokens` 推）；
-  - `lib/main.dart` 的 `_loadClosedSegments` —— 现在它按"取最粗的那条覆盖、把被 2 级盖住的 1 级整个跳过"来挑节点（注释里写着 `adopts it and subsumes the L1s`），投影因此拿不到那些 1 级的文本；要改成把它们一并载入；
-  - `lib/main.dart` 的 `_resolveSummaries` 与投影拼装 —— 按档选表示，并支持摘要与原文按时间交错（现在是把所有摘要拼成最前面一条消息、原文全排在后面）。
+  - `lib/services/compaction/compaction_plan` —— 新增"档边界 / 一段的距离"的纯函数（唯一计算点，从 `thresholdTokens` 推）；
+  - `lib/main` 的 `_loadClosedSegments` —— 现在它按"取最粗的那条覆盖、把被 2 级盖住的 1 级整个跳过"来挑节点（注释里写着 `adopts it and subsumes the L1s`），投影因此拿不到那些 1 级的文本；要改成把它们一并载入；
+  - `lib/main` 的 `_resolveSummaries` 与投影拼装 —— 按档选表示，并支持摘要与原文按时间交错（现在是把所有摘要拼成最前面一条消息、原文全排在后面）。
 - **测试**：
-  - `test/integration/compaction_projection_test.dart` —— 新增"2 级存在、且中距那一段仍有 1 级摘要时，这次发出去的上下文必须同时带 1 级标记与 2 级标记"；
-  - `test/unit/compaction_engine_test.dart` —— 档边界随容量按比例变化、距离按"最旧那条"算；
-  - `integration_test/compact_quality_live_test.dart` —— 它现有一条断言（"被合成掉的 1 级不该再单独出现在投影里"）与本次改动相反，按新口径改写；改它的三条硬条件见 design 的 Migration Plan 第 4 条（要溯源到用户原话、不许放松、改前改后写进 tasks 与报告）。
-  - `integration_test/show_compaction_live_test.dart` —— 展示用：界面上同时看到原文、1 级、2 级。
+  - `test/integration/compaction_projection_test` —— 新增"2 级存在、且中距那一段仍有 1 级摘要时，这次发出去的上下文必须同时带 1 级标记与 2 级标记"；
+  - `test/unit/compaction_engine_test` —— 档边界随容量按比例变化、距离按"最旧那条"算；
+  - `integration_test/compact_quality_live_test` —— 它现有一条断言（"被合成掉的 1 级不该再单独出现在投影里"）与本次改动相反，按新口径改写；改它的三条硬条件见 design 的 Migration Plan 第 4 条（要溯源到用户原话、不许放松、改前改后写进 tasks 与报告）。
+  - `integration_test/show_compaction_live_test` —— 展示用：界面上同时看到原文、1 级、2 级。
 - **文档**：`Docs/context-compression-reference.md` 里描述"按距离分层/梯度"的段落要同步。
 - **规范**：`openspec/specs/context-compaction/spec.md`。
 - **不动**：阈值算法 `CompactionEngine.thresholdTokens` 与配置键 `compaction_threshold_percent`、摘要请求的模型调用方式、数据库表结构、"整批不可压缩就整段省略"这条既有规则。

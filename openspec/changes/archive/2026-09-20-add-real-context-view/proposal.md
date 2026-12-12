@@ -22,7 +22,7 @@
 
 ## Impact
 
-- `lib/main.dart`：`_callModel` 内捕获实际待发的上下文快照（`_sidecar.sendMessage` 之前约 main.dart:936、所有字段（`apiMessages`/`systemPrompt`/`toolsJson`/`thinking` 参数）均就绪处深拷贝 `apiMessages`）；`ChatScreenState` 新增 `_contextSnapshot` 状态与 `contextSnapshot` getter；对话区顶部新增视图切换工具栏。
+- `lib/main`：`_callModel` 内捕获实际待发的上下文快照（`_sidecar.sendMessage` 之前约 main:936、所有字段（`apiMessages`/`systemPrompt`/`toolsJson`/`thinking` 参数）均就绪处深拷贝 `apiMessages`）；`ChatScreenState` 新增 `_contextSnapshot` 状态与 `contextSnapshot` getter；对话区顶部新增视图切换工具栏。
 - `lib/ui/`：新增 `ContextView` 及块级渲染组件（如 JSON 排版折叠块、`SummaryItem`）；复用 `MessageBubble`（text）、`ThinkingCard`（thinking）。
 - 测试：复用 `FakeSidecar.lastMessagesJson`（headless 观察通道）、`live_observability` 的 tool-card 扫描/`ChatScreenState.finalAssistantReply` 读取模式；遵循 docs/TESTING.md 分层策略。
 - 新增 capability spec `real-context-view`；不改 `context-compaction` / `chat-ui` 的行为。

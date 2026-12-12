@@ -42,7 +42,7 @@
 
 ### 本期非目标
 
-- 并行反应（B/C 同时跑）；提供无限链模式（上限是强制保险）；token 预算治理（留第二刀，治理须满足失败方案台账 #22 的三条条件）；主持人 agent；自由抢话；轮转；跨组反应；Flutter 组界面。
+- 并行反应（B/C 同时跑）；提供无限链模式（上限是强制保险）；token 预算治理（留第二刀，治理须满足失败方案台账 #22 的三条条件）；主持人 agent；自由抢话；轮转；跨组反应；旧界面框架 组界面。
 
 ## Capabilities
 
@@ -58,7 +58,7 @@
 
 ## Impact
 
-- **核心（Dart）**：`lib/models/session.dart`（`reactionsEnabled` 与 `maxRounds` 字段/默认语义）、`lib/services/session_repository.dart`（创建时可带组设置、`updateMaxRounds`、标题缺省判据泛化到组的 `新组`）、`lib/services/database_service.dart`（schema v11 + v9→v11 两段迁移：`oldV <= 9` 开关列、`oldV <= 10` 上限列）、新增 `lib/services/group_reaction.dart`（哨兵判定、`@mention` 解析、反应轮规划、steps/stopReason 常量集合）、`lib/services/group_prompts.dart`（`kGroupReactionPrompt` 默认沉默/few-shot、`kGroupMustRespondPrompt`）、`lib/services/group_service.dart`（**异步链调度器 + 内部吸收式执行器**、组设置、链状态/stopReason、取消/清排队、用户消息写入、`group.list` 的 busy/runningMemberId）、`lib/services/agent.dart`（`reaction` / `mustRespond` 轮、PASS/空白跳过公开写入、结果里带回公开消息与 PASS 标记）、`lib/core/headless_core.dart`（`group.update` / `group.chain`、异步 `group.send` 永不 busy、`session.list`/`group.list` 序列化、用户消息与链结束事件）、`lib/core/event_serialization.dart`（如消息序列化复用）。
+- **核心（旧核心）**：`lib/models/session`（`reactionsEnabled` 与 `maxRounds` 字段/默认语义）、`lib/services/session_repository`（创建时可带组设置、`updateMaxRounds`、标题缺省判据泛化到组的 `新组`）、`lib/services/database_service`（schema v11 + v9→v11 两段迁移：`oldV <= 9` 开关列、`oldV <= 10` 上限列）、新增 `lib/services/group_reaction`（哨兵判定、`@mention` 解析、反应轮规划、steps/stopReason 常量集合）、`lib/services/group_prompts`（`kGroupReactionPrompt` 默认沉默/few-shot、`kGroupMustRespondPrompt`）、`lib/services/group_service`（**异步链调度器 + 内部吸收式执行器**、组设置、链状态/stopReason、取消/清排队、用户消息写入、`group.list` 的 busy/runningMemberId）、`lib/services/agent`（`reaction` / `mustRespond` 轮、PASS/空白跳过公开写入、结果里带回公开消息与 PASS 标记）、`lib/core/headless_core`（`group.update` / `group.chain`、异步 `group.send` 永不 busy、`session.list`/`group.list` 序列化、用户消息与链结束事件）、`lib/core/event_serialization`（如消息序列化复用）。
 - **web**：`web/src/protocol.ts`（`reactionsEnabled`、`maxRounds`、`busy`/`runningMemberId`、`group.update`、`group.chain`、异步 `group.send` 结果）、`web/src/group/model.ts`（发送前校验按开关分流）、`web/src/group/GroupView.tsx`（开关、**上限输入框**、可空发言人、异步发送态与链活动指示、重连后仍可用的取消按钮、`round_cap` 与 `forced_pass`/`forced_empty` 提示）、`web/src/App.tsx`（按成员归位的流式指示、`group.chain` 重连恢复、链结束事件）、`web/e2e/group.mjs` 与新增真实模型页驱动脚本。
 - **数据**：SQLite schema 9→11，分两段加两列（v9→v10 `reactions_enabled`；v10→v11 可空 `max_reaction_rounds`）+ 回填旧组 `reactions_enabled = 0`，不删任何行；既有组升级后为安静态、上限为空（用默认 8），新建组默认自发反应；上一轮同步实现升到 v10 的库也由 v10→v11 段补列。
 - **文档**：`Docs/user-guide/group-chat.md`（自发反应一节、异步发送与 `group.chain`、上限输入框与默认/范围、关闭态 `[PASS]` 是普通正文、RPC 表、已知限制、取消、`forced_pass` 提示不持久）、`Docs/user-guide/web-core-shim.md`（RPC 表与事件）、`Docs/user-guide/web-management.md`（管理 RPC 表里的群聊方法清单必须含新增的 `group.update` 与 `group.chain`，否则 `web_management_docs_test` 红）、`README.md` 功能索引行；`configuration.md` **不新增键**，并写明 `reactions_enabled` / `max_reaction_rounds` 是组设置（`sessions` 列）。

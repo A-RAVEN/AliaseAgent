@@ -43,5 +43,5 @@
 ## REMOVED Requirements
 
 ### Requirement: Build failure self-heal
-**Reason**: 旧 native-assets 钩子及缓存已随 Flutter 工程退役。
+**Reason**: 旧 native-assets 钩子及缓存已随旧界面工程退役。
 **Migration**: 使用 Cargo 和 CMake 直接构建，保留具体工具报错，不自动清空编译产物。

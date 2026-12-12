@@ -37,7 +37,7 @@ try {
     $sample = Get-Content -LiteralPath $original -Raw | ConvertFrom-Json
     $sample | Add-Member -MemberType NoteProperty -Name runtime -Value 'retired'
     $sample | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $copy -Encoding utf8
-    Confirm-InventoryFailure 'retired runtime' 'Unexpected legacy field in native manifest: runtime'
+    Confirm-InventoryFailure 'retired runtime' 'Unexpected field in native manifest: runtime'
     Copy-Item -LiteralPath $original -Destination $copy -Force
     foreach ($item in @('core/aliasagent-core.exe','core/aliasagent-worker.exe','aliasagent.exe','native/sidecar.dll','web/dist/index.html')) {
         $file = Join-Path $root $item
@@ -52,8 +52,16 @@ try {
     Copy-Item -LiteralPath $original -Destination $copy -Force
     $extra = Join-Path $root 'core/extra.dill'
     [IO.File]::WriteAllText($extra,'test')
-    Confirm-InventoryFailure 'legacy kernel' 'Unexpected Dart artifact: core/extra.dill'
+    Confirm-InventoryFailure 'legacy kernel' 'Unexpected release artifact: core/extra.dill'
     Remove-Item -LiteralPath $extra
+    $engine = Join-Path $root 'core/unexpected.exe'
+    [IO.File]::WriteAllText($engine, 'test')
+    $sample = Get-Content -LiteralPath $original -Raw | ConvertFrom-Json
+    $sample.files += @{path='core/unexpected.exe';sha256=(Get-FileHash -LiteralPath $engine).Hash}
+    $sample | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $copy -Encoding utf8
+    Confirm-InventoryFailure 'listed unknown engine' 'Unexpected release artifact: core/unexpected.exe'
+    Remove-Item -LiteralPath $engine
+    Copy-Item -LiteralPath $original -Destination $copy -Force
     [IO.File]::AppendAllText((Join-Path $root 'core/aliasagent-core.exe'),'invalid')
     Confirm-InventoryFailure 'changed host' 'Mismatched release file: core/aliasagent-core.exe'
 } finally {

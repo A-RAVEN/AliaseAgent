@@ -9,14 +9,14 @@
 
 ## Rust 核心迁移
 
-按 [RoadMap](Docs/RoadMap.md#Windows-核心从-Dart-分阶段迁往-Rust) 顺序推进。以下勾选表示该阶段已通过验收并归档。
+按 [RoadMap](Docs/RoadMap.md#Windows-核心分阶段迁往-Rust) 顺序推进。以下勾选表示该阶段已通过验收并归档。
 
 - [x] 0．固定单聊、群聊、任务续查和上下文压缩的兼容基线。
 - [ ] 1．Rust 接管 Windows 本机与移动连接入口并单独发布。1A–1C 已归档；1D 待完成发布壳接入、长时连接、恢复、打包与回退验收。
 - [ ] 2．迁移普通网关单聊和工具执行，再迁移外部 Codex 单聊。
 - [ ] 3．迁移群主路由、并发成员、可见范围、任务归因和重试。
 - [ ] 4．迁移原创上下文压缩，并核对跨轮身份与数据可见范围。
-- [ ] 5．迁移剩余管理能力和 CLI，移除随包 Dart，并验收独立 Windows 发布目录。
+- [ ] 5．迁移剩余管理能力和 CLI，移除旧运行时和构建链，并验收独立 Windows 发布目录。
 
 - [ ] 群成员创建失败时改进成员列表。1C 的隔离群首次添加成员因模板缺上下文窗口被拒，列表仍出现同名「已移除」。在落库前验证可预判的模板错误，保留已成功加入后正常移除的成员历史。
 
@@ -53,17 +53,17 @@
 **现状核对（2026-09-20 更新 —— 本节的上一版是 2026-09-13 读代码得出的，其中列出的偏离项已由 `openspec/changes/archive/2026-09-20-align-compaction-thresholds` 逐条处置；下面每条都附可核判据）**：
 
 - ✅ **R2 / R3 已对齐（阈值只由一个百分比算出来，不再有写死的数）**：阈值现在只有一个计算点 —— `CompactionEngine.thresholdTokens(maxContextTokens, percent)`（模型容量 × 百分比 ÷ 100），原来的 `_batchThreshold`（写死"容量除以 2"）已删除，三处用途（分批边界、最新原文保留量、合成 L2 的阈值）全部改调它。百分比来自配置 `compaction_threshold_percent`（`AgentTypeConfig.compactionThresholdPercent`，缺省 25，缺失/非法值回落缺省并打印一次提示）。
-  **可核判据**：`test/unit/compaction_engine_test.dart` 的「thresholdTokens」两条用例 —— 实测 `threshold 20000*25%=5000 40000*25%=10000`（容量翻倍 ⇒ 阈值翻倍）、`batchCount capacity20000=11 capacity40000=5 firstBatchRaw small=5285 large=10570`（容量翻倍 ⇒ 每一批的 raw 也跟着翻倍）；配置那条的判据在 `test/unit/agent_registry_test.dart`（有值 / 没有这一项 / 6 种非法值全部回落到 25）。
+  **可核判据**：`test/unit/compaction_engine_test` 的「thresholdTokens」两条用例 —— 实测 `threshold 20000*25%=5000 40000*25%=10000`（容量翻倍 ⇒ 阈值翻倍）、`batchCount capacity20000=11 capacity40000=5 firstBatchRaw small=5285 large=10570`（容量翻倍 ⇒ 每一批的 raw 也跟着翻倍）；配置那条的判据在 `test/unit/agent_registry_test`（有值 / 没有这一项 / 6 种非法值全部回落到 25）。
 - ✅ **R1 已对齐（条数门槛已删除）**：原来合成 L2 除了 token 阈值还挂着 `consecutiveL1 >= 2 && groupCount >= 2` 这道"至少两条"的条数门槛，现在判据只剩 token —— `CompactionEngine.l2GroupCount` 在"累加始终没超过阈值"时返回 0（不再返回条数本身），收拢循环的判据是"组数大于 0"。
-  **可核判据**：`test/integration/compaction_projection_test.dart` 的「一条 L1 摘要自己就超过阈值时仍然尝试合成更粗的 L2」—— 实测 `summarizeCalls=4 summarizeTextCalls=1`（改之前这个数是 0，被条数门槛拦下）；单元侧实测 `l2GroupCount([10,10], 50)=0 l2GroupCount([30,30], 50)=2 l2GroupCount([50], 200)=0`。
+  **可核判据**：`test/integration/compaction_projection_test` 的「一条 L1 摘要自己就超过阈值时仍然尝试合成更粗的 L2」—— 实测 `summarizeCalls=4 summarizeTextCalls=1`（改之前这个数是 0，被条数门槛拦下）；单元侧实测 `l2GroupCount([10,10], 50)=0 l2GroupCount([30,30], 50)=2 l2GroupCount([50], 200)=0`。
 - ✅ **R3 已对齐（两处写死的绝对数都已删除）**：①`CompactionEngine._minBatchRaw` 里写死的 `1025` 已删（现在就是"阈值的一半"，纯派生）；②摘要请求在 `sidecar/src/model_gateway.cpp` 里写死的 `max_tokens 1024` 已删 —— 摘要请求现在不带任何本项目指定的输出长度，长度由模型/接口自己的默认值决定，"摘要一定更小"只由**实测**保证（合成出来的那条实测必须小于被它替换掉的那几条之和）。
-  **可核判据**：①`test/unit/compaction_engine_test.dart` 的「阈值一半落在 600～1025 之间的接缝仍被接受」—— 改之前首批回退成 13 条 1300 raw（被旧下限拒），改之后是 9 条 900 raw（被接受）；②C++ 侧 `sidecar/test/http_client_test.cpp` 的两条摘要用例（断言"不再等于那个设计常量"、`thinking.type == "disabled"` 保留），实测 `[thinking]` 全绿 `29 assertions in 7 test cases`。规范同步：`openspec/specs/model-gateway/spec.md` 里"摘要 profile 的 `max_tokens` SHALL be 512-1024"那句已被本变更的 MODIFIED 块替换（归档演练实测 `~ 1 modified`）。
+  **可核判据**：①`test/unit/compaction_engine_test` 的「阈值一半落在 600～1025 之间的接缝仍被接受」—— 改之前首批回退成 13 条 1300 raw（被旧下限拒），改之后是 9 条 900 raw（被接受）；②C++ 侧 `sidecar/test/http_client_test.cpp` 的两条摘要用例（断言"不再等于那个设计常量"、`thinking.type == "disabled"` 保留），实测 `[thinking]` 全绿 `29 assertions in 7 test cases`。规范同步：`openspec/specs/model-gateway/spec.md` 里"摘要 profile 的 `max_tokens` SHALL be 512-1024"那句已被本变更的 MODIFIED 块替换（归档演练实测 `~ 1 modified`）。
 - ✅ **触发口径已对齐（两层同一条规则：攒够阈值就压，不等窗口装满）**：`CompactionEngine._foldTail` 里那条"没超模型容量就直接返回、什么都不压"的早退已按统一规则改写 —— 从最旧开始累加，每累计超过阈值就切出一批，一直切到剩下不足一个阈值；模型容量降级为**只做兜底**（压完仍超容量时，最旧的那部分这次不发，磁盘数据不删）。"压哪一段"的方向也一并改对：旧写法是"从最新往回保留到不超过阈值、其余全压"，总量刚过阈值时它只压最旧的一小截（不到阈值，压不动）；新写法压掉的是一整批约等于阈值的量。
-  **可核判据**：`test/unit/compaction_engine_test.dart` 的「切分方向」两条 —— 实测 `略超阈值: foldedRaw=1100 verbatimRaw=200`（旧写法是 `foldedRaw=300 verbatimRaw=1000`）、`3.5 倍阈值: 批数=3 foldedRaw=3300 verbatimRaw=200`（旧写法 `foldedRaw=2500`）；集成侧 `test/integration/compaction_projection_test.dart` 的「6.1 原文攒够阈值就压」—— 内容只占容量 37.5% 时也照压，实测 `原文 raw=1512 lastFolded=11 hasSummaryMarker=true`（改之前 `lastFolded=null hasSummaryMarker=false`，原样全发）。
+  **可核判据**：`test/unit/compaction_engine_test` 的「切分方向」两条 —— 实测 `略超阈值: foldedRaw=1100 verbatimRaw=200`（旧写法是 `foldedRaw=300 verbatimRaw=1000`）、`3.5 倍阈值: 批数=3 foldedRaw=3300 verbatimRaw=200`（旧写法 `foldedRaw=2500`）；集成侧 `test/integration/compaction_projection_test` 的「6.1 原文攒够阈值就压」—— 内容只占容量 37.5% 时也照压，实测 `原文 raw=1512 lastFolded=11 hasSummaryMarker=true`（改之前 `lastFolded=null hasSummaryMarker=false`，原样全发）。
 - ✅ **L1 摘要"一落盘就冻结"已解除（累加能跨轮次攒到阈值）**：载入的节点按层级区分 —— 层级 1 **可以**参与合成更粗的摘要（它的文本照旧直接复用，**原文绝不重压**），层级 2 及以上才是冻结的。参与本次请求的条目改成**一张按时间从旧到新排好的表**，遇到层级 2 就打断成组。
-  **可核判据**：`test/integration/compaction_projection_test.dart` 的「3.4/6.4 跨轮次累加」—— 预置上一轮两条层级 1，再加本轮新压的一批，实测 `summarizeCalls=1 summarizeTextCalls=1 层级2覆盖=[1,19] hasL2Marker=true`（只调一次压原文，且三者被合成进同一条）。**真实模型下也验过**：live 用例实测 `summary node level=2 covered=[1,807] token_cost=463`、`sent messages contain L2 marker=true contain L1 marker=false`。
+  **可核判据**：`test/integration/compaction_projection_test` 的「3.4/6.4 跨轮次累加」—— 预置上一轮两条层级 1，再加本轮新压的一批，实测 `summarizeCalls=1 summarizeTextCalls=1 层级2覆盖=[1,19] hasL2Marker=true`（只调一次压原文，且三者被合成进同一条）。**真实模型下也验过**：live 用例实测 `summary node level=2 covered=[1,807] token_cost=463`、`sent messages contain L2 marker=true contain L1 marker=false`。
 - ✅ **"每会话压缩上限"（条数 30 + 绝对 token 50 万）已整套删除**（2026-09-13 用户裁定「对于这种狗屎设计，没有任何留着的理由」）：它**不是用户要求，是我自己在 2026-09-01 那次变更里加的**。它量的不是"花了多少钱"，而是"这个会话已经产出过多少条摘要"（被粗摘要覆盖的小摘要行从不删除，只增不减），越过一次就**永久关闭压缩**（内联 + 后台两条路一起停）—— 触发后的后果比它要防的成本失控更糟；而且两个阈值一个是条数门槛、一个是与窗口无关的写死绝对数，正撞 R1 / R3；它还会**比阈值先咬合**，让"攒够阈值就压"这条要求根本没机会发生。
-  **可核判据**：`lib/`、`test/`、`integration_test/`、`Docs/`、`CLAUDE.md` 下 grep `kMaxFolds|kMaxFoldTokens|isFoldBudgetExceeded|_foldBudgetExceeded|maxFoldsPerSession|maxFoldTokensPerSession` **零命中**（改之前非零：`lib/main.dart` 与 `test/integration/cost_discipline_test.dart` 各有十余处）；删它的理由逐条写在 `lib/main.dart` 中 `_summaryStoreOpen` 上方的注释里；台账记在 `Docs/rejected-approaches.md` 第 22 条。
+  **可核判据**：`lib/`、`test/`、`integration_test/`、`Docs/`、`CLAUDE.md` 下 grep `kMaxFolds|kMaxFoldTokens|isFoldBudgetExceeded|_foldBudgetExceeded|maxFoldsPerSession|maxFoldTokensPerSession` **零命中**（改之前非零：`lib/main` 与 `test/integration/cost_discipline_test` 各有十余处）；删它的理由逐条写在 `lib/main` 中 `_summaryStoreOpen` 上方的注释里；台账记在 `Docs/rejected-approaches.md` 第 22 条。
   **注意（收尾审查发现）**：**`TODO.md` 自己不在上面这串路径里、也不要加进去** —— 本条判据的正文里就写着这些名字，把 `TODO.md` 纳入搜索范围会让"零命中"永远不成立（自指）。改之前那串"12 + 10 + 1 处"是当时的粗略数，复现口径不一，别把它当精确账目。
 - ⚠️ **仍未消除的两项（如实留着，不粉饰）**：
   1. **"成本不能失控"这个意图现在无人承担**。删掉那道上限之后，没有任何东西管摘要调用的花销（每压出一批新摘要就多一次模型调用，随对话长度增长）。这是 2026-09-13 拍板"先不补替代护栏"的直接后果。将来若要再加护栏，必须同时满足三条（见 `Docs/rejected-approaches.md` 第 22 条与 design 的 D9）：量的单位就是被保护的资源（token / 花费本身）、阈值由模型容量派生、触发后**降级**而不是**停摆**且能恢复。
@@ -96,7 +96,7 @@
 
 ### [x] `compact_quality_live_test` 没留截图，缺 §5.9 要求的目视验收 —— **已完成（2026-09-20）**
 
-**现象（可核）**：`integration_test/compact_quality_live_test.dart` 建了 `captureKey` 却**从未调用 `captureLiveShot`** —— 2026-09-13 跑该用例（`All tests passed!`，29s）后 `test/live_visual/` 下**没有新增任何截图**。当时的 `Docs/TESTING.md` §5.9 把「live 用例留截图 + 主循环 `read_image` 读图验收」写成**硬要求（非可选）**。
+**现象（可核）**：`integration_test/compact_quality_live_test` 建了 `captureKey` 却**从未调用 `captureLiveShot`** —— 2026-09-13 跑该用例（`All tests passed!`，29s）后 `test/live_visual/` 下**没有新增任何截图**。当时的 `Docs/TESTING.md` §5.9 把「live 用例留截图 + 主循环 `read_image` 读图验收」写成**硬要求（非可选）**。
 
 **完成情况（2026-09-20，随 `align-compaction-thresholds` 一并结清）**：用例体内已加 `try/finally` 包住整个执行段，`finally` 里调 `captureLiveShot(tester, captureKey, 'compact_quality_live')`（通过/失败/跳过/超时四种出口都会留图）。实测输出 `[SHOT] captured test/live_visual/compact_quality_live.png (55508 bytes)`。
 **验收（判据）**：跑该用例后 `test/live_visual/compact_quality_live.png` **确实存在且是本次新写的**；已用 `read_image` 实际看过 —— 截图切在「真实上下文」视图，画面里 `[0] user` 那一条的标题就是 `## 更早上下文(压缩xN,层级2,非用户发言)`，其下是原样的近段原文。
@@ -131,25 +131,25 @@
 
 - 现状痛点（已解决）：`run_command` 只留尾部（构建的第一条 error 在头部，必被砍）、临时文件无保留策略、占位不带量。
 - 定下的口径：一律先落盘 → 超限时内联**头尾各 1000 字符**（用户 2026-10-25 定，配置键 `spill.preview_chars`）→ 给引用 → 用 `read_spill` 按偏移读回。
-- 实测证据：一条**真的失败**的 C++ 构建里，头部第 2 行的 `error C2065: "undeclared_symbol_at_line_1"` 出现在结果里；`read_spill(offset=1018, limit=2000)` 读回的 2000 字节与文件对应区间逐字节相同（`integration_test/live_spill_output_test.dart`）。
+- 实测证据：一条**真的失败**的 C++ 构建里，头部第 2 行的 `error C2065: "undeclared_symbol_at_line_1"` 出现在结果里；`read_spill(offset=1018, limit=2000)` 读回的 2000 字节与文件对应区间逐字节相同（`integration_test/live_spill_output_test`）。
 - 规范：主规范 53 → 54 份，`openspec validate --specs` 全绿；其中 `command-tool` / `command-tool-tests` 是两条 MODIFIED 改写。
 - 提交：`fbc4cef`。
 
 ### [x] 把 `web_fetch` 的 2000 字硬切迁到 spill 交付 —— **已完成**：提交 `91e7512`（web_fetch 正文迁入 spill 交付通道，废除无出处的 2000 字符硬切），主 spec `tool-output-spill` 已同步。原条目保留作历史。
 
-- 现状（仍是缺陷）：`lib/main.dart` 的 `web_fetch` 分支把正文 `substring(0, 2000)` 硬切、只留 `...`，**没有任何取回指针** —— 切掉就真取不回。上一件事只修了 `run_command`，`web_fetch` 当时被明确划到本期范围之外（见归档 change 的 design D7）。
+- 现状（仍是缺陷）：`lib/main` 的 `web_fetch` 分支把正文 `substring(0, 2000)` 硬切、只留 `...`，**没有任何取回指针** —— 切掉就真取不回。上一件事只修了 `run_command`，`web_fetch` 当时被明确划到本期范围之外（见归档 change 的 design D7）。
 - 目标：与 `run_command` 同一套契约（先落盘 → 头尾预览 → 引用 → `read_spill` 读回），并把 `Docs/user-guide/` 里对应说明改掉。
 - 为什么现在不做也行：它不会因为拖延变坏；但它现在是"日志里最长的那条已知静默截断"，排在上面的上下文句柄化之后。
 
 ### [x] 把 sidecar 的进程级全局改成「每 agent 一份上下文」 —— **已完成并归档**：`openspec/changes/archive/2026-11-01-add-context-handles`（上下文句柄化，提交 `92f7569` 起）。原条目保留作历史。
 
 - 依据（可核）：`sidecar/src/tools.cpp` 的 `static std::string g_workspace`；`sidecar/src/sidecar_api.cpp` 里十几个 `static std::string g_*_result`（含 `g_read_spill_result`，注释自认 `thread-unsafe but single-threaded usage`）；`browser.cpp` 的唯一浏览器 worker；`sidecar/src/spill.cpp` 的 `static unsigned g_call_seq`（非原子自增，同一会话内并发会撞序号）。
-- 目标：导出改成 `create_context` 拿句柄，工具都带句柄；**Dart 侧按会话/agent 建销句柄**，`sendMessage` 的串行化也按上下文分；浏览器 worker 变成"每上下文一个"（或每上下文一个浏览器会话）。**这是工具并发的前置条件**。
+- 目标：导出改成 `create_context` 拿句柄，工具都带句柄；**业务进程侧按会话/agent 建销句柄**，`sendMessage` 的串行化也按上下文分；浏览器 worker 变成"每上下文一个"（或每上下文一个浏览器会话）。**这是工具并发的前置条件**。
 - 注意：这条**不是**给"开两个 session"做内容隔离（消息已按 `session_id` 隔离），是为了并发时工具结果、工作区、spill 序号不被互相覆盖。
 
 ### [x] 子 agent 当工具（`spawn_subagent`）—— **已完成并归档**：`openspec/changes/archive/2026-11-01-add-spawn-subagent-tool`。原条目保留作历史。
 
-- 在同一个 Flutter 进程内开一个新上下文干窄活，保持独立消息历史，复用现有模型—工具循环，只回传结论；不需要 CLI、新 exe 或跨进程协议。这是治「上下文装不下」最直接的办法，比检索排序更有效。
+- 在同一个 旧界面框架 进程内开一个新上下文干窄活，保持独立消息历史，复用现有模型—工具循环，只回传结论；不需要 CLI、新 exe 或跨进程协议。这是治「上下文装不下」最直接的办法，比检索排序更有效。
 - 只读工具并行不是这条的前置。
 
 ### [x] 只读工具并行 —— **已完成并归档**：`openspec/changes/archive/`（parallelize-readonly-tool-calls，提交 `d2b2abf`）。原条目保留作历史。
@@ -175,7 +175,7 @@
 ### [x] 技能与斜杠命令支持 —— **全部完成并归档**（含 Tab 补全）
 
 - 技能负责按需加载说明与资源，斜杠命令负责让用户显式触发一段预定义操作；两者与 `run_command` 执行本机命令无关。
-- **已定方向（2026-11-06 用户拍板）**：加载技能全文用一个专门工具（形态见 `Docs/RoadMap.md` 三节同条）；首版只做全局安装的技能目录（`~/.aliasagent/skills/` 下，与 config/spill 同根），不做工作区一级的技能，也不给 `read_file` 开工作区边界例外。技能目录以动态段拼进系统提示词（先例：`lib/services/compaction/guard_anchors.dart` 的每轮注入）。
+- **已定方向（2026-11-06 用户拍板）**：加载技能全文用一个专门工具（形态见 `Docs/RoadMap.md` 三节同条）；首版只做全局安装的技能目录（`~/.aliasagent/skills/` 下，与 config/spill 同根），不做工作区一级的技能，也不给 `read_file` 开工作区边界例外。技能目录以动态段拼进系统提示词（先例：`lib/services/compaction/guard_anchors` 的每轮注入）。
 - **已定（2026-11-06 用户两轮拍板）**：技能与斜杠命令拆两个 change、技能先行；`load_skill` 带文件参数，允许读同一技能目录内的附属文件（只允许解析后仍在技能目录内的相对路径）；「安装」= 目录约定（文件放进 `~/.aliasagent/skills/` 即生效），**不新增任何交互界面**；技能对所有 Agent 模板全量生效、无逐模板开关（子 agent 共用装配路径自动继承）；斜杠命令后置单独立项，届时只做提示展开型（含 `/技能名` 显式触发），本地动作型与输入补全弹菜单不在首版。技能格式按开放规范 Agent Skills（agentskills.io）实现，事实源已抓进 `Docs/AgentSkillsDoc.md`（含字段硬限 64/1024/500 与 Claude Code 扩展字段的划界）。
 - **落地（2026-11-08 ~ 11-10）**：`add-skill-mechanism`（已归档）→ `refresh-skill-catalog-each-turn`（热刷新，已归档）→ `add-slash-commands`（提示展开型 + `/技能名`，已归档）。用户文档 `Docs/user-guide/skills.md` / `slash-commands.md`。
 - **追加立项（2026-11-11 用户拍板，反转 2026-11-06「输入补全弹菜单不在首版」）**：斜杠技能名 Tab 补全，change `slash-command-completion` —— **已实现并归档（2026-11-12，提交 `3e5ec1c`）**。
@@ -194,7 +194,7 @@
 
 ### [ ] 持久群主（路由走群主自己的成员实例）—— 已立项待做：change `persistent-group-owner`（2026-12-02 用户拍板，优先级高于 add-external-harness-agent）
 
-- 方向：重做 group-smart-routing 的核心决策——路由从「借群主模板配置的无状态裸调用（成员名单+最近5条公开行，无记忆）」改为**群主自己的成员实例跑私有路由轮**，结构化输出走 `group_route` 工具（镜像 `group_react` 机制），无状态路由器（`group_router.dart` 裸调用路径）退役。
+- 方向：重做 group-smart-routing 的核心决策——路由从「借群主模板配置的无状态裸调用（成员名单+最近5条公开行，无记忆）」改为**群主自己的成员实例跑私有路由轮**，结构化输出走 `group_route` 工具（镜像 `group_react` 机制），无状态路由器（`group_router` 裸调用路径）退役。
 - 关键决策（2026-12-02 用户确认的设计骨架）：路由轮私有（不进公开时间线）、`routingDecisions` 归因保留；路由轮只暴露 `group_route` 一个工具；不占 `maxRounds` 但占群主自己的上下文；mention 强制首轮优先于路由收窄；群主失败沿用可见兜底全员；群主未指定 = 全员反应现状。
 - 连锁收益：本 change 落地后「外部成员不能当群主」的前提消失（外部群主用自己的 harness thread 跑路由轮，`group_route` 经 external change 的 MCP 桥暴露）。
 - 风险：群主上下文增长变快（每条触发消息多一轮），压缩机制兜底，文档如实写。
@@ -240,7 +240,7 @@
 
 - 缺陷（用户实测，根因与复现见 `Docs/known-bugs.md`「web 聊天屏：长会话上翻加载时工具卡归属随分页漂移」）：长会话上翻时聚合轮工具卡「6→0」跳动、看起来被重置只剩一两条；工具总数守恒非真丢。
 - 修法（change design D1）：轮次对齐的分页加载（前端 `web/src/App.tsx` / `web/src/chat/paging.ts`，轮次不切页）；现有全局去重对完整轮次即正确，不改后端与去重算法。spec delta：`web-chat-screen` 分页加载 + 渲染一致两条。
-- 测试：vitest（轮次对齐 + 归属稳定 + 单消息轮）、`test/integration/web_core_rpc_test.dart`（长轮次跨页数据完整）、puppeteer 长会话上翻真实渲染。方向与理由见 `Docs/RoadMap.md` 三节；实现待用户发话 apply。
+- 测试：vitest（轮次对齐 + 归属稳定 + 单消息轮）、`test/integration/web_core_rpc_test`（长轮次跨页数据完整）、puppeteer 长会话上翻真实渲染。方向与理由见 `Docs/RoadMap.md` 三节；实现待用户发话 apply。
 
 ### [ ] 命令行 grace 转后台 + job + 完成通知 —— 已立项待做：change `add-background-command-jobs`（2026-11-29）
 
@@ -251,24 +251,24 @@
 
 ### [ ] GUI web 化（路线 C）—— 核心 shim/聊天屏/管理界面已归档，余规模优化/TS 迁移/原生壳
 
-- **2026-11-16 用户拍板**：直接 web 化，原「路线 A（Flutter 内立设计系统）先做」取消（原话「既然web化是目标，就没有A的必要吧」）。方向与理由见 `Docs/RoadMap.md` 三节 GUI 改造条。
-- 形态：Dart 业务层抽成无头进程 + WebSocket/JSON-RPC shim，C++ sidecar 仍由该进程 FFI 加载；界面用 web 技术栈重写（Tauri 壳或内嵌浏览器窗口，立项时定）。周级、多 change、逐屏灰度迁移。
-- F-002（工具/思考卡片默认折叠单行）、F-003（贴底自动跟随）、F-004（跳到底部按钮）并入新界面需求，不在旧 Flutter 界面修（2026-11-16 用户选定；台账 `Docs/feedback.md`）。
-- **第一块基石已归档**：change `web-ui-core-shim`（无头 Dart 核心 + WebSocket/JSON-RPC + 本地静态服务 + 最小 web 验证页）2026-11-21 归档（提交 `fd9f340`），主 spec `web-core-shim` 已同步。
+- **2026-11-16 用户拍板**：直接 web 化，原「路线 A（旧界面框架 内立设计系统）先做」取消（原话「既然web化是目标，就没有A的必要吧」）。方向与理由见 `Docs/RoadMap.md` 三节 GUI 改造条。
+- 形态：旧核心 业务层抽成无头进程 + WebSocket/JSON-RPC shim，C++ sidecar 仍由该进程 FFI 加载；界面用 web 技术栈重写（Tauri 壳或内嵌浏览器窗口，立项时定）。周级、多 change、逐屏灰度迁移。
+- F-002（工具/思考卡片默认折叠单行）、F-003（贴底自动跟随）、F-004（跳到底部按钮）并入新界面需求，不在旧 旧桌面界面修（2026-11-16 用户选定；台账 `Docs/feedback.md`）。
+- **第一块基石已归档**：change `web-ui-core-shim`（无头 原核心 + WebSocket/JSON-RPC + 本地静态服务 + 最小 web 验证页）2026-11-21 归档（提交 `fd9f340`），主 spec `web-core-shim` 已同步。
 - **后继条目（change `web-ui-core-shim` 任务 5.3 登记，2026-11-18）**：
   - [x] 完整聊天屏 change：把最小验证页扩成完整聊天屏，含 F-002（卡片折叠）、F-003（自动贴底）、F-004（跳底按钮）、会话列表虚拟滚动、消息分页落地（RPC 读路径的 `message.query` 游标分页已存在，屏上要真正用起来）。**另须修两个已确认缺陷（2026-11-21 用户拍板并入本 change）**：① 工具轮空正文助手消息渲染成空气泡、真回复被淹没（`web/src/App.tsx`，见 `Docs/known-bugs.md`「web 验证页」条）——空正文工具轮不渲染独立空气泡、toolCalls/thinking 折叠成卡、live 与 history 一致；② WS 断开无自动重连（`web/src/protocol.ts` onclose 只置状态）——加自动重连+心跳保活。**已完成**：change `web-chat-screen` 2026-11-22 归档（提交 `2f57b43`），两缺陷均修，主 spec `web-chat-screen` 已同步。
   - [x] 管理界面 change（2026-11-22 用户拍板三阶段合一）：① 会话管理（新建/删除/重命名/切换模板）③ 图片输入+上下文占用环 ② provider/模板管理+首启向导；含核心接线（配置进程内同步/空配置启动门/AgentSessionController）。**已完成**：change `web-management-ui` 2026-11-22 归档，22/22 任务、双变异红证据、11 屏视觉验收、live 探测写回核验；主 spec `web-management-ui` 新建 + `agent-template-management`（删除开放）/`web-core-shim`（空配置启动）MODIFIED 同步。
   - [x] 群聊 change `agent-group-chat`（2026-11-22 用户拍板立项）：组内 agent 共享对话记录作公开上下文，各成员工具调用/思考仅自己与用户可见。口径（explore 敲定）：单一原文 + author/visibility 两列；视图 = 可见性过滤 + 主客体映射（自己→assistant 第一人称，他人→user 轮「X 说」，Anthropic 兼容端点无 name 字段已核文档）；**逐成员视图为压缩对象**（主客体一致 + 阈值逐成员窗口天然满足钉死规则 + 摘要泄漏通道结构消失）；调度 v1 用户点名；公开回复自包含纪律；成员 = 模板 + 会话级覆盖层（新能力 agent-instance-overrides：工具子集/提示词追加/effort）；web 组视图（公开时间线 + 成员私有分栏 + 逐成员真实上下文/占用环）。规模优化并入本 change 前置。**已完成**：2026-11-22 归档，66/66 任务 + 主循环 §11 复核（全量 +1039 ~1、四变异独立红证据、真核心组视图视觉验收 design_audit 0/86、live 真模型隐私隔离）；主 spec `agent-group-chat` + `agent-instance-overrides` 新建，`context-compaction`/`session-persistence`/`web-core-shim` MODIFIED/ADDED 同步。自动编排（@mention 解析/主持人/并行发言）留待后续 change。
   - [x] 群聊自发反应 change `group-reactive-mode`（2026-11-22 立项，2026-11-23 归档）：统一群聊行为 + 每组「自发反应开关」默认开（旧组迁移回填 false）。所有公开消息触发反应轮；**用户发送永不拒绝**（吸收式长驻执行器内部串行，每条用户触发一份 cap 预算，台账#28）；**结构化 PASS**（group_react 工具 {pass,message}，pass=true 吞元话术，代码读标记不靠文本哨兵，台账#29）+ **缺调用纠正重试**（最多 2 次类比工具失败，超限才 failed）；**默认沉默提示词**（few-shot + 相关性门槛，live 沉默率 80%/57%、all_passed 自然收敛）；每组轮数上限可配置（界面输入框，默认 8 范围 1..50）；@mention 定向必应；schema v11。**已完成**：34/34 任务 + 主循环 §8 复核（全量 +1171 ~2、七变异独立红证据、live 真模型 @乙 重试后 replied + 元话术不泄漏、视觉验收）；三份 delta（agent-group-chat/session-persistence/web-core-shim）MODIFIED/ADDED 同步。并行反应/token 预算治理留后续。
   - [x] 群聊成员身份与口吻 change `group-member-identity`（2026-11-23 用户实测推动，当日归档）：六处提示词定制——① 身份锚第一人称视角（「你就是丙本人，别人叫你丙，你自己发言用我」，删旧「唯一称呼」外部标签 framing）② 群成员名单每轮现读注入 ③ 不替别人发言（禁冒充编造抢答，允许引用回应实际说过的话）④ 名点识别（叫你回应、叫别人除非实质补充否则 PASS）⑤ 禁自我署名（系统自动按 author 标名）⑥ 评价对象未出现→pass=true 等待不编造（不凭空造对象/不假装读不存在的文件，优先于名点识别）。**已完成**：15/15 任务 + 主循环复核（全量 +1177 ~2、live 真模型丙先讲甲乙评真笑话无假文件、第一人称无自我署名、视觉验收）；agent-group-chat delta 同步。自动编排（理解任务先后依赖、按依赖序触发）留后续 change。
-  - [x] 群聊界面微信化 change `group-chat-layout`（2026-11-23 立项，2026-11-24 归档）：会话列表抬到应用层常驻（群/单聊混排）+ 群聊作为普通会话只换主区 + 成员名单右置 + `[群聊 | 成员视图]` 双标签（成员视图独立：选择器+私有行+真实上下文+占用环）+ 窄屏成员抽屉 + 删除底部私有分栏。返工 R.1~R.17：单聊加载错误出口 / 群加载代次入口 / 重载保留已加载内容 / 抽屉跨断点 / main 地标 / 成员按钮只在群聊标签 / 换群不重放旧链提示 / 滚动存档 / 删除关面板 / 测试质量 / 群上下文跨核心重启存活（`ensureGroupContext` 按需重注册；自定义工作区不持久化、重启回落缺省为已知限制）/ `group.chain` 失败可归因（error 字段 + `group-chain-error`）。**已完成**：43/43 + 主循环复核（web 115+20+39、flutter 1192、变异独立红、真核心老群重启后反应正常、隔离核心 reactions 脚本 exit 0 + 成员视图视觉验收）；提交 `0132c5f`；agent-group-chat / web-chat-screen delta 同步。
-  - [x] 群聊观感精修 change `chat-bubbles-avatars`（2026-11-24 用户确认 SVG 样式稿立项，当日归档）：① 头像（模板 + 用户，默认 GitHub 式 identicon 哈希 5×5 对称图案 + 可选上传覆盖）② 聊天气泡（用户靠右 / 成员靠左带头像名字，单聊群聊一致）③ 右侧成员卡片重设计（头像 + 工作状态徽标 + 占用环只画环悬停看详情 + 齿轮 ⚙ 收纳，隐藏工具长列表）。**已完成**：41/41 + 主循环复核（web 137+24+40、flutter 1222、identicon 变异独立红、四图视觉验收、design_audit）；提交 `5750c83`；6 份 delta（agent-config/agent-template-management/agent-group-chat/web-chat-screen/web-management-ui/context-occupancy-ring）同步。
+  - [x] 群聊界面微信化 change `group-chat-layout`（2026-11-23 立项，2026-11-24 归档）：会话列表抬到应用层常驻（群/单聊混排）+ 群聊作为普通会话只换主区 + 成员名单右置 + `[群聊 | 成员视图]` 双标签（成员视图独立：选择器+私有行+真实上下文+占用环）+ 窄屏成员抽屉 + 删除底部私有分栏。返工 R.1~R.17：单聊加载错误出口 / 群加载代次入口 / 重载保留已加载内容 / 抽屉跨断点 / main 地标 / 成员按钮只在群聊标签 / 换群不重放旧链提示 / 滚动存档 / 删除关面板 / 测试质量 / 群上下文跨核心重启存活（`ensureGroupContext` 按需重注册；自定义工作区不持久化、重启回落缺省为已知限制）/ `group.chain` 失败可归因（error 字段 + `group-chain-error`）。**已完成**：43/43 + 主循环复核（web 115+20+39、旧界面框架 1192、变异独立红、真核心老群重启后反应正常、隔离核心 reactions 脚本 exit 0 + 成员视图视觉验收）；提交 `0132c5f`；agent-group-chat / web-chat-screen delta 同步。
+  - [x] 群聊观感精修 change `chat-bubbles-avatars`（2026-11-24 用户确认 SVG 样式稿立项，当日归档）：① 头像（模板 + 用户，默认 GitHub 式 identicon 哈希 5×5 对称图案 + 可选上传覆盖）② 聊天气泡（用户靠右 / 成员靠左带头像名字，单聊群聊一致）③ 右侧成员卡片重设计（头像 + 工作状态徽标 + 占用环只画环悬停看详情 + 齿轮 ⚙ 收纳，隐藏工具长列表）。**已完成**：41/41 + 主循环复核（web 137+24+40、旧界面框架 1222、identicon 变异独立红、四图视觉验收、design_audit）；提交 `5750c83`；6 份 delta（agent-config/agent-template-management/agent-group-chat/web-chat-screen/web-management-ui/context-occupancy-ring）同步。
   - [x] Windows 桌面壳 change `windows-desktop-shell`（2026-11-24 用户拍板方向 B 立项，2026-11-25 归档）：WebView2 独立窗口 + 系统托盘后台运行（关窗隐藏到托盘、托盘菜单「打开窗口/退出」、双击重开、退出停核心子进程）+ 固定端口（`core.port` / `--port` 覆盖，壳拒绝 `--port 0`）+ 核心子进程管理（就绪探测 / 崩溃可归因 / 仅显式重启）+ 单实例（第二次双击唤起已有窗口）+ `--selftest` 无窗口自检。解决「每次开界面都要助手手动开网页」痛点。**已完成**：43/43 任务（含 6.1a–e 五条返工）；归档于 `openspec/changes/archive/2026-11-25-windows-desktop-shell`；主 spec `desktop-shell` 新建（带 `## Purpose`），`web-core-shim`（MODIFIED+ADDED）与 `desktop-build`（ADDED）已同步，`openspec validate --specs` 66 → 67 passed。壳选型 C# WinForms+WebView2+NotifyIcon（net10.0-windows，自包含发布 `scripts/build_desktop_shell.ps1`）；是路线 C 轻量原生壳（Tauri 正式壳留后续）。
-  - [x] 输入区/侧栏小 UI 精修 + 程序图标 change `gui-polish-batch`（2026-11-25 / 2026-11-26 攒批立项，2026-11-29 归档）：① 单聊模板选择器从会话侧栏页脚挪到单聊输入区（label + `h-7` 小下拉，与群聊「发言人」下拉同形态），侧栏页脚只剩全局设置菜单 + 用户头像块，切换失败「阶段 + 候选名」提示跟着进输入区；② 品牌程序图标 = `identicon('Alias Agent')`（哈希 `0x4411BCF6`、colorIndex 0、网格 `.###./.###./##.##/.###./##.##`、深色底 `#0F172A`），零依赖生成脚本产出 SVG + 16/32/48/256 PNG + 32bpp BMP 帧 ICO，壳 exe `ApplicationIcon` / 窗口 / 托盘、Flutter `app_icon.ico`、web favicon 全部换成产品图案。**已完成**：27/27 任务；归档于 `openspec/changes/archive/2026-11-29-gui-polish-batch`；四份 delta 已同步（`web-chat-screen` ADDED×2 + MODIFIED、`web-management-ui` MODIFIED、`agent-group-chat` ADDED、`desktop-shell` ADDED），`openspec validate --specs` 68 → 68 passed。
+  - [x] 输入区/侧栏小 UI 精修 + 程序图标 change `gui-polish-batch`（2026-11-25 / 2026-11-26 攒批立项，2026-11-29 归档）：① 单聊模板选择器从会话侧栏页脚挪到单聊输入区（label + `h-7` 小下拉，与群聊「发言人」下拉同形态），侧栏页脚只剩全局设置菜单 + 用户头像块，切换失败「阶段 + 候选名」提示跟着进输入区；② 品牌程序图标 = `identicon('Alias Agent')`（哈希 `0x4411BCF6`、colorIndex 0、网格 `.###./.###./##.##/.###./##.##`、深色底 `#0F172A`），零依赖生成脚本产出 SVG + 16/32/48/256 PNG + 32bpp BMP 帧 ICO，壳 exe `ApplicationIcon` / 窗口 / 托盘、旧界面框架 `app_icon.ico`、web favicon 全部换成产品图案。**已完成**：27/27 任务；归档于 `openspec/changes/archive/2026-11-29-gui-polish-batch`；四份 delta 已同步（`web-chat-screen` ADDED×2 + MODIFIED、`web-management-ui` MODIFIED、`agent-group-chat` ADDED、`desktop-shell` ADDED），`openspec validate --specs` 68 → 68 passed。
   - [x] 全局设置菜单 change `global-settings-menu`（2026-11-25 立项，2026-11-28 归档）：把 web 管理入口收归**左栏底部唯一入口**——「设置」按钮点击在按钮上方浮出圆角菜单，**恰好两项**「Provider 配置 / 模板配置」，复用既有 `ProvidersPage` / `TemplatesPage` 与 `App.panel`，不新建管理屏、不加第三项；**BREAKING（界面入口变更）**撤掉单聊头部 `open-providers` / `open-templates` 两个按钮（单一入口），群视图与空选中都可达（修复群视图无管理入口）。**已完成**：15/15 任务（含群聊 e2e 新增用例、4 处旧入口改走新 helper、两份文档守卫锚点换新口径）；归档于 `openspec/changes/archive/2026-11-28-global-settings-menu`；主 spec `web-management-ui`（ADDED「全局设置菜单（左栏底部唯一管理入口）」+ MODIFIED「管理屏视觉验收」）与 `web-chat-screen`（ADDED「单聊头部不承载管理入口」）delta 已同步，`openspec validate --specs` 67 → 67 passed。
   - [x] 工作路径 change `custom-workspace`（2026-11-27 立项，2026-11-28 归档）：工作路径变成单聊 / 群可见可切——`sessions.workspace`（schema v11→v12，只 `ADD COLUMN`、不回填）+ `session.create` 可选 `workspace` + `session.setWorkspace` / `group.setWorkspace` / `workspace.listDirs` + 每轮系统提示词注入当前工作区（切换下一轮生效）+ 群切换传播到全部在册成员实例（成员轮开始对齐）+ web 单聊头部标题旁与群视图右栏顶部「群工作路径」栏；配套修 `SidecarBridge.ensureContext` 设置工作区失败被静默吞掉（不留 allow-all 空工作区上下文）。返工 12.1~12.13：12.1~12.9 把「手输路径」改成应用内文件夹选择对话框（目录由核心 `workspace.listDirs` 提供，浏览器拿不到本机绝对路径）；12.10 框被 30+ 子目录撑到满屏 → 70dvh；12.11 加「此电脑」虚拟根 `@drives` 支持跨盘；12.12 框高由 max-height 改固定高度（换目录不跳变）；12.13 按用户明令加回可编辑路径地址栏并与显示文件夹双向同步。**已完成**：47/47 任务（含真模型 live 注入 / 切换与两张截图视觉验收）；归档于 `openspec/changes/archive/2026-11-28-custom-workspace`；6 份 delta（`session-persistence` / `web-core-shim` / `agent-group-chat` / `agent-runtime` / `web-chat-screen` / `user-documentation`）已同步，`openspec validate --specs` 67 → 67 passed。
   - [ ] 规模优化（`agent-group-chat` 前置已落地一部分：成员视图按需装配 + 解析缓存随驻留视图淘汰）：单会话 `Agent.restore` / `_history` 发送/创建路径仍全量载入历史并常驻属现状，待后续定边界。
-  - [ ] 核心 Dart→TS 迁移 change（终态 C++ + TS）：Dart 核心是过渡层，架构验证通过后迁移；C++ sidecar 恒留。
+  - [ ] 核心 旧核心→TS 迁移 change（终态 C++ + TS）：原核心是过渡层，架构验证通过后迁移；C++ sidecar 恒留。
 
 ### 明确不做（见 `Docs/rejected-approaches.md` 第 24、25 条）
 
@@ -279,8 +279,8 @@
 
 ### [x] 上下文压缩：L1 摘要泄漏 `ASSISTANT` 角色标签 —— **已修（2026-10-25 核实）**；后半（重复对话下 L1 冗余）已拆成单独条目
 
-> **2026-10-25 核实记录**：清洗函数已经落地 —— `lib/services/compaction/model_summary_provider.dart` 的 `stripLeadingRoleLabel(String)`，在两个返回值处都调用了（文件内两处 `stripLeadingRoleLabel(...)` 调用点）。
-> **但没有任何用例守着它**：全 `test/` 搜 `stripLeadingRoleLabel` 命中 0；`test/unit/model_summary_provider_test.dart` 跑 `+10 All tests passed!` 也不覆盖这条。所以「改坏了不会红」—— 补用例另立一条（见本文件末尾）。
+> **2026-10-25 核实记录**：清洗函数已经落地 —— `lib/services/compaction/model_summary_provider` 的 `stripLeadingRoleLabel(String)`，在两个返回值处都调用了（文件内两处 `stripLeadingRoleLabel(...)` 调用点）。
+> **但没有任何用例守着它**：全 `test/` 搜 `stripLeadingRoleLabel` 命中 0；`test/unit/model_summary_provider_test` 跑 `+10 All tests passed!` 也不覆盖这条。所以「改坏了不会红」—— 补用例另立一条（见本文件末尾）。
 
 **性质**：真缺陷（角色标签泄漏）＋ 设计商榷（冗余收拢）。
 
@@ -291,12 +291,12 @@
 **2026-09-13 复现 + 新证据（比上次更严重）**：重跑同一用例（`All tests passed!`，27s，摘要 610 / 626 tokens），
 **两条 L1 都带上了角色标签**，且形态不同：
 - L1 覆盖 `[1,133]`：`ASSISTANT: 用户目标：重构项目配置，关键改动是把连接超时从 120 秒改为 30 秒。…`
-- L1 覆盖 `[134,270]`：`ASSISTANT用户在多轮开发协作中，围绕一个 Dart/Flutter 项目…`
+- L1 覆盖 `[134,270]`：`ASSISTANT用户在多轮开发协作中，围绕一个 原开发工具链 项目…`
 **现场文档**：`Docs/context-history-sample.md`（模型实际看到的上下文，顺序 L2 → L1 → 原文；
 用 `extract-summary-history` skill 生成）。**上一轮只有 1/2 命中，这次 2/2 —— 不是偶发。**
 
 **根因（已核实代码）**：
-- `lib/services/compaction/model_summary_provider.dart:176-183` 的 `_messageText` 把对话转写成
+- `lib/services/compaction/model_summary_provider:176-183` 的 `_messageText` 把对话转写成
   `${m.role.toUpperCase()}: ${m.content}`（即 `USER: …` / `ASSISTANT: …`）。
 - 摘要模型总结某段时，把转录里的 `ASSISTANT:` 标签**原样复制进了它自己写的摘要**。
 - 代码对 `summarize` / `summarizeText` 返回的文本**没有“剥离前导 USER/ASSISTANT/SYSTEM 角色标签”的兜底**
@@ -305,7 +305,7 @@
   脏标签会跟着持续出现。
 
 **次要（设计商榷）**：
-- `lib/services/compaction/compaction_plan.dart` 对高度重复对话按“原始 token 累加 > T”切成多个 L1 批，
+- `lib/services/compaction/compaction_plan` 对高度重复对话按“原始 token 累加 > T”切成多个 L1 批，
   每批独立成摘要 → 多条内容重叠的 L1 摘要（本 case 为 2 条：`[1,133]` 628 tokens / `[134,270]` 548 tokens）。
 - L2“摘要之摘要”（`l2GroupCount`，超预算才收拢）本次未触发，因为 L1 投影已放得下，
   于是两条重叠摘要都被放进上下文。
@@ -315,11 +315,11 @@
 
 **期望方向（供后续 change 参考）**：
 1. 给摘要结果加“剥离前导角色标签”的清洗（USER/ASSISTANT/SYSTEM 前缀），入口在
-   `model_summary_provider.dart` 的返回值处或投影构建处。
+   `model_summary_provider` 的返回值处或投影构建处。
 2. 评估：高度重复对话下，是否让 L2 收拢更早触发，减少上下文冗余。
 
-**来源文件**：`lib/services/compaction/model_summary_provider.dart`、
-`lib/services/compaction/compaction_plan.dart`、`live_real_context_output.txt`。
+**来源文件**：`lib/services/compaction/model_summary_provider`、
+`lib/services/compaction/compaction_plan`、`live_real_context_output.txt`。
 
 ---
 
@@ -378,22 +378,22 @@
 **性质**：真实缺陷（浏览器工具在真实桌面的端到端可靠性未确认）＋ 待查。**5.3 暂不视为验收通过**。
 
 **背景 / 证据（2026-09-06~07 实跑多次）**：
-- 一次运行 `flutter test --tags live --run-skipped integration_test/browser_live_test.dart -d windows` 返回 `exit 0 / All tests passed`（脚本断言层未抛错：模型真实调用 browser_navigate/browser_snapshot，sidecar.log `browser-record` 符合 raise_count=0/tabs=1/snapshot_len=29）。**但用户目击真窗口白屏、卡死**，据此不能判“通过”。
+- 一次运行旧版浏览器集成测试 返回 `exit 0 / All tests passed`（脚本断言层未抛错：模型真实调用 browser_navigate/browser_snapshot，sidecar.log `browser-record` 符合 raise_count=0/tabs=1/snapshot_len=29）。**但用户目击真窗口白屏、卡死**，据此不能判“通过”。
 - 另一次运行 **skipped**：`browser stack unavailable: {ok:true, available:false, error: browser probe did not run}`（`browser_available()` 的一次性 subprocess probe 30s 超时）。
 - 手动跑 probe（`python scripts/browser_worker.py` 发 `{"cmd":"available"}`）仅 ~1.5s 即返回 `available:true, channel=msedge`——worker 探测本身不慢，是 C++ `subprocess::run` 包装在真实桌面负载下超时。
 - 曾怀疑残留 `msedgewebview2.exe` 泄漏，**经查父进程为 SearchHost.exe / WidgetBoard.exe（Windows 系统组件），非本工具 worker**，排除该假设（此前误杀一批系统组件子进程，已向用户说明）。
 
 **根因（未定，待排查）**：
-- 白屏卡死：可能 headed Edge worker 在真实桌面的资源/渲染不稳、或 `lib/main.dart` 的 `_initSearchAndTools` 异步化（await browserAvailable）影响启动、或 integration_test `-d windows` 真窗口渲染。
+- 白屏卡死：可能 headed Edge worker 在真实桌面的资源/渲染不稳、或 `lib/main` 的 `_initSearchAndTools` 异步化（await browserAvailable）影响启动、或 integration_test `-d windows` 真窗口渲染。
 - probe 超时：`browser_available()` 一次性 subprocess probe（spawn python → headless 探测 Edge）在系统负载下不稳（30s 超时）。
 - headed Edge worker 进程清理：此前发现该环境下 `in_job=false`（宿主已在 job 内 → AssignProcessToJobObject 失败 → TerminateJobObject 无效）→ 孤儿 Edge 进程风险。
 
 **期望方向（后续 change/修复）**：
 1. 系统排查白屏卡死 + probe 超时确切根因（app 启动日志 / sidecar.log / probe 确切报错栈）。
-2. 修 `browser_available()` probe 稳定性（降一次性 headless Edge 冷启动成本 / 更长超时 / 重试 / 缓存结果；**不可**复用持久 worker——探针在 app init 阶段跑（`_initSearchAndTools`@main.dart:518），此时没有任何浏览器会话，持久 worker 是每次 browser 任务才懒启动，无可复用对象）；确保 headed Edge worker 退出时可靠清理，规避孤儿进程累积。
+2. 修 `browser_available()` probe 稳定性（降一次性 headless Edge 冷启动成本 / 更长超时 / 重试 / 缓存结果；**不可**复用持久 worker——探针在 app init 阶段跑（`_initSearchAndTools`@main:518），此时没有任何浏览器会话，持久 worker 是每次 browser 任务才懒启动，无可复用对象）；确保 headed Edge worker 退出时可靠清理，规避孤儿进程累积。
 3. live 真实桌面可用性需重新验证；在此之前 5.3 不视为通过。
 
-**来源**：`integration_test/browser_live_test.dart`、`sidecar/src/browser.cpp`（browser_available subprocess probe、run_browser_op 进程管理）、`lib/main.dart`（_initSearchAndTools 异步化）。
+**来源**：`integration_test/browser_live_test`、`sidecar/src/browser.cpp`（browser_available subprocess probe、run_browser_op 进程管理）、`lib/main`（_initSearchAndTools 异步化）。
 
 ---
 
@@ -403,29 +403,29 @@
 - 减法改造：worker `headless=False` 翻转 + 删放置/重钉/DPI/遮挡机制族（台账 1–9、16–19 条的问题类被溶解）；模型侧契约不变（仍文本 snapshot）。截图尺寸/质量/刷新间隔做配置键，不写魔数。
 - 仍在范围：headless 判别 spike（拿用户实际站点验）；孤儿进程可靠清理（上方缺陷条 `in_job=false` 那半）；headless 化后重跑 live 验证以关闭上方「白屏卡死」条。probe 超时另案（与 headed/headless 无关）。
 - spec delta：browser-tool 的 headed/user-visible → headless、关窗 watchdog → 进程 watchdog、用户接管信号 REMOVE、stay-hidden 变结构性保证、Purpose 的 out-of-scope in-app page display 拿进来。方向与理由见 `Docs/RoadMap.md` 三节。
-- **立项（2026-11-29）**：change `browser-headless-panel` 完整工件已出（proposal/design/specs delta×4/tasks，`validate --strict` 通过，主规范 68/0），10 组任务按执行序：headless spike → worker 翻转/删放置族 → C++ 删减/截图 export → worker 截图命令 → Dart 桥/配置/RPC → web 浮窗 → 孤儿清理 → live 重验 → 文档 → 全量验证。**live 验证改走无头核心**（`agent.send` + browser-record 通道，取代已坏的 Flutter 窗口版 `browser_live_test.dart`），为下方「退役 Flutter 窗口」立范式。实现待用户发话 apply。
+- **立项（2026-11-29）**：change `browser-headless-panel` 完整工件已出（proposal/design/specs delta×4/tasks，`validate --strict` 通过，主规范 68/0），10 组任务按执行序：headless spike → worker 翻转/删放置族 → C++ 删减/截图 export → worker 截图命令 → 旧核心 桥/配置/RPC → web 浮窗 → 孤儿清理 → live 重验 → 文档 → 全量验证。**live 验证改走无头核心**（`agent.send` + browser-record 通道，取代已坏的 旧桌面窗口版 `browser_live_test`），为下方「退役 旧桌面窗口」立范式。实现待用户发话 apply。
 
-### [ ] 退役 Flutter 窗口（live 测试迁无头核心 + 删 Flutter UI 层）—— 候选，独立（2026-11-29 用户拍板「之后应该要退役flutter窗口」）
+### [ ] 退役 旧桌面窗口（live 测试迁无头核心 + 删 旧桌面 UI 层）—— 候选，独立（2026-11-29 用户拍板「之后应该要退役旧界面框架窗口」）
 
-- **关键事实（已核代码）**：Flutter 窗口**已不是产品**——产品核心是 `dart run bin/alias_agent_core.dart --port … --config …`（C# 壳 `CoreLauncher.cs` 拉起），GUI 是 web，壳是 C# WinForms+WebView2，整条产品链路不经过 Flutter exe / windows runner。Flutter 窗口（`lib/ui/`、`lib/main.dart` 的 `MyApp`/`ChatScreen`、`windows/` runner）现在**只靠 live 测试吊着**：`integration_test/` 下约 25 个用例仍 `pumpWidget(MyApp)` / `-d windows`，且不少自句柄化后已坏（"no current session"，见 `Docs/known-bugs.md`）。
-- **两步**：① 把窗口版 live 测试迁到无头核心 harness——`browser-headless-panel` 的 8.1/8.4 是第一个（browser live 改走 `agent.send` + browser-record 通道），立范式后推广到其余 ~25 个；② 迁完删 Flutter UI 层（`lib/ui/`、`MyApp`/`ChatScreen`、`windows/` runner、Flutter app 构建）。**核心 Dart 层（`lib/services/`、`lib/core/`）留着**，那是 web GUI 在用的业务层，到 ④ TS 迁移才动。
-- **位置**：`browser-headless-panel` 之后的跟进候选，**独立于 ④ TS 迁移**（Flutter UI 现在就是死重，可先退，不必等核心换语言）。等无头核心 live 范式跑通验证了再单独立项 `retire-flutter-window`。方向与理由见 `Docs/RoadMap.md` 三节。
-- **注意**：① 将核心和界面断言迁入可重复的 CLI、组件或协议测试。GUI 验收用同根 CLI 操作后实际客户端的只读截图；Flutter 场景图和 `browser.screenshot` 视口图注明来源，按其覆盖登记；② 测 Flutter UI 本身的用例（image paste click、context ring 渲染、`screenshot_test`）主体随 UI 退役，是删除/换 web 等价物，不是迁移。
+- **关键事实（已核代码）**：旧桌面窗口**已不是产品**——产品核心由 Rust 宿主和业务进程组成（C# 壳 `CoreLauncher.cs` 拉起），GUI 是 web，壳是 C# WinForms+WebView2，整条产品链路不经过 旧界面框架 exe / windows runner。旧桌面窗口（`lib/ui/`、`lib/main` 的 `MyApp`/`ChatScreen`、`windows/` runner）现在**只靠 live 测试吊着**：`integration_test/` 下约 25 个用例仍 `pumpWidget(MyApp)` / `-d windows`，且不少自句柄化后已坏（"no current session"，见 `Docs/known-bugs.md`）。
+- **两步**：① 把窗口版 live 测试迁到无头核心 harness——`browser-headless-panel` 的 8.1/8.4 是第一个（browser live 改走 `agent.send` + browser-record 通道），立范式后推广到其余 ~25 个；② 迁完删 旧桌面 UI 层（`lib/ui/`、`MyApp`/`ChatScreen`、`windows/` runner、旧界面框架 app 构建）。**核心 旧核心 层（`lib/services/`、`lib/core/`）留着**，那是 web GUI 在用的业务层，到 ④ TS 迁移才动。
+- **位置**：`browser-headless-panel` 之后的跟进候选，**独立于 ④ TS 迁移**（旧桌面 UI 现在就是死重，可先退，不必等核心换语言）。等无头核心 live 范式跑通验证了再单独立项 `retire-旧界面框架-window`。方向与理由见 `Docs/RoadMap.md` 三节。
+- **注意**：① 将核心和界面断言迁入可重复的 CLI、组件或协议测试。GUI 验收用同根 CLI 操作后实际客户端的只读截图；旧界面框架 场景图和 `browser.screenshot` 视口图注明来源，按其覆盖登记；② 测 旧桌面 UI 本身的用例（image paste click、context ring 渲染、`screenshot_test`）主体随 UI 退役，是删除/换 web 等价物，不是迁移。
 
 ### [ ] 给 `stripLeadingRoleLabel` 补一条守卫用例（2026-10-25 从「L1 泄漏 ASSISTANT」条目拆出）
 
-**现状**：修复已落地（`lib/services/compaction/model_summary_provider.dart`），但全 `test/` 搜 `stripLeadingRoleLabel` 命中 **0** —— 改坏了不会有测试变红。
+**现状**：修复已落地（`lib/services/compaction/model_summary_provider`），但全 `test/` 搜 `stripLeadingRoleLabel` 命中 **0** —— 改坏了不会有测试变红。
 
 **验收（能失败的判据）**：新增用例断言 `ASSISTANT: 用户目标…` → `用户目标…`、`ASSISTANT本次…` → `本次…`、以及正常开头（无标签）原样返回；把 `stripLeadingRoleLabel` 改成恒返回原文后该条必须红。
 
-**来源**：`lib/services/compaction/model_summary_provider.dart`、原条目「上下文压缩：L1 摘要泄漏 ASSISTANT 角色标签」。
+**来源**：`lib/services/compaction/model_summary_provider`、原条目「上下文压缩：L1 摘要泄漏 ASSISTANT 角色标签」。
 
 ---
 
 ### [ ] 本文件禁令的机器守卫候选（2026-11-04 对 CLAUDE.md 的对抗审查登记）
 
 - **背景（可核）**：CLAUDE.md〈文档地图·五、本文件禁令的守卫现状》列出了"没有机器守卫、违反时不会有任何东西变红"的禁令清单（禁开窗及细则、禁预写豁免句、禁写死行号、禁先于改动写"已修复"、代码先有任务、禁改验收标准、禁 STOP 门禁、Git 授权、TODO 单载体）。
-- **候选守卫（按成本从低到高）**：① 起窗拦截 hook——`.claude/settings.json` 的命令前置检查，命中 `Start-Process alias_agent`、`flutter run`、`run.bat`、`run_all.sh` 时要求确认（2026-11-04 用户已三次为开窗动怒，这条最值）；② tasks.md 扫描——禁 `⛔ STOP HERE` 标记与"已修复先于改动"句式（正则可查，落在 `test/unit/openspec_proposal_test.dart` 旁边新用例）；③ 记录文件扫描——`Docs/`、`openspec/` 下出现 `文件:数字` 形态的行号引用即红（CLAUDE 工作记录规范第 1 条的机器化）；④ 第二待办载体扫描——仓库根出现新的 `*TODO*.md` 即红。
+- **候选守卫（按成本从低到高）**：① 起窗拦截 hook——`.claude/settings.json` 的命令前置检查，命中 `Start-Process alias_agent`、旧版桌面启动命令、`run.bat`、`run_all.sh` 时要求确认（2026-11-04 用户已三次为开窗动怒，这条最值）；② tasks.md 扫描——禁 `⛔ STOP HERE` 标记与"已修复先于改动"句式（正则可查，落在 `test/unit/openspec_proposal_test` 旁边新用例）；③ 记录文件扫描——`Docs/`、`openspec/` 下出现 `文件:数字` 形态的行号引用即红（CLAUDE 工作记录规范第 1 条的机器化）；④ 第二待办载体扫描——仓库根出现新的 `*TODO*.md` 即红。
 - **验收（能失败的判据）**：每条守卫落成可跑测试或 hook，并各做一次"违规样例必红、合规样例绿"的实测（照 CLAUDE 工作记录规范第 3 条附失败输出）。
 - **性质**：立项待做；动手时走 `/opsx:propose` 单独立项或并入下一个合适 change。
 
@@ -439,4 +439,4 @@
 
 **验收（能失败的判据）**：待设计。先给一个可核的度量：同一段重复对话下「投影里 L1 摘要的 token 合计」应当下降，且不引入条数门槛。
 
-**来源**：`lib/services/compaction/compaction_plan.dart`、`lib/services/compaction/model_summary_provider.dart`。
+**来源**：`lib/services/compaction/compaction_plan`、`lib/services/compaction/model_summary_provider`。

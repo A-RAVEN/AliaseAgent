@@ -301,7 +301,7 @@ unsafe extern "C" fn on_done(
         });
     }
     // A complete SSE response can precede HTTP EOF. End the carrier as the
-    // former Dart gateway did, and deliver Done only after native callbacks join.
+    // original gateway did, and deliver Done only after native callbacks join.
     state.native.cancel();
 }
 

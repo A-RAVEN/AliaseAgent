@@ -7,8 +7,8 @@
 The system SHALL provide a `glob_file` tool that finds files within the workspace matching a glob pattern, with recursive traversal. The pattern SHALL support `*` (within a segment), `**` (across directories), `?` (single character), and `!` negation (gitignore-style globs — `Docs/ripgrepDoc.md` section 2 documents the gitignore-style semantics and `!` negation; the exact `*`/`?`/`**` matching rules are documented only by inference from "match .gitignore globs" and are UNVERIFIED, to be confirmed by live testing during implementation). The response SHALL list matching file paths relative to the search root (the workspace root by default), truncated to a configurable `max_results` (default 200); when truncated, the response SHALL include `"truncated":true`. The implementation SHALL be backed by ripgrep subprocess (`rg --files --no-require-git -g <pattern> <root>`, with `--no-require-git` ensuring gitignore rules are honored outside a git repository — `Docs/ripgrepDoc.md` section 8); if ripgrep is unavailable, the tool SHALL return a clear error stating how to install/place it. Exit codes SHALL be mapped per `Docs/ripgrepDoc.md` section 4: exit 0 (files found) and exit 1 (no files matched — a normal empty result, SHALL return an empty list, NOT an error) are successful; exit 2 (error) SHALL return `{"ok":false}` with a stderr-based message. Glob patterns SHALL be validated against an allowed character set before being passed to the subprocess; patterns containing a `..` path segment (a directory-traversal segment) or absolute paths SHALL be rejected (a `..` that is part of a single filename, e.g. `a..b.txt`, SHALL NOT be rejected). The subprocess SHALL be terminated after a 30s timeout. When the response is truncated, it SHALL additionally state how many entries it did return and give one copyable way to get the rest (a larger `max_results` value, written so the caller can copy it) — `"truncated":true` alone SHALL NOT be the only signal.
 
 #### Scenario: Find files by extension
-- **WHEN** `glob_file` is called with `{"pattern": "lib/**/*.dart"}`
-- **THEN** all `.dart` files under `lib/` are returned as relative paths, including nested directories
+- **WHEN** `glob_file` is called with `{"pattern": "lib/**/*"}`
+- **THEN** all `` files under `lib/` are returned as relative paths, including nested directories
 - **NOTE** the `**` (across directories) semantics are UNVERIFIED in `Docs/ripgrepDoc.md` (inferred from gitignore-style globs, same as `?`); live confirmation is required during implementation, and any discrepancy SHALL be reported to the user before adjusting this acceptance criterion
 
 #### Scenario: Pattern without slash does not traverse segments
@@ -16,7 +16,7 @@ The system SHALL provide a `glob_file` tool that finds files within the workspac
 - **THEN** `foo/bar` is NOT returned (per ripgrep man page: "`foo/bar` does not match the glob `foo`"); matching subdirectories requires an explicit `foo/**` pattern
 
 #### Scenario: Question mark matches single character
-- **WHEN** `glob_file` is called with `{"pattern": "test/??_*.dart"}`
+- **WHEN** `glob_file` is called with `{"pattern": "test/??_*"}`
 - **THEN** only files whose name starts with two arbitrary characters followed by `_` match
 - **NOTE** this scenario's semantics are UNVERIFIED in `Docs/ripgrepDoc.md` (inferred from gitignore-style globs); live confirmation is required during implementation. If actual rg behavior differs from this scenario, the implementation SHALL record the discrepancy and report it to the user — adjusting this acceptance criterion requires explicit user approval (per project rules)
 

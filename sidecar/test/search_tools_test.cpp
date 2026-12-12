@@ -96,17 +96,17 @@ TEST_CASE("glob_file: rg missing returns install guidance", "[glob_file]") {
 
 TEST_CASE("glob_file: recursive extension match", "[glob_file]") {
     TempDir tmp;
-    tmp.write("lib/a.dart", "x");
-    tmp.write("lib/sub/b.dart", "y");
+    tmp.write("lib/a.rs", "x");
+    tmp.write("lib/sub/b.rs", "y");
     WorkspaceGuard ws(tmp.path());
 
-    auto j = parse_result(tools::glob_file("{\"pattern\":\"lib/**/*.dart\"}"));
+    auto j = parse_result(tools::glob_file("{\"pattern\":\"lib/**/*.rs\"}"));
     if (is_rg_missing(j)) { WARN("rg not installed — skipping functional assertion"); SUCCEED(); return; }
     REQUIRE(j["ok"] == true);
     std::vector<std::string> paths;
     for (auto& p : j["paths"]) paths.push_back(p.get<std::string>());
-    REQUIRE(std::find(paths.begin(), paths.end(), "lib/a.dart") != paths.end());
-    REQUIRE(std::find(paths.begin(), paths.end(), "lib/sub/b.dart") != paths.end());
+    REQUIRE(std::find(paths.begin(), paths.end(), "lib/a.rs") != paths.end());
+    REQUIRE(std::find(paths.begin(), paths.end(), "lib/sub/b.rs") != paths.end());
 }
 
 TEST_CASE("glob_file: 'foo' does not match foo/bar", "[glob_file]") {
@@ -134,19 +134,19 @@ TEST_CASE("glob_file: 'foo' does not match foo/bar", "[glob_file]") {
 
 TEST_CASE("glob_file: question mark matches single character", "[glob_file]") {
     TempDir tmp;
-    tmp.write("test/aa_x.dart", "x");
-    tmp.write("test/ab_y.dart", "x");
-    tmp.write("test/xyz.dart", "x");
+    tmp.write("test/aa_x.rs", "x");
+    tmp.write("test/ab_y.rs", "x");
+    tmp.write("test/xyz.rs", "x");
     WorkspaceGuard ws(tmp.path());
 
-    auto j = parse_result(tools::glob_file("{\"pattern\":\"test/??_*.dart\"}"));
+    auto j = parse_result(tools::glob_file("{\"pattern\":\"test/??_*.rs\"}"));
     if (is_rg_missing(j)) { WARN("rg not installed — skipping functional assertion"); SUCCEED(); return; }
     REQUIRE(j["ok"] == true);
     std::vector<std::string> paths;
     for (auto& p : j["paths"]) paths.push_back(p.get<std::string>());
-    REQUIRE(std::find(paths.begin(), paths.end(), "test/aa_x.dart") != paths.end());
-    REQUIRE(std::find(paths.begin(), paths.end(), "test/ab_y.dart") != paths.end());
-    REQUIRE(std::find(paths.begin(), paths.end(), "test/xyz.dart") == paths.end());
+    REQUIRE(std::find(paths.begin(), paths.end(), "test/aa_x.rs") != paths.end());
+    REQUIRE(std::find(paths.begin(), paths.end(), "test/ab_y.rs") != paths.end());
+    REQUIRE(std::find(paths.begin(), paths.end(), "test/xyz.rs") == paths.end());
 }
 
 TEST_CASE("glob_file: ! negation excludes matching files", "[glob_file]") {

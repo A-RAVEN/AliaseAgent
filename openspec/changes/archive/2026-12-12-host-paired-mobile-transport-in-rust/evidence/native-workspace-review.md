@@ -1,6 +1,6 @@
 # Windows 原生验收壳目录操作
 
-在隔离 test profile 的 `AliasAgent.QA.Navigation.exe` 上复核，PID 86564，窗口 55509284。原生窗口内的 WebView2 提供的地址为 `http://127.0.0.1:43709/`。该壳使用 Dart 核心。首轮鼠标点单聊标题下的「切换」，实际打开「选择工作路径（单聊）」对话框。屏幕键盘遮挡时暂停，随后从同一对话框继续。[首轮原生窗口](native/S12-workspace-dialog-window-constrained.jpg)
+在隔离 test profile 的 `AliasAgent.QA.Navigation.exe` 上复核，PID 86564，窗口 55509284。原生窗口内的 WebView2 提供的地址为 `http://127.0.0.1:43709/`。该壳使用 原核心。首轮鼠标点单聊标题下的「切换」，实际打开「选择工作路径（单聊）」对话框。屏幕键盘遮挡时暂停，随后从同一对话框继续。[首轮原生窗口](native/S12-workspace-dialog-window-constrained.jpg)
 
 | 项目 | 原生窗口实际结果 |
 | --- | --- |

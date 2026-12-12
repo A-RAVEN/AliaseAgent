@@ -11,7 +11,7 @@ The C++ Sidecar SHALL construct and send HTTP POST requests to the Messages API 
 
 #### Scenario: API key from config
 - **WHEN** constructing the request
-- **THEN** the API key is read from the provider configuration passed by Dart
+- **THEN** the API key is read from the provider configuration passed by 旧核心
 
 #### Scenario: Invalid API key
 - **WHEN** the API returns HTTP 401

@@ -3,4 +3,3 @@
 **/build/
 .idea/
 local.properties
-app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java

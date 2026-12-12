@@ -34,7 +34,7 @@ TBD - created by archiving change add-deepseek-web-search. Update Purpose after 
 - **WHEN** 运行标题含非法字节的单测
 - **THEN** 它 SHALL 断言解析成功、坏字节被替换字符取代；让解析抛异常会让它失败
 
-### Requirement: 跨语言链路由 Dart 集成测试覆盖
+### Requirement: 跨语言链路由 旧核心 集成测试覆盖
 
 `test/integration` 下 SHALL 有一条经**真实动态库**的集成测试，覆盖：把带 DeepSeek 凭据的搜索配置交给初始化之后，可用后端清单里出现 `deepseek`；把凭据拿掉之后它不出现。这条用例 SHALL 在断言前打印实际的清单内容。它 SHALL NOT 真的发起联网搜索（联网那一次按任务清单手动跑）。
 

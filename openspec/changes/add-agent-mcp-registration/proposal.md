@@ -24,8 +24,8 @@ AliasAgent 已是 MCP 客户端（`add-mcp-client` 已归档），但接入一�
 
 ## Impact
 
-- Dart 核心：MCP 注册服务（写路径）、`tool_bootstrap`/`tool_catalog`（三个工具定义与分发）、`headless_core`（两个 RPC + 方法清单）、`AppConfig`（`copyWith` 已保真 mcp 块，沿用）。
+- 原核心：MCP 注册服务（写路径）、`tool_bootstrap`/`tool_catalog`（三个工具定义与分发）、`headless_core`（两个 RPC + 方法清单）、`AppConfig`（`copyWith` 已保真 mcp 块，沿用）。
 - 不改 C++ sidecar、不改 `McpManager` 差量机制本身（只调用）。
-- 测试：`test/unit`（校验/写盘/结果映射）、`test/integration`（复用 `fixtures/fake_mcp_server.dart`：工具注册→下轮可见→可调用→注销消失；RPC 面）、`integration_test` live（真模型用 `mcp_register` 注册真服务器并使用）、文档守卫。
+- 测试：`test/unit`（校验/写盘/结果映射）、`test/integration`（复用 `fixtures/fake_mcp_server`：工具注册→下轮可见→可调用→注销消失；RPC 面）、`integration_test` live（真模型用 `mcp_register` 注册真服务器并使用）、文档守卫。
 - 文档：`Docs/user-guide/mcp.md`、`Docs/user-guide/web-core-shim.md`（RPC 表）。
 - **BREAKING**：无（纯增量；`kBaseToolNames` 增项只影响新模板与旧默认迁移口径）。

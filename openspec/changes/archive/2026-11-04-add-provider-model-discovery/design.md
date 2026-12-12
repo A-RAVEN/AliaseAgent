@@ -2,7 +2,7 @@
 
 ## Context
 
-配置文件的既有结构（实测核对）：`AppConfig.providers` 是"名字 → `{api_key, base_url}`"的多条目映射，`agent_types.<名>.provider` 按名字引用；C++ 执行库把对话请求拼成 `base_url + "/v1/messages"`（`sidecar/src/model_gateway.cpp`）。界面层缺口（2026-11-04 对抗审查后按代码核实修正）：`lib/ui/setup_dialog.dart` 首启把供应商键名写死为 `anthropic`（L78），除此之外**没有任何日常维护 Provider 的入口**（改第二条的地址/密钥只能手改 JSON）；模板编辑器的 provider 下拉选项其实已是全部键名（`agent_template_editor.dart` L219 遍历 `widget.providers`），`providers.first` 只是新增模板时的默认选中值（L69）——缺口在"无处管理 Provider"，不在"下拉只有一条"。
+配置文件的既有结构（实测核对）：`AppConfig.providers` 是"名字 → `{api_key, base_url}`"的多条目映射，`agent_types.<名>.provider` 按名字引用；C++ 执行库把对话请求拼成 `base_url + "/v1/messages"`（`sidecar/src/model_gateway.cpp`）。界面层缺口（2026-11-04 对抗审查后按代码核实修正）：`lib/ui/setup_dialog` 首启把供应商键名写死为 `anthropic`（L78），除此之外**没有任何日常维护 Provider 的入口**（改第二条的地址/密钥只能手改 JSON）；模板编辑器的 provider 下拉选项其实已是全部键名（`agent_template_editor` L219 遍历 `widget.providers`），`providers.first` 只是新增模板时的默认选中值（L69）——缺口在"无处管理 Provider"，不在"下拉只有一条"。
 
 外部事实（2026-11-04 实测，来源 `yetone/magpie` 本机网关与其 `docs/reference.md`）：
 
@@ -30,9 +30,9 @@
 
 ## Decisions
 
-### D1 探测放 Dart 侧，不进 C++ 执行库
+### D1 探测放 业务进程侧，不进 C++ 执行库
 
-目录的全部消费者是配置解析与模板编辑器（都在 Dart）；C++ 执行库只需要模板里那根 `model` 字符串，无需知道目录存在。备选（FFI 到 C++ 复用 curl）被否：要给 `sidecar_interface` 加导出、假库同步加接口，成本花在一个纯配置态读取上。探测用 `dart:io` HttpClient，超时对齐产品既有对外 HTTP 数值：读 15 秒（`FETCH_TIMEOUT_SEC`）、连接 15 秒（`FETCH_CONNECT_TIMEOUT_SEC`），两者出处 `sidecar/src/web_fetch.cpp`——不发明新数。
+目录的全部消费者是配置解析与模板编辑器（都在 旧核心）；C++ 执行库只需要模板里那根 `model` 字符串，无需知道目录存在。备选（FFI 到 C++ 复用 curl）被否：要给 `sidecar_interface` 加导出、假库同步加接口，成本花在一个纯配置态读取上。探测用 `旧核心:io` HttpClient，超时对齐产品既有对外 HTTP 数值：读 15 秒（`FETCH_TIMEOUT_SEC`）、连接 15 秒（`FETCH_CONNECT_TIMEOUT_SEC`），两者出处 `sidecar/src/web_fetch.cpp`——不发明新数。
 
 ### D2 探测 URL 与对话 URL 拼接同源：`{规范化 base_url}/v1/models`
 
@@ -40,7 +40,7 @@
 
 ### D3 目录存 config.json（`providers.<名>.models` + `discovered_at`），不进 SQLite
 
-config.json 是配置事实的唯一载体（`ConfigService.load()` 全产品统一入口），目录本质是"网关元数据的配置快照"；SQLite 会话库按既有规范只承载对话态。向后兼容：`models`/`discovered_at` 缺失即空目录 + 从未探测，不写迁移代码。`discovered_at` 存 ISO 8601 时刻（Dart `DateTime.now().toUtc().toIso8601String()`），界面显示"目录取自 …"。
+config.json 是配置事实的唯一载体（`ConfigService.load()` 全产品统一入口），目录本质是"网关元数据的配置快照"；SQLite 会话库按既有规范只承载对话态。向后兼容：`models`/`discovered_at` 缺失即空目录 + 从未探测，不写迁移代码。`discovered_at` 存 ISO 8601 时刻（旧核心 `DateTime.now().toUtc().toIso8601String()`），界面显示"目录取自 …"。
 
 ### D4 回填是编辑器动作，不是运行时引用
 
@@ -65,7 +65,7 @@ config.json 是配置事实的唯一载体（`ConfigService.load()` 全产品统
 
 ### D8 界面：新增常驻「Providers」管理页；首启流程改为两步向导
 
-现状核实（对抗审查后按代码修正）：`SetupDialog` 不止密钥一个输入——它含 **API 密钥 + 上下文窗口（正整数必填）** 两个输入框（`setup_dialog.dart` L31-L32），且承担两类触发：无配置时的首启、`general.max_context_tokens` 缺失时的补问（`existingConfig` 非空路径，L13-L17 注释与 `_mergeConfig` L73-L97：补问只替换密钥与窗口、合并保留其余配置段）。窗口是**模板字段**不是 Provider 字段，故拆分如下：
+现状核实（对抗审查后按代码修正）：`SetupDialog` 不止密钥一个输入——它含 **API 密钥 + 上下文窗口（正整数必填）** 两个输入框（`setup_dialog` L31-L32），且承担两类触发：无配置时的首启、`general.max_context_tokens` 缺失时的补问（`existingConfig` 非空路径，L13-L17 注释与 `_mergeConfig` L73-L97：补问只替换密钥与窗口、合并保留其余配置段）。窗口是**模板字段**不是 Provider 字段，故拆分如下：
 
 - 新增会话侧栏 `Providers` 入口（与模板菜单 `Agents` 并列）的管理页：列表（名字、地址、目录条数与 `discovered_at`）+ 增/改/改名/删 + 逐条"探测"按钮。此页只谈 Provider 三要素（名字/地址/密钥），不含窗口字段。
 - 首启与补问改为**两步向导**：第一步 = 内嵌上述 Provider 编辑表单（**首启默认键名 `magpie`、默认地址 `http://127.0.0.1:3425`、默认密钥值 `magpie`，均可改**——用户裁定 2026-11-04 原话「我以后打算使用magpie网关」「我的要求是magpie」「另外magpie的APIkey就叫magpie」，推翻沿用旧默认 `anthropic` 的做法；密钥默认值与 magpie 网关约定一致，该网关实测免鉴权也通；补问时跳到第一步的密钥步——沿用现有"写回它实际在用的 provider"逻辑）；第二步 = 现有的上下文窗口必填步（正整数校验、合并写回 `general.max_context_tokens`，既有 `test/widget` 首启/补问用例的窗口断言**原样保留不删**）。"提交成功前不可关闭"（`barrierDismissible: false`）语义覆盖整条向导。
@@ -77,7 +77,7 @@ config.json 是配置事实的唯一载体（`ConfigService.load()` 全产品统
 - [目录陈旧而用户没再点探测] → `discovered_at` 常驻显示；窗口/档位是网关侧稳定量，陈旧代价低；不做隐式后台刷新正是为了不静默改数据。
 - [探测响应巨大（网关挂了几千模型）拖垮编辑器下拉] → 本期不设数量上限也不截断（发明上限违反溯源规则）；若实测出现性能问题另立 change 处理，风险如实记录。
 - [改名级联写模板出错会连坐 Provider 列表] → 级联与两键增删在内存 AppConfig 上完成、一次 `ConfigService.save` 落盘，落盘前有既有 JSON 校验路径；测试覆盖级联（tasks 点名）。
-- [dart:io HttpClient 受系统代理环境变量影响（与 C++ libcurl 行为不一致）] → 集成测试用本机回环假服务端验证，不依赖代理环境；真网关 live 测试直连 127.0.0.1 不受系统代理影响；风险记录于此。
+- [旧核心:io HttpClient 受系统代理环境变量影响（与 C++ libcurl 行为不一致）] → 集成测试用本机回环假服务端验证，不依赖代理环境；真网关 live 测试直连 127.0.0.1 不受系统代理影响；风险记录于此。
 
 ## Migration Plan
 

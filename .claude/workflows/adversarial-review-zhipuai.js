@@ -229,7 +229,7 @@ Find gaps:
 3. Edge cases not mentioned (empty query, special characters, very long query, etc.)
 4. Missing test cases (compare tasks.md test list against spec scenarios)
 5. Missing cleanup tasks (e.g., removing old Chat Completions code, updating comments)
-6. Integration points not addressed (Dart side, config.json format, etc.)
+6. Integration points not addressed (core, config.json format, etc.)
 7. Response fields the official API returns that aren't mapped
 8. Anything the current implementation does that the tasks don't mention changing
 

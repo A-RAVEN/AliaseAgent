@@ -29,9 +29,9 @@
 
 ## Impact
 
-- `lib/main.dart`：`_callModel` 里请求构建完成（`apiMessages` 已定）之后记录三色拆分；`ContextSnapshot` 的构造点同步带上它。
-- `lib/services/context_snapshot.dart`：`ContextSnapshot` 增加一个字段承载这份拆分（新字段带缺省值，既有构造点与既有测试不受影响）。
-- 新增 `lib/ui/context_ring.dart`：圆环本体（自绘）+ 点击弹出的面板。
+- `lib/main`：`_callModel` 里请求构建完成（`apiMessages` 已定）之后记录三色拆分；`ContextSnapshot` 的构造点同步带上它。
+- `lib/services/context_snapshot`：`ContextSnapshot` 增加一个字段承载这份拆分（新字段带缺省值，既有构造点与既有测试不受影响）。
+- 新增 `lib/ui/context_ring`：圆环本体（自绘）+ 点击弹出的面板。
 - `lib/ui/` 的顶部工具栏接线（`ChatScreenState.build`）。
 - 用户文档：`Docs/user-guide/context-compaction.md` 增加「环怎么看」一节；`README.md` 若有相关索引行同步。
 - 测试：`test/unit`（三段拆分的纯计算）、`test/widget`（环与面板的渲染）、`test/integration`（投影之后记录下来的拆分与实际发出的内容一致）。

@@ -5,7 +5,7 @@ AI 模型训练数据有截止日期，无法知道当前真实时间。当用�
 ## What Changes
 
 - 新增 `get_current_time` 工具：返回 ISO 8601 格式的当前时间
-- 纯 Dart 实现，不涉及 C++ sidecar
+- 纯 旧实现，不涉及 C++ sidecar
 - 始终可用（无需配置、无外部依赖）
 
 ## Capabilities
@@ -18,4 +18,4 @@ AI 模型训练数据有截止日期，无法知道当前真实时间。当用�
 
 ## Impact
 
-- `lib/main.dart` — 新增 `get_current_time` 到 `_toolDefs` + `_executeTool` case
+- `lib/main` — 新增 `get_current_time` 到 `_toolDefs` + `_executeTool` case

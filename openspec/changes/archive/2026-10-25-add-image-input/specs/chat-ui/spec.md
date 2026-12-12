@@ -2,7 +2,7 @@
 
 ### Requirement: User message images in the bubble
 
-A user message that carries attachments SHALL render the attached images inside its bubble, above the text, constrained by an explicit `BoxConstraints` of `maxWidth: 600` and `maxHeight: 400`（出处：`lib/ui/message_bubble.dart` 既有的 `constraints: const BoxConstraints(maxWidth: 600)`，以及 `lib/ui/tool_call_card.dart` 既有的 `constraints: const BoxConstraints(maxHeight: 400)`）—— 与 `read_image` 卡片共用同一组界，一张 4000×3000 的截图不会把对话推走。
+A user message that carries attachments SHALL render the attached images inside its bubble, above the text, constrained by an explicit `BoxConstraints` of `maxWidth: 600` and `maxHeight: 400`（出处：`lib/ui/message_bubble` 既有的 `constraints: const BoxConstraints(maxWidth: 600)`，以及 `lib/ui/tool_call_card` 既有的 `constraints: const BoxConstraints(maxHeight: 400)`）—— 与 `read_image` 卡片共用同一组界，一张 4000×3000 的截图不会把对话推走。
 
 For each attached image:
 

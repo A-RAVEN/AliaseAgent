@@ -22,7 +22,7 @@ Edge 与 WebView2 的隔离核心回归还覆盖 60 条长消息的阅读位置�
 
 初次实测时，只刷新 `thread/resume` 的指令会让已有 Codex 成员继续回答旧代号。修复后，角色和私有说明保存在 thread 指令中，当前公告随 `turn/start.additionalContext` 投递。清空时传达撤销旧公告的状态。真实 CLI 可能保留旧轮次的输入历史。本机实测版本为 `codex-cli 0.173.0-alpha.4.1`。
 
-单独的请求级回归在可控制的在途调用中修改公告，检查网关工具续轮、群主路由、Codex 提醒轮、失败后重试及跨群隔离。真实 Codex 回环测试使用临时环境和本地 Responses 接收端，核对实际请求中的开发者消息。[核心集成测试](../../../../test/integration/group_announcement_runtime_test.dart) · [真实 Codex 协议测试](../../../../test/integration/real_codex_announcement_test.dart)
+单独的请求级回归在可控制的在途调用中修改公告，检查网关工具续轮、群主路由、Codex 提醒轮、失败后重试及跨群隔离。真实 Codex 回环测试使用临时环境和本地 Responses 接收端，核对实际请求中的开发者消息。[核心集成测试](../../../../test/integration/group_announcement_runtime_test) · [真实 Codex 协议测试](../../../../test/integration/real_codex_announcement_test)
 
 ## 回归结果
 

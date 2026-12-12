@@ -2,11 +2,10 @@
 
 ## Purpose
 
-规定 AliasAgent 的无头 Dart 核心（复用现有业务 services 与 C++ sidecar）与 web 客户端之间的端到端契约：同一回环 HTTP 服务上提供 WebSocket/JSON-RPC 通道与本机静态服务，并以完整 web 聊天屏完成「发消息 → 流式回复 → 工具卡片」的端到端流程。聊天屏的完整 UI 行为契约（消息/工具轮渲染与折叠、贴底跟随与跳底、会话虚拟滚动、消息分页加载、自动重连）见 `web-chat-screen` 能力；本能力只规定静态服务与端到端连通。
+规定 AliasAgent 的Rust 无头核心（加载 C++ sidecar）与 web 客户端之间的端到端契约：同一回环 HTTP 服务上提供 WebSocket/JSON-RPC 通道与本机静态服务，并以完整 web 聊天屏完成「发消息 → 流式回复 → 工具卡片」的端到端流程。聊天屏的完整 UI 行为契约（消息/工具轮渲染与折叠、贴底跟随与跳底、会话虚拟滚动、消息分页加载、自动重连）见 `web-chat-screen` 能力；本能力只规定静态服务与端到端连通。
 ## Requirements
 ### Requirement: 无头核心进程独立启动并回显访问地址
-
-系统 SHALL 提供一个不依赖 Flutter 渲染的无头 Dart 核心入口，复用现有业务 services 与 dart:ffi 加载的 C++ sidecar。核心 SHALL 仅绑定回环地址。
+系统 SHALL 提供 Rust 宿主及独立业务进程组成的无头入口，通过原生接口加载 C++ sidecar。核心 SHALL 仅绑定回环地址。
 
 监听端口 SHALL 按以下优先级决定：显式 `--port <n>` > 配置项 `core.port` > 环境的具名默认端口（日常出厂 16705、开发使用独立固定默认值，均登记在用户文档）。`--port 0` SHALL 保留「交回 OS 分配」的调试与测试形态。端口值 MUST NOT 以裸数字出现在代码里，SHALL 来自配置项默认值或具名常量。合法范围 SHALL 是 1–65535（TCP 端口域）。`<1024` 的低端口 MUST NOT 被描述成「需要管理员权限」——Windows 上没有 Unix 式特权端口（对抗审查实测非提权绑定 80 与 1023 均成功），它只是容易与系统服务相撞，文档 SHALL 写「不推荐」而不是「需要提权」。配置项 `core.port` 缺席、不是整数或越界时 SHALL 回落默认常量并留一行日志（回落可见，不静默），MUST NOT 因此拒绝启动；`--port` 是显式输入，非法时 SHALL 报错退出（不猜用户意图）。
 
@@ -15,7 +14,7 @@
 #### Scenario: 启动无头核心
 
 - **WHEN** 以无头入口启动核心进程
-- **THEN** 进程不依赖 Flutter 引擎即可运行，加载 sidecar 成功，并在输出中回显一个实际可访问的回环 URL（端口与进程实际监听端口一致）
+- **THEN** 进程不依赖桌面引擎即可运行，加载 sidecar 成功，并在输出中回显一个实际可访问的回环 URL（端口与进程实际监听端口一致）
 
 #### Scenario: 固定端口取自配置
 
@@ -61,20 +60,12 @@
 - **WHEN** 壳指定当前环境并使用清单中的核心入口从发布目录启动
 - **THEN** 核心找到同一版本的 sidecar 和静态页面，使用指定环境的数据根、锁和监听端口
 
-### Requirement: 核心业务层与 Flutter foundation 解耦且行为不变
-核心 services **及其传递依赖的 models** SHALL 能在纯 Dart VM（`dart run`）下运行，不依赖 `package:flutter`。解耦 SHALL 仅替换 `debugPrint` 与 `@visibleForTesting` 的来源（日志 shim + `package:meta`），MUST NOT 改变任何业务逻辑。debugPrint shim SHALL 是与 foundation 同签名 `(String?, {int? wrapWidth})` 的**可重赋值全局函数变量**，以保住既有日志捕获测试。解耦后既有全量测试 MUST 原样全部通过。
+### Requirement: 核心业务层脱离旧界面依赖
+过渡期核心服务及其数据模型 SHALL 脱离桌面渲染环境运行，保留业务行为和日志捕获能力。
 
-#### Scenario: 纯 Dart 运行核心
-- **WHEN** 在不含 Flutter 引擎的纯 Dart VM 中加载核心 services 与依赖 models
-- **THEN** 加载与运行成功，不因缺少 package:flutter 而失败
-
-#### Scenario: 解耦不改行为
-- **WHEN** 完成 foundation 解耦后重跑既有全量测试
-- **THEN** 既有测试原样全部通过，无断言被修改、无行为漂移
-
-#### Scenario: 日志捕获钩子保留
-- **WHEN** 既有测试重赋值 debugPrint 捕获日志做断言
-- **THEN** shim 可被同样重赋值，正向与负向（泄漏检查）断言均按原样工作
+#### Scenario: 无界面运行
+- **WHEN** 在无桌面依赖的环境加载业务服务
+- **THEN** 加载成功且业务行为不变
 
 ### Requirement: WebSocket JSON-RPC 通道
 核心 SHALL 在同一回环 HTTP 服务上提供 WebSocket 升级，通道 SHALL 使用 JSON-RPC 2.0：带 id 的请求/响应用于方法调用，无 id 的 notification 用于服务端事件推送。非法 JSON-RPC 输入 SHALL 返回可区分的错误响应而非崩溃。
@@ -88,7 +79,7 @@
 - **THEN** 核心返回 JSON-RPC 错误响应，进程继续运行不崩溃
 
 ### Requirement: 无头组合根完整复刻启动逻辑
-无头组合根 SHALL 复刻 Flutter 入口的三段启动逻辑：sqflite ffi 工厂初始化、工具目录播种与条件注册（基础工具+load_skill+按 search/browser 可用性动态注册）、发送门禁与 summaryStoreOpen 真实谓词。默认模板 SHALL 能成功创建实例并 send，MUST NOT 因 ToolCatalog 为空抛 UnknownToolsException 或因摘要存储谓词为假静默禁用摘要。工具播种逻辑 SHALL 抽取为共享函数供 Flutter 与无头两侧调用，避免复制分叉。
+无头组合根 SHALL 执行数据库初始化、工具目录播种与条件注册（基础工具+load_skill+按 search/browser 可用性动态注册）、发送门禁与 summaryStoreOpen 真实谓词。默认模板 SHALL 能成功创建实例并 send，MUST NOT 因 ToolCatalog 为空抛 UnknownToolsException 或因摘要存储谓词为假静默禁用摘要。桌面和无头运行 SHALL 共享工具播种实现，避免复制分叉。
 
 #### Scenario: 默认模板可创建并发送
 - **WHEN** 无头核心以默认 general 模板创建会话并发送消息
@@ -126,9 +117,9 @@
 - **THEN** 核心推送可归因的失败事件（含原因），客户端能显示错误，MUST NOT 静默停止
 
 ### Requirement: 会话与消息查询支持分页
-核心 SHALL 暴露会话列表与消息查询的 RPC 方法。消息查询 SHALL 支持游标/分页参数，按请求方给定的页返回，**在 message.query 读路径上** MUST NOT 一次性把整条会话历史全量载入内存。页大小 SHALL 由请求方必填，缺 pageSize SHALL 返回可区分错误（JSON-RPC -32602），核心 MUST NOT 发明默认上限魔数。分页方法 SHALL 以可选扩展/新接口提供，MUST NOT 改既有 MessageRepository 接口签名（保住 implements 夹具）。既有 Flutter 与 Agent.restore 使用的全量查询方法 SHALL 保留不变；**发送/创建路径经 restore 全量载入历史属现状，不在本能力范围**。
+核心 SHALL 暴露会话列表与消息查询的 RPC 方法。消息查询 SHALL 支持游标/分页参数，按请求方给定的页返回，**在 message.query 读路径上** MUST NOT 一次性把整条会话历史全量载入内存。页大小 SHALL 由请求方必填，缺 pageSize SHALL 返回可区分错误（JSON-RPC -32602），核心 MUST NOT 发明默认上限魔数。分页方法 SHALL 以可选扩展/新接口提供，MUST NOT 改既有 MessageRepository 接口签名（保住 implements 夹具）。既有 旧界面框架 与 Agent.restore 使用的全量查询方法 SHALL 保留不变；**发送/创建路径经 restore 全量载入历史属现状，不在本能力范围**。
 
-**additive 扩展（web-chat-screen 引入，保留前向兼容）**：消息查询 SHALL 支持**尾锚模式**（anchor=tail，缺省）——不传游标时返回**最新一页**（按 seq 降序取 pageSize 条再反转为升序）；SHALL 支持**反向游标 beforeSeq**（`seq < beforeSeq` 降序取页再反转）用于上翻加载更早页；返回 SHALL 含 `prevCursor`（本页首条 seq，指向更早页，无更早时为 null）。既有 afterSeq/nextCursor 前向语义与 anchor=head 行为 SHALL 保留不变（Flutter 不受影响）。
+**additive 扩展（web-chat-screen 引入，保留前向兼容）**：消息查询 SHALL 支持**尾锚模式**（anchor=tail，缺省）——不传游标时返回**最新一页**（按 seq 降序取 pageSize 条再反转为升序）；SHALL 支持**反向游标 beforeSeq**（`seq < beforeSeq` 降序取页再反转）用于上翻加载更早页；返回 SHALL 含 `prevCursor`（本页首条 seq，指向更早页，无更早时为 null）。既有 afterSeq/nextCursor 前向语义与 anchor=head 行为 SHALL 保留不变（旧界面框架 不受影响）。
 
 #### Scenario: 分页查询消息
 - **WHEN** 客户端以游标与页大小调用消息查询
@@ -148,7 +139,7 @@
 
 #### Scenario: 前向兼容保留
 - **WHEN** 客户端以 afterSeq（anchor=head）调用消息查询
-- **THEN** 行为与扩展前一致（seq > afterSeq 升序取页 + nextCursor），Flutter 既有路径不受影响
+- **THEN** 行为与扩展前一致（seq > afterSeq 升序取页 + nextCursor），旧界面框架 既有路径不受影响
 
 #### Scenario: 会话列表
 - **WHEN** 客户端调用会话列表方法
@@ -165,20 +156,12 @@
 - **WHEN** 浏览器请求回显 URL 的根路径
 - **THEN** 核心 serve web 客户端构建产物（index.html 与资源），客户端可加载运行
 
-### Requirement: 与 Flutter 界面并行共存
-无头核心 SHALL 与现有 Flutter 界面灰度共存，本能力 MUST NOT 删除或修改 Flutter UI 的行为。无头核心启动 SHALL 取单实例守卫（锁文件/命名互斥体），检测到该数据根已有核心运行时 MUST 显式失败退出并提示，MUST NOT 双开导致 sqlite 双写或 dispose_context 删除另一进程在用的 spill 目录。"同一数据根同一时刻只跑一个核心"约定 SHALL 写入用户文档。
+### Requirement: 新旧桌面客户端过渡期并存
+过渡期无头核心 SHALL 与旧客户端共享数据格式，禁止同时写入同一数据根。
 
-#### Scenario: 不启动无头核心即回退
-- **WHEN** 用户不启动无头核心进程
-- **THEN** 现有 Flutter 应用照常可用，无数据迁移、无行为变化
-
-#### Scenario: 双开被守卫拒绝
-- **WHEN** 同一数据根已有核心运行时再启动一个无头核心
-- **THEN** 第二个进程显式失败退出并提示"已有核心在运行"，不触碰 DB/spill 目录
-
-#### Scenario: 文档写明单核心约定
-- **WHEN** 用户查阅无头核心用户文档
-- **THEN** 文档明确"同一数据根同一时刻只跑一个核心"的约定、单实例守卫行为与启动/回退方式
+#### Scenario: 同根重复启动
+- **WHEN** 已有核心持锁
+- **THEN** 后启动的进程退出并明确说明冲突，不更改数据
 
 ### Requirement: 错误路径可观察
 核心的启动失败、sidecar 加载失败、RPC 方法失败 SHALL 产生可归因的错误信息（输出或 JSON-RPC 错误响应），MUST NOT 静默失败。测试 SHALL 能在断言前观察到实际事件/调用与错误现场。
@@ -371,14 +354,13 @@
 - **THEN** 返回可归因「丁当前没有在运行」结果，`reactionChainStopped` 不为 true；「乙」的链继续运行
 
 ### Requirement: 核心优雅停机
+核心 SHALL 暴露 JSON-RPC 方法 `core.shutdown`（无参数）。**时序 SHALL 是「先回包、再停机」**：handler 只返回 `{"ok": true}`（并登记「响应已刷出」回调），WebSocket 侧先把响应写出、再关闭该连接，然后才触发停机。MUST NOT 先停机再回包——那样连接会被提前关掉，响应留在队列里，调用方看到的是「调了但没回」。
 
-核心 SHALL 暴露 JSON-RPC 方法 `core.shutdown`（无参数）。**时序 SHALL 是「先回包、再停机」**：handler 只返回 `{"ok": true}`（并登记「响应已刷出」回调），WebSocket 侧先把响应写出、再关闭该连接（Dart 的 `WebSocket.close()` 会先发完排队消息），然后才触发停机。MUST NOT 先停机再回包——那样连接会被提前关掉，响应留在队列里，调用方看到的是「调了但没回」。
+核心 SHALL 提供**入口与测试共用的**停机等待点 ：等待「`core.shutdown` 的响应已刷出」或 SIGINT，随后执行停机并返回停机报告。测试 MUST NOT 自拼一套停机序列（否则验的是测试自己）。
 
-核心 SHALL 提供**入口与测试共用的**停机等待点 `serveUntilShutdown()`：等待「`core.shutdown` 的响应已刷出」或 SIGINT，随后执行停机并返回停机报告。测试 MUST NOT 自拼一套停机序列（否则验的是测试自己）。
+停机顺序 SHALL 是：对所有运行中的 Agent 调 `cancel()` → **等待在途整轮收尾**（等待任务结束；`cancel()` 只是同步置取消标志、不等待整轮结束，少了这一步「收尾事件在通道关闭前到达」在实现上不成立）→ 断开 WebSocket 客户端 → 关闭 HTTP 服务器 → 销毁 Agent → 关闭数据库 → 释放单实例锁，随后进程退出。**停机异常 SHALL 可见**：`stop()` 期间 `disposeAll` / 数据库关闭的失败 MUST NOT 被吞成一行日志——每一项 SHALL 进停机报告的告警清单并写入核心日志；有告警时进程退出码 SHALL 非 0（与既有的 1=启动失败、2=参数错误区分）。
 
-停机顺序 SHALL 是：对所有运行中的 Agent 调 `cancel()` → **等待在途整轮收尾**（`Agent.waitForRounds()` 等价的等待点；`cancel()` 只是同步置取消标志、不等待整轮结束，少了这一步「收尾事件在通道关闭前到达」在实现上不成立）→ 断开 WebSocket 客户端 → 关闭 HTTP 服务器 → 销毁 Agent → 关闭数据库 → 释放单实例锁，随后进程退出。**停机异常 SHALL 可见**：`stop()` 期间 `disposeAll` / 数据库关闭的失败 MUST NOT 被吞成一行日志——每一项 SHALL 进停机报告的告警清单并写入核心日志；有告警时进程退出码 SHALL 非 0（`kExitCodeShutdownWithWarnings`，与既有的 1=启动失败、2=参数错误区分）。
-
-该方法名 SHALL 出现在 `kCoreRpcMethodNames` 里、与 `_registerMethods` 的实现一致（漏注册即抛错），并 SHALL 出现在用户文档里：`web-core-shim.md` 的 RPC 表补齐它单独一行（该守卫按 RPC 表首列逐行核对）；管理屏 `web-management.md` 的管理 RPC 表也补一行（**该守卫只是整篇子串检查** `text.contains`，不是按表行——本 change 如实写明这条强度差异，不把两者说成一样强）。
+该方法名 SHALL 出现在 Rust RPC 方法目录 里、与 实际方法注册 的实现一致（漏注册即抛错），并 SHALL 出现在用户文档里：`web-core-shim.md` 的 RPC 表补齐它单独一行（该守卫按 RPC 表首列逐行核对）；管理屏 `web-management.md` 的管理 RPC 表也补一行（**该守卫只是整篇子串检查** `text.contains`，不是按表行——本 change 如实写明这条强度差异，不把两者说成一样强）。
 
 调用之后 MUST NOT 遗留服务器监听或锁占用：同一端口与同一锁文件上的下一次核心启动 SHALL 成功。`core.shutdown` 落在「本机回环、无鉴权」的服务面上——任何本机进程（包括本机网页）都能关掉核心——这两条边界 SHALL 写进用户文档的已知限制。
 
@@ -390,7 +372,7 @@
 #### Scenario: 方法与清单、两处文档一致
 
 - **WHEN** 核心启动并注册方法
-- **THEN** `core.shutdown` 可被调用，`kCoreRpcMethodNames` 与实现一致，`Docs/user-guide/web-core-shim.md` 的 RPC 表与 `Docs/user-guide/web-management.md` 的管理 RPC 表里都有它单独一行
+- **THEN** `core.shutdown` 可被调用，Rust RPC 方法目录 与实现一致，`Docs/user-guide/web-core-shim.md` 的 RPC 表与 `Docs/user-guide/web-management.md` 的管理 RPC 表里都有它单独一行
 
 #### Scenario: 停机有告警时退出码非 0
 
@@ -414,8 +396,8 @@
 - `session.create` SHALL 接受可选 `workspace`（非空字符串）。给了 workspace 时 SHALL 在插入会话行**之前**校验（绝对路径、存在、是目录）；不合法 ⇒ 返回 `-32602`（消息含路径与原因）且**不创建会话行**。合法 ⇒ 写入该行并返回 `{session}`（含 `workspace`）。只有空白字符的 `workspace` SHALL 视为省略（写 `NULL`、用缺省）；`group.create` 的 `workspace` SHALL 遵循同一口径（省略 / 空白 = `NULL`，非空不合法 ⇒ `-32602` 且不建组行）。
 - `session.setWorkspace {sessionId, workspace}` SHALL 只用于单聊会话：校验通过后，若该会话已有在册实例 SHALL 更新其实例上下文的工作区，再写 `sessions.workspace`（核对恰好一行）并重读返回 `{session}`。会话不存在 / 参数非法 ⇒ `-32602`；会话是 `kind = group` ⇒ `-32602` 并指明改用 `group.setWorkspace`；该实例正在生成、或该会话正在切换模板 / 删除 ⇒ 返回可归因 busy，**不排队、不改任何值**。
 - `group.setWorkspace {groupId, workspace}` SHALL 只用于组会话：校验通过后 SHALL 更新组上下文的工作区、写 `sessions.workspace`（核对恰好一行），并把新工作区**传播到该组所有在册成员实例的上下文**（成员继承组工作区，见 `agent-group-chat` 的「共享工作区继承」），返回 `{group}`。组不存在 / 参数非法 / kind 不匹配 ⇒ `-32602`；反应链或任一成员运行中 ⇒ 可归因 busy（不排队）。成员实例即时更新失败 ⇒ 返回可归因错误并点名成员（组与库已切换，成员轮开始会对齐；MUST NOT 静默）。
-- `workspace.listDirs {path?}` SHALL 作为**文件夹选择对话框**的数据源：`path` 省略 / 只有空白 ⇒ 起点取核心的主目录（与缺省工作区同一口径），否则取该路径；返回 `{path, parent, directories:[{name, path}], exists, isDirectory}`。它 SHALL 只列**子目录**（MUST NOT 列文件）并按名字排序；`parent` SHALL 是上级绝对路径，文件系统根时为 `null`（Windows 盘符根除外，见下条）。路径不存在 / 不是目录 / 读不到 ⇒ `-32602`（消息含该路径与原因），MUST NOT 静默返回空列表。该能力 MUST NOT 依赖 C++ 侧新增接口（Dart 侧列目录即可）。
-- `workspace.listDirs` SHALL 支持 Windows 的「此电脑」虚拟根（返工 12.11）：`path == "@drives"` 时返回本机逻辑盘作为 `directories`（每项 `name` 如 `C:`、`path` 如 `C:\`，按名字排序），`parent = null`、`isDirectory = false`（它不是真实目录，不能被选成工作路径）；Windows 盘符根（`C:\`）的 `parent` SHALL 是 `"@drives"`，从而「上级」可从盘符根回到「此电脑」并切换其它盘；POSIX 根 `/` 与 UNC 共享根的 `parent` 仍是 `null`，POSIX 调 `"@drives"` ⇒ 可归因 `-32602`（消息含「此电脑」）。盘符枚举 MUST 只用 Dart 标准库（如遍历盘符 + `Directory.existsSync`），MUST NOT 引入新依赖或起外部进程。
+- `workspace.listDirs {path?}` SHALL 作为**文件夹选择对话框**的数据源：`path` 省略 / 只有空白 ⇒ 起点取核心的主目录（与缺省工作区同一口径），否则取该路径；返回 `{path, parent, directories:[{name, path}], exists, isDirectory}`。它 SHALL 只列**子目录**（MUST NOT 列文件）并按名字排序；`parent` SHALL 是上级绝对路径，文件系统根时为 `null`（Windows 盘符根除外，见下条）。路径不存在 / 不是目录 / 读不到 ⇒ `-32602`（消息含该路径与原因），MUST NOT 静默返回空列表。该能力 MUST NOT 依赖 C++ 侧新增接口（由核心列目录）。
+- `workspace.listDirs` SHALL 支持 Windows 的「此电脑」虚拟根（返工 12.11）：`path == "@drives"` 时返回本机逻辑盘作为 `directories`（每项 `name` 如 `C:`、`path` 如 `C:\`，按名字排序），`parent = null`、`isDirectory = false`（它不是真实目录，不能被选成工作路径）；Windows 盘符根（`C:\`）的 `parent` SHALL 是 `"@drives"`，从而「上级」可从盘符根回到「此电脑」并切换其它盘；POSIX 根 `/` 与 UNC 共享根的 `parent` 仍是 `null`，POSIX 调 `"@drives"` ⇒ 可归因 `-32602`（消息含「此电脑」）。盘符枚举 MUST 只用 系统或语言标准库，MUST NOT 引入新依赖或起外部进程。
 - 三个新方法名（`session.setWorkspace` / `group.setWorkspace` / `workspace.listDirs`）SHALL 出现在 `kCoreRpcMethodNames` 里、与 `_registerMethods` 的实现一致（漏注册抛 `StateError`），并 SHALL 在 `Docs/user-guide/web-core-shim.md` 的 RPC 表里各占独立一行（守护测试按第一列逐行核对）。
 - `session.list` 与 `group.list` 的每一项 SHALL 序列化 `workspace`（字符串或 `null`；`null` = 未设置 / 用缺省），MUST NOT 静默丢弃该字段。
 - `agent.send` 在恢复实例时发现持久化工作区不可用（不存在 / 不是目录）SHALL 返回可归因 `-32602`（消息含该路径与「切换到已存在的目录」的出路），MUST NOT 静默回落到缺省目录开始干活，MUST NOT 在空工作区上下文里发请求（文件工具会变成无边界）。
@@ -523,7 +505,7 @@
 - 成功响应 SHALL 是 `{ok:true, image, mime, width, height, byteLength, url, title}`：`image` 是 base64 编码 JPEG，`mime` 为 `image/jpeg`，`byteLength` 是解码后字节数。截图 SHALL 只反映**该 handle 对应 context** 的活跃页，MUST NOT 串到别的 context。
 - `sessionId` 缺失/空白、或对应 context 无存活浏览器会话（未知/死亡/代次陈旧/已注册但从未开浏览器会话）/浏览器栈不可用 SHALL 返回可归因的 JSON-RPC 错误（指明 sessionId/handle 与原因），MUST NOT 静默返回空图、假装截了图、或隐式开空白会话。
 - 截图质量/降采样宽上限/浮窗轮询间隔 SHALL 由配置键 govern（`browser.screenshot.quality` / `browser.screenshot.max_width` / `browser.screenshot.interval_ms`），**含合法范围**（quality 1–100 JPEG 平台硬限；max_width/interval_ms 范围落配置表），缺省值与范围 SHALL 落在 `Docs/user-guide/configuration.md` 配置键表；超出范围回落缺省；MUST NOT 写死魔数。image type 固定 JPEG（枚举选择，非配置上下限）。
-- 方法名 SHALL 出现在 `kCoreRpcMethodNames` 里、与 `_registerMethods` 的实现一致（漏注册抛 `StateError`），并 SHALL 在 `Docs/user-guide/web-core-shim.md` 的 RPC 表里占独立一行（守卫 `test/unit/web_core_docs_test.dart` 按 RPC 表第一列逐行核对，整篇子串出现不算过）。
+- 方法名 SHALL 出现在 Rust RPC 方法目录 里、与 实际方法注册 的实现一致（遗漏由兼容性检查报告），并 SHALL 在 `Docs/user-guide/web-core-shim.md` 的 RPC 表里占独立一行（守卫 `scripts/check_native_sources.py` 按 RPC 表第一列逐行核对，整篇子串出现不算过）。
 
 #### Scenario: 单聊按会话截到对应页
 - **WHEN** 单聊会话甲的浏览器在页 A、会话乙的浏览器在页 B，客户端对甲调用 `browser.screenshot {sessionId: 甲}`
@@ -538,8 +520,8 @@
 - **THEN** 返回可归因的 JSON-RPC 错误（含 sessionId/handle 与原因），不返回空图、不隐式开空白会话
 
 #### Scenario: 方法注册与文档表一致
-- **WHEN** 核心启动并注册方法，对照 `kCoreRpcMethodNames` 与 `Docs/user-guide/web-core-shim.md` 的 RPC 表
-- **THEN** `browser.screenshot` 可被调用；`kCoreRpcMethodNames` 与 `_registerMethods` 一致（漏注册抛 `StateError`）；`test/unit/web_core_docs_test.dart` 核到文档 RPC 表第一列有 `browser.screenshot` 独立一行
+- **WHEN** 核心启动并注册方法，对照 Rust RPC 方法目录 与 `Docs/user-guide/web-core-shim.md` 的 RPC 表
+- **THEN** `browser.screenshot` 可被调用；Rust RPC 方法目录 与 实际方法注册 一致（遗漏由兼容性检查报告）；`scripts/check_native_sources.py` 核到文档 RPC 表第一列有 `browser.screenshot` 独立一行
 
 #### Scenario: 截图参数走配置缺省与范围
 - **WHEN** 客户端调用 `browser.screenshot` 省略 `quality`/`maxWidth`，或给一个超出合法范围的值

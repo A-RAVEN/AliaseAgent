@@ -1,6 +1,6 @@
 ## Context
 
-Code review 发现 Phase 17/18.1–18.5 的改动中存在 4 个 bug 和 6 个清理/效率问题。这些改动集中在 `_ChatScreenState`（`lib/main.dart`）和 `_ChatAreaState`（`lib/ui/chat_area.dart`）两个 State 类，不涉及跨模块架构变更。修复策略：bug 逐个修，清理问题通过提取 `_endStreaming()` 统一处理，效率问题采用最小改动方案。
+Code review 发现 Phase 17/18.1–18.5 的改动中存在 4 个 bug 和 6 个清理/效率问题。这些改动集中在 `_ChatScreenState`（`lib/main`）和 `_ChatAreaState`（`lib/ui/chat_area`）两个 State 类，不涉及跨模块架构变更。修复策略：bug 逐个修，清理问题通过提取 `_endStreaming()` 统一处理，效率问题采用最小改动方案。
 
 ## Goals / Non-Goals
 
@@ -20,7 +20,7 @@ Code review 发现 Phase 17/18.1–18.5 的改动中存在 4 个 bug 和 6 个�
 ### D1: 提取 `_endStreaming()` 而非内联重置
 
 **选择**: 在 `_ChatScreenState` 中新增 `void _endStreaming()` 方法：
-```dart
+```旧核心
 void _endStreaming() {
   if (!mounted) return;
   setState(() {
@@ -68,7 +68,7 @@ void _endStreaming() {
 ### D8: `_deleteSession` 中 `_endStreaming()` 移出外层 setState（回归修复）
 
 **选择**: `_endStreaming()` 仍在 `wasCurrent` 分支内调用，但在外层 `setState` **之前**独立执行（与 `_selectSession`、`_newChat` 一致）。
-**原因**: 当前 `_endStreaming()` 在 `setState(() { ... _endStreaming(); ... })` 内被调用，造成嵌套 `setState`。Flutter 不会 crash 但依赖实现细节，不是规范用法。移出后代码更清晰。
+**原因**: 当前 `_endStreaming()` 在 `setState(() { ... _endStreaming(); ... })` 内被调用，造成嵌套 `setState`。旧界面框架 不会 crash 但依赖实现细节，不是规范用法。移出后代码更清晰。
 **替代方案**: 移到 `setState` 之后 — 等价，但与其他两个调用点（`_selectSession` 行 184、`_newChat` 行 193）的 before-setState 模式不一致。
 
 ### D9: `_loadMessages` 增加错误处理（回归修复）
@@ -91,4 +91,4 @@ void _endStreaming() {
 - **[R] `allText` 改为 `turnText` 可能影响其他引用** → Mitigation：`allText` 仅用于 `_streamingText` 赋值和最终存储的 content。存储逻辑已由 task 10.1 修复使用 `turnText`，本次仅修复显示侧的一致性。
 - **[R] `_messages = []` 后 `_loadMessages` 失败导致空列表** → Mitigation：D9 的 try-catch 覆盖了 DB 失败场景。另外 `_newChat` 也设 `_messages = []` 且不加载 DB（新会话无历史），行为一致。
 - **[R] `_endStreaming()` 移出 setState 后多一次 rebuild** → Mitigation：与 D1 已接受的 trade-off 一致，Phase 18.9 会整体重构。
-- **[R] Abandoned `_callModel` callbacks continue running** → 旧会话的 `sendMessage` 无法被取消（C FFI 在 worker isolate 上阻塞，Dart 没有取消原语）。`onChunk` / `onToolCall` / `onThinking` / `onDone` 回调会继续触发，所有状态变更必须通过 `_currentId == sessionId` 守卫。D10 + Section 5.4/5.5 修复了 `_toolActivities` 的守卫遗漏。
+- **[R] Abandoned `_callModel` callbacks continue running** → 旧会话的 `sendMessage` 无法被取消（C FFI 在 worker isolate 上阻塞，旧核心 没有取消原语）。`onChunk` / `onToolCall` / `onThinking` / `onDone` 回调会继续触发，所有状态变更必须通过 `_currentId == sessionId` 守卫。D10 + Section 5.4/5.5 修复了 `_toolActivities` 的守卫遗漏。

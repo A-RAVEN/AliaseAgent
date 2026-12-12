@@ -1,6 +1,6 @@
 ## 1. 先捕获红态：把"新标签页来得比等待窗口更晚"变成确定性复现
 
-- [x] 1.1 在 `test/integration/browser_worker_test.dart` 新增一条用例：页面由**本地 HTTP 服务**提供（照既有那条 `target=_blank` 用例的写法：`HttpServer.bind(InternetAddress.loopbackIPv4, 0)` 加一条 `/landing` 路由；**不能用 `data:` URL** —— 既有用例的注释写明 Chromium 不会把新标签页导航到 `data:` URL）。页面里放一个链接 `id='slow'`：`target="_blank"`、点击处理器先 `preventDefault()`、再 `setTimeout(() => window.open('/landing'), 1500)` —— 新标签页**必然晚于 1 秒窗口、早于 5 秒窗口**才开。
+- [x] 1.1 在 `test/integration/browser_worker_test` 新增一条用例：页面由**本地 HTTP 服务**提供（照既有那条 `target=_blank` 用例的写法：`HttpServer.bind(InternetAddress.loopbackIPv4, 0)` 加一条 `/landing` 路由；**不能用 `data:` URL** —— 既有用例的注释写明 Chromium 不会把新标签页导航到 `data:` URL）。页面里放一个链接 `id='slow'`：`target="_blank"`、点击处理器先 `preventDefault()`、再 `setTimeout(() => window.open('/landing'), 1500)` —— 新标签页**必然晚于 1 秒窗口、早于 5 秒窗口**才开。
   **绿态断言**（改完 worker 之后必须全绿；与既有那条用例同一套口径，点击侧共**六条**）：返回 `ok` 为真；快照含 `LANDING`；**点击记录行存在**（`expect(clickRec, isNotNull, ...)` —— 它是后三条的前提，漏掉它的话记录收不到时后三条会被 `if (clickRec != null)` 整段跳过、用例仍然绿）；记录里 `browser_opened > 0`；`adopted_tabs > 0`；`tabs >= 2`（后三条从 stderr 的 `browser-record:` 行读）。
   **红态归因**（只用来证明红是"新页确实开了、只是这一次没跟上"，**不许写成断言**）：点击之后**显式等 2 秒**（`await Future<void>.delayed(const Duration(seconds: 2))`）再发一次 snapshot；把两次 `browser-record:` 行与两次返回 JSON **全部打印出来，打印要放在断言之前**（否则红态会先停在"快照不含 LANDING"那条断言上，记录根本打不出来）。红态读数应是：点击返回的快照仍是被点的原页面（不含 `LANDING`）、点击记录 `browser_opened == 0` 且 `adopted_tabs == 0`、**后一次 snapshot 的记录 `tabs >= 2`**（新页确实开过）。
   **为什么不把归因写成断言**：`adopted_tabs == 0` 只在未改代码时成立，改完后同一个键必然是 1；把它写成断言，这条用例永远不可能转绿，而它同时又是 2.2 要求"由红转绿"的那条守卫。
@@ -21,7 +21,7 @@
   **判据**：加一条用例 —— 一个 `target="_blank"`、处理器里 `preventDefault()` 且**不开窗**的链接，断言①点击仍返回成功、②该次记录里 `expected_new_tab_unfulfilled` 为 true、③模型可见返回里没有这个键；**紧接着在同一个 worker 进程里再点一次普通链接，断言第二条记录里该键为 `false`**（这条是复位的判据，不复位必红）；贴三次输出（两次记录行 + 一次返回内容）。再跑一次收紧后的防泄漏断言：人为往返回字典里塞一个新键 ⇒ 必须红（贴输出）。
   **实测（2026-10-03）**：①点击成功，读数 5079 毫秒（走满 5 秒界）；②记录行里 `"expected_new_tab_unfulfilled":true`，模型可见返回的键仍是 `ok/url/title/snapshot/snapshot_len/truncated` 六个；③同一进程里的下一次点击（原地跳转）记录为 `false`。防泄漏变异：往 `_snapshot` 的返回里加一个 `leaked_probe` 键 ⇒ 用例红（`Actual: Set:['leaked_probe', …]`，`Which: larger than expected`），删掉后绿（贴输出）。
 - [x] 2.4 把 `_install_page_handler` 里那句与代码不符的注释改对（它写着"跟随是靠点击前后做页面集合差集实现的"，而差集根本不存在，跟随只发生在点击分支），并写明"计数"与"跟随"各自归谁、名单归谁维护。**重写 `_handle_click` 时必须保留**既有源码扫描用例钉住的 `_recheck_window_bounds("click")` 调用点。
-  **判据**：`grep` 那段旧注释串不再出现（贴 grep 输出）；`flutter test test/integration/browser_worker_test.dart` 里那条源码扫描用例仍绿（贴输出）。
+  **判据**：`grep` 那段旧注释串不再出现（贴 grep 输出）；原版命令（见迁移前记录） 里那条源码扫描用例仍绿（贴输出）。
 
 ## 3. 同步用户文档（CLAUDE.md 的硬性同步规则）
 
@@ -30,22 +30,22 @@
   ①正向：文档里存在一句写明"点 `target="_blank"` 的链接最多等 5 秒"、且存在一句写明"普通点击仍是 1 秒（或等价措辞）"（两条 grep 各命中一次，贴输出）；
   ②负向：`点击之后最多等 **1 秒**`（含粗体记号）与 `新页面出现得比这更慢` 都零命中（贴输出）—— 只写"`最多等 1 秒` 零命中"会漏掉粗体那一处（本机实测：那个串只命中"每次点击最多等 1 秒新标签页"那一行），执行者可以只改另一处就通过判据、文档继续写着错的 1 秒上限；
   ③文中秒数与 `scripts/browser_worker.py` 的 `NEW_TAB_WAIT_SEC` / `NEW_PAGE_WAIT_SEC` 取值一致（把两边的 grep 都贴出来）；
-  ④`flutter test test/unit/user_docs_test.dart` 仍绿（那份文档被一致性检查覆盖）。
+  ④原版命令（见迁移前记录） 仍绿（那份文档被一致性检查覆盖）。
 
 ## 4. 验证
 
 - [x] 4.1 反例构造（防假绿）：临时把 `NEW_TAB_WAIT_SEC` 也改成 1.0（等于退回到"所有点击都只等 1 秒"），重跑 1.1 那条用例 ⇒ 必须变红；改回来 ⇒ 必须变绿。两个状态的输出都贴。**这一步是为了证明 1.1 的红确实由"窗口太短"造成，而不是别的原因。**
   **实测（2026-10-03）**：`NEW_TAB_WAIT_SEC = 1.0` ⇒ 1.1 那条用例红（`Expected: true / Actual: <false>`，点击后快照仍是原页面；点击记录 `adopted_tabs=0`、`expected_new_tab_unfulfilled=true`，之后那次 snapshot 记录 `tabs=2 / browser_opened=1` —— 新页确实开过、这一次没跟上）；改回 5.0 ⇒ 绿。变异标记已全部删除（`grep MUTATION-` 计数 0）。
-- [x] 4.2 跑整个 `test/integration/browser_worker_test.dart` ⇒ 全绿，贴输出。
+- [x] 4.2 跑整个 `test/integration/browser_worker_test` ⇒ 全绿，贴输出。
   **实测（2026-10-03）**：`01:02 +17: All tests passed!`（17 条，含本次新增的 5 条：1.5 秒晚到的新页被跟随、缺选择器仍是选择器超时、原地点击不多等、具名目标被跟随、记账键与复位）。
-- [x] 4.3 `flutter analyze` + `python -c "import ast; ast.parse(...)"`：改动文件不得新增问题，贴输出。
-  **实测（2026-10-03）**：`ast.parse OK`；`flutter analyze` = `171 issues found`（与本次改动前记录的 171 条同数，改动文件 `test/integration/browser_worker_test.dart` 在输出里零命中）。
-- [x] 4.4 全量 `flutter test` 连跑 3 次
+- [x] 4.3 原版命令（见迁移前记录） + `python -c "import ast; ast.parse(...)"`：改动文件不得新增问题，贴输出。
+  **实测（2026-10-03）**：`ast.parse OK`；原版命令（见迁移前记录） = `171 issues found`（与本次改动前记录的 171 条同数，改动文件 `test/integration/browser_worker_test` 在输出里零命中）。
+- [x] 4.4 全量 原版命令（见迁移前记录） 连跑 3 次
   **实测（2026-10-03，DLL 已是最新：`SYNC-OK: sidecar.dll already current`）**：三次都是 `All tests passed!`，读数 `01:09 +296` / `01:10 +296` / `01:09 +296`（改动前那次归档记录是 `+291`，多出的 5 条正是本次新增的用例）。三次跑的是同一份冻结代码：第一次启动后对 `_handle_click` 做过一次**仅注释**的修改，为免歧义已终止该次并重跑，上面三次都是重跑的结果。
 - [x] 4.5 live 层（本变更改的正是这条行为）
-  **实测（2026-10-03）**：连跑 3 次 `flutter test --tags live --run-skipped integration_test/browser_live_test.dart -d windows`，三次都 `All tests passed!`（第一次 `01:59 +1`，第二次 `01:25 +1`，第三次同样通过）。**关键读数（真实模型、真实网站）**：点搜索结果里那条 `target=_blank` 链接时，记录是 `{"tool":"click",…,"browser_opened":1,"adopted_tabs":1,"tabs":2}`，点击后快照的 URL 是 `https://flutter.dev/` —— 模型读到的是真正的落地页，而不是搜索结果页。
-  **视觉验收（`read_image` 读 `test/live_visual/browser_live_*.png`）**：第一次的图里，模型报告"点开第一条结果后落在 `https://flutter.dev/`，标题 Flutter - Build apps for any screen"；最后一次的图（该目录每次运行都会被清空重写）里，模型报告点开第一条结果后落在 `https://zhuanlan.zhihu.com/p/37232700`，但知乎拒绝了自动访问（返回 JSON 403、没有 HTML 标题）—— 跟随本身是成功的（URL 就是真正的目标页），被拒是站点的反自动化行为。
-  **OS 级窗口截图：这一项没有拿到，如实记（不静默跳过）**。共尝试 6 次（`desktop-screenshot` 的 full 模式 4 次、按标题 1 次、按前台窗口 2 次，外加一次用 `user32` 枚举窗口句柄的尝试），卡在两件事上：① 当时前台是一个"文件资源管理器"窗口，Edge 窗口在它后面，按标题截 Edge 拿回来的是遮挡它的那个窗口的像素；② AliasAgent 自己的窗口（`alias_agent`）截出来是一片空白矩形（Flutter 窗口的画面没有被屏幕 DC 抓到）。P/Invoke 枚举那次的标题匹配在本会话里没有解析出任何名字（返回句柄 0）。**结论：本会话无法产出可信的 OS 级截图；这一层的视觉证据只有应用内 PNG（上面两张）。** 需要补的话，得在窗口没有被遮挡、且用能抓合成窗口的方式重截。
+  **实测（2026-10-03）**：连跑 3 次 原版命令（见迁移前记录），三次都 `All tests passed!`（第一次 `01:59 +1`，第二次 `01:25 +1`，第三次同样通过）。**关键读数（真实模型、真实网站）**：点搜索结果里那条 `target=_blank` 链接时，记录是 `{"tool":"click",…,"browser_opened":1,"adopted_tabs":1,"tabs":2}`，点击后快照的 URL 是 `https://旧界面框架.dev/` —— 模型读到的是真正的落地页，而不是搜索结果页。
+  **视觉验收（`read_image` 读 `test/live_visual/browser_live_*.png`）**：第一次的图里，模型报告"点开第一条结果后落在 `https://旧界面框架.dev/`，标题 旧界面框架 - Build apps for any screen"；最后一次的图（该目录每次运行都会被清空重写）里，模型报告点开第一条结果后落在 `https://zhuanlan.zhihu.com/p/37232700`，但知乎拒绝了自动访问（返回 JSON 403、没有 HTML 标题）—— 跟随本身是成功的（URL 就是真正的目标页），被拒是站点的反自动化行为。
+  **OS 级窗口截图：这一项没有拿到，如实记（不静默跳过）**。共尝试 6 次（`desktop-screenshot` 的 full 模式 4 次、按标题 1 次、按前台窗口 2 次，外加一次用 `user32` 枚举窗口句柄的尝试），卡在两件事上：① 当时前台是一个"文件资源管理器"窗口，Edge 窗口在它后面，按标题截 Edge 拿回来的是遮挡它的那个窗口的像素；② AliasAgent 自己的窗口（`alias_agent`）截出来是一片空白矩形（旧桌面窗口的画面没有被屏幕 DC 抓到）。P/Invoke 枚举那次的标题匹配在本会话里没有解析出任何名字（返回句柄 0）。**结论：本会话无法产出可信的 OS 级截图；这一层的视觉证据只有应用内 PNG（上面两张）。** 需要补的话，得在窗口没有被遮挡、且用能抓合成窗口的方式重截。
 - [x] 4.6 C++ 层（CLAUDE.md 验证清单第 4 条，缺一层即未验证）
   **实测（2026-10-03）**：`cmake --build sidecar/build/windows --config Debug` 成功（`sidecar.dll`、`sidecar_tests.exe` 都产出了）；`ctest` = `test cases: 237 | 236 passed | 1 failed`、`assertions: 3739 | 3738 passed | 1 failed`，与本次改动前记录的**同一组数字**（237/236/1、3739/3738/1）。失败的那条是联网 live 用例（`Rate guard: rapid-fire 5 consecutive ZhipuAI searches`，日志里 5 次 `Could not connect to server`；同批还有 `Kimi: connection error`），属**改动前就红**的既有项，不是本次引入。
 - [x] 4.7 整套冒烟（CLAUDE.md 验证清单第 5 条）

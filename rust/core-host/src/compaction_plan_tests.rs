@@ -9,7 +9,7 @@ fn ask(method: &str, args: &Value) -> Value {
 }
 
 #[test]
-fn same_render_and_projection_as_dart_baseline() {
+fn same_render_and_projection_as_frozen_baseline() {
     let f = fixture();
     let tree = &f["tree"]["args"];
     assert_eq!(

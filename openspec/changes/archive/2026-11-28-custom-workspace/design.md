@@ -7,14 +7,14 @@
 - `sessions` 表没有 workspace 列；`group.create` 收 `workspace` 但只作用于 sidecar 内存，**核心重启后组上下文按缺省 `ConfigService.homeDir` 重建**（`group-chat-layout` design D13 记录为已知限制）。
 - `SidecarBridge.ensureContext` 在 `created == true` 时调用 `setWorkspace`，但**忽略它的返回值**；路径不可用时上下文留在空工作区（文件工具对绝对路径不设界）。
 - `Agent.send` 每轮装配系统提示词的段落是：模板提示 → 群成员名单（组）→ `guard.inject()` → 技能段 → 日期 → 反应提示（组），**没有工作区**，模型不知道自己在哪个目录干活。
-- web 端没有任何工作路径入口；`session.list` / `group.list` 不返回工作区；单聊工作区只为 Flutter 测试保留了一个直写 sidecar 的入口。
-- 用户实际使用的界面是 web 客户端（桌面壳内嵌 WebView2）；Flutter 界面里群聊只有「请在 web 组视图打开」的占位。用户明令「群聊界面右侧上方加栏、单聊工作路径放在标题附近」，落点就是 web 的单聊主区头部与群视图右栏。
+- web 端没有任何工作路径入口；`session.list` / `group.list` 不返回工作区；单聊工作区只为 旧界面框架 测试保留了一个直写 sidecar 的入口。
+- 用户实际使用的界面是 web 客户端（桌面壳内嵌 WebView2）；旧桌面界面里群聊只有「请在 web 组视图打开」的占位。用户明令「群聊界面右侧上方加栏、单聊工作路径放在标题附近」，落点就是 web 的单聊主区头部与群视图右栏。
 - 产品是**零审批、全权限**设计（`Docs/rejected-approaches.md` 24、25）：工作区是「默认根 + 软围栏」，**不是沙箱**；`run_command` 仍以用户权限执行、不可撤销。
 
 约束：
 
 - 数据库演进只允许「只加列不改行」的迁移，`_onCreate` 与 `openAt` 两条建库路径必须镜像同一份 schema。
-- 用户文档与守卫测试（`test/unit/group_docs_test.dart`、`test/unit/web_core_docs_test.dart`、`test/unit/user_docs_test.dart`）当前把「工作区就是用户主目录」「重启后工作区回落缺省」当锚点，改行为必须同 change 改文档与锚点。
+- 用户文档与守卫测试（`test/unit/group_docs_test`、`test/unit/web_core_docs_test`、`test/unit/user_docs_test`）当前把「工作区就是用户主目录」「重启后工作区回落缺省」当锚点，改行为必须同 change 改文档与锚点。
 - 禁发明上下限魔数（本 change 不需要任何新数字）；禁写死行号；`tasks.md` 序号即执行顺序。
 
 ## Goals / Non-Goals
@@ -36,7 +36,7 @@
 - 不改 `ConfigService.homeDir` 的缺省口径（缺省仍是应用主目录；用户没要求改）。
 - 不改 C++ sidecar：`set_workspace` / `get_workspace` / 工具边界 / 命令执行都不动，故不新增 `sidecar/test` 用例。
 - 不做「真·群公告」（公告正文、编辑、历史、未读）；那个栏只装工作路径这一件事。
-- 不新增 Flutter 界面入口（Flutter 侧只把路径不可用变成可归因错误，不崩、不静默回落）。
+- 不新增 旧桌面界面入口（旧界面框架 侧只把路径不可用变成可归因错误，不崩、不静默回落）。
 - 不做系统文件夹对话框（原因见 D10）；不做工作区切换的历史记录或撤销。
 - 不新增 `config.json` 键、不新增依赖、不适用任何上下限数字。
 
@@ -59,11 +59,11 @@
 - 单聊：`AgentFactory.create` 里把 `child?.workspace ?? session.workspace` 传给 `agent.ensureContext(defaultWorkspace: ...)`（`child` 是一次性子运行，仍优先父上下文实际工作区）。`null` ⇒ 不传，由 `Agent.ensureContext` 沿用 `ConfigService.homeDir`（缺省不变）。
 - 群：`GroupService.ensureMemberAgent` 调 `ensureGroupContext(group.id, workspace: group.workspace)`；`group.create` 落库后也走同一入口。`ensureGroupContext` 保持既有语义：`created:false`（同进程上下文仍在）**不覆盖**已有值；核心重启必然 `created:true` ⇒ 用持久化值重注册。
 - 由此修掉 D13：重启后组 / 单聊都落在用户设置的目录，不再回落缺省。
-- 备选「每次取工作区前都 `set_workspace` 强制对齐持久化值」被否：会把 live 测试与 Flutter 测试入口直接设进上下文的值盖掉，且把「只读读取」变成写操作；显式切换有独立入口（D6），不靠恢复路径顺手改。
+- 备选「每次取工作区前都 `set_workspace` 强制对齐持久化值」被否：会把 live 测试与 旧界面框架 测试入口直接设进上下文的值盖掉，且把「只读读取」变成写操作；显式切换有独立入口（D6），不靠恢复路径顺手改。
 
 ### D4 路径校验与规范化；落库值 ≠ 生效值但指向同一目录
 
-新增 `lib/services/workspace.dart`（纯 Dart，两个后端共用）：
+新增 `lib/services/workspace`（纯 旧核心，两个后端共用）：
 
 - `stripWorkspaceInput(raw)`：去首尾空白；**去掉一对匹配的双引号**（Explorer「复制为路径」会带引号）；再 `p.normalize` 折叠 `..` 与重复分隔符（保留用户的分隔符风格）。
 - `workspaceProblem(path)`：空串 / 非绝对路径 / 不存在 / 不是目录，各返回一句可归因原因；合法返回 `null`。**先校验再写入**，所以非法输入不会留下半状态。
@@ -73,7 +73,7 @@
 
 ### D5 上下文注入：每轮读、下一轮生效、读不到要写明
 
-- 新增代码常量（`lib/services/workspace.dart`）：`kWorkspacePromptHeading` 标题、`workspacePromptSection(path)` 正常段、`workspaceUnavailablePromptSection(reason)` 不可用段。段内容说明三件事：相对路径以它为根、文件工具越界会被拒绝、`run_command` 的缺省工作目录是它且**命令本身没有沙箱、以用户权限执行、不可撤销**（如实告知，不是缺陷声明）。再加一句「工作路径可能被切换，每轮以此处为准」。
+- 新增代码常量（`lib/services/workspace`）：`kWorkspacePromptHeading` 标题、`workspacePromptSection(path)` 正常段、`workspaceUnavailablePromptSection(reason)` 不可用段。段内容说明三件事：相对路径以它为根、文件工具越界会被拒绝、`run_command` 的缺省工作目录是它且**命令本身没有沙箱、以用户权限执行、不可撤销**（如实告知，不是缺陷声明）。再加一句「工作路径可能被切换，每轮以此处为准」。
 - 读取时机：`Agent.send` 在**一轮开始时**读一次 `sidecar.getWorkspace(handle)` 并拼进本轮的每个模型请求（工具循环的后续请求沿用同一个值），所以切换在**下一轮**生效、在途轮不中途换根。备选「每个模型请求各读一次」被否：会让同一轮里前后两个请求看到不同工作区，工具边界在同一轮内跳变无法解释。
 - 位置：`config.systemPrompt` → （组）成员名单 → `guard.inject()` → **工作区段** → 技能段 → 日期 → （组）反应提示。只追加，不替换模板提示词 / 角色说明 / 反应提示；摘要请求的系统文本不含该段（摘要不是 Agent 轮）。
 - 读失败（`get_workspace` 返回 `ok:false`）或读到空串：**不省略整段**，注入「当前没有可用工作区（原因：…）」的显式说明并留一行日志；该轮继续（不因读取失败丢弃整轮）。这样既不把缺省伪装成某个目录，也不让模型以为「没有限制」。组的分界：成员轮的组工作区读取失败由 D7 的对齐步骤在装配前以 `workspace_unavailable` 拒绝，不走这条「不可用段」分支。
@@ -92,7 +92,7 @@
 - **busy 不排队、不改值**：单聊在该实例正在生成 / 模板切换中 / 删除中；组在反应链或任一成员运行中（复用 `GroupService.isGroupBusy`）。与 `group.update` 的 busy 口径一致。
 - 成功路径的顺序固定为「先让上下文生效、再落库、再重读」，任一步失败都返回可归因错误；落库前失败即什么都没变，落库失败则报「上下文已切换但未持久化」并把实际值写进消息（不假装成功）。
 - `session.list` / `group.list` 每项新增 `workspace`（字符串或 null）；`group.create` 有 workspace 时落库（重启 / 切走再切回都还在）。
-- 两个方法名同步进 `kCoreRpcMethodNames`；用户文档 RPC 表逐行补上（`test/unit/web_core_docs_test.dart` 按表行解析，缺行即红）；群文档的 RPC 表也补 `group.setWorkspace`（`test/unit/group_docs_test.dart` 按 `group.*` 第一列校验，且它把群聊方法数写死为 10 ⇒ 同批改成 11）；主 spec 的「群聊 RPC 面」也按 MODIFIED delta 补进方法清单、`group.list` 的 `workspace` 与「十一个群聊方法」场景。
+- 两个方法名同步进 `kCoreRpcMethodNames`；用户文档 RPC 表逐行补上（`test/unit/web_core_docs_test` 按表行解析，缺行即红）；群文档的 RPC 表也补 `group.setWorkspace`（`test/unit/group_docs_test` 按 `group.*` 第一列校验，且它把群聊方法数写死为 10 ⇒ 同批改成 11）；主 spec 的「群聊 RPC 面」也按 MODIFIED delta 补进方法清单、`group.list` 的 `workspace` 与「十一个群聊方法」场景。
 - 备选「复用一个通用 `session.update`」被否：现有 `session.*` 没有通用 update，`group.update` 明确「只做组设置、不扩成通用 update」；新增具名方法让 busy 语义与 kind 守卫各自明确。
 
 ### D7 群切换传播 + 成员轮对齐（双保险）
@@ -123,31 +123,31 @@
 
 ### D11 桥层静默失败的修法
 
-`SidecarBridge.ensureContext` 在 `created && defaultWorkspace != null` 时若 `setWorkspace` 返回错误：**先 `disposeContext` 清掉刚建的空工作区上下文，再抛 `StateError('set_workspace failed: …')`**。理由：留在空工作区的上下文一旦被后续 `ensure` 复用，文件工具对绝对路径就不设界（静默 allow-all 正是本 change 要消灭的形态）。`Agent.ensureContext` / `GroupService.ensureGroupContext` 在调用桥之前先用 D4 校验，把绝大多数失败拦在「不产生任何上下文」之前；桥里的处置只兜竞态（目录在校验后被删）。这条失败路径由真实 DLL 的 `test/unit/sidecar_bridge_test.dart` 覆盖；`FakeSidecar` 只保留既有的调用记录（`setWorkspaceCalls` / `ensureContextDefaultWorkspaces` / `stubWorkspace`），不模拟桥的处置。
+`SidecarBridge.ensureContext` 在 `created && defaultWorkspace != null` 时若 `setWorkspace` 返回错误：**先 `disposeContext` 清掉刚建的空工作区上下文，再抛 `StateError('set_workspace failed: …')`**。理由：留在空工作区的上下文一旦被后续 `ensure` 复用，文件工具对绝对路径就不设界（静默 allow-all 正是本 change 要消灭的形态）。`Agent.ensureContext` / `GroupService.ensureGroupContext` 在调用桥之前先用 D4 校验，把绝大多数失败拦在「不产生任何上下文」之前；桥里的处置只兜竞态（目录在校验后被删）。这条失败路径由真实 DLL 的 `test/unit/sidecar_bridge_test` 覆盖；`FakeSidecar` 只保留既有的调用记录（`setWorkspaceCalls` / `ensureContextDefaultWorkspaces` / `stubWorkspace`），不模拟桥的处置。
 
 ### D12 测试策略（便宜层够用就不往贵层堆）
 
-- **纯逻辑 / 常量** → `test/unit/workspace_paths_test.dart`：去引号与 normalize、四类不合法、提示段全文（含「没有沙箱」与「工作路径」）、缺省路径时段的形态。
-- **桥层（真实 DLL）** → `test/unit/sidecar_bridge_test.dart`：`ensureContext` 带不存在的 defaultWorkspace 必须抛错且**不留空工作区上下文**（`getWorkspace` 变 `unknown_context`），合法目录 `created:true` 且读回同一目录；这条是 D11 的红靶（改前静默成功）。
-- **测试夹具（编译面）** → 三个 `implements SessionRepository` 的夹具（`test/widget/helpers/fakes.dart` 的 `FakeSessionRepository`、`delete_session_round_test.dart` 的 `_RecordingSessionRepo`、`agent_session_restore_test.dart` 的 `_FakeCreateSessionRepository`）随 `create(workspace:)` 与 `updateWorkspace` 的接口变更同步补齐；这是接口变更的编译面，不是产品行为。
-- **数据库 / 迁移 / 持久化** → `test/integration/schema_migration_test.dart`（新增 v11 夹具 + v12 升级：只加列、行数不变、workspace 为 NULL、新建库含列）与 `test/integration/workspace_persistence_test.dart`（模型 / 仓储往返、`updateWorkspace` 核对一行、重启恢复单聊用持久化值、旧行 NULL 用缺省、`ensureContext` 缺目录抛可归因错误且**没有**调用 sidecar / 没留下空工作区上下文）。
-- **组行为** → `test/integration/group_workspace_test.dart`（`group.create` 落库/缺省、成员继承、`group.setWorkspace` 更新组上下文 + 落库 + 传播到两个成员 handle、链运行中 busy、非法路径不改任何状态、成员轮对齐（把某成员上下文改歪后跑一轮会回正））与 `test/integration/group_context_restore_test.dart`（**改**既有「重启回落缺省」用例为「重启保留」；同进程幂等不覆盖；`ensureMemberAgent` 传给统一入口的是组行的工作区，不再是 homeDir；重启后目录已被删 ⇒ 重注册时可归因）。
-- **RPC** → `test/integration/web_core_rpc_test.dart`（`session.create` 带 workspace / 非法路径不建行、`session.setWorkspace` 的 kind / busy / 失败不动库、`session.list` 与 `group.list` 序列化 workspace、方法清单与实现一致）；组 RPC 的成员传播与 busy 放 `group_workspace_test.dart`（走 `GroupCoreHarness` 的真 WS）。既有 `test/integration/group_reaction_rpc_test.dart` 里的群聊方法清单与计数（现在写死 10）随新增方法改成 11，否则它会红——这是方法清单的同步，不是放宽断言。
-- **上下文注入** → `test/integration/workspace_prompt_test.dart`：断言 FakeSidecar 记录的**实际请求** `systemPrompt` 含标题常量与路径（单聊与群成员各一条）；切换后再发一轮 ⇒ 第二轮含新路径、第一轮不含；`get_workspace` 失败 / 空串 ⇒ 请求里是「不可用」段且整轮仍完成；模板提示词与反应提示仍在（追加不替换）。红靶打输入通道（请求里的 systemPrompt），不打模型输出。
+- **纯逻辑 / 常量** → `test/unit/workspace_paths_test`：去引号与 normalize、四类不合法、提示段全文（含「没有沙箱」与「工作路径」）、缺省路径时段的形态。
+- **桥层（真实 DLL）** → `test/unit/sidecar_bridge_test`：`ensureContext` 带不存在的 defaultWorkspace 必须抛错且**不留空工作区上下文**（`getWorkspace` 变 `unknown_context`），合法目录 `created:true` 且读回同一目录；这条是 D11 的红靶（改前静默成功）。
+- **测试夹具（编译面）** → 三个 `implements SessionRepository` 的夹具（`test/widget/helpers/fakes` 的 `FakeSessionRepository`、`delete_session_round_test` 的 `_RecordingSessionRepo`、`agent_session_restore_test` 的 `_FakeCreateSessionRepository`）随 `create(workspace:)` 与 `updateWorkspace` 的接口变更同步补齐；这是接口变更的编译面，不是产品行为。
+- **数据库 / 迁移 / 持久化** → `test/integration/schema_migration_test`（新增 v11 夹具 + v12 升级：只加列、行数不变、workspace 为 NULL、新建库含列）与 `test/integration/workspace_persistence_test`（模型 / 仓储往返、`updateWorkspace` 核对一行、重启恢复单聊用持久化值、旧行 NULL 用缺省、`ensureContext` 缺目录抛可归因错误且**没有**调用 sidecar / 没留下空工作区上下文）。
+- **组行为** → `test/integration/group_workspace_test`（`group.create` 落库/缺省、成员继承、`group.setWorkspace` 更新组上下文 + 落库 + 传播到两个成员 handle、链运行中 busy、非法路径不改任何状态、成员轮对齐（把某成员上下文改歪后跑一轮会回正））与 `test/integration/group_context_restore_test`（**改**既有「重启回落缺省」用例为「重启保留」；同进程幂等不覆盖；`ensureMemberAgent` 传给统一入口的是组行的工作区，不再是 homeDir；重启后目录已被删 ⇒ 重注册时可归因）。
+- **RPC** → `test/integration/web_core_rpc_test`（`session.create` 带 workspace / 非法路径不建行、`session.setWorkspace` 的 kind / busy / 失败不动库、`session.list` 与 `group.list` 序列化 workspace、方法清单与实现一致）；组 RPC 的成员传播与 busy 放 `group_workspace_test`（走 `GroupCoreHarness` 的真 WS）。既有 `test/integration/group_reaction_rpc_test` 里的群聊方法清单与计数（现在写死 10）随新增方法改成 11，否则它会红——这是方法清单的同步，不是放宽断言。
+- **上下文注入** → `test/integration/workspace_prompt_test`：断言 FakeSidecar 记录的**实际请求** `systemPrompt` 含标题常量与路径（单聊与群成员各一条）；切换后再发一轮 ⇒ 第二轮含新路径、第一轮不含；`get_workspace` 失败 / 空串 ⇒ 请求里是「不可用」段且整轮仍完成；模板提示词与反应提示仍在（追加不替换）。红靶打输入通道（请求里的 systemPrompt），不打模型输出。
 - **web 纯逻辑** → `web/src/workspace/model.test.ts`（`workspaceLabel(null)` 的缺省文案、`workspaceLabel(path)`、`isWorkspaceSubmissionValid` 空输入判定）与 `web/src/workspace/picker.test.ts`（D15：对话框起点 / 上级 / 面包屑 / 请求参数是否省略 `path`），`npm test` 顺带跑 `tokens.test.ts`（新组件禁裸值）。
 - **web 渲染 / 交互** → `web/e2e/group.mjs`（puppeteer + 假核心）：群的栏在成员名单**之上**、路径显示与 `title` 全文、点「切换」→ 文件夹选择框 → 点进子目录 /「上级」→「选择此目录」的 `group.setWorkspace` payload 逐字（`groupId` / `workspace`）、成功后路径更新、框内就地报错且路径不变、框的层级盖住群顶栏、用户不需要手输（框内 `input` / `textarea` 数为 0）、链运行中禁用、窄屏在抽屉内；单聊头部路径显示与 `session.setWorkspace` payload、未设置时的起点 = 核心主目录且请求不带 `path`、切会话后显示新会话路径、空选中不渲染。
-- **真模型 live** → `integration_test/web_workspace_live_support.dart` + `integration_test/web_workspace_live_test.dart` + 无窗口镜像 `test/live/web_workspace_live_test.dart`：临时库 + 真实配置，经 `session.create {workspace}` / `session.setWorkspace` 建两个不同夹具目录，各发一条真模型消息（复用 `web/e2e/smoke.mjs` 驱动无头 Edge），断言 `context.snapshot` 的 `system` **含该轮生效路径与标题常量**、切到第二个目录后第二轮含新路径且不含旧路径，并留两张截图做视觉验收。路径断言按规范化比较（sidecar 读回是正斜杠形式），不拿盘符原串直接 `contains`。
-- **不适用层**：`sidecar/test`（不改 C++）、`test/widget`（不改 Flutter 控件）、`test/smoke`（无构建/启动改动）。四个文档守卫（`web_core_docs_test` / `web_management_docs_test` / `group_docs_test` / `user_docs_test`）与文档同批改锚点 / 清单，只改过时锚点与新增方法清单，不放宽其它断言。
+- **真模型 live** → `integration_test/web_workspace_live_support` + `integration_test/web_workspace_live_test` + 无窗口镜像 `test/live/web_workspace_live_test`：临时库 + 真实配置，经 `session.create {workspace}` / `session.setWorkspace` 建两个不同夹具目录，各发一条真模型消息（复用 `web/e2e/smoke.mjs` 驱动无头 Edge），断言 `context.snapshot` 的 `system` **含该轮生效路径与标题常量**、切到第二个目录后第二轮含新路径且不含旧路径，并留两张截图做视觉验收。路径断言按规范化比较（sidecar 读回是正斜杠形式），不拿盘符原串直接 `contains`。
+- **不适用层**：`sidecar/test`（不改 C++）、`test/widget`（不改 旧界面框架 控件）、`test/smoke`（无构建/启动改动）。四个文档守卫（`web_core_docs_test` / `web_management_docs_test` / `group_docs_test` / `user_docs_test`）与文档同批改锚点 / 清单，只改过时锚点与新增方法清单，不放宽其它断言。
 
 ### D13 文档同步与守卫
 
-- `Docs/user-guide/group-chat.md`：建组小节改成「工作路径可设、会持久化、重启仍生效」；新增「群工作路径」栏的操作说明（含窄屏在抽屉里、文件夹选择框的确认失败文案、链运行中不能切）；删除「重启后工作区回落缺省」的已知限制段；RPC 表补 `group.setWorkspace`；补 `界面文案（web）：` 行（`群工作路径` / `切换` / `缺省（应用主目录）`），`test/unit/group_docs_test.dart` 会把它们逐字对到 `GroupView.tsx`（框内文案在共享组件里，不挂这条标记）。
+- `Docs/user-guide/group-chat.md`：建组小节改成「工作路径可设、会持久化、重启仍生效」；新增「群工作路径」栏的操作说明（含窄屏在抽屉里、文件夹选择框的确认失败文案、链运行中不能切）；删除「重启后工作区回落缺省」的已知限制段；RPC 表补 `group.setWorkspace`；补 `界面文案（web）：` 行（`群工作路径` / `切换` / `缺省（应用主目录）`），`test/unit/group_docs_test` 会把它们逐字对到 `GroupView.tsx`（框内文案在共享组件里，不挂这条标记）。
 - `Docs/user-guide/web-core-shim.md`：RPC 表补 `session.setWorkspace` / `group.setWorkspace` / `workspace.listDirs`（返工 D15），并更新 `session.create` / `session.list` / `group.create` / `group.list` 行的参数与返回；新增「工作路径（单聊 / 群）」操作段（位置、**文件夹选择框**的点选手势、报错、浏览器不能给系统文件夹对话框的限制）；已知限制写明「工作路径是默认根 + 软围栏，命令工具没有沙箱」。
 - `Docs/user-guide/tools-file.md`、`troubleshooting.md`、`README.md`：把「工作区就是你的用户主目录」改成「**缺省**是用户主目录；单聊 / 群可以改到指定目录」，越界拒绝的表述与示例保持；README 的群聊条目与「两条最容易踩的前提」同步。
-- `Docs/user-guide/web-management.md`：补一句「工作路径切换不在管理页」并写出三个方法名（`session.setWorkspace` / `group.setWorkspace` / `workspace.listDirs`）——`test/unit/web_management_docs_test.dart` 对 `kCoreRpcMethodNames` 做整篇子串核对，新方法名不在该文档里会红。
-- `test/unit/user_docs_test.dart`：把新文档里用反引号写出的 `workspace` 登记进 `_otherCodeNames`（指向 `lib/models/session.dart`，那里确实有该字段）；返工 D15 再补 `parent` / `directories` / `exists` 三个回包字段（指向 `lib/services/workspace.dart`），其余断言不动。
-- `test/unit/group_docs_test.dart`：⑨ 的锚点 `重启后工作区回落缺省` 换成新文档里的实际句子（`重启后工作区保留`）；① 里 `kCoreRpcMethodNames.where((m) => m.startsWith('group.')).length` 的硬编码期望 10 改成 11（`group.setWorkspace` 是新增的群聊方法，用例标题与 reason 文字同步），只改这两处。
-- `test/unit/web_core_docs_test.dart` 不改代码：它按 RPC 表首列核对 `kCoreRpcMethodNames`，新方法进常量后必须进文档表，自动变红/变绿。
+- `Docs/user-guide/web-management.md`：补一句「工作路径切换不在管理页」并写出三个方法名（`session.setWorkspace` / `group.setWorkspace` / `workspace.listDirs`）——`test/unit/web_management_docs_test` 对 `kCoreRpcMethodNames` 做整篇子串核对，新方法名不在该文档里会红。
+- `test/unit/user_docs_test`：把新文档里用反引号写出的 `workspace` 登记进 `_otherCodeNames`（指向 `lib/models/session`，那里确实有该字段）；返工 D15 再补 `parent` / `directories` / `exists` 三个回包字段（指向 `lib/services/workspace`），其余断言不动。
+- `test/unit/group_docs_test`：⑨ 的锚点 `重启后工作区回落缺省` 换成新文档里的实际句子（`重启后工作区保留`）；① 里 `kCoreRpcMethodNames.where((m) => m.startsWith('group.')).length` 的硬编码期望 10 改成 11（`group.setWorkspace` 是新增的群聊方法，用例标题与 reason 文字同步），只改这两处。
+- `test/unit/web_core_docs_test` 不改代码：它按 RPC 表首列核对 `kCoreRpcMethodNames`，新方法进常量后必须进文档表，自动变红/变绿。
 
 ### D14 不发明数字、不做沙箱
 
@@ -157,10 +157,10 @@
 
 用户原话：「我不喜欢手动输入路径，手动输入可能会输入错，帮我加返工任务改成弹个路径选择框」。手输是错误来源，所以交互从「输入框」改成「点选目录」；本设计 D8 / D9 的「就地编辑器」与 D10 的「路径输入」结论**被本节取代**（D10 的浏览器限制仍然成立）。
 
-1. **核心新增 `workspace.listDirs {path?}`**（进 `kCoreRpcMethodNames` 与文档 RPC 表）：省略 / 只有空白的 `path` ⇒ 起点取应用主目录（`HeadlessCore.homeDir` 可注入，缺省 `ConfigService.homeDir`；测试注入临时目录，**不列举用户真实主目录**）；返回 `{path, parent, directories:[{name, path}], exists, isDirectory}`。只列**子目录**（用户选的是工作目录，文件不列）、按名字排序；`parent` 用 `p.dirname` 算且在文件系统根为 `null`；路径不存在 / 不是目录 / 读不到 ⇒ `-32602`（消息含路径与原因），**不静默返回空列表**。**不改 C++**：Dart 侧 `Directory.listSync` 够用（`sidecar/` 一行不动）。
+1. **核心新增 `workspace.listDirs {path?}`**（进 `kCoreRpcMethodNames` 与文档 RPC 表）：省略 / 只有空白的 `path` ⇒ 起点取应用主目录（`HeadlessCore.homeDir` 可注入，缺省 `ConfigService.homeDir`；测试注入临时目录，**不列举用户真实主目录**）；返回 `{path, parent, directories:[{name, path}], exists, isDirectory}`。只列**子目录**（用户选的是工作目录，文件不列）、按名字排序；`parent` 用 `p.dirname` 算且在文件系统根为 `null`；路径不存在 / 不是目录 / 读不到 ⇒ `-32602`（消息含路径与原因），**不静默返回空列表**。**不改 C++**：业务进程侧 `Directory.listSync` 够用（`sidecar/` 一行不动）。
 2. **web 新增 `FolderPickerDialog`**（`web/src/components/FolderPickerDialog.tsx`）：模态框，`z-50`（必须盖住群视图顶栏 `z-30` 与 `panel-overlay` 的 `z-40`）；内容 = 标题 + 面包屑 + 只读当前路径（`truncate` + `title`）+ 子文件夹列表 +「上级」+「选择此目录」+「取消」。打开时列举起点；进子目录 / 点面包屑 /「上级」都重新列举（请求带序号，晚到的旧回包被丢弃）；**框内没有任何文本输入**。确认失败 ⇒ 错误就地显示、框不关、已保存路径不变；「取消」/ Escape 不发写请求。纯逻辑（起点、上级、面包屑、请求参数）在 `web/src/workspace/picker.ts`，由 `picker.test.ts` 钉住。
 3. **接线**：单聊「切换」→ 框 → `session.setWorkspace`（App 仍用返回的 `{session}` 替换列表那一行，不动选中 / 消息 / 快照）；群「切换」→ 同一个框 → `group.setWorkspace` → `onReload()`；群链运行中按钮仍禁用。原「就地编辑器」节点（`workspace-input` / `workspace-save` / `workspace-cancel`、`group-workspace-input` / `-save` / `-cancel`）**删除**，e2e 断言这些节点数为 0。
-4. **测试**：核心 RPC 在 `test/integration/web_core_rpc_test.dart`（临时目录夹具 + `homeDir` 注入：省略 `path` 时的起点、只列子目录 / 排序、parent 链、根为 null、四类非法路径、方法清单）；web 纯逻辑 `picker.test.ts`（`npm test`）；交互在 `web/e2e/group.mjs` 的 WS.*（点「切换」→ 框出现 → 列子目录 → 进入 → 上级 → 选择 → payload 逐字 / 失败态 / 层级盖住顶栏 / 取消不发写 / 未设置时请求不带 `path` / 群 busy 禁用）。C++ 与 Flutter 控件仍不涉及。
+4. **测试**：核心 RPC 在 `test/integration/web_core_rpc_test`（临时目录夹具 + `homeDir` 注入：省略 `path` 时的起点、只列子目录 / 排序、parent 链、根为 null、四类非法路径、方法清单）；web 纯逻辑 `picker.test.ts`（`npm test`）；交互在 `web/e2e/group.mjs` 的 WS.*（点「切换」→ 框出现 → 列子目录 → 进入 → 上级 → 选择 → payload 逐字 / 失败态 / 层级盖住顶栏 / 取消不发写 / 未设置时请求不带 `path` / 群 busy 禁用）。C++ 与 旧界面框架 控件仍不涉及。
 
 ## Risks / Trade-offs
 
@@ -170,8 +170,8 @@
 - [系统提示多一段 ⇒ 固定开销变大、占用环数字变化] → 固定开销本来就按系统提示词估算（`ContextEstimator`），环会如实反映；不调整任何阈值公式。既有快照断言用 `contains`，不做整串相等比较。
 - [模型把「工作区」误解成沙箱] → 提示段与文档逐字写明 `run_command` 没有沙箱、以用户权限执行、不可撤销；spec 明确禁止把「没有沙箱」写成缺陷。
 - [浏览器拿不到绝对路径，用户预期是系统文件夹对话框] → D10 说明为什么不能是系统对话框，D15 用**应用内文件夹选择框**（核心 `workspace.listDirs` 列目录）让用户点选而不是手输；文档如实说明这是浏览器限制。
-- [文档守卫与文档不同步] → 文档与四个守卫在同一组任务里改，验收跑 `flutter test test/unit/group_docs_test.dart test/unit/user_docs_test.dart test/unit/web_core_docs_test.dart test/unit/web_management_docs_test.dart`；不许删用例或换成弱断言。
-- [改动碰到既有恢复用例] → `group_context_restore_test.dart` 的「回落缺省」用例是**行为变更**的靶子，按新行为改写并保留同强度的断言（读 `getWorkspace` 而不是读夹具的 map）；同进程幂等用例继续保留。
+- [文档守卫与文档不同步] → 文档与四个守卫在同一组任务里改，验收跑 原版命令（见迁移前记录）；不许删用例或换成弱断言。
+- [改动碰到既有恢复用例] → `group_context_restore_test` 的「回落缺省」用例是**行为变更**的靶子，按新行为改写并保留同强度的断言（读 `getWorkspace` 而不是读夹具的 map）；同进程幂等用例继续保留。
 
 ## Migration Plan
 

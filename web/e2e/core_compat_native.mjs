@@ -18,8 +18,10 @@ export function nativeTarget(programRoot, manifest, manifestSha256) {
   assert.equal(manifest.worker, 'core/aliasagent-worker.exe');
   assert.equal(manifest.cli, 'aliasagent.exe');
   assert.equal(manifest.webRoot, 'web/dist');
-  for (const field of ['runtime', 'core', 'dartVersion']) {
-    assert(!Object.hasOwn(manifest, field), 'Unexpected legacy manifest field ' + field);
+  const allowed = new Set(['version', 'architecture', 'shell', 'cli', 'transport', 'nativeRust',
+    'worker', 'host', 'webRoot', 'files', 'reusedManifestSha256', 'sidecarOverrideSha256']);
+  for (const field of Object.keys(manifest)) {
+    assert(allowed.has(field), 'Unexpected manifest field ' + field);
   }
   const check = relative => {
     const entries = manifest.files.filter(item => item.path === relative);
@@ -175,7 +177,7 @@ export function readCliEvidence(file, target) {
       pid: call.pid, exit: call.exit, code: call.code, request: call.request, response: call.response });
   }
   return { source, sha256: sha(bytes), attribution: 'launch timestamps',
-    selectedArtifact: attempts.filter(a => a.sameArtifact),
+    matchingBuild: attempts.filter(a => a.sameArtifact),
     otherArtifacts: attempts.filter(a => !a.sameArtifact),
     unassignedCallIndexes: unassigned, unassignedStepNames: Object.keys(state.steps ?? {}) };
 }

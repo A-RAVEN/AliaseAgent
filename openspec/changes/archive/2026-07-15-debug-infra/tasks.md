@@ -49,7 +49,7 @@
 - [x] 6.2 Define `FfiEvent` struct: `enum Type { CHUNK, TOOL_CALL, THINKING, DONE }`, `size_t payload_size`, `uint64_t timestamp_ms`
 - [x] 6.3 Push event atomically in `dispatch_events()` before each callback invocation
 - [x] 6.4 Add `LOG_TRACE` call for each callback invocation: type + payload size + thread ID
-- [x] 6.5 Add `LOG_TRACE` call in `sidecar_api.cpp` for Dart→C entries with sensitive parameter redaction (`api_key=<REDACTED>`)
+- [x] 6.5 Add `LOG_TRACE` call in `sidecar_api.cpp` for 旧核心→C entries with sensitive parameter redaction (`api_key=<REDACTED>`)
 - [x] 6.6 Add `dump_ring_buffer()` function (lock-free snapshot read) callable from crash handler via `crash_log()`
 - [x] 6.7 Add Catch2 test: populate ring buffer with 300 events, verify wrap-around, verify dump output format
 

@@ -5,7 +5,7 @@ The SSE parsing pipeline and FFI bridge for thinking blocks have already been im
 1. **Request side**: The API request body never includes the `thinking` parameter, so the API never enters extended thinking mode.
 2. **UI side**: Thinking blocks from `on_thinking` callbacks are collected into `turnThinkingBlocks` and passed back to the API, but never displayed to the user or persisted.
 
-**Important constraint**: Thinking blocks arrive at Dart as complete JSON objects (not incremental deltas). The C++ parser does NOT forward individual `thinking_delta` events — it only emits on `content_block_stop`. The UI design must work with complete-block delivery.
+**Important constraint**: Thinking blocks arrive at 旧核心 as complete JSON objects (not incremental deltas). The C++ parser does NOT forward individual `thinking_delta` events — it only emits on `content_block_stop`. The UI design must work with complete-block delivery.
 
 ## Goals / Non-Goals
 
@@ -44,7 +44,7 @@ The SSE parsing pipeline and FFI bridge for thinking blocks have already been im
 
 **Critical**: The existing `onUpgrade` handler uses `if (oldV == 1) ... else { DROP TABLE }`. When `_schemaVersion` is bumped from 2 to 3, `oldV=2` hits the else-branch and destroys all data. The migration MUST be changed to handle specific version pairs:
 
-```dart
+```旧核心
 onUpgrade: (db, oldV, newV) async {
   if (oldV == 1) {
     await db.execute('ALTER TABLE messages ADD COLUMN tool_calls TEXT');
@@ -76,7 +76,7 @@ onUpgrade: (db, oldV, newV) async {
 C++: thinking_delta ×N → accumulate silently → content_block_stop
   → single SseEventKind::THINKING dispatched
   → FFI: on_thinking(complete_json_string)
-  → Dart: jsonDecode → ChatThinkingItem(thinking, signature)
+  → 旧核心: jsonDecode → ChatThinkingItem(thinking, signature)
   → setState → _chatItems.add(item)
   → Header shows "Thinking · N chars" (complete, collapsed)
 ```
@@ -112,7 +112,7 @@ Thinking blocks are always prepended before text and tool_use in the content arr
 
 **Choice**: `_buildApiMessages` reads `msg.thinkingJson`, parses it, and prepends blocks before text and tool_use in the content array. MUST include try-catch for malformed JSON (consistent with existing toolCallsJson pattern).
 
-```dart
+```旧核心
 // Reconstructed content order:
 // [thinking blocks...] → [text block] → [tool_use blocks...]
 if (msg.thinkingJson != null && msg.thinkingJson!.isNotEmpty) {
@@ -125,13 +125,13 @@ if (msg.thinkingJson != null && msg.thinkingJson!.isNotEmpty) {
 }
 ```
 
-This matches the live-streaming order used in `main.dart:672-678`. The `signature` field from each thinking block is preserved verbatim through the entire pipeline (C++ SSE → FFI → Dart → DB → API reconstruction).
+This matches the live-streaming order used in `main:672-678`. The `signature` field from each thinking block is preserved verbatim through the entire pipeline (C++ SSE → FFI → 旧核心 → DB → API reconstruction).
 
 Similarly, `_buildChatItems` MUST parse `msg.thinkingJson` and insert `ChatThinkingItem` widgets before tool call cards and message text (matching API content array order).
 
 ### D6: FFI signature — `thinking_mode` + `thinking_effort`
 
-**Choice**: Add `const char* thinking_mode` and `const char* thinking_effort` parameters to `send_message` (C) and `sendMessage` (Dart). Follow existing grouping convention: all string params before callback params.
+**Choice**: Add `const char* thinking_mode` and `const char* thinking_effort` parameters to `send_message` (C) and `sendMessage` (旧核心). Follow existing grouping convention: all string params before callback params.
 
 New signature:
 ```c
@@ -170,7 +170,7 @@ if (thinking_mode && std::string(thinking_mode) == "adaptive") {
 
 ## Risks / Trade-offs
 
-- **[Breaking FFI change]**: Old Flutter app with new sidecar.dll (or vice versa) will crash due to signature mismatch. Dart FFI `lookupFunction` performs zero signature validation — mismatched function pointer casts fail silently (stack corruption, not a clean error). → Mitigated: both are built together from the same repo; no independent deployment. AliasAgent has no field-update mechanism for the DLL.
+- **[Breaking FFI change]**: Old 旧界面框架 app with new sidecar.dll (or vice versa) will crash due to signature mismatch. 旧核心 FFI `lookupFunction` performs zero signature validation — mismatched function pointer casts fail silently (stack corruption, not a clean error). → Mitigated: both are built together from the same repo; no independent deployment. AliasAgent has no field-update mechanism for the DLL.
 - **[Token cost]**: Adaptive thinking tokens are billed as output tokens. The model self-manages its thinking budget within `max_tokens`. → Mitigated: configurable effort level per agent type; users can disable or choose lower effort.
 - **[Latency]**: Thinking phase adds latency before text generation begins. → Mitigated: thinking card header appears immediately with animated dots, giving user visible progress feedback.
 - **[Schema migration]**: v2→v3 migration requires fixing the `onUpgrade` else-branch. Without the fix, all user data is destroyed. → Mitigated: fixed in D7 using specific version checks. Both `onCreate` branches updated for fresh installs.

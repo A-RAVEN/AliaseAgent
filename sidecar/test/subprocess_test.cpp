@@ -173,7 +173,7 @@ TEST_CASE("subprocess: 尾反斜杠与连续反斜杠参数逐字节到达（1.2
 TEST_CASE("subprocess: 注入环境变量是并入而不是替换", "[subprocess]") {
     // 三项都要满足：①注入的项看得见；②父进程本来就有的变量还在；
     // ③PATH 仍然能按名字解析到真命令（这条最要紧 —— 把环境整个替换掉时，
-    // PATH 会一起没掉，flutter/git/python 全部找不到）。
+    // PATH 会一起没掉，git/python 全部找不到）。
     _putenv_s("PROBE_PARENT_ONLY", "parent-value-123");
     subprocess::Options opts;
     opts.timeout_seconds = 30;

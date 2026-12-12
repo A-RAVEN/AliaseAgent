@@ -8,7 +8,7 @@
 - **C++ SSRF 升级**: subprocess 调用前解析 URL hostname，对字面 IP 直接检查黑名单；对域名先 DNS 解析再逐 IP 检查，命中黑名单则拒绝，不启动 subprocess
 - **新增 `scripts/fetch_worker.py`**: 封装 crawl4ai 的 Python worker，接收 `{"url":"..."}`，输出 `{"ok":true,"title":"...","content":"# Markdown..."}`，内置基本的 scheme 校验作为 defense-in-depth
 - **返回格式升级**: 响应新增 `title` 字段（页面标题）、`url` 字段（回显），`content` 从去标签纯文本变为干净 Markdown
-- **Dart `_buildResultSections`**: web_fetch UI 卡片现在可以显示页面标题
+- **旧核心 `_buildResultSections`**: web_fetch UI 卡片现在可以显示页面标题
 - **保留 curl fallback**: 现有 libcurl + `strip_html_tags` 实现完整保留，作为 Python 不可用/超时/崩溃时的降级路径
 
 ## Capabilities
@@ -23,7 +23,7 @@
 
 - **2 新文件**: `scripts/fetch_worker.py`（Python worker）, `requirements.txt`（crawl4ai 依赖）
 - **修改**: `sidecar/src/web_fetch.cpp`（新增 subprocess 路径、SSRF 增强、curl fallback 保留）、`sidecar/CMakeLists.txt`（安装 scripts/ 目录、保留 curl 链接）
-- **修改**: `lib/main.dart`（`_buildResultSections` 读取 title）
+- **修改**: `lib/main`（`_buildResultSections` 读取 title）
 - **保留**: `web_fetch.cpp` 中现有的 curl + `strip_html_tags` 逻辑作为 fallback（curl fallback 时 `content` 为 tag-stripped 纯文本）
 - **sidecar C++ 测试**: `search_provider_test.cpp` 中的 `strip_html_tags` 和 curl 常量测试保留不删
 - **用户依赖**: 推荐 `python3 -m venv .venv && source .venv/bin/activate && pip install crawl4ai && crawl4ai-setup`（隔离安装，不影响系统 Python）

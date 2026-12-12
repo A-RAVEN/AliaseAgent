@@ -3,15 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Usage telemetry
-The C++ Sidecar SHALL parse usage from the SSE `message_start` and `message_delta` events on the Anthropic-format `/v1/messages` endpoint and surface the measured input/output token counts to Dart. Field names follow the Anthropic `/v1/messages` usage format: `input_tokens` (message_start) and `output_tokens` (message_delta); the exact DeepSeek field naming is **[UNVERIFIED]** and must be verified from official DeepSeek Anthropic-compat docs before finalizing, so the sidecar SHALL parse the usage block defensively (read whichever token-count field the endpoint returns). (`prompt_tokens`/`completion_tokens` are the DeepSeek chat/completions fields and do NOT apply to the `/v1/messages` endpoint.) The scenarios below use the Anthropic-format names `input_tokens`/`output_tokens` illustratively, subject to this [UNVERIFIED] note.
+The C++ Sidecar SHALL parse usage from the SSE `message_start` and `message_delta` events on the Anthropic-format `/v1/messages` endpoint and surface the measured input/output token counts to 旧核心. Field names follow the Anthropic `/v1/messages` usage format: `input_tokens` (message_start) and `output_tokens` (message_delta); the exact DeepSeek field naming is **[UNVERIFIED]** and must be verified from official DeepSeek Anthropic-compat docs before finalizing, so the sidecar SHALL parse the usage block defensively (read whichever token-count field the endpoint returns). (`prompt_tokens`/`completion_tokens` are the DeepSeek chat/completions fields and do NOT apply to the `/v1/messages` endpoint.) The scenarios below use the Anthropic-format names `input_tokens`/`output_tokens` illustratively, subject to this [UNVERIFIED] note.
 
 #### Scenario: Input usage surfaced
 - **WHEN** the SSE stream contains `message_start` with a usage block
-- **THEN** the sidecar parses and forwards the measured input token count (`input_tokens`) to Dart
+- **THEN** the sidecar parses and forwards the measured input token count (`input_tokens`) to 旧核心
 
 #### Scenario: Output usage surfaced
 - **WHEN** the SSE stream contains `message_delta` with a usage block
-- **THEN** the sidecar forwards the measured output token count (`output_tokens`) to Dart
+- **THEN** the sidecar forwards the measured output token count (`output_tokens`) to 旧核心
 
 ## MODIFIED Requirements
 
@@ -40,7 +40,7 @@ The C++ Sidecar SHALL conditionally include adaptive thinking configuration in t
 - **THEN** `"display":"summarized"` is always included to ensure visible thinking content on Opus 4.7+ models
 
 ### Requirement: Request-id targeted cancellation (was: cancel-before-start is a no-op)
-`cancel_request()` takes a request id, and `send_message` takes a caller-supplied `request_id` (the Dart bridge assigns a unique monotonically-increasing id per request before enqueueing). **Modified from the base contract** (which had a no-arg `cancel_request()` and a no-op "cancel before request start"): the sidecar SHALL keep a `cancel_request_id` state that `execute()` does NOT reset at request start; when `cancel_request(id)` is called, a request whose id matches SHALL be aborted whether it is already in-flight (observed via the XFERINFO callback) OR only enqueued/not-yet-started (checked at execute() start, before any network I/O), and SHALL deliver `on_done(-1, "cancelled")` in both cases. The `cancel_request_id` SHALL be cleared once that specific request resolves, so later requests that reuse the id are not spuriously cancelled. Other (non-matching-id) requests are unaffected.
+`cancel_request()` takes a request id, and `send_message` takes a caller-supplied `request_id` (the 旧核心 bridge assigns a unique monotonically-increasing id per request before enqueueing). **Modified from the base contract** (which had a no-arg `cancel_request()` and a no-op "cancel before request start"): the sidecar SHALL keep a `cancel_request_id` state that `execute()` does NOT reset at request start; when `cancel_request(id)` is called, a request whose id matches SHALL be aborted whether it is already in-flight (observed via the XFERINFO callback) OR only enqueued/not-yet-started (checked at execute() start, before any network I/O), and SHALL deliver `on_done(-1, "cancelled")` in both cases. The `cancel_request_id` SHALL be cleared once that specific request resolves, so later requests that reuse the id are not spuriously cancelled. Other (non-matching-id) requests are unaffected.
 
 #### Scenario: In-flight request-id cancel
 - **WHEN** `cancel_request(id)` is called while the request with that id is streaming

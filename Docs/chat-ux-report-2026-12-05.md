@@ -1,6 +1,6 @@
 # AliasAgent 单聊与群聊体验实测
 
-2026-12-05 · Windows · 无头 Edge，1440 × 900 · 仓库现有 Web 构建、真实 Dart 核心及 C++ sidecar · general 模板，deepseek/deepseek-flash
+2026-12-05 · Windows · 无头 Edge，1440 × 900 · 仓库现有 Web 构建、真实 原核心及 C++ sidecar · general 模板，deepseek/deepseek-flash
 
 **最值得先改的是首发失败后的恢复路径。** 在本次环境里，用户可以正常建会话，右上角也显示「已连接」，但一个浏览器工具配置问题就能让普通文字消息发不出去。越过这个阻塞后，单聊能记住上一轮，群成员也能接住前一位的发言。群聊里最容易打断操作的是从单聊带过来的 Enter 发送习惯。
 
@@ -38,12 +38,12 @@
 
 验收时，用一轮含两段进度文字和十次工具调用的对话：运行中应能读到两段原话，完成后不用滚过十张卡就能读到答复。点开能找到十次调用；收起、刷新和加载更早历史后，它们仍归在同一轮。用户正在展开读详情时，后续事件也应保留其展开状态与阅读位置。
 
-相关实现见 [Web 聊天渲染](../web/src/chat/render.ts)、[单张工具卡](../web/src/components/ToolCard.tsx) 和 [Codex 单聊历史写入](../lib/services/external/external_history_writer.dart)。[Web 聊天屏规范](../openspec/specs/web-chat-screen/spec.md) 的主要求写了逐调用单卡，场景又允许带计数的聚合卡；采纳此设计时应统一这两处口径。
+相关实现见 [Web 聊天渲染](../web/src/chat/render.ts)、[单张工具卡](../web/src/components/ToolCard.tsx) 和 [Codex 单聊历史写入](../lib/services/external/external_history_writer)。[Web 聊天屏规范](../openspec/specs/web-chat-screen/spec.md) 的主要求写了逐调用单卡，场景又允许带计数的聚合卡；采纳此设计时应统一这两处口径。
 
 ## 证据与范围
 
 [首次发送失败](tool-gui-evidence-2026-12-05/chat-template-error.png) · [单聊两轮](tool-gui-evidence-2026-12-05/chat-single.png) · [群聊点名、并行回复与停止提示](tool-gui-evidence-2026-12-05/chat-auto.png)
 
-通过浏览器页面的输入、按键、选择器和按钮完成操作。使用独立用户目录、数据库和端口。复测只调整了临时配置副本；四个工具在该环境中未注册的底层原因没有定位。这次覆盖一个 HTTP 模型、两个使用同模板的群成员和无群主模式。结论适用于上述 Web 聊天路径；原生 Flutter 界面、外部 Codex 成员和群主路由未在本轮测试中覆盖。
+通过浏览器页面的输入、按键、选择器和按钮完成操作。使用独立用户目录、数据库和端口。复测只调整了临时配置副本；四个工具在该环境中未注册的底层原因没有定位。这次覆盖一个 HTTP 模型、两个使用同模板的群成员和无群主模式。结论适用于上述 Web 聊天路径；原生 旧桌面界面、外部 Codex 成员和群主路由未在本轮测试中覆盖。
 
 后续已实跑真实 Codex 多工具单聊、浏览器操作和混合群交卷，发现同轮刚结束和重新打开时工具卡位置会互换。截图与逐项复现见[工具与 GUI 验收记录](tool-gui-audit-2026-12-05.md)。

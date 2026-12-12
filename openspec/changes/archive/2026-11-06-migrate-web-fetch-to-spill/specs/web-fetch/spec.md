@@ -32,7 +32,7 @@ The curl fallback path SHALL use `CURLOPT_MAXFILESIZE` (10MB) to reject response
 #### Scenario: 正文超预览阈值时交付 spill 引用而不是硬切
 
 - **WHEN** `web_fetch` 抓回的正文长度超过 `preview_chars × 2`（`spill.preview_chars`，默认 1000）
-- **THEN** 模型可见正文 SHALL 为"头 `preview_chars` 字符 + 省略说明（含省略字节数、总量、spill 引用与 `read_spill` 读回参数）+ 尾 `preview_chars` 字符"，末尾另带一行 spill 引用；SHALL NOT 出现"只保留前 N 个字符、不交代略去多少与如何取回"的形态（旧 Dart 侧 2000 字符硬切连同其三个点标记废除）
+- **THEN** 模型可见正文 SHALL 为"头 `preview_chars` 字符 + 省略说明（含省略字节数、总量、spill 引用与 `read_spill` 读回参数）+ 尾 `preview_chars` 字符"，末尾另带一行 spill 引用；SHALL NOT 出现"只保留前 N 个字符、不交代略去多少与如何取回"的形态（旧 业务进程侧 2000 字符硬切连同其三个点标记废除）
 
 #### Scenario: 通用截断的再取入口带网址
 
@@ -43,7 +43,7 @@ The curl fallback path SHALL use `CURLOPT_MAXFILESIZE` (10MB) to reject response
 
 ### Requirement: web_fetch 结果交付给模型的形态
 
-`web_fetch` 成功结果交付给模型的正文 SHALL 按以下形态拼装（Dart 侧后处理，替换旧的"前 2000 字符加三个点"）：
+`web_fetch` 成功结果交付给模型的正文 SHALL 按以下形态拼装（业务进程侧后处理，替换旧的"前 2000 字符加三个点"）：
 
 1. 第一行标题（页面 `<title>`，为空时用网址）、第二行网址；
 2. 正文为 C++ 侧 spill 形状后的内联文本：不超阈值时就是完整正文；超阈值时为头尾预览加省略说明；

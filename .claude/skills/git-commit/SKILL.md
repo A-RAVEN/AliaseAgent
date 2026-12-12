@@ -85,12 +85,12 @@ metadata:
 **示例 Commit Message**
 
 ```
-feat: Phase 4 FFI Bridge — Dart 侧函数签名与回调 marshaling
+feat: Phase 4 FFI Bridge — 业务进程侧函数签名与回调 marshaling
 
 - 新增 SidecarBridge 类：封装动态库加载、FFI 函数绑定
 - 定义 NativeCallable.listener 回调机制，保证跨线程安全
 - 新增 Checkpoint 4 验收测试，A/B/C/D 全部通过
-- 对齐 Dart typedef 与 C 头文件 send_message/set_workspace 签名
+- 对齐 旧核心 typedef 与 C 头文件 send_message/set_workspace 签名
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 Co-Authored-By: Happy <yesreply@happy.engineering>

@@ -1,6 +1,6 @@
 ## Why
 
-Current widget/integration tests verify the core message send→receive flow and session management, but skip three UI detail categories: (1) Markdown rendering (code blocks, bold, italic, inline code), (2) keyboard input behavior (Enter submit vs Shift+Enter newline), and (3) auto-scroll behavior. These are specified in `chat-ui/spec.md` but lack automated verification. Filling these gaps brings test coverage to completeness for the Dart-side UI layer.
+Current widget/integration tests verify the core message send→receive flow and session management, but skip three UI detail categories: (1) Markdown rendering (code blocks, bold, italic, inline code), (2) keyboard input behavior (Enter submit vs Shift+Enter newline), and (3) auto-scroll behavior. These are specified in `chat-ui/spec.md` but lack automated verification. Filling these gaps brings test coverage to completeness for the 旧核心-side UI layer.
 
 ## What Changes
 
@@ -21,7 +21,7 @@ Current widget/integration tests verify the core message send→receive flow and
 
 ## Impact
 
-- `test/widget/markdown_render_test.dart` — new file
-- `test/widget/keyboard_input_test.dart` — new file
-- `test/widget/auto_scroll_test.dart` — new file
+- `test/widget/markdown_render_test` — new file
+- `test/widget/keyboard_input_test` — new file
+- `test/widget/auto_scroll_test` — new file
 - No production code changes

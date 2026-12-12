@@ -271,7 +271,7 @@
 
 **失败隔离**：并行模式下成员轮硬失败 SHALL 只标记该成员 failed（`turn.failed` 带 memberId 与原因），MUST NOT 中止整链；其 `Error: …` 公开行 SHALL NOT 成为新刺激；其他在途成员不受影响、后续反应照常规划。全部参与者都失败（无可起跑、无在途、无任何成功）时链 SHALL 以 `failed` 收尾（可归因）。**部分失败必须可辨**：并行链收尾时若 steps 含 failed 成员，链终态仍为 `all_passed` / `round_cap`，但 `group.chain` 的 steps SHALL 带成员级失败记录（memberId + 原因），界面 SHALL 在链结束提示中点名失败成员（不静默吞掉，MUST NOT 让「有成员失败」与「全员成功」在界面上不可区分）。
 
-**共享工作区写排队**：同一**工作区**内，跨成员的**文件写工具**（`write_file` / `edit_file`）SHALL 经写锁串行（**锁键 = 规范化工作区路径**——组成员共享组工作区自然同键；成员经 `spawn_subagent` 派生的子 Agent 继承父工作区，同键被覆盖，MUST NOT 逃逸；读类工具不取锁、跨成员并行）；`run_command` MUST NOT 排队（已知限制，写入用户文档）。清单依据：`write_file` / `edit_file` 是既有有状态串行集合（`kSerialToolNames`）中可在 Dart 分发层安全串行化的文件写子集；`browser_*` 已按上下文句柄隔离（各成员独立浏览器会话），无需组级锁。
+**共享工作区写排队**：同一**工作区**内，跨成员的**文件写工具**（`write_file` / `edit_file`）SHALL 经写锁串行（**锁键 = 规范化工作区路径**——组成员共享组工作区自然同键；成员经 `spawn_subagent` 派生的子 Agent 继承父工作区，同键被覆盖，MUST NOT 逃逸；读类工具不取锁、跨成员并行）；`run_command` MUST NOT 排队（已知限制，写入用户文档）。清单依据：`write_file` / `edit_file` 是既有有状态串行集合（`kSerialToolNames`）中可在 旧核心 分发层安全串行化的文件写子集；`browser_*` 已按上下文句柄隔离（各成员独立浏览器会话），无需组级锁。
 
 #### Scenario: 慢成员不挡快成员
 

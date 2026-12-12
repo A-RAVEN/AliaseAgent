@@ -111,7 +111,7 @@ The line-number list SHALL itself be bounded: when it would exceed **8000 charac
 
 ### Requirement: Persisted hunks do not change the context estimate
 
-The stored `toolCallsJson` feeds two counters: the context estimator (`lib/services/context_estimator.dart`, characters ÷ 4 per message plus round overhead) and the occupancy readout's raw-span accumulation (`ContextBreakdown.fromTimeline`). Both SHALL exclude the `hunks` array and the oversized-omission marker, so a large edit cannot inflate the reported occupancy or trigger compaction early.
+The stored `toolCallsJson` feeds two counters: the context estimator (`lib/services/context_estimator`, characters ÷ 4 per message plus round overhead) and the occupancy readout's raw-span accumulation (`ContextBreakdown.fromTimeline`). Both SHALL exclude the `hunks` array and the oversized-omission marker, so a large edit cannot inflate the reported occupancy or trigger compaction early.
 
 #### Scenario: Estimation ignores hunks
 

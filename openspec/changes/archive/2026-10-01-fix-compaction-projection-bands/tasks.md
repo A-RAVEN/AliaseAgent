@@ -1,11 +1,11 @@
 ## 1. 先把判据写出来（在现在的代码上必然失败）
 
-- [x] 1.1 `test/integration/compaction_projection_test.dart` 新增**两条**用例（两种状态各一条），断言前先把现场打印出来（发出去的 messages 条数、两处标记各自在不在、每一段用的是哪一档的表示）：
+- [x] 1.1 `test/integration/compaction_projection_test` 新增**两条**用例（两种状态各一条），断言前先把现场打印出来（发出去的 messages 条数、两处标记各自在不在、每一段用的是哪一档的表示）：
   - **状态 A（2 级还不够远）**：已经有一条 2 级摘要，但它覆盖的跨度里还有一部分离末尾不到 `2T`（没整段落到最远档），而中距那一段本来有 1 级摘要。断言：投影里出现 **1 级标记**、**不出现 2 级标记**，并且**同一段内容只出现一次**（不许既有 1 级文本又有覆盖它的 2 级文本）。
   - **状态 B（2 级整段够远）**：2 级覆盖的跨度两端都落到最远档（都超过 `2T`），而它更近的那一段里另有 1 级摘要。断言：投影里**同时**出现 1 级标记与 2 级标记，且两处标记覆盖的 seq 区间**不重叠**。
-  **判据**：在**还没改** `compaction_plan.dart`、`main.dart` 的 `_loadClosedSegments` 与投影拼装的代码上跑这两条，**状态 A 必须失败**（现在的代码直接把 2 级发出去、把 1 级丢掉），把红的实际输出贴出来。这一条是本变更的红态，也是将来的守卫。
+  **判据**：在**还没改** `compaction_plan`、`main` 的 `_loadClosedSegments` 与投影拼装的代码上跑这两条，**状态 A 必须失败**（现在的代码直接把 2 级发出去、把 1 级丢掉），把红的实际输出贴出来。这一条是本变更的红态，也是将来的守卫。
 
-  **红态实测（改代码之前，`flutter test test/integration/compaction_projection_test.dart -r expanded`，16 过 2 红）**：
+  **红态实测（改代码之前，原版命令（见迁移前记录），16 过 2 红）**：
   ```
   [OBS] 状态A（2 级还不够远）: 发出去 41 条消息；1级标记=true 2级标记=true；
         摘要段=1..40,41..91；原文逐条出现的 seq 有 39 个（最小 92，最大 130）；
@@ -29,10 +29,10 @@
 
 ## 2. 加距离与档边界（纯函数）
 
-- [x] 2.1 `lib/services/compaction/compaction_plan.dart`：新增距离与档边界的唯一计算点 —— 距离按一段内容**最旧那条消息**算（它后面所有原文的估算 token 之和），边界是 `T` 与 `2T`（都从 `thresholdTokens` 推，不引入新的绝对 token 数）；并给出"一条摘要的整段是否已经够远"的判定（两端都超过 `2T` 才算）。
+- [x] 2.1 `lib/services/compaction/compaction_plan`：新增距离与档边界的唯一计算点 —— 距离按一段内容**最旧那条消息**算（它后面所有原文的估算 token 之和），边界是 `T` 与 `2T`（都从 `thresholdTokens` 推，不引入新的绝对 token 数）；并给出"一条摘要的整段是否已经够远"的判定（两端都超过 `2T` 才算）。
   **判据**：先写用例再实现。①单元用例：容量 20000 与 40000 下边界按比例翻倍（`20000×25%=5000`、外边界 `10000`；`40000` ⇒ `10000` / `20000`）；②单元用例：距离按最旧那条算（同一份历史、同一个容量下，断言某条 1 级落在哪一档，并与"按最新那条算"的结果对照，证明口径被写死了）。先跑一次把它们跑红（函数还不存在 ⇒ 编译不过，如实贴出来），再实现到绿。
 
-  **先跑红**（函数还不存在）：`flutter test test/unit/compaction_engine_test.dart` ⇒ `Error: Member not found: 'CompactionEngine.bandFloorTokens'`（8 条）、`'…distancesBySeq'`（1 条）、`'…substitutesWholeSpan'`（6 条），末尾 `Failed to load … Compilation failed`、`exit=1`。
+  **先跑红**（函数还不存在）：原版命令（见迁移前记录） ⇒ `Error: Member not found: 'CompactionEngine.bandFloorTokens'`（8 条）、`'…distancesBySeq'`（1 条）、`'…substitutesWholeSpan'`（6 条），末尾 `Failed to load … Compilation failed`、`exit=1`。
   **还有一次红是我自己算错的**（同一轮里）：函数写出来之后第一次跑，用例在"距离"那几条上红了 —— 我把 `seq1` 的距离手算成 1006，实际是 906（我把自己那条消息本身也算进去了）。打印出来的实际读数（`seq1=906 … seq11=0`）纠正了我的手算，改的是用例里的期望值，不是实现。这一条如实记在这里：当时那个红是**我的算错**，不是实现的错。
   **实现后转绿**：`00:00 +25: All tests passed!`，现场读数：
   ```
@@ -41,12 +41,12 @@
   ```
   **口径按规范原文落定**（实现时才定死，已同步进 design 的 D1/D2）：一段内容的档按它**最旧那条消息**算，所以 **1 级只要起点超过 `T` 就顶替**（`substitutesSpan` 对 1 级只看最旧端），**只有 2 级要求整段都超过 `2T`**（两端都查）。
   第一版实现把 1 级也做成"整段都要够远"，跑出来是：刚压出来的批次永远进不了投影，连 6.1"压出来的摘要必须真的进入发给模型的内容"也挂了。处理方式不是放宽那条判据，而是改我的口径 —— 规范原文写的是 `The distance of a segment SHALL be measured at its OLDEST covered message`，只有 2 级那条写的是 `its WHOLE covered span`。按规范改回后 6.1 自然转绿。
-- [x] 2.2 `lib/main.dart` 的 `_loadClosedSegments`：现在是"每个跨度取最粗的那条"（注释原文 `adopts it and subsumes the L1s`），被 2 级盖住的 1 级整条被跳过。改成**逐段按档选节点**：2 级的整段够远就用 2 级（它盖住的 1 级不选），不够远就用它覆盖范围内的 1 级（该 2 级不选）；选出来的节点之间仍然不重叠。
+- [x] 2.2 `lib/main` 的 `_loadClosedSegments`：现在是"每个跨度取最粗的那条"（注释原文 `adopts it and subsumes the L1s`），被 2 级盖住的 1 级整条被跳过。改成**逐段按档选节点**：2 级的整段够远就用 2 级（它盖住的 1 级不选），不够远就用它覆盖范围内的 1 级（该 2 级不选）；选出来的节点之间仍然不重叠。
   **判据**：加一条用例 —— 库里预置"2 级 [1,N] + 覆盖在其中的两条 1 级 + 更近的一段 1 级"，分两种距离状态各断言一次选出来的节点集合（状态 A 选 1 级、状态 B 选 2 级与更近那条 1 级）；贴输出。
 
   **判据怎么落的**：`_loadClosedSegments` 是私有方法，所以从**真实投影**上核（比断言中间集合更强：发出去的内容才是产物）。预置节点与两种距离状态就是 1.1 的状态 A / 状态 B 两条用例 —— 状态 A 摘要段=`1..15,16..40`（2 级不够远 ⇒ 选它盖住的两条 1 级），状态 B 摘要段=`1..26,31..60`（2 级够远 ⇒ 选 2 级 + 更近那条 1 级）。
   **实现时改了一处判断（记在这里，免得以后当成回归）**：一开始写成"不够远就一律不收"，结果把**1 级**也不收了 —— 而"1 级攒够阈值就合成 2 级"这条钉死的规则要靠这些 1 级的实测 token 参与累加，6.2 立刻变红（`L2节点数=0`、`summarizeTextCalls=0`，合成整个不发生了）。现在是：**2 级不够远就不收（改收它的 1 级）；1 级不够远也收**（它是这一段最细的摘要表示，还要参与合成累加），发摘要还是发原文交给投影那一趟按距离定。
-- [x] 2.3 `lib/main.dart` 的 `_resolveSummaries` 与投影拼装：按档选表示（≤`T` 原文、`T`–`2T` 1 级、>`2T` 2 级），并让拼装支持**摘要与原文按时间交错**（现在是把所有摘要拼成最前面一条消息、原文全排在后面）。
+- [x] 2.3 `lib/main` 的 `_resolveSummaries` 与投影拼装：按档选表示（≤`T` 原文、`T`–`2T` 1 级、>`2T` 2 级），并让拼装支持**摘要与原文按时间交错**（现在是把所有摘要拼成最前面一条消息、原文全排在后面）。
   **判据**：1.1 的两条用例都转绿（贴前后两次输出）；再补两条：①"同一段内容在投影里只出现一次"（按 seq 区间检查不重叠、且同一段不会两种表示都在）；②"投影里的消息按 seq 单调递增"（交错拼装不许打乱顺序）。
 
   **实测**：1.1 两条从红转绿，另加状态 C。现场读数：
@@ -73,14 +73,14 @@
   [OBS] 状态C（这一段一条摘要都没有）: 发出去 81 条消息；1级标记=true 2级标记=false；摘要段=41..91；原文逐条出现的 seq 有 79 个（最小 1，最大 130）；没有任何表示的 seq=[]；出现两次的 seq=[]
   ```
   seq 1..40 这一段按原文逐条发出去（`最小 1`）。**改之前它是丢的**：1.1 状态 B 的红态读数里写着 `没有任何表示的 seq=[27, 28, 29, 30]` —— 夹在两条摘要之间的那四条在投影里凭空消失；这条用例把那个既有缺陷一起守住了（把它改回旧写法就会红）。
-  既有那条"整批被判不可压缩就整段省略"（`_resolveOpenLevel1` 返回空 ⇒ 这一段什么都不发）**没有动**：`test/integration/compaction_projection_test.dart` 的 `⑪.3 split-if-invalid` 保持原断言（`hasMarker=false`，投影只剩当前用户消息），本次不算它的验收。
+  既有那条"整批被判不可压缩就整段省略"（`_resolveOpenLevel1` 返回空 ⇒ 这一段什么都不发）**没有动**：`test/integration/compaction_projection_test` 的 `⑪.3 split-if-invalid` 保持原断言（`hasMarker=false`，投影只剩当前用户消息），本次不算它的验收。
 
 ## 4. 改写两条既有断言（它们的旧口径与本次裁定冲突）
 
 > 依据：用户 2026-09-26 的裁定「不应该出现一级摘要和二级摘要有内容重复的情况。我指的是发送给 AI 的内容。」旧断言写的是"2 级一生成就把被它覆盖的 1 级顶掉、1 级不再出现"，与新口径冲突。这次改写是把断言对齐到新口径，**不是为了让代码通过而放宽**：新断言比旧的更严（多了"每段恰好一种表示、段落之间不许重叠"的检查）。
 
-- [x] 4.1 `integration_test/compact_quality_live_test.dart`：把那条 `expect(sentTexts.any((t) => t.contains(kSummaryMarker)), isFalse, reason: '④ 被合成掉的层级 1 摘要不该再单独出现在投影里')` 改成新口径的检查：①投影里**没有任何两段覆盖的 seq 区间重叠**（也就是同一段内容不会既以 1 级又以 2 级出现）；②2 级标记是否必须出现，取决于它覆盖的整段是否都已落到最远档 —— 够远才要求出现，不够远就不要求。同时核对它邻近那条硬要求"2 级必须出现"的断言，按同一口径改成条件断言。
-  **判据**：改完跑一次 `flutter test --tags live --run-skipped integration_test/compact_quality_live_test.dart -d windows`，贴输出与 `[VERDICT]` 行，并用 `read_image` 读它留下的截图。**若这次运行里 2 级还不够远，如实写"本用例只验证了不重复，没验证 2 级进投影"**，不许写成 2 级已验证。
+- [x] 4.1 `integration_test/compact_quality_live_test`：把那条 `expect(sentTexts.any((t) => t.contains(kSummaryMarker)), isFalse, reason: '④ 被合成掉的层级 1 摘要不该再单独出现在投影里')` 改成新口径的检查：①投影里**没有任何两段覆盖的 seq 区间重叠**（也就是同一段内容不会既以 1 级又以 2 级出现）；②2 级标记是否必须出现，取决于它覆盖的整段是否都已落到最远档 —— 够远才要求出现，不够远就不要求。同时核对它邻近那条硬要求"2 级必须出现"的断言，按同一口径改成条件断言。
+  **判据**：改完跑一次 原版命令（见迁移前记录），贴输出与 `[VERDICT]` 行，并用 `read_image` 读它留下的截图。**若这次运行里 2 级还不够远，如实写"本用例只验证了不重复，没验证 2 级进投影"**，不许写成 2 级已验证。
 
   **改法**：这一趟到底该不该发那条 2 级，由**产品代码**算（`CompactionEngine.spanIndices` + `substitutesSpan`，用真实历史 `preHistory` 的距离），不靠人眼看；然后分两支断言：
   - 够远 ⇒ 2 级标记必须在发出去的内容里，且库里那条 2 级的文本（开头 40 字）必须能在投影里找到；
@@ -97,13 +97,13 @@
   [OBS] ④ 真实上下文视图可用=true
   ```
   也就是说这次**真的验证到了"2 级进投影"**：那条 2 级最新端离末尾 6482，超过 2T=4330 ⇒ 必须出现（确实出现），而被它盖住的 3 条 1 级单独出现的次数是 0 ⇒ 同一段内容没有两种表示。截图 `test/live_visual/compact_quality_live.png` 用 `read_image` 看过：「真实上下文」那一屏里 `[0] user` 下依次是**一条 2 级块 + 两条 1 级块**，后面接逐字的原文消息 —— 三级同屏，且两条 1 级正是那条 2 级**没盖住**的那两条。
-  **没走到的分支如实记**：「2 级还不够远 ⇒ 必须不在」这一支这次没被 live 走到（这次它够远）。这一支由 `test/integration/compaction_projection_test.dart` 的状态 A 用例与单元用例守着（改回去就会红）；**第一次 live 跑（断言还没改完时）确实出现过"不够远"的真实几何**（2 级覆盖 seq 1..645，最新端距离 4311 < 2T=4330），但那次在更前面一条断言上先红了，没走到这一段 —— 所以那次不算验证过这一支。
+  **没走到的分支如实记**：「2 级还不够远 ⇒ 必须不在」这一支这次没被 live 走到（这次它够远）。这一支由 `test/integration/compaction_projection_test` 的状态 A 用例与单元用例守着（改回去就会红）；**第一次 live 跑（断言还没改完时）确实出现过"不够远"的真实几何**（2 级覆盖 seq 1..645，最新端距离 4311 < 2T=4330），但那次在更前面一条断言上先红了，没走到这一段 —— 所以那次不算验证过这一支。
   **顺带改掉一条旧断言（记在这里）**：同段 ④ 里那条 `expect(l2Nodes.first.coveredMaxSeq, greaterThanOrEqualTo(所有 1 级的最大 coveredMaxSeq))`（"覆盖范围要包住所有被它替换的层级 1"）**不是规则的要求** —— 规范写的是"从最旧累计实测 token、首次超过阈值就成组"，所以组里可以只有最旧的那几条。实测这次只成组了最旧 3 条（2222 > 2165）、第 4/5 条留在外面，旧断言因此误红。改成按规则**算出应有的范围再做精确相等**断言（`oldestL2.coveredMinSeq == 最旧 1 级的 coveredMinSeq` 且 `oldestL2.coveredMaxSeq == 累加首次超阈值那一条的 coveredMaxSeq`）—— 比原来的 `greaterThanOrEqualTo` 更严。
-- [x] 4.2 `test/integration/compaction_projection_test.dart`：把顺序不变式"发给模型的内容里，各段覆盖起点严格从旧到新递增"按新口径重写 —— 仍然要求选出来的段互不重叠、按 seq 递增；把断言文本改成这两条（"互不重叠"+"按 seq 递增"），并保留原来那条能失败的现场打印。
+- [x] 4.2 `test/integration/compaction_projection_test`：把顺序不变式"发给模型的内容里，各段覆盖起点严格从旧到新递增"按新口径重写 —— 仍然要求选出来的段互不重叠、按 seq 递增；把断言文本改成这两条（"互不重叠"+"按 seq 递增"），并保留原来那条能失败的现场打印。
   **判据**：贴出旧断言原文与新断言原文的对照，然后跑该文件到全绿并贴输出；再临时把 2.2 的"整段够远才用 2 级"改回旧行为，确认新断言会红（贴红）。
 
-  **旧断言原文**（`test/integration/compaction_projection_test.dart`，用例 `3.2/3.3/6.5 交错场景`）：
-  ```dart
+  **旧断言原文**（`test/integration/compaction_projection_test`，用例 `3.2/3.3/6.5 交错场景`）：
+  ```旧核心
   final startSeqInOrder = RegExp(r'seq (\d+)\.\.').allMatches(projected)
       .map((m) => int.parse(m.group(1)!)).toList();
   expect(startSeqInOrder.length, greaterThanOrEqualTo(2), reason: '前提：投影里确实有多段摘要，否则"顺序"无从谈起');
@@ -113,7 +113,7 @@
   }
   ```
   **新断言原文**：
-  ```dart
+  ```旧核心
   final spans = _summarySpansIn(projected);          // 每段的 (lo, hi)，不只是起点
   expect(spans.length, greaterThanOrEqualTo(2), reason: '前提：投影里确实有多段摘要，否则"顺序"无从谈起');
   for (var i = 1; i < spans.length; i++) {
@@ -132,17 +132,17 @@
 
   三处的**旧断言里那条真正的硬要求都没有被丢掉**：`3.4/6.4` 与 `6.2` 仍然断言"库里必须真的多出一条 level=2 的节点及其覆盖范围"（合成照做），`3.2/3.3/6.5` 仍然断言 `summarizeTextCalls == 1`（合成只发生一次）。改的只是"它这一趟进不进投影"这一句，并各自加了一条更严的检查。
   **该文件实测**：`00:03 +43: All tests passed!`（含 1.1 的状态 A/B 与 3.2 的状态 C）。反例构造（把"整段够远才用 2 级"改回旧的"最粗优先"）见任务 5.2。
-- [x] 4.3 逐条列出**不受影响**的既有断言并跑一遍证明没连坐：`test/integration/compaction_projection_test.dart` 里其余用例、`test/integration/cost_discipline_test.dart`、`test/integration/background_fold_test.dart`、`test/unit/compaction_engine_test.dart`（后者只测切批与阈值，不测投影选段）。
+- [x] 4.3 逐条列出**不受影响**的既有断言并跑一遍证明没连坐：`test/integration/compaction_projection_test` 里其余用例、`test/integration/cost_discipline_test`、`test/integration/background_fold_test`、`test/unit/compaction_engine_test`（后者只测切批与阈值，不测投影选段）。
   **判据**：这些文件全绿，贴输出。
 
-  **实测**：`flutter test test/integration/cost_discipline_test.dart test/integration/background_fold_test.dart test/integration/compaction_fixture_test.dart test/integration/summary_node_repository_test.dart test/integration/tool_result_elision_test.dart test/unit/seam_selector_test.dart test/widget/context_view_test.dart test/unit/context_estimator_test.dart test/unit/guard_anchors_test.dart test/unit/model_summary_provider_test.dart test/unit/agent_registry_test.dart` ⇒ `00:05 +45: All tests passed!`。
+  **实测**：原版命令（见迁移前记录） ⇒ `00:05 +45: All tests passed!`。
   范围比原计划**扩大**了：除了清单里的四个文件，还按"凡是碰到压缩/摘要节点的测试文件都跑一遍"把仓库里其余相关文件一并跑了（`compaction_fixture_test`、`summary_node_repository_test`、`tool_result_elision_test`、`seam_selector_test`、`context_view_test` 等），结果是没连坐。
-  **如实记一处与原计划的偏差**：原计划写"`compaction_projection_test.dart` 里其余用例不受影响"，实测**不受影响是不成立的** —— 其中三条旧断言（3.4/6.4、3.2/3.3/6.5、6.2）正好写的是旧口径，属于必须改写的那一类，已在 4.2 里一并改掉并留了对照。其余用例（R-A2-5d、before/after、guard anchors、consecutive role:user、under-budget、单条超阈值、合成被拒、coarsen、reject-bloated-L2、split-if-invalid、R1-5、6.1）逐条跑过，没有一条需要改。
+  **如实记一处与原计划的偏差**：原计划写"`compaction_projection_test` 里其余用例不受影响"，实测**不受影响是不成立的** —— 其中三条旧断言（3.4/6.4、3.2/3.3/6.5、6.2）正好写的是旧口径，属于必须改写的那一类，已在 4.2 里一并改掉并留了对照。其余用例（R-A2-5d、before/after、guard anchors、consecutive role:user、under-budget、单条超阈值、合成被拒、coarsen、reject-bloated-L2、split-if-invalid、R1-5、6.1）逐条跑过，没有一条需要改。
 
 ## 5. 验证
 
-- [x] 5.1 `test/unit/compaction_engine_test.dart` + `test/integration/compaction_projection_test.dart` 全绿，贴输出。
-  **实测**：`flutter test test/integration/compaction_projection_test.dart test/unit/compaction_engine_test.dart` ⇒ `00:03 +44: All tests passed!`（投影文件 19 条 + 单元文件 25 条；含本次新增的状态 A/B/C 与两条纯函数用例）。
+- [x] 5.1 `test/unit/compaction_engine_test` + `test/integration/compaction_projection_test` 全绿，贴输出。
+  **实测**：原版命令（见迁移前记录） ⇒ `00:03 +44: All tests passed!`（投影文件 19 条 + 单元文件 25 条；含本次新增的状态 A/B/C 与两条纯函数用例）。
 - [x] 5.2 反例构造（防假绿）：把 2.2 的"整段够远才用 2 级"临时改回"最粗优先"（即现在的行为），重跑 1.1 的状态 A ⇒ 必须**变红**；改回 ⇒ 必须变绿。两次输出都贴。
   **做法**：把 `substitutesSpan` 里那条"2 级要查最新端"的门槛临时改成只对 3 级生效（`level >= 3`），也就是让 2 级退回"只要起点够远就顶替"的旧行为。
   **红的实测**（`exit=1`，三条一起红）：
@@ -152,24 +152,24 @@
   00:03 +35 -3: … 投影分档 · 状态 C：某一段一条摘要都没有 ⇒ 照原文发，不许留下空档 [E]
   00:00 +24 -1: … 距离按「它后面还有多少原文」算；1 级看起点，2 级要整段都够远 [E]
   ```
-  摘要段退回 `1..40,41..91` —— 正是用户报的那个缺陷现场（2 级把 `1..40` 整段吞掉、被它盖住的两条 1 级一条都不在）。**改回**（删掉临时那行）⇒ `00:03 +44: All tests passed!`，且 `grep MUTATION lib/services/compaction/compaction_plan.dart` 无残留。
-- [x] 5.3 按 CLAUDE.md 的验证清单逐层跑并逐层贴输出（本变更只动 Dart，但下面几层照跑、结果如实记）：
-  1. `flutter analyze` —— 改动文件不得新增问题；
-  2. **先同步 DLL**（`powershell -NoProfile -File scripts\sync_sidecar_dll.ps1`）再跑**全量** `flutter test`（会开浏览器窗口，**由主循环自己跑，禁止派子 agent**）；
-  3. live：`flutter test --tags live --run-skipped integration_test/show_compaction_live_test.dart -d windows` —— 跑完用 `read_image` 读 `test/live_visual/show_compaction_live.png` 做视觉验收。**要看到界面上同时有原文、1 级摘要、2 级摘要**：这要求历史足够长，让某条 2 级的整段都落到最远档 —— 不够长就先补内容把距离推出去（在用例里说明补了多少），再看那一屏；只看 "All tests passed" 不算过；
+  摘要段退回 `1..40,41..91` —— 正是用户报的那个缺陷现场（2 级把 `1..40` 整段吞掉、被它盖住的两条 1 级一条都不在）。**改回**（删掉临时那行）⇒ `00:03 +44: All tests passed!`，且 `grep MUTATION lib/services/compaction/compaction_plan` 无残留。
+- [x] 5.3 按 CLAUDE.md 的验证清单逐层跑并逐层贴输出（本变更只动 旧核心，但下面几层照跑、结果如实记）：
+  1. 原版命令（见迁移前记录） —— 改动文件不得新增问题；
+  2. **先同步 DLL**（`powershell -NoProfile -File scripts\sync_sidecar_dll.ps1`）再跑**全量** 原版命令（见迁移前记录）（会开浏览器窗口，**由主循环自己跑，禁止派子 agent**）；
+  3. live：原版命令（见迁移前记录） —— 跑完用 `read_image` 读 `test/live_visual/show_compaction_live.png` 做视觉验收。**要看到界面上同时有原文、1 级摘要、2 级摘要**：这要求历史足够长，让某条 2 级的整段都落到最远档 —— 不够长就先补内容把距离推出去（在用例里说明补了多少），再看那一屏；只看 "All tests passed" 不算过；
   4. C++：`cmake --build sidecar/build/windows --config Debug` + `ctest --test-dir sidecar/build/windows -C Debug`（本变更不动 C++；已知那条联网搜索用例不稳，如实记录，不要用"不是我的代码"收口）；
   5. 冒烟：`test/smoke/run_all.sh`（Windows 上走 Git Bash 跑它，不要跑交互式的 `run.bat`）。
 
   **逐层结果（按上面的顺序，每层贴实际输出）**：
 
-  **第 1 层 `flutter analyze`**：`171 issues found. (ran in 5.5s)`（改动前那次是 173 条，其中两条是我新写的测试里被 lint 指出的，已顺手改掉）。
-  **我改过的文件里没有新增任何问题**：`lib/main.dart` 只有一条既有的 `unused_local_variable`（`nsCount`，改动前那次就在，只是行号被我的新增内容顶下去了 2683 → 2709）；`test/unit/compaction_engine_test.dart` 的两条（第 80、329 行）也都是既有代码里的，不是我这次加的部分。
-  **errors 有 9 条，全部在 `test/checkpoint_4_verify.dart` / `test/checkpoint_5_verify.dart`**（`NativeCallable` 类型不匹配），这两个文件本次一个字都没动；改代码之前那次 `flutter analyze` 里它们就已经在（同样的 9 条、同样的位置）—— 如实记在这里，不说成"与本次改动无关"就完事：它们是既有问题，本次没有去碰。
-  **第 2 层 DLL + 全量 `flutter test`**：先 `powershell -NoProfile -File scripts\sync_sidecar_dll.ps1` ⇒ `SYNCED: build\windows\x64\runner\Debug\sidecar.dll -> E:\Projects\AliasAgent\sidecar.dll（built 2026/9/26 22:19:48）`；再 `flutter test` ⇒ `00:27 +257: All tests passed!`（257 条，含 `test/integration/browser_worker_test.dart` 那条会开可见浏览器窗口的用例）。
-  **加完 7.1 / 7.2 两条用例之后重跑**：第一次 `+247 -2`，红的两条都在 `test/integration/browser_worker_test.dart`，失败形态是 `TimeoutException after 0:00:30.000000: Test timed out after 30 seconds`（那个探针自己冷启动 Edge 的上限是 25 秒）。**查证过程**：①该文件单独跑 ⇒ `00:10 +12: All tests passed!`；②紧接着再跑一次全量 ⇒ `00:18 +259: All tests passed!`（259 = 257 + 新增的 2 条）。该文件本次一个字都没动（`git status` 里没有它）。判定：**全量并发下 Edge 冷启动超时造成的抖动**，不是本次改动引起 —— 如实记这一条，包括第一次那两条红。
+  **第 1 层 原版命令（见迁移前记录）**：`171 issues found. (ran in 5.5s)`（改动前那次是 173 条，其中两条是我新写的测试里被 lint 指出的，已顺手改掉）。
+  **我改过的文件里没有新增任何问题**：`lib/main` 只有一条既有的 `unused_local_variable`（`nsCount`，改动前那次就在，只是行号被我的新增内容顶下去了 2683 → 2709）；`test/unit/compaction_engine_test` 的两条（第 80、329 行）也都是既有代码里的，不是我这次加的部分。
+  **errors 有 9 条，全部在 `test/checkpoint_4_verify` / `test/checkpoint_5_verify`**（`NativeCallable` 类型不匹配），这两个文件本次一个字都没动；改代码之前那次 原版命令（见迁移前记录） 里它们就已经在（同样的 9 条、同样的位置）—— 如实记在这里，不说成"与本次改动无关"就完事：它们是既有问题，本次没有去碰。
+  **第 2 层 DLL + 全量 原版命令（见迁移前记录）**：先 `powershell -NoProfile -File scripts\sync_sidecar_dll.ps1` ⇒ `SYNCED: build\windows\x64\runner\Debug\sidecar.dll -> E:\Projects\AliasAgent\sidecar.dll（built 2026/9/26 22:19:48）`；再 原版命令（见迁移前记录） ⇒ `00:27 +257: All tests passed!`（257 条，含 `test/integration/browser_worker_test` 那条会开可见浏览器窗口的用例）。
+  **加完 7.1 / 7.2 两条用例之后重跑**：第一次 `+247 -2`，红的两条都在 `test/integration/browser_worker_test`，失败形态是 `TimeoutException after 0:00:30.000000: Test timed out after 30 seconds`（那个探针自己冷启动 Edge 的上限是 25 秒）。**查证过程**：①该文件单独跑 ⇒ `00:10 +12: All tests passed!`；②紧接着再跑一次全量 ⇒ `00:18 +259: All tests passed!`（259 = 257 + 新增的 2 条）。该文件本次一个字都没动（`git status` 里没有它）。判定：**全量并发下 Edge 冷启动超时造成的抖动**，不是本次改动引起 —— 如实记这一条，包括第一次那两条红。
   **第 3 层 live + 视觉验收**：**两个用例都跑了**。
-  ① `integration_test/compact_quality_live_test.dart` —— `01:17 +1: All tests passed!`，读数与截图见任务 4.1；那一屏里 `[0] user` 下就是**一条 2 级块 + 两条 1 级块 + 逐字原文**。
-  ② `integration_test/show_compaction_live_test.dart`（展示用那个）—— 跑通并存下截图 `test/live_visual/show_compaction_live.png`（79312 字节，`read_image` 看过：2 级块的正文展开着，里面还带着那条随机口令）。实测读数：
+  ① `integration_test/compact_quality_live_test` —— `01:17 +1: All tests passed!`，读数与截图见任务 4.1；那一屏里 `[0] user` 下就是**一条 2 级块 + 两条 1 级块 + 逐字原文**。
+  ② `integration_test/show_compaction_live_test`（展示用那个）—— 跑通并存下截图 `test/live_visual/show_compaction_live.png`（79312 字节，`read_image` 看过：2 级块的正文展开着，里面还带着那条随机口令）。实测读数：
   ```
   [OBS] 模型上下文总量=5200 阈值=1300（= 总量的 25%）原始内容总量=13002
   [OBS] 摘要 level=1 覆盖=[1,93] token=467 …（共 9 条 1 级，覆盖 seq 1..873）
@@ -197,7 +197,7 @@
   Total: 2 passed, 3 failed
   ```
   **这三步失败不是这次改动造成的，而且有对照**：`test/smoke/output/run.log` 是**追加**写的，里面同时留着改动之前那次（2026-09-20）和这一次的记录，逐项对得上：
-  - Analyze：两次的告警清单是同一批 —— `main.dart` 的 `nsCount`（HEAD 里就有这个变量，`git show HEAD:lib/main.dart` 能核到）、`sidecar_bridge.dart` 的 8 条未用字段与 1 条未用栈变量；**本次改动的代码一条告警都没有**（`lib/main.dart` 里新增的那部分、`compaction_plan.dart` 全部干干净净）。
+  - Analyze：两次的告警清单是同一批 —— `main` 的 `nsCount`（HEAD 里就有这个变量，`git show HEAD:lib/main` 能核到）、`sidecar_bridge` 的 8 条未用字段与 1 条未用栈变量；**本次改动的代码一条告警都没有**（`lib/main` 里新增的那部分、`compaction_plan` 全部干干净净）。
   - Checkpoints：两次都是 `Checkpoint Results: 4 passed, 3 failed`、`3 script(s) failed`。
   - Visual Regression：两次失败的是同三条用例（`capture error state`、`capture message flow`、`capture tool call`，都是 `+1 -3`），通过的也是同一条。
   **本变更动的是压缩投影，跟这三条截图用例的界面状态无关；`Launch & Verify` 这一步是 PASS**（应用能起来）。如实记：**冒烟这一层本次没有全绿，失败的是这三步，且与改动前完全同型**。
@@ -231,9 +231,9 @@
 
   | 规范里那句 SHALL | 对应场景 | 落在哪条任务 / 怎么实现的 | 能核的判据 |
   |---|---|---|---|
-  | 按层级压缩：近原文、中距按段摘要、最远摘要之摘要 | `Recent verbatim`、`Summary of summaries` | 未改（`buildTree` 的两级折卷照旧） | 既有用例全绿（`compaction_projection_test.dart`、`compaction_engine_test.dart`） |
+  | 按层级压缩：近原文、中距按段摘要、最远摘要之摘要 | `Recent verbatim`、`Summary of summaries` | 未改（`buildTree` 的两级折卷照旧） | 既有用例全绿（`compaction_projection_test`、`compaction_engine_test`） |
   | 梯度是 history + config 的纯函数；已闭合的分割是固定输入 | （规范既有条文） | 2.1 `distancesFromNewest`（只看原文估算，不看摘要实测大小）；2.2 只改"选哪些已落盘节点"，不改分割 | 单元用例的距离读数；状态 A/B 的跨度断言 |
-  | 梯度只由同一个阈值 `T` 推、只按 token；折卷在累计超过 `T` 时立刻发生；不许有条数门槛 | `Recent verbatim` | 未改（`thresholdTokens` 是唯一计算点） | `test/unit/compaction_engine_test.dart` 的阈值与切批用例；6.1/6.2 |
+  | 梯度只由同一个阈值 `T` 推、只按 token；折卷在累计超过 `T` 时立刻发生；不许有条数门槛 | `Recent verbatim` | 未改（`thresholdTokens` 是唯一计算点） | `test/unit/compaction_engine_test` 的阈值与切批用例；6.1/6.2 |
   | 投影按离最新的距离分档，每个档边界都是同一个 `T` 的倍数 | （由下面几条场景合并覆盖） | 2.1 `bandFloorTokens(level, t)` ⇒ `T` 与 `2T`，没有写死的绝对数 | 单元用例：容量 20000 ⇒ 5000 / 10000；40000 ⇒ 10000 / 20000 |
   | 距离按一段**最旧那条消息**算（比它更新的所有原文估算之和），绝不用摘要的实测大小 | （同上） | 2.1 `distancesFromNewest` + `spanIndices` | 单元用例的距离读数（seq1=906 … seq11=0） |
   | 距离 ≤ `T` 发原文、`T`–`2T` 发 1 级、超过 `2T` 发 2 级 | `Recent verbatim` | 2.2/2.3 的按档选表示 | 状态 A（1 级）/ 状态 B（2 级）/ 状态 C（原文） |
@@ -263,7 +263,7 @@
 > 这三条是"工件里所有任务都勾完之后"才承认的缺口 —— 写在最后是因为没有别的任务依赖它们；但**归档之前必须做完**。写法沿用前面的规矩：先给出能失败的判据，再改代码。
 
 - [x] 7.1 **投影里"摘要段与原文段交错"时，工具轮不许被拆**：这次把投影从"所有摘要拼成一条前缀消息"改成"按时间交错"，而工具轮（带 tool_calls 的 assistant + 它合成出来的 tool_result）必须成对出现、`tool_use` 与 `tool_result` 一一对应 —— 这条不变量目前**只是论证过**（说段边界落在安全切点上），没有用例。
-  **判据**：在 `test/integration/compaction_projection_test.dart` 加一条用例：历史里放一个完整的工具轮，并让投影形成"摘要段 | 原文段 | 摘要段"的交错；断言发出去的 JSON 里每个 `tool_use` 的 id 恰好有一个对应的 `tool_result`、顺序紧跟、且没有相邻的两条 role:user。先跑一次贴输出；**再用变异证明它会红**（把交错拼装改成按消息逐条切，让它把工具轮切开），贴红。
+  **判据**：在 `test/integration/compaction_projection_test` 加一条用例：历史里放一个完整的工具轮，并让投影形成"摘要段 | 原文段 | 摘要段"的交错；断言发出去的 JSON 里每个 `tool_use` 的 id 恰好有一个对应的 `tool_result`、顺序紧跟、且没有相邻的两条 role:user。先跑一次贴输出；**再用变异证明它会红**（把交错拼装改成按消息逐条切，让它把工具轮切开），贴红。
 
   **已落地**：新增用例 `7.1 投影里摘要段与原文段交错时，工具轮不会被拆`。几何沿用状态 C（库里只有一条不够远的 2 级 [1..40]）⇒ 投影是三段交错的 `[原文 1..40][摘要 41..91][原文 92..130]`；工具轮放在第一段原文里：seq2 是发起调用的 assistant（内容为空、带 tool_use），seq3 是这一轮结束时把同一批 tool_calls 重带一遍的 assistant（生产里两条都真实存在）。
   **先跑（绿）**：
@@ -309,7 +309,7 @@
   **仍然未测的**（如实写进 `design.md` 了）：只有两次真模型读数，"最远档会不会随历史继续变长而继续变大"没有量到。
 - [x] 7.4 **已经被压过的原文不会再进折卷；库里同等级的摘要跨度互不重叠**（2026-09-30 用户当面问的两个不变量，补成常驻守卫）。
   **为什么补**：用户问"同等级摘要覆盖的段落会不会重叠""会不会对压缩过的原文再做压缩"。当时的答案是"不会"，靠的是三处构造（尾部从"所有已落盘节点覆盖到的最远 seq"之后开始；2 级只从相邻的一串 1 级合成；载入/投影那一侧再贪心去重），并且我只在展示用例那次运行的库上**手工查过一遍**（9 条 1 级 `1..93…776..873`，同级重叠 0 对）。手工查不算守卫，所以把这两条钉成用例。
-  **判据**：`test/integration/compaction_projection_test.dart` 新增用例 `7.4`：库里预置两条 1 级（`1..4`、`5..8`），这一趟的可折尾部必须从 seq 9 起；断言 ①摘要器**实际收到的每一批**都不碰这两段（用真实调用记录，不是从计划里推的）；②同趟各批互不重叠；③库里新落的 1 级不碰已有 1 级；④库里同级摘要（1 级之间、2 级之间）两两不重叠。先跑一次贴输出，再用变异证明会红。
+  **判据**：`test/integration/compaction_projection_test` 新增用例 `7.4`：库里预置两条 1 级（`1..4`、`5..8`），这一趟的可折尾部必须从 seq 9 起；断言 ①摘要器**实际收到的每一批**都不碰这两段（用真实调用记录，不是从计划里推的）；②同趟各批互不重叠；③库里新落的 1 级不碰已有 1 级；④库里同级摘要（1 级之间、2 级之间）两两不重叠。先跑一次贴输出，再用变异证明会红。
   **先跑（绿）**：
   ```
   [OBS] 7.4 摘要器收到的批次=9..19；库里新落的 1 级=9..19（另有预置的 1..4、5..8）；库里的 2 级=；

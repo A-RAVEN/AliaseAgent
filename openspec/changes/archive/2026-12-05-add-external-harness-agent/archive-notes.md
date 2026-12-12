@@ -5,7 +5,7 @@
 ## 前置关系
 
 - 本 change **无前置 change**。
-- 与 `add-background-command-jobs` 只参考了进程管理模式（懒启动、显式终止、完成等待、可观察状态），**不依赖**它先落地；外部进程全在 Dart 侧用 `dart:io` 管理，不改 C++ 异步 subprocess / job 登记处。
+- 与 `add-background-command-jobs` 只参考了进程管理模式（懒启动、显式终止、完成等待、可观察状态），**不依赖**它先落地；外部进程全在 业务进程侧用 `旧核心:io` 管理，不改 C++ 异步 subprocess / job 登记处。
 - 与 `add-agent-mcp-registration` **无交集**（那个是「我们当 MCP client 接外部工具」，本 change 是「我们当 MCP server 给外部 harness 提供 `group_react`」）。
 
 ## 归档时必须做的事

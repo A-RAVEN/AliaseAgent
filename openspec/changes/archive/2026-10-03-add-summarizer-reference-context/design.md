@@ -5,11 +5,11 @@
 - 一级摘要的输入只有本批消息：`ModelSummaryProvider.summarize` 把 `folded` 逐条渲染成 `role: 文本`，末尾追加常量 `kSummarizeInstruction`，system 是一句通用的"你是 AliasAgent 的对话摘要器"。**它看不到任何更早的内容。**
 - 二级合一的输入是它这次要合并的那几条一级摘要（`summarizeText(text: …join('\n\n'))`）——它本来就"看得到前文"。**但 `summarize` 有两个调用点**：折叠路径 `_resolveOpenLevel1`，以及二级保底路径里的 `_l1SummaryText`（它的产物正是二级要合并的输入）。本变更只给前者传参考。
 - 摘要调用的返回里**两个数都有**：`onDone(code, err, stop, inTok, outTok)`，但两个方法只接 `outTok`（作为摘要的实测大小），`inTok` 丢掉；`SummaryResult` 也只有 `text` + `tokens`（输出大小）。
-- 摘要的输出长度**由模型/接口默认值决定，本项目不设上限**：sidecar 的摘要分支不带 `max_tokens`（源码注释写着 "The request now carries no max_tokens at all, so the model/endpoint default applies"），主规范场景 `Summary output length is model-governed` 写着 "its output length is not capped by a compaction-design constant"，`TODO.md` 顶部也把写死的 `max_tokens 1024` 记为已删。**代码里仍留着四处过期注释**说"上限 1024"（`model_summary_provider.dart` 三处、`summary_provider.dart` 一处），本变更顺手改对（否则下一个人会照抄）。另有一处同名注释在 `seam_selector.dart`，那是本变更之外的文件，另立任务处理，不在本变更里改。
+- 摘要的输出长度**由模型/接口默认值决定，本项目不设上限**：sidecar 的摘要分支不带 `max_tokens`（源码注释写着 "The request now carries no max_tokens at all, so the model/endpoint default applies"），主规范场景 `Summary output length is model-governed` 写着 "its output length is not capped by a compaction-design constant"，`TODO.md` 顶部也把写死的 `max_tokens 1024` 记为已删。**代码里仍留着四处过期注释**说"上限 1024"（`model_summary_provider` 三处、`summary_provider` 一处），本变更顺手改对（否则下一个人会照抄）。另有一处同名注释在 `seam_selector`，那是本变更之外的文件，另立任务处理，不在本变更里改。
 - 输出大小是**判断摘要是否合格**的唯一量：一级"必须比它替换掉的原文小"、二级"必须比它替换掉的那几条一级小"，都靠它；一级不合格时走"折半重压"（同一批会被拆成两半、多花一次调用）。
 - 已有相关设施：`GuardAnchors`（用户钉死的要求，每轮重新注入主模型，从不折叠）解决的是"别丢硬约束"，与"让摘要器读懂前文"是两件事，不能互相替代。
 - 摘要出现在投影里的形态是固定的：一级 `## 更早上下文(压缩xN,非用户发言)`、二级 `## 更早上下文(压缩xN,层级2,非用户发言)`，本变更一个字都不动。
-- 假替身侧：`FakeSummaryProvider` 现在只记 `lastFolded`，**不记它收到的参考**；`ModelSummaryProvider` 有现成的 provider 级用例写法（`test/unit/model_summary_provider_test.dart` 用 `FakeSidecar`），它能直接给 `inputTokens`，也能读回 `lastSystemPrompt` / `lastMessagesJson`。
+- 假替身侧：`FakeSummaryProvider` 现在只记 `lastFolded`，**不记它收到的参考**；`ModelSummaryProvider` 有现成的 provider 级用例写法（`test/unit/model_summary_provider_test` 用 `FakeSidecar`），它能直接给 `inputTokens`，也能读回 `lastSystemPrompt` / `lastMessagesJson`。
 
 **约束**：
 
@@ -70,7 +70,7 @@ user   : <原有 kSummarizeInstruction>
 ### D3 输入 token 只进观测通道，落点在 provider 内部
 
 - `SummaryResult` 增加输入 token 字段；`ModelSummaryProvider.summarize` 与 `summarizeText` 各自把 `inTok` 接住，并各自打一行 `[OBS] summary in=…/out=…`（用 `debugPrint`，测试侧有现成的捕获写法）。
-- **落点为什么放在这两个方法里**：`main.dart` 里有四个调用点（一级折叠、二级保底路径、2-pass 合一、收拢循环），放在 provider 内部一处覆盖四个，漏打不了；也天然满足"不进模型可见内容"。
+- **落点为什么放在这两个方法里**：`main` 里有四个调用点（一级折叠、二级保底路径、2-pass 合一、收拢循环），放在 provider 内部一处覆盖四个，漏打不了；也天然满足"不进模型可见内容"。
 - **为什么不落库**：`summary_nodes` 只有一列 `token_cost`（存输出大小），要加列就得改建表语句、模型、仓库和四处 `materialize` 调用点，还要定"库里已有的旧行怎么算"。本变更只需要回答"这一次多花了多少"。
 - **何时可以重新考虑落库**：真要按会话统计压缩总开销、或按开销做告警时，再加列并写迁移。
 
@@ -82,7 +82,7 @@ user   : <原有 kSummarizeInstruction>
 4. 没有参考时与今天逐字相同：provider 级用例断言 `lastSystemPrompt` 等于今天那串原文、消息条数与内容与今天一致（硬编码断言，不靠手抄 stdout）。
 5. 提示词里确实有禁令句：断言有参考时的 `lastSystemPrompt` 同时含今天那两句与禁令句。
 
-摘要文本本身（有没有复述、指代有没有解开）**只由 live 跑完后人工看一次**并如实记录，不作通过/失败判据。**如实说明**：既有的 `integration_test/compact_quality_live_test.dart` 自带一条"摘要必须保住再执行钥匙"的判据，它判的是摘要文本、会在质量崩掉时红 —— 那是**改动前就有的既有判据**，不是本次新增，也不因本次裁定而取消。
+摘要文本本身（有没有复述、指代有没有解开）**只由 live 跑完后人工看一次**并如实记录，不作通过/失败判据。**如实说明**：既有的 `integration_test/compact_quality_live_test` 自带一条"摘要必须保住再执行钥匙"的判据，它判的是摘要文本、会在质量崩掉时红 —— 那是**改动前就有的既有判据**，不是本次新增，也不因本次裁定而取消。
 
 ### D5 没有参考时与今天一字不差
 
@@ -100,11 +100,11 @@ user   : <原有 kSummarizeInstruction>
 ## Migration Plan
 
 1. 先加读数（D3）：`SummaryResult` 带输入 token、两个方法接住并打观测行；provider 级用例确认两次调用都读得到。这一步不改变任何请求内容。
-2. 把五处"上限 1024"的过时注释改对（`model_summary_provider.dart` 三处、`summary_provider.dart` 一处、`seam_selector.dart` 一处）。
+2. 把五处"上限 1024"的过时注释改对（`model_summary_provider` 三处、`summary_provider` 一处、`seam_selector` 一处）。
 3. 再加参考块（D1 + D2）：先写"取候选 + 过滤 + 按覆盖范围去重"的纯函数，再把它接进 `_resolveSummariesInner` / `_resolveOpenLevel1`，最后改提示词布局（有参考 / 无参考两条路径）。
 4. 集成与 provider 级用例把 D4 的五条判据补齐。
-5. 验证：`flutter analyze`、全量 `flutter test`（先同步 DLL）、live（跑完用 `read_image` 读图 + 人工看摘要质量并如实记录）、整套冒烟（失败项与改动前一致、不得新增）。
-6. 回滚：还原 `model_summary_provider.dart`、`summary_provider.dart` 与 `main.dart` 三处即回到今天的行为（无参考路径与今天逐字相同，D5）。
+5. 验证：原版命令（见迁移前记录）、全量 原版命令（见迁移前记录）（先同步 DLL）、live（跑完用 `read_image` 读图 + 人工看摘要质量并如实记录）、整套冒烟（失败项与改动前一致、不得新增）。
+6. 回滚：还原 `model_summary_provider`、`summary_provider` 与 `main` 三处即回到今天的行为（无参考路径与今天逐字相同，D5）。
 
 ## Open Questions
 

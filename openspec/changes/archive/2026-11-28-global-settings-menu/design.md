@@ -4,7 +4,7 @@ web 客户端的管理入口目前长在**单聊聊天屏的头部**：`ChatScre
 
 左栏是常驻的：`ChatShell` 的 `sidebarFooter` 槽当前只放用户头像块（`UserAvatarBlock`），它不随单聊 / 群聊切换，也不随 `panel` 打开而消失（`overlay` 在 `<main>` 内，`sidebarFooter` 在 `<aside>` 内）。用户要求照 DSH 的做法，在**左栏底部**加一个全局设置按钮，点开向上浮出一张圆角菜单，每项「图标 + 文字」，菜单里**恰好两项**：Provider 配置、模板配置；不要用户资料 / 关于 / 反馈 / 登录等任何其它项。管理页复用现有实现，不新写管理屏。用户已明令「我说了要哪些就是哪些，不要自己加料」，本设计把「恰好两项」当硬约束。
 
-现有约束：组件样式必须取自 `web/src/tokens.ts` 与 `index.css` 的 `@theme`（裸 hex / Tailwind 任意值会被 `src/tokens.test.ts` 抓红）；图标只用既有 `lucide-react`；用户文档与它的守卫测试（`test/unit/web_management_docs_test.dart`、`test/unit/web_core_docs_test.dart`）当前把「管理入口在单聊顶栏」当布局锚点，入口搬家后必须同 change 改口径；界面交互的验收层是 puppeteer e2e（`web/e2e/`，真实 `web/dist` + 假核心）。
+现有约束：组件样式必须取自 `web/src/tokens.ts` 与 `index.css` 的 `@theme`（裸 hex / Tailwind 任意值会被 `src/tokens.test.ts` 抓红）；图标只用既有 `lucide-react`；用户文档与它的守卫测试（`test/unit/web_management_docs_test`、`test/unit/web_core_docs_test`）当前把「管理入口在单聊顶栏」当布局锚点，入口搬家后必须同 change 改口径；界面交互的验收层是 puppeteer e2e（`web/e2e/`，真实 `web/dist` + 假核心）。
 
 ## Goals / Non-Goals
 
@@ -21,7 +21,7 @@ web 客户端的管理入口目前长在**单聊聊天屏的头部**：`ChatScre
 - 不新建管理屏、不改 `ProvidersPage` / `TemplatesPage` 的内部行为，也不新增管理 RPC / 配置键 / 数据库结构。
 - 不加第三项或任何其它菜单项（用户资料 / 关于 / 反馈 / 登录一律不做）。
 - 不改管理面板「只覆盖主区」、点会话 / 新建 / 删除当前会话时关闭面板等既有语义。
-- 不改 Flutter 桌面端的侧栏入口（那是 Flutter 界面，不属本 change）。
+- 不改 旧桌面端的侧栏入口（那是 旧桌面界面，不属本 change）。
 - 不引入新设计令牌、新图标库或新的可配参数；不发明任何上下限 / 超时数字。
 - 不改 `web/test/harness` 的职责边界（它是聊天屏布局挂架，不负责管理入口；菜单由真实 App 的 e2e 覆盖）。
 
@@ -69,12 +69,12 @@ web 客户端的管理入口目前长在**单聊聊天屏的头部**：`ChatScre
 
 - **真实 App e2e（`web/e2e/group.mjs`，puppeteer headless Edge + 假核心）**：新增一条「全局设置菜单」用例，覆盖——①按钮在 `session-sidebar` 内、在 `user-avatar-block` 上方；②点开菜单后 `role="menuitem"` 恰好 2 项、标签逐字、每项含 `<svg>` 图标；③菜单几何向上（`menuRect.bottom <= buttonRect.top + 1`）且在左栏宽度内；④点「Provider 配置」打开 `providers-page`、菜单消失，关闭后回到原会话（标题不变、消息条数不变）；⑤切到群视图后按钮仍在，点「模板配置」打开 `templates-page`（本 change 的核心修复），关闭后群视图仍在、时间线行数不变；⑥`Escape` 与点菜单外都能关，`Escape` 后焦点回按钮；连点两次按钮是开 → 关；⑦页面不存在 `open-providers` / `open-templates` 与「关于 / 反馈 / 登录」类菜单项；⑧`SETTINGS_SHOT` / `SETTINGS_SHOT_GROUP` 两个环境变量分别截「单聊菜单打开」「群聊菜单打开」的图。同时把该文件现有 4 处 `open-providers` 点击改走一个小 helper（`openProvidersPage`：点设置按钮 → 点 Provider 配置），否则撤掉旧按钮后既有用例必红。
 - **回归**：`cd web && npm test`（`tokens.test.ts` 自动扫到新组件，裸 hex / 任意间距会红）；`npm run build:harness && node e2e/layout.mjs`（挂架不变，验证没有碰坏聊天屏布局）。
-- **Dart 文档守卫（`test/unit/`）**：`web_management_docs_test.dart` 的布局锚点与 `web_core_docs_test.dart` 的布局锚点要跟着文档从「管理入口在单聊顶栏」改成新口径；`flutter test test/unit/web_management_docs_test.dart test/unit/web_core_docs_test.dart` 见绿。**不改其它断言、不放宽判据**。
-- **不适用层**：`test/widget` / `test/integration` / `sidecar/test` / `integration_test --tags live`（不改 Flutter 控件、不改 RPC、不改 C++、不改模型装配）。`web/test/harness` 不加菜单：它只承载聊天屏布局用例，菜单由真实 App 的 e2e 覆盖。
+- **旧核心 文档守卫（`test/unit/`）**：`web_management_docs_test` 的布局锚点与 `web_core_docs_test` 的布局锚点要跟着文档从「管理入口在单聊顶栏」改成新口径；原版命令（见迁移前记录） 见绿。**不改其它断言、不放宽判据**。
+- **不适用层**：`test/widget` / `test/integration` / `sidecar/test` / `integration_test --tags live`（不改 旧界面框架 控件、不改 RPC、不改 C++、不改模型装配）。`web/test/harness` 不加菜单：它只承载聊天屏布局用例，菜单由真实 App 的 e2e 覆盖。
 
 ### D10 文档同步
 
-`Docs/user-guide/web-management.md` 与 `Docs/user-guide/web-core-shim.md` 里所有「顶栏 `Providers` / 顶栏「模板」/ 管理入口在单聊顶栏」的说法改成「左栏底部的「设置」→「Provider 配置 / 模板配置」」，并写明单聊 / 群聊 / 空选中都能打开。`README.md` 不改：它的「配置」段落讲的是 Flutter 桌面应用（`首次启动应用会弹出一个两步向导`）的侧栏入口，web 管理屏索引条目（`Docs/user-guide/web-management.md` 那一行）没有写入口位置。改文档的同一个 change 里改两份文档守卫，避免"文档已改、守卫还按旧口径"的中间态留到归档。
+`Docs/user-guide/web-management.md` 与 `Docs/user-guide/web-core-shim.md` 里所有「顶栏 `Providers` / 顶栏「模板」/ 管理入口在单聊顶栏」的说法改成「左栏底部的「设置」→「Provider 配置 / 模板配置」」，并写明单聊 / 群聊 / 空选中都能打开。`README.md` 不改：它的「配置」段落讲的是 旧桌面应用（`首次启动应用会弹出一个两步向导`）的侧栏入口，web 管理屏索引条目（`Docs/user-guide/web-management.md` 那一行）没有写入口位置。改文档的同一个 change 里改两份文档守卫，避免"文档已改、守卫还按旧口径"的中间态留到归档。
 
 ### D11 不发明数字
 
@@ -84,7 +84,7 @@ web 客户端的管理入口目前长在**单聊聊天屏的头部**：`ChatScre
 
 - [菜单被裁切或被覆盖层挡住] → 菜单挂在 footer 的 `relative` 容器内向上展开，左栏祖先链没有 `overflow: hidden`，`overlay` 只在 `<main>` 内（z-20）；e2e 用按钮 / 菜单的 bounding rect 断言「菜单在按钮上方且不超出左栏」。
 - [撤掉头部按钮导致既有 e2e 变红] → 同一 change 内先把 `web/e2e/group.mjs` 的 4 处 `open-providers` 点击改成新 helper，再删按钮；收尾用 grep 确认 `web/src` 里不再有 `open-providers` / `open-templates`，`web/e2e` 里不再有直接点它们的语句。
-- [文档守卫与文档不同步] → 两份守卫与两份文档在同一组任务里改，验收跑 `flutter test test/unit/web_management_docs_test.dart test/unit/web_core_docs_test.dart`；不许删用例或换成只查「设置」两字的弱断言。
+- [文档守卫与文档不同步] → 两份守卫与两份文档在同一组任务里改，验收跑 原版命令（见迁移前记录）；不许删用例或换成只查「设置」两字的弱断言。
 - [以后有人悄悄加第三项] → 菜单项写死两项 + e2e 断言 `role="menuitem"` 数量恰好 2、标签逐字匹配；spec 里 MUST NOT 出现第三项或其它入口。
 - [群视图打开管理页时群状态被重置] → 菜单只改 `panel`，不触碰 `loadGroup` / 代次守卫；e2e 在群视图打开模板页后关闭，断言群视图仍可用。
 - [无障碍退化] → 真实 `button` + `aria-haspopup` / `aria-expanded` / `role="menu"` / `role="menuitem"`；`Escape` 还焦点；颜色与字阶来自 token，`design_audit` 不新增低对比。

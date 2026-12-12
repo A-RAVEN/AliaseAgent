@@ -1,9 +1,9 @@
 ## 1. DB 迁移与群主字段（schema v13→v14）
 
-- [x] 1.1 `lib/services/database_service.dart`：v13→v14 迁移——`sessions` `ADD COLUMN owner_member_id TEXT`（可空、无回填、幂等）；`lib/models/session.dart` 暴露 `ownerMemberId`（可空）；`session_repository.dart` 加 `updateOwnerMember(id, memberId?)`。红先：迁移测试（列存在可空、旧行 NULL、新建组 NULL、二次打开不重复）先看红。【test/unit】
-- [x] 1.2 `lib/core/headless_core.dart`：`group.update` 接受 `ownerMemberId`（值必须是该组未移除成员否则 -32602 点名原因；**用原子条件写入** `UPDATE ... WHERE EXISTS(该组未移除成员)` 防与并发移除的 TOCTOU 悬空；显式 null = 取消；缺席 = 不改；链中 busy）；`group.list` 返回 `ownerMemberId`；`group.chain` 新增 additive `routingDecisions` 数组（`{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`，`reason` 可空——降级原因/选空说明；无路由时空数组）。【test/unit】
+- [x] 1.1 `lib/services/database_service`：v13→v14 迁移——`sessions` `ADD COLUMN owner_member_id TEXT`（可空、无回填、幂等）；`lib/models/session` 暴露 `ownerMemberId`（可空）；`session_repository` 加 `updateOwnerMember(id, memberId?)`。红先：迁移测试（列存在可空、旧行 NULL、新建组 NULL、二次打开不重复）先看红。【test/unit】
+- [x] 1.2 `lib/core/headless_core`：`group.update` 接受 `ownerMemberId`（值必须是该组未移除成员否则 -32602 点名原因；**用原子条件写入** `UPDATE ... WHERE EXISTS(该组未移除成员)` 防与并发移除的 TOCTOU 悬空；显式 null = 取消；缺席 = 不改；链中 busy）；`group.list` 返回 `ownerMemberId`；`group.chain` 新增 additive `routingDecisions` 数组（`{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`，`reason` 可空——降级原因/选空说明；无路由时空数组）。【test/unit】
 
-## 2. 群主路由（`lib/services/group_router.dart` 新建）
+## 2. 群主路由（`lib/services/group_router` 新建）
 
 - [x] 2.1 路由调用实现：输入装配（触发消息正文 + 成员名单**只含显示名**（模板名/角色名 MUST NOT 进模型请求，与「成员自我身份锚」的 `agentTypeName` 禁入口径一致）+ 最近若干条公开行（实现起点 5 条，live 校准回填））；系统提示 = 群主的生效提示词（模板+覆盖层，复用 `agent_factory` 生效配置解析）+ 路由指令段（「你是本群群主，判断这条消息该由哪些成员回应：只选实质相关成员、宁缺毋滥、输出严格 JSON `{"react": [...]}`、可空数组」）；模型 = 群主生效 provider/model；**用独立 handle（如 `<groupId>::_router`）经 sidecar 网关调用**（不复用群主成员 handle，避免共享 `_chains` 串行闸门与 `cancelRequest` 误伤面）并记录 token 计量。**无状态**：不复用群主成员的会话视图/历史、不写任何消息行、无持久状态。
 - [x] 2.2 输出解析与校验：严格 JSON；成员名映射回 memberId（未知名字 = 非法）；`{"react": []}` 合法。红先：解析/校验纯逻辑用例先看红。【test/unit】
@@ -11,7 +11,7 @@
 
 ## 3. 执行器接入与生命周期
 
-- [x] 3.1 `lib/services/group_service.dart`：自发反应触发点在规划前接群主路由（有群主且自发反应开启时）——候选 = 路由选中 ∩ 既有规则；**首个反应轮的 `@mention` 点名成员**（本次发送用户文本点名，作用域与主 spec 一致：mention 强制只作用首个反应轮、`pendingForcedIds` 消费一次即清空）无条件并入排最前，后续反应轮不再因该次点名强制；`speaker`/安静态 mention 定向轮不经过路由；选空无 mention ⇒ `all_passed`；串并行两态生效且**并行规划同样从已收窄候选取子集**（不绕过路由按「空闲即起跑」全员起跑）；无群主走既有路径逐字不动。群主自己也是被路由对象（被选中照常反应/可 PASS/照计预算；**被 @ 点名按 mention 强制口径**，forced_pass/forced_empty 记失败）。
+- [x] 3.1 `lib/services/group_service`：自发反应触发点在规划前接群主路由（有群主且自发反应开启时）——候选 = 路由选中 ∩ 既有规则；**首个反应轮的 `@mention` 点名成员**（本次发送用户文本点名，作用域与主 spec 一致：mention 强制只作用首个反应轮、`pendingForcedIds` 消费一次即清空）无条件并入排最前，后续反应轮不再因该次点名强制；`speaker`/安静态 mention 定向轮不经过路由；选空无 mention ⇒ `all_passed`；串并行两态生效且**并行规划同样从已收窄候选取子集**（不绕过路由按「空闲即起跑」全员起跑）；无群主走既有路径逐字不动。群主自己也是被路由对象（被选中照常反应/可 PASS/照计预算；**被 @ 点名按 mention 强制口径**，forced_pass/forced_empty 记失败）。
 - [x] 3.2 预算豁免与计量：群主路由调用不计 `maxRounds`；被选中成员起跑照常计数；路由 token 计量入 `routingDecisions`。
 - [x] 3.3 `routingDecisions` 记录与 `group.chain` 输出；断线重连可恢复。
 - [x] 3.4 群主移除级联：清空 `owner_member_id` **下沉到成员软删（`softRemove`）的同一事务内**——覆盖全部软删路径（`removeMember` 正常路径 + `addMember` 失败回滚路径），不留悬空引用；界面可见提示「群主已被移除，编排已关闭」。
@@ -32,12 +32,12 @@
 ## 6. 文档同步（同 change，能失败验收）
 
 - [x] 6.1 `Docs/user-guide/group-chat.md`：群主节（是什么/怎么指定取消/行为差异/成本/降级/生命周期/已知限制：路由质量=群主模型、可能漏选 mention 保底、**路由只能看到最近几条公开行**（更早的群上下文不在路由输入里）、v1 不做任务分解、路由是幕后调用不出现在聊天里）。
-- [x] 6.2 文档守卫：「设为群主」「群主」徽标、「群主路由：…」等文案与代码 grep 一致（能失败）；`test/unit/group_docs_test.dart` 加锚点。【test/unit】
+- [x] 6.2 文档守卫：「设为群主」「群主」徽标、「群主路由：…」等文案与代码 grep 一致（能失败）；`test/unit/group_docs_test` 加锚点。【test/unit】
 
 ## 7. 归档预备与全量验证
 
 - [x] 7.1 归档报告任务写明：① 归档顺序必须在 `group-parallel-reactions` 之后（DB 基线 v13、优先级条款依赖）；② 归档时主 spec `agent-group-chat` 的 Purpose 补群主一句（随 parallel 的 Purpose 重写一并）。
   - ① **归档顺序**：本 change 必须在 `group-parallel-reactions` 之后归档——本 change 的 DB 基线是 v13（v13→v14），且「群主与发言路由」的候选收窄条款依赖 `group-parallel-reactions` 的「群聊并行反应模式」① 规划规则（把它收窄成「从已收窄候选取子集」，D8）。**前置已核**：工作树里的 parallel 实现（schema v13 / 并行执行器 / 工作区写锁 / 组设置并行开关）已在位，本 change 未改那些机制。
   - ② **归档时的主 spec 同步**：`openspec/specs/agent-group-chat/spec.md` 的 `## Purpose` 要补一句群主（「群主是普通成员 + 编排职责；指定即开启发言路由」），与 `group-parallel-reactions` 的 Purpose 重写**一并**落地；同时把本 change 的 ADDED「群主与发言路由」「群主管理界面」两条要求并入主 spec，`session-persistence` 加 v13→v14 一段（`owner_member_id`），`user-documentation` 的群主文档要求同步。归档动作本身属另一个步骤（需用户单独发话），不在 apply 内做。
-- [x] 7.2 `scripts/sync_sidecar_dll.ps1`（不改 C++，预期 already current）→ `flutter analyze`（改动文件无新增）→ `flutter test -j 1` 全量绿（含既有群聊用例不改断言）。
+- [x] 7.2 `scripts/sync_sidecar_dll.ps1`（不改 C++，预期 already current）→ 原版命令（见迁移前记录）（改动文件无新增）→ 原版命令（见迁移前记录） 全量绿（含既有群聊用例不改断言）。
 - [x] 7.3 web vitest + e2e 全量绿；`openspec validate group-smart-routing` 通过。

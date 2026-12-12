@@ -134,7 +134,7 @@ The C++ Sidecar SHALL return appropriate errors for unreadable directories and a
 
 SHALL NOT 再保留"只截到尾部 + 系统临时文件路径"的旧行为。
 
-> **2026-10-25 修改（对抗验证后）**：初稿这里写的是"也 SHALL NOT 在 Dart 侧对结果做第二次截断"，那条与实现正好相反 —— `lib/main.dart` 的 `elideOversizedToolResult` 对**每个**工具结果（含 `run_command`）都生效，正文超过 8000 字符就保头保尾砍中段。本变更真正保证的是：**引用与省略量留在正文尾部区域，所以那道通用截断掐不到它们**，而不是"不截"。引用行之后还可能追加 `[timed out …]` / `[exit code: …]`，所以规范不要求它是最后一行。原先判据在 `spill-large-tool-output` 归档的 tasks 3.2 / 9.1 / 9.2；本次把路径归属改为上下文句柄，并补上跨上下文引用拒绝。
+> **2026-10-25 修改（对抗验证后）**：初稿这里写的是"也 SHALL NOT 在 业务进程侧对结果做第二次截断"，那条与实现正好相反 —— `lib/main` 的 `elideOversizedToolResult` 对**每个**工具结果（含 `run_command`）都生效，正文超过 8000 字符就保头保尾砍中段。本变更真正保证的是：**引用与省略量留在正文尾部区域，所以那道通用截断掐不到它们**，而不是"不截"。引用行之后还可能追加 `[timed out …]` / `[exit code: …]`，所以规范不要求它是最后一行。原先判据在 `spill-large-tool-output` 归档的 tasks 3.2 / 9.1 / 9.2；本次把路径归属改为上下文句柄，并补上跨上下文引用拒绝。
 
 #### Scenario: 构建失败的头一条错误可见
 - **WHEN** 执行一条先打印 500 行日志、再在头部第 2 行打出 `error C2065` 的命令

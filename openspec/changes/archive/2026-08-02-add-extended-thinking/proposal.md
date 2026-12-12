@@ -29,9 +29,9 @@ The Anthropic API's extended thinking feature gives Claude the ability to reason
 ## Impact
 
 - **C++ sidecar**: `model_gateway.h/.cpp`, `sidecar_api.h/.cpp` — request body + FFI signature
-- **Dart FFI bridge**: `sidecar_bridge.dart` — new parameters in `sendMessage`, isolate forwarding
-- **Dart UI**: `chat_item.dart` (new subclass), new `thinking_card.dart` widget, `chat_area.dart` (new switch case), `main.dart` (streaming + persistence integration, `_buildChatItems` thinking reconstruction)
-- **Dart models**: `app_config.dart` (AgentTypeConfig), `message.dart` (+thinking_json)
-- **Dart services**: `database_service.dart` (schema migration v2→v3 fix + query/insert update)
-- **Tests**: C++ (request body + signature validation, 15 existing call sites updated), Dart (thinking card rendering, persistence round-trip, FFI signature, schema migration)
+- **旧核心 FFI bridge**: `sidecar_bridge` — new parameters in `sendMessage`, isolate forwarding
+- **旧核心 UI**: `chat_item` (new subclass), new `thinking_card` widget, `chat_area` (new switch case), `main` (streaming + persistence integration, `_buildChatItems` thinking reconstruction)
+- **旧核心 models**: `app_config` (AgentTypeConfig), `message` (+thinking_json)
+- **旧核心 services**: `database_service` (schema migration v2→v3 fix + query/insert update)
+- **Tests**: C++ (request body + signature validation, 15 existing call sites updated), 旧核心 (thinking card rendering, persistence round-trip, FFI signature, schema migration)
 - **Live test**: New integration test verifying thinking card appears in real AI conversation flow

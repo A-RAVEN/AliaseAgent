@@ -49,7 +49,7 @@
 
 ### Requirement: 模型探测请求形态
 
-系统 SHALL 通过 Dart 侧 HTTP 客户端对 Provider 发 `GET {归一化 base_url}/v1/models`，请求头携带 `x-api-key: {api_key}` 与 `anthropic-version: 2023-06-01`（与对话请求同源的鉴权头），连接与读超时对齐产品既有对外 HTTP 超时数值（出处：`sidecar/src/web_fetch.cpp` 的 `FETCH_CONNECT_TIMEOUT_SEC = 15L` 与 `FETCH_TIMEOUT_SEC = 15L`）。触发时机 SHALL 只有两个：用户在 Providers 页手动点"探测"，以及保存 Provider（新增/改名/改地址/改密钥）成功后自动执行一次。除此之外系统 MUST NOT 在任何时机（启动、定时、后台）自动发起探测。
+系统 SHALL 通过 业务进程侧 HTTP 客户端对 Provider 发 `GET {归一化 base_url}/v1/models`，请求头携带 `x-api-key: {api_key}` 与 `anthropic-version: 2023-06-01`（与对话请求同源的鉴权头），连接与读超时对齐产品既有对外 HTTP 超时数值（出处：`sidecar/src/web_fetch.cpp` 的 `FETCH_CONNECT_TIMEOUT_SEC = 15L` 与 `FETCH_TIMEOUT_SEC = 15L`）。触发时机 SHALL 只有两个：用户在 Providers 页手动点"探测"，以及保存 Provider（新增/改名/改地址/改密钥）成功后自动执行一次。除此之外系统 MUST NOT 在任何时机（启动、定时、后台）自动发起探测。
 
 #### Scenario: 手动探测成功
 

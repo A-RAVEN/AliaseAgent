@@ -72,11 +72,11 @@
 
 ```powershell
 $env:ALIAS_READBACK_AUDIT = 'perspective'
-flutter test --no-pub --tags live --run-skipped test/live/compaction_readback_live_test.dart --reporter expanded
+历史窗口测试 --no-pub --tags live --run-skipped test/live/compaction_readback_live_test --reporter expanded
 ```
 
 ## 实现回归与仓库验证
 
 - 86 项定向测试通过，覆盖普通网关成员和单聊压缩、来源完整性、真实 SQLite 发布、成员改名、工具续轮、完整请求预算和类型化摘要生成。二级重写、等成本拼接、新旧混合、位置损坏四条分支都比对了库中正文、两次出站消息、诊断快照及其中的二级占用量。另见[真实模型生成记录](generation-acceptance.md)。
 - 在 Windows 上完成 Debug 构建、Web 构建和原生侧车 CTest。普通成员和群主的 Codex 外部运行器回归已执行，群主工具目录超时用例另行独立复跑通过。
-- 当前工作区一次全量 Flutter 回归为 1945 通过、13 跳过、17 失败。随后修正一个预算测试的群聊摘要夹具，验证“保留原请求”边界仍有效；两个 MCP 子进程关闭用例独立复跑通过。其余 14 个失败涉及移动配对后的群聊回执、旧场景库版本断言、子 Agent 空回复、配置及文档一致性、流式界面切换等。全仓静态分析还报告了旧 checkpoint 的 FFI 回调签名等问题。本次摘要实现与相关测试已做定向静态分析。
+- 当前工作区一次全量 旧界面框架 回归为 1945 通过、13 跳过、17 失败。随后修正一个预算测试的群聊摘要夹具，验证“保留原请求”边界仍有效；两个 MCP 子进程关闭用例独立复跑通过。其余 14 个失败涉及移动配对后的群聊回执、旧场景库版本断言、子 Agent 空回复、配置及文档一致性、流式界面切换等。全仓静态分析还报告了旧 checkpoint 的 FFI 回调签名等问题。本次摘要实现与相关测试已做定向静态分析。

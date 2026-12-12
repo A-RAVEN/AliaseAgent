@@ -4,7 +4,7 @@
 
 ## What Changes
 
-- 提取 `ISidecar` 抽象接口（`lib/services/sidecar_bridge.dart`）
+- 提取 `ISidecar` 抽象接口（`lib/services/sidecar_bridge`）
 - `SidecarBridge` 改为 `implements ISidecar`（行为不变）
 - 新增 `FakeSidecar` 实现：返回预设 SSE 事件流，可控制消息/工具调用/错误/stop_reason
 - `ChatScreen` 新增可选 `ISidecar?` 构造参数（向后兼容）
@@ -18,7 +18,7 @@
 ### New Capabilities
 - `fake-sidecar`: FakeSidecar 实现——可编程控制 SSE 事件流，模拟消息回复、工具调用、错误、stop_reason
 - `sidecar-interface`: ISidecar 接口提取——抽象 `chat()` 流和 `setWorkspace()`，统一真实和测试实现
-- `integration-tests`: Flutter integration_test 入口，串联 FakeSidecar + Fake repo 做端到端验证
+- `integration-tests`: 旧界面框架 integration_test 入口，串联 FakeSidecar + Fake repo 做端到端验证
 - `visual-regression`: 每个 test scenario 自动截图 → 首次生成 baseline → 后续 diff regression
 
 ### Modified Capabilities
@@ -26,9 +26,9 @@
 
 ## Impact
 
-- `lib/services/sidecar_bridge.dart` — 接口提取 + SidecarBridge implements ISidecar
-- `lib/ui/chat_area.dart` — 增加 FakeSidecar 测试文件
-- `lib/main.dart` — ChatScreen 新增可选 `ISidecar?` 参数（~4 行）
+- `lib/services/sidecar_bridge` — 接口提取 + SidecarBridge implements ISidecar
+- `lib/ui/chat_area` — 增加 FakeSidecar 测试文件
+- `lib/main` — ChatScreen 新增可选 `ISidecar?` 参数（~4 行）
 - `test/integration/` — 新增目录（3-5 个测试文件）
 - `test/smoke/references/` — baseline screenshots（首次运行后 git-tracked）
 - `add-smoke-tests` tasks.md — 移除 4.1-4.4 手动截图任务（被自动化取代）

@@ -229,7 +229,7 @@ std::string run_command(const std::string& request_json) {
   if (max_timeout_ms < 1) max_timeout_ms = kDefaultMaxTimeoutMs;
   const long long effective_timeout = std::min(timeout_ms, max_timeout_ms);
 
-  // 头尾各留多少字符：单一配置项 `spill.preview_chars`（配置由 Dart 侧读好随请求
+  // 头尾各留多少字符：单一配置项 `spill.preview_chars`（配置由 调用侧读好随请求
   // 传进来，执行侧不读配置文件 —— 与超时那几个值的做法一致）。
   const long long preview_chars =
       int_field(req, "preview_chars", spill::kDefaultPreviewChars);

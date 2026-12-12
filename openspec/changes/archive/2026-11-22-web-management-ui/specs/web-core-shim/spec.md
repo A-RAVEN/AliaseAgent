@@ -1,11 +1,11 @@
 ## MODIFIED Requirements
 
 ### Requirement: 无头核心进程独立启动并回显访问地址
-系统 SHALL 提供一个不依赖 Flutter 渲染的无头 Dart 核心入口，复用现有业务 services 与 dart:ffi 加载的 C++ sidecar。核心 SHALL 仅绑定回环地址，监听端口由 OS 分配（port 0），并在启动输出中回显实际可访问的 `http://127.0.0.1:<port>` 地址。系统 MUST NOT 写死固定端口魔数。**配置文件不存在时 SHALL 以空配置启动并 serve 首启向导**（web-management-ui 引入，修改原 notFound 拒启动门），使 web 端能独立完成首启；配置 malformed 仍 SHALL 可归因失败。
+系统 SHALL 提供一个不依赖 旧界面框架 渲染的无头 原核心入口，复用现有业务 services 与 原生接口 加载的 C++ sidecar。核心 SHALL 仅绑定回环地址，监听端口由 OS 分配（port 0），并在启动输出中回显实际可访问的 `http://127.0.0.1:<port>` 地址。系统 MUST NOT 写死固定端口魔数。**配置文件不存在时 SHALL 以空配置启动并 serve 首启向导**（web-management-ui 引入，修改原 notFound 拒启动门），使 web 端能独立完成首启；配置 malformed 仍 SHALL 可归因失败。
 
 #### Scenario: 启动无头核心
 - **WHEN** 以无头入口启动核心进程
-- **THEN** 进程不依赖 Flutter 引擎即可运行，加载 sidecar 成功，并在输出中回显一个 OS 实际分配的回环 URL
+- **THEN** 进程不依赖 旧界面框架 引擎即可运行，加载 sidecar 成功，并在输出中回显一个 OS 实际分配的回环 URL
 
 #### Scenario: 端口由 OS 分配
 - **WHEN** 核心启动时请求监听端口

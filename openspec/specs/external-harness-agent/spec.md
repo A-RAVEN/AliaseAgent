@@ -16,7 +16,7 @@ Codex provider 下模板的 `tools` 与内置成员**同语义**（2026-12-05 �
 
 系统 SHALL 只有一条通用外部执行路径，每家 harness 一个薄适配器；适配器边界 SHALL 覆盖启动/停止、开 thread / 续 thread、跑一轮并流式回调、取消、能力与限制。首接只有 Codex；Gemini CLI MUST NOT 在本能力内实现（只保留同一适配器接口）；Claude Code MUST NOT 提供适配器或半成品 stub。
 
-Codex provider 的进程发现与超时 SHALL 是 **provider 条目字段**：`providers.<名字>.command`（字符串；显式配置优先，缺省/`codex` 走自动发现链：PATH → MSIX 商店包（`Get-AppxPackage -Name OpenAI.Codex` 或 `C:\Program Files\WindowsApps\OpenAI.Codex_*` 前缀匹配 → `<InstallLocation>\app\resources\codex.exe`，**每次启动现解析，MUST NOT 写死版本路径**）→ npm 全局 → 版本管理器 shim（volta / fnm / scoop）；每个候选 SHALL 跑 `--version` 验证可用才采纳，全部落空 SHALL 给可归因错误并列出该 provider 名、试过的位置与结果）、`startup_timeout_ms`（整数，缺省 60000，范围 1000..600000）、`shutdown_timeout_ms`（整数，缺省 5000，范围 100..60000）。后两者的缺省与范围**复用** `lib/models/mcp_config.dart` 的 MCP 连接/关闭超时常量（`kMcpDefaultConnectTimeoutMs` 等），不另编数字。配置结构不拒绝多个 Codex provider 条目，但语义按单个 Codex provider 走（见 `agent-config` 的 Provider definition）；每个条目的 `command` 各自解析；非法值 SHALL 回落缺省并逐键打一行日志；三键 SHALL 写回该 provider 的配置并登记进 `Docs/user-guide/configuration.md` 的键表。进程启动 SHALL 允许使用 `-c, --config <key=value>`（本机 help 已核实 app-server 接受 dotted path）作为备选注入面。
+Codex provider 的进程发现与超时 SHALL 是 **provider 条目字段**：`providers.<名字>.command`（字符串；显式配置优先，缺省/`codex` 走自动发现链：PATH → MSIX 商店包（`Get-AppxPackage -Name OpenAI.Codex` 或 `C:\Program Files\WindowsApps\OpenAI.Codex_*` 前缀匹配 → `<InstallLocation>\app\resources\codex.exe`，**每次启动现解析，MUST NOT 写死版本路径**）→ npm 全局 → 版本管理器 shim（volta / fnm / scoop）；每个候选 SHALL 跑 `--version` 验证可用才采纳，全部落空 SHALL 给可归因错误并列出该 provider 名、试过的位置与结果）、`startup_timeout_ms`（整数，缺省 60000，范围 1000..600000）、`shutdown_timeout_ms`（整数，缺省 5000，范围 100..60000）。后两者的缺省与范围**复用** `lib/models/mcp_config` 的 MCP 连接/关闭超时常量（`kMcpDefaultConnectTimeoutMs` 等），不另编数字。配置结构不拒绝多个 Codex provider 条目，但语义按单个 Codex provider 走（见 `agent-config` 的 Provider definition）；每个条目的 `command` 各自解析；非法值 SHALL 回落缺省并逐键打一行日志；三键 SHALL 写回该 provider 的配置并登记进 `Docs/user-guide/configuration.md` 的键表。进程启动 SHALL 允许使用 `-c, --config <key=value>`（本机 help 已核实 app-server 接受 dotted path）作为备选注入面。
 
 #### Scenario: 旧 HTTP provider 无 kind 逐字不变
 
@@ -264,7 +264,7 @@ MUST NOT 把图片附件发给外部 harness（本 change 不含图片输入）�
 
 ### Requirement: 作为 MCP server 的通用工具桥
 
-无头核心 SHALL 在既有 loopback HTTP 监听器上提供 Streamable HTTP MCP server（独立路径、每令牌一方）。桥是**通用工具面**（2026-12-05 用户裁定：外部成员拥有全部工具调用权限），工具分三类：① `group_react`（群成员反应轮交卷，`input_schema` 与内置逐字一致：`{pass: boolean, message: string, attachment_ids?: string[]}`，前两项必填）；② `group_route`（仅群主成员挂，群主合并轮交卷，三项必填与可选图片列表 `{pass, message, members, attachment_ids?}` 与内置逐字一致）；③ **模板勾选的全部应用工具**（与内置同一 `ToolCatalog` 目录、同一份勾选语义，含 browser 四件套 / 文件 / 命令 / `spawn_subagent`）。MCP server MUST NOT 依赖 Flutter、MUST NOT 新开第二个对外端口（复用核心 HTTP 监听器）。
+无头核心 SHALL 在既有 loopback HTTP 监听器上提供 Streamable HTTP MCP server（独立路径、每令牌一方）。桥是**通用工具面**（2026-12-05 用户裁定：外部成员拥有全部工具调用权限），工具分三类：① `group_react`（群成员反应轮交卷，`input_schema` 与内置逐字一致：`{pass: boolean, message: string, attachment_ids?: string[]}`，前两项必填）；② `group_route`（仅群主成员挂，群主合并轮交卷，三项必填与可选图片列表 `{pass, message, members, attachment_ids?}` 与内置逐字一致）；③ **模板勾选的全部应用工具**（与内置同一 `ToolCatalog` 目录、同一份勾选语义，含 browser 四件套 / 文件 / 命令 / `spawn_subagent`）。MCP server MUST NOT 依赖 旧界面框架、MUST NOT 新开第二个对外端口（复用核心 HTTP 监听器）。
 
 已启用的 `read_image` SHALL 支持工作区路径和公开附件引用。支持视觉输入的 Codex 模型显式调用后从 MCP 工具结果接收图片块。AliasAgent SHALL 仅记录此次读取的文本摘要，包括 App Server 将其结果封装为文本的情况。
 

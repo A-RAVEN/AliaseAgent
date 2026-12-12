@@ -8,8 +8,8 @@
 缺失：在 app 的 widget 树中，用真实 API 驱动完整对话（打字 → AI 回复 → 工具调用 → 结果展示）。
 
 已有基础设施：
-- `integration_test/` 目录存在，`screenshot_test.dart` 有 4 个 FakeSidecar 测试
-- `integration_test` SDK 依赖已在 pubspec.yaml
+- `integration_test/` 目录存在，`screenshot_test` 有 4 个 FakeSidecar 测试
+- `integration_test` SDK 依赖已在 旧包清单
 - `ChatScreen` 支持注入 `sidecar`/`sessionRepo`/`msgRepo`
 - API key 在 `~/.aliasagent/config.json`
 - `DatabaseService.openAt()` 已有测试用接口
@@ -24,15 +24,15 @@
 
 **Non-Goals:**
 - 不验证 AI 回复的具体文本内容（非确定性）
-- 不做截图比对（视觉回归已有 screenshot_test.dart）
+- 不做截图比对（视觉回归已有 screenshot_test）
 - 不测试 on-device 模式（`-d windows`），先做 headless
 - 不替换现有 mock 测试
 
 ## Decisions
 
-### D1: 测试文件放在 `integration_test/real_api_test.dart`
+### D1: 测试文件放在 `integration_test/real_api_test`
 
-与现有 `screenshot_test.dart` 并列。使用 `IntegrationTestWidgetsFlutterBinding`。
+与现有 `screenshot_test` 并列。使用 `IntegrationTestWidgets旧界面框架Binding`。
 
 ### D2: pump 完整 AppShell，不注入 sidecar
 
@@ -54,7 +54,7 @@
 
 **正确做法**: 等待 `isStreaming == false` 的 assistant MessageBubble 出现。流式完成后，app 会移除 `ChatStreamingItem` 并插入最终的 `ChatMessageItem`。
 
-```dart
+```旧核心
 // 等待已完成的 assistant 回复（非流式）
 Finder completedAssistant = find.byWidgetPredicate(
   (w) => w is MessageBubble && w.role == 'assistant' && !w.isStreaming,
@@ -126,14 +126,14 @@ await pumpUntilFound(tester, completedAssistant, timeoutSec: 150);
 使用 `DatabaseService.openAt(tempDir)` 将测试数据库重定向到系统临时目录。
 
 **前提**: `DatabaseService` 当前没有 `close()` 方法。需要先添加：
-```dart
+```旧核心
 static Future<void> close() async {
   await _db?.close();
   _db = null;
 }
 ```
 
-```dart
+```旧核心
 setUp(() async {
   tempDir = Directory.systemTemp.createTempSync('aliasagent_test_');
   await DatabaseService.openAt(tempDir.path);
@@ -147,7 +147,7 @@ tearDown(() async {
 
 ### D9: 全局状态管理
 
-`registry`（`AgentTypeRegistry`）和 `resolver`（`ProviderResolver?`）是 `main.dart` 中的顶层全局变量，无 reset 方法。
+`registry`（`AgentTypeRegistry`）和 `resolver`（`ProviderResolver?`）是 `main` 中的顶层全局变量，无 reset 方法。
 
 **方案**: pump 完整 AppShell 时，`_populateRegistry()` 会自然填充这两个全局变量。不需要手动 reset——每个 testWidgets 块 pump 新的 AppShell 即可覆盖。但需要在 tearDown 中将 `resolver` 设为 null 防止跨测试泄漏。
 

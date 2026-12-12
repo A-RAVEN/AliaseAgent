@@ -2,10 +2,10 @@
 
 **产品现状（读代码所得，均用符号名、不用行号）**
 
-- 工具定义只有一个来源：`lib/services/tool_bootstrap.dart` 的 `initSearchAndTools()`（基础工具表 + 浏览器四件套/搜索工具的条件注册 + `load_skill` 定义常量），写进唯一目录 `ToolCatalog`（`lib/services/tool_catalog.dart`）。
-- 每次模型请求的工具清单由 `Agent.toolDefinitions`（`lib/services/agent.dart`）组装：`ToolCatalog.instance.resolve(config.tools)`（模板清单，未知名字抛 `UnknownToolsException`）+ **无条件追加** `kLoadSkillToolDefinition`。这条「全局追加、不进模板、不进目录」的先例就是本次 MCP 工具要走的同一条路。
-- 工具派发在 `Agent._dispatchToolCall`（`name` 的 `switch`）：每条分支要么调 sidecar（`read_file`…`read_image`、搜索/浏览器/命令/技能），要么纯 Dart（`get_current_time`、`spawn_subagent`），`default` 返回 `Unknown tool`。**没有**任何「外部工具」层。
-- 两个组合根都走同一套：Flutter 的 `lib/main.dart`（`_initSearchAndTools`、`AgentFactory`、`_applyProviderConfig`）与无头核心 `lib/core/headless_core.dart`（`buildHeadlessCore`、`HeadlessCore.applyConfig`、`stop`、`kCoreRpcMethodNames`）。**放 Dart 核心 = 两端同时生效。**
+- 工具定义只有一个来源：`lib/services/tool_bootstrap` 的 `initSearchAndTools()`（基础工具表 + 浏览器四件套/搜索工具的条件注册 + `load_skill` 定义常量），写进唯一目录 `ToolCatalog`（`lib/services/tool_catalog`）。
+- 每次模型请求的工具清单由 `Agent.toolDefinitions`（`lib/services/agent`）组装：`ToolCatalog.instance.resolve(config.tools)`（模板清单，未知名字抛 `UnknownToolsException`）+ **无条件追加** `kLoadSkillToolDefinition`。这条「全局追加、不进模板、不进目录」的先例就是本次 MCP 工具要走的同一条路。
+- 工具派发在 `Agent._dispatchToolCall`（`name` 的 `switch`）：每条分支要么调 sidecar（`read_file`…`read_image`、搜索/浏览器/命令/技能），要么纯 旧核心（`get_current_time`、`spawn_subagent`），`default` 返回 `Unknown tool`。**没有**任何「外部工具」层。
+- 两个组合根都走同一套：旧界面框架 的 `lib/main`（`_initSearchAndTools`、`AgentFactory`、`_applyProviderConfig`）与无头核心 `lib/core/headless_core`（`buildHeadlessCore`、`HeadlessCore.applyConfig`、`stop`、`kCoreRpcMethodNames`）。**放 原核心 = 两端同时生效。**
 - 模型端点侧无解：DeepSeek 的 Anthropic 兼容端点忽略 `mcp_servers`、不支持 `mcp_tool_use`/`mcp_tool_result`（`Docs/DeepSeekAPIDoc.md` 兼容表与内容块表）。工具名硬限 `^[a-zA-Z0-9_-]{1,128}$`（`Docs/AnthropicAPIDoc.md` 的 tools 字段表）。
 - 已有同类先例可抄的「外部能力」：技能目录（`SkillCatalogService`，全局生效、启动扫描、逐条失败提示）、搜索 provider（配置驱动、条件注册）、spawn_subagent（子运行、失败可归因）。
 
@@ -38,14 +38,14 @@
 
 ## Decisions
 
-### D1 挂载层：Dart 核心（不是 C++ sidecar，不是端点能力）
+### D1 挂载层：原核心（不是 C++ sidecar，不是端点能力）
 
-MCP 客户端（配置解析、传输、时代判定、发现、路由、进程回收）全部放在 Dart 核心的 `lib/models/mcp_config.dart` 与 `lib/services/mcp/**`。
+MCP 客户端（配置解析、传输、时代判定、发现、路由、进程回收）全部放在 原核心的 `lib/models/mcp_config` 与 `lib/services/mcp/**`。
 
-- **为什么不是 C++ sidecar**：工具定义与派发都在 Dart（`tool_bootstrap` / `Agent.toolDefinitions` / `_dispatchToolCall`），sidecar 只提供具体工具的实现。放 C++ 要把 JSON-RPC 会话、子进程、HTTP 都搬过去，并扩大 FFI 导出面（Dart 侧要新增导出与桥方法），换不来任何收益；而且 Flutter 与无头核心已经共用同一套 Dart 装配。
+- **为什么不是 C++ sidecar**：工具定义与派发都在 旧核心（`tool_bootstrap` / `Agent.toolDefinitions` / `_dispatchToolCall`），sidecar 只提供具体工具的实现。放 C++ 要把 JSON-RPC 会话、子进程、HTTP 都搬过去，并扩大 FFI 导出面（业务进程侧要新增导出与桥方法），换不来任何收益；而且 旧界面框架 与无头核心已经共用同一套 旧核心 装配。
 - **为什么不是端点**：`Docs/DeepSeekAPIDoc.md` 明确忽略 `mcp_servers`、不支持 `mcp_*` 内容块 —— 端点路线不存在。
 - **为什么不是 web/TS**：界面进程不持有模型请求；核心断开时 web 只是显示层。
-- 备选：引入 Dart MCP SDK（`dart_mcp` 0.5.2 等）。**否决**：其发布（2026-06-29）早于 `2026-07-28` 修订，是否支持 modern 时代**未核实**（`MCPDoc.md` §7），而 dual-era 正是本设计的主干；引入依赖后仍要自己写传输与进程管理，收益不成立。
+- 备选：引入 旧核心 MCP SDK（`Legacy_mcp` 0.5.2 等）。**否决**：其发布（2026-06-29）早于 `2026-07-28` 修订，是否支持 modern 时代**未核实**（`MCPDoc.md` §7），而 dual-era 正是本设计的主干；引入依赖后仍要自己写传输与进程管理，收益不成立。
 
 ### D2 配置：顶层可选 `mcp` 块
 
@@ -62,7 +62,7 @@ MCP 客户端（配置解析、传输、时代判定、发现、路由、进程�
 }
 ```
 
-- 解析落在 `lib/models/mcp_config.dart`（`McpConfig` / `McpServerConfig` / `McpTransportKind`），`AppConfig` 持 `McpConfig? mcp`，`fromJson`/`toJson`/`copyWith` 与 `spill`/`tool`/`core`/`profile` 块同形（缺席 = null，`toJson` 只在非空时写回）。
+- 解析落在 `lib/models/mcp_config`（`McpConfig` / `McpServerConfig` / `McpTransportKind`），`AppConfig` 持 `McpConfig? mcp`，`fromJson`/`toJson`/`copyWith` 与 `spill`/`tool`/`core`/`profile` 块同形（缺席 = null，`toJson` 只在非空时写回）。
 - **传输由字段推断**：有 `url` ⇒ Streamable HTTP；有 `command` ⇒ stdio；两者都有或都没有 ⇒ 该项非法（点名服务器与原因），**其它服务器照常连接**（不因一项坏配置整块失效）。
 - **`server` 名即配置键**，校验 `[A-Za-z0-9_-]{1,32}`。32 的来源是算术：公开名硬限 128（`Docs/AnthropicAPIDoc.md` 的 `^[a-zA-Z0-9_-]{1,128}$`），`"mcp__"(5) + server(32) + "__"(2) + raw(64) + "__h"(3) + hash(12) = 118 ≤ 128`（见 D5）。
 - **超时全部是配置键**（默认值 + 范围进 `Docs/user-guide/configuration.md`）：
@@ -147,9 +147,9 @@ McpToolTranslator / McpResultTranslator  纯函数：Tool→定义、content 块
 
 - **启动**：`McpManager.instance.applyConfig(config.mcp)` 由两个组合根在工具装配之后**非阻塞**调用（`unawaited`）；每个服务器并发连接（各自超时）。
 - **不进门禁**：`startup-tool-readiness` 的就绪信号仍只等本地工具与条件注册的动态工具；第一轮可以看不到 MCP 工具，发现完成后**下一轮**装配才有（`Agent.toolDefinitions` 每次装配现读 `McpManager`）。
-- **配置变更**：核心 `applyConfig(next)` 与 Flutter `_applyProviderConfig(next)` 之后调用 `McpManager.applyConfig(next.mcp)`；diff 规则：字段全同 ⇒ 保留；改/增 ⇒ 关旧连新；删 ⇒ 关闭。外部手改 `config.json` 需要重启（文档写明；不做 `mcp.reload` RPC，避免没有界面的死接口）。
+- **配置变更**：核心 `applyConfig(next)` 与 旧界面框架 `_applyProviderConfig(next)` 之后调用 `McpManager.applyConfig(next.mcp)`；diff 规则：字段全同 ⇒ 保留；改/增 ⇒ 关旧连新；删 ⇒ 关闭。外部手改 `config.json` 需要重启（文档写明；不做 `mcp.reload` RPC，避免没有界面的死接口）。
 - **断线重连**：`callTool` 前 `ensureConnected()`：未连接 ⇒ 重连一次（受 `connect_timeout_ms`）+ 刷新 `tools/list`；失败 ⇒ 本次调用返回可归因失败。**不**后台重试、**不**重发上一次调用（工具可能非幂等）。
-- **回收**：`HeadlessCore.stop()`、Flutter `dispose()`、`McpManager.closeAll()` 都走 D7 的关闭序列；Windows 杀进程树。
+- **回收**：`HeadlessCore.stop()`、旧界面框架 `dispose()`、`McpManager.closeAll()` 都走 D7 的关闭序列；Windows 杀进程树。
 - **可见性（v1）**：没有管理界面 —— `web-management-ui` 的「全局设置菜单（左栏底部唯一管理入口）」刚于 2026-11-28 归档、明文钉死**恰好两项**（Provider / 模板），本 change 不擅自改成三项。MCP 的可见面是：`[MCP]` 日志（谁连上/谁失败、为什么）、聊天里的工具卡片（`mcp__` 前缀的真实调用与结果）、核心 RPC `mcp.status`（机器可读，给测试与后续管理页）。管理页留后续 change，届时再改那条两项口径 —— 那是用户界面决策，不塞进本 change。
 - **状态机**：`disabled | connecting | connected | failed`；`failed` 保留 `lastError` 与上次成功时间；`connected` 记 `era`/`protocolVersion`/`toolCount`。
 
@@ -199,7 +199,7 @@ HTTP+SSE（`2024-11-05`）传输、resources/prompts、`listChanged` 订阅、MR
 - **公开名冲突/超长/Unicode ⇒ 映射错乱** → 纯函数 + 表驱动单测（128 字符名、带点/中文/空格名、同前缀冲突、重复 raw）；冲突整代拒绝并保留上一代。
 - **Windows 孙进程残留** → 关闭序列 + `taskkill /T /F`；integration 夹具让子进程再起一个孙进程，断言关闭后两者都不在。
 - **结果过大撑爆一轮请求** → v1 不截断（不发明阈值）；图片/音频只给占位；用户文档写明；后续 change 可接 spill。
-- **`user_docs_test` / `web_core_docs_test` 守卫** → 新配置键必须同 change 落 `configuration.md`，新 RPC 必须落 RPC 表；把 `lib/models/mcp_config.dart` 加进守卫的「配置解析路径」清单，否则文档里的 `mcp` 键会被判「代码里找不到」。
+- **`user_docs_test` / `web_core_docs_test` 守卫** → 新配置键必须同 change 落 `configuration.md`，新 RPC 必须落 RPC 表；把 `lib/models/mcp_config` 加进守卫的「配置解析路径」清单，否则文档里的 `mcp` 键会被判「代码里找不到」。
 - **DSH 的自动重连行为更「顺滑」** → 本产品 v1 按需重连，代价是一次失败调用；换来的是不发明退避/次数常量、不自动重试可能有副作用的工具。写进用户文档的已知限制。
 - **不做管理界面** → 用户改配置要手动编辑 `config.json` 并重启；这是 v1 的显式取舍（D8 给了理由：刚归档的两项菜单口径）。
 

@@ -72,7 +72,7 @@ std::string grep_file(const std::string& request_json);
 
 /// Validate an image file inside the workspace and describe it.
 ///
-/// The bytes do NOT come back through this call. Dart reads the file itself and
+/// The bytes do NOT come back through this call. caller reads the file itself and
 /// puts it into the outgoing request as an `image` content block; this tool only
 /// checks the file and produces the model-facing envelope.
 ///
@@ -93,7 +93,7 @@ std::string read_image(const std::string& request_json);
 ///
 /// The clipboard may hold either PNG bytes (browsers) or a raw DIB (screenshot
 /// tools); both end up as the same normalized PNG file on disk. Nothing is
-/// returned through FFI as bytes — Dart reads the file back when it builds the
+/// returned through FFI as bytes — caller reads the file back when it builds the
 /// request, exactly like a user-attached image.
 ///
 /// Request JSON: {"dest_dir":"<absolute directory>"} (created recursively)

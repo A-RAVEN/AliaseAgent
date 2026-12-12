@@ -3,7 +3,7 @@
 `web-ui-core-shim` 已落：无头核心 + WS/JSON-RPC + 事件序列化 + `message.query` 游标分页接口 + 最小验证页（`web/src/App.tsx`、`protocol.ts` 的 `RpcClient`）。本 change 把最小页扩成完整聊天屏。
 
 **对抗审查核实的现状事实（产生状态的代码已追）**：
-1. **分页接口缺口（比初稿自述更大）**：`message_page.dart queryPageBySession` 只有 `afterSeq`（`seq > ?` + `ORDER BY seq ASC` + limit），`_handleMessageQuery` 把 cursor 映射 afterSeq。**首屏不传 cursor 拿到的是最旧页**；无 beforeSeq/降序/尾锚，`serializeSession` 无 messageCount/lastSeq。聊天屏要"打开即在最新页 + 上翻加载更早"，现接口两者都做不到。`nextCursor`=升序页末条 seq，是**前向**游标，初稿"用 nextCursor 反向"是语义错误。
+1. **分页接口缺口（比初稿自述更大）**：`message_page queryPageBySession` 只有 `afterSeq`（`seq > ?` + `ORDER BY seq ASC` + limit），`_handleMessageQuery` 把 cursor 映射 afterSeq。**首屏不传 cursor 拿到的是最旧页**；无 beforeSeq/降序/尾锚，`serializeSession` 无 messageCount/lastSeq。聊天屏要"打开即在最新页 + 上翻加载更早"，现接口两者都做不到。`nextCursor`=升序页末条 seq，是**前向**游标，初稿"用 nextCursor 反向"是语义错误。
 2. **live 与 history 的 toolCalls 形状分叉**：中间助手消息在工具执行**前**落库并发 `onAssistantMessage(false)`（toolCalls 是原始 `{type,id,name,input}`，无 toolName/status/result）；工具执行后 `_deliverToolResult` 原位 `addAll(activity.toJson())` 富化并 `updateToolCalls` 写库，**富化后不再发 assistant.message**。故 live 中间消息 toolCalls 是原始形状、history 是富化形状。thinking 同理（live 带 index，history 去 index）。
 3. **最终消息聚合整轮工具**：最终分支 `toolCallsJson = jsonEncode(allTurnToolCalls)`（整轮所有调用的并集，与各中间消息重叠）；`serializeMessage` 无 isFinal 键。按"每条消息 toolCalls 都内联渲染"会**重复渲染工具卡**。
 4. **流式时序**：`turn.completed` 是**每次 API 请求**结束就发（非整轮）；整轮流式态由 `agent.streaming` 标记。每条 `assistant.message`（含中间轮 isFinal=false）都带该轮已流式完的文本。
@@ -56,7 +56,7 @@
 ### 分页（审查 RS-01/EXT-01/C1 修正，必要 additive 扩展）
 
 - **D10 message.query additive 扩展 + 首屏尾锚**：
-  - 核心 `queryPageBySession` 增**反向游标 beforeSeq**（`seq < ?` + `ORDER BY seq DESC` + limit，返回再反转为升序）与**尾锚模式**（不传游标时取**最新一页**：`ORDER BY seq DESC limit pageSize` 再反转）。返回增 `prevCursor`（本页首条 seq，指向更早页）；保留既有 afterSeq/nextCursor 前向语义不变（Flutter 不受影响）。
+  - 核心 `queryPageBySession` 增**反向游标 beforeSeq**（`seq < ?` + `ORDER BY seq DESC` + limit，返回再反转为升序）与**尾锚模式**（不传游标时取**最新一页**：`ORDER BY seq DESC limit pageSize` 再反转）。返回增 `prevCursor`（本页首条 seq，指向更早页）；保留既有 afterSeq/nextCursor 前向语义不变（旧界面框架 不受影响）。
   - RPC `message.query` 增参数 `before`（反向游标）与 `anchor: 'tail'|'head'`（缺省 tail=最新页）；pageSize 仍请求方必填。
   - UI：首屏 anchor=tail 取最新一页；上翻到顶用 prevCursor 加载更早一页，保持滚动位置不跳。
   - **给 web-core-shim「会话与消息查询支持分页」补 MODIFIED delta**（additive：尾锚 + beforeSeq + prevCursor，保留前向兼容）。这是本 change 唯一触及核心处，additive 不改 agent 行为。
@@ -69,12 +69,12 @@
 
 ## Risks / Trade-offs
 
-- **[message.query 扩展触及核心]** → additive（尾锚+beforeSeq+prevCursor，保留前向兼容），不改 agent 行为；给 web-core-shim 分页 requirement 补 MODIFIED delta + 核心测试；Flutter 仍用前向不受影响。
+- **[message.query 扩展触及核心]** → additive（尾锚+beforeSeq+prevCursor，保留前向兼容），不改 agent 行为；给 web-core-shim 分页 requirement 补 MODIFIED delta + 核心测试；旧界面框架 仍用前向不受影响。
 - **[live/history 归一复杂]** → 按 id 合并 tool 事件 + name 归一 + 最终消息只渲染正文（去重）+ thinking index 归一；组件测试覆盖两路径同形状。
 - **[折叠单行高度测不了（jsdom）]** → 布局/滚动断言走 puppeteer 真实渲染；design_audit 不背此验收。
 - **[虚拟滚动动态高度与贴底/上翻冲突]** → 交互测试核 scrollToBottom/保持位置/上翻加载；库选型装包后核。
 - **[重连参数魔数]** → 四参数（base=1s/cap=30s/周期=15s/超时=5s）落可配 tokens + 文档键表（配置项出处分支），base 有 kimi_search 先例，其余助手定的默认可配。
-- **[旧文档守卫锚点 '最小验证页' 失效]** → 文档更新同步改 web_core_docs_test.dart 锚点集（显式任务，审查 TC-2）。
+- **[旧文档守卫锚点 '最小验证页' 失效]** → 文档更新同步改 web_core_docs_test 锚点集（显式任务，审查 TC-2）。
 - **[smoke.mjs 手动滚底掏空贴底断言]** → 完整屏 live 驱动移除/条件化手动滚底步 + report 增滚动度量（审查 TC-5）。
 - **[多工具折叠粒度]** → 每 toolCall 一张单行卡（不是一卡露一个），折叠态可见性达标。
 - **[design_audit 漂移]** → tokens 集中、禁裸 hex/任意间距；审计逐条修，deliberate 例外（12px 元信息、未读标记不做）显式说明。
@@ -86,7 +86,7 @@
 3. 滚动跟随 + 跳底（D9）+ 虚拟滚动（D11）+ 分页落地（D10）。
 4. RpcClient 重连 + 心跳（D12，假对端测超时）。
 5. design_audit 初态审计 + puppeteer 交互验收 + live 无头浏览器截图视觉验收。
-6. 回退：web 独立子项目，回退=恢复最小页 App.tsx（git）；message.query 扩展 additive 兼容，回退不影响 Flutter。
+6. 回退：web 独立子项目，回退=恢复最小页 App.tsx（git）；message.query 扩展 additive 兼容，回退不影响 旧界面框架。
 
 ## Open Questions
 

@@ -21,27 +21,27 @@
 
 Test `MessageBubble` directly (not via ChatArea), passing pre-formatted Markdown strings. This isolates rendering from the full app stack.
 
-```dart
+```旧核心
 testWidgets('renders fenced code block', (tester) async {
   await tester.pumpWidget(MaterialApp(
-    home: MessageBubble(role: 'assistant', content: '```dart\nprint("hi");\n```'),
+    home: MessageBubble(role: 'assistant', content: '```旧核心\nprint("hi");\n```'),
   ));
   // Verify monospace rendering, code background
 });
 ```
 
-**选择**: Direct widget test. Each test pumps MessageBubble with a known Markdown string and verifies the Flutter `flutter_markdown` package's rendered output. No FakeSidecar or repos needed.
+**选择**: Direct widget test. Each test pumps MessageBubble with a known Markdown string and verifies the 旧界面框架 `旧界面框架_markdown` package's rendered output. No FakeSidecar or repos needed.
 
 ### D2: Keyboard tests via ChatArea widget
 
 Pump ChatArea with Fake repos + FakeSidecar, simulate key events using `tester.sendKeyEvent()`.
 
-```dart
+```旧核心
 await tester.sendKeyEvent(LogicalKeyboardKey.enter);
 // Verify message was sent (input cleared, message in list)
 ```
 
-**选择**: Widget-level keyboard simulation. Flutter test framework supports `sendKeyEvent` and `sendKeyDownEvent`/`sendKeyUpEvent` pairs. The Enter handler in `_InputBar._onKey` already uses `LogicalKeyboardKey.enter` + `HardwareKeyboard.instance.isShiftPressed`.
+**选择**: Widget-level keyboard simulation. 历史窗口测试 framework supports `sendKeyEvent` and `sendKeyDownEvent`/`sendKeyUpEvent` pairs. The Enter handler in `_InputBar._onKey` already uses `LogicalKeyboardKey.enter` + `HardwareKeyboard.instance.isShiftPressed`.
 
 ### D3: Auto-scroll tests via ChatArea + ScrollController
 
@@ -51,7 +51,7 @@ Pump ChatArea, add messages programmatically through the controller, check `Scro
 
 ## Risks / Trade-offs
 
-- [R] `flutter_markdown` rendering varies by Flutter version → Mitigation: tests assert widget types + text content, not pixel output
-- [R] Keyboard events require `HardwareKeyboard.instance.isShiftPressed` — Shift+Enter simulation uses `simulateKeyDownEvent(LogicalKeyboardKey.shift)` + `tester.sendKeyEvent(LogicalKeyboardKey.enter)` + `simulateKeyUpEvent(LogicalKeyboardKey.shift)`. This is fragile because the key event pipeline is Flutter-internal and may change across versions. If too unstable, fall back to testing Enter-only in widget tests and Shift+Enter at integration level.
+- [R] `旧界面框架_markdown` rendering varies by 旧界面框架 version → Mitigation: tests assert widget types + text content, not pixel output
+- [R] Keyboard events require `HardwareKeyboard.instance.isShiftPressed` — Shift+Enter simulation uses `simulateKeyDownEvent(LogicalKeyboardKey.shift)` + `tester.sendKeyEvent(LogicalKeyboardKey.enter)` + `simulateKeyUpEvent(LogicalKeyboardKey.shift)`. This is fragile because the key event pipeline is 旧界面框架-internal and may change across versions. If too unstable, fall back to testing Enter-only in widget tests and Shift+Enter at integration level.
 - [R] `pumpAndSettle` can produce false positives for auto-scroll when content doesn't overflow → Mitigation: use explicit pump sequence (`pump()` → `pump(Duration(ms: 200))`) and assert `maxScrollExtent > 0` before checking scroll position
 - [R] Multiple `Scrollable` widgets in tree (ToolCallCard's `SingleChildScrollView`) → use `find.byType(ListView)` or `find.byType(Scrollable).first` to target the correct scrollable

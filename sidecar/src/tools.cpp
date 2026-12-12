@@ -2112,7 +2112,7 @@ std::string grep_file(const std::string& request_json) {
 }
 
 // ---------------------------------------------------------------------------
-// read_image — 校验并描述一张图（字节本身不从这里回传，由 Dart 读文件后发票）
+// read_image — 校验并描述一张图（字节本身不从这里回传，由 caller 读文件后发票）
 //
 // 校验顺序见 tools.h 的注释：沙箱 → 存在 → 是文件 → 扩展名 → 字节上限 →
 // 魔数 → 魔数与扩展名对账 → 宽高可读 → 单边 ≤ 8192。
@@ -2215,7 +2215,7 @@ std::string read_image(const std::string& request_json) {
 
   const std::string media = image_probe::media_type(actual);
   // 信封与结构化字段里的路径都用**解析后的绝对路径**（`resolved`），不用模型给的那串。
-  // 原因：Dart 侧要拿这个路径去读文件 —— 卡片缩略图（`Image.file`）和下一轮请求里的
+  // 原因：调用侧要拿这个路径去读文件 —— 卡片缩略图（`Image.file`）和下一轮请求里的
   // image 块都从它来。工作区相对路径在界面进程里打不开（CWD 不是工作区），
   // 实测到了：模型传 `blue64.png`，卡片上就显示 `[图片已丢失：blue64.png]`。
   const std::string envelope = "<path>" + resolved + "</path>\n<type>image</type>\n<content>\n" +

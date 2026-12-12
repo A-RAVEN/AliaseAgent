@@ -105,7 +105,7 @@ SHALL NOT 存在第二条把原文行（尤其是他人私有活动）交给成�
 
 #### Scenario: 他人公开回复进 user 轮并带前缀
 
-- **WHEN** 成员「乙」的视图里出现「甲」的公开回复「已改完 `lib/a.dart`」
+- **WHEN** 成员「乙」的视图里出现「甲」的公开回复「已改完 `lib/a`」
 - **THEN** 该条在请求里是 role user，正文以「甲 说：」开头
 
 #### Scenario: 自己的回复是第一人称
@@ -304,7 +304,7 @@ web 客户端 SHALL 在**真实应用**里提供可达的组视图（不是只�
 
 事件路由 SHALL 以 payload 为准：`group.send` 的参数带 `speaker`，`agent.event` 带 `groupId` / `memberId`，私有分栏 SHALL 按这两个字段归位；e2e 验收 SHALL 以 payload 为判据（DOM 选中值只作辅助，不能作为唯一证据）。
 
-用户消息与全部成员的公开回复 SHALL 可见并带归属。Flutter 侧本期 SHALL NOT 被要求提供组界面：组会话在 Flutter 的会话列表里可见，但打开时 SHALL 显示「请在 web 组视图打开」的占位，不进入单 Agent 对话界面。
+用户消息与全部成员的公开回复 SHALL 可见并带归属。旧界面框架 侧本期 SHALL NOT 被要求提供组界面：组会话在 旧界面框架 的会话列表里可见，但打开时 SHALL 显示「请在 web 组视图打开」的占位，不进入单 Agent 对话界面。
 
 #### Scenario: 会话列表按 kind 分流
 

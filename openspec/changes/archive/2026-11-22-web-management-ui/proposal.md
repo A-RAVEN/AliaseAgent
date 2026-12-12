@@ -1,6 +1,6 @@
 ## Why
 
-路线 C 已迁聊天主循环（`web-ui-core-shim` 无头核心 + `web-chat-screen` 完整聊天屏），但 web 端**不能独立管理**：开新会话、配 provider、改模板、贴图、看上下文环详情都还得回 Flutter。RPC 面只有 `core.ping/session.list/message.query/agent.send/agent.cancel`，无会话增删改、无配置/模板/探测接口。本 change 把 Flutter 剩余管理屏迁到 web，让 web 端逼近「完整应用」、能独立日常使用。用户拍板 ①②③ 合一个 change（2026-11-22）。
+路线 C 已迁聊天主循环（`web-ui-core-shim` 无头核心 + `web-chat-screen` 完整聊天屏），但 web 端**不能独立管理**：开新会话、配 provider、改模板、贴图、看上下文环详情都还得回 旧界面框架。RPC 面只有 `core.ping/session.list/message.query/agent.send/agent.cancel`，无会话增删改、无配置/模板/探测接口。本 change 把 旧界面框架 剩余管理屏迁到 web，让 web 端逼近「完整应用」、能独立日常使用。用户拍板 ①②③ 合一个 change（2026-11-22）。
 
 ## What Changes
 
@@ -31,10 +31,10 @@
 
 ## Impact
 
-- **核心（additive 接线 + RPC）**：headless_core 增 session.create/delete/rename/switchTemplate、config.get/save、provider.probe/probeFetch、template.list/save/delete、attachment.upload/read；复用现有 services。**必要接线（审查逼出）**：组合根配置进程内同步（移植 Flutter _applyProviderConfig）、启动门空配置支持、构造 AgentSessionController。**口径**：不改 agent/factory/registry/压缩/技能代码，但 RPC handler 调生命周期操作 + 组合根接线属正常实现。kCoreRpcMethodNames 同步。
+- **核心（additive 接线 + RPC）**：headless_core 增 session.create/delete/rename/switchTemplate、config.get/save、provider.probe/probeFetch、template.list/save/delete、attachment.upload/read；复用现有 services。**必要接线（审查逼出）**：组合根配置进程内同步（移植 旧界面框架 _applyProviderConfig）、启动门空配置支持、构造 AgentSessionController。**口径**：不改 agent/factory/registry/压缩/技能代码，但 RPC handler 调生命周期操作 + 组合根接线属正常实现。kCoreRpcMethodNames 同步。
 - **web**：新增管理组件（会话侧栏交互/图片附件/占用环/真实上下文/provider 页/模板页/首启向导）+ protocol.ts 增管理 RPC 调用；复用 web-chat-screen 的 tokens/渲染。
-- **复用不动**：聊天主循环、压缩/技能/spill、C++ sidecar、Flutter 界面（灰度共存）。
-- **不做**：核心 Dart→TS 迁移、原生壳（Tauri）、规模优化（restore/_history 内存边界）——独立后续 change。
+- **复用不动**：聊天主循环、压缩/技能/spill、C++ sidecar、旧桌面界面（灰度共存）。
+- **不做**：核心 旧核心→TS 迁移、原生壳（Tauri）、规模优化（restore/_history 内存边界）——独立后续 change。
 - **测试**：管理 RPC integration（假 sidecar+openAt 隔离）、web 组件 vitest + 交互 puppeteer、配置/探测 live（真实网关）、design_audit + 可见窗口截图视觉验收（AGENTS 新规则）。
 - **依赖**：占用环可能需绘图（SVG 手绘或轻量库，评估）；图片上传走 base64 RPC（不引 multipart 库）。
 

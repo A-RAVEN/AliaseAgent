@@ -4,18 +4,18 @@
 
 **现状（全部读代码核实）**：
 
-- 工具循环在 `lib/services/agent.dart`：`for (final tc in turnToolCalls) { if (!_isActive(epoch)) break; final result = await _executeTool(tc); … toolResults.add(...); … }`，一轮内逐个串行。
+- 工具循环在 `lib/services/agent`：`for (final tc in turnToolCalls) { if (!_isActive(epoch)) break; final result = await _executeTool(tc); … toolResults.add(...); … }`，一轮内逐个串行。
 - `_executeTool` 的调用形态分两类：
-  - **同步 FFI、跑在主 isolate**：`read_file`、`write_file`、`edit_file`、`list_dir`、`glob_file`、`grep_file`、`read_spill`、`read_image`（`lib/services/sidecar_bridge.dart` 注释自述 "tools (run on main isolate — they're fast, local calls)"）。这类调用在单个 `Future` 里并发启动等于假并行——主 isolate 一次只能跑一个同步 FFI。
+  - **同步 FFI、跑在主 isolate**：`read_file`、`write_file`、`edit_file`、`list_dir`、`glob_file`、`grep_file`、`read_spill`、`read_image`（`lib/services/sidecar_bridge` 注释自述 "tools (run on main isolate — they're fast, local calls)"）。这类调用在单个 `Future` 里并发启动等于假并行——主 isolate 一次只能跑一个同步 FFI。
   - **worker isolate、真异步**：`web_search`、`web_fetch`、`browser_*` 四件、`run_command`（`_workerTool` 每次 `Isolate.spawn(_webWorkerMain, …)`）。
-  - 另有 `get_current_time`（纯 Dart）与 `spawn_subagent`（走 `subagent_runner`）。
+  - 另有 `get_current_time`（纯 旧核心）与 `spawn_subagent`（走 `subagent_runner`）。
 - 工具全集：`ToolCatalog.kBaseToolNames` 11 项 + 条件注册 `web_search` / `web_fetch` + 浏览器四件套，共 17 个名字。
 - C++ 侧并发前提（上下文句柄化已落地）：`sidecar/src/sidecar_api.cpp` 注释——返回字符串由"每个入口专用的 thread_local 槽"持有；`sidecar/include/context.h` 的 `std::atomic<unsigned> spill_seq_`（`Context::next_spill_seq()` 是原子自增）；`sidecar/src/context.cpp` 的 `Registry` 全部方法在 `std::mutex` 下；`tools.cpp` 的暂存计数器 `g_staging_counter` 是 `std::atomic`；浏览器操作在上下文的 `browser_mutex_` 下排队。
-- 接口与测试替身：`ISidecar`（`lib/services/sidecar_bridge.dart`）与 `FakeSidecar`（`test/integration/helpers/fake_sidecar.dart`）已存在，端到端假 sidecar 测试直接可用。
+- 接口与测试替身：`ISidecar`（`lib/services/sidecar_bridge`）与 `FakeSidecar`（`test/integration/helpers/fake_sidecar`）已存在，端到端假 sidecar 测试直接可用。
 - **两处现状与"前提已建好"不符（对抗验证 2026-11-04 实测，本 change 必须一并处理）**：
   - `sidecar/src/web_fetch.cpp` 的 `static bool g_python_available` / `g_python_checked`（L76-77）被 `detect_python()`（L84 起）**无锁**读写（`if (g_python_checked) return; g_python_checked = true;` 再逐分支探测后置 `g_python_available`）。它不在上下文句柄化（`add-context-handles`）阶段 2 清单覆盖的四项全局状态里；本 change 把 `web_fetch` 放进并发段后，同一轮多路 `web_fetch` 首次并发时两个线程可同时进探测——数据竞争，且第二个线程可能读到"已置 checked 但未置 available"的中间态而误判 Python 不可用。⇒ 新增最小修复任务（D9）。
-  - `sidecar/src/search_provider.cpp` 的 `dispatch_web_search`（L366 起）一进函数就取进程级 `static std::mutex g_dispatch_mutex`（L370-371，注释自述 provider 实例、凭据、限流计数与探测结果都是应用级共享状态，"两个上下文同时搜索会并发改写它们。串行执行"）。同一轮多个 `web_search` 在 Dart 层并发启动后仍会在 sidecar 内排队，**时间收益只在 `web_fetch` 与其它工具上兑现**；既有 Catch2 用例"两个上下文并发 web_search 时假 provider 一次只看到一个在跑"（`sidecar/test/context_ownership_test.cpp`）把这条串行钉成了受保护行为。⇒ Dart 层照常并发启动（不违反本设计），该串行的上下文归属改造属后续 change，本 change 记一条 `Docs/known-bugs.md` 并在用户文档如实披露。
-- 界面工具卡时机（对抗验证更正本设计早期版本的错误陈述）：`lib/services/agent.dart` 的 `onToolCall` 在模型**流式发出 `tool_use` 时**就构造 `ToolCallActivity`（默认 `status = executing`）并经 `callbacks.onToolCall` 交付；`lib/main.dart` 插入卡片；结果就绪时 `callbacks.onToolResult` 的接收方按 `id` **原位更新**同一张卡（`lib/main.dart` 的 `onToolResult` 分支在 `_chatItems` 里找同 id 项替换）。并发段因此天然呈现"多张执行中卡片、按发出顺序逐个落结果"。
+  - `sidecar/src/search_provider.cpp` 的 `dispatch_web_search`（L366 起）一进函数就取进程级 `static std::mutex g_dispatch_mutex`（L370-371，注释自述 provider 实例、凭据、限流计数与探测结果都是应用级共享状态，"两个上下文同时搜索会并发改写它们。串行执行"）。同一轮多个 `web_search` 在 旧核心 层并发启动后仍会在 sidecar 内排队，**时间收益只在 `web_fetch` 与其它工具上兑现**；既有 Catch2 用例"两个上下文并发 web_search 时假 provider 一次只看到一个在跑"（`sidecar/test/context_ownership_test.cpp`）把这条串行钉成了受保护行为。⇒ 旧核心 层照常并发启动（不违反本设计），该串行的上下文归属改造属后续 change，本 change 记一条 `Docs/known-bugs.md` 并在用户文档如实披露。
+- 界面工具卡时机（对抗验证更正本设计早期版本的错误陈述）：`lib/services/agent` 的 `onToolCall` 在模型**流式发出 `tool_use` 时**就构造 `ToolCallActivity`（默认 `status = executing`）并经 `callbacks.onToolCall` 交付；`lib/main` 插入卡片；结果就绪时 `callbacks.onToolResult` 的接收方按 `id` **原位更新**同一张卡（`lib/main` 的 `onToolResult` 分支在 `_chatItems` 里找同 id 项替换）。并发段因此天然呈现"多张执行中卡片、按发出顺序逐个落结果"。
 
 **约束**：本产品零审批全权限（不加任何确认）；禁止发明数量上下限魔数（AGENTS.md 第 9 节）；压缩阈值规则不动；文档随功能同 change 更新。
 
@@ -53,8 +53,8 @@
 
 - **段长 1**：完全走现有 `_executeTool` 代码路径（同步工具仍主 isolate 同步调用）。单工具时序零回归。
 - **段长 ≥2**：段内每个成员并发启动；其中同步 FFI 六件改经 `ISidecar` 新增的通用入口 `Future<String> callToolOnWorker(String toolName, String handle, String requestJson)` 执行——即复用 `_webWorkerMain` 的 isolate 模式，worker 分派表从（web/browser/run_command/dispose/browser_available）扩展到也认这六个只读名字；`get_current_time` 直接在主 isolate 完成；`web_search` / `web_fetch` 用现有异步方法原样启动。每个 isolate 调用打开的 `sidecar.dll` 是同一模块，并发落到不同 C++ 线程，返回各走 thread_local 槽。
-- 为什么不全量统一走 isolate：`Isolate.spawn` 每次要新建 isolate 并在其中重新打开 `sidecar.dll`、重新 `lookupFunction`（`_webWorkerMain` 的既有形态），这是 Dart isolate 机制自身的固定开销，非零（平台行为，不在此赋予具体毫秒数——没有合法出处就不写数）。`read_file`/`grep_file` 等单工具调用是当前产品最高频、走同步返回的路径，段长 1 也走 isolate 等于给每一次单读都新增一层从未有过的异步间接——"段长 1 走原路"把它排除在外，单工具场景时序与现状逐字节一致。
-- 备选（放弃）：Dart `compute`/常驻 isolate 池——池引入生命周期与上下文释放的耦合，现模式（一次调用一个短命 isolate）与既有 `_workerTool` 一致，可核对性最好。
+- 为什么不全量统一走 isolate：`Isolate.spawn` 每次要新建 isolate 并在其中重新打开 `sidecar.dll`、重新 `lookupFunction`（`_webWorkerMain` 的既有形态），这是 旧核心 isolate 机制自身的固定开销，非零（平台行为，不在此赋予具体毫秒数——没有合法出处就不写数）。`read_file`/`grep_file` 等单工具调用是当前产品最高频、走同步返回的路径，段长 1 也走 isolate 等于给每一次单读都新增一层从未有过的异步间接——"段长 1 走原路"把它排除在外，单工具场景时序与现状逐字节一致。
+- 备选（放弃）：旧核心 `compute`/常驻 isolate 池——池引入生命周期与上下文释放的耦合，现模式（一次调用一个短命 isolate）与既有 `_workerTool` 一致，可核对性最好。
 
 ### D3 执行并发、交付按序
 
@@ -64,7 +64,7 @@
 
 - 每段**启动前**检查 `_isActive(epoch)`：已取消则整组不启动、跳出循环（与现状"每个工具前检查"在段边界等价；不启动就不会有悬挂 isolate）。
 - 段执行途中收到取消：等该段全部成员自然结束（保证 `ReceivePort` 关闭、isolate 退出、资源不泄漏），丢弃结果，不再追加 `tool_result`，跳出循环发下一轮请求的路径维持现状。
-- **丢弃必须可见、可见必须可恢复**（AGENTS.md 第 9 节）：被丢弃成员已经以"执行中"卡片出现在界面上（Context 末条），所以取消收尾时 SHALL 把这些卡片置为终态（`ToolCallStatus.error` 形态，结果文本写明"本轮被取消，该工具结果未取回"），并在其 `toolCallsJson` 富化同一条说明——否则历史重放（`lib/services/agent.dart` 组装 `apiMessages` 处，`tc['result']` 为空即合成空 `tool_result`）会让模型把"因取消没有结果"读成"工具返回了空"。串行段中途已执行完但未交付的成员同样按本条收尾（该路径的取消语义由本 change 统一定义）。
+- **丢弃必须可见、可见必须可恢复**（AGENTS.md 第 9 节）：被丢弃成员已经以"执行中"卡片出现在界面上（Context 末条），所以取消收尾时 SHALL 把这些卡片置为终态（`ToolCallStatus.error` 形态，结果文本写明"本轮被取消，该工具结果未取回"），并在其 `toolCallsJson` 富化同一条说明——否则历史重放（`lib/services/agent` 组装 `apiMessages` 处，`tc['result']` 为空即合成空 `tool_result`）会让模型把"因取消没有结果"读成"工具返回了空"。串行段中途已执行完但未交付的成员同样按本条收尾（该路径的取消语义由本 change 统一定义）。
 
 ### D5 失败隔离（错误文本必须带原因）
 
@@ -90,14 +90,14 @@ Context 实测节已写明：`web_fetch.cpp` 的 `detect_python()` 对 `static b
 
 ## Risks / Trade-offs
 
-- **同步工具首次面临多线程调用面** → D8 的 C++ 压力用例 + Dart 集成用例（FakeSidecar 并发）双层次兜底；调用链上已逐处核对的并发安全点（thread_local 槽、atomic 序号、Registry 锁、浏览器上下文锁）记入 Context 节，tasks 1.1 再按 9 个只读名字全链路清点；发现未加锁的静态可变状态（`web_fetch` 已发现一处，由 D9 处理）：其余一律作为阻塞性缺陷上报，不许绕过。
+- **同步工具首次面临多线程调用面** → D8 的 C++ 压力用例 + 旧核心 集成用例（FakeSidecar 并发）双层次兜底；调用链上已逐处核对的并发安全点（thread_local 槽、atomic 序号、Registry 锁、浏览器上下文锁）记入 Context 节，tasks 1.1 再按 9 个只读名字全链路清点；发现未加锁的静态可变状态（`web_fetch` 已发现一处，由 D9 处理）：其余一律作为阻塞性缺陷上报，不许绕过。
 - **`web_fetch` 并发放大子进程成本**（每路 worker isolate 都会经 `run_crawl4ai_subprocess` 起一个 Python 抓取进程）→ 默认接受、文档写明、`tool.parallel_max` 可收窄；收益侧正是子进程与网络等待重叠。
 - **isolate 启动开销进入只读段**（`Isolate.spawn` + worker 内重新开库是每次的固定成本，平台行为）→ 只在段长 ≥2 时支付；段长 1 走原路。并发省掉的是"被串行化的成员间互等"，两笔账都真实存在，净收益由 5.1 的确定性延迟用例与 3.3 的真 DLL 计时用例证明，不靠形容词。
 - **UI 观感变化**：卡片在 `tool_use` 到达时已各自显示"执行中"（现状），并发化后同组多张卡片会同时"执行中"、按发出顺序逐个落结果 → 这正是并发的可见形态；不做"段内 n/m"进度展示（Non-Goal），用户文档写明。
 
 ## Migration Plan
 
-无数据迁移；Dart 行为变更全部在 `lib/services/agent.dart` 循环、`lib/services/tool_group_planner.dart`（新文件）、`lib/services/sidecar_bridge.dart` 分派表与 `lib/models/app_config.dart`（新配置键）内，C++ 仅 D9 一处；回滚即恢复原串行循环。DB schema 与模型请求体形状不变；`tool.parallel_max` 缺省（键不存在）= 0 = 不设上限，老配置无感。
+无数据迁移；旧核心 行为变更全部在 `lib/services/agent` 循环、`lib/services/tool_group_planner`（新文件）、`lib/services/sidecar_bridge` 分派表与 `lib/models/app_config`（新配置键）内，C++ 仅 D9 一处；回滚即恢复原串行循环。DB schema 与模型请求体形状不变；`tool.parallel_max` 缺省（键不存在）= 0 = 不设上限，老配置无感。
 
 ## Open Questions
 

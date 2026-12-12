@@ -30,7 +30,7 @@
 - 成员快照区分 `loading / ok / empty / error`，错误显示可重试提示，不伪装成“没发过言”；成员视图的私有行保留范围说明与「加载更早的消息」入口。
 - 窄屏下成员名单降级为右侧抽屉，双标签与发送区仍可用，页面不横向溢出；抽屉关闭时头部仍能看到正在流式的成员名。
 - 保留 `group-reactive-mode` 的全部状态机：自发反应开关、轮数上限、链活动指示、取消按钮（断线重连后仍可用）、`round_cap` / `forced_pass` 提示、按 `memberId` 归位的事件与流式指示；成员视图激活时链终态提示有可见的未读标记。
-- 不改数据模型、RPC、投影、压缩与 Flutter 界面。
+- 不改数据模型、RPC、投影、压缩与 旧桌面界面。
 
 **Non-Goals:**
 
@@ -280,7 +280,7 @@ export type MemberSnapshotState =
 - **重命名同步**：群行重命名除了更新 `sessions`，还要更新当前 `groupSummary.title`；`session.title` 事件同样同时更新两处，群主区标题不停旧值。
 - 行元素加 `data-kind={session.kind}`；群聊行在标题前显示一个小「群」标记（由 `sessionKindBadge` 派生，单聊不显示标记），行标题/无障碍文案用 `sessionKindLabel` 的「群聊」/「单聊」，避免列表与详情各写一套字符串。
 - 行 `title` 仍带完整标题与模板名；已有的「改名」「删除」按钮不因标记挤压而消失——小标记用 `shrink-0 text-xs`，标题列 `min-w-0 truncate`。
-- 群聊与单聊由核心 `session.list` 的排序返回（最近更新倒序），前端**不重排**，避免与 Flutter 的列表顺序分叉。
+- 群聊与单聊由核心 `session.list` 的排序返回（最近更新倒序），前端**不重排**，避免与 旧界面框架 的列表顺序分叉。
 - 列表节点必须全页唯一：`document.querySelectorAll('[data-testid="session-list"]').length === 1` 且其祖先链含 `session-sidebar`；打开管理面板时列表仍在，`elementFromPoint` 能命中列表而不是覆盖层。
 
 ### D9 测试策略
@@ -334,7 +334,7 @@ export type MemberSnapshotState =
 
 **视觉验收**：`design_audit` 对 `GROUP_KEEP=1` 的假核心页面在 1280 与 720 两个宽度各跑一次；新增标签/按钮不得低于 24px 命中高度，文本尺寸与颜色数不得因新布局失控；残留项逐条记录并说明是否刻意保留。
 
-**文档守卫**：`flutter test test/unit/group_docs_test.dart`（`界面文案（web）：` 行必须在 `GroupView.tsx` 逐字存在；新增标签文案会作为新行加入）、`test/unit/web_chat_docs_test.dart`（参数表不动）、`test/unit/web_management_docs_test.dart` / `web_core_docs_test.dart`（RPC 表不动，但文档改错会红）；`flutter test test/unit/openspec_proposal_test.dart` 作为提案守卫。
+**文档守卫**：原版命令（见迁移前记录）（`界面文案（web）：` 行必须在 `GroupView.tsx` 逐字存在；新增标签文案会作为新行加入）、`test/unit/web_chat_docs_test`（参数表不动）、`test/unit/web_management_docs_test` / `web_core_docs_test`（RPC 表不动，但文档改错会红）；原版命令（见迁移前记录） 作为提案守卫。
 
 ### D10 文档同步
 
@@ -376,15 +376,15 @@ R 节任务只覆盖**本次布局重构引入或新暴露**的缺陷，按高�
 - `agent-group-chat-residuals`：覆盖层「关闭思考」空值三态被吞、`turn.failed` 群分支被吞、`private-to-author` 且 `author=null` 的脏数据方向、软删发言人仍可发送报错。`ringDenominator` 在成员视图是**新调用点沿用既有函数**，不是新缺陷；`ringDenominator` 与 `ContextRing` 的不可达互斥也只记录，不并入本 change。
 - 「全局加载器无最新请求胜出」经 grep 核不实（找不到对应实现），从既有清单删除，除非后续能落到具体函数名。
 
-### D13 返工：群上下文跨核心重启存活 + 失败可归因（核心 dart，主循环诊断查实）
+### D13 返工：群上下文跨核心重启存活 + 失败可归因（核心 旧核心，主循环诊断查实）
 
-**根因（证据确凿，临时诊断打印抓到后已逐字节还原）**：核心重启后任何**存量群**的成员反应轮第一步失败，链 `failed`/`rounds=1`/`steps=0`，一个 agent 都反应不了；新建群正常。真因 `读取组工作区失败（unknown_context）：unknown context: <groupId>`。机制：群工作区上下文只在 `group.create` 时经 `sidecar.ensureContext(session.id,…)` 登记进 sidecar **内存**；核心重启 → sidecar DLL 全新 → 上下文全丢，存量群无重注册。`ensureMemberAgent` 直接 `sidecar.getWorkspace(group.id)` **不先 ensureContext** → `unknown_context` → 抛 `workspace_unavailable` → 反应链在调模型前失败（sidecar 无 POST）。对照单会话：首次 send 经 `AgentFactory.ensure`→`existing.ensureContext()`/create→`Agent.ensureContext(homeDir)` 懒注册（`main.dart` 启动恢复显式跳过组会话），故单会话不报 unknown_context。新鲜满工具群实测 `all_passed` → 排除工具/余额，确证重启丢上下文。
+**根因（证据确凿，临时诊断打印抓到后已逐字节还原）**：核心重启后任何**存量群**的成员反应轮第一步失败，链 `failed`/`rounds=1`/`steps=0`，一个 agent 都反应不了；新建群正常。真因 `读取组工作区失败（unknown_context）：unknown context: <groupId>`。机制：群工作区上下文只在 `group.create` 时经 `sidecar.ensureContext(session.id,…)` 登记进 sidecar **内存**；核心重启 → sidecar DLL 全新 → 上下文全丢，存量群无重注册。`ensureMemberAgent` 直接 `sidecar.getWorkspace(group.id)` **不先 ensureContext** → `unknown_context` → 抛 `workspace_unavailable` → 反应链在调模型前失败（sidecar 无 POST）。对照单会话：首次 send 经 `AgentFactory.ensure`→`existing.ensureContext()`/create→`Agent.ensureContext(homeDir)` 懒注册（`main` 启动恢复显式跳过组会话），故单会话不报 unknown_context。新鲜满工具群实测 `all_passed` → 排除工具/余额，确证重启丢上下文。
 
 **修复（R.14）与 workspace 持久化决定**：抽 `ensureGroupContext(groupId, {String? workspace})` 统一入口（**createGroup 传其 resolvedWorkspace、ensureMemberAgent 传缺省 homeDir**，不可无条件 homeDir 否则破坏 `group.create.workspace`），`ensureMemberAgent` 在 `requireGroup` 之后、`getWorkspace` 之前先按需重注册；`ensureContext` 抛的 `StateError` 包成 `GroupException`；`getWorkspace` ok 但空串按可归因错误处理（不静默以空工作区建成员）。**决定：不持久化自定义工作区**——`sessions` 表无 workspace 列，重启后上下文是新建（`created:true`）必 `setWorkspace(homeDir)`，故自定义工作区重启后**回落缺省**（已知限制；web UI 从不发 `group.create.workspace`，仅 RPC 可达；持久化留 `agent-group-chat-residuals`）。**幂等只在同进程成立**：`created:false` 不覆盖已有工作区是「上下文仍在」时的回归守卫，**不是重启保留**（旧稿把同进程幂等误推成重启不丢，已纠正）。选「按需」而非「启动遍历」的调用图证据：全仓库只有 `ensureMemberAgent` 读 `getWorkspace(group.id)`，`group.list`/`group.view`/`group.chain`/`group.update`/`agent.cancel` 都不碰 sidecar 工作区，故启动遍历非必需；抽统一入口防以后新增读取点复发。
 
 **失败可归因（R.15）**：`GroupChainSnapshot.toJson` 当前不含 `error`。加 `error` 字段 + `toJson` + `snapshot()` 传 `chain.error`；`_handleGroupChain` 只是 `chainOf().toJson()`，**无需改 headless_core**。**现状纠正**：组链 failed 时界面**什么都不显示**（`turn.failed` 群分支被吞，属 `agent-group-chat-residuals`；steps=0 无 step 无事件），不是「只显示通用失败文案」。`protocol.ts` `GroupChainResult` 加 `error?`；`GroupView` 新增独立 testid `group-chain-error` 显示真因（一过性，下次 send 清，不复用 `group-view-error`/`group-loading-error`）；web e2e 假核心造 failed+error 断言该 testid。
 
-**范围说明**：本条是 HEAD 就有的核心缺陷（非本 change 的 web 布局引入），用户明令并入本 change 返工。涉及 `lib/services/group_service.dart`、`web/src/protocol.ts`、`web/src/group/GroupView.tsx`、`test/integration`（含 harness/fake sidecar 扩基建）与 web e2e；不改布局。`group.delete` 不清理组上下文（`disposeContext(groupId)` 缺失）属预存缺陷，归 `agent-group-chat-residuals`，不并入本条。
+**范围说明**：本条是 HEAD 就有的核心缺陷（非本 change 的 web 布局引入），用户明令并入本 change 返工。涉及 `lib/services/group_service`、`web/src/protocol.ts`、`web/src/group/GroupView.tsx`、`test/integration`（含 harness/fake sidecar 扩基建）与 web e2e；不改布局。`group.delete` 不清理组上下文（`disposeContext(groupId)` 缺失）属预存缺陷，归 `agent-group-chat-residuals`，不并入本条。
 
 
 
@@ -415,7 +415,7 @@ R 节任务只覆盖**本次布局重构引入或新暴露**的缺陷，按高�
 
 - 无数据库、无配置、无 RPC 迁移；这是纯 web 构建产物变化。
 - 部署：`cd web; npm run build` 后由无头核心 serve 新 `dist`。回滚：回退本次提交并重新构建；不触碰数据。
-- 与 Flutter 共存不变：数据库与配置仍共用，Flutter 侧群聊占位行为不变。
+- 与 旧界面框架 共存不变：数据库与配置仍共用，旧界面框架 侧群聊占位行为不变。
 
 ## Open Questions
 

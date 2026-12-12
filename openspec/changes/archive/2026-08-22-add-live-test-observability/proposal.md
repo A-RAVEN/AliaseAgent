@@ -1,11 +1,11 @@
 ## Why
 
-项目的开发规范（`CLAUDE.md`「测试输出可观测性」）要求**所有测试的输出必须让运行者/审查者知道测试实际做了什么**。但两个 Dart 窗口版 live 套件违反该规范：
+项目的开发规范（`CLAUDE.md`「测试输出可观测性」）要求**所有测试的输出必须让运行者/审查者知道测试实际做了什么**。但两个 旧核心 窗口版 live 套件违反该规范：
 
-- `integration_test/live_file_tools_test.dart` 只输出 `[TEST N] OK` + 拒绝计数——**完全看不到**模型实际发起的工具调用（input/result）与文件最终状态。
-- `integration_test/real_api_test.dart` 只打印助手回复摘录、文件校验行与 REALTIME-DELTA 观察记录（3.3 "Created test file"/"File edit verified"、3.4 REALTIME-DELTA 均非工具调用现场）——**看不到** web_fetch / edit_file 的工具调用 input/result。
+- `integration_test/live_file_tools_test` 只输出 `[TEST N] OK` + 拒绝计数——**完全看不到**模型实际发起的工具调用（input/result）与文件最终状态。
+- `integration_test/real_api_test` 只打印助手回复摘录、文件校验行与 REALTIME-DELTA 观察记录（3.3 "Created test file"/"File edit verified"、3.4 REALTIME-DELTA 均非工具调用现场）——**看不到** web_fetch / edit_file 的工具调用 input/result。
 
-真实 live 测试的失败因此**无法从输出归因**：例如 run-8 的 Test 3 模型偏离（countA 未改成 DONE），日志无法区分模型是改错目标、改成非 DONE 文本、还是重写了文件。C++ 的四个 live 测试均输出可观测结果、**不需改动**——`[searxng][live]`（打印结果数 + **最多前 3 条** title/url，search_provider_test.cpp L1840-1841）、`[zhipuai][live]`（打印 config + 结果数 + 每条 title/url **截断预览** + content 长度，L1880-1885）、`[kimi][live]`（打印合成回答摘要，L1933+）、`[rate-guard][live]`（打印每次调用 OK/ERROR + 成功计数，L1911）——缺口集中在 Dart 窗口版 live 套件。
+真实 live 测试的失败因此**无法从输出归因**：例如 run-8 的 Test 3 模型偏离（countA 未改成 DONE），日志无法区分模型是改错目标、改成非 DONE 文本、还是重写了文件。C++ 的四个 live 测试均输出可观测结果、**不需改动**——`[searxng][live]`（打印结果数 + **最多前 3 条** title/url，search_provider_test.cpp L1840-1841）、`[zhipuai][live]`（打印 config + 结果数 + 每条 title/url **截断预览** + content 长度，L1880-1885）、`[kimi][live]`（打印合成回答摘要，L1933+）、`[rate-guard][live]`（打印每次调用 OK/ERROR + 成功计数，L1911）——缺口集中在 旧核心 窗口版 live 套件。
 
 ## What Changes
 
@@ -27,14 +27,14 @@
 
 ### Modified Capabilities
 
-- `live-ui-tests`: 增加"live 测试输出可观测性"要求——窗口版 live 测试（真实模型驱动）SHALL 在**断言前及所有失败路径（等待超时 / 错误状态检测）**输出该轮**实际工具调用**（toolName / 完整 input / status / result）与涉及文件的**最终状态**（如有工具调用/文件修改；无工具调用的用例如实报告"无工具调用"），使失败可归因；不输出测试内容即规范违规。约束 `real_api_test.dart`（**整文件套件级约束**——该套件 3.1/3.2 用例的需求在此 spec，3.3 write_file+edit_file 与 3.4 extended thinking 的需求分别归 file-edit-tools / extended-thinking 能力，可观测性要求不以单个能力为锚，对套件内全部用例统一生效）。
-- `real-sidecar-tests`: 同一"live 测试输出可观测性"要求约束 `live_file_tools_test.dart`（该套件的需求容器——其窗口版 live 需求已由归档 change 同步至本 spec 的「Live tests are window-based integration tests（规范形态）」与「Live tests cover file search/edit tools end-to-end in the window」）。
+- `live-ui-tests`: 增加"live 测试输出可观测性"要求——窗口版 live 测试（真实模型驱动）SHALL 在**断言前及所有失败路径（等待超时 / 错误状态检测）**输出该轮**实际工具调用**（toolName / 完整 input / status / result）与涉及文件的**最终状态**（如有工具调用/文件修改；无工具调用的用例如实报告"无工具调用"），使失败可归因；不输出测试内容即规范违规。约束 `real_api_test`（**整文件套件级约束**——该套件 3.1/3.2 用例的需求在此 spec，3.3 write_file+edit_file 与 3.4 extended thinking 的需求分别归 file-edit-tools / extended-thinking 能力，可观测性要求不以单个能力为锚，对套件内全部用例统一生效）。
+- `real-sidecar-tests`: 同一"live 测试输出可观测性"要求约束 `live_file_tools_test`（该套件的需求容器——其窗口版 live 需求已由归档 change 同步至本 spec 的「Live tests are window-based integration tests（规范形态）」与「Live tests cover file search/edit tools end-to-end in the window」）。
 
 ## Impact
 
-- `integration_test/live_file_tools_test.dart` — 补可观测输出（每用例 dump 工具调用 + 文件状态）
-- `integration_test/real_api_test.dart` — 补可观测输出（dump web_fetch / edit_file / write_file 工具调用 + 文件状态）
-- `integration_test/` — 新增共享 helper（如 `live_observability.dart`：`dumpToolCards` / `dumpFile` / 聊天列表滚动 finder）
+- `integration_test/live_file_tools_test` — 补可观测输出（每用例 dump 工具调用 + 文件状态）
+- `integration_test/real_api_test` — 补可观测输出（dump web_fetch / edit_file / write_file 工具调用 + 文件状态）
+- `integration_test/` — 新增共享 helper（如 `live_observability`：`dumpToolCards` / `dumpFile` / 聊天列表滚动 finder）
 - `openspec/specs/live-ui-tests/spec.md` 与 `openspec/specs/real-sidecar-tests/spec.md` — 同步"live 测试输出可观测性"delta 要求（两份 delta spec）
 - `DEBUGGING.md` — live 测试章节补输出内容说明
 - C++ `sidecar/test/search_provider_test.cpp` — **不动**（已可观测）

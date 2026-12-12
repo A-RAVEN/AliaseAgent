@@ -34,13 +34,13 @@ Pop-Location
 从仓库根目录执行。
 
 ```powershell
-flutter test --no-pub test/integration/web_management_rpc_test.dart --plain-name '图片预检按当前实例生效，历史按原提交记录文字替代'
-flutter test --no-pub test/integration/web_management_rpc_test.dart --plain-name '另一客户端在配置事件后可以读到新模板'
-flutter test --no-pub test/integration/mobile_remote_access_test.dart --plain-name 'desktop enables an isolated gateway, two phones pair and only the revoked socket closes'
+历史窗口测试 --no-pub test/integration/web_management_rpc_test --plain-name '图片预检按当前实例生效，历史按原提交记录文字替代'
+历史窗口测试 --no-pub test/integration/web_management_rpc_test --plain-name '另一客户端在配置事件后可以读到新模板'
+历史窗口测试 --no-pub test/integration/mobile_remote_access_test --plain-name 'desktop enables an isolated gateway, two phones pair and only the revoked socket closes'
 ```
 
-- 图片预检集成用例通过。区分运行中实例与修改后模板的新实例，检查过期预检在受理前拒绝、仅文本模式请求含替代文字、读图模式请求含图片块。同一标识重复提交只落一条用户消息，历史读取保留原附件和当时的图片输入模式。[图片预检集成](../../../../../test/integration/web_management_rpc_test.dart)
-- 跨客户端目录同步用例通过。保存模板后，另一个已连接客户端收到空载荷配置事件并读到新增模板；已配对网关收到同样的事件。[核心目录集成](../../../../../test/integration/web_management_rpc_test.dart) · [已配对网关集成](../../../../../test/integration/mobile_remote_access_test.dart)
-- 已配对网关的定向集成用例通过。原发送延迟、查询先返回 `unknown`，放行后原连接丢失回执，重连按原标识读回一条公开消息和一个成员步骤，并在接收侧核对只执行一次工具。新草稿保留与等待期间不重放由 Web 测试覆盖。[已配对网关集成](../../../../../test/integration/mobile_remote_access_test.dart) · [SendTracker](../../../../../web/src/chat/sendTracker.test.ts)
+- 图片预检集成用例通过。区分运行中实例与修改后模板的新实例，检查过期预检在受理前拒绝、仅文本模式请求含替代文字、读图模式请求含图片块。同一标识重复提交只落一条用户消息，历史读取保留原附件和当时的图片输入模式。[图片预检集成](../../../../../test/integration/web_management_rpc_test)
+- 跨客户端目录同步用例通过。保存模板后，另一个已连接客户端收到空载荷配置事件并读到新增模板；已配对网关收到同样的事件。[核心目录集成](../../../../../test/integration/web_management_rpc_test) · [已配对网关集成](../../../../../test/integration/mobile_remote_access_test)
+- 已配对网关的定向集成用例通过。原发送延迟、查询先返回 `unknown`，放行后原连接丢失回执，重连按原标识读回一条公开消息和一个成员步骤，并在接收侧核对只执行一次工具。新草稿保留与等待期间不重放由 Web 测试覆盖。[已配对网关集成](../../../../../test/integration/mobile_remote_access_test) · [SendTracker](../../../../../web/src/chat/sendTracker.test.ts)
 
 浏览器中的模拟键盘视口和 Chromium 输入法探针用于验证页面几何及编辑行为。Windows 原生壳、配对后的 Android WebView、系统键盘候选栏与鼠标边缘命中以现场验收为准。[验收任务与判据](../tasks.md#4-windows-和-android-鼠标验收)

@@ -161,7 +161,7 @@
 ## §7 未抓取 / 未验证（不得作为结论引用）
 
 - **未抓取**：`server/resources.mdx`、`server/prompts.mdx`、`basic/authorization/**`、`basic/patterns/{cancellation,progress,subscriptions}.mdx`、`server/utilities/{caching,completion,logging}.mdx`、`client/**`、`extensions/**`、`2025-11-25` 与 `2025-03-26` 的逐条差异（本文件只写 §3.2 末尾的差异摘要，来源是 `2026-07-28/basic/transports/streamable-http.mdx#earlier-streamable-http-revisions`）。
-- **未验证**：`schema.json` / `schema.ts` 里每个类型的完整字段（本文件只按上述页面里出现的字段记录）；`ttlMs`/`cacheScope` 的完整语义；`x-mcp-header` 在真实服务端的普及度；第三方 Dart SDK（如 `dart_mcp` 0.5.2，发布 2026-06-29，早于 2026-07-28 修订发布）对 modern 时代的支持情况 —— **未核实**，不作为设计依据。
+- **未验证**：`schema.json` / `schema.ts` 里每个类型的完整字段（本文件只按上述页面里出现的字段记录）；`ttlMs`/`cacheScope` 的完整语义；`x-mcp-header` 在真实服务端的普及度；第三方 旧 SDK（如 `Legacy_mcp` 0.5.2，发布 2026-06-29，早于 2026-07-28 修订发布）对 modern 时代的支持情况 —— **未核实**，不作为设计依据。
 - **未实测**：本机没有任何真实 MCP 服务端跑过；协议行为结论均来自上述页面原文。
 
 ## §8 来源表（逐文件）

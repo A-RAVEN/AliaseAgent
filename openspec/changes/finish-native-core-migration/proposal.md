@@ -1,6 +1,6 @@
 ## Why
 
-原生候选已能独立运行，源码壳、默认发布、测试和管理示例仍有旧工具链依赖。阶段五要求 Rust 全面接管核心和 CLI，移除当前树里的 Dart 与 Flutter 实现，保留数据兼容、操作和配对边界。
+原生候选已能独立运行，源码壳、默认发布、测试和管理示例仍有旧工具链依赖。阶段五要求 Rust 全面接管核心和 CLI，移除当前树里的旧核心与桌面框架，保留数据兼容、操作和配对边界。
 
 ## What Changes
 
@@ -19,7 +19,7 @@
 - `rust-core-transport` 与 `web-core-shim` 统一原生进程身份、数据锁和工具初始化。
 - `desktop-shell` 源码与发布启动只解析原生核心，移除旧运行时、旧桌面 runner 和图标副本。
 
-- `windows-release-directory` 规定脱离 Dart 的发布目录与运行检查。
+- `windows-release-directory` 规定独立运行的发布目录与运行检查。
 - `core-migration-compatibility` 规定原生业务、CLI 的接口与数据兼容验收。
 
 ## Impact

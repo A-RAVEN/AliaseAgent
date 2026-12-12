@@ -137,7 +137,7 @@ TEST_CASE("SSE: tool_use single fragment", "[sse_parser]") {
     auto tool = json::parse(r.tool_calls[0]);
     REQUIRE(tool["name"] == "read_file");
     REQUIRE(tool["id"] == "tool_001");
-    REQUIRE(tool["input"]["file_path"] == "src/main.dart");
+    REQUIRE(tool["input"]["file_path"] == "src/main.rs");
     REQUIRE(r.done_stop_reason == "tool_use");
 }
 

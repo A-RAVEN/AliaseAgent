@@ -19,13 +19,13 @@
 |---|---|---|---|---|
 | 1 | 搜索请求把输出长度钉在 2048 | `sidecar/src/deepseek_search.cpp` 的 `DEEPSEEK_MAX_TOKENS` | **我编的**。参考实现用的是 `DEEPSEEK_DEFAULT_MAX_TOKENS = 4096`（`dsh-web-search-deepseek/lib/index.js`）；`Docs/DeepSeekAPIDoc.md` 写「取值范围 1 到 384K（393216）；未设置时非思考模式默认 8K」 | 非流式返回里这是硬停；`stop_reason` 我根本没读（该文件里 `grep stop_reason` 零命中），输出被截断时无声 |
 | 2 | 搜索响应体超过 16MB 直接中止 | 同上，`DEEPSEEK_MAX_RESPONSE_SIZE` + `write_callback` | **我挑的**（实测响应约 58KB） | 中止时只报"返回过大已中止"，不说丢了多少、也不给取回办法 |
-| 3 | 拼给模型的搜索结果被 2000 字预算截住，后面的后端整段消失 | `lib/main.dart` 的 `_formatSearchResultForDisplay()`，常量 `const maxLen = 2000` | **来历不明**：`git log -S "const maxLen = 2000"` 追到 `e0a8143`（2026-07-20），那一版无任何注释说明出处 | **第一轮对抗验证后复算，改写了原先的说法**：预算守卫在循环体开头（`if (totalLen >= maxLen) { resultsBeyond++; continue; }`），而且**被跳过的后端一定会留下标记**（`if (resultsBeyond > 0) … '(N more providers not shown)'`）—— 所以**不是"静默丢弃"**。真实缺陷是另外两条：①第一个后端的预览一旦把预算吃满，**后面的后端整段消失**（真机那次只看到第一个后端）；②那条标记**不具体** —— 只说"还有几个后端没显示"，不说**是哪些后端、各有多少条结果**，而"哪些来源、各几条"正是结构性信息 |
-| 4 | `web_fetch` 正文被砍后的标记里没有再取路径 | `lib/main.dart` 的 `_elideOversizedToolResult()`（`kToolResultElisionThreshold = 8000`） | 阈值本身有出处：由 `53e3292`（`add-auto-context-compaction`，2026-09-01）引入、`add-command-tool` 只是引用它（**第一轮对抗验证后更正**：原稿写成"我自己在 add-command-tool 那次定的"，与 git 不符）；但**再取路径拼法**只认 `path`，而 `web_fetch` 的输入参数只有 `url` | 标记写成 `[tool_result body elided: N chars > threshold 8000]`，`refetch via` 整段为空 ⇒ 模型知道中间没了却拿不回来 |
-| 5 | 界面在工具清单装好前就能发消息 | `lib/main.dart` 的 `_initSearchAndTools()`（含 `await _sidecar.browserAvailable()`）与发送路径 | —— | **第一轮对抗验证后复算，改写了原先的说法**：`_toolDefs = base` 在 `await` **之前**同步执行，而 `base` 无条件含 8 个本地工具（`read_file` / `write_file` / `edit_file` / `list_dir` / `get_current_time` / `glob_file` / `grep_file` / `run_command`）。所以那轮的清单**不是空的，是缺了动态加入的那一批**（`web_search` / `web_fetch` / 浏览器四件套）。真机那次的一级观测只有"模型一个工具都没调"，"tools 是空的"是当时的推断、与代码事实不符 —— 这条推断曾被抄进 proposal / spec / 真机用例注释，本次一并改掉 |
+| 3 | 拼给模型的搜索结果被 2000 字预算截住，后面的后端整段消失 | `lib/main` 的 `_formatSearchResultForDisplay()`，常量 `const maxLen = 2000` | **来历不明**：`git log -S "const maxLen = 2000"` 追到 `e0a8143`（2026-07-20），那一版无任何注释说明出处 | **第一轮对抗验证后复算，改写了原先的说法**：预算守卫在循环体开头（`if (totalLen >= maxLen) { resultsBeyond++; continue; }`），而且**被跳过的后端一定会留下标记**（`if (resultsBeyond > 0) … '(N more providers not shown)'`）—— 所以**不是"静默丢弃"**。真实缺陷是另外两条：①第一个后端的预览一旦把预算吃满，**后面的后端整段消失**（真机那次只看到第一个后端）；②那条标记**不具体** —— 只说"还有几个后端没显示"，不说**是哪些后端、各有多少条结果**，而"哪些来源、各几条"正是结构性信息 |
+| 4 | `web_fetch` 正文被砍后的标记里没有再取路径 | `lib/main` 的 `_elideOversizedToolResult()`（`kToolResultElisionThreshold = 8000`） | 阈值本身有出处：由 `53e3292`（`add-auto-context-compaction`，2026-09-01）引入、`add-command-tool` 只是引用它（**第一轮对抗验证后更正**：原稿写成"我自己在 add-command-tool 那次定的"，与 git 不符）；但**再取路径拼法**只认 `path`，而 `web_fetch` 的输入参数只有 `url` | 标记写成 `[tool_result body elided: N chars > threshold 8000]`，`refetch via` 整段为空 ⇒ 模型知道中间没了却拿不回来 |
+| 5 | 界面在工具清单装好前就能发消息 | `lib/main` 的 `_initSearchAndTools()`（含 `await _sidecar.browserAvailable()`）与发送路径 | —— | **第一轮对抗验证后复算，改写了原先的说法**：`_toolDefs = base` 在 `await` **之前**同步执行，而 `base` 无条件含 8 个本地工具（`read_file` / `write_file` / `edit_file` / `list_dir` / `get_current_time` / `glob_file` / `grep_file` / `run_command`）。所以那轮的清单**不是空的，是缺了动态加入的那一批**（`web_search` / `web_fetch` / 浏览器四件套）。真机那次的一级观测只有"模型一个工具都没调"，"tools 是空的"是当时的推断、与代码事实不符 —— 这条推断曾被抄进 proposal / spec / 真机用例注释，本次一并改掉 |
 
 ### 消费者是谁（改之前先列出来，逐个说清它要的是什么）
 
-`_formatSearchResultForDisplay()` 的输出只有一个消费者：**发给模型的 `tool_result` 正文**（`main.dart` 里 `parsed['content'] = …` 那一行）。界面卡片走的是另一条路（`_buildResultSections()` → `ToolCallActivity.resultSections` → `ToolCallCard`），那条路实测正常、本次不动。
+`_formatSearchResultForDisplay()` 的输出只有一个消费者：**发给模型的 `tool_result` 正文**（`main` 里 `parsed['content'] = …` 那一行）。界面卡片走的是另一条路（`_buildResultSections()` → `ToolCallActivity.resultSections` → `ToolCallCard`），那条路实测正常、本次不动。
 
 `DeepSeekSearch::search()` 的返回值有两个消费者：`dispatch_web_search()` 的命名空间聚合，以及日志。改动必须保持 `ProviderResult{results, error}` 的形状不变。
 
@@ -89,7 +89,7 @@
 
 **做法**：`_elideOversizedToolResult()` 的再取片段按**可用输入**拼：有 `path` 用 `path`（沿用现在的行为），否则有 `url` 就用 `url`，两者都没有时**明确写"本篇无法自动再取，请重新给出网址"**，不许留空。
 
-**为什么**（四类来源）：来源①规范条文 —— `openspec/specs/context-compaction/spec.md` 的 `Near-zone oversized tool_result body elision` 要求把超大正文裁成「a truncation marker plus a refetch record」（`_elideOversizedToolResult()` 就是它的实现，`lib/main.dart` 里那段注释也点名了这条规范）；来源②产品已有 —— 同一个函数的 `path` 分支就是现成形态。本次只是把它推广到 `web_fetch`，并把"两者都没有"这一种情形也交代清楚。
+**为什么**（四类来源）：来源①规范条文 —— `openspec/specs/context-compaction/spec.md` 的 `Near-zone oversized tool_result body elision` 要求把超大正文裁成「a truncation marker plus a refetch record」（`_elideOversizedToolResult()` 就是它的实现，`lib/main` 里那段注释也点名了这条规范）；来源②产品已有 —— 同一个函数的 `path` 分支就是现成形态。本次只是把它推广到 `web_fetch`，并把"两者都没有"这一种情形也交代清楚。
 
 **更正**：本设计初稿把这个出处写成「`add-command-tool` 的规范里写明"截断标记 + 再取记录"」，**这是错的** —— 那句话出自 `add-auto-context-compaction`（已归档），`add-command-tool` 的规范里没有这句。出处指错等于没有出处，第一轮对抗验证把它挑出来了。
 
@@ -157,5 +157,5 @@
 - **D3 的代价**：预算分给多个后端后，单条预览可能变短。缓解：结果行永远完整、预览有明确的"未显示"标记；界面那条完整渲染路径不受影响。
 - **D5 的代价**：启动后极短时间内发送按钮不可用（本机实测就绪耗时约 2 秒）。缓解：给出可见文案；这是"少做一点"，不是"停摆"。
 - **不可复现的部分如实标出**：D1 的 `stop_reason` 截断分支与 D2 的体积越界在本机**无法用真机稳定触发**（要造一个超长输出或 16MB 响应）。所以判据放在离线层：`stop_reason` 走 `map_response()` 的纯函数（喂响应文本），体积越界走**抽出来之后**的可注入判定函数（这正是 3.2 那条前置任务存在的原因），真机只做一次正常搜索确认没有回归。
-- **模型看到的那段文本怎么读**（判据的出口，第一轮对抗验证后确认）：假 sidecar（`test/integration/helpers/fake_sidecar.dart`）记录了 `lastMessagesJson`，也就是**发给模型的整包消息**，里面就有 `tool_result` 的正文 —— 所以 D3/D4 的行为断言可以在 `test/integration` 里做，不需要去够一个私有方法。
-- **本次不改的既有欠账**：`const maxLen = 2000` 那个常量本身会随 D3 消失；`e0a8143` 里同批引入的 `nsCount`（已确认是个没用的计数，`flutter analyze` 一直在报它）一并清掉；`docs/known-bugs.md` 里与本次无关的条目不动。
+- **模型看到的那段文本怎么读**（判据的出口，第一轮对抗验证后确认）：假 sidecar（`test/integration/helpers/fake_sidecar`）记录了 `lastMessagesJson`，也就是**发给模型的整包消息**，里面就有 `tool_result` 的正文 —— 所以 D3/D4 的行为断言可以在 `test/integration` 里做，不需要去够一个私有方法。
+- **本次不改的既有欠账**：`const maxLen = 2000` 那个常量本身会随 D3 消失；`e0a8143` 里同批引入的 `nsCount`（已确认是个没用的计数，原版命令（见迁移前记录） 一直在报它）一并清掉；`docs/known-bugs.md` 里与本次无关的条目不动。

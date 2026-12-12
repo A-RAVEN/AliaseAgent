@@ -33,7 +33,7 @@ void set_root_for_tests(const std::string& path);
 
 /// 按 design D2 切除 frontmatter：`SKILL.md` 首行恰为 `---` 才算有 frontmatter，切到
 /// 下一个**独立成行**的 `---`；不满足（首行不是 `---`，或有开头没闭合行）时整个文件
-/// 都是正文。与 Dart 侧 `lib/services/skills/skill_frontmatter.dart` 的 `splitSkillMd`
+/// 都是正文。与 调用侧 原始测试基线 的 `splitSkillMd`
 /// 同规，两侧用同一份夹具互验（`sidecar/test/fixtures/skills/edge-skill/SKILL.md`）。
 std::string strip_frontmatter(const std::string& raw);
 

@@ -6,13 +6,13 @@
 
 三处确凿偏离（2026-09-13 读代码核实，指针见下）：
 
-1. **条数门槛**：合成 L2 的判据除了 token 阈值，还要求「至少要有 2 条」（`main.dart` 收拢循环里的 `consecutiveL1 >= 2 && groupCount >= 2`）—— 这正是用户禁止的"条数阈值"。
+1. **条数门槛**：合成 L2 的判据除了 token 阈值，还要求「至少要有 2 条」（`main` 收拢循环里的 `consecutiveL1 >= 2 && groupCount >= 2`）—— 这正是用户禁止的"条数阈值"。
 2. **写死的绝对下限**：分批下限 `CompactionEngine._minBatchRaw(T)` = `max(1, max(T ~/ 2, 1025))`，那个 `1025` 与模型容量无关。
 3. **写死的绝对上限**：摘要请求在 `sidecar/src/model_gateway.cpp` 里写死 `max_tokens = 1024`，同样与模型容量无关（而 `Docs/DeepSeekAPIDoc.md` 记载 `max_tokens` 的取值上限是 384K、非思考模式默认 8K）。
 
 4. **触发口径**（第四处，2026-09-13 用户当场指出）：用户 2026-08-29 定下的统一规则是「**从最旧累计，累计超过阈值就把这一批整体压一次成上一级**」，而且**两层同一条**（原文那一层也是攒够阈值就压，不等窗口装满）。实现却是"**装不下才压**" —— `CompactionEngine._foldTail` 里 `totalProxy <= budget` 直接返回、什么都不压；规范里也写成"投影达到 `maxContextTokens` 时才压"。结果：窗口还有大片空余时，一条摘要都不会产生。
 
-5. **每会话压缩上限（审查发现后补记，第一版一字未提）**：`lib/main.dart` 里有 `kMaxFoldsPerSession = 30`（**条数门槛**）与 `kMaxFoldTokensPerSession = 500000`（**与窗口无关的写死绝对数**），超限后"压原文"和"合成 L2"**同时永久停摆**（合成 L2 的唯一入口只被那两条路径调用，而节点只增不减）。按本变更自己的算术，它比阈值先咬合 ⇒ **真实配置下 L2 依然一次都不会出现**。
+5. **每会话压缩上限（审查发现后补记，第一版一字未提）**：`lib/main` 里有 `kMaxFoldsPerSession = 30`（**条数门槛**）与 `kMaxFoldTokensPerSession = 500000`（**与窗口无关的写死绝对数**），超限后"压原文"和"合成 L2"**同时永久停摆**（合成 L2 的唯一入口只被那两条路径调用，而节点只增不减）。按本变更自己的算术，它比阈值先咬合 ⇒ **真实配置下 L2 依然一次都不会出现**。
 
 外加一处**机制封顶**（这不是"取值"问题，是"到底能不能够到"的问题）：L1 摘要一落盘就被当成"已冻结、永不再动"（`_loadClosedSegments` 把库里所有节点都当"已冻结"载入，`buildTree` 的注释写明 `never re-folded or re-shaped`），**只有本轮新产出、还没落盘的那一两条**才能参与合成 L2 ⇒ 能参与合成的条数天生封顶在"一次压缩新产出的 1-2 条"，跨轮次攒到阈值在数学上不可能。
 
@@ -46,10 +46,10 @@
 
 ## Impact
 
-**下面这份清单是 apply 完成后按 `git status` 核对过的实际落地范围**（初版列过的 `model_summary_provider.dart` 与 `seam_selector.dart` 最终**没有改动**，已删除）。
+**下面这份清单是 apply 完成后按 `git status` 核对过的实际落地范围**（初版列过的 `model_summary_provider` 与 `seam_selector` 最终**没有改动**，已删除）。
 
-- **产品代码**：`lib/services/compaction/compaction_plan.dart`（阈值只在 `thresholdTokens` 一处算出、分批下限、切分方向、"可参与合成"标记、收拢分组）、`lib/main.dart`（触发与收拢循环、按层级区分冻结、可注入的摘要节点仓储、删除每会话上限）、`lib/models/agent_type_config.dart`（新配置字段 `compaction_threshold_percent` 与其缺省/非法值回落）、`sidecar/src/model_gateway.cpp`（摘要请求不再写死 `max_tokens`）。
-- **测试**：`test/unit/compaction_engine_test.dart`（阈值按比例算出 / 不再有写死的 1025 下限 / 没有条数门槛 / 切分方向 / 可参与合成）、`test/unit/agent_registry_test.dart`（新配置的解析与缺省）、`test/unit/seam_selector_test.dart`（按新阈值重新取尺寸参数）、`test/integration/compaction_projection_test.dart`（**新增含 L2 摘要的用例**、跨轮次累加、顺序不变式、被拒不再重试）、`test/integration/cost_discipline_test.dart`（删掉把每会话上限钉成预期行为的用例，保留"压缩确实省"那条）、`test/integration/background_fold_test.dart`（把与已删设计同名的措辞改说清）、`sidecar/test/http_client_test.cpp`（两条摘要用例）、`integration_test/compact_quality_live_test.dart`（真实模型产出 L2 摘要 + `captureLiveShot` 截图 + `read_image` 目视验收）。
+- **产品代码**：`lib/services/compaction/compaction_plan`（阈值只在 `thresholdTokens` 一处算出、分批下限、切分方向、"可参与合成"标记、收拢分组）、`lib/main`（触发与收拢循环、按层级区分冻结、可注入的摘要节点仓储、删除每会话上限）、`lib/models/agent_type_config`（新配置字段 `compaction_threshold_percent` 与其缺省/非法值回落）、`sidecar/src/model_gateway.cpp`（摘要请求不再写死 `max_tokens`）。
+- **测试**：`test/unit/compaction_engine_test`（阈值按比例算出 / 不再有写死的 1025 下限 / 没有条数门槛 / 切分方向 / 可参与合成）、`test/unit/agent_registry_test`（新配置的解析与缺省）、`test/unit/seam_selector_test`（按新阈值重新取尺寸参数）、`test/integration/compaction_projection_test`（**新增含 L2 摘要的用例**、跨轮次累加、顺序不变式、被拒不再重试）、`test/integration/cost_discipline_test`（删掉把每会话上限钉成预期行为的用例，保留"压缩确实省"那条）、`test/integration/background_fold_test`（把与已删设计同名的措辞改说清）、`sidecar/test/http_client_test.cpp`（两条摘要用例）、`integration_test/compact_quality_live_test`（真实模型产出 L2 摘要 + `captureLiveShot` 截图 + `read_image` 目视验收）。
 - **规范/文档**：`openspec/specs/context-compaction/spec.md`（阈值改为百分比式、删条数门槛、触发口径改回统一规则、L1 不再一落盘就冻结）、`openspec/specs/model-gateway/spec.md`（摘要 profile 不再由压缩设计指定 `max_tokens`）；**归档前置**：这两份基线的顶层小节头原本都是 `## ADDED Requirements`、且都没有 `## Purpose`，openspec 只在 `## Requirements` 下收集 requirement，不改就落不上 delta（实测 `openspec archive` 会 Aborted），两份都已补齐（见 tasks 1.1）；`Docs/context-compression-reference.md` 与 `Docs/rejected-approaches.md`（清掉描述已删上限的表述、更新台账里那条失效指针）；`TODO.md` 顶部「钉死的原始要求」的现状核对段落按实测更新（该节是用户要求钉在那里的判据）。`Docs/TESTING.md` 的真实模型验收要求照旧适用（§5.9）。
 - **兼容性**：已有的 `config.json` 不需要改（字段缺省 25）；`summary_nodes` 结构不变；已落盘的旧节点在新逻辑下从"冻结"变为"可以参与合成 L2 摘要"，不改写、不删除。
 - **风险**：阈值缺省值取 25%（而不是改动前的 50%）会改变既有测试里手算出来的期望值（已按授权同步更新，属预期）；压缩会比改动前**早得多**地发生（窗口只用了一部分就开始压），细节不可逆地变粗，发出去的原文最多只剩最近不到阈值那么多 —— 这是统一规则的直接结果，频率完全由那个百分比决定，嫌太早或太狠就调大百分比（见 design 的 D4、D8）。

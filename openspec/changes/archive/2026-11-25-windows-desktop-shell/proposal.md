@@ -2,13 +2,13 @@
 
 现在每次要看界面都得由助手手动起核心、手动开浏览器：核心跑在终端里，地址是 OS 每次随机分配的，终端一关界面就没了。用户要的是「双击一下、界面上来、关掉窗口它还在」。
 
-Windows 桌面壳把这条链路收成一次双击：壳起 Dart 无头核心（**固定端口**）→ 等 `core.ping` 通 → 在自己的窗口（WebView2）里加载 `http://127.0.0.1:<port>`；关窗口只是隐藏到右下角通知区域的托盘，托盘菜单「退出」才真退并停掉核心子进程。
+Windows 桌面壳把这条链路收成一次双击：壳起 旧核心 无头核心（**固定端口**）→ 等 `core.ping` 通 → 在自己的窗口（WebView2）里加载 `http://127.0.0.1:<port>`；关窗口只是隐藏到右下角通知区域的托盘，托盘菜单「退出」才真退并停掉核心子进程。
 
 ## What Changes
 
 **A. 新桌面壳（新目录 `shell/`）**
 - 技术选型：**C# WinForms + WebView2 + NotifyIcon**，目标 `net10.0-windows`（长期支持版；原先考虑的 9 是标准支持版且已停止支持），自包含发布到 `shell/dist/`；双击 `AliasAgent.Desktop.exe` 即启动（选型权衡与被否方案见设计文档 D1）。
-- 启动序列：解析仓库根与端口 → 预检（`web/dist`、`dart`、仓库根）→ **先建托盘图标**（冷启动期间也看得见壳在跑）→ 起核心子进程（工作目录 = 仓库根，sidecar 以裸名字加载）→ 轮询 `core.ping` → 开窗并导航到固定地址。
+- 启动序列：解析仓库根与端口 → 预检（`web/dist`、`旧核心`、仓库根）→ **先建托盘图标**（冷启动期间也看得见壳在跑）→ 起核心子进程（工作目录 = 仓库根，sidecar 以裸名字加载）→ 轮询 `core.ping` → 开窗并导航到固定地址。
 - 关窗 = 隐藏：`FormClosing` 取消并 `Hide()`，核心继续常驻；托盘双击或菜单「打开窗口」重新显示。
 - 托盘菜单：「打开窗口」与「退出」；核心崩溃时多出「重启核心」。点「退出」才真退：先发 `core.shutdown` 礼停，超时再杀进程树；礼停与杀树都失败的极端情况会先弹气泡点名 pid 再退出（异常兜底，不是正常路径）。
 - 单实例：命名互斥体；第二次双击用 `AllowSetForegroundWindow` 把「打开窗口」请求转给已在运行的实例，然后自己退出（窗口还没就绪时请求记为待处理，不丢）。
@@ -31,7 +31,7 @@ Windows 桌面壳把这条链路收成一次双击：壳起 Dart 无头核心（
 - 新增 `scripts/build_desktop_shell.ps1`：还原依赖 + 自包含发布到 `shell/dist/`（`AliasAgent.Desktop.exe` 双击即用）。
 - **版本全部钉死**（漏写版本会被 NuGet 以 `NU1015` 拒还原）：`Microsoft.Web.WebView2` 1.0.4370.26（本机缓存）、`xunit` 2.9.3、`xunit.runner.visualstudio` 2.8.2、`Microsoft.NET.Test.Sdk` 18.12.0（包源索引 2026-11-24 实查）；测试工程必须同时有后两条，否则 `dotnet test` 发现不了用例。
 - `global.json` 放在**仓库根**并钉住实际 SDK（11.0.100）——`dotnet` 只从当前目录向上找 `global.json`，放仓库根才能让 `dotnet publish` 与 `dotnet test shell/AliasAgent.Desktop.sln` 在仓库根直接跑就吃到同一个 SDK；测试命令是 `dotnet test shell/AliasAgent.Desktop.sln`。
-- 依赖：自包含发布首次要下载 net10 的两个运行时包（`Microsoft.NETCore.App.Runtime.win-x64`、`Microsoft.WindowsDesktop.App.Runtime.win-x64`，上百 MB，需网络）；运行期要 WebView2 Evergreen 运行时（Windows 11 自带；本机实读注册表 `pv=157.0.4341.60`）与 PATH 上的 `dart`（本机 `Get-Command dart` 指向 `E:\Flutter\flutter\bin\dart.bat`）。
+- 依赖：自包含发布首次要下载 net10 的两个运行时包（`Microsoft.NETCore.App.Runtime.win-x64`、`Microsoft.WindowsDesktop.App.Runtime.win-x64`，上百 MB，需网络）；运行期要 WebView2 Evergreen 运行时（Windows 11 自带；本机实读注册表 `pv=157.0.4341.60`）与 PATH 上的 `旧核心`（本机 `Get-Command 旧核心` 指向 `E:\旧界面框架\旧界面框架\bin\旧核心.bat`）。
 - `run.bat` 的五步**不动**：壳构建是独立脚本，不进 `run.bat`（那五步里有起窗步骤，受禁开窗规则管辖）。
 
 **E. 文档同步（同一个 change 内）**
@@ -41,7 +41,7 @@ Windows 桌面壳把这条链路收成一次双击：壳起 Dart 无头核心（
 - `README.md` 功能文档索引加壳文档；`Docs/TESTING.md` 增壳的测试层（`shell/test`，`dotnet test`）与 06 自检冒烟步骤（说明它不在 `run_all.sh` 聚合链里）。
 
 **F. 明确不改**
-- 不改 Flutter 界面、不改 web 客户端、不改数据模型与数据库结构、不改任何既有 RPC 的语义（`core.port` 只是新增块，`core.shutdown` 只是新增方法）。
+- 不改 旧桌面界面、不改 web 客户端、不改数据模型与数据库结构、不改任何既有 RPC 的语义（`core.port` 只是新增块，`core.shutdown` 只是新增方法）。
 - 不动 `TODO.md` 与 `Docs/RoadMap.md`（那是主循环的载体，本 change 不碰）；**不改 `CLAUDE.md` 的冒烟五步枚举**（改规则文件需要用户单独授权；本 change 只在 `Docs/TESTING.md` 里注明这条漂移，等用户决定）。
 - 不接管「别人手工启动的核心」：壳发现锁被占用就报「已有核心在运行」并退出（见设计文档的开放问题）。
 - 不引入鉴权、不做安装包、不做开机自启、不做托盘图标美术资源（首版用系统默认图标）。
@@ -57,7 +57,7 @@ Windows 桌面壳把这条链路收成一次双击：壳起 Dart 无头核心（
 
 ## Impact
 
-- 代码：`bin/alias_agent_core.dart`、新增 `lib/core/core_cli.dart`、`lib/core/headless_core.dart`（停机等待点 + 停机报告 + 端口绑定错误包装）、`lib/models/app_config.dart`（`core` 块）、新增 `shell/`（C# 壳与 xunit 测试工程）、仓库根 `global.json`（钉 SDK）、新增 `scripts/build_desktop_shell.ps1`、`.gitignore`（`shell/dist`、`bin`/`obj`）。
+- 代码：`bin/alias_agent_core`、新增 `lib/core/core_cli`、`lib/core/headless_core`（停机等待点 + 停机报告 + 端口绑定错误包装）、`lib/models/app_config`（`core` 块）、新增 `shell/`（C# 壳与 xunit 测试工程）、仓库根 `global.json`（钉 SDK）、新增 `scripts/build_desktop_shell.ps1`、`.gitignore`（`shell/dist`、`bin`/`obj`）。
 - 测试：`test/unit`（端口解析、`core.port` 解析、文档守卫）、`test/integration`（固定端口含子进程端到端、停机与数据完整性）、`shell/test`（壳纯逻辑，新层）、`test/smoke/06_desktop_shell.sh`（自检冒烟，不进聚合链）。
-- 依赖与外部：.NET SDK 11.0.100（构建期）、net10 运行时包（首次自包含发布要下载）、WebView2 Evergreen 运行时（运行期，Windows 11 自带）、PATH 上的 `dart`（运行期，仓库既有前置）；NuGet 包全部钉版本。
+- 依赖与外部：.NET SDK 11.0.100（构建期）、net10 运行时包（首次自包含发布要下载）、WebView2 Evergreen 运行时（运行期，Windows 11 自带）、PATH 上的 `旧核心`（运行期，仓库既有前置）；NuGet 包全部钉版本。
 - 安全面：固定端口把「无鉴权回环服务」从随机地址变成**已知地址**，且 `core.shutdown` 允许任何本机进程（含本机网页）关停核心；这是本 change 接受并**明确披露**的取舍（见设计文档风险表与用户文档已知限制）。

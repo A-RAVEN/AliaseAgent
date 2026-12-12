@@ -1,6 +1,6 @@
 ## Context
 
-工具输出现在由各工具各自截断，最典型的是 `run_command`：工具说明原文写着 *"Long output is truncated to its tail and the full output is written to a temp file whose path is reported."* 三个后果：只留尾部（构建的第一条 error 在头部，必被砍）、临时文件无保留策略、占位不带量。另有一道通用截断 `kToolResultElisionThreshold`（8000 字符，砍任何工具结果的中段）。**注意**：初稿在这里写过"命令输出的 `maxLen = 2000`（Dart 侧二次截断）"——**那个常量不存在**，`lib/` 里唯一的 `maxLen` 是 `search_text_assembly.dart` 的搜索文本预算（= 8000），2000 只出现在 `web_fetch` 的展示分支里（见 D7 末段）。
+工具输出现在由各工具各自截断，最典型的是 `run_command`：工具说明原文写着 *"Long output is truncated to its tail and the full output is written to a temp file whose path is reported."* 三个后果：只留尾部（构建的第一条 error 在头部，必被砍）、临时文件无保留策略、占位不带量。另有一道通用截断 `kToolResultElisionThreshold`（8000 字符，砍任何工具结果的中段）。**注意**：初稿在这里写过"命令输出的 `maxLen = 2000`（业务进程侧二次截断）"——**那个常量不存在**，`lib/` 里唯一的 `maxLen` 是 `search_text_assembly` 的搜索文本预算（= 8000），2000 只出现在 `web_fetch` 的展示分支里（见 D7 末段）。
 
 相关既有设施：`ConfigService.attachmentsDir`（`~/.aliasagent/attachments/`，图片落盘就在用这套习惯）；`sidecar/src/tools.cpp` 的工作区沙箱（`Access denied: path outside workspace`）；`sidecar_api.cpp` 每个导出函数共用一块 `static std::string g_*_result`。
 
@@ -77,7 +77,7 @@
 
 **为什么把 `web_fetch` 划出去**：这一期只承诺"`run_command` 的头一条 error 不再被砍"。把 `web_fetch` 一并塞进来会让验收面翻倍（要另测正文中段省略、另测引用可读回），而它现在的缺陷不会因为拖一期而变坏 —— 老实写在文档里，比假装它已修好要强。
 
-**注意**：`lib/main.dart` 里并没有 `const maxLen = 2000`（初稿与 design 初版都把它当"要删的二次截断"，核实后该常量不存在；相关逻辑是 `search_text_assembly.dart` 的 `maxLen = budget ?? searchTextElisionThreshold` 与 `web_fetch` 分支里的 2000 硬切）。
+**注意**：`lib/main` 里并没有 `const maxLen = 2000`（初稿与 design 初版都把它当"要删的二次截断"，核实后该常量不存在；相关逻辑是 `search_text_assembly` 的 `maxLen = budget ?? searchTextElisionThreshold` 与 `web_fetch` 分支里的 2000 硬切）。
 
 ### D8 `read_spill` 必须是新工具，不能靠 `read_file`
 
@@ -98,7 +98,7 @@
 ## Migration Plan
 
 1. C++：加 spill 写入（原子写）与 UTF-8 安全切分；`run_command` 改用新信封；导出 `read_spill`。
-2. Dart：`_toolDefs` 加 `read_spill` 并在 `_executeTool` 的 `switch` 里加分支；确认 `run_command` 的新信封不会被 `_elideOversizedToolResult`（8000 字符）掐掉引用段；配置读取 `spill.preview_chars`。
+2. 旧核心：`_toolDefs` 加 `read_spill` 并在 `_executeTool` 的 `switch` 里加分支；确认 `run_command` 的新信封不会被 `_elideOversizedToolResult`（8000 字符）掐掉引用段；配置读取 `spill.preview_chars`。
 3. 测试：先写/改用例到红，再改实现到绿（`tool-execution-tests` 与 `ffi-bridge` 的 delta 已给出判据）。
 4. 文档：`Docs/user-guide/tools-command.md` 补"输出怎么交付、怎么读回"，并在那里把两个旧命令键标废弃（`configuration.md` 里从头到尾没有这两个键，它只需要补 `spill.preview_chars` 一行）。
 5. 回滚：删掉 spill 目录**不是**无影响的 —— 历史消息里存着 `[spill refs: …]` 那些引用（`composeCommandResultText` 把它拼进了工具结果正文，正文存进 `toolCallsJson`），文件删掉后这些引用会指空。回滚应以"停用新信封 + 让旧引用失效可接受"为前提，不要把它写成"删了没事"。

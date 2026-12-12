@@ -17,7 +17,7 @@
 
 ## 3. 自动化回归
 
-- [x] 3.0 扩充 `test/integration/mobile_remote_access_test.dart` 的已配对会话夹具，核对已受理后丢回执时重连读回同一条公开消息和同一成员步骤；在接收侧验证未重复执行工具。增加查询抢先用例：延迟原请求，让手机重连查询先返回 unknown，记录查询期间发送请求数不增加；放行原请求后核对同一标识、一次公开消息、一次执行和仍保留的新草稿。
+- [x] 3.0 扩充 `test/integration/mobile_remote_access_test` 的已配对会话夹具，核对已受理后丢回执时重连读回同一条公开消息和同一成员步骤；在接收侧验证未重复执行工具。增加查询抢先用例：延迟原请求，让手机重连查询先返回 unknown，记录查询期间发送请求数不增加；放行原请求后核对同一标识、一次公开消息、一次执行和仍保留的新草稿。
 
 - [x] 3.1 扩充现有 `web/src/components/Composer.test.tsx`、`web/src/chat/sendTracker.test.ts`、`web/src/group/GroupView.test.tsx` 和 `web/src/workspace/model.test.ts`，测试能力变化、回执迟到、同意图双击和主动连续发送两条相同文字；涵盖同群并发、取消、跨会话、重开和旧历史。
 - [x] 3.2 在 `web/` 运行 `npm test` 与 `npm run build`，使用 `web/e2e/layout.mjs`、`chat_ops.mjs`、`group_activity.mjs` 覆盖桌面宽窄布局、历史锚点、输入法提交、时间线中成员归属和无重复工具执行。按隔离夹具的回执/执行记录核对次数。

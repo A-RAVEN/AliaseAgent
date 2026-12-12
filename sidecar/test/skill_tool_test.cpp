@@ -4,7 +4,7 @@
 //   ① 短正文内联全文，且字节等于"切除 frontmatter 后的正文"；落盘文件形如
 //      `<6 位序号>-skill.txt`，内容与正文逐字节相同；
 //   ② 附属文件返回全文（**不**切除任何段落，即使它自己以 `---` 开头）；
-//   ③ 跨侧互验：与 Dart 侧 `test/unit/skill_frontmatter_test.dart` 读**同一份夹具**
+//   ③ 跨侧互验：与 调用侧 原始测试基线 读**同一份夹具**
 //      `test/fixtures/skills/edge-skill/SKILL.md`，两侧断言同一个正文串（design D2）；
 //   ④ `../../` 穿越、绝对路径都被拒，原因里写明"超出技能目录"，且目标文件内容
 //      没有出现在结果里；
@@ -73,7 +73,7 @@ json call_load_skill(const json& request) {
         skill_tool::load_skill(context::Context::current(), request.dump()));
 }
 
-/// 与 Dart 侧 `test/unit/skill_frontmatter_test.dart` 的 `kEdgeSkillBodyLines` 逐行
+/// 与 调用侧 原始测试基线 的 `kEdgeSkillBodyLines` 逐行
 /// 相同的正文（两侧断言同一个字面量 —— 任一侧改动切除规则，另一侧会红）。
 const char* kEdgeSkillBody =
     "# 正文第一行\n"
@@ -180,7 +180,7 @@ TEST_CASE("load_skill: 附属文件返回全文，不被切除任何段落", "[s
     REQUIRE(read_all(ref) == reference);
 }
 
-TEST_CASE("load_skill: 跨侧夹具 —— 与 Dart 侧读同一文件、断言同一正文（design D2）",
+TEST_CASE("load_skill: 跨侧夹具 —— 与 调用侧读同一文件、断言同一正文（design D2）",
           "[skills][spill]") {
     const std::string raw = read_all(fixture_path("edge-skill/SKILL.md"));
     REQUIRE_FALSE(raw.empty());

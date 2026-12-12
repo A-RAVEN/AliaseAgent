@@ -2,7 +2,7 @@
 
 旧版生产 kernel 生命周期用例耗时 87.828 s、退出 1。已完成监听归属、32 MiB 附件、并发客户端、两轮闲置后连接及端口拒绝检查。最后记录为 `finally` 内 `processInfo()` 启动的 `powershell.exe Get-CimInstance Win32_Process` 达到 8 s 时限。这个调用是测试观察器，无法从覆盖原异常的清理异常还原套件主流程当时的首次失败。旧记录见 `build/process-tree-full/logs/rust_listener_lifecycle.log`。
 
-新观察器为整个测试只启动一个 PowerShell 进程。Windows 原生 API 读出完整可执行路径、进程和父进程 ID、精确创建 FILETIME。活动 worker 通过实际 `core.ping` 与 Rust 父进程、预期 Dart VM 路径交叉核验，观察器持有该 worker 的原生进程句柄。进程退出时等原句柄发出信号，强退也只作用于该句柄。句柄和请求中的 PID、父 PID、创建时间及路径必须全部匹配。独立小进程的对照验证错误的路径、父 PID 或创建时间全部拒绝，真实匹配才强退并报告退出。主断言错误和清理错误分别保留，未确认释放的测试根不清除。
+新观察器为整个测试只启动一个 PowerShell 进程。Windows 原生 API 读出完整可执行路径、进程和父进程 ID、精确创建 FILETIME。活动 worker 通过实际 `core.ping` 与 Rust 父进程、预期 旧虚拟机 路径交叉核验，观察器持有该 worker 的原生进程句柄。进程退出时等原句柄发出信号，强退也只作用于该句柄。句柄和请求中的 PID、父 PID、创建时间及路径必须全部匹配。独立小进程的对照验证错误的路径、父 PID 或创建时间全部拒绝，真实匹配才强退并报告退出。主断言错误和清理错误分别保留，未确认释放的测试根不清除。
 
 中间版本去掉了 CIM，但仍按 PID 为已退出中的进程重开句柄。一次临时复验显示 Windows 也会在这段短窗口拒绝重新打开。最终使用启动时已核实的保留句柄，无需把访问拒绝当成退出。产品代码、产品时限、附件与非法协议输入断言保持原样。[生命周期脚本](../../../../../web/e2e/rust_listener_lifecycle.mjs) · [Windows 观察器](../../../../../web/e2e/rust_listener_process_observer.ps1)
 

@@ -4,7 +4,7 @@
 
 在 19455 隔离入口的 5558 验收应用实际执行 `browser_navigate`，从工具卡点「看页面」后看到[较早的计数](android-browser-viewport-live-a.png)和[较晚的计数](android-browser-viewport-live-b.png)，表明真实环回页面持续运行。
 
-这次 GUI 使用的 19455 是较早启动的夹具进程。其 paired 模式尚未执行 `restart-browser` 命令。因此实际恢复使用 Windows 本机 RPC 对已核明为 `test` 的 Rust 核心执行 `core.shutdown`，然后启动相同数据根中的同一 Rust/Dart worker 组合。原 19455 TLS 监听及环回转发保持运行，重启后本机入口重新分配，移动 TLS 来源恢复。手机返回同一会话，点击原历史工具卡后看到[旧浏览器上下文不可用](android-browser-history-unknown-context.png)，[关闭预览后回到原聊天](android-browser-history-error-closed.png)。该次 GUI 结果不作为脚本命令运行的证据。
+这次 GUI 使用的 19455 是较早启动的夹具进程。其 paired 模式尚未执行 `restart-browser` 命令。因此实际恢复使用 Windows 本机 RPC 对已核明为 `test` 的 Rust 核心执行 `core.shutdown`，然后启动相同数据根中的同一 Rust/过渡版业务进程 组合。原 19455 TLS 监听及环回转发保持运行，重启后本机入口重新分配，移动 TLS 来源恢复。手机返回同一会话，点击原历史工具卡后看到[旧浏览器上下文不可用](android-browser-history-unknown-context.png)，[关闭预览后回到原聊天](android-browser-history-error-closed.png)。该次 GUI 结果不作为脚本命令运行的证据。
 
 当次在线 worker 为 `mobile-edge-review-fixture.dill`，下方两个临时复验使用 `mobile-two-origin-fixture.dill`。此记录属于浏览器预览应用层恢复，不用于代替发布候选关停压力复验。
 

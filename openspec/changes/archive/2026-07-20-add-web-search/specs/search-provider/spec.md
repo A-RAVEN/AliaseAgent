@@ -14,7 +14,7 @@ The C++ Sidecar SHALL define an `ISearchProvider` abstract interface. Each imple
 - **THEN** a human-readable string describing the provider's capabilities is returned
 
 #### Scenario: Provider configuration check
-- **WHEN** `is_configured()` is called on ZhipuAI after Dart has passed search config via `ensure_search_infra` and the provider's cached API key is non-empty
+- **WHEN** `is_configured()` is called on ZhipuAI after 旧核心 has passed search config via `ensure_search_infra` and the provider's cached API key is non-empty
 - **THEN** `true` is returned
 
 #### Scenario: SearXNG is_configured returns cached result
@@ -114,7 +114,7 @@ The C++ dispatcher SHALL validate `query` is non-empty before dispatching to pro
 - **THEN** the dispatcher clamps to 1 or 10 respectively before passing to providers
 
 ### Requirement: Provider registry and tool description generation
-All registered providers SHALL be discoverable at initialization time. The set of configured providers SHALL be exposed to the Dart layer via `get_search_providers()` for dynamic tool definition generation. `is_configured()` SHALL check per-provider API keys (e.g., `search.zhipuai.api_key`, `search.kimi.api_key`) NOT a flat `search.api_key`.
+All registered providers SHALL be discoverable at initialization time. The set of configured providers SHALL be exposed to the 旧核心 layer via `get_search_providers()` for dynamic tool definition generation. `is_configured()` SHALL check per-provider API keys (e.g., `search.zhipuai.api_key`, `search.kimi.api_key`) NOT a flat `search.api_key`.
 
 #### Scenario: Registered providers listed
 - **WHEN** the search infrastructure initializes
@@ -122,4 +122,4 @@ All registered providers SHALL be discoverable at initialization time. The set o
 
 #### Scenario: Per-provider API key check
 - **WHEN** `is_configured()` is called on ZhipuAI after `ensure_search_infra` has been called
-- **THEN** the check reads the provider's cached API key (previously set via FFI from Dart's `search.zhipuai.api_key` in config.json, NOT a flat `search.api_key`)
+- **THEN** the check reads the provider's cached API key (previously set via FFI from 旧核心's `search.zhipuai.api_key` in config.json, NOT a flat `search.api_key`)

@@ -25,7 +25,7 @@ The system SHALL read provider and agent type configuration from `~/.aliasagent/
 
 ### Requirement: Provider definition
 
-配置里的每个 provider 条目 SHALL 是以下两类之一：**HTTP provider**（`kind` 缺席、空串或 `null`）或 **Codex provider**（`kind: "codex"`）；其它非空 `kind` SHALL 被可归因拒绝并列出当前支持的类型，MUST NOT 被静默当作 HTTP。HTTP provider SHALL 包含 `api_key`（必填）与 `base_url`（可选，默认该供应商的标准端点；存储值是 Providers 管理页归一化后的形式，既有规则不变）；Codex provider MUST NOT 要求 `api_key` / `base_url`，并 MAY 包含 `command`（字符串；显式配置优先，缺省/`codex` 走自动发现链）、`startup_timeout_ms`（整数，缺省 60000，范围 1000..600000）与 `shutdown_timeout_ms`（整数，缺省 5000，范围 100..60000）——后两者缺省/范围**复用** `lib/models/mcp_config.dart` 的 MCP 连接/关闭超时常量，不另编数字。配置结构 MUST NOT 拒绝多个 Codex provider 条目（map 天然容纳），语义、文档与测试按单个 Codex provider 走——多条目没有被设计的用途（账号隔离在成员的 `CODEX_HOME`，不在 provider）；每个条目的 `command` 各自解析；HTTP provider 上出现这三个 Codex 专属键 SHALL 被忽略并打一行日志，MUST NOT 影响 HTTP 行为。`AppConfig.fromJson` MUST NOT 因未知 `kind` 抛错或阻止应用启动；拒绝发生在 provider 保存 / 配置校验 / 候选预检。
+配置里的每个 provider 条目 SHALL 是以下两类之一：**HTTP provider**（`kind` 缺席、空串或 `null`）或 **Codex provider**（`kind: "codex"`）；其它非空 `kind` SHALL 被可归因拒绝并列出当前支持的类型，MUST NOT 被静默当作 HTTP。HTTP provider SHALL 包含 `api_key`（必填）与 `base_url`（可选，默认该供应商的标准端点；存储值是 Providers 管理页归一化后的形式，既有规则不变）；Codex provider MUST NOT 要求 `api_key` / `base_url`，并 MAY 包含 `command`（字符串；显式配置优先，缺省/`codex` 走自动发现链）、`startup_timeout_ms`（整数，缺省 60000，范围 1000..600000）与 `shutdown_timeout_ms`（整数，缺省 5000，范围 100..60000）——后两者缺省/范围**复用** `lib/models/mcp_config` 的 MCP 连接/关闭超时常量，不另编数字。配置结构 MUST NOT 拒绝多个 Codex provider 条目（map 天然容纳），语义、文档与测试按单个 Codex provider 走——多条目没有被设计的用途（账号隔离在成员的 `CODEX_HOME`，不在 provider）；每个条目的 `command` 各自解析；HTTP provider 上出现这三个 Codex 专属键 SHALL 被忽略并打一行日志，MUST NOT 影响 HTTP 行为。`AppConfig.fromJson` MUST NOT 因未知 `kind` 抛错或阻止应用启动；拒绝发生在 provider 保存 / 配置校验 / 候选预检。
 
 每个 provider 条目 MAY 包含 `models`（模型目录条目数组）与 `discovered_at`（上次成功发现的 UTC ISO 8601 时间戳）；`models` / `discovered_at` 缺席时 SHALL 读作空目录、从未发现。HTTP provider 的目录来自既有 `GET /v1/models` 探测，Codex provider 的目录来自 `model/list` / `models_cache.json`（见 `provider-model-discovery` 的「Codex 型 Provider 的模型与档位发现」）；两种来源都遵守同一条目录回落规则：`models` 存在但不是数组 ⇒ 整体回落空目录并打一行点名原始值的日志；是数组时缺字符串 `id` 的条目逐条丢弃并各打一行日志。`toJson` SHALL 写回 `models` / `discovered_at`（有值时），HTTP provider 照旧写 `api_key` / `base_url`，Codex provider 写 `kind` / `command` / 两个超时并 MUST NOT 写 `api_key` / `base_url`。
 
@@ -221,7 +221,7 @@ Agent Type 条目 MAY 带一个可选的 `avatar_path` 字段（字符串，指�
 
 配置文件的顶层 MAY 有一个可选的 `profile` 对象，装**本机用户的资料**：`avatar_path`（用户头像的上传覆盖路径）与 `user_id`（用户标识，用作身份图案的哈希种子）。两者 SHALL 都是字符串；**字段缺席时 SHALL 静默读作"没有该值"（不打印日志——没有资料是正常状态）**；字段存在但不是字符串、或去掉空白后为空串时 SHALL 读作"没有该值"并打印一行日志点名该字段与原始值。与 `avatar_path` 一样，这里的空串是"读取侧"的回落值，不是清除指令；写入侧见 `web-management-ui` 的「用户头像（侧栏入口与 `profile.save`）」。
 
-`profile` 块本身缺席、或不是对象时 SHALL 读作"没有用户资料"（缺席静默、类型不对打一行日志），界面按缺省的常量种子画身份图案。`user_id` 缺席时身份图案的种子 SHALL 取产品的具名常量缺省值——常量 `kDefaultUserSeed = 'local-user'` 定义在 `lib/models/user_profile.dart`；系统 MUST NOT 自动生成、MUST NOT 在保存时凭空写回一个 `user_id`（只有用户显式在配置里写了才有）。
+`profile` 块本身缺席、或不是对象时 SHALL 读作"没有用户资料"（缺席静默、类型不对打一行日志），界面按缺省的常量种子画身份图案。`user_id` 缺席时身份图案的种子 SHALL 取产品的具名常量缺省值——常量 `kDefaultUserSeed = 'local-user'` 定义在 `lib/models/user_profile`；系统 MUST NOT 自动生成、MUST NOT 在保存时凭空写回一个 `user_id`（只有用户显式在配置里写了才有）。
 
 `config.get` 返回的 `profile` SHALL 同时给出**实际生效**的身份图案种子 `identitySeed`（= `user_id` 若存在，否则等于常量缺省值），使客户端不必各自复制这个常量；`identitySeed` 是读取期派生值，MUST NOT 被写进配置文件。
 

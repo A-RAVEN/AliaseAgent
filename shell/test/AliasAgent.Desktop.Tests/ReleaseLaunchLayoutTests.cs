@@ -17,7 +17,7 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
     [InlineData("rust", HostEntry, HostEntry, "remove")]
     [InlineData("rust", HostEntry, HostEntry, "tamper")]
     [InlineData("rust", "../aliasagent-core.exe", HostEntry, null)]
-    [InlineData("dart", HostEntry, HostEntry, null)]
+    [InlineData("unsupported", HostEntry, HostEntry, null)]
     [InlineData(null, HostEntry, null, null)]
     [InlineData(null, null, HostEntry, null)]
     [InlineData(null, null, null, "unlisted")]
@@ -80,6 +80,8 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
     [InlineData("legacy-cli")]
     [InlineData("runtime")]
     [InlineData("unlisted-kernel")]
+    [InlineData("unknown-engine")]
+    [InlineData("listed-engine")]
     public void MixedOrIncompleteNativeReleaseFailsBeforeStartup(string damage)
     {
         WriteRelease("rust", HostEntry, HostEntry, damage: damage);
@@ -97,6 +99,7 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
             ["architecture"] = "win-x64", ["version"] = "1.2.3", ["shell"] = "AliasAgent.Desktop.exe",
             ["cli"] = "aliasagent.exe", ["webRoot"] = "web/dist",
         };
+        if (damage == "unknown-engine") manifest["engineVersion"] = "unknown";
         if (transport != null) manifest["transport"] = transport;
         if (hostEntry != null) manifest["host"] = hostEntry;
         var files = new List<string>
@@ -107,6 +110,7 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
             "native/vcruntime140.dll", "native/vcruntime140_1.dll", "tools/rg.exe",
             "scripts/fetch_worker.py", "scripts/browser_worker.py", "scripts/requirements.txt",
         };
+        if (damage == "listed-engine") files.Add("core/old-runtime.exe");
         if (transport == "rust") files.Add("core/vcruntime140.dll");
         if (listedHost != null) files.Add(listedHost);
         if (damage != "missing-native-flag") manifest["nativeRust"] = true;

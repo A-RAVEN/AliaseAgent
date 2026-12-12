@@ -31,7 +31,7 @@
 
 ### Requirement: 结果返回按调用线程隔离
 
-凡返回**动态构造字符串**的导出函数（含 create/dispose/cancel）SHALL 使用调用线程自己的结果缓冲；`ping` 等字符串字面量可继续使用静态存储。不同 OS 线程即使使用**同一个上下文**并发调用，也 SHALL NOT 覆盖彼此的返回字符串。返回指针只在同一线程下一次调用前有效，Dart SHALL 在返回后立即复制，不得保存指针备用。
+凡返回**动态构造字符串**的导出函数（含 create/dispose/cancel）SHALL 使用调用线程自己的结果缓冲；`ping` 等字符串字面量可继续使用静态存储。不同 OS 线程即使使用**同一个上下文**并发调用，也 SHALL NOT 覆盖彼此的返回字符串。返回指针只在同一线程下一次调用前有效，旧核心 SHALL 在返回后立即复制，不得保存指针备用。
 
 #### Scenario: 同上下文两个线程同时读不同文件
 
@@ -64,7 +64,7 @@
 
 ### Requirement: 取消失败不得伪造 done
 
-取消请求后，如果 C++ 没有交付真实 done，Dart 桥 SHALL NOT 调用模型的 `onDone`。它 SHALL 让等待的 Future 以错误结束，把该上下文标为 `context_poisoned`，拒绝其后续请求，并保持可能仍被 curl 线程使用的 callable 打开。该状态 SHALL 只能通过销毁（并在底层真正排空成功后）或进程重启清除。
+取消请求后，如果 C++ 没有交付真实 done，旧核心 桥 SHALL NOT 调用模型的 `onDone`。它 SHALL 让等待的 Future 以错误结束，把该上下文标为 `context_poisoned`，拒绝其后续请求，并保持可能仍被 curl 线程使用的 callable 打开。该状态 SHALL 只能通过销毁（并在底层真正排空成功后）或进程重启清除。
 
 #### Scenario: 取消后长时间没有 done
 

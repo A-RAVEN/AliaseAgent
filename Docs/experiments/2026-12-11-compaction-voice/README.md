@@ -49,11 +49,10 @@
 
 [逐轮记录](evidence.jsonl) 每行对应一次独立续做或完整群聊，包含各成员摘要、实际请求的表示校验、主请求完成码、工具输入和结果、公开回复及四个文件终态。原测试目录在记录中归一化成 `<workspace>`。[逐项评分](scores.csv) 列出漏做、错写、额外写入及文件完成度。[评分脚本](score.py) 可从记录重新计算表格。138 次运行共记录 516 个主模型请求，服务完成码均为 0；模型请求成功与任务是否完成分别统计。
 
-在仓库根目录运行下列命令。实时复跑使用验收专用的隔离配置，选择其中已有的 quality 或 general 模板对应的网关。每次独立复验请新建证据目录，同一目录可续跑。只复核既有数据时，运行最后一条命令即可。
+在仓库根目录复核已保存的证据。
 
 ```powershell
-$env:ALIASAGENT_LIVE_CONFIG = 'C:\path\to\isolated-live-config.json'
-$env:ALIAS_VOICE_EVIDENCE = Join-Path $env:TEMP ('alias-voice-' + [guid]::NewGuid())
-flutter test --no-pub --tags live --run-skipped test/live/compaction_voice_live_test.dart --reporter expanded
 python Docs/experiments/2026-12-11-compaction-voice/score.py Docs/experiments/2026-12-11-compaction-voice/evidence.jsonl
 ```
+
+原在线实验入口已退役。实验时的说明与测试源码可在提交 `504792b` 查阅。

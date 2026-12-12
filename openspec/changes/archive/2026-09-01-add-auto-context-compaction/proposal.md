@@ -6,7 +6,7 @@ AliasAgent 目前把会话**全量**发给模型,且**零 token 度量**:`token_
 
 - **新能力**:上下文自动压缩——层级化摘要树(近端原文、中端段总结、远端总结之总结),原本是派生索引,原始对话不删。
 - **请求组装**:`_buildApiMessages` 按压缩树投影(`[system][摘要][近段原文][当前]`),而非全量历史。
-- **usage 遥测**:从 `/v1/messages`(Anthropic 格式)SSE `message_start`/`message_delta` 的 usage(`input_tokens`/`output_tokens`,**[UNVERIFIED]**)回传 Dart,写入 `token_count` 列,作触发与校准信号。
+- **usage 遥测**:从 `/v1/messages`(Anthropic 格式)SSE `message_start`/`message_delta` 的 usage(`input_tokens`/`output_tokens`,**[UNVERIFIED]**)回传 旧核心,写入 `token_count` 列,作触发与校准信号。
 - **摘要请求**:复用 `model_gateway` 的摘要 profile(关 thinking、`max_tokens` 512-1024、更便宜模型);同一 `/v1/messages` 端点。
 - **配置**:per-agent-type **必填** `maxContextTokens`(一次性设置,同 apiKey);`stop_reason: length` 不作触发信号(语义含糊)。
 - **不变量守卫**:用户目标 / 验收标准 / "don't touch X" 不变量**永不塌缩**(pin + 每轮重注入,来源为显式 standing-requirements)。
@@ -20,12 +20,12 @@ AliasAgent 目前把会话**全量**发给模型,且**零 token 度量**:`token_
 
 ### Modified Capabilities
 - `model-gateway`: 请求支持压缩后的消息输入;新增"摘要请求 profile"(关 thinking、`max_tokens` 512-1024);`/v1/messages` usage 遥测(`input_tokens`/`output_tokens`,**[UNVERIFIED]**)。
-- `ffi-bridge`: 新增 usage(输入/输出 token)FFI 回调(或扩展 `on_done`)回传 Dart。
+- `ffi-bridge`: 新增 usage(输入/输出 token)FFI 回调(或扩展 `on_done`)回传 旧核心。
 - `session-persistence`: `messages` 加 `seq`(稳定全序);新 `summary_nodes` 摘要树表;`token_count` 列为真实写入。
 
 ## Impact
 
-- `lib/main.dart`: `_buildApiMessages`(按树投影)、`_callModel`(触发预算 + 折卷调度)。
+- `lib/main`: `_buildApiMessages`(按树投影)、`_callModel`(触发预算 + 折卷调度)。
 - `lib/services/`: `database_service`(schema v3→v4:seq + summary_nodes + 迁移)、`message_repository`(seq + token_count 写入)、`sidecar_bridge`(usage 回调)。
 - `lib/models/`: `message`(seq)、`agent_type_config`(`maxContextTokens` 必填字段)。
 - `sidecar/`: `model_gateway`(usage 解析 + summarize profile)、`sidecar_api.h/.cpp`(usage FFI 回调)。

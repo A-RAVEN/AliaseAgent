@@ -43,7 +43,7 @@
 
 #### Scenario: pass=false 公开 message 内容
 
-- **WHEN** 某成员调用 `group_react {pass: false, message: "我同意，但路径应改成 lib/b.dart"}`
+- **WHEN** 某成员调用 `group_react {pass: false, message: "我同意，但路径应改成 lib/b"}`
 - **THEN** 公开行内容为该 `message` 字段，步状态为 `replied`；模型正文里的其它解释不进入公开行
 
 #### Scenario: 正文说“我 PASS”但 pass=true

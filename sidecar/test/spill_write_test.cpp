@@ -280,8 +280,8 @@ TEST_CASE("spill: spill 根目录之外的引用被拒（拿真实文件试）",
     }
 }
 
-TEST_CASE("spill: 目录名映射与 Dart 侧一致", "[spill][spill_write]") {
-    // 与 `test/unit/spill_config_test.dart` 的同一组样例逐字对应（两侧共读
+TEST_CASE("spill: 目录名映射与 调用侧一致", "[spill][spill_write]") {
+    // 与 原始测试基线 的同一组样例逐字对应（两侧共读
     // `sidecar/test/spill_session_names.tsv`）：只留 `[a-z0-9_-]`，其余字节写成
     // `%XX`（大写十六进制）。
     REQUIRE(spill::session_dir_name("abc-123_def-4") == "abc-123_def-4");
@@ -367,7 +367,7 @@ TEST_CASE("spill: 中途写失败时目标文件保持原状（原子写）", "[
 // 2.4（change add-context-handles）共享样例表、跨上下文拒绝、重启续号
 // ---------------------------------------------------------------------------
 
-TEST_CASE("spill: 编码样例表（C++ 与 Dart 共读同一份）逐行一致", "[spill][spill_write]") {
+TEST_CASE("spill: 编码样例表（C++ 与原始基线 共读同一份）逐行一致", "[spill][spill_write]") {
     std::ifstream f(SPILL_NAMES_TSV);
     REQUIRE(f.good());
     std::string line;

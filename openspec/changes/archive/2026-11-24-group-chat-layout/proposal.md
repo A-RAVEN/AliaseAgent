@@ -32,10 +32,10 @@
 **F. 明确不改**
 - 不改数据模型、SQLite schema、投影 / 压缩 / 调度语义；群聊 RPC 面仅 `group.chain` 增 `error` 字段（见 G），其余方法与行为不变。
 - 不新增 `config.json` 键，不新增第三方依赖。
-- 不改 Flutter 侧（群聊仍只在 web 有完整界面）。
+- 不改 旧界面框架 侧（群聊仍只在 web 有完整界面）。
 - 不改「自发反应」开关、轮数上限、取消、链状态与事件归位的**行为**；只改它们所在的布局位置与可见性。
 
-**G. 群上下文跨核心重启存活 + 失败可归因（核心 dart，用户明令并入返工）**
+**G. 群上下文跨核心重启存活 + 失败可归因（核心 旧核心，用户明令并入返工）**
 - 修一个 HEAD 就有的核心缺陷：群工作区上下文只在 `group.create` 时登记进 sidecar 内存，核心重启后存量群无重注册，`ensureMemberAgent` 直接 `getWorkspace` 报 `unknown_context`，反应链在调模型前 `failed`/`steps=0`（新建群与单会话不受影响）。改为统一入口 `ensureGroupContext` 按需幂等重注册（异常包成 GroupException、空工作区可归因）。**自定义工作区不持久化**：重启后回落缺省 `ConfigService.homeDir`（已知限制，web UI 不发自定义 workspace；持久化与 `group.delete` 上下文清理留 `agent-group-chat-residuals`）；幂等仅指同进程上下文仍在时不覆盖。
 - `group.chain` 增 `error` 字段：链 `failed` 时返回可归因真因，界面不再只见「failed」不知为何。
 - 此条非本 change 的 web 布局引入，是诊断查实的存量核心 bug，按用户指令并入本 change 返工。
@@ -56,5 +56,5 @@
 - **web 源码**：`web/src/App.tsx`（常驻列表、按 `kind` 切主区、群加载代次守卫与占位、删除后按 `kind` 激活、群行删除分流、重命名同步、管理面板收进主区并随选会话关闭）、`web/src/components/ChatScreen.tsx`（去掉会话列表与管理侧栏属性，只保留主区与 `error` / `notice` / `skillFailures` 提示）、`web/src/components/SessionList.tsx`（群聊行标记与 `data-kind`、群行删除分流、群聊模板下拉禁用）、新增 `web/src/components/ChatShell.tsx`（左列 + `main-area` 插槽 + 主区覆盖层）、新增 `web/src/layout/model.ts`（`workspaceMode` / 会话类型文案）、`web/src/group/GroupView.tsx`（双标签、成员右置、成员视图四态、私有行空态/加载更早、未知作者横幅、抽屉、移除底部分栏、未读提示）、新增 `web/src/group/panel.ts`（标签与成员选择的可测状态迁移）。
 - **测试**：`web/src/layout/model.test.ts` 与 `web/src/group/panel.test.ts`（vitest 纯逻辑）；`web/src/tokens.test.ts`（扫描补 `src/group/**` 与 `src/layout/**`）；`web/test/harness/main.tsx`（改为挂 `ChatShell` + `SessionList` + `ChatScreen`，现有布局断言仍有真实对象）；`web/e2e/layout.mjs`（侧栏唯一/滚动/可点、主地标与提示条）；`web/e2e/group.mjs`（真实应用里的群聊开合、乱序响应、成员右置、双标签、成员视图四态、群行删除分流、管理面板只盖主区）；`web/e2e/group_reactions.mjs`（真实核心驱动，成员视图私有行硬断言）。
 - **文档**：`Docs/user-guide/group-chat.md`（界面布局、双标签、成员右置、窄屏抽屉、移除底部分栏）、`Docs/user-guide/web-core-shim.md`（聊天屏布局与「群聊是会话」）、`Docs/user-guide/web-management.md`（管理面板只占主区、会话列表常驻）。三份文档都要与界面文案一致，并由可失败断言守住。
-- **核心 dart（G 返工）**：`lib/services/group_service.dart`（抽 `ensureGroupContext(groupId,{workspace})` 统一入口、`ensureMemberAgent` 取工作区前按需重注册、`GroupChainSnapshot` 加 `error` + `toJson`/`snapshot()`；`_handleGroupChain` 只是 `chainOf().toJson()` 无需改）、`web/src/protocol.ts`（`GroupChainResult` 加 `error?: string | null`）、`web/src/group/GroupView.tsx`（`group-chain-error` 显示真因）；`test/integration/group_context_restore_test.dart`（同库重启反应 + 幂等 + 回落缺省）与 `group_reaction_rpc_test.dart`（group.chain error），含 harness/fake sidecar 扩基建。
-- **不受影响**：C++ sidecar、SQLite schema、群聊其余 RPC 行为、`web/src/tokens.ts` 的数字、Flutter 界面、`config.json`、投影/压缩/调度语义。
+- **核心 旧核心（G 返工）**：`lib/services/group_service`（抽 `ensureGroupContext(groupId,{workspace})` 统一入口、`ensureMemberAgent` 取工作区前按需重注册、`GroupChainSnapshot` 加 `error` + `toJson`/`snapshot()`；`_handleGroupChain` 只是 `chainOf().toJson()` 无需改）、`web/src/protocol.ts`（`GroupChainResult` 加 `error?: string | null`）、`web/src/group/GroupView.tsx`（`group-chain-error` 显示真因）；`test/integration/group_context_restore_test`（同库重启反应 + 幂等 + 回落缺省）与 `group_reaction_rpc_test`（group.chain error），含 harness/fake sidecar 扩基建。
+- **不受影响**：C++ sidecar、SQLite schema、群聊其余 RPC 行为、`web/src/tokens.ts` 的数字、旧桌面界面、`config.json`、投影/压缩/调度语义。

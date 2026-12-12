@@ -2,12 +2,12 @@
 
 ## Purpose
 
-规定 Dart 与 C++ Sidecar 双向调用的 TRACE 日志，以及各上下文如何独立保存最近的回调元数据，供崩溃处理器从最近注册的存活网关写入诊断日志。
+规定 旧核心 与 C++ Sidecar 双向调用的 TRACE 日志，以及各上下文如何独立保存最近的回调元数据，供崩溃处理器从最近注册的存活网关写入诊断日志。
 
 ## Requirements
 
-### Requirement: C-to-Dart callback invocation tracing
-The sidecar SHALL log each invocation of a C-to-Dart callback (on_chunk, on_tool_call, on_thinking, on_done) at TRACE level with callback type and thread ID.
+### Requirement: C-to-旧核心 callback invocation tracing
+The sidecar SHALL log each invocation of a C-to-旧核心 callback (on_chunk, on_tool_call, on_thinking, on_done) at TRACE level with callback type and thread ID.
 
 #### Scenario: on_chunk callback traced
 - **WHEN** `dispatch_events()` invokes `on_chunk`
@@ -17,27 +17,27 @@ The sidecar SHALL log each invocation of a C-to-Dart callback (on_chunk, on_tool
 - **WHEN** `dispatch_events()` invokes `on_tool_call`
 - **THEN** a TRACE log entry is written: `"FFI: on_tool_call(len=<N>) thread=<TID>"`
 
-### Requirement: Dart-to-C entry function tracing
-The sidecar SHALL log each entry into a C function called from Dart (`send_message`, `set_workspace`, `read_file`, `list_dir`) at TRACE level.
+### Requirement: 旧核心-to-C entry function tracing
+The sidecar SHALL log each entry into a C function called from 旧核心 (`send_message`, `set_workspace`, `read_file`, `list_dir`) at TRACE level.
 
 #### Scenario: send_message entry traced
-- **WHEN** `send_message` is called from Dart
+- **WHEN** `send_message` is called from 旧核心
 - **THEN** a TRACE log entry is written with model name and message count
 - **AND** the `api_key` parameter is redacted as `<REDACTED>`
 
 #### Scenario: set_workspace entry traced
-- **WHEN** `set_workspace` is called from Dart
+- **WHEN** `set_workspace` is called from 旧核心
 - **THEN** a TRACE log entry is written with the workspace path
 
 #### Scenario: read_file entry traced
-- **WHEN** `read_file` is called from Dart
+- **WHEN** `read_file` is called from 旧核心
 - **THEN** a TRACE log entry is written with the file path
 
 ### Requirement: FFI call ring buffer
-Each context's model gateway SHALL maintain a fixed-size ring buffer of the last 256 C-to-Dart callback invocations belonging to that context, recording callback type, parameter size, and timestamp. Contexts SHALL NOT write into one another's ring buffer.
+Each context's model gateway SHALL maintain a fixed-size ring buffer of the last 256 C-to-旧核心 callback invocations belonging to that context, recording callback type, parameter size, and timestamp. Contexts SHALL NOT write into one another's ring buffer.
 
 #### Scenario: Ring buffer records callback invocations
-- **WHEN** each C-to-Dart callback is invoked via `dispatch_events()` for a request on a context
+- **WHEN** each C-to-旧核心 callback is invoked via `dispatch_events()` for a request on a context
 - **THEN** an entry is pushed into that context's gateway ring buffer containing: callback type (`chunk`/`tool_call`/`thinking`/`done`), payload byte size, and monotonic timestamp
 
 #### Scenario: Ring buffer wraps at capacity

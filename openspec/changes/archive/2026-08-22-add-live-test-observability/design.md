@@ -1,9 +1,9 @@
 ## Context
 
-两个 Dart 窗口版 live 套件违反 `CLAUDE.md`「测试输出可观测性」规范：
+两个 旧核心 窗口版 live 套件违反 `CLAUDE.md`「测试输出可观测性」规范：
 
-- `integration_test/live_file_tools_test.dart` — 每用例只打印 `[TEST N] OK` + 错误卡片计数，不输出任何 `ToolCallActivity`（工具名 / input / result）或文件最终状态。失败（如 run-8 Test 3 模型偏离）无法从输出归因。
-- `integration_test/real_api_test.dart` — 只打印助手回复摘录、文件校验行、REALTIME-DELTA 观察记录，不输出 web_fetch / edit_file 工具调用的 input/result。
+- `integration_test/live_file_tools_test` — 每用例只打印 `[TEST N] OK` + 错误卡片计数，不输出任何 `ToolCallActivity`（工具名 / input / result）或文件最终状态。失败（如 run-8 Test 3 模型偏离）无法从输出归因。
+- `integration_test/real_api_test` — 只打印助手回复摘录、文件校验行、REALTIME-DELTA 观察记录，不输出 web_fetch / edit_file 工具调用的 input/result。
 
 C++ sidecar 的 4 个 `[live]` 测试已可观测（std::cout 输出实际结果），**不在本 change 范围**。`lib/` 生产代码与 C++ **一律不动**。约束已由 2 轮 Workflow 对抗验证压到 4 处修复（见 proposal「What Changes」），本 design 承接这些修复给出实现形态。
 
@@ -11,7 +11,7 @@ C++ sidecar 的 4 个 `[live]` 测试已可观测（std::cout 输出实际结果
 
 **Goals:**
 - 两个窗口版 live 套件每用例在**断言前**与**所有失败路径**输出该轮实际工具调用（toolName / 完整 input / status / result）与涉及文件的最终状态
-- 通过共享 helper 实现（`integration_test/live_observability.dart`），两套件复用，不复制两份
+- 通过共享 helper 实现（`integration_test/live_observability`），两套件复用，不复制两份
 - 覆盖裸超时路径（`_waitForTurnComplete` 4 个调用点）——"对话永不完成"失败也有现场
 - `DEBUGGING.md` live 章节补输出内容说明
 
@@ -24,11 +24,11 @@ C++ sidecar 的 4 个 `[live]` 测试已可观测（std::cout 输出实际结果
 
 ## Decisions
 
-### D1: 共享 helper 文件 `integration_test/live_observability.dart`
+### D1: 共享 helper 文件 `integration_test/live_observability`
 
-抽公共 helper，两套件 `import 'live_observability.dart'` 复用：
+抽公共 helper，两套件 `import 'live_observability'` 复用：
 
-- `dumpToolCards(WidgetTester tester, {required String phase})` — 读取当前聊天列表内所有 `ToolCallCard`，逐个输出 `toolName`、`status`、完整 `input`（JSON）、`result` 预览；经 UI 卡片读取（窗口版观察通道，规范第 3 条）。**必须按 `ToolCallActivity.id` 去重**（ListView.builder 滚动回收会把同一卡片在多个 offset 重新挂载，`ToolCallActivity.id` 在 tool_call_activity.dart:55 存在）并设拖拽上限（复用 `_scanErrorCardsWithScroll` 的 12 次），防同一卡片重复 dump、防无界滚动。
+- `dumpToolCards(WidgetTester tester, {required String phase})` — 读取当前聊天列表内所有 `ToolCallCard`，逐个输出 `toolName`、`status`、完整 `input`（JSON）、`result` 预览；经 UI 卡片读取（窗口版观察通道，规范第 3 条）。**必须按 `ToolCallActivity.id` 去重**（ListView.builder 滚动回收会把同一卡片在多个 offset 重新挂载，`ToolCallActivity.id` 在 tool_call_activity:55 存在）并设拖拽上限（复用 `_scanErrorCardsWithScroll` 的 12 次），防同一卡片重复 dump、防无界滚动。
 - `dumpFile(String path, {required String label})` — 读取文件并输出内容（供 edit_file/write_file 用例 dump 文件最终状态）。
 - `dumpNoTool(WidgetTester tester, String phase)` — **先扫描确认聊天列表内确无任何 `ToolCallCard`，才输出"无工具调用"**（防止模型偏离实际发出了工具调用却谎报"无工具"——本 change 的目的就是如实、可归因的输出）；若实际存在卡片，dump 真实卡片而非断言"无工具"。
 - ChatArea 聊天列表滚动 finder（复用 add-file-tools-live-tests 教训：`find.descendant(of: find.byType(ChatArea), matching: find.byType(ListView))` 唯一锁定，防 ListView 二义性）+ 滚动/轮询逻辑（仿 `_scanErrorCardsWithScroll`，含拖拽次数上限）。
@@ -40,7 +40,7 @@ C++ sidecar 的 4 个 `[live]` 测试已可观测（std::cout 输出实际结果
 - dump 只做 `debugPrint`，**不参与断言逻辑**、不改变任何 `expect` / `fail` / `markTestSkipped` 行为
 - 失败路径（`on TimeoutException` / 错误状态检测）在 `fail(...)` / `markTestSkipped(...)` **之前**调用 dump
 - 回合前断言（`setWorkspace` expect、Send 按钮 `findsOneWidget`、裸 tap `StateError`）**豁免**——尚无工具调用，reason 自解释，不要求 dump（proposal F2 修复）
-- **tag 副作用（Round-2 审查确认，6.7）**：6.3 为修正 5.2 命令给 `real_api_test.dart` 补 `@Tags(['live'])` + `library;` 后，plain `flutter test integration_test/real_api_test.dart` 会因 `dart_test.yaml` 的 `tags.live.skip` 全部跳过，套件只经 `--tags live --run-skipped` 运行——逆转归档运行方式（archive/2026-07-29-add-live-ui-tests proposal.md:26「运行方式: flutter test integration_test/real_api_test.dart」），与本 change 5.2 命令一致；无 CI/脚本依赖默认运行（无 .github workflows；run.bat 只跑单元测试；05_visual_regression.sh 只针对 screenshot_test）
+- **tag 副作用（Round-2 审查确认，6.7）**：6.3 为修正 5.2 命令给 `real_api_test` 补 `@Tags(['live'])` + `library;` 后，plain 原版命令（见迁移前记录） 会因 `原测试配置` 的 `tags.live.skip` 全部跳过，套件只经 `--tags live --run-skipped` 运行——逆转归档运行方式（archive/2026-07-29-add-live-ui-tests proposal.md:26「运行方式: 历史窗口测试 integration_test/real_api_test」），与本 change 5.2 命令一致；无 CI/脚本依赖默认运行（无 .github workflows；run.bat 只跑单元测试；05_visual_regression.sh 只针对 screenshot_test）
 
 ### D3: 裸超时路径覆盖（proposal F1 HIGH 修复）
 
@@ -68,9 +68,9 @@ live 测试章节补"输出内容说明"：运行者应看到每用例的 `[OBS]
 
 ## Migration Plan
 
-1. 建 `integration_test/live_observability.dart`（helper：`dumpToolCards` 含 id 去重 + 拖拽上限、`dumpFile`、`dumpNoTool` 先查无卡片再断言、ChatArea 滚动 finder）
-2. `live_file_tools_test.dart`：4 用例断言前 dump + `_waitForTurnComplete` 4 调用点 try/on dump + **既有 pumpUntilAll/pumpUntilFound 的 `on TimeoutException` 分支（L289/377/483/498/615）在 fail/markTestSkipped 前 dump** + 文件状态 dump
-3. `real_api_test.dart`：3.2/3.3 断言前 dump + **3.1/3.2/3.3/3.4 所有 `on TimeoutException` 分支（L117/182/199/214/278/296/310/392/454）在 fail/markTestSkipped 前 dump** + 3.3 文件状态 dump；3.1/3.4 经 `dumpNoTool` 先查无卡片再输出"无工具调用"
+1. 建 `integration_test/live_observability`（helper：`dumpToolCards` 含 id 去重 + 拖拽上限、`dumpFile`、`dumpNoTool` 先查无卡片再断言、ChatArea 滚动 finder）
+2. `live_file_tools_test`：4 用例断言前 dump + `_waitForTurnComplete` 4 调用点 try/on dump + **既有 pumpUntilAll/pumpUntilFound 的 `on TimeoutException` 分支（L289/377/483/498/615）在 fail/markTestSkipped 前 dump** + 文件状态 dump
+3. `real_api_test`：3.2/3.3 断言前 dump + **3.1/3.2/3.3/3.4 所有 `on TimeoutException` 分支（L117/182/199/214/278/296/310/392/454）在 fail/markTestSkipped 前 dump** + 3.3 文件状态 dump；3.1/3.4 经 `dumpNoTool` 先查无卡片再输出"无工具调用"
 4. `DEBUGGING.md` 补输出说明
 5. 运行两套件验证输出可观测（作为明确任务落进 tasks.md，非仅设计文档描述）
 

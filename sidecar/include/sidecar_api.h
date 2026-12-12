@@ -42,7 +42,7 @@
 // 凡返回 `const char*` 的接口，返回的指针由**调用线程自己的结果缓冲**持有：
 //   - 同一线程下一次调用**同一个**导出函数之前有效；
 //   - 不同线程并发调用（即使同一个上下文）互不覆盖；
-//   - 调用方必须在拿到指针后**立即复制**（Dart 的 `toDartString()` 就是立即复制），
+//   - 调用方必须在拿到指针后**立即复制**，
 //     不得保存指针留待以后使用。
 // `ping` 返回的是字符串字面量，不受这条约束。
 //
@@ -55,7 +55,7 @@
 //
 // ## 取消失败
 //
-// 取消后底层始终交付真实 done。若 Dart 桥的兜底等待到期仍无 done，桥会把该上下文
+// 取消后底层始终交付真实 done。若 调用桥的兜底等待到期仍无 done，桥会把该上下文
 // 标为 `context_poisoned` 并拒绝后续请求，直到销毁（且底层真正排空）或进程重启 ——
 // 它不会合成一个假的 done 去清掉旧回调字符串。
 // ============================================================================
@@ -79,7 +79,7 @@ typedef void (*OnChunkCallback)(const char* text);
 typedef void (*OnToolCallCallback)(const char* json);
 typedef void (*OnThinkingCallback)(const char* thinking_json);
 /// The on_done callback now also carries the measured usage (input/output
-/// token counts) so Dart can persist them to the message's token_count column.
+/// token counts) so caller can persist them to the message's token_count column.
 /// The field dialect follows the Anthropic-format /v1/messages endpoint; the
 /// exact DeepSeek naming is [UNVERIFIED], so the sidecar parses defensively and
 /// passes 0 for any value the endpoint did not report.
@@ -111,7 +111,7 @@ SIDECAR_API const char* dispose_context(const char* handle);
 SIDECAR_API const char* cancel_request(const char* handle, int request_id);
 
 /// Send a message to the model, stream response via callbacks, on the context
-/// `handle`. `request_id` is caller-supplied (Dart bridge assigns a unique id per
+/// `handle`. `request_id` is caller-supplied (caller bridge assigns a unique id per
 /// request) so cancel_request(handle, id) can target a specific request; it does
 /// NOT use 0. Returns the request_id on success; 1 with on_done(0,"","",0,0) when
 /// the api key is empty/null; a negative code with an unknown_context error
@@ -214,7 +214,7 @@ SIDECAR_API const char* glob_file(const char* handle, const char* request_json);
 SIDECAR_API const char* grep_file(const char* handle, const char* request_json);
 
 /// Validate and describe an image file inside the context's workspace. The bytes
-/// do NOT cross the FFI boundary: Dart reads the file and puts it into the
+/// do NOT cross the FFI boundary: caller reads the file and puts it into the
 /// request as an `image` content block.
 /// @param request_json  {"path":"..."}
 /// Returns JSON: {"ok":true,

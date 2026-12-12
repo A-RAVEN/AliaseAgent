@@ -1,12 +1,12 @@
 ## ADDED Requirements
 
 ### Requirement: Live test end-of-case screenshot capture
-窗口版 live 测试（真实模型驱动，`-d windows` 真实桌面包）SHALL 在**每个用例**用 `RepaintBoundary.toImage()` 捕获当前 **Flutter 场景渲染**为 PNG（非 OS 窗口像素——不含标题栏/边框/OS 滚动条；`pixelRatio: 1.0` 在 Windows 高缩放下为逻辑像素，异于 CopyFromScreen 物理像素，见语义澄清），存入独立目录 `test/live_visual/`。捕获 SHALL 在测试侧包裹 `RepaintBoundary`（不经 `lib/` 生产代码），复用现有 `captureWidgetAsPng` 或轻量封装；捕获失败 SHALL 记录日志但**不得**使测试失败（截图是可观测增强，非断言）。
+窗口版 live 测试（真实模型驱动，`-d windows` 真实桌面包）SHALL 在**每个用例**用 `RepaintBoundary.toImage()` 捕获当前 **旧界面框架 场景渲染**为 PNG（非 OS 窗口像素——不含标题栏/边框/OS 滚动条；`pixelRatio: 1.0` 在 Windows 高缩放下为逻辑像素，异于 CopyFromScreen 物理像素，见语义澄清），存入独立目录 `test/live_visual/`。捕获 SHALL 在测试侧包裹 `RepaintBoundary`（不经 `lib/` 生产代码），复用现有 `captureWidgetAsPng` 或轻量封装；捕获失败 SHALL 记录日志但**不得**使测试失败（截图是可观测增强，非断言）。
 
 #### Scenario: 单用例成功路径截图
 - **WHEN** 一个 live 用例（如 `real_api_test` 3.1）完成真实模型回复并渲染
-- **THEN** 测试在 teardown 前把该 Flutter 场景捕获为 `test/live_visual/<用例名>.png`
-- **AND** 该 PNG 能反映 Flutter 场景渲染（回答气泡正确绘制，非黑/空白/裁剪帧）
+- **THEN** 测试在 teardown 前把该 旧界面框架 场景捕获为 `test/live_visual/<用例名>.png`
+- **AND** 该 PNG 能反映 旧界面框架 场景渲染（回答气泡正确绘制，非黑/空白/裁剪帧）
 
 #### Scenario: 用例失败时仍尝试截图
 - **WHEN** 一个 live 用例抛出断言失败、超时、或静默完成（诚实 fail）

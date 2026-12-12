@@ -27,7 +27,7 @@
 
 ## Impact
 
-- **代码**：`lib/services/group_service.dart`（执行器改事件驱动 + 写锁）、`lib/models/`（组设置 + Session 序列化）、`lib/services/database_service.dart`（v13 迁移）、`lib/core/headless_core.dart`（`group.create/update/list/chain` 参数与字段）、`web/src/`（GroupView 多成员运行徽标、组设置并行开关）。
+- **代码**：`lib/services/group_service`（执行器改事件驱动 + 写锁）、`lib/models/`（组设置 + Session 序列化）、`lib/services/database_service`（v13 迁移）、`lib/core/headless_core`（`group.create/update/list/chain` 参数与字段）、`web/src/`（GroupView 多成员运行徽标、组设置并行开关）。
 - **测试**：`test/unit`（开关解析/迁移/预算/quiescent 纯逻辑）、`test/integration`（并行执行器端到端：并行起跑、catch-up 可见性、预算闸新不闸旧、失败隔离、写排队、取消）、`integration_test` live（真模型并行反应）、web vitest + e2e。
 - **文档**：`Docs/user-guide/group-chat.md`；归档时同步主 spec Purpose。
 - **不动**：逐成员视图投影、压缩、结构化 PASS、`group.send` 永不 busy、单吸收式执行器（台账 #27/#28）、串行模式全部行为。

@@ -4,12 +4,12 @@
 
 ## 2. agent 工具面（design D3/D4）
 
-- [ ] 2.1 `lib/services/tool_bootstrap.dart` / `tool_catalog.dart` 注册 `mcp_register` / `mcp_unregister` / `mcp_list` 三个工具定义（进 `kBaseToolNames`；描述含「修改持久配置 / stdio 以本机用户权限起进程 / 无沙箱无审批不可撤销 / 下一次请求起可用」告知段）+ `agent.dart` 分发薄适配到 1.1 服务与 `McpManager.statuses`。`test/unit` 用例：三工具在目录与基础清单、描述含告知字样、模板排除后不出现。判据：描述缺告知段、或排除后仍出现，用例红。
-- [ ] 2.2 `test/integration` 端到端（复用 `fixtures/fake_mcp_server.dart`）：经工具注册假服务器 → 结果带公开名清单 → 下一次装配含 `mcp__*` → 对该工具发起调用按既有路由到达假服务器 → `mcp_unregister` 后下一轮装配不含且再调用按「已移除」可归因失败。判据：注册后下一轮仍无工具、或注销后仍可见，用例红。
+- [ ] 2.1 `lib/services/tool_bootstrap` / `tool_catalog` 注册 `mcp_register` / `mcp_unregister` / `mcp_list` 三个工具定义（进 `kBaseToolNames`；描述含「修改持久配置 / stdio 以本机用户权限起进程 / 无沙箱无审批不可撤销 / 下一次请求起可用」告知段）+ `agent` 分发薄适配到 1.1 服务与 `McpManager.statuses`。`test/unit` 用例：三工具在目录与基础清单、描述含告知字样、模板排除后不出现。判据：描述缺告知段、或排除后仍出现，用例红。
+- [ ] 2.2 `test/integration` 端到端（复用 `fixtures/fake_mcp_server`）：经工具注册假服务器 → 结果带公开名清单 → 下一次装配含 `mcp__*` → 对该工具发起调用按既有路由到达假服务器 → `mcp_unregister` 后下一轮装配不含且再调用按「已移除」可归因失败。判据：注册后下一轮仍无工具、或注销后仍可见，用例红。
 
 ## 3. RPC 面（design D5）
 
-- [ ] 3.1 `lib/core/headless_core.dart` 注册 `mcp.register` / `mcp.unregister`（进 `kCoreRpcMethodNames` 与 `_registerMethods`，薄适配 1.1 同一服务）。`test/integration` RPC 用例（仿 `mcp_status_rpc_test.dart`）：两方法可调、`kCoreRpcMethodNames` 与实现一致、经 RPC 注册后装配含工具且 `mcp.status` 为 connected。判据：漏注册或行为与工具面不一致，用例红。
+- [ ] 3.1 `lib/core/headless_core` 注册 `mcp.register` / `mcp.unregister`（进 `kCoreRpcMethodNames` 与 `_registerMethods`，薄适配 1.1 同一服务）。`test/integration` RPC 用例（仿 `mcp_status_rpc_test`）：两方法可调、`kCoreRpcMethodNames` 与实现一致、经 RPC 注册后装配含工具且 `mcp.status` 为 connected。判据：漏注册或行为与工具面不一致，用例红。
 
 ## 4. 文档同步与守卫
 
@@ -18,5 +18,5 @@
 
 ## 5. live 与验证清单
 
-- [ ] 5.1 扩展 `integration_test/mcp_live_test.dart` 或新增用例，由 AliasAgent CLI 发送两轮消息，驱动真实模型用 `mcp_register` 注册测试 MCP 服务器并调用其工具。比对实际工具名、输入和结果，从同一数据根的实际 GUI 读回两轮并将截图保存到 `test/live_visual/`。判据为真实模型完成注册后下一轮工具调用。
-- [ ] 5.2 验证清单逐层跑并贴实际输出：`flutter analyze`（改动文件无新增问题）→ `scripts/sync_sidecar_dll.ps1` 后全量 `flutter test`（含 1.x/2.x/3.x/4.2 与 `test/unit/openspec_proposal_test.dart` 守卫）→ live（5.1，`--tags live`，截图 `read_image` 验收）→ `openspec validate` 通过。
+- [ ] 5.1 扩展 `integration_test/mcp_live_test` 或新增用例，由 AliasAgent CLI 发送两轮消息，驱动真实模型用 `mcp_register` 注册测试 MCP 服务器并调用其工具。比对实际工具名、输入和结果，从同一数据根的实际 GUI 读回两轮并将截图保存到 `test/live_visual/`。判据为真实模型完成注册后下一轮工具调用。
+- [ ] 5.2 记录分层验证结果。先检查 `python scripts/check_native_sources.py`，再按改动范围执行 `cargo test --locked --manifest-path rust/core-host/Cargo.toml` 对应的回归项→ live（5.1，CLI 操作后只读采集双端截图）→ `openspec validate` 通过。

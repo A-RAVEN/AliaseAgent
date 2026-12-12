@@ -109,7 +109,7 @@ SHALL NOT 存在第二条把原文行（尤其是他人私有活动）交给成�
 
 #### Scenario: 他人公开回复进 user 轮并带前缀
 
-- **WHEN** 成员「乙」的视图里出现「甲」的公开回复「已改完 `lib/a.dart`」
+- **WHEN** 成员「乙」的视图里出现「甲」的公开回复「已改完 `lib/a`」
 - **THEN** 该条在请求里是 role user，正文以「甲 说：」开头
 
 #### Scenario: 自己的回复是第一人称
@@ -509,7 +509,7 @@ web 客户端 SHALL 在**真实应用**里提供可达的组视图（不是只�
 
 **关闭态的发送例外**：开关关闭时，文本里含 `@` 允许空发言人（`@` 是否有效由核心裁决，前端 SHALL NOT 复制 mention 解析规则）；文本不含 `@` 且没有 speaker 时前端 SHALL 拒绝并给出可归因提示（旧本地校验），最终以核心错误为准。`forced_pass` / `forced_empty` 的提示 SHALL 在链结束后从 `group.chain` 的 `steps` 读取，**刷新后不再显示**（没有对应公开行）；文档写明这个已知限制。
 
-用户消息与全部成员的公开回复 SHALL 可见并带归属。Flutter 侧本期 SHALL NOT 被要求提供组界面：组会话在 Flutter 的会话列表里可见，但打开时 SHALL 显示「请在 web 组视图打开」的占位，不进入单 Agent 对话界面。
+用户消息与全部成员的公开回复 SHALL 可见并带归属。旧界面框架 侧本期 SHALL NOT 被要求提供组界面：组会话在 旧界面框架 的会话列表里可见，但打开时 SHALL 显示「请在 web 组视图打开」的占位，不进入单 Agent 对话界面。
 
 #### Scenario: 会话列表按 kind 分流且不消失
 
@@ -994,7 +994,7 @@ web 客户端 SHALL 在**真实应用**里提供可达的组视图（不是只�
 
 #### Scenario: pass=false 公开 message 内容
 
-- **WHEN** 某成员调用 `group_react {pass: false, message: "我同意，但路径应改成 lib/b.dart"}`
+- **WHEN** 某成员调用 `group_react {pass: false, message: "我同意，但路径应改成 lib/b"}`
 - **THEN** 公开行内容为该 `message` 字段，步状态为 `replied`；模型正文里的其它解释不进入公开行
 
 #### Scenario: 正文说“我 PASS”但 pass=true
@@ -1381,7 +1381,7 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 **失败隔离**：并行模式下成员轮硬失败 SHALL 只标记该成员 failed（`turn.failed` 带 memberId 与原因），MUST NOT 中止整链；其 `Error: …` 公开行 SHALL NOT 成为新刺激；其他在途成员不受影响、后续反应照常规划。全部参与者都失败（无可起跑、无在途、无任何成功）时链 SHALL 以 `failed` 收尾（可归因）。**部分失败必须可辨**：并行链收尾时若 steps 含 failed 成员，链终态仍为 `all_passed` / `round_cap`，但 `group.chain` 的 steps SHALL 带成员级失败记录（memberId + 原因），界面 SHALL 在链结束提示中点名失败成员（不静默吞掉，MUST NOT 让「有成员失败」与「全员成功」在界面上不可区分）。
 
-**共享工作区写排队**：同一**工作区**内，跨成员的**文件写工具**（`write_file` / `edit_file`）SHALL 经写锁串行（**锁键 = 规范化工作区路径**——组成员共享组工作区自然同键；成员经 `spawn_subagent` 派生的子 Agent 继承父工作区，同键被覆盖，MUST NOT 逃逸；读类工具不取锁、跨成员并行）；`run_command` MUST NOT 排队（已知限制，写入用户文档）。清单依据：`write_file` / `edit_file` 是既有有状态串行集合（`kSerialToolNames`）中可在 Dart 分发层安全串行化的文件写子集；`browser_*` 已按上下文句柄隔离（各成员独立浏览器会话），无需组级锁。
+**共享工作区写排队**：同一**工作区**内，跨成员的**文件写工具**（`write_file` / `edit_file`）SHALL 经写锁串行（**锁键 = 规范化工作区路径**——组成员共享组工作区自然同键；成员经 `spawn_subagent` 派生的子 Agent 继承父工作区，同键被覆盖，MUST NOT 逃逸；读类工具不取锁、跨成员并行）；`run_command` MUST NOT 排队（已知限制，写入用户文档）。清单依据：`write_file` / `edit_file` 是既有有状态串行集合（`kSerialToolNames`）中可在 旧核心 分发层安全串行化的文件写子集；`browser_*` 已按上下文句柄隔离（各成员独立浏览器会话），无需组级锁。
 
 #### Scenario: 慢成员不挡快成员
 
@@ -1962,7 +1962,7 @@ Web SHALL 在用户点击空群引导时打开添加成员对话框以配置首�
 
 ### Requirement: 正式 Rust 核心拥有群聊调度与任务身份
 
-正式 Windows Rust 核心 SHALL 管理群链受理后的派工、群主路由、并行与串行成员、批次收敛、取消及失败步骤重试。每次在途成员调用 SHALL 固定其原群、请求、触发和步骤尝试，Dart SHALL 从原授权成员视图读取输入并经既有事务提交历史和任务索引。
+正式 Windows Rust 核心 SHALL 管理群链受理后的派工、群主路由、并行与串行成员、批次收敛、取消及失败步骤重试。每次在途成员调用 SHALL 固定其原群、请求、触发和步骤尝试，旧核心 SHALL 从原授权成员视图读取输入并经既有事务提交历史和任务索引。
 
 #### Scenario: 两次交错发送保持各自归属
 

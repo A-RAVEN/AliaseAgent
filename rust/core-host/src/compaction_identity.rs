@@ -1,4 +1,4 @@
-//! Preserve v1 summary evidence across Rust and Dart. Offsets in SQLite are
+//! Preserve v1 summary evidence across application versions. Offsets in SQLite are
 //! UTF-16 code units. Only a verified structured mark may shorten a name.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -80,7 +80,7 @@ fn valid_pronoun(word: &str) -> bool {
 }
 
 fn digest(member: &str, text: &str, marks: &[Mark]) -> String {
-    // The triples are individual elements of the outer array in the Dart
+    // The triples are individual elements of the outer array in the original
     // format. Serializing the metadata object would change existing hashes.
     let mut fields = vec![json!(member), json!(text)];
     fields.extend(marks.iter().map(|m| json!([m.offset, m.pronoun, m.name])));

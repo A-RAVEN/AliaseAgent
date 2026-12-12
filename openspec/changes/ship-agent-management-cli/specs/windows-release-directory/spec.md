@@ -2,7 +2,7 @@
 
 ### Requirement: Windows 正式版同时交付管理 CLI
 
-每个 Windows x64 正式版本目录 SHALL 包含根目录命令 `aliasagent.exe`，可在系统没有源码、包缓存、Dart、Flutter、Node 或 .NET SDK 时运行。入口及其所需文件 SHALL 纳入版本清单、哈希校验和缺件诊断。CLI 的帮助 SHALL 可离线读取；默认连接 daily，允许显式指定环境并验证目标身份。
+每个 Windows x64 正式版本目录 SHALL 包含根目录命令 `aliasagent.exe`，可在系统没有源码、包缓存、旧核心、旧界面框架、Node 或 .NET SDK 时运行。入口及其所需文件 SHALL 纳入版本清单、哈希校验和缺件诊断。CLI 的帮助 SHALL 可离线读取；默认连接 daily，允许显式指定环境并验证目标身份。
 
 #### Scenario: 在移动后的发布目录运行 CLI
 - **WHEN** 在满足桌面版系统前置条件的 Windows 上，将版本目录移至只读的中文带空格路径，从无关目录运行 CLI

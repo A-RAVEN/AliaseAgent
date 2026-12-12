@@ -23,16 +23,7 @@ migrate_working_dir/
 # is commented out by default.
 #.vscode/
 
-# Local caches left by older checkouts
-/linux/flutter/ephemeral/
-/macos/Flutter/ephemeral/
-/windows/flutter/ephemeral/
 **/doc/api/
-**/ios/Flutter/.last_build_id
-.dart_tool/
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
 /build/
 /rust/**/target/
 /coverage/

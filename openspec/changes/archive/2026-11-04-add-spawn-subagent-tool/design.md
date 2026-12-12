@@ -3,7 +3,7 @@
 当前 `Agent` 已拥有独立上下文句柄、不可变生效配置、消息历史、模型—工具循环、取消和计量，`AgentFactory` 与 `AgentRegistry` 也已统一创建和登记实例。仍有四个直接影响子 Agent 的现状：
 
 - `Agent.send` 返回 `void`，模型错误与取消只改变内部流程，调用方拿不到结构化最终结论。
-- 当前生产创建路径把上下文工作区默认设为 `ConfigService.homeDir`，既有 `setCurrentWorkspace` 测试入口可以设置其它目录；上下文只有 `set_workspace`，没有按句柄读取实际值的 Dart/C++ 接口。子 Agent 若只是再次写入主目录，就把“父子工作区相同”建立在一个当前默认值上，而不是继承父句柄的真实状态。
+- 当前生产创建路径把上下文工作区默认设为 `ConfigService.homeDir`，既有 `setCurrentWorkspace` 测试入口可以设置其它目录；上下文只有 `set_workspace`，没有按句柄读取实际值的 旧核心/C++ 接口。子 Agent 若只是再次写入主目录，就把“父子工作区相同”建立在一个当前默认值上，而不是继承父句柄的真实状态。
 - `SessionRepository.list` 返回全部会话；若直接为子 Agent 创建普通会话，子运行会混入左侧列表并在启动时被恢复成独立 Agent。
 - 工具循环逐个等待工具完成，因此第一版同步子 Agent 不需要另建调度器，也不会自然形成并行执行。
 
@@ -93,11 +93,11 @@
 
 ### 工作区通过只读接口继承
 
-在 C++ 上下文接口和动态库增加 `get_workspace(handle)`，成功返回 `{"ok":true,"workspace":"..."}`，未知或已销毁句柄返回 `ok:false` 和 `unknown_context`，不隐式创建上下文。Dart `ISidecar` 与 `SidecarBridge` 暴露同一路径。
+在 C++ 上下文接口和动态库增加 `get_workspace(handle)`，成功返回 `{"ok":true,"workspace":"..."}`，未知或已销毁句柄返回 `ok:false` 和 `unknown_context`，不隐式创建上下文。旧核心 `ISidecar` 与 `SidecarBridge` 暴露同一路径。
 
 创建子 Agent 前读取父句柄的工作区，再把该值用于子上下文的初始化。不得假定父工作区等于应用主目录，也不得读取界面当前会话或另开一份全局工作区变量。读取失败时不创建子运行。当前生产默认值相同并不构成省略该接口的依据；非默认场景可通过既有 `setCurrentWorkspace` 测试入口真实构造。
 
-Dart 桥把原始 JSON 解析放在一个可独立测试的内部入口，生产 `getWorkspace` 与单元测试共用该入口。真实 DLL 用例覆盖成功和未知句柄，解析入口用例覆盖非 JSON；不得为了制造错误而假造另一条生产执行路径。
+旧核心 桥把原始 JSON 解析放在一个可独立测试的内部入口，生产 `getWorkspace` 与单元测试共用该入口。真实 DLL 用例覆盖成功和未知句柄，解析入口用例覆盖非 JSON；不得为了制造错误而假造另一条生产执行路径。
 
 ### 子运行记录保留，但普通会话操作只处理顶层会话
 
@@ -141,9 +141,9 @@ Dart 桥把原始 JSON 解析放在一个可独立测试的内部入口，生产
 
 ### 真实模型验收必须观察实际工具调用，不能用假 sidecar 结论代替
 
-假 sidecar 已证明父子执行链路和本地资源行为，但不能证明真实模型愿意按任务调用 `spawn_subagent`。新增 `integration_test/subagent_live_test.dart`，使用真实 `AppShell`、独立临时数据库和产品配置解析得到的真实 provider，分别配置含 `spawn_subagent` 的父模板与不含该工具的子模板。
+假 sidecar 已证明父子执行链路和本地资源行为，但不能证明真实模型愿意按任务调用 `spawn_subagent`。新增 `integration_test/subagent_live_test`，使用真实 `AppShell`、独立临时数据库和产品配置解析得到的真实 provider，分别配置含 `spawn_subagent` 的父模板与不含该工具的子模板。
 
-父提示要求必须创建子 Agent，子任务要求返回一个本次运行可核对的独特结论。测试通过现有 `live_observability.dart` 读取工具卡片、最终回复和实际上下文，在断言前输出完整工具输入、状态、结果和父子数据库记录；随后断言父工具卡为 `spawn_subagent`、子记录关联父会话、最终结论到达父工具结果，且父历史不含子中间消息。真实模型不调用工具、调用错误模板、子运行失败或结论缺失均为失败，只有配置不完整或已确认的接口/网络错误允许按既有 live 规则跳过。
+父提示要求必须创建子 Agent，子任务要求返回一个本次运行可核对的独特结论。测试通过现有 `live_observability` 读取工具卡片、最终回复和实际上下文，在断言前输出完整工具输入、状态、结果和父子数据库记录；随后断言父工具卡为 `spawn_subagent`、子记录关联父会话、最终结论到达父工具结果，且父历史不含子中间消息。真实模型不调用工具、调用错误模板、子运行失败或结论缺失均为失败，只有配置不完整或已确认的接口/网络错误允许按既有 live 规则跳过。
 
 用例复用 `captureLiveShot`，在所有出口保留 `test/live_visual/subagent_live.png`；主循环运行后必须用 `read_image` 检查工具卡片与最终回复可见，不能把 `All tests passed` 或 `run.bat` 启动当成视觉验收。等待、滚动和截图有效性检查复用现有 live 辅助设施，不新增超时或大小界限。
 
@@ -160,7 +160,7 @@ Dart 桥把原始 JSON 解析放在一个可独立测试的内部入口，生产
 ## Migration Plan
 
 1. 数据库版本由现有 7 升到 8；`_onCreate` 与 `_onUpgrade` 同时增加 `sessions.parent_session_id`，既有行保持 `NULL`，消息、摘要和会话 id 不改写。
-2. 动态库新增只读 `get_workspace` 符号；先同步构建并刷新仓库根的 `sidecar.dll`，再运行 Dart 测试，避免旧库造成符号缺失。
+2. 动态库新增只读 `get_workspace` 符号；先同步构建并刷新仓库根的 `sidecar.dll`，再运行 旧核心 测试，避免旧库造成符号缺失。
 3. 新首启配置写入包含 `spawn_subagent` 的当前基础清单；配置加载只对旧两项首启形状继续既有可见迁移，不自动改写既有十项或其它自定义模板。写回时保留其它 provider、search、spill 和模板字段。
 4. 回滚不执行删除列或清空子记录的降级迁移。代码回滚不得擅自删除数据库新增列；不得在唯一用户数据库上试验旧版本兼容性。
 5. 用户文档说明子运行不可恢复执行、普通列表不可见、不能嵌套以及同步等待行为。

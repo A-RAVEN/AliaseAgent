@@ -1,17 +1,17 @@
 ## 1. Setup — dependencies
 
-- [x] 1.1 Add `url_launcher` to `pubspec.yaml` dependencies: `flutter pub add url_launcher`
+- [x] 1.1 Add `url_launcher` to `旧包清单` dependencies: 原版命令（见迁移前记录）
 
 ## 2. Data model — ResultSection / ResultItem
 
-- [x] 2.1 Add `ResultSection` class to `lib/models/tool_call_activity.dart`: label (String), error (String?), items (List<ResultItem>); include `toJson()` and `fromJson()` factory
-- [x] 2.2 Add `ResultItem` class to `lib/models/tool_call_activity.dart`: title, url, content (all String?); include `toJson()` and `fromJson()` factory
+- [x] 2.1 Add `ResultSection` class to `lib/models/tool_call_activity`: label (String), error (String?), items (List<ResultItem>); include `toJson()` and `fromJson()` factory
+- [x] 2.2 Add `ResultItem` class to `lib/models/tool_call_activity`: title, url, content (all String?); include `toJson()` and `fromJson()` factory
 - [x] 2.3 Add `resultSections` (`List<ResultSection>?`) field to `ToolCallActivity`, update `copyWith`, `toJson`, `fromJson` — ensure null-safe backward compatibility (null when missing in JSON)
 - [x] 2.4 `fromJson`: accept `name` as fallback for `toolName` — `json['toolName'] ?? json['name'] ?? 'unknown'` — for backward compat with old session data
 
 ## 3. Formatting layer — build result sections from raw JSON
 
-- [x] 3.1 Add `_buildResultSections` in `lib/main.dart` that parses web_search result JSON into `List<ResultSection>`: one section per provider, iterate ALL items (not just first), capture per-provider `error` field into `ResultSection.error`
+- [x] 3.1 Add `_buildResultSections` in `lib/main` that parses web_search result JSON into `List<ResultSection>`: one section per provider, iterate ALL items (not just first), capture per-provider `error` field into `ResultSection.error`
 - [x] 3.2 Edge cases in `_buildResultSections`: missing `results` key → return `[]`; empty results map `{}` → return `[]`; `ok: false` → return `[]`; provider with error key → set `error`, leave `items` empty
 - [x] 3.3 Add web_fetch branch: single `ResultSection` label "Fetched page", one `ResultItem` with title=URL, content=page content; `ok: false` → return `[]`
 - [x] 3.4 Wire `_buildResultSections` into tool result processing block: call it alongside `_formatSearchResultForDisplay`, pass `resultSections` to `ToolCallActivity.copyWith`
@@ -40,10 +40,10 @@
 
 ## 7. Test coverage
 
-- [x] 7.1 `ToolCallActivity.fromJson` unit test in `test/unit/tool_call_activity_test.dart`: JSON with `name` key (legacy format) → `toolName` equals the name value (D9 backward compat)
-- [x] 7.2 `ToolCallActivity.fromJson` unit test in `test/unit/tool_call_activity_test.dart`: JSON with `toolName` key (new format) → `toolName` preserved, `resultSections` deserialized correctly
-- [x] 7.3 Live tool_use-only test: FakeSidecar queues tool_use + done only (no text chunks). After flow completes, assert: ToolCallCard visible in done state, zero `MessageBubble` widgets with `role == 'assistant'` and empty content (D5 + D8 guards). Add to `tool_call_test.dart`.
-- [x] 7.4 Reload tool_use-only test: pre-populate `FakeMessageRepository` with assistant message (`content: ''`, `toolCallsJson` with dummy tool call). Reload session, assert: ToolCallCard visible, zero assistant `MessageBubble` with empty content (D7 guard). Add to `tool_persistence_test.dart`.
+- [x] 7.1 `ToolCallActivity.fromJson` unit test in `test/unit/tool_call_activity_test`: JSON with `name` key (legacy format) → `toolName` equals the name value (D9 backward compat)
+- [x] 7.2 `ToolCallActivity.fromJson` unit test in `test/unit/tool_call_activity_test`: JSON with `toolName` key (new format) → `toolName` preserved, `resultSections` deserialized correctly
+- [x] 7.3 Live tool_use-only test: FakeSidecar queues tool_use + done only (no text chunks). After flow completes, assert: ToolCallCard visible in done state, zero `MessageBubble` widgets with `role == 'assistant'` and empty content (D5 + D8 guards). Add to `tool_call_test`.
+- [x] 7.4 Reload tool_use-only test: pre-populate `FakeMessageRepository` with assistant message (`content: ''`, `toolCallsJson` with dummy tool call). Reload session, assert: ToolCallCard visible, zero assistant `MessageBubble` with empty content (D7 guard). Add to `tool_persistence_test`.
 
 ## 8. Build & verify
 

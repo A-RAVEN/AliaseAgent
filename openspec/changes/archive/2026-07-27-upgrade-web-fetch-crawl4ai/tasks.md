@@ -14,11 +14,11 @@
 
 ## 3. Response format upgrade
 
-- [x] 3.1 Update C++ curl fallback path response to include `"url"` and `"title":""` fields (matching crawl4ai path format for Dart-side consistency)
-- [x] 3.2 Remove `extract_mode` from tool definition in `lib/main.dart`; tool only requires `url`
+- [x] 3.1 Update C++ curl fallback path response to include `"url"` and `"title":""` fields (matching crawl4ai path format for 旧核心-side consistency)
+- [x] 3.2 Remove `extract_mode` from tool definition in `lib/main`; tool only requires `url`
 - [x] 3.3 Remove `extract_mode` parameter from `_executeTool` case `web_fetch`
 
-## 4. Dart UI update
+## 4. 旧核心 UI update
 
 - [x] 4.1 Update `_buildResultSections` for web_fetch: use `title` field as `ResultItem.title`; fall back to URL if title is empty
 - [x] 4.2 Update `_formatSearchResultForDisplay` for web_fetch: preserve markdown formatting
@@ -30,8 +30,8 @@
 
 ## 6. Build & test
 
-- [x] 6.1 `flutter build windows --debug` succeeds
-- [x] 6.2 `flutter test` all pass (Dart-side tests unchanged)
+- [x] 6.1 原版命令（见迁移前记录） succeeds
+- [x] 6.2 原版命令（见迁移前记录） all pass (旧核心-side tests unchanged)
 - [x] 6.3 Sidecar C++ tests: verify `strip_html_tags` and curl-constant tests in `sidecar/test/search_provider_test.cpp` still pass (existing code preserved, no changes needed)
 - [ ] 6.4 Manual: verify web_fetch returns clean markdown with title (when Python+crawl4ai installed)
 - [ ] 6.5 Manual: verify web_fetch gracefully falls back to curl when Python is not installed
@@ -43,7 +43,7 @@
 - [x] 7.2 Remove 100KB cap: 删除 `FetchWriteCtx::MAX_RESPONSE_SIZE` 常量（web_fetch.h）和 write callback 中的累积检查（web_fetch.cpp），添加 `CURLOPT_MAXFILESIZE`（10MB）作为替代防护，更新 web_fetch.h/cpp 中描述 cap 的 stale 注释
 - [x] 7.3 Update `search_provider_test.cpp`: 将 "write callback caps at 100KB" TEST_CASE（lines 559-577）改为验证无 cap 行为（正常追加、返回 total）（需用户授权修改测试）
 - [x] 7.4 Capture subprocess stderr: 创建 stderr pipe（含正确的 handle 管理：父进程关 write end、读端 non-blocking），成功时 LOG_DEBUG、失败/超时时 LOG_WARN，截断到 4KB
-- [x] 7.5 Rebuild + test: `flutter build windows --debug`, `flutter test`, sidecar_tests 全部通过
+- [x] 7.5 Rebuild + test: 原版命令（见迁移前记录）, 原版命令（见迁移前记录）, sidecar_tests 全部通过
 - [x] 7.6 Manual: re-test bilibili URL（crawl4ai 路径）— verify returns markdown with title
 - [ ] 7.7 Manual: test curl fallback with >100KB page（禁用 Python 或 crawl4ai 不可用时）— verify 不再报 CURLE_WRITE_ERROR
 

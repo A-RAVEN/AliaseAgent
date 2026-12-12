@@ -6,7 +6,7 @@
 
 现在仓库里的相关事实（都是读代码读到的，不是猜的）：
 
-- 压缩拼投影时，一趟请求的内容由一条**时间线**决定：`lib/main.dart` 里 `_resolveSummaries` 返回 `List<ProjectionPiece>`，每一段要么**发摘要**（`summary` 非空，段自己带 `level` = 1 或 2），要么**按原文发**（`summary` 为空）。时间线按内容在历史里的位置排好，所以顺序天然是「二级摘要 → 一级摘要 → 原文」。
+- 压缩拼投影时，一趟请求的内容由一条**时间线**决定：`lib/main` 里 `_resolveSummaries` 返回 `List<ProjectionPiece>`，每一段要么**发摘要**（`summary` 非空，段自己带 `level` = 1 或 2），要么**按原文发**（`summary` 为空）。时间线按内容在历史里的位置排好，所以顺序天然是「二级摘要 → 一级摘要 → 原文」。
 - 关键的坑：**一个段是不是一级摘要，和这一趟是不是按摘要发它，是两件事**。已经被压成一级摘要、但位置还不够远的那一段，这一趟仍然按**原文**发（`_resolveSummaries` 里 `sentAsSummary` 的判据）。所以三段必须按「这一趟实际发出去的表示」分类，不能按 `level` 分类。
 - 三段各自的数字都有现成的来源：发摘要的那段用 `SummaryResult.tokens`（模型返回的**实测** `output_tokens`）；按原文发的那段用 `CompactionEngine.rawTokens(...)`（仓库既有的估算器 `ContextEstimator`，`_charsPerToken = 4`）。这两个数就是 `projectedTotal` 已经在用的那两个。
 - 界面顶部那一行现在只有「对话视图 / 真实上下文」两个按钮，右侧是空的（`ChatScreenState.build` 里的 `Align` + `SegmentedButton`）。
@@ -44,7 +44,7 @@
 
 ### D2 数据模型：一个纯值对象，和一个可单测的纯函数
 
-新增 `lib/models/context_breakdown.dart`：
+新增 `lib/models/context_breakdown`：
 
 ```
 class ContextBreakdown {
@@ -59,15 +59,15 @@ class ContextBreakdown {
 }
 ```
 
-同一个文件里把 `ProjectionPiece` 从 `lib/main.dart` 搬过来（它现在定义在 `lib/main.dart` 顶部，是个纯数据类）。
+同一个文件里把 `ProjectionPiece` 从 `lib/main` 搬过来（它现在定义在 `lib/main` 顶部，是个纯数据类）。
 
-理由：分类逻辑是这个变更唯一容易写错的地方，把它做成纯函数就能用 `test/unit` 直接喂各种时间线来验；留在 `lib/main.dart` 里则只能靠启动整个应用来测。搬迁只改定义位置，名字与用法不变。
+理由：分类逻辑是这个变更唯一容易写错的地方，把它做成纯函数就能用 `test/unit` 直接喂各种时间线来验；留在 `lib/main` 里则只能靠启动整个应用来测。搬迁只改定义位置，名字与用法不变。
 
 `verbatim` 那条路径不另写一套分类：等价于「整条时间线只有一个按原文发的段」，实现上复用 `fromTimeline`。
 
 ### D3 记录时机与载体：并进已有的上下文快照
 
-`ContextSnapshot`（`lib/services/context_snapshot.dart`）增加一个字段承载 `ContextBreakdown`，在 `lib/main.dart` 里 `apiMessages` 定下来之后、与现有那次 `setState` **同一次**写进去。
+`ContextSnapshot`（`lib/services/context_snapshot`）增加一个字段承载 `ContextBreakdown`，在 `lib/main` 里 `apiMessages` 定下来之后、与现有那次 `setState` **同一次**写进去。
 
 理由：环和面板与「真实上下文」那一屏必须描述同一份请求。分两次 setState 会存在一帧「快照换了、拆分还是上一次的」的不一致状态，面板这时点开就是错的。并进同一个对象从结构上消灭这种可能。
 
@@ -80,7 +80,7 @@ class ContextBreakdown {
 - 起点 -90°（12 点方向），顺时针依次画 二级 → 一级 → 原文。
 - 三段加起来是这一轮**对话消息**那部分的占用（**不含**系统提示词与工具定义，见 D5）；剩下的圈是剩余窗口。
 - 三段长度都是 0 也照常画轨道（空环）。
-- 记录时机：必须与 `ContextSnapshot` 同一次 `setState`，而且是**每次发送前那一处** —— 工具轮里每次发送都会重建快照（`lib/main.dart` 里那段注释写着「The last send of a multi-round turn wins (the grown version)」），所以拆分若只在循环外算一次，最后一轮的快照与拆分描述的就不是同一份请求。工具轮追加进请求的消息按原文计入。
+- 记录时机：必须与 `ContextSnapshot` 同一次 `setState`，而且是**每次发送前那一处** —— 工具轮里每次发送都会重建快照（`lib/main` 里那段注释写着「The last send of a multi-round turn wins (the grown version)」），所以拆分若只在循环外算一次，最后一轮的快照与拆分描述的就不是同一份请求。工具轮追加进请求的消息按原文计入。
 
 尺寸：**直径 20 逻辑像素、描边 2、半径由前两者算出（(20 − 2) ÷ 2 = 9）、起点 12 点**。**来源：用户 2026-10-18 明说「可以 20」** —— 这是用户要求的数字，不是从 dsh 参照物量出来的。原值 14 才来自 dsh（用户原话「类似 dsh 这样的一个圆环」）；本机实测用户自己 dsh 窗口里那个环是 **19 物理像素 ≈ 15.2 逻辑像素**（`HKCU\Control Panel\Desktop\WindowMetrics` 的 `AppliedDPI = 120` ⇒ 125% 缩放），只比 14 大 1～2 像素，所以照 dsh 放大根本不会显眼 —— 这也是用户改成 20 的原因。
 （`dsh-client-ui-conversation/lib/client.js` 这份参照文本机**不存在**，`Test-Path` 为假、全仓也没有 `client.js` / `ContextMeter`；所以 14/2/5.5 只能按「产品里已有的常量」对待，本地拿不出原始参照物复核。）
@@ -94,13 +94,13 @@ class ContextBreakdown {
 
 理由三条：① 用户在上下文顺序里排的是三段，系统提示词在请求里比二级摘要还靠前，插进去就变成四段，与用户的定义冲突；② 它是常数、不随对话增长，而环的用途是看对话在长；③ 实测它约占窗口的 0.6%，画在环上（14 像素时、现在是 20 像素）是一根看不见的线，占颜色反而让人以为「这里有一大块」。
 
-它的数字用仓库既有估算器算：`ContextEstimator.estimateTokens(systemPrompt) + ContextEstimator.estimateTokens(toolsJson)`，面板里标成估算。**来源**：`lib/services/context_estimator.dart` 是仓库既有的估算器，压缩的账本来就用它。
+它的数字用仓库既有估算器算：`ContextEstimator.estimateTokens(systemPrompt) + ContextEstimator.estimateTokens(toolsJson)`，面板里标成估算。**来源**：`lib/services/context_estimator` 是仓库既有的估算器，压缩的账本来就用它。
 
 ### D6 点击环弹出只读面板
 
 用 `showDialog` 弹一个只读面板（标题 + 若干行 + 一个「关闭」按钮），点遮罩关闭。
 
-理由：仓库里既有的弹窗做法就是 `lib/ui/setup_dialog.dart` 这一种；`showDialog` 自带点外面关闭，不用自己写「点面板外面就关」的逻辑与它的测试。
+理由：仓库里既有的弹窗做法就是 `lib/ui/setup_dialog` 这一种；`showDialog` 自带点外面关闭，不用自己写「点面板外面就关」的逻辑与它的测试。
 
 面板内容与顺序（每一行都标来源）：
 
@@ -117,7 +117,7 @@ class ContextBreakdown {
 
 ### D7 什么时候不画环
 
-- `max_context_tokens` 缺失或 ≤ 0：不画。依据：`lib/main.dart` 里 `if (maxContextTokens > 0)` 决定压缩整套是否启用；窗口未知时「占窗口多少」没有意义。
+- `max_context_tokens` 缺失或 ≤ 0：不画。依据：`lib/main` 里 `if (maxContextTokens > 0)` 决定压缩整套是否启用；窗口未知时「占窗口多少」没有意义。
 - 还没有任何快照（本次启动还没发过请求）：不画。依据：与「真实上下文」那一屏在没有快照时显示「尚无捕获的上下文快照」一致。
 
 两条都渲染 `SizedBox.shrink()`，与 `CompactionStatusBanner` 空闲时的做法一致（不占高度、不加分隔线）。
@@ -137,7 +137,7 @@ class ContextBreakdown {
 | 原文 | `contextRingRawColor` | `#00C853`（绿，色相 145°） |
 | 轨道 | `contextRingTrackColor(scheme)` | `colorScheme.onSurfaceVariant` |
 
-三色两两色相相差 **162° / 79° / 119°**，由 `test/widget/context_ring_test.dart` 里"≥ 60°"那条判据守着。
+三色两两色相相差 **162° / 79° / 119°**，由 `test/widget/context_ring_test` 里"≥ 60°"那条判据守着。
 
 **这三组色值是我按"鲜艳、可分辨"挑的**：用户只说了「3 种颜色」，后来追加「用鲜艳点的颜色」，都没指定色号。
 **历史更正**：本条原先写的是"三个颜色都取自主题 `ColorScheme`（不写死十六进制）"—— 那是我自己加的约束（`TODO.md` 里搜"颜色"零命中），用户从未提过；按"鲜艳可分辨"的要求它必须撤销，spec 里也记了这条更正。
@@ -147,7 +147,7 @@ class ContextBreakdown {
 真机跑通之后发现环几乎看不见（Risks 里那张表给了算术：4.5% 折合 1.6 像素弧长）。结论是**数字才是那一档占用下唯一读得出来的东西**，所以：
 
 - 数字的位置：**在环的左边**，而且它必须是 `ContextRing` 的**兄弟节点**（不许画进 `ContextRing` 内部）—— 后者会把 `find.byType(ContextRing)` 的尺寸从环的边长顶掉（现在是 20×20），而已有的 **4 处**尺寸断言正是按它比的（见 tasks 10.2）。
-- 位置依据（2026-10-18 位置改动后重写）：环现在在**输入行里、发送按钮左侧**，数字放环左边才不会与发送按钮挤在一起。历史读数保留作参照 —— 旧位置（工具栏最右）右边只剩 **12** 像素（`EdgeInsets.symmetric(horizontal: 12)`；实测 1266 − 1253.6 = 12.4），而那个百分比文本**实测宽度 = 57.5 像素**（`test/widget/context_ring_test.dart` 的用例在断言之上打印），放右边根本放不下。
+- 位置依据（2026-10-18 位置改动后重写）：环现在在**输入行里、发送按钮左侧**，数字放环左边才不会与发送按钮挤在一起。历史读数保留作参照 —— 旧位置（工具栏最右）右边只剩 **12** 像素（`EdgeInsets.symmetric(horizontal: 12)`；实测 1266 − 1253.6 = 12.4），而那个百分比文本**实测宽度 = 57.5 像素**（`test/widget/context_ring_test` 的用例在断言之上打印），放右边根本放不下。
 - 字号与颜色 SHALL 复用主题里既有的文本样式与语义色，**不 invent 新尺寸**（AGENTS 第 9 节：尺寸与上下限都要能溯源）。
 - 分子 SHALL 是 `conversationTokens`（二级 + 一级 + 原文），**SHALL NOT** 是 `usedTokens`（四项）—— 固定开销不在环上，用四项算出来的数字与弧长对不上。
 - 格式与面板一致：两位小数 + `%`（沿用面板已有的 `toStringAsFixed(2)`，不新造一套）。
@@ -179,7 +179,7 @@ class ContextBreakdown {
 
 ## Migration Plan
 
-无数据迁移、无配置变更、无接口变更。回退方式：删掉 `lib/ui/context_ring.dart` 与**输入行那一处接线**（2026-10-18 之后环在输入行、不再是工具栏）、`ContextSnapshot` 的新字段留空即可，压缩机制完全不受影响（本变更不修改任何既有行为）。
+无数据迁移、无配置变更、无接口变更。回退方式：删掉 `lib/ui/context_ring` 与**输入行那一处接线**（2026-10-18 之后环在输入行、不再是工具栏）、`ContextSnapshot` 的新字段留空即可，压缩机制完全不受影响（本变更不修改任何既有行为）。
 
 ## Open Questions
 

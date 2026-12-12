@@ -33,8 +33,8 @@
 
 **代码**
 - `sidecar/src/deepseek_search.cpp`：`DEEPSEEK_MAX_TOKENS`、`DEEPSEEK_MAX_RESPONSE_SIZE`、`CurlTransport::post()` 的写回调与错误分支、`search()` / `map_response()` 里对 `stop_reason` 的读取。
-- `lib/main.dart`：`_formatSearchResultForDisplay()`（模型看到的那段结果）、`ChatScreenState` 与 `_initSearchAndTools()` 之间的就绪条件、`_elideOversizedToolResult()` 的再取路径拼法。
-- `lib/ui/chat_area.dart`：发送入口的"工具未就绪"禁用与提示文案。
+- `lib/main`：`_formatSearchResultForDisplay()`（模型看到的那段结果）、`ChatScreenState` 与 `_initSearchAndTools()` 之间的就绪条件、`_elideOversizedToolResult()` 的再取路径拼法。
+- `lib/ui/chat_area`：发送入口的"工具未就绪"禁用与提示文案。
 - `sidecar/src/tools.cpp`：`read_file` 的续读提示（把 `offset=…` 写成可照抄的参数）。
 - `sidecar/src/web_fetch.cpp`：体积被拒时的专门错误分支。
 

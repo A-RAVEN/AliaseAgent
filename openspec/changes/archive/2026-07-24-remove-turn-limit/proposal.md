@@ -14,5 +14,5 @@
 
 ## Impact
 
-- **1 文件**: `lib/main.dart` — `_sendMessage` 中的 `for` 循环头 + 尾部 guard
+- **1 文件**: `lib/main` — `_sendMessage` 中的 `for` 循环头 + 尾部 guard
 - 不涉及 sidecar、持久化、UI widget、测试基础架构

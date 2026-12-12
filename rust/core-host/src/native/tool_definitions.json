@@ -223,7 +223,7 @@
       "properties": {
         "pattern": {
           "type": "string",
-          "description": "Glob pattern relative to the workspace root, e.g. \"lib/**/*.dart\"."
+          "description": "Glob pattern relative to the workspace root, e.g. \"src/**/*.rs\"."
         },
         "max_results": {
           "type": "integer",

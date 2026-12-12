@@ -2,26 +2,26 @@
 
 ## Purpose
 
-规定 Dart 与 C++ 动态库之间那层桥的接口形状：导出的符号名、入参 JSON、返回的可解析 JSON、以及失败时的统一形状（`ok:false` + `error`，不带成功字段）。图片相关的两个入口是 `read_image`（读工作区位图）与 `read_clipboard_image`（把剪贴板位图落成 PNG，且必须能注入剪贴板来源，让测试二进制永远不碰真实的 Win32 剪贴板、也不开窗口）。
+规定 旧核心 与 C++ 动态库之间那层桥的接口形状：导出的符号名、入参 JSON、返回的可解析 JSON、以及失败时的统一形状（`ok:false` + `error`，不带成功字段）。图片相关的两个入口是 `read_image`（读工作区位图）与 `read_clipboard_image`（把剪贴板位图落成 PNG，且必须能注入剪贴板来源，让测试二进制永远不碰真实的 Win32 剪贴板、也不开窗口）。
 
 ## Requirements
 
 ### Requirement: Dynamic library loading
-The system SHALL load the C++ Sidecar dynamic library at Flutter application startup using `dart:ffi`, supporting `.so` (Linux), `.dylib` (Mac), and `.dll` (Windows).
+The system SHALL load the C++ Sidecar dynamic library at 旧界面框架 application startup using `原生接口`, supporting `.so` (Linux), `.dylib` (Mac), and `.dll` (Windows).
 
 #### Scenario: Library found and loaded
-- **WHEN** the Flutter app starts and the Sidecar dynamic library exists at the expected path
+- **WHEN** the 旧界面框架 app starts and the Sidecar dynamic library exists at the expected path
 - **THEN** the library is loaded successfully and FFI function pointers are resolved
 
 #### Scenario: Library not found
-- **WHEN** the Flutter app starts and the Sidecar library is missing
+- **WHEN** the 旧界面框架 app starts and the Sidecar library is missing
 - **THEN** the app displays an error message indicating the Sidecar component is not installed and exits gracefully
 
 ### Requirement: Context handle exports
 
-Dart 桥 SHALL 解析 **`create_context` 与 `dispose_context` 两者**的 JSON 返回（成功与失败形状都要覆盖），并提供幂等的 `ensureContext(sessionId)`。启动恢复、切换、新建会话以及每次模型/工具调用前 SHALL 能确保对应上下文存在；新建后 SHALL 初始化该上下文的工作区。`ping`、`browser_available`、`ensure_search_infra`、`get_search_providers` SHALL 继续无句柄调用。
+旧核心 桥 SHALL 解析 **`create_context` 与 `dispose_context` 两者**的 JSON 返回（成功与失败形状都要覆盖），并提供幂等的 `ensureContext(sessionId)`。启动恢复、切换、新建会话以及每次模型/工具调用前 SHALL 能确保对应上下文存在；新建后 SHALL 初始化该上下文的工作区。`ping`、`browser_available`、`ensure_search_infra`、`get_search_providers` SHALL 继续无句柄调用。
 
-`disposeContext` SHALL 先标记关闭并拒绝新调用，等待该上下文的排队请求、工具 Future 与 Dart 回调处理结束，再异步调用 C++ `dispose_context` 完成底层排空；对应请求队列与计数 SHALL NOT 提前删除。删除会话的调用方 SHALL 另外等待 `ChatScreen` 登记的整轮 Future（含 `sendMessage` 之后的数据库写入与后台压缩写库）；数据库删除 SHALL 晚于这些层全部结束，而不只晚于 C++ 返回。
+`disposeContext` SHALL 先标记关闭并拒绝新调用，等待该上下文的排队请求、工具 Future 与 旧核心 回调处理结束，再异步调用 C++ `dispose_context` 完成底层排空；对应请求队列与计数 SHALL NOT 提前删除。删除会话的调用方 SHALL 另外等待 `ChatScreen` 登记的整轮 Future（含 `sendMessage` 之后的数据库写入与后台压缩写库）；数据库删除 SHALL 晚于这些层全部结束，而不只晚于 C++ 返回。
 
 #### Scenario: 恢复既有会话也能取得上下文
 
@@ -47,45 +47,45 @@ Dart 桥 SHALL 解析 **`create_context` 与 `dispose_context` 两者**的 JSON 
 The system SHALL provide a C function `send_message` whose first parameter is the context handle, followed by api key, base URL, model, system prompt, messages JSON, tools JSON, thinking mode (string), thinking effort (string), four callback function pointers (on_chunk, on_tool_call, on_thinking, on_done), and finally `int request_id`. The function SHALL return a request ID integer. An unknown or disposed handle SHALL return a negative code and deliver an `unknown_context` error through `on_done` without starting HTTP. The existing empty-or-null-api-key early return SHALL remain `return 1` with `on_done(0, "", "", 0, 0)` and no HTTP request; it is not the invalid-parameter error path.
 
 #### Scenario: Successful invocation
-- **WHEN** Dart calls `send_message` with a valid context handle, valid parameters and callbacks
+- **WHEN** 旧核心 calls `send_message` with a valid context handle, valid parameters and callbacks
 - **THEN** C++ side begins processing on that context's model gateway and returns a non-negative request ID
 
 #### Scenario: Thinking mode and effort passed
-- **WHEN** Dart calls `send_message` with `thinking_mode = "adaptive"` and `thinking_effort = "high"`
+- **WHEN** 旧核心 calls `send_message` with `thinking_mode = "adaptive"` and `thinking_effort = "high"`
 - **THEN** the C++ side receives both values and includes adaptive thinking configuration in the API request
 
 #### Scenario: Thinking disabled
-- **WHEN** Dart calls `send_message` with `thinking_mode = "disabled"` or empty string
+- **WHEN** 旧核心 calls `send_message` with `thinking_mode = "disabled"` or empty string
 - **THEN** the C++ side sends no thinking configuration and uses default max_tokens
 
 #### Scenario: Invalid parameters
-- **WHEN** Dart calls `send_message` with an invalid context-independent parameter (for example malformed messages JSON)
+- **WHEN** 旧核心 calls `send_message` with an invalid context-independent parameter (for example malformed messages JSON)
 - **THEN** C++ side returns a negative error code and calls on_done with the corresponding error
 
 #### Scenario: Empty api key keeps the existing early return
-- **WHEN** Dart calls `send_message` with an empty or null api key on a valid context
+- **WHEN** 旧核心 calls `send_message` with an empty or null api key on a valid context
 - **THEN** C++ side returns 1, calls on_done(0, "", "", 0, 0), and starts no HTTP request
 
 #### Scenario: Unknown context
-- **WHEN** Dart calls `send_message` with an unknown context handle
+- **WHEN** 旧核心 calls `send_message` with an unknown context handle
 - **THEN** C++ returns a negative code, delivers `unknown_context` through on_done, and does not enqueue the request
 
 ### Requirement: Streaming text callback
-The system SHALL invoke the `on_chunk` callback from C++ to Dart for each text chunk received from the model API via SSE.
+The system SHALL invoke the `on_chunk` callback from C++ to 旧核心 for each text chunk received from the model API via SSE.
 
 #### Scenario: Text chunk delivered
 - **WHEN** C++ receives a `content_block_delta` event with `text_delta` type
-- **THEN** the `on_chunk` callback is invoked with the text string, and Dart appends it to the UI
+- **THEN** the `on_chunk` callback is invoked with the text string, and 旧核心 appends it to the UI
 
 ### Requirement: Tool call callback
-The system SHALL invoke the `on_tool_call` callback from C++ to Dart when a tool use block is fully assembled. The callback SHALL fire at `content_block_stop`, after all `input_json_delta` partial fragments have been accumulated and parsed into the complete `input` JSON object.
+The system SHALL invoke the `on_tool_call` callback from C++ to 旧核心 when a tool use block is fully assembled. The callback SHALL fire at `content_block_stop`, after all `input_json_delta` partial fragments have been accumulated and parsed into the complete `input` JSON object.
 
 #### Scenario: Tool call delivered
 - **WHEN** C++ receives `content_block_start` (tool_use) → accumulates `input_json_delta` fragments → receives `content_block_stop` for that block index
 - **THEN** the `on_tool_call` callback is invoked with the complete tool_use JSON (including `id`, `name`, and fully assembled `input`)
 
 ### Requirement: Thinking block callback
-The system SHALL invoke the `on_thinking` callback from C++ to Dart when a thinking content block is complete. The callback SHALL fire at `content_block_stop` for the thinking block, after all `thinking_delta` and `signature_delta` fragments have been accumulated.
+The system SHALL invoke the `on_thinking` callback from C++ to 旧核心 when a thinking content block is complete. The callback SHALL fire at `content_block_stop` for the thinking block, after all `thinking_delta` and `signature_delta` fragments have been accumulated.
 
 #### Scenario: Thinking block delivered
 - **WHEN** C++ receives `content_block_start` (thinking) → accumulates `thinking_delta` (thinking text) and `signature_delta` (signature) → receives `content_block_stop` for the thinking block index
@@ -96,7 +96,7 @@ The system SHALL invoke the `on_thinking` callback from C++ to Dart when a think
 - **THEN** the `on_thinking` callback is not invoked
 
 ### Requirement: Completion callback
-The system SHALL invoke the `on_done` callback from C++ to Dart when the API response is complete (end of stream) or an error occurs. The callback SHALL include the `stop_reason` extracted from `message_delta`, and SHALL carry the measured usage (input/output tokens) so Dart can persist it to the message's `token_count`. (This extends the prior on_done signature; a dedicated `on_usage` callback MAY be used instead.)
+The system SHALL invoke the `on_done` callback from C++ to 旧核心 when the API response is complete (end of stream) or an error occurs. The callback SHALL include the `stop_reason` extracted from `message_delta`, and SHALL carry the measured usage (input/output tokens) so 旧核心 can persist it to the message's `token_count`. (This extends the prior on_done signature; a dedicated `on_usage` callback MAY be used instead.)
 
 #### Scenario: Successful completion
 - **WHEN** C++ receives `message_stop` event
@@ -107,11 +107,11 @@ The system SHALL invoke the `on_done` callback from C++ to Dart when the API res
 - **THEN** `on_done` is called with non-zero code, descriptive error message, and the last known `stop_reason` (may be empty)
 
 #### Scenario: token_count written from usage
-- **WHEN** Dart receives usage for a message
+- **WHEN** 旧核心 receives usage for a message
 - **THEN** the token_count column for that message row is written
 
 ### Requirement: Callback pointer lifetime safety
-All string pointers passed to C→Dart callbacks SHALL remain valid beyond the C function return. Because `NativeCallable.listener` is asynchronous (Dart closures execute after the C function returns), pointers to local stack variables are forbidden.
+All string pointers passed to C→旧核心 callbacks SHALL remain valid beyond the C function return. Because `NativeCallable.listener` is asynchronous (旧核心 closures execute after the C function returns), pointers to local stack variables are forbidden.
 
 #### Scenario: Error message pointer safety
 - **WHEN** an error occurs during `send_message` and on_done is called with an error string
@@ -122,18 +122,18 @@ All string pointers passed to C→Dart callbacks SHALL remain valid beyond the C
 - **THEN** string literals are acceptable as they reside in static storage
 
 ### Requirement: Callbacks created on main isolate
-The Dart FFI bridge SHALL create the NativeCallable listeners (on_chunk, on_tool_call, on_thinking, on_done) on the main isolate and pass their native function pointer **addresses** (int) to the worker isolate via the isolate spawn arguments; the worker SHALL rebuild the pointers with `Pointer.fromAddress` before FFI calls. Passing the address integer rather than the Pointer object avoids reliance on undocumented Pointer sendability (official docs contradict: legacy `SendPort.send` exception lists include `Pointer`; current SDK 3.11.x empirically accepts it — the design does not depend on that). This ensures callback messages are delivered to the main isolate's event loop in real-time.
+The 旧核心 FFI bridge SHALL create the NativeCallable listeners (on_chunk, on_tool_call, on_thinking, on_done) on the main isolate and pass their native function pointer **addresses** (int) to the worker isolate via the isolate spawn arguments; the worker SHALL rebuild the pointers with `Pointer.fromAddress` before FFI calls. Passing the address integer rather than the Pointer object avoids reliance on undocumented Pointer sendability (official docs contradict: legacy `SendPort.send` exception lists include `Pointer`; current SDK 3.11.x empirically accepts it — the design does not depend on that). This ensures callback messages are delivered to the main isolate's event loop in real-time.
 
 #### Scenario: Main isolate receives callbacks in real-time
 - **WHEN** the C++ side invokes a callback during an active curl stream
-- **THEN** the callback Dart closure executes on the main isolate immediately (not queued behind a blocked worker isolate)
+- **THEN** the callback 旧核心 closure executes on the main isolate immediately (not queued behind a blocked worker isolate)
 
 #### Scenario: Worker uses rebuilt pointers
 - **WHEN** the worker isolate invokes send_message via FFI
 - **THEN** it rebuilds the native function pointers from their addresses (received via spawn args) and passes them
 
 ### Requirement: sendMessage completion via Completer
-The Dart bridge SHALL complete the sendMessage Future when the on_done callback fires, replacing any assumption that the FFI call return implies completion. Completion SHALL be idempotent: if on_done fires more than once (the DeepSeek Anthropic-compatible endpoint emits both `message_stop` and a `[DONE]` marker on every successful response), the second and later on_done calls SHALL be ignored without error.
+The 旧核心 bridge SHALL complete the sendMessage Future when the on_done callback fires, replacing any assumption that the FFI call return implies completion. Completion SHALL be idempotent: if on_done fires more than once (the DeepSeek Anthropic-compatible endpoint emits both `message_stop` and a `[DONE]` marker on every successful response), the second and later on_done calls SHALL be ignored without error.
 
 #### Scenario: Future completes on done
 - **WHEN** on_done fires with code 0
@@ -148,7 +148,7 @@ The Dart bridge SHALL complete the sendMessage Future when the on_done callback 
 - **THEN** the second invocation is ignored; no StateError is thrown and the Future is not completed twice
 
 ### Requirement: Request serialization gate and cancellation
-The Dart bridge SHALL serialize requests **per context**: a new `sendMessage` on one context SHALL NOT start until that context's active request's done callback has been processed (or its active request has been cancelled and its done delivered). Requests on different contexts SHALL NOT wait for each other. On timeout or session switch, the bridge SHALL invoke the C++ cancel path (FFI `cancel_request`, which takes the context handle and the request id) and wait for the resulting done before allowing a new request on that context — it SHALL NOT fake a done callback. If the cancellation path never delivers a real done, the waiting Future SHALL complete with an error and the context SHALL become `context_poisoned`; the bridge SHALL NOT synthesise `onDone`, SHALL NOT release the context for new requests, and SHALL keep callables open. NativeCallable listeners SHALL be closed only after a real done (success or cancellation) has been received, never while the curl thread may still invoke callbacks.
+The 旧核心 bridge SHALL serialize requests **per context**: a new `sendMessage` on one context SHALL NOT start until that context's active request's done callback has been processed (or its active request has been cancelled and its done delivered). Requests on different contexts SHALL NOT wait for each other. On timeout or session switch, the bridge SHALL invoke the C++ cancel path (FFI `cancel_request`, which takes the context handle and the request id) and wait for the resulting done before allowing a new request on that context — it SHALL NOT fake a done callback. If the cancellation path never delivers a real done, the waiting Future SHALL complete with an error and the context SHALL become `context_poisoned`; the bridge SHALL NOT synthesise `onDone`, SHALL NOT release the context for new requests, and SHALL keep callables open. NativeCallable listeners SHALL be closed only after a real done (success or cancellation) has been received, never while the curl thread may still invoke callbacks.
 
 #### Scenario: New request waits for active request
 - **WHEN** `sendMessage` is called on a context while that context's previous request is still streaming
@@ -167,7 +167,7 @@ The Dart bridge SHALL serialize requests **per context**: a new `sendMessage` on
 - **THEN** the waiting Future SHALL fail with an error, the context SHALL become `context_poisoned`, no synthetic model on_done SHALL be delivered, and a new request on that context SHALL be rejected until disposal or process restart
 
 ### Requirement: Request-id targeted cancel (assign a per-request id)
-The Dart bridge SHALL assign a unique monotonically-increasing `request_id` to every `sendMessage` **before** it is enqueued on that context's serialization gate, and pass both the context handle and the id to the C++ `send_message`; it SHALL also pass them into the worker isolate. The serialization chain, last enqueued request id and pending-request count SHALL be kept per context. `cancelRequest(handle)` SHALL invoke the C++ `cancel_request(handle, id)` for the most recently enqueued/active request **of that context**, which at a background-fold preempt is the fold's request (the user's own request is enqueued AFTER with a different id). The timeout path SHALL cancel with the same context handle and the exact timed-out request id. Summary and seam-selection requests SHALL carry their owning session's handle. This makes cancellation request-id targeted (a queued-but-not-starting fold request is aborted, the user request is unaffected), satisfying the "background folding never delays the user" contract.
+The 旧核心 bridge SHALL assign a unique monotonically-increasing `request_id` to every `sendMessage` **before** it is enqueued on that context's serialization gate, and pass both the context handle and the id to the C++ `send_message`; it SHALL also pass them into the worker isolate. The serialization chain, last enqueued request id and pending-request count SHALL be kept per context. `cancelRequest(handle)` SHALL invoke the C++ `cancel_request(handle, id)` for the most recently enqueued/active request **of that context**, which at a background-fold preempt is the fold's request (the user's own request is enqueued AFTER with a different id). The timeout path SHALL cancel with the same context handle and the exact timed-out request id. Summary and seam-selection requests SHALL carry their owning session's handle. This makes cancellation request-id targeted (a queued-but-not-starting fold request is aborted, the user request is unaffected), satisfying the "background folding never delays the user" contract.
 
 #### Scenario: Bridge assigns unique ids
 - **WHEN** `sendMessage` is called
@@ -182,10 +182,10 @@ The Dart bridge SHALL assign a unique monotonically-increasing `request_id` to e
 - **THEN** only that context's request aborts; the other context's request keeps streaming
 ### Requirement: read_image via FFI
 
-The dynamic library SHALL export `read_image(const char* handle, const char* request_json)` where `handle` is the context handle and `request_json` is `{"path":"…"}`. It SHALL return a NUL-terminated UTF-8 JSON string owned by the calling thread's result buffer: `{"ok":true,"content":"…","image":{…}}` on success, `{"ok":false,"error":"…"}` on failure. Dart SHALL resolve the symbol at startup and a missing symbol SHALL surface as a startup error naming the function, not a crash.
+The dynamic library SHALL export `read_image(const char* handle, const char* request_json)` where `handle` is the context handle and `request_json` is `{"path":"…"}`. It SHALL return a NUL-terminated UTF-8 JSON string owned by the calling thread's result buffer: `{"ok":true,"content":"…","image":{…}}` on success, `{"ok":false,"error":"…"}` on failure. 旧核心 SHALL resolve the symbol at startup and a missing symbol SHALL surface as a startup error naming the function, not a crash.
 
 #### Scenario: Symbol resolves and returns JSON
-- **WHEN** Dart calls the exported `read_image` with a valid context handle and a valid image path inside that context's workspace
+- **WHEN** 旧核心 calls the exported `read_image` with a valid context handle and a valid image path inside that context's workspace
 - **THEN** the returned string parses as JSON with `ok == true`, and `image.media_type` / `image.width` / `image.height` / `image.bytes` are all present
 
 #### Scenario: Failure shape matches the other tools
@@ -222,7 +222,7 @@ It MUST NOT open any window. The clipboard read SHALL be reachable through an in
 失败情形 SHALL 可区分且各有场景：引用不在 spill 根目录内、引用不存在、偏移/长度越界、区间切在多字节字符中间、spill 根目录不可读。
 
 #### Scenario: 符号解析并返回区间
-- **WHEN** Dart 用一份合法引用与合法区间调用导出的 `read_spill`
+- **WHEN** 旧核心 用一份合法引用与合法区间调用导出的 `read_spill`
 - **THEN** 返回的 JSON SHALL 满足 `ok == true`，且 `text` 与 spill 文件对应区间逐字节相同
 
 #### Scenario: 越界报错
@@ -243,9 +243,9 @@ It MUST NOT open any window. The clipboard read SHALL be reachable through an in
 
 ### Requirement: get_workspace 通过 FFI 暴露给 Agent 创建路径
 
-动态库 SHALL 导出 `get_workspace(const char* handle)`。Dart 桥 SHALL 在启动时解析该符号，在 `ISidecar` 与 `SidecarBridge` 提供签名一致的只读方法，并立即把 C 字符串复制为 Dart 字符串后解析 JSON。
+动态库 SHALL 导出 `get_workspace(const char* handle)`。旧核心 桥 SHALL 在启动时解析该符号，在 `ISidecar` 与 `SidecarBridge` 提供签名一致的只读方法，并立即把 C 字符串复制为 旧核心 字符串后解析 JSON。
 
-成功时 Dart 调用方 SHALL 得到 `ok:true` 与 `workspace`；失败时 SHALL 得到可区分的 `unknown_context` 或 JSON 解析错误。缺失导出符号 SHALL 形成点名 `get_workspace` 的启动错误，不得静默改用主目录或伪造空工作区。该方法 SHALL NOT 读取界面当前会话，也 SHALL NOT 隐式调用 `ensureContext`。
+成功时 旧核心 调用方 SHALL 得到 `ok:true` 与 `workspace`；失败时 SHALL 得到可区分的 `unknown_context` 或 JSON 解析错误。缺失导出符号 SHALL 形成点名 `get_workspace` 的启动错误，不得静默改用主目录或伪造空工作区。该方法 SHALL NOT 读取界面当前会话，也 SHALL NOT 隐式调用 `ensureContext`。
 
 #### Scenario: 桥返回父上下文实际工作区
 
@@ -254,10 +254,10 @@ It MUST NOT open any window. The clipboard read SHALL be reachable through an in
 
 #### Scenario: 未知句柄错误保留
 
-- **WHEN** Dart 桥用未知句柄调用 `get_workspace`
+- **WHEN** 旧核心 桥用未知句柄调用 `get_workspace`
 - **THEN** 调用方收到 `ok:false` 和 `unknown_context`，没有创建上下文或返回成功空串
 
 #### Scenario: 假 sidecar 与真实桥接口一致
 
 - **WHEN** 测试注入实现 `ISidecar` 的假 sidecar 并运行子 Agent 创建路径
-- **THEN** 假 sidecar 能记录被查询的父句柄并提供工作区，Dart 静态分析不报告缺少接口实现
+- **THEN** 假 sidecar 能记录被查询的父句柄并提供工作区，旧核心 静态分析不报告缺少接口实现

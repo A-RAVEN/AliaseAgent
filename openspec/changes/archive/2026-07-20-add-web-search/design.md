@@ -20,7 +20,7 @@
 - 不修改现有 ModelGateway 的公共接口或内部逻辑
 - 不做 MCP bridge（后续单独 change）
 - 不做搜索结果缓存
-- 不修改 Dart 侧 Session/Message 数据模型
+- 不修改 业务进程侧 Session/Message 数据模型
 - 不支持运行时 config hot-reload（需重启应用）
 - 不加密 config.json 中的 API key（与现有主模型 key 同级别保护）
 
@@ -83,7 +83,7 @@ public:
 
 ### D2: Provider 选择——AI 决策，工具参数包含 depth
 
-```dart
+```旧核心
 const _webSearchDef = {
   'name': 'web_search',
   'description': 'Available providers:\n'
@@ -126,13 +126,13 @@ const _webSearchDef = {
 
 **注意**: `specs/basic-tools/spec.md` 中条件注册检查的是 `search.zhipuai.api_key` 或 `search.kimi.api_key` 存在性（per-provider），而非平面 key `search.api_key`。Config key 使用 snake_case `api_key`，与现有 `ProviderConfig.api_key` 字段一致。
 
-### Config 流向 — Dart 为 config 唯一读取者
+### Config 流向 — 旧核心 为 config 唯一读取者
 
-**Decision**: 搜索 provider 的 API key 读取路径与主模型保持一致。Dart `ConfigService` 是 `config.json` 的唯一读取者，搜索凭证通过 FFI 传递给 C++ Sidecar。C++ 侧不直接读文件系统，不引入第二套 config 解析逻辑。
+**Decision**: 搜索 provider 的 API key 读取路径与主模型保持一致。旧核心 `ConfigService` 是 `config.json` 的唯一读取者，搜索凭证通过 FFI 传递给 C++ Sidecar。C++ 侧不直接读文件系统，不引入第二套 config 解析逻辑。
 
 ```
 config.json
-  ↓ Dart ConfigService.load()
+  ↓ 旧核心 ConfigService.load()
   ↓ AppConfig 模型扩展 search 字段
   ↓ 序列化为 search_config_json
   ↓ FFI: ensure_search_infra(search_config_json)
@@ -147,7 +147,7 @@ C++ 侧:
 
 **SearXNG 例外**: SearXNG 无 API key，其 `is_configured()` 行为不同于其他 provider。`ensure_search_infra` 调用时执行一次性 TCP connect 到 `localhost:8888`（2s 超时），结果缓存为 bool。`is_configured()` 直接返回缓存值，不发起新连接。避免重复 TCP 检查导致启动延迟。
 
-**Rationale**: 主模型的 API key 路径是 `Dart ConfigService → send_message(api_key, ...) → C++`。如果搜索 provider 走 `C++ 直接 fopen config.json`，会导致：(1) 两套 config 解析逻辑（Dart 的 `jsonDecode` + C++ 的 JSON parser）；(2) C++ 需要知道 `%USERPROFILE%\.aliasagent\config.json` 路径（平台相关逻辑）；(3) AppConfig 模型变更时需要两边同步。统一走 Dart → FFI → C++ 避免了所有这些。
+**Rationale**: 主模型的 API key 路径是 `旧核心 ConfigService → send_message(api_key, ...) → C++`。如果搜索 provider 走 `C++ 直接 fopen config.json`，会导致：(1) 两套 config 解析逻辑（旧核心 的 `jsonDecode` + C++ 的 JSON parser）；(2) C++ 需要知道 `%USERPROFILE%\.aliasagent\config.json` 路径（平台相关逻辑）；(3) AppConfig 模型变更时需要两边同步。统一走 旧核心 → FFI → C++ 避免了所有这些。
 
 **Implementation**: 
 - `AppConfig` 新增 `search: Map<String, dynamic>?` 字段，承载整个 `search` 区块
@@ -190,13 +190,13 @@ for (auto& f : futures) {
 }
 ```
 
-**`std::future` 析构语义注意事项**：`std::async(std::launch::async, ...)` 返回的 future 在析构时会阻塞直到异步任务完成。这不会造成无限 hang，因为 `CURLOPT_TIMEOUT` 在 per-provider 级别确保线程最终退出（最坏情况 = deadline + max(CURLOPT_TIMEOUT) = 120s）。**不**使用 `std::thread::detach()` 或 thread pool——每个 provider 的 future 析构等待是可控的，curl timeout 保证了上界。若未来需要更精细的控制（如 Dart 侧取消），可改为 detached `std::thread` + `std::promise` 模式。
+**`std::future` 析构语义注意事项**：`std::async(std::launch::async, ...)` 返回的 future 在析构时会阻塞直到异步任务完成。这不会造成无限 hang，因为 `CURLOPT_TIMEOUT` 在 per-provider 级别确保线程最终退出（最坏情况 = deadline + max(CURLOPT_TIMEOUT) = 120s）。**不**使用 `std::thread::detach()` 或 thread pool——每个 provider 的 future 析构等待是可控的，curl timeout 保证了上界。若未来需要更精细的控制（如 业务进程侧取消），可改为 detached `std::thread` + `std::promise` 模式。
 
 每个 provider 的 `search()` 内部通过 `CURLOPT_TIMEOUT` + `CURLOPT_CONNECTTIMEOUT` 设置 per-request 超时（参照 `model_gateway.cpp` 已设两者），确保即使 deadline 未触发，curl 也不会无限 hang。
 
-线程安全：每个 provider 使用自己的 curl 句柄和自己的字符串缓冲区。`std::async` 不共享可变状态。Provider 实例是 singleton（在 `ensure_search_infra` 中创建，缓存 API key），但每个 provider 的 curl 句柄在每次 `web_search` 调用中新建（per-call handle），确保同一 provider 的两次并发调用不会竞争 curl 状态。Dart 侧当前串行执行工具调用（_executeTool 的 for 循环），因此并发 FFI 调用不会发生；若未来改为并行工具执行，需在 C++ `web_search` 入口加 mutex 或改为 per-call provider 实例化。
+线程安全：每个 provider 使用自己的 curl 句柄和自己的字符串缓冲区。`std::async` 不共享可变状态。Provider 实例是 singleton（在 `ensure_search_infra` 中创建，缓存 API key），但每个 provider 的 curl 句柄在每次 `web_search` 调用中新建（per-call handle），确保同一 provider 的两次并发调用不会竞争 curl 状态。业务进程侧当前串行执行工具调用（_executeTool 的 for 循环），因此并发 FFI 调用不会发生；若未来改为并行工具执行，需在 C++ `web_search` 入口加 mutex 或改为 per-call provider 实例化。
 
-返回格式采用 per-namespace 结构（见 spec `web-search/spec.md`）。`error` 非 null 时 `results` 必定为空数组。**注意**：`is_transient` 字段用于 C++ 内部（Kimi 429 重试、timeout 分类、异常包装），在序列化为 per-namespace JSON 时不保留——AI 模型通过 error string 内容区分错误类型。若未来 Dart 侧需要消费 `is_transient`，应在 serialization 格式中将 `error` 改为 `{message, is_transient}` 对象。
+返回格式采用 per-namespace 结构（见 spec `web-search/spec.md`）。`error` 非 null 时 `results` 必定为空数组。**注意**：`is_transient` 字段用于 C++ 内部（Kimi 429 重试、timeout 分类、异常包装），在序列化为 per-namespace JSON 时不保留——AI 模型通过 error string 内容区分错误类型。若未来 业务进程侧需要消费 `is_transient`，应在 serialization 格式中将 `error` 改为 `{message, is_transient}` 对象。
 
 ### D4: ZhipuAI 适配器（非流式 HTTP POST + web_search tool）
 
@@ -333,13 +333,13 @@ web_fetch(url)
 
 `CURLOPT_FOLLOWLOCATION=1` + `CURLOPT_MAXREDIRS=5`。因为 socket callback 对所有目标都触发 SSRF 验证，重定向是安全的。`CURLOPT_REDIR_PROTOCOLS_STR` 设为 `"http,https"` 防止协议切换攻击。
 
-### D8: Dart 侧异步执行（Isolate + _toolDefs 重构）
+### D8: 业务进程侧异步执行（Isolate + _toolDefs 重构）
 
 `web_search` 和 `web_fetch` 的 FFI 调用 SHALL NOT 在主 isolate 上执行。它们 SHALL 遵循 `sendMessage` 的已有模式：`Isolate.spawn` + `SendPort`/`ReceivePort`。
 
-`sidecar_bridge.dart` 中的实现参考现有的 `sendMessage` 包装模式（`sidecar_bridge.dart:112-154`）。
+`sidecar_bridge` 中的实现参考现有的 `sendMessage` 包装模式（`sidecar_bridge:112-154`）。
 
-**_executeTool 签名变更**：现有 `_executeTool` 是同步方法（返回 `Map<String, dynamic>`），但 `Isolate.spawn` + `ReceivePort` 模式本质上是异步的。`_executeTool` 的签名 SHALL 改为 `Future<Map<String, dynamic>>`，工具循环（`lib/main.dart` 的 `for` loop）SHALL 对每次调用加 `await`。现有的 `read_file`/`list_dir` 同步调用在 async 方法内仍然有效（Dart 允许 async 方法中的同步操作）。
+**_executeTool 签名变更**：现有 `_executeTool` 是同步方法（返回 `Map<String, dynamic>`），但 `Isolate.spawn` + `ReceivePort` 模式本质上是异步的。`_executeTool` 的签名 SHALL 改为 `Future<Map<String, dynamic>>`，工具循环（`lib/main` 的 `for` loop）SHALL 对每次调用加 `await`。现有的 `read_file`/`list_dir` 同步调用在 async 方法内仍然有效（旧核心 允许 async 方法中的同步操作）。
 
 **_toolDefs 重构**：现有 `_toolDefs` 是 `static const`，不可在运行时动态增删。`web_search` 的工具定义需要根据已配置的 provider 列表动态生成 description（列出当前可用的 provider 名称和能力）。改造方案：
 1. `_toolDefs` 改为 `late final` 实例字段（或 static `late final`）
@@ -352,7 +352,7 @@ web_fetch(url)
 
 **Decision**: 所有 `extern "C"` FFI 函数 MUST catch 所有异常并返回 JSON 错误对象。C++ 异常穿透 C 函数边界属于未定义行为，会导致进程 crash。
 
-**返回字符串的线程安全**：采用与现有 `g_last_tool_result`（`sidecar_api.cpp:12`）一致的 **static string** 模式。每个 `extern "C"` 函数用独立 `static std::string` 作为返回值缓冲区。当前 Dart 侧工具调用是串行的（`_executeTool` 的 `for` 循环），因此同一函数不会被两个线程并发调用。Dart 侧 `toDartString()` 在 FFI 返回后立即拷贝数据，static string 的生命周期足够。
+**返回字符串的线程安全**：采用与现有 `g_last_tool_result`（`sidecar_api.cpp:12`）一致的 **static string** 模式。每个 `extern "C"` 函数用独立 `static std::string` 作为返回值缓冲区。当前 业务进程侧工具调用是串行的（`_executeTool` 的 `for` 循环），因此同一函数不会被两个线程并发调用。业务进程侧 `toLegacyString()` 在 FFI 返回后立即拷贝数据，static string 的生命周期足够。
 
 ```cpp
 // 与现有 send_message/read_file/list_dir 一致的 static string 模式
@@ -374,12 +374,12 @@ SIDECAR_API const char* web_search(const char* request_json) {
 **注意**：不可使用 `new std::string(...)->c_str()` heap 分配模式——`c_str()` 返回内部 buffer 指针，无法从 `const char*` 反推 `std::string*` 所有权（SSO 下 offset 不可移植），导致无法正确释放。Static string 模式已在现有 `send_message`/`read_file`/`list_dir` 中验证可行。
 ```
 
-**JSON 转义**：`e.what()` 可能包含双引号、反斜杠、换行符等 JSON 特殊字符。err string 拼接前 SHALL 调用 `json_escape()`（现有 `tools.cpp:146-160` 已有实现，需提取到 `tools.h` 作为公共函数）。不转义会导致 Dart 侧 JSON 解析失败。
+**JSON 转义**：`e.what()` 可能包含双引号、反斜杠、换行符等 JSON 特殊字符。err string 拼接前 SHALL 调用 `json_escape()`（现有 `tools.cpp:146-160` 已有实现，需提取到 `tools.h` 作为公共函数）。不转义会导致 业务进程侧 JSON 解析失败。
 
 **Windows SEH 异常**：在 MSVC `/EHsc` 编译模式下，C++ `catch(...)` **不捕获** Windows SEH 异常（如 access violation 0xC0000005、stack overflow 0xC00000FD）。这些异常会穿透到 crash handler 并终止进程。缓解措施：
 1. 代码质量（null 检查、bounds check）是主要防线
 2. `crash_handler.cpp` 的 unhandled exception filter 会写 minidump 后终止
-3. Dart 侧 `ReceivePort` 应加 `.timeout(Duration(seconds: 120))` 防止 isolate 永久挂起
+3. 业务进程侧 `ReceivePort` 应加 `.timeout(Duration(seconds: 120))` 防止 isolate 永久挂起
 4. 如需完整 SEH 捕获，可改为 `/EHa` 编译选项（有性能开销），或在关键 FFI 边界加 `__try/__except` 守卫
 
 **每个 provider 线程内部也 SHALL catch 异常**，转换为 `ProviderResult{results={}, error={message, is_transient=false}}`，避免 `std::thread` 中未捕获异常导致 `std::terminate`。
@@ -422,7 +422,7 @@ Blocklist（在 socket callback 中检查 `sockaddr`）：
 | API key 存在于 sidecar.log | 日志未记录 auth headers；HTTP body 日志从 INFO 降级为 DEBUG；用户可设 ALIASAGENT_LOG_LEVEL=warn |
 | 多 provider 并发时 g_last_tool_result 线程不安全 | D3：每个 provider 独立缓冲区，不共享 g_last_tool_result |
 | 无 config hot-reload | 已记录为限制；桌面应用重启即可（符合现有行为） |
-| Provider 名称 magic string 分散多文件 | 写入设计文档提醒实施者保持同步；C++ name() 为单一来源，Dart 通过 getSearchProviders() 获取 |
+| Provider 名称 magic string 分散多文件 | 写入设计文档提醒实施者保持同步；C++ name() 为单一来源，旧核心 通过 getSearchProviders() 获取 |
 | SSRF via web_fetch | D7 + D10：CURLOPT_OPENSOCKETFUNCTION socket 层验证，覆盖 IPv4/IPv6/DNS rebinding/重定向/大小写 |
 | HTTP 429 被当作永久错误 | D6：Kimi 适配器专属重试逻辑；其他 provider 后续迭代 |
 | zip bomb / 无限 chunked response | D7：CURLOPT_WRITEFUNCTION 中增量检查累计大小，超 100KB 即中止传输 |

@@ -51,7 +51,7 @@
 ## Migration Plan
 
 - schema v13→v14：`sessions` `ADD COLUMN owner_member_id TEXT`（可空，无回填；既有行 NULL = 无群主）。
-- 任务序：DB 迁移 + 模型 → RPC（`group.update {ownerMemberId}`、list/chain 字段）→ `group_router.dart`（人格化提示词/解析/重试/降级/计量）→ 执行器接入（候选收窄 + mention 覆盖 + 定向豁免 + 移除级联）→ `routingDecisions` → web（设为群主/徽标/路由显示）→ 测试（红先）→ live → 文档。
+- 任务序：DB 迁移 + 模型 → RPC（`group.update {ownerMemberId}`、list/chain 字段）→ `group_router`（人格化提示词/解析/重试/降级/计量）→ 执行器接入（候选收窄 + mention 覆盖 + 定向豁免 + 移除级联）→ `routingDecisions` → web（设为群主/徽标/路由显示）→ 测试（红先）→ live → 文档。
 - 回退：取消群主（置 null）即回现状；列留存无害。
 - 验证分层：test/unit（迁移/指定取消/解析/重试/降级/移除级联）、test/integration（收窄/mention/定向豁免/降级/预算/群主自反应/串并行）、web vitest + e2e、live（真模型路由 + 截图）。
 

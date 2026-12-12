@@ -20,7 +20,7 @@ The C++ Sidecar DLL handles all API communication (HTTP, SSE parsing, JSON assem
 - `http-client-tests`: C++ unit tests for HTTP request construction (headers, body, input validation) — connection-layer testing (timeout, live HTTP) excluded per non-goal
 
 ### Removed Capabilities
-- ~~`json-assembly-tests`~~ — Removed. The C++ side receives pre-built `messages_json` from Dart and does not construct content block arrays. The SSE parser's tool_use/thinking JSON assembly is already covered by `sse-parser-tests`.
+- ~~`json-assembly-tests`~~ — Removed. The C++ side receives pre-built `messages_json` from 旧核心 and does not construct content block arrays. The SSE parser's tool_use/thinking JSON assembly is already covered by `sse-parser-tests`.
 
 ### Modified Capabilities
 <!-- None — pure test addition with prerequisite refactoring -->
@@ -33,5 +33,5 @@ The C++ Sidecar DLL handles all API communication (HTTP, SSE parsing, JSON assem
 - `sidecar/include/sidecar_api.h` — fix `list_dir` return format documentation
 - **No production code behavior changes** — `model_gateway.cpp` + `tools.cpp` 不变，测试通过独立线程 mock server 进行
 - **Test binary links** `model_gateway.cpp` + `tools.cpp` + `logger.cpp`（不链接 `sidecar_api.cpp`，避免 `__declspec(dllimport)` 冲突）
-- No Dart-side changes
+- No 旧核心-side changes
 - Adds Catch2 v3 as a C++ test dependency (CMake FetchContent, no runtime dep)

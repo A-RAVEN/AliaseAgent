@@ -1,13 +1,13 @@
 ## 1. 基础设施
 
 - [x] 1.1 创建目录结构：`test/smoke/` + `test/smoke/references/` + `test/smoke/output/`，`.gitignore` 中忽略 `output/`
-- [x] 1.2 创建 `test/smoke/utils.sh`：`check_deps()`（验证 flutter/dart/powershell/sqlite3 在 PATH）、`launch_app()`、`kill_app()`、`wait_for_window()`、`capture_screenshot()`（PowerShell CopyFromScreen）、`verify_logs()`、`verify_db()`
+- [x] 1.2 创建 `test/smoke/utils.sh`：`check_deps()`（验证 旧界面框架/旧核心/powershell/sqlite3 在 PATH）、`launch_app()`、`kill_app()`、`wait_for_window()`、`capture_screenshot()`（PowerShell CopyFromScreen）、`verify_logs()`、`verify_db()`
 
 ## 2. 验证步骤脚本
 
-- [x] 2.1 创建 `test/smoke/01_build.sh`：调用 `flutter build windows --debug`
-- [x] 2.2 创建 `test/smoke/02_analyze.sh`：调用 `dart analyze lib/`
-- [x] 2.3 创建 `test/smoke/03_checkpoints.sh`：遍历 `test/checkpoint_*_verify.dart` 逐个 `dart run`
+- [x] 2.1 创建 `test/smoke/01_build.sh`：调用 原版命令（见迁移前记录）
+- [x] 2.2 创建 `test/smoke/02_analyze.sh`：调用 原版命令（见迁移前记录）
+- [x] 2.3 创建 `test/smoke/03_checkpoints.sh`：遍历 `test/checkpoint_*_verify` 逐个 原版命令（见迁移前记录）
 - [x] 2.4 创建 `test/smoke/04_launch_and_verify.sh`：启动 app → 等待窗口 → 截图 → 检查日志 → 检查 DB → kill
 
 ## 3. 统一入口
@@ -28,7 +28,7 @@
 | A | 一键运行 | `bash test/smoke/run_all.sh` 完整执行所有步骤 |
 | B | 编译验证有效 | 代码有编译错误时 step 1 报告失败 |
 | C | 分析验证有效 | 代码有 warning 时 step 2 报告失败 |
-| D | 检查点有效 | 所有 checkpoint_X_verify.dart 通过 |
+| D | 检查点有效 | 所有 checkpoint_X_verify 通过 |
 | E | 截图可用 | `capture_screenshot empty_state` 产出非零 PNG |
 | F | 日志检查有效 | sidecar.log 有 ERROR 时 step 4 报告失败 |
 | G | DB 检查有效 | DB 缺失表时 step 4 报告失败 |

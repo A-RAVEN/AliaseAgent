@@ -2,7 +2,7 @@
 
 ## Why
 
-模型在一轮里经常连续发出多个互不依赖的只读调用（例如同时发 3 个 `grep_file` 找不同符号、或同时抓两个网页），而当前工具循环是逐个串行：`lib/services/agent.dart` 的 `for (final tc in turnToolCalls) { … await _executeTool(tc); … }`，总等待等于每个调用耗时之和。`grep_file` 每路要派生一个 ripgrep 子进程扫描工作区（`sidecar/src/tools.cpp` 的 grep_file 实现路径），`web_fetch` 每路要派生一个 Python 抓取子进程再走完整网络往返（`sidecar/src/web_fetch.cpp` 的 `run_crawl4ai_subprocess`）——串行时这些子进程与网络等待完全不重叠。上下文句柄化（`add-context-handles`，2026-11-01 归档）已经把 sidecar 的执行状态改成"每上下文一份、返回槽 thread_local、序号原子自增"，并发安全的前提大部分建好（对抗验证实测出 `web_fetch` 的 Python 探测静态量与 `web_search` 的进程级串行锁两处现状缺口，由本 change 一并修复/披露）。本 change 兑现它的收益，是 `Docs/RoadMap.md` 阶段 6（效率优化）。
+模型在一轮里经常连续发出多个互不依赖的只读调用（例如同时发 3 个 `grep_file` 找不同符号、或同时抓两个网页），而当前工具循环是逐个串行：`lib/services/agent` 的 `for (final tc in turnToolCalls) { … await _executeTool(tc); … }`，总等待等于每个调用耗时之和。`grep_file` 每路要派生一个 ripgrep 子进程扫描工作区（`sidecar/src/tools.cpp` 的 grep_file 实现路径），`web_fetch` 每路要派生一个 Python 抓取子进程再走完整网络往返（`sidecar/src/web_fetch.cpp` 的 `run_crawl4ai_subprocess`）——串行时这些子进程与网络等待完全不重叠。上下文句柄化（`add-context-handles`，2026-11-01 归档）已经把 sidecar 的执行状态改成"每上下文一份、返回槽 thread_local、序号原子自增"，并发安全的前提大部分建好（对抗验证实测出 `web_fetch` 的 Python 探测静态量与 `web_search` 的进程级串行锁两处现状缺口，由本 change 一并修复/披露）。本 change 兑现它的收益，是 `Docs/RoadMap.md` 阶段 6（效率优化）。
 
 ## What Changes
 
@@ -27,8 +27,8 @@
 
 ## Impact
 
-- **Dart 产品代码**：`lib/services/agent.dart`（工具循环分组与并发执行）、`lib/services/sidecar_bridge.dart`（`ISidecar` 接口新增"把指定工具调用派到 worker isolate 执行"的通用入口；`_webWorkerMain` 的 worker 分派扩展到六个同步只读工具）、`lib/models/app_config.dart`（新增配置项 `tool.parallel_max`，默认 0）。
-- **测试替身**：`test/integration/helpers/fake_sidecar.dart` 实现新接口入口，并对**所有**工具入口记录开始/结束时刻与所经入口（同步或 worker），供时序与入口断言。
+- **旧核心 产品代码**：`lib/services/agent`（工具循环分组与并发执行）、`lib/services/sidecar_bridge`（`ISidecar` 接口新增"把指定工具调用派到 worker isolate 执行"的通用入口；`_webWorkerMain` 的 worker 分派扩展到六个同步只读工具）、`lib/models/app_config`（新增配置项 `tool.parallel_max`，默认 0）。
+- **测试替身**：`test/integration/helpers/fake_sidecar` 实现新接口入口，并对**所有**工具入口记录开始/结束时刻与所经入口（同步或 worker），供时序与入口断言。
 - **C++ sidecar**：`sidecar/src/web_fetch.cpp` 的 Python 探测静态量最小修复（D9）；其余导出与实现不变；`sidecar/test` 新增多线程并发调用用例（同上下文并发读、web_fetch 并发首探测）。既有 Catch2 用例（`context_ownership_test.cpp` / `context_test.cpp` / `spill_write_test.cpp`）已覆盖结果槽与 spill 序号的并发正确性，本 change 沿用并补缺口面。
 - **测试**：`test/unit`（分组纯函数、配置项解析）、`test/integration`（FakeSidecar 时序与按序交付、真 DLL 并发）、`sidecar/test`（并发压力）、`integration_test` live（真实模型链路端到端正确性）、`test/smoke`（收尾第 5 层）。
 - **文档**：`Docs/user-guide/tools-file.md` 与 `tools-web.md` 补"一轮内多个只读工具会并行执行、结果仍按发出顺序返回"，并如实写明 `web_search` 在 sidecar 现有实现里被进程级锁串行（并行收益当前只在 `web_fetch` 侧兑现）；`Docs/user-guide/configuration.md` 配置键表新增 `tool.parallel_max`；`Docs/known-bugs.md` 记一条 `web_search` 串行的既有缺陷。均与代码文案在同一 change 内同步。

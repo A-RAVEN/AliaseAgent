@@ -10,7 +10,7 @@
 
 ## 4.2 同一核心进程升任及卸任
 
-在加载最终 Dart 改动后的核心进程中重新验证。先由网关群主派工，只选中 Codex。Codex 作为普通成员再读文件，公开交付 `GWF1207`。在该核心进程仍运行时显式升任 Codex，留空发言人触发分工。群主路由选中两名网关成员，各自完成 `read_file`，公开交付 `# AliasAgent` 和 `CXF1207`。[网关路由](4.2-GWF1207-gateway-routing.png) · [Codex 成员交付](4.2-GWF1207-gateway-codex-result.png) · [升任](4.2-promoted.png) · [Codex 群主路由](4.2-warm-codex-routing.png) · [两位网关的工具及交付](4.2-warm-worker-public-results.png)
+在加载最终 旧核心 改动后的核心进程中重新验证。先由网关群主派工，只选中 Codex。Codex 作为普通成员再读文件，公开交付 `GWF1207`。在该核心进程仍运行时显式升任 Codex，留空发言人触发分工。群主路由选中两名网关成员，各自完成 `read_file`，公开交付 `# AliasAgent` 和 `CXF1207`。[网关路由](4.2-GWF1207-gateway-routing.png) · [Codex 成员交付](4.2-GWF1207-gateway-codex-result.png) · [升任](4.2-promoted.png) · [Codex 群主路由](4.2-warm-codex-routing.png) · [两位网关的工具及交付](4.2-warm-worker-public-results.png)
 
 卸任后公开页显示「群主：未设置」。点选同一 Codex 成员，发起普通轮，界面无群主路由，该成员的 `read_file` 成功，公开回复标题与 `REF1207`。同一线程指纹 `9e1f257179b0` 在网关派工、Codex 任群主及卸任后的投递序号依次为 `140 → 150 → 153`。GUI 观察到卸任后的选人行为和正常成员工具可用性。旧群主调用的服务端授权断言由隔离集成测试覆盖。[卸任](4.2-demoted.png) · [普通轮工具和交付](4.2-demoted-result.png)
 

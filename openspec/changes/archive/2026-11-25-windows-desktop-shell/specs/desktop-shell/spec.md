@@ -2,9 +2,9 @@
 
 ### Requirement: 双击启动一次得到界面窗口
 
-系统 SHALL 提供一个 Windows 桌面壳可执行文件：双击即完成「解析仓库根与端口 → 预检 → 启动 Dart 无头核心子进程 → 等待就绪 → 打开窗口」整条链路，无需用户先开终端、先起核心或先开浏览器。窗口 SHALL 是壳自己的独立窗口（内嵌 WebView2 渲染核心 serve 的 web 客户端），MUST NOT 拉起外部浏览器进程，MUST NOT 出现地址栏或浏览器标签页。子进程的工作目录 SHALL 是仓库根（sidecar 以裸名字加载的前提），MUST NOT 依赖用户当前所在目录。
+系统 SHALL 提供一个 Windows 桌面壳可执行文件：双击即完成「解析仓库根与端口 → 预检 → 启动 旧核心 无头核心子进程 → 等待就绪 → 打开窗口」整条链路，无需用户先开终端、先起核心或先开浏览器。窗口 SHALL 是壳自己的独立窗口（内嵌 WebView2 渲染核心 serve 的 web 客户端），MUST NOT 拉起外部浏览器进程，MUST NOT 出现地址栏或浏览器标签页。子进程的工作目录 SHALL 是仓库根（sidecar 以裸名字加载的前提），MUST NOT 依赖用户当前所在目录。
 
-预检 SHALL 在启动核心之前完成并在失败时给出可操作原因、MUST NOT 带着已知缺失继续启动：web 客户端构建产物（`web/dist/index.html`）不存在、运行期 `dart` 不可解析、仓库根不可定位——三类都必须点名缺什么、怎么补。
+预检 SHALL 在启动核心之前完成并在失败时给出可操作原因、MUST NOT 带着已知缺失继续启动：web 客户端构建产物（`web/dist/index.html`）不存在、运行期 `旧核心` 不可解析、仓库根不可定位——三类都必须点名缺什么、怎么补。
 
 **启动失败的资源回收**：任一启动步骤失败（含 WebView2 初始化失败：运行时缺失、用户数据目录不可写等）SHALL 先停止已启动的核心、释放单实例锁，再给出可归因提示并以非零码退出。MUST NOT 留下一个占着固定端口、没有窗口的孤儿核心——那会让下一次启动显示「已有核心在运行」，把一个可修的环境问题伪装成壳坏了。
 
@@ -18,10 +18,10 @@
 - **WHEN** `web/dist/index.html` 不存在，用户双击壳
 - **THEN** 壳显示可操作提示（先构建 web 产物：`cd web && npm install && npm run build`）并以非零码退出，MUST NOT 弹出一个只会显示 503 文本的窗口
 
-#### Scenario: 找不到 dart 时点名原因
+#### Scenario: 找不到 旧核心 时点名原因
 
-- **WHEN** 环境变量 `ALIASAGENT_DART` 未设、PATH 上也没有可用的 `dart`（`.exe` 或 `.bat` / `.cmd`）
-- **THEN** 壳的提示点名「找不到 dart」并给出三种补法（装 Flutter SDK / 放进 PATH / 用 `ALIASAGENT_DART` 指定），以非零码退出
+- **WHEN** 环境变量 `ALIASAGENT_Legacy` 未设、PATH 上也没有可用的 `旧核心`（`.exe` 或 `.bat` / `.cmd`）
+- **THEN** 壳的提示点名「找不到 旧核心」并给出三种补法（装 旧界面 SDK / 放进 PATH / 用 `ALIASAGENT_Legacy` 指定），以非零码退出
 
 #### Scenario: WebView2 初始化失败不留孤儿核心
 

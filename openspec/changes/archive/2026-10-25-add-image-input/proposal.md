@@ -38,8 +38,8 @@
 ## Impact
 
 - **C++ sidecar**：`sidecar/src/tools.cpp`（`read_image` 与图片头解析）、新增剪贴板与 PNG 落盘实现、`sidecar/include/sidecar_api.h`（两个新导出）、`sidecar/CMakeLists.txt`（新增源文件与第三方单头文件）、`sidecar/test/`（新用例）。
-- **Dart**：`lib/main.dart`（工具定义、`_executeTool`、`_buildApiMessages`、工具结果拼装）、`lib/models/message.dart`、`lib/services/database_service.dart`（v7）、`lib/services/sidecar_bridge.dart`（两个新绑定）、`lib/models/agent_type_config.dart`（`input_modalities`）、`lib/ui/input_bar.dart`、`lib/ui/message_bubble.dart`、`lib/ui/tool_call_card.dart`、`lib/services/context_estimator.dart`、`lib/models/context_breakdown.dart`、`lib/services/compaction/*`（摘要里的省略说明）。
+- **旧核心**：`lib/main`（工具定义、`_executeTool`、`_buildApiMessages`、工具结果拼装）、`lib/models/message`、`lib/services/database_service`（v7）、`lib/services/sidecar_bridge`（两个新绑定）、`lib/models/agent_type_config`（`input_modalities`）、`lib/ui/input_bar`、`lib/ui/message_bubble`、`lib/ui/tool_call_card`、`lib/services/context_estimator`、`lib/models/context_breakdown`、`lib/services/compaction/*`（摘要里的省略说明）。
 - **数据库**：`messages.attachments TEXT`（JSON 数组，元素只有 `{"path": "..."}`）；迁移只做 `ALTER TABLE ADD COLUMN`，不动既有数据。
 - **第三方**：需要 vendor 两个单头文件（`stb_image.h`、`stb_image_write.h`）用于「剪贴板原始位图 → PNG」与「读尺寸/自测解码」，与既有做法一致（`sidecar/third_party/json` 同样是 vendored 单头文件）。
-- **不改变**：`write_file` / `edit_file` / 搜索 / 浏览器 / 压缩树结构；不使用 Files API、不实现图片缩放、不引入新的 Dart 包依赖。
+- **不改变**：`write_file` / `edit_file` / 搜索 / 浏览器 / 压缩树结构；不使用 Files API、不实现图片缩放、不引入新的 旧核心 包依赖。
 - **已知限制（要写进用户文档）**：只记录路径 ⇒ 源文件被改名、移动、覆盖或删除后，历史回放会缺图或送出改过的图；删除会话不会删除 `attachments/` 目录下的文件。

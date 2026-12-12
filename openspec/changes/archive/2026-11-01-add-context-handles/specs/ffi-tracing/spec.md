@@ -1,10 +1,10 @@
 ## MODIFIED Requirements
 
 ### Requirement: FFI call ring buffer
-Each context's model gateway SHALL maintain a fixed-size ring buffer of the last 256 C-to-Dart callback invocations belonging to that context, recording callback type, parameter size, and timestamp. Contexts SHALL NOT write into one another's ring buffer.
+Each context's model gateway SHALL maintain a fixed-size ring buffer of the last 256 C-to-旧核心 callback invocations belonging to that context, recording callback type, parameter size, and timestamp. Contexts SHALL NOT write into one another's ring buffer.
 
 #### Scenario: Ring buffer records callback invocations
-- **WHEN** each C-to-Dart callback is invoked via `dispatch_events()` for a request on a context
+- **WHEN** each C-to-旧核心 callback is invoked via `dispatch_events()` for a request on a context
 - **THEN** an entry is pushed into that context's gateway ring buffer containing: callback type (`chunk`/`tool_call`/`thinking`/`done`), payload byte size, and monotonic timestamp
 
 #### Scenario: Ring buffer wraps at capacity

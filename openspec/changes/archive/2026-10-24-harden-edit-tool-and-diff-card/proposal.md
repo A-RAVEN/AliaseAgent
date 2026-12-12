@@ -34,7 +34,7 @@
 ## Impact
 
 - **C++ sidecar**：`sidecar/src/tools.cpp`（两个写入点、观测表、版本比对、`hunks` 结果、两个错误）；`sidecar/src/tools.h` 增加测试用清空入口；`sidecar/src/sidecar_api.cpp` 无需改签名（入参出参都是 JSON）。测试落 `sidecar/test/tool_execution_test.cpp`。
-- **Dart**：`lib/models/tool_call_activity.dart`（新增可空 `hunks`，序列化向后兼容）、`lib/main.dart`（`edit_file` 结果解析出 `hunks` 与行号文本；sidecar 的错误文本原样透传，不改写）、`lib/ui/tool_call_card.dart`（展开态的 diff 区块与标题行）、`lib/services/context_estimator.dart`（估算时排除 `hunks`）。测试落 `test/unit`、`test/widget`、`test/integration`。
+- **旧核心**：`lib/models/tool_call_activity`（新增可空 `hunks`，序列化向后兼容）、`lib/main`（`edit_file` 结果解析出 `hunks` 与行号文本；sidecar 的错误文本原样透传，不改写）、`lib/ui/tool_call_card`（展开态的 diff 区块与标题行）、`lib/services/context_estimator`（估算时排除 `hunks`）。测试落 `test/unit`、`test/widget`、`test/integration`。
 - **持久化**：`hunks` 随工具活动一起存进消息的 `toolCallsJson`；老会话没有该字段必须照常显示。
 - **文档**：`Docs/user-guide/tools-file.md`。
-- **不改**：`write_file` 不出 diff 卡片（用户在本次对话中决定，2026-10-18）；不加按文件加锁（工具是串行 await 执行的，见 `lib/main.dart` 的工具执行循环）；不做准备阶段的体积进度显示（Anthropic 的 tool_use 参数一次性到齐，没有半截参数可显示）。
+- **不改**：`write_file` 不出 diff 卡片（用户在本次对话中决定，2026-10-18）；不加按文件加锁（工具是串行 await 执行的，见 `lib/main` 的工具执行循环）；不做准备阶段的体积进度显示（Anthropic 的 tool_use 参数一次性到齐，没有半截参数可显示）。

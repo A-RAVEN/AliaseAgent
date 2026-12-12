@@ -2,7 +2,7 @@
 
 ### Requirement: 无头核心进程独立启动并回显访问地址
 
-系统 SHALL 提供Rust 宿主及独立业务进程组成的无头入口，通过原生接口加载 C++ sidecar。核心 SHALL 仅绑定回环地址。
+系统 SHALL 提供 Rust 宿主及独立业务进程组成的无头入口，通过原生接口加载 C++ sidecar。核心 SHALL 仅绑定回环地址。
 
 监听端口 SHALL 按以下优先级决定：显式 `--port <n>` > 配置项 `core.port` > 环境的具名默认端口（日常出厂 16705、开发使用独立固定默认值，均登记在用户文档）。`--port 0` SHALL 保留「交回 OS 分配」的调试与测试形态。端口值 MUST NOT 以裸数字出现在代码里，SHALL 来自配置项默认值或具名常量。合法范围 SHALL 是 1–65535（TCP 端口域）。`<1024` 的低端口 MUST NOT 被描述成「需要管理员权限」——Windows 上没有 Unix 式特权端口（对抗审查实测非提权绑定 80 与 1023 均成功），它只是容易与系统服务相撞，文档 SHALL 写「不推荐」而不是「需要提权」。配置项 `core.port` 缺席、不是整数或越界时 SHALL 回落默认常量并留一行日志（回落可见，不静默），MUST NOT 因此拒绝启动；`--port` 是显式输入，非法时 SHALL 报错退出（不猜用户意图）。
 
@@ -147,10 +147,10 @@
 
 ## REMOVED Requirements
 
-### Requirement: 核心业务层与 Flutter foundation 解耦且行为不变
+### Requirement: 核心业务层脱离旧界面依赖
 **Reason**: 旧引擎已移除。
 **Migration**: Rust 核心兼容性以独立协议与历史数据为准。
 
-### Requirement: 与 Flutter 界面并行共存
+### Requirement: 新旧桌面客户端过渡期并存
 **Reason**: 旧 UI 不再维护。
 **Migration**: 按同根互斥约定运行，回退仅使用外部历史完整包。

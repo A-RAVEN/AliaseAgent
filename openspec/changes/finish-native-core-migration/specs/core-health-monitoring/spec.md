@@ -86,5 +86,5 @@
 ## REMOVED Requirements
 
 ### Requirement: VM service 带外诊断通道
-**Reason**: 原生业务进程没有 Dart VM。
+**Reason**: 原生业务进程没有 旧虚拟机。
 **Migration**: 既有 vm_service 键不再开启端口，按进程归属采集原生转储、心跳和壳侧证据。

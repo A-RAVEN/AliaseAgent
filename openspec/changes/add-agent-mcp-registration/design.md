@@ -1,6 +1,6 @@
 ## Context
 
-`add-mcp-client`（2026-11-29 归档）已交付：`McpManager.applyConfig` 按服务器差量原地重连（逐字段相同保留、改动/新增关旧连新、删除关闭移除）；`config.save` 等写盘成功后已触发它；装配每轮现读 `McpManager.toolDefinitions`（`agent.dart`），发现完成的下一轮请求即带新工具；`refreshTools(server)` 已存在；`fake_mcp_server.dart` 测试夹具与 unit/integration/live 测试层齐全。缺口：`config.save` RPC 只接受 `providers`，`mcp` 块只能手编；agent 没有任何 MCP 管理工具。
+`add-mcp-client`（2026-11-29 归档）已交付：`McpManager.applyConfig` 按服务器差量原地重连（逐字段相同保留、改动/新增关旧连新、删除关闭移除）；`config.save` 等写盘成功后已触发它；装配每轮现读 `McpManager.toolDefinitions`（`agent`），发现完成的下一轮请求即带新工具；`refreshTools(server)` 已存在；`fake_mcp_server` 测试夹具与 unit/integration/live 测试层齐全。缺口：`config.save` RPC 只接受 `providers`，`mcp` 块只能手编；agent 没有任何 MCP 管理工具。
 
 **信任定性**：stdio MCP server = 本地起进程，agent 自助注册等价于 agent 执行本地命令——`run_command` 本就全权限，产品立场零审批（`CLAUDE.md`、台账 #24/#25），**不引入新的信任类别**，不加审批/确认分支。
 
@@ -26,7 +26,7 @@
 
 **D3：工具面三个，进基础清单。** `mcp_register` / `mcp_unregister` / `mcp_list`（薄适配 `McpManager.statuses`）。进 `ToolCatalog` 与 `kBaseToolNames`（与 `run_command` 同一全权限立场；模板可用工具子集排除）。描述含告知段：会**修改持久应用配置**、stdio 服务器以本机用户权限起进程、无沙箱无审批不可撤销。子 agent 继承（不加排除——子 agent 注册与父注册同权，与 run_command 一致）。
 
-**D4：即时生效 = 下一次装配。** 发现完成后，`agent.dart` 每轮现读工具定义，下一次模型请求即带新 `mcp__*` 工具；当前在途请求不变（工具定义在请求里，收不回——如实写进工具描述）。同名注册 = 更新：走既有差量（关旧连新），不发明第二套更新语义。注销后下一轮消失（既有「删除服务器后工具消失」场景已覆盖该行为）。
+**D4：即时生效 = 下一次装配。** 发现完成后，`agent` 每轮现读工具定义，下一次模型请求即带新 `mcp__*` 工具；当前在途请求不变（工具定义在请求里，收不回——如实写进工具描述）。同名注册 = 更新：走既有差量（关旧连新），不发明第二套更新语义。注销后下一轮消失（既有「删除服务器后工具消失」场景已覆盖该行为）。
 
 **D5：RPC 面 `mcp.register` / `mcp.unregister`。** 进 `kCoreRpcMethodNames` 与 `_registerMethods`（漏注册抛错），用户文档 RPC 表各加一行；参数与工具一致，结果同一实现。`mcp.status` 不变。
 

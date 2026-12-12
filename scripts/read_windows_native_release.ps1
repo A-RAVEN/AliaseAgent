@@ -30,7 +30,6 @@ $report = [ordered]@{
 }
 $manifestPaths = @{}
 $moduleHashes = @{}
-$retiredRuntime = '^(dart(vm|aotruntime)?\.(exe|dll)|flutter(_windows)?\.dll|.*\.(dart|dill|snapshot|aot))$'
 function Read-ReleaseProcess([object]$ProcessInfo, [string]$Role) {
     $processId = [int]$ProcessInfo.ProcessId
     $item = [ordered]@{
@@ -43,8 +42,12 @@ function Read-ReleaseProcess([object]$ProcessInfo, [string]$Role) {
         modules = @()
     }
     $processes.Add($item)
-    if ($ProcessInfo.Name -match $retiredRuntime) { $issues.Add("Unexpected retired runtime process $processId") }
-    if ($Role -eq 'child') { return }
+    if ($Role -eq 'child') {
+        if ($ProcessInfo.Name -notin 'conhost.exe','msedgewebview2.exe','WerFault.exe') {
+            $issues.Add("Unexpected child during isolated release inventory: $processId")
+        }
+        return
+    }
     $exe = $ProcessInfo.ExecutablePath
     if (!$manifestPaths.ContainsKey($exe)) { throw "Missing program entry for $Role" }
     $item.sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
@@ -56,7 +59,6 @@ function Read-ReleaseProcess([object]$ProcessInfo, [string]$Role) {
             $file = $module.FileName
             $origin = 'external'
             $hash = $null
-            if ($module.ModuleName -match $retiredRuntime) { $issues.Add("Unexpected retired runtime module on $Role") }
             if ($file.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) {
                 $origin = 'release'
                 if (!$moduleHashes.ContainsKey($file)) {
@@ -66,6 +68,9 @@ function Read-ReleaseProcess([object]$ProcessInfo, [string]$Role) {
                 if ($manifestPaths[$file] -ne $hash) { $issues.Add("Unverified module on $Role - $file") }
             } elseif ($file.StartsWith("$env:SystemRoot\", [StringComparison]::OrdinalIgnoreCase)) {
                 $origin = 'windows'
+            }
+            if ($origin -eq 'external' -and $module.ModuleName -notin 'AudioDevProps2.dll','EmbeddedBrowserWebView.dll') {
+                $issues.Add("Unrecognized external module on $Role - $file")
             }
             if ($origin -ne 'release' -and $module.ModuleName -match '^(sidecar|libcurl|zlib1|WebView2Loader)\.dll$') {
                 $issues.Add("Release dependency loaded from outside the program directory on $Role - $file")

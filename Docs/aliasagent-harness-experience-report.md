@@ -12,7 +12,7 @@
 | 长输出回读 | 中文长输出可以落盘并正确回读。读取偏移为 `3001` 时切中了 UTF-8 字符，工具报错。改到 `3000` 后读取成功。 | 提供可直接续读的 `next_offset`，或在切点错误里附上合法偏移。 |
 | 工作目录 | AliasAgent 的 `run_command` 会明确拒绝工作区外的 `workdir`。当前会话里的 Codex 原生命令工具可以读取另一个目录。 | 在工具选择和调用记录里显示执行后端和实际工作目录，方便解释行为差异。 |
 
-[搜索实现](../sidecar/src/tools.cpp) · [MCP 工具桥](../lib/services/external/mcp_server.dart) · [命令结果](../sidecar/src/command_tool.cpp) · [输出回读](../sidecar/src/spill.cpp)
+[搜索实现](../sidecar/src/tools.cpp) · [MCP 工具桥](../lib/services/external/mcp_server) · [命令结果](../sidecar/src/command_tool.cpp) · [输出回读](../sidecar/src/spill.cpp)
 
 ## 会话与调度
 
@@ -22,13 +22,13 @@
 
 增加一个中断场景的验收：Codex 已收到消息，但 AliasAgent 还未提交投递水位，此时重试。检查重复投递是否会让模型把旧指令当成新任务。
 
-[线程恢复](../lib/services/external/thread_lifecycle.dart) · [消息投递](../lib/services/external/external_delivery.dart)
+[线程恢复](../lib/services/external/thread_lifecycle) · [消息投递](../lib/services/external/external_delivery)
 
 ### 群聊交卷
 
 模型漏调 `group_react` 或 `group_route` 后，当前循环会持续开启新 turn，直到合法交卷或用户取消。建议展示已重试次数和耗时，并提供跳过当前成员的操作，保留「未交卷」状态供排查。
 
-[交卷循环](../lib/services/external/reaction_loop.dart)
+[交卷循环](../lib/services/external/reaction_loop)
 
 ### 后台命令
 

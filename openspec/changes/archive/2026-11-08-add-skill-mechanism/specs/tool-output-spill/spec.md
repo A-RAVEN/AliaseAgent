@@ -54,7 +54,7 @@
 
 ### Requirement: 按长度决定内联全文还是只给头尾预览
 
-交付规则 SHALL 只用一个数字 `preview_chars`（默认 1000，配置项 `spill.preview_chars`；由 Dart 读配置后随请求传入，C++ 侧缺省兜底常量 `spill::kDefaultPreviewChars = 1000`——随形状实现提升到 `spill.h`，三个工具共读这一份），对 `run_command` 的每条流、`web_fetch` 的正文与 `load_skill` 的文件内容判定如下：
+交付规则 SHALL 只用一个数字 `preview_chars`（默认 1000，配置项 `spill.preview_chars`；由 旧核心 读配置后随请求传入，C++ 侧缺省兜底常量 `spill::kDefaultPreviewChars = 1000`——随形状实现提升到 `spill.h`，三个工具共读这一份），对 `run_command` 的每条流、`web_fetch` 的正文与 `load_skill` 的文件内容判定如下：
 
 - 全文长度 ≤ `preview_chars × 2` ⇒ SHALL 内联**全文**，且 SHALL NOT 出现"省略"字样（否则省略量会是 0 或负数）；
 - 全文长度 > `preview_chars × 2` ⇒ SHALL 只内联**头部前 `preview_chars` 个字符**与**尾部后 `preview_chars` 个字符**，两者 SHALL NOT 重叠，中间段 SHALL 被省略并计入省略量。
@@ -71,7 +71,7 @@
 
 #### Scenario: web_fetch 长正文头尾各留 preview_chars 字符
 - **WHEN** `web_fetch` 抓回一段长度超过 `preview_chars × 2` 的正文
-- **THEN** 模型可见正文 SHALL 含头 `preview_chars` 与尾 `preview_chars` 两段、SHALL NOT 含中间段，并 SHALL 给出引用与省略字节数；模型可见正文 SHALL NOT 再受任何独立的固定字符数硬切（旧的 Dart 侧 2000 硬切废除）
+- **THEN** 模型可见正文 SHALL 含头 `preview_chars` 与尾 `preview_chars` 两段、SHALL NOT 含中间段，并 SHALL 给出引用与省略字节数；模型可见正文 SHALL NOT 再受任何独立的固定字符数硬切（旧的 业务进程侧 2000 硬切废除）
 
 #### Scenario: load_skill 长正文同样只给头尾
 - **WHEN** 某技能正文长度超过 `preview_chars × 2`

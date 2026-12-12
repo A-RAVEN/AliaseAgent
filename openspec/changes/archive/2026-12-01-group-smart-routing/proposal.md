@@ -29,7 +29,7 @@
 
 ## Impact
 
-- **代码**：`lib/services/database_service.dart`（v14 迁移）、`lib/models/session.dart` + `session_repository.dart`（`ownerMemberId`）、`lib/core/headless_core.dart`（`group.update {ownerMemberId}`、`group.list`/`group.chain` 字段）、`lib/services/group_service.dart`（触发点接路由、候选收窄、mention 覆盖、群主移除级联）、新增 `lib/services/group_router.dart`（群主路由调用：人格化提示词、解析、重试、降级、计量）。
+- **代码**：`lib/services/database_service`（v14 迁移）、`lib/models/session` + `session_repository`（`ownerMemberId`）、`lib/core/headless_core`（`group.update {ownerMemberId}`、`group.list`/`group.chain` 字段）、`lib/services/group_service`（触发点接路由、候选收窄、mention 覆盖、群主移除级联）、新增 `lib/services/group_router`（群主路由调用：人格化提示词、解析、重试、降级、计量）。
 - **测试**：`test/unit`（迁移/指定与取消/解析/重试/降级/移除级联）、`test/integration`（路由收窄、mention 覆盖、定向豁免、fallback、预算口径、群主自反应、串并行两态）、web vitest + e2e（设为群主、徽标、路由显示）、`integration_test` live（真模型路由 + 截图）。
 - **文档**：`Docs/user-guide/group-chat.md`。
 - **不动**：成员自决 PASS、并行/串行执行器机制、quiescent、预算机制、失败隔离、`group.send` 永不 busy、单执行器。

@@ -138,7 +138,7 @@ pub(super) fn read(core: &Core, p: &Value) -> RpcResult {
         "md" | "markdown" => "markdown",
         "html" | "htm" => "html",
         "txt" | "log" | "csv" | "tsv" | "" => "text",
-        "dart" | "ts" | "js" | "jsx" | "tsx" | "json" | "css" | "py" | "rs" | "go" | "c" | "cc"
+        "ts" | "js" | "jsx" | "tsx" | "json" | "css" | "py" | "rs" | "go" | "c" | "cc"
         | "h" | "cpp" | "cs" | "java" | "kt" | "sh" | "ps1" | "bat" | "yaml" | "yml" | "toml"
         | "xml" | "ini" | "sql" | "vue" => "code",
         _ => return Err(RpcError::invalid("暂不支持预览此文件类型")),

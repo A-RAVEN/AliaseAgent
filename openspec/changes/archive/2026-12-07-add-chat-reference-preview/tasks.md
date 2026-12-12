@@ -25,4 +25,4 @@
 
 ## 验证记录
 
-前端 Vitest 316 项、相关 Dart 测试 74 项、桌面壳测试 154 项通过。`node web/e2e/reference_files.mjs` 在真实核心上验证第 1800 行定位、宽屏并排、窄屏覆盖、缺失文件反馈和草稿保留。Windows 开发版的网关与 Codex 会话见[开发版截图与验收记录](acceptance.md)，脚本隔离对照见 [HTML 验收](evidence/html-acceptance.md)。
+前端 Vitest 316 项、相关 旧核心 测试 74 项、桌面壳测试 154 项通过。`node web/e2e/reference_files.mjs` 在真实核心上验证第 1800 行定位、宽屏并排、窄屏覆盖、缺失文件反馈和草稿保留。Windows 开发版的网关与 Codex 会话见[开发版截图与验收记录](acceptance.md)，脚本隔离对照见 [HTML 验收](evidence/html-acceptance.md)。

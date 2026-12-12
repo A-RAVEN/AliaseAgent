@@ -2,15 +2,15 @@
 
 路线 C 已落聊天主循环。核心 RPC 面现仅 `core.ping/session.list/message.query/agent.send/agent.cancel`。**对抗审查核实的关键现状（产生状态的代码已追，本 change 必须正视）**：
 
-1. **运行中核心无配置进程内同步**：`buildHeadlessCore` 里 `final providers = ProviderResolver(config)`（ProviderResolver 构造取 `Map.unmodifiable(config.providers)` 快照），`providerResolver: () => providers` 闭包捕获同一 final 局部量；`HeadlessCore.config` final。config.save/provider.probe/template.save 只写盘，运行中核心读不到新 provider/目录。Flutter 对应动作是 `main.dart._applyProviderConfig`（重建 ProviderResolver + `_templateController.replaceConfig` + 重注册模板）——**无头组合根没有等价物，必须移植**。
-2. **启动门挡死真首启**：`HeadlessCoreRunner.start` 对 `ConfigStatus.notFound` 抛 HeadlessCoreStartupException（「先运行一次 Flutter 应用完成首启配置」），bin 入口 exitCode=1。配置文件不存在时核心不起、web 打不开。要 web 独立首启，须允许空配置启动并 serve 向导。
+1. **运行中核心无配置进程内同步**：`buildHeadlessCore` 里 `final providers = ProviderResolver(config)`（ProviderResolver 构造取 `Map.unmodifiable(config.providers)` 快照），`providerResolver: () => providers` 闭包捕获同一 final 局部量；`HeadlessCore.config` final。config.save/provider.probe/template.save 只写盘，运行中核心读不到新 provider/目录。旧界面框架 对应动作是 `main._applyProviderConfig`（重建 ProviderResolver + `_templateController.replaceConfig` + 重注册模板）——**无头组合根没有等价物，必须移植**。
+2. **启动门挡死真首启**：`HeadlessCoreRunner.start` 对 `ConfigStatus.notFound` 抛 HeadlessCoreStartupException（「先运行一次 旧界面框架 应用完成首启配置」），bin 入口 exitCode=1。配置文件不存在时核心不起、web 打不开。要 web 独立首启，须允许空配置启动并 serve 向导。
 3. **核心无 AgentSessionController 实例**（lib/core grep 零命中）：session.switchTemplate/delete 需先在组合根构造它并注入 `_callbacksFor`。
-4. **图片模态门禁**：`agent.dart` 按 `config.acceptsImages`（inputModalities 含 image）门控，不满足换成「[图片未发送：…]」可见文本；向导复用 setup_dialog 建的 general 是 `kDefaultInputModalities`（纯文本）；Flutter 模板编辑器有 modality-chip 可改模态——**D11 字段清单漏 input_modalities，web-only 流程贴图必被门控**。
+4. **图片模态门禁**：`agent` 按 `config.acceptsImages`（inputModalities 含 image）门控，不满足换成「[图片未发送：…]」可见文本；向导复用 setup_dialog 建的 general 是 `kDefaultInputModalities`（纯文本）；旧界面框架 模板编辑器有 modality-chip 可改模态——**D11 字段清单漏 input_modalities，web-only 流程贴图必被门控**。
 5. **模板生效时机分两类**（agent-template-management 规范）：只有 thinking_effort 下一消息生效；model/tools/window/systemPrompt 创建时冻结、只对新会话生效（`kAgentTemplateEffectiveNote`）。初稿「下一轮装配生效」对 model/tools 为假。
 6. **template.delete 撞既有规范**：agent-template-management「第一版 SHALL NOT 提供删除模板…开放的是 Provider 删除不是模板」；AgentTypeRegistry 无 remove/delete（只 register/add/update/clear）；无「被会话引用拒删」守卫。开放删除须 MODIFIED delta + 引用守卫 + 新 remove 代码。
 7. **向导探测语义错配**：`ModelDiscoveryService.discover` 要求 provider 已在 config（否则「provider 不存在」）且成功即 ConfigService.save 写盘；setup_dialog 刻意注入 `ModelCatalogProbe.fetch`（只探测不写盘，Start 才落盘）。向导需 fetch-only 入口，不能直接用 discover。
-8. **api_key 从不回显**：providers_page「不显示密钥明文」「留空表示沿用原密钥」；provider-model-discovery 规范「SHALL NOT 以明文显示密钥」。初稿「回显与 Flutter 一致」是假先例。
-9. **图片上限有现成常量**：image_budget.dart `kMaxImageBytes=33554432`(32MiB)/`kMaxBase64ImageBytes=50331648`(48MiB)/`kMaxImageSide=8192`/`kManyImagesThreshold=15`，出处 DeepSeekAPIDoc §6.4.3/§6.4.1。发送期 planImageOmissions 超限换可见标记。上传门应复用既有常量，不另发明。
+8. **api_key 从不回显**：providers_page「不显示密钥明文」「留空表示沿用原密钥」；provider-model-discovery 规范「SHALL NOT 以明文显示密钥」。初稿「回显与 旧界面框架 一致」是假先例。
+9. **图片上限有现成常量**：image_budget `kMaxImageBytes=33554432`(32MiB)/`kMaxBase64ImageBytes=50331648`(48MiB)/`kMaxImageSide=8192`/`kManyImagesThreshold=15`，出处 DeepSeekAPIDoc §6.4.3/§6.4.1。发送期 planImageOmissions 超限换可见标记。上传门应复用既有常量，不另发明。
 10. **历史图片浏览器取不到**：serializeMessage.attachments 只有路径，文件在 attachmentsDir；`_serveStatic`「拒绝访问 web 根之外的文件」。需 attachment.read RPC 供浏览器取历史图片字节。
 11. **ConfigService.save 无校验**（直接 writeAsStringSync）；校验在 AgentTemplateController.validate / provider 表单层。config.save「校验后写」须点名复用校验器。
 12. **占用环整圈钳制**：context_breakdown.ringSegments 累加到整圈为止、超出部分不画（tokens 保留）；三段之和可大于窗口。spec 须写这条。
@@ -37,10 +37,10 @@
 
 ### 核心接线（additive，审查逼出的必要修正）
 
-- **D1 组合根配置进程内同步**：移植 Flutter `_applyProviderConfig` 等价物——ProviderResolver/templates 改可替换；config.save/provider.probe/template.save 成功后重建 resolver + replaceConfig + 重注册模板，使运行中核心此后创建的实例读新配置。provider.probe 从盘重读最新 config 再 discover（避免旧配置盖掉刚写的编辑）。
+- **D1 组合根配置进程内同步**：移植 旧界面框架 `_applyProviderConfig` 等价物——ProviderResolver/templates 改可替换；config.save/provider.probe/template.save 成功后重建 resolver + replaceConfig + 重注册模板，使运行中核心此后创建的实例读新配置。provider.probe 从盘重读最新 config 再 discover（避免旧配置盖掉刚写的编辑）。
 - **D2 启动门空配置支持**：HeadlessCoreRunner.start 对 notFound 改为以空配置启动并 serve 向导（而非拒启动）；malformed 仍可归因失败。bin 入口相应调整。真首启 web 可达。
 - **D3 AgentSessionController 接线**：组合根构造 AgentSessionController（注入 factory/sessionRepo/retireAgent）+ `_callbacksFor`；session.switchTemplate/delete 复用之。
-- **D4 会话 RPC**：`session.create/delete/rename/switchTemplate`。delete 复刻 main.dart `_deleteSession` 序列（cancel→AgentRegistry.disposeAndRemove→sessionRepo.delete，含「底层没证明排空不许假装删成功」失败放弃分支）+ beginDelete/endDelete 守卫；rename/delete 自查存在性（不存在可归因错误，不静默 no-op）。switchTemplate 失败显示阶段+候选名。
+- **D4 会话 RPC**：`session.create/delete/rename/switchTemplate`。delete 复刻 main `_deleteSession` 序列（cancel→AgentRegistry.disposeAndRemove→sessionRepo.delete，含「底层没证明排空不许假装删成功」失败放弃分支）+ beginDelete/endDelete 守卫；rename/delete 自查存在性（不存在可归因错误，不静默 no-op）。switchTemplate 失败显示阶段+候选名。
 - **D5 管理 RPC 面 + kCoreRpcMethodNames 同步**：session.*/config.get/config.save/provider.probe/provider.probeFetch/template.list/save/delete/attachment.upload/attachment.read；_registerMethods 清单一致守卫；文档 RPC 表同步。
 
 ### 配置/模板/向导
@@ -64,11 +64,11 @@
 
 ## Risks / Trade-offs
 
-- **[组合根同步/启动门触及核心接线]** → additive 移植 Flutter 既有逻辑（_applyProviderConfig/空配置启动），不改 agent 代码；integration 测试核同步后新 provider 可解析。
+- **[组合根同步/启动门触及核心接线]** → additive 移植 旧界面框架 既有逻辑（_applyProviderConfig/空配置启动），不改 agent 代码；integration 测试核同步后新 provider 可解析。
 - **[template.delete 开放撞既有规范]** → MODIFIED agent-template-management delta + 引用守卫 + general 不可删；归档同步消除矛盾。
 - **[图片模态门禁]** → 模板编辑/向导开放 input_modalities；web 可见提示「图片未发送」不静默。
 - **[api_key 脱敏]** → 留空沿用原密钥合并规则，改 base_url 未重填密钥不丢真密钥。
-- **[②配置管理量大]** → 压轴分任务；faithful 复用 Flutter 校验/探测门/级联/引用守卫。
+- **[②配置管理量大]** → 压轴分任务；faithful 复用 旧界面框架 校验/探测门/级联/引用守卫。
 - **[integration 文件 I/O 隔离]** → 组合根注入 configPath/attachmentsDir/probe，临时目录+假 probe，备份用户 config。
 - **[管理屏视觉验收]** → 每屏真实打开截图+read_image，缺则不通过。
 
@@ -78,7 +78,7 @@
 2. 阶段③：图片上传/读取/渲染（D12）+ 占用环（D13）+ 测试 + 视觉验收。
 3. 阶段②：config/provider/模板 RPC（D6/D7/D9/D10）+ provider 页（D8）+ 模板页（D9）+ 向导（D11）+ 测试 + 视觉验收。
 4. MODIFIED deltas（agent-template-management 删除开放；web-core-shim 启动门/RPC 面）归档同步。
-5. 回退：web 独立子项目；核心接线 additive 兼容，Flutter 不受影响。
+5. 回退：web 独立子项目；核心接线 additive 兼容，旧界面框架 不受影响。
 
 ## Open Questions
 

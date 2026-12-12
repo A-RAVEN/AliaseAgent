@@ -31,7 +31,7 @@
 ## Impact
 
 - **新增**：`sidecar/src/deepseek_search.cpp` / `.h`（搜索后端本体）、`sidecar/test/deepseek_search_test.cpp`（单测）。
-- **改动**：`sidecar/src/search_provider.cpp` / `.h`（注册新后端与它的凭据解析）、`sidecar/CMakeLists.txt`（两份源码列表）、`lib/main.dart`（把会话模型的 provider 密钥与地址一起交给搜索初始化）、`Docs/user-guide/tools-web.md`、`README.md`（如果需要新增文档索引条目）。
+- **改动**：`sidecar/src/search_provider.cpp` / `.h`（注册新后端与它的凭据解析）、`sidecar/CMakeLists.txt`（两份源码列表）、`lib/main`（把会话模型的 provider 密钥与地址一起交给搜索初始化）、`Docs/user-guide/tools-web.md`、`README.md`（如果需要新增文档索引条目）。
 - **不改**：`web_search` 对模型暴露的参数（`query` / `providers` / `depth` / `max_results`）与它的返回结构；`zhipuai` / `kimi` 两个后端的行为。
 - **一条安全边界（这次由你当场指出后才加上的）**：本变更 SHALL NOT 把非 DeepSeek 的密钥发到任何端点。判定与处置写在设计 D2 里，并有专门一条测试守着（拿"指向非 DeepSeek 地址"的会话配置断言该后端不可用且**没有发出请求**）。
 - **一处需要如实说明的既有约定改动**：搜索结果的"正文"字段现在允许为空（DeepSeek 有时不给摘要）。这不是放松验收，是把接口写实 —— 旧约定假设每个后端都能给正文，DeepSeek 不保证。

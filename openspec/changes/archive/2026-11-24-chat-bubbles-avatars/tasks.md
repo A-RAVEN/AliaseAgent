@@ -1,6 +1,6 @@
 ## 0. 开工前置核对
 
-- [x] 0.1 核对锚点与夹具（不改产品代码）：打开 `web/src/group/GroupView.tsx`、`web/src/components/MessageList.tsx`、`web/src/components/ContextRing.tsx`、`web/src/chat/ring.ts`、`web/src/tokens.ts`、`web/src/tokens.test.ts`、`web/src/index.css`、`web/src/App.tsx`、`lib/models/agent_type_config.dart`、`lib/models/app_config.dart`、`lib/services/agent_template_controller.dart`、`lib/core/headless_core.dart`、`web/e2e/group.mjs`、`web/e2e/layout.mjs`、`web/test/harness/main.tsx`，把本 change 要复用/必须保住的既有 testid 与常量列成清单贴进执行记录。清单**必须含**：`timeline-item`、`data-seq`、`user-message`、`assistant-message`、`streaming-message`、`member-name-*`、`member-edit-*`、`override-editor-*`、`effective-*`、`tool-*`、`append-*`、`effort-*`、`member-save-*`、`member-remove-*`、`member-streaming-*`、`member-add`、`member-window`、`context-ring`、`ring-*`、`spacingScale`、`radii.card`、`SLICE_CLASSES`（`fill-*`）、`tokens.test.ts` 的 `pairs` 与 `guardedSourceFiles()`、`kCoreRpcMethodNames`、`attachmentsDir`、`kMaxImageBytes`、`attachmentDataUrls`、`user_docs_test.dart` 的 `_dartConfigSourcePaths`；以及本 change 新增的常量落点：`kDefaultUserSeed` → `lib/models/user_profile.dart`、`RING_PADDING` → `web/src/components/ContextRing.tsx`、`avatarTints` → `web/src/tokens.ts` 与 `index.css`。失败判据：清单漏掉上述任一锚点、或把 `context-ring` 与新的紧凑环混成一个名字时，先补清单再开工。
+- [x] 0.1 核对锚点与夹具（不改产品代码）：打开 `web/src/group/GroupView.tsx`、`web/src/components/MessageList.tsx`、`web/src/components/ContextRing.tsx`、`web/src/chat/ring.ts`、`web/src/tokens.ts`、`web/src/tokens.test.ts`、`web/src/index.css`、`web/src/App.tsx`、`lib/models/agent_type_config`、`lib/models/app_config`、`lib/services/agent_template_controller`、`lib/core/headless_core`、`web/e2e/group.mjs`、`web/e2e/layout.mjs`、`web/test/harness/main.tsx`，把本 change 要复用/必须保住的既有 testid 与常量列成清单贴进执行记录。清单**必须含**：`timeline-item`、`data-seq`、`user-message`、`assistant-message`、`streaming-message`、`member-name-*`、`member-edit-*`、`override-editor-*`、`effective-*`、`tool-*`、`append-*`、`effort-*`、`member-save-*`、`member-remove-*`、`member-streaming-*`、`member-add`、`member-window`、`context-ring`、`ring-*`、`spacingScale`、`radii.card`、`SLICE_CLASSES`（`fill-*`）、`tokens.test.ts` 的 `pairs` 与 `guardedSourceFiles()`、`kCoreRpcMethodNames`、`attachmentsDir`、`kMaxImageBytes`、`attachmentDataUrls`、`user_docs_test` 的 `_LegacyConfigSourcePaths`；以及本 change 新增的常量落点：`kDefaultUserSeed` → `lib/models/user_profile`、`RING_PADDING` → `web/src/components/ContextRing.tsx`、`avatarTints` → `web/src/tokens.ts` 与 `index.css`。失败判据：清单漏掉上述任一锚点、或把 `context-ring` 与新的紧凑环混成一个名字时，先补清单再开工。
 
 ## 1. 身份图案与头像解析（web 纯逻辑，先红后绿）
 
@@ -12,25 +12,25 @@
 
 - [x] 1.4 绿：新建 `web/src/avatars/resolve.ts`（纯函数：`resolveAvatar({entityId, identitySeed, uploadedPath})`，不读文件系统、不做 DOM 判断），跑 `cd web && npm test` 转绿。失败判据：解析函数里出现"文件是否存在"的 IO 判断（那是 App 层字节链路的职责）时算偏离设计 D2。
 
-## 2. 头像字段（Dart 模型与模板控制器）
+## 2. 头像字段（旧核心 模型与模板控制器）
 
-- [x] 2.1 红：新建 `test/unit/agent_type_config_avatar_test.dart`（Dart 单测层），用例至少 4 条——①带 `avatar_path` 时解析出该路径；②**缺键时不打印告警**、值为 null；③值为数字/对象/空串时回落 null 且有一行日志点名 `avatar_path` 与原始值；④`toJson` 只在有值时写回（缺省模板不含该键）。跑 `flutter test test/unit/agent_type_config_avatar_test.dart` 见红。失败判据：此时不红时重写。
+- [x] 2.1 红：新建 `test/unit/agent_type_config_avatar_test`（旧核心 单测层），用例至少 4 条——①带 `avatar_path` 时解析出该路径；②**缺键时不打印告警**、值为 null；③值为数字/对象/空串时回落 null 且有一行日志点名 `avatar_path` 与原始值；④`toJson` 只在有值时写回（缺省模板不含该键）。跑 原版命令（见迁移前记录） 见红。失败判据：此时不红时重写。
 
-- [x] 2.2 绿：`lib/models/agent_type_config.dart` 增加 `avatarPath`（可选）、解析 + 一次性日志、`toJson` 条件写回，跑 2.1 转绿。失败判据：无头像的模板被写回空键、或每次读配置都打日志时不算完成。
+- [x] 2.2 绿：`lib/models/agent_type_config` 增加 `avatarPath`（可选）、解析 + 一次性日志、`toJson` 条件写回，跑 2.1 转绿。失败判据：无头像的模板被写回空键、或每次读配置都打日志时不算完成。
 
-- [x] 2.3 红：新建 `test/unit/app_config_profile_test.dart`（Dart 单测层），用例至少 6 条——①`profile` 带 `avatar_path`/`user_id` 时都读出；②没有 `profile` 键时值为 null、`toJson` 不写该块、**无告警**；③`profile` 不是对象、或字段非字符串/空串时回落并打一行日志；④**字段缺席静默**（只给 `{"user_id":"a"}` 时不因缺 `avatar_path` 打日志）；⑤`copyWith(clearProfile: true)` 能清掉 profile；⑥`toJson` 只在至少一项有值时写块。跑 `flutter test test/unit/app_config_profile_test.dart` 见红。失败判据：此时不红时重写。
+- [x] 2.3 红：新建 `test/unit/app_config_profile_test`（旧核心 单测层），用例至少 6 条——①`profile` 带 `avatar_path`/`user_id` 时都读出；②没有 `profile` 键时值为 null、`toJson` 不写该块、**无告警**；③`profile` 不是对象、或字段非字符串/空串时回落并打一行日志；④**字段缺席静默**（只给 `{"user_id":"a"}` 时不因缺 `avatar_path` 打日志）；⑤`copyWith(clearProfile: true)` 能清掉 profile；⑥`toJson` 只在至少一项有值时写块。跑 原版命令（见迁移前记录） 见红。失败判据：此时不红时重写。
 
-- [x] 2.4 绿：新建 `lib/models/user_profile.dart`（`avatarPath` / `userId` / `fromJson` / `toJson` / `isEmpty`，并定义 `static const String kDefaultUserSeed = 'local-user'`）+ `lib/models/app_config.dart` 增加 `profile`、解析、条件写回、`copyWith(profile, clearProfile)`（沿用 `GroupMember.copyWith` 的 `clearOverrides` 先例），跑 2.3 转绿。失败判据：`copyWith` 无法清除 profile（被 `??` 兜住）、或 `kDefaultUserSeed` 散落到别的文件时不算完成。
+- [x] 2.4 绿：新建 `lib/models/user_profile`（`avatarPath` / `userId` / `fromJson` / `toJson` / `isEmpty`，并定义 `static const String kDefaultUserSeed = 'local-user'`）+ `lib/models/app_config` 增加 `profile`、解析、条件写回、`copyWith(profile, clearProfile)`（沿用 `GroupMember.copyWith` 的 `clearOverrides` 先例），跑 2.3 转绿。失败判据：`copyWith` 无法清除 profile（被 `??` 兜住）、或 `kDefaultUserSeed` 散落到别的文件时不算完成。
 
-- [x] 2.5 红：在既有 `test/unit/agent_template_controller_test.dart` 增用例——①草稿 `avatarPath` 为 `null` 时保存既有模板**沿用原值**；②为 `''` 时清除该键；③为非空字符串时写入；④**新增模板**省略头像时不带该键，且**不继承 `general` 的头像**（即使 general 有 `avatar_path`）。跑 `flutter test test/unit/agent_template_controller_test.dart` 见红。失败判据：此时不红时重写。
+- [x] 2.5 红：在既有 `test/unit/agent_template_controller_test` 增用例——①草稿 `avatarPath` 为 `null` 时保存既有模板**沿用原值**；②为 `''` 时清除该键；③为非空字符串时写入；④**新增模板**省略头像时不带该键，且**不继承 `general` 的头像**（即使 general 有 `avatar_path`）。跑 原版命令（见迁移前记录） 见红。失败判据：此时不红时重写。
 
-- [x] 2.6 绿：`lib/services/agent_template_controller.dart` 的 `AgentTemplateDraft` 增加 `avatarPath` 四态（`null` = 不改、`''` = 清除、非空 = 设置），并把"新模板从 base 继承缺省字段"的路径**排除头像**；跑 2.5 转绿。失败判据：新模板把 general 的头像继承过来、或三态被压成两态时不算完成。
+- [x] 2.6 绿：`lib/services/agent_template_controller` 的 `AgentTemplateDraft` 增加 `avatarPath` 四态（`null` = 不改、`''` = 清除、非空 = 设置），并把"新模板从 base 继承缺省字段"的路径**排除头像**；跑 2.5 转绿。失败判据：新模板把 general 的头像继承过来、或三态被压成两态时不算完成。
 
 ## 3. 核心 RPC：模板头像与用户头像落盘
 
-- [x] 3.1 红：在既有 `test/integration/web_management_rpc_test.dart`（集成层，真实 IO + 假边车）增用例——①`template.save` 带 `avatarPath`（临时附件目录里真写一张 PNG）后写盘成功，`template.list` 返回该模板带 `avatar_path`；②`avatarPath: ''` 清除后该键消失；③**省略或 `null` 不改**既有头像；④`avatarPath` 是数字/对象时 `-32602`；⑤指向附件目录之外、⑥目录内不存在的文件、⑦目录内的子目录，三者都 `-32602` 且写盘不变；⑧`profile.save` 写 `profile.avatar_path`，`config.get` 返回该路径与 `identitySeed`；⑨`profile.save` 传 `''` 清除该键；⑩`profile.save` 省略/`null`/数字 → `-32602`；⑪已存在 `profile` 时跑一次 `config.save`（只提交 providers）后 `profile` 仍在；⑫**读盘不变量**：先把一个 provider 直接写进磁盘，再调 `profile.save`，写盘后该 provider 仍在（证明它不是拿内存旧快照整份覆盖）；⑬`kCoreRpcMethodNames` 含 `profile.save` 且注册表与常量一致。跑 `flutter test test/integration/web_management_rpc_test.dart` 见红。失败判据：用例只断言返回值、不断言磁盘上的 `config.json` 时不算数——落盘才是红靶。
+- [x] 3.1 红：在既有 `test/integration/web_management_rpc_test`（集成层，真实 IO + 假边车）增用例——①`template.save` 带 `avatarPath`（临时附件目录里真写一张 PNG）后写盘成功，`template.list` 返回该模板带 `avatar_path`；②`avatarPath: ''` 清除后该键消失；③**省略或 `null` 不改**既有头像；④`avatarPath` 是数字/对象时 `-32602`；⑤指向附件目录之外、⑥目录内不存在的文件、⑦目录内的子目录，三者都 `-32602` 且写盘不变；⑧`profile.save` 写 `profile.avatar_path`，`config.get` 返回该路径与 `identitySeed`；⑨`profile.save` 传 `''` 清除该键；⑩`profile.save` 省略/`null`/数字 → `-32602`；⑪已存在 `profile` 时跑一次 `config.save`（只提交 providers）后 `profile` 仍在；⑫**读盘不变量**：先把一个 provider 直接写进磁盘，再调 `profile.save`，写盘后该 provider 仍在（证明它不是拿内存旧快照整份覆盖）；⑬`kCoreRpcMethodNames` 含 `profile.save` 且注册表与常量一致。跑 原版命令（见迁移前记录） 见红。失败判据：用例只断言返回值、不断言磁盘上的 `config.json` 时不算数——落盘才是红靶。
 
-- [x] 3.2 绿：`lib/core/headless_core.dart` 新增 `_handleProfileSave`（`avatarPath` 必填字符串；`''` 清除；非空校验在 `attachmentsDir` 内且 `isFileSync()` 为真；先 `_readLatestConfig()` 再 `copyWith(profile: …)` 最后整份写回；不调 `applyConfig` 并把"为什么不调"写成注释）；`profile.save` 进 `kCoreRpcMethodNames` 与 `_registerMethods`；`_handleConfigGet` 的返回加 `profile`（含 `identitySeed`）；`_handleTemplateSave` 接受 `avatarPath` 四态并做与 `_handleAttachmentRead` 同口径的目录/文件校验（`p.normalize` + `p.isWithin` + `isFile`，禁字符串前缀）。跑 3.1 转绿。失败判据：`_registerMethods` 漏实现（抛 `StateError`）、`config.get` 没返回 `identitySeed`、或用字符串前缀比较目录时不算完成。
+- [x] 3.2 绿：`lib/core/headless_core` 新增 `_handleProfileSave`（`avatarPath` 必填字符串；`''` 清除；非空校验在 `attachmentsDir` 内且 `isFileSync()` 为真；先 `_readLatestConfig()` 再 `copyWith(profile: …)` 最后整份写回；不调 `applyConfig` 并把"为什么不调"写成注释）；`profile.save` 进 `kCoreRpcMethodNames` 与 `_registerMethods`；`_handleConfigGet` 的返回加 `profile`（含 `identitySeed`）；`_handleTemplateSave` 接受 `avatarPath` 四态并做与 `_handleAttachmentRead` 同口径的目录/文件校验（`p.normalize` + `p.isWithin` + `isFile`，禁字符串前缀）。跑 3.1 转绿。失败判据：`_registerMethods` 漏实现（抛 `StateError`）、`config.get` 没返回 `identitySeed`、或用字符串前缀比较目录时不算完成。
 
 - [x] 3.3 绿：`web/src/protocol.ts` 新增 `ConfigGetResult` 类型（含 `profile: {avatarPath, userId, identitySeed}`）与模板摘要的 `avatarPath`（可选），让 `web/src/protocol.test.ts` 仍绿；App / TemplatesPage 改用该类型（不再用内联泛型）。失败判据：类型写成必填导致既有夹具编译失败、或只加了 `Profile` 没加 `ConfigGetResult` 时不算完成。
 
@@ -70,19 +70,19 @@
 
 ## 7. 文档同步（守卫必须先红）
 
-- [x] 7.1 红：改 `test/unit/group_docs_test.dart` 的 web 文案扫描源——**不要**再拿已在 `GroupView.tsx` 里存在的旧文案当锚点（那会恒绿）；**把锚点写死为"期望存在"**（组件文案未实现时先红）：扫 `web/src/group/GroupView.tsx` 的「生效结果」与「成员卡片」两个锚点，并要求 `Docs/user-guide/group-chat.md` 覆盖这些点（气泡左右/头像来源/状态点/紧凑环只画环且悬停看 tokens 详情/齿轮面板七项/已移除只读/同图靠名字）。**管理屏文案不写进本文件**——「换头像」「恢复默认」「头像资料读取失败」（`UserAvatarBlock.tsx`）与「清除头像」（`TemplatesPage.tsx`）归 `web_management_docs_test.dart`（见 7.3）。跑 `flutter test test/unit/group_docs_test.dart` 见红（`GroupView.tsx` 里还没有「生效结果」/「成员卡片」、文档也还没有）。失败判据：这些锚点在产品代码里已存在（本轮不该有）时说明选错锚点，重选；把管理屏文案塞进 group 守卫时不算数。
+- [x] 7.1 红：改 `test/unit/group_docs_test` 的 web 文案扫描源——**不要**再拿已在 `GroupView.tsx` 里存在的旧文案当锚点（那会恒绿）；**把锚点写死为"期望存在"**（组件文案未实现时先红）：扫 `web/src/group/GroupView.tsx` 的「生效结果」与「成员卡片」两个锚点，并要求 `Docs/user-guide/group-chat.md` 覆盖这些点（气泡左右/头像来源/状态点/紧凑环只画环且悬停看 tokens 详情/齿轮面板七项/已移除只读/同图靠名字）。**管理屏文案不写进本文件**——「换头像」「恢复默认」「头像资料读取失败」（`UserAvatarBlock.tsx`）与「清除头像」（`TemplatesPage.tsx`）归 `web_management_docs_test`（见 7.3）。跑 原版命令（见迁移前记录） 见红（`GroupView.tsx` 里还没有「生效结果」/「成员卡片」、文档也还没有）。失败判据：这些锚点在产品代码里已存在（本轮不该有）时说明选错锚点，重选；把管理屏文案塞进 group 守卫时不算数。
 
 - [x] 7.2 绿：改 `Docs/user-guide/group-chat.md`——「在 web 哪里」「怎么操作」补：公开时间线是左右气泡（用户右绿气泡 + 右端头像；成员左带头像与名字）、成员卡片有头像/状态点/紧凑环（只画环、悬停或键盘聚焦看 **tokens 详情**）/齿轮、齿轮面板里有什么（模板 / 工具子集 / 提示词追加 / 思考强度 / 生效结果 / 移除）、已移除成员的面板是只读、头像从哪来（模板上传图优先，否则默认身份图案；头像图经附件接口取回，文件丢了回落默认图案）、同模板多成员共用上传图时靠名字区分。内容必须与 7.1 的扫描锚点逐字对应。跑 7.1 转绿。失败判据：文档仍写"成员卡片上有生效工具清单/移除按钮"之类旧形态、或讲不清紧凑环不给百分比时不算完成。
 
-- [x] 7.3 红：在 `test/unit/web_management_docs_test.dart` 与 `test/unit/web_core_docs_test.dart` 增加两类断言——**(a) 管理屏文案锚点（写死为期望，未实现时先红）**：`web_management_docs_test` 扫 `web/src/components/UserAvatarBlock.tsx` 的「换头像」「恢复默认」「头像资料读取失败」与 `web/src/components/TemplatesPage.tsx` 的「清除头像」，并断言 `web-management.md` 覆盖这些点；**(b) 按表行的载荷断言（解析 markdown 表格行，不用整篇子串）**：①RPC 表必须有 `profile.save` 一行（清单来自 `kCoreRpcMethodNames`）；②`config.get` 那一行必须带 `profile`（或 `identitySeed`）字样；③`template.save` 那一行必须带 `avatarPath` 字样（`web_management_docs_test` 与 `web_core_docs_test` 各自覆盖自己那份文档的表）。跑 `flutter test test/unit/web_management_docs_test.dart test/unit/web_core_docs_test.dart` 见红。失败判据：只查整篇子串（正文提一句也能过）、或把 group 文档锚点塞进这两个文件时不算数。
+- [x] 7.3 红：在 `test/unit/web_management_docs_test` 与 `test/unit/web_core_docs_test` 增加两类断言——**(a) 管理屏文案锚点（写死为期望，未实现时先红）**：`web_management_docs_test` 扫 `web/src/components/UserAvatarBlock.tsx` 的「换头像」「恢复默认」「头像资料读取失败」与 `web/src/components/TemplatesPage.tsx` 的「清除头像」，并断言 `web-management.md` 覆盖这些点；**(b) 按表行的载荷断言（解析 markdown 表格行，不用整篇子串）**：①RPC 表必须有 `profile.save` 一行（清单来自 `kCoreRpcMethodNames`）；②`config.get` 那一行必须带 `profile`（或 `identitySeed`）字样；③`template.save` 那一行必须带 `avatarPath` 字样（`web_management_docs_test` 与 `web_core_docs_test` 各自覆盖自己那份文档的表）。跑 原版命令（见迁移前记录） 见红。失败判据：只查整篇子串（正文提一句也能过）、或把 group 文档锚点塞进这两个文件时不算数。
 
 - [x] 7.4 绿：改 `Docs/user-guide/web-management.md`（模板页头像上传/预览/清除；侧栏用户头像换/恢复默认与失败提示；RPC 表加 `profile.save`；`config.get` 行加 `profile`/`identitySeed`；`template.save` 行加 `avatarPath`）与 `Docs/user-guide/web-core-shim.md`（单聊气泡与头像、脚本 RPC 表同样补齐载荷行），跑 7.3 转绿。失败判据：表行缺字段、或文案与代码里 `template-avatar-*`/`user-avatar-*` 控件名对不上时不算完成。
 
-- [x] 7.5 红：在 `test/unit/user_docs_test.dart` 的 `_dartConfigSourcePaths` 里**加入 `lib/models/user_profile.dart`**（不要用 `_otherCodeNames` 绕过），并在 `test/unit/agent_template_docs_test.dart` 增加模板头像字段锚点；断言 `Docs/user-guide/configuration.md` 的配置示例含 `profile` 块（`avatar_path`、`user_id`）与模板 `avatar_path`，`agent-templates.md` 的字段说明列头像。跑 `flutter test test/unit/user_docs_test.dart test/unit/agent_template_docs_test.dart` 见红。失败判据：把新模型文件漏在源路径清单外（文档键找不到解析路径）时守卫必须红。
+- [x] 7.5 红：在 `test/unit/user_docs_test` 的 `_LegacyConfigSourcePaths` 里**加入 `lib/models/user_profile`**（不要用 `_otherCodeNames` 绕过），并在 `test/unit/agent_template_docs_test` 增加模板头像字段锚点；断言 `Docs/user-guide/configuration.md` 的配置示例含 `profile` 块（`avatar_path`、`user_id`）与模板 `avatar_path`，`agent-templates.md` 的字段说明列头像。跑 原版命令（见迁移前记录） 见红。失败判据：把新模型文件漏在源路径清单外（文档键找不到解析路径）时守卫必须红。
 
-- [x] 7.6 绿：改 `Docs/user-guide/configuration.md`（`profile` 块与 `avatar_path`/`user_id` 键：含义、缺省、写回时机、手写规则；**并写明旧版本不认识这两个键、用旧版本保存会丢掉它们，降级前备份配置**）与 `Docs/user-guide/agent-templates.md`（模板头像字段、上传入口、回落身份图案、新增模板不继承头像），跑 7.5 转绿并重跑 `flutter test test/unit/agent_template_docs_test.dart test/unit/user_docs_test.dart`。失败判据：文档写了代码没有的键、或代码解析了文档没写的键时守卫必须红。
+- [x] 7.6 绿：改 `Docs/user-guide/configuration.md`（`profile` 块与 `avatar_path`/`user_id` 键：含义、缺省、写回时机、手写规则；**并写明旧版本不认识这两个键、用旧版本保存会丢掉它们，降级前备份配置**）与 `Docs/user-guide/agent-templates.md`（模板头像字段、上传入口、回落身份图案、新增模板不继承头像），跑 7.5 转绿并重跑 原版命令（见迁移前记录）。失败判据：文档写了代码没有的键、或代码解析了文档没写的键时守卫必须红。
 
-- [x] 7.7 README 功能索引：本次不新增 `Docs/user-guide/` 文件，`README.md` 无需新增链接；跑 `flutter test test/unit/user_docs_test.dart` 确认"文档 ↔ 索引双向一致"仍绿。失败判据：新增了文档文件却没进索引（守卫红）时不算完成。
+- [x] 7.7 README 功能索引：本次不新增 `Docs/user-guide/` 文件，`README.md` 无需新增链接；跑 原版命令（见迁移前记录） 确认"文档 ↔ 索引双向一致"仍绿。失败判据：新增了文档文件却没进索引（守卫红）时不算完成。
 
 ## 8. 整体校验与视觉验收（一条都不许跳）
 
@@ -92,11 +92,11 @@
 
 - [x] 8.3 截图视觉验收（主循环 read_image 四图核对，headless Edge 假核心，未开应用窗口）：`LAYOUT_SHOT`/`LAYOUT_SHOT_TEMPLATES` 开关已加。bubbles_single.png——用户绿气泡靠右+identicon 头像在右、助手靠左带头像、无 You/Assistant 标签、侧栏用户头像+换头像/恢复默认；bubbles_group.png——用户右/成员甲左（橙 identicon+名字+气泡）、右侧成员卡片=头像+名字+状态点+紧凑环+齿轮⚙、卡面无工具长列表；bubbles_members.png——成员视图完整环仍 context-ring 旁置 tokens 与三瓣图例（不核对百分比）、真实上下文 JSON、私有过程行；bubbles_templates.png——general/alt 各带 identicon 头像。四图均与气泡/卡片要求相符。
 
-- [x] 8.4 Dart 侧校验：`powershell -NoProfile -File scripts\sync_sidecar_dll.ps1` 后跑 `flutter test`（全量 VM 测试）与 `flutter analyze`（改动文件不得新增问题），贴输出。失败判据：把 `Failed to lookup symbol` 这类"DLL 没刷新"的红当成回归、或 analyze 新增问题时不算完成。
+- [x] 8.4 业务进程侧校验：`powershell -NoProfile -File scripts\sync_sidecar_dll.ps1` 后跑 原版命令（见迁移前记录）（全量 VM 测试）与 原版命令（见迁移前记录）（改动文件不得新增问题），贴输出。失败判据：把 `Failed to lookup symbol` 这类"DLL 没刷新"的红当成回归、或 analyze 新增问题时不算完成。
 
-- [x] 8.5 提案与 OpenSpec 校验：跑 `flutter test test/unit/openspec_proposal_test.dart`（提案守卫）、`openspec validate chat-bubbles-avatars --type change --strict`、`openspec status --change chat-bubbles-avatars --json`（tasks 为 done、`applyRequires` 全完成）；另跑 `openspec validate --specs` 确认主规范未被本轮工件改动带红。失败判据：strict 非 valid、或状态里仍有 blocked 工件时不算完成。
+- [x] 8.5 提案与 OpenSpec 校验：跑 原版命令（见迁移前记录）（提案守卫）、`openspec validate chat-bubbles-avatars --type change --strict`、`openspec status --change chat-bubbles-avatars --json`（tasks 为 done、`applyRequires` 全完成）；另跑 `openspec validate --specs` 确认主规范未被本轮工件改动带红。失败判据：strict 非 valid、或状态里仍有 blocked 工件时不算完成。
 
-- [x] 8.6 分层覆盖自查（写进执行记录，不是跑命令）：本 change 的测试层覆盖为——Dart 单测 `test/unit/`（模型字段、模板控制器、文档守卫 5 份）、Dart 集成 `test/integration/web_management_rpc_test.dart`（头像字段经 RPC 落盘、越界/目录/类型错、读盘不变量）、web 纯逻辑 `web/src/**/*.test.ts`（身份图案 golden、头像解析、成员卡片判定、令牌守卫）、web 真实渲染 `web/e2e/layout.mjs` 与 `web/e2e/group.mjs`（内层气泡几何、data URL 头像、成员卡片与环、齿轮与只读面板）；`test/widget` / `sidecar/test` / `test/smoke` 不适用（本 change 不改 Flutter 界面控件、不改 C++、不改构建脚本）；`integration_test --tags live` 不适用（不改模型请求装配，没有需要真实模型才能判定的行为）——若主循环另有要求，按需求补跑并如实报告。失败判据：写"live 通过"而实际没跑、或声称某层不适用但改动其实碰到了该层时不算完成。
+- [x] 8.6 分层覆盖自查（写进执行记录，不是跑命令）：本 change 的测试层覆盖为——旧核心 单测 `test/unit/`（模型字段、模板控制器、文档守卫 5 份）、旧核心 集成 `test/integration/web_management_rpc_test`（头像字段经 RPC 落盘、越界/目录/类型错、读盘不变量）、web 纯逻辑 `web/src/**/*.test.ts`（身份图案 golden、头像解析、成员卡片判定、令牌守卫）、web 真实渲染 `web/e2e/layout.mjs` 与 `web/e2e/group.mjs`（内层气泡几何、data URL 头像、成员卡片与环、齿轮与只读面板）；`test/widget` / `sidecar/test` / `test/smoke` 不适用（本 change 不改 旧桌面界面控件、不改 C++、不改构建脚本）；`integration_test --tags live` 不适用（不改模型请求装配，没有需要真实模型才能判定的行为）——若主循环另有要求，按需求补跑并如实报告。失败判据：写"live 通过"而实际没跑、或声称某层不适用但改动其实碰到了该层时不算完成。
 
 ---
 

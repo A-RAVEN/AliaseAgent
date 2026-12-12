@@ -25,6 +25,6 @@ App 的 AI 目前获取网页信息的方式有限：`web_search` 走的是**API
 
 - `sidecar/`：新增浏览器子进程 worker（Python + Playwright）+ 工具注册 + `tool_use` 派发；复用 `web_fetch` 的 subprocess/超时/stderr→sidecar.log（SSRF 防护不作为逐交互步复用，见 design），但从"单 URL 抓取"扩展为"交互式 headed 会话"。
 - Python 依赖：新增 `playwright`（`crawl4ai` 已在）；`channel` 免下载 Chromium **已由 spike（2026-09-06）确认**（驱动系统 Edge、未用捆绑；全新机器未复现但机制已证）。
-- Flutter（`lib/main.dart`）：在 `toolsJson`/`_toolDefs` **声明浏览器工具**。浏览器状态的 UI 展示（`ToolCallCard`/真实上下文视图）**不在本 change**，另行立项。
+- 旧界面框架（`lib/main`）：在 `toolsJson`/`_toolDefs` **声明浏览器工具**。浏览器状态的 UI 展示（`ToolCallCard`/真实上下文视图）**不在本 change**，另行立项。
 - 依赖/文档：`scripts/requirements.txt`、`Docs/TESTING.md` 相应更新（**均已做**）。**⚠️ round-11 更正（12.29）**：本条原还列了 `DEBUGGING.md` —— 实际**未做**（该文件 326 行里 `browser`/Playwright/Edge/`browser_worker`/CDP **零命中**，且没有任何 task 覆盖它），故从 Impact 中**移除**；若要保留，需先在本 change 里补一条任务。
 - **前置验证项（已执行回填，非门禁）**：多轮 tool_use 循环深度**已由 task 1.1 确认**（支持深多步）；headed 资源成本、最小化（task 1.2）、channel（task 1.3）、单 tab/弹窗/下载（task 1.4）**已实测回填**（task 1.4 权限抑制未验证）；**遮挡（task 1.5）与权限抑制（task 1.6）已实测回填**（遮挡：覆盖窗不破坏 ops、无需 flag；权限：不授予、无弹窗仅 Notifs 路径）。

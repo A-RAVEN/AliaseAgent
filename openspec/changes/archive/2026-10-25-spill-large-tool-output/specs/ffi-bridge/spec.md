@@ -12,7 +12,7 @@
 失败情形 SHALL 可区分且各有场景：引用不在 spill 根目录内、引用不存在、偏移/长度越界、区间切在多字节字符中间、spill 根目录不可读。
 
 #### Scenario: 符号解析并返回区间
-- **WHEN** Dart 用一份合法引用与合法区间调用导出的 `read_spill`
+- **WHEN** 旧核心 用一份合法引用与合法区间调用导出的 `read_spill`
 - **THEN** 返回的 JSON SHALL 满足 `ok == true`，且 `text` 与 spill 文件对应区间逐字节相同
 
 #### Scenario: 越界报错

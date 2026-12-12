@@ -34,7 +34,7 @@
 
 ### Requirement: 子 Agent 使用独立配置、历史和工作区
 
-子 Agent SHALL 在当前 Flutter 进程内通过统一 Agent 工厂创建，持有自己的上下文句柄、消息历史、不可变生效配置、模型—工具循环、取消状态和计量。子 Agent 的初始消息历史 SHALL 只包含本次任务产生的消息，不得复制父对话消息；子 Agent SHALL NOT 使用父界面的流式回调。
+子 Agent SHALL 在当前 旧界面框架 进程内通过统一 Agent 工厂创建，持有自己的上下文句柄、消息历史、不可变生效配置、模型—工具循环、取消状态和计量。子 Agent 的初始消息历史 SHALL 只包含本次任务产生的消息，不得复制父对话消息；子 Agent SHALL NOT 使用父界面的流式回调。
 
 子 Agent SHALL 继承父上下文在调用时实际保存的工作区。系统 SHALL 从父句柄读取该值并用于子上下文初始化，不得假定等于应用主目录或读取界面当前会话。父工作区读取失败时 SHALL 返回错误且不创建子运行。
 
@@ -142,7 +142,7 @@
 
 ### Requirement: 真实模型调用子 Agent 的过程必须可观察和验收
 
-系统 SHALL 提供 `integration_test/subagent_live_test.dart` 真实模型用例，通过真实 `AppShell`、独立临时数据库和产品配置解析得到的 provider 验证父模型实际调用 `spawn_subagent`。测试 SHALL 使用含该工具的父模板与不含该工具的子模板，并在断言前输出实际工具名、完整输入、状态、结果、最终回复和父子数据库记录。
+系统 SHALL 提供 `integration_test/subagent_live_test` 真实模型用例，通过真实 `AppShell`、独立临时数据库和产品配置解析得到的 provider 验证父模型实际调用 `spawn_subagent`。测试 SHALL 使用含该工具的父模板与不含该工具的子模板，并在断言前输出实际工具名、完整输入、状态、结果、最终回复和父子数据库记录。
 
 只有配置不完整或已确认的接口/网络错误 SHALL 按既有 live 规则跳过；真实模型不调用工具、子运行失败、错误模板或结论缺失 SHALL 判失败。用例 SHALL 在所有出口保留 `test/live_visual/subagent_live.png`，主循环 SHALL 读取截图做视觉验收，不得只用测试通过文本或应用启动代替。
 

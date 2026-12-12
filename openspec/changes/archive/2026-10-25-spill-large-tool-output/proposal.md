@@ -30,7 +30,7 @@
 
 - `command-tool`: 「输出有界、只保留尾部、截断可见」这条整条改写（完整输出改落 spill、内存里保留头尾、信封带量、两个旧配置键废弃）；`四个配置项与缺省值` 那条一并改写（三个值 + 两个旧键废弃）。
 - `command-tool-tests`: 「命令构造与输出取舍由 C++ 单测覆盖」这条改写 —— 它逐字钉着"保留尾部 / 未超限不留文件 / 超写文件上限不落文件"三条旧行为，不改它就会出现"两份规范同时成立"。
-- `ffi-bridge`: 新增 `read_spill` 的 FFI 导出（Dart 侧工具要调它读回片段，且必须限制在 spill 根目录内）。
+- `ffi-bridge`: 新增 `read_spill` 的 FFI 导出（业务进程侧工具要调它读回片段，且必须限制在 spill 根目录内）。
 - `tool-execution-tests`: 新增一组针对新交付形状的断言（头尾都留、引用可见、双流各一个引用）。
 
 > 更正（2026-10-25 对抗验证后）：初稿把 `tool-execution-tests` 写成"既有断言要改"，核实后该 spec 里 `run_command` 命中 **0** 处，所以它其实是 **ADDED**；真正钉住旧行为的有**两份**主规范 —— `command-tool` 与 `command-tool-tests`，外加 `sidecar/test/command_tool_test.cpp` 里的三条断言。初版只列了 `command-tool`，漏了 `command-tool-tests`（第二轮对抗验证抓出来的），该文件的 delta 已补上。
@@ -38,7 +38,7 @@
 ## Impact
 
 - **C++**：`sidecar/src/command_tool.cpp`（落盘 + 头尾预览 + 信封）、新增 spill 的写入/读取实现、`sidecar_api` 导出 `read_spill`。
-- **Dart**：`_toolDefs` 增 `read_spill`，并在 `_executeTool` 的 `switch (name)` 里加 `case 'read_spill'`（不加会落 `default` 返回 `Unknown tool`）；`run_command` 结果不再被通用的 `_elideOversizedToolResult` 掐掉引用段（阈值 `kToolResultElisionThreshold` = 8000 字符，见 `lib/services/search_text_assembly.dart`）。
+- **旧核心**：`_toolDefs` 增 `read_spill`，并在 `_executeTool` 的 `switch (name)` 里加 `case 'read_spill'`（不加会落 `default` 返回 `Unknown tool`）；`run_command` 结果不再被通用的 `_elideOversizedToolResult` 掐掉引用段（阈值 `kToolResultElisionThreshold` = 8000 字符，见 `lib/services/search_text_assembly`）。
 - **配置**：新增 `spill.preview_chars`（默认 1000），写进 `Docs/user-guide/configuration.md` 的配置键表；`command_max_output_chars` / `command_output_full_chars` 标废弃。
 - **磁盘**：`~/.aliasagent/spill/` 新目录，按会话归堆；会话删除时连带清理。
 - **测试分层**：单元（信封形状、写盘失败退回）、集成（`read_spill` 取回内容与文件逐字节一致）、C++（`run_command` 的头尾都留）、live（构建失败场景，头部的第一条 error 可见）。

@@ -11,7 +11,7 @@
 
 ## 方法和限制
 
-1. 先在隔离环境运行 `node web/e2e/android_paired_acceptance.mjs <候选目录> stage4-mix-network build/stage4-mobile-sqlite.dill --stage4 --network-ready --with-single`。使用包内 Rust 宿主、Dart VM、Web 和管理 CLI，测试专用 worker 通过本机 TLS 夹具接入原有 QA 配对。未使用公网隧道、重新配对或真实账号。网关模型响应由环回服务提供，实际调用了工具。
+1. 先在隔离环境运行 `node web/e2e/android_paired_acceptance.mjs <候选目录> stage4-mix-network build/stage4-mobile-sqlite.dill --stage4 --network-ready --with-single`。使用包内 Rust 宿主、旧虚拟机、Web 和管理 CLI，测试专用 worker 通过本机 TLS 夹具接入原有 QA 配对。未使用公网隧道、重新配对或真实账号。网关模型响应由环回服务提供，实际调用了工具。
 2. 早先失败时 WebView 发起请求时默认网络尚未建立。改为先核实默认网络和 DNS，保留证书及原设备。前台窗口已绘制，记录到 APK 请求的 WebSocket 101。只启动客户端并只读取图，没有触控或页面脚本。模拟器 PID 16340、65568 及监听退出。外层盘点还短暂观察到同路径的 emulator.exe，确认其退出后才开桌面。
 3. 复用隔离目录 `%TEMP%/aliasagent-advanced-preview-n6Bk4l/data`。通过 `scripts/capture_group_cli_readback.ps1 -PairedReport stage4-mix-network` 在合成主目录启动同包桌面，只向程序提供系统路径。由包内 CLI 读回回执并通过 workspace.show 依次定位群和单聊。截屏来自同一可见窗口，壳 PID 62120、宿主 57496、业务 30452、端口 51470，已清理。
 4. 本轮手机验收覆盖配对重连和会话列表同步。现有管理 CLI 仅能导航本机桌面，Android 端正文、工具卡、图片内容以及公网和实体手机表现均未据此判定通过。成员私有内容、交错调度与投影结论取自各自的协议测试。

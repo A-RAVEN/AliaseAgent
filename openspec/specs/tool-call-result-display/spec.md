@@ -205,7 +205,7 @@ The line-number list SHALL itself be bounded: when it would exceed **8000 charac
 
 ### Requirement: Persisted hunks do not change the context estimate
 
-The stored `toolCallsJson` feeds two counters: the context estimator (`lib/services/context_estimator.dart`, characters ÷ 4 per message plus round overhead) and the occupancy readout's raw-span accumulation (`ContextBreakdown.fromTimeline`). Both SHALL exclude the `hunks` array and the oversized-omission marker, so a large edit cannot inflate the reported occupancy or trigger compaction early.
+The stored `toolCallsJson` feeds two counters: the context estimator (`lib/services/context_estimator`, characters ÷ 4 per message plus round overhead) and the occupancy readout's raw-span accumulation (`ContextBreakdown.fromTimeline`). Both SHALL exclude the `hunks` array and the oversized-omission marker, so a large edit cannot inflate the reported occupancy or trigger compaction early.
 
 #### Scenario: Estimation ignores hunks
 
@@ -255,7 +255,7 @@ The card SHALL render:
 - collapsed body: a thumbnail of that image plus one metadata line `image/png · 800×600 · 12345 字节`;
 - expanded body: the text envelope in full, then the same image at full size.
 
-Both the thumbnail and the full-size image SHALL be constrained by an explicit `BoxConstraints`: width ≤ 600 (source: the existing `constraints: const BoxConstraints(maxWidth: 600)` in `lib/ui/message_bubble.dart`) and height ≤ 400 (source: the existing `constraints: const BoxConstraints(maxHeight: 400)` in `lib/ui/tool_call_card.dart`; `lib/ui/thinking_card.dart` already pairs `maxWidth: 600` with `maxHeight: 400`).
+Both the thumbnail and the full-size image SHALL be constrained by an explicit `BoxConstraints`: width ≤ 600 (source: the existing `constraints: const BoxConstraints(maxWidth: 600)` in `lib/ui/message_bubble`) and height ≤ 400 (source: the existing `constraints: const BoxConstraints(maxHeight: 400)` in `lib/ui/tool_call_card`; `lib/ui/thinking_card` already pairs `maxWidth: 600` with `maxHeight: 400`).
 
 When the file is missing the card SHALL show the text `[图片已丢失：<path>]` instead of the image and MUST NOT throw.
 

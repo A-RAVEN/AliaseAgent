@@ -102,7 +102,7 @@ std::string describe_api_error_reason(const std::string& raw_body) {
 }
 
 // ---------------------------------------------------------------------------
-// FFI ring buffer — records recent C→Dart callback invocations
+// FFI ring buffer — records recent C→caller callback invocations
 // ---------------------------------------------------------------------------
 
 enum class FfiEventType { CHUNK, TOOL_CALL, THINKING, DONE };
@@ -154,7 +154,7 @@ struct ModelGateway::Impl {
   // ---- Request serialization (D1) ----------------------------------------
   // At most one active request: execute() holds this mutex across the whole
   // request lifecycle (spawn + join). Concurrent send_message calls from
-  // multiple worker isolates serialize on it, and the same CURL handle is
+  // multiple workers serialize on it, and the same CURL handle is
   // never used by more than one thread at any given time (libcurl requirement:
   // curl.se/libcurl/c/threadsafe.html — "You must never use a single handle
   // from more than one thread at any given time").
@@ -172,12 +172,8 @@ struct ModelGateway::Impl {
   // ---- Callback string lifetime (D3) --------------------------------------
   // Incremental event texts are stored in a deque of strings; the curl thread
   // hands out pointers to element addresses (std::deque::emplace_back does not
-  // invalidate references to existing elements). Dart .listener callbacks
-  // synchronously copy the strings when the isolate processes the messages.
-  // Cleared only at the start of the next request, while holding request_mutex
-  // — by then the previous request's curl thread has joined AND its done
-  // callback has been processed by the main isolate (Dart serialization gate:
-  // a new sendMessage never starts until the previous done was handled).
+  // invalidate existing references). Consumers copy callback text before
+  // returning. Reclaim the storage only after the curl thread has joined.
   std::mutex pending_mutex;
   std::deque<std::string> pending_strings;
 
@@ -236,8 +232,7 @@ static void dispatch_done(ModelGateway::Impl* impl, int code,
 // ---------------------------------------------------------------------------
 // Stable string storage — callbacks receive pointers into pending_strings
 // (deque element addresses are stable across emplace_back; strings are written
-// once by the curl thread before the callback fires and read once by the Dart
-// isolate inside the .listener closure — no concurrent read/write per element)
+// once by the curl thread and copied by the receiver during the callback).
 // ---------------------------------------------------------------------------
 
 static const char* stable_str(ModelGateway::Impl* impl, std::string&& s) {
@@ -300,8 +295,7 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
     // Post-done guard (9.4): once the stream's done has been dispatched
     // (message_stop/[DONE]/error), stop processing further bytes. A
     // wire-format-violating server sending content_block_delta after
-    // message_stop would otherwise invoke callbacks on Dart NativeCallables
-    // that finish() already closed — undefined behavior.
+    // message_stop would otherwise invoke callbacks after the terminal event.
     if (impl->done_dispatched) break;
     char c = ptr[i];
     // 64KB line_buf cap — prevents unbounded memory growth on malicious streams
@@ -559,7 +553,7 @@ static std::string gateway_response_details(ModelGateway::Impl* impl, const char
 }
 
 static void trace_gateway_response(ModelGateway::Impl* impl, const char* end) {
-  // The Rust-owned sidecar has no Dart logger. Stderr carries only whitelisted
+  // Stderr carries only whitelisted
   // response metadata; stdout remains the worker transport's protocol channel.
   const auto details = gateway_response_details(impl, end);
   std::fprintf(stderr, "[aliasagent-gateway] %s\n", details.c_str());
@@ -573,8 +567,7 @@ static std::string gateway_failure(ModelGateway::Impl* impl, const std::string& 
 /// Dispatch a done callback. Called from two contexts (17.4): the curl thread
 /// for in-stream done (message_stop/[DONE]/SSE error), and the FFI thread
 /// after join for post-perform done (cancel/connection error/HTTP error/
-/// fallback). Error strings are stored in pending_strings (the Dart isolate
-/// copies them asynchronously).
+/// fallback). The pending_strings pool also owns the error text.
 static void dispatch_done(ModelGateway::Impl* impl, int code, const std::string& err,
                           const std::string& stop_reason) {
   impl->ffi_ring.push(FfiEventType::DONE, 0);
@@ -586,11 +579,7 @@ static void dispatch_done(ModelGateway::Impl* impl, int code, const std::string&
     impl->on_done(code, err.c_str(), stop_reason.c_str(), impl->last_input_tokens, impl->last_output_tokens);
     return;
   }
-  // stop_reason may bind to a TEMPORARY std::string (error/cancel paths pass the
-  // literal ""), so .c_str() dangles as soon as this statement ends — while the
-  // Dart NativeCallable.listener reads it asynchronously on the isolate event
-  // loop. Route it through the stable pending_strings pool (like err) so the
-  // pointer remains valid until the Dart isolate copies it.
+  // A temporary stop_reason must be copied into stable callback storage.
   const char* stop = stable_str(impl, std::string(stop_reason));
   if (err.empty()) {
     impl->on_done(code, "", stop,
@@ -674,18 +663,14 @@ int ModelGateway::execute(
     return -1;
   }
 
-  // request-id targeted cancel (D8): the caller supplies the id (Dart bridge
+  // request-id targeted cancel (D8): the caller supplies the id (caller bridge
   // assigns it at enqueue) so a cancel_request(id) can target THIS request even
   // before it starts. id==0 auto-assigns a monotonic id (C++ tests).
   int rid = (request_id != 0) ? request_id : impl_->next_request_id++;
   impl_->request_id = rid;
 
   // ---- Reset per-request state (single writer before the curl thread) -----
-  // pending_strings is cleared here, while holding request_mutex: the previous
-  // request's curl thread has joined (previous execute released the lock) AND
-  // its done callback was already processed by the main isolate — the Dart
-  // bridge serializes new sendMessage calls behind the active request's
-  // completion, and done is the last callback message on the isolate queue.
+  // The preceding curl thread and its callbacks finished before request_mutex was released.
   {
     std::lock_guard<std::mutex> plock(impl_->pending_mutex);
     impl_->pending_strings.clear();
@@ -769,7 +754,7 @@ int ModelGateway::execute(
   // number to keep in sync. The request now carries no max_tokens at all, so the
   // model/endpoint default applies. The guarantee that a summary is smaller than
   // the content it replaced is enforced by MEASURING the real output tokens on the
-  // Dart side, not by a constant in the request.
+  // caller side, not by a constant in the request.
   const bool summary_mode = (thinking_mode && std::string(thinking_mode) == "summary");
   const bool thinking_enabled = (thinking_mode && std::string(thinking_mode) == "adaptive");
   if (thinking_enabled) {
@@ -841,12 +826,7 @@ int ModelGateway::execute(
   // fire from this thread in real-time while the stream is active.
   //
   // Post-perform done delivery (cancel/connection error/HTTP error/fallback)
-  // happens on the FFI thread AFTER join (below): native callbacks invoked
-  // outside the libcurl call stack were observed to never reach the Dart
-  // isolate, while callbacks from the libcurl write_callback stack always do.
-  // The FFI thread is the worker isolate's thread (standard VM callback path),
-  // and the curl thread has fully terminated by then — so closing the Dart
-  // NativeCallables after this done is still guaranteed safe (D7).
+  // runs on the calling thread after join, when no further chunks can arrive.
   CURLcode res = CURLE_OK;
   bool cancelled = false;
   long http_code = 0;
@@ -1021,7 +1001,7 @@ int ModelGateway::execute(
   }
   // Request-id targeted cancel (D8): once THIS request (the one cancel_request_id
   // identifies) resolves, clear the latch so a later request that happens to reuse
-  // the same id (e.g. after a hot-restart resets the Dart id counter to 1 while the
+  // the same id (e.g. after a hot-restart resets the caller id counter to 1 while the
   // DLL's g_gateway persists) is not spuriously cancelled. Non-target requests leave
   // it alone (they are not the one being cancelled); cancel_flag is untouched.
   if (rid != 0 && impl_->cancel_request_id.load(std::memory_order_relaxed) == rid) {

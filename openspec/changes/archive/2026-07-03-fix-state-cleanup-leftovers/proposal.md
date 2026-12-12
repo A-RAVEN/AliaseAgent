@@ -1,6 +1,6 @@
 ## Why
 
-fix-phase18-state-cleanup 三轮对抗审查中发现了 3 个 pre-existing 的 LOW 级别问题，均在 `_ChatScreenState`（`lib/main.dart`）中。这些问题不影响当前功能但违反了代码规范（缺 mounted 守卫、静默 catch、重复逻辑），应在 chat-agent-window 18.6 重构前修掉。
+fix-phase18-state-cleanup 三轮对抗审查中发现了 3 个 pre-existing 的 LOW 级别问题，均在 `_ChatScreenState`（`lib/main`）中。这些问题不影响当前功能但违反了代码规范（缺 mounted 守卫、静默 catch、重复逻辑），应在 chat-agent-window 18.6 重构前修掉。
 
 ## What Changes
 
@@ -18,4 +18,4 @@ fix-phase18-state-cleanup 三轮对抗审查中发现了 3 个 pre-existing 的 
 
 ## Impact
 
-- `lib/main.dart` — `_ChatScreenState`：`_loadSessions`（1 行）、`_executeTool`（2 行）、`_sendMessage`（-3 行）
+- `lib/main` — `_ChatScreenState`：`_loadSessions`（1 行）、`_executeTool`（2 行）、`_sendMessage`（-3 行）

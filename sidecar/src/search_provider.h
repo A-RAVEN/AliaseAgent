@@ -91,7 +91,7 @@ bool deepseek_provider_is_available(bool section_seen,
 // Provider registry
 // ---------------------------------------------------------------------------
 
-/// Initialize search infrastructure from Dart config JSON.
+/// Initialize search infrastructure from caller config JSON.
 /// Parses per-provider credentials and caches them into provider instances.
 /// Performs SearXNG liveness check once (TCP connect to localhost:8888, 2s timeout).
 /// Uses std::call_once to guarantee idempotency — repeated calls return immediately.

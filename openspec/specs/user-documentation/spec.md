@@ -1,7 +1,7 @@
 # user-documentation Specification
 
 ## Purpose
-Give a reader who has not read the code a way to use every feature the application exposes: what the feature is, where it lives in the UI, how to operate it, what it costs or requires, what the user sees when it fails, and what it cannot do. Two rules keep those documents from rotting: `README.md` indexes every usage document under `Docs/user-guide/` (and the index and the directory agree in both directions), and the names the documents use — configuration keys of `~/.aliasagent/config.json`, tool names — must exist in the product code. Both directions are checked by `test/unit/user_docs_test.dart`; whether a sentence describes the behaviour accurately is not machine-checkable and stays a review duty.
+Give a reader who has not read the code a way to use every feature the application exposes: what the feature is, where it lives in the UI, how to operate it, what it costs or requires, what the user sees when it fails, and what it cannot do. Two rules keep those documents from rotting: `README.md` indexes every usage document under `Docs/user-guide/` (and the index and the directory agree in both directions), and the names the documents use — configuration keys of `~/.aliasagent/config.json`, tool names — must exist in the product code. Both directions are checked by `test/unit/user_docs_test`; whether a sentence describes the behaviour accurately is not machine-checkable and stays a review duty.
 ## Requirements
 ### Requirement: User-facing documentation exists for every user-facing feature
 
@@ -57,9 +57,9 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 
 ### Requirement: MCP 接入的用户文档
 
-`Docs/user-guide/` SHALL 有一份 `mcp.md`，用中文写给没读过代码的人：这个功能是什么（模型能调用外部 MCP 服务端的工具）、在哪里配置（`~/.aliasagent/config.json` 的 `mcp` 块，**不是**界面里的某个页面）、怎么配（stdio 与 Streamable HTTP 两种写法的完整示例）、怎么确认它生效（工具名带 `mcp__<服务器>__` 前缀、聊天里的工具卡片、`mcp.status`）、失败时看到什么（启动日志里点名服务器与原因、调用失败时的可归因错误文案）、以及已知限制。`README.md` 的功能文档索引 SHALL 链接该文件（索引与目录双向一致，既有守卫 `test/unit/user_docs_test.dart` 核对）。
+`Docs/user-guide/` SHALL 有一份 `mcp.md`，用中文写给没读过代码的人：这个功能是什么（模型能调用外部 MCP 服务端的工具）、在哪里配置（`~/.aliasagent/config.json` 的 `mcp` 块，**不是**界面里的某个页面）、怎么配（stdio 与 Streamable HTTP 两种写法的完整示例）、怎么确认它生效（工具名带 `mcp__<服务器>__` 前缀、聊天里的工具卡片、`mcp.status`）、失败时看到什么（启动日志里点名服务器与原因、调用失败时的可归因错误文案）、以及已知限制。`README.md` 的功能文档索引 SHALL 链接该文件（索引与目录双向一致，既有守卫 `test/unit/user_docs_test` 核对）。
 
-`Docs/user-guide/configuration.md` SHALL 写出 `mcp` 块的完整键表（`servers`、`command`、`args`、`env`、`cwd`、`url`、`headers`、`enabled`、`connect_timeout_ms`、`tool_call_timeout_ms`、`shutdown_timeout_ms`），含每项的默认值与范围，并给出一段可直接照抄的 JSON 示例。这些键 SHALL 与产品代码的配置解析路径双向一致：文档里当成配置键写出的每个键都必须能在 `lib/models/mcp_config.dart` / `lib/models/app_config.dart` 里找到，代码解析的每个键也必须在文档里出现（该文件因此 SHALL 被加进守卫的配置解析路径清单）。
+`Docs/user-guide/configuration.md` SHALL 写出 `mcp` 块的完整键表（`servers`、`command`、`args`、`env`、`cwd`、`url`、`headers`、`enabled`、`connect_timeout_ms`、`tool_call_timeout_ms`、`shutdown_timeout_ms`），含每项的默认值与范围，并给出一段可直接照抄的 JSON 示例。这些键 SHALL 与产品代码的配置解析路径双向一致：文档里当成配置键写出的每个键都必须能在 `lib/models/mcp_config` / `lib/models/app_config` 里找到，代码解析的每个键也必须在文档里出现（该文件因此 SHALL 被加进守卫的配置解析路径清单）。
 
 文档 MUST NOT 声称一份固定的 MCP 工具清单（工具名是运行时从服务端发现的），MUST NOT 把 MCP 工具写进「本地工具」名单，MUST NOT 声称存在 MCP 管理界面；SHALL 说明 MCP 工具是**自动追加**的、不能（也不需要）写进模板的工具清单——写了会被当成未知工具报错。已知限制 SHALL 明确写出：MCP 工具由外部程序执行、工作区边界对它们无效、**没有沙箱也没有审批提示且不可撤销**；不支持 HTTP+SSE（`2024-11-05`）旧传输、不支持 MRTR（需要客户端输入的工具会直接失败）、不支持 resources / prompts / 订阅、不注入服务端 `instructions`；外部改动 `config.json` 需要重启应用/核心才生效；工具结果本版不做截断（超大结果会整段进入上下文）；旧版本应用保存配置会丢掉 `mcp` 块，升级/降级前应备份配置。
 
@@ -70,7 +70,7 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 
 #### Scenario: 配置键双向一致
 
-- **WHEN** 跑 `test/unit/user_docs_test.dart`
+- **WHEN** 跑 `test/unit/user_docs_test`
 - **THEN** `mcp` 块的每个键都出现在 `configuration.md` 的 JSON 示例里，且文档里出现的这些键都能在产品代码的配置解析路径里找到；代码解析了而文档没写的键 SHALL 让该用例失败
 
 #### Scenario: 不声称固定工具清单与管理界面
@@ -87,7 +87,7 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 
 `Docs/user-guide/tools-browser.md` SHALL 用中文写给没读过代码的人，并随本 change 更新到 headless 现状：浏览器工具默认**全隐 headless**（不再产生用户可见的 OS 窗口），模型代用户调用（用户不直接调工具）；可见性是**可选**的——点 `browser_*` 工具卡上的「看页面」入口开**应用内浮动面板**看当前页截图，关掉浮窗停拉、浏览器后台继续，浮窗只看不操作（不接管/不输入）。文档 SHALL 写清：入口在哪里（浏览器工具卡上）、怎么开/关浮窗、截图配置键、失败时看到什么（浮窗里的可归因错误态、浏览器栈不可用时的可读错误）、以及已知限制。
 
-`Docs/user-guide/configuration.md` SHALL 写出截图配置键表（`browser.screenshot.quality` / `browser.screenshot.max_width` / `browser.screenshot.interval_ms`），含每项**默认值与合法范围**（quality 范围 1–100，JPEG 平台硬限；max_width/interval_ms 范围由 spike 实测定并写明出处），并给一段可照抄的 JSON 示例。这些键 SHALL 与产品代码配置解析路径双向一致：文档当成配置键写出的每个键都能在代码解析路径里找到，代码解析的每个键也在文档里出现（守卫 `test/unit/user_docs_test.dart` 核对）。
+`Docs/user-guide/configuration.md` SHALL 写出截图配置键表（`browser.screenshot.quality` / `browser.screenshot.max_width` / `browser.screenshot.interval_ms`），含每项**默认值与合法范围**（quality 范围 1–100，JPEG 平台硬限；max_width/interval_ms 范围由 spike 实测定并写明出处），并给一段可照抄的 JSON 示例。这些键 SHALL 与产品代码配置解析路径双向一致：文档当成配置键写出的每个键都能在代码解析路径里找到，代码解析的每个键也在文档里出现（守卫 `test/unit/user_docs_test` 核对）。
 
 文档 MUST NOT 再声称浏览器默认是用户可见的 headed 外置窗口（那已不是现状）；MUST NOT 声称浮窗能接管或向页面输入；SHALL 如实写出 headless 的已知限制（如某些站点 headless 下反爬行为可能不同、浮窗是轮询预览非实时帧、**截图只截视口（`full_page=False`，折叠线以下不截、非全页）**、不做 screencast/常驻指示器/OS 小窗）。`README.md` 的功能文档索引 SHALL 仍链接 `tools-browser.md`（索引与目录双向一致，既有守卫核对）。
 
@@ -96,7 +96,7 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 - **THEN** 文档把浏览器描述成默认全隐 headless、可见性靠工具卡「看页面」入口开应用内浮窗，MUST NOT 声称默认 headed 可见窗口；`tools-browser.md` 仍被索引链接，双向一致断言全绿
 
 #### Scenario: 截图配置键双向一致
-- **WHEN** 跑 `test/unit/user_docs_test.dart`
+- **WHEN** 跑 `test/unit/user_docs_test`
 - **THEN** `browser.screenshot.*` 每个键都出现在 `configuration.md` 的键表/示例里，且文档里这些键都能在产品代码配置解析路径里找到；代码解析了而文档没写的键 SHALL 让该用例失败
 
 #### Scenario: 浮窗操作与限制写清
@@ -105,13 +105,13 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 
 ### Requirement: 核心健康监控的配置与排障文档
 
-`Docs/user-guide/configuration.md` SHALL 登记 `core.health.*` 与 `core.debug_hooks` 全部键（默认值/范围/出处，清单见 `core-health-monitoring` 的「健康监控配置键」要求），与代码解析路径双向一致（既有守卫 `test/unit/user_docs_test.dart` 核对）。
+`Docs/user-guide/configuration.md` SHALL 登记 `core.health.*` 与 `core.debug_hooks` 全部键（默认值/范围/出处，清单见 `core-health-monitoring` 的「健康监控配置键」要求），与代码解析路径双向一致（既有守卫 `test/unit/user_docs_test` 核对）。
 
 `Docs/user-guide/troubleshooting.md` SHALL 新增「核心假死 / 无响应」条目，写给没读过代码的人：① 现象（界面转圈/发不出消息/页面不更新，但应用没退出）；② 系统会**自动**发现并在约半分钟内自动恢复（恢复前已把现场抓进事件包），用户**不需要**做任何操作；③ 事件包在哪（`~/.aliasagent/logs/incidents/<时间戳>/`）、里面有什么（incident.json 判定与信号、stacks.txt 或 dump、快照）、反馈问题时把哪个目录发给维护者；④ dump 含进程内存（可能有密钥）的敏感性提示——只发给可信维护者；⑤ 自动恢复可用 `core.health.auto_restart=false` 关闭（关闭后假死只抓证据 + 托盘提示，需手动重启核心）；⑥ cooldown 内第二次假死不会自动重启（防循环），此时按托盘提示显式重启；⑦ 诚实边界：整机断电/蓝屏/操作系统杀进程不在应用内监控覆盖范围。托盘气泡与日志里关于自动恢复的文案 SHALL 与文档描述一致。
 
 #### Scenario: 配置键双向一致
 
-- **WHEN** 跑 `test/unit/user_docs_test.dart`
+- **WHEN** 跑 `test/unit/user_docs_test`
 - **THEN** `core.health.*` / `core.debug_hooks` 每个键都在 configuration.md 键表与代码解析路径双向存在
 
 #### Scenario: 假死排障条目可操作
@@ -183,19 +183,19 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 
 已知限制 SHALL 如实写出：外部 harness **自带**的工具由外部程序执行（经 MCP 桥转发的应用工具仍由本产品 sidecar 执行）、工作区边界对自带工具无效、**没有沙箱也没有审批提示且不可撤销**；不转发图片附件（界面提示「图片未发送」）；turn 失败后下一轮可能重复投递同一批公开行；thread 丢失后更早的 native 历史不可恢复；仅保存模板不重建实例不会热更新运行中的外部成员；每个外部成员一个 Codex 进程（内存/句柄成本随成员数增长）；MCP 令牌走 loopback、本机其它进程若拿到令牌可冒充该成员；Codex 版本/协议变化可能导致适配失败；`model/list` 依赖登录/网络，失败时会回退 `~/.codex/models_cache.json`，两者都失败只能手填模型。文档 SHALL 写明外部成员**可担任群主**、可经桥使用模板勾选的全部应用工具（2026-12-05 用户裁定），MUST NOT 再出现「外部成员暂不能担任群主」「工具对 Codex provider 不适用」的旧口径。文档 MUST NOT 声称支持 Claude Code、MUST NOT 声称本产品对外部成员做压缩或画占用环、MUST NOT 发明「最近 N 条」历史窗口、MUST NOT 再写模板级 `kind` 或 `external_harness` 顶层块。
 
-`Docs/user-guide/configuration.md` SHALL 写出 **provider 条目**的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 键表（`kind` 在 `providers.<名>` 下，缺省 = HTTP；Codex 型才用后三个键；含含义、缺省值与范围）和一段可照抄的 JSON 示例；`command` 的说明 SHALL 与自动发现链一致（显式优先、缺省按 PATH → MSIX → npm → 版本管理器探测、每个候选 `--version` 验证、MSIX 路径每次现解析）；这些键 SHALL 与 `lib/models/provider_config.dart` / `lib/models/app_config.dart` 的解析路径双向一致（代码解析了而文档没写 ⇒ 守卫失败；文档当成配置键写而代码没有 ⇒ 守卫失败）。
+`Docs/user-guide/configuration.md` SHALL 写出 **provider 条目**的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 键表（`kind` 在 `providers.<名>` 下，缺省 = HTTP；Codex 型才用后三个键；含含义、缺省值与范围）和一段可照抄的 JSON 示例；`command` 的说明 SHALL 与自动发现链一致（显式优先、缺省按 PATH → MSIX → npm → 版本管理器探测、每个候选 `--version` 验证、MSIX 路径每次现解析）；这些键 SHALL 与 `lib/models/provider_config` / `lib/models/app_config` 的解析路径双向一致（代码解析了而文档没写 ⇒ 守卫失败；文档当成配置键写而代码没有 ⇒ 守卫失败）。
 
 `README.md` 的功能文档索引 SHALL 链接 `external-harness-agent.md`（索引与目录双向一致）；`Docs/user-guide/group-chat.md` SHALL 增加外部成员一节（模板引用 Codex provider、如何参与反应/mention/路由、无占用环、成员视图外部占位），`Docs/user-guide/agent-templates.md` 与 `Docs/user-guide/web-management.md` SHALL 说明 Providers 页的 Codex 类型、模板编辑器的 provider 驱动模型/档位下拉与条件字段（MUST NOT 再写「种类」下拉）。
 
 #### Scenario: 文档存在且被索引
 
 - **WHEN** 读 `README.md` 的功能文档索引与 `Docs/user-guide/` 目录
-- **THEN** `external-harness-agent.md` 存在且被索引链接，反向没有指向不存在文件的条目（既有 `test/unit/user_docs_test.dart` 双向一致断言全绿）
+- **THEN** `external-harness-agent.md` 存在且被索引链接，反向没有指向不存在文件的条目（既有 `test/unit/user_docs_test` 双向一致断言全绿）
 
 #### Scenario: 配置键双向一致
 
-- **WHEN** 跑 `test/unit/user_docs_test.dart`
-- **THEN** provider 条目的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 都在 `configuration.md` 的 JSON 示例/键表里，且都能在 `lib/models/provider_config.dart` / `lib/models/app_config.dart` 的解析路径找到；代码解析了而文档没写的键 SHALL 让该用例失败
+- **WHEN** 跑 `test/unit/user_docs_test`
+- **THEN** provider 条目的 `kind` / `command` / `startup_timeout_ms` / `shutdown_timeout_ms` 都在 `configuration.md` 的 JSON 示例/键表里，且都能在 `lib/models/provider_config` / `lib/models/app_config` 的解析路径找到；代码解析了而文档没写的键 SHALL 让该用例失败
 
 #### Scenario: 不声称未实现的能力
 

@@ -22,6 +22,6 @@
 
 ## 可重复检查
 
-仓库内的 PowerShell 冒烟用例 `test/integration/management_cli_smoke.ps1` 检查不同环境的实例身份、错误出口、方法发现，以及包含中文、引号和换行的提示词读写。`test/integration/agent_management_examples_test.dart` 从命令行运行两份 Python 示例，使用隔离核心、受控网关与真实文件工具。开发版截图来自上面的真实模型对话。
+仓库内的 PowerShell 冒烟用例 `test/integration/management_cli_smoke.ps1` 检查不同环境的实例身份、错误出口、方法发现，以及包含中文、引号和换行的提示词读写。`test/integration/agent_management_examples_test` 从命令行运行两份 Python 示例，使用隔离核心、受控网关与真实文件工具。开发版截图来自上面的真实模型对话。
 
-本次运行通过 121 项核心、模板和文档回归测试、两份示例的端到端测试、PowerShell 冒烟测试、296 项 Web 单测、Web 生产构建和 Edge 切回窗口测试。群聊示例覆盖真实读稿、成员 HTTP 错误和等待超时三个分支。变更涉及的 Dart 文件通过静态分析，OpenSpec change 通过严格校验。
+本次运行通过 121 项核心、模板和文档回归测试、两份示例的端到端测试、PowerShell 冒烟测试、296 项 Web 单测、Web 生产构建和 Edge 切回窗口测试。群聊示例覆盖真实读稿、成员 HTTP 错误和等待超时三个分支。变更涉及的 原语言文件通过静态分析，OpenSpec change 通过严格校验。

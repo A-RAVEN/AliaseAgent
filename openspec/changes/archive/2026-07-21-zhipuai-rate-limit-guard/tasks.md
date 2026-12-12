@@ -20,6 +20,6 @@
 ## 3. Integration
 
 - [x] 3.1 Rebuild sidecar.dll, run full test suite (126/127, 1 pre-existing failure)
-- [x] 3.2 Smoke test: `flutter test test/unit/sidecar_bridge_test.dart`
+- [x] 3.2 Smoke test: 原版命令（见迁移前记录）
 - [x] 3.3 Live test: verify ZhipuAI live test still passes with mutex + cooldown + backoff
 - [x] 3.4 Live test: rapid-fire 5 consecutive ZhipuAI searches — 5/5 success, 0 errors, 8370ms total ✓

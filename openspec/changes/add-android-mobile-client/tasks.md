@@ -23,4 +23,4 @@
 - [ ] 4.2 对齐移动访问管理、窄屏页面和 Android 原生文件选择、返回与对话框。
 - [ ] 4.3 按 PC 操作清单对照 Windows 与 Android。由 AliasAgent CLI 发起已支持的操作，以相同数据根的实际 GUI 读回并截图。没有 CLI 入口的平台行为单列覆盖缺口；协议/组件回归独立记录。保留 PC 恢复后手机能沿用原授权重连的功能检查。L12–L14 归 Windows 进程操作。
 
-4.1、4.2 的回归用例包括 `test/integration/mobile_remote_access_test.dart`、`test/unit/mobile_tunnel_test.dart` 及前端布局测试。4.3 的实际操作、结果和截图单独记录在 [双端 GUI 验收清单](gui-parity.md)。
+4.1、4.2 的回归用例包括 `test/integration/mobile_remote_access_test`、`test/unit/mobile_tunnel_test` 及前端布局测试。4.3 的实际操作、结果和截图单独记录在 [双端 GUI 验收清单](gui-parity.md)。

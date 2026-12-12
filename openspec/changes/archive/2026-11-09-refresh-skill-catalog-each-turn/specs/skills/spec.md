@@ -26,7 +26,7 @@
 
 ### Requirement: 技能目录注入系统提示词
 
-系统 SHALL 在每轮请求的系统提示词里注入一段技能目录（拼接位置在 `guard.inject()` 动态段之后，装配点见 `lib/services/agent.dart` 系统提示词拼装处）：每个**生效**技能一行 `- <name>: <description>`，按 `name` 字典序排列，并附一句使用说明（提示模型先 `load_skill(skill)` 再遵循其指令）。注入不受模板工具清单影响（用户拍板原文「技能对所有 Agent 模板全量生效、无逐模板开关」，`TODO.md:162`）。没有任何生效技能时 SHALL NOT 注入目录清单（不留空悬句子、不出现 "Available skills" 标题），但 SHALL 注入一段**创建技能简则**（2026-11-08 用户拍板追加，原话「至少该给个简单说明，告诉ai怎么写一个技能」）：静态固定文本，写明技能目录位置、技能名规则（目录名即技能名）、`SKILL.md` frontmatter 字段规则（`name` / `description` 必填，`compatibility` 选填、若提供则 1–500 字符，三者长度上限 64 / 1024 / 500）、写好下一条消息生效；有生效技能时简则 SHALL 随目录清单同段注入。简则内容 SHALL 与元数据校验规则一致（不一致即缺陷）。`description` SHALL NOT 由本应用再做截断或改写（超长在校验处已挡）。目录段与 `load_skill` 工具定义 SHALL 同开同关：注入目录的那一轮，其 `tools` 数组 SHALL 含 `load_skill` 定义。目录段的 token SHALL 计入既有 `fixedOverheadTokens` 估算（现状对整段系统提示词的估算即覆盖，用例 SHALL 断言注入前后估算差与目录段文本一致增长）。
+系统 SHALL 在每轮请求的系统提示词里注入一段技能目录（拼接位置在 `guard.inject()` 动态段之后，装配点见 `lib/services/agent` 系统提示词拼装处）：每个**生效**技能一行 `- <name>: <description>`，按 `name` 字典序排列，并附一句使用说明（提示模型先 `load_skill(skill)` 再遵循其指令）。注入不受模板工具清单影响（用户拍板原文「技能对所有 Agent 模板全量生效、无逐模板开关」，`TODO.md:162`）。没有任何生效技能时 SHALL NOT 注入目录清单（不留空悬句子、不出现 "Available skills" 标题），但 SHALL 注入一段**创建技能简则**（2026-11-08 用户拍板追加，原话「至少该给个简单说明，告诉ai怎么写一个技能」）：静态固定文本，写明技能目录位置、技能名规则（目录名即技能名）、`SKILL.md` frontmatter 字段规则（`name` / `description` 必填，`compatibility` 选填、若提供则 1–500 字符，三者长度上限 64 / 1024 / 500）、写好下一条消息生效；有生效技能时简则 SHALL 随目录清单同段注入。简则内容 SHALL 与元数据校验规则一致（不一致即缺陷）。`description` SHALL NOT 由本应用再做截断或改写（超长在校验处已挡）。目录段与 `load_skill` 工具定义 SHALL 同开同关：注入目录的那一轮，其 `tools` 数组 SHALL 含 `load_skill` 定义。目录段的 token SHALL 计入既有 `fixedOverheadTokens` 估算（现状对整段系统提示词的估算即覆盖，用例 SHALL 断言注入前后估算差与目录段文本一致增长）。
 
 #### Scenario: 没有技能也给出写作简则
 - **WHEN** 生效技能集合为空（用户从未创建技能目录，或目录里没有通过校验的技能）

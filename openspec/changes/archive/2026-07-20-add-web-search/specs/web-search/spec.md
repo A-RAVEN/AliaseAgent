@@ -6,11 +6,11 @@
 The system SHALL expose a `web_search` tool to the main model. The tool description SHALL dynamically list all configured search providers with their capabilities. The tool SHALL accept `query` (required), `providers` (array of provider names, default to all configured), `depth` ("basic" | "deep", default "basic"), and `max_results` (1-10, default 5).
 
 #### Scenario: Main model selects single provider
-- **WHEN** the main model calls `web_search` with `{"query":"Flutter FFI","providers":["searxng"],"depth":"basic","max_results":5}`
+- **WHEN** the main model calls `web_search` with `{"query":"旧界面框架 FFI","providers":["searxng"],"depth":"basic","max_results":5}`
 - **THEN** only the SearXNG provider is executed
 
 #### Scenario: Main model selects multiple providers
-- **WHEN** the main model calls `web_search` with `{"query":"Flutter FFI","providers":["searxng","zhipuai"],"depth":"basic","max_results":3}`
+- **WHEN** the main model calls `web_search` with `{"query":"旧界面框架 FFI","providers":["searxng","zhipuai"],"depth":"basic","max_results":3}`
 - **THEN** both providers execute in parallel; zhipuai handles search+reading+synthesis via platform web_search tool; searxng returns snippet results via REST API
 
 #### Scenario: Tool description reflects configured providers
@@ -49,18 +49,18 @@ Each provider SHALL have a configurable timeout. The dispatcher SHALL enforce an
 - **THEN** the provider returns a timeout error
 
 ### Requirement: Web search execution on worker isolate
-The `web_search` FFI call SHALL execute on a Dart worker isolate, NOT the main UI isolate. The pattern SHALL follow the existing `sendMessage` isolate model (`Isolate.spawn` + `SendPort`/`ReceivePort`).
+The `web_search` FFI call SHALL execute on a 过渡版业务进程 isolate, NOT the main UI isolate. The pattern SHALL follow the existing `sendMessage` isolate model (`Isolate.spawn` + `SendPort`/`ReceivePort`).
 
 #### Scenario: Web search does not block UI
 - **WHEN** `web_search` is executing for 5+ seconds
-- **THEN** the Flutter UI remains responsive (animations continue, user can switch sessions)
+- **THEN** the 旧桌面 UI remains responsive (animations continue, user can switch sessions)
 
 ### Requirement: Search result normalization
 All search results from any provider SHALL be normalized to `{title, url, content}` format. The `content` field SHALL be serialized as a JSON string before embedding in the tool result sent to the main model, consistent with the existing tool result contract (`_executeTool` casting `content` as `String`).
 
 #### Scenario: Normalized results serialized for tool result
 - **WHEN** web_search returns namespaced results
-- **THEN** the C++ side serializes content as `jsonEncode(namespaced_content)` before returning via FFI; Dart `_executeTool` receives a flat JSON string
+- **THEN** the C++ side serializes content as `jsonEncode(namespaced_content)` before returning via FFI; 旧核心 `_executeTool` receives a flat JSON string
 
 ### Requirement: Search depth control
 The `depth` parameter SHALL be specified by the main model. All providers SHALL ignore `depth` in this change — ZhipuAI's web_search tool auto-determines depth, SearXNG and Kimi have no depth concept. The parameter is reserved for future differentiation.

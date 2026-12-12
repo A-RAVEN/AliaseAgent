@@ -25,9 +25,9 @@
 
 | 维度 | 决策 | 说明 |
 |------|------|------|
-| 交互层 | Flutter 独立应用 | 一套代码覆盖桌面 + 移动端 |
+| 交互层 | 旧界面框架 独立应用 | 一套代码覆盖桌面 + 移动端 |
 | Agent 执行 | PC 本地执行 | 代码操作在 PC，移动端仅对话 |
-| Sidecar | C++ via FFI | 系统能力层，Flutter 通过 dart:ffi 调用 |
+| Sidecar | C++ via FFI | 系统能力层，旧界面框架 通过 原生接口 调用 |
 | 服务端 | 轻量消息中继 | 仅负责消息同步和会话存储 |
 | 模型策略 | Agent Type 一等公民 | 每个 Agent Type 独立指定 provider/model/api/context/tools/system prompt，不设全局模型 |
 | 交互模式 | 手动选择 + 自动编排 | 手动指定当前回复的 Agent Type，也支持 Agent 流水线自动协作 |

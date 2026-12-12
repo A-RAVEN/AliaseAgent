@@ -6,7 +6,7 @@
 
 真机实测（`add-deepseek-web-search` 的 7.1）暴露过一例：启动后立刻发送，那一轮模型一个工具都没调、整轮空转。当时的处置只在真机用例里加等待，产品代码没动 —— 本规范把这件事变成产品行为。
 
-**症状要说准**（第一轮对抗验证后更正）：不是"工具清单是空的"。`lib/main.dart` 的 `_initSearchAndTools()` 里，`_toolDefs = base` 在 `await _sidecar.browserAvailable()` **之前**同步执行，而 `base` 无条件含 8 个本地工具（`read_file` / `write_file` / `edit_file` / `list_dir` / `get_current_time` / `glob_file` / `grep_file` / `run_command`）。所以启动窗口期那一轮的清单**非空**，缺的是**动态加入的那批**：`web_search` / `web_fetch` / 浏览器四件套。后果是模型拿不到搜索能力（那次它一个工具都没调）。
+**症状要说准**（第一轮对抗验证后更正）：不是"工具清单是空的"。`lib/main` 的 `_initSearchAndTools()` 里，`_toolDefs = base` 在 `await _sidecar.browserAvailable()` **之前**同步执行，而 `base` 无条件含 8 个本地工具（`read_file` / `write_file` / `edit_file` / `list_dir` / `get_current_time` / `glob_file` / `grep_file` / `run_command`）。所以启动窗口期那一轮的清单**非空**，缺的是**动态加入的那批**：`web_search` / `web_fetch` / 浏览器四件套。后果是模型拿不到搜索能力（那次它一个工具都没调）。
 
 ## ADDED Requirements
 

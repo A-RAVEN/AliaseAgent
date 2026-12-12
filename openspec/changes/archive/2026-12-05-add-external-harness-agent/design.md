@@ -2,13 +2,13 @@
 
 现状（已读代码核实）：
 
-- 模板配置在 `lib/models/agent_type_config.dart`：`fromJson` 把 `provider` 当**必填字符串**（`json['provider'] as String`），`toJson` 总是写 `provider`；`lib/models/app_config.dart` 的 `agentTypes` 逐项解析。
-- 创建路径在 `lib/services/agent_factory.dart`：`resolveCandidate` 要求模板存在、provider 已定义、窗口正整数、工具名都在 `ToolCatalog`；`create` / `createMember` 都返回具体的 `Agent`（`lib/services/agent.dart`），注册表 `AgentRegistry` 也按 `Agent` 存。
-- 群聊执行在 `lib/services/group_service.dart`：`ensureMemberAgent` 调 `factory.createMember`，`_runMemberRound` 调 `instance.send(...)` / `assembleMemberView()` / `contextSnapshot`；`lastReactedSeq` 只存在**单条链的内存里**（`_executorLoop` / `_executorLoopParallel` 局部变量），链结束即丢。
-- 逐成员投影在 `lib/services/group_view_loader.dart`（只读 `seq > 高水位`、`visibility` 过滤、他人公开行加「Y 说：」前缀），隐私边界是现成可复用的。
-- 持久化：`lib/services/database_service.dart` 当前 `_schemaVersion = 14`；`sessions` 有 `workspace` / `owner_member_id`，`group_members` 有 `overrides_json` / `removed_at`，没有任何外部线程字段。
-- 无头核心在 `lib/core/headless_core.dart`：`HttpServer.bind(loopbackIPv4, port)` + `_handleHttpRequest` 分发 `/ws` 与静态文件；`kCoreRpcMethodNames` 与 `_registerMethods` 一一对应；`group.view` 返回本次运行内最近一次 `ContextSnapshot`。
-- 产品已有 MCP **客户端**（`lib/models/mcp_config.dart`、`lib/services/mcp/`、spec `mcp-client`）；本次要反向当 **MCP server**。
+- 模板配置在 `lib/models/agent_type_config`：`fromJson` 把 `provider` 当**必填字符串**（`json['provider'] as String`），`toJson` 总是写 `provider`；`lib/models/app_config` 的 `agentTypes` 逐项解析。
+- 创建路径在 `lib/services/agent_factory`：`resolveCandidate` 要求模板存在、provider 已定义、窗口正整数、工具名都在 `ToolCatalog`；`create` / `createMember` 都返回具体的 `Agent`（`lib/services/agent`），注册表 `AgentRegistry` 也按 `Agent` 存。
+- 群聊执行在 `lib/services/group_service`：`ensureMemberAgent` 调 `factory.createMember`，`_runMemberRound` 调 `instance.send(...)` / `assembleMemberView()` / `contextSnapshot`；`lastReactedSeq` 只存在**单条链的内存里**（`_executorLoop` / `_executorLoopParallel` 局部变量），链结束即丢。
+- 逐成员投影在 `lib/services/group_view_loader`（只读 `seq > 高水位`、`visibility` 过滤、他人公开行加「Y 说：」前缀），隐私边界是现成可复用的。
+- 持久化：`lib/services/database_service` 当前 `_schemaVersion = 14`；`sessions` 有 `workspace` / `owner_member_id`，`group_members` 有 `overrides_json` / `removed_at`，没有任何外部线程字段。
+- 无头核心在 `lib/core/headless_core`：`HttpServer.bind(loopbackIPv4, port)` + `_handleHttpRequest` 分发 `/ws` 与静态文件；`kCoreRpcMethodNames` 与 `_registerMethods` 一一对应；`group.view` 返回本次运行内最近一次 `ContextSnapshot`。
+- 产品已有 MCP **客户端**（`lib/models/mcp_config`、`lib/services/mcp/`、spec `mcp-client`）；本次要反向当 **MCP server**。
 
 外部事实（本地副本快照：`E:\Temp\codex-docs\`（2026-12-03 应用户要求从 `%TEMP%` 迁至 E 盘），抓取时间 2026-12-01；引用处标注文件与行段）：
 
@@ -73,7 +73,7 @@
 - 进程启动命令与超时走配置（D12），不写死在代码里。
 - **Windows 启动形态**：MSIX 商店版是包内原生 `codex.exe`（`<InstallLocation>\app\resources\codex.exe`），没有 `.cmd` 包装问题；但 `InstallLocation` 含版本号，**每次启动必须现解析**，禁止写死。npm 安装才可能遇到 `codex.cmd` / `codex.ps1`，遇到时用 `cmd.exe /c` 启动（不是 shell 拼串，参数仍按列表传）。magpie 先例（其二进制字符串实证）：内置已知安装位置目录表逐个探测（含 `\WindowsApps\OpenAI.Codex` 前缀、`/usr/lib/deepseek-harness-desktop`、各 `.app` 包），并驱动 Codex 桌面应用自己的 app-server（多条 "restarting the Codex app's app-server" 字符串）——证明「按已知位置目录探测 + `--version` 验证」可行；本 change 采用同一先例并加 PATH/npm/版本管理器候选。
 - **stdout 只当 JSONL**：非 JSON 行（例如外部程序往 stdout 打日志）SHALL 记一行日志并继续读下一行，MUST NOT 因一行坏数据把整轮判死；stderr 逐行进日志但 MUST NOT 被当成失败信号（与 `mcp-client` 的 stdio 口径一致）。
-- 进程生命周期管理参考在途 change `add-background-command-jobs` 的模式（懒启动、显式终止、完成等待、可观察状态），但本 change **不依赖它先落地**：外部 harness 进程全在 Dart 侧用 `dart:io` 管理，不改 C++ 异步 subprocess / job 登记处。
+- 进程生命周期管理参考在途 change `add-background-command-jobs` 的模式（懒启动、显式终止、完成等待、可观察状态），但本 change **不依赖它先落地**：外部 harness 进程全在 业务进程侧用 `旧核心:io` 管理，不改 C++ 异步 subprocess / job 登记处。
 
 **D3 — 上下文 = native-thread 增量特例（2026-12-02 用户拍板，推翻旧的「无状态每轮」）。**
 
@@ -174,7 +174,7 @@
 - **web 模板编辑器**：provider 下拉照常列出全部 provider（含 Codex）；选中 Codex provider 时，模型与思考强度改为下拉——模型来自该 provider 的 `models`（为空则先触发一次 D13 探测），effort 来自所选模型的 `supportedReasoningEfforts`、缺省预选 `defaultReasoningEffort`；**工具勾选保留**（与内置同语义，决定桥上暴露哪些应用工具——2026-12-05 用户裁定）；隐藏模态/窗口/压缩阈值控件（这些对 Codex provider 不适用）；保留系统提示词（人格）与头像。探测与缓存都失败时退回模型自由文本并给**可见提示**（MUST NOT 静默）；HTTP provider 的编辑器逐字不变；**不再有「种类」下拉**。
 - **外部成员卡**：不画占用环，显示可读「外部」徽标（文本，非仅颜色）；工作状态徽标照旧（`group.list` 的 busy 仍来自链/服务）。
 - **成员视图**：外部成员不返回假的 `ContextSnapshot`，`group.view` 给 `{external: true, notice}` 形状；界面显示「上下文由 Codex 原生 thread 管理，本视图不显示占用环；更早的 native 历史在 thread 丢失后不可恢复」，MUST NOT 复用「本次运行内没发过言」的文案。
-- **Flutter 桌面模板编辑器**：本期不提供 provider 类型选择；打开一个 `provider` 指向 Codex 型 provider 的模板时只读展示并提示「Codex provider 的模板请在 web 管理屏编辑」，禁用保存——避免 Flutter 侧仍按 HTTP 目录/密钥校验而误判。
+- **旧桌面模板编辑器**：本期不提供 provider 类型选择；打开一个 `provider` 指向 Codex 型 provider 的模板时只读展示并提示「Codex provider 的模板请在 web 管理屏编辑」，禁用保存——避免 旧界面框架 侧仍按 HTTP 目录/密钥校验而误判。
 - **不拆分的理由**：没有 Providers 页的 Codex 类型，用户只能手改 `config.json` 才能创建 Codex provider（产品已有 Providers 页，这等于功能不可达）；模板编辑器没有 provider 驱动的模型/档位下拉，用户只能盲填 Codex 模型名；不画「无环」会让成员卡永久显示「没有快照」占位，等于说谎。三处都小、都局部，拆出去只会留下半可用的功能。
 - 群聊成员卡的齿轮面板：外部成员的「工具子集」覆盖**与内置同语义**（收窄桥上暴露面——2026-12-05 用户裁定，废除旧的「隐藏+忽略」条款）；提示词追加与思考强度照常生效。群主选择入口对外部成员**不再禁用**（外部可任群主，见 D3）。
 
@@ -182,7 +182,7 @@
 
 - Codex 型 provider 条目（`providers.<名字>.kind = "codex"`）承载 harness 安装配置；**原 `external_harness` 顶层块取消**，字段搬到 provider 条目：
   - `command`：字符串；**显式配置优先**（可执行文件/绝对路径；用户装了 CLI 但自动发现不到时改这里）。缺省（`"codex"` 或缺席）走**自动发现链**，按顺序逐个候选并跑 `--version` 验证可用才采纳：① PATH（`Get-Command codex` / `where codex` 等价）；② MSIX 商店包：`Get-AppxPackage -Name OpenAI.Codex`（或 glob `C:\Program Files\WindowsApps\OpenAI.Codex_*` 前缀匹配）→ `<InstallLocation>\app\resources\codex.exe`，**每次启动现解析，禁止写死版本路径**；③ npm 全局（`%APPDATA%\npm\codex.cmd` 与 `node_modules\@openai\codex`）；④ 版本管理器 shim（volta / fnm / scoop）。全部落空 ⇒ 可归因错误，列出试过的位置与各自的 `--version` 结果；发现逻辑 SHALL 有单测（假目录布局），MUST NOT 依赖真实安装。
-  - `startup_timeout_ms`：整数毫秒；缺省 `60000`、范围 `1000..600000`——**直接复用** `lib/models/mcp_config.dart` 的 `kMcpDefaultConnectTimeoutMs` / `kMcpMinConnectTimeoutMs` / `kMcpMaxConnectTimeoutMs`（同一产品里既有的启动等待常量，不另编数）。
+  - `startup_timeout_ms`：整数毫秒；缺省 `60000`、范围 `1000..600000`——**直接复用** `lib/models/mcp_config` 的 `kMcpDefaultConnectTimeoutMs` / `kMcpMinConnectTimeoutMs` / `kMcpMaxConnectTimeoutMs`（同一产品里既有的启动等待常量，不另编数）。
   - `shutdown_timeout_ms`：整数毫秒；缺省 `5000`、范围 `100..60000`——复用 `kMcpDefaultShutdownTimeoutMs` / `kMcpMinShutdownTimeoutMs` / `kMcpMaxShutdownTimeoutMs`（MCP stdio 关闭的既有常量）；同时用作**取消中断的等待上界**（同一个键，不另造数）。
 - **`command` 在 provider 条目上解析**（按单个 Codex provider 语义走，见 D1）；HTTP provider 上出现这三个键 SHALL 被忽略并打一行日志（不是 HTTP provider 的配置面），MUST NOT 影响 HTTP 行为。
 - 非法值一律回落缺省并逐键打一行日志（与 `core.port` / `mcp.*` 的回落口径一致）；三个键只在 Codex provider 的 `toJson` 中写回（可在 `config.json` 里发现），并**必须**进 `Docs/user-guide/configuration.md` 的键表（守卫见 tasks）。
@@ -203,7 +203,7 @@
 - `agent-runtime`（MODIFIED「统一创建、注册与销毁 Agent」+ ADDED「Codex provider 的执行分流」）：工厂/注册表/`AgentSessionController` 的静态类型必须从具体 `Agent` 变成运行接口，这是既有要求的真实行为变化（MODIFIED）；`resolveCandidate` 按 provider kind 分流、外部种类不建 sidecar 上下文 / 不走 ToolCatalog / 不参与压缩/占用环，是新行为（ADDED）。
 - `agent-group-chat`（ADDED「外部 harness 成员」）：外部成员如何进候选/mention/群主路由/串并行、增量投递、PASS 桥、成员卡/成员视图的外部呈现，全部是组聊能力内的新增语义；其中「成员卡无环」「成员视图外部占位」用显式适用范围条款覆盖既有要求，避免第二重 MODIFIED；「外部成员可任群主」为 2026-12-05 用户裁定后的正面条款。
 - `session-persistence`（ADDED「外部线程列」）：四列是新的持久化约定，必须独立成条；v15 迁移语义（无回填、唯一行、清空规则）也在这里。没有改任何既有列/既有表。
-- `agent-template-management`（MODIFIED「模板字段在保存前校验」+ ADDED「Codex provider 模板的桌面端只读呈现」）：保存校验必须按 **provider kind** 分支（provider 仍必填、已定义；Codex provider 下工具/窗口/档位白名单不再按内置规则校验）；Flutter 桌面编辑器对 Codex provider 的模板只读是新的界面行为（ADDED）。
+- `agent-template-management`（MODIFIED「模板字段在保存前校验」+ ADDED「Codex provider 模板的桌面端只读呈现」）：保存校验必须按 **provider kind** 分支（provider 仍必填、已定义；Codex provider 下工具/窗口/档位白名单不再按内置规则校验）；旧桌面编辑器对 Codex provider 的模板只读是新的界面行为（ADDED）。
 - `web-management-ui`（ADDED「Codex 型 Provider 的管理与探测」+「模板编辑器的 provider 驱动模型/档位」）：Providers 页需要 Codex 类型与探测；模板编辑器要在既有 provider 下拉基础上按 kind 切换模型/档位数据源。HTTP provider 的既有行为不变，故用 ADDED 而不是改既有整段。
 - `user-documentation`（ADDED「外部 harness agent 的用户文档」）：新用户文档、README 索引、`configuration.md` 的 provider 字段与可失败守卫；这是既有用户文档能力的增量。
 - 不改 `mcp-client`：那份规范规定 AliasAgent 作为 MCP **客户端**的行为；本 change 是**服务端**，放在新能力里，避免把两种方向混成一份规范。
@@ -223,7 +223,7 @@
 - **[模板改动不热更新]** → 与内置「模型/工具/提示词创建时冻结」同一口径；外部成员额外要求进程重建（单聊切模板 / 成员编辑）；文档写清「只保存模板不重建 = 下一条消息不变」。
 - **[群聊隐私失守]** → 增量投递只读 `visibility=public` 的行，并去掉本人作者行；测试抓实际发给 App Server 的 turn 文本断言无他人私有内容（沿用群聊 spec 的输入通道判据）。
 - **[Windows 孤儿进程]** → stdin 关闭 → 等 `shutdown_timeout_ms` → `taskkill /T /F`；应用停机、删成员、删组、删会话都走同一回收路径；测试检查 pid。
-- **[开发者工具链差异]** → 不新增 Dart 依赖；`dart:io` 的 `Process.start` 在 Windows 上可用；测试夹具用 Dart 脚本模拟 App Server（`Process.start(Platform.resolvedExecutable, [script])`），不依赖外部 npm 包。
+- **[开发者工具链差异]** → 不新增 旧核心 依赖；`旧核心:io` 的 `Process.start` 在 Windows 上可用；测试夹具用 旧核心 脚本模拟 App Server（`Process.start(Platform.resolvedExecutable, [script])`），不依赖外部 npm 包。
 - **[Trade-off] Codex provider 不参与我们的压缩/环** → 失去统一的上下文可视化；换来不把两套压缩机制叠在一起（叠加会重复压缩、口径互相污染）。
 - **[Trade-off] 首接只有 Codex** → 通用路径已经存在，但 Gemini 适配器未实现；用户文档必须写明「当前只有 Codex」。
 
@@ -233,7 +233,7 @@
 2. **schema v14→v15**：四处 `ADD COLUMN`（D8），无回填；`_schemaVersion` 14→15；`_onCreate` 镜像。旧库升级后旧行 external 字段全 NULL = 内置/未启动，行为不变。降级不保证（沿用现有 schema 版本策略）。
 3. **落地顺序**：配置层（provider `kind` + provider 字段 + 模板校验）→ v15 持久化 → App Server 客户端/进程管理 → 模型/档位发现 → 增量与 bootstrap → 事件翻译 → MCP server 桥 → 接口抽取/工厂分流 → 单聊打通 → 群聊打通 → UI → 文档 → 全层测试与 live。与 `add-background-command-jobs` 无落地依赖（只参考其进程管理模式），与 `add-agent-mcp-registration` 无交集。
 4. **回退**：把 provider 的 `kind` 改回 HTTP（或删掉 Codex provider 并让模板换 HTTP provider）即回内置路径；external 列留存无害；进程随实例销毁。已产生的 Codex rollout 不会被删除（在 `CODEX_HOME`/`~/.codex/sessions` 下），回退后不再被引用。
-5. **验证分层**：`test/unit`（provider kind/provider 字段/命令发现链/模型发现与缓存回退/增量/翻译/`group_react`/文档守卫）、`test/widget`（Flutter Codex-provider 模板只读）、`test/integration`（假 App Server 进程 + 假 MCP 调用 + 单聊/群聊/取消/线程丢失）、web vitest + e2e、`integration_test --tags live`（发现链定位 MSIX CLI 后跑真探针 + `read_image` 视觉验收；发现链找不到 CLI 才跳过留证据）。
+5. **验证分层**：`test/unit`（provider kind/provider 字段/命令发现链/模型发现与缓存回退/增量/翻译/`group_react`/文档守卫）、`test/widget`（旧界面框架 Codex-provider 模板只读）、`test/integration`（假 App Server 进程 + 假 MCP 调用 + 单聊/群聊/取消/线程丢失）、web vitest + e2e、`integration_test --tags live`（发现链定位 MSIX CLI 后跑真探针 + `read_image` 视觉验收；发现链找不到 CLI 才跳过留证据）。
 
 ## 待实测 / Open Questions（已核销的注明依据；未核销的不许编造答案）
 
@@ -254,7 +254,7 @@
 
 ## live 实测回填（2026-12-05，Windows / MSIX Codex CLI 0.171.0-alpha.13.2）
 
-跑法：`flutter test --tags live --run-skipped integration_test/live_external_harness_test.dart -d windows`。
+跑法：原版命令（见迁移前记录）。
 实测环境：`C:\Program Files\WindowsApps\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\app\resources\codex.exe`（`source=msix`），登录态为 ChatGPT；产物截图 `test/live_visual/external-harness-live.png`。
 
 逐条对应上面的编号（只写实测到的，没跑到的不冒充）：
@@ -276,6 +276,6 @@
 
 ### 新增/修正的产品行为（由 live 发现，已落代码与测试）
 
-- **环回 MCP 必须绕过代理**：`ExternalMcpInjection.environment` 现在总是给子进程注入 `NO_PROXY` / `no_proxy`（合并用户已有值 + 环回地址），方案 A/B 都生效。测试：`test/integration/external_mcp_injection_test.dart`。
-- **MCP server 支持 GET SSE**：真实 rmcp 客户端会开事件流；`ExternalMcpServer.handle` 对合法令牌的 GET 返回 `200 text/event-stream` 并周期心跳，DELETE 仍 405，未知令牌 GET 返回 401。测试：`test/integration/external_mcp_server_test.dart`。
+- **环回 MCP 必须绕过代理**：`ExternalMcpInjection.environment` 现在总是给子进程注入 `NO_PROXY` / `no_proxy`（合并用户已有值 + 环回地址），方案 A/B 都生效。测试：`test/integration/external_mcp_injection_test`。
+- **MCP server 支持 GET SSE**：真实 rmcp 客户端会开事件流；`ExternalMcpServer.handle` 对合法令牌的 GET 返回 `200 text/event-stream` 并周期心跳，DELETE 仍 405，未知令牌 GET 返回 401。测试：`test/integration/external_mcp_server_test`。
 - **方案 B 的 `-c` 值加引号**：`-c mcp_servers.aliasagent.url="http://..."`（TOML 字符串），避免 URL 里的 `:` 被配置解析误判；测试同上 injection。

@@ -26,7 +26,7 @@
 
 ## Impact
 
-- **Dart**：新增 `lib/services/slash_commands.dart`（纯函数 `expandSlashCommand(String text, List<String> activeSkillNames)` 返回替换后的模型文本，未命中原样返回）；`lib/services/agent.dart` 的 `_buildApiMessages` 在构造 user 文本块处调用它（单点接线，`_callModel` 与压缩投影共用）。
+- **旧核心**：新增 `lib/services/slash_commands`（纯函数 `expandSlashCommand(String text, List<String> activeSkillNames)` 返回替换后的模型文本，未命中原样返回）；`lib/services/agent` 的 `_buildApiMessages` 在构造 user 文本块处调用它（单点接线，`_callModel` 与压缩投影共用）。
 - **测试**：`test/unit`（纯函数全边界：命中/未命中/空白/大小写/多行/技能消失）；`test/integration`（FakeSidecar：发给模型的 user 文本是展开版、库中与标题是原文、未命中原样透传、第二轮历史里该条仍按当轮集合判定）；`test/widget`（输入 `/技能名 正文` 发送，气泡显示原文）。纯文本确定性变换，不新增 live 用例（分层原则：便宜层已锁行为）。
 - **文档**：`Docs/user-guide/slash-commands.md`、`README.md` 索引、文档守卫用例。
 - **不动**：C++/FFI、`load_skill` 定义与闸门、技能目录扫描、配置格式、DB schema。

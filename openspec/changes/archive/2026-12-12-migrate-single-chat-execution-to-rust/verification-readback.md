@@ -7,14 +7,14 @@ node web/e2e/stage2_release_rollback_readback.mjs "$PreviousRelease" "$Stage2Rel
 node web/e2e/stage2_release_rollback_readback.mjs "$PreviousRelease" "$Stage2Release" stage2-aba-01
 ```
 
-第一行只核对实际旧版和候选清单中的程序哈希。第二行在全新合成 `dev` 家目录顺序运行。旧版两段直接启动同包 Dart VM 和 kernel，候选阶段只开一次正式 Windows 壳。旧版先经 CLI 写入模板、合成会话并上传一张图片。候选 CLI 对同一会话读取原图片，执行经本机合成模型 SSE 驱动的真实 `read_file` 单聊，核对 Rust PID 实际拥有模型连接、HostExecution v1 固定诊断和公开用量。用 `workspace.show` 显示该会话，按本次壳 PID 和 EXE 只读截图。回退后用旧版 CLI 读取同一历史、工具、发送回执和图片，再改名并确认可写。每段先核对所属进程、端口与文件锁释放。
+第一行只核对实际旧版和候选清单中的程序哈希。第二行在全新合成 `dev` 家目录顺序运行。旧版两段直接启动同包 旧虚拟机 和 kernel，候选阶段只开一次正式 Windows 壳。旧版先经 CLI 写入模板、合成会话并上传一张图片。候选 CLI 对同一会话读取原图片，执行经本机合成模型 SSE 驱动的真实 `read_file` 单聊，核对 Rust PID 实际拥有模型连接、HostExecution v1 固定诊断和公开用量。用 `workspace.show` 显示该会话，按本次壳 PID 和 EXE 只读截图。回退后用旧版 CLI 读取同一历史、工具、发送回执和图片，再改名并确认可写。每段先核对所属进程、端口与文件锁释放。
 
 定向证据留在 `build/stage2-proof/<报告名>`。截图需离线确认显示实际会话和工具结果；失败时保留已完成的阶段、发送 ID 和失败检查点。合成 SSE 只计模型与工具传输覆盖。正式 cpolar/旧设备授权续期另列，避免将本次 SQLite 回退读回视为设备续期证据。
 
 ## Android 已配对隔离夹具
 
 ```powershell
-./scripts/build_windows_core_kernel.ps1 -EntryPoint test/fixtures/mobile_transport_worker.dart -OutputFile build/stage2-mobile-fixture.dill
+./scripts/build_windows_core_kernel.ps1 -EntryPoint test/fixtures/mobile_transport_worker -OutputFile build/stage2-mobile-fixture.dill
 node web/e2e/android_paired_acceptance.mjs "$Stage2Release" stage2-android-01 build/stage2-mobile-fixture.dill --stage2 --preflight
 node web/e2e/android_paired_acceptance.mjs "$Stage2Release" stage2-android-01 build/stage2-mobile-fixture.dill --stage2
 node web/e2e/android_paired_acceptance.mjs --checkpoint stage2-android-01

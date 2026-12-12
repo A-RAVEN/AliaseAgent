@@ -273,7 +273,7 @@ TEST_CASE("context: 毒化且仍有在途调用时销毁如实失败并保留资
   std::thread request_thread([&]() { send_slow("poisoned-ctx", server, 42); });
   REQUIRE(wait_until([&]() { return g_first_chunk_seen.load(); }, std::chrono::seconds(10)));
 
-  // 模拟 Dart 桥的兜底判决：取消失败 ⇒ 该上下文被标为毒化。
+  // 模拟 调用桥的兜底判决：取消失败 ⇒ 该上下文被标为毒化。
   auto ctx = context::Registry::instance().find("poisoned-ctx");
   REQUIRE(ctx != nullptr);
   ctx->mark_poisoned();

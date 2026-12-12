@@ -106,7 +106,7 @@ impl Parts {
             return;
         }
         // A provider can correct a streamed item spanning several tool calls.
-        // Preserve Dart's UTF-16 boundaries without splitting a surrogate pair.
+        // Preserve persisted UTF-16 boundaries without splitting a surrogate pair.
         let Some(indices) = self.items.get(item) else {
             return;
         };

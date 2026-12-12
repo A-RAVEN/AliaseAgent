@@ -26,10 +26,10 @@ Rust 实现 SHALL 保持原会话、群聊、模型执行、上下文压缩、�
 
 ### Requirement: 测试和开发工具独立于已退役实现
 
-当前开发、测试、管理脚本和默认构建 SHALL 仅使用原生核心与 Rust CLI。仓库 SHALL 移除 Dart 核心、CLI、Flutter 桌面工程及依赖 SDK 的测试。旧合同 SHALL 通过独立样本、组件或跨进程断言验证。
+当前开发、测试、管理脚本和默认构建 SHALL 仅使用原生核心与 Rust CLI。仓库 SHALL 移除旧核心、旧 CLI、旧桌面工程和依赖旧 SDK 的测试。旧合同 SHALL 通过独立样本、组件或跨进程断言验证。
 
 #### Scenario: 仓库无旧 SDK 仍可开发
-- **WHEN** 在无法找到 Dart 和 Flutter 的环境中按开发指南准备依赖、编译并运行测试
+- **WHEN** 在没有旧 SDK 的环境中按开发指南准备依赖、编译并运行测试
 - **THEN** 核心、CLI、测试夹具均不读取已删除的源码或调用旧 SDK，管理调用使用指定 profile，源码壳可启动并完成正常关停
 
 #### Scenario: 保留旧行为验证依据

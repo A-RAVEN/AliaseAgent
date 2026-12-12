@@ -3,7 +3,7 @@
 点一个会开新标签页的链接（`target="_blank"` 或 `window.open`）时，浏览器 worker 只等 **1 秒**（`scripts/browser_worker.py` 的 `NEW_PAGE_WAIT_SEC`）就断定"这次是原地跳转"，于是**不跟随新标签页**、快照停在被点的那张原页面上。只要新标签页注册得比 1 秒更晚，这个判定就错。后果有两层：
 
 - **产品层**：AI 以为自己在看搜索结果页，实际上真正的落地页它一次都没看到（点进去的内容读不到）。
-- **验证层**：`test/integration/browser_worker_test.dart` 里那条"点 `target=_blank` 要跟随新标签页"的用例，**单独跑必过、跟着全量套件跑约一半概率失败**（全量时机器负载高得多），让"全量测试全绿"这个验收口径变得不可信。
+- **验证层**：`test/integration/browser_worker_test` 里那条"点 `target=_blank` 要跟随新标签页"的用例，**单独跑必过、跟着全量套件跑约一半概率失败**（全量时机器负载高得多），让"全量测试全绿"这个验收口径变得不可信。
 
 **根因的立场（本设计如实标成推断）**：全量时"新标签页注册得比 1 秒更晚"这个解释**在本机没有读数支持** —— 唯一一条注册耗时实测是 worker 里 `NEW_PAGE_WAIT_SEC` 注释写的 **0.16–0.36 秒**（1.0 秒是它的 2–6 倍余量），而且那次是在没有负载的单文件运行下量的。所以本变更按"等待窗口在负载下不够长"这一条最可能的解释去修，并用一条确定性的用例证明"窗口长度确实决定了一条晚到的新页会不会被跟随"；真实全量间歇失败的成因，本变更不做断言。
 
@@ -46,7 +46,7 @@
 ## Impact
 
 - **产品代码**：`scripts/browser_worker.py` —— 点击前的预检、两个窗口（含起算点改到点击返回之后）、取页三步（页面处理器同时登记页对象）、per-call 记录新增一个键并每次复位。
-- **测试**：`test/integration/browser_worker_test.dart` 新增"新标签页比 1 秒窗口更晚"的确定性用例、具名目标用例、记账键与其复位用例；既有那条"点 `target=_blank` 要跟随"的用例保留并加一条"命令总耗时小于 3 秒"的断言；重写 `_handle_click` 时**必须保留**既有源码扫描用例钉住的 `_recheck_window_bounds("click")` 调用点。
+- **测试**：`test/integration/browser_worker_test` 新增"新标签页比 1 秒窗口更晚"的确定性用例、具名目标用例、记账键与其复位用例；既有那条"点 `target=_blank` 要跟随"的用例保留并加一条"命令总耗时小于 3 秒"的断言；重写 `_handle_click` 时**必须保留**既有源码扫描用例钉住的 `_recheck_window_bounds("click")` 调用点。
 - **文档**：`Docs/user-guide/tools-browser.md` 的等待时长表述随代码同步（两处措辞不同，判据要按点名式核对）。
 - **规范**：`openspec/specs/browser-tool/spec.md` 的两条既有条文（`Stay-hidden default and follow-new-tab (design 甲)`、`Text snapshot for a non-multimodal model`）经 `## MODIFIED Requirements` 整块合并；既有条文的改前/改后原文抄在 `tasks.md` 的收口条目里留档。
 - **不做**（明确划界）：不动 `ctest` 里那条联网搜索用例的不稳定（另一件事）；不改"看不到窗口/最小化"相关行为；不改多标签页管理方式；不新增任何对模型可见的字段；**不给"锚点没有 `target`、由 JS 开页且晚于窗口"这一类加支持**（现状如此，本变更只是把它如实写进规范）。

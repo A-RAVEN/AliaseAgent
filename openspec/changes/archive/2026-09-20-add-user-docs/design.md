@@ -5,7 +5,7 @@
 **用户可见的功能（照代码清点，不是凭印象）**：
 
 - **界面**：会话列表（新建 / 删除 / 自动标题）、对话区（消息气泡、工具调用卡片、思考卡片、流式输出）、「对话视图 / 真实上下文」切换、输入框与发送按钮、首次启动的欢迎对话框（`API Key` + `Max Context Tokens` 两个输入）。
-- **工具（13 个，全部由模型调用，不是用户直接点）**，注册分三批（照 `lib/main.dart` 的 `_initSearchAndTools` 数出来）：
+- **工具（13 个，全部由模型调用，不是用户直接点）**，注册分三批（照 `lib/main` 的 `_initSearchAndTools` 数出来）：
   - 无条件注册 7 个：`read_file`、`write_file`、`edit_file`、`list_dir`、`glob_file`、`grep_file`、`get_current_time`
   - 只有本机浏览器栈可用时才注册 4 个：`browser_navigate`、`browser_click`、`browser_type`、`browser_snapshot`
   - 只有配置了搜索服务时才注册 2 个：`web_search`、`web_fetch`
@@ -52,7 +52,7 @@
 
 ### D4 一致性校验只查三类"能机械核对"的东西
 
-`test/unit/user_docs_test.dart` 查：
+`test/unit/user_docs_test` 查：
 
 1. **索引 ↔ 文件双向一致**：`Docs/user-guide/` 下每个 `.md` 都能在 README 里找到链接；README 索引里链的每个文件都真实存在。
 2. **配置键存在**：文档里出现的 `~/.aliasagent/config.json` 的键（`api_key`、`base_url`、`provider`、`model`、`system_prompt`、`tools`、`max_context_tokens`、`thinking_effort`、`standing_requirements`、`compaction_threshold_percent`），都要能在产品代码的解析路径里找到（`AgentTypeConfig.fromJson` / `toJson`、`ProviderConfig`、`ConfigService` 读配置那几处）。
@@ -60,7 +60,7 @@
 
 **明确不做**：**不**自动判断"说明写得准不准"。那种断言只能写成恒真（比如"文档非空"），写出来是自欺。**能核的只有名字对不对得上**；内容准不准靠人读，并且靠 `CLAUDE.md` 里那条"改动功能必须同步改文档"的规定在评审时兜住。
 
-**为什么不把校验写成"必须先有文档才能提交"的钩子**：本工程没有 pre-commit 钩子体系，加一个是另一个变更的事；放进 `flutter test` 的单元层已经能挡住"跑了全量测试还漏文档"。
+**为什么不把校验写成"必须先有文档才能提交"的钩子**：本工程没有 pre-commit 钩子体系，加一个是另一个变更的事；放进 原版命令（见迁移前记录） 的单元层已经能挡住"跑了全量测试还漏文档"。
 
 ### D5 内容逐条照代码核对，写清来源
 
@@ -68,11 +68,11 @@
 
 | 要写的东西 | 从哪取 |
 |---|---|
-| 界面文案（`对话视图` / `真实上下文` / `Send` / `New Chat` / `Delete session` / 欢迎对话框标题与字段名） | `lib/main.dart`、`lib/ui/chat_area.dart`、`lib/ui/setup_dialog.dart` 里的字符串 |
-| 工具名与它们的说明 | `lib/main.dart` 里的工具定义 |
-| 配置键与缺省值 | `lib/models/agent_type_config.dart`、`lib/models/provider_config.dart`、`lib/services/config_service.dart` |
+| 界面文案（`对话视图` / `真实上下文` / `Send` / `New Chat` / `Delete session` / 欢迎对话框标题与字段名） | `lib/main`、`lib/ui/chat_area`、`lib/ui/setup_dialog` 里的字符串 |
+| 工具名与它们的说明 | `lib/main` 里的工具定义 |
+| 配置键与缺省值 | `lib/models/agent_type_config`、`lib/models/provider_config`、`lib/services/config_service` |
 | 工作区边界 | `_sidecar.setWorkspace(ConfigService.homeDir)` |
-| 压缩触发与摘要标记 | `CompactionEngine.thresholdTokens`、`lib/services/compaction/summary_provider.dart` 里的两个标记字符串 |
+| 压缩触发与摘要标记 | `CompactionEngine.thresholdTokens`、`lib/services/compaction/summary_provider` 里的两个标记字符串 |
 | 报错措辞 | 工具实现里返回的错误文案（读代码取原话，不改写） |
 
 ## Risks / Trade-offs

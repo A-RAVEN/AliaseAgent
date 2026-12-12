@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 隔离核心使用 Rust 接受本机 WebSocket
-Windows Rust 传输 SHALL 接受 IPv4 环回的本机 WebSocket，经私有进程管道转交 Dart 业务核心，并对并发客户端维持现有请求、回应和广播语义。独立源码 Rust 宿主 SHALL 继续限制在隔离 test profile。经发布壳启动时 SHALL 支持 daily、dev 和 test，使用同一运行身份和固定本机端口。
+Windows Rust 传输 SHALL 接受 IPv4 环回的本机 WebSocket，经私有进程管道转交 旧核心 业务核心，并对并发客户端维持现有请求、回应和广播语义。独立源码 Rust 宿主 SHALL 继续限制在隔离 test profile。经发布壳启动时 SHALL 支持 daily、dev 和 test，使用同一运行身份和固定本机端口。
 
 #### Scenario: 两个客户端使用同一请求 ID
 - **WHEN** 两个客户端分别在自己的 WebSocket 上使用相同请求 ID
@@ -21,7 +21,7 @@ Windows Rust 传输 SHALL 接受 IPv4 环回的本机 WebSocket，经私有进�
 
 ### Requirement: Rust 候选保留生成图和工具桥授权
 
-Rust 传输 SHALL 对本机生成图与外部 MCP 请求经私有资源通道复用 Dart 业务。本需求的本机资源权限适用于隔离与发布链，配对移动入口遵守独立的移动权限要求。
+Rust 传输 SHALL 对本机生成图与外部 MCP 请求经私有资源通道复用 旧核心 业务。本需求的本机资源权限适用于隔离与发布链，配对移动入口遵守独立的移动权限要求。
 
 #### Scenario: 读取生成图
 
@@ -41,7 +41,7 @@ Rust 传输 SHALL 对本机生成图与外部 MCP 请求经私有资源通道复
 ## ADDED Requirements
 
 ### Requirement: Rust 发布链保留现有工作区及配对传输
-Rust 宿主 SHALL 在发布壳指定的本机端口启动唯一 Dart worker，通过私有进程管道保留既有 RPC、Web、资源、MCP 和授权移动入口。业务读写 SHALL 在取得原有数据根锁的 Dart worker 内进行。日志 MUST NOT 进入 worker 协议 stdout 或泄露帧内容及凭据。
+Rust 宿主 SHALL 在发布壳指定的本机端口启动唯一 过渡版业务进程，通过私有进程管道保留既有 RPC、Web、资源、MCP 和授权移动入口。业务读写 SHALL 在取得原有数据根锁的 过渡版业务进程 内进行。日志 MUST NOT 进入 worker 协议 stdout 或泄露帧内容及凭据。
 
 #### Scenario: 启用或关闭 VM service
 - **WHEN** 已安装配置分别设置 health.vm_service 为 true 或 false 后启动 Rust 发布链

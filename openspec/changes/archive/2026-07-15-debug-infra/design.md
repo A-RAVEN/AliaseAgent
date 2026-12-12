@@ -2,25 +2,25 @@
 
 ## Context
 
-AliasAgent 的 C++ sidecar 作为 Flutter 进程内 DLL 运行。当前调试能力有限：仅 `sidecar.log`（INFO/WARN/ERR 三级）、Dart 异常堆栈。Phase 13 的诊断过程暴露了核心痛点的缺失：悬空指针诊断、API 错误消息不可见、无崩溃后诊断数据。
+AliasAgent 的 C++ sidecar 作为 旧界面框架 进程内 DLL 运行。当前调试能力有限：仅 `sidecar.log`（INFO/WARN/ERR 三级）、旧核心 异常堆栈。Phase 13 的诊断过程暴露了核心痛点的缺失：悬空指针诊断、API 错误消息不可见、无崩溃后诊断数据。
 
-Sidecar 通过 `dart:ffi` 加载，`send_message` 在 worker isolate 上执行（阻塞 HTTP + SSE 流），工具调用在主 isolate 上同步执行。C++ 侧崩溃会立即终止整个 Flutter 进程，无任何诊断 artifact。
+Sidecar 通过 `原生接口` 加载，`send_message` 在 worker isolate 上执行（阻塞 HTTP + SSE 流），工具调用在主 isolate 上同步执行。C++ 侧崩溃会立即终止整个 旧界面框架 进程，无任何诊断 artifact。
 
 ## Goals / Non-Goals
 
 **Goals:**
 - C++ 崩溃时自动生成可分析的诊断数据（Windows minidump，Linux/macOS 栈回溯）
 - 内存安全 bug 检测（ASan 构建模式，作用域限定于 `sidecar_tests`）
-- C↔Dart FFI 边界调用可追踪（环形缓冲区 + LOG_TRACE）
+- C↔旧核心 FFI 边界调用可追踪（环形缓冲区 + LOG_TRACE）
 - 更细粒度的日志级别控制（LOG_TRACE，环境变量开关）
 - HTTP 错误响应内容可见（API 响应体日志，2048 字节截断）
 - 日志文件大小管理（轮转：10MB × 3）
 
 **Non-Goals:**
-- 不在 Dart 侧添加性能分析（已有 Dart DevTools）
+- 不在 业务进程侧添加性能分析（已有 旧核心 DevTools）
 - 不添加远程崩溃收集或遥测
 - 不添加 CI 集成（后续单独提案）
-- 不在 Flutter 进程内用 ASan 检测 sidecar.dll（内存布局冲突风险）
+- 不在 旧界面框架 进程内用 ASan 检测 sidecar.dll（内存布局冲突风险）
 
 ## Decisions
 
@@ -33,7 +33,7 @@ Sidecar 通过 `dart:ffi` 加载，`send_message` 在 worker isolate 上执行�
 **Alternatives considered**:
 - `MiniDumpWithFullMemory`：最全面，但包含 API key 明文 → **不安全**
 - `MiniDumpFilterMemory` + 排除敏感堆范围：实现复杂，API key 可能在多个堆位置 → **过度工程化**
-- 在崩溃前擦除 API key：`api_key` 是 Dart 管理的原始指针，C++ 无法可靠擦除 → **不可行**
+- 在崩溃前擦除 API key：`api_key` 是 旧核心 管理的原始指针，C++ 无法可靠擦除 → **不可行**
 
 ### D2: 崩溃处理器可重入性 — 独立于 Logger 的崩溃日志路径
 
@@ -56,11 +56,11 @@ void crash_log(const char* msg) {
 
 ### D3: ASan 范围 — 仅 `sidecar_tests`，非 sidecar.dll
 
-**Decision**: ASan（`/fsanitize=address`）仅应用于 `sidecar_tests` 独立可执行文件，**不**应用于在 Flutter 进程中加载的 `sidecar.dll`。
+**Decision**: ASan（`/fsanitize=address`）仅应用于 `sidecar_tests` 独立可执行文件，**不**应用于在 旧界面框架 进程中加载的 `sidecar.dll`。
 
-**Rationale**: MSVC ASan 在 DLL 加载期间保留 shadow memory（0x10007fff8000 固定范围）。Dart VM 也保留大量内存用于堆和代码缓存。当 ASan 的 shadow 内存保留与 Dart 的现有映射重叠时，进程在 `DynamicLibrary.open()` 时崩溃，报错 "Shadow memory range interleaves with an existing memory mapping"。Google sanitizers issue #386 记录了 JNI（与 Dart FFI 最接近的类比）的完全相同错误，结果为 WontFix。
+**Rationale**: MSVC ASan 在 DLL 加载期间保留 shadow memory（0x10007fff8000 固定范围）。旧虚拟机 也保留大量内存用于堆和代码缓存。当 ASan 的 shadow 内存保留与 旧核心 的现有映射重叠时，进程在 `DynamicLibrary.open()` 时崩溃，报错 "Shadow memory range interleaves with an existing memory mapping"。Google sanitizers issue #386 记录了 JNI（与 旧核心 FFI 最接近的类比）的完全相同错误，结果为 WontFix。
 
-`sidecar_tests` 链接了所有三个生产源文件（`logger.cpp`、`model_gateway.cpp`、`tools.cpp`），并在独立进程中运行 → 不存在与 Dart VM 的内存冲突，同时捕获这些源中的所有 ASan bug。
+`sidecar_tests` 链接了所有三个生产源文件（`logger.cpp`、`model_gateway.cpp`、`tools.cpp`），并在独立进程中运行 → 不存在与 旧虚拟机 的内存冲突，同时捕获这些源中的所有 ASan bug。
 
 **vcpkg triplet**: 需要自定义 triplet `x64-windows-asan-static`，以 `/fsanitize=address` + 静态 CRT（`/MT`）编译 libcurl，避免在运行时需要 ASan DLL。
 

@@ -1,7 +1,7 @@
 // [context-concurrency] —— change `parallelize-readonly-tool-calls` 任务 2.2：
 // 同一上下文被多个线程并发调用时的压力用例。
 //
-// Dart 侧把只读段改并发之后，同一个 sidecar 上下文会被多个 worker isolate 同时
+// 调用侧把只读段改并发之后，同一个 sidecar 上下文会被多个 worker 同时
 // 调用（每个 isolate 一条 C++ 线程）。既有用例只覆盖到「2 个线程 / 2 个上下文」，
 // 这里补上新的调用形态：
 //   ① 同一上下文 8 线程并发经业务入口 read_file —— thread_local 返回槽不串；

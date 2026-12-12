@@ -2,10 +2,10 @@
 
 ### Requirement: read_image via FFI
 
-The dynamic library SHALL export `read_image(const char* request_json)` where `request_json` is `{"path":"…"}`. It SHALL return a NUL-terminated UTF-8 JSON string owned by the library (same lifetime contract as `read_file` and `grep_file`): `{"ok":true,"content":"…","image":{…}}` on success, `{"ok":false,"error":"…"}` on failure. Dart SHALL resolve the symbol at startup and a missing symbol SHALL surface as a startup error naming the function, not a crash.
+The dynamic library SHALL export `read_image(const char* request_json)` where `request_json` is `{"path":"…"}`. It SHALL return a NUL-terminated UTF-8 JSON string owned by the library (same lifetime contract as `read_file` and `grep_file`): `{"ok":true,"content":"…","image":{…}}` on success, `{"ok":false,"error":"…"}` on failure. 旧核心 SHALL resolve the symbol at startup and a missing symbol SHALL surface as a startup error naming the function, not a crash.
 
 #### Scenario: Symbol resolves and returns JSON
-- **WHEN** Dart calls the exported `read_image` with a valid image path inside the workspace
+- **WHEN** 旧核心 calls the exported `read_image` with a valid image path inside the workspace
 - **THEN** the returned string parses as JSON with `ok == true`, and `image.media_type` / `image.width` / `image.height` / `image.bytes` are all present
 
 #### Scenario: Failure shape matches the other tools
