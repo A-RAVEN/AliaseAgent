@@ -155,7 +155,7 @@
 
 **当前进度**　阶段 0 已完成。Dart 源码核心与已安装的 Windows 1.1.0 发布核心通过同一套隔离验收。阶段 1 接管连接入口。[基线验收](../openspec/changes/archive/2026-12-11-baseline-rust-core-compatibility/verification.md) · [阶段清单](../TODO.md#rust-核心迁移)
 
-15:30 香港时间完成阶段二开发交接，提前进入阶段三。阶段二 9/10 项通过，包括正式包的 Rust 工具派工与提交确认、本机 Magpie 实际模型读文件、已安装 Codex 原线程续接、大编辑期间的独立会话，以及桌面截屏与跨版本同根回退。Android 旧授权在服务端可见，解锁并处于前台的客户端未向测试代理建立连接，任务 3.3 保留待验，change 未归档。[阶段二交付和证据](../openspec/changes/migrate-single-chat-execution-to-rust/verification.md)
+15:30 香港时间完成阶段二开发交接（提交 `f826c06`），提前进入阶段三。阶段二 9/10 项通过，包括正式包的 Rust 工具派工与提交确认、本机 Magpie 实际模型读文件、已安装 Codex 原线程续接、大编辑期间的独立会话，以及桌面截屏与跨版本同根回退。Android 旧授权在服务端可见，解锁并处于前台的客户端未向测试代理建立连接，任务 3.3 保留待验，change 未归档。[阶段二交付和证据](../openspec/changes/migrate-single-chat-execution-to-rust/verification.md)
 
 阶段 1A–1C 已归档。Rust 在 Windows x64 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，并承载配对手机 HTTPS/WebSocket 入口。Dart 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回、长工具和慢下载并行时的心跳与关停，以及真实 TLS 配对、撤销和同根重启。代表性 CLI 验收保存了原生桌面的群交付与移动设置读回，以及 Android 客户端读取同根会话改名的前后截图。原 164 行操作表保留历史证据，未覆盖断言单独记录。[剩余证据与对应编号](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md)。阶段 1D 接入可发布的桌面壳，并验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
 
