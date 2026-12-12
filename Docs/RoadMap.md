@@ -163,6 +163,10 @@
 
 **12 月 12 日 18:51 补验**　阶段二至四已归档，以上各阶段转交时的待验状态保留作时间记录。修复模拟器启动时机后，在 1.5.0-rc.1 用一次原配对 Android 会话列表读回覆盖带图单聊、指定群主的群和压缩后历史。桌面按原发送 ID 读回两个会话。手机正文没有 CLI 导航，未计入列表截图的覆盖。[三张截图及原始标识](../openspec/changes/archive/2026-12-12-migrate-context-compaction-to-rust/evidence/paired/README.md)
 
+**12 月 12 日 19:23:33 阶段五结束开发，转入总验收**　阶段二至四归档提交 `eb3e820`。阶段五主体 `56186b5`、兼容修正 `e2f6e5b`。1.6.0-rc.5 原生目录独立提供 Rust 宿主、业务进程和 CLI，发布清单 531 项，无 Dart 运行时。通过阶段零的聊天和压缩协议对照，原群升级后已在桌面读回。多版累计 58 个公开方法有 CLI 记录。阶段一补齐原包 dev、端口与锁冲突、假死恢复及双进程 dump。阶段一、五保持开放，仍用显式 `-NativeRust` 构建候选，未替换日常版。
+
+**剩余验收**　干净 Windows x64 无 SDK 环境、正式 cpolar 原设备跨版续期、手机正文及工具卡、浏览器已有会话截图。原 1D 的自检超时和旧进程组合与后续原生验收分开计算。[阶段五报告与原图](../openspec/changes/remove-dart-from-windows-release/verification.md) · [阶段一补验](../openspec/changes/ship-rust-transport-in-windows-shell/phase1-handoff.md)
+
 阶段 1A–1C 已归档。Rust 在 Windows x64 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，并承载配对手机 HTTPS/WebSocket 入口。Dart 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回、长工具和慢下载并行时的心跳与关停，以及真实 TLS 配对、撤销和同根重启。代表性 CLI 验收保存了原生桌面的群交付与移动设置读回，以及 Android 客户端读取同根会话改名的前后截图。原 164 行操作表保留历史证据，未覆盖断言单独记录。[剩余证据与对应编号](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md)。阶段 1D 接入可发布的桌面壳，并验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
 
 | 阶段 | 迁移范围与先后理由 | 进入下一阶段的依据 |

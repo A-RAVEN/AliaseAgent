@@ -1,0 +1,228 @@
+{
+  "initial": {
+    "version": "1.6.0-rc.3",
+    "sourceManifestSha256": "a14bc9383ce3e06924fbdec4cb742882f35b00c08f86749751f7a580052df9dd",
+    "qaManifestSha256": "5bd2ae07f518a98d1cfea6abf472cfe0ed4bfa31b38d984cb71a6ce78d50790f",
+    "hostSha256": "1f8251fe7e5469959499aa9ab7136ff67fd477ff497cb1c058cec2a99ad6599b",
+    "workerSha256": "1f8251fe7e5469959499aa9ab7136ff67fd477ff497cb1c058cec2a99ad6599b",
+    "shellSha256": "6d16b8ec0ee5c84085b6e16f067889e883c940093c972f989123a31abd60d8ba",
+    "cliSha256": "74537c39a792afffacf819fdf634b2468047258ca19fea7fbe47cad103b5dc0c",
+    "shellPid": 87320,
+    "hostPid": 28328,
+    "workerPid": 43596,
+    "port": 51225,
+    "cleanup": {
+      "failures": [],
+      "ports": [
+        51225,
+        54598,
+        19466,
+        54605
+      ],
+      "normalShutdown": true,
+      "shellExit": null,
+      "shellSignal": "SIGTERM",
+      "processesReleased": true,
+      "confirmed": true
+    },
+    "passed": false,
+    "transport": {
+      "tlsPort": 19466,
+      "health": 1,
+      "errors": 0,
+      "upgrades": 5,
+      "heartbeats": [
+        {
+          "atMs": 10015,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 20032,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 30039,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 40045,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 50059,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 60070,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 70088,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 80093,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 90107,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 100123,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 110130,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 120136,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 130146,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 140151,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 150165,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 160178,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 170195,
+          "edit": false,
+          "latencyMs": 1
+        },
+        {
+          "atMs": 180209,
+          "edit": false,
+          "latencyMs": 1
+        }
+      ],
+      "listener": 54605,
+      "initialPingMs": 2,
+      "firstRequestIdleClosedMs": 120011,
+      "keepaliveIdleClosedMs": 120009,
+      "observationMs": 181018,
+      "finalPingMs": 1,
+      "samePairedWebSocketStillOpen": true,
+      "newHttpsStatus": 200,
+      "newPairedSocketAnswered": true,
+      "revokedClose": 4003,
+      "revokedRenew": 401
+    },
+    "group": {
+      "clientSendId": "16a5829d-b679-45e1-b515-c74a06d2bf2e",
+      "groupId": "0323d18e-5c29-4379-8c92-2cbf46bc1cab",
+      "owner": "dba4c98c-a46d-44ca-9b65-5ba699bddf3a",
+      "reviewer": "a0b9adee-a998-43db-a9af-4b25f2d35c5e",
+      "duty": "9f9e362d-f097-4e66-bbfd-6dbe9a08f09c",
+      "userSeq": 1,
+      "disconnectedAt": 1797071035359,
+      "retryAt": 1797071035361,
+      "completedAt": 1797071035738,
+      "taskStatus": "completed",
+      "successfulReads": 1,
+      "reconnectedAt": 1797071035751,
+      "receiptStatus": "failed",
+      "userMessages": 1,
+      "delivery": {
+        "reviewer": {
+          "cli": 1,
+          "mobile": 1,
+          "contentSha256": "4bacc6cd5c3be2952df888d74f5b87d35f5527a4c354b34ec6144ac934bff035"
+        },
+        "duty": {
+          "cli": 1,
+          "mobile": 1,
+          "contentSha256": "78c8f7e21427b8071b88d4f29d7c8b57dd030e33d4fb39844854493173d06b40"
+        }
+      },
+      "confirmed": true
+    },
+    "editResult": "read the file first"
+  },
+  "editOnly": {
+    "version": "1.6.0-rc.3",
+    "sourceManifestSha256": "a14bc9383ce3e06924fbdec4cb742882f35b00c08f86749751f7a580052df9dd",
+    "qaManifestSha256": "5bd2ae07f518a98d1cfea6abf472cfe0ed4bfa31b38d984cb71a6ce78d50790f",
+    "hostSha256": "1f8251fe7e5469959499aa9ab7136ff67fd477ff497cb1c058cec2a99ad6599b",
+    "workerSha256": "1f8251fe7e5469959499aa9ab7136ff67fd477ff497cb1c058cec2a99ad6599b",
+    "shellSha256": "6d16b8ec0ee5c84085b6e16f067889e883c940093c972f989123a31abd60d8ba",
+    "cliSha256": "74537c39a792afffacf819fdf634b2468047258ca19fea7fbe47cad103b5dc0c",
+    "shellPid": 87060,
+    "hostPid": 77476,
+    "workerPid": 82216,
+    "port": 55253,
+    "cleanup": {
+      "failures": [],
+      "ports": [
+        55253,
+        61909,
+        19466,
+        61915
+      ],
+      "normalShutdown": true,
+      "shellExit": null,
+      "shellSignal": "SIGTERM",
+      "processesReleased": true,
+      "confirmed": true
+    },
+    "passed": true,
+    "edit": {
+      "id": "77c4f764-b309-4397-849f-823fed66c7ec",
+      "pending": false,
+      "rows": 24000,
+      "clientSendId": "d786680a-dc43-4d69-8c7e-93c5b0950f5e",
+      "toolCallAtMs": 155,
+      "handshakeMs": 5,
+      "businessAnswered": true,
+      "businessMs": 2,
+      "handshakeAnswered": true,
+      "resultAtMs": 2782,
+      "elapsedMs": 2815,
+      "tools": [
+        {
+          "name": "read_file",
+          "id": "qa-fixture-d484acbd-a4fa-4699-897c-d8cf1825dd41",
+          "status": "done",
+          "preview": "     1\tQA_EDIT_BEFORE\n     2\tQA_EDIT_BEFORE\n"
+        },
+        {
+          "name": "edit_file",
+          "id": "qa-fixture-a77278d8-7c44-45cf-8445-dab54040f16c",
+          "status": "done",
+          "preview": "{\"hunks_omitted\":\"too large\",\"ok\":true,\"replacements\":24000}"
+        }
+      ],
+      "outputSha256": "85e2ef1a740d2a129915f3031a90ed04cebd1b19943059dcf6dab1ba42a61439",
+      "localRecovery": true,
+      "newPairedSocketAfterRecovery": true,
+      "confirmed": true
+    }
+  }
+}

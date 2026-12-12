@@ -1,0 +1,786 @@
+{
+  "target": {
+    "kind": "native-release",
+    "version": "1.6.0-rc.5",
+    "manifestSha256": "47a6f929ce912b3490e0146c015d95e37efe97ebec2a611e0701e00f74403b83",
+    "hostSha256": "a708987a35c7a25dbb72a4ef53c739559554096e41df9d9345edd5a3ae21ebe4",
+    "workerSha256": "a708987a35c7a25dbb72a4ef53c739559554096e41df9d9345edd5a3ae21ebe4",
+    "cliSha256": "19a4eee205515b7782828d506b541b87e288fb80a0c81602cfe076a09ec2690d",
+    "sidecarSha256": "e5b67013532f632bb971b864316ed3c1a0a137665330aec1e59f0792ca5e0c9a",
+    "directory": "build/stage5-release/AliasAgent-1.6.0-rc.5-win-x64"
+  },
+  "files": 531,
+  "inventory": [
+    {
+      "capturedUtc": "2026-12-12T09:47:59.1746274Z",
+      "shellPid": 89816,
+      "manifestSha256": "CD7EC007F57DCF35688ACAFB31E72E4A4451BCFFFBC4FE26E65BE136347EAB94",
+      "listeners": [
+        {
+          "LocalAddress": "127.0.0.1",
+          "LocalPort": 65382,
+          "OwningProcess": 65400
+        }
+      ],
+      "issues": [],
+      "ok": true,
+      "inventorySha256": "d4c35ab037f62f49c2e75caaecb5e6f0a6f97966aafa430adef81eb5c067e3bc",
+      "tree": [
+        {
+          "role": "shell",
+          "pid": 89816,
+          "parentPid": 75932,
+          "sha256": "6D16B8EC0EE5C84085B6E16F067889E883C940093C972F989123A31ABD60D8BA",
+          "image": "AliasAgent.Desktop.exe",
+          "moduleCount": 123,
+          "shipped": [
+            {
+              "name": "AliasAgent.Desktop.exe",
+              "origin": "release",
+              "sha256": "6D16B8EC0EE5C84085B6E16F067889E883C940093C972F989123A31ABD60D8BA"
+            },
+            {
+              "name": "AliasAgent.Desktop.dll",
+              "origin": "release",
+              "sha256": "4735F5360705442C7C72855661A9D66D5C3D664698C09211EFDF84329B263F5A"
+            }
+          ]
+        },
+        {
+          "role": "host",
+          "pid": 65400,
+          "parentPid": 89816,
+          "sha256": "8DD90A6AE7334581EDA6C0A373CE9514BE460B640B5737C4C068E99D930B6FED",
+          "image": "aliasagent-core.exe",
+          "moduleCount": 17,
+          "shipped": [
+            {
+              "name": "aliasagent-core.exe",
+              "origin": "release",
+              "sha256": "8DD90A6AE7334581EDA6C0A373CE9514BE460B640B5737C4C068E99D930B6FED"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 27668,
+          "parentPid": 89816,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 90276,
+          "parentPid": 65400,
+          "sha256": null,
+          "image": "conhost.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "worker",
+          "pid": 43412,
+          "parentPid": 65400,
+          "sha256": "8DD90A6AE7334581EDA6C0A373CE9514BE460B640B5737C4C068E99D930B6FED",
+          "image": "aliasagent-worker.exe",
+          "moduleCount": 26,
+          "shipped": [
+            {
+              "name": "aliasagent-worker.exe",
+              "origin": "release",
+              "sha256": "8DD90A6AE7334581EDA6C0A373CE9514BE460B640B5737C4C068E99D930B6FED"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 38860,
+          "parentPid": 27668,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 57092,
+          "parentPid": 27668,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 35328,
+          "parentPid": 27668,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 43860,
+          "parentPid": 27668,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 74716,
+          "parentPid": 27668,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        }
+      ]
+    },
+    {
+      "capturedUtc": "2026-12-12T09:54:41.5925675Z",
+      "shellPid": 73664,
+      "manifestSha256": "794ECBE86D53A927FC523F5FC436224F3A831D13A0B3D1205F3892EF227091A2",
+      "listeners": [
+        {
+          "LocalAddress": "127.0.0.1",
+          "LocalPort": 59205,
+          "OwningProcess": 94448
+        }
+      ],
+      "issues": [],
+      "ok": true,
+      "inventorySha256": "0bc8c6d13422fc6c6d9595adb4414a9304eab3e8abf7140de7ba0515e2a3e7c4",
+      "tree": [
+        {
+          "role": "shell",
+          "pid": 73664,
+          "parentPid": 42956,
+          "sha256": "6D16B8EC0EE5C84085B6E16F067889E883C940093C972F989123A31ABD60D8BA",
+          "image": "AliasAgent.Desktop.exe",
+          "moduleCount": 119,
+          "shipped": [
+            {
+              "name": "AliasAgent.Desktop.exe",
+              "origin": "release",
+              "sha256": "6D16B8EC0EE5C84085B6E16F067889E883C940093C972F989123A31ABD60D8BA"
+            },
+            {
+              "name": "AliasAgent.Desktop.dll",
+              "origin": "release",
+              "sha256": "4735F5360705442C7C72855661A9D66D5C3D664698C09211EFDF84329B263F5A"
+            }
+          ]
+        },
+        {
+          "role": "host",
+          "pid": 94448,
+          "parentPid": 73664,
+          "sha256": "AE75E945B9C2370761089299F4BDC1C17BEBFD158BE374E448B8E944A599B090",
+          "image": "aliasagent-core.exe",
+          "moduleCount": 17,
+          "shipped": [
+            {
+              "name": "aliasagent-core.exe",
+              "origin": "release",
+              "sha256": "AE75E945B9C2370761089299F4BDC1C17BEBFD158BE374E448B8E944A599B090"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 94836,
+          "parentPid": 73664,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 34004,
+          "parentPid": 94448,
+          "sha256": null,
+          "image": "conhost.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "worker",
+          "pid": 74524,
+          "parentPid": 94448,
+          "sha256": "AE75E945B9C2370761089299F4BDC1C17BEBFD158BE374E448B8E944A599B090",
+          "image": "aliasagent-worker.exe",
+          "moduleCount": 31,
+          "shipped": [
+            {
+              "name": "aliasagent-worker.exe",
+              "origin": "release",
+              "sha256": "AE75E945B9C2370761089299F4BDC1C17BEBFD158BE374E448B8E944A599B090"
+            },
+            {
+              "name": "sidecar.dll",
+              "origin": "release",
+              "sha256": "E5B67013532F632BB971B864316ED3C1A0A137665330AEC1E59F0792CA5E0C9A"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 62096,
+          "parentPid": 94836,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 89608,
+          "parentPid": 94836,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 67428,
+          "parentPid": 94836,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 93420,
+          "parentPid": 94836,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 28204,
+          "parentPid": 94836,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        }
+      ]
+    },
+    {
+      "capturedUtc": "2026-12-12T10:28:07.9714411Z",
+      "shellPid": 85140,
+      "manifestSha256": "A14BC9383CE3E06924FBDEC4CB742882F35B00C08F86749751F7A580052DF9DD",
+      "listeners": [
+        {
+          "LocalAddress": "127.0.0.1",
+          "LocalPort": 56845,
+          "OwningProcess": 73080
+        }
+      ],
+      "issues": [],
+      "ok": true,
+      "inventorySha256": "e654e121b85b8256f126f33c5a2563ed5d2691efd8026433ab3b80ec6c9c1fd0",
+      "tree": [
+        {
+          "role": "shell",
+          "pid": 85140,
+          "parentPid": 70036,
+          "sha256": "6D16B8EC0EE5C84085B6E16F067889E883C940093C972F989123A31ABD60D8BA",
+          "image": "AliasAgent.Desktop.exe",
+          "moduleCount": 119,
+          "shipped": [
+            {
+              "name": "AliasAgent.Desktop.exe",
+              "origin": "release",
+              "sha256": "6D16B8EC0EE5C84085B6E16F067889E883C940093C972F989123A31ABD60D8BA"
+            },
+            {
+              "name": "AliasAgent.Desktop.dll",
+              "origin": "release",
+              "sha256": "4735F5360705442C7C72855661A9D66D5C3D664698C09211EFDF84329B263F5A"
+            }
+          ]
+        },
+        {
+          "role": "host",
+          "pid": 73080,
+          "parentPid": 85140,
+          "sha256": "27097A67C7E91149A72B4E255CFBD19BC1ED6B6C6E381ECF48867C2EB444D6CB",
+          "image": "aliasagent-core.exe",
+          "moduleCount": 18,
+          "shipped": [
+            {
+              "name": "aliasagent-core.exe",
+              "origin": "release",
+              "sha256": "27097A67C7E91149A72B4E255CFBD19BC1ED6B6C6E381ECF48867C2EB444D6CB"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 16772,
+          "parentPid": 85140,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 33192,
+          "parentPid": 73080,
+          "sha256": null,
+          "image": "conhost.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "worker",
+          "pid": 63924,
+          "parentPid": 73080,
+          "sha256": "27097A67C7E91149A72B4E255CFBD19BC1ED6B6C6E381ECF48867C2EB444D6CB",
+          "image": "aliasagent-worker.exe",
+          "moduleCount": 17,
+          "shipped": [
+            {
+              "name": "aliasagent-worker.exe",
+              "origin": "release",
+              "sha256": "27097A67C7E91149A72B4E255CFBD19BC1ED6B6C6E381ECF48867C2EB444D6CB"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 53448,
+          "parentPid": 16772,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 17696,
+          "parentPid": 16772,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 44052,
+          "parentPid": 16772,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 78068,
+          "parentPid": 16772,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 77428,
+          "parentPid": 16772,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        }
+      ]
+    },
+    {
+      "capturedUtc": "2026-12-12T10:39:00.3992946Z",
+      "shellPid": 88128,
+      "manifestSha256": "EFEB9613A2C8D454CED930343C38CC7FD9A132D34544BD3E8A5F7944E163604A",
+      "listeners": [
+        {
+          "LocalAddress": "127.0.0.1",
+          "LocalPort": 54451,
+          "OwningProcess": 72712
+        }
+      ],
+      "issues": [],
+      "ok": true,
+      "inventorySha256": "2cc0473609c4df919e88056632d552c9e464a2e262a1754e9c18ad4d1265589c",
+      "tree": [
+        {
+          "role": "shell",
+          "pid": 88128,
+          "parentPid": 30644,
+          "sha256": "6D16B8EC0EE5C84085B6E16F067889E883C940093C972F989123A31ABD60D8BA",
+          "image": "AliasAgent.Desktop.exe",
+          "moduleCount": 119,
+          "shipped": [
+            {
+              "name": "AliasAgent.Desktop.exe",
+              "origin": "release",
+              "sha256": "6D16B8EC0EE5C84085B6E16F067889E883C940093C972F989123A31ABD60D8BA"
+            },
+            {
+              "name": "AliasAgent.Desktop.dll",
+              "origin": "release",
+              "sha256": "4735F5360705442C7C72855661A9D66D5C3D664698C09211EFDF84329B263F5A"
+            }
+          ]
+        },
+        {
+          "role": "host",
+          "pid": 72712,
+          "parentPid": 88128,
+          "sha256": "89866A4EE40C4527F579D313F23C13547B77E9BBEB7B83D04CFACCB7E760D795",
+          "image": "aliasagent-core.exe",
+          "moduleCount": 18,
+          "shipped": [
+            {
+              "name": "aliasagent-core.exe",
+              "origin": "release",
+              "sha256": "89866A4EE40C4527F579D313F23C13547B77E9BBEB7B83D04CFACCB7E760D795"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 46964,
+          "parentPid": 88128,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 19576,
+          "parentPid": 72712,
+          "sha256": null,
+          "image": "conhost.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "worker",
+          "pid": 64376,
+          "parentPid": 72712,
+          "sha256": "89866A4EE40C4527F579D313F23C13547B77E9BBEB7B83D04CFACCB7E760D795",
+          "image": "aliasagent-worker.exe",
+          "moduleCount": 32,
+          "shipped": [
+            {
+              "name": "aliasagent-worker.exe",
+              "origin": "release",
+              "sha256": "89866A4EE40C4527F579D313F23C13547B77E9BBEB7B83D04CFACCB7E760D795"
+            },
+            {
+              "name": "sidecar.dll",
+              "origin": "release",
+              "sha256": "E5B67013532F632BB971B864316ED3C1A0A137665330AEC1E59F0792CA5E0C9A"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 82848,
+          "parentPid": 46964,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 92780,
+          "parentPid": 46964,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 30924,
+          "parentPid": 46964,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 4676,
+          "parentPid": 46964,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 47084,
+          "parentPid": 46964,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        }
+      ]
+    },
+    {
+      "capturedUtc": "2026-12-12T11:16:16.2491942Z",
+      "shellPid": 32624,
+      "manifestSha256": "47A6F929CE912B3490E0146C015D95E37EFE97EBEC2A611E0701E00F74403B83",
+      "listeners": [
+        {
+          "LocalAddress": "127.0.0.1",
+          "LocalPort": 54115,
+          "OwningProcess": 80700
+        }
+      ],
+      "issues": [],
+      "ok": true,
+      "inventorySha256": "41db239224d4bc9edcefd3e1822a7c6231a5a70419fa97db6e39cd26a6849a87",
+      "tree": [
+        {
+          "role": "shell",
+          "pid": 32624,
+          "parentPid": 88388,
+          "sha256": "91B5F0BB7CEED7B4D904748C11DAAB1C3A38025299F3EBCF53F1A26105223187",
+          "image": "AliasAgent.Desktop.exe",
+          "moduleCount": 119,
+          "shipped": [
+            {
+              "name": "AliasAgent.Desktop.exe",
+              "origin": "release",
+              "sha256": "91B5F0BB7CEED7B4D904748C11DAAB1C3A38025299F3EBCF53F1A26105223187"
+            },
+            {
+              "name": "AliasAgent.Desktop.dll",
+              "origin": "release",
+              "sha256": "5932ACCCDA71BA32B0F28F6F2636D736B5F420743DF96D9159FD06EA3D79F36A"
+            }
+          ]
+        },
+        {
+          "role": "host",
+          "pid": 80700,
+          "parentPid": 32624,
+          "sha256": "A708987A35C7A25DBB72A4EF53C739559554096E41DF9D9345EDD5A3AE21EBE4",
+          "image": "aliasagent-core.exe",
+          "moduleCount": 17,
+          "shipped": [
+            {
+              "name": "aliasagent-core.exe",
+              "origin": "release",
+              "sha256": "A708987A35C7A25DBB72A4EF53C739559554096E41DF9D9345EDD5A3AE21EBE4"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 32324,
+          "parentPid": 32624,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 35720,
+          "parentPid": 80700,
+          "sha256": null,
+          "image": "conhost.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "worker",
+          "pid": 93248,
+          "parentPid": 80700,
+          "sha256": "A708987A35C7A25DBB72A4EF53C739559554096E41DF9D9345EDD5A3AE21EBE4",
+          "image": "aliasagent-worker.exe",
+          "moduleCount": 31,
+          "shipped": [
+            {
+              "name": "aliasagent-worker.exe",
+              "origin": "release",
+              "sha256": "A708987A35C7A25DBB72A4EF53C739559554096E41DF9D9345EDD5A3AE21EBE4"
+            },
+            {
+              "name": "sidecar.dll",
+              "origin": "release",
+              "sha256": "E5B67013532F632BB971B864316ED3C1A0A137665330AEC1E59F0792CA5E0C9A"
+            }
+          ]
+        },
+        {
+          "role": "child",
+          "pid": 86056,
+          "parentPid": 32324,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 77356,
+          "parentPid": 32324,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 83096,
+          "parentPid": 32324,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 83440,
+          "parentPid": 32324,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        },
+        {
+          "role": "child",
+          "pid": 60936,
+          "parentPid": 32324,
+          "sha256": null,
+          "image": "msedgewebview2.exe",
+          "moduleCount": 0,
+          "shipped": []
+        }
+      ]
+    }
+  ],
+  "protocol": {
+    "startedAt": "2026-12-12T11:11:21.483Z",
+    "scenarios": {
+      "chat": {
+        "passed": true,
+        "observations": {
+          "single": {
+            "stream": [
+              "text",
+              "tool.call",
+              "tool.result",
+              "text",
+              "streaming stopped"
+            ],
+            "tool": "read_file",
+            "historyVerified": true,
+            "restartVerified": true
+          },
+          "group": {
+            "dispatches": [
+              {
+                "member": "Amber",
+                "tool": "read_file",
+                "publicDeliveryVerified": true
+              },
+              {
+                "member": "Violet",
+                "tool": "read_file",
+                "publicDeliveryVerified": true
+              }
+            ],
+            "reconnectVerified": true,
+            "replayDeduplicated": true,
+            "restartVerified": true
+          }
+        }
+      },
+      "compaction": {
+        "passed": true,
+        "observations": {
+          "memberViews": 2,
+          "gatewayRequests": 2
+        }
+      }
+    },
+    "passed": true,
+    "finishedAt": "2026-12-12T11:11:36.628Z",
+    "launches": [
+      {
+        "prefix": "aliasagent-compat-chat-",
+        "port": 56284,
+        "restart": false,
+        "startedAt": "2026-12-12T11:11:21.526Z",
+        "hostPid": 72316,
+        "workerPid": 73876,
+        "cleaned": true,
+        "hostExit": 0,
+        "workerStopped": true,
+        "portReleased": true,
+        "logSha256": "d349d159ba97bfc16552f7f089657417ad66078f48d3b751ddadd7b9e7cf02c7",
+        "keptForRestart": true
+      },
+      {
+        "prefix": "aliasagent-compat-chat-",
+        "port": 63982,
+        "restart": true,
+        "startedAt": "2026-12-12T11:11:30.637Z",
+        "hostPid": 7840,
+        "workerPid": 83372,
+        "cleaned": true,
+        "hostExit": 0,
+        "workerStopped": true,
+        "portReleased": true,
+        "logSha256": "2bef2768c3d8b13cbdf558218395e93431388b3a9776d9a6758c7a180dcdf769",
+        "keptForRestart": false
+      },
+      {
+        "prefix": "aliasagent-core-compaction-",
+        "port": 61256,
+        "restart": false,
+        "startedAt": "2026-12-12T11:11:30.924Z",
+        "hostPid": 94152,
+        "workerPid": 80088,
+        "cleaned": true,
+        "hostExit": 0,
+        "workerStopped": true,
+        "portReleased": true,
+        "logSha256": "d2653f71f928d0c9c24460d23c71ed5d1f137a3efde2b3e5e1be5260c95096b9",
+        "keptForRestart": true
+      },
+      {
+        "prefix": "aliasagent-core-compaction-",
+        "port": 61260,
+        "restart": true,
+        "startedAt": "2026-12-12T11:11:31.388Z",
+        "hostPid": 58552,
+        "workerPid": 84852,
+        "cleaned": true,
+        "hostExit": 0,
+        "workerStopped": true,
+        "portReleased": true,
+        "logSha256": "120fa262feabe30353a5f7bb579ab6157086296cd01e725b00c6d801fb016d8d",
+        "keptForRestart": false
+      }
+    ]
+  }
+}

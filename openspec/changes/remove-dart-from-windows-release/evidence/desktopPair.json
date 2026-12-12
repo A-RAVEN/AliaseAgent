@@ -1,0 +1,11 @@
+{
+  "groupId": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+  "clientSendId": "2abc91a5-d877-46e8-b4eb-a92868e25dc5",
+  "port": 56503,
+  "dataRoot": "aliasagent-advanced-preview-n6Bk4l/data",
+  "windowPid": 6304,
+  "hostPid": 84592,
+  "workerPid": 4212,
+  "manifestSha256": "794ECBE86D53A927FC523F5FC436224F3A831D13A0B3D1205F3892EF227091A2",
+  "imageSha256": "311E30003A4EBC8383D24193FD4069B6C4E7B011EF7E895796AA02BD1B9FB6F3"
+}

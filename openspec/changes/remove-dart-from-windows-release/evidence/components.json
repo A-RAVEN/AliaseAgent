@@ -1,0 +1,90 @@
+{
+  "business-tests": [
+    "native::chat::external::bridge::tests::attachment_bytes_are_sent_as_an_image_not_in_the_note",
+    "native::chat::external::app_server::tests::windows_proxy_prefers_https_and_preserves_explicit_scheme",
+    "native::chat::external::bridge::tests::fifth_shared_correction_exhausts_attempt",
+    "native::chat::external::delivery::tests::public_projection_only_includes_foreign_attachment_identifiers",
+    "native::chat::external::events::tests::tool_result_status_and_image_privacy",
+    "native::chat::external::tests::group_catalog_disallows_stale_owner_permissions",
+    "native::chat::model::projection::links::tests::excludes_code_remote_and_escaped_links",
+    "native::chat::model::projection::tests::lease_hides_future_users_and_foreign_private_rows_but_keeps_owned_tools",
+    "native::mcp::http::tests::event_stream_matches_only_the_expected_id_across_utf8_and_crlf_splits",
+    "native::chat::ledger::tests::task_pages_follow_receipt_links_without_leaking_interleaved_or_private_messages",
+    "native::mcp::http::tests::name_header_encodes_unicode_and_literal_sentinels",
+    "native::mcp::protocol::tests::discovery_probe_and_legacy_requests_differ",
+    "native::mcp::protocol::tests::reject_malformed_responses_and_surface_protocol_errors",
+    "native::mcp::stdio::tests::inherited_secrets_do_not_reach_the_stdio_server",
+    "native::mcp::tests::configuration_isolated_per_server",
+    "native::mcp::tools::tests::result_text_omits_binary_and_preserves_errors",
+    "native::mcp::tools::tests::translation_is_deterministic_lossless_and_atomic",
+    "native::mobile::tunnel::tests::fixed_and_dynamic_origins_are_validated_before_binding",
+    "native::resources::files::preview::tests::exact_reference",
+    "native::mobile::auth::tests::device_survives_restart_but_grants_do_not",
+    "native::store::tests::failed_migration_rollback_and_unversioned_or_future_refusal",
+    "native::store::tests::interrupted_receipts_and_tasks_are_recovered_without_reissuing_success",
+    "native::store::tests::member_edit_keeps_identity_checks_revision_and_clears_removed_owner",
+    "native::store::tests::paging_uses_projected_sequence_boundaries_and_tool_detail_scope",
+    "native::store::tests::migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs",
+    "native::store::tests::provider_migration_preserves_identity_and_rejects_partial_updates",
+    "native::store::tests::prompt_materials_freeze_at_revision_and_tools_cannot_select_another_member"
+  ],
+  "additional-tests": [
+    "native::chat::group::tests::mentions_require_a_boundary_choose_longest_and_ignore_unknown_names",
+    "native::chat::tests::duplicate_reservation_shares_result_before_receipt_insert",
+    "native::store::tests::rc2_compact_events_keep_only_numeric_command_markers",
+    "native::store::legacy_images::tests::matches_only_private_generation_in_the_same_round_and_scope",
+    "native::store::tests::rc2_invalid_typed_settings_cannot_partially_migrate_an_old_file",
+    "native::store::tests::rc2_mobile_save_rechecks_current_command_and_preserves_the_file_on_denial",
+    "native::chat::tests::dropped_caller_keeps_committed_write_alive_and_blocks_followup",
+    "native::chat::tests::default_session_reaches_projected_model_request_and_replays_receipt",
+    "native::store::tests::rc2_config_get_preserves_last_good_settings_and_projects_typed_fields",
+    "native::chat::tests::attachments_reject_outside_paths_and_do_not_reveal_another_members_private_image"
+  ],
+  "mcp-tests": [
+    "native::mcp::protocol::tests::rc2_mcp_legacy_fallback_pages_and_forwards_raw_name_once",
+    "native::mcp::protocol::tests::rc2_mcp_modern_rejects_repeated_cursor_without_replacing_last_generation"
+  ],
+  "floor": [
+    "native::chat::fold::tests::persisted_member_summary_is_substituted_only_beyond_the_recency_floor"
+  ],
+  "state-rc3": [
+    "native::isolation::tests::rc3_oversize_reply_preserves_request_id_and_keeps_peer_available",
+    "native::isolation::tests::rc3_protected_roots_checked_before_creation_and_without_prefix_false_positives",
+    "native::chat::tests::old_process_activities_are_unknown_in_task_and_history_even_after_pid_reuse",
+    "native::chat::tests::finish_settles_only_open_tools_for_one_member_run_and_emits_terminal_activities",
+    "native::isolation::tests::rc3_rejects_hardlinked_database_lock_wal_mobile_and_config_before_mutation"
+  ],
+  "context-life": [
+    "native::tools::contexts::tests::rc4_shutdown_refuses_new_calls_drains_existing_and_is_idempotent",
+    "native::tools::contexts::tests::rc4_dispose_failure_keeps_database_and_context_until_retry",
+    "native::tools::contexts::tests::rc4_delete_waits_for_cancelled_reader_and_releases_cascaded_contexts",
+    "native::tools::contexts::tests::rc4_member_edits_validate_before_release_and_only_close_affected_handle"
+  ],
+  "display": [
+    "native::chat::model::tests::cancelled_unstarted_gateway_tools_keep_announced_display_ids",
+    "native::chat::model::tests::linked_image_is_rewritten_in_saved_text_parts_only_once",
+    "native::chat::external::events::tests::codex_commentary_is_visible_without_becoming_a_final_answer",
+    "native::chat::model::tests::gateway_display_parts_survive_tool_rounds_and_paged_reopen",
+    "native::chat::external::events::tests::codex_display_parts_follow_start_order_and_correct_split_text_by_item_id"
+  ],
+  "mixed-order": [
+    "native::chat::tests::mixed_legacy_native_seq_uses_sqlite_rowid_across_sessions"
+  ],
+  "rc5-delta-fix": [
+    "native::tools::catalog::tests::rc5_catalog_gate_keeps_ping_shutdown_and_independent_mcp_status_responsive",
+    "native::chat::model::group_prompts::tests::reaction_and_hosting_prompts_preserve_required_response_and_tool_contracts",
+    "native::tools::catalog::tests::rc5_tool_discovery_hides_unavailable_groups_and_advertises_actual_providers",
+    "native::tools::catalog::tests::rc5_tool_discovery_fails_closed_per_feature_and_never_probes_a_chat_context",
+    "native::store::tests::rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitions",
+    "native::chat::fold::summaries::member_summary_preserves_other_speakers_without_public_reply_rules",
+    "native::chat::model::tests::unavailable_template_tool_is_rejected_unless_excluded_by_subset",
+    "native::chat::model::group_prompts::tests::member_identity_and_attribution_match_gateway_input_and_group_view"
+  ],
+  "cli": [
+    "tests::matching_service_profile_protocol_and_root_are_all_required",
+    "tests::responses_distinguish_events_null_results_wrong_id_and_missing_methods",
+    "tests::profile_and_json_are_validated_before_connecting",
+    "tests::task_syntax_and_all_receipt_states",
+    "tests::offline_discovery_matches_the_frozen_public_contract"
+  ]
+}

@@ -1,0 +1,2536 @@
+{
+  "root": "stage5-native-obGu81/.aliasagent-dev",
+  "launches": [
+    {
+      "mode": "candidate",
+      "version": "1.6.0-rc.1",
+      "hash": "cd7ec007f57dcf35688acafb31e72e4a4451bcfffbc4fe26e65be136347eab94",
+      "at": "2026-12-12T09:47:49.878Z",
+      "pid": 89816,
+      "port": 65382,
+      "worker": 43412,
+      "error": "Missing scoped file result",
+      "portReleased": true,
+      "workerStopped": true
+    },
+    {
+      "mode": "candidate",
+      "version": "1.6.0-rc.2",
+      "hash": "794ecbe86d53a927fc523f5fc436224f3a831d13a0b3d1205f3892ef227091a2",
+      "at": "2026-12-12T09:54:28.866Z",
+      "pid": 73664,
+      "port": 59205,
+      "worker": 74524,
+      "ok": true,
+      "portReleased": true,
+      "workerStopped": true
+    },
+    {
+      "mode": "rollback",
+      "version": "1.5.0-rc.1",
+      "hash": "4292ea5a810b2624a503672901f7e6592aa3431621de4dc1a237b44ceecac851",
+      "at": "2026-12-12T09:55:14.736Z",
+      "pid": 83796,
+      "port": 50064,
+      "worker": 9444,
+      "ok": true,
+      "portReleased": true,
+      "workerStopped": true
+    },
+    {
+      "mode": "retry",
+      "version": "1.6.0-rc.2",
+      "hash": "794ecbe86d53a927fc523f5fc436224f3a831d13a0b3d1205f3892ef227091a2",
+      "at": "2026-12-12T10:02:07.731Z",
+      "pid": 91512,
+      "port": 59871,
+      "worker": 76172,
+      "ok": true,
+      "portReleased": true,
+      "workerStopped": true
+    },
+    {
+      "mode": "boundary",
+      "version": "1.6.0-rc.3",
+      "hash": "a14bc9383ce3e06924fbdec4cb742882f35b00c08f86749751f7a580052df9dd",
+      "at": "2026-12-12T10:27:54.808Z",
+      "pid": 85140,
+      "port": 56845,
+      "worker": 63924,
+      "ok": true,
+      "portReleased": true,
+      "workerStopped": true
+    },
+    {
+      "mode": "remaining",
+      "version": "1.6.0-rc.4",
+      "hash": "efeb9613a2c8d454ced930343c38cc7fd9a132d34544bd3e8a5f7944e163604a",
+      "at": "2026-12-12T10:38:53.065Z",
+      "pid": 88128,
+      "port": 54451,
+      "worker": 64376,
+      "ok": true,
+      "portReleased": true,
+      "workerStopped": true
+    },
+    {
+      "mode": "upgrade",
+      "version": "1.6.0-rc.5",
+      "hash": "47a6f929ce912b3490e0146c015d95e37efe97ebec2a611e0701e00f74403b83",
+      "at": "2026-12-12T11:16:05.665Z",
+      "pid": 32624,
+      "port": 54115,
+      "worker": 93248,
+      "ok": true,
+      "portReleased": true,
+      "workerStopped": true
+    }
+  ],
+  "coverage": [
+    {
+      "method": "core.ping",
+      "calls": [
+        0,
+        57,
+        79,
+        83,
+        108,
+        114,
+        147
+      ],
+      "success": true
+    },
+    {
+      "method": "core.shutdown",
+      "calls": [
+        56,
+        78,
+        82,
+        107,
+        113,
+        146,
+        153
+      ],
+      "success": true
+    },
+    {
+      "method": "debug.stall",
+      "calls": [
+        115
+      ],
+      "success": false
+    },
+    {
+      "method": "session.list",
+      "calls": [
+        35,
+        49
+      ],
+      "success": true
+    },
+    {
+      "method": "session.imageCapability",
+      "calls": [
+        23
+      ],
+      "success": true
+    },
+    {
+      "method": "session.create",
+      "calls": [
+        18,
+        52,
+        74,
+        131
+      ],
+      "success": true
+    },
+    {
+      "method": "session.delete",
+      "calls": [
+        45
+      ],
+      "success": true
+    },
+    {
+      "method": "session.rename",
+      "calls": [
+        19
+      ],
+      "success": true
+    },
+    {
+      "method": "session.switchTemplate",
+      "calls": [
+        22,
+        140
+      ],
+      "success": true
+    },
+    {
+      "method": "session.setWorkspace",
+      "calls": [
+        20,
+        21
+      ],
+      "success": true
+    },
+    {
+      "method": "workspace.show",
+      "calls": [
+        64,
+        73,
+        104,
+        112,
+        137,
+        152
+      ],
+      "success": true
+    },
+    {
+      "method": "workspace.listDirs",
+      "calls": [
+        7
+      ],
+      "success": true
+    },
+    {
+      "method": "message.query",
+      "calls": [
+        25,
+        26,
+        60,
+        135
+      ],
+      "success": true
+    },
+    {
+      "method": "tool.detail",
+      "calls": [
+        136
+      ],
+      "success": true
+    },
+    {
+      "method": "context.detail",
+      "calls": [
+        95
+      ],
+      "success": true
+    },
+    {
+      "method": "agent.send",
+      "calls": [
+        55,
+        58,
+        63,
+        76,
+        133
+      ],
+      "success": true
+    },
+    {
+      "method": "send.status",
+      "calls": [
+        59,
+        77,
+        80
+      ],
+      "success": true
+    },
+    {
+      "method": "agent.cancel",
+      "calls": [
+        75
+      ],
+      "success": true
+    },
+    {
+      "method": "config.get",
+      "calls": [
+        4,
+        6,
+        51,
+        84,
+        106,
+        116,
+        123,
+        125,
+        129,
+        141,
+        143,
+        145
+      ],
+      "success": true
+    },
+    {
+      "method": "config.save",
+      "calls": [
+        5,
+        85,
+        105,
+        126,
+        144
+      ],
+      "success": true
+    },
+    {
+      "method": "profile.save",
+      "calls": [
+        122,
+        138
+      ],
+      "success": true
+    },
+    {
+      "method": "imageGeneration.setDefault",
+      "calls": [
+        128,
+        139
+      ],
+      "success": true
+    },
+    {
+      "method": "provider.probe",
+      "calls": [
+        127
+      ],
+      "success": true
+    },
+    {
+      "method": "provider.probeFetch",
+      "calls": [
+        124
+      ],
+      "success": true
+    },
+    {
+      "method": "template.list",
+      "calls": [
+        17
+      ],
+      "success": true
+    },
+    {
+      "method": "scene.list",
+      "calls": [
+        9
+      ],
+      "success": true
+    },
+    {
+      "method": "scene.create",
+      "calls": [
+        8
+      ],
+      "success": true
+    },
+    {
+      "method": "prompt.search",
+      "calls": [
+        11,
+        50
+      ],
+      "success": true
+    },
+    {
+      "method": "prompt.read",
+      "calls": [
+        39
+      ],
+      "success": true
+    },
+    {
+      "method": "prompt.save",
+      "calls": [
+        10,
+        37,
+        38,
+        118
+      ],
+      "success": true
+    },
+    {
+      "method": "prompt.archive",
+      "calls": [
+        48,
+        120,
+        121
+      ],
+      "success": true
+    },
+    {
+      "method": "prompt.publish",
+      "calls": [
+        119
+      ],
+      "success": true
+    },
+    {
+      "method": "prompt.preview",
+      "calls": [
+        12
+      ],
+      "success": true
+    },
+    {
+      "method": "prompt.snapshot",
+      "calls": [
+        40,
+        41
+      ],
+      "success": true
+    },
+    {
+      "method": "template.save",
+      "calls": [
+        13,
+        130
+      ],
+      "success": true
+    },
+    {
+      "method": "template.patch",
+      "calls": [
+        14,
+        15
+      ],
+      "success": true
+    },
+    {
+      "method": "template.derive",
+      "calls": [
+        16
+      ],
+      "success": true
+    },
+    {
+      "method": "template.delete",
+      "calls": [
+        24,
+        46,
+        47,
+        142
+      ],
+      "success": true
+    },
+    {
+      "method": "attachment.upload",
+      "calls": [
+        53,
+        109
+      ],
+      "success": true
+    },
+    {
+      "method": "attachment.read",
+      "calls": [
+        54,
+        110
+      ],
+      "success": true
+    },
+    {
+      "method": "generatedImage.read",
+      "calls": [
+        134
+      ],
+      "success": true
+    },
+    {
+      "method": "reference.preview",
+      "calls": [
+        61,
+        62
+      ],
+      "success": true
+    },
+    {
+      "method": "group.create",
+      "calls": [
+        27,
+        65
+      ],
+      "success": true
+    },
+    {
+      "method": "group.update",
+      "calls": [
+        33,
+        68
+      ],
+      "success": true
+    },
+    {
+      "method": "group.chain",
+      "calls": [
+        87,
+        88,
+        97,
+        98
+      ],
+      "success": true
+    },
+    {
+      "method": "group.task.get",
+      "calls": [
+        2,
+        81,
+        89,
+        92,
+        99,
+        103,
+        111,
+        148
+      ],
+      "success": true
+    },
+    {
+      "method": "group.step.retry",
+      "calls": [
+        90,
+        91,
+        93,
+        102
+      ],
+      "success": true
+    },
+    {
+      "method": "group.step.end",
+      "calls": [
+        100,
+        101
+      ],
+      "success": true
+    },
+    {
+      "method": "group.list",
+      "calls": [
+        36,
+        43
+      ],
+      "success": true
+    },
+    {
+      "method": "group.delete",
+      "calls": [
+        44
+      ],
+      "success": true
+    },
+    {
+      "method": "group.member.add",
+      "calls": [
+        29,
+        30,
+        66,
+        67
+      ],
+      "success": true
+    },
+    {
+      "method": "group.member.remove",
+      "calls": [
+        42
+      ],
+      "success": true
+    },
+    {
+      "method": "group.member.update",
+      "calls": [
+        31,
+        32
+      ],
+      "success": true
+    },
+    {
+      "method": "group.send",
+      "calls": [
+        69,
+        71,
+        86,
+        96,
+        149
+      ],
+      "success": true
+    },
+    {
+      "method": "group.view",
+      "calls": [
+        34,
+        72,
+        94,
+        151
+      ],
+      "success": true
+    },
+    {
+      "method": "group.setWorkspace",
+      "calls": [
+        28
+      ],
+      "success": true
+    },
+    {
+      "method": "mcp.status",
+      "calls": [
+        117
+      ],
+      "success": true
+    },
+    {
+      "method": "browser.screenshot",
+      "calls": [
+        132
+      ],
+      "success": false
+    }
+  ],
+  "detail": [
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:52.357Z",
+      "pid": 90144,
+      "command": [
+        "call",
+        "core.ping"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "cf787e9b030597445d096bfaa87e1edb766b112c6d526b1c04b6969ab6c4e4af"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:52.450Z",
+      "pid": 68952,
+      "command": [
+        "methods"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "51a98cb03e3a885b1572e69d671909e0b0bc8cfc48021ede16c470e879f8281e"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:52.567Z",
+      "pid": 18152,
+      "command": [
+        "call",
+        "group.task.get"
+      ],
+      "exit": 0,
+      "id": "195b442d-f562-422d-aa9a-a379598cee6d",
+      "send": "ba82fe03-c846-4783-9ae8-5d284ee21095",
+      "request": "d8e6f7bab1737d7088a25f6b9ae8200dc777d9bca0b582e1cca5ef4b1268e749",
+      "response": "1c54eeff66b77c42909b25d5e7394c9474b2790733a3f04668ce4691f0e7abd6"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:52.653Z",
+      "pid": 72320,
+      "command": [
+        "mobile",
+        "status"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "4815f47e1956029fc72ca7cb4675db4a727d4b49950d06ecd740fde58327181e"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:52.780Z",
+      "pid": 6112,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "b9d75ed179620acc46fb7a33e4fb520992dda726e1fe366056d57afbe0771413"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:52.888Z",
+      "pid": 55712,
+      "command": [
+        "call",
+        "config.save"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "request": "c9c4cd86079a12cfb2ea0d9c72f7be1aa46e510effea38e53d2fbc5253caea74",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:52.981Z",
+      "pid": 45160,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "b9d75ed179620acc46fb7a33e4fb520992dda726e1fe366056d57afbe0771413"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:53.061Z",
+      "pid": 37012,
+      "command": [
+        "call",
+        "workspace.listDirs"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "25f95c78592a16090988e3c8b2ca4ceabc596d005c200b64530e887a73b7ae90"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:53.136Z",
+      "pid": 89704,
+      "command": [
+        "call",
+        "scene.create"
+      ],
+      "exit": 0,
+      "request": "319328a6ed6dc6c7f03c483d8e9951f51a18f225fc76c250c34400a1646c8910",
+      "response": "a40606816a52ff73c43421df7f033fab0be3ecc7afaeff36ac6dd1e97dfab576"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:53.215Z",
+      "pid": 44720,
+      "command": [
+        "call",
+        "scene.list"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "67935e9fdb909755f74f867b9de5652b1f99bff6b12ef3c7bf233475ea2944ca"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:53.446Z",
+      "pid": 83120,
+      "command": [
+        "call",
+        "prompt.save"
+      ],
+      "exit": 0,
+      "request": "b4838cd2431f35d8440abe63f08f974e791c827cd75b48a7f3f4ded6a851a507",
+      "response": "c1497268466583b98a711efcad30509f7448709cc0459281adc076770ee3f5c0"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:53.562Z",
+      "pid": 5164,
+      "command": [
+        "call",
+        "prompt.search"
+      ],
+      "exit": 0,
+      "request": "b6e95d762a59c59432c4687dd35f683ed7928c21a294d27a91abd90022b903cd",
+      "response": "bd53a1530ba2fcd8375218502c1f37091bc5f0d2c2413e620f28d5c9602fa8fd"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:53.680Z",
+      "pid": 79936,
+      "command": [
+        "call",
+        "prompt.preview"
+      ],
+      "exit": 0,
+      "request": "ff0723ba670ae93747ea78467aaeae1daebcb64dd8bd28f0ec7e304dd466860a",
+      "response": "65c3ca1d4a3fa61110c61ac1624a14c48827d02d04acdac46acdd0b079d56d4d"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:53.862Z",
+      "pid": 90304,
+      "command": [
+        "call",
+        "template.save"
+      ],
+      "exit": 0,
+      "request": "4ef344f7eed77dd1838b54fa832ed8b1203dbaffc12fdb1f3fdcce2e399d17ac",
+      "response": "c20280ab252230dd248bd45009ba434cc3a772cfda3f81908fab5dbbbafdb1fe"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.015Z",
+      "pid": 82812,
+      "command": [
+        "call",
+        "template.patch"
+      ],
+      "exit": 0,
+      "request": "63e98d5b3aa9856e83366012482994ec92aa864842c4d73173a65139032f2499",
+      "response": "7a2d4f002ec4ef724d353d668735a3cba0df2aab405fb7870788aaa12b75665b"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.119Z",
+      "pid": 48120,
+      "command": [
+        "call",
+        "template.patch"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "request": "279abaac65feab476a3af55e0b7a5cc4cb86032932203d18bb999c8d74cd62a3",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.262Z",
+      "pid": 7676,
+      "command": [
+        "call",
+        "template.derive"
+      ],
+      "exit": 0,
+      "request": "b4402f9c7bb4e6003e9dbbf043463f94f6c14cc9c2bdf6f17754fa3bf6c2d1ac",
+      "response": "90af70d1f6ce5ca39a6b3c8f89d0ceaf1e3f60c63cadf42d76e8152bb1590903"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.379Z",
+      "pid": 77068,
+      "command": [
+        "call",
+        "template.list"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "9a38bcd424ff272c44f5e36a8c0cf2af2bc40ecf40924e16aaadb36417b64394"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.503Z",
+      "pid": 61424,
+      "command": [
+        "call",
+        "session.create"
+      ],
+      "exit": 0,
+      "request": "e6965ac8cd8d585e0df555fe35f9a1b2a85c447775321e7725d77a957f5d22da",
+      "response": "f878bf9bc5a85c5d24583d6787c58b7a9ae76b6395eabc084717cdfb36100ae4"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.612Z",
+      "pid": 72856,
+      "command": [
+        "call",
+        "session.rename"
+      ],
+      "exit": 0,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "ca20e9f6d170a5427766eeaf04c4731dd408ad77915a4a89f3abf858d3026e84",
+      "response": "b94ddf4015d44f99b51f52a1e93532eda6c63acdc8e704f897847edf03ec849f"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.708Z",
+      "pid": 69268,
+      "command": [
+        "call",
+        "session.setWorkspace"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "9dc7007611cd09106661498e72fe09b0eb37e44104f4a561ccf305a9ec54106d",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.797Z",
+      "pid": 80400,
+      "command": [
+        "call",
+        "session.setWorkspace"
+      ],
+      "exit": 0,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "574717e29ac8dd4dff4bbfa2c7cb5461523bc220d8bdcc64836d2c09b4f80895",
+      "response": "6e3c84fe9664ae5701db7eb62b0af1ee12edac43c69d93539c2e9852257f36f4"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:54.922Z",
+      "pid": 56016,
+      "command": [
+        "call",
+        "session.switchTemplate"
+      ],
+      "exit": 0,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "9d6969e5b362da22dd65a856a09875754d4816d84404a4fdfa86f80fb011b3fb",
+      "response": "3323eb3c79d31a495e822f4a86ed3e1aa08cbd9e652181495c906aab7629a75a"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.031Z",
+      "pid": 21544,
+      "command": [
+        "call",
+        "session.imageCapability"
+      ],
+      "exit": 0,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "c3aae446f5d94cd7f2d9c0d73b0544450a6eefed80ddf2747f9668512449ac6d",
+      "response": "809452859b9a44d9eea061c3bb08d051ee5037703484d2d19a9a35ac5cbf4f39"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.116Z",
+      "pid": 95140,
+      "command": [
+        "call",
+        "template.delete"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "request": "8cbce4629a918863ca690e1221b129650b54c058996bb20beee30f61d8fafde0",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.199Z",
+      "pid": 69072,
+      "command": [
+        "call",
+        "message.query"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "878cd0eba7f9bc497a883c26cda19c1abd3c5de4a629aa51cb3b8d1f872f907b",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.267Z",
+      "pid": 10848,
+      "command": [
+        "call",
+        "message.query"
+      ],
+      "exit": 0,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "a972aad870e698e1489f6970c938b78da3068056fd982d3ccc6c964aeee4ab66",
+      "response": "093fa96acde3787f41d3c710404b290c609476b8fc52831c36488264385e52c6"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.428Z",
+      "pid": 78508,
+      "command": [
+        "call",
+        "group.create"
+      ],
+      "exit": 0,
+      "request": "21363614c5c30bcc0bb29da2ff896a42da43c29492b740403d617cd2fc4e8842",
+      "response": "0303dd9f3333290fa33d155e4730538ea6dc4355cfa96b77b9dc092f19d2f81f"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.517Z",
+      "pid": 86560,
+      "command": [
+        "call",
+        "group.setWorkspace"
+      ],
+      "exit": 0,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "18c1a8df30ea59d4700cae2f3c4dfe5d63877798f9834a191eaa8031dda00751",
+      "response": "32a6fea5f51f8ba5877635067584685d2bbfcb5e485f74499ea37e2ef35f06f1"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.606Z",
+      "pid": 41692,
+      "command": [
+        "call",
+        "group.member.add"
+      ],
+      "exit": 0,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "64ca884a5d6b934ef95eaa9d50963a4e812ec24e47eae9bc1d74c393745a88c5",
+      "response": "3a8b4deff699835fad863dc06fb86f6c29c8a43ebd05a3382debcc8f6550acae"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.670Z",
+      "pid": 75248,
+      "command": [
+        "call",
+        "group.member.add"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "fa01f7ab8b46a232380d600dc5ac0b5b9ef8f0ab6e933749cc9e4cece5201e8d",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.767Z",
+      "pid": 90972,
+      "command": [
+        "call",
+        "group.member.update"
+      ],
+      "exit": 0,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "a3c4569462be83eef79bbd19df82c954eb72ac9ec450ed250ac30ed67082c461",
+      "response": "d2388dfd086ce30fc97158bcab1c3d9bb5ab33e9d3fb63f73fcb9befae1b2583"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.842Z",
+      "pid": 26616,
+      "command": [
+        "call",
+        "group.member.update"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "01caf7ac84a0f0bbe646151d7e6813e7ba428e1108be088e4423368fb327c3d9",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:55.919Z",
+      "pid": 91064,
+      "command": [
+        "call",
+        "group.update"
+      ],
+      "exit": 0,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "de7959fcc49672c521eea128e7d93ca970930ee5318cb989646ca2c400eeb2e3",
+      "response": "a4f62d2a1b7568e60c0ee3905dc4e0ca1fb43a0427e1f5bcceae33a5cde2294d"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.002Z",
+      "pid": 35572,
+      "command": [
+        "call",
+        "group.view"
+      ],
+      "exit": 0,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "dad747537de7edc8656ad93a28e97233a9cc7178e28bf53b7d7941fbd0cc8bd0",
+      "response": "d5609e88390da878edc46ddf23ef9a708b0d097b31b3b3977da2a4b1af750ac6"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.076Z",
+      "pid": 75804,
+      "command": [
+        "call",
+        "session.list"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "28b374502eff3994b4817cc929ba931e5e41cb6f7af2eed38e07bbea4a08668e"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.155Z",
+      "pid": 14256,
+      "command": [
+        "call",
+        "group.list"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "108f68ba722a3ad5da388d34006473ebe12ef21ec20602590b92a22c286d29c9"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.258Z",
+      "pid": 15124,
+      "command": [
+        "call",
+        "prompt.save"
+      ],
+      "exit": 0,
+      "request": "1e25ff75e6f76ba75c4b12dda3c4f30f57156a21a96a6854b4ceee34287ca29c",
+      "response": "1089dee074083fb4b746f7d76c961be2b27937a4c99999f454f6b64993f16468"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.341Z",
+      "pid": 75240,
+      "command": [
+        "call",
+        "prompt.save"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "request": "b4360c7164982177172dab051bbb177d4f9d196ad98cf16aa927a0d9b30b5c1a",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.442Z",
+      "pid": 90672,
+      "command": [
+        "call",
+        "prompt.read"
+      ],
+      "exit": 0,
+      "request": "777ecbbf337ff23e755b4acd34a7d45074d33c3e61ae33b4e2dcb8e7c7d144ea",
+      "response": "c1497268466583b98a711efcad30509f7448709cc0459281adc076770ee3f5c0"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.511Z",
+      "pid": 94544,
+      "command": [
+        "call",
+        "prompt.snapshot"
+      ],
+      "exit": 0,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "c3aae446f5d94cd7f2d9c0d73b0544450a6eefed80ddf2747f9668512449ac6d",
+      "response": "b6850d270af064baac913cdb0ba7b32438f0085164c197b61f04e1f8641f4da9"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.640Z",
+      "pid": 55748,
+      "command": [
+        "call",
+        "prompt.snapshot"
+      ],
+      "exit": 0,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "91a30b8b8374ed545262d10c216794686c6b9e7f62ffe855d3112df80fd4d591",
+      "response": "2e645704276d5bafc2aea56c8dd33dce4dd2a36269a0882a419ebc38863d91a7"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.743Z",
+      "pid": 84812,
+      "command": [
+        "call",
+        "group.member.remove"
+      ],
+      "exit": 0,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "2953689fbcaf7dca455e15f22930a48a7176682d392151513abbe9a6452be241",
+      "response": "f25b0f79ebd98f7cc1bb739f3fbf19f7160a1e741c78e2ee02aa55ffb847a571"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.838Z",
+      "pid": 88280,
+      "command": [
+        "call",
+        "group.list"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "e1946e8181de7055aa8d03632c6fe5cf5a42458be71242bfc4d0d48b69c38619"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:56.955Z",
+      "pid": 49492,
+      "command": [
+        "call",
+        "group.delete"
+      ],
+      "exit": 0,
+      "id": "8a263325-db5b-4e30-90b0-22cef0e7e62c",
+      "request": "66899e3adbef6eccd8e2354f3fef4ba4ae62339396de73c04e6f652f0dbd39b7",
+      "response": "5a43538a32738092a9ca518f5c0ab7945449c401d1ab716da6735dc86a42dff5"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.034Z",
+      "pid": 27716,
+      "command": [
+        "call",
+        "session.delete"
+      ],
+      "exit": 0,
+      "id": "df4ea970-fd21-4709-8d62-e28dc10ae86e",
+      "request": "c3aae446f5d94cd7f2d9c0d73b0544450a6eefed80ddf2747f9668512449ac6d",
+      "response": "eb1e01e9a8f076cd9fed70b629e510405b94ecbb79b9677cb75cdc58e4647c14"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.150Z",
+      "pid": 13096,
+      "command": [
+        "call",
+        "template.delete"
+      ],
+      "exit": 0,
+      "request": "8cbce4629a918863ca690e1221b129650b54c058996bb20beee30f61d8fafde0",
+      "response": "1882d2cf3f21d6e89b4c04caef98d3699d1919df5d601195b5c4059f90ef75f3"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.269Z",
+      "pid": 39916,
+      "command": [
+        "call",
+        "template.delete"
+      ],
+      "exit": 0,
+      "request": "b756cf8f4564101f58976430be3e6d8da7feccde1e1d829f8b54f93e5cbeae51",
+      "response": "8c3380a4c56989064a079c618bcb2dd18edc95a65f891b274113e76da10a2493"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.367Z",
+      "pid": 71552,
+      "command": [
+        "call",
+        "prompt.archive"
+      ],
+      "exit": 0,
+      "request": "d433b187d6fc1dbdd283396544cc2bc33c819e6294dd9f22f7e30d2e45c1654a",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.459Z",
+      "pid": 89020,
+      "command": [
+        "call",
+        "session.list"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "9e67f1b688a4e0313c3cc45584580625b3fae0af4ef8761df8cbd7eb07762460"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.600Z",
+      "pid": 38128,
+      "command": [
+        "call",
+        "prompt.search"
+      ],
+      "exit": 0,
+      "request": "0458df1511526643682687a1ccee5218feaa1d19dc29d79b46673a96ec3ef594",
+      "response": "eef46741adfc3a9f76294d3b78f37a45f113092ac9d44ee77c7a038a88ff09a1"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.680Z",
+      "pid": 75908,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "b9d75ed179620acc46fb7a33e4fb520992dda726e1fe366056d57afbe0771413"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.787Z",
+      "pid": 93556,
+      "command": [
+        "call",
+        "session.create"
+      ],
+      "exit": 0,
+      "request": "7b295cfc3e194ec76ef908f1423001d9c407ff3d7273c19626dfab29597e7e3e",
+      "response": "592430ec9acf076ec42e5dee953121f558df90a14899a8b3142c97aa08ac6801"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.893Z",
+      "pid": 50684,
+      "command": [
+        "call",
+        "attachment.upload"
+      ],
+      "exit": 0,
+      "request": "56533326187364d6fbaf7a73302b612c396f743e9852151acae9a97981833e77",
+      "response": "eb0698e0093625e8a69daf289811387443a5d64c1cee84a476f0e797c6fe3f7b"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:57.967Z",
+      "pid": 71532,
+      "command": [
+        "call",
+        "attachment.read"
+      ],
+      "exit": 0,
+      "request": "506cf35207ce57459590dda33ea6d1cabc74807c8b523004eb3632c4338056d0",
+      "response": "291f6ed15f2381734ef690ee4b8bb4c6ab788e7ed5a55c7173823bfae216b0d4"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:47:58.123Z",
+      "pid": 91768,
+      "command": [
+        "call",
+        "agent.send"
+      ],
+      "exit": 0,
+      "id": "58afe810-3925-4e74-b7af-94905864bd77",
+      "send": "5a8d1da8-2240-4b74-ae1b-2fe69ad72ea1",
+      "request": "fa9e2b1db85110e44b661e29575ecfe7577428eceda504e2b7ee49e677a38ec4",
+      "response": "7225bb7ad321644f1ca26679b709a2228bc1b57090b3485686a2eec988963309"
+    },
+    {
+      "launch": 0,
+      "at": "2026-12-12T09:48:09.024Z",
+      "pid": 47184,
+      "command": [
+        "call",
+        "core.shutdown"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:30.713Z",
+      "pid": 15820,
+      "command": [
+        "call",
+        "core.ping"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "9c4c233831134c7fd51cef8075939d17e9e46373c8bb650fe411e5ca927c5c55"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:30.945Z",
+      "pid": 89000,
+      "command": [
+        "call",
+        "agent.send"
+      ],
+      "exit": 0,
+      "id": "58afe810-3925-4e74-b7af-94905864bd77",
+      "send": "e68f9d07-d46a-4d80-bab8-75d079f8e8ca",
+      "request": "04d2a56d075b86f65aaab611d4f0dee9995ce54c5f9ff99492a0ea4708326ea4",
+      "response": "7199f363c2b8dbbad0ff05fbb368b299001ec342e131e56d81ae4183e54a0d80"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:31.028Z",
+      "pid": 86492,
+      "command": [
+        "call",
+        "send.status"
+      ],
+      "exit": 0,
+      "id": "58afe810-3925-4e74-b7af-94905864bd77",
+      "send": "e68f9d07-d46a-4d80-bab8-75d079f8e8ca",
+      "request": "063204cadde7b8eecf8d0898695a5ecf7e7a992d1d432c9d9b9740d0e9977f98",
+      "response": "5798e2557df0f41b5355039abba59e4bae277e1bab0e9e1343853ceda8f87437"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:31.101Z",
+      "pid": 86144,
+      "command": [
+        "call",
+        "message.query"
+      ],
+      "exit": 0,
+      "id": "58afe810-3925-4e74-b7af-94905864bd77",
+      "request": "7f031599ac9800e8462679a287a59af42bd3e5f90281bf0710632f67ff4c8f8c",
+      "response": "4d4f1c3e86cc2ad078857ef5c5830078df1a224f480e90b677f95801ce3b67b8"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:31.171Z",
+      "pid": 64272,
+      "command": [
+        "call",
+        "reference.preview"
+      ],
+      "exit": 0,
+      "id": "58afe810-3925-4e74-b7af-94905864bd77",
+      "request": "3dac91c6f25c882567c179f97c147892dee11e89792284c9d355899db94bb6fd",
+      "response": "8e3d3cd106cfd45dfc562927a44e56a0cd81a7d7d2f70e47b3cfc95d80a9f5e4"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:31.233Z",
+      "pid": 59272,
+      "command": [
+        "call",
+        "reference.preview"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "id": "58afe810-3925-4e74-b7af-94905864bd77",
+      "request": "769441ab379707920df0eaa1badc0b780c2c53657aa3256b8bba933610d15927",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:31.302Z",
+      "pid": 80768,
+      "command": [
+        "call",
+        "agent.send"
+      ],
+      "exit": 0,
+      "id": "58afe810-3925-4e74-b7af-94905864bd77",
+      "send": "e68f9d07-d46a-4d80-bab8-75d079f8e8ca",
+      "request": "04d2a56d075b86f65aaab611d4f0dee9995ce54c5f9ff99492a0ea4708326ea4",
+      "response": "7199f363c2b8dbbad0ff05fbb368b299001ec342e131e56d81ae4183e54a0d80"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:31.419Z",
+      "pid": 85124,
+      "command": [
+        "call",
+        "workspace.show"
+      ],
+      "exit": 0,
+      "request": "283dd655276c3f887cdab03855163009bb387cf1d70c0e86994c38093d2b1d28",
+      "response": "894099b95dc17e6aace22dddcec0eb3deec5ef9bb7fa7fd4a0cf76e5bbace022"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:35.479Z",
+      "pid": 43976,
+      "command": [
+        "call",
+        "group.create"
+      ],
+      "exit": 0,
+      "request": "6296ccd3c12a4af202553eb446fe59cab511f38278bac5a983ca75f2dab9cdba",
+      "response": "1cd6b62f9f622291712fa119203c17b73a357bfe07d422cda88424486ce62503"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:35.662Z",
+      "pid": 9652,
+      "command": [
+        "call",
+        "group.member.add"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "12be14e6928093deaec77bdf91adf9a3ffb4bac9c0df3394859513a764682e44",
+      "response": "1c4d83f4bbb7e9c9239481bf06d45267ec3e87b11550b26b5653c5cb6727746d"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:35.752Z",
+      "pid": 79900,
+      "command": [
+        "call",
+        "group.member.add"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "2a1959e8f64da82bcfd74cd05aa98ff89650f330d2f3a6a8196c4ada8a08a4f8",
+      "response": "1db53e76d36552bd07964c6c3f197b4bd8f7e35f2a48da6317ce95498479c62c"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:35.905Z",
+      "pid": 36620,
+      "command": [
+        "call",
+        "group.update"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "2d7a0a4325692f23a4f45b8c5717cf8a5af60bbb82c0ec9362890654ca66776e",
+      "response": "ce11f0598dbafdf2e0adb49b088fb6629e551c62ffd37fbb4ce8320b00366921"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:36.178Z",
+      "pid": 87932,
+      "command": [
+        "call",
+        "group.send"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "2293ea12-149a-45cb-acd2-20e19489636c",
+      "request": "5af9dbd5b88cff5852552564626edf2518ac1f8018134feb1377aec2d2cbd105",
+      "response": "5b4b9832faf0a34946d2490e4e672c9318c4dc9f7a49a424b94e65cd74ce931a"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:36.336Z",
+      "pid": 83780,
+      "command": [
+        "task",
+        "wait"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "1593cbe18a2e70ba2b290074f7e4456e1fadce4dc9c7ce1959528e31f81c9d07"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:36.449Z",
+      "pid": 77984,
+      "command": [
+        "call",
+        "group.send"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "2293ea12-149a-45cb-acd2-20e19489636c",
+      "request": "5af9dbd5b88cff5852552564626edf2518ac1f8018134feb1377aec2d2cbd105",
+      "response": "c0a41720eb341323b78db074ef19a3265eafdf6c9b078b995646eb37b3cfc1b4"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:36.535Z",
+      "pid": 49232,
+      "command": [
+        "call",
+        "group.view"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "b0c09a23e079698a62b58b36a9e2813c2ba2ba9b69db0758a441dcd070f95288",
+      "response": "689539be36aee2b9786d7c6b1068a10b00ae444a0285c4cf501a90c8607f8dab"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:36.621Z",
+      "pid": 62424,
+      "command": [
+        "call",
+        "workspace.show"
+      ],
+      "exit": 0,
+      "request": "471bc45b1c73d53e28b721437bf3dbf585f293fadfe92e83c46bfba5e7c48c10",
+      "response": "894099b95dc17e6aace22dddcec0eb3deec5ef9bb7fa7fd4a0cf76e5bbace022"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:40.621Z",
+      "pid": 15700,
+      "command": [
+        "call",
+        "session.create"
+      ],
+      "exit": 0,
+      "request": "a2c39375928592cfba0a0a108b699f3c6e42b097714c09fff7d746eb39fee192",
+      "response": "16ab1fc384b76696bc29379a3cec77b4d34f06a7afecb059cd491c7a2bf60a3e"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:40.801Z",
+      "pid": 93640,
+      "command": [
+        "call",
+        "agent.cancel"
+      ],
+      "exit": 0,
+      "id": "1498565d-ba32-48fb-96ca-380a65c98290",
+      "request": "eb72f1bb938334fdb8e560b504d6bc62a0c634f9f325bb9f0b39c1b57a7a5c25",
+      "response": "a6af2797a100cff15d2ac37897ff1a33179652da43168b2a840afe1a117b2bea"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:40.805Z",
+      "pid": 32004,
+      "command": [
+        "call",
+        "agent.send"
+      ],
+      "exit": 0,
+      "id": "1498565d-ba32-48fb-96ca-380a65c98290",
+      "send": "4073a80f-f85a-48e4-829c-f2cf3cb33647",
+      "request": "45bca88a2f01134034a81c4e18d21b48eb8f52135847120f571c6ca2db861fdc",
+      "response": "8f2450b842f29e78316ff0a6db483b0276987c9522c13bd46a61945563668938"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:40.856Z",
+      "pid": 87680,
+      "command": [
+        "call",
+        "send.status"
+      ],
+      "exit": 0,
+      "id": "1498565d-ba32-48fb-96ca-380a65c98290",
+      "send": "4073a80f-f85a-48e4-829c-f2cf3cb33647",
+      "request": "18899b4c26d5923bcad35d46b71808d74b1a564807a37723ef674823d924b8df",
+      "response": "daaccb9bd99d949a6589259997d02c6fe6bd0c7e485d9422b5b4b176d9551b92"
+    },
+    {
+      "launch": 1,
+      "at": "2026-12-12T09:54:48.906Z",
+      "pid": 78496,
+      "command": [
+        "call",
+        "core.shutdown"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 2,
+      "at": "2026-12-12T09:55:21.290Z",
+      "pid": 84668,
+      "command": [
+        "call",
+        "core.ping"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "a74ab5161f42b9279103feb706f4b571fe80ddc1e8764bb219fecbd6b8b2fce1"
+    },
+    {
+      "launch": 2,
+      "at": "2026-12-12T09:55:26.355Z",
+      "pid": 94220,
+      "command": [
+        "call",
+        "send.status"
+      ],
+      "exit": 0,
+      "id": "58afe810-3925-4e74-b7af-94905864bd77",
+      "send": "e68f9d07-d46a-4d80-bab8-75d079f8e8ca",
+      "request": "063204cadde7b8eecf8d0898695a5ecf7e7a992d1d432c9d9b9740d0e9977f98",
+      "response": "dedebcc24990ccbe927bae0ccc4060a66c1941c9b0501ebfd4695bcbd1de375e"
+    },
+    {
+      "launch": 2,
+      "at": "2026-12-12T09:55:31.430Z",
+      "pid": 21276,
+      "command": [
+        "call",
+        "group.task.get"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "2293ea12-149a-45cb-acd2-20e19489636c",
+      "request": "d40e68e03105f8337ff2d586e3a682ea0da08bf29472d975e96f55552e8d6d08",
+      "response": "6103f3e77478c1a1a18bb0ddfdfbaeae517074ff3f689589b202d7aabebd5a72"
+    },
+    {
+      "launch": 2,
+      "at": "2026-12-12T09:55:36.496Z",
+      "pid": 51536,
+      "command": [
+        "call",
+        "core.shutdown"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:08.873Z",
+      "pid": 15204,
+      "command": [
+        "call",
+        "core.ping"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "a795b4c79fe95560b137db37d0ac2421fcb89d62c4c4e581050b58bad11a074a"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:08.969Z",
+      "pid": 88872,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "b9d75ed179620acc46fb7a33e4fb520992dda726e1fe366056d57afbe0771413"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:09.070Z",
+      "pid": 53032,
+      "command": [
+        "call",
+        "config.save"
+      ],
+      "exit": 0,
+      "request": "cb57ae997170cb6f09b99bbaa4b46c79ac5b5e5c6b8793771367937dcd3ca119",
+      "response": "01a01e91cc777d216548bfc5cb6b1af7dafec2b0f16a002a26c83599695c7002"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:09.186Z",
+      "pid": 91320,
+      "command": [
+        "call",
+        "group.send"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "0ee63fc0-c9dd-414a-b22d-383eab89c544",
+      "request": "aa183099b487536b3b97ed8c088eb50787de1835afb0a2ce72e1488983dacbce",
+      "response": "e270400bd4f4553bb13c98c258506b677deb2de2bc09d9f48005aa54cb8fe6bc"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:09.284Z",
+      "pid": 77540,
+      "command": [
+        "call",
+        "group.chain"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "3ce1749de8c62404870945aed721d678e17131f7bd8cf18fed32a3b9cf4c1f75",
+      "response": "77b2d676f89beba57ac80754c89f667c946b0fbab160765e797598e30d988a11"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:09.543Z",
+      "pid": 14880,
+      "command": [
+        "call",
+        "group.chain"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "3ce1749de8c62404870945aed721d678e17131f7bd8cf18fed32a3b9cf4c1f75",
+      "response": "2a8d382a147c7cd6807d4e1c55f4f28e42162e17825054ede6ab73e898f7dad1"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:09.734Z",
+      "pid": 94792,
+      "command": [
+        "call",
+        "group.task.get"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "0ee63fc0-c9dd-414a-b22d-383eab89c544",
+      "request": "741c1c27aadd19cbbc7606899d995e809e2bd6c0ef9aed90393676ee75443e56",
+      "response": "1920fb3c7534028264db2c1ecd4a7b7c657315214f12517b14153d44d3009278"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:09.890Z",
+      "pid": 32416,
+      "command": [
+        "call",
+        "group.step.retry"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "5c2cf5b855bbf251d2a10383fe3823f6f44b7e971edfcb026a35b00ec27c7182",
+      "response": "a903b6a86d3e97a7bad759aa31b55c11ebd2eb957e8e7dfb9e8a8049e229fd71"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:09.897Z",
+      "pid": 89584,
+      "command": [
+        "call",
+        "group.step.retry"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "5c2cf5b855bbf251d2a10383fe3823f6f44b7e971edfcb026a35b00ec27c7182",
+      "response": "a903b6a86d3e97a7bad759aa31b55c11ebd2eb957e8e7dfb9e8a8049e229fd71"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:10.066Z",
+      "pid": 76024,
+      "command": [
+        "call",
+        "group.task.get"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "0ee63fc0-c9dd-414a-b22d-383eab89c544",
+      "request": "741c1c27aadd19cbbc7606899d995e809e2bd6c0ef9aed90393676ee75443e56",
+      "response": "2112813793caa84b04bdcf5641a3aab15baafd5eeda69f5b65081cda84d8568b"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:10.158Z",
+      "pid": 85992,
+      "command": [
+        "call",
+        "group.step.retry"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "5c2cf5b855bbf251d2a10383fe3823f6f44b7e971edfcb026a35b00ec27c7182",
+      "response": "e4cd7177acdf301ec70e0ef9c3693546eb722b6bc3bc854542a1cf568da741e3"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:10.246Z",
+      "pid": 88932,
+      "command": [
+        "call",
+        "group.view"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "64f05e72c6aa759ceff6b2f481e1a2c20cba5a54455a598b334030d28df644e9",
+      "response": "bfc1aa636d00466980825f01a2791786dffe6762c46e9101ccf6404261ef8769"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:10.330Z",
+      "pid": 25940,
+      "command": [
+        "call",
+        "context.detail"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "a7af1faa7e28598a38cef0dfe9620428a61d93ad1833b750b0b8fa4424368d35",
+      "response": "83eae964a2ef80c137d56b2e74baa24c49016063494772e25ba1855f99dac8b4"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:10.451Z",
+      "pid": 60960,
+      "command": [
+        "call",
+        "group.send"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "ef2d797e-ddea-471d-9207-f7e8e119c8ef",
+      "request": "1ad1e6acd41b1430754ea6a045e1e76a84e4a9cb2d47bc9cd887a575379f1824",
+      "response": "889833d6306852d65befadf53701f92596abf7bb5a86a0049fcfe63b181068ff"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:10.604Z",
+      "pid": 93784,
+      "command": [
+        "call",
+        "group.chain"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "3ce1749de8c62404870945aed721d678e17131f7bd8cf18fed32a3b9cf4c1f75",
+      "response": "02f6a0c9913ca96b45da0f33ad19fead6f9d7a8f85ef8eceed752681134f44af"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:10.908Z",
+      "pid": 79324,
+      "command": [
+        "call",
+        "group.chain"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "3ce1749de8c62404870945aed721d678e17131f7bd8cf18fed32a3b9cf4c1f75",
+      "response": "5a31bb91d6377ac3990c8aa82dff38ace0b17efbdddba22a686e2af0edcbc59a"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:10.974Z",
+      "pid": 73852,
+      "command": [
+        "call",
+        "group.task.get"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "ef2d797e-ddea-471d-9207-f7e8e119c8ef",
+      "request": "89db011580f5d97035388ad5230d2df7e5b1386b27d0dddec511abeedf86d6d6",
+      "response": "4b51a45b1acb68aad426554def690ab4b37910c09c6a30f65bb571d64555c8e4"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:11.053Z",
+      "pid": 80432,
+      "command": [
+        "call",
+        "group.step.end"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "dec597e2cefe1cd0bb478de9b553c6f10d4102a66c54eb06cfc07b98ebdbe4ae",
+      "response": "8a1fd50cd9d7806f164536ee94a0da69179925d764165b0cfa58e70c71f8427d"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:11.076Z",
+      "pid": 78536,
+      "command": [
+        "call",
+        "group.step.end"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "dec597e2cefe1cd0bb478de9b553c6f10d4102a66c54eb06cfc07b98ebdbe4ae",
+      "response": "8a1fd50cd9d7806f164536ee94a0da69179925d764165b0cfa58e70c71f8427d"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:11.144Z",
+      "pid": 46712,
+      "command": [
+        "call",
+        "group.step.retry"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "dec597e2cefe1cd0bb478de9b553c6f10d4102a66c54eb06cfc07b98ebdbe4ae",
+      "response": "8a1fd50cd9d7806f164536ee94a0da69179925d764165b0cfa58e70c71f8427d"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:11.229Z",
+      "pid": 14300,
+      "command": [
+        "call",
+        "group.task.get"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "ef2d797e-ddea-471d-9207-f7e8e119c8ef",
+      "request": "89db011580f5d97035388ad5230d2df7e5b1386b27d0dddec511abeedf86d6d6",
+      "response": "4b51a45b1acb68aad426554def690ab4b37910c09c6a30f65bb571d64555c8e4"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:11.294Z",
+      "pid": 26388,
+      "command": [
+        "call",
+        "workspace.show"
+      ],
+      "exit": 0,
+      "request": "471bc45b1c73d53e28b721437bf3dbf585f293fadfe92e83c46bfba5e7c48c10",
+      "response": "894099b95dc17e6aace22dddcec0eb3deec5ef9bb7fa7fd4a0cf76e5bbace022"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:15.889Z",
+      "pid": 89860,
+      "command": [
+        "call",
+        "config.save"
+      ],
+      "exit": 0,
+      "request": "1d4ed48175ee5c1c0f90c69f758cc53c8b4bba89d4a0a673bb0654afa2061a3c",
+      "response": "f4161f193c60bea3c561ab3a1e6c9cb14e4a145476a3aae321f626fa9c2db990"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:15.961Z",
+      "pid": 53572,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "b9d75ed179620acc46fb7a33e4fb520992dda726e1fe366056d57afbe0771413"
+    },
+    {
+      "launch": 3,
+      "at": "2026-12-12T10:02:16.032Z",
+      "pid": 16000,
+      "command": [
+        "call",
+        "core.shutdown"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 4,
+      "at": "2026-12-12T10:27:57.197Z",
+      "pid": 86424,
+      "command": [
+        "call",
+        "core.ping"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "da9c4b10bf611bce32e23d8bb31b958a38e3d91bd7a1105392a1bca1d9970998"
+    },
+    {
+      "launch": 4,
+      "at": "2026-12-12T10:27:59.150Z",
+      "pid": 87032,
+      "command": [
+        "call",
+        "attachment.upload"
+      ],
+      "exit": 0,
+      "request": "938e88db29f2271d6b36ec6361a27520b85072b056a7df4e4732472f14f8ee03",
+      "response": "6ce6a13d7c27d618ccd3f2d3b188b24e7e6a18551c4e74cbd68b52be1ca532e6"
+    },
+    {
+      "launch": 4,
+      "at": "2026-12-12T10:28:01.327Z",
+      "pid": 76012,
+      "command": [
+        "call",
+        "attachment.read"
+      ],
+      "exit": 0,
+      "request": "37ad36f2b9f02a743b77bb59bdefa83f3ccca99d51f8f8c3b1ffe586d197e7b1",
+      "response": "ca2700812389cebdf613d8a0959b787d511e06bcb740031421ff3e61feb2a38f"
+    },
+    {
+      "launch": 4,
+      "at": "2026-12-12T10:28:01.740Z",
+      "pid": 69200,
+      "command": [
+        "call",
+        "group.task.get"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "2293ea12-149a-45cb-acd2-20e19489636c",
+      "request": "d40e68e03105f8337ff2d586e3a682ea0da08bf29472d975e96f55552e8d6d08",
+      "response": "1593cbe18a2e70ba2b290074f7e4456e1fadce4dc9c7ce1959528e31f81c9d07"
+    },
+    {
+      "launch": 4,
+      "at": "2026-12-12T10:28:01.939Z",
+      "pid": 29804,
+      "command": [
+        "call",
+        "workspace.show"
+      ],
+      "exit": 0,
+      "request": "471bc45b1c73d53e28b721437bf3dbf585f293fadfe92e83c46bfba5e7c48c10",
+      "response": "894099b95dc17e6aace22dddcec0eb3deec5ef9bb7fa7fd4a0cf76e5bbace022"
+    },
+    {
+      "launch": 4,
+      "at": "2026-12-12T10:28:14.013Z",
+      "pid": 62976,
+      "command": [
+        "call",
+        "core.shutdown"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.276Z",
+      "pid": 81560,
+      "command": [
+        "call",
+        "core.ping"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "10d03cce7a028b5f8e7c590e9df6f965c270686251f3146d66a809a9d219ff1e"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.329Z",
+      "pid": 79392,
+      "command": [
+        "call",
+        "debug.stall"
+      ],
+      "exit": 4,
+      "code": -32602,
+      "request": "fd839bdef3efc7f83657dc6dfd87ac89eda36d5756deb4cbfb8db4596c2de7a6",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.380Z",
+      "pid": 74832,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "b9d75ed179620acc46fb7a33e4fb520992dda726e1fe366056d57afbe0771413"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.437Z",
+      "pid": 27488,
+      "command": [
+        "call",
+        "mcp.status"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "c942d9ddbaf0a866c828a904b734915c84ec8b1137b04a698325500b40a2f238"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.496Z",
+      "pid": 13176,
+      "command": [
+        "call",
+        "prompt.save"
+      ],
+      "exit": 0,
+      "request": "9768329ffe7b5fb52e208aafc45628b17420e71e7867d1fb759c8e16565d216c",
+      "response": "b087bfb4ba1979c3744066f7b187048f4790c7136ca178e7fc206182abe0aaf0"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.545Z",
+      "pid": 78184,
+      "command": [
+        "call",
+        "prompt.publish"
+      ],
+      "exit": 0,
+      "request": "4041ae2170d952b5f583409f8b255666e620c698c6031b6fcebf83043e2281be",
+      "response": "a9f6761449745b431c6b21433c737e766e94e49e027cf9a4efd2a164d9e76ca7"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.607Z",
+      "pid": 85080,
+      "command": [
+        "call",
+        "prompt.archive"
+      ],
+      "exit": 0,
+      "request": "12ab6de6013da02f6b4ef5476d785331dd674fbc3dc9144d7a68f5f9eb5ebc14",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.660Z",
+      "pid": 87336,
+      "command": [
+        "call",
+        "prompt.archive"
+      ],
+      "exit": 0,
+      "request": "4041ae2170d952b5f583409f8b255666e620c698c6031b6fcebf83043e2281be",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.789Z",
+      "pid": 39496,
+      "command": [
+        "call",
+        "profile.save"
+      ],
+      "exit": 0,
+      "request": "9e19e5889f0f5977f61da45f7a1ffaad472e46950f7b3f3deb03a632a4371add",
+      "response": "956acb49ada590f8c49f1fa4a2d78b30b7b9fe95ab9ccb108b283181f48cf352"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.836Z",
+      "pid": 71700,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "2170775b5523e545a0d11eb92d91a8ce9887be8edbfc6a97ac86876de6783dbd"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.907Z",
+      "pid": 92804,
+      "command": [
+        "call",
+        "provider.probeFetch"
+      ],
+      "exit": 0,
+      "request": "c1522ab41c37e9b8c580ec4006b88f699c8894e7a3b6496b15661859969138e1",
+      "response": "47814bbf5e8a889feed1e6fb762296b8148c0c58e126ccbf8cba03926aa444f8"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:54.959Z",
+      "pid": 79888,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "2170775b5523e545a0d11eb92d91a8ce9887be8edbfc6a97ac86876de6783dbd"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.015Z",
+      "pid": 77672,
+      "command": [
+        "call",
+        "config.save"
+      ],
+      "exit": 0,
+      "request": "69a44c48d4fb979635f2afe1a25d58af482db144cc7e73092aefd53dbd054b87",
+      "response": "2fcfa3755fc0b2a6d068e3e8b8c63de35658d460ed9dc5b9aceb14ddef99cb11"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.072Z",
+      "pid": 70004,
+      "command": [
+        "call",
+        "provider.probe"
+      ],
+      "exit": 0,
+      "request": "db6f8a245e2fba96055138909b3111f5fc0c64a9b28579e616472bc3b44c2041",
+      "response": "43ffe611c1e9cfe3933ee155f7d336acae2bff6ecfd247ffed01125f20c0a9bf"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.129Z",
+      "pid": 70036,
+      "command": [
+        "call",
+        "imageGeneration.setDefault"
+      ],
+      "exit": 0,
+      "request": "2e2465675c2b3944b2ac5d9ba8da820b188d93a3de5b711e830f5d693b8be1df",
+      "response": "ff4d6fc43dbda51ac613ec4ce72926666823a236e6c2b508b2c4f20725cf82ba"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.167Z",
+      "pid": 72164,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "028b076e43405f47423789781f9f35abca9e86cb9cd47f9e0ad91ea5f5fe64cd"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.222Z",
+      "pid": 62840,
+      "command": [
+        "call",
+        "template.save"
+      ],
+      "exit": 0,
+      "request": "d7ec56a20aefe9b2aa21bc98acf04dfb07c9915e77a61da5d0118d70ebd32f93",
+      "response": "b83c5652cba85d5c25f4c08b4b817929c5675cb717dc48f83a1ebf02cf9f2bbf"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.283Z",
+      "pid": 38964,
+      "command": [
+        "call",
+        "session.create"
+      ],
+      "exit": 0,
+      "request": "fa24b75de63c71ccb09a47865d877ef7fdaf085336d290d0a1275c6884c70e68",
+      "response": "455077774bdf89b484e261e26f754e1b464b831ecaef920785ef819a3390447e"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.326Z",
+      "pid": 73396,
+      "command": [
+        "call",
+        "browser.screenshot"
+      ],
+      "exit": 4,
+      "code": -32603,
+      "id": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+      "request": "4f5c1e2fbb99ead6da20a5612110b97f2a35c9038c9d8421e38b032544dd7d1d",
+      "response": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.435Z",
+      "pid": 79224,
+      "command": [
+        "call",
+        "agent.send"
+      ],
+      "exit": 0,
+      "id": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+      "send": "93f1f812-2131-41a9-900e-01cbec8032ee",
+      "request": "7dc3fa17730729b70c19f92866e572a7c0f4cb81518383381347d156cbbfcf86",
+      "response": "a02462e72a71c8cb22cd1afeec682e2acb492b198866ad9a7103be8641b4ae29"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.480Z",
+      "pid": 3580,
+      "command": [
+        "call",
+        "generatedImage.read"
+      ],
+      "exit": 0,
+      "id": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+      "request": "98bf7e2029eb2353cfeb71ba4ca8a9ca3527a1027357cc05ecb8a267f1df46dc",
+      "response": "f2661190097e002976da149f02b2302ff5e5d5a6d10f65b1ca1951546eee4ea5"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.580Z",
+      "pid": 82140,
+      "command": [
+        "call",
+        "message.query"
+      ],
+      "exit": 0,
+      "id": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+      "request": "728124e2162c34281ab91d4b9e6c35d90c5069973f577487dc165ebbc62ab143",
+      "response": "a92b5c5bf909f66008471a83b5bc449362daddeba33ccf5875093102ecd48716"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.623Z",
+      "pid": 78004,
+      "command": [
+        "call",
+        "tool.detail"
+      ],
+      "exit": 0,
+      "id": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+      "request": "2b0ea3eaef860e5b50032ac4dbd6a8e2450a947793102a61f315c7c452e3da48",
+      "response": "f953216a587cc59723ecc00f382432db8d008d00922e7351cd3c94da865e629b"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:55.673Z",
+      "pid": 86496,
+      "command": [
+        "call",
+        "workspace.show"
+      ],
+      "exit": 0,
+      "request": "3e9b277d9de5bdd9ee8ab4531030992e51a2764f978be9dbe0f2ab8977e3ec8a",
+      "response": "894099b95dc17e6aace22dddcec0eb3deec5ef9bb7fa7fd4a0cf76e5bbace022"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:59.348Z",
+      "pid": 54112,
+      "command": [
+        "call",
+        "profile.save"
+      ],
+      "exit": 0,
+      "request": "a452d1c9772835d13f81f04e03b7b0bf3b1bb8344ff22e11bc2ddcdd6c1ee793",
+      "response": "54ab5cf83f5a36828314b68cb20f5e6df81efe113f7308a48ad2d88e54bc5c5f"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:59.403Z",
+      "pid": 91148,
+      "command": [
+        "call",
+        "imageGeneration.setDefault"
+      ],
+      "exit": 0,
+      "request": "0986740ebf1eb9d4cb6080cb99257995a35a0894ad10a4913af35176c9e72bff",
+      "response": "0986740ebf1eb9d4cb6080cb99257995a35a0894ad10a4913af35176c9e72bff"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:59.453Z",
+      "pid": 41460,
+      "command": [
+        "call",
+        "session.switchTemplate"
+      ],
+      "exit": 0,
+      "id": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+      "request": "a6bfc14149c31ebadca000bbb0e850d58b8747be0314ad26235f1eea96851fc6",
+      "response": "c6df2a980b639f2117a7944cd05b948a10ad4b69254ecfbd3372040ce951cdfb"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:59.498Z",
+      "pid": 37524,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "16a613a3905d08ff44bb4e3db5506c8a7edd8d432b1ea6688ad986efe5b393f4"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:59.558Z",
+      "pid": 91472,
+      "command": [
+        "call",
+        "template.delete"
+      ],
+      "exit": 0,
+      "request": "f032f1f6d39365fad077eafc9a00ab6758be78aff5802a3403664b77568699ce",
+      "response": "11f7b7e155c95338087cc10669f78cc4d5ab78f74d77acb23c31850f671a33eb"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:59.658Z",
+      "pid": 86608,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "d389763fe4e76cc82a80ba06bdd48c2f25446eafc3d7432bd8e7b567cdf3a8d2"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:59.708Z",
+      "pid": 92284,
+      "command": [
+        "call",
+        "config.save"
+      ],
+      "exit": 0,
+      "request": "1d4ed48175ee5c1c0f90c69f758cc53c8b4bba89d4a0a673bb0654afa2061a3c",
+      "response": "f4161f193c60bea3c561ab3a1e6c9cb14e4a145476a3aae321f626fa9c2db990"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:38:59.751Z",
+      "pid": 95024,
+      "command": [
+        "call",
+        "config.get"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "b9d75ed179620acc46fb7a33e4fb520992dda726e1fe366056d57afbe0771413"
+    },
+    {
+      "launch": 5,
+      "at": "2026-12-12T10:39:06.020Z",
+      "pid": 65240,
+      "command": [
+        "call",
+        "core.shutdown"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    },
+    {
+      "launch": 6,
+      "at": "2026-12-12T11:16:07.599Z",
+      "pid": 76292,
+      "command": [
+        "call",
+        "core.ping"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "8d0474d31c2dcb1af0a134be4166c975af911be9605b58f23e90818a9a409b4d"
+    },
+    {
+      "launch": 6,
+      "at": "2026-12-12T11:16:07.806Z",
+      "pid": 77304,
+      "command": [
+        "call",
+        "group.task.get"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "2293ea12-149a-45cb-acd2-20e19489636c",
+      "request": "d40e68e03105f8337ff2d586e3a682ea0da08bf29472d975e96f55552e8d6d08",
+      "response": "1593cbe18a2e70ba2b290074f7e4456e1fadce4dc9c7ce1959528e31f81c9d07"
+    },
+    {
+      "launch": 6,
+      "at": "2026-12-12T11:16:08.019Z",
+      "pid": 68436,
+      "command": [
+        "call",
+        "group.send"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "send": "7724dec3-a272-4721-9ae1-9d53c3512d77",
+      "request": "20656d93c7e642d0cc4e608a5dbf6be4d6ede32722a6b1d33927aac056493646",
+      "response": "a050b5e33e39511883980b3bee46c1b5c30dd9adc7639b3c8d4b1028b4c75ef8"
+    },
+    {
+      "launch": 6,
+      "at": "2026-12-12T11:16:08.246Z",
+      "pid": 82664,
+      "command": [
+        "task",
+        "wait"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "a7c0f339a5d241f0383d018becbcbcc45a965d56bc76814bc6412a08ef0db681"
+    },
+    {
+      "launch": 6,
+      "at": "2026-12-12T11:16:08.406Z",
+      "pid": 73388,
+      "command": [
+        "call",
+        "group.view"
+      ],
+      "exit": 0,
+      "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "request": "b0c09a23e079698a62b58b36a9e2813c2ba2ba9b69db0758a441dcd070f95288",
+      "response": "a2624b753ca05ffdc69c3fa75918968bec6c909bca7a54091ce492145fdfcd92"
+    },
+    {
+      "launch": 6,
+      "at": "2026-12-12T11:16:08.600Z",
+      "pid": 48872,
+      "command": [
+        "call",
+        "workspace.show"
+      ],
+      "exit": 0,
+      "request": "471bc45b1c73d53e28b721437bf3dbf585f293fadfe92e83c46bfba5e7c48c10",
+      "response": "894099b95dc17e6aace22dddcec0eb3deec5ef9bb7fa7fd4a0cf76e5bbace022"
+    },
+    {
+      "launch": 6,
+      "at": "2026-12-12T11:16:27.601Z",
+      "pid": 10512,
+      "command": [
+        "call",
+        "core.shutdown"
+      ],
+      "exit": 0,
+      "request": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "response": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93"
+    }
+  ]
+}

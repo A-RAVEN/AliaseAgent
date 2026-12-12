@@ -1,0 +1,261 @@
+{
+  "before": {
+    "messages": 16,
+    "summaries": 18,
+    "hash": "fa655b731cb38cc7807ee986e40ee52d66f9706140d9726b884ee8c8a6505457"
+  },
+  "single": {
+    "sessionId": "58afe810-3925-4e74-b7af-94905864bd77",
+    "clientSendId": "e68f9d07-d46a-4d80-bab8-75d079f8e8ca"
+  },
+  "group": {
+    "groupId": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+    "clientSendId": "2293ea12-149a-45cb-acd2-20e19489636c"
+  },
+  "upgrade": {
+    "groupId": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+    "clientSendId": "7724dec3-a272-4721-9ae1-9d53c3512d77"
+  },
+  "managementChecks": [
+    "readConfiguration",
+    "rejectMalformedConfiguration",
+    "configurationUnchanged",
+    "discoverWorkspace",
+    "createScene",
+    "sceneListed",
+    "saveRole",
+    "searchRoleWithoutBody",
+    "previewMissingCapability",
+    "createTemplate",
+    "patchTemplate",
+    "rejectUnknownField",
+    "deriveTemplate",
+    "templatesListed",
+    "createSession",
+    "renameSession",
+    "rejectRelativeWorkspace",
+    "changeSessionWorkspace",
+    "switchTemplateRetainsPrompt",
+    "sessionImageCapability",
+    "rejectReferencedTemplateDeletion",
+    "rejectAmbiguousCursor",
+    "emptyMessagePage",
+    "createGroup",
+    "changeGroupWorkspace",
+    "addGroupMember",
+    "rejectDuplicateMember",
+    "updateGroupMember",
+    "rejectStaleMemberRevision",
+    "assignOwnerAndUpdateGroup",
+    "groupViewHasNoInventedContext",
+    "sessionAndGroupLists",
+    "editPrompt",
+    "rejectStalePrompt",
+    "readOriginalPrompt",
+    "singlePromptIsFrozen",
+    "memberPromptIsFrozen",
+    "removeOwner",
+    "removedOwnerClearedAndHistoryKept",
+    "deleteGroup",
+    "deleteSession",
+    "deleteDerivedTemplate",
+    "deleteInitialTemplate",
+    "archiveRole",
+    "resourcesRemoved"
+  ],
+  "codex": {
+    "source": "installed Codex App Server and real AliasAgent MCP read_file; synthetic loopback Responses model",
+    "manifestSha256": "794ecbe86d53a927fc523f5fc436224f3a831d13a0b3d1205f3892ef227091a2",
+    "hostSha256": "ae75e945b9c2370761089299f4bdc1c17bebfd158be374e448b8e944a599b090",
+    "workerSha256": "ae75e945b9c2370761089299f4bdc1c17bebfd158be374e448b8e944a599b090",
+    "codexSha256": "c30054e1e11e6362f1f4f30ae50b0100cfc37fc5c5ff47a81ba541532fbbd8ef",
+    "cliSha256": "391fc38be7ce43b3edecd95c9ee6f2fe711aef67bb7b02147a885cd5d98a9247",
+    "sessionId": "48f4f446-8fc5-4d71-a2d5-9d231cdf3ae5",
+    "first": {
+      "hostPid": 66804,
+      "codexPid": 81372,
+      "clientSendId": "1a066fba-bf35-4e9f-978f-2126c2b77b3a",
+      "readRequests": 1,
+      "verifiedToolOutputs": 1,
+      "searches": 0,
+      "delivered": true
+    },
+    "second": {
+      "hostPid": 36992,
+      "codexPid": 76560,
+      "clientSendId": "4e191ab6-22cd-4b12-9c30-0022ee4b2415",
+      "readRequests": 1,
+      "verifiedToolOutputs": 1,
+      "searches": 0,
+      "delivered": true
+    },
+    "sameNativeThread": true,
+    "priorDeliveryReadAfterRestart": true
+  },
+  "singleVisible": {
+    "id": "58afe810-3925-4e74-b7af-94905864bd77",
+    "hash": "f918a425f71060354f5635fc6a615911849a06e046a21a406c31a017a2ca093b",
+    "file": "1.6.0-rc.2-single.png",
+    "pid": 73664
+  },
+  "uploadRead": {
+    "width": 256,
+    "height": 256,
+    "hash": "f4cef5033a9a9e85c5bbbaee531377393ccd19dff1d5710c49358d02d4f74488"
+  },
+  "preview": {
+    "kind": "markdown",
+    "line": 1,
+    "truncated": false
+  },
+  "groupVisible": {
+    "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+    "hash": "727e0c45a3aed7c754c1316de54a5262a62ca22549f1857fdea788abcc134ac9",
+    "file": "1.6.0-rc.2-group.png",
+    "pid": 73664
+  },
+  "rollback": {
+    "version": "1.5.0-rc.1",
+    "receipt": "completed",
+    "task": "completed",
+    "publicSeq": 1
+  },
+  "retryClaims": {
+    "calls": 2,
+    "modelStarts": 1,
+    "held": true
+  },
+  "retryEndVerified": {
+    "ended": {
+      "groupId": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+      "stepId": "9f0961f2-7732-4597-82ac-6e68e99abaa5-2",
+      "attemptId": "9f0961f2-7732-4597-82ac-6e68e99abaa5-2"
+    },
+    "calls": 2,
+    "staleRetryStarted": false
+  },
+  "retryVisible": {
+    "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+    "hash": "1ac7779700ac0291c838b3626884a425b85ddc39ee5189e768dce66e6464e535",
+    "file": "1.6.0-rc.2-retry.png",
+    "pid": 91512
+  },
+  "boundaryRead": {
+    "bytes": 33554432,
+    "sha256": "ab18a649666b0b952963deede70e8cbe3bc850876d315740006ecbbe28de2b79",
+    "base64Length": 44739244
+  },
+  "boundaryVisible": {
+    "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+    "hash": "a2e69a7e76ae936ca7861f29d541ecd4b8c5c530a5d216d176a5e4236fe775c2",
+    "file": "1.6.0-rc.3-readonly.png",
+    "pid": 85140
+  },
+  "programDenied": true,
+  "coreDenied": true,
+  "debugHookDisabled": {
+    "code": -32602
+  },
+  "remainingNoBrowser": {
+    "sessionId": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+    "code": -32603,
+    "reason": "no_session"
+  },
+  "remainingImage": {
+    "sessionId": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+    "attachmentId": "img_65cd638c-c8dd-47e6-9ca9-de7efed1e91d",
+    "mediaType": "image/png",
+    "sha256": "f4cef5033a9a9e85c5bbbaee531377393ccd19dff1d5710c49358d02d4f74488",
+    "bytes": 1993
+  },
+  "remainingToolDetail": {
+    "sessionId": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+    "detailRef": "e4e9e5f7d58692416a1a627981277b3655997788911c6571725ea3b6a072796d",
+    "messageId": "b9fdf1b8-ff5b-46a4-9e34-24be5e8cd688",
+    "toolCallId": "read-208bf09a-d",
+    "resultLength": 2451,
+    "sha256": "092ac3e457795b8c5f411b42880cc06b2dacca62c4d037f3a35ddfb0b2f7097b"
+  },
+  "remainingDisplayParts": {
+    "sessionId": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+    "turnId": "0852c5fc-7c5c-4f00-87fc-4b7f0c63800a",
+    "parts": 4,
+    "sha256": "3dc01dabdc0b0b0f78d4f7c47c8468c801b9f63ac5186a4a51386a33e5c2df74"
+  },
+  "remainingVisible": {
+    "id": "c2779c99-c5c2-4a9c-81d1-8817acc6ed80",
+    "hash": "f5041ca119dac39fd57861e0c4917624d8122dc2640c5a81e574abf1487170aa",
+    "file": "1.6.0-rc.4-sample-208bf09a-d.png",
+    "pid": 88128
+  },
+  "upgradeBefore": {
+    "previous": 1,
+    "max": 34,
+    "events": 9
+  },
+  "upgradeTask": {
+    "userSeq": 35,
+    "status": "completed",
+    "observations": [
+      {
+        "path": "/v1/messages",
+        "tools": [
+          "read_file",
+          "load_skill",
+          "group_route"
+        ],
+        "results": 0,
+        "group": true,
+        "at": "2026-12-12T11:16:07.995Z",
+        "identity": true,
+        "expected": "协调员"
+      },
+      {
+        "path": "/v1/messages",
+        "tools": [
+          "read_file",
+          "load_skill",
+          "group_react"
+        ],
+        "results": 1,
+        "group": true,
+        "at": "2026-12-12T11:16:08.008Z",
+        "identity": true,
+        "expected": "复核员"
+      },
+      {
+        "path": "/v1/messages",
+        "tools": [
+          "read_file",
+          "load_skill",
+          "group_route"
+        ],
+        "results": 0,
+        "group": true,
+        "at": "2026-12-12T11:16:08.120Z",
+        "identity": true,
+        "expected": "协调员"
+      }
+    ]
+  },
+  "upgradeVisible": {
+    "id": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+    "hash": "324b317bfe12fbfe48f783cd75041f60b53c6ec69960b20f8af8014149021b67",
+    "file": "1.6.0-rc.5-upgrade.png",
+    "pid": 32624
+  },
+  "retry": {
+    "groupId": "0f23ddb1-9c00-40fd-80b0-2ce58a3617f7",
+    "clientSendId": "0ee63fc0-c9dd-414a-b22d-383eab89c544",
+    "userSeq": 4,
+    "status": "completed",
+    "evidenceCompleteness": "complete",
+    "stopReason": "all_passed"
+  },
+  "cancel": {
+    "sessionId": "1498565d-ba32-48fb-96ca-380a65c98290",
+    "clientSendId": "4073a80f-f85a-48e4-829c-f2cf3cb33647",
+    "status": "cancelled",
+    "result": "cancelled"
+  }
+}

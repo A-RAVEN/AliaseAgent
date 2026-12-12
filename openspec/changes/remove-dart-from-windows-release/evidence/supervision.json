@@ -1,0 +1,102 @@
+{
+  "version": "1.6.0-rc.4",
+  "manifestSha256": "efeb9613a2c8d454ced930343c38cc7fd9a132d34544bd3e8a5f7944e163604a",
+  "conflicts": [
+    {
+      "mode": "Port",
+      "port": 54236,
+      "startedUtc": "2026-12-12T11:03:37.4245115Z",
+      "bound": false,
+      "ready": false,
+      "jobEmpty": true,
+      "bindRejected": true,
+      "foreignRootRejected": true,
+      "listenerSurvived": true,
+      "portReleased": true,
+      "rangeReleased": true,
+      "noDatabase": true,
+      "cleanup": true,
+      "passed": true,
+      "host": {
+        "pid": 36936,
+        "exitCode": 1
+      },
+      "worker": null,
+      "cliExit": 3,
+      "unchanged": true
+    },
+    {
+      "mode": "Lock",
+      "port": 53131,
+      "startedUtc": "2026-12-12T11:03:38.0557537Z",
+      "bound": true,
+      "ready": false,
+      "jobEmpty": true,
+      "lockRejected": true,
+      "portReleased": true,
+      "rangeReleased": true,
+      "noDatabase": true,
+      "cleanup": true,
+      "passed": true,
+      "host": {
+        "pid": 59376,
+        "exitCode": 1
+      },
+      "worker": {
+        "pid": 26296,
+        "exitCode": 1,
+        "fatalPid": 26296
+      },
+      "unchanged": true
+    }
+  ],
+  "health": {
+    "shell": 85464,
+    "worker": 16096,
+    "next": 77032,
+    "signals": {
+      "consecutivePingFailures": 3,
+      "pingFailuresThreshold": 2,
+      "pingIntervalMs": 800,
+      "pingTimeoutMs": 700,
+      "heartbeatExists": true,
+      "heartbeatAgeMs": 3765.3432,
+      "heartbeatStaleAfterMs": 3000,
+      "heartbeatIntervalMs": 1000
+    },
+    "core": {
+      "pid": 16096,
+      "launcherPid": 88920,
+      "nativePidSource": "native-worker-job",
+      "port": 55270
+    },
+    "dump": {
+      "bytes": 299525,
+      "threads": 38,
+      "processId": 16096,
+      "sha256": "b27f7b65a59470acfc4aa5a6a1fcb322c83b5d0bf98b3c1f1e2787468d44c25b"
+    },
+    "cliExit": 3,
+    "screenshot": "b4d5958aeb7b40b2a463c16df4a001c5e41e384a3c643d5d816b129cb8c236a6"
+  },
+  "shutdown": [
+    {
+      "role": "host",
+      "bytes": 311811,
+      "threads": 40,
+      "processId": 88920,
+      "sha256": "5b8d3e1ee08c8a86bbe0de20a406dd204782a5c6332bd418093dba9f6417314e"
+    },
+    {
+      "role": "worker",
+      "bytes": 299525,
+      "threads": 38,
+      "processId": 16096,
+      "sha256": "7bdcbc5b85d2bbd5a2db03ab9d42af4370d16adcd2716a55f72063aa7e072370"
+    }
+  ],
+  "cleanup": {
+    "portReleased": true,
+    "workerStopped": true
+  }
+}

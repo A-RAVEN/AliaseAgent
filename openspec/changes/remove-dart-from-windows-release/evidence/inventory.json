@@ -1,0 +1,35 @@
+{
+  "version": "1.6.0-rc.5",
+  "manifestSha256": "47A6F929CE912B3490E0146C015D95E37EFE97EBEC2A611E0701E00F74403B83",
+  "cases": [
+    {
+      "case": "missing core/aliasagent-worker.exe",
+      "error": "Missing release file: core/aliasagent-worker.exe"
+    },
+    {
+      "case": "missing aliasagent.exe",
+      "error": "Missing release file: aliasagent.exe"
+    },
+    {
+      "case": "missing native/sidecar.dll",
+      "error": "Missing release file: native/sidecar.dll"
+    },
+    {
+      "case": "missing web/dist/index.html",
+      "error": "Missing release file: web/dist/index.html"
+    },
+    {
+      "case": "incomplete shell manifest",
+      "error": "Required release file missing from manifest: AliasAgent.Desktop.runtimeconfig.json"
+    },
+    {
+      "case": "legacy kernel",
+      "error": "Unexpected Dart artifact: core/extra.dill"
+    },
+    {
+      "case": "changed host",
+      "error": "Mismatched release file: core/aliasagent-core.exe"
+    }
+  ],
+  "cleaned": true
+}

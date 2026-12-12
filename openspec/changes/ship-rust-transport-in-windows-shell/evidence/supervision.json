@@ -1,0 +1,99 @@
+{
+  "version": "1.2.0-rc.4",
+  "manifestSha256": "56af5f245d6834042bfe52d46e9dd19f03ed2128e5ec33245f8b82f8e4734a53",
+  "conflicts": [
+    {
+      "mode": "Port",
+      "port": 53648,
+      "startedUtc": "2026-12-12T10:53:38.3659521Z",
+      "bound": false,
+      "ready": false,
+      "jobEmpty": true,
+      "bindRejected": true,
+      "foreignRootRejected": true,
+      "listenerSurvived": true,
+      "portReleased": true,
+      "rangeReleased": true,
+      "noDatabase": true,
+      "cleanup": true,
+      "passed": true,
+      "host": {
+        "pid": 21108,
+        "exitCode": 1
+      },
+      "worker": null,
+      "cliExit": 3,
+      "unchanged": true
+    },
+    {
+      "mode": "Lock",
+      "port": 64329,
+      "startedUtc": "2026-12-12T10:53:44.3000256Z",
+      "bound": true,
+      "ready": false,
+      "jobEmpty": true,
+      "lockRejected": true,
+      "portReleased": true,
+      "rangeReleased": true,
+      "noDatabase": true,
+      "cleanup": true,
+      "passed": true,
+      "host": {
+        "pid": 76584,
+        "exitCode": 1
+      },
+      "worker": {
+        "pid": 84304,
+        "exitCode": 0
+      },
+      "unchanged": true
+    }
+  ],
+  "health": {
+    "shell": 86688,
+    "worker": 81008,
+    "next": 89812,
+    "signals": {
+      "consecutivePingFailures": 4,
+      "pingFailuresThreshold": 2,
+      "pingIntervalMs": 800,
+      "pingTimeoutMs": 700,
+      "heartbeatExists": true,
+      "heartbeatAgeMs": 3634.2541,
+      "heartbeatStaleAfterMs": 3000,
+      "heartbeatIntervalMs": 1000
+    },
+    "core": {
+      "pid": 81008,
+      "port": 63712
+    },
+    "dump": {
+      "bytes": 78734,
+      "threads": 9,
+      "processId": 81008,
+      "sha256": "dad0cc43cf45d1b46f2f933a6718cb8edb06eaf1b81db537ca02603c975b8c23"
+    },
+    "cliExit": 3,
+    "screenshot": "b4d5958aeb7b40b2a463c16df4a001c5e41e384a3c643d5d816b129cb8c236a6"
+  },
+  "shutdown": [
+    {
+      "role": "host",
+      "bytes": 303399,
+      "threads": 40,
+      "processId": 77912,
+      "sha256": "84ca77f20e4973b835a035525a4f2cb1c7740d56d2a9df395c91ebf22ccb56de"
+    },
+    {
+      "role": "worker",
+      "bytes": 69728,
+      "threads": 7,
+      "processId": 81008,
+      "sha256": "d5a0a501e4f5d2d19a6a1e1dfcfe3aa11e62dab8a7d0d2cf65bb86eaec2a30b6"
+    }
+  ],
+  "cleanup": {
+    "portReleased": true,
+    "workerStopped": true
+  }
+}

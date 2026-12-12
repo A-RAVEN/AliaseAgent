@@ -1,0 +1,211 @@
+[
+  {
+    "name": "stage5-network-ready",
+    "root": "aliasagent-advanced-preview-n6Bk4l/data",
+    "recoveredFrom": "stage5-cli.jsonl, transport.json and original package hashes, prior to failed fold assertion",
+    "groupId": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+    "title": "分工与待办 37096f58",
+    "build": {
+      "manifestSha256": "794ECBE86D53A927FC523F5FC436224F3A831D13A0B3D1205F3892EF227091A2"
+    },
+    "releaseVersion": "1.6.0-rc.2",
+    "hostSha256": "ae75e945b9c2370761089299f4bdc1c17bebfd158be374e448b8e944a599b090",
+    "cliSha256": "391fc38be7ce43b3edecd95c9ee6f2fe711aef67bb7b02147a885cd5d98a9247",
+    "fixtureWorkerSha256": "d23605db39529711ebd41ead3bd185210a6fa5f7fd6d61b65a665fe31112a8bf",
+    "existingAuthorizationUpgraded": true,
+    "ws": {
+      "101": 1
+    },
+    "cleaned": true,
+    "requests": [
+      {
+        "at": "2026-12-12T10:06:06.025Z",
+        "method": "session.create",
+        "pid": 88348,
+        "exit": 0,
+        "id": "4349cbb8-c2d9-4e98-8fd3-bfd33abb2a47",
+        "title": "原生单聊核对 15c03ee0"
+      },
+      {
+        "at": "2026-12-12T10:06:06.075Z",
+        "method": "core.ping",
+        "pid": 52944,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-12T10:06:06.148Z",
+        "method": "config.save",
+        "pid": 79968,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-12T10:06:06.215Z",
+        "method": "template.derive",
+        "pid": 86012,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-12T10:06:06.272Z",
+        "method": "group.create",
+        "pid": 10444,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+        "title": "分工与待办 37096f58"
+      },
+      {
+        "at": "2026-12-12T10:06:06.337Z",
+        "method": "group.member.add",
+        "pid": 77852,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1"
+      },
+      {
+        "at": "2026-12-12T10:06:06.394Z",
+        "method": "group.member.add",
+        "pid": 74520,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1"
+      },
+      {
+        "at": "2026-12-12T10:06:06.459Z",
+        "method": "group.update",
+        "pid": 93640,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1"
+      },
+      {
+        "at": "2026-12-12T10:06:06.526Z",
+        "method": "group.send",
+        "pid": 90592,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+        "clientSendId": "2ca0440a-8d9b-4af0-931a-823fc1c40751",
+        "status": "started",
+        "triggerSeq": 1
+      },
+      {
+        "at": "2026-12-12T10:06:06.577Z",
+        "method": "group.task.get",
+        "pid": 76364,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+        "clientSendId": "2ca0440a-8d9b-4af0-931a-823fc1c40751",
+        "status": "completed"
+      },
+      {
+        "at": "2026-12-12T10:06:06.644Z",
+        "method": "group.send",
+        "pid": 91456,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+        "clientSendId": "2abc91a5-d877-46e8-b4eb-a92868e25dc5",
+        "status": "started",
+        "triggerSeq": 3
+      },
+      {
+        "at": "2026-12-12T10:06:06.696Z",
+        "method": "group.task.get",
+        "pid": 69372,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+        "clientSendId": "2abc91a5-d877-46e8-b4eb-a92868e25dc5",
+        "status": "completed"
+      },
+      {
+        "at": "2026-12-12T10:06:06.773Z",
+        "method": "config.save",
+        "pid": 87996,
+        "exit": 0
+      }
+    ]
+  },
+  {
+    "name": "stage5-resume-readback",
+    "root": "aliasagent-advanced-preview-n6Bk4l/data",
+    "groupId": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+    "title": "分工与待办 37096f58",
+    "speaker": "1bd1b9b6-1a5d-4abb-9dee-4892257f14d8",
+    "sends": [
+      {
+        "clientSendId": "fcd18f60-0096-4c02-8c8e-2d9a8f068cbc",
+        "userSeq": 5
+      }
+    ],
+    "restored": true,
+    "singleId": "4349cbb8-c2d9-4e98-8fd3-bfd33abb2a47",
+    "build": {
+      "manifestSha256": "794ecbe86d53a927fc523f5fc436224f3a831d13a0b3d1205f3892ef227091a2"
+    },
+    "releaseVersion": "1.6.0-rc.2",
+    "hostSha256": "ae75e945b9c2370761089299f4bdc1c17bebfd158be374e448b8e944a599b090",
+    "cliSha256": "391fc38be7ce43b3edecd95c9ee6f2fe711aef67bb7b02147a885cd5d98a9247",
+    "fixtureWorkerSha256": "d23605db39529711ebd41ead3bd185210a6fa5f7fd6d61b65a665fe31112a8bf",
+    "existingAuthorizationUpgraded": true,
+    "ws": {
+      "101": 1
+    },
+    "cleaned": true,
+    "requests": [
+      {
+        "at": "2026-12-12T10:16:05.247Z",
+        "method": "core.ping",
+        "pid": 32356,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-12T10:16:05.362Z",
+        "method": "config.save",
+        "pid": 91140,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-12T10:16:05.461Z",
+        "method": "group.send",
+        "pid": 44740,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+        "clientSendId": "fcd18f60-0096-4c02-8c8e-2d9a8f068cbc",
+        "status": "started",
+        "triggerSeq": 5
+      },
+      {
+        "at": "2026-12-12T10:16:05.557Z",
+        "method": "group.task.get",
+        "pid": 14228,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+        "clientSendId": "fcd18f60-0096-4c02-8c8e-2d9a8f068cbc",
+        "status": "completed"
+      },
+      {
+        "at": "2026-12-12T10:16:05.652Z",
+        "method": "session.list",
+        "pid": 92328,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-12T10:16:05.763Z",
+        "method": "config.save",
+        "pid": 81732,
+        "exit": 0
+      },
+      {
+        "at": "2026-12-12T10:16:05.852Z",
+        "method": "group.task.get",
+        "pid": 89704,
+        "exit": 0,
+        "id": "3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1",
+        "clientSendId": "fcd18f60-0096-4c02-8c8e-2d9a8f068cbc",
+        "status": "completed"
+      },
+      {
+        "at": "2026-12-12T10:16:05.943Z",
+        "method": "session.rename",
+        "pid": 33492,
+        "exit": 0,
+        "id": "4349cbb8-c2d9-4e98-8fd3-bfd33abb2a47",
+        "title": "重连核对 4349cbb8"
+      }
+    ]
+  }
+]

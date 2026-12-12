@@ -1,0 +1,14 @@
+{
+  "android-list.png": "5d162cdce17b9a9d74176fc02a7b2f6b2c36e007cf1cc0a9ac905c0d49209c00",
+  "android-resumed.png": "fc742b43c011042c194bcc0b41f8468d1c91c67d63ebbbfd6fe44677a4eb8a6e",
+  "desktop-disconnect.png": "5a7111d12940ceed8829fff380ccf1b07c2f28e38bfa1e9f8d0a7ba2e90664f8",
+  "desktop-edit.png": "27a0d03a435fdcbd87d663eebc007d79091ccaaa772166874518382973dc09cc",
+  "desktop-group.png": "727e0c45a3aed7c754c1316de54a5262a62ca22549f1857fdea788abcc134ac9",
+  "desktop-image.png": "f5041ca119dac39fd57861e0c4917624d8122dc2640c5a81e574abf1487170aa",
+  "desktop-paired.png": "311e30003a4ebc8383d24193fd4069b6c4e7b011ef7e895796aa02bd1b9fb6f3",
+  "desktop-readonly.png": "a2e69a7e76ae936ca7861f29d541ecd4b8c5c530a5d216d176a5e4236fe775c2",
+  "desktop-recovered.png": "b4d5958aeb7b40b2a463c16df4a001c5e41e384a3c643d5d816b129cb8c236a6",
+  "desktop-retry.png": "1ac7779700ac0291c838b3626884a425b85ddc39ee5189e768dce66e6464e535",
+  "desktop-single.png": "f918a425f71060354f5635fc6a615911849a06e046a21a406c31a017a2ca093b",
+  "desktop-upgrade.png": "324b317bfe12fbfe48f783cd75041f60b53c6ec69960b20f8af8014149021b67"
+}
