@@ -135,6 +135,8 @@
 
 2026-12-11 确定在 `codex/rust-migration` 分支按顺序执行阶段 0 至 5。首个发布里程碑覆盖阶段 0、1。正式版的 Dart 3.11.5 在 Windows 上出现过新连接无法接入，因此先迁连接入口，再迁单聊、群聊与上下文压缩。每次变更独立审查，测试通过后归档、更新进度并提交，再提下一项。
 
+**变更粒度（2026-12-12 确定）**　本表每个编号阶段只允许一个 OpenSpec change。阶段 1 的剩余工作全部归入现有 `ship-rust-transport-in-windows-shell`。阶段 2 单聊与工具、阶段 3 群聊调度、阶段 4 上下文压缩、阶段 5 移除 Dart 各建一个 change。阶段内的实现、修复和验收作为同一份 `tasks.md` 中的任务。
+
 **当前进度**　阶段 0 已完成。Dart 源码核心与已安装的 Windows 1.1.0 发布核心通过同一套隔离验收。阶段 1 接管连接入口。[基线验收](../openspec/changes/archive/2026-12-11-baseline-rust-core-compatibility/verification.md) · [阶段清单](../TODO.md#rust-核心迁移)
 
 阶段 1A–1C 已归档。Rust 在 Windows x64 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，并承载配对手机 HTTPS/WebSocket 入口。Dart 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回、长工具和慢下载并行时的心跳与关停，以及真实 TLS 配对、撤销和同根重启。代表性 CLI 验收保存了原生桌面的群交付与移动设置读回，以及 Android 客户端读取同根会话改名的前后截图。原 164 行操作表保留历史证据，未覆盖断言单独记录。[剩余证据与对应编号](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md)。阶段 1D 接入可发布的桌面壳，并验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
