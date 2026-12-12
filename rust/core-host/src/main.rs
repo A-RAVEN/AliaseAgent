@@ -9,9 +9,11 @@ mod group_execution;
 mod gateway;
 mod listener;
 mod mobile;
+mod native;
 mod pipe;
 mod resources;
 mod static_files;
+mod wire_limits;
 
 use std::{
     io::{self, Read, Write},
@@ -47,6 +49,18 @@ const PRIORITY_BURST: usize = 8;
 
 fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--native-worker") {
+        args.next();
+        let result = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .and_then(|rt| rt.block_on(native::serve(args.collect())));
+        if let Err(error) = result {
+            eprintln!("[rust-worker] fatal pid={}: {error}", std::process::id());
+            std::process::exit(1);
+        }
+        return;
+    }
     if args
         .peek()
         .is_some_and(|arg| arg == "--help" || arg == "-h")

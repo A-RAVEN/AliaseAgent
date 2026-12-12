@@ -26,6 +26,7 @@ public sealed class CoreCommand
     public required int Port { get; init; }
 
     internal bool WaitForJobAssignment { get; init; }
+    internal bool NativeWorker => ArgumentList?.Contains("--worker-arg=--native-worker") == true;
 
     /// <summary>
     /// 传给子进程的运行环境，包括 profile、数据目录和启动标识。
@@ -465,6 +466,40 @@ public sealed class CoreLauncher
              $"杀树确认上限={_killTimeout.TotalMilliseconds}ms）：按极端兜底退出");
         await FinishDrainAsync().ConfigureAwait(false);
         return report;
+    }
+
+    // A previous version may have left a VM URI or heartbeat in this profile.
+    // For native builds only a live member of this launch's job can be the worker.
+    internal (int Pid, string Source)? NativeEvidenceTarget()
+    {
+        if (!Command.NativeWorker) return null;
+        var job = _job;
+        var expected = ShutdownTimeoutEvidence.WorkerPath(Command);
+        if (job != null && expected != null)
+        {
+            try
+            {
+                foreach (var id in job.GetProcessIds())
+                {
+                    try
+                    {
+                        using var candidate = System.Diagnostics.Process.GetProcessById(id);
+                        if (job.Owns(candidate) && !candidate.HasExited &&
+                            string.Equals(candidate.MainModule?.FileName, expected, StringComparison.OrdinalIgnoreCase))
+                            return (id, "native-worker-job");
+                    }
+                    catch (SystemException e)
+                    {
+                        _log($"[shell] 原生业务进程核验失败 pid={id}：{e.Message}");
+                    }
+                }
+            }
+            catch (SystemException e)
+            {
+                _log($"[shell] 原生进程树枚举失败：{e.Message}");
+            }
+        }
+        return Process is { HasExited: false } host ? (host.Id, "native-host-fallback") : (-1, "native-unavailable");
     }
 
     internal async Task<bool> WaitForWorkerExitAsync(TimeSpan timeout)

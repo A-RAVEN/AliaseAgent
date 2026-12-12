@@ -1,0 +1,451 @@
+//! External user-configured MCP clients. The Codex loopback server is a separate surface.
+//! One task owns each transport and serializes discovery, calls and shutdown. No request is replayed.
+use super::{Core, RpcResult, store};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinHandle,
+};
+mod http;
+mod protocol;
+mod stdio;
+mod tools;
+use protocol::Connection;
+use tools::Tool;
+
+fn error(reason: impl Into<String>) -> Value {
+    json!({"ok":false,"error":reason.into()})
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Deadlines {
+    connect: Duration,
+    call: Duration,
+    shutdown: Duration,
+}
+impl Deadlines {
+    fn read(cfg: &Value) -> Self {
+        let read = |k: &str, min, max, default| {
+            Duration::from_millis(
+                cfg[k]
+                    .as_u64()
+                    .filter(|n| (min..=max).contains(n))
+                    .unwrap_or(default),
+            )
+        };
+        Self {
+            connect: read("connect_timeout_ms", 1000, 600000, 60000),
+            call: read("tool_call_timeout_ms", 1000, 600000, 120000),
+            shutdown: read("shutdown_timeout_ms", 100, 60000, 5000),
+        }
+    }
+}
+fn validate(name: &str, s: &Value) -> Result<bool, &'static str> {
+    if !(1..=32).contains(&name.len()) || !name.bytes().all(tools::safe) {
+        return Err("服务器名只允许 A-Za-z0-9_- 的 1..32 个字符");
+    }
+    if !s.is_object() {
+        return Err("服务器配置必须是对象");
+    }
+    if s["command"].is_null() == s["url"].is_null() {
+        return Err("必须指定 command 或 url，二者只能选一个");
+    }
+    if !s["enabled"].is_null() && !s["enabled"].is_boolean() {
+        return Err("enabled 必须是布尔值");
+    }
+    let map = |key: &str| {
+        s[key].is_null()
+            || s[key]
+                .as_object()
+                .is_some_and(|m| m.values().all(Value::is_string))
+    };
+    if !s["url"].is_null() {
+        if s["url"].as_str().is_none_or(|v| v.trim().is_empty()) {
+            return Err("url 必须是非空字符串");
+        }
+        if !map("headers") {
+            return Err("headers 必须是字符串映射");
+        }
+    } else {
+        if s["command"].as_str().is_none_or(|v| v.trim().is_empty()) {
+            return Err("command 必须是非空字符串");
+        }
+        if !s["args"].is_null()
+            && !s["args"]
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string))
+        {
+            return Err("args 必须是字符串数组");
+        }
+        if !s["cwd"].is_null() && !s["cwd"].is_string() {
+            return Err("cwd 必须是字符串");
+        }
+        if !map("env") {
+            return Err("env 必须是字符串映射");
+        }
+    }
+    Ok(s["enabled"].as_bool().unwrap_or(true))
+}
+
+struct Snapshot {
+    row: Value,
+    tools: Vec<Tool>,
+}
+type Shared = Arc<Mutex<Snapshot>>;
+impl Snapshot {
+    fn initial(name: &str, cfg: &Value, valid: Result<bool, &str>) -> Self {
+        let transport = if !cfg["url"].is_null() {
+            Some("streamable-http")
+        } else if !cfg["command"].is_null() {
+            Some("stdio")
+        } else {
+            None
+        };
+        let state = match valid {
+            Ok(true) => "connecting",
+            Ok(false) => "disabled",
+            Err(_) => "failed",
+        };
+        Self {
+            row: json!({"name":name,"transport":transport,"state":state,"era":null,
+            "protocolVersion":null,"toolCount":0,"lastError":valid.err(),"lastConnectedAt":null}),
+            tools: vec![],
+        }
+    }
+    fn failed(&mut self, msg: &str) {
+        self.row["state"] = json!("failed");
+        self.row["lastError"] = json!(msg);
+        self.row["toolCount"] = json!(0);
+    }
+    fn connected(&mut self, version: &str, tools: Vec<Tool>) {
+        self.row["state"] = json!("connected");
+        self.row["era"] = json!(if version == protocol::MODERN {
+            "modern"
+        } else {
+            "legacy"
+        });
+        self.row["protocolVersion"] = json!(version);
+        self.row["toolCount"] = json!(tools.len());
+        self.row["lastConnectedAt"] =
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        self.row["lastError"] = Value::Null;
+        self.tools = tools;
+    }
+}
+struct Call {
+    public: String,
+    raw: String,
+    input: Value,
+    reply: oneshot::Sender<Value>,
+}
+struct Server {
+    config: Value,
+    limits: Deadlines,
+    view: Shared,
+    calls: mpsc::Sender<Call>,
+    quit: watch::Sender<bool>,
+    task: Option<JoinHandle<()>>,
+}
+#[derive(Default)]
+struct Manager {
+    active: BTreeMap<String, Server>,
+    closing: BTreeMap<String, JoinHandle<()>>,
+    stopped: bool,
+}
+static MANAGER: LazyLock<Mutex<Manager>> = LazyLock::new(Default::default);
+
+pub fn start(core: &Core) {
+    match store::load_config(core) {
+        Ok(cfg) => apply(core, &cfg["mcp"]),
+        Err(e) => eprintln!("[MCP] configuration unavailable: {e}"),
+    }
+}
+pub(super) fn apply(core: &Core, mcp: &Value) {
+    let mut mgr = MANAGER.lock().unwrap();
+    if mgr.stopped {
+        return;
+    }
+    let next = &mcp["servers"];
+    let limits = Deadlines::read(mcp);
+    mgr.closing.retain(|_, task| !task.is_finished());
+    for (name, server) in std::mem::take(&mut mgr.active) {
+        if next.get(&name) == Some(&server.config) && limits == server.limits {
+            mgr.active.insert(name, server);
+        } else {
+            server.quit.send_replace(true);
+            if let Some(task) = server.task {
+                mgr.closing.insert(name, task);
+            }
+        }
+    }
+    let Some(map) = next.as_object() else { return };
+    for (name, cfg) in map {
+        if mgr.active.contains_key(name) {
+            continue;
+        }
+        let valid = validate(name, cfg);
+        let view = Arc::new(Mutex::new(Snapshot::initial(name, cfg, valid)));
+        let (calls, rx) = mpsc::channel(32);
+        let (quit, shutdown) = watch::channel(false);
+        let task = if valid == Ok(true) {
+            let preceding = mgr.closing.remove(name);
+            let runtime = Runtime {
+                core: core.clone(),
+                name: name.clone(),
+                config: cfg.clone(),
+                limits,
+                view: view.clone(),
+                shutdown,
+                calls: rx,
+            };
+            Some(tokio::spawn(async move {
+                if let Some(previous) = preceding {
+                    let _ = previous.await;
+                }
+                runtime.run().await;
+            }))
+        } else {
+            None
+        };
+        mgr.active.insert(
+            name.clone(),
+            Server {
+                config: cfg.clone(),
+                limits,
+                view,
+                calls,
+                quit,
+                task,
+            },
+        );
+    }
+}
+
+pub async fn stop(_: &Core) {
+    let tasks = {
+        let mut mgr = MANAGER.lock().unwrap();
+        mgr.stopped = true;
+        let mut tasks: Vec<_> = std::mem::take(&mut mgr.closing).into_values().collect();
+        for server in std::mem::take(&mut mgr.active).into_values() {
+            server.quit.send_replace(true);
+            if let Some(task) = server.task {
+                tasks.push(task);
+            }
+        }
+        tasks
+    };
+    for task in tasks {
+        if let Err(e) = task.await {
+            eprintln!("[MCP] worker exit: {e}")
+        }
+    }
+}
+pub fn status(_: &Core) -> RpcResult {
+    let mgr = MANAGER.lock().unwrap();
+    let rows: Vec<_> = mgr
+        .active
+        .values()
+        .map(|s| s.view.lock().unwrap().row.clone())
+        .collect();
+    Ok(json!({"servers":rows}))
+}
+
+// A name may be ambiguous across server names containing "__". Never infer
+// the destination by splitting the public name or by accepting a later collision.
+fn routes() -> Vec<(mpsc::Sender<Call>, String, Value)> {
+    let mgr = MANAGER.lock().unwrap();
+    let mut names = BTreeMap::<String, usize>::new();
+    let mut routes = vec![];
+    for s in mgr.active.values() {
+        let snapshot = s.view.lock().unwrap();
+        for t in &snapshot.tools {
+            *names.entry(t.public.clone()).or_default() += 1;
+            routes.push((s.calls.clone(), t.raw.clone(), t.definition.clone()));
+        }
+    }
+    routes.retain(|(_, _, d)| names[d["name"].as_str().unwrap()] == 1);
+    routes
+}
+pub async fn definitions(_: &Core, _: &[String]) -> Vec<Value> {
+    routes().into_iter().map(|(_, _, d)| d).collect()
+}
+pub async fn call(_: &Core, name: &str, input: &Value) -> RpcResult {
+    let unavailable = || {
+        error(format!(
+            "MCP: tool \"{name}\" is not available: 未发现唯一可用的工具或服务器已关闭"
+        ))
+    };
+    let Some((calls, raw, _)) = routes().into_iter().find(|(_, _, d)| d["name"] == name) else {
+        return Ok(unavailable());
+    };
+    if !input.is_object() {
+        return Ok(error("MCP 工具参数必须是对象"));
+    }
+    let (reply, result) = oneshot::channel();
+    if calls
+        .send(Call {
+            public: name.into(),
+            raw,
+            input: input.clone(),
+            reply,
+        })
+        .await
+        .is_err()
+    {
+        return Ok(unavailable());
+    }
+    Ok(result.await.unwrap_or_else(|_| unavailable()))
+}
+
+struct Runtime {
+    core: Core,
+    name: String,
+    config: Value,
+    limits: Deadlines,
+    view: Shared,
+    shutdown: watch::Receiver<bool>,
+    calls: mpsc::Receiver<Call>,
+}
+impl Runtime {
+    async fn open(&mut self) -> Option<Connection> {
+        if *self.shutdown.borrow() {
+            return None;
+        }
+        let name = &self.name;
+        self.view.lock().unwrap().row["state"] = json!("connecting");
+        let mut conn = match Connection::new(&self.core, name, &self.config, self.limits) {
+            Ok(c) => c,
+            Err(reason) => {
+                eprintln!("[MCP] {name} launch failed: {reason}");
+                self.view.lock().unwrap().failed(&reason);
+                return None;
+            }
+        };
+        let result = tokio::select! {biased;
+            _=self.shutdown.changed()=>Err("已关闭".to_string()),
+            r=conn.discover(name)=>r,
+        };
+        match result {
+            Ok(tools) => {
+                eprintln!(
+                    "[MCP] {name} connected version={} tools={}",
+                    conn.version,
+                    tools.len()
+                );
+                self.view.lock().unwrap().connected(conn.version, tools);
+                Some(conn)
+            }
+            Err(reason) => {
+                eprintln!("[MCP] {name} discovery failed: {reason}");
+                self.view.lock().unwrap().failed(&reason);
+                conn.close().await;
+                None
+            }
+        }
+    }
+    async fn run(mut self) {
+        let mut conn = self.open().await;
+        while !*self.shutdown.borrow() {
+            let Some(mut call) = (tokio::select! {biased;
+                _=self.shutdown.changed()=>None,
+                msg=Connection::disconnected(&mut conn)=>{
+                    self.view.lock().unwrap().failed(&msg);
+                    if let Some(c)=conn.take(){c.close().await}
+                    continue;
+                }
+                req=self.calls.recv()=>req
+            }) else {
+                break;
+            };
+            if call.reply.is_closed() {
+                continue;
+            }
+            if conn.is_none() {
+                conn = self.open().await;
+            }
+            if *self.shutdown.borrow() {
+                break;
+            }
+            let name = &self.name;
+            if !self
+                .view
+                .lock()
+                .unwrap()
+                .tools
+                .iter()
+                .any(|t| t.raw == call.raw && t.public == call.public)
+            {
+                let _ = call.reply.send(error(format!(
+                    "MCP {name}: tool \"{}\" is not available: 工具已从服务端移除",
+                    call.public
+                )));
+                continue;
+            }
+            let Some(c) = &mut conn else {
+                let reason = self.view.lock().unwrap().row["lastError"].clone();
+                let _ = call.reply.send(error(format!(
+                    "MCP {name}: tool \"{}\" is not available: 重连失败 {reason}",
+                    call.public
+                )));
+                continue;
+            };
+            let result = tokio::select! {biased;
+                _=self.shutdown.changed()=>break,
+                _=call.reply.closed()=>{ self.view.lock().unwrap().failed("工具调用已取消"); if let Some(c)=conn.take(){c.close().await} continue; }
+                result=c.invoke(&call.raw,&call.input)=>result,
+            };
+            match result {
+                Ok(v) => {
+                    let _ = call.reply.send(tools::result(name, &call.raw, &v));
+                }
+                Err(e) => {
+                    let message = if e.timeout {
+                        format!(
+                            "tools/call \"{}\" timed out after {} ms",
+                            call.raw,
+                            self.limits.call.as_millis()
+                        )
+                    } else if e.status == Some(404) {
+                        "会话已失效（HTTP 404），下一次调用会重连；本次调用失败".into()
+                    } else {
+                        e.message
+                    };
+                    let _ = call.reply.send(error(format!("MCP {name}: {message}")));
+                    self.view.lock().unwrap().failed(&message);
+                    if let Some(c) = conn.take() {
+                        c.close().await
+                    }
+                }
+            }
+        }
+        if let Some(c) = conn {
+            c.close().await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn configuration_isolated_per_server() {
+        assert!(validate("bad name", &json!({"url":"x"})).is_err());
+        assert!(validate("both", &json!({"url":"x","command":"y"})).is_err());
+        assert!(validate("bad", &json!({"command":"x","args":[1]})).is_err());
+        let cfg = json!({"url":"x","enabled":false,"headers":{"token":"secret-value"}});
+        let row = Snapshot::initial("disabled", &cfg, validate("disabled", &cfg)).row;
+        assert_eq!(row["state"], "disabled");
+        assert!(!row.to_string().contains("secret-value"));
+        let d = Deadlines::read(
+            &json!({"connect_timeout_ms":0,"tool_call_timeout_ms":1001,"shutdown_timeout_ms":60001}),
+        );
+        assert_eq!(d.connect.as_millis(), 60000);
+        assert_eq!(d.call.as_millis(), 1001);
+        assert_eq!(d.shutdown.as_millis(), 5000);
+    }
+}

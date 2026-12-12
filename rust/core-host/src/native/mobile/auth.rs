@@ -1,0 +1,193 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use sha2::{Digest, Sha256};
+
+pub(super) fn secret() -> String {
+    URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
+}
+pub(super) fn digest(data: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+pub(super) fn save(path: &Path, value: &Value) -> io::Result<()> {
+    fs::create_dir_all(path.parent().unwrap())?;
+    let tmp = path.with_extension(format!("{}.pending", new_id()));
+    let mut file = File::create_new(&tmp)?;
+    file.write_all(value.to_string().as_bytes())?;
+    file.sync_data()?;
+    drop(file);
+    fs::rename(tmp, path)
+}
+#[derive(Default)]
+pub(super) struct Credentials {
+    pub devices: Value,
+    pub origin: Option<String>,
+    sessions: HashMap<String, (String, i64)>,
+    pair: Option<(String, i64, usize)>,
+    pub tickets: HashMap<u64, (String, String, i64)>,
+}
+impl Credentials {
+    pub fn bind(&mut self, origin: Option<String>) {
+        self.origin = origin;
+        self.sessions.clear();
+        self.tickets.clear();
+        self.pair = None;
+    }
+    pub fn list(&self) -> Vec<Value> {
+        self.devices
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.iter())
+            .filter(|(_, v)| v["expires"].as_i64().unwrap_or(0) > now_ms())
+            .map(|(id, v)| {
+                json!({"id":id,"origin":v["origin"],"created":v["created"],"lastSeen":v["lastSeen"],
+                "label":v["label"].as_str().unwrap_or("手机浏览器")})
+            })
+            .collect()
+    }
+    pub fn open(&mut self) -> RpcResult {
+        let origin = self
+            .origin
+            .as_deref()
+            .ok_or_else(|| RpcError::invalid("公网入口尚未就绪"))?;
+        let code = secret();
+        let expires = now_ms() + 120000;
+        self.pair = Some((digest(&code), expires, 0));
+        Ok(json!({"url":format!("{origin}/pair#{code}"),"expiresAt":expires}))
+    }
+    pub fn authorize(&self, hash: &str) -> Option<&str> {
+        let origin = self.origin.as_deref()?;
+        let (id, until) = self.sessions.get(hash)?;
+        let device = &self.devices[id];
+        (*until > now_ms() && device["origin"] == origin && device["expires"].as_i64()? > now_ms())
+            .then_some(id)
+    }
+    pub fn exchange(
+        &mut self,
+        path: &Path,
+        code: &str,
+        agent: &str,
+    ) -> Option<(String, Option<String>)> {
+        let origin = self.origin.as_deref()?;
+        let (hash, until, failed) = self.pair.as_mut()?;
+        if *failed >= 20 || *until <= now_ms() {
+            return None;
+        }
+        if digest(code) != *hash {
+            *failed += 1;
+            return None;
+        }
+        self.pair = None;
+        let label = [
+            ("Android", "Android 手机"),
+            ("iPhone", "iPhone"),
+            ("iPad", "iPad"),
+            ("Windows", "Windows 浏览器"),
+        ]
+        .into_iter()
+        .find(|(ua, _)| agent.contains(ua))
+        .map_or("手机浏览器", |(_, s)| s);
+        let device = secret();
+        let id = secret()[..16].to_string();
+        let mut next = self.devices.clone();
+        next.as_object_mut()?
+            .retain(|_, v| v["expires"].as_i64().unwrap_or(0) > now_ms());
+        next[&id] = json!({"label":label,"origin":origin,"created":now_ms(),"lastSeen":now_ms(),
+            "expires":now_ms()+90*86400000i64,"digest":digest(&device)});
+        save(path, &next).ok()?;
+        self.devices = next;
+        Some((self.issue(id), Some(device)))
+    }
+    pub fn renew(&mut self, path: &Path, device: &str) -> Option<(String, Option<String>)> {
+        if device.len() != 43 {
+            return None;
+        }
+        let origin = self.origin.as_deref()?;
+        let hash = digest(device);
+        let (id, _) = self.devices.as_object()?.iter().find(|(_, v)| {
+            v["digest"] == hash
+                && v["origin"] == origin
+                && v["expires"].as_i64().unwrap_or(0) > now_ms()
+        })?;
+        let id = id.to_owned();
+        self.devices[&id]["lastSeen"] = json!(now_ms());
+        save(path, &self.devices).ok()?;
+        Some((self.issue(id), None))
+    }
+    fn issue(&mut self, id: String) -> String {
+        self.sessions.retain(|_, (_, t)| *t > now_ms());
+        let token = secret();
+        self.sessions
+            .insert(digest(&token), (id, now_ms() + 1800000));
+        token
+    }
+    pub fn revoke(&mut self, path: &Path, id: &str) -> Result<(), RpcError> {
+        let mut next = self.devices.clone();
+        next.as_object_mut()
+            .ok_or_else(|| RpcError::invalid("设备记录无效"))?
+            .remove(id);
+        save(path, &next)?;
+        self.devices = next;
+        self.sessions.retain(|_, (d, _)| d != id);
+        Ok(())
+    }
+    pub fn permit(&mut self, id: u64, hash: &str) -> Option<String> {
+        self.authorize(hash)?;
+        self.tickets.retain(|_, (_, _, until)| *until > now_ms());
+        if self.tickets.len() >= 128 || self.tickets.contains_key(&id) {
+            return None;
+        }
+        let token = secret();
+        self.tickets
+            .insert(id, (token.clone(), hash.to_string(), now_ms() + 10000));
+        Some(token)
+    }
+    pub fn consume(&mut self, id: u64, token: &str) -> Option<String> {
+        let (want, hash, until) = self.tickets.remove(&id)?;
+        if want != token || until <= now_ms() {
+            return None;
+        }
+        self.authorize(&hash)?;
+        Some(hash)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn device_survives_restart_but_grants_do_not() {
+        let dir = env::temp_dir().join(new_id());
+        let path = dir.join("devices.json");
+        let mut auth = Credentials {
+            devices: json!({}),
+            ..Default::default()
+        };
+        auth.bind(Some("https://test.invalid".to_string()));
+        let qr = auth.open().unwrap();
+        let code = qr["url"].as_str().unwrap().split_once('#').unwrap().1;
+        let (ticket, Some(device)) = auth.exchange(&path, code, "Android").unwrap() else {
+            panic!()
+        };
+        assert!(auth.exchange(&path, code, "Android").is_none());
+        assert!(!fs::read_to_string(&path).unwrap().contains(&device));
+        let session = digest(ticket);
+        let permit = auth.permit(44, &session).unwrap();
+        assert!(auth.consume(43, &permit).is_none());
+        assert_eq!(auth.consume(44, &permit), Some(session.clone()));
+        assert!(auth.consume(44, &permit).is_none());
+        let mut restored = Credentials {
+            devices: serde_json::from_slice(&fs::read(&path).unwrap()).unwrap(),
+            ..Default::default()
+        };
+        restored.bind(Some("https://other.invalid".to_string()));
+        assert!(restored.renew(&path, &device).is_none());
+        restored.bind(auth.origin.clone());
+        assert!(restored.authorize(&session).is_none());
+        let new = digest(restored.renew(&path, &device).unwrap().0);
+        let id = restored.authorize(&new).unwrap().to_owned();
+        restored.revoke(&path, &id).unwrap();
+        assert!(restored.authorize(&new).is_none());
+        assert!(restored.renew(&path, &device).is_none());
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+}

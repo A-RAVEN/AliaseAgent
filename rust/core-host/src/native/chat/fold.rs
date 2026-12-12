@@ -1,0 +1,771 @@
+//! The migration's pure Rust planner operates on this member's projected
+//! sequence. A frozen node is usable only for its exact visible source.
+use super::*;
+use model::Config;
+use std::collections::HashSet;
+mod summaries;
+
+struct Progress<'a> {
+    turn: &'a Turn,
+    background: bool,
+    active: bool,
+}
+impl Progress<'_> {
+    fn stage(&mut self, name: &str, segment: usize, total: Option<usize>) {
+        let mut slots = self.turn.state.folding.lock().unwrap();
+        if self.turn.cancelled() {
+            return;
+        }
+        slots.insert(
+            self.turn.member().unwrap_or("").into(),
+            self.turn.run_id.clone(),
+        );
+        self.active = true;
+        let mut label = match name {
+            "level1" => format!("正在压缩较早的对话：正在生成第 {segment} 段摘要"),
+            "level2" => format!("正在把一级摘要合成二级摘要：正在生成第 {segment} 段"),
+            _ => "正在挑选分段主题".into(),
+        };
+        if let Some(total) = total {
+            label.push_str(&format!("，共 {total} 段"))
+        }
+        self.turn.event(
+            "compaction.status",
+            json!({"stage":name,"segment":segment,"total":total,
+            "background":self.background,"isIdle":false,"label":label,
+            "note":self.background.then_some("你发消息会让压缩先让路")}),
+        );
+    }
+}
+impl Drop for Progress<'_> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let mut slots = self.turn.state.folding.lock().unwrap();
+        let member = self.turn.member().unwrap_or("");
+        if slots.get(member) == Some(&self.turn.run_id) {
+            slots.remove(member);
+            self.turn.event(
+                "compaction.status",
+                json!({"stage":null,"segment":0,"total":null,
+                "background":false,"isIdle":true,"label":null,"note":null}),
+            );
+        }
+    }
+}
+
+fn plan(method: &str, args: &Value) -> RpcResult {
+    crate::compaction_plan::decide(method, args).map_err(failed)
+}
+fn units(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+fn tokens(s: &str) -> i64 {
+    units(s).div_ceil(4).max(1) as i64
+}
+fn raw_cost(row: &Value) -> i64 {
+    let mut cost = tokens(row["content"].as_str().unwrap_or_default()) + 4;
+    if let Some(calls) = row["toolCalls"].as_array() {
+        let mut normalized = calls.clone();
+        for call in &mut normalized {
+            if let Some(o) = call.as_object_mut() {
+                o.remove("hunks");
+            }
+            if !call["image"].is_null() {
+                cost += 1024
+            }
+        }
+        cost += tokens(&json!(normalized).to_string()) + 8;
+    }
+    if let Some(t) = row["proof"][5].as_str() {
+        cost += tokens(t) + 4
+    }
+    for k in ["attachments", "attachment_ids"] {
+        cost += 1024 * row[k].as_array().map_or(0, Vec::len) as i64;
+    }
+    cost
+}
+fn measure(blocks: &mut Value, images: &mut usize) {
+    for block in blocks.as_array_mut().into_iter().flatten() {
+        if block["type"] == "image" {
+            *block = json!({"type":"image"});
+            *images += 1;
+        } else if block["type"] == "tool_result" && block["content"].is_array() {
+            measure(&mut block["content"], images)
+        }
+    }
+}
+fn budget(
+    cfg: &Config,
+    system: &str,
+    messages: &[Value],
+    tools: &Value,
+    mode: &str,
+    adjustment: i64,
+) -> RpcResult {
+    let mut normalized = messages.to_vec();
+    let mut images = 0;
+    for msg in &mut normalized {
+        measure(&mut msg["content"], &mut images)
+    }
+    plan(
+        "plan.budget",
+        &json!({"contextWindow":cfg.window,"thinkingMode":mode,"systemUnits":units(system),
+        "toolUnits":units(&tools.to_string()),"messageUnits":units(&serde_json::to_string(&normalized)?),"imageCount":images,
+        "imageTokensPerImage":1024,"measuredSummaryAdjustment":adjustment}),
+    )
+}
+
+pub(super) fn overflow(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    if !lower.contains("400") && !lower.contains("413") {
+        return false;
+    }
+    [
+        "context_length_exceeded",
+        "maximum context length",
+        "prompt is too long",
+        "input exceeds the maximum context",
+        "request_too_large",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+}
+
+struct Marker {
+    index: usize,
+    block: usize,
+    level: i64,
+    tokens: i64,
+    adjustment: i64,
+    node_id: i64,
+}
+
+#[derive(Default)]
+pub(super) struct Projection {
+    pub messages: Vec<Value>,
+    markers: Vec<Marker>,
+}
+impl Projection {
+    pub fn omit_oldest(&mut self, messages: &mut Vec<Value>) -> bool {
+        let Some(which) = self.markers.iter().position(|m| m.level == 2) else {
+            return false;
+        };
+        let removed = self.markers.remove(which);
+        let Some(content) = messages
+            .get_mut(removed.index)
+            .and_then(|m| m["content"].as_array_mut())
+        else {
+            return false;
+        };
+        if removed.block >= content.len() {
+            return false;
+        }
+        content.remove(removed.block);
+        let empty = content.is_empty();
+        if empty {
+            messages.remove(removed.index);
+        }
+        for m in &mut self.markers {
+            if m.index == removed.index && m.block > removed.block {
+                m.block -= 1
+            }
+            if m.index > removed.index && empty {
+                m.index -= 1
+            }
+        }
+        true
+    }
+    fn measure(&self, cfg: &Config, system: &str, messages: &[Value], defs: &Value) -> RpcResult {
+        let adjustment = self.markers.iter().map(|m| m.adjustment).sum();
+        let mut result = budget(cfg, system, messages, defs, &cfg.thinking, adjustment)?;
+        let mut costs = [0, 0, 0];
+        for m in &self.markers {
+            costs[m.level as usize] += m.tokens
+        }
+        result["level1"] = json!(costs[1]);
+        result["level2"] = json!(costs[2]);
+        result["raw"] = json!(
+            (result["messageTokens"].as_i64().unwrap_or_default()
+                + result["imageTokens"].as_i64().unwrap_or_default()
+                - costs[1]
+                - costs[2])
+                .max(0)
+        );
+        Ok(result)
+    }
+    pub fn fit(
+        &mut self,
+        cfg: &Config,
+        system: &str,
+        messages: &mut Vec<Value>,
+        defs: &Value,
+        rejected: Option<i64>,
+    ) -> RpcResult {
+        loop {
+            let result = self.measure(cfg, system, messages, defs)?;
+            if result["fits"] == true
+                && rejected.is_none_or(|before| {
+                    result["inputTokens"]
+                        .as_i64()
+                        .is_some_and(|input| input < before)
+                })
+            {
+                return Ok(result);
+            }
+            if !self.omit_oldest(messages) {
+                return Err(failed(format!("上下文容量不足，无法发送：{result}")));
+            }
+        }
+    }
+    pub fn check(&self, turn: &Turn) -> Result<(), RpcError> {
+        let conn = db(&turn.core)?;
+        turn.validate(&conn)?;
+        check_nodes(
+            &conn,
+            turn,
+            &self.markers.iter().map(|m| m.node_id).collect::<Vec<_>>(),
+        )
+    }
+}
+
+#[derive(Clone)]
+struct Node {
+    id: i64,
+    lo: i64,
+    hi: i64,
+    level: i64,
+    cost: i64,
+    text: String,
+    identity: Value,
+    covered: bool,
+    structured: bool,
+}
+impl Node {
+    fn descriptor(&self) -> Value {
+        json!({"lo":self.lo,"hi":self.hi,"level":self.level,"cost":self.cost})
+    }
+    fn action(&self) -> &str {
+        self.identity["actionText"].as_str().unwrap_or(&self.text)
+    }
+}
+struct Span {
+    start: usize,
+    end: usize,
+    node: Option<Node>,
+    attempted: bool,
+}
+impl Span {
+    fn selected(&self, bands: &Value) -> bool {
+        self.node.as_ref().is_some_and(|n| {
+            if n.level == 2 {
+                bands["level2"][self.end - 1] == true
+            } else {
+                bands["level1"][self.start] == true
+            }
+        })
+    }
+}
+fn proof(rows: &[Value]) -> String {
+    digest(&Value::Array(
+        rows.iter().map(|r| r["proof"].clone()).collect(),
+    ))
+}
+fn seq(row: &Value) -> i64 {
+    row["seq"].as_i64().unwrap_or_default()
+}
+fn load(
+    turn: &Turn,
+    conn: &Connection,
+    history: &[Value],
+) -> Result<(Vec<Node>, Vec<Value>), RpcError> {
+    let mut stmt=conn.prepare("SELECT id,covered_min_seq,covered_max_seq,level,token_cost,summary_json,source_proof,summary_prompt_version FROM summary_nodes
+        WHERE session_id=?1 AND member_id IS ?2 AND level IN (1,2) ORDER BY level,start_seq")?;
+    let mut stored = stmt.query(params![turn.sid, turn.member()])?;
+    let mut nodes = vec![];
+    let mut stale = vec![];
+    while let Some(r) = stored.next()? {
+        let lo: i64 = r.get(1)?;
+        let hi: i64 = r.get(2)?;
+        if lo < 1 || hi < lo {
+            continue;
+        }
+        let start = history.partition_point(|v| seq(v) < lo);
+        let end = history.partition_point(|v| seq(v) <= hi);
+        let evidence: Option<String> = r.get(6)?;
+        if evidence.is_none() {
+            stale.push(json!([lo, hi]));
+            continue;
+        }
+        if start >= end
+            || seq(&history[start]) != lo
+            || seq(&history[end - 1]) != hi
+            || evidence != Some(proof(&history[start..end]))
+        {
+            continue;
+        }
+        let doc = parse(r.get(5)?);
+        let Some(text) = doc["content"][0]["text"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let mut identity = Value::Null;
+        if let Some(member) = turn.member()
+            && !doc["perspective"].is_null()
+        {
+            let validated = crate::compaction_identity::decide(
+                "identity.restore",
+                &json!({"memberId":member,"text":text,"metadata":doc["perspective"]}),
+            )
+            .map_err(failed)?;
+            if validated["invalid"] != true {
+                identity = validated
+            }
+        }
+        let structured = turn.member().is_some()
+            && (!doc["perspective"].is_null() || r.get::<_, Option<i64>>(7)? == Some(2));
+        nodes.push(Node {
+            id: r.get(0)?,
+            lo,
+            hi,
+            level: r.get(3)?,
+            cost: r
+                .get::<_, Option<i64>>(4)?
+                .filter(|n| *n > 0)
+                .unwrap_or_else(|| tokens(text)),
+            text: text.to_owned(),
+            identity,
+            covered: false,
+            structured,
+        });
+    }
+    Ok((nodes, stale))
+}
+
+fn check_nodes(conn: &Connection, turn: &Turn, ids: &[i64]) -> Result<(), RpcError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let n:usize=conn.query_row("SELECT count(*) FROM summary_nodes WHERE session_id=?1 AND member_id IS ?2 AND source_proof IS NOT NULL AND id IN (SELECT value FROM json_each(?3))",
+        params![turn.sid,turn.member(),json!(ids).to_string()],|r|r.get(0))?;
+    if n != ids.len() {
+        return Err(failed("摘要已失效"));
+    }
+    Ok(())
+}
+async fn publish(
+    turn: &Turn,
+    cfg: &Config,
+    rows: &[Value],
+    mut node: Node,
+    dependencies: &[i64],
+) -> Result<Node, RpcError> {
+    turn.check()?;
+    let sid = &turn.sid;
+    let member = turn.member();
+    let seqs: Vec<_> = rows.iter().map(seq).collect();
+    let mut run=turn.core.start("compaction.publish",json!({"sessionId":sid,"memberId":member,"level":node.level,"seqs":seqs,
+        "dependencies":dependencies,"tokens":node.cost,"digest":format!("{:x}",Sha256::digest(node.text.as_bytes()))}))?;
+    let event = run
+        .next()
+        .await?
+        .ok_or_else(|| failed("missing_compaction_permit"))?;
+    if event["kind"] != "compactionPermit" {
+        return Err(failed("invalid_compaction_permit"));
+    }
+    let permit = required(&event, "permit")?;
+    let expected = proof(rows);
+    {
+        let mut conn = db(&turn.core)?;
+        let tx = conn.transaction()?;
+        turn.validate(&tx)?;
+        let mut full = turn.clone();
+        if full.member().is_some() {
+            full.lease["visibilitySeq"] = Value::Null;
+        }
+        let current = model::history(&full, &tx)?;
+        let visible = current
+            .into_iter()
+            .filter(|v| (node.lo..=node.hi).contains(&seq(v)))
+            .collect::<Vec<_>>();
+        if proof(&visible) != expected {
+            return Err(failed("摘要覆盖范围已变更"));
+        }
+        check_nodes(&tx, turn, dependencies)?;
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM summary_nodes WHERE session_id=?1 AND member_id IS ?2 AND level=?3 AND source_proof IS NOT NULL AND covered_min_seq<=?4 AND covered_max_seq>=?5)",
+            params![sid,member,node.level,node.hi,node.lo],|r|r.get::<_,bool>(0))?{return Err(failed("已有同级摘要覆盖该区间"))}
+        tx.execute("DELETE FROM summary_nodes WHERE session_id=?1 AND member_id IS ?2 AND level=?3 AND covered_min_seq=?4 AND covered_max_seq=?5 AND source_proof IS NULL",
+            params![sid,member,node.level,node.lo,node.hi])?;
+        let mut doc = json!({"role":"user","token_cost_includes_local_note":true,"content":[{"type":"text","text":node.text}]});
+        if node.structured {
+            doc["perspective"] = node.identity["metadata"].clone()
+        }
+        tx.execute("INSERT INTO summary_nodes(session_id,member_id,level,start_seq,end_seq,node_type,summary_json,token_cost,summary_prompt_version,model,covered_min_seq,covered_max_seq,source_proof)
+            VALUES(?1,?2,?3,?4,?5,'summary',?6,?7,?8,?9,?4,?5,?10)",
+            params![sid,member,node.level,node.lo,node.hi,doc.to_string(),node.cost,if node.structured{2}else{1},cfg.model,expected])?;
+        node.id = tx.last_insert_rowid();
+        for source in dependencies {
+            tx.execute(
+                "INSERT INTO summary_dependencies(node_id,source_id) VALUES(?1,?2)",
+                params![node.id, source],
+            )?;
+        }
+        tx.execute(
+            "UPDATE sessions SET tree_version=tree_version+1 WHERE id=?1",
+            [sid],
+        )?;
+        turn.check()?;
+        tx.commit()?;
+    }
+    run.send("published",json!({"permit":permit,"sessionId":sid,"memberId":member,"nodeId":node.id,"level":node.level,"lo":node.lo,"hi":node.hi}))?;
+    let confirmation = run
+        .next()
+        .await?
+        .ok_or_else(|| failed("missing_compaction_receipt"))?;
+    if confirmation["kind"] != "compactionPublished"
+        || confirmation["permit"] != permit
+        || confirmation["nodeId"] != node.id
+        || run.next().await?.is_some()
+    {
+        return Err(failed("invalid_compaction_receipt"));
+    }
+    turn.check()?;
+    Ok(node)
+}
+
+fn render(
+    turn: &Turn,
+    cfg: &Config,
+    rows: &[Value],
+    spans: &[Span],
+    bands: &Value,
+) -> Result<Projection, RpcError> {
+    let mut output = Projection::default();
+    let mut blocks = vec![];
+    let mut ids = HashSet::new();
+    for span in spans {
+        if let Some(node) = span.node.as_ref().filter(|_| span.selected(bands)) {
+            let marker = if node.level == 1 {
+                "## 更早上下文(压缩xN,非用户发言)"
+            } else {
+                "## 更早上下文(压缩xN,层级2,非用户发言)"
+            };
+            output.markers.push(Marker {
+                index: output.messages.len(),
+                block: blocks.len(),
+                level: node.level,
+                tokens: node.cost,
+                adjustment: if node.structured {
+                    0
+                } else {
+                    node.cost - tokens(&node.text)
+                },
+                node_id: node.id,
+            });
+            blocks.push(json!({"type":"text","text":format!("{marker}\n\n{}",node.action())}));
+            continue;
+        }
+        for row in &rows[span.start..span.end] {
+            let mut row = row.clone();
+            if let Some(calls) = row["toolCalls"].as_array_mut() {
+                calls.retain(|call| {
+                    call["id"]
+                        .as_str()
+                        .is_none_or(|id| ids.insert(id.to_owned()))
+                })
+            }
+            for mut msg in model::render_row(turn, cfg, &row)? {
+                if !blocks.is_empty() {
+                    if msg["role"] == "user" && msg["content"].is_array() {
+                        blocks.append(msg["content"].as_array_mut().unwrap());
+                        msg["content"] = Value::Array(std::mem::take(&mut blocks));
+                    } else {
+                        output
+                            .messages
+                            .push(json!({"role":"user","content":std::mem::take(&mut blocks)}))
+                    }
+                }
+                output.messages.push(msg);
+            }
+        }
+    }
+    if !blocks.is_empty() {
+        output
+            .messages
+            .push(json!({"role":"user","content":blocks}))
+    }
+    Ok(output)
+}
+
+fn spans(tree: &Value, closed: &[Node]) -> Vec<Span> {
+    tree["segments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| Span {
+            start: s["start"].as_u64().unwrap() as usize,
+            end: s["end"].as_u64().unwrap() as usize,
+            node: s["reuse"]
+                .as_u64()
+                .and_then(|n| closed.get(n as usize))
+                .cloned(),
+            attempted: false,
+        })
+        .collect()
+}
+
+async fn roll_up(
+    turn: &Turn,
+    cfg: &Config,
+    history: &[Value],
+    spans: &mut Vec<Span>,
+    bands: &Value,
+    progress: &mut Progress<'_>,
+) -> Result<(), RpcError> {
+    let mut segment = 0;
+    loop {
+        turn.check()?;
+        let entries:Vec<_>=spans.iter().map(|s|json!({
+            "level":s.node.as_ref().map_or(0,|n|n.level),"summary":s.node.is_some(),"verbatim":s.node.is_none(),
+            "covered":s.node.as_ref().is_some_and(|n|n.covered),"attempted":s.attempted,
+            "oldest":s.start,"newest":s.end-1,"tokens":s.node.as_ref().map_or(0,|n|n.cost)
+        })).collect();
+        let candidate = plan(
+            "plan.l2",
+            &json!({"entries":entries,"threshold":bands["threshold"]}),
+        )?;
+        let Some(start) = candidate["group"]["start"].as_u64().map(|n| n as usize) else {
+            break;
+        };
+        let end = start + candidate["group"]["count"].as_u64().unwrap() as usize;
+        let children: Vec<_> = spans[start..end]
+            .iter()
+            .map(|s| s.node.as_ref().unwrap().clone())
+            .collect();
+        let (lo, hi) = (spans[start].start, spans[end - 1].end);
+        let deps: Vec<_> = children.iter().map(|n| n.id).collect();
+        let result = async {
+            check_nodes(&*db(&turn.core)?, turn, &deps)?;
+            segment += 1;
+            progress.stage("level2", segment, None);
+            let parent = summaries::l2(turn, cfg, &children).await?;
+            publish(turn, cfg, &history[lo..hi], parent, &deps).await
+        }
+        .await;
+        match result {
+            Ok(node) if bands["level2"][hi - 1] == true => {
+                spans.splice(
+                    start..end,
+                    [Span {
+                        start: lo,
+                        end: hi,
+                        node: Some(node),
+                        attempted: true,
+                    }],
+                );
+            }
+            other => {
+                if let Err(err) = other {
+                    eprintln!(
+                        "[rust-worker] compaction stage=l2 sid={} error={}",
+                        turn.sid, err
+                    )
+                }
+                for span in &mut spans[start..end] {
+                    span.attempted = true;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn project(
+    turn: &Turn,
+    cfg: &Config,
+    system: &str,
+    defs: &Value,
+    background: bool,
+) -> Result<Projection, RpcError> {
+    let (rows, mut available, stale) = {
+        let conn = db(&turn.core)?;
+        let rows = model::history(turn, &conn)?;
+        let (available, stale) = load(turn, &conn, &rows)?;
+        (rows, available, stale)
+    };
+    let history=rows.iter().map(|r|json!({"seq":r["seq"],"role":r["role"],"tools":r["toolCalls"].is_array(),"raw":raw_cost(r)})).collect::<Vec<_>>();
+    let mut args = json!({"history":history,"window":cfg.window,"percent":cfg.template["compaction_threshold_percent"],
+        "closed":available.iter().map(Node::descriptor).collect::<Vec<_>>(),"stale":stale,"generate":false});
+    let bands = plan("plan.bands", &args)?;
+    let chosen = plan("plan.closed", &args)?;
+    let mut closed = vec![];
+    for pick in chosen["picked"].as_array().into_iter().flatten() {
+        let mut node = available[pick["index"].as_u64().unwrap() as usize].clone();
+        node.covered = pick["covered"] == true;
+        closed.push(node);
+    }
+    args["closed"] = json!(closed.iter().map(Node::descriptor).collect::<Vec<_>>());
+    args["floor"] = chosen["coveredThrough"].clone();
+    args["rebuild"] = chosen["rebuild"].clone();
+    let initial = plan("plan.tree", &args)?;
+    let baseline = render(turn, cfg, &rows, &spans(&initial, &closed), &bands)?;
+    if rows.iter().any(|r| seq(r) <= 0) {
+        return Ok(baseline);
+    }
+    if !background {
+        let cost = baseline.measure(cfg, system, &baseline.messages, defs)?;
+        let wait = plan(
+            "plan.wait",
+            &json!({"window":cfg.window,"projected":cost["inputTokens"],"percent":cfg.template["compaction_wait_threshold_percent"]}),
+        )?;
+        if wait["wait"] != true && cost["fits"] == true {
+            return Ok(baseline);
+        }
+    }
+    args["generate"] = json!(true);
+    let mut tree = plan("plan.tree", &args)?;
+    if tree["shouldCompact"] != true {
+        return Ok(baseline);
+    }
+    let mut progress = Progress {
+        turn,
+        background,
+        active: false,
+    };
+    let mut proposals = vec![];
+    for choice in tree["choices"].as_array().into_iter().flatten() {
+        progress.stage("seamSelection", 0, None);
+        if let Ok(cuts) = summaries::seam(turn, cfg, &rows, choice).await {
+            proposals.push(json!({"start":choice["start"],"cuts":cuts}))
+        }
+        turn.check()?;
+    }
+    if !proposals.is_empty() {
+        args["proposals"] = json!(proposals);
+        tree = plan("plan.tree", &args)?;
+    }
+    let mut table = spans(&tree, &closed);
+    let total = table
+        .iter()
+        .enumerate()
+        .filter(|(index, s)| s.node.is_none() && tree["segments"][*index]["summary"] == true)
+        .count();
+    let mut segment = 0;
+    for (index, span) in table.iter_mut().enumerate() {
+        if span.node.is_some() || tree["segments"][index]["summary"] != true {
+            continue;
+        }
+        turn.check()?;
+        segment += 1;
+        progress.stage("level1", segment, Some(total));
+        let batch = &rows[span.start..span.end];
+        let result = async {
+            let (node, deps) = summaries::l1(turn, cfg, batch, &available).await?;
+            if node.cost >= batch.iter().map(raw_cost).sum::<i64>() {
+                return Ok(None);
+            }
+            publish(turn, cfg, batch, node, &deps).await.map(Some)
+        }
+        .await;
+        match result {
+            Ok(Some(node)) => {
+                available.push(node.clone());
+                span.node = Some(node);
+            }
+            Ok(None) => {}
+            Err(err) => eprintln!(
+                "[rust-worker] compaction stage=l1 sid={} lo={} error={}",
+                turn.sid,
+                seq(&batch[0]),
+                err
+            ),
+        }
+    }
+    roll_up(turn, cfg, &rows, &mut table, &bands, &mut progress).await?;
+    turn.check()?;
+    let output = render(turn, cfg, &rows, &table, &bands)?;
+    output.check(turn)?;
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compaction_identity;
+
+    #[test]
+    fn persisted_member_summary_is_substituted_only_beyond_the_recency_floor() {
+        // The first two rows together justify publication, but the first
+        // row's own cost must never be added to its recency distance.
+        let row = |seq: i64, role: &str, content: String| {
+            let cost = raw_cost(&json!({"content":content}));
+            json!({"seq":seq,"role":role,"raw":cost,"tools":false})
+        };
+        let mut history = vec![
+            row(
+                1,
+                "user",
+                format!("请核对清单。{}", "保留原始依据。".repeat(74)),
+            ),
+            row(
+                2,
+                "assistant",
+                format!("我负责核对清单，待确认。{}", "核验资料。".repeat(72)),
+            ),
+            row(3, "user", "还有哪些未办事项？".into()),
+        ];
+        let plan_args = |history: &[Value]| json!({"window":20000,"percent":1,"generate":true,"history":history});
+        let tree = plan("plan.tree", &plan_args(&history)).unwrap();
+        assert_eq!(
+            tree["segments"][0],
+            json!({"start":0,"end":2,"summary":true,"reuse":null})
+        );
+        let generated = compaction_identity::decide(
+            "identity.generate",
+            &json!({"memberId":"a","name":"阿岚","authors":[null,"a"],
+                "parts":[{"self":"你"},"负责核对清单，待确认。"]}),
+        )
+        .unwrap();
+        let identity = compaction_identity::decide(
+            "identity.restore",
+            &json!({"memberId":"a","text":generated["text"],"metadata":generated["metadata"]}),
+        )
+        .unwrap();
+        let node = Node {
+            id: 1,
+            lo: 1,
+            hi: 2,
+            level: 1,
+            cost: 24,
+            text: generated["text"].as_str().unwrap().to_owned(),
+            identity,
+            structured: true,
+            covered: false,
+        };
+        let check = |history: &[Value], expected: i64| {
+            let distance = history
+                .iter()
+                .skip(1)
+                .map(|r| r["raw"].as_i64().unwrap())
+                .sum::<i64>();
+            assert_eq!(distance, expected);
+            let mut args = plan_args(history);
+            args["closed"] = json!([node.descriptor()]);
+            let bands = plan("plan.bands", &args).unwrap();
+            let table = spans(
+                &plan("plan.tree", &args).unwrap(),
+                std::slice::from_ref(&node),
+            );
+            assert_eq!(table[0].selected(&bands), distance > 200);
+            let reused = table[0].node.as_ref().unwrap();
+            assert_eq!(reused.text, "你[阿岚]负责核对清单，待确认。");
+            assert_eq!(reused.action(), "你负责核对清单，待确认。");
+        };
+        check(&history, 104);
+        history.push(row(4, "assistant", "我负责核对清单，待确认。".into()));
+        history.push(row(5, "user", "问".repeat(340)));
+        check(&history, 200);
+        history[4] = row(5, "user", "问".repeat(341));
+        check(&history, 201);
+    }
+}

@@ -449,11 +449,11 @@ async fn wait_deadline(deadline: Option<Instant>) {
 }
 
 #[cfg(windows)]
-struct OwnedJob(std::os::windows::io::OwnedHandle);
+pub(crate) struct OwnedJob(std::os::windows::io::OwnedHandle);
 
 #[cfg(windows)]
 impl OwnedJob {
-    fn attach(child: &Child, pid: u32) -> io::Result<Self> {
+    pub(crate) fn attach(child: &Child, pid: u32) -> io::Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::{
             Foundation::INVALID_HANDLE_VALUE,
@@ -597,7 +597,7 @@ impl OwnedJob {
         Err("codex_job_members_limit")
     }
 
-    async fn terminate_and_wait(self) -> Result<(), &'static str> {
+    pub(crate) async fn terminate_and_wait(self) -> Result<(), &'static str> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::{
             Foundation::WAIT_OBJECT_0,
@@ -647,15 +647,15 @@ impl OwnedJob {
 }
 
 #[cfg(unix)]
-struct OwnedJob(u32);
+pub(crate) struct OwnedJob(u32);
 
 #[cfg(unix)]
 impl OwnedJob {
-    fn attach(_: &Child, pid: u32) -> io::Result<Self> {
+    pub(crate) fn attach(_: &Child, pid: u32) -> io::Result<Self> {
         Ok(Self(pid))
     }
 
-    async fn terminate_and_wait(self) -> Result<(), &'static str> {
+    pub(crate) async fn terminate_and_wait(self) -> Result<(), &'static str> {
         // The group is created for this child before exec. Do not signal the host group.
         let _ = Command::new("/bin/kill")
             .args(["-KILL", "--", &format!("-{}", self.0)])

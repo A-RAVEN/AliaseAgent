@@ -1,0 +1,588 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{
+    collections::{HashSet, VecDeque},
+    env, fs,
+    path::Path,
+};
+use tokio::time::{Duration, timeout};
+
+// Look up the current user's registered package even when Windows prevents
+// listing Program Files\WindowsApps. The package version is not hard coded.
+#[cfg(windows)]
+fn registered_codex_dirs() -> Vec<PathBuf> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::System::Registry::*;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let packages = wide(
+        r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
+    );
+    let mut h = null_mut();
+    let mut dirs = vec![];
+    // All registry keys are read-only and the single handle is closed below.
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, packages.as_ptr(), 0, KEY_READ, &mut h) } != 0 {
+        return dirs;
+    }
+    let mut name = [0u16; 256];
+    let mut path = [0u16; 4096];
+    for index in 0.. {
+        let mut len = name.len() as u32;
+        if unsafe {
+            RegEnumKeyExW(
+                h,
+                index,
+                name.as_mut_ptr(),
+                &mut len,
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        } != 0
+        {
+            break;
+        }
+        if !String::from_utf16_lossy(&name[..len as usize]).starts_with("OpenAI.Codex_") {
+            continue;
+        }
+        let mut bytes = std::mem::size_of_val(&path) as u32;
+        if unsafe {
+            RegGetValueW(
+                h,
+                name.as_ptr(),
+                wide("PackageRootFolder").as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                path.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        } == 0
+            && let Some(end) = path.iter().position(|&c| c == 0)
+            && let Ok(location) = String::from_utf16(&path[..end])
+        {
+            let installed = PathBuf::from(location);
+            if installed.is_absolute() {
+                dirs.push(installed.join("app/resources"))
+            }
+        }
+    }
+    unsafe {
+        RegCloseKey(h);
+    }
+    dirs
+}
+
+fn candidates() -> Vec<PathBuf> {
+    let mut dirs = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|p| p.is_absolute())
+        .collect::<Vec<_>>();
+    if cfg!(windows) {
+        #[cfg(windows)]
+        dirs.extend(registered_codex_dirs());
+        if let Some(program) = env::var_os("ProgramFiles") {
+            let root = PathBuf::from(program).join("WindowsApps");
+            if let Ok(entries) = fs::read_dir(root) {
+                for entry in entries.flatten() {
+                    if entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("OpenAI.Codex_")
+                    {
+                        dirs.push(entry.path().join("app/resources"));
+                    }
+                }
+            }
+        }
+        for (name, suffix) in [
+            ("APPDATA", "npm"),
+            ("APPDATA", "npm/node_modules/@openai/codex/bin"),
+            ("LOCALAPPDATA", "Volta/bin"),
+            ("USERPROFILE", "scoop/shims"),
+            ("USERPROFILE", ".volta/bin"),
+            ("APPDATA", "fnm/aliases/default"),
+        ] {
+            if let Some(base) = env::var_os(name) {
+                dirs.push(PathBuf::from(base).join(suffix));
+            }
+        }
+    }
+    let names: &[&str] = if cfg!(windows) {
+        &["codex.exe", "codex.cmd", "codex.bat"]
+    } else {
+        &["codex"]
+    };
+    let mut seen = HashSet::new();
+    dirs.into_iter()
+        .flat_map(|p| names.iter().map(move |n| p.join(n)))
+        .filter(|p| p.is_absolute() && seen.insert(p.clone()) && p.is_file())
+        .collect()
+}
+
+pub(crate) fn codex_path() -> Option<PathBuf> {
+    candidates().into_iter().next()
+}
+
+pub(crate) fn known_codex(path: &Path) -> bool {
+    // Compare only against already-discovered files. In particular do not
+    // stat an arbitrary UNC target supplied by a paired mobile client.
+    if !path.is_absolute() {
+        return false;
+    }
+    candidates().iter().any(|candidate| {
+        candidate == path
+            || (cfg!(windows)
+                && candidate
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&path.to_string_lossy()))
+    })
+}
+
+fn proxy_address(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let chosen = if raw.contains('=') {
+        let protocols = raw
+            .split(';')
+            .filter_map(|part| part.split_once('='))
+            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim()))
+            .collect::<HashMap<_, _>>();
+        protocols
+            .get("https")
+            .or_else(|| protocols.get("http"))
+            .copied()?
+    } else {
+        raw
+    };
+    if chosen.is_empty() || chosen.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(if chosen.contains("://") {
+        chosen.to_owned()
+    } else {
+        format!("http://{chosen}")
+    })
+}
+
+#[cfg(windows)]
+fn windows_proxy() -> Option<String> {
+    use windows_sys::Win32::System::Registry::*;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
+    let mut enabled = 0u32;
+    let mut len = std::mem::size_of_val(&enabled) as u32;
+    // Read only the two current-user values used by the legacy Codex launcher.
+    // The data buffers and byte counts stay valid through each synchronous call.
+    if unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            wide("ProxyEnable").as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(enabled).cast(),
+            &mut len,
+        )
+    } != 0
+        || enabled != 1
+    {
+        return None;
+    }
+    let mut buffer = [0u16; 4096];
+    len = std::mem::size_of_val(&buffer) as u32;
+    if unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            wide("ProxyServer").as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut len,
+        )
+    } != 0
+    {
+        return None;
+    }
+    let end = buffer.iter().position(|&c| c == 0)?;
+    proxy_address(&String::from_utf16(&buffer[..end]).ok()?)
+}
+
+fn filtered_environment() -> HashMap<String, String> {
+    env::vars_os()
+        .filter_map(|(k, v)| {
+            let key = k.into_string().ok()?;
+            let lower = key.to_ascii_lowercase();
+            if lower.starts_with("git_config_")
+                || lower.starts_with("aliasagent_pipe_")
+                || [
+                    "key",
+                    "token",
+                    "secret",
+                    "credential",
+                    "password",
+                    "codex_home",
+                    "codex_sqlite_home",
+                    "aliasagent_live",
+                    "aliasagent_launch_id",
+                    "aliasagent_execution_version",
+                ]
+                .iter()
+                .any(|s| lower.contains(s))
+            {
+                return None;
+            }
+            Some((key, v.into_string().ok()?))
+        })
+        .collect()
+}
+
+fn home(core: &Core) -> PathBuf {
+    if core.profile == "test" {
+        return core.root.join("codex");
+    }
+    env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(|p| PathBuf::from(p).join(".codex"))
+        })
+        .unwrap_or_else(|| core.root.join("codex"))
+}
+
+fn settings(
+    core: &Core,
+    identity: Option<(&str, &str)>,
+) -> Result<(Vec<String>, HashMap<String, String>), RpcError> {
+    let mut args = vec!["app-server".to_string()];
+    let mut environment = if core.profile == "daily" {
+        HashMap::new()
+    } else {
+        filtered_environment()
+    };
+    let mut account = home(core);
+    #[cfg(windows)]
+    if !env::vars_os().any(|(key, _)| {
+        matches!(
+            key.to_string_lossy().to_ascii_lowercase().as_str(),
+            "http_proxy" | "https_proxy"
+        )
+    }) && let Some(proxy) = windows_proxy()
+    {
+        // App Server's Responses WebSocket transport consults its environment.
+        // Only this child inherits the values. Never print proxy credentials.
+        environment.insert("HTTP_PROXY".into(), proxy.clone());
+        environment.insert("HTTPS_PROXY".into(), proxy);
+    }
+    if let Some((key, token)) = identity {
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(invalid("外部成员标识无效"));
+        }
+        let folder = core.root.join("external").join(key);
+        fs::create_dir_all(&folder)?;
+        if !folder
+            .canonicalize()?
+            .starts_with(core.root.canonicalize()?)
+        {
+            return Err(invalid("外部成员目录越界"));
+        }
+        let endpoint = format!("http://127.0.0.1:{}/mcp/{token}", core.port);
+        if core.profile == "test" {
+            // Only the fixture's private home uses a file. Deployment never
+            // writes MCP credentials to the user's Codex configuration.
+            account = folder;
+            let path = account.join("config.toml");
+            if path.symlink_metadata().is_ok() {
+                if !path.is_file()
+                    || path.is_symlink()
+                    || !fs::read_to_string(&path)?.starts_with("[mcp_servers.aliasagent]\n")
+                {
+                    return Err(invalid("测试 Codex 配置已被占用"));
+                }
+                fs::remove_file(&path)?;
+            }
+            use std::io::Write;
+            let mut file = fs::File::create_new(path)?;
+            writeln!(file, "[mcp_servers.aliasagent]\nurl = \"{endpoint}\"")?;
+        } else {
+            environment.insert(
+                "CODEX_SQLITE_HOME".into(),
+                folder.to_string_lossy().into_owned(),
+            );
+            args.extend([
+                "-c".into(),
+                format!("mcp_servers.aliasagent.url=\"{endpoint}\""),
+            ]);
+        }
+        let previous = env::var("NO_PROXY")
+            .or_else(|_| env::var("no_proxy"))
+            .unwrap_or_default();
+        let mut hosts = previous
+            .split(',')
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>();
+        for host in ["127.0.0.1", "localhost", "::1"] {
+            if !hosts.contains(&host) {
+                hosts.push(host)
+            }
+        }
+        let bypass = hosts.join(",");
+        environment.insert("NO_PROXY".into(), bypass.clone());
+        environment.insert("no_proxy".into(), bypass);
+    }
+    if core.profile == "test" {
+        fs::create_dir_all(&account)?;
+    }
+    environment.insert("CODEX_HOME".into(), account.to_string_lossy().into_owned());
+    Ok((args, environment))
+}
+
+async fn locate(
+    provider: &Value,
+    environment: &HashMap<String, String>,
+    inherit: bool,
+) -> Result<PathBuf, RpcError> {
+    let command = provider["command"].as_str().unwrap_or("").trim();
+    let explicit = !matches!(command, "" | "codex");
+    let paths = if explicit {
+        vec![PathBuf::from(command)]
+    } else {
+        candidates()
+    };
+    for path in paths {
+        if !path.is_absolute() || !path.is_file() {
+            continue;
+        }
+        let mut probe = tokio::process::Command::new(&path);
+        if !inherit {
+            probe.env_clear();
+        }
+        probe
+            .envs(environment)
+            .env_remove("ALIASAGENT_PIPE_WORKER")
+            .env_remove("ALIASAGENT_PIPE_PORT")
+            .env_remove("ALIASAGENT_EXECUTION_VERSION")
+            .env_remove("ALIASAGENT_LAUNCH_ID")
+            .arg("--version")
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        probe.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        if let Ok(Ok(output)) = timeout(Duration::from_secs(5), probe.output()).await
+            && output.status.success()
+            && output
+                .stdout
+                .iter()
+                .chain(&output.stderr)
+                .any(|b| !b.is_ascii_whitespace())
+        {
+            return Ok(path);
+        }
+    }
+    Err(failed(if explicit {
+        "显式指定的 Codex command 未通过 --version 校验"
+    } else {
+        "在 PATH、MSIX、npm 和版本管理器中均未找到可用的 Codex CLI"
+    }))
+}
+
+pub(super) struct Server {
+    run: Run,
+    serial: u64,
+    buffered: VecDeque<Value>,
+    chunks: Vec<u8>,
+    shutdown: Duration,
+    pub startup: Duration,
+}
+impl Server {
+    pub async fn open(
+        core: &Core,
+        provider: &Value,
+        workspace: &Path,
+        identity: Option<(&str, &str)>,
+    ) -> Result<Self, RpcError> {
+        let start = provider["startup_timeout_ms"]
+            .as_u64()
+            .filter(|v| (1000..=600000).contains(v))
+            .unwrap_or(60000);
+        let shutdown = provider["shutdown_timeout_ms"]
+            .as_u64()
+            .filter(|v| (100..=60000).contains(v))
+            .unwrap_or(5000);
+        let startup = Duration::from_millis(start);
+        timeout(startup,async {
+            let (arguments,environment)=settings(core,identity)?;
+            let inherit=core.profile=="daily";
+            let executable=locate(provider,&environment,inherit).await?;
+            let mut run=core.start("codex.appServer",json!({"executable":executable,"workspace":workspace,"arguments":arguments,
+                "environment":environment,"inheritEnvironment":inherit,"startupTimeoutMs":start,"shutdownTimeoutMs":shutdown}))?;
+            let event=run.next().await?.ok_or_else(||failed("Codex 启动前退出"))?;
+            if event["kind"]!="started"{return Err(failed("Codex 握手失败"))}
+            eprintln!("[native] codex initialized pid={}",event["pid"]);
+            Ok(Self{run,serial:0,buffered:VecDeque::new(),chunks:vec![],shutdown:Duration::from_millis(shutdown),startup})
+        }).await.map_err(|_|failed("Codex 启动超时"))?
+    }
+
+    pub async fn close(mut self) {
+        if self.run.send("closeInput", json!({})).is_err() {
+            return;
+        }
+        if timeout(self.shutdown + Duration::from_secs(1), async {
+            while let Ok(Some(_)) = self.run.next().await {}
+        })
+        .await
+        .is_err()
+        {
+            eprintln!("[native] codex shutdown timed out, cancelling job");
+        }
+    }
+
+    async fn read(&mut self) -> RpcResult {
+        loop {
+            let mut ev = self
+                .run
+                .next()
+                .await?
+                .ok_or_else(|| failed("Codex App Server 已退出"))?;
+            match ev["kind"].as_str() {
+                Some("message") if self.chunks.is_empty() => return Ok(ev["message"].take()),
+                Some("messageChunk") => {
+                    STANDARD
+                        .decode_vec(required(&ev, "data")?, &mut self.chunks)
+                        .map_err(|_| failed("无效 Codex 片段"))?;
+                    if self.chunks.len() > 48 * 1024 * 1024 {
+                        return Err(failed("Codex 消息超过上限"));
+                    }
+                    if ev["last"] == true {
+                        let bytes = std::mem::take(&mut self.chunks);
+                        if let Ok(message) = serde_json::from_slice(&bytes) {
+                            return Ok(message);
+                        }
+                    }
+                }
+                Some("diagnostic") => eprintln!("[native] codex diagnostic={}", ev["code"]),
+                Some("exit") => {
+                    return Err(failed(format!(
+                        "Codex App Server 退出，退出码 {}",
+                        ev["exitCode"]
+                    )));
+                }
+                _ => return Err(failed("Codex 消息序列无效")),
+            }
+        }
+    }
+
+    pub async fn next(&mut self) -> RpcResult {
+        if let Some(event) = self.buffered.pop_front() {
+            return Ok(event);
+        }
+        self.read().await
+    }
+    fn send(&mut self, method: &str, params: Value) -> Result<u64, RpcError> {
+        self.serial += 1;
+        self.run.send(
+            "write",
+            json!({"message":{"id":self.serial,"method":method,"params":params}}),
+        )?;
+        Ok(self.serial)
+    }
+    pub async fn interrupt(&mut self, thread: &str, turn: &str) {
+        if self
+            .send("turn/interrupt", json!({"threadId":thread,"turnId":turn}))
+            .is_err()
+        {
+            return;
+        }
+        let _ = timeout(self.shutdown, async {
+            while let Ok(message) = self.next().await {
+                if message["method"] == "turn/completed" && message["params"]["turn"]["id"] == turn
+                {
+                    return;
+                }
+            }
+        })
+        .await;
+    }
+    pub async fn request(&mut self, method: &str, params: Value) -> RpcResult {
+        let id = self.send(method, params)?;
+        timeout(self.startup, async {
+            let mut bytes = 0;
+            loop {
+                let mut msg = self.read().await?;
+                if msg["id"] == id {
+                    if !msg["result"].is_object() {
+                        return Err(failed(format!(
+                            "Codex {method} rejected (code={})",
+                            msg["error"]["code"].as_i64().unwrap_or_default()
+                        )));
+                    }
+                    return Ok(msg["result"].take());
+                }
+                // Item notifications can arrive before turn/start returns.
+                if method == "turn/start" && msg["method"].is_string() {
+                    bytes += msg.to_string().len();
+                    if self.buffered.len() >= 2048 || bytes > 48 * 1024 * 1024 {
+                        return Err(failed("Codex 提前通知超过上限"));
+                    }
+                    self.buffered.push_back(msg);
+                }
+            }
+        })
+        .await
+        .map_err(|_| failed(format!("Codex {method} 超时")))?
+    }
+
+    pub async fn pages(&mut self, method: &str, mut params: Value) -> Result<Vec<Value>, RpcError> {
+        let mut rows = vec![];
+        let mut seen = HashSet::new();
+        timeout(self.startup, async {
+            loop {
+                let mut page = self.request(method, params.clone()).await?;
+                let values = page["data"]
+                    .as_array_mut()
+                    .ok_or_else(|| failed(format!("Codex {method} 数据无效")))?;
+                rows.append(values);
+                if page["nextCursor"].is_null() {
+                    return Ok(rows);
+                }
+                let cursor = required(&page, "nextCursor")?;
+                if !seen.insert(cursor.to_owned()) || seen.len() > 1024 {
+                    return Err(failed(format!("Codex {method} 分页无效")));
+                }
+                params["cursor"] = json!(cursor);
+            }
+        })
+        .await
+        .map_err(|_| failed(format!("Codex {method} 分页超时")))?
+    }
+}
+
+pub(crate) async fn models(core: &Core, provider: &Value) -> Result<Vec<Value>, RpcError> {
+    let mut server = Server::open(core, provider, &core.root, None).await?;
+    let result = server
+        .pages("model/list", json!({"includeHidden":true}))
+        .await;
+    server.close().await;
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn windows_proxy_prefers_https_and_preserves_explicit_scheme() {
+        assert_eq!(
+            proxy_address("http=a:7;https=b:8").as_deref(),
+            Some("http://b:8")
+        );
+        assert_eq!(
+            proxy_address(" https://proxy:8 ").as_deref(),
+            Some("https://proxy:8")
+        );
+        assert_eq!(proxy_address("other=a:7"), None);
+        assert_eq!(proxy_address(""), None);
+    }
+}

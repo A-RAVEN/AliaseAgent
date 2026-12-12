@@ -509,7 +509,7 @@ fn validate_tool_call(
     Ok((id, name, tool.to_string()))
 }
 
-fn plan_tool_groups(
+pub(crate) fn plan_tool_groups(
     names: &[String],
     read_only: &HashSet<String>,
     parallel: usize,

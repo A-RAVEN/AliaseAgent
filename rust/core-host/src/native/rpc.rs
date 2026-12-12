@@ -1,0 +1,374 @@
+use super::*;
+use rusqlite::OptionalExtension;
+
+pub(super) fn compact(params: &Value) -> Value {
+    store::compact(params)
+}
+
+fn error(id: &Value, err: RpcError) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":err.wire()})
+}
+fn close(core: &Core, id: u64, code: u16, reason: &str) {
+    core.peers.lock().unwrap().remove(&id);
+    let _ = core.emit(json!({"kind":"close","id":id,"code":code,"reason":reason}));
+}
+pub(super) fn incoming(core: &Core, mut frame: Value) {
+    let Some(id) = frame["id"].as_u64() else {
+        return;
+    };
+    match frame["kind"].as_str() {
+        Some("open") => {
+            let device = if let Some(permit) = frame["mobilePermit"].as_str() {
+                match core.mobile.consume(id, permit) {
+                    Some(device) => Some(device),
+                    None => {
+                        close(core, id, 4001, "renew");
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            core.peers.lock().unwrap().insert(
+                id,
+                Peer {
+                    compact: frame["compact"].as_bool().unwrap_or(false),
+                    device,
+                    pending: Arc::new(tokio::sync::Semaphore::new(64)),
+                },
+            );
+        }
+        Some("close") => {
+            core.peers.lock().unwrap().remove(&id);
+        }
+        Some("binary" | "text") => {
+            let Some((device, slots)) = core
+                .peers
+                .lock()
+                .unwrap()
+                .get(&id)
+                .map(|p| (p.device.clone(), p.pending.clone()))
+            else {
+                return;
+            };
+            let Ok(slot) = slots.try_acquire_owned() else {
+                close(core, id, 1013, "Too many requests");
+                return;
+            };
+            if device.as_ref().is_some_and(|d| !core.mobile.valid(d)) {
+                close(core, id, 4001, "renew");
+                return;
+            }
+            let core = core.clone();
+            let text = frame["text"].take();
+            tokio::spawn(async move {
+                let _permit = slot;
+                let Ok(request) = serde_json::from_str::<Value>(text.as_str().unwrap_or("")) else {
+                    core.send(
+                        id,
+                        &error(&Value::Null, RpcError::new(-32700, "Parse error")).to_string(),
+                    );
+                    return;
+                };
+                let key = &request["id"];
+                let method = request["method"].as_str().unwrap_or("");
+                if request["jsonrpc"] != "2.0"
+                    || method.is_empty()
+                    || !(key.is_null() || key.is_number() || key.is_string())
+                {
+                    core.send(
+                        id,
+                        &error(&Value::Null, RpcError::new(-32600, "Invalid request")).to_string(),
+                    );
+                    return;
+                }
+                let empty = json!({});
+                let params = request.get("params").unwrap_or(&empty);
+                let result = if params.is_object() {
+                    route(&core, id, device.as_deref(), method, params).await
+                } else {
+                    Err(RpcError::invalid("Expected named parameters"))
+                };
+                let shutdown = method == "core.shutdown" && result.is_ok() && device.is_none();
+                if request.get("id").is_some() {
+                    let body = match result {
+                        Ok(result) => json!({"jsonrpc":"2.0","id":key,"result":result}),
+                        Err(err) => error(key, err),
+                    };
+                    if device.as_ref().is_none_or(|d| core.mobile.valid(d))
+                        && core.peers.lock().unwrap().contains_key(&id)
+                    {
+                        core.reply(id, key, &body.to_string());
+                    }
+                }
+                if shutdown {
+                    core.shutdown.notify_one();
+                }
+            });
+        }
+        _ => {}
+    }
+}
+
+fn unknown() -> RpcError {
+    RpcError::new(-32601, "Method not found")
+}
+fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Result<(), RpcError> {
+    if !matches!(
+        method,
+        "agent.cancel"
+            | "agent.send"
+            | "attachment.read"
+            | "attachment.upload"
+            | "browser.screenshot"
+            | "config.get"
+            | "config.save"
+            | "context.detail"
+            | "core.ping"
+            | "generatedImage.read"
+            | "group.chain"
+            | "group.create"
+            | "group.delete"
+            | "group.list"
+            | "group.member.add"
+            | "group.member.remove"
+            | "group.member.update"
+            | "group.send"
+            | "group.setWorkspace"
+            | "group.step.end"
+            | "group.step.retry"
+            | "group.update"
+            | "group.view"
+            | "group.workspaceDirectories"
+            | "imageGeneration.setDefault"
+            | "mcp.status"
+            | "message.query"
+            | "profile.save"
+            | "prompt.archive"
+            | "prompt.preview"
+            | "prompt.publish"
+            | "prompt.read"
+            | "prompt.save"
+            | "prompt.search"
+            | "prompt.snapshot"
+            | "provider.probe"
+            | "provider.probeFetch"
+            | "reference.preview"
+            | "scene.create"
+            | "scene.list"
+            | "send.status"
+            | "session.create"
+            | "session.delete"
+            | "session.imageCapability"
+            | "session.list"
+            | "session.rename"
+            | "session.setWorkspace"
+            | "session.switchTemplate"
+            | "template.delete"
+            | "template.derive"
+            | "template.list"
+            | "template.patch"
+            | "template.save"
+            | "tool.detail"
+            | "workspace.listDirs"
+    ) {
+        return Err(unknown());
+    }
+    match method {
+        "session.create"
+        | "session.setWorkspace"
+        | "group.create"
+        | "group.setWorkspace"
+        | "workspace.listDirs"
+        | "group.workspaceDirectories" => {
+            let field = if method.ends_with("Dirs") || method.ends_with("Directories") {
+                "path"
+            } else {
+                "workspace"
+            };
+            if let Some(value) = params[field].as_str() {
+                let p = value.trim().trim_matches('"');
+                if !p.is_empty()
+                    && p != "@drives"
+                    && !(p.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                        && p.as_bytes().get(1) == Some(&b':')
+                        && matches!(p.as_bytes().get(2), Some(b'/' | b'\\')))
+                {
+                    return Err(RpcError::invalid("请选择电脑上的本地目录"));
+                }
+            }
+        }
+        "agent.send" => {
+            if let Some(items) = params["attachments"].as_array() {
+                for value in items {
+                    resources::allow_attachment(core, device, value.as_str().unwrap_or(""))?;
+                }
+            }
+        }
+        "attachment.read" | "profile.save" | "template.save" | "template.derive"
+        | "template.patch" => {
+            let value = match method {
+                "attachment.read" => &params["path"],
+                "template.derive" | "template.patch" => &params["changes"]["avatarPath"],
+                _ => &params["avatarPath"],
+            };
+            if let Some(p) = value.as_str().filter(|s| !s.is_empty()) {
+                resources::allow_attachment(core, device, p)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
+    let resolved = device
+        .map(|hash| {
+            core.mobile
+                .device(hash)
+                .ok_or_else(|| RpcError::invalid("移动访问已失效"))
+        })
+        .transpose()?;
+    let device = resolved.as_deref();
+    if let Some(device) = device {
+        check_mobile(core, device, method, p)?;
+    }
+    match method {
+        "config.save" if device.is_some() => store::save_mobile_config(core, p).await,
+        "core.ping" => {
+            core.wait_for_debug_stall().await;
+            if let Some(compact) = p["compactEvents"].as_bool() {
+                if let Some(peer) = core.peers.lock().unwrap().get_mut(&id) {
+                    peer.compact = compact;
+                }
+            }
+            let mut ping = json!({"ok":true,"service":"alias-agent-headless-core","protocolVersion":1,
+                "sessionListEvents":true,"profile":core.profile});
+            if let Some(device) = device {
+                ping["dataRoot"] = json!(format!("mobile/{device}"));
+            } else {
+                ping["dataRoot"] = json!(core.root);
+                ping["pid"] = json!(std::process::id());
+                ping["launchId"] = json!(core.generation);
+            }
+            Ok(ping)
+        }
+        "core.shutdown" => Ok(json!({"ok":true})),
+        "debug.stall" => {
+            let settings: Value = serde_json::from_slice(&fs::read(&core.config)?)?;
+            if settings["core"]["debug_hooks"] != true {
+                return Err(RpcError::invalid("debug.stall 需要 core.debug_hooks=true"));
+            }
+            let secs = p["seconds"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| RpcError::invalid("seconds 必须是正整数"))?;
+            eprintln!("[rust-worker] requested debug stall {secs}s");
+            let end = tokio::time::Instant::now()
+                .checked_add(Duration::from_secs(secs))
+                .ok_or_else(|| RpcError::invalid("seconds 超出范围"))?;
+            *core.stalled.lock().unwrap() = Some(end);
+            core.wait_for_debug_stall().await;
+            Ok(json!({"ok":true,"stalledSeconds":secs}))
+        }
+        "workspace.show" => {
+            let fields = p.as_object().unwrap().len();
+            match p["target"].as_str() {
+                Some("mobileAccess") if fields == 1 => {}
+                Some(target @ ("group" | "session")) if fields == 2 => {
+                    let key = p["id"]
+                        .as_str()
+                        .ok_or_else(|| RpcError::invalid("缺少 id"))?;
+                    let kind = core
+                        .db
+                        .lock()
+                        .unwrap()
+                        .query_row(
+                            "SELECT kind FROM sessions WHERE id=?1 AND parent_session_id IS NULL",
+                            [key],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .optional()?;
+                    if kind.is_none_or(|k| (k == "group") != (target == "group")) {
+                        return Err(RpcError::invalid(
+                            "指定的顶层会话或群不存在，或类型与 target 不符",
+                        ));
+                    }
+                }
+                _ => return Err(RpcError::invalid("无效的目标或参数")),
+            }
+            core.notify(method, p.clone());
+            Ok(json!({"requested":true}))
+        }
+        "workspace.listDirs" | "group.workspaceDirectories" => {
+            if method == "group.workspaceDirectories" {
+                if device.is_none() {
+                    return Err(unknown());
+                }
+                let group = p["groupId"]
+                    .as_str()
+                    .ok_or_else(|| RpcError::invalid("缺少群 ID"))?;
+                if !core.db.lock().unwrap().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND kind='group')",
+                    [group],
+                    |r| r.get::<_, bool>(0),
+                )? {
+                    return Err(RpcError::invalid("指定群不存在"));
+                }
+            }
+            let root = core.root.clone();
+            let path = p["path"].clone();
+            tokio::task::spawn_blocking(move || directories(&root, path))
+                .await
+                .map_err(|_| RpcError::internal("Directory query interrupted"))?
+        }
+        "attachment.read" | "attachment.upload" | "generatedImage.read" | "reference.preview" => {
+            resources::rpc(core, device, method, p).await
+        }
+        "mcp.status" | "browser.screenshot" => tools::status(core, method, p).await,
+        _ => {
+            if let Some(result) = store::handle(core, method, p).await {
+                return result;
+            }
+            if let Some(result) = chat::handle(core, method, p).await {
+                return result;
+            }
+            Err(unknown())
+        }
+    }
+}
+
+fn directories(root: &Path, value: Value) -> RpcResult {
+    let path = match value {
+        Value::Null => root.to_owned(),
+        Value::String(s) if s == "@drives" => {
+            let dirs: Vec<Value> = (b'A'..=b'Z')
+                .map(|c| format!("{}:\\", c as char))
+                .filter(|d| Path::new(d).is_dir())
+                .map(|d| json!({"name":d,"path":d}))
+                .collect();
+            return Ok(
+                json!({"path":"@drives","parent":null,"directories":dirs,"exists":true,"isDirectory":false}),
+            );
+        }
+        Value::String(s) if s.trim().is_empty() => root.to_owned(),
+        Value::String(s) => PathBuf::from(s.trim().trim_matches('"')),
+        _ => return Err(RpcError::invalid("path 必须是字符串")),
+    };
+    if !path.is_absolute() {
+        return Err(RpcError::invalid("请提供绝对路径"));
+    }
+    let path = std::path::absolute(path)?;
+    let mut folders: Vec<_> = fs::read_dir(&path)
+        .map_err(|e| RpcError::invalid(e.to_string()))?
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| json!({"name":e.file_name().to_string_lossy(),"path":e.path()}))
+        .collect();
+    folders.sort_by_cached_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
+    let parent = path
+        .parent()
+        .map(|d| json!(d))
+        .unwrap_or_else(|| json!("@drives"));
+    Ok(json!({"path":path,"parent":parent,"directories":folders,"exists":true,"isDirectory":true}))
+}

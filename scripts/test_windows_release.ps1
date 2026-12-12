@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$ProgramRoot,
     [switch]$RequireRust,
+    [switch]$NativeRust,
     [Parameter(Mandatory, ParameterSetName='Accepted')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedManifestSha256,
     [Parameter(Mandatory, ParameterSetName='Accepted')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedCliSha256
 )
@@ -23,6 +24,22 @@ if ($PSCmdlet.ParameterSetName -eq 'Accepted') {
 }
 $manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
 $rustHost = 'core/aliasagent-core.exe'
+$rustWorker = 'core/aliasagent-worker.exe'
+$nativeProperty = $manifest.PSObject.Properties['nativeRust']
+$isNative = $null -ne $nativeProperty
+if ($isNative) {
+    if ($nativeProperty.Value -isnot [bool] -or !$nativeProperty.Value) {
+        throw 'nativeRust must be the boolean true.'
+    }
+    foreach ($key in @('core', 'runtime', 'dartVersion')) {
+        if ($null -ne $manifest.PSObject.Properties[$key]) {
+            throw "Unexpected legacy field in native manifest: $key"
+        }
+    }
+} elseif ($NativeRust -or $null -ne $manifest.PSObject.Properties['worker'] -or
+          (Test-Path -LiteralPath (Join-Path $rootPath $rustWorker))) {
+    throw 'Native release must declare nativeRust = true.'
+}
 $transport = $manifest.PSObject.Properties['transport']
 $hostEntry = $manifest.PSObject.Properties['host']
 $usesRust = $null -ne $transport
@@ -31,23 +48,27 @@ if ($usesRust) {
         $null -eq $hostEntry -or $hostEntry.Value -isnot [string] -or $hostEntry.Value -cne $rustHost) {
         throw 'Expected transport = rust and host = core/aliasagent-core.exe.'
     }
-} elseif ($RequireRust -or $null -ne $hostEntry -or (Test-Path -LiteralPath (Join-Path $rootPath $rustHost))) {
+} elseif ($RequireRust -or $isNative -or $null -ne $hostEntry -or (Test-Path -LiteralPath (Join-Path $rootPath $rustHost))) {
     throw 'Rust release must declare transport = rust.'
 }
 $requiredEntries = @{
     architecture = 'win-x64'
     shell = 'AliasAgent.Desktop.exe'
     cli = 'aliasagent.exe'
-    runtime = 'core/dartvm.exe'
-    core = 'core/alias_agent_core.dill'
     webRoot = 'web/dist'
+}
+if ($isNative) {
+    $requiredEntries['worker'] = $rustWorker
+} else {
+    $requiredEntries['runtime'] = 'core/dartvm.exe'
+    $requiredEntries['core'] = 'core/alias_agent_core.dill'
 }
 if ($manifest.version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?\z') {
     throw 'Invalid release version.'
 }
 foreach ($entry in $requiredEntries.GetEnumerator()) {
     $property = $manifest.PSObject.Properties[$entry.Key]
-    if ($null -eq $property -or $property.Value -cne $entry.Value) {
+    if ($null -eq $property -or $property.Value -isnot [string] -or $property.Value -cne $entry.Value) {
         throw "Expected release manifest entry $($entry.Key) = $($entry.Value)."
     }
 }
@@ -77,12 +98,16 @@ if (!$usesRust -and $listed.Contains($rustHost)) {
 }
 
 $requiredFiles = @(
-    $manifest.shell, $manifest.cli, $manifest.runtime, $manifest.core, "$($manifest.webRoot)/index.html",
-    'WebView2Loader.dll', 'core/snapshots/dartdev_aot.dart.snapshot',
+    $manifest.shell, $manifest.cli, "$($manifest.webRoot)/index.html", 'WebView2Loader.dll',
     'native/sidecar.dll', 'native/libcurl.dll', 'native/zlib1.dll',
     'native/msvcp140.dll', 'native/vcruntime140.dll', 'native/vcruntime140_1.dll',
     'scripts/browser_worker.py', 'scripts/fetch_worker.py', 'scripts/requirements.txt', 'tools/rg.exe'
 )
+if ($isNative) {
+    $requiredFiles += $rustWorker, 'vcruntime140.dll'
+} else {
+    $requiredFiles += $manifest.runtime, $manifest.core, 'core/snapshots/dartdev_aot.dart.snapshot'
+}
 if ($usesRust) { $requiredFiles += $rustHost, 'core/vcruntime140.dll' }
 foreach ($required in $requiredFiles) {
     if (!$listed.Contains($required)) { throw "Required release file missing from manifest: $required" }
@@ -90,10 +115,29 @@ foreach ($required in $requiredFiles) {
 if (!($listed | Where-Object { $_ -like 'web/dist/assets/*.js' })) {
     throw 'The manifest has no Web JavaScript bundle.'
 }
-foreach ($file in Get-ChildItem -LiteralPath $rootPath -Recurse -File -Force) {
+foreach ($file in Get-ChildItem -LiteralPath $rootPath -Recurse -Force) {
     $relativePath = $file.FullName.Substring($rootPath.Length + 1).Replace('\', '/')
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked release entry: $relativePath" }
+    if ($file.PSIsContainer) { continue }
+    if ($isNative -and $file.Name -match '^(dart(vm|aotruntime)?\.(exe|dll)|.*\.(dart|dill|snapshot|aot))$') {
+        throw "Unexpected Dart artifact: $relativePath"
+    }
     if ($relativePath -ne 'release-manifest.json' -and !$listed.Contains($relativePath)) {
         throw "Unlisted release file: $relativePath"
+    }
+}
+if ($isNative) {
+    $hostHash = (Get-FileHash -LiteralPath (Join-Path $rootPath $rustHost) -Algorithm SHA256).Hash
+    if ((Get-FileHash -LiteralPath (Join-Path $rootPath $rustWorker) -Algorithm SHA256).Hash -ne $hostHash) {
+        throw 'Native worker and host must be the same executable.'
+    }
+    $hostBytes = [IO.File]::ReadAllBytes((Join-Path $rootPath $rustHost))
+    if ([Text.Encoding]::ASCII.GetString($hostBytes).Contains('TLS fixture requires the isolated test profile')) {
+        throw 'Test-only mobile fixture detected in native release.'
+    }
+    $cliBytes = [IO.File]::ReadAllBytes((Join-Path $rootPath $manifest.cli))
+    if (![Text.Encoding]::ASCII.GetString($cliBytes).Contains('aliasagent-native-cli/1')) {
+        throw 'Missing native CLI marker: aliasagent.exe'
     }
 }
 Write-Output "Verified release $($manifest.version), $($listed.Count) files."

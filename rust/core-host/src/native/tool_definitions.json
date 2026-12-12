@@ -1,0 +1,495 @@
+{
+  "generate_image": {
+    "name": "generate_image",
+    "description": "Generate one image from a text prompt. Returns attachment_id for display or sharing. If the outcome is unknown, report it to the user and do not retry.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "prompt_lookup": {
+    "name": "prompt_lookup",
+    "description": "Search reusable material in your scene, read a specific revision, or preview your own bound instructions.",
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "search",
+            "read",
+            "preview"
+          ]
+        },
+        "query": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  },
+  "prompt_draft": {
+    "name": "prompt_draft",
+    "description": "Create reusable material in your current scene. Other agents in this scene can find it. Use only reusable content suitable for those recipients.",
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "summary",
+        "body"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "role",
+            "fragment"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "duties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deliverables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "read_file": {
+    "name": "read_file",
+    "description": "Read the contents of a file within the workspace. Returns the file content with 1-indexed line numbers (cat -n format). Files over 2000 lines are truncated; use offset/limit to read more.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the file relative to the workspace root."
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Start line number (1-indexed). Default: 1."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Number of lines to read. Default: 2000, max: 2000."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  "write_file": {
+    "name": "write_file",
+    "description": "Create or overwrite a file in the workspace. Use this for creating new files or complete rewrites. The response indicates whether the file was created or overwritten.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File path relative to workspace root."
+        },
+        "content": {
+          "type": "string",
+          "description": "Complete file content to write."
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    }
+  },
+  "edit_file": {
+    "name": "edit_file",
+    "description": "Edit a file by replacing text. Accepts a batch of replacement pairs in one call. You MUST read the file first to get the exact old_text. Each old_text must match exactly (whitespace differences are auto-normalized) and must not be empty. If an old_text matches multiple locations and its replace_all is false, the whole request is rejected — add more context to make it unique or set replace_all:true. All pairs are validated against the original content first; if any pair fails, no changes are applied. Overlapping edits are rejected. Up to 100 pairs per call.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File path relative to workspace root."
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "old_text": {
+                "type": "string",
+                "description": "Exact text to find and replace. Must not be empty."
+              },
+              "new_text": {
+                "type": "string",
+                "description": "Replacement text. May be empty to delete text."
+              },
+              "replace_all": {
+                "type": "boolean",
+                "default": false,
+                "description": "Replace all occurrences instead of just the first."
+              }
+            },
+            "required": [
+              "old_text",
+              "new_text"
+            ]
+          },
+          "description": "Replacement pairs. At least one required; max 100."
+        }
+      },
+      "required": [
+        "path",
+        "edits"
+      ]
+    }
+  },
+  "list_dir": {
+    "name": "list_dir",
+    "description": "List the contents of a directory within the workspace.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the directory relative to the workspace root."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  "get_current_time": {
+    "name": "get_current_time",
+    "description": "Get the current date, time, and timezone. Use this when you need to know the actual current time for time-sensitive queries.",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  "glob_file": {
+    "name": "glob_file",
+    "description": "Find files within the workspace matching a glob pattern (gitignore-style: supports *, **, ?, and ! negation). Returns workspace-relative paths, one per line, limited to max_results (default 200). Use this when you need to discover which files exist before reading or searching them.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "description": "Glob pattern relative to the workspace root, e.g. \"lib/**/*.dart\"."
+        },
+        "max_results": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 200,
+          "description": "Maximum number of paths to return."
+        }
+      },
+      "required": [
+        "pattern"
+      ]
+    }
+  },
+  "grep_file": {
+    "name": "grep_file",
+    "description": "Search file contents within the workspace using a regular expression. Returns matches as \"path:line: text\", with workspace-relative paths, limited to max_results (default 100). Supports an optional glob filter and case-insensitive search. Note: when glob is non-empty it overrides gitignore rules — files matching the glob are searched even if they would otherwise be ignored.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "description": "Regular expression to search for."
+        },
+        "glob": {
+          "type": "string",
+          "description": "Optional glob restricting which files are searched (e.g. \"sidecar/src/*.cpp\"). When set, it overrides gitignore rules."
+        },
+        "ignore_case": {
+          "type": "boolean",
+          "default": false,
+          "description": "Case-insensitive search."
+        },
+        "max_results": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 100,
+          "description": "Maximum number of matches to return."
+        }
+      },
+      "required": [
+        "pattern"
+      ]
+    }
+  },
+  "read_image": {
+    "name": "read_image",
+    "description": "Read a shared attachment:ID or a PNG/JPEG/GIF/WebP image file inside the workspace and return the image itself so you can look at it. Large images are downscaled by the provider automatically; do not install image libraries or create thumbnails to inspect an image. The result also names the file path, media type, pixel size and byte size.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Workspace image path or an attachment:ID from a message or your own tool result."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    }
+  },
+  "run_command": {
+    "name": "run_command",
+    "description": "Run one PowerShell command on this machine and get its exit code, stdout and stderr. The command really runs with the user's own permissions and can modify files under the workspace; there is no sandbox and it cannot be approved or undone after the fact. Dialect is PowerShell: use native paths (C:\\...) and read environment variables with $env:NAME. Each call is a fresh process — pass workdir instead of using cd. A non-zero exit code is NOT a tool failure: it is reported in the result so you can read it. The full output is always written to a spill file first; when it is long, you get a head+tail preview (1000 characters each by default) plus the file path as `ref` — read any byte range back with the read_spill tool.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "The PowerShell command to run."
+        },
+        "workdir": {
+          "type": "string",
+          "description": "Working directory for this command. Defaults to the workspace; a relative path is resolved against it. A path outside the workspace is refused."
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Timeout in milliseconds for this command. Defaults to 120000 (2 minutes) and is capped at 600000 (10 minutes)."
+        }
+      },
+      "required": [
+        "command"
+      ]
+    }
+  },
+  "read_spill": {
+    "name": "read_spill",
+    "description": "Read a byte range back out of a spill file that a previous tool result pointed at (the `ref` field). Use it when a tool result says bytes were omitted. Only files under the app spill directory are readable; anything else is refused. Offsets and limits are BYTES, not characters — a range that cuts a multi-byte character in half is refused instead of returning half a character.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "description": "The `ref` reported by the tool result (the spill file path)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Byte offset to start at. Defaults to 0."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many bytes to return. Defaults to twice the configured preview length (2000 bytes by default)."
+        }
+      },
+      "required": [
+        "ref"
+      ]
+    }
+  },
+  "spawn_subagent": {
+    "name": "spawn_subagent",
+    "description": "Create a one-shot sub-agent with its own context, message history and metering; give it one complete task and wait for its final answer. The sub-agent CANNOT see this conversation, so put every necessary background detail and file path into `task`. It inherits the current workspace. Only its final answer comes back to you: its intermediate messages, thinking and tool output stay in its own history and are never added to this conversation. Ask it for a self-contained conclusion; do not rely on its read_spill references (its context is destroyed when it finishes) — anything that must persist should be written into the workspace. Omit `agent_type` to use this agent's own template. The call runs synchronously: it waits until the sub-agent finishes, so it does not run in parallel with other tool calls. A sub-agent cannot create another sub-agent.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "description": "The complete, self-contained task for the sub-agent. Include the background it needs; it cannot see this conversation."
+        },
+        "agent_type": {
+          "type": "string",
+          "description": "Optional Agent template name for the sub-agent. Defaults to this agent's own template."
+        }
+      },
+      "required": [
+        "task"
+      ]
+    }
+  },
+  "load_skill": {
+    "name": "load_skill",
+    "description": "Load a skill: its instructions, or one file inside the skill directory. Call this BEFORE following a skill listed in the system prompt. Without `file` it returns the SKILL.md instructions of that skill (frontmatter removed). With `file` it returns the full text of that file, whose path is relative to the skill directory (for example \"references/REFERENCE.md\"). Paths that leave the skill directory are rejected. Long content is spilled to disk: the reply shows a head/tail preview plus the omitted byte count, and the middle can be read back with read_spill.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "skill": {
+          "type": "string",
+          "description": "Skill name, exactly as listed in the system prompt (lowercase letters, digits and single hyphens)."
+        },
+        "file": {
+          "type": "string",
+          "description": "Optional path of a file inside the skill directory, relative to it (for example \"references/REFERENCE.md\"). Omit it to load the SKILL.md instructions."
+        }
+      },
+      "required": [
+        "skill"
+      ]
+    }
+  },
+  "browser_navigate": {
+    "name": "browser_navigate",
+    "description": "Navigate a user-visible browser to a URL and return a text snapshot of the page. Drives a persistent headed browser session; multi-step (navigate/click/type/snapshot) share one session.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The URL to navigate to."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  "browser_click": {
+    "name": "browser_click",
+    "description": "Click an element in the browser and return a text snapshot of the page.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "selector": {
+          "type": "string",
+          "description": "CSS selector of the element to click."
+        }
+      },
+      "required": [
+        "selector"
+      ]
+    }
+  },
+  "browser_type": {
+    "name": "browser_type",
+    "description": "Enter text into a field in the browser and return a text snapshot of the page.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "selector": {
+          "type": "string",
+          "description": "CSS selector of the field."
+        },
+        "text": {
+          "type": "string",
+          "description": "The text to enter."
+        }
+      },
+      "required": [
+        "selector",
+        "text"
+      ]
+    }
+  },
+  "browser_snapshot": {
+    "name": "browser_snapshot",
+    "description": "Return a fresh text snapshot of the current browser page (re-read live, not a cached copy).",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
+  },
+  "web_search": {
+    "name": "web_search",
+    "description": "Search the web using configured providers",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "The search query."
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Which search providers to use. Empty = use all configured providers (configured)."
+        },
+        "depth": {
+          "type": "string",
+          "enum": [
+            "basic",
+            "deep"
+          ],
+          "default": "basic",
+          "description": "basic = snippets only (fast). deep = full page extraction (higher latency)."
+        },
+        "max_results": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 5
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  "web_fetch": {
+    "name": "web_fetch",
+    "description": "Fetch a web page and return clean, structured content. Use this to get full article text when search snippets are insufficient.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The URL of the web page to fetch."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  }
+}

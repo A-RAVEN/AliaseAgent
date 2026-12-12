@@ -157,6 +157,36 @@ public class CoreHealthWatchdogTests
     }
 
     [Fact]
+    public void NativeConnectionOutageIgnoresLegacyVmPid()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var paths = CoreHealthPaths.ForConfigDir(directory.FullName);
+            File.WriteAllText(paths.VmUriPath, """{"pid":11111,"uri":"stale-private-token"}""");
+            File.WriteAllText(paths.HeartbeatPath, """{"pid":11111,"seq":1}""");
+            var config = Config();
+            var recorder = new IncidentRecorder(paths, config, _ => { });
+            var now = DateTime.Now;
+            var observation = new WatchdogObservation(WatchdogVerdict.SingleSignal, CoreHealthState.Suspect,
+                config.PingFailures, CorePingOutcome.NotResponding, HeartbeatReading.FromFile(paths.HeartbeatPath), "timeout");
+            var outage = new CoreConnectionOutage(43219, now.AddSeconds(-1), now, "Timeout", observation);
+            var path = recorder.WriteConnectionOutage(outage, 22222, (33333, "native-worker-job"));
+            var text = File.ReadAllText(path);
+            Assert.DoesNotContain("stale-private-token", text);
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            var evidence = document.RootElement;
+            Assert.Equal(33333, evidence.GetProperty("corePid").GetInt32());
+            Assert.Equal(22222, evidence.GetProperty("launcherPid").GetInt32());
+            Assert.Equal("native-worker-job", evidence.GetProperty("pidSource").GetString());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void ConnectionSnapshotKeepsReadingsWithoutRawDiagnostics()
     {
         const string secret = "fake-mcp-member-token";

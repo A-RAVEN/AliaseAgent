@@ -1,0 +1,331 @@
+use super::*;
+use crate::native::resources;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::io::Read;
+pub(in crate::native::chat) mod links;
+pub(super) use links::link_images;
+
+/// Scope the rows before parsing any tool result or historical attachment.
+/// A lease may include its own later tool rounds, never another request's
+/// subsequently accepted user text or a different author's private activity.
+pub(in crate::native::chat) fn history(
+    turn: &Turn,
+    conn: &Connection,
+) -> Result<Vec<Value>, RpcError> {
+    history_at(
+        conn,
+        &turn.sid,
+        turn.member(),
+        turn.lease["visibilitySeq"].as_i64(),
+    )
+}
+fn history_at(
+    conn: &Connection,
+    sid: &str,
+    member: Option<&str>,
+    limit: Option<i64>,
+) -> Result<Vec<Value>, RpcError> {
+    let mut query=conn.prepare("SELECT m.id,m.seq,m.role,m.content,m.tool_calls,m.thinking_json,m.author,m.visibility,
+        m.attachments,m.created_at,g.name,m.display_parts FROM messages m
+        LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
+        WHERE m.session_id=?1 AND (m.visibility='public' OR (m.author=?2 AND m.visibility='private-to-author'))
+        AND (?3 IS NULL OR m.seq<=?3 OR m.author=?2) ORDER BY m.seq,m.rowid")?;
+    let mut rows = query.query(params![sid, member, limit])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let id: String = r.get(0)?;
+        let seq: Option<i64> = r.get(1)?;
+        let mut role: String = r.get(2)?;
+        let mut content: String = r.get(3)?;
+        let mut calls: Option<String> = r.get(4)?;
+        let mut thinking: Option<String> = r.get(5)?;
+        let mut author: Option<String> = r.get(6)?;
+        let visibility: String = r.get(7)?;
+        let links = parse(r.get(8)?);
+        let mut paths = Vec::new();
+        let mut ids = Vec::new();
+        for link in links.as_array().into_iter().flatten() {
+            if let Some(path) = link["path"].as_str() {
+                paths.push(path)
+            }
+            if let Some(id) = link["id"].as_str() {
+                ids.push(id)
+            }
+        }
+        let mut attachment_author = None;
+        if member.is_some() && visibility == "public" && author.is_some() {
+            if content.is_empty() && ids.is_empty() {
+                continue;
+            }
+            if member != author.as_deref() {
+                let display = r
+                    .get::<_, Option<String>>(10)?
+                    .unwrap_or_else(|| author.clone().unwrap_or_default());
+                content = format!("{display} 说：{content}");
+                role = "user".into();
+                attachment_author = author.take();
+                paths.clear();
+                calls = None;
+                thinking = None;
+            }
+        }
+        let proof = json!([
+            seq,
+            role,
+            author,
+            attachment_author,
+            content,
+            thinking,
+            calls,
+            paths,
+            ids
+        ]);
+        out.push(json!({"id":id,"sessionId":sid,"seq":seq,"role":role,"content":content,"thinking":parse(thinking),
+            "toolCalls":parse(calls),"visibility":visibility,"author":author,"attachmentAuthor":attachment_author,
+            "attachments":paths,"attachment_ids":ids,"createdAt":r.get::<_,i64>(9)?,"proof":proof}));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lease_hides_future_users_and_foreign_private_rows_but_keeps_owned_tools() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("
+            CREATE TABLE messages(id TEXT,seq INTEGER,session_id TEXT,role TEXT,content TEXT,tool_calls TEXT,
+                thinking_json TEXT,author TEXT,visibility TEXT,attachments TEXT,created_at INTEGER DEFAULT 0,display_parts TEXT);
+            CREATE TABLE group_members(group_session_id TEXT,id TEXT,name TEXT);
+            INSERT INTO group_members VALUES('g','other','同名🐈');
+            INSERT INTO messages(id,seq,session_id,role,content,author,visibility) VALUES
+            ('a',1,'g','user','request',NULL,'public'),
+            ('b',2,'g','assistant','private-other','other','private-to-author'),
+            ('c',3,'g','assistant','reply','other','public'),
+            ('d',4,'g','user','future',NULL,'public'),
+            ('e',5,'g','assistant','own-tool','self','private-to-author'),
+            ('f',1,'another','user','foreign-root',NULL,'public');
+            UPDATE messages SET thinking_json='[{\"type\":\"thinking\",\"thinking\":\"private\"}]',tool_calls='[]' WHERE id='c';
+        ").unwrap();
+        let rows = history_at(&db, "g", Some("self"), Some(3)).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|v| v["seq"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            [1, 3, 5]
+        );
+        assert_eq!(rows[1]["role"], "user");
+        assert_eq!(rows[1]["content"], "同名🐈 说：reply");
+        assert_eq!(
+            rows[1]["proof"],
+            json!([
+                3,
+                "user",
+                null,
+                "other",
+                "同名🐈 说：reply",
+                null,
+                null,
+                [],
+                []
+            ])
+        );
+        assert!(!json!(rows).to_string().contains("private-other"));
+        assert_eq!(rows[2]["author"], "self");
+    }
+}
+
+fn attachment(core: &Core, path: &str) -> Result<PathBuf, RpcError> {
+    let source = Path::new(path);
+    if !source.is_absolute()
+        || path.starts_with("//")
+        || path.starts_with(r"\\")
+        || path.chars().any(char::is_control)
+    {
+        return Err(invalid("附件必须使用绝对路径"));
+    }
+    let root = core
+        .root
+        .join("attachments")
+        .canonicalize()
+        .map_err(|_| invalid("附件目录不可用"))?;
+    let file = source.canonicalize().map_err(|_| invalid("附件不存在"))?;
+    if !file.starts_with(root) || !file.is_file() || file.to_string_lossy().starts_with(r"\\?\UNC\")
+    {
+        return Err(invalid("附件必须位于当前数据根的附件目录"));
+    }
+    Ok(file)
+}
+pub(in crate::native::chat) fn validate_attachment(
+    core: &Core,
+    path: &str,
+) -> Result<(), RpcError> {
+    checked_image(&attachment(core, path)?)?;
+    Ok(())
+}
+fn checked_image(file: &Path) -> Result<(Vec<u8>, Value), RpcError> {
+    const MAX: u64 = 32 * 1024 * 1024;
+    let handle = std::fs::File::open(file)?;
+    let meta = handle.metadata()?;
+    if !meta.is_file() || meta.len() > MAX {
+        return Err(invalid("图片不可用或超过 32 MiB"));
+    }
+    let mut bytes = Vec::new();
+    handle.take(MAX + 1).read_to_end(&mut bytes)?;
+    let metadata = resources::probe(&bytes)?;
+    Ok((bytes, metadata))
+}
+fn image(file: &Path) -> RpcResult {
+    let (bytes, metadata) = checked_image(file)?;
+    let mime = &metadata["mediaType"];
+    Ok(
+        json!({"type":"image","source":{"type":"base64","media_type":mime,"data":STANDARD.encode(bytes)}}),
+    )
+}
+pub(super) fn visible_image(turn: &Turn, id: &str) -> RpcResult {
+    if let Some(path) = resources::path_for(&turn.core, &turn.sid, turn.member(), id) {
+        return image(&path);
+    }
+    if turn.member().is_some() {
+        let author:Option<String>=db(&turn.core)?.query_row("SELECT m.author FROM messages m
+            WHERE m.session_id=?1 AND m.role='assistant' AND m.visibility='public' AND m.author IS NOT NULL
+            AND (?2 IS NULL OR m.seq<=?2) AND EXISTS(SELECT 1 FROM json_each(
+                CASE WHEN json_valid(m.attachments) THEN m.attachments ELSE '[]' END) a
+                WHERE a.type='object' AND json_extract(a.value,'$.id')=?3) LIMIT 1",
+            params![turn.sid,turn.lease["visibilitySeq"].as_i64(),id],|r|r.get(0)).optional()?;
+        if let Some(author) = author
+            && let Some(path) = resources::path_for(&turn.core, &turn.sid, Some(&author), id)
+        {
+            return image(&path);
+        }
+    }
+    Err(invalid("图片不存在或超出本轮可见范围"))
+}
+fn result_image(turn: &Turn, cfg: &Config, path: &str) -> RpcResult {
+    if let Some(id) = path.strip_prefix("attachment:") {
+        return visible_image(turn, id);
+    }
+    let path = Path::new(path);
+    if !path.is_absolute() || path.to_string_lossy().starts_with(r"\\") {
+        return Err(invalid("图片路径无效"));
+    }
+    let source = path.canonicalize()?;
+    if !source.starts_with(cfg.workspace.canonicalize()?) {
+        return Err(invalid("图片超出当前工作目录"));
+    }
+    image(&source)
+}
+fn result_text(call: &Value) -> String {
+    let raw = call["result"]
+        .as_str()
+        .or_else(|| call["resultPreview"].as_str())
+        .unwrap_or("");
+    if raw.encode_utf16().count() <= 8000 || call["name"] == "spawn_subagent" {
+        return raw.into();
+    }
+    let head: String = raw.chars().take(4000).collect();
+    let tail: String = raw
+        .chars()
+        .rev()
+        .take(4000)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let from = call["input"]["path"]
+        .as_str()
+        .or_else(|| call["input"]["url"].as_str())
+        .unwrap_or("");
+    format!(
+        "{head}\n[工具结果部分省略，原始长度 {} bytes，可重新读取 {from}]\n{tail}",
+        raw.len()
+    )
+}
+
+pub(in crate::native::chat) fn render_row(
+    turn: &Turn,
+    cfg: &Config,
+    row: &Value,
+) -> Result<Vec<Value>, RpcError> {
+    let mut content = vec![];
+    if row["role"] == "assistant" {
+        for block in row["thinking"].as_array().into_iter().flatten() {
+            let mut block = block.clone();
+            if let Some(map) = block.as_object_mut() {
+                map.remove("index");
+                content.push(block)
+            }
+        }
+    }
+    if let Some(text) = row["content"].as_str().filter(|s| !s.is_empty()) {
+        content.push(json!({"type":"text","text":text}))
+    }
+    for path in row["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let block = if cfg.images {
+            attachment(&turn.core, path)
+                .and_then(|p| image(&p))
+                .unwrap_or_else(|_| json!({"type":"text","text":"[历史图片附件不可用]"}))
+        } else {
+            json!({"type":"text","text":format!("当前模型不支持图片输入，附件：{path}")})
+        };
+        content.push(block);
+    }
+    for id in row["attachment_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        content.push(json!({"type":"text","text":format!("[attachment:{id}]")}));
+        let author = row["attachmentAuthor"]
+            .as_str()
+            .or(row["author"].as_str())
+            .or(turn.member());
+        if cfg.images
+            && let Some(path) = resources::path_for(&turn.core, &turn.sid, author, id)
+            && let Ok(block) = image(&path)
+        {
+            content.push(block);
+        }
+    }
+    let mut results = vec![];
+    for call in row["toolCalls"].as_array().into_iter().flatten() {
+        let Some(id) = call["id"].as_str() else {
+            continue;
+        };
+        let Some(name) = call["toolName"].as_str().or(call["name"].as_str()) else {
+            continue;
+        };
+        content.push(json!({"type":"tool_use","id":id,"name":name,"input":call["input"]}));
+        let mut text = result_text(call);
+        let body = if cfg.images
+            && name == "read_image"
+            && call["status"] == "done"
+            && let Some(path) = call["image"]["path"].as_str()
+        {
+            match result_image(turn, cfg, path) {
+                Ok(block) => json!([{"type":"text","text":text},block]),
+                Err(_) => {
+                    text.push_str("\n[历史图片不可用]");
+                    json!(text)
+                }
+            }
+        } else {
+            json!(text)
+        };
+        results.push(json!({"type":"tool_result","tool_use_id":id,"content":body,"is_error":call["status"]=="error"}));
+    }
+    if content.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut messages = vec![json!({"role":row["role"],"content":content})];
+    if !results.is_empty() {
+        messages.push(json!({"role":"user","content":results}))
+    }
+    Ok(messages)
+}

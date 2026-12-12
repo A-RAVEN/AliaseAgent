@@ -1,0 +1,370 @@
+//! Packaged management client. Discovery is offline. Every live operation
+//! verifies the loopback endpoint before sending user input.
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{env, fmt::Display, io::Read, process::ExitCode, time::Duration};
+use tokio::net::TcpStream;
+use tokio::time::{Instant, sleep, timeout};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    tungstenite::{Message, protocol::WebSocketConfig},
+};
+
+#[path = "../wire_limits.rs"]
+mod wire_limits;
+use wire_limits::MAX_TEXT;
+
+#[path = "aliasagent/profile.rs"]
+mod profile;
+use profile::Endpoint;
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+enum Error {
+    Input(String),
+    Connection(String),
+    Method(Value),
+}
+
+fn connection(error: impl Display) -> Error {
+    Error::Connection(error.to_string())
+}
+
+fn usage() -> String {
+    include_str!("aliasagent/usage.txt").replace(
+        "@version@",
+        option_env!("ALIASAGENT_RELEASE_VERSION").unwrap_or("dev"),
+    )
+}
+
+fn methods() -> Vec<Value> {
+    serde_json::from_str(include_str!("aliasagent/methods.json")).expect("embedded RPC catalog")
+}
+
+#[derive(Debug)]
+struct Task {
+    params: Value,
+    wait: Option<Duration>,
+}
+
+fn positive_integer(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let unsigned = text.strip_prefix('+').unwrap_or(text);
+    if let Some(hex) = unsigned
+        .strip_prefix("0x")
+        .or_else(|| unsigned.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        unsigned.parse().ok()
+    }
+}
+
+fn task(args: &[String]) -> Result<Task> {
+    let invalid = || Error::Input(usage());
+    let wait = match args.first().map(String::as_str) {
+        Some("wait") => true,
+        Some("status") => false,
+        _ => return Err(invalid()),
+    };
+    let allowed = |s: &str| matches!(s, "--group" | "--send-id") || wait && s == "--timeout";
+    let mut opts = std::collections::HashMap::new();
+    for pair in args[1..].chunks(2) {
+        let [key, value] = pair else {
+            return Err(invalid());
+        };
+        if !allowed(key)
+            || value.trim().is_empty()
+            || allowed(value)
+            || opts.insert(key.as_str(), value.as_str()).is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    let seconds = positive_integer(opts.get("--timeout").copied().unwrap_or("60"))
+        .filter(|n| *n > 0 && *n <= i64::MAX as u64 / 1_000_000)
+        .ok_or_else(invalid)?;
+    let group = opts.get("--group").ok_or_else(invalid)?;
+    let send = opts.get("--send-id").ok_or_else(invalid)?;
+    Ok(Task {
+        params: json!({"groupId":group,"clientSendId":send}),
+        wait: wait.then(|| Duration::from_secs(seconds)),
+    })
+}
+
+fn task_exit(value: &Value) -> Result<Option<u8>> {
+    if !value.is_object() {
+        return Err(Error::Method(json!(
+            "group.task.get 的结果必须是 JSON 对象"
+        )));
+    }
+    match value["status"].as_str() {
+        Some("completed") => Ok(Some(0)),
+        Some("failed" | "superseded" | "cancelled" | "interrupted" | "indeterminate") => {
+            Ok(Some(6))
+        }
+        Some("unknown" | "accepted" | "running") => Ok(None),
+        _ => Err(Error::Method(json!(format!(
+            "group.task.get 返回未知状态 {}",
+            value["status"]
+        )))),
+    }
+}
+
+fn stdin_object(raw: &[u8]) -> Result<Value> {
+    let source = std::str::from_utf8(raw)
+        .map_err(|e| Error::Input(e.to_string()))?
+        .trim_start_matches('\u{feff}')
+        .trim();
+    if source.is_empty() {
+        return Ok(json!({}));
+    }
+    let value: Value = serde_json::from_str(source).map_err(|e| Error::Input(e.to_string()))?;
+    if !value.is_object() {
+        return Err(Error::Input("标准输入必须是 UTF-8 JSON 对象".into()));
+    }
+    Ok(value)
+}
+
+fn response(id: u64, method: &str, text: &str) -> Result<Option<Value>> {
+    let mut parsed: Value =
+        serde_json::from_str(text).map_err(|_| connection("核心返回无效 JSON"))?;
+    if parsed["jsonrpc"] != "2.0" {
+        return Err(connection("核心返回无效 RPC 消息"));
+    }
+    if parsed["id"] != id {
+        return Ok(None); // notifications share the same connection
+    }
+    if parsed["error"].is_object() {
+        let mut error = parsed["error"].take();
+        if id == 1 {
+            return Err(connection(format!("核心身份核验失败：{error}")));
+        }
+        if method == "group.task.get" && error["code"] == -32601 {
+            error["method"] = json!(method);
+            error["hint"] = json!("目标核心未提供群任务查询，请核对核心与 CLI 版本。");
+        }
+        return Err(Error::Method(error));
+    }
+    parsed
+        .get_mut("result")
+        .map(|v| Some(v.take()))
+        .ok_or_else(|| connection("RPC 响应缺少 result"))
+}
+
+async fn request(socket: &mut Socket, id: u64, method: &str, params: &Value) -> Result<Value> {
+    let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+    let limit = Duration::from_secs(if id == 1 { 5 } else { 300 });
+    timeout(limit, async {
+        socket
+            .send(Message::Text(body.to_string().into()))
+            .await
+            .map_err(connection)?;
+        while let Some(frame) = socket.next().await {
+            match frame.map_err(connection)? {
+                Message::Text(text) => {
+                    if let Some(result) = response(id, method, &text)? {
+                        return Ok(result);
+                    }
+                }
+                Message::Ping(_) | Message::Pong(_) => continue,
+                Message::Close(_) => break,
+                _ => return Err(connection("核心返回了非文本消息")),
+            }
+        }
+        Err(connection("核心关闭了连接"))
+    })
+    .await
+    .map_err(connection)?
+}
+
+async fn mobile(port: u16, action: &str, params: &Value) -> Result<Value> {
+    let action = if action == "apply" { "enable" } else { action };
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .user_agent("aliasagent-native-cli/1")
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(connection)?;
+    let reply = client
+        .post(format!("{origin}/mobile-control/{action}"))
+        .header("Origin", origin)
+        .json(params)
+        .send()
+        .await
+        .map_err(connection)?;
+    if reply.status() != reqwest::StatusCode::OK {
+        return Err(Error::Method(
+            json!({"action":action,"httpStatus":reply.status().as_u16()}),
+        ));
+    }
+    let value: Value = reply
+        .json()
+        .await
+        .map_err(|_| connection("移动访问控制返回无效 JSON"))?;
+    if !value.is_object() {
+        return Err(connection("移动访问控制响应须为 JSON 对象"));
+    }
+    Ok(value)
+}
+
+async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool) -> Result<Value> {
+    let config = WebSocketConfig::default()
+        .max_frame_size(Some(MAX_TEXT))
+        .max_message_size(Some(MAX_TEXT));
+    let (mut socket, _) = timeout(
+        Duration::from_secs(5),
+        connect_async_with_config(endpoint.url(), Some(config), false),
+    )
+    .await
+    .map_err(connection)?
+    .map_err(connection)?;
+    let result = async {
+        let ping = request(&mut socket, 1, "core.ping", &json!({})).await?;
+        endpoint.verify(&ping)?;
+        if is_mobile {
+            // Keep the verified listener's WebSocket open during the HTTP request.
+            mobile(endpoint.port, method, params).await
+        } else if method == "core.ping" && params.as_object().is_some_and(|p| p.is_empty()) {
+            Ok(ping)
+        } else {
+            request(&mut socket, 2, method, params).await
+        }
+    }
+    .await;
+    let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
+    result
+}
+
+async fn wait_task(endpoint: &Endpoint, params: &Value, budget: Duration) -> Result<(u8, Value)> {
+    let started = Instant::now();
+    let mut last = json!({});
+    let remaining = || budget.saturating_sub(started.elapsed());
+    while !remaining().is_zero() {
+        let Ok(value) = timeout(remaining(), call(endpoint, "group.task.get", params, false)).await
+        else {
+            break;
+        };
+        last = value?;
+        if let Some(code) = task_exit(&last)? {
+            return Ok((code, last));
+        }
+        sleep(remaining().min(Duration::from_millis(250))).await;
+    }
+    let mut result = params.clone();
+    result
+        .as_object_mut()
+        .unwrap()
+        .extend(last.as_object().unwrap().clone());
+    result["timedOut"] = json!(true);
+    Ok((5, result))
+}
+
+async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
+    let index = args
+        .iter()
+        .position(|s| matches!(s.as_str(), "methods" | "call" | "task" | "mobile"))
+        .unwrap_or(args.len());
+    let options = profile::Options::parse(&args[..index])?;
+    if options.help {
+        print!("{}", usage());
+        return Ok(0);
+    }
+    let command = args
+        .get(index)
+        .ok_or_else(|| Error::Input(usage()))?
+        .as_str();
+    let trailing = &args[index + 1..];
+    let is_mobile = command == "mobile";
+    let task = if command == "task" {
+        Some(task(trailing)?)
+    } else {
+        None
+    };
+    let catalog = methods();
+    if command == "methods" && trailing.is_empty() {
+        println!(
+            "{}",
+            json!(catalog.iter().map(|m| &m["method"]).collect::<Vec<_>>())
+        );
+        return Ok(0);
+    }
+    let name = trailing.first().ok_or_else(|| Error::Input(usage()))?;
+    let empty = (is_mobile || command == "call") && trailing.len() == 2 && trailing[1] == "--empty";
+    let entry = catalog.iter().find(|e| e["method"] == name.as_str());
+    let valid = if is_mobile {
+        matches!(
+            name.as_str(),
+            "status" | "enable" | "apply" | "disable" | "pair" | "revoke"
+        )
+    } else {
+        entry.is_some()
+    };
+    if task.is_none() && (!valid || !empty && trailing.len() != 1) {
+        return Err(Error::Input(format!(
+            "方法或参数无效：{}",
+            trailing.join(" ")
+        )));
+    }
+    if command == "methods" {
+        let mut help = entry.unwrap().clone();
+        help["documentation"] = json!("Docs/user-guide/web-core-shim.md");
+        help["errors"] = json!({
+            "-32601":"目标核心未注册此方法，请核对版本。",
+            "-32602":"参数或目标状态不符合要求，详见核心返回的 message。",
+            "-32603":"核心执行错误，详见 message。"
+        });
+        println!("{help}");
+        return Ok(0);
+    }
+    let params = if let Some(query) = &task {
+        query.params.clone()
+    } else if empty || is_mobile && matches!(name.as_str(), "status" | "disable" | "pair") {
+        json!({})
+    } else {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(connection)?;
+        stdin_object(&bytes)?
+    };
+    let endpoint = options.endpoint()?;
+    *target = Some(format!("{} {}", endpoint.profile, endpoint.url()));
+    let (code, result) = match task {
+        Some(Task {
+            wait: Some(duration),
+            ..
+        }) => wait_task(&endpoint, &params, duration).await?,
+        Some(_) => (0, call(&endpoint, "group.task.get", &params, false).await?),
+        None => (0, call(&endpoint, name, &params, is_mobile).await?),
+    };
+    println!("{result}");
+    Ok(code)
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let mut target = None;
+    let result = run(&env::args().skip(1).collect::<Vec<_>>(), &mut target).await;
+    let (code, kind, error) = match result {
+        Ok(code) => return ExitCode::from(code),
+        Err(Error::Input(reason)) => (2, "input", json!(reason)),
+        Err(Error::Connection(reason)) => (3, "connection", json!(reason)),
+        Err(Error::Method(reason)) => (4, "rpc", reason),
+    };
+    let mut diagnostic = json!({"kind":kind,"error":error});
+    if let Some(target) = target {
+        diagnostic["target"] = json!(target);
+    }
+    eprintln!("{diagnostic}");
+    ExitCode::from(code)
+}
+
+#[cfg(test)]
+#[path = "aliasagent/tests.rs"]
+mod tests;

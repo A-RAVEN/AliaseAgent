@@ -1,0 +1,539 @@
+//! Native business worker for the generation-bound, inherited Rust host pipe.
+mod chat;
+#[cfg(test)]
+mod fixture;
+mod isolation;
+mod mcp;
+mod mobile;
+mod resources;
+mod rpc;
+mod store;
+mod tools;
+
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::{Notify, mpsc};
+
+#[derive(Debug, Clone)]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+    pub data: Option<Value>,
+}
+pub type RpcResult = Result<Value, RpcError>;
+impl RpcError {
+    pub fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
+    pub fn invalid(msg: impl Into<String>) -> Self {
+        Self::new(-32602, msg)
+    }
+    pub fn internal(msg: impl Into<String>) -> Self {
+        Self::new(-32603, msg)
+    }
+    pub fn with_data(mut self, data: Value) -> Self {
+        self.data = Some(data);
+        self
+    }
+    fn wire(&self) -> Value {
+        let mut v = json!({"code":self.code,"message":self.message});
+        if let Some(data) = &self.data {
+            v["data"] = data.clone();
+        }
+        v
+    }
+}
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+impl std::error::Error for RpcError {}
+impl From<io::Error> for RpcError {
+    fn from(e: io::Error) -> Self {
+        Self::internal(e.to_string())
+    }
+}
+impl From<rusqlite::Error> for RpcError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::internal(e.to_string())
+    }
+}
+impl From<serde_json::Error> for RpcError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::invalid(e.to_string())
+    }
+}
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+struct Peer {
+    compact: bool,
+    device: Option<String>,
+    pending: Arc<tokio::sync::Semaphore>,
+}
+type Reply = (u64, Value);
+#[derive(Default)]
+struct Runs {
+    serial: u64,
+    by_id: HashMap<String, mpsc::Sender<Reply>>,
+}
+
+#[derive(Clone)]
+pub struct Core {
+    pub root: PathBuf,
+    pub config: PathBuf,
+    pub program: PathBuf,
+    pub profile: String,
+    pub db: Arc<Mutex<rusqlite::Connection>>,
+    pub config_guard: Arc<Mutex<Option<Value>>>,
+    generation: String,
+    port: u16,
+    busy: Arc<Mutex<HashSet<String>>>,
+    peers: Arc<Mutex<HashMap<u64, Peer>>>,
+    tx: mpsc::Sender<Vec<u8>>,
+    stalled: Arc<Mutex<Option<tokio::time::Instant>>>,
+    shutdown: Arc<Notify>,
+    failing: Arc<AtomicBool>,
+    runs: Arc<Mutex<Runs>>,
+    mobile: Arc<mobile::State>,
+    resources: Arc<resources::State>,
+    contexts: Arc<Mutex<tools::contexts::State>>,
+}
+impl Core {
+    async fn wait_for_debug_stall(&self) {
+        loop {
+            let end = *self.stalled.lock().unwrap();
+            let Some(deadline) = end.filter(|d| *d > tokio::time::Instant::now()) else {
+                return;
+            };
+            tokio::time::sleep_until(deadline).await;
+        }
+    }
+    fn emit(&self, frame: Value) -> Result<(), RpcError> {
+        let mut encoded = serde_json::to_vec(&frame)?;
+        if encoded.len() > 256 * 1024 * 1024 {
+            return Err(RpcError::internal("Worker frame too large"));
+        }
+        encoded.push(b'\n');
+        if self.tx.try_send(encoded).is_err() {
+            self.failing.store(true, Ordering::Release);
+            self.shutdown.notify_one();
+            return Err(RpcError::internal("Worker output channel unavailable"));
+        }
+        Ok(())
+    }
+    fn send(&self, id: u64, text: &str) {
+        if !self.try_text(id, text, crate::pipe::MAX_TEXT) {
+            eprintln!(
+                "[rust-worker] notification exceeds frame limit peer={id} bytes={}",
+                text.len()
+            );
+        }
+    }
+    fn try_text(&self, id: u64, text: &str, limit: usize) -> bool {
+        if text.len() > limit || !crate::pipe::fits_text_frame(text) {
+            return false;
+        }
+        let _ = self.emit(json!({"kind":"text","id":id,"text":text}));
+        true
+    }
+    fn reply(&self, id: u64, key: &Value, text: &str) {
+        self.reply_bounded(id, key, text, crate::pipe::MAX_TEXT);
+    }
+    fn reply_bounded(&self, id: u64, key: &Value, text: &str, limit: usize) {
+        if self.try_text(id, text, limit) {
+            return;
+        }
+        eprintln!(
+            "[rust-worker] response exceeds frame limit peer={id} bytes={} limit={limit}",
+            text.len()
+        );
+        let error=json!({"jsonrpc":"2.0","id":key,"error":{"code":-32603,
+            "message":"Response too large","data":{"reason":"response_too_large","maxBytes":limit}}}).to_string();
+        if !self.try_text(id, &error, limit) {
+            // The request ID alone may consume almost an entire frame.
+            let small =
+                json!({"jsonrpc":"2.0","id":key,"error":{"code":-32603,"message":"Too large"}})
+                    .to_string();
+            if !self.try_text(id, &small, limit) {
+                self.send(id,r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Request ID too large"}}"#);
+            }
+        }
+    }
+    pub fn notify(&self, method: &str, params: Value) {
+        let full = json!({"jsonrpc":"2.0","method":method,"params":params}).to_string();
+        let mut compact = None;
+        let peers = self.peers.lock().unwrap();
+        for (&id, peer) in peers.iter() {
+            if let Some(device) = &peer.device {
+                if method != "agent.event" || !self.mobile.valid(device) {
+                    continue;
+                }
+            }
+            if peer.compact && method == "agent.event" {
+                let short = compact.get_or_insert_with(|| {
+                    json!({"jsonrpc":"2.0","method":method,"params":rpc::compact(&params)})
+                        .to_string()
+                });
+                self.send(id, short);
+            } else {
+                self.send(id, &full);
+            }
+        }
+    }
+    pub fn is_busy(&self, id: &str) -> bool {
+        self.busy.lock().unwrap().contains(id)
+    }
+    pub fn set_busy(&self, id: &str, busy: bool) {
+        let mut set = self.busy.lock().unwrap();
+        if busy {
+            set.insert(id.to_owned());
+        } else {
+            set.remove(id);
+        }
+    }
+    fn command(&self, run: &str, action: &str, payload: Value) -> Result<(), RpcError> {
+        self.emit(
+            json!({"kind":"execution.command","generation":self.generation,
+            "run":run,"action":action,"payload":payload}),
+        )
+    }
+    pub fn start(&self, operation: &str, args: Value) -> Result<Run, RpcError> {
+        let mut runs = self.runs.lock().unwrap();
+        if runs.by_id.len() >= 16 {
+            return Err(RpcError::internal("Execution host busy"));
+        }
+        runs.serial += 1;
+        let id = runs.serial.to_string();
+        let (tx, rx) = mpsc::channel(10);
+        self.command(
+            &id,
+            "start",
+            json!({"operation":operation,"arguments":args}),
+        )?;
+        runs.by_id.insert(id.clone(), tx);
+        Ok(Run {
+            core: self.clone(),
+            id,
+            rx,
+            sequence: 0,
+            ended: AtomicBool::new(false),
+        })
+    }
+    fn event(&self, mut frame: Value) {
+        if frame["generation"] != self.generation {
+            return;
+        }
+        let Some(id) = frame["run"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let seq = frame["sequence"].as_u64().unwrap_or(0);
+        let mut runs = self.runs.lock().unwrap();
+        let Some(tx) = runs.by_id.get(&id) else {
+            return;
+        };
+        if tx.try_send((seq, frame["event"].take())).is_err() {
+            runs.by_id.remove(&id);
+            let _ = self.command(&id, "cancel", json!({}));
+        }
+    }
+}
+
+pub struct Run {
+    core: Core,
+    id: String,
+    rx: mpsc::Receiver<Reply>,
+    sequence: u64,
+    ended: AtomicBool,
+}
+impl Run {
+    pub async fn next(&mut self) -> Result<Option<Value>, RpcError> {
+        if self.ended.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let (seq, event) = self
+            .rx
+            .recv()
+            .await
+            .ok_or_else(|| RpcError::internal("Host disconnected"))?;
+        self.sequence += 1;
+        if seq != self.sequence {
+            self.cancel();
+            return Err(RpcError::internal("Invalid host sequence"));
+        }
+        match event["kind"].as_str() {
+            Some("complete" | "error") => {
+                self.ended.store(true, Ordering::Release);
+                self.core.runs.lock().unwrap().by_id.remove(&self.id);
+                if event["kind"] == "error" {
+                    Err(RpcError::internal(
+                        event["code"].as_str().unwrap_or("execution_failed"),
+                    ))
+                } else {
+                    Ok(None)
+                }
+            }
+            Some(_) => {
+                self.send("ack", json!({"sequence":seq}))?;
+                Ok(Some(event))
+            }
+            None => Err(RpcError::internal("Malformed execution event")),
+        }
+    }
+    pub fn send(&self, action: &str, payload: Value) -> Result<(), RpcError> {
+        if self.ended.load(Ordering::Acquire) {
+            return Err(RpcError::internal("Execution ended"));
+        }
+        self.core.command(&self.id, action, payload)
+    }
+    pub fn cancel(&self) {
+        if !self.ended.swap(true, Ordering::AcqRel) {
+            self.core.runs.lock().unwrap().by_id.remove(&self.id);
+            let _ = self.core.command(&self.id, "cancel", json!({}));
+        }
+    }
+}
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+fn identity(args: Vec<OsString>) -> io::Result<(PathBuf, PathBuf, PathBuf, String, String, u16)> {
+    let invalid = || io::Error::other("Missing or inconsistent native process identity");
+    let setting = |key: &str| {
+        env::var(key)
+            .ok()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(invalid)
+    };
+    let root = PathBuf::from(setting("ALIASAGENT_DATA_ROOT")?);
+    let program = PathBuf::from(setting("ALIASAGENT_PROGRAM_ROOT")?);
+    let profile = setting("ALIASAGENT_PROFILE")?;
+    let generation = setting("ALIASAGENT_LAUNCH_ID")?;
+    let port: u16 = setting("ALIASAGENT_PIPE_PORT")?
+        .parse()
+        .map_err(|_| invalid())?;
+    if setting("ALIASAGENT_PIPE_WORKER")? != "1"
+        || setting("ALIASAGENT_EXECUTION_VERSION")? != "1"
+        || !matches!(profile.as_str(), "daily" | "dev" | "test")
+        || port == 0
+        || !root.is_absolute()
+        || !program.is_absolute()
+        || args.len() % 2 != 0
+    {
+        return Err(invalid());
+    }
+    let mut expected = HashMap::from([
+        ("--profile", PathBuf::from(&profile)),
+        ("--lock", root.join("core.lock")),
+        ("--web-root", program.join("web").join("dist")),
+        ("--port", PathBuf::from(port.to_string())),
+    ]);
+    let mut config = None;
+    for pair in args.chunks_exact(2) {
+        let key = pair[0].to_str().ok_or_else(invalid)?;
+        if key == "--data-root" && Path::new(&pair[1]) == root {
+            continue;
+        }
+        if key == "--config" && config.is_none() {
+            config = Some(PathBuf::from(&pair[1]));
+            continue;
+        }
+        let want = expected.remove(key).ok_or_else(invalid)?;
+        let got = Path::new(&pair[1]);
+        if want != got && (!want.exists() || fs::canonicalize(&want)? != fs::canonicalize(got)?) {
+            return Err(invalid());
+        }
+    }
+    if !expected.is_empty() {
+        return Err(invalid());
+    }
+    let config = config.ok_or_else(invalid)?;
+    let home = env::home_dir().ok_or_else(|| io::Error::other("Cannot locate profile home"))?;
+    isolation::prepare(&root, &program, &config, &profile, &home)?;
+    Ok((root, program, config, profile, generation, port))
+}
+fn lock_root(root: &Path, profile: &str) -> io::Result<File> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("core.lock"))?;
+    file.try_lock()
+        .map_err(|e| io::Error::other(format!("Data root already locked: {e}")))?;
+    if profile != "daily" {
+        isolation::single_link(&file, &root.join("core.lock"))?;
+    }
+    file.set_len(0)?;
+    writeln!(file, "{}", std::process::id())?;
+    file.sync_data()?;
+    Ok(file)
+}
+fn heartbeat(core: &Core) {
+    let core = core.clone();
+    let cfg: Value = fs::read(&core.config)
+        .ok()
+        .and_then(|v| serde_json::from_slice(&v).ok())
+        .unwrap_or_default();
+    let ms = cfg["core"]["health"]["heartbeat_interval_ms"]
+        .as_u64()
+        .unwrap_or(1000)
+        .clamp(100, 60000);
+    tokio::spawn(async move {
+        let mut seq = 0u64;
+        let mut failed = false;
+        loop {
+            core.wait_for_debug_stall().await;
+            seq += 1;
+            let beat = json!({"seq":seq,"pid":std::process::id(),"at":chrono::Utc::now().to_rfc3339(),"interval_ms":ms});
+            let result = fs::write(core.root.join("core.heartbeat"), beat.to_string());
+            if result.is_err() && !failed {
+                eprintln!(
+                    "[rust-worker] heartbeat write failed: {:?}",
+                    result.as_ref().err()
+                );
+            }
+            failed = result.is_err();
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+    });
+}
+
+pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
+    let (root, program, config, profile, generation, port) = identity(args)?;
+    let _lock = lock_root(&root, &profile)?;
+
+    eprintln!(
+        "[rust-worker] pid={} profile={profile} port={port} lock acquired",
+        std::process::id()
+    );
+    let db = store::open(&root, &config).map_err(io::Error::other)?;
+    let (tx, mut out) = mpsc::channel::<Vec<u8>>(128);
+    let (input, mut rx) = mpsc::channel(64);
+    let (done, drained) = tokio::sync::oneshot::channel();
+    let core = Core {
+        root,
+        program,
+        profile,
+        config,
+        generation,
+        port,
+        tx,
+        db: Arc::new(Mutex::new(db)),
+        config_guard: Default::default(),
+        peers: Default::default(),
+        busy: Default::default(),
+        stalled: Default::default(),
+        shutdown: Default::default(),
+        failing: Default::default(),
+        runs: Default::default(),
+        mobile: Default::default(),
+        resources: Default::default(),
+        contexts: Default::default(),
+    };
+    std::thread::spawn(move || {
+        let stdin = io::stdin();
+        let mut stdin = stdin.lock();
+        loop {
+            let mut line = Vec::new();
+            use std::io::Read;
+            match (&mut stdin)
+                .take(256 * 1024 * 1024 + 1)
+                .read_until(b'\n', &mut line)
+            {
+                Ok(0) => break,
+                Ok(_) if line.last() == Some(&b'\n') => {
+                    let Ok(frame) = serde_json::from_slice::<Value>(&line) else {
+                        eprintln!("[rust-worker] invalid frame");
+                        break;
+                    };
+                    if input.blocking_send(frame).is_err() {
+                        break;
+                    }
+                }
+                _ => {
+                    eprintln!("[rust-worker] incomplete or oversized frame");
+                    break;
+                }
+            }
+        }
+    });
+    let stop = core.shutdown.clone();
+    std::thread::spawn(move || {
+        let stdout = io::stdout();
+        let mut stdout = stdout.lock();
+        while let Some(line) = out.blocking_recv() {
+            if line.is_empty() {
+                let _ = done.send(());
+                return;
+            }
+            if stdout
+                .write_all(&line)
+                .and_then(|_| stdout.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
+        stop.notify_one();
+    });
+    heartbeat(&core);
+    core.emit(json!({"kind":"ready","execution":{"version":1,"generation":core.generation,"profile":core.profile}})).map_err(io::Error::other)?;
+    eprintln!("[rust-worker] database ready, native dispatcher started");
+    mcp::start(&core);
+    mobile::restore(&core);
+    let serving = loop {
+        tokio::select! {
+            biased;
+            _=core.shutdown.notified()=>break Ok(()),
+            frame=rx.recv()=>{
+                let Some(frame)=frame else{break Ok(())};
+                match frame["kind"].as_str().unwrap_or("") {
+                    "execution.event"=>core.event(frame),
+                    "open"|"close"|"binary"|"text"=>rpc::incoming(&core,frame),
+                    kind if kind.starts_with("mobile.")=>mobile::incoming(&core,frame),
+                    kind if kind.starts_with("resource.")=>resources::incoming(&core,frame),
+                    _=>break Err(io::Error::other("Unknown private frame")),
+                }
+            }
+        }
+    };
+    mobile::stop(&core).await;
+    mcp::stop(&core).await;
+    let contexts = tools::contexts::stop(&core).await;
+    let _ = fs::remove_file(core.root.join("core.heartbeat"));
+    let _ = core.tx.send(vec![]).await;
+    tokio::time::timeout(Duration::from_secs(3), drained)
+        .await
+        .map_err(|_| io::Error::other("Worker flush timeout"))?
+        .map_err(io::Error::other)?;
+    if core.failing.load(Ordering::Acquire) {
+        return Err(io::Error::other("Worker pipe overloaded"));
+    }
+    eprintln!("[rust-worker] output drained");
+    serving?;
+    contexts.map_err(io::Error::other)
+}

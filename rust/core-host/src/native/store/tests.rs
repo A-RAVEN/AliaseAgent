@@ -1,0 +1,430 @@
+use super::*;
+use std::fs;
+
+struct Temp(std::path::PathBuf);
+impl Temp {
+    fn new() -> Self {
+        let p = std::env::temp_dir().join(format!("AliasAgent-store-{}", new_id()));
+        fs::create_dir(&p).unwrap();
+        Self(p)
+    }
+    fn db(&self) -> Connection {
+        open(&self.0, &self.0.join("config.json")).unwrap()
+    }
+    fn file(&self) -> std::path::PathBuf {
+        self.0.join("aliasagent.db")
+    }
+    fn snapshot(&self) -> Connection {
+        let folder = fs::read_dir(self.0.join("backups"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        Connection::open_with_flags(
+            folder.join("aliasagent.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap()
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn seed(db: &Connection) {
+    db.execute_batch(
+        "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',1,1);
+        INSERT INTO messages(id,seq,session_id,role,content,created_at,visibility,author)
+            VALUES ('a',1,'g','user','q',10,'public',NULL),
+                   ('b',3,'g','assistant','secret',11,'private-to-author','A'),
+                   ('c',5,'g','assistant','answer',12,'public','B');",
+    )
+    .unwrap();
+}
+
+#[test]
+fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
+    let root = Temp::new();
+    let old = root.db();
+    old.pragma_update(None, "journal_mode", "WAL").unwrap();
+    old.execute_batch("DROP TRIGGER accept_group_task;DROP TABLE group_task_evidence;DROP TABLE group_tasks; PRAGMA user_version=20;").unwrap();
+    seed(&old);
+    let db = root.db();
+    let backup = root.snapshot();
+    for (conn, version) in [(&db, 21), (&backup, 20)] {
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            version
+        );
+        let private=conn.query_row("SELECT content FROM messages WHERE author='A' AND visibility='private-to-author' AND seq=3",[],|r|r.get::<_,String>(0)).unwrap();
+        assert_eq!(private, "secret");
+    }
+    db.execute_batch("INSERT INTO summary_nodes(session_id,member_id,level,start_seq,end_seq,node_type,covered_min_seq,covered_max_seq,source_proof)
+        VALUES ('g','A',1,3,3,'summary',3,3,'a'),('g','B',1,3,3,'summary',3,3,'b'),('g','A',2,5,5,'summary',5,5,'c');
+        INSERT INTO summary_dependencies(node_id,source_id) VALUES(3,1);
+        UPDATE messages SET content='new' WHERE id='b';").unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT group_concat(source_proof) FROM summary_nodes",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "b"
+    );
+}
+
+#[test]
+fn failed_migration_rollback_and_unversioned_or_future_refusal() {
+    let dir = Temp::new();
+    let db = Connection::open(dir.file()).unwrap();
+    db.execute_batch("CREATE TABLE sentinel(v);INSERT INTO sentinel VALUES(42);")
+        .unwrap();
+    for version in [0, 999, 1] {
+        db.pragma_update(None, "user_version", version).unwrap();
+        let error = open(&dir.0, &dir.0.join("config.json")).unwrap_err();
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            version
+        );
+        assert_eq!(
+            db.query_row("SELECT v FROM sentinel", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            42
+        );
+        if version == 1 {
+            assert!(error.message.contains("备份恢复"));
+            assert_eq!(
+                dir.snapshot()
+                    .query_row("SELECT v FROM sentinel", [], |r| r.get::<_, i64>(0))
+                    .unwrap(),
+                42
+            );
+        }
+    }
+}
+
+#[test]
+fn interrupted_receipts_and_tasks_are_recovered_without_reissuing_success() {
+    let root = Temp::new();
+    let db = root.db();
+    seed(&db);
+    db.execute_batch(
+        "INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,status)
+       VALUES('g','x','group','hash1','accepted'),('g','y','group','hash2','completed');
+       UPDATE group_tasks SET status='completed' WHERE client_send_id='y';",
+    )
+    .unwrap();
+    drop(db);
+    let db = root.db();
+    for (key, status) in [("x", "interrupted"), ("y", "completed")] {
+        let row=db.query_row("SELECT t.status,r.status FROM group_tasks t JOIN send_receipts r USING(client_send_id) WHERE t.client_send_id=?",[key],
+          |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap();
+        assert_eq!(row, (status.to_owned(), status.to_owned()));
+    }
+    db.execute("DELETE FROM sessions WHERE id='g'", []).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM group_tasks", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn paging_uses_projected_sequence_boundaries_and_tool_detail_scope() {
+    let root = Temp::new();
+    let db = root.db();
+    seed(&db);
+    let tools = json!([{"id":"read","runId":"run","name":"read_file","result":"x".repeat(2500)}]);
+    db.execute(
+        "UPDATE messages SET tool_calls=? WHERE seq=3",
+        [tools.to_string()],
+    )
+    .unwrap();
+    let tail = messages::query(&db, &json!({"pageSize":2,"compact":true}), "g", true).unwrap();
+    assert_eq!(tail["prevCursor"], 3);
+    assert!(tail["nextCursor"].is_null());
+    let m = &tail["messages"][0];
+    assert_eq!(m["visibility"], "private-to-author");
+    let call = &m["toolCalls"][0];
+    assert!(call["result"].is_null());
+    let mut request = json!({"memberId":"B","toolCallId":"read","detailRef":call["detailRef"]});
+    assert!(messages::detail(&db, &request, "g", true).is_err());
+    request["memberId"] = json!("A");
+    assert_eq!(
+        messages::detail(&db, &request, "g", true).unwrap(),
+        tools[0]
+    );
+    let earlier = messages::query(&db, &json!({"pageSize":2,"before":3}), "g", true).unwrap();
+    assert_eq!(earlier["nextCursor"], 1);
+    assert_eq!(earlier["messages"][0]["id"], "a");
+}
+
+#[test]
+fn provider_migration_preserves_identity_and_rejects_partial_updates() {
+    let root = Temp::new();
+    let path = root.0.join("config.json");
+    let mut initial = json!({"providers":{"old":{"api_key":"secret-value","base_url":"https://example.org/v1"}},"agent_types":{"general":{"model":"m","provider":"old"}},
+      "image_generation_default":{"provider":"old","model":"img"}});
+    config::write(&path, &initial).unwrap();
+    initial = config::read(&path).unwrap();
+    let id = initial["providers"]["old"]["provider_id"].clone();
+    assert!(id.is_string());
+    assert_eq!(initial["image_generation_default"]["provider_id"], id);
+    assert!(
+        !providers::public(&initial["providers"]["old"])
+            .to_string()
+            .contains("secret-value")
+    );
+    let before = fs::read(&path).unwrap();
+    let mut draft = initial.clone();
+    let err = providers::save(
+        &mut draft,
+        &json!({"providers":{"old":{"base_url":"relative"}}}),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, -32602);
+    assert_eq!(draft, initial);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    providers::save(&mut draft,&json!({"providers":{"new":{"base_url":"https://example.org/v1/","rename_from":"old","api_key":""}}})).unwrap();
+    assert_eq!(draft["providers"]["new"]["provider_id"], id);
+    assert_eq!(draft["providers"]["new"]["api_key"], "secret-value");
+    assert_eq!(draft["agent_types"]["general"]["provider"], "new");
+    assert!(providers::save(&mut draft, &json!({"providers":{}})).is_err());
+}
+
+#[test]
+fn member_edit_keeps_identity_checks_revision_and_clears_removed_owner() {
+    let dir = Temp::new();
+    let mut db = dir.db();
+    seed(&db);
+    let cfg = json!({"agent_types":{"m":{"model":"M","provider":"p","tools":["read_file"],"max_context_tokens":200}},
+         "providers":{"p":{"models":[{"id":"M","context_window":300}]}}});
+    let group = json!({"id":"g"});
+    let add = json!({"name":"甲","templateName":"m","overrides":{"toolsSubset":[]}});
+    let first =
+        members::modify(&mut db, &cfg, &group, "group.member.add", &add).unwrap()["member"].clone();
+    let member = field(&first, "id");
+    assert_eq!(first["effective"]["maxContextTokens"], 300);
+    assert_eq!(first["effective"]["tools"], json!([]));
+    assert!(members::modify(&mut db, &cfg, &group, "group.member.add", &add).is_err());
+    db.execute(
+        "UPDATE sessions SET owner_member_id=? WHERE id='g'",
+        [member],
+    )
+    .unwrap();
+    let edit = json!({"memberId":member,"name":"乙","expectedRevision":first["configRevision"]});
+    let second = members::modify(&mut db, &cfg, &group, "group.member.update", &edit).unwrap();
+    assert_eq!(second["member"]["id"], member);
+    assert_ne!(second["configRevision"], first["configRevision"]);
+    assert!(members::modify(&mut db, &cfg, &group, "group.member.update", &edit).is_err());
+    members::modify(&mut db, &cfg, &group, "group.member.remove", &edit).unwrap();
+    assert!(
+        db.query_row(
+            "SELECT owner_member_id IS NULL FROM sessions WHERE id='g'",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap()
+    );
+    let fresh = members::modify(
+        &mut db,
+        &cfg,
+        &group,
+        "group.member.add",
+        &json!({"name":"乙","templateName":"m"}),
+    )
+    .unwrap();
+    assert_ne!(fresh["member"]["id"], member);
+    let all = members::list(&db, &cfg, "g").unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    assert!(all[0]["removedAt"].is_number());
+}
+
+#[test]
+fn prompt_materials_freeze_at_revision_and_tools_cannot_select_another_member() {
+    let dir = Temp::new();
+    let mut db = dir.db();
+    seed(&db);
+    let cfg = json!({"agent_types":{"agent":{"model":"M","provider":"p","tools":["prompt_draft","prompt_lookup"],"max_context_tokens":100}},"providers":{"p":{}}});
+    let rpc = |db: &Connection, m: &str, p: &Value| prompts::rpc(db, m, p).unwrap();
+    let scene = rpc(&db, "scene.create", &json!({"name":"计划"}))["scene"]["id"].clone();
+    let role=rpc(&db,"prompt.save",&json!({"sceneId":scene,"name":"规划","summary":"概要","kind":"role","body":"v1","capabilities":["write_file"]}))["item"].clone();
+    let composition = json!({"sceneId":scene,"role":{"id":role["id"],"revision":1}});
+    let group = json!({"id":"g"});
+    let member=members::modify(&mut db,&cfg,&group,"group.member.add",
+        &json!({"name":"甲","templateName":"agent","promptComposition":composition,"privateNotes":"仅本人"})).unwrap()["member"]["id"].clone();
+    let update = json!({"sceneId":scene,"id":role["id"],"baseRevision":1,"body":"v2"});
+    assert_eq!(rpc(&db, "prompt.save", &update)["item"]["revision"], 2);
+    assert_eq!(
+        prompts::rpc(&db, "prompt.save", &update)
+            .unwrap_err()
+            .data
+            .unwrap()["reason"],
+        "conflict"
+    );
+    let publish = json!({"sceneId":scene,"id":role["id"],"revision":2});
+    let published = rpc(&db, "prompt.publish", &publish);
+    assert_eq!(rpc(&db, "prompt.publish", &publish), published);
+    assert_eq!(published["item"]["sceneId"], "shared");
+    let tool = |name: &str, p: &Value| prompts::tool(&db, &cfg, "g", member.as_str(), name, p);
+    let snapshot = tool("prompt_lookup", &json!({"action":"preview"})).unwrap();
+    assert_eq!(snapshot["rendered"], "v1\n\n仅本人");
+    assert_eq!(snapshot["missingCapabilities"], json!(["write_file"]));
+    assert!(
+        tool(
+            "prompt_lookup",
+            &json!({"action":"preview","memberId":"other"})
+        )
+        .is_err()
+    );
+    assert!(
+        tool(
+            "prompt_lookup",
+            &json!({"action":"read","id":published["item"]["id"],"revision":1})
+        )
+        .is_err()
+    );
+    assert!(tool("prompt_draft", &update).is_err());
+    let fragment = tool(
+        "prompt_draft",
+        &json!({"kind":"fragment","name":"片段","body":"正文","summary":"摘要"}),
+    )
+    .unwrap();
+    assert_eq!(fragment["sceneId"], scene);
+}
+
+#[test]
+fn rc2_invalid_typed_settings_cannot_partially_migrate_an_old_file() {
+    let dir = Temp::new();
+    let file = dir.0.join("config.json");
+    let original = json!({"providers":{"old":{"base_url":"https://example.org","api_key":"original"}},"agent_types":{"general":{"provider":"old","model":"m"}}});
+    for (pointer, value) in [
+        (
+            "/agent_types/general/image_generation_model",
+            json!({"provider":"old","model":"img","source":"bad"}),
+        ),
+        ("/agent_types/general/max_context_tokens", json!("NaN")),
+        ("/agent_types/general/standing_requirements", json!([null])),
+        ("/providers/old/credential_revision", json!("bad")),
+        (
+            "/image_generation_default",
+            json!({"provider":"old","model":" "}),
+        ),
+    ] {
+        let mut invalid = original.clone();
+        let (parent, key) = pointer.rsplit_once('/').unwrap();
+        invalid.pointer_mut(parent).unwrap()[key] = value;
+        let before = invalid.to_string();
+        fs::write(&file, &before).unwrap();
+        let error = config::read(&file).unwrap_err();
+        assert_eq!(error.code, -32603);
+        assert_eq!(fs::read_to_string(&file).unwrap(), before);
+    }
+}
+
+#[test]
+fn rc2_config_get_preserves_last_good_settings_and_projects_typed_fields() {
+    let root = Temp::new();
+    let core = super::super::fixture::core(&root.0);
+    let data = json!({
+        "providers":{"p":{"api_key":"do-not-share","base_url":"https://example.org","discovered_at":""},
+            "external":{"kind":"codex","command":"  "}},
+        "agent_types":{"general":{"provider":"p","model":"m","avatar_path":" ","input_modalities":["image","other"]},
+            "valid":{"provider":"p","model":"m","input_modalities":["text","image","image"]}},
+        "image_generation_default":{"provider":"p","model":" img ", "note":"do-not-share"},
+        "browser":{"screenshot":{"quality":200,"interval_ms":249,"max_width":0}}
+    });
+    config::write(&core.config, &data).unwrap();
+    let get = || config::handle(&core, "config.get", &json!({}));
+    let visible = get().unwrap();
+    assert_eq!(
+        visible["browser"]["screenshot"],
+        json!({"quality":60,"maxWidth":1280,"intervalMs":1000})
+    );
+    assert_eq!(
+        visible["agentTypes"]["general"]["input_modalities"],
+        json!(["text"])
+    );
+    assert_eq!(
+        visible["agentTypes"]["valid"]["input_modalities"],
+        json!(["text", "image"])
+    );
+    assert!(
+        visible["agentTypes"]["general"]
+            .get("avatar_path")
+            .is_none()
+    );
+    assert!(visible["providers"]["p"]["discoveredAt"].is_null());
+    assert!(visible["providers"]["external"]["command"].is_null());
+    assert_eq!(visible["image_generation_default"]["model"], "img");
+    assert!(!visible.to_string().contains("do-not-share"));
+    let id = visible["providers"]["p"]["provider_id"].clone();
+    assert_eq!(visible["image_generation_default"]["provider_id"], id);
+    fs::write(&core.config, b"{invalid").unwrap();
+    assert!(get().is_err());
+    fs::remove_file(&core.config).unwrap();
+    let missing = get().unwrap();
+    assert_eq!(missing["missing"], true);
+    assert_eq!(missing["providers"]["p"]["provider_id"], id);
+    assert!(!core.config.exists());
+}
+
+#[tokio::test]
+async fn rc2_mobile_save_rechecks_current_command_and_preserves_the_file_on_denial() {
+    let root = Temp::new();
+    let core = super::super::fixture::core(&root.0);
+    let config = |command: &str| json!({"providers":{"p":{"kind":"codex","command":command}},"agent_types":{}});
+    let permitted = config("legacy-unchanged");
+    config::write(&core.config, &permitted).unwrap();
+    let result = save_mobile_config(&core, &permitted).await.unwrap();
+    assert_eq!(
+        result["config"]["providers"]["p"]["command"],
+        "legacy-unchanged"
+    );
+    config::write(&core.config, &config("desktop-updated")).unwrap();
+    let before = fs::read(&core.config).unwrap();
+    assert_eq!(
+        save_mobile_config(&core, &permitted)
+            .await
+            .unwrap_err()
+            .code,
+        -32602
+    );
+    assert_eq!(fs::read(&core.config).unwrap(), before);
+    let command = config("codex");
+    let saved = save_mobile_config(&core, &command).await.unwrap();
+    assert_eq!(saved["config"]["providers"]["p"]["command"], "codex");
+    fs::remove_file(&core.config).unwrap();
+    assert_eq!(
+        load_config(&core).unwrap()["providers"]["p"]["command"],
+        "codex"
+    );
+}
+
+#[test]
+fn rc2_compact_events_keep_only_numeric_command_markers() {
+    let body = format!(
+        "{}[exit code: private data] [exit code: -1] [TIMED OUT AFTER 30MS]",
+        "甲".repeat(1050)
+    );
+    let event = compact(
+        &json!({"sessionId":"x","type":"tool.result","data":{"id":"one","toolName":"run_command","result":body}}),
+    );
+    let data = &event["data"];
+    assert!(data.get("result").is_none());
+    assert_eq!(
+        data["resultPreview"],
+        format!("{}\n[TIMED OUT AFTER 30MS]", "甲".repeat(160))
+    );
+    let event = compact(
+        &json!({"sessionId":"x","type":"tool.result","data":{"id":"two","name":"command","result":format!("{}[Exit Code: -9]","x".repeat(1050))}}),
+    );
+    assert!(field(&event["data"], "resultPreview").ends_with("\n[Exit Code: -9]"));
+}

@@ -1,0 +1,12 @@
+AliasAgent CLI @version@
+aliasagent [--profile daily|dev|test] [--port N] [--config PATH] methods [NAME]
+aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--empty]
+aliasagent [环境选项] mobile status|enable|apply|disable|pair|revoke [--empty]
+aliasagent [环境选项] task status --group G --send-id K
+aliasagent [环境选项] task wait --group G --send-id K [--timeout 秒]
+
+methods 列举方法或显示指定方法的说明，无需连接核心。
+call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。
+mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标准输入读取 JSON。
+先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
+退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足。任务结果写 stdout，诊断写 stderr。

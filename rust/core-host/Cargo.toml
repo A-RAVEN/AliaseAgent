@@ -3,6 +3,9 @@ name = "aliasagent-core"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+mobile-fixture = []
+
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "query"] }
 base64 = "0.22"
@@ -13,10 +16,17 @@ percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+sha1 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.29"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "stream"] }
+rand = "0.9"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security"] }

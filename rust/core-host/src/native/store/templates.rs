@@ -1,0 +1,431 @@
+use super::*;
+use std::sync::LazyLock;
+
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+const DEFAULTS: [&str; 11] = [
+    "read_file",
+    "write_file",
+    "edit_file",
+    "list_dir",
+    "get_current_time",
+    "glob_file",
+    "grep_file",
+    "read_image",
+    "run_command",
+    "read_spill",
+    "spawn_subagent",
+];
+pub(super) const LOCAL: &str = "@local/codex";
+
+static CATALOG: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../tool_definitions.json"))
+        .expect("invalid bundled tool definitions")
+});
+pub(super) fn tools() -> Vec<String> {
+    let mut list: Vec<_> = CATALOG.as_object().unwrap().keys().cloned().collect();
+    list.sort();
+    list
+}
+
+fn checked_tools(value: &Value) -> Result<Vec<String>, RpcError> {
+    let tools = strings(value, "tools")?;
+    for t in &tools {
+        if CATALOG.get(t).is_none() {
+            return Err(invalid(format!("未知工具：{t}")));
+        }
+    }
+    Ok(tools)
+}
+
+pub(super) fn overrides(p: &Value, t: &Value, codex: bool) -> Result<Option<Value>, RpcError> {
+    if p.is_null() {
+        return Ok(None);
+    }
+    let raw = p
+        .as_object()
+        .ok_or_else(|| invalid("overrides 必须是对象"))?;
+    for key in raw.keys() {
+        if matches!(
+            key.as_str(),
+            "model"
+                | "provider"
+                | "maxContextTokens"
+                | "max_context_tokens"
+                | "systemPrompt"
+                | "system_prompt"
+                | "inputModalities"
+                | "input_modalities"
+                | "compactionThresholdPercent"
+                | "compaction_threshold_percent"
+        ) {
+            return Err(invalid(format!("覆盖层不开放替换字段 {key}")));
+        }
+    }
+    let mut out = json!({});
+    if !p["toolsSubset"].is_null() {
+        let tools = checked_tools(&p["toolsSubset"])?;
+        for (i, tool) in tools.iter().enumerate() {
+            if tools[..i].contains(tool)
+                || !t["tools"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|n| n == tool))
+            {
+                return Err(invalid(format!("覆盖层工具 {tool} 重复或不在模板内")));
+            }
+        }
+        out["toolsSubset"] = json!(tools);
+    }
+    if let Some(append) = optional(p, "systemPromptAppend")? {
+        out["systemPromptAppend"] = json!(append);
+    }
+    if let Some(effort) = optional(p, "thinkingEffort")? {
+        if !codex && !effort.is_empty() && !EFFORTS.contains(&effort) {
+            return Err(invalid("thinkingEffort 不是合法档位"));
+        }
+        out["thinkingEffort"] = json!(effort);
+    }
+    Ok((out != json!({})).then_some(out))
+}
+
+pub(super) fn external(cfg: &Value, t: &Value) -> bool {
+    let name = field(t, "provider");
+    let p = &cfg["providers"][name];
+    p["kind"] == "codex" || (name == LOCAL && p.is_null())
+}
+
+pub(super) fn effective_tools(t: &Value, o: &Value) -> Vec<Value> {
+    t["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|tool| o["toolsSubset"].as_array().is_none_or(|a| a.contains(tool)))
+        .cloned()
+        .collect()
+}
+
+pub(super) fn effective(cfg: &Value, t: &Value, o: &Value) -> RpcResult {
+    let provider = field(t, "provider");
+    let p = &cfg["providers"][provider];
+    let explicit = o["thinkingEffort"]
+        .as_str()
+        .or_else(|| t["thinking_effort"].as_str());
+    if external(cfg, t) {
+        return Ok(
+            json!({"providerKind":"codex","model":t["model"],"thinkingEffort":explicit.filter(|e|!e.is_empty())}),
+        );
+    }
+    if p.is_null() || !field(p, "kind").is_empty() {
+        return Err(invalid(format!("provider {provider} 不存在或类型不受支持")));
+    }
+    let entry = p["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["id"] == t["model"])
+        .unwrap_or(&Value::Null);
+    let window = entry["context_window"]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .or_else(|| t["max_context_tokens"].as_i64().filter(|n| *n > 0))
+        .ok_or_else(|| invalid("上下文窗口未知，请配置 max_context_tokens 或探测模型目录"))?;
+    let levels: Vec<_> = EFFORTS
+        .into_iter()
+        .filter(|effort| {
+            entry["supported_reasoning_levels"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|e| e["effort"] == *effort))
+        })
+        .collect();
+    let effort = explicit
+        .or_else(|| levels.get(levels.len().saturating_sub(1) / 2).copied())
+        .filter(|e| EFFORTS.contains(e))
+        .unwrap_or("");
+    let system = [field(t, "system_prompt"), field(o, "systemPromptAppend")]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(
+        json!({"model":t["model"],"maxContextTokens":window,"systemPrompt":system,"tools":effective_tools(t,o),
+        "thinkingMode":if effort.is_empty(){"disabled"}else{"adaptive"},"thinkingEffort":effort}),
+    )
+}
+
+pub(super) fn public(name: &str, t: &Value) -> Value {
+    let mut out = json!({
+        "name":name,"provider":t["provider"],"model":t["model"],"system_prompt":field(t,"system_prompt"),
+        "tools":[],"input_modalities":["text"],"compaction_threshold_percent":25,
+        "compaction_wait_threshold_percent":75,"command_timeout_ms":120000,"command_max_timeout_ms":600000,
+    });
+    for key in [
+        "tools",
+        "input_modalities",
+        "tools_explicit",
+        "max_context_tokens",
+        "thinking_effort",
+        "standing_requirements",
+        "prompt_composition",
+        "image_generation_model",
+        "avatar_path",
+    ] {
+        if !t[key].is_null() {
+            out[key] = t[key].clone();
+        }
+    }
+    for k in [
+        "compaction_threshold_percent",
+        "compaction_wait_threshold_percent",
+        "command_timeout_ms",
+        "command_max_timeout_ms",
+    ] {
+        if let Some(n) = t[k]
+            .as_i64()
+            .filter(|n| *n > 0 && (k.starts_with("command_") || *n <= 100))
+        {
+            out[k] = json!(n);
+        }
+    }
+    out
+}
+
+fn listed(name: &str, t: &Value) -> Value {
+    let mut row = public(name, t);
+    if !t["prompt_composition"].is_null() {
+        row["promptComposition"] = t["prompt_composition"].clone();
+    }
+    row
+}
+
+fn execution_target(name: &str, kind: &str, models: &Value) -> Value {
+    let tools = DEFAULTS
+        .into_iter()
+        .filter(|tool| {
+            kind == "gateway"
+                || !matches!(
+                    *tool,
+                    "read_file"
+                        | "list_dir"
+                        | "glob_file"
+                        | "grep_file"
+                        | "write_file"
+                        | "edit_file"
+                        | "run_command"
+                )
+        })
+        .collect::<Vec<_>>();
+    json!({"provider":name,"kind":kind,"models":models,"modelRequired":kind!="localCodex","recommendedTools":tools})
+}
+
+pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
+    let mut out: Value = serde_json::from_str(include_str!("template_fields.json"))?;
+    let types = cfg["agent_types"].as_object().unwrap();
+    let providers = cfg["providers"].as_object().unwrap();
+    let mut targets = vec![];
+    for (name, spec) in providers {
+        let kind = match field(spec, "kind") {
+            "" => "gateway",
+            "codex" => "codex",
+            _ => continue,
+        };
+        targets.push(execution_target(
+            name,
+            kind,
+            &providers::public(spec)["models"],
+        ));
+    }
+    if p["includeLocalCodex"] == true && !providers.contains_key(LOCAL) {
+        let available = providers::codex_path().is_some();
+        if available || types.values().any(|t| t["provider"] == LOCAL) {
+            out["localCodex"] = json!(LOCAL);
+        }
+        if available {
+            targets.push(execution_target(LOCAL, "localCodex", &json!([])));
+        }
+    }
+    out["executionTargets"] = json!(targets);
+    out["templates"] = json!(types.iter().map(|(n, t)| listed(n, t)).collect::<Vec<_>>());
+    out["providers"] = json!(providers.keys().collect::<Vec<_>>());
+    out["tools"] = json!(tools());
+    out["defaultTools"] = json!(DEFAULTS);
+    out["thinkingEfforts"] = json!(EFFORTS);
+    out["allowedModalities"] = json!(["text", "image"]);
+    out["effectiveNote"] =
+        json!("只有推理强度从下一条消息起对运行中对话生效，其余字段对新会话生效。");
+    Ok(out)
+}
+
+pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> RpcResult {
+    let types = &cfg["agent_types"];
+    if method == "template.delete" {
+        let name = text(p, "templateName")?;
+        if name == "general" {
+            return Err(invalid("general 模板不可删"));
+        }
+        sessions::template(cfg, name)?;
+        let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
+        let refs:String=db.query_row("SELECT coalesce(group_concat(title||'（'||id||'）','、'),'') FROM sessions WHERE parent_session_id IS NULL AND agent_type=?",[name],|r|r.get(0))?;
+        if !refs.is_empty() {
+            return Err(invalid(format!("模板 {name} 被 {refs} 引用，不能删除")));
+        }
+        cfg["agent_types"].as_object_mut().unwrap().remove(name);
+        return Ok(json!({"templateName":name,"deleted":true}));
+    }
+    if p.get("kind").is_some() {
+        return Err(invalid("template.save 不接受模板级 kind"));
+    }
+    let name = text(p, "name")?.trim();
+    let original = optional(p, "originalName")?.map(str::trim);
+    let created = method == "template.derive" || (method == "template.save" && original.is_none());
+    if method == "template.save" && original.is_some_and(|s| s != name) {
+        return Err(invalid("模板名创建后不可修改"));
+    }
+    if created && types.get(name).is_some() {
+        return Err(invalid(format!("模板 {name} 已存在")));
+    }
+    let source = match method {
+        "template.derive" => sessions::template(cfg, text(p, "source")?.trim())?,
+        _ if !created => sessions::template(cfg, name)?,
+        _ => &Value::Null,
+    };
+    let base = if source.is_null() {
+        &types["general"]
+    } else {
+        source
+    };
+    let mut draft = p.clone();
+    if method != "template.save" {
+        let allowed: Value = serde_json::from_str(include_str!("template_fields.json"))?;
+        let changes = p["changes"]
+            .as_object()
+            .ok_or_else(|| invalid("changes 必须是 JSON 对象"))?;
+        draft = json!({"provider":source["provider"],"model":source["model"],"thinkingEffort":source["thinking_effort"],
+            "systemPrompt":source["system_prompt"],"tools":source["tools"],"maxContextTokens":source["max_context_tokens"]});
+        for (key, value) in changes {
+            if allowed["fields"].get(key).is_none() {
+                return Err(invalid(format!("changes.{key} 不是可编辑的模板字段")));
+            }
+            if !value.is_null()
+                || matches!(key.as_str(), "imageGenerationModel" | "promptComposition")
+            {
+                draft[key] = value.clone();
+            }
+        }
+    }
+    let provider = text(&draft, "provider")?.trim();
+    let model = optional(&draft, "model")?.unwrap_or("").trim();
+    let provider_cfg = &cfg["providers"][provider];
+    let local = provider == LOCAL && provider_cfg.is_null();
+    if !local && (provider_cfg.is_null() || !matches!(field(provider_cfg, "kind"), "" | "codex")) {
+        return Err(invalid(format!("provider {provider} 未定义或类型不受支持")));
+    }
+    let codex = local || provider_cfg["kind"] == "codex";
+    if !local && model.is_empty() {
+        return Err(invalid("模型不能为空"));
+    }
+    let effort = optional(&draft, "thinkingEffort")?.unwrap_or("").trim();
+    if !codex && !effort.is_empty() && !EFFORTS.contains(&effort) {
+        return Err(invalid("推理强度不合法"));
+    }
+    let tools = if draft["tools"].is_null() {
+        vec![]
+    } else {
+        checked_tools(&draft["tools"])?
+    };
+    let mut t = json!({"provider":provider,"model":model,"system_prompt":optional(&draft,"systemPrompt")?.unwrap_or(""),"tools":tools});
+    if name == "general"
+        && tools.len() == 2
+        && tools.iter().any(|t| t == "read_file")
+        && tools.iter().any(|t| t == "list_dir")
+    {
+        t["tools_explicit"] = json!(true);
+    }
+    if !effort.is_empty() {
+        t["thinking_effort"] = json!(effort);
+    }
+    let w = &draft["maxContextTokens"];
+    let window = match w {
+        Value::Null => None,
+        Value::String(s) if s.trim().is_empty() => None,
+        Value::String(s) => Some(s.trim().parse::<i64>().unwrap_or(0)),
+        _ if w.is_i64() => w.as_i64(),
+        _ => return Err(invalid("maxContextTokens 必须是整数或字符串")),
+    };
+    if let Some(n) = window {
+        if n > 0 {
+            t["max_context_tokens"] = json!(n);
+        } else if !codex {
+            return Err(invalid("上下文窗口必须是正整数"));
+        }
+    }
+    let base = public(name, base);
+    for key in [
+        "standing_requirements",
+        "command_timeout_ms",
+        "command_max_timeout_ms",
+    ] {
+        if !base[key].is_null() {
+            t[key] = base[key].clone();
+        }
+    }
+    for (key, column) in [
+        ("compactionThresholdPercent", "compaction_threshold_percent"),
+        (
+            "compactionWaitThresholdPercent",
+            "compaction_wait_threshold_percent",
+        ),
+    ] {
+        t[column] = base[column].clone();
+        if !draft[key].is_null() {
+            let n = draft[key]
+                .as_i64()
+                .ok_or_else(|| invalid(format!("{key} 必须是整数")))?;
+            if (1..=100).contains(&n) {
+                t[column] = json!(n);
+            } else if !codex {
+                return Err(invalid(format!("{key} 必须是 1 到 100 的整数")));
+            }
+        }
+    }
+    if draft["inputModalities"].is_null() {
+        t["input_modalities"] = base["input_modalities"].clone();
+    } else {
+        let mut modes = vec![];
+        for m in strings(&draft["inputModalities"], "inputModalities")? {
+            if !matches!(m.as_str(), "image" | "text") {
+                return Err(invalid(format!("输入模态不支持 {m}")));
+            }
+            if !modes.contains(&m) {
+                modes.push(m);
+            }
+        }
+        if modes.is_empty() {
+            modes.push("text".into());
+        }
+        t["input_modalities"] = json!(modes);
+    }
+    if let Some(avatar) = optional(&draft, "avatarPath")? {
+        if !avatar.trim().is_empty() {
+            t["avatar_path"] = json!(config::avatar(core, avatar.trim())?);
+        }
+    } else if !source["avatar_path"].is_null() {
+        t["avatar_path"] = source["avatar_path"].clone();
+    }
+    let image = match draft.get("imageGenerationModel") {
+        Some(v) => config::target(cfg, v)?,
+        None => source["image_generation_model"].clone(),
+    };
+    if !image.is_null() {
+        t["image_generation_model"] = image;
+    }
+    let composition = draft
+        .get("promptComposition")
+        .unwrap_or(&source["prompt_composition"]);
+    if !composition.is_null() {
+        let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
+        prompts::resolve(&db, composition)?;
+        t["prompt_composition"] = composition.clone();
+    }
+    let result = json!({"template":listed(name,&t),"created":created});
+    cfg["agent_types"][name] = t;
+    Ok(result)
+}

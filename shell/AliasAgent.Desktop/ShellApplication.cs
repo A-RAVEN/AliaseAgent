@@ -259,7 +259,7 @@ internal sealed class ShellApplication : ApplicationContext
         _state.Transition(ShellEvent.StartCoreRequested);
         RefreshTrayMenu();
 
-        // ⑤ 起核心子进程（带 VM service：假死时才有第 3 级证据；配置可关）。
+        // ⑤ 按经过校验的发布清单启动核心。只有旧版 Dart 会使用 VM service。
         var shutdownSender = new WebSocketCoreShutdownSender(Log, launchId);
         var launcher = new CoreLauncher(
             command,
@@ -523,7 +523,8 @@ internal sealed class ShellApplication : ApplicationContext
                     $"port={outage.Port} {outage.Observation.Describe()}");
                 try
                 {
-                    connectionIncidentPath = recorder.WriteConnectionOutage(outage, _launcher?.Process?.Id ?? -1);
+                    connectionIncidentPath = recorder.WriteConnectionOutage(outage, _launcher?.Process?.Id ?? -1,
+                        _launcher?.NativeEvidenceTarget());
                     Log($"[shell] 本地核心连接现场：{connectionIncidentPath}");
                 }
                 catch (Exception e)
@@ -588,14 +589,16 @@ internal sealed class ShellApplication : ApplicationContext
     {
         var observation = LastStallObservationForTests;
         var watchdog = _watchdog;
-        // 证据要抓的是**核心 VM 进程**，不是 `cmd.exe` 包装进程（本机 dart 是 dart.bat）：
-        // 以核心自己写的心跳/URI 文件里的 pid 为准（见 CorePidProbe）。
-        var (pid, pidSource) = CorePidProbe.Resolve(_healthPaths, _launcher?.Process?.Id ?? -1, Log);
+        // 原生进程按本次作业与路径定位。旧版按心跳/URI 区分 Dart VM 与启动脚本。
+        var native = _launcher?.NativeEvidenceTarget();
+        var (pid, pidSource) = native ?? CorePidProbe.Resolve(_healthPaths, _launcher?.Process?.Id ?? -1, Log);
         Log($"[shell] 假死证据的目标进程：pid={pid}（来源 {pidSource}）");
         return new IncidentContext
         {
             Category = CoreHealthText.CategoryStalled,
             CorePid = pid,
+            LauncherPid = _launcher?.Process?.Id,
+            NativePidSource = native?.Source,
             CorePort = _port,
             ConsecutivePingFailures = observation?.ConsecutivePingFailures ??
                                       watchdog?.ConsecutivePingFailures ?? 0,

@@ -1,0 +1,1108 @@
+use super::*;
+use crate::gateway::{Gateway, GatewayEvent, GatewayRequest};
+use std::collections::HashSet;
+use std::path::Path;
+
+pub(super) mod projection;
+pub(super) use projection::{history, render_row, validate_attachment};
+
+#[derive(Clone)]
+pub(super) struct Config {
+    pub template_name: String,
+    pub template: Value,
+    pub provider: Value,
+    pub model: String,
+    pub images: bool,
+    pub workspace: PathBuf,
+    pub system: String,
+    pub thinking: String,
+    pub effort: String,
+    pub window: i64,
+    pub names: Vec<String>,
+    pub members: Vec<group::Member>,
+    pub child: bool,
+    pub parallel_max: usize,
+}
+
+fn thinking(explicit: Option<&str>, catalog: &Value) -> (String, String) {
+    const ALLOWED: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+    let levels: Vec<_> = ALLOWED
+        .into_iter()
+        .filter(|level| {
+            catalog["supported_reasoning_levels"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|v| v["effort"] == *level))
+        })
+        .collect();
+    let effort = explicit.or_else(|| levels.get(levels.len().saturating_sub(1) / 2).copied());
+    if let Some(effort) = effort.filter(|s| ALLOWED.contains(s)) {
+        ("adaptive".into(), effort.into())
+    } else {
+        ("disabled".into(), String::new())
+    }
+}
+
+impl Config {
+    pub fn load(core: &Core, sid: &str, member: Option<&str>) -> Result<Self, RpcError> {
+        let (template_name, workspace, overrides, snap, common, members, child) = {
+            let conn = db(core)?;
+            if is_group(&conn, sid)? != member.is_some() {
+                return Err(invalid("会话身份不匹配"));
+            }
+            let (mut name,workspace,mut overrides,child):(String,Option<String>,Option<String>,bool)=conn.query_row(
+                "SELECT agent_type,workspace,overrides_json,parent_session_id IS NOT NULL FROM sessions WHERE id=?1",[sid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+            let mut members = vec![];
+            if let Some(member) = member {
+                (name,overrides)=conn.query_row("SELECT template_name,overrides_json FROM group_members WHERE id=?1 AND group_session_id=?2 AND removed_at IS NULL",
+                    params![member,sid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||invalid("成员不属于此群"))?;
+                members = group::roster(&conn, sid)?;
+            }
+            let snapshot=conn.query_row("SELECT snapshot_json FROM prompt_snapshots WHERE session_id=?1 AND recipient_key=?2",
+                params![sid,member.unwrap_or("")],|r|r.get::<_,String>(0)).optional()?;
+            let common = conn
+                .query_row(
+                    "SELECT body FROM prompt_common_notes WHERE session_id=?1",
+                    [sid],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?;
+            (
+                name,
+                workspace,
+                parse(overrides),
+                parse(snapshot),
+                common,
+                members,
+                child,
+            )
+        };
+        let workspace = match workspace.filter(|s| !s.is_empty()) {
+            Some(path) => PathBuf::from(path),
+            None if core.profile == "daily" => PathBuf::from(
+                std::env::var_os("USERPROFILE").ok_or_else(|| invalid("USERPROFILE 不可用"))?,
+            ),
+            None => {
+                let path = core.root.join("workspace");
+                std::fs::create_dir_all(&path)?;
+                path
+            }
+        };
+        if !workspace.is_absolute() || !workspace.is_dir() {
+            return Err(invalid(format!("工作路径不可用：{}", workspace.display())));
+        }
+        let global = store::load_config(core)?;
+        let template = global["agent_types"]
+            .get(&template_name)
+            .cloned()
+            .ok_or_else(|| invalid(format!("模板 {template_name} 不存在")))?;
+        let target = required(&template, "provider")?;
+        let provider = if target == "@local/codex" {
+            json!({"kind":"codex"})
+        } else {
+            global["providers"]
+                .get(target)
+                .cloned()
+                .ok_or_else(|| invalid(format!("Provider {target} 不存在")))?
+        };
+        let model = template["model"].as_str().unwrap_or("").to_owned();
+        if provider["kind"]
+            .as_str()
+            .is_some_and(|kind| !matches!(kind, "" | "codex"))
+        {
+            return Err(invalid(format!("Provider {target} 类型不受支持")));
+        }
+        if model.is_empty() && provider["kind"] != "codex" {
+            return Err(invalid("缺少模型名称"));
+        }
+        let catalog = provider["models"]
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["id"] == model))
+            .unwrap_or(&Value::Null);
+        let window = catalog["context_window"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .or_else(|| template["max_context_tokens"].as_i64())
+            .unwrap_or_default();
+        if window <= 0 && provider["kind"] != "codex" {
+            return Err(invalid(format!(
+                "模板 {template_name} 的上下文窗口无法确定"
+            )));
+        }
+        let explicit = overrides["thinkingEffort"]
+            .as_str()
+            .or(template["thinking_effort"].as_str());
+        let (thinking, effort) = if provider["kind"] == "codex" {
+            ("disabled".into(), explicit.unwrap_or_default().into())
+        } else {
+            thinking(explicit, catalog)
+        };
+        let images = provider["kind"] != "codex"
+            && template["input_modalities"].as_array().is_some_and(|a| {
+                a.iter().all(|v| v == "text" || v == "image") && a.iter().any(|v| v == "image")
+            });
+        let subset = overrides["toolsSubset"].as_array();
+        let mut names: Vec<String> = template["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|n| {
+                subset.is_none_or(|s| s.iter().any(|v| v == *n))
+                    && (!child || *n != "spawn_subagent")
+                    && !matches!(*n, "group_react" | "group_route")
+            })
+            .map(str::to_owned)
+            .collect();
+        if !names.iter().any(|n| n == "load_skill") {
+            names.push("load_skill".into())
+        }
+        let mut sections = vec![];
+        if member.is_some() && snap["segments"].is_array() {
+            for segment in snap["segments"].as_array().unwrap() {
+                if !matches!(
+                    segment["source"].as_str(),
+                    Some("common_notes" | "append" | "private_notes")
+                ) {
+                    sections.push(segment["text"].as_str().unwrap_or("").to_owned());
+                }
+            }
+        } else {
+            sections.push(
+                snap["rendered"]
+                    .as_str()
+                    .or(template["system_prompt"].as_str())
+                    .unwrap_or("")
+                    .into(),
+            );
+        }
+        if let Some(id) = member {
+            if let Some(common) = common {
+                sections.push(common)
+            }
+            for segment in snap["segments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| s["source"] == "private_notes")
+            {
+                sections.push(segment["text"].as_str().unwrap_or("").into());
+            }
+            let name = members
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| m.name.as_str())
+                .unwrap_or(id);
+            let roster = members
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>()
+                .join("、");
+            sections.push(format!("你是群聊成员「{name}」。本群成员名单：{roster}。\n其他成员的发言以「成员名 说：」开头。只代表自己发言，明确任务的分工、进度和证据。"));
+        }
+        if (member.is_some() || snap.is_null())
+            && let Some(append) = overrides["systemPromptAppend"].as_str()
+        {
+            sections.push(append.into())
+        }
+        if child {
+            sections.push("你是一次性子 Agent。完成交付的任务，仅把最终结论回传给父 Agent。".into())
+        }
+        sections.push(format!("当前工作目录：{}", workspace.display()));
+        for line in template["standing_requirements"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            sections.push(line.into())
+        }
+        let system = sections
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<String>>()
+            .join("\n\n");
+        Ok(Self {
+            template_name,
+            template,
+            provider,
+            model,
+            images,
+            workspace,
+            system,
+            thinking,
+            effort,
+            window,
+            names,
+            members,
+            child,
+            parallel_max: global["tool"]["parallel_max"].as_u64().unwrap_or(0) as usize,
+        })
+    }
+    pub fn surface(&self, turn: &Turn) -> (String, Value) {
+        let mut system = self.system.clone();
+        let mut definitions = tools::definitions(&self.names);
+        if turn.mode() != "ordinary" {
+            let owner = turn.mode() == "owner";
+            let name = if owner { "group_route" } else { "group_react" };
+            let mut schema = json!({"type":"object","properties":{"pass":{"type":"boolean"},"message":{"type":"string"},
+                "attachment_ids":{"type":"array","items":{"type":"string"}}},"required":["pass","message"]});
+            let mut instructions = "本轮可先调用普通工具。结束本轮时必须恰好调用一次 ".to_owned()
+                + name
+                + "。pass=true 表示沉默，pass=false 时 message 是唯一公开发言。普通正文不会公开。";
+            if owner {
+                schema["properties"]["members"] = json!({"type":"array","items":{"type":"string"}});
+                schema["required"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("members"));
+                instructions.push_str("你是本群主持人。根据当前任务和最新进度用 members 按顺序安排下一波成员，填写成员显示名。无人需要接话时给空数组，不要安排自己。");
+            } else if turn.lease["forced"] == true {
+                instructions.push_str("本轮你被点名，请用 pass=false 交付实质回应。");
+            } else {
+                instructions.push_str("没有新的必要信息时请沉默。");
+            }
+            system.push_str("\n\n");
+            system.push_str(&instructions);
+            if let Some(items) = definitions.as_array_mut() {
+                items.push(json!({"name":name,"description":instructions,"input_schema":schema}))
+            }
+        }
+        (system, definitions)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Attempt {
+    pub messages: Vec<Value>,
+    pub exhausted: bool,
+}
+impl Attempt {
+    pub fn new(resume: Option<Vec<Value>>) -> Self {
+        Self {
+            messages: resume.unwrap_or_default(),
+            exhausted: false,
+        }
+    }
+}
+
+pub(super) struct Output {
+    pub reply: Reply,
+    calls: Vec<Value>,
+    pub reason: String,
+}
+
+pub(super) async fn request(
+    turn: &Turn,
+    cfg: &Config,
+    system: &str,
+    messages: &[Value],
+    definitions: &Value,
+    summary: bool,
+) -> Result<Output, RpcError> {
+    turn.check()?;
+    let mut stop = turn.stop.clone();
+    let path = turn.core.program.join("native/sidecar.dll");
+    let gateway = Gateway::open(&path)
+        .map_err(|err| failed(format!("model gateway {}: {err}", path.display())))?;
+    let mut stream = gateway.start(GatewayRequest {
+        api_key: cfg.provider["api_key"].as_str().unwrap_or_default().into(),
+        base_url: cfg.provider["base_url"].as_str().map(str::to_owned),
+        model: cfg.model.clone(),
+        system_prompt: Some(system.to_string()),
+        messages_json: serde_json::to_string(messages)?,
+        tools_json: Some(definitions.to_string()),
+        thinking_mode: Some(if summary {
+            "summary".into()
+        } else {
+            cfg.thinking.clone()
+        }),
+        thinking_effort: Some(if summary {
+            String::new()
+        } else {
+            cfg.effort.clone()
+        }),
+    })?;
+    let mut response = Response::default();
+    let result = loop {
+        let ev = tokio::select! {biased;
+            _=stop.changed()=>{stream.cancel();break Err(failed("cancelled"))}
+            ev=stream.next()=>ev
+        };
+        let Some(ev) = ev else {
+            break Err(failed("gateway_missing_terminal"));
+        };
+        match response.ingest(turn, definitions, summary, ev) {
+            Ok(Some(output)) => break Ok(output),
+            Err(err) => break Err(err),
+            Ok(None) => {}
+        }
+    };
+    if result.is_err() && !summary && turn.member().is_none() {
+        // Announced positions precede execution. A failed request must not
+        // leave those cards running or insert a partial response into history.
+        settle_unstarted(turn, &mut response.calls)?;
+    }
+    result
+}
+
+fn settle_unstarted(turn: &Turn, calls: &mut [Value]) -> Result<Vec<Value>, RpcError> {
+    let reason = if turn.cancelled() {
+        "cancelled"
+    } else {
+        "模型响应中断，工具未执行"
+    };
+    calls
+        .iter_mut()
+        .map(|call| {
+            call["toolName"] = call["name"].clone();
+            deliver(turn, call.take(), Err(failed(reason)))
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Response {
+    reply: Reply,
+    parts: display::Parts,
+    calls: Vec<Value>,
+    thinking: Vec<Value>,
+    ids: HashSet<String>,
+}
+
+impl Response {
+    fn ingest(
+        &mut self,
+        turn: &Turn,
+        definitions: &Value,
+        summary: bool,
+        ev: GatewayEvent,
+    ) -> Result<Option<Output>, RpcError> {
+        let Self {
+            reply,
+            parts,
+            calls,
+            thinking,
+            ids,
+        } = self;
+        match ev {
+            GatewayEvent::Chunk { text } => {
+                if !summary {
+                    parts.chunk(turn, "request", &text)
+                }
+                reply.text.push_str(&text);
+            }
+            GatewayEvent::Thinking { json } if !summary => {
+                let mut block: Value = serde_json::from_str(&json)?;
+                let index = block["index"].as_u64().unwrap_or(0) as usize;
+                match block["type"].as_str() {
+                    Some("thinking_delta") => parts.thinking(
+                        turn,
+                        &index.to_string(),
+                        index,
+                        block["delta"].as_str().unwrap_or_default(),
+                        &Value::Null,
+                        true,
+                    ),
+                    Some("thinking") => {
+                        parts.thinking(
+                            turn,
+                            &index.to_string(),
+                            index,
+                            block["thinking"].as_str().unwrap_or_default(),
+                            &block["signature"],
+                            false,
+                        );
+                        block.as_object_mut().unwrap().remove("index");
+                        thinking.push(block);
+                    }
+                    _ => {}
+                }
+            }
+            GatewayEvent::Thinking { .. } => {}
+            GatewayEvent::ToolCall { json } => {
+                let call: Value = serde_json::from_str(&json)?;
+                let id = required(&call, "id")?;
+                let name = required(&call, "name")?;
+                if id.len() > 256
+                    || calls.len() >= 1024
+                    || !ids.insert(id.to_owned())
+                    || !call["input"].is_object()
+                    || !definitions
+                        .as_array()
+                        .is_some_and(|defs| defs.iter().any(|d| d["name"] == name))
+                {
+                    return Err(failed(format!("无效或未授权的工具调用 {name}")));
+                }
+                if !summary && turn.member().is_none() {
+                    ledger::record_tool(turn, &call, "executing")?;
+                }
+                calls.push(call);
+            }
+            GatewayEvent::Done {
+                code,
+                error,
+                stop_reason,
+                input_tokens,
+                output_tokens,
+                ..
+            } => {
+                if code != 0 {
+                    return Err(failed(format!(
+                        "gateway code={code} stop={stop_reason}: {error}"
+                    )));
+                }
+                reply.input = i64::from(input_tokens);
+                reply.output = i64::from(output_tokens);
+                reply.parts = std::mem::take(parts).finish();
+                if !thinking.is_empty() {
+                    reply.thinking = Value::Array(std::mem::take(thinking))
+                }
+                return Ok(Some(Output {
+                    reply: std::mem::take(reply),
+                    calls: std::mem::take(calls),
+                    reason: stop_reason,
+                }));
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn normalized(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+pub(super) fn control(
+    call: &Value,
+    owner: bool,
+    members: &[group::Member],
+    self_id: &str,
+    turn: &Turn,
+) -> Result<Reply, String> {
+    let input = &call["input"];
+    let pass = input["pass"].as_bool().ok_or("pass 必须是布尔值")?;
+    let text = match input["message"].as_str() {
+        Some(v) => v.to_owned(),
+        None if pass && !owner => String::new(),
+        _ => return Err("message 必须是字符串".into()),
+    };
+    let mut routes = vec![];
+    if owner {
+        for entry in input["members"]
+            .as_array()
+            .ok_or("members 必须为成员显示名数组")?
+        {
+            let key = normalized(entry.as_str().ok_or("成员名必须是字符串")?);
+            let m = members
+                .iter()
+                .find(|m| normalized(&m.name) == key && !key.is_empty())
+                .ok_or_else(|| format!("成员名「{key}」不在名单中"))?;
+            if m.id != self_id && !routes.contains(&m.id) {
+                routes.push(m.id.clone())
+            }
+        }
+    }
+    let mut attachments = vec![];
+    if !pass && !input["attachment_ids"].is_null() {
+        for item in input["attachment_ids"]
+            .as_array()
+            .ok_or("attachment_ids 必须为数组")?
+        {
+            let id = item.as_str().ok_or("附件标识必须是字符串")?;
+            if !super::super::resources::owns(&turn.core, &turn.sid, turn.member(), id) {
+                return Err("附件必须来自当前成员的生成结果".into());
+            }
+            if !attachments.iter().any(|v| v == id) {
+                attachments.push(id.to_owned())
+            }
+        }
+    }
+    Ok(Reply {
+        text,
+        pass,
+        routes,
+        attachments,
+        ..Reply::default()
+    })
+}
+
+pub(super) fn body(output: &Value) -> String {
+    if let Some(text) = output.as_str() {
+        return text.into();
+    }
+    if output["ok"] == false || output["error"].is_string() {
+        return output.to_string();
+    }
+    if let Some(s) = output["content"].as_str() {
+        return s.into();
+    }
+    if let Some(stdout) = output["stdout"].as_str() {
+        let mut text = stdout.to_owned();
+        if let Some(stderr) = output["stderr"].as_str().filter(|s| !s.is_empty()) {
+            text.push_str(&format!("\n[stderr]\n{stderr}"))
+        }
+        if output["timed_out"] == true {
+            text.push_str(&format!("\n[timed out after {}ms]", output["duration_ms"]))
+        }
+        if let Some(code) = output["exit_code"].as_i64().filter(|n| *n != 0) {
+            text.push_str(&format!("\n[exit code: {code}]"))
+        }
+        if let Some(spill) = output.get("spill") {
+            text.push_str(&format!("\n[spill refs: {spill}]"))
+        }
+        if text.trim().is_empty() {
+            return "(no output)".into();
+        }
+        return text;
+    }
+    output.to_string()
+}
+
+fn delegate(
+    turn: Turn,
+    cfg: Config,
+    input: Value,
+) -> futures_util::future::BoxFuture<'static, RpcResult> {
+    Box::pin(async move {
+        if cfg.child {
+            return Err(invalid("子 Agent 不可继续委派"));
+        }
+        let task = required(&input, "task")?;
+        let name = opt(&input, "agent_type")?.unwrap_or(&cfg.template_name);
+        store::load_template(&turn.core, name)?;
+        let child = new_id();
+        db(&turn.core)?.execute("INSERT INTO sessions(id,title,agent_type,parent_session_id,workspace,created_at,updated_at)
+        VALUES(?1,'子 Agent 运行',?2,?3,?4,?5,?5)",params![child,name,turn.sid,cfg.workspace.to_string_lossy(),now_ms()])?;
+        let child_cfg = match Config::load(&turn.core, &child, None) {
+            Ok(c) => c,
+            Err(e) => {
+                db(&turn.core)?.execute("DELETE FROM sessions WHERE id=?1", [&child])?;
+                return Err(e);
+            }
+        };
+        let mut child_turn = Turn::begin(&turn.core, &child, json!({"child":true}))?;
+        child_turn.stop = turn.stop.clone();
+        let result = Box::pin(send_single(&child_turn, &child_cfg, task, &[], None)).await;
+        child_turn.finish();
+        forget(&child);
+        let answer = result?;
+        Ok(
+            json!({"ok":answer["status"]=="completed","child_session_id":child,"agent_type":name,"model":child_cfg.model,
+        "result":answer["finalText"],"error":answer["error"],"metering":answer["metering"]}),
+        )
+    })
+}
+
+pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
+    let name = required(call, "name")?;
+    if !cfg.names.iter().any(|allowed| allowed == name) {
+        return Err(invalid("工具不在本轮允许范围"));
+    }
+    turn.check()?;
+    if name == "read_image" {
+        if !cfg.images && cfg.provider["kind"] != "codex" {
+            return Err(invalid("当前模型未声明图片输入能力"));
+        }
+        let path = required(&call["input"], "path")?;
+        if let Some(id) = path.strip_prefix("attachment:") {
+            let image = projection::visible_image(turn, id)?;
+            return Ok(
+                json!({"ok":true,"content":format!("已读取图片 {path}"),"image":{"path":path},"readImageBlock":image}),
+            );
+        }
+    }
+    if name == "spawn_subagent" {
+        let cfg = cfg.clone();
+        let args = call["input"].clone();
+        return committed(turn, move |turn| delegate(turn, cfg, args)).await;
+    }
+    let mut template = cfg.template.clone();
+    if name == "generate_image" {
+        template["_requestId"] = json!(turn.lease["requestId"].as_str().unwrap_or(&turn.run_id));
+    }
+    let id = required(call, "id")?;
+    if READ_ONLY.contains(&name) {
+        let mut stop = turn.stop.clone();
+        tokio::select! {biased;
+            _=stop.changed()=>Err(failed("cancelled")),
+            res=tools::execute_scoped(&turn.core,&cfg.workspace,&turn.sid,turn.member(),&template,id,name,&call["input"])=>res
+        }
+    } else {
+        let workspace = cfg.workspace.clone();
+        let call = call.clone();
+        let external = cfg.provider["kind"] == "codex";
+        committed(turn, move |task| async move {
+            let call_id = required(&call, "id")?;
+            let name = required(&call, "name")?;
+            let result = tools::execute_scoped(
+                &task.core,
+                &workspace,
+                &task.sid,
+                task.member(),
+                &template,
+                call_id,
+                name,
+                &call["input"],
+            )
+            .await;
+            // Cancellation can tear down the external stream before its
+            // mcpToolCall item arrives. Keep the completed effect as evidence.
+            if external && task.cancelled() {
+                ledger::record_tool(&task, &call, "executing")?;
+                let completed = deliver(&task, call, result.clone())?;
+                let row = ledger::assistant(
+                    &task,
+                    &Reply::default(),
+                    task.member().is_some(),
+                    &[completed],
+                )?;
+                task.event("assistant.message", row);
+            }
+            result
+        })
+        .await
+    }
+}
+
+/// A write that already acquired its commit right must outlive a dropped
+/// HTTP/MCP waiter. The final cancellation check precedes the first poll of
+/// the write. After that point the actual result determines the tool status.
+pub(super) async fn committed<F, Fut>(turn: &Turn, start: F) -> RpcResult
+where
+    F: FnOnce(Turn) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = RpcResult> + Send + 'static,
+{
+    let permission = turn
+        .effects
+        .clone()
+        .try_read_owned()
+        .map_err(|_| failed("工具已停止接收请求"))?;
+    let task = turn.clone();
+    tokio::spawn(async move {
+        let _permission = permission;
+        task.check()?;
+        start(task).await
+    })
+    .await
+    .map_err(|e| failed(format!("工具任务中断：{e}")))?
+}
+
+const READ_ONLY: [&str; 9] = [
+    "read_file",
+    "list_dir",
+    "glob_file",
+    "grep_file",
+    "read_spill",
+    "read_image",
+    "get_current_time",
+    "web_search",
+    "web_fetch",
+];
+fn tool_groups(calls: &[Value], limit: usize) -> Vec<(usize, usize)> {
+    let read_only = READ_ONLY.into_iter().map(str::to_owned).collect();
+    let names = calls
+        .iter()
+        .map(|c| c["name"].as_str().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    crate::execution::plan_tool_groups(&names, &read_only, limit)
+}
+
+fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
+    let cancelled = output.as_ref().is_err_and(|err| err.message == "cancelled");
+    let value = output.unwrap_or_else(|err| json!({"ok":false,"error":err.message}));
+    let status = if cancelled {
+        "cancelled"
+    } else if value["ok"] == false || value["error"].is_string() {
+        "error"
+    } else {
+        "done"
+    };
+    let text = if call["name"] == "spawn_subagent" && value["ok"] == true {
+        for (key, source) in [
+            ("childSessionId", "child_session_id"),
+            ("childAgentType", "agent_type"),
+            ("childModel", "model"),
+            ("childMetering", "metering"),
+        ] {
+            call[key] = value[source].clone();
+        }
+        value["result"].as_str().unwrap_or_default().to_string()
+    } else {
+        body(&value)
+    };
+    call["resultPreview"] = json!(if text.chars().count() > 300 {
+        text.chars().take(300).collect::<String>() + "..."
+    } else {
+        text.clone()
+    });
+    call["result"] = json!(text);
+    call["status"] = json!(status);
+    if !value["hunks"].is_null() {
+        call["hunks"] = value["hunks"].clone()
+    }
+    if call["name"] == "read_image"
+        && let Some(path) = value["image"]["path"].as_str()
+    {
+        call["image"] = json!({"path":path});
+    }
+    ledger::record_tool(turn, &call, status)?;
+    Ok(call)
+}
+
+fn capture(
+    turn: &Turn,
+    cfg: &Config,
+    system: &str,
+    messages: &[Value],
+    defs: &Value,
+    budget: &Value,
+) {
+    let stamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let snapshot = json!({"sessionId":turn.sid,"model":cfg.model,"system":system,"messages":messages,"tools":defs.to_string(),"agentType":cfg.template_name,
+        "thinkingMode":cfg.thinking,"thinkingEffort":cfg.effort,"capturedAt":stamp,"windowTokens":cfg.window,
+        "breakdown":{"level1Tokens":budget["level1"],"level2Tokens":budget["level2"],"rawTokens":budget["raw"],
+        "fixedOverheadTokens":budget["systemTokens"].as_i64().unwrap_or(0)+budget["toolTokens"].as_i64().unwrap_or(0),
+        "windowTokens":cfg.window,"usedTokens":budget["inputTokens"],"conversationTokens":budget["messageTokens"]}});
+    turn.state
+        .latest
+        .lock()
+        .unwrap()
+        .insert(turn.member().unwrap_or("").into(), snapshot.clone());
+    turn.event("context.snapshot", snapshot);
+}
+
+pub(super) async fn execute(
+    turn: &Turn,
+    cfg: &Config,
+    meter: &mut Meter,
+    context: Option<&mut Attempt>,
+) -> Result<Reply, RpcError> {
+    turn.validate(&*db(&turn.core)?)?;
+    let mut configured = cfg.clone();
+    let (system, mut defs) = cfg.surface(turn);
+    if let Some(items) = defs.as_array_mut() {
+        for tool in super::super::mcp::definitions(&turn.core, &cfg.names).await {
+            if let Some(name) = tool["name"].as_str().filter(|n| n.starts_with("mcp__")) {
+                configured.names.push(name.into());
+                items.push(tool);
+            }
+        }
+    }
+    let cfg = &configured;
+    let mut local = Attempt::default();
+    let attempt = context.unwrap_or(&mut local);
+    if cfg.provider["kind"] == "codex" {
+        let result = external::execute(turn, cfg, meter, attempt, &system, &defs).await;
+        let _drained = turn.effects.write().await;
+        turn.check()?;
+        let mut reply = result?;
+        projection::link_images(turn, cfg, &mut reply);
+        return Ok(reply);
+    }
+    let mut projection = fold::Projection::default();
+    if attempt.messages.is_empty() {
+        projection = fold::project(turn, cfg, &system, &defs, false).await?;
+        attempt.messages = projection.messages.clone();
+        if turn.mode() != "ordinary" {
+            let control = if turn.mode() == "owner" {
+                "group_route"
+            } else {
+                "group_react"
+            };
+            attempt.messages.push(json!({"role":"user","content":format!("请根据当前可见消息完成本轮，用 {control} 提交。")}));
+        }
+    }
+    let mut corrections = 0;
+    let mut rejected = None;
+    for _ in 0..50 {
+        turn.check()?;
+        let budget = projection.fit(cfg, &system, &mut attempt.messages, &defs, rejected)?;
+        projection.check(turn)?;
+        capture(turn, cfg, &system, &attempt.messages, &defs, &budget);
+        let response = request(turn, cfg, &system, &attempt.messages, &defs, false).await;
+        let Output {
+            mut reply,
+            mut calls,
+            reason,
+        } = match response {
+            Ok(o) => o,
+            Err(e) if !turn.cancelled() && fold::overflow(&e.message) => {
+                rejected = budget["inputTokens"].as_i64();
+                if !projection.omit_oldest(&mut attempt.messages) {
+                    return Err(e);
+                }
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        rejected = None;
+        meter.input += reply.input;
+        meter.output += reply.output;
+        meter.requests += 1;
+        meter.tools += calls.len() as i64;
+        turn.event("agent.metering", meter.json());
+        let structured = turn.mode() != "ordinary";
+        if calls.is_empty() && reply.text.trim().is_empty() && (structured || reason != "end_turn")
+        {
+            return Err(failed(format!(
+                "模型响应没有可识别的正文或工具调用，stop_reason={reason}"
+            )));
+        }
+        if calls.is_empty() && !structured {
+            projection::link_images(turn, cfg, &mut reply);
+            return Ok(reply);
+        }
+        let ctl = if turn.mode() == "owner" {
+            "group_route"
+        } else {
+            "group_react"
+        };
+        let controls = calls.iter().filter(|c| c["name"] == ctl).count();
+        let mixed = calls.len() > 1;
+        let mut saved = vec![];
+        let mut correction = None;
+        for (start, end) in tool_groups(&calls, cfg.parallel_max) {
+            if turn.cancelled() {
+                if turn.member().is_none() {
+                    saved.extend(settle_unstarted(turn, &mut calls[start..])?);
+                }
+                break;
+            }
+            for call in &mut calls[start..end] {
+                call["toolName"] = call["name"].clone();
+                if turn.member().is_some() {
+                    call["runId"] = json!(turn.run_id);
+                    ledger::record_tool(turn, call, "executing")?;
+                }
+            }
+            if end - start > 1 {
+                let outputs = futures_util::future::join_all(
+                    calls[start..end].iter().map(|call| tool(turn, cfg, call)),
+                )
+                .await;
+                for (call, output) in calls[start..end].iter_mut().zip(outputs) {
+                    saved.push(deliver(turn, call.take(), output)?);
+                }
+                continue;
+            }
+            let call = calls[start].take();
+            let is_control = structured && call["name"] == ctl;
+            let output = if is_control {
+                let decision = if controls != 1 || mixed {
+                    Err(format!("请单独调用一次 {ctl}"))
+                } else {
+                    control(
+                        &call,
+                        turn.mode() == "owner",
+                        &cfg.members,
+                        turn.member().unwrap_or(""),
+                        turn,
+                    )
+                };
+                match decision {
+                    Ok(mut decision) => {
+                        ledger::record_tool(turn, &call, "done")?;
+                        decision.input = reply.input;
+                        decision.output = reply.output;
+                        projection::link_images(turn, cfg, &mut decision);
+                        return Ok(decision);
+                    }
+                    Err(reason) => {
+                        correction = Some(reason.clone());
+                        Err(invalid(reason))
+                    }
+                }
+            } else {
+                tool(turn, cfg, &call).await
+            };
+            saved.push(deliver(turn, call, output)?);
+        }
+        if saved.is_empty() {
+            correction = Some(format!("missing_{ctl}"));
+            attempt
+                .messages
+                .push(json!({"role":"user","content":format!("请以 {ctl} 收尾。")}));
+        } else {
+            let private = turn.member().is_some();
+            if private && controls > 0 {
+                reply.text.clear()
+            }
+            if controls > 0 && !turn.cancelled() {
+                attempt.messages.extend(render_row(
+                    turn,
+                    cfg,
+                    &json!({"role":"assistant","toolCalls":saved}),
+                )?);
+            }
+            if controls > 0 {
+                saved.retain(|c| c["name"] != ctl);
+            }
+            if !saved.is_empty() {
+                let row = ledger::assistant(turn, &reply, private, &saved)?;
+                if controls == 0 && !turn.cancelled() {
+                    attempt.messages.extend(render_row(turn, cfg, &row)?);
+                }
+                turn.event("assistant.message", row);
+            }
+        }
+        turn.check()?;
+        if let Some(err) = correction {
+            if corrections == 4 {
+                attempt.exhausted = true;
+                return Err(failed(format!("protocol_corrections_exhausted: {err}")));
+            }
+            corrections += 1;
+        }
+    }
+    Err(failed("超过工具轮次上限 50"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::chat::tests::SingleDisplay;
+
+    fn done() -> GatewayEvent {
+        GatewayEvent::Done {
+            code: 0,
+            error: String::new(),
+            stop_reason: "end_turn".into(),
+            input_tokens: 1,
+            output_tokens: 2,
+            usage: Value::Null,
+        }
+    }
+
+    #[tokio::test]
+    async fn linked_image_is_rewritten_in_saved_text_parts_only_once() {
+        let fixture = SingleDisplay::new().await;
+        let turn = &fixture.turn;
+        let mut cfg = Config::load(&turn.core, &turn.sid, None).unwrap();
+        cfg.workspace = turn.core.root.clone();
+        std::fs::write(
+            cfg.workspace.join("sample.gif"),
+            b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x3b",
+        )
+        .unwrap();
+        let mut parts = display::Parts::default();
+        parts.thinking(
+            turn,
+            "idea",
+            0,
+            "[example](sample.gif)",
+            &Value::Null,
+            false,
+        );
+        parts.chunk(turn, "intro", "[intro](sample.gif)");
+        parts.chunk(turn, "answer", "[answer](sample.gif)");
+        let mut reply = Reply {
+            text: "[answer](sample.gif)".into(),
+            parts: parts.finish(),
+            ..Reply::default()
+        };
+        projection::link_images(turn, &cfg, &mut reply);
+        assert_eq!(reply.attachments.len(), 1);
+        let id = &reply.attachments[0];
+        let saved = ledger::assistant(turn, &reply, false, &[]).unwrap();
+        assert_eq!(saved["content"], format!("![answer](attachment:{id})"));
+        assert_eq!(saved["attachment_ids"], json!([id]));
+        assert_eq!(saved["displayParts"][0]["text"], "[example](sample.gif)");
+        assert_eq!(
+            saved["displayParts"][1]["text"],
+            format!("![intro](attachment:{id})")
+        );
+        assert_eq!(saved["displayParts"][2]["text"], saved["content"]);
+        turn.finish();
+        forget(&turn.sid);
+    }
+
+    #[tokio::test]
+    async fn cancelled_unstarted_gateway_tools_keep_announced_display_ids() {
+        let fixture = SingleDisplay::new().await;
+        let turn = &fixture.turn;
+        let mut response = Response::default();
+        response
+            .ingest(
+                turn,
+                &json!([{"name":"read_file"}]),
+                false,
+                GatewayEvent::ToolCall {
+                    json: json!({"id":"pending","name":"read_file","input":{}}).to_string(),
+                },
+            )
+            .unwrap();
+        turn.state.active.lock().unwrap()[""].send(true).unwrap();
+        let calls = settle_unstarted(turn, &mut response.calls).unwrap();
+        assert_eq!(calls[0]["status"], "cancelled");
+        turn.event(
+            "assistant.message",
+            ledger::assistant(turn, &Reply::default(), false, &calls).unwrap(),
+        );
+        fixture.verify(&["pending"], 0).await;
+    }
+
+    #[tokio::test]
+    async fn gateway_display_parts_survive_tool_rounds_and_paged_reopen() {
+        let fixture = SingleDisplay::new().await;
+        let turn = &fixture.turn;
+        let defs = json!([{"name":"read_file"}]);
+        let mut first = Response::default();
+        for ev in [
+            GatewayEvent::Thinking {
+                json: json!({"type":"thinking_delta","index":0,"delta":"思"}).to_string(),
+            },
+            GatewayEvent::Thinking {
+                json:
+                    json!({"type":"thinking","index":0,"thinking":"思考","signature":"signature"})
+                        .to_string(),
+            },
+            GatewayEvent::Chunk { text: "A".into() },
+            GatewayEvent::Chunk { text: "a".into() },
+            GatewayEvent::ToolCall {
+                json: json!({"name":"read_file","id":"t0","input":{}}).to_string(),
+            },
+            GatewayEvent::Chunk { text: "B".into() },
+            GatewayEvent::ToolCall {
+                json: json!({"name":"read_file","id":"t1","input":{}}).to_string(),
+            },
+        ] {
+            assert!(first.ingest(turn, &defs, false, ev).unwrap().is_none());
+        }
+        let output = first.ingest(turn, &defs, false, done()).unwrap().unwrap();
+        assert_eq!(output.reply.text, "AaB");
+        assert_eq!(output.reply.thinking[0]["signature"], "signature");
+        let calls = output
+            .calls
+            .into_iter()
+            .map(|call| deliver(turn, call, Ok(json!({"result":"x".repeat(1200)}))).unwrap())
+            .collect::<Vec<_>>();
+        let row = ledger::assistant(turn, &output.reply, false, &calls).unwrap();
+        turn.event("assistant.message", row);
+
+        let mut second = Response::default();
+        second
+            .ingest(
+                turn,
+                &defs,
+                false,
+                GatewayEvent::Thinking {
+                    json: json!({"type":"thinking","index":0,"thinking":"再次思考"}).to_string(),
+                },
+            )
+            .unwrap();
+        second
+            .ingest(turn, &defs, false, GatewayEvent::Chunk { text: "C".into() })
+            .unwrap();
+        let reply = second
+            .ingest(turn, &defs, false, done())
+            .unwrap()
+            .unwrap()
+            .reply;
+        turn.event(
+            "assistant.message",
+            ledger::assistant(turn, &reply, false, &[]).unwrap(),
+        );
+        fixture
+            .verify(&["思考", "Aa", "t0", "B", "t1", "再次思考", "C"], 1)
+            .await;
+    }
+}

@@ -67,6 +67,8 @@ public sealed class IncidentContext
 {
     public required string Category { get; init; }
     public required int CorePid { get; init; }
+    public string? NativePidSource { get; init; }
+    public int? LauncherPid { get; init; }
     public required int CorePort { get; init; }
     public required int ConsecutivePingFailures { get; init; }
     public required int PingFailuresThreshold { get; init; }
@@ -159,8 +161,23 @@ public sealed class IncidentRecorder
         var snapshotPath = Path.Combine(directory, "snapshot.txt");
 
         // ① VM service 栈
-        var vmResult = await _vm.CaptureAsync(
-            _paths.VmUriPath, stacksPath, cancellationToken, _config.VmService).ConfigureAwait(false);
+        VmServiceStackResult vmResult;
+        if (context.NativePidSource != null)
+        {
+            var reason = $"原生业务进程无 VM service，采集 MiniDump。目标来源 {context.NativePidSource}";
+            try { File.WriteAllText(stacksPath, reason); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                reason += $"。无法写入跳过原因：{e.Message}";
+                _log(reason);
+            }
+            vmResult = new VmServiceStackResult(false, true, stacksPath, 0, 0, reason);
+        }
+        else
+        {
+            vmResult = await _vm.CaptureAsync(
+                _paths.VmUriPath, stacksPath, cancellationToken, _config.VmService).ConfigureAwait(false);
+        }
         timeline.Add($"{DateTime.Now:HH:mm:ss.fff} 第 3 级（VM service 栈）：" +
                      $"{(vmResult.Ok ? "成功" : vmResult.Skipped ? "跳过" : "失败")} —— {vmResult.Detail}");
 
@@ -213,9 +230,10 @@ public sealed class IncidentRecorder
         return candidate;
     }
 
-    public string WriteConnectionOutage(CoreConnectionOutage outage, int launcherPid)
+    public string WriteConnectionOutage(CoreConnectionOutage outage, int launcherPid,
+        (int Pid, string Source)? nativeTarget = null)
     {
-        var (corePid, pidSource) = CorePidProbe.Resolve(_paths, launcherPid);
+        var (corePid, pidSource) = nativeTarget ?? CorePidProbe.Resolve(_paths, launcherPid);
         var path = Path.Combine(CreateIncidentDirectory(outage.DetectedAt), "connection.json");
         var observation = outage.Observation;
         var metadata = new
@@ -330,7 +348,8 @@ public sealed class IncidentRecorder
         builder.AppendLine(RunNetstat(context.CorePort, context.CorePid));
 
         builder.AppendLine("## 核心 URI 文件（不打印内容，避免把 token 复制到第二处）");
-        builder.AppendLine(DescribeFile(_paths.VmUriPath));
+        builder.AppendLine(context.NativePidSource == null ? DescribeFile(_paths.VmUriPath)
+            : $"原生目标 {context.NativePidSource}，未读取 VM 服务文件");
 
         builder.AppendLine();
         builder.AppendLine($"## 壳日志尾部（最后 {LogTailLines} 行）：{_paths.ShellLogPath}");
@@ -454,6 +473,8 @@ public sealed class IncidentRecorder
             ["core"] = new Dictionary<string, object?>
             {
                 ["pid"] = context.CorePid,
+                ["launcherPid"] = context.LauncherPid,
+                ["nativePidSource"] = context.NativePidSource,
                 ["port"] = context.CorePort,
             },
             ["signals"] = new Dictionary<string, object?>

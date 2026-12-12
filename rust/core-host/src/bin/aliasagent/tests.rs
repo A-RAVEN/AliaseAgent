@@ -1,0 +1,147 @@
+use super::*;
+use std::path::PathBuf;
+
+fn args(s: &str) -> Vec<String> {
+    s.split_whitespace().map(str::to_owned).collect()
+}
+
+#[test]
+fn offline_discovery_matches_the_frozen_public_contract() {
+    let catalog = methods();
+    let expected = include_str!("../../../../../lib/core/core_protocol.dart")
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('\'')?.strip_suffix("',"))
+        .collect::<Vec<_>>();
+    let actual = catalog
+        .iter()
+        .map(|e| e["method"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    for entry in &catalog {
+        assert!(entry["parameters"].is_object());
+        assert!(entry["paramsExample"].is_object());
+        assert!(entry["conditions"].is_array());
+        assert!(entry["required"].is_array());
+        assert!(entry.get("resultExample").is_some());
+    }
+    assert!(usage().contains("task wait"));
+}
+
+#[test]
+fn profile_and_json_are_validated_before_connecting() {
+    for invalid in [
+        "--profile daily --profile test",
+        "--profile production",
+        "--port -1",
+        "--port 65536",
+        "--port",
+        "--lock file",
+        "--data-root path",
+        "--web-root web",
+    ] {
+        assert!(matches!(
+            profile::Options::parse(&args(invalid)),
+            Err(Error::Input(_))
+        ));
+    }
+    assert_eq!(stdin_object(b" \n").unwrap(), json!({}));
+    assert_eq!(
+        stdin_object("\u{feff}{\"text\":\"测试 😀\"}".as_bytes()).unwrap()["text"],
+        "测试 😀"
+    );
+    for bad in [b"[]".as_slice(), b"null", b"{", b"\xff"] {
+        assert!(matches!(stdin_object(bad), Err(Error::Input(_))));
+    }
+}
+
+#[test]
+fn matching_service_profile_protocol_and_root_are_all_required() {
+    let root = std::env::temp_dir().join("aliasagent-test-示例");
+    let endpoint = Endpoint {
+        profile: "test".into(),
+        port: 10002,
+        root: Some(root.clone()),
+    };
+    let identity = json!({"ok":true,"protocolVersion":1,"service":"alias-agent-headless-core",
+        "profile":"test","dataRoot":root});
+    endpoint.verify(&identity).unwrap();
+    for (key, bad) in [
+        ("ok", json!(false)),
+        ("profile", json!("dev")),
+        ("service", json!("other")),
+        ("protocolVersion", json!(2)),
+        ("dataRoot", json!(PathBuf::from("elsewhere"))),
+    ] {
+        let mut reply = identity.clone();
+        reply[key] = bad;
+        assert!(matches!(endpoint.verify(&reply), Err(Error::Connection(_))));
+    }
+}
+
+#[test]
+fn responses_distinguish_events_null_results_wrong_id_and_missing_methods() {
+    let method = "group.task.get";
+    assert!(
+        response(2, method, r#"{"jsonrpc":"2.0","method":"event"}"#)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        response(2, method, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        response(2, method, r#"{"jsonrpc":"2.0","id":2,"result":null}"#).unwrap(),
+        Some(Value::Null)
+    );
+    assert!(matches!(
+        response(2, method, r#"{"jsonrpc":"2.0","id":2}"#),
+        Err(Error::Connection(_))
+    ));
+    let reply = r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601}}"#;
+    let Err(Error::Method(error)) = response(2, method, reply) else {
+        panic!()
+    };
+    assert_eq!(error["method"], method);
+    assert!(error["hint"].is_string());
+}
+
+#[test]
+fn task_syntax_and_all_receipt_states() {
+    let query = task(&args("wait --group G --send-id K --timeout 17")).unwrap();
+    assert_eq!(query.params, json!({"groupId":"G","clientSendId":"K"}));
+    assert_eq!(query.wait, Some(Duration::from_secs(17)));
+    assert!(
+        task(&args("status --send-id K --group G"))
+            .unwrap()
+            .wait
+            .is_none()
+    );
+    for invalid in [
+        "wait --group G",
+        "wait --group G --group G --send-id K",
+        "status --group G --send-id K --timeout 1",
+        "wait --group G --send-id K --timeout 0",
+        "wait --group G --send-id K --timeout 99999999999999999",
+    ] {
+        assert!(matches!(task(&args(invalid)), Err(Error::Input(_))));
+    }
+    for status in ["unknown", "accepted", "running"] {
+        assert_eq!(task_exit(&json!({"status":status})).unwrap(), None);
+    }
+    for status in [
+        "failed",
+        "superseded",
+        "cancelled",
+        "interrupted",
+        "indeterminate",
+    ] {
+        assert_eq!(task_exit(&json!({"status":status})).unwrap(), Some(6));
+    }
+    assert_eq!(task_exit(&json!({"status":"completed"})).unwrap(), Some(0));
+    assert!(matches!(
+        task_exit(&json!({"status":"other"})),
+        Err(Error::Method(_))
+    ));
+}

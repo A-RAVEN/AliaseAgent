@@ -8,7 +8,7 @@
 `AliasAgent.Desktop.exe` 把原来三步（开终端 → 起无头核心 → 开浏览器）收成**一次双击**：
 
 1. 壳检查当前版本的程序文件，读取本环境的配置和端口；
-2. **先建托盘图标**（冷启动期间你就看得见它在跑），再起 Dart 无头核心子进程；
+2. **先建托盘图标**（冷启动期间你就看得见它在跑），再按版本清单启动核心；
 3. 等 `core.ping` 通，然后在自己的窗口（WebView2）里加载
    `http://127.0.0.1:<port>/`。
 
@@ -43,7 +43,7 @@ $version = '1.1.0'
 $candidate = "./build/release-candidates/AliasAgent-$version-win-x64"
 $manifestHash = (Get-FileHash -Algorithm SHA256 "$candidate/release-manifest.json").Hash
 $cliHash = (Get-FileHash -Algorithm SHA256 "$candidate/aliasagent.exe").Hash
-node web/e2e/windows_release.mjs $candidate
+./scripts/test_windows_release.ps1 -ProgramRoot $candidate -RequireRust
 ```
 
 将版本、源提交、构建时工作树状态和上面两个哈希保存在候选目录外的验收记录中。完成仓库外运行及真实群聊验收后，把同一候选目录完整复制到新的正式版本路径，用验收记录中的哈希校验最终副本。目录有变动时，重新验收新候选。在同一 PowerShell 会话中可这样校验：
@@ -54,6 +54,31 @@ $release = "./build/windows-release/AliasAgent-$version-win-x64"
 ```
 
 版本已存在时选择新的版本号。升级时退出旧壳并从新目录启动。数据库需要迁移时，核心先在数据根的 `backups/v<旧版本>-*/aliasagent.db` 创建并校验快照。需要恢复时退出使用该环境的全部进程，把数据根里的 `aliasagent.db` 及同名 `-wal`、`-shm` 文件一起移到留存目录，再把快照复制为数据根的 `aliasagent.db`，使用支持该版本的程序打开。保留原有附件文件夹和配置；SQLite 快照只包含数据库。程序提示数据版本过高时，改用写入该库的新版打开。
+
+### 构建独立的原生候选
+
+阶段五候选需要显式传入 `-NativeRust`。默认发布仍沿用上一阶段的布局。原生构建需要 Windows x64 的 .NET SDK、MSVC、Rust 工具链和仓库的 `tools/rg.exe`。首次构建 Web 与 sidecar 还需要 Node/npm、CMake 和 vcpkg。原生路径跳过 Flutter、Dart SDK 和内核编译，使用 Rust 进程内的 SQLite。
+
+```powershell
+$version = '1.2.0-rc.1'
+./scripts/build_windows_release.ps1 -NativeRust -Version $version -CargoTargetDirectory ./build/native-rust-target
+$candidate = "./build/windows-native-candidates/AliasAgent-$version-win-x64"
+./scripts/test_windows_release.ps1 -ProgramRoot $candidate -NativeRust
+```
+
+如果 Web 和 sidecar 没有变化，可向构建命令追加 `-ReuseAssetsFrom <已验版本目录>`。脚本先校验旧清单及全部文件，再复制 `web/dist/` 和 `native/` 并核对哈希。新清单的 `reusedManifestSha256` 记录来源。若只更新 sidecar 本体，可同时传入 `-SidecarDll ./sidecar/build/windows/Release/sidecar.dll`，清单会另记本地构建的 `sidecarOverrideSha256`。壳、宿主、业务进程与管理 CLI 都按当前源码构建。
+
+原生清单声明 `nativeRust=true`。壳用 `core/aliasagent-core.exe` 启动同一构建的 `core/aliasagent-worker.exe --native-worker`，管理命令仍由根目录的 `aliasagent.exe` 提供。壳与检查脚本会拒绝混入的 Dart 运行时、快照或内核。发生假死时，壳按本次启动的作业与进程路径定位业务进程，保存 MiniDump 和诊断信息，跳过 VM service 采集。
+
+目录检查只验证文件。切换默认发布前，需另存该候选的实际进程和依赖记录，用包内 CLI 校验同一数据根的身份、历史数据、聊天与回退，分别记录桌面及已配对 Android 的真实界面结果。缺少的验收项保持待验，继续使用上一版正式目录。
+
+原生候选运行时，可在同一窗口的验收期间只读收集进程和依赖。将实际壳 PID 和端口传给以下脚本，输出文件需位于候选目录外且尚不存在。
+
+```powershell
+./scripts/read_windows_native_release.ps1 -ProgramRoot $candidate -ShellPid $shellPid -Port $port -OutputFile ./native-processes.json
+```
+
+记录包含进程树、壳与两个 Rust 进程的加载项、包内模块哈希和宿主监听归属。检查 `origin=external` 的模块是否由预期的外部运行时提供。记录仅代表采集时刻，无法证明更早已退出的进程及未加载的可选依赖。
 
 ## 源码构建的前置条件
 

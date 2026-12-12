@@ -1,0 +1,130 @@
+//! Native store and management handlers. File mutations and SQLite writes have
+//! separate owners. Never hold the database mutex while awaiting a provider.
+use super::{Core, RpcError, RpcResult, new_id, now_ms};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::{Value, json};
+use std::path::Path;
+
+mod config;
+mod database;
+mod legacy_images;
+mod members;
+mod messages;
+mod prompts;
+mod providers;
+mod sessions;
+mod templates;
+
+pub use database::open;
+pub use legacy_images::native_image_candidates;
+pub use messages::compact;
+pub use prompts::prompt_tool;
+
+fn internal(msg: impl Into<String>) -> RpcError {
+    RpcError::new(-32603, msg)
+}
+fn invalid(msg: impl Into<String>) -> RpcError {
+    RpcError::invalid(msg)
+}
+fn text<'a>(p: &'a Value, key: &str) -> Result<&'a str, RpcError> {
+    p[key]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| invalid(format!("{key} 必须是非空字符串")))
+}
+fn optional<'a>(p: &'a Value, key: &str) -> Result<Option<&'a str>, RpcError> {
+    match &p[key] {
+        Value::Null => Ok(None),
+        Value::String(s) => Ok(Some(s)),
+        _ => Err(invalid(format!("{key} 必须是字符串"))),
+    }
+}
+fn boolean(p: &Value, key: &str, default: bool) -> Result<bool, RpcError> {
+    if p[key].is_null() {
+        return Ok(default);
+    }
+    p[key]
+        .as_bool()
+        .ok_or_else(|| invalid(format!("{key} 必须是布尔值")))
+}
+fn strings(v: &Value, key: &str) -> Result<Vec<String>, RpcError> {
+    let fail = || invalid(format!("{key} 必须是字符串数组"));
+    v.as_array()
+        .ok_or_else(fail)?
+        .iter()
+        .map(|e| e.as_str().map(str::to_owned).ok_or_else(fail))
+        .collect()
+}
+fn field<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or_default()
+}
+fn event(core: &Core, id: &str, kind: &str, data: Value) {
+    let mut env = json!({"sessionId":id,"type":kind,"data":data});
+    if kind.starts_with("group.") {
+        env["groupId"] = json!(id);
+    }
+    core.notify("agent.event", env);
+}
+
+pub fn load_config(core: &Core) -> RpcResult {
+    let mut current = core
+        .config_guard
+        .lock()
+        .map_err(|_| internal("配置锁不可用"))?;
+    config::read_live(&core.config, &mut current)
+}
+
+pub async fn save_mobile_config(core: &Core, params: &Value) -> RpcResult {
+    providers::save_and_refresh(core, params, true).await
+}
+
+pub fn load_template(core: &Core, name: &str) -> RpcResult {
+    let cfg = load_config(core)?;
+    cfg["agent_types"]
+        .get(name)
+        .cloned()
+        .ok_or_else(|| invalid(format!("Agent 模板 \"{name}\" 不存在")))
+}
+
+pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResult> {
+    match method {
+        "provider.probe" | "provider.probeFetch" => {
+            Some(providers::probe(core, method, params).await)
+        }
+        "config.save" => Some(providers::save_and_refresh(core, params, false).await),
+        "config.get"
+        | "profile.save"
+        | "imageGeneration.setDefault"
+        | "template.list"
+        | "template.save"
+        | "template.patch"
+        | "template.derive"
+        | "template.delete" => Some(config::handle(core, method, params)),
+        "session.delete" | "group.delete" => Some(sessions::delete(core, method, params).await),
+        "group.member.update" | "group.member.remove" => {
+            Some(sessions::edit_member(core, method, params).await)
+        }
+        "session.list"
+        | "session.create"
+        | "session.rename"
+        | "session.imageCapability"
+        | "session.switchTemplate"
+        | "session.setWorkspace"
+        | "message.query"
+        | "tool.detail"
+        | "group.create"
+        | "group.update"
+        | "group.list"
+        | "group.setWorkspace"
+        | "group.member.add"
+        | "group.view" => Some(sessions::handle(core, method, params)),
+        "scene.list" | "scene.create" | "prompt.search" | "prompt.read" | "prompt.save"
+        | "prompt.archive" | "prompt.publish" | "prompt.preview" | "prompt.snapshot" => {
+            Some(prompts::handle(core, method, params))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

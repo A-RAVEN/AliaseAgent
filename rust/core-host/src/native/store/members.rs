@@ -1,0 +1,182 @@
+use super::*;
+use sha2::{Digest, Sha256};
+
+fn describe(row: &Row<'_>, cfg: &Value) -> rusqlite::Result<Value> {
+    let name: String = row.get("name")?;
+    let template: String = row.get("template_name")?;
+    let raw: Option<String> = row.get("overrides_json")?;
+    let removed: Option<i64> = row.get("removed_at")?;
+    let rev = format!(
+        "{:x}",
+        Sha256::digest(json!([name, template, raw, removed]).to_string().as_bytes())
+    );
+    let overrides = raw
+        .as_deref()
+        .and_then(|v| serde_json::from_str(v).ok())
+        .unwrap_or(Value::Null);
+    let t = &cfg["agent_types"][&template];
+    let effective = if t.is_null() {
+        Value::Null
+    } else {
+        templates::effective(cfg, t, &overrides).unwrap_or_else(
+            |_| json!({"error":format!("模板 {template} 的 Provider 或窗口配置不可用")}),
+        )
+    };
+    Ok(
+        json!({"id":row.get::<_,String>("id")?,"name":name,"template":template,"overrides":overrides,
+        "configRevision":rev,"removedAt":removed,"effective":effective}),
+    )
+}
+
+pub(super) fn get(db: &Connection, cfg: &Value, id: &str, member: &str) -> RpcResult {
+    db.query_row(
+        "SELECT * FROM group_members WHERE group_session_id=? AND id=?",
+        [id, member],
+        |r| describe(r, cfg),
+    )
+    .optional()?
+    .ok_or_else(|| invalid(format!("member_not_found: 组 {id} 里没有成员 {member}")))
+}
+
+pub(super) fn list(db: &Connection, cfg: &Value, id: &str) -> RpcResult {
+    let mut q = db.prepare(
+        "SELECT * FROM group_members WHERE group_session_id=? ORDER BY created_at ASC,rowid ASC",
+    )?;
+    Ok(Value::Array(
+        q.query_map([id], |r| describe(r, cfg))?
+            .collect::<rusqlite::Result<Vec<_>>>()?,
+    ))
+}
+
+pub(super) struct Edit {
+    name: String,
+    template: String,
+    overrides: Option<Value>,
+    reset: bool,
+    replace: bool,
+}
+
+pub(super) fn prepare(
+    db: &Connection,
+    cfg: &Value,
+    group: &Value,
+    method: &str,
+    p: &Value,
+) -> Result<Option<Edit>, RpcError> {
+    let id = field(group, "id");
+    let add = method == "group.member.add";
+    let member = if add { "" } else { text(p, "memberId")? };
+    let old = if add {
+        Value::Null
+    } else {
+        get(db, cfg, id, member)?
+    };
+    if method == "group.member.remove" {
+        return Ok(None);
+    }
+    if !old["removedAt"].is_null() {
+        return Err(invalid("该成员已被移除"));
+    }
+    if !add && optional(p, "expectedRevision")?.is_some_and(|r| r != field(&old, "configRevision"))
+    {
+        return Err(invalid(
+            "成员配置已在其他窗口更新。请关闭编辑面板并重新打开后再保存。",
+        ));
+    }
+    if let Some(path) = group["workspace"].as_str() {
+        sessions::workspace(path)?;
+    }
+    let name = optional(p, "name")?.unwrap_or(field(&old, "name")).trim();
+    let template = optional(p, "templateName")?.unwrap_or(field(&old, "template"));
+    if name.is_empty() {
+        return Err(invalid("成员名不能为空"));
+    }
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=? AND name=? AND removed_at IS NULL AND id!=?)",params![id,name,member],|r|r.get::<_,bool>(0))?{
+        return Err(invalid(format!("组 {id} 里已有未移除的成员 \"{name}\"，拒绝重名")));
+    }
+    let t = sessions::template(cfg, template)?;
+    let external = templates::external(cfg, t);
+    let clear = !add && boolean(p, "clearOverrides", false)?;
+    let incoming = if clear {
+        &Value::Null
+    } else if p["overrides"].is_null() {
+        &old["overrides"]
+    } else {
+        &p["overrides"]
+    };
+    let overrides = templates::overrides(incoming, t, external)?;
+    let value = overrides.as_ref().unwrap_or(&Value::Null);
+    templates::effective(cfg, t, value)?;
+    Ok(Some(Edit {
+        name: name.to_owned(),
+        template: template.to_owned(),
+        overrides,
+        reset: external || templates::external(cfg, &cfg["agent_types"][field(&old, "template")]),
+        replace: clear || !p["overrides"].is_null(),
+    }))
+}
+
+pub(super) fn modify(
+    db: &mut Connection,
+    cfg: &Value,
+    group: &Value,
+    method: &str,
+    p: &Value,
+) -> RpcResult {
+    let tx = db.transaction()?;
+    let id = field(group, "id");
+    let add = method == "group.member.add";
+    let member = if add {
+        new_id()
+    } else {
+        text(p, "memberId")?.to_owned()
+    };
+    let Some(Edit {
+        name,
+        template,
+        overrides,
+        reset,
+        replace,
+    }) = prepare(&tx, cfg, group, method, p)?
+    else {
+        tx.execute("UPDATE group_members SET removed_at=? WHERE group_session_id=? AND id=? AND removed_at IS NULL",params![now_ms(),id,member])?;
+        tx.execute(
+            "UPDATE sessions SET owner_member_id=NULL WHERE id=? AND owner_member_id=?",
+            params![id, member],
+        )?;
+        tx.commit()?;
+        return Ok(json!({"groupId":id,"memberId":member,"removed":true}));
+    };
+    let raw = overrides.as_ref().map(Value::to_string);
+    if add {
+        tx.execute("INSERT INTO group_members(id,group_session_id,name,template_name,overrides_json,created_at) VALUES(?,?,?,?,?,?)",
+            params![member,id,name,template,raw,now_ms()])?;
+        prompts::bind(
+            &tx,
+            id,
+            Some(&member),
+            p,
+            &cfg["agent_types"][&template],
+            overrides.as_ref().unwrap_or(&Value::Null),
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE group_members SET name=?1,template_name=?2,
+            overrides_json=CASE WHEN ?3 THEN ?4 ELSE overrides_json END,
+            external_thread_id=CASE WHEN ?5 THEN NULL ELSE external_thread_id END,
+            external_last_seq=CASE WHEN ?5 THEN NULL ELSE external_last_seq END
+            WHERE group_session_id=?6 AND id=?7",
+            params![name, template, replace, raw, reset, id, member],
+        )?;
+    }
+    let row = get(&tx, cfg, id, &member)?;
+    let mut out = json!({"groupId":id,"member":row});
+    if !add {
+        out["configRevision"] = row["configRevision"].clone();
+        if sessions::has_snapshot(&tx, id, &member)? {
+            out["promptSnapshotRetained"] = json!(true);
+        }
+    }
+    tx.commit()?;
+    Ok(out)
+}

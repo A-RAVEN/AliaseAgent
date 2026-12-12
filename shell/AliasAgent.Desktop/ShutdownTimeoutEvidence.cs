@@ -56,6 +56,12 @@ internal static class ShutdownTimeoutEvidence
                 {
                     if (!string.Equals(process.ProcessName, worker, StringComparison.OrdinalIgnoreCase))
                         continue;
+                    if (command.NativeWorker && !string.Equals(process.MainModule?.FileName,
+                            WorkerPath(command), StringComparison.OrdinalIgnoreCase))
+                    {
+                        observations.Add(new(pid, role, "worker-path-mismatch", null, null, null, null, 0));
+                        continue;
+                    }
                     role = "worker";
                 }
                 DateTime? started = null;
@@ -91,8 +97,9 @@ internal static class ShutdownTimeoutEvidence
         return directory;
     }
 
-    internal static string? WorkerName(CoreCommand command) =>
-        Path.GetFileNameWithoutExtension(ValueAfter("--worker", command.ArgumentList));
+    internal static string? WorkerPath(CoreCommand command) => ValueAfter("--worker", command.ArgumentList);
+
+    internal static string? WorkerName(CoreCommand command) => Path.GetFileNameWithoutExtension(WorkerPath(command));
 
     private static string? ValueAfter(string option, IReadOnlyList<string>? arguments)
     {

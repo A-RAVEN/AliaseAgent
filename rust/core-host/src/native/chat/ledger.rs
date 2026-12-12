@@ -1,0 +1,522 @@
+use super::*;
+
+pub(super) fn status(conn: &Connection, sid: &str, client: &str) -> RpcResult {
+    let row=conn.query_row("SELECT user_seq,status,result_json FROM send_receipts WHERE session_id=?1 AND client_send_id=?2",params![sid,client],|r|{
+        Ok((r.get::<_,Option<i64>>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?))
+    }).optional()?;
+    let mut value = json!({"sessionId":sid,"clientSendId":client,"status":"unknown"});
+    if let Some((seq, status, result)) = row {
+        value["status"] = json!(status);
+        if let Some(n) = seq {
+            value["userSeq"] = json!(n)
+        }
+        if let Some(text) = result {
+            value["result"] = serde_json::from_str(&text)?
+        }
+    }
+    Ok(value)
+}
+pub(super) fn read_status(core: &Core, p: &Value) -> RpcResult {
+    status(
+        &*db(core)?,
+        required(p, "sessionId")?,
+        required(p, "clientSendId")?,
+    )
+}
+pub(super) fn replay(core: &Core, sid: &str, r: &Receipt) -> Result<Option<Value>, RpcError> {
+    let conn = db(core)?;
+    let matches=conn.query_row("SELECT kind=?3 AND fingerprint=?4 FROM send_receipts WHERE session_id=?1 AND client_send_id=?2",
+        params![sid,r.client,r.kind,r.fingerprint],|r|r.get::<_,bool>(0)).optional()?;
+    match matches {
+        None => return Ok(None),
+        Some(false) => return Err(invalid("clientSendId 已用于不同的发送载荷")),
+        Some(true) => {}
+    }
+    let receipt = status(&conn, sid, &r.client)?;
+    let mut response = if r.kind == "group" {
+        json!({"groupId":sid,"sessionId":sid,"status":"started","triggerSeq":receipt["userSeq"]})
+    } else if receipt["result"].is_object() {
+        receipt["result"].clone()
+    } else {
+        json!({"sessionId":sid,"status":"failed","finalText":null,"error":"核心重启中断了原发送","metering":Meter::default().json()})
+    };
+    response["receipt"] = receipt;
+    Ok(Some(response))
+}
+pub(super) fn finish(
+    conn: &Connection,
+    sid: &str,
+    client: &str,
+    result: &Value,
+) -> Result<(), RpcError> {
+    let state = if result["status"] == "failed" {
+        "failed"
+    } else {
+        "completed"
+    };
+    conn.execute("UPDATE send_receipts SET status=?3,result_json=?4 WHERE session_id=?1 AND client_send_id=?2 AND status='accepted'",
+        params![sid,client,state,result.to_string()])?;
+    Ok(())
+}
+
+pub(super) fn evidence(
+    conn: &Connection,
+    sid: &str,
+    client: Option<&str>,
+    kind: &str,
+    reference: Option<&str>,
+    detail: Option<&Value>,
+) -> Result<(), RpcError> {
+    if let Some(client) = client {
+        conn.execute("INSERT OR IGNORE INTO group_task_evidence(group_id,client_send_id,kind,ref,detail) VALUES(?1,?2,?3,?4,?5)",
+            params![sid,client,kind,reference,detail.map(Value::to_string)])?;
+    }
+    Ok(())
+}
+fn next_seq(conn: &Connection, sid: &str) -> Result<i64, RpcError> {
+    Ok(conn.query_row(
+        "SELECT coalesce(max(seq),0)+1 FROM messages WHERE session_id=?1",
+        [sid],
+        |r| r.get(0),
+    )?)
+}
+pub(super) enum Target<'a> {
+    Single(&'a str),
+    Group,
+}
+pub(super) fn accept(
+    core: &Core,
+    sid: &str,
+    text: Option<&str>,
+    paths: &[String],
+    images: bool,
+    receipt: Option<&Receipt>,
+    target: Target<'_>,
+) -> Result<Option<i64>, RpcError> {
+    let group = matches!(target, Target::Group);
+    let mut conn = db(core)?;
+    let tx = conn.transaction()?;
+    if is_group(&tx, sid)? != group {
+        return Err(invalid("会话类型不匹配"));
+    }
+    let child: bool = tx.query_row(
+        "SELECT parent_session_id IS NOT NULL FROM sessions WHERE id=?1",
+        [sid],
+        |r| r.get(0),
+    )?;
+    let mut message = None;
+    let mut seq = None;
+    let mut title = None;
+    if let Some(text) = text {
+        // A single turn is keyed by the same user ID in live updates and history.
+        let id = match target {
+            Target::Single(id) => id.to_owned(),
+            Target::Group => new_id(),
+        };
+        let n = next_seq(&tx, sid)?;
+        let now = now_ms();
+        let links: Vec<_> = paths.iter().map(|p| json!({"path":p})).collect();
+        tx.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at,attachments,display_parts)
+            VALUES(?1,?2,?3,'user',?4,?5,?6,?7)",params![id,n,sid,text,now,
+                (!links.is_empty()).then(||json!(links).to_string()),
+                (!paths.is_empty()).then(||json!({"imagesSupportedAtSend":images}).to_string())])?;
+        if n == 1 && !text.trim().is_empty() {
+            let short: String = text
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(40)
+                .collect();
+            if tx.execute("UPDATE sessions SET title=?2 WHERE id=?1 AND title IN ('New Chat','新对话','新会话')",params![sid,short])?==1 {title=Some(short)}
+        }
+        tx.execute(
+            "UPDATE sessions SET updated_at=?2 WHERE id=?1",
+            params![sid, now],
+        )?;
+        seq = Some(n);
+        let mut event = json!({"id":id,"sessionId":sid,"role":"user","content":text,"seq":n,"createdAt":now,"attachments":paths,"visibility":"public","author":null,"toolCalls":null,"thinking":null,"tokenCount":null,"outputTokenCount":null});
+        if !paths.is_empty() {
+            event["imagesSupportedAtSend"] = json!(images)
+        }
+        message = Some(event);
+    }
+    if let Some(r) = receipt {
+        tx.execute("INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status) VALUES(?1,?2,?3,?4,?5,'accepted')",
+            params![sid,r.client,r.kind,r.fingerprint,seq])?;
+    }
+    tx.commit()?;
+    drop(conn);
+    if child {
+        return Ok(seq);
+    }
+    if let Some(v) = message {
+        event(core, sid, group, None, "user.message", v)
+    }
+    if let Some(title) = title {
+        event(
+            core,
+            sid,
+            group,
+            None,
+            "session.title",
+            json!({"title":title}),
+        )
+    }
+    Ok(seq)
+}
+
+pub(super) fn assistant(turn: &Turn, reply: &Reply, private: bool, calls: &[Value]) -> RpcResult {
+    let mut conn = db(&turn.core)?;
+    let tx = conn.transaction()?;
+    let blank = Reply::default();
+    let reply = if !calls.is_empty() && (private || turn.member().is_none()) {
+        turn.validate_scope(&tx)?;
+        if turn.cancelled() { &blank } else { reply }
+    } else {
+        turn.validate(&tx)?;
+        reply
+    };
+    let id = new_id();
+    let sid = &turn.sid;
+    let n = next_seq(&tx, sid)?;
+    let now = now_ms();
+    let member = turn.member();
+    let visibility = if private {
+        "private-to-author"
+    } else {
+        "public"
+    };
+    let tools = (!calls.is_empty()).then(|| json!(calls));
+    let parts = display::for_row(turn, reply, calls);
+    let links: Vec<_> = reply
+        .attachments
+        .iter()
+        .map(|id| json!({"id":id}))
+        .collect();
+    let thinking = if private || member.is_none() {
+        reply.thinking.clone()
+    } else {
+        Value::Null
+    };
+    tx.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at,author,visibility,tool_calls,thinking_json,token_count,output_token_count,attachments,display_parts)
+        VALUES(?1,?2,?3,'assistant',?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        params![id,n,sid,reply.text,now,member,visibility,tools.as_ref().map(Value::to_string),
+            (!thinking.is_null()).then(||thinking.to_string()),reply.input,reply.output,(!links.is_empty()).then(||json!(links).to_string()),
+            parts.as_ref().map(Value::to_string)])?;
+    tx.execute(
+        "UPDATE sessions SET updated_at=?2 WHERE id=?1",
+        params![sid, now],
+    )?;
+    if member.is_some() && !private {
+        evidence(
+            &tx,
+            sid,
+            turn.task(),
+            "publicMessages",
+            Some(&n.to_string()),
+            None,
+        )?
+    }
+    tx.commit()?;
+    let mut row = json!({"id":id,"sessionId":sid,"role":"assistant","content":reply.text,"seq":n,"createdAt":now,
+        "author":member,"visibility":visibility,"toolCalls":tools,"thinking":thinking,"tokenCount":reply.input,"outputTokenCount":reply.output,"attachments":[],"isFinal":calls.is_empty()&&!private&&(!reply.text.is_empty()||!links.is_empty())});
+    if !links.is_empty() {
+        row["attachment_ids"] = json!(reply.attachments)
+    }
+    if let Some(parts) = parts {
+        row["displayParts"] = parts;
+    }
+    Ok(row)
+}
+
+/// Numeric PIDs may be reused. An earlier process, including a process with
+/// the same PID, cannot provide live evidence for an unfinished activity.
+fn process_id() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(new_id)
+}
+
+/// Task evidence, history and notifications expose the same public fields.
+/// The private tool call identifier stays in the activity table.
+fn project_activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Value>> {
+    let mut status: String = row.get("status")?;
+    if row.get::<_, i64>("position")? < 0 || (row.get::<_, bool>("control")? && status != "error") {
+        return Ok(None);
+    }
+    if status == "executing" && row.get::<_, String>("process_id")? != process_id() {
+        status = "unknown".into();
+    }
+    let id: String = row.get("id")?;
+    Ok(Some(
+        json!({"id":id,"callId":id,"memberId":row.get::<_,String>("member_id")?,
+        "runId":row.get::<_,String>("run_id")?,"toolName":row.get::<_,String>("tool_name")?,
+        "afterSeq":row.get::<_,i64>("after_seq")?,"order":row.get::<_,i64>("activity_order")?,"status":status}),
+    ))
+}
+
+pub(in crate::native) fn activity_page(
+    conn: &Connection,
+    sid: &str,
+    lower: Option<i64>,
+    upper: Option<i64>,
+) -> RpcResult {
+    let mut query = conn.prepare(
+        "SELECT * FROM group_activities WHERE group_id=?1 AND position>=0
+        AND (?2 IS NULL OR position>=?2) AND (?3 IS NULL OR position<?3) ORDER BY activity_order",
+    )?;
+    let items = query
+        .query_map(params![sid, lower, upper], project_activity)?
+        .filter_map(Result::transpose)
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Value::Array(items))
+}
+fn activity(conn: &Connection, sid: &str, id: &str) -> Result<Option<Value>, RpcError> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM group_activities WHERE group_id=?1 AND id=?2",
+            params![sid, id],
+            project_activity,
+        )
+        .optional()?
+        .flatten())
+}
+
+pub(super) fn finish_activities(turn: &Turn, member: &str) -> Result<Vec<Value>, RpcError> {
+    let conn = db(&turn.core)?;
+    let status = if turn.cancelled() {
+        "cancelled"
+    } else {
+        "unknown"
+    };
+    let mut stmt = conn.prepare(
+        "UPDATE group_activities SET status=?5 WHERE group_id=?1 AND member_id=?2
+        AND run_id=?3 AND process_id=?4 AND status='executing' RETURNING *",
+    )?;
+    let mut changes = stmt
+        .query_map(
+            params![turn.sid, member, turn.run_id, process_id(), status],
+            project_activity,
+        )?
+        .filter_map(Result::transpose)
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    changes.sort_by_key(|row| row["order"].as_i64());
+    Ok(changes)
+}
+
+fn activity_name(name: &str) -> &str {
+    let short = name
+        .strip_prefix("mcp:")
+        .and_then(|n| n.rsplit('/').next())
+        .unwrap_or(name);
+    if short.len() <= 80
+        && short
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+        && short
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
+    {
+        short
+    } else {
+        "工具调用"
+    }
+}
+pub(super) fn record_tool(turn: &Turn, call: &Value, status: &str) -> Result<(), RpcError> {
+    let start = status == "executing";
+    let name = required(call, "name")?;
+    let call_id = required(call, "id")?;
+    let mut data = call.clone();
+    data["toolName"] = json!(name);
+    data["status"] = json!(status);
+    if let Some(member) = turn.member() {
+        let mut conn = db(&turn.core)?;
+        let tx = conn.transaction()?;
+        let display = activity_name(name);
+        let control = matches!(display, "group_react" | "group_route");
+        data["runId"] = json!(turn.run_id);
+        let anchored = start || (control && status == "error");
+        let changed=tx.execute("INSERT INTO group_activities(id,group_id,member_id,run_id,process_id,call_id,tool_name,position,after_seq,status,control)
+            SELECT ?1,?2,?3,?4,?5,?6,?7,CASE WHEN ?8 THEN coalesce(max(seq),0) ELSE -1 END,
+                coalesce(max(CASE WHEN visibility='public' THEN seq END),0),?9,?10
+            FROM messages WHERE session_id=?2
+            ON CONFLICT(group_id,member_id,run_id,call_id) DO UPDATE SET status=excluded.status
+                WHERE group_activities.status='executing' AND excluded.status!='executing'
+                AND group_activities.process_id=excluded.process_id",
+            params![new_id(),turn.sid,member,turn.run_id,process_id(),call_id,display,anchored,status,control])?;
+        let (id,position,order):(String,i64,i64)=tx.query_row("SELECT id,position,activity_order FROM group_activities WHERE group_id=?1 AND member_id=?2 AND run_id=?3 AND call_id=?4",
+            params![turn.sid,member,turn.run_id,call_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        if position >= 0 {
+            data["startedAfterSeq"] = json!(position);
+            data["startOrder"] = json!(order);
+        }
+        let summary = if changed == 0 {
+            None
+        } else {
+            activity(&tx, &turn.sid, &id)?
+        };
+        if summary.is_some() {
+            evidence(
+                &tx,
+                &turn.sid,
+                turn.task(),
+                "toolSummaries",
+                Some(&id),
+                None,
+            )?
+        }
+        tx.commit()?;
+        drop(conn);
+        if let Some(summary) = summary {
+            turn.event("group.activity", summary)
+        }
+    } else {
+        data["displayPart"] = display::tool(turn, call_id);
+    }
+    turn.event(if start { "tool.call" } else { "tool.result" }, data);
+    Ok(())
+}
+
+pub(super) fn task(core: &Core, p: &Value) -> RpcResult {
+    task_at(&*db(core)?, p)
+}
+
+fn task_at(conn: &Connection, p: &Value) -> RpcResult {
+    let sid = required(p, "groupId")?;
+    let client = required(p, "clientSendId")?;
+    let cursor = p
+        .get("cursor")
+        .map_or(Some(0), Value::as_i64)
+        .filter(|i| *i >= 0)
+        .ok_or_else(|| invalid("cursor 必须为非负整数"))?;
+    let size = p
+        .get("pageSize")
+        .map_or(Some(50), Value::as_i64)
+        .filter(|n| (1..=100).contains(n))
+        .ok_or_else(|| invalid("pageSize 范围 1..100"))?;
+    let receipt=if conn.query_row("SELECT EXISTS(SELECT 1 FROM send_receipts WHERE kind='group' AND session_id=?1 AND client_send_id=?2)",params![sid,client],|r|r.get::<_,bool>(0))?{
+        status(conn,sid,client)?
+    }else{json!({"sessionId":sid,"clientSendId":client,"status":"unknown"})};
+    let task = conn
+        .query_row(
+            "SELECT status,stop_reason FROM group_tasks WHERE group_id=?1 AND client_send_id=?2",
+            params![sid, client],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+        )
+        .optional()?;
+    let (state, reason, complete) = match task {
+        Some((s, r)) => (s, json!(r), "complete"),
+        None if receipt["status"] == "unknown" => ("unknown".into(), Value::Null, "unknown"),
+        None => (
+            if receipt["status"] == "interrupted" {
+                "interrupted"
+            } else {
+                "indeterminate"
+            }
+            .into(),
+            receipt["result"]
+                .get("stopReason")
+                .unwrap_or(&receipt["status"])
+                .clone(),
+            "limited",
+        ),
+    };
+    let mut out = json!({"groupId":sid,"clientSendId":client,"status":state,"userSeq":receipt["userSeq"],"stopReason":reason,
+        "evidenceCompleteness":complete,"receipt":receipt,"nextCursor":null,"steps":[],"routingDecisions":[],"publicMessages":[],"toolSummaries":[]});
+    let mut stmt=conn.prepare("SELECT id,kind,ref,detail FROM group_task_evidence WHERE group_id=?1 AND client_send_id=?2 AND id>?3 ORDER BY id LIMIT ?4")?;
+    let mut rows = stmt.query(params![sid, client, cursor, size + 1])?;
+    let mut last = cursor;
+    for i in 0..=size {
+        let Some(r) = rows.next()? else { break };
+        if i == size {
+            out["nextCursor"] = json!(last);
+            break;
+        }
+        last = r.get(0)?;
+        let kind: String = r.get(1)?;
+        let reference = r.get::<_, Option<String>>(2)?.unwrap_or_default();
+        let value=match kind.as_str(){
+            "steps"|"routingDecisions"=>Some(serde_json::from_str::<Value>(&r.get::<_,String>(3)?)?),
+            "toolSummaries"=>activity(conn,sid,&reference)?,
+            "publicMessages"=>conn.query_row("SELECT id,seq,author,content,attachments FROM messages WHERE session_id=?1 AND seq=?2 AND role='assistant' AND visibility='public'",
+                params![sid,reference],|r|{
+                    let links=parse(r.get(4)?);
+                    let mut paths=vec![];let mut ids=vec![];
+                    for link in links.as_array().into_iter().flatten(){
+                        if let Some(path)=link["path"].as_str(){paths.push(path)}
+                        if let Some(id)=link["id"].as_str(){ids.push(id)}
+                    }
+                    let mut v=json!({"id":r.get::<_,String>(0)?,"seq":r.get::<_,i64>(1)?,"author":r.get::<_,Option<String>>(2)?,
+                        "role":"assistant","visibility":"public","content":r.get::<_,String>(3)?,"attachments":paths});
+                    if !ids.is_empty(){v["attachment_ids"]=json!(ids)}
+                    Ok(v)
+                }).optional()?,
+            _=>None
+        };
+        if let Some(v) = value {
+            out[&kind].as_array_mut().unwrap().push(v)
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_pages_follow_receipt_links_without_leaking_interleaved_or_private_messages() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("
+            CREATE TABLE send_receipts(session_id TEXT, client_send_id TEXT, kind TEXT, user_seq INTEGER, status TEXT, result_json TEXT);
+            CREATE TABLE group_tasks(group_id TEXT, client_send_id TEXT, status TEXT, stop_reason TEXT);
+            CREATE TABLE group_task_evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,group_id TEXT,client_send_id TEXT,kind TEXT,ref TEXT,detail TEXT,UNIQUE(group_id,client_send_id,kind,ref));
+            CREATE TABLE messages(id TEXT,seq INTEGER,session_id TEXT,role TEXT,visibility TEXT,author TEXT,content TEXT,attachments TEXT);
+            INSERT INTO send_receipts VALUES ('g','a','group',1,'accepted',NULL), ('g','b','group',2,'accepted',NULL);
+            INSERT INTO group_tasks VALUES ('g','a','completed','all_passed'),('g','b','running',NULL);
+            INSERT INTO messages VALUES ('3',3,'g','assistant','public','one','other-task',NULL),
+              ('4',4,'g','assistant','private-to-author','two','secret',NULL),('5',5,'g','assistant','public','two','own',NULL);
+        ").unwrap();
+        for (client, seq) in [("b", "3"), ("a", "4"), ("a", "5"), ("a", "5")] {
+            evidence(&conn, "g", Some(client), "publicMessages", Some(seq), None).unwrap();
+        }
+        evidence(
+            &conn,
+            "g",
+            Some("a"),
+            "steps",
+            Some("attempt"),
+            Some(&json!({"attemptId":"attempt"})),
+        )
+        .unwrap();
+        finish(&conn, "g", "a", &json!({"status":"completed"})).unwrap();
+        finish(&conn, "g", "a", &json!({"status":"failed"})).unwrap();
+        let mut query = json!({"groupId":"g","clientSendId":"a","pageSize":2});
+        let first = task_at(&conn, &query).unwrap();
+        assert_eq!(first["receipt"]["status"], "completed");
+        assert_eq!(first["publicMessages"].as_array().unwrap().len(), 1);
+        assert_eq!(first["publicMessages"][0]["content"], "own");
+        assert!(!first.to_string().contains("secret"));
+        query["cursor"] = first["nextCursor"].clone();
+        let page = task_at(&conn, &query).unwrap();
+        assert_eq!(page["steps"][0]["attemptId"], "attempt");
+        assert_eq!(page["nextCursor"], Value::Null);
+        assert_eq!(status(&conn, "g", "b").unwrap()["status"], "accepted");
+        query["pageSize"] = json!(101);
+        assert_eq!(task_at(&conn, &query).unwrap_err().code, -32602);
+    }
+}
+
+pub(super) fn detail(core: &Core, p: &Value) -> RpcResult {
+    let sid = required(p, "sessionId")?;
+    let member = opt(p, "memberId")?;
+    let conn = db(core)?;
+    if is_group(&conn,sid)?!=member.is_some() || (member.is_some() && !conn.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=?1 AND id=?2 AND removed_at IS NULL)",params![sid,member],|r|r.get::<_,bool>(0))?) {return Err(invalid("会话与快照归属不匹配"))}
+    let at = required(p, "capturedAt")?;
+    let snap = snapshot(sid, member)
+        .filter(|s| s["capturedAt"] == at)
+        .ok_or_else(|| invalid("此快照已更新，请打开最新快照"))?;
+    Ok(json!({"system":snap["system"],"messages":snap["messages"],"tools":snap["tools"]}))
+}

@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
-// One 32 MiB image expands to 42.67 MiB in Base64, before its JSON-RPC envelope.
-pub const MAX_TEXT: usize = 48 * 1024 * 1024;
+pub use crate::wire_limits::MAX_TEXT;
 const MAX_LINE: usize = 256 * 1024 * 1024;
 pub const CHUNK: usize = 64 * 1024;
 pub const META: usize = 16 * 1024;

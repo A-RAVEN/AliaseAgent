@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN" data-aliasagent-mobile="pairing"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>连接 AliasAgent</title><style>body{color-scheme:dark;background:#111521;color:#e7ebf3;font:1rem/1.6 system-ui;margin:12vh auto;max-width:30rem;padding:1.5rem}button{font:inherit;padding:.4em 1em}</style>
+<h1>连接 AliasAgent</h1><p id="status" role="status">正在连接电脑…</p><button hidden id="retry">重试连接</button>
+<script>const code=location.hash.slice(1);history.replaceState(null,'','/pair');
+window.addEventListener('hashchange',()=>{if(location.hash)location.reload()});
+const retry=document.getElementById('retry'),statusText=document.getElementById('status');
+const mobile=document.documentElement.dataset;
+async function connect(){mobile.aliasagentMobile='pairing';retry.hidden=true;statusText.textContent='正在连接电脑…';try {
+async function post(path,body){return fetch(path,{method:'POST',body,cache:'no-store'})}
+let res=await post('/pair/renew');if(res.status===401&&code)res=await post('/pair/exchange',code);
+if(res.ok){location.replace('/');return}
+mobile.aliasagentMobile=res.status===401?'unauthorized':'offline';
+retry.hidden=res.status===401;
+statusText.textContent=res.status===401?'请在电脑的「移动访问」中生成新二维码，用手机相机扫码。':'连接失败，请检查电脑上的移动访问状态。';
+}catch{mobile.aliasagentMobile='offline';statusText.textContent='暂时连不上电脑，请检查网络后重试。';retry.hidden=false}}
+retry.onclick=connect;connect()</script></html>
