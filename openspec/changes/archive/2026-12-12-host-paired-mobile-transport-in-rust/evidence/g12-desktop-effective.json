@@ -1,0 +1,41 @@
+{
+  "surface": "desktop member view",
+  "method": "Mouse-edited the member setting, saved, addressed that member and opened the actual context for the completed turn.",
+  "requestText": "G12 PC 核对编辑后的实际指令",
+  "markerOccurrencesInDisplayedSystem": {
+    "QA_G12_ROLE": 1,
+    "QA_G12_FRAGMENT": 1,
+    "QA_G12_NOTICE": 1,
+    "QA_G12_PRIVATE": 1,
+    "QA_G12_APPEND_OLD": 0,
+    "QA_G12_APPEND_NEW": 1
+  },
+  "savedSnapshot": {
+    "roleVersion": 1,
+    "fragmentVersion": 1,
+    "originalAppend": "QA_G12_APPEND_OLD"
+  },
+  "afterAndroidClearedAndSaved": {
+    "requestText": "G12 Android 核对清空后的实际指令 5558",
+    "desktopMarkerOccurrencesInDisplayedSystem": {
+      "QA_G12_ROLE": 1,
+      "QA_G12_FRAGMENT": 1,
+      "QA_G12_NOTICE": 1,
+      "QA_G12_PRIVATE": 1,
+      "QA_G12_APPEND_OLD": 0,
+      "QA_G12_APPEND_NEW": 0
+    },
+    "desktopAndAndroidOriginalSnapshotAppend": "QA_G12_APPEND_OLD"
+  },
+  "screenshots": [
+    "desktop-g12-original-override.png",
+    "desktop-g12-edited-override.png",
+    "desktop-g12-effective-new.png",
+    "desktop-g12-immutable-snapshot.png",
+    "desktop-g12-after-android-clear.png",
+    "android-g12-append-new-readback.png",
+    "android-g12-append-cleared-reopened.png",
+    "android-g12-after-clear-delivered.png",
+    "android-g12-original-snapshot-old.png"
+  ]
+}

@@ -2,11 +2,11 @@
 
 当前的桌面与 Android 逐项操作及截图见 [GUI 验收清单](gui-parity.md)。
 
-本轮鼠标验收使用原生 Windows 桌面壳和已安装调试 APK 的 Android 15 模拟器，少数较早的桌面操作使用独立桌面 Web 窗口，逐项注明。两端连接同一隔离核心，模型返回可重复的测试回复。模拟器相机扫描桌面生成的配对码，固定测试地址通过本机 TLS 转发。APK 的 SHA-256 为 `8C8F06F8A7F19DA507F53B974A838210D716A7BEC05CC8394FD73CB194D60CC6`。真实手机、真实公网 cpolar 重连和待验的桌面与手机操作仍在清单中。
+此前的鼠标验收使用原生 Windows 桌面壳和已安装调试 APK 的 Android 15 模拟器，少数较早的桌面操作使用独立桌面 Web 窗口，逐项注明。两端连接同一隔离核心，模型返回可重复的测试回复。模拟器相机扫描桌面生成的配对码，固定测试地址通过本机 TLS 转发。APK 的 SHA-256 为 `8C8F06F8A7F19DA507F53B974A838210D716A7BEC05CC8394FD73CB194D60CC6`。真实手机、真实公网 cpolar 重连和待验的桌面与手机操作仍在清单中。
 
 鼠标复测发现并修正了输入法展开时发送按钮被遮挡、用户消息里的换行被折叠，以及手机成员名单漏显示「已移除」。[键盘遮挡时](evidence/mouse/android-keyboard-prompt-overlap.png) · [修复后带键盘发送](evidence/mouse/android-keyboard-prompt-fixed.png) · [发送结果](evidence/mouse/android-keyboard-send-fixed.png) · [换行修复前](evidence/mouse/android-multiline-sent.png) · [换行修复后](evidence/mouse/android-multiline-fixed.png) · [移除标记](evidence/mouse/android-removed-badge-fixed.png) · [已移除成员的历史](evidence/mouse/android-removed-history-fixed.png)
 
-以下为配对客户端初版的历史验收。历史调试 APK 的 SHA-256 为 `017c7d6e5aa6613032be5c5fcbd581ce09c13d93e261284c9fc62f4703b1d66c`，当时已验证 APK v2 签名。该散列仅标识历史 APK。下述浏览器和 Android 自动回归覆盖基本配对、会话和预览路径。当前版本的真实鼠标操作及截图以逐项清单为准。
+以下为配对客户端初版的历史验收。历史调试 APK 的 SHA-256 为 `017c7d6e5aa6613032be5c5fcbd581ce09c13d93e261284c9fc62f4703b1d66c`，当时已验证 APK v2 签名。该散列仅标识历史 APK。下述浏览器和 Android 自动回归覆盖基本配对、会话和预览路径。已取得的界面证据与截图以逐项清单为准。
 
 ## 当前版本的补充自动回归
 
@@ -25,7 +25,7 @@
 
 使用 Windows Android Emulator 36.5.11 和 WHPX，启动独立 AOSP API 35 x86_64 虚拟设备，系统为 Android 15，WebView 为 124.0.6367.219。
 
-同一隔离核心分别连接桌面 Edge 和安装了调试 APK 的 Android WebView。测试 APK 将桌面二维码中的一次性邀请传给应用的扫码结果回调。原生应用校验地址，WebView 使用测试证书通过 HTTPS 完成真实网关配对。测试证书仅在该虚拟设备内受信，系统名称映射和 ADB 转发将请求送到隔离核心。模拟器测试覆盖扫码结果后的流程，相机识别仍需真机验证。
+同一隔离核心分别连接桌面 Edge 和安装了调试 APK 的 Android WebView。测试 APK 将桌面二维码中的一次性邀请传给应用的扫码结果回调。原生应用校验地址，WebView 使用测试证书通过 HTTPS 完成真实网关配对。测试证书仅在该虚拟设备内受信，系统名称映射和 ADB 转发将请求送到隔离核心。此轮模拟器测试覆盖扫码结果后的流程，未涉及相机识别。
 
 - 聊天就绪后应用保存已验证地址，设置中未发现一次性配对码。
 - Android 新建单聊并发出消息，桌面同步会话和标题，原群草稿保留。桌面新建群聊后，Android 同步会话。两端验证群主和工作目录同步。

@@ -17,6 +17,7 @@ import '../runtime_paths.dart';
 
 import '../../models/provider_config.dart';
 import '../logging.dart';
+import '../windows_process_tree.dart';
 import 'app_server_client.dart';
 import 'codex_locator.dart';
 
@@ -105,7 +106,7 @@ class AppServerProcessManager implements ExternalProcessHost {
   final CodexLocator Function() _locatorFactory;
   final AppServerLauncher _launcher;
 
-  /// 测试注入：模拟 Windows `Get-CimInstance` 快照超时。生产为 null，走真实快照。
+  /// 测试注入：模拟后代快照不可用。生产为 null，走真实快照。
   final DescendantPidSnapshot? descendantSnapshot;
 
   Process? _process;
@@ -194,8 +195,7 @@ class AppServerProcessManager implements ExternalProcessHost {
   ///
   /// 幂等；释放后该实例不再启动新进程（下次用户轮应由新的实例负责）。
   ///
-  /// 关键顺序：后代快照必须在**父进程仍存活**时取。快照不可用（Windows 上
-  /// `Get-CimInstance` 在高并发下会超时）时**不得**先优雅关闭父进程 —— 那会让它
+  /// 关键顺序：后代快照必须在**父进程仍存活**时取。快照不可用时**不得**先优雅关闭父进程 —— 那会让它
   /// 刚起的子进程变成孤儿，之后再 `taskkill /T` 也枚举不到。此时直接按已持有的
   /// root pid 做树杀（Windows `taskkill /PID <root> /T /F`）。
   @override
@@ -408,7 +408,7 @@ class AppServerProcessManager implements ExternalProcessHost {
     }
   }
 
-  /// 关闭前快照 [rootPid] 的全部后代 pid（广度优先；Windows `Get-CimInstance`，
+  /// 关闭前快照 [rootPid] 的全部后代 pid（广度优先；Windows Tool Help API，
   /// POSIX `ps`）。
   ///
   /// 返回 `null` = 快照不可用/不可靠（超时、命令失败）——调用方必须改用
@@ -418,27 +418,7 @@ class AppServerProcessManager implements ExternalProcessHost {
     if (override != null) return override(rootPid);
     try {
       if (Platform.isWindows) {
-        final script = r'''
-__ROOT__
-$all = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId
-$out = @()
-$frontier = @($root)
-while ($frontier.Count -gt 0) {
-  $next = @()
-  foreach ($p in $frontier) {
-    $children = @($all | Where-Object { $_.ParentProcessId -eq $p })
-    foreach ($c in $children) { $out += [int]$c.ProcessId; $next += [int]$c.ProcessId }
-  }
-  $frontier = $next
-}
-$out -join ","
-'''
-            .replaceFirst('__ROOT__', '\$root = $rootPid');
-        final result = await Process.run(
-          'powershell',
-          <String>['-NoProfile', '-NonInteractive', '-Command', script],
-        ).timeout(const Duration(seconds: 5));
-        return _parsePidList('${result.stdout}');
+        return snapshotWindowsDescendants(rootPid);
       }
       final result = await Process.run('ps', <String>['-eo', 'pid=,ppid='])
           .timeout(const Duration(seconds: 5));
@@ -453,28 +433,11 @@ $out -join ","
   Future<void> _killVerifiedDescendants(int rootPid, List<int> pids) async {
     try {
       if (Platform.isWindows) {
-        final set = <int>[rootPid, ...pids].join(',');
-        final script = r'''
-$set = @(__SET__)
-$live = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId |
-  Where-Object { $set -contains $_.ProcessId }
-foreach ($p in $live) {
-  if ($p.ProcessId -ne __ROOT__ -and $set -contains $p.ParentProcessId) {
-    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
-    Write-Output $p.ProcessId
-  }
-}
-'''
-            .replaceFirst('__SET__', set)
-            .replaceFirst('__ROOT__', '\$rootPid');
-        final result = await Process.run(
-          'powershell',
-          <String>['-NoProfile', '-NonInteractive', '-Command', script],
-        ).timeout(const Duration(seconds: 10));
-        final killed = '${result.stdout}'.trim();
+        final killed = killVerifiedWindowsDescendants(rootPid, pids);
         if (killed.isNotEmpty) {
-          debugPrint('[AliasAgent] app-server($label) 清理残留子进程：'
-              '${killed.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).join(', ')}');
+          debugPrint(
+            '[AliasAgent] app-server($label) 清理残留子进程：${killed.join(', ')}',
+          );
         }
         return;
       }
@@ -496,11 +459,6 @@ foreach ($p in $live) {
       debugPrint('[AliasAgent] app-server($label) 清理残留子进程失败：$e');
     }
   }
-
-  static List<int> _parsePidList(String text) => <int>[
-        for (final part in text.split(','))
-          if (int.tryParse(part.trim()) != null) int.parse(part.trim()),
-      ];
 
   static List<int> _parsePidTree(String psOutput, int rootPid) {
     final childrenOf = <int, List<int>>{};

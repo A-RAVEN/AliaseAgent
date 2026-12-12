@@ -18,11 +18,35 @@ Windows 正式版从 1.1.0 起在程序目录提供 `aliasagent.exe`。在该目
 
 上面两条命令可以离线列出方法、查阅模板及会话工作流的参数和结果示例。用 `call <方法名>` 连接核心，参数作为 UTF-8 JSON 对象写入标准输入。无参调用可以在方法名后加 `--empty`。PowerShell 5.1 中先设置管道编码；多行系统提示词交给 `ConvertTo-Json` 转义。退出码 0 表示 RPC 成功，2 表示输入错误，3 表示连接或实例身份错误，4 表示核心拒绝了该方法调用。执行模型任务时还要检查返回结果里的状态。
 
+### 显示同一核心的工作区
+
+```powershell
+'{"target":"mobileAccess"}' | & .\scripts\aliasagent.cmd --profile dev call workspace.show
+@{target='session'; id=$sessionId} | ConvertTo-Json -Compress | & .\scripts\aliasagent.cmd --profile dev call workspace.show
+```
+
+将 `$sessionId` 替换为 `session.list` 返回的 ID。群聊使用 `target='group'` 和 `group.list` 返回的群 ID。测试环境改用 `--profile test --port <端口>`。此命令向连接同一核心的本机工作区发送导航请求。`requested:true` 表示请求已发出。没有打开工作区时不会启动窗口，CLI 无法确认界面已经显示。远程移动客户端不接收此请求。
+
 ```powershell
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 @{ includeLocalCodex = $true } | ConvertTo-Json -Compress |
   & .\scripts\aliasagent.cmd --profile dev call template.list
 ```
+
+## 管理移动访问
+
+使用带 `mobile` 子命令的 CLI 连接已运行的本机核心。CLI 校验核心身份，并通过同一环回端口使用桌面移动访问面板的控制入口。`status` 输出启用状态、入口地址、设置及设备名单。`enable` 和 `apply` 接收完整的设置对象，`{}` 使用动态地址和默认客户端。使用预留地址时同时给出预留名称和对应的 `region`，指定客户端时传本机 `executable` 路径。
+
+```powershell
+.\aliasagent.exe mobile status
+@{} | ConvertTo-Json -Compress | .\aliasagent.exe mobile enable
+@{ reservedSubdomain = $reservedName; region = $region; executable = $cpolarPath } |
+  ConvertTo-Json -Compress | .\aliasagent.exe mobile apply
+@{ id = $deviceId } | ConvertTo-Json -Compress | .\aliasagent.exe mobile revoke
+.\aliasagent.exe mobile disable
+```
+
+入口就绪后，`mobile pair` 在 stdout 返回一次性邀请的 `url` 和 `expiresAt`。可用 `$invite = .\aliasagent.exe mobile pair | ConvertFrom-Json` 保存在当前 PowerShell 会话，用于交给本次配对设备。请将邀请 URL 当作临时凭据，截图、日志和报告只记录到期、设备状态与结果。设备配对成功后可通过 `mobile status` 取得撤销用的 `id`，并在相同核心的移动访问面板读回。控制请求被拒绝时，CLI 退出 4 并返回 `httpStatus`。`--profile`、`--port` 和 `--config` 的选用方式与其他命令一致。
 
 ## 创建独立角色
 

@@ -49,6 +49,12 @@ pub enum WorkerFrame {
         status: u16,
         headers: BTreeMap<String, String>,
         mode: ResourceMode,
+        #[serde(rename = "cookieHeaders", default)]
+        cookie_headers: Vec<String>,
+        #[serde(rename = "afterDelivery", default)]
+        after_delivery: bool,
+        #[serde(default)]
+        asset: Option<MobileAsset>,
     },
     #[serde(rename = "resource.responseChunk")]
     ResourceChunk {
@@ -69,6 +75,18 @@ pub enum WorkerFrame {
         rid: u64,
         chunks: usize,
     },
+    #[serde(rename = "mobile.listen")]
+    MobileListen {
+        #[serde(rename = "opId")]
+        op_id: u64,
+        epoch: u64,
+    },
+    #[serde(rename = "mobile.unlisten")]
+    MobileUnlisten {
+        #[serde(rename = "opId")]
+        op_id: u64,
+        epoch: u64,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -77,6 +95,8 @@ pub enum HostFrame {
     Open {
         id: u64,
         compact: bool,
+        #[serde(rename = "mobilePermit", skip_serializing_if = "Option::is_none")]
+        mobile_permit: Option<String>,
     },
     Text {
         id: u64,
@@ -113,6 +133,32 @@ pub enum HostFrame {
         rid: u64,
         chunks: usize,
     },
+    #[serde(rename = "resource.delivered")]
+    ResourceDelivered {
+        rid: u64,
+        epoch: u64,
+        delivered: bool,
+    },
+    #[serde(rename = "mobile.listenerResult")]
+    MobileListenerResult {
+        #[serde(rename = "opId")]
+        op_id: u64,
+        epoch: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'static str>,
+    },
+    #[serde(rename = "mobile.listenerLost")]
+    MobileListenerLost {
+        epoch: u64,
+    },
+    #[serde(rename = "mobile.releasePermit")]
+    MobileReleasePermit {
+        epoch: u64,
+        #[serde(rename = "connId")]
+        conn_id: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -120,6 +166,15 @@ pub enum HostFrame {
 pub enum ResourceRoute {
     GeneratedImage,
     Mcp,
+    Mobile,
+    DesktopControl,
+    MobileWs,
+}
+
+impl ResourceRoute {
+    pub fn mobile(self) -> bool {
+        matches!(self, Self::Mobile | Self::DesktopControl | Self::MobileWs)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -134,6 +189,24 @@ pub enum ResourceMetadata {
     Mcp {
         token: String,
     },
+    Mobile {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        epoch: Option<u64>,
+        #[serde(rename = "localPort")]
+        local_port: u16,
+        path: String,
+        query: String,
+        headers: Vec<(String, String)>,
+        #[serde(rename = "connId", skip_serializing_if = "Option::is_none")]
+        conn_id: Option<u64>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MobileAsset {
+    MobileIndex,
+    MobileAsset,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -183,6 +256,12 @@ pub async fn read_frame(
         }
     }
     match &frame {
+        WorkerFrame::MobileListen { op_id, epoch }
+        | WorkerFrame::MobileUnlisten { op_id, epoch }
+            if *op_id == 0 || *epoch == 0 || line.len() > META =>
+        {
+            return Err(invalid("invalid mobile listener operation"));
+        }
         WorkerFrame::Text { id, text } if *id == 0 || text.len() > MAX_TEXT => {
             return Err(invalid("invalid worker text frame ID or size"));
         }

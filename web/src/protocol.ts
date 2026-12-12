@@ -300,6 +300,10 @@ export interface AgentEvent {
 
 export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
+export type WorkspaceTarget =
+  | { target: 'mobileAccess' }
+  | { target: 'session' | 'group'; id: string };
+
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -307,6 +311,7 @@ type Pending = {
 
 export interface RpcClientOptions {
   beforeConnect?: () => Promise<void>;
+  allowWorkspaceShow?: boolean;
   /** 重连/心跳参数（默认取 tokens 的 `layoutConfig`，测试可注入小值）。 */
   config?: LayoutConfig;
   /** WebSocket 构造（默认浏览器全局；vitest 里注入 `ws` 的实现）。 */
@@ -331,6 +336,7 @@ export class RpcClient {
 
   constructor(options: RpcClientOptions = {}) {
     this.beforeConnect = options.beforeConnect;
+    this.allowWorkspaceShow = options.allowWorkspaceShow === true;
     this.config = options.config ?? layoutConfig;
     this.createSocket =
       options.webSocketFactory ?? ((url: string) => new WebSocket(url));
@@ -338,6 +344,7 @@ export class RpcClient {
 
   private readonly config: LayoutConfig;
   private readonly beforeConnect?: () => Promise<void>;
+  private readonly allowWorkspaceShow: boolean;
   private readonly createSocket: (url: string) => WebSocket;
   private viewport?: MediaQueryList;
   private readonly viewportChanged = (event: MediaQueryListEvent) => {
@@ -351,6 +358,7 @@ export class RpcClient {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly eventHandlers = new Set<(event: AgentEvent) => void>();
+  private readonly workspaceHandlers = new Set<(target: WorkspaceTarget) => void>();
   private readonly statusHandlers = new Set<(status: ConnectionStatus) => void>();
   private readonly reconnectedHandlers = new Set<() => void>();
 
@@ -366,6 +374,11 @@ export class RpcClient {
   onEvent(handler: (event: AgentEvent) => void): () => void {
     this.eventHandlers.add(handler);
     return () => this.eventHandlers.delete(handler);
+  }
+
+  onWorkspaceShow(handler: (target: WorkspaceTarget) => void): () => void {
+    this.workspaceHandlers.add(handler);
+    return () => this.workspaceHandlers.delete(handler);
   }
 
   onStatus(handler: (status: ConnectionStatus) => void): () => void {
@@ -481,7 +494,9 @@ export class RpcClient {
         }
         this.scheduleReconnect();
       };
-      socket.onmessage = (message) => this.handleMessage(message.data);
+      socket.onmessage = (message) => {
+        if (this.socket === socket) this.handleMessage(message.data);
+      };
     });
   }
 
@@ -596,6 +611,22 @@ export class RpcClient {
     try {
       decoded = JSON.parse(raw) as Record<string, unknown>;
     } catch {
+      return;
+    }
+    if (!decoded || typeof decoded !== 'object') return;
+    if (decoded.method === 'workspace.show') {
+      if (!this.allowWorkspaceShow || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
+      const params = decoded.params;
+      if (!params || typeof params !== 'object' || Array.isArray(params) || !('target' in params)) return;
+      const { target } = params;
+      let destination: WorkspaceTarget;
+      if (target === 'mobileAccess' && Object.keys(params).length === 1) {
+        destination = { target };
+      } else if ((target === 'session' || target === 'group') && Object.keys(params).length === 2 &&
+        'id' in params && typeof params.id === 'string' && params.id.trim()) {
+        destination = { target, id: params.id };
+      } else return;
+      for (const handler of this.workspaceHandlers) handler(destination);
       return;
     }
     if (decoded.method === 'agent.event' && decoded.params) {

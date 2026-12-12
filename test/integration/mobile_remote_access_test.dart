@@ -7,6 +7,7 @@ import 'package:alias_agent/core/headless_core.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/external/codex_locator.dart';
 import 'package:alias_agent/services/generated_image_store.dart';
+import 'package:alias_agent/services/runtime_paths.dart';
 import 'package:alias_agent/services/tool_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -38,6 +39,127 @@ class _LoopbackTunnel extends MobileTunnel {
 }
 
 void main() {
+  test(
+    'mobile CLI uses desktop control after checking the isolated core identity',
+    () async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      final runtime = RuntimePaths.current;
+      final root = runtime.dataRoot;
+      final buildDir = Directory(p.join(root, 'mobile-cli-build'));
+      final compiler = await Process.run('dart', [
+        'build',
+        'cli',
+        '-t',
+        'bin/alias_agent.dart',
+        '-o',
+        buildDir.path,
+      ], runInShell: Platform.isWindows);
+      expect(compiler.exitCode, 0, reason: '${compiler.stderr}');
+      final executable = p.join(
+        buildDir.path,
+        'bundle',
+        'bin',
+        Platform.isWindows ? 'alias_agent.exe' : 'alias_agent',
+      );
+      final tunnel = _LoopbackTunnel();
+      final core = await buildHeadlessCore(
+        config: kGroupTestConfig,
+        sidecar: FakeSidecar(),
+        openDatabase: () => DatabaseService.openAt(root),
+        configPath: p.join(root, 'config.json'),
+        attachmentsDir: p.join(root, 'attachments'),
+      );
+      addTearDown(core.stop);
+      await core.start(
+        mobileTunnel: () => tunnel,
+        verifyMobileEndpoint: (_, _) async => true,
+      );
+
+      Future<Map<String, dynamic>> run(
+        String action, {
+        Map<String, Object?>? input,
+        String? wrongRoot,
+        int exit = 0,
+      }) async {
+        final process = await Process.start(
+          executable,
+          [
+            '--profile',
+            'test',
+            '--port',
+            '${core.url.port}',
+            'mobile',
+            action,
+            if (input == null) '--empty',
+          ],
+          environment: {
+            ...runtime.subprocessEnvironment,
+            if (wrongRoot != null) 'ALIASAGENT_DATA_ROOT': wrongRoot,
+          },
+          includeParentEnvironment: false,
+        );
+        final stdout = utf8.decoder.bind(process.stdout).join();
+        final stderr = utf8.decoder.bind(process.stderr).join();
+        if (input != null) process.stdin.write(jsonEncode(input));
+        await process.stdin.close();
+        expect(
+          await process.exitCode,
+          exit,
+          reason: 'mobile $action exit status',
+        );
+        final err = await stderr;
+        final out = await stdout;
+        expect(exit == 0 ? err.isEmpty : out.isEmpty, isTrue);
+        return jsonDecode(exit == 0 ? out : err) as Map<String, dynamic>;
+      }
+
+      expect((await run('status'))['enabled'], isFalse);
+      final other = Directory(p.join(root, 'other'))..createSync();
+      await run('enable', wrongRoot: other.path, exit: 3);
+      expect((await run('status'))['enabled'], isFalse);
+      expect((await run('enable'))['enabled'], isTrue);
+      final bad = await run(
+        'apply',
+        input: {'reservedSubdomain': 'fixture'},
+        exit: 4,
+      );
+      expect(bad['error'], {'action': 'enable', 'httpStatus': 400});
+      final configured = await run(
+        'apply',
+        input: {'reservedSubdomain': 'fixture', 'region': 'cn'},
+      );
+      expect(configured['options']['reservedSubdomain'], 'fixture');
+      expect(configured['options']['region'], 'cn');
+
+      final invitation = Uri.parse((await run('pair'))['url'] as String);
+      expect(
+        invitation.origin == tunnel.origin &&
+            invitation.path == '/pair' &&
+            invitation.hasFragment,
+        isTrue,
+      );
+      final http = HttpClient();
+      addTearDown(() => http.close(force: true));
+      final request = await http.postUrl(
+        tunnel.local.resolve('/pair/exchange'),
+      );
+      request.headers.set('origin', tunnel.origin);
+      request.write(invitation.fragment);
+      final paired = await request.close();
+      expect(paired.statusCode, 204);
+      await paired.drain<void>();
+      final devices = (await run('status'))['devices'] as List;
+      expect(devices.length, 1);
+      final id = (devices.single as Map)['id'] as String;
+      expect((await run('revoke', input: {'id': id}))['devices'], isEmpty);
+      expect((await run('disable'))['enabled'], isFalse);
+      final after = await run('pair', exit: 4);
+      expect(after['error'], {'action': 'pair', 'httpStatus': 400});
+    },
+    timeout: const Timeout(Duration(minutes: 4)),
+  );
+
   test(
     'mobile browser pairs through TLS from the desktop QR and resumes its session',
     () async {

@@ -415,24 +415,41 @@ class ScenarioPromptService {
     return rows.isEmpty ? null : rows.single['body'] as String;
   }
 
-  /// Render a live group instruction without changing the bound source snapshot.
-  Future<String> groupPrompt(String groupId, Map<String, dynamic>? snapshot, String fallback) async {
-    return renderGroupPrompt(snapshot, fallback, await readCommonNotes(groupId));
+  /// Render current member instructions without modifying the original snapshot.
+  Future<String> groupPrompt(
+    String groupId,
+    Map<String, dynamic>? snapshot,
+    String fallback, {
+    required String? append,
+  }) async {
+    return renderGroupPrompt(
+      snapshot,
+      fallback,
+      await readCommonNotes(groupId),
+      append: append,
+    );
   }
 
-  static String renderGroupPrompt(Map<String, dynamic>? snapshot, String fallback, String? notes) {
+  static String renderGroupPrompt(
+    Map<String, dynamic>? snapshot,
+    String fallback,
+    String? notes, {
+    required String? append,
+  }) {
     final segments = (snapshot?['segments'] as List?)?.cast<Map>();
     final before = <String>[];
     final after = <String>[];
     if (segments == null) {
+      // Existing members without a snapshot already have their override in fallback.
       if (fallback.isNotEmpty) before.add(fallback);
     } else {
       for (final segment in segments) {
         final source = segment['source'];
-        if (source == 'common_notes') continue;
-        final target = source == 'private_notes' || source == 'append' ? after : before;
+        if (source == 'common_notes' || source == 'append') continue;
+        final target = source == 'private_notes' ? after : before;
         target.add(segment['text'] as String);
       }
+      if (append != null && append.trim().isNotEmpty) after.add(append);
     }
     return [
       ...before,

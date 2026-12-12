@@ -66,11 +66,16 @@ export function SessionList({
     setDraftTitle(session.title);
   };
 
+  const cancelRename = () => {
+    setEditingId(null);
+    setDraftTitle('');
+  };
+
   const commitRename = () => {
     const title = draftTitle.trim();
     const sessionId = editingId;
-    setEditingId(null);
-    if (!sessionId || title.length === 0) return;
+    if (disabled || !sessionId || title.length === 0) return;
+    cancelRename();
     onRename(sessionId, title);
   };
 
@@ -140,45 +145,68 @@ export function SessionList({
                   className="flex items-center gap-1"
                 >
                   {editing ? (
-                    <input
-                      data-testid="session-rename-input"
-                      autoFocus
-                      value={draftTitle}
-                      onChange={(event) => setDraftTitle(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault();
-                          commitRename();
-                        } else if (event.key === 'Escape') {
-                          setEditingId(null);
-                        }
-                      }}
-                      className="h-8 min-w-0 flex-1 rounded-card border border-accent bg-surface px-2 text-sm text-fg outline-none"
-                    />
+                    <>
+                      <input
+                        data-testid="session-rename-input"
+                        aria-label="会话名称"
+                        autoFocus
+                        value={draftTitle}
+                        onChange={(event) => setDraftTitle(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            commitRename();
+                          } else if (event.key === 'Escape') {
+                            event.preventDefault();
+                            cancelRename();
+                          }
+                        }}
+                        className="h-8 min-w-0 flex-1 rounded-card border border-accent bg-surface px-2 text-sm text-fg outline-none"
+                      />
+                      <button
+                        type="button"
+                        data-testid="session-rename-save"
+                        disabled={disabled || draftTitle.trim().length === 0}
+                        onClick={commitRename}
+                        className="shrink-0 rounded-card px-2 py-2 text-xs text-accent hover:bg-surface-2 disabled:opacity-40"
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="session-rename-cancel"
+                        onClick={cancelRename}
+                        className="shrink-0 rounded-card px-2 py-2 text-xs text-muted hover:bg-surface-2 hover:text-fg"
+                      >
+                        取消
+                      </button>
+                    </>
                   ) : (
-                    <button
-                      type="button"
-                      data-testid="session-row"
-                      data-kind={session.kind}
-                      data-session-id={session.id}
-                      aria-current={selected ? 'true' : undefined}
-                      title={`${session.title}（${sessionKindLabel(session)} · ${session.agentType}）`}
-                      onClick={() => onSelect(session.id)}
-                      className={
-                        selected
-                          ? 'h-full min-w-0 flex-1 truncate rounded-card bg-surface-2 px-2 text-left text-sm text-fg'
-                          : 'h-full min-w-0 flex-1 truncate rounded-card px-2 text-left text-sm text-muted hover:bg-surface-2'
-                      }
-                    >
-                      <span className="flex min-w-0 items-center gap-1">
-                        {badge !== null && (
-                          <span
-                            data-testid="session-kind-badge"
-                            className="shrink-0 text-xs text-accent"
-                          >
-                            {badge}
-                          </span>
-                        )}
+                    <>
+                      <button
+                        type="button"
+                        data-testid="session-row"
+                        data-kind={session.kind}
+                        data-session-id={session.id}
+                        aria-current={selected ? 'true' : undefined}
+                        title={`${session.title}（${sessionKindLabel(session)} · ${session.agentType}）`}
+                        onClick={() => onSelect(session.id)}
+                        className={
+                          selected
+                            ? 'h-full min-w-0 flex-1 truncate rounded-card bg-surface-2 px-2 text-left text-sm text-fg'
+                            : 'h-full min-w-0 flex-1 truncate rounded-card px-2 text-left text-sm text-muted hover:bg-surface-2'
+                        }
+                      >
+                        <span className="flex min-w-0 items-center gap-1">
+                          {badge !== null && (
+                            <span
+                              data-testid="session-kind-badge"
+                              className="shrink-0 text-xs text-accent"
+                            >
+                              {badge}
+                            </span>
+                          )}
                         <span
                           data-testid="session-title"
                           className="min-w-0 truncate"
@@ -187,32 +215,33 @@ export function SessionList({
                         </span>
                       </span>
                     </button>
+                      <button
+                        type="button"
+                        data-testid="session-rename"
+                        title="重命名"
+                        aria-label={`重命名 ${session.title}`}
+                        disabled={disabled}
+                        onClick={() => beginRename(session)}
+                        className="shrink-0 rounded-card px-1 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-30"
+                      >
+                        改名
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="session-delete"
+                        title="删除"
+                        aria-label={`删除 ${session.title}`}
+                        disabled={disabled}
+                        onClick={() => {
+                          setEditingId(null);
+                          setPendingDeleteId(session.id);
+                        }}
+                        className="shrink-0 rounded-card px-1 py-1 text-xs text-danger/80 hover:bg-surface-2 hover:text-danger disabled:opacity-30"
+                      >
+                        删除
+                      </button>
+                    </>
                   )}
-                  <button
-                    type="button"
-                    data-testid="session-rename"
-                    title="重命名"
-                    aria-label={`重命名 ${session.title}`}
-                    disabled={disabled}
-                    onClick={() => beginRename(session)}
-                    className="shrink-0 rounded-card px-1 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-30"
-                  >
-                    改名
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="session-delete"
-                    title="删除"
-                    aria-label={`删除 ${session.title}`}
-                    disabled={disabled}
-                    onClick={() => {
-                      setEditingId(null);
-                      setPendingDeleteId(session.id);
-                    }}
-                    className="shrink-0 rounded-card px-1 py-1 text-xs text-danger/80 hover:bg-surface-2 hover:text-danger disabled:opacity-30"
-                  >
-                    删除
-                  </button>
                 </div>
               );
             })}

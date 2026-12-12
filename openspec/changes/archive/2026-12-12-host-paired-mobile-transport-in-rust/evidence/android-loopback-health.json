@@ -1,0 +1,12 @@
+{
+  "emulator": "emulator-5558",
+  "androidSdk": 35,
+  "url": "https://aliasagent-fixture.cpolar.cn/mobile-health",
+  "syntheticDns": "192.0.2.64",
+  "proxy": "127.0.0.1:19445",
+  "fixture": "127.0.0.1:19443",
+  "httpStatus": 200,
+  "responseBytes": 43,
+  "strictFixtureCAAndHostnameVerified": true,
+  "probe": "Unprivileged Android Java HttpsURLConnection with a probe-only trust store and default hostname verifier"
+}

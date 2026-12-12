@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../services/local_resource_response.dart';
+import 'core_pipe_mobile.dart';
 import 'headless_core.dart';
+import 'mobile_gateway.dart';
 
 const _maxChunkBytes = 64 * 1024;
 const _maxChunkBase64 = ((_maxChunkBytes + 2) ~/ 3) * 4;
@@ -23,9 +25,15 @@ typedef ResourceFrameSender =
 
 /// Private resource routing on the inherited core pipe. IDs are unrelated to WS.
 class CorePipeResources {
-  CorePipeResources(this.core, {required this.send, required this.discard});
+  CorePipeResources(
+    this.core, {
+    required this.send,
+    required this.discard,
+    required this.mobile,
+  });
 
   final HeadlessCore core;
+  final CorePipeMobile mobile;
   final ResourceFrameSender send;
   final void Function(int) discard;
   final _requests = <int, _Request>{};
@@ -84,6 +92,14 @@ class CorePipeResources {
         request.available = null;
       case 'resource.cancel':
         _remove(request);
+      case 'resource.delivered':
+        final delivery = request.delivery;
+        if (frame['epoch'] == request.metadata['epoch'] &&
+            frame['delivered'] is bool &&
+            delivery != null &&
+            !delivery.isCompleted) {
+          delivery.complete(frame['delivered'] as bool);
+        }
       default:
         throw const FormatException('Unknown core pipe resource frame kind');
     }
@@ -101,7 +117,8 @@ class CorePipeResources {
                 metadata['query'] is String &&
                 (metadata['fetchSite'] == null ||
                     metadata['fetchSite'] is String) ||
-            route == 'mcp' && metadata['token'] is String)) {
+            route == 'mcp' && metadata['token'] is String ||
+            _validMobileMetadata(route, metadata))) {
       unawaited(_error(id, 'badRequest'));
       return;
     }
@@ -114,6 +131,47 @@ class CorePipeResources {
     final request = _Request(id, route as String, method, metadata);
     _requests[id] = request;
     if (request.acceptsUpload) _grant(request, _chunkWindow);
+  }
+
+  bool _validMobileMetadata(Object? route, Map metadata) {
+    if (route != 'desktopControl' && route != 'mobile' && route != 'mobileWs') {
+      return false;
+    }
+    final path = metadata['path'];
+    final headers = metadata['headers'];
+    final localPort = metadata['localPort'];
+    final epoch = metadata['epoch'];
+    if (path is! String ||
+        !path.startsWith('/') ||
+        metadata['query'] is! String ||
+        headers is! List ||
+        localPort is! int ||
+        localPort < 1 ||
+        localPort > 65535 ||
+        (route == 'desktopControl'
+            ? epoch != null
+            : epoch is! int || epoch <= 0)) {
+      return false;
+    }
+    if (route == 'desktopControl' && !path.startsWith('/mobile-control/')) {
+      return false;
+    }
+    if (route == 'mobileWs' &&
+        (path != '/ws' ||
+            metadata['connId'] is! int ||
+            (metadata['connId'] as int) <= 0)) {
+      return false;
+    }
+    if (route == 'mobile' && path == '/ws') return false;
+    const names = {'host', 'origin', 'cookie', 'user-agent', 'sec-fetch-site'};
+    return headers.every(
+      (entry) =>
+          entry is List &&
+          entry.length == 2 &&
+          entry[0] is String &&
+          names.contains((entry[0] as String).toLowerCase()) &&
+          entry[1] is String,
+    );
   }
 
   void _chunk(_Request request, Object? data) {
@@ -139,7 +197,8 @@ class CorePipeResources {
       _reject(request, 'badRequest');
       return;
     }
-    if (request.body.length + bytes.length > _maxUploadBytes) {
+    final limit = request.isMobile ? 4096 : _maxUploadBytes;
+    if (request.body.length + bytes.length > limit) {
       _reject(request, 'tooLarge');
       return;
     }
@@ -167,16 +226,17 @@ class CorePipeResources {
   }
 
   Future<void> _serve(_Request request, Uint8List bytes) async {
-    var chargedBytes = 0;
     try {
-      final LocalResourceResponse? response;
-      if (request.route == 'generatedImage') {
-        response = await core.readGeneratedImageResource(
+      if (request.isMobile) {
+        await _serveMobile(request, bytes);
+      } else if (request.route == 'generatedImage') {
+        final response = await core.readGeneratedImageResource(
           request.method,
           host: request.metadata['host'] as String,
           fetchSite: request.metadata['fetchSite'] as String?,
           query: request.metadata['query'] as String,
         );
+        await _sendResponse(request, response);
       } else {
         final String body;
         try {
@@ -185,30 +245,142 @@ class CorePipeResources {
           _reject(request, 'badRequest');
           return;
         }
-        response = await core.externalMcpServer?.handleLocalResource(
+        final response = await core.externalMcpServer?.handleLocalResource(
           request.method,
           request.metadata['token'] as String,
           body,
         );
+        if (response == null) {
+          _reject(request, 'unavailable');
+          return;
+        }
+        await _sendResponse(request, response);
       }
-      if (request.canceled) return;
-      if (response == null) {
-        _reject(request, 'unavailable');
-        return;
+    } on TimeoutException {
+      _reject(request, 'unavailable');
+    } catch (_) {
+      // Details can carry private cookies, the MCP token or request data.
+      _reject(request, 'unavailable');
+    } finally {
+      _remove(request);
+    }
+  }
+
+  Future<void> _serveMobile(_Request request, Uint8List bytes) async {
+    final metadata = request.metadata;
+    final port = metadata['localPort'] as int;
+    final gateway = mobile.gateway;
+    final local = request.route == 'desktopControl';
+    if (port != (local ? core.port : gateway.port) ||
+        request.route == 'mobileWs' && request.method != 'GET') {
+      await _sendResponse(request, const LocalResourceResponse(403, {}));
+      return;
+    }
+    final incoming = MobileRequest(
+      method: request.method,
+      path: metadata['path'] as String,
+      query: metadata['query'] as String,
+      localPort: port,
+      headers: [
+        for (final item in metadata['headers'] as List)
+          (item[0] as String, item[1] as String),
+      ],
+      body: () async => utf8.decode(bytes),
+    );
+    var responded = false;
+    Future<bool> respond(MobileReply reply) async {
+      if (request.canceled || responded) return false;
+      responded = true;
+      if (reply.authorization case final auth?) {
+        final permit = request.route == 'mobileWs'
+            ? mobile.issue(metadata['connId'] as int, auth)
+            : null;
+        return _sendResponse(
+          request,
+          LocalResourceResponse(
+            permit == null ? 401 : 200,
+            {
+              ...reply.headers,
+              'content-type': 'application/json; charset=utf-8',
+            },
+            bytes: permit == null
+                ? const []
+                : utf8.encode(jsonEncode({'permit': permit})),
+          ),
+        );
       }
-      if (response.bytes.length > _maxDownloadBytes) {
-        _reject(request, 'tooLarge');
-        return;
+      if (reply.asset == 'generatedImage') {
+        final image = await core.readGeneratedImageResource(
+          incoming.method,
+          host: '',
+          fetchSite: incoming.header('sec-fetch-site'),
+          query: incoming.query,
+          remote: true,
+        );
+        return _sendResponse(
+          request,
+          LocalResourceResponse(image.status, {
+            ...reply.headers,
+            ...image.headers,
+          }, bytes: image.bytes),
+        );
       }
-      if (_outputBytes + response.bytes.length > 2 * _maxDownloadBytes) {
-        _reject(request, 'unavailable');
-        return;
+
+      if (reply.afterDelivery) request.delivery = Completer<bool>();
+      final written = await _sendResponse(
+        request,
+        LocalResourceResponse(
+          reply.status,
+          reply.headers,
+          bytes: utf8.encode(reply.body),
+        ),
+        extra: {
+          if (reply.cookies.isNotEmpty) 'cookieHeaders': reply.cookies,
+          'asset': ?reply.asset,
+          if (reply.afterDelivery) 'afterDelivery': true,
+        },
+      );
+      if (!written) return false;
+      final delivery = request.delivery;
+      if (delivery == null) return true;
+      try {
+        return await delivery.future.timeout(_creditTimeout);
+      } on TimeoutException {
+        return false;
       }
-      chargedBytes = response.bytes.length;
-      _outputBytes += chargedBytes;
+    }
+
+    if (local) {
+      await gateway.controlRequest(incoming, respond);
+    } else {
+      await gateway.mobileRequest(
+        incoming,
+        respond,
+        listenerEpoch: metadata['epoch'] as int,
+      );
+    }
+  }
+
+  Future<bool> _sendResponse(
+    _Request request,
+    LocalResourceResponse response, {
+    Map<String, Object> extra = const {},
+  }) async {
+    if (request.canceled) return false;
+    final length = response.bytes.length;
+    if (length > _maxDownloadBytes) {
+      _reject(request, 'tooLarge');
+      return false;
+    }
+    if (_outputBytes + length > 2 * _maxDownloadBytes) {
+      _reject(request, 'unavailable');
+      return false;
+    }
+    _outputBytes += length;
+    try {
       final headers = {
         ...response.headers,
-        if (!response.sse) 'content-length': '${response.bytes.length}',
+        if (!response.sse) 'content-length': '$length',
       };
       if (!await send({
         'kind': 'resource.head',
@@ -216,38 +388,32 @@ class CorePipeResources {
         'status': response.status,
         'headers': headers,
         'mode': response.sse ? 'sse' : 'body',
+        ...extra,
       })) {
-        return;
+        return false;
       }
-      for (var offset = 0; offset < response.bytes.length;) {
+      for (var offset = 0; offset < length;) {
         if (request.downloadCredit == 0 && !request.canceled) {
           request.available = Completer<void>();
           await request.available!.future.timeout(_creditTimeout);
         }
-        if (request.canceled) return;
+        if (request.canceled) return false;
         request.downloadCredit--;
-        final end = (offset + _maxChunkBytes).clamp(0, response.bytes.length);
+        final end = (offset + _maxChunkBytes).clamp(0, length);
         final data = base64Encode(response.bytes.sublist(offset, end));
         if (!await send({
           'kind': 'resource.responseChunk',
           'rid': request.id,
           'data': data,
         })) {
-          return;
+          return false;
         }
         offset = end;
       }
-      if (!request.canceled) {
-        await send({'kind': 'resource.end', 'rid': request.id});
-      }
-    } on TimeoutException {
-      _reject(request, 'unavailable');
-    } catch (_) {
-      // Error details may carry the private MCP token or request data.
-      _reject(request, 'unavailable');
+      return !request.canceled &&
+          await send({'kind': 'resource.end', 'rid': request.id});
     } finally {
-      _outputBytes -= chargedBytes;
-      _remove(request);
+      _outputBytes -= length;
     }
   }
 
@@ -268,6 +434,8 @@ class CorePipeResources {
     request.body.clear();
     request.available?.complete();
     request.available = null;
+    final delivery = request.delivery;
+    if (delivery != null && !delivery.isCompleted) delivery.complete(false);
     discard(request.id);
   }
 
@@ -291,6 +459,19 @@ class _Request {
   bool ended = false;
   bool canceled = false;
   Completer<void>? available;
+  Completer<bool>? delivery;
 
-  bool get acceptsUpload => route == 'mcp' && method == 'POST';
+  bool get isMobile =>
+      route == 'desktopControl' || route == 'mobile' || route == 'mobileWs';
+
+  bool get acceptsUpload {
+    if (method != 'POST') return false;
+    if (route == 'mcp' || route == 'desktopControl') return true;
+    final path = metadata['path'];
+    return route == 'mobile' &&
+        path is String &&
+        (path.startsWith('/mobile-control/') ||
+            path == '/pair/exchange' ||
+            path == '/pair/renew');
+  }
 }

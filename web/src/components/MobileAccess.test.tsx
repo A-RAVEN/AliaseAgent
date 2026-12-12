@@ -16,7 +16,29 @@ const json = (payload: object, status = 200) =>
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('MobileAccess 配对链接', () => {
+  it.each([
+    ['Mozilla/5.0 (Linux; Android) AliasAgentAndroid/1', '_self'],
+    ['Mozilla/5.0 (Linux; Android)', '_blank'],
+    ['Mozilla/5.0 (Windows NT 10.0)', '_blank'],
+  ])('为 %s 选择 %s', async (agent, target) => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(agent);
+    const url = `${ready.origin}/pair#${'a'.repeat(43)}`;
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(json(ready))
+      .mockResolvedValueOnce(json({ url, expiresAt: Date.now() + 120_000 })));
+    render(<MobileAccess remote onClose={() => {}} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getByRole('button', { name: '连接手机 · 生成二维码' }));
+    const link = await screen.findByRole('link', { name: '打开配对链接' });
+    expect(link.getAttribute('href')).toBe(url);
+    expect(link.getAttribute('target')).toBe(target);
+    expect(link.getAttribute('rel')).toBe('noreferrer noopener');
+  });
 });
 
 describe('MobileAccess 状态恢复', () => {

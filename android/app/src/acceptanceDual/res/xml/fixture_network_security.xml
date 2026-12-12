@@ -1,0 +1,9 @@
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">aliasagent-fixture.cpolar.cn</domain>
+        <domain includeSubdomains="false">aliasagent-fixture-second.cpolar.cn</domain>
+        <trust-anchors>
+            <certificates src="@raw/fixture_ca" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

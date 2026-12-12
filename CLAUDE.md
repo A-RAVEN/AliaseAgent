@@ -4,7 +4,8 @@ Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库（
 
 ## 关键规则
 
-- **移动端开发硬性验收规则（2026-12-09）**：以当前 PC 客户端全部用户操作为基线。每次移动端开发完成后，用鼠标在可见桌面窗口和已配对移动客户端逐项真实操作、核对结果，每项留移动端实拍界面截图并交付索引。脚本注入、RPC、自动化回归不得代替鼠标验收。单项未通过或缺证据就保留待验。任何范围例外须由用户明确决定。执行细则见 `Docs/TESTING.md`。
+- **Agent 使用 AliasAgent 的入口**：所有产品操作使用管理 CLI。禁用 Computer Use、人工鼠标验收和为操作实际应用而使用的浏览器脚本或 ADB 输入。CLI 缺少所需能力时，记录具体缺口。
+- **桌面与移动端测试**：以现有操作清单为覆盖基线。使用可重复的 CLI、组件和协议测试核对改动及受影响的共享状态。GUI 验收记录 CLI 请求及数据根、会话或资源标识，分别交付真实桌面或 Android 界面显示同一结果的截图。截图用命令行只读采集，注明构建及实际来源。组件图、历史鼠标图和日志只作独立证据，缺少同根 GUI 截图的项目保持待验。团队同时最多启动一个测试应用实例。执行细则见 `Docs/TESTING.md`。
 
 - **出提案、写代码、归档，每件单独等你发话（2026-11-23 用户明令）** — 出提案、写代码、归档是三件事，每件都要用户单独发话我才做。出完提案就停；用户没亲口说「去实现 / 按方案做」，我不写代码（启动会写代码的子 agent 也算我开工，不能甩锅给子 agent）。
   - 「出个提案来实现这个」里的「实现」是说提案用途，不算让我动手；「继续」「好」「嗯」「看着办」「按老规矩」也不算。我动手前，先把用户让我做的那句话原样贴出来给用户看，贴不出就不动手。
@@ -50,10 +51,10 @@ Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库（
 - **验证清单（声称"验证通过"之前逐层跑并贴实际输出，缺一层即未验证）**：
   1. `flutter analyze` —— 改动文件不得新增问题。
   2. **先让 DLL 是最新的，再跑全量 VM 测试。** 等价的两条无窗口路径：`powershell -NoProfile -File scripts\sync_sidecar_dll.ps1` 然后 `flutter test`；或 `run.bat` **只跑到 [4/5]**（[5/5] Launching 起窗，受首条禁令，未经许可不跑）。原因：`flutter test` 用**裸名字** `DynamicLibrary.open('sidecar.dll')` 加载**仓库根**那份；不先刷新会拿到 15 个 `Failed to lookup symbol 'browser_available'`，看着像回归，其实是流程绕行。守卫测试 `test/unit/sidecar_dll_freshness_test.dart` 会直接报出该跑哪条命令。
-  3. **live**：`flutter test --tags live --run-skipped integration_test/<用例> -d windows`；跑完**必须** `read_image` 读 `test/live_visual/<name>.png` 做视觉验收，涉及 OS 级窗口（浏览器工具）另补 OS 全屏截图。只看 "All tests passed" 不算过。
+  3. **live**：`flutter test --tags live --run-skipped integration_test/<用例> -d windows`。记录自动断言结果及所覆盖的状态。带界面的 live 用例须交付 `test/live_visual/<name>.png` 并核对截图格式、来源和构建。OS 级窗口的覆盖按实际截图来源记录。
   4. **C++**：`cmake --build sidecar/build/windows --config Debug` + `ctest --test-dir sidecar/build/windows -C Debug`（或 `sidecar_tests.exe "[tag]"`）。
   5. **整套冒烟**：两个入口、两套步骤，别混为一谈——`test/smoke/run_all.sh` 是 01_build / 02_analyze / 03_checkpoints / 04_launch_and_verify / 05_visual_regression 五步；Windows 的 `run.bat` 是 [1/5] Building Flutter app / [2/5] Validating build products / [3/5] Refreshing DLLs / [4/5] Smoke test / [5/5] Launching。**两处的启动类步骤（`04_launch_and_verify`、`05_visual_regression`、`[5/5] Launching`）会拉起应用窗口，受首条禁开窗规则管辖：默认跳过，只有用户当场许可"开窗口"时才跑**；其余无窗口步骤照常跑。**不含 live，不能代替第 3 条。**
-  **禁止**：拿"我改的那层过了"推及全部；用冒烟代替 live；live 通过但不做视觉验收；把上一轮的通过数字当成这一轮的（代码一改，之前结果作废）；把失败归为"不是我的代码 / 既有问题 / 环境问题"。
+  **禁止**：将局部通过推广为全量通过、用冒烟代替 live、把截图缺失登记为证据齐全、沿用改动前的通过数字、在无证据时将失败归为既有问题或环境问题。
 
 - **外部状态判定必用产品代码，禁止自造速查脚本** — 判断"配置是否完备 / 某 provider 或外部能力是否可用"，必须复用产品代码的解析路径（读 `lib/models/*.dart` 确认 JSON 键映射，或直接调 `ConfigService.load()` / `getSearchProviders()` / `browser_available()`）。禁止手写 python / grep 凭印象写字段名去解析（真实键是 `agent_types` 下划线，曾误写成驼峰 `agentTypes`，反复误报"无 general config"，还误让 live 测试跳过）。三条子规则：负面结论先复核依据；与用户说法冲突时默认用户对；"外部缺失"写进审查或诚实披露之前必须先经产品代码验证。**顺序钉死（2026-10-15 同一根因第二次犯）**：同一个驼峰错误又犯了一次 —— 手写 PowerShell 用 `apiKey` 解析 `~/.aliasagent/config.json`，报出"密钥是空的"，据此宣称"live 跑不起来、你要先填密钥"，实际 `api_key` 长度 35、文件完好，用户因此怀疑我清掉了他的配置。所以：**给配置或外部能力下任何结论之前，先读那个模型的 `fromJson` 拿到真键名，读之前不许开口**；拿 grep 命中断言"某测试写了某文件"之前同样要先读那几行（当次还错疑了 `checkpoint_2_verify.dart`，它写的是 `%TEMP%` 下的副本）。
 

@@ -19,6 +19,7 @@ import {
   type GroupSendStepStatus,
   type GroupSummary,
   type Session,
+  type WorkspaceTarget,
 } from './protocol';
 import { readLayoutConfig } from './tokens';
 
@@ -124,6 +125,39 @@ async function setup(options: FakeCoreOptions = {}) {
   });
   return { server, client, statuses, reconnectedCount: () => reconnected };
 }
+
+it('workspace.show dispatches only valid opt-in notifications without consuming RPC replies', async () => {
+  const { server, client: disabled } = await setup();
+  const enabled = new RpcClient({
+    allowWorkspaceShow: true,
+    webSocketFactory: (url) => new WsWebSocket(url) as unknown as WebSocket,
+  });
+  openClients.push(enabled);
+  const targets: WorkspaceTarget[] = [];
+  const ignored: WorkspaceTarget[] = [];
+  enabled.onWorkspaceShow((target) => targets.push(target));
+  disabled.onWorkspaceShow((target) => ignored.push(target));
+  await Promise.all([enabled.connect(server.url), disabled.connect(server.url)]);
+
+  const valid = [
+    { target: 'mobileAccess' },
+    { target: 'session', id: 'one' },
+    { target: 'group', id: 'two' },
+  ];
+  for (const socket of server.connections) {
+    for (const frame of [
+      ...valid.map((params) => ({ jsonrpc: '2.0', method: 'workspace.show', params })),
+      { jsonrpc: '2.0', method: 'workspace.show', params: { target: 'group', id: ' ' } },
+      { jsonrpc: '2.0', method: 'workspace.show', params: { target: 'mobileAccess', id: 'one' } },
+      { jsonrpc: '2.0', method: 'workspace.show', id: 1, params: { target: 'mobileAccess' } },
+    ]) socket.send(JSON.stringify(frame));
+  }
+
+  await expect(enabled.request('core.ping')).resolves.toEqual({ ok: true });
+  await expect(disabled.request('core.ping')).resolves.toEqual({ ok: true });
+  expect(targets).toEqual(valid);
+  expect(ignored).toEqual([]);
+});
 
 describe('断开自动重连（指数退避）', () => {
   it('服务端断开后自动重连、状态开放、请求恢复、onReconnected 只触发一次', async () => {

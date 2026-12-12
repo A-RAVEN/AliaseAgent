@@ -1,6 +1,7 @@
 mod bridge;
 mod cli;
 mod listener;
+mod mobile;
 mod pipe;
 mod resources;
 mod static_files;
@@ -123,6 +124,7 @@ async fn run(options: Options) -> io::Result<i32> {
         let program_root = std::env::var_os("ALIASAGENT_PROGRAM_ROOT").map(PathBuf::from);
         Some(program_root.unwrap_or_default().join("web").join("dist"))
     });
+    let mobile = mobile::MobileHost::new(resources.clone(), bridge.clone(), web_root.clone());
     let ws = Router::new()
         .route("/ws", get(bridge::websocket))
         .with_state(bridge.clone());
@@ -131,15 +133,17 @@ async fn run(options: Options) -> io::Result<i32> {
         .route("/mcp", any(|| async { StatusCode::NOT_FOUND }))
         .route("/mcp/", any(|| async { StatusCode::NOT_FOUND }))
         .route("/mcp/{*path}", any(resources::mcp))
-        .route("/mobile-control", any(|| async { StatusCode::NOT_FOUND }))
-        .route("/mobile-control/", any(|| async { StatusCode::NOT_FOUND }))
-        .route(
-            "/mobile-control/{*path}",
-            any(|| async { StatusCode::NOT_FOUND }),
-        )
         .with_state(resources.clone())
         .fallback(move |request: Request| static_files::serve(web_root.clone(), request));
-    let router = ws.merge(http);
+    let mobile_control = Router::new()
+        .route("/mobile-control", any(|| async { StatusCode::NOT_FOUND }))
+        .route("/mobile-control/", any(mobile::desktop))
+        .route("/mobile-control/{*path}", any(mobile::desktop))
+        .with_state(mobile::DesktopMobile {
+            host: mobile.clone(),
+            port: address.port(),
+        });
+    let router = ws.merge(http).merge(mobile_control);
     println!("  URL:       http://{address}");
     println!("  WebSocket: ws://{address}/ws");
     io::stdout().flush()?;
@@ -151,6 +155,11 @@ async fn run(options: Options) -> io::Result<i32> {
             while let Some(frame) = read_frame(&mut output).await? {
                 if let Some(rid) = frame.resource_id() {
                     resources.dispatch(rid, frame)?;
+                } else if matches!(
+                    frame,
+                    WorkerFrame::MobileListen { .. } | WorkerFrame::MobileUnlisten { .. }
+                ) {
+                    mobile.dispatch(frame).await?;
                 } else {
                     bridge.dispatch(frame)?;
                 }
@@ -192,6 +201,7 @@ async fn run(options: Options) -> io::Result<i32> {
         }
     };
 
+    mobile.stop().await;
     bridge.stop_accepting(reason.is_ok());
     resources.stop();
     let (result, drained) = tokio::join!(

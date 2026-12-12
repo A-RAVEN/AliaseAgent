@@ -1,0 +1,33 @@
+{
+  "member": "Android QA Reviewer 5558",
+  "submitted": "Android QA announcement context 5558",
+  "storedOverride": "Android QA instance edited 5558",
+  "effectivePrefix": "Check the requested task and report the result.\n\n回读结果并提交给群主。\n\n当前群公告：\nAndroid QA announcement 5558\n\nAndroid QA member note 5558\n\nAndroid QA instance addition 5558",
+  "includesEditedOverride": false,
+  "view": "桌面成员视图中本轮真实上下文的 system，来自已配对 Android 发起的点名群聊。仅保留隔离测试文本。",
+  "gatewayComparison": {
+    "baseline": {
+      "baseline": true,
+      "storedNewAppend": true,
+      "actualOldAppend": true,
+      "actualNewAppend": false,
+      "roleAndFragmentPinned": true,
+      "privateNotePinned": true,
+      "latestAnnouncement": true,
+      "originalSnapshotRetained": true,
+      "controlMemberUsedNew": true
+    },
+    "candidate": {
+      "baseline": false,
+      "storedNewAppend": true,
+      "actualOldAppend": true,
+      "actualNewAppend": false,
+      "roleAndFragmentPinned": true,
+      "privateNotePinned": true,
+      "latestAnnouncement": true,
+      "originalSnapshotRetained": true,
+      "controlMemberUsedNew": true
+    }
+  },
+  "baselineCommit": "1323802"
+}

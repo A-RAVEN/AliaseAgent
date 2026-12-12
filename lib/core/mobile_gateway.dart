@@ -9,6 +9,79 @@ import 'mobile_tunnel.dart';
 typedef MobileSocketHandler =
     Future<void> Function(HttpRequest, String, String);
 
+typedef MobileAuthorization = ({String device, String session, int epoch});
+typedef MobileResponseWriter = Future<bool> Function(MobileReply reply);
+
+abstract interface class MobileListenerTransport {
+  Future<int> listen(int epoch);
+  Future<void> unlisten(int epoch);
+}
+
+class MobileRequest {
+  const MobileRequest({
+    required this.method,
+    required this.path,
+    required this.query,
+    required this.localPort,
+    required this.headers,
+    required this.body,
+  });
+
+  final String method;
+  final String path;
+  final String query;
+  final int localPort;
+  final List<(String, String)> headers;
+  final Future<String> Function() body;
+
+  String? header(String name) {
+    final values = headers.where((item) => item.$1.toLowerCase() == name);
+    if (values.length > 1) throw const FormatException('重复的请求头');
+    return values.firstOrNull?.$2;
+  }
+
+  String? cookie(String name) {
+    for (final (key, value) in headers) {
+      if (key.toLowerCase() != 'cookie') continue;
+      for (final segment in value.split(';')) {
+        final item = segment.trimLeft();
+        if (item.startsWith('$name=')) return item.substring(name.length + 1);
+      }
+    }
+    return null;
+  }
+}
+
+class MobileReply {
+  const MobileReply(
+    this.status, {
+    this.headers = const {},
+    this.cookies = const [],
+    this.body = '',
+    this.afterDelivery = false,
+    this.asset,
+    this.authorization,
+  });
+
+  final int status;
+  final Map<String, String> headers;
+  final List<String> cookies;
+  final String body;
+  final bool afterDelivery;
+  final String? asset;
+  final MobileAuthorization? authorization;
+
+  MobileReply withHeaders(Map<String, String> extra) => MobileReply(
+    status,
+    headers: {...extra, ...headers},
+    cookies: cookies,
+    body: body,
+    afterDelivery: afterDelivery,
+    asset: asset,
+    authorization: authorization,
+  );
+}
+
 class MobileGateway {
   MobileGateway(
     this.root, {
@@ -17,9 +90,10 @@ class MobileGateway {
     required this.allowCpolar,
     MobileTunnel Function()? tunnelFactory,
     Future<bool> Function(Uri, String)? verify,
-  }) : credentials = MobileCredentials(root),
+    DateTime Function()? clock,
+  }) : credentials = MobileCredentials(root, clock: clock),
        newTunnel = tunnelFactory ?? MobileTunnel.new,
-       verifyEndpoint = verify ?? _verify;
+       verifyEndpoint = verify ?? verifyHealth;
   final Directory root;
   final bool allowCpolar;
   final Future<void> Function(HttpRequest) serveAsset;
@@ -29,18 +103,37 @@ class MobileGateway {
   final Future<bool> Function(Uri, String) verifyEndpoint;
   MobileTunnelOptions options = MobileTunnelOptions();
   HttpServer? _server;
+  MobileListenerTransport? _transport;
+  int? _remotePort, _listenerEpoch;
   MobileTunnel? _tunnel;
   Timer? _retry, _timeout;
   int _attempts = 0, _generation = 0;
   bool _enabled = false;
+  bool _shuttingDown = false;
   Uri? _origin;
   String _challenge = '';
   String state = '已关闭';
   final _sockets =
-      <WebSocket, ({String device, String session, Timer timer})>{};
+      <
+        Object,
+        ({
+          MobileAuthorization auth,
+          Timer timer,
+          void Function(int, String) close,
+        })
+      >{};
+
   Future<void> _queue = Future.value();
   File get _settings => File(p.join(root.path, 'settings.json'));
-  int? get port => _server?.port;
+  int? get port => _remotePort ?? _server?.port;
+  int get epoch => _generation;
+
+  void attachTransport(MobileListenerTransport transport) {
+    if (_server != null || _transport != null) throw StateError('移动监听已配置');
+    _transport = transport;
+  }
+
+  void listenerLost(int epoch) => _failure(epoch, '网关监听已断开');
 
   Future<T> _serial<T>(Future<T> Function() action) {
     final task = _queue.then((_) => action());
@@ -77,23 +170,32 @@ class MobileGateway {
   Future<void> enable(MobileTunnelOptions next) => _serial(() => _enable(next));
 
   Future<void> _enable(MobileTunnelOptions next) async {
+    if (_shuttingDown) throw StateError('移动访问正在停止');
     if (!allowCpolar) throw StateError('测试环境不能连接真实 cpolar 账号');
-    await _stop();
+    _saveSettings(enabled: true, next: next);
     options = next;
     _enabled = true;
-    _saveSettings(enabled: true);
-    await _start();
+    state = '正在启动移动访问';
+    final generation = _invalidateCurrent();
+    await _releaseOrRetry(generation, onReleased: _start);
   }
 
   Future<void> _start() async {
     final generation = ++_generation;
     try {
-      _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      _server!.listen(
-        _handle,
-        onError: (Object _) => _failure(generation, '网关连接异常'),
-        onDone: () => _failure(generation, '网关监听已断开'),
-      );
+      final transport = _transport;
+      if (transport == null) {
+        _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        _server!.listen(
+          _handle,
+          onError: (Object _) => _failure(generation, '网关连接异常'),
+          onDone: () => listenerLost(generation),
+        );
+      } else {
+        _listenerEpoch = generation;
+        _remotePort = await transport.listen(generation);
+      }
+      if (generation != _generation) return;
       _challenge = mobileSecret();
       state = '网关已就绪，正在连接 cpolar';
       final tunnel = _tunnel = newTunnel();
@@ -133,25 +235,65 @@ class MobileGateway {
     _timeout?.cancel();
     _forgetSessions();
     state = reason;
-    final delay = Duration(seconds: min(60, 2 << min(5, _attempts++)));
+    final delay = _retryDelay();
     unawaited(
-      _serial(() async {
-        if (failed != _generation) return;
-        await _release();
-        _retry = Timer(
-          delay,
-          () => _serial(() async {
-            if (failed != _generation || !_enabled) return;
-            _retry = null;
-            await _start();
-          }),
-        );
-      }),
+      _serial(
+        () => _releaseOrRetry(
+          failed,
+          onReleased: () async {
+            if (_enabled) _retryAfter(failed, delay, _start);
+          },
+        ),
+      ),
     );
   }
 
-  static Future<bool> _verify(Uri uri, String nonce) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+  Duration _retryDelay() =>
+      Duration(seconds: min(60, 2 << min(5, _attempts++)));
+
+  void _retryAfter(
+    int generation,
+    Duration delay,
+    Future<void> Function() attempt,
+  ) {
+    _retry = Timer(delay, () {
+      unawaited(
+        _serial(() async {
+          if (generation != _generation) return;
+          _retry = null;
+          await attempt();
+        }),
+      );
+    });
+  }
+
+  Future<void> _releaseOrRetry(
+    int generation, {
+    Future<void> Function()? onReleased,
+  }) async {
+    if (generation != _generation) return;
+    try {
+      await _release();
+    } catch (_) {
+      if (generation == _generation) {
+        _retryAfter(
+          generation,
+          _retryDelay(),
+          () => _releaseOrRetry(generation, onReleased: onReleased),
+        );
+      }
+      return;
+    }
+    if (generation == _generation) await onReleased?.call();
+  }
+
+  static Future<bool> verifyHealth(
+    Uri uri,
+    String nonce, {
+    HttpClient Function()? clientFactory,
+  }) async {
+    final client = (clientFactory?.call() ?? HttpClient())
+      ..connectionTimeout = const Duration(seconds: 6);
     try {
       final request = await client.getUrl(uri.resolve('/mobile-health'));
       request.followRedirects = false;
@@ -173,43 +315,65 @@ class MobileGateway {
   void _forgetSessions() {
     _origin = null;
     credentials.bind(null);
-    for (final socket in _sockets.keys.toList()) {
-      unawaited(socket.close(4001, 'renew'));
+    for (final id in _sockets.keys.toList()) {
+      _closeSocket(id, 4001, 'renew');
     }
   }
 
-  Future<void> _stop() async {
-    ++_generation;
+  int _invalidateCurrent() {
+    final generation = ++_generation;
     _retry?.cancel();
     _retry = null;
     _timeout?.cancel();
     _forgetSessions();
-    await _release();
+    return generation;
   }
 
   Future<void> _release() async {
     await _server?.close(force: true);
     _server = null;
-    await _tunnel?.stop();
+    final epoch = _listenerEpoch;
+    _remotePort = null;
+    final tunnel = _tunnel;
     _tunnel = null;
+    try {
+      if (epoch != null) {
+        // A timeout does not say whether Rust still owns the listener. Keep
+        // the epoch until the same unlisten operation is acknowledged.
+        await _transport!.unlisten(epoch);
+        _listenerEpoch = null;
+      }
+    } finally {
+      await tunnel?.stop();
+    }
   }
 
-  Future<void> shutdown() => _serial(_stop);
+  Future<void> shutdown() {
+    if (!_shuttingDown) {
+      _shuttingDown = true;
+      _invalidateCurrent();
+    }
+    return _serial(_release);
+  }
+
   Future<void> disable() => _serial(_disable);
 
   Future<void> _disable() async {
+    if (_shuttingDown) throw StateError('移动访问正在停止');
     _saveSettings(enabled: false);
     _enabled = false;
-    await _stop();
+    final generation = _invalidateCurrent();
     state = '已关闭';
     _attempts = 0;
+    await _releaseOrRetry(generation);
   }
 
-  void _saveSettings({required bool enabled}) {
+  void _saveSettings({required bool enabled, MobileTunnelOptions? next}) {
+    final selected = next ?? options;
     saveMobileJson(_settings, {
       'enabled': enabled,
-      ...options.toJson(),
-      'verifiedDigest': ?options.verifiedDigest,
+      ...selected.toJson(),
+      'verifiedDigest': ?selected.verifiedDigest,
     });
   }
 
@@ -221,8 +385,9 @@ class MobileGateway {
     if (next.executable.isEmpty) return next;
     final tunnel = _tunnel ?? newTunnel();
     final digest = await tunnel.clientDigest(next.executable);
-    if (digest == options.verifiedDigest)
+    if (digest == options.verifiedDigest) {
       return next.withVerifiedDigest(digest);
+    }
     final installed = tunnel.findExecutable('', localOnly: true);
     final selected =
         options.verifiedDigest == null && options.executable.isNotEmpty
@@ -241,114 +406,194 @@ class MobileGateway {
   }
 
   bool validSession(String key) => credentials.authorize(key) != null;
-  void track(WebSocket socket, String device, String session) {
-    if (!validSession(session)) {
-      unawaited(socket.close(4001, 'renew'));
-      return;
+
+  bool validAuthorization(MobileAuthorization auth) =>
+      auth.epoch == epoch && credentials.authorize(auth.session) == auth.device;
+
+  bool track(
+    Object socket,
+    MobileAuthorization auth,
+    void Function(int, String) close,
+  ) {
+    if (!validAuthorization(auth)) {
+      close(4001, 'renew');
+      return false;
     }
     final timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!validSession(session)) unawaited(socket.close(4001, 'renew'));
+      if (!validAuthorization(auth)) _closeSocket(socket, 4001, 'renew');
     });
-    _sockets[socket] = (device: device, session: session, timer: timer);
+    _sockets[socket] = (auth: auth, timer: timer, close: close);
+    return true;
   }
 
-  void untrack(WebSocket socket) => _sockets.remove(socket)?.timer.cancel();
+  void untrack(Object socket) => _sockets.remove(socket)?.timer.cancel();
+
+  void _closeSocket(Object socket, int code, String reason) {
+    final tracked = _sockets.remove(socket);
+    tracked?.timer.cancel();
+    tracked?.close(code, reason);
+  }
+
   void revoke(String id) {
     credentials.revoke(id);
-    for (final e in _sockets.entries.toList()) {
-      if (e.value.device == id) unawaited(e.key.close(4003, 'revoked'));
+    for (final item in _sockets.entries.toList()) {
+      if (item.value.auth.device == id) _closeSocket(item.key, 4003, 'revoked');
     }
   }
 
-  static Future<void> _reply(
-    HttpRequest r,
-    int code, [
-    String body = '',
-  ]) async {
-    r.response.statusCode = code;
-    r.response.write(body);
-    await r.response.close();
-  }
+  static const _securityHeaders = {
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
+  };
 
-  static Future<String> _body(HttpRequest r) async {
-    final data = <int>[];
-    await for (final chunk in r) {
-      if (data.length + chunk.length > 4096) {
-        throw const FormatException('请求过大');
+  Future<void> control(HttpRequest request) =>
+      controlRequest(_request(request), (reply) => _writeHttp(request, reply));
+
+  Future<void> _handle(HttpRequest request) =>
+      mobileRequest(_request(request), (reply) => _writeHttp(request, reply));
+
+  MobileRequest _request(HttpRequest request) {
+    final headers = <(String, String)>[];
+    request.headers.forEach((name, values) {
+      for (final value in values) {
+        headers.add((name, value));
       }
-      data.addAll(chunk);
-    }
-    return utf8.decode(data);
+    });
+    return MobileRequest(
+      method: request.method,
+      path: request.uri.path,
+      query: request.uri.query,
+      localPort: request.connectionInfo?.localPort ?? 0,
+      headers: headers,
+      body: () async {
+        final bytes = <int>[];
+        await for (final chunk in request) {
+          if (bytes.length + chunk.length > 4096) {
+            throw const FormatException('请求过大');
+          }
+          bytes.addAll(chunk);
+        }
+        return utf8.decode(bytes);
+      },
+    );
   }
 
-  Future<void> control(HttpRequest r) async {
-    final host = r.headers.value('host');
-    final localPort = r.connectionInfo?.localPort;
-    if (r.method != 'POST' ||
-        !{'127.0.0.1:$localPort', 'localhost:$localPort'}.contains(host) ||
-        r.headers.value('origin') != 'http://$host') {
-      await _reply(r, 403);
-      return;
+  Future<bool> _writeHttp(HttpRequest request, MobileReply reply) async {
+    final response = request.response;
+    for (final MapEntry(key: name, value: value) in reply.headers.entries) {
+      response.headers.set(name, value);
     }
-    await _applyControl(r);
+    for (final cookie in reply.cookies) {
+      response.headers.add('set-cookie', cookie);
+    }
+    if (reply.asset != null) {
+      await serveAsset(request);
+    } else if (reply.authorization case final auth?) {
+      await serveSocket(request, auth.device, auth.session);
+    } else {
+      response.statusCode = reply.status;
+      response.write(reply.body);
+      await response.close();
+    }
+    return true;
   }
 
-  Future<void> _applyControl(HttpRequest r, {String? session}) async {
-    r.response.headers.set('cache-control', 'no-store');
-    r.response.headers.contentType = ContentType.json;
+  Future<void> controlRequest(
+    MobileRequest request,
+    MobileResponseWriter respond,
+  ) async {
     try {
-      final body = jsonDecode(await _body(r)) as Map;
-      if (session != null && !validSession(session)) {
-        await _reply(r, 401);
+      final host = request.header('host');
+      if (request.method != 'POST' ||
+          !{
+            '127.0.0.1:${request.localPort}',
+            'localhost:${request.localPort}',
+          }.contains(host) ||
+          request.header('origin') != 'http://$host') {
+        await respond(const MobileReply(403));
+        return;
+      }
+      await _applyControl(request, respond);
+    } on FormatException {
+      await respond(const MobileReply(400));
+    }
+  }
+
+  Future<void> _applyControl(
+    MobileRequest request,
+    MobileResponseWriter response, {
+    MobileAuthorization? auth,
+  }) async {
+    var responded = false;
+    Future<bool> reply(int status, [Object? body, bool afterDelivery = false]) {
+      if (responded) return Future.value(false);
+      responded = true;
+      return response(
+        MobileReply(
+          status,
+          headers: const {
+            'cache-control': 'no-store',
+            'content-type': 'application/json; charset=utf-8',
+          },
+          body: body == null ? '' : jsonEncode(body),
+          afterDelivery: afterDelivery,
+        ),
+      );
+    }
+
+    try {
+      final body = jsonDecode(await request.body()) as Map;
+      if (auth != null && !validAuthorization(auth)) {
+        await reply(401);
         return;
       }
       Object result;
-      switch (r.uri.path) {
+      switch (request.path) {
         case '/mobile-control/status':
           result = status();
         case '/mobile-control/enable':
-          if (session != null) {
+          if (auth != null) {
             await _serial(() async {
-              if (!validSession(session)) {
-                await _reply(r, 401);
+              if (!validAuthorization(auth)) {
+                await reply(401);
                 return;
               }
               if (!allowCpolar) throw StateError('此环境未启用隧道');
               final next = await _verifyRemoteOptions(body);
-              if (!validSession(session)) {
-                await _reply(r, 401);
+              if (!validAuthorization(auth)) {
+                await reply(401);
                 return;
               }
-              await _reply(
-                r,
-                202,
-                jsonEncode({...status(), 'state': '正在应用新的入口设置'}),
-              );
-              await _enable(next);
+              if (await reply(202, {
+                    ...status(),
+                    'state': '正在应用新的入口设置',
+                  }, true) &&
+                  validAuthorization(auth)) {
+                await _enable(next);
+              }
             });
             return;
           }
           await enable(MobileTunnelOptions.parse(body));
           result = status();
         case '/mobile-control/disable':
-          if (session != null) {
+          if (auth != null) {
             await _serial(() async {
-              if (!validSession(session)) {
-                await _reply(r, 401);
+              if (!validAuthorization(auth)) {
+                await reply(401);
                 return;
               }
-              // Flush the acknowledgement before closing this very HTTP listener.
-              await _reply(
-                r,
-                202,
-                jsonEncode({
-                  ...status(),
-                  'enabled': false,
-                  'origin': null,
-                  'state': '正在关闭远程访问',
-                }),
-              );
-              await _disable();
+              if (await reply(202, {
+                    ...status(),
+                    'enabled': false,
+                    'origin': null,
+                    'state': '正在关闭远程访问',
+                  }, true) &&
+                  validAuthorization(auth)) {
+                await _disable();
+              }
             });
             return;
           }
@@ -360,118 +605,148 @@ class MobileGateway {
           revoke(body['id'] as String);
           result = status();
         default:
-          await _reply(r, 404);
+          await reply(404);
           return;
       }
-      await _reply(r, 200, jsonEncode(result));
-    } catch (e) {
-      await _reply(
-        r,
-        400,
-        jsonEncode({'error': e is StateError ? e.message : '请检查移动访问设置'}),
-      );
+      await reply(200, result);
+    } catch (error) {
+      await reply(400, {
+        'error': error is StateError ? error.message : '请检查移动访问设置',
+      });
     }
   }
 
-  Future<void> _handle(HttpRequest r) async {
+  Future<void> mobileRequest(
+    MobileRequest request,
+    MobileResponseWriter response, {
+    int? listenerEpoch,
+  }) async {
+    Future<bool> reply(MobileReply result) =>
+        response(result.withHeaders(_securityHeaders));
     try {
-      r.response.headers.set('cache-control', 'no-store');
-      r.response.headers.set('referrer-policy', 'no-referrer');
-      r.response.headers.set('x-content-type-options', 'nosniff');
-      r.response.headers.set('x-frame-options', 'DENY');
-      final path = r.uri.path;
-      if (path == '/mobile-health' && r.method == 'GET') {
-        await _reply(r, 200, _challenge);
+      if (listenerEpoch != null && listenerEpoch != _listenerEpoch) {
+        await reply(const MobileReply(403));
+        return;
+      }
+      final generation = epoch;
+      final path = request.path;
+      if (path == '/mobile-health' && request.method == 'GET') {
+        await reply(MobileReply(200, body: _challenge));
         return;
       }
       final origin = _origin;
-      if (origin == null || r.headers.value('host') != origin.authority) {
-        await _reply(r, 403);
+      if (origin == null || request.header('host') != origin.authority) {
+        await reply(const MobileReply(403));
         return;
       }
-      String? cookie(String name) =>
-          r.cookies.where((c) => c.name == name).firstOrNull?.value;
-      final key = cookie('__Host-aa_session');
+      final key = request.cookie('__Host-aa_session');
       final id = credentials.authorize(key);
-      if (path == '/pair' && r.method == 'GET') {
-        r.response.headers.contentType = ContentType.html;
-        await _reply(r, 200, _pairPage);
+      final auth = id == null
+          ? null
+          : (device: id, session: key!, epoch: generation);
+      if (path == '/pair' && request.method == 'GET') {
+        await reply(
+          const MobileReply(
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+            body: _pairPage,
+          ),
+        );
         return;
       }
-      if (r.method == 'POST' &&
+      if (request.method == 'POST' &&
           (path == '/pair/exchange' || path == '/pair/renew')) {
-        if (r.headers.value('origin') != origin.origin) {
-          await _reply(r, 403);
+        if (request.header('origin') != origin.origin) {
+          await reply(const MobileReply(403));
           return;
         }
-        if (path == '/pair/renew' && id != null) {
-          await _reply(r, 204);
+        if (path == '/pair/renew' && auth != null) {
+          await reply(const MobileReply(204));
           return;
         }
-        final grant = path == '/pair/exchange'
-            ? credentials.exchange(
-                await _body(r),
-                label: _deviceLabel(r.headers.value('user-agent') ?? ''),
-              )
-            : credentials.renew(cookie('__Host-aa_device'));
-        if (grant == null) {
-          await _reply(r, 401);
-          return;
-        }
-        void set(String name, String value, int seconds) {
-          r.response.cookies.add(
-            Cookie(name, value)
-              ..path = '/'
-              ..secure = true
-              ..httpOnly = true
-              ..sameSite = SameSite.strict
-              ..maxAge = seconds,
+        final MobileGrant? grant;
+        if (path == '/pair/exchange') {
+          final code = await request.body();
+          if (epoch != generation || _origin != origin) {
+            await reply(const MobileReply(403));
+            return;
+          }
+          grant = credentials.exchange(
+            code,
+            label: _deviceLabel(request.header('user-agent') ?? ''),
           );
+        } else {
+          grant = credentials.renew(request.cookie('__Host-aa_device'));
         }
-
-        set('__Host-aa_session', grant.session, 1800);
-        if (grant.device != null) {
-          set('__Host-aa_device', grant.device!, 90 * 86400);
+        if (grant == null) {
+          await reply(const MobileReply(401));
+          return;
         }
-        await _reply(r, 204);
+        String cookie(String name, String value, int seconds) =>
+            (Cookie(name, value)
+                  ..path = '/'
+                  ..secure = true
+                  ..httpOnly = true
+                  ..sameSite = SameSite.strict
+                  ..maxAge = seconds)
+                .toString();
+        await reply(
+          MobileReply(
+            204,
+            cookies: [
+              cookie('__Host-aa_session', grant.session, 1800),
+              if (grant.device case final device?)
+                cookie('__Host-aa_device', device, 90 * 86400),
+            ],
+          ),
+        );
         return;
       }
-      if (id == null) {
-        if (path == '/' && r.method == 'GET') {
-          r.response.headers.set('location', '/pair');
-          await _reply(r, 303);
-        } else {
-          await _reply(r, 401);
-        }
+      if (auth == null) {
+        await reply(
+          path == '/' && request.method == 'GET'
+              ? const MobileReply(303, headers: {'location': '/pair'})
+              : const MobileReply(401),
+        );
         return;
       }
       if (path.startsWith('/mobile-control/')) {
-        if (r.method != 'POST' || r.headers.value('origin') != origin.origin) {
-          await _reply(r, 403);
+        if (request.method != 'POST' ||
+            request.header('origin') != origin.origin) {
+          await reply(const MobileReply(403));
           return;
         }
-        await _applyControl(r, session: key!);
+        await _applyControl(request, reply, auth: auth);
         return;
       }
       if (path == '/ws') {
-        if (r.headers.value('origin') != origin.origin) {
-          await _reply(r, 403);
+        if (request.header('origin') != origin.origin) {
+          await reply(const MobileReply(403));
           return;
         }
-        await serveSocket(r, id, key!);
+        await reply(MobileReply(200, authorization: auth));
         return;
       }
-      if ((r.method == 'GET' || r.method == 'HEAD') &&
+      if ((request.method == 'GET' || request.method == 'HEAD') &&
           (path == '/' ||
               path == '/generated-image' ||
               path.startsWith('/assets/'))) {
-        await serveAsset(r);
+        await reply(
+          MobileReply(
+            200,
+            asset: switch (path) {
+              '/' => 'mobileIndex',
+              '/generated-image' => 'generatedImage',
+              _ => 'mobileAsset',
+            },
+          ),
+        );
         return;
       }
-      await _reply(r, 404);
+      await reply(const MobileReply(404));
     } catch (_) {
       try {
-        await _reply(r, 400);
+        await reply(const MobileReply(400));
       } catch (_) {}
     }
   }

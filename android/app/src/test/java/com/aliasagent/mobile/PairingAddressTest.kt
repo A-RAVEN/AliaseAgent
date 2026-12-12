@@ -5,6 +5,16 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PairingAddressTest {
+    @Test fun dualFixtureDomainsRemainDistinctNativeOrigins() {
+        val primary = "https://aliasagent-fixture.cpolar.cn"
+        val secondary = "https://aliasagent-fixture-second.cpolar.cn"
+        val fragment = "a".repeat(43)
+        assertEquals(primary, PairingAddress.fromInvitation("$primary/pair#$fragment"))
+        assertEquals(secondary, PairingAddress.fromInvitation("$secondary:443/pair#$fragment"))
+        assertNull(PairingAddress.fromInvitation("$secondary:19462/pair#$fragment"))
+        assertEquals(PairingAddress.Navigation.BLOCK,
+            PairingAddress.mainFrameNavigation(primary, "$secondary/pair#$fragment", true))
+    }
     private val code = "a".repeat(43)
 
     @Test fun fixedAndDynamicOrigins() {
@@ -38,5 +48,25 @@ class PairingAddressTest {
             "https://other.cpolar.cn/pair#$code")) {
             assertEquals(PairingAddress.Navigation.BLOCK, route(url, true))
         }
+    }
+
+    @Test fun onlyReadyGestureMayHandOffSameOriginInvitation() {
+        val origin = "https://demo.cpolar.cn"
+        val invite = "$origin/pair#$code"
+        fun route(url: String, clicked: Boolean = true, ready: Boolean = true) =
+            PairingAddress.mainFrameNavigation(origin, url, clicked, ready)
+
+        assertEquals(PairingAddress.Navigation.EXTERNAL, route(invite))
+        assertEquals(PairingAddress.Navigation.BLOCK, route(invite, clicked = false))
+        assertEquals(PairingAddress.Navigation.BLOCK, route(invite, ready = false))
+        for (url in listOf("https://other.cpolar.cn/pair#$code", "http://demo.cpolar.cn/pair#$code",
+            "$origin/pair?test=1#$code", "$origin/pair#short", "$origin/pair/#$code",
+            "https://other.cpolar.cn/%70air#$code", "https://other.cpolar.cn/x/../pair#$code",
+            "https://demo.cpolar.cn:444/pair#$code")) {
+            assertEquals(PairingAddress.Navigation.BLOCK, route(url))
+        }
+        assertEquals(PairingAddress.Navigation.STAY, route("$origin/pair", clicked = false, ready = false))
+        assertEquals(PairingAddress.Navigation.STAY, route("$origin/article#section"))
+        assertEquals(PairingAddress.Navigation.EXTERNAL, route("https://example.org/article#section"))
     }
 }

@@ -916,6 +916,8 @@ Future<void> main(List<String> args) async {
   }, onDone: () {
     if (Platform.environment['FAKE_CODEX_IGNORE_STDIN_CLOSE'] == '1') {
       // 故意不退出：测「关 stdin 后等 shutdown_timeout_ms 再强杀」的关闭序列。
+      // 未完成的 Future 本身无法让 Dart isolate 在 stdin EOF 后保持运行。
+      Timer.periodic(const Duration(seconds: 1), (_) {});
       return;
     }
     tail.whenComplete(() {

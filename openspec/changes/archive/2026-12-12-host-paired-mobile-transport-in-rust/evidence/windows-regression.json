@@ -1,0 +1,760 @@
+{
+  "baselineCommit": "1323802",
+  "rawLogs": "build/paired-mobile-full-regression/logs",
+  "flutter": {
+    "command": "flutter test --no-pub --reporter expanded --concurrency 3 test/unit test/integration",
+    "elapsedSeconds": 1127.129,
+    "passed": 1769,
+    "skipped": 2,
+    "failed": 17,
+    "exitCode": 1,
+    "baseline": {
+      "passed": 1777,
+      "skipped": 2,
+      "failed": 8
+    },
+    "sameFailures": [
+      "test/unit/group_docs_test.dart: ⑥ 界面文案（web）",
+      "test/unit/group_docs_test.dart: ⑪ 并行反应锚点",
+      "test/unit/headless_core_provider_kind_test.dart: config.save 未知 kind 的拒绝文案",
+      "test/unit/user_docs_test.dart: README 功能索引与用户文档双向一致",
+      "test/unit/user_docs_test.dart: 配置键与解析路径一致",
+      "test/unit/user_docs_test.dart: 工具名及参数与定义一致",
+      "test/unit/web_chat_docs_test.dart: 历史加载与群聊事件重载文档",
+      "test/integration/subagent_tool_test.dart: 子 Agent 空回复"
+    ],
+    "additionalFailures": [
+      {
+        "test": "test/unit/sidecar_bridge_test.dart: 按句柄读回各自的工作区",
+        "observed": "隔离副本名称 source，断言要求工作区路径以 AliasAgent 结尾。",
+        "comparison": "在名为 AliasAgent 的独立副本上原测试组 3 项通过。"
+      },
+      {
+        "test": "test/integration/compaction_no_drop_test.dart: 合格的 L2 用尽后仍超限",
+        "observed": "要求 8 token，实际 16 token。",
+        "comparison": "同环境、同长度路径的 1323802 定向测试复现相同 16 token 及相同输入预算。"
+      },
+      {
+        "test": "test/integration/external_process_manager_test.dart: 销毁杀进程树",
+        "observed": "全量测试超时 30 秒。",
+        "comparison": "1323802 定向复现 30 秒超时。当前定向通过，父子均退出。"
+      },
+      {
+        "test": "test/integration/mcp_bootstrap_test.dart: ③ core.stop() 后假服务端的 pid 不再存活",
+        "observed": "读取尚为空的 pid 文件引发格式异常。",
+        "comparison": "1323802 和当前定向均通过。全量时失败未复现。"
+      },
+      {
+        "test": "test/integration/mcp_stdio_client_test.dart: ⑨ 关闭后 pid 与孙 pid 都不再存活",
+        "observed": "全量测试留下本次隔离运行的假 MCP 孙进程，核对进程命令归属后已清理。",
+        "comparison": "1323802 和当前定向均通过。全量时失败未复现。"
+      },
+      {
+        "test": "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量",
+        "observed": "限制 4500 ms，实际全量 7325 ms，当前定向前两次分别 4512 ms 和 5951 ms。",
+        "comparison": "同环境串行复跑，1323802 为 4375 ms（通过），当前为 4649 ms（失败）。该测试直接调用未改动的 StdioMcpTransport，未经过本次移动/Rust 迁移路径。后续带分段计时的串行对照在基线也复现相同上限失败，仍保留未通过。",
+        "phaseTiming": {
+          "rawLogs": "build/mcp-close-timing/timed-*.log",
+          "method": "基线→候选→候选→基线串行运行真 stdio sleep 夹具。在两个隔离副本对原测试插入计时输出；均使用同一 Dart SDK，未改产品或断言。",
+          "sharedBlobHashes": {
+            "stdioTransport": "1b32bf656f56ed17a16fa78909e70849d2cd0d6c",
+            "integrationTest": "a59d1492f332af06ce1c5bb14f86c600cf1de142",
+            "fixture": "609a71cb0b91b56583962054ababe0eb96a52fa6"
+          },
+          "thresholdMs": 4500,
+          "runs": [
+            {
+              "version": "1323802",
+              "closeMs": 6842,
+              "snapshotMs": 5022,
+              "snapshotTimedOut": true,
+              "waitMs": 508,
+              "taskkillMs": 1311
+            },
+            {
+              "version": "candidate",
+              "closeMs": 4561,
+              "snapshotMs": 3009,
+              "waitMs": 511,
+              "taskkillMs": 1038
+            },
+            {
+              "version": "candidate",
+              "closeMs": 5300,
+              "snapshotMs": 3633,
+              "waitMs": 517,
+              "taskkillMs": 1147
+            },
+            {
+              "version": "1323802",
+              "closeMs": 5071,
+              "snapshotMs": 3347,
+              "waitMs": 504,
+              "taskkillMs": 1219
+            }
+          ],
+          "finding": "此夹具忽略 EOF，每轮只调用一次 PowerShell/CIM 全表进程快照。随后等待 500 ms 并执行一次 taskkill。stdin、等待退出码落地和流清理各 0–1 ms；无二次 CIM 复核，后者只用于父进程在时限内自行退出且快照有后代的分支。主要耗时是关前进程树快照，其次是 taskkill。"
+        }
+      },
+      {
+        "test": "test/integration/ring_three_tiers_test.dart: 自造三层与环上三瓣",
+        "observed": "隔离副本初次未建 gitignored test/live_visual 目录。",
+        "comparison": "在隔离副本补齐目录后通过。"
+      },
+      {
+        "test": "test/integration/sidecar_worker_test.dart: 同一上下文并发 3 个 grep_file",
+        "observed": "隔离副本初次缺少 gitignored tools/rg.exe，预热调用失败。",
+        "comparison": "在隔离副本补齐同一个工具二进制后通过。"
+      },
+      {
+        "test": "test/integration/unicode_workspace_bridge_test.dart: 写、列目录、glob、grep、读和编辑",
+        "observed": "隔离副本初次缺少 gitignored tools/rg.exe，已写文件可正常读回。",
+        "comparison": "在隔离副本补齐同一个工具二进制后通过。"
+      }
+    ]
+  },
+  "pairedMobileHttpCompatibility": {
+    "command": "node web/e2e/paired_mobile_transport.mjs [<rust-host.exe> <dartvm.exe> <fixture-worker.dill>]",
+    "unknownRouteOrder": [
+      "wrong Host",
+      "unpaired",
+      "paired"
+    ],
+    "originalDart": {
+      "unknownStatuses": [
+        403,
+        401,
+        404
+      ],
+      "pairedGetBytes": 552,
+      "pairedHeadContentLength": 552,
+      "pairedHeadBodyBytes": 0
+    },
+    "rustCandidate": {
+      "unknownStatuses": [
+        403,
+        401,
+        404
+      ],
+      "pairedGetBytes": 552,
+      "pairedHeadContentLength": 552,
+      "pairedHeadBodyBytes": 0
+    },
+    "coverage": "两个真实隔离核心均通过本地 TLS、授权及 HTTP 新断言。Rust 未知路径只走 Dart 授权判断，原 URL 不进入资源处理。配对首页 GET/HEAD 声明同一份已插入配对标记的 UTF-8 表示长度。"
+  },
+  "rust": {
+    "testCommand": "cargo test --offline --locked --manifest-path rust/core-host/Cargo.toml",
+    "testElapsedSeconds": 52.655,
+    "passed": 18,
+    "failed": 0,
+    "testExitCode": 0,
+    "fmtCommand": "cargo fmt --manifest-path rust/core-host/Cargo.toml -- --check",
+    "fmtElapsedSeconds": 0.534,
+    "fmtExitCode": 0
+  },
+  "finalCandidateFlutter": {
+    "command": "flutter test --no-pub --reporter expanded --concurrency 3 test/unit test/integration",
+    "elapsedSeconds": 972.396,
+    "exitCode": 1,
+    "passed": 1779,
+    "skipped": 3,
+    "failed": 13,
+    "source": {
+      "phase1b": "1323802446a825bfc09e16cd71be0c91277320f6",
+      "overlayCount": 615,
+      "overlaySha256": "6e9648ae5d8f79efa0b91f41798ce7838cf12262db93791cf543743cd30f0219",
+      "mobileGatewaySha256": "b1884c5ffbd543313e7c0503fd39a47fdc0f807e28e059e6bfd626136258dff8"
+    },
+    "workspace": "build/final-1c-flutter/AliasAgent",
+    "isolation": "Fresh temporary profile, data and child process temp directories; workspace basename AliasAgent. Prepared tools/rg.exe and test/live_visual. Current user CLAUDE.md excluded; tracked 1323802 copy used only for repository documentation tests.",
+    "failedTests": [
+      "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+      "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+      "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+      "test/unit/skill_frontmatter_test.dart: frontmatter 切除规则（design D2） 跨侧夹具：Dart 侧切除结果 == C++ 侧同一份夹具的预期区间",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+      "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在",
+      "test/integration/compaction_no_drop_test.dart: 压缩不丢内容（never-drop-content-when-compacting） 合格的 L2 用尽后仍超限，原文与摘要节点均保留",
+      "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）",
+      "test/integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response",
+      "test/integration/scenario_prompt_runtime_test.dart: member append edits preserve the snapshot through Codex start and resume",
+      "test/integration/scenario_prompt_runtime_test.dart: (tearDownAll)"
+    ],
+    "skippedTests": [
+      {
+        "test": "test/unit/sidecar_dll_freshness_test.dart: the sidecar DLL loaded by the suite is the newest build (else: sync it)",
+        "reason": "Temporary workspace had the prepared dev-native sidecar but no second DLL under either debug build path checked by the freshness assertion."
+      },
+      {
+        "test": "test/integration/mobile_remote_access_test.dart: desktop enables an isolated gateway, two phones pair and only the revoked socket closes",
+        "reason": "Opt-in mobile-browser test not enabled in this run; ALIASAGENT_MOBILE_BROWSER_TEST was not set to 1."
+      },
+      {
+        "test": "test/integration/real_codex_announcement_test.dart: installed Codex delivers live group notices as developer context",
+        "reason": "The installed Codex executable was not opted in. The fake App Server tests ran separately."
+      }
+    ],
+    "comparison": {
+      "phase1B": {
+        "passed": 1777,
+        "skipped": 2,
+        "failed": 8
+      },
+      "initial1C": {
+        "passed": 1769,
+        "skipped": 2,
+        "failed": 17
+      }
+    },
+    "previousCandidateAlsoFailed": [
+      "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+      "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+      "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+      "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在",
+      "test/integration/compaction_no_drop_test.dart: 压缩不丢内容（never-drop-content-when-compacting） 合格的 L2 用尽后仍超限，原文与摘要节点均保留",
+      "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）",
+      "test/integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response"
+    ],
+    "previousCandidateFailuresAbsentThisRun": [
+      "test/unit/sidecar_bridge_test.dart: get_workspace（真实 DLL） 按句柄读回各自的工作区：句柄原样透传、不落到主目录、互不覆盖",
+      "test/integration/external_process_manager_test.dart: 销毁杀进程树：成员进程自己起的子进程也不留孤儿",
+      "test/integration/mcp_bootstrap_test.dart: ③ core.stop() 后假服务端的 pid 不再存活",
+      "test/integration/mcp_stdio_client_test.dart: ⑨ 关闭后 pid 与孙 pid 都不再存活",
+      "test/integration/ring_three_tiers_test.dart: 自造三层：压缩机制与环上三瓣 一级与二级都被造出来，且环上三段都非零、弧度按 token 成比例",
+      "test/integration/sidecar_worker_test.dart: 同一上下文并发 3 个 grep_file：结果不串、与串行命中集合一致、并发更快",
+      "test/integration/unicode_workspace_bridge_test.dart: 写→列目录→glob→grep→按搜索返回的原路径读→编辑→回读"
+    ],
+    "newlyObservedFailuresAgainstPreviousCandidate": [
+      "test/unit/skill_frontmatter_test.dart: frontmatter 切除规则（design D2） 跨侧夹具：Dart 侧切除结果 == C++ 侧同一份夹具的预期区间",
+      "test/integration/scenario_prompt_runtime_test.dart: member append edits preserve the snapshot through Codex start and resume",
+      "test/integration/scenario_prompt_runtime_test.dart: (tearDownAll)"
+    ],
+    "rawLog": "build/final-1c-flutter/logs/flutter-full.log",
+    "g12SerialControl": {
+      "command": "flutter test --no-pub --reporter expanded --concurrency 1 test/integration/scenario_prompt_runtime_test.dart",
+      "sameSourceAsFullRun": true,
+      "fullRunObservation": "The controlled App Server Windows process-descendant snapshot timed out after 5 seconds, then taskkill was used. The test reached its unchanged 30-second timeout, followed by Windows errno 32 deleting the temporary test directory in tearDownAll.",
+      "result": {
+        "passed": 4,
+        "skipped": 0,
+        "failed": 0
+      },
+      "rawLog": "build/final-1c-flutter/logs/g12-targeted-retry.log"
+    },
+    "mcpStdioShutdownObservation": {
+      "case": "10, deliberately ignores EOF",
+      "thresholdMs": 4500,
+      "elapsedMs": 7136
+    },
+    "lineEndingControl": {
+      "test": "test/unit/skill_frontmatter_test.dart: frontmatter 切除规则（design D2） 跨侧夹具：Dart 侧切除结果 == C++ 侧同一份夹具的预期区间",
+      "result": "passed (1/1)",
+      "command": "flutter test --no-pub --concurrency 1 --reporter expanded --plain-name '跨侧夹具' test/unit/skill_frontmatter_test.dart",
+      "scope": "Separate isolated source copy, substituting checkout LF bytes for the archived CRLF bytes of sidecar/test/fixtures/skills/edge-skill/SKILL.md.",
+      "observation": "Expanded full run compared CRLF fixture output to an LF literal. The focused clean-source control passed with checkout fixture bytes.",
+      "rawLog": "build/final-1c-flutter/logs/skill-fixture-lf-retry.log"
+    }
+  },
+  "windowsProcessTreeFollowUp": {
+    "cause": "Both Dart services launched PowerShell and ran Get-CimInstance Win32_Process before closing stdin. The instrumented old phase 1B snapshots took 5022 and 3347 ms, and old 1C snapshots took 3009 and 3633 ms. App Server during the pre-fix full run hit the 5-second snapshot timeout before G12 reached the 30-second test limit. G12 was already green in a serial pre-fix control.",
+    "changedPaths": [
+      "lib/services/windows_process_tree.dart",
+      "lib/services/mcp/stdio_transport.dart",
+      "lib/services/external/process_manager.dart"
+    ],
+    "implementation": "Windows Tool Help process snapshots replace both PowerShell/WMI enumerations. Keeps the pre-EOF snapshot, surviving parent-link verification, existing failure behavior and taskkill /T /F path, and the POSIX implementation.",
+    "ffiValidation": {
+      "nativeHeaderChecks": "Windows SDK PROCESSENTRY32W static_assert compiled using cl for x64 and x86. Sizes 568/556; default heap offsets 16/12; parent PID offsets 32/24; executable offsets 44/36. The Dart FFI test run used Windows x64.",
+      "terminalErrorHandling": "The leaf iteration and GetLastError calls preserve the OS thread error across the Dart FFI boundary; only ERROR_NO_MORE_FILES ends a complete enumeration. Failure discards the partial table. The fixture-injected App Server snapshot failure exercised the existing immediate tree termination.",
+      "handleLifetime": "Snapshot handles close in a finally block; the allocated PROCESSENTRY32W buffer is freed in the outer finally."
+    },
+    "targeted": {
+      "command": "flutter test --no-pub --reporter expanded --concurrency 3 test/integration/scenario_prompt_runtime_test.dart test/integration/mcp_stdio_client_test.dart test/integration/external_process_manager_test.dart",
+      "workspace": "build/final-1c-flutter/AliasAgent",
+      "rawLog": "build/final-1c-flutter/logs/process-tree-verified.log",
+      "elapsedSeconds": 78.729,
+      "passed": 19,
+      "skipped": 0,
+      "failed": 0,
+      "exitCode": 0,
+      "g12CodexStartAndResumePassed": true,
+      "mcpStdioShutdown": {
+        "beforeFullRunMs": 7136,
+        "afterTargetedMs": 2299,
+        "thresholdMs": 4500,
+        "eofGraceMs": 500
+      },
+      "mcpStdioServerAndDescendantExited": true,
+      "appServerTree": {
+        "elapsedMs": 135,
+        "parentExited": true,
+        "childExited": true
+      },
+      "appServerInjectedSnapshotFailure": {
+        "elapsedMs": 1484,
+        "snapshotCalls": 1,
+        "parentExited": true,
+        "childExited": true
+      }
+    },
+    "kernels": {
+      "production": {
+        "path": "build/rust-worker/final-1c-process-tree-production.dill",
+        "sha256": "F159337FCCC53D641BD9F079FFE483DD87F232338B4B9C40956C9F866FB71FE4"
+      },
+      "mobileFixture": {
+        "path": "build/rust-worker/final-1c-process-tree-mobile-fixture.dill",
+        "sha256": "B53B10424A2268567BEA7AC5BB5AFDE8AD705AB9AF3B9C808A61D1EE7D1BA02E"
+      }
+    }
+  },
+  "windowsProcessTreeFirstFull": {
+    "elapsedSeconds": 994.9149199,
+    "exitCode": 1,
+    "passed": 1778,
+    "skipped": 2,
+    "failed": 14,
+    "failedTests": [
+      "integration/compaction_no_drop_test.dart: 压缩不丢内容（never-drop-content-when-compacting） 合格的 L2 用尽后仍超限，原文与摘要节点均保留",
+      "integration/external_group_owner_test.dart: owner discovery failure ends without reminder turns (工具目录超时)",
+      "integration/external_group_react_retry_test.dart: 同一原生 turn 五次非法调用后中断，迟到的有效调用无效",
+      "integration/external_provider_wiring_test.dart: shutdown_timeout_ms 生效：stdin 关闭后不退出的进程被超时强杀",
+      "integration/mcp_bootstrap_test.dart: ④ applyConfig 只重连被改的服务器",
+      "integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）",
+      "integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response",
+      "unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+      "unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+      "unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+      "unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+      "unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+      "unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+      "unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在"
+    ],
+    "source": "Real checkout bytes with Windows process tree fix; predates the corrected compaction and empty-child test fixtures.",
+    "mcpCase10": "Reading sleep.pid saw an empty file and threw FormatException before shutdown timing began.",
+    "externalProviderShutdown": "The expected stubborn fixture exited 0 after 216 ms, before the configured 600 ms deadline.",
+    "rawLog": "build/process-tree-full/logs/flutter-full.log"
+  },
+  "shutdownFixtureControls": {
+    "fullSuiteBeforeCorrections": {
+      "externalProviderElapsedMs": 216,
+      "externalProviderExit": 0,
+      "mcpCase10": "empty PID file before timer start"
+    },
+    "sameConditionsThreeFiles": {
+      "files": [
+        "external_provider_wiring_test.dart",
+        "mcp_stdio_client_test.dart",
+        "mcp_bootstrap_test.dart"
+      ],
+      "before": {
+        "passed": 18,
+        "failed": 1,
+        "elapsedSeconds": 101,
+        "externalProviderShutdownMs": 294,
+        "mcpCase10Ms": 3112
+      },
+      "after": {
+        "passed": 19,
+        "failed": 0,
+        "elapsedSeconds": 82,
+        "externalProviderShutdownMs": 2706,
+        "mcpCase10Ms": 3220,
+        "mcpParentAndChildExited": true,
+        "unchangedMcpServerKeptItsPid": true
+      }
+    },
+    "isolatedEofControl": {
+      "beforeIgnoredEofExit0Ms": 149,
+      "afterIgnoreStillRunningAtMs": 810,
+      "afterNormalEofExit0Ms": 58
+    },
+    "method": "Same test cases and timeouts. MCP fixture now publishes the complete PID through rename in the same directory. The Codex ignore-EOF fixture holds an active timer after EOF. No product changes in these controls.",
+    "rawLogs": "build/shutdown-fixture-controls/logs"
+  },
+  "afterProcessTreeFinalFlutter": {
+    "recordedAt": "2026-12-12T00:47:45.568851+00:00",
+    "command": "flutter test --no-pub --reporter expanded --concurrency 3 test/unit test/integration",
+    "workspace": "build/process-tree-final/AliasAgent",
+    "source": {
+      "phase1b": "1323802446a825bfc09e16cd71be0c91277320f6",
+      "overlayCount": 83,
+      "overlaySha256": "60b8119aba1a72b0c3dfff65ef2a60de162f8c4660bd5c54c5baf83262e108c2",
+      "selectedSha256": {
+        "sidecar/test/fixtures/skills/edge-skill/SKILL.md": "aa9f335a15a6ec0ffaa01ebbe8e70726603c2a223cb10fa0db959c5c6e2a6c42",
+        "lib/core/mobile_gateway.dart": "b1884c5ffbd543313e7c0503fd39a47fdc0f807e28e059e6bfd626136258dff8",
+        "lib/services/windows_process_tree.dart": "860c2a77fb0ffc12c94d15b90d7a76a325198d04c0ba5757266688ce320d2c91",
+        "test/integration/compaction_no_drop_test.dart": "bf627df36b19a63f2d77d8e1865d60d01ff75f522569f395b6943fddcdd5e60c",
+        "test/integration/subagent_tool_test.dart": "e8da2eede932be639b005b44a94efa1fe31bf5c9c5d1a85b58719e69f9d5522e",
+        "test/integration/scenario_prompt_runtime_test.dart": "2082643ddb1ecedcb226b6a6f26adf5a10713b96e9030d799befadc0c898a8f3",
+        "tools/rg.exe": "14231169855ec5205cf5a1b6f1db358ff4aed4247c86b69ce8aae647c77f6680"
+      },
+      "sidecarSha256": "31a9f9e7902c6660dbd2e403496d75c061df919aaf53e59d73de46b3816fccb1"
+    },
+    "isolation": "Copied current checkout bytes directly into a separate AliasAgent root, preserving the LF fixture. Fresh data, TEMP, package state and physical node_modules copy; staged rg.exe, test/live_visual, the current development sidecar and both Debug DLL candidates. Used only the tracked HEAD copy of CLAUDE.md for repository tests.",
+    "timing": {
+      "exitCode": 1,
+      "completedAt": "2026-12-12T00:47:33.1699401+00:00",
+      "startedAt": "2026-12-12T00:33:39.3062009+00:00",
+      "elapsedSeconds": 833.8411426
+    },
+    "laterFixtureChangesNotInSnapshot": {
+      "note": "This snapshot predates the two follow-up fixture corrections for keeping App Server tests alive across real stdin EOF. The original full-run result is preserved. See the separate shutdownFixtureControls evidence for the corrected fixture and targeted result.",
+      "testsWereReplacedInThisRun": false
+    },
+    "passed": 1783,
+    "skipped": 2,
+    "failed": 9,
+    "failedTests": [
+      "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+      "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+      "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+      "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在",
+      "test/integration/external_provider_wiring_test.dart: shutdown_timeout_ms 生效：stdin 关闭后不退出的进程被超时强杀",
+      "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）"
+    ],
+    "rawLog": "build/process-tree-final/logs/flutter-full.log",
+    "comparisons": {
+      "phase1B": {
+        "passed": 1777,
+        "skipped": 2,
+        "failed": 8,
+        "failureSource": "Previously archived phase 1B baseline summary and its eight same-failure case identities in this document.",
+        "alsoFailed": [
+          "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+          "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+          "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+          "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在"
+        ],
+        "didNotRecur": [
+          "test/integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response"
+        ],
+        "newAgainstThisRun": [
+          "test/integration/external_provider_wiring_test.dart: shutdown_timeout_ms 生效：stdin 关闭后不退出的进程被超时强杀",
+          "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）"
+        ]
+      },
+      "initial1C": {
+        "passed": 1769,
+        "skipped": 2,
+        "failed": 17,
+        "rawLog": "build/paired-mobile-full-regression/logs/flutter-full.log",
+        "alsoFailed": [
+          "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+          "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+          "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+          "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在",
+          "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）"
+        ],
+        "didNotRecur": [
+          "test/unit/sidecar_bridge_test.dart: get_workspace（真实 DLL） 按句柄读回各自的工作区：句柄原样透传、不落到主目录、互不覆盖",
+          "test/integration/compaction_no_drop_test.dart: 压缩不丢内容（never-drop-content-when-compacting） 合格的 L2 用尽后仍超限，原文与摘要节点均保留",
+          "test/integration/external_process_manager_test.dart: 销毁杀进程树：成员进程自己起的子进程也不留孤儿",
+          "test/integration/mcp_bootstrap_test.dart: ③ core.stop() 后假服务端的 pid 不再存活",
+          "test/integration/mcp_stdio_client_test.dart: ⑨ 关闭后 pid 与孙 pid 都不再存活",
+          "test/integration/ring_three_tiers_test.dart: 自造三层：压缩机制与环上三瓣 一级与二级都被造出来，且环上三段都非零、弧度按 token 成比例",
+          "test/integration/sidecar_worker_test.dart: 同一上下文并发 3 个 grep_file：结果不串、与串行命中集合一致、并发更快",
+          "test/integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response",
+          "test/integration/unicode_workspace_bridge_test.dart: 写→列目录→glob→grep→按搜索返回的原路径读→编辑→回读"
+        ],
+        "newAgainstThisRun": [
+          "test/integration/external_provider_wiring_test.dart: shutdown_timeout_ms 生效：stdin 关闭后不退出的进程被超时强杀"
+        ]
+      },
+      "beforeWindowsProcessTreeChange": {
+        "passed": 1779,
+        "skipped": 3,
+        "failed": 13,
+        "rawLog": "build/final-1c-flutter/logs/flutter-full.log",
+        "alsoFailed": [
+          "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+          "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+          "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+          "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在",
+          "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）"
+        ],
+        "didNotRecur": [
+          "test/unit/skill_frontmatter_test.dart: frontmatter 切除规则（design D2） 跨侧夹具：Dart 侧切除结果 == C++ 侧同一份夹具的预期区间",
+          "test/integration/compaction_no_drop_test.dart: 压缩不丢内容（never-drop-content-when-compacting） 合格的 L2 用尽后仍超限，原文与摘要节点均保留",
+          "test/integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response",
+          "test/integration/scenario_prompt_runtime_test.dart: member append edits preserve the snapshot through Codex start and resume",
+          "test/integration/scenario_prompt_runtime_test.dart: (tearDownAll)"
+        ],
+        "newAgainstThisRun": [
+          "test/integration/external_provider_wiring_test.dart: shutdown_timeout_ms 生效：stdin 关闭后不退出的进程被超时强杀"
+        ]
+      },
+      "firstProcessTreeRunBeforeTwoTestCorrections": {
+        "passed": 1778,
+        "skipped": 2,
+        "failed": 14,
+        "rawLog": "build/process-tree-full/logs/flutter-full.log",
+        "alsoFailed": [
+          "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+          "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+          "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+          "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在",
+          "test/integration/external_provider_wiring_test.dart: shutdown_timeout_ms 生效：stdin 关闭后不退出的进程被超时强杀",
+          "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）"
+        ],
+        "didNotRecur": [
+          "test/integration/compaction_no_drop_test.dart: 压缩不丢内容（never-drop-content-when-compacting） 合格的 L2 用尽后仍超限，原文与摘要节点均保留",
+          "test/integration/external_group_owner_test.dart: owner discovery failure ends without reminder turns (工具目录超时)",
+          "test/integration/external_group_react_retry_test.dart: 同一原生 turn 五次非法调用后中断，迟到的有效调用无效",
+          "test/integration/mcp_bootstrap_test.dart: ④ applyConfig 只重连被改的服务器",
+          "test/integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response"
+        ],
+        "newAgainstThisRun": []
+      }
+    },
+    "shutdownObservations": {
+      "externalProviderWiring": {
+        "observedMs": 101,
+        "configuredMs": 600,
+        "processExitCode": 0,
+        "observation": "The old fixture exited with status 0 after its stdin closed. The full run predates the fixture correction recorded in shutdownFixtureControls."
+      },
+      "mcpStdioCase10": {
+        "observedMs": null,
+        "thresholdMs": 4500,
+        "observation": "The existence check passed before the fixture had written its PID. int.parse of the empty file raised FormatException at test line 299, before close was invoked for the timed assertion. This differs from the pre-fix full run where an actual 7136 ms duration exceeded 4500 ms."
+      }
+    },
+    "baselineUnitFailureAnalysis": [
+      {
+        "test": "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+        "observation": "The test expects the old full composer hint, including Enter/Shift+Enter and optional empty mentions. GroupView uses the shorter input placeholder and handles sending in the key handler."
+      },
+      {
+        "test": "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+        "observation": "The document/test literal includes the default-on qualifier; the current checkbox is labelled 并行反应, with the default handled in runtime state."
+      },
+      {
+        "test": "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+        "observation": "Invalid kind is rejected with -32602. Before validation, _handleConfigSave calls _readLatestConfig; ConfigService.load assigns and persists a missing provider_id for the pre-existing HTTP fixture. The byte-identical file assertion fails on that side effect."
+      },
+      {
+        "test": "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+        "observation": "Docs/user-guide/android-client.md exists, but README does not link to it in its guide index."
+      },
+      {
+        "test": "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+        "observation": "The string-based source inventory misses documented provider/image fields, including provider_id, image_generation_default, image_generation_model and catalog discovery metadata."
+      },
+      {
+        "test": "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+        "observation": "The documentation scanner interprets prose/code example identifiers and statuses (including unknown, myapp, device, accepted, interrupted and receipt) as tool names or parameters."
+      },
+      {
+        "test": "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在",
+        "observation": "The source anchor requires extendToTurnStart(tail; App.tsx currently passes an inline page object and earlier in the two pagination paths."
+      }
+    ]
+  },
+  "withCorrectedShutdownFixturesFlutter": {
+    "passed": 1785,
+    "skipped": 2,
+    "failed": 7,
+    "failedTests": [
+      "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+      "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+      "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+      "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+      "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在"
+    ],
+    "rawLog": "build/process-tree-final/corrected-fixtures-logs/flutter-full.log",
+    "timing": {
+      "completedAt": "2026-12-12T01:00:16.9704419+00:00",
+      "startedAt": "2026-12-12T00:47:50.8738563+00:00",
+      "exitCode": 1,
+      "elapsedSeconds": 746.089079
+    },
+    "command": "flutter test --no-pub --reporter expanded --concurrency 3 test/unit test/integration",
+    "workspace": "build/process-tree-final/AliasAgent",
+    "source": {
+      "phase1b": "1323802446a825bfc09e16cd71be0c91277320f6",
+      "overlayCount": 83,
+      "overlaySha256": "60b8119aba1a72b0c3dfff65ef2a60de162f8c4660bd5c54c5baf83262e108c2",
+      "selectedSha256": {
+        "sidecar/test/fixtures/skills/edge-skill/SKILL.md": "aa9f335a15a6ec0ffaa01ebbe8e70726603c2a223cb10fa0db959c5c6e2a6c42",
+        "lib/core/mobile_gateway.dart": "b1884c5ffbd543313e7c0503fd39a47fdc0f807e28e059e6bfd626136258dff8",
+        "lib/services/windows_process_tree.dart": "860c2a77fb0ffc12c94d15b90d7a76a325198d04c0ba5757266688ce320d2c91",
+        "test/integration/compaction_no_drop_test.dart": "bf627df36b19a63f2d77d8e1865d60d01ff75f522569f395b6943fddcdd5e60c",
+        "test/integration/subagent_tool_test.dart": "e8da2eede932be639b005b44a94efa1fe31bf5c9c5d1a85b58719e69f9d5522e",
+        "test/integration/scenario_prompt_runtime_test.dart": "2082643ddb1ecedcb226b6a6f26adf5a10713b96e9030d799befadc0c898a8f3",
+        "tools/rg.exe": "14231169855ec5205cf5a1b6f1db358ff4aed4247c86b69ce8aae647c77f6680"
+      },
+      "sidecarSha256": "31a9f9e7902c6660dbd2e403496d75c061df919aaf53e59d73de46b3816fccb1"
+    },
+    "fixtureOnlyChanges": [
+      {
+        "afterSha256": "68a3c54b4eb4995586990f2c4fa77d4addcde0e66c78728c6dc1866425c05c87",
+        "beforeSha256": "180deadf8f502dd623b26feb6f40a482cdc6424d4f711a7ffd80148735bb76a1",
+        "file": "test/integration/fixtures/fake_codex_app_server.dart"
+      },
+      {
+        "afterSha256": "e4185f00aee2815f3a86d2848945f23e45e5ec3b6fd1c0476a9514a94b908b89",
+        "beforeSha256": "120b2f4de60c8741a08d8e6f463d7703d54e95b4bcdeccd151f2f78a76af9bd0",
+        "file": "test/integration/fixtures/fake_mcp_server.dart"
+      }
+    ],
+    "testsReusedWithoutThresholdChanges": true,
+    "freshIsolationPaths": [
+      "build/process-tree-final/corrected-fixtures-temp",
+      "build/process-tree-final/corrected-fixtures-profile"
+    ],
+    "testChecks": {
+      "compaction_no_drop_test.dart": {
+        "observedInFullRunner": true,
+        "failureEntries": []
+      },
+      "subagent_tool_test.dart": {
+        "observedInFullRunner": true,
+        "failureEntries": []
+      },
+      "scenario_prompt_runtime_test.dart": {
+        "observedInFullRunner": true,
+        "failureEntries": []
+      },
+      "external_provider_wiring_test.dart": {
+        "observedInFullRunner": true,
+        "failureEntries": []
+      },
+      "mcp_stdio_client_test.dart": {
+        "observedInFullRunner": true,
+        "failureEntries": []
+      },
+      "external_process_manager_test.dart": {
+        "observedInFullRunner": true,
+        "failureEntries": []
+      }
+    },
+    "shutdownObservations": {
+      "mcpStdioCase10Ms": 2349,
+      "externalProviderWiringMs": 2892,
+      "externalProviderReceivedForcedTreeTermination": true,
+      "mcpStdioServerAndDescendantObservedExited": true
+    },
+    "comparisons": {
+      "phase1B": {
+        "passed": 1777,
+        "skipped": 2,
+        "failed": 8,
+        "failureSource": "Phase 1B historical baseline summary and eight retained case identities in this evidence.",
+        "alsoFailed": [
+          "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+          "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+          "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+          "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在"
+        ],
+        "didNotRecur": [
+          "test/integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response"
+        ],
+        "newAgainstThisRun": []
+      },
+      "initial1C": {
+        "passed": 1769,
+        "skipped": 2,
+        "failed": 17,
+        "rawLog": "build/paired-mobile-full-regression/logs/flutter-full.log",
+        "alsoFailed": [
+          "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+          "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+          "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+          "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在"
+        ],
+        "didNotRecur": [
+          "test/unit/sidecar_bridge_test.dart: get_workspace（真实 DLL） 按句柄读回各自的工作区：句柄原样透传、不落到主目录、互不覆盖",
+          "test/integration/compaction_no_drop_test.dart: 压缩不丢内容（never-drop-content-when-compacting） 合格的 L2 用尽后仍超限，原文与摘要节点均保留",
+          "test/integration/external_process_manager_test.dart: 销毁杀进程树：成员进程自己起的子进程也不留孤儿",
+          "test/integration/mcp_bootstrap_test.dart: ③ core.stop() 后假服务端的 pid 不再存活",
+          "test/integration/mcp_stdio_client_test.dart: ⑨ 关闭后 pid 与孙 pid 都不再存活",
+          "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）",
+          "test/integration/ring_three_tiers_test.dart: 自造三层：压缩机制与环上三瓣 一级与二级都被造出来，且环上三段都非零、弧度按 token 成比例",
+          "test/integration/sidecar_worker_test.dart: 同一上下文并发 3 个 grep_file：结果不串、与串行命中集合一致、并发更快",
+          "test/integration/subagent_tool_test.dart: 子 Agent 完成但空回复：父结果是 ok:false + empty_final_response",
+          "test/integration/unicode_workspace_bridge_test.dart: 写→列目录→glob→grep→按搜索返回的原路径读→编辑→回读"
+        ],
+        "newAgainstThisRun": []
+      },
+      "windowsToolHelpWithoutFixtureFixes": {
+        "passed": 1783,
+        "skipped": 2,
+        "failed": 9,
+        "rawLog": "build/process-tree-final/logs/flutter-full.log",
+        "alsoFailed": [
+          "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+          "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+          "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+          "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+          "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在"
+        ],
+        "didNotRecur": [
+          "test/integration/external_provider_wiring_test.dart: shutdown_timeout_ms 生效：stdin 关闭后不退出的进程被超时强杀",
+          "test/integration/mcp_stdio_client_test.dart: ⑩ 关闭耗时不超过 shutdown_timeout_ms 加余量（不响应 EOF 的进程）"
+        ],
+        "newAgainstThisRun": []
+      }
+    },
+    "baselineUnitFailureAnalysis": [
+      {
+        "test": "test/unit/group_docs_test.dart: ⑥ 界面文案（web）：标记的文案在 web/src/group 的组件/纯逻辑里逐字存在",
+        "observation": "The test expects the old full composer hint, including Enter/Shift+Enter and optional empty mentions. GroupView uses the shorter input placeholder and handles sending in the key handler."
+      },
+      {
+        "test": "test/unit/group_docs_test.dart: ⑪ 并行反应锚点：开关名 / JSON 字段 / 列名 / 界面与代码一致（能失败）",
+        "observation": "The document/test literal includes the default-on qualifier; the current checkbox is labelled 并行反应, with the default handled in runtime state."
+      },
+      {
+        "test": "test/unit/headless_core_provider_kind_test.dart: config.save：未知 kind 被可归因拒绝（点名该值与支持类型，不落盘）",
+        "observation": "Invalid kind is rejected with -32602. Before validation, _handleConfigSave calls _readLatestConfig; ConfigService.load assigns and persists a missing provider_id for the pre-existing HTTP fixture. The byte-identical file assertion fails on that side effect."
+      },
+      {
+        "test": "test/unit/user_docs_test.dart: 用户文档与代码的一致性 README 的功能索引与 Docs/user-guide/ 双向一致",
+        "observation": "Docs/user-guide/android-client.md exists, but README does not link to it in its guide index."
+      },
+      {
+        "test": "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的配置键都能在代码的配置解析路径里找到",
+        "observation": "The string-based source inventory misses documented provider/image fields, including provider_id, image_generation_default, image_generation_model and catalog discovery metadata."
+      },
+      {
+        "test": "test/unit/user_docs_test.dart: 用户文档与代码的一致性 文档里的工具名与工具参数名都能在工具定义里找到",
+        "observation": "The documentation scanner interprets prose/code example identifiers and statuses (including unknown, myapp, device, accepted, interrupted and receipt) as tool names or parameters."
+      },
+      {
+        "test": "test/unit/web_chat_docs_test.dart: 历史加载按轮次整体加载 + 群聊事件重载合并在文档与代码里同时存在",
+        "observation": "The source anchor requires extendToTurnStart(tail; App.tsx currently passes an inline page object and earlier in the two pagination paths."
+      }
+    ]
+  }
+}

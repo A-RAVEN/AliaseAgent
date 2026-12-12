@@ -609,11 +609,25 @@ void main() {
       expect(rows.take(seed.length).map((m) => m.content),
           seed.map((m) => m.content));
       expect(rows.where((m) => m.content == 'continue'), hasLength(1));
-      // The 8-token deficit is the protected-content budget after all eligible
-      // L2 blocks are removed. A retained L2 adds its 40 measured tokens plus
-      // the request wrapper.
-      expect(rows.last.content, contains('上下文容量不足'));
-      expect(rows.last.content, contains('超出 8 token'));
+      final budget = RegExp(
+        r'上下文容量不足：输入 (\d+)（系统与工具定义 (\d+)），'
+        r'输出预留 (\d+)，窗口 (\d+)，超出 (\d+) token。',
+      ).firstMatch(rows.last.content);
+      expect(budget, isNotNull);
+      final inputTokens = int.parse(budget!.group(1)!);
+      final fixedOverheadTokens = int.parse(budget.group(2)!);
+      final reservedOutputTokens = int.parse(budget.group(3)!);
+      final windowTokens = int.parse(budget.group(4)!);
+      final reportedExcess = int.parse(budget.group(5)!);
+      // The system prompt includes the actual workspace path. Its cost can
+      // vary; the protected messages in this fixture cost 145 tokens. Keeping
+      // any eligible L2 adds its measured 40 tokens and a request wrapper.
+      expect(inputTokens - fixedOverheadTokens, 145);
+      expect(reservedOutputTokens, 4096);
+      expect(windowTokens, 5000);
+      final expectedExcess = inputTokens + reservedOutputTokens - windowTokens;
+      expect(expectedExcess, greaterThan(0));
+      expect(reportedExcess, expectedExcess);
     });
 
     testWidgets('③ 反向：压缩后更短 ⇒ 照旧用摘要，且不出现相邻两条 role:user', (tester) async {

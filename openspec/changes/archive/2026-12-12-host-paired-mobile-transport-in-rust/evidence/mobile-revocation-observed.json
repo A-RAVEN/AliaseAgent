@@ -1,0 +1,14 @@
+{
+  "iPad": {
+    "paired": true,
+    "wsOpened": true,
+    "pingReplies": 48,
+    "closeCode": 4003
+  },
+  "Windows 浏览器": {
+    "paired": true,
+    "wsOpened": true,
+    "pingReplies": 50,
+    "closeCode": 4003
+  }
+}

@@ -8,6 +8,8 @@ namespace AliasAgent.Desktop;
 
 internal sealed class RuntimeProfile : IDisposable
 {
+    internal const string RustRootMarker = ".aliasagent-test-rust-root";
+    internal const string RustRootVersion = "aliasagent-shell-rust-test-root-v1";
     public required string Name { get; init; }
     public required string DataRoot { get; init; }
     public required string DailyRoot { get; init; }
@@ -15,13 +17,15 @@ internal sealed class RuntimeProfile : IDisposable
     public string LockPath => Path.Combine(DataRoot, "core.lock");
     public int DefaultPort => Name == "daily" ? DesktopOptions.DefaultCorePort : DesktopOptions.DevCorePort;
     private bool OwnsDataRoot { get; init; }
+    internal (string Host, string Vm, string Kernel)? RustTest { get; init; }
     private bool _disposed;
 
     public string InstanceSuffix => Equal(DataRoot, DailyRoot)
         ? string.Empty
         : "." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(DataRoot.ToUpperInvariant())));
 
-    public static RuntimeProfile Resolve(DesktopOptions options, LaunchLayout layout, string? home = null)
+    public static RuntimeProfile Resolve(DesktopOptions options, LaunchLayout layout, string? home = null,
+        Func<string, string?>? environment = null)
     {
         home ??= Environment.GetEnvironmentVariable("USERPROFILE") ??
                  Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -33,9 +37,28 @@ internal sealed class RuntimeProfile : IDisposable
 
         var daily = Canonicalize(Path.Combine(home, ".aliasagent"));
         var dev = Canonicalize(Path.Combine(home, ".aliasagent-dev"));
-        var ownsDataRoot = name == "test";
+        (string Host, string Vm, string Kernel)? rustTest = null;
+        string? reuseRoot = null;
+        if (!layout.IsRelease && options.Profile == "test" && !options.SelfTest)
+        {
+            environment ??= Environment.GetEnvironmentVariable;
+            const string hostKey = "ALIASAGENT_TEST_RUST_HOST";
+            const string vmKey = "ALIASAGENT_TEST_RUST_VM";
+            const string kernelKey = "ALIASAGENT_TEST_RUST_KERNEL";
+            var host = environment(hostKey);
+            var vm = environment(vmKey);
+            var kernel = environment(kernelKey);
+            reuseRoot = environment("ALIASAGENT_TEST_RUST_ROOT");
+            if (host != null || vm != null || kernel != null || reuseRoot != null)
+            {
+                rustTest = (ResolveRustFile(host, hostKey, ".exe"),
+                    ResolveRustFile(vm, vmKey, ".exe"), ResolveRustFile(kernel, kernelKey, ".dill"));
+            }
+        }
+
+        var ownsDataRoot = name == "test" && reuseRoot == null;
         var root = name == "daily" ? daily : dev;
-        if (ownsDataRoot)
+        if (name == "test")
         {
             var parent = Canonicalize(options.DataRoot ?? Path.GetTempPath());
             foreach (var protectedRoot in new[] { daily, dev, layout.IsRelease ? layout.Root : null })
@@ -43,7 +66,8 @@ internal sealed class RuntimeProfile : IDisposable
                 if (protectedRoot != null && (Contains(parent, protectedRoot) || Contains(protectedRoot, parent)))
                     throw new DesktopOptionException($"测试父目录 {parent} 与受保护目录 {protectedRoot} 重叠。");
             }
-            root = Path.Combine(parent, "aliasagent-test-" + Guid.NewGuid().ToString("N"));
+            root = reuseRoot == null ? Path.Combine(parent, "aliasagent-test-" + Guid.NewGuid().ToString("N"))
+                : ResolveMarkedRustRoot(reuseRoot, options.DataRoot == null ? null : parent);
         }
 
         if (name != "daily" && (Contains(daily, root) || Contains(root, daily)))
@@ -80,8 +104,35 @@ internal sealed class RuntimeProfile : IDisposable
         return new RuntimeProfile
         {
             Name = name, DataRoot = root, DailyRoot = daily, ConfigPath = config,
-            OwnsDataRoot = ownsDataRoot,
+            OwnsDataRoot = ownsDataRoot, RustTest = rustTest,
         };
+    }
+
+    private static string ResolveRustFile(string? value, string key, string extension)
+    {
+        if (string.IsNullOrWhiteSpace(value) || !Path.IsPathFullyQualified(value))
+            throw new DesktopOptionException($"{key} 必须指向现有的 {extension} 文件（绝对路径）。");
+        var fullPath = Canonicalize(value);
+        if (!Equal(Path.GetExtension(fullPath), extension) || !File.Exists(fullPath))
+            throw new DesktopOptionException($"{key} 必须指向现有的 {extension} 文件（绝对路径）。");
+        return fullPath;
+    }
+
+    private static string ResolveMarkedRustRoot(string value, string? parent)
+    {
+        if (parent == null || !Path.IsPathFullyQualified(value))
+            throw new DesktopOptionException("复用 Rust 测试数据必须指定 --data-root 父目录及子目录绝对路径。");
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
+        var root = Canonicalize(value);
+        if (!Equal(fullPath, root) || !Directory.Exists(root) || !Equal(Path.GetDirectoryName(root) ?? "", parent) ||
+            !Path.GetFileName(root).StartsWith("aliasagent-test-", StringComparison.OrdinalIgnoreCase))
+            throw new DesktopOptionException("Rust 测试数据必须是测试父目录下现存的 aliasagent-test-* 直接子目录。");
+        var marker = Path.Combine(root, RustRootMarker);
+        var info = new FileInfo(marker);
+        if (!info.Exists || info.Attributes.HasFlag(FileAttributes.ReparsePoint) || info.Length > 64 ||
+            !Equal(Canonicalize(marker), marker) || File.ReadAllText(marker).Trim() != RustRootVersion)
+            throw new DesktopOptionException($"Rust 测试数据缺少有效的 {RustRootMarker} 标记。");
+        return root;
     }
 
     public static string NewLaunchId() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24));

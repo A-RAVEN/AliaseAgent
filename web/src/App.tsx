@@ -9,7 +9,7 @@
 //
 // change `group-chat-layout`：会话列表的宿主上提到 `ChatShell`（常驻左列），主区
 // 按选中会话的 `kind` 切换；群加载带代次守卫，激活会话按统一清单重置旧状态。
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { applyAgentEvent, type AgentEventLike } from './chat/events';
 import { DraftStore } from './chat/drafts';
@@ -79,6 +79,7 @@ import {
   type SnapshotEventData,
   type TemplateListResult,
   type TemplateSummary,
+  type WorkspaceTarget,
   RpcNotSentError,
 } from './protocol';
 import { layoutConfig } from './tokens';
@@ -110,6 +111,7 @@ const coreWsUrl: string = remoteMobile ? `wss://${location.host}/ws` :
   (import.meta.env.VITE_CORE_WS as string | undefined) ??
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 type CoreIdentity = { profile?: string; dataRoot?: string; sessionListEvents?: boolean };
+type WorkspaceRequest = { destination: WorkspaceTarget; isCurrent: () => boolean };
 
 function createChatStorage(client: RpcClient, scope: string | undefined, isVerified: () => boolean) {
   const request = <T,>(method: string, params?: Record<string, unknown>): Promise<T> =>
@@ -163,7 +165,11 @@ function GroupLoading({ error }: { error: string | null }) {
 
 export default function App() {
   // 重连/心跳四参数来自 tokens（可配、有文档键表），不在这里写数字。
-  const client = useMemo(() => new RpcClient({ config: layoutConfig, beforeConnect: remoteMobile ? renewMobile : undefined }), []);
+  const client = useMemo(() => new RpcClient({
+    config: layoutConfig,
+    beforeConnect: remoteMobile ? renewMobile : undefined,
+    allowWorkspaceShow: !remoteMobile,
+  }), []);
   const [storage, setStorage] = useState(() => createChatStorage(client, undefined, () => false));
   const knownStorage = useRef<typeof storage | null>(null);
   const verifiedStorage = useRef<typeof storage | null>(null);
@@ -175,6 +181,7 @@ export default function App() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [creatingSession, setCreatingSession] = useState(false);
   const creatingSessionRef = useRef(false);
+  const [workspaceRequest, setWorkspaceRequest] = useState<WorkspaceRequest | null>(null);
   const hasSessionListEvents = useRef(false);
   const [view, setView] = useState<ChatView>(emptyChatView);
   const [earlierCursor, setEarlierCursor] = useState<number | null>(null);
@@ -326,12 +333,17 @@ export default function App() {
   }, []);
 
   /** 配置文件是否存在：不存在 ⇒ 打开首启向导（design D2 / D11）。 */
-  const checkConfig = useCallback(async () => {
+  const checkConfig = useCallback(async (isCurrent?: () => boolean) => {
+    const scope = verifiedStorage.current;
+    const canUpdate = () => scope !== null && verifiedStorage.current === scope && (isCurrent?.() ?? true);
     try {
       const result = await client.request<ConfigGetResult>('config.get');
+      if (!canUpdate()) return false;
       setConfigMissing(result.missing === true);
+      return result.missing === false;
     } catch {
-      setConfigMissing(false);
+      if (!isCurrent && canUpdate()) setConfigMissing(false);
+      return false;
     }
   }, [client]);
 
@@ -807,10 +819,10 @@ export default function App() {
     }
   }, [client]);
 
-  const reloadSessions = useCallback(async (): Promise<Session[]> => {
+  const reloadSessions = useCallback(async (isCurrent?: () => boolean): Promise<Session[]> => {
     const scope = verifiedStorage.current;
     const result = await client.request<{ sessions: Session[] }>('session.list');
-    if (scope && verifiedStorage.current === scope) {
+    if (scope && verifiedStorage.current === scope && (isCurrent?.() ?? true)) {
       setSessions(result.sessions);
       if (result.sessions.length && !currentSessionIdRef.current) setNotice(null);
     }
@@ -1006,6 +1018,8 @@ export default function App() {
 
   useEffect(() => {
     let connectionGeneration = 0;
+    let workspaceReady = false;
+    let latestWorkspaceRequest: WorkspaceRequest | null = null;
     const initialize = async (generation: number) => {
       let identity: CoreIdentity | undefined;
       try {
@@ -1049,15 +1063,30 @@ export default function App() {
     };
     const offStatus = client.onStatus((nextStatus) => {
       const generation = ++connectionGeneration;
+      workspaceReady = false;
+      latestWorkspaceRequest = null;
       templateRequest.current++;
       verifiedStorage.current = null;
       if (nextStatus !== 'open') {
         setStatus(nextStatus);
         return;
       }
-      void initialize(generation).catch((error: unknown) => {
+      void initialize(generation).then(() => {
+        if (generation !== connectionGeneration) return;
+        workspaceReady = true;
+        if (latestWorkspaceRequest) setWorkspaceRequest(latestWorkspaceRequest);
+      }).catch((error: unknown) => {
         if (generation === connectionGeneration) setError(errorText(error));
       });
+    });
+    const offWorkspace = client.onWorkspaceShow((destination) => {
+      const generation = connectionGeneration;
+      const request: WorkspaceRequest = {
+        destination,
+        isCurrent: () => generation === connectionGeneration && latestWorkspaceRequest === request,
+      };
+      latestWorkspaceRequest = request;
+      if (workspaceReady) setWorkspaceRequest(request);
     });
     const offEvent = client.onEvent((event) => {
       if (verifiedStorage.current) onEvent(event);
@@ -1077,13 +1106,12 @@ export default function App() {
       window.clearInterval(poll);
       offStatus();
       offEvent();
+      offWorkspace();
       client.close();
     };
   }, [activateSession, client, loadSessions, loadTemplates, loadProfile, checkConfig, onEvent, refreshAfterReconnect, refreshChatConfiguration]);
 
-  const selectSession = async (sessionId: string) => {
-    const selected = sessions.find((session) => session.id === sessionId) ?? null;
-    if (!selected) return;
+  const showSession = async (selected: Session) => {
     setPanel(null);
     if (phoneNavigation.phone) openPhoneChat(selected);
     else {
@@ -1091,6 +1119,47 @@ export default function App() {
       await activateSession(selected);
     }
   };
+
+  const selectSession = async (sessionId: string) => {
+    const selected = sessions.find((session) => session.id === sessionId);
+    if (selected) await showSession(selected);
+  };
+
+  const showWorkspace = useEffectEvent((destination: WorkspaceTarget, selected?: Session) => {
+    if (destination.target === 'mobileAccess') {
+      if (panel !== 'mobile-access') openPanel('mobile-access');
+    } else if (selected) {
+      if (selected.id === currentSessionIdRef.current && !phoneNavigation.phone) setPanel(null);
+      else void showSession(selected);
+    }
+  });
+
+  useEffect(() => {
+    if (!workspaceRequest || creatingSession) return;
+    let active = true;
+    const scope = verifiedStorage.current;
+    const isCurrent = () => active && scope !== null && verifiedStorage.current === scope &&
+      workspaceRequest.isCurrent() && !creatingSessionRef.current;
+    const { destination } = workspaceRequest;
+    const apply = async () => {
+      if (!isCurrent() || !await checkConfig(isCurrent) || !isCurrent()) return;
+      if (destination.target === 'mobileAccess') {
+        showWorkspace(destination);
+        return;
+      }
+      const sessions = await reloadSessions(isCurrent);
+      if (!isCurrent()) return;
+      const selected = sessions.find((session) => session.id === destination.id &&
+        session.kind === (destination.target === 'group' ? 'group' : 'single'));
+      if (selected) showWorkspace(destination, selected);
+    };
+    void apply().catch(() => undefined).finally(() => {
+      if (active && !creatingSessionRef.current) {
+        setWorkspaceRequest((previous) => previous === workspaceRequest ? null : previous);
+      }
+    });
+    return () => { active = false; };
+  }, [checkConfig, creatingSession, reloadSessions, workspaceRequest]);
 
   const send = (text: string, images: PendingImage[] = [], expectImagesSupported?: boolean): Promise<SendOutcome> => {
     if (creatingSessionRef.current) {
@@ -1301,27 +1370,35 @@ export default function App() {
 
   /** 新建组（会话列表的「＋ 组」入口）。 */
   const createGroup = async (params: Record<string, unknown> = {}, configured = false) => {
+    if (creatingSessionRef.current) return false;
+    creatingSessionRef.current = true;
+    setCreatingSession(true);
     setError(null);
     setSwitchFailure(null);
     if (!configured) setPanel(null);
-    let created: { group: Session };
     try {
-      created = await client.request<{ group: Session }>('group.create', params);
-    } catch (createError: unknown) {
-      if (configured) throw createError;
-      setError(`新建组失败：${errorText(createError)}`);
-      return false;
+      let created: { group: Session };
+      try {
+        created = await client.request<{ group: Session }>('group.create', params);
+      } catch (createError: unknown) {
+        if (configured) throw createError;
+        setError(`新建组失败：${errorText(createError)}`);
+        return false;
+      }
+      let listError: string | null = null;
+      try {
+        await reloadSessions();
+      } catch (refreshError: unknown) {
+        listError = `列表刷新失败：${errorText(refreshError)}`;
+      }
+      await activateSession(created.group);
+      openPhoneChat(created.group, configured);
+      if (listError !== null) setError(listError);
+      return true;
+    } finally {
+      creatingSessionRef.current = false;
+      setCreatingSession(false);
     }
-    let listError: string | null = null;
-    try {
-      await reloadSessions();
-    } catch (refreshError: unknown) {
-      listError = `列表刷新失败：${errorText(refreshError)}`;
-    }
-    await activateSession(created.group);
-    openPhoneChat(created.group, configured);
-    if (listError !== null) setError(listError);
-    return true;
   };
 
   const renameSession = async (sessionId: string, title: string) => {

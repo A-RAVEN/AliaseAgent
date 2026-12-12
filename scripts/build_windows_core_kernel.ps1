@@ -1,10 +1,16 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputFile,
-    [string]$DartSdk
+    [string]$DartSdk,
+    [string]$EntryPoint = 'bin/alias_agent_core.dart'
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+$entry = if ([IO.Path]::IsPathRooted($EntryPoint)) {
+    (Resolve-Path -LiteralPath $EntryPoint).Path
+} else {
+    (Resolve-Path -LiteralPath (Join-Path $repo $EntryPoint)).Path
+}
 if (!$DartSdk) {
     $flutterBin = Split-Path -Parent (Get-Command flutter.bat).Source
     $DartSdk = Join-Path $flutterBin 'cache/dart-sdk'
@@ -25,7 +31,7 @@ try {
         '--sdk-root', $sdkInternal, '--platform', $platform, '--target=vm',
         '--packages', (Join-Path $repo '.dart_tool/package_config.json'),
         '--native-assets', $manifest, '--output-dill', $compiled,
-        (Join-Path $repo 'bin/alias_agent_core.dart'))
+        $entry)
     $compilerOutput = & (Join-Path $DartSdk 'bin/dartaotruntime.exe') @argsForCompiler
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $compiled -PathType Leaf)) {
         throw ("Standalone kernel compilation failed:`n" + ($compilerOutput | Select-Object -Last 30 | Out-String))

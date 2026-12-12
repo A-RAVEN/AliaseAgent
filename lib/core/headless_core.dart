@@ -242,10 +242,10 @@ class HeadlessCore {
   static final _mobileDevice = Object();
   MobileGateway? _ownedMobile;
   MobileGateway get _mobile => _ownedMobile!;
-  MobileGateway _createMobile(String root, MobileTunnel Function()? tunnel, Future<bool> Function(Uri,String)? verify) => MobileGateway(
+  MobileGateway _createMobile(String root, MobileTunnel Function()? tunnel, Future<bool> Function(Uri,String)? verify, DateTime Function()? clock) => MobileGateway(
     Directory(p.join(root, 'mobile-access')),
     allowCpolar: tunnel != null || RuntimePaths.current.profile != RuntimeProfile.test,
-    tunnelFactory:tunnel, verify:verify,
+    tunnelFactory:tunnel, verify:verify, clock:clock,
     serveAsset: (r) => r.uri.path == '/generated-image'
       ? _serveGeneratedImage(r, remote:true) : _serveStatic(r, remote:true),
     serveSocket: (r,id,key) => _handleWebSocket(r, device:id, session:key),
@@ -336,10 +336,11 @@ class HeadlessCore {
   /// 「启动失败」，用户无从下手。
   Future<void> start({int port = 0, String? webRoot, String? healthRoot,
       bool allowDesktopAttachment = false, bool pipeWorker = false,
-      MobileTunnel Function()? mobileTunnel, Future<bool> Function(Uri,String)? verifyMobileEndpoint}) async {
+      MobileTunnel Function()? mobileTunnel, Future<bool> Function(Uri,String)? verifyMobileEndpoint,
+      DateTime Function()? mobileClock}) async {
     if (_listenPort != null) throw StateError('无头核心已经启动');
     _pipeWorker = pipeWorker;
-    _ownedMobile=_createMobile(healthRoot ?? File(configPath).parent.path,mobileTunnel,verifyMobileEndpoint);
+    _ownedMobile=_createMobile(healthRoot ?? File(configPath).parent.path,mobileTunnel,verifyMobileEndpoint,mobileClock);
     _webRoot = webRoot;
     _registerMethods();
 
@@ -601,7 +602,12 @@ class HeadlessCore {
     }
     final socket = await WebSocketTransformer.upgrade(request);
     if (device != null) {
-      _mobile.track(socket,device,session!);
+      final auth = (device: device, session: session!, epoch: _mobile.epoch);
+      if (!_mobile.track(socket, auth, (code, reason) {
+        unawaited(socket.close(code, reason));
+      })) {
+        return;
+      }
       _remoteSessions[socket]=session;
       _compactClients.add(socket);
     }
@@ -676,13 +682,20 @@ class HeadlessCore {
     return (response: response, shutdown: device == null && shutdown);
   }
 
+  MobileGateway get pipeMobileGateway {
+    if (!_pipeWorker) throw StateError('移动管道未启用');
+    return _mobile;
+  }
+
   CorePipeConnection? openPipeConnection({
     required bool compact,
     required void Function(String) send,
     required void Function(int, String) close,
+    MobileAuthorization? mobileAuth,
   }) {
     if (!_pipeWorker || _stopped) return null;
-    final client = CorePipeConnection._(this, compact, send, close);
+    final client = CorePipeConnection._(this, compact || mobileAuth != null, send, close, mobileAuth);
+    if (mobileAuth != null && !_mobile.track(client, mobileAuth, client.close)) return null;
     _pipeClients.add(client);
     return client;
   }
@@ -728,13 +741,15 @@ class HeadlessCore {
     response.statusCode = HttpStatus.ok;
     response.headers.contentType = _contentTypeFor(file.path);
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-    if (request.method == 'HEAD') {
-      await response.close();
-      return;
-    }
-    if(remote && file.path == p.join(rootAbs,'index.html')){
-      response.write((await file.readAsString()).replaceFirst('<head>', '<head><meta name="aliasagent-mobile-access" content="paired">'));
-    } else {
+    if (remote && file.path == p.join(rootAbs, 'index.html')) {
+      final page = (await file.readAsString()).replaceFirst(
+        '<head>',
+        '<head><meta name="aliasagent-mobile-access" content="paired">',
+      );
+      final bytes = utf8.encode(page);
+      response.contentLength = bytes.length;
+      if (request.method == 'GET') response.add(bytes);
+    } else if (request.method == 'GET') {
       await response.addStream(file.openRead());
     }
     await response.close();
@@ -803,6 +818,7 @@ class HeadlessCore {
       'session.rename': _handleSessionRename,
       'session.switchTemplate': _handleSessionSwitchTemplate,
       'session.setWorkspace': _handleSessionSetWorkspace,
+      'workspace.show': _handleWorkspaceShow,
       'workspace.listDirs': _handleWorkspaceListDirs,
       'message.query': _handleMessageQuery,
       'tool.detail': _handleToolDetail,
@@ -1056,6 +1072,38 @@ class HeadlessCore {
     } on PromptLibraryException catch (e) {
       throw JsonRpcException(JsonRpcErrorCode.internalError, e.message);
     }
+  }
+
+  Future<Map<String, dynamic>> _handleWorkspaceShow(
+      Map<String, dynamic> params) async {
+    final target = _requireString(params, 'target');
+    switch (target) {
+      case 'mobileAccess':
+        if (params.length != 1) {
+          throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+              'mobileAccess 只接受 target');
+        }
+        _broadcast('workspace.show', {'target': target});
+      case 'session':
+      case 'group':
+        final id = _requireString(params, 'id');
+        if (params.length != 2) {
+          throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+              'session 和 group 只接受 target 与 id');
+        }
+        final session = await sessionRepo.get(id);
+        if (session == null ||
+            session.parentSessionId != null ||
+            session.isGroup != (target == 'group')) {
+          throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+              '指定的顶层会话或群不存在，或类型与 target 不符');
+        }
+        _broadcast('workspace.show', {'target': target, 'id': id});
+      default:
+        throw const JsonRpcException(JsonRpcErrorCode.invalidParams,
+            'target 必须是 mobileAccess、session 或 group');
+    }
+    return {'requested': true};
   }
 
   /// `session.rename`：**自查存在性**（`SessionRepository.updateTitle` 对不存在的 id
@@ -3783,6 +3831,10 @@ class HeadlessCore {
       }
     }
     for (final client in _pipeClients.toList()) {
+      if (client.mobileAuth case final auth? when
+          method != 'agent.event' || !_mobile.validAuthorization(auth)) {
+        continue;
+      }
       if (method == 'agent.event' && client.compact) {
         client.send(compact ??= encode(compactEvent(params)));
       } else {
@@ -3794,11 +3846,12 @@ class HeadlessCore {
 
 /// One local RPC connection represented by a peer on the private core pipe.
 class CorePipeConnection {
-  CorePipeConnection._(this._core, this.compact, this._send, this._close);
+  CorePipeConnection._(this._core, this.compact, this._send, this._close, this.mobileAuth);
 
   final HeadlessCore _core;
   final void Function(String) _send;
   final void Function(int, String) _close;
+  final MobileAuthorization? mobileAuth;
   bool compact;
   bool _closed = false;
 
@@ -3809,6 +3862,7 @@ class CorePipeConnection {
   void disconnect() {
     _closed = true;
     _core._pipeClients.remove(this);
+    if (mobileAuth != null) _core._mobile.untrack(this);
   }
 
   void close(int code, String reason) {
@@ -3819,9 +3873,15 @@ class CorePipeConnection {
 
   Future<void> receive(String? text) async {
     if (_closed) return;
+    final auth = mobileAuth;
+    if (auth != null && !_core._mobile.validAuthorization(auth)) {
+      close(4001, 'renew');
+      return;
+    }
     final result = await _core._dispatchTransportRequest(
-      text, setCompact: (value) => compact = value,
+      text, device: auth?.device, setCompact: (value) => compact = value,
     );
+    if (auth != null && !_core._mobile.validAuthorization(auth)) return;
     if (result.response case final response?) send(response);
     if (result.shutdown) {
       close(WebSocketStatus.normalClosure, 'core shutting down');
@@ -4128,6 +4188,9 @@ class HeadlessCoreRunner {
     // `ConfigService.configDir`；测试传临时目录或不传（不写健康文件）。
     String? healthRoot,
     bool pipeWorker = false,
+    MobileTunnel Function()? mobileTunnel,
+    Future<bool> Function(Uri, String)? verifyMobileEndpoint,
+    DateTime Function()? mobileClock,
   }) async {
     // ① 单实例守卫必须在任何 DB / spill 操作之前。
     final lock = CoreInstanceLock(
@@ -4209,6 +4272,9 @@ class HeadlessCoreRunner {
         webRoot: webRoot ?? p.join(RuntimePaths.current.programRoot ?? Directory.current.path, 'web', 'dist'),
         healthRoot: healthRoot,
         pipeWorker: pipeWorker,
+        mobileTunnel: mobileTunnel,
+        verifyMobileEndpoint: verifyMobileEndpoint,
+        mobileClock: mobileClock,
         allowDesktopAttachment: enforceDataLock && runtime.profile == RuntimeProfile.dev &&
             runtime.launchId == null && healthRoot == runtime.dataRoot,
       );

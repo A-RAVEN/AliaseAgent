@@ -328,6 +328,35 @@ void main() {
   // 说明：本文件是 `test()` + 真实 IO（HttpServer / WebSocket / sqlite）。**不要**
   // 初始化 TestWidgetsFlutterBinding（它会装 HttpOverrides，静态服务用例会失效）。
 
+  test('workspace.show sends a local navigation request for a valid target', () async {
+    final harness = await _Harness.start();
+    addTearDown(harness.stop);
+    final ws = harness.ws;
+    final created = await ws.request('session.create', {'agentType': 'general'});
+    final id = created['result']['session']['id'] as String;
+    final requests = [
+      {'target': 'mobileAccess'},
+      {'target': 'session', 'id': id},
+    ];
+    for (final params in requests) {
+      final response = await ws.request('workspace.show', params);
+      expect(response['result'], {'requested': true});
+    }
+    for (final params in [
+      {'target': 'group', 'id': id},
+      {'target': 'session', 'id': 'missing'},
+      {'target': 'mobileAccess', 'url': 'https://example.invalid'},
+    ]) {
+      final response = await ws.request('workspace.show', params);
+      expect(response['error']['code'], -32602);
+    }
+    expect(
+      ws.messages.where((frame) => frame['method'] == 'workspace.show')
+          .map((frame) => frame['params']),
+      requests,
+    );
+  });
+
   group('0.1 组合根配置进程内同步（D1）', () {
     late _Harness harness;
 

@@ -34,6 +34,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+void _publishPid(String path, int processId) {
+  // Readers treat existence as readiness. Publish only after the write closes.
+  final staged = File('$path.$pid.tmp')..writeAsStringSync('$processId');
+  staged.renameSync(path);
+}
+
 Future<void> main(List<String> argv) async {
   final args = _parseArgs(argv);
   final era = args['era'] ?? 'modern';
@@ -45,7 +51,7 @@ Future<void> main(List<String> argv) async {
   final controlFile = args['control-file'];
 
   if (pidFile != null) {
-    File(pidFile).writeAsStringSync('$pid');
+    _publishPid(pidFile, pid);
   }
 
   if (mode == 'sleep') {
@@ -96,7 +102,7 @@ Future<void> main(List<String> argv) async {
       <String>[Platform.script.toFilePath(), '--mode', 'sleep'],
     );
     if (childPidFile != null) {
-      File(childPidFile).writeAsStringSync('${child.pid}');
+      _publishPid(childPidFile, child.pid);
     }
   }
 

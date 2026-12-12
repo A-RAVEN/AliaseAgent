@@ -1,0 +1,38 @@
+{
+  "fixture": {
+    "surface": "Windows desktop product in visible IAB",
+    "tlsPort": 19453,
+    "transportClient": "Independent loopback-pinned Node HTTPS/WS test client",
+    "testCaAndHostnameVerified": true,
+    "productionBrowserLinkOrAndroidScanned": false
+  },
+  "smoke": [
+    {
+      "case": "M10/M11 Windows revocation control",
+      "device": 1,
+      "paired": true,
+      "wsPingBeforeAction": true,
+      "wsCloseCode": 4003,
+      "desktopDeviceListEmptyAfterRevocation": true
+    },
+    {
+      "case": "M12 Windows tunnel disable and re-enable",
+      "device": 2,
+      "pairedAfterRevocationWithNewInvitation": true,
+      "wsPingBeforeAction": true,
+      "wsCloseCode": 4001,
+      "desktopStatusAfterDisable": "已关闭",
+      "desktopStatusAfterEnable": "公网入口已就绪"
+    },
+    {
+      "case": "M12 Windows same-device recovery",
+      "device": 3,
+      "wsPingBeforeAction": true,
+      "wsCloseCode": 4001,
+      "desktopStatusAfterEnable": "公网入口已就绪",
+      "sameDeviceRenewStatus": 204,
+      "wsPingAfterRenewal": true,
+      "newInvitationUsedForRenewal": false
+    }
+  ]
+}

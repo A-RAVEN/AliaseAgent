@@ -61,6 +61,70 @@ public sealed class RuntimeProfileTests : IDisposable
     }
 
     [Fact]
+    public void ExplicitRustTestLaunchUsesMarkedRootAndFixedPortWithoutStartingProcesses()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_sandbox, "isolated home")).FullName;
+        var parent = Directory.CreateDirectory(Path.Combine(_sandbox, "test parent")).FullName;
+        var root = Directory.CreateDirectory(Path.Combine(parent, "aliasagent-test-evidence")).FullName;
+        var layout = new LaunchLayout { Root = Path.Combine(_sandbox, "source checkout"), IsRelease = false };
+        var webRoot = Directory.CreateDirectory(layout.WebRoot).FullName;
+        File.WriteAllText(Path.Combine(webRoot, "index.html"), "fixture");
+        string Artifact(string name)
+        {
+            var path = Path.Combine(_sandbox, name);
+            File.WriteAllText(path, "path-only fixture");
+            return path;
+        }
+        var inputs = new Dictionary<string, string>
+        {
+            ["ALIASAGENT_TEST_RUST_HOST"] = Artifact("rust host.exe"),
+            ["ALIASAGENT_TEST_RUST_VM"] = Artifact("dartvm.exe"),
+            ["ALIASAGENT_TEST_RUST_KERNEL"] = Artifact("worker kernel.dill"),
+            ["ALIASAGENT_TEST_RUST_ROOT"] = root,
+        };
+        string? Read(string key) => inputs.GetValueOrDefault(key);
+        var options = DesktopOptions.Parse(["--profile", "test", "--data-root", parent, "--port", "55224"]);
+        Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(options, layout, home, Read));
+        File.WriteAllText(Path.Combine(root, RuntimeProfile.RustRootMarker), RuntimeProfile.RustRootVersion);
+        Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(
+            DesktopOptions.Parse(["--profile", "test"]), layout, home, Read));
+        var kernel = inputs["ALIASAGENT_TEST_RUST_KERNEL"];
+        inputs.Remove("ALIASAGENT_TEST_RUST_KERNEL");
+        Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(options, layout, home, Read));
+        inputs["ALIASAGENT_TEST_RUST_KERNEL"] = kernel;
+
+        using var profile = RuntimeProfile.Resolve(options, layout, home, Read);
+        using var reopened = RuntimeProfile.Resolve(options, layout, home, Read);
+        Assert.Equal(root, profile.DataRoot);
+        Assert.Equal(profile.InstanceSuffix, reopened.InstanceSuffix);
+        var command = layout.BuildCommand(profile, options.CliPort!.Value, "test-launch-id", enableVmService: true);
+        Assert.Equal(inputs["ALIASAGENT_TEST_RUST_HOST"], command.FileName);
+        Assert.Equal(55224, command.Port);
+        Assert.Equal(new[] { "--worker", inputs["ALIASAGENT_TEST_RUST_VM"], $"--worker-arg={kernel}",
+            "--profile", "test", "--port", "55224", "--config", profile.ConfigPath,
+            "--lock", profile.LockPath, "--web-root", webRoot }, command.ArgumentList);
+        Assert.Equal(root, command.Environment!["ALIASAGENT_DATA_ROOT"]);
+        Assert.Equal("test", command.Environment["ALIASAGENT_PROFILE"]);
+        Assert.Equal("test-launch-id", command.LaunchId);
+        Assert.Equal(command.ArgumentList,
+            layout.BuildCommand(profile, 55224, "other-launch-id").ArgumentList);
+
+        using var sourceDev = RuntimeProfile.Resolve(DesktopOptions.Parse([]), layout, home, Read);
+        using var sourceDaily = RuntimeProfile.Resolve(DesktopOptions.Parse(["--profile", "daily"]), layout, home, Read);
+        using var packaged = RuntimeProfile.Resolve(options, Layout(release: true), home, Read);
+        using var defaultTest = RuntimeProfile.Resolve(options, layout, home, _ => null);
+        Assert.Null(sourceDev.RustTest);
+        Assert.Null(sourceDaily.RustTest);
+        Assert.Null(packaged.RustTest);
+        Assert.Null(defaultTest.RustTest);
+        Assert.NotEqual(root, packaged.DataRoot);
+        Assert.NotEqual(root, defaultTest.DataRoot);
+        reopened.Dispose();
+        profile.Dispose();
+        Assert.True(Directory.Exists(root));
+    }
+
+    [Fact]
     public void InvalidProfileAndPathAliasesFailBeforeCreatingData()
     {
         Assert.Throws<DesktopOptionException>(() => DesktopOptions.Parse(["--profile", "staging"]));

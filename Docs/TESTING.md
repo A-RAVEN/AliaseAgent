@@ -43,21 +43,31 @@ node web/e2e/local_core_resource_compatibility.mjs
 node web/e2e/local_core_resource_compatibility.mjs $core $vm $kernel
 ```
 
-进行可见界面验收时，在同一条 Rust 命令的脚本名后添加 `--gui-fixture`。保持该进程运行，在浏览器打开打印的本机地址，点击「本机图片资源验收」会话查看原图。完成后在启动终端按回车结束这次测试实例。
+上述脚本以 HTTP 与 WebSocket 断言校验资源。GUI 截图交付按下文的同根 CLI → GUI 流程执行。
+
+### Windows 配对移动传输候选
+
+使用上节构建的 Rust 主机、同一份 Web 产物和已有 sidecar。配对用例使用专门的 test worker。测试通过实际 HTTPS 健康校验、正常配对和续期建立两个设备会话，并在设备断线时保留群主派工。本机管理 CLI 与手机远程回执核对同一份成员交付。测试使用自己的临时目录和环回服务。默认通过 Git for Windows 的 OpenSSL 生成临时证书；若安装位置不同，用 `OPENSSL_EXE` 指定程序。
+
+```powershell
+node web/e2e/paired_mobile_transport.mjs
+./scripts/build_windows_core_kernel.ps1 -EntryPoint test/fixtures/mobile_transport_worker.dart -OutputFile build/rust-worker/paired-mobile-fixture.dill
+$mobileKernel = (Resolve-Path build/rust-worker/paired-mobile-fixture.dill).Path
+node web/e2e/paired_mobile_transport.mjs $core $vm $mobileKernel
+node web/e2e/paired_mobile_persistence.mjs $core $vm $mobileKernel
+```
+
+配对协议脚本在临时数据根验证 HTTPS、配对、续期、断线恢复和撤销。对 Windows Release 候选可在相同 Rust 启动参数前加 `--http-idle-probe`，验证 120 秒首个请求与下个请求的空闲回收、已配对 WebSocket 的存活和新 HTTPS 请求。此选项用于独立的长时检查。1C 的实际耗时、制品哈希和覆盖范围见[配对移动入口归档验收](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/acceptance.md#windows-进程验证)。同一套件中的多个协议连接共享一个核心。测试 Android 壳逻辑时使用专用构建，普通调试包和发布包继续使用常规系统信任。
 
 ## GUI 功能的桌面与移动端验收
 
-发布版用于用户的日常会话。开发和桌面 GUI 验收共用任务栏里的 AliasAgent 开发版。开发版已经运行时，直接在现有窗口的验收会话里操作。需要模拟断网、模型报错或回执丢失时，可用独立测试核心复现故障。
+使用[管理 CLI](user-guide/agent-management-cli.md)执行所有产品操作。场景以现有操作清单为覆盖基线，记录实际命令、返回、会话或资源标识，以及隔离数据根。保存、恢复或跨端共享场景须核对同一标识的数据读回。CLI 缺少相应操作或只读截图无法取得时，记录具体缺口并保持待验。禁止 Computer Use、人工鼠标验收及用浏览器脚本或 ADB 输入操作产品。
 
-**真实鼠标交互是交付门槛。** 在可见窗口里用鼠标执行点击、拖动、滚动、选择文件和确认，文字可用鼠标操作屏幕键盘或界面里的粘贴。截图捕获当时的真实客户端。禁止以 DOM 注值、脚本点击、ADB 注入、直接调用 RPC、测试桩返回或生成的图片冒充操作或截图。
+每项 GUI 验收须截图。在实际桌面界面或 Android 客户端核对同一数据根、同一标识所呈现的 CLI 操作结果，以非交互命令只读截取实际窗口或屏幕。分别记录截图路径、构建版本、实际来源（Windows 原生窗口、桌面浏览器、Android 真机或模拟器）及可证实状态。排除有效邀请码、二维码、凭据和私人内容。组件图、历史鼠标截图与 CLI 日志只可保留为各自的独立证据。缺少本轮真实界面截图时，自动化结果单独记录，GUI 项保持待验。
 
-每次测试 GUI 功能，都要分别在桌面界面和手机窄屏界面走一遍用户操作。两端都验证入口可找到、操作可完成，以及保存或返回后的实际结果。涉及共享状态时，从一端修改，再从另一端核对。
+全团队同时最多启动一个测试应用实例。复用该实例及其正常派生核心；需要切换时先关闭本组实例并确认退出，再使用同一隔离数据根继续。对需要同时运行两个应用或不能在单实例条件下获得同根截图的项目，记录限制并保留待验。每组结束时核对本组派生进程和监听已退出，保留用户原先运行的应用。
 
-每次移动端相关开发（包括 Web、配对网关、Android 壳和权限调整），维护一份从 PC 客户端实际界面清点的全量操作表，逐项在 PC 与已配对移动客户端实测。覆盖新建、编辑、保存、取消、删除、切换、复制、上传、预览、设置、授权、撤销及断连恢复等实际入口和结果。新增桌面操作同步入表。更改验收范围须取得用户明确决定。
-
-2026-12-09 用户确认，本阶段仅在 Windows 桌面验收从托盘打开 PC 窗口、从托盘退出 PC 应用、核心退出后从 PC 重启核心。这三项在移动端列记为“不适用”。手机端仍须验收断连提示和 PC 恢复服务后的重连。
-
-每项记录操作编号、入口、前置条件、执行步骤、预期与实际结果、运行端及截图。为每项移动端操作提供可打开的截图，保存类操作重新打开核对，跨端共享状态从另一端核对，异步操作等到可验证的结果。凭据、有效二维码、API Key 及私人内容须在截图前遮蔽。交付时提供逐项截图索引、失败项和未验项。源码对照、RPC 测试与本地窄屏模拟可用于排查；移动端验收须经过真实配对入口。分别注明 Android 真机、Android 模拟器 WebView 和移动浏览器模拟，保留需要真机的项目，禁止将未跑项目标为通过。
+使用组件测试断言渲染、交互状态和布局，使用 CLI 或协议回归断言状态写入、安全边界、查读和重连。每端只计入该端实际覆盖。托盘打开、托盘退出及桌面重启核心属于 Windows；Android 的断连提示和核心恢复后重连单独记录。
 
 ## 1. 测试分层：先决定"为哪个测试"
 
@@ -68,7 +78,7 @@ node web/e2e/local_core_resource_compatibility.mjs $core $vm $kernel
 | **Integration（headless）** | `test/integration/` + `helpers/` | `testWidgets()`（FakeSidecar 驱动）+ 真 DLL `test()` | 端到端消息流 / 工具调用 / 错误流 / 流式状态 / 会话持久化 | 否（真 DLL bridge 测试需 DLL，不联网） |
 | **Live（窗口真模型）** | `integration_test/` | `@Tags(['live'])` + `-d windows` | **真实模型**驱动真实 sidecar，在真实桌面窗口跑 | **是**（真 API） |
 | **C++ Sidecar 测试** | `sidecar/test/` | Catch2 v3 + CMake/CTest | 全部 C++ 层：SSE 解析 / HTTP / 工具执行 / 搜索 provider / 子进程 / FFI 追踪 | 实时路径可选（`[live]` 标签） |
-| **桌面壳纯逻辑（C#）** | `shell/test/AliasAgent.Desktop.Tests/` | xunit + `dotnet test` | 壳的纯逻辑：选项解析 / 端口解析 / 仓库根定位 / dart 解析 / 预检 / 命令与引号 / 就绪探测 / 单实例 / 关窗与菜单策略 / 状态机 / WebView2 失败映射。**能测纯逻辑，不能测窗口与托盘外观**（外观靠视觉验收） | 否（假 WebSocket 服务、临时目录、不联网） |
+| **桌面壳纯逻辑（C#）** | `shell/test/AliasAgent.Desktop.Tests/` | xunit + `dotnet test` | 壳的纯逻辑：选项解析 / 端口解析 / 仓库根定位 / dart 解析 / 预检 / 命令与引号 / 就绪探测 / 单实例 / 关窗与菜单策略 / 状态机 / WebView2 失败映射。**能测纯逻辑，不能测窗口与托盘外观**（外观覆盖见 GUI 截图） | 否（假 WebSocket 服务、临时目录、不联网） |
 | **冒烟 + 视觉回归** | `test/smoke/` + `integration_test/screenshot_test.dart` | bash 脚本 + Flutter | 构建 / analyze / checkpoint / 启动验证 / 视觉像素比对 | 本地 |
 
 **决策口诀**：能纯逻辑 → `test/unit/`;要渲染/交互 → `test/widget/`;要假 sidecar 端到端 → `test/integration/`;要真模型端到端 → `integration_test/`(+`--tags live`);要 C++ → `sidecar/test/`;要不要整套冒烟 → `test/smoke/run_all.sh`。
@@ -148,7 +158,7 @@ node web/e2e/local_core_resource_compatibility.mjs $core $vm $kernel
   dotnet test shell/AliasAgent.Desktop.sln
   ```
 - **能测什么**：纯逻辑 —— 选项解析（含拒绝 `--port 0`）/ 端口解析（`core.port` 六个分支）/ 仓库根定位 / `dart` 解析（含 `.bat` 必须经 `cmd.exe /C`）/ 预检 / 命令行与引号 / 输出解码（UTF-8 与 GBK 兜底标注）/ 就绪探测（进程内假 WebSocket 服务）/ 单实例 / 关窗与托盘菜单策略 / 状态机 / WebView2 失败映射。
-- **不能测什么**：窗口与托盘**外观**、真实 WebView2 渲染、前台激活的视觉效果。这些只由视觉验收判定（需用户当场许可开窗）；**不许**用「策略类过了」推及「界面没问题」。
+- **不能测什么**：窗口与托盘**外观**、真实 WebView2 渲染、前台激活的视觉效果。这类 GUI 状态按实际窗口截图记录，纯逻辑测试通过只计入其覆盖范围。
 - **接缝约定**：命令构造 / 环境变量 / 时钟与超时 / 日志落点 / WebSocket 服务端 / WebView2 环境工厂一律构造函数注入；失败时用 `ITestOutputHelper` 打印实际观察值（命令串、超时次数、菜单项集合）。
 - **链路（无窗口）**：`shell/dist/AliasAgent.Desktop.exe --selftest` 验「起核心 → `core.ping` → 静态页 → `core.shutdown` → 锁释放 → 再起一个再停」。它不开窗、不建托盘、不碰用户真实配置/数据。
 - **06 冒烟步骤**：`bash test/smoke/06_desktop_shell.sh`（dotnet test → 构建壳 → `--selftest`，**全程无窗口**）。
@@ -165,7 +175,7 @@ node web/e2e/local_core_resource_compatibility.mjs $core $vm $kernel
 - **模型驱动测试（live / integration_test）**：在**断言前**输出实际**工具调用**（toolName、完整 input、result/status）与**文件最终状态**。
 - **失败必须可归因**：有该轮实际行为 + 文件内容 dump；"失败但日志无现场" = 规范缺陷。
 - **观察通道随形态**：headless harness 直接持工具调用记录；窗口版经 UI 卡片(`ToolCallCard.activity`)读出；**无论哪种形态内容必须可观察**，拿不到即违规。
-- **live/模型驱动测试必须留截图 + 走视觉验收（硬要求，非可选）**：每个 live 用例在 `try/finally` 里 `captureLiveShot` 留一张 `test/live_visual/<name>.png`，主循环用宿主读图工具（DSH 里是 `read_image`，Claude Code 里是 `Read`）做**判断式视觉验收**（回答气泡完整 / 工具卡 done / 布局无 overflow），`[SHOT]` 记录。**无截图 → 不得判通过**；读图分不清（黑帧/空白/裁切/截图失败）→ 如实记"截图无效/异常"，也不得计为通过。**通道区分**：`captureLiveShot` 截的是 **Flutter 场景渲染**（`RepaintBoundary.toImage(pixelRatio:1.0)`，无 OS 标题栏/边框）；若缺陷在 **OS 级窗口**（如浏览器工具弹出的独立 Edge 窗口），Flutter toImage 捕获不到，须用 **OS 全屏截图（PowerShell `CopyFromScreen`）** 补获"用户所见的窗口"。
+- **live/模型驱动测试**用自动断言核对结果。带界面的用例另保存截图并记录来源和构建（§4.4）。
 - **实现**：`integration_test/live_observability.dart` 里 `dumpToolCards(tester,{phase})` / `dumpFile(path,{label})` / `dumpNoTool(tester, phase)` / `readFinalAssistantReply(tester)` / `captureLiveShot(...)` / `clearLiveVisualDir()`。每个 dump 是**纯 `debugPrint` 增量，绝不 assert、绝不改 expect/fail/markTestSkipped 行为**（零验收风险，不弱化断言）。
 - **每次断言前 & 每条失败路径**先 dump：`on TimeoutException` / 错误状态检测点，都在 `fail(...)`/`markTestSkipped(...)` **之前** `dumpToolCards`(+ 有文件就 `dumpFile`)。
 
@@ -201,8 +211,9 @@ node web/e2e/local_core_resource_compatibility.mjs $core $vm $kernel
 ```powershell
 $releaseDir = './build/windows-release/AliasAgent-0.1.0-win-x64'
 node web/e2e/windows_release.mjs $releaseDir
-node web/e2e/windows_profile_coexistence.mjs $releaseDir
 ```
+
+原有 `windows_profile_coexistence.mjs` 需要同时启动两个应用实例。在单实例约束下保留为待验。
 
 把示例中的版本目录换成本次构建的实际路径。净机验收在独立的 Windows x64 环境另行执行，记录系统前置和实际加载模块。
 
@@ -234,10 +245,11 @@ node web/e2e/windows_profile_coexistence.mjs $releaseDir
 - **FFI 追踪**：`[ffi_tracing]` 测试覆盖;`crash.log` 的环形缓冲记录**元数据(type/payload 大小/时间戳)，不含回调参数内容**——它证明回调发生过、大小多少，不能还原参数字符串。
 - **ASan**：只用于 `sidecar_tests`，绝不用于 `sidecar.dll`(Dart VM 保留内存区与 ASan shadow 冲突)。构建：`scripts\rebuild_sidecar.bat Debug --asan`(需 vcpkg triplet `x64-windows-asan-static`)。ASan 构建落在**独立的 `sidecar/build/asan/`** 树,运行 `ctest --test-dir sidecar/build/asan -C Debug`(别指向 `sidecar/build/windows`,那是非 ASan 树)。
 
-### 4.4 截图 / 视觉验收（硬要求）
-- **每个 live 用例必须留一张 `test/live_visual/<name>.png` 截图并通过主循环视觉验收**（宿主读图工具读图——DSH 里是 `read_image`：回复气泡完整、工具卡 Done、布局无 overflow）。截图放 `try/finally`，非 `addTearDown`（teardown 在 tree reset 后才跑，boundary 已 unmount → pass 路径断裂）；失败 `delete-on-fail` + `[SHOT]` 记录。`setUpAll(clearLiveVisualDir)` 清旧图防 stale。字节下限 `_kMinShotBytes=2048`（仅拒零长/损坏，非 blank 检测器）。
-- **诚实三态**：图可读且正常 → 通过；图异常（黑帧/空白/裁切/overlay 溢出）→ 记"此图异常+原因"；图失败/看不清 → 记"截图无效"，**不算通过**。
-- **通道区分**：`captureLiveShot` 捕获 **Flutter 场景渲染**（非 OS 窗口，无标题栏/边框，HiDPI 为逻辑像素）。缺陷若在 **OS 级窗口**（如浏览器工具弹出的独立 Edge 窗口），Flutter toImage 捕获不到，须补 **OS 全屏截图**（PowerShell `CopyFromScreen`，参考 `test/smoke/utils.sh` 的 `capture_screenshot()`）核对"用户所见的窗口"。判断式验收 vs 像素回归：本通道是**判断式**，像素回归归 `visual-regression` spec + `test/smoke/references/`(tracked) / `test/smoke/output/`(gitignore)。
+### 4.4 截图交付
+
+- 带界面的 live 用例用 `captureLiveShot` 保存 `test/live_visual/<name>.png`。在 `try/finally` 拍摄，避免 `addTearDown` 执行时 boundary 已卸载。使用 `setUpAll(clearLiveVisualDir)` 排除旧图，失败时按 `[SHOT]` 记录。`_kMinShotBytes=2048` 只筛除过小文件。
+- 记录截图是否存在、可解码、与本轮构建和步骤对应。黑帧、空白、裁切或缺少目标状态时记录截图无效。布局与溢出等可验证状态使用自动断言或像素回归（`visual-regression` spec，`test/smoke/references/` 与 `test/smoke/output/`）。
+- `captureLiveShot` 捕获 Flutter 场景渲染（逻辑像素，无系统标题栏）。`browser.screenshot` 是浏览器视口。GUI 验收须按前述同根流程交付实际客户端截图，原生窗口状态须由真实窗口截图证明。
 
 ### 4.5 冒烟/集成日志
 - 冒烟：`test/smoke/output/run.log` + 最终 `SMOKE TEST REPORT`(每步 PASS/FAIL、Total、ALL_PASS vs FAILURES DETECTED)。`verify_logs` 在 `sidecar.log` 里 grep `ERROR|unrecognized`(用 `LOG_START_LINE` 切片忽略历史)。`verify_db` 用 sqlite3 查 `sessions`/`messages` 表。
@@ -254,4 +266,4 @@ node web/e2e/windows_profile_coexistence.mjs $releaseDir
 6. **步骤回读规范**：referenced `DEBUGGING.md`(崩溃/日志/ASan)。
 7. **分层策略**(点参考，按当前代码为准)：Tier1 叶子组件 / Tier2 widget+注入 / Tier3 集成;live 用窗口真模型形态。
 8. **新功能必须带测试**：新增逻辑/UI/工具/错误路径，应配套对应层的测试用例 + 更新对应 `openspec/specs/<capability>/spec.md`，并在 tasks.md 里落到可自测的验证任务。
-9. **live 测试必须带截图 + 视觉验收**（§3.1 硬要求）：每用例 `captureLiveShot` 留 `test/live_visual/<name>.png`，主循环用宿主读图工具（DSH 里是 `read_image`）读图判断式验收；无截图/截图无效 ≠ 通过。涉 OS 级窗口（如浏览器工具）另补 OS 全屏截图。
+9. **提交自动化结果及 GUI 截图**（§4.4）。截图缺失或无效时如实记录，原生窗口的覆盖只按实际来源计入。

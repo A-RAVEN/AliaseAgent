@@ -618,8 +618,8 @@ class AgentFactory {
     final snapshot = DatabaseService.isOpen
         ? await const ScenarioPromptService().readSnapshot(group.id, memberId: member.id)
         : null;
-    final prompt = snapshot?['rendered'] as String?;
     final overrides = member.overrides;
+    final append = overrides?.systemPromptAppend;
     final candidate = resolveCandidate(
       member.templateName,
       overrides: overrides,
@@ -630,7 +630,14 @@ class AgentFactory {
         session: group,
         // Codex records the thread persona in native history. The editable
         // announcement travels at turn/start, separately from that persona.
-        snapshotPrompt: snapshot == null ? null : ScenarioPromptService.renderGroupPrompt(snapshot, '', null),
+        snapshotPrompt: snapshot == null
+            ? null
+            : ScenarioPromptService.renderGroupPrompt(
+                snapshot,
+                '',
+                null,
+                append: append,
+              ),
         member: member,
         workspace: workspace,
         overrides: overrides,
@@ -641,7 +648,15 @@ class AgentFactory {
     final template = httpCandidate.template;
     var resolved = httpCandidate.resolved;
     final fallbackPrompt = resolved.systemPrompt.trim();
-    final applicationPrompt = prompt ?? fallbackPrompt;
+    const library = ScenarioPromptService();
+    Future<String> currentPrompt() => library.groupPrompt(
+      group.id,
+      snapshot,
+      fallbackPrompt,
+      append: append,
+    );
+    final applicationPrompt =
+        snapshot == null ? fallbackPrompt : await currentPrompt();
     resolved = resolved.copyWith(
       systemPrompt: [
         if (applicationPrompt.isNotEmpty) applicationPrompt,
@@ -675,7 +690,7 @@ class AgentFactory {
       viewLoader: viewLoader,
       groupRosterProvider: groupRosterProvider,
       groupSystemPrompt: DatabaseService.isOpen ? () async => [
-        await const ScenarioPromptService().groupPrompt(group.id, snapshot, fallbackPrompt),
+        await currentPrompt(),
         kGroupMemberIdentityPrompt(member.name),
         kGroupMemberRolePrompt,
       ].where((part) => part.isNotEmpty).join('\n\n') : null,

@@ -354,8 +354,13 @@ class MainActivity : Activity() {
     private inner class Client(private val target: String) : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false
-            val navigation = PairingAddress.mainFrameNavigation(target, request.url.toString(),
-                browser === view && ready && request.hasGesture() && !request.isRedirect)
+            val current = browser === view && ready
+            val navigation = PairingAddress.mainFrameNavigation(
+                target, request.url.toString(),
+                current && request.hasGesture() && !request.isRedirect,
+                readyForInvitationHandoff =
+                    current && PairingAddress.httpsOrigin(view.url.orEmpty()) == target
+            )
             if (navigation == PairingAddress.Navigation.STAY) return false
             if (navigation == PairingAddress.Navigation.EXTERNAL) {
                 try {

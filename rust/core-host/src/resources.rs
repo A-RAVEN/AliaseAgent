@@ -20,8 +20,8 @@ use tokio::{
 };
 
 use crate::pipe::{
-    CHUNK, CREDITS, HostFrame, META, ResourceError, ResourceMetadata, ResourceMode, ResourceRoute,
-    WorkerFrame,
+    CHUNK, CREDITS, HostFrame, META, MobileAsset, ResourceError, ResourceMetadata, ResourceMode,
+    ResourceRoute, WorkerFrame,
 };
 
 const ACTIVE: usize = 16;
@@ -29,6 +29,7 @@ const SSE_STREAMS: usize = 32;
 const RESOURCE_QUEUE: usize = ACTIVE * (CREDITS + 3);
 const CONTROL_QUEUE: usize = ACTIVE * (CREDITS + 2);
 const REQUEST_MAX: usize = 32 * 1024 * 1024;
+const MOBILE_REQUEST_MAX: usize = 4096;
 const IMAGE_MAX: usize = 32 * 1024 * 1024;
 const RESPONSE_MAX: usize = 64 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
@@ -39,6 +40,8 @@ struct Head {
     headers: HeaderMap,
     mode: ResourceMode,
     length: Option<usize>,
+    after_delivery: bool,
+    asset: Option<MobileAsset>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,7 +58,9 @@ struct Peer {
     upload: Arc<Semaphore>,
     post: bool,
     mcp_get: bool,
-    image: bool,
+    route: ResourceRoute,
+    epoch: Option<u64>,
+    deferred_control: bool,
     request_ended: bool,
     head: Option<oneshot::Sender<Result<Head, StatusCode>>>,
     body: Option<mpsc::Sender<Bytes>>,
@@ -158,6 +163,18 @@ impl Resources {
         }
         let rid = peers.next;
         peers.next += 1;
+        let (epoch, deferred_control) = match &metadata {
+            ResourceMetadata::Mobile { epoch, path, .. } => (
+                *epoch,
+                route == ResourceRoute::Mobile
+                    && *method == Method::POST
+                    && matches!(
+                        path.as_str(),
+                        "/mobile-control/enable" | "/mobile-control/disable"
+                    ),
+            ),
+            _ => (None, false),
+        };
         let open = HostFrame::ResourceOpen {
             rid,
             route,
@@ -182,9 +199,11 @@ impl Resources {
                 _monitor_end: monitor_tx,
                 cancel,
                 upload: upload.clone(),
-                post: route == ResourceRoute::Mcp && method == Method::POST,
+                post: uploads(route, method),
                 mcp_get: route == ResourceRoute::Mcp && method == Method::GET,
-                image: route == ResourceRoute::GeneratedImage,
+                route,
+                epoch,
+                deferred_control,
                 request_ended: false,
                 head: Some(head_tx),
                 body: Some(body_tx),
@@ -212,6 +231,20 @@ impl Resources {
 
     pub fn active(&self, rid: u64) -> bool {
         self.peers.lock().unwrap().live.contains_key(&rid)
+    }
+
+    pub fn reserve_control(&self) -> Result<mpsc::OwnedPermit<HostFrame>, StatusCode> {
+        self.controls
+            .clone()
+            .try_reserve_owned()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+    }
+
+    pub fn cancel_epoch(&self, epoch: u64) {
+        let mut peers = self.peers.lock().unwrap();
+        for (rid, peer) in peers.live.extract_if(|_, peer| peer.epoch == Some(epoch)) {
+            peer.abort(rid, StatusCode::SERVICE_UNAVAILABLE);
+        }
     }
 
     fn remove(&self, rid: u64, cancel: bool) {
@@ -268,6 +301,9 @@ impl Resources {
                 status,
                 headers,
                 mode,
+                cookie_headers,
+                after_delivery,
+                asset,
                 ..
             } => {
                 let Some(sender) = peer.head.take() else {
@@ -276,7 +312,41 @@ impl Resources {
                 if !peer.request_ended {
                     return Err(invalid("resource head precedes request end"));
                 }
-                let head = parse_head(status, headers, mode, peer.mcp_get, peer.limit())?;
+                let mut head = parse_head(
+                    status,
+                    headers,
+                    mode,
+                    peer.mcp_get,
+                    peer.limit(),
+                    peer.route.mobile(),
+                )?;
+                if (!peer.route.mobile() && !cookie_headers.is_empty())
+                    || cookie_headers.len() > 16
+                    || (after_delivery
+                        && (!peer.deferred_control
+                            || status != 202
+                            || mode != ResourceMode::Body
+                            || head.length.is_none_or(|size| size > META)))
+                    || (asset.is_some()
+                        && (peer.route != ResourceRoute::Mobile
+                            || status != 200
+                            || mode != ResourceMode::Body
+                            || head.length.is_some_and(|size| size != 0)))
+                {
+                    return Err(invalid("invalid mobile resource response metadata"));
+                }
+                for value in cookie_headers {
+                    head.headers.append(
+                        header::SET_COOKIE,
+                        HeaderValue::from_str(&value)
+                            .map_err(|_| invalid("invalid mobile cookie value"))?,
+                    );
+                }
+                if asset.is_some() {
+                    head.length = Some(0);
+                }
+                head.after_delivery = after_delivery;
+                head.asset = asset;
                 peer.mode = Some(mode);
                 peer.length = head.length;
                 let _ = sender.send(Ok(head));
@@ -412,7 +482,11 @@ impl Resources {
 
 impl Peer {
     fn limit(&self) -> usize {
-        if self.image { IMAGE_MAX } else { RESPONSE_MAX }
+        match self.route {
+            ResourceRoute::GeneratedImage => IMAGE_MAX,
+            ResourceRoute::MobileWs => META,
+            _ => RESPONSE_MAX,
+        }
     }
 
     fn abort(self, rid: u64, status: StatusCode) {
@@ -434,6 +508,7 @@ fn parse_head(
     mode: ResourceMode,
     mcp_get: bool,
     max: usize,
+    mobile: bool,
 ) -> io::Result<Head> {
     let status =
         StatusCode::from_u16(status).map_err(|_| invalid("invalid resource response status"))?;
@@ -454,7 +529,12 @@ fn parse_head(
                 | "cache-control"
                 | "cross-origin-resource-policy"
                 | "x-content-type-options"
-        ) {
+        ) && !(mobile
+            && matches!(
+                name.as_str(),
+                "referrer-policy" | "x-frame-options" | "location"
+            ))
+        {
             return Err(invalid("unexpected worker resource response header"));
         }
         if name == "content-length" {
@@ -487,6 +567,8 @@ fn parse_head(
         headers: result,
         mode,
         length,
+        after_delivery: false,
+        asset: None,
     })
 }
 
@@ -566,23 +648,50 @@ async fn serve_resource(
     }
 }
 
-async fn exchange(
+#[derive(Clone, Copy)]
+pub struct AfterDelivery {
+    pub rid: u64,
+    pub epoch: u64,
+}
+
+fn uploads(route: ResourceRoute, method: &Method) -> bool {
+    matches!(
+        route,
+        ResourceRoute::Mcp | ResourceRoute::Mobile | ResourceRoute::DesktopControl
+    ) && method == Method::POST
+}
+
+pub async fn exchange(
     resources: Arc<Resources>,
     route: ResourceRoute,
     metadata: ResourceMetadata,
     request: Request,
 ) -> Result<Response, StatusCode> {
     let is_head = request.method() == Method::HEAD;
-    let post = route == ResourceRoute::Mcp && request.method() == Method::POST;
+    let post = uploads(route, request.method());
+    let request_max = if route.mobile() {
+        MOBILE_REQUEST_MAX
+    } else {
+        REQUEST_MAX
+    };
+    let oversized = if route.mobile() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::PAYLOAD_TOO_LARGE
+    };
+    let epoch = match &metadata {
+        ResourceMetadata::Mobile { epoch, .. } => *epoch,
+        _ => None,
+    };
     if post
         && request
             .headers()
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok())
-            .is_some_and(|value| value > REQUEST_MAX as u64)
+            .is_some_and(|value| value > request_max as u64)
     {
-        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        return Err(oversized);
     }
 
     let Transfer {
@@ -597,7 +706,15 @@ async fn exchange(
     let request_body = request.into_body();
     let send = async {
         if post {
-            send_upload(&resources, rid, upload, request_body).await?;
+            send_upload(
+                &resources,
+                rid,
+                upload,
+                request_body,
+                request_max,
+                oversized,
+            )
+            .await?;
         }
         resources.end_request(rid).await
     };
@@ -609,7 +726,19 @@ async fn exchange(
         }
     };
 
-    let response_body = if head.mode == ResourceMode::Sse {
+    let response_body = if head.after_delivery {
+        let mut download = Download {
+            lease,
+            body,
+            terminal,
+            left: head.length,
+        };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = download.next().await? {
+            bytes.extend_from_slice(&chunk);
+        }
+        Body::from(bytes)
+    } else if head.mode == ResourceMode::Sse {
         await_end(terminal).await?;
         drop(lease);
         let slot = resources
@@ -649,6 +778,15 @@ async fn exchange(
     let mut response = Response::new(response_body);
     *response.status_mut() = head.status;
     *response.headers_mut() = head.headers;
+    if let Some(asset) = head.asset {
+        response.extensions_mut().insert(asset);
+    }
+    if head.after_delivery {
+        response.extensions_mut().insert(AfterDelivery {
+            rid,
+            epoch: epoch.expect("validated mobile epoch"),
+        });
+    }
     Ok(response)
 }
 
@@ -657,6 +795,8 @@ async fn send_upload(
     rid: u64,
     credit: Arc<Semaphore>,
     body: Body,
+    limit: usize,
+    oversized: StatusCode,
 ) -> Result<(), StatusCode> {
     let mut incoming = body.into_data_stream();
     let mut total = 0;
@@ -666,8 +806,8 @@ async fn send_upload(
     {
         let bytes = bytes.map_err(|_| StatusCode::BAD_REQUEST)?;
         total += bytes.len();
-        if total > REQUEST_MAX {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        if total > limit {
+            return Err(oversized);
         }
         for chunk in bytes.chunks(CHUNK) {
             timeout(IO_TIMEOUT, credit.acquire())
@@ -764,6 +904,9 @@ mod tests {
             status: 200,
             mode: ResourceMode::Body,
             headers: BTreeMap::from([("content-length".into(), size.to_string())]),
+            cookie_headers: Vec::new(),
+            after_delivery: false,
+            asset: None,
         }
     }
 

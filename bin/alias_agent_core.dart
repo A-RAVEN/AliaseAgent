@@ -6,23 +6,48 @@ import 'dart:io';
 import 'package:alias_agent/core/core_cli.dart';
 import 'package:alias_agent/core/core_pipe.dart';
 import 'package:alias_agent/core/headless_core.dart';
+import 'package:alias_agent/core/mobile_tunnel.dart';
 import 'package:alias_agent/services/runtime_paths.dart';
 
-Future<void> main(List<String> args) async {
+Future<void> main(List<String> args) => runCoreEntrypoint(args);
+
+Future<void> runCoreEntrypoint(
+  List<String> args, {
+  MobileTunnel Function()? mobileTunnel,
+  Future<bool> Function(Uri, String)? verifyMobileEndpoint,
+  DateTime Function()? mobileClock,
+}) async {
   final pipeWorker = Platform.environment['ALIASAGENT_PIPE_WORKER'] == '1';
   if (!pipeWorker) {
-    await _run(args);
+    await _run(
+      args,
+      mobileTunnel: mobileTunnel,
+      verifyMobileEndpoint: verifyMobileEndpoint,
+      mobileClock: mobileClock,
+    );
     return;
   }
   await runZoned(
-    () => _run(args, pipeWorker: true),
+    () => _run(
+      args,
+      pipeWorker: true,
+      mobileTunnel: mobileTunnel,
+      verifyMobileEndpoint: verifyMobileEndpoint,
+      mobileClock: mobileClock,
+    ),
     zoneSpecification: ZoneSpecification(
       print: (_, _, _, line) => stderr.writeln(line),
     ),
   );
 }
 
-Future<void> _run(List<String> args, {bool pipeWorker = false}) async {
+Future<void> _run(
+  List<String> args, {
+  bool pipeWorker = false,
+  MobileTunnel Function()? mobileTunnel,
+  Future<bool> Function(Uri, String)? verifyMobileEndpoint,
+  DateTime Function()? mobileClock,
+}) async {
   final CoreCliOptions options;
   try {
     options = parseCoreArgs(args);
@@ -53,6 +78,16 @@ Future<void> _run(List<String> args, {bool pipeWorker = false}) async {
     return;
   }
 
+  if ((mobileTunnel != null ||
+          verifyMobileEndpoint != null ||
+          mobileClock != null) &&
+      (options.profile ?? Platform.environment['ALIASAGENT_PROFILE']) !=
+          'test') {
+    stderr.writeln('Mobile fixture injection requires a test profile');
+    exitCode = 2;
+    return;
+  }
+
   RuntimePaths? runtime;
   try {
     runtime = RuntimePaths.resolve(
@@ -67,7 +102,17 @@ Future<void> _run(List<String> args, {bool pipeWorker = false}) async {
     final lockPath = runtime.validateOverride(options.lockPath);
     final webRoot = runtime.validateOverride(options.webRoot, web: true);
     runtime.activate();
-    await _serve(options, configPath, lockPath, webRoot, runtime, pipePort);
+    await _serve(
+      options,
+      configPath,
+      lockPath,
+      webRoot,
+      runtime,
+      pipePort,
+      mobileTunnel,
+      verifyMobileEndpoint,
+      mobileClock,
+    );
   } on FormatException catch (e) {
     stderr.writeln(e.message);
     exitCode = 2;
@@ -83,6 +128,9 @@ Future<void> _serve(
   String? webRoot,
   RuntimePaths runtime,
   int? pipePort,
+  MobileTunnel Function()? mobileTunnel,
+  Future<bool> Function(Uri, String)? verifyMobileEndpoint,
+  DateTime Function()? mobileClock,
 ) async {
   final CorePortResolution resolution;
   try {
@@ -105,6 +153,9 @@ Future<void> _serve(
       webRoot: webRoot,
       port: pipePort ?? resolution.port,
       pipeWorker: pipePort != null,
+      mobileTunnel: mobileTunnel,
+      verifyMobileEndpoint: verifyMobileEndpoint,
+      mobileClock: mobileClock,
       // 健康输出（change `core-health-watchdog` 2.1 / 3.1）：心跳与 VM service URI 都
       // 落在 `~/.aliasagent/` 下（与配置/锁同目录）。**只有这条生产入口会传根目录**：
       // 测试若也默认开始写，就会写进用户真实目录（铁律：测试必须隔离）。

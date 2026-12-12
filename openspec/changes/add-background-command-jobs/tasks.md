@@ -26,7 +26,7 @@
 ## 6. web 通用设置面 + 呈现（design D6）
 
 - [ ] 6.1 独立通用设置面承载 grace 旋钮（**不动「恰好两项」菜单**）；v1 config.json 编辑兜底。web vitest + puppeteer 用例：grace 旋钮不在两项菜单、通用面可改 grace 生效、config 编辑兜底。判据：把 grace 塞进两项菜单则红。
-- [ ] 6.2 job 活动/完成通知的界面呈现（运行中 job 可见、完成通知可见）。puppeteer 用例 + 截图。
+- [ ] 6.2 通过 AliasAgent CLI 的 `agent.send` 发起受控长命令轮次，从同一数据根的实际界面核对运行中 job 和完成通知并截图。保留现有 Puppeteer 界面断言。
 
 ## 7. 文档同步与验证清单
 

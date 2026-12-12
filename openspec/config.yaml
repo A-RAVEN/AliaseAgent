@@ -1,8 +1,8 @@
 schema: spec-driven
 rules:
   tasks:
-    - 涉及移动端开发时，以 PC 客户端全部用户操作为基线，按 Docs/TESTING.md 在可见 PC 窗口与已配对移动客户端用鼠标逐项实测，并交付逐项移动端实拍截图及可打开的验收索引。
-    - 脚本注入、ADB 输入、直接调用 RPC 和自动化回归不得替代上述鼠标验收。缺少实测或截图的操作保留待验，验收范围例外由用户明确决定。
+    - 涉及移动端时，以 PC 操作清单为基线，按 AGENTS.md 和 Docs/TESTING.md 合并受影响场景。通过 AliasAgent 管理 CLI 执行操作，在真实桌面和已配对 Android 界面核对同根状态，以只读命令截图并记录对象标识和来源。
+    - GUI 验收期间只保留一个可见应用，桌面和 Android 串行取证。禁用 Computer Use、鼠标操作、ADB 输入及浏览器脚本操纵产品。复用既有验证，未取得的结果保留待验。
 
 # Project context (optional)
 # This is shown to AI when creating artifacts.

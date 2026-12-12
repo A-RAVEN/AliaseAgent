@@ -137,7 +137,7 @@
 
 **当前进度**　阶段 0 已完成。Dart 源码核心与已安装的 Windows 1.1.0 发布核心通过同一套隔离验收。阶段 1 接管连接入口。[基线验收](../openspec/changes/archive/2026-12-11-baseline-rust-core-compatibility/verification.md) · [阶段清单](../TODO.md#rust-核心迁移)
 
-阶段 1 已归档两个 Windows x64 切片。Rust 在 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，Dart 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回，以及长工具和慢下载并行时的心跳与关停。下一步迁移配对手机使用的连接入口，之后接入桌面壳，验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
+阶段 1A–1C 已归档。Rust 在 Windows x64 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，并承载配对手机 HTTPS/WebSocket 入口。Dart 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回、长工具和慢下载并行时的心跳与关停，以及真实 TLS 配对、撤销和同根重启。代表性 CLI 验收保存了原生桌面的群交付与移动设置读回，以及 Android 客户端读取同根会话改名的前后截图。原 164 行操作表保留历史证据，未覆盖断言单独记录。[剩余证据与对应编号](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md)。阶段 1D 接入可发布的桌面壳，并验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
 
 | 阶段 | 迁移范围与先后理由 | 进入下一阶段的依据 |
 |---|---|---|
@@ -148,9 +148,21 @@
 | 4．原创上下文压缩 | 先迁预算、切点和身份锚定，再迁摘要生成与写回。用同一段历史和同一份模型摘要输出比对新旧实现。 | 多轮压缩后群主与成员的身份、任务归属及未完成事项仍正确，私有内容保持原有可见范围。 |
 | 5．移除随包 Dart 依赖 | 迁完剩余配置、模板、后台任务及管理 CLI，再移除 Windows 发布目录中的 Dart VM 与核心产物。 | 在未装 Dart/Flutter SDK 的 Windows 机器上，以发布目录完成启动、旧数据升级、单聊、群聊、手机重连和 CLI 管理。 |
 
+**大型文件编辑。** 阶段 1 的桌面壳验收分别计时新 WebSocket 握手与同一连接上的业务心跳，并检查恢复后会清除过期错误。阶段 2 将耗时的文件编辑移出业务事件循环，保留同一工作目录的写入互斥与版本校验，并用 6,000 处替换同时验证文件内容、心跳与另一会话的可用性。
+
+**Windows 子进程退出。** 阶段 1C 完整回归曾测得 MCP 关闭耗时 7,136 ms。改用 Windows Tool Help 读取进程表后，同一用例实测 2,299 ms，低于原有的 4,500 ms 上限。定向测试也确认 MCP 与 Codex 的后代进程均退出。阶段 2 迁移外部工具时沿用相同断言，包括读取进程表失败时的兜底清理。
+
+**移动入口关停。** 阶段 1C 已验证核心关停期间收到开启请求时会释放旧监听和隧道，保留用户先前的启用设置。修复后的候选通过兼容、资源、生命周期、配对与同根重启五套进程回归。
+
+移动 HTTP 的空闲回收已在独立 Windows Release 实测。等待首个请求的连接在 120.022 秒释放，等待下个请求的连接在 120.012 秒释放，期间已配对的 WebSocket 连续完成 11 次心跳。阶段 1D 的桌面壳接入验收沿用这项检查。[移动入口实测](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/evidence/final-transport-regression.json)
+
+**成员追加说明。** 阶段 1C 已修复有角色卡快照的成员一直沿用旧追加说明的问题。电脑修改、手机清空后均已点名同一成员，核对下一轮的实际输入，并读回原始快照。普通网关及 Codex 新建和恢复线程的回归也已通过。阶段 3 迁移成员上下文时复用这些用例。
+
 **数据与回退。** 每类数据在任一时刻只有一个写入方。过渡期 Rust 可以经管道调用现有 Dart 存储层；事务、回执和重试通过对照后，才移交写入权。每个里程碑在隔离副本上验证旧版读回或备份恢复，再切换日常版。
 
-**双端验收。** 涉及界面操作的里程碑按项目现行规矩，在 PC 和移动端逐项实际交互并留截图；连接、派工与重启读回另用 CLI 和运行记录核对。
+阶段 5 迁移配置存储时，单独检查“读取旧配置时补齐 Provider ID”和“保存被拒绝”这两种行为。现行 Dart 对未知 Provider 类型会返回 -32602，但在校验前读取旧配置，可能把已有 HTTP Provider 缺少的稳定 ID 先写入磁盘。用同一份缺少 ID 的旧配置比较迁移前后字节，并核对无效 Provider 是否真正落盘。
+
+**双端验收。** 涉及界面的里程碑使用 AliasAgent CLI 发起操作，按同一数据根与对象标识，在桌面和 Android 实际 GUI 读回并保存截图。共用操作与截图覆盖多个断言，已验证的场景引用原证据。
 
 ## 四、明确不做
 

@@ -32,12 +32,25 @@ internal object PairingAddress {
 
     enum class Navigation { STAY, EXTERNAL, BLOCK }
 
-    fun mainFrameNavigation(target: String, url: String, userClick: Boolean): Navigation {
+    fun mainFrameNavigation(
+        target: String,
+        url: String,
+        userClick: Boolean,
+        readyForInvitationHandoff: Boolean = false
+    ): Navigation {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return Navigation.BLOCK
+        if (uri.rawFragment != null && uri.normalize().path?.trimEnd('/') == "/pair") {
+            // Use the browser's separate device authorization. The existing
+            // WebView must never consume a link generated for another client.
+            return if (readyForInvitationHandoff && userClick && fromInvitation(url) == target) {
+                Navigation.EXTERNAL
+            } else {
+                Navigation.BLOCK
+            }
+        }
         if (httpsOrigin(url) == target) return Navigation.STAY
         if (!userClick) return Navigation.BLOCK
-        val uri = runCatching { URI(url) }.getOrNull() ?: return Navigation.BLOCK
-        if (!uri.scheme.equals("https", true) || uri.host == null || uri.rawUserInfo != null ||
-            (uri.rawPath == "/pair" && uri.rawFragment != null)) return Navigation.BLOCK
+        if (!uri.scheme.equals("https", true) || uri.host == null || uri.rawUserInfo != null) return Navigation.BLOCK
         return Navigation.EXTERNAL
     }
 }

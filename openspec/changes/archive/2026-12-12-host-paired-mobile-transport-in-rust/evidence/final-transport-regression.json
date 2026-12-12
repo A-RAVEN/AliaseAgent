@@ -1,0 +1,858 @@
+{
+  "builds": {
+    "rustHost": {
+      "path": "build/mobile-edge-review-target/debug/aliasagent-core.exe",
+      "sha256": "407212873f93c7bf381afd9c6aa1baffff9b218dfb41e2d10f1fbdf9004d91ab"
+    },
+    "productionWorker": {
+      "path": "build/rust-worker/final-1c-reviewed-production.dill",
+      "sha256": "e75af425f25c5c8c1391ddc82781432f174e94809aa75962c32107655f5377e9"
+    },
+    "pairedFixtureWorker": {
+      "path": "build/rust-worker/final-1c-reviewed-mobile-fixture.dill",
+      "sha256": "6658269146185672b6e7709a715ba5c2612e960f413fc2e6e525517ea85b0de1"
+    }
+  },
+  "isolation": "Profile test with fresh temporary roots and ephemeral loopback ports. Automated runs only; existing GUI and mobile fixtures untouched.",
+  "productionWorkerIncludesG12": true,
+  "sourceReview": {
+    "selector": "Rust admits private handlers only through loopback routes. Unknown URLs use a fixed rejection path in Dart solely to preserve authorization status; the original path is not dispatched.",
+    "authorization": "Dart validates Host/Origin, session, epoch and one-time connection permit. Revoke removes the device grant and targeted sockets; expiry or epoch change closes only the applicable scope.",
+    "credentialHandling": "Persistent device authorization is stored as a digest. Invitations and session cookies use bounded lifetimes; separate Set-Cookie lines, no-store and private pipe serialization remain intact. Malformed Dart pipe errors emit a fixed class and optional numeric offset.",
+    "lifecycleCorrection": "Until Rust acknowledges unlisten, Dart retains the old epoch and retries idempotently with bounded delay. Local authorization is invalidated before acknowledgement. Enable reports a transition while waiting and opens a new listener only after the old epoch is confirmed closed."
+  },
+  "focusedFaultTests": {
+    "beforeFixFailures": [
+      "lost unlisten request left the service unrecovered",
+      "manual disable threw a lost acknowledgement timeout",
+      "manual enable with no origin falsely retained ready state"
+    ],
+    "passedAcrossThreeDartFiles": 13,
+    "coverage": [
+      "retry the same epoch when the close was not applied",
+      "retry when Rust closed but the acknowledgement was lost",
+      "invalidate old authorization before a delayed close acknowledgement",
+      "report transition until the fresh listener is ready",
+      "ignore duplicate old acknowledgement and deny stale cookie after re-enable"
+    ]
+  },
+  "rustUnitTests": {
+    "passed": 18,
+    "failed": 0
+  },
+  "runs": [
+    {
+      "suite": "compatibility",
+      "elapsedSeconds": 17.026,
+      "exit": 0
+    },
+    {
+      "suite": "resources",
+      "elapsedSeconds": 41.79,
+      "exit": 0
+    },
+    {
+      "suite": "lifecycle",
+      "elapsedSeconds": 108.77,
+      "exit": 0
+    },
+    {
+      "suite": "paired",
+      "elapsedSeconds": 37.532,
+      "exit": 0
+    },
+    {
+      "suite": "persistence",
+      "elapsedSeconds": 11.195,
+      "exit": 0
+    },
+    {
+      "suite": "dartPaired",
+      "elapsedSeconds": 48.186,
+      "exit": 1
+    }
+  ],
+  "runNotes": "Initial paired runs used the synchronous CLI fixture at the time; its later asynchronous CLI follow-up is recorded separately.",
+  "observations": {
+    "compatibility": {
+      "chat": {
+        "passed": true,
+        "observations": {
+          "single": {
+            "stream": [
+              "text",
+              "tool.call",
+              "tool.result",
+              "text",
+              "streaming stopped"
+            ],
+            "tool": "read_file",
+            "historyVerified": true,
+            "restartVerified": true
+          },
+          "group": {
+            "dispatches": [
+              {
+                "member": "Amber",
+                "tool": "read_file",
+                "publicDeliveryVerified": true
+              },
+              {
+                "member": "Violet",
+                "tool": "read_file",
+                "publicDeliveryVerified": true
+              }
+            ],
+            "reconnectVerified": true,
+            "replayDeduplicated": true,
+            "restartVerified": true
+          }
+        }
+      },
+      "compaction": {
+        "passed": true,
+        "observations": {
+          "memberViews": 2,
+          "gatewayRequests": 2
+        }
+      }
+    },
+    "resources": {
+      "static": {
+        "get": 200,
+        "head": 200,
+        "fallback": 200,
+        "absent": 404,
+        "unsupported": 405,
+        "missingRoot": 503,
+        "outsideChecked": true
+      },
+      "image": {
+        "bytes": 33554432,
+        "sha256": "a88af0b9f1fe9172c07b08f58672c75840fde4a845950cbfdd0eb95e268d3605",
+        "public": 200,
+        "owner": 200,
+        "wrongScope": 404,
+        "deniedRequest": 403
+      },
+      "WS attachment": {
+        "bytes": 33554432,
+        "sha256": "a88af0b9f1fe9172c07b08f58672c75840fde4a845950cbfdd0eb95e268d3605",
+        "roundTrip": true
+      },
+      "MCP fixture": {
+        "initialize": 200,
+        "notification": 202,
+        "list": 200,
+        "read": 200,
+        "ownerSubmissionDenied": true
+      },
+      "long MCP tool": {
+        "elapsedMs": 18394,
+        "status": 200,
+        "concurrentPing": true
+      },
+      "concurrent SSE/HTTP/WS": {
+        "elapsedMs": 15007,
+        "heartbeat": true,
+        "pausedImage": true,
+        "mcpPing": 200,
+        "otherHttpAndWsResponsive": true
+      },
+      "MCP": {
+        "badJson": -32700,
+        "unknownPost": -32001,
+        "unknownGet": 401,
+        "revokedGet": 401,
+        "revokeMs": 8091,
+        "unsupported": 405,
+        "sseReconnected": true,
+        "publicSubmission": true,
+        "readFileCalls": 1
+      },
+      "shutdown": {
+        "rpcReplyReceived": true,
+        "hostExitCode": 0
+      }
+    },
+    "lifecycle": {
+      "attachment boundary": {
+        "rawBytes": 33554432,
+        "encodedBytes": 44739244,
+        "verifiedSha256": "a88af0b9f1fe9172c07b08f58672c75840fde4a845950cbfdd0eb95e268d3605",
+        "oversizedImageRejected": true
+      },
+      "WS clients": {
+        "sharedRpcId": 1,
+        "distinctResponses": true,
+        "disconnectIsolated": true,
+        "oversizedClose": 1006
+      },
+      "graceful shutdown reply": {
+        "ok": true
+      },
+      "privatePipeNegativeCheck": {
+        "exit": 1,
+        "safeErrorClass": true,
+        "inputMarkerOmitted": true
+      },
+      "idleReconnectRounds": 2,
+      "hostAndWorkerForcedExit": true
+    },
+    "pairedCandidate": {
+      "mobile HTTP compatibility": {
+        "unknownStatuses": [
+          403,
+          401,
+          404
+        ],
+        "pairedIndexBytes": 552,
+        "pairedHeadBodyBytes": 0
+      },
+      "mobile transport": {
+        "verifiedTlsHealthChecks": 1,
+        "devicesPaired": 2,
+        "pairExchange": 204,
+        "pairedImageSha256": "f4cef5033a9a9e85c5bbbaee531377393ccd19dff1d5710c49358d02d4f74488",
+        "ownerDispatched": true,
+        "memberDeliveries": 1,
+        "receiptResumed": true,
+        "absentExactMemberDidNotDispatch": true,
+        "remoteTaskRpcCode": -32601,
+        "localCliCrossCheck": true,
+        "revokedSocketClose": 4003,
+        "revokedRenewDenied": 401,
+        "secondDeviceUnaffected": true,
+        "disableAck": 202
+      }
+    },
+    "pairedDart": {
+      "mobile HTTP compatibility": {
+        "unknownStatuses": [
+          403,
+          401,
+          404
+        ],
+        "pairedIndexBytes": 552,
+        "pairedHeadBodyBytes": 0
+      },
+      "firstAttemptFailure": "RPC timeout (core.ping) after the pinned TLS and HTTP compatibility checks passed.",
+      "isolatedRetry": {
+        "mobile HTTP compatibility": {
+          "unknownStatuses": [
+            403,
+            401,
+            404
+          ],
+          "pairedIndexBytes": 552,
+          "pairedHeadBodyBytes": 0
+        }
+      },
+      "diagnosticPingStages": [
+        {
+          "phase": "remaining paired WebSocket after peer revocation",
+          "existingRpc": true
+        },
+        {
+          "phase": "original desktop WebSocket after remote disable",
+          "existingRpc": true
+        }
+      ]
+    },
+    "persistence": {
+      "mobile persistence and session expiry": {
+        "sameDataRoot": true,
+        "oldProcessesExited": true,
+        "restartHealthChecks": 1,
+        "beforeRestartDevices": 2,
+        "desktopRestored": true,
+        "previousSessionDenied": 401,
+        "persistentDeviceRenewed": true,
+        "expiredCloseCode": 4001,
+        "otherDeviceUnaffected": true,
+        "expiredDeviceReconnected": true,
+        "credentialFileContainsRawSecrets": false
+      }
+    }
+  },
+  "entrypoints": {
+    "compatibility": "web/e2e/core_compatibility.mjs --core <host> --core-arg=--worker --core-arg=<vm> --core-arg=--worker-arg=<productionWorker>",
+    "resources": "web/e2e/local_core_resource_compatibility.mjs <host> <vm> <productionWorker>",
+    "lifecycle": "web/e2e/rust_listener_lifecycle.mjs <host> <vm> <productionWorker>",
+    "paired": "web/e2e/paired_mobile_transport.mjs <host> <vm> <pairedFixtureWorker>",
+    "persistence": "web/e2e/paired_mobile_persistence.mjs <host> <vm> <pairedFixtureWorker>",
+    "dartPaired": "web/e2e/paired_mobile_transport.mjs"
+  },
+  "rawLogs": "build/final-transport-regression/reviewed",
+  "dartPairedRetry": {
+    "suite": "dartPaired",
+    "exit": 1,
+    "elapsedSeconds": 47.105
+  },
+  "dartPairedDiagnostic": {
+    "exit": 0,
+    "suite": "dartPairedDiagnostic",
+    "elapsedSeconds": 42.498
+  },
+  "pairedDartAlternatingKernels": {
+    "beforeKernel": "build/rust-worker/g12-final-mobile-fixture.dill",
+    "beforeKernelSha256": "61580418de0f0bdcb2eb65da5c847719dbccfac509ea4401af6fbecb3535d290",
+    "finalKernel": "build/rust-worker/final-1c-reviewed-mobile-fixture.dill",
+    "comparison": "Direct Dart listener only, identical fixture, same Dart VM and alternating temporary runs. Fresh handshake and ping are attempted on the same isolated endpoint only after an existing peer fails.",
+    "runs": [
+      {
+        "run": 1,
+        "exit": 0,
+        "elapsedSeconds": 37.183,
+        "version": "before",
+        "pingStages": [
+          {
+            "phase": "remaining paired WebSocket after peer revocation",
+            "existingRpc": true
+          },
+          {
+            "phase": "original desktop WebSocket after remote disable",
+            "existingRpc": true
+          }
+        ]
+      },
+      {
+        "run": 2,
+        "exit": 1,
+        "elapsedSeconds": 43.44,
+        "version": "final",
+        "pingStages": [
+          {
+            "phase": "remaining paired WebSocket after peer revocation",
+            "existingRpc": true
+          },
+          {
+            "phase": "original desktop WebSocket after remote disable",
+            "existingSocketOpen": false,
+            "existingRpc": false,
+            "freshSocketOpened": true,
+            "freshRpc": true
+          }
+        ],
+        "lastObservedError": "original desktop WebSocket after remote disable: RPC 超时：core.ping"
+      },
+      {
+        "run": 3,
+        "exit": 0,
+        "elapsedSeconds": 36.074,
+        "version": "final",
+        "pingStages": [
+          {
+            "phase": "remaining paired WebSocket after peer revocation",
+            "existingRpc": true
+          },
+          {
+            "phase": "original desktop WebSocket after remote disable",
+            "existingRpc": true
+          }
+        ]
+      },
+      {
+        "run": 4,
+        "exit": 1,
+        "elapsedSeconds": 35.51,
+        "version": "before",
+        "pingStages": [],
+        "lastObservedError": "RPC 超时：group.create"
+      }
+    ]
+  },
+  "asynchronousCliComparison": {
+    "method": "Same CLI command, environment, timeout and JSON, but asynchronous child process so loopback TLS can progress.",
+    "runs": [
+      {
+        "exit": 1,
+        "run": 1,
+        "elapsedSeconds": 43.149,
+        "version": "before",
+        "desktopLifecycle": [
+          {
+            "event": "Dart desktop state",
+            "phase": "before CLI wait",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "between CLI wait and status",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "after original task CLI checks",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "before unrelated CLI status",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop close",
+            "phase": "before unrelated CLI status",
+            "code": 1005
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "starting selective revocation",
+            "desktopOpen": false
+          },
+          {
+            "event": "Dart ping stage",
+            "phase": "remaining paired WebSocket after peer revocation",
+            "existingRpc": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "before remote disable",
+            "desktopOpen": false
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "after remote disable",
+            "desktopOpen": false
+          },
+          {
+            "event": "Dart ping stage",
+            "phase": "original desktop WebSocket after remote disable",
+            "existingSocketOpen": false,
+            "existingRpc": false,
+            "freshSocketOpened": true,
+            "freshRpc": true
+          }
+        ],
+        "lastObservedError": "original desktop WebSocket after remote disable: RPC 超时：core.ping"
+      },
+      {
+        "exit": 1,
+        "run": 2,
+        "elapsedSeconds": 35.006,
+        "version": "final",
+        "desktopLifecycle": [
+          {
+            "event": "Dart desktop state",
+            "phase": "before CLI wait",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "between CLI wait and status",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop close",
+            "phase": "between CLI wait and status",
+            "code": 1005
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "after original task CLI checks",
+            "desktopOpen": false
+          }
+        ],
+        "lastObservedError": "RPC 超时：group.create"
+      },
+      {
+        "exit": 0,
+        "run": 3,
+        "elapsedSeconds": 35.55,
+        "version": "final",
+        "desktopLifecycle": [
+          {
+            "event": "Dart desktop state",
+            "phase": "before CLI wait",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "between CLI wait and status",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "after original task CLI checks",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "before unrelated CLI status",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "starting selective revocation",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart ping stage",
+            "phase": "remaining paired WebSocket after peer revocation",
+            "existingRpc": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "before remote disable",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart desktop state",
+            "phase": "after remote disable",
+            "desktopOpen": true
+          },
+          {
+            "event": "Dart ping stage",
+            "phase": "original desktop WebSocket after remote disable",
+            "existingRpc": true
+          }
+        ]
+      },
+      {
+        "exit": 0,
+        "run": 4,
+        "elapsedSeconds": 34.863,
+        "version": "rust",
+        "desktopLifecycle": []
+      }
+    ],
+    "finding": "In the pre-fix direct Dart case the desktop connection reported close code 1005 during the unrelated CLI status stage, before device revocation and remote disable. An independently opened desktop socket then handshook and answered ping. This reproduces the observed closed-connection symptom on pre-fix code; the initiating cause of the close remains unknown."
+  },
+  "twoOriginFixtureRegression": {
+    "reason": "Rebuilt the test worker after adding the second exact test origin and repeated the standard loopback suites.",
+    "workerSha256": "78007239059e5d15dcf43a73c9f75a8db5a52b0cd74427ea3b5894c261b5e7ed",
+    "paired": {
+      "exit": 0,
+      "elapsedSeconds": 37.21,
+      "devicesPaired": 2,
+      "memberDeliveries": 1,
+      "receiptResumed": true,
+      "revokedClose": 4003,
+      "disabledResponse": 202
+    },
+    "persistence": {
+      "exit": 0,
+      "elapsedSeconds": 10.975,
+      "restoredAfterRestart": true,
+      "expiredClose": 4001,
+      "otherDeviceUnaffected": true,
+      "oldSessionResponse": 401
+    },
+    "scope": "Process-level regression. Actual scanning between two different origins is recorded separately."
+  },
+  "shutdownGateFinal": {
+    "builds": {
+      "host": {
+        "path": "build/mobile-edge-review-target/debug/aliasagent-core.exe",
+        "sha256": "407212873f93c7bf381afd9c6aa1baffff9b218dfb41e2d10f1fbdf9004d91ab"
+      },
+      "productionWorker": {
+        "path": "build/rust-worker/final-1c-shutdown-production.dill",
+        "sha256": "94f445e5248b6cbb9a04a28dedb8de484275cb90c52b521e175d0dcb013aedc8"
+      },
+      "fixtureWorker": {
+        "path": "build/rust-worker/final-1c-shutdown-mobile-fixture.dill",
+        "sha256": "3574f0988ea7abc664b47361fd25e37e4989003db17256d43d9468b918820fa5"
+      }
+    },
+    "isolatedProcessSuites": [
+      {
+        "suite": "compatibility",
+        "exit": 0,
+        "elapsedSeconds": 14.915
+      },
+      {
+        "suite": "resources",
+        "exit": 0,
+        "elapsedSeconds": 39.716
+      },
+      {
+        "suite": "lifecycle",
+        "exit": 0,
+        "elapsedSeconds": 81.467
+      },
+      {
+        "suite": "paired",
+        "exit": 0,
+        "elapsedSeconds": 35.874
+      },
+      {
+        "suite": "persistence",
+        "exit": 0,
+        "elapsedSeconds": 9.867
+      }
+    ],
+    "pairedObservations": {
+      "listener ownership": {
+        "local": true,
+        "paired": true,
+        "owner": "Rust"
+      },
+      "mobile HTTP compatibility": {
+        "unknownStatuses": [
+          403,
+          401,
+          404
+        ],
+        "pairedIndexBytes": 552,
+        "pairedHeadBodyBytes": 0
+      },
+      "mobile transport": {
+        "verifiedTlsHealthChecks": 1,
+        "devicesPaired": 2,
+        "pairExchange": 204,
+        "pairedImageSha256": "f4cef5033a9a9e85c5bbbaee531377393ccd19dff1d5710c49358d02d4f74488",
+        "ownerDispatched": true,
+        "memberDeliveries": 1,
+        "receiptResumed": true,
+        "absentExactMemberDidNotDispatch": true,
+        "remoteTaskRpcCode": -32601,
+        "localCliCrossCheck": true,
+        "revokedSocketClose": 4003,
+        "revokedRenewDenied": 401,
+        "secondDeviceUnaffected": true,
+        "disableAck": 202
+      },
+      "mobile persistence and session expiry": {
+        "sameDataRoot": true,
+        "oldProcessesExited": true,
+        "restartHealthChecks": 1,
+        "beforeRestartDevices": 2,
+        "desktopRestored": true,
+        "previousSessionDenied": 401,
+        "persistentDeviceRenewed": true,
+        "expiredCloseCode": 4001,
+        "otherDeviceUnaffected": true,
+        "expiredDeviceReconnected": true,
+        "credentialFileContainsRawSecrets": false
+      }
+    },
+    "shutdownRaceEvidence": "mobile-shutdown-race.json",
+    "earlierReports": "Earlier builds and the direct Dart intermittent disconnect are preserved above."
+  },
+  "windowsProcessTreeCandidate": {
+    "kernelSha256": {
+      "production": "f159337fccc53d641bd9f079ffe483dd87f232338b4b9c40956c9f866fb71fe4",
+      "mobile-fixture": "b53b10424a2268567bea7ac5bb5afde8ad705ab9af3b9c808a61d1ee7d1ba02e"
+    },
+    "initialRun": [
+      {
+        "suite": "core_compatibility",
+        "elapsedSeconds": 25.969,
+        "exitCode": 0
+      },
+      {
+        "suite": "local_core_resource_compatibility",
+        "elapsedSeconds": 28.86,
+        "exitCode": 0
+      },
+      {
+        "suite": "rust_listener_lifecycle",
+        "elapsedSeconds": 87.828,
+        "exitCode": 1
+      },
+      {
+        "suite": "paired_mobile_transport",
+        "elapsedSeconds": 54.844,
+        "exitCode": 0
+      },
+      {
+        "suite": "paired_mobile_persistence",
+        "elapsedSeconds": 12.359,
+        "exitCode": 0
+      }
+    ],
+    "pairedTransport": {
+      "listener ownership": {
+        "local": true,
+        "paired": true,
+        "owner": "Rust"
+      },
+      "mobile HTTP compatibility": {
+        "unknownStatuses": [
+          403,
+          401,
+          404
+        ],
+        "pairedIndexBytes": 552,
+        "pairedHeadBodyBytes": 0
+      },
+      "mobile transport": {
+        "verifiedTlsHealthChecks": 1,
+        "devicesPaired": 2,
+        "pairExchange": 204,
+        "pairedImageSha256": "f4cef5033a9a9e85c5bbbaee531377393ccd19dff1d5710c49358d02d4f74488",
+        "ownerDispatched": true,
+        "memberDeliveries": 1,
+        "receiptResumed": true,
+        "absentExactMemberDidNotDispatch": true,
+        "remoteTaskRpcCode": -32601,
+        "localCliCrossCheck": true,
+        "revokedSocketClose": 4003,
+        "revokedRenewDenied": 401,
+        "secondDeviceUnaffected": true,
+        "disableAck": 202
+      }
+    },
+    "persistence": {
+      "mobile persistence and session expiry": {
+        "sameDataRoot": true,
+        "oldProcessesExited": true,
+        "restartHealthChecks": 1,
+        "beforeRestartDevices": 2,
+        "desktopRestored": true,
+        "previousSessionDenied": 401,
+        "persistentDeviceRenewed": true,
+        "expiredCloseCode": 4001,
+        "otherDeviceUnaffected": true,
+        "expiredDeviceReconnected": true,
+        "credentialFileContainsRawSecrets": false
+      }
+    },
+    "lifecycleFirstFailure": "Independent observer spawnSync powershell.exe Get-CimInstance Win32_Process timed out while verifying worker identity; the lifecycle test returned exit code 1.",
+    "desktopControl": {
+      "isolatedTlsPort": 19463,
+      "pairedProbeHeartbeat": true,
+      "revokeCloseCode": 4003,
+      "disableCloseCode": 4001,
+      "savedDevicePresentAfterRestartingAccess": true
+    },
+    "rawLogs": "build/process-tree-full/logs",
+    "lifecycleRerun": {
+      "kernel": "production",
+      "elapsedSeconds": 80.135,
+      "exitCode": 0,
+      "observation": "The Windows test observer now checks executable path, PID, parent PID and creation FILETIME through a process handle. Production shutdown limits and assertions are unchanged."
+    },
+    "lifecycleRetainedHandleRerun": {
+      "kernel": "production",
+      "elapsedSeconds": 82.25,
+      "exitCode": 0,
+      "evidence": "windows-lifecycle-observer.md"
+    }
+  },
+  "localWebSocketTwentyMinuteWindow": {
+    "startUtc": "2026-12-12T00:58:53.797Z",
+    "lastSampleUtc": "2026-12-12T01:18:53.804Z",
+    "intervalSeconds": 30,
+    "retainedConnectionIdleSeconds": 180,
+    "retainedPing": {
+      "n": 36,
+      "p95Ms": 3,
+      "maximumMs": 3
+    },
+    "freshHandshake": {
+      "n": 41,
+      "p95Ms": 4,
+      "maximumMs": 8
+    },
+    "freshHandshakeAndPing": {
+      "n": 41,
+      "p95Ms": 6,
+      "maximumMs": 13
+    },
+    "sameReportedCorePid": true,
+    "scope": "Direct loopback WebSocket on the isolated Windows paired-transport candidate. No public tunnel or 24-hour soak."
+  },
+  "mobileHttpIdleReleaseCandidate": {
+    "completedAt": "2026-12-12T01:34:53.901Z",
+    "scope": "Task 2.4e. Fresh Windows x64 MSVC Release target, independently created test roots, isolated TLS hosts and synthetic fixtures. No requirement for a production tunnel or mobile device.",
+    "build": {
+      "command": "cargo build --release --offline --locked --jobs 2 --manifest-path rust/core-host/Cargo.toml",
+      "exit": 0,
+      "elapsed": 97.0331941
+    },
+    "artifacts": {
+      "host": {
+        "file": "build/http-idle-final/target/release/aliasagent-core.exe",
+        "sha256": "92a078c58f6a3059019db17a40df581108ea38f811b51bbc40859a5216372b43"
+      },
+      "productionWorker": {
+        "file": "build/1c-clean-rebuild/production-final.dill",
+        "sha256": "8d40663a633078261d986dc64a54538f373df2e213238ad2bc21132400ce949c"
+      },
+      "mobileFixtureWorker": {
+        "file": "build/1c-clean-rebuild/mobile-final.dill",
+        "sha256": "b6be77c5b281511d731bfb2903ae21b499fc343c0823138d1af055fb58f3bf8f"
+      },
+      "dartVM": {
+        "file": "E:/Flutter/flutter/bin/cache/dart-sdk/bin/dartvm.exe",
+        "sha256": "7bc22f7f156b34f00d5060ee96607fef7e7cebf76ec1f4f2caa529fedec3fec9"
+      },
+      "cargoLock": {
+        "file": "rust/core-host/Cargo.lock",
+        "sha256": "d8bc9da702ed55e34cf9b248ec4f5ad786951881a064252a9a5333dbefa7c871"
+      },
+      "mobileSource": {
+        "file": "rust/core-host/src/mobile.rs",
+        "sha256": "662911e8363a8e6c16f889733dfecf3f00f413e857bcdf483e4fa6d6da1ee126"
+      }
+    },
+    "sequentialRuns": [
+      {
+        "suite": "core_compatibility",
+        "exit": 0,
+        "elapsedSeconds": 22.694
+      },
+      {
+        "suite": "local_core_resource_compatibility",
+        "exit": 0,
+        "elapsedSeconds": 30.58
+      },
+      {
+        "suite": "rust_listener_lifecycle",
+        "exit": 0,
+        "elapsedSeconds": 52.948
+      },
+      {
+        "suite": "paired_mobile_transport",
+        "exit": 0,
+        "elapsedSeconds": 37.642
+      },
+      {
+        "suite": "paired_mobile_persistence",
+        "exit": 0,
+        "elapsedSeconds": 9.91
+      }
+    ],
+    "previousRun": "windowsProcessTreeCandidate.initialRun and the lifecycle reruns. Older results are retained in those fields.",
+    "actualHttpIdle": {
+      "exit": 0,
+      "elapsedSeconds": 122.0225239,
+      "observed": {
+        "configuredSeconds": 120,
+        "firstRequestIdleClosedMs": 120013,
+        "keepaliveIdleClosedMs": 120013,
+        "pingsWhileWaiting": 11,
+        "samePairedWebSocketStillOpen": true,
+        "newHttpsStatus": 200
+      },
+      "description": "Two normal, parallel HTTP/1.1 connections over verified local TLS. One sends no request, one completes a GET and remains in keepalive. A separate, synthetically paired WebSocket keeps answering on the same upgraded connection. Production 120 s timeout, real wall clock, no overrides.",
+      "runner": "build/http-idle-final/verify-live-http-idle.mjs",
+      "log": "build/http-idle-final/probe.log",
+      "repositoryEntrypointRun": {
+        "command": "node web/e2e/paired_mobile_transport.mjs --http-idle-probe build/http-idle-final/target/release/aliasagent-core.exe E:/Flutter/flutter/bin/cache/dart-sdk/bin/dartvm.exe build/1c-clean-rebuild/mobile-final.dill",
+        "runnerSha256": "769c0f125aea5b51c590289e0b3089319c685f8053ccf57103a6373219ef3715",
+        "exit": 0,
+        "elapsedSeconds": 121.746,
+        "observed": {
+          "configuredSeconds": 120,
+          "firstRequestIdleClosedMs": 120022,
+          "keepaliveIdleClosedMs": 120012,
+          "pingsWhileWaiting": 11,
+          "samePairedWebSocketStillOpen": true,
+          "newHttpsStatus": 200
+        },
+        "log": "build/http-idle-final/tracked-probe.log",
+        "defaultModeControl": {
+          "changeToCommand": "Omit --http-idle-probe",
+          "exit": 0,
+          "elapsedSeconds": 33.838,
+          "log": "build/http-idle-final/tracked-default.log"
+        }
+      }
+    },
+    "rawLogs": "build/http-idle-final/logs"
+  }
+}

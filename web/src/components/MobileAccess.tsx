@@ -171,7 +171,7 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
       {!remoteControlsUnavailable && pair && status?.origin===new URL(pair.url).origin && pair.expiresAt>now && <figure>
         <QRCodeSVG value={pair.url} size={208} marginSize={4} title="手机配对二维码"/>
         <figcaption>使用手机相机扫描，{Math.ceil((pair.expiresAt-now)/1000)} 秒后过期</figcaption>
-        <a href={pair.url} rel="noreferrer noopener" target="_blank">打开配对链接</a></figure>}
+        <a href={pair.url} rel="noreferrer noopener" target={externalLinkTarget()}>打开配对链接</a></figure>}
       <h3>已配对设备</h3>{!status?.devices.length && <p>暂无已配对设备</p>}
       {status?.devices.map(d=><div key={d.id}><span>{d.label ?? '手机浏览器'} {d.id.slice(0,6)} · 最近使用 {new Date(d.lastSeen).toLocaleString()}</span>
         <button className={cls} disabled={controlsDisabled} onClick={()=>void act('revoke',{id:d.id})}>撤销</button></div>)}

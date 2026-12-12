@@ -1,0 +1,69 @@
+{
+  "baseline": {
+    "source": "1323802 original Dart",
+    "gateway": {
+      "baseline": true,
+      "storedNewAppend": true,
+      "actualOldAppend": true,
+      "actualNewAppend": false,
+      "roleAndFragmentPinned": true,
+      "privateNotePinned": true,
+      "latestAnnouncement": true,
+      "originalSnapshotRetained": true,
+      "controlMemberUsedNew": true
+    }
+  },
+  "beforeFix": {
+    "source": "Rust candidate before prompt assembly fix",
+    "gateway": {
+      "baseline": false,
+      "storedNewAppend": true,
+      "actualOldAppend": true,
+      "actualNewAppend": false,
+      "roleAndFragmentPinned": true,
+      "privateNotePinned": true,
+      "latestAnnouncement": true,
+      "originalSnapshotRetained": true,
+      "controlMemberUsedNew": true
+    }
+  },
+  "afterFix": {
+    "source": "Rust candidate with shared Dart prompt assembly fix",
+    "gateway": {
+      "baseline": false,
+      "storedNewAppend": true,
+      "actualOldAppend": false,
+      "actualNewAppend": true,
+      "clearWorked": true,
+      "roleAndFragmentPinned": true,
+      "privateNotePinned": true,
+      "latestAnnouncement": true,
+      "originalSnapshotRetained": true,
+      "controlMemberUsedNew": true
+    }
+  },
+  "codexAppServerFixture": {
+    "test": "test/integration/scenario_prompt_runtime_test.dart",
+    "initialThreadReceivesInitialAppendOnce": true,
+    "appendEditRetainsExistingLifecycleClearingThreadReferenceAndWatermark": true,
+    "rebuiltThreadStartReceivesCurrentAppendOnce": true,
+    "normalRestartResumesRebuiltThreadWithSameInstructions": true,
+    "explicitClearOmitsInitialAndCurrentAppend": true,
+    "originalSnapshotsUnchanged": true
+  },
+  "integrationTests": {
+    "checked": [
+      "test/integration/scenario_prompt_runtime_test.dart",
+      "test/integration/external_member_overrides_test.dart",
+      "test/integration/external_group_delivery_test.dart"
+    ],
+    "passed": 7,
+    "failed": 0
+  },
+  "resultScope": "真实核心向本地合成网关送出请求。Codex 使用受控 App Server 进程，无个人账号。此记录不替代 Windows 或 Android 鼠标验收。",
+  "artifactsSha256": {
+    "rustHost": "407212873f93c7bf381afd9c6aa1baffff9b218dfb41e2d10f1fbdf9004d91ab",
+    "productionWorker": "b43e22a01178958dd82efe3c4dc0be7c76a5f6667077fcbcf4bdcc327c58b092",
+    "pairedFixtureWorker": "61580418de0f0bdcb2eb65da5c847719dbccfac509ea4401af6fbecb3535d290"
+  }
+}

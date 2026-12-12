@@ -18,14 +18,25 @@ const _usage =
 AliasAgent CLI $_version
 aliasagent [--profile daily|dev|test] [--port N] [--config PATH] methods [NAME]
 aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--empty]
+aliasagent [环境选项] mobile status|enable|apply|disable|pair|revoke [--empty]
 aliasagent [环境选项] task status --group G --send-id K
 aliasagent [环境选项] task wait --group G --send-id K [--timeout 秒]
 
 methods 列举方法或显示指定方法的说明，无需连接核心。
 call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表示 {}。
+mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标准输入读取 JSON。
 先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
 退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足。任务结果写 stdout，诊断写 stderr。
 ''';
+
+const _mobileActions = {
+  'status',
+  'enable',
+  'apply',
+  'disable',
+  'pair',
+  'revoke',
+};
 
 Future<void> main(List<String> args) async {
   stdout.encoding = utf8;
@@ -34,7 +45,9 @@ Future<void> main(List<String> args) async {
   RuntimePaths? runtime;
   String? target;
   try {
-    final index = args.indexWhere(const {'methods', 'call', 'task'}.contains);
+    final index = args.indexWhere(
+      const {'methods', 'call', 'task', 'mobile'}.contains,
+    );
     final options = parseCoreArgs(index < 0 ? args : args.take(index).toList());
     if (options.help) {
       stdout.write(_usage);
@@ -53,12 +66,17 @@ Future<void> main(List<String> args) async {
       stdout.writeln(jsonEncode(kCoreRpcMethodNames));
       return;
     }
+    final mobile = command == 'mobile';
     final empty =
-        command == 'call' && trailing.length == 2 && trailing.last == '--empty';
+        (command == 'call' || mobile) &&
+        trailing.length == 2 &&
+        trailing.last == '--empty';
     final task = command == 'task' ? _TaskQuery.parse(trailing) : null;
     if (task == null &&
         ((!empty && trailing.length != 1) ||
-            !kCoreRpcMethodNames.contains(trailing.first))) {
+            !(mobile ? _mobileActions : kCoreRpcMethodNames).contains(
+              trailing.first,
+            ))) {
       throw CoreCliException(
         trailing.isEmpty ? _usage : '方法或参数无效：${trailing.join(' ')}',
       );
@@ -76,7 +94,10 @@ Future<void> main(List<String> args) async {
       return;
     }
 
-    final raw = empty || task != null
+    final raw =
+        empty ||
+            task != null ||
+            (mobile && const {'status', 'disable', 'pair'}.contains(method))
         ? ''
         : await utf8.decoder.bind(stdin).join();
     final input =
@@ -125,7 +146,14 @@ Future<void> main(List<String> args) async {
               remaining: remaining,
             ),
           )
-        : await _call(uri, runtime, checkDataRoot, method, input);
+        : await _call(
+            uri,
+            runtime,
+            checkDataRoot,
+            method,
+            input,
+            mobile: mobile,
+          );
     stdout.writeln(jsonEncode(result));
   } on CoreCliException catch (error) {
     _fail(2, 'input', error.message);
@@ -232,6 +260,37 @@ class _MethodError implements Exception {
   final Object error;
 }
 
+Future<Map<String, dynamic>> _mobileControl(
+  HttpClient client,
+  Uri socketUri,
+  String action,
+  Map<String, dynamic> params,
+) async {
+  final uri = socketUri.replace(
+    scheme: 'http',
+    path: '/mobile-control/$action',
+  );
+  final request = await client.postUrl(uri);
+  request.followRedirects = false;
+  request.headers.set('origin', uri.origin);
+  request.headers.contentType = ContentType.json;
+  request.write(jsonEncode(params));
+  final response = await request.close();
+  if (response.statusCode != HttpStatus.ok) {
+    throw _MethodError({'action': action, 'httpStatus': response.statusCode});
+  }
+  final Object? value;
+  try {
+    value = jsonDecode(await utf8.decoder.bind(response).join());
+  } on FormatException {
+    throw const HttpException('移动访问控制返回无效 JSON');
+  }
+  if (value is! Map<String, dynamic>) {
+    throw const HttpException('移动访问控制响应须为 JSON 对象');
+  }
+  return value;
+}
+
 Future<Object?> _call(
   Uri uri,
   RuntimePaths runtime,
@@ -239,6 +298,7 @@ Future<Object?> _call(
   String method,
   Map<String, dynamic> params, {
   Duration? remaining,
+  bool mobile = false,
 }) async {
   final elapsed = Stopwatch()..start();
   Duration limit(Duration normal) {
@@ -248,6 +308,7 @@ Future<Object?> _call(
   }
 
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+  if (mobile) client.findProxy = (_) => 'DIRECT';
   WebSocket? socket;
   StreamIterator<dynamic>? incoming;
   StreamSubscription<dynamic>? subscription;
@@ -340,6 +401,16 @@ Future<Object?> _call(
             !RuntimePaths.contains(runtime.dataRoot, root) ||
             !RuntimePaths.contains(root, runtime.dataRoot))) {
       throw WebSocketException('核心数据根不匹配：期望 ${runtime.dataRoot}，收到 $root');
+    }
+    if (mobile) {
+      // Keep the checked WebSocket open while using that same loopback listener.
+      final action = method == 'apply' ? 'enable' : method;
+      return await _mobileControl(
+        client,
+        uri,
+        action,
+        params,
+      ).timeout(const Duration(seconds: 30));
     }
     if (method == 'core.ping' && params.isEmpty) return identity;
     return await request(2, method, params, const Duration(minutes: 5));

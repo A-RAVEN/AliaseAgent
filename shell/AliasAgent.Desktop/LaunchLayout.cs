@@ -124,6 +124,20 @@ internal sealed class LaunchLayout
         };
         if (!IsRelease)
         {
+            if (profile.Name == "test" && profile.RustTest is { } rust)
+            {
+                if (!File.Exists(Path.Combine(WebRoot, "index.html")))
+                    throw new DesktopOptionException($"web 客户端构建产物不存在：{WebRoot}。");
+                // The VM service writes a startup banner to stdout, which is the worker protocol pipe.
+                string[] rustArgs = ["--worker", rust.Vm, $"--worker-arg={rust.Kernel}", "--profile", "test",
+                    "--port", port.ToString(CultureInfo.InvariantCulture), "--config", profile.ConfigPath,
+                    "--lock", profile.LockPath, "--web-root", WebRoot];
+                return new CoreCommand
+                {
+                    FileName = rust.Host, ArgumentList = rustArgs, WorkingDirectory = Root,
+                    Port = port, Environment = environment, PreviewText = rust.Host + " " + string.Join(" ", rustArgs),
+                };
+            }
             var dart = new DartExecutableResolver().Resolve();
             var preflight = new Preflight().Check(new PreflightInputs { RepoRoot = Root, Dart = dart });
             if (!preflight.Ok)

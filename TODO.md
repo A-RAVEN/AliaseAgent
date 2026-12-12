@@ -12,11 +12,13 @@
 按 [RoadMap](Docs/RoadMap.md#Windows-核心从-Dart-分阶段迁往-Rust) 顺序推进。以下勾选表示该阶段已通过验收并归档。
 
 - [x] 0．固定单聊、群聊、任务续查和上下文压缩的兼容基线。
-- [ ] 1．Rust 接管 Windows 本机与移动连接入口，验证长时连接、恢复与回退后单独发布。
+- [ ] 1．Rust 接管 Windows 本机与移动连接入口并单独发布。1A–1C 已归档；1D 待完成发布壳接入、长时连接、恢复、打包与回退验收。
 - [ ] 2．迁移普通网关单聊和工具执行，再迁移外部 Codex 单聊。
 - [ ] 3．迁移群主路由、并发成员、可见范围、任务归因和重试。
 - [ ] 4．迁移原创上下文压缩，并核对跨轮身份与数据可见范围。
 - [ ] 5．迁移剩余管理能力和 CLI，移除随包 Dart，并验收独立 Windows 发布目录。
+
+- [ ] 群成员创建失败时改进成员列表。1C 的隔离群首次添加成员因模板缺上下文窗口被拒，列表仍出现同名「已移除」。在落库前验证可预判的模板错误，保留已成功加入后正常移除的成员历史。
 
 ## 🔒 钉死的原始要求：上下文压缩的阈值 —— **这是用户的原始要求、终极要求，任何设计不得偏离**
 
@@ -94,7 +96,7 @@
 
 ### [x] `compact_quality_live_test` 没留截图，缺 §5.9 要求的目视验收 —— **已完成（2026-09-20）**
 
-**现象（可核）**：`integration_test/compact_quality_live_test.dart` 建了 `captureKey` 却**从未调用 `captureLiveShot`** —— 2026-09-13 跑该用例（`All tests passed!`，29s）后 `test/live_visual/` 下**没有新增任何截图**。而 `Docs/TESTING.md` §5.9 把「live 用例留截图 + 主循环 `read_image` 读图验收」写成**硬要求（非可选）**。
+**现象（可核）**：`integration_test/compact_quality_live_test.dart` 建了 `captureKey` 却**从未调用 `captureLiveShot`** —— 2026-09-13 跑该用例（`All tests passed!`，29s）后 `test/live_visual/` 下**没有新增任何截图**。当时的 `Docs/TESTING.md` §5.9 把「live 用例留截图 + 主循环 `read_image` 读图验收」写成**硬要求（非可选）**。
 
 **完成情况（2026-09-20，随 `align-compaction-thresholds` 一并结清）**：用例体内已加 `try/finally` 包住整个执行段，`finally` 里调 `captureLiveShot(tester, captureKey, 'compact_quality_live')`（通过/失败/跳过/超时四种出口都会留图）。实测输出 `[SHOT] captured test/live_visual/compact_quality_live.png (55508 bytes)`。
 **验收（判据）**：跑该用例后 `test/live_visual/compact_quality_live.png` **确实存在且是本次新写的**；已用 `read_image` 实际看过 —— 截图切在「真实上下文」视图，画面里 `[0] user` 那一条的标题就是 `## 更早上下文(压缩xN,层级2,非用户发言)`，其下是原样的近段原文。
@@ -408,7 +410,7 @@
 - **关键事实（已核代码）**：Flutter 窗口**已不是产品**——产品核心是 `dart run bin/alias_agent_core.dart --port … --config …`（C# 壳 `CoreLauncher.cs` 拉起），GUI 是 web，壳是 C# WinForms+WebView2，整条产品链路不经过 Flutter exe / windows runner。Flutter 窗口（`lib/ui/`、`lib/main.dart` 的 `MyApp`/`ChatScreen`、`windows/` runner）现在**只靠 live 测试吊着**：`integration_test/` 下约 25 个用例仍 `pumpWidget(MyApp)` / `-d windows`，且不少自句柄化后已坏（"no current session"，见 `Docs/known-bugs.md`）。
 - **两步**：① 把窗口版 live 测试迁到无头核心 harness——`browser-headless-panel` 的 8.1/8.4 是第一个（browser live 改走 `agent.send` + browser-record 通道），立范式后推广到其余 ~25 个；② 迁完删 Flutter UI 层（`lib/ui/`、`MyApp`/`ChatScreen`、`windows/` runner、Flutter app 构建）。**核心 Dart 层（`lib/services/`、`lib/core/`）留着**，那是 web GUI 在用的业务层，到 ④ TS 迁移才动。
 - **位置**：`browser-headless-panel` 之后的跟进候选，**独立于 ④ TS 迁移**（Flutter UI 现在就是死重，可先退，不必等核心换语言）。等无头核心 live 范式跑通验证了再单独立项 `retire-flutter-window`。方向与理由见 `Docs/RoadMap.md` 三节。
-- **注意**：① 视觉验收证据形态会变——窗口版靠 `captureLiveShot` 截 Flutter 窗，无头核心版换证据（browser 用 `browser.screenshot` 页面 PNG；别的用例可能要真实上下文视图 RPC 或 web GUI 截图）；② 测 Flutter UI 本身的用例（image paste click、context ring 渲染、`screenshot_test`）主体随 UI 退役，是删除/换 web 等价物，不是迁移。
+- **注意**：① 将核心和界面断言迁入可重复的 CLI、组件或协议测试。GUI 验收用同根 CLI 操作后实际客户端的只读截图；Flutter 场景图和 `browser.screenshot` 视口图注明来源，按其覆盖登记；② 测 Flutter UI 本身的用例（image paste click、context ring 渲染、`screenshot_test`）主体随 UI 退役，是删除/换 web 等价物，不是迁移。
 
 ### [ ] 给 `stripLeadingRoleLabel` 补一条守卫用例（2026-10-25 从「L1 泄漏 ASSISTANT」条目拆出）
 

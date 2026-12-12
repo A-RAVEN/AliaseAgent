@@ -270,6 +270,216 @@ void main() {
   );
 
   test(
+    'member append edits preserve the snapshot through Codex start and resume',
+    () async {
+      final scene =
+          (await rpc('scene.create', {'name': 'Member overrides'}))['scene']
+              as Map;
+      Future<Map> material(String kind, String body) async =>
+          (await rpc('prompt.save', {
+                'sceneId': scene['id'],
+                'kind': kind,
+                'name': body,
+                'summary': body,
+                'body': body,
+              }))['item']
+              as Map;
+      final role = await material('role', 'Pinned role');
+      final fragment = await material('fragment', 'Pinned fragment');
+      final composition = {
+        'sceneId': scene['id'],
+        'role': {'id': role['id'], 'revision': 1},
+        'fragments': [
+          {'id': fragment['id'], 'revision': 1},
+        ],
+      };
+      final groupId = await harness.createGroup(reactionsEnabled: false);
+      // Add the legacy member before setting any common notes or composition.
+      final legacy = await harness.addMember(
+        groupId,
+        'Legacy',
+        templateName: 'builtin',
+      );
+      await rpc('group.update', {
+        'groupId': groupId,
+        'commonNotes': 'Original notice',
+      });
+      Future<String> add(String template) async =>
+          ((await rpc('group.member.add', {
+                    'groupId': groupId,
+                    'name': template,
+                    'templateName': template,
+                    'promptComposition': composition,
+                    'privateNotes': 'Pinned private note',
+                    'overrides': {'systemPromptAppend': 'Initial append'},
+                  }))['member']
+                  as Map)['id']
+              as String;
+      final builtin = await add('builtin');
+      final external = await add('external');
+
+      Future<void> send(String memberId, String text) async {
+        await rpc('group.send', {
+          'groupId': groupId,
+          'speaker': memberId,
+          'text': text,
+        });
+        await harness.waitForChain(groupId);
+      }
+
+      Future<String> gateway(String memberId, String text) async {
+        harness.sidecar
+          ..queueChunk('Gateway test reply')
+          ..queueDone();
+        await send(memberId, text);
+        return harness.sidecar.lastSystemPrompt!;
+      }
+
+      List<Map> appParams(String method) => [
+        for (final event in harness.appServerRequests())
+          if (event['direction'] == 'in' &&
+              (event['payload'] as Map)['method'] == method)
+            (event['payload'] as Map)['params'] as Map,
+      ];
+
+      void expectPrompt(String prompt, List<String> ordered) {
+        var last = -1;
+        for (final segment in ordered) {
+          expect(segment.allMatches(prompt), hasLength(1));
+          final index = prompt.indexOf(segment);
+          expect(index, greaterThan(last));
+          last = index;
+        }
+      }
+
+      Future<Map?> snapshot(String id) async =>
+          (await rpc('prompt.snapshot', {
+                'sessionId': groupId,
+                'memberId': id,
+              }))['snapshot']
+              as Map?;
+
+      Future<void> append(String id, String value) async {
+        final result = await rpc('group.member.update', {
+          'groupId': groupId,
+          'memberId': id,
+          'overrides': {'systemPromptAppend': value},
+        });
+        expect(
+          (result['member'] as Map)['overrides']['systemPromptAppend'],
+          value,
+        );
+      }
+
+      final originalBuiltin = await snapshot(builtin);
+      final originalExternal = await snapshot(external);
+      expect(await snapshot(legacy), isNull);
+      expectPrompt(await gateway(builtin, 'Initial gateway message'), [
+        'Pinned role',
+        'Pinned fragment',
+        'Original notice',
+        'Pinned private note',
+        'Initial append',
+      ]);
+      await send(external, 'Initial external message');
+      expectPrompt(
+        appParams('thread/start').single['developerInstructions'] as String,
+        [
+          'Pinned role',
+          'Pinned fragment',
+          'Pinned private note',
+          'Initial append',
+        ],
+      );
+      final original = await harness.core.groups.requireMember(
+        groupId,
+        external,
+      );
+      expect(original.externalThreadId, isNotNull);
+      expect(original.externalLastSeq, isNotNull);
+
+      await rpc('group.update', {
+        'groupId': groupId,
+        'commonNotes': 'Current notice',
+      });
+      await append(builtin, 'Current append');
+      await append(external, 'Current append');
+      await append(legacy, 'Legacy append');
+      final edited = await harness.core.groups.requireMember(groupId, external);
+      expect(edited.externalThreadId, isNull);
+      expect(edited.externalLastSeq, isNull);
+      final next = await gateway(builtin, 'Next gateway message');
+      expectPrompt(next, [
+        'Pinned role',
+        'Pinned fragment',
+        'Current notice',
+        'Pinned private note',
+        'Current append',
+      ]);
+      expect(next, isNot(contains('Initial append')));
+      expect(next, isNot(contains('Original notice')));
+      expectPrompt(await gateway(legacy, 'Legacy gateway message'), [
+        'Legacy append',
+      ]);
+      await send(external, 'Next external message');
+      final started = appParams('thread/start');
+      expect(started, hasLength(2));
+      final currentInstructions =
+          started.last['developerInstructions'] as String;
+      expectPrompt(currentInstructions, [
+        'Pinned role',
+        'Pinned fragment',
+        'Pinned private note',
+        'Current append',
+      ]);
+      expect(currentInstructions, isNot(contains('Initial append')));
+      final notice = appParams('turn/start').last['additionalContext'] as Map;
+      expect(
+        (notice['aliasagent_group_announcement'] as Map)['value'],
+        contains('Current notice'),
+      );
+      final rebuilt = await harness.core.groups.requireMember(
+        groupId,
+        external,
+      );
+      expect(rebuilt.externalThreadId, isNotNull);
+      await harness.restartCore();
+      await send(external, 'Resume rebuilt external member');
+      final resumed = appParams('thread/resume').last;
+      expect(resumed['threadId'], rebuilt.externalThreadId);
+      expect(resumed['developerInstructions'], currentInstructions);
+      expect(appParams('thread/start'), hasLength(2));
+
+      await append(builtin, '');
+      await append(external, '');
+      await harness.restartCore();
+      final cleared = await gateway(builtin, 'Restored gateway message');
+      expectPrompt(cleared, [
+        'Pinned role',
+        'Pinned fragment',
+        'Current notice',
+        'Pinned private note',
+      ]);
+      expect(cleared, isNot(contains('Initial append')));
+      expect(cleared, isNot(contains('Current append')));
+      await send(external, 'Restored external message');
+      final clearedStarts = appParams('thread/start');
+      expect(clearedStarts, hasLength(3));
+      final clearedInstructions =
+          clearedStarts.last['developerInstructions'] as String;
+      expectPrompt(clearedInstructions, [
+        'Pinned role',
+        'Pinned fragment',
+        'Pinned private note',
+      ]);
+      expect(clearedInstructions, isNot(contains('Initial append')));
+      expect(clearedInstructions, isNot(contains('Current append')));
+      expect(await snapshot(builtin), originalBuiltin);
+      expect(await snapshot(external), originalExternal);
+    },
+  );
+
+  test(
     'template changes preserve version order and reject missing revisions',
     () async {
       final scene =

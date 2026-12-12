@@ -31,6 +31,7 @@ const List<String> kCoreRpcMethodNames = <String>[
   'session.switchTemplate',
   // 工作路径（change `custom-workspace`）：单聊原地切换（组用 `group.setWorkspace`）。
   'session.setWorkspace',
+  'workspace.show',
   // 文件夹选择对话框的列目录（change `custom-workspace` 返工任务 12.2）：只列子目录，
   // 省略 `path` 时起点是应用主目录。单聊 / 群共用同一份浏览数据源。
   'workspace.listDirs',

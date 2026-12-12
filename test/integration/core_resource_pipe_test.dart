@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:alias_agent/core/core_pipe.dart';
 import 'package:alias_agent/core/headless_core.dart';
+import 'package:alias_agent/core/mobile_tunnel.dart';
 import 'package:alias_agent/models/app_config.dart';
 import 'package:alias_agent/services/database_service.dart';
 import 'package:alias_agent/services/external/mcp_server.dart';
@@ -32,7 +33,12 @@ void main() {
       attachmentsDir: '${root.path}/attachments',
       externalMcpServer: ExternalMcpServer(tokens: tokens),
     );
-    await core.start(port: 12345, pipeWorker: true);
+    await core.start(
+      port: 12345,
+      pipeWorker: true,
+      mobileTunnel: _TestTunnel.new,
+      verifyMobileEndpoint: (_, _) async => true,
+    );
     pipe = _Pipe(core);
     expect(await pipe.next('ready'), {'kind': 'ready'});
   });
@@ -206,6 +212,209 @@ void main() {
       }
     },
   );
+
+  test(
+    'mobile pipe binds session permits and commits remote disable only after delivery',
+    () async {
+      const origin = 'https://mobile.fixture.invalid';
+      const port = 23456;
+      const desktop = [
+        ['host', 'localhost:12345'],
+        ['origin', 'http://localhost:12345'],
+      ];
+      const remote = [
+        ['host', 'mobile.fixture.invalid'],
+        ['origin', origin],
+      ];
+      Future<void> open(
+        int id,
+        String path, {
+        bool local = false,
+        String method = 'POST',
+        String? cookie,
+        int? connection,
+        String body = '{}',
+        int epoch = 2,
+      }) async {
+        pipe.open(
+          id,
+          local
+              ? 'desktopControl'
+              : connection == null
+              ? 'mobile'
+              : 'mobileWs',
+          method,
+          {
+            'localPort': local ? 12345 : port,
+            'path': path,
+            'query': '',
+            'headers': [
+              ...(local ? desktop : remote),
+              if (cookie != null) ['cookie', cookie],
+            ],
+            if (!local) 'epoch': epoch,
+            'connId': ?connection,
+          },
+        );
+        if (method == 'POST') {
+          final granted = await pipe.next('resource.credit');
+          expect(granted['rid'], id);
+          pipe.frame({
+            'kind': 'resource.requestChunk',
+            'rid': id,
+            'data': base64Encode(utf8.encode(body)),
+          });
+          await pipe.next('resource.credit');
+        }
+        pipe.end(id);
+        pipe.credit(id, 1);
+      }
+
+      Future<Map> jsonResponse(int status) async {
+        final head = await pipe.next('resource.head');
+        expect(head['status'], status);
+        final data = await pipe.next('resource.responseChunk');
+        await pipe.next('resource.end');
+        return jsonDecode(utf8.decode(base64Decode(data['data']))) as Map;
+      }
+
+      await open(1, '/mobile-control/enable', local: true);
+      final listen = await pipe.next('mobile.listen');
+      expect(listen['epoch'], 2);
+      pipe.frame({
+        'kind': 'mobile.listenerResult',
+        'epoch': listen['epoch'],
+        'opId': listen['opId'],
+        'port': port,
+      });
+      expect((await jsonResponse(200))['enabled'], true);
+
+      final sessionCookies = <String>[];
+      for (final start in [2, 4]) {
+        await open(start, '/mobile-control/pair', local: true);
+        final code = Uri.parse(
+          (await jsonResponse(200))['url'] as String,
+        ).fragment;
+        await open(start + 1, '/pair/exchange', body: code);
+        final head = await pipe.next('resource.head');
+        expect(head['status'], 204);
+        final cookies = (head['cookieHeaders'] as List).cast<String>();
+        expect(cookies, hasLength(2));
+        expect(cookies[0], contains('HttpOnly'));
+        expect(cookies[1], startsWith('__Host-aa_device='));
+        sessionCookies.add(cookies[0].split(';').first);
+        await pipe.next('resource.end');
+      }
+
+      for (final (index, cookie) in sessionCookies.indexed) {
+        await open(
+          6 + index,
+          '/ws',
+          method: 'GET',
+          cookie: cookie,
+          connection: 40 + index,
+        );
+        final permit = (await jsonResponse(200))['permit'] as String;
+        pipe.frame({
+          'kind': 'open',
+          'id': 40 + index,
+          'compact': false,
+          'mobilePermit': permit,
+        });
+        if (index == 0) {
+          pipe.frame({
+            'kind': 'open',
+            'id': 50,
+            'compact': true,
+            'mobilePermit': permit,
+          });
+          expect((await pipe.next('close'))['code'], 4001);
+        }
+      }
+
+      await open(8, '/mobile-control/status', local: true);
+      final devices = (await jsonResponse(200))['devices'] as List;
+      await open(
+        9,
+        '/mobile-control/revoke',
+        local: true,
+        body: jsonEncode({'id': devices[0]['id']}),
+      );
+      final revoke = await pipe.next('close');
+      expect((revoke['id'], revoke['code']), (40, 4003));
+      expect((await jsonResponse(200))['devices'], hasLength(1));
+
+      pipe.frame({
+        'kind': 'text',
+        'id': 41,
+        'text': '{"jsonrpc":"2.0","id":1,"method":"core.ping"}',
+      });
+      final ping = jsonDecode((await pipe.next('text'))['text'])['result'];
+      expect(ping['dataRoot'], startsWith('mobile/'));
+      pipe.frame({
+        'kind': 'text',
+        'id': 41,
+        'text': '{"jsonrpc":"2.0","id":2,"method":"group.task.get"}',
+      });
+      expect(
+        jsonDecode((await pipe.next('text'))['text'])['error']['code'],
+        -32601,
+      );
+
+      for (final (id, delivered) in [(10, false), (12, true)]) {
+        await open(id, '/mobile-control/disable', cookie: sessionCookies.last);
+        final head = await pipe.next('resource.head');
+        expect(head['afterDelivery'], true);
+        expect(head['status'], 202);
+        await pipe.next('resource.responseChunk');
+        await pipe.next('resource.end');
+        pipe.frame({
+          'kind': 'resource.delivered',
+          'rid': id,
+          'epoch': 2,
+          'delivered': delivered,
+        });
+        if (!delivered) {
+          await open(11, '/mobile-control/status', local: true);
+          expect((await jsonResponse(200))['enabled'], true);
+        }
+      }
+      final renew = await pipe.next('close');
+      expect((renew['id'], renew['code']), (41, 4001));
+      final unlisten = await pipe.next('mobile.unlisten');
+      expect(unlisten['epoch'], 2);
+      final stopped = <String, Object>{
+        'kind': 'mobile.listenerResult',
+        'epoch': 2,
+        'opId': unlisten['opId'] as int,
+      };
+      pipe.frame(stopped);
+      await open(13, '/mobile-control/status', local: true);
+      expect((await jsonResponse(200))['enabled'], false);
+
+      await open(14, '/mobile-control/enable', local: true);
+      final restarted = await pipe.next('mobile.listen');
+      expect(restarted['epoch'], greaterThan(2));
+      pipe.frame(stopped);
+      pipe.frame({
+        'kind': 'mobile.listenerResult',
+        'epoch': restarted['epoch'],
+        'opId': restarted['opId'],
+        'port': port,
+      });
+      expect((await jsonResponse(200))['enabled'], true);
+      await open(
+        15,
+        '/ws',
+        method: 'GET',
+        cookie: sessionCookies.last,
+        connection: 60,
+        epoch: restarted['epoch'] as int,
+      );
+      expect((await pipe.next('resource.head'))['status'], 401);
+      await pipe.next('resource.end');
+    },
+  );
 }
 
 class _Pipe {
@@ -268,4 +477,20 @@ class _ForwardConsumer implements StreamConsumer<List<int>> {
 
   @override
   Future<void> close() => sink.close();
+}
+
+class _TestTunnel extends MobileTunnel {
+  @override
+  Future<void> start(
+    Directory root,
+    int port,
+    MobileTunnelOptions options,
+    void Function(Uri) onAddress,
+    void Function(String) onFailure,
+  ) async {
+    onAddress(Uri.parse('https://mobile.fixture.invalid'));
+  }
+
+  @override
+  Future<void> stop() async {}
 }

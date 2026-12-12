@@ -1,0 +1,40 @@
+{
+  "scenario": "A local desktop enable POST arrives while core shutdown is waiting for the old mobile listener acknowledgement.",
+  "setup": "Real ephemeral loopback HTTP and production MobileGateway control dispatch. A scripted transport holds the old epoch active until its acknowledgement is released. No live fixture ports or user settings were involved.",
+  "before": {
+    "source": "Independent 1C clean-rebuild source before the shutdown gate",
+    "desktopEnableHttpStatus": 200,
+    "listenEpochs": [2, 5],
+    "activeEpochAfterShutdownAndEnable": 5,
+    "settingsChanged": true
+  },
+  "after": {
+    "desktopEnableHttpStatus": 400,
+    "listenEpochs": [2],
+    "activeEpochAfterShutdownAndEnable": null,
+    "oldTunnelStopped": true,
+    "settingsChanged": false,
+    "savedEnabledIntentRestoredOnNextGateway": true
+  },
+  "verified": {
+    "focusedFlutterTestsPassed": 14,
+    "dartAnalyzeIssues": 0,
+    "realRustAndDartSameRootRestart": {
+      "oldProcessesExited": true,
+      "desktopRestored": true,
+      "healthChallengeVerified": true,
+      "priorSessionDenied": 401,
+      "durableDeviceRenewed": true
+    }
+  },
+  "newWorkerSha256": {
+    "production": "94f445e5248b6cbb9a04a28dedb8de484275cb90c52b521e175d0dcb013aedc8",
+    "pairedMobileFixture": "3574f0988ea7abc664b47361fd25e37e4989003db17256d43d9468b918820fa5"
+  },
+  "logs": {
+    "before": "build/1c-clean-rebuild/shutdown-race-before.log",
+    "after": "build/1c-clean-rebuild/shutdown-race-http-after.log",
+    "focusedSuite": "build/1c-clean-rebuild/shutdown-race-after.log",
+    "realRestart": "build/1c-clean-rebuild/shutdown-race-persistence.log"
+  }
+}

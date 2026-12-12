@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'core_pipe_mobile.dart';
 import 'core_pipe_resources.dart';
 import 'headless_core.dart';
 
@@ -30,6 +31,7 @@ Future<ShutdownReport> serveCorePipe(
   );
   try {
     pipe.send({'kind': 'ready'});
+    pipe.startMobile();
     return await core.serveUntilShutdown();
   } finally {
     await subscription.cancel();
@@ -53,8 +55,13 @@ class _CorePipe {
           void Function()? beforeWrite,
         })
       >();
+  late final _mobile = CorePipeMobile(core, send);
+
+  void startMobile() => _mobile.start();
+
   late final _resources = CorePipeResources(
     core,
+    mobile: _mobile,
     send: _sendResource,
     discard: _discardResource,
   );
@@ -114,6 +121,12 @@ class _CorePipe {
         _resources.receive(frame, line);
         return;
       }
+      if (frame is Map &&
+          frame['kind'] is String &&
+          (frame['kind'] as String).startsWith('mobile.')) {
+        _mobile.receive(frame);
+        return;
+      }
       if (frame is! Map || frame['id'] is! int || (frame['id'] as int) <= 0) {
         throw const FormatException('Invalid core pipe connection ID');
       }
@@ -128,10 +141,27 @@ class _CorePipe {
             close(id, 1013, 'Too many clients');
             return;
           }
+          final permit = frame['mobilePermit'];
+          if (permit != null && permit is! String) {
+            throw const FormatException('Invalid mobile WebSocket permit');
+          }
+          final auth = permit == null
+              ? null
+              : _mobile.consume(id, permit as String);
+          if (permit != null && auth == null) {
+            close(id, 4001, 'renew');
+            return;
+          }
           final connection = core.openPipeConnection(
             compact: compact,
+            mobileAuth: auth,
             send: (text) => sendText(id, text),
-            close: (code, reason) => close(id, code, reason),
+            close: (code, reason) => close(
+              id,
+              code,
+              reason,
+              discardPending: code == 4001 || code == 4003,
+            ),
           );
           if (connection == null) {
             close(id, 1001, 'Core stopping');
@@ -328,6 +358,7 @@ class _CorePipe {
   void end() {
     if (ended) return;
     ended = true;
+    _mobile.close();
     _resources.stop();
     while (_resourceQueue.isNotEmpty) {
       _resourceQueue.removeFirst().flushed.complete(false);
@@ -348,9 +379,14 @@ class _CorePipe {
     _resources.stop();
     await writer;
     end();
-    if (error case final failure?) {
-      throw StateError('Core pipe failed: $failure');
+    if (error case FormatException(:final offset)) {
+      throw StateError(
+        offset == null
+            ? 'Invalid core pipe frame'
+            : 'Invalid core pipe frame at character ${offset + 1}',
+      );
     }
+    if (error != null) throw StateError('Core pipe failed to exchange frames');
   }
 }
 

@@ -18,5 +18,5 @@
 
 ## 5. live 与验证清单
 
-- [ ] 5.1 `integration_test/mcp_live_test.dart` 扩展（或新增用例）：真实模型驱动 `mcp_register` 注册真实 MCP 服务器（如本机 filesystem 类），随后真实调用其一个工具；断言前输出实际工具调用（名/完整 input/result），留截图 `test/live_visual/` 供 `read_image` 验收。判据：真模型完成「注册→下轮调用」全链；只断言 ok 不看现场视为不规范。
+- [ ] 5.1 扩展 `integration_test/mcp_live_test.dart` 或新增用例，由 AliasAgent CLI 发送两轮消息，驱动真实模型用 `mcp_register` 注册测试 MCP 服务器并调用其工具。比对实际工具名、输入和结果，从同一数据根的实际 GUI 读回两轮并将截图保存到 `test/live_visual/`。判据为真实模型完成注册后下一轮工具调用。
 - [ ] 5.2 验证清单逐层跑并贴实际输出：`flutter analyze`（改动文件无新增问题）→ `scripts/sync_sidecar_dll.ps1` 后全量 `flutter test`（含 1.x/2.x/3.x/4.2 与 `test/unit/openspec_proposal_test.dart` 守卫）→ live（5.1，`--tags live`，截图 `read_image` 验收）→ `openspec validate` 通过。

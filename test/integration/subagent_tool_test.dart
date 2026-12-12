@@ -26,6 +26,7 @@ import 'package:alias_agent/models/session.dart';
 import 'package:alias_agent/services/agent.dart';
 import 'package:alias_agent/services/agent_factory.dart';
 import 'package:alias_agent/services/agent_registry.dart';
+import 'package:alias_agent/services/agent_runner.dart';
 import 'package:alias_agent/services/compaction/model_summary_provider.dart';
 import 'package:alias_agent/services/message_repository.dart';
 import 'package:alias_agent/services/send_receipt.dart';
@@ -90,6 +91,22 @@ class _RecordingSidecar extends FakeSidecar {
       onThinking: onThinking,
       onDone: onDone,
     );
+  }
+}
+
+class _RecordingSubagentRunner extends SubagentRunner {
+  _RecordingSubagentRunner({required super.factory, required super.sidecar});
+
+  Map<String, dynamic>? lastResult;
+
+  @override
+  Future<Map<String, dynamic>> run({
+    required AgentRunner parent,
+    required Map<String, dynamic> input,
+  }) async {
+    final result = await super.run(parent: parent, input: input);
+    lastResult = result;
+    return result;
   }
 }
 
@@ -206,7 +223,10 @@ void main() {
     MessageRepository? messageRepo,
   }) async {
     late AgentFactory factory;
-    final runner = SubagentRunner(factory: () => factory, sidecar: sidecar);
+    final runner = _RecordingSubagentRunner(
+      factory: () => factory,
+      sidecar: sidecar,
+    );
     factory = AgentFactory(
       templates: registry,
       providerResolver: () => resolver,
@@ -460,11 +480,11 @@ void main() {
   });
 
   test('子 Agent 完成但空回复：父结果是 ok:false + empty_final_response', () async {
-    final (parent, _) = await buildParent();
+    final (parent, factory) = await buildParent();
     queueSpawnToolCall();
     sidecar.queueDone();
-    // 子只有 done、没有任何文本。
-    sidecar.queueDone();
+    // 网关正常结束子轮，但没有任何文本。
+    sidecar.queueDone(stopReason: 'end_turn');
     sidecar.queueChunk('父收到空回复后继续-独特');
     sidecar.queueDone();
 
@@ -476,6 +496,12 @@ void main() {
         '父第二请求=${parentRequests.last.messagesJson}');
 
     expect(result.status, AgentRunStatus.completed);
+    expect(result.finalText, '父收到空回复后继续-独特');
+    expect(parentRequests, hasLength(2));
+    final toolResult =
+        (factory.subagentRunner as _RecordingSubagentRunner).lastResult;
+    expect(toolResult, containsPair('ok', false));
+    expect(toolResult, containsPair('code', 'empty_final_response'));
     expect(parentRequests.last.messagesJson, contains('没有最终文本'),
         reason: '空回复不得作为成功结论交给父模型');
   });

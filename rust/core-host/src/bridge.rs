@@ -55,17 +55,20 @@ struct Client {
     terminal: watch::Sender<Option<Terminal>>,
     bytes: Arc<Semaphore>,
     small_reply_bytes: Arc<Semaphore>,
+    epoch: Option<u64>,
 }
 
 struct Clients {
     accepting: bool,
     next_id: u64,
+    mobile_epoch: Option<u64>,
     by_id: HashMap<u64, Client>,
 }
 
 pub struct Bridge {
     clients: Mutex<Clients>,
     slots: Arc<Semaphore>,
+    mobile_slots: Arc<Semaphore>,
     to_worker: mpsc::Sender<ToWorker>,
     inbound_bytes: Arc<Semaphore>,
     outbound_bytes: Arc<Semaphore>,
@@ -80,9 +83,11 @@ impl Bridge {
             clients: Mutex::new(Clients {
                 accepting: true,
                 next_id: 1,
+                mobile_epoch: None,
                 by_id: HashMap::new(),
             }),
             slots: Arc::new(Semaphore::new(CLIENTS as usize)),
+            mobile_slots: Arc::new(Semaphore::new(CLIENTS as usize)),
             to_worker,
             inbound_bytes: Arc::new(Semaphore::new(PIPE_BYTES)),
             outbound_bytes: Arc::new(Semaphore::new(PIPE_BYTES)),
@@ -100,12 +105,17 @@ impl Bridge {
             )),
             WorkerFrame::Close { id, code, reason } => {
                 if let Some(client) = clients.by_id.remove(&id) {
-                    client
-                        .terminal
-                        .send_replace(Some(Terminal::Drain(CloseFrame {
-                            code,
-                            reason: reason.into(),
-                        })));
+                    let frame = CloseFrame {
+                        code,
+                        reason: reason.into(),
+                    };
+                    client.terminal.send_replace(Some(
+                        if client.epoch.is_some() && matches!(code, 4001 | 4003) {
+                            Terminal::Drop(frame)
+                        } else {
+                            Terminal::Drain(frame)
+                        },
+                    ));
                 }
                 Ok(())
             }
@@ -166,9 +176,47 @@ impl Bridge {
     }
 
     pub async fn drain(&self) -> bool {
-        timeout(DRAIN_TIMEOUT, self.slots.acquire_many(CLIENTS))
-            .await
-            .is_ok()
+        timeout(DRAIN_TIMEOUT, async {
+            let _desktop = self.slots.acquire_many(CLIENTS).await;
+            let _mobile = self.mobile_slots.acquire_many(CLIENTS).await;
+        })
+        .await
+        .is_ok()
+    }
+
+    pub fn set_mobile_epoch(&self, epoch: u64) {
+        self.clients.lock().unwrap().mobile_epoch = Some(epoch);
+    }
+
+    pub fn close_epoch(&self, epoch: u64) {
+        let mut clients = self.clients.lock().unwrap();
+        if clients.mobile_epoch == Some(epoch) {
+            clients.mobile_epoch = None;
+        }
+        for (_, client) in clients
+            .by_id
+            .extract_if(|_, client| client.epoch == Some(epoch))
+        {
+            client
+                .terminal
+                .send_replace(Some(Terminal::Drop(close(4001, "renew"))));
+        }
+    }
+
+    pub fn reserve(&self, mobile: bool) -> Result<(u64, OwnedSemaphorePermit), StatusCode> {
+        let slots = if mobile {
+            &self.mobile_slots
+        } else {
+            &self.slots
+        };
+        let slot = slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let mut clients = self.clients.lock().unwrap();
+        let id = clients.next_id;
+        clients.next_id += 1;
+        Ok((id, slot))
     }
 
     async fn forward(&self, frame: HostFrame) -> io::Result<()> {
@@ -196,16 +244,21 @@ impl Bridge {
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "worker input queue stalled"))?
     }
 
-    async fn serve_socket(&self, mut socket: WebSocket, compact: bool) {
+    pub async fn serve_socket(
+        &self,
+        mut socket: WebSocket,
+        compact: bool,
+        id: u64,
+        mut mobile: Option<MobilePermit>,
+    ) {
         let (tx, mut rx) = mpsc::channel(CLIENT_QUEUE);
         let (terminal, mut closed) = watch::channel(None);
-        let id = {
+        let epoch = mobile.as_ref().map(|permit| permit.epoch);
+        {
             let mut clients = self.clients.lock().unwrap();
-            if !clients.accepting {
+            if !clients.accepting || epoch.is_some() && epoch != clients.mobile_epoch {
                 return;
             }
-            let id = clients.next_id;
-            clients.next_id += 1;
             clients.by_id.insert(
                 id,
                 Client {
@@ -213,12 +266,26 @@ impl Bridge {
                     terminal,
                     bytes: Arc::new(Semaphore::new(CLIENT_BYTES)),
                     small_reply_bytes: Arc::new(Semaphore::new(CLIENT_SMALL_REPLY_BYTES)),
+                    epoch,
                 },
             );
-            id
-        };
+        }
         let mut worker_closed = false;
-        if self.forward(HostFrame::Open { id, compact }).await.is_ok() {
+        let mobile_permit = mobile
+            .as_mut()
+            .map(|permit| std::mem::take(&mut permit.value));
+        if self
+            .forward(HostFrame::Open {
+                id,
+                compact,
+                mobile_permit,
+            })
+            .await
+            .is_ok()
+        {
+            if let Some(permit) = mobile.as_mut() {
+                permit.release = None;
+            }
             loop {
                 let terminal = closed.borrow_and_update().clone();
                 if let Some(Terminal::Drop(frame)) = terminal {
@@ -288,6 +355,24 @@ impl Bridge {
     }
 }
 
+pub struct MobilePermit {
+    pub epoch: u64,
+    pub id: u64,
+    pub value: String,
+    pub release: Option<mpsc::OwnedPermit<HostFrame>>,
+}
+
+impl Drop for MobilePermit {
+    fn drop(&mut self) {
+        if let Some(release) = self.release.take() {
+            release.send(HostFrame::MobileReleasePermit {
+                epoch: self.epoch,
+                conn_id: self.id,
+            });
+        }
+    }
+}
+
 fn close(code: u16, reason: &'static str) -> CloseFrame {
     CloseFrame {
         code,
@@ -312,7 +397,7 @@ pub async fn websocket(
     Query(query): Query<ChatQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let Ok(slot) = bridge.slots.clone().try_acquire_owned() else {
+    let Ok((id, slot)) = bridge.reserve(false) else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             "WebSocket connection limit",
@@ -325,7 +410,7 @@ pub async fn websocket(
         .on_upgrade(move |socket| async move {
             let _slot = slot;
             bridge
-                .serve_socket(socket, query.chat.as_deref() == Some("compact"))
+                .serve_socket(socket, query.chat.as_deref() == Some("compact"), id, None)
                 .await;
         })
 }
@@ -351,6 +436,7 @@ mod tests {
                         terminal,
                         bytes: Arc::new(Semaphore::new(10)),
                         small_reply_bytes: Arc::new(Semaphore::new(1)),
+                        epoch: None,
                     },
                 );
             }
@@ -382,6 +468,7 @@ mod tests {
             terminal,
             bytes: Arc::new(Semaphore::new(5)),
             small_reply_bytes: Arc::new(Semaphore::new(1)),
+            epoch: None,
         };
         assert!(!bridge.enqueue_text(&client, "too large".into()));
         assert!(bridge.enqueue_text(&client, "reply".into()));
@@ -413,6 +500,7 @@ mod tests {
                     terminal,
                     bytes: Arc::new(Semaphore::new(5)),
                     small_reply_bytes: Arc::new(Semaphore::new(2)),
+                    epoch: None,
                 },
             );
             receivers.push((incoming, closed));

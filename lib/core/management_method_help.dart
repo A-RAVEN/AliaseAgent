@@ -19,6 +19,13 @@ const _examples = <String, Map<String, Object>>{
     'resultExample': {'sessions': []},
     'notes': '按更新时间列出顶层会话。',
   },
+  'workspace.show': {
+    'required': ['target'],
+    'paramsExample': {'target': 'mobileAccess'},
+    'resultExample': {'requested': true},
+    'notes': '向同一核心的本机工作区发送导航请求。session 和 group 须传已有的 id。'
+        '返回值只确认请求已发出，不确认存在窗口或已显示。',
+  },
   'session.delete': {
     'required': ['sessionId'],
     'paramsExample': {'sessionId': 'S'},

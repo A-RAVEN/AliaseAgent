@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
 import { DIST, REPO_ROOT, Rpc, log, startRealCore, waitFor, writeTempConfig } from './real_core.mjs';
+import { openProcessObserver } from './rust_listener_process_observer.mjs';
 
 const argv = process.argv.slice(2);
 assert.equal(process.platform, 'win32', 'This check uses the Windows process and listener tables');
@@ -15,6 +16,7 @@ assert.equal(argv.length, 3, 'Usage: node web/e2e/rust_listener_lifecycle.mjs <h
 const [host, dart, kernel] = argv.map((file) => fs.realpathSync.native(file));
 const prefix = 'aliasagent-rust-listener-lifecycle-';
 const hostArgs = ['--worker', dart, `--worker-arg=${kernel}`];
+const processObserver = await openProcessObserver();
 const runOptions = {
   tempPrefix: prefix,
   startupTimeoutMs: 30000,
@@ -23,13 +25,6 @@ const runOptions = {
 const runs = [];
 const maxAttachmentBytes = 32 * 1024 * 1024;
 const maxWebSocketBytes = 48 * 1024 * 1024;
-
-function processInfo(pid) {
-  const raw = execFileSync('powershell.exe', ['-NoProfile', '-Command',
-    `Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' | Select-Object ProcessId,ParentProcessId,ExecutablePath,CreationDate | ConvertTo-Json -Compress`,
-  ], { encoding: 'utf8', windowsHide: true, timeout: 8000 }).trim();
-  return raw ? JSON.parse(raw) : null;
-}
 
 function listeners() {
   const raw = execFileSync('netstat.exe', ['-ano', '-p', 'tcp'],
@@ -40,7 +35,6 @@ function listeners() {
     .map(([, local, , , pid]) => ({ local, pid: Number(pid) }));
 }
 
-const sameProcess = (actual, expected) => actual?.CreationDate === expected.CreationDate;
 const exited = (child) => child.exitCode !== null || child.signalCode !== null;
 
 async function inspect(run) {
@@ -53,8 +47,14 @@ async function inspect(run) {
   }
   assert.equal(ping.launchId, run.launchId);
   assert.ok(Number.isSafeInteger(ping.pid));
-  const worker = processInfo(ping.pid);
+  const [hostProcess, worker] = await Promise.all([
+    processObserver.inspect(run.child.pid), processObserver.trackWorker(ping.pid),
+  ]);
+  assert.ok(hostProcess, 'spawn must identify a running Rust listener');
+  assert.equal(hostProcess.ParentProcessId, process.pid);
+  assert.equal(path.relative(host, hostProcess.ExecutablePath), '');
   assert.ok(worker, 'core.ping must identify a running worker');
+  assert.equal(worker.ProcessId, ping.pid);
   assert.equal(worker.ParentProcessId, run.child.pid);
   assert.equal(path.relative(dart, worker.ExecutablePath), '');
   run.worker = worker;
@@ -135,7 +135,7 @@ async function checkAttachment(rpc) {
 
 async function assertReleased(run) {
   await waitFor(() => exited(run.child), 'Rust host exit');
-  await waitFor(() => !sameProcess(processInfo(run.worker.ProcessId), run.worker), 'Dart worker exit');
+  await waitFor(async () => !await processObserver.workerRunning(run.worker), 'Dart worker exit');
   const local = new URL(run.url).host;
   await waitFor(() => !listeners().some((row) => row.local === local), 'loopback listener released');
 }
@@ -222,6 +222,7 @@ async function checkedExit(label, executable, args, { pipe = false, input, profi
   }
 }
 
+let suiteError;
 try {
   const original = await start();
   await checkClients(original);
@@ -245,8 +246,7 @@ try {
   const interruptedClient = await Rpc.connect(afterHost.wsUrl);
   let interruptedClose;
   interruptedClient.socket.once('close', (code) => { interruptedClose = code; });
-  assert.ok(sameProcess(processInfo(afterHost.worker.ProcessId), afterHost.worker));
-  process.kill(afterHost.worker.ProcessId, 'SIGKILL');
+  assert.ok(await processObserver.terminateWorker(afterHost.worker), 'must terminate the original Dart worker');
   try {
     await assertReleased(afterHost);
     await waitFor(() => interruptedClose !== undefined, 'WebSocket closed after worker exit');
@@ -265,9 +265,11 @@ try {
   }
   await assertReleased(afterWorker);
 
+  const invalidFrameMarker = 'SYNTHETIC_PRIVATE_PIPE_FRAME';
   const invalid = await checkedExit('malformed line to Dart worker', dart, [kernel, '--port', '0'],
-    { pipe: true, input: 'invalid test frame\n' });
-  assert.match(invalid.stderr, /invalid core pipe|FormatException/i);
+    { pipe: true, input: invalidFrameMarker + '\n' });
+  assert.match(invalid.stderr, /invalid core pipe frame/i);
+  assert.ok(!invalid.stderr.includes(invalidFrameMarker), 'worker diagnostics must omit the input frame');
   const malformedWorker = fileURLToPath(new URL('./rust_listener_lifecycle_bad_worker.mjs', import.meta.url));
   const invalidOutput = await checkedExit('malformed line to Rust listener', host,
     ['--worker', process.execPath, `--worker-arg=${malformedWorker}`, '--port', '0'], { empty: true });
@@ -278,18 +280,38 @@ try {
   const rejectedWorker = await checkedExit('non-test Dart worker rejected', dart, [kernel, '--port', '0'],
     { profile: 'dev', pipe: true, empty: true });
   assert.match(rejectedWorker.stderr, /pipe.*test|test.*pipe/i);
-} finally {
-  for (const run of runs.reverse()) {
+} catch (error) {
+  suiteError = error;
+}
+
+const cleanupErrors = [];
+const retainedRoots = new Set();
+for (const run of runs.reverse()) {
+  try {
     try {
       await run.stop({ keepData: true });
     } finally {
-      if (run.worker && sameProcess(processInfo(run.worker.ProcessId), run.worker)) {
-        process.kill(run.worker.ProcessId, 'SIGKILL');
-        await waitFor(() => !sameProcess(processInfo(run.worker.ProcessId), run.worker), 'owned worker cleanup');
+      if (run.worker) {
+        await processObserver.terminateWorker(run.worker);
+        await waitFor(async () => !await processObserver.workerRunning(run.worker), 'owned worker cleanup');
       }
     }
-  }
-  for (const root of new Set(runs.map((run) => run.tempRoot))) {
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    retainedRoots.add(run.tempRoot);
+    cleanupErrors.push(error);
   }
 }
+for (const root of new Set(runs.map((run) => run.tempRoot))) {
+  if (retainedRoots.has(root)) continue;
+  try {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    cleanupErrors.push(error);
+  }
+}
+await processObserver.close().catch((error) => cleanupErrors.push(error));
+if (cleanupErrors.length) {
+  throw new AggregateError(suiteError ? [suiteError, ...cleanupErrors] : cleanupErrors,
+    'Lifecycle checks did not finish cleanly');
+}
+if (suiteError) throw suiteError;

@@ -11,6 +11,7 @@ import 'dart:io';
 import '../runtime_paths.dart';
 
 import '../logging.dart';
+import '../windows_process_tree.dart';
 import 'mcp_transport.dart';
 
 /// 名字里带这些片段的父环境变量不交给第三方工具进程（第三方工具不该默认拿到本机密钥）。
@@ -137,7 +138,7 @@ class StdioMcpTransport extends McpTransport {
     final process = _process;
     if (process != null) {
       // 必须在关 stdin **之前**快照后代：根进程（可能是 cmd.exe → dart.exe 链）
-      // 一旦自己退出，父子链就断了，`taskkill /T` 与 Win32_Process 都再枚举不到
+      // 一旦自己退出，父子链就断了，`taskkill /T` 与 Tool Help API 都再枚举不到
       // 已经变成孤儿的孙进程（spec 明确禁止）。
       final descendants = await _snapshotDescendants(process.pid);
       try {
@@ -260,33 +261,13 @@ class StdioMcpTransport extends McpTransport {
 
   /// 关闭前快照 [rootPid] 的全部后代 pid（广度优先，含孙进程与更深层）。
   ///
-  /// Windows 用 `Get-CimInstance Win32_Process` 一次调用建父子表；POSIX 用
+  /// Windows 用 Tool Help API 获取父子表；POSIX 用
   /// `ps -eo pid=,ppid=`。快照失败不阻塞关闭（只影响"父进程自行退出时清孙进程"这一层
   /// 兜底，运行中父进程仍在时 `taskkill /T` 已覆盖整棵树）。
   Future<List<int>> _snapshotDescendants(int rootPid) async {
     try {
       if (Platform.isWindows) {
-        final script = r'''
-__ROOT__
-$all = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId
-$out = @()
-$frontier = @($root)
-while ($frontier.Count -gt 0) {
-  $next = @()
-  foreach ($p in $frontier) {
-    $children = @($all | Where-Object { $_.ParentProcessId -eq $p })
-    foreach ($c in $children) { $out += [int]$c.ProcessId; $next += [int]$c.ProcessId }
-  }
-  $frontier = $next
-}
-$out -join ","
-'''
-            .replaceFirst('__ROOT__', '\$root = $rootPid');
-        final result = await Process.run(
-          'powershell',
-          <String>['-NoProfile', '-NonInteractive', '-Command', script],
-        ).timeout(const Duration(seconds: 5));
-        return _parsePidList('${result.stdout}');
+        return snapshotWindowsDescendants(rootPid);
       }
       final result = await Process.run('ps', <String>['-eo', 'pid=,ppid='])
           .timeout(const Duration(seconds: 5));
@@ -302,33 +283,14 @@ $out -join ","
   /// 为什么不能照着旧名单直接杀：pid 会被系统复用。快照到清理之间隔了几秒（等
   /// 子进程自行退出），旧 pid 可能已经属于一个无关进程（例如并发跑着的另一个测试
   /// 的夹具进程）。判据：该进程当前的 `ParentProcessId` 仍在我们记录的那棵子树里
-  /// （父进程已死也没关系 —— Win32_Process 里子进程行的 ParentProcessId 保留原值）。
+  /// （父进程已死也没关系 —— Tool Help API 里子进程行的 ParentProcessId 保留原值）。
   /// 复用出来的进程父进程不会是我们的 pid，因此不会被误杀。
   Future<void> _killVerifiedDescendants(int rootPid, List<int> pids) async {
     try {
       if (Platform.isWindows) {
-        final set = <int>[rootPid, ...pids].join(',');
-        final script = r'''
-$set = @(__SET__)
-$live = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId |
-  Where-Object { $set -contains $_.ProcessId }
-foreach ($p in $live) {
-  if ($p.ProcessId -ne __ROOT__ -and $set -contains $p.ParentProcessId) {
-    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
-    Write-Output $p.ProcessId
-  }
-}
-'''
-            .replaceFirst('__SET__', set)
-            .replaceFirst('__ROOT__', '$rootPid');
-        final result = await Process.run(
-          'powershell',
-          <String>['-NoProfile', '-NonInteractive', '-Command', script],
-        ).timeout(const Duration(seconds: 10));
-        final killed = '${result.stdout}'.trim();
+        final killed = killVerifiedWindowsDescendants(rootPid, pids);
         if (killed.isNotEmpty) {
-          debugPrint('[MCP] $serverName 清理残留子进程：'
-              '${killed.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).join(', ')}');
+          debugPrint('[MCP] $serverName 清理残留子进程：${killed.join(', ')}');
         }
         return;
       }
@@ -350,11 +312,6 @@ foreach ($p in $live) {
       debugPrint('[MCP] $serverName 清理残留子进程失败：$e');
     }
   }
-
-  static List<int> _parsePidList(String text) => <int>[
-        for (final part in text.split(','))
-          if (int.tryParse(part.trim()) != null) int.parse(part.trim()),
-      ];
 
   static List<int> _parsePidTree(String psOutput, int rootPid) {
     final childrenOf = <int, List<int>>{};
