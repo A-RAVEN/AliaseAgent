@@ -6,8 +6,7 @@
 //
 // 可配参数（重连四参数 + 贴底阈值）走 Vite 环境变量：默认值在下面导出为常量，
 // 取值范围是"正数"（毫秒/像素），配错不静默 —— 回退默认值并在控制台说明。
-// 用户文档键表见 `Docs/user-guide/web-core-shim.md` 的「完整聊天屏参数」一节，
-// `test/unit/web_chat_docs_test.dart` 把文档行与这些常量绑死。
+// 用户文档键表见 `Docs/user-guide/web-core-shim.md` 的「完整聊天屏参数」一节。
 
 /** 中性 ramp + 单一 sky accent + 语义色（design D2）。组件禁裸 hex。 */
 export const palette = {

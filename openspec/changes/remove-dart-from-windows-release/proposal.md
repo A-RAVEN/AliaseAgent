@@ -1,6 +1,6 @@
 ## Why
 
-Windows 包仍需要 Dart VM、业务内核和由 Dart 编译的 CLI 才能工作。阶段五要在保留原使用方式、数据与配对边界的前提下让 Rust 版本可以独立交付。
+原生候选已能独立运行，源码壳、默认发布、测试和管理示例仍有旧工具链依赖。阶段五要求 Rust 全面接管核心和 CLI，移除当前树里的 Dart 与 Flutter 实现，保留数据兼容、操作和配对边界。
 
 ## What Changes
 
@@ -14,9 +14,16 @@ Windows 包仍需要 Dart VM、业务内核和由 Dart 编译的 CLI 才能工�
 
 ### Modified Capabilities
 
+- `desktop-build` 规定无旧 SDK 开发构建和独立 DLL 校验。
+- `core-health-monitoring` 用原生转储替代虚拟机诊断。
+- `rust-core-transport` 与 `web-core-shim` 统一原生进程身份、数据锁和工具初始化。
+- `desktop-shell` 源码与发布启动只解析原生核心，移除旧运行时、旧桌面 runner 和图标副本。
+
 - `windows-release-directory` 规定脱离 Dart 的发布目录与运行检查。
 - `core-migration-compatibility` 规定原生业务、CLI 的接口与数据兼容验收。
 
 ## Impact
 
 涉及 Rust、Windows 桌面壳、CLI、SQLite、发布脚本和文档。继续使用原有 Web、Android 客户端和原生 sidecar。
+
+本次修订同时涵盖源码开发、脚本、测试夹具、工程和文档的退役。历史包和 Git 修订保留回退依据，不维护双实现。正式发布、覆盖用户安装目录和切换公网隧道不在本次操作内。

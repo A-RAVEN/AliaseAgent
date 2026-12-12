@@ -1,7 +1,6 @@
 // 占用环的纯几何（change `web-management-ui` 任务 2.3 / design D13）。
 //
-// 与 Dart 侧 `lib/models/context_breakdown.dart` 的 `ringSegments` **同一套口径**
-// （那正是 spec 要求的"复用 ringSegments"）：
+// 按 `ringSegments` 口径绘制：
 //   - 三段顺序固定：二级摘要 → 一级摘要 → 原文；
 //   - sweep = tokens / windowTokens × 2π；
 //   - 整圈钳制：按顺序累加到整圈为止，超出部分**不画**；`tokens` 保留原值。
@@ -42,7 +41,7 @@ export function ringSegments(breakdown: RingBreakdown): RingSegment[] {
 /**
  * 一段扇形（pie slice）的 SVG path。
  *
- * 起始角在 12 点方向（`-π/2`），顺时针为正向 —— 与 Flutter 侧画环的起点/方向一致。
+ * 起始角在 12 点方向（`-π/2`），顺时针为正向。
  * 零弧度返回空串（调用方据此不画）。
  */
 export function arcPath(options: {

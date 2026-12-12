@@ -46,8 +46,7 @@ function commandResultText(tool: ToolCardModel): string {
  *
  * 旧记录 / 外部 `command` 没有结构化字段，只能看正文里的标记；没有标记时按
  * `status` 判定（`error` = 失败，`done` = 调度完成、退出码按 0 呈现）。
- * 结果里的标记由 `lib/services/tool_result_text.dart` 的 `composeCommandResultText`
- * 写出，两处文案必须保持一致（Web 侧有测试钉住）。
+ * 结果里的标记由 核心写出，两处文案必须保持一致（Web 侧有测试钉住）。
  */
 export function commandStatus(tool: ToolCardModel): CommandStatus {
   // 执行中优先：迟到的结果正文（或正文里恰好出现标记文本）不能把还在跑的卡
@@ -133,7 +132,7 @@ export function effectiveToolStatus(tool: ToolCardModel): ToolStatus {
   return tool.status === 'error' ? 'error' : 'done';
 }
 
-/** `composeCommandResultText` 写在结果正文里的 spill 引用行（与 Dart 侧同一文案）。 */
+/** 核心写在结果正文里的 spill 引用行。 */
 const kSpillRefsPrefix = '[spill refs:';
 const kSpillRefsSuffix =
   ' — read any byte range back with read_spill(ref, offset, limit)]';

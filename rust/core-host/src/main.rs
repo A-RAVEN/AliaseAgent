@@ -5,13 +5,14 @@ mod compaction_execution;
 mod compaction_identity;
 mod compaction_plan;
 mod execution;
-mod group_execution;
 mod gateway;
+mod group_execution;
 mod listener;
 mod mobile;
 mod native;
 mod pipe;
 mod resources;
+mod sidecar_path;
 mod static_files;
 mod wire_limits;
 
@@ -127,9 +128,14 @@ async fn run(options: Options) -> io::Result<i32> {
         })?;
     let address = listener.local_addr()?;
     eprintln!("[rust-core] loopback bound at {address}; starting worker");
-    let mut execution_context = execution::Context::from_environment();
+    let mut execution_context = execution::Context::from_environment()?;
+    let dev_standalone = options.profile == "dev" && !options.wait_for_shell;
     let mut child = Command::new(options.worker)
         .args(options.args)
+        .env(
+            "ALIASAGENT_STANDALONE_DEV",
+            if dev_standalone { "1" } else { "0" },
+        )
         .env("ALIASAGENT_PIPE_WORKER", "1")
         .env("ALIASAGENT_PIPE_PORT", address.port().to_string())
         .env(

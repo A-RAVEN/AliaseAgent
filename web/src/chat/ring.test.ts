@@ -1,6 +1,6 @@
 // 占用环的纯几何（change `web-management-ui` 任务 2.3 / design D13）。
 //
-// 复用 Dart 侧 `ContextBreakdown.ringSegments` 的同一套口径：
+// `ringSegments` 口径：
 //   - 三段顺序固定：二级摘要 → 一级摘要 → 原文；
 //   - 每段 sweep = tokens / window * 2π；
 //   - **整圈钳制**：按顺序累加，到整圈为止；超出部分不画，但 tokens 数字保留原值
@@ -37,7 +37,7 @@ describe('ringSegments', () => {
     expect(used).toBeCloseTo(kFullTurn, 10);
     expect(used).toBeLessThanOrEqual(kFullTurn + 1e-9);
     expect(segments.map((segment) => segment.tokens)).toEqual([80, 80, 80]);
-    // 与 Dart `ringSegments` 逐条一致：第一段 80/100 仍在整圈内（不截），第二段被截到
+    // 第一段 80/100 仍在整圈内（不截），第二段被截到
     // 剩余弧度，第三段为 0。
     expect(segments[0].sweepRadians).toBeCloseTo((80 / 100) * kFullTurn, 10);
     expect(segments[1].sweepRadians).toBeCloseTo(kFullTurn - (80 / 100) * kFullTurn, 10);

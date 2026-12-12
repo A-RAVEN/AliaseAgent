@@ -79,7 +79,7 @@ if (releaseArg === '--checkpoint') {
 }
 assert(releaseArg && workerArg && new Set(modes).size === modes.length &&
   modes.every(mode => ['--preflight', '--stage2', '--stage3', '--stage4', '--stage5', '--android-diagnostics', '--network-ready'].includes(mode)
-    || mode === '--with-single' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)),
+    || mode === '--with-single' || mode === '--adb-readback' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)),
   'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <fixture-worker> [--stage2 | --stage3 | --stage4 | --stage5] [--preflight] [--android-diagnostics] [--network-ready]');
 const requireNetwork = modes.includes('--network-ready');
 const stage5 = modes.includes('--stage5');
@@ -92,6 +92,8 @@ const stage3 = modes.includes('--stage3');
 assert(modes.filter(mode => mode.startsWith('--stage')).length <= 1, 'Select one acceptance stage');
 const stage2 = modes.includes('--stage2') || stage3 || stage4 || stage5;
 const diagnosticsOnly = modes.includes('--android-diagnostics');
+const adbReadback = modes.includes('--adb-readback');
+assert(!adbReadback || (stage2 && requireNetwork && !diagnosticsOnly && !resumeFold && !combineSingle));
 assert(!diagnosticsOnly || stage2, 'Android diagnostics require --stage2');
 const fixture = path.join(repo, 'build', 'cli-gui-proof-b7566878');
 const avdRoot = path.join(repo, 'build', 'mobile-transport-avd-546fa393');
@@ -112,15 +114,15 @@ const launchId = randomUUID();
 const config = path.join(root, 'config.json');
 const portMarker = path.join(root, 'mobile-fixture-port');
 const samePath = (left, right) => path.normalize(left).toLowerCase() === path.normalize(right).toLowerCase();
+const release = fs.realpathSync(releaseArg);
 const ownedEnv = {
+  ALIASAGENT_PROGRAM_ROOT: release,
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/key|token|secret|credential|password|codex_home|^git_config_|^aliasagent_/i.test(key))),
   ALIASAGENT_PROFILE: 'test', ALIASAGENT_DATA_ROOT: root, ALIASAGENT_LAUNCH_ID: launchId,
   ANDROID_AVD_HOME: avdRoot,
 };
 
-const release = fs.realpathSync(releaseArg);
-if (stage2) ownedEnv.ALIASAGENT_PROGRAM_ROOT = release;
 const manifest = JSON.parse(fs.readFileSync(path.join(release, 'release-manifest.json'), 'utf8'));
 const sha = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 function releaseFile(key, expected) {
@@ -134,26 +136,23 @@ function releaseFile(key, expected) {
 assert.equal(manifest.transport, 'rust');
 const hostFile = releaseFile('host', 'core/aliasagent-core.exe');
 const worker = fs.realpathSync(workerArg);
-assert(worker.startsWith(path.join(repo, 'build') + path.sep) && worker.endsWith(stage5 ? '.exe' : '.dill') &&
-  !samePath(worker, path.join(release, stage5 ? manifest.worker : manifest.core)) && !samePath(worker, hostFile) &&
+assert(worker.startsWith(path.join(repo, 'build') + path.sep) && worker.endsWith('.exe') &&
+  !samePath(worker, path.join(release, manifest.worker)) && !samePath(worker, hostFile) &&
   !worker.toLowerCase().startsWith(release.toLowerCase() + path.sep),
   'Use a separately compiled test-only worker under build');
-const vmFile = stage5 ? worker : releaseFile('runtime', 'core/dartvm.exe');
-if (stage5) {
-  assert.equal(manifest.nativeRust, true);
-  releaseFile('worker', 'core/aliasagent-worker.exe');
-}
+assert.equal(manifest.nativeRust, true);
+releaseFile('worker', 'core/aliasagent-worker.exe');
 const cli = releaseFile('cli', 'aliasagent.exe');
-const webRoot = stage2 ? path.join(release, 'web', 'dist') : path.join(fixture, 'workspace-web');
-if (stage2) {
+const webRoot = path.join(release, 'web', 'dist');
+{
   const index = path.join(webRoot, 'index.html');
   assert(samePath(fs.realpathSync(index), index) && manifest.files.some(item =>
     item.path === 'web/dist/index.html' && item.sha256.toLowerCase() === sha(index)),
-    'Stage 2 fixture requires the candidate packaged Web root');
+    'Android fixture requires the candidate packaged Web root');
 }
 const avdData = path.join(avdRoot, avd + '.avd');
 const avdIni = path.join(avdRoot, avd + '.ini');
-for (const file of [emulator, adb, config, avdData, avdIni, path.join(fixture, 'workspace-web/index.html'),
+for (const file of [emulator, adb, config, avdData, avdIni, path.join(webRoot, 'index.html'),
   dnsScript, proxyScript, path.join(root, 'aliasagent.db'),
   path.join(root, 'mobile-access')]) {
   assert(samePath(fs.realpathSync(file), file), 'A required fixture path was redirected');
@@ -740,9 +739,7 @@ try {
   });
   checkpoint = 'restore-trusted-endpoint';
   started = Date.now();
-  const workerArgs = stage5 ? ['--worker-arg=--native-worker']
-    : [...(stage2 ? ['--worker-arg=--no-dds'] : []), '--worker-arg=' + worker];
-  host = spawnOwned(hostFile, ['--worker', vmFile, ...workerArgs,
+  host = spawnOwned(hostFile, ['--worker', worker, '--worker-arg=--native-worker',
     '--profile', 'test', '--config', config, '--lock', path.join(root, 'core.lock'),
     '--port', String(corePort), '--web-root', webRoot],
   {stdio: ['ignore', 'ignore', 'pipe']});
@@ -763,7 +760,7 @@ try {
         readiness.coreIdentityMatched = true;
         const row = await processRow(ping.pid);
         assert(row.ParentProcessId === host.pid && typeof row.CreationDate === 'string' &&
-          samePath(row.ExecutablePath, vmFile));
+          samePath(row.ExecutablePath, worker));
         workerIdentity = { ...row, pid: ping.pid };
         readiness.processOwnerMatched = true;
       }
@@ -850,7 +847,7 @@ try {
   const saveTransport = () => {
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(output, 'transport.json'), JSON.stringify({
-      hostSha256: sha(hostFile), ...(stage5 ? { stage5, cliSha256: sha(cli) } : { vmSha256: sha(vmFile) }),
+      hostSha256: sha(hostFile), stage5, cliSha256: sha(cli),
       fixtureWorkerSha256: sha(worker), releaseVersion: manifest.version,
       existingAuthorizationUpgraded: true, tls: 'original fixture CA and exact SAN', tlsCheck,
       fixtureWorker: true, stage2, relayStats, androidState,
@@ -859,7 +856,13 @@ try {
   };
   if (stage2) {
     saveTransport();
-    if (stage5 && !diagnosticsOnly) {
+    if (adbReadback) {
+      checkpoint = 'paired-history-readback';
+      const { readback } = await import('./android_history_readback.mjs');
+      await readback({ cli, config, corePort, root, output, ownedEnv, adbCommand, captureForeground,
+        foregroundState, inspectAndroidWindow, captureGate, manifest: sha(path.join(release,'release-manifest.json')),
+        checkPriorGroup: !stage5, processes: { host: host.pid, worker: workerIdentity.pid, emulator: android.pid } });
+    } else if (stage5 && !diagnosticsOnly) {
       checkpoint = 'stage5-paired-cli';
       await import('./stage5_paired.mjs').then(m => m.paired({ cli, release, root, corePort, output, ownedEnv, resumeFold }));
       checkpoint = 'stage5-android-session-list';
@@ -943,6 +946,13 @@ try {
         await until(async () => !await connected(consolePort), 20000, 'Owned 5558 did not exit');
         if (process) await until(async () =>
           (await processRow(consolePid))?.CreationDate !== process.CreationDate, 20000, 'Owned emulator still running');
+        // QEMU can leave short-lived emulator.exe helpers behind the console.
+        // Wait for this SDK image to drain without signalling other processes.
+        await until(async () => {
+          const paths = await check(ps, ['-NoProfile', '-NonInteractive', '-Command',
+            `(Get-CimInstance Win32_Process -Filter "Name='emulator.exe'").ExecutablePath`]);
+          return !paths.split(/\r?\n/).some(file => file && samePath(file, emulator));
+        }, 45000, 'Emulator helpers still active');
         androidState.emulator.exited = true;
       } else if (running(android)) android.kill();
     } catch { failures.push('Verify only the just-started Android fixture has exited'); }
@@ -969,7 +979,7 @@ try {
     try {
       const row = await processRow(workerIdentity.pid);
       if (row?.CreationDate === workerIdentity.CreationDate && row.ParentProcessId === host.pid &&
-          samePath(row.ExecutablePath, vmFile)) {
+          samePath(row.ExecutablePath, worker)) {
         failures.push('The owned worker survived host exit and required cleanup');
         process.kill(workerIdentity.pid);
         await until(async () => (await processRow(workerIdentity.pid))?.CreationDate !== workerIdentity.CreationDate,

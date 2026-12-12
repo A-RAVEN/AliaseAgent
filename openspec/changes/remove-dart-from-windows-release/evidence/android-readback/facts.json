@@ -1,0 +1,92 @@
+{
+  "desktop": {
+    "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+    "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3",
+    "port": 58601,
+    "singleId": "f5f3f794-dfce-4b5f-b952-a42db348e851",
+    "singleSendId": "d0fea057-1838-48cd-8022-22b4c0d10b7d",
+    "singleImageSha256": "01B65F12A4710483FD872FB6A7B47891E84BC1B09B0927DB2CB8FF0B70042EF8",
+    "dataRoot": "aliasagent-advanced-preview-n6Bk4l/data",
+    "windowPid": 29892,
+    "hostPid": 72864,
+    "workerPid": 35576,
+    "manifestSha256": "47a6f929ce912b3490e0146c015d95e37efe97ebec2a611e0701e00f74403b83",
+    "imageSha256": "4016E42985ACD28D84DE3A948E271D4510181D0A18F551B21AD578C25719E924"
+  },
+  "android": {
+    "at": "2026-12-12T12:11:29.463Z",
+    "manifest": "47a6f929ce912b3490e0146c015d95e37efe97ebec2a611e0701e00f74403b83",
+    "processes": {
+      "host": 38732,
+      "worker": 76688,
+      "emulator": 89128
+    },
+    "apkPid": 1826,
+    "root": "aliasagent-advanced-preview-n6Bk4l/data"
+  },
+  "version": "1.6.0-rc.5",
+  "hostSha256": "a708987a35c7a25dbb72a4ef53c739559554096e41df9d9345edd5a3ae21ebe4",
+  "cliSha256": "19a4eee205515b7782828d506b541b87e288fb80a0c81602cfe076a09ec2690d",
+  "fixtureWorkerSha256": "9c8afdf3a1c417f7bdba593065d03d00a45cf2cb1b8ca5b66c3a4fb807539303",
+  "apk": "1.0.0",
+  "serial": "emulator-5558",
+  "foreground": {
+    "apkPid": 1826,
+    "elapsedMs": 590251,
+    "bootAnimation": "stopped",
+    "userUnlocked": "unlocked",
+    "windowFocus": "acceptance-apk",
+    "focusConflict": false,
+    "drawSource": "window-windows",
+    "mainWindows": 1,
+    "focusedMain": true,
+    "window": {
+      "ownerPid": "matched",
+      "draw": "HAS_DRAWN",
+      "surface": "visible",
+      "hasSurface": "true",
+      "shown": "true",
+      "onScreen": "true",
+      "view": "0x0",
+      "destroying": "unknown"
+    },
+    "startingVisible": false,
+    "activityFrame": "activity-window-drawn",
+    "apkProcess": "running",
+    "graphics": {
+      "state": "read",
+      "frames": 77
+    }
+  },
+  "webSocket": {
+    "sinceLaunchMs": 3363,
+    "connectId": 5,
+    "route": "ws",
+    "apk": true,
+    "truncated": false,
+    "status": "101"
+  },
+  "emulator": {
+    "launcher": 89128,
+    "consolePid": 76404,
+    "parent": 89128,
+    "exited": true
+  },
+  "cleanup": true,
+  "sha256": {
+    "single.png": "1d6b6393ada03bf7f73726ec46fe675b28baaf63bea40dc68fc01614dd137870",
+    "single-image.png": "57d796cf515b8de2c97390f8ee280bfdea4394d52665f69cd6795c3fa1dcd051",
+    "group-panel.png": "05c6e22b0aad2f2139593779fba85fcec06e849f45a7655ad0e0cad38226e5b2",
+    "group.png": "9500d9054d74fd5c4fbd88d6e331c8e62ccf796a565890831d127640f7592256",
+    "owner.png": "becd6e03d6456de863819b368ba44e61319b4a0028a79f96544ccc51f80af115",
+    "member.png": "a3085dcbe463c750bd4e157a1e5583bdcd49d8e7fbc34a7443f27bf4888d7d21",
+    "browser-group.png": "94c5741c3348e3a9518f7c421e32874feb67dd231ff361dcc90a03615877835c",
+    "group-tools.png": "6d01a4948242e0f1e7e6de8b036fee63f14883a5c562af75276fbc1e03b6956a",
+    "browser-members.png": "27be31c82a17838b670031f319d616c6c9b4ea605360583f0d3afb38175c8298",
+    "browser-member.png": "39c080ff625c5257dacc421690fe2c4097c3f57f99289274d4967b42b3e83f86",
+    "browser-result.png": "4e73d7368f8c98e208f36dd0eb84c7ae787a5412f7a66ff80a0fed16ad3a4646",
+    "desktop-group.png": "4016E42985ACD28D84DE3A948E271D4510181D0A18F551B21AD578C25719E924",
+    "desktop-single.png": "01B65F12A4710483FD872FB6A7B47891E84BC1B09B0927DB2CB8FF0B70042EF8",
+    "browser.jpg": "b763a3eef2814038a57b7c80c3bf9202d47d7e87f3ab6cb8b92fc13a27193f1a"
+  }
+}

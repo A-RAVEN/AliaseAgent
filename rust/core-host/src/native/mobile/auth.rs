@@ -154,6 +154,38 @@ impl Credentials {
 mod tests {
     use super::*;
     #[test]
+    fn expired_session_denies_pending_grants_but_only_its_device_needs_renewal() {
+        let dir = env::temp_dir().join(new_id());
+        let path = dir.join("devices.json");
+        let mut auth = Credentials {
+            devices: json!({}),
+            ..Default::default()
+        };
+        auth.bind(Some("https://test.invalid".to_owned()));
+        let register = |a: &mut Credentials| {
+            let qr = a.open().unwrap();
+            let code = qr["url"].as_str().unwrap().split_once('#').unwrap().1;
+            let (token, device) = a.exchange(&path, code, "Android").unwrap();
+            (digest(token), device.unwrap())
+        };
+        let (first, device) = register(&mut auth);
+        let (second, _) = register(&mut auth);
+        let grant = auth.permit(1, &first).unwrap();
+        let id = auth.authorize(&first).unwrap().to_owned();
+        auth.sessions.get_mut(&first).unwrap().1 = now_ms() - 1;
+        assert!(auth.consume(1, &grant).is_none());
+        assert!(auth.authorize(&first).is_none());
+        assert!(auth.authorize(&second).is_some());
+        let renewed = digest(auth.renew(&path, &device).unwrap().0);
+        assert_eq!(auth.authorize(&renewed), Some(id.as_str()));
+        auth.devices[&id]["expires"] = json!(now_ms() - 1);
+        assert!(auth.renew(&path, &device).is_none());
+        assert!(auth.authorize(&renewed).is_none());
+        assert!(auth.authorize(&second).is_some());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
     fn device_survives_restart_but_grants_do_not() {
         let dir = env::temp_dir().join(new_id());
         let path = dir.join("devices.json");

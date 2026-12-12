@@ -28,13 +28,12 @@ function artifact(key, expected) {
 }
 assert.equal(manifest.transport, 'rust');
 const host = artifact('host', 'core/aliasagent-core.exe');
-const vm = artifact('runtime', 'core/dartvm.exe');
-const kernel = artifact('core', 'core/alias_agent_core.dill');
+const worker = artifact('worker', 'core/aliasagent-worker.exe');
 const cli = artifact('cli', 'aliasagent.exe');
 artifact(null, 'web/dist/index.html');
 const sidecar = artifact(null, 'native/sidecar.dll');
 const build = { manifestSha256: digest(manifestPath), hostSha256: digest(host),
-  workerSha256: digest(kernel), cliSha256: digest(cli), sidecarSha256: digest(sidecar) };
+  workerSha256: digest(worker), cliSha256: digest(cli), sidecarSha256: digest(sidecar) };
 const { call: cliCall } = gatewayAcceptance(cli, programRoot);
 if (option === '--preflight') {
   console.log(JSON.stringify({ stage3GroupOverlapPreflight: true, version: manifest.version, ...build }));
@@ -238,13 +237,12 @@ async function start(providerPort, restartRoot) {
     tempPrefix: prefix, retainOnFailure: true, restartRoot,
     providerBaseUrl: 'http://127.0.0.1:' + providerPort,
     coreCommand: {
-      executable: host, args: ['--worker', vm, '--worker-arg=--no-dds', '--worker-arg=' + kernel],
+      executable: host, args: ['--worker', worker, '--worker-arg=--native-worker'],
       programRoot, webRoot: path.join(programRoot, 'web', 'dist'), port: await reservePort(),
     },
     prepareConfig(configFile) {
       const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
       config.agent_types.general.tools = ['read_file'];
-      config.core.health = {vm_service: false};
       fs.writeFileSync(configFile, JSON.stringify(config));
     },
   });

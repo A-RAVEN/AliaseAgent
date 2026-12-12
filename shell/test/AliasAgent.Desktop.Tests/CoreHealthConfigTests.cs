@@ -9,8 +9,8 @@ namespace AliasAgent.Desktop.Tests;
 /// 任务 1.2：壳侧也要读**同一份** `core.health.*` / `core.debug_hooks`。
 ///
 /// 为什么壳侧必须自己解析：假死判定的三个输入（ping 间隔 / 超时 / 连续失败次数）与
-/// 恢复限频（cooldown、auto_restart）、证据阶梯开关（vm_service）全在壳进程里用；
-/// 键名或范围与 Dart 侧不一致时，两侧会算出不同的判定时机。
+/// 恢复限频（cooldown、auto_restart）全在壳进程里用；
+/// 键名或范围与 核心不一致时，两侧会算出不同的判定时机。
 ///
 /// 覆盖哪几件事（每件坏了都会红）：
 ///   (a) 缺省值与 spec 表一致；
@@ -38,7 +38,7 @@ public class CoreHealthConfigTests
                           $"failures={config.PingFailures} heartbeat={config.HeartbeatIntervalMs}ms " +
                           $"stall={config.ModelStallMs}ms keep={config.IncidentKeep} " +
                           $"autoRestart={config.AutoRestart} cooldown={config.AutoRestartCooldownMs} " +
-                          $"vmService={config.VmService} debugHooks={config.DebugHooks}");
+                          $"debugHooks={config.DebugHooks}");
         _output.WriteLine($"[1.2] 回落日志({captured.Count})：[{string.Join(" | ", captured)}]");
         logs = captured;
         return config;
@@ -49,8 +49,7 @@ public class CoreHealthConfigTests
     {
         var d = CoreHealthConfig.Defaults;
         _output.WriteLine($"[1.2] 缺省：{d.PingIntervalMs}/{d.PingTimeoutMs}/{d.PingFailures}/" +
-                          $"{d.HeartbeatIntervalMs}/{d.ModelStallMs}/{d.IncidentKeep}/" +
-                          $"{d.AutoRestart}/{d.AutoRestartCooldownMs}/{d.VmService}/{d.DebugHooks}");
+                          $"{d.HeartbeatIntervalMs}/{d.ModelStallMs}/{d.IncidentKeep}/{d.AutoRestart}/{d.AutoRestartCooldownMs}");
         Assert.Equal(5000, d.PingIntervalMs);
         Assert.Equal(3000, d.PingTimeoutMs);
         Assert.Equal(3, d.PingFailures);
@@ -59,7 +58,6 @@ public class CoreHealthConfigTests
         Assert.Equal(20, d.IncidentKeep);
         Assert.True(d.AutoRestart);
         Assert.Equal(600000, d.AutoRestartCooldownMs);
-        Assert.True(d.VmService);
         Assert.False(d.DebugHooks);
         Assert.Equal(TimeSpan.FromMilliseconds(15000), d.HeartbeatStaleAfter);
     }
@@ -67,9 +65,6 @@ public class CoreHealthConfigTests
     [Fact]
     public void AbsentBlockMeansDefaultsWithoutNoise()
     {
-        // 这里的 16799 只是「一个已经配了端口」的占位；刻意不用产品的默认端口，
-        // 因为 `test/unit/desktop_shell_docs_test.dart` 会扫描 shell/**/*.cs，那个数字
-        // 只允许出现在 DesktopOptions.DefaultCorePort 的声明里。
         var config = ParseCore("""{"port": 16799}""", out var logs);
         Assert.Equal(CoreHealthConfig.DefaultPingFailures, config.PingFailures);
         Assert.Empty(logs);
@@ -89,8 +84,7 @@ public class CoreHealthConfigTests
                 "model_stall_ms": 30000,
                 "incident_keep": 7,
                 "auto_restart": false,
-                "auto_restart_cooldown_ms": 120000,
-                "vm_service": false
+                "auto_restart_cooldown_ms": 120000
               },
               "debug_hooks": true
             }
@@ -104,7 +98,6 @@ public class CoreHealthConfigTests
         Assert.Equal(7, config.IncidentKeep);
         Assert.False(config.AutoRestart);
         Assert.Equal(120000, config.AutoRestartCooldownMs);
-        Assert.False(config.VmService);
         Assert.True(config.DebugHooks);
         Assert.Empty(logs);
         Assert.Equal(TimeSpan.FromMilliseconds(6000), config.HeartbeatStaleAfter);
@@ -123,8 +116,7 @@ public class CoreHealthConfigTests
                 "model_stall_ms": 600001,
                 "incident_keep": 0,
                 "auto_restart": "yes",
-                "auto_restart_cooldown_ms": 59999,
-                "vm_service": 1
+                "auto_restart_cooldown_ms": 59999
               }
             }
             """, out var logs);
@@ -137,21 +129,19 @@ public class CoreHealthConfigTests
         Assert.Equal(CoreHealthConfig.DefaultIncidentKeep, config.IncidentKeep);
         Assert.True(config.AutoRestart);
         Assert.Equal(CoreHealthConfig.DefaultAutoRestartCooldownMs, config.AutoRestartCooldownMs);
-        Assert.True(config.VmService);
 
         var joined = string.Join("\n", logs);
         foreach (var key in new[]
                  {
                      "ping_interval_ms", "ping_timeout_ms", "ping_failures", "heartbeat_interval_ms",
                      "model_stall_ms", "incident_keep", "auto_restart", "auto_restart_cooldown_ms",
-                     "vm_service",
                  })
         {
             _output.WriteLine($"[1.2] 日志点名 {key}：{joined.Contains(key, StringComparison.Ordinal)}");
             Assert.Contains(key, joined, StringComparison.Ordinal);
         }
 
-        Assert.Equal(9, logs.Count);
+        Assert.Equal(8, logs.Count);
     }
 
     [Fact]
@@ -184,8 +174,8 @@ public class CoreHealthConfigTests
                               $"heartbeat={fromGood.HeartbeatIntervalMs} 日志=[{string.Join(" | ", logs)}]");
             Assert.Equal(4, fromGood.PingFailures);
             Assert.Equal(1500, fromGood.HeartbeatIntervalMs);
-            // 九个键里给了两个 ⇒ 其余七个各喊一次回落。
-            Assert.Equal(7, logs.Count);
+            // 八个键里给了两个 ⇒ 其余六个各喊一次回落。
+            Assert.Equal(6, logs.Count);
         }
         finally
         {

@@ -1,0 +1,42 @@
+{
+  "before": [
+    "2026-12-12 20:21:33.701 [shell] 核心进程已退出（pid=72864，exit=0）",
+    "2026-12-12 20:21:33.726 [shell] 窗口已切到错误页：核心已退出",
+    "2026-12-12 20:47:33.389 [core:err] [AliasAgent] 收到 core.shutdown：先回包，响应刷出后停机",
+    "2026-12-12 20:47:33.448 [shell] 核心进程已退出（pid=74480，exit=0）",
+    "2026-12-12 20:47:33.460 [shell] 窗口已切到错误页：核心已退出",
+    "2026-12-12 20:43:54.851 [core:err] [AliasAgent] 收到 core.shutdown：先回包，响应刷出后停机",
+    "2026-12-12 20:43:54.928 [shell] 核心进程已退出（pid=26752，exit=0）",
+    "2026-12-12 20:43:54.948 [shell] 窗口已切到错误页：核心已退出"
+  ],
+  "after": [
+    "2026-12-12 20:55:54.341 [shell] 启动完成：窗口已显示",
+    "2026-12-12 20:55:59.311 [shell] 启动方请求验收窗口礼停",
+    "2026-12-12 20:55:59.312 [shell] 状态迁移：WindowShown --ExitRequested--> Stopping",
+    "2026-12-12 20:55:59.312 [shell] 托盘菜单已刷新：Stopping ⇒ [退出]",
+    "2026-12-12 20:55:59.314 [shell] 用户要求退出：先礼停核心",
+    "2026-12-12 20:55:59.321 [shell] core.shutdown 响应：{\"id\":2,\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true}}（ok=True）",
+    "2026-12-12 20:55:59.321 [core:err] [rust-worker] output drained",
+    "2026-12-12 20:55:59.321 [shell] 礼停请求已发出（accepted=True，上限=5000ms）",
+    "2026-12-12 20:55:59.343 [shell] 核心进程已退出（pid=19052，exit=0）",
+    "2026-12-12 20:55:59.345 [shell] 核心已礼停退出（pid=19052，exit=0）",
+    "2026-12-12 20:55:59.347 [shell] Job 进程树已退出（检查耗时 0ms）",
+    "2026-12-12 20:55:59.347 [shell] 停机报告：GracefulRequested=True Exited=True KilledTree=False ExtremeFallback=False Pid= ExitCode=0",
+    "2026-12-12 20:55:59.415 [shell] 壳退出（exit=0）"
+  ],
+  "qaCopy": {
+    "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+    "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3",
+    "port": 55240,
+    "singleId": null,
+    "singleSendId": null,
+    "singleImageSha256": null,
+    "dataRoot": "aliasagent-advanced-preview-n6Bk4l/data",
+    "windowPid": 25012,
+    "hostPid": 19052,
+    "workerPid": 13964,
+    "manifestSha256": "FB9F67AF4C3196EFC94E4DB5DB2442C4334D9194F6580FF1BBFE6261B52B2D24",
+    "imageSha256": "DCA6E988ECFDDAC3BAE1AE069D72B6EB3987C560D0A3D0BD955C7247C2C4E7BC"
+  },
+  "replacementDll": "3047E0C195C90BB24934151104F7F258DA8E2EDF515D27C83F5660D088420313"
+}

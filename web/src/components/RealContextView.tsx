@@ -2,8 +2,7 @@ import { copyText } from '../clipboard';
 // 真实上下文视图（change `web-management-ui` 任务 2.3 / design D13）。
 //
 // 显示这一步**实际发给模型**的原始 JSON（system / messages / tools），可滚可复制。
-// 数据来自 `context.snapshot` 事件 —— 核心用 `ContextSnapshot.toRawJson()` 展开这三个
-// 键（`lib/core/event_serialization.dart`），所以这里**不重新拼装**、不裁剪。
+// 数据来自 `context.snapshot` 事件 —— 核心已展开这三个键，所以这里**不重新拼装**、不裁剪。
 import { useContext, useState } from 'react';
 import { GeneratedImageClient } from './GeneratedImage';
 

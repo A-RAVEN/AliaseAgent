@@ -33,16 +33,13 @@ public sealed class FiEvidence
 /// <summary>
 /// 故障注入矩阵的**诱导器**（change `core-health-watchdog` 任务 11.1–11.6）。
 ///
-/// 每一类失效一个方法，返回该类的证据读数；11.1–11.5 各自只跑自己那类（失败可归因到类，
-/// 互不掩盖），11.6 把五类全跑一遍做汇总断言（**不依赖其它用例的执行顺序** —— 汇总
-/// 断言自己产出证据，才叫「防矩阵名存实亡」）。
-///
+/// 每类故障只诱发一次，按独立断言报告其结果。
 /// 所有用例都用临时 config / test 数据根 / 临时 lock / 临时事件包根目录：
 /// 一个字节都不落到用户真实 `~/.aliasagent`。
 /// </summary>
 public static class FiMatrixRunner
 {
-    /// <summary>临时根目录（config / heartbeat / core.vmuri / incidents 全在里面）。</summary>
+    /// <summary>临时根目录（config / heartbeat / incidents 全在里面）。</summary>
     public static string CreateRoot(string tag)
     {
         var root = Path.Combine(Path.GetTempPath(), $"aliasagent_fi_{tag}_" + Guid.NewGuid().ToString("N"));
@@ -62,60 +59,51 @@ public static class FiMatrixRunner
     /// <summary>FI 使用本次运行专属 test 数据根中的健康路径。</summary>
     public static CoreHealthPaths HealthPathsFor(string root) => CoreHealthPaths.ForConfigDir(root);
 
-    /// <summary>启动隔离的 test 核心并确认 core.ping 来自本次启动。</summary>
-    public static async Task<(CoreLauncher Launcher, int Port, List<string> Logs)> StartRealCoreAsync(
-        string root,
-        string configJson,
-        bool enableVmService,
-        Action<string> log,
-        int? port = null,
-        CoreOutputDrain? drain = null)
+    /// <summary>每次仅持有一个 test 核心和对应 Job，包括重启失败和异常退出时的回收。</summary>
+    private sealed class LauncherHolder(string root, Action<string> log) : IAsyncDisposable
     {
-        var repoRoot = new RepoRootLocator().Locate();
-        var dart = new DartExecutableResolver().Resolve();
-        var configPath = Path.Combine(root, "config.json");
-        File.WriteAllText(configPath, configJson);
-        var lockPath = Path.Combine(root, "core.lock");
-        var chosenPort = port ?? GrabFreePort();
-        var launchId = RuntimeProfile.NewLaunchId();
-        var environment = new Dictionary<string, string>
-        {
-            ["ALIASAGENT_PROFILE"] = "test",
-            ["ALIASAGENT_DATA_ROOT"] = root,
-            ["ALIASAGENT_LAUNCH_ID"] = launchId,
-            ["ALIASAGENT_PROGRAM_ROOT"] = string.Empty,
-        };
-        var command = CoreCommandBuilder.Build(
-            dart, repoRoot, chosenPort, configPath, environment, lockPath, enableVmService);
-        var logs = new List<string>();
-        var launcher = new CoreLauncher(
-            command,
-            line =>
-            {
-                lock (logs) logs.Add(line);
-                log(line);
-            },
-            gracefulStop: new WebSocketCoreShutdownSender(line => log(line), launchId).RequestShutdownAsync,
-            gracefulStopTimeout: TimeSpan.FromMilliseconds(1200),
-            killTimeout: TimeSpan.FromMilliseconds(8000),
-            drain: drain);
-        launcher.Start();
+        private JobObject? _job;
+        private CoreLauncher? _launcher;
+        public CoreLauncher Launcher => _launcher ?? throw new InvalidOperationException("测试核心尚未启动。");
 
-        // 首次 `dart run` 要编译，预算给足。
-        var probe = new CoreReadinessProbe(line =>
+        public async Task<int> StartAsync(int? port = null, CoreOutputDrain? drain = null)
         {
-            lock (logs) logs.Add(line);
-            log(line);
-        }, retryIntervalMs: 500, perAttemptTimeoutMs: 5000, totalBudgetMs: 120_000, expectedLaunchId: launchId);
-        var ready = await probe.WaitUntilReadyAsync(chosenPort);
-        if (!ready)
-        {
-            var last = launcher.LastOutputLine ?? "(无输出)";
-            await StopQuietlyAsync(launcher);
-            throw new InvalidOperationException($"真核心没有就绪（最后一行：{last}）");
+            if (_launcher != null) throw new InvalidOperationException("上一个测试核心尚未释放。");
+            var layout = LaunchLayout.Resolve(DesktopOptions.Parse([]));
+            var chosenPort = port ?? GrabFreePort();
+            var launchId = RuntimeProfile.NewLaunchId();
+            var profile = new RuntimeProfile
+            {
+                Name = "test", DataRoot = root, DailyRoot = Path.Combine(root, "unused"),
+                ConfigPath = Path.Combine(root, "config.json"),
+            };
+            var command = layout.BuildCommand(profile, chosenPort, launchId);
+            _launcher = new CoreLauncher(
+                command, log,
+                gracefulStop: new WebSocketCoreShutdownSender(log, launchId).RequestShutdownAsync,
+                gracefulStopTimeout: TimeSpan.FromMilliseconds(1200),
+                killTimeout: TimeSpan.FromMilliseconds(8000),
+                drain: drain);
+            _job = Launcher.AttachToJob(Launcher.Start());
+            var probe = new CoreReadinessProbe(line => log(line), retryIntervalMs: 500,
+                perAttemptTimeoutMs: 5000, totalBudgetMs: 120_000, expectedLaunchId: launchId);
+            if (!await probe.WaitUntilReadyAsync(chosenPort))
+                throw new InvalidOperationException($"真核心没有就绪（最后一行：{Launcher.LastOutputLine ?? "(无输出)"}）");
+            return chosenPort;
         }
 
-        return (launcher, chosenPort, logs);
+        public ValueTask DisposeAsync() => StopAsync();
+
+        public async ValueTask StopAsync()
+        {
+            if (_launcher != null) await StopQuietlyAsync(_launcher);
+            _launcher = null;
+            if (_job == null) return;
+            using var job = _job;
+            _job = null;
+            if (!await job.TerminateAndWaitAsync(TimeSpan.FromSeconds(5), line => log(line)))
+                throw new InvalidOperationException("未确认已释放原生进程树。");
+        }
     }
 
     public static async Task StopQuietlyAsync(CoreLauncher launcher)
@@ -344,19 +332,8 @@ public static class FiMatrixRunner
     }
 
     // =====================================================================
-    // FI-B1：debug.stall 阻塞主 isolate（真核心 e2e）→ 双信号判定 → 证据 → 自动重启
+    // FI-B1：debug.stall 暂停原生 worker 心跳与 ping（真核心 e2e）→ 双信号判定 → 证据 → 自动重启
     // =====================================================================
-
-    /// <summary>FI-B1 的「当前核心 launcher」盒子（重启会替换它；不用静态可变字段，避免用例间串味）。</summary>
-    private sealed class LauncherHolder
-    {
-        public LauncherHolder(CoreLauncher launcher)
-        {
-            Launcher = launcher;
-        }
-
-        public CoreLauncher Launcher { get; set; }
-    }
 
     public static async Task<FiEvidence> RunB1Async(string root, Action<string> log)
     {
@@ -368,7 +345,6 @@ public static class FiMatrixRunner
                "ping_timeout_ms":700,
                "ping_failures":2,
                "heartbeat_interval_ms":1000,
-               "vm_service":true,
                "auto_restart":true,
                "auto_restart_cooldown_ms":60000,
                "incident_keep":5},
@@ -378,27 +354,29 @@ public static class FiMatrixRunner
         var healthConfig = CoreHealthConfig.Load(configPath, log);
         var paths = HealthPathsFor(root);
 
-        var (launcher, port, _) = await StartRealCoreAsync(root, configJson, enableVmService: true, log);
+        await using var current = new LauncherHolder(root, log);
+        var port = await current.StartAsync();
+        var launcher = current.Launcher;
         var firstPid = launcher.Process!.Id;
         var boundedMs = healthConfig.PingFailures *
                         (healthConfig.PingIntervalMs + healthConfig.PingTimeoutMs) + 3000;
 
-        // 「当前核心」的可变盒子：重启会替换它，watchdog 循环里的 alive 读的是它。
-        var current = new LauncherHolder(launcher);
         var watchdog = new CoreHealthWatchdog(healthConfig, log);
         var restartCount = 0;
         var restartedPid = -1;
         var restartReady = false;
 
+        var (evidencePid, evidencePidSource) = launcher.NativeEvidenceTarget()!.Value;
+        var heartbeatPid = -1;
         CoreHealthSupervisor? supervisor = null;
         supervisor = new CoreHealthSupervisor(
             healthConfig, paths, log,
             () => new IncidentContext
             {
                 Category = CoreHealthText.CategoryStalled,
-                // 证据目标是**核心 VM 进程**（核心自己在心跳/URI 文件里写 pid），
-                // 不是 `cmd.exe` 包装进程 —— 否则 dump 里没有一行 Dart 栈。
-                CorePid = CorePidProbe.Resolve(paths, current.Launcher.Process?.Id ?? firstPid).Pid,
+                CorePid = evidencePid,
+                NativePidSource = evidencePidSource,
+                LauncherPid = firstPid,
                 CorePort = port,
                 ConsecutivePingFailures = 2,
                 PingFailuresThreshold = healthConfig.PingFailures,
@@ -412,14 +390,12 @@ public static class FiMatrixRunner
             },
             async _ =>
             {
-                // 真实的恢复链路：礼停（会超时）→ 终止进程树 → 重新启动 → 就绪探测。
+                // 真实的恢复链路：礼停 → 确认进程树退出 → 重新启动 → 就绪探测。
                 restartCount++;
                 log($"[FI-B1] 自动恢复第 {restartCount} 次：礼停/终止旧核心 pid={current.Launcher.Process?.Id}");
-                await StopQuietlyAsync(current.Launcher);
-                var (next, nextPort, _) = await StartRealCoreAsync(
-                    root, configJson, enableVmService: true, log, port: port);
-                current.Launcher = next;
-                restartedPid = next.Process?.Id ?? -1;
+                await current.StopAsync();
+                var nextPort = await current.StartAsync(port);
+                restartedPid = current.Launcher.Process?.Id ?? -1;
                 restartReady = nextPort == port;
                 return restartReady;
             },
@@ -439,11 +415,12 @@ public static class FiMatrixRunner
         var loopTask = loop.RunAsync(() => port, async (observation, token) =>
         {
             judgedAt.TrySetResult(stopwatch.ElapsedMilliseconds);
+            heartbeatPid = ReadPidFromJson(paths.HeartbeatPath);
             await supervisor!.HandleJudgedAsync(token);
             cts.Cancel();
         }, cts.Token);
 
-        // 注入：主 isolate 同步阻塞 300 秒（spec 的 FI-B1 口径）。
+        // 注入：原生 worker 暂停心跳和 ping  300 秒（spec 的 FI-B1 口径）。
         await using (var rpc = await CoreRpc.ConnectAsync(port))
         {
             try
@@ -452,7 +429,7 @@ public static class FiMatrixRunner
             }
             catch (OperationCanceledException)
             {
-                log("[FI-B1] debug.stall 的响应按预期超时（主 isolate 被阻塞）");
+                log("[FI-B1] debug.stall 的响应按预期超时（业务应答暂停）");
             }
             catch (Exception e)
             {
@@ -474,12 +451,6 @@ public static class FiMatrixRunner
         var outcome = supervisor.LastOutcome;
         var withinBound = discoveryMs >= 0 && discoveryMs <= boundedMs;
 
-        // 证据 pid 必须就是核心 VM 的 pid（心跳文件里核心自述的那个），
-        // 不是 cmd.exe 包装进程的 pid。
-        var (evidencePid, evidencePidSource) =
-            CorePidProbe.Resolve(paths, current.Launcher.Process?.Id ?? firstPid);
-        var heartbeatPid = ReadPidFromJson(paths.HeartbeatPath);
-
         string attribution;
         if (evidence == null)
         {
@@ -487,20 +458,14 @@ public static class FiMatrixRunner
         }
         else
         {
-            var hasStack = evidence.VmService.Ok;
             var hasDump = evidence.MiniDump.Ok;
             attribution = $"incident.json 类别={CoreHealthText.CategoryStalled}；" +
-                          $"VM 栈={(hasStack ? "有" : "无")}（{evidence.VmService.Detail}）；" +
                           $"dump={(hasDump ? $"{evidence.MiniDump.Bytes} 字节" : "无")}；" +
                           $"快照={(evidence.Snapshot.Ok ? "有" : "无")}；有栈或 dump={evidence.HasStackOrDump}；" +
                           $"证据 pid={evidencePid}（来源 {evidencePidSource}，心跳自述 pid={heartbeatPid}）";
         }
 
         var recoveryOk = restartCount == 1 && restartedPid > 0 && restartedPid != firstPid && restartReady;
-
-        // 收尾：把新核心礼停掉（不留孤儿）。
-        if (!ReferenceEquals(current.Launcher, launcher)) await StopQuietlyAsync(current.Launcher);
-        await StopQuietlyAsync(launcher);
 
         return new FiEvidence
         {
@@ -548,13 +513,13 @@ public static class FiMatrixRunner
             capacity: 256,
             reportIntervalMs: 200);
 
-        // 真核心的 stdout 就接在这条**同一条**慢排水链路上（不是另造一条）。
-        var (launcher, port, _) = await StartRealCoreAsync(
-            root, configJson, enableVmService: false, log, drain: slowDrain);
         var heartbeatPath = paths.HeartbeatPath;
         var stopwatch = Stopwatch.StartNew();
         try
         {
+            await using var current = new LauncherHolder(root, log);
+            var port = await current.StartAsync(drain: slowDrain);
+            var launcher = current.Launcher;
             var watchdog = new CoreHealthWatchdog(healthConfig, log);
             var judgeCount = 0;
             var loop = new CoreHealthWatchdogLoop(
@@ -570,7 +535,7 @@ public static class FiMatrixRunner
                 return Task.CompletedTask;
             }, cts.Token);
 
-            // 洪峰：直接灌进核心输出用的那条有界队列（核心自身的 print 无法被强制洪峰 ——
+            // 洪峰：直接灌进核心输出用的那条有界队列（核心自身的日志 无法被强制洪峰 ——
             // 如实标注：这一半验的是「排水结构」，核心真实输出仍走同一条链路）。
             for (var i = 0; i < 5000; i++)
             {
@@ -608,7 +573,6 @@ public static class FiMatrixRunner
                 $"心跳 mtime 推进={heartbeatAdvanced}（最新读数距现在 {heartbeatAge:F0}ms）；" +
                 $"watchdog 判定 {judgeCount} 次；核心存活={launcher.Process is { HasExited: false }}";
 
-            await StopQuietlyAsync(launcher);
             return new FiEvidence
             {
                 FailureClass = "B2",
@@ -639,7 +603,7 @@ public static class FiMatrixRunner
         }
     }
 
-    /// <summary>读 JSON 文件里的 `pid`（心跳 / vmuri 都有；读不到返回 -1）。</summary>
+    /// <summary>读 JSON 文件里的 `pid`（心跳文件；读不到返回 -1）。</summary>
     private static int ReadPidFromJson(string path)
     {
         try
@@ -723,24 +687,24 @@ public static class FiMatrixRunner
                     heartbeat_interval_ms = 1000,
                     model_stall_ms = 5000,
                     incident_keep = 3,
-                    vm_service = false,
                 },
             },
         });
         File.WriteAllText(configPath, configJson);
 
         var coreLogs = new List<string>();
-        var (launcher, port, _) = await StartRealCoreAsync(root, configJson, enableVmService: false,
-            line =>
-            {
-                lock (coreLogs) coreLogs.Add(line);
-                log(line);
-            });
         var stopwatch = Stopwatch.StartNew();
         string? warnLine = null;
         var pingOkDuring = false;
         try
         {
+            await using var current = new LauncherHolder(root, line =>
+            {
+                lock (coreLogs) coreLogs.Add(line);
+                log(line);
+            });
+            var port = await current.StartAsync();
+            stopwatch.Restart();
             await using var rpc = await CoreRpc.ConnectAsync(port);
             var created = await rpc.CallAsync("session.create", new { title = "FI-D" });
             var sessionId = created.GetProperty("result").GetProperty("session").GetProperty("id").GetString()!;
@@ -788,10 +752,10 @@ public static class FiMatrixRunner
         }
         finally
         {
-            await StopQuietlyAsync(launcher);
             try
             {
                 gateway.Stop();
+                await acceptTask;
                 lock (held)
                 {
                     foreach (var client in held) client.Dispose();

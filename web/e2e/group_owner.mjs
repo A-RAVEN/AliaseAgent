@@ -3,7 +3,7 @@
 //
 // 形态与 `group_reload.mjs` 一致：**真核心**（真 WebSocket / 真 SQLite / 真 `web/dist`
 // 页面）+ 本脚本自带的**假模型端点**（Anthropic 流式 SSE 的最小实现），因此：
-//   - 路由轮真的发生（真 Dart Agent 在**群主成员实例**上发请求、解析 `group_route`、
+//   - 路由轮真的发生（真 Rust Agent 在**群主成员实例**上发请求、解析 `group_route`、
 //     记 `routingDecisions`）；
 //   - 成员轮真的跑（假模型回 `group_react {pass:true}`）；
 //   - 页面上的「群主」徽标 / 「群主路由：甲、丙」/「全员（降级）」都是真实渲染。

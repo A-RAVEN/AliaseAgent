@@ -12,10 +12,10 @@ import { openProcessObserver } from './rust_listener_process_observer.mjs';
 
 const argv = process.argv.slice(2);
 assert.equal(process.platform, 'win32', 'This check uses the Windows process and listener tables');
-assert.equal(argv.length, 3, 'Usage: node web/e2e/rust_listener_lifecycle.mjs <host.exe> <dartvm.exe> <worker.dill>');
-const [host, dart, kernel] = argv.map((file) => fs.realpathSync.native(file));
+assert.equal(argv.length, 2, 'Usage: node web/e2e/rust_listener_lifecycle.mjs <host.exe> <worker.exe>');
+const [host, workerFile] = argv.map((file) => fs.realpathSync.native(file));
 const prefix = 'aliasagent-rust-listener-lifecycle-';
-const hostArgs = ['--worker', dart, `--worker-arg=${kernel}`];
+const hostArgs = ['--worker', workerFile, '--worker-arg=--native-worker'];
 const processObserver = await openProcessObserver();
 const runOptions = {
   tempPrefix: prefix,
@@ -56,7 +56,7 @@ async function inspect(run) {
   assert.ok(worker, 'core.ping must identify a running worker');
   assert.equal(worker.ProcessId, ping.pid);
   assert.equal(worker.ParentProcessId, run.child.pid);
-  assert.equal(path.relative(dart, worker.ExecutablePath), '');
+  assert.equal(path.relative(workerFile, worker.ExecutablePath), '');
   run.worker = worker;
   const all = listeners();
   const endpoint = new URL(run.url).host;
@@ -135,7 +135,7 @@ async function checkAttachment(rpc) {
 
 async function assertReleased(run) {
   await waitFor(() => exited(run.child), 'Rust host exit');
-  await waitFor(async () => !await processObserver.workerRunning(run.worker), 'Dart worker exit');
+  await waitFor(async () => !await processObserver.workerRunning(run.worker), 'native worker exit');
   const local = new URL(run.url).host;
   await waitFor(() => !listeners().some((row) => row.local === local), 'loopback listener released');
 }
@@ -181,7 +181,8 @@ async function checkedExit(label, executable, args, { pipe = false, input, profi
       ALIASAGENT_PROFILE: profile,
       ALIASAGENT_DATA_ROOT: dir,
       ALIASAGENT_LAUNCH_ID: randomUUID(),
-      ...(pipe && { ALIASAGENT_PIPE_WORKER: '1', ALIASAGENT_PIPE_PORT: '49152' }),
+      ...(pipe && { ALIASAGENT_PIPE_WORKER: '1', ALIASAGENT_PIPE_PORT: '49152', ALIASAGENT_EXECUTION_VERSION: '1' }),
+      ...(pipe && input && {ALIASAGENT_PROGRAM_ROOT: REPO_ROOT}),
     },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
@@ -246,7 +247,7 @@ try {
   const interruptedClient = await Rpc.connect(afterHost.wsUrl);
   let interruptedClose;
   interruptedClient.socket.once('close', (code) => { interruptedClose = code; });
-  assert.ok(await processObserver.terminateWorker(afterHost.worker), 'must terminate the original Dart worker');
+  assert.ok(await processObserver.terminateWorker(afterHost.worker), 'must terminate the original native worker');
   try {
     await assertReleased(afterHost);
     await waitFor(() => interruptedClose !== undefined, 'WebSocket closed after worker exit');
@@ -266,9 +267,9 @@ try {
   await assertReleased(afterWorker);
 
   const invalidFrameMarker = 'SYNTHETIC_PRIVATE_PIPE_FRAME';
-  const invalid = await checkedExit('malformed line to Dart worker', dart, [kernel, '--port', '0'],
+  const invalid = await checkedExit('malformed line to native worker', workerFile, ['--native-worker', '--port', '49152'],
     { pipe: true, input: invalidFrameMarker + '\n' });
-  assert.match(invalid.stderr, /invalid core pipe frame/i);
+  assert.match(invalid.stderr, /invalid frame/i);
   assert.ok(!invalid.stderr.includes(invalidFrameMarker), 'worker diagnostics must omit the input frame');
   const malformedWorker = fileURLToPath(new URL('./rust_listener_lifecycle_bad_worker.mjs', import.meta.url));
   const invalidOutput = await checkedExit('malformed line to Rust listener', host,
@@ -277,9 +278,9 @@ try {
   const rejectedHost = await checkedExit('non-test host rejected', host, [...hostArgs, '--port', '0'],
     { profile: 'dev', empty: true });
   assert.match(rejectedHost.stderr, /requires --profile test/i);
-  const rejectedWorker = await checkedExit('non-test Dart worker rejected', dart, [kernel, '--port', '0'],
+  const rejectedWorker = await checkedExit('worker rejects missing program root', workerFile, ['--native-worker', '--port', '49152'],
     { profile: 'dev', pipe: true, empty: true });
-  assert.match(rejectedWorker.stderr, /pipe.*test|test.*pipe/i);
+  assert.match(rejectedWorker.stderr, /inconsistent native process identity/i);
 } catch (error) {
   suiteError = error;
 }

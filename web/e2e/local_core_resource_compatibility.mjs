@@ -7,18 +7,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
-import { DIST, findDart, insertMemberRow, insertMessageRow, insertSessionRow,
-  log, openTempDb, readText, Rpc, startRealCore, waitFor } from './real_core.mjs';
+import { DIST, REPO_ROOT, insertMemberRow, insertMessageRow, insertSessionRow,
+  log, openTempDb, readText, Rpc, nativeCommand, startRealCore, waitFor } from './real_core.mjs';
 
 const guiFixture = process.argv.slice(2).includes('--gui-fixture');
 const argv = process.argv.slice(2).filter((arg) => arg !== '--gui-fixture');
-assert.ok(argv.length === 0 || argv.length === 3,
-  'Usage: node web/e2e/local_core_resource_compatibility.mjs [<host.exe> <dartvm.exe> <worker.dill>]');
-const rust = argv.length === 3;
-const [host, dart, kernel] = argv.map((file) => fs.realpathSync.native(file));
+assert.ok(argv.length === 0 || argv.length === 2,
+  'Usage: node web/e2e/local_core_resource_compatibility.mjs [<host.exe> <worker.exe>]');
+const [host, worker] = argv.map((file) => fs.realpathSync.native(file));
 const fixture = fileURLToPath(new URL('./local_core_resource_compatibility_codex.mjs', import.meta.url));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'aliasagent-resource-http-'));
-const webRoot = path.join(scratch, 'web');
+const webRoot = path.join(scratch, 'web', 'dist');
 const marker = 'resource fixture is readable';
 const imageSession = 'resource-image-group';
 const imageMember = 'resource-image-owner';
@@ -146,7 +145,7 @@ async function staticChecks() {
   }
   assert.equal((await buffered('/missing.js')).status, 404);
   assert.equal((await buffered('/', { method: 'POST' })).status, 405);
-  if (rust) {
+  {
     for (const url of ['/resources/%2e%2e%2foutside.txt', '/outside-link/sentinel.txt']) {
       const denied = await buffered(url);
       assert.equal(denied.status, 403);
@@ -160,7 +159,7 @@ async function staticChecks() {
   } finally {
     fs.renameSync(webRoot + '-removed', webRoot);
   }
-  log('static', { get: 200, head: 200, fallback: 200, absent: 404, unsupported: 405, missingRoot: 503, outsideChecked: rust });
+  log('static', { get: 200, head: 200, fallback: 200, absent: 404, unsupported: 405, missingRoot: 503, outsideChecked: true });
 }
 
 async function imageChecks(expectedHash) {
@@ -288,7 +287,7 @@ async function mcpChecks() {
   assert.equal(unknownPost.status, 200);
   assert.equal(JSON.parse(unknownPost.bytes).error.code, -32001);
   assert.equal((await buffered(unknown)).status, 401);
-  if (rust) {
+  {
     const malformed = await buffered(issued.pathname + '/missing.js');
     assert.equal(malformed.status, 404);
     assert.ok(!malformed.bytes.includes(token), 'MCP residual path disclosed token');
@@ -359,7 +358,6 @@ async function mcpChecks() {
 }
 
 function verifyListener(ping) {
-  if (!rust) return;
   const netstat = execFileSync('netstat.exe', ['-ano', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true });
   const listening = netstat.split(/\r?\n/).map((line) => line.trim().split(/\s+/))
     .filter(([protocol, , foreign]) => protocol === 'TCP' && foreign?.endsWith(':0'));
@@ -374,19 +372,24 @@ try {
   fs.cpSync(DIST, webRoot, { recursive: true });
   fs.mkdirSync(path.join(webRoot, 'resources'));
   fs.writeFileSync(path.join(webRoot, 'resources', 'café file.mjs'), 'export const ok = true;\n');
-  if (rust) {
+  {
     const outside = path.join(scratch, 'outside');
     fs.mkdirSync(outside);
     fs.writeFileSync(path.join(outside, 'sentinel.txt'), 'outside token-free sentinel');
     fs.symlinkSync(outside, path.join(webRoot, 'outside-link'), 'junction');
   }
-  const coreCommand = rust ? { executable: host, args: ['--worker', dart, `--worker-arg=${kernel}`], webRoot } :
-    { executable: findDart(), args: ['run', 'bin/alias_agent_core.dart'], webRoot };
+  // This suite renames its Web root. A private native layout is required:
+  // neither the checkout nor an installed program may be modified.
+  const dev = path.join(REPO_ROOT, 'build', 'dev-native');
+  const version = fs.readFileSync(path.join(dev, 'current.txt'), 'utf8').trim();
+  assert.match(version, /^[a-f0-9]{64}$/i);
+  fs.cpSync(path.join(dev, version), path.join(scratch, 'native'), { recursive: true });
+  const coreCommand = nativeCommand(host, worker, scratch);
   core = await startRealCore({ tempPrefix: 'aliasagent-local-resource-', coreCommand, prepareConfig });
   rpc = await Rpc.connect(core.wsUrl);
   const ping = await rpc.request('core.ping');
   verifyListener(ping);
-  log('core identity', { transport: rust ? 'Rust-to-Dart pipe' : 'Dart HTTP', listenerPid: core.child.pid,
+  log('core identity', { transport: 'native Rust', listenerPid: core.child.pid,
     workerPid: ping.pid, launchId: ping.launchId, profile: ping.profile });
   const seededImage = await seedImage();
   if (guiFixture) {

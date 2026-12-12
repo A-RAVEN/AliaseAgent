@@ -160,7 +160,7 @@ target_link_libraries(sidecar_tests PRIVATE Catch2::Catch2 CURL::libcurl ${PLATF
 
 add_test(NAME sidecar_tests COMMAND sidecar_tests)
 
-# Apply ASan to sidecar_tests target only (NOT sidecar DLL — Dart VM conflict)
+# Apply ASan to sidecar_tests target only (not the distributed sidecar DLL)
 if(ENABLE_ASAN)
   if(MSVC)
     target_compile_options(sidecar_tests PRIVATE /fsanitize=address)

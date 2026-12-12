@@ -16,8 +16,6 @@ internal sealed class LaunchLayout
 
     public required string Root { get; init; }
     public required bool IsRelease { get; init; }
-    private string? Runtime { get; init; }
-    private string? Core { get; init; }
     private string? RustHost { get; init; }
     private string? NativeWorker { get; init; }
     private string? ReleaseWebRoot { get; init; }
@@ -66,8 +64,7 @@ internal sealed class LaunchLayout
             return absolute;
         }
 
-        var native = root.TryGetProperty("nativeRust", out var nativeFlag);
-        if (native && nativeFlag.ValueKind != JsonValueKind.True)
+        if (!root.TryGetProperty("nativeRust", out var nativeFlag) || nativeFlag.ValueKind != JsonValueKind.True)
             throw new InvalidDataException("发布清单的 nativeRust 必须为 true。");
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -100,49 +97,27 @@ internal sealed class LaunchLayout
 
         RequiredFile(RequiredEntry("shell", "AliasAgent.Desktop.exe"));
         var cli = RequiredFile(RequiredEntry("cli", "aliasagent.exe"));
-        var rustHostPath = ResolveEntry(RustHostEntry);
-        string? rustHost = null;
-        if (root.TryGetProperty("transport", out var transport))
+        if (!root.TryGetProperty("transport", out var transport) || transport.GetString() != "rust")
+            throw new InvalidDataException("发布清单的 transport 应为 rust。");
+        if (root.TryGetProperty("core", out _) || root.TryGetProperty("runtime", out _) ||
+            root.TryGetProperty("dartVersion", out _))
+            throw new InvalidDataException("原生发布清单不能引用旧运行时或内核。");
+        var rustHost = RequiredFile(RequiredEntry("host", RustHostEntry));
+        RequiredFile(ResolveEntry("core/vcruntime140.dll"));
+        var worker = RequiredFile(RequiredEntry("worker", NativeWorkerEntry));
+        if (hashes[worker] != hashes[rustHost])
+            throw new InvalidDataException($"原生业务进程与宿主构建不一致：{worker}");
+        RequiredFile(ResolveEntry("vcruntime140.dll"));
+        if (File.ReadAllBytes(cli).AsSpan().IndexOf("aliasagent-native-cli/1"u8) < 0)
+            throw new InvalidDataException($"缺少原生 CLI 标识：{cli}");
+        foreach (var file in Directory.EnumerateFiles(directory, "*", new EnumerationOptions
+                 { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
         {
-            if (transport.ValueKind != JsonValueKind.String || transport.GetString() != "rust")
-                throw new InvalidDataException("发布清单的 transport 应为 rust。");
-            rustHost = RequiredFile(RequiredEntry("host", RustHostEntry));
-            RequiredFile(ResolveEntry("core/vcruntime140.dll"));
-        }
-        else if (root.TryGetProperty("host", out _) || files.Contains(rustHostPath) ||
-                 Path.Exists(rustHostPath))
-        {
-            throw new InvalidDataException("包含 Rust 宿主的发布目录必须声明 transport: rust。");
-        }
-        string? worker = null, runtime = null, core = null;
-        if (native)
-        {
-            if (rustHost == null || root.TryGetProperty("core", out _) || root.TryGetProperty("runtime", out _) ||
-                root.TryGetProperty("dartVersion", out _))
-                throw new InvalidDataException("原生发布清单须声明 Rust 宿主，不能引用 Dart 运行时或内核。");
-            worker = RequiredFile(RequiredEntry("worker", NativeWorkerEntry));
-            if (hashes[worker] != hashes[rustHost])
-                throw new InvalidDataException($"原生业务进程与宿主构建不一致：{worker}");
-            RequiredFile(ResolveEntry("vcruntime140.dll"));
-            if (File.ReadAllBytes(cli).AsSpan().IndexOf("aliasagent-native-cli/1"u8) < 0)
-                throw new InvalidDataException($"缺少原生 CLI 标识：{cli}");
-            foreach (var file in Directory.EnumerateFiles(directory, "*", new EnumerationOptions
-                     { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
-            {
-                var name = Path.GetFileName(file);
-                if (name.ToLowerInvariant() is "dart.exe" or "dartvm.exe" or "dartaotruntime.exe" or
-                    "dart.dll" or "dartvm.dll" or "dartaotruntime.dll" ||
-                    Path.GetExtension(name).ToLowerInvariant() is ".dart" or ".dill" or ".snapshot" or ".aot")
-                    throw new InvalidDataException($"原生目录包含 Dart 产物：{file}");
-            }
-        }
-        else
-        {
-            if (root.TryGetProperty("worker", out _) || Path.Exists(ResolveEntry(NativeWorkerEntry)))
-                throw new InvalidDataException("原生业务进程须声明 nativeRust: true。");
-            runtime = RequiredFile(RequiredEntry("runtime", "core/dartvm.exe"));
-            core = RequiredFile(RequiredEntry("core", "core/alias_agent_core.dill"));
-            RequiredFile(ResolveEntry("core/snapshots/dartdev_aot.dart.snapshot"));
+            var name = Path.GetFileName(file);
+            if (name.ToLowerInvariant() is "dart.exe" or "dartvm.exe" or "dartaotruntime.exe" or
+                "dart.dll" or "dartvm.dll" or "dartaotruntime.dll" ||
+                Path.GetExtension(name).ToLowerInvariant() is ".dart" or ".dill" or ".snapshot" or ".aot")
+                throw new InvalidDataException($"原生目录包含 Dart 产物：{file}");
         }
         var webRoot = RequiredEntry("webRoot", "web/dist");
         RequiredFile(RuntimeProfile.Canonicalize(Path.Combine(webRoot, "index.html")));
@@ -160,64 +135,45 @@ internal sealed class LaunchLayout
             RequiredFile(ResolveEntry(component));
         return new LaunchLayout
         {
-            IsRelease = true, Root = directory, Runtime = runtime, Core = core,
+            IsRelease = true, Root = directory,
             RustHost = rustHost, NativeWorker = worker, ReleaseWebRoot = webRoot,
         };
     }
 
-    public CoreCommand BuildCommand(RuntimeProfile profile, int port, string launchId, bool enableVmService = false)
+    public CoreCommand BuildCommand(RuntimeProfile profile, int port, string launchId)
     {
-        var environment = new Dictionary<string, string>
-        {
-            ["ALIASAGENT_PROFILE"] = profile.Name,
-            ["ALIASAGENT_DATA_ROOT"] = profile.DataRoot,
-            ["ALIASAGENT_LAUNCH_ID"] = launchId,
-            ["ALIASAGENT_PROGRAM_ROOT"] = IsRelease ? Root : string.Empty,
-        };
-        CoreCommand BuildRustCommand(string host, string worker, string? kernel, bool waitForJobAssignment = false)
-        {
-            List<string> args = ["--worker", worker];
-            if (kernel == null) args.Add("--worker-arg=--native-worker");
-            else args.AddRange(["--worker-arg=--no-dds", $"--worker-arg={kernel}"]);
-            args.AddRange(["--profile", profile.Name,
-                "--port", port.ToString(CultureInfo.InvariantCulture), "--config", profile.ConfigPath,
-                "--lock", profile.LockPath, "--web-root", WebRoot]);
-            if (waitForJobAssignment) args.Add("--wait-for-shell");
-            return new CoreCommand
-            {
-                FileName = host, ArgumentList = args, WorkingDirectory = Root,
-                Port = port, Environment = environment, PreviewText = host + " " + string.Join(" ", args),
-                WaitForJobAssignment = waitForJobAssignment,
-            };
-        }
-
+        var host = RustHost ?? Path.Combine(Root, "rust", "core-host", "target", "debug", "aliasagent-core.exe");
         if (!IsRelease)
         {
-            if (profile.Name == "test" && profile.RustTest is { } rust)
-            {
-                if (!File.Exists(Path.Combine(WebRoot, "index.html")))
-                    throw new DesktopOptionException($"web 客户端构建产物不存在：{WebRoot}。");
-                return BuildRustCommand(rust.Host, rust.Vm, rust.Kernel);
-            }
-            var dart = new DartExecutableResolver().Resolve();
-            var preflight = new Preflight().Check(new PreflightInputs { RepoRoot = Root, Dart = dart });
-            if (!preflight.Ok)
-                throw new DesktopOptionException(string.Join("\n\n", preflight.Problems));
-            return CoreCommandBuilder.Build(dart, Root, port, profile.ConfigPath, environment, profile.LockPath,
-                enableVmService);
+            var problems = new List<string>();
+            if (!File.Exists(host))
+                problems.Add($"缺少 Rust 核心：{host}。请运行 cargo build --locked --manifest-path rust/core-host/Cargo.toml");
+            if (!File.Exists(Path.Combine(WebRoot, "index.html")))
+                problems.Add($"缺少 Web 客户端：{WebRoot}。请在 web 目录运行 npm ci 和 npm run build");
+            if (problems.Count > 0)
+                throw new DesktopOptionException(string.Join(Environment.NewLine, problems));
         }
 
-        if (RustHost is { } host)
-            return BuildRustCommand(host, NativeWorker ?? Runtime!, Core, waitForJobAssignment: true);
-
-        var args = new List<string>();
-        if (enableVmService) args.AddRange(["--enable-vm-service=0", "--no-dds"]);
-        args.AddRange([Core!, "--port", port.ToString(CultureInfo.InvariantCulture), "--config", profile.ConfigPath,
-            "--lock", profile.LockPath, "--web-root", WebRoot]);
+        // A source build uses one executable for both roles. The release manifest
+        // pins the worker copy to exactly the same hash as its host.
+        List<string> args = [
+            "--worker", NativeWorker ?? host, "--worker-arg=--native-worker",
+            "--profile", profile.Name, "--port", port.ToString(CultureInfo.InvariantCulture),
+            "--config", profile.ConfigPath, "--lock", profile.LockPath, "--web-root", WebRoot,
+            "--wait-for-shell",
+        ];
         return new CoreCommand
         {
-            FileName = Runtime!, ArgumentList = args, WorkingDirectory = Root, Port = port,
-            Environment = environment, PreviewText = Runtime + " " + string.Join(" ", args),
+            FileName = host, ArgumentList = args, WorkingDirectory = Root, Port = port,
+            Environment = new Dictionary<string, string>
+            {
+                ["ALIASAGENT_PROFILE"] = profile.Name,
+                ["ALIASAGENT_DATA_ROOT"] = profile.DataRoot,
+                ["ALIASAGENT_LAUNCH_ID"] = launchId,
+                ["ALIASAGENT_PROGRAM_ROOT"] = Root,
+            },
+            PreviewText = host + " " + string.Join(" ", args),
+            WaitForJobAssignment = true,
         };
     }
 }

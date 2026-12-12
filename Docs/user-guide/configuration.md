@@ -142,8 +142,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
       "model_stall_ms": 60000,
       "incident_keep": 20,
       "auto_restart": true,
-      "auto_restart_cooldown_ms": 600000,
-      "vm_service": true
+      "auto_restart_cooldown_ms": 600000
     },
     "debug_hooks": false
   },
@@ -216,7 +215,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | `providers` | 顶层 | 供应商表，键名随便起（上面用了 `magpie`） | 没有可用供应商，发消息会报错 |
 | `kind` | 每个供应商 | 供应商类型。**不写 / 空串 = HTTP provider**（走网关地址 + 密钥）；`codex` = 外部 Codex harness（Codex CLI 在自己的进程里跑，不用网关地址与密钥）。其它非空值会在保存 / 配置校验 / 候选预检三处被**可归因拒绝**并列出当前支持的类型（`codex`），不会被静默当成 HTTP | HTTP provider |
 | `command` | Codex provider | Codex CLI 的可执行文件（可选）。**显式配置优先**；不写（或写 `codex`）时走自动发现链：PATH → MSIX 商店包（`Get-AppxPackage -Name OpenAI.Codex` → `<InstallLocation>\app\resources\codex.exe`）→ npm 全局 → 版本管理器 shim（volta / fnm / scoop），每个候选都要 `--version` 成功才采纳。MSIX 的安装路径随商店更新变化，**每次启动现解析、不写死版本目录**。对 HTTP provider 不适用（出现时只忽略并留一行日志） | 自动发现 |
-| `startup_timeout_ms` | Codex provider | 启动 / 握手等待上限（毫秒）。缺失或非法（非整数 / 越界）回落 `60000` 并留一行日志；范围 `1000..600000`。缺省与范围复用 `lib/models/mcp_config.dart` 里 MCP 连接的既有常量（`kMcpDefaultConnectTimeoutMs` 等），不另编数字。对 HTTP provider 不适用 | `60000` |
+| `startup_timeout_ms` | Codex provider | 启动 / 握手等待上限（毫秒）。缺失或非法（非整数 / 越界）回落 `60000` 并留一行日志；范围 `1000..600000`。对 HTTP provider 不适用 | `60000` |
 | `shutdown_timeout_ms` | Codex provider | 关闭外部进程与等待取消中断的上限（毫秒）。缺失或非法回落 `5000` 并留一行日志；范围 `100..60000`。缺省与范围复用 `kMcpDefaultShutdownTimeoutMs` 等 MCP 关闭常量。对 HTTP provider 不适用 | `5000` |
 | `api_key` | 每个 HTTP provider | 模型服务的 key | HTTP provider 必填，缺了会报数据结构错误；Codex provider 不需要（也不写回） |
 | `base_url` | 每个 HTTP provider | 服务地址 | HTTP provider 空字符串；Codex provider 不需要（也不写回） |
@@ -253,8 +252,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | `core.health.incident_keep` | `core.health` 下 | 事件包保留份数：1–100 的整数，超出的删最旧 | 20 |
 | `core.health.auto_restart` | `core.health` 下 | 判定假死后是否自动重启核心（布尔）。false = 只抓证据 + 托盘提示，需手动重启 | true |
 | `core.health.auto_restart_cooldown_ms` | `core.health` 下 | 自动重启冷却窗（毫秒）：60000–3600000 的整数。窗内第二次假死不再自动重启（防重启循环），只抓证据 + 提示 | 600000 |
-| `core.health.vm_service` | `core.health` 下 | 核心是否以 `--enable-vm-service=0` 启动并把 URI 写到 `~/.aliasagent/core.vmuri`（布尔）。假死时壳用它抓 isolate 栈；关掉则证据阶梯从 MiniDump 起 | true |
-| `core.debug_hooks` | `core` 下 | 故障注入钩子开关（布尔）。设为 true 时才允许 `debug.stall` 让核心主 isolate 同步阻塞（复现假死现场用）。**生产不要打开** | false |
+| `core.debug_hooks` | `core` 下 | 故障注入钩子开关（布尔）。设为 true 时才允许 `debug.stall` 让 Rust 业务进程模拟无响应（复现假死现场用）。**生产不要打开** | false |
 | `browser` | 顶层 | 浏览器工具的配置块（整块都可以不写） | 用下表里的缺省值 |
 | `browser.screenshot.quality` | `browser.screenshot` 下（完整键名 `browser.screenshot.quality`） | 「看页面」浮窗截图的 JPEG 质量，**合法范围 1–100**（JPEG/Playwright 平台硬限）。缺省 60 是 change 实测取值：真实结果页 q30/q60/q90 = 48.8KB/84.4KB/206.7KB（1280x720），60 在清晰度与每秒轮询的体积之间取中。缺失/越界回落 60 并留一行日志 | 60 |
 | `browser.screenshot.max_width` | `browser.screenshot` 下（完整键名 `browser.screenshot.max_width`） | 「看页面」截图的降采样**宽上限**（像素），只缩不放。合法值 = 正整数（≥1）；大于视口宽时等于不降采样。缺省 1280 = Playwright 新建 context 的默认视口宽（实测 1280x720），所以缺省不产生重编码损失。缺失/非正整数回落 1280 并留一行日志 | 1280 |
@@ -276,7 +274,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 
 ## 头像与用户资料（`avatar_path` / `profile`）
 
-- **模板头像**：写在 `agent_types.<模板名>.avatar_path`，值是附件目录（`~/.aliasagent/attachments/`）里一张图片的**绝对路径**。上传入口在 web 模板页（`模板` → 编辑 → 选择图片）与 Flutter 的 `Agents` 编辑器；上传走产品的附件接口，图片不复制、不建第二个目录。
+- **模板头像**：写在 `agent_types.<模板名>.avatar_path`，值是附件目录（`~/.aliasagent/attachments/`）里一张图片的**绝对路径**。上传入口在 web 模板页（`模板` → 编辑 → 选择图片）；上传走产品的附件接口，图片不复制、不建第二个目录。
 - **用户资料块**：顶层 `profile` 里有两个键 —— `avatar_path`（用户头像，规则同模板头像）与 `user_id`（用户标识，用作默认身份图案的哈希种子）。两个键都可选；块里一项都没有时整块不写回。
 - **不写会怎样**：没有头像就画**身份图案**（由实体 id 决定：成员用成员 id、单聊用会话 id、模板用模板名、用户用 `user_id`，缺省是产品常量 `local-user`）。同一 id 永远同一张图案，改名不改图案。头像文件被删 / 移走时同样回落身份图案，不弹错、不阻断消息渲染。
 - **写回时机**：在模板页保存模板、在侧栏点「换头像 / 恢复默认」时写回；两者都写整份配置（providers / agent_types / search / spill / tool 原样保留）。`config.get` 会多返回一个 `profile` 块（含**读取期派生**的实际生效种子，界面据此画图案；这个派生值不会写进文件）。
@@ -376,13 +374,12 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | `core.health.incident_keep` | 20 | 1–100 的整数 | 事件包保留份数（轮转删最旧） |
 | `core.health.auto_restart` | true | 布尔 | false = 只抓证据 + 托盘提示（转手动重启） |
 | `core.health.auto_restart_cooldown_ms` | 600000 | 60000–3600000 的整数 | 冷却窗内第二次假死不再自动重启（防循环） |
-| `core.health.vm_service` | true | 布尔 | 关掉后证据阶梯从 MiniDump 起（不写 `core.vmuri`） |
-| `core.debug_hooks` | false | 布尔 | 打开后才允许 `debug.stall` 注入同步阻塞；**生产不要打开** |
+| `core.debug_hooks` | false | 布尔 | 打开后才允许 `debug.stall` 模拟无响应；**生产不要打开** |
 
 - 缺块 / 缺键 / 值非法都**回落默认并留一行日志**（回落可见、不拒绝启动）。
 - **改完要重启壳**：壳在启动时读一次这些阈值（与 `tool` 块的 `parallel_max` 同口径）。
-- **VM service 的攻击面（披露）**：`core.health.vm_service=true` 时核心会带 `--enable-vm-service=0` 启动，VM service 只绑 `127.0.0.1`、端口自动分配，但**无鉴权**（本机回环上没有任何身份校验）—— 本机上任何进程（包括本机网页）只要拿到 `core.vmuri` 里的 token URI 就能连上去读栈、暂停/恢复 isolate。这是本机单用户开发机上的已知边界；不需要这个通道（或想缩小攻击面）时把 `core.health.vm_service` 设为 false，代价是假死时只剩 MiniDump 与壳侧快照。
-- **`core.debug_hooks` 的风险（披露）**：打开后任何本机进程都能调 `debug.stall` 让核心主 isolate 同步阻塞指定秒数 —— 等价于把「假死」变成一个可被远程触发的按钮。它只用于故障注入与排障演练，生产配置保持 false。
+- 桌面壳检测到假死后，按进程归属尝试保存 Rust 业务进程的 MiniDump、壳侧快照和判定记录。退出超时另存进程和转储证据，路径见 [排查手册](troubleshooting.md)。
+- `core.debug_hooks` 仅用于故障演练。打开后能访问本机核心的进程可以通过 `debug.stall` 模拟无响应。日常使用请保持 `false`。
 
 ## 出错时会看到什么
 
@@ -408,8 +405,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 
 贴进输入框的图片有两条**代码里固定的**规矩，它们**不是** `config.json` 的键（改不了）：
 
-- **单张上限 33554432 字节（32 MiB）**：取自 `lib/services/image_budget.dart` 的
-  常量 `kMaxImageBytes`，出处 `Docs/DeepSeekAPIDoc.md` §6.4.3「单张图片最大大小」。
+- **单张上限为 33554432 字节（32 MiB）**。参见 `Docs/DeepSeekAPIDoc.md` §6.4.3「单张图片最大大小」。
   超限的图片在上传时就被拒绝并显示原因（不截断、不静默丢图）。
 - **类型判定看文件头魔数**（PNG / JPEG / GIF / WebP），扩展名与声明的 MIME 都不作数。
 
@@ -477,6 +473,4 @@ Vite 环境变量（`VITE_BOTTOM_THRESHOLD_PX`、`VITE_RECONNECT_BASE_MS`、
   占位；留空保存 = 恢复默认）。
 - 改这两个设置走 `group.update`（`reactionsEnabled` / `maxRounds`；`maxRounds` 显式「null」
   = 恢复默认，字段缺席 = 不改）；反应链运行中返回可归因 busy，不排队。
-- 它们的**默认值与范围是代码常量**（`kDefaultMaxReactionRounds = 100`、
-  `kMinMaxReactionRounds = 1`、`kMaxMaxReactionRounds = 100`；2026-12-01 用户拍板调大），
-  不是配置项；想改默认值只能改代码并重新构建，不要指望在 `config.json` 里加键。
+- 默认上限为 100，取值范围为 1–100。每个群的设置保存在会话数据中，`config.json` 不提供全局覆盖项。

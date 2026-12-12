@@ -1,3 +1,4 @@
+import { fixtureHostname as emulatorHost, temporaryCertificates } from './mobile_fixture_tls.mjs';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -18,7 +19,7 @@ import { sendFixtureChat } from './provider_catalog_chat.mjs';
 import { createFaultController, createFaultRelay, createSendFaults } from './paired_mobile_fault_relay.mjs';
 import { startShellPairedFixture } from './shell_paired_fixture.mjs';
 import {
-  findDart, insertMessageRow, insertSessionRow, log, openTempDb, REPO_ROOT,
+  nativeCommand, findCli, insertMessageRow, insertSessionRow, log, openTempDb, REPO_ROOT,
   Rpc, startRealCore, waitFor,
 } from './real_core.mjs';
 
@@ -39,22 +40,18 @@ assert.ok(!androidSendFaults || faultArg, 'Android send faults require a dedicat
 const faults = faultArg ? createFaultController() : null;
 assert.ok(!(wizard && faults), 'Choose either the wizard or the fault fixture');
 const gui = wizard || faults || process.argv.includes('--gui-fixture');
-const guiPort = wizardArg || faultArg ? Number((wizardArg ?? faultArg).split('=')[1]) : 19443;
-assert.ok(Number.isInteger(guiPort) && guiPort > 1024 && guiPort <= 65535, 'Invalid isolated wizard TLS port');
+const guiPort = wizardArg || faultArg ? Number((wizardArg ?? faultArg).split('=')[1]) : 19466;
+assert.ok(guiPort === 19466, 'Invalid isolated wizard TLS port');
 const targets = process.argv.slice(2).filter((arg) => arg !== '--gui-fixture' && arg !== wizardArg && arg !== faultArg && arg !== '--android-send-faults' && arg !== '--desktop-close-probe' && arg !== '--group-recovery' && arg !== '--group-append-gui' && arg !== '--http-idle-probe' && arg !== '--shell-liveness');
-assert.ok(targets.length === 0 || targets.length === 3,
-  'Usage: node web/e2e/paired_mobile_transport.mjs [--gui-fixture|--wizard-fixture=<tls-port>|--fault-fixture=<tls-port>] [--android-send-faults|--desktop-close-probe|--group-recovery|--group-append-gui|--http-idle-probe] [<host.exe> <dartvm.exe> <fixture-worker.dill>]');
-const rust = targets.length === 3;
+assert.ok(targets.length === 2,
+  'Usage: node web/e2e/paired_mobile_transport.mjs [--gui-fixture|--wizard-fixture=<tls-port>|--fault-fixture=<tls-port>] [--android-send-faults|--desktop-close-probe|--group-recovery|--group-append-gui|--http-idle-probe] <host.exe> <mobile-fixture-worker.exe>');
 const shellPort = Number(process.env.ALIASAGENT_1D_SHELL_PORT ?? 55265);
-assert.ok(!shellLiveness || (rust && !gui && process.env.ALIASAGENT_1D_FIXTURE_SHELL &&
+assert.ok(!shellLiveness || (!gui && process.env.ALIASAGENT_1D_FIXTURE_SHELL &&
   process.env.ALIASAGENT_1D_RELEASE_CLI && Number.isInteger(shellPort) && shellPort > 1024 && shellPort <= 65535),
-  '--shell-liveness requires host/VM/fixture worker plus ALIASAGENT_1D_FIXTURE_SHELL and ALIASAGENT_1D_RELEASE_CLI');
-assert.ok(!httpIdleProbe || (rust && !gui && !groupRecovery),
+  '--shell-liveness requires native host/fixture worker plus ALIASAGENT_1D_FIXTURE_SHELL and ALIASAGENT_1D_RELEASE_CLI');
+assert.ok(!httpIdleProbe || (!gui && !groupRecovery),
   '--http-idle-probe requires the Rust candidate and runs independently of GUI and group recovery');
-const [host, vm, worker] = targets.map((file) => fs.realpathSync.native(file));
-const dart = shellLiveness ? undefined : findDart();
-const fixture = 'test/fixtures/mobile_transport_worker.dart';
-const emulatorHost = 'aliasagent-fixture.cpolar.cn';
+const [host, worker] = targets.map((file) => fs.realpathSync.native(file));
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'aliasagent-paired-transport-'));
 const imageBytes = fs.readFileSync(path.join(REPO_ROOT, 'assets/brand/alias-agent-icon-256.png'));
 const imageHash = createHash('sha256').update(imageBytes).digest('hex');
@@ -105,14 +102,7 @@ function certificates() {
       ca: fs.readFileSync(path.join(supplied, 'ca.crt')),
     };
   }
-  const tool = process.env.OPENSSL_EXE || 'C:/Program Files/Git/usr/bin/openssl.exe';
-  const keyPath = path.join(scratch, 'test.key');
-  const crtPath = path.join(scratch, 'test.crt');
-  execFileSync(tool, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-    '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
-    '-keyout', keyPath, '-out', crtPath], { stdio: 'ignore', windowsHide: true });
-  const cert = fs.readFileSync(crtPath);
-  return { cert, key: fs.readFileSync(keyPath), ca: cert };
+  return temporaryCertificates(scratch);
 }
 
 async function startTls() {
@@ -141,8 +131,8 @@ async function startTls() {
     }
     client.pipe(upstream).pipe(client);
   });
-  const tlsPort = await listen(front, gui ? guiPort : 0);
-  publicOrigin = gui ? `https://${emulatorHost}` : `https://127.0.0.1:${tlsPort}`;
+  const tlsPort = await listen(front, guiPort);
+  publicOrigin = 'https://' + emulatorHost;
   return tlsPort;
 }
 
@@ -225,7 +215,7 @@ function request(origin, route, { method = 'GET', headers, body } = {}) {
     const address = new URL(route, origin);
     const client = address.protocol === 'https:' ? https : http;
     const checkServerIdentity = (_, certificate) => tls.checkServerIdentity(address.hostname, certificate);
-    const localTls = gui && address.origin === publicOrigin
+    const localTls = address.origin === publicOrigin
       ? { port: guiPort, lookup: lookupLoopback, headers: { Host: address.host, ...headers } }
       : {};
     const req = client.request(address, { method, headers, ca, agent: false, checkServerIdentity, ...localTls }, async (response) => {
@@ -319,12 +309,10 @@ async function pairedDevice(userAgent) {
 async function mobileConnection(cookie, origin = publicOrigin) {
   const address = new URL('/ws', publicOrigin.replace(/^https:/, 'wss:'));
   const headers = cookie ? { Cookie: cookie } : {};
-  if (gui) {
-    headers.Host = address.host;
-    address.port = guiPort;
-  }
+  headers.Host = address.host;
+  address.port = guiPort;
   const sock = new WebSocket(address, {
-    ca, origin, headers, lookup: gui ? lookupLoopback : undefined, handshakeTimeout: 5000,
+    ca, origin, headers, lookup: lookupLoopback, handshakeTimeout: 5000,
   });
   await new Promise((resolve, reject) => {
     sock.once('open', resolve);
@@ -536,15 +524,11 @@ async function taskViaCli(command, groupId, clientSendId) {
   const args = ['--profile', 'test', '--port', new URL(core.url).port,
     'task', command, '--group', groupId, '--send-id', clientSendId];
   if (command === 'wait') args.push('--timeout', '30');
-  const { stdout: raw } = await execFileAsync(dart, ['run', 'bin/alias_agent.dart', ...args], {
+  const { stdout: raw } = await execFileAsync(findCli(), ['--config', core.configPath, ...args], {
     cwd: REPO_ROOT, encoding: 'utf8', windowsHide: true, timeout: 50000,
     env: { ...process.env, ALIASAGENT_PROFILE: 'test', ALIASAGENT_DATA_ROOT: core.configDir },
   });
-  // dart run may report native build-hook progress on stdout before the CLI's
-  // single JSON receipt. The CLI value always ends the output.
-  const receiptStart = raw.indexOf('{');
-  assert.ok(receiptStart >= 0, 'Management CLI did not return a task receipt');
-  return JSON.parse(raw.slice(receiptStart));
+  return JSON.parse(raw);
 }
 
 function checkListenerOwnership(ping) {
@@ -555,11 +539,11 @@ function checkListenerOwnership(ping) {
   const mobile = '127.0.0.1:' + Number(fs.readFileSync(path.join(core.configDir, 'mobile-fixture-port'), 'utf8'));
   assert.notEqual(mobile, local);
   const ownerOf = (address) => rows.filter(([, localAddress]) => localAddress === address).map((row) => Number(row.at(-1)));
-  const owner = rust ? core.child.pid : ping.pid;
+  const owner = core.child.pid;
   assert.deepEqual(ownerOf(local), [owner]);
   assert.deepEqual(ownerOf(mobile), [owner]);
-  if (rust) assert.ok(!rows.some((row) => Number(row.at(-1)) === ping.pid), 'Dart worker owns a TCP listener');
-  log('listener ownership', { local: true, paired: true, owner: rust ? 'Rust' : 'Dart' });
+  assert.ok(!rows.some((row) => Number(row.at(-1)) === ping.pid), 'Business worker owns a TCP listener');
+  log('listener ownership', { local: true, paired: true, owner: 'Rust' });
 }
 
 async function verify() {
@@ -714,9 +698,9 @@ async function verifyHttpIdle() {
     operation, sleep(ms, undefined, { ref: false }).then(() => { throw new Error(message); }),
   ]);
   const ping = async () => assert.equal((await within(mobileRpc.request('core.ping'), 5000, 'Mobile WS ping timed out')).ok, true);
-  const { hostname, host: authority, port } = new URL(publicOrigin);
+  const { hostname, host: authority } = new URL(publicOrigin);
   async function connectHttp() {
-    const socket = tls.connect({ host: hostname, port: Number(port), ca });
+    const socket = tls.connect({ host: '127.0.0.1', port: guiPort, servername: hostname, ca });
     clients.push(socket);
     await within(once(socket, 'secureConnect'), 5000, 'HTTP TLS handshake timed out');
     return socket;
@@ -862,8 +846,7 @@ try {
   }
   const fixtureOptions = {
     tempPrefix: 'aliasagent-paired-mobile-',
-    coreCommand: rust ? { executable: host, args: ['--worker', vm, `--worker-arg=${worker}`] }
-      : { executable: dart, args: ['run', fixture] },
+    coreCommand: nativeCommand(host, worker),
     providerBaseUrl,
     prepareConfig(configPath) {
       const root = path.dirname(configPath);
@@ -880,7 +863,7 @@ try {
     },
   };
   core = shellLiveness ? await startShellPairedFixture({
-    ...fixtureOptions, scratch, host, vm, worker, port: shellPort,
+    ...fixtureOptions, scratch, host, worker, port: shellPort,
     shell: fs.realpathSync.native(process.env.ALIASAGENT_1D_FIXTURE_SHELL),
     releaseCli: fs.realpathSync.native(process.env.ALIASAGENT_1D_RELEASE_CLI),
   }) : await startRealCore(fixtureOptions);

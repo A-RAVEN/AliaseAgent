@@ -118,7 +118,7 @@ pub(in crate::native) fn start(core: &Core) {
     if PENDING.set(rx).is_err() {
         return;
     }
-    let path = core.program.join("native").join("sidecar.dll");
+    let path = core.sidecar.clone();
     let config = settings(core);
     // A cold browser probe can take longer than the shell startup deadline.
     // This thread owns no Core, DB, output pipe or data-root lock. In particular

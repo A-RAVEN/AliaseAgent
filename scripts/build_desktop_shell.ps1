@@ -12,8 +12,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not (Test-Path (Join-Path $repoRoot 'pubspec.yaml'))) {
-    Write-Host "[build] 错误：$repoRoot 看起来不是仓库根（缺 pubspec.yaml）" -ForegroundColor Red
+if (-not (Test-Path (Join-Path $repoRoot 'rust/core-host/Cargo.toml'))) {
+    Write-Host "[build] 错误：$repoRoot 看起来不是仓库根（缺 rust/core-host/Cargo.toml）" -ForegroundColor Red
     exit 1
 }
 

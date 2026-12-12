@@ -163,7 +163,7 @@ public class CoreHealthWatchdogTests
         try
         {
             var paths = CoreHealthPaths.ForConfigDir(directory.FullName);
-            File.WriteAllText(paths.VmUriPath, """{"pid":11111,"uri":"stale-private-token"}""");
+            File.WriteAllText(Path.Combine(paths.ConfigDir, "core.vmuri"), """{"pid":11111,"uri":"stale-private-token"}""");
             File.WriteAllText(paths.HeartbeatPath, """{"pid":11111,"seq":1}""");
             var config = Config();
             var recorder = new IncidentRecorder(paths, config, _ => { });

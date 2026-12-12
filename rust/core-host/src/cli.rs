@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
 };
 
-pub const USAGE: &str = "Usage: aliasagent-core --worker <exe> [--worker-arg=<value>] --profile <daily|dev|test> [--port <n>] [Dart core options]";
+pub const USAGE: &str = "Usage: aliasagent-core --worker <exe> [--worker-arg=<value>] --profile <daily|dev|test> [--port <n>] [--config <path>] [--lock <path>] [--web-root <path>]";
 
 #[derive(Debug)]
 pub struct Options {
@@ -71,9 +71,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, &'stat
                 forwarded.extend([arg, value]);
             }
             Some("--data-root" | "--config" | "--lock") => {
-                let value = args
-                    .next()
-                    .ok_or("A Dart core option is missing its value")?;
+                let value = args.next().ok_or("A core option is missing its value")?;
                 forwarded.extend([arg, value]);
             }
             Some("--worker-arg") => return Err("Use --worker-arg=<value>"),
@@ -148,8 +146,8 @@ mod tests {
     fn preserves_worker_argument_boundaries_and_forwarded_order() {
         let parsed = options(&[
             "--worker",
-            "C:/worker dir/dart.exe",
-            "--worker-arg=C:/worker dir/core.dill",
+            "C:/worker dir/aliasagent-core.exe",
+            "--worker-arg=--native-worker",
             "--config",
             "C:/data dir/config.json",
             "--port",
@@ -160,12 +158,15 @@ mod tests {
             "--future-worker-option",
         ])
         .unwrap();
-        assert_eq!(parsed.worker, PathBuf::from("C:/worker dir/dart.exe"));
+        assert_eq!(
+            parsed.worker,
+            PathBuf::from("C:/worker dir/aliasagent-core.exe")
+        );
         assert_eq!(parsed.port, 0);
         assert_eq!(
             parsed.args,
             [
-                "C:/worker dir/core.dill",
+                "--native-worker",
                 "",
                 "--config",
                 "C:/data dir/config.json",
@@ -187,10 +188,18 @@ mod tests {
             ("--profile", "test"),
         ] {
             assert!(
-                options(&["--worker", "dart.exe", "--profile", "test", option, value]).is_err()
+                options(&[
+                    "--worker",
+                    "aliasagent-core.exe",
+                    "--profile",
+                    "test",
+                    option,
+                    value
+                ])
+                .is_err()
             );
         }
-        assert!(options(&["--worker", "dart.exe"]).is_err());
+        assert!(options(&["--worker", "aliasagent-core.exe"]).is_err());
     }
 
     #[test]
@@ -199,7 +208,7 @@ mod tests {
         for profile in ["daily", "dev", "test"] {
             let mut parsed = options(&[
                 "--worker",
-                "dart.exe",
+                "aliasagent-core.exe",
                 "--profile",
                 profile,
                 "--port",

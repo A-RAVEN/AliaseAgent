@@ -29,7 +29,7 @@ public sealed class CoreReadinessProbe
     /// <summary>探针发出的方法名（逐字核对用）。</summary>
     public const string PingMethod = "core.ping";
 
-    /// <summary>核心 WebSocket 路径（与 `lib/core/headless_core.dart` 的常量同值）。</summary>
+    /// <summary>核心 WebSocket 路径。</summary>
     public const string WebSocketPath = "/ws";
 
     private readonly Action<string> _log;

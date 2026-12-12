@@ -37,16 +37,18 @@ impl Context {
         }
     }
 
-    pub fn from_environment() -> Option<Self> {
-        let root = PathBuf::from(std::env::var_os("ALIASAGENT_PROGRAM_ROOT")?);
-        let generation = std::env::var("ALIASAGENT_LAUNCH_ID").ok()?;
+    pub fn from_environment() -> io::Result<Option<Self>> {
+        let Some(root) = std::env::var_os("ALIASAGENT_PROGRAM_ROOT").map(PathBuf::from) else {
+            return Ok(None);
+        };
+        let generation = std::env::var("ALIASAGENT_LAUNCH_ID").unwrap_or_default();
         if !root.is_absolute() || generation.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(Self {
+        Ok(Some(Self {
             generation,
-            sidecar: root.join("native").join("sidecar.dll"),
-        })
+            sidecar: crate::sidecar_path::resolve(&root)?,
+        }))
     }
 }
 
@@ -351,8 +353,13 @@ impl Executions {
                 "group.chain" => crate::group_execution::run(data, commands, sink.clone()).await,
                 "compaction.decide" | "compaction.publish" => {
                     crate::compaction_execution::run(
-                        operation == "compaction.publish", data, commands, &sink, &sink.run
-                    ).await
+                        operation == "compaction.publish",
+                        data,
+                        commands,
+                        &sink,
+                        &sink.run,
+                    )
+                    .await
                 }
                 _ => Err("unknown_execution_operation"),
             };

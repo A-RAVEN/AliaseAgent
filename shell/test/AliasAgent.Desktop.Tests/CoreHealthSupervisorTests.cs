@@ -66,7 +66,6 @@ public class CoreHealthSupervisorTests : IDisposable
             {
                 auto_restart = autoRestart,
                 auto_restart_cooldown_ms = cooldownMs,
-                vm_service = false,
                 ping_timeout_ms = 300,
                 incident_keep = 5,
                 heartbeat_interval_ms = 1000,

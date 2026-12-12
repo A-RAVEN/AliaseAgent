@@ -69,40 +69,27 @@ public sealed class RuntimeProfileTests : IDisposable
         var layout = new LaunchLayout { Root = Path.Combine(_sandbox, "source checkout"), IsRelease = false };
         var webRoot = Directory.CreateDirectory(layout.WebRoot).FullName;
         File.WriteAllText(Path.Combine(webRoot, "index.html"), "fixture");
-        string Artifact(string name)
-        {
-            var path = Path.Combine(_sandbox, name);
-            File.WriteAllText(path, "path-only fixture");
-            return path;
-        }
-        var inputs = new Dictionary<string, string>
-        {
-            ["ALIASAGENT_TEST_RUST_HOST"] = Artifact("rust host.exe"),
-            ["ALIASAGENT_TEST_RUST_VM"] = Artifact("dartvm.exe"),
-            ["ALIASAGENT_TEST_RUST_KERNEL"] = Artifact("worker kernel.dill"),
-            ["ALIASAGENT_TEST_RUST_ROOT"] = root,
-        };
-        string? Read(string key) => inputs.GetValueOrDefault(key);
+        var host = Path.Combine(layout.Root, "rust", "core-host", "target", "debug", "aliasagent-core.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(host)!);
+        File.WriteAllText(host, "fixture");
+        string? Read(string key) => key == "ALIASAGENT_TEST_RUST_ROOT" ? root : null;
         var options = DesktopOptions.Parse(["--profile", "test", "--data-root", parent, "--port", "55224"]);
         Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(options, layout, home, Read));
         File.WriteAllText(Path.Combine(root, RuntimeProfile.RustRootMarker), RuntimeProfile.RustRootVersion);
         Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(
             DesktopOptions.Parse(["--profile", "test"]), layout, home, Read));
-        var kernel = inputs["ALIASAGENT_TEST_RUST_KERNEL"];
-        inputs.Remove("ALIASAGENT_TEST_RUST_KERNEL");
-        Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(options, layout, home, Read));
-        inputs["ALIASAGENT_TEST_RUST_KERNEL"] = kernel;
-
         using var profile = RuntimeProfile.Resolve(options, layout, home, Read);
         using var reopened = RuntimeProfile.Resolve(options, layout, home, Read);
         Assert.Equal(root, profile.DataRoot);
         Assert.Equal(profile.InstanceSuffix, reopened.InstanceSuffix);
-        var command = layout.BuildCommand(profile, options.CliPort!.Value, "test-launch-id", enableVmService: true);
-        Assert.Equal(inputs["ALIASAGENT_TEST_RUST_HOST"], command.FileName);
+        var command = layout.BuildCommand(profile, options.CliPort!.Value, "test-launch-id");
+        Assert.Equal(host, command.FileName);
+        Assert.True(command.WaitForJobAssignment);
+        Assert.Equal(layout.Root, command.Environment!["ALIASAGENT_PROGRAM_ROOT"]);
         Assert.Equal(55224, command.Port);
-        Assert.Equal(new[] { "--worker", inputs["ALIASAGENT_TEST_RUST_VM"], "--worker-arg=--no-dds", $"--worker-arg={kernel}",
+        Assert.Equal(new[] { "--worker", host, "--worker-arg=--native-worker",
             "--profile", "test", "--port", "55224", "--config", profile.ConfigPath,
-            "--lock", profile.LockPath, "--web-root", webRoot }, command.ArgumentList);
+            "--lock", profile.LockPath, "--web-root", webRoot, "--wait-for-shell" }, command.ArgumentList);
         Assert.Equal(root, command.Environment!["ALIASAGENT_DATA_ROOT"]);
         Assert.Equal("test", command.Environment["ALIASAGENT_PROFILE"]);
         Assert.Equal("test-launch-id", command.LaunchId);
@@ -113,15 +100,25 @@ public sealed class RuntimeProfileTests : IDisposable
         using var sourceDaily = RuntimeProfile.Resolve(DesktopOptions.Parse(["--profile", "daily"]), layout, home, Read);
         using var packaged = RuntimeProfile.Resolve(options, Layout(release: true), home, Read);
         using var defaultTest = RuntimeProfile.Resolve(options, layout, home, _ => null);
-        Assert.Null(sourceDev.RustTest);
-        Assert.Null(sourceDaily.RustTest);
-        Assert.Null(packaged.RustTest);
-        Assert.Null(defaultTest.RustTest);
+        Assert.NotEqual(root, sourceDev.DataRoot);
+        Assert.NotEqual(root, sourceDaily.DataRoot);
         Assert.NotEqual(root, packaged.DataRoot);
         Assert.NotEqual(root, defaultTest.DataRoot);
         reopened.Dispose();
         profile.Dispose();
         Assert.True(Directory.Exists(root));
+    }
+
+    [Fact]
+    public void MissingDevArtifactsAreNamedBeforeLaunch()
+    {
+        var layout = Layout();
+        using var profile = RuntimeProfile.Resolve(DesktopOptions.Parse([]), layout, _sandbox);
+        var error = Assert.Throws<DesktopOptionException>(() => layout.BuildCommand(profile, 43219, "test"));
+        Assert.Contains("aliasagent-core.exe", error.Message);
+        Assert.Contains("cargo build", error.Message);
+        Assert.Contains(layout.WebRoot, error.Message);
+        Assert.Contains("npm run build", error.Message);
     }
 
     [Fact]
@@ -198,9 +195,10 @@ public sealed class RuntimeProfileTests : IDisposable
     [Fact]
     public void BrokenReleaseManifestDoesNotFallBackToRepository()
     {
-        var sourceCore = Directory.CreateDirectory(Path.Combine(_sandbox, "bin")).FullName;
-        File.WriteAllText(Path.Combine(_sandbox, "pubspec.yaml"), "");
-        File.WriteAllText(Path.Combine(sourceCore, "alias_agent_core.dart"), "");
+        var sourceCore = Directory.CreateDirectory(Path.Combine(_sandbox, "rust", "core-host")).FullName;
+        var web = Directory.CreateDirectory(Path.Combine(_sandbox, "web")).FullName;
+        File.WriteAllText(Path.Combine(web, "package.json"), "{}");
+        File.WriteAllText(Path.Combine(sourceCore, "Cargo.toml"), "");
         var release = Layout(release: true);
         Directory.CreateDirectory(release.Root);
         Assert.False(LaunchLayout.Resolve(DesktopOptions.Parse([]), release.Root).IsRelease);

@@ -1,22 +1,23 @@
 # 用 CLI 搭建 Agent 模板
 
-Windows 正式版从 1.1.0 起在程序目录提供 `aliasagent.exe`。在该目录打开 PowerShell 即可运行以下命令。帮助在核心关闭时也可用。打开同版本桌面应用后即可管理日常会话；源码入口默认连接开发版。
+Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。在该目录打开 PowerShell 即可运行下列命令。帮助和方法目录可离线查看，`call` 需要对应环境的核心已启动。CLI 优先使用 `--profile`，其次读取 `ALIASAGENT_PROFILE`，两者都未指定时连接日常版 `daily`。
 
 ```powershell
 .\aliasagent.exe --help
 .\aliasagent.exe methods group.task.get
-.\aliasagent.exe call core.ping --empty
-.\aliasagent.exe call group.list --empty
+.\aliasagent.exe --profile daily call core.ping --empty
+.\aliasagent.exe --profile daily call group.list --empty
 ```
 
-在仓库根目录打开 PowerShell，启动目标环境的 AliasAgent，再运行管理命令。以下例子使用开发版。目标环境的模板、会话和群可以在同一环境的桌面应用里继续编辑和使用。
+开发版在仓库根运行 `.\run.bat` 构建并启动。只构建时用 `pwsh -File scripts/start_development.ps1 -BuildOnly`。`scripts/aliasagent.cmd` 调用 `rust/core-host/target/debug/aliasagent.exe`。使用开发数据时显式指定 `--profile dev`，测试环境用 `--profile test --port <实测端口>`。管理命令连接已有核心，不会另开应用。
 
 ```powershell
 & .\scripts\aliasagent.cmd --profile dev methods
 & .\scripts\aliasagent.cmd --profile dev methods template.save
+& .\scripts\aliasagent.cmd --profile dev call core.ping --empty
 ```
 
-上面两条命令可以离线列出方法、查阅模板及会话工作流的参数和结果示例。用 `call <方法名>` 连接核心，参数作为 UTF-8 JSON 对象写入标准输入。无参调用可以在方法名后加 `--empty`。PowerShell 5.1 中先设置管道编码；多行系统提示词交给 `ConvertTo-Json` 转义。退出码 0 表示 RPC 成功，2 表示输入错误，3 表示连接或实例身份错误，4 表示核心拒绝了该方法调用。执行模型任务时还要检查返回结果里的状态。
+前两条命令可以离线列出方法、查阅模板及会话工作流的参数和结果示例。第三条用于核实运行中的开发核心。用 `call <方法名>` 连接核心，参数作为 UTF-8 JSON 对象写入标准输入。无参调用可以在方法名后加 `--empty`。PowerShell 5.1 中先设置管道编码；多行系统提示词交给 `ConvertTo-Json` 转义。退出码 0 表示 RPC 成功，2 表示输入错误，3 表示连接或实例身份错误，4 表示核心拒绝了该方法调用。执行模型任务时还要检查返回结果里的状态。
 
 ### 显示同一核心的工作区
 

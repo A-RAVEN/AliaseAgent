@@ -1,6 +1,8 @@
 # AliasAgent
 
-Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库（Anthropic API + 工具执行）。
+WebView2 桌面 AI 对话应用，由 Rust 宿主和业务进程调用 C++ Sidecar 动态库（Anthropic API + 工具执行）。
+
+> 当前开发、测试和验收遵守 [AGENTS.md](AGENTS.md) 与 [测试指南](Docs/TESTING.md)。旧 SDK 命令、旧测试路径及事故引用只作历史说明。
 
 ## 关键规则
 
@@ -22,7 +24,7 @@ Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库（
   2. `~/.aliasagent/logs/desktop-shell.log` 尾部——壳视角：核心退出与退出码、假死判定、礼停/终止、排水丢弃计数。
   3. `~/.aliasagent/logs/sidecar.log` 尾部——C++ 侧：browser-record、API 错误、崩溃前输出。
   4. `~/.aliasagent/crashes/`——C++ minidump 与 `crash.log`（crash-diagnostics）。
-  5. 进程与端口实况：`AliasAgent.Desktop`、`dart run bin/alias_agent_core.dart` 进程树、固定端口（默认 16705）netstat 连接分布；核心 0 CPU + 日志停更 + 端口接受不应答 = 假死特征。
+  5. 进程与端口实况：`AliasAgent.Desktop`、`aliasagent-core.exe` 与原生 worker 进程树、固定端口（默认 16705）netstat 连接分布；核心 0 CPU + 日志停更 + 端口接受不应答 = 假死特征。
 
 - **TODO 只有一个载体** — 根目录 `TODO.md`。禁止在别处另建 TODO / 待办文档；新增、更新、勾选一律改这一份。它只装"尚未开始 / 已立项待做"的事项；已确认缺陷放 `Docs/known-bugs.md`。
 
@@ -49,9 +51,9 @@ Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库（
   3. **提案层面就是硬性要求**：tasks.md 里必须有点名到测试层路径（`test/unit` / `test/widget` / `test/integration` / `integration_test` / `sidecar/test` / `test/smoke`）的任务；一条都没有的 proposal 不合格，不许进入 apply。守卫：`test/unit/openspec_proposal_test.dart` —— 每个还没归档的 change，其 tasks.md 必须至少出现一处测试层路径，否则红。**守卫的真实强度（2026-11-04 对抗审查核实，写在这里防止把它当成比实际更强的检查）**：它按**整行子串**判定，行内出现在哪都算命中（任务行、判据行、叙述行一视同仁），守卫注释自认"有意从宽"——所以它拦得住"一处都没提"，拦不住"只在叙述里提了路径、没有任何真写测试的任务"；后半截由 apply 验收与人审负责，不许引用守卫时说成"校验了任务行"。
 
 - **验证清单（声称"验证通过"之前逐层跑并贴实际输出，缺一层即未验证）**：
-  1. `flutter analyze` —— 改动文件不得新增问题。
-  2. **先让 DLL 是最新的，再跑全量 VM 测试。** 等价的两条无窗口路径：`powershell -NoProfile -File scripts\sync_sidecar_dll.ps1` 然后 `flutter test`；或 `run.bat` **只跑到 [4/5]**（[5/5] Launching 起窗，受首条禁令，未经许可不跑）。原因：`flutter test` 用**裸名字** `DynamicLibrary.open('sidecar.dll')` 加载**仓库根**那份；不先刷新会拿到 15 个 `Failed to lookup symbol 'browser_available'`，看着像回归，其实是流程绕行。守卫测试 `test/unit/sidecar_dll_freshness_test.dart` 会直接报出该跑哪条命令。
-  3. **live**：`flutter test --tags live --run-skipped integration_test/<用例> -d windows`。记录自动断言结果及所覆盖的状态。带界面的 live 用例须交付 `test/live_visual/<name>.png` 并核对截图格式、来源和构建。OS 级窗口的覆盖按实际截图来源记录。
+  1. 按变更检查 Rust、Web、原生与桌面壳静态诊断，不得新增问题。
+  2. `run.bat -BuildOnly` 构建当前 DLL 与开发制品，按 [测试指南](Docs/TESTING.md) 覆盖各层未验的用例并记录结果。
+  3. **live** 使用隔离配置、管理 CLI 与实际 GUI 的只读截图，记录模型、工具、文件状态、返回和失败证据。
   4. **C++**：`cmake --build sidecar/build/windows --config Debug` + `ctest --test-dir sidecar/build/windows -C Debug`（或 `sidecar_tests.exe "[tag]"`）。
   5. **整套冒烟**：两个入口、两套步骤，别混为一谈——`test/smoke/run_all.sh` 是 01_build / 02_analyze / 03_checkpoints / 04_launch_and_verify / 05_visual_regression 五步；Windows 的 `run.bat` 是 [1/5] Building Flutter app / [2/5] Validating build products / [3/5] Refreshing DLLs / [4/5] Smoke test / [5/5] Launching。**两处的启动类步骤（`04_launch_and_verify`、`05_visual_regression`、`[5/5] Launching`）会拉起应用窗口，受首条禁开窗规则管辖：默认跳过，只有用户当场许可"开窗口"时才跑**；其余无窗口步骤照常跑。**不含 live，不能代替第 3 条。**
   **禁止**：将局部通过推广为全量通过、用冒烟代替 live、把截图缺失登记为证据齐全、沿用改动前的通过数字、在无证据时将失败归为既有问题或环境问题。

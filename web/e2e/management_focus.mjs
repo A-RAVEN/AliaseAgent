@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import puppeteer from 'puppeteer-core';
-import { findDart, findEdge, REPO_ROOT, startRealCore } from './real_core.mjs';
+import { findCli, findEdge, REPO_ROOT, startRealCore } from './real_core.mjs';
 
 const core = await startRealCore({ tempPrefix: 'management-focus-' });
 let browser;
@@ -11,10 +11,11 @@ const row = id => `${byId('session-row')}[data-session-id="${id}"]`;
 const templateRow = name => `${byId('template-row')}[data-name="${name}"]`;
 
 function call(method, params) {
-  const { ALIASAGENT_DATA_ROOT: ignored, ...environment } = process.env;
-  return JSON.parse(execFileSync(findDart(), [
-    'bin/alias_agent.dart', '--profile', 'test', '--port', new URL(core.url).port,
-    'call', method,
+  const environment = { ...process.env, ALIASAGENT_PROFILE: 'test', ALIASAGENT_DATA_ROOT: core.configDir,
+    ALIASAGENT_PROGRAM_ROOT: REPO_ROOT };
+  return JSON.parse(execFileSync(findCli(), [
+    '--profile', 'test', '--port', new URL(core.url).port,
+    '--config', core.configPath, 'call', method,
   ], { cwd: REPO_ROOT, env: environment, input: JSON.stringify(params), encoding: 'utf8' }));
 }
 

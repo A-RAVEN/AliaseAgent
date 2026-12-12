@@ -14,7 +14,7 @@ const STATE_FILES: &[&str] = &[
     "aliasagent.db-shm",
     "aliasagent.db-wal",
     "aliasagent.db-journal",
-    "core.vmuri",
+    "core.desktop.json",
     "mobile-access/devices.json",
     "mobile-access/settings.json",
 ];

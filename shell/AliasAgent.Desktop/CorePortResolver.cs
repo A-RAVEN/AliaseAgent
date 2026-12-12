@@ -5,7 +5,7 @@ namespace AliasAgent.Desktop;
 /// <summary>
 /// 壳侧读配置里的固定端口 `core.port`（change `windows-desktop-shell` D2 / 任务 3.3）。
 ///
-/// 口径与 Dart 侧 `AppConfig._parseCorePort` **同一张表**：`core.port` 缺席 / 不是
+/// 口径与 核心 **同一张表**：`core.port` 缺席 / 不是
 /// 整数 / 越界时回落具名默认并**留一行日志**（回落可见，不静默、也不拒绝启动）；
 /// 合法值生效。日志走构造注入的落点（生产 = 壳日志文件，测试 = 内存收集）。
 ///

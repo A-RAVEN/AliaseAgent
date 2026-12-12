@@ -9,10 +9,8 @@ param(
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
     [string]$VcRuntimeDirectory,
     [string]$Catch2Source,
-    [string]$DartSdk,
     [string]$Cargo,
     [string]$CargoTargetDirectory,
-    [switch]$NativeRust,
     [string]$ReuseAssetsFrom,
     [string]$SidecarDll,
     [switch]$Offline
@@ -28,7 +26,6 @@ function Invoke-BuildCommand([string]$Executable, [string[]]$Arguments) {
 }
 
 $repo = Split-Path -Parent $PSScriptRoot
-if ($ReuseAssetsFrom -and !$NativeRust) { throw '-ReuseAssetsFrom requires -NativeRust.' }
 if ($SidecarDll) {
     if (!$ReuseAssetsFrom) { throw '-SidecarDll requires -ReuseAssetsFrom.' }
     $sidecarItem = Get-Item -LiteralPath $SidecarDll
@@ -40,8 +37,7 @@ if ($SidecarDll) {
     $sidecarHash = (Get-FileHash -LiteralPath $SidecarDll -Algorithm SHA256).Hash
 }
 if (!$OutputRoot) {
-    $outputFolder = if ($NativeRust) { 'build/windows-native-candidates' } else { 'build/windows-release' }
-    $OutputRoot = Join-Path $repo $outputFolder
+    $OutputRoot = Join-Path $repo 'build/windows-release'
 }
 if ($CargoTargetDirectory) {
     $CargoTargetDirectory = (New-Item -ItemType Directory -Path $CargoTargetDirectory -Force).FullName
@@ -53,24 +49,11 @@ if (Test-Path -LiteralPath $target) { throw "Version already exists at $target. 
 if (!$Cargo) { $Cargo = 'cargo.exe' }
 $cargoExe = (Get-Command -Name $Cargo -CommandType Application).Source
 
-if (!$NativeRust) {
-    if (!$DartSdk) {
-        $flutterBin = Split-Path -Parent (Get-Command flutter.bat).Source
-        $DartSdk = Join-Path $flutterBin 'cache/dart-sdk'
-    }
-    $DartSdk = (Resolve-Path -LiteralPath $DartSdk).Path
-    $dartVm = Join-Path $DartSdk 'bin/dartvm.exe'
-    $runtimeDescription = & $dartVm --version 2>&1
-    if ($LASTEXITCODE -ne 0 -or ($runtimeDescription -join ' ') -notmatch 'windows_x64') {
-        throw "An x64 Windows Dart SDK is required. Found: $runtimeDescription"
-    }
-}
-
 if ($ReuseAssetsFrom) {
     $assetRoot = (Get-Item -LiteralPath $ReuseAssetsFrom).FullName
     $assetFile = Join-Path $assetRoot 'release-manifest.json'
     $assetHash = (Get-FileHash -LiteralPath $assetFile -Algorithm SHA256).Hash
-    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $assetRoot -RequireRust
+    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $assetRoot
     $assetManifest = Get-Content -LiteralPath $assetFile -Raw | ConvertFrom-Json
     if ((Get-FileHash -LiteralPath $assetFile -Algorithm SHA256).Hash -ne $assetHash) {
         throw 'The asset manifest changed during verification.'
@@ -103,8 +86,7 @@ $stage = Join-Path $work 'release'
 Push-Location $repo
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
-    $coreFolder = if ($NativeRust) { 'core' } else { 'core/snapshots' }
-    foreach ($folder in @($coreFolder, 'native', 'scripts', 'tools', 'web/dist')) {
+    foreach ($folder in @('core', 'native', 'scripts', 'tools', 'web/dist')) {
         New-Item -ItemType Directory -Force -Path (Join-Path $stage $folder) | Out-Null
     }
 
@@ -112,45 +94,21 @@ try {
         '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:AliasAgentReleaseLayout=true',
         '-p:DebugType=None', '-o', $stage)
 
-    if (!$NativeRust) {
-        $pubArguments = @('pub', 'get', '--enforce-lockfile')
-        if ($Offline) { $pubArguments += '--offline' }
-        Invoke-BuildCommand flutter.bat $pubArguments
-        # The CLI uses no native assets. Compile outside the Flutter package so the
-        # CLI compiler does not attempt to run the desktop SQLite build hook.
-        Push-Location ([IO.Path]::GetTempPath())
-        try {
-            Invoke-BuildCommand (Join-Path $DartSdk 'bin/dart.exe') @(
-                'compile', 'exe', '--target-arch=x64', '-DALIASAGENT_PACKAGED_CLI=true',
-                "-DALIASAGENT_RELEASE_VERSION=$Version", "--packages=$repo/.dart_tool/package_config.json",
-                '-o', (Join-Path $stage 'aliasagent.exe'), (Join-Path $repo 'bin/alias_agent.dart'))
-        } finally { Pop-Location }
-        $kernel = Join-Path $stage 'core/alias_agent_core.dill'
-        & (Join-Path $PSScriptRoot 'build_windows_core_kernel.ps1') -DartSdk $DartSdk -OutputFile $kernel
-        Copy-Item -LiteralPath $dartVm -Destination (Join-Path $stage 'core')
-        Copy-Item -LiteralPath (Join-Path $DartSdk 'bin/snapshots/dartdev_aot.dart.snapshot') -Destination (Join-Path $stage 'core/snapshots')
-        Copy-Item -LiteralPath (Join-Path $DartSdk 'LICENSE') -Destination (Join-Path $stage 'core/LICENSE')
-        $dartVersion = (Get-Content -LiteralPath (Join-Path $DartSdk 'version') -Raw).Trim()
-    }
-
     $cargoTarget = if ($CargoTargetDirectory) { $CargoTargetDirectory } else { Join-Path $work 'cargo-target' }
     $rustTarget = 'x86_64-pc-windows-msvc'
     $cargoArgs = @('build', '--release', '--locked', '--target', $rustTarget,
         '--manifest-path', 'rust/core-host/Cargo.toml', '--target-dir', $cargoTarget)
     if ($Offline) { $cargoArgs += '--offline' }
-    $cargoArgs += '--bin', 'aliasagent-core'
-    if ($NativeRust) { $cargoArgs += '--bin', 'aliasagent' }
+    $cargoArgs += '--bin', 'aliasagent-core', '--bin', 'aliasagent'
     $previousVersion = $env:ALIASAGENT_RELEASE_VERSION
     try {
-        if ($NativeRust) { $env:ALIASAGENT_RELEASE_VERSION = $Version }
+        $env:ALIASAGENT_RELEASE_VERSION = $Version
         Invoke-BuildCommand $cargoExe $cargoArgs
     } finally { $env:ALIASAGENT_RELEASE_VERSION = $previousVersion }
     $hostFile = Join-Path $cargoTarget "$rustTarget/release/aliasagent-core.exe"
     Copy-Item -LiteralPath $hostFile -Destination (Join-Path $stage 'core')
-    if ($NativeRust) {
-        Copy-Item -LiteralPath $hostFile -Destination (Join-Path $stage 'core/aliasagent-worker.exe')
-        Copy-Item -LiteralPath (Join-Path $cargoTarget "$rustTarget/release/aliasagent.exe") -Destination $stage
-    }
+    Copy-Item -LiteralPath $hostFile -Destination (Join-Path $stage 'core/aliasagent-worker.exe')
+    Copy-Item -LiteralPath (Join-Path $cargoTarget "$rustTarget/release/aliasagent.exe") -Destination $stage
 
     $cargoMetadataArgs = @('metadata', '--format-version', '1', '--locked', '--filter-platform', $rustTarget,
         '--manifest-path', 'rust/core-host/Cargo.toml')
@@ -220,7 +178,7 @@ try {
     }
     $crt = Join-Path $stage 'native/vcruntime140.dll'
     Copy-Item -LiteralPath $crt -Destination (Join-Path $stage 'core')
-    if ($NativeRust) { Copy-Item -LiteralPath $crt -Destination $stage }
+    Copy-Item -LiteralPath $crt -Destination $stage
 
     foreach ($worker in @('browser_worker.py', 'fetch_worker.py', 'requirements.txt')) {
         Copy-Item -LiteralPath "scripts/$worker" -Destination (Join-Path $stage 'scripts')
@@ -233,6 +191,8 @@ try {
         shell = 'AliasAgent.Desktop.exe'
         cli = 'aliasagent.exe'
         transport = 'rust'
+        nativeRust = $true
+        worker = 'core/aliasagent-worker.exe'
         host = 'core/aliasagent-core.exe'
         webRoot = 'web/dist'
         files = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
@@ -242,21 +202,12 @@ try {
             }
         })
     }
-    if ($NativeRust) {
-        $manifest['nativeRust'] = $true
-        $manifest['worker'] = 'core/aliasagent-worker.exe'
-        if ($ReuseAssetsFrom) { $manifest['reusedManifestSha256'] = $assetHash }
-        if ($SidecarDll) { $manifest['sidecarOverrideSha256'] = $sidecarHash }
-    } else {
-        $manifest['runtime'] = 'core/dartvm.exe'
-        $manifest['core'] = 'core/alias_agent_core.dill'
-        $manifest['dartVersion'] = $dartVersion
-    }
+    if ($ReuseAssetsFrom) { $manifest['reusedManifestSha256'] = $assetHash }
+    if ($SidecarDll) { $manifest['sidecarOverrideSha256'] = $sidecarHash }
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'release-manifest.json') -Encoding Ascii
-    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $stage -RequireRust -NativeRust:$NativeRust
+    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $stage
     [System.IO.Directory]::Move($stage, $target)
-    if ($NativeRust) { Write-Output "Built isolated native candidate $target" }
-    else { Write-Output "Published $target" }
+    Write-Output "Published $target"
 } finally {
     Pop-Location
     if ((Test-Path -LiteralPath $work) -and (Split-Path -Parent ([IO.Path]::GetFullPath($work))) -eq $output) {

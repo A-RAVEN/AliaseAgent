@@ -1,0 +1,135 @@
+{
+  "target": {
+    "kind": "native-release",
+    "version": "1.6.0-rc.6",
+    "programRoot": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64",
+    "executable": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\core\\aliasagent-core.exe",
+    "worker": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\core\\aliasagent-worker.exe",
+    "manifestSha256": "ef7b1e5617df1b55316b70d5f079cc70a1aa37bd06515b90874e04ecfbe4da98",
+    "hostSha256": "60e06a720add2479a0eea59ed598e6fb337024a991095d5b560c7db929fe5ded",
+    "workerSha256": "60e06a720add2479a0eea59ed598e6fb337024a991095d5b560c7db929fe5ded",
+    "cliSha256": "ad06777c0d4d8df1d52849da7704867fd484f89df134d276ca540fc6644b9044",
+    "sidecarSha256": "8ce6c900657ec48365d2bddd9f80a1435e8c315eae37333177d44841e4eb188b"
+  },
+  "startedAt": "2026-12-12T14:05:55.615Z",
+  "scenarios": {
+    "chat": {
+      "passed": true,
+      "observations": {
+        "single": {
+          "stream": [
+            "text",
+            "tool.call",
+            "tool.result",
+            "text",
+            "streaming stopped"
+          ],
+          "tool": "read_file",
+          "historyVerified": true,
+          "restartVerified": true
+        },
+        "group": {
+          "dispatches": [
+            {
+              "member": "Amber",
+              "tool": "read_file",
+              "publicDeliveryVerified": true
+            },
+            {
+              "member": "Violet",
+              "tool": "read_file",
+              "publicDeliveryVerified": true
+            }
+          ],
+          "reconnectVerified": true,
+          "replayDeduplicated": true,
+          "restartVerified": true
+        }
+      }
+    },
+    "compaction": {
+      "passed": true,
+      "observations": {
+        "memberViews": 2,
+        "gatewayRequests": 2
+      }
+    }
+  },
+  "protocolLaunches": [
+    {
+      "prefix": "aliasagent-compat-chat-",
+      "port": 60882,
+      "restart": false,
+      "startedAt": "2026-12-12T14:05:55.651Z",
+      "cleaned": true,
+      "launchId": "6d1aaa84-b27a-4a49-a830-efced0457f47",
+      "dataRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-compat-chat-7wQXeA\\data",
+      "hostPid": 93320,
+      "hostExit": 0,
+      "hostSignal": null,
+      "log": "E:\\Projects\\AliasAgent\\build\\aliasagent-compat-6d1aaa84-b27a-4a49-a830-efced0457f47.log",
+      "logSha256": "c5c4c62955e72cc4052b330c1c4d6d867e03a1e2cb5a38b045d590fb6710af14",
+      "workerPid": 91804,
+      "workerStopped": true,
+      "portReleased": true,
+      "keptForRestart": true
+    },
+    {
+      "prefix": "aliasagent-compat-chat-",
+      "port": 60983,
+      "restart": true,
+      "startedAt": "2026-12-12T14:05:58.585Z",
+      "cleaned": true,
+      "launchId": "14437597-cee2-4ef6-9664-a1add1bbfd87",
+      "dataRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-compat-chat-7wQXeA\\data",
+      "hostPid": 81064,
+      "hostExit": 0,
+      "hostSignal": null,
+      "log": "E:\\Projects\\AliasAgent\\build\\aliasagent-compat-14437597-cee2-4ef6-9664-a1add1bbfd87.log",
+      "logSha256": "6983f52c079b9c143ad0a8808b759b1f74aca49c1ef7efd92996aa4fc0888bd4",
+      "workerPid": 28116,
+      "workerStopped": true,
+      "portReleased": true,
+      "keptForRestart": false
+    },
+    {
+      "prefix": "aliasagent-core-compaction-",
+      "port": 60988,
+      "restart": false,
+      "startedAt": "2026-12-12T14:05:58.840Z",
+      "cleaned": true,
+      "launchId": "c3a0e483-811d-4cff-938b-e17d8ec4e46b",
+      "dataRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-core-compaction-jPWr1K\\data",
+      "hostPid": 75628,
+      "hostExit": 0,
+      "hostSignal": null,
+      "log": "E:\\Projects\\AliasAgent\\build\\aliasagent-compat-c3a0e483-811d-4cff-938b-e17d8ec4e46b.log",
+      "logSha256": "2f0acf6c296cbe2e5cbe7711782698f03a6d372e6592fbf1eb846e740b58572a",
+      "workerPid": 58340,
+      "workerStopped": true,
+      "portReleased": true,
+      "keptForRestart": true
+    },
+    {
+      "prefix": "aliasagent-core-compaction-",
+      "port": 60992,
+      "restart": true,
+      "startedAt": "2026-12-12T14:05:59.140Z",
+      "cleaned": true,
+      "launchId": "0959076d-e10e-4307-ab6c-d9bdaf96645d",
+      "dataRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-core-compaction-jPWr1K\\data",
+      "hostPid": 71676,
+      "hostExit": 0,
+      "hostSignal": null,
+      "log": "E:\\Projects\\AliasAgent\\build\\aliasagent-compat-0959076d-e10e-4307-ab6c-d9bdaf96645d.log",
+      "logSha256": "cdbcaa2b291fa541b27e5a827705ea8304517eae3097d6d6a84bd8f44a070ea3",
+      "workerPid": 89136,
+      "workerStopped": true,
+      "portReleased": true,
+      "keptForRestart": false
+    }
+  ],
+  "pendingProtocol": [],
+  "passed": true,
+  "finishedAt": "2026-12-12T14:06:01.856Z"
+}

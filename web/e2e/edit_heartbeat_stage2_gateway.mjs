@@ -69,8 +69,8 @@ export function gatewayAcceptance(cliPath, programRoot, { observe } = {}) {
   const program = fs.realpathSync.native(programRoot);
   assert.equal(path.dirname(cli).toLowerCase(), program.toLowerCase(), 'CLI must come from the selected program root');
   const artifactPaths = {
-    cli, host: path.join(program, 'core', 'aliasagent-core.exe'), vm: path.join(program, 'core', 'dartvm.exe'),
-    kernel: path.join(program, 'core', 'alias_agent_core.dill'), sidecar: path.join(program, 'native', 'sidecar.dll'),
+    cli, host: path.join(program, 'core', 'aliasagent-core.exe'),
+    worker: path.join(program, 'core', 'aliasagent-worker.exe'), sidecar: path.join(program, 'native', 'sidecar.dll'),
   };
   for (const artifact of Object.values(artifactPaths)) {
     assert.equal(windowsPath(fs.realpathSync.native(artifact)), windowsPath(artifact), 'Selected program artifact was redirected');

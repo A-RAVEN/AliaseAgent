@@ -4,7 +4,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]{0,49}$')][string]$ReportName,
-    [ValidateSet('Both','Legacy','Native')][string]$Candidate = 'Both',
+    [Parameter(Mandatory)][string]$ProgramRoot,
     [ValidateSet('Both','Port','Lock')][string]$Scenario = 'Both'
 )
 $ErrorActionPreference = 'Stop'
@@ -32,8 +32,7 @@ function Assert-ConflictCondition([bool]$Condition, [string]$Description) {
 function Get-ConflictInventory {
     @(Get-CimInstance Win32_Process | Where-Object {
         $_.Name -in 'AliasAgent.Desktop.exe','aliasagent.exe','aliasagent-core.exe','aliasagent-worker.exe',
-            'emulator.exe','qemu-system-x86_64.exe','dartvm.exe' -or
-        ($_.Name -in 'dart.exe','dartaotruntime.exe' -and $_.CommandLine -match 'alias_agent_core|mobile_transport_worker')
+            'emulator.exe','qemu-system-x86_64.exe','stage5-paired-worker.exe','stage5-long-worker.exe'
     } | Select-Object ProcessId,Name)
 }
 function New-PassiveListener([int]$Port) {
@@ -42,26 +41,14 @@ function New-PassiveListener([int]$Port) {
     $server.Start()
     return $server
 }
-function Read-ConflictPackage([string]$Target) {
-    $native = $Target -eq 'Native'
-    $version = if ($native) { '1.6.0-rc.4' } else { '1.2.0-rc.4' }
-    $folder = if ($native) { 'stage5-release' } else { '1d-release-candidates' }
-    $program = (Get-Item -LiteralPath (Join-Path $repo "build/$folder/AliasAgent-$version-win-x64")).FullName
+function Read-ConflictPackage([string]$Root) {
+    $program = (Get-Item -LiteralPath $Root).FullName
+    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $program | Out-Null
     $file = Join-Path $program 'release-manifest.json'
     $manifest = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
-    Assert-ConflictCondition ($manifest.version -eq $version -and $manifest.transport -eq 'rust' -and
-        $manifest.host -eq 'core/aliasagent-core.exe' -and $manifest.cli -eq 'aliasagent.exe' -and
-        $manifest.webRoot -eq 'web/dist' -and ([bool]$manifest['nativeRust']) -eq $native) 'Unexpected release layout'
-    if ($native) {
-        Assert-ConflictCondition ($manifest.worker -eq 'core/aliasagent-worker.exe') 'Unexpected native worker'
-        $worker = $manifest.worker
-    } else {
-        Assert-ConflictCondition ($manifest.runtime -eq 'core/dartvm.exe' -and
-            $manifest.core -eq 'core/alias_agent_core.dill') 'Unexpected legacy worker'
-        $worker = $manifest.runtime
-    }
+    $version = $manifest.version
+    $worker = $manifest.worker
     $required = @($manifest.host, $worker, $manifest.cli, 'web/dist/index.html', 'AliasAgent.Desktop.dll')
-    if (!$native) { $required += $manifest.core }
     $hashes = @{}
     foreach ($relative in $required) {
         $entry = @($manifest.files | Where-Object path -eq $relative)
@@ -69,13 +56,13 @@ function Read-ConflictPackage([string]$Target) {
         Assert-ConflictCondition ($entry.Count -eq 1 -and $entry[0].sha256 -eq $hash) "Hash mismatch for $relative"
         $hashes[$relative] = $hash
     }
-    if ($native) { Assert-ConflictCondition ($hashes[$worker] -eq $hashes[$manifest.host]) 'Host and worker differ' }
+    Assert-ConflictCondition ($hashes[$worker] -eq $hashes[$manifest.host]) 'Host and worker differ'
     $summary.packages += [ordered]@{ version=$version; program=$program; files=$hashes
         manifestSha256=(Get-FileHash -LiteralPath $file).Hash }
     $assembly = [Reflection.Assembly]::LoadFile((Join-Path $program 'AliasAgent.Desktop.dll'))
     $type = $assembly.GetType('AliasAgent.Desktop.JobObject',$true)
     return @{
-        native=$native; version=$version; program=$program; worker=(Join-Path $program $worker)
+        version=$version; program=$program; worker=(Join-Path $program $worker)
         hostFile=(Join-Path $program $manifest.host); cli=(Join-Path $program $manifest.cli)
         jobType=$type; ids=$type.GetMethod('GetProcessIds',[Reflection.BindingFlags]'Instance,NonPublic')
         dumper=[Activator]::CreateInstance($assembly.GetType('AliasAgent.Desktop.MiniDumpWriter',$true),[object[]]@(,$null))
@@ -252,11 +239,7 @@ function Invoke-ConflictCase($Package, [string]$Mode) {
         }
         $case.stage = 'wait-for-job'
         Save-ConflictEvidence
-        $arguments = @('--worker',$package.worker)
-        if ($package.native) { $arguments += '--worker-arg=--native-worker' }
-        else {
-            $arguments += @('--worker-arg=--no-dds', ('--worker-arg=' + (Join-Path $package.program 'core/alias_agent_core.dill')))
-        }
+        $arguments = @('--worker',$package.worker,'--worker-arg=--native-worker')
         $scope = @('--profile','test','--port',[string]$port,'--config',$config)
         $arguments += $scope
         $arguments += @('--lock',$lockFile,'--web-root',(Join-Path $package.program 'web/dist'),'--wait-for-shell')
@@ -349,8 +332,7 @@ function Invoke-ConflictCase($Package, [string]$Mode) {
             Assert-ConflictCondition $case.listenerSurvived 'The external listener did not survive'
         } else {
             $case.stage = 'worker-lock-rejection'
-            $case.lockRejected = if ($package.native) { $err.Contains('Data root already locked') }
-                else { $err.Contains('单实例锁已被占用') }
+            $case.lockRejected = $err.Contains('Data root already locked')
             $case.rangeHeldAfter = Test-ConflictRange $lockFile
             Assert-ConflictCondition ($case.bound -and $case.rejectedBeforeReady -and $case.lockRejected -and
                 $case.rangeHeldAfter -and $null -ne $case.worker) 'Expected a worker identity and an explicit lock conflict'
@@ -411,13 +393,10 @@ function Invoke-ConflictCase($Package, [string]$Mode) {
 }
 
 try {
-    foreach ($target in 'Legacy','Native') {
-        if ($Candidate -ne 'Both' -and $Candidate -ne $target) { continue }
-        $selected = Read-ConflictPackage $target
-        Save-ConflictEvidence
-        foreach ($mode in 'Port','Lock') {
-            if ($Scenario -eq 'Both' -or $Scenario -eq $mode) { Invoke-ConflictCase $selected $mode }
-        }
+    $selected = Read-ConflictPackage $ProgramRoot
+    Save-ConflictEvidence
+    foreach ($mode in 'Port','Lock') {
+        if ($Scenario -eq 'Both' -or $Scenario -eq $mode) { Invoke-ConflictCase $selected $mode }
     }
     $summary.passed = $true
 } finally {

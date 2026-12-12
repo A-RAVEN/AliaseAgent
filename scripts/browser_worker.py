@@ -126,8 +126,8 @@ def _downscale_jpeg(data, max_width, quality):
             resized = img.resize((max_width, new_height), Image.LANCZOS)
             out = BytesIO()
             if quality is None:
-                # No explicit quality was supplied (protocol misuse; the Dart
-                # side always resolves the config default first): let Pillow use
+                # No explicit quality was supplied (protocol misuse; the caller
+                # always resolves the config default first): let Pillow use
                 # its own JPEG default rather than inventing a product number.
                 resized.save(out, format="JPEG")
             else:
@@ -344,13 +344,8 @@ class BrowserSession:
         # VACUITY, disclosed (round-10 review): _raise_count and _popup_closed have
         # NO writer anywhere in this file -- they are initialised here and read into
         # every record -- so both are structurally always 0. They are tripwires
-        # only. The enforceable stay-hidden guard lives in
-        # test/integration/browser_worker_test.dart and is TWO checks (round-11
-        # review corrected this wording): 6 bring-to-front APIs are scanned across
-        # every .cpp/.h in sidecar/src, and this script is scanned for a
-        # bring-to-front call of its own. (Do not spell that call out literally in
-        # this file: the scan is a substring check and a comment would trip it --
-        # observed by the writer of this line while running the suite.)
+        # only. Test the stay-hidden policy independently of these counters by
+        # checking both the native sidecar and this script for focus-changing APIs.
         # _popup_closed is additionally dead under design 甲, which FOLLOWS
         # browser-opened pages instead of closing them (see _install_page_handler).
         self._raise_count = 0
@@ -842,7 +837,7 @@ class BrowserSession:
             if (isinstance(raw_quality, bool) or not isinstance(raw_quality, int)
                     or not (1 <= raw_quality <= 100)):
                 # 1-100 is the JPEG platform hard limit; a value outside it is a
-                # protocol misuse (the Dart side already applied the config range).
+                # protocol misuse (the caller already applied the config range).
                 _log(f"screenshot: ignoring out-of-range quality {raw_quality!r}")
             else:
                 quality = raw_quality

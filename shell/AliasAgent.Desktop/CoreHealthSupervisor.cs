@@ -20,7 +20,7 @@ public enum AutoRecoveryOutcome
 /// 假死后的「先证据、再限频恢复」（change `core-health-watchdog` D4 / 任务 9.1 / 9.2）。
 ///
 /// 顺序是**产品语义**，不许调换：
-///   ① 采集证据（`IncidentRecorder`：VM 栈 / MiniDump / 快照 / incident.json）——**先于进程动作**，
+///   ① 采集证据（`IncidentRecorder`：MiniDump / 快照 / incident.json）——**先于进程动作**，
 ///      这正是「MUST NOT 自动重启（防掩盖）」那条裁定的立法目的所在；
 ///   ② 决定是否自动重启：`auto_restart=false` ⇒ 不重启；cooldown 窗内 ⇒ 不重启；
 ///   ③ 重启 = 礼停 → 超时终止进程树 → 重新启动 → 就绪探测 → 窗口重载（由注入的

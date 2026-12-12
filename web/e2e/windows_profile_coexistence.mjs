@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import http from 'node:http';
 import { once } from 'node:events';
-import { findDart, REPO_ROOT, Rpc, waitFor, writeTempConfig } from './real_core.mjs';
+import { nativeCommand, sourcePort, REPO_ROOT, Rpc, waitFor, writeTempConfig } from './real_core.mjs';
 
 if (!process.argv[2]) throw new Error('Pass the built Windows release directory.');
 const release = path.resolve(process.argv[2]);
@@ -18,7 +18,6 @@ const checkout = path.join(temp, 'dev');
 const testParent = path.join(temp, 'tests');
 const debug = path.join(REPO_ROOT, 'sidecar/build/windows/Debug');
 const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-const dart = findDart();
 const runBuild = promisify(execFile);
 const runs = new Set();
 const releaseReply = 'release-chat-persisted';
@@ -27,10 +26,25 @@ let reply;
 const model = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  const isDev = Buffer.concat(chunks).toString().includes('dev ffi');
+  const body = JSON.parse(Buffer.concat(chunks).toString());
+  const isDev = JSON.stringify(body.messages).includes('dev ffi');
+  const result = body.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
+    .find(entry => entry.type === 'tool_result' && entry.tool_use_id === 'read-profile');
+
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   const send = event => res.write('data: ' + JSON.stringify(event) + '\n\n');
   send({ type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 1 } } });
+  if (!result) {
+    send({ type: 'content_block_start', index: 0,
+      content_block: { type: 'tool_use', id: 'read-profile', name: 'read_file', input: {} } });
+    send({ type: 'content_block_delta', index: 0,
+      delta: { type: 'input_json_delta', partial_json: JSON.stringify({path: 'profile.txt'}) } });
+    send({ type: 'content_block_stop', index: 0 });
+    send({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 3 } });
+    send({ type: 'message_stop' });
+    return res.end();
+  }
+  assert(JSON.stringify(result.content).includes(isDev ? 'dev-profile' : 'daily-profile'));
   send({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
   const keepAlive = setInterval(() => send({ type: 'ping' }), 3000);
   res.on('close', () => clearInterval(keepAlive));
@@ -54,20 +68,28 @@ async function start(profile) {
     ALIASAGENT_PROFILE: profile, ALIASAGENT_LAUNCH_ID: launchId };
   for (const key of ['ALIASAGENT_DATA_ROOT', 'ALIASAGENT_PROGRAM_ROOT', 'ALIASAGENT_LIVE_CONFIG',
     'CODEX_HOME', 'ALIASAGENT_LIVE_CODEX_HOME']) delete env[key];
-  if (bundled) env.ALIASAGENT_PROGRAM_ROOT = release;
-  const args = bundled ? [path.join(release, manifest.core)] :
-    ['run', path.join(REPO_ROOT, 'bin/alias_agent_core.dart')];
-  args.push('--profile', profile, '--web-root', bundled ? path.join(release, manifest.webRoot) : path.join(REPO_ROOT, 'web/dist'));
-  if (profile !== 'daily') args.push('--port', '0');
-  if (profile === 'test') args.push('--data-root', testParent);
+  assert.equal(runs.size, 0, 'Only one test application may run');
+  const program = bundled ? release : checkout;
+  const command = bundled
+    ? nativeCommand(path.join(release, manifest.host), path.join(release, manifest.worker), release)
+    : nativeCommand(undefined, undefined, checkout);
+  const data = profile === 'test' ? fs.mkdtempSync(path.join(testParent, 'aliasagent-test-'))
+    : path.join(home, bundled ? '.aliasagent' : '.aliasagent-dev');
+  if (profile === 'test') writeTempConfig(data);
+  env.ALIASAGENT_PROGRAM_ROOT = program;
+  env.ALIASAGENT_DATA_ROOT = data;
+  const config = path.join(data, 'config.json');
+  const port = JSON.parse(fs.readFileSync(config)).core.port || await sourcePort();
+  const args = [...command.args, '--profile', profile, '--web-root', command.webRoot,
+    '--port', String(port), '--config', config, '--lock', path.join(data, 'core.lock')];
   const logFile = path.join(temp, launchId + '.log');
   const out = fs.openSync(logFile, 'w');
   let child;
   try {
-    child = spawn(bundled ? path.join(release, manifest.runtime) : dart, args,
+    child = spawn(command.executable, args,
       { cwd: checkout, env, windowsHide: true, stdio: ['ignore', out, out] });
   } finally { fs.closeSync(out); }
-  const run = { child, profile, launchId, logFile };
+  const run = { child, profile, launchId, logFile, data };
   runs.add(run);
   let url;
   await waitFor(() => {
@@ -81,13 +103,19 @@ async function start(profile) {
   assert.equal(ping.launchId, launchId);
   run.pid = ping.pid;
   run.url = url;
+  return run;
+}
+
+// The Rust worker loads the sidecar only after a tool has executed.
+function loadedSidecar(run) {
+  const {profile, pid, url} = run;
   run.module = execFileSync(shell, ['-NoProfile', '-Command',
-    '[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-Process -Id ' + ping.pid +
+    '[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-Process -Id ' + pid +
       ').Modules | Where-Object ModuleName -eq sidecar.dll | ForEach-Object FileName'],
     { encoding: 'utf8', windowsHide: true }).trim();
   assert.ok(fs.existsSync(run.module), run.module);
-  console.log(JSON.stringify({ started: profile, pid: ping.pid, url, module: run.module }));
-  return run;
+  console.log(JSON.stringify({ started: profile, pid, url, module: run.module }));
+  return run.module;
 }
 
 async function stop(run) {
@@ -101,6 +129,7 @@ async function stop(run) {
   await waitFor(() => run.child.exitCode !== null, 'core shutdown', 30000);
   assert.equal(run.child.exitCode, 0);
   runs.delete(run);
+  if (run.profile === 'test' && path.dirname(run.data) === testParent) fs.rmSync(run.data, { recursive: true });
 }
 function publishDevelopment(source) {
   execFileSync(shell, ['-NoProfile', '-File', path.join(checkout, 'scripts/sync_sidecar_dll.ps1'),
@@ -110,6 +139,9 @@ function publishDevelopment(source) {
 try {
   for (const dir of [home, checkout, testParent, path.join(checkout, 'scripts')]) fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(path.join(REPO_ROOT, 'scripts/sync_sidecar_dll.ps1'), path.join(checkout, 'scripts/sync_sidecar_dll.ps1'));
+  fs.mkdirSync(path.join(checkout, 'rust/core-host'), { recursive: true });
+  fs.copyFileSync(path.join(REPO_ROOT,'rust/core-host/Cargo.toml'), path.join(checkout,'rust/core-host/Cargo.toml'));
+  fs.cpSync(path.join(REPO_ROOT, 'web/dist'), path.join(checkout, 'web/dist'), { recursive: true });
   publishDevelopment(debug);
   model.listen(0, '127.0.0.1');
   await once(model, 'listening');
@@ -120,26 +152,40 @@ try {
   const port = reserve.address().port;
   await new Promise((done) => reserve.close(done));
   const dailyRoot = path.join(home, '.aliasagent');
-  const cfg = writeTempConfig(dailyRoot, { port, providerBaseUrl: 'http://127.0.0.1:' + model.address().port + '/v1' });
-  writeTempConfig(path.join(home, '.aliasagent-dev'), { providerBaseUrl: 'http://127.0.0.1:' + model.address().port + '/v1' });
+  for (const [profile, data, fixedPort] of [['daily', dailyRoot, port], ['dev', path.join(home, '.aliasagent-dev'), 0]]) {
+    const cfg = writeTempConfig(data, {port: fixedPort, providerBaseUrl: 'http://127.0.0.1:' + model.address().port});
+    const config = JSON.parse(fs.readFileSync(cfg));
+    config.agent_types.general.tools = ['read_file'];
+    fs.writeFileSync(cfg, JSON.stringify(config));
+    fs.mkdirSync(path.join(data, 'workspace'), {recursive: true});
+    fs.writeFileSync(path.join(data, 'workspace', 'profile.txt'), profile + '-profile');
+  }
+  const cfg = path.join(dailyRoot, 'config.json');
   const configHash = sha(cfg);
   fs.writeFileSync(path.join(testParent, 'keep'), 'parent');
   const daily = await start('daily');
-  const firstDev = await start('dev');
   assert.equal(new URL(daily.url).port, String(port));
-  assert.equal(daily.module.toLowerCase(), path.join(release, 'native/sidecar.dll').toLowerCase());
-  const original = sha(daily.module);
+  const releaseLibrary = path.join(release, 'native/sidecar.dll');
+  const original = sha(releaseLibrary);
   const dailyFiles = [path.join(dailyRoot, 'attachments', 'keep.txt'), path.join(home, 'workspace-sentinel.txt')];
   fs.mkdirSync(path.dirname(dailyFiles[0]), { recursive: true });
   for (const filename of dailyFiles) fs.writeFileSync(filename, 'daily-sentinel');
-  const oldDev = sha(firstDev.module);
-  const tests = await Promise.all([start('test'), start('test')]);
-  for (const [idx, run] of tests.entries()) await run.rpc.request('session.create', { title: 'test-' + idx });
-  assert.deepEqual((await tests[0].rpc.request('session.list')).sessions.map(s => s.title), ['test-0']);
-  await stop(tests[0]);
-  assert.deepEqual((await tests[1].rpc.request('session.list')).sessions.map(s => s.title), ['test-1']);
-  await firstDev.rpc.request('session.create', { title: 'dev-persisted' });
   const { session } = await daily.rpc.request('session.create', { title: 'daily-persisted' });
+  await stop(daily);
+  const firstDev = await start('dev');
+  const native = path.join(checkout, 'build/dev-native');
+  const oldVersion = fs.readFileSync(path.join(native, 'current.txt'), 'utf8').trim();
+  assert.match(oldVersion, /^[a-f0-9]{64}$/i);
+  const oldDevPath = path.join(native, oldVersion, 'sidecar.dll');
+  const oldDev = sha(oldDevPath);
+  await firstDev.rpc.request('session.create', { title: 'dev-persisted' });
+  await stop(firstDev);
+  for (const title of ['test-0','test-1']) {
+    const isolated = await start('test');
+    await isolated.rpc.request('session.create', { title });
+    assert.deepEqual((await isolated.rpc.request('session.list')).sessions.map(s => s.title), [title]);
+    await stop(isolated);
+  }
   // Relink the actual Debug objects in a private output directory with a distinct PE image version.
   const rebuilt = path.join(temp, 'relinked');
   fs.mkdirSync(rebuilt);
@@ -163,7 +209,8 @@ try {
   const buildDir = path.join(rebuilt, 'build');
   await runBuild(cmake, ['-S', rebuilt, '-B', buildDir, '-G', generator, '-A', 'x64',
     '-DCMAKE_TOOLCHAIN_FILE=' + toolchain], { windowsHide: true, stdio: 'inherit' });
-  const sent = daily.rpc.request('agent.send', { sessionId: session.id, text: 'hold my reply' }, 180000);
+  const current = await start('daily');
+  const sent = current.rpc.request('agent.send', { sessionId: session.id, text: 'hold my reply', clientSendId: randomUUID() }, 180000);
   sent.catch(() => {});
   await waitFor(() => !!reply, 'local fixture received daily request');
   await runBuild(cmake, ['--build', buildDir, '--config', 'Debug'], { windowsHide: true, stdio: 'inherit' });
@@ -172,35 +219,34 @@ try {
   for (const name of fs.readdirSync(debug).filter(n => /^(libcurl|zlib).*\.dll$/i.test(n)))
     fs.copyFileSync(path.join(debug, name), path.join(rebuilt, name));
   publishDevelopment(rebuilt);
-  await stop(firstDev);
-  const dev = await start('dev');
-  assert.notEqual(sha(dev.module), oldDev);
-  assert.equal(sha(dev.module), sha(path.join(rebuilt, 'sidecar.dll')));
-  const devSessions = (await dev.rpc.request('session.list')).sessions;
-  assert.deepEqual(devSessions.map(s => s.title), ['dev-persisted']);
-  await dev.rpc.request('agent.send', { sessionId: devSessions[0].id, text: 'dev ffi' }, 90000);
   reply();
   reply = undefined;
   await sent;
   const deadline = Date.now() + 30000;
-  while (!(await daily.rpc.request('message.query', { sessionId: session.id, pageSize: 40 }))
+  while (!(await current.rpc.request('message.query', { sessionId: session.id, pageSize: 40 }))
     .messages.some(row => row.content === releaseReply)) {
     assert.ok(Date.now() < deadline, 'daily chat did not complete');
     await new Promise(resolve => setTimeout(resolve, 100));
   }
+  assert.deepEqual((await current.rpc.request('session.list')).sessions.map(s => s.title), ['daily-persisted']);
+  assert.equal((await current.rpc.request('core.ping')).pid, current.pid);
+  assert.equal(loadedSidecar(current).toLowerCase(), releaseLibrary.toLowerCase());
+  assert.equal(sha(current.module), original);
+  await stop(current);
+  const dev = await start('dev');
+  const devSessions = (await dev.rpc.request('session.list')).sessions;
+  assert.deepEqual(devSessions.map(s => s.title), ['dev-persisted']);
+  await dev.rpc.request('agent.send', { sessionId: devSessions[0].id, text: 'dev ffi', clientSendId: randomUUID() }, 90000);
+  assert.notEqual(sha(loadedSidecar(dev)), oldDev);
+  assert.equal(sha(dev.module), sha(path.join(rebuilt, 'sidecar.dll')));
   const devHistory = await dev.rpc.request('message.query', { sessionId: devSessions[0].id, pageSize: 40 });
   assert.ok(devHistory.messages.some(m => m.content === 'dev ffi ok'));
-  assert.deepEqual((await daily.rpc.request('session.list')).sessions.map(s => s.title), ['daily-persisted']);
-  assert.equal((await daily.rpc.request('core.ping')).pid, daily.pid);
-  assert.equal(sha(daily.module), original);
   assert.equal(sha(cfg), configHash);
   for (const filename of dailyFiles) assert.equal(fs.readFileSync(filename, 'utf8'), 'daily-sentinel');
-  await stop(tests[1]);
   assert.deepEqual(fs.readdirSync(testParent), ['keep']);
-  console.log(JSON.stringify({ dailyPid: daily.pid, dailyPort: port, dailyModule: daily.module,
-    devBefore: firstDev.module, devAfter: dev.module, dailyChat: releaseReply, testRootsClean: true }));
+  console.log(JSON.stringify({ dailyPid: current.pid, dailyPort: port, dailyModule: current.module,
+    devBefore: oldDevPath, devAfter: dev.module, dailyChat: releaseReply, testRootsClean: true }));
   await stop(dev);
-  await stop(daily);
 } catch (error) {
   for (const { profile, logFile } of runs) {
     console.error(profile + ' output: ' + fs.readFileSync(logFile, 'utf8').slice(-1700));

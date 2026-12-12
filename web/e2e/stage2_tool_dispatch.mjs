@@ -23,8 +23,7 @@ function component(field, expected) {
   return file;
 }
 const host = component('host', 'core/aliasagent-core.exe');
-const runtime = component('runtime', 'core/dartvm.exe');
-const worker = component('core', 'core/alias_agent_core.dill');
+const worker = component('worker', 'core/aliasagent-worker.exe');
 const cli = component('cli', 'aliasagent.exe');
 const webRoot = path.join(programRoot, 'web', 'dist');
 const index = path.join(webRoot, 'index.html');
@@ -162,14 +161,13 @@ try {
     retainOnFailure: true,
     providerBaseUrl: `http://127.0.0.1:${modelPort}`,
     coreCommand: {
-      executable: host, args: ['--worker', runtime, '--worker-arg=--no-dds', '--worker-arg=' + worker],
+      executable: host, args: ['--worker', worker, '--worker-arg=--native-worker'],
       programRoot, webRoot, port,
     },
     prepareConfig(configPath) {
       const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
       config.agent_types.general.tools = ['read_file', 'write_file'];
       config.tool = { parallel_max: 2 };
-      config.core.health = { vm_service: false };
       fs.writeFileSync(configPath, JSON.stringify(config));
     },
   });

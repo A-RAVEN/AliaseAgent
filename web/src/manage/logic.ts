@@ -21,7 +21,7 @@ export interface AgentSwitchFailure {
 /**
  * 解析核心的模板切换失败消息。
  *
- * 核心格式（`lib/core/headless_core.dart` 的 `session.switchTemplate` handler）：
+ * 核心格式（`session.switchTemplate` handler）：
  *   `模板切换失败（阶段：<机器名> / <中文名>，候选 "<名字>"）：<原因>`
  *
  * 解析不了时**不假装成功**：返回 stage='unknown' + 原文作 detail。
@@ -374,7 +374,7 @@ export function wizardTemplatePayload(options: {
     thinkingEffort: '',
     systemPrompt: '',
     tools: [...options.defaultTools],
-    // 留空 = 窗口取网关目录值（与 Flutter 首启同一个口径）。
+    // 留空 = 窗口取网关目录值。
     maxContextTokens: '',
     inputModalities: options.includeImage ? ['text', 'image'] : ['text'],
   };

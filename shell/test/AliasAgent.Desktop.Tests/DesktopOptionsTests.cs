@@ -30,6 +30,19 @@ public class DesktopOptionsTests
     }
 
     [Fact]
+    public void HarnessExitRequiresAnExplicitNonDailyDesktopProfile()
+    {
+        foreach (var profile in new[] { "dev", "test" })
+        {
+            Assert.False(DesktopOptions.Parse(["--profile", profile]).ExitFromStdin);
+            Assert.True(DesktopOptions.Parse(["--exit-stdin", "--profile", profile]).ExitFromStdin);
+        }
+        Assert.Throws<DesktopOptionException>(() => DesktopOptions.Parse(["--exit-stdin"]));
+        Assert.Throws<DesktopOptionException>(() => DesktopOptions.Parse(["--profile", "daily", "--exit-stdin"]));
+        Assert.Throws<DesktopOptionException>(() => DesktopOptions.Parse(["--profile", "test", "--selftest", "--exit-stdin"]));
+    }
+
+    [Fact]
     public void ParsesEverySupportedOption()
     {
         var options = DesktopOptions.Parse(new[]
@@ -123,21 +136,12 @@ public class DesktopOptionsTests
     {
         _output.WriteLine($"[OPTIONS] DefaultCorePort={DesktopOptions.DefaultCorePort} " +
                           $"MinPort={DesktopOptions.MinPort} MaxPort={DesktopOptions.MaxPort}");
-        // 默认值本身不在测试里写死（那个数字是受守卫的字面量，只许出现在两处常量声明里）：
-        // 这里验「落在合法范围内」与「与 Dart 侧 kDefaultCorePort 同值」。
         Assert.InRange(DesktopOptions.DefaultCorePort, DesktopOptions.MinPort, DesktopOptions.MaxPort);
         Assert.Equal(1, DesktopOptions.MinPort);
         Assert.Equal(65535, DesktopOptions.MaxPort);
         Assert.True(DesktopOptions.Parse(new[] { "--port", "65535" }).CliPort == 65535);
         Assert.True(DesktopOptions.Parse(new[] { "--port", "1" }).CliPort == 1);
 
-        var repoRoot = TestRepoRoot.Find();
-        var dartSource = File.ReadAllText(Path.Combine(repoRoot, "lib", "models", "app_config.dart"));
-        var match = System.Text.RegularExpressions.Regex.Match(
-            dartSource, @"kDefaultCorePort\s*=\s*(\d+)\s*;");
-        _output.WriteLine($"[OPTIONS] Dart 侧 kDefaultCorePort 命中={match.Value}");
-        Assert.True(match.Success);
-        Assert.Equal(int.Parse(match.Groups[1].Value), DesktopOptions.DefaultCorePort);
     }
 
     [Fact]
@@ -145,7 +149,7 @@ public class DesktopOptionsTests
     {
         _output.WriteLine("[OPTIONS] Usage:");
         _output.WriteLine(DesktopOptions.Usage);
-        foreach (var flag in new[] { "--config", "--port", "--repo-root", "--selftest", "--help" })
+        foreach (var flag in new[] { "--config", "--port", "--repo-root", "--selftest", "--help", "--exit-stdin" })
         {
             Assert.Contains(flag, DesktopOptions.Usage);
         }

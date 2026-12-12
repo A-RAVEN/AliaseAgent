@@ -264,7 +264,7 @@ describe('ringDenominator', () => {
 // ---------------------------------------------------------------------------
 
 describe('parseMaxRoundsInput（组视图的上限输入框）', () => {
-  it('上限常量与 lib/models/session.dart 一致（默认 100、范围 1..100，2026-12-01 用户拍板）', () => {
+  it('上限常量与核心一致（默认 100、范围 1..100，2026-12-01 用户拍板）', () => {
     expect(kDefaultMaxReactionRounds).toBe(100);
     expect(kMinMaxReactionRounds).toBe(1);
     expect(kMaxMaxReactionRounds).toBe(100);

@@ -6,7 +6,7 @@
 // 隔离（最高优先级）：
 //   - 每个脚本在 ALIASAGENT_TEST_PARENT 或系统临时目录下创建独立 test 根。
 //     核心收到已经分配的 ALIASAGENT_DATA_ROOT，配置、数据库、日志和锁都写入该根。
-//   - 端口用 `--port 0` 交回 OS 分配（不碰用户正在跑的 16705）；
+//   - 先分配独立环回端口（不碰用户正在跑的 16705）；
 //   - 进程只由本脚本启动并按 PID 关闭；不按镜像名杀进程。
 //
 // 数据播种：核心打开临时库后，脚本用 Node 22 的 `node:sqlite` 直写同库
@@ -18,14 +18,15 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, '..');
 export const REPO_ROOT = path.resolve(ROOT, '..');
-export const DIST = path.resolve(process.env.ALIASAGENT_E2E_WEB_ROOT ?? path.join(ROOT, 'dist'));
+export const DIST = path.join(ROOT, 'dist');
 
 export function log(label, value) {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
@@ -57,39 +58,33 @@ export function findEdge() {
   throw new Error('找不到 msedge.exe：设置 EDGE_PATH 环境变量');
 }
 
-/** 找 `dart` 可执行文件（PATH 上的 dart.bat 不能直接 spawn，要解析到 dart.exe）。 */
-export function findDart() {
-  const explicit = process.env.DART_EXE;
-  if (explicit && fs.existsSync(explicit)) return explicit;
-  const found = spawnSync('where', ['dart'], { encoding: 'utf8' });
-  const lines = (found.stdout ?? '')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  // `where dart` 在 Flutter SDK 的 bin 下可能命中无扩展名的 unix 启动脚本
-  // （`flutter/bin/dart`），它不能直接 spawn；统一解析到 dart-sdk 里的 dart.exe。
-  for (const line of lines) {
-    const dir = path.dirname(line);
-    const candidates = [
-      path.join(dir, 'cache', 'dart-sdk', 'bin', 'dart.exe'),
-      path.join(dir, 'dart.exe'),
-      line,
-    ];
-    for (const candidate of candidates) {
-      if (candidate.toLowerCase().endsWith('.exe') && fs.existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
-    for (const candidate of [
-      path.join(dir, 'dart.exe'),
-      path.join(dir, 'cache', 'dart-sdk', 'bin', 'dart.exe'),
-    ]) {
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  }
-  throw new Error('找不到 dart.exe：把 Flutter SDK 加进 PATH，或设置 DART_EXE');
+const sourceBin = path.join(REPO_ROOT, 'rust', 'core-host', 'target', 'debug');
+
+export function findCli() {
+  return fs.realpathSync.native(path.join(sourceBin, 'aliasagent.exe'));
+}
+
+export function nativeCommand(host = path.join(sourceBin, 'aliasagent-core.exe'), worker = host,
+    programRoot = REPO_ROOT) {
+  return {
+    executable: fs.realpathSync.native(host),
+    args: ['--worker', fs.realpathSync.native(worker), '--worker-arg=--native-worker'],
+    programRoot: fs.realpathSync.native(programRoot),
+    webRoot: programRoot === REPO_ROOT ? DIST : path.join(programRoot, 'web', 'dist'),
+  };
+}
+
+// Native hosts require an explicit non-zero port when the program root is set.
+// Release the reservation before spawning; a race must fail the identity check.
+export async function sourcePort() {
+  const listener = net.createServer();
+  await new Promise((resolve, reject) => {
+    listener.once('error', reject);
+    listener.listen({ host: '127.0.0.1', port: 0, exclusive: true }, resolve);
+  });
+  const port = listener.address().port;
+  await new Promise((resolve, reject) => listener.close(e => e ? reject(e) : resolve()));
+  return port;
 }
 
 export function readText(file) {
@@ -165,7 +160,9 @@ export async function startRealCore({
     }
   }
   const launchId = randomUUID();
-  const executable = coreCommand?.executable ?? findDart();
+  coreCommand ??= nativeCommand();
+  const { executable } = coreCommand;
+  const port = coreCommand.port || await sourcePort();
   const tempRoot = restartRoot ?? fs.mkdtempSync(path.join(parent, tempPrefix));
   if (path.dirname(tempRoot) !== parent || !path.basename(tempRoot).startsWith(tempPrefix)) {
     throw new Error('Restart root must be an isolated test directory');
@@ -179,7 +176,7 @@ export async function startRealCore({
   const logPath = path.join(tempRoot, 'core.log');
   const outFd = fs.openSync(logPath, 'w');
   const args = [
-    ...(coreCommand ? coreCommand.args ?? [] : ['run', 'bin/alias_agent_core.dart']),
+    ...(coreCommand.args ?? []),
     '--profile',
     'test',
     '--config',
@@ -189,7 +186,7 @@ export async function startRealCore({
     '--web-root',
     coreCommand?.webRoot ?? DIST,
     '--port',
-    String(coreCommand?.port ?? 0),
+    String(port),
   ];
   const child = spawn(executable, args, {
     cwd: coreCommand?.programRoot ?? REPO_ROOT,
@@ -199,7 +196,7 @@ export async function startRealCore({
       ALIASAGENT_PROFILE: 'test',
       ALIASAGENT_DATA_ROOT: configDir,
       ALIASAGENT_LAUNCH_ID: launchId,
-      ...(coreCommand?.programRoot && { ALIASAGENT_PROGRAM_ROOT: coreCommand.programRoot }),
+      ALIASAGENT_PROGRAM_ROOT: coreCommand.programRoot ?? REPO_ROOT,
     },
     stdio: ['ignore', outFd, outFd],
     windowsHide: true,

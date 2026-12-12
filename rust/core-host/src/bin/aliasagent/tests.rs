@@ -8,9 +8,9 @@ fn args(s: &str) -> Vec<String> {
 #[test]
 fn offline_discovery_matches_the_frozen_public_contract() {
     let catalog = methods();
-    let expected = include_str!("../../../../../lib/core/core_protocol.dart")
+    // Independent v1 wire contract frozen before retiring the previous runtime.
+    let expected = include_str!("../../../tests/fixtures/public_methods_v1.txt")
         .lines()
-        .filter_map(|line| line.trim().strip_prefix('\'')?.strip_suffix("',"))
         .collect::<Vec<_>>();
     let actual = catalog
         .iter()

@@ -205,7 +205,7 @@ describe('已入库图标资产与算法一致', () => {
       if (r > 240 && g > 240 && b > 240) nearWhite += 1;
     }
     console.log('[app-icon] 32 帧像素计数 =', JSON.stringify({ accent, background, nearWhite }));
-    expect(accent, '32 帧必须有 accent 像素（不是 Flutter 默认 logo）').toBeGreaterThan(0);
+    expect(accent, '32 帧必须有 accent 像素').toBeGreaterThan(0);
     expect(background, '32 帧必须有深色底像素').toBeGreaterThan(0);
     expect(nearWhite, '不得出现成片近白像素（白底/白角）').toBe(0);
   });

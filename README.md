@@ -1,45 +1,25 @@
 # AliasAgent
 
-Flutter 桌面 AI 对话应用，通过 dart:ffi 调用 C++ Sidecar 动态库。Windows 日常版可直接从完整版本目录双击运行。源码开发版使用独立的会话、配置和端口。构建、搬移和恢复步骤见[Windows 桌面壳指南](Docs/user-guide/desktop-shell.md)。
+AliasAgent 的 Windows 桌面版使用 WebView2 和 C# 桌面壳，Rust 提供宿主、业务进程和管理 CLI，C++ sidecar 提供网关与工具。Android 客户端连接 PC 上的同一核心。日常版需保留完整版本目录，双击 `AliasAgent.Desktop.exe`。详见[桌面壳指南](Docs/user-guide/desktop-shell.md)。
 
 ## 源码开发环境
 
-- Flutter 3.x+
-- Visual Studio 2022（Windows 桌面开发）
-- [vcpkg](https://github.com/microsoft/vcpkg)（C++ 依赖管理）
-  - 安装后设置环境变量 `VCPKG_ROOT`
-  - 已安装包：`curl`、`nlohmann-json`
+Windows x64，PowerShell 7.3+，Rust MSVC 工具链，.NET 10 SDK，Visual Studio 2026 C++ 桌面开发工具和 CMake，Node.js 22 与 npm。安装 WebView2 Runtime。设置 `VCPKG_ROOT` 并准备 `curl[schannel]:x64-windows`、`zlib:x64-windows` 和 [tools/rg.exe](Docs/ripgrepDoc.md)。
 
 ## 构建 & 运行
 
-Windows 日常版请复制整个版本目录，双击其中的 `AliasAgent.Desktop.exe`。以下命令用于源码开发。
-
-### 快速开始
-
 ```powershell
-# 在 Windows 仓库根目录编译并启动开发版
-./run.bat
+.\run.bat -BuildOnly
+# 开发时从以下两个入口选一个
+.\run.bat
+.\run.bat -Headless
+# 另一个终端访问已启动的开发版
+.\scripts\aliasagent.cmd --profile dev call core.ping --empty
 ```
 
-### Rebuild 脚本
+`run.bat` 优先使用 PATH 中的 Cargo。本机已备有 `build/rust-toolchain/{cargo,rustup}` 时，缺少系统 Cargo 可使用该工具链，仅影响本次启动。单独运行 Cargo 和发布脚本时仍需设置工具链环境。
 
-脚本执行：检测 vcpkg → clean → configure → build → 部署 DLL。
-
-| 终端 | 命令 |
-|------|------|
-| Bash | `bash scripts/rebuild_sidecar.sh` |
-| PowerShell | `.\scripts\rebuild_sidecar.ps1` |
-| CMD | `scripts\rebuild_sidecar.bat` |
-
-**参数：**
-
-| 脚本 | Debug 构建 | Release 构建 | 构建后 run |
-|------|-----------|-------------|-----------|
-| `.sh` | `bash scripts/rebuild_sidecar.sh` | `bash scripts/rebuild_sidecar.sh Release` | `bash scripts/rebuild_sidecar.sh Debug true` |
-| `.ps1` | `.\scripts\rebuild_sidecar.ps1` | `.\scripts\rebuild_sidecar.ps1 -BuildType Release` | `.\scripts\rebuild_sidecar.ps1 -Run` |
-| `.bat` | `scripts\rebuild_sidecar.bat` | `scripts\rebuild_sidecar.bat Release` | `scripts\rebuild_sidecar.bat Debug run` |
-
-仓库根的 `run.bat` 构建 Windows 应用、发布开发 DLL、运行 FFI 冒烟测试、构建 Web 客户端，然后以 dev 环境启动。手动运行 Flutter 开发版时，在该终端设置 `ALIASAGENT_PROFILE=dev`。开发和测试入口根据 `build/dev-native/current.txt` 加载对应版本的 DLL 和依赖。发布版从自身的 `native` 目录加载。完整测试流程见[测试指南](Docs/TESTING.md)。
+开发 DLL 由 `scripts/rebuild_sidecar.ps1` 单独构建，`build/dev-native/current.txt` 指向本次内容对应的版本目录。开发壳位于 `shell/dist`。发布版从自身的 `native` 目录加载 DLL，使用同目录下的 `aliasagent.exe`。`scripts/build_windows_release.ps1 -Version <版本号>` 仅构建独立目录，不安装。旧版回退使用预留的完整版本目录及一致的数据备份。
 
 ## 配置
 
@@ -67,7 +47,7 @@ Windows 日常版请复制整个版本目录，双击其中的 `AliasAgent.Deskt
 | [命令行工具](Docs/user-guide/tools-command.md) | 在你自己的电脑上真的执行 PowerShell 命令；没有沙箱、不能事后撤销 |
 | [技能](Docs/user-guide/skills.md) | 把反复要用的做法写成 `SKILL.md` 放进 `~/.aliasagent/skills/`，助手按需自动加载；格式兼容开放规范 Agent Skills，装法=放文件（下一条消息就生效，无需重启），无开关 |
 | [斜杠命令](Docs/user-guide/slash-commands.md) | 输入 `/技能名 正文` 显式让这一条按某技能处理：模型收到"先加载技能"的指示，对话气泡、标题与落库仍是原文；未命中静默透传 |
-| [无头核心与 web 客户端（完整聊天屏）](Docs/user-guide/web-core-shim.md) | 无头 Dart 核心 + WebSocket JSON-RPC + 本机静态服务 + 完整聊天屏（卡片折叠/贴底跟随/跳底按钮/虚拟滚动/分页/自动重连与心跳）；固定端口（`--port` > `core.port` > 默认 16705）、`core.shutdown` 优雅停机、单实例守卫、回退方式、开发期 Vite 代理、参数键表与已知限制 |
+| [无头核心与 web 客户端（完整聊天屏）](Docs/user-guide/web-core-shim.md) | 无头 Rust 核心 + WebSocket JSON-RPC + 本机静态服务 + 完整聊天屏（卡片折叠/贴底跟随/跳底按钮/虚拟滚动/分页/自动重连与心跳）；固定端口（`--port` > `core.port` > 默认 16705）、`core.shutdown` 优雅停机、单实例守卫、回退方式、开发期 Vite 代理、参数键表与已知限制 |
 | [Windows 桌面壳](Docs/user-guide/desktop-shell.md) | 双击 `AliasAgent.Desktop.exe` 得到窗口：托盘常驻、关窗只隐藏、托盘「退出」才停核心；固定端口怎么改、`--selftest` 无窗口自检、启动失败会看到什么、两把锁的区别、已知限制与回滚 |
 | [web 管理屏](Docs/user-guide/web-management.md) | 在浏览器里管会话（新建/改名/删除/切模板）、贴图片、看占用环与真实上下文、管 Provider 与 Agent 模板、空配置首启向导；密钥不回显、模板与 Provider 删除带引用守卫、图片上限取既有常量 |
 | [手机 Web 聊天](Docs/user-guide/mobile-web.md) | 在手机上访问 PC 的会话、群资料和文件预览，使用 USB 做本地验收 |
@@ -82,33 +62,15 @@ Windows 日常版请复制整个版本目录，双击其中的 `AliasAgent.Deskt
 
 ## 测试
 
-完整的测试流程、各层写法、实现规范和调试数据读取方式，见 **[Docs/TESTING.md](Docs/TESTING.md)**（测试分层、单元/widget/集成/live/侧车 C++/冒烟测试、报错处理、log/dmp/截屏输出、如何读 sidecar.log 与 crash 数据）。
-
-| 层 | 命令 |
-|----|------|
-| Dart 单元 + widget | `flutter test test/unit/ test/widget/` |
-| 集成（headless） | `flutter test test/integration/` |
-| 窗口 live（真模型） | `flutter test --tags live --run-skipped integration_test/live_file_tools_test.dart -d windows` |
-| C++ sidecar | `cmake -B sidecar/build/windows -S sidecar && cmake --build sidecar/build/windows --target sidecar_tests && ctest --test-dir sidecar/build/windows -C Debug` |
-| 冒烟 + 视觉回归 | `bash test/smoke/run_all.sh` |
-| 静态分析 | `flutter analyze` |
+见[测试指南](Docs/TESTING.md)。CLI 与协议测试和双端界面证据分别记录。
 
 ## 项目结构
 
-```
-├── lib/                    # Flutter 应用代码
-│   ├── main.dart           # 入口 + ChatPage
-│   ├── models/             # 数据模型
-│   ├── services/           # Config、Repository、SidecarBridge
-│   └── ui/                 # 界面组件
-├── sidecar/                # C++ 动态库
-│   ├── include/            # 头文件 (sidecar_api.h)
-│   └── src/                # 实现 (model_gateway, tools)
-├── test/                   # Flutter 单元/widget/集成/冒烟 + checkpoint 验证
-├── integration_test/       # 窗口 live（真模型）测试套件
-├── windows/                # Flutter Windows runner + DLL
-├── scripts/                # 构建脚本
-├── Docs/                   # 文档（TESTING.md 测试指南等）
-├── DEBUGGING.md            # C++ sidecar 调试指南
-└── openspec/               # 变更规格说明
-```
+| 路径 | 内容 |
+|---|---|
+| `rust/core-host/` | Rust 宿主、业务、CLI 和兼容性测试 |
+| `sidecar/` | 原生网关、工具与 Catch2 测试 |
+| `shell/` | Windows 壳、进程监督与故障取证 |
+| `web/` | 桌面与移动界面、组件和协议测试 |
+| `scripts/` | 开发、发布、管理与证据采集 |
+| `openspec/` | 规格、变更和验收记录 |

@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$TestRoot,
-    [Parameter(Mandatory)][string]$EvidenceDirectory, [string]$PairedReport
+    [Parameter(Mandatory)][string]$EvidenceDirectory, [string]$PairedReport,
+    [string]$UpgradeFromPackage
 )
 $ErrorActionPreference = 'Stop'
 $packageRoot = (Resolve-Path -LiteralPath $Package).Path
@@ -35,7 +36,12 @@ if ($PairedReport) {
 $turn = if ($checkpoint -eq 'stage4-checkpoint.json') { $record.turns.H } else { $record.turns.A }
 if (!$turn.clientSendId -or !$turn.triggerSeq) { throw 'Missing CLI receipt' }
 $manifest = Join-Path $packageRoot 'release-manifest.json'
-if (!$record.groupId -or (Get-FileHash -LiteralPath $manifest).Hash -ine $record.build.manifestSha256) {
+$actualManifest = (Get-FileHash -LiteralPath $manifest).Hash
+$receiptManifest = if ($UpgradeFromPackage) {
+    if (!$PairedReport) { throw 'Upgrade readback requires a paired receipt' }
+    (Get-FileHash -LiteralPath (Join-Path $UpgradeFromPackage 'release-manifest.json')).Hash
+} else { $actualManifest }
+if (!$record.groupId -or $receiptManifest -ine $record.build.manifestSha256) {
     throw 'Group or release identity differs from the CLI run'
 }
 $shellFile = Join-Path $packageRoot 'AliasAgent.Desktop.exe'
@@ -48,9 +54,6 @@ $image = Join-Path $evidence 'desktop-group.png'
 if (Test-Path -LiteralPath $image) { throw 'Evidence already exists' }
 $apps = Get-Process -Name 'AliasAgent.Desktop','aliasagent-core','aliasagent-worker','stage5-paired-worker','emulator','qemu-system-x86_64' -ErrorAction SilentlyContinue
 if ($apps) { throw 'Another application occupies the acceptance slot' }
-$standalone = Get-CimInstance Win32_Process -Filter "Name='dartvm.exe' OR Name='dart.exe'" |
-    Where-Object { $_.CommandLine -match '(?:alias_agent_core\.(?:dart|dill)|bin[\\/]headless_core\.dart)' }
-if ($standalone) { throw 'A Dart core already occupies the acceptance slot' }
 # The packaged shell resolves the Windows home before starting the worker.
 # A junction under a new synthetic home points it at the previous CLI database.
 $qaHome = [IO.Directory]::CreateDirectory((Join-Path $original ('screen-' + [guid]::NewGuid().ToString('N')))).FullName
@@ -103,7 +106,10 @@ function Invoke-GroupCLI([string]$Method, [hashtable]$Params) {
         $stdout.Result | ConvertFrom-Json
     } finally { $p.Dispose() }
 }
-$shell = [Diagnostics.Process]::Start((New-QAProcess $shellFile @('--profile','dev','--port',"$port")))
+$start = New-QAProcess $shellFile @('--profile','dev','--port',"$port",'--exit-stdin')
+$start.RedirectStandardInput = $true
+$start.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+$shell = [Diagnostics.Process]::Start($start)
 $identity = $null
 $ownedTree = $false
 try {
@@ -119,6 +125,9 @@ try {
         throw 'GUI core process tree differs from the package'
     }
     $ownedTree = $true
+    if ($UpgradeFromPackage) {
+        & (Join-Path $PSScriptRoot 'read_windows_native_release.ps1') -ProgramRoot $packageRoot -ShellPid $shell.Id -Port $port -OutputFile (Join-Path $evidence 'runtime.json')
+    }
     $task = Invoke-GroupCLI 'group.task.get' @{groupId=$record.groupId;clientSendId=$turn.clientSendId;pageSize=1}
     if ($task.groupId -ne $record.groupId -or $task.clientSendId -ne $turn.clientSendId -or
         $task.userSeq -ne $turn.triggerSeq -or $task.evidenceCompleteness -ne 'complete') {
@@ -147,7 +156,7 @@ try {
     [ordered]@{groupId=$record.groupId; clientSendId=$turn.clientSendId; port=$port
         singleId=$record.single.sessionId; singleSendId=$record.single.clientSendId; singleImageSha256=$singleHash
         dataRoot=$data; launchId=$identity.launchId; windowPid=$shell.Id; hostPid=$hostProcess.ProcessId; workerPid=$identity.pid
-        manifestSha256=$record.build.manifestSha256; imageSha256=(Get-FileHash $image).Hash} | ConvertTo-Json
+        manifestSha256=$actualManifest; receiptManifestSha256=$receiptManifest; imageSha256=(Get-FileHash $image).Hash} | ConvertTo-Json
 } finally {
     try {
         if ($ownedTree) {
@@ -155,8 +164,12 @@ try {
             if ($live.launchId -ne $identity.launchId -or $live.pid -ne $identity.pid) {
                 throw 'Core identity changed before shutdown'
             }
-            $null = Invoke-GroupCLI 'core.shutdown'
-            Wait-Process -Id $hostProcess.ProcessId -Timeout 16 -ErrorAction SilentlyContinue
+            # Have the owning shell stop its watchdog and core in order.
+            $shell.StandardInput.WriteLine("exit $($shell.Id)")
+            $shell.StandardInput.Close()
+            if (!$shell.WaitForExit(20000) -or $shell.ExitCode -ne 0) {
+                throw 'Desktop did not complete its own graceful shutdown'
+            }
         }
     } finally {
         if (!$shell.HasExited) {
@@ -164,8 +177,7 @@ try {
                 Where-Object ExecutablePath -IEQ (Join-Path $packageRoot 'core/aliasagent-core.exe'))
             foreach ($owner in $remaining) {
                 $tree = @($owner) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($owner.ProcessId)" |
-                    Where-Object { $_.ExecutablePath -in @((Join-Path $packageRoot 'core/dartvm.exe'),
-                        (Join-Path $packageRoot 'core/aliasagent-worker.exe')) })
+                    Where-Object ExecutablePath -IEQ (Join-Path $packageRoot 'core/aliasagent-worker.exe'))
                 foreach ($row in $tree) {
                     $pidFile = Join-Path $qaHome "shutdown-$($row.ProcessId)"
                     $writer.Write([int]$row.ProcessId, "$pidFile.dmp", 0x1000) |

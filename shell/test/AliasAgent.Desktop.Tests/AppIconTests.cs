@@ -11,7 +11,7 @@ namespace AliasAgent.Desktop.Tests;
 ///
 /// 覆盖四件事（每件坏了都会红）：
 ///   (a) `AppIcon.Load()` 能读出内嵌资源，像素里有 accent 与深色底、没有成片近白像素
-///       —— 三条一起把「系统默认图标」与「Flutter 默认白底 logo」都排除；
+///       —— 三条一起把「系统默认图标」与「默认白底 logo」都排除；
 ///   (b) 资源缺失时 `LoadFrom(null)` 抛**点名资源名**的 `InvalidOperationException`，
 ///       不静默回退 `SystemIcons.Application`；
 ///   (c) csproj 的 `<ApplicationIcon>` 指向存在的品牌 ICO，同一文件被声明为内嵌资源；

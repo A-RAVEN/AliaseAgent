@@ -14,10 +14,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { REPO_ROOT } from './real_core.mjs'
 import { sendFixtureChat } from './provider_catalog_chat.mjs'
 import { mobileFixture } from './stage5_long_transport.mjs'
+import { exitDesktop } from './desktop_exit.mjs'
 
 const [releaseArg, fixtureArg, name, extra] = process.argv.slice(2)
 const editOnly = extra === '--edit-only'
-assert(releaseArg && fixtureArg && /^stage5-long-[A-Za-z0-9_-]+$/.test(name) && (!extra || editOnly),
+const groupOnly = extra === '--group-only'
+assert(releaseArg && fixtureArg && /^stage5-long-[A-Za-z0-9_-]+$/.test(name) && (!extra || editOnly || groupOnly),
   'node web/e2e/stage5_long.mjs <release-directory> <mobile-fixture.exe> stage5-long-<run>')
 const source = fs.realpathSync.native(releaseArg)
 const fixture = fs.realpathSync.native(fixtureArg)
@@ -41,6 +43,7 @@ assert(bytes.includes('TLS fixture requires the isolated test profile') &&
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stage5-long-'))
 const parent = path.join(home, 'roots')
 const program = path.join(home, 'qa-only')
+const shellPath = path.join(program,manifest.shell)
 const exe = name => path.join(program, name)
 fs.mkdirSync(parent)
 fs.mkdirSync(output, { recursive: true })
@@ -154,15 +157,15 @@ const rpc = (method, params) => cli(['call', method, ...(params === undefined ? 
   params, method === 'agent.send' ? 90000 : 20000)
 function inventory() {
   const rows = JSON.parse(ps(['-Command', 'ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | ' +
-    'Where-Object Name -in "AliasAgent.Desktop.exe","aliasagent-core.exe","aliasagent-worker.exe","emulator.exe","qemu-system-x86_64.exe","dartvm.exe","aliasagent.exe" | ' +
+    'Where-Object Name -in "AliasAgent.Desktop.exe","aliasagent-core.exe","aliasagent-worker.exe","emulator.exe","qemu-system-x86_64.exe","aliasagent.exe" | ' +
     'Select-Object ProcessId,ParentProcessId,ExecutablePath,Name)']))
   const matches = file => rows.find(row => same(row.ExecutablePath, exe(file)))
   return { rows, host: matches(manifest.host), worker: matches(manifest.worker) }
 }
 async function start() {
   mark('shell-spawn')
-  shell = spawn(exe(manifest.shell), ['--profile', 'test', '--data-root', parent, '--port', String(state.port)],
-    { cwd: home, env, windowsHide: false, stdio: 'ignore' })
+  shell = spawn(shellPath, ['--profile', 'test', '--data-root', parent, '--port', String(state.port), '--exit-stdin'],
+    { cwd: home, env, windowsHide: false, stdio: ['pipe','ignore','ignore'] })
   shell.on('error', error => { state.spawnError = error.code })
   state.shellPid = shell.pid
   mark('identify-shell-host-worker')
@@ -244,7 +247,9 @@ async function configure() {
   fs.writeFileSync(path.join(workspace, editFile), 'QA_EDIT_BEFORE\n'.repeat(24000), { flag: 'wx' })
   const base = 'http://127.0.0.1:' + state.providerPort
   await rpc('config.save', { providers: { 'e2e-provider': { base_url: base, api_key: 'e2e-fake-key' } } })
-  for (const [name, tools] of [['general', ['read_file','edit_file']], ['qa-group-reviewer', ['read_file']]]) {
+  const templates = [['general', ['read_file','edit_file']], ['qa-group-reviewer', ['read_file']]]
+  templates.push(['qa-duty', []])
+  for (const [name, tools] of templates) {
     if (editOnly && name !== 'general') continue
     await rpc('template.save', { name, provider: 'e2e-provider', model: 'e2e-model', systemPrompt: '',
       maxContextTokens: 100000, tools, inputModalities: ['text'] })
@@ -252,7 +257,7 @@ async function configure() {
   const cfg = await rpc('config.get')
   assert.equal(cfg.providers['e2e-provider'].baseUrl, base)
   mark('enable-isolated-mobile-tls')
-  mobile = await mobileFixture({ data, cli, state, save, listen })
+  mobile ??= await mobileFixture({ data, cli, state, save, listen })
   await cli(['mobile', 'enable', '--empty'])
   await until(async () => (await cli(['mobile', 'status'])).origin === mobile.origin && state.transport.health,
     'local TLS challenge not verified')
@@ -272,7 +277,7 @@ async function groupRecovery({ pair, connect, renew }) {
       (await rpc('group.member.add', { groupId, name, templateName })).member.id
     group.owner = await add('隔离群主')
     group.reviewer = await add('复核成员', 'qa-group-reviewer')
-    group.duty = await add('值班成员')
+    group.duty = await add('值班成员', 'qa-duty')
     await rpc('group.update', { groupId, ownerMemberId: group.owner })
     const { clientSendId } = group
     const key = { sessionId: groupId, clientSendId }
@@ -393,7 +398,7 @@ async function capture() {
   await sleep(1800)
   const file = path.join(output, editOnly?'desktop-edit.png':'desktop-group.png')
   ps(['-File', path.join(REPO_ROOT, 'scripts', 'capture_windows_release_window.ps1'),
-    '-WindowPid', String(shell.pid), '-ShellPath', exe(manifest.shell), '-Dest', file])
+    '-WindowPid', String(shell.pid), '-ShellPath', shellPath, '-Dest', file])
   state.screenshot = { [editOnly?'sessionId':'groupId']: id, pid: shell.pid, file, sha256: sha(read(file)), visualReview: 'pending' }
   save()
 }
@@ -404,7 +409,9 @@ function describe(error) {
 async function workload(probes) {
   state.workloadFailures = []
   try { await groupRecovery(probes) } catch (error) { state.workloadFailures.push(describe(fixtureError ?? error)); save() }
-  try { await largeEdit(probes) } catch (error) { state.workloadFailures.push(describe(fixtureError ?? error)); save() }
+  if (!groupOnly) {
+    try { await largeEdit(probes) } catch (error) { state.workloadFailures.push(describe(error)); save() }
+  }
   if (state.group?.confirmed) {
     try { await capture() } catch (error) { state.workloadFailures.push(describe(error)); save() }
   }
@@ -449,10 +456,13 @@ async function cleanup() {
   if (running(shell) && state.launchId) {
     await check('shutdown', async () => {
       const ping = await rpc('core.ping')
-      assert(ping.launchId === state.launchId && ping.pid === state.workerPid && same(ping.dataRoot, data))
-      assert.equal((await rpc('core.shutdown')).ok, true)
+      const { host, worker } = inventory()
+      assert(same(ping.dataRoot, data) && ping.profile === 'test' && host?.ParentProcessId === shell.pid &&
+        worker?.ParentProcessId === host.ProcessId && worker.ProcessId === ping.pid)
+      if (ping.launchId !== state.launchId) report.recoveredWorker = ping.pid
+      await exitDesktop(shell)
       await until(() => {
-        try { process.kill(state.workerPid, 0); return false } catch (e) { return e.code === 'ESRCH' }
+        try { process.kill(ping.pid, 0); return false } catch (e) { return e.code === 'ESRCH' }
       }, 'worker still running', 15000)
       report.normalShutdown = true
     })

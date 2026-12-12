@@ -1,5 +1,4 @@
-// 无头核心的线上契约（与 `lib/core/event_serialization.dart` /
-// `lib/core/headless_core.dart` 的序列化形状一一对应）。
+// 无头核心的线上契约，与 Rust 核心的 RPC 和事件格式保持一致。
 //
 // 只覆盖 web 客户端用到的字段；未知字段一律按 unknown 处理（不假装知道）。
 //

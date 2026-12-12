@@ -29,8 +29,8 @@
 
 | 你想做的事 | 可以对助手说 | 它实际会执行的命令 |
 | --- | --- | --- |
-| 跑一个测试文件 | "跑一下 summary_reference 那个测试" | `flutter test test/unit/summary_reference_test.dart`（实测输出末行 `All tests passed!`） |
-| 跑整套单元测试 | "跑全套单元测试" | `flutter test` |
+| 跑一组测试 | "跑一下核心健康检查的单元测试" | `cargo test --locked --manifest-path rust/core-host/Cargo.toml --bin aliasagent-core native::health::tests` |
+| 跑 Rust 核心单元测试 | "跑一下 Rust 核心的单元测试" | `cargo test --locked --manifest-path rust/core-host/Cargo.toml --bin aliasagent-core` |
 | 看仓库当前状态 | "看看 git 状态" | `git status --short` |
 | 编译 C++ 边车 | "重新编译 sidecar" | `cmake --build sidecar/build/windows --config Debug` |
 | 跑 C++ 测试 | "跑 C++ 测试" | `ctest --test-dir sidecar/build/windows -C Debug` |
@@ -105,8 +105,7 @@
 每次对话都有自己的 **spill 目录**：`~/.aliasagent/spill/<目录名>/`。目录名由
 **这一轮所属的会话句柄**无损编码得到 —— 只保留小写字母、数字、下划线、连字符
 （`a-z`、`0-9`、`_`、`-`），其余字节一律写成 `%XX`（大写十六进制）。下面这张表
-是**规范样例**，C++（`sidecar/src/spill.cpp`）与 Dart（`lib/services/spill_paths.dart`）
-两侧共读同一份 `sidecar/test/spill_session_names.tsv`，并由用例逐行比对：
+列出 `sidecar/src/spill.cpp` 所用编码规则的样例，完整用例见 `sidecar/test/spill_session_names.tsv`。
 
 | 名字 | 目录名 | 说明 |
 | --- | --- | --- |

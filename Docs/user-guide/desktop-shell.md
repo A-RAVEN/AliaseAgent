@@ -1,7 +1,6 @@
 # Windows 桌面壳（双击启动 / 托盘常驻）
 
-> 对应 change：`windows-desktop-shell`。壳是**过渡层**：它只负责「固定地址 + 起停核心 +
-> 托盘」。核心与 web 客户端不受它影响，不启动壳时「手工起核心 + 浏览器」的用法照旧。
+> Windows 桌面壳负责启动、监控和关闭 Rust 核心，在 WebView2 窗口中显示聊天界面。
 
 ## 这是什么
 
@@ -15,13 +14,11 @@
 关窗口 **≠** 退出：关窗只是隐藏到右下角通知区域（托盘），核心继续常驻；只有托盘菜单
 的「退出」才真的停核心并结束进程。
 
-壳的**程序图标**（exe 文件、窗口、任务栏与托盘，同一份**品牌图标**）是产品自己的图案：
-与 web 标签页图标、Flutter 程序图标同一图案，由产品的身份图案算法按种子 `Alias Agent`
-生成（不再是系统默认图标或 Flutter 默认 logo）。
+应用程序、窗口、任务栏、托盘和网页标签共用按 `Alias Agent` 生成的品牌图标。
 
 ## 日常使用和开发并行
 
-日常使用时复制整个 Windows x64 版本目录，在其中双击 `AliasAgent.Desktop.exe`。可以移动整个目录。程序文件可设为只读，聊天和设置保存在用户目录。目标机需要 WebView2 Evergreen Runtime，Windows 自带的 SQLite 由核心直接加载。Python、浏览器工作进程所需的包、Codex CLI 和自配 MCP 服务按使用的功能另行准备。
+日常使用时复制整个 Windows x64 版本目录，在其中双击 `AliasAgent.Desktop.exe`。可以移动整个目录。程序文件可设为只读，聊天和设置保存在用户目录。目标机需要 WebView2 Evergreen Runtime，Rust 核心已内置 SQLite。Python、浏览器工作进程所需的包、Codex CLI 和自配 MCP 服务按使用的功能另行准备。
 
 | 启动方式 | 数据位置 | 默认端口 |
 |---|---|---|
@@ -33,17 +30,17 @@
 
 ### 构建完整版本目录
 
-带管理 CLI 的版本在桌面程序旁提供 `aliasagent.exe`。在版本目录打开 PowerShell，运行 `.\aliasagent.exe methods` 可离线列出方法。打开桌面应用后，运行 `.\aliasagent.exe call core.ping --empty` 核对日常核心身份，或用 `.\aliasagent.exe --profile dev call core.ping --empty` 连接开发版。也可以在其他目录使用可执行文件的完整路径。
+Windows 发布目录在桌面程序旁提供 `aliasagent.exe`。在版本目录打开 PowerShell，运行 `.\aliasagent.exe methods` 可离线列出方法。打开桌面应用后，运行 `.\aliasagent.exe call core.ping --empty` 核对日常核心身份，或用 `.\aliasagent.exe --profile dev call core.ping --empty` 连接开发版。也可以在其他目录使用可执行文件的完整路径。
 
-在有 Flutter/Dart、.NET SDK、Node/npm、CMake、MSVC 和 vcpkg 的 Windows x64 构建机上，从仓库根运行以下命令。将 `VCPKG_ROOT` 指向已安装 x64 curl 和 zlib 的 vcpkg 目录。首次检出仓库后，将 Windows x64 版 ripgrep 的 `rg.exe` 放到 `tools/rg.exe`，构建脚本会把它复制进发布目录。本次实测的随包 Dart VM 为 3.11.5。构建脚本默认使用 Visual Studio 2026 的 CMake 生成器，使用其他已安装版本时可传 `-VisualStudioGenerator`。
+在 Windows x64 构建机上准备 Rust MSVC 工具链、.NET SDK、Node/npm、CMake、MSVC 和 vcpkg。将 `VCPKG_ROOT` 指向已安装 x64 `curl[schannel]` 和 `zlib` 的 vcpkg 目录，将 Windows x64 版 ripgrep 放到 `tools/rg.exe`。默认使用 Visual Studio 2026 的 CMake 生成器，可用 `-VisualStudioGenerator` 指定其他已安装版本。
 
 ```powershell
-$version = '1.1.0'
+$version = '1.6.0-rc.6'  # 示例，替换为本次发布的新版本号
 ./scripts/build_windows_release.ps1 -Version $version -OutputRoot ./build/release-candidates
 $candidate = "./build/release-candidates/AliasAgent-$version-win-x64"
 $manifestHash = (Get-FileHash -Algorithm SHA256 "$candidate/release-manifest.json").Hash
 $cliHash = (Get-FileHash -Algorithm SHA256 "$candidate/aliasagent.exe").Hash
-./scripts/test_windows_release.ps1 -ProgramRoot $candidate -RequireRust
+./scripts/test_windows_release.ps1 -ProgramRoot $candidate
 ```
 
 将版本、源提交、构建时工作树状态和上面两个哈希保存在候选目录外的验收记录中。完成仓库外运行及真实群聊验收后，把同一候选目录完整复制到新的正式版本路径，用验收记录中的哈希校验最终副本。目录有变动时，重新验收新候选。在同一 PowerShell 会话中可这样校验：
@@ -55,22 +52,11 @@ $release = "./build/windows-release/AliasAgent-$version-win-x64"
 
 版本已存在时选择新的版本号。升级时退出旧壳并从新目录启动。数据库需要迁移时，核心先在数据根的 `backups/v<旧版本>-*/aliasagent.db` 创建并校验快照。需要恢复时退出使用该环境的全部进程，把数据根里的 `aliasagent.db` 及同名 `-wal`、`-shm` 文件一起移到留存目录，再把快照复制为数据根的 `aliasagent.db`，使用支持该版本的程序打开。保留原有附件文件夹和配置；SQLite 快照只包含数据库。程序提示数据版本过高时，改用写入该库的新版打开。
 
-### 构建独立的原生候选
-
-阶段五候选需要显式传入 `-NativeRust`。默认发布仍沿用上一阶段的布局。原生构建需要 Windows x64 的 .NET SDK、MSVC、Rust 工具链和仓库的 `tools/rg.exe`。首次构建 Web 与 sidecar 还需要 Node/npm、CMake 和 vcpkg。原生路径跳过 Flutter、Dart SDK 和内核编译，使用 Rust 进程内的 SQLite。
-
-```powershell
-$version = '1.2.0-rc.1'
-./scripts/build_windows_release.ps1 -NativeRust -Version $version -CargoTargetDirectory ./build/native-rust-target
-$candidate = "./build/windows-native-candidates/AliasAgent-$version-win-x64"
-./scripts/test_windows_release.ps1 -ProgramRoot $candidate -NativeRust
-```
-
 如果 Web 和 sidecar 没有变化，可向构建命令追加 `-ReuseAssetsFrom <已验版本目录>`。脚本先校验旧清单及全部文件，再复制 `web/dist/` 和 `native/` 并核对哈希。新清单的 `reusedManifestSha256` 记录来源。若只更新 sidecar 本体，可同时传入 `-SidecarDll ./sidecar/build/windows/Release/sidecar.dll`，清单会另记本地构建的 `sidecarOverrideSha256`。壳、宿主、业务进程与管理 CLI 都按当前源码构建。
 
-原生清单声明 `nativeRust=true`。壳用 `core/aliasagent-core.exe` 启动同一构建的 `core/aliasagent-worker.exe --native-worker`，管理命令仍由根目录的 `aliasagent.exe` 提供。壳与检查脚本会拒绝混入的 Dart 运行时、快照或内核。发生假死时，壳按本次启动的作业与进程路径定位业务进程，保存 MiniDump 和诊断信息，跳过 VM service 采集。
+清单声明 `nativeRust=true`。壳启动 `core/aliasagent-core.exe`，宿主通过 `--worker <路径> --worker-arg=--native-worker` 启动同一构建的 `core/aliasagent-worker.exe`。发布包从 `native/` 加载 `sidecar.dll` 及其依赖。根目录的 `aliasagent.exe` 是管理 CLI。壳和检查脚本会拒绝不匹配的清单或额外文件。
 
-目录检查只验证文件。切换默认发布前，需另存该候选的实际进程和依赖记录，用包内 CLI 校验同一数据根的身份、历史数据、聊天与回退，分别记录桌面及已配对 Android 的真实界面结果。缺少的验收项保持待验，继续使用上一版正式目录。
+目录检查只验证文件。正式发布前，需另存该候选的实际进程和依赖记录，用包内 CLI 校验同一数据根的身份、历史数据、聊天与回退，分别记录桌面及已配对 Android 的真实界面结果。缺少的验收项保持待验，继续使用上一版正式目录。
 
 原生候选运行时，可在同一窗口的验收期间只读收集进程和依赖。将实际壳 PID 和端口传给以下脚本，输出文件需位于候选目录外且尚不存在。
 
@@ -87,35 +73,27 @@ $candidate = "./build/windows-native-candidates/AliasAgent-$version-win-x64"
 | 构建壳 | .NET SDK（仓库根 `global.json` 钉住 `11.0.100`；用它构建 `net10.0-windows` 目标） | 构建脚本报「找不到 dotnet」并说明要装什么 |
 | 构建壳（首次） | 网络（首次自包含发布要下载 net10 运行时包，上百 MB） | 脚本把失败归类成「网络 / 依赖源原因」，不是含糊的「构建失败」 |
 | 运行壳 | WebView2 Evergreen 运行时（Windows 11 自带；本机实测 `pv=157.0.4341.60`） | 初始化失败 → **先停核心、放锁**，再弹「缺 WebView2 运行时」并退出 |
-| 运行壳 | PATH 上的 dart（或用 `ALIASAGENT_DART` 指定；本机 `Get-Command dart` 指向 `E:\Flutter\flutter\bin\dart.bat`，壳会经 `cmd.exe /C` 启动它） | 预检失败并给出三种补法 |
+| 开发核心与工具 | Rust MSVC、Node/npm、CMake、MSVC 和 vcpkg | 缺少开发构建产物时，用下方构建命令补齐 |
 | 运行壳 | `web/dist/index.html` | 预检失败，提示先 `cd web && npm install && npm run build` |
 
-运行壳**不需要**另装 .NET 桌面运行时（自包含发布）。
+运行发布壳**不需要**另装 .NET 桌面运行时（自包含发布）。
 
-## 怎么构建
+## 启动或构建开发版
 
-从仓库根执行（脚本自己会切到仓库根，因为 dotnet 只从当前目录向上找 `global.json`）：
+请准备 PowerShell 7.3 或更新版本、上述构建依赖和 `tools/rg.exe`。在仓库根运行 `.\run.bat` 即可构建并启动开发版。只构建时运行以下命令。
 
 ```powershell
-powershell -NoProfile -File scripts\build_desktop_shell.ps1
+pwsh -File scripts/start_development.ps1 -BuildOnly
 ```
 
-脚本会：打印实际 SDK 版本并与 `global.json` 对照 → `dotnet publish`（Release / win-x64 /
-自包含）→ 校验 `AliasAgent.Desktop.exe` 与 `WebView2Loader.dll` 都在 → 打印双击哪个文件。
-任一关键步骤非零即中止（不产出半份）。
-
-产物目录是 `shell/dist/`（已 gitignore，绝不入库）。双击这个文件启动：
-
-```text
-shell\dist\AliasAgent.Desktop.exe
-```
+开发壳位于 `shell/dist/AliasAgent.Desktop.exe`。它使用 `rust/core-host/target/debug/aliasagent-core.exe` 作为宿主和带 `--native-worker` 参数的业务进程。`scripts/aliasagent.cmd` 调用同目录下的 `aliasagent.exe`。开发版的 `build/dev-native/current.txt` 指向同步好的 DLL 目录，单独更新工具库可运行 `./scripts/rebuild_sidecar.ps1`。请不要从发布目录手工复制 DLL 覆盖开发版。
 
 ## 怎么启动
 
 双击即可。也可以带参数：
 
 ```text
-AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>] [--config <path>] [--port <n>] [--repo-root <path>] [--selftest]
+AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>] [--config <path>] [--port <n>] [--repo-root <path>] [--selftest] [--exit-stdin]
 ```
 
 | 参数 | 作用 |
@@ -126,12 +104,12 @@ AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>
 | `--data-root <path>` | 指定 test 模式的临时父目录，每次启动创建并清理自己的子目录 |
 | `--repo-root <path>` | 源码壳可显式指定仓库根。发布壳从自身目录读取版本清单 |
 | `--selftest` | 无窗口自检（见下） |
+| `--exit-stdin` | 仅限显式指定 `--profile dev` 或 `--profile test` 的验收，由启动方重定向标准输入并写入一行 `exit <壳 PID>`，走托盘退出流程 |
 
 ## 双击后看到什么
 
 1. **通知区域先出现托盘图标**，提示「AliasAgent 正在启动核心」，右键菜单此时只有「退出」；
-2. 冷却期（首次 `dart run` 要编译内核，实测见 change 报告的冷启动读数）里窗口还没出现，
-   但你能看到托盘图标 —— 不会「双击了像没反应」；
+2. 等待 Rust 宿主与业务进程就绪时，托盘图标保持可见。
 3. `core.ping` 通之后窗口弹出（首次即最大化），里面是 web 聊天界面。
 
 ## 托盘怎么用
@@ -142,19 +120,16 @@ AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>
 - **右键托盘菜单**：
   - 「打开窗口」——同双击；
   - 「退出」——真正退出（见下）；
-  - 「重启核心」——**只在核心崩溃后出现**（不自动重启，避免把崩溃原因掩盖成反复闪烁）。
+  - 「重启核心」——核心意外退出或假死后需要手动恢复时可用。
     重启**失败**（端口仍被占 / 核心仍起不来 / 就绪前退出等）时壳**不会退出**：窗口显示
     「重启核心失败」错误页、托盘弹气泡、日志点名原因与日志路径，菜单里的「重启核心」仍然
     可用，修好原因后可以直接再点一次。
 
 ## 怎么真退出
 
-托盘菜单点「退出」：壳先经 `core.shutdown` 礼停核心（上限 5000 毫秒），超时才终止核心
-进程树；随后隐藏并释放托盘图标，进程以 0 退出。
+从托盘菜单点「退出」，壳通知自己启动的核心停止，等待最多 5 秒。超时时先保存进程、端口、锁和转储证据到 `%TEMP%\AliasAgent-shutdown-<随机串>\`，再终止进程树。若终止也失败，托盘会提示进程号。日常版日志见 `%USERPROFILE%\.aliasagent\logs\desktop-shell.log`。
 
-极端异常（礼停与杀树**都**失败）时会先弹托盘气泡点名 pid 与「未能终止核心」，再释放图标退出
-——这是异常兜底，不是正常路径。细节看日志
-`%USERPROFILE%\.aliasagent\logs\desktop-shell.log`。
+直接向壳管理的核心发送 `core.shutdown` 会让壳判断为核心意外退出，出现「核心已退出」提示。开发或测试自动化请在启动时指定 `--exit-stdin`，让启动方通知壳退出。
 
 ## 固定端口怎么改
 
@@ -167,7 +142,7 @@ AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>
 
 - 改 `core.port` 要重启壳（壳启动时读一次）。
 - 配置项非法（字符串、0、负数、大于 65535）→ **回落默认值并留一行日志**，不拒绝启动。
-- 先用 CLI 启动开发核心，再打开同一仓库的开发版时，窗口会显示「AliasAgent · 已连接独立核心」。这时从托盘点「退出」只关闭桌面程序，CLI 和移动端可继续使用原来的核心。
+- 先用 `pwsh -File scripts/start_development.ps1 -Headless` 启动独立开发核心，再打开同一仓库的开发版时，窗口会显示「AliasAgent · 已连接独立核心」。这时从托盘点「退出」只关闭桌面程序，CLI 和移动端可继续使用原来的核心。
 - 如果占用端口的服务无法通过身份校验，启动提示会显示冲突端口。可检查正在运行的程序，或用 `core.port`、`--port` 指定端口。
 - 低端口（`<1024`）：**只是容易与系统服务相撞、不推荐**。Windows 没有 Unix 式特权端口，
   非提权绑定低端口是可行的（不需要「管理员权限」）。
@@ -180,12 +155,7 @@ AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>
 shell\dist\AliasAgent.Desktop.exe --selftest
 ```
 
-它验的是「起核心 → 就绪 → 静态页 → 停机 → 锁释放」整条链路，**不开窗、不建托盘图标**，
-并且能与「你此刻正开着壳」并存：
-
-- 不取壳的单实例互斥体（分流发生在取互斥体之前）；
-- 用临时 `--config`、临时 `USERPROFILE`、临时 `--lock`，自检日志也写临时目录；
-- 端口是**当场取的空闲端口**（绑 0 → 立刻释放 → 显式传给核心）。
+自检使用临时环境与当场选取的空闲端口。它启动核心、检查就绪与静态页面、停止核心，再次启动以验证锁已释放。整个过程不开窗、不建托盘。自检也会启动实际核心，请在其他实例退出后运行。
 
 每步打印 `[SELFTEST] <步骤> <结果>`，任一步失败就打印原因并以非零码退出。
 **端口竞态**：从「释放端口」到「核心 bind」之间理论上可能被抢（TOCTOU），被抢时会得到
@@ -197,9 +167,9 @@ shell\dist\AliasAgent.Desktop.exe --selftest
 
 | 现象 | 原因 | 怎么办 |
 |---|---|---|
-| 对话框「启动失败：找不到仓库根」 | 从可执行文件目录向上找不到 `pubspec.yaml` + `bin/alias_agent_core.dart` | 用 `--repo-root <仓库根>` 指定 |
+| 源码壳提示找不到仓库根 | 可执行文件不在完整源码树内 | 确认 `rust/core-host/Cargo.toml` 和 `web/package.json` 等文件齐全，或用 `--repo-root <仓库根>` 指定 |
 | 对话框「启动失败：环境不满足」+ 缺 web 产物 | `web/dist/index.html` 不存在 | `cd web && npm install && npm run build` |
-| 对话框「启动失败：环境不满足」+ dart 不可解析 | `ALIASAGENT_DART` 没设、PATH 上也没有 dart | 装 Flutter SDK / 把 dart 放进 PATH / 用 `ALIASAGENT_DART` 指定 |
+| 缺少 Rust 核心或 sidecar | 开发版尚未构建，或发布目录不完整 | 开发版执行 `pwsh -File scripts/start_development.ps1 -BuildOnly`。发布版恢复整份已校验的版本目录 |
 | 对话框「启动失败：核心在就绪前退出」 | 常见：已有核心在运行（单实例锁被占）、端口被占、配置损坏 | 对话框里有退出码、最后一行输出、日志路径；按提示处理后重试 |
 | 对话框「启动失败：核心没有就绪」 | 核心活着但在 30000 毫秒内没回 `core.ping` | 看 `desktop-shell.log`；半死的核心会被停掉，不留占端口的进程 |
 | 对话框「停 WebView2 初始化失败：缺 WebView2 运行时…」 | Windows 缺 Evergreen 运行时 | 装 WebView2 Evergreen 版；壳已经先停核心并放锁，不会留下孤儿核心 |
@@ -207,7 +177,7 @@ shell\dist\AliasAgent.Desktop.exe --selftest
 | 窗口里「界面加载失败」错误页 | 导航失败（核心刚重启、web 产物不完整等） | 从托盘关掉窗口再打开可重试（会重新导航） |
 | 气泡「AliasAgent 核心已退出」+ 菜单「重启核心」 | 核心非预期退出 | 看日志与退出码，点「重启核心」重试 |
 | 气泡「AliasAgent 重启核心失败」+ 窗口「重启核心失败」错误页 | 重启时核心仍起不来（端口仍被占 / 配置仍损坏 / 就绪前退出） | 壳保持运行、菜单仍有「重启核心」；按错误页与日志修好原因后再点，或点「退出」 |
-| 气泡「检测到核心无响应，已抓现场并重启」 | 核心**进程还活着但事件循环不工作了**（假死）。壳用两路信号（`core.ping` + 心跳文件）判定，先抓证据再自动重启 | 不需要操作。现场在 `~/.aliasagent/logs/incidents/<时间戳>/`；细节见 [常见现象与排查](troubleshooting.md) 的「核心假死 / 无响应」 |
+| 气泡「检测到核心无响应，已抓现场并重启」 | 核心**进程还活着但不响应请求**（假死）。壳用两路信号（`core.ping` + 心跳文件）判定，先抓证据再自动重启 | 不需要操作。现场在 `~/.aliasagent/logs/incidents/<时间戳>/`；细节见 [常见现象与排查](troubleshooting.md) 的「核心假死 / 无响应」 |
 | 气泡「检测到核心无响应，已抓现场（自动重启已关闭）」 | `core.health.auto_restart=false` | 右键托盘菜单点「重启核心」 |
 | 气泡「再次检测到核心无响应，已抓现场（冷却窗内不自动重启）」 | 距上次自动重启不足 `core.health.auto_restart_cooldown_ms`（默认 10 分钟），壳故意不再自动重启（防重启循环掩盖原因） | 右键托盘菜单点「重启核心」 |
 | 气泡「检测到核心无响应，已抓现场，但自动重启失败」 | 假死恢复时核心没能重新就绪（端口被占 / 配置损坏等） | 按提示点「重启核心」重试或「退出」；证据包已落盘 |
@@ -224,7 +194,7 @@ shell\dist\AliasAgent.Desktop.exe --selftest
 
 **两路同时异常**才判假死（单路异常只记日志），最坏约 24 秒发现。判定后：
 
-- **先抓证据**（VM service 栈 / MiniDump / 壳侧快照 → `~/.aliasagent/logs/incidents/<时间戳>/`），
+- **先抓证据**，根据本次进程归属定位业务进程，尝试保存 MiniDump 并记录壳侧快照到 `~/.aliasagent/logs/incidents/<时间戳>/`，
 - 再礼停旧核心（超时则终止进程树）、重新启动、等就绪、窗口重新加载，
 - 托盘气泡告知；`core.health.auto_restart=false` 或冷却窗内则只抓证据 + 提示（转手动重启）。
 
@@ -247,21 +217,11 @@ shell\dist\AliasAgent.Desktop.exe --selftest
 - **多用户同机撞端口**：同一台机器多个登录会话各自起壳时，`Local\` 互斥体互不冲突，但都会去
   绑同一个默认端口 → 第二个得到「端口被占」。给其中一个改 `core.port`。
 - **没有日志轮转**：`desktop-shell.log` 只追加不轮转（体积会增长）。
-- **不接管手工启动的核心**：壳发现核心锁被占就报错退出，不会「探测到就开窗」。
 - **窗口位置不落盘**：本次运行内记住窗口状态，重开壳回到默认（最大化）。
 
 ## 回滚
 
-不启动壳即回到现状；要彻底删掉这个 change 的痕迹：
-
-1. 删除 `shell/` 目录与 `scripts/build_desktop_shell.ps1`；
-2. 删除 `.gitignore` 里 `shell/dist/`、`shell/**/bin/`、`shell/**/obj/` 三行；
-3. **必须同时删除 `test/unit/desktop_shell_docs_test.dart`**（或与壳一起保留）：这条守卫要读
-   `shell/AliasAgent.Desktop/DesktopOptions.cs` 里的 `DefaultCorePort`，只删 `shell/` 会让它
-   因为读不到 C# 常量而长期红——不许只删一边让它红着。
-4. 配置里的 `core` 块可以留着（旧版本保存一次配置会丢掉它，与 `profile` 块同一类降级边界）。
-
-核心侧不受影响：`core.shutdown` 是新增方法，不调用就无影响；`core.port` 是新增可缺省块。
+从托盘退出当前版本，保留整份程序目录和用户数据。需要使用旧版时，请按上文的快照恢复步骤核对数据库版本。仅在确认兼容后启动先前验收过的完整目录，避免混用不同构建的二进制文件和资源。
 
 ## 测试
 
@@ -271,10 +231,6 @@ dotnet test shell/AliasAgent.Desktop.sln
 
 # 无窗口自检（起核心 → 就绪 → 静态页 → 停机 → 锁释放；不开窗、不建托盘）
 shell\dist\AliasAgent.Desktop.exe --selftest
-
-# 冒烟（单独跑；不进 run_all.sh 聚合链，因为那条链的 04/05 会起窗）
-bash test/smoke/06_desktop_shell.sh
 ```
 
-窗口与托盘的外观**不能**自动测：那部分由视觉验收（本 change 的任务 6.2，需用户当场许可开窗）
-判定。策略类（关窗策略 / 菜单模型 / 状态机 / WebView2 失败映射）都有 xunit 用例。
+单元测试和自检不覆盖真实界面。验收时应另行记录同一数据根下 CLI 操作对应的桌面和 Android 界面截图。

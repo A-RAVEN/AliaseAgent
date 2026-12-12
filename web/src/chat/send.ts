@@ -27,7 +27,7 @@ export interface SentSnapshot {
 /**
  * 解析核心的发送失败文本。
  *
- * 核心格式（`lib/services/tool_catalog.dart` 的 `UnknownToolsException.toString()`，
+ * 核心未知工具的错误格式（
  * `agent.send` 会把它包进「agent.send 失败：…」）：
  *   `未知工具：a、b（模板 "general"）：不在 ToolCatalog 中。…`
  *

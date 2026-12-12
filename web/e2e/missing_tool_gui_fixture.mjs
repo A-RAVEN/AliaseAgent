@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { insertSessionRow, openTempDb, Rpc, startRealCore } from './real_core.mjs';
+import { insertSessionRow, openTempDb, Rpc, nativeCommand, startRealCore } from './real_core.mjs';
 
 const [provider, ...workerArgs] = process.argv.slice(2);
 const url = new URL(provider);
 assert.ok(url.protocol === 'http:' && url.hostname === '127.0.0.1',
   'Pass a loopback provider URL');
-assert.ok(workerArgs.length === 0 || workerArgs.length === 3,
-  'Optional candidate args are host, Dart VM, and worker kernel');
-const [host, vm, worker] = workerArgs.map(file => fs.realpathSync.native(file));
+assert.ok(workerArgs.length === 0 || workerArgs.length === 2,
+  'Optional candidate args are Rust host and worker executables');
+const [host, worker] = workerArgs.map(file => fs.realpathSync.native(file));
 const tool = 'qa_retired_legacy_tool';
 const template = 'qa-legacy-missing-tool';
 const session = 'qa-missing-tool-history';
-const coreCommand = host ? { executable: host, args: ['--worker', vm, `--worker-arg=${worker}`] } : undefined;
+const coreCommand = host ? nativeCommand(host, worker) : undefined;
 
 const core = await startRealCore({
   tempPrefix: 'aliasagent-missing-tool-fixture-',

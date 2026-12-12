@@ -10,15 +10,11 @@ namespace AliasAgent.Desktop.Tests;
 /// 任务 8.1 / 8.2 / 8.3 / 8.4：证据阶梯与事件包。
 ///
 /// 覆盖哪几件事（每件坏了都会红）：
-///   (a) `core.vmuri` 的两种形状都能读出行得通的 WS URI（JSON / 裸 URI 一行）；
-///   (b) VM service 连不上 / 未启用时**把原因写进 stacks.txt** 并降级，不抛、不静默；
 ///   (c) MiniDump 对**活进程**真的写出非空 dump（P/Invoke dbghelp 成功），坏 pid 可归因失败；
 ///   (d) 壳侧快照无条件可得（netstat / 线程 / 两份日志尾部 / 心跳读数），
 ///       `incident.json` 含类别、双信号读数、各级成败、时间线；
 ///   (e) 目录按时间戳命名（同秒冲突追加 -N），轮转按 `incident_keep` 删最旧。
 ///
-/// 真实 VM service 的 `getVM`/`getStack` 往返与「阻塞 isolate 上 getStack 超时」由
-/// FI-B1（真核心 e2e）覆盖 —— 那里才有真的 Dart VM。
 /// </summary>
 public class IncidentEvidenceTests : IDisposable
 {
@@ -47,14 +43,13 @@ public class IncidentEvidenceTests : IDisposable
         }
     }
 
-    private static CoreHealthConfig Config(int keep = 20, bool vmService = false)
+    private static CoreHealthConfig Config(int keep = 20)
     {
         var json = JsonSerializer.Serialize(new
         {
             health = new
             {
                 incident_keep = keep,
-                vm_service = vmService,
                 ping_timeout_ms = 500,
                 heartbeat_interval_ms = 1000,
             },
@@ -94,86 +89,6 @@ public class IncidentEvidenceTests : IDisposable
     }
 
     // -----------------------------------------------------------------
-    // (a) core.vmuri 形状
-    // -----------------------------------------------------------------
-
-    [Fact]
-    public void VmUriFileAcceptsJsonAndBareUri()
-    {
-        var jsonPath = Path.Combine(_root, "vmuri-json.txt");
-        File.WriteAllText(jsonPath,
-            """{"uri":"http://127.0.0.1:49311/AbC=/","ws":"ws://127.0.0.1:49311/AbC=/ws"}""");
-        var fromJson = VmServiceStackClient.ReadWsUri(jsonPath);
-        _output.WriteLine($"[8.1] JSON 形状 ⇒ {fromJson}");
-        Assert.Equal("ws://127.0.0.1:49311/AbC=/ws", fromJson);
-
-        var derivedPath = Path.Combine(_root, "vmuri-derived.txt");
-        File.WriteAllText(derivedPath, """{"uri":"http://127.0.0.1:49311/AbC=/"}""");
-        var derived = VmServiceStackClient.ReadWsUri(derivedPath);
-        _output.WriteLine($"[8.1] 只有 http uri ⇒ 派生 {derived}");
-        Assert.Equal("ws://127.0.0.1:49311/AbC=/ws", derived);
-
-        var barePath = Path.Combine(_root, "vmuri-bare.txt");
-        File.WriteAllText(barePath, "ws://127.0.0.1:1234/x=/ws\n");
-        var bare = VmServiceStackClient.ReadWsUri(barePath);
-        _output.WriteLine($"[8.1] 裸 URI ⇒ {bare}");
-        Assert.Equal("ws://127.0.0.1:1234/x=/ws", bare);
-
-        var missing = VmServiceStackClient.ReadWsUri(Path.Combine(_root, "nope.txt"));
-        Assert.Null(missing);
-    }
-
-    [Fact]
-    public void HttpToWsRejectsNonHttp()
-    {
-        Assert.Equal("ws://127.0.0.1:1/tok=/ws", VmServiceStackClient.HttpToWs("http://127.0.0.1:1/tok=/"));
-        Assert.Equal("ws://127.0.0.1:1/tok=/ws", VmServiceStackClient.HttpToWs("ws://127.0.0.1:1/tok=/ws"));
-        Assert.Null(VmServiceStackClient.HttpToWs("https://127.0.0.1:1/tok=/"));
-        Assert.Null(VmServiceStackClient.HttpToWs("不是 URI"));
-        Assert.Null(VmServiceStackClient.HttpToWs(null));
-    }
-
-    // -----------------------------------------------------------------
-    // (b) 不可得时必须记录原因
-    // -----------------------------------------------------------------
-
-    [Fact]
-    public async Task VmServiceFailureWritesTheReasonIntoStacksFile()
-    {
-        var stacksPath = Path.Combine(_root, "stacks.txt");
-        var client = new VmServiceStackClient(TimeSpan.FromMilliseconds(500), _ => { });
-        var result = await client.CaptureAsync(_paths.VmUriPath, stacksPath, CancellationToken.None);
-        _output.WriteLine($"[8.1] 无 core.vmuri ⇒ ok={result.Ok} skipped={result.Skipped} detail={result.Detail}");
-        Assert.False(result.Ok);
-        Assert.False(result.Skipped);
-        Assert.True(File.Exists(stacksPath));
-        var text = File.ReadAllText(stacksPath);
-        _output.WriteLine($"[8.1] stacks.txt：{text.Replace("\n", " | ")}");
-        Assert.Contains("原因", text, StringComparison.Ordinal);
-        Assert.Contains("core.vmuri", text, StringComparison.Ordinal);
-
-        // 有文件但连不上（端口没人听）⇒ 仍然写原因，不抛。
-        File.WriteAllText(_paths.VmUriPath, """{"ws":"ws://127.0.0.1:1/none/ws"}""");
-        var refused = await client.CaptureAsync(_paths.VmUriPath, stacksPath, CancellationToken.None);
-        _output.WriteLine($"[8.1] 连不上 ⇒ ok={refused.Ok} detail={refused.Detail}");
-        Assert.False(refused.Ok);
-        var refusedText = File.ReadAllText(stacksPath);
-        Assert.Contains("VM service 取栈失败", refusedText, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task DisabledVmServiceIsSkippedWithReason()
-    {
-        var stacksPath = Path.Combine(_root, "stacks-disabled.txt");
-        var client = new VmServiceStackClient(TimeSpan.FromMilliseconds(200), _ => { });
-        var result = await client.CaptureAsync(_paths.VmUriPath, stacksPath, CancellationToken.None, enabled: false);
-        _output.WriteLine($"[8.1] 配置关闭 ⇒ skipped={result.Skipped} detail={result.Detail}");
-        Assert.True(result.Skipped);
-        Assert.False(result.Ok);
-        Assert.Contains("vm_service=false", File.ReadAllText(stacksPath), StringComparison.Ordinal);
-    }
-
-    // -----------------------------------------------------------------
     // (c) MiniDump
     // -----------------------------------------------------------------
 
@@ -198,7 +113,7 @@ public class IncidentEvidenceTests : IDisposable
             if (full.Ok)
             {
                 _output.WriteLine($"[8.2] 体积比（全内存 / 生产类型）= {(double)full.Bytes / production.Bytes:F1}x" +
-                                  "（dartvm 上的绝对值由 FI-B1 实测回填 design）");
+                                  "（原生进程 上的绝对值由 FI-B1 实测回填 design）");
                 Assert.True(full.Bytes >= production.Bytes,
                     "全内存 dump 不应小于只含线程栈的 dump（否则类型常量写错了）");
             }
@@ -235,7 +150,7 @@ public class IncidentEvidenceTests : IDisposable
             // 心跳：写一个「刚写过」的文件；壳日志与 sidecar 日志各写几行。
             File.WriteAllText(_paths.HeartbeatPath, """{"seq":7,"pid":1}""");
             File.WriteAllText(_paths.ShellLogPath,
-                "[shell] 启动核心：dart run bin/alias_agent_core.dart\n[shell] core.ping 第 1 次尝试 ⇒ Ready\n");
+                "[shell] 启动核心：aliasagent-core.exe\n[shell] core.ping 第 1 次尝试 ⇒ Ready\n");
             File.WriteAllText(_paths.SidecarLogPath, "[sidecar] browser record started\n[sidecar] API error 401\n");
 
             var recorder = new IncidentRecorder(_paths, Config(), _ => { });
@@ -247,10 +162,9 @@ public class IncidentEvidenceTests : IDisposable
             Assert.True(File.Exists(evidence.IncidentJsonPath), "incident.json 必须存在");
             Assert.True(File.Exists(evidence.SnapshotPath), "snapshot.txt 必须存在");
             Assert.True(File.Exists(evidence.DumpPath), "core.dmp 必须存在（进程还活着）");
-            Assert.True(File.Exists(evidence.StacksPath));
             Assert.True(evidence.MiniDump.Ok);
             Assert.True(evidence.Snapshot.Ok);
-            Assert.True(evidence.HasStackOrDump, "vm 失败 + dump 成功 ⇒ 仍算取证成功");
+            Assert.True(evidence.HasStackOrDump, "必须取得可读的进程转储");
 
             var snapshot = File.ReadAllText(evidence.SnapshotPath);
             foreach (var anchor in new[] { "进程与线程", "netstat", "壳日志尾部", "sidecar 日志尾部", "心跳读数" })
@@ -272,7 +186,6 @@ public class IncidentEvidenceTests : IDisposable
             Assert.True(signals.GetProperty("heartbeatExists").GetBoolean());
             Assert.True(root.GetProperty("hasStackOrDump").GetBoolean());
             var steps = root.GetProperty("steps");
-            Assert.False(steps.GetProperty("vm_service_stack").GetProperty("ok").GetBoolean());
             Assert.True(steps.GetProperty("minidump").GetProperty("ok").GetBoolean());
             Assert.True(steps.GetProperty("shell_snapshot").GetProperty("ok").GetBoolean());
             Assert.True(root.GetProperty("timeline").GetArrayLength() >= 4);

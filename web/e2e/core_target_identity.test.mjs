@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import { WebSocketServer } from 'ws';
-import { startRealCore } from './real_core.mjs';
+import path from 'node:path';
+import { realpathSync } from 'node:fs';
+import { nativeCommand, startRealCore } from './real_core.mjs';
 
 test('foreign core receives only a read-only identity check', async () => {
   const foreign = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -33,4 +35,15 @@ test('foreign core receives only a read-only identity check', async () => {
   } finally {
     await new Promise(resolve => foreign.close(resolve));
   }
+});
+
+test('source command uses the same native binary for host and worker unless explicitly paired', () => {
+  const executable = realpathSync.native(process.execPath);
+  const command = nativeCommand(executable);
+  assert.equal(command.executable, executable);
+  assert.deepEqual(command.args, ['--worker', executable, '--worker-arg=--native-worker']);
+  assert.equal(command.webRoot, path.join(command.programRoot, 'web', 'dist'));
+  const fixture = realpathSync.native(import.meta.filename);
+  assert.deepEqual(nativeCommand(executable, fixture).args,
+    ['--worker', fixture, '--worker-arg=--native-worker']);
 });

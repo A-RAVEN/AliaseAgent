@@ -1,7 +1,9 @@
 //! Native business worker for the generation-bound, inherited Rust host pipe.
 mod chat;
+mod desktop;
 #[cfg(test)]
 mod fixture;
+mod health;
 mod isolation;
 mod mcp;
 mod mobile;
@@ -104,6 +106,9 @@ pub struct Core {
     pub root: PathBuf,
     pub config: PathBuf,
     pub program: PathBuf,
+    pub sidecar: PathBuf,
+    health: health::Health,
+    desktop: std::sync::Weak<desktop::Attachment>,
     pub profile: String,
     pub db: Arc<Mutex<rusqlite::Connection>>,
     pub config_guard: Arc<Mutex<Option<Value>>>,
@@ -394,14 +399,7 @@ fn lock_root(root: &Path, profile: &str) -> io::Result<File> {
 }
 fn heartbeat(core: &Core) {
     let core = core.clone();
-    let cfg: Value = fs::read(&core.config)
-        .ok()
-        .and_then(|v| serde_json::from_slice(&v).ok())
-        .unwrap_or_default();
-    let ms = cfg["core"]["health"]["heartbeat_interval_ms"]
-        .as_u64()
-        .unwrap_or(1000)
-        .clamp(100, 60000);
+    let ms = core.health.heartbeat_ms;
     tokio::spawn(async move {
         let mut seq = 0u64;
         let mut failed = false;
@@ -434,7 +432,26 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
     let (tx, mut out) = mpsc::channel::<Vec<u8>>(128);
     let (input, mut rx) = mpsc::channel(64);
     let (done, drained) = tokio::sync::oneshot::channel();
+    let attachment = if profile == "dev"
+        && env::var("ALIASAGENT_STANDALONE_DEV").as_deref() == Ok("1")
+        && !program.join("release-manifest.json").try_exists()?
+        && program.join("rust/core-host/Cargo.toml").is_file()
+    {
+        Some(Arc::new(desktop::Attachment::publish(
+            &root, &config, &program, port,
+        )?))
+    } else {
+        None
+    };
     let core = Core {
+        desktop: attachment.as_ref().map(Arc::downgrade).unwrap_or_default(),
+        health: health::Health::read(
+            &fs::read(&config)
+                .ok()
+                .and_then(|v| serde_json::from_slice(&v).ok())
+                .unwrap_or_default(),
+        ),
+        sidecar: crate::sidecar_path::resolve(&program)?,
         root,
         program,
         profile,
@@ -465,17 +482,23 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
                 .read_until(b'\n', &mut line)
             {
                 Ok(0) => break,
-                Ok(_) if line.last() == Some(&b'\n') => {
+                Ok(n) if n <= 256 * 1024 * 1024 && line.last() == Some(&b'\n') => {
                     let Ok(frame) = serde_json::from_slice::<Value>(&line) else {
-                        eprintln!("[rust-worker] invalid frame");
+                        let _ = input.blocking_send(Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid frame",
+                        )));
                         break;
                     };
-                    if input.blocking_send(frame).is_err() {
+                    if input.blocking_send(Ok(frame)).is_err() {
                         break;
                     }
                 }
                 _ => {
-                    eprintln!("[rust-worker] incomplete or oversized frame");
+                    let _ = input.blocking_send(Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "incomplete or oversized frame",
+                    )));
                     break;
                 }
             }
@@ -511,7 +534,7 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
             biased;
             _=core.shutdown.notified()=>break Ok(()),
             frame=rx.recv()=>{
-                let Some(frame)=frame else{break Ok(())};
+                let frame=match frame {Some(Ok(frame))=>frame,Some(Err(e))=>break Err(e),None=>break Ok(())};
                 match frame["kind"].as_str().unwrap_or("") {
                     "execution.event"=>core.event(frame),
                     "open"|"close"|"binary"|"text"=>rpc::incoming(&core,frame),

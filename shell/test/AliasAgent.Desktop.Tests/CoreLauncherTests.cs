@@ -10,8 +10,6 @@ namespace AliasAgent.Desktop.Tests;
 /// 任务 3.7：核心启动器。
 ///
 /// 覆盖哪几件事（每条坏了都会红）：
-///   1. 三种路径形态的**命令行**：直启无空格 / 直启含空格 / `cmd.exe /C` 双层引号；
-///   2. 路径里含双引号 ⇒ 可归因报错（宁可不启动，也不拼一条没验证过的命令行）；
 ///   3. 输出按 UTF-8 解码（中文不乱码）、GBK 字节走 `allowMalformed` 且**该行标注
 ///      替换**（不许静默丢行）；
 ///   4. 工作目录 = 仓库根（真进程验证）；
@@ -27,82 +25,6 @@ public class CoreLauncherTests
     public CoreLauncherTests(ITestOutputHelper output)
     {
         _output = output;
-    }
-
-    // ---------------------------------------------------------------------
-    // 1. 命令行构造
-    // ---------------------------------------------------------------------
-
-    [Fact]
-    public void DirectExeCommandHasNoManualQuoting()
-    {
-        var dart = new DartExecutable(@"C:\flutter\bin\dart.exe", false);
-        var command = CoreCommandBuilder.Build(
-            dart, @"C:\repo", 9100, @"C:\repo\cfg.json");
-        _output.WriteLine($"[CMD] FileName={command.FileName}");
-        _output.WriteLine($"[CMD] ArgumentList=[{string.Join(" | ", command.ArgumentList ?? Array.Empty<string>())}]");
-        _output.WriteLine($"[CMD] WorkingDirectory={command.WorkingDirectory}");
-        _output.WriteLine($"[CMD] Preview={command.PreviewText}");
-
-        Assert.Equal(@"C:\flutter\bin\dart.exe", command.FileName);
-        Assert.Null(command.Arguments);
-        Assert.Equal(@"C:\repo", command.WorkingDirectory);
-        Assert.Equal(
-            new[] { "run", "bin/alias_agent_core.dart", "--port", "9100", "--config", @"C:\repo\cfg.json" },
-            command.ArgumentList);
-    }
-
-    [Fact]
-    public void DirectExeWithSpacesKeepsOneArgumentPerToken()
-    {
-        var dart = new DartExecutable(@"C:\flutter\bin\dart.exe", false);
-        var command = CoreCommandBuilder.Build(
-            dart, @"C:\my repo", 9100, @"C:\my repo\cfg.json");
-        _output.WriteLine($"[CMD] ArgumentList=[{string.Join(" | ", command.ArgumentList ?? Array.Empty<string>())}]");
-        _output.WriteLine($"[CMD] Preview={command.PreviewText}");
-        Assert.Equal(@"C:\my repo", command.WorkingDirectory);
-        // 直启分支由运行时负责引号：每个路径是**一个** ArgumentList 元素，不带手写引号。
-        Assert.Equal(@"C:\my repo\cfg.json", command.ArgumentList![5]);
-        // 预览里含空格的路径要看得见引号（便于事后核对）。
-        Assert.Contains("\"C:\\my repo\\cfg.json\"", command.PreviewText);
-    }
-
-    [Fact]
-    public void BatchCommandGoesThroughCmdWithDoubleLayerQuotes()
-    {
-        var dart = new DartExecutable(@"C:\Program Files\Flutter\bin\dart.bat", true);
-        var command = CoreCommandBuilder.Build(
-            dart, @"C:\my repo", 9100, @"C:\my repo\cfg.json");
-        _output.WriteLine($"[CMD] FileName={command.FileName}");
-        _output.WriteLine($"[CMD] Arguments={command.Arguments}");
-        _output.WriteLine($"[CMD] Preview={command.PreviewText}");
-
-        Assert.Equal("cmd.exe", command.FileName, ignoreCase: true);
-        Assert.Null(command.ArgumentList);
-        // `/C` 的特例规则：整段命令外面再多一层引号。
-        Assert.StartsWith("/C \"", command.Arguments);
-        Assert.EndsWith("\"", command.Arguments);
-        Assert.Contains("\"C:\\Program Files\\Flutter\\bin\\dart.bat\"", command.Arguments);
-        Assert.Contains("run bin/alias_agent_core.dart", command.Arguments);
-        Assert.Contains("--port 9100", command.Arguments);
-        Assert.Contains("\"C:\\my repo\\cfg.json\"", command.Arguments);
-        Assert.Equal(@"C:\my repo", command.WorkingDirectory);
-    }
-
-    [Fact]
-    public void DoubleQuoteInPathsIsRejectedBeforeComposing()
-    {
-        var dart = new DartExecutable(@"C:\flutter\bin\dart.bat", true);
-        var error = Assert.Throws<CoreCommandException>(() =>
-            CoreCommandBuilder.Build(dart, @"C:\repo", 9100, "C:\\weird\"cfg.json"));
-        _output.WriteLine($"[CMD] 路径含双引号 ⇒ {error.Message}");
-        Assert.Contains("双引号", error.Message);
-        Assert.Contains("cfg.json", error.Message);
-
-        var rootError = Assert.Throws<CoreCommandException>(() =>
-            CoreCommandBuilder.Build(dart, "C:\\re\"po", 9100, @"C:\repo\cfg.json"));
-        _output.WriteLine($"[CMD] 仓库根含双引号 ⇒ {rootError.Message}");
-        Assert.Contains("双引号", rootError.Message);
     }
 
     // ---------------------------------------------------------------------
@@ -165,7 +87,7 @@ public class CoreLauncherTests
         var command = new CoreCommand
         {
             FileName = "cmd.exe",
-            Arguments = "/C cd",
+            ArgumentList = ["/C", "cd"],
             WorkingDirectory = dir,
             PreviewText = "cmd.exe /C cd",
             Port = 1,

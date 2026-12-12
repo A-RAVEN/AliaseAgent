@@ -6,9 +6,10 @@ import path from 'node:path';
 import net from 'node:net';
 import { createHash } from 'node:crypto';
 import { REPO_ROOT, waitFor } from './real_core.mjs';
+import { exitDesktop } from './desktop_exit.mjs';
 
-// This source shell can select a fixture worker. Published shells always use their packaged worker.
-export async function startShellPairedFixture({ shell, releaseCli, scratch, host, vm, worker,
+// The debug build must be compiled with --features mobile-fixture. Published shells always use their packaged worker.
+export async function startShellPairedFixture({ shell, releaseCli, scratch, host, worker,
   prepareConfig, port }) {
   const available = await new Promise(resolve => {
     const socket = net.createServer();
@@ -16,6 +17,9 @@ export async function startShellPairedFixture({ shell, releaseCli, scratch, host
     socket.listen({ host: '127.0.0.1', port, exclusive: true }, () => socket.close(() => resolve(true)));
   });
   assert(available, 'The fixture shell port is already claimed');
+  const expected = path.join(REPO_ROOT, 'rust/core-host/target/debug/aliasagent-core.exe');
+  assert.equal(path.relative(expected, host), '', 'Source shell expects a debug Rust host');
+  assert.equal(path.relative(host, worker), '', 'Source host and worker must be the same test build');
   const outer = path.join(scratch, 'shell-test');
   const configDir = path.join(outer, 'aliasagent-test-release-liveness');
   const home = path.join(scratch, 'isolated-home');
@@ -29,14 +33,13 @@ export async function startShellPairedFixture({ shell, releaseCli, scratch, host
       !/key|token|secret|credential|password|codex_home|^git_config_|^aliasagent_|^(?:all|https?|no)_proxy$/i.test(key))),
     USERPROFILE: home, HOME: home, APPDATA: home, LOCALAPPDATA: home,
   };
-  const child = spawn(shell, ['--repo-root', REPO_ROOT, '--profile', 'test', '--data-root', outer, '--port', String(port)], {
+  const child = spawn(shell, ['--repo-root', REPO_ROOT, '--profile', 'test', '--data-root', outer, '--port', String(port), '--exit-stdin'], {
     windowsHide: false,
-    stdio: 'ignore',
+    stdio: ['pipe', 'ignore', 'ignore'],
     cwd: scratch,
     env: {
       ...cleanEnv,
-      ALIASAGENT_TEST_RUST_HOST: host, ALIASAGENT_TEST_RUST_VM: vm,
-      ALIASAGENT_TEST_RUST_KERNEL: worker, ALIASAGENT_TEST_RUST_ROOT: configDir,
+      ALIASAGENT_TEST_RUST_ROOT: configDir,
     },
   });
   let spawnFailed = false;
@@ -87,7 +90,7 @@ export async function startShellPairedFixture({ shell, releaseCli, scratch, host
   const findOwned = () => {
     const rows = processes();
     const hostRow = rows.find(row => row.ParentProcessId === child.pid && same(row.ExecutablePath, host));
-    const workerRow = rows.find(row => row.ParentProcessId === hostRow?.ProcessId && same(row.ExecutablePath, vm));
+    const workerRow = rows.find(row => row.ParentProcessId === hostRow?.ProcessId && same(row.ExecutablePath, worker));
     const hostPid = hostRow?.ProcessId;
     const workerPid = workerRow?.ProcessId;
     Object.assign(startup, { hostPid: hostPid ?? null, workerPid: workerPid ?? null });
@@ -101,7 +104,7 @@ export async function startShellPairedFixture({ shell, releaseCli, scratch, host
       if (invocation.exitCode === null && invocation.signalCode === null && invocation.pid) invocation.kill();
     }
     try {
-      if (owned && !exited() && owner().join(',') === String(owned.hostPid)) await call('core.shutdown');
+      if (owned && !exited() && owner().join(',') === String(owned.hostPid)) await exitDesktop(child);
     } finally {
       if (child.pid && !exited()) {
         try {
@@ -124,7 +127,8 @@ export async function startShellPairedFixture({ shell, releaseCli, scratch, host
       if (!owned) return false;
       startup.checkpoint = 'packaged-cli-business-ping';
       try {
-        return (await call('core.ping', undefined, 2500)).profile === 'test';
+        // Use the CLI budget here, keeping the host readiness deadline separate.
+        return (await call('core.ping')).profile === 'test';
       } catch {
         return false;
       }
@@ -153,7 +157,7 @@ export async function startShellPairedFixture({ shell, releaseCli, scratch, host
   console.log(JSON.stringify({
     source: 'source-shell + isolated TLS fixture worker', shellPid: child.pid, ...owned, port,
     shellSha256: sha256(shell), hostSha256: sha256(host), workerSha256: sha256(worker),
-    vmSha256: sha256(vm), cliSha256: sha256(releaseCli),
+    cliSha256: sha256(releaseCli),
   }));
   return { configDir, url, wsUrl, stop, cli, call, child: { pid: owned.hostPid } };
 }

@@ -12,6 +12,7 @@ import {spawn,execFileSync} from 'node:child_process'
 import {once} from 'node:events'
 import {createHash,randomUUID} from 'node:crypto'
 import {management} from './stage5_management.mjs'
+import {exitDesktop} from './desktop_exit.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {crc32} from 'node:zlib'
 const [directory,mode,source,existing]=process.argv.slice(2)
@@ -22,8 +23,7 @@ const release=JSON.parse(manifest)
 const sha=v=>createHash('sha256').update(v).digest('hex')
 const hash=sha(manifest)
 assert(['candidate','rollback','retry','boundary','remaining','health','upgrade'].includes(mode))
-if(mode!=='health')assert.equal(release.nativeRust===true,mode!=='rollback')
-else assert(release.transport==='rust'&&release.worker||release.runtime==='core/dartvm.exe')
+assert(release.transport==='rust' && release.nativeRust === true && release.worker)
 const root=existing?fs.realpathSync.native(existing):fs.mkdtempSync(path.join(os.tmpdir(),'stage5-native-'))
 assert.equal(path.dirname(root),fs.realpathSync.native(os.tmpdir()))
 assert(path.basename(root).startsWith('stage5-native-'))
@@ -181,7 +181,7 @@ const capture=async(name,target,id)=>{
   return {id,hash:sha(fs.readFileSync(dest)),file:path.basename(dest),pid:shell.pid}
 }
 async function launch(){
-  shell=spawn(exe('AliasAgent.Desktop.exe'),['--profile','dev','--port',String(port)],{cwd:root,env,windowsHide:false,stdio:'ignore'})
+  shell=spawn(exe('AliasAgent.Desktop.exe'),['--profile','dev','--port',String(port),'--exit-stdin'],{cwd:root,env,windowsHide:false,stdio:['pipe','ignore','ignore']})
   attempt.pid=shell.pid;save()
   let last
   for(let i=0;i<60;i++){
@@ -207,7 +207,7 @@ async function stop(){
         assert.equal(live.profile,'dev')
         identity=live
       }
-      await rpc('core.shutdown')
+      await exitDesktop(shell)
       for(let i=0;i<48;i++){
         await sleep(250)
         try{process.kill(identity.pid,0)}catch{break}
@@ -215,7 +215,7 @@ async function stop(){
     }
   }finally{
     if(shell.exitCode===null&&shell.signalCode===null){
-      const script='$tree=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$env:QA_PID)|Where-Object Name -eq "aliasagent-core.exe");foreach($p in $tree){$p.ProcessId;Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$p.ProcessId)|Where-Object Name -in "dartvm.exe","aliasagent-worker.exe"|ForEach-Object ProcessId}'
+      const script='$tree=@(Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$env:QA_PID)|Where-Object Name -eq "aliasagent-core.exe");foreach($p in $tree){$p.ProcessId;Get-CimInstance Win32_Process -Filter ("ParentProcessId="+$p.ProcessId)|Where-Object Name -in "aliasagent-worker.exe"|ForEach-Object ProcessId}'
       const left=execFileSync('pwsh.exe',['-NoProfile','-Command',script],{windowsHide:true,
         env:{...process.env,QA_PID:String(shell.pid)},encoding:'utf8'}).trim()
       try{
@@ -417,7 +417,7 @@ try{
     // A closed copy of the prior database, with an isolated model fixture.
     const cfg={version:1,providers:{'e2e-provider':{api_key:'e2e-fake-key',base_url:'http://127.0.0.1:'+state.providerPort}},
       agent_types:{general:{provider:'e2e-provider',model:'e2e-model',system_prompt:'',max_context_tokens:100000,
-        tools:['read_file'],input_modalities:['text','image']}},core:{port:0,health:{vm_service:false}}}
+        tools:['read_file'],input_modalities:['text','image']}},core:{port:0}}
     fs.writeFileSync(config,JSON.stringify(cfg))
     fs.writeFileSync(path.join(workspace,'验收.md'),'# 文件复核\n'+evidenceText+'\n')
     save()

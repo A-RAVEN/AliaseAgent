@@ -5,7 +5,7 @@ import { usePhoneEditor } from '../layout/phoneNavigation';
 //   ① 删除被模板引用 ⇒ 拒绝并显示引用名单（核心返回的错误正文里带名单）；
 //   ② 改名在同一保存动作里级联改写引用模板（payload 带 rename_from）；
 //   ③ 密钥不明文：列表只显示 hasApiKey，编辑框是 password 且不回填原值，留空 = 沿用；
-//   ④ 保存成功后自动探测一次（与 Flutter Providers 页同一行为）。
+//   ④ 保存成功后自动探测一次。
 import { useCallback, useState } from 'react';
 
 import {

@@ -2,11 +2,7 @@ param([string]$SourceDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $SourceDirectory) {
-    $built = @('sidecar/build/windows/Debug', 'build/windows/x64/runner/Debug') |
-        ForEach-Object { Get-Item -LiteralPath (Join-Path $root "$_/sidecar.dll") -ErrorAction SilentlyContinue } |
-        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-    if (-not $built) { throw 'Build the Debug sidecar first.' }
-    $SourceDirectory = $built.DirectoryName
+    $SourceDirectory = Join-Path $root 'sidecar/build/windows/Release'
 }
 $sidecar = Get-Item -LiteralPath (Join-Path $SourceDirectory 'sidecar.dll')
 $deps = @(Get-ChildItem -LiteralPath $SourceDirectory -File | Where-Object { $_.Name -match '^(libcurl.*|zlib.*)\.dll$' })
@@ -32,6 +28,37 @@ try {
         try { [IO.Directory]::Move($stage.FullName, $version) }
         catch [IO.IOException] { if (-not [IO.Directory]::Exists($version)) { throw } }
     }
+    # Probe exactly the immutable bundle selected below. Never resolve its
+    # dependencies through the current directory or the caller's PATH.
+    if (!('AliasAgent.DevLibrary' -as [type])) {
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+namespace AliasAgent {
+    public static class DevLibrary {
+        [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)]
+        public static extern IntPtr LoadLibraryEx(string name, IntPtr file, uint flags);
+        [DllImport("kernel32", ExactSpelling=true, SetLastError=true)]
+        public static extern IntPtr GetProcAddress(IntPtr module, string name);
+        [DllImport("kernel32")]
+        public static extern bool FreeLibrary(IntPtr module);
+    }
+}
+'@
+    }
+    $path = Join-Path $version 'sidecar.dll'
+    $handle = [AliasAgent.DevLibrary]::LoadLibraryEx($path, [IntPtr]::Zero, 0x900)
+    if ($handle -eq [IntPtr]::Zero) {
+        $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "Cannot load $path with its local dependencies (Win32 $code)."
+    }
+    try {
+        foreach ($symbol in 'create_gateway_transport','destroy_gateway_transport','cancel_gateway_transport','send_message_with_userdata') {
+            if ([AliasAgent.DevLibrary]::GetProcAddress($handle,$symbol) -eq [IntPtr]::Zero) {
+                throw "Missing export $symbol in $path"
+            }
+        }
+    } finally { [void][AliasAgent.DevLibrary]::FreeLibrary($handle) }
     $pointer = Join-Path $native 'current.txt'
     $pending = Join-Path $native ([guid]::NewGuid().ToString('N') + '.txt')
     try {

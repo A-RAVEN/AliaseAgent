@@ -1,3 +1,4 @@
+import { exitDesktop } from './desktop_exit.mjs';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -26,11 +27,15 @@ function inventory(argument, expectedTransport) {
   const manifestPath = path.join(root, 'release-manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.architecture, 'win-x64');
-  assert.equal(manifest.transport ?? 'dart', expectedTransport);
+  assert.equal(manifest.transport ?? 'previous', expectedTransport);
+  // Historical artifacts come only from the supplied, self-contained previous release.
+  if (expectedTransport === 'rust') assert.equal(manifest.nativeRust, true);
+  else for (const key of ['runtime', 'core']) assert(/^core\/[\w.-]+$/.test(manifest[key]));
   const artifacts = {
-    cli: 'aliasagent.exe', shell: 'AliasAgent.Desktop.exe', runtime: 'core/dartvm.exe',
-    core: 'core/alias_agent_core.dill', webRoot: 'web/dist',
-    ...(expectedTransport === 'rust' && {host: 'core/aliasagent-core.exe'}),
+    cli: 'aliasagent.exe', shell: 'AliasAgent.Desktop.exe', webRoot: 'web/dist',
+    ...(expectedTransport === 'rust'
+      ? {host: 'core/aliasagent-core.exe', worker: 'core/aliasagent-worker.exe'}
+      : {runtime: manifest.runtime, core: manifest.core}),
   };
   for (const [entry, expected] of Object.entries(artifacts)) assert.equal(manifest[entry], expected);
   const files = Object.fromEntries(Object.entries(artifacts).map(([key, entry]) => [key, path.join(root, entry)]));
@@ -48,7 +53,7 @@ function inventory(argument, expectedTransport) {
   }));
   return {root, files, proof: {version: manifest.version, transport: expectedTransport, manifest: hash(manifestPath), hashes}};
 }
-const old = inventory(oldPath, 'dart');
+const old = inventory(oldPath, 'previous');
 const candidate = inventory(newPath, 'rust');
 assert(!same(old.root, candidate.root) && !fs.existsSync(output), 'Use distinct packages and a new report name');
 for (const directory of [path.dirname(proofRoot), proofRoot]) {
@@ -228,8 +233,8 @@ async function phase(name, release, showShell, action) {
   const log = path.join(output, name + '-core.log');
   const fd = fs.openSync(log, 'wx');
   const child = showShell
-    ? start(release.files.shell, ['--profile', 'dev', '--port', String(port)], {},
-      {windowsHide: false, stdio: ['ignore', fd, fd]})
+    ? start(release.files.shell, ['--profile', 'dev', '--port', String(port), '--exit-stdin'], {},
+      {windowsHide: false, stdio: ['pipe', fd, fd]})
     : start(release.files.runtime, [release.files.core, '--profile', 'dev', '--port', String(port),
       '--web-root', release.files.webRoot, '--config', config, '--lock', lock],
       {ALIASAGENT_PROFILE: 'dev', ALIASAGENT_DATA_ROOT: data, ALIASAGENT_PROGRAM_ROOT: release.root,
@@ -248,7 +253,7 @@ async function phase(name, release, showShell, action) {
       const worker = await pidRow(ping.pid);
       const owner = await pidRow(hostPid);
       if (!worker?.CreationDate || !owner?.CreationDate ||
-          !same(worker.ExecutablePath, release.files.runtime)) return null;
+          !same(worker.ExecutablePath, release.files.worker ?? release.files.runtime)) return null;
       if (showShell ? (!same(owner.ExecutablePath, release.files.host) || owner.ParentProcessId !== child.pid ||
           worker.ParentProcessId !== hostPid) : hostPid !== child.pid || ping.pid !== child.pid) return null;
       beforeOwner = {host: {pid: hostPid, birth: owner.CreationDate}, worker: {pid: ping.pid, birth: worker.CreationDate}};
@@ -267,7 +272,8 @@ async function phase(name, release, showShell, action) {
       if (identity && await tcpOwner(port) === hostPid) {
         const current = await call(release, 'core.ping');
         assert.equal(current.launchId, identity.launchId);
-        assert.equal((await call(release, 'core.shutdown')).ok, true);
+        if (showShell) await exitDesktop(child);
+        else assert.equal((await call(release, 'core.shutdown')).ok, true);
         await until(async () => (!await tcpOwner(port)) && await freeLock() &&
           (await pidRow(beforeOwner.host.pid))?.CreationDate !== beforeOwner.host.birth &&
           (await pidRow(beforeOwner.worker.pid))?.CreationDate !== beforeOwner.worker.birth,

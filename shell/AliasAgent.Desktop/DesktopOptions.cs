@@ -14,8 +14,7 @@ public sealed class DesktopOptions
     /// <summary>
     /// 配置缺键时的默认端口（change `windows-desktop-shell` D2）。
     ///
-    /// **这是壳侧唯一一处字面量**：`test/unit/desktop_shell_docs_test.dart` 会扫描
-    /// `shell/**/*.cs`，别处再写一个同样的数字即红。数字出处见 design 附录 B。
+    /// 与 Rust CLI 的 daily、dev 默认端口一致。
     /// </summary>
     public const int DefaultCorePort = 16705;
     public const int DevCorePort = 16706;
@@ -41,6 +40,7 @@ public sealed class DesktopOptions
 
     /// <summary>`--selftest`：无窗口自检模式（不取壳互斥体、不读用户配置）。</summary>
     public bool SelfTest { get; private init; }
+    public bool ExitFromStdin { get; private init; }
 
     /// <summary>`--help` / `-h`。</summary>
     public bool Help { get; private init; }
@@ -56,8 +56,9 @@ public sealed class DesktopOptions
           --data-root <path> test 专用：绝对路径，作为本次独立目录的父目录
           --config <path>    指定配置文件（默认当前环境目录下的 config.json；dev/test 要求绝对路径）
           --port <n>         显式端口（1–65535）。0 仅核心调试可用，壳不接受
-          --repo-root <path> 指定仓库根（默认从可执行文件目录向上找 pubspec.yaml）
+          --repo-root <path> 指定仓库根（默认从可执行文件目录向上找 Rust / Web 项目标记）
           --selftest         无窗口自检：起核心 → core.ping → 静态页 → 停机（不开窗、不建托盘）
+          --exit-stdin       dev/test 验收专用，启动方通过重定向标准输入发送 exit <壳 PID> 礼停
           -h, --help         显示本帮助
         """;
 
@@ -72,6 +73,7 @@ public sealed class DesktopOptions
         int? cliPort = null;
         string? repoRoot = null;
         var selfTest = false;
+        var exitFromStdin = false;
         var help = false;
 
         for (var i = 0; i < args.Length; i++)
@@ -110,6 +112,9 @@ public sealed class DesktopOptions
                 case "--selftest":
                     selfTest = true;
                     break;
+                case "--exit-stdin":
+                    exitFromStdin = true;
+                    break;
                 case "-h":
                 case "--help":
                     help = true;
@@ -119,6 +124,8 @@ public sealed class DesktopOptions
             }
         }
 
+        if (exitFromStdin && (profile is not ("dev" or "test") || selfTest))
+            throw new DesktopOptionException("--exit-stdin 仅支持显式 dev/test 桌面验收");
         return new DesktopOptions
         {
             Profile = profile,
@@ -127,6 +134,7 @@ public sealed class DesktopOptions
             CliPort = cliPort,
             RepoRoot = repoRoot,
             SelfTest = selfTest,
+            ExitFromStdin = exitFromStdin,
             Help = help,
         };
     }

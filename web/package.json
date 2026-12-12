@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "e2e": "node e2e/smoke.mjs",
+    "e2e": "node e2e/core_compatibility.mjs",
+    "test:native-harness": "node --test e2e/core_target_identity.test.mjs",
     "e2e:chat-ops": "node e2e/chat_ops.mjs",
     "e2e:external": "node e2e/external_group.mjs",
     "test": "vitest run",
@@ -15,7 +16,7 @@
     "e2e:tools": "node e2e/tool_results.mjs",
     "e2e:timeline": "node e2e/timeline.mjs",
     "e2e:group-activity": "node e2e/group_activity.mjs",
-    "test:all": "vitest run && npm run build:harness && node e2e/layout.mjs && node e2e/tool_results.mjs && node e2e/tool_command_status.mjs && npm run build && node e2e/group.mjs && node e2e/chat_ops.mjs",
+    "test:all": "vitest run && npm run test:native-harness && npm run build:harness && node e2e/layout.mjs && node e2e/tool_results.mjs && node e2e/tool_command_status.mjs && npm run build && node e2e/group.mjs && node e2e/chat_ops.mjs",
     "e2e:reactions": "node e2e/group_reactions.mjs",
     "preview": "vite preview"
   },

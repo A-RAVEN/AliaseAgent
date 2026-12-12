@@ -1,0 +1,52 @@
+{"at":"2026-12-12T12:11:29.463Z","manifest":"47a6f929ce912b3490e0146c015d95e37efe97ebec2a611e0701e00f74403b83","processes":{"host":38732,"worker":76688,"emulator":89128},"apkPid":1826,"root":"aliasagent-advanced-preview-n6Bk4l/data"}
+{"at":"2026-12-12T12:11:29.536Z","method":"send.status","params":{"sessionId":"f5f3f794-dfce-4b5f-b952-a42db348e851","clientSendId":"d0fea057-1838-48cd-8022-22b4c0d10b7d"},"pid":46316,"exit":0,"responseSha256":"08535f613411c09811c470ebdf1f2760240ef67f834fd5023d0f60d1d75a55a7"}
+{"at":"2026-12-12T12:11:29.605Z","method":"message.query","params":{"sessionId":"f5f3f794-dfce-4b5f-b952-a42db348e851","pageSize":30},"pid":13212,"exit":0,"responseSha256":"afe0ce143b53b25b21a309a18a12660aedbe513d933510c2b80b93e5c2fd826b"}
+{"at":"2026-12-12T12:11:29.610Z","session":"图文核对 f5f3f794","seq":670,"attachment":"f4cef5033a9a9e85c5bbbaee531377393ccd19dff1d5710c49358d02d4f74488","tool":"read_file"}
+{"at":"2026-12-12T12:11:29.684Z","method":"group.task.get","params":{"groupId":"44ebb335-07fb-4b60-9ac2-ab8fe378fb35","clientSendId":"04d32901-0522-427a-bf53-295e3e5a1275"},"pid":89256,"exit":0,"responseSha256":"4e75117fc5a05a90586b937a24674e2c774b86c9fb2a47738b67d064a5a901a2"}
+{"at":"2026-12-12T12:11:29.754Z","method":"group.view","params":{"groupId":"44ebb335-07fb-4b60-9ac2-ab8fe378fb35","memberId":"274bfba4-46d7-4318-944b-8b3bfb70fc90"},"pid":53172,"exit":0,"responseSha256":"bd7f82406de6229d5537542af794b7cad1aa5cb8226f509286fdad657c2fbbef"}
+{"at":"2026-12-12T12:11:29.755Z","title":"分工与待办 cf20b00d","seq":677,"receipt":"completed","member":"274bfba4-46d7-4318-944b-8b3bfb70fc90","hasSnapshot":false}
+{"at":"2026-12-12T12:11:29.819Z","method":"group.task.get","params":{"groupId":"3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1","clientSendId":"fcd18f60-0096-4c02-8c8e-2d9a8f068cbc"},"pid":63020,"exit":0,"responseSha256":"b75492d79f695687855b7373bd3f13048b75acf47f9ee94c53ebdd8f9a1e8e3e"}
+{"at":"2026-12-12T12:11:29.882Z","method":"group.view","params":{"groupId":"3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1","memberId":"1bd1b9b6-1a5d-4abb-9dee-4892257f14d8"},"pid":76472,"exit":0,"responseSha256":"1d8350f43c83d0f6ef4241a9eb289e3946d10766008933995d04ff7f3571f1b4"}
+{"at":"2026-12-12T12:11:29.883Z","title":"分工与待办 37096f58","seq":5,"receipt":"completed","member":"1bd1b9b6-1a5d-4abb-9dee-4892257f14d8","hasSnapshot":false}
+{"at":"2026-12-12T12:11:35.104Z","label":"start","apkPid":1826,"sha256":"24c85e1607c04cb1a28075710217a70847c9b30a84cd2cd0064dd11e0c0ade7b"}
+{"at":"2026-12-12T12:11:53.447Z","i":1,"input":"tap 203 356","label":"single"}
+{"at":"2026-12-12T12:12:00.323Z","label":"single","apkPid":1826,"sha256":"1d6b6393ada03bf7f73726ec46fe675b28baaf63bea40dc68fc01614dd137870"}
+{"at":"2026-12-12T12:12:10.348Z","i":2,"input":"tap 125 682","label":"single-tools"}
+{"at":"2026-12-12T12:12:15.687Z","label":"single-tools","apkPid":1826,"sha256":"b6f1f420b66b1bef0193831899a4de332420d2342d56b0dc50e41fc6b040edc8"}
+{"at":"2026-12-12T12:12:24.890Z","i":3,"input":"tap 162 758","label":"single-detail"}
+{"at":"2026-12-12T12:12:31.425Z","label":"single-detail","apkPid":1826,"sha256":"4c6fe29f2ba70ddc7972edeccde6290ee4ec973d254fe2e2b3fb420767de9bcf"}
+{"at":"2026-12-12T12:12:42.337Z","i":4,"input":"tap 389 453","label":"single-image"}
+{"at":"2026-12-12T12:12:48.783Z","label":"single-image","apkPid":1826,"sha256":"57d796cf515b8de2c97390f8ee280bfdea4394d52665f69cd6795c3fa1dcd051"}
+{"at":"2026-12-12T12:13:01.998Z","i":5,"input":"tap 74 176","label":"back-single"}
+{"at":"2026-12-12T12:13:08.990Z","label":"back-single","apkPid":1826,"sha256":"37ec4f3adc3342e72ce16a5ae88a588d562a9efd79f634838ea3adecdf67f522"}
+{"at":"2026-12-12T12:13:25.307Z","i":6,"input":"tap 245 280","label":"group"}
+{"at":"2026-12-12T12:13:31.618Z","label":"group","apkPid":1826,"sha256":"9500d9054d74fd5c4fbd88d6e331c8e62ccf796a565890831d127640f7592256"}
+{"at":"2026-12-12T12:13:43.396Z","i":7,"input":"tap 347 193","label":"group-panel"}
+{"at":"2026-12-12T12:13:49.090Z","label":"group-panel","apkPid":1826,"sha256":"05c6e22b0aad2f2139593779fba85fcec06e849f45a7655ad0e0cad38226e5b2"}
+{"at":"2026-12-12T12:13:59.210Z","i":8,"input":"tap 153 730","label":"owner"}
+{"at":"2026-12-12T12:14:05.459Z","label":"owner","apkPid":1826,"sha256":"becd6e03d6456de863819b368ba44e61319b4a0028a79f96544ccc51f80af115"}
+{"at":"2026-12-12T12:14:16.421Z","i":9,"input":"tap 166 303","label":"member"}
+{"at":"2026-12-12T12:14:22.877Z","label":"member","apkPid":1826,"sha256":"a3085dcbe463c750bd4e157a1e5583bdcd49d8e7fbc34a7443f27bf4888d7d21"}
+{"at":"2026-12-12T12:17:00.299Z","i":10,"input":"tap 64 179","label":"back-member"}
+{"at":"2026-12-12T12:17:06.712Z","label":"back-member","apkPid":1826,"sha256":"2df2a346e7cdc38bec2d7d79678b99caa34c42849112bd1ee58a6028b921274e"}
+{"at":"2026-12-12T12:17:21.000Z","i":11,"input":"tap 64 179","label":"back-owner"}
+{"at":"2026-12-12T12:17:27.722Z","label":"back-owner","apkPid":1826,"sha256":"239dd7681b42e58a0f014258c2c117195d03c4e57eeaec117f1ca698f437c2b1"}
+{"at":"2026-12-12T12:17:41.803Z","i":12,"input":"tap 64 179","label":"back-panel"}
+{"at":"2026-12-12T12:17:47.563Z","label":"back-panel","apkPid":1826,"sha256":"566674269c2e8899da44aa091c5ffe158b13175a398abf358b4bab2061ab2890"}
+{"at":"2026-12-12T12:17:51.575Z","i":13,"input":"tap 64 179","label":"updated-list"}
+{"at":"2026-12-12T12:17:56.686Z","label":"updated-list","apkPid":1826,"sha256":"8cbd806da5528f665638d38d1c54c7fd1ea83ba68640b2bc24ee562f9169c170"}
+{"at":"2026-12-12T12:18:08.997Z","i":14,"input":"tap 187 284","label":"browser-group"}
+{"at":"2026-12-12T12:18:14.179Z","label":"browser-group","apkPid":1826,"sha256":"94c5741c3348e3a9518f7c421e32874feb67dd231ff361dcc90a03615877835c"}
+{"at":"2026-12-12T12:18:24.868Z","i":15,"input":"tap 158 426","label":"group-tools"}
+{"at":"2026-12-12T12:18:30.867Z","label":"group-tools","apkPid":1826,"sha256":"6d01a4948242e0f1e7e6de8b036fee63f14883a5c562af75276fbc1e03b6956a"}
+{"at":"2026-12-12T12:18:42.227Z","i":16,"input":"tap 293 197","label":"browser-members"}
+{"at":"2026-12-12T12:18:48.721Z","label":"browser-members","apkPid":1826,"sha256":"27be31c82a17838b670031f319d616c6c9b4ea605360583f0d3afb38175c8298"}
+{"at":"2026-12-12T12:19:03.680Z","i":17,"input":"tap 164 863","label":"browser-member"}
+{"at":"2026-12-12T12:19:09.113Z","label":"browser-member","apkPid":1826,"sha256":"39c080ff625c5257dacc421690fe2c4097c3f57f99289274d4967b42b3e83f86"}
+{"at":"2026-12-12T12:19:19.283Z","i":18,"input":"tap 133 1124","label":"browser-private"}
+{"at":"2026-12-12T12:19:24.407Z","label":"browser-private","apkPid":1826,"sha256":"b2533d8ac2b22b82169874e3bc1c65b701494a5c1c40163d2a5846db59fd663c"}
+{"at":"2026-12-12T12:19:35.090Z","i":19,"input":"tap 170 1204","label":"browser-input"}
+{"at":"2026-12-12T12:19:40.972Z","label":"browser-input","apkPid":1826,"sha256":"444efb66231b387c24ccb8d2862651f6c5d9de4cc788905214fb8454261e433a"}
+{"at":"2026-12-12T12:19:55.090Z","i":20,"input":"swipe 533 1025 530 438 375","label":"browser-result"}
+{"at":"2026-12-12T12:20:01.594Z","label":"browser-result","apkPid":1826,"sha256":"4e73d7368f8c98e208f36dd0eb84c7ae787a5412f7a66ff80a0fed16ad3a4646"}
+{"at":"2026-12-12T12:20:28.260Z","finished":true}

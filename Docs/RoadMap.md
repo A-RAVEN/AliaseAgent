@@ -165,7 +165,9 @@
 
 **12 月 12 日 19:23:33 阶段五结束开发，转入总验收**　阶段二至四归档提交 `eb3e820`。阶段五主体 `56186b5`、兼容修正 `e2f6e5b`。1.6.0-rc.5 原生目录独立提供 Rust 宿主、业务进程和 CLI，发布清单 531 项，无 Dart 运行时。通过阶段零的聊天和压缩协议对照，原群升级后已在桌面读回。多版累计 58 个公开方法有 CLI 记录。阶段一补齐原包 dev、端口与锁冲突、假死恢复及双进程 dump。阶段一、五保持开放，仍用显式 `-NativeRust` 构建候选，未替换日常版。
 
-**剩余验收**　干净 Windows x64 无 SDK 环境、正式 cpolar 原设备跨版续期、手机正文及工具卡、浏览器已有会话截图。原 1D 的自检超时和旧进程组合与后续原生验收分开计算。[阶段五报告与原图](../openspec/changes/remove-dart-from-windows-release/verification.md) · [阶段一补验](../openspec/changes/ship-rust-transport-in-windows-shell/phase1-handoff.md)
+**12 月 12 日晚补验**　RC5 手机单聊图文、群消息、公开工具摘要、成员私有过程及已有浏览器会话截图已核对。原 1D 补齐同根双端、181 秒长连接与断线交付、隔离设备续期、进程异常退出和自检超时转储。验收脚本直接停核心触发的错误页已改走壳礼停并验证。旧 Dart 批量替换 24,000 处时假死，重启恢复，文件未改；原生 Rust 同负载已有成功记录。无 SDK 净机、生产 cpolar 原设备跨包续期仍待验，未切换默认发布。[阶段五报告与原图](../openspec/changes/remove-dart-from-windows-release/verification.md) · [阶段一补验](../openspec/changes/ship-rust-transport-in-windows-shell/phase1-handoff.md)
+
+**12 月 12 日 22:14 阶段五退役完成**　仓库已删除 Dart 源码、旧桌面工程及 SDK 构建链。开发、管理 CLI、默认发布均走 Rust。RC6 默认构建 534 个文件，聊天与压缩协议、同根升级后 Windows 单群聊、故障转储和礼停通过。Android 同根证据为 RC5。仍需在独立净机及生产 cpolar 原设备上验收，未替换日常版。[退役清单及本轮证据](../openspec/changes/remove-dart-from-windows-release/retirement.md)
 
 阶段 1A–1C 已归档。Rust 在 Windows x64 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，并承载配对手机 HTTPS/WebSocket 入口。Dart 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回、长工具和慢下载并行时的心跳与关停，以及真实 TLS 配对、撤销和同根重启。代表性 CLI 验收保存了原生桌面的群交付与移动设置读回，以及 Android 客户端读取同根会话改名的前后截图。原 164 行操作表保留历史证据，未覆盖断言单独记录。[剩余证据与对应编号](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md)。阶段 1D 接入可发布的桌面壳，并验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
 
@@ -176,7 +178,7 @@
 | 2．单聊与工具执行 | 先迁普通网关的模型流、工具调用、取消与历史恢复，复用 C++ 工具接口；随后接入 Codex 等外部 Agent 的子进程。 | 在正式版用网关和 Codex 分别完成含真实工具的单聊，核对文字与工具的先后顺序、图片引用、取消结果及重启读回。 |
 | 3．群聊调度 | 单聊稳定后独立迁移群主路由、并行成员、消息可见范围、按发送 ID 归因和显式重试。 | 两次交错派工的工具与交付各归其主；手机重连后可续查，重试失败成员时成功成员的回复只出现一次。 |
 | 4．原创上下文压缩 | 先迁预算、切点和身份锚定，再迁摘要生成与写回。用同一段历史和同一份模型摘要输出比对新旧实现。 | 多轮压缩后群主与成员的身份、任务归属及未完成事项仍正确，私有内容保持原有可见范围。 |
-| 5．移除随包 Dart 依赖 | 迁完剩余配置、模板、后台任务及管理 CLI，再移除 Windows 发布目录中的 Dart VM 与核心产物。 | 在未装 Dart/Flutter SDK 的 Windows 机器上，以发布目录完成启动、旧数据升级、单聊、群聊、手机重连和 CLI 管理。 |
+| 5．退役 Dart 实现和工具链 | 配置、模板、后台任务及管理 CLI 迁入 Rust，移除 Dart 源码、旧测试入口、Flutter 工程及随包运行时。 | 在未装 Dart/Flutter SDK 的 Windows 机器上，以发布目录完成启动、旧数据升级、单聊、群聊、手机重连和 CLI 管理。 |
 
 **大型文件编辑。** 阶段 1 的桌面壳验收分别计时新 WebSocket 握手与同一连接上的业务心跳，并检查恢复后会清除过期错误。阶段 2 将耗时的文件编辑移出业务事件循环，保留同一工作目录的写入互斥与版本校验，并用 6,000 处替换同时验证文件内容、心跳与另一会话的可用性。
 
@@ -190,7 +192,7 @@
 
 **数据与回退。** 每类数据在任一时刻只有一个写入方。过渡期 Rust 可以经管道调用现有 Dart 存储层；事务、回执和重试通过对照后，才移交写入权。每个里程碑在隔离副本上验证旧版读回或备份恢复，再切换日常版。
 
-阶段 5 迁移配置存储时，单独检查“读取旧配置时补齐 Provider ID”和“保存被拒绝”这两种行为。现行 Dart 对未知 Provider 类型会返回 -32602，但在校验前读取旧配置，可能把已有 HTTP Provider 缺少的稳定 ID 先写入磁盘。用同一份缺少 ID 的旧配置比较迁移前后字节，并核对无效 Provider 是否真正落盘。
+阶段 5 迁移配置存储时，单独检查“读取旧配置时补齐 Provider ID”和“保存被拒绝”这两种行为。旧 Dart 实现对未知 Provider 类型会返回 -32602，但在校验前读取旧配置，可能把已有 HTTP Provider 缺少的稳定 ID 先写入磁盘。用同一份缺少 ID 的旧配置比较迁移前后字节，并核对无效 Provider 是否真正落盘。
 
 **双端验收。** 涉及界面的里程碑使用 AliasAgent CLI 发起操作，按同一数据根与对象标识，在桌面和 Android 实际 GUI 读回并保存截图。共用操作与截图覆盖多个断言，已验证的场景引用原证据。
 

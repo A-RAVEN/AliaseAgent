@@ -1,0 +1,81 @@
+{
+  "desktop": {
+    "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+    "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3",
+    "port": 52894,
+    "singleId": null,
+    "singleSendId": null,
+    "singleImageSha256": null,
+    "dataRoot": "aliasagent-advanced-preview-n6Bk4l/data",
+    "windowPid": 53632,
+    "hostPid": 74480,
+    "workerPid": 26136,
+    "manifestSha256": "56af5f245d6834042bfe52d46e9dd19f03ed2128e5ec33245f8b82f8e4734a53",
+    "imageSha256": "D482366D79E9075BDB3C5E2A2D8AD173E04F039EAF083D3A4F19A14B5A6D6692"
+  },
+  "android": {
+    "at": "2026-12-12T12:45:25.658Z",
+    "manifest": "56af5f245d6834042bfe52d46e9dd19f03ed2128e5ec33245f8b82f8e4734a53",
+    "processes": {
+      "host": 76600,
+      "worker": 69168,
+      "emulator": 53616
+    },
+    "apkPid": 1806,
+    "root": "aliasagent-advanced-preview-n6Bk4l/data"
+  },
+  "version": "1.2.0-rc.4",
+  "hostSha256": "3f93d2611cc332939180a85274191e3ec0d10d694a43c0eea24032a859b201fe",
+  "cliSha256": "14cdda99ef1190b45ec56556fc9c6c750b1cf0243994da663815682fcc554e1e",
+  "fixtureWorkerSha256": "1750f30793c77eaea499de24d89849644297f31b1abe0589575c15515b62c200",
+  "apk": "1.0.0",
+  "serial": "emulator-5558",
+  "foreground": {
+    "apkPid": 1806,
+    "elapsedMs": 115539,
+    "bootAnimation": "stopped",
+    "userUnlocked": "unlocked",
+    "windowFocus": "acceptance-apk",
+    "focusConflict": false,
+    "drawSource": "window-windows",
+    "mainWindows": 1,
+    "focusedMain": true,
+    "window": {
+      "ownerPid": "matched",
+      "draw": "HAS_DRAWN",
+      "surface": "visible",
+      "hasSurface": "true",
+      "shown": "true",
+      "onScreen": "true",
+      "view": "0x0",
+      "destroying": "unknown"
+    },
+    "startingVisible": false,
+    "activityFrame": "activity-window-drawn",
+    "apkProcess": "running",
+    "graphics": {
+      "state": "read",
+      "frames": 38
+    }
+  },
+  "webSocket": {
+    "sinceLaunchMs": 3843,
+    "connectId": 4,
+    "route": "ws",
+    "apk": true,
+    "truncated": false,
+    "status": "101"
+  },
+  "emulator": {
+    "launcher": 53616,
+    "consolePid": 71100,
+    "parent": 53616,
+    "exited": true
+  },
+  "cleanup": true,
+  "sha256": {
+    "legacy-group.png": "f811c08092692bb817630b73e41dbeebc238ae86de261bea20d0cd5d0a0e767f",
+    "desktop-group.png": "D482366D79E9075BDB3C5E2A2D8AD173E04F039EAF083D3A4F19A14B5A6D6692"
+  },
+  "vmSha256": "7bc22f7f156b34f00d5060ee96607fef7e7cebf76ec1f4f2caa529fedec3fec9"
+}

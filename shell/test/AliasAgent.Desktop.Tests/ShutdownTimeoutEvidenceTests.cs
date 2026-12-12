@@ -9,6 +9,45 @@ namespace AliasAgent.Desktop.Tests;
 public sealed class ShutdownTimeoutEvidenceTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task SourceWorkerSharesHostImageButOnlyChildIsEvidenceTarget()
+    {
+        using var fixture = new Fixture();
+        var image = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var launcher = new CoreLauncher(new CoreCommand
+        {
+            FileName = image, WorkingDirectory = fixture.Path, PreviewText = "same-image-fixture",
+            Port = 55279, WaitForJobAssignment = true,
+            ArgumentList =
+            [
+                "-NoProfile", "-NonInteractive", "-Command",
+                "if ([Console]::OpenStandardInput().ReadByte() -ne 1) { exit 3 }; " +
+                "$child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') " +
+                "-ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30' -WindowStyle Hidden -PassThru; " +
+                "[IO.File]::WriteAllText((Join-Path $PWD 'child.pid'), [string]$child.Id); $child.WaitForExit(); #",
+                "--worker", image, "--worker-arg=--native-worker",
+            ],
+        }, output.WriteLine);
+        using var host = launcher.Start();
+        using var job = launcher.AttachToJob(host);
+        Assert.NotNull(job);
+        try
+        {
+            var file = Path.Combine(fixture.Path, "child.pid");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            int pid;
+            while (!File.Exists(file) || !int.TryParse(File.ReadAllText(file), out pid))
+                await Task.Delay(30, timeout.Token);
+            Assert.NotEqual(host.Id, pid);
+            Assert.Equal((pid, "native-worker-job"), launcher.NativeEvidenceTarget());
+        }
+        finally
+        {
+            Assert.True(await job.TerminateAndWaitAsync(TimeSpan.FromSeconds(5), output.WriteLine));
+            await launcher.StopAsync();
+        }
+    }
+
+    [Fact]
     public Task AcknowledgedShutdownTimeoutDumpsOwnedHostAndWorkerBeforeCleanup() =>
         VerifyShutdownEvidenceAsync(hostExits: false, failHostDump: false);
 

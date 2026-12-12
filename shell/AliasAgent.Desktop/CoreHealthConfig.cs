@@ -6,13 +6,9 @@ namespace AliasAgent.Desktop;
 /// <summary>
 /// 核心健康监控配置（change `core-health-watchdog` 任务 1.2 / D1 / D3）。
 ///
-/// 键名、缺省值、合法范围与 Dart 侧 `lib/models/app_config.dart` 的
-/// `CoreHealthSettings` **逐字一致**：改一侧忘另一侧，
-/// `test/unit/core_health_config_test.dart` 的「Dart ↔ C# 同键同缺省同范围」用例即红。
-///
 /// 解析口径与 `CorePortResolver` 同一张表：缺失 / 非整数 / 越界一律回落具名缺省并
 /// **留一行日志**（回落可见，不静默、也不拒绝启动）。整块缺席是合法状态
-/// （「没配健康监控」），此时用缺省且**不刷日志** —— 与 Dart 侧同一口径。
+/// （「没配健康监控」），此时用缺省且**不刷日志** —— 与 核心同一口径。
 /// </summary>
 public sealed class CoreHealthConfig
 {
@@ -35,7 +31,6 @@ public sealed class CoreHealthConfig
     public const int DefaultAutoRestartCooldownMs = 600000;
     public const int MinAutoRestartCooldownMs = 60000;
     public const int MaxAutoRestartCooldownMs = 3600000;
-    public const bool DefaultVmService = true;
     public const bool DefaultDebugHooks = false;
 
     /// <summary>心跳停更阈值 = 3 × 心跳周期（派生值，不是第二个可配项）。</summary>
@@ -51,7 +46,6 @@ public sealed class CoreHealthConfig
     public int IncidentKeep { get; private init; } = DefaultIncidentKeep;
     public bool AutoRestart { get; private init; } = DefaultAutoRestart;
     public int AutoRestartCooldownMs { get; private init; } = DefaultAutoRestartCooldownMs;
-    public bool VmService { get; private init; } = DefaultVmService;
     public bool DebugHooks { get; private init; } = DefaultDebugHooks;
 
     public TimeSpan PingInterval => TimeSpan.FromMilliseconds(PingIntervalMs);
@@ -138,8 +132,7 @@ public sealed class CoreHealthConfig
             AutoRestartCooldownMs = ParseBoundedInt(health, "auto_restart_cooldown_ms",
                 DefaultAutoRestartCooldownMs, MinAutoRestartCooldownMs,
                 MaxAutoRestartCooldownMs, log),
-            VmService = ParseBool(health, "vm_service", DefaultVmService, log),
-            // `core.debug_hooks` 与 Dart 侧同口径：**键缺席不刷日志**（生产不该开钩子，
+            // `core.debug_hooks` 与 核心同口径：**键缺席不刷日志**（生产不该开钩子，
             // 这是合法状态）；键存在但不是布尔才点名回落。
             DebugHooks = core.TryGetProperty("debug_hooks", out _)
                 ? ParseBool(core, "debug_hooks", DefaultDebugHooks, log, fullKey: "core.debug_hooks")

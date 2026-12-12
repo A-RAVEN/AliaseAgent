@@ -49,7 +49,7 @@ const TINY_JPEG_BASE64 =
   'HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAA' +
   'AAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==';
 
-/** 管理屏场景的假核心状态（只够驱动页面；规则真相在 Dart 侧集成测试）。 */
+/** 管理屏场景的假核心状态（只够驱动页面；规则真相在 Rust 侧集成测试）。 */
 interface FakeCoreState {  config: {
     missing: boolean;
     configPath: string;

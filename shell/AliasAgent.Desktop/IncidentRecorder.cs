@@ -19,7 +19,6 @@ public sealed class CoreHealthPaths
         string configDir,
         string incidentsRoot,
         string heartbeatPath,
-        string vmUriPath,
         string shellLogPath,
         string sidecarLogPath,
         string crashDumpDir)
@@ -27,7 +26,6 @@ public sealed class CoreHealthPaths
         ConfigDir = configDir;
         IncidentsRoot = incidentsRoot;
         HeartbeatPath = heartbeatPath;
-        VmUriPath = vmUriPath;
         ShellLogPath = shellLogPath;
         SidecarLogPath = sidecarLogPath;
         CrashDumpDir = crashDumpDir;
@@ -36,7 +34,6 @@ public sealed class CoreHealthPaths
     public string ConfigDir { get; }
     public string IncidentsRoot { get; }
     public string HeartbeatPath { get; }
-    public string VmUriPath { get; }
     public string ShellLogPath { get; }
     public string SidecarLogPath { get; }
     public string CrashDumpDir { get; }
@@ -46,7 +43,6 @@ public sealed class CoreHealthPaths
         ShellPaths.ConfigDir,
         ShellPaths.IncidentsRoot,
         ShellPaths.CoreHeartbeatPath,
-        ShellPaths.CoreVmUriPath,
         ShellPaths.LogPath,
         ShellPaths.SidecarLogPath,
         ShellPaths.CrashDumpDir);
@@ -56,7 +52,6 @@ public sealed class CoreHealthPaths
         configDir,
         Path.Combine(configDir, "logs", "incidents"),
         Path.Combine(configDir, "core.heartbeat"),
-        Path.Combine(configDir, "core.vmuri"),
         Path.Combine(configDir, "logs", "desktop-shell.log"),
         Path.Combine(configDir, "logs", "sidecar.log"),
         Path.Combine(configDir, "crashes"));
@@ -88,20 +83,18 @@ public sealed record IncidentStepResult(string Name, bool Ok, bool Skipped, stri
 public sealed class IncidentEvidence
 {
     public required string Directory { get; init; }
-    public required IncidentStepResult VmService { get; init; }
     public required IncidentStepResult MiniDump { get; init; }
     public required IncidentStepResult Snapshot { get; init; }
     public required IReadOnlyList<string> Timeline { get; init; }
     public required string IncidentJsonPath { get; init; }
-    public required string StacksPath { get; init; }
     public required string DumpPath { get; init; }
     public required string SnapshotPath { get; init; }
 
     /// <summary>「有栈或有 dump」——spec 要求的可归因下限（两种形态都算取证成功）。</summary>
-    public bool HasStackOrDump => VmService.Ok || MiniDump.Ok;
+    public bool HasStackOrDump => MiniDump.Ok;
 
     public string Describe() =>
-        $"dir={Directory} vm={VmService.Ok}({VmService.Detail}) dump={MiniDump.Ok}({MiniDump.Detail}) " +
+        $"dir={Directory} dump={MiniDump.Ok}({MiniDump.Detail}) " +
         $"snapshot={Snapshot.Ok}({Snapshot.Detail})";
 }
 
@@ -109,11 +102,10 @@ public sealed class IncidentEvidence
 /// 证据阶梯与事件包（change `core-health-watchdog` D2 / 任务 8.3 / 8.4）。
 ///
 /// 阶梯顺序（每一级独立于已失效的层）：
-///   ① VM service 全 isolate 栈 → `stacks.txt`（不可得时把**原因**写进文件）；
 ///   ② MiniDumpWriteDump → `core.dmp`（只要进程句柄在，任何假死都能抓）；
 ///   ③ 壳侧快照 → `snapshot.txt`（netstat / 线程状态 / 日志尾部 / 心跳读数，无条件可得）；
 ///   ④ `incident.json`（类别、双信号读数、各级成败、时间线）最后写 —— 它必须能引用
-///      前三级的结果。
+///      前两级的结果。
 ///
 /// 目录：`&lt;incidents&gt;/&lt;yyyyMMdd-HHmmss&gt;/`（时间戳命名，不掺随机串）。同一秒内
 /// 第二次事件追加 `-2`、`-3`（仍是时间戳，不是随机名）。
@@ -130,25 +122,22 @@ public sealed class IncidentRecorder
     private readonly CoreHealthPaths _paths;
     private readonly CoreHealthConfig _config;
     private readonly Action<string> _log;
-    private readonly VmServiceStackClient _vm;
     private readonly MiniDumpWriter _dump;
 
     public IncidentRecorder(
         CoreHealthPaths paths,
         CoreHealthConfig config,
         Action<string> log,
-        VmServiceStackClient? vm = null,
         MiniDumpWriter? dump = null)
     {
         _paths = paths;
         _config = config;
         _log = log;
-        _vm = vm ?? new VmServiceStackClient(config.PingTimeout, log);
         _dump = dump ?? new MiniDumpWriter(log);
     }
 
     /// <summary>采集一次完整事件包。**恢复动作之前**必须 await 完它。</summary>
-    public async Task<IncidentEvidence> CaptureAsync(IncidentContext context, CancellationToken cancellationToken)
+    public Task<IncidentEvidence> CaptureAsync(IncidentContext context, CancellationToken cancellationToken)
     {
         var directory = CreateIncidentDirectory(context.DetectedAt);
         var timeline = new List<string>
@@ -156,32 +145,10 @@ public sealed class IncidentRecorder
             $"{DateTime.Now:HH:mm:ss.fff} 判定假死（{context.Category}）",
             $"{DateTime.Now:HH:mm:ss.fff} 事件包目录：{directory}",
         };
-        var stacksPath = Path.Combine(directory, "stacks.txt");
         var dumpPath = Path.Combine(directory, "core.dmp");
         var snapshotPath = Path.Combine(directory, "snapshot.txt");
 
-        // ① VM service 栈
-        VmServiceStackResult vmResult;
-        if (context.NativePidSource != null)
-        {
-            var reason = $"原生业务进程无 VM service，采集 MiniDump。目标来源 {context.NativePidSource}";
-            try { File.WriteAllText(stacksPath, reason); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                reason += $"。无法写入跳过原因：{e.Message}";
-                _log(reason);
-            }
-            vmResult = new VmServiceStackResult(false, true, stacksPath, 0, 0, reason);
-        }
-        else
-        {
-            vmResult = await _vm.CaptureAsync(
-                _paths.VmUriPath, stacksPath, cancellationToken, _config.VmService).ConfigureAwait(false);
-        }
-        timeline.Add($"{DateTime.Now:HH:mm:ss.fff} 第 3 级（VM service 栈）：" +
-                     $"{(vmResult.Ok ? "成功" : vmResult.Skipped ? "跳过" : "失败")} —— {vmResult.Detail}");
-
-        // ② MiniDump：**即使第 3 级成功也照抓**（便宜且信息互补）。
+        // 首先保存原生进程转储，避免进程退出后丢失现场。
         var dumpResult = _dump.Write(context.CorePid, dumpPath, MiniDumpWriter.ProductionDumpType);
         timeline.Add($"{DateTime.Now:HH:mm:ss.fff} 第 4 级（MiniDump）：" +
                      $"{(dumpResult.Ok ? "成功" : dumpResult.Skipped ? "跳过" : "失败")} —— {dumpResult.Detail}");
@@ -194,14 +161,11 @@ public sealed class IncidentRecorder
         var evidence = new IncidentEvidence
         {
             Directory = directory,
-            VmService = new IncidentStepResult("vm_service_stack", vmResult.Ok, vmResult.Skipped,
-                vmResult.Detail, vmResult.Ok ? new FileInfo(stacksPath).Length : 0),
             MiniDump = new IncidentStepResult("minidump", dumpResult.Ok, dumpResult.Skipped,
                 dumpResult.Detail, dumpResult.Bytes),
             Snapshot = snapshot,
             Timeline = timeline,
             IncidentJsonPath = Path.Combine(directory, "incident.json"),
-            StacksPath = stacksPath,
             DumpPath = dumpPath,
             SnapshotPath = snapshotPath,
         };
@@ -210,7 +174,7 @@ public sealed class IncidentRecorder
         timeline.Add($"{DateTime.Now:HH:mm:ss.fff} incident.json 已写：{evidence.IncidentJsonPath}");
         Rotate(_paths.IncidentsRoot, _config.IncidentKeep, _log);
         _log($"[shell] 事件包已完整落盘：{evidence.Describe()}");
-        return evidence;
+        return Task.FromResult(evidence);
     }
 
     /// <summary>建事件包目录（时间戳命名；同秒冲突追加 -N）。</summary>
@@ -233,7 +197,7 @@ public sealed class IncidentRecorder
     public string WriteConnectionOutage(CoreConnectionOutage outage, int launcherPid,
         (int Pid, string Source)? nativeTarget = null)
     {
-        var (corePid, pidSource) = nativeTarget ?? CorePidProbe.Resolve(_paths, launcherPid);
+        var (corePid, pidSource) = nativeTarget ?? (launcherPid, "native-host-fallback");
         var path = Path.Combine(CreateIncidentDirectory(outage.DetectedAt), "connection.json");
         var observation = outage.Observation;
         var metadata = new
@@ -347,10 +311,7 @@ public sealed class IncidentRecorder
         builder.AppendLine($"## netstat（筛 core 端口 {context.CorePort} 与 pid {context.CorePid}）");
         builder.AppendLine(RunNetstat(context.CorePort, context.CorePid));
 
-        builder.AppendLine("## 核心 URI 文件（不打印内容，避免把 token 复制到第二处）");
-        builder.AppendLine(context.NativePidSource == null ? DescribeFile(_paths.VmUriPath)
-            : $"原生目标 {context.NativePidSource}，未读取 VM 服务文件");
-
+        builder.AppendLine($"原生证据目标来源：{context.NativePidSource}");
         builder.AppendLine();
         builder.AppendLine($"## 壳日志尾部（最后 {LogTailLines} 行）：{_paths.ShellLogPath}");
         builder.AppendLine(TailFile(_paths.ShellLogPath, LogTailLines));
@@ -492,14 +453,12 @@ public sealed class IncidentRecorder
             ["judgment"] = context.JudgmentDetail,
             ["steps"] = new Dictionary<string, object?>
             {
-                [evidence.VmService.Name] = Step(evidence.VmService),
                 [evidence.MiniDump.Name] = Step(evidence.MiniDump),
                 [evidence.Snapshot.Name] = Step(evidence.Snapshot),
             },
             ["hasStackOrDump"] = evidence.HasStackOrDump,
             ["artifacts"] = new Dictionary<string, object?>
             {
-                ["stacks"] = Path.GetFileName(evidence.StacksPath),
                 ["dump"] = Path.GetFileName(evidence.DumpPath),
                 ["snapshot"] = Path.GetFileName(evidence.SnapshotPath),
             },

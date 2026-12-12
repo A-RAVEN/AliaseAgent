@@ -262,7 +262,7 @@ export function TemplatesPage({
         // Codex：档位来自该模型的 supportedReasoningEfforts；缺省预选默认档。
         next.thinkingEffort = defaultEffortForCatalogEntry(entry, thinkingEfforts);
       } else {
-        // 与 Flutter 编辑器同一口径的**动作时**回填（目录后续刷新不改已保存模板）。
+        // **动作时**回填（目录后续刷新不改已保存模板）。
         if (typeof entry.context_window === 'number' && entry.context_window > 0) {
           next.maxContextTokens = String(entry.context_window);
         }

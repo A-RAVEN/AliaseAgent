@@ -250,7 +250,16 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             } else {
                 ping["dataRoot"] = json!(core.root);
                 ping["pid"] = json!(std::process::id());
-                ping["launchId"] = json!(core.generation);
+                if let Some(record) = core.desktop.upgrade() {
+                    if let Some(proof) = p["desktopChallenge"]
+                        .as_str()
+                        .and_then(|challenge| record.proof(challenge))
+                    {
+                        ping["desktopProof"] = json!(proof);
+                    }
+                } else {
+                    ping["launchId"] = json!(core.generation);
+                }
             }
             Ok(ping)
         }

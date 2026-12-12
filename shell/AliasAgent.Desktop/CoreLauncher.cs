@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 
 namespace AliasAgent.Desktop;
@@ -7,16 +6,8 @@ namespace AliasAgent.Desktop;
 /// <summary>要启动的核心进程（命令行已拼好、工作目录已定）。</summary>
 public sealed class CoreCommand
 {
-    /// <summary>进程可执行文件：`dart.exe` 直启，或批处理分支的 `cmd.exe`。</summary>
     public required string FileName { get; init; }
-
-    /// <summary>`cmd.exe /C` 分支的整段命令（直启分支为 null）。</summary>
-    public string? Arguments { get; init; }
-
-    /// <summary>直启分支的逐参数清单（由运行时负责引号；`cmd` 分支为 null）。</summary>
-    public IReadOnlyList<string>? ArgumentList { get; init; }
-
-    /// <summary>工作目录（必须是仓库根：sidecar 以裸名字加载）。</summary>
+    public required IReadOnlyList<string> ArgumentList { get; init; }
     public required string WorkingDirectory { get; init; }
 
     /// <summary>日志里记录的**实际命令行**（只记录、不执行，便于事后核对引号）。</summary>
@@ -26,7 +17,7 @@ public sealed class CoreCommand
     public required int Port { get; init; }
 
     internal bool WaitForJobAssignment { get; init; }
-    internal bool NativeWorker => ArgumentList?.Contains("--worker-arg=--native-worker") == true;
+    internal bool NativeWorker => ArgumentList.Contains("--worker-arg=--native-worker");
 
     /// <summary>
     /// 传给子进程的运行环境，包括 profile、数据目录和启动标识。
@@ -34,125 +25,6 @@ public sealed class CoreCommand
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
 
     internal string? LaunchId => Environment?.GetValueOrDefault("ALIASAGENT_LAUNCH_ID");
-}
-
-/// <summary>
-/// 构造核心启动命令（change `windows-desktop-shell` D3 / 任务 3.7）。
-///
-/// 两条分支（`cmd.exe /C` 会把后整段再解析一次，这是唯一容易静默出错的地方）：
-///   - 直启（`dart.exe`）：用 `ArgumentList` 逐个加参，引号交给运行时；
-///   - 批处理（`dart.bat` / `dart.cmd`）：`cmd.exe /C ""&lt;dart 路径&gt;" run … "&lt;路径&gt;""`
-///     —— **外层再多一层引号**（`/C` 的特例规则），含空格的路径各自加引号。
-///
-/// 我们传给核心的路径在拼接前先断言**不含双引号**：出现即报错退出，宁可不启动，
-/// 也不要拼出一条没被验证过的命令行。
-/// </summary>
-public static class CoreCommandBuilder
-{
-    /// <summary>核心入口脚本（相对仓库根）。</summary>
-    public const string CoreScriptRelative = "bin/alias_agent_core.dart";
-
-    public static CoreCommand Build(
-        DartExecutable dart,
-        string repoRoot,
-        int port,
-        string configPath,
-        IReadOnlyDictionary<string, string>? environment = null,
-        string? lockPath = null,
-        bool enableVmService = false)
-    {
-        if (dart == null) throw new ArgumentNullException(nameof(dart));
-        RejectDoubleQuote("仓库根", repoRoot);
-        RejectDoubleQuote("配置文件路径", configPath);
-        if (lockPath != null) RejectDoubleQuote("单实例锁路径", lockPath);
-
-        var portText = port.ToString(CultureInfo.InvariantCulture);
-        var arguments = new List<string> { "run" };
-        if (enableVmService)
-        {
-            // 实测（change `core-health-watchdog` 任务 2.1，`dart run --help` + 实起进程）：
-            // `--enable-vm-service=0` 放在 `run` 之后可用，端口 0 = 自动端口、只绑 localhost。
-            // 它让核心有一个**独立于主 isolate 的** VM service 线程，假死时才有第 3 级证据。
-            arguments.Add("--enable-vm-service=0");
-        }
-
-        arguments.AddRange(new[]
-        {
-            CoreScriptRelative,
-            "--port",
-            portText,
-            "--config",
-            configPath,
-        });
-        if (lockPath != null)
-        {
-            arguments.Add("--lock");
-            arguments.Add(lockPath);
-        }
-
-        if (!dart.RequiresCmdWrapper)
-        {
-            var preview = dart.Path + " " +
-                          string.Join(" ", arguments.Select(QuoteIfNeeded));
-            return new CoreCommand
-            {
-                FileName = dart.Path,
-                ArgumentList = arguments,
-                WorkingDirectory = repoRoot,
-                PreviewText = preview,
-                Port = port,
-                Environment = environment,
-            };
-        }
-
-        // `cmd.exe /C` 分支：整段命令外面再加一层引号。
-        var trailing = lockPath == null
-            ? Array.Empty<string>()
-            : new[] { "--lock", QuoteIfNeeded(lockPath) };
-        var batchArguments = new List<string> { "run" };
-        if (enableVmService) batchArguments.Add("--enable-vm-service=0");
-        batchArguments.AddRange(new[]
-        {
-            CoreScriptRelative,
-            "--port",
-            portText,
-            "--config",
-            QuoteIfNeeded(configPath),
-        });
-        batchArguments.AddRange(trailing);
-        var inner = QuoteIfNeeded(dart.Path) + " " + string.Join(" ", batchArguments);
-        var commandLine = "/C \"" + inner + "\"";
-        return new CoreCommand
-        {
-            FileName = "cmd.exe",
-            Arguments = commandLine,
-            WorkingDirectory = repoRoot,
-            PreviewText = "cmd.exe " + commandLine,
-            Port = port,
-            Environment = environment,
-        };
-    }
-
-    private static string QuoteIfNeeded(string value) =>
-        value.Contains(' ') ? "\"" + value + "\"" : value;
-
-    private static void RejectDoubleQuote(string what, string value)
-    {
-        if (value.Contains('"'))
-        {
-            throw new CoreCommandException(
-                $"{what}含双引号，拒绝拼命令行（无法验证引号是否正确）：\"{value}\"。" +
-                "把它换成一个不含双引号的路径。");
-        }
-    }
-}
-
-/// <summary>命令行无法安全构造（例如路径里含双引号）。</summary>
-public sealed class CoreCommandException : Exception
-{
-    public CoreCommandException(string message) : base(message)
-    {
-    }
 }
 
 /// <summary>
@@ -315,23 +187,13 @@ public sealed class CoreLauncher
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        if (Command.ArgumentList != null)
-        {
-            foreach (var argument in Command.ArgumentList) startInfo.ArgumentList.Add(argument);
-        }
-        else
-        {
-            startInfo.Arguments = Command.Arguments ?? string.Empty;
-        }
+        foreach (var argument in Command.ArgumentList) startInfo.ArgumentList.Add(argument);
 
         if (Command.Environment != null)
         {
             foreach (var pair in Command.Environment)
             {
-                if (pair.Key == "ALIASAGENT_PROGRAM_ROOT" && pair.Value.Length == 0)
-                    startInfo.Environment.Remove(pair.Key);
-                else
-                    startInfo.Environment[pair.Key] = pair.Value;
+                startInfo.Environment[pair.Key] = pair.Value;
             }
         }
 
@@ -468,7 +330,7 @@ public sealed class CoreLauncher
         return report;
     }
 
-    // A previous version may have left a VM URI or heartbeat in this profile.
+    // Do not trust stale PIDs from files in the profile.
     // For native builds only a live member of this launch's job can be the worker.
     internal (int Pid, string Source)? NativeEvidenceTarget()
     {
@@ -481,6 +343,7 @@ public sealed class CoreLauncher
             {
                 foreach (var id in job.GetProcessIds())
                 {
+                    if (id == Process?.Id) continue;
                     try
                     {
                         using var candidate = System.Diagnostics.Process.GetProcessById(id);
@@ -515,6 +378,7 @@ public sealed class CoreLauncher
                 var found = false;
                 foreach (var id in job.GetProcessIds())
                 {
+                    if (id == Process?.Id) continue;
                     try
                     {
                         using var member = System.Diagnostics.Process.GetProcessById(id);

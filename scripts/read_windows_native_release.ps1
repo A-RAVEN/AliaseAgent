@@ -30,7 +30,7 @@ $report = [ordered]@{
 }
 $manifestPaths = @{}
 $moduleHashes = @{}
-$dartName = '^(dart(vm|aotruntime)?\.(exe|dll)|.*\.(dart|dill|snapshot|aot))$'
+$retiredRuntime = '^(dart(vm|aotruntime)?\.(exe|dll)|flutter(_windows)?\.dll|.*\.(dart|dill|snapshot|aot))$'
 function Read-ReleaseProcess([object]$ProcessInfo, [string]$Role) {
     $processId = [int]$ProcessInfo.ProcessId
     $item = [ordered]@{
@@ -43,7 +43,7 @@ function Read-ReleaseProcess([object]$ProcessInfo, [string]$Role) {
         modules = @()
     }
     $processes.Add($item)
-    if ($ProcessInfo.Name -match $dartName) { $issues.Add("Unexpected Dart process $processId") }
+    if ($ProcessInfo.Name -match $retiredRuntime) { $issues.Add("Unexpected retired runtime process $processId") }
     if ($Role -eq 'child') { return }
     $exe = $ProcessInfo.ExecutablePath
     if (!$manifestPaths.ContainsKey($exe)) { throw "Missing program entry for $Role" }
@@ -56,7 +56,7 @@ function Read-ReleaseProcess([object]$ProcessInfo, [string]$Role) {
             $file = $module.FileName
             $origin = 'external'
             $hash = $null
-            if ($module.ModuleName -match $dartName) { $issues.Add("Unexpected Dart module on $Role") }
+            if ($module.ModuleName -match $retiredRuntime) { $issues.Add("Unexpected retired runtime module on $Role") }
             if ($file.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) {
                 $origin = 'release'
                 if (!$moduleHashes.ContainsKey($file)) {

@@ -17,7 +17,6 @@ internal sealed class RuntimeProfile : IDisposable
     public string LockPath => Path.Combine(DataRoot, "core.lock");
     public int DefaultPort => Name == "daily" ? DesktopOptions.DefaultCorePort : DesktopOptions.DevCorePort;
     private bool OwnsDataRoot { get; init; }
-    internal (string Host, string Vm, string Kernel)? RustTest { get; init; }
     private bool _disposed;
 
     public string InstanceSuffix => Equal(DataRoot, DailyRoot)
@@ -37,23 +36,11 @@ internal sealed class RuntimeProfile : IDisposable
 
         var daily = Canonicalize(Path.Combine(home, ".aliasagent"));
         var dev = Canonicalize(Path.Combine(home, ".aliasagent-dev"));
-        (string Host, string Vm, string Kernel)? rustTest = null;
         string? reuseRoot = null;
         if (!layout.IsRelease && options.Profile == "test" && !options.SelfTest)
         {
             environment ??= Environment.GetEnvironmentVariable;
-            const string hostKey = "ALIASAGENT_TEST_RUST_HOST";
-            const string vmKey = "ALIASAGENT_TEST_RUST_VM";
-            const string kernelKey = "ALIASAGENT_TEST_RUST_KERNEL";
-            var host = environment(hostKey);
-            var vm = environment(vmKey);
-            var kernel = environment(kernelKey);
             reuseRoot = environment("ALIASAGENT_TEST_RUST_ROOT");
-            if (host != null || vm != null || kernel != null || reuseRoot != null)
-            {
-                rustTest = (ResolveRustFile(host, hostKey, ".exe"),
-                    ResolveRustFile(vm, vmKey, ".exe"), ResolveRustFile(kernel, kernelKey, ".dill"));
-            }
         }
 
         var ownsDataRoot = name == "test" && reuseRoot == null;
@@ -91,7 +78,7 @@ internal sealed class RuntimeProfile : IDisposable
             foreach (var relative in new[]
             {
                 "logs", "logs/desktop-shell.log", "logs/incidents", "logs/sidecar.log",
-                "crashes", "WebView2", "core.heartbeat", "core.vmuri",
+                "crashes", "WebView2", "core.heartbeat",
             })
             {
                 var state = Canonicalize(Path.Combine(root, relative));
@@ -104,18 +91,8 @@ internal sealed class RuntimeProfile : IDisposable
         return new RuntimeProfile
         {
             Name = name, DataRoot = root, DailyRoot = daily, ConfigPath = config,
-            OwnsDataRoot = ownsDataRoot, RustTest = rustTest,
+            OwnsDataRoot = ownsDataRoot,
         };
-    }
-
-    private static string ResolveRustFile(string? value, string key, string extension)
-    {
-        if (string.IsNullOrWhiteSpace(value) || !Path.IsPathFullyQualified(value))
-            throw new DesktopOptionException($"{key} 必须指向现有的 {extension} 文件（绝对路径）。");
-        var fullPath = Canonicalize(value);
-        if (!Equal(Path.GetExtension(fullPath), extension) || !File.Exists(fullPath))
-            throw new DesktopOptionException($"{key} 必须指向现有的 {extension} 文件（绝对路径）。");
-        return fullPath;
     }
 
     private static string ResolveMarkedRustRoot(string value, string? parent)

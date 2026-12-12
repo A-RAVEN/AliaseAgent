@@ -283,7 +283,7 @@ pub(super) async fn request(
 ) -> Result<Output, RpcError> {
     turn.check()?;
     let mut stop = turn.stop.clone();
-    let path = turn.core.program.join("native/sidecar.dll");
+    let path = turn.core.sidecar.clone();
     let gateway = Gateway::open(&path)
         .map_err(|err| failed(format!("model gateway {}: {err}", path.display())))?;
     let mut stream = gateway.start(GatewayRequest {
@@ -305,14 +305,30 @@ pub(super) async fn request(
         }),
     })?;
     let mut response = Response::default();
+    let mut watch = turn.core.health.watch();
+    let period = std::time::Duration::from_millis(turn.core.health.heartbeat_ms);
+    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let result = loop {
         let ev = tokio::select! {biased;
             _=stop.changed()=>{stream.cancel();break Err(failed("cancelled"))}
-            ev=stream.next()=>ev
+            ev=stream.next()=>ev,
+            _=tick.tick()=>{
+                let purpose=if summary {"摘要"} else if turn.member().is_some() {"反应轮"} else {"主轮"};
+                if let Some(warn)=watch.warning(cfg.template["provider"].as_str().unwrap_or("?"),&cfg.model,purpose){
+                    eprintln!("{warn}");
+                }
+                continue
+            }
         };
         let Some(ev) = ev else {
             break Err(failed("gateway_missing_terminal"));
         };
+        watch.note(match &ev {
+            GatewayEvent::Chunk { text } => text.len(),
+            GatewayEvent::Thinking { json } | GatewayEvent::ToolCall { json } => json.len(),
+            GatewayEvent::Done { .. } => 0,
+        });
         match response.ingest(turn, definitions, summary, ev) {
             Ok(Some(output)) => break Ok(output),
             Err(err) => break Err(err),

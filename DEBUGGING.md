@@ -11,19 +11,12 @@ The sidecar logger supports four log levels, controlled by the `ALIASAGENT_LOG_L
 | `WARN`  | 2 | Access denials, unusual events |
 | `ERROR` | 3 | API errors, connection failures, JSON parse failures |
 
-**Usage:**
-```bash
-# Windows (CMD)
-set ALIASAGENT_LOG_LEVEL=trace
-flutter run -d windows
-
-# Windows (PowerShell)
+```powershell
 $env:ALIASAGENT_LOG_LEVEL = "trace"
-flutter run -d windows
-
-# Linux/macOS
-ALIASAGENT_LOG_LEVEL=trace flutter run -d linux
+.\run.bat -Headless
 ```
+
+For the desktop shell, inspect the profile's `logs/incidents` directory, the shell log and `core.heartbeat`. Attribute each PID to its host or worker before diagnosing a failure. Keep dumps local. See [testing](Docs/TESTING.md).
 
 Log files are written to:
 - **Windows**: `%USERPROFILE%\.aliasagent\logs\sidecar.log`
@@ -101,7 +94,7 @@ Example log output:
 
 Set `ALIASAGENT_LOG_LEVEL=trace` to enable FFI boundary tracing:
 
-**C→Dart callbacks**: every callback invocation is recorded in the crash-handler
+**C→Rust callbacks**: every callback invocation is recorded in the crash-handler
 ring buffer (dumped on crash); the log only emits a TRACE line for `on_done`:
 ```
 2026-07-15 12:34:56.789 [TRACE] FFI: on_done(code=0)
@@ -110,13 +103,13 @@ ring buffer (dumped on crash); the log only emits a TRACE line for `on_done`:
 **SSE wire diagnostics** (per-event, also TRACE): text/thinking deltas,
 content_block events, message_stop, request body — all off by default.
 
-**Dart→C entry points** (sensitive data redacted):
+**Rust→C entry points** (sensitive data redacted):
 ```
 2026-07-15 12:34:56.000 [TRACE] send_message: model=claude-sonnet-4-6 api_key=<REDACTED>
 2026-07-15 12:34:57.000 [TRACE] read_file: path=/workspace/src/main.cpp
 ```
 
-**Ring buffer**: Last 256 C→Dart callbacks are stored in a lock-free ring buffer. On crash, the buffer is dumped to the crash log before writing the minidump.
+**Ring buffer**: Last 256 C→Rust callbacks are stored in a lock-free ring buffer. On crash, the buffer is dumped to the crash log before writing the minidump.
 
 ## Enabling ASan
 
@@ -130,7 +123,7 @@ scripts\rebuild_sidecar.bat Debug --asan
 .\scripts\rebuild_sidecar.ps1 -BuildType Debug -Asan
 ```
 
-**Important:** ASan is applied ONLY to `sidecar_tests` (standalone executable), NOT to `sidecar.dll`. The Flutter Dart VM reserves memory ranges that conflict with ASan's shadow memory (Google sanitizers issue #386).
+**Important:** ASan is applied ONLY to `sidecar_tests` (standalone executable), NOT to `sidecar.dll`.
 
 The ASan build:
 1. Configures a separate build directory (`sidecar/build/asan/`)
@@ -260,8 +253,8 @@ The model can fetch web pages to get full article text:
 The model can discover files (`glob_file`) and search file contents (`grep_file`) within the workspace. Both run `rg` as a subprocess with a 30s timeout.
 
 ```
-→ Model calls glob_file(pattern="lib/**/*.dart", max_results=200)
-→ Sidecar runs rg --files --no-require-git -g "lib/**/*.dart" <workspace>
+→ Model calls glob_file(pattern="rust/**/*.rs", max_results=200)
+→ Sidecar runs rg --files --no-require-git -g "rust/**/*.rs" <workspace>
 → Returns workspace-relative paths
 
 → Model calls grep_file(pattern="request_mutex", glob="sidecar/src/*.cpp", ignore_case=false)
@@ -297,30 +290,4 @@ Set `ALIASAGENT_LOG_LEVEL=trace` to see search-related logs:
 
 ## Running Live Tests
 
-窗口版 live 套件（`integration_test/live_file_tools_test.dart`）在**真实桌面窗口**（`-d windows`）运行完整应用，真实模型 + 真实 sidecar + 真实 ripgrep 端到端，**能看到真实 AI 在窗口里回答**——项目 live 测试规范形态（仿 `integration_test/real_api_test.dart`，design D1）。隔离由 `@Tags(['live'])` + `dart_test.yaml`（`tags.live.skip`）控制，该隔离对 `flutter test integration_test/... -d windows` **已实测生效**（task 12.1 探针确认）：
-
-- **默认 `flutter test` 排除 live**：live 测试显示为 skipped（带原因），不发真实网络请求。这是设计行为，不是失败。
-- **显式运行窗口版 live 套件（规范命令）**：
-  ```
-  flutter test --tags live --run-skipped integration_test/live_file_tools_test.dart -d windows
-  ```
-  `--tags live` 选择 live 测试，`--run-skipped` 解除 config 的 skip。只带 `--tags live`（缺 `--run-skipped`）不会运行被 skip 的测试。`-d windows` 在真实桌面窗口运行（应用会构建 ~3 分钟）。
-
-**前置条件：**
-1. `%USERPROFILE%\.aliasagent\config.json` 含 **api_key + base_url + model**（`providers.anthropic.api_key` / `providers.anthropic.base_url` / `agent_types.general.model`）。config 缺失/不可用 → 每用例 `markTestSkipped` 优雅跳过（不发请求）；API 调用失败（如 key 无效/配额）→ 首个用例捕获 `Error:` 回复后 `markTestSkipped`，后续用例跳过。base_url/model 无 fallback 默认值——项目端点为 DeepSeek Anthropic 兼容（`Docs/DeepSeekAPIDoc.md`），不要回退到 `api.anthropic.com` / `deepseek-chat`。
-2. `tools/rg.exe`（Windows）已就位——`glob_file` / `grep_file` 依赖。
-3. `thinking_effort` 影响指令遵循性（design finding 11）：`agent_types.general.thinking_effort` 缺失则 thinking disabled（`_callModel` 按 config 决定）。当前真实 config 为 `"max"`（adaptive 启用）。若缺失，复杂指令（Test 2 单次批量、Test 3 只改 countA）遵循性可能下降——套件仍如实记录实际工具调用与文件状态，不静默硬失败。
-
-**成本提示：** live 套件 4 个用例各驱动真实模型多轮工具调用（每用例 5 分钟 timeout，pumpUntilFound 每阶段 150s），运行耗真实 API token。按需运行。
-
-**套件内容（design D3）：** 窗口版 `integration_test/live_file_tools_test.dart`：Test 1 自然多工具（grep_file + edit_file 卡片均 done + 文件含 DONE）、Test 2 批量 edits 数组（断言 `ToolCallActivity.input['edits'].length>=2` + 行锚定文件断言）、Test 3 唯一匹配拒绝/自愈（countA/countB 区域 + comment-token 锚定断言，软记录是否出现过 error 卡片）、Test 4 glob_file 专项（卡片结果含 `src/a.dart` + `src/b.dart`）。每个用例 pump 完整应用后**重新 `setWorkspace`** 到独立 fixture temp（`AppShell.initState` 会把 workspace 重置到 homeDir，必须在 pump 后重设——design D2），模型只读写 fixture，绝不触碰真实用户文件。
-
-**输出内容说明（change add-live-test-observability，共享 helper `integration_test/live_observability.dart`）：** 每个窗口版 live 用例（`live_file_tools_test.dart` / `real_api_test.dart`）在**断言前**与**所有失败路径**（等待超时 / 错误状态检测）输出 `[OBS]` 前缀的可观测 dump，运行者应看到：
-
-- **工具调用 dump**（`dumpToolCards`）：`[OBS] <phase> — tool=<toolName> status=<status> id=<id>` + **完整 input**（缩进 JSON）+ **result 预览**（前 500 字符；结构化结果如 web_fetch 按 section 汇总）——经 UI `ToolCallCard` 读取（窗口版观察通道），滚动扫描聊天列表（ListView.builder 回收，按 `ToolCallActivity.id` 去重 + 拖拽上限 12 次）。
-- **文件状态 dump**（`dumpFile`）：`[OBS] <label> — file: <path>` + 文件**最终内容**——涉及 edit_file / write_file 的用例在断言前输出（如 `live_file_tools_test` Test 1/2/3 的 fixture 文件、`real_api_test` 3.3 的测试文件）。
-- **无工具调用**（`dumpNoTool`）：`[OBS] <phase> — 无工具调用（扫描确认聊天列表内无 ToolCallCard）`——无工具用例（`real_api_test` 3.1 基础对话 / 3.4 扩展思考）**先滚动扫描确认无卡片**再如实报告；若模型偏离实际发出工具调用则 dump 真实卡片，不谎报。
-- **失败路径同样有现场**：每个 `on TimeoutException` 分支在 `fail(...)` / `markTestSkipped(...)` **之前** dump；`_waitForTurnComplete` 裸超时（"对话永不完成"）4 个调用点包 `try/on TimeoutException`，rethrow 前 dump 工具卡片 + 涉及文件。
-- dump 为**纯 `debugPrint` 增量**：不参与断言、不改任何 `expect` / `fail` / `markTestSkipped` 行为、不弱化既有断言。
-
-**headless 套件**（`test/integration/live_file_tools_test.dart`，flutter_tester 无窗口）：初版返工遗留，**形态不符合 live 规范**（无窗口、看不到 AI 回答）。已按用户确认**删除**（change add-file-tools-live-tests task 12.6）；其打磨的 fixture / 指令文本已继承到窗口版套件。
+Use the [CLI](Docs/user-guide/agent-management-cli.md) against an isolated profile. Use a temporary workspace for file operations. Keep the actual model, tool name, arguments with credentials omitted, result, final file contents and failure evidence. Record missing credentials as untested. Live models may incur costs. See [testing](Docs/TESTING.md).

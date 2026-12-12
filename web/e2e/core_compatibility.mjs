@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { REPO_ROOT, startRealCore } from './real_core.mjs';
+import { REPO_ROOT, nativeCommand, startRealCore } from './real_core.mjs';
 import { runChatCompatibility } from './core_compat_chat.mjs';
 import { runCompactionCompatibility } from './core_compat_compaction.mjs';
 import { nativeTarget, startNative, readCliEvidence } from './core_compat_native.mjs';
@@ -46,29 +46,18 @@ function target() {
     const manifestPath = path.join(programRoot, 'release-manifest.json');
     const raw = fs.readFileSync(manifestPath);
     const manifest = JSON.parse(raw.toString('utf8'));
-    if (Object.hasOwn(manifest, 'nativeRust') || Object.hasOwn(manifest, 'worker')) {
-      return nativeTarget(programRoot, manifest, createHash('sha256').update(raw).digest('hex'));
-    }
-    const executable = path.resolve(programRoot, manifest.runtime);
-    const kernel = path.resolve(programRoot, manifest.core);
-    return {
-      identity: {
-        kind: 'release', version: manifest.version, programRoot, executable,
-        manifestSha256: digest(manifestPath), runtimeSha256: digest(executable),
-        coreSha256: digest(kernel),
-      },
-      command: { executable, args: [kernel], programRoot, webRoot: path.resolve(programRoot, manifest.webRoot) },
-    };
+    return nativeTarget(programRoot, manifest, createHash('sha256').update(raw).digest('hex'));
   }
   if (values.core) {
     const executable = fs.realpathSync.native(path.resolve(values.core));
     return {
       identity: { kind: 'candidate', executable, sha256: digest(executable) },
-      command: { executable, args: values['core-arg'] ?? [] },
+      command: values['core-arg'] ? { executable, args: values['core-arg'] } : nativeCommand(executable),
     };
   }
-  return { identity: {
-    kind: 'source', root: REPO_ROOT,
+  const command = nativeCommand();
+  return { command, identity: {
+    kind: 'source', root: REPO_ROOT, executable: command.executable, sha256: digest(command.executable),
     revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(),
     modified: Boolean(execFileSync('git', ['status', '--porcelain'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim()),
   } };

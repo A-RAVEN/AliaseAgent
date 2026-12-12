@@ -186,12 +186,31 @@ internal sealed class ShellApplication : ApplicationContext
         try
         {
             await StartupCoreAsync(StartupMode.FirstLaunch).ConfigureAwait(true);
+            if (_options.ExitFromStdin && !_exitRequested && Console.IsInputRedirected)
+                _ = ListenForExitAsync();
         }
         catch (Exception e)
         {
             Log($"[shell] 启动序列未预期异常：{e}");
             await FailStartupAsync(StartupMode.FirstLaunch, "启动失败", $"未预期异常：{e.Message}",
                 includeCoreDetails: true).ConfigureAwait(true);
+        }
+    }
+
+    // The launching harness owns this pipe. EOF, a disconnected driver and a
+    // mismatched PID are never authorization to shut down the application.
+    private async Task ListenForExitAsync()
+    {
+        try
+        {
+            var line = await Task.Run(Console.ReadLine).ConfigureAwait(true);
+            if (_exitRequested || line != $"exit {Environment.ProcessId}") return;
+            Log("[shell] 启动方请求验收窗口礼停");
+            await ExitAsync().ConfigureAwait(true);
+        }
+        catch (Exception e)
+        {
+            Log($"[shell] 验收退出通道异常：{e.GetType().Name}: {e.Message}");
         }
     }
 
@@ -221,20 +240,20 @@ internal sealed class ShellApplication : ApplicationContext
         Log($"[shell] 端口={_port}（来源：{(_options.CliPort.HasValue ? "--port 显式参数" : "配置/默认")}；" +
             $"配置文件={configPath}）");
 
-        // ②.5 健康监控配置（change `core-health-watchdog` 1.2 / 2.1）：与 Dart 侧同键同缺省。
+        // ②.5 健康监控配置（change `core-health-watchdog` 1.2 / 2.1）：与核心共享配置。
         // 键盘在壳启动时读一次（改完重启壳生效，与 `tool.parallel_max` 同口径）。
         _healthConfig = CoreHealthConfig.Load(configPath, Log);
         _healthPaths = CoreHealthPaths.FromShellPaths();
         Log($"[shell] 健康监控配置：ping={_healthConfig.PingIntervalMs}/{_healthConfig.PingTimeoutMs}ms " +
             $"failures={_healthConfig.PingFailures} heartbeat={_healthConfig.HeartbeatIntervalMs}ms " +
             $"autoRestart={_healthConfig.AutoRestart} cooldown={_healthConfig.AutoRestartCooldownMs}ms " +
-            $"vmService={_healthConfig.VmService} debugHooks={_healthConfig.DebugHooks}");
+            $"debugHooks={_healthConfig.DebugHooks}");
 
         CoreCommand command;
         var launchId = RuntimeProfile.NewLaunchId();
         try
         {
-            command = layout.BuildCommand(profile, _port, launchId, _healthConfig.VmService);
+            command = layout.BuildCommand(profile, _port, launchId);
             try
             {
                 CorePortResolver.EnsureAvailable(_port);
@@ -246,8 +265,7 @@ internal sealed class ShellApplication : ApplicationContext
                 throw;
             }
         }
-        catch (Exception e) when (e is DesktopOptionException or DartNotFoundException
-                                       or CoreCommandException or System.Net.Sockets.SocketException)
+        catch (Exception e) when (e is DesktopOptionException or System.Net.Sockets.SocketException)
         {
             await FailStartupAsync(mode, "启动失败：环境不满足", e.Message, includeCoreDetails: false)
                 .ConfigureAwait(true);
@@ -259,7 +277,7 @@ internal sealed class ShellApplication : ApplicationContext
         _state.Transition(ShellEvent.StartCoreRequested);
         RefreshTrayMenu();
 
-        // ⑤ 按经过校验的发布清单启动核心。只有旧版 Dart 会使用 VM service。
+        // ⑤ 按经过校验的发布清单启动核心。
         var shutdownSender = new WebSocketCoreShutdownSender(Log, launchId);
         var launcher = new CoreLauncher(
             command,
@@ -589,16 +607,16 @@ internal sealed class ShellApplication : ApplicationContext
     {
         var observation = LastStallObservationForTests;
         var watchdog = _watchdog;
-        // 原生进程按本次作业与路径定位。旧版按心跳/URI 区分 Dart VM 与启动脚本。
+        // 原生进程按本次作业与路径定位。
         var native = _launcher?.NativeEvidenceTarget();
-        var (pid, pidSource) = native ?? CorePidProbe.Resolve(_healthPaths, _launcher?.Process?.Id ?? -1, Log);
+        var (pid, pidSource) = native ?? (-1, "native-unavailable");
         Log($"[shell] 假死证据的目标进程：pid={pid}（来源 {pidSource}）");
         return new IncidentContext
         {
             Category = CoreHealthText.CategoryStalled,
             CorePid = pid,
             LauncherPid = _launcher?.Process?.Id,
-            NativePidSource = native?.Source,
+            NativePidSource = pidSource,
             CorePort = _port,
             ConsecutivePingFailures = observation?.ConsecutivePingFailures ??
                                       watchdog?.ConsecutivePingFailures ?? 0,
@@ -740,7 +758,7 @@ internal sealed class ShellApplication : ApplicationContext
         if (_tray != null) return;
         _tray = new NotifyIcon
         {
-            // 品牌程序图标（change `gui-polish-batch` D8）：与窗口 / Flutter 程序同一图案，
+            // 品牌程序图标（change `gui-polish-batch` D8）：与窗口同一图案，
             // 资源缺失时 AppIcon 抛点名异常，不静默回退系统默认图标。
             Icon = AppIcon.Load(),
             Text = "AliasAgent 正在启动核心",

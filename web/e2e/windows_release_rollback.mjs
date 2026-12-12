@@ -8,7 +8,6 @@ import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { sendFixtureChat } from './provider_catalog_chat.mjs';
 
@@ -64,13 +63,11 @@ const save = (name, value) => {
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2), {flag: 'wx'});
   fs.renameSync(tmp, target);
 };
-const captureScript = path.join(repo, 'scripts', 'capture_windows_release_window.ps1');
 const priorManifestSha = 'acc9d4f5137bdde8214e2c250312d530e1b38896b6789949f6e25bafd0a791b7';
 const toolReply = '收到本轮真实工具结果。';
 const providerName = 'qa-release-gateway';
 const model = 'e2e-model';
 const contextWindow = 100000;
-const vmUri = path.join(data, 'core.vmuri');
 
 function run(exe, args, input, timeout = 30000) {
   const result = spawnSync(exe, args, { cwd, env, input, encoding: 'utf8', windowsHide: true,
@@ -122,7 +119,7 @@ function inventory(root) {
     assert.equal(hash(path.join(root, file.path)), file.sha256.toLowerCase(), 'Release manifest mismatch: ' + file.path);
     return [file.path, file.sha256];
   }));
-  for (const key of ['shell', 'cli', 'runtime', 'core']) assert(files[manifest[key]], 'Missing manifest entry ' + key);
+  for (const key of ['shell', 'cli', ...(manifest.nativeRust ? ['host', 'worker'] : ['runtime', 'core'])]) assert(files[manifest[key]], 'Missing manifest entry ' + key);
   return { version: manifest.version, transport: manifest.transport ?? null,
     manifestSha256: hash(manifestName), files, manifest };
 }
@@ -140,11 +137,24 @@ function changeReleaseAcl(root, enabled) {
 }
 
 function copyVerifiedRelease(source, name, inv) {
-  run(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-    path.join(repo, 'scripts', 'test_windows_release.ps1'), '-ProgramRoot', source,
-    '-ExpectedManifestSha256', inv.manifestSha256, '-ExpectedCliSha256', inv.files[inv.manifest.cli]], undefined, 120000);
   const target = path.join(sandbox, name);
-  power(`Copy-Item -LiteralPath ${quote(source)} -Destination ${quote(target)} -Recurse -ErrorAction Stop`);
+  if (inv.manifest.nativeRust) {
+    run(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      path.join(repo, 'scripts', 'test_windows_release.ps1'), '-ProgramRoot', source,
+      '-ExpectedManifestSha256', inv.manifestSha256, '-ExpectedCliSha256', inv.files[inv.manifest.cli]], undefined, 120000);
+  } else {
+    assert.equal(inv.manifestSha256, priorManifestSha, 'Only the pinned historical archive is permitted');
+  }
+  // Copy only manifest-listed files. The historical package cannot use the
+  // current release verifier, which deliberately rejects previous formats.
+  fs.mkdirSync(target);
+  for (const relative of ['release-manifest.json', ...Object.keys(inv.files)]) {
+    const src = path.join(source, relative);
+    const dst = path.join(target, relative);
+    assert(same(fs.realpathSync.native(src), src), 'Redirected release entry: ' + relative);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
+  }
   assert.equal(inventory(target).manifestSha256, inv.manifestSha256);
   return target;
 }
@@ -175,52 +185,21 @@ async function cli(root, manifest, method, params, options = {}) {
   }
 }
 
-async function verifyVmService(workerPid) {
-  try {
-    const diagnostic = read(vmUri);
-    const uri = new URL(diagnostic.uri);
-    const host = uri.hostname === '[::1]' ? '::1' : uri.hostname;
-    const authenticatedPath = uri.pathname.split('/').filter(Boolean).length === 1;
-    assert(uri.protocol === 'http:' && ['127.0.0.1', '::1'].includes(host) && Number(uri.port) > 0 &&
-      !uri.username && !uri.password && !uri.search && !uri.hash && authenticatedPath);
-    assert.equal(diagnostic.pid, workerPid);
-    const vmPort = Number(uri.port);
-    assert.deepEqual(listeningRows(vmPort), [{ LocalAddress: host, OwningProcess: workerPid }]);
-    const reply = await fetch(new URL('getVM', uri), {
-      redirect: 'error', signal: AbortSignal.timeout(5000),
-    });
-    const result = reply.ok ? (await reply.json()).result : null;
-    assert(result?.type === 'VM' && result.pid === workerPid);
-    const unauthorized = await fetch(new URL('/getVM', uri), {
-      redirect: 'manual', signal: AbortSignal.timeout(5000),
-    });
-    assert(!(unauthorized.ok && (await unauthorized.json().catch(() => null))?.result?.type === 'VM'));
-    await unauthorized.body?.cancel().catch(() => {});
-    return { port: vmPort, host };
-  } catch {
-    throw new Error('Packaged worker authenticated loopback getVM did not match its actual PID');
-  }
-}
-
-function tree(root, manifest, shellPid) {
+function tree(root, manifest, pid) {
   const rows = processes();
-  const shell = rows.find(row => row.ProcessId === shellPid);
-  assert(shell?.ExecutablePath && same(shell.ExecutablePath, path.join(root, manifest.shell)));
-  const kids = rows.filter(row => row.ParentProcessId === shellPid && row.ExecutablePath);
   const owners = listener();
-  assert.equal(owners.length, 1);
-  const host = kids.find(row => row.ProcessId === owners[0]);
-  assert(host?.ExecutablePath, 'Shell does not own the listener directly');
-  const runtimePath = path.join(root, manifest.runtime);
-  const worker = same(host.ExecutablePath, runtimePath) ? host :
-    rows.find(row => row.ParentProcessId === host.ProcessId && row.ExecutablePath && same(row.ExecutablePath, runtimePath));
-  assert(worker, 'Packaged Dart worker was not found');
-  const expectedHost = manifest.host ?? manifest.rustHost ?? manifest.transportHost ?? 'core/aliasagent-core.exe';
-  assert(same(host.ExecutablePath, path.join(root, worker === host ? manifest.runtime : expectedHost)));
-  return { shellPid, hostPid: host.ProcessId, workerPid: worker.ProcessId, port,
-    transport: worker === host ? 'dart' : 'rust',
-    hostSha256: hash(host.ExecutablePath), workerSha256: hash(worker.ExecutablePath),
-    workerKernelSha256: hash(path.join(root, manifest.core)) };
+  assert.deepEqual(owners, [pid]);
+  const host = rows.find(row => row.ProcessId === pid);
+  const executable = manifest.nativeRust ? manifest.host : manifest.runtime;
+  assert(host?.ExecutablePath && same(host.ExecutablePath, path.join(root, executable)));
+  const worker = manifest.nativeRust
+    ? rows.find(row => row.ParentProcessId === host.ProcessId && row.ExecutablePath &&
+      same(row.ExecutablePath, path.join(root, manifest.worker)))
+    : host;
+  assert(worker, 'Packaged worker was not found');
+  return { hostPid: host.ProcessId, workerPid: worker.ProcessId, port,
+    transport: manifest.nativeRust ? 'rust' : 'previous',
+    hostSha256: hash(host.ExecutablePath), workerSha256: hash(worker.ExecutablePath) };
 }
 
 function dbVersion() {
@@ -239,23 +218,33 @@ async function phase(name, root, inv, action) {
   assert(await freePort(), 'Previous port still occupied');
   assert(lockAvailable(), 'Previous core lock is held');
   const { manifest } = inv;
-  const shell = spawn(path.join(root, manifest.shell),
-    ['--profile', 'daily', '--port', String(port)], { cwd, env, stdio: 'ignore', windowsHide: false });
-  shell.on('error', () => {});
-  let observed, vmEndpoint;
+  // Daily data rollback is a protocol check. No shell is running when the CLI stops the host.
+  const launchId = randomUUID();
+  const executable = path.join(root, manifest.nativeRust ? manifest.host : manifest.runtime);
+  const args = manifest.nativeRust
+    ? ['--worker', path.join(root, manifest.worker), '--worker-arg=--native-worker']
+    : [path.join(root, manifest.core)];
+  fs.mkdirSync(data, {recursive: true});
+  const log = fs.openSync(path.join(output, name + '-core.log'), 'a');
+  const child = spawn(executable, [...args, '--profile', 'daily', '--port', String(port),
+    '--config', path.join(data, 'config.json'), '--lock', path.join(data, 'core.lock'),
+    '--web-root', path.join(root, 'web', 'dist')], { cwd, env: {...env, ALIASAGENT_PROFILE: 'daily',
+      ALIASAGENT_LAUNCH_ID: launchId, ALIASAGENT_PROGRAM_ROOT: root, ALIASAGENT_DATA_ROOT: data },
+      stdio: ['ignore', log, log], windowsHide: true });
+  fs.closeSync(log);
+  child.on('error', error => fs.appendFileSync(path.join(output, name + '-core.log'), error.message));
+  let observed;
   try {
     checkpoint = name + '.readiness';
     await until(async () => {
-      if (!shell.pid || shell.exitCode !== null) return false;
-      observed = tree(root, manifest, shell.pid);
-      return (await cli(root, manifest, 'core.ping')).profile === 'daily';
+      if (!child.pid || child.exitCode !== null) return false;
+      const inventory = tree(root, manifest, child.pid);
+      const ping = await cli(root, manifest, 'core.ping');
+      if (ping.profile !== 'daily' || ping.launchId !== launchId || !same(ping.dataRoot, data)) return false;
+      observed = inventory;
+      return true;
     }, name + ': no daily business ping');
-    assert.equal(observed.transport, name === 'candidate' ? 'rust' : 'dart');
-    if (name === 'candidate') {
-      checkpoint = name + '.vm-service';
-      await until(() => fs.existsSync(vmUri), 'candidate did not write core.vmuri');
-      vmEndpoint = await verifyVmService(observed.workerPid);
-    }
+    assert.equal(observed.transport, name === 'candidate' ? 'rust' : 'previous');
     checkpoint = name + '.static';
     const document = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(5000) });
     assert(document.ok && /id=["']root["']/.test(await document.text()), 'Packaged static index not served');
@@ -263,10 +252,8 @@ async function phase(name, root, inv, action) {
       checkpoint = name + '.' + method;
       return cli(root, manifest, method, params);
     };
-    const proof = await action(call, shell.pid, manifest);
-    save(name, { ...observed, manifestSha256: inv.manifestSha256, version: inv.version, static: true, proof,
-      ...(vmEndpoint && { vmService: { enabled: true, loopback: true, authenticatedGetVM: true,
-        unauthenticatedDenied: true, workerPidMatched: true } }) });
+    const proof = await action(call);
+    save(name, { ...observed, manifestSha256: inv.manifestSha256, version: inv.version, static: true, proof });
   } finally {
     cleanupCheckpoint = name + '.shutdown';
     try {
@@ -279,19 +266,15 @@ async function phase(name, root, inv, action) {
         }, name + ': core/port/lock release not confirmed');
       }
     } finally {
-      // WM_CLOSE hides this shell. End only the owned shell, after attempting CLI shutdown.
-      if (shell.pid && shell.exitCode === null) {
-        shell.kill();
-        await until(() => shell.exitCode !== null || shell.signalCode !== null, name + ': shell exit not confirmed');
+      if (child.pid && child.exitCode === null) {
+        child.kill();
+        await until(() => child.exitCode !== null || child.signalCode !== null, name + ': host exit not confirmed');
       }
     }
     if (observed) {
       assert(await freePort() && lockAvailable());
-      if (vmEndpoint) assert(!fs.existsSync(vmUri) && await freePort(vmEndpoint.port, vmEndpoint.host),
-        'VM diagnostic endpoint not released');
-      save(name + '-released', { shellPid: shell.pid, hostPid: observed.hostPid,
-        workerPid: observed.workerPid, port, lockReleased: true, schemaVersion: dbVersion(),
-        ...(vmEndpoint && { vmUriRemoved: true, vmListenerReleased: true }) });
+      save(name + '-released', { hostPid: observed.hostPid, workerPid: observed.workerPid,
+        port, lockReleased: true, schemaVersion: dbVersion() });
     }
     cleanupCheckpoint = null;
   }
@@ -300,6 +283,7 @@ async function phase(name, root, inv, action) {
 const oldRelease = inventory(previousSource);
 const newRelease = inventory(candidateSource);
 assert.equal(oldRelease.manifestSha256, priorManifestSha, 'Prior release was not the recorded 1.1.0 artifact');
+assert.equal(newRelease.manifest.nativeRust, true);
 assert.equal(newRelease.transport, 'rust', 'Candidate manifest must name the Rust transport');
 fs.mkdirSync(base, { recursive: true });
 if (!resume) {
@@ -312,7 +296,6 @@ let previous, candidate, sid, attachment, added, gatewayPort = 0;
 const workspace = path.join(data, 'workspace');
 const backup = path.join(output, 'backup-before-candidate');
 const readOnly = [];
-let prompt;
 const gateway = http.createServer((req, res) => {
   if (req.method !== 'POST' || req.url !== '/v1/messages') return res.writeHead(404).end();
   sendFixtureChat(req, res, model).catch(() => res.destroy());
@@ -322,9 +305,9 @@ let providerBaseUrl;
 function recoverPrevious() {
   const prior = read(stateFile('previous'));
   assert(prior.proof?.attachmentEqual === true && priorReleased.lockReleased === true &&
-    priorReleased.port === port && prior.port === port && priorReleased.shellPid === prior.shellPid &&
+    priorReleased.port === port && prior.port === port &&
     priorReleased.hostPid === prior.hostPid && priorReleased.workerPid === prior.workerPid &&
-    prior.manifestSha256 === oldRelease.manifestSha256 && prior.transport === 'dart');
+    prior.manifestSha256 === oldRelease.manifestSha256 && prior.transport === 'previous');
   assert(dbVersion() === priorReleased.schemaVersion, 'Shared data has an unexpected schema version');
   const previousTitle = /^((?:1D )[0-9a-f]{8}) before$/.exec(prior.proof.title);
   assert(previousTitle && /^[0-9a-f-]{36}$/i.test(prior.proof.sid), 'Invalid previous fixture identifiers');
@@ -355,7 +338,7 @@ function phaseComplete(name, inv) {
   const finished = read(stateFile(name));
   const released = read(stateFile(name + '-released'));
   return finished.manifestSha256 === inv.manifestSha256 && finished.port === port && released.port === port &&
-    released.lockReleased === true && finished.shellPid === released.shellPid &&
+    released.lockReleased === true &&
     finished.hostPid === released.hostPid && finished.workerPid === released.workerPid;
 }
 async function verifyFixtureConfiguration(call) {
@@ -408,7 +391,6 @@ try {
   gateway.listen(gatewayPort, '127.0.0.1');
   await once(gateway, 'listening');
   providerBaseUrl = `http://127.0.0.1:${gateway.address().port}`;
-  prompt = createInterface({input: process.stdin, output: process.stdout});
   checkpoint = 'make-packaged-copies-read-only';
   for (const root of [previous, candidate]) {
     changeReleaseAcl(root, true);
@@ -457,7 +439,7 @@ try {
   checkpoint = 'candidate.begin';
   if (phaseComplete('candidate', newRelease)) {
     added = read(stateFile('candidate')).proof.added;
-  } else await phase('candidate', candidate, newRelease, async (call, shellPid) => {
+  } else await phase('candidate', candidate, newRelease, async call => {
     await verifyFixtureConfiguration(call);
     assert.equal((await call('session.list')).sessions.find(row => row.id === sid)?.title, marker + ' before');
     assert.equal((await call('attachment.read', { path: attachment })).base64, png);
@@ -480,14 +462,8 @@ try {
     assert(history.some(entry => entry.content === toolReply), 'Tool result missing from candidate history');
     assert(JSON.stringify(history).includes('read_file'), 'Candidate history has no read_file tool entry');
     assert.equal((await call('session.rename', { sessionId: added, title })).session.title, title);
-    assert.equal((await call('workspace.show', { target: 'session', id: added })).requested, true);
-    const response = await prompt.question('可见壳已显示目标会话与工具结果且画面不含凭据时输入 CAPTURE：');
-    if (response.trim() === 'CAPTURE') {
-      run(ps, ['-NoProfile', '-File', captureScript, '-WindowPid', String(shellPid),
-        '-ShellPath', path.join(candidate, newRelease.manifest.shell), '-Dest', path.join(output, 'candidate.png')]);
-    }
     save('candidate-object', { sid: added, title, clientSendId });
-    return { sid, added, clientSendId, attachmentEqual: true, tool: 'read_file', screenshot: response.trim() === 'CAPTURE' };
+    return { sid, added, clientSendId, attachmentEqual: true, tool: 'read_file', scope: 'protocol-only' };
   });
   checkpoint = 'rollback.begin';
   if (!phaseComplete('rollback', oldRelease)) await phase('rollback', previous, oldRelease, async call => {
@@ -510,7 +486,6 @@ try {
   if (fs.existsSync(output) && contained(base, output)) save('failure', failure);
   process.exitCode = 1;
 } finally {
-  prompt?.close();
   gateway.closeAllConnections();
   if (gateway.listening) gateway.close();
   for (const root of readOnly) changeReleaseAcl(root, false);

@@ -58,7 +58,7 @@ public class RestartFailureHandlingTests
 
     /// <summary>
     /// 一个**没有** `web/dist/index.html` 的临时仓库根：预检必然失败，且失败发生在
-    /// 起核心之前 —— 不需要真核心、真 dart 或真端口就能走到真实的启动失败分支。
+    /// 起核心之前 —— 不需要真核心、原生构建产物 或真端口就能走到真实的启动失败分支。
     /// </summary>
     private static string CreateRepoRootWithoutWebDist() =>
         Directory.CreateTempSubdirectory("aliasagent-6.1e-repo-").FullName;

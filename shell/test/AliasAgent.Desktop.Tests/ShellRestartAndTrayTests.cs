@@ -58,7 +58,7 @@ public class ShellRestartAndTrayTests
     private static CoreCommand DummyCoreCommand() => new()
     {
         FileName = "cmd.exe",
-        Arguments = "/C exit 0",
+        ArgumentList = ["/C", "exit", "0"],
         WorkingDirectory = Path.GetTempPath(),
         PreviewText = "cmd.exe /C exit 0（6.1c/6.1d 测试替身，不启动）",
         Port = 1,

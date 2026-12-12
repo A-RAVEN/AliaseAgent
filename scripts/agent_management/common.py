@@ -3,7 +3,6 @@
 import argparse
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -27,16 +26,11 @@ def parser(description):
 
 
 def client(args):
-    dart = Path(shutil.which("dart") or "dart")
-    if sys.platform == "win32" and dart.suffix.lower() in (".bat", ".cmd"):
-        # Invoke the SDK executable behind Flutter's shim so a timed-out
-        # subprocess closes its own pipes when Python terminates it.
-        sdk = dart.parent / "cache" / "dart-sdk" / "bin" / "dart.exe"
-        if sdk.is_file():
-            dart = sdk
-    command = [str(args.cli.resolve())] if args.cli else [
-        str(dart), "--packages=.dart_tool/package_config.json", "bin/alias_agent.dart"
-    ]
+    binary = "aliasagent.exe" if sys.platform == "win32" else "aliasagent"
+    executable = args.cli.resolve() if args.cli else REPO / "rust/core-host/target/debug" / binary
+    if not executable.is_file():
+        raise ManagementError("CLI", f"Missing {executable}. Build the CLI or pass --cli.")
+    command = [str(executable)]
     command += ["--profile", args.profile]
     if args.port is not None:
         command += ["--port", str(args.port)]

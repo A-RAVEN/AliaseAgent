@@ -28,8 +28,7 @@ function component(key, expected) {
 }
 const shell = component('shell', 'AliasAgent.Desktop.exe');
 const host = component('host', 'core/aliasagent-core.exe');
-const runtime = component('runtime', 'core/dartvm.exe');
-const kernel = component('core', 'core/alias_agent_core.dill');
+const worker = component('worker', 'core/aliasagent-worker.exe');
 const capture = path.join(repo, 'scripts', 'capture_windows_release_window.ps1');
 const system = process.env.SystemRoot;
 const ps = path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -107,7 +106,7 @@ async function runScenario(scenario) {
   const port = fixture ? await bound(fixture) : await unusedPort();
   let lockProcess, desktop;
   try {
-    fs.writeFileSync(config, '{"version":1,"core":{"health":{"vm_service":false}}}');
+    fs.writeFileSync(config, '{"version":1,"core":{}}');
     if (scenario === 'lock') {
       const helper = `
 $ErrorActionPreference='Stop'
@@ -127,7 +126,7 @@ try {
     // Daily uses the fixed desktop mutex even with a different USERPROFILE.
     desktop = owned(shell, ['--profile', 'dev', '--port', String(port)], cwd, env, { windowsHide: false });
     const logs = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
-    const failureText = scenario === 'port' ? '无法绑定端口 ' + port : '单实例锁已被占用';
+    const failureText = scenario === 'port' ? '无法绑定端口 ' + port : 'Data root already locked:';
     await until(() => logs().includes(failureText) && logs().includes('[shell] 启动失败'),
       20000, 'The shell did not report the expected conflict');
     const shellLog = logs();
@@ -194,6 +193,6 @@ try { $file.Lock(0,1); $file.Unlock(0,1) } finally { $file.Dispose() }
 fs.mkdirSync(output);
 fs.writeFileSync(path.join(output, 'artifact.json'), JSON.stringify({
   version: manifest.version, manifestSha256: sha(manifestPath), shellSha256: sha(shell), hostSha256: sha(host),
-  workerVmSha256: sha(runtime), productionKernelSha256: sha(kernel),
+  workerSha256: sha(worker),
 }, null, 2) + '\n');
 for (const scenario of mode === 'both' ? ['port', 'lock'] : [mode]) await runScenario(scenario);

@@ -1,23 +1,20 @@
 # web 管理屏（会话 / 图片 / 占用环 / Provider / 模板 / 首启向导）
 
 > 对应 change：`web-management-ui`。前置文档：[无头核心与 web 客户端](web-core-shim.md)
-> （怎么启动核心、怎么打开页面、RPC 通道与错误码）。本文只说**管理**这一层：在浏览器里
-> 做原来必须回 Flutter 才能做的事。
+> （启动、打开页面、RPC 通道与错误码）。本文介绍桌面和 Web 客户端共用的管理界面。
 
 ## 这是什么
 
 web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换模板在**单聊输入区**的「模板」下拉；
 输入框能贴图片；
-上下文快照有占用环与真实上下文视图；**左栏底部的「设置」**打开管理菜单（恰好两项：
-「Provider 配置」「模板配置」）；
-**第一次使用（配置文件还不存在）时**，页面直接显示首启向导，不需要先运行 Flutter 应用。
+上下文快照有占用环与真实上下文视图。左栏底部的「设置」可打开 Provider、模板等配置页。首次使用且配置文件还不存在时，页面会显示首启向导。
 
 管理与聊天共用同一个核心进程、同一份配置与数据库；核心写盘后**运行中立即生效**（此后
 创建或恢复的会话读新配置），不需要重启核心。
 
 ## 怎么打开
 
-1. 按 [无头核心与 web 客户端](web-core-shim.md) 启动核心，用浏览器打开回显的地址。
+1. 按 [无头核心与 web 客户端](web-core-shim.md) 启动应用，直接使用桌面窗口或在本机打开对应地址。
 2. 顶部连接状态显示「已连接」后：
    - 左侧栏：**会话列表**常驻，下面是会话管理（下表）；
    - 左侧栏底部的「设置」：向上浮出管理菜单，**恰好两项**——「Provider 配置」（Provider
@@ -56,9 +53,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 
 - **怎么贴**：输入框里 Ctrl+V 粘贴剪贴板图片，或点输入框左侧的「图片」按钮选文件。
   选好的图片显示为缩略图，每张右上角有 × 可以移除。可以文字 + 图片一起发，也可以只发图片。
-- **上限**：单张图片最大 **33554432 字节（32 MiB）**，这是产品既有常量 `kMaxImageBytes`
-  的值，出处 `Docs/DeepSeekAPIDoc.md` §6.4.3「单张图片最大大小」。超限会上传失败并在
-  页面显示原因（**不截断、不静默丢图**）。
+- 每张图片最大 **33554432 字节（32 MiB）**。超限会上传失败并显示原因。
 - **类型判定**：只看**文件头魔数**（PNG / JPEG / GIF / WebP），扩展名与浏览器报的
   MIME 都不作数 —— 和发送期同一套判据。
 - **模型没声明看图能力**：模板的 `input_modalities` 里没有 image 时，消息下方会显示
@@ -160,7 +155,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `prompt.publish` | `sceneId`、`id`、`revision` | `{item: {id, sceneId, revision, …}}` |
 | `prompt.preview` | `promptComposition?`、系统提示词、可选本次说明与工具 | `{rendered, segments, missingCapabilities}` |
 | `prompt.snapshot` | `sessionId` | `{snapshot: {rendered, segments, …} 或 null}` |
-| `core.shutdown` | 无 | `{ok: true}`；**先回包、再停机**（停 WS/服务器、销毁 Agent、关库、放锁）。任何本机进程都能调它关停核心——这是无鉴权回环服务的已知边界（见 web-core-shim 文档的已知限制）。本表**不是**逐行核对的对象：管理文档的守卫只查整篇子串 |
+| `core.shutdown` | 无 | `{ok: true}` 表示已接受停机请求。壳管理的核心请从托盘退出，直接调用会触发「核心已退出」提示 |
 | `session.imageCapability` | `sessionId` | `{templateName, imagesSupported}`，读取单聊有效的图片输入能力。未创建实例时按当前模板和实例覆盖解析。 |
 | `session.list` | 无 | `{sessions: [...]}`（顶层会话，按最近更新倒序） |
 | `session.create` | `{title?, agentType?}` | `{session}`；`agentType` 必须是已存在的模板 |
@@ -203,20 +198,14 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `attachment.read` | `{path}` | `{path, bytes, base64, mediaType}`；只允许读附件目录内文件；文件不存在 → 「图片已丢失」可归因错误 |
 | `mcp.status` | 无 | `{servers: [{name, transport, state, era, protocolVersion, toolCount, lastError, lastConnectedAt}]}`；外部 MCP 服务器的**只读**状态（change `add-mcp-client`），未配置时 `{servers: []}`。本版**没有 MCP 管理界面**，这一行只为完整性；字段语义与失败症状见 [MCP 服务器](mcp.md) 与 [无头核心](web-core-shim.md#rpc-方法) |
 | `browser.screenshot` | `{sessionId, groupId?, memberId?, quality?, maxWidth?}` | `{ok, image, mime, width, height, byteLength, url, title}`；浏览器**按需截图**（change `browser-headless-panel`）：按 context 句柄路由（群成员 = `groupId::memberId`，单聊 = `sessionId`），**不隐式开浏览器会话**（无存活会话 ⇒ `-32603` + `no_session`）；本版**没有独立管理界面**，这一行只为完整性；参数、配置与失败语义见 [无头核心](web-core-shim.md#rpc-方法) 与 [浏览器工具](tools-browser.md) |
-| `debug.stall` | `{seconds}` | `{ok, stalledSeconds}`；**故障注入钩子**（change `core-health-watchdog`）：让核心主 isolate 同步阻塞指定秒数，用于复现「假死」现场。它**不是管理面方法**，这一行只为让 RPC 清单完整；必须 `core.debug_hooks=true` 才可用（默认 false，生产不要打开）。参数与门控语义见 [无头核心](web-core-shim.md#rpc-方法) 与 [配置](configuration.md) 的「核心健康监控」 |
+| `debug.stall` | `{seconds}` | `{ok, stalledSeconds}`。仅隔离测试时启用 `core.debug_hooks=true`，用于按正整数秒数模拟 Rust 业务进程无响应。详见 [配置](configuration.md) |
 
 ## 测试
 
 ```powershell
-# 核心侧：管理 RPC 全链路（临时 configPath / 临时附件目录 / 假 sidecar / 假 probe，不碰用户真实配置、不联网）
-flutter test test/integration/web_management_rpc_test.dart
-
-# 文档守卫（RPC 表 / 图片上限常量 / 生效时机常量 / 空配置启动）
-flutter test test/unit/web_management_docs_test.dart
-
-# web 侧：纯逻辑 vitest + 管理屏交互 puppeteer（headless Edge）
-cd web
-npm run test:all
+# 在仓库根运行 Rust 配置存储和 Web 组件测试
+cargo test --locked --manifest-path rust/core-host/Cargo.toml --bin aliasagent-core native::store::tests
+npm --prefix web test
 ```
 
 ## 已知限制

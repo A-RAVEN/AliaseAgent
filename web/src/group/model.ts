@@ -262,8 +262,7 @@ export function ringDenominator(snapshot: {
 
 /**
  * 产品默认上限。出处：2026-12-01 用户拍板「把上限搞大，给个100之类的」（并行模式下
- * 每次成员起跑计 1 份预算，默认 8 在 3 人组只够约 2.7 批）。与 `lib/models/session.dart`
- * 的 `kDefaultMaxReactionRounds` 同值。**不是** `config.json` 键。
+ * 每次成员起跑计 1 份预算，默认 8 在 3 人组只够约 2.7 批）。与核心默认值一致。**不是** `config.json` 键。
  */
 export const kDefaultMaxReactionRounds = 100;
 

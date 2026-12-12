@@ -1,13 +1,13 @@
 """把上下文压缩后的「模型实际看到的投影」抽成一份聊天窗口样式的文档。
 
 顺序与产品一致：**L2 → L1 → 原文**（原文 = 最后一条摘要覆盖范围之后的近端消息）。
-排序规则照抄 `lib/main.dart` 的投影组装：按 (covered_min_seq 升序, covered_max_seq 降序,
+排序规则照抄 `rust/core-host/src/native/chat/model/projection.rs` 的投影组装：按 (covered_min_seq 升序, covered_max_seq 降序,
 level 降序) —— L2 覆盖同一段时排在其 L1 之前，从而**取代**它们。
 
 字段/常量全部取自产品代码，不凭印象：
-  - 表结构：`lib/services/database_service.dart`（messages / summary_nodes）
+  - 表结构：`rust/core-host/src/native/store.rs`（messages / summary_nodes）
   - 摘要文本的 JSON 形状：role blocks，`content[].type == 'text'`
-  - 注入前缀：`lib/services/compaction/summary_provider.dart`
+  - 注入前缀：`rust/core-host/src/compaction_execution.rs`
       kSummaryMarker      = '## 更早上下文(压缩xN,非用户发言)'      （L1）
       kLevel2SummaryMarker= '## 更早上下文(压缩xN,层级2,非用户发言)' （L2）
 

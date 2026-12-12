@@ -1,14 +1,7 @@
 namespace AliasAgent.Desktop;
 
 /// <summary>
-/// 仓库根定位（change `windows-desktop-shell` D3 / 任务 3.4）。
-///
-/// 为什么需要它：核心子进程的工作目录**必须是仓库根** —— `sidecar.dll` 以裸名字
-/// `DynamicLibrary.open('sidecar.dll')` 加载，DLL 就在仓库根。双击启动时当前目录
-/// 是产物目录（`shell/dist`），所以只能从壳可执行文件所在目录向上找。
-///
-/// 判定：目录里同时有 `pubspec.yaml`（文件）、`bin`（**目录**）与
-/// `bin/alias_agent_core.dart`（文件）。只查前两个会漏掉「`bin` 是文件」这种假命中。
+/// 从可执行文件向上找同时包含 Rust 核心和 Web 客户端的仓库。
 /// </summary>
 public sealed class RepoRootLocator
 {
@@ -26,14 +19,12 @@ public sealed class RepoRootLocator
     {
     }
 
-    /// <summary>判定某个目录是否仓库根（三条都必须是：文件 / 目录 / 文件）。</summary>
+    /// <summary>判定某个目录是否仓库根。</summary>
     public static bool IsRepoRoot(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
-        var bin = Path.Combine(path, "bin");
-        return File.Exists(Path.Combine(path, "pubspec.yaml")) &&
-               Directory.Exists(bin) &&
-               File.Exists(Path.Combine(bin, "alias_agent_core.dart"));
+        return File.Exists(Path.Combine(path, "rust", "core-host", "Cargo.toml")) &&
+               File.Exists(Path.Combine(path, "web", "package.json"));
     }
 
     /// <summary>向上找仓库根。找不到抛 <see cref="RepoRootNotFoundException"/>（点名找过哪些目录）。</summary>
@@ -61,7 +52,7 @@ public sealed class RepoRootLocator
         }
 
         throw new RepoRootNotFoundException(
-            $"找不到仓库根：从 \"{start}\" 向上都没有同时含 pubspec.yaml、bin\\alias_agent_core.dart " +
+            $"找不到仓库根：从 \"{start}\" 向上都没有同时含 rust/core-host/Cargo.toml、web/package.json " +
             $"的目录。用 --repo-root 指定仓库根。已检查：{string.Join(" → ", searched)}",
             start,
             searched);

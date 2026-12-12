@@ -14,7 +14,7 @@ $root = (New-Item -Path (Join-Path $parent $leaf) -ItemType Directory).FullName
 $copy = Join-Path $root 'release-manifest.json'
 $results = [Collections.Generic.List[object]]::new()
 function Confirm-InventoryFailure([string]$Scenario,[string]$Expected) {
-    try { & $check -ProgramRoot $root -NativeRust | Out-Null }
+    try { & $check -ProgramRoot $root | Out-Null }
     catch {
         if ($_.Exception.Message -cne $Expected) { throw }
         $results.Add([ordered]@{case=$Scenario;error=$Expected})
@@ -24,9 +24,22 @@ function Confirm-InventoryFailure([string]$Scenario,[string]$Expected) {
 }
 try {
     # Copy only ordinary entries in the verified source tree.
-    & $check -ProgramRoot $source -NativeRust | Out-Null
+    & $check -ProgramRoot $source | Out-Null
     Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $root -Recurse -Force
-    foreach ($item in @('core/aliasagent-worker.exe','aliasagent.exe','native/sidecar.dll','web/dist/index.html')) {
+    foreach ($property in @('nativeRust', 'transport')) {
+        $sample = Get-Content -LiteralPath $original -Raw | ConvertFrom-Json
+        $sample.PSObject.Properties.Remove($property)
+        $sample | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $copy -Encoding utf8
+        $reason = if ($property -eq 'nativeRust') { 'Native release must declare nativeRust = true.' }
+            else { 'Expected release manifest entry transport = rust.' }
+        Confirm-InventoryFailure "missing $property" $reason
+    }
+    $sample = Get-Content -LiteralPath $original -Raw | ConvertFrom-Json
+    $sample | Add-Member -MemberType NoteProperty -Name runtime -Value 'retired'
+    $sample | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $copy -Encoding utf8
+    Confirm-InventoryFailure 'retired runtime' 'Unexpected legacy field in native manifest: runtime'
+    Copy-Item -LiteralPath $original -Destination $copy -Force
+    foreach ($item in @('core/aliasagent-core.exe','core/aliasagent-worker.exe','aliasagent.exe','native/sidecar.dll','web/dist/index.html')) {
         $file = Join-Path $root $item
         Remove-Item -LiteralPath $file -Force
         Confirm-InventoryFailure "missing $item" "Missing release file: $item"

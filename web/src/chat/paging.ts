@@ -3,7 +3,7 @@
 // message.query 的尾锚（anchor=tail）与反向游标（before=prevCursor）是本 change 对
 // 核心的 additive 扩展（web-core-shim MODIFIED delta）。UI 漏传 anchor 就会退回
 // "最旧页开场"，漏传 before 就会重复取同一页 —— 两种退化在界面上都不报错，只是
-// 内容不对，所以参数形状必须由测试钉住（核心侧另见 test/integration/web_core_rpc_test.dart）。
+// 内容不对，所以参数形状必须由测试钉住。
 import { mergeMessages, type RawMessage } from './model';
 
 export type RequestFn = <T = unknown>(

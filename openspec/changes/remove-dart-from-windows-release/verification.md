@@ -2,7 +2,9 @@
 
 2026-12-12，香港时间。17:05 接手，18:37 提交主体实现 `56186b5`，19:23:33 提交兼容修复与验收工具 `e2f6e5b`，提前结束开发。19:31 开发冻结，19:56:44 总截止。下列 JSON 中的时间戳带 Z 时为 UTC。
 
-**结论**　原生 Windows 候选能独立运行。继续保留显式 `-NativeRust`，未切换默认构建，未安装或发布。没有在无 SDK 的干净 Windows 主机验收。不同版本按实际参与的断言记账，不能把下列结果相加当作 RC5 全量复测。
+**当前结论**　阶段五已切换原生默认构建并退役仓库内的 Dart 与 Flutter。RC6 已完成本机验证，详见[退役及验收记录](retirement.md)。未覆盖正式安装，净机与生产隧道验收独立保留。
+
+**RC5 当时结论**　原生 Windows 候选能独立运行。继续保留显式 `-NativeRust`，未切换默认构建，未安装或发布。没有在无 SDK 的干净 Windows 主机验收。不同版本按实际参与的断言记账，不能把下列结果相加当作 RC5 全量复测。
 
 ## 1. 制品和兼容合同
 
@@ -34,7 +36,7 @@
 2. [桌面群正文](evidence/desktop-paired.png)用群 `3b3ab592-4f97-40e3-b7ec-3a2cd57ad3c1` 的发送 `2abc91a5-d877-46e8-b4eb-a92868e25dc5` 核对。同包桌面窗口 6304。[桌面来源](evidence/desktopPair.json)
 3. [手机重连列表](evidence/android-resumed.png)显示「重连核对 4349cbb8」。继续使用原设备和原群，追加下一轮，投影视角恢复。原会话 `4349cbb8-c2d9-4e98-8fd3-bfd33abb2a47` 的改名可见。[配对及命令行记录](evidence/paired.json)
 
-手机截图只证明会话列表和改名同步。workspace.show 只针对桌面，CLI 无法导航到手机正文和工具卡，这两项仍待验。没有将模拟器结果记为实体手机或真实 cpolar 续期。[全组图片哈希](evidence/screenshots.json)
+这一轮只证明会话列表和改名同步。[该轮图片哈希](evidence/screenshots.json)。后续 RC5 正文证据见下文。
 
 ## 4. 长时与监督
 
@@ -42,6 +44,23 @@
 - 原发送回执保留首次失败，显式重试后任务状态为 completed，原版 send_receipt.dart 也只结算 accepted 回执。首次合并测试中 edit_file 因没有先读取被拒，整体 passed 为 false。只补测编辑部分，读文件后替换 24,000 处，握手 5 ms、业务响应 2 ms，输出哈希和恢复通过。[编辑结果](evidence/desktop-edit.png) · [两次独立记录](evidence/long.json)
 - rc.4 自检连续两次关停退出 0。端口冲突在绑定前退出，数据锁冲突在就绪前退出，没有改写占位文件或创建数据库。初始探针误把 conhost 算为业务进程，改按同包映像路径确认后只补原生部分。受控假死时宿主握手仍通，连续三次业务 ping 失败，心跳滞后 3,765 ms。取证后 worker 从 16096 更换为 77032。首次观察过早发起清理，补验等待壳明确记录恢复成功。[故障与关停 dump 摘要](evidence/supervision.json) · [恢复后的空窗口](evidence/desktop-recovered.png)。二进制 dump 保留在本机，不入库。
 
-## 5. 尚未切换的原因
+## 5. RC5 双端正文与浏览器补验
 
-未取得无 SDK 净机、生产 cpolar 原设备跨真实版本续期、手机正文和工具卡、浏览器已建立会话截图的证据。阶段一独有的发布壳自检超时仍未实触发，见[阶段一补记](../ship-rust-transport-in-windows-shell/phase1-handoff.md)。本机证据不替代这些项目。
+12 月 12 日 20:11–20:21，沿用第 3 节隔离根和原设备。手机是 Android 1.0.0 真 APK（AVD 5558，PID 1826）。电脑侧使用 RC5 同包宿主、Web 和 CLI，业务进程为单独编译的 mobile-fixture 测试构建，私有 TLS 的 WS 升级为 101。按本轮授权，仅用 ADB 在前台 APK 内导航、展开和滚动，操作前核对窗口和 PID，截图用 screencap。模拟器及延迟退出的辅助进程全部退出后，用原始 RC5 桌面壳 29892 和同包业务进程读回。没有直写数据库、注入网页脚本或连接公网。
+
+| 操作与判据 | 证据 |
+| --- | --- |
+| 旧单聊 f5f3f794，发送 d0fea057，序号 670。CLI 的 send.status 和 message.query 读回已完成、工具和图片。界面可见图片、工具前后的文字及真实读文件结果。 | [桌面](evidence/android-readback/desktop-single.png) · [手机折叠](evidence/android-readback/single.png) · [展开工具](evidence/android-readback/single-image.png) |
+| 旧群 44ebb335 与 3b3ab592 的任务完成。读回群设置与成员。已重启的旧会话没有实时快照，未当成上下文恢复通过。 | [群信息](evidence/android-readback/group-panel.png) · [群正文](evidence/android-readback/group.png) · [群主](evidence/android-readback/owner.png) · [成员](evidence/android-readback/member.png) |
+| CLI 新建群 2e88f155-0614-4497-b53d-2800e6950bbd，指定协调员为群主，点名核对员。发送 8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3，序号 679。受控网关要求执行真实 browser_navigate，拿到网页编号 AA-5027 后交付。两个界面和 CLI 结果一致。 | [桌面](evidence/android-readback/desktop-group.png) · [手机](evidence/android-readback/browser-group.png) · [成员身份](evidence/android-readback/browser-members.png) |
+| 公开工具摘要只展示成员、工具和状态。成员视图可展开 URL、页面结果。对已有浏览器会话调用 browser.screenshot，得到 1280 × 720、22,111 字节 JPEG。 | [公开摘要](evidence/android-readback/group-tools.png) · [成员概览](evidence/android-readback/browser-member.png) · [私有结果](evidence/android-readback/browser-result.png) · [页面截图](evidence/android-readback/browser.jpg) |
+
+[请求与图像校验](evidence/android-readback/browser-proof.json) · [原设备操作记录](evidence/android-readback/readback.jsonl) · [制品、PID、截图哈希](evidence/android-readback/facts.json)。操作记录还含中间导航帧的哈希，仓库只保留上表原图。此处验证产品工具执行和会话读回，模型由本地网关夹具控制。
+
+## 6. “核心已退出”误报与发布状态
+
+20:21、20:43、20:47 的三次错误页对应桌面验收收尾。脚本直接调用 core.shutdown，核心退出 0 时窗口还在 WindowShown，壳的退出标记未置位，触发 CoreUnexpectedExit。修改后的桌面验收脚本通过仅显式 dev/test 支持的 --exit-stdin 向本次启动的壳发送 exit 加壳 PID。壳走托盘退出流程，未修改正常用户的崩溃判断。旧制品不识别此开关，使用这些脚本前需构建新壳。
+
+20:55 仅在 RC5 隔离副本替换桌面 DLL 并更新其清单哈希。按原群、发送和数据根重新核对收尾。窗口 25012 先进入 Stopping，核心 19052 与壳退出 0，Job 为空，端口 55240 已释放，未出现错误页或强杀。选项、心跳恢复和崩溃订阅测试 5/5 通过。[退出前窗口](evidence/android-readback/desktop-exit.png) · [前后日志](evidence/android-readback/exit-check.json)
+
+截至 RC5 默认构建未切换。无 SDK 净机、生产 cpolar 原设备跨真实版本续期仍待验。隔离续期、自检超时和旧 Dart 大编辑失败分开见[阶段一补记](../ship-rust-transport-in-windows-shell/phase1-handoff.md)。

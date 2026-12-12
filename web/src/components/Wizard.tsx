@@ -1,6 +1,6 @@
 // 首启向导（change `web-management-ui` 任务 3.5 / design D11）。
 //
-// 流程（与 Flutter setup_dialog 的口径一致，但改在 web 上做）：
+// 流程：
 //   ① 填 provider 三要素 → ② `provider.probeFetch`（**只探测不写盘**）
 //   → ③ 选 catalog **首项**模型（不硬编码任何模型名）→ ④ 建 general（模态可选 image）
 //   → ⑤ Start：`config.save`（带探测到的目录）+ `template.save` + 组合根同步（核心做）。

@@ -140,11 +140,7 @@ async fn invoke(
     name: &str,
     request: Value,
 ) -> RpcResult {
-    let library = core
-        .program
-        .join("native")
-        .join("sidecar.dll")
-        .canonicalize()?;
+    let library = core.sidecar.canonicalize()?;
     let workspace = workspace.to_owned();
     let name = name.to_owned();
     tokio::task::spawn_blocking(move || {

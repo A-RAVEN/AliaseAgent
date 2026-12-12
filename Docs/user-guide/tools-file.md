@@ -90,7 +90,7 @@ File has 2050 lines, showing 1-2000. To continue reading, call read_file with {"
 
 | 参数 | 含义 |
 |---|---|
-| `pattern` | 文件名样式，例如 `lib/**/*.dart`；支持 `*`、`**`、`?` 和 `!` 取反 |
+| `pattern` | 文件名样式，例如 `rust/**/*.rs`；支持 `*`、`**`、`?` 和 `!` 取反 |
 | `max_results` | 最多返回多少条，默认 200 |
 
 返回的是相对路径，一行一个。结果被截断时会多一行 `... (truncated, showing X of Y)`。默认会跳过被 git 忽略的文件。
@@ -100,7 +100,7 @@ File has 2050 lines, showing 1-2000. To continue reading, call read_file with {"
 | 参数 | 含义 |
 |---|---|
 | `pattern` | 正则表达式 |
-| `glob` | 只看哪些文件（可选），例如 `lib/**/*.dart` |
+| `glob` | 只看哪些文件（可选），例如 `rust/**/*.rs` |
 | `ignore_case` | 忽略大小写，默认否 |
 | `max_results` | 最多返回多少条，默认 100 |
 

@@ -23,15 +23,15 @@ const manifestFile = path.join(release, 'release-manifest.json');
 const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
 assert.equal(manifest.transport, 'rust');
 const hostExe = path.join(release, manifest.host);
-const vm = path.join(release, manifest.nativeRust ? manifest.worker : manifest.runtime);
-const kernel = manifest.nativeRust ? vm : path.join(release, manifest.core);
+assert.equal(manifest.nativeRust, true);
+const workerFile = path.join(release, manifest.worker);
 const cli = path.join(release, manifest.cli);
 const web = path.join(release, manifest.webRoot);
-for (const file of [hostExe, vm, kernel, cli, codex, path.join(web, 'index.html')]) fs.accessSync(file);
+for (const file of [hostExe, workerFile, cli, codex, path.join(web, 'index.html')]) fs.accessSync(file);
 const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const binaries = { manifestSha256: hash(manifestFile), hostSha256: hash(hostExe),
-  workerSha256: hash(kernel), codexSha256: hash(codex), cliSha256: hash(cli) };
-for (const name of [manifest.host, ...(manifest.nativeRust ? [manifest.worker] : [manifest.runtime,manifest.core]), manifest.cli]) {
+  workerSha256: hash(workerFile), codexSha256: hash(codex), cliSha256: hash(cli) };
+for (const name of [manifest.host, manifest.worker, manifest.cli]) {
   assert.equal(hash(path.join(release, name)),
     manifest.files.find(file => file.path === name)?.sha256.toLowerCase());
 }
@@ -340,7 +340,7 @@ async function start() {
   // Packaged daily hosts require a nonzero explicit port; bind ownership is verified below.
   const port = await availableLoopbackPort();
   const name = 'host-' + ++launchNo;
-  const child = spawn(hostExe, ['--worker', vm, ...(manifest.nativeRust ? ['--worker-arg=--native-worker'] : ['--worker-arg=--no-dds', '--worker-arg=' + kernel]),
+  const child = spawn(hostExe, ['--worker', workerFile, '--worker-arg=--native-worker',
     '--profile', 'daily', '--port', String(port), '--config', config, '--lock', path.join(data, 'core.lock'),
     '--web-root', web], {
     env: { ...baseEnv, ALIASAGENT_PROFILE: 'daily', ALIASAGENT_DATA_ROOT: data,
@@ -375,7 +375,7 @@ async function start() {
   try {
     while (!observedPort && !exited() && !logDetails.spawnError && Date.now() < startDeadline) await delay(150);
     assert(observedPort === port && !exited(), `Isolated released host not ready (${name})`);
-    const worker = await ownedChild(child.pid, vm);
+    const worker = await ownedChild(child.pid, workerFile);
     assert(worker, 'Candidate did not launch its packaged business worker');
     children.set(worker.ProcessId, worker);
     const identity = await productCli(port, 'core.ping');
@@ -387,7 +387,7 @@ async function start() {
     writeDetails();
   } catch (error) {
     if (child.pid && children.size === 0) {
-      const worker = await ownedChild(child.pid, vm).catch(() => null);
+      const worker = await ownedChild(child.pid, workerFile).catch(() => null);
       if (worker) children.set(worker.ProcessId, worker);
     }
     if (child.pid && !exited()) { captureBeforeKill(child.pid, 'startup'); child.kill(); }

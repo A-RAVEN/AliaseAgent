@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import puppeteer from 'puppeteer-core';
-import { findEdge, readText, Rpc, waitFor, writeTempConfig } from './real_core.mjs';
+import { sourcePort, readText, Rpc, waitFor, writeTempConfig } from './real_core.mjs';
 
 if (!process.argv[2]) throw new Error('usage: node web/e2e/windows_release.mjs <release-directory>');
 const source = path.resolve(process.argv[2]);
@@ -90,9 +89,7 @@ const provider = http.createServer(async (request, response) => {
 });
 
 let child;
-let devChild;
 let rpc;
-let browser;
 const logs = [];
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jPuoAAAAASUVORK5CYII=';
 const shellSelfTest = (directory) => {
@@ -173,46 +170,48 @@ try {
   config.agent_types.general.tools = tools.map(([name]) => name);
   fs.writeFileSync(configPath, JSON.stringify(config));
 
-  const start = async (pass) => {
+  const start = async (pass, profile = 'daily', root = data) => {
+    const port = await sourcePort();
+    const launchId = randomUUID();
     const logPath = path.join(temp, `core-${pass}.log`);
     logs.push(logPath);
     const out = fs.openSync(logPath, 'w');
-    const exe = path.join(program, manifest.runtime);
+    assert.equal(manifest.nativeRust, true);
+    const exe = path.join(program, manifest.host);
     const env = {
       ...isolatedEnv,
-      ALIASAGENT_PROFILE: 'daily', ALIASAGENT_DATA_ROOT: data, ALIASAGENT_PROGRAM_ROOT: program,
+      ALIASAGENT_PROFILE: profile, ALIASAGENT_DATA_ROOT: root, ALIASAGENT_LAUNCH_ID: launchId, ALIASAGENT_PROGRAM_ROOT: program,
     };
     try {
-      child = spawn(exe, ['--enable-vm-service=0', '--no-dds', path.join(program, manifest.core),
-        '--port', '0', '--web-root', path.join(program, manifest.webRoot)], {
+      child = spawn(exe, ['--worker', path.join(program, manifest.worker), '--worker-arg=--native-worker',
+        '--profile', profile, '--config', path.join(root, 'config.json'), '--lock', path.join(root, 'core.lock'),
+        '--port', String(port), '--web-root', path.join(program, manifest.webRoot)], {
         cwd, env, stdio: ['ignore', out, out], windowsHide: true,
       });
     } finally {
       fs.closeSync(out);
     }
-    let matches;
+    const url = 'http://127.0.0.1:' + port;
     await waitFor(() => {
-      if (child.exitCode !== null) throw new Error(`Portable core exit ${child.exitCode}`);
-      const output = readText(logPath);
-      matches = [output.match(/URL:\s+(http:\/\/127\.0\.0\.1:\d+)/),
-        output.match(/(?:listening on|available at) (http:\/\/127\.0\.0\.1:\d+\/\S+)/)];
-      return matches.every(Boolean);
-    }, 'portable core and VM service');
-    const [, url] = matches[0];
-    const [, vm] = matches[1];
-    rpc = await Rpc.connect(`${url.replace(/^http/, 'ws')}/ws`);
-    await rpc.request('core.ping');
+      if (child.exitCode !== null) throw new Error('Portable core exited ' + child.exitCode);
+      return readText(logPath).includes(url);
+    }, 'portable native core');
+    rpc = await Rpc.connect(url.replace(/^http/, 'ws') + '/ws');
+    const ping = await rpc.request('core.ping');
+    assert.equal(ping.launchId, launchId);
+    assert.equal(ping.profile, profile);
+    assert.notEqual(ping.pid, child.pid);
     const html = await (await fetch(url)).text();
-    assert.match(html, /<div id="root">/);
-    const vmInfo = (await (await fetch(new URL('getVM', vm))).json()).result;
-    const isolate = vmInfo.isolates.find(({ name }) => name === 'main');
-    assert.ok(isolate);
-    const stack = new URL('getStack', vm);
-    stack.searchParams.set('isolateId', isolate.id);
-    assert.equal((await (await fetch(stack)).json()).result.type, 'Stack');
+    assert.ok(html.includes('<div id="root">'));
+    return url;
+  };
+
+  // Sidecar is loaded lazily by the first native tool call, not by core.ping.
+  const verifyToolModules = async () => {
+    const ping = await rpc.request('core.ping');
     const modules = runPowerShell(`
       [Console]::OutputEncoding = [Text.Encoding]::UTF8
-      (Get-Process -Id ${child.pid}).Modules | ForEach-Object FileName
+      (Get-Process -Id ${ping.pid}).Modules | ForEach-Object FileName
     `);
     const loaded = modules.split(/\r?\n/);
     for (const dll of ['sidecar.dll', 'libcurl.dll', 'zlib1.dll']) {
@@ -220,11 +219,9 @@ try {
       assert.ok(loaded.some((module) => module.toLowerCase() === name.toLowerCase()),
         `Missing module from ${name}`);
     }
-    assert.ok(loaded.some((module) => module.toLowerCase() ===
-      path.join(system, 'System32/winsqlite3.dll').toLowerCase()));
-    console.log(JSON.stringify({ pass, coreExecutable: exe, cwd, webRoot: path.join(program, manifest.webRoot),
+    assert(loaded.some(file => file.toLowerCase() === path.join(program, manifest.worker).toLowerCase()));
+    console.log(JSON.stringify({ coreExecutable: path.join(program, manifest.host), cwd, webRoot: path.join(program, manifest.webRoot),
       modules: loaded.filter((file) => /winsqlite3|sidecar|libcurl|zlib1|vcruntime|msvcp140/i.test(file)) }));
-    return url;
   };
 
   const stop = async () => {
@@ -240,60 +237,29 @@ try {
   const dailyPort = new URL(url).port;
   assert.equal(cli(['--port', dailyPort, 'call', 'core.ping', '--empty']).profile, 'daily');
   assert.ok(cli(['--port', dailyPort, 'call', 'template.list', '--empty']).templates.length);
-  const devLog = path.join(temp, 'dev-core.log');
-  const devData = path.join(home, '.aliasagent-dev');
-  fs.mkdirSync(devData, {recursive: true});
-  fs.copyFileSync(configPath, path.join(devData, 'config.json'));
-  const devOut = fs.openSync(devLog, 'w');
-  try {
-    devChild = spawn(path.join(program, manifest.runtime), [path.join(program, manifest.core),
-      '--profile', 'dev', '--port', '0', '--web-root', path.join(program, manifest.webRoot)],
-    { cwd, env: {...isolatedEnv, ALIASAGENT_PROGRAM_ROOT: program}, stdio: ['ignore', devOut, devOut], windowsHide: true });
-  } finally { fs.closeSync(devOut); }
-  let devPort;
-  await waitFor(() => {
-    if (devChild.exitCode !== null) throw new Error(readText(devLog));
-    devPort = readText(devLog).match(/URL:\s+http:\/\/127\.0\.0\.1:(\d+)/)?.[1];
-    return devPort;
-  }, 'parallel dev core');
-  assert.equal(cli(['--profile', 'dev', '--port', devPort, 'call', 'core.ping', '--empty']).profile, 'dev');
-  cli(['--port', devPort, 'call', 'session.create'], {title: 'wrong-profile-marker'}, 3);
-  const afterMismatch = cli(['--profile', 'dev', '--port', devPort, 'call', 'session.list', '--empty']);
+  cli(['--profile', 'dev', '--port', dailyPort, 'call', 'session.create'], {title: 'wrong-profile-marker'}, 3);
+  const afterMismatch = cli(['--port', dailyPort, 'call', 'session.list', '--empty']);
   assert.ok(!JSON.stringify(afterMismatch).includes('wrong-profile-marker'));
-  cli(['--profile', 'dev', '--port', devPort, 'call', 'core.shutdown', '--empty']);
-  await waitFor(() => devChild.exitCode !== null, 'clean dev core exit');
-  assert.equal(devChild.exitCode, 0);
-  devChild = undefined;
   const uploaded = await rpc.request('attachment.upload', { filename: 'pixel.png', base64: png });
   assert.ok(uploaded.path.startsWith(path.join(data, 'attachments') + path.sep));
   assert.equal((await rpc.request('attachment.read', { path: uploaded.path })).base64, png);
   const { session } = await rpc.request('session.create', { title: 'Portable release smoke', workspace });
   const sessionId = session.id;
-  // Edge drives the turn over its own connection. Open a separate fresh
-  // connection to inspect durable state after the browser finishes.
-  rpc.close();
-  rpc = undefined;
-  browser = await puppeteer.launch({
-    executablePath: findEdge(), headless: true, userDataDir: path.join(temp, 'edge'),
-    args: ['--no-first-run', '--no-default-browser-check', '--disable-background-networking'],
-  });
-  const page = await browser.newPage();
-  await page.goto(url);
-  await page.waitForFunction(() => document.querySelector('[data-testid="connection-status"]')
-    ?.textContent.includes('\u5DF2\u8FDE\u63A5'));
-  await page.waitForSelector('[data-testid="composer"]:not([disabled])');
-  await page.click('[data-testid="composer"]');
-  await page.keyboard.type('Portable release smoke prompt');
-  await page.keyboard.press('Enter');
-  await page.waitForFunction((expected) =>
-    document.body.innerText.includes(expected) &&
-    document.querySelector('[data-streaming]')?.getAttribute('data-streaming') === 'false',
-    { timeout: 90000 }, reply);
+  // Keep the event loop free so the local gateway can answer while the CLI waits.
+  const send = spawn(path.join(program, manifest.cli), ['--port', dailyPort, 'call', 'agent.send'],
+    { cwd, env: isolatedEnv, windowsHide: true, timeout: 90000 });
+  let response = '';
+  send.stdout.on('data', chunk => { response += chunk; });
+  send.stderr.pipe(process.stderr, { end: false });
+  const closed = once(send, 'close');
+  send.stdin.end(JSON.stringify({ sessionId, text: 'Portable release smoke prompt', clientSendId: randomUUID() }));
+  assert.equal((await closed)[0], 0);
   if (providerError) throw providerError;
-  rpc = await Rpc.connect(`${url.replace(/^http/, 'ws')}/ws`);
+  assert.equal(JSON.parse(response).status, 'completed');
   const latest = await rpc.request('message.query', { sessionId, pageSize: 40 });
   assert.ok(latest.messages.some((message) => message.content === reply), JSON.stringify(latest));
   assert.equal(observedTools.length, tools.length);
+  await verifyToolModules();
   console.log(JSON.stringify({ requestedFileTools: tools, toolResults: observedTools,
     file: path.join(workspace, filename), content: readText(path.join(workspace, filename)) }));
   assert.equal(readText(path.join(workspace, filename)), marker);
@@ -301,8 +267,13 @@ try {
   assert.match(JSON.stringify(observedTools[2].content), new RegExp(marker));
 
   await stop();
-  await browser.close();
-  browser = undefined;
+  const devData = path.join(home, '.aliasagent-dev');
+  fs.mkdirSync(devData, {recursive: true});
+  fs.copyFileSync(configPath, path.join(devData, 'config.json'));
+  const devPort = new URL(await start('dev', 'dev', devData)).port;
+  assert.equal(cli(['--profile', 'dev', '--port', devPort, 'call', 'core.ping', '--empty']).profile, 'dev');
+  assert.deepEqual((await rpc.request('session.list')).sessions, []);
+  await stop();
   await start(2);
   const history = await rpc.request('message.query', { sessionId, pageSize: 40 });
   assert.ok(history.messages.some((message) => message.content === reply));
@@ -335,7 +306,7 @@ try {
   } finally { fs.truncateSync(pageFile, pageLength); }
   rejectWithFileChange(aclPath, 'native/sidecar.dll');
   rejectWithFileChange(aclPath, 'web/dist/index.html');
-  rejectWithFileChange(aclPath, manifest.core, (bytes) => Buffer.concat([bytes, Buffer.from('mixed version')]));
+  rejectWithFileChange(aclPath, manifest.worker, (bytes) => Buffer.concat([bytes, Buffer.from('mixed version')]));
   rejectWithFileChange(aclPath, 'release-manifest.json', (bytes) => {
     const invalid = JSON.parse(bytes);
     invalid.files[0].path = '../escape';
@@ -344,28 +315,21 @@ try {
   rejectWithFileChange(aclPath, 'release-manifest.json');
   const inventorySha256 = createHash('sha256').update(JSON.stringify(before)).digest('hex');
   console.log(JSON.stringify({ programFiles: before.length, fileInventoryUnchanged: true, inventorySha256,
-    stackCaptured: true, sqliteRestart: true, browserChat: true, attachment: true, fileTools: true,
+    nativeWorkerVerified: true, sqliteRestart: true, cliChat: true, attachment: true, fileTools: true,
     shellSelfTest: true, packagedCli: true, profileMismatchRejected: true,
     manifestRejections: 9, cliSha256, manifestSha256, ripgrep: path.join(program, 'tools/rg.exe') }));
 } catch (error) {
   console.error(`Local provider requests: ${providerRequestCount}, completed file tools: ${observedTools.length}`);
-  for (const logPath of logs) console.error(readText(logPath).replace(
-    /(Dart VM service is listening on http:\/\/127\.0\.0\.1:\d+\/)\S+/, '$1[redacted]'));
+  for (const logPath of logs) console.error(readText(logPath).slice(-1800));
   if (providerError) console.error(providerError);
   throw error;
 } finally {
-  if (devChild?.exitCode === null) {
-    const exited = once(devChild, 'exit');
-    devChild.kill();
-    await exited.catch(() => {});
-  }
   rpc?.close();
   if (child?.exitCode === null) {
     const exited = once(child, 'exit');
     child.kill();
     await exited.catch(() => {});
   }
-  await browser?.close();
   provider.close();
   if (fs.existsSync(program)) fs.renameSync(program, aclPath);
   if (fs.existsSync(aclPath)) setReadOnly(false);

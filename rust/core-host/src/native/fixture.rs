@@ -13,6 +13,9 @@ pub(crate) fn with_pipe(root: &Path) -> (Core, mpsc::Receiver<Vec<u8>>) {
     let core = Core {
         root: root.into(),
         program: root.into(),
+        health: super::health::Health::read(&Value::Null),
+        desktop: Default::default(),
+        sidecar: root.join("native/sidecar.dll"),
         profile: "test".into(),
         config,
         generation: new_id(),

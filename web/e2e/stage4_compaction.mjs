@@ -23,7 +23,7 @@ function artifact(key) {
   assert.equal(sha(fs.readFileSync(file)), release.files.find(f => f.path===release[key]).sha256.toLowerCase());
   return file;
 }
-const host = artifact('host'), vm = artifact('runtime'), kernel = artifact('core');
+const host = artifact('host'), worker = artifact('worker');
 const {call} = gatewayAcceptance(artifact('cli'), programRoot);
 const build = {manifestSha256:sha(manifest), version:release.version};
 const names = ['阿岚','小林'];
@@ -103,13 +103,12 @@ async function launch() {
   await new Promise(r=>probe.close(r));
   core=await startRealCore({tempPrefix:prefix,restartRoot:root,retainOnFailure:true,
     providerBaseUrl:'http://127.0.0.1:'+state.providerPort,
-    coreCommand:{executable:host,args:['--worker',vm,'--worker-arg=--no-dds','--worker-arg='+kernel],
+    coreCommand:{executable:host,args: ['--worker', worker, '--worker-arg=--native-worker'],
       programRoot,webRoot:path.join(programRoot,'web','dist'),port},
     prepareConfig(file) {
       const c=JSON.parse(fs.readFileSync(file));
       Object.assign(c.agent_types.general,{max_context_tokens:20000,
         compaction_threshold_percent:1,compaction_wait_threshold_percent:1});
-      c.core.health={vm_service:false};
       fs.writeFileSync(file,JSON.stringify(c));
     }});
   root=core.tempRoot;

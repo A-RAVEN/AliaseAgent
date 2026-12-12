@@ -9,8 +9,7 @@ namespace AliasAgent.Desktop.Tests;
 /// <summary>
 /// 任务 11.1–11.6：故障注入验证矩阵（「绝大多数崩溃都能立刻定位」的可执行证明）。
 ///
-/// 每一类一个用例（失败可归因到类），11.6 再**自己重跑**五类做汇总断言 ——
-/// 不依赖其它用例的执行顺序，所以「任一类缺席即红」是真断言，不是摆设。
+/// 独立用例按类留下证据，避免因汇总重复诱发故障。
 ///
 /// 诚实边界（照 design D1）：A–F 覆盖本机可枚举的失效类；整机断电 / 蓝屏 / OS 杀进程
 /// 不在应用内方案的覆盖范围（用户文档写明）。F 的「真杀 renderer」属 UI 层人工核，
@@ -63,8 +62,8 @@ public class FiMatrixTests
                 $"双信号没有在有界窗口内判定假死（{evidence.DiscoveryMs}ms）：{evidence.Attribution}");
             Assert.Contains("incident.json 类别=假死", evidence.Attribution, StringComparison.Ordinal);
             Assert.Contains("有栈或 dump=True", evidence.Attribution, StringComparison.Ordinal);
-            // 证据必须抓的是核心 VM 进程（心跳自述 pid），不是 cmd.exe 包装进程。
-            Assert.Contains("来源 core.vmuri", evidence.Attribution, StringComparison.Ordinal);
+            // 证据必须抓的是原生 worker（与心跳自述 PID 对照）。
+            Assert.Contains("来源 native-worker-job", evidence.Attribution, StringComparison.Ordinal);
             var heartbeatPid = Regex.Match(evidence.Attribution, @"心跳自述 pid=(\d+)");
             Assert.True(heartbeatPid.Success, evidence.Attribution);
             Assert.Contains($"证据 pid={heartbeatPid.Groups[1].Value}", evidence.Attribution,
@@ -135,68 +134,14 @@ public class FiMatrixTests
         Assert.True(evidence.Complete);
     }
 
-    /// <summary>
-    /// 矩阵汇总：五类各自「发现时间有界 + 归因正确 + 恢复发生」，任一类缺席即红。
-    ///
-    /// 本用例**自己**跑五类（B1/D 会起真核心）—— 汇总断言不许依赖别的用例先跑过。
-    /// 代价是它最慢（真核心 e2e），换来的是「矩阵不会名存实亡」。
-    /// </summary>
-    [Fact]
-    public async Task FiMatrix_AllFiveClassesComplete()
-    {
-        var results = new List<FiEvidence>();
-        var watch = Stopwatch.StartNew();
-        foreach (var (tag, runner) in new (string, Func<string, Task<FiEvidence>>)[]
-                 {
-                     ("matrix-a", root => FiMatrixRunner.RunAAsync(root, Log)),
-                     ("matrix-b1", root => FiMatrixRunner.RunB1Async(root, Log)),
-                     ("matrix-b2", root => FiMatrixRunner.RunB2Async(root, Log)),
-                     ("matrix-d", root => FiMatrixRunner.RunDAsync(root, Log)),
-                 })
-        {
-            var root = NewRoot(tag);
-            try
-            {
-                results.Add(await runner(root));
-            }
-            finally
-            {
-                TryDelete(root);
-            }
-        }
-
-        results.Add(FiMatrixRunner.RunF(Log));
-        watch.Stop();
-
-        _output.WriteLine($"[11.6] 矩阵汇总（{watch.Elapsed.TotalSeconds:F1}s）：");
-        foreach (var evidence in results)
-        {
-            _output.WriteLine($"[11.6]   {evidence}");
-        }
-
-        var missing = results.Where(r => !r.Complete).Select(r => r.FailureClass).ToArray();
-        _output.WriteLine($"[11.6] 不完整的类：{(missing.Length == 0 ? "无" : string.Join(",", missing))}");
-        _output.WriteLine(
-            $"[11.6] A/B1/B2/D/F 的证据齐全={results.Select(r => r.FailureClass).OrderBy(x => x).SequenceEqual(new[] { "A", "B1", "B2", "D", "F" })}");
-
-        Assert.Empty(missing);
-        Assert.Equal(5, results.Count);
-        Assert.Equal(new[] { "A", "B1", "B2", "D", "F" },
-            results.Select(r => r.FailureClass).OrderBy(x => x, StringComparer.Ordinal).ToArray());
-        foreach (var evidence in results)
-        {
-            Assert.True(evidence.DiscoveredWithinBound, $"FI-{evidence.FailureClass} 发现时间不有界");
-            Assert.False(string.IsNullOrWhiteSpace(evidence.Attribution), $"FI-{evidence.FailureClass} 没有归因");
-        }
-    }
-
     private void TryDelete(string root)
     {
         // 留证开关：`ALIASAGENT_FI_KEEP=1` 时不删临时根目录，事件包实物留给报告/复核用
         // （任务 13.3 要求「事件包实物留存路径写进报告」）。
-        if (Environment.GetEnvironmentVariable("ALIASAGENT_FI_KEEP") == "1")
+        if (Environment.GetEnvironmentVariable("ALIASAGENT_FI_KEEP") == "1" ||
+            Directory.EnumerateFiles(root, "*.dmp", SearchOption.AllDirectories).Any())
         {
-            _output.WriteLine($"[FI] 留证：保留 {root}（ALIASAGENT_FI_KEEP=1）");
+            _output.WriteLine($"[FI] 留证：保留 {root}");
             return;
         }
 

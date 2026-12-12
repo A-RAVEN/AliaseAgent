@@ -80,7 +80,7 @@ public class ShellPathsDocGuardTests
         Assert.Equal(
             new[] { "logs/incidents/", "logs/desktop-shell.log", "logs/sidecar.log", "crashes/" },
             ShellPaths.EvidenceRelativePaths.ToArray());
-        Assert.Equal(new[] { "core.heartbeat", "core.vmuri" }, ShellPaths.SignalRelativePaths.ToArray());
+        Assert.Equal(new[] { "core.heartbeat" }, ShellPaths.SignalRelativePaths.ToArray());
 
         // 每个证据位置都必须真的落在配置目录下（不是散落的第二份路径）。
         foreach (var (token, path) in new[]
@@ -90,7 +90,6 @@ public class ShellPathsDocGuardTests
                      ("logs/sidecar.log", ShellPaths.SidecarLogPath),
                      ("crashes/", ShellPaths.CrashDumpDir),
                      ("core.heartbeat", ShellPaths.CoreHeartbeatPath),
-                     ("core.vmuri", ShellPaths.CoreVmUriPath),
                  })
         {
             _output.WriteLine($"[12.0] {token} ⇒ {path}");
@@ -161,17 +160,17 @@ public class ShellPathsDocGuardTests
     [Fact]
     public void IncidentDirectoryAndJsonNamesMatchTheDocumentedShape()
     {
-        // incident.json / snapshot.txt / stacks.txt / core.dmp 是用户文档承诺的文件名；
+        // incident.json / snapshot.txt / core.dmp 是用户文档承诺的文件名；
         // 从实现里直接读出它们（不是手抄）。
         var source = ReadRepoFile("shell/AliasAgent.Desktop/IncidentRecorder.cs");
-        foreach (var anchor in new[] { "incident.json", "snapshot.txt", "stacks.txt", "core.dmp" })
+        foreach (var anchor in new[] { "incident.json", "snapshot.txt", "core.dmp" })
         {
             _output.WriteLine($"[12.0] 实现里出现 {anchor}: {source.Contains(anchor, StringComparison.Ordinal)}");
             Assert.Contains(anchor, source, StringComparison.Ordinal);
         }
 
         var troubleshooting = ReadRepoFile("Docs/user-guide/troubleshooting.md");
-        foreach (var anchor in new[] { "incident.json", "snapshot.txt", "stacks.txt", "core.dmp" })
+        foreach (var anchor in new[] { "incident.json", "snapshot.txt", "core.dmp" })
         {
             Assert.Contains(anchor, troubleshooting, StringComparison.Ordinal);
         }

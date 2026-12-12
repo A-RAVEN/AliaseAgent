@@ -72,8 +72,7 @@ function call(method, params) {
 try {
   core = await startRealCore({tempPrefix: 'aliasagent-stage2-live-', restartRoot: previous?.isolatedRoot, retainOnFailure: true,
     providerBaseUrl: magpie, coreCommand: {executable: path.join(programRoot, manifest.host),
-      args: ['--worker', path.join(programRoot, manifest.runtime), '--worker-arg=--no-dds',
-        '--worker-arg=' + path.join(programRoot, manifest.core)],
+      args: ['--worker', path.join(programRoot, manifest.worker), '--worker-arg=--native-worker'],
       port, programRoot, webRoot: path.join(programRoot, manifest.webRoot)}});
   const workspace = path.join(core.configDir, 'workspace');
   fs.mkdirSync(workspace, {recursive: true});

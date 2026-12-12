@@ -1,5 +1,9 @@
 @echo off
 setlocal
-set "aliasagent_repo=%~dp0.."
-dart --packages="%aliasagent_repo%\.dart_tool\package_config.json" "%aliasagent_repo%\bin\alias_agent.dart" %*
+set "cli=%~dp0..\rust\core-host\target\debug\aliasagent.exe"
+if not exist "%cli%" (
+  echo Missing Rust CLI. Run scripts\start_development.ps1 -BuildOnly first. 1>&2
+  exit /b 2
+)
+"%cli%" %*
 exit /b %errorlevel%

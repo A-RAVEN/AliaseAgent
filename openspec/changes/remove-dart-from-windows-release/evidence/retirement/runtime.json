@@ -1,0 +1,1148 @@
+{
+  "capturedUtc": "2026-12-12T14:04:36.6084812Z",
+  "programRoot": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64",
+  "shellPid": 80088,
+  "manifestSha256": "EF7B1E5617DF1B55316B70D5F079CC70A1AA37BD06515B90874E04ECFBE4DA98",
+  "processes": [
+    {
+      "role": "shell",
+      "pid": 80088,
+      "parentPid": 90024,
+      "createdUtc": "2026-12-12T14:04:30.4547450Z",
+      "executable": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\AliasAgent.Desktop.exe",
+      "sha256": "CB73CE0E623B9B9A00A21144896B51217B7DC150B360AE7E64541D2D0F62FBF8",
+      "modules": [
+        {
+          "name": "AliasAgent.Desktop.exe",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\AliasAgent.Desktop.exe",
+          "origin": "release",
+          "sha256": "CB73CE0E623B9B9A00A21144896B51217B7DC150B360AE7E64541D2D0F62FBF8"
+        },
+        {
+          "name": "ntdll.dll",
+          "path": "C:\\Windows\\SYSTEM32\\ntdll.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "KERNEL32.DLL",
+          "path": "C:\\Windows\\System32\\KERNEL32.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "KERNELBASE.dll",
+          "path": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "apphelp.dll",
+          "path": "C:\\Windows\\SYSTEM32\\apphelp.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "SHELL32.dll",
+          "path": "C:\\Windows\\System32\\SHELL32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "msvcp_win.dll",
+          "path": "C:\\Windows\\System32\\msvcp_win.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "ucrtbase.dll",
+          "path": "C:\\Windows\\System32\\ucrtbase.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "USER32.dll",
+          "path": "C:\\Windows\\System32\\USER32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "win32u.dll",
+          "path": "C:\\Windows\\System32\\win32u.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "GDI32.dll",
+          "path": "C:\\Windows\\System32\\GDI32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "gdi32full.dll",
+          "path": "C:\\Windows\\System32\\gdi32full.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "ADVAPI32.dll",
+          "path": "C:\\Windows\\System32\\ADVAPI32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "msvcrt.dll",
+          "path": "C:\\Windows\\System32\\msvcrt.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "sechost.dll",
+          "path": "C:\\Windows\\System32\\sechost.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "RPCRT4.dll",
+          "path": "C:\\Windows\\System32\\RPCRT4.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "IMM32.DLL",
+          "path": "C:\\Windows\\System32\\IMM32.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "hostfxr.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\hostfxr.dll",
+          "origin": "release",
+          "sha256": "2C14E9B4A540D98971B60CBAFFCDDE4F22328BD24BF75B68AA9E6BEE13C2CA25"
+        },
+        {
+          "name": "hostpolicy.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\hostpolicy.dll",
+          "origin": "release",
+          "sha256": "20405152B719CCB8D4E0361F3259DB8875D8D4F3C97D1FBEA4E1CA6CC6D21902"
+        },
+        {
+          "name": "coreclr.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\coreclr.dll",
+          "origin": "release",
+          "sha256": "A6988FC77326C245873986446DE4F15218DF929664750D333CB2D42486C071DA"
+        },
+        {
+          "name": "ole32.dll",
+          "path": "C:\\Windows\\System32\\ole32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "combase.dll",
+          "path": "C:\\Windows\\System32\\combase.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "OLEAUT32.dll",
+          "path": "C:\\Windows\\System32\\OLEAUT32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "bcryptPrimitives.dll",
+          "path": "C:\\Windows\\System32\\bcryptPrimitives.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "kernel.appcore.dll",
+          "path": "C:\\Windows\\SYSTEM32\\kernel.appcore.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "System.Private.CoreLib.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Private.CoreLib.dll",
+          "origin": "release",
+          "sha256": "983F5C8957437AA38FCD239606E60DC2A4A6F551605311591A72E5B285EAE957"
+        },
+        {
+          "name": "clrjit.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\clrjit.dll",
+          "origin": "release",
+          "sha256": "22231EC740134103C575C7869B060B4BA2250B4AB9B5F964B93E94298B53A1E1"
+        },
+        {
+          "name": "icu.dll",
+          "path": "C:\\Windows\\SYSTEM32\\icu.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "AliasAgent.Desktop.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\AliasAgent.Desktop.dll",
+          "origin": "release",
+          "sha256": "572C5092D71447DBF408CE4656EEE8E219B7427189F89CCBF346827EE4D70540"
+        },
+        {
+          "name": "System.Runtime.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Runtime.dll",
+          "origin": "release",
+          "sha256": "D610A5690AB8F3AB8329C06517694C51AEC0E31CD4D7E375584DDCFF7C844751"
+        },
+        {
+          "name": "uxtheme.dll",
+          "path": "C:\\Windows\\system32\\uxtheme.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "AudioDevProps2.dll",
+          "path": "C:\\ProgramData\\A-Volute\\A-Volute.Nahimic\\Modules\\Scheduled\\x64\\AudioDevProps2.dll",
+          "origin": "external",
+          "sha256": null
+        },
+        {
+          "name": "WS2_32.dll",
+          "path": "C:\\Windows\\System32\\WS2_32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "SHLWAPI.dll",
+          "path": "C:\\Windows\\System32\\SHLWAPI.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "System.Text.Encoding.Extensions.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Text.Encoding.Extensions.dll",
+          "origin": "release",
+          "sha256": "3FC0097CE6E2D9F30F180EC390213593B778C04668BB882F860157BA7F6E956D"
+        },
+        {
+          "name": "System.Console.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Console.dll",
+          "origin": "release",
+          "sha256": "E406F27A12FABB43798D5B32238AB1C34EE10739102C150EEE50BC646A51E042"
+        },
+        {
+          "name": "System.Windows.Forms.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Windows.Forms.dll",
+          "origin": "release",
+          "sha256": "E64A7D4CC4988DC78F8231C8B2A2A501D3464F70E461FC72253207B194B3901D"
+        },
+        {
+          "name": "System.Windows.Forms.Primitives.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Windows.Forms.Primitives.dll",
+          "origin": "release",
+          "sha256": "DAC7659C0440B15657F3500F17B7C54D97E7E40E43DD8563904090D43A93E947"
+        },
+        {
+          "name": "System.Threading.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Threading.dll",
+          "origin": "release",
+          "sha256": "EBAA9BD6123C18B401B0A6606D5BE5275A4BB3FE73FF623698C07DF256DD5E3E"
+        },
+        {
+          "name": "System.Runtime.InteropServices.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Runtime.InteropServices.dll",
+          "origin": "release",
+          "sha256": "5AB8804E4FBD1A5A54AFD9E674AF544642B73916E25EE672E7B99ADC3161ADFC"
+        },
+        {
+          "name": "Microsoft.Win32.Primitives.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\Microsoft.Win32.Primitives.dll",
+          "origin": "release",
+          "sha256": "01E04C9BAE28F15661D0DA411E959E305EF6D0D78A28EB938B3322E0473E0018"
+        },
+        {
+          "name": "System.Linq.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Linq.dll",
+          "origin": "release",
+          "sha256": "DC992BA1C1BAC514D14CC923C154A6466BE5A250C2B02C220F8F5D63074718E9"
+        },
+        {
+          "name": "System.Text.Json.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Text.Json.dll",
+          "origin": "release",
+          "sha256": "24556D153C5C00AF2F5722A36AAF76939849676BCA64FCE21AD9B30ECC1A7F64"
+        },
+        {
+          "name": "System.Collections.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Collections.dll",
+          "origin": "release",
+          "sha256": "07DEDB131E9D8707A8025669F2B394CE512BE868817FD47BC107DC9E8E4645D3"
+        },
+        {
+          "name": "System.Security.Cryptography.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Security.Cryptography.dll",
+          "origin": "release",
+          "sha256": "BEA35C3EAF37895B32FF2B90D4B077D61732A7BCC7C9178AA441719D72503BE0"
+        },
+        {
+          "name": "System.Memory.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Memory.dll",
+          "origin": "release",
+          "sha256": "AD367E1B7B733AA840CD6595EAD967ACB9FD9969CF644E06689BF2E841B515A0"
+        },
+        {
+          "name": "System.Collections.Concurrent.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Collections.Concurrent.dll",
+          "origin": "release",
+          "sha256": "00DCF6500D5A0796EC5878E5CFF60F15BBA20BAE3C6D574E0A194E4C2089839C"
+        },
+        {
+          "name": "BCrypt.dll",
+          "path": "C:\\Windows\\SYSTEM32\\BCrypt.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "System.IO.Pipelines.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.IO.Pipelines.dll",
+          "origin": "release",
+          "sha256": "876F3FF1E05892226C1F0363468CDFDA8F023B21400EE6177A56A1405914E1AA"
+        },
+        {
+          "name": "windows.storage.dll",
+          "path": "C:\\Windows\\SYSTEM32\\windows.storage.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "SHCORE.dll",
+          "path": "C:\\Windows\\System32\\SHCORE.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "profapi.dll",
+          "path": "C:\\Windows\\SYSTEM32\\profapi.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "System.Private.Windows.Core.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Private.Windows.Core.dll",
+          "origin": "release",
+          "sha256": "DC096F18E2B6AF06160D3772CD2D04281F9FD63F3BC2CE5620541601806BEC89"
+        },
+        {
+          "name": "System.ComponentModel.Primitives.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.ComponentModel.Primitives.dll",
+          "origin": "release",
+          "sha256": "088544116F6C6FC7C2D06ED33D580A0143FCEA73C1F14AA9B83E54D441F6E2EC"
+        },
+        {
+          "name": "System.Private.Windows.GdiPlus.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Private.Windows.GdiPlus.dll",
+          "origin": "release",
+          "sha256": "2C758B2425726D0C10F62E09C14CA7ADF1A62FBFB8212129AF8EBAF0E32079BE"
+        },
+        {
+          "name": "System.Drawing.Primitives.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Drawing.Primitives.dll",
+          "origin": "release",
+          "sha256": "F86FECB7B6D545D57F4584F1C6DD499A747C760AFC408B5D4F33A0A22813257F"
+        },
+        {
+          "name": "System.IO.MemoryMappedFiles.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.IO.MemoryMappedFiles.dll",
+          "origin": "release",
+          "sha256": "EB75D6A39E2BABC14F70C12B1DBCDB57FB8763BD79D038C80B21182689B70F50"
+        },
+        {
+          "name": "System.Collections.Specialized.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Collections.Specialized.dll",
+          "origin": "release",
+          "sha256": "1340913256353E85E0032196D5BA93507A190CD252686FFC19D5A5FC6AFBB3D4"
+        },
+        {
+          "name": "System.ComponentModel.EventBasedAsync.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.ComponentModel.EventBasedAsync.dll",
+          "origin": "release",
+          "sha256": "0DEBE0EB6A38FB8F92EC7B58DF01C742ABB300AC71679E17A6BD42A9740499F2"
+        },
+        {
+          "name": "System.Threading.Thread.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Threading.Thread.dll",
+          "origin": "release",
+          "sha256": "CD8833667E8F837040194EE9CCA2E3E047C50A897E1514F59049C9D95E354A42"
+        },
+        {
+          "name": "System.Drawing.Common.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Drawing.Common.dll",
+          "origin": "release",
+          "sha256": "AC603599F35D7D8389CF91FD407F72CBBC5896274B4F8383CB47DC67F671F03D"
+        },
+        {
+          "name": "comctl32.dll",
+          "path": "C:\\Windows\\WinSxS\\amd64_microsoft.windows.common-controls_6595b64144ccf1df_6.0.26100.9818_none_3e071914e3359bdd\\comctl32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "Accessibility.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\Accessibility.dll",
+          "origin": "release",
+          "sha256": "88ED9AF391301B919B254C321A7081C50E78485E57F1725878459322D3C3AFDB"
+        },
+        {
+          "name": "System.Diagnostics.Process.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Diagnostics.Process.dll",
+          "origin": "release",
+          "sha256": "126BD07FB3A59D1880D1D5AC11ADE6E161932535EB5104550C4EBA1D0ABBFEF0"
+        },
+        {
+          "name": "System.Net.Primitives.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Net.Primitives.dll",
+          "origin": "release",
+          "sha256": "607BCBF14BEBE5643257D26D67968E16CBE6B02180E7FF8D337B428AAA80D52B"
+        },
+        {
+          "name": "System.Net.Sockets.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Net.Sockets.dll",
+          "origin": "release",
+          "sha256": "6EE2E8C007D307D94DCDB9B1864C0894CA1621C51F43D2683981CAC4F7823B7E"
+        },
+        {
+          "name": "System.Runtime.Intrinsics.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Runtime.Intrinsics.dll",
+          "origin": "release",
+          "sha256": "422F93053057449C08DAA91B49F2EB7503FA4CCC1462EF5556CFE0E1FA5B0003"
+        },
+        {
+          "name": "System.Diagnostics.Tracing.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Diagnostics.Tracing.dll",
+          "origin": "release",
+          "sha256": "A6DCCAE8D2C8ECDDBC6C53D70F58DAEC02B45431EDB4AFFD74D9626CFE073D07"
+        },
+        {
+          "name": "mswsock.dll",
+          "path": "C:\\Windows\\system32\\mswsock.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "wshunix.dll",
+          "path": "C:\\Windows\\system32\\wshunix.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "MSCTF.dll",
+          "path": "C:\\Windows\\System32\\MSCTF.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "Microsoft.Win32.SystemEvents.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\Microsoft.Win32.SystemEvents.dll",
+          "origin": "release",
+          "sha256": "CA7C2BE566D070F4E8D61058DBB662C5FA17164B56AFEF51B2A4B1046629358A"
+        },
+        {
+          "name": "System.ComponentModel.TypeConverter.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.ComponentModel.TypeConverter.dll",
+          "origin": "release",
+          "sha256": "CB58D0133E1DB4E85FF6502A55AC80160B7F06BEF147B3970D01926075D0B588"
+        },
+        {
+          "name": "gdiplus.dll",
+          "path": "C:\\Windows\\WinSxS\\amd64_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.26100.9974_none_6ef868b23dc24782\\gdiplus.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "DWrite.dll",
+          "path": "C:\\Windows\\SYSTEM32\\DWrite.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "System.Numerics.Vectors.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Numerics.Vectors.dll",
+          "origin": "release",
+          "sha256": "1A2E6F7979950300C1BD28A8EA82D37BBF361D83FB2265B1577513B0D6DF9633"
+        },
+        {
+          "name": "System.ComponentModel.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.ComponentModel.dll",
+          "origin": "release",
+          "sha256": "E6A85FF45D7EA39B809610331D1350275515FF840BC2CEC5A4D352F76A000F8F"
+        },
+        {
+          "name": "System.Runtime.Loader.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Runtime.Loader.dll",
+          "origin": "release",
+          "sha256": "20660CE31358FE64B0A44AA0BB08022E1081F7D8E1C24A27673E74123000908E"
+        },
+        {
+          "name": "System.Windows.Forms.resources.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\zh-Hans\\System.Windows.Forms.resources.dll",
+          "origin": "release",
+          "sha256": "C7135FF6E1C12FA2536D4AB54929B4738FF32DF2A9F7F96A901F286EA6AE1DBB"
+        },
+        {
+          "name": "System.Threading.ThreadPool.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Threading.ThreadPool.dll",
+          "origin": "release",
+          "sha256": "5D6B7A66161BCA76C646C3EF954386BDDEF60070317D7381BD1F3CAE3B6ED4CB"
+        },
+        {
+          "name": "System.Net.WebSockets.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Net.WebSockets.dll",
+          "origin": "release",
+          "sha256": "E53874D48ACEC015893A570BBF02502905985FA66CA75B4F5F864EFF219F5F87"
+        },
+        {
+          "name": "System.Net.WebSockets.Client.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Net.WebSockets.Client.dll",
+          "origin": "release",
+          "sha256": "3929ECBF7FE9730AA09087CE1B0B95F7AD488700ED297A7B1DB9BCDFFD379EB7"
+        },
+        {
+          "name": "System.Private.Uri.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Private.Uri.dll",
+          "origin": "release",
+          "sha256": "E13E63BEE843AAB6B4D21A4913001E9233397FA0C499B9131A63B75FEACF3D5E"
+        },
+        {
+          "name": "System.Net.Http.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Net.Http.dll",
+          "origin": "release",
+          "sha256": "2DB574037FE8CB2465043D080677D64C2B0AC0E4BB3944E6B6E84218C65D691C"
+        },
+        {
+          "name": "System.Collections.NonGeneric.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Collections.NonGeneric.dll",
+          "origin": "release",
+          "sha256": "61BB3DDB69A1649AB3A77D5C9680532E41CF0596D347FDB9E43CB4729B2A6CDD"
+        },
+        {
+          "name": "System.Diagnostics.DiagnosticSource.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Diagnostics.DiagnosticSource.dll",
+          "origin": "release",
+          "sha256": "8048C2AF87406C3573D09C78696171CA6F3BB155FAC3F7684E01406BBA61E700"
+        },
+        {
+          "name": "Microsoft.Win32.Registry.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\Microsoft.Win32.Registry.dll",
+          "origin": "release",
+          "sha256": "0D904208BA30D8808A4BBEDD8E000BACF1A56417F6F725FC144F81A0C1D6097A"
+        },
+        {
+          "name": "winhttp.dll",
+          "path": "C:\\Windows\\SYSTEM32\\winhttp.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "IPHLPAPI.DLL",
+          "path": "C:\\Windows\\SYSTEM32\\IPHLPAPI.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "NSI.dll",
+          "path": "C:\\Windows\\System32\\NSI.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "dhcpcsvc6.DLL",
+          "path": "C:\\Windows\\SYSTEM32\\dhcpcsvc6.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "dhcpcsvc.DLL",
+          "path": "C:\\Windows\\SYSTEM32\\dhcpcsvc.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "System.Net.NetworkInformation.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Net.NetworkInformation.dll",
+          "origin": "release",
+          "sha256": "499F0D2788382E9E628C3C82F57BF0DD8E86D7CC00B70765BCA5153315EAA10F"
+        },
+        {
+          "name": "DNSAPI.dll",
+          "path": "C:\\Windows\\SYSTEM32\\DNSAPI.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "DSPARSE.dll",
+          "path": "C:\\Windows\\SYSTEM32\\DSPARSE.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "System.Net.Security.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Net.Security.dll",
+          "origin": "release",
+          "sha256": "5CA4924950689ADE61055DAEC5FD99D9F617ACAFABDD5B21C09E4329195909A7"
+        },
+        {
+          "name": "System.Threading.Overlapped.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Threading.Overlapped.dll",
+          "origin": "release",
+          "sha256": "3042C32BB00BC3F4C182B29B39043B8BFE519DBC15AE31F1B7A57B8231958A58"
+        },
+        {
+          "name": "System.Net.NameResolution.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Net.NameResolution.dll",
+          "origin": "release",
+          "sha256": "7BBEBA9120A3ECE73BD39FA2539750695F37815C8C6411C190CD20D3493BFDCA"
+        },
+        {
+          "name": "Microsoft.Web.WebView2.WinForms.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\Microsoft.Web.WebView2.WinForms.dll",
+          "origin": "release",
+          "sha256": "8419329E63A8F20C3EBD7ACB45895779D252C06C47A325EB5D21A00C78441FB5"
+        },
+        {
+          "name": "Microsoft.Web.WebView2.Core.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\Microsoft.Web.WebView2.Core.dll",
+          "origin": "release",
+          "sha256": "43319ABB99F77A74CC7E05C987E8E3DC9029BFD95BB2BBB9EEF61C4976998313"
+        },
+        {
+          "name": "mscorlib.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\mscorlib.dll",
+          "origin": "release",
+          "sha256": "3B72DD3231822316D3F4D649A7C6DB115C7829E40978D564B543C4D34F5C5C16"
+        },
+        {
+          "name": "System.Drawing.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Drawing.dll",
+          "origin": "release",
+          "sha256": "790A6025CAAFC9D21CD9CBBE438B70C4B0AD781B4FB9E210E1F50868A4DFF42F"
+        },
+        {
+          "name": "System.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.dll",
+          "origin": "release",
+          "sha256": "22226DEBB0D6601D54F69CA122FD65AF07BB869A6F8CB3141374BCE0705E859D"
+        },
+        {
+          "name": "WebView2Loader.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\WebView2Loader.dll",
+          "origin": "release",
+          "sha256": "37996D81F0F3A13E93549F74F722FCE25D70B00E93E4A470C34B75D7231BFD1D"
+        },
+        {
+          "name": "EmbeddedBrowserWebView.dll",
+          "path": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55\\EBWebView\\x64\\EmbeddedBrowserWebView.dll",
+          "origin": "external",
+          "sha256": null
+        },
+        {
+          "name": "VERSION.dll",
+          "path": "C:\\Windows\\SYSTEM32\\VERSION.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "System.Threading.Tasks.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Threading.Tasks.dll",
+          "origin": "release",
+          "sha256": "F0BB5A82E4F78A07499688319BA0BF5078758DDDD5C6007028D65A18BAEFF45E"
+        },
+        {
+          "name": "System.Runtime.Extensions.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\System.Runtime.Extensions.dll",
+          "origin": "release",
+          "sha256": "95B093657B594177EF20472048C926BB9AE39FEAE5783D6C630F56183937C433"
+        },
+        {
+          "name": "PROPSYS.dll",
+          "path": "C:\\Windows\\SYSTEM32\\PROPSYS.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "clbcatq.dll",
+          "path": "C:\\Windows\\System32\\clbcatq.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "cryptsp.dll",
+          "path": "C:\\Windows\\SYSTEM32\\cryptsp.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "rsaenh.dll",
+          "path": "C:\\Windows\\system32\\rsaenh.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "CRYPTBASE.dll",
+          "path": "C:\\Windows\\SYSTEM32\\CRYPTBASE.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "XmlLite.dll",
+          "path": "C:\\Windows\\SYSTEM32\\XmlLite.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "edputil.dll",
+          "path": "C:\\Windows\\system32\\edputil.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "textinputframework.dll",
+          "path": "C:\\Windows\\SYSTEM32\\textinputframework.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "CoreMessaging.dll",
+          "path": "C:\\Windows\\SYSTEM32\\CoreMessaging.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "CoreUIComponents.dll",
+          "path": "C:\\Windows\\SYSTEM32\\CoreUIComponents.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "wintypes.dll",
+          "path": "C:\\Windows\\SYSTEM32\\wintypes.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "Oleacc.dll",
+          "path": "C:\\Windows\\system32\\Oleacc.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "sxs.dll",
+          "path": "C:\\Windows\\SYSTEM32\\sxs.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "UIAutomationCore.dll",
+          "path": "C:\\Windows\\SYSTEM32\\UIAutomationCore.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "TextShaping.dll",
+          "path": "C:\\Windows\\SYSTEM32\\TextShaping.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "twinapi.dll",
+          "path": "C:\\Windows\\System32\\twinapi.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "twinapi.appcore.dll",
+          "path": "C:\\Windows\\System32\\twinapi.appcore.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "ActXPrxy.dll",
+          "path": "C:\\Windows\\System32\\ActXPrxy.dll",
+          "origin": "windows",
+          "sha256": null
+        }
+      ]
+    },
+    {
+      "role": "host",
+      "pid": 42468,
+      "parentPid": 80088,
+      "createdUtc": "2026-12-12T14:04:33.4379680Z",
+      "executable": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\core\\aliasagent-core.exe",
+      "sha256": "60E06A720ADD2479A0EEA59ED598E6FB337024A991095D5B560C7DB929FE5DED",
+      "modules": [
+        {
+          "name": "aliasagent-core.exe",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\core\\aliasagent-core.exe",
+          "origin": "release",
+          "sha256": "60E06A720ADD2479A0EEA59ED598E6FB337024A991095D5B560C7DB929FE5DED"
+        },
+        {
+          "name": "ntdll.dll",
+          "path": "C:\\Windows\\SYSTEM32\\ntdll.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "KERNEL32.DLL",
+          "path": "C:\\Windows\\System32\\KERNEL32.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "KERNELBASE.dll",
+          "path": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "apphelp.dll",
+          "path": "C:\\Windows\\SYSTEM32\\apphelp.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "bcryptprimitives.dll",
+          "path": "C:\\Windows\\System32\\bcryptprimitives.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "crypt32.dll",
+          "path": "C:\\Windows\\System32\\crypt32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "ucrtbase.dll",
+          "path": "C:\\Windows\\System32\\ucrtbase.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "advapi32.dll",
+          "path": "C:\\Windows\\System32\\advapi32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "msvcrt.dll",
+          "path": "C:\\Windows\\System32\\msvcrt.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "sechost.dll",
+          "path": "C:\\Windows\\System32\\sechost.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "RPCRT4.dll",
+          "path": "C:\\Windows\\System32\\RPCRT4.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "ws2_32.dll",
+          "path": "C:\\Windows\\System32\\ws2_32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "secur32.dll",
+          "path": "C:\\Windows\\SYSTEM32\\secur32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "VCRUNTIME140.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\core\\VCRUNTIME140.dll",
+          "origin": "release",
+          "sha256": "EB1EE979BF02324712346E5BDBFC59C785388BC50D18CC2688AAE4B0734915A0"
+        },
+        {
+          "name": "USERENV.dll",
+          "path": "C:\\Windows\\SYSTEM32\\USERENV.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "SSPICLI.DLL",
+          "path": "C:\\Windows\\SYSTEM32\\SSPICLI.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "mswsock.dll",
+          "path": "C:\\Windows\\system32\\mswsock.dll",
+          "origin": "windows",
+          "sha256": null
+        }
+      ]
+    },
+    {
+      "role": "child",
+      "pid": 83748,
+      "parentPid": 80088,
+      "createdUtc": "2026-12-12T14:04:35.1142210Z",
+      "executable": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55\\msedgewebview2.exe",
+      "sha256": null,
+      "modules": []
+    },
+    {
+      "role": "child",
+      "pid": 87672,
+      "parentPid": 42468,
+      "createdUtc": "2026-12-12T14:04:33.5648670Z",
+      "executable": "C:\\Windows\\system32\\conhost.exe",
+      "sha256": null,
+      "modules": []
+    },
+    {
+      "role": "worker",
+      "pid": 3744,
+      "parentPid": 42468,
+      "createdUtc": "2026-12-12T14:04:34.5262240Z",
+      "executable": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\core\\aliasagent-worker.exe",
+      "sha256": "60E06A720ADD2479A0EEA59ED598E6FB337024A991095D5B560C7DB929FE5DED",
+      "modules": [
+        {
+          "name": "aliasagent-worker.exe",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\core\\aliasagent-worker.exe",
+          "origin": "release",
+          "sha256": "60E06A720ADD2479A0EEA59ED598E6FB337024A991095D5B560C7DB929FE5DED"
+        },
+        {
+          "name": "ntdll.dll",
+          "path": "C:\\Windows\\SYSTEM32\\ntdll.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "KERNEL32.DLL",
+          "path": "C:\\Windows\\System32\\KERNEL32.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "KERNELBASE.dll",
+          "path": "C:\\Windows\\System32\\KERNELBASE.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "apphelp.dll",
+          "path": "C:\\Windows\\SYSTEM32\\apphelp.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "bcryptprimitives.dll",
+          "path": "C:\\Windows\\System32\\bcryptprimitives.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "crypt32.dll",
+          "path": "C:\\Windows\\System32\\crypt32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "ucrtbase.dll",
+          "path": "C:\\Windows\\System32\\ucrtbase.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "advapi32.dll",
+          "path": "C:\\Windows\\System32\\advapi32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "msvcrt.dll",
+          "path": "C:\\Windows\\System32\\msvcrt.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "sechost.dll",
+          "path": "C:\\Windows\\System32\\sechost.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "secur32.dll",
+          "path": "C:\\Windows\\SYSTEM32\\secur32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "RPCRT4.dll",
+          "path": "C:\\Windows\\System32\\RPCRT4.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "ws2_32.dll",
+          "path": "C:\\Windows\\System32\\ws2_32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "VCRUNTIME140.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\core\\VCRUNTIME140.dll",
+          "origin": "release",
+          "sha256": "EB1EE979BF02324712346E5BDBFC59C785388BC50D18CC2688AAE4B0734915A0"
+        },
+        {
+          "name": "USERENV.dll",
+          "path": "C:\\Windows\\SYSTEM32\\USERENV.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "SSPICLI.DLL",
+          "path": "C:\\Windows\\SYSTEM32\\SSPICLI.DLL",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "sidecar.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\native\\sidecar.dll",
+          "origin": "release",
+          "sha256": "8CE6C900657EC48365D2BDDD9F80A1435E8C315EAE37333177D44841E4EB188B"
+        },
+        {
+          "name": "USER32.dll",
+          "path": "C:\\Windows\\System32\\USER32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "win32u.dll",
+          "path": "C:\\Windows\\System32\\win32u.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "libcurl.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\native\\libcurl.dll",
+          "origin": "release",
+          "sha256": "5C9B1385EB3F7033788B9DB90F2F3EB06ADC4E420E45E468811D07575E9DF157"
+        },
+        {
+          "name": "GDI32.dll",
+          "path": "C:\\Windows\\System32\\GDI32.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "gdi32full.dll",
+          "path": "C:\\Windows\\System32\\gdi32full.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "msvcp_win.dll",
+          "path": "C:\\Windows\\System32\\msvcp_win.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "MSVCP140.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\native\\MSVCP140.dll",
+          "origin": "release",
+          "sha256": "59D325227321D52B9A523EA401CE6787A5D59F78229A0FF3A6F124E5D3445685"
+        },
+        {
+          "name": "VCRUNTIME140_1.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\native\\VCRUNTIME140_1.dll",
+          "origin": "release",
+          "sha256": "A14B4A42A2C6DF04D6D53A8340816023D953406F7F3D94996C7CAB30C414FF63"
+        },
+        {
+          "name": "zlib1.dll",
+          "path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.6-win-x64\\native\\zlib1.dll",
+          "origin": "release",
+          "sha256": "F639C9AB4C779340175A319F70802F69B6ADC93336940C1DFDEF91FA81ED62FD"
+        },
+        {
+          "name": "bcrypt.dll",
+          "path": "C:\\Windows\\SYSTEM32\\bcrypt.dll",
+          "origin": "windows",
+          "sha256": null
+        },
+        {
+          "name": "IMM32.DLL",
+          "path": "C:\\Windows\\System32\\IMM32.DLL",
+          "origin": "windows",
+          "sha256": null
+        }
+      ]
+    },
+    {
+      "role": "child",
+      "pid": 76052,
+      "parentPid": 83748,
+      "createdUtc": "2026-12-12T14:04:35.2633300Z",
+      "executable": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55\\msedgewebview2.exe",
+      "sha256": null,
+      "modules": []
+    },
+    {
+      "role": "child",
+      "pid": 54540,
+      "parentPid": 83748,
+      "createdUtc": "2026-12-12T14:04:35.8378920Z",
+      "executable": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55\\msedgewebview2.exe",
+      "sha256": null,
+      "modules": []
+    },
+    {
+      "role": "child",
+      "pid": 16068,
+      "parentPid": 83748,
+      "createdUtc": "2026-12-12T14:04:35.8571250Z",
+      "executable": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55\\msedgewebview2.exe",
+      "sha256": null,
+      "modules": []
+    },
+    {
+      "role": "child",
+      "pid": 76288,
+      "parentPid": 83748,
+      "createdUtc": "2026-12-12T14:04:35.9639390Z",
+      "executable": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55\\msedgewebview2.exe",
+      "sha256": null,
+      "modules": []
+    },
+    {
+      "role": "child",
+      "pid": 92032,
+      "parentPid": 83748,
+      "createdUtc": "2026-12-12T14:04:36.2189110Z",
+      "executable": "C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55\\msedgewebview2.exe",
+      "sha256": null,
+      "modules": []
+    }
+  ],
+  "listeners": [
+    {
+      "LocalAddress": "127.0.0.1",
+      "LocalPort": 57613,
+      "OwningProcess": 42468
+    }
+  ],
+  "issues": [],
+  "ok": true
+}

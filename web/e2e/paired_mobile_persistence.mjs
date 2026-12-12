@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { fixtureHostname as hostname, temporaryCertificates } from './mobile_fixture_tls.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
@@ -8,30 +8,25 @@ import os from 'node:os';
 import path from 'node:path';
 import tls from 'node:tls';
 import WebSocket from 'ws';
-import { log, Rpc, startRealCore, waitFor } from './real_core.mjs';
+import { log, nativeCommand, Rpc, startRealCore, waitFor } from './real_core.mjs';
 
 const argv = process.argv.slice(2);
-const releaseRollback = argv[0] === '--previous-source-rollback';
-if (releaseRollback) argv.shift();
-assert.equal(argv.length, releaseRollback ? 5 : 3,
-  'Usage: node web/e2e/paired_mobile_persistence.mjs [--previous-source-rollback] <host.exe> <dartvm.exe> <fixture-worker.dill> [previous-vm.exe previous-source-fixture.dill]');
-const [host, vm, worker] = argv.map((file) => fs.realpathSync.native(file));
-const [previousVm, previousWorker] = argv.slice(3).map((file) => fs.realpathSync.native(file));
+assert([2, 4].includes(argv.length),
+  'Usage: node web/e2e/paired_mobile_persistence.mjs <host.exe> <fixture-worker.exe> [previous-host.exe previous-fixture-worker.exe]');
+const [host, worker, previousHost = host, previousWorker = worker] = argv.map(file => fs.realpathSync.native(file));
+const fixturePort = 19466;
 const temporaryParent = fs.realpathSync.native(os.tmpdir());
 const scratch = fs.mkdtempSync(path.join(temporaryParent, 'aliasagent-mobile-persistence-'));
 const tempPrefix = 'aliasagent-mobile-persistence-core-';
-const coreCommand = { executable: host, args: ['--worker', vm, `--worker-arg=${worker}`] };
+const coreCommand = nativeCommand(host, worker);
 const sockets = new Set();
 let core, savedRoot, front, origin, cert;
 let healthChecks = 0;
 
 async function startTls() {
-  execFileSync(process.env.OPENSSL_EXE || 'C:/Program Files/Git/usr/bin/openssl.exe', [
-    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1',
-    '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', 'test.key', '-out', 'test.crt',
-  ], { cwd: scratch, stdio: 'ignore', windowsHide: true });
-  cert = fs.readFileSync(path.join(scratch, 'test.crt'));
-  front = tls.createServer({ cert, key: fs.readFileSync(path.join(scratch, 'test.key')) }, (client) => {
+  const material = temporaryCertificates(scratch);
+  cert = material.ca;
+  front = tls.createServer({ cert: material.cert, key: material.key }, (client) => {
     const portFile = core && path.join(core.configDir, 'mobile-fixture-port');
     const port = portFile && fs.existsSync(portFile) ? Number(fs.readFileSync(portFile, 'utf8')) : 0;
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -56,10 +51,10 @@ async function startTls() {
   });
   await new Promise((resolve, reject) => {
     front.once('error', reject);
-    front.listen(0, '127.0.0.1', resolve);
+    front.listen(fixturePort, '127.0.0.1', resolve);
   });
   const tlsPort = front.address().port;
-  origin = `https://127.0.0.1:${tlsPort}`;
+  origin = 'https://' + hostname;
   return tlsPort;
 }
 
@@ -74,8 +69,8 @@ async function localControl(action) {
 
 function post(pathname, body, cookie) {
   return new Promise((resolve, reject) => {
-    const req = https.request(new URL(pathname, origin), {
-      ca: cert, method: 'POST', agent: false, headers: { Origin: origin, ...(cookie && { Cookie: cookie }) },
+    const req = https.request({host: '127.0.0.1', port: fixturePort, path: pathname, servername: hostname,
+      ca: cert, method: 'POST', agent: false, headers: { Host: hostname, Origin: origin, ...(cookie && { Cookie: cookie }) },
     }, (res) => {
       res.on('error', () => reject(new Error('TLS fixture response interrupted')));
       res.on('end', () => resolve({ status: res.statusCode, cookies: res.headers['set-cookie'] ?? [] }));
@@ -109,8 +104,8 @@ async function renew(device) {
 }
 
 function mobileSocket(cookie) {
-  const ws = new WebSocket(origin.replace(/^https:/, 'wss:') + '/ws', {
-    ca: cert, origin, headers: { Cookie: cookie }, handshakeTimeout: 5000,
+  const ws = new WebSocket('wss://127.0.0.1:' + fixturePort + '/ws', {
+    ca: cert, servername: hostname, origin, headers: { Host: hostname, Cookie: cookie }, handshakeTimeout: 5000,
   });
   return new Promise((resolve, reject) => {
     ws.once('open', () => resolve(new Rpc(ws)));
@@ -123,13 +118,6 @@ function mobileSocket(cookie) {
   });
 }
 
-function advanceClock(minutes) {
-  const file = path.join(core.configDir, 'mobile-fixture-clock-offset-ms');
-  const pending = file + '.pending';
-  fs.writeFileSync(pending, String(minutes * 60000));
-  fs.renameSync(pending, file);
-}
-
 async function waitForOrigin(label) {
   await waitFor(async () => {
     const status = await localControl('status');
@@ -137,7 +125,6 @@ async function waitForOrigin(label) {
   }, label, 12000);
 }
 
-let expired, unaffected, resumed;
 let rollbackStep;
 function prepareConfig(tlsPort) {
   return (configPath) => {
@@ -148,9 +135,11 @@ function prepareConfig(tlsPort) {
 }
 
 async function checkSourceRollback(tlsPort) {
-  const previous = { executable: previousVm, args: [previousWorker] };
-  const phases = [['previous', previous], ['candidate', coreCommand], ['rollback', previous]];
-  const hashes = Object.fromEntries(Object.entries({host, vm, worker, previousVm, previousWorker})
+  const previous = nativeCommand(previousHost, previousWorker);
+  const distinct = previousHost !== host || previousWorker !== worker;
+  const phases = [['previous', previous], ['candidate', coreCommand]];
+  if (distinct) phases.push(['rollback', previous]);
+  const hashes = Object.fromEntries(Object.entries({host, worker, previousHost, previousWorker})
     .map(([key, file]) => [key, createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
   const rows = [];
   let device, lastSession, sessionId, deviceIds, lastLaunch;
@@ -175,7 +164,7 @@ async function checkSourceRollback(tlsPort) {
     try {
       workerPid = (await desktop.request('core.ping')).pid;
       assert(Number.isSafeInteger(workerPid) && workerPid > 0);
-      assert.equal(workerPid === core.child.pid, phase !== 'candidate');
+      assert.notEqual(workerPid, core.child.pid);
       if (phase === 'previous') {
         sessionId = (await desktop.request('session.create', {title, agentType: 'general'})).session.id;
       }
@@ -208,105 +197,28 @@ async function checkSourceRollback(tlsPort) {
     }
     savedRoot = core.tempRoot;
     rollbackStep = phase + '.shutdown';
-    await core.stop({keepData: phase !== 'rollback'});
+    const last = phase === phases.at(-1)[0];
+    await core.stop({keepData: !last});
     assert.equal(core.child.exitCode, 0);
     assert.throws(() => process.kill(workerPid, 0), {code: 'ESRCH'});
     rows.push({phase, healthVerified: true, sameDevice: true, desktopSessionRead: true,
       ...(phase === 'previous' ? {issued: 204} : {previousSessionDenied: 401, renewed: 204}),
       cleanExit: true});
     core = null;
-    if (phase === 'rollback') savedRoot = null;
+    if (last) savedRoot = null;
   }
-  log('source-fixture paired rollback', {scope: 'previous source + candidate transport, test-only TLS fixture',
+  log(distinct ? 'source-fixture paired rollback' : 'paired restart', {scope: 'Rust hosts with isolated native TLS workers',
     hashes, rows});
 }
 
-async function checkSessionExpiry(tlsPort) {
-  core = await startRealCore({ tempPrefix, coreCommand, prepareConfig: prepareConfig(tlsPort) });
-  await localControl('enable');
-  await waitForOrigin('initial TLS health verification');
-  const deviceA = await pair();
-  const deviceB = await pair();
-  const oldRoot = core.configDir;
-  const firstLaunch = core.launchId;
-  const desktopRpc = await Rpc.connect(core.wsUrl);
-  let firstWorker;
-  try {
-    firstWorker = (await desktopRpc.request('core.ping')).pid;
-    assert.ok(Number.isSafeInteger(firstWorker) && firstWorker > 0 && firstWorker !== core.child.pid);
-  } finally {
-    desktopRpc.close();
-  }
-  const firstHealth = healthChecks;
-  const priorDevices = (await localControl('status')).devices.map(({ id }) => id).sort();
-  assert.equal(priorDevices.length, 2);
-  const persisted = fs.readFileSync(path.join(oldRoot, 'mobile-access', 'devices.json'), 'utf8');
-  for (const { device, session } of [deviceA, deviceB]) {
-    for (const cookie of [device, session]) {
-      assert.ok(!persisted.includes(cookie.slice(cookie.indexOf('=') + 1)), 'Persistence leaked a raw device credential');
-    }
-  }
-
-  savedRoot = core.tempRoot;
-  await core.stop({ keepData: true });
-  assert.equal(core.child.exitCode, 0, 'The entire Rust host must exit normally');
-  assert.throws(() => process.kill(firstWorker, 0), { code: 'ESRCH' }, 'The old Dart worker must exit');
-  assert.ok(!fs.existsSync(path.join(oldRoot, 'mobile-fixture-port')));
-  core = await startRealCore({ tempPrefix, coreCommand, restartRoot: savedRoot });
-  assert.ok(core.launchId !== firstLaunch);
-  assert.equal(core.configDir, oldRoot);
-  await waitForOrigin('same-root mobile TLS health verification after restart');
-  assert.ok(healthChecks > firstHealth, 'No fresh health challenge after restart');
-  assert.deepEqual((await localControl('status')).devices.map(({ id }) => id).sort(), priorDevices);
-  for (const { session } of [deviceA, deviceB]) {
-    await assert.rejects(mobileSocket(session), (error) => error.status === 401);
-  }
-
-  const initialSession = await renew(deviceA.device);
-  assert.ok(initialSession !== deviceA.session, 'Renewal reused the pre-restart session');
-  expired = await mobileSocket(initialSession);
-  const firstDevice = await expired.request('core.ping');
-  assert.ok(firstDevice.ok);
-  advanceClock(15);
-  unaffected = await mobileSocket(await renew(deviceB.device));
-  const secondDevice = await unaffected.request('core.ping');
-  assert.ok(secondDevice.ok && secondDevice.dataRoot !== firstDevice.dataRoot);
-
-  let closeCode;
-  expired.socket.once('close', (code) => { closeCode = code; });
-  advanceClock(31);
-  await waitFor(() => closeCode !== undefined, 'first device session expiry', 9000);
-  assert.equal(closeCode, 4001);
-  assert.equal((await unaffected.request('core.ping')).dataRoot, secondDevice.dataRoot);
-  await assert.rejects(mobileSocket(initialSession), (error) => error.status === 401);
-  resumed = await mobileSocket(await renew(deviceA.device));
-  assert.equal((await resumed.request('core.ping')).dataRoot, firstDevice.dataRoot);
-  log('mobile persistence and session expiry', {
-    sameDataRoot: true, oldProcessesExited: true, restartHealthChecks: healthChecks - firstHealth, beforeRestartDevices: priorDevices.length,
-    desktopRestored: true, previousSessionDenied: 401, persistentDeviceRenewed: true,
-    expiredCloseCode: closeCode, otherDeviceUnaffected: true, expiredDeviceReconnected: true,
-    credentialFileContainsRawSecrets: false,
-  });
-}
-
+// Expiry uses the native auth unit test's controlled clock. This probe
+// covers the real credential store and expiry of sessions across restarts.
 try {
-  const tlsPort = await startTls();
-  if (releaseRollback) {
-    await checkSourceRollback(tlsPort);
-  } else {
-    await checkSessionExpiry(tlsPort);
-  }
+  await checkSourceRollback(await startTls());
 } catch (error) {
-  if (releaseRollback) {
-    console.error('Source-fixture paired rollback failed:', rollbackStep ?? 'tls-setup', error.name);
-  } else {
-    console.error(String(error.message).replace(/__Host-aa_[\w-]+=[\w-]+/g, '[redacted credential]'));
-  }
+  console.error('Native fixture credential persistence failed:', rollbackStep ?? 'tls-setup', error.name);
   process.exitCode = 1;
 } finally {
-  expired?.close();
-  unaffected?.close();
-  resumed?.close();
   if (core) await core.stop();
   for (const socket of sockets) socket.destroy();
   front?.close();

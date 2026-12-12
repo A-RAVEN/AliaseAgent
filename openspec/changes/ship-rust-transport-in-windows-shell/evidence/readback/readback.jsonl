@@ -1,0 +1,7 @@
+{"at":"2026-12-12T12:45:25.658Z","manifest":"56af5f245d6834042bfe52d46e9dd19f03ed2128e5ec33245f8b82f8e4734a53","processes":{"host":76600,"worker":69168,"emulator":53616},"apkPid":1806,"root":"aliasagent-advanced-preview-n6Bk4l/data"}
+{"at":"2026-12-12T12:45:30.782Z","method":"group.task.get","params":{"groupId":"2e88f155-0614-4497-b53d-2800e6950bbd","clientSendId":"8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"},"pid":83560,"exit":0,"responseSha256":"b8a243b87548c9238bd55f79f63e0b16d9a8f0267372aa778a100ada3541174e"}
+{"at":"2026-12-12T12:45:30.783Z","groupId":"2e88f155-0614-4497-b53d-2800e6950bbd","clientSendId":"8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3","seq":679,"status":"completed","verified":"AA-5027"}
+{"at":"2026-12-12T12:45:36.925Z","label":"start","apkPid":1806,"sha256":"be95bb80f2b5734a3df2a5fce520f2c381c76a08dd4011f43a09344cdddaae58"}
+{"at":"2026-12-12T12:46:00.292Z","i":1,"input":"tap 208 284","label":"legacy-group"}
+{"at":"2026-12-12T12:46:07.290Z","label":"legacy-group","apkPid":1806,"sha256":"f811c08092692bb817630b73e41dbeebc238ae86de261bea20d0cd5d0a0e767f"}
+{"at":"2026-12-12T12:46:14.805Z","finished":true}

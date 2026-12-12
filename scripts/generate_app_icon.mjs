@@ -6,7 +6,7 @@
 //      MUST NOT 出现裸 hex 或任意间距数字）；
 //   2. identicon 语义（FNV-1a 32 → 低 15 位 → 5×5 镜像 → `(h >>> 0) % 3` 取档）；
 //   3. 写确定性 SVG、16/32/48/256 PNG（自写 CRC32 + zlib filter-0）、4 帧 32bpp BMP 的 ICO；
-//   4. 拷贝到 web favicon 与 Flutter runner 资源（唯一源是 `assets/brand/`）。
+//   4. 拷贝到 web favicon（桌面壳直接使用 `assets/brand/`）。
 //
 // 确定性：无时间戳、无随机数；同一输入重复运行产物逐字节不变。
 //
@@ -358,7 +358,6 @@ for (const png of pngs) {
 }
 writeOutput(path.join(brandDir, 'alias-agent-icon.ico'), ico);
 writeOutput(path.join(ROOT, 'web', 'public', 'favicon.svg'), Buffer.from(svg, 'utf8'));
-writeOutput(path.join(ROOT, 'windows', 'runner', 'resources', 'app_icon.ico'), ico);
 
 // 可观察输出：seed / golden / 每个文件的字节数与 sha256。
 console.log(

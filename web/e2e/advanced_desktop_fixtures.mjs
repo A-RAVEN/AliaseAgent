@@ -9,31 +9,28 @@ import readline from 'node:readline';
 import { createFaultRelay, createSendFaults } from './paired_mobile_fault_relay.mjs';
 import { sendFixtureChat } from './provider_catalog_chat.mjs';
 import { insertMemberRow, insertMessageRow, insertSessionRow, inTransaction,
-  openTempDb, Rpc, startRealCore } from './real_core.mjs';
+  openTempDb, Rpc, nativeCommand, startRealCore } from './real_core.mjs';
 
 const pairArg = process.argv.find(arg => arg.startsWith('--paired-fixture='));
 const tlsPort = pairArg ? Number(pairArg.slice('--paired-fixture='.length)) : null;
 const supplement = process.argv.includes('--desktop-supplement');
 const mobileSupplement = process.argv.includes('--mobile-supplement');
-const secondOrigin = process.argv.includes('--second-paired-origin');
-const args = process.argv.slice(2).filter(arg => ![pairArg, '--desktop-supplement', '--mobile-supplement',
-  '--second-paired-origin'].includes(arg));
+const args = process.argv.slice(2).filter(arg => ![pairArg, '--desktop-supplement', '--mobile-supplement'].includes(arg));
 assert.ok(!supplement || tlsPort === null, 'Desktop faults require an independent non-paired fixture');
 assert.ok(!mobileSupplement || tlsPort !== null, 'Mobile supplement requires its own paired TLS port');
-assert.ok(!secondOrigin || tlsPort !== null, 'Second origin requires its own paired TLS port');
-assert.ok(tlsPort === null || Number.isInteger(tlsPort) && tlsPort >= 1025 && tlsPort <= 65535,
+assert.ok(tlsPort === null || tlsPort === 19466,
   'Invalid isolated TLS port');
-assert.ok(args.length === 0 || args.length === 3,
-  'Optional candidate arguments are Rust host, Dart VM, and worker kernel');
-const [host, vm, worker] = args.map(file => fs.realpathSync.native(file));
+assert.ok(args.length === 0 || args.length === 2,
+  'Optional candidate arguments are Rust host and worker executables');
+const [host, worker] = args.map(file => fs.realpathSync.native(file));
 assert.ok(tlsPort === null || host,
   'Paired mode requires the Rust host and the precompiled mobile transport fixture worker');
-const fixtureOrigin = secondOrigin ? 'https://aliasagent-fixture-second.cpolar.cn' : 'https://aliasagent-fixture.cpolar.cn';
+const fixtureOrigin = 'https://aliasagent-fixture.cpolar.cn';
 const pairedSockets = new Set();
 let tlsFrontend;
 let mobileOffline = false;
 const coreCommand = host
-  ? { executable: host, args: ['--worker', vm, `--worker-arg=${worker}`] }
+  ? nativeCommand(host, worker)
   : undefined;
 const model = 'qa-chat-vision';
 const tempPrefix = 'aliasagent-advanced-preview-';
@@ -94,7 +91,7 @@ async function startPairedTls() {
       front.destroy();
       return;
     }
-    // The Dart tunnel fixture writes the Rust listener port only after a bind.
+    // The isolated tunnel fixture writes the Rust listener port only after a bind.
     let port = 0;
     try {
       port = mobileRelay ? mobileRelay.server.address().port : pairedListenerPort();
@@ -156,7 +153,7 @@ async function seed() {
       }
       insertSessionRow(db, { id: single, title: '验收长单聊 · 160 条' });
       if (tlsPort !== null) {
-        insertSessionRow(db, { id: 'fixture-origin-marker', title: secondOrigin ? '配对验收 · 电脑 B' : '配对验收 · 电脑 A' });
+        insertSessionRow(db, { id: 'fixture-origin-marker', title: '配对验收 · 电脑 A' });
       }
       insertSessionRow(db, { id: group, title: '验收长群聊 · 甲与乙', kind: 'group', reactionsEnabled: false });
       insertSessionRow(db, { id: missing, title: '验收附件 · 实际缺失' });

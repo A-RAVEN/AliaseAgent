@@ -2,84 +2,49 @@
 
 > 对应 change：`web-ui-core-shim`（基石）+ `web-chat-screen`（把验证页扩成完整聊天屏：
 > 卡片折叠、贴底跟随、跳底按钮、会话虚拟滚动、消息分页、WS 自动重连与心跳）。
-> 核心仍是"无头 Dart 进程 + C++ sidecar"，浏览器只是它的前端。
+> Windows 桌面壳和浏览器共用 Rust 核心提供的网页和本机服务。
 
 ## 这是什么
 
-- **无头 Dart 核心**：复用现有 `lib/services` 业务层与 `dart:ffi` 加载的 C++ `sidecar.dll`，
-  不依赖 Flutter 渲染，独立进程运行。
+- **Rust 核心**由宿主和业务进程组成。宿主监听回环地址，业务进程管理配置、SQLite 和 C++ 工具库 `sidecar.dll`。
 - 同一个回环 HTTP 服务上：
   - `/`：serve `web/` 的构建产物（**完整聊天屏**）；
   - `/ws`：WebSocket + JSON-RPC 2.0 通道（发消息、流式事件、工具事件、会话/消息查询）；
   - 监听端口是**固定且可配**的：优先级 `--port` > 配置 `core.port` > 环境默认值（日常 `16705`，开发 `16706`）；
     `--port 0` 是**核心自己的**调试/测试形态（交回 OS 分配）。Windows 桌面壳会把这套值
     显式传给核心，所以壳导航的地址与核心实际监听的端口必然一致。
-- 源码核心默认进入开发环境。传 `--profile daily` 可打开原有的日常配置和会话。每个环境的配置、SQLite、锁和原生日志都归自己的数据根。
+- 桌面开发版默认进入 `dev`，发布版默认进入 `daily`。各环境使用各自数据根下的配置、SQLite、锁和日志。
 
 ## 前置条件
 
-1. **首次启动不再需要先运行 Flutter 应用**：配置文件不存在时核心以**空配置**启动，
+1. **首次启动**时，若配置文件不存在，核心以空配置启动。
    web 页会显示首启向导（填 provider 三要素 → 探测 → 建 general），见
    [web 管理屏](web-management.md) 的「首启向导」。配置文件存在但 JSON 坏掉（malformed）
    时核心仍**可归因失败**（打印「配置文件无法解析」并退出），不会静默当成空配置覆盖它。
-2. **源码运行时从仓库根启动**。开发和测试用 `scripts/sync_sidecar_dll.ps1` 发布开发 DLL。完整 Windows 版本从程序目录的清单取核心、Web 和 DLL。
-3. web 构建产物存在：
-
-   ```powershell
-   cd web
-   npm install
-   npm run build
-   ```
-
-   （产物在 `web/dist/`，默认由核心 serve；也可用 `--web-root` 指到别处。）
+2. Windows 发布版使用版本目录中的 `web/dist/` 和 `native/`。开发版在仓库根构建，`build/dev-native/current.txt` 指向工具库所在目录。构建依赖见 [Windows 桌面壳](desktop-shell.md)。
 
 ## 启动
 
+发布版打开 `AliasAgent.Desktop.exe`。开发版在仓库根运行 `.\run.bat`。若已打开相应版本，直接使用该实例即可。只需构建开发版时运行 `pwsh -File scripts/start_development.ps1 -BuildOnly`。
+
+若只需独立核心，在没有开发版实例时从仓库根执行 `pwsh -File scripts/start_development.ps1 -Headless`。该命令在前台运行开发核心，另开终端即可使用 CLI。需要自定义监听端口时，在启动脚本后追加 `-Port <端口>`。
+
+用对应的管理 CLI 检查运行中的核心。以下命令任选与当前环境对应的一条。
+
 ```powershell
-cd <仓库根>
-dart run bin/alias_agent_core.dart
+# 仓库根，开发版
+.\scripts\aliasagent.cmd --profile dev call core.ping --empty
+# 发布目录，日常版
+.\aliasagent.exe --profile daily call core.ping --empty
 ```
 
-启动输出回显两类地址：
-
-```
-AliasAgent 无头核心已启动
-  URL:       http://127.0.0.1:<port>
-  WebSocket: ws://127.0.0.1:<port>/ws
-```
-
-其中 `http://127.0.0.1:<port>` 的 `<port>` 是**这次实际监听的端口**：默认取配置
-`core.port`，没有就取环境默认值（日常 `16705`，开发 `16706`）；`--port <n>` 覆盖它们。端口被占用时核心**可归因失败**
-（点名端口 + 给出「改 `core.port` 或用 `--port`」的出路），**不会静默改用别的端口**。
-
-端口的三锚点（优先级从高到低）：
-
-1. `--port <n>` —— 显式参数（`--port 0` = 交回 OS 分配，仅调试/测试用）；
-2. `core.port` —— 配置文件里的固定端口（1–65535；缺席 / 非法 ⇒ 回落默认并留一行日志）；
-3. 环境默认值（日常 `16705`，开发 `16706`）（具名常量 `kDefaultCorePort`；Windows 桌面壳用自己的 `DefaultCorePort`，
-   两处同值且有守卫绑死）。
-
-可选参数：
-
-```text
---port <n>         监听端口（1–65535；0 = 交回 OS 分配，仅调试/测试用）
---profile <name>   选择 daily、dev 或 test（源码默认 dev，发布目录默认 daily）
---data-root <dir>  指定 test 临时目录的绝对父路径，每次运行新建独立子目录
---config <path>    指定配置文件（默认当前环境数据目录中的 config.json）
---lock <path>      指定额外锁文件（核心始终持有当前数据目录中的 core.lock）
---web-root <path>  指定 Web 静态文件目录（源码使用 web/dist，发布壳使用清单中的目录）
--h, --help         显示帮助
-```
-
-> 低端口（小于 1024）**只是容易与系统服务相撞、不推荐**：Windows 没有 Unix 式特权端口，
-> 绑定低端口不需要提权（本机实测非提权绑定 80 / 1023 均成功）。
+开发版默认地址为 `http://127.0.0.1:16706/`，日常版为 `http://127.0.0.1:16705/`。WebSocket 路径是 `/ws`。如果启动脚本传了 `-Port <端口>` 或桌面壳传了 `--port <端口>`，使用该值并在 CLI 的 `call` 前传入 `--port <端口>`。未指定时先读 `core.port`，再取对应环境的默认值。端口被占用会报告冲突。更多参数见 [桌面启动选项](desktop-shell.md#怎么启动)。
 
 ## 打开聊天屏
 
-1. 用浏览器打开启动输出里的 `http://127.0.0.1:<port>`。页面标签页图标 = 产品图标
-   `favicon.svg`（与桌面壳、Flutter 程序同一图案）。
+1. 直接使用桌面窗口，或在本机浏览器打开上述地址。网页标签图标 `favicon.svg` 与桌面壳共用同一图案。
 2. 页面左上角显示「已连接」后，左侧**会话列表常驻**：单聊与群聊混排（群聊行有「群」标记），
-   列表来自与 Flutter 共用的数据库；点哪一条就把**主区**切到哪一条会话，列表本身不动。
+   列表来自当前环境的数据库；点哪一条就把**主区**切到哪一条会话，列表本身不动。
 3. 在底部输入一句话，按 `Enter`（或点「发送」）。页面会显示：
    - 你发的消息；
    - 流式回复（Markdown 渲染）；
@@ -188,7 +153,7 @@ AliasAgent 无头核心已启动
 ## 完整聊天屏参数
 
 以下参数在构建期（Vite 环境变量）覆盖，默认值即代码里的常量
-（`web/src/tokens.ts`，由 `test/unit/web_chat_docs_test.dart` 与本表绑定，改代码不改文档会红）。
+（`web/src/tokens.ts`）。
 取值一律是**正数**（毫秒 / 像素）；配错（非正数）时回退默认值并在浏览器控制台告警。
 
 | 环境变量 | 默认值 | 单位 | 说明 |
@@ -209,27 +174,11 @@ npm run build
 
 ## 同一时刻只跑一个核心（按数据根）
 
-同一数据根同一时刻只跑一个核心。无头核心启动时会在当前数据根的 `core.lock`（日常版为 `~/.aliasagent/core.lock`）上取**排他锁文件**。已有一个核心在运行时，
-第二个进程会直接失败退出并打印：
+同一数据根同一时刻只运行一个核心。数据根内的 `core.lock` 保护会话、工具记录和临时文件。遇到锁冲突时先核对当前实例和端口，避免手动删除正在使用的锁文件。
 
-```text
-已有核心在运行：单实例锁已被占用，本次启动已退出。请先关闭那个无头核心进程，再重新启动。
-```
+## 退出和恢复
 
-失败发生在打开数据库、创建 sidecar context 之前，不会触碰 DB / spill 目录。
-
-为什么必须是机器守卫而不是只写约定：双开的后果包含数据破坏——dispose_context 会删除
-另一进程正在使用的 spill 目录，SQLite 又没有跨进程锁，不止「双写」。Flutter 侧本 change
-未加同样的锁，所以**请勿同时运行两个无头核心**；Flutter 应用与一个无头核心同时运行属于
-本 change 的灰度共存形态。
-
-## 回退
-
-不启动无头核心即可回到纯 Flutter：不用迁移数据、不用改配置、sidecar 与数据库都是同一份。
-浏览器页面只是核心进程的前端，关掉核心进程它就失效——**纯浏览器用法**下没有任何后台常驻
-组件；如果你用的是 Windows 桌面壳（`shell/dist/AliasAgent.Desktop.exe`），关窗口只是隐藏到
-托盘，壳与核心都还在后台运行，要真退必须用托盘菜单的「退出」（见
-[Windows 桌面壳](desktop-shell.md)）。
+关闭浏览器标签不会停止核心，关闭 Windows 桌面窗口也只会隐藏到托盘。桌面壳管理的核心请从托盘选择「退出」。仅对通过 `-Headless` 启动的独立开发核心，从仓库根运行 `.\scripts\aliasagent.cmd --profile dev call core.shutdown --empty` 后等待启动终端退出。开发或测试时可由启动方通过 `--exit-stdin` 通知壳退出。托盘若显示「已连接独立核心」，退出桌面壳不会代为停止该独立核心。详见 [Windows 桌面壳](desktop-shell.md) 和 [排查手册](troubleshooting.md)。
 web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/src/App.tsx` 的上一版（git）。
 
 ## 开发期（Vite）与生产的关系
@@ -239,7 +188,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 
   ```powershell
   cd web
-  $env:VITE_CORE_ORIGIN = "http://127.0.0.1:<port>"   # 用核心启动时回显的实际 URL
+  $env:VITE_CORE_ORIGIN = "http://127.0.0.1:<port>"   # 用核心实际监听的 URL
   npm run dev
   ```
 
@@ -265,8 +214,8 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `prompt.publish` | `sceneId`、`id`、`revision` | `{item: {id, sceneId, revision, …}}` |
 | `prompt.preview` | `promptComposition?`、系统提示词、可选本次说明与工具 | `{rendered, segments, missingCapabilities}` |
 | `prompt.snapshot` | `sessionId` | `{snapshot: {rendered, segments, …} 或 null}` |
-| `core.shutdown` | 无 | `{ok: true}`。**先回包、再停机**：服务端先把这条响应刷出、关掉这条连接，然后断开客户端、关服务器、销毁 Agent、关数据库、释放单实例锁。任何本机进程（含本机网页）都能调用它关停核心——这是本机回环无鉴权服务的已知边界，见「已知限制」。停机期间若销毁 Agent / 关库出错，告警进停机报告并写日志，进程以非 0 码（3）退出 |
-| `debug.stall` | `{seconds}` | `{ok: true, stalledSeconds}`。**故障注入**：让核心主 isolate 用 `sleep()` 同步阻塞指定秒数（复现「进程活着但事件循环不工作」的现场，用于假死探测与证据阶梯的演练/验收）。seconds 必须是正整数。**只由配置键 `core.debug_hooks=true` 打开**（默认 false，生产不要打开）；未打开时返回可归因 `-32602`（消息点名要开的键），核心行为不受影响。阻塞期间本方法**不会**回包（这正是要复现的现象），响应在阻塞结束后才发出 |
+| `core.shutdown` | 无 | `{ok: true}` 表示已接受停机请求。壳管理的核心请从托盘退出，直接调用会触发「核心已退出」提示。处理退出问题时还需核实进程、端口和锁已释放 |
+| `debug.stall` | `{seconds}` | 仅在 `core.debug_hooks=true` 时可用，按正整数秒数模拟业务进程无响应，结束后返回 `{ok: true, stalledSeconds}`。仅用于隔离测试 |
 | `session.list` | 无 | `{sessions: [{id,title,agentType,parentSessionId,createdAt,updatedAt,kind,overrides,reactionsEnabled,maxRounds,workspace}]}`（只含顶层会话，按最近更新倒序）；「kind」 为 「single」 / 「group」，客户端据此分流到聊天屏或组视图；`reactionsEnabled` 组与单会话都写（客户端只对组使用）；`workspace` 是该会话的工作路径设置值（字符串或 null，null = 未设置、用缺省主目录） |
 | `session.imageCapability` | `sessionId` | `{templateName, imagesSupported}`，读取单聊有效的图片输入能力。未创建实例时按当前模板和实例覆盖解析。 |
 | `session.create` | `{title?, agentType?, workspace?}` | `{session}`；`agentType` 必须是已存在的模板；`workspace` 可选：给了就**先校验再落库**（绝对路径 / 存在 / 是目录），非法 ⇒ `-32602` 且**不建会话行**；只有空白 = 省略（写 NULL、用缺省） |
@@ -380,38 +329,12 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 ## 测试
 
 ```powershell
-# 核心侧：通道 / 组合根 / 分页（含尾锚与反向游标）/ 静态服务（假 sidecar + 临时数据库）
-flutter test test/integration/web_core_rpc_test.dart
-
-# 文档守卫（参数表与 web/src/tokens.ts 绑定、RPC 表、feedback 状态）
-flutter test test/unit/web_chat_docs_test.dart
-
-# web 客户端：纯逻辑 vitest + 布局/滚动 puppeteer 真实渲染
-cd web
-npm run test:all
-
-# 真实模型 + 无头 Edge 的端到端（无窗口；截图在 test/live_visual/web_core_shim_live.png）
-flutter test --tags live --run-skipped test/live/web_core_shim_live_test.dart
-
-# 工作路径（change `custom-workspace`）：纯逻辑 / 上下文注入 / 持久化 / RPC / 组切换
-flutter test test/unit/workspace_paths_test.dart
-flutter test test/integration/workspace_prompt_test.dart
-flutter test test/integration/workspace_persistence_test.dart
-flutter test test/integration/group_workspace_test.dart
-flutter test test/integration/web_core_rpc_test.dart
-
-# 文件夹选择框（返工任务）：列目录纯逻辑 + 浏览 / 上级 / 多盘「此电脑」/ 选择 / 失败态 / 层级 / 固定高度不跳变 / 可编辑地址栏同步与跳转（假核心 + 无头浏览器）
-cd web && npm test && node e2e/group.mjs
+# 在仓库根运行 Rust 核心单元测试和 Web 组件测试
+cargo test --locked --manifest-path rust/core-host/Cargo.toml --bin aliasagent-core
+npm --prefix web test
 ```
 
-`integration_test/web_core_shim_live_test.dart` 是规范的 live 入口；但 `flutter test` 会把
-`integration_test/` 下的文件一律当设备测试（要求 `-d` 并会起应用窗口），所以本机无窗口
-跑法用 `test/live/` 下的镜像入口跑同一个 suite（测试本体只有一份）。
-
-`npm run test:all` = `vitest run`（纯逻辑：渲染归一/去重、流式语义、分页请求形状、
-重连状态机、tokens 一致性）→ `vite build --config vite.harness.config.ts`（测试 harness）
-→ `node e2e/layout.mjs`（puppeteer + 本机 headless Edge：折叠单行 24px、贴底跟随、
-上翻不打扰、跳底三态、会话/消息虚拟化、上翻加载位置不跳）。
+这些检查不代表桌面和移动端已验收。实际操作与界面证据需要在同一环境下分别核对。
 
 ## 已知限制
 
@@ -428,21 +351,12 @@ cd web && npm test && node e2e/group.mjs
   回到随机端口的老形态。
 - **配置文件不存在时是空配置启动**：首启向导完成前没有任何模板 / provider，此时发消息
   会失败（可归因）；完成向导后组合根立即同步，不用重启核心。
-- **发送路径仍全量载入历史**：`Agent.restore` 现有行为不变；分页只落在
-  `message.query` 读路径（SQL 层 `limit`），「核心进程内存只留活跃投影」是后续规模优化
-  的目标，不是本 change 的承诺。
-- **粘贴网址缺陷（F-001）不在本入口**：那是 Flutter 输入框的问题，web 客户端不受影响，
-  Flutter 侧另立项。
-- **存量缺陷随入口继承**（本 change 不修）：50 轮工具上限触发时静默、摘要标记 `xN` 从不
-  替换真实条数、L2 容量丢弃无日志；已确认缺陷见 `Docs/known-bugs.md`。本入口至少不更盲：
-  技能失败明细随快照逐条推送，整轮 failed 会推 `turn.failed`。
-- **sidecar 依赖 CWD**：裸名字加载，必须在仓库根启动（或把 DLL 放到加载路径）。
+- **工具库缺失**时，开发版可在仓库根运行 `./scripts/rebuild_sidecar.ps1`，发布版请恢复完整的已校验目录。
 - **工作路径是「默认根 + 软围栏」，不是沙箱**：文件工具按它判越界（越界会被拒绝），但
   `run_command` 仍以**你自己的权限**执行，可以访问该目录之外的位置，运行后**不可撤销**、
   没有沙箱。工作区只决定相对路径的根与命令的缺省工作目录，不构成权限边界。
   路径指向的目录在**重启后**被删时，核心以可归因错误拒绝该会话 / 成员轮（不静默回落主目录）；
   同进程运行中目录被删则按工具自身的「文件不存在 / 工作目录不存在」如实报错。
-- **Flutter 侧未取同一把锁**：双开由「只启动一个核心」的约定约束，见上文。
 - **MCP 没有管理界面**：外部 MCP 服务器的状态看日志（`[MCP] ...`）、聊天里的工具卡片
   （`mcp__` 前缀的真实调用与结果），或调 `mcp.status`。配置只能手改 `config.json` 的
   `mcp` 块并重启；本版不做管理页（见 [MCP 服务器](mcp.md)）。

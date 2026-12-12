@@ -12,9 +12,9 @@ const stage2 = args[0] === '--stage2';
 if (stage2) args.shift();
 const resumeMode = stage2 && args[1] === '--resume';
 assert.ok(stage2 ? (args.length === 1 || (resumeMode && args.length === 5 && args[3] === '--part' &&
-  ['cancel', 'gateway', 'restart'].includes(args[4]))) : args.length === 0 || args.length === 3,
-  'Usage: node web/e2e/edit_heartbeat_probe.mjs [<host.exe> <dartvm.exe> <worker.dill>] OR --stage2 <isolated-release-directory> [--resume <failure.json> --part cancel|gateway|restart]');
-const [host, vm, worker] = args;
+  ['cancel', 'gateway', 'restart'].includes(args[4]))) : args.length === 0 || args.length === 2,
+  'Usage: node web/e2e/edit_heartbeat_probe.mjs [<host.exe> <worker.exe>] OR --stage2 <isolated-release-directory> [--resume <failure.json> --part cancel|gateway|restart]');
+const [host, worker] = args;
 const programRoot = stage2 ? fs.realpathSync.native(args[0]) : null;
 const digest = buffer => createHash('sha256').update(buffer).digest('hex');
 const manifestSha256 = stage2 ? digest(fs.readFileSync(path.join(programRoot, 'release-manifest.json'))) : null;
@@ -138,7 +138,7 @@ async function sample(label, count, coreCommand) {
     watch = await Rpc.connect(core.wsUrl);
     send = await Rpc.connect(core.wsUrl);
     const call = (method, params, timeout) => acceptance
-      ? acceptance.call(core, method, params, timeout)
+      ? acceptance.call(core, method, params)
       : send.request(method, params, timeout);
     const { session } = await call('session.create', { title: 'Edit probe', workspace });
     let independent, alias, aliasFile;
@@ -348,8 +348,7 @@ async function resumePart(coreCommand) {
   const state = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
   assert.equal(state.manifestSha256, manifestSha256, 'Resume requires the same package manifest');
   const manifest = JSON.parse(fs.readFileSync(path.join(programRoot, 'release-manifest.json'), 'utf8'));
-  for (const relative of ['aliasagent.exe', 'core/aliasagent-core.exe', 'core/dartvm.exe',
-    'core/alias_agent_core.dill', 'native/sidecar.dll']) {
+  for (const relative of ['aliasagent.exe', 'core/aliasagent-core.exe', 'core/aliasagent-worker.exe', 'native/sidecar.dll']) {
     const entry = manifest.files.find(file => file.path === relative);
     assert(entry && digest(fs.readFileSync(path.join(programRoot, relative))) === entry.sha256.toLowerCase(),
       `Resume package component does not match the manifest: ${relative}`);
@@ -461,12 +460,11 @@ function recoveredCancellation(report) {
 
 const command = programRoot ? {
   executable: path.join(programRoot, 'core', 'aliasagent-core.exe'),
-  args: ['--worker', path.join(programRoot, 'core', 'dartvm.exe'), '--worker-arg=--no-dds',
-    `--worker-arg=${path.join(programRoot, 'core', 'alias_agent_core.dill')}`],
+  args: ['--worker', path.join(programRoot, 'core', 'aliasagent-worker.exe'), '--worker-arg=--native-worker'],
   programRoot, port: await availablePort(), webRoot: path.join(programRoot, 'web', 'dist'),
 } : host && { executable: path.resolve(host),
-  args: ['--worker', path.resolve(vm), `--worker-arg=${path.resolve(worker)}`] };
-const label = command ? 'Rust + Dart worker' : 'Dart';
+  args: ['--worker', path.resolve(worker), '--worker-arg=--native-worker'] };
+const label = programRoot ? 'Rust release' : 'Rust source';
 const counts = (stage2 ? '6000' : process.env.EDIT_TEST_COUNTS ?? '200,6000').split(',').map(Number);
 assert.ok(counts.every(count => Number.isInteger(count) && count > 0 && count <= 24000),
   'EDIT_TEST_COUNTS must contain comma-separated integers between 1 and 24000');

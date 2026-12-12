@@ -1,0 +1,257 @@
+{
+  "manifest": "47a6f929ce912b3490e0146c015d95e37efe97ebec2a611e0701e00f74403b83",
+  "root": "aliasagent-advanced-preview-n6Bk4l/data",
+  "calls": [
+    {
+      "method": "core.ping",
+      "at": "2026-12-12T12:16:31.145Z",
+      "pid": 90632,
+      "sha256": "28ca60b6e114a4aec0a55e83e4aa2430ce2f6dc940fbe344e83e9a83ea50c187"
+    },
+    {
+      "method": "config.get",
+      "at": "2026-12-12T12:16:31.200Z",
+      "pid": 53036,
+      "sha256": "32d78d8c356724073395fabceb2c21f6b4c1a386081aa2098b0cea25fc9ab34f"
+    },
+    {
+      "method": "group.create",
+      "params": {
+        "title": "页面核对 · ADB 验收",
+        "reactionsEnabled": true,
+        "parallelEnabled": true
+      },
+      "at": "2026-12-12T12:16:31.276Z",
+      "pid": 51828,
+      "sha256": "0d0186d469cc362570c0e29366bf25a5b022dc40b08af8352b0f211223fd2a74"
+    },
+    {
+      "method": "group.member.add",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "name": "协调员",
+        "templateName": "general"
+      },
+      "at": "2026-12-12T12:16:31.346Z",
+      "pid": 17772,
+      "sha256": "2cb7a054778c3ae879772f4c256dd810380a83b27461f0e090edbdcbf8cb3162"
+    },
+    {
+      "method": "group.member.add",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "name": "核对员",
+        "templateName": "qa-browser"
+      },
+      "at": "2026-12-12T12:16:31.411Z",
+      "pid": 16216,
+      "sha256": "82e76f8ebe2582bf724b670f22cc2bddf8eb9b1d39fbf5a69d036d9769c69c31"
+    },
+    {
+      "method": "group.update",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "ownerMemberId": "d5e6ee38-f619-4562-97a9-553d4910e91f"
+      },
+      "at": "2026-12-12T12:16:31.469Z",
+      "pid": 90116,
+      "sha256": "bad66d57eed74ce5130d75a022b3b1cfd96d1d46584a4d65c65f9ccacdf4571c"
+    },
+    {
+      "method": "group.send",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "speaker": "19c9913c-a1d2-4715-920b-20fc358cfc1e",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3",
+        "text": "请核对本机验收页面上的编号。"
+      },
+      "at": "2026-12-12T12:16:31.533Z",
+      "pid": 46376,
+      "sha256": "b7c942f9f746dd92b230e11b8d6278e23f4040539ef9521989a16e5ed6e0bd03"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:32.111Z",
+      "pid": 93092,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:32.813Z",
+      "pid": 29152,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:33.696Z",
+      "pid": 29060,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:34.695Z",
+      "pid": 60504,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:35.855Z",
+      "pid": 15484,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:37.167Z",
+      "pid": 57260,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:38.614Z",
+      "pid": 53936,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:40.279Z",
+      "pid": 68220,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:42.033Z",
+      "pid": 72504,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:43.944Z",
+      "pid": 36100,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:45.999Z",
+      "pid": 40716,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:48.269Z",
+      "pid": 91216,
+      "sha256": "ec3407922ba4c635fc315a939e6ba87ec2854424885c59789117f6af589caedc"
+    },
+    {
+      "method": "group.task.get",
+      "params": {
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3"
+      },
+      "at": "2026-12-12T12:16:50.655Z",
+      "pid": 34748,
+      "sha256": "958cad410529fa3c96795999ffbc63c41ead1db09ed553023d0e0224a5a72ae4"
+    },
+    {
+      "method": "browser.screenshot",
+      "params": {
+        "sessionId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+        "memberId": "19c9913c-a1d2-4715-920b-20fc358cfc1e"
+      },
+      "at": "2026-12-12T12:16:50.777Z",
+      "pid": 68736,
+      "sha256": "d588e724f424081c398bd161f7fecc9e508ce94f53a971d9005dde4a5b019e2c"
+    }
+  ],
+  "responses": [
+    {
+      "name": "group_route",
+      "seen": false
+    },
+    {
+      "name": "browser_navigate",
+      "seen": false
+    },
+    {
+      "name": "group_react",
+      "seen": true
+    },
+    {
+      "name": "group_route",
+      "seen": false
+    }
+  ],
+  "groupId": "2e88f155-0614-4497-b53d-2800e6950bbd",
+  "owner": "d5e6ee38-f619-4562-97a9-553d4910e91f",
+  "memberId": "19c9913c-a1d2-4715-920b-20fc358cfc1e",
+  "clientSendId": "8cc4b517-9f91-4e1e-8f24-6c52b4ce6cb3",
+  "seq": 679,
+  "status": "completed",
+  "opened": true,
+  "numberVerified": true,
+  "tools": [
+    {
+      "name": "browser_navigate",
+      "status": "done",
+      "member": "19c9913c-a1d2-4715-920b-20fc358cfc1e"
+    }
+  ],
+  "delivered": true,
+  "image": {
+    "width": 1280,
+    "height": 720,
+    "mime": "image/jpeg",
+    "sha256": "b763a3eef2814038a57b7c80c3bf9202d47d7e87f3ab6cb8b92fc13a27193f1a",
+    "bytes": 22111,
+    "title": "交付核对"
+  },
+  "closed": true
+}

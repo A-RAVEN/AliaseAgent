@@ -7,7 +7,7 @@
 //   - 轮询器：按配置间隔拉、关浮窗停拉、失败给可归因错误态、停止后迟到结果不得上屏。
 import type { ToolCardModel } from '../chat/model';
 
-/** 浏览器工具的封闭清单（与 `lib/services/tool_bootstrap.dart` 注册的四个名字一致）。 */
+/** 浏览器工具的封闭清单（与 核心 注册的四个名字一致）。 */
 export const kBrowserToolNames = [
   'browser_navigate',
   'browser_click',

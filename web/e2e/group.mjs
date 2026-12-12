@@ -507,7 +507,7 @@ async function runFakeChain(group, request) {
       });
       const publicMessage = pushMessage(group, {
         role: 'assistant',
-        content: `${member.name}的公开结论：已改完 lib/a.dart`,
+        content: `${member.name}的公开结论：已改完 src/a.rs`,
         author: member.id,
       });
       group.snapshots[member.id] = {
@@ -1189,7 +1189,7 @@ function startServer() {
       const [a, b, c] = group.members;
       pushMessage(group, { role: 'user', content: '分页历史 1：用户先说话' });
       pushMessage(group, { role: 'assistant', content: '', author: c.id, visibility: 'private-to-author' });
-      pushMessage(group, { role: 'assistant', content: '丁的公开结论：已看完 lib/old.dart', author: c.id });
+      pushMessage(group, { role: 'assistant', content: '丁的公开结论：已看完 src/old.rs', author: c.id });
       pushMessage(group, { role: 'user', content: '分页历史 2：用户又说一句' });
       for (let i = 0; i < 41; i += 1) {
         const who = i % 2 === 0 ? a : b;
@@ -1971,10 +1971,10 @@ if (process.env.GROUP_DEFAULT === '1') {
       window: windows[group.members.length % windows.length],
     });
   }
-  pushMessage(group, { role: 'user', content: '你们两个都看一下 lib/a.dart' });
+  pushMessage(group, { role: 'user', content: '你们两个都看一下 src/a.rs' });
   pushMessage(group, {
     role: 'assistant',
-    content: '甲的公开结论：已改完 lib/a.dart',
+    content: '甲的公开结论：已改完 src/a.rs',
     author: group.members[0].id,
   });
   pushMessage(group, {
@@ -1992,7 +1992,7 @@ if (process.env.GROUP_DEFAULT === '1') {
     windowTokens: group.members[0].window,
     agentType: 'general',
     breakdown: breakdown(group.members[0].window, 1200, 300, 100),
-    messages: [{ role: 'user', content: '你们两个都看一下 lib/a.dart' }],
+    messages: [{ role: 'user', content: '你们两个都看一下 src/a.rs' }],
     system: '你是测试模板。',
     tools: '[]',
     skillFailures: [],

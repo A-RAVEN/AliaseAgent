@@ -148,21 +148,17 @@
 
 > DeepSeek 这一路的失败说明里**一定带着本次实际使用的地址**（就是上面括号里那一段）。先看这个地址对不对，再怀疑查询词 —— 这是"端点配错了"和"查询写错了"唯一能分开的地方。
 
-### 想确认"DeepSeek 搜索到底开起来没有"
+### 检查 DeepSeek 搜索的识别条件
 
-在仓库根目录跑这一条（**只读可用后端清单，不发起任何搜索、不花钱**）：
+开发版构建好后，在仓库根用 Python 运行探针。默认使用模拟凭据和临时目录，仅检查工具库能否识别 DeepSeek，不读取个人配置，不发起搜索。
 
-```
-dart run scripts/deepseek_search_probe.dart
-```
-
-它会打印这次实际认出来的后端清单，最后一行是结论，例如：
-
-```
-[探针] 结论：DeepSeek 搜索可用（清单里有 deepseek，界面上的 web_search 也会出现）
+```powershell
+python scripts/deepseek_search_probe.py
 ```
 
-如果最后一行说不可用，它同时会告诉你要改哪两处（地址要指向 `api.deepseek.com`，配置里要写 `"search": {"deepseek": {}}`）。加 `--no-deepseek-section` 可以模拟"完全没配 DeepSeek 搜索"的情形，加 `--session-base <地址>` 可以模拟"模型走别的网关"。
+可加 `--no-deepseek-section` 模拟未配置 `search.deepseek`，或用 `--no-own-key --session-base <地址>` 模拟复用其他网关。探针显示「可用」只说明这组模拟配置通过识别。
+
+仅在传入 `--search "<搜索词>"` 时才发起一次**可能计费**的真实查询。它读取 `ALIASAGENT_CONFIG` 指定的配置，未指定时读取日常版 `~/.aliasagent/config.json`，使用其中的搜索配置及 `general` 模板对应的 Provider。请先确认目标配置，不要将真实密钥写进命令行。
 
 ## 限制
 

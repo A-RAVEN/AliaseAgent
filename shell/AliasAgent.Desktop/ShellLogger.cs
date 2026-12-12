@@ -7,7 +7,7 @@ public static class ShellPaths
     public static string UserHome =>
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    /// <summary>产品配置目录（`~/.aliasagent`，与 Flutter / 核心共用同一份）。</summary>
+    /// <summary>产品配置目录（`~/.aliasagent`，与 核心共用同一份）。</summary>
     internal static RuntimeProfile? CurrentProfile { get; set; }
 
     public static string ConfigDir => CurrentProfile?.DataRoot ?? Path.Combine(UserHome, ".aliasagent");
@@ -61,14 +61,11 @@ public static class ShellPaths
     public static IReadOnlyList<string> SignalRelativePaths { get; } = new[]
     {
         RelativeToConfigDir(CoreHeartbeatPath),
-        RelativeToConfigDir(CoreVmUriPath),
     };
 
     /// <summary>核心心跳文件（核心写、壳读；`~/.aliasagent/core.heartbeat`）。</summary>
     public static string CoreHeartbeatPath => Path.Combine(ConfigDir, "core.heartbeat");
 
-    /// <summary>VM service URI 文件（核心写、壳读；`~/.aliasagent/core.vmuri`）。</summary>
-    public static string CoreVmUriPath => Path.Combine(ConfigDir, "core.vmuri");
 
     /// <summary>把绝对路径换成相对配置目录的记号（统一用 `/` 分隔）。</summary>
     public static string RelativeToConfigDir(string absolute) =>
