@@ -5,7 +5,7 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { waitFor } from './real_core.mjs';
 
-export async function pairedFold(core, call) {
+export async function pairedFold(core, call, {resume, observe=()=>{}}={}) {
   const rpc = (method,params) => call(core,method,params);
   const ping = await rpc('core.ping');
   assert(ping.profile==='test' && ping.launchId===core.launchId &&
@@ -25,9 +25,14 @@ export async function pairedFold(core, call) {
       const body=JSON.parse(Buffer.concat(chunks));
       const summary=JSON.stringify(body.system).includes('群聊摘要器');
       if(summary) folded++;
-      if(!summary && JSON.stringify(body.messages).includes('你负责核对清单，待确认。')) restored=true;
+      const messages=JSON.stringify(body.messages);
+      const projection=messages.includes('你负责核对清单，待确认。');
+      const named=messages.includes('你[阿岚]负责核对清单，待确认。');
+      const raw=messages.includes('请核对清单。保留原始依据。');
+      observe({summary,projection,named,raw,count:body.messages.length});
+      if(!summary && projection && !named && !raw) restored=true;
       const text=summary?JSON.stringify([{self:'你'},'负责核对清单，待确认。']):
-        '我负责核对清单，待确认。'+(folded?'':'核验资料。'.repeat(72));
+        '我负责核对清单，待确认。'+(folded||resume?'':'核验资料。'.repeat(72));
       res.writeHead(200,{'content-type':'text/event-stream'});
       function send(type,data={}) {res.write('data: '+JSON.stringify({type,...data})+'\n\n');}
       send('message_start',{message:{id:'paired',type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:10,output_tokens:0}}});
@@ -42,20 +47,26 @@ export async function pairedFold(core, call) {
   const update=base_url=>rpc('config.save',{providers:{[name]:{base_url}}});
   const id=randomUUID().slice(0,8);
   const templateName='折叠验收'+id;
-  const title='分工与待办 '+id;
+  const title=resume?.title??'分工与待办 '+id;
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
   try {
     await update('http://127.0.0.1:'+server.address().port);
-    await rpc('template.derive',{source:'general',name:templateName,changes:{
-      tools:[],maxContextTokens:20000,compactionThresholdPercent:1,compactionWaitThresholdPercent:1}});
-    const {group}=await rpc('group.create',{title,reactionsEnabled:false});
-    const groupId=group.id;
-    const add=async name=>(await rpc('group.member.add',{groupId,name,templateName})).member.id;
-    const speaker=await add('阿岚');
-    await add('小林');
-    await rpc('group.update',{groupId,ownerMemberId:speaker});
+    let groupId=resume?.groupId, speaker=resume?.speaker;
+    if(!resume) {
+      await rpc('template.derive',{source:'general',name:templateName,changes:{
+        tools:[],maxContextTokens:20000,compactionThresholdPercent:1,compactionWaitThresholdPercent:1}});
+      groupId=(await rpc('group.create',{title,reactionsEnabled:false})).group.id;
+      const add=async name=>(await rpc('group.member.add',{groupId,name,templateName})).member.id;
+      speaker=await add('阿岚');
+      await add('小林');
+      await rpc('group.update',{groupId,ownerMemberId:speaker});
+    }
     const sends=[];
-    for(const text of ['请核对清单。'+'保留原始依据。'.repeat(74),'还有哪些未办事项？']) {
+    // Creating a node and replacing the source are separate decisions.
+    // After turn 2 the distance is 104. Turn 3 moves it past 200.
+    const prompts=['请核对清单。'+'保留原始依据。'.repeat(74),'还有哪些未办事项？',
+      '请核对剩余事项。'+'保留原始依据。'.repeat(60)];
+    for(const text of prompts.slice(resume?2:0)) {
       const clientSendId=randomUUID();
       const result=await rpc('group.send',{groupId,speaker,clientSendId,text});
       let task;
@@ -67,7 +78,8 @@ export async function pairedFold(core, call) {
       assert.equal(task.userSeq,result.triggerSeq);
       sends.push({clientSendId,userSeq:task.userSeq});
     }
-    assert(folded && restored);
+    assert.equal(folded,resume?0:1,'Expected one summary and no regeneration on resume');
+    assert(restored,'Model request must contain the projected summary without raw source or identity marker');
     const listed=await rpc('session.list');
     assert(listed.sessions.some(s=>s.id===groupId&&s.title===title));
     return {launchId:ping.launchId,dataRoot:ping.dataRoot,groupId,title,speaker,sends,folded,restored};

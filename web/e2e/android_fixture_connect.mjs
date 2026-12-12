@@ -26,6 +26,23 @@ export function classifyTarget(authority) {
   return host === '192.0.2.64' ? 'matchedIp' : 'matchedHost';
 }
 
+// Observation only. Do not normalize the authority before classifyTarget:
+// only the two historical, exact destinations may reach the TLS listener.
+export function destination(authority) {
+  const parts = /^(?:\[([0-9a-f:.]+)\]|([^:\s/?#@]+)):(\d{1,5})$/i.exec(authority.toLowerCase());
+  if (!parts || Number(parts[3]) > 65535) return 'invalid:invalid';
+  const host = (parts[1] ?? parts[2]).replace(/\.$/, '');
+  const kind = host === 'aliasagent-fixture.cpolar.cn' ? 'fixture-host'
+    : host === '192.0.2.64' ? 'fixture-ip'
+    : /^::ffff:(?:192\.0\.2\.64|c000:240)$/.test(host) ? 'fixture-mapped'
+    : host === 'aliasagent-fixture-second.cpolar.cn' ? 'secondary'
+    : host.endsWith('.cpolar.cn') ? 'other-cpolar'
+    : /^(?:connectivitycheck\.gstatic\.com|clients3\.google\.com|connectivitycheck\.android\.com)$/.test(host) ? 'system-check'
+    : /^10\.0\.2\.\d+$/.test(host) ? 'emulator-local'
+    : net.isIPv4(host) ? 'other-ipv4' : net.isIPv6(host) ? 'other-ipv6' : 'other-name';
+  return kind + ':' + (parts[3] === '443' ? 'https' : parts[3] === '80' ? 'http' : 'other');
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   assert.deepEqual(process.argv.slice(2), ['19445', '19466']);
   const server = http.createServer((_request, response) => {
@@ -33,6 +50,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     response.writeHead(403).end();
   });
   server.maxConnections = 24;
+  let serial = 0;
   server.on('connection', socket => {
     console.log('accepted');
     socket.once('data', () => console.log('receivedBytes'));
@@ -46,6 +64,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log('connect');
     const stage = classifyTarget(request.url);
     console.log(stage);
+    const id = ++serial;
+    const ua = /\bAliasAgentAndroid\/1\b/.test(request.headers['user-agent'] ?? '') ? 'apk' : 'unknown';
+    console.log(['route', Date.now(), id, destination(request.url), stage, ua].join(':'));
     if (stage !== 'matchedHost' && stage !== 'matchedIp') {
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
@@ -58,6 +79,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
     });
     fixture.once('connect', () => {
+      // Ephemeral local port joins this tunnel to its TLS stream in memory.
+      // Nothing identifying a network endpoint goes into the saved evidence.
+      console.log(['tunnel', id, fixture.localPort].join(':'));
       console.log('upstreamConnected');
       client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
       if (head.length) fixture.write(head);

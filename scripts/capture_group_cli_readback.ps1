@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$TestRoot,
-    [Parameter(Mandatory)][string]$EvidenceDirectory
+    [Parameter(Mandatory)][string]$EvidenceDirectory, [string]$PairedReport
 )
 $ErrorActionPreference = 'Stop'
 $packageRoot = (Resolve-Path -LiteralPath $Package).Path
@@ -10,9 +10,28 @@ $original = (Resolve-Path -LiteralPath $TestRoot).Path
 $checkpoint = switch -Wildcard (Split-Path -Leaf $original) {
     'stage3-group-overlap-*' { 'stage3-checkpoint.json' }
     'stage4-compaction-*' { 'stage4-checkpoint.json' }
+    'aliasagent-advanced-preview-n6Bk4l' {
+        if ($PairedReport -notmatch '^stage[45]-[a-z0-9-]+$' -or
+            $original -ine (Join-Path $env:TEMP 'aliasagent-advanced-preview-n6Bk4l')) {
+            throw 'Expected the existing paired QA root and an identified report'
+        }
+        $PairedReport.Substring(0,6) + '-group.json'
+    }
     default { throw 'Expected the isolated group acceptance root' }
 }
-$record = Get-Content -LiteralPath (Join-Path $original $checkpoint) -Raw | ConvertFrom-Json
+$report = if ($checkpoint -like 'stage*-group.json') {
+    Join-Path $PSScriptRoot "../build/1d-transport-discovery/$PairedReport/$checkpoint"
+} else { Join-Path $original $checkpoint }
+$record = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+if ($PairedReport) {
+    if ($record.dataRoot -ine (Join-Path $original 'data')) { throw 'Paired evidence root mismatch' }
+    # The synthetic home and system-only search path must not discover or
+    # start an external tunnel when reading the paired fixture on desktop.
+    $settings = Get-Content -LiteralPath (Join-Path $original 'data/mobile-access/settings.json') -Raw | ConvertFrom-Json
+    if ($settings.executable -or (Test-Path (Join-Path $env:SystemRoot 'System32/cpolar.exe'))) {
+        throw 'The readback must have no cpolar binary'
+    }
+}
 $turn = if ($checkpoint -eq 'stage4-checkpoint.json') { $record.turns.H } else { $record.turns.A }
 if (!$turn.clientSendId -or !$turn.triggerSeq) { throw 'Missing CLI receipt' }
 $manifest = Join-Path $packageRoot 'release-manifest.json'
@@ -27,7 +46,7 @@ $data = (Resolve-Path -LiteralPath (Join-Path $original 'data')).Path
 $evidence = [IO.Directory]::CreateDirectory($EvidenceDirectory).FullName
 $image = Join-Path $evidence 'desktop-group.png'
 if (Test-Path -LiteralPath $image) { throw 'Evidence already exists' }
-$apps = Get-Process -Name 'AliasAgent.Desktop','aliasagent-core','emulator','qemu-system-x86_64' -ErrorAction SilentlyContinue
+$apps = Get-Process -Name 'AliasAgent.Desktop','aliasagent-core','aliasagent-worker','stage5-paired-worker','emulator','qemu-system-x86_64' -ErrorAction SilentlyContinue
 if ($apps) { throw 'Another application occupies the acceptance slot' }
 $standalone = Get-CimInstance Win32_Process -Filter "Name='dartvm.exe' OR Name='dart.exe'" |
     Where-Object { $_.CommandLine -match '(?:alias_agent_core\.(?:dart|dill)|bin[\\/]headless_core\.dart)' }
@@ -114,7 +133,19 @@ try {
     if (!$shown.requested) { throw 'Workspace navigation failed' }
     Start-Sleep -Seconds 2
     & (Join-Path $PSScriptRoot 'capture_windows_release_window.ps1') -WindowPid $shell.Id -ShellPath $shellFile -Dest $image
+    if ($record.single.sessionId) {
+        $single = $record.single
+        $receipt = Invoke-GroupCLI 'send.status' @{sessionId=$single.sessionId;clientSendId=$single.clientSendId}
+        if ($receipt.status -ne 'completed') { throw 'Previous single delivery not restored' }
+        $shown = Invoke-GroupCLI 'workspace.show' @{target='session';id=$single.sessionId}
+        if (!$shown.requested) { throw 'Single session navigation failed' }
+        Start-Sleep -Seconds 2
+        $singleImage = Join-Path $evidence 'desktop-single.png'
+        & (Join-Path $PSScriptRoot 'capture_windows_release_window.ps1') -WindowPid $shell.Id -ShellPath $shellFile -Dest $singleImage
+        $singleHash = (Get-FileHash $singleImage).Hash
+    }
     [ordered]@{groupId=$record.groupId; clientSendId=$turn.clientSendId; port=$port
+        singleId=$record.single.sessionId; singleSendId=$record.single.clientSendId; singleImageSha256=$singleHash
         dataRoot=$data; launchId=$identity.launchId; windowPid=$shell.Id; hostPid=$hostProcess.ProcessId; workerPid=$identity.pid
         manifestSha256=$record.build.manifestSha256; imageSha256=(Get-FileHash $image).Hash} | ConvertTo-Json
 } finally {
@@ -133,7 +164,8 @@ try {
                 Where-Object ExecutablePath -IEQ (Join-Path $packageRoot 'core/aliasagent-core.exe'))
             foreach ($owner in $remaining) {
                 $tree = @($owner) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($owner.ProcessId)" |
-                    Where-Object ExecutablePath -IEQ (Join-Path $packageRoot 'core/dartvm.exe'))
+                    Where-Object { $_.ExecutablePath -in @((Join-Path $packageRoot 'core/dartvm.exe'),
+                        (Join-Path $packageRoot 'core/aliasagent-worker.exe')) })
                 foreach ($row in $tree) {
                     $pidFile = Join-Path $qaHome "shutdown-$($row.ProcessId)"
                     $writer.Write([int]$row.ProcessId, "$pidFile.dmp", 0x1000) |

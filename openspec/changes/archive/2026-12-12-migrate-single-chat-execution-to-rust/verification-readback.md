@@ -24,7 +24,7 @@ node web/e2e/android_paired_acceptance.mjs --checkpoint stage2-android-01
 
 `stage2-cli.json` 记录新会话 ID、发送 ID、唯一标题和附件哈希。只读截取当前 Android 前台的 `android-stage2-session-list.png`，在实际会话列表人工复核 `Stage 2 Android <报告名>` 后才能记录同根 GUI 读回通过。移动端禁止本机 `workspace.show` 事件，启动也没有会话深链入口，因此正文、工具卡和附件在手机中的显示仍待验。原阶段 1D 的会话改名流程仅适用于省略 `--stage2` 的调用。
 
-最后一行仅读取检查点报告中的布尔项和 TLS 阶段状态。核对 `restore-trusted-endpoint` 时依次查看核心身份、worker 所属进程、移动状态、旧设备计数、新端口发布和实际 HTTPS 探测。此前 1D 的第二轮停在该检查点，尚未启动 Android。解码器已处理第一轮 AVD 名尾部 CR。[阶段 1D 原始交接](../ship-rust-transport-in-windows-shell/phase1-handoff.md#尚待核对)
+最后一行仅读取检查点报告中的布尔项和 TLS 阶段状态。核对 `restore-trusted-endpoint` 时依次查看核心身份、worker 所属进程、移动状态、旧设备计数、新端口发布和实际 HTTPS 探测。此前 1D 的第二轮停在该检查点，尚未启动 Android。解码器已处理第一轮 AVD 名尾部 CR。[阶段 1D 原始交接](../../ship-rust-transport-in-windows-shell/phase1-handoff.md#尚待核对)
 
 2026 年 12 月 12 日香港时间，两轮 RC2 实跑均使用 `build/stage2-mobile-worker.dill`。报告位于 `build/1d-transport-discovery/<报告名>`：
 
