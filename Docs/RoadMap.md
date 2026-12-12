@@ -151,6 +151,8 @@
 
 实际记录：13:56:44 开始限时执行。阶段 1 的受控超时已取得宿主和 worker 的可解析 dump，单进程采集失败与宿主先退出两种情况也已验证。
 
+14:08 香港时间完成阶段 1 交接并开始阶段 2。阶段 1 提交 `96b3bcf`；Windows 候选正常启动、关停及旧版→候选→旧版同根读写通过。长时壳夹具与 Android 夹具在进入目标断言前失败，正式包旧设备续期、净机等项目仍待验，change 保持开放。[阶段 1 证据与欠项](../openspec/changes/ship-rust-transport-in-windows-shell/phase1-handoff.md) · [阶段 2 的单聊与工具任务](../openspec/changes/migrate-single-chat-execution-to-rust/tasks.md)
+
 **当前进度**　阶段 0 已完成。Dart 源码核心与已安装的 Windows 1.1.0 发布核心通过同一套隔离验收。阶段 1 接管连接入口。[基线验收](../openspec/changes/archive/2026-12-11-baseline-rust-core-compatibility/verification.md) · [阶段清单](../TODO.md#rust-核心迁移)
 
 阶段 1A–1C 已归档。Rust 在 Windows x64 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，并承载配对手机 HTTPS/WebSocket 入口。Dart 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回、长工具和慢下载并行时的心跳与关停，以及真实 TLS 配对、撤销和同根重启。代表性 CLI 验收保存了原生桌面的群交付与移动设置读回，以及 Android 客户端读取同根会话改名的前后截图。原 164 行操作表保留历史证据，未覆盖断言单独记录。[剩余证据与对应编号](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md)。阶段 1D 接入可发布的桌面壳，并验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
