@@ -23,7 +23,7 @@
 
 | 检查 | 可复用证据与范围 |
 | --- | --- |
-| 目标端口已被占用 | [1A 本机监听验收](../archive/2026-12-11-introduce-rust-local-listener/verification.md)记录 Rust bind 冲突时退出 1。现有 `web/e2e/rust_listener_lifecycle.mjs` 的实际测试在拒绝外来启动后再向原进程发 ping 并核对原 launchId；[1C 最终回归](../archive/2026-12-12-host-paired-mobile-transport-in-rust/evidence/final-transport-regression.json)保留了该生命周期套件结果。两者均为隔离 Rust 传输证据。 |
+| 目标端口已被占用 | [1A 本机监听验收](../2026-12-11-introduce-rust-local-listener/verification.md)记录 Rust bind 冲突时退出 1。现有 `web/e2e/rust_listener_lifecycle.mjs` 的实际测试在拒绝外来启动后再向原进程发 ping 并核对原 launchId；[1C 最终回归](../2026-12-12-host-paired-mobile-transport-in-rust/evidence/final-transport-regression.json)保留了该生命周期套件结果。两者均为隔离 Rust 传输证据。 |
 | 外部端点能回应但不属于本次启动 | 壳单测 `ExistingCoreCannotSatisfyReadinessOrReceiveShutdown` 用模拟 WS 对照，断言端口预检拒绝且未发送消息；强制进入探测和停机发送器时，错误 launchId 只收到两次 ping，没收到 shutdown。此处记录测试断言；实测用例结果另核。 |
 | 数据锁拒绝第二取锁者 | `test/integration/web_core_rpc_test` 的「启动取锁文件；已被占用时显式失败」通过两个锁句柄断言 Windows 第二次获取返回既有冲突错误，释放后再次成功。同文件还在运行核心持有锁时断言第二个锁对象失败。此处记录测试断言；未为本次重复运行核心。 |
 | 当前制品持锁、退出释放 | [rc.2 关闭 VM service 的真实进程记录](evidence/packaged-vm-service-disabled.json)通过同包 CLI 确认隔离根，验证业务进程持锁、Rust 为唯一监听者、停机后锁/进程/端口释放。该检查使用同包 Rust 及生产 kernel 直接启动，未验证第二个完整发布壳的冲突拒绝。 |

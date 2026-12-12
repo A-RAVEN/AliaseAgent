@@ -59,7 +59,7 @@ node web/e2e/paired_mobile_transport.mjs --shell-liveness "$CandidateRelease/cor
 
 ## Android 同根 CLI 读回
 
-复用 1C 已配对的 `rustmobile:5558` 和 19466 来源。它的 test 数据根为 `%TEMP%/aliasagent-advanced-preview-n6Bk4l/data`，管理入口使用 55224，已有标记会话为 `fixture-origin-marker`。保留该 AVD 的现有应用数据，用原验收 APK `com.aliasagent.mobile.acceptance` 及隔离 DNS/CONNECT 代理，经 `aliasagent-fixture.cpolar.cn:443` 到 19466。Android 验收包继续精确验证该域及原测试 CA。只读检查已确认现存公开 CA 与数据根相同、叶证书的 SAN 精确匹配、签名与有效期正确。已有设备授权只随原 API 来源及原数据根使用。[1C 读回证据](../archive/2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md#android-已配对客户端)
+复用 1C 已配对的 `rustmobile:5558` 和 19466 来源。它的 test 数据根为 `%TEMP%/aliasagent-advanced-preview-n6Bk4l/data`，管理入口使用 55224，已有标记会话为 `fixture-origin-marker`。保留该 AVD 的现有应用数据，用原验收 APK `com.aliasagent.mobile.acceptance` 及隔离 DNS/CONNECT 代理，经 `aliasagent-fixture.cpolar.cn:443` 到 19466。Android 验收包继续精确验证该域及原测试 CA。只读检查已确认现存公开 CA 与数据根相同、叶证书的 SAN 精确匹配、签名与有效期正确。已有设备授权只随原 API 来源及原数据根使用。[1C 读回证据](../2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md#android-已配对客户端)
 
 退出 Windows 可见验收窗口并检查原核心已释放，再由验收操作者串行启动该测试后端和单个 Android 窗口。候选 Rust 宿主可使用发布包 EXE，业务由 test 专用 worker 驱动本地 TLS。启动时为该次核心设置唯一 `ALIASAGENT_LAUNCH_ID`。正常启动验收 APK 并确认旧配对已恢复，保持普通会话列表前台。由正式包的管理 CLI 发起改名，收集脚本本身无需重启或修改任何设备。
 
@@ -80,4 +80,4 @@ node web/e2e/android_paired_cli_readback.mjs "$CandidateRelease/aliasagent.exe" 
 
 正式包的移动入口通过其生产 cpolar 客户端和正常 HTTPS 信任建立连接。与正式回退一起覆盖已有设备，需要一套获授权的合成验收账户、两版均可访问的同一个预留 HTTPS 来源，以及由正式前版在合成 daily 数据根创建的设备授权。连续阶段保留完全相同的数据根和来源，先核对前版已能续期，再依次在候选、前版续期并读回同一合成会话。每次先确认退出、端口和锁释放。协议客户端可以在同一进程内持有设备 cookie，仅记录续期 HTTP 状态、读取结果及回退后新增写入，避免把 cookie、邀请码或会话令牌写入磁盘或日志。若用普通 Android 客户端核对，在每段阶段继续使用原应用状态与同一受信来源。
 
-已有 19466 授权属于隔离 test worker 及私有 CA。独立的 1.1.0 发布包及候选生产 worker 在合成 daily 根没有该 test worker 的 CA 注入，设备授权亦不跨数据根。没有专用且已授权的生产 HTTPS 来源时，正式回退里的设备续期保持待验。[独立 test 根上的续期与持久化流程](../../../web/e2e/paired_mobile_persistence.mjs)可作为传输机制证据，正式回退的配置、会话与附件则由前述正式包驱动核对。
+已有 19466 授权属于隔离 test worker 及私有 CA。独立的 1.1.0 发布包及候选生产 worker 在合成 daily 根没有该 test worker 的 CA 注入，设备授权亦不跨数据根。没有专用且已授权的生产 HTTPS 来源时，正式回退里的设备续期保持待验。[独立 test 根上的续期与持久化流程](../../../../web/e2e/paired_mobile_persistence.mjs)可作为传输机制证据，正式回退的配置、会话与附件则由前述正式包驱动核对。

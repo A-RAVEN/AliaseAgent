@@ -63,4 +63,4 @@
 
 20:55 仅在 RC5 隔离副本替换桌面 DLL 并更新其清单哈希。按原群、发送和数据根重新核对收尾。窗口 25012 先进入 Stopping，核心 19052 与壳退出 0，Job 为空，端口 55240 已释放，未出现错误页或强杀。选项、心跳恢复和崩溃订阅测试 5/5 通过。[退出前窗口](evidence/android-readback/desktop-exit.png) · [前后日志](evidence/android-readback/exit-check.json)
 
-截至 RC5 默认构建未切换。无 SDK 净机、生产 cpolar 原设备跨真实版本续期仍待验。隔离续期、自检超时和旧核心 大编辑失败分开见[阶段一补记](../ship-rust-transport-in-windows-shell/phase1-handoff.md)。
+截至 RC5 默认构建未切换。无 SDK 净机、生产 cpolar 原设备跨真实版本续期仍待验。隔离续期、自检超时和旧核心 大编辑失败分开见[阶段一补记](../2026-12-13-ship-rust-transport-in-windows-shell/phase1-handoff.md)。

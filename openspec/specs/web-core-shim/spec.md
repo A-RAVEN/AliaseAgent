@@ -5,6 +5,7 @@
 规定 AliasAgent 的Rust 无头核心（加载 C++ sidecar）与 web 客户端之间的端到端契约：同一回环 HTTP 服务上提供 WebSocket/JSON-RPC 通道与本机静态服务，并以完整 web 聊天屏完成「发消息 → 流式回复 → 工具卡片」的端到端流程。聊天屏的完整 UI 行为契约（消息/工具轮渲染与折叠、贴底跟随与跳底、会话虚拟滚动、消息分页加载、自动重连）见 `web-chat-screen` 能力；本能力只规定静态服务与端到端连通。
 ## Requirements
 ### Requirement: 无头核心进程独立启动并回显访问地址
+
 系统 SHALL 提供 Rust 宿主及独立业务进程组成的无头入口，通过原生接口加载 C++ sidecar。核心 SHALL 仅绑定回环地址。
 
 监听端口 SHALL 按以下优先级决定：显式 `--port <n>` > 配置项 `core.port` > 环境的具名默认端口（日常出厂 16705、开发使用独立固定默认值，均登记在用户文档）。`--port 0` SHALL 保留「交回 OS 分配」的调试与测试形态。端口值 MUST NOT 以裸数字出现在代码里，SHALL 来自配置项默认值或具名常量。合法范围 SHALL 是 1–65535（TCP 端口域）。`<1024` 的低端口 MUST NOT 被描述成「需要管理员权限」——Windows 上没有 Unix 式特权端口（对抗审查实测非提权绑定 80 与 1023 均成功），它只是容易与系统服务相撞，文档 SHALL 写「不推荐」而不是「需要提权」。配置项 `core.port` 缺席、不是整数或越界时 SHALL 回落默认常量并留一行日志（回落可见，不静默），MUST NOT 因此拒绝启动；`--port` 是显式输入，非法时 SHALL 报错退出（不猜用户意图）。
@@ -60,13 +61,6 @@
 - **WHEN** 壳指定当前环境并使用清单中的核心入口从发布目录启动
 - **THEN** 核心找到同一版本的 sidecar 和静态页面，使用指定环境的数据根、锁和监听端口
 
-### Requirement: 核心业务层脱离旧界面依赖
-过渡期核心服务及其数据模型 SHALL 脱离桌面渲染环境运行，保留业务行为和日志捕获能力。
-
-#### Scenario: 无界面运行
-- **WHEN** 在无桌面依赖的环境加载业务服务
-- **THEN** 加载成功且业务行为不变
-
 ### Requirement: WebSocket JSON-RPC 通道
 核心 SHALL 在同一回环 HTTP 服务上提供 WebSocket 升级，通道 SHALL 使用 JSON-RPC 2.0：带 id 的请求/响应用于方法调用，无 id 的 notification 用于服务端事件推送。非法 JSON-RPC 输入 SHALL 返回可区分的错误响应而非崩溃。
 
@@ -117,9 +111,9 @@
 - **THEN** 核心推送可归因的失败事件（含原因），客户端能显示错误，MUST NOT 静默停止
 
 ### Requirement: 会话与消息查询支持分页
-核心 SHALL 暴露会话列表与消息查询的 RPC 方法。消息查询 SHALL 支持游标/分页参数，按请求方给定的页返回，**在 message.query 读路径上** MUST NOT 一次性把整条会话历史全量载入内存。页大小 SHALL 由请求方必填，缺 pageSize SHALL 返回可区分错误（JSON-RPC -32602），核心 MUST NOT 发明默认上限魔数。分页方法 SHALL 以可选扩展/新接口提供，MUST NOT 改既有 MessageRepository 接口签名（保住 implements 夹具）。既有 旧界面框架 与 Agent.restore 使用的全量查询方法 SHALL 保留不变；**发送/创建路径经 restore 全量载入历史属现状，不在本能力范围**。
+核心 SHALL 暴露会话列表与消息查询的 RPC 方法。消息查询 SHALL 支持游标/分页参数，按请求方给定的页返回，**在 message.query 读路径上** MUST NOT 一次性把整条会话历史全量载入内存。页大小 SHALL 由请求方必填，缺 pageSize SHALL 返回可区分错误（JSON-RPC -32602），核心 MUST NOT 发明默认上限魔数。分页方法 SHALL 以可选扩展/新接口提供，MUST NOT 改既有 MessageRepository 接口签名（保住 implements 夹具）。既有 客户端与 Agent.restore 使用的全量查询方法 SHALL 保留不变；**发送/创建路径经 restore 全量载入历史属现状，不在本能力范围**。
 
-**additive 扩展（web-chat-screen 引入，保留前向兼容）**：消息查询 SHALL 支持**尾锚模式**（anchor=tail，缺省）——不传游标时返回**最新一页**（按 seq 降序取 pageSize 条再反转为升序）；SHALL 支持**反向游标 beforeSeq**（`seq < beforeSeq` 降序取页再反转）用于上翻加载更早页；返回 SHALL 含 `prevCursor`（本页首条 seq，指向更早页，无更早时为 null）。既有 afterSeq/nextCursor 前向语义与 anchor=head 行为 SHALL 保留不变（旧界面框架 不受影响）。
+**additive 扩展（web-chat-screen 引入，保留前向兼容）**：消息查询 SHALL 支持**尾锚模式**（anchor=tail，缺省）——不传游标时返回**最新一页**（按 seq 降序取 pageSize 条再反转为升序）；SHALL 支持**反向游标 beforeSeq**（`seq < beforeSeq` 降序取页再反转）用于上翻加载更早页；返回 SHALL 含 `prevCursor`（本页首条 seq，指向更早页，无更早时为 null）。既有 afterSeq/nextCursor 前向语义与 anchor=head 行为 SHALL 保留不变（客户端不受影响）。
 
 #### Scenario: 分页查询消息
 - **WHEN** 客户端以游标与页大小调用消息查询
@@ -139,7 +133,7 @@
 
 #### Scenario: 前向兼容保留
 - **WHEN** 客户端以 afterSeq（anchor=head）调用消息查询
-- **THEN** 行为与扩展前一致（seq > afterSeq 升序取页 + nextCursor），旧界面框架 既有路径不受影响
+- **THEN** 行为与扩展前一致（seq > afterSeq 升序取页 + nextCursor），客户端既有路径不受影响
 
 #### Scenario: 会话列表
 - **WHEN** 客户端调用会话列表方法
@@ -155,13 +149,6 @@
 #### Scenario: 静态服务 serve 构建产物
 - **WHEN** 浏览器请求回显 URL 的根路径
 - **THEN** 核心 serve web 客户端构建产物（index.html 与资源），客户端可加载运行
-
-### Requirement: 新旧桌面客户端过渡期并存
-过渡期无头核心 SHALL 与旧客户端共享数据格式，禁止同时写入同一数据根。
-
-#### Scenario: 同根重复启动
-- **WHEN** 已有核心持锁
-- **THEN** 后启动的进程退出并明确说明冲突，不更改数据
 
 ### Requirement: 错误路径可观察
 核心的启动失败、sidecar 加载失败、RPC 方法失败 SHALL 产生可归因的错误信息（输出或 JSON-RPC 错误响应），MUST NOT 静默失败。测试 SHALL 能在断言前观察到实际事件/调用与错误现场。
@@ -354,6 +341,7 @@
 - **THEN** 返回可归因「丁当前没有在运行」结果，`reactionChainStopped` 不为 true；「乙」的链继续运行
 
 ### Requirement: 核心优雅停机
+
 核心 SHALL 暴露 JSON-RPC 方法 `core.shutdown`（无参数）。**时序 SHALL 是「先回包、再停机」**：handler 只返回 `{"ok": true}`（并登记「响应已刷出」回调），WebSocket 侧先把响应写出、再关闭该连接，然后才触发停机。MUST NOT 先停机再回包——那样连接会被提前关掉，响应留在队列里，调用方看到的是「调了但没回」。
 
 核心 SHALL 提供**入口与测试共用的**停机等待点 ：等待「`core.shutdown` 的响应已刷出」或 SIGINT，随后执行停机并返回停机报告。测试 MUST NOT 自拼一套停机序列（否则验的是测试自己）。
@@ -571,3 +559,11 @@
 #### Scenario: 旧库与既有调用方
 - **WHEN** 读取仅有旧消息字段的会话，或既有客户端忽略新的可选字段
 - **THEN** 原有正文、工具、附件及游标仍可读取；缺失顺序的记录不会返回推测的段落
+
+### Requirement: 同一数据根单核心运行
+
+无头入口与桌面入口 SHALL 对同一数据根使用相同独占锁并在指南中说明。开发壳可连接身份已验证的独立开发核心。
+
+#### Scenario: 同根重复启动
+- **WHEN** 已有实例持锁时再启动新核心
+- **THEN** 新进程在读写 DB 或清理 spill 之前即明确拒绝。

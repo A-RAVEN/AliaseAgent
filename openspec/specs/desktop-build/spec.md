@@ -3,17 +3,9 @@
 ## Purpose
 
 规定 Windows 开发入口如何构建 Rust 核心、CLI、原生库、Web 客户端与桌面壳，如何报告构建故障并在启动前验证制品。开发版按指针切换本地动态库，独立发布目录只加载本版本随包交付的依赖。
-
 ## Requirements
-
-### Requirement: Build failure self-heal
-此条限定于迁移前的桌面启动器。因已失效的资源缓存导致构建失败时，旧启动器 SHALL 只刷新相关缓存并重试一次，保留已有编译产物。当前原生构建按下节报告故障。
-
-#### Scenario: 旧缓存失效
-- **WHEN** 旧版增量构建引用已移除的资源
-- **THEN** 旧启动器只刷新受影响的资源缓存，重试仍失败时报告具体原因并停止
-
 ### Requirement: Real build error surfaced and classified
+
 开发脚本 SHALL 保留失败步骤的实际工具输出，指出缺失前置，非零退出时停止后续步骤。
 
 #### Scenario: 工具链或编译失败
@@ -21,6 +13,7 @@
 - **THEN** 可区分缺件与构建错误，保留命令或依赖名，不启动旧产物
 
 ### Requirement: Consistent sidecar build (no cross-configuration overwrite)
+
 开发入口 SHALL 直接构建指定配置的 sidecar，将相同输出目录的依赖作为一组原子切换。发布目录 MUST NOT 跟随开发指针。
 
 #### Scenario: 切换 DLL
@@ -28,6 +21,7 @@
 - **THEN** 开发入口读取新内容目录，旧目录和发布包保持原样
 
 ### Requirement: Build output verification before launch
+
 开发构建 SHALL 依次检查核心、CLI、原生库、Web 构建。桌面入口还须校验壳与 WebView2 加载器。
 
 #### Scenario: 开发产物不全
@@ -35,6 +29,7 @@
 - **THEN** 失败中止，不使用其他安装目录或旧 SDK 补件
 
 ### Requirement: Smoke test exercises the freshly built library
+
 开发脚本 SHALL 在切换版本前以本次部署目录解析 sidecar 与网关导出，测试不得退回项目根遗留 DLL。
 
 #### Scenario: 当前库缺失导出
@@ -89,6 +84,7 @@
 - **THEN** 两条命令都在仓库根执行、都读到仓库根 `global.json` 钉住的同一个 SDK 版本；构建脚本打印的实际 SDK 版本与 `global.json` 一致
 
 ### Requirement: 壳构建与既有构建流程互不影响
+
 壳脚本 SHALL 可单独构建，开发入口复用同一脚本。开发输出不入库且 MUST NOT 写入已发布目录。
 
 #### Scenario: 只构建开发版

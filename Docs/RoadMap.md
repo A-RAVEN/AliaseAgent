@@ -133,6 +133,8 @@
 
 ### Windows 核心分阶段迁往 Rust
 
+**2026-12-13 已在本机发布 [Windows 1.6.0](releases/1.6.0.md)**。阶段 0 至 5 均已归档。旧核心大编辑失败原样保留，独立净机与生产 cpolar 原设备跨版续期仍待验。以下保留迁移过程和各阶段当时的状态。
+
 2026-12-11 确定在 `codex/rust-migration` 分支按顺序执行阶段 0 至 5。首个发布里程碑覆盖阶段 0、1。正式版的 旧运行时 3.11.5 在 Windows 上出现过新连接无法接入，因此先迁连接入口，再迁单聊、群聊与上下文压缩。每次变更独立审查，测试通过后归档、更新进度并提交，再提下一项。
 
 **变更粒度（2026-12-12 确定）**　本表每个编号阶段只允许一个 OpenSpec change。阶段 1 的剩余工作全部归入现有 `ship-rust-transport-in-windows-shell`。阶段 2 单聊与工具、阶段 3 群聊调度、阶段 4 上下文压缩、阶段 5 移除 旧核心 各建一个 change。阶段内的实现、修复和验收作为同一份 `tasks.md` 中的任务。
@@ -151,7 +153,7 @@
 
 实际记录：13:56:44 开始限时执行。阶段 1 的受控超时已取得宿主和 worker 的可解析 dump，单进程采集失败与宿主先退出两种情况也已验证。
 
-14:08 香港时间完成阶段 1 交接并开始阶段 2。阶段 1 提交 `96b3bcf`；Windows 候选正常启动、关停及旧版→候选→旧版同根读写通过。长时壳夹具与 Android 夹具在进入目标断言前失败，正式包旧设备续期、净机等项目仍待验，change 保持开放。[阶段 1 证据与欠项](../openspec/changes/ship-rust-transport-in-windows-shell/phase1-handoff.md) · [阶段 2 的单聊与工具任务](../openspec/changes/archive/2026-12-12-migrate-single-chat-execution-to-rust/tasks.md)
+14:08 香港时间完成阶段 1 交接并开始阶段 2。阶段 1 提交 `96b3bcf`；Windows 候选正常启动、关停及旧版→候选→旧版同根读写通过。长时壳夹具与 Android 夹具在进入目标断言前失败，正式包旧设备续期、净机等项目仍待验，change 保持开放。[阶段 1 证据与欠项](../openspec/changes/archive/2026-12-13-ship-rust-transport-in-windows-shell/phase1-handoff.md) · [阶段 2 的单聊与工具任务](../openspec/changes/archive/2026-12-12-migrate-single-chat-execution-to-rust/tasks.md)
 
 **早期基线**　阶段 0 已完成。原核心源码核心与已安装的 Windows 1.1.0 发布核心通过同一套隔离验收。阶段 1 接管连接入口。[基线验收](../openspec/changes/archive/2026-12-11-baseline-rust-core-compatibility/verification.md) · [阶段清单](../TODO.md#rust-核心迁移)
 
@@ -165,11 +167,11 @@
 
 **12 月 12 日 19:23:33 阶段五结束开发，转入总验收**　阶段二至四归档提交 `eb3e820`。阶段五主体 `56186b5`、兼容修正 `e2f6e5b`。1.6.0-rc.5 原生目录独立提供 Rust 宿主、业务进程和 CLI，发布清单 531 项，无 旧运行时。通过阶段零的聊天和压缩协议对照，原群升级后已在桌面读回。多版累计 58 个公开方法有 CLI 记录。阶段一补齐原包 dev、端口与锁冲突、假死恢复及双进程 dump。阶段一、五保持开放，仍用显式 `-NativeRust` 构建候选，未替换日常版。
 
-**12 月 12 日晚补验**　RC5 手机单聊图文、群消息、公开工具摘要、成员私有过程及已有浏览器会话截图已核对。原 1D 补齐同根双端、181 秒长连接与断线交付、隔离设备续期、进程异常退出和自检超时转储。验收脚本直接停核心触发的错误页已改走壳礼停并验证。旧核心 批量替换 24,000 处时假死，重启恢复，文件未改；原生 Rust 同负载已有成功记录。无 SDK 净机、生产 cpolar 原设备跨包续期仍待验，未切换默认发布。[阶段五报告与原图](../openspec/changes/finish-native-core-migration/verification.md) · [阶段一补验](../openspec/changes/ship-rust-transport-in-windows-shell/phase1-handoff.md)
+**12 月 12 日晚补验**　RC5 手机单聊图文、群消息、公开工具摘要、成员私有过程及已有浏览器会话截图已核对。原 1D 补齐同根双端、181 秒长连接与断线交付、隔离设备续期、进程异常退出和自检超时转储。验收脚本直接停核心触发的错误页已改走壳礼停并验证。旧核心 批量替换 24,000 处时假死，重启恢复，文件未改；原生 Rust 同负载已有成功记录。无 SDK 净机、生产 cpolar 原设备跨包续期仍待验，未切换默认发布。[阶段五报告与原图](../openspec/changes/archive/2026-12-13-finish-native-core-migration/verification.md) · [阶段一补验](../openspec/changes/archive/2026-12-13-ship-rust-transport-in-windows-shell/phase1-handoff.md)
 
-**12 月 12 日 22:14 阶段五运行时切换完成**　仓库已删除旧核心源码、旧桌面工程及 SDK 构建链。开发、管理 CLI、默认发布均走 Rust。RC6 默认构建 534 个文件，聊天与压缩协议、同根升级后 Windows 单群聊、故障转储和礼停通过。Android 同根证据为 RC5。仍需在独立净机及生产 cpolar 原设备上验收，未替换日常版。[退役清单及本轮证据](../openspec/changes/finish-native-core-migration/retirement.md)
+**12 月 12 日 22:14 阶段五运行时切换完成**　仓库已删除旧核心源码、旧桌面工程及 SDK 构建链。开发、管理 CLI、默认发布均走 Rust。RC6 默认构建 534 个文件，聊天与压缩协议、同根升级后 Windows 单群聊、故障转储和礼停通过。Android 同根证据为 RC5。仍需在独立净机及生产 cpolar 原设备上验收，未替换日常版。[退役清单及本轮证据](../openspec/changes/archive/2026-12-13-finish-native-core-migration/retirement.md)
 
-**12 月 12 日阶段五返工**　按当前项目文件名与内容零残留复核，清理旧平台副本、工具脚本、文档及变更路径。RC7 已离线重建并校验 534 个文件。历史记录、第三方依赖与本地构建目录误删的恢复情况见[返工记录](../openspec/changes/finish-native-core-migration/cleanup.md)。
+**12 月 12 日阶段五返工**　按当前项目文件名与内容零残留复核，清理旧平台副本、工具脚本、文档及变更路径。RC7 已离线重建并校验 534 个文件。历史记录、第三方依赖与本地构建目录误删的恢复情况见[返工记录](../openspec/changes/archive/2026-12-13-finish-native-core-migration/cleanup.md)。
 
 阶段 1A–1C 已归档。Rust 在 Windows x64 test profile 接受本机 WebSocket，提供 Web 静态文件、生成图与外部 MCP 服务，并承载配对手机 HTTPS/WebSocket 入口。旧核心 经私有进程管道执行业务。已验证同根恢复、闲置后新连接、32 MiB 图片上传与读回、长工具和慢下载并行时的心跳与关停，以及真实 TLS 配对、撤销和同根重启。代表性 CLI 验收保存了原生桌面的群交付与移动设置读回，以及 Android 客户端读取同根会话改名的前后截图。原 164 行操作表保留历史证据，未覆盖断言单独记录。[剩余证据与对应编号](../openspec/changes/archive/2026-12-12-host-paired-mobile-transport-in-rust/remaining-checks.md)。阶段 1D 接入可发布的桌面壳，并验证长时运行、打包和回退。[本机监听验收](../openspec/changes/archive/2026-12-11-introduce-rust-local-listener/verification.md) · [本机资源验收与截图](../openspec/changes/archive/2026-12-11-serve-local-core-resources-in-rust/verification.md)
 
