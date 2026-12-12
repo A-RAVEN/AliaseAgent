@@ -3,6 +3,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import 'package:alias_agent/core/core_cli.dart';
 import 'package:alias_agent/core/core_pipe.dart';
 import 'package:alias_agent/core/headless_core.dart';
@@ -62,17 +64,33 @@ Future<void> _run(
     return;
   }
 
+  final environment = Platform.environment;
+  final inheritedProfile = environment['ALIASAGENT_PROFILE'];
+  final selectedProfile = options.profile ?? inheritedProfile;
+  final packagedPipe = pipeWorker &&
+      (environment['ALIASAGENT_PROGRAM_ROOT'] ?? '').isNotEmpty;
   final pipePort = pipeWorker
-      ? int.tryParse(Platform.environment['ALIASAGENT_PIPE_PORT'] ?? '')
+      ? int.tryParse(environment['ALIASAGENT_PIPE_PORT'] ?? '')
       : null;
+  if (pipeWorker && !packagedPipe && selectedProfile != 'test') {
+    stderr.writeln('Unpackaged core pipe requires a test profile');
+    exitCode = 2;
+    return;
+  }
   if (pipeWorker &&
-      ((options.profile ?? Platform.environment['ALIASAGENT_PROFILE']) !=
-              'test' ||
-          pipePort == null ||
+      (pipePort == null ||
           pipePort < 1 ||
-          pipePort > 65535)) {
+          pipePort > 65535 ||
+          (inheritedProfile != null && selectedProfile != inheritedProfile) ||
+          (packagedPipe &&
+              (options.profile == null ||
+                  inheritedProfile == null ||
+                  options.port != pipePort ||
+                  options.dataRoot != null ||
+                  (environment['ALIASAGENT_LAUNCH_ID'] ?? '').isEmpty ||
+                  !p.isAbsolute(environment['ALIASAGENT_DATA_ROOT'] ?? ''))))) {
     stderr.writeln(
-      'Core pipe requires a test profile and a valid listener port',
+      'Core pipe profile, listener port or inherited desktop context is invalid',
     );
     exitCode = 2;
     return;
@@ -81,8 +99,7 @@ Future<void> _run(
   if ((mobileTunnel != null ||
           verifyMobileEndpoint != null ||
           mobileClock != null) &&
-      (options.profile ?? Platform.environment['ALIASAGENT_PROFILE']) !=
-          'test') {
+      selectedProfile != 'test') {
     stderr.writeln('Mobile fixture injection requires a test profile');
     exitCode = 2;
     return;
@@ -101,6 +118,14 @@ Future<void> _run(
     final configPath = runtime.validateOverride(options.configPath);
     final lockPath = runtime.validateOverride(options.lockPath);
     final webRoot = runtime.validateOverride(options.webRoot, web: true);
+    if (packagedPipe &&
+        (lockPath == null ||
+            !p.equals(lockPath, p.join(runtime.dataRoot, 'core.lock')) ||
+            webRoot == null)) {
+      throw const FormatException(
+        'Packaged core pipe requires the data-root lock and packaged Web root',
+      );
+    }
     runtime.activate();
     await _serve(
       options,
@@ -109,6 +134,7 @@ Future<void> _run(
       webRoot,
       runtime,
       pipePort,
+      packagedPipe,
       mobileTunnel,
       verifyMobileEndpoint,
       mobileClock,
@@ -128,6 +154,7 @@ Future<void> _serve(
   String? webRoot,
   RuntimePaths runtime,
   int? pipePort,
+  bool packagedPipe,
   MobileTunnel Function()? mobileTunnel,
   Future<bool> Function(Uri, String)? verifyMobileEndpoint,
   DateTime Function()? mobileClock,
@@ -153,6 +180,7 @@ Future<void> _serve(
       webRoot: webRoot,
       port: pipePort ?? resolution.port,
       pipeWorker: pipePort != null,
+      manageVmService: packagedPipe,
       mobileTunnel: mobileTunnel,
       verifyMobileEndpoint: verifyMobileEndpoint,
       mobileClock: mobileClock,

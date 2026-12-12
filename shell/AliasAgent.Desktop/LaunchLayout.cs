@@ -8,6 +8,7 @@ namespace AliasAgent.Desktop;
 internal sealed class LaunchLayout
 {
     internal const string ManifestName = "release-manifest.json";
+    private const string RustHostEntry = "core/aliasagent-core.exe";
     private static readonly bool IsReleaseBuild = typeof(LaunchLayout).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>()
         .Any(attribute => attribute.Key == "AliasAgentReleaseLayout" && attribute.Value == "true");
@@ -16,6 +17,7 @@ internal sealed class LaunchLayout
     public required bool IsRelease { get; init; }
     private string? Runtime { get; init; }
     private string? Core { get; init; }
+    private string? RustHost { get; init; }
     private string? ReleaseWebRoot { get; init; }
     public string WebRoot => ReleaseWebRoot ?? Path.Combine(Root, "web", "dist");
 
@@ -93,6 +95,20 @@ internal sealed class LaunchLayout
         RequiredFile(RequiredEntry("cli", "aliasagent.exe"));
         var runtime = RequiredFile(RequiredEntry("runtime", "core/dartvm.exe"));
         var core = RequiredFile(RequiredEntry("core", "core/alias_agent_core.dill"));
+        var rustHostPath = ResolveEntry(RustHostEntry);
+        string? rustHost = null;
+        if (root.TryGetProperty("transport", out var transport))
+        {
+            if (transport.ValueKind != JsonValueKind.String || transport.GetString() != "rust")
+                throw new InvalidDataException("发布清单的 transport 应为 rust。");
+            rustHost = RequiredFile(RequiredEntry("host", RustHostEntry));
+            RequiredFile(ResolveEntry("core/vcruntime140.dll"));
+        }
+        else if (root.TryGetProperty("host", out _) || files.Contains(rustHostPath) ||
+                 Path.Exists(rustHostPath))
+        {
+            throw new InvalidDataException("包含 Rust 宿主的发布目录必须声明 transport: rust。");
+        }
         var webRoot = RequiredEntry("webRoot", "web/dist");
         RequiredFile(RuntimeProfile.Canonicalize(Path.Combine(webRoot, "index.html")));
         var assets = Path.Combine(webRoot, "assets");
@@ -109,7 +125,8 @@ internal sealed class LaunchLayout
             RequiredFile(ResolveEntry(component));
         return new LaunchLayout
         {
-            IsRelease = true, Root = directory, Runtime = runtime, Core = core, ReleaseWebRoot = webRoot,
+            IsRelease = true, Root = directory, Runtime = runtime, Core = core,
+            RustHost = rustHost, ReleaseWebRoot = webRoot,
         };
     }
 
@@ -122,21 +139,29 @@ internal sealed class LaunchLayout
             ["ALIASAGENT_LAUNCH_ID"] = launchId,
             ["ALIASAGENT_PROGRAM_ROOT"] = IsRelease ? Root : string.Empty,
         };
+        CoreCommand BuildRustCommand(string host, string vm, string kernel, bool waitForJobAssignment = false)
+        {
+            // Diagnostics are initialized silently inside the worker. The portable VM does not ship DDS,
+            // so use the authenticated VM service directly and keep stdout reserved for pipe frames.
+            List<string> args = ["--worker", vm, "--worker-arg=--no-dds", $"--worker-arg={kernel}", "--profile", profile.Name,
+                "--port", port.ToString(CultureInfo.InvariantCulture), "--config", profile.ConfigPath,
+                "--lock", profile.LockPath, "--web-root", WebRoot];
+            if (waitForJobAssignment) args.Add("--wait-for-shell");
+            return new CoreCommand
+            {
+                FileName = host, ArgumentList = args, WorkingDirectory = Root,
+                Port = port, Environment = environment, PreviewText = host + " " + string.Join(" ", args),
+                WaitForJobAssignment = waitForJobAssignment,
+            };
+        }
+
         if (!IsRelease)
         {
             if (profile.Name == "test" && profile.RustTest is { } rust)
             {
                 if (!File.Exists(Path.Combine(WebRoot, "index.html")))
                     throw new DesktopOptionException($"web 客户端构建产物不存在：{WebRoot}。");
-                // The VM service writes a startup banner to stdout, which is the worker protocol pipe.
-                string[] rustArgs = ["--worker", rust.Vm, $"--worker-arg={rust.Kernel}", "--profile", "test",
-                    "--port", port.ToString(CultureInfo.InvariantCulture), "--config", profile.ConfigPath,
-                    "--lock", profile.LockPath, "--web-root", WebRoot];
-                return new CoreCommand
-                {
-                    FileName = rust.Host, ArgumentList = rustArgs, WorkingDirectory = Root,
-                    Port = port, Environment = environment, PreviewText = rust.Host + " " + string.Join(" ", rustArgs),
-                };
+                return BuildRustCommand(rust.Host, rust.Vm, rust.Kernel);
             }
             var dart = new DartExecutableResolver().Resolve();
             var preflight = new Preflight().Check(new PreflightInputs { RepoRoot = Root, Dart = dart });
@@ -145,6 +170,9 @@ internal sealed class LaunchLayout
             return CoreCommandBuilder.Build(dart, Root, port, profile.ConfigPath, environment, profile.LockPath,
                 enableVmService);
         }
+
+        if (RustHost is { } host)
+            return BuildRustCommand(host, Runtime!, Core!, waitForJobAssignment: true);
 
         var args = new List<string>();
         if (enableVmService) args.AddRange(["--enable-vm-service=0", "--no-dds"]);

@@ -63,9 +63,9 @@ public sealed class CoreReadinessProbe
             attempt++;
             var remaining = _totalBudgetMs - (int)stopwatch.ElapsedMilliseconds;
             var timeout = Math.Min(_perAttemptTimeoutMs, Math.Max(remaining, 50));
-            var outcome = await AttemptOnceAsync(port, timeout, cancellationToken).ConfigureAwait(false);
-            _log($"[shell] core.ping 第 {attempt} 次尝试 ⇒ {outcome}（已用 {stopwatch.ElapsedMilliseconds}ms / 预算 {_totalBudgetMs}ms）");
-            switch (outcome)
+            var result = await AttemptOnceAsync(port, TimeSpan.FromMilliseconds(timeout), cancellationToken).ConfigureAwait(false);
+            _log($"[shell] core.ping 第 {attempt} 次尝试 ⇒ {result.Outcome}（{result.Timing}，{result.FailureCategory ?? "已应答"}；已用 {stopwatch.ElapsedMilliseconds}ms / 预算 {_totalBudgetMs}ms）");
+            switch (result.Outcome)
             {
                 case AttemptOutcome.Ready:
                     _log($"[shell] 核心就绪：core.ping ok（端口 {port}，第 {attempt} 次尝试）");
@@ -94,12 +94,21 @@ public sealed class CoreReadinessProbe
         return false;
     }
 
-    private enum AttemptOutcome
+    internal enum AttemptOutcome
     {
         Ready,
         NotReady,
         JsonRpcError,
         WrongCore,
+    }
+
+    internal readonly record struct PingAttempt(AttemptOutcome Outcome, long? HandshakeMs, long TotalMs, string? Failure)
+    {
+        internal string Timing => HandshakeMs is long handshake
+            ? $"握手 {handshake}ms，RPC {TotalMs - handshake}ms"
+            : $"握手未完成，耗时 {TotalMs}ms";
+        internal string? FailureCategory => Failure == null ? null :
+            (HandshakeMs.HasValue ? "Rpc." : "Handshake.") + Failure;
     }
 
     internal static bool MatchesLaunch(JsonElement payload, string? expectedLaunchId) =>
@@ -110,19 +119,24 @@ public sealed class CoreReadinessProbe
 
     internal async Task<bool> VerifyAttachmentAsync(int port, string challenge,
         Func<JsonElement, bool> verify, CancellationToken cancellationToken) =>
-        await AttemptOnceAsync(port, PerAttemptTimeoutMs, cancellationToken, challenge, verify)
-            .ConfigureAwait(false) == AttemptOutcome.Ready;
+        (await AttemptOnceAsync(port, TimeSpan.FromMilliseconds(PerAttemptTimeoutMs), cancellationToken, challenge, verify)
+            .ConfigureAwait(false)).Outcome == AttemptOutcome.Ready;
 
-    private async Task<AttemptOutcome> AttemptOnceAsync(int port, int timeoutMs, CancellationToken cancellationToken,
+    internal async Task<PingAttempt> AttemptOnceAsync(int port, TimeSpan timeout, CancellationToken cancellationToken,
         string? challenge = null, Func<JsonElement, bool>? verify = null)
     {
+        var clock = Stopwatch.StartNew();
+        long? handshakeMs = null;
+        PingAttempt Finish(AttemptOutcome outcome, string? failure = null) =>
+            new(outcome, handshakeMs, clock.ElapsedMilliseconds, failure);
         using var socket = new ClientWebSocket();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeoutMs);
+        timeoutCts.CancelAfter(timeout);
         try
         {
             await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}{WebSocketPath}"), timeoutCts.Token)
                 .ConfigureAwait(false);
+            handshakeMs = clock.ElapsedMilliseconds;
             var parameters = challenge == null ? "{}" : JsonSerializer.Serialize(new { desktopChallenge = challenge });
             var request = $"{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{PingMethod}\",\"params\":{parameters}}}";
             await socket.SendAsync(Encoding.UTF8.GetBytes(request), WebSocketMessageType.Text, true,
@@ -134,18 +148,18 @@ public sealed class CoreReadinessProbe
             do
             {
                 result = await socket.ReceiveAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
-                if (result.MessageType == WebSocketMessageType.Close) return AttemptOutcome.NotReady;
-                if (messageStream.Length + result.Count > 65536) return AttemptOutcome.NotReady;
+                if (result.MessageType == WebSocketMessageType.Close) return Finish(AttemptOutcome.NotReady, "PeerClosed");
+                if (messageStream.Length + result.Count > 65536) return Finish(AttemptOutcome.NotReady, "OversizedResponse");
                 messageStream.Write(buffer, 0, result.Count);
             } while (!result.EndOfMessage);
 
             var text = Encoding.UTF8.GetString(messageStream.ToArray());
             using var document = JsonDocument.Parse(text);
             var root = document.RootElement;
-            if (root.TryGetProperty("error", out var error))
+            if (root.TryGetProperty("error", out _))
             {
-                _log($"[shell] core.ping 回了 JSON-RPC 错误：{error.GetRawText()}");
-                return AttemptOutcome.JsonRpcError;
+                _log("[shell] core.ping 回了 JSON-RPC 错误");
+                return Finish(AttemptOutcome.JsonRpcError, "JsonRpcError");
             }
 
             if (root.TryGetProperty("result", out var payload) &&
@@ -154,23 +168,20 @@ public sealed class CoreReadinessProbe
                 ok.ValueKind == JsonValueKind.True)
             {
                 if (verify != null)
-                    return verify(payload) ? AttemptOutcome.Ready : AttemptOutcome.WrongCore;
-                if (MatchesLaunch(payload, _expectedLaunchId)) return AttemptOutcome.Ready;
+                    return verify(payload) ? Finish(AttemptOutcome.Ready) : Finish(AttemptOutcome.WrongCore, "AttachmentMismatch");
+                if (MatchesLaunch(payload, _expectedLaunchId)) return Finish(AttemptOutcome.Ready);
                 _log($"[shell] 端口 {port} 已由其他核心占用，拒绝连接。");
-                return AttemptOutcome.WrongCore;
+                return Finish(AttemptOutcome.WrongCore, "LaunchIdMismatch");
             }
 
-            _log($"[shell] core.ping 响应没有 result.ok=true：{text}");
-            return AttemptOutcome.NotReady;
+            _log("[shell] core.ping 响应没有 result.ok=true");
+            return Finish(AttemptOutcome.NotReady, "UnexpectedResponse");
         }
-        catch (OperationCanceledException)
+        catch (Exception error)
         {
-            return AttemptOutcome.NotReady;
-        }
-        catch (Exception e)
-        {
-            _log($"[shell] core.ping 连接/收发失败（不算就绪）：{e.GetType().Name}: {e.Message}");
-            return AttemptOutcome.NotReady;
+            if (timeoutCts.IsCancellationRequested)
+                return Finish(AttemptOutcome.NotReady, cancellationToken.IsCancellationRequested ? "Cancelled" : "Timeout");
+            return Finish(AttemptOutcome.NotReady, CorePingClient.ClassifyFailure(error));
         }
     }
 }

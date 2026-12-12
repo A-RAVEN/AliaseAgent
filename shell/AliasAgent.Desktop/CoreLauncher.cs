@@ -25,6 +25,8 @@ public sealed class CoreCommand
     /// <summary>核心将监听的端口（礼停请求用它）。</summary>
     public required int Port { get; init; }
 
+    internal bool WaitForJobAssignment { get; init; }
+
     /// <summary>
     /// 传给子进程的运行环境，包括 profile、数据目录和启动标识。
     /// </summary>
@@ -286,6 +288,9 @@ public sealed class CoreLauncher
 
     /// <summary>已启动的子进程（未启动为 null）。</summary>
     public Process? Process { get; private set; }
+    private JobObject? _job;
+    private string? _shutdownEvidence;
+    internal Func<Process, string, uint, MiniDumpResult>? ShutdownDumpWriter { get; init; }
 
     /// <summary>
     /// 核心输出的最后一行（启动失败对话框要写它：一行，不是阈值）。
@@ -305,6 +310,7 @@ public sealed class CoreLauncher
             WorkingDirectory = Command.WorkingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardInput = Command.WaitForJobAssignment,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
@@ -351,6 +357,27 @@ public sealed class CoreLauncher
         return process;
     }
 
+    internal JobObject? AttachToJob(Process process)
+    {
+        var job = JobObject.TryAttach(process, _log);
+        if (!Command.WaitForJobAssignment) return _job = job;
+        try
+        {
+            // The Rust host waits here before creating any children. Assigning
+            // an existing process to a job does not enroll its existing children.
+            using var gate = process.StandardInput.BaseStream;
+            if (job == null)
+                throw new InvalidOperationException("无法将 Rust 宿主加入桌面壳的进程组。");
+            gate.WriteByte(1);
+            return _job = job;
+        }
+        catch
+        {
+            job?.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>
     /// 停止核心：先礼停（`core.shutdown`），在 <see cref="_gracefulStopTimeout"/> 内没退出
     /// 就 `Kill(entireProcessTree: true)`，再等 <see cref="_killTimeout"/> 确认。
@@ -368,6 +395,8 @@ public sealed class CoreLauncher
 
         if (process.HasExited)
         {
+            if (_gracefulStop != null && !await WaitForWorkerExitAsync(_gracefulStopTimeout).ConfigureAwait(false))
+                CaptureShutdownTimeout(null, "desktop");
             report.Exited = true;
             report.ExitCode = TryGetExitCode(process);
             await FinishDrainAsync().ConfigureAwait(false);
@@ -375,6 +404,7 @@ public sealed class CoreLauncher
         }
 
         var stopwatch = Stopwatch.StartNew();
+        bool? accepted = null;
         if (_gracefulStop != null)
         {
             report.GracefulRequested = true;
@@ -382,7 +412,7 @@ public sealed class CoreLauncher
             {
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeoutCts.CancelAfter(_gracefulStopTimeout);
-                var accepted = await _gracefulStop(Command.Port, _gracefulStopTimeout, timeoutCts.Token)
+                accepted = await _gracefulStop(Command.Port, _gracefulStopTimeout, timeoutCts.Token)
                     .ConfigureAwait(false);
                 _log($"[shell] 礼停请求已发出（accepted={accepted}，上限={_gracefulStopTimeout.TotalMilliseconds}ms）");
             }
@@ -396,6 +426,9 @@ public sealed class CoreLauncher
         if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
         if (await WaitForExitAsync(process, remaining).ConfigureAwait(false))
         {
+            remaining = _gracefulStopTimeout - stopwatch.Elapsed;
+            if (_gracefulStop != null && !await WaitForWorkerExitAsync(remaining).ConfigureAwait(false))
+                CaptureShutdownTimeout(accepted, "desktop");
             report.Exited = true;
             report.ExitCode = TryGetExitCode(process);
             _log($"[shell] 核心已礼停退出（pid={SafePid(process)}，exit={report.ExitCode}）");
@@ -405,6 +438,8 @@ public sealed class CoreLauncher
 
         _log($"[shell] 核心在礼停上限 {_gracefulStopTimeout.TotalMilliseconds}ms 内没有退出，" +
              $"终止进程树（pid={SafePid(process)}）");
+        if (_gracefulStop != null)
+            CaptureShutdownTimeout(accepted, "desktop");
         try
         {
             process.Kill(entireProcessTree: true);
@@ -430,6 +465,58 @@ public sealed class CoreLauncher
              $"杀树确认上限={_killTimeout.TotalMilliseconds}ms）：按极端兜底退出");
         await FinishDrainAsync().ConfigureAwait(false);
         return report;
+    }
+
+    internal async Task<bool> WaitForWorkerExitAsync(TimeSpan timeout)
+    {
+        var job = _job;
+        var worker = ShutdownTimeoutEvidence.WorkerName(Command);
+        if (job == null || worker == null) return true;
+        var timer = Stopwatch.StartNew();
+        do
+        {
+            try
+            {
+                var found = false;
+                foreach (var id in job.GetProcessIds())
+                {
+                    try
+                    {
+                        using var member = System.Diagnostics.Process.GetProcessById(id);
+                        if (job.Owns(member) && !member.HasExited &&
+                            string.Equals(member.ProcessName, worker, StringComparison.OrdinalIgnoreCase))
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    catch (ArgumentException) { } // Process exited before opening.
+                    catch (InvalidOperationException) { } // Process exited while checking the handle.
+                }
+                if (!found) return true;
+            }
+            catch (System.ComponentModel.Win32Exception) { } // Ownership could not be confirmed.
+            var remaining = timeout - timer.Elapsed;
+            if (remaining <= TimeSpan.Zero) return false;
+            await Task.Delay(remaining < TimeSpan.FromMilliseconds(50) ? remaining : TimeSpan.FromMilliseconds(50))
+                .ConfigureAwait(false);
+        } while (true);
+    }
+
+    internal string? CaptureShutdownTimeout(bool? acknowledged, string origin)
+    {
+        if (_shutdownEvidence != null || Process == null) return _shutdownEvidence;
+        try
+        {
+            _shutdownEvidence = ShutdownTimeoutEvidence.Capture(Command, Process, _job, acknowledged, origin,
+                ShutdownDumpWriter);
+            _log($"[shell] 关停超时证据：{_shutdownEvidence}");
+        }
+        catch (Exception e)
+        {
+            _log($"[shell] 关停超时取证失败：{e.GetType().Name}（错误码 0x{e.HResult:X8}）");
+        }
+        return _shutdownEvidence;
     }
 
     /// <summary>

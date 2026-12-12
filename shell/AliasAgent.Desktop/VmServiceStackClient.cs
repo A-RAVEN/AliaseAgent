@@ -133,7 +133,7 @@ public sealed class VmServiceStackClient
             return new VmServiceStackResult(false, false, stacksPath, 0, 0, reason);
         }
 
-        timeline.Add($"连接 VM service：{wsUri}");
+        timeline.Add("通过 core.vmuri 连接 VM service");
         using var socket = new ClientWebSocket();
         var requests = new VmRequestChannel(socket);
         try
@@ -178,7 +178,6 @@ public sealed class VmServiceStackClient
             var report = new StringBuilder();
             report.AppendLine($"# VM service isolate 栈（change core-health-watchdog 8.1）");
             report.AppendLine($"# 时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}");
-            report.AppendLine($"# URI：{wsUri}");
             report.AppendLine($"# 单请求超时：{_requestTimeout.TotalMilliseconds:F0}ms");
             report.AppendLine();
 
@@ -271,7 +270,7 @@ public sealed class VmServiceStackClient
         }
         catch (Exception e)
         {
-            var reason = $"VM service 取栈失败：{e.GetType().Name}: {e.Message}";
+            var reason = $"VM service 取栈失败：{e.GetType().Name}";
             timeline.Add(reason);
             WriteReport(stacksPath, reason, timeline);
             _log($"[shell] 第 3 级证据不可得：{reason}");
@@ -282,7 +281,8 @@ public sealed class VmServiceStackClient
             requests.Dispose();
             try
             {
-                await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None)
+                using var closeTimeout = new CancellationTokenSource(_requestTimeout);
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", closeTimeout.Token)
                     .ConfigureAwait(false);
             }
             catch

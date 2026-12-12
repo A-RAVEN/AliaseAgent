@@ -6,7 +6,10 @@ using Microsoft.Win32.SafeHandles;
 namespace AliasAgent.Desktop;
 
 /// <summary>一次 dump 的结果。</summary>
-public sealed record MiniDumpResult(bool Ok, bool Skipped, long Bytes, string Detail);
+public sealed record MiniDumpResult(bool Ok, bool Skipped, long Bytes, string Detail)
+{
+    public int? OsError { get; init; }
+}
 
 /// <summary>
 /// `MiniDumpWriteDump` 的 P/Invoke 包装（change `core-health-watchdog` D2 第 4 级 / 任务 8.2）。
@@ -59,16 +62,22 @@ public sealed class MiniDumpWriter
         catch (Exception e)
         {
             return new MiniDumpResult(false, false, 0,
-                $"取不到核心进程（pid={processId}）：{e.GetType().Name}: {e.Message}");
+                $"取不到核心进程（pid={processId}）：{e.GetType().Name}: {e.Message}")
+                { OsError = ErrorCode(e) };
         }
 
+        using (process) return Write(process, path, dumpType);
+    }
+
+    // Use an already opened process handle when the caller has checked Job membership.
+    internal MiniDumpResult Write(Process process, string path, uint dumpType)
+    {
         FileStream? stream = null;
         try
         {
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-            using (process)
             {
                 stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
                 var handle = process.Handle;
@@ -79,7 +88,7 @@ public sealed class MiniDumpWriter
 
                 var ok = MiniDumpWriteDump(
                     handle,
-                    (uint)processId,
+                    (uint)process.Id,
                     stream.SafeFileHandle,
                     dumpType,
                     IntPtr.Zero,
@@ -92,7 +101,8 @@ public sealed class MiniDumpWriter
                     stream = null;
                     TryDelete(path);
                     return new MiniDumpResult(false, false, 0,
-                        $"MiniDumpWriteDump 失败（type=0x{dumpType:X}）：{error.Message}");
+                        $"MiniDumpWriteDump 失败（type=0x{dumpType:X}）：{error.Message}")
+                        { OsError = error.NativeErrorCode };
                 }
             }
 
@@ -112,9 +122,14 @@ public sealed class MiniDumpWriter
         {
             stream?.Dispose();
             TryDelete(path);
-            return new MiniDumpResult(false, false, 0, $"dump 异常：{e.GetType().Name}: {e.Message}");
+            return new MiniDumpResult(false, false, 0, $"dump 异常：{e.GetType().Name}: {e.Message}")
+                { OsError = ErrorCode(e) };
         }
     }
+
+    private static int? ErrorCode(Exception error) =>
+        error is Win32Exception win32 ? win32.NativeErrorCode :
+        error is IOException or UnauthorizedAccessException ? error.HResult & 0xffff : null;
 
     private static void TryDelete(string path)
     {

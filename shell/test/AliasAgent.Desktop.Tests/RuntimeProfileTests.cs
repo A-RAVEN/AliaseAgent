@@ -100,7 +100,7 @@ public sealed class RuntimeProfileTests : IDisposable
         var command = layout.BuildCommand(profile, options.CliPort!.Value, "test-launch-id", enableVmService: true);
         Assert.Equal(inputs["ALIASAGENT_TEST_RUST_HOST"], command.FileName);
         Assert.Equal(55224, command.Port);
-        Assert.Equal(new[] { "--worker", inputs["ALIASAGENT_TEST_RUST_VM"], $"--worker-arg={kernel}",
+        Assert.Equal(new[] { "--worker", inputs["ALIASAGENT_TEST_RUST_VM"], "--worker-arg=--no-dds", $"--worker-arg={kernel}",
             "--profile", "test", "--port", "55224", "--config", profile.ConfigPath,
             "--lock", profile.LockPath, "--web-root", webRoot }, command.ArgumentList);
         Assert.Equal(root, command.Environment!["ALIASAGENT_DATA_ROOT"]);

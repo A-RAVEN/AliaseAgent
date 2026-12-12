@@ -50,6 +50,9 @@ internal sealed class ShellApplication : ApplicationContext
     /// 旧实例解绑，保证每个 launcher 只留一个订阅、不叠加也不泄漏。
     /// </summary>
     private CoreLauncher? _crashHandlerLauncher;
+    private Action<int>? _crashHandler;
+    private CoreLauncher? _handledCrashLauncher;
+    private Task<(CoreStopReport? Report, bool Confirmed)>? _coreCleanup;
 
     private JobObject? _job;
     private Task? _secondInstanceWatcher;
@@ -281,7 +284,16 @@ internal sealed class ShellApplication : ApplicationContext
         // 重启会为本次核心新建 Job Object；上一次核心的句柄先释放，避免每次重启泄漏一个
         // Job 句柄（旧核心此时已退出，KILL_ON_JOB_CLOSE 不会误伤新进程——它尚未入 Job）。
         _job?.Dispose();
-        _job = JobObject.TryAttach(process, Log);
+        try
+        {
+            _job = launcher.AttachToJob(process);
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException)
+        {
+            await FailStartupAsync(mode, "启动失败：无法托管 Rust 核心", error.Message,
+                includeCoreDetails: false).ConfigureAwait(true);
+            return;
+        }
         _coreStartedAt = DateTime.Now;
         _state.Transition(ShellEvent.CoreProcessStarted);
         RefreshTrayMenu();
@@ -293,6 +305,7 @@ internal sealed class ShellApplication : ApplicationContext
         var readyTask = probe.WaitUntilReadyAsync(_port, readinessLifetime.Token);
         await Task.WhenAny(readyTask, exitTask).ConfigureAwait(true);
         await readinessLifetime.CancelAsync().ConfigureAwait(true);
+        if (_exitRequested) return;
 
         if (process.HasExited)
         {
@@ -341,7 +354,9 @@ internal sealed class ShellApplication : ApplicationContext
 
         // ⑧ 开始处理启动期间排队及后续的「打开窗口」事件。
         StartSecondInstanceWatcher();
-        Log("[shell] 启动完成：窗口已显示");
+        Log(_state.State == ShellState.CoreCrashed
+            ? "[shell] 窗口初始化期间核心已退出：显示崩溃状态"
+            : "[shell] 启动完成：窗口已显示");
     }
 
     private async Task<bool> TryOpenStandaloneAsync(RuntimeProfile profile, LaunchLayout layout, StartupMode mode)
@@ -351,7 +366,8 @@ internal sealed class ShellApplication : ApplicationContext
         if (_exitRequested) { core.Dispose(); return true; }
 
         // Only a launcher we created can ever receive shutdown or enter a Job.
-        await StopCoreAndReleaseJobAsync("切换至独立核心");
+        var cleanup = await StopCoreAndReleaseJobAsync("切换至独立核心");
+        if (!cleanup.Confirmed) { core.Dispose(); return false; }
         await StopHealthMonitoringAsync();
         if (_exitRequested) { core.Dispose(); return true; }
         _standaloneCore = core;
@@ -446,6 +462,9 @@ internal sealed class ShellApplication : ApplicationContext
 
         MainForm = _form;
         _form!.Text = _standaloneCore == null ? "AliasAgent" : "AliasAgent · 已连接独立核心";
+        if (_exitRequested) return false;
+        // Subscribe and then check for exits during WebView2 initialization.
+        if (launcher != null) AttachCoreCrashHandler(launcher);
         if (showWindow)
         {
             _form!.Show();
@@ -457,10 +476,6 @@ internal sealed class ShellApplication : ApplicationContext
             }
         }
 
-        // 运行态：窗口已就绪，把「核心非预期退出」永久接到 UI 线程的崩溃处理（任务 6.1b）。
-        // 就绪阶段的退出监听已结束；从这一刻起核心退出进入运行期崩溃处理。
-        if (launcher != null) AttachCoreCrashHandler(launcher);
-
         // 6.1c：窗口显示后必须刷新托盘菜单。最后一次刷新停在 `CoreProcessStarted`
         // （`WaitingReady` 态只有「退出」），不补这一次，启动完成后的右键菜单就会缺
         // 「打开窗口」，要等首次关窗/开窗才恢复。启动与重启都经过这里。
@@ -468,7 +483,7 @@ internal sealed class ShellApplication : ApplicationContext
 
         // 8.x：核心已就绪 ⇒ 开始双信号监控（只在第一次启动时接线；重启后复用同一个
         // watchdog 与循环 —— 循环读的是「当前 launcher」，重启不需要重建监控）。
-        if (launcher != null) StartHealthMonitoring();
+        if (launcher != null && !ReferenceEquals(_handledCrashLauncher, launcher)) StartHealthMonitoring();
         return true;
     }
 
@@ -604,11 +619,38 @@ internal sealed class ShellApplication : ApplicationContext
     /// 返回 true 表示「核心已重新就绪」（窗口回到正常态）。失败时 `FailRestartAsync`
     /// 已经把壳留在崩溃态并给了可归因提示 —— 这里只如实返回 false。
     /// </summary>
-    private async Task<bool> RestartCoreForHealthAsync(CancellationToken cancellationToken)
+    private Task<bool> RestartCoreForHealthAsync(CancellationToken cancellationToken)
     {
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_uiMarshaller.Post(async () =>
+        {
+            try
+            {
+                completion.TrySetResult(await RestartOwnedCoreForHealthAsync(cancellationToken).ConfigureAwait(true));
+            }
+            catch (Exception error)
+            {
+                completion.TrySetException(error);
+            }
+        })) completion.TrySetResult(false);
+        return completion.Task;
+    }
+
+    private async Task<bool> RestartOwnedCoreForHealthAsync(CancellationToken cancellationToken)
+    {
+        if (_exitRequested || cancellationToken.IsCancellationRequested ||
+            _state.State is not (ShellState.WindowShown or ShellState.HiddenToTray)) return false;
         Log("[shell] 假死恢复：证据已落盘，开始礼停并终止旧核心");
-        await StopCoreAndReleaseJobAsync("假死恢复").ConfigureAwait(true);
+        var previous = await StopCoreAndReleaseJobAsync("假死恢复").ConfigureAwait(true);
+        if (_exitRequested || cancellationToken.IsCancellationRequested) return false;
+        if (!previous.Confirmed)
+        {
+            Log("[shell] 假死恢复：没有确认旧核心进程树退出，终止本次自动重启");
+            HandleCoreCrashed(previous.Report?.ExitCode ?? -1);
+            return false;
+        }
         Log("[shell] 假死恢复：旧核心已收摊，重新启动");
+        _state.Transition(ShellEvent.CoreUnexpectedExit);
         await RestartCoreAsync().ConfigureAwait(true);
         var ok = _state.State is ShellState.WindowShown or ShellState.HiddenToTray;
         Log($"[shell] 假死恢复：重启结果={(ok ? "成功（核心已就绪）" : "失败（停在崩溃态，等用户显式重启）")}");
@@ -864,14 +906,17 @@ internal sealed class ShellApplication : ApplicationContext
     internal void AttachCoreCrashHandler(CoreLauncher launcher)
     {
         ArgumentNullException.ThrowIfNull(launcher);
-        if (_crashHandlerLauncher != null)
+        if (_crashHandlerLauncher != null && _crashHandler != null)
         {
-            _crashHandlerLauncher.UnexpectedExit -= OnCoreUnexpectedExit;
+            _crashHandlerLauncher.UnexpectedExit -= _crashHandler;
         }
 
         _crashHandlerLauncher = launcher;
-        launcher.UnexpectedExit += OnCoreUnexpectedExit;
+        _crashHandler = code => OnCoreUnexpectedExit(launcher, code);
+        launcher.UnexpectedExit += _crashHandler;
         Log("[shell] 运行态：核心非预期退出已永久订阅（经 UI 同步上下文进入崩溃态）");
+        if (launcher.Process is { HasExited: true } exited)
+            ObserveOwnedCoreExit(launcher, exited.ExitCode);
     }
 
     /// <summary>
@@ -879,12 +924,22 @@ internal sealed class ShellApplication : ApplicationContext
     /// 必须在 UI 线程。未捕获 UI 上下文时 `Post` 返回 false 并已写日志，这里再点名退出码，
     /// 让「崩溃处理没到 UI 线程」在日志里可归因（不静默丢）。
     /// </summary>
-    private void OnCoreUnexpectedExit(int exitCode)
+    private void OnCoreUnexpectedExit(CoreLauncher source, int exitCode)
     {
-        if (!_uiMarshaller.Post(() => HandleCoreCrashed(exitCode)))
+        if (!_uiMarshaller.Post(() => ObserveOwnedCoreExit(source, exitCode)))
         {
             Log($"[shell] 核心非预期退出（exit={exitCode}）没有投递到 UI 线程：崩溃态未处理");
         }
+    }
+
+    private void ObserveOwnedCoreExit(CoreLauncher source, int exitCode)
+    {
+        if (!ReferenceEquals(source, _crashHandlerLauncher) ||
+            (_launcher != null && !ReferenceEquals(source, _launcher)) ||
+            ReferenceEquals(source, _handledCrashLauncher) || _exitRequested) return;
+        _handledCrashLauncher = source;
+        _ = StopCoreAndReleaseJobAsync("核心异常退出");
+        HandleCoreCrashed(exitCode);
     }
 
     private void HandleCoreCrashed(int exitCode)
@@ -913,11 +968,21 @@ internal sealed class ShellApplication : ApplicationContext
     /// </summary>
     private async Task RestartCoreAsync()
     {
+        if (_exitRequested || _state.State != ShellState.CoreCrashed) return;
         Log("[shell] 用户要求重启核心");
         _state.Transition(ShellEvent.RestartCoreRequested);
         RefreshTrayMenu();
         try
         {
+            var previous = await StopCoreAndReleaseJobAsync("重启前回收").ConfigureAwait(true);
+            if (_exitRequested) return;
+            if (!previous.Confirmed)
+            {
+                _state.Transition(ShellEvent.RestartFailed);
+                RefreshTrayMenu();
+                ShowBalloon("无法重启核心", $"旧核心进程树尚未确认退出。日志：{_logger.LogPath}", ToolTipIcon.Error);
+                return;
+            }
             // 重新走启动序列里「起核心 → 等就绪 → 导航」这一段。
             await StartupCoreAsync(StartupMode.RestartAfterCrash).ConfigureAwait(true);
         }
@@ -962,9 +1027,9 @@ internal sealed class ShellApplication : ApplicationContext
         await StopHealthMonitoringAsync().ConfigureAwait(true);
         Log(wasAttached ? "[shell] 桌面壳退出，保留独立运行的核心" : "[shell] 用户要求退出：先礼停核心");
 
-        if (_launcher != null)
+        var shutdown = await StopCoreAndReleaseJobAsync("退出").ConfigureAwait(true);
+        if (shutdown.Report is { } report)
         {
-            var report = await _launcher.StopAsync().ConfigureAwait(true);
             Log($"[shell] 停机报告：{report.Describe()}");
             if (report.ExitCode == 3)
             {
@@ -972,11 +1037,11 @@ internal sealed class ShellApplication : ApplicationContext
                 Log("[shell] 核心停机有告警（exit=3），已写日志");
             }
 
-            if (report.ExtremeFallback && _tray != null)
+            if (!shutdown.Confirmed && _tray != null)
             {
                 // 极端兜底：**气泡先发**，再释放图标（否则用户什么都看不到）。
                 ShowBalloon("未能终止核心",
-                    $"核心进程（pid={report.StillRunningPid}）没有在超时内被终止，壳将退出。" +
+                    "未能在限时内确认核心进程树退出，壳将退出。" +
                     $"详见日志：{_logger.LogPath}",
                     ToolTipIcon.Warning);
             }
@@ -1126,15 +1191,10 @@ internal sealed class ShellApplication : ApplicationContext
     /// </summary>
     private async Task RecycleForRestartFailureAsync()
     {
-        var report = await StopCoreAndReleaseJobAsync("重启失败回收").ConfigureAwait(true);
-        if (report == null) return;
-        Log($"[shell] 重启失败回收：停机报告 {report.Describe()}");
-        if (report.ExtremeFallback)
-        {
-            // 停不掉也要点名 pid：Job 句柄随后释放，KILL_ON_JOB_CLOSE 是最后兜底。
-            Log($"[shell] 重启失败回收：未能终止核心（pid={report.StillRunningPid}），" +
-                "释放 Job Object 兜底");
-        }
+        var result = await StopCoreAndReleaseJobAsync("重启失败回收").ConfigureAwait(true);
+        if (result.Report is { } report)
+            Log($"[shell] 重启失败回收：停机报告 {report.Describe()}");
+        if (!result.Confirmed) Log("[shell] 重启失败回收：旧核心进程树未确认退出");
     }
 
     /// <summary>
@@ -1143,11 +1203,20 @@ internal sealed class ShellApplication : ApplicationContext
     /// **只碰核心资源**：托盘图标与壳单实例锁是否释放由调用方决定——首次启动失败要释放
     /// （壳正在退出），重启失败必须保留（壳要继续运行，见 <see cref="FailRestartAsync"/>）。
     /// </summary>
-    private async Task<CoreStopReport?> StopCoreAndReleaseJobAsync(string context)
+    private Task<(CoreStopReport? Report, bool Confirmed)> StopCoreAndReleaseJobAsync(string context)
+    {
+        if (_coreCleanup is { IsCompleted: false }) return _coreCleanup;
+        return _coreCleanup = StopCoreAndReleaseJobCoreAsync(context);
+    }
+
+    private async Task<(CoreStopReport? Report, bool Confirmed)> StopCoreAndReleaseJobCoreAsync(string context)
     {
         DetachStandalone();
         var launcher = _launcher;
-        _launcher = null;
+        if (_crashHandlerLauncher != null && _crashHandler != null)
+            _crashHandlerLauncher.UnexpectedExit -= _crashHandler;
+        _crashHandlerLauncher = null;
+        _crashHandler = null;
         CoreStopReport? report = null;
         if (launcher != null)
         {
@@ -1161,15 +1230,24 @@ internal sealed class ShellApplication : ApplicationContext
             }
         }
 
-        _job?.Dispose();
-        _job = null;
-        return report;
+        var confirmed = _job is { } job
+            ? await job.TerminateAndWaitAsync(kGracefulStopTimeout, Log).ConfigureAwait(true)
+            : launcher == null || report?.Exited == true;
+        if (confirmed)
+        {
+            _job?.Dispose();
+            _job = null;
+            _launcher = null;
+        }
+        return (report, confirmed);
     }
 
     /// <summary>启动路径上失败后的资源回收：停核心 + 放单实例锁（不留孤儿核心）。</summary>
     private async Task RecycleAfterWebView2FailureAsync()
     {
         await StopCoreAndReleaseJobAsync("失败回收").ConfigureAwait(true);
+        _job?.Dispose();
+        _job = null;
         if (_tray != null)
         {
             _tray.Visible = false;

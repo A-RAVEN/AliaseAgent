@@ -76,6 +76,32 @@ public class CoreReadinessProbeTests
     }
 
     [Fact]
+    public async Task WatchdogDistinguishesHandshakeFromRpcAndClearsThePreviousFailure()
+    {
+        var log = new List<string>();
+        var client = new CorePingClient(log.Add);
+        await using (var silent = FakeWebSocketServer.Start(FakeWebSocketServer.Mode.Silent))
+        {
+            Assert.Equal(CorePingOutcome.NotResponding,
+                await client.PingAsync(silent.Port, TimeSpan.FromSeconds(1), CancellationToken.None));
+            Assert.Equal("Rpc.Timeout", client.LastFailureCategory);
+        }
+
+        int closedPort;
+        await using (var healthy = FakeWebSocketServer.Start(FakeWebSocketServer.Mode.PingOk))
+        {
+            Assert.Equal(CorePingOutcome.Ok,
+                await client.PingAsync(healthy.Port, TimeSpan.FromSeconds(3), CancellationToken.None));
+            Assert.Null(client.LastFailureCategory);
+            Assert.Contains(log, line => line.Contains("业务应答已恢复"));
+            closedPort = healthy.Port;
+        }
+        Assert.Equal(CorePingOutcome.NotResponding,
+            await client.PingAsync(closedPort, TimeSpan.FromSeconds(3), CancellationToken.None));
+        Assert.StartsWith("Handshake.", client.LastFailureCategory);
+    }
+
+    [Fact]
     public async Task SilentServerExhaustsBudgetAndReturnsFalse()
     {
         await using var server = FakeWebSocketServer.Start(FakeWebSocketServer.Mode.Silent);

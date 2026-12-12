@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Text;
-using System.Text.Json;
 
 namespace AliasAgent.Desktop;
 
@@ -55,67 +53,20 @@ public class CorePingClient
     public virtual async Task<CorePingOutcome> PingAsync(
         int port, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        LastFailureCategory = null;
-        var expectedLaunchId = _getExpectedLaunchId?.Invoke();
-        using var socket = new ClientWebSocket();
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(timeout);
-        try
+        var previousFailure = LastFailureCategory;
+        var probe = new CoreReadinessProbe(expectedLaunchId: _getExpectedLaunchId?.Invoke());
+        var result = await probe.AttemptOnceAsync(port, timeout, cancellationToken)
+            .ConfigureAwait(false);
+        LastFailureCategory = result.FailureCategory;
+        if (LastFailureCategory != null || previousFailure != null)
+            _log($"[shell] watchdog：{result.Timing}，{LastFailureCategory ?? "业务应答已恢复"}");
+
+        return result.Outcome switch
         {
-            await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}{WebSocketPath}"), timeoutCts.Token)
-                .ConfigureAwait(false);
-            var request = $"{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{PingMethod}\",\"params\":{{}}}}";
-            await socket.SendAsync(Encoding.UTF8.GetBytes(request), WebSocketMessageType.Text, true,
-                timeoutCts.Token).ConfigureAwait(false);
-
-            var buffer = new byte[8192];
-            using var messageStream = new MemoryStream();
-            WebSocketReceiveResult result;
-            do
-            {
-                result = await socket.ReceiveAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
-                if (result.MessageType == WebSocketMessageType.Close)
-                {
-                    LastFailureCategory = "PeerClosed";
-                    return CorePingOutcome.NotResponding;
-                }
-                messageStream.Write(buffer, 0, result.Count);
-            } while (!result.EndOfMessage);
-
-            var text = Encoding.UTF8.GetString(messageStream.ToArray());
-            using var document = JsonDocument.Parse(text);
-            var root = document.RootElement;
-            if (root.TryGetProperty("error", out _))
-            {
-                _log("[shell] watchdog：core.ping 回了 JSON-RPC 错误");
-                return CorePingOutcome.JsonRpcError;
-            }
-
-            if (root.TryGetProperty("result", out var payload) &&
-                payload.ValueKind == JsonValueKind.Object &&
-                payload.TryGetProperty("ok", out var ok) &&
-                ok.ValueKind == JsonValueKind.True)
-            {
-                if (CoreReadinessProbe.MatchesLaunch(payload, expectedLaunchId)) return CorePingOutcome.Ok;
-                LastFailureCategory = "LaunchIdMismatch";
-                return CorePingOutcome.NotResponding;
-            }
-
-            _log("[shell] watchdog：core.ping 响应没有 result.ok=true");
-            LastFailureCategory = "UnexpectedResponse";
-            return CorePingOutcome.NotResponding;
-        }
-        catch (OperationCanceledException e)
-        {
-            LastFailureCategory = ClassifyFailure(e);
-            return CorePingOutcome.NotResponding;
-        }
-        catch (Exception e)
-        {
-            LastFailureCategory = ClassifyFailure(e);
-            _log($"[shell] watchdog：core.ping 连接/收发失败：{LastFailureCategory}");
-            return CorePingOutcome.NotResponding;
-        }
+            CoreReadinessProbe.AttemptOutcome.Ready => CorePingOutcome.Ok,
+            CoreReadinessProbe.AttemptOutcome.JsonRpcError => CorePingOutcome.JsonRpcError,
+            _ => CorePingOutcome.NotResponding,
+        };
     }
 
     internal static string ClassifyFailure(Exception error)

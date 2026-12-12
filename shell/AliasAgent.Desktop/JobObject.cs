@@ -16,9 +16,9 @@ namespace AliasAgent.Desktop;
 public sealed class JobObject : IDisposable
 {
     private const int JobObjectExtendedLimitInformation = 9;
+    private const int JobObjectBasicAccountingInformation = 1;
+    private const int JobObjectBasicProcessIdList = 3;
     private const uint JobObjectLimitKillOnJobClose = 0x2000;
-    private const uint ProcessSetQuota = 0x0100;
-    private const uint ProcessTerminate = 0x0001;
 
     private IntPtr _handle;
     private bool _disposed;
@@ -100,6 +100,71 @@ public sealed class JobObject : IDisposable
         }
     }
 
+    internal IReadOnlyList<int> GetProcessIds()
+    {
+        for (var entries = 8; ; entries = checked(entries * 2))
+        {
+            var bytes = checked(8 + entries * IntPtr.Size);
+            var list = Marshal.AllocHGlobal(bytes);
+            try
+            {
+                if (QueryProcessIdList(_handle, JobObjectBasicProcessIdList, list, (uint)bytes, IntPtr.Zero))
+                {
+                    var count = Marshal.ReadInt32(list, 4);
+                    var pids = new int[count];
+                    for (var index = 0; index < count; index++)
+                        pids[index] = checked((int)Marshal.ReadIntPtr(list, 8 + index * IntPtr.Size).ToInt64());
+                    return pids;
+                }
+                var error = Marshal.GetLastWin32Error();
+                if (error != 234) throw new System.ComponentModel.Win32Exception(error);
+            }
+            finally { Marshal.FreeHGlobal(list); }
+        }
+    }
+
+    internal bool Owns(Process process)
+    {
+        if (!IsProcessInJob(process.Handle, _handle, out var belongs))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        return belongs;
+    }
+
+    internal async Task<bool> TerminateAndWaitAsync(TimeSpan timeout, Action<string> log)
+    {
+        var elapsed = Stopwatch.StartNew();
+        var terminate = true;
+        do
+        {
+            if (!QueryInformationJobObject(_handle, JobObjectBasicAccountingInformation, out var accounting,
+                    (uint)Marshal.SizeOf<JobAccountingInformation>(), IntPtr.Zero))
+            {
+                log($"[shell] 读取 Job 活跃进程数失败（Win32 错误 {Marshal.GetLastWin32Error()}）");
+                return false;
+            }
+            if (accounting.ActiveProcesses == 0)
+            {
+                log($"[shell] Job 进程树已退出（检查耗时 {elapsed.ElapsedMilliseconds}ms）");
+                return true;
+            }
+            if (terminate)
+            {
+                terminate = false;
+                if (!TerminateJobObject(_handle, 1))
+                {
+                    log($"[shell] 终止 Job 进程树失败（Win32 错误 {Marshal.GetLastWin32Error()}）");
+                    return false;
+                }
+            }
+            var remaining = timeout - elapsed.Elapsed;
+            if (remaining <= TimeSpan.Zero) break;
+            await Task.Delay(remaining < TimeSpan.FromMilliseconds(50) ? remaining : TimeSpan.FromMilliseconds(50))
+                .ConfigureAwait(false);
+        } while (true);
+        log("[shell] 未能在限时内确认 Job 进程树退出");
+        return false;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateJobObjectW(IntPtr attributes, string? name);
 
@@ -111,7 +176,34 @@ public sealed class JobObject : IDisposable
     private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool QueryInformationJobObject(IntPtr job, int infoClass,
+        out JobAccountingInformation info, uint length, IntPtr returnLength);
+
+    [DllImport("kernel32.dll", EntryPoint = "QueryInformationJobObject", SetLastError = true)]
+    private static extern bool QueryProcessIdList(IntPtr job, int infoClass,
+        IntPtr info, uint length, IntPtr returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobAccountingInformation
+    {
+        public long TotalUserTime;
+        public long TotalKernelTime;
+        public long ThisPeriodTotalUserTime;
+        public long ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount;
+        public uint TotalProcesses;
+        public uint ActiveProcesses;
+        public uint TotalTerminatedProcesses;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct JobObjectBasicLimitInformation

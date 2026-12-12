@@ -10,6 +10,7 @@ param(
     [string]$VcRuntimeDirectory,
     [string]$Catch2Source,
     [string]$DartSdk,
+    [string]$Cargo,
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,9 @@ if (!$OutputRoot) { $OutputRoot = Join-Path $repo 'build/windows-release' }
 $output = (New-Item -ItemType Directory -Force -Path $OutputRoot).FullName
 $target = Join-Path $output "AliasAgent-$Version-win-x64"
 if (Test-Path -LiteralPath $target) { throw "Version already exists at $target. Choose a new version." }
+
+if (!$Cargo) { $Cargo = 'cargo.exe' }
+$cargoExe = (Get-Command -Name $Cargo -CommandType Application).Source
 
 if (!$DartSdk) {
     $flutterBin = Split-Path -Parent (Get-Command flutter.bat).Source
@@ -91,6 +95,31 @@ try {
     Copy-Item -LiteralPath (Join-Path $DartSdk 'LICENSE') -Destination (Join-Path $stage 'core/LICENSE')
     $dartVersion = (Get-Content -LiteralPath (Join-Path $DartSdk 'version') -Raw).Trim()
 
+    $cargoTarget = Join-Path $work 'cargo-target'
+    $rustTarget = 'x86_64-pc-windows-msvc'
+    $cargoArgs = @('build', '--release', '--locked', '--target', $rustTarget,
+        '--manifest-path', 'rust/core-host/Cargo.toml', '--target-dir', $cargoTarget)
+    if ($Offline) { $cargoArgs += '--offline' }
+    Invoke-BuildCommand $cargoExe $cargoArgs
+    Copy-Item -LiteralPath (Join-Path $cargoTarget "$rustTarget/release/aliasagent-core.exe") -Destination (Join-Path $stage 'core')
+    Copy-Item -LiteralPath (Join-Path $VcRuntimeDirectory 'vcruntime140.dll') -Destination (Join-Path $stage 'core')
+
+    $cargoMetadataArgs = @('metadata', '--format-version', '1', '--locked', '--filter-platform', $rustTarget,
+        '--manifest-path', 'rust/core-host/Cargo.toml')
+    if ($Offline) { $cargoMetadataArgs += '--offline' }
+    $cargoMetadataJson = & $cargoExe @cargoMetadataArgs
+    if ($LASTEXITCODE -ne 0) { throw "Cargo license inventory failed with exit code $LASTEXITCODE." }
+    $cargoMetadata = $cargoMetadataJson | ConvertFrom-Json
+    foreach ($crate in $cargoMetadata.packages | Where-Object source) {
+        $crateRoot = Split-Path -Parent $crate.manifest_path
+        $notices = @(Get-ChildItem -LiteralPath $crateRoot -File |
+            Where-Object Name -match '^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE)')
+        if (!$notices) { throw "No bundled license or notice for Rust dependency $($crate.name) $($crate.version)." }
+        $noticeDirectory = Join-Path $stage "core/rust-licenses/$($crate.name)-$($crate.version)"
+        New-Item -ItemType Directory -Path $noticeDirectory -Force | Out-Null
+        $notices | Copy-Item -Destination $noticeDirectory
+    }
+
     $nativeBuild = Join-Path $work 'sidecar-build'
     $configureArgs = @('-S', 'sidecar', '-B', $nativeBuild, '-G', $VisualStudioGenerator, '-A', 'x64',
         "-DCMAKE_TOOLCHAIN_FILE=$toolchain", '-DVCPKG_TARGET_TRIPLET=x64-windows', '-DVCPKG_APPLOCAL_DEPS=ON')
@@ -134,6 +163,8 @@ try {
         architecture = 'win-x64'
         shell = 'AliasAgent.Desktop.exe'
         cli = 'aliasagent.exe'
+        transport = 'rust'
+        host = 'core/aliasagent-core.exe'
         runtime = 'core/dartvm.exe'
         core = 'core/alias_agent_core.dill'
         webRoot = 'web/dist'
@@ -146,7 +177,7 @@ try {
         })
     }
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'release-manifest.json') -Encoding Ascii
-    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $stage
+    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $stage -RequireRust
     [System.IO.Directory]::Move($stage, $target)
     Write-Output "Published $target"
 } finally {

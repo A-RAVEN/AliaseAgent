@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Diagnostics;
 
 namespace AliasAgent.Desktop;
 
@@ -96,7 +97,7 @@ internal static class SelfTestRunner
                 killTimeout: kExitTimeout);
             try
             {
-                firstJob = JobObject.TryAttach(first.Start(), Log);
+                firstJob = first.AttachToJob(first.Start());
             }
             catch (Exception e)
             {
@@ -132,17 +133,15 @@ internal static class SelfTestRunner
             Ok("HTTP GET /", $"200，正文含 <div id=\"root\">（{page.Body.Length} 字符）");
 
             // ⑧ 礼停第 1 个
-            if (!await RequestShutdownAsync(first, Log))
-            {
-                return Fail("core.shutdown（第 1 个）", "没有收到 {ok:true}");
-            }
-
-            Ok("core.shutdown（第 1 个）", "已回 {ok:true}");
+            var firstAcknowledged = await RequestShutdownAsync(first, Log);
+            if (firstAcknowledged) Ok("core.shutdown（第 1 个）", "已回 {ok:true}");
             var firstExit = await WaitExitAsync(first, kExitTimeout);
             if (firstExit == null)
             {
-                return Fail("第 1 个核心退出", $"{kExitTimeout.TotalSeconds}s 内没有退出");
+                first.CaptureShutdownTimeout(firstAcknowledged, "selftest-first");
+                return Fail("第 1 个核心退出", $"收到应答={firstAcknowledged}，{kExitTimeout.TotalSeconds}s 内未确认退出");
             }
+            if (!firstAcknowledged) return Fail("core.shutdown（第 1 个）", "没有收到 {ok:true}");
 
             if (firstExit != 0)
             {
@@ -159,7 +158,7 @@ internal static class SelfTestRunner
                 killTimeout: kExitTimeout);
             try
             {
-                secondJob = JobObject.TryAttach(second.Start(), Log);
+                secondJob = second.AttachToJob(second.Start());
             }
             catch (Exception e)
             {
@@ -177,17 +176,15 @@ internal static class SelfTestRunner
             Ok("core.ping（第 2 个）", "ok");
 
             // ⑩ 第 2 个也必须被礼停并等退出（不许为验锁释放留孤儿核心）。
-            if (!await RequestShutdownAsync(second, Log))
-            {
-                return Fail("core.shutdown（第 2 个）", "没有收到 {ok:true}");
-            }
-
-            Ok("core.shutdown（第 2 个）", "已回 {ok:true}");
+            var secondAcknowledged = await RequestShutdownAsync(second, Log);
+            if (secondAcknowledged) Ok("core.shutdown（第 2 个）", "已回 {ok:true}");
             var secondExit = await WaitExitAsync(second, kExitTimeout);
             if (secondExit == null)
             {
-                return Fail("第 2 个核心退出", $"{kExitTimeout.TotalSeconds}s 内没有退出");
+                second.CaptureShutdownTimeout(secondAcknowledged, "selftest-second");
+                return Fail("第 2 个核心退出", $"收到应答={secondAcknowledged}，{kExitTimeout.TotalSeconds}s 内未确认退出");
             }
+            if (!secondAcknowledged) return Fail("core.shutdown（第 2 个）", "没有收到 {ok:true}");
 
             if (secondExit != 0)
             {
@@ -253,8 +250,9 @@ internal static class SelfTestRunner
         if (process == null) return 0;
         try
         {
+            var timer = Stopwatch.StartNew();
             await process.WaitForExitAsync().WaitAsync(timeout);
-            return process.ExitCode;
+            return await launcher.WaitForWorkerExitAsync(timeout - timer.Elapsed) ? process.ExitCode : null;
         }
         catch (TimeoutException)
         {

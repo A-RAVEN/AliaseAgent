@@ -336,6 +336,7 @@ class HeadlessCore {
   /// 「启动失败」，用户无从下手。
   Future<void> start({int port = 0, String? webRoot, String? healthRoot,
       bool allowDesktopAttachment = false, bool pipeWorker = false,
+      bool manageVmService = false,
       MobileTunnel Function()? mobileTunnel, Future<bool> Function(Uri,String)? verifyMobileEndpoint,
       DateTime Function()? mobileClock}) async {
     if (_listenPort != null) throw StateError('无头核心已经启动');
@@ -353,6 +354,7 @@ class HeadlessCore {
       _healthServices = await CoreHealthServices.start(
         rootDir: healthRoot,
         settings: config.coreHealth,
+        manageVmService: manageVmService,
         log: (line) => debugPrint(line),
       );
     }
@@ -4188,6 +4190,7 @@ class HeadlessCoreRunner {
     // `ConfigService.configDir`；测试传临时目录或不传（不写健康文件）。
     String? healthRoot,
     bool pipeWorker = false,
+    bool manageVmService = false,
     MobileTunnel Function()? mobileTunnel,
     Future<bool> Function(Uri, String)? verifyMobileEndpoint,
     DateTime Function()? mobileClock,
@@ -4272,6 +4275,7 @@ class HeadlessCoreRunner {
         webRoot: webRoot ?? p.join(RuntimePaths.current.programRoot ?? Directory.current.path, 'web', 'dist'),
         healthRoot: healthRoot,
         pipeWorker: pipeWorker,
+        manageVmService: manageVmService,
         mobileTunnel: mobileTunnel,
         verifyMobileEndpoint: verifyMobileEndpoint,
         mobileClock: mobileClock,

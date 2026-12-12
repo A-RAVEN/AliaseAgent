@@ -7,7 +7,7 @@ mod resources;
 mod static_files;
 
 use std::{
-    io::{self, Write},
+    io::{self, Read, Write},
     net::Ipv4Addr,
     path::PathBuf,
     process::{ExitStatus, Stdio},
@@ -38,8 +38,7 @@ const CHILD_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 const PIPE_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const PRIORITY_BURST: usize = 8;
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let mut args = std::env::args_os().skip(1).peekable();
     if args
         .peek()
@@ -55,13 +54,45 @@ async fn main() {
             std::process::exit(2);
         }
     };
-    match run(options).await {
+    if let Err(error) = cli::validate_context(
+        &options,
+        std::env::var_os("ALIASAGENT_PROGRAM_ROOT").as_deref(),
+        std::env::var_os("ALIASAGENT_PROFILE").as_deref(),
+        std::env::var_os("ALIASAGENT_DATA_ROOT").as_deref(),
+        std::env::var_os("ALIASAGENT_LAUNCH_ID").as_deref(),
+    ) {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
+    if options.wait_for_shell {
+        if let Err(error) = wait_for_shell(io::stdin().lock()) {
+            eprintln!("Desktop process handoff: {error}");
+            std::process::exit(2);
+        }
+    }
+    let result = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .and_then(|runtime| runtime.block_on(run(options)));
+    match result {
         Ok(code) => std::process::exit(code),
         Err(error) => {
             eprintln!("Rust listener: {error}");
             std::process::exit(1);
         }
     }
+}
+
+fn wait_for_shell(mut input: impl Read) -> io::Result<()> {
+    let mut signal = [0];
+    input.read_exact(&mut signal)?;
+    if signal != [1] {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected desktop process handoff signal",
+        ));
+    }
+    Ok(())
 }
 
 async fn run(options: Options) -> io::Result<i32> {
@@ -74,6 +105,7 @@ async fn run(options: Options) -> io::Result<i32> {
             )
         })?;
     let address = listener.local_addr()?;
+    eprintln!("[rust-core] loopback bound at {address}; starting worker");
     let mut child = Command::new(options.worker)
         .args(options.args)
         .env("ALIASAGENT_PIPE_WORKER", "1")
@@ -92,7 +124,9 @@ async fn run(options: Options) -> io::Result<i32> {
     let mut output = BufReader::new(output);
     let ready = timeout(STARTUP_TIMEOUT, read_frame(&mut output)).await;
     match ready {
-        Ok(Ok(Some(WorkerFrame::Ready {}))) => {}
+        Ok(Ok(Some(WorkerFrame::Ready {}))) => {
+            eprintln!("[rust-core] worker ready; preparing HTTP at {address}");
+        }
         Ok(Ok(None)) => {
             drop(input);
             let status = wait_for_child(&mut child).await?;
@@ -327,6 +361,19 @@ fn nonzero(status: ExitStatus) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_handoff_requires_the_release_byte() {
+        assert!(wait_for_shell(&[1][..]).is_ok());
+        assert_eq!(
+            wait_for_shell(&[][..]).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+        assert_eq!(
+            wait_for_shell(&[0][..]).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
 
     #[tokio::test]
     async fn pipe_prioritizes_controls_and_websocket_then_gives_resources_a_turn() {

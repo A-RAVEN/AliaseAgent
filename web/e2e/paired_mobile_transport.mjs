@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { sendFixtureChat } from './provider_catalog_chat.mjs';
 import { createFaultController, createFaultRelay, createSendFaults } from './paired_mobile_fault_relay.mjs';
+import { startShellPairedFixture } from './shell_paired_fixture.mjs';
 import {
   findDart, insertMessageRow, insertSessionRow, log, openTempDb, REPO_ROOT,
   Rpc, startRealCore, waitFor,
@@ -25,7 +26,8 @@ const wizardArg = process.argv.find((arg) => arg.startsWith('--wizard-fixture=')
 const faultArg = process.argv.find((arg) => arg.startsWith('--fault-fixture='));
 const wizard = Boolean(wizardArg);
 const androidSendFaults = process.argv.includes('--android-send-faults');
-const groupRecovery = process.argv.includes('--group-recovery');
+const shellLiveness = process.argv.includes('--shell-liveness');
+const groupRecovery = process.argv.includes('--group-recovery') || shellLiveness;
 const httpIdleProbe = process.argv.includes('--http-idle-probe');
 const groupAppendGui = process.argv.includes('--group-append-gui');
 assert.ok(!groupAppendGui || faultArg && !groupRecovery,
@@ -39,14 +41,18 @@ assert.ok(!(wizard && faults), 'Choose either the wizard or the fault fixture');
 const gui = wizard || faults || process.argv.includes('--gui-fixture');
 const guiPort = wizardArg || faultArg ? Number((wizardArg ?? faultArg).split('=')[1]) : 19443;
 assert.ok(Number.isInteger(guiPort) && guiPort > 1024 && guiPort <= 65535, 'Invalid isolated wizard TLS port');
-const targets = process.argv.slice(2).filter((arg) => arg !== '--gui-fixture' && arg !== wizardArg && arg !== faultArg && arg !== '--android-send-faults' && arg !== '--desktop-close-probe' && arg !== '--group-recovery' && arg !== '--group-append-gui' && arg !== '--http-idle-probe');
+const targets = process.argv.slice(2).filter((arg) => arg !== '--gui-fixture' && arg !== wizardArg && arg !== faultArg && arg !== '--android-send-faults' && arg !== '--desktop-close-probe' && arg !== '--group-recovery' && arg !== '--group-append-gui' && arg !== '--http-idle-probe' && arg !== '--shell-liveness');
 assert.ok(targets.length === 0 || targets.length === 3,
   'Usage: node web/e2e/paired_mobile_transport.mjs [--gui-fixture|--wizard-fixture=<tls-port>|--fault-fixture=<tls-port>] [--android-send-faults|--desktop-close-probe|--group-recovery|--group-append-gui|--http-idle-probe] [<host.exe> <dartvm.exe> <fixture-worker.dill>]');
 const rust = targets.length === 3;
+const shellPort = Number(process.env.ALIASAGENT_1D_SHELL_PORT ?? 55265);
+assert.ok(!shellLiveness || (rust && !gui && process.env.ALIASAGENT_1D_FIXTURE_SHELL &&
+  process.env.ALIASAGENT_1D_RELEASE_CLI && Number.isInteger(shellPort) && shellPort > 1024 && shellPort <= 65535),
+  '--shell-liveness requires host/VM/fixture worker plus ALIASAGENT_1D_FIXTURE_SHELL and ALIASAGENT_1D_RELEASE_CLI');
 assert.ok(!httpIdleProbe || (rust && !gui && !groupRecovery),
   '--http-idle-probe requires the Rust candidate and runs independently of GUI and group recovery');
 const [host, vm, worker] = targets.map((file) => fs.realpathSync.native(file));
-const dart = findDart();
+const dart = shellLiveness ? undefined : findDart();
 const fixture = 'test/fixtures/mobile_transport_worker.dart';
 const emulatorHost = 'aliasagent-fixture.cpolar.cn';
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'aliasagent-paired-transport-'));
@@ -289,9 +295,13 @@ function cookies(response, expectedNames) {
 }
 
 async function pairedDevice(userAgent) {
-  const invitation = await localControl('pair');
-  assert.equal(invitation.status, 200);
-  const url = new URL(parse(invitation).url);
+  const invite = shellLiveness ? await core.cli(['mobile', 'pair']) : await (async () => {
+    const invitation = await localControl('pair');
+    assert.equal(invitation.status, 200);
+    return parse(invitation);
+  })();
+  let url;
+  try { url = new URL(invite.url); } catch { throw new Error('Invalid pairing URL'); }
   assert.ok(url.origin === publicOrigin && url.pathname === '/pair' && url.hash.length > 1, 'Invalid pairing URL');
   const challenge = url.hash.slice(1);
   const invalid = await post(publicOrigin, '/pair/exchange', challenge, { Origin: 'https://wrong.invalid' });
@@ -411,16 +421,17 @@ async function createRecoveryGroup(rpc, title) {
   const workspace = path.join(core.configDir, 'workspace');
   fs.mkdirSync(workspace, { recursive: true });
   fs.writeFileSync(path.join(workspace, groupReview.filename), groupReview.expectedText + '\n');
-  const { group } = await rpc.request('group.create', {
+  const call = shellLiveness ? core.call : rpc.request.bind(rpc);
+  const { group } = await call('group.create', {
     title, workspace, reactionsEnabled: true, parallelEnabled: false,
   });
-  const add = async (name, templateName = 'general') => (await rpc.request('group.member.add', {
+  const add = async (name, templateName = 'general') => (await call('group.member.add', {
     groupId: group.id, name, templateName,
   })).member;
   const owner = await add('隔离群主');
   const reviewer = await add('复核成员', 'qa-group-reviewer');
   const duty = await add('值班成员');
-  await rpc.request('group.update', { groupId: group.id, ownerMemberId: owner.id });
+  await call('group.update', { groupId: group.id, ownerMemberId: owner.id });
   return { groupId: group.id, reviewer, duty };
 }
 
@@ -428,19 +439,21 @@ async function verifyGroupRecovery() {
   const pc = await Rpc.connect(core.wsUrl);
   let mobile;
   try {
-    assert.equal((await localControl('enable')).status, 200);
-    await waitFor(async () => parse(await localControl('status')).origin === publicOrigin,
-      'group fixture HTTPS ready');
+    if (!shellLiveness) {
+      assert.equal((await localControl('enable')).status, 200);
+      await waitFor(async () => parse(await localControl('status')).origin === publicOrigin,
+        'group fixture HTTPS ready');
+    }
     const device = await pairedDevice();
     mobile = await mobileConnection(device.session);
-    for (const scenario of ['retry', 'end']) {
+    for (const scenario of shellLiveness ? ['retry'] : ['retry', 'end']) {
       const tag = 'protocol-' + scenario;
       const text = `[qa-${scenario}:${tag}] 请群主派工，请复核成员读取并交付。`;
       const { groupId, reviewer, duty } = await createRecoveryGroup(pc, '隔离恢复 ' + scenario);
       const clientSendId = randomUUID();
       const send = { groupId, text, clientSendId };
       const receiptKey = { sessionId: groupId, clientSendId };
-      const first = await mobile.request('group.send', send);
+      const first = shellLiveness ? await core.call('group.send', send) : await mobile.request('group.send', send);
       let paused;
       await waitFor(async () => {
         const chain = await pc.request('group.chain', { groupId });
@@ -454,30 +467,48 @@ async function verifyGroupRecovery() {
       assert.equal(reviewerReads().length, 1, 'one actual successful read before recovery');
       assert.equal(reviewReads.get(tag), 1, 'one model read request before recovery');
       assert.equal(before.userSeq, first.receipt?.userSeq ?? first.triggerSeq);
+      const disconnected = shellLiveness ? once(mobile.socket, 'close') : undefined;
       mobile.socket.terminate();
+      if (disconnected) await disconnected;
+      const correction = { groupId, stepId: paused.stepId, attemptId: paused.attemptId };
+      if (shellLiveness) {
+        await core.call('group.step.' + scenario, correction);
+        await waitFor(async () => (await pc.request('group.chain', { groupId })).steps
+          .some(step => step.memberId === duty.id && step.status === 'replied'),
+        'group completed while protocol device was offline', 35000);
+      }
       const renew = await post(publicOrigin, '/pair/renew', '', { Origin: publicOrigin, Cookie: device.device });
       assert.equal(renew.status, 204);
       mobile = await mobileConnection(cookies(renew, ['__Host-aa_session'])['__Host-aa_session']);
-      const replayed = await mobile.request('group.send', send);
-      assert.equal(replayed.receipt?.clientSendId, clientSendId);
-      assert.equal(replayed.receipt?.userSeq ?? replayed.triggerSeq, before.userSeq);
+      if (!shellLiveness) {
+        const replayed = await mobile.request('group.send', send);
+        assert.equal(replayed.receipt?.clientSendId, clientSendId);
+        assert.equal(replayed.receipt?.userSeq ?? replayed.triggerSeq, before.userSeq);
+      }
       const reconnected = await mobile.request('send.status', receiptKey);
       assert.equal(reconnected.clientSendId, clientSendId);
       assert.equal(reconnected.userSeq, before.userSeq);
-      const correction = { groupId, stepId: paused.stepId, attemptId: paused.attemptId };
-      await mobile.request('group.step.' + scenario, correction);
+      if (!shellLiveness) await mobile.request('group.step.' + scenario, correction);
       await waitFor(async () => {
         const chain = await mobile.request('group.chain', { groupId });
         return scenario === 'retry'
           ? chain.steps.some(step => step.memberId === duty.id && step.status === 'replied')
           : chain.steps.some(step => step.memberId === duty.id && step.resolution === 'ended' && !step.canEnd);
       }, 'correction resolved ' + scenario, 35000);
-      // The same stale action token must never repeat a delivery.
-      await mobile.request('group.step.' + scenario, correction);
+      // Keep the stale-action replay in the dedicated historical protocol scenario.
+      if (!shellLiveness) await mobile.request('group.step.' + scenario, correction);
       const { messages } = await mobile.request('message.query', { sessionId: groupId, pageSize: 30 });
       const latest = await mobile.request('send.status', receiptKey);
       assert.equal(latest.clientSendId, clientSendId);
       assert.equal(latest.userSeq, before.userSeq);
+      if (shellLiveness) {
+        const checked = await taskViaCli('wait', groupId, clientSendId);
+        assert.equal(checked.clientSendId, clientSendId);
+        assert.equal(checked.userSeq, latest.userSeq);
+        assert.equal(checked.status, 'completed');
+        assert.equal(checked.publicMessages.filter(row =>
+          row.author === reviewer.id && row.content.startsWith('夹具交付成功')).length, 1);
+      }
       assert.equal(messages.filter(row => row.role === 'user' && row.content === text).length, 1);
       const deliveries = id => messages.filter(row => row.author === id && row.content.startsWith('夹具交付成功')).length;
       assert.equal(deliveries(reviewer.id), 1);
@@ -497,6 +528,11 @@ async function verifyGroupRecovery() {
 const execFileAsync = promisify(execFile);
 
 async function taskViaCli(command, groupId, clientSendId) {
+  if (shellLiveness) {
+    const args = ['task', command, '--group', groupId, '--send-id', clientSendId];
+    if (command === 'wait') args.push('--timeout', '30');
+    return core.cli(args, undefined, 45000);
+  }
   const args = ['--profile', 'test', '--port', new URL(core.url).port,
     'task', command, '--group', groupId, '--send-id', clientSendId];
   if (command === 'wait') args.push('--timeout', '30');
@@ -666,8 +702,9 @@ async function verify() {
 }
 
 async function verifyHttpIdle() {
-  assert.equal((await localControl('enable')).status, 200);
-  await waitFor(async () => parse(await localControl('status')).origin === publicOrigin, 'verified mobile HTTPS origin');
+  if (!shellLiveness) assert.equal((await localControl('enable')).status, 200);
+  await waitFor(async () => (shellLiveness ? await core.cli(['mobile', 'status']) :
+    parse(await localControl('status'))).origin === publicOrigin, 'verified mobile HTTPS origin');
   assert.ok(realHealthChecks >= 1);
   const { session } = await pairedDevice();
   const mobileRpc = await mobileConnection(session);
@@ -687,7 +724,8 @@ async function verifyHttpIdle() {
   const elapsedOnClose = (socket, started) => once(socket, 'close')
     .then(() => Math.round(performance.now() - started));
 
-  let keepPinging = true;
+  const controller = new AbortController();
+  const signal = controller.signal;
   try {
     await ping();
     const first = await connectHttp();
@@ -715,17 +753,35 @@ async function verifyHttpIdle() {
     const keepaliveClosed = elapsedOnClose(keepalive, keepaliveStart.completedAt);
 
     let pingsWhileWaiting = 0;
+    let editInProgress = false;
+    let pingsDelayedDuringEdit = 0;
     const pingLoop = (async () => {
-      while (keepPinging) {
-        await sleep(10000, undefined, { ref: false });
-        if (keepPinging) {
-          await ping();
-          pingsWhileWaiting++;
+      while (!signal.aborted) {
+        await sleep(10000, undefined, { ref: false, signal });
+        if (!signal.aborted) {
+          const duringEdit = editInProgress;
+          try {
+            await ping();
+            pingsWhileWaiting++;
+          } catch (error) {
+            if (!(shellLiveness && (duringEdit || editInProgress) &&
+                mobileRpc.socket.readyState === WebSocket.OPEN)) throw error;
+            pingsDelayedDuringEdit++;
+          }
         }
       }
     })();
+    const started = performance.now();
     const closed = within(Promise.all([firstClosed, keepaliveClosed]), 135000, 'HTTP idle connections did not close');
-    const [firstRequestIdleClosedMs, keepaliveIdleClosedMs] = await Promise.race([closed, pingLoop]);
+    const measurements = shellLiveness ? Promise.all([closed, (async () => {
+      await verifyGroupRecovery();
+      signal.throwIfAborted();
+      editInProgress = true;
+      try { await verifyLargeEditWhilePaired(session); }
+      finally { editInProgress = false; }
+      await sleep(Math.max(0, 181000 - (performance.now() - started)), undefined, { signal });
+    })()]).then(([times]) => times) : closed;
+    const [firstRequestIdleClosedMs, keepaliveIdleClosedMs] = await Promise.race([measurements, pingLoop]);
     for (const elapsed of [firstRequestIdleClosedMs, keepaliveIdleClosedMs]) {
       assert.ok(elapsed >= 119000 && elapsed <= 135000, `Unexpected HTTP idle duration ${elapsed}ms`);
     }
@@ -734,11 +790,58 @@ async function verifyHttpIdle() {
     const fresh = await request(publicOrigin, '/pair');
     assert.equal(fresh.status, 200);
     log('mobile HTTP idle', { configuredSeconds: 120, firstRequestIdleClosedMs, keepaliveIdleClosedMs,
-      pingsWhileWaiting, samePairedWebSocketStillOpen: true, newHttpsStatus: fresh.status });
+      pingsWhileWaiting, samePairedWebSocketStillOpen: true, newHttpsStatus: fresh.status,
+      observationMs: Math.round(performance.now() - started),
+      ...(shellLiveness && { pingsDelayedDuringEdit }) });
   } finally {
-    keepPinging = false;
+    controller.abort();
     for (const socket of clients) socket.destroy();
     mobileRpc.close();
+  }
+}
+
+async function verifyLargeEditWhilePaired(sessionCookie) {
+  const pc = await Rpc.connect(core.wsUrl);
+  let fresh;
+  const workspace = path.join(core.configDir, 'workspace');
+  const file = path.join(workspace, 'qa-preview-large-edit.txt');
+  fs.writeFileSync(file, 'QA_EDIT_BEFORE\n'.repeat(24000));
+  try {
+    const { session } = await core.call('session.create', { workspace, title: '1D 受控大编辑' });
+    const turn = core.call('agent.send', { sessionId: session.id, text: '[qa-preview:large-edit]' }, 65000);
+    turn.catch(() => {});
+    const started = performance.now();
+    await waitFor(() => pc.events.some(event => event.sessionId === session.id &&
+      event.type === 'tool.call' && event.data?.toolName === 'edit_file'),
+    'large edit tool event', 20000, 50);
+    const handshakeStart = performance.now();
+    let handshakeMs, businessMs, handshakeAnswered = false, businessAnswered = false;
+    try {
+      fresh = await Rpc.connect(core.wsUrl, 5000);
+      handshakeMs = Math.round(performance.now() - handshakeStart);
+      handshakeAnswered = true;
+      const pingStart = performance.now();
+      try { businessAnswered = (await fresh.request('core.ping', {}, 5000)).ok === true; }
+      finally { businessMs = Math.round(performance.now() - pingStart); }
+    } catch {
+      handshakeMs ??= Math.round(performance.now() - handshakeStart);
+    }
+    assert.equal((await turn).status, 'completed');
+    assert.ok(fs.readFileSync(file, 'utf8') === 'QA_EDIT_AFTER\n'.repeat(24000), 'Edit output did not match');
+    assert.equal((await pc.request('core.ping')).ok, true);
+    const recovered = await mobileConnection(sessionCookie);
+    try { assert.equal((await recovered.request('core.ping')).ok, true); }
+    finally { recovered.close(); }
+    const shellLog = path.join(core.configDir, 'logs', 'desktop-shell.log');
+    const diagnostics = fs.existsSync(shellLog) ? fs.readFileSync(shellLog, 'utf8') : '';
+    log('shell fixture large edit', {
+      handshakeMs, businessMs, handshakeAnswered, businessAnswered, localRecovery: true,
+      newPairedSocketAfterRecovery: true, shellRecoveryLogged: diagnostics.includes('本地核心连接已恢复'),
+      elapsedMs: Math.round(performance.now() - started), shellPhase: 'fixture protocol',
+    });
+  } finally {
+    fresh?.close();
+    pc.close();
   }
 }
 
@@ -757,7 +860,7 @@ try {
     fs.writeFileSync(path.join(shimDir, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "${shim}" %*\r\n`);
     process.env.PATH = shimDir + path.delimiter + process.env.PATH;
   }
-  core = await startRealCore({
+  const fixtureOptions = {
     tempPrefix: 'aliasagent-paired-mobile-',
     coreCommand: rust ? { executable: host, args: ['--worker', vm, `--worker-arg=${worker}`] }
       : { executable: dart, args: ['run', fixture] },
@@ -767,7 +870,7 @@ try {
       fs.writeFileSync(path.join(root, 'mobile-fixture.json'), JSON.stringify({ origin: publicOrigin, tlsPort }));
       fs.writeFileSync(path.join(root, 'mobile-fixture-ca.pem'), ca);
       if (wizard) fs.unlinkSync(configPath);
-      if (androidSendFaults || groupRecovery) {
+      if (!shellLiveness && (androidSendFaults || groupRecovery)) {
         const config = JSON.parse(fs.readFileSync(configPath));
         const general = config.agent_types.general;
         if (androidSendFaults) general.input_modalities = ['text', 'image'];
@@ -775,8 +878,13 @@ try {
         fs.writeFileSync(configPath, JSON.stringify(config));
       }
     },
-  });
-  if (!wizard) await seedImage();
+  };
+  core = shellLiveness ? await startShellPairedFixture({
+    ...fixtureOptions, scratch, host, vm, worker, port: shellPort,
+    shell: fs.realpathSync.native(process.env.ALIASAGENT_1D_FIXTURE_SHELL),
+    releaseCli: fs.realpathSync.native(process.env.ALIASAGENT_1D_RELEASE_CLI),
+  }) : await startRealCore(fixtureOptions);
+  if (!wizard && !shellLiveness) await seedImage();
   if (gui && (groupRecovery || groupAppendGui)) {
     const local = await Rpc.connect(core.wsUrl);
     try {
@@ -841,6 +949,16 @@ try {
     } finally {
       controls.close();
     }
+  } else if (shellLiveness) {
+    const provider = 'qa-liveness';
+    await core.call('config.save', { providers: { [provider]: {
+      base_url: providerBaseUrl, api_key: 'qa-liveness-synthetic',
+    } } });
+    for (const [name, tools] of [['general', ['read_file', 'edit_file']], ['qa-group-reviewer', ['read_file']]]) {
+      await core.call('template.save', { name, provider, model: 'e2e-model', tools, maxContextTokens: 100000 });
+    }
+    await core.cli(['mobile', 'enable'], {}, 35000);
+    await verifyHttpIdle();
   } else if (httpIdleProbe) {
     await verifyHttpIdle();
   } else {
@@ -852,13 +970,16 @@ try {
   process.exitCode = 1;
 } finally {
   providerGate.resolve();
-  if (core) await core.stop();
-  for (const socket of sockets) socket.destroy();
-  front?.close();
-  desktopRelay?.close();
-  mobileRelay?.close();
-  qrServer?.close();
-  gateway?.closeAllConnections();
-  gateway?.close();
-  fs.rmSync(scratch, { force: true, recursive: true, maxRetries: 5 });
+  try {
+    if (core) await core.stop();
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    front?.close();
+    desktopRelay?.close();
+    mobileRelay?.close();
+    qrServer?.close();
+    gateway?.closeAllConnections();
+    gateway?.close();
+    fs.rmSync(scratch, { force: true, recursive: true, maxRetries: 5 });
+  }
 }

@@ -1,0 +1,17 @@
+{
+  "profile": "test",
+  "vmService": false,
+  "manifestSha256": "342863bd968edf1923b1559bfd5e8e1d826ecc915b94440aaa17c59df5122556",
+  "hostSha256": "37481cb3b90388a2075bd2a05edb611161785218c0243c9a5669e970c5d86e6f",
+  "runtimeSha256": "7bc22f7f156b34f00d5060ee96607fef7e7cebf76ec1f4f2caa529fedec3fec9",
+  "kernelSha256": "9ffa7e9f7864b7b1c048cc8e3975ae8c7bb6c772e92a67639cc489aba93d9233",
+  "readyAndIdentityVerified": true,
+  "isolatedRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-vm-disabled-bsPmiS",
+  "port": 58896,
+  "workerOwnedNoListener": true,
+  "staleVmUriRemoved": true,
+  "healthFilesClean": true,
+  "processesAndListenerReleased": true,
+  "lockReleased": true,
+  "elapsedMs": 35310
+}

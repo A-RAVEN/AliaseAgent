@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Inventory')]
 param(
     [Parameter(Mandatory)][string]$ProgramRoot,
+    [switch]$RequireRust,
     [Parameter(Mandatory, ParameterSetName='Accepted')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedManifestSha256,
     [Parameter(Mandatory, ParameterSetName='Accepted')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedCliSha256
 )
@@ -21,6 +22,18 @@ if ($PSCmdlet.ParameterSetName -eq 'Accepted') {
     }
 }
 $manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+$rustHost = 'core/aliasagent-core.exe'
+$transport = $manifest.PSObject.Properties['transport']
+$hostEntry = $manifest.PSObject.Properties['host']
+$usesRust = $null -ne $transport
+if ($usesRust) {
+    if ($transport.Value -isnot [string] -or $transport.Value -cne 'rust' -or
+        $null -eq $hostEntry -or $hostEntry.Value -isnot [string] -or $hostEntry.Value -cne $rustHost) {
+        throw 'Expected transport = rust and host = core/aliasagent-core.exe.'
+    }
+} elseif ($RequireRust -or $null -ne $hostEntry -or (Test-Path -LiteralPath (Join-Path $rootPath $rustHost))) {
+    throw 'Rust release must declare transport = rust.'
+}
 $requiredEntries = @{
     architecture = 'win-x64'
     shell = 'AliasAgent.Desktop.exe'
@@ -59,6 +72,9 @@ foreach ($file in $manifest.files) {
         throw "Mismatched release file: $relativePath"
     }
 }
+if (!$usesRust -and $listed.Contains($rustHost)) {
+    throw 'Rust release must declare transport = rust.'
+}
 
 $requiredFiles = @(
     $manifest.shell, $manifest.cli, $manifest.runtime, $manifest.core, "$($manifest.webRoot)/index.html",
@@ -67,6 +83,7 @@ $requiredFiles = @(
     'native/msvcp140.dll', 'native/vcruntime140.dll', 'native/vcruntime140_1.dll',
     'scripts/browser_worker.py', 'scripts/fetch_worker.py', 'scripts/requirements.txt', 'tools/rg.exe'
 )
+if ($usesRust) { $requiredFiles += $rustHost, 'core/vcruntime140.dll' }
 foreach ($required in $requiredFiles) {
     if (!$listed.Contains($required)) { throw "Required release file missing from manifest: $required" }
 }

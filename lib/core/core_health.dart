@@ -169,7 +169,7 @@ class CoreVmServiceUri {
       final info = await developer.Service.getInfo().timeout(timeout);
       return info.serverUri;
     } catch (e) {
-      log?.call('[AliasAgent] 读取 VM service URI 失败：$e');
+      log?.call('[AliasAgent] 读取 VM service URI 失败：${e.runtimeType}');
       return null;
     }
   }
@@ -198,7 +198,7 @@ class CoreVmServiceUri {
         () => resolve(timeout: timeout, log: log))();
     if (uri == null) {
       await removeStale(path);
-      log?.call('[AliasAgent] 核心没有 VM service（启动时未带 --enable-vm-service）：'
+      log?.call('[AliasAgent] 核心没有 VM service 可供诊断：'
           'core.vmuri 不写，证据阶梯从 MiniDump 起');
       return null;
     }
@@ -207,7 +207,7 @@ class CoreVmServiceUri {
     final wsText = toWebSocketUri(httpText);
     if (wsText == null) {
       await removeStale(path);
-      log?.call('[AliasAgent] VM service URI 形状异常（$httpText）：core.vmuri 不写');
+      log?.call('[AliasAgent] VM service URI 形状异常：core.vmuri 不写');
       return null;
     }
 
@@ -248,7 +248,8 @@ class CoreVmServiceUri {
 /// 只有**生产入口**（`bin/alias_agent_core.dart`）会构造它：测试进程若也默认开始
 /// 写心跳，就会写进用户真实的 `~/.aliasagent`（铁律：测试必须隔离）。
 class CoreHealthServices {
-  CoreHealthServices._(this.heartbeat, this.vmUriPath, this.vmWebSocketUri);
+  CoreHealthServices._(this.heartbeat, this.vmUriPath, this.vmWebSocketUri,
+      this._managedVmServiceTimeout);
 
   final CoreHeartbeatWriter heartbeat;
 
@@ -257,6 +258,37 @@ class CoreHealthServices {
 
   /// 写下的 ws URI（未启用 / 取不到时为 null）。
   final String? vmWebSocketUri;
+  final Duration? _managedVmServiceTimeout;
+
+  static Future<void> _stopVmService(Duration timeout) async {
+    try {
+      await developer.Service.controlWebServer(silenceOutput: true)
+          .timeout(timeout);
+    } catch (e) {
+      debugPrint('[AliasAgent] 关闭 VM service 失败：${e.runtimeType}');
+    }
+  }
+
+  static Future<Uri?> _startVmService(
+      Duration timeout, void Function(String line)? log) async {
+    final start = developer.Service.controlWebServer(
+        enable: true, silenceOutput: true);
+    try {
+      final uri = (await start.timeout(timeout)).serverUri;
+      if (uri != null &&
+          (uri.host == '127.0.0.1' || uri.host == '::1') &&
+          uri.pathSegments.any((segment) => segment.isNotEmpty)) {
+        return uri;
+      }
+    } catch (e) {
+      log?.call('[AliasAgent] 静默打开 VM service 失败：${e.runtimeType}');
+      // A timed-out control request may still finish on the service isolate.
+      // Close it after that request finishes so it cannot outlive the failure.
+      unawaited(start.then<void>((_) => _stopVmService(timeout),
+          onError: (Object _) => _stopVmService(timeout)));
+    }
+    return null;
+  }
 
   /// 起心跳 + 写 URI 文件。
   ///
@@ -266,6 +298,7 @@ class CoreHealthServices {
     required CoreHealthSettings settings,
     void Function(String line)? log,
     Future<Uri?> Function()? resolveVmUri,
+    bool manageVmService = false,
   }) async {
     final heartbeat = CoreHeartbeatWriter(
       path: coreHeartbeatPathIn(rootDir),
@@ -273,21 +306,30 @@ class CoreHealthServices {
     )..start();
 
     final vmUriPath = coreVmUriPathIn(rootDir);
+    final timeout = Duration(milliseconds: settings.pingTimeoutMs);
     final ws = await CoreVmServiceUri.writeIfEnabled(
       path: vmUriPath,
       enabled: settings.vmService,
       // 取 URI 的上限复用一个**已配置**的超时（ping 超时），不另造数。
-      timeout: Duration(milliseconds: settings.pingTimeoutMs),
+      timeout: timeout,
       log: log,
-      resolveUri: resolveVmUri,
+      resolveUri: manageVmService
+          ? () => _startVmService(timeout, log)
+          : resolveVmUri,
     );
-
-    return CoreHealthServices._(heartbeat, vmUriPath, ws);
+    if (manageVmService && settings.vmService && ws == null) {
+      await _stopVmService(timeout);
+    }
+    return CoreHealthServices._(
+        heartbeat, vmUriPath, ws, manageVmService && ws != null ? timeout : null);
   }
 
   /// 停机收尾：停心跳（删文件）+ 删 URI 文件（下一次启动会重写）。
   Future<void> stop() async {
     await heartbeat.stop();
     await CoreVmServiceUri.removeStale(vmUriPath);
+    if (_managedVmServiceTimeout case final timeout?) {
+      await _stopVmService(timeout);
+    }
   }
 }

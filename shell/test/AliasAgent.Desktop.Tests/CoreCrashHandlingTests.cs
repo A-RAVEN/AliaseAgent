@@ -75,8 +75,10 @@ public class CoreCrashHandlingTests
     private static string UniqueName(string suffix) =>
         $@"Local\AliasAgent.Desktop.Test.Crash.{suffix}.{Guid.NewGuid():N}";
 
-    [Fact]
-    public void CrashAfterStartupMovesToCrashedAndHandlesOnTheUiThread()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CrashAfterStartupMovesToCrashedAndHandlesOnTheUiThread(bool exitedBeforeSubscription)
     {
         var logPath = Path.Combine(
             Path.GetTempPath(), $"aliasagent-shell-6.1b-{Guid.NewGuid():N}.log");
@@ -148,11 +150,16 @@ public class CoreCrashHandlingTests
                             var process = launcher.Start();
                             launcherStarted = true;
 
-                            // 生产在窗口显示之后调用同一方法（StartupCoreAsync 的运行态接线）。
+                            if (exitedBeforeSubscription)
+                            {
+                                process.Kill();
+                                if (!process.WaitForExit(5000))
+                                    throw new TimeoutException("Fixture did not exit before subscription.");
+                            }
                             appRef.AttachCoreCrashHandler(launcher);
 
                             // 从线程池线程杀掉替身核心：触发真实的 Exited → UnexpectedExit。
-                            Task.Run(() =>
+                            if (!exitedBeforeSubscription) Task.Run(() =>
                             {
                                 try
                                 {
@@ -262,8 +269,8 @@ public class CoreCrashHandlingTests
         Assert.Equal(uiThreadId, errorPageThreadId);
         Assert.Contains(launcherLines, line => line.Contains("核心进程已退出", StringComparison.Ordinal));
         Assert.Contains("运行态：核心非预期退出已永久订阅", logText, StringComparison.Ordinal);
-        Assert.Contains("状态迁移：WindowShown --CoreUnexpectedExit--> CoreCrashed", logText,
-            StringComparison.Ordinal);
+        Assert.Single(logText.Split('\n'), line =>
+            line.Contains("状态迁移：WindowShown --CoreUnexpectedExit--> CoreCrashed", StringComparison.Ordinal));
         Assert.Contains("核心非预期退出（exit=", logText, StringComparison.Ordinal);
     }
 }

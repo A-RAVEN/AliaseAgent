@@ -1,0 +1,58 @@
+# 阶段 1D 交接
+
+2026-12-12 14:05（香港时间）核对，阶段切换点为 14:10。阶段 1A–1C 已归档。阶段 1D 的源码、RC4 和部分验证已经交付，**本 change 尚未归档，RC4 未公开发布**。未完成的阶段 1 验收保留原任务及证据范围。
+
+## RC4 制品
+
+`build/1d-release-candidates/AliasAgent-1.2.0-rc.4-win-x64` 于 13:57 构建完成。打包脚本验证 426 个文件后才公布候选目录。清单使用 Rust 宿主及生产 Dart kernel。路径清单中未见测试 worker、测试 CA、数据库、设备记录或 dump。应用 .NET runtimeconfig 属于正常运行依赖。详细构建日志为 `build/1d-transport-discovery/rc4-build.log`。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| release-manifest.json | `56af5f245d6834042bfe52d46e9dd19f03ed2128e5ec33245f8b82f8e4734a53` |
+| AliasAgent.Desktop.exe | `90723468103a93197a3fb5366ec8aeab399149d4ecbb3ced21ef12f67f740c0a` |
+| aliasagent.exe | `14cdda99ef1190b45ec56556fc9c6c750b1cf0243994da663815682fcc554e1e` |
+| core/aliasagent-core.exe | `3f93d2611cc332939180a85274191e3ec0d10d694a43c0eea24032a859b201fe` |
+| core/alias_agent_core.dill | `9ffa7e9f7864b7b1c048cc8e3975ae8c7bb6c772e92a67639cc489aba93d9233` |
+
+## 已证结果
+
+- **清单与运行身份。** 新增发布验证器静态样本 12/12（两正控、十拒绝）。壳的 `ReleaseLaunchLayoutTests|RuntimeProfileTests` 定向合计 21/21。Rust 参数/上下文与 Job 交接字节定向 4/4。Dart 健康单测初轮七过一项因日志文案断言失败，恢复原诊断关键词后该项单独通过。进一步区分源码 test、发布壳和进程外实测的口径见[打包证据](verification-packaging.md)。
+- **RC2、RC4 自检。** RC2 的 `proof-rc2b/selftest-diagnosis.txt` 记录 Ready、ping、静态页及 shutdown 已应答，进程在 15 秒预算内没有退出。该失败保留。RC4 在同一报告目录的 `candidate-selftest.json` 明确记录退出码 0，包含正常自检的两次顺序启动与关停。两份证据属于不同制品。
+- **VM service 关闭。** [独立协议结果](evidence/packaged-vm-service-disabled.json)确认同包 CLI 验证 test 身份，worker 无 TCP 监听，Rust 为唯一环回监听者，占位 URI 删除且无重写，停机后进程、监听、健康文件及锁均释放。此轮为 RC2，但 RC2 生产 kernel SHA-256 与 RC4 相同，Rust 宿主哈希不同。诊断服务开启的实测按具体候选壳记录汇总。
+- **1.1.0 真实前版。** `proof-rc2b/previous.json` 和 `previous-released.json` 证明前版生产壳使用合成 daily 根、读写配置、建立合成会话、写入并读回一个 PNG，后释放进程、端口及锁。SQLite schema 为 21，候选前一致性备份仍保留。1.1.0 清单 SHA-256 为 `acc9d4f5137bdde8214e2c250312d530e1b38896b6789949f6e25bafd0a791b7`。
+- **RC4 正常壳。** `proof-rc2b/candidate.json` 于 14:02:13 显示 Rust PID 63592、同包 Dart PID 77960，端口 55264，工作区静态页正常。本轮实际读取旧附件，并经环回合成网关执行 `read_file`、读回工具结果、改名及 `workspace.show`。合成会话 ID 为 `13f75693-0a8f-4c12-808d-615511329d47`，发送 ID 为 `9c6f46a3-3baa-4b18-9864-7c7088a20b9b`。`candidate.png` 为同一原生 Windows 工作区的命令行只读截图，SHA-256 为 `42c92912c95bb65523199f3a39edaa174fdb463a739bf5897e9c3750667d4af2`。启用态的认证 `getVM` 返回与实际 Dart worker 相同的 PID，未认证请求不能读取 VM 结果。停机与回退另核其完成文件。
+- **RC4 正常关停。** 14:02:33 写入的 `candidate-released.json` 确认该 Shell、宿主及 worker 均退出，固定监听和数据锁释放，认证 VM URI 与端口也已清理。SQLite schema 仍为 21。RC4 开启态与 RC2 同生产 kernel 的关闭态均有独立协议证据。
+- **回退读写。** `proof-rc2b/rollback.json` 于 14:03:23 记录 1.1.0 真实发布壳在同一隔离根读回 RC4 新会话、实际工具结果与旧附件，并以原管理 CLI 改名为 `1D edbc42e5 rollback write`，随后按同一会话 ID 读回。`rollback-released.json` 确认旧壳及业务进程退出，端口和锁释放，SQLite schema 仍为 21。正式生产移动设备续期单独待验。
+
+## 关停超时取证
+
+超时诊断接入正常桌面关停和发布壳自检。保留证据后才继续清理所属 Job 树。13:49 的受控桌面关停路径收到 shutdown 应答，超过等待预算后确认端口已停止监听，但当时宿主和 worker 仍被观察为存活。以下为本机合成测试 dump，**不属于 RC2 实际自检失败现场**。这次只复读 MiniDump 文件头、目录、ThreadList 和 MiscInfo，不从 dump 猜测卡住的代码。
+
+| 文件（`%TEMP%/AliasAgent-shutdown-b1j1ht4w.ivy/`） | 大小 | PID / ThreadList | SHA-256 |
+| --- | --- | --- | --- |
+| host-52844.dmp | 981998 | 52844 / 32 | `cf966d6e1ee27b41cc935fe1b3fd07f1fad52492431358034fff216d7dcf8e3b` |
+| worker-89364.dmp | 43543 | 89364 / 6 | `1dcad1448fa35b511c74be9b1269f4db7269a0f50596d764a97fa3437083db30` |
+
+两份有 `MDMP` 签名、13 个流，PID 与 `incident.json` 相符。13:53 的另两组受控结果分别记录宿主先退出后保留 worker dump，以及宿主 dump 写入失败（Win32 错误 5）后仍保留 worker dump。记录目录为 `%TEMP%/AliasAgent-shutdown-tzy1aipe.xyy`、`%TEMP%/AliasAgent-shutdown-vikvaptb.qrr`。二进制仅留本机。RC4 成功自检证明正常路径完成，无本轮实际 RC4 自检超时可用于证明其取证分支。
+
+## 尚待核对
+
+- 已有 1A、1C 的占用端口后原实例仍能应答证据，以及 RC2 持锁与释放证据。最终正式候选的外部端点拒绝和同根第二实例拒绝必须有对应运行记录。
+- 无 SDK 的干净 Windows x64 主机尚需独立记录。本机移除 PATH 中开发工具与采用只读制品目录的证据独立计算。
+- **1D 长时首轮失败。** 驱动报 `等待超时：shell-owned fixture ready`，未到任何长时断言，无法判定为 Android、网络或业务超时。移动 HTTP 空闲释放、持续/新 WebSocket、断线群任务与大编辑耗时仍待验，1C 结果只作历史基线。冻结前仅补了 runner 的脱敏启动检查点、归属 PID 与日志索引，未重跑。
+- 已准备临时私有 TLS 的旧基线源码 → 候选宿主 → 旧基线源码续期用例。[同根移动对照](verification-mobile-rollback.md)记载制品和运行方式。生产旧/新包使用同一真实 cpolar 来源的设备续期另列待验。
+- **1D Android 两轮未通过。** 首轮 ADB 返回的 AVD 名带 CR，原身份核对超时，解析已改为去掉行尾空白。第二轮在恢复源夹具原有受信 HTTPS 入口和设备时失败，未取得 Android 本轮图。桌面 RC4 的同根截图已取得，历史 1C Android 图仍只作历史记录。冻结前只补 Android runner 的检查点、隔离根、归属 PID 及布尔判据，未重跑。
+
+## 交接清单
+
+| 任务 | 当前判定 |
+| --- | --- |
+| 1.1 发布与清单 | 已完成。RC4 构建与静态负例均有记录。 |
+| 1.2 运行身份与锁 | 部分。合成布局的三 profile 和 RC4 实际 daily/test 已有各自证据。外部端点、同根第二实例与发布 dev 项按最终实测核销。 |
+| 1.3 VM service | 已完成。RC4 验开启态，同生产 kernel 的 RC2 验关闭态。宿主版本区别见上文。 |
+| 关停超时取证 | 受控桌面正负例有真实 dump。RC4 自检正常退出；未触发真实 RC4 发布壳自检的超时取证路径。 |
+| 2.1 监督职责 | 部分。Ready/业务 ping、Job 交接和同包 CLI 关停已有证据。本轮按实际故障和所属树退出证据计入。 |
+| 2.2 独立发布运行 | 本机只读制品的正常壳与自检均通过。独立净机待验。 |
+| 2.3 长时运行 | 1D 夹具就绪超时，长时断言尚未执行。 |
+| 2.4 前版 → RC4 → 前版 | 同根配置、会话、实际工具结果和旧附件读写通过。正式包原移动设备续期待验。 |
+| 2.5 两端 GUI | 桌面 RC4 已验证同根 CLI 操作和原生截图。Android 同端操作截图待验。 |
