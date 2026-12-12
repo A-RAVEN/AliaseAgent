@@ -2,6 +2,7 @@
 #include "sidecar_api.h"
 
 #include <cstdlib>
+#include <curl/curl.h>
 #include <mutex>
 #include <string>
 
@@ -9,6 +10,7 @@
 #include "context_api.h"
 #include "crash_handler.h"
 #include "logger.h"
+#include "model_gateway.h"
 
 // ============================================================================
 // 导出的薄壳（change add-context-handles，第二步）
@@ -22,6 +24,8 @@ namespace {
 
 std::once_flag g_log_once;
 std::once_flag g_debug_infra_once;
+std::once_flag g_gateway_curl_once;
+CURLcode g_gateway_curl_init = CURLE_FAILED_INIT;
 
 void ensure_log() {
   std::call_once(g_log_once, []() {
@@ -76,6 +80,75 @@ SIDECAR_API int send_message(
       handle, api_key, base_url, model, system_prompt, messages_json, tools_json,
       thinking_mode, thinking_effort, on_chunk, on_tool_call, on_thinking, on_done,
       request_id);
+}
+
+SIDECAR_API void* create_gateway_transport(void) {
+  try {
+    std::call_once(g_gateway_curl_once, []() {
+      g_gateway_curl_init = curl_global_init(CURL_GLOBAL_DEFAULT);
+    });
+    if (g_gateway_curl_init != CURLE_OK) return nullptr;
+    return new ModelGateway(true);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+SIDECAR_API void destroy_gateway_transport(void* gateway) {
+  delete static_cast<ModelGateway*>(gateway);
+}
+
+SIDECAR_API void cancel_gateway_transport(void* gateway, int request_id) {
+  if (gateway != nullptr && request_id > 0)
+    static_cast<ModelGateway*>(gateway)->cancel(request_id);
+}
+
+SIDECAR_API int send_message_with_userdata(
+    void* gateway, const char* api_key, const char* base_url, const char* model,
+    const char* system_prompt, const char* messages_json, const char* tools_json,
+    const char* thinking_mode, const char* thinking_effort,
+    GatewayStreamCallback on_chunk, GatewayStreamCallback on_tool_call,
+    GatewayStreamCallback on_thinking, GatewayDoneCallback on_done,
+    void* user_data, int request_id) {
+  if (!gateway || !api_key || !model || !messages_json || request_id <= 0) {
+    if (on_done) on_done(user_data, -1, "Invalid model transport request", "", 0, 0, "{}");
+    return -1;
+  }
+  bool terminal_delivered = false;
+  try {
+    auto& transport = *static_cast<ModelGateway*>(gateway);
+    auto done = [&](int code, const char* error, const char* stop, int input, int output) {
+      if (!on_done || terminal_delivered) return;
+      auto usage = transport.usage_json();
+      std::string safe_error(error);
+      if (*api_key != '\0') {
+        const std::string key(api_key);
+        for (std::size_t position = 0; (position = safe_error.find(key, position)) != std::string::npos;) {
+          safe_error.replace(position, key.size(), "<redacted>");
+          position += sizeof("<redacted>") - 1;
+        }
+      }
+      terminal_delivered = true;
+      on_done(user_data, code, safe_error.c_str(), stop, input, output, usage.c_str());
+    };
+    auto stream = [user_data](GatewayStreamCallback callback) -> ModelGateway::StreamCallback {
+      if (!callback) return {};
+      return [user_data, callback](const char* text) { callback(user_data, text); };
+    };
+    if (!*api_key) {
+      done(0, "", "", 0, 0);
+      return 1;
+    }
+    return transport.execute(
+        api_key, base_url ? base_url : "", model, system_prompt ? system_prompt : "",
+        messages_json, tools_json ? tools_json : "", thinking_mode ? thinking_mode : "",
+        thinking_effort ? thinking_effort : "", stream(on_chunk), stream(on_tool_call),
+        stream(on_thinking), done, request_id);
+  } catch (...) {
+    if (on_done && !terminal_delivered)
+      on_done(user_data, -1, "Model transport failed", "", 0, 0, "{}");
+    return -1;
+  }
 }
 
 SIDECAR_API const char* set_workspace(const char* handle, const char* path) {

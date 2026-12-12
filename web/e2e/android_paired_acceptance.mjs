@@ -1,22 +1,56 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
+import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gatewayAcceptance } from './edit_heartbeat_stage2_gateway.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
-const [releaseArg, reportName, workerArg, mode] = process.argv.slice(2);
-assert(releaseArg && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(reportName ?? '') && workerArg &&
-  (mode === undefined || mode === '--preflight') && process.argv.length <= 6,
-  'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <test-worker.dill> [--preflight]');
-const fixture = path.join(repo, 'build', 'cli-gui-proof-b7566878');
+const execFileAsync = promisify(execFile);
+const [releaseArg, reportName, workerArg, ...modes] = process.argv.slice(2);
+assert(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(reportName ?? ''), 'Expected an isolated report name');
 const output = path.join(repo, 'build', '1d-transport-discovery', reportName);
+if (releaseArg === '--checkpoint') {
+  assert(workerArg === undefined, 'node web/e2e/android_paired_acceptance.mjs --checkpoint <report-name>');
+  const summary = {};
+  for (const name of ['failure', 'cleanup', 'transport', 'result']) {
+    const file = path.join(output, name + '.json');
+    if (!fs.existsSync(file)) continue;
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const allowed = ['checkpoint', 'category', 'lastProbeError', 'hostExitCode', 'readiness',
+      'bindLogged', 'readyLogged', 'confirmed', 'existingAuthorizationUpgraded', 'visualReview',
+      'releaseVersion', 'stage2', 'beforeSha256', 'afterSha256', 'screenshotScope', 'transcriptVisual',
+      'foregroundDiagnostics', 'relayStats', 'androidState'];
+    summary[name] = Object.fromEntries(allowed.filter(key => key in data).map(key => [key, data[key]]));
+    if (data.readiness) {
+      summary[name].readiness = Object.fromEntries(Object.entries(data.readiness).filter(([key, value]) =>
+        ['coreIdentityMatched', 'processOwnerMatched', 'desktopStatusRead', 'originMatched', 'deviceCount',
+          'fixturePortPublished', 'trustedProbe'].includes(key) && (typeof value === 'boolean' || Number.isInteger(value))));
+      if (['stale', 'invalid', 'changed-during-read', 'missing', 'read-failed', 'published']
+        .includes(data.readiness.fixturePortState)) {
+        summary[name].readiness.fixturePortState = data.readiness.fixturePortState;
+      }
+    }
+  }
+  assert(Object.keys(summary).length > 0, 'No checkpoints found for this run');
+  console.log(JSON.stringify(summary, null, 2));
+  process.exit(0);
+}
+assert(releaseArg && workerArg && new Set(modes).size === modes.length &&
+  modes.every(mode => ['--preflight', '--stage2', '--android-diagnostics'].includes(mode)),
+  'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <test-worker.dill> [--stage2] [--preflight] [--android-diagnostics]');
+const stage2 = modes.includes('--stage2');
+const diagnosticsOnly = modes.includes('--android-diagnostics');
+assert(!diagnosticsOnly || stage2, 'Android diagnostics require --stage2');
+const fixture = path.join(repo, 'build', 'cli-gui-proof-b7566878');
 const avdRoot = path.join(repo, 'build', 'mobile-transport-avd-546fa393');
 const emulator = path.join(repo, 'build', 'rust-android-emulator-37.3.10', 'emulator', 'emulator.exe');
 const adb = path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', 'adb.exe');
@@ -44,6 +78,7 @@ const ownedEnv = {
 };
 
 const release = fs.realpathSync(releaseArg);
+if (stage2) ownedEnv.ALIASAGENT_PROGRAM_ROOT = release;
 const manifest = JSON.parse(fs.readFileSync(path.join(release, 'release-manifest.json'), 'utf8'));
 const sha = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 function releaseFile(key, expected) {
@@ -58,6 +93,13 @@ assert.equal(manifest.transport, 'rust');
 const hostFile = releaseFile('host', 'core/aliasagent-core.exe');
 const vmFile = releaseFile('runtime', 'core/dartvm.exe');
 const cli = releaseFile('cli', 'aliasagent.exe');
+const webRoot = stage2 ? path.join(release, 'web', 'dist') : path.join(fixture, 'workspace-web');
+if (stage2) {
+  const index = path.join(webRoot, 'index.html');
+  assert(samePath(fs.realpathSync(index), index) && manifest.files.some(item =>
+    item.path === 'web/dist/index.html' && item.sha256.toLowerCase() === sha(index)),
+    'Stage 2 fixture requires the candidate packaged Web root');
+}
 const worker = fs.realpathSync(workerArg);
 assert(worker.startsWith(path.join(repo, 'build') + path.sep) && worker.endsWith('.dill') &&
   !samePath(worker, path.join(release, manifest.core)), 'Use a separately compiled test-only worker under build');
@@ -79,20 +121,19 @@ assert(ca.equals(fs.readFileSync(path.join(root, 'mobile-fixture-ca.pem'))) && a
   [authority, leaf].every(item => Date.parse(item.validFrom) <= Date.now() && Date.now() < Date.parse(item.validTo)),
   'Original fixture CA, exact server SAN or validity does not match');
 assert(!fs.existsSync(output), 'Choose a new report name');
-if (mode === '--preflight') {
+if (modes.includes('--preflight')) {
   console.log('Original fixture paths, public TLS chain and packaged component hashes match.');
   process.exit(0);
 }
 
-function check(exe, args, input) {
-  const result = spawnSync(exe, args, { env: ownedEnv, cwd: repo, windowsHide: true,
-    input, encoding: 'utf8', timeout: 12000, maxBuffer: 1024 * 1024 });
-  if (result.status !== 0) throw new Error('Fixture command failed: ' + path.basename(exe));
+async function check(exe, args) {
+  const result = await execFileAsync(exe, args, { env: ownedEnv, cwd: repo, windowsHide: true,
+    encoding: 'utf8', timeout: 12000, maxBuffer: 1024 * 1024 });
   return result.stdout.trim();
 }
 const adbCommand = (...args) => check(adb, ['-H', '127.0.0.1', '-P', '5037', '-s', serial, ...args]);
-function call(...args) {
-  return JSON.parse(check(cli, ['--profile', 'test', '--port', String(corePort), '--config', config, ...args]));
+async function call(...args) {
+  return JSON.parse(await check(cli, ['--profile', 'test', '--port', String(corePort), '--config', config, ...args]));
 }
 function spawnOwned(exe, args, options = {}) {
   const child = spawn(exe, args, { env: ownedEnv, cwd: repo, windowsHide: true, stdio: 'ignore', ...options });
@@ -135,9 +176,36 @@ function checkDnsFree() {
 
 // The product does its own nonce verification. The relay accepts only the
 // original TLS SNI and the newly published loopback port of this test run.
-const started = Date.now();
+let started;
 const sockets = new Set();
 let mobileUpgrade = false;
+const relayStats = { trustedTlsConnections: 0, rejectedSni: 0, tlsErrors: 0,
+  marker: {}, upstreamConnected: 0, appHttp: {}, appWebSocket: {} };
+
+async function readFixturePort() {
+  if (started === undefined) return { state: 'missing' };
+  let marker;
+  try {
+    marker = await fs.promises.open(portMarker, 'r');
+    const before = await marker.stat();
+    if (before.mtimeMs < started) return { state: 'stale' };
+    if (before.size < 1 || before.size > 8) return { state: 'invalid' };
+    const bytes = Buffer.alloc(before.size);
+    const { bytesRead } = await marker.read(bytes, 0, bytes.length, 0);
+    const after = await marker.stat();
+    if (bytesRead !== before.size || before.mtimeMs !== after.mtimeMs || before.size !== after.size) {
+      return { state: 'changed-during-read' };
+    }
+    const value = /^(\d{4,5})\r?\n$/.exec(bytes.toString('ascii'))?.[1];
+    const port = Number(value ?? 0);
+    if (port < 1024 || port > 65535 || localPorts.includes(port)) return { state: 'invalid' };
+    return { state: 'published', port };
+  } catch (error) {
+    return { state: error.code === 'ENOENT' ? 'missing' : 'read-failed' };
+  } finally {
+    if (marker) await marker.close().catch(() => {});
+  }
+}
 function firstLine(stream, observe) {
   const bytes = [];
   function consume(chunk) {
@@ -152,18 +220,18 @@ function firstLine(stream, observe) {
   }
   stream.on('data', consume);
 }
-function secureRelay(client) {
-  if (client.servername !== domain) { client.destroy(); return; }
-  let port;
-  try {
-    if (fs.statSync(portMarker).mtimeMs < started) { client.destroy(); return; }
-    port = Number(fs.readFileSync(portMarker, 'utf8').trim());
-  } catch { client.destroy(); return; }
-  if (!Number.isInteger(port) || port < 1024 || port > 65535 || localPorts.includes(port)) {
+async function secureRelay(client) {
+  client.on('error', () => {});
+  if (client.servername !== domain) { relayStats.rejectedSni++; client.destroy(); return; }
+  relayStats.trustedTlsConnections++;
+  const { state, port } = await readFixturePort();
+  relayStats.marker[state] = (relayStats.marker[state] ?? 0) + 1;
+  if (state !== 'published' || client.destroyed) {
     client.destroy();
     return;
   }
   const upstream = net.connect(port, '127.0.0.1');
+  upstream.once('connect', () => { relayStats.upstreamConnected++; });
   for (const [socket, other] of [[client, upstream], [upstream, client]]) {
     sockets.add(socket);
     socket.once('error', () => other.destroy());
@@ -172,7 +240,11 @@ function secureRelay(client) {
   let upgradeRequest = false;
   firstLine(client, line => { upgradeRequest = /^GET \/ws(?:\?\S*)? HTTP\/1\.1$/.test(line); });
   firstLine(upstream, line => {
-    if (upgradeRequest && /^HTTP\/1\.1 101(?: |$)/.test(line)) mobileUpgrade = true;
+    const status = /^HTTP\/1\.1 ([1-5]\d{2})(?: |$)/.exec(line)?.[1];
+    if (!status) return;
+    const counts = upgradeRequest ? relayStats.appWebSocket : relayStats.appHttp;
+    counts[status] = (counts[status] ?? 0) + 1;
+    if (upgradeRequest && status === '101') mobileUpgrade = true;
   });
   client.pipe(upstream).pipe(client);
 }
@@ -189,23 +261,23 @@ function trustProbe() {
   });
 }
 
-function processRow(pid) {
+async function processRow(pid) {
   assert(Number.isInteger(pid) && pid > 0);
-  const result = check(ps, ['-NoProfile', '-NonInteractive', '-Command',
+  const result = await check(ps, ['-NoProfile', '-NonInteractive', '-Command',
     `$p=Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p) { $p | Select-Object ExecutablePath,ParentProcessId,CreationDate | ConvertTo-Json -Compress }`]);
   return result ? JSON.parse(result) : null;
 }
-function consoleOwner() {
-  const output = check(path.join(process.env.SystemRoot, 'System32', 'netstat.exe'), ['-ano', '-p', 'TCP']);
+async function consoleOwner() {
+  const output = await check(path.join(process.env.SystemRoot, 'System32', 'netstat.exe'), ['-ano', '-p', 'TCP']);
   const row = output.split(/\r?\n/).find(line =>
     new RegExp(`^\\s*TCP\\s+127\\.0\\.0\\.1:${consolePort}\\s+0\\.0\\.0\\.0:0\\s+\\S+\\s+\\d+\\s*$`).test(line));
   return row ? Number(row.trim().split(/\s+/).at(-1)) : null;
 }
-function ownsEmulator(launcher) {
-  const owner = consoleOwner();
+async function ownsEmulator(launcher) {
+  const owner = await consoleOwner();
   if (owner === launcher.pid) return true;
   if (owner === null) return false;
-  const row = processRow(owner);
+  const row = await processRow(owner);
   return row?.ParentProcessId === launcher.pid && typeof row.ExecutablePath === 'string' &&
     row.ExecutablePath.toLowerCase().startsWith(path.dirname(emulator).toLowerCase() + path.sep);
 }
@@ -216,36 +288,228 @@ let hostLog = '';
 let lastProbeError;
 const readiness = {};
 const failures = [];
+const gatewaySignal = 'host_execution=v1 gateway_model_started';
+const signalLog = path.join(output, 'core-stage2-signals.log');
+let apkLaunchAttempted = false;
+let privateDiagnostics;
+const foregroundDiagnostics = { onLaunch: 'not-attempted', beforeFailureCleanup: 'not-attempted' };
+const androidState = {};
+
+async function inspectAndroidWindow() {
+  const query = (...args) => adbCommand('shell', ...args).catch(() => null);
+  const [boot, user, windows, pids] = await Promise.all([
+    query('getprop', 'init.svc.bootanim'),
+    query('am', 'get-current-user'),
+    query('dumpsys', 'window'),
+    query('pidof', packageName),
+  ]);
+  const users = /^\d+$/.test(user ?? '') ? await query('dumpsys', 'user') : null;
+  const userSection = users?.split(/^\s*UserInfo\{/m).find(section => section.startsWith(user + ':'));
+  const unlockState = /\b(RUNNING_UNLOCKED|RUNNING_LOCKED|RUNNING_UNLOCKING)\b/.exec(userSection ?? '')?.[1];
+  const focus = windows?.split('\n').find(line => /mCurrentFocus=/.test(line));
+  const pid = /^\d+$/.test(pids ?? '') ? Number(pids) : null;
+  const state = {
+    bootAnimation: ['running', 'stopped', 'restarting'].includes(boot) ? boot : 'unknown',
+    userUnlocked: unlockState === 'RUNNING_UNLOCKED' ? 'unlocked'
+      : unlockState === 'RUNNING_LOCKED' ? 'locked' : unlockState === 'RUNNING_UNLOCKING' ? 'unlocking' : 'unknown',
+    windowFocus: !focus || /mCurrentFocus=null/.test(focus) ? 'unavailable'
+      : focus.includes(packageName + '/') ? 'acceptance-apk' : 'system-or-other',
+    apkProcess: pid ? 'running' : pids === null ? 'query-failed-or-not-running' : 'not-running',
+  };
+  return { state, pid };
+}
+
+async function inspectAndroidLogs(pid) {
+  if (!pid) return { state: 'apk-pid-unavailable' };
+  try {
+    const rows = await adbCommand('shell', 'logcat', '-d', '-t', '250', '--pid=' + pid, '-v', 'brief');
+    return { state: 'read',
+      exceptionTypes: [...new Set(rows.match(/\b(?:[\w$]+\.)+[\w$]*(?:Exception|Error)\b/g) ?? [])].slice(0, 15),
+      networkErrors: [...new Set(rows.match(/\bnet::ERR_[A-Z0-9_]+\b/g) ?? [])].slice(0, 15) };
+  } catch { return { state: 'query-failed' }; }
+}
+
+async function foregroundState() {
+  try {
+    if (!await ownsEmulator(android) || (await adbCommand('emu', 'avd', 'name')).split('\n')[0].trim() !== avd) {
+      return 'avd-not-owned';
+    }
+    const activities = await adbCommand('shell', 'dumpsys', 'activity', 'activities');
+    return activities.split('\n').some(line =>
+      /mResumedActivity|topResumedActivity/.test(line) && line.includes(packageName + '/'))
+      ? 'acceptance-apk' : 'apk-not-foreground';
+  } catch { return 'foreground-query-failed'; }
+}
+
+async function captureForeground(file) {
+  let png;
+  try {
+    ({ stdout: png } = await execFileAsync(adb,
+      ['-H', '127.0.0.1', '-P', '5037', '-s', serial, 'exec-out', 'screencap', '-p'],
+      { env: ownedEnv, cwd: repo, windowsHide: true, encoding: 'buffer', timeout: 15000,
+        maxBuffer: 16 * 1024 * 1024 }));
+  } catch { return 'screencap-command-failed'; }
+  if (png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return 'invalid-png';
+  const foreground = await foregroundState();
+  if (foreground !== 'acceptance-apk') return foreground;
+  try {
+    const destination = file();
+    fs.writeFileSync(destination, png, { flag: 'wx', mode: 0o600 });
+    return 'captured';
+  } catch { return 'screenshot-write-failed'; }
+}
+
+function privateScreenshot(name) {
+  return () => {
+    privateDiagnostics ??= fs.mkdtempSync(path.join(process.env.TEMP, 'aliasagent-android-' + reportName + '-'));
+    return path.join(privateDiagnostics, name + '.png');
+  };
+}
+
+async function stage2Readback() {
+  checkpoint = 'stage2-same-root-gateway-setup';
+  const saved = JSON.parse(fs.readFileSync(config, 'utf8'));
+  const providerName = 'e2e-provider';
+  assert(Object.keys(saved.providers).length === 1 && Object.hasOwn(saved.providers, providerName),
+    'Expected the isolated fixture provider');
+  const baseUrl = saved.providers[providerName].base_url;
+  const previous = URL.parse(baseUrl);
+  assert(previous?.protocol === 'http:' && previous.hostname === '127.0.0.1' &&
+    !previous.username && !previous.password && !previous.search && !previous.hash,
+  'Expected the original local fixture provider');
+  const general = saved.agent_types.general;
+  assert(general.provider === providerName && typeof general.model === 'string' &&
+    Array.isArray(general.tools) && general.input_modalities?.includes('image'),
+  'Expected the fixture vision template');
+  const acceptance = gatewayAcceptance(cli, release);
+  const core = { url: 'http://127.0.0.1:' + corePort, configPath: config, configDir: root,
+    launchId, child: host, logPath: signalLog };
+  const ping = await acceptance.call(core, 'core.ping');
+  assert(ping.launchId === launchId && ping.profile === 'test' && samePath(ping.dataRoot, root));
+  fs.writeFileSync(signalLog, hostLog.includes(gatewaySignal) ? gatewaySignal + '\n' : '', { flag: 'wx' });
+  const gateway = http.createServer(async (req, res) => {
+    if (req.method !== 'POST' || req.url !== '/v1/messages') {
+      res.writeHead(404).end();
+      return;
+    }
+    try {
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of req) {
+        bytes += chunk.length;
+        assert(bytes <= 4 * 1024 * 1024);
+        chunks.push(chunk);
+      }
+      if (!acceptance.handle(JSON.parse(Buffer.concat(chunks).toString('utf8')), req, res)) {
+        res.writeHead(400).end();
+      }
+    } catch { res.destroy(); }
+  });
+  let restoreProvider = false;
+  let restoreTemplate = false;
+  const setProvider = base_url => acceptance.call(core, 'config.save', {
+    providers: { [providerName]: { base_url } },
+  });
+  const setTemplate = changes => acceptance.call(core, 'template.patch', { name: 'general', changes });
+  try {
+    await new Promise((resolve, reject) => {
+      gateway.once('error', reject);
+      gateway.listen(0, '127.0.0.1', resolve);
+    });
+    restoreProvider = true;
+    await setProvider('http://127.0.0.1:' + gateway.address().port);
+    restoreTemplate = true;
+    await setTemplate({ tools: ['read_file'] });
+    const workspace = fs.mkdtempSync(path.join(output, 'workspace-'));
+    checkpoint = 'stage2-cli-tool-and-image';
+    const proof = await acceptance.executeGateway(core, workspace);
+    const title = 'Stage 2 Android ' + reportName;
+    checkpoint = 'stage2-cli-session-title';
+    await acceptance.call(core, 'session.rename', { sessionId: proof.original.sessionId, title });
+    const listed = await acceptance.call(core, 'session.list');
+    assert(listed.sessions.some(row => row.id === proof.original.sessionId && row.title === title),
+      'New stage 2 session title was not read back on the same core');
+    const attachment = await acceptance.call(core, 'attachment.read', { path: proof.path });
+    const attachmentSha256 = createHash('sha256').update(Buffer.from(attachment.base64, 'base64')).digest('hex');
+    assert.equal(attachmentSha256, sha(path.join(repo, 'assets', 'brand', 'alias-agent-icon-256.png')),
+      'The persisted attachment bytes differ from the synthetic upload');
+    const result = { ...proof.original, title, attachmentSha256, tool: 'read_file', metering: proof.metering,
+      screenshotScope: 'session-list', transcriptVisual: 'pending-no-cli-phone-navigation',
+      visualReview: 'pending' };
+    fs.writeFileSync(path.join(output, 'stage2-cli.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
+    checkpoint = 'stage2-android-session-list-screenshot';
+    await delay(3500);
+    assert.equal(await foregroundState(), 'acceptance-apk');
+    const screenshot = path.join(output, 'android-stage2-session-list.png');
+    assert.equal(await captureForeground(() => screenshot), 'captured');
+    result.afterSha256 = sha(screenshot);
+    fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
+  } finally {
+    try {
+      if (restoreTemplate) {
+        try { await setTemplate({ tools: general.tools }); }
+        catch { failures.push('The isolated general template tools need restoration'); }
+      }
+    } finally {
+      try {
+        if (restoreProvider) {
+          try { await setProvider(baseUrl); }
+          catch { failures.push('The isolated fixture provider address needs restoration'); }
+        }
+      } finally {
+        if (gateway.listening) {
+          gateway.closeAllConnections();
+          await new Promise(resolve => gateway.close(resolve));
+        }
+      }
+    }
+  }
+}
 try {
   assert(await connected(5037), 'Expected an existing local ADB server');
   assert(!(await connected(consolePort)), 'The target AVD console is already running');
   assert((await Promise.all(localPorts.map(canBind))).every(Boolean), 'A fixture TCP port is already in use');
   await checkDnsFree();
   relay = tls.createServer({ key: fs.readFileSync(path.join(tlsDir, 'fixture.key')), cert }, secureRelay);
+  relay.on('tlsClientError', () => { relayStats.tlsErrors++; });
   await new Promise((resolve, reject) => {
     relay.once('error', reject);
     relay.listen(tlsPort, '127.0.0.1', resolve);
   });
   checkpoint = 'restore-trusted-endpoint';
-  host = spawnOwned(hostFile, ['--worker', vmFile, '--worker-arg=' + worker,
+  started = Date.now();
+  host = spawnOwned(hostFile, ['--worker', vmFile, ...(stage2 ? ['--worker-arg=--no-dds'] : []), '--worker-arg=' + worker,
     '--profile', 'test', '--config', config, '--lock', path.join(root, 'core.lock'),
-    '--port', String(corePort), '--web-root', path.join(fixture, 'workspace-web')],
+    '--port', String(corePort), '--web-root', webRoot],
   {stdio: ['ignore', 'ignore', 'pipe']});
-  host.stderr.on('data', chunk => { hostLog = (hostLog + chunk).slice(-8192); });
+  host.stderr.on('data', chunk => {
+    hostLog = (hostLog + chunk).slice(-8192);
+    if (stage2 && hostLog.includes(gatewaySignal) && fs.existsSync(signalLog) && fs.statSync(signalLog).size === 0) {
+      fs.writeFileSync(signalLog, gatewaySignal + '\n');
+    }
+  });
   await until(async () => {
     try {
-    const ping = call('call', 'core.ping', '--empty');
-    assert(ping.launchId === launchId && ping.profile === 'test' && samePath(ping.dataRoot, root));
-    readiness.coreIdentityMatched = true;
-    const row = processRow(ping.pid);
-    assert(row.ParentProcessId === host.pid && typeof row.CreationDate === 'string' &&
-      samePath(row.ExecutablePath, vmFile));
-    workerIdentity = { ...row, pid: ping.pid };
-    const status = call('mobile', 'status');
-    readiness.originMatched = status.origin === 'https://' + domain;
-    readiness.deviceCount = Array.isArray(status.devices) ? status.devices.length : null;
-    readiness.trustedProbe = Boolean(readiness.originMatched && readiness.deviceCount && await trustProbe());
-    return readiness.trustedProbe;
+      if (!workerIdentity) {
+        const ping = await call('call', 'core.ping', '--empty');
+        assert(ping.launchId === launchId && ping.profile === 'test' && samePath(ping.dataRoot, root));
+        readiness.coreIdentityMatched = true;
+        const row = await processRow(ping.pid);
+        assert(row.ParentProcessId === host.pid && typeof row.CreationDate === 'string' &&
+          samePath(row.ExecutablePath, vmFile));
+        workerIdentity = { ...row, pid: ping.pid };
+        readiness.processOwnerMatched = true;
+      }
+      if (!running(host)) return false;
+      const status = await call('mobile', 'status');
+      readiness.desktopStatusRead = true;
+      readiness.originMatched = status.origin === 'https://' + domain;
+      readiness.deviceCount = Array.isArray(status.devices) ? status.devices.length : null;
+      readiness.fixturePortState = (await readFixturePort()).state;
+      readiness.fixturePortPublished = readiness.fixturePortState === 'published';
+      readiness.trustedProbe = Boolean(readiness.originMatched && readiness.deviceCount &&
+        readiness.fixturePortPublished && await trustProbe());
+      return readiness.trustedProbe;
     } catch (error) {
       lastProbeError = error.name;
       return false;
@@ -253,42 +517,80 @@ try {
   }, 35000, 'The isolated core did not recover its original trusted endpoint and devices');
   checkpoint = 'local-dns-and-connect-relay';
   dns = spawnOwned('python.exe', [path.join(avdRoot, 'fixture_dns.py')]);
-  proxy = spawnOwned(process.execPath, [path.join(avdRoot, 'fixture-connect.cjs'), String(proxyPort), String(tlsPort)]);
+  proxy = spawnOwned(process.execPath, [path.join(avdRoot, 'fixture-connect.cjs'), String(proxyPort), String(tlsPort)],
+    { stdio: ['ignore', 'pipe', 'ignore'] });
+  relayStats.fixtureConnects = 0;
+  let proxyTail = '';
+  proxy.stdout.setEncoding('utf8');
+  proxy.stdout.on('data', chunk => {
+    const lines = (proxyTail + chunk).split('\n');
+    proxyTail = lines.pop().slice(-200);
+    relayStats.fixtureConnects += lines.filter(line => line.trim() === 'Loopback TLS fixture connected').length;
+  });
   await until(async () => running(dns) && running(proxy) && await connected(proxyPort),
     5000, 'The isolated DNS or CONNECT relay did not start');
   checkpoint = 'owned-avd-identity-and-boot';
   android = spawnOwned(emulator, ['-avd', avd, '-port', String(consolePort), '-no-snapshot', '-no-audio',
     '-dns-server', '127.0.0.2', '-http-proxy', 'http://127.0.0.1:' + proxyPort,
     '-camera-back', 'none', '-gpu', 'host', '-feature', '-Vulkan'], { windowsHide: false });
-  await until(() => ownsEmulator(android) && adbCommand('emu', 'avd', 'name').split('\n')[0].trim() === avd &&
-    adbCommand('shell', 'getprop', 'sys.boot_completed') === '1', 150000, 'The owned 5558 did not finish booting');
+  await until(async () => await ownsEmulator(android) &&
+    (await adbCommand('emu', 'avd', 'name')).split('\n')[0].trim() === avd &&
+    await adbCommand('shell', 'getprop', 'sys.boot_completed') === '1', 150000, 'The owned 5558 did not finish booting');
   checkpoint = 'apk-and-paired-upgrade';
-  const installed = adbCommand('shell', 'dumpsys', 'package', packageName);
+  const installed = await adbCommand('shell', 'dumpsys', 'package', packageName);
   assert(/versionName=1\.0\.0\b/.test(installed) && /versionCode=1\b/.test(installed),
     'Expected the original Android acceptance APK');
-  adbCommand('shell', 'am', 'start', '-a', 'android.intent.action.MAIN', '-c',
+  apkLaunchAttempted = true;
+  await adbCommand('shell', 'am', 'start', '-a', 'android.intent.action.MAIN', '-c',
     'android.intent.category.LAUNCHER', '-n', packageName + '/com.aliasagent.mobile.MainActivity');
-  await until(() => mobileUpgrade, 45000, 'The existing Android authorization did not produce a secure WebSocket upgrade');
+  let sawForeground = false;
+  await until(async () => {
+    if (!sawForeground) {
+      const foreground = await foregroundState();
+      const { state } = await inspectAndroidWindow();
+      androidState.afterLaunch = state;
+      if (foreground === 'acceptance-apk' && state.windowFocus === 'acceptance-apk' &&
+          state.bootAnimation === 'stopped' && state.userUnlocked === 'unlocked' && state.apkProcess === 'running') {
+        sawForeground = true;
+        foregroundDiagnostics.onLaunch = await captureForeground(privateScreenshot('on-launch'));
+      } else {
+        foregroundDiagnostics.onLaunch = foreground !== 'acceptance-apk' ? foreground
+          : state.windowFocus !== 'acceptance-apk' ? 'apk-not-focused'
+          : state.bootAnimation !== 'stopped' ? 'boot-animation-not-stopped'
+          : state.userUnlocked !== 'unlocked' ? 'user-not-confirmed-unlocked' : 'apk-pid-not-confirmed';
+      }
+    }
+    return sawForeground && mobileUpgrade;
+  }, 45000, 'The APK did not reach foreground and establish the existing authorized WebSocket');
   await delay(2500);
-  checkpoint = 'cli-readback-and-screenshot';
-  const readback = spawnOwned(process.execPath,
-    [path.join(repo, 'web/e2e/android_paired_cli_readback.mjs'), cli, reportName, '--unattended'], { stdio: 'inherit' });
-  const readbackExit = await new Promise((resolve, reject) => {
-    readback.once('error', reject);
-    readback.once('close', resolve);
-  });
-  assert.equal(readbackExit, 0, 'CLI write or Android screenshot collection failed');
-  fs.writeFileSync(path.join(output, 'transport.json'), JSON.stringify({
-    hostSha256: sha(hostFile), vmSha256: sha(vmFile), fixtureWorkerSha256: sha(worker), releaseVersion: manifest.version,
-    existingAuthorizationUpgraded: true, tls: 'original fixture CA and exact SAN', fixtureWorker: true,
-    visualReview: 'pending',
-  }, null, 2) + '\n', { flag: 'wx' });
+  const saveTransport = () => {
+    fs.mkdirSync(output, { recursive: true });
+    fs.writeFileSync(path.join(output, 'transport.json'), JSON.stringify({
+      hostSha256: sha(hostFile), vmSha256: sha(vmFile), fixtureWorkerSha256: sha(worker), releaseVersion: manifest.version,
+      existingAuthorizationUpgraded: true, tls: 'original fixture CA and exact SAN', fixtureWorker: true, stage2,
+      visualReview: 'pending',
+    }, null, 2) + '\n', { flag: 'wx' });
+  };
+  if (stage2) {
+    saveTransport();
+    if (!diagnosticsOnly) await stage2Readback();
+  } else {
+    checkpoint = 'cli-readback-and-screenshot';
+    const readback = spawnOwned(process.execPath,
+      [path.join(repo, 'web/e2e/android_paired_cli_readback.mjs'), cli, reportName, '--unattended'], { stdio: 'inherit' });
+    const readbackExit = await new Promise((resolve, reject) => {
+      readback.once('error', reject);
+      readback.once('close', resolve);
+    });
+    assert.equal(readbackExit, 0, 'CLI write or Android screenshot collection failed');
+    saveTransport();
+  }
 } catch (error) {
   const report = path.join(output, 'failure.json');
   fs.mkdirSync(output, {recursive: true});
-  fs.writeFileSync(report, JSON.stringify({checkpoint, root, category: error.name, lastProbeError,
+  fs.writeFileSync(report, JSON.stringify({checkpoint, root, stage2, category: error.name, lastProbeError,
     hostPid: host?.pid, workerPid: workerIdentity?.pid, emulatorPid: android?.pid,
-    hostExitCode: host?.exitCode, readiness,
+    hostExitCode: host?.exitCode, readiness, relayStats, androidState,
     bindLogged: hostLog.includes('[rust-core] loopback bound'),
     readyLogged: hostLog.includes('[rust-core] worker ready'),
   }, null, 2));
@@ -297,24 +599,36 @@ try {
 } finally {
   if (android?.pid) {
     try {
-      if (ownsEmulator(android) && adbCommand('emu', 'avd', 'name').split('\n')[0].trim() === avd) {
-        adbCommand('emu', 'kill');
+      if (apkLaunchAttempted) {
+        const { state, pid } = await inspectAndroidWindow();
+        androidState.beforeCleanup = state;
+        androidState.apkLogs = await inspectAndroidLogs(pid);
+      }
+      if (process.exitCode === 1 && apkLaunchAttempted) {
+        const foreground = await foregroundState();
+        const focus = androidState.beforeCleanup.windowFocus;
+        foregroundDiagnostics.beforeFailureCleanup = foreground !== 'acceptance-apk' ? foreground
+          : focus !== 'acceptance-apk' ? 'apk-not-focused'
+          : await captureForeground(privateScreenshot('before-failure-cleanup'));
+      }
+      if (await ownsEmulator(android) && (await adbCommand('emu', 'avd', 'name')).split('\n')[0].trim() === avd) {
+        await adbCommand('emu', 'kill');
         await until(async () => !await connected(consolePort), 20000, 'Owned 5558 did not exit');
       } else if (running(android)) android.kill();
     } catch { failures.push('Verify only the just-started Android fixture has exited'); }
   }
   if (running(host)) {
     try {
-      const ping = call('call', 'core.ping', '--empty');
+      const ping = await call('call', 'core.ping', '--empty');
       assert.equal(ping.launchId, launchId);
-      assert.equal(call('call', 'core.shutdown', '--empty').ok, true);
+      assert.equal((await call('call', 'core.shutdown', '--empty')).ok, true);
       await until(() => !running(host), 15000, 'Owned core did not exit');
       assert.equal(host.exitCode, 0, 'Owned core failed normal shutdown');
     } catch {
       failures.push('Owned core did not confirm normal shutdown');
       if (running(host)) {
         try {
-          check(path.join(process.env.SystemRoot, 'System32', 'taskkill.exe'),
+          await check(path.join(process.env.SystemRoot, 'System32', 'taskkill.exe'),
             ['/PID', String(host.pid), '/T', '/F']);
           await until(() => !running(host), 5000, 'Forced stop did not release the owned host');
         } catch { failures.push('The just-started host needs cleanup verification'); }
@@ -323,12 +637,12 @@ try {
   }
   if (workerIdentity) {
     try {
-      const row = processRow(workerIdentity.pid);
+      const row = await processRow(workerIdentity.pid);
       if (row?.CreationDate === workerIdentity.CreationDate && row.ParentProcessId === host.pid &&
           samePath(row.ExecutablePath, vmFile)) {
         failures.push('The owned worker survived host exit and required cleanup');
         process.kill(workerIdentity.pid);
-        await until(() => processRow(workerIdentity.pid)?.CreationDate !== workerIdentity.CreationDate,
+        await until(async () => (await processRow(workerIdentity.pid))?.CreationDate !== workerIdentity.CreationDate,
           5000, 'Owned worker cleanup not confirmed');
       }
     } catch { failures.push('Could not confirm worker cleanup'); }
@@ -343,9 +657,9 @@ try {
       await checkDnsFree();
     } catch { failures.push('Could not confirm fixture process and port release'); }
   }
-  if (fs.existsSync(path.join(output, 'result.json'))) {
+  if (fs.existsSync(path.join(output, 'result.json')) || (stage2 && (host || android))) {
     fs.writeFileSync(path.join(output, 'cleanup.json'), JSON.stringify({
-      confirmed: failures.length === 0, failures,
+      confirmed: failures.length === 0, failures, foregroundDiagnostics, androidState, relayStats,
     }, null, 2) + '\n', { flag: 'wx' });
   }
   if (failures.length) throw new Error(failures.join('. '));

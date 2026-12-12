@@ -70,6 +70,7 @@ class AppToolExecutor {
     Map<String, dynamic> input, {
     required bool onWorker,
     String? callId,
+    Future<void>? cancellation,
   }) async {
     if (name == 'read_image') {
       final path = input['path'];
@@ -125,7 +126,8 @@ class AppToolExecutor {
         return {'ok': false, 'error': e.toString()};
       }
     }
-    final resultJson = await _dispatch(name, input, onWorker: onWorker);
+    final resultJson = await _dispatch(name, input,
+        onWorker: onWorker, cancellation: cancellation);
     return _postProcess(name, input, resultJson);
   }
 
@@ -133,6 +135,7 @@ class AppToolExecutor {
     String name,
     Map<String, dynamic> input, {
     required bool onWorker,
+    Future<void>? cancellation,
   }) async {
     // MCP 工具（change `add-mcp-client` design D4/D9）：命中 `mcp__` 前缀就交给
     // manager，**在 switch 之前**分流。未连上 / 不存在 / 已移除都由 manager 给出
@@ -157,19 +160,16 @@ class AppToolExecutor {
             : sidecar.readFile(handle, requestJson);
       case 'write_file':
         // D6：同一工作区跨成员的文件写经写锁串行（读不取锁；run_command 不取锁）。
-        resultJson =
-            await _withWorkspaceWriteLock(() => sidecar.writeFile(handle, jsonEncode({
-                  'path': path,
-                  'content': input['content'] ?? '',
-                })));
+        resultJson = await _writeOnWorker(name,
+            {'path': path, 'content': input['content'] ?? ''}, cancellation);
       case 'edit_file':
         final edits = input['edits'];
         if (edits is! List || edits.isEmpty) {
           resultJson =
               '{"ok":false,"error":"edits must contain at least one replacement"}';
         } else {
-          resultJson = await _withWorkspaceWriteLock(() => sidecar.editFile(
-              handle, jsonEncode({'path': path, 'edits': edits})));
+          resultJson = await _writeOnWorker(name,
+              {'path': path, 'edits': edits}, cancellation);
         }
       case 'list_dir':
         resultJson = onWorker
@@ -312,15 +312,18 @@ class AppToolExecutor {
   /// 在**工作区写锁**内执行一个文件写工具（D6：读并行、写串行）。
   ///
   /// 只有 `write_file` / `edit_file` 走这里；`run_command` 不取锁（已知限制）。
-  Future<String> _withWorkspaceWriteLock(
-      FutureOr<String> Function() action) async {
-    final key = workspaceWriteLockKey?.call();
-    if (key == null) {
-      debugPrint('[AliasAgent] 写工具取不到工作区锁键（句柄 $handle）：'
-          '本次不排队（写工具越界会由 sidecar 拒绝）');
-      return await action();
+  Future<String> _writeOnWorker(String tool, Map<String, dynamic> input,
+      Future<void>? cancellation) async {
+    final bridge = sidecar;
+    if (bridge is SidecarBridge) {
+      return bridge.callFileWriteOnWorker(tool, handle, input,
+          cancellation: cancellation);
     }
-    return WorkspaceWriteLock.run(key, () async => await action());
+    final key = workspaceWriteLockKey?.call();
+    Future<String> action() async => tool == 'edit_file'
+        ? bridge.editFile(handle, jsonEncode(input))
+        : bridge.writeFile(handle, jsonEncode(input));
+    return key == null ? action() : WorkspaceWriteLock.run(key, action);
   }
 
   /// 结果后处理：解析 sidecar 返回的 JSON，并按工具补上给模型看的展示文本。

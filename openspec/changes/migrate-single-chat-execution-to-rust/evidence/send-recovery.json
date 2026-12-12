@@ -1,0 +1,45 @@
+{
+  "part": "restart",
+  "result": {
+    "editReceipt": {
+      "sessionId": "f35bdea5-0ca4-4f3c-9203-39f0f3a75d07",
+      "clientSendId": "3046b8c8-90ed-4086-8119-289b06cb9088",
+      "status": "completed",
+      "userSeq": 1,
+      "result": {
+        "sessionId": "f35bdea5-0ca4-4f3c-9203-39f0f3a75d07",
+        "status": "completed",
+        "finalText": "Probe done",
+        "error": null,
+        "metering": {
+          "input_tokens": 30,
+          "output_tokens": 15,
+          "total_tokens": 45,
+          "requests": 3,
+          "tool_calls": 2
+        }
+      }
+    },
+    "editHistoryAndFileMatched": true,
+    "snapshotCapturedAfterFailure": true,
+    "cancelReceipt": {
+      "sessionId": "af8c51f1-409f-4134-8e00-4028b85f55be",
+      "clientSendId": "396f9ec6-ba88-48f6-a6e2-689772d5dffd",
+      "status": "completed",
+      "userSeq": 10,
+      "result": {
+        "sessionId": "af8c51f1-409f-4134-8e00-4028b85f55be",
+        "status": "cancelled",
+        "finalText": null,
+        "error": null,
+        "metering": {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "total_tokens": 0,
+          "requests": 1,
+          "tool_calls": 0
+        }
+      }
+    }
+  }
+}

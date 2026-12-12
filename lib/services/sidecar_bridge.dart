@@ -9,6 +9,7 @@ import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
 import 'runtime_paths.dart';
+import 'workspace_write_lock.dart';
 
 // ---------------------------------------------------------------------------
 // Native C function signatures (must match sidecar_api.h exactly)
@@ -833,6 +834,50 @@ class SidecarBridge implements ISidecar {
     return _callJsonTool(_editFileFn, handle, requestJson);
   }
 
+  late final _beginFileWrite = _lib.lookupFunction<Uint64 Function(), int Function()>(
+      'begin_file_write');
+  late final _cancelFileWrite = _lib.lookupFunction<Void Function(Uint64), void Function(int)>(
+      'cancel_file_write');
+  late final _endFileWrite = _lib.lookupFunction<Void Function(Uint64), void Function(int)>(
+      'end_file_write');
+
+  Future<String> callFileWriteOnWorker(
+    String tool, String handle, Map<String, dynamic> request, {
+    Future<void>? cancellation,
+  }) async {
+    final observed = getWorkspace(handle);
+    final workspace = observed.workspace;
+    if (!observed.ok || workspace == null || workspace.isEmpty) {
+      return '{"ok":false,"error":"Cannot establish a file write workspace"}';
+    }
+    final String physical;
+    try {
+      physical = await Directory(workspace).resolveSymbolicLinks();
+    } on FileSystemException {
+      return '{"ok":false,"error":"Cannot resolve the physical file write workspace"}';
+    }
+    final operation = _beginFileWrite();
+    if (operation == 0) {
+      return '{"ok":false,"error":"Cannot register the file write"}';
+    }
+    if (cancellation != null) {
+      unawaited(cancellation.then<void>((_) => _cancelFileWrite(operation),
+          onError: (Object _, StackTrace _) {}));
+    }
+    try {
+      return await WorkspaceWriteLock.run(normalizeWorkspaceLockKey(physical), () => callToolOnWorker(
+        tool, handle, jsonEncode({
+          ...request,
+          '_file_write_operation': operation,
+          '_file_write_workspace': workspace,
+          '_file_write_physical_workspace': physical,
+        }),
+      ));
+    } finally {
+      _endFileWrite(operation);
+    }
+  }
+
   @override
   String globFile(String handle, String requestJson) {
     return _callJsonTool(_globFileFn, handle, requestJson);
@@ -1106,6 +1151,11 @@ class SidecarBridge implements ISidecar {
             // thread_local 槽。
             case 'read_file':
               final fn = lib.lookupFunction<SetWorkspaceNative, ReadFileDart>('read_file');
+              resultPtr = fn(handlePtr, ptr!);
+              break;
+            case 'write_file':
+            case 'edit_file':
+              final fn = lib.lookupFunction<SetWorkspaceNative, WriteFileDart>(workerType);
               resultPtr = fn(handlePtr, ptr!);
               break;
             case 'list_dir':

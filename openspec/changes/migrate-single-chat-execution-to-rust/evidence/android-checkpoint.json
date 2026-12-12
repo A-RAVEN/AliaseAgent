@@ -1,0 +1,43 @@
+{
+  "checkpoint": "apk-and-paired-upgrade",
+  "stage2": true,
+  "category": "Error",
+  "hostPid": 40404,
+  "workerPid": 74980,
+  "emulatorPid": 71820,
+  "hostExitCode": null,
+  "readiness": {
+    "coreIdentityMatched": true,
+    "processOwnerMatched": true,
+    "desktopStatusRead": true,
+    "originMatched": true,
+    "deviceCount": 1,
+    "fixturePortState": "published",
+    "fixturePortPublished": true,
+    "trustedProbe": true
+  },
+  "relayStats": {
+    "trustedTlsConnections": 2,
+    "rejectedSni": 0,
+    "tlsErrors": 0,
+    "marker": {
+      "published": 2
+    },
+    "upstreamConnected": 2,
+    "appHttp": {
+      "200": 1,
+      "303": 1
+    },
+    "appWebSocket": {}
+  },
+  "bindLogged": true,
+  "readyLogged": true,
+  "cleanup": {
+    "confirmed": true,
+    "failures": [],
+    "foregroundDiagnostics": {
+      "onLaunch": "captured",
+      "beforeFailureCleanup": "foreground-query-failed"
+    }
+  }
+}

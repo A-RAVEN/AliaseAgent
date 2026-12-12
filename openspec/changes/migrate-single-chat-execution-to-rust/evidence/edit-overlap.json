@@ -1,0 +1,31 @@
+{
+  "classification": "application-reply-created-before-stage-write; original CLI-boundary assertion failed",
+  "originalFailureSha256": "cb92368effaf8b7d75833868bb8d4abeaf5e4e82ff8b64858e76038fb05ba31f",
+  "editSessionId": "f35bdea5-0ca4-4f3c-9203-39f0f3a75d07",
+  "independent": {
+    "sessionId": "5b196cb5-0046-4119-95e6-996407a1513a",
+    "clientSendId": "bc0a94a7-2cfc-4e26-859c-04868057b241",
+    "userSeq": 4,
+    "assistantSeq": 6,
+    "userCreatedAtUnixMs": 1797057448540,
+    "assistantCreatedAtUnixMs": 1797057448577,
+    "sessionUpdatedAtUnixMs": 1797057448591,
+    "durableReceiptStatus": "completed",
+    "metering": {
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "total_tokens": 15,
+      "requests": 1,
+      "tool_calls": 0
+    }
+  },
+  "nativeEdit": {
+    "mtimeUnixNs": 1797057449059548100,
+    "replacementCount": 6000,
+    "sha256": "1c9a67a17fd267229eb0bf4bb77bec141341697646715300c5c5315ba24ba537"
+  },
+  "aliasWriteMtimeUnixNs": 1797057449310430800,
+  "assistantLeadMs": 482.5481,
+  "sessionUpdatedLeadMs": 468.5481,
+  "clockScope": "message and workspace are on the same Windows host; file mtime dates last staged content, not rename or CLI process exit"
+}

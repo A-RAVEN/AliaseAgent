@@ -1,0 +1,20 @@
+{
+  "version": "1.3.0-rc.3",
+  "model": "qwen-token-plan/qwen3.6-flash",
+  "port": 49198,
+  "check": "completed",
+  "passed": true,
+  "previousFailureReadById": "57283a30-792c-4db0-99d2-3be6c1322deb",
+  "sessionId": "fd2c45fd-abd5-42c5-a148-d046bf8670f5",
+  "clientSendId": "76bbd549-a107-41c4-b8b8-5d9f79a9f69c",
+  "status": "completed",
+  "metering": {
+    "input_tokens": 2275,
+    "output_tokens": 77,
+    "total_tokens": 2352,
+    "requests": 2,
+    "tool_calls": 1
+  },
+  "sseTerminals": 2,
+  "fileSha256": "3f9313ee335f909de3ad0a543d493cc0391b9bc4c7773167a9f3c4edaab0556b"
+}

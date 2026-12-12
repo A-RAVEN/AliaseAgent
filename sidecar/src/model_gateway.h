@@ -2,6 +2,7 @@
 #define MODEL_GATEWAY_H
 
 #include "sidecar_api.h"
+#include <functional>
 #include <string>
 
 /// Build Anthropic Messages API HTTP request and parse SSE stream.
@@ -11,7 +12,10 @@ public:
   struct Impl;
   Impl* impl_;
 
-  ModelGateway();
+  using StreamCallback = std::function<void(const char*)>;
+  using DoneCallback = std::function<void(int, const char*, const char*, int, int)>;
+
+  explicit ModelGateway(bool private_transport = false);
   ~ModelGateway();
 
   /// Execute a streaming send_message request. Blocks until complete or error.
@@ -27,10 +31,10 @@ public:
     const char* tools_json,
     const char* thinking_mode,
     const char* thinking_effort,
-    OnChunkCallback on_chunk,
-    OnToolCallCallback on_tool_call,
-    OnThinkingCallback on_thinking,
-    OnDoneCallback on_done,
+    StreamCallback on_chunk,
+    StreamCallback on_tool_call,
+    StreamCallback on_thinking,
+    DoneCallback on_done,
     int request_id = 0
   );
 
@@ -48,6 +52,9 @@ public:
   /// (XFERINFO), so a cancel that lands in the enqueue→start window still aborts
   /// that request — which the single global cancel_flag cannot (execute() resets it).
   void cancel(int request_id);
+
+  /// Snapshot for a synchronous terminal callback on this request's thread.
+  std::string usage_json() const;
 };
 
 // ---------------------------------------------------------------------------

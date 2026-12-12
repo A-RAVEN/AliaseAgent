@@ -13,12 +13,15 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../../core/host_execution.dart';
+
 import '../runtime_paths.dart';
 
 import '../../models/provider_config.dart';
 import '../logging.dart';
 import '../windows_process_tree.dart';
 import 'app_server_client.dart';
+import 'rust_codex_process.dart';
 import 'codex_locator.dart';
 
 /// 启动一个 App Server 子进程（可注入：测试用假 App Server 脚本，生产走 [Process.start]）。
@@ -95,7 +98,8 @@ class AppServerProcessManager implements ExternalProcessHost {
                   providerName: providerName,
                   command: provider.command,
                 )),
-        _launcher = launcher ?? _defaultLauncher;
+        _launcher = launcher ?? _defaultLauncher,
+        _supportsRust = launcher == null;
 
   /// 实例标识（成员句柄或单聊会话 id）：只进日志/错误文本，**不是**令牌。
   final String label;
@@ -105,11 +109,16 @@ class AppServerProcessManager implements ExternalProcessHost {
 
   final CodexLocator Function() _locatorFactory;
   final AppServerLauncher _launcher;
+  final bool _supportsRust;
 
   /// 测试注入：模拟后代快照不可用。生产为 null，走真实快照。
   final DescendantPidSnapshot? descendantSnapshot;
 
   Process? _process;
+  RustCodexProcess? _rustProcess;
+  HostExecution? _selectedRustExecution;
+  bool _preferRust = false;
+  int _startGeneration = 0;
   AppServerClient? _client;
   Future<AppServerClient>? _starting;
   CodexExecutable? _executable;
@@ -117,7 +126,12 @@ class AppServerProcessManager implements ExternalProcessHost {
 
   /// 当前进程的 pid（未启动 / 已释放时为 null）。
   @override
-  int? get pid => _process?.pid;
+  int? get pid => _rustProcess?.pid ?? _process?.pid;
+
+  /// Only the ordinary persisted single-chat runner selects this transport.
+  void preferRustForSingleChat() {
+    if (_supportsRust) _preferRust = true;
+  }
 
   /// 最近一次观测到的退出码（还在跑时为 null）。
   int? get exitCode => _client?.observedExitCode;
@@ -169,10 +183,22 @@ class AppServerProcessManager implements ExternalProcessHost {
   /// —— 下一次用户轮可以重新懒启动一个全新进程。
   @override
   Future<void> forceKill({String reason = '取消超时'}) async {
+    _startGeneration++;
     final client = _client;
     final process = _process;
+    final rustProcess = _rustProcess;
     _client = null;
     _process = null;
+    _rustProcess = null;
+    if (rustProcess != null) {
+      try {
+        rustProcess.cancel();
+        await rustProcess.exitCode.timeout(const Duration(seconds: 10));
+      } finally {
+        client?.dispose();
+      }
+      return;
+    }
     if (process == null) return;
     debugPrint('[AliasAgent] app-server($label) 兜底终止进程树（$reason）');
     // 进程已经自己退出（例如启动阶段取消时握手先报错）：不再补一次 taskkill。
@@ -202,10 +228,26 @@ class AppServerProcessManager implements ExternalProcessHost {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _startGeneration++;
     final client = _client;
     final process = _process;
+    final rustProcess = _rustProcess;
     _client = null;
     _process = null;
+    _rustProcess = null;
+    if (rustProcess != null) {
+      try {
+        await rustProcess.closeInput();
+        await rustProcess.exitCode.timeout(
+            Duration(milliseconds: provider.shutdownTimeoutMs + 6000));
+      } catch (_) {
+        rustProcess.cancel();
+        await rustProcess.exitCode.timeout(const Duration(seconds: 10));
+      } finally {
+        client?.dispose();
+      }
+      return;
+    }
     if (process != null) {
       // 必须在父进程退出前快照：根进程（cmd.exe → dart.exe 链）自己退出后，
       // 父子链就断了，之后 `/T` 枚举不到已经变成孤儿的孙进程。
@@ -262,6 +304,7 @@ class AppServerProcessManager implements ExternalProcessHost {
     required Duration? startupBudget,
   }) async {
     final elapsed = Stopwatch()..start();
+    final generation = _startGeneration;
     final CodexExecutable executable;
     try {
       executable = await _locatorFactory().locate();
@@ -283,25 +326,95 @@ class AppServerProcessManager implements ExternalProcessHost {
       ],
       ...extraArguments,
     ];
+    final launchEnvironment = <String, String>{
+      ...runtime.subprocessEnvironment,
+      if (runtime.profile == RuntimeProfile.dev) ...{
+        'CODEX_HOME': runtime.codexAccountHome,
+        for (final key in ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN'])
+          key: ?Platform.environment[key],
+      },
+      ...?environment,
+      ...runtime.childContext,
+    };
     debugPrint('[AliasAgent] app-server($label) 启动：'
         '${executable.path} app-server（cwd=$workspace，'
         'source=${executable.source}，version=${executable.version}）');
+    final execution = _preferRust ? (_selectedRustExecution ??= HostExecution.active) : null;
+    if (execution != null) {
+      AppServerClient? client;
+      RustCodexProcess? process;
+      var phase = '创建 Rust 子进程';
+      try {
+        if (_disposed || generation != _startGeneration) {
+          throw StateError('Codex App Server startup cancelled');
+        }
+        final configured = Duration(milliseconds: provider.startupTimeoutMs);
+        final budget = startupBudget == null || startupBudget > configured ? configured : startupBudget;
+        Duration remaining() {
+          final left = budget - elapsed.elapsed;
+          if (left <= Duration.zero) {
+            throw AppServerTimeoutException(method: 'initialize', timeout: budget);
+          }
+          return left;
+        }
+        final spawnBudget = remaining();
+        process = RustCodexProcess(execution.start('codex.appServer', {
+          'executable': executable.path,
+          'workspace': workspace,
+          'arguments': arguments,
+          'environment': Platform.isWindows
+              ? {
+                  for (final entry in launchEnvironment.entries)
+                    entry.key.toUpperCase(): entry.value,
+                }
+              : launchEnvironment,
+          'inheritEnvironment': runtime.profile == RuntimeProfile.daily,
+          'startupTimeoutMs': spawnBudget.inMilliseconds.clamp(100, 600000),
+          'shutdownTimeoutMs': provider.shutdownTimeoutMs,
+        }));
+        _rustProcess = process;
+        await process.started.timeout(spawnBudget);
+        if (_disposed || generation != _startGeneration) {
+          throw StateError('Codex App Server startup cancelled');
+        }
+        phase = '握手';
+        client = AppServerClient.attachHost(process, label: label, startupTimeout: remaining());
+        _client = client;
+        await client.handshake();
+        if (_disposed || generation != _startGeneration) {
+          throw StateError('Codex App Server startup cancelled');
+        }
+        return client;
+      } catch (e) {
+        if (identical(_rustProcess, process)) _rustProcess = null;
+        if (identical(_client, client)) _client = null;
+        if (process != null) {
+          try {
+            process.cancel();
+            await process.exitCode.timeout(const Duration(seconds: 10));
+          } catch (_) {
+            debugPrint('[AliasAgent] app-server($label) Rust 子进程未确认退出');
+          }
+        }
+        client?.dispose();
+        throw ExternalStartupException(
+          providerName: providerName,
+          command: executable.path,
+          phase: phase,
+          cause: e,
+          pid: process?.pid,
+          exitCode: client?.observedExitCode,
+          stderrTail: client?.stderrTail,
+        );
+      }
+    }
     Process process;
     try {
       process = await _launcher(
         executable.path,
         arguments,
         workingDirectory: workspace,
-        environment: {
-          ...runtime.subprocessEnvironment,
-          if (runtime.profile == RuntimeProfile.dev) ...{
-            'CODEX_HOME': runtime.codexAccountHome,
-            for (final key in ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN'])
-              key: ?Platform.environment[key],
-          },
-          ...?environment,
-          ...runtime.childContext,
-        },
+        environment: launchEnvironment,
       );
     } catch (e) {
       throw ExternalStartupException(

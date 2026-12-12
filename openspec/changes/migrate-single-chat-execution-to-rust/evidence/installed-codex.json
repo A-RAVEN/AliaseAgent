@@ -1,0 +1,29 @@
+{
+  "source": "installed Codex App Server and real AliasAgent MCP read_file; synthetic loopback Responses model",
+  "manifestSha256": "c85c495c3d6ed3e8eed9ab6e8947e8e99e7ecc83b4abeed85707d4f3694c84ab",
+  "hostSha256": "46742ba5a2c8b574d1176f5680ff44a3b1875f43fe9cc937273d72f3dc86d790",
+  "workerSha256": "4dd16258ec218de1ddbbfef4982dd7a8e6b68d8d73648f645dd536c333b1dfb8",
+  "codexSha256": "6c6b97a54db72d435dad217f7a428add2b40318f4cb077409ad1945bd7923541",
+  "cliSha256": "a2e84273447753dfd95c33c8918a454fb59ebf60c0a4b13eb4c9575a50310fe9",
+  "sessionId": "713e11f2-4f89-45c5-a0ad-c309752641c6",
+  "first": {
+    "hostPid": 15576,
+    "codexPid": 86944,
+    "clientSendId": "9075f300-181d-48dc-8c84-17f40ecec703",
+    "readRequests": 1,
+    "verifiedToolOutputs": 1,
+    "searches": 0,
+    "delivered": true
+  },
+  "second": {
+    "hostPid": 74584,
+    "codexPid": 35028,
+    "clientSendId": "a10b2ee8-d5a7-4724-9dbd-020ef60e9efc",
+    "readRequests": 1,
+    "verifiedToolOutputs": 1,
+    "searches": 0,
+    "delivered": true
+  },
+  "sameNativeThread": true,
+  "priorDeliveryReadAfterRestart": true
+}

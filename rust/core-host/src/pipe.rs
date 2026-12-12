@@ -31,9 +31,27 @@ pub fn fits_text_frame(text: &str) -> bool {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerExecutionReady {
+    pub version: u32,
+    pub generation: String,
+    pub profile: String,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum WorkerFrame {
-    Ready {},
+    #[serde(rename = "execution.command")]
+    ExecutionCommand {
+        generation: String,
+        run: String,
+        action: String,
+        payload: serde_json::Value,
+    },
+    Ready {
+        #[serde(default)]
+        execution: Option<WorkerExecutionReady>,
+    },
     Text {
         id: u64,
         text: String,
@@ -92,6 +110,15 @@ pub enum WorkerFrame {
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum HostFrame {
+    #[serde(rename = "execution.event")]
+    ExecutionEvent {
+        generation: String,
+        run: String,
+        sequence: u64,
+        event: serde_json::Value,
+        #[serde(skip)]
+        _budget: Option<std::sync::Arc<tokio::sync::OwnedSemaphorePermit>>,
+    },
     Open {
         id: u64,
         compact: bool,
@@ -320,7 +347,7 @@ mod tests {
         );
         assert!(matches!(
             read_frame(&mut stream).await.unwrap(),
-            Some(WorkerFrame::Ready {})
+            Some(WorkerFrame::Ready { execution: None })
         ));
         assert!(
             matches!(read_frame(&mut stream).await.unwrap(), Some(WorkerFrame::Text { id: 1, text }) if text == "a\nb")

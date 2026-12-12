@@ -82,9 +82,15 @@ class ExternalHarnessRunner implements AgentRunner {
     this.toolBridge,
     this.mcpRounds,
     this.callbacks = const AgentCallbacks(),
+    bool allowRustSingleChat = false,
     String? label,
   })  : _workspace = workspace,
-        _label = label ?? handle;
+        _label = label ?? handle {
+    final processHost = host;
+    if (allowRustSingleChat && member == null && processHost is AppServerProcessManager) {
+      processHost.preferRustForSingleChat();
+    }
+  }
 
   @override
   final String sessionId;

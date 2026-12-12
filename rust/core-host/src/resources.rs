@@ -113,6 +113,10 @@ struct Transfer {
 }
 
 impl Resources {
+    pub fn outbound_frames(&self) -> mpsc::Sender<HostFrame> {
+        self.frames.clone()
+    }
+
     pub fn new() -> (Arc<Self>, Outgoing) {
         let (frames, read_frames) = mpsc::channel(RESOURCE_QUEUE);
         let (controls, read_controls) = mpsc::channel(CONTROL_QUEUE);

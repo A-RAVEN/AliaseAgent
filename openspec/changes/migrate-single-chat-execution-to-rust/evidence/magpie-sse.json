@@ -1,0 +1,23 @@
+{
+  "kind": "one-off local synthetic protocol observation",
+  "path": "/v1/messages",
+  "model": "qwen-token-plan/qwen3.6-flash",
+  "httpStatus": 200,
+  "contentType": "text/event-stream",
+  "bytes": 939,
+  "sseDataWithSpace": 0,
+  "sseDataWithoutSpace": 7,
+  "events": {
+    "ping": 1,
+    "message_start": 1,
+    "content_block_start": 1,
+    "content_block_delta": 1,
+    "content_block_stop": 1,
+    "message_delta": 1,
+    "message_stop": 1
+  },
+  "doneMarker": 0,
+  "unexpectedEventKinds": 0,
+  "invalidJsonFields": 0,
+  "upstreamError": false
+}

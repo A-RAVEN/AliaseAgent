@@ -394,6 +394,7 @@ class AgentFactory {
 
     final agent = Agent(
       sessionId: session.id,
+      allowRustSingleChat: child == null,
       handle: session.id,
       overrides: sessionOverrides,
       // 单会话的覆盖层来自会话行：每轮现读（思考强度热更新）。
@@ -560,6 +561,7 @@ class AgentFactory {
 
     runner = ExternalHarnessRunner(
       sessionId: session.id,
+      allowRustSingleChat: !isMember && child == null,
       handle: label,
       agentTypeName: template.name,
       config: ExternalHarnessConfig(

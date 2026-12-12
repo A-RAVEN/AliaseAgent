@@ -24,10 +24,22 @@ class ModelGateway;
 
 namespace context {
 
-/// 一份文件在某一刻的版本（最后写时间 + 大小）。同一次元数据读取，不占句柄。
+/// Version observed through a short-lived file handle (timestamps, size and identity).
 struct FileVersion {
   long long mtime_ticks = 0;  // Windows: FILETIME 100ns ticks；POSIX: ns since epoch
   long long size = 0;
+  long long change_ticks = 0;
+  std::uint64_t device = 0;
+  std::uint64_t file_id = 0;
+
+  bool operator==(const FileVersion& other) const {
+    return mtime_ticks == other.mtime_ticks && size == other.size &&
+        device == other.device && file_id == other.file_id;
+  }
+
+  bool unchanged_since(const FileVersion& other) const {
+    return *this == other && change_ticks == other.change_ticks;
+  }
 };
 
 /// 该上下文在浏览器子进程里的会话归属。

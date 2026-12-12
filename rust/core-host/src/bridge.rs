@@ -99,7 +99,7 @@ impl Bridge {
     pub fn dispatch(&self, frame: WorkerFrame) -> io::Result<()> {
         let mut clients = self.clients.lock().unwrap();
         match frame {
-            WorkerFrame::Ready {} => Err(io::Error::new(
+            WorkerFrame::Ready { .. } => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "duplicate worker ready frame",
             )),

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../core/model_stall_watch.dart';
+import '../core/host_execution.dart';
 import '../models/agent_type_config.dart';
 import '../models/compaction_status.dart';
 import '../models/context_breakdown.dart';
@@ -458,6 +459,9 @@ class Agent implements AgentRunner {
 
   int _requestEpoch = 0;
   int _cancelledEpoch = -1;
+  HostGatewayTurn? _hostGateway;
+  final bool allowRustSingleChat;
+  Completer<void>? _toolCancellation;
 
   Timer? _foldIdleTimer;
   bool _foldInFlight = false;
@@ -467,6 +471,7 @@ class Agent implements AgentRunner {
     required this.sessionId,
     String? handle,
     this.member,
+    this.allowRustSingleChat = false,
     this.viewLoader,
     this.groupRosterProvider,
     this.groupSystemPrompt,
@@ -741,6 +746,7 @@ class Agent implements AgentRunner {
   ///
   /// 先取消本实例正在运行的活动子 Agent，再取消自己的请求：父不留下仍在跑的子树。
   void cancel() {
+    _cancelHostedWork();
     subagentRunner?.cancelChildrenOf(sessionId);
     _toolExecutor.imageTool?.cancel();
     _cancelledEpoch = _requestEpoch;
@@ -755,6 +761,7 @@ class Agent implements AgentRunner {
   /// 排空桥内队列与 C++ 在途调用，最后标记释放。
   Future<void> dispose() async {
     if (_disposed) return;
+    _cancelHostedWork();
     _disposed = true;
     // 父销毁先取消活动子 Agent，再等子整轮与清理随父整轮一起结清。
     subagentRunner?.cancelChildrenOf(sessionId);
@@ -873,6 +880,11 @@ class Agent implements AgentRunner {
       _foldIdleTimer = null;
     }
     _sendInFlight = true;
+    final host = HostExecution.active;
+    if (allowRustSingleChat && member == null && host != null) {
+      _hostGateway = HostGatewayTurn(host, toolParallelMax);
+    }
+    _toolCancellation = Completer<void>();
     final round = () async {
       try {
         final result = await run();
@@ -880,11 +892,23 @@ class Agent implements AgentRunner {
             ?.call(result.status == AgentRunStatus.cancelled);
         return result;
       } finally {
-        _sendInFlight = false;
+        try {
+          await _hostGateway?.close();
+        } finally {
+          _hostGateway = null;
+          _toolCancellation = null;
+          _sendInFlight = false;
+        }
       }
     }();
     _registerRound(round);
     return await round;
+  }
+
+  void _cancelHostedWork() {
+    final signal = _toolCancellation;
+    if (signal != null && !signal.isCompleted) signal.complete();
+    _hostGateway?.cancel();
   }
 
   Future<AgentRunResult> _sendMessageRound({
@@ -1700,7 +1724,8 @@ class Agent implements AgentRunner {
         purpose: reaction ? kModelStallPurposeReaction : kModelStallPurposeMain,
       );
       try {
-        await sidecar.sendMessage(
+        final sendModel = _hostGateway?.sendMessage ?? sidecar.sendMessage;
+        await sendModel(
           handle: handle,
           apiKey: _provider.apiKey,
           baseUrl: baseUrl,
@@ -1753,8 +1778,8 @@ class Agent implements AgentRunner {
                 );
                 callbacks.emitTool('tool.call', activity, display?.tool(activity.id));
               }
-            } catch (e) {
-              debugPrint('[AliasAgent] onToolCall parse error: $e\nraw: $json');
+            } catch (_) {
+              debugPrint('[AliasAgent] Invalid model tool call');
             }
           },
           onThinking: (json) {
@@ -1780,8 +1805,8 @@ class Agent implements AgentRunner {
               } else {
                 debugPrint('[AliasAgent] onThinking: unknown event type: $type');
               }
-            } catch (e) {
-              debugPrint('[AliasAgent] onThinking parse error: $e\nraw: $json');
+            } catch (_) {
+              debugPrint('[AliasAgent] Invalid model thinking event');
             }
           },
           onDone: (code, error, stopReason, int? inputTokens, int? outputTokens) {
@@ -1793,6 +1818,10 @@ class Agent implements AgentRunner {
             lastOutputTokens = outputTokens ?? 0;
           },
         );
+      } catch (_) {
+        if (_hostGateway == null) rethrow;
+        if (!_isActive(epoch)) return _cancelledRun();
+        return failRequest('模型执行中断');
       } finally {
         // 抛异常 / 提前返回也要摘掉：在途表里不许留一个永远「停滞」的幽灵。
         stallTicket.end();
@@ -2020,21 +2049,45 @@ class Agent implements AgentRunner {
       // 执行分组（design D1/D6）：连续的只读调用合并成一个并发段，写类 / 有状态 /
       // 未知名字各自单独成段；配置项 `tool.parallel_max` 决定单个并发段一次最多
       // 同时启动几个成员（0 = 不设上限）。
-      final groups = planToolGroups(
-        [for (final tc in turnToolCalls) (tc['name'] as String?) ?? ''],
-        maxParallel: toolParallelMax,
-      );
+      final hostGateway = _hostGateway;
+      final localGroups = hostGateway == null
+          ? planToolGroups(
+              [for (final tc in turnToolCalls) (tc['name'] as String?) ?? ''],
+              maxParallel: toolParallelMax,
+            ).iterator
+          : null;
+      const hostToolFailure = '工具执行连接中断';
       var toolsCancelled = false;
-      for (final group in groups) {
+      var toolDispatchFailed = false;
+      while (true) {
         if (!_isActive(epoch)) {
           toolsCancelled = true;
           break;
         }
+        final ToolGroupPlan? group;
+        try {
+          group = hostGateway != null
+              ? await hostGateway.nextToolGroup(turnToolCalls)
+              : localGroups!.moveNext() ? localGroups.current : null;
+        } catch (_) {
+          toolDispatchFailed = _isActive(epoch);
+          toolsCancelled = !toolDispatchFailed;
+          break;
+        }
+        if (!_isActive(epoch)) {
+          toolsCancelled = true;
+          break;
+        }
+        if (group == null) break;
         if (!group.concurrent) {
           // 逐个段（段长恒为 1）：完全走原来的执行路径，时序与并行化之前一致。
           final tc = turnToolCalls[group.start];
           final result = await _executeTool(tc);
           if (!_isActive(epoch)) {
+            if ((tc['name'] == 'write_file' || tc['name'] == 'edit_file') &&
+                result['cancelled'] != true) {
+              _deliverToolResult(tc, result, toolResults, turnToolCalls, display);
+            }
             toolsCancelled = true;
             break;
           }
@@ -2055,6 +2108,18 @@ class Agent implements AgentRunner {
             _deliverToolResult(members[i], results[i], toolResults, turnToolCalls, display);
           }
         }
+        if (hostGateway != null) {
+          if (!_isActive(epoch)) {
+            toolsCancelled = true;
+            break;
+          }
+          try {
+            hostGateway.confirmToolGroup(group, turnToolCalls);
+          } catch (_) {
+            toolDispatchFailed = true;
+            break;
+          }
+        }
       }
       if (toolsCancelled) {
         // 取消：本轮不追加 tool_result（不会进入模型请求）。**所有**还没有结果的
@@ -2067,11 +2132,29 @@ class Agent implements AgentRunner {
 
       // 工具轮写库：整轮写库归属本实例，不读界面当前会话 id。
       // 取消路径同样要写：卡片与 toolCallsJson 的取消说明必须落库（D4）。
+      if (toolDispatchFailed) {
+        for (final tc in turnToolCalls) {
+          if (tc['result'] != null) continue;
+          _deliverToolResult(
+            tc, const {'ok': false, 'error': hostToolFailure},
+            toolResults, turnToolCalls, display,
+          );
+        }
+      }
       final enrichedJson = jsonEncode(turnToolCalls);
       await messageRepo.updateToolCalls(intermediateMsg.id, enrichedJson);
       _replaceHistoryMessage(intermediateMsg.id, enrichedJson);
       // 取消的那一轮到此为止：不把 tool_result 交给模型，也不发下一轮请求。
-      if (toolsCancelled) return _cancelledRun();
+      if (toolsCancelled || !_isActive(epoch)) return _cancelledRun();
+      if (toolDispatchFailed) return failRequest(hostToolFailure);
+      if (hostGateway != null) {
+        try {
+          await hostGateway.toolsPersisted(budgetRemaining: turn < 50);
+        } catch (_) {
+          if (!_isActive(epoch)) return _cancelledRun();
+          return failRequest(hostToolFailure);
+        }
+      }
 
       toolResults.addAll(rejectedResults);
       tail.add({'role': 'user', 'content': toolResults});
@@ -2869,6 +2952,7 @@ class Agent implements AgentRunner {
       (toolCall['input'] as Map<String, dynamic>?) ?? {},
       callId: toolCall['id'] as String?,
       onWorker: false,
+      cancellation: _toolCancellation?.future,
     );
   }
 

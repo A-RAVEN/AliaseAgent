@@ -145,6 +145,7 @@ export async function startRealCore({
   prepareConfig,
   restartRoot,
   coreCommand,
+  retainOnFailure = false,
 } = {}) {
   const testParent = process.env.ALIASAGENT_TEST_PARENT ?? os.tmpdir();
   if (!path.isAbsolute(testParent)) throw new Error('Test parent must be absolute');
@@ -188,7 +189,7 @@ export async function startRealCore({
     '--web-root',
     coreCommand?.webRoot ?? DIST,
     '--port',
-    '0',
+    String(coreCommand?.port ?? 0),
   ];
   const child = spawn(executable, args, {
     cwd: coreCommand?.programRoot ?? REPO_ROOT,
@@ -212,10 +213,17 @@ export async function startRealCore({
     recursive: true, force: true, maxRetries: 5, retryDelay: 100,
   });
   const failWithLog = async (reason) => {
-    const output = tail(readText(logPath));
+    const output = retainOnFailure ? null : tail(readText(logPath));
     if (child.pid && !exited()) {
       child.kill();
       await waitFor(exited, '核心进程被终止', 10000);
+    }
+    if (retainOnFailure) {
+      const error = new Error('Isolated test core did not become ready');
+      error.testRoot = tempRoot;
+      error.testLogPath = logPath;
+      error.testLaunchId = launchId;
+      throw error;
     }
     removeRun();
     throw new Error(`${reason}\n--- 核心日志（尾部）---\n${output}`);
@@ -255,13 +263,14 @@ export async function startRealCore({
   const dbPath = path.join(configDir, 'aliasagent.db');
   if (!fs.existsSync(dbPath)) await failWithLog('核心没有打开临时数据库');
 
-  const stop = async ({ keepData = false } = {}) => {
+  const stop = async ({ keepData = false, requestShutdown } = {}) => {
     try {
       const rpc = await Rpc.connect(wsUrl, 3000);
       try {
         const ping = await rpc.request('core.ping');
         if (ping.launchId === launchId && !exited()) {
-          await rpc.request('core.shutdown');
+          if (requestShutdown) await requestShutdown();
+          else await rpc.request('core.shutdown');
         }
       } finally {
         rpc.close();

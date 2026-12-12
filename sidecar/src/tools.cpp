@@ -12,6 +12,8 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <optional>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -106,7 +108,8 @@ static std::string canonical(const std::string& path) {
   // Normalize backslashes to forward slashes for consistency
   for (auto& c : result) if (c == '\\') c = '/';
   // Remove trailing slash
-  while (result.size() > 1 && result.back() == '/') result.pop_back();
+  while (result.size() > 1 && result.back() == '/' &&
+         !(result.size() == 3 && result[1] == ':')) result.pop_back();
   return result;
 }
 
@@ -303,6 +306,88 @@ static std::string check_path(const std::string& path, std::string& resolved) {
   return ""; // success — resolved is set
 }
 
+// Resolve physical Windows names (including junctions and 8.3 names), keeping
+// missing leaf components so write_file can still create a file and parents.
+static std::string physical_file_path(std::filesystem::path path) {
+#ifdef _WIN32
+  path = path.lexically_normal();
+  std::vector<std::filesystem::path> missing;
+  while (!path.empty()) {
+    const HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+      constexpr DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+      const DWORD length = GetFinalPathNameByHandleW(handle, nullptr, 0, flags);
+      std::wstring name(length, L'\0');
+      const DWORD used = length ? GetFinalPathNameByHandleW(handle, name.data(), length, flags) : 0;
+      CloseHandle(handle);
+      if (!used || used >= length) return {};
+      name.resize(used);
+      if (name.compare(0, 8, L"\\\\?\\UNC\\") == 0) name.replace(0, 8, L"\\\\");
+      else if (name.compare(0, 4, L"\\\\?\\") == 0) name.erase(0, 4);
+      auto result = std::filesystem::path(name);
+      for (auto it = missing.rbegin(); it != missing.rend(); ++it) result /= *it;
+      return result.generic_u8string();
+    }
+    const DWORD error = GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return {};
+    // A dangling reparse point is not a safely missing leaf.
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES) return {};
+    const auto parent = path.parent_path();
+    if (parent == path || path.filename().empty()) return {};
+    missing.push_back(path.filename());
+    path = parent;
+  }
+  return {};
+#else
+  std::error_code error;
+  const auto resolved = std::filesystem::weakly_canonical(path, error);
+  return error ? std::string() : resolved.generic_u8string();
+#endif
+}
+
+static bool within_physical_workspace(const std::string& root, const std::string& path) {
+  if (path.size() < root.size()) return false;
+#ifdef _WIN32
+  const auto base = utf8_to_wide(root);
+  const auto target = utf8_to_wide(path);
+  if (base.empty() || target.size() < base.size()) return false;
+  const auto compared = static_cast<int>(base.size());
+  if (CompareStringOrdinal(base.c_str(), compared, target.c_str(), compared, TRUE) != CSTR_EQUAL ||
+      (target.size() != base.size() && base.back() != L'/' && target[base.size()] != L'/')) return false;
+  // Windows also permits case-sensitive directories. Similar spelling alone
+  // cannot establish that the file's ancestor is the granted directory.
+  std::error_code error;
+  return std::filesystem::equivalent(std::filesystem::path(base),
+      std::filesystem::path(target.substr(0, base.size())), error);
+#else
+  return path.compare(0, root.size(), root) == 0 &&
+      (path.size() == root.size() || root.back() == '/' || path[root.size()] == '/');
+#endif
+}
+
+static std::string check_file_path(const std::string& path, std::string& resolved) {
+  const auto root = workspace();
+  auto target = native_path(path);
+  if (!target.is_absolute()) {
+    if (root.empty()) return "No workspace set";
+    // Reject drive-relative or rooted-but-not-absolute Windows paths.
+    if (target.has_root_name() || target.has_root_directory()) return "Cannot resolve path: " + path;
+    target = native_path(root) / target;
+  }
+  resolved = physical_file_path(target);
+  if (resolved.empty()) return "Cannot resolve path: " + path;
+  if (!root.empty()) {
+    const auto physical_root = physical_file_path(native_path(root));
+    if (physical_root.empty() || !within_physical_workspace(physical_root, resolved)) {
+      return "Access denied: path outside workspace";
+    }
+  }
+  return {};
+}
+
 // ---------------------------------------------------------------------------
 // Observation table — which files this process has seen, and at which version
 //
@@ -320,8 +405,16 @@ static bool stat_version(const std::string& path, FileVersion& out) {
 #ifdef _WIN32
   const std::wstring wide = utf8_to_wide(path);
   if (wide.empty()) return false;
-  WIN32_FILE_ATTRIBUTE_DATA data;
-  if (!GetFileAttributesExW(wide.c_str(), GetFileExInfoStandard, &data)) return false;
+  HANDLE file = CreateFileW(wide.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  BY_HANDLE_FILE_INFORMATION data;
+  FILE_BASIC_INFO basic;
+  const bool ok = GetFileInformationByHandle(file, &data) &&
+      GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic));
+  CloseHandle(file);
+  if (!ok) return false;
   ULARGE_INTEGER ft;
   ft.LowPart = data.ftLastWriteTime.dwLowDateTime;
   ft.HighPart = data.ftLastWriteTime.dwHighDateTime;
@@ -330,6 +423,9 @@ static bool stat_version(const std::string& path, FileVersion& out) {
   sz.HighPart = data.nFileSizeHigh;
   out.mtime_ticks = static_cast<long long>(ft.QuadPart);
   out.size = static_cast<long long>(sz.QuadPart);
+  out.change_ticks = basic.ChangeTime.QuadPart;
+  out.device = data.dwVolumeSerialNumber;
+  out.file_id = (static_cast<std::uint64_t>(data.nFileIndexHigh) << 32) | data.nFileIndexLow;
   return true;
 #else
   struct stat st;
@@ -337,14 +433,18 @@ static bool stat_version(const std::string& path, FileVersion& out) {
   out.mtime_ticks = static_cast<long long>(st.st_mtim.tv_sec) * 1000000000LL +
                     static_cast<long long>(st.st_mtim.tv_nsec);
   out.size = static_cast<long long>(st.st_size);
+  out.change_ticks = static_cast<long long>(st.st_ctim.tv_sec) * 1000000000LL + st.st_ctim.tv_nsec;
+  out.device = st.st_dev;
+  out.file_id = st.st_ino;
   return true;
 #endif
 }
 
 /// Record that this process has seen `resolved` in its current version.
-static void record_observation(const std::string& resolved) {
+static void record_observation(const std::string& resolved,
+    const std::optional<FileVersion>& expected = {}) {
   FileVersion version;
-  if (stat_version(resolved, version)) {
+  if (stat_version(resolved, version) && (!expected || version.unchanged_since(*expected))) {
     context::Context::current().record_observation(resolved, version);
   }
 }
@@ -397,7 +497,7 @@ std::string read_file(const std::string& request_json) {
 
   // Resolve and sandbox
   std::string resolved;
-  std::string err = check_path(path, resolved);
+  std::string err = check_file_path(path, resolved);
   if (!err.empty()) return error_result(err);
 
   // Check existence
@@ -427,6 +527,8 @@ std::string read_file(const std::string& request_json) {
   }
 
   // Read content
+  FileVersion observed;
+  if (!stat_version(resolved, observed)) return error_result("Cannot open file: " + path);
   std::ifstream f(native_path(resolved), std::ios::binary);
   if (!f) {
     return error_result("Cannot open file: " + path);
@@ -473,7 +575,7 @@ std::string read_file(const std::string& request_json) {
     resp["start_line"] = 0;
     resp["end_line"] = 0;
     LOG_INFO("read_file: " + resolved + " (empty file)");
-    record_observation(resolved);
+    record_observation(resolved, observed);
     return resp.dump();
   }
 
@@ -486,7 +588,7 @@ std::string read_file(const std::string& request_json) {
     resp["start_line"] = 0;
     resp["end_line"] = 0;
     resp["notice"] = "offset exceeds file length (" + std::to_string(total_lines) + " lines)";
-    record_observation(resolved);
+    record_observation(resolved, observed);
     return resp.dump();
   }
 
@@ -531,7 +633,7 @@ std::string read_file(const std::string& request_json) {
   }
 
   LOG_INFO("read_file: " + resolved + " (" + std::to_string(content.size()) + " bytes, lines " + std::to_string(offset) + "-" + std::to_string(end) + ")");
-  record_observation(resolved);
+  record_observation(resolved, observed);
   return resp.dump();
 }
 
@@ -551,6 +653,66 @@ std::string read_file(const std::string& request_json) {
 static std::mutex g_staging_mutex;
 static std::atomic<unsigned long> g_staging_counter{0};
 static std::atomic<int> g_staging_pause_ms{0};
+static thread_local void (*g_staging_hook)(bool) = nullptr;
+
+void set_staging_hook_for_tests(void (*hook)(bool)) {
+  g_staging_hook = hook;
+}
+
+enum class FileWriteState { pending, cancelled, committing };
+using FileWriteOperation = std::shared_ptr<std::atomic<FileWriteState>>;
+static std::mutex g_file_write_operations_mutex;
+static std::map<std::uint64_t, FileWriteOperation> g_file_write_operations;
+static std::uint64_t g_next_file_write_id = 0;
+
+static std::uint64_t begin_file_write_operation() {
+  std::lock_guard<std::mutex> lock(g_file_write_operations_mutex);
+  if (g_next_file_write_id == UINT64_MAX) return 0;
+  const auto id = ++g_next_file_write_id;
+  g_file_write_operations.emplace(id, std::make_shared<std::atomic<FileWriteState>>(FileWriteState::pending));
+  return id;
+}
+
+static FileWriteOperation find_file_write_operation(std::uint64_t id) {
+  std::lock_guard<std::mutex> lock(g_file_write_operations_mutex);
+  auto it = g_file_write_operations.find(id);
+  return it == g_file_write_operations.end() ? FileWriteOperation{} : it->second;
+}
+
+static void cancel_file_write_operation(std::uint64_t id) {
+  if (auto operation = find_file_write_operation(id)) {
+    auto expected = FileWriteState::pending;
+    operation->compare_exchange_strong(expected, FileWriteState::cancelled);
+  }
+}
+
+static void end_file_write_operation(std::uint64_t id) {
+  std::lock_guard<std::mutex> lock(g_file_write_operations_mutex);
+  g_file_write_operations.erase(id);
+}
+
+static std::string cancelled_write_result() {
+  return R"({"ok":false,"cancelled":true,"error":"File write cancelled before commit"})";
+}
+
+static std::string resolve_write_operation(const json& req, FileWriteOperation& operation) {
+  const auto id = req.find("_file_write_operation");
+  if (id == req.end()) return {};
+  if (!id->is_number_unsigned()) return error_result("Invalid file write operation");
+  operation = find_file_write_operation(id->get<std::uint64_t>());
+  if (!operation) return error_result("Unknown file write operation");
+  if (operation->load() == FileWriteState::cancelled) return cancelled_write_result();
+  if (req.value("_file_write_workspace", "") != workspace()) {
+    return error_result("File write workspace changed before tool execution");
+  }
+  const auto expected_root = physical_file_path(native_path(req.value("_file_write_physical_workspace", "")));
+  const auto actual_root = physical_file_path(native_path(workspace()));
+  if (expected_root.empty() || actual_root.empty() ||
+      !within_physical_workspace(expected_root, actual_root) || !within_physical_workspace(actual_root, expected_root)) {
+    return error_result("Physical file write workspace changed before tool execution");
+  }
+  return {};
+}
 
 void set_staging_pause_for_tests(int milliseconds) {
   g_staging_pause_ms.store(milliseconds, std::memory_order_relaxed);
@@ -619,7 +781,8 @@ static void cleanup_stale_staging(const std::string& resolved) {
 ///
 /// 清理旧暂存、生成新暂存、改名三步在同一把进程级锁里完成：两个上下文写同一目标
 /// 时，任何一方都不会删掉另一方正在写的 `.tmp-*`。
-static std::string write_atomically(const std::string& resolved, const std::string& content) {
+static std::string write_atomically(const std::string& resolved, const std::string& content,
+    const std::function<std::string()>& before_publication = {}) {
   std::lock_guard<std::mutex> staging_lock(g_staging_mutex);
   cleanup_stale_staging(resolved);
   const std::string temp = next_staging_path(resolved);
@@ -644,6 +807,15 @@ static std::string write_atomically(const std::string& resolved, const std::stri
   }
   const int pause_ms = g_staging_pause_ms.load(std::memory_order_relaxed);
   if (pause_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(pause_ms));
+  if (g_staging_hook) g_staging_hook(false);
+  if (before_publication) {
+    auto error = before_publication();
+    if (!error.empty()) {
+      DeleteFileW(wide_temp.c_str());
+      return error;
+    }
+  }
+  if (g_staging_hook) g_staging_hook(true);
   if (!MoveFileExW(wide_temp.c_str(), wide_target.c_str(),
                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     const DWORD code = GetLastError();
@@ -666,6 +838,15 @@ static std::string write_atomically(const std::string& resolved, const std::stri
   }
   const int pause_ms = g_staging_pause_ms.load(std::memory_order_relaxed);
   if (pause_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(pause_ms));
+  if (g_staging_hook) g_staging_hook(false);
+  if (before_publication) {
+    auto error = before_publication();
+    if (!error.empty()) {
+      std::remove(temp.c_str());
+      return error;
+    }
+  }
+  if (g_staging_hook) g_staging_hook(true);
   if (std::rename(temp.c_str(), resolved.c_str()) != 0) {
     const int code = errno;
     std::remove(temp.c_str());
@@ -674,6 +855,37 @@ static std::string write_atomically(const std::string& resolved, const std::stri
   }
   return "";
 #endif
+}
+
+static std::string stale_file_result(const std::string& resolved) {
+  return json{{"ok", false}, {"code", "stale"},
+      {"error", "cannot edit \"" + resolved + "\": file changed since it was read; read it again before editing"}}.dump();
+}
+
+static std::string claim_publication(const FileWriteOperation& operation,
+    const std::string& path, const std::string& resolved, const std::optional<FileVersion>& before,
+    bool check_version = true) {
+  if (operation && operation->load() == FileWriteState::cancelled) return cancelled_write_result();
+  std::string authorized;
+  if (!check_file_path(path, authorized).empty() || authorized != resolved) {
+    return error_result("File write path changed before commit");
+  }
+  if (check_version) {
+    FileVersion current;
+    const bool exists = stat_version(resolved, current);
+    if ((before && (!exists || !current.unchanged_since(*before))) ||
+        (!before && (exists || path_exists(resolved)))) {
+      return stale_file_result(resolved);
+    }
+  }
+  if (operation) {
+    auto expected = FileWriteState::pending;
+    if (!operation->compare_exchange_strong(expected, FileWriteState::committing)) {
+      return expected == FileWriteState::cancelled ? cancelled_write_result() :
+          error_result("File write operation already has a commit owner");
+    }
+  }
+  return {};
 }
 
 // ---------------------------------------------------------------------------
@@ -685,8 +897,10 @@ std::string write_file(const std::string& request_json) {
 
   std::string path;
   std::string content;
+  FileWriteOperation operation;
   try {
     auto req = json::parse(request_json);
+    if (auto error = resolve_write_operation(req, operation); !error.empty()) return error;
     path = req.value("path", "");
     content = req.value("content", "");
   } catch (const json::parse_error& e) {
@@ -699,7 +913,7 @@ std::string write_file(const std::string& request_json) {
 
   // Resolve and sandbox
   std::string resolved;
-  std::string err = check_path(path, resolved);
+  std::string err = check_file_path(path, resolved);
   if (!err.empty()) return error_result(err);
 
   // If resolved path is a directory, reject
@@ -708,39 +922,45 @@ std::string write_file(const std::string& request_json) {
   }
 
   bool created = !path_exists(resolved);
+  FileVersion existing;
+  if (!created && !stat_version(resolved, existing)) return error_result("Cannot open file: " + path);
+  const auto before = created ? std::optional<FileVersion>{} : std::optional<FileVersion>{existing};
 
   // Create parent directories if needed
-  {
-    size_t last_slash = resolved.rfind('/');
-    if (last_slash != std::string::npos) {
-      std::string parent = resolved.substr(0, last_slash);
-      // Recursively create parent dirs
-      std::string current;
-      for (size_t i = 0; i < parent.size(); ++i) {
-        current += parent[i];
-        if (parent[i] == '/' || i == parent.size() - 1) {
-          if (!current.empty() && current.back() == '/')
-            current.pop_back();
-          if (!current.empty()) {
+  struct NewDirectories {
+    std::vector<std::filesystem::path> paths;
+    bool keep = false;
+    ~NewDirectories() {
+      if (keep) return;
+      for (auto it = paths.rbegin(); it != paths.rend(); ++it) {
 #ifdef _WIN32
-            if (current.size() == 2 && current[1] == ':') {
-              if (i < parent.size()) current += '/';
-              continue;
-            }
+        RemoveDirectoryW(it->c_str());
+#else
+        rmdir(it->c_str());
 #endif
-            make_one_dir(current);
-          }
-          if (i < parent.size()) current += '/';
-        }
       }
     }
+  } directories;
+  std::vector<std::filesystem::path> missing;
+  std::error_code directory_error;
+  for (auto parent = native_path(resolved).parent_path(); !parent.empty(); parent = parent.parent_path()) {
+    if (std::filesystem::exists(parent, directory_error)) break;
+    if (directory_error || parent == parent.parent_path()) return error_result("Cannot create parent directory: " + path);
+    missing.push_back(parent);
+  }
+  for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
+    if (operation && operation->load() == FileWriteState::cancelled) return cancelled_write_result();
+    if (std::filesystem::create_directory(*it, directory_error)) directories.paths.push_back(*it);
+    if (directory_error) return error_result("Cannot create parent directory: " + path);
   }
 
   // Write file atomically: stage to a sibling temp file, then rename over the target
   {
-    std::string write_err = write_atomically(resolved, content);
+    std::string write_err = write_atomically(resolved, content,
+        [&] { return claim_publication(operation, path, resolved, before, operation != nullptr); });
     if (!write_err.empty()) return write_err;
   }
+  directories.keep = true;
 
   json resp;
   resp["ok"] = true;
@@ -1123,9 +1343,11 @@ std::string edit_file(const std::string& request_json) {
 
   std::string path;
   std::vector<EditPair> pairs;
+  FileWriteOperation operation;
 
   try {
     auto req = json::parse(request_json);
+    if (auto error = resolve_write_operation(req, operation); !error.empty()) return error;
     path = req.value("path", "");
     if (!req.contains("edits") || !req["edits"].is_array() || req["edits"].empty()) {
       return error_result("edits must contain at least one replacement");
@@ -1169,7 +1391,7 @@ std::string edit_file(const std::string& request_json) {
 
   // ---- Resolve and sandbox ----
   std::string resolved;
-  std::string err = check_path(path, resolved);
+  std::string err = check_file_path(path, resolved);
   if (!err.empty()) return error_result(err);
 
   // Check existence
@@ -1209,6 +1431,7 @@ std::string edit_file(const std::string& request_json) {
   // Placed after the unreadable/oversized/directory protections (their verdicts are
   // final and "go read it first" would be wrong advice) and before reading the
   // content (a stale basis must report staleness, not a misleading match failure).
+  FileVersion read_version;
   {
     FileVersion observed_version;
     if (!context::Context::current().observed_version(resolved, observed_version)) {
@@ -1218,18 +1441,7 @@ std::string edit_file(const std::string& request_json) {
       resp["error"] = "cannot edit \"" + resolved + "\": read the file first";
       return resp.dump();
     }
-    FileVersion current;
-    const bool changed = !stat_version(resolved, current) ||
-                         current.mtime_ticks != observed_version.mtime_ticks ||
-                         current.size != observed_version.size;
-    if (changed) {
-      json resp;
-      resp["ok"] = false;
-      resp["code"] = "stale";
-      resp["error"] = "cannot edit \"" + resolved +
-                      "\": file changed since it was read; read it again before editing";
-      return resp.dump();
-    }
+    if (!stat_version(resolved, read_version) || !(read_version == observed_version)) return stale_file_result(resolved);
   }
 
   // ---- Read file content ----
@@ -1257,6 +1469,7 @@ std::string edit_file(const std::string& request_json) {
   bool any_normalized = false;
 
   for (size_t i = 0; i < pairs.size(); ++i) {
+    if (operation && operation->load() == FileWriteState::cancelled) return cancelled_write_result();
     const EditPair& p = pairs[i];
     MatchTier tier = resolve_edit_hits(content, p.old_text, meta, ranges);
     if (tier == MatchTier::None) {
@@ -1352,7 +1565,8 @@ std::string edit_file(const std::string& request_json) {
   }
 
   {
-    std::string write_err = write_atomically(resolved, result);
+    std::string write_err = write_atomically(resolved, result,
+        [&] { return claim_publication(operation, path, resolved, read_version); });
     if (!write_err.empty()) return write_err;
   }
 
@@ -2136,3 +2350,27 @@ std::string read_clipboard_image(const std::string& request_json) {
 }
 
 } // namespace tools
+
+// Narrow process-local ABI for the tool worker. These symbols neither dispatch
+// tools nor expose operation IDs to the model or to an RPC client.
+#if defined(SIDECAR_EXPORTS)
+#ifdef _WIN32
+#define FILE_WRITE_API __declspec(dllexport)
+#else
+#define FILE_WRITE_API __attribute__((visibility("default")))
+#endif
+#else
+#define FILE_WRITE_API
+#endif
+
+extern "C" FILE_WRITE_API std::uint64_t begin_file_write() noexcept {
+  try { return tools::begin_file_write_operation(); } catch (...) { return 0; }
+}
+
+extern "C" FILE_WRITE_API void cancel_file_write(std::uint64_t id) noexcept {
+  tools::cancel_file_write_operation(id);
+}
+
+extern "C" FILE_WRITE_API void end_file_write(std::uint64_t id) noexcept {
+  tools::end_file_write_operation(id);
+}

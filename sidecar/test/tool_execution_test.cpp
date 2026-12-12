@@ -5,9 +5,14 @@
 #include <string>
 #include <vector>
 #include <fstream>
+#include <cstdint>
 #include <nlohmann/json.hpp>
 
 using json = nlohmann::json;
+
+extern "C" std::uint64_t begin_file_write() noexcept;
+extern "C" void cancel_file_write(std::uint64_t id) noexcept;
+extern "C" void end_file_write(std::uint64_t id) noexcept;
 
 // Helper: parse tool result JSON
 static json parse_result(const std::string& raw) {
@@ -1344,6 +1349,65 @@ static std::string read_all(const std::string& path) {
     std::ifstream f(test_path_utf8(path), std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(f)),
                        std::istreambuf_iterator<char>());
+}
+
+TEST_CASE("file write cancellation and publication have one winner", "[file_write_commit]") {
+    TempDir tmp;
+    tmp.write("order.txt", "old\n");
+    WorkspaceGuard ws(tmp.path());
+    const auto file_path = tmp.path() + "/order.txt";
+    (void)tools::read_file("order.txt");
+
+    static thread_local std::uint64_t operation;
+    static thread_local bool cancel_after_claim;
+    struct Scope {
+        ~Scope() { tools::set_staging_hook_for_tests(nullptr); end_file_write(operation); }
+    } scope;
+    operation = begin_file_write();
+    REQUIRE(operation != 0);
+    tools::set_staging_hook_for_tests([](bool claimed_commit) {
+        if (claimed_commit == cancel_after_claim) cancel_file_write(operation);
+    });
+    const auto fields = json{{"_file_write_operation", operation},
+        {"_file_write_workspace", tools::workspace()},
+        {"_file_write_physical_workspace", tmp.path()}, {"path", "order.txt"}};
+
+    SECTION("Cancellation during write staging keeps the old target") {
+        cancel_after_claim = false;
+        auto request = fields;
+        request["content"] = "new\n";
+        const auto result = parse_result(tools::write_file(request.dump()));
+        REQUIRE(result["cancelled"] == true);
+        REQUIRE(read_all(file_path) == "old\n");
+    }
+    SECTION("Cancellation after edit obtains the commit right keeps the edit result") {
+        cancel_after_claim = true;
+        auto request = fields;
+        request["edits"] = json::array({{{"old_text", "old"}, {"new_text", "new"}}});
+        const auto result = parse_result(tools::edit_file(request.dump()));
+        REQUIRE(result["ok"] == true);
+        REQUIRE(result["replacements"] == 1);
+        REQUIRE(read_all(file_path) == "new\n");
+    }
+    REQUIRE(entries_with_prefix(tmp.path(), "order.txt.tmp-").empty());
+}
+
+TEST_CASE("edit rechecks the observed version immediately before publication", "[file_write_commit]") {
+    TempDir tmp;
+    tmp.write("version.txt", "old\n");
+    WorkspaceGuard ws(tmp.path());
+    static thread_local std::string target;
+    target = tmp.path() + "/version.txt";
+    REQUIRE(parse_result(tools::read_file("version.txt"))["ok"] == true);
+    struct Scope { ~Scope() { tools::set_staging_hook_for_tests(nullptr); } } scope;
+    tools::set_staging_hook_for_tests([](bool claimed_commit) {
+        if (!claimed_commit) std::ofstream(test_path_utf8(target), std::ios::binary) << "external update\n";
+    });
+    const auto result = parse_result(tools::edit_file(
+        R"({"path":"version.txt","edits":[{"old_text":"old","new_text":"new"}]})"));
+    REQUIRE(result["code"] == "stale");
+    REQUIRE(read_all(target) == "external update\n");
+    REQUIRE(entries_with_prefix(tmp.path(), "version.txt.tmp-").empty());
 }
 
 #ifdef _WIN32

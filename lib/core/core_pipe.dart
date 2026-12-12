@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'core_pipe_mobile.dart';
 import 'core_pipe_resources.dart';
+import 'host_execution.dart';
 import 'headless_core.dart';
 
 // The largest supported raw attachment needs 42.67 MiB as Base64, plus JSON.
@@ -23,6 +24,12 @@ Future<ShutdownReport> serveCorePipe(
   int maxQueuedTextBytes = _maxLineBytes,
 }) async {
   final pipe = _CorePipe(core, output, maxQueuedTextBytes);
+  final generation = Platform.environment['ALIASAGENT_LAUNCH_ID'];
+  if (Platform.environment['ALIASAGENT_EXECUTION_VERSION'] == '1' &&
+      generation != null && generation.isNotEmpty) {
+    pipe.executions = HostExecution(generation, pipe.sendExecution);
+    HostExecution.active = pipe.executions;
+  }
   unawaited(output.done.then<void>((_) {}, onError: pipe.fail));
   final subscription = input.listen(
     pipe.receiveChunk,
@@ -30,7 +37,9 @@ Future<ShutdownReport> serveCorePipe(
     onError: pipe.fail,
   );
   try {
-    pipe.send({'kind': 'ready'});
+      pipe.send({'kind': 'ready', if (pipe.executions != null) 'execution': {
+        'version': 1, 'generation': generation!, 'profile': Platform.environment['ALIASAGENT_PROFILE'] ?? '',
+      }});
     pipe.startMobile();
     return await core.serveUntilShutdown();
   } finally {
@@ -43,6 +52,7 @@ class _CorePipe {
   _CorePipe(this.core, this.output, this.maxQueuedTextBytes);
 
   final HeadlessCore core;
+  HostExecution? executions;
   final IOSink output;
   final peers = <int, _PipePeer>{};
   final queue = Queue<({int? id, List<int> bytes})>();
@@ -69,6 +79,7 @@ class _CorePipe {
   final int maxQueuedTextBytes;
   int queuedTextBytes = 0;
   int queuedControls = 0;
+  int queuedExecutionBytes = 0;
   int activeBytes = 0;
   Future<void>? writer;
   Object? error;
@@ -115,6 +126,12 @@ class _CorePipe {
     if (ended) return;
     try {
       final frame = jsonDecode(line);
+      if (frame is Map && frame['kind'] == 'execution.event') {
+        final host = executions;
+        if (host == null) throw const FormatException('Host execution was not negotiated');
+        host.receive(frame);
+        return;
+      }
       if (frame is Map &&
           frame['kind'] is String &&
           (frame['kind'] as String).startsWith('resource.')) {
@@ -291,6 +308,23 @@ class _CorePipe {
     writer ??= _write();
   }
 
+  void sendExecution(Map<String, Object> frame) {
+    if (ended) throw StateError('Execution pipe closed');
+    final bytes = encode(frame);
+    const limit = 64 * 1024 * 1024;
+    // Reserve room for acknowledgements and cancellation across all live runs.
+    final control = const {'ack', 'cancel', 'finish'}.contains(frame['action']);
+    final queueLimit = control ? limit + 64 * 1024 : limit;
+    if (bytes.length > limit || queuedExecutionBytes + bytes.length > queueLimit) {
+      throw StateError('Execution pipe queue full');
+    }
+    // Negative ids belong exclusively to private execution commands. These
+    // retain FIFO ordering with an immediately following cancellation.
+    queuedExecutionBytes += bytes.length;
+    queue.add((id: -1, bytes: bytes));
+    writer ??= _write();
+  }
+
   Future<bool> _sendResource(
     Map<String, Object> frame, {
     void Function()? beforeWrite,
@@ -339,6 +373,8 @@ class _CorePipe {
         await output.flush().timeout(_outputTimeout);
         if (frame.id == null) {
           queuedControls--;
+        } else if (frame.id == -1) {
+          queuedExecutionBytes -= frame.bytes.length;
         } else {
           queuedTextBytes -= frame.bytes.length;
           final peer = peers[frame.id];
@@ -358,6 +394,7 @@ class _CorePipe {
   void end() {
     if (ended) return;
     ended = true;
+    executions?.disconnect();
     _mobile.close();
     _resources.stop();
     while (_resourceQueue.isNotEmpty) {

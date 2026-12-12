@@ -18,6 +18,7 @@ import 'dart:io';
 import 'package:uuid/uuid.dart';
 
 import '../logging.dart';
+import 'rust_codex_process.dart';
 
 // The same capability URL can appear as endpoint_path and inside a nested
 // transport error. Keep the host, port and diagnostic context for support.
@@ -99,27 +100,61 @@ abstract interface class AppServerConnection {
 /// 一条带唯一 id 的 JSON-RPC 请求的响应载荷（`result` 或 `error`）。
 class AppServerClient implements AppServerConnection {
   AppServerClient.attach(
-    this.process, {
+    Process process, {
+    required String label,
+    required Duration startupTimeout,
+  }) : this._(
+      pid: process.pid,
+      stdout: process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      stderr: process.stderr.transform(utf8.decoder).transform(const LineSplitter()),
+      exit: process.exitCode,
+      send: (payload) => process.stdin.writeln(jsonEncode(payload)),
+      closeInput: () async { await process.stdin.close(); },
+      label: label,
+      startupTimeout: startupTimeout,
+    );
+
+  AppServerClient.attachHost(
+    RustCodexProcess process, {
+    required String label,
+    required Duration startupTimeout,
+  }) : this._(
+      pid: process.pid,
+      stdout: process.stdout,
+      stderr: process.stderr,
+      exit: process.exitCode,
+      send: process.write,
+      closeInput: process.closeInput,
+      label: label,
+      startupTimeout: startupTimeout,
+      handshaken: true,
+    );
+
+  AppServerClient._({
+    required int pid,
+    required Stream<String> stdout,
+    required Stream<String> stderr,
+    required Future<int> exit,
+    required void Function(Map<String, dynamic>) send,
+    required Future<void> Function() closeInput,
     required this.label,
     required this.startupTimeout,
-  }) {
-    _stdoutSub = process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(_onStdoutLine, onError: (Object error) {
+    bool handshaken = false,
+  }) : _pid = pid, _exit = exit, _send = send, _closeInput = closeInput,
+      _handshaken = handshaken {
+    _stdoutSub = stdout.listen(_onStdoutLine, onError: (Object error) {
       debugPrint('[AliasAgent] app-server($label) stdout 读取错误：$error');
     });
-    _stderrSub = process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(_onStderrLine, onError: (Object error) {
+    _stderrSub = stderr.listen(_onStderrLine, onError: (Object error) {
       debugPrint('[AliasAgent] app-server($label) stderr 读取错误：$error');
     });
-    unawaited(process.exitCode.then(_onExit));
+    unawaited(exit.then(_onExit));
   }
 
-  /// 由某个 Codex provider 启动的 App Server 进程。
-  final Process process;
+  final int _pid;
+  final Future<int> _exit;
+  final void Function(Map<String, dynamic>) _send;
+  final Future<void> Function() _closeInput;
 
   /// 日志/错误文本里的实例标识（成员句柄或会话 id；**不是**令牌）。
   final String label;
@@ -137,7 +172,7 @@ class AppServerClient implements AppServerConnection {
 
   int _nextId = 1;
   bool _handshakeStarted = false;
-  bool _handshaken = false;
+  bool _handshaken;
   bool _closed = false;
   bool _disposed = false;
   int? _exitCode;
@@ -165,7 +200,7 @@ class AppServerClient implements AppServerConnection {
 
   /// 进程退出码（Future：进程退出后完成；未退出时等待）。
   @override
-  Future<int> get exitCode => process.exitCode;
+  Future<int> get exitCode => _exit;
 
   /// 已经观测到的退出码（未退出时为 null）。
   @override
@@ -212,7 +247,7 @@ class AppServerClient implements AppServerConnection {
   }) {
     if (_closed) {
       throw AppServerExitedException(
-        pid: process.pid,
+        pid: _pid,
         exitCode: _exitCode ?? -1,
         stderrTail: _stderrTail,
       );
@@ -230,7 +265,13 @@ class AppServerClient implements AppServerConnection {
       'method': method,
       'params': ?params,
     };
-    _write(payload);
+    try {
+      _write(payload);
+    } catch (_) {
+      _pending.remove(id);
+      _pendingMethods.remove(id);
+      rethrow;
+    }
     if (timeout == null) return completer.future;
     return completer.future.timeout(timeout, onTimeout: () {
       _pending.remove(id);
@@ -244,7 +285,7 @@ class AppServerClient implements AppServerConnection {
   void notify(String method, [Map<String, dynamic>? params]) {
     if (_closed) {
       throw AppServerExitedException(
-        pid: process.pid,
+        pid: _pid,
         exitCode: _exitCode ?? -1,
         stderrTail: _stderrTail,
       );
@@ -259,7 +300,7 @@ class AppServerClient implements AppServerConnection {
   @override
   Future<void> closeInput() async {
     try {
-      await process.stdin.close();
+      await _closeInput();
     } catch (e) {
       debugPrint('[AliasAgent] app-server($label) 关闭 stdin 失败：$e');
     }
@@ -286,7 +327,7 @@ class AppServerClient implements AppServerConnection {
   void _write(Map<String, dynamic> payload) {
     try {
       // 线上不带 `"jsonrpc":"2.0"`（App Server 协议省略该头）；writeln 的换行是分帧。
-      process.stdin.writeln(jsonEncode(payload));
+      _send(payload);
     } catch (e) {
       throw AppServerException(
           'App Server($label) 写入 stdin 失败：$e（进程可能已退出）');
@@ -387,10 +428,10 @@ class AppServerClient implements AppServerConnection {
     if (_closed) return;
     _closed = true;
     _exitCode = code;
-    debugPrint('[AliasAgent] app-server($label) 进程退出（pid=${process.pid}，'
+    debugPrint('[AliasAgent] app-server($label) 进程退出（pid=$_pid，'
         'exitCode=$code）');
     final error = AppServerExitedException(
-      pid: process.pid,
+      pid: _pid,
       exitCode: code,
       stderrTail: _stderrTail,
     );

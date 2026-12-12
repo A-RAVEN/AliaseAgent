@@ -122,6 +122,7 @@ void reset_observation_state_for_tests();
 /// 去掉锁时另一个上下文会在停顿期间删掉这份暂存文件，随后的改名就失败。
 /// 传 0 取消。
 void set_staging_pause_for_tests(int milliseconds);
+void set_staging_hook_for_tests(void (*hook)(bool claimed_commit));
 
 /// Build a grep match entry {path, line?, text?} from an --json match message's
 /// `data` object, de-rooting the path. Degrades when fields are absent

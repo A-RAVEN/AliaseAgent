@@ -133,6 +133,25 @@ SIDECAR_API int send_message(
   int request_id
 );
 
+/// Model-only transport owned by the calling process. The handle is never sent
+/// between processes. Only cancel may run concurrently with send. Destroy only
+/// after send and cancel have both returned. Callback strings are valid only for
+/// the duration of their synchronous callback. user_data stays caller-owned.
+typedef void (*GatewayStreamCallback)(void* user_data, const char* text);
+typedef void (*GatewayDoneCallback)(void* user_data, int code, const char* err,
+    const char* stop_reason, int input_tokens, int output_tokens, const char* usage_json);
+
+SIDECAR_API void* create_gateway_transport(void);
+SIDECAR_API void destroy_gateway_transport(void* gateway);
+SIDECAR_API void cancel_gateway_transport(void* gateway, int request_id);
+SIDECAR_API int send_message_with_userdata(
+    void* gateway, const char* api_key, const char* base_url, const char* model,
+    const char* system_prompt, const char* messages_json, const char* tools_json,
+    const char* thinking_mode, const char* thinking_effort,
+    GatewayStreamCallback on_chunk, GatewayStreamCallback on_tool_call,
+    GatewayStreamCallback on_thinking, GatewayDoneCallback on_done,
+    void* user_data, int request_id);
+
 /// Read back the workspace root this context currently holds (read-only).
 /// 成功 {"ok":true,"workspace":"…"}；空工作区如实返回空字符串，不替换成主目录。
 /// 未知/已销毁句柄返回 {"ok":false,"code":"unknown_context","error":"…"}，不隐式创建。

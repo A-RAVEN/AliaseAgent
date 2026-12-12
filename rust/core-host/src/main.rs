@@ -1,5 +1,8 @@
 mod bridge;
 mod cli;
+mod codex_execution;
+mod execution;
+mod gateway;
 mod listener;
 mod mobile;
 mod pipe;
@@ -106,10 +109,19 @@ async fn run(options: Options) -> io::Result<i32> {
         })?;
     let address = listener.local_addr()?;
     eprintln!("[rust-core] loopback bound at {address}; starting worker");
+    let mut execution_context = execution::Context::from_environment();
     let mut child = Command::new(options.worker)
         .args(options.args)
         .env("ALIASAGENT_PIPE_WORKER", "1")
         .env("ALIASAGENT_PIPE_PORT", address.port().to_string())
+        .env(
+            "ALIASAGENT_EXECUTION_VERSION",
+            if execution_context.is_some() {
+                "1"
+            } else {
+                "0"
+            },
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -124,7 +136,23 @@ async fn run(options: Options) -> io::Result<i32> {
     let mut output = BufReader::new(output);
     let ready = timeout(STARTUP_TIMEOUT, read_frame(&mut output)).await;
     match ready {
-        Ok(Ok(Some(WorkerFrame::Ready {}))) => {
+        Ok(Ok(Some(WorkerFrame::Ready { execution }))) => {
+            let profile = std::env::var("ALIASAGENT_PROFILE").unwrap_or_default();
+            match execution {
+                None => execution_context = None,
+                Some(hello)
+                    if execution_context
+                        .as_ref()
+                        .is_some_and(|c| c.accepts(&hello, &profile)) => {}
+                Some(_) => {
+                    drop(input);
+                    terminate(&mut child).await;
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "worker execution handshake mismatch",
+                    ));
+                }
+            }
             eprintln!("[rust-core] worker ready; preparing HTTP at {address}");
         }
         Ok(Ok(None)) => {
@@ -154,6 +182,7 @@ async fn run(options: Options) -> io::Result<i32> {
 
     let (bridge, frames, mut bridge_error) = Bridge::new();
     let (resources, resource_frames) = Resources::new();
+    let mut executions = execution::Executions::new(execution_context, resources.outbound_frames());
     let web_root = options.web_root.or_else(|| {
         let program_root = std::env::var_os("ALIASAGENT_PROGRAM_ROOT").map(PathBuf::from);
         Some(program_root.unwrap_or_default().join("web").join("dist"))
@@ -187,7 +216,15 @@ async fn run(options: Options) -> io::Result<i32> {
         let serve = axum::serve(listener::LoopbackListener::new(listener), router).into_future();
         let read = async {
             while let Some(frame) = read_frame(&mut output).await? {
-                if let Some(rid) = frame.resource_id() {
+                if let WorkerFrame::ExecutionCommand {
+                    generation,
+                    run,
+                    action,
+                    payload,
+                } = frame
+                {
+                    executions.command(generation, run, action, payload)?;
+                } else if let Some(rid) = frame.resource_id() {
                     resources.dispatch(rid, frame)?;
                 } else if matches!(
                     frame,

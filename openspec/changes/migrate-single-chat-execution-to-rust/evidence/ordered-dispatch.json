@@ -1,0 +1,31 @@
+{
+  "stage2ToolDispatch": true,
+  "version": "1.3.0-rc.4",
+  "manifestSha256": "154e57cf17daf71dd500625ab7c1134b61dea2f314c993eeba150e9d27249fb2",
+  "hostSha256": "0595324b9c2e7469e3240d142b85fd782f8af926d2bbcc22d2c5e2069c885fcc",
+  "workerSha256": "17ccf9f54a1db353ed7b6ebde62feb22aea951860368291f0ccb2dacd88535d8",
+  "sidecarSha256": "0195f1c2008ca211f9aea88b8a65a4a0ccbd8b9f63bb8882b20c762145ce9e3c",
+  "sessionId": "68862f5f-cc56-4949-86db-ecb3376ca7f2",
+  "clientSendId": "d5e2fc6c-8b93-40a5-8f2a-269d2bb9cdee",
+  "toolIds": [
+    "dispatch-read-first",
+    "dispatch-read-other",
+    "dispatch-write",
+    "dispatch-read-after"
+  ],
+  "rustHostExecution": "v1",
+  "modelRequests": 2,
+  "commitProjections": 1,
+  "committedBeforeNextModel": true,
+  "orderedDurableResults": true,
+  "readAfterWrite": true,
+  "receipt": "completed",
+  "metering": {
+    "input_tokens": 68,
+    "output_tokens": 12,
+    "total_tokens": 80,
+    "requests": 2,
+    "tool_calls": 4
+  },
+  "elapsedMs": 20840
+}

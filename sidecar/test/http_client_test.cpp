@@ -29,6 +29,111 @@ static void s_done_capture(int c, const char* e, const char*, int, int) {
     s_done_err = e ? e : "";
 }
 
+TEST_CASE("Private gateway accepts SSE data with or without the optional space", "[gateway_diagnostics]") {
+    MockServer server;
+    std::string body =
+        "event: message_start\r\n"
+        "data:{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\r\n\r\n"
+        "data:{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n";
+    SECTION("Magpie message_stop needs no extra marker") {
+        body += "data:{\"type\":\"message_stop\"}\n\n";
+    }
+    SECTION("message_stop and extra marker produce one result") {
+        body += "data:{\"type\":\"message_stop\"}\n\ndata:[DONE]\n\n";
+    }
+    SECTION("standalone done marker also terminates") {
+        body += "data:[DONE]\n\n";
+    }
+    server.set_response_body(body);
+    ModelGateway gateway(true);
+    server.start("");
+    server.wait_ready();
+    std::string chunks;
+    unsigned terminal_count = 0;
+    int terminal_code = -1, input_tokens = 0, output_tokens = 0;
+    std::string terminal_error, stop_reason;
+    gateway.execute("synthetic-key", server.base_url().c_str(), "synthetic-model", "",
+        VALID_MSG, "", "", "",
+        [&](const char* text) { chunks += text; }, nullptr, nullptr,
+        [&](int code, const char* error, const char* stop, int input, int output) {
+            ++terminal_count;
+            terminal_code = code;
+            terminal_error = error;
+            stop_reason = stop;
+            input_tokens = input;
+            output_tokens = output;
+        });
+    server.join();
+    REQUIRE(chunks == "ok");
+    REQUIRE(terminal_count == 1);
+    REQUIRE(terminal_code == 0);
+    REQUIRE(terminal_error.empty());
+    REQUIRE(stop_reason == "end_turn");
+    REQUIRE(input_tokens == 5);
+    REQUIRE(output_tokens == 2);
+}
+
+TEST_CASE("Private gateway classifies protocol failures without echoing the response body", "[gateway_diagnostics]") {
+    int status = 200;
+    std::string type = "text/event-stream";
+    std::string body;
+    std::string expected;
+    SECTION("HTTP authentication error with a JSON entity") {
+        status = 401;
+        type = "application/json; charset=utf-8";
+        body = R"({"error":{"message":"fixture-private-body"}})";
+        expected = "HTTP 401, content-type=application/json, end=http_error";
+    }
+    SECTION("HTTP successful status with an HTML entity") {
+        type = "text/html; charset=utf-8";
+        body = "<html>fixture-private-body</html>";
+        expected = "HTTP 200, content-type=text/html, end=no_sse_data";
+    }
+    SECTION("HTTP successful status with a JSON error entity") {
+        type = "application/problem+json";
+        body = R"({"error":{"message":"fixture-private-body"}})";
+        expected = "HTTP 200, content-type=application/json, end=json_error";
+    }
+    SECTION("A valid event without a terminal frame") {
+        body = "data:{\"type\":\"ping\"}\n\n";
+        expected = "HTTP 200, content-type=text/event-stream, end=sse_eof";
+    }
+    SECTION("An upstream SSE error") {
+        body = "data:{\"type\":\"error\",\"error\":{\"message\":\"fixture-private-body\"}}\n\n";
+        expected = "HTTP 200, content-type=text/event-stream, end=sse_error";
+    }
+    SECTION("A malformed SSE JSON event") {
+        body = "data:{fixture-private-body}\n\n";
+        expected = "HTTP 200, content-type=text/event-stream, end=invalid_sse";
+    }
+    SECTION("A sanitized context limit remains recoverable") {
+        status = 400;
+        type = "application/json";
+        body = R"({"error":{"message":"The maximum context length is 1024; fixture-private-body"}})";
+        expected = "API returned HTTP 400 — context_length_exceeded:";
+    }
+    MockServer server;
+    server.set_content_type(type);
+    server.set_response_body(body);
+    ModelGateway gateway(true);
+    server.start("", status);
+    server.wait_ready();
+    std::string error;
+    int code = 0;
+    gateway.execute("synthetic-key", server.base_url().c_str(), "synthetic-model", "",
+        VALID_MSG, "", "", "", nullptr, nullptr, nullptr,
+        [&](int result, const char* message, const char*, int, int) {
+            code = result;
+            error = message;
+        });
+    server.join();
+    REQUIRE(code == -1);
+    REQUIRE(error.find(expected) != std::string::npos);
+    REQUIRE(error.find("fixture-private-body") == std::string::npos);
+    REQUIRE(error.find("synthetic-key") == std::string::npos);
+}
+
 // ============================================================================
 // 4.1 — Request headers (x-api-key, anthropic-version, content-type)
 // ============================================================================
