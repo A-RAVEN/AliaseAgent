@@ -46,6 +46,60 @@ fn seed(db: &Connection) {
 }
 
 #[test]
+fn rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitions() {
+    // Fixtures do not load a native DLL. Only unconditional tools may appear.
+    let dir = Temp::new();
+    let core = super::super::fixture::core(&dir.0);
+    let settings = json!({"providers":{"p":{"api_key":"placeholder","provider_id":"p-id"}},
+        "agent_types":{"existing":{"provider":"p","model":"m","tools":["web_search"],"max_context_tokens":8000}}});
+    config::write(&core.config, &settings).unwrap();
+    let before = fs::read(&core.config).unwrap();
+    let listing = config::handle(&core, "template.list", &json!({})).unwrap();
+    let config_view = config::handle(&core, "config.get", &json!({})).unwrap();
+    let tools = strings(&listing["tools"], "tools").unwrap();
+    assert_eq!(listing["tools"], config_view["tools"]);
+    // An existing template must not lose its saved choices when unavailable.
+    assert_eq!(listing["templates"][0]["tools"], json!(["web_search"]));
+    let mut grouped = vec![];
+    for group in listing["toolGroups"].as_array().unwrap() {
+        assert!(!matches!(group["id"].as_str(), Some("browser" | "web")));
+        let entries = group["tools"].as_array().unwrap();
+        assert!(!entries.is_empty());
+        for item in entries {
+            grouped.push(item["name"].as_str().unwrap().to_owned());
+        }
+    }
+    grouped.sort();
+    assert_eq!(grouped, tools);
+    let suggested = strings(
+        &listing["executionTargets"][0]["recommendedTools"],
+        "recommendations",
+    )
+    .unwrap();
+    assert!(suggested.iter().all(|name| tools.contains(name)));
+    let defs = super::super::tools::definitions(&[
+        "web_search".into(),
+        "read_file".into(),
+        "browser_click".into(),
+    ]);
+    assert_eq!(defs.as_array().unwrap().len(), 1);
+    assert_eq!(defs[0]["name"], "read_file");
+    for unavailable in [
+        "web_search",
+        "web_fetch",
+        "browser_snapshot",
+        "mcp__s__tool",
+        "group_route",
+    ] {
+        let input = json!({"name":"draft","provider":"p","model":"m","tools":[unavailable]});
+        let error = config::handle(&core, "template.save", &input).unwrap_err();
+        assert_eq!(error.code, -32602);
+        assert!(error.message.contains(unavailable));
+    }
+    assert_eq!(fs::read(&core.config).unwrap(), before);
+}
+
+#[test]
 fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
     let root = Temp::new();
     let old = root.db();

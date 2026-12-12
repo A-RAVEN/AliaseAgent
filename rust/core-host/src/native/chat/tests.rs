@@ -515,3 +515,67 @@ async fn attachments_reject_outside_paths_and_do_not_reveal_another_members_priv
     turn.finish();
     forget(&sid);
 }
+
+#[tokio::test]
+async fn mixed_legacy_native_seq_uses_sqlite_rowid_across_sessions() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    db(&core)
+        .unwrap()
+        .execute_batch(
+            "
+        INSERT INTO sessions(id,created_at,updated_at) VALUES ('first',0,0),('second',0,0);
+        INSERT INTO messages(rowid,id,seq,session_id,role,content,created_at)
+            VALUES(670,'prior',670,'first','user','legacy',1);",
+        )
+        .unwrap();
+    let turn = Turn::begin(&core, "second", Value::Null).unwrap();
+    let accepted = ledger::accept(
+        &core,
+        "second",
+        Some("new title"),
+        &[],
+        false,
+        None,
+        ledger::Target::Single(&turn.run_id),
+    )
+    .unwrap();
+    assert_eq!(accepted, Some(671));
+    let group = tracked_group(&core);
+    let reply = ledger::assistant(
+        &turn,
+        &Reply {
+            text: "answer".into(),
+            ..Reply::default()
+        },
+        false,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(reply["seq"], 673);
+    turn.finish();
+    forget("second");
+    let db = db(&core).unwrap();
+    let title: String = db
+        .query_row("SELECT title FROM sessions WHERE id='second'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(title, "new title");
+    let receipt: i64 = db
+        .query_row(
+            "SELECT user_seq FROM send_receipts WHERE session_id=?1",
+            [group],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(receipt, 672);
+    let mismatched: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE seq IS NOT rowid",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(mismatched, 0);
+}

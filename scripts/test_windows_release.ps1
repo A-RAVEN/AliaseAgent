@@ -104,7 +104,8 @@ $requiredFiles = @(
     'scripts/browser_worker.py', 'scripts/fetch_worker.py', 'scripts/requirements.txt', 'tools/rg.exe'
 )
 if ($isNative) {
-    $requiredFiles += $rustWorker, 'vcruntime140.dll'
+    $requiredFiles += $rustWorker, 'vcruntime140.dll', 'AliasAgent.Desktop.dll',
+        'AliasAgent.Desktop.runtimeconfig.json', 'AliasAgent.Desktop.deps.json'
 } else {
     $requiredFiles += $manifest.runtime, $manifest.core, 'core/snapshots/dartdev_aot.dart.snapshot'
 }

@@ -3,6 +3,7 @@ use crate::gateway::{Gateway, GatewayEvent, GatewayRequest};
 use std::collections::HashSet;
 use std::path::Path;
 
+mod group_prompts;
 pub(super) mod projection;
 pub(super) use projection::{history, render_row, validate_attachment};
 
@@ -156,6 +157,10 @@ impl Config {
         if !names.iter().any(|n| n == "load_skill") {
             names.push("load_skill".into())
         }
+        // Resolve the effective subset before adding dynamic MCP and round tools.
+        if let Some(name) = names.iter().find(|name| !tools::available(name)) {
+            return Err(invalid(format!("模板引用的工具尚未注册：{name}")));
+        }
         let mut sections = vec![];
         if member.is_some() && snap["segments"].is_array() {
             for segment in snap["segments"].as_array().unwrap() {
@@ -175,7 +180,7 @@ impl Config {
                     .into(),
             );
         }
-        if let Some(id) = member {
+        if member.is_some() {
             if let Some(common) = common {
                 sections.push(common)
             }
@@ -187,22 +192,14 @@ impl Config {
             {
                 sections.push(segment["text"].as_str().unwrap_or("").into());
             }
-            let name = members
-                .iter()
-                .find(|m| m.id == id)
-                .map(|m| m.name.as_str())
-                .unwrap_or(id);
-            let roster = members
-                .iter()
-                .map(|m| m.name.as_str())
-                .collect::<Vec<_>>()
-                .join("、");
-            sections.push(format!("你是群聊成员「{name}」。本群成员名单：{roster}。\n其他成员的发言以「成员名 说：」开头。只代表自己发言，明确任务的分工、进度和证据。"));
         }
         if (member.is_some() || snap.is_null())
             && let Some(append) = overrides["systemPromptAppend"].as_str()
         {
             sections.push(append.into())
+        }
+        if let Some(id) = member {
+            group_prompts::member(&mut sections, &members, id)?;
         }
         if child {
             sections.push("你是一次性子 Agent。完成交付的任务，仅把最终结论回传给父 Agent。".into())
@@ -242,29 +239,14 @@ impl Config {
         let mut system = self.system.clone();
         let mut definitions = tools::definitions(&self.names);
         if turn.mode() != "ordinary" {
-            let owner = turn.mode() == "owner";
-            let name = if owner { "group_route" } else { "group_react" };
-            let mut schema = json!({"type":"object","properties":{"pass":{"type":"boolean"},"message":{"type":"string"},
-                "attachment_ids":{"type":"array","items":{"type":"string"}}},"required":["pass","message"]});
-            let mut instructions = "本轮可先调用普通工具。结束本轮时必须恰好调用一次 ".to_owned()
-                + name
-                + "。pass=true 表示沉默，pass=false 时 message 是唯一公开发言。普通正文不会公开。";
-            if owner {
-                schema["properties"]["members"] = json!({"type":"array","items":{"type":"string"}});
-                schema["required"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!("members"));
-                instructions.push_str("你是本群主持人。根据当前任务和最新进度用 members 按顺序安排下一波成员，填写成员显示名。无人需要接话时给空数组，不要安排自己。");
-            } else if turn.lease["forced"] == true {
-                instructions.push_str("本轮你被点名，请用 pass=false 交付实质回应。");
-            } else {
-                instructions.push_str("没有新的必要信息时请沉默。");
-            }
-            system.push_str("\n\n");
-            system.push_str(&instructions);
+            let control = group_prompts::round(
+                &mut system,
+                turn.mode() == "owner",
+                turn.lease["forced"] == true,
+                self.provider["kind"] == "codex",
+            );
             if let Some(items) = definitions.as_array_mut() {
-                items.push(json!({"name":name,"description":instructions,"input_schema":schema}))
+                items.push(control)
             }
         }
         (system, definitions)
@@ -960,6 +942,29 @@ pub(super) async fn execute(
 mod tests {
     use super::*;
     use crate::native::chat::tests::SingleDisplay;
+
+    #[tokio::test]
+    async fn unavailable_template_tool_is_rejected_unless_excluded_by_subset() {
+        let fixture = SingleDisplay::new().await;
+        let turn = &fixture.turn;
+        let mut cfg = store::load_config(&turn.core).unwrap();
+        cfg["agent_types"]["general"]["tools"] = json!(["read_file", "missing_tool_for_test"]);
+        std::fs::write(&turn.core.config, cfg.to_string()).unwrap();
+        *turn.core.config_guard.lock().unwrap() = None;
+        let err = Config::load(&turn.core, &turn.sid, None).err().unwrap();
+        assert!(err.message.contains("missing_tool_for_test"));
+        db(&turn.core)
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET overrides_json=?1 WHERE id=?2",
+                params![json!({"toolsSubset":["read_file"]}).to_string(), turn.sid],
+            )
+            .unwrap();
+        let resolved = Config::load(&turn.core, &turn.sid, None).unwrap();
+        assert_eq!(resolved.names, ["read_file", "load_skill"]);
+        turn.finish();
+        forget(&turn.sid);
+    }
 
     fn done() -> GatewayEvent {
         GatewayEvent::Done {

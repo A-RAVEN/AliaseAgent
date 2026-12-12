@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -23,15 +23,15 @@ const manifestFile = path.join(release, 'release-manifest.json');
 const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
 assert.equal(manifest.transport, 'rust');
 const hostExe = path.join(release, manifest.host);
-const vm = path.join(release, manifest.runtime);
-const kernel = path.join(release, manifest.core);
+const vm = path.join(release, manifest.nativeRust ? manifest.worker : manifest.runtime);
+const kernel = manifest.nativeRust ? vm : path.join(release, manifest.core);
 const cli = path.join(release, manifest.cli);
 const web = path.join(release, manifest.webRoot);
 for (const file of [hostExe, vm, kernel, cli, codex, path.join(web, 'index.html')]) fs.accessSync(file);
 const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const binaries = { manifestSha256: hash(manifestFile), hostSha256: hash(hostExe),
   workerSha256: hash(kernel), codexSha256: hash(codex), cliSha256: hash(cli) };
-for (const name of [manifest.host, manifest.runtime, manifest.core, manifest.cli]) {
+for (const name of [manifest.host, ...(manifest.nativeRust ? [manifest.worker] : [manifest.runtime,manifest.core]), manifest.cli]) {
   assert.equal(hash(path.join(release, name)),
     manifest.files.find(file => file.path === name)?.sha256.toLowerCase());
 }
@@ -253,6 +253,17 @@ wire_api = "responses"
 supports_websockets = false
 `);
 
+function captureBeforeKill(pid, kind) {
+  if (!pid) return;
+  const prefix = path.join(diagnostics, kind + '-' + pid + '-' + Date.now());
+  const command = '$a=[Reflection.Assembly]::LoadFrom($env:QA_DLL); $w=[Activator]::CreateInstance($a.GetType("AliasAgent.Desktop.MiniDumpWriter",$true),[object[]]@(,$null)); $w.Write([int]$env:QA_PID,$env:QA_DUMP,0x1000) | ConvertTo-Json | Set-Content -LiteralPath ($env:QA_DUMP+".json")';
+  try {
+    execFileSync('pwsh.exe', ['-NoProfile','-Command',command], {windowsHide:true,env:{
+      ...process.env, QA_DLL:path.join(release,'AliasAgent.Desktop.dll'), QA_PID:String(pid), QA_DUMP:prefix+'.dmp'}});
+  } catch(error) {
+    fs.writeFileSync(prefix+'.error.json',JSON.stringify({pid,kind,code:error.status??error.code}));
+  }
+}
 async function productCli(port, method, params) {
   return await new Promise((resolve, reject) => {
     const name = `cli-${++cliNo}-${method}`;
@@ -264,7 +275,7 @@ async function productCli(port, method, params) {
     child.stdout.on('data', chunk => chunks.push(chunk));
     child.stdin.on('error', () => {});
     child.stdin.end(params === undefined ? undefined : JSON.stringify(params));
-    const timer = setTimeout(() => child.kill(), method === 'agent.send' ? 60000 : 12000);
+    const timer = setTimeout(() => { captureBeforeKill(child.pid, 'cli'); child.kill(); }, method === 'agent.send' ? 60000 : 12000);
     child.once('error', () => reject(new Error('Could not start product CLI ' + method)));
     child.once('close', (code, signal) => {
       clearTimeout(timer);
@@ -310,6 +321,7 @@ const alive = async process => (await power(ownedProcessFilter(process))) === 'T
 async function cleanChildren(children) {
   for (const process of children.values()) {
     if (!await alive(process)) continue;
+    captureBeforeKill(process.ProcessId, 'owned-child');
     // The exact captured identity is verified while a handle to the PID is open.
     const condition = ownedProcessFilter(process);
     await power(`$p = Get-Process -Id ${process.ProcessId} -ErrorAction SilentlyContinue
@@ -328,7 +340,7 @@ async function start() {
   // Packaged daily hosts require a nonzero explicit port; bind ownership is verified below.
   const port = await availableLoopbackPort();
   const name = 'host-' + ++launchNo;
-  const child = spawn(hostExe, ['--worker', vm, '--worker-arg=--no-dds', '--worker-arg=' + kernel,
+  const child = spawn(hostExe, ['--worker', vm, ...(manifest.nativeRust ? ['--worker-arg=--native-worker'] : ['--worker-arg=--no-dds', '--worker-arg=' + kernel]),
     '--profile', 'daily', '--port', String(port), '--config', config, '--lock', path.join(data, 'core.lock'),
     '--web-root', web], {
     env: { ...baseEnv, ALIASAGENT_PROFILE: 'daily', ALIASAGENT_DATA_ROOT: data,
@@ -364,12 +376,12 @@ async function start() {
     while (!observedPort && !exited() && !logDetails.spawnError && Date.now() < startDeadline) await delay(150);
     assert(observedPort === port && !exited(), `Isolated released host not ready (${name})`);
     const worker = await ownedChild(child.pid, vm);
-    assert(worker, 'Candidate did not launch its packaged Dart worker');
+    assert(worker, 'Candidate did not launch its packaged business worker');
     children.set(worker.ProcessId, worker);
     const identity = await productCli(port, 'core.ping');
     assert.equal(identity.profile, 'daily');
     assert.equal(identity.launchId, launchId);
-    assert.equal(worker.ProcessId, identity.pid, 'CLI reached a different Dart worker');
+    assert.equal(worker.ProcessId, identity.pid, 'CLI reached a different business worker');
     logDetails.workerPid = worker.ProcessId;
     logDetails.ready = true;
     writeDetails();
@@ -378,7 +390,7 @@ async function start() {
       const worker = await ownedChild(child.pid, vm).catch(() => null);
       if (worker) children.set(worker.ProcessId, worker);
     }
-    if (child.pid && !exited()) child.kill();
+    if (child.pid && !exited()) { captureBeforeKill(child.pid, 'startup'); child.kill(); }
     const deadline = Date.now() + 5000;
     while (child.pid && !exited() && Date.now() < deadline) await delay(100);
     logDetails.hostReleased = !child.pid || exited();
@@ -402,7 +414,7 @@ async function start() {
       assert.equal(child.exitCode, 0, 'Rust host did not exit cleanly');
     } finally {
       if (child.pid && !exited()) {
-        child.kill();
+        captureBeforeKill(child.pid, 'shutdown'); child.kill();
         const deadline = Date.now() + 5000;
         while (!exited() && Date.now() < deadline) await delay(100);
       }
@@ -456,7 +468,7 @@ async function sendTurn(instance, sessionId, roundNumber) {
   try {
     await Promise.race([
       received.promise,
-      sending.then(() => { throw serverFailure ?? new Error('Turn ended before actual Codex requested the file'); }),
+      sending.then(result => { fs.writeFileSync(path.join(diagnostics,'early-result-'+roundNumber+'.json'),JSON.stringify({status:result.status,error:redact(String(result.error))})); throw serverFailure ?? new Error('Turn ended before actual Codex requested the file'); }),
       delay(40000, undefined, { ref: false }).then(() => { throw new Error('No loopback Responses request was received'); }),
     ]);
     codexPid = await instance.codexPid();

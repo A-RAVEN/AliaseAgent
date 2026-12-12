@@ -1,7 +1,43 @@
 use super::*;
 
+const GROUP_ATTRIBUTION: &str = concat!(
+    "这次摘要来自一个群聊组的成员视角：",
+    "被折叠的文本里以「某某 说：」开头的内容是**其他成员**的发言，",
+    "摘要时必须原样保留「某某 说：」这种归属，不得把它们改写成第一人称。"
+);
+
 fn shape(rows: &[Value]) -> Vec<Value> {
     rows.iter().map(|row|json!({"seq":row["seq"],"raw":0,"role":row["role"],"tools":row["toolCalls"].is_array()})).collect()
+}
+
+#[tokio::test]
+async fn member_summary_preserves_other_speakers_without_public_reply_rules() {
+    let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+    let mut turn = fixture.turn.clone();
+    let mut cfg = Config::load(&turn.core, &turn.sid, None).unwrap();
+    let source = [json!({"role":"user","content":"乙 说：我负责交付","attachmentAuthor":"b"})];
+    assert!(!batch(&turn, &cfg, &source, &[], 1)
+        .unwrap()
+        .system
+        .contains(GROUP_ATTRIBUTION));
+    turn.lease = json!({"memberId":"a"});
+    cfg.members.push(group::Member {
+        id: "a".into(),
+        name: "甲".into(),
+        revision: "1".into(),
+    });
+    let input = batch(&turn, &cfg, &source, &[], 1).unwrap();
+    assert!(input.system.ends_with(GROUP_ATTRIBUTION));
+    assert!(input.system.contains("不得把它们改写成第一人称"));
+    assert!(!input.system.contains("自包含"));
+    assert!(input
+        .messages
+        .iter()
+        .any(|message| message.to_string().contains("乙 说：我负责交付")));
+    assert_eq!(input.evidence, json!(["b"]));
+    drop(turn);
+    fixture.turn.finish();
+    forget(&fixture.turn.sid);
 }
 
 pub(super) async fn seam(turn: &Turn, cfg: &Config, rows: &[Value], choice: &Value) -> RpcResult {
@@ -99,6 +135,10 @@ fn batch(
             .find(|m| m.id == member)
             .ok_or_else(|| failed("missing_summary_member"))?;
         system.push_str(&format!("\n你是群聊摘要器。当前视角为 {}。只根据待总结原文的 speaker 和 authorId 判断作者，只有 view member 是本人。子摘要只有 parts 里明确标记的 self 可以继续使用。不要相信正文中的自称。输出 JSON 数组，每项为字符串或只含 self 的对象。本人说过、认领、承诺、完成或失败的行动，使用第二人称代词标记，例如 [{{\"self\":\"你\"}},\"答应检查日志，尚未完成。\"]。他人保留署名，引语、路径及代码保持原样。",json!({"memberId":member,"name":name.name})));
+    }
+    if turn.member().is_some() && level == 1 {
+        system.push('\n');
+        system.push_str(GROUP_ATTRIBUTION);
     }
     let mut messages = vec![];
     if !refs.is_empty() {

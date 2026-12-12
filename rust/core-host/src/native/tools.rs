@@ -1,13 +1,12 @@
 use super::*;
 use std::sync::OnceLock;
+mod catalog;
 pub(super) mod contexts;
 mod picture;
-static DEFINITIONS: OnceLock<Value> = OnceLock::new();
+pub(super) use catalog::{available, names, ready, start};
 
 pub fn definitions(names: &[String]) -> Value {
-    let catalog = DEFINITIONS.get_or_init(|| {
-        serde_json::from_str(include_str!("tool_definitions.json")).expect("checked tool catalog")
-    });
+    let catalog = catalog::current();
     let mut seen = HashSet::new();
     Value::Array(
         names
@@ -25,7 +24,9 @@ fn failure(message: impl Into<String>) -> Value {
 fn settings(core: &Core) -> Value {
     fs::read(&core.config)
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|b| {
+            serde_json::from_slice(b.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&b)).ok()
+        })
         .unwrap_or_default()
 }
 type Gate = Arc<Mutex<()>>;
@@ -55,6 +56,9 @@ pub async fn execute_scoped(
 ) -> RpcResult {
     if !input.is_object() {
         return Ok(failure("Expected named tool arguments"));
+    }
+    if !name.starts_with("mcp__") && !available(name) {
+        return Ok(failure(format!("Unknown tool: {name}")));
     }
     let cfg = settings(core);
     let mut request = input.clone();
@@ -114,7 +118,7 @@ pub async fn execute_scoped(
         request["preview_chars"] = json!(cfg["spill"]["preview_chars"].as_u64().unwrap_or(1000));
     }
     let lease = contexts::enter(core, session, member, false)?;
-    invoke(core, workspace, lease, name, request, cfg).await
+    invoke(core, workspace, lease, name, request).await
 }
 
 async fn prompt(
@@ -135,7 +139,6 @@ async fn invoke(
     lease: contexts::Lease,
     name: &str,
     request: Value,
-    cfg: Value,
 ) -> RpcResult {
     let library = core
         .program
@@ -155,7 +158,6 @@ async fn invoke(
             &lease.handle,
             &name,
             &request,
-            &cfg,
             Some(&lease),
         )
     })
@@ -170,7 +172,6 @@ fn native_dispose(library: &Path, handle: &str) -> RpcResult {
         handle,
         "dispose_context",
         &Value::Null,
-        &Value::Null,
         None,
     )
 }
@@ -182,18 +183,17 @@ fn native_call(
     handle: &str,
     name: &str,
     input: &Value,
-    cfg: &Value,
     lease: Option<&contexts::Lease>,
 ) -> RpcResult {
     use std::ffi::{CStr, CString, c_char};
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::LibraryLoader::*;
+    type Zero = unsafe extern "C" fn() -> *const c_char;
     type One = unsafe extern "C" fn(*const c_char) -> *const c_char;
     type Two = unsafe extern "C" fn(*const c_char, *const c_char) -> *const c_char;
     // Load once per business process. Context and browser state must survive
     // individual calls; function pointers never outlive this module.
     static DLL: OnceLock<Result<usize, i32>> = OnceLock::new();
-    static SEARCH: OnceLock<()> = OnceLock::new();
     let loaded = *DLL.get_or_init(|| {
         let filename: Vec<u16> = library.as_os_str().encode_wide().chain(Some(0)).collect();
         unsafe {
@@ -224,7 +224,7 @@ fn native_call(
         unsafe { GetProcAddress(module as _, key.as_ptr().cast()) }
             .ok_or_else(|| RpcError::internal(format!("Missing sidecar export: {s}")))
     };
-    // sidecar_api.h defines two UTF-8 signatures. Result pointers refer to
+    // sidecar_api.h defines UTF-8 signatures. Result pointers refer to
     // operation-local scratch space and are parsed before the next native call.
     let read = |ptr: *const c_char| -> RpcResult {
         if ptr.is_null() {
@@ -234,6 +234,16 @@ fn native_call(
             unsafe { CStr::from_ptr(ptr) }.to_bytes(),
         )?)
     };
+    // Machine-wide discovery must not create contexts or touch a workspace.
+    if matches!(name, "browser_available" | "get_search_providers") {
+        let probe: Zero = unsafe { std::mem::transmute(symbol(name)?) };
+        return read(unsafe { probe() });
+    }
+    if name == "ensure_search_infra" {
+        let init: One = unsafe { std::mem::transmute(symbol(name)?) };
+        let data = string(&input.to_string())?;
+        return read(unsafe { init(data.as_ptr()) });
+    }
     let ctx = string(handle)?;
     if name == "dispose_context" {
         let dispose: One = unsafe { std::mem::transmute(symbol("dispose_context")?) };
@@ -272,21 +282,6 @@ fn native_call(
             return Ok(failure(error));
         }
     }
-    if matches!(name, "web_fetch" | "web_search") {
-        let init: One = unsafe { std::mem::transmute(symbol("ensure_search_infra")?) };
-        let mut search = cfg["search"].clone();
-        if !search.is_object() {
-            search = json!({});
-        }
-        if let Some(provider) = cfg["agent_types"]["general"]["provider"].as_str() {
-            let p = &cfg["providers"][provider];
-            search["session_model"] = json!({"base_url":p["base_url"],"api_key":p["api_key"]});
-        }
-        let data = string(&search.to_string())?;
-        SEARCH.get_or_init(|| unsafe {
-            init(data.as_ptr());
-        });
-    }
     let operation: Two = unsafe { std::mem::transmute(symbol(name)?) };
     let request = if name == "list_dir" {
         string(input["path"].as_str().unwrap_or(""))?
@@ -301,7 +296,6 @@ fn native_call(
     _: &Path,
     _: &str,
     _: &str,
-    _: &Value,
     _: &Value,
     _: Option<&contexts::Lease>,
 ) -> RpcResult {
@@ -341,15 +335,7 @@ pub async fn status(core: &Core, method: &str, p: &Value) -> RpcResult {
     };
     let request = json!({"quality":number("quality","quality",100,60),
         "maxWidth":number("maxWidth","max_width",u64::MAX,1280)});
-    let result = invoke(
-        core,
-        Path::new(""),
-        lease,
-        "browser_screenshot",
-        request,
-        cfg,
-    )
-    .await?;
+    let result = invoke(core, Path::new(""), lease, "browser_screenshot", request).await?;
     if result["ok"] != true || result["image"].as_str().is_none_or(str::is_empty) {
         return Err(RpcError::internal(format!(
             "browser.screenshot {handle} 失败：{} {}",

@@ -73,12 +73,18 @@ pub(super) fn evidence(
     }
     Ok(())
 }
-fn next_seq(conn: &Connection, sid: &str) -> Result<i64, RpcError> {
-    Ok(conn.query_row(
-        "SELECT coalesce(max(seq),0)+1 FROM messages WHERE session_id=?1",
-        [sid],
-        |r| r.get(0),
-    )?)
+// Match MessageRepository.insert on either side of an upgrade/rollback.
+// SQLite assigns a database-wide rowid. Never renumber existing history.
+fn assign_inserted_seq(conn: &Connection) -> Result<i64, RpcError> {
+    let seq = conn.last_insert_rowid();
+    if conn.execute(
+        "UPDATE messages SET seq=rowid WHERE rowid=?1 AND seq IS NULL",
+        [seq],
+    )? != 1
+    {
+        return Err(RpcError::internal("无法为新增消息分配序号"));
+    }
+    Ok(seq)
 }
 pub(super) enum Target<'a> {
     Single(&'a str),
@@ -113,14 +119,22 @@ pub(super) fn accept(
             Target::Single(id) => id.to_owned(),
             Target::Group => new_id(),
         };
-        let n = next_seq(&tx, sid)?;
         let now = now_ms();
         let links: Vec<_> = paths.iter().map(|p| json!({"path":p})).collect();
-        tx.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at,attachments,display_parts)
-            VALUES(?1,?2,?3,'user',?4,?5,?6,?7)",params![id,n,sid,text,now,
-                (!links.is_empty()).then(||json!(links).to_string()),
-                (!paths.is_empty()).then(||json!({"imagesSupportedAtSend":images}).to_string())])?;
-        if n == 1 && !text.trim().is_empty() {
+        tx.execute(
+            "INSERT INTO messages(id,session_id,role,content,created_at,attachments,display_parts)
+            VALUES(?1,?2,'user',?3,?4,?5,?6)",
+            params![
+                id,
+                sid,
+                text,
+                now,
+                (!links.is_empty()).then(|| json!(links).to_string()),
+                (!paths.is_empty()).then(|| json!({"imagesSupportedAtSend":images}).to_string())
+            ],
+        )?;
+        let n = assign_inserted_seq(&tx)?;
+        if !text.trim().is_empty() {
             let short: String = text
                 .trim()
                 .lines()
@@ -129,7 +143,8 @@ pub(super) fn accept(
                 .chars()
                 .take(40)
                 .collect();
-            if tx.execute("UPDATE sessions SET title=?2 WHERE id=?1 AND title IN ('New Chat','新对话','新会话')",params![sid,short])?==1 {title=Some(short)}
+            if tx.execute("UPDATE sessions SET title=?2 WHERE id=?1 AND title IN ('New Chat','新对话','新会话')
+                AND NOT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND seq<>?3)",params![sid,short,n])?==1 {title=Some(short)}
         }
         tx.execute(
             "UPDATE sessions SET updated_at=?2 WHERE id=?1",
@@ -180,7 +195,6 @@ pub(super) fn assistant(turn: &Turn, reply: &Reply, private: bool, calls: &[Valu
     };
     let id = new_id();
     let sid = &turn.sid;
-    let n = next_seq(&tx, sid)?;
     let now = now_ms();
     let member = turn.member();
     let visibility = if private {
@@ -200,11 +214,12 @@ pub(super) fn assistant(turn: &Turn, reply: &Reply, private: bool, calls: &[Valu
     } else {
         Value::Null
     };
-    tx.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at,author,visibility,tool_calls,thinking_json,token_count,output_token_count,attachments,display_parts)
-        VALUES(?1,?2,?3,'assistant',?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
-        params![id,n,sid,reply.text,now,member,visibility,tools.as_ref().map(Value::to_string),
+    tx.execute("INSERT INTO messages(id,session_id,role,content,created_at,author,visibility,tool_calls,thinking_json,token_count,output_token_count,attachments,display_parts)
+        VALUES(?1,?2,'assistant',?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![id,sid,reply.text,now,member,visibility,tools.as_ref().map(Value::to_string),
             (!thinking.is_null()).then(||thinking.to_string()),reply.input,reply.output,(!links.is_empty()).then(||json!(links).to_string()),
             parts.as_ref().map(Value::to_string)])?;
+    let n = assign_inserted_seq(&tx)?;
     tx.execute(
         "UPDATE sessions SET updated_at=?2 WHERE id=?1",
         params![sid, now],

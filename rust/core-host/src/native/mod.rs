@@ -503,6 +503,7 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
     heartbeat(&core);
     core.emit(json!({"kind":"ready","execution":{"version":1,"generation":core.generation,"profile":core.profile}})).map_err(io::Error::other)?;
     eprintln!("[rust-worker] database ready, native dispatcher started");
+    tools::start(&core);
     mcp::start(&core);
     mobile::restore(&core);
     let serving = loop {

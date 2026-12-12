@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::LazyLock;
+use crate::native::tools as runtime_tools;
 
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const DEFAULTS: [&str; 11] = [
@@ -17,20 +17,14 @@ const DEFAULTS: [&str; 11] = [
 ];
 pub(super) const LOCAL: &str = "@local/codex";
 
-static CATALOG: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../tool_definitions.json"))
-        .expect("invalid bundled tool definitions")
-});
 pub(super) fn tools() -> Vec<String> {
-    let mut list: Vec<_> = CATALOG.as_object().unwrap().keys().cloned().collect();
-    list.sort();
-    list
+    runtime_tools::names()
 }
 
 fn checked_tools(value: &Value) -> Result<Vec<String>, RpcError> {
     let tools = strings(value, "tools")?;
     for t in &tools {
-        if CATALOG.get(t).is_none() {
+        if !runtime_tools::available(t) {
             return Err(invalid(format!("未知工具：{t}")));
         }
     }
@@ -199,6 +193,7 @@ fn listed(name: &str, t: &Value) -> Value {
 fn execution_target(name: &str, kind: &str, models: &Value) -> Value {
     let tools = DEFAULTS
         .into_iter()
+        .filter(|tool| runtime_tools::available(tool))
         .filter(|tool| {
             kind == "gateway"
                 || !matches!(
@@ -218,6 +213,14 @@ fn execution_target(name: &str, kind: &str, models: &Value) -> Value {
 
 pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
     let mut out: Value = serde_json::from_str(include_str!("template_fields.json"))?;
+    let names = tools();
+    if let Some(groups) = out["toolGroups"].as_array_mut() {
+        groups.retain_mut(|group| {
+            let entries = group["tools"].as_array_mut().expect("invalid tool group");
+            entries.retain(|entry| names.iter().any(|name| entry["name"] == name.as_str()));
+            !entries.is_empty()
+        });
+    }
     let types = cfg["agent_types"].as_object().unwrap();
     let providers = cfg["providers"].as_object().unwrap();
     let mut targets = vec![];
@@ -245,7 +248,7 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
     out["executionTargets"] = json!(targets);
     out["templates"] = json!(types.iter().map(|(n, t)| listed(n, t)).collect::<Vec<_>>());
     out["providers"] = json!(providers.keys().collect::<Vec<_>>());
-    out["tools"] = json!(tools());
+    out["tools"] = json!(names);
     out["defaultTools"] = json!(DEFAULTS);
     out["thinkingEfforts"] = json!(EFFORTS);
     out["allowedModalities"] = json!(["text", "image"]);

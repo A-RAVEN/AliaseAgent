@@ -222,6 +222,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
 }
 
 async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
+    tools::ready(method, p).await;
     let resolved = device
         .map(|hash| {
             core.mobile
