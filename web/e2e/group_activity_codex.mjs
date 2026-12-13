@@ -8,6 +8,12 @@ if (process.argv.includes('--version')) {
   console.log('codex-cli 0.173.0');
   process.exit(0);
 }
+if (process.argv.includes('generate-json-schema')) {
+  const v2 = path.join(process.argv[process.argv.indexOf('--out') + 1], 'v2');
+  fs.mkdirSync(v2);
+  fs.writeFileSync(path.join(v2, 'TurnStartParams.json'), JSON.stringify({ properties: { environments: { type: 'array' } } }));
+  process.exit(0);
+}
 const root = process.argv[2];
 const threadId = 'group-activity-codex-thread';
 let turns = 0;
@@ -66,7 +72,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   else if (method === 'mcpServerStatus/list') {
     const { tools } = await mcp('tools/list');
     reply({ data: [{ name: 'aliasagent', authStatus: 'unsupported', tools: Object.fromEntries(tools.map(t => [t.name, t])), resources: [], resourceTemplates: [] }], nextCursor: null });
-  } else if (method === 'thread/start' || method === 'thread/resume') reply({ thread: { id: threadId, turns: [] } });
+  } else if (method === 'thread/start' || method === 'thread/resume') {
+    if (params.sandbox !== 'read-only') throw new Error('Expected restricted group sandbox');
+    reply({ thread: { id: threadId, turns: [] }, sandbox: { type: 'readOnly', networkAccess: false } });
+  }
   else if (method === 'turn/start') {
     if (JSON.stringify(params.input).includes('gateway-private-')) throw new Error('Gateway private detail was delivered to Codex');
     const turn = { id: 'activity-' + (++turns), status: 'inProgress', items: [] };

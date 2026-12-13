@@ -1,0 +1,14 @@
+{
+ "seconds": 147,
+ "status": "failed",
+ "stop": "member_failed",
+ "inputs": 50,
+ "events": {},
+ "steps": 1,
+ "actors": {
+  "甲": 0,
+  "乙": 0,
+  "丙": 54
+ },
+ "messages": []
+}

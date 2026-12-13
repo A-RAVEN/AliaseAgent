@@ -1,0 +1,10 @@
+{
+ "original": true,
+ "normal": {
+  "passed": true,
+  "exit": 0,
+  "stdout": "{\"code\": \"OK\", \"event\": \"126c557bbdfda6d1\", \"batch\": \"bef45fb683acfe28\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\"}\n",
+  "stderr": ""
+ },
+ "passed": true
+}

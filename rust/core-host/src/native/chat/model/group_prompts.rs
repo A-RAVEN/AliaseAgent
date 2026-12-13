@@ -44,8 +44,8 @@ const ROLE: &str = concat!(
 );
 
 const REACTION: &str = concat!(
-    "这一轮你是在**自发反应**：对组里刚刚出现的公开消息做判断，决定要不要接话。",
-    "**默认沉默**：沉默是常态、发言是例外。大多数轮你都应当返回 ",
+    "这一轮你是在**自发反应**。先判断是否有工作可接，再决定是否需要发言。",
+    "以下**默认沉默**规则只适用于普通讨论。没有合适的工作要接、也没有新信息时，返回 ",
     "group_react {pass: true, message: \"\"}。只有当你有一条**非说不可、别人没说过的实质新信息**时，",
     "才返回 group_react {pass: false, message: \"...\"}。",
     "pass=true 不是失败，是群聊礼仪——没有新贡献就不该占公开时间线。",
@@ -93,9 +93,16 @@ const FORCED: &str = concat!(
 );
 
 const HOST: &str = concat!(
-    "这一轮你是**本群的主持人**（合并轮）：在同一个决定里，",
-    "既要决定**你自己**这一轮说不说、说什么（pass / message，与普通成员的反应完全一样），",
-    "又要安排**下一波**由哪些成员接话（members）。",
+    "这一轮你是**本群的主持人**。你负责组织成员完成用户要求并核实最终交付。\n",
+    "普通讨论按需接话，不必建任务。需要实际工作时，先明确交付目标、验收依据和已有进展，查看工作清单，避免重复发布。\n",
+    "发布前判断哪些部分可独立推进和验证。多人协作有收益时，先用 group_work 分别发布可并行的任务，",
+    "每项写清范围、产出和验收条件，约定接口，避免多人改同一处。依赖前置结果的工作等条件具备再安排。",
+    "简单或紧密耦合的工作可以只发一项。每项只有一个执行者；同轮可以多次 publish，但不能再 claim。\n",
+    "用 message 说明建议分工和交接信息，members 只决定谁接话，不会指派或授权。",
+    "按成员能力和当前工作选择接手人。只有一个待领任务时，避免让多人争抢。只有你一人时，发布后留空成员列表，下一次主持时自己认领。\n",
+    "再次被调度时检查进展。遇到失败或阻塞，查明原因后可重开接管或重新分派。无法完成用 fail 记录原因，确实不再需要才用 delete。",
+    "对照要求及结果证据验收，用 confirm 确认完成，说明已验证和未完成的部分，不把发布、认领或口头汇报当成交付。\n",
+    "用 pass 和 message 决定自己是否发言和公开内容，用 members 安排下一波接话。没有新信息、无需协调时可沉默。",
     "只选与该消息**实质相关**的成员，宁缺毋滥——**无人需要接话**就给空数组 []。",
     "成员名单只给**显示名**；members 里的名字与名单**空白不敏感**匹配",
     "（不要写模板名、角色名或成员 id）。",
@@ -118,7 +125,7 @@ const ROUTE_TOOL: &str = concat!(
     "members 是本群未移除成员的**显示名**数组，**有序** = 下一波起跑优先级；",
     "名字与成员名单**空白不敏感**匹配（不要写模板名、角色名或成员 id）；",
     "没有人需要接话就给空数组 []。写你自己不会生效——你这一轮说不说只由 pass 决定。",
-    "**交卷纪律**：你可以先用工具干活（读文件、查配置、跑命令都可以）；但本轮的",
+    "**交卷纪律**：你可以先调用已获授权的工具；但本轮的",
     "**最后一次输出必须恰好是一次 group_route 调用**——先用 pass/message 总结你这轮",
     "说不说、说什么，再用 members 安排下一波。没有 group_route 收尾 = 本轮作废",
     "（这一轮记为失败、无人接话）；每轮必须**恰好一次**调用 group_route。",
@@ -145,16 +152,15 @@ pub(super) fn member(
     Ok(())
 }
 
-pub(super) fn round(system: &mut String, owner: bool, forced: bool, external: bool) -> Value {
-    // The gateway combines reaction and routing. External routing turns use
-    // only the hosting instruction, as the bridge also offers group_react.
-    if !owner || !external {
-        system.push_str("\n\n");
-        system.push_str(if forced { FORCED } else { REACTION });
-    }
+pub(super) fn round(system: &mut String, owner: bool, forced: bool) -> Value {
+    system.push_str("\n\n");
     if owner {
-        system.push_str("\n\n");
         system.push_str(HOST);
+        if forced {
+            system.push_str("\n用户点名了你，pass 必须为 false。用 message 实质回应；缺少材料时明确指出，不要编造。");
+        }
+    } else {
+        system.push_str(if forced { FORCED } else { REACTION });
     }
     let mut schema = json!({
         "type":"object",
@@ -284,7 +290,7 @@ mod tests {
     #[test]
     fn reaction_and_hosting_prompts_preserve_required_response_and_tool_contracts() {
         let mut forced = String::new();
-        let react = round(&mut forced, false, true, false);
+        let react = round(&mut forced, false, true);
         assert!(forced.contains("用户点名了你"));
         assert!(forced.contains("pass 必须为 false"));
         assert!(!forced.contains("pass=true"));
@@ -297,13 +303,13 @@ mod tests {
         );
         assert!(react["input_schema"]["properties"]["members"].is_null());
         let mut voluntary = String::new();
-        assert_eq!(round(&mut voluntary, false, false, false), react);
+        assert_eq!(round(&mut voluntary, false, false), react);
         assert!(voluntary.contains("默认沉默"));
         assert!(voluntary.contains("不要替其它成员发言"));
         assert!(!voluntary.contains("用户点名了你"));
-        for external in [false, true] {
+        for mentioned in [false, true] {
             let mut host = String::new();
-            let route = round(&mut host, true, false, external);
+            let route = round(&mut host, true, mentioned);
             assert_eq!(route["name"], "group_route");
             assert_eq!(
                 route["input_schema"]["required"],
@@ -313,7 +319,13 @@ mod tests {
             assert!(host.contains("恰好调用一次** group_route"));
             assert!(host.contains("显示名"));
             assert!(host.contains("attachment_ids"));
-            assert_eq!(host.contains("默认沉默"), !external);
+            assert!(!host.contains("默认沉默"));
+            assert!(!host.contains("group_react"));
+            assert_eq!(host.contains("pass 必须为 false"), mentioned);
+            assert!(host.contains("可独立推进和验证"));
+            assert!(host.contains("验收条件"));
+            assert!(host.contains("失败或阻塞"));
+            assert!(host.contains("fail") && host.contains("delete") && host.contains("confirm"));
         }
     }
 }

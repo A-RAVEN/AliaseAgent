@@ -1,0 +1,313 @@
+{
+  "frontS": {
+    "status": [
+      [
+        "completed",
+        "round_cap"
+      ]
+    ],
+    "seconds": 2.203,
+    "tokens": 60,
+    "requests": 3,
+    "replies": [
+      [
+        "甲",
+        2
+      ],
+      [
+        "乙",
+        3
+      ],
+      [
+        "丙",
+        4
+      ]
+    ],
+    "skipped": [],
+    "claims": [],
+    "front_serial": true
+  },
+  "frontT": {
+    "status": [
+      [
+        "completed",
+        "round_cap"
+      ]
+    ],
+    "seconds": 3.687,
+    "tokens": 180,
+    "requests": 9,
+    "replies": [
+      [
+        "甲",
+        6
+      ],
+      [
+        "乙",
+        8
+      ],
+      [
+        "丙",
+        10
+      ],
+      [
+        "甲",
+        12
+      ],
+      [
+        "乙",
+        13
+      ],
+      [
+        "丙",
+        14
+      ]
+    ],
+    "skipped": [],
+    "claims": [
+      [
+        "甲",
+        6
+      ],
+      [
+        "乙",
+        8
+      ],
+      [
+        "丙",
+        10
+      ]
+    ],
+    "front_serial": true
+  },
+  "sampleT": {
+    "status": [
+      [
+        "completed",
+        "round_cap"
+      ],
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 70.032,
+    "tokens": 8972,
+    "requests": 7,
+    "replies": [
+      [
+        "甲",
+        18
+      ],
+      [
+        "乙",
+        21
+      ],
+      [
+        "丙",
+        23
+      ]
+    ],
+    "skipped": [
+      "甲",
+      "乙",
+      "丙"
+    ],
+    "claims": [],
+    "front_serial": true,
+    "overlap_seconds": 0.0,
+    "one_each": true,
+    "delivered": [
+      "A",
+      "B",
+      "C"
+    ]
+  },
+  "shopS": {
+    "status": [
+      [
+        "completed",
+        "round_cap"
+      ]
+    ],
+    "seconds": 30.938,
+    "tokens": 23246,
+    "requests": 21,
+    "replies": [
+      [
+        "甲",
+        28
+      ],
+      [
+        "乙",
+        32
+      ],
+      [
+        "丙",
+        35
+      ],
+      [
+        "甲",
+        36
+      ],
+      [
+        "乙",
+        37
+      ],
+      [
+        "丙",
+        38
+      ],
+      [
+        "甲",
+        39
+      ]
+    ],
+    "skipped": [],
+    "claims": [],
+    "front_serial": true,
+    "checks": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "writes": [
+      [
+        1797136910826084,
+        "甲",
+        "write_file",
+        "discount.json",
+        true
+      ],
+      [
+        1797136910844539,
+        "甲",
+        "write_file",
+        "points.json",
+        true
+      ],
+      [
+        1797136910865407,
+        "甲",
+        "write_file",
+        "shipping.json",
+        true
+      ]
+    ],
+    "routes": 0
+  },
+  "shopT": {
+    "status": [
+      [
+        "completed",
+        "round_cap"
+      ]
+    ],
+    "seconds": 55.938,
+    "tokens": 47800,
+    "requests": 27,
+    "replies": [
+      [
+        "甲",
+        43
+      ],
+      [
+        "乙",
+        49
+      ],
+      [
+        "甲",
+        52
+      ],
+      [
+        "甲",
+        53
+      ],
+      [
+        "乙",
+        56
+      ],
+      [
+        "丙",
+        57
+      ],
+      [
+        "乙",
+        58
+      ],
+      [
+        "丙",
+        59
+      ],
+      [
+        "甲",
+        60
+      ],
+      [
+        "丙",
+        63
+      ],
+      [
+        "乙",
+        65
+      ]
+    ],
+    "skipped": [],
+    "claims": [
+      [
+        "甲",
+        43
+      ]
+    ],
+    "front_serial": true,
+    "checks": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "writes": [
+      [
+        1797136943823726,
+        "甲",
+        "write_file",
+        "discount.json",
+        true
+      ],
+      [
+        1797136943854755,
+        "甲",
+        "write_file",
+        "shipping.json",
+        true
+      ],
+      [
+        1797136943894631,
+        "甲",
+        "write_file",
+        "points.json",
+        true
+      ],
+      [
+        1797136945774119,
+        "甲",
+        "write_file",
+        "FIXES.md",
+        true
+      ],
+      [
+        1797136960448382,
+        "乙",
+        "write_file",
+        "verify_configs.py",
+        true
+      ]
+    ],
+    "routes": 0
+  }
+}

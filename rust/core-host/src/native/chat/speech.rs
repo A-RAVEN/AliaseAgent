@@ -1,0 +1,191 @@
+//! Live group speech. The scheduler owns member leases, the FIFO owns the microphone.
+use super::*;
+use futures_util::FutureExt;
+use tokio::sync::OwnedMutexGuard;
+
+type Guard = OwnedMutexGuard<()>;
+
+// Poll once at admission so spawn order cannot reorder speaker or message tickets.
+pub(super) fn reserve(floor: Arc<AsyncMutex<()>>) -> impl Future<Output = Guard> + Send + 'static {
+    let mut ticket = Box::pin(floor.lock_owned());
+    let ready = ticket.as_mut().now_or_never();
+    async move {
+        match ready {
+            Some(guard) => guard,
+            None => ticket.await,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Queue {
+    pending: HashMap<String, (String, tokio::sync::oneshot::Sender<()>)>,
+    receipts: HashMap<String, (String, Value)>,
+    workers: Vec<tokio::task::JoinHandle<Result<(), RpcError>>>,
+    closed: bool,
+}
+
+pub(super) struct Speech {
+    floor: Arc<AsyncMutex<()>>,
+    front: Mutex<Option<Guard>>,
+    queue: Mutex<Queue>,
+    cursor: Mutex<i64>,
+}
+impl Speech {
+    pub fn new(floor: Arc<AsyncMutex<()>>, front: Guard, cursor: i64) -> Self {
+        Self {
+            floor,
+            front: Mutex::new(Some(front)),
+            queue: Mutex::default(),
+            cursor: Mutex::new(cursor),
+        }
+    }
+    pub fn handoff(&self) {
+        self.front.lock().unwrap().take();
+    }
+    pub fn foreground(&self) -> bool {
+        self.front.lock().unwrap().is_some()
+    }
+    pub async fn finish(&self, turn: &Turn, speak: bool) -> Result<(), RpcError> {
+        let workers = {
+            let mut q = self.queue.lock().unwrap();
+            q.closed = true;
+            std::mem::take(&mut q.workers)
+        };
+        let mut error = None;
+        for worker in workers {
+            if let Err(e) = worker
+                .await
+                .unwrap_or_else(|e| Err(failed(format!("speech_worker: {e}"))))
+            {
+                error = Some(e);
+            }
+        }
+        if let Some(e) = error {
+            return Err(e);
+        }
+        if speak && !self.foreground() && !turn.cancelled() {
+            let mut stop = turn.stop.clone();
+            tokio::select! {
+                _=stop.changed()=>{},
+                guard=self.floor.clone().lock_owned()=>{*self.front.lock().unwrap()=Some(guard);}
+            }
+        }
+        Ok(())
+    }
+    fn publish(turn: &Turn, body: String) -> RpcResult {
+        let row = ledger::progress(turn, body)?;
+        let seq = row["seq"].clone();
+        turn.event("assistant.message", row);
+        Ok(json!({"status":"published","seq":seq}))
+    }
+    fn send(&self, turn: &Turn, input: &Value, q: &mut Queue) -> RpcResult {
+        let action = opt(input, "action")?.unwrap_or("send");
+        if matches!(action, "update" | "withdraw") {
+            let id = required(input, "id")?;
+            let entry = q
+                .pending
+                .get_mut(id)
+                .ok_or_else(|| invalid("message_not_pending"))?;
+            if action == "withdraw" {
+                q.pending.remove(id);
+                return Ok(json!({"status":"withdrawn","id":id}));
+            }
+            entry.0 = required(input, "message")?.to_owned();
+            return Ok(json!({"status":"queued","id":id}));
+        }
+        if action != "send" {
+            return Err(invalid("invalid_message_action"));
+        }
+        let body = required(input, "message")?.to_owned();
+        if self.foreground() {
+            return Self::publish(turn, body);
+        }
+        let mut ticket = Box::pin(self.floor.clone().lock_owned());
+        if let Some(_guard) = ticket.as_mut().now_or_never() {
+            return Self::publish(turn, body);
+        }
+        let id = new_id();
+        let (cancel, withdrawn) = tokio::sync::oneshot::channel();
+        q.pending.insert(id.clone(), (body, cancel));
+        let key = id.clone();
+        let t = turn.clone();
+        let mut stop = t.stop.clone();
+        q.workers.push(tokio::spawn(async move {
+            let _guard = tokio::select! {
+                biased;
+                _=stop.changed()=>return Ok(()),
+                _=withdrawn=>return Ok(()),
+                guard=ticket=>guard,
+            };
+            let pending = t
+                .speech
+                .as_ref()
+                .unwrap()
+                .queue
+                .lock()
+                .unwrap()
+                .pending
+                .remove(&key);
+            if let Some((text, _)) = pending
+                && !t.cancelled()
+            {
+                Self::publish(&t, text)?;
+            }
+            Ok(())
+        }));
+        Ok(json!({"status":"queued","id":id}))
+    }
+    fn read(&self, turn: &Turn) -> RpcResult {
+        let mut cursor = self.cursor.lock().unwrap();
+        let c = db(&turn.core)?;
+        turn.validate(&c)?;
+        let mut q=c.prepare("SELECT seq,author,role,content FROM messages WHERE session_id=? AND visibility='public' AND seq>? ORDER BY seq LIMIT 50")?;
+        let messages=q.query_map(params![turn.sid,*cursor], |r|Ok(json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,Option<String>>(1)?,"role":r.get::<_,String>(2)?,"message":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        if let Some(last) = messages.last() {
+            *cursor = last["seq"].as_i64().unwrap();
+        }
+        Ok(json!({"messages":messages,"cursor":*cursor}))
+    }
+}
+
+pub(super) fn call(turn: &Turn, call: &Value) -> RpcResult {
+    let speech = turn
+        .speech
+        .as_ref()
+        .ok_or_else(|| invalid("group_speech_unavailable"))?;
+    turn.validate(&*db(&turn.core)?)?;
+    let mut q = speech.queue.lock().unwrap();
+    let id = required(call, "id")?;
+    let fingerprint = digest(&json!([call["name"], call["input"]]));
+    if let Some((hash, result)) = q.receipts.get(id) {
+        if hash != &fingerprint {
+            return Err(invalid("message_call_conflict"));
+        }
+        return Ok(result.clone());
+    }
+    if q.closed {
+        return Err(invalid("speech_closed"));
+    }
+    let result = match required(call, "name")? {
+        "group_read" => speech.read(turn)?,
+        "group_send" => speech.send(turn, &call["input"], &mut q)?,
+        _ => return Err(invalid("unknown_speech_action")),
+    };
+    let output = json!({"ok":true,"content":result.to_string()});
+    q.receipts
+        .insert(id.to_owned(), (fingerprint, output.clone()));
+    Ok(output)
+}
+
+pub(super) fn configure(system: &mut String, defs: &mut Value) {
+    system.push_str(concat!(
+        "\n认领和发言是两个决定。沉默前先检查 open 工作，必要时用 group_read 同步最新分工。",
+        "有适合自己且当前可领的工作时，优先单独调用 group_work 的 claim，哪怕没有新观点。",
+        "认领本身会公开，无需另发声明。不要说完“我去认领”就结束本轮。",
+    ));
+    system.push_str("\n群内协作：成功 claim 后自动让出发言权，继续当前工作直到 submit 或明确取消。工作中不能用沉默结束，必要时用 group_send 报告进度或阻塞，用 group_read 获取新消息。认领失败不交接。交付后再按本轮要求收尾。排队消息无需重复发送。");
+    let tools = defs.as_array_mut().unwrap();
+    tools.push(json!({"name":"group_send","description":"公开发言，不结束执行。前台立即发，后台按发言顺序排队。默认 send 提供 message。update 用 id 与 message 改稿，withdraw 用 id 撤回，仅限自己本轮的待发消息。","input_schema":{"type":"object","properties":{"action":{"type":"string","enum":["send","update","withdraw"]},"id":{"type":"string"},"message":{"type":"string"}},"additionalProperties":false}}));
+    tools.push(json!({"name":"group_read","description":"读取本轮可见位置或上次读取之后的群公开消息，每次最多 50 条。","input_schema":{"type":"object","properties":{},"additionalProperties":false}}));
+}

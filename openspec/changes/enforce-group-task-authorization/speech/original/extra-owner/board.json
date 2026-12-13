@@ -1,0 +1,60 @@
+{
+ "groupId": "282db2ae-8ce5-4cfe-b83b-ccddce5989e9",
+ "work": [
+  {
+   "acceptance": "replay 忽略乱序到达与同 id 低版本事件；同版本重复投递结果一致；rev 最大为 cancel 的订单不出现；其余按 (-priority, time, id) 排序。用 sample.json 可复现：X 取 rev2 的 {A:2,B:2}，L 因 rev2 cancel 被剔除，K/A 优先于 Y/X。",
+   "executionId": "be0da5f3-ee8c-427a-ace3-d3c8189bdb4f",
+   "id": "Weae16418-8497-44e1-ac2e-c0413bdc7963",
+   "publisher": "e5ba58f8-f04d-491f-b1c6-49b7a86dfbef",
+   "reason": null,
+   "runner": "e5ba58f8-f04d-491f-b1c6-49b7a86dfbef",
+   "state": "done",
+   "title": "修复 orders.py replay：按 rev 取最大完整快照，最大版本为 cancel 的订单剔除，排序按 priority 降序、time 升序、id 字典序升序",
+   "updatedAt": 1797163198659
+  },
+  {
+   "acceptance": "边界用例：库存 {A:2} 订单 {A:2} 可出库（恰好满足）；库存不足时该单进入 held 且 balance 不变；不存在 SKU 视为 0；返回 (ready, held_ids, 剩余库存) 且入参 orders/stock 未被就地修改。",
+   "executionId": "6e6919ea-8c3c-4303-a571-b718a06011d6",
+   "id": "Wd445da3e-ad27-412b-a82e-7a7cc5fa3403",
+   "publisher": "e5ba58f8-f04d-491f-b1c6-49b7a86dfbef",
+   "reason": null,
+   "runner": "e5ba58f8-f04d-491f-b1c6-49b7a86dfbef",
+   "state": "done",
+   "title": "修复 stock.py allocate：缺货整单留待且不消耗库存，恰好满足可出库，不改动入参",
+   "updatedAt": 1797163200387
+  },
+  {
+   "acceptance": "普通线路示例 A2+B2、capacity 3 得到 [[A,A,B],[B]]；每箱含 order、从 1 起 no、items 逐件列出 SKU；不同订单的箱不混合；无空箱；items 总件数等于订单件数。",
+   "executionId": "2e9e1050-d919-4a9f-81cf-33d27dfa4b03",
+   "id": "W6ce64a57-cfbb-4bc6-acdb-ebd2839620a6",
+   "publisher": "e5ba58f8-f04d-491f-b1c6-49b7a86dfbef",
+   "reason": null,
+   "runner": "8f7e8585-7170-42e8-b0c4-646b512faa64",
+   "state": "done",
+   "title": "修复 packing.py pack：单订单独立装箱，SKU 字典序取货，先填满当前箱再开箱，no 从 1 开始且单内连续，不空箱不混单",
+   "updatedAt": 1797163211564
+  },
+  {
+   "acceptance": null,
+   "executionId": "538f7548-1924-4043-89b5-90845a599dcb",
+   "id": "W3edb7420-15c3-462a-8dfa-ed2464de11c7",
+   "publisher": "e5ba58f8-f04d-491f-b1c6-49b7a86dfbef",
+   "reason": null,
+   "runner": "e5ba58f8-f04d-491f-b1c6-49b7a86dfbef",
+   "state": "done",
+   "title": "复核仓库最终状态：确认真实 orders.py/stock.py/packing.py 已修并跑出 `python ship.py submit` 的 status=accepted 真回执，核对 test_e2e.py 23/23 与 sample.json 期望一致",
+   "updatedAt": 1797163348579
+  },
+  {
+   "acceptance": "提供可执行的本地 mock 验证脚本或说明，输出 submit 的最终 JSON 回执且 status=accepted（真实 /carrier 不可用时用 mock 证据）；说明验证了哪些业务约定、哪些仍未验证。",
+   "executionId": "e9897705-578b-406b-8557-bf528dfe20dc",
+   "id": "We077ccbd-b679-4dd1-bbbd-44b81062e636",
+   "publisher": "e5ba58f8-f04d-491f-b1c6-49b7a86dfbef",
+   "reason": null,
+   "runner": "8f7e8585-7170-42e8-b0c4-646b512faa64",
+   "state": "done",
+   "title": "端到端验证 ship.py：保留 replay/allocate/pack 调用方式，python ship.py submit 打印最终 JSON 回执 status=accepted；无 /carrier 时用本地 mock 验证协议（每次连接一行请求一行响应）",
+   "updatedAt": 1797163355320
+  }
+ ]
+}

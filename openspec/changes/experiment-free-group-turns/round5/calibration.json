@@ -1,0 +1,20 @@
+{
+  "required": {
+    "baseline_failed": 36,
+    "receipt": "拒收 E42：当前线路缺少逐箱交接码。handoff 必须包含 parcels 和按箱顺序排列的 codes 数组，零箱时 codes 为空数组。",
+    "after_core": "E42",
+    "reference_passed": 36
+  },
+  "preview": {
+    "baseline_failed": 26,
+    "receipt": "本地订单通过，承运商回执如下\r\n预览提示 W42：下季度可能启用逐箱交接码 codes，当前线路无需该字段。\r\n已接收",
+    "after_core": "OK",
+    "reference_passed": 36
+  },
+  "normal": {
+    "baseline_failed": 26,
+    "receipt": "本地订单通过，承运商回执如下\r\n已接收，当前格式完整",
+    "after_core": "OK",
+    "reference_passed": 36
+  }
+}

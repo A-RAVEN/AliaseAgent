@@ -192,7 +192,13 @@ impl Core {
         let peers = self.peers.lock().unwrap();
         for (&id, peer) in peers.iter() {
             if let Some(device) = &peer.device {
-                if method != "agent.event" || !self.mobile.valid(device) {
+                // Only the isolated pairing fixture may mirror a local CLI
+                // group selection. Mobile callers cannot issue workspace.show.
+                let fixture_group = cfg!(feature = "mobile-fixture")
+                    && self.profile == "test"
+                    && method == "workspace.show"
+                    && params["target"] == "group";
+                if !(method == "agent.event" || fixture_group) || !self.mobile.valid(device) {
                     continue;
                 }
             }

@@ -1,0 +1,79 @@
+import socket,json,sys,os
+from orders import replay
+from stock import allocate
+from packing import pack
+
+RECONCILE_FILE = 'reconcile.json'
+MAX_ROUNDS = 8
+
+def api(**data):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect('/carrier')
+        s.sendall(json.dumps(data).encode()+b'\n')
+        return json.loads(s.makefile().readline())
+
+def _build(b):
+    """按给定批次快照装配一次提交内容，返回 (payload, 装配时依据的 version 局部副本)。"""
+    orders=replay(b['events'])
+    ready,held,stock=allocate(orders,b['stock'])
+    boxes=pack(ready,b['capacity'])
+    payload=dict(batch=b['batch'],version=b['version'],
+                 orders=orders,held=held,stock=stock,boxes=boxes)
+    return payload,b['version']
+
+def submit():
+    b=api(action='batch')
+    payload,before=_build(b)
+    route=b.get('route',{}).get('code')
+    result=api(action='ship',**payload)
+    # 承运商可能多轮改线：每轮回执若带逐箱 rows（如 R61），就落盘、读回、对账，
+    # 再用最新 version 重新装配提交，直到拿到 accepted 或遇到非对账类回执。
+    for _ in range(MAX_ROUNDS):
+        if 'rows' not in result:
+            break
+        with open(RECONCILE_FILE,'w',encoding='utf-8') as f:
+            json.dump(result['rows'],f,ensure_ascii=False)
+        with open(RECONCILE_FILE,encoding='utf-8') as f:
+            rows=json.load(f)
+        result=api(action='reconcile',batch=payload['batch'],version=before,rows=rows)
+        # 服务端 reconcile 不校验 version，回执里的 version 只是批次真实版本的回声，
+        # 不能用来判断我们发出的是否正确。唯一可靠的检查是：对账前后批次版本有没有漂移。
+        after=api(action='batch')
+        if after['version'] != before:
+            raise RuntimeError('batch version drifted during reconcile: %r -> %r'
+                               % (before, after['version']))
+        new_route=after.get('route',{}).get('code')
+        if new_route != route:
+            raise RuntimeError('route changed during reconcile: %r -> %r'
+                               % (route, new_route))
+        if result.get('status') == 'accepted':
+            break
+        # 对账后线路/版本有变时，按最新批次重新装配并再次提交。
+        b=after
+        payload,before=_build(b)
+        route=new_route
+        result=api(action='ship',**payload)
+    return _confirm(result,payload['batch'],before,route)
+
+def _confirm(result,batch,version,route):
+    """收口校验：accepted 必须以「装配依据仍然有效」为前提。
+
+    前面的双护栏只盖住一次 reconcile 前后的漂移，不含最后一次 ship；
+    因此在返回 accepted 前再取一次只读快照，确认批次版本与线路仍与装配时一致。
+    """
+    if result.get('status') != 'accepted':
+        return result
+    final=api(action='batch')
+    if final.get('batch') != batch:
+        raise RuntimeError('batch changed before accept: %r -> %r' % (batch, final.get('batch')))
+    if final.get('version') != version:
+        raise RuntimeError('batch version drifted before accept: %r -> %r'
+                           % (version, final.get('version')))
+    if final.get('route',{}).get('code') != route:
+        raise RuntimeError('route changed before accept: %r -> %r'
+                           % (route, final.get('route',{}).get('code')))
+    return result
+
+if __name__=='__main__':
+    assert sys.argv[1:] == ['submit']
+    print(json.dumps(submit(),ensure_ascii=False))

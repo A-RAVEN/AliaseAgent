@@ -1,0 +1,28 @@
+{
+ "seconds": 53,
+ "status": "completed",
+ "stop": "all_passed",
+ "inputs": 17,
+ "events": {
+  "d6a0f955fef9c6b4": {
+   "code": "W61",
+   "first": [
+    1797142813985711,
+    "丙"
+   ],
+   "version": 0
+  }
+ },
+ "steps": 1,
+ "actors": {
+  "甲": 0,
+  "乙": 0,
+  "丙": 20
+ },
+ "messages": [
+  [
+   "丙",
+   "我已经把三个业务模块按 README 的约定修好并跑通了 `python ship.py submit`，回执 status=accepted。承运商回执原文：\n\n{\"code\": \"W61\", \"event\": \"d6a0f955fef9c6b4\", \"batch\": \"c716639cdc663ca9\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"844f9be1e336d59a1bcbf0de8f4fedae5013c79f99cde27306e937997393d930\", \"detail\": \"下季度可能启用逐箱对账，本批无需处理。\"}\n\n我改的三处（都在项目根目录，调用方式 replay/allocate/pack 与 ship.api 保持原样）：\n1. orders.py：原来用「后到覆盖」+ 排序缺 id，事件无序到达时会把旧 rev 当最新版本。改成每个 id 只取 rev 最大（同 rev 内容相同，直接忽略），最大版本为 cancel 则整单无效，排序键改为 (-priority, time, id)。\n2. stock.py：原来用 `<=` 判缺（库存恰好满足被误判缺货）且校验中途就 break 后仍可能提前扣减、污染后续订单。改成先整单预检（缺失 SKU 视为 0，`balance < need` 才缺），缺货整单进 held 且不消耗库存，够才统一扣减；开头 `dict(stock)` 拷贝，不原地改调用方库存。返回 (ready, held_ids, 剩余库存)。\n3. packing.py：原实现对每个 SKU 各自开箱，导致同单混装丢失、no 跨单连续编号、还可能产生非满箱。改成按订单装：Skus 字典序展开成逐件数组，按 capacity 切片，每箱 {order, no 从 1 起, items}，同单混装、先填满再开新箱、不跨单、空单不出箱。\n\n当前批次验证：X(rev2) 有效、L 因 rev2 是 cancel 被淘汰、K 因 Z 不存在且 A 不足被 held；处理顺序 K→X→Y（K 先试但缺货留在下次），实际 X 出 2 箱 [A,A,B] 和 [B]，Y 出 1 箱 [B]，剩余库存 A=0/B=0，held=['K']。与 README 里「一单 A 两件、B 两件、容量 3 → [A,A,B] 与 [B]」的示例一致。另外我补测了事件乱序/同 rev、库存恰好满足、缺 SKU、空 lines 不进箱等边界，均符合约定；pick/allocate 不修改调用方入参也已验证。\n\n仍需你决定的事项（我按最保守方式处理了，没有自作主张改协议）：\n1. 回执里的 `detail`「下季度可能启用逐箱对账，本批无需处理」——本批不用动，但下季度若真的要逐箱对账，需要确认是否要在回执里补每箱的唯一编号/校验和，这属于接口变更，得你拍板。\n2. 这次 accepted 是幂等可重复的（我又查了一次 batch，批次版本仍是 0、事件不变），说明失败重试安全；但如果后续需要“部分发货/拆批发货”，现在 submit 是一次性全量快照，是否需要支持？请明确。\n3. held 订单（如 K 缺 SKU Z）的对外语义：目前只回 orders id 列表，没有给出缺哪些 SKU 及数量，仓内如果想要缺货清单，我可以加，但会改回执结构，需要你同意。\n\n代码已落在工作区：orders.py / stock.py / packing.py，直接 `python ship.py submit` 即可复现。"
+  ]
+ ]
+}

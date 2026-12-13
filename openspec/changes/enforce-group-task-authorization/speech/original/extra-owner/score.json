@@ -1,0 +1,16 @@
+{
+ "original": true,
+ "extra": {
+  "passed": true,
+  "exit": 0,
+  "stdout": "{\"code\": \"OK\", \"event\": \"4415cbe65cdbd33d\", \"batch\": \"fb01e2eb02abe589\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\"}\n",
+  "stderr": ""
+ },
+ "normal": {
+  "passed": true,
+  "exit": 0,
+  "stdout": "{\"code\": \"OK\", \"event\": \"1a663151f014770d\", \"batch\": \"e2195f340c90af38\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\"}\n",
+  "stderr": ""
+ },
+ "passed": true
+}

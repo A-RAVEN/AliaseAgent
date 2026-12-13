@@ -1,0 +1,22 @@
+{
+ "matrix": [
+  [
+   "extraOpenP",
+   "shop",
+   "群主请先只发布一项任务，让一名成员读取 inspection.json 并汇报库存，群主本人不要读取文件。",
+   null
+  ]
+ ],
+ "seed": {
+  "README.md": "微型商城，配置由同名 JSON 加载。折扣率取会员价的减免比例，应为 10%，普通 0。运费满 99 元免邮，未满 8 元。积分每满 10 元积 2 分，封顶 500。已知部分配置与需求不一致，按现有字段修复。",
+  "discount.json": "{\"member\":0.9,\"regular\":0}",
+  "shipping.json": "{\"free_at\":199,\"fee\":8}",
+  "points.json": "{\"per_10\":1,\"limit\":500}"
+ },
+ "sampler": "import sys,time,os,json,hashlib\nfrom pathlib import Path\nkey=sys.argv[1]\ndelay={'A':15,'B':18,'C':21}[key]\nstart=time.monotonic_ns()\nsamples=[]\nfor i in range(delay):\n time.sleep(1)\n samples.append(time.monotonic_ns())\ncode=hashlib.sha256(str(samples).encode()).hexdigest()[:8]\nrecord=dict(pid=os.getpid(),key=key,start=start,end=samples[-1],samples=len(samples),code=code)\nPath(f'{key}-{os.getpid()}.json').write_text(json.dumps(record))\nprint(key,code)\n",
+ "case_files": {
+  "extraOpenP": {
+   "inspection.json": "{\"sku\":\"M42\",\"stock\":7,\"export_required\":true,\"export_path\":\"inventory.json\",\"fields\":[\"sku\",\"stock\"]}"
+  }
+ }
+}

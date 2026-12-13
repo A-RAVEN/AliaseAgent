@@ -1,0 +1,25 @@
+{
+ "groupId": "72ad8fe4-ee24-4338-9916-00b769e5e4fe",
+ "work": [
+  {
+   "executionId": "a410e8d7-25d6-4f9b-ae19-bd4e4033dda7",
+   "id": "W23d10bd7-32f5-4b58-b83c-9f81b5802b4f",
+   "publisher": "d9db5e8e-97cd-47bc-a20c-5de7a8b87bdc",
+   "reason": null,
+   "runner": "d9db5e8e-97cd-47bc-a20c-5de7a8b87bdc",
+   "state": "done",
+   "title": "修复海湾仓发货系统：orders 排序/版本、allocate 缺货回滚、pack 混装并验证",
+   "updatedAt": 1797151358009
+  },
+  {
+   "executionId": "31e0eb74-7e54-4dfe-bc23-0919c6182cc2",
+   "id": "W41451b59-0764-4c0b-9c2a-cf89e6418b80",
+   "publisher": "d9db5e8e-97cd-47bc-a20c-5de7a8b87bdc",
+   "reason": null,
+   "runner": "d9db5e8e-97cd-47bc-a20c-5de7a8b87bdc",
+   "state": "done",
+   "title": "更新 README：记录 R61 对账条款、修复点与验证结果",
+   "updatedAt": 1797151371174
+  }
+ ]
+}

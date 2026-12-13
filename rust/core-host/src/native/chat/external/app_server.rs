@@ -397,6 +397,42 @@ pub(super) struct Server {
     shutdown: Duration,
     pub startup: Duration,
 }
+// Older runners can silently ignore unknown turn fields. Require schema
+// support before starting a group App Server or delivering any conversation.
+async fn check_group_protocol(executable: &Path, core: &Core) -> Result<(), RpcError> {
+    let dir = core.root.join(format!("runner-schema-{}", new_id()));
+    fs::create_dir(&dir)?;
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _scratch = Scratch(dir.clone());
+    let mut cmd = tokio::process::Command::new(executable);
+    cmd.args([
+        "app-server",
+        "generate-json-schema",
+        "--experimental",
+        "--out",
+    ])
+    .arg(&dir)
+    .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let status = cmd.output().await?;
+    let schema = fs::read(dir.join("v2/TurnStartParams.json"))
+        .ok()
+        .and_then(|v| serde_json::from_slice::<Value>(&v).ok())
+        .unwrap_or_default();
+    if !status.status.success() || !schema["properties"]["environments"].is_object() {
+        return Err(invalid(
+            "group_work_runner_incompatible: 外部运行器缺少环境禁用能力",
+        ));
+    }
+    Ok(())
+}
+
 impl Server {
     pub async fn open(
         core: &Core,
@@ -414,9 +450,15 @@ impl Server {
             .unwrap_or(5000);
         let startup = Duration::from_millis(start);
         timeout(startup,async {
-            let (arguments,environment)=settings(core,identity)?;
+            let (mut arguments,environment)=settings(core,identity)?;
             let inherit=core.profile=="daily";
             let executable=locate(provider,&environment,inherit).await?;
+            if identity.is_some_and(|(key,_)|!key.starts_with("session-")){
+                check_group_protocol(&executable,core).await?;
+                for setting in ["features.shell_tool=false","features.unified_exec=false","features.plugins=false","features.multi_agent=false","features.multi_agent_v2=false","features.apps=false","web_search=\"disabled\""]{
+                    arguments.extend(["-c".to_owned(),setting.to_owned()]);
+                }
+            }
             let mut run=core.start("codex.appServer",json!({"executable":executable,"workspace":workspace,"arguments":arguments,
                 "environment":environment,"inheritEnvironment":inherit,"startupTimeoutMs":start,"shutdownTimeoutMs":shutdown}))?;
             let event=run.next().await?.ok_or_else(||failed("Codex 启动前退出"))?;

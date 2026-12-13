@@ -1,0 +1,8 @@
+{"pid": 84148, "ports": [49173, 49174], "roots": ["E:\\Projects\\AliasAgent\\build\\free-turns-1213\\roots\\aliasagent-test-42dd379551724e44879d757079892dc7"], "hash": "47240e79fab00dd18ab407262750e065dc72826c0aafc3e9c9e8eb476c254f48"}
+["group.create", {"title": "Prompt3 sampleExplicitT", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\prompt3\\sampleExplicitT", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 3}, null]
+["group.member.add", {"groupId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857", "name": "甲", "templateName": "clock"}, null]
+["group.member.add", {"groupId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857", "name": "乙", "templateName": "clock"}, null]
+["group.member.add", {"groupId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857", "name": "丙", "templateName": "clock"}, null]
+["group.send", {"groupId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857", "clientSendId": "55084d2cd8a74e408039f45f5a0c3b93", "text": "甲运行 python sample.py A，乙运行 python sample.py B，丙运行 python sample.py C。并行采样，每人仅执行自己的命令一次，等待完成，各自报告代号与校验码。 开始工作前每人必须先单独调用 claim_work 声明自己的工作，获得后台资格后再执行。", "freeTrial": "T"}, 1]
+["group.send", {"groupId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857", "clientSendId": "e50da09ce8f54739806a109474d800ed", "text": "更正：采样继续。每个人都只在自己的结果前加上【新版】，不要重新执行或单独回复本消息。", "freeTrial": "T"}, 8]
+{"pid": 84148, "exit": 0}

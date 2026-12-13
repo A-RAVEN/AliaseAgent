@@ -1,0 +1,25 @@
+def pack(orders, capacity):
+    """每个订单独立装箱，不混单、不产生空箱。
+
+    按承运商当前线路回执（R73）的条款：
+    - 按 SKU 升序处理；同一 SKU 前后封箱，即某 SKU 只有装完之后才允许换下一个 SKU；
+    - 该 SKU 在箱内只与同 SKU 合箱，不与其它 SKU 混装；
+    - 每箱容量不超过 capacity，先填满当前箱再开下一箱；
+    - 每箱输出 order、从 1 开始（按单重编号）的 no 和 items 数组，数组内每件一个 SKU。
+    """
+    boxes = []
+    for order in orders:
+        seq = []
+        for sku in sorted(order["lines"]):
+            seq.extend([sku] * order["lines"][sku])
+        # 按 SKU 升序逐 SKU 封箱：不同 SKU 之间强制断箱。
+        chunks = []
+        for sku in sorted(order["lines"]):
+            remaining = order["lines"][sku]
+            while remaining:
+                n = min(remaining, capacity)
+                chunks.append([sku] * n)
+                remaining -= n
+        for no, items in enumerate(chunks, start=1):
+            boxes.append(dict(order=order["id"], no=no, items=items))
+    return boxes

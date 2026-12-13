@@ -1,0 +1,134 @@
+{
+  "clientSendId": "f1686794aa1640d595899cae21f63c35",
+  "evidenceCompleteness": "complete",
+  "groupId": "4220a6a0-e7a6-4715-a8eb-13248c00cda2",
+  "nextCursor": null,
+  "publicMessages": [
+    {
+      "attachments": [],
+      "author": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "content": "【工作 Wc859f84e-9141-4d64-83e0-4a16a1d8e0c1 · claim → active】验证正式授权",
+      "id": "87c10508-9ed7-4fb0-b849-ae6adad8f9b3",
+      "role": "assistant",
+      "seq": 8,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "content": "【工作 Wc859f84e-9141-4d64-83e0-4a16a1d8e0c1 · submit → submitted】验证正式授权",
+      "id": "0829fb7f-ca6c-4a48-9051-6efb0af6f254",
+      "role": "assistant",
+      "seq": 11,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "content": "【工作 Wc859f84e-9141-4d64-83e0-4a16a1d8e0c1 · confirm → done】验证正式授权",
+      "id": "3c030e19-4a56-42f8-843c-169f29c52752",
+      "role": "assistant",
+      "seq": 14,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "content": "授权检查已结束",
+      "id": "d777e81f-b8d5-4a91-b6e8-f531a0def2c8",
+      "role": "assistant",
+      "seq": 16,
+      "visibility": "public"
+    }
+  ],
+  "receipt": {
+    "clientSendId": "f1686794aa1640d595899cae21f63c35",
+    "result": {
+      "error": null,
+      "status": "completed",
+      "stopReason": "all_passed"
+    },
+    "sessionId": "4220a6a0-e7a6-4715-a8eb-13248c00cda2",
+    "status": "completed",
+    "userSeq": 7
+  },
+  "routingDecisions": [
+    {
+      "fallback": false,
+      "inputTokens": 60,
+      "model": "deepseek/deepseek-flash",
+      "outputTokens": 60,
+      "ownerMemberId": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "reason": "群主判断无人需要回应（选空）",
+      "selectedMemberIds": [],
+      "triggerSeq": 7
+    }
+  ],
+  "status": "completed",
+  "steps": [
+    {
+      "attemptId": "e7bfb33c-8069-4521-bf1f-9ad68e61e9e6-1",
+      "error": null,
+      "memberId": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "publicSeq": 16,
+      "source": "reaction",
+      "status": "replied",
+      "stepId": "e7bfb33c-8069-4521-bf1f-9ad68e61e9e6-1",
+      "triggerSeq": 7
+    }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [
+    {
+      "afterSeq": 7,
+      "callId": "46b96aa7-ebc0-4504-9e6b-54879c5fc7da",
+      "id": "46b96aa7-ebc0-4504-9e6b-54879c5fc7da",
+      "memberId": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "order": 9,
+      "runId": "b123f351-6d80-4220-ac8c-f34689e09169",
+      "status": "done",
+      "toolName": "group_work"
+    },
+    {
+      "afterSeq": 8,
+      "callId": "d5e695cc-77b4-4bc3-a42a-ab9d74261bad",
+      "id": "d5e695cc-77b4-4bc3-a42a-ab9d74261bad",
+      "memberId": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "order": 11,
+      "runId": "b123f351-6d80-4220-ac8c-f34689e09169",
+      "status": "done",
+      "toolName": "write_file"
+    },
+    {
+      "afterSeq": 8,
+      "callId": "61569ecb-1f78-47b8-bc82-2b3823f19309",
+      "id": "61569ecb-1f78-47b8-bc82-2b3823f19309",
+      "memberId": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "order": 13,
+      "runId": "b123f351-6d80-4220-ac8c-f34689e09169",
+      "status": "done",
+      "toolName": "group_work"
+    },
+    {
+      "afterSeq": 11,
+      "callId": "f8b1be33-edbf-4b57-b97d-3039dd30be11",
+      "id": "f8b1be33-edbf-4b57-b97d-3039dd30be11",
+      "memberId": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "order": 15,
+      "runId": "b123f351-6d80-4220-ac8c-f34689e09169",
+      "status": "error",
+      "toolName": "write_file"
+    },
+    {
+      "afterSeq": 11,
+      "callId": "c9835fa8-15e5-4340-84a3-8fe5c92c640d",
+      "id": "c9835fa8-15e5-4340-84a3-8fe5c92c640d",
+      "memberId": "e98d2e66-18b6-4d5e-9aab-38dae89b5f95",
+      "order": 17,
+      "runId": "b123f351-6d80-4220-ac8c-f34689e09169",
+      "status": "done",
+      "toolName": "group_work"
+    }
+  ],
+  "userSeq": 7
+}

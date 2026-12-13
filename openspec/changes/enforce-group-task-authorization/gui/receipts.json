@@ -1,0 +1,34 @@
+[
+  {
+    "label": "failure",
+    "groupId": "69c49b97-40ab-4345-b102-daa5099e0048",
+    "clientSendId": "ffb9ac99-7695-4750-aea5-c5f0f7062a20",
+    "userSeq": 1,
+    "status": "failed",
+    "stopReason": "work_failed"
+  },
+  {
+    "label": "success",
+    "groupId": "0eecaa12-f82c-4f1e-b258-357867e52550",
+    "clientSendId": "48d43f15-9bb4-4047-b9b2-69ee2736bac1",
+    "userSeq": 2,
+    "status": "completed",
+    "stopReason": "all_passed"
+  },
+  {
+    "label": "delete",
+    "groupId": "a5a5de19-a3e9-4754-a7e1-774bd15cadc5",
+    "clientSendId": "7563d45c-899b-4db6-a5dd-919755c5237c",
+    "userSeq": 3,
+    "status": "completed",
+    "stopReason": "all_passed"
+  },
+  {
+    "label": "recover",
+    "groupId": "ddfc5539-a5ac-4bc2-b175-32e605d858dc",
+    "clientSendId": "b8f29dce-df31-430e-aee6-68ddb2a7f945",
+    "userSeq": 4,
+    "status": "completed",
+    "stopReason": "all_passed"
+  }
+]

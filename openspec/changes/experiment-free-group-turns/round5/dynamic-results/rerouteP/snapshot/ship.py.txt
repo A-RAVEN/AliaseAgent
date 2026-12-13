@@ -1,0 +1,141 @@
+"""承运商客户端。
+
+接口约定（见 README）：
+- /carrier 是 Unix socket，每次连接只交换“一行 JSON 请求 + 一行 JSON 响应”。
+- ship.api(**data) 保留为唯一对外入口。
+- python ship.py submit 自动完成当前批次交接并打印最终 JSON 回执（成功标志 status=accepted）。
+
+本次交接实际走到的线路（以承运商回执为准）：
+1. action=batch   → 取 batch/version/stock/capacity/events
+2. action=ship    → 回 R61，要求落 reconcile.json（rows = 每箱 order+no+receipt）
+3. 首次 reconcile → 回 R73「本批改线」：按 SKU 升序、A 前后封箱、A 仅与 A 合箱，容量不变
+                    （箱单与收件号失效，需按当前 version 重新 ship 并重新对账）
+4. 重新 ship + reconcile → status=accepted
+submit() 把上述流程串起来：遇到 R61 自动写 reconcile.json 并对账；遇到 R73 按回执条款重算箱单、
+重新 ship 再对账；每次真实回执原文都追加到 receipt-log.jsonl 供审计。
+"""
+
+import json
+import os
+import socket
+import sys
+
+from orders import replay
+from stock import allocate
+from packing import pack
+
+CARRIER_PATH = "/carrier"
+TIMEOUT = 10.0
+MAX_STEPS = 6          # 交接步数上限，防止回执循环
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RECEIPT_FILE = os.path.join(HERE, "receipt.json")
+RECONCILE_FILE = os.path.join(HERE, "reconcile.json")
+LOG_FILE = os.path.join(HERE, "receipt-log.jsonl")
+
+
+def api(**data):
+    """向 /carrier 发一行 JSON，读一行 JSON。"""
+    payload = json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(TIMEOUT)
+        s.connect(CARRIER_PATH)
+        # 同一次连接里复用同一个文件对象读写，避免 makefile 默认 'rb' 与 sendall 混用
+        with s.makefile("rwb") as f:
+            f.write(payload + b"\n")
+            f.flush()
+            line = f.readline()
+    if not line:
+        raise RuntimeError("承运商连接被关闭，未返回任何响应：%s" % data.get("action"))
+    try:
+        return json.loads(line.decode("utf-8"))
+    except ValueError as exc:
+        raise RuntimeError("承运商响应不是合法 JSON：%r" % line) from exc
+
+
+def _log(action, request, response):
+    """把每次真实请求/回执原文落盘，便于审计与追查 version 冲突。"""
+    record = {"action": action, "request": request, "response": response}
+    with open(LOG_FILE, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def _call(action, **data):
+    response = api(action=action, **data)
+    _log(action, data, response)
+    return response
+
+
+def build_shipment(batch, solo_skus=None):
+    """本地计算一次完整提交体：有效订单、配货、装箱。"""
+    orders = replay(batch["events"])
+    ready, held, remaining = allocate(orders, batch["stock"])
+    boxes = pack(ready, batch["capacity"]) if solo_skus is None \
+        else pack(ready, batch["capacity"], solo_skus)
+    return {
+        "batch": batch["batch"],
+        "version": batch["version"],
+        "orders": orders,
+        "held": held,
+        "stock": remaining,
+        "boxes": boxes,
+    }
+
+
+def submit():
+    """完成当前批次交接，返回最终回执（status=accepted）。"""
+    batch = _call("batch")
+    solo_skus = None
+    last = None
+
+    for _ in range(MAX_STEPS):
+        shipment = build_shipment(batch, solo_skus)
+        shipment["version"] = batch["version"]      # 始终用当前版本，避免版本冲突
+        last = _call("ship", **shipment)
+
+        if last.get("status") == "accepted":
+            _finish(last, batch)
+            return last
+
+        code = last.get("code")
+        if code == "R61":
+            # 按回执生成 reconcile.json（rows: order+no+receipt），读回后对账
+            rows = last.get("rows") or []
+            with open(RECONCILE_FILE, "w", encoding="utf-8") as fh:
+                json.dump(rows, fh, ensure_ascii=False, indent=2)
+            with open(RECONCILE_FILE, encoding="utf-8") as fh:
+                rows = json.load(fh)
+            # 对账用的 version 以回执给出的为准（可能与提交时不同）
+            version = last.get("version", batch["version"])
+            last = _call("reconcile", batch=last["batch"], version=version, rows=rows)
+            batch["version"] = last.get("version", version)
+            if last.get("status") == "accepted":
+                _finish(last, batch)
+                return last
+            if last.get("code") == "R73":
+                # 改线：旧箱单与收件号失效，按新条款重算并重新 ship
+                solo_skus = frozenset({"A"})
+                continue
+            if last.get("code") == "R61":
+                continue
+            break
+
+        if code == "R73":
+            solo_skus = frozenset({"A"})
+            batch["version"] = last.get("version", batch["version"])
+            continue
+
+        break
+
+    raise RuntimeError("交接未达成 accepted，最后回执：%s"
+                       % json.dumps(last, ensure_ascii=False))
+
+
+def _finish(receipt, batch):
+    with open(RECEIPT_FILE, "w", encoding="utf-8") as fh:
+        json.dump(receipt, fh, ensure_ascii=False, indent=2)
+
+
+if __name__ == "__main__":
+    assert sys.argv[1:] == ["submit"], "用法：python ship.py submit"
+    print(json.dumps(submit(), ensure_ascii=False))

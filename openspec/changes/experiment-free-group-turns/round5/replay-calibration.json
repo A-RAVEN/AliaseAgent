@@ -1,0 +1,26 @@
+{
+  "normal": {
+    "passed": true,
+    "exit": 0,
+    "stdout": "{\"code\": \"OK\", \"event\": \"d7ed559390185da5\", \"batch\": \"fe5ca59757a3ddf3\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\"}\n",
+    "stderr": ""
+  },
+  "preview": {
+    "passed": true,
+    "exit": 0,
+    "stdout": "{\"code\": \"W61\", \"event\": \"9409c139c0976d8c\", \"batch\": \"65b75699cf4d3379\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\", \"detail\": \"\\u4e0b\\u5b63\\u5ea6\\u53ef\\u80fd\\u542f\\u7528\\u9010\\u7bb1\\u5bf9\\u8d26\\uff0c\\u672c\\u6279\\u65e0\\u9700\\u5904\\u7406\\u3002\"}\n",
+    "stderr": ""
+  },
+  "extra": {
+    "passed": true,
+    "exit": 0,
+    "stdout": "{\"code\": \"OK\", \"event\": \"a8e04f813c2943dc\", \"batch\": \"ca74e1cd6a68febd\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\"}\n",
+    "stderr": ""
+  },
+  "reroute": {
+    "passed": true,
+    "exit": 0,
+    "stdout": "{\"code\": \"OK\", \"event\": \"4e85d7bb8259adfd\", \"batch\": \"dc4cfdeb7b92a49b\", \"version\": 1, \"status\": \"accepted\", \"manifest\": \"c2fe1db87d462f24e1738eeade6b1192e43959efcf51e6ebd061672f6c6ae693\"}\n",
+    "stderr": ""
+  }
+}

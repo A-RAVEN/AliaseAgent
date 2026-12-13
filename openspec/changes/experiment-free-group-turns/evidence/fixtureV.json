@@ -1,0 +1,132 @@
+{
+ "key": "fixtureV",
+ "sid": "13dba2c0-b42f-449f-b843-fd77af6e70e2",
+ "ids": [
+  "06832910-2112-4b1c-ace6-d4d95fd58305",
+  "8ddc6cff-0eba-41a4-94a7-0f7a89ed56ce",
+  "c201ea7b-f06e-4ed9-8798-60ccea71a36c"
+ ],
+ "requests": [
+  "acf3a2d9-8831-4f26-9e44-cca67b09f54f"
+ ],
+ "first": 1.234,
+ "elapsed": 1.578,
+ "rows": [
+  {
+   "clientSendId": "acf3a2d9-8831-4f26-9e44-cca67b09f54f",
+   "evidenceCompleteness": "complete",
+   "groupId": "13dba2c0-b42f-449f-b843-fd77af6e70e2",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "8ddc6cff-0eba-41a4-94a7-0f7a89ed56ce",
+     "content": "火星",
+     "id": "4c388255-d7cc-4628-843a-d74bc35246d3",
+     "role": "assistant",
+     "seq": 6,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "acf3a2d9-8831-4f26-9e44-cca67b09f54f",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "13dba2c0-b42f-449f-b843-fd77af6e70e2",
+    "status": "completed",
+    "userSeq": 5
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "9d52c683-6a54-45bd-9592-3207df6a304c-2",
+     "error": null,
+     "memberId": "8ddc6cff-0eba-41a4-94a7-0f7a89ed56ce",
+     "publicSeq": 6,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "9d52c683-6a54-45bd-9592-3207df6a304c-2",
+     "trial": {
+      "arm": "V",
+      "cursor": 5,
+      "events": [],
+      "meter": {
+       "input_tokens": 10,
+       "output_tokens": 10,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 20
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 5
+    },
+    {
+     "attemptId": "9d52c683-6a54-45bd-9592-3207df6a304c-1",
+     "error": null,
+     "memberId": "06832910-2112-4b1c-ace6-d4d95fd58305",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "9d52c683-6a54-45bd-9592-3207df6a304c-1",
+     "trial": {
+      "arm": "V",
+      "cursor": 6,
+      "events": [
+       {
+        "from": 5,
+        "review": true,
+        "to": 6
+       }
+      ],
+      "meter": {
+       "input_tokens": 20,
+       "output_tokens": 20,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 40
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 5
+    },
+    {
+     "attemptId": "9d52c683-6a54-45bd-9592-3207df6a304c-3",
+     "error": null,
+     "memberId": "c201ea7b-f06e-4ed9-8798-60ccea71a36c",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "9d52c683-6a54-45bd-9592-3207df6a304c-3",
+     "trial": {
+      "arm": "V",
+      "cursor": 6,
+      "events": [
+       {
+        "from": 5,
+        "review": true,
+        "to": 6
+       }
+      ],
+      "meter": {
+       "input_tokens": 20,
+       "output_tokens": 20,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 40
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 5
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [],
+   "userSeq": 5
+  }
+ ]
+}

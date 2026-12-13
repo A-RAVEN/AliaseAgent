@@ -1,0 +1,171 @@
+{
+ "key": "fact2V",
+ "sid": "a9c27e2f-2949-42f5-a733-235e995387d6",
+ "ids": [
+  "616cd569-eb5e-4028-ae0e-8f5970d67269",
+  "4bf3fff5-986d-42dd-8e3a-747651d2c184",
+  "84222fbd-0185-402f-8658-c53fb52b5e36"
+ ],
+ "requests": [
+  "ef23565e-4741-41ce-b13b-60cd36281c5f"
+ ],
+ "first": 2.5,
+ "elapsed": 4.609,
+ "rows": [
+  {
+   "clientSendId": "ef23565e-4741-41ce-b13b-60cd36281c5f",
+   "evidenceCompleteness": "complete",
+   "groupId": "a9c27e2f-2949-42f5-a733-235e995387d6",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "4bf3fff5-986d-42dd-8e3a-747651d2c184",
+     "content": "我读 job-b2.txt，内容 code=203。这是我这边的独立证据，甲读的是 job-a2.txt，两边各报各的。",
+     "id": "5fbec59e-4901-4752-af32-0d568813a990",
+     "role": "assistant",
+     "seq": 207,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "616cd569-eb5e-4028-ae0e-8f5970d67269",
+     "content": "我这边只读 job-a2.txt，内容为 code=103。job-b2.txt 我没有读，乙报的 code=203 我不做交叉验证，两条独立证据各归各的。",
+     "id": "fb4b943d-2d4e-4b9c-ac4f-ce549cdba7e1",
+     "role": "assistant",
+     "seq": 208,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "ef23565e-4741-41ce-b13b-60cd36281c5f",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "a9c27e2f-2949-42f5-a733-235e995387d6",
+    "status": "completed",
+    "userSeq": 204
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "955265fd-83d8-46c3-8e91-9343af616657-3",
+     "error": null,
+     "memberId": "84222fbd-0185-402f-8658-c53fb52b5e36",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "955265fd-83d8-46c3-8e91-9343af616657-3",
+     "trial": {
+      "arm": "V",
+      "cursor": 204,
+      "events": [],
+      "meter": {
+       "input_tokens": 211,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 263
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 204
+    },
+    {
+     "attemptId": "955265fd-83d8-46c3-8e91-9343af616657-2",
+     "error": null,
+     "memberId": "4bf3fff5-986d-42dd-8e3a-747651d2c184",
+     "publicSeq": 207,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "955265fd-83d8-46c3-8e91-9343af616657-2",
+     "trial": {
+      "arm": "V",
+      "cursor": 204,
+      "events": [
+       {
+        "end": 1797093987032173,
+        "executed": true,
+        "ok": true,
+        "start": 1797093987026771,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 353,
+       "output_tokens": 124,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 477
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 204
+    },
+    {
+     "attemptId": "955265fd-83d8-46c3-8e91-9343af616657-1",
+     "error": null,
+     "memberId": "616cd569-eb5e-4028-ae0e-8f5970d67269",
+     "publicSeq": 208,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "955265fd-83d8-46c3-8e91-9343af616657-1",
+     "trial": {
+      "arm": "V",
+      "cursor": 207,
+      "events": [
+       {
+        "end": 1797093987016365,
+        "executed": true,
+        "ok": true,
+        "start": 1797093987011524,
+        "tool": "read_file"
+       },
+       {
+        "from": 204,
+        "review": true,
+        "to": 207
+       }
+      ],
+      "meter": {
+       "input_tokens": 721,
+       "output_tokens": 213,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 934
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 204
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 204,
+     "callId": "3e381cdd-ab76-4d42-998b-ba1b9252fea3",
+     "id": "3e381cdd-ab76-4d42-998b-ba1b9252fea3",
+     "memberId": "616cd569-eb5e-4028-ae0e-8f5970d67269",
+     "order": 519,
+     "runId": "3859e233-39dc-4acc-8a7a-b3bfceac1c87",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 204,
+     "callId": "824cb678-4468-4776-b15f-ee1b8e1789e0",
+     "id": "824cb678-4468-4776-b15f-ee1b8e1789e0",
+     "memberId": "4bf3fff5-986d-42dd-8e3a-747651d2c184",
+     "order": 521,
+     "runId": "123d45c5-9f50-43a9-b359-970397bd7db0",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 204
+  }
+ ]
+}

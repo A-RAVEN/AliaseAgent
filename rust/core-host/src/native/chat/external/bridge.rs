@@ -209,7 +209,24 @@ impl Binding {
         if !input.is_object() || !self.catalog.iter().any(|item| item["name"] == name) {
             return Ok(text("本轮未授权该工具或工具参数无效。", true));
         }
-        let result = match model::tool(&self.turn, &self.cfg, &call).await {
+        let mut turn = self.turn.clone();
+        turn.work_execution = work::snapshot(&turn)?;
+        let outcome = if matches!(name, "group_send" | "group_read" | "group_work")
+            && turn.member().is_some()
+        {
+            let state = self.submitted.lock().unwrap();
+            if state.decision.is_some() || !self.available() {
+                return Ok(text("本轮已结束或已提交。", true));
+            }
+            if name == "group_work" {
+                work::manage(&turn, &call)
+            } else {
+                speech::call(&turn, &call)
+            }
+        } else {
+            model::tool(&turn, &self.cfg, &call).await
+        };
+        let result = match outcome {
             Ok(v) => v,
             Err(e) => return Ok(text(&e.message, true)),
         };

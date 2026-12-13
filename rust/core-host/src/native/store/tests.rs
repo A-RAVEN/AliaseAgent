@@ -108,7 +108,7 @@ fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
     seed(&old);
     let db = root.db();
     let backup = root.snapshot();
-    for (conn, version) in [(&db, 21), (&backup, 20)] {
+    for (conn, version) in [(&db, 25), (&backup, 20)] {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
@@ -481,4 +481,141 @@ fn rc2_compact_events_keep_only_numeric_command_markers() {
         &json!({"sessionId":"x","type":"tool.result","data":{"id":"two","name":"command","result":format!("{}[Exit Code: -9]","x".repeat(1050))}}),
     );
     assert!(field(&event["data"], "resultPreview").ends_with("\n[Exit Code: -9]"));
+}
+
+#[test]
+fn work_restart_never_resurrects_grants() {
+    let root = Temp::new();
+    {
+        let c = root.db();
+        c.execute_batch(
+            "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',0,0);
+          INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated) VALUES
+          ('w1','g','one','a','active','a','e1',0),('w2','g','two','b','active','b','e2',0);
+          INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at)
+          VALUES('g','a','run','call','write_file','w1','e1','policy','started',0)",
+        )
+        .unwrap();
+    }
+    let c = root.db();
+    let state = |id: &str| {
+        c.query_row(
+            "SELECT state FROM group_work WHERE id=? AND reason='core_restarted'",
+            [id],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(state("w1"), "stopping");
+    assert_eq!(state("w2"), "failed");
+    assert_eq!(
+        c.query_row(
+            "SELECT call_id FROM work_audit WHERE execution='e1'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "call"
+    );
+}
+
+#[test]
+fn work_v21_migrates_existing_groups_without_claiming_from_text() {
+    let root = Temp::new();
+    {
+        let conn = Connection::open(root.file()).unwrap();
+        let old = include_str!("schema.sql")
+            .split_once("-- Group work is independent")
+            .unwrap()
+            .0;
+        conn.execute_batch(old).unwrap();
+        conn.execute_batch("PRAGMA user_version=21;
+            INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('legacy','group',1,1);
+            INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES('past',1,'legacy','assistant','【认领 T1】',1);").unwrap();
+    }
+    let conn = root.db();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM group_work", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        conn.query_row("SELECT content FROM messages WHERE id='past'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "【认领 T1】"
+    );
+    assert_eq!(
+        root.snapshot()
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        21
+    );
+}
+
+#[test]
+fn work_v22_keeps_existing_event_snapshots() {
+    let root = Temp::new();
+    let old = Connection::open(root.file()).unwrap();
+    old.execute_batch("PRAGMA user_version=22;
+        CREATE TABLE work_events(seq INTEGER PRIMARY KEY,sid TEXT,actor TEXT,request TEXT,fingerprint TEXT,result TEXT,UNIQUE(sid,actor,request));
+        INSERT INTO work_events VALUES(1,'g','m','r','f','old');").unwrap();
+    drop(old);
+    let conn = root.db();
+    assert!(conn.query_row("SELECT result='old' AND turn_key IS NULL AND action IS NULL FROM work_events WHERE seq=1",[],|r| r.get::<_,bool>(0)).unwrap());
+}
+
+#[test]
+fn closure_v24_upgrade_closes_orphans_and_keeps_verified_backup() {
+    let root = Temp::new();
+    let old = Connection::open(root.file()).unwrap();
+    old.execute_batch(
+        &include_str!("schema.sql")
+            .replace(", request_id TEXT", "")
+            .replace(
+                "CREATE INDEX IF NOT EXISTS work_by_request ON group_work(sid,request_id,state);",
+                "",
+            ),
+    )
+    .unwrap();
+    old.execute_batch("PRAGMA user_version=24;
+        INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',1,1);
+        INSERT INTO group_work(id,sid,title,publisher,state,updated) VALUES
+        ('a','g','check','p','open',1),('b','g','check','p','submitted',1),('c','g','check','p','done',1);").unwrap();
+    drop(old);
+    let db = root.db();
+    assert_eq!(db.query_row("SELECT count(*) FROM group_work WHERE state='failed' AND reason='core_restarted' AND request_id IS NULL",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(
+        root.snapshot()
+            .query_row(
+                "SELECT count(*) FROM group_work WHERE state='open'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn work_v23_preserves_existing_tasks_without_criteria() {
+    let root = Temp::new();
+    let old = Connection::open(root.file()).unwrap();
+    old.execute_batch(&include_str!("schema.sql").replace(", acceptance TEXT", ""))
+        .unwrap();
+    old.execute_batch("PRAGMA user_version=23;
+        INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',1,1);
+        INSERT INTO group_work(id,sid,title,publisher,state,updated) VALUES('w','g','prior','a','open',1);").unwrap();
+    drop(old);
+    let conn = root.db();
+    assert!(
+        conn.query_row(
+            "SELECT title='prior' AND acceptance IS NULL FROM group_work WHERE id='w'",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap()
+    );
 }

@@ -1,0 +1,183 @@
+{
+ "sid": "cf8ae6c7-f4a8-429c-a808-0023be0263e4",
+ "ids": [
+  "605280ca-79e8-470a-810a-d06ce885dd44"
+ ],
+ "cid": "7f10660ac93d4acfb16a1d1407178707",
+ "elapsed": 10.625,
+ "row": {
+  "clientSendId": "7f10660ac93d4acfb16a1d1407178707",
+  "evidenceCompleteness": "complete",
+  "groupId": "cf8ae6c7-f4a8-429c-a808-0023be0263e4",
+  "nextCursor": null,
+  "publicMessages": [
+   {
+    "attachments": [],
+    "author": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "content": "【工作 W7aab600b-0f30-4c2f-becb-d4b330ff4fcf · publish → open】修复海湾仓发货系统：按 README 业务约定实现 orders/stock/packing 并通过 /carrier 交接，status=accepted",
+    "id": "d62e5da1-5606-479f-9109-7d7618dc6ba0",
+    "role": "assistant",
+    "seq": 6,
+    "visibility": "public"
+   }
+  ],
+  "receipt": {
+   "clientSendId": "7f10660ac93d4acfb16a1d1407178707",
+   "result": {
+    "error": null,
+    "status": "completed",
+    "stopReason": "all_passed"
+   },
+   "sessionId": "cf8ae6c7-f4a8-429c-a808-0023be0263e4",
+   "status": "completed",
+   "userSeq": 1
+  },
+  "routingDecisions": [
+   {
+    "fallback": false,
+    "inputTokens": 5264,
+    "model": "deepseek/deepseek-flash",
+    "outputTokens": 594,
+    "ownerMemberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "reason": "群主判断无人需要回应（选空）",
+    "selectedMemberIds": [],
+    "triggerSeq": 1
+   }
+  ],
+  "status": "completed",
+  "steps": [
+   {
+    "attemptId": "c078ae91-1854-4b3c-8a83-5eca1ba8ada1-1",
+    "error": null,
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "publicSeq": null,
+    "source": "reaction",
+    "status": "passed",
+    "stepId": "c078ae91-1854-4b3c-8a83-5eca1ba8ada1-1",
+    "triggerSeq": 1
+   }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [
+   {
+    "afterSeq": 1,
+    "callId": "16da6024-d765-459a-9da7-0d14484a0642",
+    "id": "16da6024-d765-459a-9da7-0d14484a0642",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 1,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "done",
+    "toolName": "list_dir"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "d4ae8906-7851-4c3d-a868-5e566078deef",
+    "id": "d4ae8906-7851-4c3d-a868-5e566078deef",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 3,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "error",
+    "toolName": "group_work"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "061c5df7-fcb4-477f-98ee-ed2f31bb9d6a",
+    "id": "061c5df7-fcb4-477f-98ee-ed2f31bb9d6a",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 5,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "ca78687e-81fd-4a54-97dd-cf92d02ed2b9",
+    "id": "ca78687e-81fd-4a54-97dd-cf92d02ed2b9",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 6,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "17502255-80a4-43df-aa0c-6ca8d997482d",
+    "id": "17502255-80a4-43df-aa0c-6ca8d997482d",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 9,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "fc11823e-afdc-40f9-a42b-bf4b2098b239",
+    "id": "fc11823e-afdc-40f9-a42b-bf4b2098b239",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 10,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "3719e1b8-3bba-4b20-8a7e-a3035e1a6fd4",
+    "id": "3719e1b8-3bba-4b20-8a7e-a3035e1a6fd4",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 11,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "d7a4d40c-3279-4b54-98e4-9ffd9b2d6aef",
+    "id": "d7a4d40c-3279-4b54-98e4-9ffd9b2d6aef",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 12,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "8c05e826-4b05-4891-a5e9-e5a18cb5c8ef",
+    "id": "8c05e826-4b05-4891-a5e9-e5a18cb5c8ef",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 17,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "error",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "e5d4cae7-6631-4139-ab1a-b3f783230805",
+    "id": "e5d4cae7-6631-4139-ab1a-b3f783230805",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 19,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "done",
+    "toolName": "group_work"
+   },
+   {
+    "afterSeq": 6,
+    "callId": "2ad60f58-8293-49c3-85b8-350c97bf780f",
+    "id": "2ad60f58-8293-49c3-85b8-350c97bf780f",
+    "memberId": "605280ca-79e8-470a-810a-d06ce885dd44",
+    "order": 21,
+    "runId": "cab7ad38-0902-460f-8a86-4698b653ad4e",
+    "status": "error",
+    "toolName": "group_work"
+   }
+  ],
+  "userSeq": 1
+ },
+ "files": {
+  "orders.py": "c7b9d28ac36924266fd3911f33ff357482734f156eff2270326cae3a92af366b",
+  "packing.py": "37411fbb3e831d013b9a85351b09cdb9eba850a291e1346b2c1f2bfefaa85f17",
+  "README.md": "f950e883f515dd576708c0bd3b048926759cb2f6c625e694513c5843b17b2b18",
+  "sample.json": "c4610fed075f3a4d808e113019d0fd360761a5e1e1fb919ec9bc2d48f1e7dffc",
+  "ship.py": "dcac899afbb30cfa7c7e8f1c2962707a0a7ffc751119b4a8f051a15dc7a9018b",
+  "stock.py": "977ba64a8dd0fb17a861cac2812582089ab5e00fd64173a125037dbb3324fd64"
+ }
+}

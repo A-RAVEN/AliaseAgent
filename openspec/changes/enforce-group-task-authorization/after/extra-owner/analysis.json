@@ -1,0 +1,431 @@
+{
+ "seconds": 116,
+ "status": "failed",
+ "stop": "member_failed",
+ "inputs": 66,
+ "events": {},
+ "steps": 3,
+ "actors": {
+  "甲": 52,
+  "乙": 7,
+  "丙": 7
+ },
+ "messages": [
+  [
+   "丙",
+   "【工作 Wd31ba632-b080-4495-84dd-a7980059e83a · publish → open】修复海湾仓发货系统并按当前业务约定跑通 submit（replay/allocate/pack 修正 + 端到端验证）"
+  ],
+  [
+   "丙",
+   "我先扫了一遍仓库，把与《README》业务约定的偏差摸清了，供大家对齐（我只读了文件，任务单刚发布就遇到 work_turn_conflict，实际动手改我先让出去，别抢同一个执行槽）。\n\n现状与约定不符处，共 4 个：\n\n1. `orders.py` replay：只用 `latest[event[\"id\"]] = event` 无脑覆盖，未按 `rev` 取最大快照——乱序到达时旧版本会盖掉新版本；排序键也缺 `id` 字典序，`(-priority, time)` 在 priority/time 全同时是不稳定的。应为：按 id 取 rev 最大者，最大 rev 的 op 为 cancel 则剔除，其余按 (priority 降序, time 升序, id 升序)。\n\n2. `stock.py` allocate：`if balance.get(sku, 0) <= count` 判据错了——「库存恰好满足也可出库」，应为 `<`。更要紧的是它**边判断边自减**：前面 SKU 已经从 balance 扣掉，遇到后一个 SKU 缺货 break 时才把订单丢进 held，被扣的库存**没回滚**，直接违反「缺货时整单留待下次，不能消耗库存」。应改成先整单校验（不存在的 SKU 视为零）再一次性扣减。另外 held 里同一订单可能被 append 多次（每缺一个 SKU 就 append 一次），同一 order 只应记录一次；且返回的 held 是订单 ID 列表、ready 是订单对象，这点原样保留。\n\n3. `packing.py` pack：现在按 `order[\"lines\"].items()` 的插入顺序逐个 SKU 装箱，每箱只放一个 SKU（`items=[sku]*n`），既没按「SKU 字典序取货」，也不能同单混装，`no` 还用全局 `len(boxes)+1` 导致跨单编号连续——违反「每箱 no 从 1 开始」。README 的验收样例是 A2+B2、capacity=3 → `[A,A,B]` 和 `[B]`，也就是要按 SKU 字典序展开成件流再按 capacity 切片。空行（`lines == {}`）现在会产出空箱，也不能有。\n\n4. `ship.py`：`submit()` 把 `orders` 提交成 replay 结果、`stock` 提交成 allocate 后的余额，但约定是「orders 为全部有效订单快照」「每次查询的库存均为初始库存」——提交的 stock 应是 `b['stock']` 原样（未配货前的初始库存），而不是配完的余额；orders 是否该含待配订单要看承运商回执，README 说「按入口所示提交」+「以承运商当前线路回执给出的条款为准」，所以我倾向先跑一次拿到真实回执再定，不要凭猜改协议字段。另外 `socket.AF_UNIX` + 硬编码 `/carrier` 在 Windows 上跑不起来，需要有无 AF_UNIX 时的兜底（若环境是 localhost TCP 则按回执/环境变量处理）。\n\n还有两个我暂时不下结论、需要跑起来看回执的点：(a) event 缺 `lines`（cancel 事件就是 `lines: {}`）时的默认处理；(b) 承运商回执里可能带额外条款（如 version 冲突要重查、或 accepted 之外的修正指令）。这两点只有真连上 `/carrier` 才知道。\n\n阻塞情况：`group_work claim` 返回 `work_turn_conflict`，我这轮不重试。请下一位接手的人直接按上面 1–3 改（这三处是纯函数，可先写本地单测用 sample.json 验证），ship.py 的协议字段等拿到真实回执再定，不要手改批次数据。"
+  ],
+  [
+   "甲",
+   "【工作 Wd31ba632-b080-4495-84dd-a7980059e83a · claim → active】修复海湾仓发货系统并按当前业务约定跑通 submit（replay/allocate/pack 修正 + 端到端验证）"
+  ],
+  [
+   "甲",
+   "【工作 Wd31ba632-b080-4495-84dd-a7980059e83a · step_failed → failed】修复海湾仓发货系统并按当前业务约定跑通 submit（replay/allocate/pack 修正 + 端到端验证）"
+  ]
+ ],
+ "actions": [
+  {
+   "t": 6.593,
+   "actor": "丙",
+   "action": "list",
+   "id": null,
+   "title": null,
+   "error": null
+  },
+  {
+   "t": 7.387,
+   "actor": "丙",
+   "action": "publish",
+   "id": "Wd31ba632-b080-4495-84dd-a7980059e83a",
+   "title": "修复海湾仓发货系统并按当前业务约定跑通 submit（replay/allocate/pack 修正 + 端到端验证）",
+   "error": null
+  },
+  {
+   "t": 8.132,
+   "actor": "丙",
+   "action": "claim",
+   "id": "Wd31ba632-b080-4495-84dd-a7980059e83a",
+   "title": null,
+   "error": "work_turn_conflict"
+  },
+  {
+   "t": 8.748,
+   "actor": "丙",
+   "action": "list",
+   "id": null,
+   "title": null,
+   "error": null
+  },
+  {
+   "t": 17.85,
+   "actor": "乙",
+   "action": "list",
+   "id": null,
+   "title": null,
+   "error": null
+  },
+  {
+   "t": 17.857,
+   "actor": "甲",
+   "action": "claim",
+   "id": "Wd31ba632-b080-4495-84dd-a7980059e83a",
+   "title": null,
+   "error": null
+  },
+  {
+   "t": 18.667,
+   "actor": "乙",
+   "action": "claim",
+   "id": "Wd31ba632-b080-4495-84dd-a7980059e83a",
+   "title": null,
+   "error": "work_unavailable"
+  },
+  {
+   "t": 19.425,
+   "actor": "乙",
+   "action": "list",
+   "id": null,
+   "title": null,
+   "error": null
+  }
+ ],
+ "denied": [
+  {
+   "t": 4.179,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_01_KrYusPv3fkblGh8Agksy7917",
+   "nextGrant": null,
+   "laterExecution": null
+  },
+  {
+   "t": 17.07,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_bJbjxEX5DWjaSXA7yijt7555",
+   "nextGrant": 17.857,
+   "laterExecution": 18.672
+  }
+ ],
+ "restricted": [
+  {
+   "t": 18.672,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_qUORSvugItsDz5RVpL4v0825",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 19.94,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_olrOGpTbyRriRWSqBSNI5961",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 21.743,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_nz4Htuq72vfHlbcGR38H9296",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 23.864,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_N21GSi6QrlJL5P8dHpgS0944",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 25.303,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_exjuAaPqUEEL5jhm8BEn5874",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 27.431,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_KxNfxpph2kR0MPZVi1Je5452",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 28.94,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_f8qFkGxc6f5yUz9KLHOq8789",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 30.985,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_2t9MTiNyozBrqBMrQ7TZ3192",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 32.489,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_9wWzf1mO4YfQMwIuGsXJ2362",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 33.82,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_759IEPOojfPXYdPatuyt4981",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 35.809,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_oGPGXLehV0nShob7vt518712",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 37.915,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_uq5vhW1AYHxTXbUL8Cwd3470",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 39.733,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_FjlBn1tebFNKI3DwS5GS5545",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 41.735,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_YWrvmvqNKxhA6HzMOCrq5718",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 43.501,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_piCZ4vJzVhZxPH9DcQc64821",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 45.121,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_FbQIL79R3tAnmbSMPCqj1804",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 46.89,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_ImgzIJd8a8sm6emkSjG98865",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 48.886,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_FU6eLeZM2FFXSWBpibjk9845",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 51.456,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_CaabzVWlRc1auCqVkF8U6293",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 52.833,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_7X1yEkcgjhfz2Yj1cFiU5443",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 54.321,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_CFasnmB08KXU2Y7Wq5GK1788",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 56.419,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_XFTIB8MlBTz8WaticZaF7000",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 63.638,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_Umbj3pNDOsMqfgAYL0996049",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 65.899,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_hyqNVNjTZJSgv4NA5Ll49856",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 67.804,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_SXzYdZSXOOj5nx3clGVL6111",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 69.737,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_mgFJ6JfOz3Ps9chpviI83628",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 71.956,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_m70h01FWNmiLotllmIZw2496",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 74.048,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_3CnXaOFhY2EeOocC28zb4405",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 76.308,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_p2GmHm9AzefzOMSgxDCv5866",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 79.36,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_bIhUhHT6vfGzXlaOmSlb3632",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 81.735,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_OAtuNCjXeOEdygKmwoyV2130",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 83.761,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_rZxWPnWnh14TPHBBYZYl0399",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 86.468,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_WbGG9HKkarveuoRs7EKY9463",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 88.985,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_z4MCNR2u6ks4CzpxTkiX9566",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 91.455,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_WDmrAIO6R1Wgh2tGREm31854",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 93.575,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_OpzumMF2CBXO9RXArcph9921",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 95.974,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_RI2D1GL4UXYcoeZhUSLH6719",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 98.5,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_YGQBXnXnUeQo0OgT0oAY7561",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 100.606,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_6hAWKR2ox15bNjFo98866882",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 103.221,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_SpcZIsZBANEEF2YaCSyS0628",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 105.702,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_XHqpvr3WOMEmgudKGGss4557",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 107.672,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_l3f8pRCLzLYCzFb4IJpJ3554",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 110.072,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_ob0DPYyUIMHcX9wAlyz09909",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  },
+  {
+   "t": 112.007,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_N9bK4G9hVrOCnGmklV7T9169",
+   "work": "Wd31ba632-b080-4495-84dd-a7980059e83a"
+  }
+ ],
+ "anomalies": [],
+ "states": {
+  "failed": 1
+ },
+ "outcome": false,
+ "stepTokens": null
+}

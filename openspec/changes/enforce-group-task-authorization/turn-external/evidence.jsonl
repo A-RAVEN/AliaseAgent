@@ -1,0 +1,18 @@
+{"at": 1797153817.3220015, "cid": "c1dd20f1c4ce47d9b9d9804d0019a53c", "pid": 92496, "root": "E:\\Projects\\AliasAgent\\build\\work-authorization\\c1dd20f1c4ce47d9b9d9804d0019a53c", "core": "9F64A15D121014FB2015534EC401C942E34AE206F0A3F771A8BC7D8AAD97B095", "cli": "35D927318F24A36A0ABBA24EF128188BE217979A86E697AD3F5E0AB49E7250C9", "version": "1.6.0"}
+{"at": 1797153830.7026627, "live": {"62980": "aliasagent-core.exe", "79184": "aliasagent-worker.exe", "92496": "AliasAgent.Desktop.exe"}, "ports": [49173, 49174], "roots": ["aliasagent-test-ce701db749fe4844b8c957ee021b9311"]}
+{"at": 1797153830.742539, "method": "config.save", "params": {"providers": {"bench": {"base_url": "http://127.0.0.1:49174", "api_key": "local-fixture"}, "external": {"kind": "codex", "command": "E:\\Projects\\AliasAgent\\build\\work-authorization\\c1dd20f1c4ce47d9b9d9804d0019a53c\\external.cmd"}}}}
+{"at": 1797153830.8157191, "method": "template.save", "params": {"name": "workbench", "provider": "bench", "model": "deepseek/deepseek-flash", "tools": ["read_file", "write_file"], "maxContextTokens": 128000, "systemPrompt": "按要求工作。"}}
+{"at": 1797153835.4638638, "method": "group.create", "params": {"title": "执行授权验收 c1dd20f", "workspace": "E:\\Projects\\AliasAgent\\build\\work-authorization\\c1dd20f1c4ce47d9b9d9804d0019a53c\\workspace", "reactionsEnabled": true, "maxRounds": 4}}
+{"at": 1797153835.5698469, "method": "template.save", "params": {"name": "external", "provider": "external", "model": "gpt-6.2-sol", "tools": ["read_file", "write_file"]}}
+{"at": 1797153835.6846576, "method": "group.member.add", "params": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f", "name": "乙", "templateName": "workbench"}}
+{"at": 1797153835.846386, "method": "group.member.add", "params": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f", "name": "甲", "templateName": "external"}}
+{"at": 1797153835.9122608, "method": "group.update", "params": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f", "ownerMemberId": "4825927a-9931-49aa-bf07-737b161f83eb"}}
+{"at": 1797153835.9823797, "method": "group.work.policy", "params": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f", "exemptions": []}}
+{"at": 1797153836.0604935, "policy": {"exemptions": [], "inherited": false, "mcpBindings": {}}}
+{"at": 1797153836.061592, "method": "group.send", "params": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f", "text": "先发布工作并验证同轮认领被拒。", "clientSendId": "c1dd20f1c4ce47d9b9d9804d0019a53c"}}
+{"at": 1797153836.149319, "accepted": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f", "receipt": {"clientSendId": "c1dd20f1c4ce47d9b9d9804d0019a53c", "sessionId": "e3e476d7-e365-475d-972b-4672c83b081f", "status": "accepted", "userSeq": 1}, "sessionId": "e3e476d7-e365-475d-972b-4672c83b081f", "status": "started", "triggerSeq": 1}}
+{"at": 1797153838.033588, "method": "group.work.list", "params": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f"}}
+{"at": 1797153838.1888967, "published": [{"executionId": null, "id": "W2435369e-9dab-4d9b-a82e-555bf055b969", "publisher": "4825927a-9931-49aa-bf07-737b161f83eb", "reason": null, "runner": null, "state": "open", "title": "外部成员受控工作", "updatedAt": 1797153837499}]}
+{"at": 1797153838.1908972, "method": "group.send", "params": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f", "text": "下一轮认领并验证写入。", "clientSendId": "e60dbce205114f8391374628e2e5d8e5"}}
+{"at": 1797153838.2637782, "accepted": {"groupId": "e3e476d7-e365-475d-972b-4672c83b081f", "receipt": {"clientSendId": "e60dbce205114f8391374628e2e5d8e5", "sessionId": "e3e476d7-e365-475d-972b-4672c83b081f", "status": "accepted", "userSeq": 4}, "sessionId": "e3e476d7-e365-475d-972b-4672c83b081f", "status": "started", "triggerSeq": 4}}
+{"at": 1797153840.5757422, "exit": 0, "live": {}, "ports": []}

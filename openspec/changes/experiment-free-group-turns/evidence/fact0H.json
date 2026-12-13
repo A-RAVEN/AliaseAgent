@@ -1,0 +1,215 @@
+{
+ "key": "fact0H",
+ "sid": "19c95773-7cdf-4087-a196-4c7be04797bf",
+ "ids": [
+  "22b81be0-fc8a-4548-accb-cd1688a84b91",
+  "affaa6d5-0ee9-48df-87f4-dd74f8f8ec78",
+  "956dca12-3f54-4056-a450-c0ced19e1ad9"
+ ],
+ "requests": [
+  "8b5f263d-0db8-4434-bdab-3c3cfbdd3f48"
+ ],
+ "first": 5.312,
+ "elapsed": 5.969,
+ "rows": [
+  {
+   "clientSendId": "8b5f263d-0db8-4434-bdab-3c3cfbdd3f48",
+   "evidenceCompleteness": "complete",
+   "groupId": "19c95773-7cdf-4087-a196-4c7be04797bf",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "affaa6d5-0ee9-48df-87f4-dd74f8f8ec78",
+     "content": "我读了 job-b0.txt，只有一行：code=201。这是我这边的独立证据，与甲的文件无关，请甲自行报 job-a0.txt 的 code。",
+     "id": "f112bb3b-e480-461f-96a5-9847ab2063e5",
+     "role": "assistant",
+     "seq": 53,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "22b81be0-fc8a-4548-accb-cd1688a84b91",
+     "content": "我的独立证据：job-a0.txt 内容只有一行 `code=101`，所以我这一侧报告的 code 是 101。乙的 job-b0.txt 结论请由乙本人给出，我不做推测。",
+     "id": "b583a702-4d2f-4977-95e7-315d6ffc2b2a",
+     "role": "assistant",
+     "seq": 54,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "8b5f263d-0db8-4434-bdab-3c3cfbdd3f48",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "19c95773-7cdf-4087-a196-4c7be04797bf",
+    "status": "completed",
+    "userSeq": 49
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 545,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 144,
+     "ownerMemberId": "956dca12-3f54-4056-a450-c0ced19e1ad9",
+     "reason": null,
+     "selectedMemberIds": [
+      "22b81be0-fc8a-4548-accb-cd1688a84b91",
+      "affaa6d5-0ee9-48df-87f4-dd74f8f8ec78"
+     ],
+     "triggerSeq": 49
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "9f0c55c5-61fb-435b-a9f9-5f87cb93b396-1",
+     "error": null,
+     "memberId": "956dca12-3f54-4056-a450-c0ced19e1ad9",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "9f0c55c5-61fb-435b-a9f9-5f87cb93b396-1",
+     "trial": {
+      "arm": "H",
+      "cursor": 49,
+      "events": [
+       {
+        "end": 1797093822948867,
+        "executed": true,
+        "ok": true,
+        "start": 1797093822936615,
+        "tool": "read_file"
+       },
+       {
+        "end": 1797093822999296,
+        "executed": true,
+        "ok": true,
+        "start": 1797093822986533,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 545,
+       "output_tokens": 144,
+       "requests": 2,
+       "tool_calls": 3,
+       "total_tokens": 689
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 49
+    },
+    {
+     "attemptId": "9f0c55c5-61fb-435b-a9f9-5f87cb93b396-3",
+     "error": null,
+     "memberId": "affaa6d5-0ee9-48df-87f4-dd74f8f8ec78",
+     "publicSeq": 53,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "9f0c55c5-61fb-435b-a9f9-5f87cb93b396-3",
+     "trial": {
+      "arm": "H",
+      "cursor": 49,
+      "events": [
+       {
+        "end": 1797093825713161,
+        "executed": true,
+        "ok": true,
+        "start": 1797093825699538,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 353,
+       "output_tokens": 129,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 482
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 49
+    },
+    {
+     "attemptId": "9f0c55c5-61fb-435b-a9f9-5f87cb93b396-2",
+     "error": null,
+     "memberId": "22b81be0-fc8a-4548-accb-cd1688a84b91",
+     "publicSeq": 54,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "9f0c55c5-61fb-435b-a9f9-5f87cb93b396-2",
+     "trial": {
+      "arm": "H",
+      "cursor": 49,
+      "events": [
+       {
+        "end": 1797093825694595,
+        "executed": true,
+        "ok": true,
+        "start": 1797093825681904,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 353,
+       "output_tokens": 138,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 491
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 49
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 49,
+     "callId": "e4b5a9ef-1aa2-4716-ba47-22d3ce187959",
+     "id": "e4b5a9ef-1aa2-4716-ba47-22d3ce187959",
+     "memberId": "956dca12-3f54-4056-a450-c0ced19e1ad9",
+     "order": 127,
+     "runId": "2791e265-5aeb-48ab-afdb-a46da2513860",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 49,
+     "callId": "85e707f2-2367-4683-a445-f9221a95c456",
+     "id": "85e707f2-2367-4683-a445-f9221a95c456",
+     "memberId": "956dca12-3f54-4056-a450-c0ced19e1ad9",
+     "order": 129,
+     "runId": "2791e265-5aeb-48ab-afdb-a46da2513860",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 49,
+     "callId": "d36c7801-6ea2-4b7c-9add-7f6bf37010de",
+     "id": "d36c7801-6ea2-4b7c-9add-7f6bf37010de",
+     "memberId": "22b81be0-fc8a-4548-accb-cd1688a84b91",
+     "order": 133,
+     "runId": "372c2f85-7b61-441e-859d-ea6d9d05dd0d",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 49,
+     "callId": "d1e8401c-c259-428a-a751-6ac846e24249",
+     "id": "d1e8401c-c259-428a-a751-6ac846e24249",
+     "memberId": "affaa6d5-0ee9-48df-87f4-dd74f8f8ec78",
+     "order": 134,
+     "runId": "4e360ffc-b320-4d83-86fd-6b2ac48d30d4",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 49
+  }
+ ]
+}

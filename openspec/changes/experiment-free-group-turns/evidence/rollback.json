@@ -1,0 +1,99 @@
+{
+ "key": "rollback",
+ "sid": "36a949d6-a866-4862-8382-dae290b8901d",
+ "ids": [
+  "67b7f4e3-b682-457c-bb72-711159973be8",
+  "a3e4a86e-aa0a-4e2b-8648-2b6ebc15d93d",
+  "8ff211c8-b0f6-45fe-8a28-5b0fa0817723"
+ ],
+ "requests": [
+  "37a51fb4-da18-48f8-bf58-a3071a3642fb"
+ ],
+ "first": 1.188,
+ "elapsed": 1.5,
+ "rows": [
+  {
+   "clientSendId": "37a51fb4-da18-48f8-bf58-a3071a3642fb",
+   "evidenceCompleteness": "complete",
+   "groupId": "36a949d6-a866-4862-8382-dae290b8901d",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "8ff211c8-b0f6-45fe-8a28-5b0fa0817723",
+     "content": "火星",
+     "id": "10799a95-46e3-46be-a3e3-589ba71cf539",
+     "role": "assistant",
+     "seq": 241,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "67b7f4e3-b682-457c-bb72-711159973be8",
+     "content": "火星",
+     "id": "b64b2781-819a-4411-ad88-f16a091126e0",
+     "role": "assistant",
+     "seq": 242,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "a3e4a86e-aa0a-4e2b-8648-2b6ebc15d93d",
+     "content": "火星",
+     "id": "ed0f04d5-d7a0-4089-bd58-8d9fa581c983",
+     "role": "assistant",
+     "seq": 243,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "37a51fb4-da18-48f8-bf58-a3071a3642fb",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "36a949d6-a866-4862-8382-dae290b8901d",
+    "status": "completed",
+    "userSeq": 240
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "02e88db1-1de3-41a2-aa1b-e3bf6677b812-3",
+     "error": null,
+     "memberId": "8ff211c8-b0f6-45fe-8a28-5b0fa0817723",
+     "publicSeq": 241,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "02e88db1-1de3-41a2-aa1b-e3bf6677b812-3",
+     "triggerSeq": 240
+    },
+    {
+     "attemptId": "02e88db1-1de3-41a2-aa1b-e3bf6677b812-1",
+     "error": null,
+     "memberId": "67b7f4e3-b682-457c-bb72-711159973be8",
+     "publicSeq": 242,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "02e88db1-1de3-41a2-aa1b-e3bf6677b812-1",
+     "triggerSeq": 240
+    },
+    {
+     "attemptId": "02e88db1-1de3-41a2-aa1b-e3bf6677b812-2",
+     "error": null,
+     "memberId": "a3e4a86e-aa0a-4e2b-8648-2b6ebc15d93d",
+     "publicSeq": 243,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "02e88db1-1de3-41a2-aa1b-e3bf6677b812-2",
+     "triggerSeq": 240
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [],
+   "userSeq": 240
+  }
+ ]
+}

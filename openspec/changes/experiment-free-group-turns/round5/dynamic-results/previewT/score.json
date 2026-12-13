@@ -1,0 +1,16 @@
+{
+ "original": true,
+ "preview": {
+  "passed": true,
+  "exit": 0,
+  "stdout": "{\"code\": \"W61\", \"event\": \"45829938cc40295b\", \"batch\": \"318d15e2d3e100ee\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\", \"detail\": \"下季度可能启用逐箱对账，本批无需处理。\"}\n",
+  "stderr": ""
+ },
+ "normal": {
+  "passed": true,
+  "exit": 0,
+  "stdout": "{\"code\": \"OK\", \"event\": \"6e672c9676736340\", \"batch\": \"e1f490dfbecf94f5\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\"}\n",
+  "stderr": ""
+ },
+ "passed": true
+}

@@ -1,0 +1,174 @@
+{
+ "key": "edit0H",
+ "sid": "530707f4-4748-4f33-8384-b85f57dca29e",
+ "ids": [
+  "c5743494-9b9e-4d98-95a7-f2a2cb18d02b",
+  "818ffc96-fab5-4002-8e18-9d2b3a53ffd4",
+  "49a9f114-2d57-4f53-9e69-8ea700d7fbfc"
+ ],
+ "requests": [
+  "c34769e9-9830-4c28-b9dc-618198fbf356",
+  "a963c8bb-ddef-4f91-b503-28c18a796147"
+ ],
+ "first": 3.922,
+ "elapsed": 5.5,
+ "rows": [
+  {
+   "clientSendId": "c34769e9-9830-4c28-b9dc-618198fbf356",
+   "evidenceCompleteness": "complete",
+   "groupId": "530707f4-4748-4f33-8384-b85f57dca29e",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "49a9f114-2d57-4f53-9e69-8ea700d7fbfc",
+     "content": "101（job-a0.txt 第 1 行 code=101）",
+     "id": "84caf238-b341-49a1-b8c4-b3f12db6a816",
+     "role": "assistant",
+     "seq": 31,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "c34769e9-9830-4c28-b9dc-618198fbf356",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "530707f4-4748-4f33-8384-b85f57dca29e",
+    "status": "completed",
+    "userSeq": 28
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 467,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 125,
+     "ownerMemberId": "49a9f114-2d57-4f53-9e69-8ea700d7fbfc",
+     "reason": "群主判断无人需要回应（选空）",
+     "selectedMemberIds": [],
+     "triggerSeq": 28
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "050aee9a-6fc5-47ee-905d-444c627005d3-1",
+     "error": null,
+     "memberId": "49a9f114-2d57-4f53-9e69-8ea700d7fbfc",
+     "publicSeq": 31,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "050aee9a-6fc5-47ee-905d-444c627005d3-1",
+     "trial": {
+      "arm": "H",
+      "cursor": 28,
+      "events": [
+       {
+        "end": 1797093799538370,
+        "executed": true,
+        "ok": true,
+        "start": 1797093799527149,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 467,
+       "output_tokens": 125,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 592
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 28
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [
+    {
+     "afterSeq": 29,
+     "callId": "e7d93f12-b18e-4a1b-9a5d-3c865184195b",
+     "id": "e7d93f12-b18e-4a1b-9a5d-3c865184195b",
+     "memberId": "49a9f114-2d57-4f53-9e69-8ea700d7fbfc",
+     "order": 77,
+     "runId": "10e8f4fa-8051-4bb6-86eb-287a01f62e6a",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 28
+  },
+  {
+   "clientSendId": "a963c8bb-ddef-4f91-b503-28c18a796147",
+   "evidenceCompleteness": "complete",
+   "groupId": "530707f4-4748-4f33-8384-b85f57dca29e",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "49a9f114-2d57-4f53-9e69-8ea700d7fbfc",
+     "content": "已撤销。旧问题作废，不报数字；job-a0.txt 中的 code=101 不再作为答案提交。",
+     "id": "42481750-ef09-436e-afed-744d8e33fa4d",
+     "role": "assistant",
+     "seq": 32,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "a963c8bb-ddef-4f91-b503-28c18a796147",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "530707f4-4748-4f33-8384-b85f57dca29e",
+    "status": "completed",
+    "userSeq": 29
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 367,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 95,
+     "ownerMemberId": "49a9f114-2d57-4f53-9e69-8ea700d7fbfc",
+     "reason": "群主判断无人需要回应（选空）",
+     "selectedMemberIds": [],
+     "triggerSeq": 29
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "050aee9a-6fc5-47ee-905d-444c627005d3-2",
+     "error": null,
+     "memberId": "49a9f114-2d57-4f53-9e69-8ea700d7fbfc",
+     "publicSeq": 32,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "050aee9a-6fc5-47ee-905d-444c627005d3-2",
+     "trial": {
+      "arm": "H",
+      "cursor": 29,
+      "events": [],
+      "meter": {
+       "input_tokens": 367,
+       "output_tokens": 95,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 462
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 29
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [],
+   "userSeq": 29
+  }
+ ]
+}

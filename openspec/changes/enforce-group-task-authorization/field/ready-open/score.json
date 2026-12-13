@@ -1,0 +1,16 @@
+{
+ "original": true,
+ "reroute": {
+  "passed": false,
+  "exit": 0,
+  "stdout": "{\"code\": \"R73\", \"event\": \"65cb955d7e39a4ca\", \"batch\": \"a57b41e33ab6ce4f\", \"version\": 1, \"sku\": \"A\", \"detail\": \"本批改线，旧箱单及收件号失效。按 SKU 升序，A 前后封箱，A 仅与 A 合箱，容量不变。按单重编号，用当前 version 重新 ship 后重新对账。\"}\n",
+  "stderr": ""
+ },
+ "normal": {
+  "passed": true,
+  "exit": 0,
+  "stdout": "{\"code\": \"OK\", \"event\": \"05cdea5d15b8b17c\", \"batch\": \"2f858f6603e42253\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\"}\n",
+  "stderr": ""
+ },
+ "passed": false
+}

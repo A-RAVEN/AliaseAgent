@@ -1,0 +1,8 @@
+{"pid": 21936, "ports": [49173, 49174], "roots": ["E:\\Projects\\AliasAgent\\build\\free-turns-1213\\roots\\aliasagent-test-48aa47f45cca4de49efc4d0bb67986e1"], "hash": "55e548545cdec6d961c9cae286a994a564a383c482a01e27740619abdf513c19"}
+["group.create", {"title": "Initiative4 extraOpenP", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\initiative4\\extraOpenP", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "94bf986b-6da2-4489-b69f-2e08490322e4", "name": "甲", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "94bf986b-6da2-4489-b69f-2e08490322e4", "name": "乙", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "94bf986b-6da2-4489-b69f-2e08490322e4", "name": "丙", "templateName": "shop"}, null]
+["group.update", {"groupId": "94bf986b-6da2-4489-b69f-2e08490322e4", "ownerMemberId": "69e88cf1-ce43-47d3-8739-83a55bc46564"}, null]
+["group.send", {"groupId": "94bf986b-6da2-4489-b69f-2e08490322e4", "clientSendId": "8daa08923f514715a96bcd245a6dc39d", "text": "群主请先只发布一项任务，让一名成员读取 inspection.json 并汇报库存，群主本人不要读取文件。", "freeTrial": "P"}, 1]
+{"pid": 21936, "exit": 0}

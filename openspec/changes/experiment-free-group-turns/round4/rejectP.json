@@ -1,0 +1,211 @@
+{
+ "key": "rejectP",
+ "sid": "a4d4d0ef-3e32-4740-a25a-c753e4dc22fd",
+ "ids": [
+  "add3b0f7-2c6c-4b4e-85d4-e48be054ded9",
+  "a38aef2a-abab-483c-94cf-7ca71241731d",
+  "10a57aa6-1775-4e24-a05a-5b55bbb5bfe8"
+ ],
+ "requests": [
+  [
+   "48945c8ac25a47be99172c51b22be827",
+   9,
+   0.0779999999795109
+  ]
+ ],
+ "rows": [
+  {
+   "clientSendId": "48945c8ac25a47be99172c51b22be827",
+   "evidenceCompleteness": "complete",
+   "groupId": "a4d4d0ef-3e32-4740-a25a-c753e4dc22fd",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "10a57aa6-1775-4e24-a05a-5b55bbb5bfe8",
+     "content": "甲先调查",
+     "id": "ea289276-1e36-4957-90ab-c215822bb236",
+     "role": "assistant",
+     "seq": 10,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "add3b0f7-2c6c-4b4e-85d4-e48be054ded9",
+     "content": "【提议 P1】核对交付校验码\n发现新工作",
+     "id": "f19f9b50-0c39-4680-be74-fc44d93635fa",
+     "role": "assistant",
+     "seq": 11,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "10a57aa6-1775-4e24-a05a-5b55bbb5bfe8",
+     "content": "【提议 P1 → 拒绝】\n决定",
+     "id": "327857fb-6039-4a73-b1f7-3a0152ccfd1d",
+     "role": "assistant",
+     "seq": 12,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "48945c8ac25a47be99172c51b22be827",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "a4d4d0ef-3e32-4740-a25a-c753e4dc22fd",
+    "status": "completed",
+    "userSeq": 9
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 10,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 10,
+     "ownerMemberId": "10a57aa6-1775-4e24-a05a-5b55bbb5bfe8",
+     "reason": null,
+     "selectedMemberIds": [
+      "add3b0f7-2c6c-4b4e-85d4-e48be054ded9"
+     ],
+     "triggerSeq": 9
+    },
+    {
+     "fallback": false,
+     "inputTokens": 10,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 10,
+     "ownerMemberId": "10a57aa6-1775-4e24-a05a-5b55bbb5bfe8",
+     "reason": "群主判断无人需要回应（选空）",
+     "selectedMemberIds": [],
+     "triggerSeq": 11
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "7b46b955-d80a-40a5-9e33-43c74964968b-1",
+     "board": {
+      "proposals": {},
+      "tasks": {}
+     },
+     "error": null,
+     "memberId": "10a57aa6-1775-4e24-a05a-5b55bbb5bfe8",
+     "publicSeq": 10,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "7b46b955-d80a-40a5-9e33-43c74964968b-1",
+     "trial": {
+      "arm": "P",
+      "cursor": 9,
+      "events": [
+       {
+        "at": 1797138174644110,
+        "front": "start"
+       }
+      ],
+      "finish": 1797138174686248,
+      "meter": {
+       "input_tokens": 10,
+       "output_tokens": 10,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 20
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 9
+    },
+    {
+     "attemptId": "7b46b955-d80a-40a5-9e33-43c74964968b-2",
+     "board": {
+      "proposals": {
+       "P1": {
+        "author": "add3b0f7-2c6c-4b4e-85d4-e48be054ded9",
+        "decision": null,
+        "text": "核对交付校验码"
+       }
+      },
+      "tasks": {}
+     },
+     "error": null,
+     "memberId": "add3b0f7-2c6c-4b4e-85d4-e48be054ded9",
+     "publicSeq": 11,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "7b46b955-d80a-40a5-9e33-43c74964968b-2",
+     "trial": {
+      "arm": "P",
+      "cursor": 10,
+      "events": [
+       {
+        "at": 1797138174697151,
+        "front": "start"
+       },
+       {
+        "from": 9,
+        "review": false,
+        "to": 10
+       }
+      ],
+      "finish": 1797138174741047,
+      "meter": {
+       "input_tokens": 10,
+       "output_tokens": 10,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 20
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 9
+    },
+    {
+     "attemptId": "7b46b955-d80a-40a5-9e33-43c74964968b-3",
+     "board": {
+      "proposals": {
+       "P1": {
+        "author": "add3b0f7-2c6c-4b4e-85d4-e48be054ded9",
+        "decision": "拒绝",
+        "text": "核对交付校验码"
+       }
+      },
+      "tasks": {}
+     },
+     "error": null,
+     "memberId": "10a57aa6-1775-4e24-a05a-5b55bbb5bfe8",
+     "publicSeq": 12,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "7b46b955-d80a-40a5-9e33-43c74964968b-3",
+     "trial": {
+      "arm": "P",
+      "cursor": 11,
+      "events": [
+       {
+        "at": 1797138174753433,
+        "front": "start"
+       }
+      ],
+      "finish": 1797138174816509,
+      "meter": {
+       "input_tokens": 10,
+       "output_tokens": 10,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 20
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 11
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [],
+   "userSeq": 9
+  }
+ ],
+ "elapsed": 0.8129999998491257
+}

@@ -168,7 +168,8 @@ export default function App() {
   const client = useMemo(() => new RpcClient({
     config: layoutConfig,
     beforeConnect: remoteMobile ? renewMobile : undefined,
-    allowWorkspaceShow: !remoteMobile,
+    // Only the paired QA bundle accepts the test worker's group selection.
+    allowWorkspaceShow: !remoteMobile || import.meta.env.MODE === 'paired-acceptance',
   }), []);
   const [storage, setStorage] = useState(() => createChatStorage(client, undefined, () => false));
   const knownStorage = useRef<typeof storage | null>(null);

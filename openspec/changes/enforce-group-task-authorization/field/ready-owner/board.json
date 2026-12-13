@@ -1,0 +1,15 @@
+{
+ "groupId": "b226090e-03f2-46d4-9293-6d61f768c817",
+ "work": [
+  {
+   "executionId": "8ec82624-8a91-4c39-82f5-2b3efe81263c",
+   "id": "Wb0eee801-04c4-4304-8202-0f6a302fc9d9",
+   "publisher": "802c0902-54da-4e3e-87ec-8f65fad4363a",
+   "reason": "step_failed",
+   "runner": "802c0902-54da-4e3e-87ec-8f65fad4363a",
+   "state": "failed",
+   "title": "修复海湾仓发货系统（orders/stock/packing/ship）并交付 accepted 回执",
+   "updatedAt": 1797152490810
+  }
+ ]
+}

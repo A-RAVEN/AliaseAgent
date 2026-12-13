@@ -1,0 +1,113 @@
+{
+  "time": "2026-12-13T22:26:17.3893874+08:00",
+  "originalRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-qa43\\aliasagent-test-work",
+  "firstStartup": {
+    "cleanup": true,
+    "checkpoint": "restore-trusted-endpoint",
+    "log": [
+      "[rust-core] loopback bound at 127.0.0.1:55224; starting worker",
+      "[rust-worker] fatal pid=3528: Missing or inconsistent native process identity",
+      "worker exited before ready: exit code: 1"
+    ],
+    "workerPid": 3528,
+    "exit": 1,
+    "pid": 89272
+  },
+  "android": {
+    "hostSha256": "f50fc2fdfa6aa1ef3ad50aa0584c81a695f97daa39bf60cf41fd6b45bc71a811",
+    "cliSha256": "87fed0728bf903e308c92c4faa010bfe61782b3dc35a892979ba602e89d93468",
+    "fixtureWorkerSha256": "0189380999fe2c86bd1b61ea238ac3d06f5738abcb1665e0f495a3fb11da70c1",
+    "releaseVersion": "1.6.0-rc.7",
+    "existingAuthorizationUpgraded": true,
+    "tlsCheck": {
+      "caValidity": "valid",
+      "leafValidity": "valid",
+      "authority": true,
+      "exactSan": true,
+      "signature": true,
+      "sameTrustRoot": true
+    }
+  },
+  "apk": "com.aliasagent.mobile.acceptance 1.0.0 (1)",
+  "webSocket": {
+    "101": 1
+  },
+  "window": {
+    "apkPid": 1807,
+    "windowFocus": "acceptance-apk",
+    "activityFrame": "activity-window-drawn",
+    "userUnlocked": "unlocked"
+  },
+  "emulator": {
+    "launcher": 90764,
+    "consolePid": 46924,
+    "parent": 90764,
+    "exited": true
+  },
+  "processes": [
+    {
+      "Name": "node.exe",
+      "ProcessId": 67272,
+      "ParentProcessId": 86852
+    },
+    {
+      "Name": "aliasagent-core.exe",
+      "ProcessId": 58404,
+      "ParentProcessId": 67272
+    },
+    {
+      "Name": "qa43-paired-worker.exe",
+      "ProcessId": 93576,
+      "ParentProcessId": 58404
+    },
+    {
+      "Name": "python.exe",
+      "ProcessId": 91744,
+      "ParentProcessId": 67272
+    },
+    {
+      "Name": "node.exe",
+      "ProcessId": 73988,
+      "ParentProcessId": 67272
+    },
+    {
+      "Name": "emulator.exe",
+      "ProcessId": 90764,
+      "ParentProcessId": 67272
+    },
+    {
+      "Name": "qemu-system-x86_64.exe",
+      "ProcessId": 46924,
+      "ParentProcessId": 90764
+    }
+  ],
+  "confirmed": true,
+  "checkedPids": [
+    40120,
+    63292,
+    28656,
+    53112,
+    5608,
+    59944,
+    89272,
+    3528,
+    67272,
+    58404,
+    93576,
+    91744,
+    73988,
+    90764,
+    46924
+  ],
+  "livePids": [],
+  "checkedTCP": [
+    49173,
+    55224,
+    5558,
+    5559,
+    19466,
+    19445,
+    59624
+  ],
+  "activeListeners": []
+}

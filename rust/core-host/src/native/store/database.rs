@@ -4,7 +4,7 @@ use super::*;
 use rusqlite::OpenFlags;
 use std::fs;
 
-const VERSION: i64 = 21;
+const VERSION: i64 = 25;
 const SCHEMA: &str = include_str!("schema.sql");
 
 pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
@@ -75,6 +75,16 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         tx.execute_batch(SCHEMA)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
+    tx.execute("UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END, reason='core_restarted' WHERE state IN ('active','stopping','open','submitted')", [])?;
+    tx.execute(
+        "UPDATE group_work SET state='rejected',reason='core_restarted' WHERE state='proposed'",
+        [],
+    )?;
+    tx.execute("UPDATE group_work SET state='failed',reason=coalesce(reason,'cancelled') WHERE state='cancelled'", [])?;
+    tx.execute(
+        "UPDATE group_work SET request_id=NULL WHERE request_id IS NOT NULL",
+        [],
+    )?;
     // No unfinished delivery can survive a worker generation change.
     tx.execute("UPDATE group_tasks SET status='interrupted',stop_reason='interrupted' WHERE status IN ('accepted','running')",[])?;
     tx.execute(
@@ -122,6 +132,10 @@ fn upgrade(db: &Connection, old: i64) -> rusqlite::Result<()> {
         (15, "group_members", "external_last_seq INTEGER"),
         (16, "messages", "display_parts TEXT"),
         (20, "summary_nodes", "source_proof TEXT"),
+        (23, "work_events", "turn_key TEXT"),
+        (23, "work_events", "action TEXT"),
+        (24, "group_work", "acceptance TEXT"),
+        (25, "group_work", "request_id TEXT"),
     ] {
         if old >= since {
             continue;
@@ -134,7 +148,13 @@ fn upgrade(db: &Connection, old: i64) -> rusqlite::Result<()> {
             [table, col],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        if exists || (columns == 0 && matches!(table, "group_members" | "summary_nodes")) {
+        if exists
+            || (columns == 0
+                && matches!(
+                    table,
+                    "group_members" | "summary_nodes" | "work_events" | "group_work"
+                ))
+        {
             continue;
         }
         db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {definition}"))?;

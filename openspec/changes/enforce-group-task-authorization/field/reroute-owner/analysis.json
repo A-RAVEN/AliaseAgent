@@ -1,0 +1,373 @@
+{
+ "seconds": 126,
+ "status": "failed",
+ "stop": "member_failed",
+ "inputs": 50,
+ "events": {},
+ "steps": 1,
+ "actors": {
+  "甲": 0,
+  "乙": 0,
+  "丙": 54
+ },
+ "messages": [
+  [
+   "丙",
+   "【工作 W9b5f4227-0b82-4362-a131-9358ac877604 · publish_claim → active】修复海湾仓发货系统（orders/stock/packing/ship）并验证 submit 得到 status=accepted"
+  ],
+  [
+   "丙",
+   "【工作 W9b5f4227-0b82-4362-a131-9358ac877604 · step_failed → failed】修复海湾仓发货系统（orders/stock/packing/ship）并验证 submit 得到 status=accepted"
+  ]
+ ],
+ "actions": [
+  {
+   "t": 9.009,
+   "actor": "丙",
+   "action": "publish_claim",
+   "id": "W9b5f4227-0b82-4362-a131-9358ac877604",
+   "title": "修复海湾仓发货系统（orders/stock/packing/ship）并验证 submit 得到 status=accepted",
+   "error": null
+  }
+ ],
+ "denied": [
+  {
+   "t": 6.689,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_01_H6kPSCMB7K7Q7Z3RAdzL0446",
+   "nextGrant": 9.009,
+   "laterExecution": 10.047
+  }
+ ],
+ "restricted": [
+  {
+   "t": 10.047,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_eHxpwIzEJdOqADuef7Jv2776",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 12.38,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_h6v1dMWoHVmJmGA7GsUH6319",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 14.458,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_CeCmZryBxfyOdjdsg91R1560",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 17.04,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_pWeWokV5hp55c2Uq2Y0x7703",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 19.262,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_FKPx5bT8udicToHLcVXm4483",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 21.765,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_7LIHCUJQRfEtn6BwpZXN1809",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 24.405,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_IE2zWYUryBnuKflVKR606912",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 26.804,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_FysGGLQayvYAhVdl5QhX0242",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 29.586,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_x9C8BIA6Lt3o4WhbcUZ87856",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 33.448,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_FASkulXWx77OsmE0KWt21230",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 36.305,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_1oFfn24swdewT3z3b3Cg9403",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 39.252,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_UQDZR4eWEAH1K3lp2i1L7219",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 42.141,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_XGfbnkweXR6qixuSrV665130",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 44.417,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_HOQ5PsXkVNq80YUpzCcG6113",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 47.036,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_AQ3Mjedfgcup1InS3UcH0146",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 49.931,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_EAnxcUPotZBadjRgBa980328",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 52.659,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_aZ1PsTiRcpnysNsGLat54790",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 55.0,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_5089nQTdeFm3spvZhwX30013",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 57.518,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_Q5SozCOgABO9mpRpbFEO6353",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 61.147,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_VQa1OkrV5Bf0r3BcPf8w2092",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 62.824,
+   "actor": "丙",
+   "tool": "load_skill",
+   "id": "call_00_cbqHqOj4AyIY05duzfTj2774",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 65.026,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_DQxkN7YX3oI58A4Y4PAB6313",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 67.495,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_wsfGNuqAiNEF2tDZjZEc4606",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 71.709,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_aR7bh5GNG1Ff5cvX5IFN8233",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 73.852,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_aQ8D1FlkK1mXWDSmBBzZ0351",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 75.957,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_HIEHnErYGBdy16y1U3s65278",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 77.761,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_LWhyAl10YHXHeluyBSBJ2454",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 79.417,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_ylRtB9ZnlGAvVzZgRwPl4141",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 81.086,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_Wnmlf8dkU59VgKmJkFz09112",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 83.358,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_uVUHbpC3IBh3og2l1e5t3875",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 85.377,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_RawZZgDCIxtO2xD2ZtKv5914",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 87.519,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_Vp1AOFVPezeOMw5B85437402",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 90.256,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_vSWybbkNdScVV9gZlnXr1707",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 93.144,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_hk0yE215Ul3LpS9QJvZ10128",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 95.956,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_Prd9uTHDmZ2qk9qVJ1cX4599",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 98.18,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_qVDelsnESBRL5FAZs7cH7628",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 100.761,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_lWycdcq3z91drtHPVJum7226",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 103.146,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_CUTWVS1jQVtBWXiAOQQl2865",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 105.667,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_8uveNUaDaJJSixd2uY733063",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 107.579,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_maBmqaLYG7G0io3ZzXbw9239",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 110.138,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_zY8sDYBCzG6EEa8rZxKC2002",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 112.52,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_gKxD2ERMFren3tN4dUIm7115",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 115.336,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_lrjDkTAU4nZC6lfotsWh8843",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 117.66,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_BmRFtPjY4eZyMRttKbk16058",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 120.727,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_W6mGVuQah2PoB7WJKgIn4714",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  },
+  {
+   "t": 123.185,
+   "actor": "丙",
+   "tool": "run_command",
+   "id": "call_00_mKFNtvA8HwUzfVLCpsru4268",
+   "work": "W9b5f4227-0b82-4362-a131-9358ac877604"
+  }
+ ],
+ "anomalies": [],
+ "states": {
+  "failed": 1
+ },
+ "outcome": false,
+ "stepTokens": null
+}

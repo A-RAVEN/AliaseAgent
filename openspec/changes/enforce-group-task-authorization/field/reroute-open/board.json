@@ -1,0 +1,35 @@
+{
+ "groupId": "e42d81c0-0ba2-4eed-9f1b-daec6a6afd6c",
+ "work": [
+  {
+   "executionId": "56fa1239-482a-4640-b239-07242350cec7",
+   "id": "Wb26d6300-f07d-482a-9e0b-4e3c0aacc357",
+   "publisher": "a833ecc5-657b-471d-8e48-6f0959d68e48",
+   "reason": "step_failed",
+   "runner": "a833ecc5-657b-471d-8e48-6f0959d68e48",
+   "state": "failed",
+   "title": "修复发货系统（orders/stock/packing + ship 调用），按 README 业务约定跑通 submit 至 status=accepted",
+   "updatedAt": 1797151634667
+  },
+  {
+   "executionId": "62810ae4-de33-429d-a95a-f63340f0aede",
+   "id": "W5c41636d-0c89-4f20-87a2-ae5132dc0492",
+   "publisher": "d4ca03da-1206-48d2-8825-8a987355c606",
+   "reason": "step_failed",
+   "runner": "d4ca03da-1206-48d2-8825-8a987355c606",
+   "state": "failed",
+   "title": "修复海湾仓发货系统（replay/allocate/pack/ship）并验证 status=accepted",
+   "updatedAt": 1797151638448
+  },
+  {
+   "executionId": "1ba20ac2-2405-4ec2-a762-f8e71edce9bb",
+   "id": "Wcab27b83-c61b-4aba-8918-31490db04320",
+   "publisher": "f66f33ec-7d80-4b31-b9b6-c48910ad7ce7",
+   "reason": "step_failed",
+   "runner": "f66f33ec-7d80-4b31-b9b6-c48910ad7ce7",
+   "state": "failed",
+   "title": "检修并交付海湾仓发货系统：修复 orders/stock/packing 模块，使 python ship.py submit 返回 status=accepted",
+   "updatedAt": 1797151639788
+  }
+ ]
+}

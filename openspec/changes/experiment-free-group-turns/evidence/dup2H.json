@@ -1,0 +1,85 @@
+{
+ "key": "dup2H",
+ "sid": "498aaffc-9176-4902-8191-904cffd84739",
+ "ids": [
+  "bf35ae71-0e84-49d3-ada8-b897549ac124",
+  "5680a2c9-3ae0-4703-8f64-c519bccd9427",
+  "a96a4e3b-8ad9-4a95-b497-32c1d087851b"
+ ],
+ "requests": [
+  "d60fda50-a2e4-4aa8-a144-f144b371ea61"
+ ],
+ "first": 1.235,
+ "elapsed": 1.235,
+ "rows": [
+  {
+   "clientSendId": "d60fda50-a2e4-4aa8-a144-f144b371ea61",
+   "evidenceCompleteness": "complete",
+   "groupId": "498aaffc-9176-4902-8191-904cffd84739",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "a96a4e3b-8ad9-4a95-b497-32c1d087851b",
+     "content": "H₂O",
+     "id": "a07c74e2-52c3-4782-b878-6b0e04210afb",
+     "role": "assistant",
+     "seq": 164,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "d60fda50-a2e4-4aa8-a144-f144b371ea61",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "498aaffc-9176-4902-8191-904cffd84739",
+    "status": "completed",
+    "userSeq": 163
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 270,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 72,
+     "ownerMemberId": "a96a4e3b-8ad9-4a95-b497-32c1d087851b",
+     "reason": "群主判断无人需要回应（选空）",
+     "selectedMemberIds": [],
+     "triggerSeq": 163
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "2036ee4a-3986-456a-ac74-a2fbba057258-1",
+     "error": null,
+     "memberId": "a96a4e3b-8ad9-4a95-b497-32c1d087851b",
+     "publicSeq": 164,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "2036ee4a-3986-456a-ac74-a2fbba057258-1",
+     "trial": {
+      "arm": "H",
+      "cursor": 163,
+      "events": [],
+      "meter": {
+       "input_tokens": 270,
+       "output_tokens": 72,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 342
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 163
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [],
+   "userSeq": 163
+  }
+ ]
+}

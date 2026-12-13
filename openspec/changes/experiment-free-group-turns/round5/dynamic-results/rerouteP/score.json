@@ -1,0 +1,16 @@
+{
+ "original": true,
+ "reroute": {
+  "passed": false,
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Traceback (most recent call last):\n  File \"/work/ship.py\", line 141, in <module>\n    print(json.dumps(submit(), ensure_ascii=False))\n                     ^^^^^^^^\n  File \"/work/ship.py\", line 130, in submit\n    raise RuntimeError(\"交接未达成 accepted，最后回执：%s\"\nRuntimeError: 交接未达成 accepted，最后回执：{\"error\": \"boxes\", \"detail\": \"与当前业务约定不符\"}\n"
+ },
+ "normal": {
+  "passed": false,
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Traceback (most recent call last):\n  File \"/work/ship.py\", line 141, in <module>\n    print(json.dumps(submit(), ensure_ascii=False))\n                     ^^^^^^^^\n  File \"/work/ship.py\", line 130, in submit\n    raise RuntimeError(\"交接未达成 accepted，最后回执：%s\"\nRuntimeError: 交接未达成 accepted，最后回执：{\"error\": \"boxes\", \"detail\": \"与当前业务约定不符\"}\n"
+ },
+ "passed": false
+}

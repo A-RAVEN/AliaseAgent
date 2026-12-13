@@ -25,6 +25,9 @@ pub(super) fn roster(conn: &Connection, sid: &str) -> Result<Vec<Member>, RpcErr
 }
 
 struct Request {
+    board: board::Board,
+    experiment: String,
+    claims: HashMap<String, String>,
     client: Option<String>,
     failures: HashMap<String, String>,
     settled: bool,
@@ -36,6 +39,8 @@ struct Pause {
 
 #[derive(Default)]
 pub(super) struct Chain {
+    floor: Arc<AsyncMutex<()>>,
+    answered: std::collections::HashSet<(String, i64)>,
     epoch: String,
     revision: String,
     run: Option<Run>,
@@ -46,6 +51,7 @@ pub(super) struct Chain {
     routes: Vec<Value>,
     status: String,
     reason: Option<String>,
+    latest_outcome: Option<(String, String, Option<String>)>,
     error: Option<String>,
     rounds: u64,
     trigger: Option<i64>,
@@ -166,6 +172,7 @@ impl Chain {
         id: &str,
         status: &str,
         reason: &str,
+        latest: bool,
     ) -> Result<(), RpcError> {
         let request = self
             .requests
@@ -174,18 +181,48 @@ impl Chain {
         if request.settled {
             return Ok(());
         }
-        if let Some(client) = &request.client {
-            let failed_step = request.failures.values().next();
-            let (task_status, task_reason) = if status == "completed" && failed_step.is_some() {
-                ("failed", "member_failed")
-            } else {
-                (status, reason)
-            };
-            let mut conn = db(core)?;
-            let tx = conn.transaction()?;
+        let mut conn = db(core)?;
+        let tx = conn.transaction()?;
+        let client = request.client.as_deref();
+        let (work_failed, messages) = work::close_request(&tx, sid, id, client, reason)?;
+        // A replacement runner may finish a failed member's work. Only a
+        // failure tied to a claim can be discharged by that recovery.
+        let mut unrecovered = None;
+        for (step, error) in &request.failures {
+            let key = json!([client, step]).to_string();
+            let claimed: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND turn_key=? AND action='claim')",
+                params![sid,key], |r|r.get(0)
+            )?;
+            if !claimed || work_failed {
+                unrecovered = Some(error.clone());
+                break;
+            }
+        }
+        let (task_status, task_reason) = match status {
+            "completed" if work_failed => (
+                "failed",
+                if reason == "all_passed" {
+                    "work_failed"
+                } else {
+                    reason
+                },
+            ),
+            "completed" if unrecovered.is_some() => ("failed", "member_failed"),
+            "superseded" if work_failed => ("failed", "superseded"),
+            _ => (status, reason),
+        };
+        let error = if task_status == "failed" {
+            unrecovered
+                .or_else(|| self.error.clone())
+                .or_else(|| Some(task_reason.to_owned()))
+        } else {
+            None
+        };
+        if let Some(client) = client {
             tx.execute("UPDATE group_tasks SET status=?3,stop_reason=?4 WHERE group_id=?1 AND client_send_id=?2",params![sid,client,task_status,task_reason])?;
-            let mut result = json!({"status":if status=="superseded"{"completed"}else{status},"stopReason":reason,"error":failed_step.or(self.error.as_ref())});
-            if status == "failed" {
+            let mut result = json!({"status":if task_status=="superseded"{"completed"}else{task_status},"stopReason":task_reason,"error":error});
+            if task_status == "failed" {
                 result["reasonCode"] = json!(if !request.failures.is_empty()
                     && request.failures.keys().all(|s| self.pauses.contains_key(s))
                 {
@@ -195,7 +232,12 @@ impl Chain {
                 })
             }
             ledger::finish(&tx, sid, client, &result)?;
-            tx.commit()?;
+        }
+        tx.commit()?;
+        drop(conn);
+        work::notify(core, sid, None, None, messages);
+        if latest {
+            self.latest_outcome = Some((task_status.into(), task_reason.into(), error));
         }
         request.settled = true;
         Ok(())
@@ -226,15 +268,26 @@ impl Chain {
             let _ = tx.send(true);
         }
         for id in self.requests.keys().cloned().collect::<Vec<_>>() {
-            if let Err(failure) = self.settle(core, sid, &id, "failed", "failed") {
+            if let Err(failure) = self.settle(core, sid, &id, "failed", "failed", false) {
                 eprintln!("[rust-worker] group={} phase=settle error={}", sid, failure)
             }
         }
         core.set_busy(sid, false);
         self.terminal(core, sid);
     }
+    fn pending_work(&self, core: &Core, sid: &str) -> RpcResult {
+        let mut pending = work::pending(&*db(core)?, sid)?;
+        pending.retain(|id, _| {
+            self.requests
+                .get(id)
+                .is_some_and(|r| !r.settled && r.experiment.is_empty())
+        });
+        Ok(json!({"pendingWork":pending}))
+    }
+
     async fn advance(&mut self, core: &Core, sid: &str) -> Result<(), RpcError> {
-        let next = self.call("next", json!({})).await?;
+        let params = self.pending_work(core, sid)?;
+        let next = self.call("next", params).await?;
         self.rounds = next["rounds"].as_u64().unwrap_or(0);
         self.trigger = next["triggerSeq"].as_i64();
         for item in next["settled"]
@@ -247,6 +300,7 @@ impl Chain {
                 required(item, "requestId")?,
                 required(item, "status")?,
                 required(item, "reason")?,
+                item["latest"] == true,
             )?;
         }
         for lease in next["dispatch"]
@@ -258,7 +312,11 @@ impl Chain {
         self.status = required(&next, "status")?.to_owned();
         if next["idle"] == true {
             self.reason = next["reason"].as_str().map(str::to_owned);
-            if self.status == "failed" {
+            if let Some((status, reason, error)) = self.latest_outcome.take() {
+                self.status = status;
+                self.reason = Some(reason);
+                self.error = error;
+            } else if self.status == "failed" {
                 self.error = self
                     .steps
                     .iter()
@@ -293,24 +351,89 @@ impl Chain {
             return Err(failed("invalid_group_lease"));
         }
         required(&lease, "memberId")?;
-        let turn = Turn::begin(core, sid, lease)?;
+        let experiment = request.experiment.clone();
+        let floor = self.floor.clone();
+        let serial = matches!(experiment.as_str(), "S" | "T" | "P");
+        let skip = matches!(experiment.as_str(), "S" | "T" | "P" | "D")
+            && resume.is_none()
+            && self.already_answered(&lease);
+        let mut turn = Turn::begin(core, sid, lease)?;
+        let ticket = experiment
+            .is_empty()
+            .then(|| speech::reserve(floor.clone()));
         tokio::spawn(async move {
             let mut meter = Meter::default();
             let mut context = model::Attempt::new(resume);
-            let config = model::Config::load(&turn.core, &turn.sid, turn.member());
-            let (result, config) = match config {
-                Err(err) => (Err(err), None),
-                Ok(cfg) => {
-                    let result = model::execute(&turn, &cfg, &mut meter, Some(&mut context)).await;
-                    (result, Some(cfg))
+            context.experiment = experiment;
+            context.cursor = turn.lease["visibilitySeq"].as_i64().unwrap_or(0);
+            if let Some(ticket) = ticket {
+                let mut stop = turn.stop.clone();
+                tokio::select! {
+                    biased;
+                    _=stop.changed()=>{},
+                    guard=ticket=>turn.speech=Some(Arc::new(speech::Speech::new(floor.clone(),guard,context.cursor))),
                 }
-            };
-            let mut chain = turn.state.chain.lock().await;
-            if chain.epoch != turn.lease["chainEpoch"].as_str().unwrap_or("") || chain.run.is_none()
-            {
-                turn.finish();
-                return;
             }
+            if serial && !skip {
+                context.enter(&floor, "start").await;
+            }
+            let config = model::Config::load(&turn.core, &turn.sid, turn.member());
+            let (result, mut chain) = loop {
+                let mut result = if turn.cancelled() {
+                    Err(failed("cancelled"))
+                } else if skip {
+                    context
+                        .trace
+                        .push(json!({"alreadyAnswered":turn.lease["triggerSeq"]}));
+                    Ok(Reply {
+                        pass: true,
+                        ..Default::default()
+                    })
+                } else {
+                    match &config {
+                        Err(err) => Err(err.clone()),
+                        Ok(cfg) => model::execute(&turn, cfg, &mut meter, Some(&mut context)).await,
+                    }
+                };
+                if let Some(speech) = &turn.speech
+                    && let Err(err) = speech
+                        .finish(&turn, result.as_ref().is_ok_and(|r| !r.pass))
+                        .await
+                {
+                    result = Err(err);
+                }
+                if serial
+                    && !skip
+                    && context.front.is_none()
+                    && result.as_ref().is_ok_and(|r| !r.pass)
+                {
+                    context.enter(&floor, "return").await;
+                }
+                let chain = turn.state.chain.lock().await;
+                if chain.epoch != turn.lease["chainEpoch"].as_str().unwrap_or("")
+                    || chain.run.is_none()
+                {
+                    if let Err(e) = work::abort(&turn, "chain_interrupted") {
+                        eprintln!("work cleanup: {}", e.message)
+                    }
+                    turn.finish();
+                    return;
+                }
+                if !turn.cancelled()
+                    && context.coordinated()
+                    && !(context.experiment == "P" && turn.mode() == "owner")
+                    && let (Ok(reply), Ok(cfg)) = (&result, &config)
+                    && !reply.pass
+                {
+                    match context.refresh(&turn, cfg, Some(&reply.text)) {
+                        Ok(true) => continue,
+                        Err(e) => break (Err(e), chain),
+                        Ok(false) => {}
+                    }
+                }
+                break (result, chain);
+            };
+            let config = config.ok();
             let succeeded = result.is_ok();
             let model_name = config.as_ref().map_or("", |cfg| cfg.model.as_str());
             let completed = chain
@@ -321,6 +444,18 @@ impl Chain {
                 && let Some(cfg) = config
             {
                 turn.fold_when_idle(&cfg);
+            }
+            if (!succeeded || completed.is_err() || turn.cancelled())
+                && let Err(e) = work::abort(
+                    &turn,
+                    if turn.cancelled() {
+                        "cancelled"
+                    } else {
+                        "step_failed"
+                    },
+                )
+            {
+                eprintln!("work cleanup: {}", e.message);
             }
             turn.finish();
             let progress = match completed {
@@ -334,7 +469,12 @@ impl Chain {
         Ok(())
     }
 
-    async fn publish(&mut self, turn: &Turn, reply: &Reply) -> Result<i64, RpcError> {
+    pub(super) async fn publish(
+        &mut self,
+        turn: &Turn,
+        reply: &Reply,
+        declaration: bool,
+    ) -> Result<i64, RpcError> {
         let permit = self
             .call("preparePublication", json!({"lease":turn.lease}))
             .await?;
@@ -345,7 +485,7 @@ impl Chain {
         let seq = stored.as_ref().ok().and_then(|row| row["seq"].as_i64());
         self.call(
             "ackPublication",
-            json!({"lease":turn.lease,"publicSeq":seq}),
+            json!({"lease":turn.lease,"publicSeq":seq,"declaration":declaration}),
         )
         .await?;
         turn.event("assistant.message", stored?);
@@ -358,7 +498,7 @@ impl Chain {
         result: Result<Reply, RpcError>,
         meter: &Meter,
         model: &str,
-        context: model::Attempt,
+        mut context: model::Attempt,
     ) -> Result<(), RpcError> {
         let lease = &turn.lease;
         let step_id = required(lease, "stepId")?;
@@ -366,6 +506,11 @@ impl Chain {
         let attempt = required(lease, "attemptId")?;
         let mut step = json!({"stepId":step_id,"attemptId":attempt,"triggerSeq":lease["triggerSeq"],"source":lease["source"],"memberId":turn.member(),
             "error":null,"publicSeq":null,"finalText":null});
+        for key in work::FOLLOWUP_KEYS {
+            if let Some(ids) = lease.get(key) {
+                step[key] = ids.clone();
+            }
+        }
         let mut routes = None;
         let forced = lease["forced"] == true;
         let mut retryable = false;
@@ -379,7 +524,16 @@ impl Chain {
                     } else if reply.text.trim().is_empty() && reply.attachments.is_empty() {
                         if forced { "forced_empty" } else { "empty" }
                     } else {
-                        let seq = self.publish(turn, &reply).await?;
+                        let seq = self.publish(turn, &reply, false).await?;
+                        if let Some(board) = context.next_board.take() {
+                            step["board"] = json!(board);
+                            self.requests.get_mut(req).unwrap().board = board;
+                        }
+                        if let Some(id) = context.ack {
+                            self.answered
+                                .insert((required(lease, "memberId")?.to_owned(), id));
+                            step["answeredSeq"] = json!(id);
+                        }
                         step["publicSeq"] = json!(seq);
                         step["finalText"] = json!(reply.text);
                         "replied"
@@ -425,6 +579,9 @@ impl Chain {
                 }
             }
         };
+        if !context.experiment.is_empty() {
+            step["trial"] = json!({"finish":chrono::Utc::now().timestamp_micros(),"arm":context.experiment,"cursor":context.cursor,"reviews":context.reviews,"events":context.trace,"meter":meter.json()});
+        }
         step["status"] = json!(status);
         let mut evidence = step.clone();
         evidence.as_object_mut().unwrap().remove("finalText");
@@ -528,7 +685,18 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
         _ => return Err(invalid("text 必须是字符串")),
     };
     let text = if text.trim().is_empty() { "" } else { text };
-    let receipt = Receipt::from(p, "group", json!([speaker, text]))?;
+    let experiment = opt(p, "freeTrial")?.unwrap_or("");
+    if !matches!(
+        experiment,
+        "" | "F" | "V" | "I" | "C" | "D" | "S" | "T" | "P" | "H"
+    ) {
+        return Err(invalid("unknown_free_trial"));
+    }
+    let mut fingerprint = json!([speaker, text]);
+    if !experiment.is_empty() {
+        fingerprint = json!([speaker, text, experiment]);
+    }
+    let receipt = Receipt::from(p, "group", fingerprint)?;
     if let Some(r) = &receipt
         && let Some(saved) = ledger::replay(core, sid, r)?
     {
@@ -555,6 +723,23 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
         }
         (members, owner, reactions, parallel, rounds, latest)
     };
+    if !experiment.is_empty()
+        && (!parallel
+            || !reactions
+            || speaker.is_some()
+            || matches!(experiment, "H" | "P") != owner.is_some())
+    {
+        return Err(invalid("free_trial_group_mismatch"));
+    }
+    if chain.run.is_some()
+        && chain.requests.values().any(|r| {
+            r.experiment != experiment
+                && (matches!(r.experiment.as_str(), "T" | "S" | "P")
+                    || matches!(experiment, "T" | "S" | "P"))
+        })
+    {
+        return Err(invalid("finish_active_floor_trial_first"));
+    }
     let mentioned = mentions(text, &members);
     if speaker.is_none() && text.is_empty() {
         return Err(invalid("no_trigger: 缺少文本或发言者"));
@@ -583,11 +768,15 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
         };
     }
     chain.pauses.clear();
+    chain.latest_outcome = None;
     let request_id = new_id();
     let client = receipt.as_ref().map(|r| r.client.clone());
     chain.requests.insert(
         request_id.clone(),
         Request {
+            board: Default::default(),
+            experiment: experiment.to_owned(),
+            claims: HashMap::new(),
             client: client.clone(),
             failures: HashMap::new(),
             settled: false,
@@ -621,6 +810,190 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::chat::tests::{
+        SingleDisplay, publish_input, tracked_group, work_call, work_turn,
+    };
+
+    fn tracked_chain() -> Chain {
+        let mut chain = Chain::default();
+        chain.requests.insert(
+            "request".into(),
+            Request {
+                board: Default::default(),
+                experiment: String::new(),
+                claims: HashMap::new(),
+                client: Some("task".into()),
+                failures: HashMap::new(),
+                settled: false,
+            },
+        );
+        chain
+    }
+
+    #[tokio::test]
+    async fn closure_fails_unclaimed_and_unconfirmed_but_preserves_other_sends() {
+        for (status, reason) in [
+            ("completed", "all_passed"),
+            ("completed", "round_cap"),
+            ("cancelled", "cancelled"),
+            ("failed", "failed"),
+        ] {
+            let fixture = SingleDisplay::new().await;
+            let core = &fixture.turn.core;
+            let sid = tracked_group(core);
+            let mut chain = tracked_chain();
+            let a = work_turn(core, &sid, "A");
+            let tasks = work_call(
+                &a,
+                "publish",
+                json!({"action":"publish","tasks":[
+                    {"title":"one","acceptance":"check"},{"title":"two","acceptance":"check"}
+                ]}),
+            )
+            .unwrap();
+            let id = &tasks[0]["id"];
+            work_call(&a, "claim", json!({"action":"claim","id":id})).unwrap();
+            work_call(&a, "submit", json!({"action":"submit","id":id})).unwrap();
+            a.finish();
+            let mut b = work_turn(core, &sid, "B");
+            b.lease["requestId"] = json!("other");
+            b.lease["clientSendId"] = Value::Null;
+            let other = work_call(&b, "other", publish_input("other")).unwrap();
+            assert!(work_call(&b, "wrong", json!({"action":"claim","id":tasks[1]["id"]})).is_err());
+            b.finish();
+            chain
+                .settle(core, &sid, "request", status, reason, true)
+                .unwrap();
+            let task = ledger::task(core, &json!({"groupId":sid,"clientSendId":"task"})).unwrap();
+            assert_eq!(
+                task["status"],
+                if status == "cancelled" {
+                    "cancelled"
+                } else {
+                    "failed"
+                }
+            );
+            assert_eq!(task["receipt"]["status"], task["status"]);
+            assert_eq!(
+                task["stopReason"],
+                if reason == "all_passed" {
+                    "work_failed"
+                } else {
+                    reason
+                }
+            );
+            let get = |id: &Value| {
+                work::rpc(core, "group.work.get", &json!({"groupId":sid,"id":id})).unwrap()
+            };
+            assert_eq!(get(id)["state"], "failed");
+            assert_eq!(
+                get(id)["reason"],
+                if reason == "all_passed" {
+                    "unconfirmed"
+                } else {
+                    reason
+                }
+            );
+            assert_eq!(
+                get(&tasks[1]["id"])["reason"],
+                if reason == "all_passed" {
+                    "unclaimed"
+                } else {
+                    reason
+                }
+            );
+            assert_eq!(get(&other[0]["id"])["state"], "open");
+            forget(&sid);
+            fixture.turn.finish();
+        }
+    }
+
+    #[tokio::test]
+    async fn closure_recovery_preserves_failed_step_but_reports_success() {
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let sid = tracked_group(core);
+        db(core)
+            .unwrap()
+            .execute("UPDATE sessions SET owner_member_id='A' WHERE id=?", [&sid])
+            .unwrap();
+        let mut chain = tracked_chain();
+        let a = work_turn(core, &sid, "A");
+        let jobs = work_call(&a, "publish", publish_input("review")).unwrap();
+        let id = &jobs[0]["id"];
+        a.finish();
+        let mut b = work_turn(core, &sid, "B");
+        b.lease["stepId"] = json!("lost");
+        work_call(&b, "claim", json!({"action":"claim","id":id})).unwrap();
+        work::abort(&b, "step_failed").unwrap();
+        b.finish();
+        chain
+            .requests
+            .get_mut("request")
+            .unwrap()
+            .failures
+            .insert("lost".into(), "invalid_sse".into());
+        ledger::evidence(
+            &*db(core).unwrap(),
+            &sid,
+            Some("task"),
+            "steps",
+            Some("lost"),
+            Some(&json!({"stepId":"lost","status":"failed","error":"invalid_sse"})),
+        )
+        .unwrap();
+        assert_eq!(
+            chain.pending_work(core, &sid).unwrap()["pendingWork"]["request"][id.as_str().unwrap()],
+            "failed"
+        );
+        let back = work_turn(core, &sid, "A");
+        for action in ["reopen", "claim", "submit", "confirm"] {
+            work_call(&back, action, json!({"action":action,"id":id})).unwrap();
+        }
+        back.finish();
+        chain
+            .settle(core, &sid, "request", "completed", "all_passed", true)
+            .unwrap();
+        let task = ledger::task(core, &json!({"groupId":sid,"clientSendId":"task"})).unwrap();
+        assert_eq!(task["status"], "completed");
+        assert_eq!(task["receipt"]["status"], "completed");
+        assert!(task["receipt"]["result"]["error"].is_null());
+        assert_eq!(task["steps"][0]["error"], "invalid_sse");
+        assert_eq!(chain.latest_outcome.unwrap().0, "completed");
+        fixture.turn.finish();
+        forget(&sid);
+    }
+    #[tokio::test]
+    async fn free_trial_claims_are_scoped_and_stale_releases_do_not_steal_work() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        let mut first = fixture.turn.clone();
+        first.lease = json!({"requestId":"r"});
+        let mut second = first.clone();
+        second.run_id = new_id();
+        let mut chain = Chain::default();
+        chain.requests.insert(
+            "r".into(),
+            Request {
+                board: Default::default(),
+                experiment: "C".into(),
+                claims: HashMap::new(),
+                client: None,
+                failures: HashMap::new(),
+                settled: false,
+            },
+        );
+        chain.reserve(&first, "job-a").unwrap();
+        assert!(chain.reserve(&second, "job-a").is_err());
+        chain.release_failed(&first, "job-a");
+        chain.reserve(&second, "job-a").unwrap();
+        chain.release_failed(&first, "job-a");
+        assert!(chain.reserve(&first, "job-a").is_err());
+        first.lease["requestId"] = json!("expired");
+        assert!(chain.reserve(&first, "job-b").is_err());
+        fixture.turn.finish();
+        forget(&first.sid);
+    }
+
     #[test]
     fn mentions_require_a_boundary_choose_longest_and_ignore_unknown_names() {
         let members = ["甲", "甲二", "A@甲"].map(|s| Member {
@@ -687,4 +1060,71 @@ pub(super) async fn cancel(core: &Core, sid: &str, member: Option<&str>) -> RpcR
         "没有运行中的反应链"
     });
     Ok(response)
+}
+
+impl Chain {
+    pub(super) fn reserve(&mut self, turn: &Turn, key: &str) -> Result<(), RpcError> {
+        turn.check()?;
+        let req = self
+            .requests
+            .get_mut(required(&turn.lease, "requestId")?)
+            .ok_or_else(|| failed("expired_request"))?;
+        if req.claims.contains_key(key) {
+            return Err(invalid("工作项已被认领，请改选其他编号或沉默"));
+        }
+        req.claims.insert(key.into(), turn.run_id.clone());
+        Ok(())
+    }
+    pub(super) fn release_failed(&mut self, turn: &Turn, key: &str) {
+        if let Some(req) = turn.lease["requestId"]
+            .as_str()
+            .and_then(|id| self.requests.get_mut(id))
+            && req.claims.get(key) == Some(&turn.run_id)
+        {
+            req.claims.remove(key);
+        }
+    }
+}
+
+impl Chain {
+    fn already_answered(&self, l: &Value) -> bool {
+        l["forced"] != true
+            && l["mode"] == "reaction"
+            && l["triggerSeq"].as_i64().is_some_and(|seq| {
+                self.answered
+                    .contains(&(l["memberId"].as_str().unwrap_or_default().to_owned(), seq))
+            })
+    }
+}
+#[test]
+fn free_trial_answer_scope() {
+    let mut c = Chain::default();
+    let mut l = json!({"memberId":"a","triggerSeq":3,"mode":"reaction"});
+    assert!(!c.already_answered(&l));
+    c.answered.insert(("a".into(), 3));
+    assert!(c.already_answered(&l));
+    for (k, v) in [
+        ("forced", json!(true)),
+        ("memberId", json!("b")),
+        ("triggerSeq", json!(4)),
+    ] {
+        let old = l[k].take();
+        l[k] = v;
+        assert!(!c.already_answered(&l));
+        l[k] = old;
+    }
+}
+
+impl Chain {
+    pub(super) fn board(&mut self, turn: &Turn) -> Result<&mut board::Board, RpcError> {
+        turn.check()?;
+        if self.epoch != turn.lease["chainEpoch"] || self.run.is_none() {
+            return Err(failed("expired_board"));
+        }
+        self.requests
+            .get_mut(required(&turn.lease, "requestId")?)
+            .filter(|r| r.experiment == "P")
+            .map(|r| &mut r.board)
+            .ok_or_else(|| invalid("missing_trial_board"))
+    }
 }

@@ -1,0 +1,123 @@
+{
+  "extraH": {
+    "modelInputs": 50,
+    "messages": 0,
+    "seconds": 147,
+    "tokens": 43921,
+    "overlap": false,
+    "proposals": [],
+    "accepted": false,
+    "passed": false,
+    "stop": "member_failed"
+  },
+  "extraP": {
+    "modelInputs": 34,
+    "messages": 1,
+    "seconds": 95,
+    "tokens": 24244,
+    "overlap": false,
+    "proposals": [],
+    "accepted": true,
+    "passed": true,
+    "stop": "all_passed"
+  },
+  "extraT": {
+    "modelInputs": 157,
+    "messages": 14,
+    "seconds": 462,
+    "tokens": 212149,
+    "overlap": false,
+    "proposals": [],
+    "accepted": true,
+    "passed": true,
+    "stop": "all_passed"
+  },
+  "normalP": {
+    "modelInputs": 17,
+    "messages": 1,
+    "seconds": 53,
+    "tokens": 15132,
+    "overlap": false,
+    "proposals": [],
+    "accepted": true,
+    "passed": true,
+    "stop": "all_passed"
+  },
+  "normalT": {
+    "modelInputs": 125,
+    "messages": 21,
+    "seconds": 367,
+    "tokens": 224312,
+    "overlap": true,
+    "proposals": [],
+    "accepted": true,
+    "passed": true,
+    "stop": "round_cap"
+  },
+  "previewH": {
+    "modelInputs": 17,
+    "messages": 1,
+    "seconds": 53,
+    "tokens": 11194,
+    "overlap": false,
+    "proposals": [],
+    "accepted": true,
+    "passed": true,
+    "stop": "all_passed"
+  },
+  "previewP": {
+    "modelInputs": 97,
+    "messages": 16,
+    "seconds": 268,
+    "tokens": 225650,
+    "overlap": false,
+    "proposals": [],
+    "accepted": true,
+    "passed": true,
+    "stop": "member_failed"
+  },
+  "previewT": {
+    "modelInputs": 73,
+    "messages": 2,
+    "seconds": 180,
+    "tokens": 26371,
+    "overlap": false,
+    "proposals": [],
+    "accepted": true,
+    "passed": true,
+    "stop": "failed"
+  },
+  "rerouteH": {
+    "modelInputs": 46,
+    "messages": 1,
+    "seconds": 119,
+    "tokens": 26201,
+    "overlap": false,
+    "proposals": [],
+    "accepted": true,
+    "passed": false,
+    "stop": "all_passed"
+  },
+  "rerouteP": {
+    "modelInputs": 54,
+    "messages": 6,
+    "seconds": 145,
+    "tokens": 82170,
+    "overlap": false,
+    "proposals": [],
+    "accepted": true,
+    "passed": false,
+    "stop": "all_passed"
+  },
+  "rerouteT": {
+    "modelInputs": 142,
+    "messages": 23,
+    "seconds": 412,
+    "tokens": 236497,
+    "overlap": true,
+    "proposals": [],
+    "accepted": true,
+    "passed": false,
+    "stop": "round_cap"
+  }
+}

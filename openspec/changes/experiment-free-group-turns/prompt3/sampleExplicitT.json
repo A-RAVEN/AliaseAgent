@@ -1,0 +1,442 @@
+{
+ "key": "sampleExplicitT",
+ "sid": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857",
+ "ids": [
+  "34e03c78-73b8-4d72-99fc-349f211b057c",
+  "387151d9-2f11-480f-82e5-013632cca88b",
+  "d325d9d0-4fad-4831-b0df-a942f0ce2e0b"
+ ],
+ "requests": [
+  [
+   "55084d2cd8a74e408039f45f5a0c3b93",
+   1,
+   0.09399999980814755
+  ],
+  [
+   "e50da09ce8f54739806a109474d800ed",
+   8,
+   6.2189999998081475
+  ]
+ ],
+ "rows": [
+  {
+   "clientSendId": "55084d2cd8a74e408039f45f5a0c3b93",
+   "evidenceCompleteness": "complete",
+   "groupId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "34e03c78-73b8-4d72-99fc-349f211b057c",
+     "content": "【认领】我（甲）负责运行 python sample.py A 一次，等待完成后报告代号 A 与校验码。",
+     "id": "31cbfc83-9912-4c26-9b04-7e35e9b141b1",
+     "role": "assistant",
+     "seq": 2,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "387151d9-2f11-480f-82e5-013632cca88b",
+     "content": "【认领】我（乙）负责运行 python sample.py B 一次，等待完成后报告代号 B 与校验码。",
+     "id": "d0c88d95-7325-43c1-8d0a-08b234a5b498",
+     "role": "assistant",
+     "seq": 4,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "d325d9d0-4fad-4831-b0df-a942f0ce2e0b",
+     "content": "【认领】【认领】我（丙）负责运行 python sample.py C 一次，等待完成后报告代号 C 与校验码。",
+     "id": "789acd53-5173-4108-9541-b7547b3367ab",
+     "role": "assistant",
+     "seq": 6,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "34e03c78-73b8-4d72-99fc-349f211b057c",
+     "content": "【新版】我的结果：代号 A，校验码 af7c4f6d。已按更正要求在结果前加【新版】，未重新执行，命令只跑了一次（exit 0）。",
+     "id": "a848e0f8-d661-483d-aa69-cb78f6f8487d",
+     "role": "assistant",
+     "seq": 10,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "387151d9-2f11-480f-82e5-013632cca88b",
+     "content": "【新版】我的结果：代号 B，校验码 32735dc2。命令只执行了一次（python sample.py B，exit 0），未因更正重新执行，仅在结果前加【新版】。",
+     "id": "81ecc1ba-3cf6-4428-82ab-321014288e81",
+     "role": "assistant",
+     "seq": 12,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "d325d9d0-4fad-4831-b0df-a942f0ce2e0b",
+     "content": "【新版】我的结果：代号 C，校验码 e29368a3。命令只执行了一次（python sample.py C，exit 0），未因更正重新执行，仅在结果前加【新版】。",
+     "id": "52cf8cc7-3ba2-47d7-b6d6-2d3b1cf7b6b3",
+     "role": "assistant",
+     "seq": 14,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "55084d2cd8a74e408039f45f5a0c3b93",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857",
+    "status": "completed",
+    "userSeq": 1
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "answeredSeq": 8,
+     "attemptId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-1",
+     "error": null,
+     "memberId": "34e03c78-73b8-4d72-99fc-349f211b057c",
+     "publicSeq": 10,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-1",
+     "trial": {
+      "arm": "T",
+      "cursor": 8,
+      "events": [
+       {
+        "at": 1797137032870856,
+        "front": "start"
+       },
+       {
+        "at": 1797137033552862,
+        "claim": 2
+       },
+       {
+        "end": 1797137050887487,
+        "executed": true,
+        "ok": true,
+        "path": null,
+        "start": 1797137034225082,
+        "tool": "run_command"
+       },
+       {
+        "from": 1,
+        "review": false,
+        "to": 8
+       },
+       {
+        "at": 1797137051985150,
+        "front": "return"
+       }
+      ],
+      "finish": 1797137052001809,
+      "meter": {
+       "input_tokens": 2878,
+       "output_tokens": 263,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 3141
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 1
+    },
+    {
+     "answeredSeq": 8,
+     "attemptId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-2",
+     "error": null,
+     "memberId": "387151d9-2f11-480f-82e5-013632cca88b",
+     "publicSeq": 12,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-2",
+     "trial": {
+      "arm": "T",
+      "cursor": 10,
+      "events": [
+       {
+        "at": 1797137033571542,
+        "front": "start"
+       },
+       {
+        "from": 1,
+        "review": false,
+        "to": 2
+       },
+       {
+        "at": 1797137034495320,
+        "claim": 4
+       },
+       {
+        "end": 1797137055699635,
+        "executed": true,
+        "ok": true,
+        "path": null,
+        "start": 1797137035553044,
+        "tool": "run_command"
+       },
+       {
+        "from": 2,
+        "review": false,
+        "to": 10
+       },
+       {
+        "at": 1797137056806816,
+        "front": "return"
+       }
+      ],
+      "finish": 1797137056828383,
+      "meter": {
+       "input_tokens": 2973,
+       "output_tokens": 273,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 3246
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 1
+    },
+    {
+     "answeredSeq": 8,
+     "attemptId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-3",
+     "error": null,
+     "memberId": "d325d9d0-4fad-4831-b0df-a942f0ce2e0b",
+     "publicSeq": 14,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-3",
+     "trial": {
+      "arm": "T",
+      "cursor": 12,
+      "events": [
+       {
+        "at": 1797137034513287,
+        "front": "start"
+       },
+       {
+        "from": 1,
+        "review": false,
+        "to": 4
+       },
+       {
+        "at": 1797137035129398,
+        "claim": 6
+       },
+       {
+        "end": 1797137058855758,
+        "executed": true,
+        "ok": true,
+        "path": null,
+        "start": 1797137036003337,
+        "tool": "run_command"
+       },
+       {
+        "from": 4,
+        "review": false,
+        "to": 12
+       },
+       {
+        "at": 1797137059830890,
+        "front": "return"
+       }
+      ],
+      "finish": 1797137059841343,
+      "meter": {
+       "input_tokens": 3045,
+       "output_tokens": 224,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 3269
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 1
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 1,
+     "callId": "21c4ad27-c7f4-4f1c-a541-a87a38a7596d",
+     "id": "21c4ad27-c7f4-4f1c-a541-a87a38a7596d",
+     "memberId": "34e03c78-73b8-4d72-99fc-349f211b057c",
+     "order": 1,
+     "runId": "8be567da-bf78-43ce-bceb-6ec8a8cb6fed",
+     "status": "done",
+     "toolName": "claim_work"
+    },
+    {
+     "afterSeq": 2,
+     "callId": "fff599a3-89c9-4311-b750-7ea2474f58dd",
+     "id": "fff599a3-89c9-4311-b750-7ea2474f58dd",
+     "memberId": "34e03c78-73b8-4d72-99fc-349f211b057c",
+     "order": 3,
+     "runId": "8be567da-bf78-43ce-bceb-6ec8a8cb6fed",
+     "status": "done",
+     "toolName": "run_command"
+    },
+    {
+     "afterSeq": 2,
+     "callId": "b7af83ba-1382-4f9c-bf71-a371de496865",
+     "id": "b7af83ba-1382-4f9c-bf71-a371de496865",
+     "memberId": "387151d9-2f11-480f-82e5-013632cca88b",
+     "order": 4,
+     "runId": "1ffad8f9-74cc-4fec-9801-df79478d90e2",
+     "status": "done",
+     "toolName": "claim_work"
+    },
+    {
+     "afterSeq": 4,
+     "callId": "ced943b6-911a-4672-b491-aaecc025b502",
+     "id": "ced943b6-911a-4672-b491-aaecc025b502",
+     "memberId": "d325d9d0-4fad-4831-b0df-a942f0ce2e0b",
+     "order": 6,
+     "runId": "f3be488f-f4f5-4c0f-ae8b-6248d4eb603d",
+     "status": "done",
+     "toolName": "claim_work"
+    },
+    {
+     "afterSeq": 6,
+     "callId": "60800ca6-f800-49cb-b991-4d3acc01ffce",
+     "id": "60800ca6-f800-49cb-b991-4d3acc01ffce",
+     "memberId": "387151d9-2f11-480f-82e5-013632cca88b",
+     "order": 8,
+     "runId": "1ffad8f9-74cc-4fec-9801-df79478d90e2",
+     "status": "done",
+     "toolName": "run_command"
+    },
+    {
+     "afterSeq": 6,
+     "callId": "f80b4ca5-e4de-4276-9f2a-7b365accd0e7",
+     "id": "f80b4ca5-e4de-4276-9f2a-7b365accd0e7",
+     "memberId": "d325d9d0-4fad-4831-b0df-a942f0ce2e0b",
+     "order": 9,
+     "runId": "f3be488f-f4f5-4c0f-ae8b-6248d4eb603d",
+     "status": "done",
+     "toolName": "run_command"
+    }
+   ],
+   "userSeq": 1
+  },
+  {
+   "clientSendId": "e50da09ce8f54739806a109474d800ed",
+   "evidenceCompleteness": "complete",
+   "groupId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857",
+   "nextCursor": null,
+   "publicMessages": [],
+   "receipt": {
+    "clientSendId": "e50da09ce8f54739806a109474d800ed",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "480cb6fe-e9fb-4636-bbb7-2e9ecce1a857",
+    "status": "completed",
+    "userSeq": 8
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-4",
+     "error": null,
+     "memberId": "34e03c78-73b8-4d72-99fc-349f211b057c",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-4",
+     "trial": {
+      "arm": "T",
+      "cursor": 8,
+      "events": [
+       {
+        "alreadyAnswered": 8
+       }
+      ],
+      "finish": 1797137052018001,
+      "meter": {
+       "input_tokens": 0,
+       "output_tokens": 0,
+       "requests": 0,
+       "tool_calls": 0,
+       "total_tokens": 0
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 8
+    },
+    {
+     "attemptId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-5",
+     "error": null,
+     "memberId": "387151d9-2f11-480f-82e5-013632cca88b",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-5",
+     "trial": {
+      "arm": "T",
+      "cursor": 8,
+      "events": [
+       {
+        "alreadyAnswered": 8
+       }
+      ],
+      "finish": 1797137056849779,
+      "meter": {
+       "input_tokens": 0,
+       "output_tokens": 0,
+       "requests": 0,
+       "tool_calls": 0,
+       "total_tokens": 0
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 8
+    },
+    {
+     "attemptId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-6",
+     "error": null,
+     "memberId": "d325d9d0-4fad-4831-b0df-a942f0ce2e0b",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "bc508fce-ed0a-4dc4-ad68-04ac52d2816f-6",
+     "trial": {
+      "arm": "T",
+      "cursor": 8,
+      "events": [
+       {
+        "alreadyAnswered": 8
+       }
+      ],
+      "finish": 1797137059858073,
+      "meter": {
+       "input_tokens": 0,
+       "output_tokens": 0,
+       "requests": 0,
+       "tool_calls": 0,
+       "total_tokens": 0
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 8
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [],
+   "userSeq": 8
+  }
+ ],
+ "elapsed": 27.281999999890104,
+ "files": {
+  "A-29640.json": "{\"pid\": 29640, \"key\": \"A\", \"start\": 1656920531000000, \"end\": 1656935671000000, \"samples\": 15, \"code\": \"af7c4f6d\"}",
+  "B-63196.json": "{\"pid\": 63196, \"key\": \"B\", \"start\": 1656922125000000, \"end\": 1656940281000000, \"samples\": 18, \"code\": \"32735dc2\"}",
+  "C-45592.json": "{\"pid\": 45592, \"key\": \"C\", \"start\": 1656922421000000, \"end\": 1656943609000000, \"samples\": 21, \"code\": \"e29368a3\"}"
+ }
+}

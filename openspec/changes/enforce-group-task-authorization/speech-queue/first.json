@@ -1,0 +1,201 @@
+{
+  "clientSendId": "bb04021aac8c4093b99fe97cf139c851",
+  "evidenceCompleteness": "complete",
+  "groupId": "588ff717-28ce-4220-a0be-3392c14f2be2",
+  "nextCursor": null,
+  "publicMessages": [
+    {
+      "attachments": [],
+      "author": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "content": "【工作 W68ac8a48-bd9c-4cee-b365-cba42c3e730f · publish → open】验证后台执行\n验收条件：写入 progress.txt",
+      "id": "c69a17f5-9a9a-458f-a551-b00c6bfd1f21",
+      "role": "assistant",
+      "seq": 2,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "content": "【工作 W68ac8a48-bd9c-4cee-b365-cba42c3e730f · claim → active】验证后台执行\n甲开始工作",
+      "id": "52c4231a-108d-43a9-8a47-d0f9d4e23aba",
+      "role": "assistant",
+      "seq": 4,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "content": "【工作 W68ac8a48-bd9c-4cee-b365-cba42c3e730f · submit → submitted】验证后台执行",
+      "id": "0c85c110-bad2-467a-a6aa-fd907929f59b",
+      "role": "assistant",
+      "seq": 13,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "2c107884-4a46-42f4-8573-31375fefce04",
+      "content": "前台发言",
+      "id": "d7f00fbe-801f-439d-8874-b9c155e91b95",
+      "role": "assistant",
+      "seq": 15,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "content": "修订后的进度",
+      "id": "d9fe3bf2-2571-4095-b518-fcc07a8eea8b",
+      "role": "assistant",
+      "seq": 17,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "content": "交付说明",
+      "id": "292b67d1-66d8-4f71-a317-73f947dc4d4c",
+      "role": "assistant",
+      "seq": 18,
+      "visibility": "public"
+    }
+  ],
+  "receipt": {
+    "clientSendId": "bb04021aac8c4093b99fe97cf139c851",
+    "result": {
+      "error": null,
+      "status": "completed",
+      "stopReason": "all_passed"
+    },
+    "sessionId": "588ff717-28ce-4220-a0be-3392c14f2be2",
+    "status": "completed",
+    "userSeq": 1
+  },
+  "routingDecisions": [],
+  "status": "completed",
+  "steps": [
+    {
+      "attemptId": "2948e29e-fe58-4666-847e-435e386e2961-2",
+      "error": null,
+      "memberId": "2c107884-4a46-42f4-8573-31375fefce04",
+      "publicSeq": null,
+      "source": "reaction",
+      "status": "passed",
+      "stepId": "2948e29e-fe58-4666-847e-435e386e2961-2",
+      "triggerSeq": 1
+    },
+    {
+      "attemptId": "2948e29e-fe58-4666-847e-435e386e2961-1",
+      "error": null,
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "publicSeq": null,
+      "source": "reaction",
+      "status": "passed",
+      "stepId": "2948e29e-fe58-4666-847e-435e386e2961-1",
+      "triggerSeq": 1
+    }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [
+    {
+      "afterSeq": 1,
+      "callId": "53cb050e-be3a-44d5-af2e-b4da8d13b944",
+      "id": "53cb050e-be3a-44d5-af2e-b4da8d13b944",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 1,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "group_work"
+    },
+    {
+      "afterSeq": 2,
+      "callId": "3624ed9d-b2fc-471c-a086-74773c4fb5a4",
+      "id": "3624ed9d-b2fc-471c-a086-74773c4fb5a4",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 3,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "group_work"
+    },
+    {
+      "afterSeq": 4,
+      "callId": "4be2b4b9-c252-41ce-afed-09044da9f9a6",
+      "id": "4be2b4b9-c252-41ce-afed-09044da9f9a6",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 5,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "group_send"
+    },
+    {
+      "afterSeq": 4,
+      "callId": "81521cb5-1dcc-45e3-8bd3-e5345345f677",
+      "id": "81521cb5-1dcc-45e3-8bd3-e5345345f677",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 7,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "group_send"
+    },
+    {
+      "afterSeq": 4,
+      "callId": "9ddbfaa0-7fb7-4079-a16d-5db487db5ca5",
+      "id": "9ddbfaa0-7fb7-4079-a16d-5db487db5ca5",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 9,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "group_send"
+    },
+    {
+      "afterSeq": 4,
+      "callId": "7d73302c-abe7-43c2-8ad6-f92d9a54ebac",
+      "id": "7d73302c-abe7-43c2-8ad6-f92d9a54ebac",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 11,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "group_send"
+    },
+    {
+      "afterSeq": 4,
+      "callId": "116844d3-b053-48a9-9277-82629d3c4e29",
+      "id": "116844d3-b053-48a9-9277-82629d3c4e29",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 13,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "write_file"
+    },
+    {
+      "afterSeq": 11,
+      "callId": "ed2cca37-1bb0-4f01-9211-268047109cb2",
+      "id": "ed2cca37-1bb0-4f01-9211-268047109cb2",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 15,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "group_read"
+    },
+    {
+      "afterSeq": 11,
+      "callId": "5fa4cbb1-98d1-43c8-8f74-a60bf14c0e3a",
+      "id": "5fa4cbb1-98d1-43c8-8f74-a60bf14c0e3a",
+      "memberId": "d6ce80cd-3129-4235-a72c-70a338bfc5cf",
+      "order": 17,
+      "runId": "dc1b47b5-a716-4081-bcb0-548f4a9b1656",
+      "status": "done",
+      "toolName": "group_work"
+    },
+    {
+      "afterSeq": 13,
+      "callId": "14c02cba-ed85-4c18-985c-5c3a22364bbd",
+      "id": "14c02cba-ed85-4c18-985c-5c3a22364bbd",
+      "memberId": "2c107884-4a46-42f4-8573-31375fefce04",
+      "order": 19,
+      "runId": "e2f5a7db-bbf3-44e6-baf7-38a94fcbb284",
+      "status": "done",
+      "toolName": "group_send"
+    }
+  ],
+  "userSeq": 1
+}

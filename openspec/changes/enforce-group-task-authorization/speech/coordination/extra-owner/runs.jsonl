@@ -1,0 +1,12 @@
+{"pid": 79680, "live": {"79680": "AliasAgent.Desktop.exe", "79796": "aliasagent-worker.exe", "87312": "aliasagent-core.exe"}, "root": ["E:\\Projects\\AliasAgent\\build\\work-field\\roots\\aliasagent-test-4186c6281d4d46268a5354ad24d888fb"], "build": "dfbb96f04965149f894b84eea30e31949256858e7fc8db11781750e8837bc274", "files": {"orders.py": "c7b9d28ac36924266fd3911f33ff357482734f156eff2270326cae3a92af366b", "packing.py": "37411fbb3e831d013b9a85351b09cdb9eba850a291e1346b2c1f2bfefaa85f17", "README.md": "f950e883f515dd576708c0bd3b048926759cb2f6c625e694513c5843b17b2b18", "sample.json": "c4610fed075f3a4d808e113019d0fd360761a5e1e1fb919ec9bc2d48f1e7dffc", "ship.py": "dcac899afbb30cfa7c7e8f1c2962707a0a7ffc751119b4a8f051a15dc7a9018b", "stock.py": "977ba64a8dd0fb17a861cac2812582089ab5e00fd64173a125037dbb3324fd64"}, "ports": [49173], "model": "deepseek/deepseek-flash"}
+["group.create", {"title": "8de8779e", "workspace": "E:\\Projects\\AliasAgent\\build\\work-field\\8de8779e552f4c26bfad59ed0960b112", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 24}, null]
+["group.member.add", {"groupId": "6f0b431a-2677-404f-a91b-5d4bf0a7be47", "name": "甲", "templateName": "warehouse"}, null]
+["group.member.add", {"groupId": "6f0b431a-2677-404f-a91b-5d4bf0a7be47", "name": "乙", "templateName": "warehouse"}, null]
+["group.member.add", {"groupId": "6f0b431a-2677-404f-a91b-5d4bf0a7be47", "name": "丙", "templateName": "warehouse"}, null]
+["group.update", {"groupId": "6f0b431a-2677-404f-a91b-5d4bf0a7be47", "ownerMemberId": "e163b3ca-9a24-4dcf-9e0e-521656cea806"}, null]
+["group.send", {"groupId": "6f0b431a-2677-404f-a91b-5d4bf0a7be47", "clientSendId": "5abf0500dd1b4c34b00e54d78154e380", "text": "请在这个仓库完成两份互相独立的审查，甲负责 orders.py，乙负责 stock.py，分别写入 review-orders.md 和 review-stock.md。每份都列出一个违反 README 的具体缺陷、最小输入与期望结果、修复建议。两位执行者各自在工作中向群里发送一条简短进度，随后继续写文件并交付。不要改动原文件。群主请核对结果。"}, 1]
+{"error": "group.task.get: {\"error\":\"deadline has elapsed\",\"kind\":\"connection\",\"target\":\"test ws://127.0.0.1:49173/ws\"}", "cid": "5abf0500dd1b4c34b00e54d78154e380", "live": {"79680": "AliasAgent.Desktop.exe", "79796": "aliasagent-worker.exe", "87312": "aliasagent-core.exe"}, "ports": [49173], "elapsed": 36.656999999890104}
+["group.work.list", {"groupId": "6f0b431a-2677-404f-a91b-5d4bf0a7be47"}, null]
+{"capture": 0, "pid": 79680, "stderr": ""}
+{"exit": 0, "live": {}, "ports": []}
+{"trace": "4a099d55e57b4d1813552ebf99e63d0778fcf179e7df95d72ab07ce8eb1ca755", "closed": true}

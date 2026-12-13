@@ -1,0 +1,144 @@
+{
+  "clientSendId": "8efe87b2635f4021b41d28f6e528a20c",
+  "evidenceCompleteness": "complete",
+  "groupId": "c569a3e6-9072-4634-88b8-cf4482365f30",
+  "nextCursor": null,
+  "publicMessages": [
+    {
+      "attachments": [],
+      "author": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "content": "【工作 Wb2b4628b-d4e1-4b80-b677-45ee183a637e · publish_claim → active】验证正式授权",
+      "id": "f5026133-093e-424c-a577-faf885b13505",
+      "role": "assistant",
+      "seq": 3,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "content": "【工作 Wb2b4628b-d4e1-4b80-b677-45ee183a637e · submit → submitted】验证正式授权",
+      "id": "c89eaa25-f3d0-4870-99aa-e83e96ac446b",
+      "role": "assistant",
+      "seq": 6,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "content": "【工作 Wb2b4628b-d4e1-4b80-b677-45ee183a637e · confirm → done】验证正式授权",
+      "id": "09b0c315-dee3-4f48-bb23-82e9f1d22a3e",
+      "role": "assistant",
+      "seq": 9,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "content": "授权检查已结束",
+      "id": "6701a220-b256-49ae-81d9-b928bf1cd44d",
+      "role": "assistant",
+      "seq": 11,
+      "visibility": "public"
+    }
+  ],
+  "receipt": {
+    "clientSendId": "8efe87b2635f4021b41d28f6e528a20c",
+    "result": {
+      "error": null,
+      "status": "completed",
+      "stopReason": "all_passed"
+    },
+    "sessionId": "c569a3e6-9072-4634-88b8-cf4482365f30",
+    "status": "completed",
+    "userSeq": 1
+  },
+  "routingDecisions": [
+    {
+      "fallback": false,
+      "inputTokens": 70,
+      "model": "deepseek/deepseek-flash",
+      "outputTokens": 70,
+      "ownerMemberId": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "reason": "群主判断无人需要回应（选空）",
+      "selectedMemberIds": [],
+      "triggerSeq": 1
+    }
+  ],
+  "status": "completed",
+  "steps": [
+    {
+      "attemptId": "24125e31-10d0-4a19-95ec-94bab2b0d544-1",
+      "error": null,
+      "memberId": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "publicSeq": 11,
+      "source": "reaction",
+      "status": "replied",
+      "stepId": "24125e31-10d0-4a19-95ec-94bab2b0d544-1",
+      "triggerSeq": 1
+    }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [
+    {
+      "afterSeq": 1,
+      "callId": "3de97efe-f82b-4292-925a-a73743842990",
+      "id": "3de97efe-f82b-4292-925a-a73743842990",
+      "memberId": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "order": 1,
+      "runId": "b6ac2237-58fa-4c07-ac2a-cdf7656b0ae8",
+      "status": "error",
+      "toolName": "write_file"
+    },
+    {
+      "afterSeq": 1,
+      "callId": "a6ed2dc8-46f7-4212-bb65-d4d7e7930ffb",
+      "id": "a6ed2dc8-46f7-4212-bb65-d4d7e7930ffb",
+      "memberId": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "order": 3,
+      "runId": "b6ac2237-58fa-4c07-ac2a-cdf7656b0ae8",
+      "status": "done",
+      "toolName": "group_work"
+    },
+    {
+      "afterSeq": 3,
+      "callId": "c8d1914c-2490-403a-aed0-f784127ce3c3",
+      "id": "c8d1914c-2490-403a-aed0-f784127ce3c3",
+      "memberId": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "order": 5,
+      "runId": "b6ac2237-58fa-4c07-ac2a-cdf7656b0ae8",
+      "status": "done",
+      "toolName": "write_file"
+    },
+    {
+      "afterSeq": 3,
+      "callId": "71dabbf8-ee3a-4d8f-b681-19a4b8d3f978",
+      "id": "71dabbf8-ee3a-4d8f-b681-19a4b8d3f978",
+      "memberId": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "order": 7,
+      "runId": "b6ac2237-58fa-4c07-ac2a-cdf7656b0ae8",
+      "status": "done",
+      "toolName": "group_work"
+    },
+    {
+      "afterSeq": 6,
+      "callId": "837d7422-6c48-4728-8a32-44252bff6a42",
+      "id": "837d7422-6c48-4728-8a32-44252bff6a42",
+      "memberId": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "order": 9,
+      "runId": "b6ac2237-58fa-4c07-ac2a-cdf7656b0ae8",
+      "status": "error",
+      "toolName": "write_file"
+    },
+    {
+      "afterSeq": 6,
+      "callId": "5737ae9b-49be-49e6-9990-cde7b9d8e5f2",
+      "id": "5737ae9b-49be-49e6-9990-cde7b9d8e5f2",
+      "memberId": "b34e52a5-74dd-402f-a765-d1c8705aafe2",
+      "order": 11,
+      "runId": "b6ac2237-58fa-4c07-ac2a-cdf7656b0ae8",
+      "status": "done",
+      "toolName": "group_work"
+    }
+  ],
+  "userSeq": 1
+}

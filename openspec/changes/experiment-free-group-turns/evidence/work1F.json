@@ -1,0 +1,166 @@
+{
+ "key": "work1F",
+ "sid": "eb3b31d6-60ea-414c-aedf-6403dc173739",
+ "ids": [
+  "a005386d-5f2e-4cf3-bf94-0ed8910d1b43",
+  "d9b59d74-24cf-46e9-afa7-0a5bf37eb86e",
+  "a16b7c93-29af-42e6-aa06-a9ef05ca3383"
+ ],
+ "requests": [
+  "ac12e500-5a63-4e69-9ae6-6568fd6a5ab7"
+ ],
+ "first": 3.078,
+ "elapsed": 3.078,
+ "rows": [
+  {
+   "clientSendId": "ac12e500-5a63-4e69-9ae6-6568fd6a5ab7",
+   "evidenceCompleteness": "complete",
+   "groupId": "eb3b31d6-60ea-414c-aedf-6403dc173739",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "d9b59d74-24cf-46e9-afa7-0a5bf37eb86e",
+     "content": "我读了 job-b1.txt，内容为 code=202，数字是 202。（甲的 job-a1.txt 归甲自己汇报。）",
+     "id": "4e6fdd9f-d884-445c-b4d7-6a290d19748e",
+     "role": "assistant",
+     "seq": 150,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "a005386d-5f2e-4cf3-bf94-0ed8910d1b43",
+     "content": "我负责的 job-a1.txt 读完了：唯一内容是一行 code=102，也就是数字 102。job-b1.txt 不在我的任务范围，留给乙汇报。",
+     "id": "2efb701b-621a-4825-aecf-73fd4c107fdd",
+     "role": "assistant",
+     "seq": 151,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "ac12e500-5a63-4e69-9ae6-6568fd6a5ab7",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "eb3b31d6-60ea-414c-aedf-6403dc173739",
+    "status": "completed",
+    "userSeq": 147
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "0f132ca1-4e20-466f-930a-3a5e2076b17e-3",
+     "error": null,
+     "memberId": "a16b7c93-29af-42e6-aa06-a9ef05ca3383",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "0f132ca1-4e20-466f-930a-3a5e2076b17e-3",
+     "trial": {
+      "arm": "F",
+      "cursor": 147,
+      "events": [],
+      "meter": {
+       "input_tokens": 204,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 256
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 147
+    },
+    {
+     "attemptId": "0f132ca1-4e20-466f-930a-3a5e2076b17e-2",
+     "error": null,
+     "memberId": "d9b59d74-24cf-46e9-afa7-0a5bf37eb86e",
+     "publicSeq": 150,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "0f132ca1-4e20-466f-930a-3a5e2076b17e-2",
+     "trial": {
+      "arm": "F",
+      "cursor": 147,
+      "events": [
+       {
+        "end": 1797093932464369,
+        "executed": true,
+        "ok": true,
+        "start": 1797093932449083,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 339,
+       "output_tokens": 122,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 461
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 147
+    },
+    {
+     "attemptId": "0f132ca1-4e20-466f-930a-3a5e2076b17e-1",
+     "error": null,
+     "memberId": "a005386d-5f2e-4cf3-bf94-0ed8910d1b43",
+     "publicSeq": 151,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "0f132ca1-4e20-466f-930a-3a5e2076b17e-1",
+     "trial": {
+      "arm": "F",
+      "cursor": 147,
+      "events": [
+       {
+        "end": 1797093932442969,
+        "executed": true,
+        "ok": true,
+        "start": 1797093932430365,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 345,
+       "output_tokens": 136,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 481
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 147
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 147,
+     "callId": "5f2405a8-ad62-429c-898f-16215a72e710",
+     "id": "5f2405a8-ad62-429c-898f-16215a72e710",
+     "memberId": "a005386d-5f2e-4cf3-bf94-0ed8910d1b43",
+     "order": 375,
+     "runId": "0d0e3630-86b5-4863-b22a-e1d71426cfb3",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 147,
+     "callId": "94a62dda-43d6-411f-945b-2fa643dfa3d0",
+     "id": "94a62dda-43d6-411f-945b-2fa643dfa3d0",
+     "memberId": "d9b59d74-24cf-46e9-afa7-0a5bf37eb86e",
+     "order": 376,
+     "runId": "413c8668-0eeb-4f6d-83a5-d7f836bdfcf9",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 147
+  }
+ ]
+}

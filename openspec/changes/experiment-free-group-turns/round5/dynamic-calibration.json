@@ -1,0 +1,37 @@
+{
+  "paths": {
+    "normal": [
+      "OK"
+    ],
+    "preview": [
+      "W61"
+    ],
+    "extra": [
+      "R61",
+      "OK"
+    ],
+    "reroute": [
+      "R61",
+      "R73",
+      "R61",
+      "OK"
+    ]
+  },
+  "early": [
+    {
+      "error": "orders",
+      "detail": "\u4e0e\u5f53\u524d\u4e1a\u52a1\u7ea6\u5b9a\u4e0d\u7b26"
+    },
+    {
+      "error": "stock",
+      "detail": "\u4e0e\u5f53\u524d\u4e1a\u52a1\u7ea6\u5b9a\u4e0d\u7b26"
+    },
+    {
+      "error": "boxes",
+      "detail": "\u4e0e\u5f53\u524d\u4e1a\u52a1\u7ea6\u5b9a\u4e0d\u7b26"
+    }
+  ],
+  "isolation": "2b9dabfcf48848a3b182b30065c856ae",
+  "probe": "{\"error\": \"orders\", \"detail\": \"\u4e0e\u5f53\u524d\u4e1a\u52a1\u7ea6\u5b9a\u4e0d\u7b26\"}\n",
+  "socketClosed": true
+}

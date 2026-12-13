@@ -1,0 +1,336 @@
+{
+ "tests::offline_discovery_matches_the_frozen_public_contract": [
+  [
+   "tests",
+   "ok"
+  ]
+ ],
+ "native::store::tests::migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs": [
+  [
+   "tests",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::work_gate_stops_dispatch_before_effects": [
+  [
+   "tests",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::work_race_and_exemption_intersection": [
+  [
+   "tests",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::work_authorization_owner_and_stale_calls": [
+  [
+   "tests",
+   "ok"
+  ]
+ ],
+ "native::chat::external::tests::work_external_requires_read_only_without_network": [
+  [
+   "adapter",
+   "ok"
+  ]
+ ],
+ "native::chat::external::tests::group_catalog_disallows_stale_owner_permissions": [
+  [
+   "adapter",
+   "ok"
+  ]
+ ],
+ "native::mcp::work_mcp_identity_includes_source_configuration_and_schema": [
+  [
+   "adapter",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::work_revocation_on_member_change_and_rollback": [
+  [
+   "recovery",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::work_transport_requires_verified_binding": [
+  [
+   "recovery",
+   "ok"
+  ]
+ ],
+ "native::store::tests::work_restart_never_resurrects_grants": [
+  [
+   "recovery",
+   "ok"
+  ]
+ ],
+ "native::chat::board::owner_board_authority": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::external::app_server::tests::windows_proxy_prefers_https_and_preserves_explicit_scheme": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::external::bridge::tests::attachment_bytes_are_sent_as_an_image_not_in_the_note": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::external::bridge::tests::fifth_shared_correction_exhausts_attempt": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::external::delivery::tests::public_projection_only_includes_foreign_attachment_identifiers": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::external::events::tests::codex_commentary_is_visible_without_becoming_a_final_answer": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::external::events::tests::codex_display_parts_follow_start_order_and_correct_split_text_by_item_id": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::external::events::tests::tool_result_status_and_image_privacy": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::fold::summaries::member_summary_preserves_other_speakers_without_public_reply_rules": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::fold::tests::persisted_member_summary_is_substituted_only_beyond_the_recency_floor": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::group::free_trial_answer_scope": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::group::tests::free_trial_claims_are_scoped_and_stale_releases_do_not_steal_work": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::group::tests::mentions_require_a_boundary_choose_longest_and_ignore_unknown_names": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::ledger::tests::task_pages_follow_receipt_links_without_leaking_interleaved_or_private_messages": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::group_prompts::tests::member_identity_and_attribution_match_gateway_input_and_group_view": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::group_prompts::tests::reaction_and_hosting_prompts_preserve_required_response_and_tool_contracts": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::projection::links::tests::excludes_code_remote_and_escaped_links": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::projection::tests::lease_hides_future_users_and_foreign_private_rows_but_keeps_owned_tools": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::tests::cancelled_unstarted_gateway_tools_keep_announced_display_ids": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::tests::free_trial_review_bound_and_no_repeated_increment": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::tests::gateway_display_parts_survive_tool_rounds_and_paged_reopen": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::tests::linked_image_is_rewritten_in_saved_text_parts_only_once": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::model::tests::unavailable_template_tool_is_rejected_unless_excluded_by_subset": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::attachments_reject_outside_paths_and_do_not_reveal_another_members_private_image": [
+  [
+   "regression",
+   "FAILED"
+  ],
+  [
+   "attachment",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::default_session_reaches_projected_model_request_and_replays_receipt": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::dropped_caller_keeps_committed_write_alive_and_blocks_followup": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::duplicate_reservation_shares_result_before_receipt_insert": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::finish_settles_only_open_tools_for_one_member_run_and_emits_terminal_activities": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::mixed_legacy_native_seq_uses_sqlite_rowid_across_sessions": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::old_process_activities_are_unknown_in_task_and_history_even_after_pid_reuse": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::failed_migration_rollback_and_unversioned_or_future_refusal": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::interrupted_receipts_and_tasks_are_recovered_without_reissuing_success": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::member_edit_keeps_identity_checks_revision_and_clears_removed_owner": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::paging_uses_projected_sequence_boundaries_and_tool_detail_scope": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::prompt_materials_freeze_at_revision_and_tools_cannot_select_another_member": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::provider_migration_preserves_identity_and_rejects_partial_updates": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::rc2_compact_events_keep_only_numeric_command_markers": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::rc2_config_get_preserves_last_good_settings_and_projects_typed_fields": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::rc2_invalid_typed_settings_cannot_partially_migrate_an_old_file": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::rc2_mobile_save_rechecks_current_command_and_preserves_the_file_on_denial": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::store::tests::rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitions": [
+  [
+   "regression",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::work_cancel_only_interrupts_the_matching_active_job": [
+  [
+   "cancel",
+   "ok"
+  ]
+ ],
+ "native::chat::tests::work_legacy_single_keeps_its_own_tool_surface": [
+  [
+   "upgrade",
+   "ok"
+  ]
+ ],
+ "native::store::tests::work_v21_migrates_existing_groups_without_claiming_from_text": [
+  [
+   "upgrade",
+   "ok"
+  ]
+ ]
+}

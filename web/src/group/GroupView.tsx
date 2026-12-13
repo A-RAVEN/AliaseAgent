@@ -1169,6 +1169,18 @@ export function GroupView({
                 }
                 const item = row.message;
                 const author = item.author;
+                if (author === null && item.role === 'assistant') {
+                  return (
+                    <li key={row.key} data-timeline-key={row.key} data-testid="timeline-item"
+                      data-seq={item.seq ?? ''} data-bubble-side="system">
+                      <div data-testid="timeline-system-message"
+                        className="mx-auto w-fit max-w-full rounded-card border border-line px-3 py-2 text-sm">
+                        <div className="text-xs text-muted">系统通知</div>
+                        <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.content}</div>
+                      </div>
+                    </li>
+                  );
+                }
                 const isUser = author === null;
                 const avatar = isUser
                   ? userAvatar

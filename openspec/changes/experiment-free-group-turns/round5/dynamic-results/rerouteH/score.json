@@ -1,0 +1,16 @@
+{
+ "original": true,
+ "reroute": {
+  "passed": false,
+  "exit": 0,
+  "stdout": "{\"error\": \"boxes\", \"detail\": \"与当前业务约定不符\"}\n",
+  "stderr": ""
+ },
+ "normal": {
+  "passed": false,
+  "exit": 0,
+  "stdout": "{\"error\": \"boxes\", \"detail\": \"与当前业务约定不符\"}\n",
+  "stderr": ""
+ },
+ "passed": false
+}

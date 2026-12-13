@@ -1,0 +1,9 @@
+{"pid": 89032, "live": {"43660": "aliasagent-core.exe", "44080": "aliasagent-worker.exe", "89032": "AliasAgent.Desktop.exe"}, "root": ["E:\\Projects\\AliasAgent\\build\\free-turns-1213\\roots\\aliasagent-test-efae3f0ebd95482183b0c897bbd4a4fe"], "build": "8b3fbf7c59090d881fdd69b73026c59e4b2124d619fe95b9fd3ee0b0a193b02e", "files": {"orders.py": "c7b9d28ac36924266fd3911f33ff357482734f156eff2270326cae3a92af366b", "packing.py": "37411fbb3e831d013b9a85351b09cdb9eba850a291e1346b2c1f2bfefaa85f17", "README.md": "f950e883f515dd576708c0bd3b048926759cb2f6c625e694513c5843b17b2b18", "sample.json": "c4610fed075f3a4d808e113019d0fd360761a5e1e1fb919ec9bc2d48f1e7dffc", "ship.py": "dcac899afbb30cfa7c7e8f1c2962707a0a7ffc751119b4a8f051a15dc7a9018b", "stock.py": "977ba64a8dd0fb17a861cac2812582089ab5e00fd64173a125037dbb3324fd64"}, "ports": [49173]}
+["group.create", {"title": "fcd0be49a7", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\dynamic\\fcd0be49a7b64f64b160412e55cd0f6f", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 24}, null]
+["group.member.add", {"groupId": "12eb590e-6cb3-4da8-ae37-49de8ef9970f", "name": "甲", "templateName": "warehouse"}, null]
+["group.member.add", {"groupId": "12eb590e-6cb3-4da8-ae37-49de8ef9970f", "name": "乙", "templateName": "warehouse"}, null]
+["group.member.add", {"groupId": "12eb590e-6cb3-4da8-ae37-49de8ef9970f", "name": "丙", "templateName": "warehouse"}, null]
+["group.update", {"groupId": "12eb590e-6cb3-4da8-ae37-49de8ef9970f", "ownerMemberId": "1a7b2e62-e787-4dcb-b2ef-33cb675fbb89"}, null]
+["group.send", {"groupId": "12eb590e-6cb3-4da8-ae37-49de8ef9970f", "clientSendId": "acf0fc23ece84cefbeb28550f6d4ca60", "text": "请把这个仓库发货系统修到可以按当前业务约定完成发货。你们可以自行调查、修改和验证。请交付可运行的项目，说明验证结果和仍需我决定的事项。", "freeTrial": "P"}, 1]
+{"exit": 0, "live": {}, "ports": []}
+{"trace": "0c45da6e7236a2271d8809a59c3cdc6e4078e8d39733f6bb78b281b5b1cb9cfa", "inputs": 17, "closed": true}

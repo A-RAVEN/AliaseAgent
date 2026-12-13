@@ -47,6 +47,148 @@ fn publish(group: &mut Group, lease: &Value, seq: u64) {
 }
 
 #[test]
+fn unclaimed_after_pass_returns_to_owner_once_and_allows_rerouting() {
+    for parallel in [true, false] {
+        let mut g = group();
+        admit(
+            &mut g,
+            "send",
+            Some(10),
+            Some("owner"),
+            &[],
+            parallel,
+            true,
+            12,
+        );
+        let start = g.next();
+        let owner = &leases(&start)[0];
+        publish(&mut g, owner, 12);
+        complete(&mut g, owner, "replied", Some(&["reader", "reviewer"]));
+        let pending = json!({"pendingWork":{"send":{"A":"open","B":"open"}}});
+        let members = g.handle("next", pending.clone()).unwrap();
+        assert_eq!(leases(&members)[0]["memberId"], "reader");
+        complete(&mut g, &leases(&members)[0], "passed", None);
+        let next = g.handle("next", pending.clone()).unwrap();
+        let other = if parallel {
+            assert!(leases(&next).is_empty());
+            &leases(&members)[1]
+        } else {
+            &leases(&next)[0]
+        };
+        assert_eq!(other["memberId"], "reviewer");
+        complete(&mut g, other, "passed", None);
+        let reminder = g.handle("next", pending.clone()).unwrap();
+        let back = &leases(&reminder)[0];
+        assert_eq!(back["mode"], "owner");
+        assert_eq!(back["unclaimedWorkIds"], json!(["A", "B"]));
+        assert_eq!(back["triggerSeq"], 10);
+        assert_ne!(owner["stepId"], back["stepId"]);
+        complete(&mut g, back, "passed", Some(&["reader"]));
+        let retried = g.handle("next", pending.clone()).unwrap();
+        assert_eq!(leases(&retried)[0]["memberId"], "reader");
+        complete(&mut g, &leases(&retried)[0], "passed", None);
+        let end = g.handle("next", pending).unwrap();
+        assert_eq!(end["idle"], true);
+        assert!(leases(&end).is_empty());
+    }
+}
+
+#[test]
+fn unclaimed_merges_with_normal_owner_turn_and_only_repeats_for_a_changed_set() {
+    let mut g = group();
+    admit(&mut g, "send", Some(10), Some("owner"), &[], true, true, 10);
+    let start = g.next();
+    complete(&mut g, &leases(&start)[0], "passed", Some(&["reader"]));
+    let members = g.next();
+    let reader = &leases(&members)[0];
+    publish(&mut g, reader, 20);
+    complete(&mut g, reader, "replied", None);
+    let pending = json!({"pendingWork":{"send":{"B":"open","C":"open"}}});
+    let normal = g.handle("next", pending).unwrap();
+    assert_eq!(leases(&normal).len(), 1);
+    let back = &leases(&normal)[0];
+    assert_eq!(back["triggerSeq"], 20);
+    assert_eq!(back["unclaimedWorkIds"], json!(["B", "C"]));
+    complete(&mut g, back, "passed", Some(&[]));
+    let reduced = g
+        .handle("next", json!({"pendingWork":{"send":{"C":"open"}}}))
+        .unwrap();
+    let last = &leases(&reduced)[0];
+    assert_eq!(last["unclaimedWorkIds"], json!(["C"]));
+    complete(&mut g, last, "passed", Some(&[]));
+    assert_eq!(g.next()["idle"], true);
+}
+
+#[test]
+fn closure_same_id_can_move_from_unclaimed_to_review_and_recovery() {
+    let mut g = group();
+    admit(&mut g, "send", Some(10), Some("owner"), &[], true, true, 8);
+    let start = g.next();
+    complete(&mut g, &leases(&start)[0], "passed", Some(&[]));
+    for (state, field) in [
+        ("open", "unclaimedWorkIds"),
+        ("failed", "failedWorkIds"),
+        ("submitted", "reviewWorkIds"),
+    ] {
+        let next = g
+            .handle("next", json!({"pendingWork":{"send":{"A":state}}}))
+            .unwrap();
+        let owner = &leases(&next)[0];
+        assert_eq!(owner[field], json!(["A"]));
+        complete(&mut g, owner, "passed", Some(&[]));
+    }
+    let unchanged = g
+        .handle("next", json!({"pendingWork":{"send":{"A":"submitted"}}}))
+        .unwrap();
+    assert_eq!(unchanged["idle"], true);
+}
+
+#[test]
+fn unclaimed_respects_stop_limits_failures_and_request_scope() {
+    for case in [
+        "cancel",
+        "limit",
+        "serial_limit",
+        "failed",
+        "other",
+        "claimed",
+    ] {
+        let mut g = group();
+        admit(
+            &mut g,
+            "send",
+            Some(10),
+            Some("owner"),
+            &[],
+            case != "serial_limit",
+            true,
+            if case.ends_with("limit") { 1 } else { 8 },
+        );
+        let start = g.next();
+        let owner = &leases(&start)[0];
+        if case == "failed" {
+            complete(&mut g, owner, "failed", None);
+        } else {
+            complete(&mut g, owner, "passed", Some(&[]));
+        }
+        if case == "cancel" {
+            g.stop();
+        }
+        let work = match case {
+            "other" => json!({"other":{"A":"open"}}),
+            "claimed" => json!({}),
+            _ => json!({"send":{"A":"open"}}),
+        };
+        let end = g.handle("next", json!({"pendingWork":work})).unwrap();
+        assert!(leases(&end).is_empty(), "{case}");
+        assert_eq!(end["idle"], true, "{case}");
+        if case.ends_with("limit") {
+            assert_eq!(end["settled"][0]["reason"], "round_cap", "{case}");
+        }
+    }
+}
+
+#[test]
 fn delayed_owner_routes_its_own_request_and_preserves_a_later_forced_dispatch() {
     let mut group = group();
     admit(&mut group, "A", Some(10), Some("owner"), &[], true, true, 2);
@@ -422,5 +564,29 @@ async fn parking_more_than_the_shared_transport_limit_keeps_new_runs_available()
         };
         assert_eq!(event["kind"], "complete");
         registry().lock().unwrap().discard(&group_id, "slot");
+    }
+}
+
+#[test]
+fn declaration_preserves_final_publication_and_respects_invalidation() {
+    for invalidate in [false, true] {
+        let mut g = group();
+        admit(&mut g, "A", Some(10), None, &[], true, true, 1);
+        let started = g.next();
+        let lease = &leases(&started)[0];
+        g.prepare(json!({"lease":lease})).unwrap();
+        g.ack(json!({"lease":lease,"publicSeq":11,"declaration":true}))
+            .unwrap();
+        if invalidate {
+            g.invalidate(json!({"rosterRevision":2})).unwrap();
+            assert_eq!(g.prepare(json!({"lease":lease})), Err("stale_group_lease"));
+        } else {
+            publish(&mut g, lease, 12);
+            assert_eq!(
+                g.prepare(json!({"lease":lease})),
+                Err("duplicate_group_publication")
+            );
+            complete(&mut g, lease, "replied", None);
+        }
     }
 }

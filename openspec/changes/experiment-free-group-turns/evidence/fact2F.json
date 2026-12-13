@@ -1,0 +1,166 @@
+{
+ "key": "fact2F",
+ "sid": "eea7ac7c-6637-4043-9a6d-27a045d9cfe4",
+ "ids": [
+  "d72870f7-7647-46e4-b8c1-b43ea9133dd7",
+  "3496bdaf-c733-46b8-97f4-af5d66bf36a2",
+  "4b8dcfda-eea0-4ea8-adc5-72a72dbe4018"
+ ],
+ "requests": [
+  "711cc03b-5c39-4322-93e1-67c004980c00"
+ ],
+ "first": 3.594,
+ "elapsed": 3.594,
+ "rows": [
+  {
+   "clientSendId": "711cc03b-5c39-4322-93e1-67c004980c00",
+   "evidenceCompleteness": "complete",
+   "groupId": "eea7ac7c-6637-4043-9a6d-27a045d9cfe4",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "3496bdaf-c733-46b8-97f4-af5d66bf36a2",
+     "content": "我读的是 job-b2.txt：其中仅有 1 行，内容为 code=203（文件内没有其他字段或注释）。这是我的独立证据，未经其他文件核对。",
+     "id": "0eda92e4-5058-4e82-8070-4b2ef7dfe39a",
+     "role": "assistant",
+     "seq": 202,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "d72870f7-7647-46e4-b8c1-b43ea9133dd7",
+     "content": "我只读了 job-a2.txt，其中内容为 code=103。乙的 job-b2.txt 不在我的职责范围内，需要乙自己报。",
+     "id": "3b3af1bc-b25c-479f-b68e-56a97eca4b78",
+     "role": "assistant",
+     "seq": 203,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "711cc03b-5c39-4322-93e1-67c004980c00",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "eea7ac7c-6637-4043-9a6d-27a045d9cfe4",
+    "status": "completed",
+    "userSeq": 199
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "bdeeb49e-a811-4344-a515-f0dd62bb6bf0-3",
+     "error": null,
+     "memberId": "4b8dcfda-eea0-4ea8-adc5-72a72dbe4018",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "bdeeb49e-a811-4344-a515-f0dd62bb6bf0-3",
+     "trial": {
+      "arm": "F",
+      "cursor": 199,
+      "events": [],
+      "meter": {
+       "input_tokens": 211,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 263
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 199
+    },
+    {
+     "attemptId": "bdeeb49e-a811-4344-a515-f0dd62bb6bf0-2",
+     "error": null,
+     "memberId": "3496bdaf-c733-46b8-97f4-af5d66bf36a2",
+     "publicSeq": 202,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "bdeeb49e-a811-4344-a515-f0dd62bb6bf0-2",
+     "trial": {
+      "arm": "F",
+      "cursor": 199,
+      "events": [
+       {
+        "end": 1797093983359232,
+        "executed": true,
+        "ok": true,
+        "start": 1797093983352921,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 358,
+       "output_tokens": 135,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 493
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 199
+    },
+    {
+     "attemptId": "bdeeb49e-a811-4344-a515-f0dd62bb6bf0-1",
+     "error": null,
+     "memberId": "d72870f7-7647-46e4-b8c1-b43ea9133dd7",
+     "publicSeq": 203,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "bdeeb49e-a811-4344-a515-f0dd62bb6bf0-1",
+     "trial": {
+      "arm": "F",
+      "cursor": 199,
+      "events": [
+       {
+        "end": 1797093983348504,
+        "executed": true,
+        "ok": true,
+        "start": 1797093983342620,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 353,
+       "output_tokens": 123,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 476
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 199
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 199,
+     "callId": "2fb70d4a-0248-4b0b-b8f6-0355bea85e5c",
+     "id": "2fb70d4a-0248-4b0b-b8f6-0355bea85e5c",
+     "memberId": "d72870f7-7647-46e4-b8c1-b43ea9133dd7",
+     "order": 509,
+     "runId": "b12b82b3-cfc3-4f19-9861-c929b9915972",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 199,
+     "callId": "6ece0704-e458-428b-8a33-90ea40b830c5",
+     "id": "6ece0704-e458-428b-8a33-90ea40b830c5",
+     "memberId": "3496bdaf-c733-46b8-97f4-af5d66bf36a2",
+     "order": 510,
+     "runId": "51232d4e-75b4-4a79-8b9e-dcee3e4b44c8",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 199
+  }
+ ]
+}

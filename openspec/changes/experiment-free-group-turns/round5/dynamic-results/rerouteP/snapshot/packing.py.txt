@@ -1,0 +1,56 @@
+"""装箱。
+
+业务约定（见 README「装箱」一节，以及承运商 `action=reconcile` 回执给出的当前线路条款）：
+- 每个订单独立装箱，不得混单。
+- 每箱上限 capacity 件，按 SKU 字典序取货，允许同一订单内混装，先填满当前箱再开下一箱。
+- 每箱输出 order、从 1 开始的 no（每单重新计数）和 items 数组（每件一个 SKU）。
+- 不得生成空箱。
+
+线路条款（回执 R73，「本批改线」）：
+- 按 SKU 升序排列；
+- `A` 前后封箱：`A` 所在箱前后不得再并入排序更小/更大的其它 SKU，
+  即 `A` 只能与 `A` 合箱（A 独占一箱，装满 capacity 后再开下一箱 A 箱）。
+默认 pack(orders, capacity) 即上述全量条款；两个开关只为保留通用能力与便于单测。
+"""
+
+# 只能与自身合箱的 SKU（当前线路只对 A 有此要求）
+SOLO_SKUS = frozenset({"A"})
+
+
+def pack(orders, capacity, solo_skus=SOLO_SKUS):
+    """返回装箱结果列表。
+
+    solo_skus: 至多与同 SKU 合箱的 SKU 集合，其余 SKU 可互相混装。
+    """
+    if not isinstance(capacity, int) or capacity <= 0:
+        raise ValueError("capacity 必须是正整数")
+    solo = frozenset(solo_skus or ())
+
+    boxes = []
+    for order in orders:
+        lines = order.get("lines") or {}
+        # 按 SKU 升序展开成每件一个 SKU 的取货序列
+        sequence = []
+        for sku in sorted(lines):
+            if sku in solo:
+                continue
+            sequence.extend([sku] * lines[sku])
+
+        chunks = []
+        # solo SKU 各占一组，组内按容量切箱
+        for sku in sorted(s for s in lines if s in solo):
+            items = [sku] * lines[sku]
+            for start in range(0, len(items), capacity):
+                chunks.append((sku, items[start:start + capacity]))
+        # 可混装的 SKU 按升序顺序装填，先填满当前箱再开下一箱
+        for start in range(0, len(sequence), capacity):
+            chunks.append((None, sequence[start:start + capacity]))
+
+        # 按 SKU 升序输出箱单，每单 no 从 1 重新计数
+        def sort_key(chunk):
+            sku, items = chunk
+            return (items[0], 0 if sku else 1)
+
+        for no, (_, items) in enumerate(sorted(chunks, key=sort_key), start=1):
+            boxes.append({"order": order["id"], "no": no, "items": items})
+    return boxes

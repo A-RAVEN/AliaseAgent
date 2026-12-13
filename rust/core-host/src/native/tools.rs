@@ -108,7 +108,9 @@ pub async fn execute_scoped(
         "read_spill" | "web_fetch" | "web_search" | "write_file" | "edit_file" | "read_image"
         | "read_file" | "grep_file" | "glob_file" | "list_dir" | "browser_navigate"
         | "browser_click" | "browser_type" | "browser_snapshot" => {}
-        _ if name.starts_with("mcp__") => return super::mcp::call(core, name, input).await,
+        _ if name.starts_with("mcp__") => {
+            return super::mcp::call(core, name, input, None, None).await;
+        }
         _ => return Ok(failure(format!("Unknown tool: {name}"))),
     }
     if matches!(

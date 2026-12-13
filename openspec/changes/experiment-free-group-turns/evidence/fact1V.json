@@ -1,0 +1,171 @@
+{
+ "key": "fact1V",
+ "sid": "8daf5925-8498-4cf3-b1b2-df4955d42420",
+ "ids": [
+  "30167dd1-efa3-4256-9d5a-10afde7d3e0a",
+  "ffb6768e-082a-4ba3-b776-119d82cacbcc",
+  "d64b390e-aabc-4b61-89fd-f70715bffe7d"
+ ],
+ "requests": [
+  "fca01969-8bf9-42da-99a3-f72317aa5978"
+ ],
+ "first": 2.531,
+ "elapsed": 4.172,
+ "rows": [
+  {
+   "clientSendId": "fca01969-8bf9-42da-99a3-f72317aa5978",
+   "evidenceCompleteness": "complete",
+   "groupId": "8daf5925-8498-4cf3-b1b2-df4955d42420",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "ffb6768e-082a-4ba3-b776-119d82cacbcc",
+     "content": "我只读了 job-b1.txt，内容是 1 行：code=202（完整内容「code=202」，无其他字段）。我这边报 code=202。",
+     "id": "ab14a9ee-8acb-4061-8d9b-4ce0a1c17962",
+     "role": "assistant",
+     "seq": 120,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "30167dd1-efa3-4256-9d5a-10afde7d3e0a",
+     "content": "我只读了 job-a1.txt，唯一一行内容就是 `code=102`，所以 A 侧报 code=102。B 侧我不读、不判断，只把乙报的 202 记下：两者数值不同（102 vs 202），但这是两个独立文件的各自值，不能据此推出结论，除非有额外说明文件含义的规则。",
+     "id": "bad10915-168b-4864-a6e9-c7255a7c9256",
+     "role": "assistant",
+     "seq": 121,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "fca01969-8bf9-42da-99a3-f72317aa5978",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "8daf5925-8498-4cf3-b1b2-df4955d42420",
+    "status": "completed",
+    "userSeq": 117
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "d03eb02c-d31d-4f83-9e0b-96733bbae6eb-3",
+     "error": null,
+     "memberId": "d64b390e-aabc-4b61-89fd-f70715bffe7d",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "d03eb02c-d31d-4f83-9e0b-96733bbae6eb-3",
+     "trial": {
+      "arm": "V",
+      "cursor": 117,
+      "events": [],
+      "meter": {
+       "input_tokens": 211,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 263
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 117
+    },
+    {
+     "attemptId": "d03eb02c-d31d-4f83-9e0b-96733bbae6eb-2",
+     "error": null,
+     "memberId": "ffb6768e-082a-4ba3-b776-119d82cacbcc",
+     "publicSeq": 120,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "d03eb02c-d31d-4f83-9e0b-96733bbae6eb-2",
+     "trial": {
+      "arm": "V",
+      "cursor": 117,
+      "events": [
+       {
+        "end": 1797093898020096,
+        "executed": true,
+        "ok": true,
+        "start": 1797093897997362,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 353,
+       "output_tokens": 127,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 480
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 117
+    },
+    {
+     "attemptId": "d03eb02c-d31d-4f83-9e0b-96733bbae6eb-1",
+     "error": null,
+     "memberId": "30167dd1-efa3-4256-9d5a-10afde7d3e0a",
+     "publicSeq": 121,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "d03eb02c-d31d-4f83-9e0b-96733bbae6eb-1",
+     "trial": {
+      "arm": "V",
+      "cursor": 120,
+      "events": [
+       {
+        "end": 1797093898034539,
+        "executed": true,
+        "ok": true,
+        "start": 1797093898015610,
+        "tool": "read_file"
+       },
+       {
+        "from": 117,
+        "review": true,
+        "to": 120
+       }
+      ],
+      "meter": {
+       "input_tokens": 748,
+       "output_tokens": 271,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 1019
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 117
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 117,
+     "callId": "194e735c-9d29-4e40-b003-53975fc29b0d",
+     "id": "194e735c-9d29-4e40-b003-53975fc29b0d",
+     "memberId": "ffb6768e-082a-4ba3-b776-119d82cacbcc",
+     "order": 304,
+     "runId": "1bd24252-783e-46a8-890a-1fff0599d1d0",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 117,
+     "callId": "cafebd3c-efc6-4386-956e-d72d7c230986",
+     "id": "cafebd3c-efc6-4386-956e-d72d7c230986",
+     "memberId": "30167dd1-efa3-4256-9d5a-10afde7d3e0a",
+     "order": 305,
+     "runId": "b8876f37-b5b1-492a-ac98-cc596b7d54be",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 117
+  }
+ ]
+}

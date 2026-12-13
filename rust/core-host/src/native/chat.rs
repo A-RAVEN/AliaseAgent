@@ -12,14 +12,17 @@ use tokio::sync::{
     Mutex as AsyncMutex, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, watch,
 };
 
+mod board;
 mod display;
 pub(crate) mod external;
 mod fold;
 mod group;
 mod ledger;
 mod model;
+mod speech;
 #[cfg(test)]
 mod tests;
+mod work;
 pub(super) use ledger::activity_page;
 pub(crate) use model::projection::links::rewrite as rewrite_links;
 pub(crate) fn link_path(raw: &str, workspace: &std::path::Path) -> Option<PathBuf> {
@@ -207,6 +210,9 @@ struct Turn {
     stop: watch::Receiver<bool>,
     run_id: String,
     positions: Arc<Mutex<display::Positions>>,
+    work_execution: Option<String>,
+    speech: Option<Arc<speech::Speech>>,
+    delegated_by: Option<Arc<Turn>>,
 }
 impl Turn {
     fn begin(core: &Core, sid: &str, lease: Value) -> Result<Self, RpcError> {
@@ -235,6 +241,9 @@ impl Turn {
             stop: rx,
             run_id: new_id(),
             positions: Default::default(),
+            work_execution: None,
+            speech: None,
+            delegated_by: None,
         };
         turn.event("agent.streaming", json!({"streaming":true}));
         Ok(turn)
@@ -272,6 +281,9 @@ impl Turn {
         )
     }
     fn finish(&self) {
+        if let Some(speech) = &self.speech {
+            speech.handoff();
+        }
         if let Some(member) = self.member() {
             match ledger::finish_activities(self, member) {
                 Ok(changes) => {
@@ -566,6 +578,7 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         "agent.send" => single(core, params).await,
         "agent.cancel" => cancel(core, params).await,
         "send.status" => ledger::read_status(core, params),
+        name if name.starts_with("group.work.") => work::rpc(core, name, params),
         "group.task.get" => ledger::task(core, params),
         "group.chain" | "group.send" | "group.step.retry" | "group.step.end" => {
             group::handle(core, method, params).await

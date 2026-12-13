@@ -1,0 +1,26 @@
+[
+  {
+    "groupId": "ddfc5539-a5ac-4bc2-b175-32e605d858dc",
+    "memberId": "852fbd9d-db9c-4552-8191-eebccf843f36",
+    "workId": "Wbd48f697-803b-4c13-ad75-7ab91f8bf43e",
+    "executionId": "46bd73a3-6bb1-462f-b084-7259939a39bf"
+  },
+  {
+    "groupId": "0eecaa12-f82c-4f1e-b258-357867e52550",
+    "memberId": "32c26eab-947b-443e-9a1e-fe1eee3afadd",
+    "workId": "W065fe8a5-dca6-4c07-8c07-c3696e9d5ca7",
+    "executionId": "64475f63-4485-4a61-9050-96836538d3eb"
+  },
+  {
+    "groupId": "a5a5de19-a3e9-4754-a7e1-774bd15cadc5",
+    "memberId": "258f6509-f896-4dfa-b855-3c1102dc9622",
+    "workId": "Wb914eb75-1a46-4a71-8c94-850c4ff441d0",
+    "executionId": "cf3ef1d7-6855-4653-bd81-2560f26384aa"
+  },
+  {
+    "groupId": "ddfc5539-a5ac-4bc2-b175-32e605d858dc",
+    "memberId": "d879da27-1b37-4374-a097-c270704c8a51",
+    "workId": "Wbd48f697-803b-4c13-ad75-7ab91f8bf43e",
+    "executionId": "6495d122-e3f3-47e1-8235-1fe6a9cd8b96"
+  }
+]

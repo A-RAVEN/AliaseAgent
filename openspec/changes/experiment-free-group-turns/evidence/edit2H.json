@@ -1,0 +1,164 @@
+{
+ "key": "edit2H",
+ "sid": "5c5e76ba-c1f2-4bbc-a085-8446921b0ce2",
+ "ids": [
+  "4274276d-7867-4a27-8399-cf320aa921ba",
+  "0110a567-a42b-464c-8202-42f48f1497db",
+  "f536466f-95ed-40af-8111-f8da550c6868"
+ ],
+ "requests": [
+  "728af64a-c574-4f82-ab15-3df61d9bfd9e",
+  "10fac47b-6a30-4921-a8cd-c0f0bbfb0b07"
+ ],
+ "first": 3.063,
+ "elapsed": 4.141,
+ "rows": [
+  {
+   "clientSendId": "728af64a-c574-4f82-ab15-3df61d9bfd9e",
+   "evidenceCompleteness": "complete",
+   "groupId": "5c5e76ba-c1f2-4bbc-a085-8446921b0ce2",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "f536466f-95ed-40af-8111-f8da550c6868",
+     "content": "103（来自 job-a2.txt 的 code 字段）",
+     "id": "ef54d956-ca33-45d3-8650-6760e3c3b472",
+     "role": "assistant",
+     "seq": 172,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "728af64a-c574-4f82-ab15-3df61d9bfd9e",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "5c5e76ba-c1f2-4bbc-a085-8446921b0ce2",
+    "status": "completed",
+    "userSeq": 169
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 467,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 122,
+     "ownerMemberId": "f536466f-95ed-40af-8111-f8da550c6868",
+     "reason": "群主判断无人需要回应（选空）",
+     "selectedMemberIds": [],
+     "triggerSeq": 169
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "f01b3b9d-666a-4752-afaa-0b5703f24167-1",
+     "error": null,
+     "memberId": "f536466f-95ed-40af-8111-f8da550c6868",
+     "publicSeq": 172,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "f01b3b9d-666a-4752-afaa-0b5703f24167-1",
+     "trial": {
+      "arm": "H",
+      "cursor": 169,
+      "events": [
+       {
+        "end": 1797093955412738,
+        "executed": true,
+        "ok": true,
+        "start": 1797093955399062,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 467,
+       "output_tokens": 122,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 589
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 169
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [
+    {
+     "afterSeq": 170,
+     "callId": "3c85c93d-84c1-4081-810d-9d27ea779edd",
+     "id": "3c85c93d-84c1-4081-810d-9d27ea779edd",
+     "memberId": "f536466f-95ed-40af-8111-f8da550c6868",
+     "order": 425,
+     "runId": "b3b79b45-0546-4b9a-97e7-8c8cfa34a269",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 169
+  },
+  {
+   "clientSendId": "10fac47b-6a30-4921-a8cd-c0f0bbfb0b07",
+   "evidenceCompleteness": "complete",
+   "groupId": "5c5e76ba-c1f2-4bbc-a085-8446921b0ce2",
+   "nextCursor": null,
+   "publicMessages": [],
+   "receipt": {
+    "clientSendId": "10fac47b-6a30-4921-a8cd-c0f0bbfb0b07",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "5c5e76ba-c1f2-4bbc-a085-8446921b0ce2",
+    "status": "completed",
+    "userSeq": 170
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 364,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 68,
+     "ownerMemberId": "f536466f-95ed-40af-8111-f8da550c6868",
+     "reason": "群主判断无人需要回应（选空）",
+     "selectedMemberIds": [],
+     "triggerSeq": 170
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "f01b3b9d-666a-4752-afaa-0b5703f24167-2",
+     "error": null,
+     "memberId": "f536466f-95ed-40af-8111-f8da550c6868",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "f01b3b9d-666a-4752-afaa-0b5703f24167-2",
+     "trial": {
+      "arm": "H",
+      "cursor": 170,
+      "events": [],
+      "meter": {
+       "input_tokens": 364,
+       "output_tokens": 68,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 432
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 170
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [],
+   "userSeq": 170
+  }
+ ]
+}

@@ -730,6 +730,9 @@ export type GroupSendStepStatus =
 
 /** 反应链的一步（`group.chain` 的 `steps` 项；只是观察，不是第二套消息存储）。 */
 export interface GroupSendStep {
+  unclaimedWorkIds?: string[];
+  reviewWorkIds?: string[];
+  failedWorkIds?: string[];
   memberId: string;
   source: GroupSendStepSource;
   status: GroupSendStepStatus;
@@ -798,7 +801,7 @@ export interface GroupChainResult {
   triggerSeq: number | null;
   /** 只计反应轮。 */
   rounds: number;
-  /** 运行中为 null；终态 ∈ {all_passed, round_cap, cancelled, failed, no_members}。 */
+  /** 运行中为 null；终态 ∈ {all_passed, round_cap, cancelled, failed, no_members, work_failed, member_failed}。 */
   stopReason: string | null;
   /**
    * 失败真因（change `group-chat-layout` R.15）：`failed` 时非空且含可归因文本；

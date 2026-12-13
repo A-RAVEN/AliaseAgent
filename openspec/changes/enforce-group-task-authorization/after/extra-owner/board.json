@@ -1,0 +1,15 @@
+{
+ "groupId": "e6641843-fcd4-4da0-ae5f-534b5fc94ab9",
+ "work": [
+  {
+   "executionId": "17963d72-0506-4529-b14d-f764cae97edf",
+   "id": "Wd31ba632-b080-4495-84dd-a7980059e83a",
+   "publisher": "a56c9413-d708-4649-9c74-e57a5ac10efb",
+   "reason": "step_failed",
+   "runner": "1f399ffd-6d89-4c2d-b078-4abcdd0f6814",
+   "state": "failed",
+   "title": "修复海湾仓发货系统并按当前业务约定跑通 submit（replay/allocate/pack 修正 + 端到端验证）",
+   "updatedAt": 1797154595730
+  }
+ ]
+}

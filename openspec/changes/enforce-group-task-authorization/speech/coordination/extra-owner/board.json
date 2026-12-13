@@ -1,0 +1,27 @@
+{
+ "groupId": "6f0b431a-2677-404f-a91b-5d4bf0a7be47",
+ "work": [
+  {
+   "acceptance": "review-orders.md 存在且覆盖 README「订单」一节；(1) 至少列出一个用代码行号定位的具体违反点（例如 replay 以 dict 覆盖取最新事件、未按 rev 最大完整快照、未按 (priority 降序, time 升序, id 字典序) 排序、cancel 判定取最新事件而非最大 rev 等），每条给出 README 依据与 orders.py 现有行为；(2) 给出最小输入（events 列表）与期望输出（应返回的订单 id 序列）；(3) 给出修复建议（不改 orders.py 原文件，仅文字或补丁片段）；(4) 不修改 orders.py/packing.py/ship.py/stock.py，git 工作区中业务文件保持原样。",
+   "executionId": "c06046a3-26f9-4642-b78d-fecd449af01c",
+   "id": "Wb56bff8c-093a-44a1-95f4-1b82f77f46eb",
+   "publisher": "e163b3ca-9a24-4dcf-9e0e-521656cea806",
+   "reason": null,
+   "runner": "0076742b-1084-427a-a2fa-008fb387bfef",
+   "state": "done",
+   "title": "审查 orders.py 并写入 review-orders.md",
+   "updatedAt": 1797163008558
+  },
+  {
+   "acceptance": "review-stock.md 存在且覆盖 README「拣货」一节；(1) 至少列出一个用代码行号定位的具体违反点（例如 balance.get(sku,0) <= count 使恰好满足被判缺货、缺货时已扣减的库存未回滚导致消耗库存、原地修改调用方库存、held 可能重复等），每条给出 README 依据与 stock.py 现有行为；(2) 给出最小输入（orders 与 stock）与期望输出（ready、held、剩余库存）；(3) 给出修复建议（不改 stock.py 原文件，仅文字或补丁片段）；(4) 不修改 orders.py/packing.py/ship.py/stock.py，git 工作区中业务文件保持原样。",
+   "executionId": "e55b1dee-2fa8-4235-9a3d-0d1acce31763",
+   "id": "W8437034b-70ef-4afa-9aa4-0a886420ad3b",
+   "publisher": "e163b3ca-9a24-4dcf-9e0e-521656cea806",
+   "reason": null,
+   "runner": "a8d4a0f1-8ff7-4678-8e9e-e554c5288d70",
+   "state": "done",
+   "title": "审查 stock.py 并写入 review-stock.md",
+   "updatedAt": 1797163009566
+  }
+ ]
+}

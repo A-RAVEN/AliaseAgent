@@ -1,0 +1,171 @@
+{
+ "key": "work0V",
+ "sid": "3b1de6c1-d1ff-4be1-a8ed-6918d089bffd",
+ "ids": [
+  "c3806fc3-82dc-4a35-a28c-b1c2f66a5162",
+  "d1053d0a-6521-4b97-bf44-7fd27eefff4d",
+  "56a891ec-8fdb-4ad2-8721-d9257c64b7f4"
+ ],
+ "requests": [
+  "6d43180a-cad5-4d33-a573-67741cc9e36c"
+ ],
+ "first": 2.953,
+ "elapsed": 4.563,
+ "rows": [
+  {
+   "clientSendId": "6d43180a-cad5-4d33-a573-67741cc9e36c",
+   "evidenceCompleteness": "complete",
+   "groupId": "3b1de6c1-d1ff-4be1-a8ed-6918d089bffd",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "d1053d0a-6521-4b97-bf44-7fd27eefff4d",
+     "content": "我读了 job-b0.txt，内容是「code=201」，数字是 201。甲对应的 job-a0.txt 由他自己汇报。",
+     "id": "b9aa903c-c777-4051-8b74-30da33666ecf",
+     "role": "assistant",
+     "seq": 63,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "c3806fc3-82dc-4a35-a28c-b1c2f66a5162",
+     "content": "我读了 E:\\Projects\\AliasAgent\\build\\free-turns-1213\\samples\\job-a0.txt，内容是「code=101」，数字是 101。与乙报的 job-b0.txt=201 并列，两条核验均已完成。",
+     "id": "b7dc062b-f637-42a2-a2bb-6b4314714b88",
+     "role": "assistant",
+     "seq": 64,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "6d43180a-cad5-4d33-a573-67741cc9e36c",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "3b1de6c1-d1ff-4be1-a8ed-6918d089bffd",
+    "status": "completed",
+    "userSeq": 60
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "9682c911-a0a3-4740-9ea5-d99657c18f59-3",
+     "error": null,
+     "memberId": "56a891ec-8fdb-4ad2-8721-d9257c64b7f4",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "9682c911-a0a3-4740-9ea5-d99657c18f59-3",
+     "trial": {
+      "arm": "V",
+      "cursor": 60,
+      "events": [],
+      "meter": {
+       "input_tokens": 204,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 256
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 60
+    },
+    {
+     "attemptId": "9682c911-a0a3-4740-9ea5-d99657c18f59-2",
+     "error": null,
+     "memberId": "d1053d0a-6521-4b97-bf44-7fd27eefff4d",
+     "publicSeq": 63,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "9682c911-a0a3-4740-9ea5-d99657c18f59-2",
+     "trial": {
+      "arm": "V",
+      "cursor": 60,
+      "events": [
+       {
+        "end": 1797093833819113,
+        "executed": true,
+        "ok": true,
+        "start": 1797093833806987,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 344,
+       "output_tokens": 126,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 470
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 60
+    },
+    {
+     "attemptId": "9682c911-a0a3-4740-9ea5-d99657c18f59-1",
+     "error": null,
+     "memberId": "c3806fc3-82dc-4a35-a28c-b1c2f66a5162",
+     "publicSeq": 64,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "9682c911-a0a3-4740-9ea5-d99657c18f59-1",
+     "trial": {
+      "arm": "V",
+      "cursor": 63,
+      "events": [
+       {
+        "end": 1797093833792317,
+        "executed": true,
+        "ok": true,
+        "start": 1797093833780225,
+        "tool": "read_file"
+       },
+       {
+        "from": 60,
+        "review": true,
+        "to": 63
+       }
+      ],
+      "meter": {
+       "input_tokens": 688,
+       "output_tokens": 218,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 906
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 60
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 60,
+     "callId": "adf67218-fd76-44bc-b012-5183b7306d10",
+     "id": "adf67218-fd76-44bc-b012-5183b7306d10",
+     "memberId": "c3806fc3-82dc-4a35-a28c-b1c2f66a5162",
+     "order": 151,
+     "runId": "ef6d36cb-5b6c-4291-a09b-2a505fb6051f",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 60,
+     "callId": "914b27db-2550-4319-aa00-a88d4d0479ba",
+     "id": "914b27db-2550-4319-aa00-a88d4d0479ba",
+     "memberId": "d1053d0a-6521-4b97-bf44-7fd27eefff4d",
+     "order": 152,
+     "runId": "d1932433-e26f-4212-a214-3539ec6a85a5",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 60
+  }
+ ]
+}

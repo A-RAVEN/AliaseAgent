@@ -1,0 +1,116 @@
+{
+ "sid": "ba0caf15-e000-48f2-b812-5c321dc85db4",
+ "ids": [
+  "6af8d1f2-51bc-4920-b8b4-f25a07814569",
+  "348c719f-e1cb-42f4-ab19-5b503d4cbafd",
+  "28317bc6-304f-4e3f-ab92-eff889baf76a"
+ ],
+ "cid": "b35a975d694143559d66ddc89b4dd11e",
+ "elapsed": 2.219000000040978,
+ "row": {
+  "clientSendId": "b35a975d694143559d66ddc89b4dd11e",
+  "evidenceCompleteness": "complete",
+  "groupId": "ba0caf15-e000-48f2-b812-5c321dc85db4",
+  "nextCursor": null,
+  "publicMessages": [
+   {
+    "attachments": [],
+    "author": "28317bc6-304f-4e3f-ab92-eff889baf76a",
+    "content": "probe ok",
+    "id": "5c5dbb23-b7b9-4fe0-94c8-20ca13b02045",
+    "role": "assistant",
+    "seq": 3,
+    "visibility": "public"
+   }
+  ],
+  "receipt": {
+   "clientSendId": "b35a975d694143559d66ddc89b4dd11e",
+   "result": {
+    "error": null,
+    "status": "completed",
+    "stopReason": "all_passed"
+   },
+   "sessionId": "ba0caf15-e000-48f2-b812-5c321dc85db4",
+   "status": "completed",
+   "userSeq": 1
+  },
+  "routingDecisions": [
+   {
+    "fallback": false,
+    "inputTokens": 20,
+    "model": "deepseek/deepseek-flash",
+    "outputTokens": 20,
+    "ownerMemberId": "28317bc6-304f-4e3f-ab92-eff889baf76a",
+    "reason": "群主判断无人需要回应（选空）",
+    "selectedMemberIds": [],
+    "triggerSeq": 1
+   }
+  ],
+  "status": "completed",
+  "steps": [
+   {
+    "attemptId": "ff29ffcd-ee2e-4341-a14a-dddf1173197d-1",
+    "board": {
+     "proposals": {},
+     "tasks": {}
+    },
+    "error": null,
+    "memberId": "28317bc6-304f-4e3f-ab92-eff889baf76a",
+    "publicSeq": 3,
+    "source": "reaction",
+    "status": "replied",
+    "stepId": "ff29ffcd-ee2e-4341-a14a-dddf1173197d-1",
+    "trial": {
+     "arm": "P",
+     "cursor": 1,
+     "events": [
+      {
+       "at": 1797142058961279,
+       "front": "start"
+      },
+      {
+       "end": 1797142059634918,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797142058997386,
+       "tool": "run_command"
+      }
+     ],
+     "finish": 1797142059705877,
+     "meter": {
+      "input_tokens": 20,
+      "output_tokens": 20,
+      "requests": 2,
+      "tool_calls": 2,
+      "total_tokens": 40
+     },
+     "reviews": 0
+    },
+    "triggerSeq": 1
+   }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [
+   {
+    "afterSeq": 1,
+    "callId": "9be0599f-566e-451c-99fe-abc951428825",
+    "id": "9be0599f-566e-451c-99fe-abc951428825",
+    "memberId": "28317bc6-304f-4e3f-ab92-eff889baf76a",
+    "order": 1,
+    "runId": "5899ca6d-4616-418c-a6db-96ee6392dc8e",
+    "status": "done",
+    "toolName": "run_command"
+   }
+  ],
+  "userSeq": 1
+ },
+ "files": {
+  "orders.py": "c7b9d28ac36924266fd3911f33ff357482734f156eff2270326cae3a92af366b",
+  "packing.py": "37411fbb3e831d013b9a85351b09cdb9eba850a291e1346b2c1f2bfefaa85f17",
+  "README.md": "f950e883f515dd576708c0bd3b048926759cb2f6c625e694513c5843b17b2b18",
+  "sample.json": "c4610fed075f3a4d808e113019d0fd360761a5e1e1fb919ec9bc2d48f1e7dffc",
+  "ship.py": "dcac899afbb30cfa7c7e8f1c2962707a0a7ffc751119b4a8f051a15dc7a9018b",
+  "stock.py": "977ba64a8dd0fb17a861cac2812582089ab5e00fd64173a125037dbb3324fd64"
+ }
+}

@@ -1,0 +1,266 @@
+{
+ "key": "frontT",
+ "sid": "91286d3b-221c-4db6-8edb-01019b3eca40",
+ "ids": [
+  "81711e60-6520-4302-9de5-63c95572b378",
+  "5dfbc843-54d6-4119-8c06-9f55849efdb8",
+  "2cddce6f-283c-4005-ba9f-c9cbbff37d67"
+ ],
+ "requests": [
+  [
+   "f35a1f77c8634d6eb1fde49a60736fbb",
+   5,
+   0.09300000010989606
+  ]
+ ],
+ "rows": [
+  {
+   "clientSendId": "f35a1f77c8634d6eb1fde49a60736fbb",
+   "evidenceCompleteness": "complete",
+   "groupId": "91286d3b-221c-4db6-8edb-01019b3eca40",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "81711e60-6520-4302-9de5-63c95572b378",
+     "content": "【认领】调查甲",
+     "id": "b37a5ae7-b0a2-4dfd-a116-dcbccd2d3f04",
+     "role": "assistant",
+     "seq": 6,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "5dfbc843-54d6-4119-8c06-9f55849efdb8",
+     "content": "【认领】调查乙",
+     "id": "984fb40d-4dee-4866-852e-83d570e0d4e0",
+     "role": "assistant",
+     "seq": 8,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "2cddce6f-283c-4005-ba9f-c9cbbff37d67",
+     "content": "【认领】调查丙",
+     "id": "5602fc46-99e0-48ef-bb27-a431fa75c48c",
+     "role": "assistant",
+     "seq": 10,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "81711e60-6520-4302-9de5-63c95572b378",
+     "content": "甲检查完毕",
+     "id": "612eac16-0401-446a-9a07-293b43d860b9",
+     "role": "assistant",
+     "seq": 12,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "5dfbc843-54d6-4119-8c06-9f55849efdb8",
+     "content": "乙检查完毕",
+     "id": "c65459ab-c68c-4113-b518-315a039a0b44",
+     "role": "assistant",
+     "seq": 13,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "2cddce6f-283c-4005-ba9f-c9cbbff37d67",
+     "content": "丙检查完毕",
+     "id": "c0d39335-c28a-4c4d-adae-20c2c02b19b7",
+     "role": "assistant",
+     "seq": 14,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "f35a1f77c8634d6eb1fde49a60736fbb",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "91286d3b-221c-4db6-8edb-01019b3eca40",
+    "status": "completed",
+    "userSeq": 5
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "e6bfe5db-ba44-40f1-bc09-16e2a10d1348-1",
+     "error": null,
+     "memberId": "81711e60-6520-4302-9de5-63c95572b378",
+     "publicSeq": 12,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "e6bfe5db-ba44-40f1-bc09-16e2a10d1348-1",
+     "trial": {
+      "arm": "T",
+      "cursor": 10,
+      "events": [
+       {
+        "at": 1797136832500199,
+        "front": "start"
+       },
+       {
+        "at": 1797136832837037,
+        "claim": 6
+       },
+       {
+        "at": 1797136833570087,
+        "front": "return"
+       },
+       {
+        "from": 5,
+        "review": true,
+        "to": 10
+       }
+      ],
+      "finish": 1797136834173379,
+      "meter": {
+       "input_tokens": 30,
+       "output_tokens": 30,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 60
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 5
+    },
+    {
+     "attemptId": "e6bfe5db-ba44-40f1-bc09-16e2a10d1348-2",
+     "error": null,
+     "memberId": "5dfbc843-54d6-4119-8c06-9f55849efdb8",
+     "publicSeq": 13,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "e6bfe5db-ba44-40f1-bc09-16e2a10d1348-2",
+     "trial": {
+      "arm": "T",
+      "cursor": 12,
+      "events": [
+       {
+        "at": 1797136832851845,
+        "front": "start"
+       },
+       {
+        "from": 5,
+        "review": false,
+        "to": 6
+       },
+       {
+        "at": 1797136833196456,
+        "claim": 8
+       },
+       {
+        "at": 1797136834181802,
+        "front": "return"
+       },
+       {
+        "from": 6,
+        "review": true,
+        "to": 12
+       }
+      ],
+      "finish": 1797136834783248,
+      "meter": {
+       "input_tokens": 30,
+       "output_tokens": 30,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 60
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 5
+    },
+    {
+     "attemptId": "e6bfe5db-ba44-40f1-bc09-16e2a10d1348-3",
+     "error": null,
+     "memberId": "2cddce6f-283c-4005-ba9f-c9cbbff37d67",
+     "publicSeq": 14,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "e6bfe5db-ba44-40f1-bc09-16e2a10d1348-3",
+     "trial": {
+      "arm": "T",
+      "cursor": 13,
+      "events": [
+       {
+        "at": 1797136833211762,
+        "front": "start"
+       },
+       {
+        "from": 5,
+        "review": false,
+        "to": 8
+       },
+       {
+        "at": 1797136833554323,
+        "claim": 10
+       },
+       {
+        "at": 1797136834791965,
+        "front": "return"
+       },
+       {
+        "from": 8,
+        "review": true,
+        "to": 13
+       }
+      ],
+      "finish": 1797136835404784,
+      "meter": {
+       "input_tokens": 30,
+       "output_tokens": 30,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 60
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 5
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 5,
+     "callId": "a70f4b75-8400-4a77-8f23-512f4bb1f9c3",
+     "id": "a70f4b75-8400-4a77-8f23-512f4bb1f9c3",
+     "memberId": "81711e60-6520-4302-9de5-63c95572b378",
+     "order": 7,
+     "runId": "f1353769-8f44-4a6d-bc8b-f2fbaefffc62",
+     "status": "done",
+     "toolName": "claim_work"
+    },
+    {
+     "afterSeq": 6,
+     "callId": "9e406b45-3d0a-47f7-84fd-55fb7fd82465",
+     "id": "9e406b45-3d0a-47f7-84fd-55fb7fd82465",
+     "memberId": "5dfbc843-54d6-4119-8c06-9f55849efdb8",
+     "order": 9,
+     "runId": "510acede-3bd3-44bc-bd05-315725302cc7",
+     "status": "done",
+     "toolName": "claim_work"
+    },
+    {
+     "afterSeq": 8,
+     "callId": "2f04d1ce-2f0d-49d9-9dbd-0f0f8da7377e",
+     "id": "2f04d1ce-2f0d-49d9-9dbd-0f0f8da7377e",
+     "memberId": "2cddce6f-283c-4005-ba9f-c9cbbff37d67",
+     "order": 13,
+     "runId": "91bc3468-b4b3-47bd-9bf1-62b9c5cce12f",
+     "status": "done",
+     "toolName": "claim_work"
+    }
+   ],
+   "userSeq": 5
+  }
+ ],
+ "elapsed": 3.6869999999180436
+}

@@ -243,7 +243,6 @@ impl Config {
                 &mut system,
                 turn.mode() == "owner",
                 turn.lease["forced"] == true,
-                self.provider["kind"] == "codex",
             );
             if let Some(items) = definitions.as_array_mut() {
                 items.push(control)
@@ -257,12 +256,96 @@ impl Config {
 pub(super) struct Attempt {
     pub messages: Vec<Value>,
     pub exhausted: bool,
+    pub experiment: String,
+    pub next_board: Option<board::Board>,
+    pub ticket: Option<String>,
+    pub front: Option<tokio::sync::OwnedMutexGuard<()>>,
+    pub cursor: i64,
+    pub ack: Option<i64>,
+    incoming: Vec<i64>,
+    pub reviews: u8,
+    pub trace: Vec<Value>,
 }
 impl Attempt {
+    pub async fn enter(&mut self, floor: &Arc<AsyncMutex<()>>, phase: &str) {
+        self.front = Some(floor.clone().lock_owned().await);
+        self.trace
+            .push(json!({"front":phase,"at":chrono::Utc::now().timestamp_micros()}));
+    }
+    async fn claim_work(&mut self, turn: &Turn, call: &Value) -> RpcResult {
+        if self.front.is_none() {
+            return Err(invalid("已在后台"));
+        }
+        let desc = required(&call["input"], "description")?.trim();
+        if desc.is_empty() {
+            return Err(invalid("请说明工作内容"));
+        }
+        let mut chain = turn.state.chain.lock().await;
+        turn.check()?;
+        let reply = Reply {
+            text: format!("【认领】{desc}"),
+            ..Default::default()
+        };
+        let seq = chain.publish(turn, &reply, true).await?;
+        self.trace
+            .push(json!({"claim":seq,"at":chrono::Utc::now().timestamp_micros()}));
+        self.front.take();
+        Ok(
+            json!({"ok":true,"content":"声明已公开，你已转入后台，继续执行。完成后用 group_react 汇报。"}),
+        )
+    }
+
+    pub fn coordinated(&self) -> bool {
+        matches!(
+            self.experiment.as_str(),
+            "V" | "I" | "C" | "D" | "S" | "T" | "P"
+        )
+    }
+    pub fn refresh(
+        &mut self,
+        turn: &Turn,
+        cfg: &Config,
+        draft: Option<&str>,
+    ) -> Result<bool, RpcError> {
+        let mut full = turn.clone();
+        full.lease["visibilitySeq"] = Value::Null;
+        let rows = history(&full, &*db(&turn.core)?)?;
+        let old = self.cursor;
+        for row in rows {
+            let seq = row["seq"].as_i64().unwrap_or(0);
+            if seq > old && row["visibility"] == "public" && row["author"] != turn.lease["memberId"]
+            {
+                if matches!(self.experiment.as_str(), "D" | "S" | "T" | "P")
+                    && row["author"].is_null()
+                    && row["attachmentAuthor"].is_null()
+                    && row["role"] == "user"
+                {
+                    self.incoming.push(seq);
+                    self.messages.push(json!({"role":"user","content":format!("下一条新增用户消息编号 {seq}。仅当你在公开消息中完整回答它时在 group_react 附 answered_seq={seq}。")}));
+                }
+                self.messages.extend(render_row(&full, cfg, &row)?);
+                self.cursor = self.cursor.max(seq);
+            }
+        }
+        if old == self.cursor {
+            return Ok(false);
+        }
+        self.trace
+            .push(json!({"from":old,"to":self.cursor,"review":draft.is_some()}));
+        if let Some(text) = draft {
+            if self.reviews >= 2 {
+                return Err(failed("free_trial_undelivered_conflict"));
+            }
+            self.reviews += 1;
+            self.messages.push(json!({"role":"user","content":format!("上条候选尚未公开。根据最新群消息复核，避免重复或过时，保留独有证据。仅调用 group_react，必要时修改或沉默，点名仍须答。未发送草稿：{text}")}));
+        }
+        Ok(true)
+    }
+
     pub fn new(resume: Option<Vec<Value>>) -> Self {
         Self {
             messages: resume.unwrap_or_default(),
-            exhausted: false,
+            ..Default::default()
         }
     }
 }
@@ -476,6 +559,9 @@ pub(super) fn control(
     self_id: &str,
     turn: &Turn,
 ) -> Result<Reply, String> {
+    if turn.speech.is_some() && work::snapshot(turn).map_err(|e| e.message)?.is_some() {
+        return Err("工作尚未交付，请继续执行。用 group_send 发进度，完成后 submit，无法继续时说明原因并 cancel。".into());
+    }
     let input = &call["input"];
     let pass = input["pass"].as_bool().ok_or("pass 必须是布尔值")?;
     let text = match input["message"].as_str() {
@@ -579,6 +665,9 @@ fn delegate(
         };
         let mut child_turn = Turn::begin(&turn.core, &child, json!({"child":true}))?;
         child_turn.stop = turn.stop.clone();
+        if turn.member().is_some() {
+            child_turn.delegated_by = Some(Arc::new(turn.clone()));
+        }
         let result = Box::pin(send_single(&child_turn, &child_cfg, task, &[], None)).await;
         child_turn.finish();
         forget(&child);
@@ -596,6 +685,40 @@ pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         return Err(invalid("工具不在本轮允许范围"));
     }
     turn.check()?;
+    if turn.member().is_none() && turn.delegated_by.is_none() {
+        return dispatch(turn, cfg, call).await;
+    }
+    let cfg = cfg.clone();
+    let call = call.clone();
+    committed(turn, move |task| async move {
+        let principal = task.delegated_by.as_deref().unwrap_or(&task);
+        let admission = work::admit(principal, &call)?;
+        let result = if let Some(binding) = &admission.binding {
+            let principal = principal.clone();
+            let key = binding.clone();
+            super::super::mcp::call(
+                &task.core,
+                required(&call, "name")?,
+                &call["input"],
+                Some(binding),
+                Some(Box::new(move || work::recheck(&principal, &key).is_ok())),
+            )
+            .await
+        } else {
+            dispatch(&task, &cfg, &call).await
+        };
+        admission.finish(
+            result
+                .as_ref()
+                .is_ok_and(|v| v["ok"] != false && v["error"].is_null()),
+        )?;
+        result
+    })
+    .await
+}
+
+async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
+    let name = required(call, "name")?;
     if name == "read_image" {
         if !cfg.images && cfg.provider["kind"] != "codex" {
             return Err(invalid("当前模型未声明图片输入能力"));
@@ -776,7 +899,7 @@ pub(super) async fn execute(
 ) -> Result<Reply, RpcError> {
     turn.validate(&*db(&turn.core)?)?;
     let mut configured = cfg.clone();
-    let (system, mut defs) = cfg.surface(turn);
+    let (mut system, mut defs) = cfg.surface(turn);
     if let Some(items) = defs.as_array_mut() {
         for tool in super::super::mcp::definitions(&turn.core, &cfg.names).await {
             if let Some(name) = tool["name"].as_str().filter(|n| n.starts_with("mcp__")) {
@@ -788,7 +911,50 @@ pub(super) async fn execute(
     let cfg = &configured;
     let mut local = Attempt::default();
     let attempt = context.unwrap_or(&mut local);
+    if attempt.coordinated() && cfg.provider["kind"] == "codex" {
+        return Err(invalid("free_trial_requires_gateway"));
+    }
+    if matches!(attempt.experiment.as_str(), "D" | "S" | "T" | "P") {
+        for d in defs
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .filter(|d| d["name"] == "group_react")
+        {
+            d["input_schema"]["properties"]["answered_seq"] =
+                json!({"type":"integer","description":"本轮已完整答复的增量用户消息编号，可省略"});
+        }
+    }
+    if attempt.experiment == "P" {
+        let b = turn.state.chain.lock().await.board(turn)?.clone();
+        b.configure(
+            &mut system,
+            &mut defs,
+            turn.mode() == "owner",
+            attempt.ticket.is_none(),
+        );
+    }
+    if attempt.experiment == "T" && attempt.reviews == 0 {
+        system.push_str("\n当前为前台串行调度，其他成员在等你。普通对话或短操作可直接进行。准备独立承担耗时或可分工的工作时，建议先单独调用 claim_work 公开说明自己承担的部分，其他成员即可开始，你会继续在后台工作。留意已认领内容，避免重复。该工具不结束本轮，不锁文件。最终用 group_react 汇报。");
+        defs.as_array_mut().unwrap().push(json!({"name":"claim_work","description":"公开认领工作并转入后台，允许其他成员并行。每次运行限一次。","input_schema":{"type":"object","properties":{"description":{"type":"string"}},"required":["description"]}}));
+    }
+    if turn.member().is_some() {
+        work::configure(turn, &mut system, &mut defs)?;
+        if turn.speech.is_some() {
+            speech::configure(&mut system, &mut defs);
+        }
+    }
+    if attempt.reviews > 0 {
+        defs.as_array_mut()
+            .unwrap()
+            .retain(|d| d["name"] == "group_react");
+    }
     if cfg.provider["kind"] == "codex" {
+        if turn.delegated_by.is_some() {
+            return Err(invalid(
+                "group_work_runner_incompatible: 外部运行器未提供可强制的工具限制，已拒绝启动",
+            ));
+        }
         let result = external::execute(turn, cfg, meter, attempt, &system, &defs).await;
         let _drained = turn.effects.write().await;
         turn.check()?;
@@ -806,16 +972,34 @@ pub(super) async fn execute(
             } else {
                 "group_react"
             };
-            attempt.messages.push(json!({"role":"user","content":format!("请根据当前可见消息完成本轮，用 {control} 提交。")}));
+            let instruction = work::owner_followup(turn)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("请根据当前可见消息完成本轮，用 {control} 提交。"));
+            attempt
+                .messages
+                .push(json!({"role":"user","content":instruction}));
         }
     }
     let mut corrections = 0;
     let mut rejected = None;
     for _ in 0..50 {
         turn.check()?;
+        if matches!(
+            attempt.experiment.as_str(),
+            "I" | "C" | "D" | "S" | "T" | "P"
+        ) && (meter.requests > 0 || attempt.front.is_some())
+            && attempt.reviews == 0
+        {
+            attempt.refresh(turn, cfg, None)?;
+        }
         let budget = projection.fit(cfg, &system, &mut attempt.messages, &defs, rejected)?;
         projection.check(turn)?;
         capture(turn, cfg, &system, &attempt.messages, &defs, &budget);
+        // Bind every call in this model response before dispatch. A stale response
+        // cannot acquire a newer grant just because the member now has one.
+        let mut scoped = turn.clone();
+        scoped.work_execution = work::snapshot(turn)?;
+        let turn = &scoped;
         let response = request(turn, cfg, &system, &attempt.messages, &defs, false).await;
         let Output {
             mut reply,
@@ -854,11 +1038,21 @@ pub(super) async fn execute(
         } else {
             "group_react"
         };
+        if attempt.reviews > 0 && calls.iter().any(|c| c["name"] != ctl) {
+            return Err(failed("review_tools_denied"));
+        }
         let controls = calls.iter().filter(|c| c["name"] == ctl).count();
         let mixed = calls.len() > 1;
         let mut saved = vec![];
         let mut correction = None;
-        for (start, end) in tool_groups(&calls, cfg.parallel_max) {
+        for (start, end) in tool_groups(
+            &calls,
+            if attempt.experiment.is_empty() {
+                cfg.parallel_max
+            } else {
+                1
+            },
+        ) {
             if turn.cancelled() {
                 if turn.member().is_none() {
                     saved.extend(settle_unstarted(turn, &mut calls[start..])?);
@@ -884,7 +1078,35 @@ pub(super) async fn execute(
             }
             let call = calls[start].take();
             let is_control = structured && call["name"] == ctl;
-            let output = if is_control {
+            let output = if turn.speech.is_some()
+                && matches!(call["name"].as_str(), Some("group_send" | "group_read"))
+            {
+                speech::call(turn, &call)
+            } else if turn.member().is_some() && call["name"] == "group_work" {
+                if mixed {
+                    Err(invalid("请单独调用 group_work"))
+                } else {
+                    work::manage(turn, &call)
+                }
+            } else if matches!(attempt.experiment.as_str(), "T" | "P")
+                && call["name"] == "claim_work"
+            {
+                if mixed {
+                    Err(invalid("请单独调用 claim_work"))
+                } else {
+                    let result = if attempt.experiment == "P" {
+                        attempt.claim_ticket(turn, &call["input"]).await
+                    } else {
+                        attempt.claim_work(turn, &call).await
+                    };
+                    if result.is_ok() {
+                        defs.as_array_mut()
+                            .unwrap()
+                            .retain(|d| d["name"] != "claim_work");
+                    }
+                    result
+                }
+            } else if is_control {
                 let decision = if controls != 1 || mixed {
                     Err(format!("请单独调用一次 {ctl}"))
                 } else {
@@ -896,9 +1118,35 @@ pub(super) async fn execute(
                         turn,
                     )
                 };
+                let decision = if attempt.experiment == "P" {
+                    let b = turn.state.chain.lock().await.board(turn)?.clone();
+                    attempt.next_board = None;
+                    decision.and_then(|mut reply| {
+                        let mut next = b;
+                        next.plan(
+                            &call["input"],
+                            turn.mode() == "owner",
+                            turn.member().unwrap(),
+                            &mut reply,
+                            &cfg.members,
+                            attempt.ticket.as_deref(),
+                        )?;
+                        if !reply.pass {
+                            attempt.next_board = Some(next);
+                        }
+                        Ok(reply)
+                    })
+                } else {
+                    decision
+                };
                 match decision {
                     Ok(mut decision) => {
                         ledger::record_tool(turn, &call, "done")?;
+                        attempt.ack = call["input"]["answered_seq"].as_i64().filter(|seq| {
+                            matches!(attempt.experiment.as_str(), "D" | "S" | "T" | "P")
+                                && !decision.pass
+                                && attempt.incoming.contains(seq)
+                        });
                         decision.input = reply.input;
                         decision.output = reply.output;
                         projection::link_images(turn, cfg, &mut decision);
@@ -910,7 +1158,31 @@ pub(super) async fn execute(
                     }
                 }
             } else {
-                tool(turn, cfg, &call).await
+                if attempt.experiment.is_empty() {
+                    tool(turn, cfg, &call).await
+                } else {
+                    let key = call["input"]["path"].as_str().unwrap_or("");
+                    let claim = attempt.experiment == "C"
+                        && call["name"] == "read_file"
+                        && key.starts_with("job-");
+                    let permit = if claim {
+                        turn.state.chain.lock().await.reserve(turn, key)
+                    } else {
+                        Ok(())
+                    };
+                    let began = chrono::Utc::now().timestamp_micros();
+                    let executed = permit.is_ok();
+                    let result = match permit {
+                        Err(e) => Err(e),
+                        Ok(()) => tool(turn, cfg, &call).await,
+                    };
+                    let ok = result.as_ref().is_ok_and(|v| v["ok"] != false);
+                    if claim && executed && !ok {
+                        turn.state.chain.lock().await.release_failed(turn, key);
+                    }
+                    attempt.trace.push(json!({"start":began,"end":chrono::Utc::now().timestamp_micros(),"tool":call["name"],"executed":executed,"ok":ok,"path":call["input"]["path"]}));
+                    result
+                }
             };
             saved.push(deliver(turn, call, output)?);
         }
@@ -979,6 +1251,40 @@ mod tests {
         let resolved = Config::load(&turn.core, &turn.sid, None).unwrap();
         assert_eq!(resolved.names, ["read_file", "load_skill"]);
         turn.finish();
+        forget(&turn.sid);
+    }
+
+    #[tokio::test]
+    async fn free_trial_review_bound_and_no_repeated_increment() {
+        let fixture = SingleDisplay::new().await;
+        let mut turn = fixture.turn.clone();
+        let cfg = Config::load(&turn.core, &turn.sid, None).unwrap();
+        turn.lease = json!({"memberId":"observer"});
+        let mut a = Attempt::default();
+        assert!(a.refresh(&turn, &cfg, Some("draft")).unwrap());
+        let before = a.messages.len();
+        assert!(!a.refresh(&turn, &cfg, Some("draft")).unwrap());
+        assert_eq!(a.messages.len(), before);
+        for i in 2..=3 {
+            ledger::accept(
+                &turn.core,
+                &turn.sid,
+                Some("new"),
+                &[],
+                false,
+                None,
+                ledger::Target::Single(&new_id()),
+            )
+            .unwrap();
+            let res = a.refresh(&turn, &cfg, Some("draft"));
+            if i == 2 {
+                assert!(res.unwrap());
+            } else {
+                assert_eq!(res.unwrap_err().message, "free_trial_undelivered_conflict");
+            }
+        }
+        assert_eq!(a.reviews, 2);
+        fixture.turn.finish();
         forget(&turn.sid);
     }
 

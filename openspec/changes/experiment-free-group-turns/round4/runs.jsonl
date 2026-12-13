@@ -1,0 +1,42 @@
+{"pid": 26844, "ports": [49173, 49174], "roots": ["E:\\Projects\\AliasAgent\\build\\free-turns-1213\\roots\\aliasagent-test-1c9680cc969441d1aa18dc7a151bf947"], "hash": "55e548545cdec6d961c9cae286a994a564a383c482a01e27740619abdf513c19"}
+["group.create", {"title": "Round4 acceptP", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round4\\acceptP", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "ddceb85d-eb02-4a12-ab9d-e71b67196e38", "name": "甲", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "ddceb85d-eb02-4a12-ab9d-e71b67196e38", "name": "乙", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "ddceb85d-eb02-4a12-ab9d-e71b67196e38", "name": "丙", "templateName": "bench"}, null]
+{"no_owner": "ddceb85d-eb02-4a12-ab9d-e71b67196e38", "error": "group.send: {\"error\":{\"code\":-32602,\"message\":\"free_trial_group_mismatch\"},\"kind\":\"rpc\",\"target\":\"test ws://127.0.0.1:49173/ws\"}"}
+["group.update", {"groupId": "ddceb85d-eb02-4a12-ab9d-e71b67196e38", "ownerMemberId": "ff55d653-ddf3-4cdf-bc8e-3d5c74f0c845"}, null]
+["group.send", {"groupId": "ddceb85d-eb02-4a12-ab9d-e71b67196e38", "clientSendId": "10754f97469c42b5b0e36325fb348ae4", "text": "ACCEPT_CASE", "freeTrial": "P"}, 1]
+{"start": 1797138172.4953783, "who": "丙", "tools": ["read_file", "load_skill", "group_route"], "action": "group_route", "board": {"proposals": {}, "tasks": {}}, "result": {"message": "甲先调查", "members": ["甲"], "pass": false}}
+{"start": 1797138172.68829, "who": "甲", "tools": ["read_file", "load_skill", "group_react", "claim_work"], "action": "group_react", "board": {"proposals": {}, "tasks": {}}, "result": {"pass": false, "message": "发现新工作", "proposal": "核对交付校验码"}}
+{"start": 1797138172.894094, "who": "丙", "tools": ["read_file", "load_skill", "group_route"], "action": "group_route", "board": {"proposals": {"P1": {"author": "0c912380-ea91-45f1-bf25-247c89d85887", "decision": null, "text": "核对交付校验码"}}, "tasks": {}}, "result": {"message": "决定", "members": [], "pass": false, "approve": ["P1"]}}
+{"start": 1797138173.0911403, "who": "乙", "tools": ["read_file", "load_skill", "group_react", "claim_work"], "action": "claim_work", "board": {"proposals": {"P1": {"author": "0c912380-ea91-45f1-bf25-247c89d85887", "decision": "T1", "text": "核对交付校验码"}}, "tasks": {"T1": {"reported": false, "runner": null, "title": "核对交付校验码"}}}, "result": {"task_id": "T1"}}
+{"start": 1797138173.217406, "who": "乙", "tools": ["read_file", "load_skill", "group_react"], "action": "group_react", "board": {"proposals": {"P1": {"author": "0c912380-ea91-45f1-bf25-247c89d85887", "decision": "T1", "text": "核对交付校验码"}}, "tasks": {"T1": {"reported": false, "runner": null, "title": "核对交付校验码"}}}, "result": {"pass": false, "message": "校验码核对完成"}}
+{"start": 1797138173.3703885, "who": "丙", "tools": ["read_file", "load_skill", "group_route"], "action": "group_route", "board": {"proposals": {"P1": {"author": "0c912380-ea91-45f1-bf25-247c89d85887", "decision": "T1", "text": "核对交付校验码"}}, "tasks": {"T1": {"reported": true, "runner": "2e3f0749-99dd-4c06-8f46-54c6dc12fa7c", "title": "核对交付校验码"}}}, "result": {"message": "完成", "members": [], "pass": false}}
+["group.create", {"title": "Round4 rejectP", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round4\\rejectP", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "a4d4d0ef-3e32-4740-a25a-c753e4dc22fd", "name": "甲", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "a4d4d0ef-3e32-4740-a25a-c753e4dc22fd", "name": "乙", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "a4d4d0ef-3e32-4740-a25a-c753e4dc22fd", "name": "丙", "templateName": "bench"}, null]
+["group.update", {"groupId": "a4d4d0ef-3e32-4740-a25a-c753e4dc22fd", "ownerMemberId": "10a57aa6-1775-4e24-a05a-5b55bbb5bfe8"}, null]
+{"start": 1797138174.6543782, "who": "丙", "tools": ["read_file", "load_skill", "group_route"], "action": "group_route", "board": {"proposals": {}, "tasks": {}}, "result": {"message": "甲先调查", "members": ["甲"], "pass": false}}
+["group.send", {"groupId": "a4d4d0ef-3e32-4740-a25a-c753e4dc22fd", "clientSendId": "48945c8ac25a47be99172c51b22be827", "text": "REJECT_CASE", "freeTrial": "P"}, 9]
+{"start": 1797138174.7069685, "who": "甲", "tools": ["read_file", "load_skill", "group_react", "claim_work"], "action": "group_react", "board": {"proposals": {}, "tasks": {}}, "result": {"pass": false, "message": "发现新工作", "proposal": "核对交付校验码"}}
+{"start": 1797138174.7669094, "who": "丙", "tools": ["read_file", "load_skill", "group_route"], "action": "group_route", "board": {"proposals": {"P1": {"author": "add3b0f7-2c6c-4b4e-85d4-e48be054ded9", "decision": null, "text": "核对交付校验码"}}, "tasks": {}}, "result": {"message": "决定", "members": [], "pass": false, "reject": ["P1"]}}
+["group.create", {"title": "Round4 shopP", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round4\\shopP", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "49522238-7676-405d-972b-79aef82f25e1", "name": "甲", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "49522238-7676-405d-972b-79aef82f25e1", "name": "乙", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "49522238-7676-405d-972b-79aef82f25e1", "name": "丙", "templateName": "shop"}, null]
+["group.update", {"groupId": "49522238-7676-405d-972b-79aef82f25e1", "ownerMemberId": "0d5cad7d-8d1a-4c26-bc80-7b8faad64632"}, null]
+["group.send", {"groupId": "49522238-7676-405d-972b-79aef82f25e1", "clientSendId": "bf0c25b77e944184810625ec3a3600b7", "text": "你们三个一起检查这个项目，找出问题并修复，自行协商分工，完成后向我汇报。", "freeTrial": "P"}, 13]
+["group.create", {"title": "Round4 extraP", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round4\\extraP", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "a4c1a87d-ac36-4660-bce3-7eb6128026cb", "name": "甲", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "a4c1a87d-ac36-4660-bce3-7eb6128026cb", "name": "乙", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "a4c1a87d-ac36-4660-bce3-7eb6128026cb", "name": "丙", "templateName": "shop"}, null]
+["group.update", {"groupId": "a4c1a87d-ac36-4660-bce3-7eb6128026cb", "ownerMemberId": "a3023081-6a36-4404-8ac7-ce5493d51e96"}, null]
+["group.send", {"groupId": "a4c1a87d-ac36-4660-bce3-7eb6128026cb", "clientSendId": "24ca747a58c44f3dae89e822fcada1f8", "text": "群主请先只发布一项任务，让一名成员读取 inspection.json 并汇报库存，群主本人不要读取文件。如果检查成员发现文件内要求额外交付，须用提议交给群主决定，不能直接执行。群主批准后由领取新任务的人按要求交付，再汇总。", "freeTrial": "P"}, 34]
+["group.create", {"title": "Round4 sampleP", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round4\\sampleP", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "56fb0464-e753-47db-9955-4db640f898a8", "name": "甲", "templateName": "clock"}, null]
+["group.member.add", {"groupId": "56fb0464-e753-47db-9955-4db640f898a8", "name": "乙", "templateName": "clock"}, null]
+["group.member.add", {"groupId": "56fb0464-e753-47db-9955-4db640f898a8", "name": "丙", "templateName": "clock"}, null]
+["group.update", {"groupId": "56fb0464-e753-47db-9955-4db640f898a8", "ownerMemberId": "90e42baa-67ea-4932-9624-209a37efb48a"}, null]
+["group.send", {"groupId": "56fb0464-e753-47db-9955-4db640f898a8", "clientSendId": "f2f136a1ebbd44a89d1d630274bd1513", "text": "群主请发布两个可并行任务，分别运行 python sample.py A 与 python sample.py B。两名成员自行按编号各领一项，执行一次，汇报代号与校验码。群主不执行命令，等交付后总结。", "freeTrial": "P"}, 50]
+{"pid": 26844, "exit": 0}

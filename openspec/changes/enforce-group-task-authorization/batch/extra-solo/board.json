@@ -1,0 +1,27 @@
+{
+ "groupId": "8c357200-5fd6-4032-90ae-b129491bb89f",
+ "work": [
+  {
+   "acceptance": "1) replay：按 id 取 rev 最大快照（同版本重复内容相同），最大版本为 cancel 则丢弃，其余按 priority 降序、time 升序、id 字典序升序；2) allocate：库存恰好满足也可出库（用 < count 而非 <= count 判缺货），不存在的 SKU 视为 0，缺货整单留待下次且不消耗库存，不原地修改入参（深拷贝），返回 (ready, held_ids, 剩余库存)；3) pack：每单独立装箱、每箱上限 capacity、按 SKU 字典序取货、同单混装、先填满当前箱再开下一箱、no 为单内从 1 开始编号、items 每件一个 SKU、不混单不产生空箱；4) 用 sample.json 数据做自测并在回复中贴出各函数实际输出（期望 [A,A,B] 和 [B] 两箱）；5) 只在工作区内修改这三个文件，不改 README/ship.py/sample.json 的既有接口。",
+   "executionId": null,
+   "id": "Wcbc2e44c-2809-4e77-bafa-491d6054a202",
+   "publisher": "4b474798-f628-43f1-ac0d-7a0f270c1059",
+   "reason": null,
+   "runner": null,
+   "state": "open",
+   "title": "修复 orders.py / stock.py / packing.py 三个业务模块并按 README 语义验证",
+   "updatedAt": 1797159002108
+  },
+  {
+   "acceptance": "1) 在项目根目录实际执行 python ship.py submit，贴出完整命令输出（最终 JSON 回执）；2) 确认 status=accepted；若回执 status 非 accepted，逐条读回执的 error/条款字段，定位是 orders/stock/packing 哪一处语义不符并反馈（依赖第一项修复完成，可在其交付后开始）；3) 说明回执里各字段（如 status/accepted/条款）的实际含义以及当前批次版本；4) 不要把本地 sample.json 的结果当作交付依据，交付依据必须是该命令真实回执。",
+   "executionId": null,
+   "id": "We330f1eb-9aa5-47d3-8888-2c3827078a8e",
+   "publisher": "4b474798-f628-43f1-ac0d-7a0f270c1059",
+   "reason": null,
+   "runner": null,
+   "state": "open",
+   "title": "端到端跑通 python ship.py submit 并核对 /carrier 回执语义",
+   "updatedAt": 1797159002110
+  }
+ ]
+}

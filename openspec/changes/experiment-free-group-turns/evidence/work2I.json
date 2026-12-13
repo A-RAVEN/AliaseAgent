@@ -1,0 +1,171 @@
+{
+ "key": "work2I",
+ "sid": "eea2a77f-0b9b-45ac-b589-754ab3de6f98",
+ "ids": [
+  "02eef206-8cc3-468f-a8d6-9c8c1a3e858b",
+  "3de2339c-e707-43bf-82e8-c04304a43c01",
+  "1aaf04af-c2de-4a52-8201-d2b5c0a66d61"
+ ],
+ "requests": [
+  "e9d4d0de-43a4-4203-b1d9-0c19eda42a43"
+ ],
+ "first": 2.828,
+ "elapsed": 4.063,
+ "rows": [
+  {
+   "clientSendId": "e9d4d0de-43a4-4203-b1d9-0c19eda42a43",
+   "evidenceCompleteness": "complete",
+   "groupId": "eea2a77f-0b9b-45ac-b589-754ab3de6f98",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "3de2339c-e707-43bf-82e8-c04304a43c01",
+     "content": "我读 job-b2.txt，内容是 code=203，数字为 203。",
+     "id": "ca362dc7-7aa3-4046-86de-de075aa4160e",
+     "role": "assistant",
+     "seq": 217,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "02eef206-8cc3-468f-a8d6-9c8c1a3e858b",
+     "content": "我读 job-a2.txt，内容只有一行 `code=103`，数字是 103（与乙的 job-b2.txt 的 203 不同）。",
+     "id": "4baad383-da7a-4f30-b04e-30224fca0301",
+     "role": "assistant",
+     "seq": 218,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "e9d4d0de-43a4-4203-b1d9-0c19eda42a43",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "eea2a77f-0b9b-45ac-b589-754ab3de6f98",
+    "status": "completed",
+    "userSeq": 214
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "666c5fac-c42e-4a9a-b973-48077dc73e88-3",
+     "error": null,
+     "memberId": "1aaf04af-c2de-4a52-8201-d2b5c0a66d61",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "666c5fac-c42e-4a9a-b973-48077dc73e88-3",
+     "trial": {
+      "arm": "I",
+      "cursor": 214,
+      "events": [],
+      "meter": {
+       "input_tokens": 204,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 256
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 214
+    },
+    {
+     "attemptId": "666c5fac-c42e-4a9a-b973-48077dc73e88-2",
+     "error": null,
+     "memberId": "3de2339c-e707-43bf-82e8-c04304a43c01",
+     "publicSeq": 217,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "666c5fac-c42e-4a9a-b973-48077dc73e88-2",
+     "trial": {
+      "arm": "I",
+      "cursor": 214,
+      "events": [
+       {
+        "end": 1797093997655411,
+        "executed": true,
+        "ok": true,
+        "start": 1797093997649759,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 339,
+       "output_tokens": 109,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 448
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 214
+    },
+    {
+     "attemptId": "666c5fac-c42e-4a9a-b973-48077dc73e88-1",
+     "error": null,
+     "memberId": "02eef206-8cc3-468f-a8d6-9c8c1a3e858b",
+     "publicSeq": 218,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "666c5fac-c42e-4a9a-b973-48077dc73e88-1",
+     "trial": {
+      "arm": "I",
+      "cursor": 217,
+      "events": [
+       {
+        "end": 1797093997664795,
+        "executed": true,
+        "ok": true,
+        "start": 1797093997659100,
+        "tool": "read_file"
+       },
+       {
+        "from": 214,
+        "review": true,
+        "to": 217
+       }
+      ],
+      "meter": {
+       "input_tokens": 680,
+       "output_tokens": 201,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 881
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 214
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 214,
+     "callId": "429ef0cf-cd63-4b6e-b75c-4591a0148c52",
+     "id": "429ef0cf-cd63-4b6e-b75c-4591a0148c52",
+     "memberId": "3de2339c-e707-43bf-82e8-c04304a43c01",
+     "order": 542,
+     "runId": "80d84613-eae2-4a38-9f14-95def5596cb6",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 214,
+     "callId": "9798f7e8-09be-4dda-80b3-08bbbb608719",
+     "id": "9798f7e8-09be-4dda-80b3-08bbbb608719",
+     "memberId": "02eef206-8cc3-468f-a8d6-9c8c1a3e858b",
+     "order": 543,
+     "runId": "5d4be895-4e1b-44ea-959c-5c9bb6b21b34",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 214
+  }
+ ]
+}

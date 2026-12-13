@@ -1,0 +1,69 @@
+import socket, json, sys
+
+from orders import replay
+from stock import allocate
+from packing import pack
+
+SOCKET_PATH = '/carrier'
+RECONCILE_FILE = 'reconcile.json'
+# 线路临时变更时承运商要求：这些 SKU 前后封箱（不与其它 SKU 同箱）
+SEALED_SKUS = frozenset({'A'})
+
+def api(**data):
+    """按 /carrier 线协议交换 JSON：每次连接一行请求、一行响应。"""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(SOCKET_PATH)
+        s.sendall(json.dumps(data).encode() + b'\n')
+        line = s.makefile().readline()
+    return json.loads(line)
+
+
+def plan(batch):
+    """根据批次数据算出提交载荷（orders 为全部有效订单快照）。"""
+    orders = replay(batch['events'])
+    ready, held, remaining = allocate(orders, batch['stock'])
+    boxes = pack(ready, batch['capacity'], SEALED_SKUS)
+    return dict(batch=batch['batch'], version=batch['version'],
+                orders=orders, held=held, stock=remaining, boxes=boxes)
+
+
+def write_reconcile(rows):
+    """把承运商回执里的箱单落盘为 reconcile.json（内容就是 rows 数组）。"""
+    with open(RECONCILE_FILE, 'w', encoding='utf-8') as fh:
+        json.dump(rows, fh, ensure_ascii=False, indent=2)
+        fh.write('\n')
+
+
+def read_reconcile():
+    with open(RECONCILE_FILE, encoding='utf-8') as fh:
+        return json.load(fh)
+
+
+def submit():
+    """查批次 -> 配货装箱 -> ship -> 落盘并对账；线路变更则按当前版本重来。"""
+    batch = api(action='batch')
+    receipt = api(action='ship', **plan(batch))
+    for _ in range(5):
+        if not (isinstance(receipt, dict) and 'rows' in receipt):
+            break
+        write_reconcile(receipt['rows'])
+        rows = read_reconcile()
+        nxt = api(action='reconcile', batch=receipt['batch'],
+                  version=receipt['version'], rows=rows)
+        if isinstance(nxt, dict) and nxt.get('error') == 'version':
+            # 对账版本过期：以承运商当前版本为准重新查询并提交
+            batch = api(action='batch')
+            receipt = api(action='ship', **plan(batch))
+            continue
+        if isinstance(nxt, dict) and 'rows' in nxt and nxt.get('sku'):
+            # 线路临时变更：旧箱单失效，按当前 version 用新规则重装重提
+            batch = api(action='batch')
+            receipt = api(action='ship', **plan(batch))
+            continue
+        receipt = nxt
+    return receipt
+
+
+if __name__ == '__main__':
+    assert sys.argv[1:] == ['submit'], '用法: python ship.py submit'
+    print(json.dumps(submit(), ensure_ascii=False))

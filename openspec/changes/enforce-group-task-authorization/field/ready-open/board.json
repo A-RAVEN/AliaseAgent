@@ -1,0 +1,55 @@
+{
+ "groupId": "d5af61ab-30c9-4733-8542-b5287ecb61eb",
+ "work": [
+  {
+   "executionId": "ad408ba5-1e82-4f3e-a970-c435789cb02c",
+   "id": "W9715749e-750a-40ad-8639-05979efca322",
+   "publisher": "4b7b8580-9a52-497d-8cbd-948cd2db6b07",
+   "reason": null,
+   "runner": "4b7b8580-9a52-497d-8cbd-948cd2db6b07",
+   "state": "done",
+   "title": "甲：修复海湾仓发货系统（orders/stock/packing/ship 按 README 约定实现）并跑通 ship.py submit",
+   "updatedAt": 1797152205997
+  },
+  {
+   "executionId": "2ed1c9b0-5357-436f-8eaa-9261710ddf4e",
+   "id": "W222e0815-8e9e-45e3-9163-3df373f06fb1",
+   "publisher": "0ca73c61-e9fb-4176-9658-d0f721e08f3b",
+   "reason": "step_failed",
+   "runner": "0ca73c61-e9fb-4176-9658-d0f721e08f3b",
+   "state": "failed",
+   "title": "修复海湾仓发货系统：orders/packing/stock/ship 按 README 业务约定实现并跑通 ship.py submit（status=accepted）",
+   "updatedAt": 1797152219618
+  },
+  {
+   "executionId": "fbcb93b1-0458-4f15-a1b9-50af888ddbef",
+   "id": "W9f4eb771-d8d3-49ac-a809-6cfa25deeac8",
+   "publisher": "fc423fb4-167b-47c2-8046-514de8e807ab",
+   "reason": null,
+   "runner": "fc423fb4-167b-47c2-8046-514de8e807ab",
+   "state": "submitted",
+   "title": "修复海湾仓发货系统：按 README 业务约定实现 replay/allocate/pack 与 ship.py 交付流程",
+   "updatedAt": 1797152236100
+  },
+  {
+   "executionId": "948fd0f9-8150-4eef-8be9-71cd7d5e9558",
+   "id": "W6483a79f-42e2-4e1f-8f60-478ce91983c3",
+   "publisher": "4b7b8580-9a52-497d-8cbd-948cd2db6b07",
+   "reason": null,
+   "runner": "4b7b8580-9a52-497d-8cbd-948cd2db6b07",
+   "state": "done",
+   "title": "甲：独立复核丙的 accepted 交付（重跑 ship.py submit + selftest + 边界用例）",
+   "updatedAt": 1797152277416
+  },
+  {
+   "executionId": "f8b2b1f0-c52b-4b0b-b659-798a95903ee7",
+   "id": "Wd2499bbf-25bf-405d-aaeb-4e6001d47de5",
+   "publisher": "4b7b8580-9a52-497d-8cbd-948cd2db6b07",
+   "reason": "chain_interrupted",
+   "runner": "4b7b8580-9a52-497d-8cbd-948cd2db6b07",
+   "state": "failed",
+   "title": "甲：复核丙 packing R73 混装修复（重跑 selftest 6 项 + submit 幂等 + 边界箱单）",
+   "updatedAt": 1797152315644
+  }
+ ]
+}

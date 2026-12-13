@@ -1,0 +1,83 @@
+{
+  "clientSendId": "c04e6cfca1884521aafb645f01eae1e4",
+  "evidenceCompleteness": "complete",
+  "groupId": "fdd0321a-fcc1-4776-ad94-0fb4bb1aeed1",
+  "nextCursor": null,
+  "publicMessages": [
+    {
+      "attachments": [],
+      "author": "817c4ec4-8011-4373-a764-25763ee6c04a",
+      "content": "【工作 Wb0146ce5-5c56-4ccd-bf06-b954aeb6230d · claim → active】外部成员受控工作",
+      "id": "8210d8ad-2747-4fbc-9c77-d70c8dcbe9fa",
+      "role": "assistant",
+      "seq": 5,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "817c4ec4-8011-4373-a764-25763ee6c04a",
+      "content": "【工作 Wb0146ce5-5c56-4ccd-bf06-b954aeb6230d · submit → submitted】外部成员受控工作",
+      "id": "5075f8d6-8174-456b-a244-caa4e830cd17",
+      "role": "assistant",
+      "seq": 6,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "817c4ec4-8011-4373-a764-25763ee6c04a",
+      "content": "【工作 Wb0146ce5-5c56-4ccd-bf06-b954aeb6230d · confirm → done】外部成员受控工作",
+      "id": "eeafde1b-c084-440f-b2b9-eb79f01e51a7",
+      "role": "assistant",
+      "seq": 7,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "817c4ec4-8011-4373-a764-25763ee6c04a",
+      "content": "外部授权检查已结束",
+      "id": "f8b3f6b0-23c4-43a5-826a-c5402502e816",
+      "role": "assistant",
+      "seq": 8,
+      "visibility": "public"
+    }
+  ],
+  "receipt": {
+    "clientSendId": "c04e6cfca1884521aafb645f01eae1e4",
+    "result": {
+      "error": null,
+      "status": "completed",
+      "stopReason": "all_passed"
+    },
+    "sessionId": "fdd0321a-fcc1-4776-ad94-0fb4bb1aeed1",
+    "status": "completed",
+    "userSeq": 4
+  },
+  "routingDecisions": [
+    {
+      "fallback": false,
+      "inputTokens": 0,
+      "model": "gpt-6.2-sol",
+      "outputTokens": 0,
+      "ownerMemberId": "817c4ec4-8011-4373-a764-25763ee6c04a",
+      "reason": "群主判断无人需要回应（选空）",
+      "selectedMemberIds": [],
+      "triggerSeq": 4
+    }
+  ],
+  "status": "completed",
+  "steps": [
+    {
+      "attemptId": "2d5a2a14-17e9-48e0-8725-eaba19607374-1",
+      "error": null,
+      "memberId": "817c4ec4-8011-4373-a764-25763ee6c04a",
+      "publicSeq": 8,
+      "source": "reaction",
+      "status": "replied",
+      "stepId": "2d5a2a14-17e9-48e0-8725-eaba19607374-1",
+      "triggerSeq": 4
+    }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [],
+  "userSeq": 4
+}

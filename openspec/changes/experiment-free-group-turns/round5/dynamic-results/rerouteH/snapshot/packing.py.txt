@@ -1,0 +1,46 @@
+def pack(orders, capacity, sealed=None):
+    """每个订单独立装箱。
+
+    - 每箱上限 capacity 件，按 SKU 字典序取货，同单可混装。
+    - 先填满当前箱再开下一箱；no 从 1 开始、按订单内箱序连续编号。
+    - 不混单、不生成空箱。
+    - sealed：承运商当前线路要求"封箱"的 SKU 集合（见 README）。
+      这些 SKU 前后封箱：不与任何其它 SKU 同箱，并且同一订单里
+      该 SKU 的箱子出现在其它 SKU 的箱子之前。
+    """
+    sealed = set(sealed or ())
+    boxes = []
+    for order in orders:
+        lines = order.get("lines") or {}
+        skus = sorted(lines)
+        sealed_skus = [sku for sku in skus if sku in sealed]
+        open_skus = [sku for sku in skus if sku not in sealed]
+
+        items = []
+        if sealed_skus:
+            # 封箱 SKU 各自独占，按 SKU 升序排在前面
+            for sku in sealed_skus:
+                for start in range(0, lines[sku], capacity):
+                    items.append([sku] * min(capacity, lines[sku] - start))
+            # 其余 SKU 按字典序混合装填
+            rest = []
+            for sku in open_skus:
+                rest.extend([sku] * lines[sku])
+            for start in range(0, len(rest), capacity):
+                items.append(rest[start:start + capacity])
+        else:
+            flat = []
+            for sku in skus:
+                flat.extend([sku] * lines[sku])
+            for start in range(0, len(flat), capacity):
+                items.append(flat[start:start + capacity])
+
+        for index, chunk in enumerate(items):
+            if not chunk:
+                continue
+            boxes.append({
+                "order": order["id"],
+                "no": index + 1,
+                "items": chunk,
+            })
+    return boxes

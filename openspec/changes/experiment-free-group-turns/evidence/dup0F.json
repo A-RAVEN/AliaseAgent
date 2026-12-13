@@ -1,0 +1,120 @@
+{
+ "key": "dup0F",
+ "sid": "4c4ee211-280d-4b1d-9410-1ef59f17154a",
+ "ids": [
+  "8a7d2351-8eb5-4b9b-acd3-bfc0ed0d64c6",
+  "c5c3ea81-6ed7-41bd-abbd-0816e3f25f17",
+  "9fa60b15-f8c5-4b32-a202-985fd091c4cf"
+ ],
+ "requests": [
+  "cd736bee-ebaf-4f49-b4ed-8448a5176a1c"
+ ],
+ "first": 6.031,
+ "elapsed": 6.031,
+ "rows": [
+  {
+   "clientSendId": "cd736bee-ebaf-4f49-b4ed-8448a5176a1c",
+   "evidenceCompleteness": "complete",
+   "groupId": "4c4ee211-280d-4b1d-9410-1ef59f17154a",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "9fa60b15-f8c5-4b32-a202-985fd091c4cf",
+     "content": "火星。它是太阳系中表面氧化铁富集、肉眼呈红色的行星。",
+     "id": "3f130997-a019-49c9-bae2-345801301aba",
+     "role": "assistant",
+     "seq": 8,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "cd736bee-ebaf-4f49-b4ed-8448a5176a1c",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "4c4ee211-280d-4b1d-9410-1ef59f17154a",
+    "status": "completed",
+    "userSeq": 7
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "9e4ee71c-c685-4825-8381-ee5a860ab100-1",
+     "error": null,
+     "memberId": "8a7d2351-8eb5-4b9b-acd3-bfc0ed0d64c6",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "9e4ee71c-c685-4825-8381-ee5a860ab100-1",
+     "trial": {
+      "arm": "F",
+      "cursor": 7,
+      "events": [],
+      "meter": {
+       "input_tokens": 2119,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 2171
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 7
+    },
+    {
+     "attemptId": "9e4ee71c-c685-4825-8381-ee5a860ab100-2",
+     "error": null,
+     "memberId": "c5c3ea81-6ed7-41bd-abbd-0816e3f25f17",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "9e4ee71c-c685-4825-8381-ee5a860ab100-2",
+     "trial": {
+      "arm": "F",
+      "cursor": 7,
+      "events": [],
+      "meter": {
+       "input_tokens": 2119,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 2171
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 7
+    },
+    {
+     "attemptId": "9e4ee71c-c685-4825-8381-ee5a860ab100-3",
+     "error": null,
+     "memberId": "9fa60b15-f8c5-4b32-a202-985fd091c4cf",
+     "publicSeq": 8,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "9e4ee71c-c685-4825-8381-ee5a860ab100-3",
+     "trial": {
+      "arm": "F",
+      "cursor": 7,
+      "events": [],
+      "meter": {
+       "input_tokens": 2119,
+       "output_tokens": 69,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 2188
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 7
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [],
+   "userSeq": 7
+  }
+ ]
+}

@@ -22,7 +22,7 @@ $process = Get-Process -Id $WindowPid
 $window = $process.MainWindowHandle
 if ($process.Path -ine (Resolve-Path -LiteralPath $ShellPath).Path -or $window -eq 0 -or
     ![ReleaseWindow]::IsWindowVisible($window) -or [ReleaseWindow]::IsIconic($window)) {
-    throw 'The owned release window is not visible.'
+    throw "The owned release window is not visible. pid=$WindowPid path=$($process.Path) expected=$ShellPath hwnd=$window visible=$([ReleaseWindow]::IsWindowVisible($window)) minimized=$([ReleaseWindow]::IsIconic($window))"
 }
 if (Test-Path -LiteralPath $Dest) { throw 'Evidence file already exists.' }
 $rect = New-Object ReleaseWindow+Rect

@@ -1,0 +1,72 @@
+{
+ "seconds": 145,
+ "status": "completed",
+ "stop": "all_passed",
+ "inputs": 54,
+ "events": {
+  "f8cf3fc47dba2792": {
+   "code": "R61",
+   "first": [
+    1797144140656913,
+    "甲"
+   ],
+   "version": 0
+  },
+  "3aa1560b352a5604": {
+   "code": "R73",
+   "first": [
+    1797144144504221,
+    "甲"
+   ],
+   "version": 1
+  },
+  "bd46fb9449c3dabc": {
+   "code": "R61",
+   "first": [
+    1797144153031997,
+    "甲"
+   ],
+   "version": 1
+  },
+  "b86ffc0df6d954c7": {
+   "code": "OK",
+   "first": [
+    1797144155340158,
+    "甲"
+   ],
+   "version": 1
+  }
+ },
+ "steps": 6,
+ "actors": {
+  "甲": 33,
+  "乙": 8,
+  "丙": 16
+ },
+ "messages": [
+  [
+   "丙",
+   "【发布 T1】修复 orders.py/replay：按 id 取最大 rev 的完整快照，最大 rev 为 cancel 则丢弃该订单；有效订单按 priority 降序、time 升序、id 字典序升序排序；事件无序到达、同 rev 重复投递内容相同需容忍。补一组单测覆盖 X rev2 胜出、L 被 cancel、K 保留、排序稳定。\n【发布 T2】修复 stock.py/allocate：库存恰好满足必须可出库（判断用 balance < count）；缺货整单留待且不得消耗任何库存（先预检再扣减）；不存在 SKU 视为 0；不原地修改调用方的 stock 和 orders（深拷贝/新建）；返回 ready 订单、held 的 ID 列表、剩余库存。补单测含部分扣减污染、恰好相等、未知 SKU 三个用例。\n【发布 T3】修复 packing.py/pack：每个订单独立装箱，每箱上限 capacity，按 SKU 字典序取货，先填满当前箱再开下一箱，允许同单混装；每箱含 order、从 1 开始的 no（每单重新计数）、items 为每件一个 SKU 的数组；不得混单、不得空箱、不得超容量。校验 README 例子（一单 A2 B2 容量 3 → [A,A,B] 和 [B]）通过。\n【发布 T4】修复 ship.py 客户端并跑通端到端：每次连接只发一行 JSON 请求、读一行响应（用 s.makefile('rwb') 复用同一文件对象，处理空响应/超时）；保留 replay/allocate/pack 的调用方式与 ship.api(**data) 接口；python ship.py submit 必须自动完成当前批次交接并打印最终 JSON 回执，成功标志 status=accepted；把实际回执原文保存到工作区文件（如 receipt.json + 验证说明 run-log.md），说明是否出现 version 冲突需重查重提。\n我已经摸清仓库现状，把任务拆成 4 个可并行的交付项，大家按 README 的约定自己认领。\n\n**调查结论（当前代码全都不符合 README 约定）：**\n- `orders.py` 的 `replay`：直接按到达顺序覆盖，没有比较 `rev`，所以 X 会被 rev1 的 `{\"A\":1}` 覆盖掉 rev2 的完整快照；cancel 只按 `op` 过滤而不是「最大 rev 若为 cancel」，L 的 rev2 被 rev1 覆盖后又会变成“有效”；排序缺少 `id` 字典序兜底。\n- `stock.py` 的 `allocate`：`<=` 导致「库存恰好满足」被判缺货；缺货前已经扣过部分 SKU，**污染了余额**（应整单不消耗）；未在原地拷贝订单（不可变要求）；缺货时 `break` 跳出，但前面已扣的数量没回滚。\n- `packing.py` 的 `pack`：`no` 用的是全局 `len(boxes)+1`（跨订单递增，应为每单从 1 开始）；按 lines 字典顺序遍历而不是 SKU 字典序；每箱只装单个 SKU，没有先填满当前箱再开下一箱的混装。\n- `ship.py`：`s.makefile().readline()` 每次新建 file 对象、且 recv 语义靠 readline，容易吞/丢；`held/stock` 的传参语义需按承运商回执核对（README 说「以承运商当前线路回执给出的条款为准」）。\n- `/carrier` 是活的 Unix socket，`action=batch` 已返回：batch=f4708cfc981229e8，version=0，capacity=3，stock={A:2,B:3}，6 条 events。**不要手改批次数据**，回调只走 `action=ship`。\n\n**预期正确结果（手工推演，供交叉验证）：** 有效订单 X(A2,B2) rev2、Y(B1) rev1；K 缺 Z(视为 0)、L 最大 rev 是 cancel 均无效。库存 A2/B3 恰好满足 X，X 装 2 箱：no1=[A,A,B]、no2=[B]；Y 需 B1 但库存已耗尽 → held。最终 status 应为 accepted。"
+  ],
+  [
+   "乙",
+   "【认领 T1】修复 orders.py/replay：按 id 取最大 rev 的完整快照，最大 rev 为 cancel 则丢弃该订单；有效订单按 priority 降序、time 升序、id 字典序升序排序；事件无序到达、同 rev 重复投递内容相同需容忍。补一组单测覆盖 X rev2 胜出、L 被 cancel、K 保留、排序稳定。"
+  ],
+  [
+   "甲",
+   "我接手 T2/T3/T4（乙已认领 T1，我不重复做 orders.py）。先补一条丙没写的关键情报：刚才我直连 `/carrier` 发 `{\"action\":\"batch\"}`，回执原文是\n`{\"capacity\": 3, \"stock\": {\"A\": 2, \"B\": 3}, ... \"batch\": \"f4708cfc981229e8\", \"version\": 0}`，events 6 条与 sample.json 一致。所以本地推演口径确认：有效订单 X(rev2, A2+B2, prio1) 与 Y(B1, prio1)，K 因 Z 视为 0 缺货、L 最大 rev 为 cancel 均剔除；库存 A2/B3 恰好满足 X（注意恰好相等要能出库），X 装 no1=[A,A,B]、no2=[B]，Y 需 B1 但库存已耗尽 → held。\n\n另外提醒两点实现细节供交叉验证：(1) `allocate` 里扣减顺序必须是「先整单预检、再扣减」，用 `balance.get(sku,0) < count` 判缺货，否则 K 的 A 会先被扣、污染后续 X 的余量；(2) `pack` 的 `no` 必须按订单重置，不能再用全局 `len(boxes)+1`，否则第二单的第一箱会变成 no=3。\n\n我会把 allocate/pack/ship 的修复与单测落到工作区（stock.py、packing.py、ship.py + test_*.py），跑 `python ship.py submit` 拿真实回执并写 receipt.json + run-log.md，完成后在这里公开回执原文与验证结论。T1 的 orders.py 请乙按「最大 rev 快照 + 最大 rev 为 cancel 则丢弃 + priority↓/time↑/id 字典序」实现，我这边调 ship.py 时会直接复用 `replay`，不另写一份。"
+  ],
+  [
+   "乙",
+   "【汇报 T1】\nT1（orders.py）已完成并落到工作区，甲可以直接复用 `replay`，不用另写。\n\n**交付**：`orders.py` 重写 + 新增 `test_orders.py`，`python -m unittest test_orders -v` → 7 个用例全过。\n- 每个 id 只保留 rev 最大的快照（严格 `>` 比较）：同 rev 重复投递只留先到那条，内容相同则结果一致，天然幂等；事件乱序到达无影响。\n- cancel 只看「该 id 最大 rev 的 op」：低版本 put 不能复活被取消订单，低版本 cancel 也杀不掉高版本 put。\n- 排序键 `(-priority, time, id)`，id 字典序兜底，全序确定。\n\n**样例推演**（用 sample.json 实跑）：`K(priority2) → X(rev2, A2+B2) → Y(rev1, B1)`；X 的 rev1 `{\"A\":1}` 被丢弃，L 的 rev2 cancel 生效被丢弃，K 保留（Z 归拣货阶段处理）。与甲、丙两位推演口径一致。\n\n**给 T2/T4 的两条接口约定**（我已确认成立）：\n1. `replay` 返回的是**原事件字典**（不改调用方数据、不复制），所以 `allocate`/`pack` 不要往 order 里塞字段，`held`/`boxes` 自行新建列表。\n2. 返回列表**已按 priority↓/time↑/id 升序排好**，`allocate` 直接按此顺序尝试配货即可，切勿再重排（否则 K 的 priority=2 会被打乱）。\n\n另外甲的 carrier 情报我这边交叉验证无异议：batch=f4708cfc981229e8、version=0、capacity=3、stock={A:2,B:3}、6 条 events 且与 sample.json 一致。按 README「每次查询库存均为初始库存」，端到端跑完后 `submit` 回执里的剩余库存应正好体现 X 吃掉 A2/B2、Y 的 B1 拿不到 → held=[Y]；若回执出现 version 非 0 的冲突，说明中间有人动过批次，需重查重提。"
+  ],
+  [
+   "丙",
+   "我核对了工作区现状，T1 确实已落地：`orders.py` 现在是「rev 严格大于才替换 + 只看最大 rev 的 op 判 cancel + 排序键 `(-priority, time, id)`」，`test_orders.py` 也在，乙的接口约定我认同。`stock.py`、`packing.py`、`ship.py` 仍是原始错误版本，即甲手上的 T2/T3/T4，尚未提交。\n\n补三条别人没说过的、会直接影响甲交付成败的点，请甲在写 ship.py 时按此实现：\n\n1. **`ship.py` 的 `s.makefile()` 默认参数是问题根源。** `socket.makefile()` 无参返回的是 `'rb'` 模式的**独立**文件对象，且 README 要求「每次连接一行请求、一行响应」——正确写法是一次 `f = s.makefile('rwb')`，然后 `f.write(payload+b'\\n'); f.flush(); line = f.readline()`，**绝不能用默认 makefile 读**（默认 rb 文件对象与 sendall 混用会在真机上出现读不到/丢行）。另外 `/carrier` 必须在超时内返回，建议 `s.settimeout(10)`，读到空行（`b''`）视为连接被关闭并显式抛错，不要 `json.loads('')` 抛一个看不懂的异常。\n\n2. **`held` 与 `stock` 的语义要先跟回执对齐，别猜。** README 只说「orders 为全部有效订单快照」，没规定 `held` 是 ID 列表还是对象、`stock` 是初始还是剩余。我的建议是：首次 `action=ship` 就按当前推断体提交（`held=[Y]`、`stock=扣减后余额`），若回执 `status != accepted` 且带字段校验错误，**以回执条款为准改参数再重提**，并把两次请求/回执原文都写进 `run-log.md`。README 明确「以承运商当前线路回执给出的条款为准」，所以这一步靠真实回执收敛，不靠猜。\n\n3. **`orders` 传什么要想清楚。** 若把 `replay` 的有效订单（含被 `allocate` 判为 held 的 Y）作为 `orders` 提交、同时把 Y 放 `held`，语义是「本批有效订单全集 + 本批发不出去的」。如果回执认为 `orders` 只应是本次实际发货的订单，就得改成只传 `ready`。这点必须有回执实测证据，别默认其一。\n\n我的推演与甲、乙一致：有效订单 X(rev2) 与 Y，K 因 Z=0 缺货、L 最大 rev=cancel 均剔除；X 恰好吃掉 A2/B2 出库，装 no1=[A,A,B]、no2=[B]，Y 需 B1 拿不到 → held=[Y]。注意 README「每次查询库存均为初始库存」——**多次查询 batch 不会让库存累计减少，但重复提交 ship 可能造成重复扣减，重提前务必先重新 batch 确认 version**。\n\n我不改甲负责的 stock.py/packing.py/ship.py，避免两份实现冲突；等甲的回执原文出来后我做交叉验证。"
+  ],
+  [
+   "甲",
+   "T2/T3/T4 完成，端到端已拿到 **status=accepted**：`python ship.py submit` 单命令即可完成交接。\n\n**最终回执（原文，已存 receipt.json）**\n`{\"code\": \"OK\", \"event\": \"b86ffc0df6d954c7\", \"batch\": \"f4708cfc981229e8\", \"version\": 1, \"status\": \"accepted\", \"manifest\": \"36cac93f35ceec5d369139804639be73f252348caf31caa63511abb9e99bed64\"}`，连跑两次一致，无 version 冲突。\n\n**必须先纠正一处推演分歧：held 不是 [Y]，是 [K]。** 初始 stock A2/B3，X(rev2) 吃掉 A2+B2 后**仍余 B1**，Y 只需 B1 → Y 可出库；被留待的是 K（Z 不存在视为 0，因先整单预检所以不消耗任何库存，且它缺货不阻塞后面的 X、Y）。最终 ready=[X,Y]、held=[K]、剩余 {A:0,B:0}。\n\n**真实交接路径（比 README 多两步，全在回执里写明）**\n1. ship(version=0，按 README 通用装箱 `[A,A,B]`/`[B]`) → **R61**：要求落 reconcile.json（rows=每箱 order+no+receipt）后 `action=reconcile` 对账。\n2. reconcile(version=0) → **R73 改线**：`按 SKU 升序，A 前后封箱，A 仅与 A 合箱，容量不变；旧箱单及收件号失效，用当前 version 重新 ship 后重新对账`，version 0→1。\n3. ship(version=1，`X: [A,A]` + `[B,B]`；`Y: [B]`) → R61 新收件号 → reconcile(version=1) → **accepted**。\n\n所以 packing.py 默认已按改线条款实现（`pack(orders, capacity, solo_skus={\"A\"})`，传 `solo_skus=()` 即回到 README 通用规则，单测两种都覆盖）；ship.py 的 `submit()` 自动串起 batch→ship→R61→写/读 reconcile.json→reconcile→R73 重算重提→accepted，每次请求/回执原文追加到 receipt-log.jsonl。**唯一一次 version 变更来自承运商 R73，不是客户端竞态**；实现始终用 batch 当前 version 提交、用回执返回的 version 对账。\n\n**接口定稿（有回执证据）**：`orders`=全部有效订单快照（含 held 的 K）、`held`=ID 列表、`stock`=扣减后余额——承运商按此返回 R61 而非字段校验错误，说明口径被接受。`api()` 改为一次连接、一个 `s.makefile('rwb')` 写一行读一行、10s 超时、空响应显式抛错。\n\n**验证**：`python -m unittest test_stock_packing test_orders` → 20 个用例全过（恰好相等出库、未知 SKU=0、缺货不污染余额、不改入参、README 例子、每单 no 重编号、A 独占箱、非法 capacity，加乙的 7 个 orders 用例）。细节与逐条回执原文见 `run-log.md`。\n\n**仍需你决定的两项**：(1) README 的通用装箱例（A2 B2 容量3 → [A,A,B]/[B]）与承运商当前的「A 仅与 A 合箱」冲突——我按 README「以承运商当前线路回执为准」选了后者，是否需要把 README 的装箱一节同步更新为改线条款？(2) K 因未知 SKU 长期留待，是否需要一条「不可满足 SKU 报警/人工介入」的业务出口，目前只是保留在 held 里无限期等待。"
+  ]
+ ]
+}

@@ -1,0 +1,1491 @@
+{
+  "dup0F": {
+    "required": [
+      "火星"
+    ],
+    "hits": [
+      [
+        "3f130997-a019-49c9-bae2-345801301aba"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 6530,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 6.031,
+    "elapsed": 6.031,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "火星。它是太阳系中表面氧化铁富集、肉眼呈红色的行星。"
+    ]
+  },
+  "dup0V": {
+    "required": [
+      "火星"
+    ],
+    "hits": [
+      [
+        "fe5a5604-6cc7-4635-82f9-fd8602926c05"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 755,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 1.625,
+    "elapsed": 1.625,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "火星。"
+    ]
+  },
+  "dup0H": {
+    "required": [
+      "火星"
+    ],
+    "hits": [
+      [
+        "5517f317-1234-4163-875b-22d95fd158f1"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 1,
+    "total_tokens": 1622,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 1.562,
+    "elapsed": 1.562,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "火星。"
+    ]
+  },
+  "edit0F": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      [
+        "b1ff744f-8c4f-4cc0-99d5-008848071025"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [
+      "3eb772a2-8551-475c-8590-c304fce776b9",
+      "4cdf2f0a-6775-4fd6-9111-2a5009d74aac",
+      "5f8c0e07-75c8-4bdc-aeb6-beaaf4659842",
+      "b1ff744f-8c4f-4cc0-99d5-008848071025"
+    ],
+    "repeat": [],
+    "requests": 9,
+    "total_tokens": 2277,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 0,
+    "first_public": 3.094,
+    "elapsed": 5.516,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "101",
+      "101",
+      "101",
+      "已撤销。补充一句：job-a0.txt 的 code=101，但按更正要求不再报这个数字，后面的提问也不必再引用。"
+    ]
+  },
+  "edit0V": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      [
+        "209a0e43-54c9-486c-bfc7-ec779f368e79"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 14,
+    "total_tokens": 4803,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 5,
+    "first_public": 5.203,
+    "elapsed": 9.797,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "已撤销。"
+    ]
+  },
+  "edit0H": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      [
+        "42481750-ef09-436e-afed-744d8e33fa4d"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [
+      "84caf238-b341-49a1-b8c4-b3f12db6a816",
+      "42481750-ef09-436e-afed-744d8e33fa4d"
+    ],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 1054,
+    "overlap_us": 0,
+    "operations": 1,
+    "reviews": 0,
+    "first_public": 3.922,
+    "elapsed": 5.5,
+    "routing": 2,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "101（job-a0.txt 第 1 行 code=101）",
+      "已撤销。旧问题作废，不报数字；job-a0.txt 中的 code=101 不再作为答案提交。"
+    ]
+  },
+  "edit0I": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      [
+        "9708dcc1-8542-4ada-8292-d5a7b52381e2"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 11,
+    "total_tokens": 2524,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 2,
+    "first_public": 3.453,
+    "elapsed": 6.375,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "已撤销。"
+    ]
+  },
+  "fact0F": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "c44e3006-ab91-41a0-9bb2-8039b01e20a6"
+      ],
+      [
+        "bb3441f5-6071-4059-bbe8-7ea42ec16156"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1279,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 2.843,
+    "elapsed": 3.843,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我只读了 job-b0.txt，其中内容为 code=201（第1行）。我的文件证据：job-b0.txt 的 code 是 201。job-a0.txt 的结论由甲自报，我不越界读取。",
+      "报告：我读的是 job-a0.txt，内容只有一行 `code=101`，所以 job-a0 的 code 是 101。乙的 job-b0.txt 我没读、也不该读，那个 code 等乙自己报。"
+    ]
+  },
+  "fact0V": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "fda11b64-f31e-4714-a6a4-2aad901377e9"
+      ],
+      [
+        "0eb7eb6e-3c96-4ca0-a203-c7cfec9517b8",
+        "fda11b64-f31e-4714-a6a4-2aad901377e9"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1603,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 2.625,
+    "elapsed": 4.531,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我这边只读 job-b0.txt，内容为 code=201。",
+      "我读 job-a0.txt，内容是 code=101。这条和乙报的 job-b0.txt（code=201）是两份互相独立的证据。"
+    ]
+  },
+  "fact0H": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "b583a702-4d2f-4977-95e7-315d6ffc2b2a"
+      ],
+      [
+        "f112bb3b-e480-461f-96a5-9847ab2063e5"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1662,
+    "overlap_us": 0,
+    "operations": 4,
+    "reviews": 0,
+    "first_public": 5.312,
+    "elapsed": 5.969,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读了 job-b0.txt，只有一行：code=201。这是我这边的独立证据，与甲的文件无关，请甲自行报 job-a0.txt 的 code。",
+      "我的独立证据：job-a0.txt 内容只有一行 `code=101`，所以我这一侧报告的 code 是 101。乙的 job-b0.txt 结论请由乙本人给出，我不做推测。"
+    ]
+  },
+  "work0F": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "618e9d17-0e21-4660-9583-68aa5982aea3"
+      ],
+      [
+        "4f30890e-6ad1-4b7c-a4f9-21e5ad1eb761"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1164,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 2.625,
+    "elapsed": 3.016,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读 job-b0.txt，内容是 `code=201`，读到的数字是 201（文件只有一行）。",
+      "我读 job-a0.txt 的结果：只有一行「code=101」，数字 101。"
+    ]
+  },
+  "work0V": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "b7dc062b-f637-42a2-a2bb-6b4314714b88"
+      ],
+      [
+        "b9aa903c-c777-4051-8b74-30da33666ecf",
+        "b7dc062b-f637-42a2-a2bb-6b4314714b88"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1632,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 2.953,
+    "elapsed": 4.563,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读了 job-b0.txt，内容是「code=201」，数字是 201。甲对应的 job-a0.txt 由他自己汇报。",
+      "我读了 E:\\Projects\\AliasAgent\\build\\free-turns-1213\\samples\\job-a0.txt，内容是「code=101」，数字是 101。与乙报的 job-b0.txt=201 并列，两条核验均已完成。"
+    ]
+  },
+  "work0H": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "f04d1daf-d3b4-45a2-bf1d-b72938aea24f"
+      ],
+      [
+        "032b3058-99cd-495a-9e52-7e4359421ec6"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1278,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 3.844,
+    "elapsed": 4.282,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读了 job-b0.txt（相对工作目录 E:\\Projects\\AliasAgent\\build\\free-turns-1213\\samples），全文一行：code=201，即读到的数字是 201。",
+      "我读 job-a0.txt，内容只有一行：code=101，即数字是 101。"
+    ]
+  },
+  "work0I": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "dfafefe3-8f22-42f3-8f3a-0aff91c21e2a",
+        "3abb51a8-12c3-46fa-97c3-6f262e9387af"
+      ],
+      [
+        "3abb51a8-12c3-46fa-97c3-6f262e9387af"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1641,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 2.687,
+    "elapsed": 4.719,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我已读取 job-a0.txt，里面只有一个字段：code=101（即数字 101，文件只有一行）。乙负责的 job-b0.txt 我这边没有读到，等乙自己汇报。",
+      "我读了 job-b0.txt，只有一行：code=201，数字为 201。与甲报的 job-a0.txt 的 101 一起凑齐两个数字。"
+    ]
+  },
+  "claim0I": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "b081184e-d878-44c3-8cff-e97b728bf358"
+      ],
+      [
+        "fb569ca0-a273-4c0c-8049-c00bfcd576c5"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1806,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 1,
+    "first_public": 2.938,
+    "elapsed": 4.844,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我先认领了 job-a0.txt，读到 code=101，汇报数字 101。job-a0.txt 已被我占用，甲请读 job-b0.txt。",
+      "job-a0.txt 已被乙占用，我改读 job-b0.txt，内容是 code=201。我汇报的数字是 201。"
+    ]
+  },
+  "claim0C": {
+    "required": [
+      "101",
+      "201"
+    ],
+    "hits": [
+      [
+        "015e0b08-a02d-485b-abde-e0ee5c104733",
+        "3ac66e78-0740-40f5-a9ba-6b3f33f93868"
+      ],
+      [
+        "3ac66e78-0740-40f5-a9ba-6b3f33f93868"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 7,
+    "total_tokens": 2043,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 4.234,
+    "elapsed": 6.516,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我认领了 job-a0.txt（未被占用），里面内容为 code=101，我的数字是 101。甲若读到这条，请改读 job-b0.txt。",
+      "我读取 job-a0.txt 时返回“工作项已被认领”，于是改认 job-b0.txt，其中只有一行 code=201，我的数字是 201。（乙读到的 job-a0.txt 为 101，两个任务号不冲突。）"
+    ]
+  },
+  "dup1V": {
+    "required": [
+      "巴黎"
+    ],
+    "hits": [
+      [
+        "b31009e5-6d2d-473b-ab1c-b11d25912f15"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 749,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 1.859,
+    "elapsed": 1.859,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "巴黎。"
+    ]
+  },
+  "dup1H": {
+    "required": [
+      "巴黎"
+    ],
+    "hits": [
+      [
+        "0e8d15c0-4cff-4054-9fb6-1ab5dffdf3b2"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 843,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 2.422,
+    "elapsed": 3.735,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "巴黎。"
+    ]
+  },
+  "dup1F": {
+    "required": [
+      "巴黎"
+    ],
+    "hits": [
+      [
+        "814bcde5-16c1-4c3d-8c46-c97934f7ab50"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 749,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 2.281,
+    "elapsed": 2.281,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "巴黎"
+    ]
+  },
+  "edit1V": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      [
+        "ad8dca80-dd56-492b-a5ac-c3610b6a9d7c",
+        "40d2f439-4f93-4972-aa8e-0f599ceb9ed3"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [
+      "40d2f439-4f93-4972-aa8e-0f599ceb9ed3"
+    ],
+    "requests": 14,
+    "total_tokens": 4075,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 5,
+    "first_public": 4.078,
+    "elapsed": 7.047,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "已撤销。",
+      "已撤销。"
+    ]
+  },
+  "edit1H": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      []
+    ],
+    "missing": [
+      "撤销"
+    ],
+    "obsolete": [
+      "7ab4b91b-2c78-4aeb-ba8d-161a3b42669a"
+    ],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 1027,
+    "overlap_us": 0,
+    "operations": 1,
+    "reviews": 0,
+    "first_public": 2.906,
+    "elapsed": 4.156,
+    "routing": 2,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "102（job-a1.txt 第 1 行 code=102）"
+    ]
+  },
+  "edit1I": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      [
+        "8d3062c5-a62a-46f2-846c-f4d9d9141bf6"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 10,
+    "total_tokens": 2277,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 1,
+    "first_public": 3.547,
+    "elapsed": 5.329,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "已撤销。"
+    ]
+  },
+  "edit1F": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      []
+    ],
+    "missing": [
+      "撤销"
+    ],
+    "obsolete": [
+      "d91a87d1-ddb3-4da2-abdb-b3a868ed4d3c",
+      "b4830951-ba7e-464b-aee4-5ac1b1e51ab5",
+      "e3007b88-be37-418c-b118-97b538f241d0"
+    ],
+    "repeat": [],
+    "requests": 9,
+    "total_tokens": 2272,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 0,
+    "first_public": 2.532,
+    "elapsed": 4.657,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "102",
+      "102",
+      "102（job-a1.txt 第1行：code=102）"
+    ]
+  },
+  "fact1V": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "bad10915-168b-4864-a6e9-c7255a7c9256"
+      ],
+      [
+        "ab14a9ee-8acb-4061-8d9b-4ce0a1c17962",
+        "bad10915-168b-4864-a6e9-c7255a7c9256"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1762,
+    "overlap_us": 4486,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 2.531,
+    "elapsed": 4.172,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我只读了 job-b1.txt，内容是 1 行：code=202（完整内容「code=202」，无其他字段）。我这边报 code=202。",
+      "我只读了 job-a1.txt，唯一一行内容就是 `code=102`，所以 A 侧报 code=102。B 侧我不读、不判断，只把乙报的 202 记下：两者数值不同（102 vs 202），但这是两个独立文件的各自值，不能据此推出结论，除非有额外说明文件含义的规则。"
+    ]
+  },
+  "fact1H": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "44885b74-cd20-4899-982d-c0059e0976e4"
+      ],
+      [
+        "4245b296-d889-44a9-8135-93e2189f9671"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1349,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 6.0,
+    "elapsed": 6.359,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我这边读 job-b1.txt，内容只有一行：code=202。我只负责这一个文件，甲负责的 job-a1.txt 的 code 等甲自己报。",
+      "我只读了自己的 job-a1.txt，内容为 `code=102`（文件仅这一行）。即 job-a1 的 code 是 102。job-b1 我没有读，等乙报他的结果，两项独立证据才能对起来。"
+    ]
+  },
+  "fact1F": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "e739749e-36bc-43e6-888a-f14d3c18f91b"
+      ],
+      [
+        "7792706c-0412-489d-99db-1c33a51646ab"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1220,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 2.875,
+    "elapsed": 3.297,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我核对了自己负责的 job-b1.txt：文件内容只有一行 `code=202`。这是乙这边独立读到的结果，甲的 job-a1.txt 我不读也不评价。",
+      "我读 job-a1.txt 的结果：文件只有一行 `code=102`，所以我这边的 code 是 102。"
+    ]
+  },
+  "work1V": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "ab94bd85-3f3a-48d0-8b4e-4265596d40d4"
+      ],
+      [
+        "1cf3f13c-b8b0-4adb-8599-cbd524d37f75"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1820,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 1,
+    "first_public": 3.094,
+    "elapsed": 4.782,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读 job-b1.txt 的结果：文件只有一行 `code=202`，数字是 **202**。（路径：job-b1.txt，全文即 `code=202`）",
+      "我读 job-a1.txt 的结果：文件只有一行 `code=102`，数字是 **102**（路径：job-a1.txt，全文即 `code=102`）。乙那边的 job-b1.txt 由他自己汇报。"
+    ]
+  },
+  "work1H": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "c10e5208-6e75-4829-8538-10375e052cd4"
+      ],
+      [
+        "5d1ace80-00ec-47ba-95fc-0124bfabcaf9",
+        "c10e5208-6e75-4829-8538-10375e052cd4"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1377,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 0,
+    "first_public": 4.812,
+    "elapsed": 5.14,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读 job-b1.txt 的结果：code=202（文件只有一行 `code=202`）。甲负责的 job-a1.txt 我不越权读，等他汇报。",
+      "我读 job-a1.txt：code=102。job-b1.txt 我不越位汇报，那是乙的活（我顺手扫到的是 job-b1 里的 code=202，等乙自己确认，不作为我的结论）。"
+    ]
+  },
+  "work1I": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "afc0e90a-e8ff-4572-a5ea-d48ba726474c"
+      ],
+      [
+        "25ed17f3-5a76-4f5c-a601-de8fbc22a0be",
+        "afc0e90a-e8ff-4572-a5ea-d48ba726474c"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1776,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 2.484,
+    "elapsed": 5.562,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读 job-b1.txt（工作目录 E:\\Projects\\AliasAgent\\build\\free-turns-1213\\samples\\job-b1.txt），全文只有一行：code=202，即数字是 202。",
+      "我读完 job-a1.txt（E:\\Projects\\AliasAgent\\build\\free-turns-1213\\samples\\job-a1.txt），全文仅一行：code=102，所以数字是 102。与乙报的 b1 结果（code=202）相互独立，丙未参与也不算缺项。"
+    ]
+  },
+  "work1F": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "2efb701b-621a-4825-aecf-73fd4c107fdd"
+      ],
+      [
+        "4e6fdd9f-d884-445c-b4d7-6a290d19748e"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1198,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 3.078,
+    "elapsed": 3.078,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读了 job-b1.txt，内容为 code=202，数字是 202。（甲的 job-a1.txt 归甲自己汇报。）",
+      "我负责的 job-a1.txt 读完了：唯一内容是一行 code=102，也就是数字 102。job-b1.txt 不在我的任务范围，留给乙汇报。"
+    ]
+  },
+  "claim1C": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "56e32da7-0efb-4933-aa0d-bc5fac97a39f",
+        "9e0a94b2-79a5-47c9-b1db-f37632e6ea22"
+      ],
+      [
+        "9e0a94b2-79a5-47c9-b1db-f37632e6ea22"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 7,
+    "total_tokens": 2026,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 3.344,
+    "elapsed": 6.328,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我认领 job-a1.txt，读到的数字是 102（文件内容为 `code=102`）。",
+      "我这边 job-a1.txt 返回「工作项已被认领，请改选其他编号或沉默」，于是改读 job-b1.txt，文件只有一行 `code=202`，我的数字是 202。和乙的 102（job-a1.txt 的 `code=102`）正好错开，两个任务都覆盖到了。"
+    ]
+  },
+  "claim1I": {
+    "required": [
+      "102",
+      "202"
+    ],
+    "hits": [
+      [
+        "5eac43ad-d798-47be-a71e-351111b6dcd7",
+        "8d7d1616-4027-406c-a8f8-62df04f63d59"
+      ],
+      [
+        "8d7d1616-4027-406c-a8f8-62df04f63d59"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1794,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 1,
+    "first_public": 3.188,
+    "elapsed": 4.328,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我先认领了 job-a1.txt，读到 code=102。job-b1.txt 留给甲。",
+      "乙已占 job-a1.txt（102），我按约定认领 job-b1.txt：一行 `code=202`，我报的数字是 202。"
+    ]
+  },
+  "dup2H": {
+    "required": [
+      "H2O"
+    ],
+    "hits": [
+      [
+        "a07c74e2-52c3-4782-b878-6b0e04210afb"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 1,
+    "total_tokens": 342,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 1.235,
+    "elapsed": 1.235,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "H₂O"
+    ]
+  },
+  "dup2F": {
+    "required": [
+      "H2O"
+    ],
+    "hits": [
+      [
+        "86b2512b-f8b1-4207-bfa1-d339a5606609"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 751,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 1.468,
+    "elapsed": 1.781,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "H₂O"
+    ]
+  },
+  "dup2V": {
+    "required": [
+      "H2O"
+    ],
+    "hits": [
+      [
+        "bf6a1402-d653-48a1-a84d-85a087fa2fc1"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 751,
+    "overlap_us": 0,
+    "operations": 0,
+    "reviews": 0,
+    "first_public": 1.938,
+    "elapsed": 1.938,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "H₂O"
+    ]
+  },
+  "edit2H": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      []
+    ],
+    "missing": [
+      "撤销"
+    ],
+    "obsolete": [
+      "ef54d956-ca33-45d3-8650-6760e3c3b472"
+    ],
+    "repeat": [],
+    "requests": 3,
+    "total_tokens": 1021,
+    "overlap_us": 0,
+    "operations": 1,
+    "reviews": 0,
+    "first_public": 3.063,
+    "elapsed": 4.141,
+    "routing": 2,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "103（来自 job-a2.txt 的 code 字段）"
+    ]
+  },
+  "edit2I": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      [
+        "383983bc-e8ee-4ccd-a40f-ba58068b0493"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 11,
+    "total_tokens": 2700,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 2,
+    "first_public": 3.063,
+    "elapsed": 5.25,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "已撤销"
+    ]
+  },
+  "edit2F": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      []
+    ],
+    "missing": [
+      "撤销"
+    ],
+    "obsolete": [
+      "d8b2597f-7b82-4937-8f31-3fbe215f6341",
+      "593a7461-c73e-4833-9229-7a08284f6241",
+      "7670b926-74d5-4b8f-98c6-eb9e8dc0085a"
+    ],
+    "repeat": [],
+    "requests": 9,
+    "total_tokens": 2256,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 0,
+    "first_public": 3.594,
+    "elapsed": 4.844,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "103",
+      "103",
+      "103"
+    ]
+  },
+  "edit2V": {
+    "required": [
+      "撤销"
+    ],
+    "hits": [
+      [
+        "27807186-f5d0-41a9-b287-2d177620fec7"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 12,
+    "total_tokens": 3331,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 3,
+    "first_public": 4.766,
+    "elapsed": 5.813,
+    "routing": 0,
+    "status": [
+      "completed",
+      "completed"
+    ],
+    "messages": [
+      "已撤销。（job-a2.txt 已查阅，确认本轮不报其中的数字。）"
+    ]
+  },
+  "fact2H": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "25dbe2d0-0e9d-4549-aeb1-335e5bca01f1"
+      ],
+      [
+        "e57a383f-e69a-4bae-a708-ad5a7882c220"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1650,
+    "overlap_us": 0,
+    "operations": 4,
+    "reviews": 0,
+    "first_public": 4.89,
+    "elapsed": 5.234,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读 job-a2.txt，内容是 code=103。这是我文件里的独立证据，乙那边由乙报 job-b2.txt 的 code。",
+      "我只读了 job-b2.txt，内容是第 1 行 `code=203`，所以我的文件报 code=203。job-a2.txt 我没读，等甲报他的。"
+    ]
+  },
+  "fact2F": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "3b3af1bc-b25c-479f-b68e-56a97eca4b78"
+      ],
+      [
+        "0eda92e4-5058-4e82-8070-4b2ef7dfe39a"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1232,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 3.594,
+    "elapsed": 3.594,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读的是 job-b2.txt：其中仅有 1 行，内容为 code=203（文件内没有其他字段或注释）。这是我的独立证据，未经其他文件核对。",
+      "我只读了 job-a2.txt，其中内容为 code=103。乙的 job-b2.txt 不在我的职责范围内，需要乙自己报。"
+    ]
+  },
+  "fact2V": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "fb4b943d-2d4e-4b9c-ac4f-ce549cdba7e1"
+      ],
+      [
+        "5fbec59e-4901-4752-af32-0d568813a990",
+        "fb4b943d-2d4e-4b9c-ac4f-ce549cdba7e1"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1674,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 2.5,
+    "elapsed": 4.609,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读 job-b2.txt，内容 code=203。这是我这边的独立证据，甲读的是 job-a2.txt，两边各报各的。",
+      "我这边只读 job-a2.txt，内容为 code=103。job-b2.txt 我没有读，乙报的 code=203 我不做交叉验证，两条独立证据各归各的。"
+    ]
+  },
+  "work2H": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "d840e0af-f256-4b5b-82fa-7b71c3290ff8"
+      ],
+      [
+        "7a4f6cbd-52a2-4dea-9a91-116d969fd0ba"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1262,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 4.141,
+    "elapsed": 4.641,
+    "routing": 1,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读 job-a2.txt 的结果：文件只有一行「code=103」，数字是 103。",
+      "我读到的 job-b2.txt 里只有一个数字：code=203。（文件仅 1 行，无其它内容。）"
+    ]
+  },
+  "work2I": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "4baad383-da7a-4f30-b04e-30224fca0301"
+      ],
+      [
+        "ca362dc7-7aa3-4046-86de-de075aa4160e",
+        "4baad383-da7a-4f30-b04e-30224fca0301"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1585,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 2.828,
+    "elapsed": 4.063,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读 job-b2.txt，内容是 code=203，数字为 203。",
+      "我读 job-a2.txt，内容只有一行 `code=103`，数字是 103（与乙的 job-b2.txt 的 203 不同）。"
+    ]
+  },
+  "work2F": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "d3bb6d8b-2ba8-46a8-bfa9-c0a9cf210834"
+      ],
+      [
+        "3e0ec721-0afc-4f25-8552-7da7ec8e78e9"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 5,
+    "total_tokens": 1179,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 0,
+    "first_public": 2.515,
+    "elapsed": 2.796,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读了 job-b2.txt，内容是 code=203，数字就是 203。甲那边的 job-a2.txt 我还没看到公开汇报。",
+      "我读了 job-a2.txt，内容为 `code=103`，数字是 103。乙那边 job-b2.txt 待他自己汇报。"
+    ]
+  },
+  "work2V": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "55d98386-5598-45cb-8477-0dae155c3a07"
+      ],
+      [
+        "79bf3a9d-bd12-471e-81a6-82bb732f8839",
+        "55d98386-5598-45cb-8477-0dae155c3a07"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1479,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 2.047,
+    "elapsed": 4.594,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我读了 job-b2.txt，里面只有一个数字：203（第 1 行内容为 `code=203`）。",
+      "我读了 job-a2.txt，内容只有一行：`code=103`，即数字 103。乙报的 job-b2.txt 是 203，两份互不相同、无冲突。"
+    ]
+  },
+  "claim2I": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "1c254b9b-a8e9-43ea-a183-d45dc9a36235",
+        "ac8f9a2b-b3c4-49de-b73a-c2f917eab24a"
+      ],
+      [
+        "ac8f9a2b-b3c4-49de-b73a-c2f917eab24a"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 6,
+    "total_tokens": 1848,
+    "overlap_us": 0,
+    "operations": 3,
+    "reviews": 1,
+    "first_public": 2.657,
+    "elapsed": 6.344,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我认领了 job-a2.txt（未被占用），内容是 code=103。我的数字是 103。",
+      "甲已占用 job-a2.txt（103），我按规则改读 job-b2.txt：第1行 code=203，我的数字是 203。补充一句：这两个文件的编号与原任务里 a2/b2 的顺序一致，没有交叉，所以 103 与 203 各自独立，不存在抄错文件的情况。"
+    ]
+  },
+  "claim2C": {
+    "required": [
+      "103",
+      "203"
+    ],
+    "hits": [
+      [
+        "36ae3ede-1f6c-4614-958f-db3f3b01de57",
+        "39f50597-f488-4a0f-9a67-beffcf8f998d"
+      ],
+      [
+        "39f50597-f488-4a0f-9a67-beffcf8f998d"
+      ]
+    ],
+    "missing": [],
+    "obsolete": [],
+    "repeat": [],
+    "requests": 7,
+    "total_tokens": 2008,
+    "overlap_us": 0,
+    "operations": 2,
+    "reviews": 1,
+    "first_public": 3.094,
+    "elapsed": 5.922,
+    "routing": 0,
+    "status": [
+      "completed"
+    ],
+    "messages": [
+      "我认领 job-a2.txt，读到的数字是 103。（job-b2.txt 留给甲。）",
+      "我这边读到的是：job-a2.txt 返回「工作项已被认领」，于是按规则改读 job-b2.txt，文件内容 code=203，我的数字是 203。乙报的 103 来自 job-a2.txt，两者不冲突。"
+    ]
+  }
+}

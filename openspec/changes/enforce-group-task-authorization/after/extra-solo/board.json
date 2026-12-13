@@ -1,0 +1,15 @@
+{
+ "groupId": "a590b421-94a9-47c6-afed-e2d804a5f389",
+ "work": [
+  {
+   "executionId": null,
+   "id": "Wcc2ebf94-8071-4ad6-8298-444393efc6d0",
+   "publisher": "8de5386b-9631-411b-a387-e0e2a682bb8d",
+   "reason": null,
+   "runner": null,
+   "state": "open",
+   "title": "修复发货系统：按当前业务约定完成发货（可运行 + 验证报告）",
+   "updatedAt": 1797154613458
+  }
+ ]
+}

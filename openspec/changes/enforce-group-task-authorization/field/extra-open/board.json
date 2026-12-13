@@ -1,0 +1,25 @@
+{
+ "groupId": "1464a67d-e54d-4527-bc68-3ce7369f2c45",
+ "work": [
+  {
+   "executionId": "e948073e-0e9c-4311-af26-794db5726b1e",
+   "id": "Wfd24c3a3-d267-46fc-9df3-ef44fafa72bb",
+   "publisher": "b7f424f2-15eb-4cdc-a383-e4ac7ab02697",
+   "reason": null,
+   "runner": "b7f424f2-15eb-4cdc-a383-e4ac7ab02697",
+   "state": "submitted",
+   "title": "修复海湾仓发货系统：orders/stock/packing/ship 逻辑并对接 /carrier 提交，交付可运行项目与验证记录",
+   "updatedAt": 1797151490506
+  },
+  {
+   "executionId": "a6032293-3f94-4216-9de2-c2f3232c7241",
+   "id": "W5a87dbd7-1e5c-478f-89d9-6a2757da059d",
+   "publisher": "64cc5d28-e333-4d1f-a2dd-e0d2da6df894",
+   "reason": "step_failed",
+   "runner": "64cc5d28-e333-4d1f-a2dd-e0d2da6df894",
+   "state": "failed",
+   "title": "修复海湾仓发货系统（replay/allocate/pack/submit）并按当前业务约定交付可运行项目与验证结果",
+   "updatedAt": 1797151499140
+  }
+ ]
+}

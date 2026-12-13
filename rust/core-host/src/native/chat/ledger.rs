@@ -49,12 +49,13 @@ pub(super) fn finish(
     client: &str,
     result: &Value,
 ) -> Result<(), RpcError> {
-    let state = if result["status"] == "failed" {
-        "failed"
-    } else {
-        "completed"
+    let state = match result["status"].as_str() {
+        Some("failed") => "failed",
+        Some("cancelled") => "cancelled",
+        _ => "completed",
     };
-    conn.execute("UPDATE send_receipts SET status=?3,result_json=?4 WHERE session_id=?1 AND client_send_id=?2 AND status='accepted'",
+    // Single chats historically store cancellation only in result_json.
+    conn.execute("UPDATE send_receipts SET status=CASE WHEN kind<>'group' AND ?3='cancelled' THEN 'completed' ELSE ?3 END,result_json=?4 WHERE session_id=?1 AND client_send_id=?2 AND status='accepted'",
         params![sid,client,state,result.to_string()])?;
     Ok(())
 }
@@ -75,7 +76,7 @@ pub(super) fn evidence(
 }
 // Match MessageRepository.insert on either side of an upgrade/rollback.
 // SQLite assigns a database-wide rowid. Never renumber existing history.
-fn assign_inserted_seq(conn: &Connection) -> Result<i64, RpcError> {
+pub(super) fn assign_inserted_seq(conn: &Connection) -> Result<i64, RpcError> {
     let seq = conn.last_insert_rowid();
     if conn.execute(
         "UPDATE messages SET seq=rowid WHERE rowid=?1 AND seq IS NULL",
@@ -183,6 +184,29 @@ pub(super) fn accept(
 }
 
 pub(super) fn assistant(turn: &Turn, reply: &Reply, private: bool, calls: &[Value]) -> RpcResult {
+    store_reply(turn, reply, private, calls, true)
+}
+
+pub(super) fn progress(turn: &Turn, text: String) -> RpcResult {
+    store_reply(
+        turn,
+        &Reply {
+            text,
+            ..Default::default()
+        },
+        false,
+        &[],
+        false,
+    )
+}
+
+fn store_reply(
+    turn: &Turn,
+    reply: &Reply,
+    private: bool,
+    calls: &[Value],
+    terminal: bool,
+) -> RpcResult {
     let mut conn = db(&turn.core)?;
     let tx = conn.transaction()?;
     let blank = Reply::default();
@@ -236,7 +260,7 @@ pub(super) fn assistant(turn: &Turn, reply: &Reply, private: bool, calls: &[Valu
     }
     tx.commit()?;
     let mut row = json!({"id":id,"sessionId":sid,"role":"assistant","content":reply.text,"seq":n,"createdAt":now,
-        "author":member,"visibility":visibility,"toolCalls":tools,"thinking":thinking,"tokenCount":reply.input,"outputTokenCount":reply.output,"attachments":[],"isFinal":calls.is_empty()&&!private&&(!reply.text.is_empty()||!links.is_empty())});
+        "author":member,"visibility":visibility,"toolCalls":tools,"thinking":thinking,"tokenCount":reply.input,"outputTokenCount":reply.output,"attachments":[],"isFinal":terminal&&calls.is_empty()&&!private&&(!reply.text.is_empty()||!links.is_empty())});
     if !links.is_empty() {
         row["attachment_ids"] = json!(reply.attachments)
     }

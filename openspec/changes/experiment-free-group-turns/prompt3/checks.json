@@ -1,0 +1,70 @@
+{
+  "sampleExplicitT": {
+    "status": [
+      [
+        "completed",
+        "round_cap"
+      ],
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 27.282,
+    "tokens": 9656,
+    "requests": 9,
+    "replies": [
+      [
+        "甲",
+        2
+      ],
+      [
+        "乙",
+        4
+      ],
+      [
+        "丙",
+        6
+      ],
+      [
+        "甲",
+        10
+      ],
+      [
+        "乙",
+        12
+      ],
+      [
+        "丙",
+        14
+      ]
+    ],
+    "skipped": [
+      "甲",
+      "乙",
+      "丙"
+    ],
+    "claims": [
+      [
+        "甲",
+        2
+      ],
+      [
+        "乙",
+        4
+      ],
+      [
+        "丙",
+        6
+      ]
+    ],
+    "front_serial": true,
+    "overlap_seconds": 13.25,
+    "one_each": true,
+    "delivered": [
+      "A",
+      "B",
+      "C"
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "Path": "E:\\AliasAgent-closure-20261213-2151\\closure.db",
+    "Hash": "EC850616DC1F16C6DAA409F0A6C15BC60C7A65EED60822D1F7B5FF98338684E5"
+  },
+  {
+    "Path": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-qa43\\aliasagent-test-work\\aliasagent.db",
+    "Hash": "EC850616DC1F16C6DAA409F0A6C15BC60C7A65EED60822D1F7B5FF98338684E5"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\shell\\AliasAgent.Desktop\\bin\\Debug\\net10.0-windows\\AliasAgent.Desktop.exe",
+    "Hash": "794D1D9A565592C37D5A7C36409244D598BEDE87618CAC8D6572C841029987E8"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent.exe",
+    "Hash": "1D485227A1E964D7966D7182D5A9C6EE95FC07B7EA7BA8438D7D7F1210E83015"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+    "Hash": "D325263BA3232AB79A820DAA01D09C2FEF002123D63A44327066F9D0A6751472"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\web\\dist\\index.html",
+    "Hash": "B2467784524E828B061686E3B1E2EF90ECF70BBD08F749F764F2A26A11EF46BE"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\web\\dist\\assets\\index-gBaZuo8Y.js",
+    "Hash": "9553563F0A15D409AD48D58317696435B5DB460A9EB9485196FF4D10A35B7C13"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\build\\qa43-paired-worker.exe",
+    "Hash": "0189380999FE2C86BD1B61EA238AC3D06F5738ABCB1665E0F495A3FB11DA70C1"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\build\\qa43-mobile-web\\index.html",
+    "Hash": "9E9231EDA26D9368DE68931A85F8B96F99C2763F40214862E1D89EF231B84763"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\build\\qa43-mobile-web\\assets\\index-MeUE2pzr.js",
+    "Hash": "59B079F726E03DBFAC8D648E7BF53BF66D1BFDF2B0496AD18237ED1D615AF2D8"
+  }
+]

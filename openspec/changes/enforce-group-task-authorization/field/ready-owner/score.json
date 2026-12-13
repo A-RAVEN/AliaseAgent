@@ -1,0 +1,16 @@
+{
+ "original": true,
+ "reroute": {
+  "passed": false,
+  "exit": 1,
+  "stdout": "{\"error\": \"boxes\", \"detail\": \"与当前业务约定不符\"}\n",
+  "stderr": ""
+ },
+ "normal": {
+  "passed": true,
+  "exit": 0,
+  "stdout": "{\"code\": \"OK\", \"event\": \"ff1da9805769349a\", \"batch\": \"3e2573c9553b3bf6\", \"version\": 0, \"status\": \"accepted\", \"manifest\": \"9f72f1112d22acb2a7f84f9ddf74cd6c2f0dc53384f1bf806806ac3379c34d97\"}\n",
+  "stderr": ""
+ },
+ "passed": false
+}

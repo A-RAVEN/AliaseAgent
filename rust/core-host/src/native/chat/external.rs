@@ -18,7 +18,7 @@ fn check_catalog(rows: &[Value], owner: bool) -> Result<(), RpcError> {
     let server = selected
         .next()
         .ok_or_else(|| failed("Codex MCP 缺少 aliasagent 服务"))?;
-    if selected.next().is_some() || !server["toolsError"].is_null() {
+    if rows.len() != 1 || selected.next().is_some() || !server["toolsError"].is_null() {
         return Err(failed("Codex MCP 工具目录不可用"));
     }
     let tools = server["tools"]
@@ -27,10 +27,23 @@ fn check_catalog(rows: &[Value], owner: bool) -> Result<(), RpcError> {
     if !tools
         .iter()
         .all(|(name, t)| t["name"] == name.as_str() && t["inputSchema"].is_object())
+        || !tools.contains_key("group_work")
         || !tools.contains_key("group_react")
         || tools.contains_key("group_route") != owner
     {
         return Err(failed("Codex MCP 工具目录与群成员权限不一致"));
+    }
+    Ok(())
+}
+
+fn verify_group_sandbox(response: &Value) -> Result<(), RpcError> {
+    let policy = &response["sandbox"];
+    if policy["type"] != "readOnly"
+        || !matches!(policy.get("networkAccess"), None | Some(Value::Bool(false)))
+    {
+        return Err(failed(
+            "group_work_runner_incompatible: 未确认只读、无网络的外部执行环境",
+        ));
     }
     Ok(())
 }
@@ -41,8 +54,14 @@ async fn open_thread(
     system: &str,
     thread: Option<&str>,
     preserve: bool,
+    group: bool,
 ) -> Result<(String, bool), RpcError> {
     let mut params = json!({"cwd":cfg.workspace,"approvalPolicy":"never","sandbox":"danger-full-access","developerInstructions":system});
+    if group {
+        params["sandbox"] = json!("read-only");
+        params["selectedCapabilityRoots"] = json!([]);
+        params["useSearchMcp"] = json!(false);
+    }
     if !cfg.model.is_empty() {
         params["model"] = json!(cfg.model)
     }
@@ -50,7 +69,12 @@ async fn open_thread(
         let mut resume = params.clone();
         resume["threadId"] = json!(id);
         match server.request("thread/resume", resume).await {
-            Ok(v) if v["thread"]["id"] == id => return Ok((id.into(), false)),
+            Ok(v) if v["thread"]["id"] == id => {
+                if group {
+                    verify_group_sandbox(&v)?;
+                }
+                return Ok((id.into(), false));
+            }
             Ok(_) => return Err(failed("Codex 恢复了错误的会话")),
             Err(err) if !preserve && err.message.starts_with("Codex thread/resume rejected") => {
                 eprintln!(
@@ -60,7 +84,13 @@ async fn open_thread(
             Err(err) => return Err(err),
         }
     }
+    if group {
+        params["environments"] = json!([]);
+    }
     let started = server.request("thread/start", params).await?;
+    if group {
+        verify_group_sandbox(&started)?;
+    }
     Ok((required(&started["thread"], "id")?.into(), true))
 }
 
@@ -93,12 +123,18 @@ async fn setup(
             system,
             thread.as_deref(),
             delivery.retry || retry,
+            turn.member().is_some(),
         )
         .await?;
         is_new |= created;
         if turn.member().is_some() {
-            let result=server.pages("mcpServerStatus/list",json!({"serverName":"aliasagent","threadId":opened,"detail":"toolsAndAuthOnly"}))
-                .await.and_then(|rows|check_catalog(&rows,turn.mode()=="owner"));
+            let result = server
+                .pages(
+                    "mcpServerStatus/list",
+                    json!({"threadId":opened,"detail":"toolsAndAuthOnly"}),
+                )
+                .await
+                .and_then(|rows| check_catalog(&rows, turn.mode() == "owner"));
             if let Err(e) = result {
                 if retry {
                     return Err(e);
@@ -130,6 +166,7 @@ fn turn_params(turn: &Turn, cfg: &model::Config, thread: &str, text: &str) -> Rp
         params["effort"] = json!(cfg.effort);
     }
     if turn.member().is_some() {
+        params["environments"] = json!([]);
         params["additionalContext"] = json!({"aliasagent_group_announcement":{"kind":"application","value":delivery::announcement(turn)?}});
     }
     Ok(params)
@@ -249,6 +286,10 @@ pub(super) async fn execute(
         } else {
             format!("请用 {expected} 完成本轮提交。\n\n{input}")
         };
+        if let Some(followup) = work::owner_followup(turn) {
+            input.push_str("\n\n");
+            input.push_str(followup);
+        }
     }
     let outcome = turns(&mut server, &guard, turn, cfg, meter, &thread, input).await;
     if guard.corrections() > 4 && !turn.cancelled() {
@@ -267,8 +308,22 @@ pub(super) async fn execute(
 mod tests {
     use super::*;
     #[test]
+    fn work_external_requires_read_only_without_network() {
+        assert!(
+            verify_group_sandbox(&json!({"sandbox":{"type":"readOnly","networkAccess":false}}))
+                .is_ok()
+        );
+        for policy in [
+            Value::Null,
+            json!({"type":"dangerFullAccess"}),
+            json!({"type":"readOnly","networkAccess":true}),
+        ] {
+            assert!(verify_group_sandbox(&json!({"sandbox":policy})).is_err());
+        }
+    }
+    #[test]
     fn group_catalog_disallows_stale_owner_permissions() {
-        let mut row = json!({"name":"aliasagent","tools":{"group_react":{"name":"group_react","inputSchema":{}}}});
+        let mut row = json!({"name":"aliasagent","tools":{"group_work":{"name":"group_work","inputSchema":{}},"group_react":{"name":"group_react","inputSchema":{}}}});
         assert!(check_catalog(std::slice::from_ref(&row), false).is_ok());
         assert!(check_catalog(std::slice::from_ref(&row), true).is_err());
         row["tools"]["group_route"] = json!({"name":"group_route","inputSchema":{}});

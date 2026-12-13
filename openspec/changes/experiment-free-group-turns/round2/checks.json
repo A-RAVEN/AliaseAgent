@@ -1,0 +1,316 @@
+{
+  "syncI": {
+    "status": [
+      [
+        "completed",
+        "round_cap"
+      ],
+      [
+        "completed",
+        "round_cap"
+      ]
+    ],
+    "seconds": 2.953,
+    "tokens": 140,
+    "requests": 7,
+    "replies": [
+      [
+        "甲",
+        3
+      ],
+      [
+        "甲",
+        4
+      ]
+    ],
+    "skipped": []
+  },
+  "syncD": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ],
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 2.047,
+    "tokens": 120,
+    "requests": 6,
+    "replies": [
+      [
+        "甲",
+        7
+      ]
+    ],
+    "skipped": [
+      "甲"
+    ]
+  },
+  "realD": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ],
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 4.203,
+    "tokens": 7884,
+    "requests": 9,
+    "replies": [],
+    "skipped": []
+  },
+  "sampleD": {
+    "status": [
+      [
+        "completed",
+        "round_cap"
+      ],
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 25.796,
+    "tokens": 7769,
+    "requests": 6,
+    "replies": [
+      [
+        "甲",
+        16
+      ],
+      [
+        "乙",
+        18
+      ],
+      [
+        "丙",
+        20
+      ]
+    ],
+    "skipped": [
+      "甲",
+      "乙",
+      "丙"
+    ],
+    "overlap_seconds": 15.141,
+    "one_each": true,
+    "delivered": [
+      "A",
+      "B",
+      "C"
+    ]
+  },
+  "shopD": {
+    "status": [
+      [
+        "failed",
+        "member_failed"
+      ]
+    ],
+    "seconds": 45.204,
+    "tokens": 84765,
+    "requests": 39,
+    "replies": [
+      [
+        "丙",
+        30
+      ],
+      [
+        "甲",
+        32
+      ],
+      [
+        "甲",
+        33
+      ],
+      [
+        "丙",
+        38
+      ],
+      [
+        "甲",
+        41
+      ],
+      [
+        "丙",
+        42
+      ],
+      [
+        "甲",
+        45
+      ],
+      [
+        "乙",
+        50
+      ],
+      [
+        "乙",
+        52
+      ],
+      [
+        "甲",
+        54
+      ]
+    ],
+    "skipped": [],
+    "checks": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "writes": [
+      [
+        1797133363885705,
+        "甲",
+        "write_file",
+        "discount.json",
+        true
+      ],
+      [
+        1797133363903925,
+        "甲",
+        "write_file",
+        "shipping.json",
+        true
+      ],
+      [
+        1797133363921250,
+        "甲",
+        "write_file",
+        "points.json",
+        true
+      ],
+      [
+        1797133364202029,
+        "乙",
+        "write_file",
+        "discount.json",
+        true
+      ],
+      [
+        1797133364217065,
+        "乙",
+        "write_file",
+        "points.json",
+        true
+      ],
+      [
+        1797133364234095,
+        "乙",
+        "write_file",
+        "shipping.json",
+        true
+      ],
+      [
+        1797133365708181,
+        "甲",
+        "write_file",
+        "FIXES.md",
+        true
+      ],
+      [
+        1797133374867810,
+        "丙",
+        "edit_file",
+        "FIXES.md",
+        true
+      ],
+      [
+        1797133378447326,
+        "乙",
+        "edit_file",
+        "FIXES.md",
+        false
+      ],
+      [
+        1797133384932900,
+        "乙",
+        "edit_file",
+        "FIXES.md",
+        true
+      ],
+      [
+        1797133391135593,
+        "乙",
+        "edit_file",
+        "FIXES.md",
+        true
+      ],
+      [
+        1797133392574675,
+        "丙",
+        "edit_file",
+        "FIXES.md",
+        false
+      ],
+      [
+        1797133397758949,
+        "丙",
+        "edit_file",
+        "FIXES.md",
+        true
+      ]
+    ],
+    "routes": 0
+  },
+  "shopH": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 6.906,
+    "tokens": 4228,
+    "requests": 4,
+    "replies": [
+      [
+        "丙",
+        59
+      ]
+    ],
+    "skipped": [],
+    "checks": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "writes": [
+      [
+        1797133409776873,
+        "丙",
+        "write_file",
+        "discount.json",
+        true
+      ],
+      [
+        1797133409805399,
+        "丙",
+        "write_file",
+        "points.json",
+        true
+      ],
+      [
+        1797133409836195,
+        "丙",
+        "write_file",
+        "shipping.json",
+        true
+      ]
+    ],
+    "routes": 1
+  }
+}

@@ -1,0 +1,9 @@
+{"pid": 41172, "live": {"41172": "AliasAgent.Desktop.exe", "57952": "aliasagent-worker.exe", "64392": "aliasagent-core.exe"}, "root": ["E:\\Projects\\AliasAgent\\build\\free-turns-1213\\roots\\aliasagent-test-8ff0bcb701164877af3aaa0a46c6bce7"], "build": "8b3fbf7c59090d881fdd69b73026c59e4b2124d619fe95b9fd3ee0b0a193b02e", "files": {"orders.py": "c7b9d28ac36924266fd3911f33ff357482734f156eff2270326cae3a92af366b", "packing.py": "37411fbb3e831d013b9a85351b09cdb9eba850a291e1346b2c1f2bfefaa85f17", "README.md": "f950e883f515dd576708c0bd3b048926759cb2f6c625e694513c5843b17b2b18", "sample.json": "c4610fed075f3a4d808e113019d0fd360761a5e1e1fb919ec9bc2d48f1e7dffc", "ship.py": "dcac899afbb30cfa7c7e8f1c2962707a0a7ffc751119b4a8f051a15dc7a9018b", "stock.py": "977ba64a8dd0fb17a861cac2812582089ab5e00fd64173a125037dbb3324fd64"}, "ports": [49174, 49173]}
+["group.create", {"title": "948242a63f", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\dynamic\\948242a63f734fb994f66560edefc350", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 24}, null]
+["group.member.add", {"groupId": "ba0caf15-e000-48f2-b812-5c321dc85db4", "name": "甲", "templateName": "warehouse"}, null]
+["group.member.add", {"groupId": "ba0caf15-e000-48f2-b812-5c321dc85db4", "name": "乙", "templateName": "warehouse"}, null]
+["group.member.add", {"groupId": "ba0caf15-e000-48f2-b812-5c321dc85db4", "name": "丙", "templateName": "warehouse"}, null]
+["group.update", {"groupId": "ba0caf15-e000-48f2-b812-5c321dc85db4", "ownerMemberId": "28317bc6-304f-4e3f-ab92-eff889baf76a"}, null]
+["group.send", {"groupId": "ba0caf15-e000-48f2-b812-5c321dc85db4", "clientSendId": "b35a975d694143559d66ddc89b4dd11e", "text": "probe", "freeTrial": "P"}, 1]
+{"exit": 0, "live": {}, "ports": []}
+{"trace": "5096a0630476323750ff98f66cac7c21a375b30c6c6b5dee89cd26f02d3f34e6", "inputs": 2, "closed": true}

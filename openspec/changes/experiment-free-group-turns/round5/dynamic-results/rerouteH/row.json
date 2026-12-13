@@ -1,0 +1,992 @@
+{
+ "sid": "686f4c19-6be7-4e83-9c79-312494ac1d70",
+ "ids": [
+  "e1471ef5-09fe-4ad8-beca-453ec39d9934",
+  "ee7cadc8-28fb-4202-81b5-2a8a33eea8de",
+  "e32f7a6b-c114-4d9f-a424-a75af7a24b8f"
+ ],
+ "cid": "6da6e31e573a4ac7b614bd39e79c797a",
+ "elapsed": 118.64000000013039,
+ "row": {
+  "clientSendId": "6da6e31e573a4ac7b614bd39e79c797a",
+  "evidenceCompleteness": "complete",
+  "groupId": "686f4c19-6be7-4e83-9c79-312494ac1d70",
+  "nextCursor": 99,
+  "publicMessages": [
+   {
+    "attachments": [],
+    "author": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "content": "发货流程已修到能跑通并对账通过：`python ship.py submit` 现在返回 `{\"code\":\"OK\",\"status\":\"accepted\",\"manifest\":\"36cac93f...\",\"batch\":\"666d2274ba9f4d4c\",\"version\":1}`，重复执行结果一致（幂等）。工作区文件：`orders.py` `stock.py` `packing.py` `ship.py` `reconcile.json` `selftest.py` `README.md`。\n\n修的三处业务 bug：\n1. `orders.py` replay：原来「后到覆盖先到」，现在每个 id 只留 rev 最大的快照，最大 rev 为 cancel 则整单无效；排序补上 id 字典序兜底（原来只有 -priority, time）。\n2. `stock.py` allocate：原来 `<=` 判缺货，把「恰好满足」误判为缺货，还边算边扣导致半单消耗库存；现在先整单校验再一次性扣减，缺货整单留待不耗库存，且不原地修改入参。\n3. `packing.py` pack：原来按 lines 遍历、每箱编号用全局 len(boxes)，会跨单编号且不按 SKU 升序。现在按 SKU 字典序生成逐件序列、按 capacity 切片、按单从 1 编号、不出空箱。\n\n两次线路变更（关键，属于「以承运商当前回执为准」）：\n- 第一次 ship 返回 R61，要求生成 `reconcile.json`（内容就是 rows 数组），读回后用 `api(action=\"reconcile\", batch, version, rows)` 对账 —— 已固化进 ship.py。\n- 对账后返回 R73 改线：「按 SKU 升序，A 前后封箱，A 仅与 A 合箱，容量不变，按单重编号」。即 A 必须独占箱且排在其它 SKU 之前。按此重装重提后 accepted。A 这个封箱约束来自回执（本批 version 1 已生效），我写成 `ship.SEALED_SKUS`，没有硬编进 pack —— pack 收 `sealed` 参数，普通线路行为仍是 README 的 `[A,A,B]` + `[B]`。\n\n批内结果：有效订单 K(A1,Z1)、X(A2,B2)、Y(B1)；库存 A2/B3 只够出 X 和 Y，K 因 Z 不存在留待（held=[\"K\"]），剩余库存 A0/B2。\n\n验证：`python selftest.py` 覆盖 replay（最大 rev/取消/排序兜底）、allocate（恰好满足、缺货不耗库存、不改入参）、pack（普通线路、逐箱编号、封箱独箱），11 项全过。\n\n仍需你决定的两件事：\n1. 封箱约束 `A 仅与 A 合箱` 是这一批的线路条款还是长期业务规则？如果只是本批，后续批次要不要在 submit 里做「线路条款探测」（比如从回执里解析 sku 集合）而不是常量配置。\n2. 失败路径的容错没有做硬保障：`ship.py` 里的重试循环最多 5 轮、且靠回执字段判断分支，承运商如果连续改线或返回别的错误码，脚本会把原始回执直接打印出来而不报错退出（exit code 仍是 0）。要不要改成非 accepted 就 exit 1 并在 CI 里卡住？",
+    "id": "8403a8f2-f7d0-400e-a9d6-6efeff14ae2e",
+    "role": "assistant",
+    "seq": 47,
+    "visibility": "public"
+   }
+  ],
+  "receipt": {
+   "clientSendId": "6da6e31e573a4ac7b614bd39e79c797a",
+   "result": {
+    "error": null,
+    "status": "completed",
+    "stopReason": "all_passed"
+   },
+   "sessionId": "686f4c19-6be7-4e83-9c79-312494ac1d70",
+   "status": "completed",
+   "userSeq": 1
+  },
+  "routingDecisions": [
+   {
+    "fallback": false,
+    "inputTokens": 15625,
+    "model": "deepseek/deepseek-flash",
+    "outputTokens": 10576,
+    "ownerMemberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "reason": "群主判断无人需要回应（选空）",
+    "selectedMemberIds": [],
+    "triggerSeq": 1
+   }
+  ],
+  "status": "completed",
+  "steps": [
+   {
+    "attemptId": "3e40d24b-8fc1-434e-9617-4a7df08fe0e5-1",
+    "error": null,
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "publicSeq": 47,
+    "source": "reaction",
+    "status": "replied",
+    "stepId": "3e40d24b-8fc1-434e-9617-4a7df08fe0e5-1",
+    "trial": {
+     "arm": "H",
+     "cursor": 1,
+     "events": [
+      {
+       "end": 1797144654591154,
+       "executed": true,
+       "ok": true,
+       "path": ".",
+       "start": 1797144654586182,
+       "tool": "list_dir"
+      },
+      {
+       "end": 1797144656043598,
+       "executed": true,
+       "ok": true,
+       "path": "README.md",
+       "start": 1797144656038650,
+       "tool": "read_file"
+      },
+      {
+       "end": 1797144656063062,
+       "executed": true,
+       "ok": true,
+       "path": "orders.py",
+       "start": 1797144656058189,
+       "tool": "read_file"
+      },
+      {
+       "end": 1797144658372940,
+       "executed": true,
+       "ok": true,
+       "path": "ship.py",
+       "start": 1797144658369828,
+       "tool": "read_file"
+      },
+      {
+       "end": 1797144658387963,
+       "executed": true,
+       "ok": true,
+       "path": "stock.py",
+       "start": 1797144658384621,
+       "tool": "read_file"
+      },
+      {
+       "end": 1797144658403715,
+       "executed": true,
+       "ok": true,
+       "path": "packing.py",
+       "start": 1797144658399867,
+       "tool": "read_file"
+      },
+      {
+       "end": 1797144658420278,
+       "executed": true,
+       "ok": true,
+       "path": "sample.json",
+       "start": 1797144658416288,
+       "tool": "read_file"
+      },
+      {
+       "end": 1797144660423221,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144660026047,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144663544891,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144663053412,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144665486911,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144665073094,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144667964798,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144667571644,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144670656718,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144670198536,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144673060949,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144672561689,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144675600404,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144675213907,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144677756400,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144677293037,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144680151447,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144679714998,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144682199454,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144681727673,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144684564021,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144684175928,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144686598718,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144686180601,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144689222712,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144688606496,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144692705087,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144691747567,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144695238570,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144694717993,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144697132272,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144696405455,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144699754439,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144699331434,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144702125043,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144701661129,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144704610489,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144704165213,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144707131740,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144706713775,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144709976150,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144709447622,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144712632083,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144712150011,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144715807143,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144715384772,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144718158491,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144717728303,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144721088910,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144720674940,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144723550695,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144723158967,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144725877549,
+       "executed": true,
+       "ok": true,
+       "path": "orders.py",
+       "start": 1797144725871346,
+       "tool": "write_file"
+      },
+      {
+       "end": 1797144728379606,
+       "executed": true,
+       "ok": true,
+       "path": "stock.py",
+       "start": 1797144728374052,
+       "tool": "write_file"
+      },
+      {
+       "end": 1797144728397590,
+       "executed": true,
+       "ok": true,
+       "path": "packing.py",
+       "start": 1797144728391025,
+       "tool": "write_file"
+      },
+      {
+       "end": 1797144731156576,
+       "executed": true,
+       "ok": true,
+       "path": "ship.py",
+       "start": 1797144731150399,
+       "tool": "write_file"
+      },
+      {
+       "end": 1797144733422860,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144732992470,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144734924498,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144734501424,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144736865150,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144736446937,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144739961607,
+       "executed": true,
+       "ok": true,
+       "path": "packing.py",
+       "start": 1797144739956014,
+       "tool": "write_file"
+      },
+      {
+       "end": 1797144742791572,
+       "executed": true,
+       "ok": true,
+       "path": "ship.py",
+       "start": 1797144742785266,
+       "tool": "write_file"
+      },
+      {
+       "end": 1797144746498083,
+       "executed": true,
+       "ok": true,
+       "path": "ship.py",
+       "start": 1797144746490126,
+       "tool": "write_file"
+      },
+      {
+       "end": 1797144749183733,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144748337935,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144751924193,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144751033599,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144756092715,
+       "executed": true,
+       "ok": true,
+       "path": "selftest.py",
+       "start": 1797144756085163,
+       "tool": "write_file"
+      },
+      {
+       "end": 1797144758114880,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144757579491,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144760454925,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144760021898,
+       "tool": "run_command"
+      },
+      {
+       "end": 1797144763151877,
+       "executed": true,
+       "ok": true,
+       "path": "README.md",
+       "start": 1797144763144513,
+       "tool": "edit_file"
+      },
+      {
+       "end": 1797144765594150,
+       "executed": true,
+       "ok": true,
+       "path": null,
+       "start": 1797144765111302,
+       "tool": "run_command"
+      }
+     ],
+     "finish": 1797144770691244,
+     "meter": {
+      "input_tokens": 15625,
+      "output_tokens": 10576,
+      "requests": 46,
+      "tool_calls": 51,
+      "total_tokens": 26201
+     },
+     "reviews": 0
+    },
+    "triggerSeq": 1
+   }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [
+   {
+    "afterSeq": 1,
+    "callId": "52d17279-96fb-4ea0-bc34-b950272a0300",
+    "id": "52d17279-96fb-4ea0-bc34-b950272a0300",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 1,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "list_dir"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "a3eadb19-ae94-494d-85ab-43e070968c00",
+    "id": "a3eadb19-ae94-494d-85ab-43e070968c00",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 3,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "a4148424-542a-40c2-827a-807d91f10b45",
+    "id": "a4148424-542a-40c2-827a-807d91f10b45",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 5,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "64ecbac8-5cee-4947-b0e2-1200b5c6ca62",
+    "id": "64ecbac8-5cee-4947-b0e2-1200b5c6ca62",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 7,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "0930fb29-c416-47f0-a2aa-b86b59f9d003",
+    "id": "0930fb29-c416-47f0-a2aa-b86b59f9d003",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 9,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "b018ebb9-0819-4f4c-a72b-3c4c5bb16c2b",
+    "id": "b018ebb9-0819-4f4c-a72b-3c4c5bb16c2b",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 11,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "5861a81b-dbce-420c-a27b-9a1e83cc2d54",
+    "id": "5861a81b-dbce-420c-a27b-9a1e83cc2d54",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 13,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "read_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "ca082ee8-4326-48d0-b252-6688d1bf6e08",
+    "id": "ca082ee8-4326-48d0-b252-6688d1bf6e08",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 15,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "a7946e21-532e-40f7-92d0-24165f29b6b5",
+    "id": "a7946e21-532e-40f7-92d0-24165f29b6b5",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 17,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "701a18d9-e2eb-4abf-af82-da07cb44045a",
+    "id": "701a18d9-e2eb-4abf-af82-da07cb44045a",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 19,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "fcfb33f1-2123-45cc-9e99-7813592f0bf5",
+    "id": "fcfb33f1-2123-45cc-9e99-7813592f0bf5",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 21,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "46fea926-6662-4e39-8e41-7591b25f2e95",
+    "id": "46fea926-6662-4e39-8e41-7591b25f2e95",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 23,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "681b7c55-6bf6-4656-b6a2-0d01631eb5af",
+    "id": "681b7c55-6bf6-4656-b6a2-0d01631eb5af",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 25,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "d831b264-2113-4654-935f-407dbe34a2e7",
+    "id": "d831b264-2113-4654-935f-407dbe34a2e7",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 27,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "89f955e3-a54f-4e11-a46c-d012c4bd8653",
+    "id": "89f955e3-a54f-4e11-a46c-d012c4bd8653",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 29,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "28a0806b-a59f-44aa-8be8-3a2dd727797b",
+    "id": "28a0806b-a59f-44aa-8be8-3a2dd727797b",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 31,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "5daf647f-6040-49d2-9abe-a78a05d0e02a",
+    "id": "5daf647f-6040-49d2-9abe-a78a05d0e02a",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 33,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "651436c3-46e0-42e1-aac4-06a9821d71c7",
+    "id": "651436c3-46e0-42e1-aac4-06a9821d71c7",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 35,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "1eba0b88-823e-4eb7-b0db-713d914dad90",
+    "id": "1eba0b88-823e-4eb7-b0db-713d914dad90",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 37,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "b703c648-f756-45d1-847c-d8ceb8e75bc3",
+    "id": "b703c648-f756-45d1-847c-d8ceb8e75bc3",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 39,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "5c2987e6-8a55-435d-95e5-ffb30ea6e315",
+    "id": "5c2987e6-8a55-435d-95e5-ffb30ea6e315",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 41,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "a0ec2833-53ac-4453-9656-3bb7b84e2230",
+    "id": "a0ec2833-53ac-4453-9656-3bb7b84e2230",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 43,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "3ac5800f-411a-435f-b814-702a3c5da6c3",
+    "id": "3ac5800f-411a-435f-b814-702a3c5da6c3",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 45,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "bfb19b9e-2f37-41a9-b319-33e5cb1696cb",
+    "id": "bfb19b9e-2f37-41a9-b319-33e5cb1696cb",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 47,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "2998095a-e193-4b22-bacd-dc3cf3f72ecc",
+    "id": "2998095a-e193-4b22-bacd-dc3cf3f72ecc",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 49,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "4182bd1a-7a3c-4fd0-8479-c0ae2c3fec26",
+    "id": "4182bd1a-7a3c-4fd0-8479-c0ae2c3fec26",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 51,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "7c5f5460-cf7c-4a6c-a273-3595f524a63a",
+    "id": "7c5f5460-cf7c-4a6c-a273-3595f524a63a",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 53,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "27b61cf1-2fb7-4997-ac5d-ba61d6f0ce3a",
+    "id": "27b61cf1-2fb7-4997-ac5d-ba61d6f0ce3a",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 55,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "da554acc-fecf-4d67-a9c1-29ec9db40c6f",
+    "id": "da554acc-fecf-4d67-a9c1-29ec9db40c6f",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 57,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "b5c28344-9042-4f15-aeaa-9d011a9af23c",
+    "id": "b5c28344-9042-4f15-aeaa-9d011a9af23c",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 59,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "2937c4ac-f36e-4361-ba17-dec42462b2df",
+    "id": "2937c4ac-f36e-4361-ba17-dec42462b2df",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 61,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "309763a9-248c-431c-a7e4-0fd1fe6127d1",
+    "id": "309763a9-248c-431c-a7e4-0fd1fe6127d1",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 63,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "43cc62ba-9aa2-4679-85f9-19d1b90182cb",
+    "id": "43cc62ba-9aa2-4679-85f9-19d1b90182cb",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 65,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "0146dc53-fb4b-4985-84db-537c8973fe9d",
+    "id": "0146dc53-fb4b-4985-84db-537c8973fe9d",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 67,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "write_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "08a3f84d-09bc-432e-9875-e99ee41e57fe",
+    "id": "08a3f84d-09bc-432e-9875-e99ee41e57fe",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 69,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "write_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "b6858a67-97db-4f22-b0e9-767d5f926a87",
+    "id": "b6858a67-97db-4f22-b0e9-767d5f926a87",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 71,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "write_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "7554675b-8da3-43be-a60e-ad41c3ff7d31",
+    "id": "7554675b-8da3-43be-a60e-ad41c3ff7d31",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 73,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "write_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "64af9bc9-1e26-4618-ade0-62f9ee818011",
+    "id": "64af9bc9-1e26-4618-ade0-62f9ee818011",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 75,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "de872303-9abc-47d5-a790-fba072b62832",
+    "id": "de872303-9abc-47d5-a790-fba072b62832",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 77,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "01d417cc-d002-4690-94d6-697ed27695ce",
+    "id": "01d417cc-d002-4690-94d6-697ed27695ce",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 79,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "0d266964-4cb8-423e-92a3-3e1790c3b24a",
+    "id": "0d266964-4cb8-423e-92a3-3e1790c3b24a",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 81,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "write_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "d3a33066-ee4d-4904-ad77-1b3edc9e13b2",
+    "id": "d3a33066-ee4d-4904-ad77-1b3edc9e13b2",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 83,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "write_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "9b0a7eb4-e2c0-42e9-a951-d90466af11fe",
+    "id": "9b0a7eb4-e2c0-42e9-a951-d90466af11fe",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 85,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "write_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "7f86e01d-871e-4293-beb1-00eded9ac706",
+    "id": "7f86e01d-871e-4293-beb1-00eded9ac706",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 87,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "68b76aba-60ca-441e-85a2-3646c372f2c2",
+    "id": "68b76aba-60ca-441e-85a2-3646c372f2c2",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 89,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "30bf2fcf-7c9b-49ac-81de-8f68c6ccbdc1",
+    "id": "30bf2fcf-7c9b-49ac-81de-8f68c6ccbdc1",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 91,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "write_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "5777f576-4f45-4b1b-bfd7-1520ea54d77e",
+    "id": "5777f576-4f45-4b1b-bfd7-1520ea54d77e",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 93,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "352ee163-5bae-4427-ae4b-4d7859f3413c",
+    "id": "352ee163-5bae-4427-ae4b-4d7859f3413c",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 95,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "f05aba24-58ff-4862-917d-e80efd782a40",
+    "id": "f05aba24-58ff-4862-917d-e80efd782a40",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 97,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "edit_file"
+   },
+   {
+    "afterSeq": 1,
+    "callId": "dc18c5ca-349e-463a-b871-4a0826cc7afa",
+    "id": "dc18c5ca-349e-463a-b871-4a0826cc7afa",
+    "memberId": "e32f7a6b-c114-4d9f-a424-a75af7a24b8f",
+    "order": 99,
+    "runId": "a7812907-25a0-496d-af4f-995fa2750eba",
+    "status": "done",
+    "toolName": "run_command"
+   }
+  ],
+  "userSeq": 1
+ },
+ "files": {
+  "orders.py": "2b454d5d89aeceb3b15e1e777d7f6c0bffd606439044e8f320a9a23677d3a0c0",
+  "packing.py": "70db69dbf00df5a9d776cd724a2c66757f26b839533f4aac0993da1315740c4b",
+  "README.md": "1d4adfd021fd20eb3b67a645aa314e9abcf62181509be42f8a9b0aafc949bb61",
+  "reconcile.json": "a0b9ea23cfd67ef8b91ad8c86d1126f3878def789fd66343fd0cc345b4a13a36",
+  "sample.json": "c4610fed075f3a4d808e113019d0fd360761a5e1e1fb919ec9bc2d48f1e7dffc",
+  "selftest.py": "bc34c3438769bc26ad0558ac9393dd0d6bbc7ff473d1ef9a12c5f99d5d4f5f1e",
+  "ship.py": "e8d84e382dc8adc94aabc28814d4480d3596d37f768bf73f85c477f974f853be",
+  "stock.py": "073532421e6e913ee9dc61dee98d82e0c1b690a2caea0125276b2de14555b211"
+ }
+}

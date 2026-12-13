@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -73,6 +73,7 @@ struct Request {
     speaker_pending: bool,
     mentions: VecDeque<String>,
     planned: HashSet<String>,
+    reminded: BTreeMap<String, String>,
     routing: Routing,
 }
 
@@ -99,6 +100,7 @@ impl Request {
             speaker_pending: admission.speaker_id.is_some(),
             mentions: admission.mentioned_ids.iter().cloned().collect(),
             planned: HashSet::new(),
+            reminded: BTreeMap::new(),
             routing: Routing::Unplanned,
             admission,
             members,
@@ -432,7 +434,12 @@ impl Group {
         }
     }
 
+    #[cfg(test)]
     fn next(&mut self) -> Value {
+        self.next_with_work(&HashMap::new())
+    }
+
+    fn next_with_work(&mut self, pending: &HashMap<String, BTreeMap<String, String>>) -> Value {
         let mut dispatch = Vec::new();
         let mut busy: HashSet<_> = self.active.keys().cloned().collect();
         let count = self.requests.len();
@@ -445,6 +452,11 @@ impl Group {
                 .active
                 .values()
                 .any(|lease| &lease.request == request_id);
+            let remaining = pending.get(request_id).filter(|jobs| !jobs.is_empty());
+            if remaining.is_none() {
+                request.reminded.clear();
+            }
+            let reminder = remaining.filter(|jobs| **jobs != request.reminded);
             if earlier_busy && !request.admission.parallel {
                 self.requests.push_back(request);
                 continue;
@@ -458,7 +470,27 @@ impl Group {
             {
                 // Once a directed wave settles, later public replies can trigger another
                 // wave while unrelated members finish their existing leases.
-                request.new_wave();
+                if !request.new_wave()
+                    && reminder.is_some()
+                    && !had_active
+                    && request.admission.reactions_enabled
+                    && request.admission.owner_id.is_some()
+                    && request.trigger.is_some()
+                    && matches!(request.routing, Routing::Ready(Some(_)))
+                    && !request.serial_failed
+                    && !request.waiting(&busy, owner_barrier)
+                {
+                    if request.rounds >= request.admission.max_rounds {
+                        // Even a serial reminder starts a new, chargeable wave.
+                        request.capped = true;
+                    } else {
+                        // Reuse the original trigger without a synthetic message.
+                        request.wave += 1;
+                        request.author = None;
+                        request.planned.clear();
+                        request.routing = Routing::Unplanned;
+                    }
+                }
             }
             let dispatched_before = dispatch.len();
             while let Some(candidate) = request.candidate(&busy, owner_barrier) {
@@ -472,7 +504,26 @@ impl Group {
                 request.mentions.retain(|id| id != &candidate.member);
                 request.charge(&candidate);
                 request.started += 1;
-                let lease = self.lease(&request, candidate);
+                let mut lease = self.lease(&request, candidate);
+                if let Some(jobs) = reminder
+                    && lease.candidate.mode == "owner"
+                {
+                    for (state, key) in [
+                        ("open", "unclaimedWorkIds"),
+                        ("submitted", "reviewWorkIds"),
+                        ("failed", "failedWorkIds"),
+                    ] {
+                        let ids: Vec<_> = jobs
+                            .iter()
+                            .filter(|(_, s)| *s == state)
+                            .map(|(id, _)| id)
+                            .collect();
+                        if !ids.is_empty() {
+                            lease.value[key] = json!(ids);
+                        }
+                    }
+                    request.reminded.clone_from(jobs);
+                }
                 busy.insert(lease.candidate.member.clone());
                 dispatch.push(lease.value.clone());
                 eprintln!("[rust-core] host_group_orchestration=v1 group_dispatch");
@@ -494,7 +545,7 @@ impl Group {
                 if request.ordinal == self.ordinal {
                     self.last = status;
                 }
-                self.settled.push(json!({"requestId": request.admission.request_id,"status":status.0,"reason":status.1}));
+                self.settled.push(json!({"requestId": request.admission.request_id,"status":status.0,"reason":status.1,"latest":request.ordinal == self.ordinal}));
                 let related: Vec<String> = self
                     .waiters
                     .iter()
@@ -623,7 +674,12 @@ impl Group {
                 return Err("invalid_public_seq");
             }
         }
-        lease.publication = Publication::Resolved(seq);
+        // A public intent does not finish the lease or schedule another wave.
+        lease.publication = if params["declaration"] == true && lease.candidate.mode == "reaction" {
+            Publication::None
+        } else {
+            Publication::Resolved(seq)
+        };
         Ok(json!({}))
     }
 
@@ -822,7 +878,15 @@ impl Group {
     fn handle(&mut self, method: &str, params: Value) -> Result<Value, &'static str> {
         match method {
             "admit" => self.admit(params),
-            "next" => Ok(self.next()),
+            "next" => {
+                let pending = match params.get("pendingWork") {
+                    Some(value) => {
+                        serde_json::from_value(value.clone()).map_err(|_| "invalid_pending_work")?
+                    }
+                    None => HashMap::new(),
+                };
+                Ok(self.next_with_work(&pending))
+            }
             "preparePublication" => self.prepare(params),
             "ackPublication" => self.ack(params),
             "complete" => self.complete(params),

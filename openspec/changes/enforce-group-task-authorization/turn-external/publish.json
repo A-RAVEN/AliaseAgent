@@ -1,0 +1,65 @@
+{
+  "clientSendId": "c1dd20f1c4ce47d9b9d9804d0019a53c",
+  "evidenceCompleteness": "complete",
+  "groupId": "e3e476d7-e365-475d-972b-4672c83b081f",
+  "nextCursor": null,
+  "publicMessages": [
+    {
+      "attachments": [],
+      "author": "4825927a-9931-49aa-bf07-737b161f83eb",
+      "content": "【工作 W2435369e-9dab-4d9b-a82e-555bf055b969 · publish → open】外部成员受控工作",
+      "id": "6a4d139b-4b94-4079-b5de-ed858dee0c38",
+      "role": "assistant",
+      "seq": 2,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "4825927a-9931-49aa-bf07-737b161f83eb",
+      "content": "本轮只发布",
+      "id": "892ef4e9-d702-49d9-8744-cb0b722de2ad",
+      "role": "assistant",
+      "seq": 3,
+      "visibility": "public"
+    }
+  ],
+  "receipt": {
+    "clientSendId": "c1dd20f1c4ce47d9b9d9804d0019a53c",
+    "result": {
+      "error": null,
+      "status": "completed",
+      "stopReason": "all_passed"
+    },
+    "sessionId": "e3e476d7-e365-475d-972b-4672c83b081f",
+    "status": "completed",
+    "userSeq": 1
+  },
+  "routingDecisions": [
+    {
+      "fallback": false,
+      "inputTokens": 0,
+      "model": "gpt-6.2-sol",
+      "outputTokens": 0,
+      "ownerMemberId": "4825927a-9931-49aa-bf07-737b161f83eb",
+      "reason": "群主判断无人需要回应（选空）",
+      "selectedMemberIds": [],
+      "triggerSeq": 1
+    }
+  ],
+  "status": "completed",
+  "steps": [
+    {
+      "attemptId": "4c2f9488-20d6-452b-99f1-8f2ce88f0ced-1",
+      "error": null,
+      "memberId": "4825927a-9931-49aa-bf07-737b161f83eb",
+      "publicSeq": 3,
+      "source": "reaction",
+      "status": "replied",
+      "stepId": "4c2f9488-20d6-452b-99f1-8f2ce88f0ced-1",
+      "triggerSeq": 1
+    }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [],
+  "userSeq": 1
+}

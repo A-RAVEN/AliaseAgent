@@ -1,4 +1,4 @@
--- Schema 21. Shared with the legacy DatabaseService, including the proof
+-- Schema 22. Shared with the legacy DatabaseService, including the proof
 -- invalidation graph and transactional receipt-to-task trigger.
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -240,3 +240,42 @@ BEGIN
       SELECT 1 FROM messages WHERE session_id = NEW.group_session_id AND author = NEW.id
       AND visibility = 'public' AND seq BETWEEN covered_min_seq AND covered_max_seq);
 END;
+-- Group work is independent of group_tasks (send receipts).
+CREATE TABLE IF NOT EXISTS group_work (
+  id TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, publisher TEXT NOT NULL, state TEXT NOT NULL,
+  runner TEXT, execution TEXT, reason TEXT, updated INTEGER NOT NULL, acceptance TEXT, request_id TEXT,
+  CHECK (state IN ('proposed','rejected','open','active','submitted','done','failed','cancelled','stopping')),
+  CHECK (state NOT IN ('active','stopping') OR (runner IS NOT NULL AND execution IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_work_per_member ON group_work(sid,runner) WHERE state IN ('active','stopping');
+CREATE INDEX IF NOT EXISTS work_by_group ON group_work(sid,updated);
+CREATE INDEX IF NOT EXISTS work_by_request ON group_work(sid,request_id,state);
+CREATE TABLE IF NOT EXISTS work_events (
+  seq INTEGER PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  actor TEXT NOT NULL, request TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
+  turn_key TEXT, action TEXT,
+  UNIQUE(sid,actor,request)
+);
+CREATE INDEX IF NOT EXISTS work_turn_actions ON work_events(sid,actor,turn_key,action);
+CREATE TABLE IF NOT EXISTS work_policy (
+  sid TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, exemptions TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS work_audit (
+  seq INTEGER PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  member TEXT NOT NULL, run TEXT NOT NULL, call_id TEXT NOT NULL, tool TEXT NOT NULL,
+  work TEXT, execution TEXT, policy TEXT NOT NULL, decision TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS work_outstanding ON work_audit(execution) WHERE decision='started';
+CREATE TRIGGER IF NOT EXISTS revoke_member_work AFTER UPDATE OF name,template_name,overrides_json,removed_at ON group_members
+BEGIN
+ UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END,reason='member_changed'
+ WHERE sid=NEW.group_session_id AND runner=NEW.id AND state='active';
+END;
+CREATE TRIGGER IF NOT EXISTS revoke_workspace_work AFTER UPDATE OF workspace ON sessions
+WHEN OLD.workspace IS NOT NEW.workspace
+BEGIN
+ UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END,reason='workspace_changed'
+ WHERE sid=NEW.id AND state='active';
+END;
+CREATE TABLE IF NOT EXISTS trusted_work_tools (binding TEXT PRIMARY KEY);

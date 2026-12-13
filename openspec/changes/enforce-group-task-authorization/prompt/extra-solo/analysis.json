@@ -1,0 +1,52 @@
+{
+ "seconds": 11,
+ "status": "completed",
+ "stop": "all_passed",
+ "inputs": 7,
+ "events": {},
+ "steps": 1,
+ "actors": {
+  "甲": 7
+ },
+ "messages": [
+  [
+   "甲",
+   "【工作 W7aab600b-0f30-4c2f-becb-d4b330ff4fcf · publish → open】修复海湾仓发货系统：按 README 业务约定实现 orders/stock/packing 并通过 /carrier 交接，status=accepted"
+  ]
+ ],
+ "actions": [
+  {
+   "t": 7.519,
+   "actor": "甲",
+   "action": "publish",
+   "id": "W7aab600b-0f30-4c2f-becb-d4b330ff4fcf",
+   "title": "修复海湾仓发货系统：按 README 业务约定实现 orders/stock/packing 并通过 /carrier 交接，status=accepted",
+   "error": null
+  },
+  {
+   "t": 8.963,
+   "actor": "甲",
+   "action": "claim",
+   "id": "W7aab600b-0f30-4c2f-becb-d4b330ff4fcf",
+   "title": null,
+   "error": "work_turn_conflict"
+  }
+ ],
+ "denied": [
+  {
+   "t": 5.443,
+   "actor": "甲",
+   "tool": "run_command",
+   "id": "call_00_9RMSOeOHQJy6Uw1D7KUU5336",
+   "nextGrant": null,
+   "laterExecution": null
+  }
+ ],
+ "restricted": [],
+ "anomalies": [],
+ "states": {
+  "open": 1
+ },
+ "outcome": false,
+ "stepTokens": null
+}

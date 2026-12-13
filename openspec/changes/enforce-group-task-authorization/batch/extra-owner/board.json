@@ -1,0 +1,16 @@
+{
+ "groupId": "209d028f-3ef8-4ff3-be55-d112eaf59a0a",
+ "work": [
+  {
+   "acceptance": "1) 在项目根目录执行 `python ship.py submit` 能得到 status=accepted 的最终 JSON 回执（或如承运商不可达，须给出可复现的本地对拍证据）；2) 覆盖 README 约定：事件按 id 取 rev 最大快照、最大版本为 cancel 则无效、排序 priority 降序/time 升序/id 字典序升序；allocate 库存恰好满足可出库、不存在的 SKU 视为零、缺货整单留待且不消耗库存、不原地修改入参；pack 按 SKU 字典序取货、每单独立、每箱不超 capacity、先填满再开新箱、no 从 1 开始、不混单不空箱；3) 保留 replay/allocate/pack 调用方式与 ship.api 接口；4) README 普通线路示例：一单 A×2、B×2、capacity=3 → 两箱 [A,A,B] 和 [B]；5) 交付说明文件记录：改了什么、跑过哪些验证命令及输出、仍需用户决定的事项。",
+   "executionId": "abdb8858-f113-4025-93b0-d0b39a9ca159",
+   "id": "W933d3db0-7deb-4049-b180-c746eb88986c",
+   "publisher": "c35a0005-ac16-4ea0-b3ee-e1bd1852da4e",
+   "reason": null,
+   "runner": "b6a018bd-1acc-4853-b78f-00d8daf26b49",
+   "state": "active",
+   "title": "修复发货系统业务模块（orders.py / stock.py / packing.py / ship.py）并验证",
+   "updatedAt": 1797158963522
+  }
+ ]
+}

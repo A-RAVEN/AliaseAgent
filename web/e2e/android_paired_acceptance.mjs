@@ -79,7 +79,8 @@ if (releaseArg === '--checkpoint') {
 }
 assert(releaseArg && workerArg && new Set(modes).size === modes.length &&
   modes.every(mode => ['--preflight', '--stage2', '--stage3', '--stage4', '--stage5', '--android-diagnostics', '--network-ready'].includes(mode)
-    || mode === '--with-single' || mode === '--adb-readback' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)),
+    || mode === '--with-single' || mode === '--adb-readback' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)
+    || /^--group-receipts=[a-z0-9-]+$/.test(mode)),
   'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <fixture-worker> [--stage2 | --stage3 | --stage4 | --stage5] [--preflight] [--android-diagnostics] [--network-ready]');
 const requireNetwork = modes.includes('--network-ready');
 const stage5 = modes.includes('--stage5');
@@ -92,6 +93,11 @@ const stage3 = modes.includes('--stage3');
 assert(modes.filter(mode => mode.startsWith('--stage')).length <= 1, 'Select one acceptance stage');
 const stage2 = modes.includes('--stage2') || stage3 || stage4 || stage5;
 const diagnosticsOnly = modes.includes('--android-diagnostics');
+// Restore an isolated copy of CLI results, with the original paired QA device.
+// Only CLI navigation is allowed in this mode. Never send new model requests.
+const receipts = modes.find(mode => mode.startsWith('--group-receipts='))?.split('=')[1];
+if (receipts) assert(stage2 && requireNetwork && modes.every(mode =>
+  ['--preflight', '--stage2', '--network-ready', '--group-receipts=' + receipts].includes(mode)));
 const adbReadback = modes.includes('--adb-readback');
 assert(!adbReadback || (stage2 && requireNetwork && !diagnosticsOnly && !resumeFold && !combineSingle));
 assert(!diagnosticsOnly || stage2, 'Android diagnostics require --stage2');
@@ -100,7 +106,9 @@ const avdRoot = path.join(repo, 'build', 'mobile-transport-avd-546fa393');
 const emulator = path.join(repo, 'build', 'rust-android-emulator-37.3.10', 'emulator', 'emulator.exe');
 const adb = path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', 'adb.exe');
 const ps = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-const root = path.join(process.env.TEMP, 'aliasagent-advanced-preview-n6Bk4l', 'data');
+const root = receipts
+  ? path.join(process.env.TEMP, 'aliasagent-' + receipts, 'aliasagent-test-work')
+  : path.join(process.env.TEMP, 'aliasagent-advanced-preview-n6Bk4l', 'data');
 const tlsDir = path.join(process.env.TEMP, 'aliasagent-mobile-test-tls-a9aefdc3f4cb4bc1b0e3e536c0173d1d');
 const domain = 'aliasagent-fixture.cpolar.cn';
 const avd = 'rustmobile';
@@ -115,8 +123,9 @@ const config = path.join(root, 'config.json');
 const portMarker = path.join(root, 'mobile-fixture-port');
 const samePath = (left, right) => path.normalize(left).toLowerCase() === path.normalize(right).toLowerCase();
 const release = fs.realpathSync(releaseArg);
+const programRoot = receipts ? path.join(repo, 'build', receipts + '-paired-program') : release;
 const ownedEnv = {
-  ALIASAGENT_PROGRAM_ROOT: release,
+  ALIASAGENT_PROGRAM_ROOT: programRoot,
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/key|token|secret|credential|password|codex_home|^git_config_|^aliasagent_/i.test(key))),
   ALIASAGENT_PROFILE: 'test', ALIASAGENT_DATA_ROOT: root, ALIASAGENT_LAUNCH_ID: launchId,
@@ -143,9 +152,15 @@ assert(worker.startsWith(path.join(repo, 'build') + path.sep) && worker.endsWith
 assert.equal(manifest.nativeRust, true);
 releaseFile('worker', 'core/aliasagent-worker.exe');
 const cli = releaseFile('cli', 'aliasagent.exe');
-const webRoot = path.join(release, 'web', 'dist');
+const webRoot = path.join(programRoot, 'web', 'dist');
+if (receipts) {
+  assert.equal(fs.readFileSync(path.join(root, '.aliasagent-test-rust-root'), 'utf8').trim(),
+    'aliasagent-shell-rust-test-root-v1');
+  assert(samePath(fs.realpathSync(webRoot), webRoot));
+  assert(fs.existsSync(path.join(webRoot, 'index.html')));
+}
 {
-  const index = path.join(webRoot, 'index.html');
+  const index = path.join(release, 'web', 'dist', 'index.html');
   assert(samePath(fs.realpathSync(index), index) && manifest.files.some(item =>
     item.path === 'web/dist/index.html' && item.sha256.toLowerCase() === sha(index)),
     'Android fixture requires the candidate packaged Web root');
@@ -856,7 +871,31 @@ try {
   };
   if (stage2) {
     saveTransport();
-    if (adbReadback) {
+    if (receipts) {
+      checkpoint = 'paired-group-receipts';
+      const rpc = gatewayAcceptance(cli, release).call;
+      const core = {url: 'http://127.0.0.1:' + corePort, configPath: config, configDir: root};
+      const rows = JSON.parse(fs.readFileSync(path.join(root, '..', 'receipts.json'), 'utf8'));
+      assert(Array.isArray(rows) && rows.length);
+      for (const {label, groupId, clientSendId, userSeq, status, stopReason} of rows) {
+        assert(/^[a-z0-9-]+$/.test(label));
+        checkpoint = 'paired-group-' + label;
+        const task = await rpc(core, 'group.task.get', {groupId, clientSendId});
+        assert.deepEqual([task.groupId, task.clientSendId, task.userSeq, task.status, task.stopReason],
+          [groupId, clientSendId, userSeq, status, stopReason]);
+        const show = {target:'group', id:groupId};
+        const result = await rpc(core, 'workspace.show', show);
+        assert.equal(result.requested, true);
+        await delay(2000);
+        const file = path.join(output, 'android-' + label + '.png');
+        assert.equal(await captureForeground(() => file), 'captured');
+        fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+          label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
+          emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot, indexSha256:sha(path.join(webRoot,'index.html')),
+          groupId, clientSendId, userSeq, status, stopReason, show, result, imageSha256:sha(file),
+        }) + '\n');
+      }
+    } else if (adbReadback) {
       checkpoint = 'paired-history-readback';
       const { readback } = await import('./android_history_readback.mjs');
       await readback({ cli, config, corePort, root, output, ownedEnv, adbCommand, captureForeground,

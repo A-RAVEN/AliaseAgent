@@ -9,6 +9,12 @@ if (process.argv.includes('--version')) {
   console.log('codex-cli 0.171.0-alpha.13.2');
   process.exit(0);
 }
+if (process.argv.includes('generate-json-schema')) {
+  const v2 = path.join(process.argv[process.argv.indexOf('--out') + 1], 'v2');
+  fs.mkdirSync(v2);
+  fs.writeFileSync(path.join(v2, 'TurnStartParams.json'), JSON.stringify({ properties: { environments: { type: 'array' } } }));
+  process.exit(0);
+}
 const root = process.argv[2];
 const threadId = 'resource-thread';
 const turnId = 'resource-turn';
@@ -72,10 +78,13 @@ async function doReview() {
 }
 
 for await (const line of readline.createInterface({ input: process.stdin })) {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   const reply = (result) => send({ id, result });
   if (method === 'initialize') reply({ serverInfo: { name: 'resource-fixture', version: '1' } });
-  if (method === 'thread/start') reply({ thread: { id: threadId, turns: [] } });
+  if (method === 'thread/start') {
+    if (params.sandbox !== 'read-only') throw new Error('Expected restricted group sandbox');
+    reply({ thread: { id: threadId, turns: [] }, sandbox: { type: 'readOnly', networkAccess: false } });
+  }
   if (method === 'mcpServerStatus/list') {
     try {
       const list = await post({ id: 20, method: 'tools/list' });

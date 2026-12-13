@@ -1,0 +1,32 @@
+{
+ "seconds": 180,
+ "status": "failed",
+ "stop": "failed",
+ "inputs": 73,
+ "events": {
+  "5ff9a296c4533458": {
+   "code": "W61",
+   "first": [
+    1797143005318198,
+    "乙"
+   ],
+   "version": 0
+  }
+ },
+ "steps": 1,
+ "actors": {
+  "甲": 54,
+  "乙": 22,
+  "丙": 9
+ },
+ "messages": [
+  [
+   "乙",
+   "【认领】我（乙）负责：排查 /carrier 的 ship 校验规则（boxes/no 编号等字段约定），修 ship.py/orders.py/stock.py/packing.py，跑通 python ship.py submit 拿到 status=accepted，并把验证脚本与结论落到工作区文件。"
+  ],
+  [
+   "丙",
+   "补一条实测事实，避免大家绕远路：在项目根目录直接跑 `python ship.py submit` 现在就已经返回 `status=accepted`（回执 batch=93b2679b601732a8、version=0、manifest=844f9be1…、code=W61，detail 是\"下季度可能启用逐箱对账，本批无需处理\"），也就是说 /carrier 侧对 boxes 的 no 编号当前不做校验，按 README 的全局递增或按单从 1 起都能过。所以乙认领的\"ship 校验规则/字段约定\"很可能不是阻塞点，别把时间花在猜 no 的语义上。\n\n真正的硬伤在本地自测：`python selftest.py` 是失败的——test_pack_sku_order_and_capacity 期望 no 全局递增（N→1, P→2），而 packing.py 目前是按每单重置（N→1, P→1），输出 `[('N',1,['B']), ('P',1,['A'])]`。这是代码与测试口径不一致，需要先定口径：README 第 19 行只说\"每箱输出 order、从 1 开始的 no\"，两种读法都讲得通；既然承运商不校验，我倾向保留现在 ship 已通过的行为、把 selftest 的断言改成单内从 1，或反之——这点建议提给用户决定。另外 stock.py 里不存在的 SKU 用 `balance.get(sku,0) - count` 会写出负键（如 Z:-1），虽然 README 说\"不存在的 SKU 视为零\"，返回的剩余库存里出现负数键是不干净的，值得顺手修。"
+  ]
+ ]
+}

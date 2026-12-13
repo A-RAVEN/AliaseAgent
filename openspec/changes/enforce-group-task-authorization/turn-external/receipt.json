@@ -1,0 +1,35 @@
+{
+  "clientSendId": "e60dbce205114f8391374628e2e5d8e5",
+  "evidenceCompleteness": "complete",
+  "groupId": "e3e476d7-e365-475d-972b-4672c83b081f",
+  "nextCursor": null,
+  "publicMessages": [],
+  "receipt": {
+    "clientSendId": "e60dbce205114f8391374628e2e5d8e5",
+    "result": {
+      "error": "Codex App Server 退出，退出码 1",
+      "status": "completed",
+      "stopReason": "no_members"
+    },
+    "sessionId": "e3e476d7-e365-475d-972b-4672c83b081f",
+    "status": "completed",
+    "userSeq": 4
+  },
+  "routingDecisions": [],
+  "status": "failed",
+  "steps": [
+    {
+      "attemptId": "49110945-7b75-4eb9-ab1e-9851f3fbab09-1",
+      "error": "Codex App Server 退出，退出码 1",
+      "memberId": "4825927a-9931-49aa-bf07-737b161f83eb",
+      "publicSeq": null,
+      "source": "reaction",
+      "status": "failed",
+      "stepId": "49110945-7b75-4eb9-ab1e-9851f3fbab09-1",
+      "triggerSeq": 4
+    }
+  ],
+  "stopReason": "member_failed",
+  "toolSummaries": [],
+  "userSeq": 4
+}

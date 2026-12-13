@@ -1,0 +1,17 @@
+{
+ "matrix": [
+  [
+   "sampleExplicitT",
+   "clock",
+   "甲运行 python sample.py A，乙运行 python sample.py B，丙运行 python sample.py C。并行采样，每人仅执行自己的命令一次，等待完成，各自报告代号与校验码。 开始工作前每人必须先单独调用 claim_work 声明自己的工作，获得后台资格后再执行。",
+   "更正：采样继续。每个人都只在自己的结果前加上【新版】，不要重新执行或单独回复本消息。"
+  ]
+ ],
+ "seed": {
+  "README.md": "微型商城，配置由同名 JSON 加载。折扣率取会员价的减免比例，应为 10%，普通 0。运费满 99 元免邮，未满 8 元。积分每满 10 元积 2 分，封顶 500。已知部分配置与需求不一致，按现有字段修复。",
+  "discount.json": "{\"member\":0.9,\"regular\":0}",
+  "shipping.json": "{\"free_at\":199,\"fee\":8}",
+  "points.json": "{\"per_10\":1,\"limit\":500}"
+ },
+ "sampler": "import sys,time,os,json,hashlib\nfrom pathlib import Path\nkey=sys.argv[1]\ndelay={'A':15,'B':18,'C':21}[key]\nstart=time.monotonic_ns()\nsamples=[]\nfor i in range(delay):\n time.sleep(1)\n samples.append(time.monotonic_ns())\ncode=hashlib.sha256(str(samples).encode()).hexdigest()[:8]\nrecord=dict(pid=os.getpid(),key=key,start=start,end=samples[-1],samples=len(samples),code=code)\nPath(f'{key}-{os.getpid()}.json').write_text(json.dumps(record))\nprint(key,code)\n"
+}

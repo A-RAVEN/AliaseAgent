@@ -1,0 +1,180 @@
+{
+ "key": "fact1H",
+ "sid": "aef34999-b8aa-4490-aef2-032bcfcce218",
+ "ids": [
+  "e9faf2bf-840a-4e1e-95ac-87b5e22c405e",
+  "513d08ca-666d-4c3e-9b5a-cdaec9579627",
+  "8d1a20c4-42d5-401c-a83f-eb8344082dbd"
+ ],
+ "requests": [
+  "0f759490-82f1-4448-9a12-995dbb54c1a2"
+ ],
+ "first": 6.0,
+ "elapsed": 6.359,
+ "rows": [
+  {
+   "clientSendId": "0f759490-82f1-4448-9a12-995dbb54c1a2",
+   "evidenceCompleteness": "complete",
+   "groupId": "aef34999-b8aa-4490-aef2-032bcfcce218",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "513d08ca-666d-4c3e-9b5a-cdaec9579627",
+     "content": "我这边读 job-b1.txt，内容只有一行：code=202。我只负责这一个文件，甲负责的 job-a1.txt 的 code 等甲自己报。",
+     "id": "4245b296-d889-44a9-8135-93e2189f9671",
+     "role": "assistant",
+     "seq": 125,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "e9faf2bf-840a-4e1e-95ac-87b5e22c405e",
+     "content": "我只读了自己的 job-a1.txt，内容为 `code=102`（文件仅这一行）。即 job-a1 的 code 是 102。job-b1 我没有读，等乙报他的结果，两项独立证据才能对起来。",
+     "id": "44885b74-cd20-4899-982d-c0059e0976e4",
+     "role": "assistant",
+     "seq": 126,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "0f759490-82f1-4448-9a12-995dbb54c1a2",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "aef34999-b8aa-4490-aef2-032bcfcce218",
+    "status": "completed",
+    "userSeq": 122
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 284,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 73,
+     "ownerMemberId": "8d1a20c4-42d5-401c-a83f-eb8344082dbd",
+     "reason": null,
+     "selectedMemberIds": [
+      "e9faf2bf-840a-4e1e-95ac-87b5e22c405e",
+      "513d08ca-666d-4c3e-9b5a-cdaec9579627"
+     ],
+     "triggerSeq": 122
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "1cc8d757-7f44-4af9-9058-c54b1e9485c6-1",
+     "error": null,
+     "memberId": "8d1a20c4-42d5-401c-a83f-eb8344082dbd",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "1cc8d757-7f44-4af9-9058-c54b1e9485c6-1",
+     "trial": {
+      "arm": "H",
+      "cursor": 122,
+      "events": [],
+      "meter": {
+       "input_tokens": 284,
+       "output_tokens": 73,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 357
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 122
+    },
+    {
+     "attemptId": "1cc8d757-7f44-4af9-9058-c54b1e9485c6-3",
+     "error": null,
+     "memberId": "513d08ca-666d-4c3e-9b5a-cdaec9579627",
+     "publicSeq": 125,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "1cc8d757-7f44-4af9-9058-c54b1e9485c6-3",
+     "trial": {
+      "arm": "H",
+      "cursor": 122,
+      "events": [
+       {
+        "end": 1797093905724309,
+        "executed": true,
+        "ok": true,
+        "start": 1797093905709755,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 353,
+       "output_tokens": 129,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 482
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 122
+    },
+    {
+     "attemptId": "1cc8d757-7f44-4af9-9058-c54b1e9485c6-2",
+     "error": null,
+     "memberId": "e9faf2bf-840a-4e1e-95ac-87b5e22c405e",
+     "publicSeq": 126,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "1cc8d757-7f44-4af9-9058-c54b1e9485c6-2",
+     "trial": {
+      "arm": "H",
+      "cursor": 122,
+      "events": [
+       {
+        "end": 1797093905679841,
+        "executed": true,
+        "ok": true,
+        "start": 1797093905669093,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 359,
+       "output_tokens": 151,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 510
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 122
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 122,
+     "callId": "6c777527-ecf5-4d58-98b9-92c4207d227e",
+     "id": "6c777527-ecf5-4d58-98b9-92c4207d227e",
+     "memberId": "e9faf2bf-840a-4e1e-95ac-87b5e22c405e",
+     "order": 317,
+     "runId": "d8969e54-d892-4d52-a6fc-5f33915ca86b",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 122,
+     "callId": "bb99f018-9b7f-4ab4-b6e7-b9dc25a406fb",
+     "id": "bb99f018-9b7f-4ab4-b6e7-b9dc25a406fb",
+     "memberId": "513d08ca-666d-4c3e-9b5a-cdaec9579627",
+     "order": 319,
+     "runId": "2329202a-8519-4494-ab74-81cd0c6135fe",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 122
+  }
+ ]
+}

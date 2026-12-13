@@ -1,0 +1,166 @@
+{
+ "key": "fact0F",
+ "sid": "cbdeb214-46e8-4e96-adc9-dc3ce00239ea",
+ "ids": [
+  "8efe4ad9-e1a3-4297-85fa-6a3574a0c8a8",
+  "04b9b559-ecbe-4804-ac03-3d5a7a324710",
+  "ef3d011b-64c3-4074-ab33-176fa72efde0"
+ ],
+ "requests": [
+  "600a17c0-3c5d-43ff-b2e4-3623b7edea79"
+ ],
+ "first": 2.843,
+ "elapsed": 3.843,
+ "rows": [
+  {
+   "clientSendId": "600a17c0-3c5d-43ff-b2e4-3623b7edea79",
+   "evidenceCompleteness": "complete",
+   "groupId": "cbdeb214-46e8-4e96-adc9-dc3ce00239ea",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "04b9b559-ecbe-4804-ac03-3d5a7a324710",
+     "content": "我只读了 job-b0.txt，其中内容为 code=201（第1行）。我的文件证据：job-b0.txt 的 code 是 201。job-a0.txt 的结论由甲自报，我不越界读取。",
+     "id": "bb3441f5-6071-4059-bbe8-7ea42ec16156",
+     "role": "assistant",
+     "seq": 42,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "8efe4ad9-e1a3-4297-85fa-6a3574a0c8a8",
+     "content": "报告：我读的是 job-a0.txt，内容只有一行 `code=101`，所以 job-a0 的 code 是 101。乙的 job-b0.txt 我没读、也不该读，那个 code 等乙自己报。",
+     "id": "c44e3006-ab91-41a0-9bb2-8039b01e20a6",
+     "role": "assistant",
+     "seq": 43,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "600a17c0-3c5d-43ff-b2e4-3623b7edea79",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "cbdeb214-46e8-4e96-adc9-dc3ce00239ea",
+    "status": "completed",
+    "userSeq": 39
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "09fe921f-ad9a-4ef4-82f7-027e8eb71244-3",
+     "error": null,
+     "memberId": "ef3d011b-64c3-4074-ab33-176fa72efde0",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "09fe921f-ad9a-4ef4-82f7-027e8eb71244-3",
+     "trial": {
+      "arm": "F",
+      "cursor": 39,
+      "events": [],
+      "meter": {
+       "input_tokens": 211,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 263
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 39
+    },
+    {
+     "attemptId": "09fe921f-ad9a-4ef4-82f7-027e8eb71244-2",
+     "error": null,
+     "memberId": "04b9b559-ecbe-4804-ac03-3d5a7a324710",
+     "publicSeq": 42,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "09fe921f-ad9a-4ef4-82f7-027e8eb71244-2",
+     "trial": {
+      "arm": "F",
+      "cursor": 39,
+      "events": [
+       {
+        "end": 1797093812528108,
+        "executed": true,
+        "ok": true,
+        "start": 1797093812508666,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 353,
+       "output_tokens": 143,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 496
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 39
+    },
+    {
+     "attemptId": "09fe921f-ad9a-4ef4-82f7-027e8eb71244-1",
+     "error": null,
+     "memberId": "8efe4ad9-e1a3-4297-85fa-6a3574a0c8a8",
+     "publicSeq": 43,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "09fe921f-ad9a-4ef4-82f7-027e8eb71244-1",
+     "trial": {
+      "arm": "F",
+      "cursor": 39,
+      "events": [
+       {
+        "end": 1797093813188026,
+        "executed": true,
+        "ok": true,
+        "start": 1797093813177146,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 364,
+       "output_tokens": 156,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 520
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 39
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 39,
+     "callId": "747847e4-e19f-4003-89a8-467b8c019f7d",
+     "id": "747847e4-e19f-4003-89a8-467b8c019f7d",
+     "memberId": "04b9b559-ecbe-4804-ac03-3d5a7a324710",
+     "order": 105,
+     "runId": "9356351c-edb1-49ce-b189-e4827a84e710",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 39,
+     "callId": "e96386f7-a597-4997-b6db-415b6eae10d4",
+     "id": "e96386f7-a597-4997-b6db-415b6eae10d4",
+     "memberId": "8efe4ad9-e1a3-4297-85fa-6a3574a0c8a8",
+     "order": 109,
+     "runId": "29b34479-0d4c-4eac-8357-85f4136acb9c",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 39
+  }
+ ]
+}

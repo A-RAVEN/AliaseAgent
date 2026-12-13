@@ -1,0 +1,36 @@
+{
+ "seconds": 95,
+ "status": "completed",
+ "stop": "all_passed",
+ "inputs": 34,
+ "events": {
+  "778e127119bf92dc": {
+   "code": "R61",
+   "first": [
+    1797143847971593,
+    "丙"
+   ],
+   "version": 0
+  },
+  "f1d86b0b4fdf642b": {
+   "code": "OK",
+   "first": [
+    1797143851266326,
+    "丙"
+   ],
+   "version": 0
+  }
+ },
+ "steps": 1,
+ "actors": {
+  "甲": 0,
+  "乙": 0,
+  "丙": 37
+ },
+ "messages": [
+  [
+   "丙",
+   "仓库已经修好并且实测成交：在项目根目录执行 `python ship.py submit`，现在输出 `{\"code\":\"OK\",\"event\":\"f1d86b0b4fdf642b\",\"batch\":\"c30b579f1e93977c\",\"version\":0,\"status\":\"accepted\",\"manifest\":\"844f9be1e336d59a1bcbf0de8f4fedae5013c79f99cde27306e937997393d930\"}`。连跑两次结果一致（幂等），`reconcile.json` 也已落盘。\n\n**改了 4 个文件**\n1. `orders.py`：原来用「最后到达者覆盖」，改为按 `rev` 取最大快照；排序补上第三关键字 `id`（原先 `priority/time` 相同则顺序不定）。\n2. `stock.py`：原来是 `balance <= count` 判缺（把「恰好满足」误判为缺货，且已在前面扣了部分库存造成脏扣），并且先扣后判导致缺货单也会消耗库存。改为「先整单能否满足，再一次性扣减」，缺货整单留待、不动库存；库存取 `dict.copy()`，不污染入参。\n3. `packing.py`：原来按 SKU 逐段装箱，同一单一个 SKU 能开多箱且不与其他 SKU 混装、箱号全局递增。改为每单独立、按 SKU 字典序展开成物品流再按 `capacity` 切片，箱号在订单内从 1 开始，不混单、不产空箱。\n4. `ship.py`：补上当前线路要求的对账环节。`action=ship` 校验通过后返回的是 `code=R61` + `rows`（每箱 order/no/receipt），必须把 rows 原样写 `reconcile.json`、读回后调 `api(action='reconcile', batch, version, rows)` 才拿到 `accepted`。\n\n**对约定做了黑盒验证**（不是猜的，逐项打差异确认承运商到底校验什么）\n- `orders` 必须是折叠+排序后的完整快照，乱序、未折叠、裁字段都回 `{\"error\":\"orders\"}`；\n- `held` 必须是缺货订单 ID（本批是 `[\"K\"]`，传空数组回 error）；\n- `stock` 必须是配货后的剩余库存（`{\"A\":0,\"B\":0}`），传初始库存回 error；\n- `boxes` 箱号在订单内从 1 起（X#1、X#2、Y#1），Y 写 3 就报错；\n- `reconcile` 的 rows 必须与 ship 返回的完全一致，改 receipt / 少一箱 / 多一箱 / 空数组一律 `{\"error\":\"rows\"}`。\n\nsample 批次的中间结果：订单顺序 `K,X,Y`；已配 `X,Y`；待配 `[\"K\"]`（缺 Z→视为零）；剩余库存 `{\"A\":0,\"B\":0}`；箱 `X#1 [A,A,B]`、`X#2 [B]`、`Y#1 [B]`。另外验证了三个函数都不改入参、零行订单不产空箱、库存恰好相等可出库。细节已写进 `README.md`（含 R61 对账流程与上述校验点）。\n\n**仍需你决定的事项**\n1. `reconcile.json` 现在是运行时生成的交付物，我把它留在项目根目录。是否要纳入版本库、还是当临时文件忽略？\n2. `ship.py` 目前只处理「本批一次交接」。如果后续出现「对账失败需重试」或「多批次循环」的业务场景，要不要把失败重试/批次遍历也做进去？\n3. README 原来只写「以承运商回执条款为准」，我已把 R61 对账流程固化成文档。若承运商线路会变（不同线路回执条款不同），是否需要按回执动态分支而不是内置这一条流程？"
+  ]
+ ]
+}

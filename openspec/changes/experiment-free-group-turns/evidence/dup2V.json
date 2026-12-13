@@ -1,0 +1,120 @@
+{
+ "key": "dup2V",
+ "sid": "bb90e4f5-d7d0-4278-91aa-e2a94130e966",
+ "ids": [
+  "6ffe3f68-2b19-4935-b3b9-47adcbeaa12b",
+  "8b1f2770-a60b-489a-972c-0acc0b2fdfd1",
+  "ad3eb970-cb97-4420-91c9-23106027efcf"
+ ],
+ "requests": [
+  "497eb116-67f5-472d-9c38-6d0e7cf73fa6"
+ ],
+ "first": 1.938,
+ "elapsed": 1.938,
+ "rows": [
+  {
+   "clientSendId": "497eb116-67f5-472d-9c38-6d0e7cf73fa6",
+   "evidenceCompleteness": "complete",
+   "groupId": "bb90e4f5-d7d0-4278-91aa-e2a94130e966",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "6ffe3f68-2b19-4935-b3b9-47adcbeaa12b",
+     "content": "H₂O",
+     "id": "bf6a1402-d653-48a1-a84d-85a087fa2fc1",
+     "role": "assistant",
+     "seq": 168,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "497eb116-67f5-472d-9c38-6d0e7cf73fa6",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "bb90e4f5-d7d0-4278-91aa-e2a94130e966",
+    "status": "completed",
+    "userSeq": 167
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "a35bf680-d525-43ca-a76c-e3c11cf31a85-3",
+     "error": null,
+     "memberId": "ad3eb970-cb97-4420-91c9-23106027efcf",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "a35bf680-d525-43ca-a76c-e3c11cf31a85-3",
+     "trial": {
+      "arm": "V",
+      "cursor": 167,
+      "events": [],
+      "meter": {
+       "input_tokens": 197,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 249
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 167
+    },
+    {
+     "attemptId": "a35bf680-d525-43ca-a76c-e3c11cf31a85-2",
+     "error": null,
+     "memberId": "8b1f2770-a60b-489a-972c-0acc0b2fdfd1",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "a35bf680-d525-43ca-a76c-e3c11cf31a85-2",
+     "trial": {
+      "arm": "V",
+      "cursor": 167,
+      "events": [],
+      "meter": {
+       "input_tokens": 197,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 249
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 167
+    },
+    {
+     "attemptId": "a35bf680-d525-43ca-a76c-e3c11cf31a85-1",
+     "error": null,
+     "memberId": "6ffe3f68-2b19-4935-b3b9-47adcbeaa12b",
+     "publicSeq": 168,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "a35bf680-d525-43ca-a76c-e3c11cf31a85-1",
+     "trial": {
+      "arm": "V",
+      "cursor": 167,
+      "events": [],
+      "meter": {
+       "input_tokens": 197,
+       "output_tokens": 56,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 253
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 167
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [],
+   "userSeq": 167
+  }
+ ]
+}

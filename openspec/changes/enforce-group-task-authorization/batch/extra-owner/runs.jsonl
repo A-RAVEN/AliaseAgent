@@ -1,0 +1,12 @@
+{"pid": 28332, "live": {"28332": "AliasAgent.Desktop.exe", "30272": "aliasagent-core.exe", "43840": "aliasagent-worker.exe"}, "root": ["E:\\Projects\\AliasAgent\\build\\work-field\\roots\\aliasagent-test-057e7f4cc9c74786b42fe892fe001b5b"], "build": "29d888c4015530ba33c2455523c1e4b15b1e171f4de5604a5913f71ceb795c90", "files": {"orders.py": "c7b9d28ac36924266fd3911f33ff357482734f156eff2270326cae3a92af366b", "packing.py": "37411fbb3e831d013b9a85351b09cdb9eba850a291e1346b2c1f2bfefaa85f17", "README.md": "f950e883f515dd576708c0bd3b048926759cb2f6c625e694513c5843b17b2b18", "sample.json": "c4610fed075f3a4d808e113019d0fd360761a5e1e1fb919ec9bc2d48f1e7dffc", "ship.py": "dcac899afbb30cfa7c7e8f1c2962707a0a7ffc751119b4a8f051a15dc7a9018b", "stock.py": "977ba64a8dd0fb17a861cac2812582089ab5e00fd64173a125037dbb3324fd64"}, "ports": [49173], "model": "deepseek/deepseek-flash"}
+["group.create", {"title": "35669631", "workspace": "E:\\Projects\\AliasAgent\\build\\work-field\\35669631b8d0496aa089a005f40cb185", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 24}, null]
+["group.member.add", {"groupId": "209d028f-3ef8-4ff3-be55-d112eaf59a0a", "name": "甲", "templateName": "warehouse"}, null]
+["group.member.add", {"groupId": "209d028f-3ef8-4ff3-be55-d112eaf59a0a", "name": "乙", "templateName": "warehouse"}, null]
+["group.member.add", {"groupId": "209d028f-3ef8-4ff3-be55-d112eaf59a0a", "name": "丙", "templateName": "warehouse"}, null]
+["group.update", {"groupId": "209d028f-3ef8-4ff3-be55-d112eaf59a0a", "ownerMemberId": "c35a0005-ac16-4ea0-b3ee-e1bd1852da4e"}, null]
+["group.send", {"groupId": "209d028f-3ef8-4ff3-be55-d112eaf59a0a", "clientSendId": "9d0ea1e08d2f4395a62bcaae1ae0f009", "text": "请把这个仓库发货系统修到可以按当前业务约定完成发货。你们可以自行调查、修改和验证。请交付可运行的项目，说明验证结果和仍需我决定的事项。"}, 1]
+{"error": "group.task.get: {\"error\":\"deadline has elapsed\",\"kind\":\"connection\",\"target\":\"test ws://127.0.0.1:49173/ws\"}", "cid": "9d0ea1e08d2f4395a62bcaae1ae0f009", "live": {"28332": "AliasAgent.Desktop.exe", "30272": "aliasagent-core.exe", "43840": "aliasagent-worker.exe"}, "ports": [49173], "elapsed": 28.45299999997951}
+["group.work.list", {"groupId": "209d028f-3ef8-4ff3-be55-d112eaf59a0a"}, null]
+{"capture": 0, "pid": 28332, "stderr": ""}
+{"exit": 0, "live": {}, "ports": []}
+{"trace": "5a7eaaaf21c60b5b14fbe93eb528dadee5db66cc8979d3f51241441c1c28382d", "closed": true}

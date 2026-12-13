@@ -1,0 +1,92 @@
+{
+  "clientSendId": "e273fad50ecf4486af32ecb2313aa1e4",
+  "evidenceCompleteness": "complete",
+  "groupId": "a60925d5-9660-4f16-8b17-be7d2d3b3135",
+  "nextCursor": null,
+  "publicMessages": [
+    {
+      "attachments": [],
+      "author": "4c4606c2-9d58-4756-94aa-8dc31f4bb0d0",
+      "content": "【工作 W413d0065-6fb9-41d2-b270-e470d4fbe6cc · claim → active】外部成员受控工作",
+      "id": "59e2cd1a-2ba2-4443-8988-9e30e442c6d9",
+      "role": "assistant",
+      "seq": 5,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "4c4606c2-9d58-4756-94aa-8dc31f4bb0d0",
+      "content": "外部工作进度",
+      "id": "823abe16-5dd2-490d-b23f-8f5dbf9774bd",
+      "role": "assistant",
+      "seq": 6,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "4c4606c2-9d58-4756-94aa-8dc31f4bb0d0",
+      "content": "【工作 W413d0065-6fb9-41d2-b270-e470d4fbe6cc · submit → submitted】外部成员受控工作",
+      "id": "fa11770e-df09-46b7-b9bf-17d7ca0a31c6",
+      "role": "assistant",
+      "seq": 7,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "4c4606c2-9d58-4756-94aa-8dc31f4bb0d0",
+      "content": "【工作 W413d0065-6fb9-41d2-b270-e470d4fbe6cc · confirm → done】外部成员受控工作",
+      "id": "9d5f4ed5-686d-4238-b20f-da29edb04322",
+      "role": "assistant",
+      "seq": 8,
+      "visibility": "public"
+    },
+    {
+      "attachments": [],
+      "author": "4c4606c2-9d58-4756-94aa-8dc31f4bb0d0",
+      "content": "外部授权检查已结束",
+      "id": "57e00183-329e-459d-a1aa-794e394041a7",
+      "role": "assistant",
+      "seq": 9,
+      "visibility": "public"
+    }
+  ],
+  "receipt": {
+    "clientSendId": "e273fad50ecf4486af32ecb2313aa1e4",
+    "result": {
+      "error": null,
+      "status": "completed",
+      "stopReason": "all_passed"
+    },
+    "sessionId": "a60925d5-9660-4f16-8b17-be7d2d3b3135",
+    "status": "completed",
+    "userSeq": 4
+  },
+  "routingDecisions": [
+    {
+      "fallback": false,
+      "inputTokens": 0,
+      "model": "gpt-6.2-sol",
+      "outputTokens": 0,
+      "ownerMemberId": "4c4606c2-9d58-4756-94aa-8dc31f4bb0d0",
+      "reason": "群主判断无人需要回应（选空）",
+      "selectedMemberIds": [],
+      "triggerSeq": 4
+    }
+  ],
+  "status": "completed",
+  "steps": [
+    {
+      "attemptId": "0b44adc7-8af4-4d93-aa51-8dc3c4e3eeb7-1",
+      "error": null,
+      "memberId": "4c4606c2-9d58-4756-94aa-8dc31f4bb0d0",
+      "publicSeq": 9,
+      "source": "reaction",
+      "status": "replied",
+      "stepId": "0b44adc7-8af4-4d93-aa51-8dc3c4e3eeb7-1",
+      "triggerSeq": 4
+    }
+  ],
+  "stopReason": "all_passed",
+  "toolSummaries": [],
+  "userSeq": 4
+}

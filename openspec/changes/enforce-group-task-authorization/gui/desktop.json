@@ -1,0 +1,27 @@
+{
+  "port": 49173,
+  "windowPid": 53112,
+  "processes": [
+    {
+      "Name": "AliasAgent.Desktop.exe",
+      "ProcessId": 53112,
+      "ParentProcessId": 87960
+    },
+    {
+      "Name": "aliasagent-core.exe",
+      "ProcessId": 5608,
+      "ParentProcessId": 53112
+    },
+    {
+      "Name": "aliasagent-core.exe",
+      "ProcessId": 59944,
+      "ParentProcessId": 5608
+    }
+  ],
+  "ping": {
+    "dataRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-qa43\\aliasagent-test-work",
+    "profile": "test",
+    "pid": 59944,
+    "launchId": "9F8C7BE5B1372C031BB99002B0204441C83967B80AF7132B"
+  }
+}

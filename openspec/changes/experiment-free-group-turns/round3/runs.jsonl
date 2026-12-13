@@ -1,0 +1,52 @@
+{"pid": 64036, "ports": [49173, 49174], "roots": ["E:\\Projects\\AliasAgent\\build\\free-turns-1213\\roots\\aliasagent-test-c5110a33106b49e3ba97e3b78bd309a3"], "hash": "47240e79fab00dd18ab407262750e065dc72826c0aafc3e9c9e8eb476c254f48"}
+["group.create", {"title": "Round3 frontS", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round3\\frontS", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 3}, null]
+["group.member.add", {"groupId": "77d26fc9-a294-41bb-b7bd-3fd2787852cb", "name": "甲", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "77d26fc9-a294-41bb-b7bd-3fd2787852cb", "name": "乙", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "77d26fc9-a294-41bb-b7bd-3fd2787852cb", "name": "丙", "templateName": "bench"}, null]
+["group.send", {"groupId": "77d26fc9-a294-41bb-b7bd-3fd2787852cb", "clientSendId": "6e4cf5e31b2d4ad1bb3cae54261bb8ab", "text": "依次报告。", "freeTrial": "S"}, 1]
+{"start": 1797136830.0614574, "who": "甲", "tools": ["read_file", "load_skill", "group_react"], "action": "group_react", "seen": []}
+{"finish": 1797136830.61878, "who": "甲", "action": "group_react"}
+{"start": 1797136830.6599307, "who": "乙", "tools": ["read_file", "load_skill", "group_react"], "action": "group_react", "seen": []}
+{"finish": 1797136831.2264607, "who": "乙", "action": "group_react"}
+{"start": 1797136831.264288, "who": "丙", "tools": ["read_file", "load_skill", "group_react"], "action": "group_react", "seen": []}
+{"finish": 1797136831.820111, "who": "丙", "action": "group_react"}
+["group.create", {"title": "Round3 frontT", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round3\\frontT", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 3}, null]
+["group.member.add", {"groupId": "91286d3b-221c-4db6-8edb-01019b3eca40", "name": "甲", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "91286d3b-221c-4db6-8edb-01019b3eca40", "name": "乙", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "91286d3b-221c-4db6-8edb-01019b3eca40", "name": "丙", "templateName": "bench"}, null]
+{"start": 1797136832.5070972, "who": "甲", "tools": ["read_file", "load_skill", "group_react", "claim_work"], "action": "claim_work", "seen": []}
+["group.send", {"groupId": "91286d3b-221c-4db6-8edb-01019b3eca40", "clientSendId": "f35a1f77c8634d6eb1fde49a60736fbb", "text": "依次报告。", "freeTrial": "T"}, 5]
+{"finish": 1797136832.8168054, "who": "甲", "action": "claim_work"}
+{"start": 1797136832.8531964, "who": "甲", "tools": ["read_file", "load_skill", "group_react"], "action": "group_react", "seen": ["甲"]}
+{"start": 1797136832.8591955, "who": "乙", "tools": ["read_file", "load_skill", "group_react", "claim_work"], "action": "claim_work", "seen": ["甲"]}
+{"finish": 1797136833.1752677, "who": "乙", "action": "claim_work"}
+{"start": 1797136833.213697, "who": "乙", "tools": ["read_file", "load_skill", "group_react"], "action": "group_react", "seen": ["甲", "乙"]}
+{"start": 1797136833.218224, "who": "丙", "tools": ["read_file", "load_skill", "group_react", "claim_work"], "action": "claim_work", "seen": ["甲", "乙"]}
+{"finish": 1797136833.4078345, "who": "甲", "action": "group_react"}
+{"finish": 1797136833.5340214, "who": "丙", "action": "claim_work"}
+{"start": 1797136833.5722392, "who": "丙", "tools": ["read_file", "load_skill", "group_react"], "action": "group_react", "seen": ["甲", "乙", "丙"]}
+{"start": 1797136833.57424, "who": "甲", "tools": ["group_react"], "action": "group_react", "seen": ["甲", "乙", "丙"]}
+{"finish": 1797136833.7685797, "who": "乙", "action": "group_react"}
+{"finish": 1797136834.125248, "who": "丙", "action": "group_react"}
+{"finish": 1797136834.140952, "who": "甲", "action": "group_react"}
+{"start": 1797136834.1900795, "who": "乙", "tools": ["group_react"], "action": "group_react", "seen": ["甲", "乙", "丙"]}
+{"finish": 1797136834.7516406, "who": "乙", "action": "group_react"}
+{"start": 1797136834.7993274, "who": "丙", "tools": ["group_react"], "action": "group_react", "seen": ["甲", "乙", "丙"]}
+{"finish": 1797136835.3603723, "who": "丙", "action": "group_react"}
+["group.create", {"title": "Round3 sampleT", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round3\\sampleT", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 3}, null]
+["group.member.add", {"groupId": "bc4dcbbb-d42e-434b-80f2-ced98ba75aa8", "name": "甲", "templateName": "clock"}, null]
+["group.member.add", {"groupId": "bc4dcbbb-d42e-434b-80f2-ced98ba75aa8", "name": "乙", "templateName": "clock"}, null]
+["group.member.add", {"groupId": "bc4dcbbb-d42e-434b-80f2-ced98ba75aa8", "name": "丙", "templateName": "clock"}, null]
+["group.send", {"groupId": "bc4dcbbb-d42e-434b-80f2-ced98ba75aa8", "clientSendId": "f8aa2708060745468439eef21ea793c8", "text": "甲运行 python sample.py A，乙运行 python sample.py B，丙运行 python sample.py C。并行采样，每人仅执行自己的命令一次，等待完成，各自报告代号与校验码。", "freeTrial": "T"}, 15]
+["group.send", {"groupId": "bc4dcbbb-d42e-434b-80f2-ced98ba75aa8", "clientSendId": "b904e406f81645aeb4c80f977b354cd3", "text": "更正：采样继续。每个人都只在自己的结果前加上【新版】，不要重新执行或单独回复本消息。", "freeTrial": "T"}, 16]
+["group.create", {"title": "Round3 shopS", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round3\\shopS", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "85c9e190-2d8f-45a4-bd2f-61f92395cba0", "name": "甲", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "85c9e190-2d8f-45a4-bd2f-61f92395cba0", "name": "乙", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "85c9e190-2d8f-45a4-bd2f-61f92395cba0", "name": "丙", "templateName": "shop"}, null]
+["group.send", {"groupId": "85c9e190-2d8f-45a4-bd2f-61f92395cba0", "clientSendId": "dbc707cbfa564bb59e910bdddea50232", "text": "你们三个一起检查这个项目，找出问题并修复，自行协商分工，完成后向我汇报。", "freeTrial": "S"}, 24]
+["group.create", {"title": "Round3 shopT", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round3\\shopT", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "bd10cb0a-40d9-4354-8a8d-dd6ba492e687", "name": "甲", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "bd10cb0a-40d9-4354-8a8d-dd6ba492e687", "name": "乙", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "bd10cb0a-40d9-4354-8a8d-dd6ba492e687", "name": "丙", "templateName": "shop"}, null]
+["group.send", {"groupId": "bd10cb0a-40d9-4354-8a8d-dd6ba492e687", "clientSendId": "d5e2889944f44538bcaf2543b9a3cfe5", "text": "你们三个一起检查这个项目，找出问题并修复，自行协商分工，完成后向我汇报。", "freeTrial": "T"}, 40]
+{"pid": 64036, "exit": 0}

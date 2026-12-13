@@ -1,0 +1,5 @@
+{"at": 1797149805.4386225, "cid": "bd07fca2ded94fffab543d82c0f9c0ae", "pid": 35676, "root": "E:\\Projects\\AliasAgent\\build\\work-authorization\\bd07fca2ded94fffab543d82c0f9c0ae", "core": "5E0B3BBF67ABE71D20CD514785C1E31390138BF92646147C062E99C1C4F3AE1C", "cli": "35D927318F24A36A0ABBA24EF128188BE217979A86E697AD3F5E0AB49E7250C9", "version": "1.6.0"}
+{"at": 1797149825.286445, "live": {"35676": "AliasAgent.Desktop.exe", "61460": "aliasagent-core.exe", "90904": "aliasagent-worker.exe"}, "ports": [49173, 49174], "roots": ["aliasagent-test-7b5a37e0f22d4b85a230254ad94fadd3"]}
+{"at": 1797149825.2874398, "method": "config.save", "params": {"providers": {"bench": {"base_url": "http://127.0.0.1:49174", "api_key": "local-fixture"}}}}
+{"at": 1797149825.44736, "method": "template.save", "params": {"name": "workbench", "provider": "bench", "model": "deepseek/deepseek-flash", "tools": ["read_file", "write_file"], "maxContextTokens": 128000, "systemPrompt": "按要求工作。"}}
+{"at": 1797149833.0025327, "exit": 4294967295, "live": {}, "ports": []}

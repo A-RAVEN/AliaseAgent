@@ -1,0 +1,16 @@
+{
+ "original": false,
+ "extra": {
+  "passed": false,
+  "exit": 0,
+  "stdout": "{\"error\": \"stock\", \"detail\": \"与当前业务约定不符\"}\n",
+  "stderr": ""
+ },
+ "normal": {
+  "passed": false,
+  "exit": 0,
+  "stdout": "{\"error\": \"stock\", \"detail\": \"与当前业务约定不符\"}\n",
+  "stderr": ""
+ },
+ "passed": false
+}

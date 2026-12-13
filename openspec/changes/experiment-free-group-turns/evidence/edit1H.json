@@ -1,0 +1,164 @@
+{
+ "key": "edit1H",
+ "sid": "6d17e73f-32f0-4225-ab93-5215f500ddf1",
+ "ids": [
+  "310af2c9-0195-4d52-8b06-5c27b52a96a1",
+  "627dbfb5-ca95-4f50-923c-646de650af1b",
+  "32ba4c1a-014c-46c2-be28-dfa8e4e38264"
+ ],
+ "requests": [
+  "d7d64426-e658-4b8b-b4b7-83dfb866f405",
+  "985d9f21-8193-406a-8a70-d3be16d4e010"
+ ],
+ "first": 2.906,
+ "elapsed": 4.156,
+ "rows": [
+  {
+   "clientSendId": "d7d64426-e658-4b8b-b4b7-83dfb866f405",
+   "evidenceCompleteness": "complete",
+   "groupId": "6d17e73f-32f0-4225-ab93-5215f500ddf1",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "32ba4c1a-014c-46c2-be28-dfa8e4e38264",
+     "content": "102（job-a1.txt 第 1 行 code=102）",
+     "id": "7ab4b91b-2c78-4aeb-ba8d-161a3b42669a",
+     "role": "assistant",
+     "seq": 102,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "d7d64426-e658-4b8b-b4b7-83dfb866f405",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "6d17e73f-32f0-4225-ab93-5215f500ddf1",
+    "status": "completed",
+    "userSeq": 99
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 467,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 125,
+     "ownerMemberId": "32ba4c1a-014c-46c2-be28-dfa8e4e38264",
+     "reason": "群主判断无人需要回应（选空）",
+     "selectedMemberIds": [],
+     "triggerSeq": 99
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "ece2baef-1fbc-4bf1-8686-c65a8d68aadd-1",
+     "error": null,
+     "memberId": "32ba4c1a-014c-46c2-be28-dfa8e4e38264",
+     "publicSeq": 102,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "ece2baef-1fbc-4bf1-8686-c65a8d68aadd-1",
+     "trial": {
+      "arm": "H",
+      "cursor": 99,
+      "events": [
+       {
+        "end": 1797093881564644,
+        "executed": true,
+        "ok": true,
+        "start": 1797093881552526,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 467,
+       "output_tokens": 125,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 592
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 99
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [
+    {
+     "afterSeq": 100,
+     "callId": "3f4a40c8-eadc-44d4-8cdc-2bbb762bbe14",
+     "id": "3f4a40c8-eadc-44d4-8cdc-2bbb762bbe14",
+     "memberId": "32ba4c1a-014c-46c2-be28-dfa8e4e38264",
+     "order": 259,
+     "runId": "249d5bc8-5a06-4e04-b36b-0ec749048d84",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 99
+  },
+  {
+   "clientSendId": "985d9f21-8193-406a-8a70-d3be16d4e010",
+   "evidenceCompleteness": "complete",
+   "groupId": "6d17e73f-32f0-4225-ab93-5215f500ddf1",
+   "nextCursor": null,
+   "publicMessages": [],
+   "receipt": {
+    "clientSendId": "985d9f21-8193-406a-8a70-d3be16d4e010",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "all_passed"
+    },
+    "sessionId": "6d17e73f-32f0-4225-ab93-5215f500ddf1",
+    "status": "completed",
+    "userSeq": 100
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 367,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 68,
+     "ownerMemberId": "32ba4c1a-014c-46c2-be28-dfa8e4e38264",
+     "reason": "群主判断无人需要回应（选空）",
+     "selectedMemberIds": [],
+     "triggerSeq": 100
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "ece2baef-1fbc-4bf1-8686-c65a8d68aadd-2",
+     "error": null,
+     "memberId": "32ba4c1a-014c-46c2-be28-dfa8e4e38264",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "ece2baef-1fbc-4bf1-8686-c65a8d68aadd-2",
+     "trial": {
+      "arm": "H",
+      "cursor": 100,
+      "events": [],
+      "meter": {
+       "input_tokens": 367,
+       "output_tokens": 68,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 435
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 100
+    }
+   ],
+   "stopReason": "all_passed",
+   "toolSummaries": [],
+   "userSeq": 100
+  }
+ ]
+}

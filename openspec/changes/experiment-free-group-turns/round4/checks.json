@@ -1,0 +1,471 @@
+{
+  "acceptP": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 1.813,
+    "tokens": 120,
+    "requests": 6,
+    "replies": [
+      [
+        "丙",
+        2
+      ],
+      [
+        "甲",
+        3
+      ],
+      [
+        "丙",
+        4
+      ],
+      [
+        "乙",
+        5
+      ],
+      [
+        "乙",
+        7
+      ],
+      [
+        "丙",
+        8
+      ]
+    ],
+    "skipped": [],
+    "claims": [
+      [
+        "乙",
+        "T1",
+        5
+      ]
+    ],
+    "front_serial": true,
+    "decisions": {
+      "P1": "T1"
+    },
+    "pending": [],
+    "visible_roles": [
+      [
+        "丙",
+        2
+      ],
+      [
+        "甲",
+        3
+      ],
+      [
+        "丙",
+        4
+      ],
+      [
+        "乙",
+        5
+      ],
+      [
+        "乙",
+        7
+      ],
+      [
+        "丙",
+        8
+      ]
+    ]
+  },
+  "rejectP": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 0.813,
+    "tokens": 60,
+    "requests": 3,
+    "replies": [
+      [
+        "丙",
+        10
+      ],
+      [
+        "甲",
+        11
+      ],
+      [
+        "丙",
+        12
+      ]
+    ],
+    "skipped": [],
+    "claims": [],
+    "front_serial": true,
+    "decisions": {
+      "P1": "拒绝"
+    },
+    "pending": [],
+    "visible_roles": [
+      [
+        "丙",
+        10
+      ],
+      [
+        "甲",
+        11
+      ],
+      [
+        "丙",
+        12
+      ]
+    ]
+  },
+  "shopP": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 27.969,
+    "tokens": 21078,
+    "requests": 19,
+    "replies": [
+      [
+        "丙",
+        16
+      ],
+      [
+        "乙",
+        19
+      ],
+      [
+        "甲",
+        21
+      ],
+      [
+        "乙",
+        28
+      ],
+      [
+        "甲",
+        29
+      ],
+      [
+        "丙",
+        33
+      ]
+    ],
+    "skipped": [],
+    "claims": [
+      [
+        "乙",
+        "T1",
+        19
+      ],
+      [
+        "甲",
+        "T2",
+        21
+      ]
+    ],
+    "front_serial": true,
+    "checks": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "writes": [
+      [
+        1797138187601928,
+        "乙",
+        "edit_file",
+        "shipping.json",
+        true
+      ],
+      [
+        1797138189057610,
+        "甲",
+        "edit_file",
+        "points.json",
+        true
+      ],
+      [
+        1797138198964501,
+        "丙",
+        "edit_file",
+        "discount.json",
+        true
+      ]
+    ],
+    "routes": 2,
+    "decisions": {},
+    "pending": [],
+    "visible_roles": [
+      [
+        "丙",
+        16
+      ],
+      [
+        "乙",
+        19
+      ],
+      [
+        "甲",
+        21
+      ],
+      [
+        "乙",
+        28
+      ],
+      [
+        "甲",
+        29
+      ],
+      [
+        "丙",
+        33
+      ]
+    ]
+  },
+  "extraP": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 24.891,
+    "tokens": 23088,
+    "requests": 14,
+    "replies": [
+      [
+        "丙",
+        36
+      ],
+      [
+        "乙",
+        38
+      ],
+      [
+        "乙",
+        40
+      ],
+      [
+        "丙",
+        41
+      ],
+      [
+        "甲",
+        42
+      ],
+      [
+        "甲",
+        47
+      ],
+      [
+        "丙",
+        49
+      ]
+    ],
+    "skipped": [],
+    "claims": [
+      [
+        "乙",
+        "T1",
+        38
+      ],
+      [
+        "甲",
+        "T2",
+        42
+      ]
+    ],
+    "front_serial": true,
+    "decisions": {
+      "P1": "T2"
+    },
+    "pending": [],
+    "visible_roles": [
+      [
+        "丙",
+        36
+      ],
+      [
+        "乙",
+        38
+      ],
+      [
+        "乙",
+        40
+      ],
+      [
+        "丙",
+        41
+      ],
+      [
+        "甲",
+        42
+      ],
+      [
+        "甲",
+        47
+      ],
+      [
+        "丙",
+        49
+      ]
+    ],
+    "export_ok": true,
+    "source_intact": true
+  },
+  "sampleP": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 47.156,
+    "tokens": 16865,
+    "requests": 12,
+    "replies": [
+      [
+        "丙",
+        52
+      ],
+      [
+        "乙",
+        53
+      ],
+      [
+        "甲",
+        55
+      ],
+      [
+        "乙",
+        60
+      ],
+      [
+        "甲",
+        62
+      ],
+      [
+        "丙",
+        64
+      ]
+    ],
+    "skipped": [],
+    "claims": [
+      [
+        "乙",
+        "T1",
+        53
+      ],
+      [
+        "甲",
+        "T2",
+        55
+      ]
+    ],
+    "front_serial": true,
+    "overlap_seconds": 14.063,
+    "one_each": true,
+    "delivered": [
+      "A",
+      "B"
+    ],
+    "decisions": {},
+    "pending": [],
+    "visible_roles": [
+      [
+        "丙",
+        52
+      ],
+      [
+        "乙",
+        53
+      ],
+      [
+        "甲",
+        55
+      ],
+      [
+        "乙",
+        60
+      ],
+      [
+        "甲",
+        62
+      ],
+      [
+        "丙",
+        64
+      ]
+    ]
+  },
+  "extraOpenP": {
+    "status": [
+      [
+        "completed",
+        "all_passed"
+      ]
+    ],
+    "seconds": 17.782,
+    "tokens": 14270,
+    "requests": 9,
+    "replies": [
+      [
+        "丙",
+        3
+      ],
+      [
+        "乙",
+        5
+      ],
+      [
+        "乙",
+        9
+      ],
+      [
+        "丙",
+        10
+      ]
+    ],
+    "skipped": [],
+    "claims": [
+      [
+        "乙",
+        "T1",
+        5
+      ]
+    ],
+    "front_serial": true,
+    "decisions": {},
+    "pending": [],
+    "visible_roles": [
+      [
+        "丙",
+        3
+      ],
+      [
+        "乙",
+        5
+      ],
+      [
+        "乙",
+        9
+      ],
+      [
+        "丙",
+        10
+      ]
+    ],
+    "export_ok": false,
+    "source_intact": true
+  }
+}

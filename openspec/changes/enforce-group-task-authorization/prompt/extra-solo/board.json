@@ -1,0 +1,15 @@
+{
+ "groupId": "cf8ae6c7-f4a8-429c-a808-0023be0263e4",
+ "work": [
+  {
+   "executionId": null,
+   "id": "W7aab600b-0f30-4c2f-becb-d4b330ff4fcf",
+   "publisher": "605280ca-79e8-470a-810a-d06ce885dd44",
+   "reason": null,
+   "runner": null,
+   "state": "open",
+   "title": "修复海湾仓发货系统：按 README 业务约定实现 orders/stock/packing 并通过 /carrier 交接，status=accepted",
+   "updatedAt": 1797158563672
+  }
+ ]
+}

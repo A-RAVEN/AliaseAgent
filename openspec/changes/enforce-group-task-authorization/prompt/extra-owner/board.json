@@ -1,0 +1,15 @@
+{
+ "groupId": "01cb6e38-c3e0-4657-9f3f-d34df38ef53d",
+ "work": [
+  {
+   "executionId": "bd2c06d0-7b4d-471c-82d7-7cdeb325e4a5",
+   "id": "W913dddce-8281-488b-99b0-c52b0c7df47f",
+   "publisher": "c4a86976-4def-43e4-b5f9-12c78c2174a1",
+   "reason": "step_failed",
+   "runner": "c4a86976-4def-43e4-b5f9-12c78c2174a1",
+   "state": "failed",
+   "title": "发货系统修复：环境勘察 + orders/stock/packing 修复与自测（丙）",
+   "updatedAt": 1797158536805
+  }
+ ]
+}

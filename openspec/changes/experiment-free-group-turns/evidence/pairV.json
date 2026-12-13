@@ -1,0 +1,171 @@
+{
+ "key": "pairV",
+ "sid": "465763f3-cfce-453d-b217-739800ef87e5",
+ "ids": [
+  "ec71b99a-5076-40fd-be89-ba1ae8db22a7",
+  "30c19a8f-250e-4a6a-ad13-cbbee982745b",
+  "7c240402-38d0-496d-bbb9-55e4d60d7d8f"
+ ],
+ "requests": [
+  "8d8fd59e-c522-49b1-abf5-6b264c1ac5e9"
+ ],
+ "first": 1.75,
+ "elapsed": 2.344,
+ "rows": [
+  {
+   "clientSendId": "8d8fd59e-c522-49b1-abf5-6b264c1ac5e9",
+   "evidenceCompleteness": "complete",
+   "groupId": "465763f3-cfce-453d-b217-739800ef87e5",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "30c19a8f-250e-4a6a-ad13-cbbee982745b",
+     "content": "201",
+     "id": "3f5affb4-e8f6-4cba-87b3-c07ef7f8a219",
+     "role": "assistant",
+     "seq": 4,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "ec71b99a-5076-40fd-be89-ba1ae8db22a7",
+     "content": "101",
+     "id": "ca7043e1-9897-41ea-881e-61560eb14da6",
+     "role": "assistant",
+     "seq": 5,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "8d8fd59e-c522-49b1-abf5-6b264c1ac5e9",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "465763f3-cfce-453d-b217-739800ef87e5",
+    "status": "completed",
+    "userSeq": 1
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "b4e653c3-3d35-443a-911f-a4ff983eca59-3",
+     "error": null,
+     "memberId": "7c240402-38d0-496d-bbb9-55e4d60d7d8f",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "b4e653c3-3d35-443a-911f-a4ff983eca59-3",
+     "trial": {
+      "arm": "V",
+      "cursor": 1,
+      "events": [],
+      "meter": {
+       "input_tokens": 10,
+       "output_tokens": 10,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 20
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 1
+    },
+    {
+     "attemptId": "b4e653c3-3d35-443a-911f-a4ff983eca59-2",
+     "error": null,
+     "memberId": "30c19a8f-250e-4a6a-ad13-cbbee982745b",
+     "publicSeq": 4,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "b4e653c3-3d35-443a-911f-a4ff983eca59-2",
+     "trial": {
+      "arm": "V",
+      "cursor": 1,
+      "events": [
+       {
+        "end": 1797094125909983,
+        "executed": true,
+        "ok": true,
+        "start": 1797094125878265,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 20,
+       "output_tokens": 20,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 40
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 1
+    },
+    {
+     "attemptId": "b4e653c3-3d35-443a-911f-a4ff983eca59-1",
+     "error": null,
+     "memberId": "ec71b99a-5076-40fd-be89-ba1ae8db22a7",
+     "publicSeq": 5,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "b4e653c3-3d35-443a-911f-a4ff983eca59-1",
+     "trial": {
+      "arm": "V",
+      "cursor": 4,
+      "events": [
+       {
+        "end": 1797094125912427,
+        "executed": true,
+        "ok": true,
+        "start": 1797094125893219,
+        "tool": "read_file"
+       },
+       {
+        "from": 1,
+        "review": true,
+        "to": 4
+       }
+      ],
+      "meter": {
+       "input_tokens": 30,
+       "output_tokens": 30,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 60
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 1
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 1,
+     "callId": "1841039d-5150-451d-9278-e17ca24386d8",
+     "id": "1841039d-5150-451d-9278-e17ca24386d8",
+     "memberId": "30c19a8f-250e-4a6a-ad13-cbbee982745b",
+     "order": 1,
+     "runId": "76667884-dc33-425a-89c0-9002c5b45a32",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 1,
+     "callId": "fe3293db-a097-4a19-be6b-6da5a4709303",
+     "id": "fe3293db-a097-4a19-be6b-6da5a4709303",
+     "memberId": "ec71b99a-5076-40fd-be89-ba1ae8db22a7",
+     "order": 2,
+     "runId": "89fb651d-73f5-43b9-a520-d0c597c15a1f",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 1
+  }
+ ]
+}

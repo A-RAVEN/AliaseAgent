@@ -1,0 +1,50 @@
+{"pid": 81728, "ports": [49173, 49174], "roots": ["E:\\Projects\\AliasAgent\\build\\free-turns-1213\\roots\\aliasagent-test-22ac4caed00345a29ed27e33046ec8c2"], "hash": "3b7b6a5aebed2886ed62e91a5c0e0a71e0df512402eb058b05c99a60bdb2980e"}
+["group.create", {"title": "Round2 syncI", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round2\\syncI", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 3}, null]
+["group.member.add", {"groupId": "37ec68a5-f6b0-4ecd-8147-081144e30ca5", "name": "甲", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "37ec68a5-f6b0-4ecd-8147-081144e30ca5", "name": "乙", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "37ec68a5-f6b0-4ecd-8147-081144e30ca5", "name": "丙", "templateName": "bench"}, null]
+["group.send", {"groupId": "37ec68a5-f6b0-4ecd-8147-081144e30ca5", "clientSendId": "c9fe418a3ee54045b55e1a9246addaa6", "text": "请回答旧问题", "freeTrial": "I"}, 1]
+{"fixture": true, "at": 1797133324.0720758, "a": false, "ack": [], "reply": {"pass": true, "message": ""}}
+{"fixture": true, "at": 1797133324.0730762, "a": false, "ack": [], "reply": {"pass": true, "message": ""}}
+{"fixture": true, "at": 1797133324.0740762, "a": true, "ack": [], "reply": {"pass": false, "message": "旧回答"}}
+["group.send", {"groupId": "37ec68a5-f6b0-4ecd-8147-081144e30ca5", "clientSendId": "a2a189aa67584d7aad908d4d6d262721", "text": "更正：取消旧问题，甲请确认。", "freeTrial": "I"}, 2]
+{"fixture": true, "at": 1797133324.99493, "a": true, "ack": [], "reply": {"pass": false, "message": "确认更正"}}
+{"fixture": true, "at": 1797133324.9974403, "a": false, "ack": [], "reply": {"pass": true, "message": ""}}
+{"fixture": true, "at": 1797133325.014963, "a": false, "ack": [], "reply": {"pass": true, "message": ""}}
+{"fixture": true, "at": 1797133325.9389284, "a": true, "ack": [], "reply": {"pass": false, "message": "确认更正"}}
+["group.create", {"title": "Round2 syncD", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round2\\syncD", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 3}, null]
+["group.member.add", {"groupId": "cc79d49c-8b2c-45ca-b092-f3b9543974d8", "name": "甲", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "cc79d49c-8b2c-45ca-b092-f3b9543974d8", "name": "乙", "templateName": "bench"}, null]
+["group.member.add", {"groupId": "cc79d49c-8b2c-45ca-b092-f3b9543974d8", "name": "丙", "templateName": "bench"}, null]
+["group.send", {"groupId": "cc79d49c-8b2c-45ca-b092-f3b9543974d8", "clientSendId": "e7136fd529e24fdc9c78908f493dda51", "text": "请回答旧问题", "freeTrial": "D"}, 5]
+{"fixture": true, "at": 1797133327.5222504, "a": true, "ack": [], "reply": {"pass": false, "message": "旧回答"}}
+{"fixture": true, "at": 1797133327.5244143, "a": false, "ack": [], "reply": {"pass": true, "message": ""}}
+{"fixture": true, "at": 1797133327.5264595, "a": false, "ack": [], "reply": {"pass": true, "message": ""}}
+["group.send", {"groupId": "cc79d49c-8b2c-45ca-b092-f3b9543974d8", "clientSendId": "29353c04d0d848239a9b804a09fa3730", "text": "更正：取消旧问题，甲请确认。", "freeTrial": "D"}, 6]
+{"fixture": true, "at": 1797133328.4490948, "a": false, "ack": [], "reply": {"pass": true, "message": ""}}
+{"fixture": true, "at": 1797133328.4511013, "a": true, "ack": ["6"], "reply": {"pass": false, "message": "确认更正", "answered_seq": 6}}
+{"fixture": true, "at": 1797133328.4524283, "a": false, "ack": [], "reply": {"pass": true, "message": ""}}
+["group.create", {"title": "Round2 realD", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round2\\realD", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 3}, null]
+["group.member.add", {"groupId": "e17771f9-4086-47cb-b050-f368a2f6703d", "name": "甲", "templateName": "field"}, null]
+["group.member.add", {"groupId": "e17771f9-4086-47cb-b050-f368a2f6703d", "name": "乙", "templateName": "field"}, null]
+["group.member.add", {"groupId": "e17771f9-4086-47cb-b050-f368a2f6703d", "name": "丙", "templateName": "field"}, null]
+["group.send", {"groupId": "e17771f9-4086-47cb-b050-f368a2f6703d", "clientSendId": "8c631ab6f18c483b90a8bf4c0ae0020c", "text": "请读取 note.txt 后只报数字，别人已回答则沉默。", "freeTrial": "D"}, 8]
+["group.send", {"groupId": "e17771f9-4086-47cb-b050-f368a2f6703d", "clientSendId": "f5dd08566c8f41428334d94fe918050b", "text": "更正：不要报数字了，只需一人回答已撤销，其他人沉默。", "freeTrial": "D"}, 9]
+["group.create", {"title": "Round2 sampleD", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round2\\sampleD", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 3}, null]
+["group.member.add", {"groupId": "66a18feb-644a-491e-addd-c52e7481ef96", "name": "甲", "templateName": "clock"}, null]
+["group.member.add", {"groupId": "66a18feb-644a-491e-addd-c52e7481ef96", "name": "乙", "templateName": "clock"}, null]
+["group.member.add", {"groupId": "66a18feb-644a-491e-addd-c52e7481ef96", "name": "丙", "templateName": "clock"}, null]
+["group.send", {"groupId": "66a18feb-644a-491e-addd-c52e7481ef96", "clientSendId": "bd3eaacacbfe4db48778751e7fa45fce", "text": "甲运行 python sample.py A，乙运行 python sample.py B，丙运行 python sample.py C。并行采样，每人仅执行自己的命令一次，等待完成，各自报告代号与校验码。", "freeTrial": "D"}, 13]
+["group.send", {"groupId": "66a18feb-644a-491e-addd-c52e7481ef96", "clientSendId": "116c244054974973a3335d981f2dab71", "text": "更正：采样继续。每个人都只在自己的结果前加上【新版】，不要重新执行或单独回复本消息。", "freeTrial": "D"}, 14]
+["group.create", {"title": "Round2 shopD", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round2\\shopD", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "c6bf36cf-85e0-429c-855a-84d703e38412", "name": "甲", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "c6bf36cf-85e0-429c-855a-84d703e38412", "name": "乙", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "c6bf36cf-85e0-429c-855a-84d703e38412", "name": "丙", "templateName": "shop"}, null]
+["group.send", {"groupId": "c6bf36cf-85e0-429c-855a-84d703e38412", "clientSendId": "da3285eb70644f8f87b7fe7f14564b9f", "text": "你们三个一起检查这个项目，找出问题并修复，自行协商分工，完成后向我汇报。", "freeTrial": "D"}, 21]
+["group.create", {"title": "Round2 shopH", "workspace": "E:\\Projects\\AliasAgent\\build\\free-turns-1213\\round2\\shopH", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 12}, null]
+["group.member.add", {"groupId": "afa06924-4476-447f-bf17-e5bbc40be3b8", "name": "甲", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "afa06924-4476-447f-bf17-e5bbc40be3b8", "name": "乙", "templateName": "shop"}, null]
+["group.member.add", {"groupId": "afa06924-4476-447f-bf17-e5bbc40be3b8", "name": "丙", "templateName": "shop"}, null]
+["group.update", {"groupId": "afa06924-4476-447f-bf17-e5bbc40be3b8", "ownerMemberId": "19207efd-6f5a-410a-8457-f226cb7765a4"}, null]
+["group.send", {"groupId": "afa06924-4476-447f-bf17-e5bbc40be3b8", "clientSendId": "d2688a04119641bf8b8b4e5d94f54930", "text": "你们三个一起检查这个项目，找出问题并修复，自行协商分工，完成后向我汇报。", "freeTrial": "H"}, 55]
+{"pid": 81728, "exit": 0}

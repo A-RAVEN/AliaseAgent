@@ -15,6 +15,17 @@ import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model'
 
 afterEach(cleanup);
 
+it('keeps authorless work notices separate from the user and members', () => {
+  renderGroup({ members: [member('a', '甲')], timeline: [
+    { seq: 1, role: 'user', author: null, authorName: null, content: '请核对' },
+    { seq: 2, role: 'assistant', author: 'a', authorName: '甲', content: '已发布' },
+    { seq: 3, role: 'assistant', author: null, authorName: null, content: '失败原因：unclaimed' },
+  ] });
+  expect(screen.getByTestId('timeline-user-message').textContent).toContain('请核对');
+  expect(screen.getByTestId('timeline-member-message').textContent).toContain('已发布');
+  expect(screen.getByTestId('timeline-system-message').textContent).toContain('失败原因：unclaimed');
+});
+
 function member(id: string, name: string): GroupMemberSummary {
   return {
     id,

@@ -137,7 +137,24 @@ impl Snapshot {
         self.tools = tools;
     }
 }
+fn binding(server: &str, config: &Value, raw: &str, definition: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "mcp:{:x}",
+        Sha256::digest(json!([server, config, raw, definition]).to_string())
+    )
+}
+
+pub(super) fn bindings() -> BTreeMap<String, String> {
+    routes()
+        .into_iter()
+        .map(|(_, _, d, b)| (d["name"].as_str().unwrap().to_owned(), b))
+        .collect()
+}
+
 struct Call {
+    binding: String,
+    recheck: Option<Box<dyn FnOnce() -> bool + Send>>,
     public: String,
     raw: String,
     input: Value,
@@ -257,38 +274,56 @@ pub fn status(_: &Core) -> RpcResult {
 
 // A name may be ambiguous across server names containing "__". Never infer
 // the destination by splitting the public name or by accepting a later collision.
-fn routes() -> Vec<(mpsc::Sender<Call>, String, Value)> {
+fn routes() -> Vec<(mpsc::Sender<Call>, String, Value, String)> {
     let mgr = MANAGER.lock().unwrap();
     let mut names = BTreeMap::<String, usize>::new();
     let mut routes = vec![];
-    for s in mgr.active.values() {
+    for (server, s) in &mgr.active {
         let snapshot = s.view.lock().unwrap();
         for t in &snapshot.tools {
             *names.entry(t.public.clone()).or_default() += 1;
-            routes.push((s.calls.clone(), t.raw.clone(), t.definition.clone()));
+            routes.push((
+                s.calls.clone(),
+                t.raw.clone(),
+                t.definition.clone(),
+                binding(server, &s.config, &t.raw, &t.definition),
+            ));
         }
     }
-    routes.retain(|(_, _, d)| names[d["name"].as_str().unwrap()] == 1);
+    routes.retain(|(_, _, d, _)| names[d["name"].as_str().unwrap()] == 1);
     routes
 }
 pub async fn definitions(_: &Core, _: &[String]) -> Vec<Value> {
-    routes().into_iter().map(|(_, _, d)| d).collect()
+    routes().into_iter().map(|(_, _, d, _)| d).collect()
 }
-pub async fn call(_: &Core, name: &str, input: &Value) -> RpcResult {
+pub async fn call(
+    _: &Core,
+    name: &str,
+    input: &Value,
+    expected: Option<&str>,
+    recheck: Option<Box<dyn FnOnce() -> bool + Send>>,
+) -> RpcResult {
     let unavailable = || {
         error(format!(
             "MCP: tool \"{name}\" is not available: 未发现唯一可用的工具或服务器已关闭"
         ))
     };
-    let Some((calls, raw, _)) = routes().into_iter().find(|(_, _, d)| d["name"] == name) else {
+    let Some((calls, raw, _, binding)) =
+        routes().into_iter().find(|(_, _, d, _)| d["name"] == name)
+    else {
         return Ok(unavailable());
     };
     if !input.is_object() {
         return Ok(error("MCP 工具参数必须是对象"));
     }
+    if expected.is_some_and(|b| b != binding) {
+        return Ok(unavailable());
+    }
     let (reply, result) = oneshot::channel();
     if calls
         .send(Call {
+            binding,
+            recheck,
             public: name.into(),
             raw,
             input: input.clone(),
@@ -372,14 +407,11 @@ impl Runtime {
                 break;
             }
             let name = &self.name;
-            if !self
-                .view
-                .lock()
-                .unwrap()
-                .tools
-                .iter()
-                .any(|t| t.raw == call.raw && t.public == call.public)
-            {
+            if !self.view.lock().unwrap().tools.iter().any(|t| {
+                t.raw == call.raw
+                    && t.public == call.public
+                    && binding(name, &self.config, &t.raw, &t.definition) == call.binding
+            }) {
                 let _ = call.reply.send(error(format!(
                     "MCP {name}: tool \"{}\" is not available: 工具已从服务端移除",
                     call.public
@@ -394,6 +426,10 @@ impl Runtime {
                 )));
                 continue;
             };
+            if call.recheck.is_some_and(|check| !check()) {
+                let _ = call.reply.send(error("execution_grant_expired"));
+                continue;
+            }
             let result = tokio::select! {biased;
                 _=self.shutdown.changed()=>break,
                 _=call.reply.closed()=>{ self.view.lock().unwrap().failed("工具调用已取消"); if let Some(c)=conn.take(){c.close().await} continue; }
@@ -448,4 +484,78 @@ mod tests {
         assert_eq!(d.call.as_millis(), 1001);
         assert_eq!(d.shutdown.as_millis(), 5000);
     }
+}
+
+#[test]
+fn work_mcp_identity_includes_source_configuration_and_schema() {
+    let cfg = json!({"url":"http://localhost/one"});
+    let def = json!({"name":"mcp__demo__read_file","input_schema":{"type":"object"}});
+    let key = binding("demo", &cfg, "read_file", &def);
+    assert_ne!(key, binding("other", &cfg, "read_file", &def));
+    assert_ne!(
+        key,
+        binding(
+            "demo",
+            &json!({"url":"http://localhost/two"}),
+            "read_file",
+            &def
+        )
+    );
+    assert_ne!(
+        key,
+        binding(
+            "demo",
+            &cfg,
+            "read_file",
+            &json!({"name":"mcp__demo__read_file"})
+        )
+    );
+    assert_ne!(key, "read_file");
+}
+
+#[cfg(test)]
+pub(super) async fn work_transport_probe<F, Fut>(probe: F)
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let name = "authorization_probe";
+    let config = json!({"url":"http://localhost/never-connected"});
+    let public = format!("mcp__{name}__read_file");
+    let mut snap = Snapshot::initial(name, &config, Ok(true));
+    snap.tools.push(Tool {
+        public: public.clone(),
+        raw: "read_file".into(),
+        definition: json!({"name":public,"input_schema":{"type":"object"}}),
+    });
+    let (calls, mut rx) = mpsc::channel::<Call>(4);
+    let (quit, _) = watch::channel(false);
+    let server = Server {
+        config,
+        limits: Deadlines::read(&Value::Null),
+        view: Arc::new(Mutex::new(snap)),
+        calls,
+        quit,
+        task: None,
+    };
+    assert!(
+        MANAGER
+            .lock()
+            .unwrap()
+            .active
+            .insert(name.into(), server)
+            .is_none()
+    );
+    let delivery = tokio::spawn(async move {
+        let mut sent = 0;
+        while let Some(mut item) = rx.recv().await {
+            assert!(item.recheck.take().unwrap()());
+            sent += 1;
+            let _ = item.reply.send(json!({"ok":true}));
+        }
+        sent
+    });
+    probe(public).await;
+    MANAGER.lock().unwrap().active.remove(name);
+    assert_eq!(delivery.await.unwrap(), 1);
 }

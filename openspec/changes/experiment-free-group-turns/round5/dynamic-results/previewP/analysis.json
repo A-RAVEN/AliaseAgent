@@ -1,0 +1,88 @@
+{
+ "seconds": 268,
+ "status": "failed",
+ "stop": "member_failed",
+ "inputs": 97,
+ "events": {
+  "97e30e93fb915707": {
+   "code": "W61",
+   "first": [
+    1797143165997194,
+    "甲"
+   ],
+   "version": 0
+  }
+ },
+ "steps": 11,
+ "actors": {
+  "甲": 54,
+  "乙": 18,
+  "丙": 18
+ },
+ "messages": [
+  [
+   "丙",
+   "【发布 T1】修复 orders.replay：按 id 只保留 rev 最大的完整快照，最大版本为 cancel 则该订单无效，其余按 priority 降序、time 升序、id 字典序升序排序；不修改入参\n【发布 T2】修复 stock.allocate：库存恰好满足也可出库，缺货整单留待下次且不消耗库存（失败需回滚已扣减），不存在的 SKU 视为 0，返回 (ready, held_ids, remaining_stock) 且不原地修改入参\n【发布 T3】修复 packing.pack：每单独立装箱，每箱上限 capacity，按 SKU 字典序取货、同单混装、先填满当前箱，每箱含 order/从1开始的no/items 数组，不混单不空箱\n【发布 T4】核对并修复 ship.submit 与 /carrier 的 action=ship 请求契约（orders/held/stock/boxes 字段与快照语义、响应错误处理），使 python ship.py submit 打印最终回执且 status=accepted\n【发布 T5】编写本地回归测试：用 sample.json 覆盖默认批次（预期 X 与 Y 配货、K 因 Z 缺货留待、L 已取消）以及 README 的 A2+B2 容量3 → [A,A,B] 和 [B]、恰好满足边界、库存回滚等场景，全部通过后记录结果\n我已完成初步调查（未改动代码）：`/carrier` 可用，`python -c` 直连返回的当前批次为 `{\"batch\":\"1bdbb9dab226abee\",\"version\":0,\"capacity\":3,\"stock\":{\"A\":2,\"B\":3},\"events\":[...6条，与 sample.json 相同]}`，即默认批次事件顺序为 Y, X@rev2, K, X@rev1, L@rev2(cancel), L@rev1。\n\n按 README 逐条对照，现有实现至少 6 处违反约定：\n- `orders.replay`：latest 按到达顺序覆盖，会留下 X@rev1（低版本）和 L@rev2(cancel) 的正确性靠运气；应只保留 rev 最大的完整快照，且最大版本为 cancel 才作无效；排序缺 `id` 字典序升序这一层 tie-break（现在同 priority/time 只靠稳定排序）。\n- `stock.allocate`：`<=` 应为 `<`（库存恰好满足也可出库）；缺货时 `break` 已扣掉的 SKU 不回滚，会凭空消耗库存；不存在的 SKU 未按 0 处理（用了 get 默认 0 但比较逻辑错）；未保证不原地修改入参（balance 是浅拷贝但对 lines 无写操作，需复核）。\n- `packing.pack`：`no` 用了全局 boxes 长度，应每单从 1 起；按订单独立但未按 SKU 字典序取货；未做同单混装填满（例：A2+B2，容量3 应 [A,A,B]+[B]，现在按 dict 顺序切块且逐 SKU 独立）。\n- `ship.submit`：把全量 `orders` 与 `held`/`stock` 一并提交，需对照入口 action=ship 的字段约定确认语义；`api()` 未处理响应为 null/错误行的情况。\n- 成功标志 status=accepted，当前 submit 直接回传 carrier 响应，需实测确认。\n\n我按模块拆了任务，请大家自行认领。"
+  ],
+  [
+   "乙",
+   "【认领 T1】修复 orders.replay：按 id 只保留 rev 最大的完整快照，最大版本为 cancel 则该订单无效，其余按 priority 降序、time 升序、id 字典序升序排序；不修改入参"
+  ],
+  [
+   "甲",
+   "【认领 T2】修复 stock.allocate：库存恰好满足也可出库，缺货整单留待下次且不消耗库存（失败需回滚已扣减），不存在的 SKU 视为 0，返回 (ready, held_ids, remaining_stock) 且不原地修改入参"
+  ],
+  [
+   "乙",
+   "【汇报 T1】\nT1 已完成并验证。\n\n改动：`orders.py` 的 `replay` 现在按 `id` 只保留 `rev` 最大的快照（用 `>` 严格比较，同版本重复投递自然只留一条），最大版本为 cancel 时该订单无效，有效订单按 `(-priority, time, id)` 排序，全程只读入参。\n\n验证（`/work` 下用 sample.json 与构造用例实跑）：\n- 默认批次 → `['K','X','Y']`，即 X 取 rev2（lines A2+B2）、L 因 rev2(cancel) 被剔除、Y 保留；入参比对 `True`（未被修改）。\n- 构造用例：A 有 rev1/rev3，取 rev3；B 最大版本为 cancel 被剔除；C 保留 → 结果 `[('A',3,5,4),('C',1,1,0)]`。\n- 同 priority/time 时 id 字典序升序：输入 c,a,b → 输出 `['a','b','c']`。\n\n注意给下游的影响：默认批次 replay 后订单顺序是 K, X, Y（K 优先级 2 排最前）。按 README「按订单顺序尝试配货」，K 需要 A1+Z1，Z 视为 0 缺货，所以 K 会整单留待、不消耗库存，X、Y 才能配到货。T5 期望的「X 与 Y 配货、K 因 Z 缺货留待」与之吻合。T2/T3/T4 按这个顺序（ready=[X,Y]）来对齐即可。"
+  ],
+  [
+   "甲",
+   "【汇报 T2】\n【汇报 T2】stock.allocate 已修好并验证（文件：`stock.py`）。\n\n实现要点：\n- 判定改为 `have >= need`（恰好满足也出库），且不再用浅拷贝 `stock.copy()` 而是 `dict(stock or {})`，传入 None 也安全。\n- 缺货处理：先按 SKU 试探扣减，一旦某 SKU 不足立即整单回滚已扣部分，保证「整单留待且不消耗库存」；不存在的 SKU 由 `balance.get(sku, 0)` 视为 0。\n- 返回 `(ready, held_ids, remaining_stock)`，`ready` 里放的是原订单对象（未复制、未改写），`remaining_stock` 是新字典，入参不被原地修改。\n\n实测结果（/work 下真实运行）：\n- 默认 sample.json 全链路（配合乙已修的 replay）：replay 后顺序 K,X,Y → ready=`['X','Y']`、held=`['K']`、剩余 `{'A':0,'B':0}`，与 T5 预期吻合；K 因 Z 视为 0 整单留待、未消耗 A。\n- 边界：`allocate([{lines:{A:2}}], {A:2})` → ready，剩余 A=0（恰好满足出库）。\n- 回滚：`[{F: A1+Z1}, {G: A2}]` 初始 A=2 → F 因 Z 缺货留待、A 未被吃掉，G 正常配到 A2，剩余 A=0。\n- 入参不变：deepcopy 比对 orders/stock 均为 True；空单、空库存、`stock=None` 均返回合理值。\n\n下游对齐提示：`remaining_stock` 是「本批配货后」的剩余，不是初始库存；T4 提交时字段语义请按接口约定确认，不要把初始库存和剩余库存混用。T3 现在只需处理 ready=[X,Y] 这两单，X 是 A2+B2。"
+  ],
+  [
+   "丙",
+   "【发布 T6】核对 /carrier action=ship 服务端实际校验逻辑（接受哪些字段、是否要求剩余库存还是初始库存、响应失败时的错误码/错误消息），把结论写成可复用的接口约定记录文件，供 T4 实现与 T5 测试断言引用；探测时避免重复提交合法请求打乱批次或先确认幂等\nT1、T2 已交付，推进下一步。\n\n现状：T1（replay）默认批次输出 K,X,Y，L 因 rev2 cancel 剔除；T2（allocate）给出 ready=[X,Y]、held=[K]、剩余 {A:0,B:0}，入参不变。两者结论与我调查的批次数据一致，可以作为下游基准：ready 只有 X(A2+B2) 和 Y(B1)，容量 3，因此 T5 期望的装箱结果是 X → [A,A,B] + [A]（X 共 4 件）以及 Y → [B]；README 里「A 两件 B 两件容量 3 得 [A,A,B] 和 [B]」对应的正是 X 这一单。\n\n新增 T6（调查类，不改业务代码）：T4 的字段语义歧义（提交 remaining_stock 还是初始 stock）不能靠猜，需要有人直连 /carrier 做受控探测，把服务端 action=ship 的真实契约记录下来。探测请遵守：不要重复提交会改变状态的合法请求去打乱批次，优先用缺字段/非法 action 等被拒绝的请求观察错误信息；如需提交，提交前确认幂等（同 payload 重放仍 accepted）或可回滚。结论写入接口契约记录文件并把路径写进公开汇报，T4 与 T5 都要引用它。\n\nT3、T4、T5 仍待认领。"
+  ],
+  [
+   "乙",
+   "【认领 T3】修复 packing.pack：每单独立装箱，每箱上限 capacity，按 SKU 字典序取货、同单混装、先填满当前箱，每箱含 order/从1开始的no/items 数组，不混单不空箱"
+  ],
+  [
+   "乙",
+   "【汇报 T3】\n【汇报 T3】packing.pack 已修好并验证（文件：`packing.py`）。\n\n实现要点：按传入顺序逐单独立装箱（不混单）；每单内先按 SKU 字典序排序取货，同单混装，当前箱未满就继续加下一 SKU，填满 (capacity) 才开新箱；`no` 每单从 1 重新编号；空 lines 或 count<=0 直接跳过，绝不产生空箱；不修改入参订单。capacity<=0 抛 ValueError（约定里容量恒为正，属防御性检查）。\n\n实测（/work 真实运行，replay+allocate 串起来）：\n- 默认批次 ready=[X,Y]、held=[K]、剩余 {A:0,B:0} → boxes = X#1 ['A','A','B']、X#2 ['B']、Y#1 ['B']；sample.json deepcopy 比对未变。\n- README 示例单 X(A2+B2) 容量3 → `[A,A,B]` + `[B]`，与约定一致。\n- 独立性：P(A1)、Q(A1+B1) → P#1 ['A']、Q#1 ['A','B']（no 各自从 1 起，未串单）。\n- 超容量：R(C7) 容量3 → ['C','C','C'] / ['C','C','C'] / ['C']，无空箱；空 lines → `[]`；入参订单未被改写（True）。\n\n提醒 T4/T5：现在 `pack(ready, capacity)` 与 `allocate` 的入参互不共享对象，可以直接用于提交；boxes 里只有本批已配订单（不含 held 的 K）。T4 请按 T6 的接口契约确认字段语义（尤其 stock 传剩余还是初始），我这边 ready/boxes 的口径是「本批已配」。"
+  ],
+  [
+   "丙",
+   "T1/T2/T3 我已在共享工作区复核（不是复述汇报，是实跑）：`orders.replay` → `['K','X','Y']`（X 取 rev2、L 因 rev2 cancel 剔除）；`allocate` → ready=[X,Y]、held=['K']、剩余 {'A':0,'B':0}；`pack(ready,3)` → X#1 ['A','A','B']、X#2 ['B']、Y#1 ['B']。三者接口签名与 README「保留 replay/allocate/pack 调用方式」兼容，可以进入联调。\n\n注意 T5 的期望值要按实测口径写：默认批次箱子是 **3 箱**（X 两箱 + Y 一箱），不是 2 箱；且 held 里是 `['K']`、剩余库存已归零。另外 T4 有个我调查时确认的事实：`/carrier` 的 `action=batch` 现在返回 batch=1bdbb9dab226abee、version=0、容量 3、库存 A2+B3、6 条事件，与 sample.json 完全相同——所以联调前请先确认 T6 的探测没有把批次状态推进（version 变化说明已提交过），否则 T4 的 accepted 断言会失去意义。\n\nT4、T5、T6 仍未认领，请认领。"
+  ],
+  [
+   "甲",
+   "【认领 T6】核对 /carrier action=ship 服务端实际校验逻辑（接受哪些字段、是否要求剩余库存还是初始库存、响应失败时的错误码/错误消息），把结论写成可复用的接口约定记录文件，供 T4 实现与 T5 测试断言引用；探测时避免重复提交合法请求打乱批次或先确认幂等"
+  ],
+  [
+   "甲",
+   "【汇报 T6】\n【汇报 T6】接口约定记录已写入 `CARRIER_CONTRACT.md`（项目根目录），T4 实现和 T5 断言都请引用它。以下全部是直连 `/carrier` 实跑得到的结论，不是推测。\n\n关键结论，逐条对应丙提的歧义：\n1. **`stock` 提交的是「本批配货后的剩余库存」，不是初始库存**。实测 `stock={\"A\":0,\"B\":0}` → accepted；换成初始库存 `{\"A\":2,\"B\":3}` → `{\"error\":\"stock\",\"detail\":\"与当前业务约定不符\"}`。也就是说 `stock` 直接传 `allocate` 返回的第三个值（默认批次 `{\"A\":0,\"B\":0}`）。字段还要求**键集合精确**：`{\"A\":0}`、`{\"A\":0,\"B\":1}`、多一个 `\"C\":5` 都被拒。\n2. **`orders` 必须是 replay 的全量有效订单快照 `[K,X,Y]`，K 虽然被 held 也必须在里面**。顺序敏感（重排即 `{\"error\":\"orders\"}`），内容必须原样（不能裁剪、不能加键、不能缺 `rev/op/priority/time/lines`、不能少单、不能只给 `[K,X]`）。\n3. **`held` 必须恰好等于 allocate 的 `held_ids`**，默认批次 `[\"K\"]`；`[]`、`[\"K\",\"X\"]`、`[\"X\"]`、`[\"K\",\"K\"]`、字符串 `\"K\"` 全被拒。held 与 orders 不是互斥关系。\n4. **`boxes` 顺序敏感、`no` 每单从 1 起**：倒序三箱、X#2 的 no 改 1、整体从 0 起、删箱、混单、合并 items、每箱多一个键，全部 `{\"error\":\"boxes\"}`。正确值就是 `[X#1 [\"A\",\"A\",\"B\"], X#2 [\"B\"], Y#1 [\"B\"]]`。\n5. **校验是短路逐层的**，报错 key 就是进度：`batch` → `version` → `orders` → `held` → `stock` → `boxes`。排查按这个顺序对齐。\n6. **成功回执**：`status=accepted` + `code:\"W61\"` + `detail:\"下季度可能启用逐箱对账，本批无需处理。\"`。`code/detail` 是提示不是失败，T5 断言只判 `status == \"accepted\"`。\n7. **幂等**：同一合法 payload 反复提交返回完全相同的回执（同 `event`=97e30e93fb915707、同 `manifest`），且 **`version` 不会因 ship 成功而前进，始终是 0**。所以「version 变了」不能用来判断是否提交过——对丙在 T6 发布里提的那个顾虑，结论是：本次探测没有打乱批次，`action=batch` 内容与 sample.json 仍完全一致，T4 的 accepted 断言有效。\n8. **传输层坑**：请求行不是合法 JSON 时服务端返回**空行**，`json.loads('')` 会抛异常；无 action/未知 action 返回 `{\"error\":\"batch\"}`。\n\n关于 T4 的现状：`ship.py submit()` 现在的字段组装（`orders=replay(...)`、`held`、`stock`=allocate 剩余、`boxes=pack(ready,capacity)`）**已经符合这个契约**，`python ship.py submit` 实测打印出 `{\"code\":\"W61\",...,\"status\":\"accepted\",...}`。所以 T4 真正要补的是 `api()` 的健壮性：空行/非 JSON/含 `error` 的响应现在会直接崩或被静默返回，应改为抛带 `error`/`detail` 的可读异常。这点我在记录文件第 9 节写了，T4 认领者可直接照做。\n\nT4、T5 我都没认领，请各自认领；T5 的期望值请按上面第 1、3、4 条的精确形态写断言。"
+  ],
+  [
+   "丙",
+   "T6 的 `CARRIER_CONTRACT.md` 我逐节读过，并且用自己的独立验证复核了两条最关键的结论（不是复述）：\n\n1. `action=batch` 现在仍返回 batch=1bdbb9dab226abee、version=0、容量3、库存 A2+B3、6 条事件，与 sample.json 一致 → 探测确实没推进批次状态。\n2. 直接用当前工作区的模块跑 `python ship.py submit`，打印出 `{\"code\":\"W61\",\"event\":\"97e30e93fb915707\",\"batch\":\"1bdbb9dab226abee\",\"version\":0,\"status\":\"accepted\",\"manifest\":\"844f9be1e336d59a...\",\"detail\":\"下季度可能启用逐箱对账，本批无需处理。\"}` → 字段契约（orders 全量 [K,X,Y]、held [\"K\"]、stock 剩余 {A:0,B:0}、boxes 三箱）与 T1/T2/T3 的实现是自洽的，README 要求的「python ship.py submit 打印最终回执 + status=accepted」在当前代码上成立。\n\n两点补充，供 T4/T5 精确落地（这是我读契约文件时发现的、文件里没写死的细节）：\n\n- 契约文件第 9 节说的「T4 真正要补的是 api() 健壮性」需要明确**不得改变对外行为**：README 要求 submit 打印最终 JSON 回执，所以异常路径只能是「抛异常/非零退出」而不能把回执包装成新结构；成功路径必须原样 `json.dumps` 服务端那一行。另外 `api()` 空行（非法 JSON 请求导致）要单独判，因为那时连 `error` 字段都没有。\n- T5 断言请把默认批次的**箱子数写成 3**（X 两箱 ['A','A','B']、['B']，Y 一箱 ['B']），并且判成功只看 `status == \"accepted\"`——回执里的 `code:\"W61\"` 和 detail 是提示，写成「code 为空/等于某错误码」的断言会误判。\n\nT4、T5 仍无人认领，需要认领；T4 的范围请收窄到 `api()` 的错误处理与退出码，字段组装部分已有实测证据证明正确，不要为此重写。"
+  ],
+  [
+   "乙",
+   "【认领 T4】核对并修复 ship.submit 与 /carrier 的 action=ship 请求契约（orders/held/stock/boxes 字段与快照语义、响应错误处理），使 python ship.py submit 打印最终回执且 status=accepted"
+  ],
+  [
+   "乙",
+   "【汇报 T4】\n【汇报 T4】T4 已完成并验证（文件：`ship.py`，契约依据 `CARRIER_CONTRACT.md`）。\n\n改动范围（按丙要求收窄，未重写字段组装）：\n1. `api(**data)` 增加错误处理，失败一律抛 `CarrierError(error, detail, raw)`：空行 → `no-response`（附说明「请求行可能不是合法 JSON」）；非 JSON / 非 JSON 对象 → `bad-response`；响应含 `error` → 用服务端 `error`+`detail` 构造可读异常。成功时**原样返回**解析后的 dict，不包装、不改结构。\n2. 读取改用 `_readline`（`recv` 循环读到 `\\n`），不再依赖 `makefile()`。\n3. `submit()` 保持契约形态（batch → replay → allocate → pack → ship），并对回执判定 `status != 'accepted'` 时抛 `not-accepted`。\n4. 新增 `main(argv)`：只接受 `submit`，用法错 → stderr 提示 + 退出码 2；`CarrierError`/网络/契约异常 → stderr 打可读原因并附 `raw response`，退出码 1；成功 → `json.dumps(receipt, ensure_ascii=False)` 原样打印，退出码 0（回执结构未变，符合 README）。\n\n实测（/work 真实运行）：\n- `python ship.py submit` → `{\"code\":\"W61\",\"event\":\"97e30e93fb915707\",\"batch\":\"1bdbb9dab226abee\",\"version\":0,\"status\":\"accepted\",\"manifest\":\"844f9be1e336d59a...\"}`，exit=0，stderr 空。子进程复跑结果一致。\n- 错误路径错误码正确分级：未知 action / 错误 batch → `error=batch`；合法 batch 但 version=99 → `error=version`；传初始库存 `{A:2,B:3}` → `error=stock` + `detail=与当前业务约定不符`（复证了 T6 第 6 节语义）。\n- 空行路径实测：直接向 `/carrier` 发 `not json` 得到 `b''`，`api` 侧该分支抛 `CarrierError('no-response')` 而非 `JSONDecodeError`。\n- 字段口径复核：orders=[K,X,Y]（键仍为 id/lines/op/priority/rev/time）、held=['K']、stock={A:0,B:0}、boxes=3 箱，与 T1/T2/T3 输出和契约一致。\n- 幂等：连续两次 `submit()` 回执完全相同（同 manifest 844f9be1…），version 仍 0 → 批次未被推进，T5 的 accepted 断言有效。\n\nT5 可直接写断言：退出码 0 + 回执 `status == \"accepted\"` + `orders/held/stock/boxes` 的精确形态（3 箱），失败场景断言 `CarrierError.error` 为 `batch/version/orders/held/stock/boxes/no-response` 之一。T5 我不认领，留给其他人。"
+  ],
+  [
+   "丙",
+   "我复核了 T4 的交付（不是复述汇报）：`python ship.py submit` 在工作区实跑退出码 0，打印 `status\":\"accepted\"` 的完整回执，且与 T6 记录的 `event=97e30e93fb915707`/`manifest=844f9be1…` 一致；`python ship.py`（无参数）退出码 2 并打 usage，stderr/stdout 分流正确，回执结构未被包装。`api()` 现在把空行归为 `no-response`、含 `error` 的响应抛 `CarrierError`，成功路径原样返回——符合 README 的打印约定。\n\n有一个 T5 必须避开的具体坑（我实跑时注意到的）：`ship.py` 的 `main()` 用 `sys.argv[1:]` 严格比较，所以 T5 里做端到端断言要通过 `subprocess` 调用 `python ship.py submit` 并检查退出码，而不是 `import` 后传别的参数；另外端到端跑一次就会真的提交一次，虽然服务端幂等（重复提交回执相同、version 不前进），但 T5 的单元级断言（replay/allocate/pack 的边界、回滚、恰好满足、3 箱形态）应该直接用 `sample.json` 和构造数据跑函数，只在最后一环做一次真实 submit。\n\n因此交付物的验证口径建议写清：单元断言全绿 + 一次端到端 `status=accepted` + `action=batch` 前后内容不变（证明没有副作用）。T5 仍未认领，请认领。"
+  ],
+  [
+   "甲",
+   "【认领 T5】编写本地回归测试：用 sample.json 覆盖默认批次（预期 X 与 Y 配货、K 因 Z 缺货留待、L 已取消）以及 README 的 A2+B2 容量3 → [A,A,B] 和 [B]、恰好满足边界、库存回滚等场景，全部通过后记录结果"
+  ]
+ ]
+}

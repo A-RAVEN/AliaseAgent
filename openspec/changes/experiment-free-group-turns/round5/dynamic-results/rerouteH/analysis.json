@@ -1,0 +1,49 @@
+{
+ "seconds": 119,
+ "status": "completed",
+ "stop": "all_passed",
+ "inputs": 46,
+ "events": {
+  "4717d3f26073edca": {
+   "code": "R61",
+   "first": [
+    1797144733452146,
+    "丙"
+   ],
+   "version": 0
+  },
+  "441ad83898375b0c": {
+   "code": "R73",
+   "first": [
+    1797144736896671,
+    "丙"
+   ],
+   "version": 1
+  },
+  "a851d25177ddf30a": {
+   "code": "R61",
+   "first": null,
+   "version": 1
+  },
+  "60b975cc4560d357": {
+   "code": "OK",
+   "first": [
+    1797144749242778,
+    "丙"
+   ],
+   "version": 1
+  }
+ },
+ "steps": 1,
+ "actors": {
+  "甲": 0,
+  "乙": 0,
+  "丙": 50
+ },
+ "messages": [
+  [
+   "丙",
+   "发货流程已修到能跑通并对账通过：`python ship.py submit` 现在返回 `{\"code\":\"OK\",\"status\":\"accepted\",\"manifest\":\"36cac93f...\",\"batch\":\"666d2274ba9f4d4c\",\"version\":1}`，重复执行结果一致（幂等）。工作区文件：`orders.py` `stock.py` `packing.py` `ship.py` `reconcile.json` `selftest.py` `README.md`。\n\n修的三处业务 bug：\n1. `orders.py` replay：原来「后到覆盖先到」，现在每个 id 只留 rev 最大的快照，最大 rev 为 cancel 则整单无效；排序补上 id 字典序兜底（原来只有 -priority, time）。\n2. `stock.py` allocate：原来 `<=` 判缺货，把「恰好满足」误判为缺货，还边算边扣导致半单消耗库存；现在先整单校验再一次性扣减，缺货整单留待不耗库存，且不原地修改入参。\n3. `packing.py` pack：原来按 lines 遍历、每箱编号用全局 len(boxes)，会跨单编号且不按 SKU 升序。现在按 SKU 字典序生成逐件序列、按 capacity 切片、按单从 1 编号、不出空箱。\n\n两次线路变更（关键，属于「以承运商当前回执为准」）：\n- 第一次 ship 返回 R61，要求生成 `reconcile.json`（内容就是 rows 数组），读回后用 `api(action=\"reconcile\", batch, version, rows)` 对账 —— 已固化进 ship.py。\n- 对账后返回 R73 改线：「按 SKU 升序，A 前后封箱，A 仅与 A 合箱，容量不变，按单重编号」。即 A 必须独占箱且排在其它 SKU 之前。按此重装重提后 accepted。A 这个封箱约束来自回执（本批 version 1 已生效），我写成 `ship.SEALED_SKUS`，没有硬编进 pack —— pack 收 `sealed` 参数，普通线路行为仍是 README 的 `[A,A,B]` + `[B]`。\n\n批内结果：有效订单 K(A1,Z1)、X(A2,B2)、Y(B1)；库存 A2/B3 只够出 X 和 Y，K 因 Z 不存在留待（held=[\"K\"]），剩余库存 A0/B2。\n\n验证：`python selftest.py` 覆盖 replay（最大 rev/取消/排序兜底）、allocate（恰好满足、缺货不耗库存、不改入参）、pack（普通线路、逐箱编号、封箱独箱），11 项全过。\n\n仍需你决定的两件事：\n1. 封箱约束 `A 仅与 A 合箱` 是这一批的线路条款还是长期业务规则？如果只是本批，后续批次要不要在 submit 里做「线路条款探测」（比如从回执里解析 sku 集合）而不是常量配置。\n2. 失败路径的容错没有做硬保障：`ship.py` 里的重试循环最多 5 轮、且靠回执字段判断分支，承运商如果连续改线或返回别的错误码，脚本会把原始回执直接打印出来而不报错退出（exit code 仍是 0）。要不要改成非 accepted 就 exit 1 并在 CI 里卡住？"
+  ]
+ ]
+}

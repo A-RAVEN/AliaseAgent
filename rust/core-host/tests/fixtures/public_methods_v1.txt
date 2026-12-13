@@ -43,6 +43,13 @@ reference.preview
 group.create
 group.update
 group.chain
+group.work.list
+group.work.get
+group.work.cancel
+group.work.delete
+group.work.resolve
+group.work.policy
+group.work.trust
 group.task.get
 group.step.retry
 group.step.end

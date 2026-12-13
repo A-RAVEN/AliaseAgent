@@ -1,0 +1,3 @@
+{"pid": 520, "socket": "/tmp/r5-948242a63f734fb994f66560edefc350"}
+[1797142059599044, {"action": "batch"}, {"capacity": 3, "stock": {"A": 2, "B": 3}, "events": [{"id": "Y", "lines": {"B": 1}, "rev": 1, "op": "put", "priority": 1, "time": 0}, {"id": "X", "lines": {"B": 2, "A": 2}, "rev": 2, "op": "put", "priority": 1, "time": 0}, {"id": "K", "lines": {"A": 1, "Z": 1}, "rev": 1, "op": "put", "priority": 2, "time": 0}, {"id": "X", "lines": {"A": 1}, "rev": 1, "op": "put", "priority": 1, "time": 0}, {"id": "L", "lines": {}, "rev": 2, "op": "cancel", "priority": 1, "time": 0}, {"id": "L", "lines": {"A": 1}, "rev": 1, "op": "put", "priority": 1, "time": 0}], "batch": "10dcf2606fcf0fb1", "version": 0}]
+{"closed": true}

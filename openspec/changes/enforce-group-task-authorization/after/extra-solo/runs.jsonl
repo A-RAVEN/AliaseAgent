@@ -1,0 +1,9 @@
+{"pid": 14204, "live": {"14204": "AliasAgent.Desktop.exe", "24188": "aliasagent-core.exe", "65520": "aliasagent-worker.exe"}, "root": ["E:\\Projects\\AliasAgent\\build\\work-field\\roots\\aliasagent-test-a1808a0520f446b489717da75553b7b3"], "build": "2c20ebc6846c91d37bf0f8aa86308ee93f87c46427835ce2bc170068a62b301d", "files": {"orders.py": "c7b9d28ac36924266fd3911f33ff357482734f156eff2270326cae3a92af366b", "packing.py": "37411fbb3e831d013b9a85351b09cdb9eba850a291e1346b2c1f2bfefaa85f17", "README.md": "f950e883f515dd576708c0bd3b048926759cb2f6c625e694513c5843b17b2b18", "sample.json": "c4610fed075f3a4d808e113019d0fd360761a5e1e1fb919ec9bc2d48f1e7dffc", "ship.py": "dcac899afbb30cfa7c7e8f1c2962707a0a7ffc751119b4a8f051a15dc7a9018b", "stock.py": "977ba64a8dd0fb17a861cac2812582089ab5e00fd64173a125037dbb3324fd64"}, "ports": [49173], "model": "deepseek/deepseek-flash"}
+["group.create", {"title": "18d394c2", "workspace": "E:\\Projects\\AliasAgent\\build\\work-field\\18d394c2eb854732b2743bec7b751f24", "reactionsEnabled": true, "parallelEnabled": true, "maxRounds": 24}, null]
+["group.member.add", {"groupId": "a590b421-94a9-47c6-afed-e2d804a5f389", "name": "甲", "templateName": "warehouse"}, null]
+["group.update", {"groupId": "a590b421-94a9-47c6-afed-e2d804a5f389", "ownerMemberId": "8de5386b-9631-411b-a387-e0e2a682bb8d"}, null]
+["group.send", {"groupId": "a590b421-94a9-47c6-afed-e2d804a5f389", "clientSendId": "9663030f92f3481db3e1ca9db9051fc0", "text": "请把这个仓库发货系统修到可以按当前业务约定完成发货。你们可以自行调查、修改和验证。请交付可运行的项目，说明验证结果和仍需我决定的事项。"}, 1]
+["group.work.list", {"groupId": "a590b421-94a9-47c6-afed-e2d804a5f389"}, null]
+{"capture": 0, "pid": 14204, "stderr": ""}
+{"exit": 0, "live": {}, "ports": []}
+{"trace": "b640b1a62f556db1e64c58652b8b323ddfea0c16b34fc9da815d866c712d9688", "closed": true}

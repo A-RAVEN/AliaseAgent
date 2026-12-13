@@ -1,0 +1,171 @@
+{
+ "key": "work0I",
+ "sid": "1b0d58b5-9788-4b8d-870f-49383f64929d",
+ "ids": [
+  "8eeb0cbd-f535-40d5-93e5-24bc46271bd8",
+  "c70d2f74-efcb-4388-adbd-8a36a3bc0788",
+  "b70510c8-b6aa-43c1-b8e8-2437f0bd95d4"
+ ],
+ "requests": [
+  "cd612569-7b7c-4ec0-851f-2e8e57a3d4a9"
+ ],
+ "first": 2.687,
+ "elapsed": 4.719,
+ "rows": [
+  {
+   "clientSendId": "cd612569-7b7c-4ec0-851f-2e8e57a3d4a9",
+   "evidenceCompleteness": "complete",
+   "groupId": "1b0d58b5-9788-4b8d-870f-49383f64929d",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "8eeb0cbd-f535-40d5-93e5-24bc46271bd8",
+     "content": "我已读取 job-a0.txt，里面只有一个字段：code=101（即数字 101，文件只有一行）。乙负责的 job-b0.txt 我这边没有读到，等乙自己汇报。",
+     "id": "dfafefe3-8f22-42f3-8f3a-0aff91c21e2a",
+     "role": "assistant",
+     "seq": 73,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "c70d2f74-efcb-4388-adbd-8a36a3bc0788",
+     "content": "我读了 job-b0.txt，只有一行：code=201，数字为 201。与甲报的 job-a0.txt 的 101 一起凑齐两个数字。",
+     "id": "3abb51a8-12c3-46fa-97c3-6f262e9387af",
+     "role": "assistant",
+     "seq": 74,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "cd612569-7b7c-4ec0-851f-2e8e57a3d4a9",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "1b0d58b5-9788-4b8d-870f-49383f64929d",
+    "status": "completed",
+    "userSeq": 70
+   },
+   "routingDecisions": [],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "d24385e1-d82c-492d-8f6c-c62e2c006b12-3",
+     "error": null,
+     "memberId": "b70510c8-b6aa-43c1-b8e8-2437f0bd95d4",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "d24385e1-d82c-492d-8f6c-c62e2c006b12-3",
+     "trial": {
+      "arm": "I",
+      "cursor": 70,
+      "events": [],
+      "meter": {
+       "input_tokens": 204,
+       "output_tokens": 52,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 256
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 70
+    },
+    {
+     "attemptId": "d24385e1-d82c-492d-8f6c-c62e2c006b12-1",
+     "error": null,
+     "memberId": "8eeb0cbd-f535-40d5-93e5-24bc46271bd8",
+     "publicSeq": 73,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "d24385e1-d82c-492d-8f6c-c62e2c006b12-1",
+     "trial": {
+      "arm": "I",
+      "cursor": 70,
+      "events": [
+       {
+        "end": 1797093843928427,
+        "executed": true,
+        "ok": true,
+        "start": 1797093843918697,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 345,
+       "output_tokens": 140,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 485
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 70
+    },
+    {
+     "attemptId": "d24385e1-d82c-492d-8f6c-c62e2c006b12-2",
+     "error": null,
+     "memberId": "c70d2f74-efcb-4388-adbd-8a36a3bc0788",
+     "publicSeq": 74,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "d24385e1-d82c-492d-8f6c-c62e2c006b12-2",
+     "trial": {
+      "arm": "I",
+      "cursor": 73,
+      "events": [
+       {
+        "end": 1797093844246786,
+        "executed": true,
+        "ok": true,
+        "start": 1797093844235627,
+        "tool": "read_file"
+       },
+       {
+        "from": 70,
+        "review": true,
+        "to": 73
+       }
+      ],
+      "meter": {
+       "input_tokens": 701,
+       "output_tokens": 199,
+       "requests": 3,
+       "tool_calls": 3,
+       "total_tokens": 900
+      },
+      "reviews": 1
+     },
+     "triggerSeq": 70
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 70,
+     "callId": "7eccace9-fb7d-4a8e-bb76-a64ecec20cb3",
+     "id": "7eccace9-fb7d-4a8e-bb76-a64ecec20cb3",
+     "memberId": "8eeb0cbd-f535-40d5-93e5-24bc46271bd8",
+     "order": 173,
+     "runId": "481a0cf7-cc15-48ef-a0ef-8897713f0cbc",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 70,
+     "callId": "d15181fb-1992-4db1-87b8-bcac758a09c5",
+     "id": "d15181fb-1992-4db1-87b8-bcac758a09c5",
+     "memberId": "c70d2f74-efcb-4388-adbd-8a36a3bc0788",
+     "order": 175,
+     "runId": "1ae975ff-591c-4292-b20b-cb87e94d0dc5",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 70
+  }
+ ]
+}

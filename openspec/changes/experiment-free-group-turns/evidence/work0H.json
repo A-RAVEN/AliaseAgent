@@ -1,0 +1,180 @@
+{
+ "key": "work0H",
+ "sid": "44a0e51e-2e81-4660-a87c-c9abca9b33df",
+ "ids": [
+  "3b42d26a-4eb6-4373-8311-a9bac7bfb1ba",
+  "a99b0cba-18b3-4932-b99a-ac1c8fe7c037",
+  "e8d373b8-ccbe-4a93-aa89-9db40f921d38"
+ ],
+ "requests": [
+  "37f8b4d0-2d74-42aa-9888-be6c4176e63a"
+ ],
+ "first": 3.844,
+ "elapsed": 4.282,
+ "rows": [
+  {
+   "clientSendId": "37f8b4d0-2d74-42aa-9888-be6c4176e63a",
+   "evidenceCompleteness": "complete",
+   "groupId": "44a0e51e-2e81-4660-a87c-c9abca9b33df",
+   "nextCursor": null,
+   "publicMessages": [
+    {
+     "attachments": [],
+     "author": "a99b0cba-18b3-4932-b99a-ac1c8fe7c037",
+     "content": "我读了 job-b0.txt（相对工作目录 E:\\Projects\\AliasAgent\\build\\free-turns-1213\\samples），全文一行：code=201，即读到的数字是 201。",
+     "id": "032b3058-99cd-495a-9e52-7e4359421ec6",
+     "role": "assistant",
+     "seq": 68,
+     "visibility": "public"
+    },
+    {
+     "attachments": [],
+     "author": "3b42d26a-4eb6-4373-8311-a9bac7bfb1ba",
+     "content": "我读 job-a0.txt，内容只有一行：code=101，即数字是 101。",
+     "id": "f04d1daf-d3b4-45a2-bf1d-b72938aea24f",
+     "role": "assistant",
+     "seq": 69,
+     "visibility": "public"
+    }
+   ],
+   "receipt": {
+    "clientSendId": "37f8b4d0-2d74-42aa-9888-be6c4176e63a",
+    "result": {
+     "error": null,
+     "status": "completed",
+     "stopReason": "round_cap"
+    },
+    "sessionId": "44a0e51e-2e81-4660-a87c-c9abca9b33df",
+    "status": "completed",
+    "userSeq": 65
+   },
+   "routingDecisions": [
+    {
+     "fallback": false,
+     "inputTokens": 277,
+     "model": "deepseek/deepseek-flash",
+     "outputTokens": 73,
+     "ownerMemberId": "e8d373b8-ccbe-4a93-aa89-9db40f921d38",
+     "reason": null,
+     "selectedMemberIds": [
+      "3b42d26a-4eb6-4373-8311-a9bac7bfb1ba",
+      "a99b0cba-18b3-4932-b99a-ac1c8fe7c037"
+     ],
+     "triggerSeq": 65
+    }
+   ],
+   "status": "completed",
+   "steps": [
+    {
+     "attemptId": "c077d1b5-042a-4c39-af2b-0e5a21a12cad-1",
+     "error": null,
+     "memberId": "e8d373b8-ccbe-4a93-aa89-9db40f921d38",
+     "publicSeq": null,
+     "source": "reaction",
+     "status": "passed",
+     "stepId": "c077d1b5-042a-4c39-af2b-0e5a21a12cad-1",
+     "trial": {
+      "arm": "H",
+      "cursor": 65,
+      "events": [],
+      "meter": {
+       "input_tokens": 277,
+       "output_tokens": 73,
+       "requests": 1,
+       "tool_calls": 1,
+       "total_tokens": 350
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 65
+    },
+    {
+     "attemptId": "c077d1b5-042a-4c39-af2b-0e5a21a12cad-3",
+     "error": null,
+     "memberId": "a99b0cba-18b3-4932-b99a-ac1c8fe7c037",
+     "publicSeq": 68,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "c077d1b5-042a-4c39-af2b-0e5a21a12cad-3",
+     "trial": {
+      "arm": "H",
+      "cursor": 65,
+      "events": [
+       {
+        "end": 1797093840454205,
+        "executed": true,
+        "ok": true,
+        "start": 1797093840435854,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 339,
+       "output_tokens": 137,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 476
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 65
+    },
+    {
+     "attemptId": "c077d1b5-042a-4c39-af2b-0e5a21a12cad-2",
+     "error": null,
+     "memberId": "3b42d26a-4eb6-4373-8311-a9bac7bfb1ba",
+     "publicSeq": 69,
+     "source": "reaction",
+     "status": "replied",
+     "stepId": "c077d1b5-042a-4c39-af2b-0e5a21a12cad-2",
+     "trial": {
+      "arm": "H",
+      "cursor": 65,
+      "events": [
+       {
+        "end": 1797093840480940,
+        "executed": true,
+        "ok": true,
+        "start": 1797093840461285,
+        "tool": "read_file"
+       }
+      ],
+      "meter": {
+       "input_tokens": 339,
+       "output_tokens": 113,
+       "requests": 2,
+       "tool_calls": 2,
+       "total_tokens": 452
+      },
+      "reviews": 0
+     },
+     "triggerSeq": 65
+    }
+   ],
+   "stopReason": "round_cap",
+   "toolSummaries": [
+    {
+     "afterSeq": 65,
+     "callId": "4d42b099-2cac-4e80-b286-80403c51d263",
+     "id": "4d42b099-2cac-4e80-b286-80403c51d263",
+     "memberId": "a99b0cba-18b3-4932-b99a-ac1c8fe7c037",
+     "order": 165,
+     "runId": "090f15e9-851b-4a91-ba92-d32739340017",
+     "status": "done",
+     "toolName": "read_file"
+    },
+    {
+     "afterSeq": 65,
+     "callId": "45c8df9a-1ea3-4037-af6a-3135fc9a7819",
+     "id": "45c8df9a-1ea3-4037-af6a-3135fc9a7819",
+     "memberId": "3b42d26a-4eb6-4373-8311-a9bac7bfb1ba",
+     "order": 166,
+     "runId": "f484384b-778c-46d0-ad27-74b88d2e3da4",
+     "status": "done",
+     "toolName": "read_file"
+    }
+   ],
+   "userSeq": 65
+  }
+ ]
+}
