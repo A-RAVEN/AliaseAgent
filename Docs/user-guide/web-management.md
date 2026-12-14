@@ -37,7 +37,7 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | 新建 | 点「会话」标题右侧的 + | 立刻出现并选中一条新会话，可以直接发消息 |
 | 重命名 | 每行的「改名」→ 内联输入框 → Enter 确认 / Esc 取消 | 空标题被忽略（不会把标题改成空串）；会话不存在时顶部红条显示「不存在」；群聊改名会同步群主区标题 |
 | 删除 | 每行的「删除」→ 弹出确认浮层 → 再点「删除」 | 先确认再删；**群聊行**确认后走 `group.delete`（停链、销毁成员实例、成员 / 消息 / 摘要级联删除），**单聊行**走 `session.delete`。删除当前会话后主区按**下一条会话的类型**激活；删到最后一条时是**空聊天屏**。删除进行中切换模板会被拒绝并显示阶段（见下） |
-| 切换模板 | 单聊输入框旁的「模板」下拉（与群聊「发言人」下拉同一形态） | 成功后该会话之后的对话用新模板；失败时在**输入区**显示**失败阶段 + 候选模板名**（例如「阶段：会话正在删除，候选 "alt"」），旧实例与数据库不变。**群聊没有会话级模板下拉**（群聊模板由各成员决定，要在成员名单里编辑对应成员的覆盖层） |
+| 切换模板 | 单成员群在输入框旁选择「模板」，多人群在成员设置中切换 | 切换失败保留原配置、草稿及附件。 |
 | 换头像 / 恢复默认 | 侧栏最底部的**用户头像块**：点「换头像」选一张图，点「恢复默认」清掉 | 换头像先上传再保存到用户资料，成功后侧栏与所有用户消息气泡立刻换图（不需要刷新页面）；恢复默认把头像清空、回到身份图案。**头像资料读取失败**（打开页面时 `config.get` 出错）会在这里显示「头像资料读取失败：…」并提供「重试」，聊天屏照常加载，不会把失败当成"没有头像"静默吞掉 |
 
 **工作路径切换不在管理页**：单聊在聊天屏头部**标题旁**点「切换」——弹出**文件夹选择框**
@@ -176,8 +176,8 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；切换�
 | `imageGeneration.setDefault` | `{target}`，对象含 provider_id、model、source，null 清除 | `{target}`，保存全局生图默认 |
 | `provider.probe` | `{providerName}` | 探测报告（新增/更新/移除/丢弃/`discovered_at`），成功写回目录 |
 | `provider.probeFetch` | `{providerName?, baseUrl, apiKey}` | 探测结果（**只探测不写盘**，向导用） |
-| `group.create` | `{title?, workspace?, reactionsEnabled?, maxRounds?}` | `{group}`；建组并建立组上下文（`reactionsEnabled` 省略 = 新建组开启自发反应；`maxRounds` 省略 / null = 默认 8，范围 1..50） |
-| `group.update` | `{groupId, reactionsEnabled?, maxRounds?}` | `{group}`；改组的运行设置（至少一个字段；`maxRounds` 显式 null = 恢复默认；缺字段/类型不对/越界 ⇒ `-32602`，链运行中 ⇒ busy） |
+| `group.create` | `{owner: {name, templateName}, title?, workspace?, reactionsEnabled?, maxRounds?}` | 同时创建群和群主，返回 `{group}`。默认 100 轮，可设为 1 至 100。 |
+| `group.update` | `{groupId, ownerMemberId?, reactionsEnabled?, parallelEnabled?, maxRounds?, commonNotes?}` | 只允许转让给本群在册成员，禁止清空群主。 |
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 从原成员的暂停步骤继续，返回最新群反应链快照。重复提交同一尝试只执行一次。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新群反应链快照，保留其他成员的结果。 |
 | `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 只读查询一次派工。首页含状态、停止原因、证据完整性和公开证据。按 nextCursor 继续翻页，pageSize 为 1..100。重试后返回最新任务结论和历次步骤，send.status 保留原回执。 |

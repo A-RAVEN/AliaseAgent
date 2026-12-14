@@ -1,0 +1,127 @@
+{
+  "versions": [
+    25,
+    26
+  ],
+  "checks": {
+    "messages": {
+      "before": 76,
+      "missingOrChanged": 0
+    },
+    "group_work": {
+      "before": 4,
+      "missingOrChanged": 0
+    },
+    "work_events": {
+      "before": 17,
+      "missingOrChanged": 0
+    },
+    "work_audit": {
+      "before": 14,
+      "missingOrChanged": 0
+    },
+    "summary_nodes": {
+      "before": 0,
+      "missingOrChanged": 0
+    },
+    "group_tasks": {
+      "before": 4,
+      "missingOrChanged": 0
+    },
+    "send_receipts": {
+      "before": 5,
+      "missingOrChanged": 0
+    },
+    "group_members": {
+      "before": 8,
+      "missingOrChanged": 0
+    }
+  },
+  "migratedMessages": [
+    [
+      74,
+      "user",
+      "public",
+      null
+    ],
+    [
+      75,
+      "assistant",
+      "private-to-author",
+      "3c7f81bb-4491-5b17-a692-47341d3400e2"
+    ],
+    [
+      76,
+      "assistant",
+      "public",
+      "3c7f81bb-4491-5b17-a692-47341d3400e2"
+    ]
+  ],
+  "events": [
+    [
+      18,
+      "publish",
+      "3c7f81bb-4491-5b17-a692-47341d3400e2",
+      "[\"34543376-08b1-45dd-9db2-5a59337c64de\",\"bd700979-7033-4450-abdb-edce83e07341-1\"]"
+    ],
+    [
+      19,
+      "claim",
+      "3c7f81bb-4491-5b17-a692-47341d3400e2",
+      "[\"34543376-08b1-45dd-9db2-5a59337c64de\",\"bd700979-7033-4450-abdb-edce83e07341-2\"]"
+    ],
+    [
+      20,
+      "submit",
+      "3c7f81bb-4491-5b17-a692-47341d3400e2",
+      "[\"34543376-08b1-45dd-9db2-5a59337c64de\",\"bd700979-7033-4450-abdb-edce83e07341-2\"]"
+    ],
+    [
+      21,
+      "confirm",
+      "3c7f81bb-4491-5b17-a692-47341d3400e2",
+      "[\"34543376-08b1-45dd-9db2-5a59337c64de\",\"bd700979-7033-4450-abdb-edce83e07341-2\"]"
+    ],
+    [
+      22,
+      "propose",
+      "47d463e5-fc72-40fc-aebd-da71b4f8b4d7",
+      "[\"9b9a9660-37e2-40a0-acb0-134d59577570\",\"2ab05e41-d3b4-4104-b2ae-e5d06d87f52c-1\"]"
+    ]
+  ],
+  "audit": [
+    [
+      "write_file",
+      null,
+      null,
+      "execution_permission_required"
+    ],
+    [
+      "write_file",
+      "W87fe5a2f-5ccc-4dd8-afcf-bc3259ff496f",
+      "158cb3fb-b73a-477e-8b10-c979081bd6de",
+      "finished"
+    ],
+    [
+      "read_file",
+      "W87fe5a2f-5ccc-4dd8-afcf-bc3259ff496f",
+      "158cb3fb-b73a-477e-8b10-c979081bd6de",
+      "exempt"
+    ],
+    [
+      "list_dir",
+      null,
+      null,
+      "exempt"
+    ],
+    [
+      "read_file",
+      null,
+      null,
+      "exempt"
+    ]
+  ],
+  "integrity": "ok",
+  "fk": 0,
+  "orphanWork": 0
+}

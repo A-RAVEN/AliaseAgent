@@ -1,0 +1,1 @@
+{"error":{"code":-32602,"message":"owner_required: 请先指定有效群主"},"kind":"rpc","target":"test ws://127.0.0.1:49173/ws"}

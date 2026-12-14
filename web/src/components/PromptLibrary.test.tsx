@@ -70,8 +70,10 @@ describe('场景提示词管理', () => {
     }));
     fireEvent.click(screen.getByRole('button', { name: '创建' }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
-    expect(create).toHaveBeenCalledExactlyOnceWith('single', {
-      agentType: 'general', commonNotes: '公开规则', privateNotes: '专属标记', overrides: { systemPromptAppend: '追加' },
+    expect(create).toHaveBeenCalledExactlyOnceWith('group', {
+      commonNotes: '公开规则', owner: {
+        name: 'general', templateName: 'general', privateNotes: '专属标记', overrides: { systemPromptAppend: '追加' },
+      },
     });
   });
 

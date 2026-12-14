@@ -435,9 +435,9 @@ describe('群主：组设置区显示与徽标', () => {
     expect(ownerLabel(undefined, members)).toBe(`群主：${kOwnerUnsetLabel}`);
   });
 
-  it('含义说明是一句可显示的中文（指定即开启 + 成本）', () => {
-    expect(kOwnerMeaningText).toContain('指定即开启发言路由');
-    expect(kOwnerMeaningText).toContain('每次触发多一次群主模型调用');
+  it('含义说明是一句可显示的中文（发布与审批）', () => {
+    expect(kOwnerMeaningText).toContain('只有群主');
+    expect(kOwnerMeaningText).toContain('审批提议');
   });
 
   it('memberCardOwnerBadge：只有群主那张卡为真；文案是可读「群主」', () => {
@@ -531,21 +531,14 @@ describe('群主：管理入口的禁用与 payload', () => {
     // ignore: avoid_print
     console.log('[量] ownerControls', { running, idle });
     expect(running.setOwnerDisabled).toBe(true);
-    expect(running.clearOwnerDisabled).toBe(true);
     expect(running.reason).toContain('链运行中');
     expect(idle.setOwnerDisabled).toBe(false);
-    expect(idle.clearOwnerDisabled).toBe(false);
     expect(idle.reason).toBeNull();
   });
 
-  it('ownerUpdateParams：设置给成员 id，取消给**显式 null**（不是空串、不是缺席）', () => {
-    const set = ownerUpdateParams('g-1', 'b');
-    const clear = ownerUpdateParams('g-1', null);
-    // ignore: avoid_print
-    console.log('[量] group.update params', { set, clear });
-    expect(set).toEqual({ groupId: 'g-1', ownerMemberId: 'b' });
-    expect(clear).toEqual({ groupId: 'g-1', ownerMemberId: null });
-    expect(Object.keys(clear)).toContain('ownerMemberId');
+  it('仅允许设置有效群主', () => {
+    expect(ownerUpdateParams('g-1','b')).toEqual({groupId:'g-1',ownerMemberId:'b'});
+    expect(() => ownerUpdateParams('g-1','')).toThrow();
   });
 });
 

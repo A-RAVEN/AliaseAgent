@@ -163,13 +163,13 @@
 
 ### Requirement: 群聊 RPC 面与成员身份事件
 
-核心 SHALL 暴露群聊 RPC：`group.create` / `group.update` / `group.chain` / `group.list` / `group.delete` / `group.member.add` / `group.member.remove` / `group.member.update` / `group.send`（发言者可选）/ `group.view`（带成员 id）。这些方法名 SHALL 全部同步进 `kCoreRpcMethodNames`，与 `_registerMethods` 的实现一致（漏注册抛 `StateError`）。失败 SHALL 返回可归因的 JSON-RPC 错误（指明组/成员与原因），MUST NOT 静默失败或崩溃。
+核心 SHALL 暴露群聊 RPC：`group.create` / `group.update` / `group.chain` / `group.list` / `group.delete` / `group.member.add` / `group.member.remove` / `group.member.update` / `group.send`（发言者可选）/ `group.view`（带成员 id）。这些方法名、Rust 核心注册表和 CLI 方法清单 SHALL 保持一致。失败 SHALL 返回可归因的 JSON-RPC 错误（指明组/成员与原因），MUST NOT 静默失败或崩溃。
 
-`group.create` SHALL 接受可选的 `reactionsEnabled`（布尔；省略 = 新建组默认 `true`）与 `maxRounds`（整数 1..100；省略 / null = 产品默认）。`group.update` SHALL 接受 `{groupId, reactionsEnabled?, maxRounds?}`（至少一个字段；`reactionsEnabled` 布尔；`maxRounds` 为 1..100 的整数或显式 null，显式 null = 恢复默认，字段缺席 = 不改；类型不对 / 越界 / 空对象返回 `-32602`；组不存在返回带 `groupId` 的可归因错误）；反应链运行中 SHALL 返回可归因 busy。`group.list` SHALL 返回 `reactionsEnabled` 与 `maxRounds`，组项 SHALL 另带 `busy`（布尔）与 `runningMemberId`（字符串或 null，链在成员间隙时可为 null），供断线重连后的客户端恢复「链在跑/谁在跑」的判断。
+`group.create` SHALL 接受必填 `owner`，其 name、templateName、overrides 沿用 group.member.add 的成员字段。返回 group.id、ownerMemberId 和已提交的首位成员信息。缺少有效 owner 时拒绝且不留下半成品。`group.update` 允许转让给有效成员，禁止传 null 清空。`group.create` SHALL 接受可选的 `reactionsEnabled`（布尔；省略 = 新建组默认 `true`）与 `maxRounds`（整数 1..100；省略 / null = 产品默认）。`group.update` SHALL 接受 `{groupId, reactionsEnabled?, maxRounds?, ownerMemberId?}`（至少一个字段；`reactionsEnabled` 布尔；`maxRounds` 为 1..100 的整数或显式 null，显式 null = 恢复默认，字段缺席 = 不改；类型不对 / 越界 / 空对象返回 `-32602`；组不存在返回带 `groupId` 的可归因错误）；反应链运行中 SHALL 返回可归因 busy。`group.list` SHALL 返回 `reactionsEnabled` 与 `maxRounds`，组项 SHALL 另带 `busy`（布尔）与 `runningMemberId`（字符串或 null，链在成员间隙时可为 null），供断线重连后的客户端恢复「链在跑/谁在跑」的判断。
 
-`session.list` 返回的每个会话 SHALL 序列化 `kind`（`single` / `group`）、`overrides`（会话级覆盖层，可空）、`reactionsEnabled`（布尔）与 `maxRounds`（整数或 null；单会话也写，客户端只对组使用）；组会话 SHALL 以 `kind = group` 让客户端路由到组视图。`group.list` 的每个成员项 SHALL 带成员 id、显示名、模板名、`removedAt`（已移除成员仍返回）、`overrides` 与 `effective`（生效工具清单、生效思考模式与强度）。
+`session.list` SHALL 对每个顶层会话只返回一次，统一提供 kind=group、ownerMemberId、ownerRequired、reactionsEnabled、maxRounds 和工作区等既有字段。只有待修复旧群的 ownerRequired 为 true。 `group.list` 的每个成员项 SHALL 带成员 id、显示名、模板名、`removedAt`（已移除成员仍返回）、`overrides` 与 `effective`（生效工具清单、生效思考模式与强度）。
 
-`group.send` 的 `speaker` SHALL 可选（出现时必须是字符串；类型不对返回 `-32602`）；省略 `speaker` 时由组服务按 `reactionsEnabled` 与 `@mention` 决定响应者。**结果 SHALL 异步且永不 busy**：完成同步前置校验与用户消息写入后立即返回 `{groupId, sessionId, status: 'started', triggerSeq}`（带文本时 `triggerSeq` 为用户消息 seq；speaker-only 时为 null）；链执行器在跑时新请求入队/被吸收，不返回 busy 拒绝。结果 SHALL NOT 携带 `steps` / `rounds` / `finalText` / `memberId`，SHALL NOT 等待链结束。
+通过群主校验后，单成员群省略 speaker 时 SHALL 在通用点名校验前将其解析为唯一成员，只启动一个成员实例。`group.send` 的 `speaker` SHALL 可选（出现时必须是字符串；类型不对返回 `-32602`）；多人群省略 `speaker` 时由组服务按 `reactionsEnabled` 与 `@mention` 决定响应者。**结果 SHALL 异步且永不 busy**：完成同步前置校验与用户消息写入后立即返回 `{groupId, sessionId, status: 'started', triggerSeq}`（带文本时 `triggerSeq` 为用户消息 seq；speaker-only 时为 null）；链执行器在跑时新请求入队/被吸收，不返回 busy 拒绝。结果 SHALL NOT 携带 `steps` / `rounds` / `finalText` / `memberId`，SHALL NOT 等待链结束。
 
 **`group.chain`** SHALL 返回当前 / 最近一条链的状态 `{groupId, sessionId, status, triggerSeq, rounds, stopReason, steps}`：`status ∈ {idle, running, completed, cancelled, failed}`；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members}`（运行中 null）；`rounds` 是**当前用户触发已消耗的反应轮数**（执行器吸收新用户消息时重置）；`steps` 是 0..N 条，字段与封闭取值是 RPC 契约：
 - `source ∈ { speaker, mention, reaction }`；
@@ -193,8 +193,8 @@
 
 #### Scenario: 会话列表带 kind、开关与上限
 
-- **WHEN** 客户端调用 `session.list` 且库里同时有单会话与组会话
-- **THEN** 两项都返回且各带自己的 `kind`、布尔 `reactionsEnabled` 与 `maxRounds`（整数或 null）；组会话新建时 `reactionsEnabled = true`、`maxRounds = null`
+- **WHEN** 升级后列表含原单聊、多人群和待修复旧群
+- **THEN** 都按原 ID 返回 kind=group，报告真实群主和修复状态，保留已有开关与上限。新建默认开启自发反应，maxRounds 默认为 null
 
 #### Scenario: 改组开关可回读
 
@@ -241,14 +241,14 @@
 - **WHEN** 一条链正在跑，客户端再次调用 `group.send` 带文本
 - **THEN** 响应仍为 `started`（**不返回 busy**）、新用户消息写入；执行器吸收新触发，`group.chain.triggerSeq` 更新、`rounds` 重置；同一时刻仍只有一个成员在写
 
-#### Scenario: 没有可反应成员时链以 no_members 结束
+#### Scenario: 旧群无可用群主时拒绝启动
 
-- **WHEN** 组的自发反应开启、组内没有任何可反应成员，客户端调用 `group.send` 只带 `text`
-- **THEN** 响应仍为 `started`；`group.chain` 进入 `completed`，`steps = []`、`rounds = 0`、`stopReason = no_members`；用户消息照常写入一条
+- **WHEN** 群没有有效群主，客户端发送新请求
+- **THEN** 返回 owner_required，不写新消息、派工或伪造完成回执。可读取此前的发送结果
 
 #### Scenario: 安静态省略 speaker 返回可归因错误
 
-- **WHEN** 组的自发反应关闭，客户端调用 `group.send` 只带 `text` 且文本里没有 `@mention`
+- **WHEN** 多人组的自发反应关闭，客户端调用 `group.send` 只带 `text` 且文本里没有 `@mention`
 - **THEN** 返回 `-32602`，原因指明缺少发言者（`no_speaker`），不写任何消息
 
 #### Scenario: 用户消息事件带 groupId 但不伪造 memberId
@@ -290,6 +290,11 @@
 
 - **WHEN** 客户端以 `anchor=head` + `afterSeq`、或以 `beforeSeq`、或不带游标调用 `message.query`
 - **THEN** 行为与群聊引入前逐字一致（各自返回对应页与游标）
+
+#### Scenario: 单成员群发送与旧单聊入口汇合
+- **WHEN** 用户在单成员群从 agent.send 或 group.send 发送新消息
+- **THEN** 使用一个群成员实例和同一派工、授权、取消、回执实现。对同一 clientSendId 按原指纹去重，不得因入口变化重复执行
+- **AND** 旧 session.switchTemplate 和 session.setWorkspace 适配到唯一成员及群工作区，多人时拒绝有歧义的旧写入并提示正确方法
 
 ### Requirement: 组会话的取消与实例路由
 

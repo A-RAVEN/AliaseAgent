@@ -1,0 +1,1 @@
+{"error":{"code":-32602,"message":"多人群请使用 group.send 发送文本"},"kind":"rpc","target":"test ws://127.0.0.1:49173/ws"}

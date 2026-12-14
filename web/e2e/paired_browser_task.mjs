@@ -69,8 +69,7 @@ const server=http.createServer(async(req,res)=>{
 })
 await new Promise((resolve,reject)=>server.once('error',reject).listen(Number(endpoint.port),endpoint.hostname,resolve))
 try{
-  const groupId=(await rpc('group.create',{title:'页面核对 · ADB 验收',reactionsEnabled:true,parallelEnabled:true})).group.id
-  const owner=(await rpc('group.member.add',{groupId,name:'协调员',templateName:'general'})).member.id
+  const {group:{id:groupId, ownerMemberId:owner}}=await rpc('group.create',{title:'页面核对 · ADB 验收',owner:{name:'协调员',templateName:'general'},reactionsEnabled:true,parallelEnabled:true})
   const memberId=(await rpc('group.member.add',{groupId,name:'核对员',templateName:'qa-browser'})).member.id
   await rpc('group.update',{groupId,ownerMemberId:owner})
   const clientSendId=randomUUID()

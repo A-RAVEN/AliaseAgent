@@ -277,11 +277,10 @@ async function single(){
   await step('singleVisible',()=>capture('single','session',id))
 }
 async function group(){
-  const groupId=await step('group',async()=>(await rpc('group.create',{title:'原生版 · 群主派工与复核',workspace,
+  const groupId=await step('group',async()=>(await rpc('group.create',{title:'原生版 · 群主派工与复核',workspace,owner:{name:'协调员',templateName:'general'},
     reactionsEnabled:true,parallelEnabled:true})).group.id)
-  for(const [key,name] of [['owner','协调员'],['member','复核员']]){
-    await step(key,async()=>(await rpc('group.member.add',{groupId,name,templateName:'general'})).member.id)
-  }
+  await step('owner',async()=>(await rpc('group.list')).groups.find(g=>g.id===groupId).ownerMemberId)
+  await step('member',async()=>(await rpc('group.member.add',{groupId,name:'复核员',templateName:'general'})).member.id)
   await step('designate',async()=>{await rpc('group.update',{groupId,ownerMemberId:state.steps.owner})})
   const key=state.group??={groupId,clientSendId:randomUUID()};save()
   const params={...key,text:'请群主安排复核员阅读验收文件，返回结论。'}

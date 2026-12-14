@@ -1,4 +1,4 @@
--- Schema 22. Shared with the legacy DatabaseService, including the proof
+-- Schema 26. Shared with the legacy DatabaseService, including the proof
 -- invalidation graph and transactional receipt-to-task trigger.
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS group_members (
   name TEXT NOT NULL,
   template_name TEXT NOT NULL,
   overrides_json TEXT,
+  history_after_seq INTEGER,
+  legacy_until_seq INTEGER,
   removed_at INTEGER,
   created_at INTEGER NOT NULL,
   external_thread_id TEXT,
@@ -244,7 +246,7 @@ END;
 CREATE TABLE IF NOT EXISTS group_work (
   id TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   title TEXT NOT NULL, publisher TEXT NOT NULL, state TEXT NOT NULL,
-  runner TEXT, execution TEXT, reason TEXT, updated INTEGER NOT NULL, acceptance TEXT, request_id TEXT,
+  runner TEXT, execution TEXT, reason TEXT, updated INTEGER NOT NULL, acceptance TEXT, request_id TEXT, published_seq INTEGER,
   CHECK (state IN ('proposed','rejected','open','active','submitted','done','failed','cancelled','stopping')),
   CHECK (state NOT IN ('active','stopping') OR (runner IS NOT NULL AND execution IS NOT NULL))
 );

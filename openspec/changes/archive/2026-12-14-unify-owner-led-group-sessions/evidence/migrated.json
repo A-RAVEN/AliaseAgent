@@ -1,0 +1,44 @@
+{
+  "agentType": "warehouse",
+  "busy": false,
+  "commonNotes": null,
+  "createdAt": 1797176629498,
+  "id": "6eb8d76e-1ab3-4644-8369-5e8f2d15eaa5",
+  "kind": "group",
+  "maxRounds": null,
+  "members": [
+    {
+      "configRevision": "06ea6e3ea5c0c5fea18925a916997f21aedf5f1bf909defb8a9b7c436e96bef2",
+      "effective": {
+        "maxContextTokens": 128000,
+        "model": "deepseek/deepseek-flash",
+        "systemPrompt": "仅处理当前工作区任务。严格按要求操作，简明沟通。文件工具使用相对路径。",
+        "thinkingEffort": "",
+        "thinkingMode": "disabled",
+        "tools": [
+          "list_dir",
+          "read_file",
+          "edit_file",
+          "write_file"
+        ]
+      },
+      "historyAfterSeq": null,
+      "id": "3c7f81bb-4491-5b17-a692-47341d3400e2",
+      "name": "warehouse",
+      "overrides": null,
+      "removedAt": null,
+      "template": "warehouse"
+    }
+  ],
+  "overrides": null,
+  "ownerMemberId": "3c7f81bb-4491-5b17-a692-47341d3400e2",
+  "ownerRequired": false,
+  "parallelEnabled": true,
+  "parentSessionId": null,
+  "reactionsEnabled": true,
+  "runningMemberId": null,
+  "runningMemberIds": [],
+  "title": "协作迁移核对",
+  "updatedAt": 1797176651192,
+  "workspace": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-unified\\work"
+}

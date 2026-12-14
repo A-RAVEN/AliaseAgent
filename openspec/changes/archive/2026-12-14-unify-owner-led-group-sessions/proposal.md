@@ -1,6 +1,6 @@
 ## Why
 
-同一用户从独自讨论转到多人协作时，当前需要另建群，原成员的上下文与工作记录留在旧会话。无群主群又允许多人发布同一工作，[授权实验](../enforce-group-task-authorization/field-report.md)已经观察到重复开工。
+同一用户从独自讨论转到多人协作时，当前需要另建群，原成员的上下文与工作记录留在旧会话。无群主群又允许多人发布同一工作，[授权实验](../2026-12-14-enforce-group-task-authorization/field-report.md)已经观察到重复开工。
 
 ## What Changes
 
@@ -28,4 +28,4 @@
 
 ## Impact
 
-涉及 Rust 核心、SQLite、CLI 和 RPC、网关与外部运行器、Web 和 Android 共享界面。依赖 [enforce-group-task-authorization](../enforce-group-task-authorization/proposal.md) 的授权和结清契约。此项对应[路线图阶段 7](../../../Docs/RoadMap.md)的第一步。父子群、跨群访问、异步唤醒和旧子运行模型的替换另行设计。
+涉及 Rust 核心、SQLite、CLI 和 RPC、网关与外部运行器、Web 和 Android 共享界面。依赖 [enforce-group-task-authorization](../2026-12-14-enforce-group-task-authorization/proposal.md) 的授权和结清契约。此项对应[路线图阶段 7](../../../../Docs/RoadMap.md)的第一步。父子群、跨群访问、异步唤醒和旧子运行模型的替换另行设计。

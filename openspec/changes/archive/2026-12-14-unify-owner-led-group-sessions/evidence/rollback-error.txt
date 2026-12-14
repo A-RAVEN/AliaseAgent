@@ -1,0 +1,1 @@
+2026-12-14 00:06:51.708 [core:err] Rust listener: C:\Users\76956\AppData\Local\Temp\aliasagent-unified\previous\build/dev-native\current.txt: 系统找不到指定的路径。 (os error 3); run scripts/rebuild_sidecar.ps1

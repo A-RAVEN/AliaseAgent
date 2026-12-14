@@ -55,9 +55,10 @@ export async function pairedFold(core, call, {resume, observe=()=>{}}={}) {
     if(!resume) {
       await rpc('template.derive',{source:'general',name:templateName,changes:{
         tools:[],maxContextTokens:20000,compactionThresholdPercent:1,compactionWaitThresholdPercent:1}});
-      groupId=(await rpc('group.create',{title,reactionsEnabled:false})).group.id;
+      const {group}=await rpc('group.create',{title,owner:{name:'阿岚',templateName},reactionsEnabled:false});
+      groupId=group.id;
       const add=async name=>(await rpc('group.member.add',{groupId,name,templateName})).member.id;
-      speaker=await add('阿岚');
+      speaker=group.ownerMemberId;
       await add('小林');
       await rpc('group.update',{groupId,ownerMemberId:speaker});
     }

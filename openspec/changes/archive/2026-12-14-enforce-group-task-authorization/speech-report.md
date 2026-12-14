@@ -23,7 +23,7 @@
 
 ### 机制结论
 
-群主选人后，[调度器](../../../rust/core-host/src/group_execution.rs#L210)将成员作为非强制 reaction 调度。[提示词](../../../rust/core-host/src/native/chat/model/group_prompts.rs#L46)要求默认沉默，又要求被点名时回应。公开分工只在随后读取的群消息里出现。[控制工具](../../../rust/core-host/src/native/chat/model.rs#L555)检查当前执行权，尚未认领的成员可以直接跳过。[步骤记录](../../../rust/core-host/src/native/chat/group.rs#L464)将 pass=true 写为 passed，空正文但 pass=false 的状态另为 empty。[调度结束](../../../rust/core-host/src/group_execution.rs#L255)未检查待领工作。第 3 组展示了实际后果，所有人都能合法退出，留下四项无人领取的工作。
+群主选人后，[调度器](../../../../rust/core-host/src/group_execution.rs#L210)将成员作为非强制 reaction 调度。[提示词](../../../../rust/core-host/src/native/chat/model/group_prompts.rs#L46)要求默认沉默，又要求被点名时回应。公开分工只在随后读取的群消息里出现。[控制工具](../../../../rust/core-host/src/native/chat/model.rs#L555)检查当前执行权，尚未认领的成员可以直接跳过。[步骤记录](../../../../rust/core-host/src/native/chat/group.rs#L464)将 pass=true 写为 passed，空正文但 pass=false 的状态另为 empty。[调度结束](../../../../rust/core-host/src/group_execution.rs#L255)未检查待领工作。第 3 组展示了实际后果，所有人都能合法退出，留下四项无人领取的工作。
 
 建议保留普通接话的沉默权。若调度结束还有本轮新建且无人认领的工作，将待领清单一次性返回群主，由群主明确接手、改派或暂缓，避免相同清单无限触发。本文只记录实验，未修改运行逻辑。
 

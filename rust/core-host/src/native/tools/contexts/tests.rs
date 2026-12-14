@@ -90,6 +90,11 @@ async fn rc4_member_edits_validate_before_release_and_only_close_affected_handle
         core.db.lock().unwrap().execute("INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES(?1,?2,?1,'m',1)",[member,&sid]).unwrap();
         drop(opened(&core, &sid, Some(member)));
     }
+    core.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE sessions SET owner_member_id='a' WHERE id=?", [&sid])
+        .unwrap();
     let mut p = json!({"groupId":sid,"memberId":"a","name":"A2","expectedRevision":"stale"});
     assert_eq!(
         run(&core, "group.member.update", p.clone())

@@ -104,11 +104,11 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         "group.member.update" | "group.member.remove" => {
             Some(sessions::edit_member(core, method, params).await)
         }
+        "session.switchTemplate" => Some(sessions::switch_template(core, params).await),
         "session.list"
         | "session.create"
         | "session.rename"
         | "session.imageCapability"
-        | "session.switchTemplate"
         | "session.setWorkspace"
         | "message.query"
         | "tool.detail"

@@ -16,15 +16,25 @@ const ACTIONS: [&str; 11] = [
 
 fn owner(c: &Connection, sid: &str) -> Result<Option<String>, RpcError> {
     Ok(c.query_row(
-        "SELECT owner_member_id FROM sessions WHERE id=? AND kind='group'",
+        "SELECT m.id FROM sessions s LEFT JOIN group_members m ON m.group_session_id=s.id AND m.id=s.owner_member_id AND m.removed_at IS NULL WHERE s.id=? AND s.kind='group'",
         [sid],
         |r| r.get(0),
     )?)
 }
 fn list(c: &Connection, sid: &str, id: Option<&str>, current: bool) -> RpcResult {
+    list_for(c, sid, id, current, None)
+}
+fn list_for(
+    c: &Connection,
+    sid: &str,
+    id: Option<&str>,
+    current: bool,
+    member: Option<&str>,
+) -> RpcResult {
     let mut q=c.prepare("SELECT id,title,publisher,state,runner,execution,reason,updated,acceptance FROM group_work
-     WHERE sid=?1 AND (?2 IS NULL OR id=?2) AND (NOT ?3 OR state NOT IN ('done','rejected','cancelled','failed')) ORDER BY updated,rowid")?;
-    let rows=q.query_map(params![sid,id,current],|r|Ok(json!({
+     WHERE sid=?1 AND (?2 IS NULL OR id=?2)
+     AND (?4 IS NULL OR EXISTS(SELECT 1 FROM group_members m WHERE m.group_session_id=?1 AND m.id=?4 AND m.removed_at IS NULL AND (m.history_after_seq IS NULL OR coalesce(published_seq,0)>m.history_after_seq))) AND (NOT ?3 OR state NOT IN ('done','rejected','cancelled','failed')) ORDER BY updated,rowid")?;
+    let rows=q.query_map(params![sid,id,current,member],|r|Ok(json!({
         "id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"publisher":r.get::<_,String>(2)?,
         "state":r.get::<_,String>(3)?,"runner":r.get::<_,Option<String>>(4)?,"executionId":r.get::<_,Option<String>>(5)?,
         "reason":r.get::<_,Option<String>>(6)?,"updatedAt":r.get::<_,i64>(7)?,"acceptance":r.get::<_,Option<String>>(8)?
@@ -84,6 +94,12 @@ fn notice(
     c.execute("INSERT INTO messages(id,session_id,role,content,created_at,author,visibility) VALUES(?,?,'assistant',?,?,?,'public')",
         params![id,sid,content,now,actor])?;
     let seq = ledger::assign_inserted_seq(c)?;
+    if matches!(action, "publish" | "propose") {
+        c.execute(
+            "UPDATE group_work SET published_seq=? WHERE id=?",
+            params![seq, job["id"].as_str()],
+        )?;
+    }
     c.execute(
         "UPDATE sessions SET updated_at=? WHERE id=?",
         params![now, sid],
@@ -113,7 +129,10 @@ fn transition(
     let sid = a.sid;
     let actor = a.member.unwrap_or("@operator");
     let host = owner(c, sid)?;
-    let can_publish = host.as_deref().is_none_or(|h| h == actor);
+    if a.member.is_some() && host.is_none() {
+        return Err(invalid("owner_required"));
+    }
+    let can_publish = host.as_deref() == Some(actor);
     let action = required(input, "action")?;
     if a.member.is_some() && !ACTIONS.contains(&action) {
         return Err(invalid("work_action_denied"));
@@ -239,7 +258,7 @@ fn update(
 ) -> RpcResult {
     let sid = a.sid;
     let id = required(input, "id")?;
-    let old = list(c, sid, Some(id), false)?;
+    let old = list_for(c, sid, Some(id), false, a.member)?;
     if let Some(scope) = a.scope
         && c.query_row(
             "SELECT request_id IS NOT NULL AND request_id<>? FROM group_work WHERE sid=? AND id=?",
@@ -250,7 +269,7 @@ fn update(
         return Err(invalid("work_belongs_to_another_request"));
     }
     let state = old["state"].as_str().unwrap();
-    let manager = a.member.is_none() || host == Some(actor) || old["publisher"] == actor;
+    let manager = a.member.is_none() || host == Some(actor);
     let runner = old["runner"] == actor;
     let next = match action {
         "delete" if manager && matches!(state, "open" | "submitted" | "failed" | "proposed") => {
@@ -573,9 +592,9 @@ pub(super) fn configure(
         return Ok(());
     };
     let c = db(&turn.core)?;
-    let jobs = list(&c, &turn.sid, None, true)?;
+    let jobs = list_for(&c, &turn.sid, None, true, Some(member))?;
     let owner = owner(&c, &turn.sid)?;
-    let can_publish = owner.as_deref().is_none_or(|id| id == member);
+    let can_publish = owner.as_deref() == Some(member);
     if turn.mode() == "owner" {
         for (key, state, label) in [
             ("unclaimedWorkIds", "open", "待认领"),
@@ -619,7 +638,9 @@ pub(super) fn manage(turn: &Turn, call: &Value) -> RpcResult {
     let actor = turn.member().ok_or_else(|| invalid("group_required"))?;
     let input = &call["input"];
     if input["action"] == "list" {
-        return Ok(json!({"ok":true,"content":list(&tx,sid,None,false)?.to_string()}));
+        return Ok(
+            json!({"ok":true,"content":list_for(&tx,sid,None,false,Some(actor))?.to_string()}),
+        );
     }
     let message = opt(input, "message")?;
     if message.is_some()

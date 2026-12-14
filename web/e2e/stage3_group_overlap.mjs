@@ -464,12 +464,13 @@ async function run() {
   fs.mkdirSync(workspace);
   for (const stage of ['A', 'B']) fs.writeFileSync(path.join(workspace, files[stage]), privateText[stage]);
   fs.writeFileSync(path.join(workspace, review.filename), review.expectedText);
-  state.groupId = (await rpc('group.create', {title: 'Stage 3 isolated group', workspace,
-    reactionsEnabled: true, parallelEnabled: true})).group.id;
+  const created = (await rpc('group.create', {owner:{name:ownerName,templateName:'general'}, title: 'Stage 3 isolated group', workspace,
+    reactionsEnabled: true, parallelEnabled: true})).group;
+  state.groupId = created.id;
   const add = async name => (await rpc('group.member.add', {
     groupId: state.groupId, name, templateName: 'general',
   })).member.id;
-  state.members = {owner: await add(ownerName), A: await add(reviewerName), B: await add(dutyName)};
+  state.members = {owner: created.ownerMemberId, A: await add(reviewerName), B: await add(dutyName)};
   await rpc('group.update', {groupId: state.groupId, ownerMemberId: state.members.owner});
   checkpoint('group-ready');
   await overlap();

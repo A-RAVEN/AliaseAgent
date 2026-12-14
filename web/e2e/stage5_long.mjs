@@ -269,13 +269,14 @@ async function groupRecovery({ pair, connect, renew }) {
   let peer = await connect(device.session)
   try {
     const group = state.group = { clientSendId: randomUUID() }
-    const { group: { id: groupId } } = await rpc('group.create', {
+    const { group: { id: groupId, ownerMemberId } } = await rpc('group.create', {
+      owner: {name:'隔离群主', templateName:'general'},
       title: '长时验收 · 断线重试 ' + name.slice(-8), workspace, reactionsEnabled: true, parallelEnabled: false,
     })
     group.groupId = groupId
     const add = async (name, templateName = 'general') =>
       (await rpc('group.member.add', { groupId, name, templateName })).member.id
-    group.owner = await add('隔离群主')
+    group.owner = ownerMemberId
     group.reviewer = await add('复核成员', 'qa-group-reviewer')
     group.duty = await add('值班成员', 'qa-duty')
     await rpc('group.update', { groupId, ownerMemberId: group.owner })

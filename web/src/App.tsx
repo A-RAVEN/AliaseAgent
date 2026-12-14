@@ -74,6 +74,7 @@ import {
   type GroupSummary,
   type GroupViewResult,
   type Message,
+
   type SessionResult,
   type SessionSwitchResult,
   type SnapshotEventData,
@@ -118,18 +119,25 @@ function createChatStorage(client: RpcClient, scope: string | undefined, isVerif
     isVerified()
       ? client.request<T>(method, params)
       : Promise.reject(new RpcNotSentError('WebSocket 未连接'));
+  const singleDrafts = new DraftStore<Draft>(scope ? {
+    key: 'aliasagent:single-drafts:' + scope,
+    snapshot: (draft) => draft.input || draft.images.length ? { ...draft, attachError: null } : undefined,
+  } : undefined);
+  const groupDrafts = new DraftStore<GroupComposerDraft>(scope ? {
+    key: 'aliasagent:group-drafts:' + scope,
+    snapshot: (draft) => draft.text || draft.speaker || draft.images?.length || draft.migrated ? draft : undefined,
+  } : undefined);
+  // A consumed legacy draft must not reappear on the next reconnect.
+  for (const [id, draft] of singleDrafts.getSnapshot()) {
+    if (!groupDrafts.getSnapshot().has(id)) {
+      groupDrafts.update(id, () => ({ text: draft.input, images: draft.images, speaker: '', migrated: true }));
+    }
+  }
   return {
     scope,
     request,
     sends: new SendTracker(request, scope && `aliasagent:pending-sends:${scope}`),
-    singleDrafts: new DraftStore<Draft>(scope ? {
-      key: `aliasagent:single-drafts:${scope}`,
-      snapshot: (draft) => draft.input || draft.images.length ? { ...draft, attachError: null } : undefined,
-    } : undefined),
-    groupDrafts: new DraftStore<GroupComposerDraft>(scope ? {
-      key: `aliasagent:group-drafts:${scope}`,
-      snapshot: (draft) => draft.text || draft.speaker ? draft : undefined,
-    } : undefined),
+    singleDrafts, groupDrafts,
   };
 }
 
@@ -1336,40 +1344,8 @@ export default function App() {
     };
   }, [status, reloadSessions, refreshChatConfiguration]);
 
-  const createSession = async (params: Record<string, unknown> = {}, configured = false) => {
-    if (creatingSessionRef.current) return false;
-    creatingSessionRef.current = true;
-    setCreatingSession(true);
-    setError(null);
-    setSwitchFailure(null);
-    if (!configured) setPanel(null);
-    try {
-      let created: SessionResult;
-      try {
-        created = await client.request<SessionResult>('session.create', params);
-      } catch (createError: unknown) {
-        if (configured) throw createError;
-        setError(`新建会话失败：${errorText(createError)}`);
-        return false;
-      }
-      // 列表刷新单独报错（R.1）：session.list 挂了不影响激活新会话。
-      let listError: string | null = null;
-      try {
-        await reloadSessions();
-      } catch (refreshError: unknown) {
-        listError = `列表刷新失败：${errorText(refreshError)}`;
-      }
-      await activateSession(created.session);
-      openPhoneChat(created.session, configured);
-      if (listError !== null) setError(listError);
-      return true;
-    } finally {
-      creatingSessionRef.current = false;
-      setCreatingSession(false);
-    }
-  };
+  const createSession = () => createGroup();
 
-  /** 新建组（会话列表的「＋ 组」入口）。 */
   const createGroup = async (params: Record<string, unknown> = {}, configured = false) => {
     if (creatingSessionRef.current) return false;
     creatingSessionRef.current = true;
@@ -1380,7 +1356,11 @@ export default function App() {
     try {
       let created: { group: Session };
       try {
-        created = await client.request<{ group: Session }>('group.create', params);
+        const templateName = templates.includes('general') ? 'general' : templates[0];
+        if (!params.owner && !templateName) throw new Error('请先配置群主模板');
+        created = await client.request<{ group: Session }>('group.create', {
+          owner: { name: templateName, templateName }, ...params,
+        });
       } catch (createError: unknown) {
         if (configured) throw createError;
         setError(`新建组失败：${errorText(createError)}`);
@@ -1617,7 +1597,6 @@ export default function App() {
           onSelect={(sessionId) => void selectSession(sessionId)}
           onCreate={() => void createSession()}
           onConfigureCreate={() => openPanel('configure-create')}
-          onCreateGroup={() => void createGroup()}
           onRename={(sessionId, title) => void renameSession(sessionId, title)}
           onDelete={(session) => void deleteSession(session)}
           disabled={status !== 'open'}
@@ -1651,7 +1630,7 @@ export default function App() {
         panel === 'mobile-access' ? <MobileAccess onClose={closePanel} remote={remoteMobile} /> : panel === 'configure-create' ? (
           <ConfiguredCreation client={client} templates={templateSummaries}
             onClose={closePanel}
-            onCreate={(kind, params) => kind === 'single' ? createSession(params, true) : createGroup(params, true)} />
+            onCreate={(_kind, params) => createGroup(params, true)} />
         ) : panel === 'providers' ? (
           <ProvidersPage
             client={client}

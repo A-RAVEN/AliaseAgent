@@ -3,17 +3,15 @@
 ## Purpose
 
 规定会话与消息怎么落库、以及库结构怎么演进。核心约束：消息可带附件列（只存路径的 JSON 数组，不存字节）；升级走"只加列不改行"的迁移；读到时把 `NULL`、坏 JSON、非数组一律当成"没有附件"，并留一行日志；任何历史数据都不许因为新列而读失败。
-
 ## Requirements
-
 ### Requirement: Session storage
-The system SHALL persist chat sessions to a local SQLite database, with each session having an ID, title, agent type, creation timestamp, and last update timestamp. The stored agent type SHALL be used as the template selector when an Agent is created or restored for that session; it SHALL NOT be treated as display-only metadata. The current session UI SHALL allow the user to switch its Agent template, persist the new `agent_type`, and use that template for the replacement Agent and subsequent requests. The update path SHALL confirm that exactly one existing session row was updated, re-read that row before creating the replacement Agent, and make the UI selection reflect the actually persisted value after any failure. A missing stored template SHALL produce a distinguishable error rather than silently selecting another template. Existing rows without an agent type SHALL continue to use the existing `general` default. Template names SHALL be immutable after creation so the template management UI does not create dangling `agent_type` references or name-collision overwrites.
+The system SHALL persist top-level chats as SQLite groups with stable IDs, titles and timestamps. Each member row owns its template and overrides. Existing single chats SHALL use the stored template during migration, with `general` only for previously absent names. Template names remain immutable. An explicit missing template SHALL produce an attributable error. A single-member template switch SHALL validate and update exactly one current member, reread it before constructing its replacement, and display the persisted selection after failure.
 
-**Group exception (kind = `group`).** For a group session the stored `agent_type` SHALL NOT be used as a template selector: the system SHALL NOT create or restore a single Agent for a group session (a group has no template of its own — each member's template comes from its member row). Every single-Agent entry point — startup restore, sending a message, switching the template — SHALL detect `kind = group` and either refuse with an attributable error naming the session, or route to the group surface; it MUST NOT build a single-Agent context over the group's transcript. Group sessions SHALL still appear in the top-level session list.
+A group SHALL NOT create or restore a separate session-level Agent. All top-level entry points SHALL resolve the current members, including one-member chats. A group with multiple members rejects session-level template changes. Every top-level session remains discoverable in the session list.
 
 #### Scenario: Create new session
 - **WHEN** user creates a new chat session
-- **THEN** a session row is inserted with auto-generated title "New Chat", current timestamp, and the default agent type
+- **THEN** a single transaction creates a group with the default title "New Chat", current timestamps and its first member as owner using the selected or default template
 
 #### Scenario: Update session timestamp
 - **WHEN** a message is added to a session
@@ -24,12 +22,12 @@ The system SHALL persist chat sessions to a local SQLite database, with each ses
 - **THEN** the session title is updated to the first 30 characters of the message content (truncated with "..." if longer)
 
 #### Scenario: Restore uses stored agent type
-- **WHEN** a persisted session whose agent type is not `general` is restored
-- **THEN** the Agent created for that session resolves the stored template and uses its model and execution configuration
+- **WHEN** a persisted single-member group with a non-default member template is restored
+- **THEN** the member Agent uses the stored member template and its model and execution configuration
 
 #### Scenario: Switch the current session template
-- **WHEN** the user selects a different valid Agent template for the current session
-- **THEN** the session's persisted `agent_type` changes to that name, a replacement Agent is created, and the next request uses the selected template's model and execution configuration
+- **WHEN** the user selects a different valid template for the sole member
+- **THEN** the member template changes and subsequent requests use the replacement member configuration
 
 #### Scenario: Switched template survives restoration
 - **WHEN** a session's Agent template has been switched and the application later restores that session
@@ -37,15 +35,15 @@ The system SHALL persist chat sessions to a local SQLite database, with each ses
 
 #### Scenario: Invalid switch has no side effects
 - **WHEN** candidate preflight finds a missing template or provider, an invalid context window, or an unknown tool
-- **THEN** the switch is rejected with the candidate name, and the existing Agent, persisted `agent_type`, and UI selection remain unchanged
+- **THEN** the error identifies the candidate and leaves the running Agent, persisted member template and selection unchanged
 
 #### Scenario: Switch requires an existing session row
-- **WHEN** the template update affects no session row because the session is missing or was deleted
+- **WHEN** the session or its sole active member no longer exists at commit time
 - **THEN** the switch fails visibly and does not create or register a replacement Agent
 
 #### Scenario: Failure restores the persisted UI value
 - **WHEN** retirement, persistence, or replacement creation fails after preflight
-- **THEN** the UI reports the failed stage and candidate name, re-reads the session row, and displays the actually persisted `agent_type` rather than claiming an uncreated Agent is running
+- **THEN** the UI reports the failed stage and candidate, rereads the actual member template and displays its persisted value
 
 #### Scenario: Stored template is missing
 - **WHEN** a persisted session names an agent type that no longer exists in the template registry
@@ -59,8 +57,8 @@ The system SHALL persist chat sessions to a local SQLite database, with each ses
 - **WHEN** 启动恢复或任一单 Agent 入口遇到 `kind = group` 的会话
 - **THEN** 不为它解析模板、不创建/恢复单 Agent 实例；入口返回可归因错误或路由到组视图，且没有任何单 Agent 请求使用该组的原文
 
-#### Scenario: 组会话切换模板被拒
-- **WHEN** 客户端对一个 `kind = group` 的会话调用切换模板
+#### Scenario: 多成员群拒绝会话级切换
+- **WHEN** 客户端对一个有多名成员的群调用会话级切换模板
 - **THEN** 请求被可归因拒绝（指明组会话没有自己的模板），组会话的 `agent_type` 与成员配置都不变
 
 ### Requirement: Message storage
@@ -194,6 +192,7 @@ The system SHALL migrate schema version 3 to 4 by adding the `seq` column (backf
 #### Scenario: No rollup pre-built for legacy
 - **WHEN** old messages are migrated to v4
 - **THEN** no rollup/summary rows are pre-built for them; they remain uncompressed leaves, built lazily forward
+
 ### Requirement: Attachments column and v6 to v7 migration
 
 The `messages` table SHALL gain a nullable `attachments TEXT` column holding a JSON array of attachment records. Each record SHALL contain only `path` (an absolute file path); image bytes, base64 data, dimensions, and media types MUST NOT be stored in the database.
@@ -456,17 +455,17 @@ Deserialization SHALL treat `NULL`, malformed JSON, or a non-array value as an e
 
 ### Requirement: 群主列（schema v13→v14）
 
-数据库 schema SHALL 从 v13 迁移到 v14：`sessions` 表 `ADD COLUMN owner_member_id TEXT`（可空；组群主成员 id，语义见 `agent-group-chat` 的「群主与发言路由」）。迁移 SHALL 只加列、不改既有行其它字段；**无需回填**（NULL = 无群主，即既有行为）。`Session` 模型与序列化 SHALL 暴露 `ownerMemberId`（字符串或 null）；`group.update` 的持久化走同一列，指定/取消 SHALL 用原子条件写入（写时复核目标仍是该组未移除成员）。迁移 SHALL 幂等（重复打开不重复加列）。群主成员被移除时，清空 SHALL 下沉到成员软删（`softRemove`）的同一事务内（覆盖全部软删路径，含加成员失败回滚），不留悬空引用。
+历史 v13→v14 迁移 SHALL 继续幂等添加可空的 owner_member_id 列。升级到统一群模型时 SHALL 按有效成员修复归属，旧列的空值仅可用于历史待修复数据或非顶层子运行。读写接口、序列化和数据库中的群主必须一致。
 
 #### Scenario: 迁移只加可空列
 
 - **WHEN** 用 v13 库（含若干既有组）打开升级后的应用
-- **THEN** `sessions` 表新增 `owner_member_id` 可空列、全部既有行为 NULL（无群主），其它字段不变；再次打开不重复迁移
+- **THEN** 中间版本仅添加可空列，不更改原字段。继续迁移时按最终版本修复群主，再次打开不重复加列或创建成员
 
-#### Scenario: 新建组默认无群主
+#### Scenario: 新建群保存有效群主
 
-- **WHEN** 迁移后用户新建一个组
-- **THEN** 该组 `owner_member_id` 为 NULL，`group.list` 返回 `ownerMemberId: null`（无编排，行为与现状一致）
+- **WHEN** 任一顶层建群入口成功返回
+- **THEN** owner_member_id 指向同一个群的有效成员，群及群主在同一提交中可见
 
 #### Scenario: 模型序列化双向一致
 
@@ -475,8 +474,8 @@ Deserialization SHALL treat `NULL`, malformed JSON, or a non-array value as an e
 
 #### Scenario: 移除群主成员不留悬空引用
 
-- **WHEN** 群主成员被移除（软删）
-- **THEN** `owner_member_id` 在同一级联中清空为 NULL；`group.list` 不返回指向已移除成员的 `ownerMemberId`
+- **WHEN** 成员移除与群主转让发生竞争
+- **THEN** 在写入事务中复核成员和群主。拒绝移除当前群主，提交后群主始终指向有效成员
 
 ### Requirement: 外部线程列（schema v14→v15）
 
@@ -522,3 +521,21 @@ Deserialization SHALL treat `NULL`, malformed JSON, or a non-array value as an e
 
 - **WHEN** 用户修改一个外部成员的模板或覆盖层并保存（实例重建）
 - **THEN** 该成员行的 `external_thread_id` 与 `external_last_seq` 被清空；下一次起跑用新人格 bootstrap
+
+### Requirement: 旧顶层聊天原地升级
+
+升级 SHALL 在验证备份后事务迁移顶层会话，保留原始标识、时间线、工作区、回执和子运行关系，不能重放工具或恢复旧授权。
+
+#### Scenario: 带工具和摘要的单聊升级
+- **WHEN** 旧聊天含覆盖层、消息、私有思考、工具、附件、压缩依赖、外部线程或发送记录
+- **THEN** 原会话 ID、消息 ID 和 seq、附件及回执链接不变，原模板、工具权限、线程及游标、摘要和私有内容归原成员。旧回执按原 ID 可查，历史证据缺失不得补造
+- **AND** 连续打开两次只生成一个成员和一个群主，原子运行仍按原父引用查询
+
+#### Scenario: 旧群缺少有效群主
+- **WHEN** 群主缺失、已移除或指向其他群
+- **THEN** 仅有一人时自动指定，空群提示添加首位成员，多人群提示选择在册成员。后两者修复前拒绝新派工，保留查阅和安全停止能力
+- **AND** 有效的旧群主与既有成员 ID、反应和并行配置不变
+
+#### Scenario: 升级中断
+- **WHEN** 写入任一成员映射或摘要依赖时出错
+- **THEN** 整体回滚，版本号不前进，记录可归因失败，原备份可独立恢复

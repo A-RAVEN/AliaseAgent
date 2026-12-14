@@ -26,9 +26,10 @@ fn history_at(
     limit: Option<i64>,
 ) -> Result<Vec<Value>, RpcError> {
     let mut query=conn.prepare("SELECT m.id,m.seq,m.role,m.content,m.tool_calls,m.thinking_json,m.author,m.visibility,
-        m.attachments,m.created_at,g.name,m.display_parts FROM messages m
+        m.attachments,m.created_at,g.name,m.display_parts,g.legacy_until_seq FROM messages m
         LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
         WHERE m.session_id=?1 AND (m.visibility='public' OR (m.author=?2 AND m.visibility='private-to-author'))
+        AND (?2 IS NULL OR m.seq>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?2),-1))
         AND (?3 IS NULL OR m.seq<=?3 OR m.author=?2) ORDER BY m.seq,m.rowid")?;
     let mut rows = query.query(params![sid, member, limit])?;
     let mut out = Vec::new();
@@ -41,6 +42,9 @@ fn history_at(
         let mut thinking: Option<String> = r.get(5)?;
         let mut author: Option<String> = r.get(6)?;
         let visibility: String = r.get(7)?;
+        let legacy = seq
+            .zip(r.get::<_, Option<i64>>(12)?)
+            .is_some_and(|(s, end)| s <= end);
         let links = parse(r.get(8)?);
         let mut paths = Vec::new();
         let mut ids = Vec::new();
@@ -72,7 +76,7 @@ fn history_at(
         let proof = json!([
             seq,
             role,
-            author,
+            if legacy { None } else { author.as_deref() },
             attachment_author,
             content,
             thinking,
@@ -96,8 +100,8 @@ mod tests {
         db.execute_batch("
             CREATE TABLE messages(id TEXT,seq INTEGER,session_id TEXT,role TEXT,content TEXT,tool_calls TEXT,
                 thinking_json TEXT,author TEXT,visibility TEXT,attachments TEXT,created_at INTEGER DEFAULT 0,display_parts TEXT);
-            CREATE TABLE group_members(group_session_id TEXT,id TEXT,name TEXT);
-            INSERT INTO group_members VALUES('g','other','同名🐈');
+            CREATE TABLE group_members(group_session_id TEXT,id TEXT,name TEXT,history_after_seq INTEGER,legacy_until_seq INTEGER);
+            INSERT INTO group_members VALUES('g','other','同名🐈',NULL,NULL);
             INSERT INTO messages(id,seq,session_id,role,content,author,visibility) VALUES
             ('a',1,'g','user','request',NULL,'public'),
             ('b',2,'g','assistant','private-other','other','private-to-author'),
@@ -189,10 +193,10 @@ pub(super) fn visible_image(turn: &Turn, id: &str) -> RpcResult {
     if turn.member().is_some() {
         let author:Option<String>=db(&turn.core)?.query_row("SELECT m.author FROM messages m
             WHERE m.session_id=?1 AND m.role='assistant' AND m.visibility='public' AND m.author IS NOT NULL
-            AND (?2 IS NULL OR m.seq<=?2) AND EXISTS(SELECT 1 FROM json_each(
+            AND m.seq>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?4),-1) AND (?2 IS NULL OR m.seq<=?2) AND EXISTS(SELECT 1 FROM json_each(
                 CASE WHEN json_valid(m.attachments) THEN m.attachments ELSE '[]' END) a
                 WHERE a.type='object' AND json_extract(a.value,'$.id')=?3) LIMIT 1",
-            params![turn.sid,turn.lease["visibilitySeq"].as_i64(),id],|r|r.get(0)).optional()?;
+            params![turn.sid,turn.lease["visibilitySeq"].as_i64(),id,turn.member()],|r|r.get(0)).optional()?;
         if let Some(author) = author
             && let Some(path) = resources::path_for(&turn.core, &turn.sid, Some(&author), id)
         {

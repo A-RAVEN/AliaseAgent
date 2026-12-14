@@ -47,7 +47,7 @@ try {
   const { session: external } = call('session.create', {
     title: 'CLI conversation', agentType: 'CLI reviewer',
   });
-  const { group } = call('group.create', { title: 'CLI group' });
+  const { group } = call('group.create', { title: 'CLI group', owner:{name:'主编',templateName:'CLI reviewer'} });
   assert.equal(await page.$(row(external.id)), null);
 
   await page.bringToFront();

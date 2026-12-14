@@ -31,6 +31,8 @@ struct Request {
     client: Option<String>,
     failures: HashMap<String, String>,
     settled: bool,
+    meter: Meter,
+    final_text: Option<String>,
 }
 struct Pause {
     lease: Value,
@@ -65,7 +67,7 @@ fn revision(roster: &[Member], owner: Option<&str>) -> String {
 }
 fn owner(conn: &Connection, sid: &str) -> Result<Option<String>, RpcError> {
     Ok(conn.query_row(
-        "SELECT owner_member_id FROM sessions WHERE id=?1",
+        "SELECT m.id FROM sessions s LEFT JOIN group_members m ON m.group_session_id=s.id AND m.id=s.owner_member_id AND m.removed_at IS NULL WHERE s.id=?1",
         [sid],
         |r| r.get(0),
     )?)
@@ -231,6 +233,9 @@ impl Chain {
                     "group_execution_failed"
                 })
             }
+            result["sessionId"] = json!(sid);
+            result["metering"] = request.meter.json();
+            result["finalText"] = json!(request.final_text);
             ledger::finish(&tx, sid, client, &result)?;
         }
         tx.commit()?;
@@ -597,6 +602,13 @@ impl Chain {
             .requests
             .get_mut(req)
             .ok_or_else(|| failed("unknown_group_request"))?;
+        request.meter.input += meter.input;
+        request.meter.output += meter.output;
+        request.meter.tools += meter.tools;
+        request.meter.requests += meter.requests;
+        if let Some(text) = step["finalText"].as_str().filter(|s| !s.is_empty()) {
+            request.final_text = Some(text.to_owned());
+        }
         if let Some(err) = step["error"].as_str() {
             request.failures.insert(step_id.into(), err.into());
         } else {
@@ -677,7 +689,33 @@ impl Chain {
     }
 }
 
-async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult {
+pub(super) async fn compat(core: &Core, sid: &str, p: &Value) -> RpcResult {
+    let mut p = p.clone();
+    if p.get("clientSendId").is_none() {
+        p["clientSendId"] = json!(new_id());
+    }
+    let client = required(&p, "clientSendId")?;
+    {
+        let state = slot(sid);
+        let _writing = state.enter()?;
+        let mut chain = state.chain.lock().await;
+        send(core, sid, &p, &mut chain, true).await?;
+    }
+    // Legacy RPC waits for its own receipt without holding the group lock.
+    loop {
+        let receipt = ledger::status(&*db(core)?, sid, client)?;
+        if receipt["status"] != "accepted" {
+            let mut result = receipt["result"].clone();
+            if !result.is_object() {
+                result = json!({"sessionId":sid,"status":receipt["status"],"error":"发送已中断"});
+            }
+            result["receipt"] = receipt;
+            return Ok(result);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain, compat: bool) -> RpcResult {
     let speaker = opt(p, "speaker")?;
     let text = match &p["text"] {
         Value::Null => "",
@@ -692,7 +730,30 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
     ) {
         return Err(invalid("unknown_free_trial"));
     }
-    let mut fingerprint = json!([speaker, text]);
+    let paths: Vec<String> = if p["attachments"].is_null() {
+        vec![]
+    } else {
+        serde_json::from_value(p["attachments"].clone())
+            .map_err(|_| invalid("attachments 必须是字符串数组"))?
+    };
+    let mut legacy = json!([p["text"], paths]);
+    if let Some(expect) = p.get("expectImagesSupported") {
+        if paths.is_empty() || !expect.is_boolean() {
+            return Err(invalid("expectImagesSupported 需要布尔值和至少一个附件"));
+        }
+        legacy.as_array_mut().unwrap().push(expect.clone());
+    }
+    if speaker.is_none() && experiment.is_empty()
+        && let Some(r)=Receipt::from(p,"agent",legacy)?
+        && db(core)?.query_row("SELECT EXISTS(SELECT 1 FROM send_receipts WHERE session_id=?1 AND client_send_id=?2 AND kind='agent')",params![sid,r.client],|row|row.get::<_,bool>(0))? {
+        let result=ledger::replay(core,sid,&r)?.ok_or_else(||invalid("缺少发送记录"))?;
+        return Ok(json!({"groupId":sid,"sessionId":sid,"status":"started","triggerSeq":result["receipt"]["userSeq"],"receipt":result["receipt"]}));
+    }
+    let mut fingerprint = if paths.is_empty() {
+        json!([speaker, text])
+    } else {
+        json!([speaker, text, paths, p["expectImagesSupported"]])
+    };
     if !experiment.is_empty() {
         fingerprint = json!([speaker, text, experiment]);
     }
@@ -706,13 +767,22 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
         let conn = db(core)?;
         let members = roster(&conn, sid)?;
         let owner = owner(&conn, sid)?;
+        if owner.is_none() {
+            return Err(invalid("owner_required: 请先指定有效群主"));
+        }
+        if members.len() != 1 && (compat || !paths.is_empty()) {
+            return Err(invalid("多人群请使用 group.send 发送文本"));
+        }
+        if !experiment.is_empty() {
+            return Err(invalid("free_trial_disabled"));
+        }
         let (reactions,parallel,rounds):(bool,bool,i64)=conn.query_row("SELECT reactions_enabled,parallel_enabled,coalesce(max_reaction_rounds,100) FROM sessions WHERE id=?1",[sid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         let mut latest = None;
         if let Some(id) = speaker {
             if !members.iter().any(|m| m.id == id) {
                 return Err(invalid("speaker 不是本群活动成员"));
             }
-            if text.is_empty() {
+            if text.is_empty() && paths.is_empty() {
                 let tail:Option<(i64,Option<String>)>=conn.query_row("SELECT seq,author FROM messages WHERE session_id=?1 AND visibility='public' ORDER BY seq DESC LIMIT 1",[sid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
                 let (seq, author) = tail.ok_or_else(|| invalid("empty_view: 成员视图为空"))?;
                 if author.as_deref() == Some(id) {
@@ -723,25 +793,31 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
         }
         (members, owner, reactions, parallel, rounds, latest)
     };
-    if !experiment.is_empty()
-        && (!parallel
-            || !reactions
-            || speaker.is_some()
-            || matches!(experiment, "H" | "P") != owner.is_some())
-    {
-        return Err(invalid("free_trial_group_mismatch"));
-    }
-    if chain.run.is_some()
-        && chain.requests.values().any(|r| {
-            r.experiment != experiment
-                && (matches!(r.experiment.as_str(), "T" | "S" | "P")
-                    || matches!(experiment, "T" | "S" | "P"))
-        })
-    {
-        return Err(invalid("finish_active_floor_trial_first"));
-    }
+    let solo = members.len() == 1;
+    let reactions = reactions || solo;
+    let speaker = if solo && latest.is_none() {
+        None
+    } else {
+        speaker
+    };
+    let images = if paths.is_empty() {
+        false
+    } else {
+        let cfg = model::Config::load(core, sid, owner.as_deref())?;
+        if p["expectImagesSupported"]
+            .as_bool()
+            .is_some_and(|e| e != cfg.images)
+        {
+            return Err(invalid("当前模板的图片输入能力已变化，请重新查询后发送"));
+        }
+        for path in &paths {
+            model::validate_attachment(core, path)?;
+        }
+        cfg.images
+    };
+
     let mentioned = mentions(text, &members);
-    if speaker.is_none() && text.is_empty() {
+    if speaker.is_none() && text.is_empty() && paths.is_empty() {
         return Err(invalid("no_trigger: 缺少文本或发言者"));
     }
     if !reactions && speaker.is_none() && mentioned.is_empty() {
@@ -754,9 +830,9 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
     let user_seq = ledger::accept(
         core,
         sid,
-        (!text.is_empty()).then_some(text),
-        &[],
-        false,
+        (!text.is_empty() || !paths.is_empty()).then_some(text),
+        &paths,
+        images,
         receipt.as_ref(),
         ledger::Target::Group,
     )?;
@@ -780,6 +856,8 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain) -> RpcResult
             client: client.clone(),
             failures: HashMap::new(),
             settled: false,
+            meter: Meter::default(),
+            final_text: None,
         },
     );
     let admitted=async{
@@ -825,6 +903,8 @@ mod tests {
                 client: Some("task".into()),
                 failures: HashMap::new(),
                 settled: false,
+                meter: Meter::default(),
+                final_text: None,
             },
         );
         chain
@@ -842,7 +922,7 @@ mod tests {
             let core = &fixture.turn.core;
             let sid = tracked_group(core);
             let mut chain = tracked_chain();
-            let a = work_turn(core, &sid, "A");
+            let mut a = work_turn(core, &sid, "A");
             let tasks = work_call(
                 &a,
                 "publish",
@@ -852,13 +932,16 @@ mod tests {
             )
             .unwrap();
             let id = &tasks[0]["id"];
+            a.lease["stepId"] = json!("claim");
             work_call(&a, "claim", json!({"action":"claim","id":id})).unwrap();
             work_call(&a, "submit", json!({"action":"submit","id":id})).unwrap();
             a.finish();
-            let mut b = work_turn(core, &sid, "B");
+            // Another request is also published by the current owner.
+            let mut b = work_turn(core, &sid, "A");
             b.lease["requestId"] = json!("other");
             b.lease["clientSendId"] = Value::Null;
             let other = work_call(&b, "other", publish_input("other")).unwrap();
+            b.lease["stepId"] = json!("other-claim");
             assert!(work_call(&b, "wrong", json!({"action":"claim","id":tasks[1]["id"]})).is_err());
             b.finish();
             chain
@@ -980,6 +1063,8 @@ mod tests {
                 client: None,
                 failures: HashMap::new(),
                 settled: false,
+                meter: Meter::default(),
+                final_text: None,
             },
         );
         chain.reserve(&first, "job-a").unwrap();
@@ -1018,8 +1103,11 @@ pub(super) async fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     let mut chain = state.chain.lock().await;
     match method {
         "group.chain" => Ok(chain.snapshot(sid)),
-        "group.send" => send(core, sid, p, &mut chain).await,
+        "group.send" => send(core, sid, p, &mut chain, false).await,
         _ => {
+            if owner(&*db(core)?, sid)?.is_none() {
+                return Err(invalid("owner_required"));
+            }
             let response = chain
                 .claim(core, sid, p, method == "group.step.retry")
                 .await;

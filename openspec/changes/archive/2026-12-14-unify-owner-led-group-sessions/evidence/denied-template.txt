@@ -1,0 +1,1 @@
+{"error":{"code":-32602,"message":"template_not_found: Agent 模板 \"missing-template\" 不存在"},"kind":"rpc","target":"test ws://127.0.0.1:49173/ws"}

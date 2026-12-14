@@ -1,3 +1,5 @@
+import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
+import { readFileAsDataUrl } from '../avatars/upload';
 import './GroupView.css';
 import { ChatDraftInput } from '../components/ChatDraftInput';
 import { PanelSeparator } from '../components/PanelSeparator';
@@ -105,7 +107,7 @@ function fallbackAvatar(seed: string): AvatarData {
   return { dataUrl: null, source: 'identicon', seed };
 }
 
-export interface GroupComposerDraft { text: string; speaker: string }
+export interface GroupComposerDraft { text: string; speaker: string; images?: PendingImage[]; migrated?: boolean }
 const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
 
 export interface GroupViewProps {
@@ -226,7 +228,7 @@ export function GroupView({
   const [localDraftStore] = useState(() => new DraftStore<GroupComposerDraft>());
   const groupDraftStore = draftStore ?? localDraftStore;
   const drafts = useSyncExternalStore(groupDraftStore.subscribe, groupDraftStore.getSnapshot);
-  const { text: draft, speaker } = drafts.get(group.id) ?? emptyGroupDraft;
+  const { text: draft, speaker, images = [] } = drafts.get(group.id) ?? emptyGroupDraft;
   const setDraft = (text: string) =>
     groupDraftStore.update(group.id, (current) => ({ ...current ?? emptyGroupDraft, text }));
   const setSpeaker = (value: string) =>
@@ -269,9 +271,7 @@ export function GroupView({
     group.maxRounds === null ? '' : String(group.maxRounds),
   );
   const [savingRoundCap, setSavingRoundCap] = useState(false);
-  // 群主管理（change `group-smart-routing` 4.1）：保存态 + 移除群主后的一次性提示。
   const [savingOwner, setSavingOwner] = useState(false);
-  const [ownerRemovedNotice, setOwnerRemovedNotice] = useState<string | null>(null);
   // 链活动里的群主路由指示（D7）：跟随当前 `group.chain`（断线重连后由 App 重拉）。
   const ownerRoutingText = routingNotice({
     ownerMemberId: group.ownerMemberId,
@@ -339,6 +339,8 @@ export function GroupView({
   const activeSpeaker = activeMembers.some(member => member.id === speaker) ? speaker : '';
   const owner = activeMembers.find(member => member.id === group.ownerMemberId);
   const autoReplyMeaning = !activeMembers.length ? '先添加群成员'
+    : !owner ? '请先在群设置中指定群主'
+    : activeMembers.length === 1 ? `由 ${owner.name} 直接回复`
     : !group.reactionsEnabled ? '自发反应已关闭，请选择成员或在正文中 @ 成员'
     : owner ? `由群主 ${owner.name} 编排，可能无人回复`
     : '由成员自行决定是否回复';
@@ -519,18 +521,15 @@ export function GroupView({
     }
   };
 
-  // 群主管理（change `group-smart-routing` 4.1）：设为群主 / 取消群主都走 `group.update`，
-  // 链运行中由核心 busy 拒绝 + 界面先行禁用并给可读原因。显式 `null` = 取消群主。
-  const applyOwner = async (memberId: string | null) => {
+  const applyOwner = async (memberId: string) => {
     if (savingOwner) return;
     setSavingOwner(true);
     try {
       await client.request('group.update', ownerUpdateParams(group.id, memberId));
-      setOwnerRemovedNotice(null);
       await onReload();
     } catch (error) {
       onError(
-        `${memberId === null ? '取消群主' : '设为群主'}失败：${
+        `设置群主失败：${
           error instanceof Error ? error.message : String(error)
         }`,
       );
@@ -617,15 +616,13 @@ export function GroupView({
   const removeMember = async (member: GroupMemberSummary) => {
     // 已移除成员的面板只读：移除按钮标 aria-disabled 且点击不发请求（D5）。
     if (member.removedAt !== null) return;
-    // 移除的是群主 ⇒ 核心在同一事务里清空 owner（D6 ①）；界面在这里给可见提示。
-    const wasOwner = group.ownerMemberId === member.id;
+    if (group.ownerMemberId === member.id || !owner) return;
     setBusy(true);
     try {
       await client.request('group.member.remove', {
         groupId: group.id,
         memberId: member.id,
       });
-      if (wasOwner) setOwnerRemovedNotice('群主已被移除，编排已关闭');
       await onReload();
     } catch (error) {
       onError(`移除成员失败：${error instanceof Error ? error.message : String(error)}`);
@@ -634,17 +631,45 @@ export function GroupView({
     }
   };
 
+  const solo = activeMembers.length === 1 ? owner : undefined;
+  const changeSoloTemplate = async (templateName: string) => {
+    if (!solo || busy) return;
+    setBusy(true);
+    try {
+      await client.request('group.member.update', {
+        groupId: group.id, memberId: solo.id, templateName, expectedRevision: solo.configRevision,
+      });
+      await onReload();
+    } catch (error) {
+      onError('切换模板失败，已保留原配置和草稿。' + String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const attach = async (files: File[]) => {
+    try {
+      const added = await Promise.all(files.map(async file =>
+        pendingImageFromDataUrl(file.name, await readFileAsDataUrl(file))));
+      groupDraftStore.update(group.id, current => ({
+        ...current ?? emptyGroupDraft, images: [...current?.images ?? [], ...added],
+      }));
+    } catch (error) { onError('读取图片失败。' + String(error)); }
+  };
   const send = async () => {
     // 防重入：Enter 与「发送」按钮可能在同一批事件里各触发一次。
     if (sendingRef.current || sendBlocked) return;
     // 本地校验按开关分流（design D10）：开启态发言人可选（空 + 有文本 = 纯触发）；
     // 关闭态含 `@` 允许空发言人（有效性由核心裁决，前端不复制 mention 解析规则）。
     const snapshot = draft;
+    if (images.length && (!solo || !sendTracker)) {
+      setSpeakerError('此会话暂不能发送图片。请移除附件，或保留草稿。');
+      return;
+    }
     const error = validateSpeaker({
       speaker: activeSpeaker || null,
-      text: snapshot,
+      text: snapshot || (images.length ? '[图片]' : ''),
       viewMessages: [],
-      reactionsEnabled: group.reactionsEnabled,
+      reactionsEnabled: activeMembers.length === 1 || group.reactionsEnabled,
     });
     // 选了发言人且不带文本时的两个退化前置门由核心裁决（本地没有该成员视图，
     // 不能凭空调 viewMessages 之外的判断）；这里只拦截"必填项缺失"。
@@ -657,6 +682,7 @@ export function GroupView({
       onError('群里还没有成员：先添加第一位成员再发送');
       return;
     }
+    if (!owner) { onError('请先在群设置中指定群主'); return; }
     sendingRef.current = true;
     setSending(true);
     setForcedNotice(null);
@@ -668,10 +694,21 @@ export function GroupView({
         groupId: group.id,
         text: snapshot,
       };
-      if (activeSpeaker) params.speaker = activeSpeaker;
+      if (activeSpeaker && !solo) params.speaker = activeSpeaker;
+      if (images.length) {
+        const capability = await client.request<{ imagesSupported: boolean }>(
+          'session.imageCapability', { sessionId: group.id });
+        if (!capability.imagesSupported) throw new Error('当前模板不支持图片，已保留草稿和附件。');
+        params.expectImagesSupported = true;
+      }
       if (sendTracker) {
-        const submission = sendTracker.submit('group.send', group.id, params);
-        setDraft('');
+        const submission = sendTracker.submit('group.send', group.id, params,
+          images.length ? images.map(image => ({ filename: image.name, base64: image.base64 })) : undefined);
+        groupDraftStore.update(group.id, current => ({
+          ...current ?? emptyGroupDraft,
+          text: current?.text === snapshot ? '' : current?.text ?? '',
+          images: current?.images?.filter(image => !images.includes(image)),
+        }));
         queueMicrotask(() => {
           sendingRef.current = false;
           setSending(false);
@@ -1060,16 +1097,9 @@ export function GroupView({
         </div>
       )}
 
-      {/* 群主被移除（D6 ①）：核心已同事务清空 owner，这里给可见提示（不静默关闭编排）。 */}
-      {ownerRemovedNotice !== null && (
-        <div
-          data-testid="group-owner-removed"
-          role="status"
-          className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-sm text-warn"
-        >
-          {ownerRemovedNotice}
-        </div>
-      )}
+      {!owner && <p role="status" className="border-b border-warn/40 px-4 py-2 text-sm text-warn">
+        {activeMembers.length ? '请在群设置中指定群主后再发送。' : '请添加第一位成员作为群主。'}
+      </p>}
 
       {/* R.15：链失败真因（独立 testid，不复用加载/视图错误；一过性，下次发送清）。 */}
       {chainError !== null && (
@@ -1248,8 +1278,29 @@ export function GroupView({
               </p>
             )}
             {speakerError && <p role="alert" className="mb-1 text-xs text-warn">{speakerError}</p>}
+            {(solo || images.length > 0) && <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+              {solo && <label className="cursor-pointer rounded-card border border-line px-2 py-1 text-muted">
+                添加图片
+                <input className="sr-only" type="file" accept="image/*" multiple disabled={busy || sending}
+                  onChange={event => { void attach(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
+              </label>}
+              {images.map((image, index) => <button type="button" key={image.id + index}
+                aria-label={'移除图片 ' + image.name} className="flex items-center gap-1"
+                onClick={() => groupDraftStore.update(group.id, current => ({
+                  ...current ?? emptyGroupDraft, images: current?.images?.filter(item => item !== image),
+                }))}><img src={image.dataUrl} className="h-8 w-8 object-cover" alt={image.name} /> ×</button>)}
+            </div>}
             <div className="group-composer-row">
-              <label className="group-speaker flex items-center gap-1 text-xs text-muted">
+              {solo ? <label className="group-speaker flex items-center gap-1 text-xs text-muted">
+                模板
+                <select data-testid="composer-template-select" value={solo.template}
+                  className="h-7 min-w-0 rounded-card border border-line bg-surface px-1 text-xs"
+                  disabled={busy || sending || group.busy || ownerControlState.setOwnerDisabled}
+                  onChange={event => void changeSoloTemplate(event.target.value)}>
+                  {!templates.includes(solo.template) && <option disabled value={solo.template}>{solo.template}（不可用）</option>}
+                  {templates.map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label> : <label className="group-speaker flex items-center gap-1 text-xs text-muted">
                 请谁回复
                 <select
                   data-testid="speaker-select"
@@ -1269,7 +1320,7 @@ export function GroupView({
                     </option>
                   ))}
                 </select>
-              </label>
+              </label>}
               <details className="group-reply-help">
                 <summary aria-label="自动回复规则" title={autoReplyMeaning}
                   className="flex cursor-pointer list-none items-center justify-center rounded-card text-sm text-muted hover:text-fg">ⓘ</summary>
@@ -1327,7 +1378,7 @@ export function GroupView({
               <button
                 type="button"
                 data-testid="group-send"
-                disabled={sending || sendBlocked || activeMembers.length === 0}
+                disabled={busy || sending || sendBlocked || !owner}
                 onClick={() => void send()}
                 className="group-send rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg disabled:opacity-40"
               >
@@ -1405,6 +1456,7 @@ export function GroupView({
               <span className="line-clamp-2 whitespace-pre-wrap break-words">{group.commonNotes || '设置群公告'}</span>
             </button>
           </section>
+          <p className="mb-2 text-xs text-muted">新成员仅能看到加入后的群消息和工作。群公告和工作区文件会共享给新成员。</p>
           <div className="mb-2 flex items-center gap-2">
             <h2 className="mr-auto text-xs font-semibold text-muted">成员（{activeMembers.length}）</h2>
             <button type="button" aria-label="添加成员" title="添加成员" data-testid="member-add-open"
@@ -1627,15 +1679,16 @@ export function GroupView({
                         <button
                           type="button"
                           data-testid={`member-remove-${member.id}`}
-                          disabled={busy || controls.removeDisabled}
-                          aria-disabled={controls.removeDisabled ? 'true' : undefined}
+                          disabled={busy || !owner || member.id === owner.id || controls.removeDisabled}
+                          title={member.id === owner?.id ? '请先将群主转让给其他成员' : undefined}
+                          aria-disabled={!owner || member.id === owner.id || controls.removeDisabled ? 'true' : undefined}
                           onClick={() => void removeMember(member)}
                           className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-danger/80 hover:text-danger disabled:opacity-40"
                         >
                           移除
                         </button>
                       </div>
-                      {/* 群主管理（4.1）：设为 / 取消群主；链中禁用并给可读原因。 */}
+                      {/* 群主管理（4.1）：指定或转让群主；链中禁用并给可读原因。 */}
                       <div className="border-t border-line pt-2">
                         <div className="mb-1 font-semibold text-muted">群主</div>
                         <div className="flex gap-2">
@@ -1656,24 +1709,6 @@ export function GroupView({
                             className="min-h-6 rounded-card border border-accent px-2 py-1 text-accent disabled:opacity-40"
                           >
                             设为群主
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`member-clear-owner-${member.id}`}
-                            disabled={
-                              busy ||
-                              controls.controlsDisabled ||
-                              ownerControlState.clearOwnerDisabled ||
-                              group.ownerMemberId !== member.id
-                            }
-                            aria-disabled={
-                              ownerControlState.clearOwnerDisabled ? 'true' : undefined
-                            }
-                            title={ownerControlState.reason ?? '取消群主（回到全员可反应）'}
-                            onClick={() => void applyOwner(null)}
-                            className="min-h-6 rounded-card border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40"
-                          >
-                            取消群主
                           </button>
                         </div>
                         {ownerControlState.reason !== null && (
@@ -1895,9 +1930,9 @@ export function GroupView({
             <select aria-label="群主" data-testid="group-owner-select" value={group.ownerMemberId ?? ''}
               disabled={savingOwner || ownerControlState.setOwnerDisabled}
               title={ownerControlState.reason ?? undefined}
-              onChange={event => void applyOwner(event.target.value || null)}
+              onChange={event => void applyOwner(event.target.value)}
               className="min-h-10 min-w-0 flex-1 rounded-card border border-line bg-bg px-2">
-              <option value="">未指定</option>
+              {!owner && <option disabled value="">请选择群主</option>}
               {activeMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
             </select>
           </label>

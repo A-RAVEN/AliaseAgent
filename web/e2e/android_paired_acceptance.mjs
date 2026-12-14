@@ -622,12 +622,11 @@ async function groupReadback() {
   const ping = await rpc(core, 'core.ping');
   assert(ping.launchId === launchId && ping.profile === 'test' && samePath(ping.dataRoot, root));
   const title = '群调度验收 ' + randomUUID().slice(0, 8);
-  const {group} = await rpc(core, 'group.create', {title, parallelEnabled: true});
+  const {group} = await rpc(core, 'group.create', {title, owner:{name:'群主',templateName:'general'}, parallelEnabled: true});
   const add = async name => (await rpc(core, 'group.member.add',
     {groupId: group.id, name, templateName: 'general'})).member.id;
-  const ownerMemberId = await add('群主');
+  const ownerMemberId = group.ownerMemberId;
   const reviewer = await add('复核成员');
-  await rpc(core, 'group.update', {groupId: group.id, ownerMemberId});
   const listed = await rpc(core, 'session.list');
   assert(listed.sessions.some(row => row.id === group.id && row.title === title));
   fs.writeFileSync(path.join(output, 'stage3-group.json'), JSON.stringify({

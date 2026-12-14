@@ -62,13 +62,8 @@ export interface Session {
    * 声明成可选会掩盖夹具遗漏。单聊与组共用该字段（组的就是组的共享工作区）。
    */
   workspace: string | null;
-  /**
-   * 组的**群主成员 id**（change `group-smart-routing` D1；schema v13→v14）。
-   *
-   * `sessions.owner_member_id`（不是 config.json 键）：`null` = 无群主 = 无发言路由
-   * （既有「全员可反应」行为）。**必填**：核心每次序列化都写该键，`null` 也是契约的
-   * 一部分（群主徽标、「设为/取消群主」状态都读它）。单聊也写该字段，但无行为意义。
-   */
+  /** 旧群缺主时仅可修复，不能发送。 */
+  ownerRequired?: boolean;
   ownerMemberId: string | null;
 }
 

@@ -1,0 +1,18 @@
+[
+  {
+    "Path": "E:\\Projects\\AliasAgent\\shell\\AliasAgent.Desktop\\bin\\Debug\\net10.0-windows\\AliasAgent.Desktop.exe",
+    "Hash": "794D1D9A565592C37D5A7C36409244D598BEDE87618CAC8D6572C841029987E8"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent.exe",
+    "Hash": "F896631BEE916BDC7ECDD4C6F4021BE855653E3A82846BC39B482C4AD51FE8B1"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+    "Hash": "6EC7A0D15C34F202DE9A8BF3B75672DC827C93F524D771BD5FB57DBA5C1C8B1E"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\web\\dist\\index.html",
+    "Hash": "7AA7879DED959EDCB917029A5A3E24363DD1C9775390EA745749310C8EFCB7DD"
+  }
+]

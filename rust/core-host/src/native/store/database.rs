@@ -4,7 +4,7 @@ use super::*;
 use rusqlite::OpenFlags;
 use std::fs;
 
-const VERSION: i64 = 25;
+const VERSION: i64 = 26;
 const SCHEMA: &str = include_str!("schema.sql");
 
 pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
@@ -73,6 +73,9 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
     }
     if version < VERSION {
         tx.execute_batch(SCHEMA)?;
+        if version > 0 && version < 26 {
+            unify_chats(&tx)?;
+        }
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.execute("UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END, reason='core_restarted' WHERE state IN ('active','stopping','open','submitted')", [])?;
@@ -92,6 +95,49 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         [],
     )?;
     tx.commit()
+}
+
+// Only top-level chats participate. Child executions keep their original handle.
+fn unify_chats(db: &Connection) -> rusqlite::Result<()> {
+    let mut q =
+        db.prepare("SELECT id FROM sessions WHERE parent_session_id IS NULL AND kind='single'")?;
+    let singles = q
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(q);
+    // An owner-only metadata change invalidates the old proofs via the edit trigger.
+    // Keep the original proof (including nulls), verified on load against legacy rows.
+    db.execute_batch("CREATE TEMP TABLE old_proofs AS SELECT id,source_proof FROM summary_nodes
+      WHERE member_id IS NULL AND session_id IN (SELECT id FROM sessions WHERE parent_session_id IS NULL AND kind='single')")?;
+    for id in singles {
+        // Stable, domain-separated identity also resolves the original generated-image directory.
+        let member = crate::native::resources::key(json!(["v26-owner", id]));
+        db.execute("INSERT INTO group_members(id,group_session_id,name,template_name,overrides_json,created_at,external_thread_id,external_last_seq,legacy_until_seq)
+             SELECT ?2,id,coalesce(nullif(trim(agent_type),''),'general'),coalesce(nullif(trim(agent_type),''),'general'),
+             overrides_json,created_at,external_thread_id,external_last_seq,coalesce((SELECT max(seq) FROM messages WHERE session_id=?1),0)
+             FROM sessions WHERE id=?1",params![id,member])?;
+        db.execute("UPDATE messages SET author=?2,visibility=CASE
+            WHEN tool_calls IS NOT NULL AND tool_calls NOT IN ('[]','null') OR trim(content)='' THEN 'private-to-author'
+            ELSE visibility END WHERE session_id=?1 AND role='assistant'",params![id,member])?;
+        db.execute(
+            "UPDATE summary_nodes SET member_id=?2 WHERE session_id=?1 AND member_id IS NULL",
+            params![id, member],
+        )?;
+        db.execute("UPDATE prompt_snapshots SET member_id=?2,recipient_key=?2,snapshot_json=json_set(snapshot_json,'$.memberId',?2)
+            WHERE session_id=?1 AND recipient_key=''",params![id,member])?;
+        db.execute(
+            "UPDATE sessions SET kind='group',owner_member_id=?2,external_thread_id=NULL,
+            external_last_seq=NULL,overrides_json=NULL WHERE id=?1",
+            params![id, member],
+        )?;
+    }
+    db.execute_batch("UPDATE summary_nodes SET source_proof=(SELECT source_proof FROM old_proofs WHERE id=summary_nodes.id)
+        WHERE id IN (SELECT id FROM old_proofs);
+        DROP TABLE old_proofs;
+        UPDATE sessions SET owner_member_id=(SELECT CASE WHEN count(*)=1 THEN min(id) END FROM group_members
+            WHERE group_session_id=sessions.id AND removed_at IS NULL)
+        WHERE parent_session_id IS NULL AND kind='group' AND NOT EXISTS(
+            SELECT 1 FROM group_members WHERE group_session_id=sessions.id AND removed_at IS NULL AND id=sessions.owner_member_id);")
 }
 
 fn upgrade(db: &Connection, old: i64) -> rusqlite::Result<()> {
@@ -136,6 +182,9 @@ fn upgrade(db: &Connection, old: i64) -> rusqlite::Result<()> {
         (23, "work_events", "action TEXT"),
         (24, "group_work", "acceptance TEXT"),
         (25, "group_work", "request_id TEXT"),
+        (26, "group_members", "history_after_seq INTEGER"),
+        (26, "group_members", "legacy_until_seq INTEGER"),
+        (26, "group_work", "published_seq INTEGER"),
     ] {
         if old >= since {
             continue;

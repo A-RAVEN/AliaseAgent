@@ -140,8 +140,8 @@ impl Speech {
         let mut cursor = self.cursor.lock().unwrap();
         let c = db(&turn.core)?;
         turn.validate(&c)?;
-        let mut q=c.prepare("SELECT seq,author,role,content FROM messages WHERE session_id=? AND visibility='public' AND seq>? ORDER BY seq LIMIT 50")?;
-        let messages=q.query_map(params![turn.sid,*cursor], |r|Ok(json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,Option<String>>(1)?,"role":r.get::<_,String>(2)?,"message":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut q=c.prepare("SELECT seq,author,role,content FROM messages WHERE session_id=? AND visibility='public' AND seq>max(?2,coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?3),-1)) ORDER BY seq LIMIT 50")?;
+        let messages=q.query_map(params![turn.sid,*cursor,turn.member()], |r|Ok(json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,Option<String>>(1)?,"role":r.get::<_,String>(2)?,"message":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         if let Some(last) = messages.last() {
             *cursor = last["seq"].as_i64().unwrap();
         }

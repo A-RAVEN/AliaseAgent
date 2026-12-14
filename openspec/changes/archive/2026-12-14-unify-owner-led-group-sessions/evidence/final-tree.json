@@ -1,0 +1,17 @@
+[
+  {
+    "Id": 33984,
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+    "MainWindowTitle": ""
+  },
+  {
+    "Id": 58416,
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+    "MainWindowTitle": ""
+  },
+  {
+    "Id": 51316,
+    "Path": "E:\\Projects\\AliasAgent\\shell\\AliasAgent.Desktop\\bin\\Debug\\net10.0-windows\\AliasAgent.Desktop.exe",
+    "MainWindowTitle": "AliasAgent"
+  }
+]

@@ -196,13 +196,13 @@ export async function runChatCompatibility({ startCore }) {
       events[index].data.displayPart?.turnId === userEvent.data.id));
     await assertSingleHistory(rpc, session.id);
 
-    const { group } = await rpc.request('group.create', {
+    const { group } = await rpc.request('group.create', { owner: {name:'Coordinator', templateName:'general'},
       title: 'Compatibility dispatch', workspace, reactionsEnabled: true, maxRounds: 3,
     });
     const addMember = async name => (await rpc.request('group.member.add', {
       groupId: group.id, name, templateName: 'general',
     })).member.id;
-    const owner = await addMember('Coordinator');
+    const owner = group.ownerMemberId;
     await rpc.request('group.update', { groupId: group.id, ownerMemberId: owner });
     const sends = [];
     for (const [index, test] of assignments.entries()) {

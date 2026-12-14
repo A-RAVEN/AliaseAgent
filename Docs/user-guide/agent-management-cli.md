@@ -85,9 +85,22 @@ CLI 从同一目录的 `toolGroups` 读取稳定的组 ID、显示名称和用�
 
 ## 复用模板组群
 
-用 `group.create` 建群并指定工作目录，然后用 `group.member.add` 为主编和审稿员各选一个模板。用返回的**成员 ID** 调用 `group.update` 设置 `ownerMemberId`。调用 `group.send` 时省略 `speaker`，由主编自己选择人手。
+建群时在 owner 里指定群主模板。先确保下例的两个模板已保存。旧空群可以直接用 group.member.add 增加首位成员。已有成员的旧群缺主时，先从 group.list 找到在册成员 ID，用 group.update 指定。不能把群主设为空。
 
-在正式版目录执行下例。将群 ID 替换成上一步 `group.list` 返回的目标群 ID。先保存自选的发送 ID，连接中断或等待超时后仍可用同一对标识续查。
+~~~powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$group = (@{title='编辑部'; owner=@{name='主编'; templateName='主编'}} |
+  ConvertTo-Json -Compress | .\aliasagent.exe call group.create | ConvertFrom-Json).group
+$reviewer = (@{groupId=$group.id; name='审稿员'; templateName='审稿员'} |
+  ConvertTo-Json -Compress | .\aliasagent.exe call group.member.add | ConvertFrom-Json).member
+# 如需转让群主，等当前工作结束后执行
+@{groupId=$group.id; ownerMemberId=$reviewer.id} |
+  ConvertTo-Json -Compress | .\aliasagent.exe call group.update
+~~~
+
+成员只能看到从加入后开始的群消息和工作。群公告和工作目录是共享的。首次创建时省略 owner 会被拒绝。使用旧客户端时可通过 session.create 创建单成员群。
+
+在正式版目录执行下例。将群 ID 替换成 `group.list` 返回的目标群 ID。先保存自选的发送 ID，连接中断或等待超时后仍可用同一对标识续查。
 
 ```powershell
 $OutputEncoding = [Text.UTF8Encoding]::new($false)

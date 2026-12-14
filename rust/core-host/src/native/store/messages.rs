@@ -282,7 +282,14 @@ pub fn compact(params: &Value) -> Value {
 }
 
 pub(super) fn detail(db: &Connection, p: &Value, id: &str, group: bool) -> RpcResult {
-    let member = optional(p, "memberId")?;
+    let sole;
+    let member = match optional(p, "memberId")? {
+        None if group => {
+            sole = sessions::sole_member(db, id)?;
+            Some(sole.as_str())
+        }
+        other => other,
+    };
     if group != member.is_some() {
         return Err(invalid("请从原会话或成员视图读取工具结果"));
     }

@@ -34,6 +34,87 @@ impl Drop for Temp {
     }
 }
 
+#[test]
+fn unified_legacy_top_level_only_and_recovery() {
+    let dir = Temp::new();
+    let db = dir.db();
+    db.execute_batch("PRAGMA user_version=25;
+ INSERT INTO sessions(id,kind,created_at,updated_at,agent_type,external_thread_id,external_last_seq)
+ VALUES('s','single',1,2,'original','thread',3),('g','group',1,1,'general',NULL,NULL);
+ INSERT INTO sessions(id,created_at,updated_at,parent_session_id) VALUES('sub',1,1,'s');
+ INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES('a','g','A','other',1);
+ INSERT INTO messages(id,seq,session_id,role,content,created_at,tool_calls) VALUES('m',1,'s','assistant','private',1,'[{}]'),('f',3,'s','assistant','reply',2,NULL);
+ INSERT INTO summary_nodes(id,session_id,level,start_seq,end_seq,node_type,covered_min_seq,covered_max_seq,source_proof)
+ VALUES(7,'s',1,1,3,'summary',1,3,'proof1'),(8,'s',2,1,3,'summary',1,3,'proof2');
+ INSERT INTO summary_dependencies VALUES(8,7);
+ INSERT INTO prompt_snapshots VALUES('s','',NULL,'{}');
+ INSERT INTO send_receipts VALUES('s','old','agent','x',1,'completed',NULL);").unwrap();
+    drop(db);
+    let db = dir.db();
+    let id: String = db
+        .query_row(
+            "SELECT owner_member_id FROM sessions WHERE id='s' AND kind='group' AND updated_at=2",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM group_members m JOIN prompt_snapshots p ON p.member_id=m.id WHERE m.id=? AND p.recipient_key=m.id AND m.template_name='original' AND m.external_thread_id='thread' AND external_last_seq=3)",[&id],|r|r.get::<_,bool>(0)).unwrap());
+    assert_eq!(db.query_row("SELECT count(*) FROM summary_nodes WHERE session_id='s' AND member_id=? AND source_proof IS NOT NULL",[&id],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert!(
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM summary_dependencies WHERE node_id=8 AND source_id=7)",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap()
+    );
+    for (msg, visibility) in [("m", "private-to-author"), ("f", "public")] {
+        assert_eq!(
+            db.query_row(
+                "SELECT visibility FROM messages WHERE id=? AND author=?",
+                params![msg, id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            visibility
+        );
+    }
+    assert_eq!(
+        db.query_row("SELECT kind FROM sessions WHERE id='sub'", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "single"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT owner_member_id FROM sessions WHERE id='g'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "a"
+    );
+    drop(db);
+    let check = dir.db();
+    assert_eq!(
+        check
+            .query_row(
+                "SELECT id FROM group_members WHERE group_session_id='s'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        id
+    );
+    assert_eq!(
+        dir.snapshot()
+            .query_row("SELECT kind FROM sessions WHERE id='s'", [], |r| r
+                .get::<_, String>(0))
+            .unwrap(),
+        "single"
+    );
+}
+
 fn seed(db: &Connection) {
     db.execute_batch(
         "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',1,1);
@@ -108,7 +189,7 @@ fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
     seed(&old);
     let db = root.db();
     let backup = root.snapshot();
-    for (conn, version) in [(&db, 25), (&backup, 20)] {
+    for (conn, version) in [(&db, 26), (&backup, 20)] {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
@@ -254,7 +335,7 @@ fn provider_migration_preserves_identity_and_rejects_partial_updates() {
 }
 
 #[test]
-fn member_edit_keeps_identity_checks_revision_and_clears_removed_owner() {
+fn member_edit_keeps_identity_checks_revision_and_protects_owner() {
     let dir = Temp::new();
     let mut db = dir.db();
     seed(&db);
@@ -278,15 +359,14 @@ fn member_edit_keeps_identity_checks_revision_and_clears_removed_owner() {
     assert_eq!(second["member"]["id"], member);
     assert_ne!(second["configRevision"], first["configRevision"]);
     assert!(members::modify(&mut db, &cfg, &group, "group.member.update", &edit).is_err());
+    assert!(members::modify(&mut db, &cfg, &group, "group.member.remove", &edit).is_err());
+    let next = members::modify(&mut db, &cfg, &group, "group.member.add", &add).unwrap();
+    db.execute(
+        "UPDATE sessions SET owner_member_id=? WHERE id='g'",
+        [next["member"]["id"].as_str().unwrap()],
+    )
+    .unwrap();
     members::modify(&mut db, &cfg, &group, "group.member.remove", &edit).unwrap();
-    assert!(
-        db.query_row(
-            "SELECT owner_member_id IS NULL FROM sessions WHERE id='g'",
-            [],
-            |r| r.get::<_, bool>(0)
-        )
-        .unwrap()
-    );
     let fresh = members::modify(
         &mut db,
         &cfg,
@@ -297,7 +377,7 @@ fn member_edit_keeps_identity_checks_revision_and_clears_removed_owner() {
     .unwrap();
     assert_ne!(fresh["member"]["id"], member);
     let all = members::list(&db, &cfg, "g").unwrap();
-    assert_eq!(all.as_array().unwrap().len(), 2);
+    assert_eq!(all.as_array().unwrap().len(), 3);
     assert!(all[0]["removedAt"].is_number());
 }
 

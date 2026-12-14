@@ -198,7 +198,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
                 }
             }
         }
-        "agent.send" => {
+        "agent.send" | "group.send" => {
             if let Some(items) = params["attachments"].as_array() {
                 for value in items {
                     resources::allow_attachment(core, device, value.as_str().unwrap_or(""))?;

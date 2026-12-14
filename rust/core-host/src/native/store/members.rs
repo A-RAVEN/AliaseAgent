@@ -24,7 +24,7 @@ fn describe(row: &Row<'_>, cfg: &Value) -> rusqlite::Result<Value> {
     };
     Ok(
         json!({"id":row.get::<_,String>("id")?,"name":name,"template":template,"overrides":overrides,
-        "configRevision":rev,"removedAt":removed,"effective":effective}),
+        "historyAfterSeq":row.get::<_,Option<i64>>("history_after_seq")?,"configRevision":rev,"removedAt":removed,"effective":effective}),
     )
 }
 
@@ -71,7 +71,20 @@ pub(super) fn prepare(
     } else {
         get(db, cfg, id, member)?
     };
+    let owner: Option<String> = db.query_row(
+        "SELECT owner_member_id FROM sessions WHERE id=?",
+        [id],
+        |r| r.get(0),
+    )?;
+    if owner.is_none() && !(add && !db.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=? AND removed_at IS NULL)",[id],|r|r.get::<_,bool>(0))?) {
+        return Err(invalid("owner_required: 请先从现有成员中选择群主"));
+    }
     if method == "group.member.remove" {
+        if owner.as_deref() == Some(member) {
+            return Err(invalid(
+                "owner_required: 请先转让群主，最后一位成员不能移除",
+            ));
+        }
         return Ok(None);
     }
     if !old["removedAt"].is_null() {
@@ -124,6 +137,18 @@ pub(super) fn modify(
     p: &Value,
 ) -> RpcResult {
     let tx = db.transaction()?;
+    let result = modify_in(&tx, cfg, group, method, p)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+pub(super) fn modify_in(
+    tx: &Connection,
+    cfg: &Value,
+    group: &Value,
+    method: &str,
+    p: &Value,
+) -> RpcResult {
     let id = field(group, "id");
     let add = method == "group.member.add";
     let member = if add {
@@ -137,22 +162,23 @@ pub(super) fn modify(
         overrides,
         reset,
         replace,
-    }) = prepare(&tx, cfg, group, method, p)?
+    }) = prepare(tx, cfg, group, method, p)?
     else {
         tx.execute("UPDATE group_members SET removed_at=? WHERE group_session_id=? AND id=? AND removed_at IS NULL",params![now_ms(),id,member])?;
-        tx.execute(
-            "UPDATE sessions SET owner_member_id=NULL WHERE id=? AND owner_member_id=?",
-            params![id, member],
-        )?;
-        tx.commit()?;
+        tx.execute("UPDATE sessions SET agent_type=(SELECT template_name FROM group_members WHERE id=owner_member_id AND group_session_id=?1)
+            WHERE id=?1 AND (SELECT count(*) FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL)=1",[id])?;
         return Ok(json!({"groupId":id,"memberId":member,"removed":true}));
     };
     let raw = overrides.as_ref().map(Value::to_string);
     if add {
-        tx.execute("INSERT INTO group_members(id,group_session_id,name,template_name,overrides_json,created_at) VALUES(?,?,?,?,?,?)",
+        tx.execute("INSERT INTO group_members(id,group_session_id,name,template_name,overrides_json,created_at,history_after_seq) VALUES(?1,?2,?3,?4,?5,?6,(SELECT coalesce(max(seq),0) FROM messages WHERE session_id=?2))",
             params![member,id,name,template,raw,now_ms()])?;
+        tx.execute(
+            "UPDATE sessions SET owner_member_id=? WHERE id=? AND owner_member_id IS NULL",
+            params![member, id],
+        )?;
         prompts::bind(
-            &tx,
+            tx,
             id,
             Some(&member),
             p,
@@ -169,14 +195,18 @@ pub(super) fn modify(
             params![name, template, replace, raw, reset, id, member],
         )?;
     }
-    let row = get(&tx, cfg, id, &member)?;
+    tx.execute(
+        "UPDATE sessions SET agent_type=? WHERE id=? AND owner_member_id=? AND
+        (SELECT count(*) FROM group_members WHERE group_session_id=? AND removed_at IS NULL)=1",
+        params![template, id, member, id],
+    )?;
+    let row = get(tx, cfg, id, &member)?;
     let mut out = json!({"groupId":id,"member":row});
     if !add {
         out["configRevision"] = row["configRevision"].clone();
-        if sessions::has_snapshot(&tx, id, &member)? {
+        if sessions::has_snapshot(tx, id, &member)? {
             out["promptSnapshotRetained"] = json!(true);
         }
     }
-    tx.commit()?;
     Ok(out)
 }

@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GroupView, type GroupViewProps } from './GroupView';
+import { DraftStore } from '../chat/drafts';
 import { PhoneNavigation } from '../layout/phoneNavigation';
 import { mergeGroupActivities, type GroupActivity } from './activity';
 import { mergeMemberToolEvent, removePersistedMemberTools } from './memberPrivate';
@@ -14,6 +15,28 @@ import type { Message, GroupMemberSummary, GroupSummary, CoreClient } from '../p
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
 
 afterEach(cleanup);
+
+it('单成员切换失败保留原模板、草稿及图片，不能取消群主', async () => {
+  const members = [member('a','甲')];
+  const request = vi.fn(async () => { throw new Error('工具不兼容'); });
+  const onError = vi.fn();
+  const { update } = renderGroup({ members, onError, client: { request } as unknown as CoreClient });
+  const draftStore: NonNullable<GroupViewProps['draftStore']> = new DraftStore();
+  draftStore.update('g-1', () => ({
+    text:'草稿', speaker:'', images:[{id:'img', name:'保留.png', mediaType:'image/png', base64:'AA==',dataUrl:'data:image/png;base64,AA=='}],
+  }));
+  update({ draftStore, templates: [members[0].template,'另一模板'] });
+  const select = screen.getByTestId('composer-template-select') as HTMLSelectElement;
+  fireEvent.change(select, {target:{value:'另一模板'}});
+  await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('工具不兼容')));
+  expect(select.value).toBe(members[0].template);
+  expect((screen.getByTestId('group-input') as HTMLTextAreaElement).value).toBe('草稿');
+  expect(screen.getByAltText('保留.png')).toBeTruthy();
+  fireEvent.click(screen.getByTestId('group-settings'));
+  expect((screen.getByTestId('group-owner-select') as HTMLSelectElement).options.length).toBe(1);
+  expect(screen.queryByText('取消群主')).toBeNull();
+});
+
 
 it('keeps authorless work notices separate from the user and members', () => {
   renderGroup({ members: [member('a', '甲')], timeline: [
@@ -51,7 +74,7 @@ function groupOf(members: GroupMemberSummary[]): GroupSummary {
     maxRounds: null,
     parallelEnabled: true,
     workspace: null,
-    ownerMemberId: null,
+    ownerMemberId: members.find(m => m.removedAt === null)?.id ?? null,
     members,
     busy: false,
     runningMemberId: null,
@@ -201,9 +224,9 @@ it('保留八行草稿，只列出有效回复者，并在群设置内管理反�
   const draft = Array.from({ length: 8 }, (_, index) => `第 ${index + 1} 行`).join('\n');
   const input = screen.getByTestId('group-input') as HTMLTextAreaElement;
   const expand = screen.getByTestId('group-expand-composer');
-  const speaker = screen.getByRole('combobox', { name: '请谁回复' });
-  expect(within(speaker).getAllByRole('option').map(option => option.textContent)).toEqual(['自动选择', '甲']);
-  expect(screen.getByText('由成员自行决定是否回复')).toBeTruthy();
+  expect(screen.getByTestId('composer-template-select')).toBeTruthy();
+  expect(screen.queryByTestId('speaker-select')).toBeNull();
+  expect(screen.getByText('由 甲 直接回复')).toBeTruthy();
   fireEvent.click(expand);
   expect(input.rows).toBe(8);
   fireEvent.change(input, { target: { value: draft } });
@@ -216,7 +239,11 @@ it('保留八行草稿，只列出有效回复者，并在群设置内管理反�
   expect(screen.getByTestId('parallel-toggle')).toBeTruthy();
   expect(screen.getByTestId('group-round-cap')).toBeTruthy();
   fireEvent.click(within(settings).getByRole('button', { name: '关闭' }));
-  update({ group: { ...groupOf(members), reactionsEnabled: false } });
+  const invited = [...members, member('c', '丙')];
+  update({ members: invited, group: { ...groupOf(invited), reactionsEnabled: false } });
+  const speaker = screen.getByRole('combobox', { name: '请谁回复' });
+  expect(within(speaker).getAllByRole('option').map(option => option.textContent)).toEqual(['自动选择', '甲', '丙']);
+  expect(screen.queryByTestId('composer-template-select')).toBeNull();
   fireEvent.click(screen.getByTestId('group-send'));
   expect(screen.getByRole('alert')).toBeTruthy();
   expect(input.value).toBe(draft);

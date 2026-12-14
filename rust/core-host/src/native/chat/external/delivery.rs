@@ -73,6 +73,7 @@ impl Delivery {
         let mut stmt=conn.prepare("SELECT m.seq,m.content,coalesce(g.name,m.author),m.attachments
             FROM messages m LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
             WHERE m.session_id=?1 AND m.visibility='public' AND m.seq IS NOT NULL AND (?2 IS NULL OR m.seq<=?2)
+              AND (?3 IS NULL OR m.seq>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?3),-1))
               AND ((m.role='user' AND m.author IS NULL) OR (?3 IS NOT NULL AND m.author IS NOT NULL AND m.author<>?3))
               AND (?4 IS NULL OR m.seq>?4 OR m.seq=?5) ORDER BY m.seq")?;
         let trigger = turn.lease["triggerSeq"].as_i64();

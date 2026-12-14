@@ -184,7 +184,9 @@ try {
   state.providerPort=await listen(provider,state.providerPort);
   await launch();
   if(!state.groupId) {
-    state.groupId=(await rpc('group.create',{title:'压缩验收 · 分工与待办', reactionsEnabled:false})).group.id;
+    const {group}=await rpc('group.create',{title:'压缩验收 · 分工与待办',owner:{name:names[0],templateName:'general'},reactionsEnabled:false});
+    state.groupId=group.id;
+    state.members=[group.ownerMemberId];
     save();
   }
   if(operation==='rollback') {

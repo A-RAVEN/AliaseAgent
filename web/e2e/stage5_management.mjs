@@ -170,7 +170,7 @@ export async function management(rpc, record) {
 
   const groupId = await step('createGroup', async () => {
     const { group } = await rpc('group.create', {
-      title: tag + '-group', commonNotes: '小组共用说明', workspace: workspace.root,
+      title: tag + '-group', owner:{name:'初始群主',templateName:initial}, commonNotes: '小组共用说明', workspace: workspace.root,
       reactionsEnabled: false, parallelEnabled: false, maxRounds: 2
     })
     assert.equal(group.maxRounds, 2)
@@ -262,14 +262,17 @@ export async function management(rpc, record) {
       }
     })
   }
-  await step('removeOwner', async () => {
+  await rejected('rejectRemoveOwner', 'group.member.remove', {groupId, memberId})
+  const restoredOwner = (await rpc('group.list')).groups.find(g => g.id === groupId).members.find(m=>m.name==='初始群主').id
+  await step('removeFormerOwner', async () => {
+    await rpc('group.update', {groupId, ownerMemberId:restoredOwner})
     const removed = await rpc('group.member.remove', { groupId, memberId })
     assert.equal(removed.removed, true)
   })
-  await step('removedOwnerClearedAndHistoryKept', async () => {
+  await step('ownerTransferredAndHistoryKept', async () => {
     const { groups } = await rpc('group.list')
     const g = groups.find(g => g.id === groupId)
-    assert.equal(g.ownerMemberId, null)
+    assert.equal(g.ownerMemberId, restoredOwner)
     assert.ok(g.members.find(m => m.id === memberId)?.removedAt > 0)
   })
   for (const [key, method, params] of [

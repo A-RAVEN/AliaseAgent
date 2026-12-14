@@ -34,9 +34,9 @@ def compose(args):
     preview = call("prompt.preview", promptComposition=composition,
                    systemPrompt=source.get("system_prompt", ""), tools=source["tools"],
                    commonNotes=common, privateNotes=private)
-    group = call("group.create", title=f"开发验收-{suffix}", commonNotes=common)["group"]
-    member = call("group.member.add", groupId=group["id"], name="验收员",
-                  templateName=name, privateNotes=private)["member"]
+    group = call("group.create", title=f"开发验收-{suffix}", commonNotes=common,
+                 owner={"name":"验收员", "templateName":name, "privateNotes":private})["group"]
+    member = group["members"][0]
     stored = call("prompt.snapshot", sessionId=group["id"], memberId=member["id"])["snapshot"]
     if stored is None or stored["rendered"] != preview["rendered"]:
         raise ValueError("Saved instructions differ from the preview")

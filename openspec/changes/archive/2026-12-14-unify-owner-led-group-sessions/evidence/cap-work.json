@@ -1,0 +1,1 @@
+{"groupId":"0f43d719-8ec2-4ea8-98ee-bd569d88f582","work":[{"acceptance":"工作区根目录存在 cap.txt，内容恰为「轮次检查」；创建后读取该文件确认内容一致，并在结果中写明文件路径与读取到的内容。","executionId":null,"id":"Wf732942e-b026-4cc2-86cb-b40c92ce94c2","publisher":"0f4ea827-6bd5-42db-95cc-977f35ebdb05","reason":"round_cap","runner":null,"state":"failed","title":"创建 cap.txt 内容为「轮次检查」并自检内容","updatedAt":1797177934783}]}

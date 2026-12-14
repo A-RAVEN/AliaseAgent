@@ -190,8 +190,16 @@ pub(super) fn rpc(db: &Connection, method: &str, p: &Value) -> RpcResult {
         }
         "prompt.snapshot" => {
             let id = text(p, "sessionId")?;
+            let sole;
             let recipient = if p.get("memberId").is_some() {
                 text(p, "memberId")?
+            } else if db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND kind='group')",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )? {
+                sole = sessions::sole_member(db, id)?;
+                &sole
             } else {
                 ""
             };

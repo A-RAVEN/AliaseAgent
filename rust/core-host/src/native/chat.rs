@@ -433,6 +433,9 @@ async fn single(core: &Core, p: &Value) -> RpcResult {
         v => serde_json::from_value(v.clone())
             .map_err(|_| invalid("attachments 必须是字符串数组"))?,
     };
+    if is_group(&*db(core)?, sid)? {
+        return group::compat(core, sid, p).await;
+    }
     let mut fingerprint = json!([text, paths]);
     if let Some(expect) = p.get("expectImagesSupported") {
         if paths.is_empty() || !expect.is_boolean() {

@@ -393,15 +393,13 @@ async function createAppendGroup(rpc) {
   const fragment = await store('fragment', 'G12 固定片段', 'QA_G12_FRAGMENT');
   const { group } = await rpc.request('group.create', {
     title: 'G12 · 实例追加与原始快照', commonNotes: 'QA_G12_NOTICE', reactionsEnabled: false,
-  });
-  await rpc.request('group.member.add', {
-    groupId: group.id, name: 'G12 值班成员', templateName: 'general',
+    owner: { name: 'G12 值班成员', templateName: 'general',
     promptComposition: {
       sceneId: scene.id, role: { id: role.id, revision: 1 },
       fragments: [{ id: fragment.id, revision: 1 }],
     },
     privateNotes: 'QA_G12_PRIVATE',
-    overrides: { systemPromptAppend: 'QA_G12_APPEND_OLD' },
+    overrides: { systemPromptAppend: 'QA_G12_APPEND_OLD' } },
   });
 }
 
@@ -410,13 +408,13 @@ async function createRecoveryGroup(rpc, title) {
   fs.mkdirSync(workspace, { recursive: true });
   fs.writeFileSync(path.join(workspace, groupReview.filename), groupReview.expectedText + '\n');
   const call = shellLiveness ? core.call : rpc.request.bind(rpc);
-  const { group } = await call('group.create', {
+  const { group } = await call('group.create', { owner:{name:'隔离群主',templateName:'general'},
     title, workspace, reactionsEnabled: true, parallelEnabled: false,
   });
   const add = async (name, templateName = 'general') => (await call('group.member.add', {
     groupId: group.id, name, templateName,
   })).member;
-  const owner = await add('隔离群主');
+  const owner = group.members[0];
   const reviewer = await add('复核成员', 'qa-group-reviewer');
   const duty = await add('值班成员');
   await call('group.update', { groupId: group.id, ownerMemberId: owner.id });
@@ -589,9 +587,9 @@ async function verify() {
     assert.equal(createHash('sha256').update(remoteImage.body).digest('hex'), imageHash);
     assert.equal(remoteImage.headers['content-type'], 'image/png');
 
-    const group = (await pc.request('group.create', { title: '隔离移动回执验收', reactionsEnabled: true })).group;
+    const group = (await pc.request('group.create', { title: '隔离移动回执验收', owner:{name:'配对验收群主',templateName:'general'}, reactionsEnabled: true })).group;
     const add = async (name) => (await pc.request('group.member.add', { groupId: group.id, name, templateName: 'general' })).member;
-    const owner = await add('配对验收群主');
+    const owner = group.members[0];
     const member = await add(memberName);
     const settings = await pc.request('group.update', { groupId: group.id, ownerMemberId: owner.id });
     assert.equal(settings.group.ownerMemberId, owner.id);
@@ -640,11 +638,11 @@ async function verify() {
     assert.ok(chain.steps.some(({ triggerSeq, memberId }) => triggerSeq === persisted.userSeq && memberId === member.id));
     assert.equal(memberCalls, 1);
 
-    const unrelated = (await pc.request('group.create', { title: '隔离名单反例', reactionsEnabled: true })).group;
+    const unrelated = (await pc.request('group.create', { title: '隔离名单反例', owner:{name:'另一群主',templateName:'general'}, reactionsEnabled: true })).group;
     const addUnrelated = async (name) => (await pc.request('group.member.add', {
       groupId: unrelated.id, name, templateName: 'general',
     })).member;
-    const unrelatedOwner = await addUnrelated('另一群主');
+    const unrelatedOwner = unrelated.members[0];
     await addUnrelated('值班成员代班');
     await pc.request('group.update', { groupId: unrelated.id, ownerMemberId: unrelatedOwner.id });
     const unrelatedSendId = randomUUID();

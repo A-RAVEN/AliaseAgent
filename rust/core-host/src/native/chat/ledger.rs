@@ -552,6 +552,16 @@ pub(super) fn detail(core: &Core, p: &Value) -> RpcResult {
     let sid = required(p, "sessionId")?;
     let member = opt(p, "memberId")?;
     let conn = db(core)?;
+    let sole;
+    let member = if member.is_none() && is_group(&conn, sid)? {
+        sole = group::roster(&conn, sid)?;
+        if sole.len() != 1 {
+            return Err(invalid("请指定成员查看上下文"));
+        }
+        Some(sole[0].id.as_str())
+    } else {
+        member
+    };
     if is_group(&conn,sid)?!=member.is_some() || (member.is_some() && !conn.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=?1 AND id=?2 AND removed_at IS NULL)",params![sid,member],|r|r.get::<_,bool>(0))?) {return Err(invalid("会话与快照归属不匹配"))}
     let at = required(p, "capturedAt")?;
     let snap = snapshot(sid, member)

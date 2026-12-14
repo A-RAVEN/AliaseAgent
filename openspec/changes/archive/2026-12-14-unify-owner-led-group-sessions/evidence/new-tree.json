@@ -1,0 +1,20 @@
+[
+  {
+    "ProcessName": "aliasagent-core",
+    "Id": 55612,
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+    "MainWindowTitle": ""
+  },
+  {
+    "ProcessName": "aliasagent-core",
+    "Id": 59404,
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+    "MainWindowTitle": ""
+  },
+  {
+    "ProcessName": "AliasAgent.Desktop",
+    "Id": 59760,
+    "Path": "E:\\Projects\\AliasAgent\\shell\\AliasAgent.Desktop\\bin\\Debug\\net10.0-windows\\AliasAgent.Desktop.exe",
+    "MainWindowTitle": "AliasAgent"
+  }
+]

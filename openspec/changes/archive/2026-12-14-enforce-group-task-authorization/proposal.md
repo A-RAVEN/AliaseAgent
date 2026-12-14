@@ -1,6 +1,6 @@
 ## Why
 
-[动态改线实验](../experiment-free-group-turns/round5/dynamic-report.md)中，成员口头接手三项工作就能写文件，任务板只记录了另一位成员的认领。新工具、插件和 MCP 持续加入后，群聊需要一条不依赖模型自觉、工具名称或提示词的执行边界。
+[动态改线实验](../../experiment-free-group-turns/round5/dynamic-report.md)中，成员口头接手三项工作就能写文件，任务板只记录了另一位成员的认领。新工具、插件和 MCP 持续加入后，群聊需要一条不依赖模型自觉、工具名称或提示词的执行边界。
 
 ## What Changes
 

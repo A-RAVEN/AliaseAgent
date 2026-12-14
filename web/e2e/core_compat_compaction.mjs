@@ -113,11 +113,11 @@ export async function runCompactionCompatibility({ startCore }) {
       },
     });
     rpc = await Rpc.connect(core.wsUrl);
-    const { group } = await rpc.request('group.create', {
+    const { group } = await rpc.request('group.create', { owner: {name:members[0].name, templateName:'general'},
       title: '压缩历史兼容验收', reactionsEnabled: false, parallelEnabled: false,
     });
-    const memberIds = [];
-    for (const { name } of members) {
+    const memberIds = [group.ownerMemberId];
+    for (const { name } of members.slice(1)) {
       const { member } = await rpc.request('group.member.add', { groupId: group.id, name, templateName: 'general' });
       memberIds.push(member.id);
     }

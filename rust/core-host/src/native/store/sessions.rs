@@ -45,6 +45,10 @@ pub(super) async fn delete(core: &Core, method: &str, p: &Value) -> RpcResult {
 }
 
 pub(super) async fn edit_member(core: &Core, method: &str, p: &Value) -> RpcResult {
+    edit(core, method, p, false).await
+}
+
+async fn edit(core: &Core, method: &str, p: &Value, solo: bool) -> RpcResult {
     let id = text(p, "groupId")?;
     let member = text(p, "memberId")?;
     // Reject stale revisions and invalid edits without touching live resources.
@@ -64,6 +68,10 @@ pub(super) async fn edit_member(core: &Core, method: &str, p: &Value) -> RpcResu
             return Err(invalid(format!("busy: {id} 正在运行，未改动")));
         }
         let idle = chat::idle(id)?;
+        check_stopping(&db, id)?;
+        if solo && sole_member(&db, id)? != member {
+            return Err(invalid("唯一成员已变更"));
+        }
         members::prepare(&db, &cfg, &group, method, p)?;
         idle
     };
@@ -71,9 +79,31 @@ pub(super) async fn edit_member(core: &Core, method: &str, p: &Value) -> RpcResu
     handle(core, method, p)
 }
 
+pub(super) async fn switch_template(core: &Core, p: &Value) -> RpcResult {
+    let id = text(p, "sessionId")?;
+    let name = text(p, "templateName")?;
+    let member = {
+        let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
+        if get(&db, id)?["kind"] == "group" {
+            Some(sole_member(&db, id)?)
+        } else {
+            None
+        }
+    };
+    let Some(member) = member else {
+        return handle(core, "session.switchTemplate", p);
+    };
+    let params = json!({"groupId":id,"memberId":member,"templateName":name});
+    let result = edit(core, "group.member.update", &params, true).await?;
+    Ok(
+        json!({"sessionId":id,"templateName":name,"agentType":name,"promptSnapshotRetained":result["promptSnapshotRetained"]}),
+    )
+}
+
 pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     let cfg = match method {
         "session.create"
+        | "group.create"
         | "session.switchTemplate"
         | "session.imageCapability"
         | "group.list"
@@ -94,6 +124,33 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     let id = text(p, if group_method { "groupId" } else { "sessionId" })?;
     let session = get(&db, id)?;
     let group = session["kind"] == "group";
+    let notes_only = method == "group.update"
+        && p.get("commonNotes").is_some()
+        && [
+            "ownerMemberId",
+            "reactionsEnabled",
+            "parallelEnabled",
+            "maxRounds",
+        ]
+        .iter()
+        .all(|k| p.get(*k).is_none());
+    let _exclusive = if !notes_only
+        && matches!(
+            method,
+            "group.member.add"
+                | "group.update"
+                | "session.setWorkspace"
+                | "group.setWorkspace"
+                | "session.switchTemplate"
+        ) {
+        if core.is_busy(id) {
+            return Err(invalid("busy: 等待当前工作结束"));
+        }
+        check_stopping(&db, id)?;
+        Some(chat::idle(id)?)
+    } else {
+        None
+    };
     if group_method && !group {
         return Err(invalid(format!("group_not_found: {id} 不是组会话")));
     }
@@ -137,7 +194,9 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             Ok(json!({"session":result}))
         }
         "session.setWorkspace" | "group.setWorkspace" => {
-            if group != group_method {
+            if group && !group_method {
+                sole_member(&db, id)?;
+            } else if group != group_method {
                 return Err(invalid("组的工作路径请用 group.setWorkspace"));
             }
             let path =
@@ -153,14 +212,18 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             let row = get(&db, id)?;
             if group {
                 settings_event(core, id);
-                Ok(json!({"group":row}))
+                if group_method {
+                    Ok(json!({"group":row}))
+                } else {
+                    Ok(json!({"session":row}))
+                }
             } else {
                 Ok(json!({"session":row}))
             }
         }
         "session.switchTemplate" => {
             if group {
-                return Err(invalid("组会话请修改成员模板"));
+                return Err(invalid("请指定成员修改模板"));
             }
             let name = text(p, "templateName")?;
             let t = template(&cfg, name)?;
@@ -183,7 +246,15 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
         }
         "session.imageCapability" => {
             if group {
-                return Err(invalid("单聊会话不存在"));
+                let m = members::get(&db, &cfg, id, &sole_member(&db, id)?)?;
+                let name = field(&m, "template");
+                let t = template(&cfg, name)?;
+                templates::effective(&cfg, t, &m["overrides"])?;
+                let yes = !templates::external(&cfg, t)
+                    && t["input_modalities"]
+                        .as_array()
+                        .is_some_and(|v| v.iter().any(|x| x == "image"));
+                return Ok(json!({"templateName":name,"imagesSupported":yes}));
             }
             let name = field(&session, "agentType");
             let t = template(&cfg, name)?;
@@ -222,6 +293,23 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
         }
         _ => Err(invalid("未知会话方法")),
     }
+}
+
+fn check_stopping(db: &Connection, id: &str) -> Result<(), RpcError> {
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND state IN ('active','stopping'))",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid("busy: 工作仍在执行或等待核对停止"));
+    }
+    Ok(())
+}
+pub(super) fn sole_member(db: &Connection, id: &str) -> Result<String, RpcError> {
+    db.query_row("SELECT id FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL
+        AND id=(SELECT owner_member_id FROM sessions WHERE id=?1)
+        AND (SELECT count(*) FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL)=1",
+        [id],|r|r.get(0)).optional()?.ok_or_else(||invalid("single_member_required: 请使用群聊的成员或工作区接口"))
 }
 
 fn settings_event(core: &Core, id: &str) {
@@ -273,7 +361,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Value> {
         "reactionsEnabled":r.get::<_,bool>("reactions_enabled")?,
         "parallelEnabled":r.get::<_,bool>("parallel_enabled")?,
         "maxRounds":n("max_reaction_rounds")?, "workspace":s("workspace")?,
-        "ownerMemberId":s("owner_member_id")?,
+        "ownerMemberId":s("owner_member_id")?, "ownerRequired":s("kind")?.as_deref()==Some("group") && s("owner_member_id")?.is_none(),
         "overrides":s("overrides_json")?.and_then(|s|serde_json::from_str::<Value>(&s).ok()),
     }))
 }
@@ -354,48 +442,41 @@ fn create(core: &Core, db: &mut Connection, cfg: &Value, p: &Value, group: bool)
     let common = optional(p, "commonNotes")?.filter(|s| !s.trim().is_empty());
     let id = new_id();
     let now = now_ms();
-    let name = if group {
-        "general"
+    let mut first = if group {
+        if !p["owner"].is_object() {
+            return Err(invalid(
+                r#"owner_required: group.create 需要 owner，例如 {"owner":{"name":"甲","templateName":"general"}}"#,
+            ));
+        }
+        p["owner"].clone()
     } else {
-        optional(p, "agentType")?.unwrap_or("general")
+        let mut value = p.clone();
+        value["templateName"] = json!(optional(p, "agentType")?.unwrap_or("general"));
+        value
     };
-    let t = if !group && p["agentType"].is_string() {
-        template(cfg, name)?
-    } else {
-        &cfg["agent_types"][name]
-    };
-    let overrides = if group {
-        None
-    } else {
-        templates::overrides(&p["overrides"], t, templates::external(cfg, t))?
-    };
-    let (kind, reactions, parallel, max) = if group {
-        (
-            "group",
-            boolean(p, "reactionsEnabled", true)?,
-            boolean(p, "parallelEnabled", true)?,
-            rounds(&p["maxRounds"])?,
-        )
-    } else {
-        ("single", true, true, None)
-    };
+    if first.get("id").is_some()
+        || first.get("memberId").is_some()
+        || p.get("ownerMemberId").is_some()
+    {
+        return Err(invalid("新成员 ID 由核心生成"));
+    }
+    let name = text(&first, "templateName")?.to_owned();
+    if first.get("name").is_none() {
+        first["name"] = json!(name);
+    }
+    let reactions = boolean(p, "reactionsEnabled", true)?;
+    let parallel = boolean(p, "parallelEnabled", true)?;
+    let max = rounds(&p["maxRounds"])?;
     let tx = db.transaction()?;
-    tx.execute("INSERT INTO sessions(id,title,agent_type,kind,created_at,updated_at,workspace,reactions_enabled,max_reaction_rounds,parallel_enabled,overrides_json)
-        VALUES(?1,?2,?3,?4,?5,?5,?6,?7,?8,?9,?10)",params![id,title,name,kind,now,path,reactions,max,parallel,overrides.as_ref().map(Value::to_string)])?;
+    tx.execute("INSERT INTO sessions(id,title,agent_type,kind,created_at,updated_at,workspace,reactions_enabled,max_reaction_rounds,parallel_enabled)
+        VALUES(?1,?2,?3,'group',?4,?4,?5,?6,?7,?8)",params![id,title,name,now,path,reactions,max,parallel])?;
     if let Some(body) = common {
         save_notes(&tx, &id, body)?;
     }
-    if !group {
-        prompts::bind(
-            &tx,
-            &id,
-            None,
-            p,
-            t,
-            overrides.as_ref().unwrap_or(&Value::Null),
-        )?;
-    }
+    let member = members::modify_in(&tx, cfg, &get(&tx, &id)?, "group.member.add", &first)?;
     let mut row = get(&tx, &id)?;
+    row["members"] = json!([member["member"]]);
+    row["commonNotes"] = json!(common);
     tx.commit()?;
     event(core, &id, "session.list.changed", json!({}));
     if group {
@@ -436,9 +517,12 @@ fn update_group(
     let owner = if p.get("ownerMemberId").is_none() {
         current["ownerMemberId"].as_str()
     } else {
-        optional(p, "ownerMemberId")?.map(str::trim)
+        Some(text(p, "ownerMemberId")?.trim())
     };
     let tx = db.transaction()?;
+    if owner.is_none() {
+        return Err(invalid("owner_required: 请指定有效群主"));
+    }
     if let Some(owner) = owner {
         let found:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE id=? AND group_session_id=? AND removed_at IS NULL)",[owner,id],|r|r.get(0))?;
         if !found {

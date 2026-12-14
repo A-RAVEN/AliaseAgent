@@ -368,7 +368,7 @@ export function ConfiguredCreation({ client, templates, onClose, onCreate }: {
   client: CoreClient; templates: TemplateSummary[]; onClose: () => void;
   onCreate: (kind: 'single' | 'group', params: Record<string, unknown>) => Promise<boolean>;
 }) {
-  const [kind, setKind] = useState<'single' | 'group'>('single');
+
   const [agentType, setAgentType] = useState(templates.find((entry) => entry.name === 'general')?.name ?? templates[0]?.name ?? '');
   const [draft, setDraft] = useState<InstancePromptDraft>({});
   const [busy, setBusy] = useState(false);
@@ -377,12 +377,8 @@ export function ConfiguredCreation({ client, templates, onClose, onCreate }: {
     <h2 className="text-xl font-semibold">配置新会话</h2>
     {error && <p role="alert">{error}</p>}
     <fieldset className="space-y-2" disabled={busy}>
-      <label>会话类型<select className={field} value={kind} onChange={(e) => {
-        setKind(e.target.value === 'group' ? 'group' : 'single');
-        setDraft({});
-      }}><option value="single">单聊</option><option value="group">群聊</option></select></label>
-      {kind === 'single' ? <>
-        <label>Agent 模板<select className={field} value={agentType} onChange={(e) => {
+      <p>群主会直接回复你的消息。创建后可在群设置中邀请其他成员。</p>
+        <label>群主模板<select className={field} value={agentType} onChange={(e) => {
           setAgentType(e.target.value);
           setDraft(({ promptComposition: _, ...rest }) => rest);
         }}>
@@ -390,18 +386,16 @@ export function ConfiguredCreation({ client, templates, onClose, onCreate }: {
         </select></label>
         <InstancePromptFields key={agentType} client={client} draft={draft} onChange={setDraft}
           template={templates.find((entry) => entry.name === agentType)} />
-      </> : <label>群公告<textarea className={field} value={draft.commonNotes ?? ''}
-        onChange={(e) => setDraft({ commonNotes: e.target.value })} /></label>}
       <button type="button" className={button} onClick={onClose}>取消</button>
-      <button type="button" className={button} disabled={kind === 'single' && !agentType} onClick={async () => {
+      <button type="button" className={button} disabled={!agentType} onClick={async () => {
         setBusy(true);
         setError('');
         try {
-          const { systemPromptAppend, ...notes } = draft;
-          const params = kind === 'single'
-            ? { agentType, ...notes, ...(systemPromptAppend ? { overrides: { systemPromptAppend } } : {}) }
-            : { commonNotes: draft.commonNotes };
-          const created = await onCreate(kind, params);
+          const { commonNotes, systemPromptAppend, ...notes } = draft;
+          const created = await onCreate('group', { commonNotes, owner: {
+            name: agentType, templateName: agentType, ...notes,
+            ...(systemPromptAppend ? { overrides: { systemPromptAppend } } : {}),
+          } });
           if (created) onClose();
         } catch (failure) {
           setError(errorText(failure));

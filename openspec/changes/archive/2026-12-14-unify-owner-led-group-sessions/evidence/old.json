@@ -1,0 +1,15 @@
+{
+  "agentType": "warehouse",
+  "createdAt": 1797176629498,
+  "id": "6eb8d76e-1ab3-4644-8369-5e8f2d15eaa5",
+  "kind": "single",
+  "maxRounds": null,
+  "overrides": null,
+  "ownerMemberId": null,
+  "parallelEnabled": true,
+  "parentSessionId": null,
+  "reactionsEnabled": true,
+  "title": "协作迁移核对",
+  "updatedAt": 1797176629498,
+  "workspace": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-unified\\work"
+}

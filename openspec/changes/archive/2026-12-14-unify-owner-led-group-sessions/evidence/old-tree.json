@@ -1,0 +1,17 @@
+[
+  {
+    "Name": "AliasAgent.Desktop.exe",
+    "ProcessId": 86744,
+    "ParentProcessId": 71152
+  },
+  {
+    "Name": "aliasagent-core.exe",
+    "ProcessId": 35172,
+    "ParentProcessId": 86744
+  },
+  {
+    "Name": "aliasagent-core.exe",
+    "ProcessId": 7152,
+    "ParentProcessId": 35172
+  }
+]

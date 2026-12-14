@@ -15,6 +15,8 @@ pub(crate) fn key(parts: Value) -> String {
     uuid::Uuid::from_bytes(bytes).to_string()
 }
 pub(crate) fn owner_dir(core: &Core, session: &str, member: Option<&str>) -> PathBuf {
+    // Only the migrated instance inherits the original directory, even after a transfer.
+    let member = member.filter(|id| *id != key(json!(["v26-owner", session])));
     core.root
         .join("generated-images")
         .join(key(json!([session, member])))

@@ -55,15 +55,13 @@ def run(args):
         if args.editor not in templates or args.reviewer not in templates:
             raise ValueError("Both existing templates are required")
         group = call("group.create", title=args.title, workspace=str(args.workspace.resolve()),
+                     owner={"name":"主编", "templateName":args.editor},
                      reactionsEnabled=True, parallelEnabled=False, maxRounds=1)["group"]
         report["groupId"] = group_id = group["id"]
-        ids = {}
-        for role, template in (("主编", args.editor), ("审稿员", args.reviewer)):
-            result = call("group.member.add", groupId=group_id, name=role, templateName=template)
-            ids[role] = result["member"]["id"]
+        reviewer = call("group.member.add", groupId=group_id, name="审稿员", templateName=args.reviewer)
+        ids = {"主编": group["ownerMemberId"], "审稿员": reviewer["member"]["id"]}
         report["ownerMemberId"] = ids["主编"]
         report["reviewerMemberId"] = ids["审稿员"]
-        call("group.update", groupId=group_id, ownerMemberId=ids["主编"])
         report["clientSendId"] = str(uuid4())
         report["accepted"] = call("group.send", groupId=group_id, text=text, clientSendId=report["clientSendId"])
         report["triggerSeq"] = report["accepted"]["triggerSeq"]

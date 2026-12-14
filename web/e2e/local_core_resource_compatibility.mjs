@@ -249,13 +249,11 @@ async function sseHeartbeat(response) {
 
 async function mcpChecks() {
   const group = (await rpc.request('group.create', {
+    owner: {name:'Resource Reviewer', templateName:'general', overrides:{toolsSubset:['read_file','run_command']}},
     title: 'MCP resource probe', workspace: path.join(core.configDir, 'review-workspace'),
     reactionsEnabled: true, maxRounds: 1,
   })).group;
-  const member = (await rpc.request('group.member.add', {
-    groupId: group.id, name: 'Resource Reviewer', templateName: 'general',
-    overrides: { toolsSubset: ['read_file', 'run_command'] },
-  })).member;
+  const member = group.members[0];
   const clientSendId = randomUUID();
   await rpc.request('group.send', { groupId: group.id, clientSendId, text: '@Resource Reviewer Read the provided fixture and report.' });
   const signal = (name) => path.join(core.configDir, 'resource-mcp-' + name);

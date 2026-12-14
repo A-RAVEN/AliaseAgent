@@ -160,10 +160,10 @@
 - 只让 read/grep/glob/web 并行；写类工具保持串行。今天工具循环是 `for (…) { await _executeTool(tc); }`，完全串行。
 - 需要缩短工具等待时可以在子 agent 之前提前单独立项，但它不是子 agent 的正确性前置。
 
-### [ ] 统一群模型与跨群协作 —— 产品阶段 7，第一步已立项
+### [ ] 统一群模型与跨群协作 —— 产品阶段 7，统一会话已完成，跨群协作待立项
 
-- [x] [群聊任务与执行授权](openspec/changes/enforce-group-task-authorization/proposal.md)已完成[双端验收](openspec/changes/enforce-group-task-authorization/gui/README.md)。[六组真实实验](openspec/changes/enforce-group-task-authorization/field-report.md)未观察到越权，无群主时出现重复开工。默认要求任务，白名单仅豁免少量工具，群主与成员统一认领，群配置只可收紧。
-- [ ] [统一会话与强制群主](openspec/changes/unify-owner-led-group-sessions/tasks.md)已立项。旧单聊原地迁移，成员增减不更换会话，只有当前群主能发布工作。父子群及跨群协作后续立项。
+- [x] [群聊任务与执行授权](openspec/changes/archive/2026-12-14-enforce-group-task-authorization/proposal.md)已完成[双端验收](openspec/changes/archive/2026-12-14-enforce-group-task-authorization/gui/README.md)。[六组真实实验](openspec/changes/archive/2026-12-14-enforce-group-task-authorization/field-report.md)未观察到越权，无群主时出现重复开工。默认要求任务，白名单仅豁免少量工具，群主与成员统一认领，群配置只可收紧。
+- [x] [统一会话与强制群主](openspec/changes/archive/2026-12-14-unify-owner-led-group-sessions/tasks.md)已完成并归档。旧单聊原地迁移，成员增减不更换会话，只有当前群主能发布工作。父子群及跨群协作后续立项。
 
 关联实验 [无群主并行工作与发言复核](openspec/changes/experiment-free-group-turns/proposal.md) 已完成首轮[对照实验](openspec/changes/experiment-free-group-turns/verification.md)，[第二轮](openspec/changes/experiment-free-group-turns/round2/report.md)确认长任务并发，发现重复写和漏答。[第三轮](openspec/changes/experiment-free-group-turns/round3/report.md)验证串行前台和后台许可，主动分工未通过。[第四轮](openspec/changes/experiment-free-group-turns/round4/report.md)验证群主发布与提议审批，主动提议仍待改进，保留默认策略。[第五轮复杂任务](openspec/changes/experiment-free-group-turns/round5/plan.md)已设计并校准题目，真实模型对照待执行。[动态改线实验](openspec/changes/experiment-free-group-turns/round5/dynamic-report.md)十二格已发送，十一格取得终态，三种模式均未通过改线回归。
 

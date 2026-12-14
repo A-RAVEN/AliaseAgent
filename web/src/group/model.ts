@@ -375,7 +375,7 @@ export const kOwnerUnsetText = '群主：未设置';
 
 /** 组设置区对群主含义的一句说明（文档与代码同一句）。 */
 export const kOwnerMeaningText =
-  '指定即开启发言路由：每次触发多一次群主模型调用；未设置则保持全员可反应。';
+  '只有群主能发布工作、审批提议。转让群主保留各自的上下文。';
 
 /** 成员卡上的群主徽标文本（可读文本，非仅颜色）。 */
 export const kOwnerBadgeText = '群主';
@@ -411,7 +411,6 @@ export function memberCardOwnerBadge(args: {
  */
 export interface OwnerControlState {
   setOwnerDisabled: boolean;
-  clearOwnerDisabled: boolean;
   /** 禁用时的可读原因（界面显示，不只靠 disabled 属性）。 */
   reason: string | null;
 }
@@ -422,21 +421,12 @@ export function ownerControls(args: { chainRunning: boolean }): OwnerControlStat
     : null;
   return {
     setOwnerDisabled: args.chainRunning,
-    clearOwnerDisabled: args.chainRunning,
     reason,
   };
 }
 
-/**
- * `group.update` 的群主参数（payload 判据）。
- *
- * **显式 null 才是取消群主**：字段缺席 = 不改。空串不是取消（core 会拒），所以这里
- * 永远给 `ownerMemberId` 一个确定值。
- */
-export function ownerUpdateParams(
-  groupId: string,
-  memberId: string | null,
-): Record<string, unknown> {
+export function ownerUpdateParams(groupId: string, memberId: string): Record<string, unknown> {
+  if (!memberId.trim()) throw new Error('请选择群主');
   return { groupId, ownerMemberId: memberId };
 }
 

@@ -106,11 +106,12 @@ try {
   await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
   core = await startRealCore({ tempPrefix, prepareConfig: prepare, providerBaseUrl: 'http://127.0.0.1:' + gateway.address().port });
   rpc = await Rpc.connect(core.wsUrl);
-  groupId = (await rpc.request('group.create', { title: '工具动态端到端', workspace: core.configDir, parallelEnabled: true })).group.id;
+  const created = (await rpc.request('group.create', { owner:{name:'主持',templateName:'general'}, title: '工具动态端到端', workspace: core.configDir, parallelEnabled: true })).group;
+  groupId = created.id;
   async function add(name, templateName) {
     return (await rpc.request('group.member.add', { name, templateName, groupId })).member.id;
   }
-  const owner = await add('主持', 'general');
+  const owner = created.ownerMemberId;
   const codex = await add('Codex', 'external');
   const builtin = await add('网关', 'general');
   await rpc.request('group.update', { groupId, ownerMemberId: owner });

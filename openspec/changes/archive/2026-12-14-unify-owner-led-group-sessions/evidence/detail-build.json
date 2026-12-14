@@ -1,0 +1,10 @@
+[
+  {
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent.exe",
+    "Hash": "94B5B4186D93EB50D4833BBCFE0C0B98B425E11427C3ED1DD7AEC15FA27A4863"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+    "Hash": "CD0E27D27A59171DB57057FCDE3FDC49D9BD09CFD0F4693DF1135188366AD60C"
+  }
+]

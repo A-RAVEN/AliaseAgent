@@ -27,7 +27,7 @@ pub(super) fn tracked_group(core: &Core) -> String {
     {
         let conn = db(core).unwrap();
         conn.execute(
-            "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES(?1,'group',1,1)",
+            "INSERT INTO sessions(id,kind,created_at,updated_at,owner_member_id) VALUES(?1,'group',1,1,'A')",
             [&group],
         )
         .unwrap();
@@ -91,14 +91,17 @@ pub(super) struct SingleDisplay {
     _scratch: Scratch,
 }
 
+// Exercise the standalone runtime used by internal children, never the public creator.
+fn internal_session(core: &Core) -> Value {
+    let id = new_id();
+    db(core).unwrap().execute("INSERT INTO sessions(id,agent_type,kind,created_at,updated_at) VALUES(?,'general','single',1,1)",[&id]).unwrap();
+    json!({"session":{"id":id}})
+}
 impl SingleDisplay {
     pub async fn new() -> Self {
         let scratch = Scratch::new();
         let (core, frames) = with_events(&scratch);
-        let created = store::handle(&core, "session.create", &json!({}))
-            .await
-            .unwrap()
-            .unwrap();
+        let created = internal_session(&core);
         let sid = created["session"]["id"].as_str().unwrap();
         let turn = Turn::begin(&core, sid, Value::Null).unwrap();
         ledger::accept(
@@ -335,10 +338,7 @@ async fn duplicate_reservation_shares_result_before_receipt_insert() {
 async fn dropped_caller_keeps_committed_write_alive_and_blocks_followup() {
     let scratch = Scratch::new();
     let core = fixture::core(&scratch.0);
-    let created = store::handle(&core, "session.create", &json!({}))
-        .await
-        .unwrap()
-        .unwrap();
+    let created = internal_session(&core);
     let sid = created["session"]["id"].as_str().unwrap();
     let turn = Turn::begin(&core, sid, Value::Null).unwrap();
     let (started, ready) = tokio::sync::oneshot::channel();
@@ -385,13 +385,10 @@ async fn dropped_caller_keeps_committed_write_alive_and_blocks_followup() {
 }
 
 #[tokio::test]
-async fn default_session_reaches_projected_model_request_and_replays_receipt() {
+async fn internal_session_reaches_projected_model_request_and_replays_receipt() {
     let scratch = Scratch::new();
     let core = fixture::core(&scratch.0);
-    let created = store::handle(&core, "session.create", &json!({}))
-        .await
-        .unwrap()
-        .unwrap();
+    let created = internal_session(&core);
     let sid = created["session"]["id"].as_str().unwrap();
     let cfg = model::Config::load(&core, sid, None).unwrap();
     assert_eq!(cfg.window, 128000);
@@ -488,7 +485,7 @@ async fn attachments_reject_outside_paths_and_do_not_reveal_another_members_priv
     db(&core)
         .unwrap()
         .execute(
-            "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES(?,'group',1,1)",
+            "INSERT INTO sessions(id,kind,created_at,updated_at,owner_member_id) VALUES(?,'group',1,1,'A')",
             [&sid],
         )
         .unwrap();
@@ -610,8 +607,13 @@ pub(super) fn work_turn(core: &Core, sid: &str, id: &str) -> Turn {
 pub(super) fn publish_input(title: &str) -> Value {
     json!({"action":"publish","tasks":[{"title":title,"acceptance":"checked"}]})
 }
+fn publish_step(t: &Turn, id: &str, title: &str) -> Value {
+    let mut step = t.clone();
+    step.lease["stepId"] = json!(id);
+    work_call(&step, id, publish_input(title)).unwrap()
+}
 fn publish_then_claim(t: &Turn, id: &str, title: &str) -> Value {
-    let job = work_call(t, &format!("publish-{id}"), publish_input(title)).unwrap();
+    let job = publish_step(t, &format!("publish-{id}"), title);
     work_call(t, id, json!({"action":"claim","id":job[0]["id"]})).unwrap()
 }
 pub(super) fn work_call(t: &Turn, id: &str, args: Value) -> RpcResult {
@@ -884,7 +886,7 @@ async fn work_race_and_exemption_intersection() {
     assert!(work::admit(&a, &read).is_err());
     set(Value::Null).unwrap();
     work::admit(&a, &read).unwrap().finish(true).unwrap();
-    let w = work_call(&a, "create", publish_input("one")).unwrap();
+    let w = publish_step(&a, "create", "one");
     let gate = Arc::new(std::sync::Barrier::new(2));
     let claim = |t: Turn| {
         let gate = gate.clone();
@@ -1073,6 +1075,8 @@ async fn work_batch_publish_is_atomic_replayable_and_independently_claimable() {
     assert_ne!(jobs[0]["id"], jobs[1]["id"]);
     assert!(work_call(&a, "batch", publish_input("changed")).is_err());
     assert_eq!(counts(), (before.0 + 2, before.1 + 1, before.2 + 2));
+    let mut a = a;
+    a.lease["stepId"] = json!("take");
     let take = |i: usize| json!({"action":"claim","id":jobs[i]["id"]});
     work_call(&a, "take", take(0)).unwrap();
     assert_eq!(
@@ -1115,7 +1119,7 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
         .is_err()
     );
     assert!(a.speech.as_ref().unwrap().foreground());
-    let jobs = work_call(&a, "p", publish_input("ship")).unwrap();
+    let jobs = publish_step(&a, "p", "ship");
     let claim = json!({"action":"claim","id":jobs[0]["id"],"message":"on it"});
     let job = work_call(&a, "c", claim.clone()).unwrap();
     assert_eq!(work_call(&a, "c", claim).unwrap(), job);
@@ -1221,7 +1225,7 @@ async fn speech_later_claim_does_not_interrupt_another_speaker() {
     let first = publish_then_claim(&a, "one", "first");
     let other = speech::reserve(floor).await;
     work_call(&a, "done", json!({"action":"submit","id":first["id"]})).unwrap();
-    let jobs = work_call(&a, "two", publish_input("second")).unwrap();
+    let jobs = publish_step(&a, "two", "second");
     let second = work_call(
         &a,
         "claim2",
@@ -1247,4 +1251,173 @@ async fn speech_later_claim_does_not_interrupt_another_speaker() {
         .unwrap();
     assert_eq!(count, 1);
     a.finish();
+}
+
+#[tokio::test]
+async fn unified_repair_owner_and_history_are_checked_at_the_effect_boundary() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let a = work_turn(&core, &sid, "A");
+    let b = work_turn(&core, &sid, "B");
+    let job = work_call(&a, "post", publish_input("private before invite")).unwrap()[0].clone();
+    db(&core).unwrap().execute("UPDATE group_members SET history_after_seq=(SELECT max(seq) FROM messages WHERE session_id=?) WHERE id='B'",[&sid]).unwrap();
+    db(&core)
+        .unwrap()
+        .execute("UPDATE sessions SET owner_member_id='B' WHERE id=?", [&sid])
+        .unwrap();
+    assert!(work_call(&a, "old", publish_input("old owner")).is_err());
+    assert!(work_call(&a, "delete", json!({"action":"delete","id":job["id"]})).is_err());
+    assert_eq!(
+        work_call(&b, "list", json!({"action":"list"})).unwrap(),
+        json!([])
+    );
+    assert!(work_call(&b, "guess", json!({"action":"claim","id":job["id"]})).is_err());
+    let new_job = work_call(&b, "new", publish_input("after")).unwrap();
+    assert_eq!(
+        work_call(&b, "listed", json!({"action":"list"})).unwrap(),
+        new_job
+    );
+    db(&core)
+        .unwrap()
+        .execute(
+            "UPDATE sessions SET owner_member_id=NULL WHERE id=?",
+            [&sid],
+        )
+        .unwrap();
+    assert_eq!(
+        work_call(&b, "missing", publish_input("missing"))
+            .unwrap_err()
+            .message,
+        "owner_required"
+    );
+    a.finish();
+    b.finish();
+    let p = json!({"groupId":sid,"text":"blocked","clientSendId":"block","freeTrial":"H"});
+    assert!(
+        group::handle(&core, "group.send", &p)
+            .await
+            .unwrap_err()
+            .message
+            .contains("owner_required")
+    );
+    assert!(group::handle(&core, "group.step.retry", &p).await.is_err());
+    assert_eq!(
+        ledger::status(&db(&core).unwrap(), &sid, "block").unwrap()["status"],
+        "unknown"
+    );
+}
+
+#[tokio::test]
+async fn unified_create_transfer_and_reinvite_are_atomic() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    for bad in [
+        json!({}),
+        json!({"owner":{"name":"a","templateName":"missing"}}),
+    ] {
+        assert!(
+            store::handle(&core, "group.create", &bad)
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
+    assert_eq!(
+        db(&core)
+            .unwrap()
+            .query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let created = store::handle(&core, "session.create", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    let group = &created["session"];
+    let sid = group["id"].as_str().unwrap();
+    let a = group["ownerMemberId"].as_str().unwrap();
+    assert_eq!(group["kind"], "group");
+    assert_eq!(group["members"][0]["id"], a);
+    let invite = json!({"groupId":sid,"name":"B","templateName":"general"});
+    let b = store::handle(&core, "group.member.add", &invite)
+        .await
+        .unwrap()
+        .unwrap()["member"]["id"]
+        .clone();
+    let transfer = json!({"groupId":sid,"ownerMemberId":b});
+    let remove = json!({"groupId":sid,"memberId":a});
+    let sending = slot(sid).enter().unwrap();
+    assert!(
+        store::handle(&core, "group.update", &transfer)
+            .await
+            .unwrap()
+            .is_err()
+    );
+    assert!(
+        store::handle(&core, "group.member.remove", &remove)
+            .await
+            .unwrap()
+            .is_err()
+    );
+    drop(sending);
+    for bad in [Value::Null, json!("foreign")] {
+        assert!(
+            store::handle(
+                &core,
+                "group.update",
+                &json!({"groupId":sid,"ownerMemberId":bad})
+            )
+            .await
+            .unwrap()
+            .is_err()
+        );
+    }
+    assert!(
+        single(&core, &json!({"sessionId":sid,"text":"blocked"}))
+            .await
+            .is_err()
+    );
+    store::handle(&core, "group.update", &transfer)
+        .await
+        .unwrap()
+        .unwrap();
+    store::handle(&core, "group.member.remove", &remove)
+        .await
+        .unwrap()
+        .unwrap();
+    let seq = ledger::accept(
+        &core,
+        sid,
+        Some("private history"),
+        &[],
+        false,
+        None,
+        ledger::Target::Group,
+    )
+    .unwrap()
+    .unwrap();
+    let add = json!({"groupId":sid,"name":"general","templateName":"general"});
+    let m = store::handle(&core, "group.member.add", &add)
+        .await
+        .unwrap()
+        .unwrap()["member"]
+        .clone();
+    assert_ne!(m["id"], a);
+    assert_eq!(m["historyAfterSeq"], seq);
+    ledger::accept(
+        &core,
+        sid,
+        Some("visible"),
+        &[],
+        false,
+        None,
+        ledger::Target::Group,
+    )
+    .unwrap();
+    let t = work_turn(&core, sid, m["id"].as_str().unwrap());
+    let rows = model::history(&t, &db(&core).unwrap()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["content"], "visible");
+    t.finish();
 }

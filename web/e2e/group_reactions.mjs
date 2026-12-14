@@ -113,9 +113,9 @@ async function ensureGroup(rpc) {
   }
   const templates = (await rpc.request('template.list')).templates ?? [];
   const templateName = templates[0]?.name ?? 'general';
-  const created = (await rpc.request('group.create', { title: '反应验收组' })).group;
+  const created = (await rpc.request('group.create', { title: '反应验收组', owner:{name:'甲',templateName} })).group;
   log('自建组', { id: created.id, title: created.title });
-  for (const name of ['甲', '乙', '丙']) {
+  for (const name of ['乙', '丙']) {
     await rpc.request('group.member.add', {
       groupId: created.id,
       name,
