@@ -32,6 +32,7 @@ struct Binding {
     submitted: Mutex<Submission>,
     images: Mutex<HashMap<String, Value>>,
     exhausted: Notify,
+    listed: AtomicBool,
 }
 pub(super) struct Guard {
     pub token: String,
@@ -64,12 +65,33 @@ impl Guard {
             submitted: Mutex::default(),
             images: Mutex::default(),
             exhausted: Notify::new(),
+            listed: AtomicBool::new(false),
         });
         ACTIVE
             .lock()
             .unwrap()
             .insert(token.clone(), binding.clone());
         Self { token, binding }
+    }
+    pub fn tool_names(&self) -> impl Iterator<Item = &str> {
+        self.binding.catalog.iter().filter_map(|tool| tool["name"].as_str())
+    }
+    pub fn offers(&self, name: &str) -> bool {
+        self.tool_names().any(|offered| offered == name)
+    }
+    pub fn has_tools(&self) -> bool {
+        self.binding.turn.member().is_some()
+            || self
+                .binding
+                .catalog
+                .iter()
+                .any(|t| t["name"] != "load_skill")
+    }
+    pub fn renew(&mut self) {
+        let mut active = ACTIVE.lock().unwrap();
+        active.remove(&self.token);
+        self.token = new_id();
+        active.insert(self.token.clone(), self.binding.clone());
     }
     pub fn start(&self) {
         self.binding.started.store(true, Ordering::Release)
@@ -102,6 +124,13 @@ impl Drop for Guard {
     fn drop(&mut self) {
         self.binding.active.store(false, Ordering::Release);
         ACTIVE.lock().unwrap().remove(&self.token);
+        if self.binding.cfg.provider["kind"] == "antigravity" {
+            eprintln!(
+                "[native] ACP bridge listed={} tools={}",
+                self.binding.listed.load(Ordering::Acquire),
+                self.binding.catalog.len()
+            );
+        }
     }
 }
 
@@ -262,7 +291,10 @@ impl Binding {
                 .filter(|s|!s.is_empty()).unwrap_or("2025-06-18"),"capabilities":{"tools":{}},
                 "serverInfo":{"name":"aliasagent","version":"1.0.0"}})),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools":self.catalog})),
+            "tools/list" => {
+                self.listed.store(true, Ordering::Release);
+                Ok(json!({"tools":self.catalog}))
+            }
             "tools/call" => self.call(id, params).await,
             _ => Err(RpcError::new(-32601, "Method not found")),
         }

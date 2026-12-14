@@ -161,7 +161,7 @@ pub(in crate::native::chat::model) fn link_images(turn: &Turn, cfg: &Config, rep
     {
         return;
     }
-    let local = cfg.provider["kind"] == "codex"
+    let local = cfg.external()
         || cfg
             .names
             .iter()

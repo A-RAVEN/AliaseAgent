@@ -14,7 +14,7 @@ import { uploadAvatarFile } from '../avatars/upload';
 import {
   defaultEffortForCatalogEntry,
   effortOptionsForCatalogEntry,
-  isCodexProvider,
+  isExternalProvider,
   templateSavePayload,
   type TemplateFormState,
 } from '../manage/logic';
@@ -126,6 +126,7 @@ export function TemplatesPage({
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [toolGroups, setToolGroups] = useState<TemplateToolGroup[]>([]);
   const [targets, setTargets] = useState<TemplateListResult['executionTargets']>();
+  const [localAntigravity, setLocalAntigravity] = useState<string>();
   const [localCodex, setLocalCodex] = useState<string>();
   const [providers, setProviders] = useState<string[]>([]);
   const [imageConfig, setImageConfig] = useState<ConfigGetResult>();
@@ -149,7 +150,7 @@ export function TemplatesPage({
 
   const read = useCallback(async () => {
     const [list, config] = await Promise.all([
-      client.request<TemplateListResult>('template.list', { includeLocalCodex: true }),
+      client.request<TemplateListResult>('template.list', { includeLocalCodex: true, includeLocalAntigravity: true }),
       client.request<ConfigGetResult>('config.get'),
     ]);
     return () => {
@@ -162,7 +163,9 @@ export function TemplatesPage({
       }]);
       setTargets(list.executionTargets);
       setLocalCodex(list.localCodex);
-      setProviders(list.localCodex ? [...list.providers, list.localCodex] : list.providers);
+      setLocalAntigravity(list.localAntigravity);
+      const locals = [list.localCodex, list.localAntigravity].filter((v): v is string => !!v);
+      setProviders([...new Set([...list.providers, ...locals])]);
       setDefaultTools(list.defaultTools ?? []);
       setThinkingEfforts(list.thinkingEfforts ?? []);
       if ((list.allowedModalities ?? []).length > 0) {
@@ -176,11 +179,12 @@ export function TemplatesPage({
         kindMap[name] = provider.kind;
       }
       setCatalogs((previous) => {
-        const localCatalog = list.localCodex && previous[list.localCodex];
-        return list.localCodex && localCatalog
-          ? { ...catalogMap, [list.localCodex]: localCatalog }
-          : catalogMap;
+        for (const name of locals) {
+          if (previous[name]) catalogMap[name] = previous[name];
+        }
+        return catalogMap;
       });
+      if (list.localAntigravity) kindMap[list.localAntigravity] = 'antigravity';
       if (list.localCodex) kindMap[list.localCodex] = 'codex';
       setProviderKinds(kindMap);
     };
@@ -212,21 +216,25 @@ export function TemplatesPage({
 
   /** 目录里的模型条目（当前 form 的 provider）。 */
   const catalog = form ? (catalogs[form.provider] ?? []) : [];
-  const providerIsCodex = form
-    ? isCodexProvider({ kind: providerKinds[form.provider] })
+  const providerIsExternal = form
+    ? isExternalProvider({ kind: providerKinds[form.provider] })
     : false;
+  const isLocal = (name: string) => name === localCodex || name === localAntigravity;
+  const targetName = (name: string) => name === localAntigravity ? '本地 Antigravity' : name === localCodex ? '本地 Codex' : name;
+  const agy = form && providerKinds[form.provider] === 'antigravity';
+  const runtime = agy ? 'Antigravity' : 'Codex';
   const selectedEntry = form
     ? catalog.find((entry) => entry.id === form.model)
     : undefined;
-  const effortOptions = providerIsCodex
-    ? effortOptionsForCatalogEntry(selectedEntry, thinkingEfforts)
+  const effortOptions = providerIsExternal
+    ? effortOptionsForCatalogEntry(selectedEntry, agy ? [] : thinkingEfforts)
     : thinkingEfforts;
 
   /** Codex provider 的模型目录为空：先探测一次（loading 可见；失败退回自由文本）。 */
-  const ensureCodexCatalog = useCallback(
+  const ensureExternalCatalog = useCallback(
     async (providerName: string) => {
       if (!providerName) return;
-      if (isCodexProvider({ kind: providerKinds[providerName] }) !== true) return;
+      if (isExternalProvider({ kind: providerKinds[providerName] }) !== true) return;
       if ((catalogs[providerName] ?? []).length > 0) return;
       setProbingProvider(providerName);
       try {
@@ -235,7 +243,7 @@ export function TemplatesPage({
       } catch {
         // 失败不阻塞保存：界面会退回模型自由文本 + 可见提示。
       } finally {
-        setProbingProvider(null);
+        setProbingProvider(current => current === providerName ? null : current);
       }
     },
     [catalogs, client, load, providerKinds],
@@ -243,24 +251,24 @@ export function TemplatesPage({
 
   const selectedProvider = form?.provider;
   useEffect(() => {
-    if (connectionStatus !== 'open' || !localCodex || selectedProvider !== localCodex) return;
+    if (connectionStatus !== 'open' || !selectedProvider || (selectedProvider !== localCodex && selectedProvider !== localAntigravity)) return;
     let active = true;
-    client.request<{ entries: CatalogEntry[] }>('provider.probe', { providerName: localCodex })
+    client.request<{ entries: CatalogEntry[] }>('provider.probe', { providerName: selectedProvider })
       .then(result => {
-        if (active) setCatalogs(previous => ({ ...previous, [localCodex]: result.entries }));
+        if (active && result.entries?.length) setCatalogs(previous => ({ ...previous, [selectedProvider]: result.entries }));
       })
       .catch(() => {}); // The CLI default and manual model ID are available offline.
     return () => { active = false; };
-  }, [client, connectionStatus, selectedProvider, localCodex]);
+  }, [client, connectionStatus, selectedProvider, localCodex, localAntigravity]);
 
   const onPickCatalogModel = (modelId: string) => {
     if (!form) return;
     const entry = catalog.find((item) => item.id === modelId);
     const next: TemplateFormState = { ...form, model: modelId };
     if (entry) {
-      if (providerIsCodex) {
+      if (providerIsExternal) {
         // Codex：档位来自该模型的 supportedReasoningEfforts；缺省预选默认档。
-        next.thinkingEffort = defaultEffortForCatalogEntry(entry, thinkingEfforts);
+        next.thinkingEffort = defaultEffortForCatalogEntry(entry, agy ? [] : thinkingEfforts);
       } else {
         // **动作时**回填（目录后续刷新不改已保存模板）。
         if (typeof entry.context_window === 'number' && entry.context_window > 0) {
@@ -430,24 +438,24 @@ export function TemplatesPage({
                       ? recommendedTools(provider)
                       : form.tools,
                   });
-                  if (provider !== localCodex) void ensureCodexCatalog(provider);
+                  if (!isLocal(provider)) void ensureExternalCatalog(provider);
                 }}
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
               >
                 {providers.map((name) => (
                   <option key={name} value={name}>
-                    {name === localCodex ? '本地 Codex' : name}
+                    {targetName(name)}
                   </option>
                 ))}
               </select>
             </label>
             <label className="text-xs text-muted">
-              {form.provider === localCodex ? '模型（留空使用 Codex 默认值）' : providerIsCodex
+              {isLocal(form.provider) ? `模型（留空使用 ${runtime} 默认值）` : providerIsExternal
                 ? catalog.length > 0
-                  ? '模型（Codex 目录）'
+                  ? `模型（${runtime} 目录）`
                   : '模型（目录不可用：自由文本）'
                 : '模型（可从目录选，也可手输）'}
-              {providerIsCodex && form.provider !== localCodex && catalog.length > 0 ? (
+              {providerIsExternal && !isLocal(form.provider) && catalog.length > 0 ? (
                 <select
                   data-testid="template-form-model"
                   value={form.model}
@@ -467,12 +475,12 @@ export function TemplatesPage({
               ) : (
                 <input
                   data-testid="template-form-model"
-                  data-free-text={providerIsCodex ? 'true' : 'false'}
-                  placeholder={form.provider === localCodex ? '使用 Codex 默认模型' : undefined}
+                  data-free-text={providerIsExternal ? 'true' : 'false'}
+                  placeholder={isLocal(form.provider) ? `使用 ${runtime} 默认模型` : undefined}
                   list="template-model-options"
                   value={form.model}
                   onChange={(event) =>
-                    setForm({ ...form, model: event.target.value })
+                    agy ? onPickCatalogModel(event.target.value) : setForm({ ...form, model: event.target.value })
                   }
                   className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                 />
@@ -485,7 +493,7 @@ export function TemplatesPage({
                 ))}
               </datalist>
             </label>
-            {!providerIsCodex && (
+            {!providerIsExternal && (
               <label className="text-xs text-muted">
                 从目录选模型（回填窗口与模态）
                 <select
@@ -513,7 +521,10 @@ export function TemplatesPage({
                 }
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
               >
-                <option value="">关闭</option>
+                <option value="">{agy ? 'CLI 默认' : '关闭'}</option>
+                {form.thinkingEffort && !effortOptions.includes(form.thinkingEffort) && (
+                  <option value={form.thinkingEffort}>{form.thinkingEffort}</option>
+                )}
                 {effortOptions.map((effort) => (
                   <option key={effort} value={effort}>
                     {effort}
@@ -521,22 +532,22 @@ export function TemplatesPage({
                 ))}
               </select>
             </label>
-            {providerIsCodex && form.provider !== localCodex && catalog.length === 0 && (
+            {providerIsExternal && !isLocal(form.provider) && catalog.length === 0 && (
               <p
                 data-testid="template-codex-model-fallback"
                 className="col-span-full text-xs text-muted"
               >
                 {probingProvider === form.provider
-                  ? '正在探测 Codex 模型目录…'
-                  : '无法获取 Codex 模型目录（探测与缓存都失败）：请手填模型名，保存仍可用。'}
+                  ? `正在探测 ${runtime} 模型目录…`
+                  : `无法获取 ${runtime} 模型目录（探测与缓存都失败）：请手填模型名，保存仍可用。`}
               </p>
             )}
-            {providerIsCodex && catalog.length > 0 && (
+            {providerIsExternal && catalog.length > 0 && (
               <p className="col-span-full text-xs text-muted">
-                Codex 的输入模态、上下文窗口与压缩参数由运行时管理。
+                {runtime} 的输入模态、上下文窗口与压缩参数由运行时管理。
               </p>
             )}
-            {!providerIsCodex && (
+            {!providerIsExternal && (
               <label className="text-xs text-muted">
                 上下文窗口覆盖（留空 = 用目录窗口）
                 <input
@@ -611,7 +622,7 @@ export function TemplatesPage({
                 />
               </div>
             </div>
-            {!providerIsCodex && (
+            {!providerIsExternal && (
               <div className="text-xs text-muted">
                 输入模态
                 <div data-testid="template-form-modalities" className="mt-1 flex gap-3">
@@ -634,7 +645,7 @@ export function TemplatesPage({
                 </div>
               </div>
             )}
-            {!providerIsCodex && (
+            {!providerIsExternal && (
               <div className="text-xs text-muted">
                 压缩阈值 / 等待阈值（1..100，留空 = 沿用既有值）
                 <div className="mt-1 flex gap-2">
@@ -664,7 +675,8 @@ export function TemplatesPage({
               key={formVersion}
               groups={toolGroups}
               selected={form.tools}
-              codex={providerIsCodex}
+              codex={providerIsExternal}
+              runtime={runtime}
               onChange={(tools) => {
                 setToolsEdited(true);
                 setForm({ ...form, tools });
@@ -735,7 +747,7 @@ export function TemplatesPage({
                       )}
                     </p>
                     <p className="truncate text-xs text-muted">
-                      {localCodex && template.provider === localCodex ? '本地 Codex' : template.provider} · {template.model || '默认模型'} · 推理{' '}
+                      {targetName(template.provider ?? '')} · {template.model || '默认模型'} · 推理{' '}
                       {template.thinking_effort || '关闭'} · 模态{' '}
                       {(template.input_modalities ?? ['text']).join('+')}
                     </p>

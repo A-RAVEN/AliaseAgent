@@ -1,7 +1,10 @@
-//! Codex turns use the existing host-owned App Server job. Only this business
+//! Each runtime uses its own host-owned job. Only this business
 //! worker can issue tool capabilities and advance the persisted thread cursor.
 use super::*;
 
+pub(crate) mod acp;
+mod acp_events;
+mod acp_group;
 mod app_server;
 mod bridge;
 mod delivery;
@@ -12,6 +15,19 @@ pub(crate) use app_server::{codex_path, known_codex, models};
 use bridge::Guard;
 pub(crate) use bridge::mcp;
 use delivery::Delivery;
+
+enum Runner {
+    Codex(Server),
+    Antigravity(acp::Client),
+}
+impl Runner {
+    async fn close(self) {
+        match self {
+            Self::Codex(s) => s.close().await,
+            Self::Antigravity(s) => s.close().await,
+        }
+    }
+}
 
 fn check_catalog(rows: &[Value], owner: bool) -> Result<(), RpcError> {
     let mut selected = rows.iter().filter(|row| row["name"] == "aliasagent");
@@ -48,15 +64,23 @@ fn verify_group_sandbox(response: &Value) -> Result<(), RpcError> {
     Ok(())
 }
 
-async fn open_thread(
-    server: &mut Server,
+fn codex_thread_params(
     cfg: &model::Config,
     system: &str,
-    thread: Option<&str>,
-    preserve: bool,
     group: bool,
-) -> Result<(String, bool), RpcError> {
+    guard: &Guard,
+) -> Value {
     let mut params = json!({"cwd":cfg.workspace,"approvalPolicy":"never","sandbox":"danger-full-access","developerInstructions":system});
+    // "never" forbids asking for approval. Delegate only this bridge's advertised
+    // tools to Binding::call, which checks the active lease and work permission.
+    // Keep tool names as data, including names with dots from forwarded servers.
+    let tools: serde_json::Map<String, Value> = guard
+        .tool_names()
+        .map(|name| (name.to_owned(), json!({"approval_mode":"approve"})))
+        .collect();
+    if !tools.is_empty() {
+        params["config"] = json!({"mcp_servers.aliasagent.tools": tools});
+    }
     if group {
         params["sandbox"] = json!("read-only");
         params["selectedCapabilityRoots"] = json!([]);
@@ -65,6 +89,19 @@ async fn open_thread(
     if !cfg.model.is_empty() {
         params["model"] = json!(cfg.model)
     }
+    params
+}
+
+async fn open_thread(
+    server: &mut Server,
+    cfg: &model::Config,
+    system: &str,
+    thread: Option<&str>,
+    preserve: bool,
+    group: bool,
+    guard: &Guard,
+) -> Result<(String, bool), RpcError> {
+    let mut params = codex_thread_params(cfg, system, group, guard);
     if let Some(id) = thread {
         let mut resume = params.clone();
         resume["threadId"] = json!(id);
@@ -100,7 +137,20 @@ async fn setup(
     defs: &Value,
     system: &str,
     delivery: &Delivery,
-) -> Result<(Server, Guard, String, bool), RpcError> {
+) -> Result<(Runner, Guard, String, bool), RpcError> {
+    if cfg.provider["kind"] == "antigravity" {
+        let mut guard = Guard::register(turn, cfg, defs);
+        let first = acp::setup(turn, cfg, system, delivery, &guard).await;
+        let (client, id, fresh) = match first {
+            Err(e) if turn.member().is_some() && acp::disconnected(&e) => {
+                turn.check()?;
+                guard.renew();
+                acp::setup(turn, cfg, system, delivery, &guard).await?
+            }
+            result => result?,
+        };
+        return Ok((Runner::Antigravity(client), guard, id, fresh));
+    }
     let key = turn
         .member()
         .map(str::to_owned)
@@ -124,17 +174,12 @@ async fn setup(
             thread.as_deref(),
             delivery.retry || retry,
             turn.member().is_some(),
+            &guard,
         )
         .await?;
         is_new |= created;
         if turn.member().is_some() {
-            let result = server
-                .pages(
-                    "mcpServerStatus/list",
-                    json!({"threadId":opened,"detail":"toolsAndAuthOnly"}),
-                )
-                .await
-                .and_then(|rows| check_catalog(&rows, turn.mode() == "owner"));
+            let result = server.catalog(&opened, turn.mode() == "owner").await;
             if let Err(e) = result {
                 if retry {
                     return Err(e);
@@ -151,7 +196,7 @@ async fn setup(
                 continue;
             }
         }
-        return Ok((server, guard, opened, is_new));
+        return Ok((Runner::Codex(server), guard, opened, is_new));
     }
     Err(failed("Codex 无法准备成员工具"))
 }
@@ -208,7 +253,7 @@ async fn pump(
 }
 
 async fn turns(
-    server: &mut Server,
+    server: &mut Runner,
     guard: &Guard,
     turn: &Turn,
     cfg: &model::Config,
@@ -224,16 +269,23 @@ async fn turns(
     let mut stop = turn.stop.clone();
     loop {
         turn.check()?;
-        let params = turn_params(turn, cfg, thread, &input)?;
         let before = guard.corrections();
         guard.start();
-        let response = tokio::select! {biased;
-            _=stop.changed()=>return Err(failed("cancelled")),
-            msg=server.request("turn/start",params)=>msg?,
+        let reply = match server {
+            Runner::Codex(server) => {
+                let params = turn_params(turn, cfg, thread, &input)?;
+                let response = tokio::select! {biased;
+                    _=stop.changed()=>return Err(failed("cancelled")),
+                    msg=server.request("turn/start",params)=>msg?,
+                };
+                let id = required(&response["turn"], "id")?;
+                meter.requests += 1;
+                pump(server, guard, turn, thread, id, meter).await?
+            }
+            Runner::Antigravity(client) => {
+                client.prompt(turn, guard, meter, thread, &input).await?
+            }
         };
-        let id = required(&response["turn"], "id")?;
-        meter.requests += 1;
-        let reply = pump(server, guard, turn, thread, id, meter).await?;
         turn.check()?;
         if turn.mode() == "ordinary" {
             return Ok(reply);
@@ -294,7 +346,9 @@ pub(super) async fn execute(
     let outcome = turns(&mut server, &guard, turn, cfg, meter, &thread, input).await;
     if guard.corrections() > 4 && !turn.cancelled() {
         attempt.exhausted = true;
-        attempt.messages = vec![json!({"externalThreadId":thread,"watermark":delivery.watermark})];
+        attempt.messages = vec![
+            json!({"externalThreadId":delivery::bind(cfg,&thread),"watermark":delivery.watermark}),
+        ];
     }
     drop(guard);
     server.close().await;
@@ -307,6 +361,60 @@ pub(super) async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+
+    #[tokio::test]
+    async fn codex_thread_approval_tracks_current_group_role() {
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let sid = tracked_group(core);
+        for (id, mode) in [("A", "owner"), ("B", "reaction")] {
+            let mut turn = work_turn(core, &sid, id);
+            turn.lease["mode"] = json!(mode);
+            let mut cfg = model::Config::load(core, &sid, Some(id)).unwrap();
+            cfg.provider = json!({"kind":"codex"});
+            let (mut system, mut defs) = cfg.surface(&turn);
+            work::configure(&turn, &mut system, &mut defs).unwrap();
+            let guard = Guard::register(&turn, &cfg, &defs);
+            let params = codex_thread_params(&cfg, &system, true, &guard);
+            assert_eq!(params["approvalPolicy"], "never");
+            assert_eq!(params["sandbox"], "read-only");
+            assert_eq!(params["selectedCapabilityRoots"], json!([]));
+            assert_eq!(params["useSearchMcp"], false);
+            let config = params["config"].as_object().unwrap();
+            assert_eq!(config.len(), 1);
+            let tools = config["mcp_servers.aliasagent.tools"].as_object().unwrap();
+            assert_eq!(tools.contains_key("group_route"), mode == "owner");
+            for name in ["read_file", "group_react", "group_work"] {
+                assert_eq!(tools[name], json!({"approval_mode":"approve"}));
+            }
+            assert_eq!(tools.len(), guard.tool_names().count());
+            assert!(guard.tool_names().all(|name| tools.contains_key(name)));
+            drop(guard);
+            turn.finish();
+        }
+        fixture.turn.finish();
+    }
+
+    #[tokio::test]
+    async fn codex_thread_empty_and_literal_bridge_keys() {
+        let fixture = SingleDisplay::new().await;
+        let turn = &fixture.turn;
+        let cfg = model::Config::load(&turn.core, &turn.sid, None).unwrap();
+        let empty = Guard::register(turn, &cfg, &json!([]));
+        let params = codex_thread_params(&cfg, "", false, &empty);
+        assert!(params.get("config").is_none());
+        assert_eq!(params["sandbox"], "danger-full-access");
+        drop(empty);
+        let guard = Guard::register(turn, &cfg, &json!([{"name":"repo.lookup"}]));
+        let params = codex_thread_params(&cfg, "", false, &guard);
+        assert_eq!(params["config"], json!({
+            "mcp_servers.aliasagent.tools":{"repo.lookup":{"approval_mode":"approve"}}
+        }));
+        drop(guard);
+        turn.finish();
+    }
+
     #[test]
     fn work_external_requires_read_only_without_network() {
         assert!(

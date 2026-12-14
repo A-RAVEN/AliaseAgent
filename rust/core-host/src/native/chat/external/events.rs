@@ -8,12 +8,12 @@ fn import_generation(turn: &Turn, thread: &str, id: &str, item: &Value) -> Optio
         .as_str()
         .map(PathBuf::from)
         .into_iter()
-        .chain(store::native_image_candidates(
-            &turn.core,
-            thread,
-            id,
-            turn.member(),
-        ));
+        .chain(
+            (item["source"] != "acp")
+                .then(|| store::native_image_candidates(&turn.core, thread, id, turn.member()))
+                .into_iter()
+                .flatten(),
+        );
     for path in paths {
         if let Ok(image) = resources::import_local(&turn.core, &turn.sid, turn.member(), &path) {
             return Some(image);
@@ -192,10 +192,10 @@ impl Exchange {
             "error"
         };
         if let Err(e) = self.end_tools(turn, status) {
-            eprintln!("[native] codex tool cleanup error code={}", e.code)
+            eprintln!("[native] external tool cleanup error code={}", e.code)
         }
     }
-    fn item(
+    pub(super) fn item(
         &mut self,
         turn: &Turn,
         guard: &Guard,
@@ -292,7 +292,7 @@ impl Exchange {
                             call["result"] = json!(json!({"attachment_id":image}).to_string());
                         } else {
                             call["status"] = json!("error");
-                            call["result"] = json!("无法读取 Codex 生成的图片文件");
+                            call["result"] = json!("无法读取 外部执行器生成的图片文件");
                         }
                     }
                     self.completed.insert(id);
@@ -427,7 +427,7 @@ impl Exchange {
         }
         let parts = self.parts.finish();
         if self.text.trim().is_empty() && turn.mode() == "ordinary" && parts.is_empty() {
-            return Err(failed("Codex 未提供最终回复"));
+            return Err(failed("外部执行器未提供最终回复"));
         }
         Ok(Reply {
             text: self.text,

@@ -25,6 +25,24 @@ fn format_public(text: &str, other: Option<&str>, links: &Value) -> String {
     line
 }
 
+// Old, untagged thread IDs belong exclusively to Codex. Keep the raw
+// previous value for the conditional database update, even on a switch.
+fn prefix(cfg:&model::Config)->String {
+    use sha2::{Sha256,Digest};
+    let source=json!([cfg.provider["command"].as_str().unwrap_or("agy"),cfg.workspace]);
+    format!("acp:agy:{:x}:",Sha256::digest(source.to_string().as_bytes()))
+}
+fn unbind(cfg:&model::Config,value:&str)->Option<String>{
+    if cfg.provider["kind"]=="antigravity" {
+        value.strip_prefix(&prefix(cfg)).filter(|s|!s.is_empty()).map(str::to_owned)
+    }else{
+        (!value.starts_with("acp:agy:")).then(||value.to_owned())
+    }
+}
+pub(super) fn bind(cfg:&model::Config,id:&str)->String{
+    if cfg.provider["kind"]=="antigravity" {format!("{}{id}",prefix(cfg))}else{id.to_owned()}
+}
+
 impl Delivery {
     pub fn load(
         turn: &Turn,
@@ -49,8 +67,10 @@ impl Delivery {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?
         };
-        if let Some(saved) = attempt.messages.first() {
-            let thread = required(saved, "externalThreadId")?.to_owned();
+        let bound=previous.as_deref().and_then(|id|unbind(cfg,id));
+        let last=bound.as_ref().and(last);
+        if let Some(saved) = attempt.messages.first()
+            && let Some(thread)=unbind(cfg,required(saved,"externalThreadId")?) {
             return Ok(Self {
                 previous,
                 thread: Some(thread),
@@ -127,7 +147,7 @@ impl Delivery {
         }
         bootstrap.push_str("\n【历史边界】更早的 native 历史不在本 thread 里：本 thread 从上面的情境与触发消息开始，之前发生的对话不在其中。");
         Ok(Self {
-            thread: previous.clone(),
+            thread: bound,
             previous,
             watermark,
             bootstrap,
@@ -136,6 +156,7 @@ impl Delivery {
         })
     }
     pub fn save(&self, turn: &Turn, cfg: &model::Config, thread: &str) -> Result<(), RpcError> {
+        let thread=bind(cfg,thread);
         let mut conn = db(&turn.core)?;
         let tx = conn.transaction()?;
         turn.validate(&tx)?;
@@ -157,7 +178,7 @@ impl Delivery {
             )?
         };
         if count != 1 {
-            return Err(failed("Codex 会话已更新，拒绝迟到的线程状态"));
+            return Err(failed("外部会话已更新，拒绝迟到的线程状态"));
         }
         tx.commit()?;
         Ok(())

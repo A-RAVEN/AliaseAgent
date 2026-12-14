@@ -206,7 +206,7 @@ fn windows_proxy() -> Option<String> {
     proxy_address(&String::from_utf16(&buffer[..end]).ok()?)
 }
 
-fn filtered_environment() -> HashMap<String, String> {
+pub(super) fn filtered_environment() -> HashMap<String, String> {
     env::vars_os()
         .filter_map(|(k, v)| {
             let key = k.into_string().ok()?;
@@ -577,6 +577,10 @@ impl Server {
         .map_err(|_| failed(format!("Codex {method} 超时")))?
     }
 
+    pub(super) async fn catalog(&mut self, thread:&str, owner:bool)->Result<(),RpcError>{
+        let rows=self.pages("mcpServerStatus/list",json!({"threadId":thread,"detail":"toolsAndAuthOnly"})).await?;
+        check_catalog(&rows,owner)
+    }
     pub async fn pages(&mut self, method: &str, mut params: Value) -> Result<Vec<Value>, RpcError> {
         let mut rows = vec![];
         let mut seen = HashSet::new();

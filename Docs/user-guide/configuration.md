@@ -474,3 +474,7 @@ Vite 环境变量（`VITE_BOTTOM_THRESHOLD_PX`、`VITE_RECONNECT_BASE_MS`、
 - 改这两个设置走 `group.update`（`reactionsEnabled` / `maxRounds`；`maxRounds` 显式「null」
   = 恢复默认，字段缺席 = 不改）；反应链运行中返回可归因 busy，不排队。
 - 默认上限为 100，取值范围为 1–100。每个群的设置保存在会话数据中，`config.json` 不提供全局覆盖项。
+
+### Antigravity CLI
+
+在 `providers` 中合并一个独立条目，例如 `"agy-work": {"kind":"antigravity","startup_timeout_ms":60000,"shutdown_timeout_ms":5000}`。启动和关闭超时单位为毫秒。可选的 `command` 填主机上 agy.exe 的绝对路径，包含空格也不用额外加引号，不附带参数。留空时依次查 PATH、`%LOCALAPPDATA%\agy\bin\agy.exe`。指定路径无法运行时请修正该项。使用 CLI 本机登录，无须填写网关密钥。手机端沿用主机已信任的命令。

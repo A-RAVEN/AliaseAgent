@@ -36,7 +36,7 @@ Windows x64，PowerShell 7.3+，Rust MSVC 工具链，.NET 10 SDK，Visual Studi
 | [管理 CLI](Docs/user-guide/agent-management-cli.md) | Windows 正式版自带 aliasagent.exe；可离线查方法、创建模板、指定群主，并按发送 ID 等待和核对成员交付 |
 | [角色卡与提示词库](Docs/user-guide/scenario-prompts.md) | 按场景选卡、预览每位成员的指令、通过 CLI 组装模板 |
 | [Provider 与模型目录](Docs/user-guide/provider-models.md) | 侧栏 `Providers`：增删改 Provider、点"探测"拉取网关模型目录（窗口/模态/档位回填模板）、四类计数与失败原因、已知限制 |
-| [外部 harness agent（Codex）](Docs/user-guide/external-harness-agent.md) | 把 Codex 当成一种特殊 provider：单聊/群聊可用，Codex 自带工具与上下文；模型/档位发现、进程与失败症状、沙箱与群主限制 |
+| [外部执行器 Codex 和 Antigravity](Docs/user-guide/external-harness-agent.md) | 可选 CLI、模型和工具配置、权限边界与排障 |
 | [子 Agent](Docs/user-guide/agent-subagents.md) | `spawn_subagent`：一次性子 Agent 怎么用、同步等待、独立历史、工作区继承、只回传结论、取消与限制 |
 | [对话](Docs/user-guide/chat.md) | 新建/删除会话、发消息、**贴图片给模型看**、工具卡片与思考卡片、会话标题 |
 | [真实上下文视图](Docs/user-guide/real-context-view.md) | 看模型这一步**实际**收到了什么（系统提示词、工具、每条消息） |

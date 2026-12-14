@@ -145,6 +145,7 @@ pub(super) async fn generate(
                 target["provider_id"].is_string()
                     && p["provider_id"] == target["provider_id"]
                     && p["kind"] != "codex"
+                    && p["kind"] != "antigravity"
             })
         }) else {
             return Ok(failure("请配置生图模型及有效 Provider"));

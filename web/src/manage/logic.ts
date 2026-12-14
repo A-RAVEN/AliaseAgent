@@ -72,7 +72,7 @@ export interface ProviderDraft {
   /** 空串 = 沿用原密钥（不提交 api_key 字段）。 */
   apiKey: string;
   /** `http`（缺省）/ `codex`。 */
-  kind?: 'http' | 'codex';
+  kind?: 'http' | 'codex' | 'antigravity';
   /** Codex provider 的可选命令；空串 = 自动发现链。 */
   command?: string;
   /** Codex provider 的超时（界面是文本框；空串 = 用核心缺省）。 */
@@ -83,6 +83,10 @@ export interface ProviderDraft {
 /** 该 provider 是不是外部 Codex harness。 */
 export function isCodexProvider(provider: { kind?: string | null } | null | undefined): boolean {
   return provider?.kind === 'codex';
+}
+
+export function isExternalProvider(provider: { kind?: string | null } | null | undefined): boolean {
+  return isCodexProvider(provider) || provider?.kind === 'antigravity';
 }
 
 /** 一条 provider 的列表摘要（Codex 不显示网关/密钥，改显示命令与超时）。 */
@@ -100,9 +104,9 @@ export function providerSummaryText(provider: {
   const suffix =
     `${models} 条` +
     (provider.discoveredAt ? ` · 探测于 ${provider.discoveredAt}` : '');
-  if (isCodexProvider(provider)) {
+  if (isExternalProvider(provider)) {
     return (
-      `Codex · 命令 ${provider.command?.trim() || '自动发现'} · ` +
+      `${provider.kind === 'antigravity' ? 'Antigravity' : 'Codex'} · 命令 ${provider.command?.trim() || '自动发现'} · ` +
       `启动超时 ${provider.startupTimeoutMs ?? 60000}ms · ` +
       `关闭超时 ${provider.shutdownTimeoutMs ?? 5000}ms · 目录 ${suffix}`
     );
@@ -128,7 +132,7 @@ export type ProviderSaveTable = Record<
   }
 >;
 
-function codexDraftEntry(
+function externalDraftEntry(
   draft: ProviderDraft,
 ): { kind: string; command?: string; startup_timeout_ms?: number; shutdown_timeout_ms?: number } {
   const entry: {
@@ -136,7 +140,7 @@ function codexDraftEntry(
     command?: string;
     startup_timeout_ms?: number;
     shutdown_timeout_ms?: number;
-  } = { kind: 'codex' };
+  } = { kind: draft.kind ?? 'http' };
   const command = (draft.command ?? '').trim();
   if (command.length > 0) entry.command = command;
   const startup = (draft.startupTimeoutMs ?? '').trim();
@@ -178,9 +182,9 @@ export function providerSavePayload(options: {
   for (const [existingName, summary] of Object.entries(existing)) {
     if (existingName === name) continue;
     if (renaming && existingName === draft.originalName) continue;
-    if (isCodexProvider(summary)) {
+    if (isExternalProvider(summary)) {
       table[existingName] = {
-        kind: 'codex',
+        kind: summary.kind ?? undefined,
         ...(summary.command ? { command: summary.command } : {}),
         ...(summary.startupTimeoutMs
           ? { startup_timeout_ms: summary.startupTimeoutMs }
@@ -194,11 +198,11 @@ export function providerSavePayload(options: {
     }
   }
   const entry: ProviderSaveTable[string] =
-    (draft.kind ?? 'http') === 'codex'
-      ? codexDraftEntry(draft)
+    isExternalProvider(draft)
+      ? externalDraftEntry(draft)
       : { base_url: draft.baseUrl.trim() };
   const typedKey = draft.apiKey.trim();
-  if (typedKey.length > 0) entry.api_key = typedKey;
+  if (!isExternalProvider(draft) && typedKey.length > 0) entry.api_key = typedKey;
   if (renaming) entry.rename_from = draft.originalName as string;
   table[name] = entry;
   return table;
@@ -212,9 +216,9 @@ export function providerDeletePayload(
   const table: ProviderSaveTable = {};
   for (const [existingName, summary] of Object.entries(existing)) {
     if (existingName === name) continue;
-    if (isCodexProvider(summary)) {
+    if (isExternalProvider(summary)) {
       table[existingName] = {
-        kind: 'codex',
+        kind: summary.kind ?? undefined,
         ...(summary.command ? { command: summary.command } : {}),
         ...(summary.startupTimeoutMs
           ? { startup_timeout_ms: summary.startupTimeoutMs }

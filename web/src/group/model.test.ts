@@ -569,7 +569,14 @@ describe('外部成员（change 任务 9.3/9.4：不画环、外部占位、编�
     },
   } as unknown as GroupMemberSummary;
 
-  it('memberIsExternal 只认 providerKind=codex', () => {
+  it('Antigravity members show their actual runtime and private context', () => {
+    const member = { ...externalMember, effective: { ...externalMember.effective, providerKind: 'antigravity' } } as GroupMemberSummary;
+    expect(memberIsExternal(member)).toBe(true);
+    expect(memberEditorMode(member).effectiveText).toContain('provider=antigravity');
+    expect(memberEditorMode(member).effectiveText).not.toContain('codex');
+  });
+
+  it('memberIsExternal 识别 Codex 并排除 HTTP', () => {
     console.log('[外部成员]', {
       external: memberIsExternal(externalMember),
       http: memberIsExternal(httpMember),

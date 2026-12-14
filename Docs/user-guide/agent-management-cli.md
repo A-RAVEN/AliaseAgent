@@ -148,3 +148,14 @@ if ($LASTEXITCODE -eq 0) {
 ```
 
 第二个脚本复用两个已有模板，返回群 ID、触发序号、路由决定、步骤、公开发言及工具摘要。默认等待 120 秒；超时保留这些标识，仍可打开 GUI 查看群的后续进展。
+
+## 查找本地 Antigravity
+
+先用上面的 `core.ping` 核对数据根。开发版示例只查询本机目标。
+
+```powershell
+@{ includeLocalCodex = $true; includeLocalAntigravity = $true } | ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call template.list
+```
+
+选择 `executionTargets` 里的 `localAntigravity`，以其 `provider` 和 `recommendedTools` 调用 `template.save`，模型可留空。按上文 `session.create` 选择隔离工作区，再用 `agent.send` 试发一条消息并核对终态。若仅有已登记的 `antigravity`，使用其名称及有效的模型 ID。发送会消耗 CLI 账号额度。

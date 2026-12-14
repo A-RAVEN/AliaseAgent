@@ -270,10 +270,10 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             let member = text(p, "memberId")?;
             let m = members::get(&db, &cfg, id, member)?;
             let mut out = json!({"groupId":id,"memberId":member,"snapshot":null});
-            if templates::external(&cfg, &cfg["agent_types"][field(&m, "template")]) {
+            if let Some(kind) = templates::external_kind(&cfg, &cfg["agent_types"][field(&m, "template")]) {
                 out["external"] = json!(true);
                 out["note"] = json!(
-                    "上下文由 Codex 原生 thread 管理：本视图不显示占用环；thread 丢失后更早的 native 历史不可恢复。"
+                    if kind=="antigravity" { "上下文由 Antigravity CLI 原生会话管理，不显示占用环。原生会话丢失后无法恢复更早的历史。" } else { "上下文由 Codex 原生 thread 管理：本视图不显示占用环；thread 丢失后更早的 native 历史不可恢复。" }
                 );
             } else if let Some(mut v) = chat::snapshot(id, Some(member)) {
                 if p["compact"] == true {

@@ -1,5 +1,6 @@
 mod bridge;
 mod cli;
+mod antigravity_execution;
 mod codex_execution;
 mod compaction_execution;
 mod compaction_identity;

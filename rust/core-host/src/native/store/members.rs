@@ -108,7 +108,7 @@ pub(super) fn prepare(
         return Err(invalid(format!("组 {id} 里已有未移除的成员 \"{name}\"，拒绝重名")));
     }
     let t = sessions::template(cfg, template)?;
-    let external = templates::external(cfg, t);
+    let external = templates::external_kind(cfg, t).is_some();
     let clear = !add && boolean(p, "clearOverrides", false)?;
     let incoming = if clear {
         &Value::Null

@@ -699,3 +699,42 @@ fn work_v23_preserves_existing_tasks_without_criteria() {
         .unwrap()
     );
 }
+
+#[tokio::test]
+async fn antigravity_legacy_and_mobile_command_scope() {
+    let root = Temp::new();
+    let core = super::super::fixture::core(&root.0);
+    let mut config = json!({"providers":{"legacy":{"kind":"codex"},"work":{"kind":"antigravity","command":"E:/Custom CLI/agy.exe"}},"agent_types":{"local":{"provider":"@local/antigravity","model":""}}});
+    config::write(&core.config, &config).unwrap();
+    let list = templates::list(&core, &config, &json!({"includeLocalAntigravity":true})).unwrap();
+    assert_eq!(list["localAntigravity"], "@local/antigravity");
+    assert!(
+        list["executionTargets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "antigravity" && v["provider"] == "work")
+    );
+    let saved = save_mobile_config(&core, &config).await.unwrap();
+    assert_eq!(saved["config"]["providers"]["legacy"]["kind"], "codex");
+    let bytes = fs::read(&core.config).unwrap();
+    config["providers"]["work"]["command"] = json!("E:/untrusted/new.exe");
+    assert!(save_mobile_config(&core, &config).await.is_err());
+    assert_eq!(fs::read(&core.config).unwrap(), bytes);
+}
+
+#[test]
+fn acp_cache_is_bound_to_provider_command() {
+    let mut cfg = json!({"providers":{"p":{"kind":"antigravity","command":"E:/CLI A/agy.exe","models":[{"id":"old"}]}},"agent_types":{}});
+    let table = |command: &str| json!({"providers":{"p":{"kind":"antigravity","command":command}}});
+    providers::save(&mut cfg, &table("E:/CLI A/agy.exe")).unwrap();
+    assert_eq!(cfg["providers"]["p"]["models"][0]["id"], "old");
+    let mut switched = table("E:/CLI B/agy.exe");
+    switched["providers"]["p"]["models"] = json!([{"id":"old"}]);
+    providers::save(&mut cfg, &switched).unwrap();
+    assert!(
+        cfg["providers"]["p"]["models"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+}

@@ -6,10 +6,10 @@ import { usePhoneEditor } from '../layout/phoneNavigation';
 //   ② 改名在同一保存动作里级联改写引用模板（payload 带 rename_from）；
 //   ③ 密钥不明文：列表只显示 hasApiKey，编辑框是 password 且不回填原值，留空 = 沿用；
 //   ④ 保存成功后自动探测一次。
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import {
-  isCodexProvider,
+  isExternalProvider,
   providerDeletePayload,
   providerSavePayload,
   providerSummaryText,
@@ -31,7 +31,7 @@ interface ProviderDraftState {
   baseUrl: string;
   apiKey: string;
   /** `http`（缺省）/ `codex`。 */
-  kind: 'http' | 'codex';
+  kind: 'http' | 'codex' | 'antigravity';
   command: string;
   startupTimeoutMs: string;
   shutdownTimeoutMs: string;
@@ -98,7 +98,10 @@ export function ProvidersPage({
     return summary;
   };
 
+  const probes = useRef(new Map<string, symbol>());
   const probe = async (name: string) => {
+    const request = Symbol(name);
+    probes.current.set(name, request);
     try {
       const report = await client.request<{
         ok: boolean;
@@ -112,6 +115,7 @@ export function ProvidersPage({
         errorFilePath?: string | null;
         preview?: string | null;
       }>('provider.probe', { providerName: name });
+      if (probes.current.get(name) !== request) return;
       const text = report.ok
         ? `探测成功：新增 ${report.added}，更新 ${report.updated}，移除 ${report.removed}，` +
           `丢弃 ${report.dropped}；目录 ${report.entries.length} 条，` +
@@ -122,6 +126,7 @@ export function ProvidersPage({
       await load();
       onChanged();
     } catch (probeError: unknown) {
+      if (probes.current.get(name) !== request) return;
       setNotices((previous) => ({ ...previous, [name]: `探测失败：${errorText(probeError)}` }));
     }
   };
@@ -145,6 +150,8 @@ export function ProvidersPage({
         },
       });
       await client.request('config.save', { providers: table });
+      if (draft.originalName) probes.current.delete(draft.originalName);
+      probes.current.delete(draft.name.trim());
       setDraft(null);
       await load();
       onChanged();
@@ -168,6 +175,7 @@ export function ProvidersPage({
       await client.request('config.save', {
         providers: providerDeletePayload(summaryOf(), name),
       });
+      probes.current.delete(name);
       await load();
       onChanged();
     } catch (deleteError: unknown) {
@@ -273,11 +281,12 @@ export function ProvidersPage({
                 data-testid="provider-form-kind"
                 value={draft.kind}
                 onChange={(event) =>
-                  setDraft({ ...draft, kind: event.target.value as 'http' | 'codex' })
+                  setDraft({ ...draft, kind: event.target.value as 'http' | 'codex' | 'antigravity' })
                 }
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
               >
                 <option value="http">HTTP（网关 + 密钥）</option>
+                <option value="antigravity">Antigravity（agy CLI）</option>
                 <option value="codex">Codex（外部 harness）</option>
               </select>
             </label>
@@ -312,14 +321,14 @@ export function ProvidersPage({
             ) : (
               <>
                 <label className="col-span-full text-xs text-muted">
-                  命令（可选；留空 = 自动发现：PATH → MSIX 商店包 → npm → 版本管理器）
+                  {draft.kind === 'antigravity' ? 'agy 命令（留空查找 PATH 和本地安装目录，需先登录 CLI）' : '命令（留空自动发现 Codex）'}
                   <input
                     data-testid="provider-form-command"
                     value={draft.command}
                     onChange={(event) =>
                       setDraft({ ...draft, command: event.target.value })
                     }
-                    placeholder="C:\...\codex.exe（留空自动发现）"
+                    placeholder={draft.kind === 'antigravity' ? 'agy.exe 的绝对路径' : 'codex.exe 的绝对路径'}
                     className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                   />
                 </label>
@@ -388,7 +397,7 @@ export function ProvidersPage({
                     <p className="truncate text-xs text-muted">
                       {providerSummaryText(provider)}
                     </p>
-                    {!isCodexProvider(provider) && <p className="text-xs text-muted">
+                    {!isExternalProvider(provider) && <p className="text-xs text-muted">
                       生图目录 · {imageConfig?.providers[provider.name]?.image_discovery_status === 'ready'
                         ? (imageConfig.providers[provider.name].image_models?.length ?? 0) + ' 个模型'
                         : imageConfig?.providers[provider.name]?.image_discovery_status === 'error' ? '探测失败' : '未能确认'}
@@ -416,7 +425,7 @@ export function ProvidersPage({
                           name: provider.name,
                           baseUrl: provider.baseUrl,
                           apiKey: '',
-                          kind: isCodexProvider(provider) ? 'codex' : 'http',
+                          kind: provider.kind === 'antigravity' ? 'antigravity' : isExternalProvider(provider) ? 'codex' : 'http',
                           command: provider.command ?? '',
                           startupTimeoutMs:
                             provider.startupTimeoutMs === undefined
