@@ -522,7 +522,7 @@ mod windows {
 }
 
 #[cfg(all(test, windows))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use std::time::Duration;
@@ -531,99 +531,129 @@ mod tests {
     use tokio::time::timeout;
 
     async fn fixture(label: &'static str, stall: bool) -> (String, tokio::task::JoinHandle<()>) {
+        sequence(label, stall, 1, None).await
+    }
+
+    pub(crate) async fn sequence(
+        label: &'static str,
+        stall: bool,
+        count: usize,
+        fail_on: Option<usize>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
-            let (mut connection, _) = listener.accept().await.unwrap();
-            let mut wire = Vec::new();
-            let header_end = loop {
-                let mut bytes = [0; 4096];
-                let read = connection.read(&mut bytes).await.unwrap();
-                assert!(read > 0 && wire.len() < 64 * 1024);
-                wire.extend_from_slice(&bytes[..read]);
-                if let Some(index) = wire.windows(4).position(|part| part == b"\r\n\r\n") {
-                    break index + 4;
-                }
-            };
-            let header = std::str::from_utf8(&wire[..header_end]).unwrap();
-            assert!(header.starts_with("POST /v1/messages HTTP/1.1"));
-            assert!(header.contains("x-api-key: synthetic-gateway-test"));
-            let length: usize = header
-                .lines()
-                .find_map(|line| {
-                    let (key, value) = line.split_once(':')?;
-                    key.eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse().unwrap())
-                })
-                .unwrap();
-            if wire.len() < header_end + length {
-                let remaining = header_end + length - wire.len();
-                let mut body = vec![0; remaining];
-                connection.read_exact(&mut body).await.unwrap();
-                wire.extend_from_slice(&body);
+            for n in 1..=count {
+                respond(&listener, label, stall, fail_on == Some(n)).await;
             }
-            let request: Value =
-                serde_json::from_slice(&wire[header_end..header_end + length]).unwrap();
-            assert_eq!(request["model"], label);
-            assert_eq!(request["stream"], true);
-
-            let initial = [
-                json!({"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":7}}}),
-                json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":label}}),
-            ];
-            let mut payload = initial
-                .iter()
-                .map(|event| format!("data: {event}\r\n\r\n"))
-                .collect::<String>();
-            if stall {
-                connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
-                connection.write_all(payload.as_bytes()).await.unwrap();
-                // Keep the SSE carrier open until the client cancels.
-                let mut byte = [0];
-                assert_eq!(
-                    timeout(Duration::from_secs(8), connection.read(&mut byte))
-                        .await
-                        .unwrap()
-                        .unwrap(),
-                    0
-                );
-                return;
-            }
-            if label == "summary-carrier" {
-                payload.push_str("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n");
-                connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
-                connection.write_all(payload.as_bytes()).await.unwrap();
-                let mut byte = [0];
-                assert_eq!(
-                    timeout(Duration::from_secs(8), connection.read(&mut byte))
-                        .await
-                        .unwrap()
-                        .unwrap(),
-                    0
-                );
-                return;
-            }
-            let rest = [
-                json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking"}}),
-                json!({"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":label}}),
-                json!({"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"signed-thinking"}}),
-                json!({"type":"content_block_stop","index":1}),
-                json!({"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":label,"name":"read_file","input":{}}}),
-                json!({"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"qa.txt\"}"}}),
-                json!({"type":"content_block_stop","index":2}),
-                json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3,"cache_creation_input_tokens":11}}),
-                json!({"type":"message_stop"}),
-            ];
-            payload.extend(rest.iter().map(|event| format!("data: {event}\n\n")));
-            payload.push_str("data: [DONE]\n\n");
-            let headers = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                payload.len()
-            );
-            connection.write_all(headers.as_bytes()).await.unwrap();
-            connection.write_all(payload.as_bytes()).await.unwrap();
         });
         (url, task)
+    }
+
+    async fn respond(listener: &TcpListener, label: &str, stall: bool, fail: bool) {
+        let (mut connection, _) = listener.accept().await.unwrap();
+        let mut wire = Vec::new();
+        let header_end = loop {
+            let mut bytes = [0; 4096];
+            let read = connection.read(&mut bytes).await.unwrap();
+            assert!(read > 0 && wire.len() < 64 * 1024);
+            wire.extend_from_slice(&bytes[..read]);
+            if let Some(index) = wire.windows(4).position(|part| part == b"\r\n\r\n") {
+                break index + 4;
+            }
+        };
+        let header = std::str::from_utf8(&wire[..header_end]).unwrap();
+        assert!(header.starts_with("POST /v1/messages HTTP/1.1"));
+        assert!(header.contains("x-api-key: synthetic-gateway-test"));
+        let length: usize = header
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse().unwrap())
+            })
+            .unwrap();
+        if wire.len() < header_end + length {
+            let remaining = header_end + length - wire.len();
+            let mut body = vec![0; remaining];
+            connection.read_exact(&mut body).await.unwrap();
+            wire.extend_from_slice(&body);
+        }
+        let request: Value =
+            serde_json::from_slice(&wire[header_end..header_end + length]).unwrap();
+        assert_eq!(request["model"], label);
+        assert_eq!(request["stream"], true);
+
+        if fail {
+            connection.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 6\r\nConnection: close\r\n\r\nfailed").await.unwrap();
+            return;
+        }
+        let initial = [
+            json!({"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":7}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":label}}),
+        ];
+        let mut payload = initial
+            .iter()
+            .map(|event| format!("data: {event}\r\n\r\n"))
+            .collect::<String>();
+        if stall {
+            connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
+            connection.write_all(payload.as_bytes()).await.unwrap();
+            // Keep the SSE carrier open until the client cancels.
+            let mut byte = [0];
+            assert_eq!(
+                timeout(Duration::from_secs(8), connection.read(&mut byte))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            return;
+        }
+        if matches!(label, "summary-carrier" | "split-carrier") {
+            let body = request["messages"].to_string();
+            let reason = if label == "split-carrier"
+                && body.contains("cold-left")
+                && body.contains("cold-right")
+            {
+                "max_tokens"
+            } else {
+                "end_turn"
+            };
+            let delta = json!({"type":"message_delta","delta":{"stop_reason":reason}});
+            let stop = json!({"type":"message_stop"});
+            payload.push_str(&format!("data: {delta}\n\ndata: {stop}\n\n"));
+            connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
+            connection.write_all(payload.as_bytes()).await.unwrap();
+            let mut byte = [0];
+            assert_eq!(
+                timeout(Duration::from_secs(8), connection.read(&mut byte))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            return;
+        }
+        let rest = [
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"thinking"}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":label}}),
+            json!({"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"signed-thinking"}}),
+            json!({"type":"content_block_stop","index":1}),
+            json!({"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":label,"name":"read_file","input":{}}}),
+            json!({"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"qa.txt\"}"}}),
+            json!({"type":"content_block_stop","index":2}),
+            json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3,"cache_creation_input_tokens":11}}),
+            json!({"type":"message_stop"}),
+        ];
+        payload.extend(rest.iter().map(|event| format!("data: {event}\n\n")));
+        payload.push_str("data: [DONE]\n\n");
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        connection.write_all(headers.as_bytes()).await.unwrap();
+        connection.write_all(payload.as_bytes()).await.unwrap();
     }
 
     fn request(url: String, model: &str) -> GatewayRequest {

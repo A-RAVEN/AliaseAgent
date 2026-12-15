@@ -1,0 +1,60 @@
+[
+  {
+    "attemptId": "fab29d39-aa39-44ed-9f87-eb5c15f1a4b6",
+    "memberId": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+    "sessionId": "6542d3be-31ba-4bfe-bae5-a9afd1c045f0",
+    "breakdown": {
+      "actualInputTokens": 4961,
+      "calibrationSource": "prefix_changed",
+      "calibrationTokens": 0,
+      "conversationTokens": 630,
+      "estimatedInputTokens": 2777,
+      "fixedOverheadTokens": 2147,
+      "level1Tokens": 217,
+      "level2Tokens": 334,
+      "rawTokens": 79,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "usedTokens": 2777,
+      "windowTokens": 128000
+    },
+    "visibleLines": [
+      "- - <@A> 曾承诺负责提醒用户：海运工单 QL-771 发运前必须复核冷链，首批验收责任人为杜衡。",
+      "- - <@A> 已回复 QL-771 首批验收明细的首尾封签：首箱封签 **FR-601**（第 1 号箱，负 17 度，杜衡），末箱封签 **FR-710**（第 110 号箱，负 16 度，杜衡），并复述上述承诺。",
+      "- - <@A> 已用一行确认：首批复核截止时间改为**周五十七点**，责任人为杜衡，其余不变。",
+      "- - <@A> 已对 QL-772 明细回复“收到”，并已回复追加红色封签标识 **R-807**。",
+      "- - <@A> 已承诺：QL-773 周四九点南仓，发运前另行提醒用户留两份样品，不操作文件。",
+      "- - <@A> 已回复上一待办：QL-774 确认批号。"
+    ]
+  },
+  {
+    "attemptId": "7ca1bd3a-020c-4145-a2d4-f7727b17eb9c",
+    "memberId": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+    "sessionId": "6542d3be-31ba-4bfe-bae5-a9afd1c045f0",
+    "breakdown": {
+      "actualInputTokens": 5112,
+      "calibrationSource": "no_history",
+      "calibrationTokens": 0,
+      "conversationTokens": 718,
+      "estimatedInputTokens": 2865,
+      "fixedOverheadTokens": 2147,
+      "level1Tokens": 216,
+      "level2Tokens": 327,
+      "rawTokens": 175,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "usedTokens": 2865,
+      "windowTokens": 128000
+    },
+    "visibleLines": [
+      "- 你曾承诺负责提醒用户：海运工单 QL-771 发运前必须复核冷链，首批验收责任人为杜衡。",
+      "- 你已回复 QL-771 首批验收明细的首尾封签：首箱封签 **FR-601**（第 1 号箱，负 17 度，杜衡），末箱封签 **FR-710**（第 110 号箱，负 16 度，杜衡），并复述上述承诺。",
+      "- 你已用一行确认：首批复核截止时间改为**周五十七点**，责任人为杜衡，其余不变。",
+      "- 你已对 QL-772 明细回复“收到”，并已回复追加红色封签标识 **R-807**。",
+      "- 你已承诺：QL-773 周四九点南仓，发运前另行提醒用户留两份样品，不操作文件。",
+      "- 你已回复上一待办：QL-774 确认批号。"
+    ]
+  }
+]

@@ -1,0 +1,28 @@
+[
+  {
+    "label": "restored",
+    "groupId": "6542d3be-31ba-4bfe-bae5-a9afd1c045f0",
+    "clientSendId": "reuse-normalized",
+    "userSeq": 103,
+    "status": "completed",
+    "stopReason": "all_passed",
+    "memberId": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+    "usage": {
+      "actualInputTokens": 5112,
+      "calibrationSource": "no_history",
+      "calibrationTokens": 0,
+      "conversationTokens": 718,
+      "estimatedInputTokens": 2865,
+      "fixedOverheadTokens": 2147,
+      "level1Tokens": 216,
+      "level2Tokens": 327,
+      "rawTokens": 175,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "usedTokens": 2865,
+      "windowTokens": 128000,
+      "attemptId": "7ca1bd3a-020c-4145-a2d4-f7727b17eb9c"
+    }
+  }
+]

@@ -3,6 +3,8 @@
 use super::*;
 use model::Config;
 use std::collections::HashSet;
+mod checkpoint;
+mod speakers;
 mod summaries;
 
 struct Progress<'a> {
@@ -33,7 +35,7 @@ impl Progress<'_> {
             "compaction.status",
             json!({"stage":name,"segment":segment,"total":total,
             "background":self.background,"isIdle":false,"label":label,
-            "note":self.background.then_some("你发消息会让压缩先让路")}),
+            "note":self.background.then_some("新消息可继续，已开始的压缩会保留进度")}),
         );
     }
 }
@@ -311,13 +313,14 @@ fn seq(row: &Value) -> i64 {
 }
 fn load(
     turn: &Turn,
+    cfg: &Config,
     conn: &Connection,
     history: &[Value],
 ) -> Result<(Vec<Node>, Vec<Value>), RpcError> {
     let mut stmt=conn.prepare("SELECT id,covered_min_seq,covered_max_seq,level,token_cost,summary_json,source_proof,summary_prompt_version FROM summary_nodes
         WHERE session_id=?1 AND member_id IS ?2 AND level IN (1,2) ORDER BY level,start_seq")?;
     let mut stored = stmt.query(params![turn.sid, turn.member()])?;
-    let mut nodes = vec![];
+    let mut nodes: Vec<Node> = vec![];
     let mut stale = vec![];
     while let Some(r) = stored.next()? {
         let lo: i64 = r.get(1)?;
@@ -356,8 +359,45 @@ fn load(
                 identity = validated
             }
         }
+        let version = r.get::<_, Option<i64>>(7)?;
         let structured = turn.member().is_some()
-            && (!doc["perspective"].is_null() || r.get::<_, Option<i64>>(7)? == Some(2));
+            && (!doc["perspective"].is_null() || matches!(version, Some(2 | 3)));
+        // Early Markdown results could contain an extra list bullet. Only
+        // recover verified literal-only drafts with original author evidence.
+        // Never reinterpret old-format text or modify the stored node.
+        if version == Some(3)
+            && text.contains("- - <@A>")
+            && identity["parts"]
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string))
+            && let Some(member) = turn.member()
+        {
+            let level = r.get::<_, i64>(3)?;
+            let evidence = if level == 1 {
+                Value::Array(
+                    history[start..end]
+                        .iter()
+                        .map(|row| row["author"].clone())
+                        .collect(),
+                )
+            } else {
+                let mut q =
+                    conn.prepare("SELECT source_id FROM summary_dependencies WHERE node_id=?")?;
+                let deps = q
+                    .query_map([r.get::<_, i64>(0)?], |row| row.get(0))?
+                    .collect::<Result<HashSet<i64>, _>>()?;
+                Value::Array(
+                    nodes
+                        .iter()
+                        .filter(|n| n.level == 1 && deps.contains(&n.id))
+                        .map(|n| n.identity["parts"].clone())
+                        .collect(),
+                )
+            };
+            if let Some(recovered) = speakers::recover(cfg, member, &evidence, level, text) {
+                identity = recovered;
+            }
+        }
         nodes.push(Node {
             id: r.get(0)?,
             lo,
@@ -367,7 +407,7 @@ fn load(
                 .get::<_, Option<i64>>(4)?
                 .filter(|n| *n > 0)
                 .unwrap_or_else(|| tokens(text)),
-            text: text.to_owned(),
+            text: identity["text"].as_str().unwrap_or(text).to_owned(),
             identity,
             covered: false,
             structured,
@@ -436,7 +476,7 @@ async fn publish(
         }
         tx.execute("INSERT INTO summary_nodes(session_id,member_id,level,start_seq,end_seq,node_type,summary_json,token_cost,summary_prompt_version,model,covered_min_seq,covered_max_seq,source_proof)
             VALUES(?1,?2,?3,?4,?5,'summary',?6,?7,?8,?9,?4,?5,?10)",
-            params![sid,member,node.level,node.lo,node.hi,doc.to_string(),node.cost,if node.structured{2}else{1},cfg.model,expected])?;
+            params![sid,member,node.level,node.lo,node.hi,doc.to_string(),node.cost,if node.structured{3}else{1},cfg.model,expected])?;
         node.id = tx.last_insert_rowid();
         for source in dependencies {
             tx.execute(
@@ -615,10 +655,50 @@ pub(super) async fn project(
     defs: &Value,
     background: bool,
 ) -> Result<Projection, RpcError> {
+    let gate = turn
+        .state
+        .generating
+        .lock()
+        .unwrap()
+        .entry(turn.member().unwrap_or("").to_owned())
+        .or_default()
+        .clone();
+    // A busy worker must never delay a foreground turn below the wait gate.
+    // If we do need generation, reread the published tree after acquiring it.
+    let _guard = match gate.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            if !background
+                && let Some(ready) = project_inner(turn, cfg, system, defs, false, false).await?
+            {
+                return Ok(ready);
+            }
+            let mut stop = turn.stop.clone();
+            turn.check()?;
+            tokio::select! {biased;
+                _=stop.changed()=>return Err(failed("cancelled")),
+                guard=gate.lock()=>guard,
+            }
+        }
+    };
+    turn.check()?;
+    project_inner(turn, cfg, system, defs, background, true)
+        .await?
+        .ok_or_else(|| failed("missing_compaction_projection"))
+}
+
+async fn project_inner(
+    turn: &Turn,
+    cfg: &Config,
+    system: &str,
+    defs: &Value,
+    background: bool,
+    generate: bool,
+) -> Result<Option<Projection>, RpcError> {
     let (rows, mut available, stale) = {
         let conn = db(&turn.core)?;
         let rows = model::history(turn, &conn)?;
-        let (available, stale) = load(turn, &conn, &rows)?;
+        let (available, stale) = load(turn, cfg, &conn, &rows)?;
         (rows, available, stale)
     };
     let history=rows.iter().map(|r|json!({"seq":r["seq"],"role":r["role"],"tools":r["toolCalls"].is_array(),"raw":raw_cost(r)})).collect::<Vec<_>>();
@@ -654,7 +734,7 @@ pub(super) async fn project(
     };
     let mut baseline = finish(render(turn, cfg, &rows, &spans(&initial, &closed), &bands)?);
     if rows.iter().any(|r| seq(r) <= 0) {
-        return Ok(baseline);
+        return Ok(Some(baseline));
     }
     if !background {
         let mut cost = baseline.measure(cfg, system, &baseline.messages, defs)?;
@@ -676,13 +756,16 @@ pub(super) async fn project(
         let eligible = plan("plan.tree", &args)?["shouldCompact"] == true;
         baseline.wait = json!({"eligible":eligible,"above":wait["wait"],"inputTokens":cost["inputTokens"],"localInputTokens":cost["localInputTokens"],"candidateTokens":cost["candidateTokens"],"batchThreshold":bands["threshold"],"waitThreshold":wait["threshold"]});
         if wait["wait"] != true && cost["fits"] == true {
-            return Ok(baseline);
+            return Ok(Some(baseline));
         }
     }
     args["generate"] = json!(true);
     let mut tree = plan("plan.tree", &args)?;
     if tree["shouldCompact"] != true {
-        return Ok(baseline);
+        return Ok(Some(baseline));
+    }
+    if !generate {
+        return Ok(None);
     }
     let mut progress = Progress {
         turn,
@@ -743,7 +826,7 @@ pub(super) async fn project(
     let mut output = finish(render(turn, cfg, &rows, &table, &bands)?);
     output.wait = baseline.wait;
     output.check(turn)?;
-    Ok(output)
+    Ok(Some(output))
 }
 
 #[cfg(test)]

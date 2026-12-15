@@ -2,9 +2,9 @@ use super::*;
 use crate::native::fixture;
 use std::fs;
 
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(format!("aliasagent-chat-{}", new_id()));
         fs::create_dir(&root).unwrap();
         fs::write(root.join("config.json"),json!({

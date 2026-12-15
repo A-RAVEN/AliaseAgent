@@ -34,6 +34,8 @@ Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。
 
 用 `group.view` 返回的 `snapshot.attemptId` 或 `lastUsage.attemptId` 对齐记录。查看 `purpose`、`retryOf`、`uploaded` 和 `status` 区分主请求、工具续轮、摘要和重试。`budget` 中的 `localInputTokens`、`candidateTokens`、`inputTokens` 分别为本地估算、候选预测、实际采用预算。`decision` 说明选择原因。完整回报看 `actualInputTokens`，空值看 `reason`。旧数据返回空列表和 `no_records`。原始计数字段在 `counts`，没有正文、令牌或图片。
 
+摘要、选段及局部纠正的 `purpose` 分别为 `l1`、`l2`、`seam` 和 `summary_repair`。可用 `bodySha256` 比较实际出站载荷。新版本另在 `compaction` 内记录私有输入指纹、`outcome` 和分段命中次数 `reuseCount`。命中时更新原尝试上的次数及最后复用时间，不新增网关调用。直接读取已发布摘要也不会计为分段命中。`validated` 表示分段已校验，是否进入成员上下文请核对 `group.view` 的实际快照。
+
 ### 显示同一核心的工作区
 
 ```powershell

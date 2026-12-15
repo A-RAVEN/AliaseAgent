@@ -357,7 +357,7 @@ impl Attempt {
 
 pub(super) struct Output {
     pub reply: Reply,
-    calls: Vec<Value>,
+    pub(super) calls: Vec<Value>,
     pub reason: String,
 }
 

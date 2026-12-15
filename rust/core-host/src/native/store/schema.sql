@@ -1,4 +1,4 @@
--- Schema 27. Shared with the legacy DatabaseService, including the proof
+-- Schema 29. Shared with the legacy DatabaseService, including the proof
 -- invalidation graph and transactional receipt-to-task trigger.
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -333,3 +333,14 @@ CREATE INDEX IF NOT EXISTS idx_gateway_attempts_member
  ON gateway_attempts(session_id, member_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_gateway_attempts_pending
  ON gateway_attempts(status) WHERE status='pending';
+
+-- Private work in progress. Never included directly in a chat projection.
+CREATE TABLE IF NOT EXISTS compaction_parts (
+  fingerprint TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  member_id TEXT,
+  attempt_id TEXT NOT NULL UNIQUE REFERENCES gateway_attempts(attempt_id) ON DELETE CASCADE,
+  payload TEXT NOT NULL,
+  checksum TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_compaction_parts_session ON compaction_parts(session_id, member_id);

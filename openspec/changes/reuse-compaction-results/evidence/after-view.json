@@ -1,0 +1,19 @@
+{
+  "attemptId": "fab29d39-aa39-44ed-9f87-eb5c15f1a4b6",
+  "breakdown": {
+    "actualInputTokens": 4961,
+    "calibrationSource": "prefix_changed",
+    "calibrationTokens": 0,
+    "conversationTokens": 630,
+    "estimatedInputTokens": 2777,
+    "fixedOverheadTokens": 2147,
+    "level1Tokens": 217,
+    "level2Tokens": 334,
+    "rawTokens": 79,
+    "reason": "confirmed",
+    "reservedOutputTokens": 4096,
+    "source": "messages.split.v1",
+    "usedTokens": 2777,
+    "windowTokens": 128000
+  }
+}

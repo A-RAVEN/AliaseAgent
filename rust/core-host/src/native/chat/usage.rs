@@ -103,7 +103,7 @@ impl Record {
         retry: Option<&str>,
     ) -> Result<Self, RpcError> {
         let id = new_id();
-        let main = !matches!(purpose, "seam" | "l1" | "l2");
+        let main = !matches!(purpose, "seam" | "l1" | "l2" | "summary_repair");
         let data = json!({"attemptId":id,"sessionId":turn.sid,"memberId":turn.member(),
           "runId":turn.run_id,"clientSendId":turn.task(),"purpose":purpose,"retryOf":retry,
           "startedAt":now_ms(),"model":cfg.model,"provider":cfg.template["provider"],

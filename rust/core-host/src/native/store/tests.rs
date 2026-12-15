@@ -189,7 +189,7 @@ fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
     seed(&old);
     let db = root.db();
     let backup = root.snapshot();
-    for (conn, version) in [(&db, 28), (&backup, 20)] {
+    for (conn, version) in [(&db, 29), (&backup, 20)] {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),

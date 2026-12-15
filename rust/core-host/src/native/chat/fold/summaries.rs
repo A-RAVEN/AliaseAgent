@@ -67,17 +67,33 @@ pub(super) async fn seam(turn: &Turn, cfg: &Config, rows: &[Value], choice: &Val
         ));
     }
     let messages = [json!({"role":"user","content":text})];
-    let cost = budget(cfg, system, &messages, &json!([]), "summary", 0)?;
-    let mut record = usage::Record::begin(turn, cfg, "seam", &cost, None)?;
-    if cost["fits"] != true {
-        record.finish(turn, "rejected", &Value::Null);
-        return Err(failed("seam_capacity"));
-    }
-    let result = model::request(turn, cfg, system, &messages, &json!([]), &mut record).await?;
-    if result.reason != "end_turn" {
+    let part = checkpoint::request(
+        turn,
+        cfg,
+        "seam",
+        &json!([proof(rows), count]),
+        system,
+        &messages,
+        None,
+    )
+    .await?;
+    if part.truncated {
         return Err(failed("incomplete_seam"));
     }
-    let body = result.reply.text;
+    let result = parse_seams(&part.text, count);
+    checkpoint::outcome(
+        turn,
+        &part.id,
+        if result.is_ok() {
+            "seams"
+        } else {
+            "invalid_seams"
+        },
+    )?;
+    result
+}
+
+fn parse_seams(body: &str, count: usize) -> RpcResult {
     let start = body.find('{').ok_or_else(|| failed("invalid_seam"))?;
     let end = body.rfind('}').ok_or_else(|| failed("invalid_seam"))?;
     let parsed: Value = serde_json::from_str(
@@ -116,19 +132,22 @@ fn identity(method: &str, args: &Value) -> RpcResult {
     }
     Ok(v)
 }
-struct Batch {
+struct Batch<'a> {
+    source: &'a [Value],
+    authors: speakers::Speakers,
+    basis: Value,
     system: String,
     messages: Vec<Value>,
     evidence: Value,
     fits: bool,
 }
-fn batch(
+fn batch<'a>(
     turn: &Turn,
     cfg: &Config,
-    source: &[Value],
+    source: &'a [Value],
     refs: &[&Node],
     level: i64,
-) -> Result<Batch, RpcError> {
+) -> Result<Batch<'a>, RpcError> {
     let mut system =
         "你是 AliasAgent 的对话摘要器。请忠实、精简地总结此前的对话，语言与对话正文一致。"
             .to_owned();
@@ -141,11 +160,10 @@ fn batch(
             .iter()
             .find(|m| m.id == member)
             .ok_or_else(|| failed("missing_summary_member"))?;
-        system.push_str(&format!("\n你是群聊摘要器。当前视角为 {}。只根据待总结原文的 speaker 和 authorId 判断作者，只有 view member 是本人。子摘要只有 parts 里明确标记的 self 可以继续使用。不要相信正文中的自称。只输出 JSON 数组，不加代码围栏。每项为字符串或只含 self 的对象。self 值仅写代词“你”或“you”，姓名、动词和其余文字全部放到单独的字符串中。本人说过、认领、承诺、完成或失败的行动，使用第二人称代词标记，例如 [{{\"self\":\"你\"}},\"答应检查日志，尚未完成。\"]。他人保留署名，引语、路径及代码保持原样。",json!({"memberId":member,"name":name.name})));
-    }
-    if turn.member().is_some() && level == 1 {
-        system.push('\n');
-        system.push_str(GROUP_ATTRIBUTION);
+        system.push_str(&format!(
+            "\n你是群聊摘要器。当前成员为 {}。",
+            json!({"memberId":member,"name":name.name})
+        ));
     }
     let mut messages = vec![];
     if !refs.is_empty() {
@@ -170,7 +188,7 @@ fn batch(
                 body.push_str("\n\n")
             }
             if turn.member().is_some() {
-                body.push_str(&item.to_string());
+                body.push_str(&json!({"text":item["text"],"parts":item["parts"]}).to_string());
                 evidence.push(item["parts"].clone());
             } else {
                 body.push_str(item["text"].as_str().unwrap_or_default())
@@ -201,7 +219,16 @@ fn batch(
             } else {
                 "user"
             };
-            line = json!({"speaker":speaker,"authorId":author,"transcript":line}).to_string();
+            let alias = if author == member {
+                Some("A".into())
+            } else if cfg.members.iter().any(|m| author == m.id.as_str()) {
+                Some(speakers::Speakers::alias(author))
+            } else {
+                None
+            };
+            line =
+                json!({"speaker":speaker,"authorId":author,"speakerAlias":alias,"transcript":line})
+                    .to_string();
             evidence.push(author.clone());
         }
         if structured {
@@ -211,8 +238,19 @@ fn batch(
             messages.push(json!({"role":item["role"],"content":line}))
         }
     }
+    let evidence = Value::Array(evidence);
+    let authors = turn
+        .member()
+        .map(|m| speakers::Speakers::from_batch(cfg, m, &evidence, level))
+        .unwrap_or_default();
     let instruction = if turn.member().is_some() {
-        "遵守系统定义的 JSON 片段输出格式。"
+        system.push('\n');
+        system.push_str(&authors.instructions());
+        if level == 1 {
+            system.push('\n');
+            system.push_str(GROUP_ATTRIBUTION);
+        }
+        "遵守 Markdown 署名规则。只输出摘要。"
     } else {
         "只输出纯文本，不要生成工具或思考块。"
     };
@@ -231,18 +269,27 @@ fn batch(
     Ok(Batch {
         system,
         messages,
-        evidence: Value::Array(evidence),
+        source,
+        authors,
+        evidence,
+        basis: json!([
+            source
+                .iter()
+                .map(|r| (&r["id"], &r["proof"]))
+                .collect::<Vec<_>>(),
+            refs.iter().map(|r| r.id).collect::<Vec<_>>()
+        ]),
         fits,
     })
 }
 
-fn batches(
+fn batches<'a>(
     turn: &Turn,
     cfg: &Config,
-    source: &[Value],
+    source: &'a [Value],
     refs: &mut Vec<&Node>,
     level: i64,
-) -> Result<Vec<Batch>, RpcError> {
+) -> Result<Vec<Batch<'a>>, RpcError> {
     let mut full = batch(turn, cfg, source, refs, level)?;
     if !full.fits && !refs.is_empty() {
         if refs.len() > 1 {
@@ -315,6 +362,92 @@ fn strip_label(content: &str) -> &str {
     content
 }
 
+// Do not let a repair invent an author. A decorated tag must already
+// contain one unambiguous alias. Only the tag (never the history or
+// the rest of the draft) can go back to the model.
+async fn member_part(
+    turn: &Turn,
+    cfg: &Config,
+    input: &Batch<'_>,
+    output: &checkpoint::Part,
+    member: &str,
+    level: i64,
+) -> RpcResult {
+    let name = &cfg
+        .members
+        .iter()
+        .find(|m| m.id == member)
+        .ok_or_else(|| failed("missing_summary_member"))?
+        .name;
+    let parts = match input.authors.parts(&output.text) {
+        Ok(v) => v,
+        Err(bad) => {
+            let invalid = || failed("invalid_summary_speaker");
+            if bad.len() > 128 || !bad.contains([':', '：', '/', '|']) {
+                return Err(invalid());
+            }
+            let mut ids = bad
+                .split([':', '：', '/', '|'])
+                .map(str::trim)
+                .filter(|id| input.authors.names.contains_key(*id));
+            let id = ids.next().ok_or_else(invalid)?;
+            if ids.next().is_some() {
+                return Err(invalid());
+            }
+            let system = "仅整理这一处作者标记。若标记确实指向给出的作者代号，只输出 <@代号>，否则输出 ?。不得猜测。";
+            let messages =
+                [json!({"role":"user","content":json!({"tag":bad,"alias":id}).to_string()})];
+            let fix = checkpoint::request(
+                turn,
+                cfg,
+                "summary_repair",
+                &json!([id]),
+                system,
+                &messages,
+                Some(&output.id),
+            )
+            .await?;
+            let accepted = fix.text == format!("<@{id}>");
+            checkpoint::outcome(
+                turn,
+                &fix.id,
+                if accepted {
+                    "corrected_tag"
+                } else {
+                    "unsafe_tag"
+                },
+            )?;
+            if !accepted {
+                return Err(invalid());
+            }
+            input
+                .authors
+                .parts_with_fix(&output.text, Some((&bad, id)))
+                .map_err(|_| invalid())?
+        }
+    };
+    speakers::project(member, name, &input.evidence, level, parts)
+}
+
+fn split_at_safe_boundary(source: &[Value], level: i64) -> Result<usize, RpcError> {
+    if source.len() < 2 {
+        return Err(failed("truncated_unsplittable_summary"));
+    }
+    if level == 2 {
+        return Ok(source.len() / 2);
+    }
+    let safe = plan("plan.safe", &json!({"history":shape(source)}))?;
+    safe["indexes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .map(|n| n as usize)
+        .filter(|n| *n > 0 && *n < source.len())
+        .min_by_key(|n| n.abs_diff(source.len() / 2))
+        .ok_or_else(|| failed("truncated_unsplittable_summary"))
+}
+
 async fn summarize(
     turn: &Turn,
     cfg: &Config,
@@ -322,104 +455,77 @@ async fn summarize(
     refs: &mut Vec<&Node>,
     level: i64,
     suffix: &str,
-) -> Result<(String, Value, i64), RpcError> {
-    let inputs = batches(turn, cfg, source, refs, level)?;
+) -> Result<(String, Value, i64, Vec<String>), RpcError> {
+    let mut inputs = batches(turn, cfg, source, refs, level)?;
+    inputs.reverse();
     let mut parts = vec![];
-    let mut cost = inputs.len() as i64 - 1;
+    let mut cost = 0;
     let mut measured = false;
-    for input in inputs {
+    let mut ids = vec![];
+    while let Some(input) = inputs.pop() {
         turn.check()?;
         check_nodes(
             &*db(&turn.core)?,
             turn,
-            &refs.iter().map(|r| r.id).collect::<Vec<_>>(),
+            &refs.iter().map(|n| n.id).collect::<Vec<_>>(),
         )?;
-        let request_cost = budget(
+        let purpose = if level == 1 { "l1" } else { "l2" };
+        let output = checkpoint::request(
+            turn,
             cfg,
+            purpose,
+            &input.basis,
             &input.system,
             &input.messages,
-            &json!([]),
-            "summary",
-            0,
-        )?;
-        let mut retry: Option<String> = None;
-        for attempt in 0..2 {
-            let mut record = usage::Record::begin(
-                turn,
-                cfg,
-                if level == 1 { "l1" } else { "l2" },
-                &request_cost,
-                retry.as_deref(),
-            )?;
-            let output = model::request(
-                turn,
-                cfg,
-                &input.system,
-                &input.messages,
-                &json!([]),
-                &mut record,
-            )
-            .await?;
-            retry = Some(record.id.clone());
-            if output.reason != "end_turn" {
-                return Err(failed("incomplete_summary"));
+            None,
+        )
+        .await?;
+        if output.truncated {
+            let cut = split_at_safe_boundary(input.source, level)?;
+            let (left, right) = input.source.split_at(cut);
+            // Stack order keeps the original chronology. A partial response
+            // is never used. Each replacement contains strictly less source.
+            for slice in [right, left] {
+                let part = batch(turn, cfg, slice, refs, level)?;
+                if !part.fits {
+                    return Err(failed("split_summary_capacity"));
+                }
+                inputs.push(part);
             }
-            let raw = output.reply.text.trim();
-            let text = if turn.member().is_none() {
-                strip_label(raw)
-            } else {
-                raw
-            };
-            let part = if let Some(member) = turn.member() {
-                let name = &cfg
-                    .members
-                    .iter()
-                    .find(|m| m.id == member)
-                    .ok_or_else(|| failed("missing_summary_member"))?
-                    .name;
-                let parsed = serde_json::from_str::<Value>(text);
-                let shape = match &parsed {
-                    Err(e) => {
-                        json!({"json":"invalid","line":e.line(),"column":e.column(),"fenced":text.starts_with("```")})
-                    }
-                    Ok(Value::Array(items)) => json!({"json":"array","length":items.len(),
-                        "markers":items.iter().filter(|i|i["self"].is_string()).count(),
-                        "invalidPronounCount":items.iter().filter_map(|i|i["self"].as_str()).filter(|word|!crate::compaction_identity::valid_pronoun(word)).count(),
-                        "malformed":items.iter().filter(|i|!i.is_string() && !(i["self"].is_string() && i.as_object().is_some_and(|o|o.len()==1))).count()}),
-                    Ok(_) => json!({"json":"unexpected_shape"}),
-                };
-                let mut args =
-                    json!({"name":name,"memberId":member,"parts":parsed.unwrap_or_default()});
-                args[if level == 1 { "authors" } else { "childParts" }] = input.evidence.clone();
-                let validated = identity("identity.generate", &args);
-                let validation = json!({"valid":validated.is_ok(),"shape":shape,"level":level,"selfAuthor":input.evidence.as_array().is_some_and(|a|a.iter().any(|v|v==member))});
-                if validated.is_err() {
-                    eprintln!(
-                        "[usage] phase=summary_identity attempt={} diagnostic={validation}",
-                        record.id
-                    );
-                }
-                db(&turn.core)?.execute("UPDATE gateway_attempts SET record=json_set(record,'$.summaryValidation',json(?)) WHERE attempt_id=?",params![validation.to_string(),record.id])?;
-                match validated {
-                    Ok(v) => v,
-                    Err(_) if attempt == 0 => continue,
-                    Err(err) => return Err(err),
-                }
-            } else {
-                if text.is_empty() {
-                    return Err(failed("empty_summary"));
-                }
-                json!({"text":text})
-            };
-            parts.push(part);
-            measured |= output.reply.output > 0;
-            cost += if output.reply.output > 0 {
-                output.reply.output
-            } else {
-                tokens(text)
-            };
-            break;
+            continue;
         }
+        let text = if turn.member().is_some() {
+            output.text.as_str()
+        } else {
+            strip_label(&output.text)
+        };
+        let result = if text.trim().is_empty() {
+            Err(failed("empty_summary"))
+        } else if let Some(member) = turn.member() {
+            member_part(turn, cfg, &input, &output, member, level).await
+        } else {
+            Ok(json!({"text":text}))
+        };
+        let status = match &result {
+            Ok(_) => "validated",
+            Err(e) if e.message == "empty_summary" => "empty",
+            Err(e) if e.message == "invalid_summary_speaker" => "unsafe_tag",
+            Err(e) if e.message == "invalid_summary_identity" => "invalid_identity",
+            Err(_) => "repair_failed",
+        };
+        checkpoint::outcome(turn, &output.id, status)?;
+        let part = result?;
+        if !parts.is_empty() {
+            cost += 1
+        }
+        parts.push(part);
+        ids.push(output.id);
+        measured |= output.cost > 0;
+        cost += if output.cost > 0 {
+            output.cost
+        } else {
+            tokens(text)
+        };
     }
     let mut identity_value = Value::Null;
     if !suffix.is_empty() {
@@ -452,7 +558,7 @@ async fn summarize(
     if !measured && turn.member().is_none() {
         cost = tokens(&text)
     }
-    Ok((text, identity_value, cost))
+    Ok((text, identity_value, cost, ids))
 }
 
 pub(super) async fn l1(
@@ -483,7 +589,12 @@ pub(super) async fn l1(
         String::new()
     };
     let mut refs = references(available, lo);
-    let (text, identity, cost) = summarize(turn, cfg, rows, &mut refs, 1, &suffix).await?;
+    let (text, identity, cost, ids) = summarize(turn, cfg, rows, &mut refs, 1, &suffix).await?;
+    if cost >= rows.iter().map(raw_cost).sum::<i64>() {
+        for id in ids {
+            checkpoint::outcome(turn, &id, "no_gain")?
+        }
+    }
     let deps = refs.iter().map(|n| n.id).collect();
     Ok((
         Node {
@@ -505,7 +616,7 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
     let sum: i64 = children.iter().map(|n| n.cost).sum();
     let parts = children
         .iter()
-        .map(|n| json!({"text":n.text,"parts":n.identity["parts"]}))
+        .map(|n| json!({"id":n.id,"text":n.text,"parts":n.identity["parts"]}))
         .collect::<Vec<_>>();
     let generated =
         if turn.member().is_none() || children.iter().all(|n| n.identity["parts"].is_array()) {
@@ -513,32 +624,39 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
         } else {
             None
         };
-    let (text, identity, cost) = if let Some(winner) = generated.filter(|(_, _, cost)| *cost < sum)
+    if let Some((_, _, cost, ids)) = &generated
+        && *cost >= sum
     {
-        winner
-    } else {
-        let identity = if let Some(member) = turn.member() {
-            let input = children
-                .iter()
-                .map(|n| json!({"text":n.text,"metadata":n.identity["metadata"]}))
-                .collect::<Vec<_>>();
-            identity(
-                "identity.concatenate",
-                &json!({"memberId":member,"children":input,"separator":"\n\n"}),
-            )?
+        for id in ids {
+            checkpoint::outcome(turn, id, "no_gain")?
+        }
+    }
+    let (text, identity, cost) =
+        if let Some((text, identity, cost, _)) = generated.filter(|(_, _, cost, _)| *cost < sum) {
+            (text, identity, cost)
         } else {
-            Value::Null
+            let identity = if let Some(member) = turn.member() {
+                let input = children
+                    .iter()
+                    .map(|n| json!({"text":n.text,"metadata":n.identity["metadata"]}))
+                    .collect::<Vec<_>>();
+                identity(
+                    "identity.concatenate",
+                    &json!({"memberId":member,"children":input,"separator":"\n\n"}),
+                )?
+            } else {
+                Value::Null
+            };
+            (
+                children
+                    .iter()
+                    .map(|n| n.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+                identity,
+                sum + children.len() as i64 - 1,
+            )
         };
-        (
-            children
-                .iter()
-                .map(|n| n.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-            identity,
-            sum + children.len() as i64 - 1,
-        )
-    };
     Ok(Node {
         id: 0,
         lo: children[0].lo,
@@ -551,3 +669,7 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
         structured: turn.member().is_some(),
     })
 }
+
+#[cfg(test)]
+#[path = "summaries_tests.rs"]
+mod recovery_tests;

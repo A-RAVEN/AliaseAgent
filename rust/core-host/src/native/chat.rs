@@ -26,8 +26,8 @@ mod tests;
 mod usage;
 mod work;
 pub(super) use ledger::activity_page;
-pub(super) use usage::last_usage;
 pub(crate) use model::projection::links::rewrite as rewrite_links;
+pub(super) use usage::last_usage;
 pub(crate) fn link_path(raw: &str, workspace: &std::path::Path) -> Option<PathBuf> {
     model::projection::links::image_path(workspace, raw)
 }
@@ -86,6 +86,8 @@ struct Slot {
     writes: Arc<RwLock<()>>,
     active: Mutex<HashMap<String, watch::Sender<bool>>>,
     idle_folds: Mutex<HashMap<String, watch::Sender<bool>>>,
+    generating: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    started_folds: Mutex<HashMap<String, watch::Sender<bool>>>,
     folding: Mutex<HashMap<String, String>>,
     latest: Mutex<HashMap<String, Value>>,
     previous: Mutex<HashMap<String, usage::forecast::Previous>>,
@@ -185,7 +187,7 @@ pub async fn drain(core: &Core, id: &str) -> Result<OwnedRwLockWriteGuard<()>, R
     if is_group(&*db(core)?, id)? {
         group::cancel(core, id, None).await?;
     }
-    for list in [&state.active, &state.idle_folds] {
+    for list in [&state.active, &state.idle_folds, &state.started_folds] {
         for sender in list.lock().unwrap().values() {
             let _ = sender.send(true);
         }
@@ -312,7 +314,8 @@ impl Turn {
         }
     }
     /// Background work uses a separate cancellation channel. A foreground
-    /// turn stops both the two-second idle timer and any model call in flight.
+    /// turn may replace a timer, but must not discard a paid in-flight result.
+    /// Drain can still cancel both pending and started jobs.
     fn fold_when_idle(&self, cfg: &model::Config) {
         if cfg.child || cfg.external() || self.cancelled() {
             return;
@@ -336,9 +339,26 @@ impl Turn {
                 _=turn.stop.changed()=>false,
                 _=tokio::time::sleep(std::time::Duration::from_secs(2))=>true
             };
+            {
+                let mut pending = turn.state.idle_folds.lock().unwrap();
+                if !pending
+                    .get(&key)
+                    .is_some_and(|sender| sender.same_channel(&tx))
+                {
+                    return;
+                }
+                pending.remove(&key);
+                if !elapsed || turn.cancelled() {
+                    return;
+                }
+                turn.state
+                    .started_folds
+                    .lock()
+                    .unwrap()
+                    .insert(turn.run_id.clone(), tx);
+            }
             let (system, defs) = cfg.surface(&turn);
-            if elapsed
-                && let Err(err) = fold::project(&turn, &cfg, &system, &defs, true).await
+            if let Err(err) = fold::project(&turn, &cfg, &system, &defs, true).await
                 && !turn.cancelled()
             {
                 eprintln!(
@@ -346,13 +366,11 @@ impl Turn {
                     turn.sid, err
                 );
             }
-            let mut pending = turn.state.idle_folds.lock().unwrap();
-            if pending
-                .get(&key)
-                .is_some_and(|sender| sender.same_channel(&tx))
-            {
-                pending.remove(&key);
-            }
+            turn.state
+                .started_folds
+                .lock()
+                .unwrap()
+                .remove(&turn.run_id);
         });
     }
     fn validate(&self, conn: &Connection) -> Result<(), RpcError> {

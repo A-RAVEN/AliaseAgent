@@ -1,0 +1,18 @@
+[
+  {
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent.exe",
+    "Hash": "B44F447E35B2303AC506AD58121124909EE29F4A98A772738C0D82196729A5F8"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+    "Hash": "1FA7DD70351538F9C7C675B8D48538A8D0D178B6B7EF81AF3682489316C42FD2"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\sidecar\\build\\windows\\Release\\sidecar.dll",
+    "Hash": "4D38BB312A87B14962C85B8C692ECC9CA46D7EFF234ED437DFFE0388714544C8"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\web\\dist\\index.html",
+    "Hash": "E9B15D54056F66D42CF859D16FA2BC9B019E75DB87659223CF87133694131EF6"
+  }
+]
