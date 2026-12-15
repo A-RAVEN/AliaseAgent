@@ -6,7 +6,7 @@ Keep each API request within the model's context window by replacing older conve
 summaries, while never deleting anything from disk and never splitting a tool round.
 ## Requirements
 ### Requirement: Context budget trigger
-The system SHALL keep the API request's total context within a configurable budget. At instance creation the system SHALL resolve the effective window C from the model catalog or template according to `agent-config`, and use that instance window for budgeting. The system SHALL measure the RAW conversation size for batch selection using a deterministic local estimator (sum of per-message proxy tokens), which requires **no compression-ratio assumption** — and SHALL fold content one level up **as soon as the accumulated token total exceeds the batch threshold `T`**, WITHOUT waiting for that projection to reach `maxContextTokens`: crossing `T` is sufficient, so content is folded even while the request would still fit inside the budget (the budget remains the stop/omit bound, it is NOT the switch that decides when folding starts). **Folding and waiting are two different decisions:** crossing `T` SHALL still fold the batch (WHEN folding runs is unchanged — see "Background folding lifecycle"), but whether a user turn WAITS before its request goes out SHALL be decided by the send-time wait gate alone (see "Send-time wait gate") — a share of the window, never `T`. The wait applies to the SEND-TIME fold (the fold that turn itself needs before its request can go out); it SHALL NOT be read as waiting for the background fold, which the user's send preempts by design. Two token quantities SHALL be kept apart when reading this requirement: the RAW conversation size (sum of per-message proxy tokens) is what `T` is compared against, while the send-time wait gate and the budget bound compare the complete outbound input estimate defined in 'Send-time wait gate'; the hard dispatch bound additionally includes the request's output reserve. The system SHALL **NOT** estimate a summary's token size via any assumed compression ratio; instead it SHALL measure each summary's real token count at runtime from the actual `/v1/messages` usage block (`input_tokens`/`output_tokens`, Anthropic-format; DeepSeek field naming live-verified 2026-08-26) of the summarization call. Compression SHALL be a uniform batched rule: starting from the OLDEST, accumulate estimated raw tokens for L1. For L1→L2, accumulate measured L1 tokens within each contiguous eligible run in the current session or member's visible history. Fold a batch when its own total exceeds `T`. **`T` SHALL be derived from the model's context window — never a fixed constant: `T = maxContextTokens × P / 100`, where `P` is a per-agent-type configured percentage (`compaction_threshold_percent`, default `25`, i.e. the window × 25%).** **No threshold in this mechanism SHALL be a count**: every trigger, group boundary, and stop condition SHALL be expressed as a token amount (`T` or a value derived from it) — no "at least N summaries", no "N consecutive segments". A compression is **valid only if** the produced summary's measured token count is LESS than the batch it replaced; the NEWEST content SHALL be kept verbatim (原文); the system SHALL fold only while the accumulated total exceeds `T` (the threshold is what triggers a fold, NOT the budget), and SHALL keep the complete request within `I + R ≤ C` by leaving eligible level-2 summaries, oldest first, out of the projection (data never deleted) when folding and roll-up are not enough. The system SHALL NOT impose a design-side absolute cap on a summary's output length (no fixed `max_tokens` constant in the compaction design): the summarization request's output length SHALL be governed by the model/provider profile, and the "smaller than what it replaced" check SHALL be the only size guarantee.
+The system SHALL keep the API request's total context within a configurable budget. At instance creation the system SHALL resolve the effective window C from the model catalog or template according to `agent-config`, and use that instance window for budgeting. The system SHALL measure the RAW conversation size for batch selection using a deterministic local estimator (sum of per-message proxy tokens), which requires **no compression-ratio assumption** — and SHALL fold content one level up **as soon as the accumulated token total exceeds the batch threshold `T`**, WITHOUT waiting for that projection to reach `maxContextTokens`: crossing `T` is sufficient, so content is folded even while the request would still fit inside the budget (the budget remains the stop/omit bound, it is NOT the switch that decides when folding starts). **Folding and waiting are two different decisions:** crossing `T` SHALL still fold the batch (WHEN folding runs is unchanged — see "Background folding lifecycle"), but whether a user turn WAITS before its request goes out SHALL be decided by the send-time wait gate alone (see "Send-time wait gate") — a share of the window, never `T`. The wait applies to the SEND-TIME fold (the fold that turn itself needs before its request can go out); it SHALL NOT delay a send below the wait and capacity gates merely because a background fold is running. A turn requiring the same work SHALL join that generation and recheck the published result. Two token quantities SHALL be kept apart when reading this requirement: the RAW conversation size (sum of per-message proxy tokens) is what `T` is compared against, while the send-time wait gate and the budget bound compare the complete outbound input estimate defined in 'Send-time wait gate'; the hard dispatch bound additionally includes the request's output reserve. The system SHALL **NOT** estimate a summary's token size via any assumed compression ratio; instead it SHALL measure each summary's real token count at runtime from the actual `/v1/messages` usage block (`input_tokens`/`output_tokens`, Anthropic-format; DeepSeek field naming live-verified 2026-08-26) of the summarization call. Compression SHALL be a uniform batched rule: starting from the OLDEST, accumulate estimated raw tokens for L1. For L1→L2, accumulate measured L1 tokens within each contiguous eligible run in the current session or member's visible history. Fold a batch when its own total exceeds `T`. **`T` SHALL be derived from the model's context window — never a fixed constant: `T = maxContextTokens × P / 100`, where `P` is a per-agent-type configured percentage (`compaction_threshold_percent`, default `25`, i.e. the window × 25%).** **No threshold in this mechanism SHALL be a count**: every trigger, group boundary, and stop condition SHALL be expressed as a token amount (`T` or a value derived from it) — no "at least N summaries", no "N consecutive segments". A compression is **valid only if** the produced summary's measured token count is LESS than the batch it replaced; the NEWEST content SHALL be kept verbatim (原文); the system SHALL fold only while the accumulated total exceeds `T` (the threshold is what triggers a fold, NOT the budget), and SHALL keep the complete request within `I + R ≤ C` by leaving eligible level-2 summaries, oldest first, out of the projection (data never deleted) when folding and roll-up are not enough. The system SHALL NOT impose a design-side absolute cap on a summary's output length (no fixed `max_tokens` constant in the compaction design): the summarization request's output length SHALL be governed by the model/provider profile, and the "smaller than what it replaced" check SHALL be the only size guarantee.
 
 #### Scenario: Below the threshold sends as-is
 - **WHEN** the accumulated token total is at or below the batch threshold `T`
@@ -131,15 +131,16 @@ The system SHALL keep the full original conversation in SQLite, and SHALL persis
 - **THEN** the harness can re-expand the original segment from disk on demand
 
 ### Requirement: Background folding lifecycle
-The system SHALL fold segments in the background, idle-gated and preemptible: folding SHALL run only when the model slot is free and the user is idle, SHALL be preempted (with request-id targeted cancel) and checkpointed when the user sends a new message, and SHALL persist the summary node to the summary_nodes table in a transaction.
+
+The system SHALL start background folding when idle. A new send may supersede a pending idle timer. Once generation starts, the system SHALL preserve completed parts and share the work with turns that need it. Explicit cancellation and session deletion SHALL remain able to stop the relevant work. The system SHALL persist a complete summary node in a transaction.
 
 #### Scenario: Fold runs when idle
 - **WHEN** a user turn completes, a segment is ready to fold, and the app is idle
 - **THEN** a background fold is triggered on the summary profile
 
-#### Scenario: User send preempts fold
-- **WHEN** the user sends a new message while a fold is in flight
-- **THEN** the fold is cancelled (request-id targeted) and checkpointed, and never delays the user's request
+#### Scenario: User send overlaps a fold
+- **WHEN** a user sends while a fold is in flight
+- **THEN** the active request continues and a send that fits below both gates proceeds without waiting. A send requiring folding rechecks the published history after joining the active work.
 
 #### Scenario: Fold persists transactionally
 - **WHEN** a fold completes
@@ -673,4 +674,64 @@ L1/L2 候选 SHALL 在正常完成、正文有效、作用域与覆盖仍有效�
 
 - **WHEN** 供应商拒绝实际发送的完整请求
 - **THEN** 恢复不能重发相同或不更小的请求，不得拆散工具轮或损坏已有合法候选
+
+### Requirement: 发送预算仅复用可证明的连续输入
+
+系统 SHALL 先按现有算法计算完整候选的本地估算 B。只有同一会话、成员、提供方、模型、协议、可见范围及估算版本下，系统与工具相同且上一次主输入是本次输入的完整前缀时，才允许复用最近一次可信回报 A₀。候选 I′ = A₀ + (B − B₀)。启用前只记录预测，启用后首版采用 I = max(B, I′)。无有效证据时 I = B。辅助请求独立核算。
+
+#### Scenario: 连续追加与保守采用
+- **WHEN** 上次 B₀ = 1800，A₀ = 2200，本次追加后 B = 2100
+- **THEN** I′ 为 2500，对照期用 2100，启用后用 2500。若上次实际仅 1600，启用后仍用 2100。不得以本次响应修改本次事前记录
+
+#### Scenario: 失去连续性
+- **WHEN** 摘要替换了原文、工具集改变、发生换模或权限变动、最近调用失败或缺少可信用量、重启丢失比对依据
+- **THEN** 重新估算完整输入并标明回退原因，不跳过缺口沿用旧值。下一次以新的已确认请求重新建立依据
+
+### Requirement: 校准不改变分层压缩规则
+
+校准 SHALL 只影响完整候选的等待判断及容量预检，保留按原文逐条估算和 L1 生成成本分别累计的严格超阈值规则。系统 MUST 在投影改变及工具续轮时重新核对最终可见内容与输出预留，不能按比例分摊 A 来改写历史、摘要或分段。
+
+#### Scenario: 触发、等待与容量分别受控
+- **WHEN** 窗口从 500000 换为 1000000，按默认百分比，原文或连续 L1 分别等于 T 和超过 T 一个 token
+- **THEN** T 从 125000 变为 250000，W 从 375000 变为 750000。等于 T 不触发，超过就进入既有折叠流程，单份 L1 也可触发。无条数条件或等待窗口用满的要求
+
+#### Scenario: 校准改变发送判断
+- **WHEN** B ≤ W 而采用值 I > W 且有可折叠批次，或 I + R 超过 C
+- **THEN** 前者按现行规则等待本次折叠并重新核算。后者先合法恢复，仍超限则记录差额并拒发。I = W 时容量允许即可直接发送，I + R = C 时符合硬边界。不得重复执行工具或丢失受保护内容
+
+#### Scenario: 回退与外部执行
+- **WHEN** 某条规则被撤回，或执行器为 Codex、Antigravity
+- **THEN** 普通网关恢复本地估算并保留原有证据。外部原生会话始终沿用自身上下文机制，不进入本地分层压缩和校准
+
+### Requirement: 压缩生成按可见分段复用
+
+系统 SHALL 在同一数据根、会话、成员、用途、模型与协议下复用相同可见原料、提示、身份及依赖的已完成分段与选段决定。分段不得单独代替已发布摘要。发布须原子复核历史及依赖，重启、无关追加和未完成的其他分段不得令成功工作失效。
+
+#### Scenario: 失败后从断点恢复
+- **WHEN** 一批分为甲乙丙，甲乙已验证，丙网络失败，随后重启
+- **THEN** 甲乙不再出站，只有丙重新发起，整批通过前仍可读取原文
+
+#### Scenario: 前后台需要同一输入
+- **WHEN** 后台已发送，前台新消息到达
+- **THEN** 前台可依原预算直发，需等待时共享完成结果，同一份工作最多一个在途生成。显式取消和删除仍有效
+
+#### Scenario: 变更与不变的输入
+- **WHEN** 追加新消息、改写旧消息、修改模板或切换成员
+- **THEN** 追加不使旧段失效。内容或依赖改变时仅重算受影响部分。不同成员永不共享。已发布有效摘要不因模板更换批量重写
+
+#### Scenario: 无收益与截断
+- **WHEN** 生成结果不短于输入或被截断
+- **THEN** 无收益沿用取小规则并避免相同输入再发。截断只能在安全边界拆小后生成，不丢原文，不使用不完整输出
+
+### Requirement: 群摘要使用可校验的 Markdown 成员标识
+
+普通群成员摘要 SHALL 使用核心分配的作者标识，由程序验证与渲染，保留原有可信身份元数据和旧节点读取。格式失败不得原样重发整个输入。
+
+#### Scenario: 同一标识出现在行动和引语
+- **WHEN** 摘要以确认的本人标识开头，代码块、引语或路径另有同样字符
+- **THEN** 仅行动行首生成本人标记，显示名来自成员记录，字面部分保持原样。无本人证据不得生成本人标记
+
+#### Scenario: 个别标识异常
+- **WHEN** 只有某个片段存在错误
+- **THEN** 可确定的语法错误在本地修复。需要模型时仅提供问题片段及允许的作者证据，仍不可确认时保留原料，并记录原因和对应尝试
 

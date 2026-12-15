@@ -168,8 +168,8 @@
 
 关联实验 [无群主并行工作与发言复核](openspec/changes/experiment-free-group-turns/proposal.md) 已完成首轮[对照实验](openspec/changes/experiment-free-group-turns/verification.md)，[第二轮](openspec/changes/experiment-free-group-turns/round2/report.md)确认长任务并发，发现重复写和漏答。[第三轮](openspec/changes/experiment-free-group-turns/round3/report.md)验证串行前台和后台许可，主动分工未通过。[第四轮](openspec/changes/experiment-free-group-turns/round4/report.md)验证群主发布与提议审批，主动提议仍待改进，保留默认策略。[第五轮复杂任务](openspec/changes/experiment-free-group-turns/round5/plan.md)已设计并校准题目，真实模型对照待执行。[动态改线实验](openspec/changes/experiment-free-group-turns/round5/dynamic-report.md)十二格已发送，十一格取得终态，三种模式均未通过改线回归。
 
-- [x] [普通网关上下文计量与压缩预算校准](openspec/changes/calibrate-gateway-context-usage/implementation.md)已逐次对账并核对父子群长任务和双端用量。限已验证路由的无图工具续轮，保持原有百分比阈值。
-- [x] [压缩结果复用与身份协议](openspec/changes/reuse-compaction-results/implementation.md)已完成逐段恢复、前后台共享和重开验证。
+- [x] [普通网关上下文计量与压缩预算校准](openspec/changes/archive/2026-12-16-calibrate-gateway-context-usage/implementation.md)已逐次对账并核对父子群长任务和双端用量。限已验证路由的无图工具续轮，保持原有百分比阈值。
+- [x] [压缩结果复用与身份协议](openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)已完成逐段恢复、前后台共享和重开验证。
 - [ ] [可定制的压缩模板](openspec/changes/configure-compaction-templates/tasks.md)支持按成员选用普通模板、分层整理偏好与独立摘要预算。
 - [ ] [摘要原文追溯与选择性保留](openspec/changes/add-context-source-recall/tasks.md)按成员权限核对原文、撤销、回查和投影成本。
 - [ ] [长期群聊记忆质量实验](openspec/changes/evaluate-long-term-group-memory/tasks.md)对照摘要模型、分层风格、原文保留与按需查证，给出适用范围。

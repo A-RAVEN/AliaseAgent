@@ -1,6 +1,6 @@
 ## Why
 
-上次[真实验证](../calibrate-gateway-context-usage/evidence/validation.json)的 16 次摘要请求只有 9 份不同的出站载荷。7 次原样重试消耗 33138 个输入 token，3 次重试仍失败。分段结果只在内存中，最后一段失败还会连累前面的成功工作。
+上次[真实验证](../2026-12-16-calibrate-gateway-context-usage/evidence/validation.json)的 16 次摘要请求只有 9 份不同的出站载荷。7 次原样重试消耗 33138 个输入 token，3 次重试仍失败。分段结果只在内存中，最后一段失败还会连累前面的成功工作。
 
 ## What Changes
 

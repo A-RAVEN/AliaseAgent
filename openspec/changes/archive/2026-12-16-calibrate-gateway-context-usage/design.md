@@ -1,6 +1,6 @@
 ## Context
 
-[旧校准记录](../archive/2026-10-18-add-context-occupancy-ring/tasks.md#L209)的两次读数分别为 1769 对 2083、2077 对 35。后者可能涉及缓存或关联错误，既有记录无法区分。两组都不用于拟合。现有 `sidecar/src/model_gateway.cpp::record_usage` 合并用量，Rust `GatewayEvent::Done` 带完整 usage，`model::Response::ingest` 只取输入和输出标量。助手消息和整轮 Meter 不能唯一标识一次模型调用。普通网关成员在一次用户发送内可能经历派工、工具续轮、纠错和摘要，后台折叠还可能独立运行。
+[旧校准记录](../2026-10-18-add-context-occupancy-ring/tasks.md#L209)的两次读数分别为 1769 对 2083、2077 对 35。后者可能涉及缓存或关联错误，既有记录无法区分。两组都不用于拟合。现有 `sidecar/src/model_gateway.cpp::record_usage` 合并用量，Rust `GatewayEvent::Done` 带完整 usage，`model::Response::ingest` 只取输入和输出标量。助手消息和整轮 Meter 不能唯一标识一次模型调用。普通网关成员在一次用户发送内可能经历派工、工具续轮、纠错和摘要，后台折叠还可能独立运行。
 
 `fold::raw_cost` 估计原始消息以决定批次。`Projection::measure` 计算候选输入，`model::capture` 在调用前生成快照。现有三段中的原文含图片，旁边的 conversationTokens 却只取 messageTokens。结构化摘要生成时可能含人称元数据，实际发送时只投影可见正文。两者按同一个成本展示会挤掉原文份额。
 
@@ -42,7 +42,7 @@
 
 ### 4. 保留压缩规则并逐项自检
 
-对照 [TODO 中的五问](../../../TODO.md#L48)。
+对照 [TODO 中的五问](../../../../TODO.md#L48)。
 
 1. 原文从最旧开始累计本地逐条估计，L1 按连续可合并区间累计生成成本。各自严格超过 T 即产生上卷需求，等于 T 不触发。发送等待与后台折叠各按既有生命周期执行。
 2. Rust `Plan::threshold` 通过 `threshold` 求 T = floor(C × P / 100)，P 默认 25。发送等待 `plan.wait` 同函数求 W，默认 75%。I > W 才需判断是否等待可折叠批次，I + R ≤ C 才允许出站。R 沿用实际输出上限、生效默认值或既定估算。校准修正 I，不把整次回报分摊到原文或摘要批次。

@@ -2,7 +2,7 @@
 
 ## 1.1 计量基线
 
-- 基线 4a9969a。2026-12-15 盘点未发现 AliasAgent、独立测试核心、模拟器、ADB、验收浏览器或 3425 网关，已有 Edge 保留。此前父子群的隔离根 %TEMP%/aliasagent-children/aliasagent-test-work、场景与 CLI 回执保留，参见[历史验收](../archive/2026-12-15-add-parent-child-group-collaboration/implementation.md)。未复跑已验操作。
+- 基线 4a9969a。2026-12-15 盘点未发现 AliasAgent、独立测试核心、模拟器、ADB、验收浏览器或 3425 网关，已有 Edge 保留。此前父子群的隔离根 %TEMP%/aliasagent-children/aliasagent-test-work、场景与 CLI 回执保留，参见[历史验收](../2026-12-15-add-parent-child-group-collaboration/implementation.md)。未复跑已验操作。
 - CLI 既有 group.task.get 按发送读回，context.detail 以 capturedAt 读取最新快照，prompt.snapshot 读取实例提示。SQLite messages.token_count 取回复输入，Meter 累加多次调用。均不具备从预检到终态的尝试级标识。后台摘要、工具续轮和首尾缓存字段不能由这些值还原。
 - 2026-10-18 的 1769 对 2083、2077 对 35 缺少同请求绑定与缓存口径。现有 Rust 协议样例提供互斥字段 5、7、11，不能单凭它认定生产提供方的计数口径。新验收须独立识别。
 - sidecar 的 record_usage 按字段合并 SSE，Rust GatewayEvent::Done 携带 usage，旧 Response::ingest 只读两个计数。旧 capture 在网关打开之前触发，无法证明请求已出站。
