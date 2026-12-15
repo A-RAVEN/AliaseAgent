@@ -1,10 +1,11 @@
--- Schema 26. Shared with the legacy DatabaseService, including the proof
+-- Schema 27. Shared with the legacy DatabaseService, including the proof
 -- invalidation graph and transactional receipt-to-task trigger.
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL DEFAULT 'New Chat',
   agent_type TEXT NOT NULL DEFAULT 'general',
   parent_session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+  parent_group_id TEXT REFERENCES sessions(id) ON DELETE RESTRICT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   tree_version INTEGER NOT NULL DEFAULT 0,
@@ -281,3 +282,39 @@ BEGIN
  WHERE sid=NEW.id AND state='active';
 END;
 CREATE TABLE IF NOT EXISTS trusted_work_tools (binding TEXT PRIMARY KEY);
+
+CREATE INDEX IF NOT EXISTS children_by_parent ON sessions(parent_group_id);
+CREATE TABLE IF NOT EXISTS external_participants (
+  id TEXT PRIMARY KEY, target TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  source TEXT NOT NULL, member TEXT NOT NULL, name TEXT NOT NULL,
+  can_read INTEGER NOT NULL, can_send INTEGER NOT NULL, can_delegate INTEGER NOT NULL,
+  after_seq INTEGER NOT NULL, revoked INTEGER, CHECK (source<>target)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS external_identity ON external_participants(source,member,target) WHERE revoked IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS external_name ON external_participants(target,name) WHERE revoked IS NULL;
+
+-- Retain identifiers and outcomes across deletion, never payloads.
+CREATE TABLE IF NOT EXISTS delegations (
+  id TEXT PRIMARY KEY, source TEXT NOT NULL, member TEXT NOT NULL, source_send TEXT, execution TEXT,
+  client_key TEXT NOT NULL, fingerprint TEXT NOT NULL, operation TEXT NOT NULL,
+  target TEXT NOT NULL, participant TEXT NOT NULL, target_send TEXT, trigger_seq INTEGER,
+  previous TEXT, deadline INTEGER, status TEXT NOT NULL, reason TEXT, created INTEGER NOT NULL,
+  UNIQUE(source,member,client_key), UNIQUE(target,target_send), CHECK (target<>source)
+);
+CREATE INDEX IF NOT EXISTS delegation_origin ON delegations(source,source_send);
+CREATE INDEX IF NOT EXISTS delegation_execution ON delegations(execution,status);
+CREATE TRIGGER IF NOT EXISTS delegation_progress AFTER UPDATE OF status,stop_reason ON group_tasks BEGIN
+ UPDATE delegations SET status=NEW.status,reason=NEW.stop_reason
+ WHERE target=NEW.group_id AND target_send=NEW.client_send_id;
+END;
+CREATE TRIGGER IF NOT EXISTS retire_group BEFORE DELETE ON sessions BEGIN
+ UPDATE external_participants SET revoked=1 WHERE source=OLD.id AND revoked IS NULL;
+ UPDATE delegations SET reason='target_deleted' WHERE target=OLD.id;
+END;
+CREATE TABLE IF NOT EXISTS delegation_audit (
+ seq INTEGER PRIMARY KEY, source TEXT, member TEXT, source_send TEXT, execution TEXT,
+ client_key TEXT, target TEXT, request TEXT, step TEXT, call_id TEXT,
+ action TEXT NOT NULL, decision TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_by_source ON delegation_audit(source,source_send,client_key);
+CREATE INDEX IF NOT EXISTS audit_by_request ON delegation_audit(request);

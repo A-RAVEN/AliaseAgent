@@ -13,6 +13,7 @@ use tokio::sync::{
 };
 
 mod board;
+mod cross;
 mod display;
 pub(crate) mod external;
 mod fold;
@@ -353,6 +354,7 @@ impl Turn {
     }
     fn validate(&self, conn: &Connection) -> Result<(), RpcError> {
         self.check()?;
+        cross::live(conn, self)?;
         self.validate_scope(conn)
     }
     fn validate_scope(&self, conn: &Connection) -> Result<(), RpcError> {

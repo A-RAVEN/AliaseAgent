@@ -347,3 +347,13 @@ html[data-panel-dragging] iframe { pointer-events: none; }
   max-height: min(calc(4lh + .5rem + 2px), var(--draft-room, 32dvh));
 }
 .single-template-label { max-width: 44%; }
+
+/* Keep the full title width at rest. Touch devices have no hover state. */
+@media (hover: hover) and (pointer: fine) {
+  .session-branch:not(:hover):not(:focus-within) .session-action {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+}

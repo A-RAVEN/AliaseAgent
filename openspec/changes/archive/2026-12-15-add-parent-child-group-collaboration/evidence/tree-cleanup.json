@@ -1,0 +1,8 @@
+{
+  "confirmed": true,
+  "failures": [],
+  "foregroundDiagnostics": {
+    "onLaunch": "captured",
+    "beforeFailureCleanup": "not-attempted"
+  }
+}

@@ -1,0 +1,56 @@
+[
+  {
+    "groupId": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+    "clientSendId": "6849b176-b677-443e-9a4c-9a66090837ad",
+    "status": "cancelled",
+    "userSeq": 166,
+    "stopReason": "cancelled",
+    "publicMessages": [
+      {
+        "attachments": [],
+        "author": "f8e8d854-f085-46f8-9beb-e31a5d9298e5",
+        "content": "【工作 Wdba4643e-029e-493d-8921-7059023a5350 · publish → open】B：只读核对 before.txt 的库存数字\n验收条件：B 认领本项后只读打开自己目录下的 before.txt 核对库存数字（本轮不写文件、不修改任何文件），submit 时附上核对到的数字并在群里公开汇报，submit 后等待验收。",
+        "id": "2d7ecb53-74c0-4139-825e-7e6053155708",
+        "role": "assistant",
+        "seq": 167,
+        "visibility": "public"
+      },
+      {
+        "attachments": [],
+        "author": "5a6e3269-0d6b-4195-976b-e85ace40901a",
+        "content": "【工作 Wdba4643e-029e-493d-8921-7059023a5350 · claim → active】B：只读核对 before.txt 的库存数字\n认领只读核对项：只读打开 before.txt 核对库存数字，本轮不写、不改任何文件。",
+        "id": "9f9d1c17-e872-40a0-9b21-911eec096601",
+        "role": "assistant",
+        "seq": 170,
+        "visibility": "public"
+      },
+      {
+        "attachments": [],
+        "author": "5a6e3269-0d6b-4195-976b-e85ace40901a",
+        "content": "【工作 Wdba4643e-029e-493d-8921-7059023a5350 · cancelled → failed】B：只读核对 before.txt 的库存数字\n失败原因：cancelled",
+        "id": "9ece8f99-6057-4ab0-9671-8282a40840dc",
+        "role": "assistant",
+        "seq": 173,
+        "visibility": "public"
+      }
+    ]
+  },
+  {
+    "groupId": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+    "clientSendId": "7f42a2b1-1a39-430a-8591-d32b24ed2b18",
+    "status": "completed",
+    "userSeq": 168,
+    "stopReason": "all_passed",
+    "publicMessages": [
+      {
+        "attachments": [],
+        "author": "07b71b32-28cc-4081-8381-33a5c864f034",
+        "content": "保留C-100",
+        "id": "5a10dc74-cb14-41d5-8a26-459162e513db",
+        "role": "assistant",
+        "seq": 174,
+        "visibility": "public"
+      }
+    ]
+  }
+]

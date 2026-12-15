@@ -85,6 +85,7 @@ pub(super) fn prepare(
                 "owner_required: 请先转让群主，最后一位成员不能移除",
             ));
         }
+        cross::check_remove(db, id, member)?;
         return Ok(None);
     }
     if !old["removedAt"].is_null() {
@@ -101,6 +102,7 @@ pub(super) fn prepare(
     }
     let name = optional(p, "name")?.unwrap_or(field(&old, "name")).trim();
     let template = optional(p, "templateName")?.unwrap_or(field(&old, "template"));
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM external_participants WHERE target=? AND name=? AND revoked IS NULL)",[id,name],|r|r.get::<_,bool>(0))? {return Err(invalid("外部参与者已使用该名字"))}
     if name.is_empty() {
         return Err(invalid("成员名不能为空"));
     }
@@ -164,8 +166,9 @@ pub(super) fn modify_in(
         replace,
     }) = prepare(tx, cfg, group, method, p)?
     else {
+        tx.execute("UPDATE external_participants SET revoked=? WHERE source=? AND member=? AND revoked IS NULL",params![now_ms(),id,member])?;
         tx.execute("UPDATE group_members SET removed_at=? WHERE group_session_id=? AND id=? AND removed_at IS NULL",params![now_ms(),id,member])?;
-        tx.execute("UPDATE sessions SET agent_type=(SELECT template_name FROM group_members WHERE id=owner_member_id AND group_session_id=?1)
+        tx.execute("UPDATE sessions SET agent_type=(SELECT template_name FROM group_members WHERE removed_at IS NULL AND group_session_id=?1)
             WHERE id=?1 AND (SELECT count(*) FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL)=1",[id])?;
         return Ok(json!({"groupId":id,"memberId":member,"removed":true}));
     };
@@ -196,7 +199,7 @@ pub(super) fn modify_in(
         )?;
     }
     tx.execute(
-        "UPDATE sessions SET agent_type=? WHERE id=? AND owner_member_id=? AND
+        "UPDATE sessions SET agent_type=? WHERE id=? AND EXISTS(SELECT 1 FROM group_members WHERE id=? AND removed_at IS NULL) AND
         (SELECT count(*) FROM group_members WHERE group_session_id=? AND removed_at IS NULL)=1",
         params![template, id, member, id],
     )?;

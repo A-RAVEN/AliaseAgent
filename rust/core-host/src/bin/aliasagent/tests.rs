@@ -9,13 +9,25 @@ fn args(s: &str) -> Vec<String> {
 fn offline_discovery_matches_the_frozen_public_contract() {
     let catalog = methods();
     // Independent v1 wire contract frozen before retiring the previous runtime.
-    let expected = include_str!("../../../tests/fixtures/public_methods_v1.txt")
+    let mut expected = include_str!("../../../tests/fixtures/public_methods_v1.txt")
         .lines()
         .collect::<Vec<_>>();
     let actual = catalog
         .iter()
         .map(|e| e["method"].as_str().unwrap())
         .collect::<Vec<_>>();
+    let position = expected.iter().position(|m| *m == "group.list").unwrap();
+    expected.splice(
+        position..position,
+        [
+            "group.child.create",
+            "group.parent.set",
+            "group.participant.grant",
+            "group.participant.revoke",
+            "group.owner.transfer",
+            "group.delegation.get",
+        ],
+    );
     assert_eq!(actual, expected);
     for entry in &catalog {
         assert!(entry["parameters"].is_object());

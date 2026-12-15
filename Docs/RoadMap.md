@@ -58,11 +58,11 @@
 - **change**：`openspec/changes/archive/2026-11-01-parallelize-readonly-tool-calls`（提交 `d2b2abf`）
 - **状态**：已实现。只读工具按组并行、写类串行，正确性由阶段 2 的句柄化保证。
 
-### 阶段 7 —— 统一群模型与跨群协作（第一步已立项）
+### 阶段 7 —— 统一群模型与跨群协作（统一会话与显式跨群委托已实现）
 
 - **顺序**：接在 Windows Rust 迁移之后，排在进程隔离之前。迁移期继续按原有单聊、群聊行为验收，阶段 7 不改变迁移编号、change 范围或回退基线。
 - [统一会话与强制群主](../openspec/changes/archive/2026-12-14-unify-owner-led-group-sessions/proposal.md)已实现并完成首轮桌面与配对 Android 验收，详见[实施记录](../openspec/changes/archive/2026-12-14-unify-owner-led-group-sessions/implementation.md)。单聊统一为单成员群，唯一成员自动担任群主，只有群主可以发布工作。用旧单聊续聊、原地邀请第二名成员和转让群主验证原会话、上下文、历史隔离和任务归属。
-- **再支持委托**：加入父群引用和外部用户身份。父群成员能建子群、派工、按需读取、追问并向父群汇报。外部访问不复制实例，也不自动合并两群历史。
+- [父子群和跨群协作](../openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/proposal.md)已实现。父群成员可建子群，以外部群主身份派工验收，或委托子群内部群主主持。真实网关已跑通双群交错回复、追问、主动汇报和单笔撤单。见[实施与验收](../openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/implementation.md)。
 - **最后扩展调度**：在显式收发可用后，再确定异步投递、唤醒与停止规则。用交错委托、断线恢复和重复通知验证不会串单或重复执行。详见[设计与验收场景](unified-groups.md)。
 
 ### 阶段 8 —— 进程即 agent（未立项，长期）

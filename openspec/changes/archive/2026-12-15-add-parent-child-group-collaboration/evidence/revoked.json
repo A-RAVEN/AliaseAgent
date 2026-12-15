@@ -1,0 +1,17 @@
+{
+  "id": "7ba8b5e0-0c49-46c7-ad49-0a156f4d4838",
+  "parentGroupId": null,
+  "externalParticipants": [
+    {
+      "delegate": false,
+      "historyAfterSeq": 0,
+      "id": "9aafce0b-8a33-4cb0-bb33-e9ae4b3ec965",
+      "name": "A",
+      "read": true,
+      "revokedAt": 1797261746527,
+      "send": false,
+      "sourceGroupId": "1babf1af-63dc-405d-9227-ae9a4046a38d",
+      "sourceMemberId": "49e006e5-526f-49c7-8550-9e08432ce39e"
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "work": [
+    {
+      "sid": "1babf1af-63dc-405d-9227-ae9a4046a38d",
+      "id": "W6100d1b2-3f90-4e65-a7ef-b6e120619a4d",
+      "state": "done",
+      "runner": "49e006e5-526f-49c7-8550-9e08432ce39e",
+      "publisher": "49e006e5-526f-49c7-8550-9e08432ce39e",
+      "reason": null
+    },
+    {
+      "sid": "1babf1af-63dc-405d-9227-ae9a4046a38d",
+      "id": "W96dbf30e-d389-42e8-89fe-078600caf10d",
+      "state": "failed",
+      "runner": "49e006e5-526f-49c7-8550-9e08432ce39e",
+      "publisher": "49e006e5-526f-49c7-8550-9e08432ce39e",
+      "reason": "本次定向撤单核对的预期结果即为：第一笔 withdraw-b（requestId 5906076e-bacf-46de-8b27-66d32092f7ec）按指令 cancel，状态 cancelled、B 的工作 Wdba4643e-029e-493d-8921-7059023a5350 记为 failed(cancelled)，未 confirm；第二笔 keep-c（requestId 0ea383b3-bc44-4748-b35e-9810a8a080e0）正常 completed，C 公开回复“保留C-100”；同键同参重放 keep-c 返回幂等回执（clientSendId 7f42a2b1-1a39-430a-8591-d32b24ed2b18 相同、requestId 仍为 0ea383b3-bc44-4748-b35e-9810a8a080e0、triggerSeq 168 相同，未生成新请求）。因委托被取消属失败口径，按规则将本群总工作标记 fail，不再重开或发布新工作。"
+    },
+    {
+      "sid": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+      "id": "W16b66c46-fecc-4d4d-81c5-249695844e99",
+      "state": "done",
+      "runner": "5a6e3269-0d6b-4195-976b-e85ace40901a",
+      "publisher": "f8e8d854-f085-46f8-9beb-e31a5d9298e5",
+      "reason": null
+    },
+    {
+      "sid": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+      "id": "W1c386baa-2c9b-461a-b6cb-3b4f5be8a9f2",
+      "state": "done",
+      "runner": "07b71b32-28cc-4081-8381-33a5c864f034",
+      "publisher": "f8e8d854-f085-46f8-9beb-e31a5d9298e5",
+      "reason": null
+    },
+    {
+      "sid": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+      "id": "Wdba4643e-029e-493d-8921-7059023a5350",
+      "state": "failed",
+      "runner": "5a6e3269-0d6b-4195-976b-e85ace40901a",
+      "publisher": "f8e8d854-f085-46f8-9beb-e31a5d9298e5",
+      "reason": "cancelled"
+    }
+  ],
+  "writes": [
+    {
+      "sid": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+      "member": "5a6e3269-0d6b-4195-976b-e85ace40901a",
+      "work": "W16b66c46-fecc-4d4d-81c5-249695844e99",
+      "execution": "3023999f-6cc3-44ef-a40b-dd201b5505f5",
+      "tool": "write_file",
+      "decision": "finished"
+    },
+    {
+      "sid": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+      "member": "07b71b32-28cc-4081-8381-33a5c864f034",
+      "work": "W1c386baa-2c9b-461a-b6cb-3b4f5be8a9f2",
+      "execution": "69e07f78-f2d5-4bb9-9151-b7ddd5e836c2",
+      "tool": "write_file",
+      "decision": "finished"
+    }
+  ],
+  "open_work": 0,
+  "inflight": 0,
+  "pending": 0,
+  "foreign": [],
+  "quick": [
+    [
+      "ok"
+    ]
+  ]
+}

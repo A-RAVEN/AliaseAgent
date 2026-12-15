@@ -137,6 +137,22 @@
           "summary": "读取保存在溢写文件中的完整工具输出"
         },
         {
+          "name": "group_create_child",
+          "summary": "创建有独立内部成员的子群"
+        },
+        {
+          "name": "group_external_send",
+          "summary": "向获授权的群发言或委托工作"
+        },
+        {
+          "name": "group_external_read",
+          "summary": "读取获授权的群公开消息与委托进度"
+        },
+        {
+          "name": "group_external_decide",
+          "summary": "处理提议、验收或取消原执行的委托"
+        },
+        {
           "name": "spawn_subagent",
           "summary": "将任务委派给子 agent"
         },

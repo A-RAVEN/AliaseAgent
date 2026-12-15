@@ -35,6 +35,10 @@ struct Admission {
     owner_id: Option<String>,
     parallel: bool,
     reactions_enabled: bool,
+    #[serde(default)]
+    external_owner: bool,
+    #[serde(default)]
+    awaiting_decision: bool,
     max_rounds: u64,
 }
 
@@ -135,11 +139,13 @@ impl Request {
     fn candidate(&mut self, busy: &HashSet<String>, owner_barrier: bool) -> Option<Candidate> {
         if self.stopped
             || self.serial_failed
-            || ((!self.admission.parallel || !self.admission.reactions_enabled) && !busy.is_empty())
+            || ((!self.admission.parallel
+                || (!self.admission.reactions_enabled && !self.admission.external_owner))
+                && !busy.is_empty())
         {
             return None;
         }
-        let mode = if self.admission.reactions_enabled {
+        let mode = if self.admission.reactions_enabled || self.admission.external_owner {
             "reaction"
         } else {
             "ordinary"
@@ -263,7 +269,9 @@ impl Request {
             ("failed", "failed")
         } else if self.capped {
             ("completed", "round_cap")
-        } else if self.started == 0 || !self.admission.reactions_enabled {
+        } else if self.started == 0
+            || (!self.admission.reactions_enabled && !self.admission.external_owner)
+        {
             ("completed", "no_members")
         } else {
             ("completed", "all_passed")
@@ -533,7 +541,14 @@ impl Group {
                 self.rounds = request.rounds;
                 self.trigger = request.trigger;
             }
+            let deciding = request.admission.awaiting_decision
+                && !request.stopped
+                && remaining.is_some_and(|jobs| {
+                    jobs.values()
+                        .any(|v| matches!(v.as_str(), "submitted" | "proposed"))
+                });
             if had_active
+                || deciding
                 || dispatch.len() > dispatched_before
                 || request.waiting(&busy, owner_barrier)
             {
@@ -823,6 +838,20 @@ impl Group {
     }
 
     fn cancel(&mut self, params: Value) -> Result<Value, &'static str> {
+        if let Some(id) = params["requestId"].as_str() {
+            let mut members = Vec::new();
+            for request in &mut self.requests {
+                if request.admission.request_id == id {
+                    request.stopped = true;
+                }
+            }
+            for lease in self.active.values_mut().filter(|l| l.request == id) {
+                lease.invalidated = true;
+                members.push(lease.candidate.member.clone());
+            }
+            self.waiters.retain(|_, lease| lease.request != id);
+            return Ok(json!({"members":members}));
+        }
         let member = match &params["memberId"] {
             Value::Null => None,
             value => Some(
@@ -891,6 +920,21 @@ impl Group {
             "ackPublication" => self.ack(params),
             "complete" => self.complete(params),
             "claim" => self.claim(params),
+            "resumeApproved" => {
+                let r = self
+                    .requests
+                    .iter_mut()
+                    .find(|r| r.admission.request_id == params["requestId"])
+                    .ok_or("unknown_request")?;
+                if !r.stopped && r.admission.awaiting_decision && r.rounds < r.admission.max_rounds
+                {
+                    r.rounds += 1;
+                    r.planned.clear();
+                    r.author = None;
+                    r.mentions = r.admission.mentioned_ids.iter().cloned().collect();
+                }
+                Ok(json!({}))
+            }
             "cancel" => self.cancel(params),
             "invalidate" => self.invalidate(params),
             "finish" if self.active.is_empty() && self.requests.is_empty() => Ok(json!({})),

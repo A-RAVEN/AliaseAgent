@@ -7,6 +7,7 @@ pub(super) async fn delete(core: &Core, method: &str, p: &Value) -> RpcResult {
     {
         let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
         let session = get(&db, id)?;
+        cross::check_delete(&db, id)?;
         if group && session["kind"] != "group" {
             return Err(invalid(format!("group_not_found: {id} 不是组会话")));
         }
@@ -101,6 +102,21 @@ pub(super) async fn switch_template(core: &Core, p: &Value) -> RpcResult {
 }
 
 pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
+    if matches!(method, "group.create" | "session.create" | "group.update")
+        && [
+            "parentGroupId",
+            "sourceMemberId",
+            "sourceGroupId",
+            "participantId",
+            "ownerKind",
+            "externalParticipants",
+            "parentSessionId",
+        ]
+        .iter()
+        .any(|k| p.get(*k).is_some())
+    {
+        return Err(invalid("请使用专用的群关系接口"));
+    }
     let cfg = match method {
         "session.create"
         | "group.create"
@@ -173,6 +189,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
         "tool.detail" => messages::detail(&db, p, id, group),
         "session.delete" | "group.delete" => {
             busy()?;
+            cross::check_delete(&db, id)?;
             if db.execute("DELETE FROM sessions WHERE id=?", [id])? != 1 {
                 return Err(invalid("删除会话失败"));
             }
@@ -307,7 +324,7 @@ fn check_stopping(db: &Connection, id: &str) -> Result<(), RpcError> {
 }
 pub(super) fn sole_member(db: &Connection, id: &str) -> Result<String, RpcError> {
     db.query_row("SELECT id FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL
-        AND id=(SELECT owner_member_id FROM sessions WHERE id=?1)
+        AND EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND owner_member_id IS NOT NULL)
         AND (SELECT count(*) FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL)=1",
         [id],|r|r.get(0)).optional()?.ok_or_else(||invalid("single_member_required: 请使用群聊的成员或工作区接口"))
 }
@@ -356,7 +373,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Value> {
     let n = |k: &str| r.get::<_, Option<i64>>(k);
     Ok(json!({
         "id":s("id")?, "title":s("title")?, "agentType":s("agent_type")?,
-        "parentSessionId":s("parent_session_id")?, "kind":s("kind")?,
+        "parentGroupId":s("parent_group_id")?, "parentSessionId":s("parent_session_id")?, "kind":s("kind")?,
         "createdAt":n("created_at")?, "updatedAt":n("updated_at")?,
         "reactionsEnabled":r.get::<_,bool>("reactions_enabled")?,
         "parallelEnabled":r.get::<_,bool>("parallel_enabled")?,
@@ -366,10 +383,13 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Value> {
     }))
 }
 
-fn get(db: &Connection, id: &str) -> RpcResult {
-    db.query_row("SELECT * FROM sessions WHERE id=?", [id], row)
+pub(super) fn get(db: &Connection, id: &str) -> RpcResult {
+    let mut v = db
+        .query_row("SELECT * FROM sessions WHERE id=?", [id], row)
         .optional()?
-        .ok_or_else(|| invalid(format!("会话 \"{id}\" 不存在")))
+        .ok_or_else(|| invalid(format!("会话 \"{id}\" 不存在")))?;
+    cross::decorate(db, &mut v)?;
+    Ok(v)
 }
 
 fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool) -> RpcResult {
@@ -377,6 +397,9 @@ fn list(core: &Core, db: &Connection, cfg: &Value, groups: bool) -> RpcResult {
     let mut items = q
         .query_map([groups], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    for g in &mut items {
+        cross::decorate(db, g)?;
+    }
     if !groups {
         return Ok(json!({"sessions":items}));
     }
@@ -434,6 +457,19 @@ fn rounds(value: &Value) -> Result<Option<i64>, RpcError> {
 }
 
 fn create(core: &Core, db: &mut Connection, cfg: &Value, p: &Value, group: bool) -> RpcResult {
+    let tx = db.transaction()?;
+    let result = create_in(&tx, cfg, p, group)?;
+    tx.commit()?;
+    event(
+        core,
+        field(&result[if group { "group" } else { "session" }], "id"),
+        "session.list.changed",
+        json!({}),
+    );
+    Ok(result)
+}
+
+pub(super) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) -> RpcResult {
     let title = optional(p, "title")?
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -467,7 +503,6 @@ fn create(core: &Core, db: &mut Connection, cfg: &Value, p: &Value, group: bool)
     let reactions = boolean(p, "reactionsEnabled", true)?;
     let parallel = boolean(p, "parallelEnabled", true)?;
     let max = rounds(&p["maxRounds"])?;
-    let tx = db.transaction()?;
     tx.execute("INSERT INTO sessions(id,title,agent_type,kind,created_at,updated_at,workspace,reactions_enabled,max_reaction_rounds,parallel_enabled)
         VALUES(?1,?2,?3,'group',?4,?4,?5,?6,?7,?8)",params![id,title,name,now,path,reactions,max,parallel])?;
     if let Some(body) = common {
@@ -477,8 +512,6 @@ fn create(core: &Core, db: &mut Connection, cfg: &Value, p: &Value, group: bool)
     let mut row = get(&tx, &id)?;
     row["members"] = json!([member["member"]]);
     row["commonNotes"] = json!(common);
-    tx.commit()?;
-    event(core, &id, "session.list.changed", json!({}));
     if group {
         row["commonNotes"] = json!(common);
         Ok(json!({"group":row}))
@@ -523,7 +556,13 @@ fn update_group(
     if owner.is_none() {
         return Err(invalid("owner_required: 请指定有效群主"));
     }
-    if let Some(owner) = owner {
+    if current["ownerKind"] == "external" {
+        if p.get("ownerMemberId").is_some() {
+            return Err(invalid(
+                "external_owner: 请升级客户端并使用 group.owner.transfer",
+            ));
+        }
+    } else if let Some(owner) = owner {
         let found:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE id=? AND group_session_id=? AND removed_at IS NULL)",[owner,id],|r|r.get(0))?;
         if !found {
             return Err(invalid(format!(

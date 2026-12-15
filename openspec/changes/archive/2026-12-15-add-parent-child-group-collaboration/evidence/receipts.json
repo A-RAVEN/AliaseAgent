@@ -1,0 +1,34 @@
+[
+  {
+    "label": "review",
+    "groupId": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+    "clientSendId": "17f8895c-c4ed-4d59-82ed-9243dfee153c",
+    "userSeq": 121,
+    "status": "completed",
+    "stopReason": "no_members"
+  },
+  {
+    "label": "restock",
+    "groupId": "1cbe747d-3afd-42b1-a14b-08297df0108f",
+    "clientSendId": "16a41732-35fc-4d0d-95f9-68d795b43d89",
+    "userSeq": 124,
+    "status": "completed",
+    "stopReason": "all_passed"
+  },
+  {
+    "label": "follow",
+    "groupId": "1cbe747d-3afd-42b1-a14b-08297df0108f",
+    "clientSendId": "e18f2441-c9ef-4295-8587-359846c5fc58",
+    "userSeq": 150,
+    "status": "completed",
+    "stopReason": "all_passed"
+  },
+  {
+    "label": "home",
+    "groupId": "1babf1af-63dc-405d-9227-ae9a4046a38d",
+    "clientSendId": "inventory-1",
+    "userSeq": 114,
+    "status": "completed",
+    "stopReason": "all_passed"
+  }
+]

@@ -1,0 +1,79 @@
+[
+  {
+    "id": "1babf1af-63dc-405d-9227-ae9a4046a38d",
+    "title": "开发群 · 库存发布",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797262084712
+  },
+  {
+    "id": "41a7a561-85dc-44f7-9aaf-c5290e978ae7",
+    "title": "库存复核",
+    "parentGroupId": "1babf1af-63dc-405d-9227-ae9a4046a38d",
+    "kind": "group",
+    "updatedAt": 1797262075982
+  },
+  {
+    "id": "7ba8b5e0-0c49-46c7-ad49-0a156f4d4838",
+    "title": "无亲缘授权核验",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797261746461
+  },
+  {
+    "id": "1cbe747d-3afd-42b1-a14b-08297df0108f",
+    "title": "补货判断",
+    "parentGroupId": "1babf1af-63dc-405d-9227-ae9a4046a38d",
+    "kind": "group",
+    "updatedAt": 1797261657480
+  },
+  {
+    "id": "b2c5d5d4-8a99-4632-ba94-50175bce6b02",
+    "title": "单成员模板与附件",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797178776506
+  },
+  {
+    "id": "0f43d719-8ec2-4ea8-98ee-bd569d88f582",
+    "title": "轮次边界",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797177934784
+  },
+  {
+    "id": "6eb8d76e-1ab3-4644-8369-5e8f2d15eaa5",
+    "title": "协作迁移核对",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797177920326
+  },
+  {
+    "id": "ddfc5539-a5ac-4bc2-b175-32e605d858dc",
+    "title": "工作收尾 recover",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797170101861
+  },
+  {
+    "id": "a5a5de19-a3e9-4754-a7e1-774bd15cadc5",
+    "title": "工作收尾 delete",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797170100859
+  },
+  {
+    "id": "0eecaa12-f82c-4f1e-b258-357867e52550",
+    "title": "工作收尾 success",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797170099785
+  },
+  {
+    "id": "69c49b97-40ab-4345-b102-daa5099e0048",
+    "title": "工作收尾 failure",
+    "parentGroupId": null,
+    "kind": "group",
+    "updatedAt": 1797170079952
+  }
+]

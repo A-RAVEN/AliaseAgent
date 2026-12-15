@@ -110,7 +110,12 @@ function fallbackAvatar(seed: string): AvatarData {
 export interface GroupComposerDraft { text: string; speaker: string; images?: PendingImage[]; migrated?: boolean }
 const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
 
+import { GroupLinks } from './GroupLinks';
+
 export interface GroupViewProps {
+  sessions?: import('../protocol').Session[];
+  remote?: boolean;
+  onNavigate?: (id: string) => Promise<void>;
   sendTracker?: SendTracker;
   sendBlocked?: boolean;
   sendProgress?: React.ReactNode;
@@ -161,6 +166,7 @@ export interface GroupViewProps {
 }
 
 export function GroupView({
+  sessions, remote, onNavigate,
   client,
   group,
   members,
@@ -337,10 +343,12 @@ export function GroupView({
 
   const activeMembers = members.filter((member) => member.removedAt === null);
   const activeSpeaker = activeMembers.some(member => member.id === speaker) ? speaker : '';
-  const owner = activeMembers.find(member => member.id === group.ownerMemberId);
+  const externalOwner = group.externalParticipants?.find(p => p.id === group.ownerMemberId && p.revokedAt === null);
+  const owner = externalOwner ?? activeMembers.find(member => member.id === group.ownerMemberId);
   const autoReplyMeaning = !activeMembers.length ? '先添加群成员'
     : !owner ? '请先在群设置中指定群主'
-    : activeMembers.length === 1 ? `由 ${owner.name} 直接回复`
+    : activeMembers.length === 1 ? `由 ${activeMembers[0].name} 直接回复`
+    : externalOwner ? '外部群主不在本群运行，请选择或 @ 内部成员'
     : !group.reactionsEnabled ? '自发反应已关闭，请选择成员或在正文中 @ 成员'
     : owner ? `由群主 ${owner.name} 编排，可能无人回复`
     : '由成员自行决定是否回复';
@@ -525,7 +533,10 @@ export function GroupView({
     if (savingOwner) return;
     setSavingOwner(true);
     try {
-      await client.request('group.update', ownerUpdateParams(group.id, memberId));
+      if (externalOwner) await client.request('group.owner.transfer', {
+        groupId: group.id, expectedOwnerMemberId: owner?.id, participantId: memberId,
+      });
+      else await client.request('group.update', ownerUpdateParams(group.id, memberId));
       await onReload();
     } catch (error) {
       onError(
@@ -631,7 +642,7 @@ export function GroupView({
     }
   };
 
-  const solo = activeMembers.length === 1 ? owner : undefined;
+  const solo = activeMembers.length === 1 ? activeMembers[0] : undefined;
   const changeSoloTemplate = async (templateName: string) => {
     if (!solo || busy) return;
     setBusy(true);
@@ -1076,7 +1087,7 @@ export function GroupView({
             {/* 群主（change `group-smart-routing` 4.1）：当前群主 + 一句含义。
                 指定即开启发言路由——没有独立的 routing 开关（D1：一个概念一个控制点）。 */}
             <span className="text-xs text-muted" data-testid="group-owner">
-              {ownerLabel(group.ownerMemberId, members)}
+              {externalOwner ? '外部群主 · ' + externalOwner.name : ownerLabel(group.ownerMemberId, members)}
             </span>
             {/* 链活动指示里的最近一次群主路由（D7）；无群主 / 本链无决策时不显示。 */}
             {ownerRoutingText !== null && (
@@ -1087,6 +1098,7 @@ export function GroupView({
           </div>
         </div>
       </header>
+      {sessions && onNavigate && <GroupLinks {...{sessions, remote, onNavigate, group, client, templates, onError, onReload}} />}
 
       {error !== null && error !== undefined && (
         <div
@@ -1228,7 +1240,8 @@ export function GroupView({
                       avatar={avatar}
                       avatarSize={avatarSizes.bubble}
                       testId={isUser ? 'timeline-user-message' : 'timeline-member-message'}
-                      name={isUser ? null : item.authorName}
+                      name={isUser ? null : group.externalParticipants?.find(p => p.id === author)
+                        ? '外部 · ' + group.externalParticipants.find(p => p.id === author)?.name : item.authorName}
                       onAvatarClick={phone && author && memberIds.has(author)
                         ? event => openMember(author, event.currentTarget)
                         : undefined}
@@ -1928,10 +1941,11 @@ export function GroupView({
           <label className="mb-2 flex items-center gap-3 text-sm">
             群主
             <select aria-label="群主" data-testid="group-owner-select" value={group.ownerMemberId ?? ''}
-              disabled={savingOwner || ownerControlState.setOwnerDisabled}
+              disabled={savingOwner || ownerControlState.setOwnerDisabled || !!(remote && externalOwner)}
               title={ownerControlState.reason ?? undefined}
               onChange={event => void applyOwner(event.target.value)}
               className="min-h-10 min-w-0 flex-1 rounded-card border border-line bg-bg px-2">
+              {externalOwner && <option value={externalOwner.id}>外部 · {externalOwner.name}</option>}
               {!owner && <option disabled value="">请选择群主</option>}
               {activeMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
             </select>

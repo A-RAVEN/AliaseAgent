@@ -590,3 +590,40 @@ fn declaration_preserves_final_publication_and_respects_invalidation() {
         }
     }
 }
+
+#[test]
+fn cross_group_cancel_only_one_and_wait_for_review() {
+    let mut g = group();
+    for (id, recipients) in [("one", vec!["reader", "reviewer"]), ("two", vec!["owner"])] {
+        admit(&mut g, id, Some(3), None, &recipients, true, false, 4);
+        let a = &mut g.requests.back_mut().unwrap().admission;
+        a.external_owner = true;
+        a.awaiting_decision = true;
+    }
+    let start = g.next();
+    assert_eq!(leases(&start).len(), 3);
+    let members = g.cancel(json!({"requestId":"two"})).unwrap();
+    assert_eq!(members["members"], json!(["owner"]));
+    for step in leases(&start) {
+        complete(
+            &mut g,
+            step,
+            if step["requestId"] == "two" {
+                "cancelled"
+            } else {
+                "passed"
+            },
+            None,
+        );
+    }
+    let pending = HashMap::from([(
+        "one".to_owned(),
+        BTreeMap::from([("work".to_owned(), "submitted".to_owned())]),
+    )]);
+    let next = g.next_with_work(&pending);
+    assert_eq!(next["idle"], false);
+    assert_eq!(next["settled"][0]["status"], "cancelled");
+    let end = g.next();
+    assert_eq!(end["settled"][0]["requestId"], "one");
+    assert_eq!(end["settled"][0]["reason"], "all_passed");
+}

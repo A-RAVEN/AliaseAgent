@@ -4,7 +4,7 @@ use super::*;
 use rusqlite::OpenFlags;
 use std::fs;
 
-const VERSION: i64 = 26;
+const VERSION: i64 = 27;
 const SCHEMA: &str = include_str!("schema.sql");
 
 pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
@@ -85,7 +85,7 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
     )?;
     tx.execute("UPDATE group_work SET state='failed',reason=coalesce(reason,'cancelled') WHERE state='cancelled'", [])?;
     tx.execute(
-        "UPDATE group_work SET request_id=NULL WHERE request_id IS NOT NULL",
+        "UPDATE group_work SET request_id=NULL WHERE request_id IS NOT NULL AND request_id NOT IN (SELECT id FROM delegations)",
         [],
     )?;
     // No unfinished delivery can survive a worker generation change.
@@ -185,6 +185,11 @@ fn upgrade(db: &Connection, old: i64) -> rusqlite::Result<()> {
         (26, "group_members", "history_after_seq INTEGER"),
         (26, "group_members", "legacy_until_seq INTEGER"),
         (26, "group_work", "published_seq INTEGER"),
+        (
+            27,
+            "sessions",
+            "parent_group_id TEXT REFERENCES sessions(id) ON DELETE RESTRICT",
+        ),
     ] {
         if old >= since {
             continue;
@@ -201,7 +206,7 @@ fn upgrade(db: &Connection, old: i64) -> rusqlite::Result<()> {
             || (columns == 0
                 && matches!(
                     table,
-                    "group_members" | "summary_nodes" | "work_events" | "group_work"
+                    "sessions" | "group_members" | "summary_nodes" | "work_events" | "group_work"
                 ))
         {
             continue;

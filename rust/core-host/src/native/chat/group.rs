@@ -65,13 +65,7 @@ fn revision(roster: &[Member], owner: Option<&str>) -> String {
         roster.iter().map(|m| &m.revision).collect::<Vec<_>>()
     ]))
 }
-fn owner(conn: &Connection, sid: &str) -> Result<Option<String>, RpcError> {
-    Ok(conn.query_row(
-        "SELECT m.id FROM sessions s LEFT JOIN group_members m ON m.group_session_id=s.id AND m.id=s.owner_member_id AND m.removed_at IS NULL WHERE s.id=?1",
-        [sid],
-        |r| r.get(0),
-    )?)
-}
+use store::cross::owner;
 fn mentions(text: &str, members: &[Member]) -> Vec<String> {
     const PUNCTUATION: &str = "，。！？、；：,.!?;:'\"“”‘’()（）[]【】<>《》…—-";
     let mut found = Vec::new();
@@ -238,8 +232,23 @@ impl Chain {
             result["finalText"] = json!(request.final_text);
             ledger::finish(&tx, sid, client, &result)?;
         }
+        let source = tx
+            .query_row("SELECT source FROM delegations WHERE id=?", [id], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?;
         tx.commit()?;
         drop(conn);
+        if let Some(source) = source {
+            event(
+                core,
+                &source,
+                true,
+                None,
+                "group.settings.changed",
+                json!({}),
+            );
+        }
         work::notify(core, sid, None, None, messages);
         if latest {
             self.latest_outcome = Some((task_status.into(), task_reason.into(), error));
@@ -699,7 +708,7 @@ pub(super) async fn compat(core: &Core, sid: &str, p: &Value) -> RpcResult {
         let state = slot(sid);
         let _writing = state.enter()?;
         let mut chain = state.chain.lock().await;
-        send(core, sid, &p, &mut chain, true).await?;
+        send(core, sid, &p, &mut chain, true, None).await?;
     }
     // Legacy RPC waits for its own receipt without holding the group lock.
     loop {
@@ -715,7 +724,32 @@ pub(super) async fn compat(core: &Core, sid: &str, p: &Value) -> RpcResult {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
-async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain, compat: bool) -> RpcResult {
+async fn send(
+    core: &Core,
+    sid: &str,
+    p: &Value,
+    chain: &mut Chain,
+    compat: bool,
+    external: Option<(&Turn, &Value)>,
+) -> RpcResult {
+    if external.is_none()
+        && [
+            "participantId",
+            "externalParticipantId",
+            "sourceExecutionId",
+            "sourceClientSendId",
+            "sourceGroupId",
+            "sourceMemberId",
+            "executionId",
+            "recipientIds",
+            "author",
+            "external",
+        ]
+        .iter()
+        .any(|k| p.get(*k).is_some())
+    {
+        return Err(invalid("reserved_identity"));
+    }
     let speaker = opt(p, "speaker")?;
     let text = match &p["text"] {
         Value::Null => "",
@@ -803,7 +837,7 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain, compat: bool
     let images = if paths.is_empty() {
         false
     } else {
-        let cfg = model::Config::load(core, sid, owner.as_deref())?;
+        let cfg = model::Config::load(core, sid, members.first().map(|m| m.id.as_str()))?;
         if p["expectImagesSupported"]
             .as_bool()
             .is_some_and(|e| e != cfg.images)
@@ -816,7 +850,28 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain, compat: bool
         cfg.images
     };
 
-    let mentioned = mentions(text, &members);
+    let mut mentioned = mentions(text, &members);
+    let external_owner = !members.iter().any(|m| Some(&m.id) == owner.as_ref());
+    let reactions = reactions && !external_owner;
+    if let Some((_, d)) = external
+        && !d["recipientIds"].is_null()
+    {
+        mentioned = serde_json::from_value(d["recipientIds"].clone())
+            .map_err(|_| invalid("invalid_recipient"))?;
+        if mentioned
+            .iter()
+            .any(|id| !members.iter().any(|m| m.id == *id))
+            || mentioned.len() > members.len()
+        {
+            return Err(invalid("invalid_recipient"));
+        }
+    }
+    if external_owner && speaker.is_none() && mentioned.is_empty() {
+        if members.len() != 1 {
+            return Err(invalid("recipient_required: 请 @ 指定内部成员"));
+        }
+        mentioned.push(members[0].id.clone());
+    }
     if speaker.is_none() && text.is_empty() && paths.is_empty() {
         return Err(invalid("no_trigger: 缺少文本或发言者"));
     }
@@ -834,7 +889,10 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain, compat: bool
         &paths,
         images,
         receipt.as_ref(),
-        ledger::Target::Group,
+        match external {
+            Some((t, d)) => ledger::Target::External(t, d),
+            None => ledger::Target::Group,
+        },
     )?;
     if chain.run.is_none() {
         *chain = Chain {
@@ -845,7 +903,9 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain, compat: bool
     }
     chain.pauses.clear();
     chain.latest_outcome = None;
-    let request_id = new_id();
+    let request_id = external
+        .map(|(_, d)| d["requestId"].as_str().unwrap().to_owned())
+        .unwrap_or_else(new_id);
     let client = receipt.as_ref().map(|r| r.client.clone());
     chain.requests.insert(
         request_id.clone(),
@@ -865,7 +925,8 @@ async fn send(core: &Core, sid: &str, p: &Value, chain: &mut Chain, compat: bool
         let args=json!({"groupId":sid,"requestId":request_id,"clientSendId":client,
             "userSeq":user_seq,"visibilitySeq":user_seq.or(latest),"rosterRevision":chain.revision,
             "members":members.iter().map(|m|json!({"id":m.id,"configRevision":m.revision})).collect::<Vec<_>>(),
-            "speakerId":speaker,"mentionedIds":mentioned,"ownerId":owner,"parallel":parallel,
+            "speakerId":speaker,"mentionedIds":mentioned,"ownerId":owner.as_ref().filter(|_|!external_owner),"parallel":parallel,
+            "externalOwner":external_owner,"awaitingDecision":external.is_some_and(|(_,d)|external_owner && d["participantId"]==owner.as_deref().unwrap()),
             "reactionsEnabled":reactions,"maxRounds":rounds});
         if chain.call("admit",args).await?["accepted"]!=true{return Err(failed("group_admission_refused"))}
         if let Some(client)=&client{
@@ -1103,7 +1164,7 @@ pub(super) async fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     let mut chain = state.chain.lock().await;
     match method {
         "group.chain" => Ok(chain.snapshot(sid)),
-        "group.send" => send(core, sid, p, &mut chain, false).await,
+        "group.send" => send(core, sid, p, &mut chain, false, None).await,
         _ => {
             if owner(&*db(core)?, sid)?.is_none() {
                 return Err(invalid("owner_required"));
@@ -1215,4 +1276,78 @@ impl Chain {
             .map(|r| &mut r.board)
             .ok_or_else(|| invalid("missing_trial_board"))
     }
+}
+
+pub(super) async fn incoming(turn: &Turn, p: &Value) -> RpcResult {
+    let sid = required(p, "groupId")?;
+    let state = slot(sid);
+    let _writing = state.enter()?;
+    let mut chain = state.chain.lock().await;
+    let (d, replay) = cross::prepare(&*db(&turn.core)?, turn, p)?;
+    if !replay {
+        let args = json!({"text":format!("【外部参与者 {}】\n{}",d["name"].as_str().unwrap(),required(p,"text")?),"clientSendId":d["clientSendId"]});
+        send(&turn.core, sid, &args, &mut chain, false, Some((turn, &d))).await?;
+        event(
+            &turn.core,
+            &turn.sid,
+            true,
+            None,
+            "group.settings.changed",
+            json!({}),
+        );
+        cross::supervise(
+            turn.core.clone(),
+            sid.to_owned(),
+            required(&d, "requestId")?.to_owned(),
+        );
+    }
+    cross::receipt(&*db(&turn.core)?, turn, &d)
+}
+pub(super) async fn decision(turn: &Turn, p: &Value) -> RpcResult {
+    let sid = required(p, "groupId")?;
+    let state = slot(sid);
+    let mut chain = state.chain.lock().await;
+    let request = required(p, "requestId")?;
+    cross::verify_decision(&*db(&turn.core)?, turn, p, p["action"] == "cancel")?;
+    if !chain.requests.get(request).is_some_and(|r| !r.settled) {
+        return Err(invalid("request_closed"));
+    }
+    if p["action"] == "cancel" {
+        chain.stop_one(&turn.core, sid, request).await?;
+    } else {
+        let msgs = cross::decide(turn, p)?;
+        work::notify(&turn.core, sid, None, None, msgs);
+        if p["action"] == "approve" {
+            chain
+                .call("resumeApproved", json!({"requestId":request}))
+                .await?;
+        }
+        chain.advance(&turn.core, sid).await?;
+    }
+    Ok(json!({"requestId":request,"accepted":true}))
+}
+impl Chain {
+    async fn stop_one(&mut self, core: &Core, sid: &str, id: &str) -> Result<(), RpcError> {
+        let response = self.call("cancel", json!({"requestId":id})).await?;
+        let state = slot(sid);
+        for member in response["members"].as_array().into_iter().flatten() {
+            if let Some(tx) = state
+                .active
+                .lock()
+                .unwrap()
+                .get(member.as_str().unwrap_or_default())
+            {
+                let _ = tx.send(true);
+            }
+        }
+        self.advance(core, sid).await
+    }
+}
+pub(super) async fn expire(core: &Core, sid: &str, id: &str) -> Result<(), RpcError> {
+    let state = slot(sid);
+    let mut chain = state.chain.lock().await;
+    if chain.run.is_some() && chain.requests.get(id).is_some_and(|r| !r.settled) {
+        chain.stop_one(core, sid, id).await?;
+    }
+    Ok(())
 }

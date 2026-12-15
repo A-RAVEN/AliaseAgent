@@ -1664,6 +1664,14 @@ export default function App() {
             // 换群重置由 `groupFirstPageReady` 门保证：`activateSession` 会先把它置假，
             // 主区经 GroupLoading 卸载再重挂（R.8：`key` 是冗余的，且不是重放修复手段）。
             client={client}
+            sessions={sessions}
+            remote={remoteMobile}
+            onNavigate={async id => {
+              const list = await reloadSessions();
+              const target = list.find(row => row.id === id);
+              if (target) await showSession(target);
+              else setError('该群已删除或不可访问');
+            }}
             draftStore={groupDrafts}
             sendTracker={sendTracker}
             sendBlocked={status !== 'open'}

@@ -1,0 +1,37 @@
+[
+  {
+    "id": "b2c5d5d4-8a99-4632-ba94-50175bce6b02",
+    "kind": "group",
+    "ownerMemberId": "96608c36-c78f-469c-90bf-e1e43325eb9d"
+  },
+  {
+    "id": "0f43d719-8ec2-4ea8-98ee-bd569d88f582",
+    "kind": "group",
+    "ownerMemberId": "0f4ea827-6bd5-42db-95cc-977f35ebdb05"
+  },
+  {
+    "id": "6eb8d76e-1ab3-4644-8369-5e8f2d15eaa5",
+    "kind": "group",
+    "ownerMemberId": "47d463e5-fc72-40fc-aebd-da71b4f8b4d7"
+  },
+  {
+    "id": "ddfc5539-a5ac-4bc2-b175-32e605d858dc",
+    "kind": "group",
+    "ownerMemberId": "d879da27-1b37-4374-a097-c270704c8a51"
+  },
+  {
+    "id": "a5a5de19-a3e9-4754-a7e1-774bd15cadc5",
+    "kind": "group",
+    "ownerMemberId": "c0519ec9-27e3-4286-8daa-1756c0f600f3"
+  },
+  {
+    "id": "0eecaa12-f82c-4f1e-b258-357867e52550",
+    "kind": "group",
+    "ownerMemberId": "84e86aaa-b002-41f3-bb46-fe4648c5a1e8"
+  },
+  {
+    "id": "69c49b97-40ab-4345-b102-daa5099e0048",
+    "kind": "group",
+    "ownerMemberId": "82d9e9ff-f9f4-4ed4-b838-515eba6d7b23"
+  }
+]

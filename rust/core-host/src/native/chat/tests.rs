@@ -1421,3 +1421,370 @@ async fn unified_create_transfer_and_reinvite_are_atomic() {
     assert_eq!(rows[0]["content"], "visible");
     t.finish();
 }
+
+#[tokio::test]
+async fn cross_group_hierarchy_and_authority() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let a = tracked_group(&core);
+    macro_rules! call {
+        ($m:expr,$p:expr) => {
+            store::handle(&core, $m, &$p).await.expect("registered RPC")
+        };
+    }
+    let p = json!({"parentGroupId":a,"sourceMemberId":"A","clientRequestId":"one","ownerKind":"external","title":"review","members":[{"name":"B","templateName":"general"},{"name":"C","templateName":"general"}]});
+    let mut bad = p.clone();
+    bad["members"][1]["name"] = json!("B");
+    assert!(call!("group.child.create", bad).is_err());
+    let g = call!("group.child.create", p).unwrap()["group"].clone();
+    let b = &g["id"];
+    assert_eq!(g["members"].as_array().unwrap().len(), 2);
+    assert_eq!(g["ownerKind"], "external");
+    assert_ne!(g["ownerMemberId"], "A");
+    assert_eq!(call!("group.child.create", p).unwrap()["group"]["id"], *b);
+    bad = p.clone();
+    bad["title"] = json!("changed");
+    assert!(call!("group.child.create", bad).is_err());
+    assert!(
+        call!(
+            "group.parent.set",
+            json!({"groupId":a,"parentGroupId":b,"expectedParentGroupId":null})
+        )
+        .is_err()
+    );
+    assert!(call!("group.delete", json!({"groupId":a})).is_err());
+    assert!(
+        call!(
+            "group.participant.revoke",
+            json!({"groupId":b,"participantId":g["ownerMemberId"]})
+        )
+        .is_err()
+    );
+    assert!(
+        call!(
+            "group.update",
+            json!({"groupId":b,"ownerMemberId":g["members"][0]["id"]})
+        )
+        .is_err()
+    );
+    for extra in [
+        json!({"sourceMemberId":"A"}),
+        json!({"participantId":g["ownerMemberId"]}),
+        json!({"recipientIds":["A"]}),
+        json!({}),
+    ] {
+        let mut args = json!({"groupId":b,"text":"forged","clientSendId":"fake"});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert!(group::handle(&core, "group.send", &args).await.is_err());
+    }
+    assert_eq!(
+        db(&core)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM messages WHERE session_id=?",
+                [b.as_str().unwrap()],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    let query = json!({"sourceGroupId":a,"sourceClientSendId":"unrelated"});
+    assert_eq!(
+        call!("group.delegation.get", query).unwrap()["requests"],
+        json!([])
+    );
+    call!("group.owner.transfer",json!({"groupId":b,"participantId":g["members"][0]["id"],"expectedOwnerMemberId":g["ownerMemberId"]})).unwrap();
+    call!(
+        "group.participant.revoke",
+        json!({"groupId":b,"participantId":g["ownerMemberId"]})
+    )
+    .unwrap();
+    assert!(call!("group.child.create", p).is_err());
+    call!("group.delete", json!({"groupId":b})).unwrap();
+    let log = call!(
+        "group.delegation.get",
+        json!({"sourceGroupId":a,"clientRequestId":"one"})
+    )
+    .unwrap();
+    assert_eq!(log["requests"][0]["status"], "unavailable");
+    assert!(
+        log["audit"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["decision"] == "denied")
+    );
+}
+
+#[tokio::test]
+async fn cross_group_projection_and_decision() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let mut a = work_turn(&core, &sid, "A");
+    let call = json!({"name":"group_create_child","id":"call","input":{"clientRequestId":"one","title":"Review","ownerKind":"external","members":[{"name":"B"}]}});
+    assert!(cross::tool(&a, &call).await.is_err());
+    let src = publish_then_claim(&a, "take", "delegate");
+    a.work_execution = work::snapshot(&a).unwrap();
+    let result = cross::tool(&a, &call).await.unwrap();
+    let g = parse(result["content"].as_str().map(str::to_owned));
+    let target = g["groupId"].as_str().unwrap();
+    let p = json!({"groupId":target,"clientRequestId":"q","tasks":[{"title":"inspect","acceptance":"check"}],"text":"hello"});
+    let (d, replay) = cross::prepare(&db(&core).unwrap(), &a, &p).unwrap();
+    assert!(!replay);
+    let r = Receipt {
+        client: d["clientSendId"].as_str().unwrap().into(),
+        fingerprint: "message".into(),
+        kind: "group".into(),
+    };
+    ledger::accept(
+        &core,
+        target,
+        Some("hello"),
+        &[],
+        false,
+        Some(&r),
+        ledger::Target::External(&a, &d),
+    )
+    .unwrap();
+    let read = json!({"name":"group_external_read","id":"read","input":{"groupId":target,"requestId":d["requestId"]}});
+    {
+        let c = db(&core).unwrap();
+        assert!(cross::prepare(&c, &a, &p).unwrap().1);
+        let mut changed = p.clone();
+        changed["text"] = json!("conflict");
+        assert!(cross::prepare(&c, &a, &changed).is_err());
+        c.execute(
+            "UPDATE group_tasks SET status='running' WHERE group_id=?",
+            [target],
+        )
+        .unwrap();
+        c.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at,visibility) VALUES('sec',777,?1,'assistant','private',1,'private-to-author'),('pub',778,?1,'assistant','unrelated',1,'public')",[target]).unwrap();
+        ledger::evidence(
+            &c,
+            target,
+            Some(&r.client),
+            "publicMessages",
+            Some("777"),
+            None,
+        )
+        .unwrap();
+    }
+    assert!(work_call(&a, "tooearly", json!({"action":"submit","id":src["id"]})).is_err());
+    let content = cross::tool(&a, &read).await.unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!content.contains("private") && !content.contains("unrelated"));
+    let job = serde_json::from_str::<Value>(&content).unwrap()["work"][0].clone();
+    let mut b = work_turn(&core, target, g["members"][0]["id"].as_str().unwrap());
+    b.lease["requestId"] = d["requestId"].clone();
+    b.lease["clientSendId"] = d["clientSendId"].clone();
+    work_call(&b, "claim", json!({"action":"claim","id":job["id"]})).unwrap();
+    let submitted = work_call(&b, "submit", json!({"action":"submit","id":job["id"]})).unwrap();
+    let mut decision = json!({"action":"confirm","groupId":target,"id":job["id"],"requestId":d["requestId"],"updatedAt":job["updatedAt"]});
+    assert!(cross::decide(&a, &decision).is_err());
+    decision["updatedAt"] = submitted["updatedAt"].clone();
+    cross::decide(&a, &decision).unwrap();
+    {
+        let c = db(&core).unwrap();
+        cross::live(&c, &b).unwrap();
+        c.execute(
+            "UPDATE delegations SET deadline=1 WHERE target_send=?",
+            [&r.client],
+        )
+        .unwrap();
+        assert!(cross::live(&c, &b).is_err());
+        c.execute(
+            "UPDATE delegations SET deadline=? WHERE target_send=?",
+            params![now_ms() + 40000, r.client],
+        )
+        .unwrap();
+        assert!(cross::budget(&c, &b, &sid).is_err());
+        assert!(cross::budget(&c, &b, "other").unwrap() <= now_ms() + 35000);
+        c.execute(
+            "UPDATE external_participants SET revoked=? WHERE target=?",
+            params![now_ms(), target],
+        )
+        .unwrap();
+        assert!(cross::live(&c, &b).is_err());
+        assert!(cross::prepare(&c, &a, &p).is_err());
+        c.execute(
+            "UPDATE external_participants SET revoked=NULL WHERE target=?",
+            [target],
+        )
+        .unwrap();
+        c.execute("UPDATE group_work SET state='failed' WHERE sid=?", [&sid])
+            .unwrap();
+        assert!(cross::live(&c, &b).is_err());
+    }
+    assert!(cross::decide(&a, &decision).is_err());
+    b.finish();
+    a.finish();
+}
+
+#[tokio::test]
+async fn cross_group_tree_conflicts_and_reinvitation() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let a = tracked_group(&core);
+    macro_rules! call {
+        ($m:expr,$p:expr) => {
+            store::handle(&core, $m, &$p).await.unwrap()
+        };
+    }
+    let group = json!({"owner":{"name":"D","templateName":"general"}});
+    let b = call!("group.create", group).unwrap()["group"]["id"].clone();
+    let c = call!("group.create", group).unwrap()["group"]["id"].clone();
+    let m1 = json!({"groupId":b,"parentGroupId":c,"expectedParentGroupId":null});
+    let m2 = json!({"groupId":c,"parentGroupId":b,"expectedParentGroupId":null});
+    let (left, right) = tokio::join!(
+        store::handle(&core, "group.parent.set", &m1),
+        store::handle(&core, "group.parent.set", &m2)
+    );
+    assert_ne!(left.unwrap().is_ok(), right.unwrap().is_ok());
+    let (top, leaf) = if call!("group.list", json!({})).unwrap()["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|g| g["id"] == b && g["parentGroupId"] == c)
+    {
+        (c, b)
+    } else {
+        (b, c)
+    };
+    call!(
+        "group.parent.set",
+        json!({"groupId":top,"parentGroupId":a,"expectedParentGroupId":null})
+    )
+    .unwrap();
+    assert!(
+        call!(
+            "group.parent.set",
+            json!({"groupId":a,"parentGroupId":leaf,"expectedParentGroupId":null})
+        )
+        .is_err()
+    );
+    assert!(
+        call!(
+            "group.parent.set",
+            json!({"groupId":top,"parentGroupId":null,"expectedParentGroupId":null})
+        )
+        .is_err()
+    );
+    call!(
+        "group.parent.set",
+        json!({"groupId":top,"parentGroupId":null,"expectedParentGroupId":a})
+    )
+    .unwrap();
+    let grant = json!({"sourceGroupId":a,"sourceMemberId":"B","groupId":leaf,"read":true});
+    let old = call!("group.participant.grant", grant).unwrap();
+    call!("group.member.remove", json!({"groupId":a,"memberId":"B"})).unwrap();
+    let new = call!(
+        "group.member.add",
+        json!({"groupId":a,"name":"B","templateName":"general"})
+    )
+    .unwrap();
+    assert!(call!("group.participant.grant", grant).is_err());
+    let mut invite = grant.clone();
+    invite["sourceMemberId"] = new["member"]["id"].clone();
+    assert_ne!(
+        old["participantId"],
+        call!("group.participant.grant", invite).unwrap()["participantId"]
+    );
+}
+
+#[tokio::test]
+async fn cross_group_read_window_replay_and_restart() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let target = store::handle(
+        &core,
+        "group.create",
+        &json!({"owner":{"name":"reviewer","templateName":"general"}}),
+    )
+    .await
+    .unwrap()
+    .unwrap()["group"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut a = work_turn(&core, &sid, "A");
+    publish_then_claim(&a, "job", "text");
+    a.work_execution = work::snapshot(&a).unwrap();
+    db(&core).unwrap().execute("INSERT INTO messages(id,session_id,seq,role,content,created_at) VALUES('earlier',?,1,'user','before invite',1)",[&target]).unwrap();
+    let grant = json!({"sourceGroupId":sid,"groupId":target,"sourceMemberId":"A","read":true});
+    let visitor = store::handle(&core, "group.participant.grant", &grant)
+        .await
+        .unwrap()
+        .unwrap();
+    let payload = json!({"groupId":target,"text":"hello","clientRequestId":"test"});
+    assert!(cross::prepare(&db(&core).unwrap(), &a, &payload).is_err());
+    db(&core).unwrap().execute("INSERT INTO messages(id,session_id,seq,role,content,created_at,attachments,thinking_json) VALUES('second',?1,2,'assistant','visible',2,'hidden.png','secret'),('third',?1,3,'assistant','next',3,NULL,NULL)",[&target]).unwrap();
+    let mut read = json!({"name":"group_external_read","id":"check","input":{"groupId":target,"afterSeq":0,"limit":1}});
+    let first = cross::tool(&a, &read).await.unwrap();
+    let raw = first["content"].as_str().unwrap();
+    for hidden in ["before invite", "hidden.png", "secret", "next"] {
+        assert!(!raw.contains(hidden));
+    }
+    assert_eq!(serde_json::from_str::<Value>(raw).unwrap()["afterSeq"], 2);
+    read["input"]["afterSeq"] = json!(2);
+    assert!(
+        cross::tool(&a, &read).await.unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("next")
+    );
+    store::handle(&core, "group.participant.revoke", &visitor)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(cross::tool(&a, &read).await.is_err());
+    let mut grant = grant;
+    grant["send"] = json!(true);
+    store::handle(&core, "group.participant.grant", &grant)
+        .await
+        .unwrap()
+        .unwrap();
+    let (d, _) = cross::prepare(&db(&core).unwrap(), &a, &payload).unwrap();
+    let r = Receipt {
+        client: d["clientSendId"].as_str().unwrap().into(),
+        fingerprint: "sample".into(),
+        kind: "group".into(),
+    };
+    ledger::accept(
+        &core,
+        &target,
+        Some("hello"),
+        &[],
+        false,
+        Some(&r),
+        ledger::Target::External(&a, &d),
+    )
+    .unwrap();
+    a.finish();
+    drop(a);
+    drop(core);
+    let core = fixture::core(&scratch.0);
+    let mut a = work_turn(&core, &sid, "A");
+    publish_then_claim(&a, "later", "resume");
+    a.work_execution = work::snapshot(&a).unwrap();
+    let receipt = group::incoming(&a, &payload).await.unwrap();
+    assert_eq!(receipt["requestId"], d["requestId"]);
+    assert_eq!(receipt["status"], "interrupted");
+    assert_eq!(
+        db(&core)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM messages WHERE session_id=? AND content='hello'",
+                [target],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    a.finish();
+}

@@ -876,9 +876,27 @@ try {
       const core = {url: 'http://127.0.0.1:' + corePort, configPath: config, configDir: root};
       const rows = JSON.parse(fs.readFileSync(path.join(root, '..', 'receipts.json'), 'utf8'));
       assert(Array.isArray(rows) && rows.length);
-      for (const {label, groupId, clientSendId, userSeq, status, stopReason} of rows) {
+      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId} of rows) {
         assert(/^[a-z0-9-]+$/.test(label));
         checkpoint = 'paired-group-' + label;
+        if (view === 'sessionList') {
+          // The paired app starts on the list. Read the same core before any navigation.
+          assert.equal(rows[0].view, 'sessionList');
+          assert.equal(rows.length, 1);
+          const {sessions} = await rpc(core, 'session.list', {});
+          assert(parentGroupId && sessions.some(s => s.id === parentGroupId));
+          assert.equal(sessions.find(s => s.id === groupId)?.parentGroupId, parentGroupId);
+          await delay(2000);
+          const file = path.join(output, 'android-' + label + '.png');
+          assert.equal(await captureForeground(() => file), 'captured');
+          fs.writeFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+            label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
+            emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
+            indexSha256:sha(path.join(webRoot,'index.html')), method:'session.list',
+            groupId, parentGroupId, imageSha256:sha(file),
+          }) + '\n', {flag:'wx'});
+          continue;
+        }
         const task = await rpc(core, 'group.task.get', {groupId, clientSendId});
         assert.deepEqual([task.groupId, task.clientSendId, task.userSeq, task.status, task.stopReason],
           [groupId, clientSendId, userSeq, status, stopReason]);

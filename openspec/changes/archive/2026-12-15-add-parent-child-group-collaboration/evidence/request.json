@@ -1,0 +1,5 @@
+{
+  "text": "A，完成一次跨群库存核对。你是本群唯一成员。先用 group_work publish 单项总任务，用 group_route 结束发布轮，下次轮到你 claim 后自行执行。只向外传以下材料和具体分工，严禁传本群公告。材料：期初120，入库37，出库48，另报废9，安全线105，低于安全线须补足。① group_create_child 创建“库存复核”群，ownerKind external，members 只有 B、C 两个名字。再建“补货判断”群，ownerKind internal，只有 D。均用独立目录。② 先后立即 group_external_send 两群，不要等第一群完成再发第二群。库存复核指定 B C 两个 recipientIds，附两项 tasks，B 计算报废前库存写入 before.txt，C 计算报废后库存写入 after.txt，要求各自 claim 自己一项、write_file、submit 附数字并公开汇报。补货群 D 只用文字判定需补多少，不带 tasks。每次建群和发送用不同 clientRequestId。③ 用 group_external_read 按各自 requestId 读取，waitMs=15000。核实 B C 数字，逐项 group_external_decide confirm（复制最新 id 和 updatedAt）。确认两群均 completed。④ 向补货群带 previousRequestId 追问一次“补货后库存是多少？只回数值”，读回完成结果。⑤ 本群 submit 后验收总任务，主动 group_route 公开汇报数字及来源，不要发布额外工作。",
+  "groupId": "1babf1af-63dc-405d-9227-ae9a4046a38d",
+  "clientSendId": "inventory-1"
+}

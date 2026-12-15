@@ -1,0 +1,5 @@
+2026-12-14 23:23:40.273 [core:err] [rust-worker] fatal pid=4008: Invalid runtime path \\?\c:\users\76956\appdata\local\temp\aliasagent-children\v26\aliasagent-test-work: overlaps protected directory \\?\c:\users\76956\appdata\local\temp\aliasagent-children\v26
+2026-12-14 23:23:40.275 [core:err] worker exited before ready: exit code: 1
+2026-12-14 23:23:40.283 [shell] 核心在就绪前退出（exit=1）：worker exited before ready: exit code: 1
+最后一行输出：worker exited before ready: exit code: 1
+最后一行输出：worker exited before ready: exit code: 1

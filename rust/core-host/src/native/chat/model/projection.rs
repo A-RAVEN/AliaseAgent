@@ -26,8 +26,9 @@ fn history_at(
     limit: Option<i64>,
 ) -> Result<Vec<Value>, RpcError> {
     let mut query=conn.prepare("SELECT m.id,m.seq,m.role,m.content,m.tool_calls,m.thinking_json,m.author,m.visibility,
-        m.attachments,m.created_at,g.name,m.display_parts,g.legacy_until_seq FROM messages m
+        m.attachments,m.created_at,coalesce(g.name,'外部参与者 '||e.name),m.display_parts,g.legacy_until_seq FROM messages m
         LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
+        LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
         WHERE m.session_id=?1 AND (m.visibility='public' OR (m.author=?2 AND m.visibility='private-to-author'))
         AND (?2 IS NULL OR m.seq>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?2),-1))
         AND (?3 IS NULL OR m.seq<=?3 OR m.author=?2) ORDER BY m.seq,m.rowid")?;
@@ -100,6 +101,7 @@ mod tests {
         db.execute_batch("
             CREATE TABLE messages(id TEXT,seq INTEGER,session_id TEXT,role TEXT,content TEXT,tool_calls TEXT,
                 thinking_json TEXT,author TEXT,visibility TEXT,attachments TEXT,created_at INTEGER DEFAULT 0,display_parts TEXT);
+            CREATE TABLE external_participants(target TEXT,id TEXT,name TEXT);
             CREATE TABLE group_members(group_session_id TEXT,id TEXT,name TEXT,history_after_seq INTEGER,legacy_until_seq INTEGER);
             INSERT INTO group_members VALUES('g','other','同名🐈',NULL,NULL);
             INSERT INTO messages(id,seq,session_id,role,content,author,visibility) VALUES

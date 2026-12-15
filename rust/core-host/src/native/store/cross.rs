@@ -1,0 +1,465 @@
+//! Administrative operations. A relationship never confers message access.
+use super::*;
+use crate::native::{chat, resources::key};
+
+fn group(c: &Connection, id: &str) -> RpcResult {
+    let row = sessions::get(c, id)?;
+    if row["kind"] != "group" || !row["parentSessionId"].is_null() {
+        return Err(invalid("ordinary_group_required"));
+    }
+    Ok(row)
+}
+pub(crate) fn owner(c: &Connection, id: &str) -> Result<Option<String>, RpcError> {
+    Ok(c.query_row("SELECT owner_member_id FROM sessions s WHERE s.id=?1 AND s.kind='group' AND
+ (EXISTS(SELECT 1 FROM group_members m WHERE m.group_session_id=s.id AND m.id=s.owner_member_id AND m.removed_at IS NULL)
+ OR EXISTS(SELECT 1 FROM external_participants e JOIN group_members m ON m.id=e.member AND m.group_session_id=e.source WHERE e.target=s.id AND e.id=s.owner_member_id AND e.revoked IS NULL AND m.removed_at IS NULL))",[id],|r|r.get(0)).optional()?)
+}
+pub(super) fn decorate(c: &Connection, g: &mut Value) -> Result<(), RpcError> {
+    let id = field(g, "id");
+    let mut q = c.prepare(
+        "SELECT id,source,member,name,can_read,can_send,can_delegate,after_seq,revoked
+            FROM external_participants
+            WHERE target=?
+            ORDER BY rowid",
+    )?;
+    let participants=q.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"sourceMemberId":r.get::<_,String>(2)?,"name":r.get::<_,String>(3)?,"read":r.get::<_,bool>(4)?,"send":r.get::<_,bool>(5)?,"delegate":r.get::<_,bool>(6)?,"historyAfterSeq":r.get::<_,i64>(7)?,"revokedAt":r.get::<_,Option<i64>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let external = participants.iter().any(|p| p["id"] == g["ownerMemberId"]);
+    let mut q = c.prepare(
+        "SELECT id,source,target,source_send,target_send,trigger_seq,previous,status,reason
+            FROM delegations
+            WHERE (target=?1
+            OR source=?1)
+            AND operation='send'
+            ORDER BY rowid DESC
+            LIMIT 50",
+    )?;
+    g["delegations"]=Value::Array(q.query_map([id],|r|Ok(json!({"requestId":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"groupId":r.get::<_,String>(2)?,"sourceClientSendId":r.get::<_,Option<String>>(3)?,"clientSendId":r.get::<_,String>(4)?,"triggerSeq":r.get::<_,i64>(5)?,"previousRequestId":r.get::<_,Option<String>>(6)?,"status":r.get::<_,String>(7)?,"reason":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
+    g["externalParticipants"] = Value::Array(participants);
+    g["ownerKind"] = json!(if external { "external" } else { "internal" });
+    Ok(())
+}
+pub(super) fn check_delete(c: &Connection, id: &str) -> Result<(), RpcError> {
+    if c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE parent_group_id=?)",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid("has_children: 请先移走子群"));
+    }
+    check_source(c, id, None)?;
+    if c.query_row(
+        "SELECT EXISTS(SELECT 1
+            FROM delegations
+            WHERE (source=?1
+            OR target=?1)
+            AND status IN ('accepted','running','stopping'))
+            OR EXISTS(SELECT 1
+            FROM group_work
+            WHERE sid=?1
+            AND state='stopping')",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid("delegation_in_progress"));
+    }
+    Ok(())
+}
+fn check_source(c: &Connection, id: &str, m: Option<&str>) -> Result<(), RpcError> {
+    if c.query_row(
+        "SELECT EXISTS(SELECT 1
+            FROM external_participants e
+            JOIN sessions s ON s.owner_member_id=e.id
+            AND e.target=s.id
+            WHERE e.source=?1
+            AND (?2 IS NULL
+            OR e.member=?2)
+            AND e.revoked IS NULL)",
+        params![id, m],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid("external_owner: 请先转让目标群主"));
+    }
+    Ok(())
+}
+pub(super) fn check_remove(c: &Connection, id: &str, m: &str) -> Result<(), RpcError> {
+    check_source(c, id, Some(m))?;
+    if !c.query_row(
+        "SELECT EXISTS(SELECT 1
+            FROM group_members
+            WHERE group_session_id=?
+            AND id<>?
+            AND removed_at IS NULL)",
+        [id, m],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid("last_member: 至少保留一名内部成员"));
+    }
+    Ok(())
+}
+fn grant(
+    c: &Connection,
+    target: &str,
+    source: &str,
+    member: &str,
+    p: &Value,
+) -> Result<String, RpcError> {
+    group(c, source)?;
+    let name: String = c
+        .query_row(
+            "SELECT name
+            FROM group_members
+            WHERE group_session_id=?
+            AND id=?
+            AND removed_at IS NULL",
+            [source, member],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| invalid("source_member_required"))?;
+    if target == source
+        || c.query_row(
+            "SELECT EXISTS(SELECT 1
+            FROM group_members
+            WHERE group_session_id=?1
+            AND name=?2
+            AND removed_at IS NULL
+            UNION ALL SELECT 1
+            FROM external_participants
+            WHERE target=?1
+            AND (name=?2
+            OR (source=?3
+            AND member=?4))
+            AND revoked IS NULL)",
+            params![target, name, source, member],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(invalid("participant_conflict: 来源或名字冲突"));
+    }
+    let id = new_id();
+    c.execute("INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,(SELECT coalesce(max(seq),0)
+            FROM messages
+            WHERE session_id=?2))",params![id,target,source,member,name,boolean(p,"read",false)?,boolean(p,"send",false)?,boolean(p,"delegate",false)?])?;
+    Ok(id)
+}
+fn transfer(c: &Connection, target: &str, id: &str) -> Result<(), RpcError> {
+    if !c.query_row(
+        "SELECT EXISTS(SELECT 1
+            FROM group_members
+            WHERE group_session_id=?1
+            AND id=?2
+            AND removed_at IS NULL
+            UNION ALL SELECT 1
+            FROM external_participants
+            WHERE target=?1
+            AND id=?2
+            AND revoked IS NULL
+            AND can_send
+            AND can_read
+            AND can_delegate)",
+        [target, id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid(
+            "invalid_owner_member: 外部群主须有读、发言与委托权限",
+        ));
+    }
+    c.execute(
+        "UPDATE sessions SET owner_member_id=? WHERE id=?",
+        [id, target],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn audit(
+    c: &Connection,
+    p: &Value,
+    action: &str,
+    decision: &str,
+) -> Result<(), RpcError> {
+    let a = |k: &str| p[k].as_str();
+    c.execute("INSERT INTO delegation_audit(source,member,source_send,execution,client_key,target,request,step,call_id,action,decision,at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",params![a("sourceGroupId").or(a("parentGroupId")),a("sourceMemberId"),a("sourceClientSendId"),a("executionId"),a("clientRequestId"),a("groupId"),a("requestId"),a("stepId"),a("callId"),action,decision,now_ms()])?;
+    Ok(())
+}
+fn lookup(c: &Connection, p: &Value) -> RpcResult {
+    let src = optional(p, "sourceGroupId")?;
+    let req = optional(p, "requestId")?;
+    let send = optional(p, "sourceClientSendId")?;
+    let key = optional(p, "clientRequestId")?;
+    if req.is_none() && (src.is_none() || (send.is_none() && key.is_none())) {
+        return Err(invalid("需要 requestId 或来源群和发送 ID / 幂等键"));
+    }
+    let mut q=c.prepare("SELECT id,source,member,source_send,execution,client_key,target,participant,target_send,trigger_seq,previous,status,reason,created,operation
+            FROM delegations
+            WHERE (?1 IS NULL
+            OR source=?1)
+            AND (?2 IS NULL
+            OR id=?2)
+            AND (?3 IS NULL
+            OR source_send=?3)
+            AND (?4 IS NULL
+            OR client_key=?4)
+            ORDER BY rowid")?;
+    let requests=q.query_map(params![src,req,send,key],|r|{
+ let s=|i|r.get::<_,Option<String>>(i);
+ Ok(json!({"requestId":s(0)?,"sourceGroupId":s(1)?,"sourceMemberId":s(2)?,"sourceClientSendId":s(3)?,"executionId":s(4)?,"clientRequestId":s(5)?,"groupId":s(6)?,"participantId":s(7)?,"clientSendId":s(8)?,"triggerSeq":r.get::<_,Option<i64>>(9)?,"previousRequestId":s(10)?,"status":if s(12)?.as_deref()==Some("target_deleted"){Some("unavailable".to_owned())}else{s(11)?},"lastStatus":s(11)?,"reason":s(12)?,"createdAt":r.get::<_,i64>(13)?,"operation":s(14)?}))
+ })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut q = c.prepare(
+        "SELECT action,decision,step,call_id,at,request
+            FROM delegation_audit
+            WHERE (?1 IS NULL
+            OR source=?1)
+            AND (?2 IS NULL
+            OR request=?2)
+            AND (?3 IS NULL
+            OR source_send=?3)
+            AND (?4 IS NULL
+            OR client_key=?4)
+            ORDER BY seq",
+    )?;
+    let log = q
+        .query_map(params![src, req, send, key], |r| {
+            let s = |i| r.get::<_, Option<String>>(i);
+            let raw: String = r.get(1)?;
+            let (decision, reason) = match raw.split_once(':') {
+                Some((d, reason)) => (d, Some(reason)),
+                None => (raw.as_str(), None),
+            };
+            Ok(
+                json!({"action":s(0)?,"decision":decision,"reason":reason,"stepId":s(2)?,
+            "callId":s(3)?,"at":r.get::<_,i64>(4)?,"requestId":s(5)?}),
+            )
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"requests":requests,"audit":log}))
+}
+
+pub(crate) fn create(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {
+    let src = text(p, "parentGroupId")?;
+    let member = text(p, "sourceMemberId")?;
+    let client = text(p, "clientRequestId")?;
+    group(c, src)?;
+    let mut payload = p.clone();
+    for k in ["sourceClientSendId", "executionId", "callId", "stepId"] {
+        payload.as_object_mut().unwrap().remove(k);
+    }
+    let fp = key(json!(["create", payload]));
+    let saved = c
+        .query_row(
+            "SELECT target,id,fingerprint,participant
+            FROM delegations
+            WHERE source=?
+            AND member=?
+            AND client_key=?",
+            [src, member, client],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let (id, request) = if let Some((id, request, old, participant)) = saved {
+        if !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM external_participants WHERE id=? AND revoked IS NULL)",
+            [participant],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(invalid("participant_revoked"));
+        }
+        if old != fp {
+            return Err(invalid("idempotency_conflict"));
+        }
+        (id, request)
+    } else {
+        let list = p["members"]
+            .as_array()
+            .filter(|l| !l.is_empty())
+            .ok_or_else(|| invalid("internal_member_required"))?;
+        if list.iter().any(|m| {
+            !m.is_object()
+                || [
+                    "id",
+                    "memberId",
+                    "sourceMemberId",
+                    "participantId",
+                    "ownerMemberId",
+                ]
+                .iter()
+                .any(|k| m.get(*k).is_some())
+        }) {
+            return Err(invalid("新成员 ID 由核心生成"));
+        }
+        let kind = optional(p, "ownerKind")?.unwrap_or("internal");
+        if !matches!(kind, "external" | "internal") {
+            return Err(invalid("invalid_owner_kind"));
+        }
+        let created = sessions::create_in(
+            c,
+            cfg,
+            &json!({"title":p["title"],"owner":list[0],"workspace":p["workspace"],"maxRounds":p["maxRounds"]}),
+            true,
+        )?;
+        let id = text(&created["group"], "id")?.to_owned();
+        for m in &list[1..] {
+            members::modify_in(c, cfg, &created["group"], "group.member.add", m)?;
+        }
+        c.execute(
+            "UPDATE sessions SET parent_group_id=? WHERE id=?",
+            [src, &id],
+        )?;
+        let participant = grant(
+            c,
+            &id,
+            src,
+            member,
+            &json!({"send":true,"read":true,"delegate":true}),
+        )?;
+        if kind == "external" {
+            transfer(c, &id, &participant)?;
+        }
+        let request = new_id();
+        c.execute("INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,status,created) VALUES(?,?,?,?,?,?,?,'create',?,?,'completed',?)",params![request,src,member,p["sourceClientSendId"].as_str(),p["executionId"].as_str(),client,fp,id,participant,now_ms()])?;
+        (id, request)
+    };
+    let mut row = group(c, &id)?;
+    row["members"] = members::list(c, cfg, &id)?;
+    Ok(json!({"group":row,"requestId":request}))
+}
+
+fn change(c: &Connection, method: &str, p: &Value) -> RpcResult {
+    let id = text(p, "groupId")?;
+    let g = group(c, id)?;
+    match method {
+        "group.parent.set" => {
+            if p.get("expectedParentGroupId") != Some(&g["parentGroupId"]) {
+                return Err(invalid("parent_changed"));
+            }
+            if p.get("parentGroupId").is_none() {
+                return Err(invalid("需要 parentGroupId，移到根层请传 null"));
+            }
+            let parent = optional(p, "parentGroupId")?;
+            if let Some(a) = parent {
+                group(c, a)?;
+                if c.query_row(
+                    "WITH RECURSIVE ancestors(id) AS (SELECT ?1 UNION SELECT s.parent_group_id
+            FROM sessions s
+            JOIN ancestors a ON s.id=a.id
+            WHERE s.parent_group_id IS NOT NULL) SELECT EXISTS(SELECT 1
+            FROM ancestors
+            WHERE id=?2)",
+                    [a, id],
+                    |r| r.get::<_, bool>(0),
+                )? {
+                    return Err(invalid("parent_cycle: 不能挂到自身或后代"));
+                }
+            }
+            c.execute(
+                "UPDATE sessions SET parent_group_id=? WHERE id=?",
+                params![parent, id],
+            )?;
+        }
+        "group.participant.grant" => {
+            let participant = grant(
+                c,
+                id,
+                text(p, "sourceGroupId")?,
+                text(p, "sourceMemberId")?,
+                p,
+            )?;
+            return Ok(json!({"groupId":id,"participantId":participant}));
+        }
+        "group.participant.revoke" => {
+            let participant = text(p, "participantId")?;
+            if g["ownerMemberId"] == participant {
+                return Err(invalid("transfer_owner_first"));
+            }
+            if c.execute(
+                "UPDATE external_participants SET revoked=?
+            WHERE id=?
+            AND target=?
+            AND revoked IS NULL",
+                params![now_ms(), participant, id],
+            )? != 1
+            {
+                return Err(invalid("participant_not_found"));
+            }
+        }
+        "group.owner.transfer" => {
+            if p.get("expectedOwnerMemberId") != Some(&g["ownerMemberId"]) {
+                return Err(invalid("owner_changed"));
+            }
+            transfer(c, id, text(p, "participantId")?)?;
+        }
+        _ => return Err(invalid("unknown_action")),
+    }
+    Ok(json!({"group":group(c,id)?}))
+}
+
+pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
+    let create_group = method == "group.child.create";
+    let cfg = if create_group {
+        load_config(core)?
+    } else {
+        Value::Null
+    };
+    let _idle = if method == "group.owner.transfer" {
+        let id = text(p, "groupId")?;
+        if core.is_busy(id) {
+            return Err(invalid("busy"));
+        }
+        Some(chat::idle(id)?)
+    } else {
+        None
+    };
+    let mut c = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
+    if method == "group.delegation.get" {
+        return lookup(&c, p);
+    }
+    if [
+        "sourceClientSendId",
+        "ownerMemberId",
+        "executionId",
+        "stepId",
+        "callId",
+        "requestId",
+    ]
+    .iter()
+    .any(|k| p.get(*k).is_some())
+    {
+        return Err(invalid("reserved_identity"));
+    }
+    let tx = c.transaction()?;
+    let result = if create_group {
+        create(&tx, &cfg, p)
+    } else {
+        change(&tx, method, p)
+    };
+    match result {
+        Ok(v) => {
+            let mut entry = p.clone();
+            if create_group {
+                entry["groupId"] = v["group"]["id"].clone();
+                entry["requestId"] = v["requestId"].clone();
+            }
+            audit(&tx, &entry, method, "allowed")?;
+            tx.commit()?;
+            drop(c);
+            event(
+                core,
+                field(&entry, "groupId"),
+                "session.list.changed",
+                json!({}),
+            );
+            Ok(v)
+        }
+        Err(e) => {
+            tx.rollback()?;
+            audit(&c, p, method, "denied")?;
+            Err(e)
+        }
+    }
+}

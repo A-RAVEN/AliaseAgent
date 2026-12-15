@@ -89,6 +89,7 @@ pub(super) fn assign_inserted_seq(conn: &Connection) -> Result<i64, RpcError> {
 }
 pub(super) enum Target<'a> {
     Single(&'a str),
+    External(&'a Turn, &'a Value),
     Group,
 }
 pub(super) fn accept(
@@ -100,7 +101,7 @@ pub(super) fn accept(
     receipt: Option<&Receipt>,
     target: Target<'_>,
 ) -> Result<Option<i64>, RpcError> {
-    let group = matches!(target, Target::Group);
+    let group = !matches!(target, Target::Single(_));
     let mut conn = db(core)?;
     let tx = conn.transaction()?;
     if is_group(&tx, sid)? != group {
@@ -118,7 +119,7 @@ pub(super) fn accept(
         // A single turn is keyed by the same user ID in live updates and history.
         let id = match target {
             Target::Single(id) => id.to_owned(),
-            Target::Group => new_id(),
+            Target::Group | Target::External(..) => new_id(),
         };
         let now = now_ms();
         let links: Vec<_> = paths.iter().map(|p| json!({"path":p})).collect();
@@ -156,12 +157,25 @@ pub(super) fn accept(
         if !paths.is_empty() {
             event["imagesSupportedAtSend"] = json!(images)
         }
+        if let Target::External(_, d) = target {
+            tx.execute(
+                "UPDATE messages SET author=? WHERE id=?",
+                params![required(d, "participantId")?, id],
+            )?;
+            event["author"] = d["participantId"].clone();
+            event["requestId"] = d["requestId"].clone();
+        }
         message = Some(event);
     }
     if let Some(r) = receipt {
         tx.execute("INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status) VALUES(?1,?2,?3,?4,?5,'accepted')",
             params![sid,r.client,r.kind,r.fingerprint,seq])?;
     }
+    let notices = if let Target::External(turn, d) = target {
+        cross::record(&tx, turn, d, seq.ok_or_else(|| invalid("missing_trigger"))?)?
+    } else {
+        vec![]
+    };
     tx.commit()?;
     drop(conn);
     if child {
@@ -170,6 +184,7 @@ pub(super) fn accept(
     if let Some(v) = message {
         event(core, sid, group, None, "user.message", v)
     }
+    work::notify(core, sid, None, None, notices);
     if let Some(title) = title {
         event(
             core,

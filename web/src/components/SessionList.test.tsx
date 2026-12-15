@@ -106,3 +106,55 @@ describe('SessionList 内联重命名', () => {
     expect(onRename).not.toHaveBeenCalled();
   });
 });
+
+describe('会话树', () => {
+  const group = (id: string, parentGroupId: string | null = null): Session =>
+    ({ ...session, id, title: id, kind: 'group', parentGroupId });
+  const sessions = [group('孙群', '子群'), group('独立'), group('子群', '开发群'),
+    group('同级', '开发群'), group('开发群'), group('可见', '不可见')];
+  const ids = () => screen.getAllByTestId('session-row').map(row => row.dataset.sessionId);
+  const button = (name: string) => screen.getByRole('button', { name });
+  function show() {
+    const props = { sessions, currentSessionId: '独立', onSelect: vi.fn(), onCreate: vi.fn(),
+      onRename: vi.fn(), onDelete: vi.fn() };
+    const view = render(<SessionList {...props} />);
+    return { ...props, update: (currentSessionId: string, items = sessions) =>
+      view.rerender(<SessionList {...props} sessions={items} currentSessionId={currentSessionId} />) };
+  }
+
+  it('分支按最近活动提升，缺失上级的群留在根层，点击子群使用其自身 ID', () => {
+    const { onSelect } = show();
+    expect(ids()).toEqual(['开发群', '子群', '孙群', '同级', '独立', '可见']);
+    expect(screen.getAllByTestId('session-row').map(row => row.parentElement?.dataset.depth))
+      .toEqual(['0', '1', '2', '1', '0', '0']);
+    expect(screen.getByTestId('session-list').innerHTML).not.toContain('不可见');
+    fireEvent.click(screen.getByText('孙群'));
+    expect(onSelect).toHaveBeenCalledWith('孙群');
+  });
+
+  it('折叠不切换群，保持内层状态，外部选中展开路径，刷新不重置折叠', () => {
+    const { onSelect, update } = show();
+    fireEvent.click(button('折叠 子群'));
+    fireEvent.click(button('折叠 开发群'));
+    expect(ids()).toEqual(['开发群', '独立', '可见']);
+    fireEvent.click(button('展开 开发群'));
+    expect(ids()).not.toContain('孙群');
+    fireEvent.click(button('折叠 开发群'));
+    expect(onSelect).not.toHaveBeenCalled();
+    update('孙群');
+    expect(screen.getByText('孙群').closest('button')?.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(button('折叠 开发群'));
+    update('孙群', [...sessions]);
+    expect(ids()).not.toContain('孙群');
+    update('孙群', [group('子群','独立'),...sessions.filter(g => g.id !== '子群')]);
+    expect(ids()).toEqual(['独立', '子群', '孙群', '开发群', '可见']);
+  });
+
+  it('断开异常循环，每个群可访问一次，忽略旧的子运行字段', () => {
+    const { update } = show();
+    update('甲', [group('甲','乙'),group('乙','甲'),{...group('普通群'),parentSessionId:'甲'}]);
+    expect(ids()).toEqual(['乙','甲','普通群']);
+    fireEvent.click(button('折叠 乙'));
+    expect(ids()).toEqual(['乙','普通群']);
+  });
+});

@@ -1,0 +1,5 @@
+{
+  "text": "A，另做一次定向撤单核对。本群单独发布一项工作，下一调度认领。不要新建群。用 group_external_send 向同一库存复核群 41a7a561-85dc-44f7-9aaf-c5290e978ae7 连发两笔，第一笔 clientRequestId=withdraw-b 只指定 B（5a6e3269-0d6b-4195-976b-e85ace40901a），发布一项 B 的 tasks，要求 B 认领后只读 before.txt 核对库存，不写文件，submit 后等验收。第二笔 clientRequestId=keep-c 只指定 C（07b71b32-28cc-4081-8381-33a5c864f034），不带 tasks，文字要求 C 只公开回复「保留C-100」，别碰B的工作。两笔立即发送，不要等回信。拿到两个 requestId 后立即用 group_external_decide action=cancel 只撤第一笔，绝对不要 confirm 第一笔。随后用完全相同参数和同一键重放第二笔一次验证幂等。按请求读取两笔状态至终态，核对第二笔正常回复。因委托取消，本群总工作按规则 fail 写明原因，不再重开或发布。最后在开发群主动汇报两个结果和重放回执。",
+  "clientSendId": "isolation-2",
+  "groupId": "1babf1af-63dc-405d-9227-ae9a4046a38d"
+}

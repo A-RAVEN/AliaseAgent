@@ -235,6 +235,17 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
         check_mobile(core, device, method, p)?;
     }
     match method {
+        "group.list" | "session.list" if device.is_some() => {
+            let mut page = store::handle(core, method, p).await.ok_or_else(unknown)??;
+            filter_group_links(
+                &mut page[if method == "group.list" {
+                    "groups"
+                } else {
+                    "sessions"
+                }],
+            );
+            Ok(page)
+        }
         "config.save" if device.is_some() => store::save_mobile_config(core, p).await,
         "core.ping" => {
             core.wait_for_debug_stall().await;
@@ -381,4 +392,78 @@ fn directories(root: &Path, value: Value) -> RpcResult {
         .map(|d| json!(d))
         .unwrap_or_else(|| json!("@drives"));
     Ok(json!({"path":path,"parent":parent,"directories":folders,"exists":true,"isDirectory":true}))
+}
+
+// Links can reference a deleted group, a revoked invite or a group outside
+// the device's current list. Do not turn a stale link into a new capability.
+fn filter_group_links(rows: &mut Value) {
+    let Some(groups) = rows.as_array_mut() else {
+        return;
+    };
+    let visible: std::collections::HashSet<_> = groups
+        .iter()
+        .filter(|g| g["kind"] == "group")
+        .filter_map(|g| g["id"].as_str().map(str::to_owned))
+        .collect();
+    let allowed = |v: &Value| v.as_str().is_some_and(|id| visible.contains(id));
+    for group in groups {
+        if !allowed(&group["parentGroupId"]) {
+            group["parentGroupId"] = Value::Null;
+        }
+        if let Some(items) = group["externalParticipants"].as_array_mut() {
+            for p in items {
+                if !p["revokedAt"].is_null() || !allowed(&p["sourceGroupId"]) {
+                    p["sourceGroupId"] = Value::Null;
+                    p["sourceMemberId"] = Value::Null;
+                }
+            }
+        }
+        if let Some(records) = group["delegations"].as_array_mut() {
+            records.retain(|r| allowed(&r["groupId"]) && allowed(&r["sourceGroupId"]));
+            for row in records {
+                for key in ["sourceClientSendId", "clientSendId", "reason"] {
+                    row.as_object_mut().unwrap().remove(key);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod cross_access {
+    use super::*;
+    #[test]
+    fn cross_group_hidden_ancestor() {
+        let mut data = json!([{"kind":"group","id":"target","parentGroupId":"hidden","externalParticipants":[
+        {"id":"p","sourceGroupId":"hidden","sourceMemberId":"secret","name":"historical"}],
+        "delegations":[{"sourceGroupId":"hidden","groupId":"target"}]}]);
+        filter_group_links(&mut data);
+        assert!(!data.to_string().contains("hidden"));
+        assert!(!data.to_string().contains("secret"));
+        assert_eq!(data[0]["externalParticipants"][0]["name"], "historical");
+    }
+    #[test]
+    fn cross_group_desktop_only() {
+        let root = std::env::temp_dir().join(crate::native::new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        for method in [
+            "group.participant.grant",
+            "group.participant.revoke",
+            "group.child.create",
+            "group.parent.set",
+            "group.owner.transfer",
+            "group.delegation.get",
+            "group.external.send",
+        ] {
+            assert_eq!(
+                check_mobile(&core, "phone", method, &json!({}))
+                    .unwrap_err()
+                    .code,
+                -32601
+            );
+        }
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

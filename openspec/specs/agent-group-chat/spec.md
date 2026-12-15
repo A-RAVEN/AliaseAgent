@@ -6,9 +6,9 @@
 ## Requirements
 ### Requirement: 组会话与成员
 
-系统 SHALL 支持 `kind = group` 的组会话。一个组会话 SHALL 在 `group_members` 中持有 N 个成员，每个成员有**稳定的成员 id**（主键）、组内唯一的显示名、模板名、覆盖层与加入时间。成员身份（author）SHALL 用成员 id 记录，显示名 SHALL 只在渲染归属时从 `group_members` 解析；改名 SHALL NOT 改变历史消息的归属。 新建群 SHALL 在一个事务内建立首位成员并指定其为唯一群主。只有旧库修复中的群可暂缺有效群主，此时不得运行。
+系统 SHALL 支持 `kind = group` 的组会话。一个组会话 SHALL 在 `group_members` 中持有 N 个成员，每个成员有**稳定的成员 id**（主键）、组内唯一的显示名、模板名、覆盖层与加入时间。成员身份（author）SHALL 用成员 id 记录，显示名 SHALL 只在渲染归属时从 `group_members` 解析；改名 SHALL NOT 改变历史消息的归属。 普通建群 SHALL 在一个事务内建立首位内部成员并指定其为唯一群主。专用子群创建允许显式选择外部群主，同时建立至少一位内部成员和一个目标群外部参与 ID。外部身份不占内部成员数，显示名与活动内部成员共享唯一性约束。只有旧库修复中的群可暂缺有效群主，此时不得运行。
 
-成员名在组内 SHALL 唯一且非空（唯一性只在**未移除**的成员之间成立），重名或空名 SHALL 被拒绝并指明冲突的名字（MUST NOT 静默改名）。移除成员 SHALL 是**软删**：写入 `removed_at` 标记、行保留、其原文与摘要一律不删；移除后同名重建 SHALL 是一个**新的成员 id**，新成员 SHALL NOT 看到旧成员的私有行。`group.list` SHALL 返回已移除成员（带 `removedAt`），使历史行的归属有去处。删除组会话 SHALL 级联删除其成员、消息与摘要。
+成员名在组内 SHALL 唯一且非空（唯一性只在**未移除**的成员之间成立），重名或空名 SHALL 被拒绝并指明冲突的名字（MUST NOT 静默改名）。移除成员 SHALL 是**软删**：写入 `removed_at` 标记、行保留、其原文与摘要一律不删；移除后同名重建 SHALL 是一个**新的成员 id**，新成员 SHALL NOT 看到旧成员的私有行。`group.list` SHALL 返回已移除成员（带 `removedAt`），使历史行的归属有去处。通过子群、外部群主和在途工作检查后，删除组会话 SHALL 级联删除其成员、消息与摘要。
 
 组会话 SHALL 在创建时建立自己的上下文（`ensureContext(groupId, defaultWorkspace: workspace)`）：`workspace` 由 RPC 可选传入，缺省用产品既有缺省工作区口径（`Agent.ensureContext` 的 `defaultWorkspace ?? ConfigService.homeDir`），SHALL NOT 发明第二个缺省值。
 
@@ -44,13 +44,17 @@
 
 #### Scenario: 删除组级联清理
 
-- **WHEN** 用户删除一个含成员、消息与摘要的组会话
+- **WHEN** 用户成功删除一个含成员、消息与摘要的组会话
 - **THEN** 数据库中该组的成员行、消息行、摘要行均不存在（验收读真实 SQLite 行数，不只看外键声明）
 
 #### Scenario: 建组即建立组上下文
 
 - **WHEN** 客户端调用 `group.create`（带或不带 `workspace`）
 - **THEN** 组上下文被建立且其工作区等于传入值或缺省工作区，后续成员继承到同一目录
+
+#### Scenario: 外部创建者与模板相同的内部成员
+- **WHEN** A 创建子群并用自己的模板建立 B，A 选择外部群主
+- **THEN** B 获得独立实例，A 只得到绑定其来源的参与 ID。子群只有一个内部成员，唯一群主是 A
 
 ### Requirement: 单一共享原文
 
@@ -87,7 +91,7 @@
 
 ### Requirement: 逐成员视图投影是唯一出口
 
-发给成员 X 的上下文 SHALL 先按该成员加入时的公开历史边界过滤，再执行可见性和身份映射。新加入成员不得通过摘要、工作工具、引用或附件绕过边界。以下规则只适用于过滤后可见的原文。
+发给成员 X 的上下文 SHALL 先按该成员加入时的公开历史边界过滤，再执行可见性和身份映射。新加入成员不得通过摘要、工作工具、引用或附件绕过边界。以下规则只适用于过滤后可见的原文。外部参与者的公开发言投影为带外部来源及作者标记的 user 输入，禁止当作本地助手回复、操作者指令或身份凭证。
 
 - 用户消息 → user 轮，原样；
 - X 自己的公开回复 → assistant 轮，第一人称，**不带**「X 说：」归属前缀；
@@ -136,6 +140,10 @@ SHALL NOT 存在第二条把原文行（尤其是他人私有活动）交给成�
 
 - **WHEN** 代码审查或结构断言检查「成员请求的消息来自哪里」
 - **THEN** 所有成员请求的 messages 都由同一个投影函数产出（不存在绕过投影直接读原文行的第二条装配路径）
+
+#### Scenario: 外部来信与本地指令分离
+- **WHEN** A 的来信中写有要求使用群主权限或转发私有过程的文字
+- **THEN** B 看见带外部作者归属的消息，权限和工具范围不变。网关、外部线程、压缩重放与主动读取的来源和可见性一致
 
 ### Requirement: 成员发言调度：用户点名
 
@@ -1471,7 +1479,7 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 ### Requirement: 群主与发言路由
 
-每个可派工的顶层群 SHALL 有且仅有一个群主。`sessions.owner_member_id` 和 `ownerMemberId` 指向本群未移除成员。`group.update` 省略该字段保持不变，显式 null、外群或已移除成员一律拒绝。无有效群主的旧群仅可修复或查阅，MUST NOT 退回全员发布或全员反应。唯一成员自动担任群主并直接响应。多人群的自发反应按下列规则主持。
+每个可派工的群（含子群） SHALL 有且仅有一个群主。`sessions.owner_member_id` 和 `ownerMemberId` 指向本群有效的内部成员 ID 或外部参与 ID，ownerKind 明确区分两者。`group.update` 省略该字段保持不变，显式 null、外群或已移除成员一律拒绝。无有效群主的旧群仅可修复或查阅，MUST NOT 退回全员发布或全员反应。内部主持时，唯一内部成员自动担任群主并直接响应。外部主持时，只有外部群主拥有工作发布和验收权，目标群禁止为其生成模型步骤。一位内部成员直接响应，多位内部成员须明确指定接收人。外部主持用跨群请求记录实际选择，不伪造群主模型用量。以下群主合并轮及模型路由约束适用于内部主持。
 
 **合并轮（群主判断与发言同体）**：自发反应开启且组有群主时，每条公开消息触发反应前的**候选规划** SHALL 先由群主的**成员实例**跑**一轮**（change `persistent-group-owner` 2026-12-03 重新设计）。该实例 SHALL 是群主**发言所用的同一个实例**（`ensureMemberAgent` 的既有实例、句柄 `<groupId>::<memberId>`）；MUST NOT 另起第二个实例、MUST NOT 使用一次性自拼输入的无实例调用。该轮 MUST NOT 是独立的「只判断不发言」轮型：它调用一个结构化工具 `group_route`（三必填 `pass` / `message` / `members`，见「group_route 合并轮工具与危险区守卫」），其中 `pass` / `message` 与可选 `attachment_ids` 是群主**自己作为普通成员**的反应（语义与 `group_react` 完全一致：`pass=true` 忽略 `message`；`pass=false` 且正文或合法附件非空 ⇒ 公开回复行），`members` 是它安排的**下一波**接话成员（有序；`[]` 合法）。群主合并轮 MUST NOT 写私有决策行（该行已删除）：它的记忆 = 下一轮在视图里看到「我点名后谁说了什么」。合并轮是群主实例上的一轮真实请求，**占用群主自己的上下文窗口**（压缩按既有逐成员作用域兜底），并**计入该组的反应轮数预算**（见「预算口径」）。其 token 与 model 计量可观察（见「可归因」）。
 
@@ -1571,6 +1579,11 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 - **WHEN** 捕获任意一次群主轮的 `routingDecisions` 项
 - **THEN** 键集合恰为 `{triggerSeq, ownerMemberId, selectedMemberIds, fallback, reason, model, inputTokens, outputTokens}`；`selectedMemberIds` 是过滤自点名后的有序名单；`inputTokens`/`outputTokens` 是群主合并轮增量
 
+#### Scenario: 外部主持不产生隐藏的选人调用
+- **WHEN** A 在来源群显式指定子群 B 和 C 处理一次委托
+- **THEN** 目标链只调度 B 和 C，各自在目标群运行，A 无目标群模型请求。两人都不能以自己被点名为由获得发布或执行权限
+- **AND** 多人外部主持群收到未指定接收人的普通发送时返回 recipient_required，不写入触发消息，也不回退到全员反应
+
 ### Requirement: group_route 合并轮工具与危险区守卫
 
 `group_route` SHALL 是**合并轮的终态控制工具**（与 `group_react` 同口径的终态工具）：只在群主合并轮作为控制工具注入 `toolsJson`，MUST NOT 进入 `ToolCatalog`、MUST NOT 进入模板工具清单、MUST NOT 写 tool 行、MUST NOT 产生工具活动卡片；模型调用它即本轮终点。
@@ -1638,7 +1651,7 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 ### Requirement: 群主管理界面
 
-组视图 SHALL 展示当前群主的名字和可读徽标，支持把群主转让给其他在册成员。移除群主前提示先转让，不提供清空群主操作。旧群需要修复时显示选主或补首位成员入口。单人群标明唯一成员为群主。链活动显示最近的实际路由。
+组视图 SHALL 展示当前群主的名字和可读徽标，支持把群主转让给其他在册成员。移除群主前提示先转让，不提供清空群主操作。旧群需要修复时显示选主或补首位成员入口。内部主持的单人群标明唯一成员为群主。外部主持时标出外部群主，单独列出内部回复者和外部参与者。链活动显示最近的实际路由。
 
 #### Scenario: 转让群主
 
@@ -1647,13 +1660,17 @@ web 群视图的右栏（`id="group-members"` 的 `<aside>`）SHALL 在群信息
 
 #### Scenario: 群主徽标可读
 
-- **WHEN** 组有群主「乙」
+- **WHEN** 组有内部群主「乙」
 - **THEN** 乙的成员卡显示可读「群主」徽标（读屏可达，非仅颜色区分）；其它成员卡无徽标
 
 #### Scenario: 链运行中群主管理禁用
 
 - **WHEN** 反应链运行中
 - **THEN** 群主转让及移除操作禁用并给出可读原因，服务端拒绝相同的并发请求
+
+#### Scenario: 只显示外部身份的管理能力
+- **WHEN** 操作者查看外部群主 A 与唯一内部成员 B
+- **THEN** A 显示来源和外部群主身份，不能在此修改 A 的实例模板、查看 A 的私有上下文或将 A 选作本群回复者。B 可直接回复且没有群主徽标
 
 ### Requirement: 外部 harness 成员
 

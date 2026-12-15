@@ -719,6 +719,15 @@ pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
 
 async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let name = required(call, "name")?;
+    if matches!(
+        name,
+        "group_create_child"
+            | "group_external_send"
+            | "group_external_read"
+            | "group_external_decide"
+    ) {
+        return cross::tool(turn, call).await;
+    }
     if name == "read_image" {
         if !cfg.images && cfg.provider["kind"] != "codex" {
             return Err(invalid("当前模型未声明图片输入能力"));

@@ -189,7 +189,7 @@ fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
     seed(&old);
     let db = root.db();
     let backup = root.snapshot();
-    for (conn, version) in [(&db, 26), (&backup, 20)] {
+    for (conn, version) in [(&db, 27), (&backup, 20)] {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
@@ -698,4 +698,33 @@ fn work_v23_preserves_existing_tasks_without_criteria() {
         )
         .unwrap()
     );
+}
+
+#[test]
+fn cross_group_migration_rollback_and_reopen() {
+    let tmp = Temp::new();
+    let c = tmp.db();
+    c.execute_batch("DROP INDEX children_by_parent; ALTER TABLE sessions DROP COLUMN parent_group_id; CREATE TABLE children_by_parent (id TEXT); PRAGMA user_version=26;").unwrap();
+    drop(c);
+    assert!(open(&tmp.0, &tmp.0.join("config.json")).is_err());
+    let c = Connection::open(tmp.file()).unwrap();
+    for db in [&c, &tmp.snapshot()] {
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            26
+        );
+        assert!(db.prepare("SELECT parent_group_id FROM sessions").is_err());
+    }
+    c.execute_batch("DROP TABLE children_by_parent").unwrap();
+    drop(c);
+    for _ in 0..2 {
+        let db = tmp.db();
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            27
+        );
+        db.prepare("SELECT parent_group_id FROM sessions").unwrap();
+    }
 }

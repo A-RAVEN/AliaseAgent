@@ -148,3 +148,39 @@ if ($LASTEXITCODE -eq 0) {
 ```
 
 第二个脚本复用两个已有模板，返回群 ID、触发序号、路由决定、步骤、公开发言及工具摘要。默认等待 120 秒；超时保留这些标识，仍可打开 GUI 查看群的后续进展。
+
+## 管理父子群与检查委托
+
+在电脑上用 group.list 查询父群 ID、在册成员 ID 和实际模板名。下面示例创建一个由父群成员主持的审查群。改成 internal 即由 B 主持。重复相同操作沿用原键。
+
+~~~powershell
+$cli = '.\aliasagent.exe'
+$endpoint = @('--profile', 'daily', 'call')
+$group = @{
+  parentGroupId = '父群ID'
+  sourceMemberId = '父群中A的成员ID'
+  title = '审查群'
+  clientRequestId = 'review-01'
+  ownerKind = 'external'
+  members = @(
+    @{name = 'B'; templateName = 'general'}
+    @{name = 'C'; templateName = 'general'}
+  )
+}
+$group | ConvertTo-Json -Depth 5 | & $cli @endpoint group.child.create
+~~~
+
+用 group.parent.set 调整层级，带上 groupId、expectedParentGroupId 和 parentGroupId，根层传 null。group.participant.grant 使用 groupId、sourceGroupId、sourceMemberId 和 read、send、delegate 三个布尔值。撤销用 group.participant.revoke，传 groupId 和目标参与 ID participantId。group.owner.transfer 还须携带 expectedOwnerMemberId。通过 methods 查询各接口的参数示例。
+
+Agent 在自己的执行中调用工具。建群时传入 title、clientRequestId、ownerKind 和 members，其中成员只填 name。发言时传 groupId、clientRequestId、text。外部群主向多人派工时再传 recipientIds 和 tasks，每项填写 title 和 acceptance。读取用 groupId 和 requestId，可传 waitMs、afterSeq、limit。确认用 groupId、requestId、action=confirm、工作 id 和刚读取的 updatedAt。追问用新发送键和 previousRequestId。CLI 不提供冒充成员的发言方法。
+
+~~~powershell
+$query = @{sourceGroupId = '父群ID'; sourceClientSendId = '原发送ID'}
+$links = $query | ConvertTo-Json | & $cli @endpoint group.delegation.get | ConvertFrom-Json
+foreach ($item in $links.requests | Where-Object operation -eq 'send') {
+  @{groupId = $item.groupId; clientSendId = $item.clientSendId} |
+    ConvertTo-Json | & $cli @endpoint group.task.get
+}
+~~~
+
+已知跨群请求时也可只传 requestId 调用 group.delegation.get。来源发送、执行、目标回执和审计编号可相互核对。检查重放时应对照请求 ID 和触发序号，相同正文可能来自不同委托。

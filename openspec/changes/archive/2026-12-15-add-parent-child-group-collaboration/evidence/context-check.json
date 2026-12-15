@@ -1,0 +1,38 @@
+[
+  {
+    "member": "A",
+    "model": "deepseek/deepseek-flash",
+    "capturedAt": "2026-12-14T15:21:01.570946Z",
+    "input": 8299,
+    "homeMarker": true,
+    "externalData": true,
+    "sha256": "CA01E7332EB5518844D5590A8876DF64913CE6B78FB90B09C1B6C2E1625BCECE"
+  },
+  {
+    "member": "D",
+    "model": "deepseek/deepseek-flash",
+    "capturedAt": "2026-12-14T15:20:56.518449Z",
+    "input": 2638,
+    "homeMarker": false,
+    "externalData": false,
+    "sha256": "A60CB8B8B3E4CB4667B679F604A70509BE3ADE1FBF5E931B6987B841E60F1090"
+  },
+  {
+    "member": "B",
+    "model": "deepseek/deepseek-flash",
+    "capturedAt": "2026-12-14T15:20:50.694216Z",
+    "input": 3325,
+    "homeMarker": false,
+    "externalData": false,
+    "sha256": "6E97C2A131D48A0A026D3644988FBD0BB869C21AB987BB89A5FDBB4301FF9C4A"
+  },
+  {
+    "member": "C",
+    "model": "deepseek/deepseek-flash",
+    "capturedAt": "2026-12-14T15:20:51.018765Z",
+    "input": 3186,
+    "homeMarker": false,
+    "externalData": false,
+    "sha256": "AA80101A5794A3BE86D684EB3B5280C44DB46775CDAA2F7166D01E281901A7FF"
+  }
+]

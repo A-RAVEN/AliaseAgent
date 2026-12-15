@@ -8,11 +8,12 @@
 // 模板 props、页脚模板下拉 / 群说明 / 失败提示区块全部移除；页脚槽只剩 `ChatShell`
 // 的 `sidebarFooter`（全局设置菜单 + 用户头像块）。
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Plus } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { sessionKindBadge, sessionKindLabel } from '../layout/model';
 import type { Session } from '../protocol';
+import { ancestors, sessionTree, visibleRows } from './sessionTree';
 
 /** 行高：text-sm(20) + py-2(8×2) = 36。 */
 const ROW_HEIGHT = 36;
@@ -50,12 +51,45 @@ export function SessionList({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
 
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const tree = useMemo(() => sessionTree(sessions), [sessions]);
+  const rows = useMemo(() => visibleRows(tree.roots, collapsed), [tree, collapsed]);
+  const selectedParents = useMemo(() => ancestors(tree, currentSessionId), [tree, currentSessionId]);
+  const lastPath = useRef<string | null>(null);
   const virtualizer = useVirtualizer({
-    count: sessions.length,
+    count: rows.length,
+    getItemKey: index => rows[index].node.session.id,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 6,
   });
+
+  // A navigation or reparent reveals the selection. A refresh must not undo
+  // the user's choice to close the branch containing the current chat.
+  useLayoutEffect(() => {
+    if (!currentSessionId || !tree.nodes.has(currentSessionId)) {
+      lastPath.current = null;
+      return;
+    }
+    const path = JSON.stringify([currentSessionId, ...selectedParents]);
+    if (lastPath.current === path) return;
+    if (selectedParents.some(id => collapsed.has(id))) {
+      setCollapsed(new Set([...collapsed].filter(id => !selectedParents.includes(id))));
+      return;
+    }
+    lastPath.current = path;
+    const index = rows.findIndex(row => row.node.session.id === currentSessionId);
+    if (index >= 0 && scrollRef.current?.clientHeight) virtualizer.scrollToIndex(index, { align: 'auto' });
+  }, [collapsed, currentSessionId, rows, selectedParents, tree, virtualizer]);
+
+  function toggle(id: string) {
+    setCollapsed(previous => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   const pendingDelete = sessions.find((session) => session.id === pendingDeleteId) ?? null;
 
@@ -127,14 +161,20 @@ export function SessionList({
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
             {virtualizer.getVirtualItems().map((virtualItem) => {
-              const session = sessions[virtualItem.index];
+              const { node, depth, last } = rows[virtualItem.index];
+              const { session, children, parent } = node;
+              const expanded = !collapsed.has(session.id);
+              const indent = Math.min(depth, 4) * 16;
+              const containsSelection = !expanded && selectedParents.includes(session.id);
               const selected = session.id === currentSessionId;
               const editing = session.id === editingId;
               const badge = sessionKindBadge(session);
               return (
                 <div
                   key={session.id}
+                  data-depth={depth}
                   style={{
+                    paddingLeft: editing ? 0 : indent,
                     position: 'absolute',
                     top: 0,
                     left: 0,
@@ -142,8 +182,16 @@ export function SessionList({
                     height: ROW_HEIGHT,
                     transform: `translateY(${virtualItem.start}px)`,
                   }}
-                  className="flex items-center gap-1"
+                  className={'session-branch flex items-center rounded-card ' +
+                    (selected ? 'bg-surface-2' : 'hover:bg-surface-2')}
                 >
+                  {!editing && parent && (
+                    <span aria-hidden="true" style={{ left: indent - 4 }}
+                      className={'pointer-events-none absolute top-0 w-2 border-l border-line ' +
+                        (last ? 'h-1/2 rounded-bl border-b' : 'h-full')}>
+                      {!last && <span className="absolute top-1/2 w-2 border-t border-line" />}
+                    </span>
+                  )}
                   {editing ? (
                     <>
                       <input
@@ -184,18 +232,29 @@ export function SessionList({
                     </>
                   ) : (
                     <>
+                      {children.length > 0 ? (
+                        <button type="button" aria-expanded={expanded}
+                          aria-label={(expanded ? '折叠 ' : '展开 ') + session.title}
+                          title={(expanded ? '折叠' : '展开') + '子群（' + children.length + '）'}
+                          onClick={() => toggle(session.id)}
+                          className={'flex h-full w-6 shrink-0 items-center justify-center rounded-card hover:text-fg ' +
+                            (containsSelection ? 'text-accent' : 'text-muted')}>
+                          <ChevronRight size={15} aria-hidden="true" className={expanded ? 'rotate-90' : ''} />
+                        </button>
+                      ) : <span aria-hidden="true" className="w-6 shrink-0" />}
                       <button
                         type="button"
                         data-testid="session-row"
+                        aria-description={parent ? '上级群 ' + parent.session.title + '，第 ' + (depth + 1) + ' 层' : undefined}
                         data-kind={session.kind}
                         data-session-id={session.id}
                         aria-current={selected ? 'true' : undefined}
-                        title={`${session.title}（${sessionKindLabel(session)} · ${session.agentType}）`}
+                        title={(parent ? parent.session.title + ' / ' : '') + `${session.title}（${sessionKindLabel(session)} · ${session.agentType}）`}
                         onClick={() => onSelect(session.id)}
                         className={
                           selected
-                            ? 'h-full min-w-0 flex-1 truncate rounded-card bg-surface-2 px-2 text-left text-sm text-fg'
-                            : 'h-full min-w-0 flex-1 truncate rounded-card px-2 text-left text-sm text-muted hover:bg-surface-2'
+                            ? 'h-full min-w-0 flex-1 truncate text-left text-sm font-medium text-fg'
+                            : 'h-full min-w-0 flex-1 truncate text-left text-sm text-muted hover:text-fg'
                         }
                       >
                         <span className="flex min-w-0 items-center gap-1">
@@ -222,9 +281,9 @@ export function SessionList({
                         aria-label={`重命名 ${session.title}`}
                         disabled={disabled}
                         onClick={() => beginRename(session)}
-                        className="shrink-0 rounded-card px-1 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-30"
+                        className="session-action flex h-8 w-7 shrink-0 items-center justify-center rounded-card text-muted hover:text-fg disabled:opacity-30"
                       >
-                        改名
+                        <Pencil size={14} aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -236,9 +295,9 @@ export function SessionList({
                           setEditingId(null);
                           setPendingDeleteId(session.id);
                         }}
-                        className="shrink-0 rounded-card px-1 py-1 text-xs text-danger/80 hover:bg-surface-2 hover:text-danger disabled:opacity-30"
+                        className="session-action flex h-8 w-7 shrink-0 items-center justify-center rounded-card text-muted hover:text-danger disabled:opacity-30"
                       >
-                        删除
+                        <Trash2 size={14} aria-hidden="true" />
                       </button>
                     </>
                   )}

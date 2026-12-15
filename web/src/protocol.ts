@@ -27,6 +27,10 @@ export interface Session {
   title: string;
   agentType: string;
   parentSessionId: string | null;
+  parentGroupId?: string | null;
+  ownerKind?: 'internal' | 'external';
+  externalParticipants?: ExternalParticipant[];
+  delegations?: GroupDelegation[];
   createdAt: number;
   updatedAt: number;
   /** single / group（change gent-group-chat）：客户端据此分流。 */
@@ -679,6 +683,16 @@ export interface GroupMemberSummary {
   effective: EffectiveMemberConfig | null;
 }
 
+export interface ExternalParticipant {
+  id: string; name: string; sourceGroupId: string | null; sourceMemberId: string | null;
+  read: boolean; send: boolean; delegate: boolean;
+  historyAfterSeq: number; revokedAt: number | null;
+}
+export interface GroupDelegation {
+  requestId: string; sourceGroupId: string; groupId: string;
+  sourceClientSendId?: string | null; clientSendId?: string;
+  previousRequestId: string | null; triggerSeq: number; status: string; reason?: string | null;
+}
 export interface GroupSummary extends Session {
   commonNotes?: string | null;
   members: GroupMemberSummary[];

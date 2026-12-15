@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 mod config;
+pub(super) mod cross;
 mod database;
 mod legacy_images;
 mod members;
@@ -100,6 +101,12 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         | "template.patch"
         | "template.derive"
         | "template.delete" => Some(config::handle(core, method, params)),
+        "group.child.create"
+        | "group.parent.set"
+        | "group.participant.grant"
+        | "group.participant.revoke"
+        | "group.owner.transfer"
+        | "group.delegation.get" => Some(cross::handle(core, method, params)),
         "session.delete" | "group.delete" => Some(sessions::delete(core, method, params).await),
         "group.member.update" | "group.member.remove" => {
             Some(sessions::edit_member(core, method, params).await)

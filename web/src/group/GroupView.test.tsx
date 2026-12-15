@@ -946,3 +946,24 @@ describe('群成员工具覆盖仅来自当前模板', () => {
     }));
   });
 });
+
+it('外部群主仅显示身份，单人回复仍由内部成员负责，手机不显示管理入口', () => {
+  const members = [member('b','审稿人')];
+  const group = groupOf(members);
+  group.ownerKind = 'external';
+  group.ownerMemberId = 'p';
+  group.parentGroupId = 'home';
+  group.externalParticipants = [{id:'p',name:'主编',sourceGroupId:'home',sourceMemberId:'a',
+    read:true,send:true,delegate:true,historyAfterSeq:7,revokedAt:null}];
+  const onNavigate = vi.fn(async () => {});
+  const {update} = renderGroup({members});
+  update({group,onNavigate,sessions:[{...group,id:'home',title:'开发群'}],remote:true});
+  expect(screen.getByTestId('group-owner').textContent).toContain('外部群主 · 主编');
+  expect(screen.getByRole('navigation', {name: '群协作'}).textContent).toContain('外部群主 · 主编');
+  expect(screen.queryByText('创建子群')).toBeNull();
+  fireEvent.click(screen.getByText('↑ 开发群'));
+  expect(onNavigate).toHaveBeenCalledWith('home');
+  update({group,onNavigate,sessions:[],remote:false});
+  expect(screen.queryByText('↑ 开发群')).toBeNull();
+  expect(screen.getByText('创建子群')).toBeTruthy();
+});

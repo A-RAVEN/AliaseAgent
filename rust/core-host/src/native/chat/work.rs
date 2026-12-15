@@ -14,13 +14,7 @@ const ACTIONS: [&str; 11] = [
     "fail", "delete",
 ];
 
-fn owner(c: &Connection, sid: &str) -> Result<Option<String>, RpcError> {
-    Ok(c.query_row(
-        "SELECT m.id FROM sessions s LEFT JOIN group_members m ON m.group_session_id=s.id AND m.id=s.owner_member_id AND m.removed_at IS NULL WHERE s.id=? AND s.kind='group'",
-        [sid],
-        |r| r.get(0),
-    )?)
-}
+use store::cross::owner;
 fn list(c: &Connection, sid: &str, id: Option<&str>, current: bool) -> RpcResult {
     list_for(c, sid, id, current, None)
 }
@@ -33,7 +27,7 @@ fn list_for(
 ) -> RpcResult {
     let mut q=c.prepare("SELECT id,title,publisher,state,runner,execution,reason,updated,acceptance FROM group_work
      WHERE sid=?1 AND (?2 IS NULL OR id=?2)
-     AND (?4 IS NULL OR EXISTS(SELECT 1 FROM group_members m WHERE m.group_session_id=?1 AND m.id=?4 AND m.removed_at IS NULL AND (m.history_after_seq IS NULL OR coalesce(published_seq,0)>m.history_after_seq))) AND (NOT ?3 OR state NOT IN ('done','rejected','cancelled','failed')) ORDER BY updated,rowid")?;
+     AND (?4 IS NULL OR EXISTS(SELECT 1 FROM group_members m WHERE m.group_session_id=?1 AND m.id=?4 AND m.removed_at IS NULL AND (m.history_after_seq IS NULL OR coalesce(published_seq,0)>m.history_after_seq)) OR EXISTS(SELECT 1 FROM external_participants e WHERE e.target=?1 AND e.id=?4 AND e.revoked IS NULL AND e.can_delegate AND published_seq>e.after_seq)) AND (NOT ?3 OR state NOT IN ('done','rejected','cancelled','failed')) ORDER BY updated,rowid")?;
     let rows=q.query_map(params![sid,id,current,member],|r|Ok(json!({
         "id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"publisher":r.get::<_,String>(2)?,
         "state":r.get::<_,String>(3)?,"runner":r.get::<_,Option<String>>(4)?,"executionId":r.get::<_,Option<String>>(5)?,
@@ -346,11 +340,12 @@ fn update(
         }
         _ => return Err(invalid("work_action_denied")),
     };
+    if action=="submit" && c.query_row("SELECT EXISTS(SELECT 1 FROM delegations WHERE execution=? AND operation='send' AND status<>'completed')",[old["executionId"].as_str()],|r|r.get::<_,bool>(0))? {return Err(invalid("delegation_incomplete: 请核对委托进度，失败时请 fail"))}
     if action == "submit" && outstanding(c, &old)? {
         return Err(invalid("work_still_running"));
     }
     c.execute(
-        "UPDATE group_work SET state=?,updated=? WHERE sid=? AND id=?",
+        "UPDATE group_work SET state=?,updated=max(updated+1,?) WHERE sid=? AND id=?",
         params![next, now_ms(), sid, id],
     )?;
     list(c, sid, Some(id), false)
@@ -548,7 +543,7 @@ pub(super) fn close_request(
         messages.push(notice(c, sid, None, client, &job, "settle", None)?);
     }
     c.execute(
-        "UPDATE group_work SET request_id=NULL WHERE sid=? AND request_id=?",
+        "UPDATE group_work SET request_id=NULL WHERE sid=? AND request_id=? AND request_id NOT IN (SELECT id FROM delegations)",
         params![sid, scope],
     )?;
     Ok((failure, messages))
@@ -562,7 +557,7 @@ pub(super) fn pending(
 ) -> Result<HashMap<String, HashMap<String, String>>, RpcError> {
     let mut query = c.prepare(
         "SELECT request_id,id,state FROM group_work WHERE sid=? AND request_id IS NOT NULL
-         AND (state IN ('open','submitted') OR (state='failed' AND reason='step_failed'))",
+         AND (state IN ('open','submitted') OR (state='proposed' AND request_id IN (SELECT id FROM delegations)) OR (state='failed' AND reason='step_failed'))",
     )?;
     let mut rows = query.query([sid])?;
     let mut pending = HashMap::<String, HashMap<String, String>>::new();
@@ -595,6 +590,9 @@ pub(super) fn configure(
     let jobs = list_for(&c, &turn.sid, None, true, Some(member))?;
     let owner = owner(&c, &turn.sid)?;
     let can_publish = owner.as_deref() == Some(member);
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM external_participants WHERE target=? AND id=? AND revoked IS NULL)",params![turn.sid,owner],|r|r.get::<_,bool>(0))?{
+     system.push_str("\n外部群主在来源群主持，由你在本群处理点名。若有分配给你的待领工作，请先 claim，执行后 submit 并在 message 写出交付，再用 group_react 汇报。验收由外部群主完成。");
+    }
     if turn.mode() == "owner" {
         for (key, state, label) in [
             ("unclaimedWorkIds", "open", "待认领"),
@@ -814,4 +812,39 @@ pub(super) fn abort(turn: &Turn, reason: &str) -> Result<(), RpcError> {
         );
     }
     Ok(())
+}
+
+pub(super) fn external_action(
+    c: &Connection,
+    d: &Value,
+    input: &Value,
+) -> Result<Vec<Value>, RpcError> {
+    let sid = required(d, "groupId")?;
+    let actor = required(d, "participantId")?;
+    let scope = required(d, "requestId")?;
+    let action = required(input, "action")?;
+    if owner(c, sid)?.as_deref() != Some(actor) {
+        return Err(invalid("external_owner_required"));
+    }
+    if action != "publish" {
+        if !matches!(action, "confirm" | "approve" | "reject" | "fail") {
+            return Err(invalid("decision_denied"));
+        }
+        if !c.query_row("SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND request_id=? AND id=? AND updated=?)",params![sid,scope,required(input,"id")?,input["updatedAt"].as_i64()],|r|r.get::<_,bool>(0))?{return Err(invalid("work_version_changed"))}
+    }
+    let key = digest(&json!([scope, action, input]));
+    Ok(transition(
+        c,
+        Actor {
+            sid,
+            scope: Some(scope),
+            member: Some(actor),
+            send: d["clientSendId"].as_str(),
+            request: &key,
+            turn_key: Some(scope),
+            foreground: true,
+        },
+        input,
+    )?
+    .1)
 }

@@ -1,0 +1,14 @@
+[
+  {
+    "Hash": "FEAC474580340DE47D506290957A0ABD74DDFD7B60AD2F08FC7A02669892045B",
+    "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe"
+  },
+  {
+    "Hash": "B3B64BBCFC264C65476E9352155CED2C7B73068A90117C13AC8C8A99A5207A81",
+    "Path": "E:\\Projects\\AliasAgent\\build\\children-paired-worker.exe"
+  },
+  {
+    "Hash": "D52C162BD9043FB946E73C0482CD495DE2E308539D00D3EFE8D0E33D396EA294",
+    "Path": "E:\\Projects\\AliasAgent\\build\\children-paired-program\\web\\dist\\index.html"
+  }
+]
