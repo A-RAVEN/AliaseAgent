@@ -58,12 +58,22 @@
 - **change**：`openspec/changes/archive/2026-11-01-parallelize-readonly-tool-calls`（提交 `d2b2abf`）
 - **状态**：已实现。只读工具按组并行、写类串行，正确性由阶段 2 的句柄化保证。
 
-### 阶段 7 —— 统一群模型与跨群协作（统一会话与显式跨群委托已实现）
+### 阶段 7 —— 统一群模型与跨群协作（显式委托已实现，长期记忆分四步推进）
 
 - **顺序**：接在 Windows Rust 迁移之后，排在进程隔离之前。迁移期继续按原有单聊、群聊行为验收，阶段 7 不改变迁移编号、change 范围或回退基线。
 - [统一会话与强制群主](../openspec/changes/archive/2026-12-14-unify-owner-led-group-sessions/proposal.md)已实现并完成首轮桌面与配对 Android 验收，详见[实施记录](../openspec/changes/archive/2026-12-14-unify-owner-led-group-sessions/implementation.md)。单聊统一为单成员群，唯一成员自动担任群主，只有群主可以发布工作。用旧单聊续聊、原地邀请第二名成员和转让群主验证原会话、上下文、历史隔离和任务归属。
 - [父子群和跨群协作](../openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/proposal.md)已实现。父群成员可建子群，以外部群主身份派工验收，或委托子群内部群主主持。真实网关已跑通双群交错回复、追问、主动汇报和单笔撤单。见[实施与验收](../openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/implementation.md)。
-- **最后扩展调度**：在显式收发可用后，再确定异步投递、唤醒与停止规则。用交错委托、断线恢复和重复通知验证不会串单或重复执行。详见[设计与验收场景](unified-groups.md)。
+
+#### 普通网关成员的长期记忆（2026-12-15 已立项，按以下顺序实施）
+
+1. **[上下文计量与压缩预算校准](../openspec/changes/calibrate-gateway-context-usage/proposal.md)**。先把每次调用的出站内容、缓存用量和实际回报对上，统一双端占用读数。用父子群长任务核对多轮压缩、身份和工作归属。仅在[独立验证通过](../openspec/changes/calibrate-gateway-context-usage/validation.md)的范围内启用校准，其他范围沿用本地估算。
+2. **[可定制的压缩模板](../openspec/changes/configure-compaction-templates/proposal.md)**。有了逐次用量依据，才好比较不同摘要模型的窗口、成本与收益。每个成员可沿用工作模型，也可引用已有普通模板，分别定制 L1 的工作现场和 L2 的长期决定。使用方的窗口百分比继续决定分层阈值。
+3. **[摘要原文追溯与选择性保留](../openspec/changes/add-context-source-recall/proposal.md)**。在两层摘要来源可验证后，用户可按成员保留关键原话，成员可按权限查回自己摘要的原始证据。保留和回查产生的输入均纳入预算。
+4. **[长期群聊记忆质量实验](../openspec/changes/evaluate-long-term-group-memory/proposal.md)**。按[五组对照](../openspec/changes/evaluate-long-term-group-memory/protocol.md)区分摘要本身、整理风格、模型选择、逐字保留和查证的效果，核对长期约束、角色身份、任务状态、隐私与成本，再决定推荐配置。
+
+#### 后续调度
+
+完成上述验证后，再确定异步投递、唤醒与停止规则。用交错委托、断线恢复和重复通知验证不会串单或重复执行。详见[设计与验收场景](unified-groups.md)。
 
 ### 阶段 8 —— 进程即 agent（未立项，长期）
 

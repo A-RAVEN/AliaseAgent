@@ -160,7 +160,7 @@
 - 只让 read/grep/glob/web 并行；写类工具保持串行。今天工具循环是 `for (…) { await _executeTool(tc); }`，完全串行。
 - 需要缩短工具等待时可以在子 agent 之前提前单独立项，但它不是子 agent 的正确性前置。
 
-### [ ] 统一群模型与跨群协作 —— 产品阶段 7，统一会话已完成，跨群协作已立项
+### [ ] 统一群模型与跨群协作 —— 产品阶段 7，显式委托已完成，长期记忆四步已立项
 
 - [x] [群聊任务与执行授权](openspec/changes/archive/2026-12-14-enforce-group-task-authorization/proposal.md)已完成[双端验收](openspec/changes/archive/2026-12-14-enforce-group-task-authorization/gui/README.md)。[六组真实实验](openspec/changes/archive/2026-12-14-enforce-group-task-authorization/field-report.md)未观察到越权，无群主时出现重复开工。默认要求任务，白名单仅豁免少量工具，群主与成员统一认领，群配置只可收紧。
 - [x] [统一会话与强制群主](openspec/changes/archive/2026-12-14-unify-owner-led-group-sessions/tasks.md)已完成并归档。旧单聊原地迁移，成员增减不更换会话，只有当前群主能发布工作。
@@ -168,7 +168,11 @@
 
 关联实验 [无群主并行工作与发言复核](openspec/changes/experiment-free-group-turns/proposal.md) 已完成首轮[对照实验](openspec/changes/experiment-free-group-turns/verification.md)，[第二轮](openspec/changes/experiment-free-group-turns/round2/report.md)确认长任务并发，发现重复写和漏答。[第三轮](openspec/changes/experiment-free-group-turns/round3/report.md)验证串行前台和后台许可，主动分工未通过。[第四轮](openspec/changes/experiment-free-group-turns/round4/report.md)验证群主发布与提议审批，主动提议仍待改进，保留默认策略。[第五轮复杂任务](openspec/changes/experiment-free-group-turns/round5/plan.md)已设计并校准题目，真实模型对照待执行。[动态改线实验](openspec/changes/experiment-free-group-turns/round5/dynamic-report.md)十二格已发送，十一格取得终态，三种模式均未通过改线回归。
 
-- 按[统一群模型](Docs/unified-groups.md)在显式跨群委托通过验收后，再确定异步投递、唤醒和停止规则。保留阶段 4 的历史归档。
+- [ ] [普通网关上下文计量与压缩预算校准](openspec/changes/calibrate-gateway-context-usage/tasks.md)先核对单次请求与缓存用量，再验证连续预测、双端占用读数和父子群长任务。沿用原有百分比阈值。
+- [ ] [可定制的压缩模板](openspec/changes/configure-compaction-templates/tasks.md)支持按成员选用普通模板、分层整理偏好与独立摘要预算。
+- [ ] [摘要原文追溯与选择性保留](openspec/changes/add-context-source-recall/tasks.md)按成员权限核对原文、撤销、回查和投影成本。
+- [ ] [长期群聊记忆质量实验](openspec/changes/evaluate-long-term-group-memory/tasks.md)对照摘要模型、分层风格、原文保留与按需查证，给出适用范围。
+- 按[统一群模型](Docs/unified-groups.md)在长期记忆实验后，再确定异步投递、唤醒和停止规则。保留阶段 4 的历史归档。
 
 ### [ ] 进程即 agent（每 agent 一个 exe）—— 未立项，长期
 
