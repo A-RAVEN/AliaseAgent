@@ -34,6 +34,8 @@ export function Wizard({ client, onDone }: WizardProps) {
   const [providerName, setProviderName] = useState('magpie');
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [localAntigravity, setLocalAntigravity] = useState<string>();
+  const [localTools, setLocalTools] = useState<Record<string, string[]>>({});
   const [localCodex, setLocalCodex] = useState<string>();
   const [step, setStep] = useState<'provider' | 'model'>('provider');
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
@@ -45,10 +47,12 @@ export function Wizard({ client, onDone }: WizardProps) {
 
   useEffect(() => {
     client
-      .request<{ defaultTools: string[]; localCodex?: string }>('template.list', { includeLocalCodex: true })
+      .request<{ defaultTools: string[]; localCodex?: string; localAntigravity?: string; executionTargets?: {provider: string; recommendedTools?: string[]}[] }>('template.list', { includeLocalCodex: true, includeLocalAntigravity: true })
       .then((result) => {
         setDefaultTools(result.defaultTools ?? []);
         setLocalCodex(result.localCodex);
+        setLocalAntigravity(result.localAntigravity);
+        setLocalTools(Object.fromEntries((result.executionTargets ?? []).map(t => [t.provider, t.recommendedTools ?? result.defaultTools ?? []])));
       })
       .catch(() => setDefaultTools([]));
   }, [client]);
@@ -94,13 +98,12 @@ export function Wizard({ client, onDone }: WizardProps) {
     }
   };
 
-  const startLocal = async () => {
-    if (!localCodex) return;
+  const startLocal = async (target: string) => {
     setBusy(true);
     setError(null);
     try {
       await client.request('template.save', wizardTemplatePayload({
-        providerName: localCodex, model: '', includeImage: false, defaultTools,
+        providerName: target, model: '', includeImage: false, defaultTools: localTools[target] ?? defaultTools,
       }));
       onDone();
     } catch (failure) {
@@ -150,7 +153,7 @@ export function Wizard({ client, onDone }: WizardProps) {
     >
       <h2 className="text-xl font-semibold">首次启动：选择 Agent 的运行方式</h2>
       <p className="mt-1 text-xs text-muted">
-        可以连接模型网关，也可以使用检测到的本地 Codex。
+        可以连接模型网关，也可以使用检测到的本地 Codex 或 Antigravity。
       </p>
 
       {error && (
@@ -162,8 +165,14 @@ export function Wizard({ client, onDone }: WizardProps) {
         </p>
       )}
 
+      {step === 'provider' && localAntigravity && (
+        <button type="button" disabled={busy} onClick={() => void startLocal(localAntigravity)}
+          className="mt-4 me-2 rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg">
+          使用本地 Antigravity
+        </button>
+      )}
       {step === 'provider' && localCodex && (
-        <button type="button" disabled={busy} onClick={() => void startLocal()}
+        <button type="button" disabled={busy} onClick={() => void startLocal(localCodex)}
           className="mt-4 rounded-card bg-accent px-3 py-2 text-sm font-semibold text-bg">
           使用本地 Codex
         </button>

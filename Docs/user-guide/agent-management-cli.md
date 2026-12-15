@@ -184,3 +184,14 @@ foreach ($item in $links.requests | Where-Object operation -eq 'send') {
 ~~~
 
 已知跨群请求时也可只传 requestId 调用 group.delegation.get。来源发送、执行、目标回执和审计编号可相互核对。检查重放时应对照请求 ID 和触发序号，相同正文可能来自不同委托。
+
+## 查找本地 Antigravity
+
+先用上面的 `core.ping` 核对数据根。开发版示例只查询本机目标。
+
+```powershell
+@{ includeLocalCodex = $true; includeLocalAntigravity = $true } | ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call template.list
+```
+
+选择 `executionTargets` 里的 `localAntigravity`，以其 `provider` 和 `recommendedTools` 调用 `template.save`，模型可留空。按上文 `session.create` 选择隔离工作区，再用 `agent.send` 试发一条消息并核对终态。若仅有已登记的 `antigravity`，使用其名称及有效的模型 ID。发送会消耗 CLI 账号额度。

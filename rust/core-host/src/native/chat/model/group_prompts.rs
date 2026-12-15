@@ -19,7 +19,7 @@ fn identity(name: &str) -> String {
 macro_rules! image_delivery {
     () => {concat!(
     "群里发图时，AliasAgent generate_image 的结果可用 attachment_ids 提交；",
-    "Codex 原生生图或已有本机图片可在交卷 message 中写 ![说明](<完整图片路径>)，",
+    "外部执行器原生生图或已有本机图片可在交卷 message 中写 ![说明](<完整图片路径>)，",
     "图片会在该位置公开，无须复制或重新生成。需要查看群里已分享的图时，将 attachment:ID 传给 read_image 的 path。",
     )};
 }

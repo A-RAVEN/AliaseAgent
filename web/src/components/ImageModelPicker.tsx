@@ -23,7 +23,7 @@ export function ImageModelPicker({ providers, value, onChange, defaultTarget, gl
   const manual: typeof catalog = [];
   for (const [name, provider] of Object.entries(providers)) {
     const id = provider.provider_id;
-    if (!id || provider.kind === 'codex') continue;
+    if (!id || provider.kind === 'codex' || provider.kind === 'antigravity') continue;
     for (const model of new Set(provider.image_models)) {
       catalog.push({ label: model + ' · ' + name, target: { provider_id: id, model, source: 'catalog' } });
     }

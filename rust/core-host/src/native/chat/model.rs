@@ -44,6 +44,9 @@ fn thinking(explicit: Option<&str>, catalog: &Value) -> (String, String) {
 }
 
 impl Config {
+    pub(super) fn external(&self) -> bool {
+        matches!(self.provider["kind"].as_str(),Some("codex"|"antigravity"))
+    }
     pub fn load(core: &Core, sid: &str, member: Option<&str>) -> Result<Self, RpcError> {
         let (template_name, workspace, overrides, snap, common, members, child) = {
             let conn = db(core)?;
@@ -97,22 +100,21 @@ impl Config {
             .cloned()
             .ok_or_else(|| invalid(format!("模板 {template_name} 不存在")))?;
         let target = required(&template, "provider")?;
-        let provider = if target == "@local/codex" {
-            json!({"kind":"codex"})
-        } else {
-            global["providers"]
-                .get(target)
-                .cloned()
-                .ok_or_else(|| invalid(format!("Provider {target} 不存在")))?
+        let provider = match global["providers"].get(target) {
+            Some(p) => p.clone(),
+            None if target=="@local/codex"=>json!({"kind":"codex"}),
+            None if target=="@local/antigravity"=>json!({"kind":"antigravity"}),
+            None=>return Err(invalid(format!("Provider {target} 不存在"))),
         };
+        let external=matches!(provider["kind"].as_str(),Some("codex"|"antigravity"));
         let model = template["model"].as_str().unwrap_or("").to_owned();
         if provider["kind"]
             .as_str()
-            .is_some_and(|kind| !matches!(kind, "" | "codex"))
+            .is_some_and(|kind| !matches!(kind, "" | "codex" | "antigravity"))
         {
             return Err(invalid(format!("Provider {target} 类型不受支持")));
         }
-        if model.is_empty() && provider["kind"] != "codex" {
+        if model.is_empty() && !external {
             return Err(invalid("缺少模型名称"));
         }
         let catalog = provider["models"]
@@ -124,7 +126,7 @@ impl Config {
             .filter(|n| *n > 0)
             .or_else(|| template["max_context_tokens"].as_i64())
             .unwrap_or_default();
-        if window <= 0 && provider["kind"] != "codex" {
+        if window <= 0 && !external {
             return Err(invalid(format!(
                 "模板 {template_name} 的上下文窗口无法确定"
             )));
@@ -132,12 +134,12 @@ impl Config {
         let explicit = overrides["thinkingEffort"]
             .as_str()
             .or(template["thinking_effort"].as_str());
-        let (thinking, effort) = if provider["kind"] == "codex" {
+        let (thinking, effort) = if external {
             ("disabled".into(), explicit.unwrap_or_default().into())
         } else {
             thinking(explicit, catalog)
         };
-        let images = provider["kind"] != "codex"
+        let images = !external
             && template["input_modalities"].as_array().is_some_and(|a| {
                 a.iter().all(|v| v == "text" || v == "image") && a.iter().any(|v| v == "image")
             });
@@ -729,7 +731,7 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         return cross::tool(turn, call).await;
     }
     if name == "read_image" {
-        if !cfg.images && cfg.provider["kind"] != "codex" {
+        if !cfg.images && !cfg.external() {
             return Err(invalid("当前模型未声明图片输入能力"));
         }
         let path = required(&call["input"], "path")?;
@@ -759,7 +761,7 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     } else {
         let workspace = cfg.workspace.clone();
         let call = call.clone();
-        let external = cfg.provider["kind"] == "codex";
+        let external = cfg.external();
         committed(turn, move |task| async move {
             let call_id = required(&call, "id")?;
             let name = required(&call, "name")?;
@@ -920,7 +922,7 @@ pub(super) async fn execute(
     let cfg = &configured;
     let mut local = Attempt::default();
     let attempt = context.unwrap_or(&mut local);
-    if attempt.coordinated() && cfg.provider["kind"] == "codex" {
+    if attempt.coordinated() && cfg.external() {
         return Err(invalid("free_trial_requires_gateway"));
     }
     if matches!(attempt.experiment.as_str(), "D" | "S" | "T" | "P") {
@@ -958,7 +960,7 @@ pub(super) async fn execute(
             .unwrap()
             .retain(|d| d["name"] == "group_react");
     }
-    if cfg.provider["kind"] == "codex" {
+    if cfg.external() {
         if turn.delegated_by.is_some() {
             return Err(invalid(
                 "group_work_runner_incompatible: 外部运行器未提供可强制的工具限制，已拒绝启动",

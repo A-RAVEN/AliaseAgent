@@ -1,15 +1,17 @@
-# 外部 harness agent（Codex）
+# 外部执行器 Codex 和 Antigravity
 
-这篇文档写给使用 AliasAgent 的人：怎么把 **Codex CLI** 当成一种特殊的 Provider 接进来，在单聊和群聊里用它的模型与工具。你不需要读代码。
+模板通过 Provider 名字选择执行器。每次运行启动独立进程，下一轮通过原生会话 ID 恢复。模板和聊天历史继续由 AliasAgent 管理。
 
-## 这是什么
+## 使用 Antigravity CLI
 
-- 外部 harness agent 是「在**自己的进程**里运行的 agent」：AliasAgent 把一个外部程序（本版是 Codex CLI）当成**一种 provider**，你照常建模板、建会话、建群成员。
-- Codex 在它自己的进程里跑，带**它自己的工具、它自己的上下文与压缩**；AliasAgent 只负责投递消息、接收事件、把结果写进聊天气泡。
-- **本版只支持 Codex**。Claude Code 不支持；Gemini CLI 计划后续支持。
-- 每个外部成员/会话是一个独立的 Codex 进程；模板仍然按 **provider 名字**引用，模板本身没有新的配置字段。
+1. 从 [Google 官方页面](https://antigravity.google/cli) 安装 agy。在主机终端运行 `agy --version` 和 `agy acp --help`，再运行 `agy` 登录。桌面版的安装路径不能代替 CLI。详见 [Google ACP 说明](https://antigravity.google/docs/ide/extensions/acp/)。
+2. 选择「本地 Antigravity」，或在 Providers 页添加 Antigravity 并填写命令。模型目录和档位取自 CLI 当前账号。目录不可用时仍可手输 ID。
+3. 在隔离工作区试用。单聊可自主读写、运行命令并同意当前轮的一次性权限请求。CLI 自带权限和钩子仍可能生效。发送会使用账号额度，工具可能访问网络或改写文件。停止不会撤销已完成的操作。
+4. 应用工具通过 HTTP MCP 提供。群聊使用独立目录的自定义主 Agent，原生工具列表留空，应用桥随 ACP 会话注入。当前管理 CLI 的 `session.create` 创建单成员群，同样遵守群工作授权。请在模板中勾选需要的应用工具。已用 Windows agy 1.5.30 验证读文件、读图、认领后写入和命令执行，以及任务结束后的写入拒绝。其他版本请先在隔离工作区验证。
+5. 登录失败先在终端确认 CLI 身份。握手或桥接失败请检查版本、命令和网络。确认原会话已丢失时用当前可见上下文重建，其他错误保留绑定。重发前先检查已执行的副作用。缺少用量不代表免费。
+6. 显式读图可用 `read_image`。应用生图使用所选网关，原生图片需要可读取的完成结果或文件引用，两者可用性分别判断。
 
-## 在哪里配置
+## 使用 Codex
 
 有两种等价方式：
 
@@ -50,6 +52,8 @@
 Windows 桌面版会自动检测本机 Codex。全新配置可以在首启页点「使用本地 Codex」建立默认模板。已有配置时，在「设置 → Agent 模板 → 添加模板」的「执行方式」中选「本地 Codex」，填写模板名即可保存。模型留空时由 Codex 选择，也可指定模型。这个入口不需要创建 Provider。
 
 本机 Codex 已登录时，日常版和开发版的单聊、群聊都直接使用该登录状态。AliasAgent 的聊天记录和模板仍按版本分别保存。自动化测试使用独立的 Codex 目录。
+
+Codex 不弹出人工审批窗口。每次启动或恢复会话，AliasAgent 只为本轮通过自身 MCP 桥提供的工具逐项配置 Codex 审批。工具仍需通过应用的成员身份和工作授权检查。比如群成员可以用 `group_react` 提交回复，但没有认领工作时，即使模板勾选了 `write_file` 也不能写文件。此设置不改动其他 MCP 服务、Codex 原生沙箱或你的全局配置。
 
 如需指定其他可执行文件或配置进程超时，可以使用自定义 Provider。
 

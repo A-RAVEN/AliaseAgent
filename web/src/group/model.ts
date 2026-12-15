@@ -70,7 +70,7 @@ export function snapshotStateFromView(view: {
 
 /** 该成员是否使用外部 harness（Codex provider）的模板。 */
 export function memberIsExternal(member: GroupMemberSummary): boolean {
-  return member.effective?.providerKind === 'codex';
+  return member.effective?.providerKind === 'codex' || member.effective?.providerKind === 'antigravity';
 }
 
 /**
@@ -100,7 +100,7 @@ export function memberEditorMode(member: GroupMemberSummary): {
     showToolsSubset: true,
     effectiveText:
       `provider=${effective?.providerKind ?? 'codex'} · ` +
-      `模型=${effective?.model ?? '（未知）'} · 思考=${effort || '关闭'} · ` +
+      `模型=${effective?.model ?? '（未知）'} · 思考=${effort || (effective?.providerKind === 'antigravity' ? 'CLI 默认' : '关闭')} · ` +
       '工具经 MCP 桥暴露（受模板勾选与工具子集约束）',
   };
 }

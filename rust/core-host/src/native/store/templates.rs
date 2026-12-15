@@ -16,6 +16,22 @@ const DEFAULTS: [&str; 11] = [
     "spawn_subagent",
 ];
 pub(super) const LOCAL: &str = "@local/codex";
+pub(super) const AGY: &str = "@local/antigravity";
+
+pub(super) fn local_kind(cfg: &Value, name: &str) -> Option<&'static str> {
+    if cfg["providers"].get(name).is_some() { return None; }
+    match name {
+        LOCAL => Some("codex"),
+        AGY => Some("antigravity"),
+        _ => None,
+    }
+}
+
+pub(super) fn external_kind<'a>(cfg: &'a Value, t: &Value) -> Option<&'a str> {
+    let name = field(t, "provider");
+    local_kind(cfg,name).or_else(|| cfg["providers"][name]["kind"].as_str()
+        .filter(|k| matches!(*k, "codex" | "antigravity")))
+}
 
 pub(super) fn tools() -> Vec<String> {
     runtime_tools::names()
@@ -31,7 +47,7 @@ fn checked_tools(value: &Value) -> Result<Vec<String>, RpcError> {
     Ok(tools)
 }
 
-pub(super) fn overrides(p: &Value, t: &Value, codex: bool) -> Result<Option<Value>, RpcError> {
+pub(super) fn overrides(p: &Value, t: &Value, external: bool) -> Result<Option<Value>, RpcError> {
     if p.is_null() {
         return Ok(None);
     }
@@ -73,7 +89,7 @@ pub(super) fn overrides(p: &Value, t: &Value, codex: bool) -> Result<Option<Valu
         out["systemPromptAppend"] = json!(append);
     }
     if let Some(effort) = optional(p, "thinkingEffort")? {
-        if !codex && !effort.is_empty() && !EFFORTS.contains(&effort) {
+        if !external && !effort.is_empty() && !EFFORTS.contains(&effort) {
             return Err(invalid("thinkingEffort 不是合法档位"));
         }
         out["thinkingEffort"] = json!(effort);
@@ -82,9 +98,7 @@ pub(super) fn overrides(p: &Value, t: &Value, codex: bool) -> Result<Option<Valu
 }
 
 pub(super) fn external(cfg: &Value, t: &Value) -> bool {
-    let name = field(t, "provider");
-    let p = &cfg["providers"][name];
-    p["kind"] == "codex" || (name == LOCAL && p.is_null())
+    external_kind(cfg, t).is_some()
 }
 
 pub(super) fn effective_tools(t: &Value, o: &Value) -> Vec<Value> {
@@ -103,9 +117,9 @@ pub(super) fn effective(cfg: &Value, t: &Value, o: &Value) -> RpcResult {
     let explicit = o["thinkingEffort"]
         .as_str()
         .or_else(|| t["thinking_effort"].as_str());
-    if external(cfg, t) {
+    if let Some(kind) = external_kind(cfg, t) {
         return Ok(
-            json!({"providerKind":"codex","model":t["model"],"thinkingEffort":explicit.filter(|e|!e.is_empty())}),
+            json!({"providerKind":kind,"model":t["model"],"thinkingEffort":explicit.filter(|e|!e.is_empty())}),
         );
     }
     if p.is_null() || !field(p, "kind").is_empty() {
@@ -208,7 +222,7 @@ fn execution_target(name: &str, kind: &str, models: &Value) -> Value {
                 )
         })
         .collect::<Vec<_>>();
-    json!({"provider":name,"kind":kind,"models":models,"modelRequired":kind!="localCodex","recommendedTools":tools})
+    json!({"provider":name,"kind":kind,"models":models,"modelRequired":!matches!(kind, "localCodex" | "localAntigravity"),"recommendedTools":tools})
 }
 
 pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
@@ -228,6 +242,7 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
         let kind = match field(spec, "kind") {
             "" => "gateway",
             "codex" => "codex",
+            "antigravity" => "antigravity",
             _ => continue,
         };
         targets.push(execution_target(
@@ -243,6 +258,15 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
         }
         if available {
             targets.push(execution_target(LOCAL, "localCodex", &json!([])));
+        }
+    }
+    if p["includeLocalAntigravity"] == true && !providers.contains_key(AGY) {
+        let available = super::super::chat::external::acp::path().is_some();
+        if available || types.values().any(|t| t["provider"] == AGY) {
+            out["localAntigravity"] = json!(AGY);
+        }
+        if available {
+            targets.push(execution_target(AGY, "localAntigravity", &json!([])));
         }
     }
     out["executionTargets"] = json!(targets);
@@ -317,16 +341,16 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
     let provider = text(&draft, "provider")?.trim();
     let model = optional(&draft, "model")?.unwrap_or("").trim();
     let provider_cfg = &cfg["providers"][provider];
-    let local = provider == LOCAL && provider_cfg.is_null();
-    if !local && (provider_cfg.is_null() || !matches!(field(provider_cfg, "kind"), "" | "codex")) {
+    let local = local_kind(cfg,provider).is_some();
+    if !local && (provider_cfg.is_null() || !matches!(field(provider_cfg, "kind"), "" | "codex" | "antigravity")) {
         return Err(invalid(format!("provider {provider} 未定义或类型不受支持")));
     }
-    let codex = local || provider_cfg["kind"] == "codex";
+    let external = local || matches!(field(provider_cfg,"kind"),"codex" | "antigravity");
     if !local && model.is_empty() {
         return Err(invalid("模型不能为空"));
     }
     let effort = optional(&draft, "thinkingEffort")?.unwrap_or("").trim();
-    if !codex && !effort.is_empty() && !EFFORTS.contains(&effort) {
+    if !external && !effort.is_empty() && !EFFORTS.contains(&effort) {
         return Err(invalid("推理强度不合法"));
     }
     let tools = if draft["tools"].is_null() {
@@ -356,11 +380,12 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
     if let Some(n) = window {
         if n > 0 {
             t["max_context_tokens"] = json!(n);
-        } else if !codex {
+        } else if !external {
             return Err(invalid("上下文窗口必须是正整数"));
         }
     }
     let base = public(name, base);
+    if external && w.is_null() && !base["max_context_tokens"].is_null() { t["max_context_tokens"]=base["max_context_tokens"].clone(); }
     for key in [
         "standing_requirements",
         "command_timeout_ms",
@@ -384,7 +409,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
                 .ok_or_else(|| invalid(format!("{key} 必须是整数")))?;
             if (1..=100).contains(&n) {
                 t[column] = json!(n);
-            } else if !codex {
+            } else if !external {
                 return Err(invalid(format!("{key} 必须是 1 到 100 的整数")));
             }
         }

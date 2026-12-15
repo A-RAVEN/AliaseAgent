@@ -6,10 +6,11 @@ interface TemplateToolLibraryProps {
   groups: TemplateToolGroup[];
   selected: string[];
   codex: boolean;
+  runtime?: string;
   onChange: (tools: string[]) => void;
 }
 
-export function TemplateToolLibrary({ groups, selected, codex, onChange }: TemplateToolLibraryProps) {
+export function TemplateToolLibrary({ groups, selected, codex, runtime = 'Codex', onChange }: TemplateToolLibraryProps) {
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const query = search.trim().toLowerCase();
@@ -34,11 +35,11 @@ export function TemplateToolLibrary({ groups, selected, codex, onChange }: Templ
   return (
     <fieldset data-testid="template-form-tools" className="col-span-full min-w-0 space-y-2 text-sm">
       <legend className="font-semibold">
-        {codex ? '提供给 Codex 的 AliasAgent 工具' : 'AliasAgent 工具库'}
+        {codex ? `提供给 ${runtime} 的 AliasAgent 工具` : 'AliasAgent 工具库'}
       </legend>
       <p className="text-xs text-muted">
         {codex
-          ? '勾选的工具通过 MCP 桥提供给 Codex。Codex 自身的文件与命令能力由外部运行时提供。'
+          ? `勾选的工具通过 MCP 桥提供给 ${runtime}。${runtime} 自身的文件与命令能力由外部运行时提供。群聊受群工作授权约束。`
           : '网关会自动提供 load_skill，即使取消勾选也可以使用。'}
       </p>
       <div className="flex flex-wrap items-center gap-2">

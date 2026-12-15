@@ -348,6 +348,7 @@ impl Executions {
                 .unwrap_or(Value::Null);
             drop(permit);
             let result = match operation.as_str() {
+                "antigravity.acp" => crate::antigravity_execution::run(data, commands, sink.clone()).await,
                 "codex.appServer" => codex_execution::run(data, commands, sink.clone()).await,
                 "gateway.turn" => gateway_turn(sidecar, data, commands, &sink).await,
                 "group.chain" => crate::group_execution::run(data, commands, sink.clone()).await,

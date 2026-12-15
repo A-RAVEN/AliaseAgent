@@ -311,7 +311,7 @@ impl Turn {
     /// Background work uses a separate cancellation channel. A foreground
     /// turn stops both the two-second idle timer and any model call in flight.
     fn fold_when_idle(&self, cfg: &model::Config) {
-        if cfg.child || cfg.provider["kind"] == "codex" || self.cancelled() {
+        if cfg.child || cfg.external() || self.cancelled() {
             return;
         }
         let key = self.member().unwrap_or("").to_owned();

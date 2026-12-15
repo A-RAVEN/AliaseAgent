@@ -109,9 +109,9 @@ export interface CatalogEntry {
   display_name?: string;
   context_window?: number | null;
   modalities?: { input?: string[] };
-  /** Codex 目录：支持的推理档位（`[{effort}]`）。 */
+  /** 外部模型目录：支持的推理档位（`[{effort}]`）。 */
   supported_reasoning_levels?: { effort?: string }[];
-  /** Codex 目录：默认档位（`default_reasoning_effort`，没有则缺省）。 */
+  /** 外部模型目录：默认档位（`default_reasoning_effort`，没有则缺省）。 */
   default_reasoning_effort?: string;
 }
 
@@ -138,7 +138,7 @@ export interface ConfigGetResult {
     {
       baseUrl?: string;
       hasApiKey?: boolean;
-      /** HTTP provider 缺席/空 = HTTP；`codex` = 外部 Codex harness。 */
+      /** HTTP provider 缺席/空 = HTTP；`codex` 或 `antigravity` = 外部 Codex harness。 */
       kind?: string;
       command?: string | null;
       startupTimeoutMs?: number;
@@ -202,12 +202,13 @@ export interface TemplateToolGroup {
 
 export interface TemplateListResult {
   localCodex?: string;
+  localAntigravity?: string;
   templates: TemplateSummary[];
   tools: string[];
   providers: string[];
   defaultTools: string[];
   toolGroups?: TemplateToolGroup[];
-  executionTargets?: { provider: string; recommendedTools?: string[] }[];
+  executionTargets?: { provider: string; kind?: string; recommendedTools?: string[] }[];
   thinkingEfforts: string[];
   allowedModalities: string[];
   effectiveNote: string;
@@ -668,7 +669,7 @@ export interface EffectiveMemberConfig {
   model?: string;
   maxContextTokens?: number;
   error?: string;
-  /** 外部 harness 成员：provider 类型（`codex`）；此时不声称本产品工具/窗口。 */
+  /** 外部 harness 成员：provider 类型（`codex` 或 `antigravity`）；此时不声称本产品工具/窗口。 */
   providerKind?: string;
 }
 

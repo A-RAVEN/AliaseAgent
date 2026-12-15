@@ -9,6 +9,7 @@ const providers = {
   A: { provider_id: 'first', image_models: ['shared/id', 'only-a'] },
   B: { provider_id: 'second', image_models: ['shared/id'] },
   Manual: { provider_id: 'manual-only' },
+  Antigravity: { provider_id: 'agy', kind: 'antigravity', image_models: ['not-an-image-provider-agy'] },
   Codex: { provider_id: 'local', kind: 'codex', image_models: ['not-an-image-provider'] },
 };
 

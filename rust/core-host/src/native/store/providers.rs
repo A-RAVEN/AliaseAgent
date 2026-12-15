@@ -125,7 +125,8 @@ pub(super) fn public(p: &Value) -> Value {
 // never authorize a new path after a concurrent desktop provider change.
 pub(super) fn check_mobile(cfg: &Value, args: &Value) -> Result<(), RpcError> {
     for (raw, spec) in args["providers"].as_object().into_iter().flatten() {
-        if field(spec, "kind").trim() != "codex" {
+        let kind = field(spec, "kind").trim();
+        if !matches!(kind, "codex" | "antigravity") {
             continue;
         }
         let command = field(spec, "command").trim();
@@ -137,12 +138,16 @@ pub(super) fn check_mobile(cfg: &Value, args: &Value) -> Result<(), RpcError> {
         };
         let previous = &cfg["providers"][name];
         if command.is_empty()
-            || command == "codex"
-            || (previous["kind"] == "codex" && previous["command"] == command)
+            || command == (if kind=="codex" { "codex" } else { "agy" })
+            || (previous["kind"] == kind && previous["command"] == command)
         {
             continue;
         }
-        if !super::super::chat::external::known_codex(Path::new(command)) {
+        if kind == "antigravity" {
+            if !super::super::chat::external::acp::known(Path::new(command)) {
+                return Err(invalid("远程设置的 Antigravity 路径必须与电脑自动发现的 agy 安装一致"));
+            }
+        } else if !super::super::chat::external::known_codex(Path::new(command)) {
             return Err(invalid(
                 "远程设置的 Codex 路径必须与电脑自动发现的 Codex 安装一致",
             ));
@@ -168,9 +173,13 @@ pub(super) fn save(cfg: &mut Value, args: &Value) -> Result<(), RpcError> {
         if name == templates::LOCAL && existing.get(name).is_none() {
             return Err(invalid("该名称已用于内置的本地 Codex"));
         }
+        if name == templates::AGY && existing.get(name).is_none()
+            && cfg["agent_types"].as_object().is_some_and(|types| types.values().any(|t| t["provider"] == name)) {
+            return Err(invalid("该名称已被本地 Antigravity 模板引用，请换名登记"));
+        }
         let kind = optional(spec, "kind")?.unwrap_or("").trim();
-        if !matches!(kind, "" | "codex") {
-            return Err(invalid(format!("provider {name} 的 kind {kind} 不受支持")));
+        if !matches!(kind, "" | "codex" | "antigravity") {
+            return Err(invalid(format!("provider {name} 的 kind {kind} 不受支持，可用类型为 HTTP（留空）、codex、antigravity")));
         }
         let source = optional(spec, "rename_from")?
             .map(str::trim)
@@ -187,10 +196,10 @@ pub(super) fn save(cfg: &mut Value, args: &Value) -> Result<(), RpcError> {
                 "provider {source} 不存在或改名目标 {name} 已被占用"
             )));
         }
-        let mut item = if kind == "codex" {
+        let mut item = if !kind.is_empty() {
             let (startup, shutdown) = timeouts(spec);
             let mut item =
-                json!({"kind":"codex","startup_timeout_ms":startup,"shutdown_timeout_ms":shutdown});
+                json!({"kind":kind,"startup_timeout_ms":startup,"shutdown_timeout_ms":shutdown});
             let command = field(spec, "command").trim();
             if !command.is_empty() {
                 item["command"] = json!(command);
@@ -233,7 +242,9 @@ pub(super) fn save(cfg: &mut Value, args: &Value) -> Result<(), RpcError> {
             }
             item
         };
-        if !spec["models"].is_null() {
+        let changed_acp = (kind=="antigravity" || old["kind"]=="antigravity") && !old.is_null()
+            && (old["kind"]!=kind || field(old,"command")!=field(&item,"command"));
+        if !changed_acp && !spec["models"].is_null() {
             let items = spec["models"]
                 .as_array()
                 .ok_or_else(|| invalid("models 必须是数组"))?;
@@ -251,7 +262,7 @@ pub(super) fn save(cfg: &mut Value, args: &Value) -> Result<(), RpcError> {
                     .map(str::to_owned)
                     .unwrap_or_else(now)
             );
-        } else {
+        } else if !changed_acp {
             for k in ["models", "discovered_at"] {
                 if !old[k].is_null() {
                     item[k] = old[k].clone();
@@ -470,7 +481,7 @@ pub(super) async fn save_and_refresh(core: &Core, p: &Value, mobile: bool) -> Rp
     let saved = config::change(core, "config.save", p, mobile)?;
     let mut changed = false;
     for (raw, spec) in p["providers"].as_object().unwrap() {
-        if spec["models"].is_null() || field(spec, "kind").trim() == "codex" {
+        if spec["models"].is_null() || matches!(field(spec, "kind").trim(), "codex" | "antigravity") {
             continue;
         }
         let name = raw.trim();
@@ -509,9 +520,10 @@ pub(super) async fn probe(core: &Core, method: &str, p: &Value) -> RpcResult {
         return Ok(out);
     }
     let name = text(p, "providerName")?;
-    let local = name == templates::LOCAL && cfg["providers"].get(name).is_none();
-    let old = if local {
-        json!({"kind":"codex"})
+    let local_kind = templates::local_kind(&cfg,name);
+    let local = local_kind.is_some();
+    let old = if let Some(kind) = local_kind {
+        json!({"kind":kind})
     } else {
         cfg["providers"]
             .get(name)
@@ -520,6 +532,18 @@ pub(super) async fn probe(core: &Core, method: &str, p: &Value) -> RpcResult {
     };
     let (mut out, image) = if old["kind"] == "codex" {
         (codex_models(core, &old).await, None)
+    } else if old["kind"] == "antigravity" {
+        let catalog = match super::super::chat::external::acp::models(core,&old).await {
+            Ok(entries) if !entries.is_empty() => {
+                let mut result=parsed(entries,0);
+                result["source"]=json!("acp");
+                result["discoveredAt"]=json!(now());
+                result
+            }
+            Ok(_) => failure("Antigravity 当前账号未返回模型目录，可手填模型或使用本地默认值"),
+            Err(e) => failure(e.message),
+        };
+        (catalog, None)
     } else {
         let url = endpoint(field(&old, "base_url"))?;
         let key = field(&old, "api_key");

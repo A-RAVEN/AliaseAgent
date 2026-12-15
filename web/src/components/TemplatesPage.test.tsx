@@ -237,3 +237,17 @@ describe('场景组合模板草稿', () => {
     }));
   });
 });
+
+it('local Antigravity retains a manually typed model and empty tools without a catalog', async () => {
+  const { client, requests } = fakeClient({ localAntigravity: '@local/antigravity' });
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} />);
+  fireEvent.click(await screen.findByTestId('template-add'));
+  const change = (name: string, value: string) => fireEvent.change(screen.getByTestId('template-form-' + name), { target: { value } });
+  change('name', 'writer');
+  change('provider', '@local/antigravity');
+  change('model', 'manual-model');
+  expect(screen.getByText('提供给 Antigravity 的 AliasAgent 工具')).toBeTruthy();
+  fireEvent.click(screen.getByTestId('template-form-save'));
+  await waitFor(() => expect(requests.find(r => r.method === 'template.save')?.params)
+    .toMatchObject({ provider: '@local/antigravity', model: 'manual-model', tools: [] }));
+});

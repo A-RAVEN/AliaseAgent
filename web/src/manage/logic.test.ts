@@ -431,3 +431,15 @@ describe('模板编辑器：provider 驱动的模型与档位（change 任务 9.
     expect('kind' in payload).toBe(false);
   });
 });
+
+it('Antigravity preserves unrelated providers and omits residual HTTP secrets', () => {
+  const old = { baseUrl: '', hasApiKey: false };
+  const table = providerSavePayload({
+    existing: { codex: { ...old, kind: 'codex' }, http: { ...old, baseUrl: 'https://example.org' } },
+    draft: { originalName: null, kind: 'antigravity', name: 'work', baseUrl: 'unused', apiKey: 'private', command: 'E:/My CLI/agy.exe' },
+  });
+  expect(table.work).toEqual({ kind: 'antigravity', command: 'E:/My CLI/agy.exe' });
+  expect(table.codex.kind).toBe('codex');
+  expect(table.http).toEqual({ base_url: 'https://example.org' });
+  expect(providerDeletePayload({ work: { ...old, kind: 'antigravity' } }, 'other').work.kind).toBe('antigravity');
+});
