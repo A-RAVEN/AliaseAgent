@@ -1,0 +1,374 @@
+{
+  "delegations": [
+    {
+      "request": {
+        "clientRequestId": "send-warehouse-01",
+        "clientSendId": "d2ca827e-d22e-4e38-87b7-c72c90b1bc87",
+        "createdAt": 1797332929550,
+        "executionId": "62238c54-4376-400b-8014-d6d1e8246f5c",
+        "groupId": "ee1a15c7-1250-4fec-b287-db4544008f4b",
+        "lastStatus": "completed",
+        "operation": "send",
+        "participantId": "f7f3a48a-9bb4-4789-910d-23bbf2261f13",
+        "previousRequestId": null,
+        "reason": "all_passed",
+        "requestId": "ae09659d-225e-49b9-8aca-98257b47edfd",
+        "sourceClientSendId": "usage-delivery",
+        "sourceGroupId": "7120e96d-c764-4de1-aff2-3f99c8610981",
+        "sourceMemberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+        "status": "completed",
+        "triggerSeq": 40
+      },
+      "memberId": "9f9f22a0-1e11-4c47-982e-00c25d7be911",
+      "attemptId": "dce87228-07f6-46c6-b833-2b61e1a4e742",
+      "containsParentPrivateMarker": false
+    },
+    {
+      "request": {
+        "clientRequestId": "send-contract-01",
+        "clientSendId": "28b9679f-5f3a-4068-8d7d-a0bc2e30099f",
+        "createdAt": 1797332930606,
+        "executionId": "62238c54-4376-400b-8014-d6d1e8246f5c",
+        "groupId": "3b67a59e-78b3-49f8-b81e-185bace3364c",
+        "lastStatus": "completed",
+        "operation": "send",
+        "participantId": "be0c6ce9-1d81-4893-97d6-08c3fa31300b",
+        "previousRequestId": null,
+        "reason": "all_passed",
+        "requestId": "a4fc3f18-46c0-434d-b331-0aec4d4efde8",
+        "sourceClientSendId": "usage-delivery",
+        "sourceGroupId": "7120e96d-c764-4de1-aff2-3f99c8610981",
+        "sourceMemberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+        "status": "completed",
+        "triggerSeq": 43
+      },
+      "memberId": "fb17f151-7855-4669-b1c4-1256f5695ef8",
+      "attemptId": "d0dcaf80-eadc-46d9-8a79-202f8bea5ff7",
+      "containsParentPrivateMarker": false
+    }
+  ],
+  "receipts": [
+    {
+      "clientSendId": "usage-delivery",
+      "groupId": "7120e96d-c764-4de1-aff2-3f99c8610981",
+      "userSeq": 22,
+      "status": "completed",
+      "stopReason": "all_passed",
+      "tools": [
+        {
+          "toolName": "list_dir",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "a8e9d1be-dcea-4c78-96e1-b6a93699c73f",
+          "status": "done",
+          "order": 27,
+          "afterSeq": 22
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "a8e9d1be-dcea-4c78-96e1-b6a93699c73f",
+          "status": "error",
+          "order": 29,
+          "afterSeq": 22
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "a8e9d1be-dcea-4c78-96e1-b6a93699c73f",
+          "status": "done",
+          "order": 31,
+          "afterSeq": 22
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "a8e9d1be-dcea-4c78-96e1-b6a93699c73f",
+          "status": "done",
+          "order": 33,
+          "afterSeq": 22
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "a8e9d1be-dcea-4c78-96e1-b6a93699c73f",
+          "status": "error",
+          "order": 35,
+          "afterSeq": 25
+        },
+        {
+          "toolName": "read_file",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "a8e9d1be-dcea-4c78-96e1-b6a93699c73f",
+          "status": "done",
+          "order": 37,
+          "afterSeq": 25
+        },
+        {
+          "toolName": "group_create_child",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "a8e9d1be-dcea-4c78-96e1-b6a93699c73f",
+          "status": "error",
+          "order": 39,
+          "afterSeq": 25
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "a8e9d1be-dcea-4c78-96e1-b6a93699c73f",
+          "status": "error",
+          "order": 41,
+          "afterSeq": 25
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 47,
+          "afterSeq": 33
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 49,
+          "afterSeq": 33
+        },
+        {
+          "toolName": "read_file",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 51,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "group_create_child",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 53,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "group_create_child",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 55,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "group_external_send",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 57,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "group_external_send",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 61,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "group_external_read",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 63,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "group_external_read",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 67,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "write_file",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 69,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "read_file",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 71,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 73,
+          "afterSeq": 35
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "error",
+          "order": 75,
+          "afterSeq": 51
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "46cc676b-7909-4866-b60f-d0c98237dcc4",
+          "status": "done",
+          "order": 77,
+          "afterSeq": 51
+        }
+      ]
+    },
+    {
+      "clientSendId": "usage-correct",
+      "groupId": "7120e96d-c764-4de1-aff2-3f99c8610981",
+      "userSeq": 57,
+      "status": "completed",
+      "stopReason": "all_passed",
+      "tools": [
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "done",
+          "order": 81,
+          "afterSeq": 57
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "done",
+          "order": 83,
+          "afterSeq": 57
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "error",
+          "order": 85,
+          "afterSeq": 59
+        },
+        {
+          "toolName": "read_file",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "done",
+          "order": 87,
+          "afterSeq": 59
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "error",
+          "order": 89,
+          "afterSeq": 59
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "done",
+          "order": 91,
+          "afterSeq": 59
+        },
+        {
+          "toolName": "write_file",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "error",
+          "order": 93,
+          "afterSeq": 59
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "error",
+          "order": 95,
+          "afterSeq": 59
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "37be936e-68ff-4501-8fee-8ebf2c30989a",
+          "status": "done",
+          "order": 97,
+          "afterSeq": 59
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "31800ac9-357a-4777-bcbf-ee5b9d3382fa",
+          "status": "done",
+          "order": 101,
+          "afterSeq": 68
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "31800ac9-357a-4777-bcbf-ee5b9d3382fa",
+          "status": "done",
+          "order": 103,
+          "afterSeq": 68
+        },
+        {
+          "toolName": "write_file",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "31800ac9-357a-4777-bcbf-ee5b9d3382fa",
+          "status": "done",
+          "order": 105,
+          "afterSeq": 70
+        },
+        {
+          "toolName": "read_file",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "31800ac9-357a-4777-bcbf-ee5b9d3382fa",
+          "status": "done",
+          "order": 107,
+          "afterSeq": 70
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "31800ac9-357a-4777-bcbf-ee5b9d3382fa",
+          "status": "done",
+          "order": 109,
+          "afterSeq": 70
+        },
+        {
+          "toolName": "group_work",
+          "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+          "runId": "31800ac9-357a-4777-bcbf-ee5b9d3382fa",
+          "status": "done",
+          "order": 111,
+          "afterSeq": 75
+        }
+      ]
+    },
+    {
+      "clientSendId": "usage-reopen",
+      "groupId": "7120e96d-c764-4de1-aff2-3f99c8610981",
+      "userSeq": 80,
+      "status": "completed",
+      "stopReason": "all_passed",
+      "tools": null
+    }
+  ]
+}

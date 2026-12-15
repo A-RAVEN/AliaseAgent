@@ -4,7 +4,7 @@ use super::*;
 use rusqlite::OpenFlags;
 use std::fs;
 
-const VERSION: i64 = 27;
+const VERSION: i64 = 28;
 const SCHEMA: &str = include_str!("schema.sql");
 
 pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
@@ -78,6 +78,10 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         }
         tx.pragma_update(None, "user_version", VERSION)?;
     }
+    tx.execute(
+        "UPDATE gateway_attempts SET status='interrupted' WHERE status='pending'",
+        [],
+    )?;
     tx.execute("UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END, reason='core_restarted' WHERE state IN ('active','stopping','open','submitted')", [])?;
     tx.execute(
         "UPDATE group_work SET state='rejected',reason='core_restarted' WHERE state='proposed'",

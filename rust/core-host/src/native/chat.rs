@@ -23,8 +23,10 @@ mod model;
 mod speech;
 #[cfg(test)]
 mod tests;
+mod usage;
 mod work;
 pub(super) use ledger::activity_page;
+pub(super) use usage::last_usage;
 pub(crate) use model::projection::links::rewrite as rewrite_links;
 pub(crate) fn link_path(raw: &str, workspace: &std::path::Path) -> Option<PathBuf> {
     model::projection::links::image_path(workspace, raw)
@@ -86,6 +88,7 @@ struct Slot {
     idle_folds: Mutex<HashMap<String, watch::Sender<bool>>>,
     folding: Mutex<HashMap<String, String>>,
     latest: Mutex<HashMap<String, Value>>,
+    previous: Mutex<HashMap<String, usage::forecast::Previous>>,
     single: Mutex<Option<Pending>>,
     chain: AsyncMutex<group::Chain>,
 }
@@ -588,6 +591,7 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         "group.chain" | "group.send" | "group.step.retry" | "group.step.end" => {
             group::handle(core, method, params).await
         }
+        "context.usage.list" => usage::list(core, params),
         "context.detail" => ledger::detail(core, params),
         _ => return None,
     })

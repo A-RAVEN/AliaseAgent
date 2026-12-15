@@ -1,0 +1,18 @@
+[
+  {
+    "Path": "E:\\Projects\\AliasAgent\\build\\usage-paired-worker.exe",
+    "Hash": "DDDEE26E7A7C0B83449482C4FDA0BAFAD261F1207C36D969848B7D15530E702B"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.7-win-x64\\core\\aliasagent-core.exe",
+    "Hash": "F50FC2FDFA6AA1EF3AD50AA0584C81A695F97DAA39BF60CF41FD6B45BC71A811"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\build\\windows-release\\AliasAgent-1.6.0-rc.7-win-x64\\aliasagent.exe",
+    "Hash": "87FED0728BF903E308C92C4FAA010BFE61782B3DC35A892979BA602E89D93468"
+  },
+  {
+    "Path": "E:\\Projects\\AliasAgent\\build\\calibration-paired-program\\web\\dist\\index.html",
+    "Hash": "9C825610B4F4AD4FC71208FC77DDBA2D0F1077EE6A77B8E4437622AC3FA82280"
+  }
+]

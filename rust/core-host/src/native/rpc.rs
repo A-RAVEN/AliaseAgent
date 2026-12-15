@@ -296,7 +296,10 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             let fields = p.as_object().unwrap().len();
             match p["target"].as_str() {
                 Some("mobileAccess") if fields == 1 => {}
-                Some(target @ ("group" | "session")) if fields == 2 => {
+                Some(target @ ("group" | "session"))
+                    if fields == 2
+                        || (fields == 3 && target == "group" && p["memberId"].is_string()) =>
+                {
                     let key = p["id"]
                         .as_str()
                         .ok_or_else(|| RpcError::invalid("缺少 id"))?;
@@ -310,6 +313,10 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                             |r| r.get::<_, String>(0),
                         )
                         .optional()?;
+                    if let Some(member)=p["memberId"].as_str()
+                        && !core.db.lock().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=?1 AND id=?2 AND removed_at IS NULL)",[key,member],|r|r.get::<_,bool>(0))? {
+                        return Err(RpcError::invalid("成员不可用"));
+                    }
                     if kind.is_none_or(|k| (k == "group") != (target == "group")) {
                         return Err(RpcError::invalid(
                             "指定的顶层会话或群不存在，或类型与 target 不符",
@@ -454,6 +461,7 @@ mod cross_access {
             "group.parent.set",
             "group.owner.transfer",
             "group.delegation.get",
+            "context.usage.list",
             "group.external.send",
         ] {
             assert_eq!(

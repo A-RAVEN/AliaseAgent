@@ -6,6 +6,7 @@
 //   - `ringDenominator`：占用环分母 = **该成员自己**实例的窗口。
 import type {
   ContextBreakdown,
+  GroupViewResult,
   GroupMemberSummary,
   GroupRoutingDecision,
   GroupSendStep,
@@ -42,7 +43,7 @@ export interface GroupSplit {
  */
 export type MemberSnapshotState =
   | { status: 'loading'; snapshot: null; error: null }
-  | { status: 'empty'; snapshot: null; error: null }
+  | { status: 'empty'; snapshot: null; error: null; lastUsage?: GroupViewResult['lastUsage'] }
   | { status: 'ok'; snapshot: SnapshotEventData; error: null }
   | { status: 'error'; snapshot: null; error: string }
   // change `add-external-harness-agent` 任务 9.3：外部 harness 成员不画环、不用历史拼
@@ -51,6 +52,7 @@ export type MemberSnapshotState =
 
 /** `group.view` → 界面四态（+ 外部占位）。 */
 export function snapshotStateFromView(view: {
+  lastUsage?: GroupViewResult['lastUsage'];
   snapshot: SnapshotEventData | null;
   external?: boolean;
   note?: string;
@@ -65,7 +67,7 @@ export function snapshotStateFromView(view: {
   }
   return view.snapshot
     ? { status: 'ok', snapshot: view.snapshot, error: null }
-    : { status: 'empty', snapshot: null, error: null };
+    : { status: 'empty', snapshot: null, error: null, ...(view.lastUsage ? { lastUsage: view.lastUsage } : {}) };
 }
 
 /** 该成员是否使用外部 harness（Codex provider）的模板。 */

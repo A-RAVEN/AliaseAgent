@@ -249,13 +249,23 @@ export interface Message {
   visibility: 'public' | 'private-to-author';
 }
 
-export interface ContextBreakdown {
+export interface UsageDetail {
+  estimatedInputTokens?: number;
+  calibrationTokens?: number;
+  calibrationSource?: string;
+  reservedOutputTokens?: number;
+  actualInputTokens?: number | null;
+  source?: string | null;
+  reason?: string;
+  usedTokens: number;
+}
+
+export interface ContextBreakdown extends UsageDetail {
   level2Tokens: number;
   level1Tokens: number;
   rawTokens: number;
   fixedOverheadTokens: number;
   windowTokens: number;
-  usedTokens: number;
   conversationTokens: number;
 }
 
@@ -269,6 +279,7 @@ export interface ToolActivity {
 }
 
 export interface SnapshotEventData {
+  attemptId?: string;
   detailSessionId?: string;
   detailMemberId?: string;
   sessionId: string;
@@ -301,7 +312,7 @@ export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed'
 
 export type WorkspaceTarget =
   | { target: 'mobileAccess' }
-  | { target: 'session' | 'group'; id: string };
+  | { target: 'session' | 'group'; id: string; memberId?: string };
 
 type Pending = {
   resolve: (value: unknown) => void;
@@ -624,6 +635,10 @@ export class RpcClient {
       } else if ((target === 'session' || target === 'group') && Object.keys(params).length === 2 &&
         'id' in params && typeof params.id === 'string' && params.id.trim()) {
         destination = { target, id: params.id };
+      } else if (target === 'group' && Object.keys(params).length === 3 &&
+        'id' in params && typeof params.id === 'string' && params.id.trim() &&
+        'memberId' in params && typeof params.memberId === 'string' && params.memberId.trim()) {
+        destination = { target, id: params.id, memberId: params.memberId };
       } else return;
       for (const handler of this.workspaceHandlers) handler(destination);
       return;
@@ -835,6 +850,7 @@ export interface GroupChainResult {
 
 /** `group.view` 的结果形状：本次运行内没发过言时 `snapshot` 为 null。 */
 export interface GroupViewResult {
+  lastUsage?: ((UsageDetail | ContextBreakdown) & { attemptId: string; uploadedAt: number }) | null;
   groupId: string;
   memberId: string;
   snapshot: SnapshotEventData | null;

@@ -19,6 +19,21 @@ Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。
 
 前两条命令可以离线列出方法、查阅模板及会话工作流的参数和结果示例。第三条用于核实运行中的开发核心。用 `call <方法名>` 连接核心，参数作为 UTF-8 JSON 对象写入标准输入。无参调用可以在方法名后加 `--empty`。PowerShell 5.1 中先设置管道编码；多行系统提示词交给 `ConvertTo-Json` 转义。退出码 0 表示 RPC 成功，2 表示输入错误，3 表示连接或实例身份错误，4 表示核心拒绝了该方法调用。执行模型任务时还要检查返回结果里的状态。
 
+### 逐次核对成员用量
+
+在主机执行以下命令。先从 `group.list` 取群 ID 和该群的成员 ID。
+
+```powershell
+@{ sessionId=$groupId; memberId=$memberId; limit=20 } | ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call context.usage.list
+@{ target='group'; id=$groupId; memberId=$memberId } | ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call workspace.show
+```
+
+`context.usage.list` 只读，默认 20 条，每页最多 100 条。将返回的 `nextCursor` 传给下一页的 `cursor`，空值表示已读完。可加 `clientSendId`、`runId` 或 `attemptId` 筛选。后台摘要可能没有发送 ID。配对设备不能直接调用此方法。
+
+用 `group.view` 返回的 `snapshot.attemptId` 或 `lastUsage.attemptId` 对齐记录。查看 `purpose`、`retryOf`、`uploaded` 和 `status` 区分主请求、工具续轮、摘要和重试。`budget` 中的 `localInputTokens`、`candidateTokens`、`inputTokens` 分别为本地估算、候选预测、实际采用预算。`decision` 说明选择原因。完整回报看 `actualInputTokens`，空值看 `reason`。旧数据返回空列表和 `no_records`。原始计数字段在 `counts`，没有正文、令牌或图片。
+
 ### 显示同一核心的工作区
 
 ```powershell

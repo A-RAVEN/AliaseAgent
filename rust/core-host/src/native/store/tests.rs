@@ -189,7 +189,7 @@ fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
     seed(&old);
     let db = root.db();
     let backup = root.snapshot();
-    for (conn, version) in [(&db, 27), (&backup, 20)] {
+    for (conn, version) in [(&db, 28), (&backup, 20)] {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
@@ -723,7 +723,7 @@ fn cross_group_migration_rollback_and_reopen() {
         assert_eq!(
             db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            27
+            28
         );
         db.prepare("SELECT parent_group_id FROM sessions").unwrap();
     }
@@ -766,4 +766,39 @@ fn acp_cache_is_bound_to_provider_command() {
             .as_array()
             .is_none_or(Vec::is_empty)
     );
+}
+
+#[test]
+fn usage_upgrade_and_interrupted_recovery() {
+    let tmp = Temp::new();
+    let c = tmp.db();
+    c.execute_batch("DROP TABLE gateway_attempts; PRAGMA user_version=27; INSERT INTO sessions(id,created_at,updated_at) VALUES('legacy',1,1);").unwrap();
+    drop(c);
+    let c = tmp.db();
+    let old = tmp.snapshot();
+    assert_eq!(
+        old.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        27
+    );
+    assert!(old.prepare("SELECT * FROM gateway_attempts").is_err());
+    assert_eq!(
+        old.query_row("SELECT id FROM sessions", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "legacy"
+    );
+    c.execute_batch("INSERT INTO gateway_attempts(attempt_id,session_id,run_id,status,record) VALUES('a','legacy','r','pending','{}'), ('b','legacy','r','completed','{}');").unwrap();
+    drop(c);
+    let c = tmp.db();
+    for (id, status) in [("a", "interrupted"), ("b", "completed")] {
+        assert_eq!(
+            c.query_row(
+                "SELECT status FROM gateway_attempts WHERE attempt_id=?",
+                [id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            status
+        );
+    }
 }

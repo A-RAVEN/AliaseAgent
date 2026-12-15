@@ -17,7 +17,7 @@ impl Mark {
     }
 }
 
-fn valid_pronoun(word: &str) -> bool {
+pub(crate) fn valid_pronoun(word: &str) -> bool {
     const PRONOUNS: &[&str] = &[
         "你",
         "您",

@@ -448,7 +448,7 @@ function SnapshotPanel({ snapshot, allowRawContext }: { snapshot: SnapshotEventD
     >
       <div className="flex items-center justify-between gap-2">
         <span>
-          上下文窗口 {snapshot.windowTokens} tokens · 模板 {snapshot.agentType} · 合计{' '}
+          上下文窗口 {snapshot.windowTokens} tokens · 模板 {snapshot.agentType} · 本地估算合计{' '}
           {snapshot.breakdown?.usedTokens ?? '未知'}
         </span>
         {allowRawContext && <button

@@ -38,6 +38,10 @@ pub struct GatewayRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum GatewayEvent {
+    Uploaded {
+        sha256: String,
+        bytes: usize,
+    },
     Chunk {
         text: String,
     },
@@ -85,6 +89,14 @@ impl Gateway {
     }
 
     pub fn start(&self, request: GatewayRequest) -> io::Result<GatewayCall> {
+        self.start_with_upload(request, false)
+    }
+
+    pub fn start_with_upload(
+        &self,
+        request: GatewayRequest,
+        observe: bool,
+    ) -> io::Result<GatewayCall> {
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| io::Error::other("gateway requires an active Tokio runtime"))?;
         let request = NativeRequest::try_from(request)?;
@@ -111,7 +123,7 @@ impl Gateway {
                 terminal: Mutex::new(None),
             };
             // This call returns only after the last native callback has exited.
-            state.native.send(&request, &state);
+            state.native.send(&request, &state, observe);
             let outcome = if state.overflowed.load(Ordering::Acquire) {
                 GatewayEvent::failure("gateway stream exceeded its queue budget")
             } else {
@@ -257,6 +269,19 @@ unsafe fn event_text(text: *const c_char) -> String {
     }
 }
 
+unsafe extern "C" fn on_upload(user: *mut c_void, body: *const c_char) {
+    use sha2::{Digest, Sha256};
+    let state = unsafe { &*user.cast::<Callbacks>() };
+    let bytes = unsafe { CStr::from_ptr(body) }.to_bytes();
+    state.event(
+        GatewayEvent::Uploaded {
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            bytes: bytes.len(),
+        },
+        96,
+    );
+}
+
 unsafe extern "C" fn on_chunk(user: *mut c_void, text: *const c_char) {
     let (state, text) = unsafe { (&*user.cast::<Callbacks>(), event_text(text)) };
     let bytes = text.len();
@@ -305,6 +330,7 @@ unsafe extern "C" fn on_done(
     state.native.cancel();
 }
 
+type Observe = unsafe extern "C" fn(*mut c_void, Stream, *mut c_void);
 type Create = unsafe extern "C" fn() -> *mut c_void;
 type Destroy = unsafe extern "C" fn(*mut c_void);
 type Cancel = unsafe extern "C" fn(*mut c_void, i32);
@@ -334,6 +360,7 @@ struct NativeApi {
     destroy: Destroy,
     cancel: Cancel,
     send: SendMessage,
+    observe: Option<Observe>,
     #[cfg(windows)]
     _library: windows::Library,
 }
@@ -365,10 +392,17 @@ impl NativeTransport {
         Ok(Self { api, handle })
     }
 
-    fn send(&self, request: &NativeRequest, state: &Callbacks) {
+    fn send(&self, request: &NativeRequest, state: &Callbacks, observe: bool) {
         let [key, url, model, system, messages, tools, thinking, effort] =
             request.args.each_ref().map(|value| value.as_ptr());
         unsafe {
+            if observe && let Some(register) = self.api.observe {
+                register(
+                    self.handle.as_ptr(),
+                    on_upload,
+                    std::ptr::from_ref(state).cast_mut().cast(),
+                );
+            }
             (self.api.send)(
                 self.handle.as_ptr(),
                 key,
@@ -477,6 +511,10 @@ mod windows {
                         library.symbol(c"send_message_with_userdata")?,
                     )
                 },
+                observe: library
+                    .symbol(c"observe_gateway_upload")
+                    .ok()
+                    .map(|f| unsafe { std::mem::transmute::<FARPROC, Observe>(f) }),
                 _library: library,
             })
         }
@@ -631,7 +669,9 @@ mod tests {
         let gateway = Gateway::open(Path::new(&sidecar)).unwrap();
         let (normal, normal_server) = fixture("normal", false).await;
         let (slow, slow_server) = fixture("cancelled", true).await;
-        let normal = gateway.start(request(normal, "normal")).unwrap();
+        let normal = gateway
+            .start_with_upload(request(normal, "normal"), true)
+            .unwrap();
         let mut slow = gateway.start(request(slow, "cancelled")).unwrap();
         let normal = tokio::spawn(collect(normal));
         let first = timeout(Duration::from_secs(8), slow.next()).await.unwrap();
@@ -649,10 +689,10 @@ mod tests {
 
         let events = normal.await.unwrap();
         assert!(matches!(events.as_slice(),
-          [GatewayEvent::Chunk { text }, GatewayEvent::Thinking { json: delta },
+          [GatewayEvent::Uploaded{sha256,bytes},GatewayEvent::Chunk { text }, GatewayEvent::Thinking { json: delta },
            GatewayEvent::Thinking { json: final_thinking }, GatewayEvent::ToolCall { json: tool },
            GatewayEvent::Done { code: 0, stop_reason, input_tokens: 5, output_tokens: 3, usage, .. }]
-          if text == "normal" && delta.contains("thinking_delta") && final_thinking.contains("signed-thinking") &&
+          if sha256.len()==64 && *bytes>0 && text == "normal" && delta.contains("thinking_delta") && final_thinking.contains("signed-thinking") &&
              tool.contains("\"normal\"") && tool.contains("qa.txt") && stop_reason == "tool_use" &&
              usage["cache_read_input_tokens"] == 7 && usage["cache_creation_input_tokens"] == 11));
         normal_server.await.unwrap();

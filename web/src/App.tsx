@@ -190,6 +190,7 @@ export default function App() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [creatingSession, setCreatingSession] = useState(false);
   const creatingSessionRef = useRef(false);
+  const [memberTarget, setMemberTarget] = useState<{ groupId: string; memberId: string } | null>(null);
   const [workspaceRequest, setWorkspaceRequest] = useState<WorkspaceRequest | null>(null);
   const hasSessionListEvents = useRef(false);
   const [view, setView] = useState<ChatView>(emptyChatView);
@@ -1138,6 +1139,7 @@ export default function App() {
     if (destination.target === 'mobileAccess') {
       if (panel !== 'mobile-access') openPanel('mobile-access');
     } else if (selected) {
+      setMemberTarget(destination.memberId ? { groupId: selected.id, memberId: destination.memberId } : null);
       if (selected.id === currentSessionIdRef.current && !phoneNavigation.phone) setPanel(null);
       else void showSession(selected);
     }
@@ -1661,6 +1663,8 @@ export default function App() {
       {mode === 'group' ? (
         groupSummary !== null && groupFirstPageReady ? (
           <GroupView
+            contextTarget={memberTarget?.groupId === groupSummary.id ? memberTarget : null}
+            onContextLocated={() => setMemberTarget(null)}
             // 换群重置由 `groupFirstPageReady` 门保证：`activateSession` 会先把它置假，
             // 主区经 GroupLoading 卸载再重挂（R.8：`key` 是冗余的，且不是重放修复手段）。
             client={client}

@@ -137,8 +137,6 @@ struct Marker {
     index: usize,
     block: usize,
     level: i64,
-    tokens: i64,
-    adjustment: i64,
     node_id: i64,
 }
 
@@ -146,6 +144,7 @@ struct Marker {
 pub(super) struct Projection {
     pub messages: Vec<Value>,
     markers: Vec<Marker>,
+    wait: Value,
 }
 impl Projection {
     pub fn omit_oldest(&mut self, messages: &mut Vec<Value>) -> bool {
@@ -178,33 +177,66 @@ impl Projection {
         true
     }
     fn measure(&self, cfg: &Config, system: &str, messages: &[Value], defs: &Value) -> RpcResult {
-        let adjustment = self.markers.iter().map(|m| m.adjustment).sum();
-        let mut result = budget(cfg, system, messages, defs, &cfg.thinking, adjustment)?;
-        let mut costs = [0, 0, 0];
+        let mut result = budget(cfg, system, messages, defs, &cfg.thinking, 0)?;
+        // Attribute only the text blocks that actually reached this projection.
+        // Generation cost can include identity metadata the member never sees.
+        let message = result["messageTokens"].as_i64().unwrap();
+        let mut units_by_level = [0usize; 3];
+        let mut seen = 0;
         for m in &self.markers {
-            costs[m.level as usize] += m.tokens
+            if let Some(block) = messages
+                .get(m.index)
+                .and_then(|msg| msg["content"].get(m.block))
+            {
+                units_by_level[m.level as usize] += units(&block.to_string());
+                seen += 1;
+            }
         }
-        result["level1"] = json!(costs[1]);
-        result["level2"] = json!(costs[2]);
-        result["raw"] = json!(
-            (result["messageTokens"].as_i64().unwrap_or_default()
-                + result["imageTokens"].as_i64().unwrap_or_default()
-                - costs[1]
-                - costs[2])
-                .max(0)
-        );
+        let summary_only = seen > 0
+            && messages
+                .iter()
+                .map(|msg| msg["content"].as_array().map_or(1, Vec::len))
+                .sum::<usize>()
+                == seen;
+        let mut left = message;
+        for level in [2, 1] {
+            let cost = if summary_only && (level == 1 || units_by_level[1] == 0) {
+                left
+            } else {
+                (units_by_level[level].div_ceil(4) as i64).min(left)
+            };
+            result[if level == 1 { "level1" } else { "level2" }] = json!(cost);
+            left -= cost;
+        }
+        result["raw"] = json!(left + result["imageTokens"].as_i64().unwrap());
         Ok(result)
     }
     pub fn fit(
         &mut self,
+        turn: &Turn,
         cfg: &Config,
         system: &str,
         messages: &mut Vec<Value>,
         defs: &Value,
         rejected: Option<i64>,
+        purpose: &str,
+        retry: Option<&str>,
     ) -> RpcResult {
         loop {
-            let result = self.measure(cfg, system, messages, defs)?;
+            let mut result = self.measure(cfg, system, messages, defs)?;
+            usage::forecast::prepare(
+                turn,
+                cfg,
+                system,
+                messages,
+                defs,
+                &mut result,
+                purpose,
+                retry.is_some(),
+            );
+            if !self.wait.is_null() {
+                result["waitGate"] = self.wait.take();
+            }
             if result["fits"] == true
                 && rejected.is_none_or(|before| {
                     result["inputTokens"]
@@ -214,6 +246,8 @@ impl Projection {
             {
                 return Ok(result);
             }
+            let mut record = usage::Record::begin(turn, cfg, purpose, &result, retry)?;
+            record.finish(turn, "rejected", &Value::Null);
             if !self.omit_oldest(messages) {
                 return Err(failed(format!("上下文容量不足，无法发送：{result}")));
             }
@@ -454,12 +488,6 @@ fn render(
                 index: output.messages.len(),
                 block: blocks.len(),
                 level: node.level,
-                tokens: node.cost,
-                adjustment: if node.structured {
-                    0
-                } else {
-                    node.cost - tokens(&node.text)
-                },
                 node_id: node.id,
             });
             blocks.push(json!({"type":"text","text":format!("{marker}\n\n{}",node.action())}));
@@ -608,16 +636,45 @@ pub(super) async fn project(
     args["floor"] = chosen["coveredThrough"].clone();
     args["rebuild"] = chosen["rebuild"].clone();
     let initial = plan("plan.tree", &args)?;
-    let baseline = render(turn, cfg, &rows, &spans(&initial, &closed), &bands)?;
+    let finish = |mut projection: Projection| {
+        if !background && turn.mode() != "ordinary" {
+            let control = if turn.mode() == "owner" {
+                "group_route"
+            } else {
+                "group_react"
+            };
+            let instruction = work::owner_followup(turn)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("请根据当前可见消息完成本轮，用 {control} 提交。"));
+            projection
+                .messages
+                .push(json!({"role":"user","content":instruction}));
+        }
+        projection
+    };
+    let mut baseline = finish(render(turn, cfg, &rows, &spans(&initial, &closed), &bands)?);
     if rows.iter().any(|r| seq(r) <= 0) {
         return Ok(baseline);
     }
     if !background {
-        let cost = baseline.measure(cfg, system, &baseline.messages, defs)?;
+        let mut cost = baseline.measure(cfg, system, &baseline.messages, defs)?;
+        usage::forecast::prepare(
+            turn,
+            cfg,
+            system,
+            &baseline.messages,
+            defs,
+            &mut cost,
+            "main",
+            false,
+        );
         let wait = plan(
             "plan.wait",
             &json!({"window":cfg.window,"projected":cost["inputTokens"],"percent":cfg.template["compaction_wait_threshold_percent"]}),
         )?;
+        args["generate"] = json!(true);
+        let eligible = plan("plan.tree", &args)?["shouldCompact"] == true;
+        baseline.wait = json!({"eligible":eligible,"above":wait["wait"],"inputTokens":cost["inputTokens"],"localInputTokens":cost["localInputTokens"],"candidateTokens":cost["candidateTokens"],"batchThreshold":bands["threshold"],"waitThreshold":wait["threshold"]});
         if wait["wait"] != true && cost["fits"] == true {
             return Ok(baseline);
         }
@@ -683,7 +740,8 @@ pub(super) async fn project(
     }
     roll_up(turn, cfg, &rows, &mut table, &bands, &mut progress).await?;
     turn.check()?;
-    let output = render(turn, cfg, &rows, &table, &bands)?;
+    let mut output = finish(render(turn, cfg, &rows, &table, &bands)?);
+    output.wait = baseline.wait;
     output.check(turn)?;
     Ok(output)
 }
@@ -692,6 +750,85 @@ pub(super) async fn project(
 mod tests {
     use super::*;
     use crate::compaction_identity;
+
+    #[tokio::test]
+    async fn usage_projection_nested_images_and_capacity_recovery() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        let turn = &fixture.turn;
+        let mut cfg = Config::load(&turn.core, &turn.sid, None).unwrap();
+        let image = json!({"type":"image","source":{"data":"Z".repeat(8192)}});
+        let mut messages = vec![
+            json!({"role":"user","content":[{"type":"text","text":"L2".repeat(100)},{"type":"text","text":"L1"},image]}),
+            json!({"role":"assistant","content":[{"type":"tool_use","id":"one","name":"read_image","input":{}}]}),
+            json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"one","content":[image]}]}),
+        ];
+        let mut projection = Projection {
+            markers: vec![
+                Marker {
+                    index: 0,
+                    block: 0,
+                    level: 2,
+                    node_id: 55,
+                },
+                Marker {
+                    index: 0,
+                    block: 1,
+                    level: 1,
+                    node_id: 56,
+                },
+            ],
+            ..Default::default()
+        };
+        let defs = json!([{"name":"read_image"}]);
+        let before = projection
+            .measure(&cfg, "system", &messages, &defs)
+            .unwrap();
+        assert_eq!(before["imageTokens"], 2048);
+        assert_eq!(
+            before["messageTokens"].as_i64().unwrap() + 2048,
+            ["raw", "level1", "level2"]
+                .iter()
+                .map(|k| before[*k].as_i64().unwrap())
+                .sum::<i64>()
+        );
+        let tail = messages[1..].to_vec();
+        cfg.window = before["inputTokens"].as_i64().unwrap()
+            + before["reservedOutputTokens"].as_i64().unwrap()
+            - 1;
+        let after = projection
+            .fit(
+                turn,
+                &cfg,
+                "system",
+                &mut messages,
+                &defs,
+                None,
+                "tool",
+                None,
+            )
+            .unwrap();
+        assert_eq!(after["level2"], 0);
+        assert_eq!(after["level1"], before["level1"]);
+        assert_eq!(after["imageCount"], 2);
+        assert_eq!(messages[1..], tail);
+        assert!(!projection.omit_oldest(&mut messages));
+        cfg.images = false;
+        let degraded = model::render_row(
+            turn,
+            &cfg,
+            &json!({"role":"user","attachments":["missing.png"]}),
+        )
+        .unwrap();
+        assert_eq!(degraded[0]["content"][0]["type"], "text");
+        assert_eq!(
+            Projection::default()
+                .measure(&cfg, "", &degraded, &json!([]))
+                .unwrap()["imageTokens"],
+            0
+        );
+        turn.finish();
+        forget(&turn.sid);
+    }
 
     #[test]
     fn persisted_member_summary_is_substituted_only_beyond_the_recency_floor() {

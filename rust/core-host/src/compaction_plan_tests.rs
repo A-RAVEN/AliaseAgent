@@ -205,3 +205,32 @@ fn l2_uses_only_adjacent_eligible_measured_children() {
         assert!(ask_group(vec![entry(0, 7), gap, entry(2, 8)]).is_null());
     }
 }
+
+#[test]
+fn usage_calibration_window_boundaries() {
+    for c in [500000i64, 1000000, 1048576] {
+        let t = c / 4;
+        let w = c * 3 / 4;
+        for delta in [0, 1] {
+            let raw = rows(&[(t - 1) as u32, (1 + delta) as u32, 0]);
+            assert_eq!(Fold::new(&raw, c, t).end, if delta == 0 { 0 } else { 2 });
+            assert_eq!(
+                ask(
+                    "plan.wait",
+                    &json!({"window":c,"projected":w+delta,"percent":null})
+                )["wait"],
+                delta > 0
+            );
+            let b = ask(
+                "plan.budget",
+                &json!({"contextWindow":c,"thinkingMode":"disabled","systemUnits":(c-4097+delta)*4,"messageUnits":4,"toolUnits":0,"imageCount":0,"imageTokensPerImage":1024,"measuredSummaryAdjustment":0}),
+            );
+            assert_eq!(b["fits"], delta == 0);
+            let l = ask(
+                "plan.l2",
+                &json!({"threshold":t,"entries":[{"level":1,"summary":true,"covered":false,"verbatim":false,"attempted":false,"oldest":0,"newest":0,"tokens":t+delta}]}),
+            );
+            assert_eq!(l["group"].is_object(), delta == 1);
+        }
+    }
+}

@@ -11,7 +11,7 @@
 //     **MUST NOT 输出 `context-ring`**（既有 8.6 用「没有快照 ⇒ context-ring 为 null」判据）。
 import { useState } from 'react';
 
-import type { ContextBreakdown } from '../protocol';
+import type { ContextBreakdown, UsageDetail } from '../protocol';
 import { avatarSizes } from '../tokens';
 import { arcPath, kFullTurn, ringSegments } from '../chat/ring';
 import type { MemberSnapshotState } from '../group/model';
@@ -34,6 +34,30 @@ const LEGEND_CLASSES = ['text-accent', 'text-ok', 'text-muted'] as const;
 /** 紧凑环是描边环，用 `stroke-*`（同一组颜色令牌，不新增颜色）。 */
 const STROKE_CLASSES = ['stroke-accent', 'stroke-ok', 'stroke-muted'] as const;
 const SEGMENT_LABELS = ['二级摘要', '一级摘要', '原文'] as const;
+
+const reasons: Record<string, string> = {
+  unverified_split: '缓存口径未验证', pending: '等待回报', cancelled: '已取消', interrupted: '请求中断', failed: '请求失败',
+  overflow: '超出窗口', incomplete_usage: '字段不完整', invalid_counter: '计数无效',
+  counter_conflict: '计数冲突', upload_unconfirmed: '未确认上传',
+  cache_breakdown_conflict: '缓存明细不符', counter_overflow: '计数超出范围', empty_input: '没有有效输入',
+};
+
+export function UsageDetails({ detail }: { detail: UsageDetail }) {
+  const actual = detail.actualInputTokens;
+  const source = detail.source === 'messages.split.v1' ? '含缓存分项' : '含缓存总量';
+  const reason = detail.reason ? (reasons[detail.reason] ?? '缺少完整用量') : '旧版快照';
+  return (
+    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-line pt-2 text-xs text-muted tabular-nums">
+      <dt>本地合计</dt><dd>{detail.usedTokens}（估算）</dd>
+      <dt>校准调整</dt><dd>{detail.calibrationTokens ?? '未知'}
+        {detail.calibrationSource && (detail.calibrationSource === 'messages.tool.v1' ? '（工具续轮）' : '（本地估算）')}
+      </dd>
+      <dt>发送前预算</dt><dd>{detail.estimatedInputTokens ?? '未知'}</dd>
+      <dt>输出预留</dt><dd>{detail.reservedOutputTokens ?? '未知'}</dd>
+      <dt>网关输入</dt><dd className="text-fg">{actual == null ? `未知（${reason}）` : `${actual}（${source}）`}</dd>
+    </dl>
+  );
+}
 
 export interface ContextRingProps {
   breakdown: ContextBreakdown;
@@ -125,7 +149,7 @@ export function ContextRing({ breakdown, size = RING_SIZE }: ContextRingProps) {
   });
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <svg
         data-testid="context-ring"
         width={RING_SIZE}
@@ -149,19 +173,20 @@ export function ContextRing({ breakdown, size = RING_SIZE }: ContextRingProps) {
       </svg>
       <div className="text-xs text-muted">
         <p data-testid="ring-total">
-          对话 {breakdown.conversationTokens} / 窗口 {breakdown.windowTokens} tokens
+          对话估算 {breakdown.conversationTokens} / 窗口 {breakdown.windowTokens} tokens
         </p>
         <ul className="mt-1 space-y-1">
           {segments.map((segment, index) => (
             <li key={index} data-testid="ring-legend" data-tokens={segment.tokens}>
-              <span className={LEGEND_CLASSES[index]}>■</span> {SEGMENT_LABELS[index]}{' '}
+              <span className={LEGEND_CLASSES[index]}>■</span> {SEGMENT_LABELS[index]}（估算）{' '}
               {segment.tokens}
             </li>
           ))}
           <li data-testid="ring-fixed-overhead" className="text-muted">
-            系统+工具（不在环上） {breakdown.fixedOverheadTokens}
+            系统+工具（估算，环外） {breakdown.fixedOverheadTokens}
           </li>
         </ul>
+        <UsageDetails detail={breakdown} />
       </div>
     </div>
   );
@@ -213,7 +238,7 @@ export function MemberRing({
         data-ring-state="ok"
         role="img"
         tabIndex={0}
-        aria-label={`上下文占用：对话 ${breakdown.conversationTokens} / 窗口 ${breakdown.windowTokens} tokens`}
+        aria-label={`上下文占用：对话估算 ${breakdown.conversationTokens} / 窗口 ${breakdown.windowTokens} tokens`}
         aria-describedby={open ? detailId : undefined}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
@@ -231,21 +256,22 @@ export function MemberRing({
           id={detailId}
           data-testid={detailId}
           role="tooltip"
-          className="absolute left-0 top-full z-30 mt-1 w-48 rounded-card border border-line bg-surface p-2 text-xs text-muted shadow-e2"
+          className="absolute left-0 top-full z-30 mt-1 w-60 rounded-card border border-line bg-surface p-2 text-xs text-muted shadow-e2"
         >
           <p data-testid={`${detailId}-total`}>
-            对话 {breakdown.conversationTokens} / 窗口 {breakdown.windowTokens} tokens
+            对话估算 {breakdown.conversationTokens} / 窗口 {breakdown.windowTokens} tokens
           </p>
           <ul className="mt-1 space-y-1">
             {segments.map((segment, index) => (
               <li key={index} data-testid={`${detailId}-segment`} data-tokens={segment.tokens}>
-                {SEGMENT_LABELS[index]} {segment.tokens}
+                {SEGMENT_LABELS[index]}（估算） {segment.tokens}
               </li>
             ))}
             <li data-testid={`${detailId}-overhead`}>
-              系统+工具固定开销 {breakdown.fixedOverheadTokens}
+              系统+工具（估算，环外） {breakdown.fixedOverheadTokens}
             </li>
           </ul>
+          <UsageDetails detail={breakdown} />
         </div>
       )}
     </div>

@@ -1,0 +1,80 @@
+[
+  {
+    "label": "pixel",
+    "groupId": "9c17b496-be42-4472-a7cd-16aca6dcec7a",
+    "clientSendId": "usage-pixel",
+    "userSeq": 31,
+    "status": "completed",
+    "stopReason": "all_passed",
+    "memberId": "bcec2e0e-9daf-425b-80ae-df599fe55143",
+    "usage": {
+      "actualInputTokens": 3699,
+      "attemptId": "8d5bf9c8-0e93-4ca9-b07c-832824075b72",
+      "calibrationSource": "no_history",
+      "calibrationTokens": 0,
+      "conversationTokens": 1063,
+      "estimatedInputTokens": 3207,
+      "fixedOverheadTokens": 2144,
+      "level1Tokens": 0,
+      "level2Tokens": 0,
+      "rawTokens": 1063,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "usedTokens": 3207,
+      "windowTokens": 128000
+    }
+  },
+  {
+    "label": "cn",
+    "groupId": "325d9170-75c2-42ea-882b-07c467831bf3",
+    "clientSendId": "usage-check-final",
+    "userSeq": 81,
+    "status": "completed",
+    "stopReason": "all_passed",
+    "memberId": "8b340be0-4618-4bb4-b846-4f8ec1022baf",
+    "usage": {
+      "actualInputTokens": 4530,
+      "calibrationSource": "messages.tool.v1",
+      "calibrationTokens": 1757,
+      "conversationTokens": 593,
+      "estimatedInputTokens": 4493,
+      "fixedOverheadTokens": 2143,
+      "level1Tokens": 0,
+      "level2Tokens": 0,
+      "rawTokens": 593,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "usedTokens": 2736,
+      "windowTokens": 128000,
+      "attemptId": "54f6809c-8171-4009-9741-527416ff5ad9"
+    }
+  },
+  {
+    "label": "dispatch",
+    "groupId": "7120e96d-c764-4de1-aff2-3f99c8610981",
+    "clientSendId": "usage-reopen",
+    "userSeq": 80,
+    "status": "completed",
+    "stopReason": "all_passed",
+    "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+    "usage": {
+      "actualInputTokens": 11365,
+      "calibrationSource": "no_history",
+      "calibrationTokens": 0,
+      "conversationTokens": 4438,
+      "estimatedInputTokens": 6928,
+      "fixedOverheadTokens": 2490,
+      "level1Tokens": 515,
+      "level2Tokens": 513,
+      "rawTokens": 3410,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "usedTokens": 6928,
+      "windowTokens": 128000,
+      "attemptId": "7138e506-5ec6-430f-9737-0280a617198d"
+    }
+  }
+]

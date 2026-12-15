@@ -20,7 +20,7 @@ pub(crate) fn decide(method: &str, args: &Value) -> Decision {
             let window: i64 = read(&args["window"])?;
             let projected: i64 = read(&args["projected"])?;
             let bound = threshold(window, read(&args["percent"])?, 75);
-            Ok(json!({"wait": window > 0 && projected > bound}))
+            Ok(json!({"wait": window > 0 && projected > bound,"threshold":bound}))
         }
         "plan.safe" => {
             let rows: Vec<Row> = read(&args["history"])?;

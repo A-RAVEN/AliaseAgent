@@ -98,6 +98,12 @@ SIDECAR_API void destroy_gateway_transport(void* gateway) {
   delete static_cast<ModelGateway*>(gateway);
 }
 
+SIDECAR_API void observe_gateway_upload(void* gateway, GatewayStreamCallback callback, void* user_data) {
+  if (!gateway || !callback) return;
+  static_cast<ModelGateway*>(gateway)->observe_upload(
+      [callback, user_data](const char* body) { callback(user_data, body); });
+}
+
 SIDECAR_API void cancel_gateway_transport(void* gateway, int request_id) {
   if (gateway != nullptr && request_id > 0)
     static_cast<ModelGateway*>(gateway)->cancel(request_id);

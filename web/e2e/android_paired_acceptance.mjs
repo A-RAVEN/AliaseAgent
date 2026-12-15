@@ -78,7 +78,7 @@ if (releaseArg === '--checkpoint') {
   process.exit(0);
 }
 assert(releaseArg && workerArg && new Set(modes).size === modes.length &&
-  modes.every(mode => ['--preflight', '--stage2', '--stage3', '--stage4', '--stage5', '--android-diagnostics', '--network-ready'].includes(mode)
+  modes.every(mode => ['--usage-readback', '--preflight', '--stage2', '--stage3', '--stage4', '--stage5', '--android-diagnostics', '--network-ready'].includes(mode)
     || mode === '--with-single' || mode === '--adb-readback' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)
     || /^--group-receipts=[a-z0-9-]+$/.test(mode)),
   'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <fixture-worker> [--stage2 | --stage3 | --stage4 | --stage5] [--preflight] [--android-diagnostics] [--network-ready]');
@@ -96,8 +96,10 @@ const diagnosticsOnly = modes.includes('--android-diagnostics');
 // Restore an isolated copy of CLI results, with the original paired QA device.
 // Only CLI navigation is allowed in this mode. Never send new model requests.
 const receipts = modes.find(mode => mode.startsWith('--group-receipts='))?.split('=')[1];
+const usageReadback = modes.includes('--usage-readback');
+if (usageReadback) assert(receipts, 'Usage readback requires an isolated receipt directory');
 if (receipts) assert(stage2 && requireNetwork && modes.every(mode =>
-  ['--preflight', '--stage2', '--network-ready', '--group-receipts=' + receipts].includes(mode)));
+  ['--usage-readback', '--preflight', '--stage2', '--network-ready', '--group-receipts=' + receipts].includes(mode)));
 const adbReadback = modes.includes('--adb-readback');
 assert(!adbReadback || (stage2 && requireNetwork && !diagnosticsOnly && !resumeFold && !combineSingle));
 assert(!diagnosticsOnly || stage2, 'Android diagnostics require --stage2');
@@ -107,7 +109,7 @@ const emulator = path.join(repo, 'build', 'rust-android-emulator-37.3.10', 'emul
 const adb = path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', 'adb.exe');
 const ps = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const root = receipts
-  ? path.join(process.env.TEMP, 'aliasagent-' + receipts, 'aliasagent-test-work')
+  ? path.join(process.env.TEMP, 'aliasagent-' + receipts, usageReadback ? 'aliasagent-test-usage' : 'aliasagent-test-work')
   : path.join(process.env.TEMP, 'aliasagent-advanced-preview-n6Bk4l', 'data');
 const tlsDir = path.join(process.env.TEMP, 'aliasagent-mobile-test-tls-a9aefdc3f4cb4bc1b0e3e536c0173d1d');
 const domain = 'aliasagent-fixture.cpolar.cn';
@@ -738,7 +740,8 @@ async function stage2Readback() {
   }
 }
 try {
-  assert(await connected(5037), 'Expected an existing local ADB server');
+  readiness.adbServer = await connected(5037);
+  assert(readiness.adbServer, 'Expected an existing local ADB server');
   assert(!(await connected(consolePort)), 'The target AVD console is already running');
   assert((await Promise.all(localPorts.map(canBind))).every(Boolean), 'A fixture TCP port is already in use');
   await checkDnsFree();
@@ -876,7 +879,7 @@ try {
       const core = {url: 'http://127.0.0.1:' + corePort, configPath: config, configDir: root};
       const rows = JSON.parse(fs.readFileSync(path.join(root, '..', 'receipts.json'), 'utf8'));
       assert(Array.isArray(rows) && rows.length);
-      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId} of rows) {
+      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId, memberId, usage} of rows) {
         assert(/^[a-z0-9-]+$/.test(label));
         checkpoint = 'paired-group-' + label;
         if (view === 'sessionList') {
@@ -901,6 +904,13 @@ try {
         assert.deepEqual([task.groupId, task.clientSendId, task.userSeq, task.status, task.stopReason],
           [groupId, clientSendId, userSeq, status, stopReason]);
         const show = {target:'group', id:groupId};
+        if (usageReadback) {
+          assert(memberId && usage?.attemptId);
+          const {snapshot, lastUsage} = await rpc(core, 'group.view', {groupId, memberId});
+          assert.equal(snapshot, null);
+          for (const [key, expected] of Object.entries(usage)) assert.equal(lastUsage[key], expected, key);
+          show.memberId = memberId;
+        }
         const result = await rpc(core, 'workspace.show', show);
         assert.equal(result.requested, true);
         await delay(2000);
@@ -909,7 +919,7 @@ try {
         fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
           label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
           emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot, indexSha256:sha(path.join(webRoot,'index.html')),
-          groupId, clientSendId, userSeq, status, stopReason, show, result, imageSha256:sha(file),
+          groupId, clientSendId, userSeq, status, stopReason, show, result, usage, imageSha256:sha(file),
         }) + '\n');
       }
     } else if (adbReadback) {
@@ -957,6 +967,7 @@ try {
   fs.mkdirSync(output, {recursive: true});
   // Keep the process diagnostic private. Never publish raw request or device
   // data in the shareable report. The temporary directory survives cleanup.
+  fs.writeFileSync(privateDiagnosticFile('failure-stack.log'), String(error.stack ?? error), {flag:'wx', mode:0o600});
   if (hostLog) {
     fs.writeFileSync(privateDiagnosticFile('host-stderr.log'), hostLog, {flag:'wx', mode:0o600});
     if (hostStartLog !== hostLog) {

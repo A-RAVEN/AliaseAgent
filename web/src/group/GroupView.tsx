@@ -1,3 +1,4 @@
+import { UsageDetails } from '../components/ContextRing';
 import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
 import { readFileAsDataUrl } from '../avatars/upload';
 import './GroupView.css';
@@ -113,6 +114,8 @@ const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
 import { GroupLinks } from './GroupLinks';
 
 export interface GroupViewProps {
+  contextTarget?: { memberId: string } | null;
+  onContextLocated?: () => void;
   sessions?: import('../protocol').Session[];
   remote?: boolean;
   onNavigate?: (id: string) => Promise<void>;
@@ -166,6 +169,7 @@ export interface GroupViewProps {
 }
 
 export function GroupView({
+  contextTarget, onContextLocated,
   sessions, remote, onNavigate,
   client,
   group,
@@ -841,6 +845,21 @@ export function GroupView({
       setPanelState(previous => selectGroupMember({ ...previous, tab: 'members' }, memberId, members));
     }
   };
+  const contextSection = useRef<HTMLElement>(null);
+  const lastTarget = useRef<typeof contextTarget>(null);
+  useEffect(() => {
+    if (!contextTarget || !members.some(m => m.id === contextTarget.memberId)) return;
+    if (lastTarget.current !== contextTarget) {
+      lastTarget.current = contextTarget;
+      openMemberFromStatus(contextTarget.memberId, timelineRef.current ?? document.body);
+    }
+    if (tab !== 'members' || selectedMemberId !== contextTarget.memberId) return;
+    const frame = requestAnimationFrame(() => {
+      contextSection.current?.scrollIntoView?.({ block: 'start' });
+      onContextLocated?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [contextTarget, members, tab, selectedMemberId, onContextLocated]);
   const correctionNotices = (chain?.steps ?? [])
     .map((step, index) => {
       if (tab === 'members' && step.memberId !== selectedMemberId) return null;
@@ -1815,7 +1834,7 @@ export function GroupView({
                     scope={{ sessionId: group.id, publicSeq: item.seq! }} />)}
               </section>
             )}
-            <section data-testid="member-context-section" className="mt-4">
+            <section ref={contextSection} data-testid="member-context-section" className="mt-4">
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
                 真实上下文与占用
               </h2>
@@ -1840,9 +1859,15 @@ export function GroupView({
                   {snapshotState.note}
                 </p>
               ) : snapshotState.status === 'empty' ? (
-                <p className="text-sm text-muted" data-testid="member-no-snapshot">
-                  本次运行内没发过言（重启后为空是既定语义）。
-                </p>
+                <div className="text-sm text-muted" data-testid="member-no-snapshot">
+                  {snapshotState.lastUsage ? <>
+                    <p>上次请求用量 · {new Date(snapshotState.lastUsage.uploadedAt).toLocaleString()}</p>
+                    {'conversationTokens' in snapshotState.lastUsage
+                      ? <ContextRing breakdown={snapshotState.lastUsage} />
+                      : <UsageDetails detail={snapshotState.lastUsage} />}
+                    <p className="text-xs">重启后不保留上下文快照。</p>
+                  </> : '本次运行内没发过言（重启后为空是既定语义）。'}
+                </div>
               ) : (
                 <div className="rounded-card border border-line bg-surface px-3 py-2">
                   <p className="text-xs text-muted" data-testid="member-window">

@@ -182,6 +182,8 @@ struct ModelGateway::Impl {
   ModelGateway::StreamCallback on_tool_call;
   ModelGateway::StreamCallback on_thinking;
   ModelGateway::DoneCallback on_done;
+  ModelGateway::StreamCallback on_upload;
+  const char* upload_body = nullptr;
   bool private_transport = false;
   json usage = json::object();
   size_t private_response_bytes = 0;
@@ -618,11 +620,20 @@ void ModelGateway::set_timeout(long seconds) {
 // Cancellation (D7) — observed by the curl thread via XFERINFO callback
 // ---------------------------------------------------------------------------
 
+void ModelGateway::observe_upload(StreamCallback callback) {
+  impl_->on_upload = std::move(callback);
+}
+
 static int xferinfo_cb(void* userdata,
                        curl_off_t dltotal, curl_off_t dlnow,
                        curl_off_t ultotal, curl_off_t ulnow) {
   (void)dltotal; (void)dlnow; (void)ultotal; (void)ulnow;
   auto* impl = static_cast<ModelGateway::Impl*>(userdata);
+  if (impl->on_upload && impl->upload_body && ultotal > 0 && ulnow >= ultotal) {
+    const auto* body = impl->upload_body;
+    impl->upload_body = nullptr;
+    impl->on_upload(body);
+  }
   // Non-zero return aborts the transfer with CURLE_ABORTED_BY_CALLBACK. Also honor
   // the request-id targeted cancel (D8) for the in-flight case.
   bool generic_cancel = impl->cancel_flag.load(std::memory_order_relaxed);
@@ -868,7 +879,9 @@ int ModelGateway::execute(
     LOG_INFO("Sending request (timeout=" + std::to_string(impl_->timeout_secs) + "s)...");
     if (!impl_->private_transport) LOG_TRACE("body=" + body_str);
 
+    impl_->upload_body = body_str.c_str();
     res = curl_easy_perform(impl_->curl);
+    impl_->upload_body = nullptr;
 
     // Request-id targeted cancellation (D8): the transfer can abort via the
     // targeted (cancel_request_id == request_id) path too — xferinfo_cb returns 1

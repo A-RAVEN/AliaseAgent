@@ -45,7 +45,10 @@ fn thinking(explicit: Option<&str>, catalog: &Value) -> (String, String) {
 
 impl Config {
     pub(super) fn external(&self) -> bool {
-        matches!(self.provider["kind"].as_str(),Some("codex"|"antigravity"))
+        matches!(
+            self.provider["kind"].as_str(),
+            Some("codex" | "antigravity")
+        )
     }
     pub fn load(core: &Core, sid: &str, member: Option<&str>) -> Result<Self, RpcError> {
         let (template_name, workspace, overrides, snap, common, members, child) = {
@@ -102,11 +105,11 @@ impl Config {
         let target = required(&template, "provider")?;
         let provider = match global["providers"].get(target) {
             Some(p) => p.clone(),
-            None if target=="@local/codex"=>json!({"kind":"codex"}),
-            None if target=="@local/antigravity"=>json!({"kind":"antigravity"}),
-            None=>return Err(invalid(format!("Provider {target} 不存在"))),
+            None if target == "@local/codex" => json!({"kind":"codex"}),
+            None if target == "@local/antigravity" => json!({"kind":"antigravity"}),
+            None => return Err(invalid(format!("Provider {target} 不存在"))),
         };
-        let external=matches!(provider["kind"].as_str(),Some("codex"|"antigravity"));
+        let external = matches!(provider["kind"].as_str(), Some("codex" | "antigravity"));
         let model = template["model"].as_str().unwrap_or("").to_owned();
         if provider["kind"]
             .as_str()
@@ -364,67 +367,89 @@ pub(super) async fn request(
     system: &str,
     messages: &[Value],
     definitions: &Value,
-    summary: bool,
+    record: &mut usage::Record,
 ) -> Result<Output, RpcError> {
-    turn.check()?;
-    let mut stop = turn.stop.clone();
-    let path = turn.core.sidecar.clone();
-    let gateway = Gateway::open(&path)
-        .map_err(|err| failed(format!("model gateway {}: {err}", path.display())))?;
-    let mut stream = gateway.start(GatewayRequest {
-        api_key: cfg.provider["api_key"].as_str().unwrap_or_default().into(),
-        base_url: cfg.provider["base_url"].as_str().map(str::to_owned),
-        model: cfg.model.clone(),
-        system_prompt: Some(system.to_string()),
-        messages_json: serde_json::to_string(messages)?,
-        tools_json: Some(definitions.to_string()),
-        thinking_mode: Some(if summary {
-            "summary".into()
-        } else {
-            cfg.thinking.clone()
-        }),
-        thinking_effort: Some(if summary {
-            String::new()
-        } else {
-            cfg.effort.clone()
-        }),
-    })?;
-    let mut response = Response::default();
-    let mut watch = turn.core.health.watch();
-    let period = std::time::Duration::from_millis(turn.core.health.heartbeat_ms);
-    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let result = loop {
-        let ev = tokio::select! {biased;
-            _=stop.changed()=>{stream.cancel();break Err(failed("cancelled"))}
-            ev=stream.next()=>ev,
-            _=tick.tick()=>{
-                let purpose=if summary {"摘要"} else if turn.member().is_some() {"反应轮"} else {"主轮"};
-                if let Some(warn)=watch.warning(cfg.template["provider"].as_str().unwrap_or("?"),&cfg.model,purpose){
-                    eprintln!("{warn}");
+    let summary = !record.main;
+    let mut usage = Value::Null;
+    let result = async {
+        turn.check()?;
+        let mut stop = turn.stop.clone();
+        let path = turn.core.sidecar.clone();
+        let gateway = Gateway::open(&path)
+            .map_err(|err| failed(format!("model gateway {}: {err}", path.display())))?;
+        let mut stream = gateway.start_with_upload(GatewayRequest {
+            api_key: cfg.provider["api_key"].as_str().unwrap_or_default().into(),
+            base_url: cfg.provider["base_url"].as_str().map(str::to_owned),
+            model: cfg.model.clone(),
+            system_prompt: Some(system.to_string()),
+            messages_json: serde_json::to_string(messages)?,
+            tools_json: Some(definitions.to_string()),
+            thinking_mode: Some(if summary {
+                "summary".into()
+            } else {
+                cfg.thinking.clone()
+            }),
+            thinking_effort: Some(if summary {
+                String::new()
+            } else {
+                cfg.effort.clone()
+            }),
+        },true)?;
+        let mut response = Response::default();
+        let mut watch = turn.core.health.watch();
+        let period = std::time::Duration::from_millis(turn.core.health.heartbeat_ms);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let result = loop {
+            let ev = tokio::select! {biased;
+                _=stop.changed()=>{stream.cancel();break Err(failed("cancelled"))}
+                ev=stream.next()=>ev,
+                _=tick.tick()=>{
+                    let purpose=if summary {"摘要"} else if turn.member().is_some() {"反应轮"} else {"主轮"};
+                    if let Some(warn)=watch.warning(cfg.template["provider"].as_str().unwrap_or("?"),&cfg.model,purpose){
+                        eprintln!("{warn}");
+                    }
+                    continue
                 }
-                continue
+            };
+            let Some(ev) = ev else {
+                break Err(failed("gateway_missing_terminal"));
+            };
+            if let GatewayEvent::Uploaded{sha256,bytes}=ev {
+                record.uploaded(turn,sha256,bytes);
+                if !summary {capture(turn,cfg,system,messages,definitions,record)}
+                continue;
+            }
+            if let GatewayEvent::Done{usage:raw,code,..}=&ev{
+                usage=raw.clone();
+                record.data["gatewayCode"]=json!(code);
+            }
+            watch.note(match &ev {
+                GatewayEvent::Uploaded{..}=>unreachable!(),
+                GatewayEvent::Chunk { text } => text.len(),
+                GatewayEvent::Thinking { json } | GatewayEvent::ToolCall { json } => json.len(),
+                GatewayEvent::Done { .. } => 0,
+            });
+            match response.ingest(turn, definitions, summary, ev) {
+                Ok(Some(output)) => break Ok(output),
+                Err(err) => break Err(err),
+                Ok(None) => {}
             }
         };
-        let Some(ev) = ev else {
-            break Err(failed("gateway_missing_terminal"));
-        };
-        watch.note(match &ev {
-            GatewayEvent::Chunk { text } => text.len(),
-            GatewayEvent::Thinking { json } | GatewayEvent::ToolCall { json } => json.len(),
-            GatewayEvent::Done { .. } => 0,
-        });
-        match response.ingest(turn, definitions, summary, ev) {
-            Ok(Some(output)) => break Ok(output),
-            Err(err) => break Err(err),
-            Ok(None) => {}
+        if result.is_err() && !summary && turn.member().is_none() {
+            // Announced positions precede execution. A failed request must not
+            // leave those cards running or insert a partial response into history.
+            settle_unstarted(turn, &mut response.calls)?;
         }
+        result
+    }.await;
+    let state = match &result {
+        Ok(_) => "completed",
+        Err(_) if turn.cancelled() => "cancelled",
+        Err(e) if fold::overflow(&e.message) => "overflow",
+        Err(_) => "failed",
     };
-    if result.is_err() && !summary && turn.member().is_none() {
-        // Announced positions precede execution. A failed request must not
-        // leave those cards running or insert a partial response into history.
-        settle_unstarted(turn, &mut response.calls)?;
-    }
+    record.finish(turn, state, &usage);
     result
 }
 
@@ -468,6 +493,7 @@ impl Response {
             ids,
         } = self;
         match ev {
+            GatewayEvent::Uploaded { .. } => return Ok(None),
             GatewayEvent::Chunk { text } => {
                 if !summary {
                     parts.chunk(turn, "request", &text)
@@ -886,14 +912,17 @@ fn capture(
     system: &str,
     messages: &[Value],
     defs: &Value,
-    budget: &Value,
+    record: &usage::Record,
 ) {
+    let budget = &record.data["budget"];
     let stamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
-    let snapshot = json!({"sessionId":turn.sid,"model":cfg.model,"system":system,"messages":messages,"tools":defs.to_string(),"agentType":cfg.template_name,
+    let snapshot = json!({"attemptId":record.id,"sessionId":turn.sid,"model":cfg.model,"system":system,"messages":messages,"tools":defs.to_string(),"agentType":cfg.template_name,
         "thinkingMode":cfg.thinking,"thinkingEffort":cfg.effort,"capturedAt":stamp,"windowTokens":cfg.window,
         "breakdown":{"level1Tokens":budget["level1"],"level2Tokens":budget["level2"],"rawTokens":budget["raw"],
         "fixedOverheadTokens":budget["systemTokens"].as_i64().unwrap_or(0)+budget["toolTokens"].as_i64().unwrap_or(0),
-        "windowTokens":cfg.window,"usedTokens":budget["inputTokens"],"conversationTokens":budget["messageTokens"]}});
+        "windowTokens":cfg.window,"usedTokens":budget["localInputTokens"],"conversationTokens":budget["messageTokens"].as_i64().unwrap_or(0)+budget["imageTokens"].as_i64().unwrap_or(0),
+        "reservedOutputTokens":budget["reservedOutputTokens"],"estimatedInputTokens":budget["inputTokens"],
+        "calibrationTokens":budget["adjustment"],"calibrationSource":budget["decision"],"reason":"pending","actualInputTokens":null}});
     turn.state
         .latest
         .lock()
@@ -977,22 +1006,11 @@ pub(super) async fn execute(
     if attempt.messages.is_empty() {
         projection = fold::project(turn, cfg, &system, &defs, false).await?;
         attempt.messages = projection.messages.clone();
-        if turn.mode() != "ordinary" {
-            let control = if turn.mode() == "owner" {
-                "group_route"
-            } else {
-                "group_react"
-            };
-            let instruction = work::owner_followup(turn)
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("请根据当前可见消息完成本轮，用 {control} 提交。"));
-            attempt
-                .messages
-                .push(json!({"role":"user","content":instruction}));
-        }
     }
     let mut corrections = 0;
     let mut rejected = None;
+    let mut retry: Option<String> = None;
+    let mut previous_corrections = 0;
     for _ in 0..50 {
         turn.check()?;
         if matches!(
@@ -1003,22 +1021,44 @@ pub(super) async fn execute(
         {
             attempt.refresh(turn, cfg, None)?;
         }
-        let budget = projection.fit(cfg, &system, &mut attempt.messages, &defs, rejected)?;
-        projection.check(turn)?;
-        capture(turn, cfg, &system, &attempt.messages, &defs, &budget);
+        let purpose = if corrections > previous_corrections || attempt.reviews > 0 {
+            "correction"
+        } else if attempt.messages.last().is_some_and(|m| {
+            m["content"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|b| b["type"] == "tool_result"))
+        }) {
+            "tool"
+        } else {
+            "main"
+        };
+        previous_corrections = corrections;
         // Bind every call in this model response before dispatch. A stale response
         // cannot acquire a newer grant just because the member now has one.
         let mut scoped = turn.clone();
         scoped.work_execution = work::snapshot(turn)?;
         let turn = &scoped;
-        let response = request(turn, cfg, &system, &attempt.messages, &defs, false).await;
+        let budget = projection.fit(
+            turn,
+            cfg,
+            &system,
+            &mut attempt.messages,
+            &defs,
+            rejected,
+            purpose,
+            retry.as_deref(),
+        )?;
+        projection.check(turn)?;
+        let mut record = usage::Record::begin(turn, cfg, purpose, &budget, retry.as_deref())?;
+        let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record).await;
         let Output {
             mut reply,
             mut calls,
             reason,
         } = match response {
             Ok(o) => o,
-            Err(e) if !turn.cancelled() && fold::overflow(&e.message) => {
+            Err(e) if retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
+                retry = Some(record.id);
                 rejected = budget["inputTokens"].as_i64();
                 if !projection.omit_oldest(&mut attempt.messages) {
                     return Err(e);
@@ -1028,6 +1068,7 @@ pub(super) async fn execute(
             Err(e) => return Err(e),
         };
         rejected = None;
+        retry = None;
         meter.input += reply.input;
         meter.output += reply.output;
         meter.requests += 1;

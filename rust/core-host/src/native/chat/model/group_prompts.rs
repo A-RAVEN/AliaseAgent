@@ -273,7 +273,10 @@ mod tests {
                 messages[1 - own]["content"][0]["text"],
                 format!("{other} 说：{}", bodies[1 - own])
             );
-            capture(&turn, &cfg, &system, &messages, &defs, &json!({}));
+            let mut record = usage::Record::begin(&turn, &cfg, "main", &json!({}), None).unwrap();
+            record.uploaded(&turn, "fixture".into(), 1);
+            capture(&turn, &cfg, &system, &messages, &defs, &record);
+            record.finish(&turn, "completed", &Value::Null);
             turn.finish();
             let view = store::handle(core, "group.view", &json!({"groupId":sid,"memberId":id}))
                 .await

@@ -424,7 +424,16 @@ async fn internal_session_reaches_projected_model_request_and_replays_receipt() 
             .unwrap();
         let mut messages = std::mem::take(&mut projection.messages);
         let budget = projection
-            .fit(&cfg, &system, &mut messages, &defs, None)
+            .fit(
+                &turn,
+                &cfg,
+                &system,
+                &mut messages,
+                &defs,
+                None,
+                "main",
+                None,
+            )
             .unwrap();
         assert_eq!(
             Value::Array(messages),
@@ -1787,4 +1796,135 @@ async fn cross_group_read_window_replay_and_restart() {
         1
     );
     a.finish();
+}
+
+#[tokio::test]
+async fn usage_interleaving_and_scope() {
+    let root = Scratch::new();
+    let core = fixture::core(&root.0);
+    let sid = tracked_group(&core);
+    let a = work_turn(&core, &sid, "A");
+    let b = work_turn(&core, &sid, "B");
+    let cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    let start = |t: &Turn, k| usage::Record::begin(t, &cfg, k, &json!({}), None).unwrap();
+    let mut first = start(&a, "main");
+    let mut aux = start(&a, "l2");
+    let mut second = start(&b, "tool");
+    let mut query = json!({"sessionId":sid,"memberId":"A","clientSendId":"task","limit":1});
+    let mut page = usage::list(&core, &query).unwrap();
+    assert_eq!(page["attempts"][0]["attemptId"], first.id);
+    assert!(page["nextCursor"].is_number());
+    query["cursor"] = page["nextCursor"].clone();
+    let raw =
+        json!({"prompt_tokens":23,"prompt_tokens_details":{"cached_tokens":7},"extra":"private"});
+    second.uploaded(&b, "hash".into(), 40);
+    second.finish(&b, "completed", &raw);
+    aux.finish(&a, "rejected", &Value::Null);
+    first.uploaded(&a, "hash".into(), 55);
+    first.finish(&a, "cancelled", &raw);
+    first.finish(&a, "completed", &raw);
+    page = usage::list(&core, &query).unwrap();
+    assert_eq!(page["attempts"][0]["status"], "rejected");
+    assert_eq!(page["attempts"][0]["uploaded"], false);
+    assert!(page["nextCursor"].is_null());
+    query["cursor"] = json!(0);
+    query["attemptId"] = json!(first.id);
+    page = usage::list(&core, &query).unwrap();
+    assert_eq!(page["attempts"][0]["status"], "cancelled");
+    assert!(page["attempts"][0]["actualInputTokens"].is_null());
+    assert!(!page.to_string().contains("private"));
+    query["memberId"] = json!("B");
+    assert_eq!(usage::list(&core, &query).unwrap()["reason"], "no_records");
+    query["attemptId"] = json!(second.id);
+    assert_eq!(
+        usage::list(&core, &query).unwrap()["attempts"][0]["actualInputTokens"],
+        23
+    );
+    query["sessionId"] = json!("outside");
+    assert!(usage::list(&core, &query).is_err());
+    db(&core).unwrap().execute_batch("CREATE TRIGGER deny_usage BEFORE INSERT ON gateway_attempts BEGIN SELECT RAISE(ABORT,'fail_usage_insert'); END;").unwrap();
+    assert!(usage::Record::begin(&a, &cfg, "main", &json!({}), None).is_err());
+    a.finish();
+    b.finish();
+}
+
+#[tokio::test]
+async fn usage_verified_tool_only_and_late_reply() {
+    let root = Scratch::new();
+    let core = fixture::core(&root.0);
+    let sid = tracked_group(&core);
+    let t = work_turn(&core, &sid, "A");
+    let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    cfg.template["provider"] = json!("field");
+    cfg.provider["base_url"] = json!("http://127.0.0.1:3425/");
+    cfg.model = "deepseek/deepseek-flash".into();
+    cfg.window = 2400;
+    let m = [
+        json!({"role":"user","content":"a"}),
+        json!({"role":"user","content":[{"type":"tool_result","content":"ok"}]}),
+    ];
+    let calc = |turn: &Turn,
+                config: &model::Config,
+                len: usize,
+                purpose: &str,
+                retry: bool,
+                images: i64,
+                tool: &str| {
+        let mut b = json!({"inputTokens":if len==1{1800}else{2100},"reservedOutputTokens":300,"imageCount":images});
+        usage::forecast::prepare(
+            turn,
+            config,
+            "sys",
+            &m[..len],
+            &json!([tool]),
+            &mut b,
+            purpose,
+            retry,
+        );
+        b
+    };
+    let before = calc(&t, &cfg, 1, "main", false, 0, "read");
+    let mut old = usage::Record::begin(&t, &cfg, "main", &before, None).unwrap();
+    old.uploaded(&t, "one".into(), 20);
+    let mut next = usage::Record::begin(&t, &cfg, "main", &before, None).unwrap();
+    next.uploaded(&t, "two".into(), 21);
+    t.state
+        .latest
+        .lock()
+        .unwrap()
+        .insert("A".into(), json!({"attemptId":next.id,"breakdown":{}}));
+    let raw =
+        json!({"input_tokens":2000,"cache_read_input_tokens":200,"cache_creation_input_tokens":0});
+    next.finish(&t, "completed", &raw);
+    old.finish(&t, "completed", &json!({"prompt_tokens":99}));
+    assert_eq!(
+        t.state.latest.lock().unwrap()["A"]["breakdown"]["actualInputTokens"],
+        2200
+    );
+    let tool = calc(&t, &cfg, 2, "tool", false, 0, "read");
+    assert_eq!(tool["inputTokens"], 2500);
+    assert_eq!(tool["fits"], false);
+    let mut changed = t.clone();
+    changed.work_execution = Some("new-grant".into());
+    let mut other = cfg.clone();
+    other.model = "other".into();
+    for b in [
+        calc(&changed, &cfg, 2, "tool", false, 0, "read"),
+        calc(&t, &other, 2, "tool", false, 0, "read"),
+        calc(&t, &cfg, 2, "tool", false, 0, "write"),
+        calc(&t, &cfg, 2, "correction", false, 0, "read"),
+        calc(&t, &cfg, 2, "tool", true, 0, "read"),
+        calc(&t, &cfg, 2, "tool", false, 1, "read"),
+    ] {
+        assert_eq!(b["inputTokens"], 2100);
+        assert_eq!(b["fits"], true);
+    }
+    let mut rejected = usage::Record::begin(&t, &cfg, "tool", &tool, None).unwrap();
+    rejected.finish(&t, "rejected", &Value::Null);
+    assert_eq!(t.state.latest.lock().unwrap()["A"]["attemptId"], next.id);
+    assert_eq!(
+        calc(&t, &cfg, 2, "tool", false, 0, "read")["inputTokens"],
+        2100
+    );
+    t.finish();
 }

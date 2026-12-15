@@ -66,7 +66,7 @@
 
 #### 普通网关成员的长期记忆（2026-12-15 已立项，按以下顺序实施）
 
-1. **[上下文计量与压缩预算校准](../openspec/changes/calibrate-gateway-context-usage/proposal.md)**。先把每次调用的出站内容、缓存用量和实际回报对上，统一双端占用读数。用父子群长任务核对多轮压缩、身份和工作归属。仅在[独立验证通过](../openspec/changes/calibrate-gateway-context-usage/validation.md)的范围内启用校准，其他范围沿用本地估算。
+1. **[上下文计量与压缩预算校准](../openspec/changes/calibrate-gateway-context-usage/implementation.md)** 已实现。逐次核对实际输入和缓存，完成父子群两级压缩与双端读数核对。仅已验证的无图工具续轮启用保守校准，普通主请求继续本地估算。[对照结果](../openspec/changes/calibrate-gateway-context-usage/evidence/comparison.md)同时记录了尚未覆盖的模型与缓存状态。
 2. **[可定制的压缩模板](../openspec/changes/configure-compaction-templates/proposal.md)**。有了逐次用量依据，才好比较不同摘要模型的窗口、成本与收益。每个成员可沿用工作模型，也可引用已有普通模板，分别定制 L1 的工作现场和 L2 的长期决定。使用方的窗口百分比继续决定分层阈值。
 3. **[摘要原文追溯与选择性保留](../openspec/changes/add-context-source-recall/proposal.md)**。在两层摘要来源可验证后，用户可按成员保留关键原话，成员可按权限查回自己摘要的原始证据。保留和回查产生的输入均纳入预算。
 4. **[长期群聊记忆质量实验](../openspec/changes/evaluate-long-term-group-memory/proposal.md)**。按[五组对照](../openspec/changes/evaluate-long-term-group-memory/protocol.md)区分摘要本身、整理风格、模型选择、逐字保留和查证的效果，核对长期约束、角色身份、任务状态、隐私与成本，再决定推荐配置。

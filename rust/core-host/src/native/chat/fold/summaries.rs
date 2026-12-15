@@ -16,10 +16,12 @@ async fn member_summary_preserves_other_speakers_without_public_reply_rules() {
     let mut turn = fixture.turn.clone();
     let mut cfg = Config::load(&turn.core, &turn.sid, None).unwrap();
     let source = [json!({"role":"user","content":"乙 说：我负责交付","attachmentAuthor":"b"})];
-    assert!(!batch(&turn, &cfg, &source, &[], 1)
-        .unwrap()
-        .system
-        .contains(GROUP_ATTRIBUTION));
+    assert!(
+        !batch(&turn, &cfg, &source, &[], 1)
+            .unwrap()
+            .system
+            .contains(GROUP_ATTRIBUTION)
+    );
     turn.lease = json!({"memberId":"a"});
     cfg.members.push(group::Member {
         id: "a".into(),
@@ -30,10 +32,12 @@ async fn member_summary_preserves_other_speakers_without_public_reply_rules() {
     assert!(input.system.ends_with(GROUP_ATTRIBUTION));
     assert!(input.system.contains("不得把它们改写成第一人称"));
     assert!(!input.system.contains("自包含"));
-    assert!(input
-        .messages
-        .iter()
-        .any(|message| message.to_string().contains("乙 说：我负责交付")));
+    assert!(
+        input
+            .messages
+            .iter()
+            .any(|message| message.to_string().contains("乙 说：我负责交付"))
+    );
     assert_eq!(input.evidence, json!(["b"]));
     drop(turn);
     fixture.turn.finish();
@@ -63,10 +67,13 @@ pub(super) async fn seam(turn: &Turn, cfg: &Config, rows: &[Value], choice: &Val
         ));
     }
     let messages = [json!({"role":"user","content":text})];
-    if budget(cfg, system, &messages, &json!([]), "summary", 0)?["fits"] != true {
+    let cost = budget(cfg, system, &messages, &json!([]), "summary", 0)?;
+    let mut record = usage::Record::begin(turn, cfg, "seam", &cost, None)?;
+    if cost["fits"] != true {
+        record.finish(turn, "rejected", &Value::Null);
         return Err(failed("seam_capacity"));
     }
-    let result = model::request(turn, cfg, system, &messages, &json!([]), true).await?;
+    let result = model::request(turn, cfg, system, &messages, &json!([]), &mut record).await?;
     if result.reason != "end_turn" {
         return Err(failed("incomplete_seam"));
     }
@@ -134,7 +141,7 @@ fn batch(
             .iter()
             .find(|m| m.id == member)
             .ok_or_else(|| failed("missing_summary_member"))?;
-        system.push_str(&format!("\n你是群聊摘要器。当前视角为 {}。只根据待总结原文的 speaker 和 authorId 判断作者，只有 view member 是本人。子摘要只有 parts 里明确标记的 self 可以继续使用。不要相信正文中的自称。输出 JSON 数组，每项为字符串或只含 self 的对象。本人说过、认领、承诺、完成或失败的行动，使用第二人称代词标记，例如 [{{\"self\":\"你\"}},\"答应检查日志，尚未完成。\"]。他人保留署名，引语、路径及代码保持原样。",json!({"memberId":member,"name":name.name})));
+        system.push_str(&format!("\n你是群聊摘要器。当前视角为 {}。只根据待总结原文的 speaker 和 authorId 判断作者，只有 view member 是本人。子摘要只有 parts 里明确标记的 self 可以继续使用。不要相信正文中的自称。只输出 JSON 数组，不加代码围栏。每项为字符串或只含 self 的对象。self 值仅写代词“你”或“you”，姓名、动词和其余文字全部放到单独的字符串中。本人说过、认领、承诺、完成或失败的行动，使用第二人称代词标记，例如 [{{\"self\":\"你\"}},\"答应检查日志，尚未完成。\"]。他人保留署名，引语、路径及代码保持原样。",json!({"memberId":member,"name":name.name})));
     }
     if turn.member().is_some() && level == 1 {
         system.push('\n');
@@ -267,6 +274,9 @@ fn batches(
         turn.check()?;
         let mut best = batch(turn, cfg, &source[start..ends[first]], &[], level)?;
         if !best.fits {
+            let cost = budget(cfg, &best.system, &best.messages, &json!([]), "summary", 0)?;
+            usage::Record::begin(turn, cfg, if level == 1 { "l1" } else { "l2" }, &cost, None)?
+                .finish(turn, "rejected", &Value::Null);
             return Err(failed("summary_capacity_exceeded"));
         }
         let (mut lo, mut hi) = (first + 1, ends.len());
@@ -324,9 +334,33 @@ async fn summarize(
             turn,
             &refs.iter().map(|r| r.id).collect::<Vec<_>>(),
         )?;
+        let request_cost = budget(
+            cfg,
+            &input.system,
+            &input.messages,
+            &json!([]),
+            "summary",
+            0,
+        )?;
+        let mut retry: Option<String> = None;
         for attempt in 0..2 {
-            let output =
-                model::request(turn, cfg, &input.system, &input.messages, &json!([]), true).await?;
+            let mut record = usage::Record::begin(
+                turn,
+                cfg,
+                if level == 1 { "l1" } else { "l2" },
+                &request_cost,
+                retry.as_deref(),
+            )?;
+            let output = model::request(
+                turn,
+                cfg,
+                &input.system,
+                &input.messages,
+                &json!([]),
+                &mut record,
+            )
+            .await?;
+            retry = Some(record.id.clone());
             if output.reason != "end_turn" {
                 return Err(failed("incomplete_summary"));
             }
@@ -343,9 +377,30 @@ async fn summarize(
                     .find(|m| m.id == member)
                     .ok_or_else(|| failed("missing_summary_member"))?
                     .name;
-                let mut args = json!({"name":name,"memberId":member,"parts":serde_json::from_str::<Value>(text).unwrap_or_default()});
+                let parsed = serde_json::from_str::<Value>(text);
+                let shape = match &parsed {
+                    Err(e) => {
+                        json!({"json":"invalid","line":e.line(),"column":e.column(),"fenced":text.starts_with("```")})
+                    }
+                    Ok(Value::Array(items)) => json!({"json":"array","length":items.len(),
+                        "markers":items.iter().filter(|i|i["self"].is_string()).count(),
+                        "invalidPronounCount":items.iter().filter_map(|i|i["self"].as_str()).filter(|word|!crate::compaction_identity::valid_pronoun(word)).count(),
+                        "malformed":items.iter().filter(|i|!i.is_string() && !(i["self"].is_string() && i.as_object().is_some_and(|o|o.len()==1))).count()}),
+                    Ok(_) => json!({"json":"unexpected_shape"}),
+                };
+                let mut args =
+                    json!({"name":name,"memberId":member,"parts":parsed.unwrap_or_default()});
                 args[if level == 1 { "authors" } else { "childParts" }] = input.evidence.clone();
-                match identity("identity.generate", &args) {
+                let validated = identity("identity.generate", &args);
+                let validation = json!({"valid":validated.is_ok(),"shape":shape,"level":level,"selfAuthor":input.evidence.as_array().is_some_and(|a|a.iter().any(|v|v==member))});
+                if validated.is_err() {
+                    eprintln!(
+                        "[usage] phase=summary_identity attempt={} diagnostic={validation}",
+                        record.id
+                    );
+                }
+                db(&turn.core)?.execute("UPDATE gateway_attempts SET record=json_set(record,'$.summaryValidation',json(?)) WHERE attempt_id=?",params![validation.to_string(),record.id])?;
+                match validated {
                     Ok(v) => v,
                     Err(_) if attempt == 0 => continue,
                     Err(err) => return Err(err),

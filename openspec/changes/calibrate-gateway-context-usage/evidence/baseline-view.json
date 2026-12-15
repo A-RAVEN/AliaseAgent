@@ -1,0 +1,19 @@
+{
+  "attemptId": "730bb682-a855-4716-95e7-152884bb6df6",
+  "breakdown": {
+    "actualInputTokens": 8188,
+    "calibrationTokens": 0,
+    "conversationTokens": 1874,
+    "estimatedInputTokens": 4015,
+    "fixedOverheadTokens": 2141,
+    "level1Tokens": 0,
+    "level2Tokens": 0,
+    "rawTokens": 1874,
+    "reason": "confirmed",
+    "reservedOutputTokens": 4096,
+    "source": "messages.split.v1",
+    "usedTokens": 4015,
+    "windowTokens": 128000
+  },
+  "capturedAt": "2026-12-15T10:55:45.415304Z"
+}

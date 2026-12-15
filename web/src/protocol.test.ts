@@ -143,6 +143,7 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
     { target: 'mobileAccess' },
     { target: 'session', id: 'one' },
     { target: 'group', id: 'two' },
+    { target: 'group', id: 'two', memberId: 'member' },
   ];
   for (const socket of server.connections) {
     for (const frame of [

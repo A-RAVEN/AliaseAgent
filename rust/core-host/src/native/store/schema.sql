@@ -318,3 +318,18 @@ CREATE TABLE IF NOT EXISTS delegation_audit (
 );
 CREATE INDEX IF NOT EXISTS audit_by_source ON delegation_audit(source,source_send,client_key);
 CREATE INDEX IF NOT EXISTS audit_by_request ON delegation_audit(request);
+
+CREATE TABLE IF NOT EXISTS gateway_attempts (
+  ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+  attempt_id TEXT NOT NULL UNIQUE,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  member_id TEXT,
+  client_send_id TEXT,
+  run_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gateway_attempts_member
+ ON gateway_attempts(session_id, member_id, ordinal);
+CREATE INDEX IF NOT EXISTS idx_gateway_attempts_pending
+ ON gateway_attempts(status) WHERE status='pending';
