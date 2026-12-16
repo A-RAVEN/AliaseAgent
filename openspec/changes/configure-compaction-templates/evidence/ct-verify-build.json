@@ -1,0 +1,39 @@
+{
+  "root": "C:\\Users\\76956\\AppData\\Local\\Temp/aliasagent-calibration/aliasagent-test-usage",
+  "port": 49174,
+  "processes": [
+    {
+      "Id": 36808,
+      "ProcessName": "aliasagent-core",
+      "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe"
+    },
+    {
+      "Id": 47956,
+      "ProcessName": "aliasagent-core",
+      "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe"
+    },
+    {
+      "Id": 41448,
+      "ProcessName": "AliasAgent.Desktop",
+      "Path": "E:\\Projects\\AliasAgent\\shell\\AliasAgent.Desktop\\bin\\Debug\\net10.0-windows\\AliasAgent.Desktop.exe"
+    }
+  ],
+  "hashes": [
+    {
+      "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent.exe",
+      "Hash": "0DC055B82939512EC9CAE3BEF52D17A383F79069845F9D5079E92AC3695A7867"
+    },
+    {
+      "Path": "E:\\Projects\\AliasAgent\\web\\dist\\index.html",
+      "Hash": "F467231A1B74636DBDB7290064F536499F1FD144821869C073919535564695AA"
+    },
+    {
+      "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+      "Hash": "EA16A958D11F9B967169E2F6A2630F76D027AB90A706E1CAEAD89496D87DFC12"
+    },
+    {
+      "Path": "E:\\Projects\\AliasAgent\\shell\\AliasAgent.Desktop\\bin\\Debug\\net10.0-windows\\AliasAgent.Desktop.exe",
+      "Hash": "794D1D9A565592C37D5A7C36409244D598BEDE87618CAC8D6572C841029987E8"
+    }
+  ]
+}

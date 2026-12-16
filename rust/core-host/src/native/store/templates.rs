@@ -55,7 +55,7 @@ pub(super) fn overrides(p: &Value, t: &Value, external: bool) -> Result<Option<V
         .as_object()
         .ok_or_else(|| invalid("overrides 必须是对象"))?;
     for key in raw.keys() {
-        if matches!(
+        if key.starts_with("compaction") || matches!(
             key.as_str(),
             "model"
                 | "provider"
@@ -65,8 +65,6 @@ pub(super) fn overrides(p: &Value, t: &Value, external: bool) -> Result<Option<V
                 | "system_prompt"
                 | "inputModalities"
                 | "input_modalities"
-                | "compactionThresholdPercent"
-                | "compaction_threshold_percent"
         ) {
             return Err(invalid(format!("覆盖层不开放替换字段 {key}")));
         }
@@ -180,6 +178,11 @@ pub(super) fn public(name: &str, t: &Value) -> Value {
             out[key] = t[key].clone();
         }
     }
+    for (_, column) in compaction::FIELDS {
+        if let Some(value) = t.get(column) {
+            out[column] = value.clone();
+        }
+    }
     for k in [
         "compaction_threshold_percent",
         "compaction_wait_threshold_percent",
@@ -226,6 +229,9 @@ fn execution_target(name: &str, kind: &str, models: &Value) -> Value {
 }
 
 pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
+    if let Some(draft) = p.get("compactionPreview") {
+        return Ok(json!({"compactionPreview":compaction::preview(cfg,draft)?}));
+    }
     let mut out: Value = serde_json::from_str(include_str!("template_fields.json"))?;
     let names = tools();
     if let Some(groups) = out["toolGroups"].as_array_mut() {
@@ -269,6 +275,7 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
             targets.push(execution_target(AGY, "localAntigravity", &json!([])));
         }
     }
+    out["compactionStyles"] = compaction_styles::list(cfg)?;
     out["executionTargets"] = json!(targets);
     out["templates"] = json!(types.iter().map(|(n, t)| listed(n, t)).collect::<Vec<_>>());
     out["providers"] = json!(providers.keys().collect::<Vec<_>>());
@@ -281,6 +288,18 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
     Ok(out)
 }
 
+fn check_unused(core: &Core, name: &str) -> Result<(), RpcError> {
+    let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
+    let refs: String = db.query_row(
+        "SELECT coalesce(group_concat(title||'（'||id||'）','、'),'') FROM sessions
+         WHERE agent_type=?1 OR id IN (SELECT group_session_id FROM group_members WHERE template_name=?1 AND removed_at IS NULL)",
+        [name], |r| r.get(0))?;
+    if !refs.is_empty() {
+        return Err(invalid(format!("模板 {name} 被 {refs} 引用，不能删除或改名")));
+    }
+    Ok(())
+}
+
 pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> RpcResult {
     let types = &cfg["agent_types"];
     if method == "template.delete" {
@@ -289,11 +308,11 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
             return Err(invalid("general 模板不可删"));
         }
         sessions::template(cfg, name)?;
-        let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
-        let refs:String=db.query_row("SELECT coalesce(group_concat(title||'（'||id||'）','、'),'') FROM sessions WHERE parent_session_id IS NULL AND agent_type=?",[name],|r|r.get(0))?;
-        if !refs.is_empty() {
-            return Err(invalid(format!("模板 {name} 被 {refs} 引用，不能删除")));
+        let users = compaction::users(cfg, name);
+        if !users.is_empty() {
+            return Err(invalid(format!("整理模板 {name} 被 {} 引用，不能删除", users.join("、"))));
         }
+        check_unused(core, name)?;
         cfg["agent_types"].as_object_mut().unwrap().remove(name);
         return Ok(json!({"templateName":name,"deleted":true}));
     }
@@ -303,15 +322,19 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
     let name = text(p, "name")?.trim();
     let original = optional(p, "originalName")?.map(str::trim);
     let created = method == "template.derive" || (method == "template.save" && original.is_none());
-    if method == "template.save" && original.is_some_and(|s| s != name) {
-        return Err(invalid("模板名创建后不可修改"));
+    let rename = original.filter(|old| method == "template.save" && *old != name);
+    if let Some(old) = rename {
+        if old == "general" || types.get(name).is_some() || compaction::users(cfg, old).is_empty() {
+            return Err(invalid("只允许将未被会话使用的整理模板改为新名称"));
+        }
+        check_unused(core, old)?;
     }
     if created && types.get(name).is_some() {
         return Err(invalid(format!("模板 {name} 已存在")));
     }
     let source = match method {
         "template.derive" => sessions::template(cfg, text(p, "source")?.trim())?,
-        _ if !created => sessions::template(cfg, name)?,
+        _ if !created => sessions::template(cfg, rename.unwrap_or(name))?,
         _ => &Value::Null,
     };
     let base = if source.is_null() {
@@ -328,10 +351,11 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
         draft = json!({"provider":source["provider"],"model":source["model"],"thinkingEffort":source["thinking_effort"],
             "systemPrompt":source["system_prompt"],"tools":source["tools"],"maxContextTokens":source["max_context_tokens"]});
         for (key, value) in changes {
-            if allowed["fields"].get(key).is_none() {
+            if key != "compactionRoute" && allowed["fields"].get(key).is_none() {
                 return Err(invalid(format!("changes.{key} 不是可编辑的模板字段")));
             }
             if !value.is_null()
+                || compaction::FIELDS.iter().any(|(k,_)| key == k)
                 || matches!(key.as_str(), "imageGenerationModel" | "promptComposition")
             {
                 draft[key] = value.clone();
@@ -452,6 +476,23 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
         let db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
         prompts::resolve(&db, composition)?;
         t["prompt_composition"] = composition.clone();
+    }
+    compaction::bind(cfg, name, &mut t, source, &draft)?;
+    if rename.is_some_and(|old| t["compaction_template"] == old) {
+        return Err(invalid("整理模板不能通过改名引用自身"));
+    }
+    let users = compaction::users(cfg, rename.unwrap_or(name));
+    if !users.is_empty() {
+        if external {
+            return Err(invalid(format!("{} 使用此整理模板，不能切换到外部目标", users.join("、"))));
+        }
+        effective(cfg, &t, &Value::Null)?;
+    }
+    if let Some(old) = rename {
+        cfg["agent_types"].as_object_mut().unwrap().remove(old);
+        for user in users {
+            cfg["agent_types"][user]["compaction_template"] = json!(name);
+        }
     }
     let result = json!({"template":listed(name,&t),"created":created});
     cfg["agent_types"][name] = t;

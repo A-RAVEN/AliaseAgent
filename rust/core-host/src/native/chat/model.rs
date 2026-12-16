@@ -9,6 +9,7 @@ pub(super) use projection::{history, render_row, validate_attachment};
 
 #[derive(Clone)]
 pub(super) struct Config {
+    pub compaction: Result<Option<store::compaction::Snapshot>, String>,
     pub template_name: String,
     pub template: Value,
     pub provider: Value,
@@ -224,6 +225,7 @@ impl Config {
             .collect::<Vec<String>>()
             .join("\n\n");
         Ok(Self {
+            compaction: store::compaction::snapshot(&global, &template_name, &template),
             template_name,
             template,
             provider,
@@ -430,6 +432,9 @@ pub(super) async fn request(
                 GatewayEvent::Thinking { json } | GatewayEvent::ToolCall { json } => json.len(),
                 GatewayEvent::Done { .. } => 0,
             });
+            if summary && matches!(ev, GatewayEvent::ToolCall { .. }) {
+                record.data["stage"] = json!("forbidden_tool");
+            }
             match response.ingest(turn, definitions, summary, ev) {
                 Ok(Some(output)) => break Ok(output),
                 Err(err) => break Err(err),

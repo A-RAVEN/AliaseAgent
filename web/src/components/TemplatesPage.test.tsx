@@ -15,6 +15,16 @@ function fakeClient(overrides: Partial<TemplateListResult> = {}) {
   const client = {
     request: vi.fn(async (method: string, params?: unknown) => {
       requests.push({ method, params });
+      if (method === 'compactionStyle.save') {
+        overrides.compactionStyles = overrides.compactionStyles?.map(s => ({ ...s, ...(params as object) }));
+      }
+      if (method === 'compactionStyle.delete') overrides.compactionStyles = [];
+
+      if (method === 'template.list' && (params as { compactionPreview?: unknown })?.compactionPreview) {
+        return { compactionPreview: { provider: 'partner', model: 'small', window: 6000,
+          scope: '接收本人可见的旧摘要', crossProvider: true, route: 'checked', template: '整理员',
+          version: 'style-version', l1: '记录复现步骤', l2: '整理决策' } };
+      }
       if (method === 'template.list') {
         return {
           templates: [],
@@ -250,4 +260,76 @@ it('local Antigravity retains a manually typed model and empty tools without a c
   fireEvent.click(screen.getByTestId('template-form-save'));
   await waitFor(() => expect(requests.find(r => r.method === 'template.save')?.params)
     .toMatchObject({ provider: '@local/antigravity', model: 'manual-model', tools: [] }));
+});
+
+it('预览整理去向与分层要求，保存绑定预览并支持显式清空', async () => {
+  const {client, requests} = fakeClient({providers:['gateway','partner','codex-local'], templates:[
+    {name:'工作',provider:'gateway',model:'m',compaction_instructions:'旧要求'},
+    {name:'整理员',provider:'partner',model:'small'},
+    {name:'外部',provider:'codex-local',model:'ext'},
+  ]});
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} />);
+  fireEvent.click((await screen.findAllByTestId('template-edit'))[0]);
+  const target = screen.getByLabelText('整理模板');
+  expect(target.textContent).not.toContain('外部');
+  fireEvent.change(target,{target:{value:'整理员'}});
+  fireEvent.change(screen.getByLabelText('通用整理要求'),{target:{value:''}});
+  fireEvent.change(screen.getByLabelText('L1 工作现场补充'),{target:{value:'复现'}});
+  fireEvent.change(screen.getByLabelText('L2 长期记忆补充'),{target:{value:'决策'}});
+  await screen.findByText(/跨服务发送/);
+  expect(screen.getByText('记录复现步骤')).toBeDefined();
+  expect(screen.getByText('整理决策')).toBeDefined();
+  fireEvent.click(screen.getByTestId('template-form-save'));
+  await waitFor(() => expect(requests.find(r => r.method === 'template.save')?.params).toMatchObject({
+    compactionTemplate:'整理员',compactionRoute:'checked',compactionInstructions:'',
+    compactionL1Instructions:'复现',compactionL2Instructions:'决策',
+  }));
+});
+
+const shared = {
+  name: '软件开发', compactionInstructions: '保留关键路径',
+  compactionL1Instructions: '记录复现步骤', compactionL2Instructions: '整理决策', users: ['成员甲'],
+};
+
+it('创建模板直接选择共享风格，不必逐一填写要求', async () => {
+  const { client, requests } = fakeClient({ providers: ['gateway'], compactionStyles: [shared] });
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} />);
+  const add = await screen.findByTestId('template-add');
+  await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: '工程师' } });
+  fireEvent.change(screen.getByTestId('template-form-model'), { target: { value: 'm' } });
+  fireEvent.change(screen.getByLabelText('记忆风格'), { target: { value: '软件开发' } });
+  expect(screen.getByText('保留关键路径')).toBeDefined();
+  await screen.findByText('记录复现步骤');
+  fireEvent.click(screen.getByTestId('template-form-save'));
+  await waitFor(() => expect(requests.find(r => r.method === 'template.save')?.params)
+    .toMatchObject({ name: '工程师', compactionStyle: '软件开发' }));
+  expect(requests.find(r => r.method === 'template.save')?.params).not.toHaveProperty('compactionInstructions');
+});
+
+it('修改风格、另存和删除的影响范围可见，删除后模板保留等价要求', async () => {
+  const { client, requests } = fakeClient({ providers: ['gateway'], compactionStyles: [shared],
+    templates: [{ name: '成员甲', provider: 'gateway', model: 'm', compaction_style: shared.name }] });
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} />);
+  fireEvent.click(await screen.findByTestId('template-edit'));
+  fireEvent.click(screen.getByText('另存为新风格'));
+  expect((screen.getByLabelText('风格名称') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('通用整理要求') as HTMLTextAreaElement).value).toBe('保留关键路径');
+  fireEvent.click(screen.getByText('取消操作'));
+  fireEvent.click(screen.getByText('编辑风格'));
+  expect(screen.getByText(/使用中的模板有 成员甲/)).toBeDefined();
+  fireEvent.change(screen.getByLabelText('通用整理要求'), { target: { value: '重点记路径' } });
+  fireEvent.click(screen.getByText('保存风格'));
+  await waitFor(() => expect(requests.find(r => r.method === 'compactionStyle.save')?.params)
+    .toMatchObject({ originalName: '软件开发', compactionInstructions: '重点记路径' }));
+  fireEvent.click(await screen.findByText('删除风格'));
+  expect(requests.some(r => r.method === 'compactionStyle.delete')).toBe(false);
+  fireEvent.click(screen.getByText('确认删除风格'));
+  await waitFor(() => expect(requests.find(r => r.method === 'compactionStyle.delete')?.params)
+    .toEqual({ name: '软件开发' }));
+  expect((await screen.findByLabelText('通用整理要求') as HTMLTextAreaElement).value).toBe('重点记路径');
+  fireEvent.click(screen.getByTestId('template-form-save'));
+  await waitFor(() => expect(requests.find(r => r.method === 'template.save')?.params)
+    .toMatchObject({ compactionStyle: '', compactionInstructions: '重点记路径' }));
 });

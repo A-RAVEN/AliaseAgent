@@ -1838,6 +1838,15 @@ export function GroupView({
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
                 真实上下文与占用
               </h2>
+              {snapshotState?.compactionWarning && <p role="alert">{snapshotState.compactionWarning}</p>}
+              {snapshotState?.recentCompactions?.map(item => (
+                <p key={item.level} className="mb-1 text-xs text-muted [overflow-wrap:anywhere]">
+                  L{item.level} · {item.template} / {item.model} · {item.version.slice(0, 12)}
+                  {item.version !== item.currentVersion && '（旧版本）'} · 第 {item.lo}–{item.hi} 段 ·
+                  {item.accepted ? ' 摘要' : ' 保留子摘要'} · 生成 {item.actualOutputTokens ?? '缺测'} ·
+                  投影估算 {item.projectionBefore} → {item.projectionAfter}
+                </p>
+              ))}
               {snapshotState === undefined || snapshotState.status === 'loading' ? (
                 <p className="text-sm text-muted" data-testid="member-snapshot-loading">
                   正在加载该成员的上下文…

@@ -1,0 +1,1297 @@
+[
+  {
+    "ordinal": 98,
+    "attemptId": "4fc9a57f-a2be-43a5-b77e-0d1b5bbab228",
+    "clientSendId": "ct-batch-1",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392814309,
+    "durationMs": 1602,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 5724,
+      "output_tokens": 154
+    },
+    "actualInputTokens": 5724,
+    "reason": "confirmed",
+    "bodySha256": "048174d3b04d04df4d2655f13442ce6526f6caaa61e5b6778b8f451d49ce27bc",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2415,
+      "localInputTokens": 2415,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 99,
+    "attemptId": "bcd4fccb-c868-49b5-ad5d-cc5dc12e964d",
+    "clientSendId": "ct-batch-1",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392815943,
+    "durationMs": 1227,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 5718,
+      "output_tokens": 180
+    },
+    "actualInputTokens": 5718,
+    "reason": "confirmed",
+    "bodySha256": "d5082f99cf3b795a80427f307bd0eac0c336be42a6fb8bacef342723c84f900f",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2415,
+      "localInputTokens": 2415,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 100,
+    "attemptId": "73c0e5f3-a4f9-4d0a-8647-e559619247da",
+    "clientSendId": "ct-batch-1",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "correction",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392817179,
+    "durationMs": 1707,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 5504,
+      "input_tokens": 223,
+      "output_tokens": 325
+    },
+    "actualInputTokens": 5727,
+    "reason": "confirmed",
+    "bodySha256": "187cb73edf0ef19f6ba97e3f974547f5b9ee420e93f0ed2c2fe6d04e0a510ac3",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2427,
+      "localInputTokens": 2427,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 101,
+    "attemptId": "5bd71bce-b505-4c0c-9b6f-f523886896bd",
+    "clientSendId": "ct-batch-1",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392817943,
+    "durationMs": 1377,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 3800,
+      "output_tokens": 310
+    },
+    "actualInputTokens": 3800,
+    "reason": "confirmed",
+    "bodySha256": "80e75f0845f3a60b98b30f69e9be51a690104c28abc725b122ef7fbafb0e93df",
+    "summaryTemplate": {
+      "consumer": "现场记录",
+      "route": "6568271da8f1eff1a5d186ed28ff5a783ee33b2fd7ac94ba9afa00f27eee2cf3",
+      "template": "现场记录",
+      "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+    },
+    "compaction": {
+      "fingerprint": "b553132fa1c3c8f997c217323cbf09e25e8854314b9bd58ed239da17dce6d3c6",
+      "firstMarkerKind": "self",
+      "lastReuseAt": 1797392842318,
+      "lastReuseRunId": "22099865-a028-431c-b48b-54768a5d4828",
+      "outcome": "unsafe_tag",
+      "reuseCount": 1
+    },
+    "preflight": {
+      "reservedOutputTokens": 2560,
+      "inputTokens": 1316,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 102,
+    "attemptId": "fadb5ad1-d0b6-4b6c-ad74-aa229bc03a39",
+    "clientSendId": "ct-batch-1",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-v4-pro",
+    "provider": "field",
+    "window": 1048576,
+    "startedAt": 1797392820930,
+    "durationMs": 4829,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 3816,
+      "output_tokens": 277
+    },
+    "actualInputTokens": null,
+    "reason": "unverified_split",
+    "bodySha256": "a4abc61884e905019bcbacbc033e3a65ffbfac0480d2a32046c261a65b0d24ea",
+    "summaryTemplate": {
+      "consumer": "决定记录",
+      "route": "5bf1e65db13ee8efe06a944be53b94b4dc54a279b8501726bb9baf0b5abdc03f",
+      "template": "档案整理员",
+      "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+    },
+    "compaction": {
+      "fingerprint": "a423715a8adcf5a8a99b731c415ebc6ae6f2d4cd75e6987bb4b048f576825e92",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 277,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 277,
+        "hi": 105,
+        "level": 1,
+        "lo": 105,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 109,
+        "projectionBefore": 1034,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 52429,
+      "inputTokens": 1325,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 103,
+    "attemptId": "15b970c9-9d35-435a-967b-51dc1719a518",
+    "clientSendId": "ct-batch-2",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392838672,
+    "durationMs": 1092,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 5632,
+      "input_tokens": 3538,
+      "output_tokens": 192
+    },
+    "actualInputTokens": 9170,
+    "reason": "confirmed",
+    "bodySha256": "17c42c7f7fcf310b64533ee71099699c9386a3846871b7fbdc89e1510917ac6d",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 3605,
+      "localInputTokens": 3605,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 104,
+    "attemptId": "3070ace5-00d5-4095-b1f2-74f4c7f8fccf",
+    "clientSendId": "ct-batch-2",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392839804,
+    "durationMs": 1264,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 2176,
+      "input_tokens": 4007,
+      "output_tokens": 228
+    },
+    "actualInputTokens": 6183,
+    "reason": "confirmed",
+    "bodySha256": "b04d1db3c10e043b5e1d3513c82f1294e5aad987bd8982481368306f4532efbf",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2638,
+      "localInputTokens": 2638,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 105,
+    "attemptId": "79e9bf82-ea3c-45fd-ad9d-c6f3ae608ed5",
+    "clientSendId": "ct-batch-2",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "seam",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392841798,
+    "durationMs": 499,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 6814,
+      "output_tokens": 6
+    },
+    "actualInputTokens": 6814,
+    "reason": "confirmed",
+    "bodySha256": "a7e07da574b050cd43ecb5b60bdf0eaceebd2d4aa5ef87e5c42fda9cd7549fb1",
+    "summaryTemplate": null,
+    "compaction": {
+      "fingerprint": "18f3cd7d551049ef836ace3b095623d1825dca3665f0ab2980464590ced5d678",
+      "outcome": "seams",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 2560,
+      "inputTokens": 2265,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 106,
+    "attemptId": "74b3ef43-5b27-4419-95e9-4426edc2b34e",
+    "clientSendId": "ct-batch-2",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392842326,
+    "durationMs": 1896,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 128,
+      "input_tokens": 3972,
+      "output_tokens": 442
+    },
+    "actualInputTokens": 4100,
+    "reason": "confirmed",
+    "bodySha256": "ef8ce627646b5dad24aad1dcaed6d5519ad7257544d9502cef108c98765892d1",
+    "summaryTemplate": {
+      "consumer": "现场记录",
+      "route": "6568271da8f1eff1a5d186ed28ff5a783ee33b2fd7ac94ba9afa00f27eee2cf3",
+      "template": "现场记录",
+      "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+    },
+    "compaction": {
+      "fingerprint": "cd3225e600b5c672330227778853f528d9946984912cb81096f0f5f527037991",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 442,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": false,
+        "generationTokens": 442,
+        "hi": 108,
+        "level": 1,
+        "lo": 106,
+        "model": "deepseek/deepseek-flash",
+        "projectionAfter": 167,
+        "projectionBefore": 1127,
+        "provider": "field",
+        "template": "现场记录",
+        "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 2560,
+      "inputTokens": 1486,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 107,
+    "attemptId": "b0f26863-86c9-4d24-89e1-25456a825ec7",
+    "clientSendId": "ct-batch-2",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-v4-pro",
+    "provider": "field",
+    "window": 1048576,
+    "startedAt": 1797392843106,
+    "durationMs": 5823,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 4431,
+      "output_tokens": 469
+    },
+    "actualInputTokens": null,
+    "reason": "unverified_split",
+    "bodySha256": "0b0ec07e697f1238974a4b47dbf49d9209a7335bede8e7d8f2b6ca32df8fd4f5",
+    "summaryTemplate": {
+      "consumer": "决定记录",
+      "route": "5bf1e65db13ee8efe06a944be53b94b4dc54a279b8501726bb9baf0b5abdc03f",
+      "template": "档案整理员",
+      "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+    },
+    "compaction": {
+      "fingerprint": "e6515608af09758c6491f0af061c49bbf3c0cef6172e269d049f034ec08ef447",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 469,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 469,
+        "hi": 108,
+        "level": 1,
+        "lo": 106,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 179,
+        "projectionBefore": 1127,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 52429,
+      "inputTokens": 1616,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 108,
+    "attemptId": "924dd337-aa38-4d84-88ea-ee0d00207a55",
+    "clientSendId": "ct-batch-2",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "l2",
+    "status": "completed",
+    "model": "deepseek/deepseek-v4-pro",
+    "provider": "field",
+    "window": 1048576,
+    "startedAt": 1797392848952,
+    "durationMs": 5250,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 1955,
+      "output_tokens": 462
+    },
+    "actualInputTokens": null,
+    "reason": "unverified_split",
+    "bodySha256": "7171003185c93d6993cbe6c9b400d04fb1495556d5d58179165e905dc6917d47",
+    "summaryTemplate": {
+      "consumer": "决定记录",
+      "route": "5bf1e65db13ee8efe06a944be53b94b4dc54a279b8501726bb9baf0b5abdc03f",
+      "template": "档案整理员",
+      "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+    },
+    "compaction": {
+      "fingerprint": "ff96871fab2f1959b29dcc6f32bd67ebce6ddc10523858899453dbf5e7931af8",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 462,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 462,
+        "hi": 108,
+        "level": 2,
+        "lo": 105,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 175,
+        "projectionBefore": 288,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 52429,
+      "inputTokens": 736,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 109,
+    "attemptId": "635cf8be-ae7a-4de7-9a28-3b9ed53da903",
+    "clientSendId": "ct-batch-3",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392871988,
+    "durationMs": 1179,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 5632,
+      "input_tokens": 4837,
+      "output_tokens": 228
+    },
+    "actualInputTokens": 10469,
+    "reason": "confirmed",
+    "bodySha256": "ee165e22c9f94838258406aff78962c6ce74171293199330c6544c0be87b4b6d",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 4036,
+      "localInputTokens": 4036,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 110,
+    "attemptId": "b3885542-ca3d-4b17-9d83-85362437b109",
+    "clientSendId": "ct-batch-3",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392873209,
+    "durationMs": 1360,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 2304,
+      "input_tokens": 4913,
+      "output_tokens": 228
+    },
+    "actualInputTokens": 7217,
+    "reason": "confirmed",
+    "bodySha256": "6a924a7d301ef579c6e3c7d46a92e5158fd81f414c084dc057b7f6a4142b4ca5",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2960,
+      "localInputTokens": 2960,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 111,
+    "attemptId": "404e27a9-9122-40c1-9283-66d1cf7cc06b",
+    "clientSendId": "ct-batch-3",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392875205,
+    "durationMs": 1691,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 5443,
+      "output_tokens": 414
+    },
+    "actualInputTokens": 5443,
+    "reason": "confirmed",
+    "bodySha256": "69f9a7bfa617576aa7785540dec364723a5c218760285b76a217c2aaab85c6f0",
+    "summaryTemplate": {
+      "consumer": "现场记录",
+      "route": "6568271da8f1eff1a5d186ed28ff5a783ee33b2fd7ac94ba9afa00f27eee2cf3",
+      "template": "现场记录",
+      "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+    },
+    "compaction": {
+      "fingerprint": "2bddfcde6e03f252d474761a8e7d707b73a4efa5045830f8a61cf0e9d9a72e88",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 414,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": false,
+        "generationTokens": 414,
+        "hi": 111,
+        "level": 1,
+        "lo": 109,
+        "model": "deepseek/deepseek-flash",
+        "projectionAfter": 160,
+        "projectionBefore": 1376,
+        "provider": "field",
+        "template": "现场记录",
+        "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 2560,
+      "inputTokens": 1931,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 112,
+    "attemptId": "b4d752ab-73e4-420a-81eb-e6cf64fd09f0",
+    "clientSendId": "ct-batch-3",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-v4-pro",
+    "provider": "field",
+    "window": 1048576,
+    "startedAt": 1797392876606,
+    "durationMs": 6520,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 5480,
+      "output_tokens": 595
+    },
+    "actualInputTokens": null,
+    "reason": "unverified_split",
+    "bodySha256": "8d23b6f0d116a27d54ddc1e5fe9b95a26b2bc486de0836d34a802c6380708630",
+    "summaryTemplate": {
+      "consumer": "决定记录",
+      "route": "5bf1e65db13ee8efe06a944be53b94b4dc54a279b8501726bb9baf0b5abdc03f",
+      "template": "档案整理员",
+      "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+    },
+    "compaction": {
+      "fingerprint": "508b5670b6a3c1fa9c61c688edb0183db0aa226cbda7a0f3f2dae0fc952fb639",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 595,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 595,
+        "hi": 111,
+        "level": 1,
+        "lo": 109,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 221,
+        "projectionBefore": 1376,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 52429,
+      "inputTokens": 1945,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 113,
+    "attemptId": "dc99be06-9920-43bd-9ad9-31b1ff89a3bf",
+    "clientSendId": "ct-batch-3",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "l2",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797392876922,
+    "durationMs": 1783,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 2203,
+      "output_tokens": 475
+    },
+    "actualInputTokens": 2203,
+    "reason": "confirmed",
+    "bodySha256": "88c3f327c937b25cd3d8821b30de6e35a02db9f4144a6bb7a5c24a288fff2131",
+    "summaryTemplate": {
+      "consumer": "现场记录",
+      "route": "6568271da8f1eff1a5d186ed28ff5a783ee33b2fd7ac94ba9afa00f27eee2cf3",
+      "template": "现场记录",
+      "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+    },
+    "compaction": {
+      "fingerprint": "bb86e96b9aa4bbd5a28a5e0e4341218a56fd4bf655918ecb301294af5fd63d5e",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 475,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": false,
+        "generationTokens": 475,
+        "hi": 111,
+        "level": 2,
+        "lo": 106,
+        "model": "deepseek/deepseek-flash",
+        "projectionAfter": 177,
+        "projectionBefore": 327,
+        "provider": "field",
+        "template": "现场记录",
+        "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 2560,
+      "inputTokens": 823,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 114,
+    "attemptId": "88ce86fe-9c7e-43af-9092-8379a75d2573",
+    "clientSendId": "ct-batch-3",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "l2",
+    "status": "completed",
+    "model": "deepseek/deepseek-v4-pro",
+    "provider": "field",
+    "window": 1048576,
+    "startedAt": 1797392883152,
+    "durationMs": 4652,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 1640,
+      "output_tokens": 582
+    },
+    "actualInputTokens": null,
+    "reason": "unverified_split",
+    "bodySha256": "22466df29e40cb9594eeb5d84cb94c7d54378392a26802b64aa49ca79d745df6",
+    "summaryTemplate": {
+      "consumer": "决定记录",
+      "route": "5bf1e65db13ee8efe06a944be53b94b4dc54a279b8501726bb9baf0b5abdc03f",
+      "template": "档案整理员",
+      "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+    },
+    "compaction": {
+      "fingerprint": "9a38f39a6e8b49d3b46f73209b98415030fc304df83a515985d4e7969e65c6c5",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 582,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 582,
+        "hi": 111,
+        "level": 2,
+        "lo": 109,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 219,
+        "projectionBefore": 221,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 52429,
+      "inputTokens": 624,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 115,
+    "attemptId": "9f350ec0-3003-4fb4-9097-22171a0e802d",
+    "clientSendId": "ct-batch-4",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393142449,
+    "durationMs": 1655,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 5632,
+      "input_tokens": 4768,
+      "output_tokens": 273
+    },
+    "actualInputTokens": 10400,
+    "reason": "confirmed",
+    "bodySha256": "02cef2f942ce990e3eed14f6194f1f946ada3b729f1f20c12a0fd9f5eb6342cd",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 4031,
+      "localInputTokens": 4031,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 116,
+    "attemptId": "ca8e3191-5bb5-4eca-95dc-daaf26cef20b",
+    "clientSendId": "ct-batch-4",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393144195,
+    "durationMs": 1622,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 2688,
+      "input_tokens": 5017,
+      "output_tokens": 345
+    },
+    "actualInputTokens": 7705,
+    "reason": "confirmed",
+    "bodySha256": "1d1182a5ed5bbad83ab05d57fa36b9a650fd717ea1272b5b1470dc67178bc169",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 3164,
+      "localInputTokens": 3164,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 117,
+    "attemptId": "6e68e8da-7725-41d9-8765-0e418e945633",
+    "clientSendId": "ct-batch-4",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393146158,
+    "durationMs": 2249,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 256,
+      "input_tokens": 5114,
+      "output_tokens": 537
+    },
+    "actualInputTokens": 5370,
+    "reason": "confirmed",
+    "bodySha256": "9e955b8fd59a1a50ea3cb6fb3d5a7b9e26e721ce7edd26a0523f370d819f311e",
+    "summaryTemplate": {
+      "consumer": "现场记录",
+      "route": "6568271da8f1eff1a5d186ed28ff5a783ee33b2fd7ac94ba9afa00f27eee2cf3",
+      "template": "现场记录",
+      "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+    },
+    "compaction": {
+      "fingerprint": "7b548d64bbba4d46a01b22d162b17c19840ed12b6967248b2a6a2e7e8768eabe",
+      "firstMarkerKind": "self",
+      "outcome": "unsafe_tag",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 2560,
+      "inputTokens": 1925,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 118,
+    "attemptId": "7b1b2437-bbcd-49b3-a7c0-0453a8abfcc1",
+    "clientSendId": "ct-batch-4",
+    "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-v4-pro",
+    "provider": "field",
+    "window": 1048576,
+    "startedAt": 1797393147875,
+    "durationMs": 5557,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 384,
+      "input_tokens": 5122,
+      "output_tokens": 487
+    },
+    "actualInputTokens": null,
+    "reason": "unverified_split",
+    "bodySha256": "ad6f563009ef10be7aa3100e6a56812d6dda1422edc85fd28d979ba7cf469f99",
+    "summaryTemplate": {
+      "consumer": "决定记录",
+      "route": "5bf1e65db13ee8efe06a944be53b94b4dc54a279b8501726bb9baf0b5abdc03f",
+      "template": "档案整理员",
+      "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+    },
+    "compaction": {
+      "fingerprint": "d9ca86932d56367140cff3e1aa0843ab3feaa319be0282e9ba32c9555380f943",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 487,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 487,
+        "hi": 114,
+        "level": 1,
+        "lo": 112,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 189,
+        "projectionBefore": 1433,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 52429,
+      "inputTokens": 1980,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 119,
+    "attemptId": "d03ab1d6-52ce-4b64-8e41-7b6e41fd414e",
+    "clientSendId": "ct-marker-recheck",
+    "sessionId": "74da8add-d420-41cf-84e3-9407f81c0fb6",
+    "memberId": "38b86f7a-64b2-48a7-99f6-e4fffbf79993",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393181380,
+    "durationMs": 480,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 256,
+      "input_tokens": 5912,
+      "output_tokens": 28
+    },
+    "actualInputTokens": 6168,
+    "reason": "confirmed",
+    "bodySha256": "339d5bb149237609883006c1435e74711e533e4010358cfc95bcaba02c0df935",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2628,
+      "localInputTokens": 2628,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 120,
+    "attemptId": "0033bb07-64c5-4877-a0ae-93bb6c364929",
+    "clientSendId": "ct-marker-recheck",
+    "sessionId": "74da8add-d420-41cf-84e3-9407f81c0fb6",
+    "memberId": "38b86f7a-64b2-48a7-99f6-e4fffbf79993",
+    "purpose": "tool",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393181883,
+    "durationMs": 1005,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 6016,
+      "input_tokens": 200,
+      "output_tokens": 202
+    },
+    "actualInputTokens": 6216,
+    "reason": "confirmed",
+    "bodySha256": "955fc1d78605e89d47f42dd985952ca4954c59f7084eb81dbf70f3b09f27730b",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 6249,
+      "localInputTokens": 2709,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 121,
+    "attemptId": "90fab779-21a1-42fe-b2ab-219a8532b279",
+    "clientSendId": "ct-marker-recheck",
+    "sessionId": "74da8add-d420-41cf-84e3-9407f81c0fb6",
+    "memberId": "38b86f7a-64b2-48a7-99f6-e4fffbf79993",
+    "purpose": "correction",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393182905,
+    "durationMs": 1025,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 6272,
+      "input_tokens": 174,
+      "output_tokens": 185
+    },
+    "actualInputTokens": 6446,
+    "reason": "confirmed",
+    "bodySha256": "6e31b15a9834ed3d2582c16fd3e99315cf15a1beea22a28c4b59e39641ee5787",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2838,
+      "localInputTokens": 2838,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 122,
+    "attemptId": "4a0765b4-02bd-48ef-b739-1ffdb73a5e7a",
+    "clientSendId": "ct-marker-recheck",
+    "sessionId": "74da8add-d420-41cf-84e3-9407f81c0fb6",
+    "memberId": "38b86f7a-64b2-48a7-99f6-e4fffbf79993",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393185975,
+    "durationMs": 1243,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 4002,
+      "output_tokens": 264
+    },
+    "actualInputTokens": 4002,
+    "reason": "confirmed",
+    "bodySha256": "28759ea0840133a8f56e06138fb86f5510f3fa42f7f6a1c4fde98d1e98f0a245",
+    "summaryTemplate": {
+      "consumer": "现场记录",
+      "route": "6568271da8f1eff1a5d186ed28ff5a783ee33b2fd7ac94ba9afa00f27eee2cf3",
+      "template": "现场记录",
+      "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+    },
+    "compaction": {
+      "fingerprint": "702a7f876cdbef79c4acbdab992c29444ea4be2a02a4dd6a6155c6d1b2ca8245",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 264,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": false,
+        "generationTokens": 264,
+        "hi": 118,
+        "level": 1,
+        "lo": 117,
+        "model": "deepseek/deepseek-flash",
+        "projectionAfter": 123,
+        "projectionBefore": 1158,
+        "provider": "field",
+        "template": "现场记录",
+        "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 2560,
+      "inputTokens": 1465,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 123,
+    "attemptId": "8c60fb38-da5f-4772-b140-0cc87d234e2c",
+    "clientSendId": "ct-pair-check",
+    "sessionId": "93cc1917-aa70-4ff3-95b1-6ced2793d58e",
+    "memberId": "84a9233e-10f6-4b07-b6b5-7b7d4c4d7c84",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393206560,
+    "durationMs": 743,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 384,
+      "input_tokens": 4826,
+      "output_tokens": 80
+    },
+    "actualInputTokens": 5210,
+    "reason": "confirmed",
+    "bodySha256": "30637ccb49d0792b12625aeae396bbfa7392d52123cf9b64794e6ab9c7c3385a",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2126,
+      "localInputTokens": 2126,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 124,
+    "attemptId": "65ba120e-1e2c-4f97-a741-415315f7794f",
+    "clientSendId": "ct-pair-check",
+    "sessionId": "93cc1917-aa70-4ff3-95b1-6ced2793d58e",
+    "memberId": "57dc548e-3b97-48b8-91c2-14e86a7316ab",
+    "purpose": "main",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393207366,
+    "durationMs": 1139,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 640,
+      "input_tokens": 5084,
+      "output_tokens": 174
+    },
+    "actualInputTokens": 5724,
+    "reason": "confirmed",
+    "bodySha256": "475ec94e4c8fdaefc26cbc8efabb6fbe570b350cd2229b67139af34977324c9c",
+    "summaryTemplate": null,
+    "compaction": null,
+    "preflight": {
+      "reservedOutputTokens": 4096,
+      "inputTokens": 2415,
+      "localInputTokens": 2415,
+      "waitThreshold": 38400,
+      "batchThreshold": 512,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 125,
+    "attemptId": "97c8ae82-9de1-4e3f-89fa-4b38f6a08b53",
+    "clientSendId": "ct-pair-check",
+    "sessionId": "93cc1917-aa70-4ff3-95b1-6ced2793d58e",
+    "memberId": "84a9233e-10f6-4b07-b6b5-7b7d4c4d7c84",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-flash",
+    "provider": "field",
+    "window": 51200,
+    "startedAt": 1797393209358,
+    "durationMs": 1108,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 3766,
+      "output_tokens": 231
+    },
+    "actualInputTokens": 3766,
+    "reason": "confirmed",
+    "bodySha256": "f20e40ac3e4be7cd02a34b2de77f2ce046ae3d060472b8d7538c380878f09865",
+    "summaryTemplate": {
+      "consumer": "现场记录",
+      "route": "6568271da8f1eff1a5d186ed28ff5a783ee33b2fd7ac94ba9afa00f27eee2cf3",
+      "template": "现场记录",
+      "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+    },
+    "compaction": {
+      "fingerprint": "38a711a34f50e14326c2d1c76fe7ddcdd345d0587431de9a4f85db3dd06742ee",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 231,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": false,
+        "generationTokens": 231,
+        "hi": 120,
+        "level": 1,
+        "lo": 120,
+        "model": "deepseek/deepseek-flash",
+        "projectionAfter": 102,
+        "projectionBefore": 1077,
+        "provider": "field",
+        "template": "现场记录",
+        "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 2560,
+      "inputTokens": 1297,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  },
+  {
+    "ordinal": 126,
+    "attemptId": "f9d2993d-c873-4de6-a91e-40a2fdcd96d8",
+    "clientSendId": "ct-pair-check",
+    "sessionId": "93cc1917-aa70-4ff3-95b1-6ced2793d58e",
+    "memberId": "57dc548e-3b97-48b8-91c2-14e86a7316ab",
+    "purpose": "l1",
+    "status": "completed",
+    "model": "deepseek/deepseek-v4-pro",
+    "provider": "field",
+    "window": 1048576,
+    "startedAt": 1797393210569,
+    "durationMs": 4359,
+    "counts": {
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "input_tokens": 3782,
+      "output_tokens": 264
+    },
+    "actualInputTokens": null,
+    "reason": "unverified_split",
+    "bodySha256": "fd575c094871fa7fd183d92de8374253f57bf2b4eb17f5826f4c2674d659e9b7",
+    "summaryTemplate": {
+      "consumer": "决定记录",
+      "route": "5bf1e65db13ee8efe06a944be53b94b4dc54a279b8501726bb9baf0b5abdc03f",
+      "template": "档案整理员",
+      "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+    },
+    "compaction": {
+      "fingerprint": "87c28bdb289ba88118f6319ae4a8ba4abf270f2b0c3974bab94ef8e6b221fe1f",
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 264,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 264,
+        "hi": 120,
+        "level": 1,
+        "lo": 120,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 113,
+        "projectionBefore": 1077,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      },
+      "outcome": "validated",
+      "reuseCount": 0
+    },
+    "preflight": {
+      "reservedOutputTokens": 52429,
+      "inputTokens": 1307,
+      "localInputTokens": null,
+      "waitThreshold": null,
+      "batchThreshold": null,
+      "fits": true
+    }
+  }
+]

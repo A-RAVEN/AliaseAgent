@@ -68,7 +68,7 @@
 
 1. **[上下文计量与压缩预算校准](../openspec/changes/archive/2026-12-16-calibrate-gateway-context-usage/implementation.md)** 已实现。逐次核对实际输入和缓存，完成父子群两级压缩与双端读数核对。仅已验证的无图工具续轮启用保守校准，普通主请求继续本地估算。[对照结果](../openspec/changes/archive/2026-12-16-calibrate-gateway-context-usage/evidence/comparison.md)同时记录了尚未覆盖的模型与缓存状态。
 2. **[压缩结果复用与身份协议](../openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)** 已实现并验证。按私有可见输入保存和复用成功分段，前后台共享生成，程序验证 Markdown 成员标记。保留原有两级阈值和可信摘要。
-3. **[可定制的压缩模板](../openspec/changes/configure-compaction-templates/proposal.md)**。有了逐次用量依据，才好比较不同摘要模型的窗口、成本与收益。每个成员可沿用工作模型，也可引用已有普通模板，分别定制 L1 的工作现场和 L2 的长期决定。使用方的窗口百分比继续决定分层阈值。
+3. **[可定制的压缩模板](../openspec/changes/configure-compaction-templates/implementation.md)** 已实现。普通网关成员可沿用工作模型或引用另一份模板，共享可编辑、可删除的记忆风格，或分别定制 L1 现场和 L2 决定。已核对 Flash 与 V4 Pro 的实际写回、重开和双端版本。工作窗口决定阈值，整理窗口只影响摘要请求。署名不可靠时保留原料。
 4. **[摘要原文追溯与选择性保留](../openspec/changes/add-context-source-recall/proposal.md)**。在两层摘要来源可验证后，用户可按成员保留关键原话，成员可按权限查回自己摘要的原始证据。保留和回查产生的输入均纳入预算。
 5. **[长期群聊记忆质量实验](../openspec/changes/evaluate-long-term-group-memory/proposal.md)**。按[五组对照](../openspec/changes/evaluate-long-term-group-memory/protocol.md)区分摘要本身、整理风格、模型选择、逐字保留和查证的效果，核对长期约束、角色身份、任务状态、隐私与成本，再决定推荐配置。
 

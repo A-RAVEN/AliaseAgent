@@ -58,6 +58,7 @@ import {
 import { workspaceMode } from './layout/model';
 import { ProvidersPage } from './components/ProvidersPage';
 import { ConfiguredCreation, SavedPrompt } from './components/PromptLibrary';
+import { SavedCompaction } from './components/CompactionPreview';
 import { TemplatesPage } from './components/TemplatesPage';
 import { Wizard } from './components/Wizard';
 import { parseAgentSwitchError, type AgentSwitchFailure } from './manage/logic';
@@ -191,6 +192,7 @@ export default function App() {
   const [creatingSession, setCreatingSession] = useState(false);
   const creatingSessionRef = useRef(false);
   const [memberTarget, setMemberTarget] = useState<{ groupId: string; memberId: string } | null>(null);
+  const [previewTemplate, setPreviewTemplate] = useState<string>();
   const [workspaceRequest, setWorkspaceRequest] = useState<WorkspaceRequest | null>(null);
   const hasSessionListEvents = useRef(false);
   const [view, setView] = useState<ChatView>(emptyChatView);
@@ -224,6 +226,7 @@ export default function App() {
   const phoneNavigation = usePhoneNavigation();
   const readingSequences = phoneNavigation.readingSequences.current;
   const openPanel = (next: NonNullable<typeof panel>) => {
+    setPreviewTemplate(undefined);
     phoneNavigation.open({ name: next, enter: () => setPanel(next), leave: () => setPanel(null) });
   };
   const closePanel = () => {
@@ -1138,6 +1141,9 @@ export default function App() {
   const showWorkspace = useEffectEvent((destination: WorkspaceTarget, selected?: Session) => {
     if (destination.target === 'mobileAccess') {
       if (panel !== 'mobile-access') openPanel('mobile-access');
+    } else if (destination.target === 'compactionTemplate') {
+      if (panel !== 'templates') openPanel('templates');
+      setPreviewTemplate(destination.id);
     } else if (selected) {
       setMemberTarget(destination.memberId ? { groupId: selected.id, memberId: destination.memberId } : null);
       if (selected.id === currentSessionIdRef.current && !phoneNavigation.phone) setPanel(null);
@@ -1154,7 +1160,7 @@ export default function App() {
     const { destination } = workspaceRequest;
     const apply = async () => {
       if (!isCurrent() || !await checkConfig(isCurrent) || !isCurrent()) return;
-      if (destination.target === 'mobileAccess') {
+      if (destination.target === 'mobileAccess' || destination.target === 'compactionTemplate') {
         showWorkspace(destination);
         return;
       }
@@ -1643,6 +1649,8 @@ export default function App() {
               void loadImagesSupported();
             }}
           />
+        ) : panel === 'templates' && previewTemplate ? (
+          <SavedCompaction client={client} name={previewTemplate} onClose={closePanel} />
         ) : panel === 'templates' ? (
           <TemplatesPage
             client={client}

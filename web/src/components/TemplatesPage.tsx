@@ -3,7 +3,7 @@ import { usePhoneEditor, usePhonePages } from '../layout/phoneNavigation';
 //
 // 字段：provider / model / tools / systemPrompt / thinkingEffort（执行层合法集合，
 // 由核心 `template.list` 给出）/ maxContextTokens / **input_modalities 模态勾选** /
-// 压缩阈值。模板名创建后不可改。
+// 压缩阈值。被引用的整理模板改名由核心核对。
 //
 // 生效时机（design D9 的两类）由核心 `effectiveNote` 原样显示 —— web 不复制文案。
 // 保存走 `template.save`（核心复用 AgentTemplateController.validate/save，未开放
@@ -25,10 +25,13 @@ import type {
   ConnectionStatus,
   CoreClient,
   PromptComposition,
+  MemoryStyle,
   TemplateListResult,
   TemplateSummary,
   TemplateToolGroup,
 } from '../protocol';
+import { MemoryStyleEditor } from './MemoryStyleEditor';
+import { CompactionPreview, useCompactionPreview } from './CompactionPreview';
 import { Avatar } from './Avatar';
 import { CompositionEditor, PromptLibrary, PromptPreview } from './PromptLibrary';
 import { TemplateToolLibrary } from './TemplateToolLibrary';
@@ -70,6 +73,11 @@ function formFromTemplate(template: TemplateSummary): TemplateFormState {
     inputModalities: [
       ...(template.input_modalities ?? ['text']),
     ],
+    compactionStyle: template.compaction_style ?? '',
+    compactionTemplate: template.compaction_template ?? '',
+    compactionInstructions: template.compaction_instructions ?? '',
+    compactionL1Instructions: template.compaction_l1_instructions ?? '',
+    compactionL2Instructions: template.compaction_l2_instructions ?? '',
     compactionThresholdPercent:
       template.compaction_threshold_percent === undefined
         ? ''
@@ -123,6 +131,8 @@ export function TemplatesPage({
   };
   const [showComposition, setShowComposition] = useState(false);
   const [composition, setComposition] = useState<PromptComposition | null>();
+  const [styles, setStyles] = useState<MemoryStyle[]>([]);
+  const [editingStyle, setEditingStyle] = useState(false);
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [toolGroups, setToolGroups] = useState<TemplateToolGroup[]>([]);
   const [targets, setTargets] = useState<TemplateListResult['executionTargets']>();
@@ -155,6 +165,7 @@ export function TemplatesPage({
     ]);
     return () => {
       setTemplates(list.templates);
+      setStyles(list.compactionStyles ?? []);
       setImageConfig(config);
       setToolGroups(list.toolGroups ?? [{
         id: 'all',
@@ -219,6 +230,9 @@ export function TemplatesPage({
   const providerIsExternal = form
     ? isExternalProvider({ kind: providerKinds[form.provider] })
     : false;
+  const review = useCompactionPreview(client, providerIsExternal ? null : form, styles);
+  const renameAllowed = form?.originalName && form.originalName !== 'general' &&
+    templates.some(t => t.compaction_template === form.originalName);
   const isLocal = (name: string) => name === localCodex || name === localAntigravity;
   const targetName = (name: string) => name === localAntigravity ? '本地 Antigravity' : name === localCodex ? '本地 Codex' : name;
   const agy = form && providerKinds[form.provider] === 'antigravity';
@@ -295,6 +309,14 @@ export function TemplatesPage({
     setBusy(true);
     try {
       const payload = templateSavePayload(form);
+      if (providerIsExternal && (form.originalName || form.compactionStyle || deriveSource)) {
+        for (const field of ['compactionStyle', 'compactionTemplate', 'compactionInstructions', 'compactionL1Instructions', 'compactionL2Instructions']) {
+          payload[field] = '';
+        }
+      } else if (form.compactionTemplate) {
+        if (!review.preview) throw new Error(review.error ?? '请等待目标核对完成');
+        payload.compactionRoute = review.preview.route;
+      }
       if (composition !== undefined) payload.promptComposition = composition;
       // 头像三态（design D3）：没碰 ⇒ 不带（= 不改）；清除 ⇒ 空串；设置 ⇒ 该路径。
       if (avatarDraft !== undefined) payload.avatarPath = avatarDraft ?? '';
@@ -412,11 +434,11 @@ export function TemplatesPage({
         <div className="min-h-0 flex-3 overflow-y-auto border-b border-line px-4 py-3">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="text-xs text-muted">
-              模板名（创建后不可改）
+              模板名{renameAllowed ? '（未被会话使用时可改名）' : '（创建后不可改）'}
               <input
                 data-testid="template-form-name"
-                readOnly={form.originalName !== null}
-                data-readonly={form.originalName !== null ? 'true' : 'false'}
+                readOnly={form.originalName !== null && !renameAllowed}
+                data-readonly={form.originalName !== null && !renameAllowed ? 'true' : 'false'}
                 value={form.name}
                 onChange={(event) => setForm({ ...form, name: event.target.value })}
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg read-only:opacity-60"
@@ -671,6 +693,24 @@ export function TemplatesPage({
                 </div>
               </div>
             )}
+            {!providerIsExternal && <fieldset className="min-w-0 space-y-2 rounded-card border border-line p-3 sm:col-span-2">
+              <legend className="px-1 text-sm font-semibold text-fg">上下文整理</legend>
+              <MemoryStyleEditor key={formVersion} client={client} styles={styles} form={form}
+                change={patch => setForm(old => old && { ...old, ...patch })}
+                refresh={load} disabled={busy || !list.current} onEditing={setEditingStyle} />
+              <label className="block text-xs text-muted">整理模板
+                <select aria-label="整理模板" className="mt-1 block h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  value={form.compactionTemplate ?? ''}
+                  onChange={e => setForm({ ...form, compactionTemplate: e.target.value })}>
+                  <option value="">沿用当前模型</option>
+                  {templates.filter(t => t.name !== form.name.trim() && t.provider && !isLocal(t.provider) &&
+                    !isExternalProvider({ kind: providerKinds[t.provider] })).map(t =>
+                    <option key={t.name} value={t.name}>{t.name} · {t.provider} / {t.model}</option>)}
+                </select>
+              </label>
+              <p className="text-xs text-muted">只借用模型和静态系统提示，不继承工具或其他成员的对话。留空沿用内置要求。</p>
+              <CompactionPreview result={review} />
+            </fieldset>}
             <TemplateToolLibrary
               key={formVersion}
               groups={toolGroups}
@@ -702,7 +742,7 @@ export function TemplatesPage({
             <button
               type="button"
               data-testid="template-form-save"
-              disabled={busy || !list.current}
+              disabled={busy || editingStyle || !list.current || Boolean(!providerIsExternal && (form.compactionTemplate || form.compactionStyle) && !review.preview)}
               onClick={() => void save()}
               className="rounded-card bg-accent px-3 py-1 text-sm font-semibold text-bg disabled:opacity-40"
             >

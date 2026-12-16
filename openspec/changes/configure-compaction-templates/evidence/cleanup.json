@@ -1,0 +1,348 @@
+{
+  "confirmed": true,
+  "failures": [],
+  "foregroundDiagnostics": {
+    "onLaunch": "captured",
+    "beforeFailureCleanup": "not-attempted"
+  },
+  "androidState": {
+    "network": {
+      "required": true,
+      "probes": 7,
+      "firstProbe": {
+        "ready": false,
+        "state": "default-unavailable",
+        "elapsedMs": 34025
+      },
+      "lastProbe": {
+        "ready": true,
+        "state": "connected-with-dns",
+        "defaultId": 100,
+        "connected": true,
+        "createdAtMs": 1797393391759,
+        "dnsCount": 1,
+        "hasEmulatorDns": true,
+        "elapsedMs": 61513
+      },
+      "firstReady": {
+        "ready": true,
+        "state": "connected-with-dns",
+        "defaultId": 100,
+        "connected": true,
+        "createdAtMs": 1797393391759,
+        "dnsCount": 1,
+        "hasEmulatorDns": true,
+        "elapsedMs": 37203
+      }
+    },
+    "launchAtMs": 1797393393747,
+    "launchReturnedAtMs": 1797393393900,
+    "firstProcess": {
+      "apkPid": 1829,
+      "elapsedMs": 39147,
+      "bootAnimation": "stopped",
+      "userUnlocked": "unlocked",
+      "windowFocus": "acceptance-apk",
+      "focusConflict": false,
+      "drawSource": "window-windows",
+      "mainWindows": 1,
+      "focusedMain": true,
+      "window": {
+        "ownerPid": "matched",
+        "draw": "HAS_DRAWN",
+        "surface": "visible",
+        "hasSurface": "true",
+        "shown": "true",
+        "onScreen": "true",
+        "view": "0x0",
+        "destroying": "unknown"
+      },
+      "startingVisible": true,
+      "activityFrame": "starting-window-over-drawn-activity",
+      "apkProcess": "running",
+      "graphics": {
+        "state": "read",
+        "frames": 16
+      }
+    },
+    "afterLaunch": {
+      "apkPid": 1829,
+      "elapsedMs": 41153,
+      "bootAnimation": "stopped",
+      "userUnlocked": "unlocked",
+      "windowFocus": "acceptance-apk",
+      "focusConflict": false,
+      "drawSource": "window-windows",
+      "mainWindows": 1,
+      "focusedMain": true,
+      "window": {
+        "ownerPid": "matched",
+        "draw": "HAS_DRAWN",
+        "surface": "visible",
+        "hasSurface": "true",
+        "shown": "true",
+        "onScreen": "true",
+        "view": "0x0",
+        "destroying": "unknown"
+      },
+      "startingVisible": false,
+      "activityFrame": "activity-window-drawn",
+      "apkProcess": "running"
+    },
+    "beforeCleanup": {
+      "apkPid": 1829,
+      "elapsedMs": 61297,
+      "bootAnimation": "stopped",
+      "userUnlocked": "unlocked",
+      "windowFocus": "acceptance-apk",
+      "focusConflict": false,
+      "drawSource": "window-windows",
+      "mainWindows": 1,
+      "focusedMain": true,
+      "window": {
+        "ownerPid": "matched",
+        "draw": "HAS_DRAWN",
+        "surface": "visible",
+        "hasSurface": "true",
+        "shown": "true",
+        "onScreen": "true",
+        "view": "0x0",
+        "destroying": "unknown"
+      },
+      "startingVisible": false,
+      "activityFrame": "activity-window-drawn",
+      "apkProcess": "running",
+      "graphics": {
+        "state": "read",
+        "frames": 52
+      }
+    },
+    "apkLogs": {
+      "state": "read",
+      "systemReport": "none-observed",
+      "stack": "not-applicable",
+      "webView": "provider-load-observed",
+      "exceptionTypes": [],
+      "networkErrors": []
+    },
+    "runtime": {
+      "processes": [
+        {
+          "pid": 1829,
+          "origin": "apk-pid",
+          "events": [
+            {
+              "kind": "am_proc_start",
+              "time": 1797393392565,
+              "sinceLaunchMs": -1182
+            },
+            {
+              "kind": "am_proc_bound",
+              "time": 1797393392770,
+              "sinceLaunchMs": -977
+            }
+          ],
+          "exit": {
+            "state": "no-matching-record"
+          },
+          "crash": {
+            "buffer": "no-matching-report"
+          },
+          "dump": "not-referenced"
+        },
+        {
+          "pid": 1895,
+          "origin": "apk-service",
+          "events": [
+            {
+              "kind": "am_proc_start",
+              "time": 1797393393475,
+              "sinceLaunchMs": -272
+            },
+            {
+              "kind": "am_proc_bound",
+              "time": 1797393393491,
+              "sinceLaunchMs": -256
+            }
+          ],
+          "exit": {
+            "state": "no-records"
+          },
+          "crash": {
+            "buffer": "no-matching-report"
+          },
+          "dump": "not-referenced"
+        }
+      ],
+      "errors": [
+        {
+          "time": 1797393393469,
+          "sinceLaunchMs": -278,
+          "type": "dns-config-unavailable"
+        }
+      ],
+      "state": "read",
+      "eventLog": "read",
+      "apkLog": "read"
+    },
+    "emulator": {
+      "launcher": 48000,
+      "consolePid": 47608,
+      "parent": 48000,
+      "exited": true
+    }
+  },
+  "relayStats": {
+    "route": {
+      "before": {
+        "dns": {
+          "listening": 1,
+          "other": 5
+        },
+        "connects": {
+          "otherTarget": 1
+        },
+        "tlsFailures": {},
+        "requests": {
+          "health": 1,
+          "root": 1
+        },
+        "apkRequests": {},
+        "apkResponses": {},
+        "firstTls": {
+          "route": "health",
+          "apk": false,
+          "truncated": false,
+          "status": "200"
+        },
+        "destinations": {
+          "other-ipv4-other": 1
+        },
+        "firstConnect": {
+          "id": 1,
+          "destination": "other-ipv4",
+          "portClass": "other",
+          "decision": "otherTarget",
+          "attribution": "unattributed"
+        }
+      },
+      "after": {
+        "dns": {
+          "other": 66,
+          "fixture-aaaa": 1,
+          "fixture-a": 1
+        },
+        "connects": {
+          "matchedIp": 3
+        },
+        "tlsFailures": {},
+        "requests": {
+          "root": 1,
+          "other": 1,
+          "ws": 1
+        },
+        "apkRequests": {
+          "root": 1,
+          "other": 1,
+          "ws": 1
+        },
+        "apkResponses": {
+          "root-303": 1,
+          "other-404": 1,
+          "ws-101": 1
+        },
+        "firstFixtureDns": {
+          "label": "fixture-aaaa",
+          "sinceLaunchMs": 1356
+        },
+        "destinations": {
+          "fixture-ip-https": 3
+        },
+        "firstConnect": {
+          "id": 2,
+          "destination": "fixture-ip",
+          "portClass": "https",
+          "decision": "matchedIp",
+          "sinceLaunchMs": 1372,
+          "attribution": "apk-tls-agent"
+        },
+        "firstAllowedConnect": {
+          "id": 2,
+          "destination": "fixture-ip",
+          "portClass": "https",
+          "decision": "matchedIp",
+          "sinceLaunchMs": 1372,
+          "attribution": "apk-tls-agent"
+        },
+        "firstTls": {
+          "sinceLaunchMs": 1776,
+          "connectId": 2,
+          "route": "root",
+          "apk": true,
+          "truncated": false,
+          "status": "303"
+        },
+        "firstApkRequest": {
+          "sinceLaunchMs": 1776,
+          "connectId": 2,
+          "route": "root",
+          "apk": true,
+          "truncated": false,
+          "status": "303"
+        },
+        "firstWebSocket": {
+          "sinceLaunchMs": 2293,
+          "connectId": 4,
+          "route": "ws",
+          "apk": true,
+          "truncated": false,
+          "status": "101"
+        }
+      }
+    },
+    "trustedTlsConnections": 5,
+    "rejectedSni": 0,
+    "tlsErrors": 0,
+    "marker": {
+      "published": 5
+    },
+    "upstreamConnected": 5,
+    "appHttp": {
+      "200": 1,
+      "303": 2,
+      "404": 1
+    },
+    "appWebSocket": {
+      "101": 1
+    },
+    "proxy": {
+      "listening": 1,
+      "accepted": 5,
+      "receivedBytes": 4,
+      "ordinaryHttp": 0,
+      "parseError": 0,
+      "connect": 4,
+      "matchedHost": 0,
+      "matchedIp": 3,
+      "otherPort": 0,
+      "otherTarget": 1,
+      "upstreamConnected": 3,
+      "upstreamError": 0
+    },
+    "fixtureConnects": 3,
+    "proxyBeforeLaunch": {
+      "listening": 1,
+      "accepted": 2,
+      "receivedBytes": 1,
+      "ordinaryHttp": 0,
+      "parseError": 0,
+      "connect": 1,
+      "matchedHost": 0,
+      "matchedIp": 0,
+      "otherPort": 0,
+      "otherTarget": 1,
+      "upstreamConnected": 0,
+      "upstreamError": 0
+    }
+  }
+}

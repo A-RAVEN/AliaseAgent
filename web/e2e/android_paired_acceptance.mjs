@@ -879,9 +879,25 @@ try {
       const core = {url: 'http://127.0.0.1:' + corePort, configPath: config, configDir: root};
       const rows = JSON.parse(fs.readFileSync(path.join(root, '..', 'receipts.json'), 'utf8'));
       assert(Array.isArray(rows) && rows.length);
-      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId, memberId, usage} of rows) {
+      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId, memberId, usage, templateName, templateVersion, versions} of rows) {
         assert(/^[a-z0-9-]+$/.test(label));
         checkpoint = 'paired-group-' + label;
+        if (view === 'compactionTemplate' && usageReadback) {
+          const {compactionPreview} = await rpc(core, 'template.list', {compactionPreview:{name:templateName}});
+          assert.equal(compactionPreview.version, templateVersion);
+          const show = {target:'compactionTemplate', id:templateName};
+          const result = await rpc(core, 'workspace.show', show);
+          assert.equal(result.requested, true);
+          await delay(2000);
+          const file = path.join(output, 'android-' + label + '.png');
+          assert.equal(await captureForeground(() => file), 'captured');
+          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+            label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
+            emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
+            indexSha256:sha(path.join(webRoot,'index.html')), templateVersion, show, result, imageSha256:sha(file),
+          }) + '\n');
+          continue;
+        }
         if (view === 'sessionList') {
           // The paired app starts on the list. Read the same core before any navigation.
           assert.equal(rows[0].view, 'sessionList');
@@ -906,9 +922,10 @@ try {
         const show = {target:'group', id:groupId};
         if (usageReadback) {
           assert(memberId && usage?.attemptId);
-          const {snapshot, lastUsage} = await rpc(core, 'group.view', {groupId, memberId});
+          const {snapshot, lastUsage, recentCompactions} = await rpc(core, 'group.view', {groupId, memberId});
           assert.equal(snapshot, null);
           for (const [key, expected] of Object.entries(usage)) assert.equal(lastUsage[key], expected, key);
+          if (versions) assert.deepEqual(recentCompactions.map(c => c.version), versions);
           show.memberId = memberId;
         }
         const result = await rpc(core, 'workspace.show', show);
@@ -919,7 +936,7 @@ try {
         fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
           label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
           emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot, indexSha256:sha(path.join(webRoot,'index.html')),
-          groupId, clientSendId, userSeq, status, stopReason, show, result, usage, imageSha256:sha(file),
+          groupId, clientSendId, userSeq, status, stopReason, show, result, usage, versions, imageSha256:sha(file),
         }) + '\n');
       }
     } else if (adbReadback) {

@@ -238,6 +238,16 @@ export function providerDeletePayload(
 // 模板页（change `web-management-ui` 3.4 / design D9）
 // ---------------------------------------------------------------------------
 
+export function memoryStylePayload(form: TemplateFormState) {
+  if (form.compactionStyle) return { compactionStyle: form.compactionStyle };
+  const data: Record<string, string> = {};
+  if (form.compactionStyle !== undefined) data.compactionStyle = '';
+  for (const key of ['compactionInstructions', 'compactionL1Instructions', 'compactionL2Instructions'] as const) {
+    if (form[key] !== undefined) data[key] = form[key].trim();
+  }
+  return data;
+}
+
 export interface TemplateFormState {
   imageGenerationModel?: import('../protocol').ImageGenerationTarget | null;
   originalName: string | null;
@@ -249,6 +259,11 @@ export interface TemplateFormState {
   tools: string[];
   maxContextTokens: string;
   inputModalities: string[];
+  compactionStyle?: string;
+  compactionTemplate?: string;
+  compactionInstructions?: string;
+  compactionL1Instructions?: string;
+  compactionL2Instructions?: string;
   compactionThresholdPercent: string;
   compactionWaitThresholdPercent: string;
 }
@@ -282,6 +297,8 @@ export function templateSavePayload(form: TemplateFormState): Record<string, unk
   };
   if (form.originalName !== null) payload.originalName = form.originalName;
   if (form.imageGenerationModel !== undefined) payload.imageGenerationModel = form.imageGenerationModel;
+  if (form.compactionTemplate !== undefined) payload.compactionTemplate = form.compactionTemplate.trim();
+  Object.assign(payload, memoryStylePayload(form));
   const threshold = parsePercentField(form.compactionThresholdPercent, '压缩阈值');
   if (threshold !== undefined) payload.compactionThresholdPercent = threshold;
   const wait = parsePercentField(form.compactionWaitThresholdPercent, '等待阈值');

@@ -167,6 +167,9 @@ fn normalize(cfg: &mut Value) -> Result<(), RpcError> {
         }
     }
     for (name, t) in cfg["agent_types"].as_object_mut().unwrap() {
+        for (_, column) in compaction::FIELDS {
+            optional(t, column)?;
+        }
         for k in ["system_prompt", "thinking_effort"] {
             optional(t, k)?;
         }
@@ -348,6 +351,7 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
             }
             json!({"target":target})
         }
+        "compactionStyle.save" | "compactionStyle.delete" => compaction_styles::modify(&mut cfg,method,p)?,
         "template.list" => return templates::list(core, &cfg, p),
         _ => templates::modify(core, &mut cfg, method, p)?,
     };

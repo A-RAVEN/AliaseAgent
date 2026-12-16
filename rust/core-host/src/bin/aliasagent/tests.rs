@@ -28,8 +28,16 @@ fn offline_discovery_matches_the_frozen_public_contract() {
             "group.delegation.get",
         ],
     );
-    let index = expected.iter().position(|m| *m == "context.detail").unwrap();
+    let index = expected
+        .iter()
+        .position(|m| *m == "context.detail")
+        .unwrap();
     expected.insert(index, "context.usage.list");
+    let index = expected.iter().position(|m| *m == "template.list").unwrap();
+    expected.splice(
+        index..index,
+        ["compactionStyle.save", "compactionStyle.delete"],
+    );
     assert_eq!(actual, expected);
     for entry in &catalog {
         assert!(entry["parameters"].is_object());

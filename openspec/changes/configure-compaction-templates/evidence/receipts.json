@@ -1,0 +1,70 @@
+[
+  {
+    "label": "member-a",
+    "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "clientSendId": "ct-batch-4",
+    "userSeq": 114,
+    "status": "completed",
+    "stopReason": "no_members",
+    "usage": {
+      "actualInputTokens": 10400,
+      "attemptId": "9f350ec0-3003-4fb4-9097-22171a0e802d",
+      "calibrationSource": "no_history",
+      "calibrationTokens": 0,
+      "conversationTokens": 2708,
+      "estimatedInputTokens": 4031,
+      "fixedOverheadTokens": 1323,
+      "level1Tokens": 0,
+      "level2Tokens": 177,
+      "rawTokens": 2531,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "uploadedAt": 1797393142464,
+      "usedTokens": 4031,
+      "windowTokens": 51200
+    },
+    "versions": [
+      "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca",
+      "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+    ]
+  },
+  {
+    "label": "member-b",
+    "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+    "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "clientSendId": "ct-batch-4",
+    "userSeq": 114,
+    "status": "completed",
+    "stopReason": "no_members",
+    "usage": {
+      "actualInputTokens": 7705,
+      "attemptId": "ca8e3191-5bb5-4eca-95dc-daaf26cef20b",
+      "calibrationSource": "no_history",
+      "calibrationTokens": 0,
+      "conversationTokens": 1841,
+      "estimatedInputTokens": 3164,
+      "fixedOverheadTokens": 1323,
+      "level1Tokens": 0,
+      "level2Tokens": 393,
+      "rawTokens": 1448,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "uploadedAt": 1797393144204,
+      "usedTokens": 3164,
+      "windowTokens": 51200
+    },
+    "versions": [
+      "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25",
+      "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+    ]
+  },
+  {
+    "label": "preview",
+    "view": "compactionTemplate",
+    "templateName": "决定记录",
+    "templateVersion": "7fbc2b86c4b78b7ad95d6215e8fc7add4f40b4649c3fafe7a6e02281c745a68d"
+  }
+]

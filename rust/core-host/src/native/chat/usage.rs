@@ -104,12 +104,21 @@ impl Record {
     ) -> Result<Self, RpcError> {
         let id = new_id();
         let main = !matches!(purpose, "seam" | "l1" | "l2" | "summary_repair");
-        let data = json!({"attemptId":id,"sessionId":turn.sid,"memberId":turn.member(),
+        let mut data = json!({"attemptId":id,"sessionId":turn.sid,"memberId":turn.member(),
           "runId":turn.run_id,"clientSendId":turn.task(),"purpose":purpose,"retryOf":retry,
           "startedAt":now_ms(),"model":cfg.model,"provider":cfg.template["provider"],
           "protocol":"messages","version":1,"window":cfg.window,"budget":budget,
           "configHash":digest(&json!([cfg.model,cfg.window,cfg.thinking,cfg.effort,cfg.names,cfg.template_name,cfg.provider["base_url"]])),
           "stage":"preflight","uploaded":false,"actualInputTokens":null,"reason":"pending"});
+        if !main && purpose != "seam" {
+            let snapshot = cfg.compaction.as_ref().ok().and_then(Option::as_ref);
+            data["summaryTemplate"] = json!({
+                "consumer":cfg.template_name,
+                "template":snapshot.map(|s|s.target.as_str()).filter(|t|!t.is_empty()).unwrap_or(&cfg.template_name),
+                "version":snapshot.map_or("builtin",|s|s.version.as_str()),
+                "route":snapshot.map(|s|&s.route)
+            });
+        }
         if main {
             turn.state.previous.lock().unwrap().insert(
                 turn.member().unwrap_or("").into(),
@@ -160,7 +169,10 @@ impl Record {
     }
     pub fn finish(&mut self, turn: &Turn, status: &str, raw: &Value) {
         let fields = counts(raw);
-        self.data["finishedAt"] = json!(now_ms());
+        let finished = now_ms();
+        self.data["finishedAt"] = json!(finished);
+        self.data["durationMs"] =
+            json!((finished - self.data["startedAt"].as_i64().unwrap_or(finished)).max(0));
         self.data["reason"] = json!(if status != "completed" {
             status
         } else if self.data["uploaded"] != true {
@@ -285,6 +297,23 @@ pub(super) fn list(core: &Core, p: &Value) -> RpcResult {
         let mut v: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
         v["ordinal"] = json!(cursor);
         v["status"] = json!(status);
+        if v["compaction"]["outcome"] == "unsafe_tag" {
+            let body: Option<String> = conn
+                .query_row(
+                    "SELECT json_extract(payload,'$.text') FROM compaction_parts
+                 WHERE session_id=? AND member_id=? AND attempt_id=? AND fingerprint=?",
+                    params![
+                        sid,
+                        member,
+                        v["attemptId"].as_str(),
+                        v["compaction"]["fingerprint"].as_str()
+                    ],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            v["compaction"]["firstMarkerKind"] =
+                json!(body.as_deref().map(fold::first_marker_kind));
+        }
         if status == "interrupted" {
             v["reason"] = json!("interrupted")
         }

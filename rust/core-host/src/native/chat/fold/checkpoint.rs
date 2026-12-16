@@ -17,7 +17,7 @@ pub(super) fn key(
     system: &str,
     messages: &[Value],
 ) -> String {
-    digest(&json!([
+    let mut basis = json!([
         3,
         turn.sid,
         turn.member(),
@@ -30,7 +30,16 @@ pub(super) fn key(
         source,
         system,
         messages
-    ]))
+    ]);
+    if purpose != "seam"
+        && let Ok(Some(s)) = &cfg.compaction
+    {
+        basis
+            .as_array_mut()
+            .unwrap()
+            .push(json!([s.target, s.version]));
+    }
+    digest(&basis)
 }
 
 fn load(turn: &Turn, key: &str) -> Result<Option<Part>, RpcError> {
@@ -117,13 +126,24 @@ pub(super) async fn request(
     let mut cost = budget(cfg, system, messages, &json!([]), "summary", 0)?;
     cost["compactionKey"] = json!(key);
     let mut record = usage::Record::begin(turn, cfg, purpose, &cost, parent)?;
+    if purpose != "seam"
+        && let Err(e) = summaries::verify_route(turn, cfg)
+    {
+        record.data["stage"] = json!("target_changed");
+        record.finish(turn, "rejected", &Value::Null);
+        return Err(e);
+    }
     if cost["fits"] != true {
         record.finish(turn, "rejected", &Value::Null);
         return Err(failed("compaction_capacity_exceeded"));
     }
     let output = model::request(turn, cfg, system, messages, &json!([]), &mut record).await?;
+    if !output.calls.is_empty() {
+        outcome(turn, &record.id, "forbidden_tool")?;
+        return Err(failed("forbidden_summary_tool"));
+    }
     let truncated = matches!(output.reason.as_str(), "max_tokens" | "length");
-    if !truncated && (output.reason != "end_turn" || !output.calls.is_empty()) {
+    if !truncated && output.reason != "end_turn" {
         outcome(turn, &record.id, "incomplete")?;
         return Err(failed("incomplete_summary"));
     }

@@ -188,6 +188,11 @@ export interface TemplateSummary {
   tools?: string[];
   max_context_tokens?: number | null;
   input_modalities?: string[];
+  compaction_style?: string;
+  compaction_template?: string;
+  compaction_instructions?: string;
+  compaction_l1_instructions?: string;
+  compaction_l2_instructions?: string;
   compaction_threshold_percent?: number;
   compaction_wait_threshold_percent?: number;
   avatar_path?: string | null;
@@ -200,7 +205,16 @@ export interface TemplateToolGroup {
   tools: { name: string; summary: string }[];
 }
 
+export interface MemoryStyle {
+  name: string;
+  compactionInstructions: string;
+  compactionL1Instructions: string;
+  compactionL2Instructions: string;
+  users: string[];
+}
+
 export interface TemplateListResult {
+  compactionStyles?: MemoryStyle[];
   localCodex?: string;
   localAntigravity?: string;
   templates: TemplateSummary[];
@@ -312,6 +326,7 @@ export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed'
 
 export type WorkspaceTarget =
   | { target: 'mobileAccess' }
+  | { target: 'compactionTemplate'; id: string }
   | { target: 'session' | 'group'; id: string; memberId?: string };
 
 type Pending = {
@@ -632,7 +647,7 @@ export class RpcClient {
       let destination: WorkspaceTarget;
       if (target === 'mobileAccess' && Object.keys(params).length === 1) {
         destination = { target };
-      } else if ((target === 'session' || target === 'group') && Object.keys(params).length === 2 &&
+      } else if ((target === 'session' || target === 'group' || target === 'compactionTemplate') && Object.keys(params).length === 2 &&
         'id' in params && typeof params.id === 'string' && params.id.trim()) {
         destination = { target, id: params.id };
       } else if (target === 'group' && Object.keys(params).length === 3 &&
@@ -850,6 +865,12 @@ export interface GroupChainResult {
 
 /** `group.view` 的结果形状：本次运行内没发过言时 `snapshot` 为 null。 */
 export interface GroupViewResult {
+  compactionWarning?: string;
+  recentCompactions?: Array<{
+    level: number; template: string; model: string; version: string; currentVersion: string;
+    accepted: boolean; generationTokens: number; actualOutputTokens: number | null;
+    projectionBefore: number; projectionAfter: number; lo: number; hi: number;
+  }>;
   lastUsage?: ((UsageDetail | ContextBreakdown) & { attemptId: string; uploadedAt: number }) | null;
   groupId: string;
   memberId: string;

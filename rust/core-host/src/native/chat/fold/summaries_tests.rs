@@ -119,6 +119,7 @@ async fn reuse_no_gain_and_foreground_join() {
         hi: 3,
         level: 1,
         cost: 2,
+        generation: Value::Null,
         text: own["text"].as_str().unwrap().into(),
         identity: own,
         covered: false,

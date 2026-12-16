@@ -148,9 +148,10 @@ fn batch<'a>(
     refs: &[&Node],
     level: i64,
 ) -> Result<Batch<'a>, RpcError> {
-    let mut system =
-        "你是 AliasAgent 的对话摘要器。请忠实、精简地总结此前的对话，语言与对话正文一致。"
-            .to_owned();
+    let mut system = store::compaction::INTRO.to_owned();
+    if let Ok(Some(ref snapshot)) = cfg.compaction {
+        system.push_str(&snapshot.prompts[(level - 1) as usize]);
+    }
     if !refs.is_empty() {
         system.push_str("参考上下文只用于判断指代，不要总结参考内容。")
     }
@@ -245,7 +246,11 @@ fn batch<'a>(
         .unwrap_or_default();
     let instruction = if turn.member().is_some() {
         system.push('\n');
-        system.push_str(&authors.instructions());
+        if matches!(cfg.compaction, Ok(Some(_))) && !authors.names.contains_key("A") {
+            system.push_str("输出简洁 Markdown，禁止 JSON 和外层代码围栏。本段没有经确认的本人行动。禁止使用任何作者标记。其他人保留原署名，用户写用户，不得把用户决定归给成员。引语、路径及代码保持原样。");
+        } else {
+            system.push_str(&authors.instructions());
+        }
         if level == 1 {
             system.push('\n');
             system.push_str(GROUP_ATTRIBUTION);
@@ -254,9 +259,7 @@ fn batch<'a>(
     } else {
         "只输出纯文本，不要生成工具或思考块。"
     };
-    let instruction = format!(
-        "请把上面的对话总结成一段供未来模型轮次使用的摘要。必须保留用户目标与约束、决定和推理、每次工具的名称、输入（逐字保留绝对路径和再执行钥匙）和结果、工作区、未办事项与禁止修改的内容。{instruction}"
-    );
+    let instruction = format!("{}{instruction}", store::compaction::REQUIRED);
     if level == 2 {
         messages.push(json!({"role":"user","content":format!("{body}\n\n{instruction}")}))
     } else {
@@ -448,6 +451,35 @@ fn split_at_safe_boundary(source: &[Value], level: i64) -> Result<usize, RpcErro
         .ok_or_else(|| failed("truncated_unsplittable_summary"))
 }
 
+pub(super) fn verify_route(turn: &Turn, cfg: &Config) -> Result<(), RpcError> {
+    match &cfg.compaction {
+        Ok(Some(snapshot)) => {
+            snapshot.verify(&store::load_config(&turn.core)?)?;
+        }
+        Err(reason) => return Err(invalid(reason)),
+        _ => {}
+    }
+    Ok(())
+}
+
+// All batches of this fold share the instance's frozen prompts and window.
+// Credentials are fetched only from the checked destination at dispatch.
+fn generation_config(cfg: &Config) -> Config {
+    let mut generator = cfg.clone();
+    if let Ok(Some(snapshot)) = &cfg.compaction {
+        generator.template = json!({"provider":snapshot.provider});
+        generator.provider = Value::Null;
+        generator.model = snapshot.model.clone();
+        generator.window = snapshot.window;
+    }
+    generator.names.clear();
+    generator.system.clear();
+    generator.images = false;
+    generator.thinking = "summary".into();
+    generator.effort.clear();
+    generator
+}
+
 async fn summarize(
     turn: &Turn,
     cfg: &Config,
@@ -456,6 +488,23 @@ async fn summarize(
     level: i64,
     suffix: &str,
 ) -> Result<(String, Value, i64, Vec<String>), RpcError> {
+    let mut generator = generation_config(cfg);
+    let purpose = if level == 1 { "l1" } else { "l2" };
+    if let Err(e) = verify_route(turn, cfg) {
+        usage::Record::begin(
+            turn,
+            &generator,
+            purpose,
+            &json!({"fits":false,"reason":"target_changed","detail":e.message}),
+            None,
+        )?
+        .finish(turn, "rejected", &Value::Null);
+        return Err(e);
+    }
+    if let Ok(Some(snapshot)) = &cfg.compaction {
+        generator.provider = snapshot.verify(&store::load_config(&turn.core)?)?.clone();
+    }
+    let cfg = &generator;
     let mut inputs = batches(turn, cfg, source, refs, level)?;
     inputs.reverse();
     let mut parts = vec![];
@@ -469,7 +518,6 @@ async fn summarize(
             turn,
             &refs.iter().map(|n| n.id).collect::<Vec<_>>(),
         )?;
-        let purpose = if level == 1 { "l1" } else { "l2" };
         let output = checkpoint::request(
             turn,
             cfg,
@@ -561,6 +609,54 @@ async fn summarize(
     Ok((text, identity_value, cost, ids))
 }
 
+pub(super) fn summary_block(text: &str, level: i64) -> Value {
+    let marker = summary_marker(level);
+    json!({"type":"text","text":format!("{marker}\n\n{text}")})
+}
+
+fn projected(cfg: &Config, messages: &[Value]) -> Result<i64, RpcError> {
+    let cost = budget(cfg, "", messages, &json!([]), &cfg.thinking, 0)?;
+    Ok(cost["messageTokens"].as_i64().unwrap_or_default()
+        + cost["imageTokens"].as_i64().unwrap_or_default())
+}
+
+fn assess(
+    turn: &Turn,
+    cfg: &Config,
+    level: i64,
+    lo: i64,
+    hi: i64,
+    generated: &(String, Value, i64, Vec<String>),
+    prior: i64,
+    before: i64,
+    mixed: bool,
+) -> RpcResult {
+    let (text, identity, cost, ids) = generated;
+    let snap = cfg.compaction.as_ref().ok().and_then(Option::as_ref);
+    let block = summary_block(identity["actionText"].as_str().unwrap_or(text), level);
+    let after = projected(cfg, &[json!({"role":"user","content":[block]})])?;
+    let cross = mixed || snap.is_some_and(|s| s.cross_model);
+    let accepted = *cost < prior && (!cross || after < before);
+    let db = db(&turn.core)?;
+    let measured:Option<i64>=db.query_row(
+        "SELECT CASE WHEN count(*)=?1 AND count(*)>0 AND min(coalesce(json_extract(record,'$.counts.output_tokens'),0))>0
+         THEN sum(json_extract(record,'$.counts.output_tokens')) END FROM gateway_attempts
+         WHERE session_id=?2 AND member_id IS ?3 AND attempt_id IN (SELECT value FROM json_each(?4))",
+         params![ids.len(),turn.sid,turn.member(),json!(ids).to_string()],|r|r.get(0))?;
+    let mut generation = json!({"actualOutputTokens":measured,"template":snap.map(|s|s.target.as_str()).filter(|n|!n.is_empty()).unwrap_or(&cfg.template_name),
+        "version":snap.map_or("builtin",|s|s.version.as_str()),"model":snap.map_or(&cfg.model,|s|&s.model),
+        "provider":snap.map(|s|json!(s.provider)).unwrap_or_else(||cfg.template["provider"].clone()),
+        "consumerModel":cfg.model,"consumerWindow":cfg.window,"crossModel":cross,"level":level,"lo":lo,"hi":hi,
+        "generationTokens":cost,"projectionBefore":before,"projectionAfter":after,"accepted":accepted});
+    for id in ids {
+        db.execute("UPDATE gateway_attempts SET record=json_set(record,'$.compaction.generation',json(?),'$.compaction.outcome',?)
+            WHERE attempt_id=? AND session_id=? AND member_id IS ?",
+            params![generation.to_string(),if accepted {"validated"} else {"no_gain"},id,turn.sid,turn.member()])?;
+    }
+    generation["attemptIds"] = json!(ids);
+    Ok(generation)
+}
+
 pub(super) async fn l1(
     turn: &Turn,
     cfg: &Config,
@@ -589,12 +685,15 @@ pub(super) async fn l1(
         String::new()
     };
     let mut refs = references(available, lo);
-    let (text, identity, cost, ids) = summarize(turn, cfg, rows, &mut refs, 1, &suffix).await?;
-    if cost >= rows.iter().map(raw_cost).sum::<i64>() {
-        for id in ids {
-            checkpoint::outcome(turn, &id, "no_gain")?
-        }
+    let generated = summarize(turn, cfg, rows, &mut refs, 1, &suffix).await?;
+    let raw = rows.iter().map(raw_cost).sum();
+    let mut messages = vec![];
+    for row in rows {
+        messages.extend(model::render_row(turn, cfg, row)?);
     }
+    let before = projected(cfg, &messages)?;
+    let generation = assess(turn, cfg, 1, lo, hi, &generated, raw, before, false)?;
+    let (text, identity, cost, _) = generated;
     let deps = refs.iter().map(|n| n.id).collect();
     Ok((
         Node {
@@ -605,6 +704,7 @@ pub(super) async fn l1(
             cost,
             text,
             identity,
+            generation,
             covered: false,
             structured: turn.member().is_some(),
         },
@@ -624,39 +724,59 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
         } else {
             None
         };
-    if let Some((_, _, cost, ids)) = &generated
-        && *cost >= sum
+    let generation = if let Some(result) = &generated {
+        let blocks = children
+            .iter()
+            .map(|n| summary_block(n.action(), 1))
+            .collect::<Vec<_>>();
+        let before = projected(cfg, &[json!({"role":"user","content":blocks})])?;
+        let mixed = children.iter().any(|n| {
+            n.generation["crossModel"] == true
+                || n.generation["model"]
+                    .as_str()
+                    .is_some_and(|m| m != cfg.model)
+        });
+        assess(
+            turn,
+            cfg,
+            2,
+            children[0].lo,
+            children.last().unwrap().hi,
+            result,
+            sum,
+            before,
+            mixed,
+        )?
+    } else {
+        Value::Null
+    };
+    let (text, identity, cost) = if let Some((text, identity, cost, _)) =
+        generated.filter(|_| generation["accepted"] == true)
     {
-        for id in ids {
-            checkpoint::outcome(turn, id, "no_gain")?
-        }
-    }
-    let (text, identity, cost) =
-        if let Some((text, identity, cost, _)) = generated.filter(|(_, _, cost, _)| *cost < sum) {
-            (text, identity, cost)
+        (text, identity, cost)
+    } else {
+        let identity = if let Some(member) = turn.member() {
+            let input = children
+                .iter()
+                .map(|n| json!({"text":n.text,"metadata":n.identity["metadata"]}))
+                .collect::<Vec<_>>();
+            identity(
+                "identity.concatenate",
+                &json!({"memberId":member,"children":input,"separator":"\n\n"}),
+            )?
         } else {
-            let identity = if let Some(member) = turn.member() {
-                let input = children
-                    .iter()
-                    .map(|n| json!({"text":n.text,"metadata":n.identity["metadata"]}))
-                    .collect::<Vec<_>>();
-                identity(
-                    "identity.concatenate",
-                    &json!({"memberId":member,"children":input,"separator":"\n\n"}),
-                )?
-            } else {
-                Value::Null
-            };
-            (
-                children
-                    .iter()
-                    .map(|n| n.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n\n"),
-                identity,
-                sum + children.len() as i64 - 1,
-            )
+            Value::Null
         };
+        (
+            children
+                .iter()
+                .map(|n| n.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            identity,
+            sum + children.len() as i64 - 1,
+        )
+    };
     Ok(Node {
         id: 0,
         lo: children[0].lo,
@@ -665,6 +785,7 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
         cost,
         text,
         identity,
+        generation,
         covered: false,
         structured: turn.member().is_some(),
     })
@@ -673,3 +794,7 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
 #[cfg(test)]
 #[path = "summaries_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "template_tests.rs"]
+mod template_tests;

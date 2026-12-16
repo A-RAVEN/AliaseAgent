@@ -51,6 +51,58 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
   & .\scripts\aliasagent.cmd --profile dev call template.list
 ```
 
+## 选择和管理记忆风格
+
+使用 `template.list` 返回的 `compactionStyles` 列出当前可选名称、通用与两层要求和使用方 `users`。风格可以改名或删除，外部 Agent 应先读列表。下面演示新建模板时同时指定风格和整理模板，再修改已有模板的风格。模型和模板名需换为实际的配置。
+
+```powershell
+$catalog = & .\scripts\aliasagent.cmd --profile dev call template.list --empty | ConvertFrom-Json
+$catalog.compactionStyles | Select-Object name, users
+
+@{ name='代码审阅'; provider='网关'; model='工作模型'; maxContextTokens=128000
+   compactionStyle='软件开发'; compactionTemplate='档案整理员' } |
+  ConvertTo-Json -Compress | & .\scripts\aliasagent.cmd --profile dev call template.save
+
+@{ name='代码审阅'; changes=@{ compactionStyle='精简' } } |
+  ConvertTo-Json -Depth 5 -Compress | & .\scripts\aliasagent.cmd --profile dev call template.patch
+```
+
+`template.derive` 也接受 `changes.compactionStyle`，省略时继承来源。选用风格后无需传三项手填要求，保存会替换原手填内容。将 `compactionStyle` 设为空串或 null 就能解除引用，必要时在同一请求改成手填。读回字段为 `compaction_style`。整理模型由 `compactionTemplate` 单独选择。跨服务前请按下节预览去向。
+
+`compactionStyle.save` 用 `name` 及至少一项要求创建风格。允许的要求为 `compactionInstructions`、`compactionL1Instructions`、`compactionL2Instructions`。要复制就把列表里的三项要求和新名称传入。修改或改名时带上 `originalName`，未提交的要求保留。`compactionStyle.delete` 只需 `name`，原使用方自动保留等价的手填要求。两种写入都会返回 `affectedTemplates` 和新列表。
+
+## 预览和设置整理模板
+
+以下手填示例假设已有两份普通网关模板。先预览，检查 `provider`、`origin`、`model`、`window`、`scope`、`l1` 和 `l2`。预览用占位说明代替随每批可见作者变化的署名规则。
+
+```powershell
+$changes = @{
+  compactionStyle = ''
+  compactionTemplate = '档案整理员'
+  compactionInstructions = '保留被否决的方案和理由'
+  compactionL1Instructions = '记录复现步骤'
+  compactionL2Instructions = '保留最终决定和更正'
+}
+$draft = @{ name = '工作成员' } + $changes
+$reply = @{ compactionPreview = $draft } | ConvertTo-Json -Depth 5 -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call template.list | ConvertFrom-Json
+$reply.compactionPreview
+```
+
+核对后传入预览返回的去向指纹。预览后接收目标再变化时，写入会被拒绝。
+
+```powershell
+$changes.compactionRoute = $reply.compactionPreview.route
+@{ name = '工作成员'; changes = $changes } | ConvertTo-Json -Depth 5 -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call template.patch
+@{ target = 'compactionTemplate'; id = '工作成员' } | ConvertTo-Json -Compress |
+  & .\scripts\aliasagent.cmd --profile dev call workspace.show
+```
+
+`template.save` 直接接收上述整理字段，`template.patch` 和 `template.derive` 放进 `changes`。省略保留原值，空串或 null 清除。列表返回对应的下划线字段。改名用 `template.save` 的 `originalName` 和新 `name`，限制见[模板指南](agent-templates.md)。
+
+`group.view` 返回本成员最近两层的 `recentCompactions`。用其中的 `attemptIds` 逐条查询 `context.usage.list`，传入 `sessionId`、`memberId` 和单个 `attemptId`。核对 `summaryTemplate`、模型、窗口、`counts`、`durationMs` 与 `compaction.generation`。状态 completed 表示网关返回结束，仍需检查 `outcome` 和最终发布记录。署名被拒时，`firstMarkerKind` 只分类第一个行首标记，不能据此认定它就是错误位置。
+
 ## 管理移动访问
 
 使用带 `mobile` 子命令的 CLI 连接已运行的本机核心。CLI 校验核心身份，并通过同一环回端口使用桌面移动访问面板的控制入口。`status` 输出启用状态、入口地址、设置及设备名单。`enable` 和 `apply` 接收完整的设置对象，`{}` 使用动态地址和默认客户端。使用预留地址时同时给出预留名称和对应的 `region`，指定客户端时传本机 `executable` 路径。

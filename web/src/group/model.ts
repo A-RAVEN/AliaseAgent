@@ -41,17 +41,19 @@ export interface GroupSplit {
  * `null` 同时表示「读取失败」与「本次运行内没发过言」，界面无法区分；四态把
  * 错误与空明确分开：`error` 显示可重试提示，`empty` 才显示「没发过言」。
  */
-export type MemberSnapshotState =
+export type MemberSnapshotState = Pick<GroupViewResult, 'compactionWarning' | 'recentCompactions'> & (
   | { status: 'loading'; snapshot: null; error: null }
   | { status: 'empty'; snapshot: null; error: null; lastUsage?: GroupViewResult['lastUsage'] }
   | { status: 'ok'; snapshot: SnapshotEventData; error: null }
   | { status: 'error'; snapshot: null; error: string }
   // change `add-external-harness-agent` 任务 9.3：外部 harness 成员不画环、不用历史拼
   // 假快照，显示核心给的同一句说明。
-  | { status: 'external'; snapshot: null; error: null; note: string };
+  | { status: 'external'; snapshot: null; error: null; note: string });
 
 /** `group.view` → 界面四态（+ 外部占位）。 */
 export function snapshotStateFromView(view: {
+  compactionWarning?: string;
+  recentCompactions?: GroupViewResult['recentCompactions'];
   lastUsage?: GroupViewResult['lastUsage'];
   snapshot: SnapshotEventData | null;
   external?: boolean;
@@ -65,9 +67,11 @@ export function snapshotStateFromView(view: {
       note: view.note ?? '上下文由外部 harness 的原生 thread 管理。',
     };
   }
+  const summary = { ...(view.recentCompactions && { recentCompactions: view.recentCompactions }),
+    ...(view.compactionWarning && { compactionWarning: view.compactionWarning }) };
   return view.snapshot
-    ? { status: 'ok', snapshot: view.snapshot, error: null }
-    : { status: 'empty', snapshot: null, error: null, ...(view.lastUsage ? { lastUsage: view.lastUsage } : {}) };
+    ? { ...summary, status: 'ok', snapshot: view.snapshot, error: null }
+    : { ...summary, status: 'empty', snapshot: null, error: null, ...(view.lastUsage ? { lastUsage: view.lastUsage } : {}) };
 }
 
 /** 该成员是否使用外部 harness（Codex provider）的模板。 */

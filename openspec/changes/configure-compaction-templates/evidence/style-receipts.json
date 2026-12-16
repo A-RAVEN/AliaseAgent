@@ -1,0 +1,14 @@
+[
+  {
+    "view": "compactionTemplate",
+    "templateName": "代码审阅",
+    "templateVersion": "ffe42bb9d831afe178d909d49120a411fb20043510107b625135144c719471bf",
+    "label": "software"
+  },
+  {
+    "view": "compactionTemplate",
+    "templateName": "需求跟踪",
+    "templateVersion": "867f887fe66bfc6de6ac7c081e941df6084efaf79f545454dd0e8be36d9836a6",
+    "label": "detached"
+  }
+]

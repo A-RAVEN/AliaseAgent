@@ -304,6 +304,28 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             } else if m["removedAt"].is_null() {
                 out["lastUsage"] = chat::last_usage(&db, id, member)?;
             }
+            if out["external"] != true && m["removedAt"].is_null() {
+                let name=field(&m,"template");
+                let current=compaction::snapshot(&cfg,name,&cfg["agent_types"][name]);
+                if let Err(reason)=&current {
+                    out["compactionWarning"]=json!(reason);
+                }
+                let version=current.ok().flatten().map(|s|s.version).unwrap_or_else(||"builtin".into());
+                let mut recent=vec![];
+                for level in [1,2] {
+                    let raw:Option<String>=db.query_row("SELECT json_extract(summary_json,'$.generation') FROM summary_nodes
+                        WHERE session_id=? AND member_id=? AND level=? AND source_proof IS NOT NULL
+                        ORDER BY id DESC LIMIT 1",params![id,member,level],|r|r.get(0)).optional()?.flatten();
+                    if let Some(raw)=raw {
+                        let mut info:Value=serde_json::from_str(&raw)?;
+                        info["currentVersion"]=json!(version);
+                        recent.push(info);
+                    }
+                }
+                if !recent.is_empty() {
+                    out["recentCompactions"]=json!(recent);
+                }
+            }
             Ok(out)
         }
         "group.member.add" | "group.member.update" | "group.member.remove" => {

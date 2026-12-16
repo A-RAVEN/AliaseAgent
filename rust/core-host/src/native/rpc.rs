@@ -164,6 +164,8 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
             | "session.rename"
             | "session.setWorkspace"
             | "session.switchTemplate"
+            | "compactionStyle.save"
+            | "compactionStyle.delete"
             | "template.delete"
             | "template.derive"
             | "template.list"
@@ -296,6 +298,10 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             let fields = p.as_object().unwrap().len();
             match p["target"].as_str() {
                 Some("mobileAccess") if fields == 1 => {}
+                Some("compactionTemplate") if fields == 2 => {
+                    let name=p["id"].as_str().ok_or_else(|| RpcError::invalid("缺少模板名"))?;
+                    super::store::load_template(core,name)?;
+                }
                 Some(target @ ("group" | "session"))
                     if fields == 2
                         || (fields == 3 && target == "group" && p["memberId"].is_string()) =>

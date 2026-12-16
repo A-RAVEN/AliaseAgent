@@ -1,0 +1,37 @@
+{
+  "通用": {
+    "compactionInstructions": "保留用户目标、明确约束和最新更正，区分已确认事实与推测。",
+    "compactionL1Instructions": "按进展整理已做事项、结果和接下来需要回答的问题。",
+    "compactionL2Instructions": "优先保留持续有效的决定、承诺和仍未解决的分歧。"
+  },
+  "软件开发": {
+    "compactionInstructions": "保留模块边界、接口约定、关键路径和明确禁止修改的范围。",
+    "compactionL1Instructions": "记录复现条件、最后成功点、错误原文、已试修复与测试结果。",
+    "compactionL2Instructions": "按架构决定、取舍理由、已确认根因和剩余技术风险整理，区分验证过的结论与假设。"
+  },
+  "项目管理": {
+    "compactionInstructions": "明确区分建议、正式任务和已验收结果，保留负责人、截止时间与依赖。",
+    "compactionL1Instructions": "记录任务编号、最新状态、阻塞原因和下一步交付物。",
+    "compactionL2Instructions": "按里程碑整理承诺、变更依据、验收标准与未解除的风险。"
+  },
+  "学术研究": {
+    "compactionInstructions": "保留来源、引用、适用范围和不确定性，区分观测、假设与结论。",
+    "compactionL1Instructions": "记录问题、方法、对照条件、关键数据和反例。",
+    "compactionL2Instructions": "按主张归纳证据与反证，保留争议和仍需验证的问题。"
+  },
+  "创意写作": {
+    "compactionInstructions": "保留既定世界观、人物称谓、叙事视角和文风，区分已采纳设定与备选构思。",
+    "compactionL1Instructions": "记录当前场景、人物动机、时间地点、关键对白与新埋的伏笔。",
+    "compactionL2Instructions": "整理人物关系变化、故事时间线、未回收伏笔和不可违背的设定。"
+  },
+  "日常陪伴": {
+    "compactionInstructions": "只记录明确表达的偏好、边界和重要经历，避免猜测情感或动机。",
+    "compactionL1Instructions": "保留这次交流的缘由、当事人原话、情绪变化和约定。",
+    "compactionL2Instructions": "整理长期偏好、共同经历和需要跟进的承诺，标明已更正或失效的内容。"
+  },
+  "精简": {
+    "compactionInstructions": "用短句去除重复信息，在保留必要证据的前提下尽量简短。",
+    "compactionL1Instructions": "优先写清本次变化、结果和下一步。",
+    "compactionL2Instructions": "合并同类决定，突出最终约束、尚未完成的承诺和关键依据。"
+  }
+}

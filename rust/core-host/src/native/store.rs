@@ -5,6 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
+pub(super) mod compaction;
+mod compaction_styles;
 mod config;
 pub(super) mod cross;
 mod database;
@@ -96,6 +98,8 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         "config.get"
         | "profile.save"
         | "imageGeneration.setDefault"
+        | "compactionStyle.save"
+        | "compactionStyle.delete"
         | "template.list"
         | "template.save"
         | "template.patch"

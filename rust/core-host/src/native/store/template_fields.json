@@ -9,6 +9,11 @@
     "thinkingEffort": "推理强度，空串关闭",
     "maxContextTokens": "正整数或数字字符串，空串清除覆盖值",
     "inputModalities": "输入模态数组，[] 恢复默认输入模态",
+    "compactionStyle": "template.list 返回的记忆风格名，空串或 null 解除引用，可改用手填要求",
+    "compactionTemplate": "整理模板名，空串或 null 沿用当前模型",
+    "compactionInstructions": "两层通用整理要求，空串或 null 清除",
+    "compactionL1Instructions": "仅 L1 工作现场补充，空串或 null 清除",
+    "compactionL2Instructions": "仅 L2 决策整理补充，空串或 null 清除",
     "compactionThresholdPercent": "压缩阈值百分比，1 到 100 的整数",
     "compactionWaitThresholdPercent": "等待阈值百分比，1 到 100 的整数",
     "avatarPath": "已上传的头像绝对路径，空串清除"

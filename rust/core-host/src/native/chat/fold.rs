@@ -7,6 +7,19 @@ mod checkpoint;
 mod speakers;
 mod summaries;
 
+// Diagnose a rejected checkpoint without exposing its private text or tags.
+// An empty author map makes the normal parser stop at the first actual marker,
+// skipping quoted examples and code fences even for pre-diagnostic checkpoints.
+pub(super) fn first_marker_kind(text: &str) -> &'static str {
+    match speakers::Speakers::default().parts(text) {
+        Ok(_) => "none",
+        Err(tag) if tag == "missing_delimiter" => "unterminated",
+        Err(tag) if tag.trim().eq_ignore_ascii_case("A") => "self",
+        Err(tag) if tag.trim().starts_with('M') => "member",
+        Err(_) => "other",
+    }
+}
+
 struct Progress<'a> {
     turn: &'a Turn,
     background: bool,
@@ -275,6 +288,7 @@ struct Node {
     cost: i64,
     text: String,
     identity: Value,
+    generation: Value,
     covered: bool,
     structured: bool,
 }
@@ -409,6 +423,7 @@ fn load(
                 .unwrap_or_else(|| tokens(text)),
             text: identity["text"].as_str().unwrap_or(text).to_owned(),
             identity,
+            generation: doc["generation"].clone(),
             covered: false,
             structured,
         });
@@ -450,6 +465,7 @@ async fn publish(
     let permit = required(&event, "permit")?;
     let expected = proof(rows);
     {
+        summaries::verify_route(turn, cfg)?;
         let mut conn = db(&turn.core)?;
         let tx = conn.transaction()?;
         turn.validate(&tx)?;
@@ -470,13 +486,13 @@ async fn publish(
             params![sid,member,node.level,node.hi,node.lo],|r|r.get::<_,bool>(0))?{return Err(failed("已有同级摘要覆盖该区间"))}
         tx.execute("DELETE FROM summary_nodes WHERE session_id=?1 AND member_id IS ?2 AND level=?3 AND covered_min_seq=?4 AND covered_max_seq=?5 AND source_proof IS NULL",
             params![sid,member,node.level,node.lo,node.hi])?;
-        let mut doc = json!({"role":"user","token_cost_includes_local_note":true,"content":[{"type":"text","text":node.text}]});
+        let mut doc = json!({"generation":node.generation,"role":"user","token_cost_includes_local_note":true,"content":[{"type":"text","text":node.text}]});
         if node.structured {
             doc["perspective"] = node.identity["metadata"].clone()
         }
         tx.execute("INSERT INTO summary_nodes(session_id,member_id,level,start_seq,end_seq,node_type,summary_json,token_cost,summary_prompt_version,model,covered_min_seq,covered_max_seq,source_proof)
             VALUES(?1,?2,?3,?4,?5,'summary',?6,?7,?8,?9,?4,?5,?10)",
-            params![sid,member,node.level,node.lo,node.hi,doc.to_string(),node.cost,if node.structured{3}else{1},cfg.model,expected])?;
+            params![sid,member,node.level,node.lo,node.hi,doc.to_string(),node.cost,if node.structured{3}else{1},node.generation["model"].as_str().unwrap_or(&cfg.model),expected])?;
         node.id = tx.last_insert_rowid();
         for source in dependencies {
             tx.execute(
@@ -507,6 +523,14 @@ async fn publish(
     Ok(node)
 }
 
+fn summary_marker(level: i64) -> &'static str {
+    if level == 1 {
+        "## 更早上下文(压缩xN,非用户发言)"
+    } else {
+        "## 更早上下文(压缩xN,层级2,非用户发言)"
+    }
+}
+
 fn render(
     turn: &Turn,
     cfg: &Config,
@@ -519,18 +543,13 @@ fn render(
     let mut ids = HashSet::new();
     for span in spans {
         if let Some(node) = span.node.as_ref().filter(|_| span.selected(bands)) {
-            let marker = if node.level == 1 {
-                "## 更早上下文(压缩xN,非用户发言)"
-            } else {
-                "## 更早上下文(压缩xN,层级2,非用户发言)"
-            };
             output.markers.push(Marker {
                 index: output.messages.len(),
                 block: blocks.len(),
                 level: node.level,
                 node_id: node.id,
             });
-            blocks.push(json!({"type":"text","text":format!("{marker}\n\n{}",node.action())}));
+            blocks.push(summaries::summary_block(node.action(), node.level));
             continue;
         }
         for row in &rows[span.start..span.end] {
@@ -801,7 +820,7 @@ async fn project_inner(
         let batch = &rows[span.start..span.end];
         let result = async {
             let (node, deps) = summaries::l1(turn, cfg, batch, &available).await?;
-            if node.cost >= batch.iter().map(raw_cost).sum::<i64>() {
+            if node.generation["accepted"] != true {
                 return Ok(None);
             }
             publish(turn, cfg, batch, node, &deps).await.map(Some)
@@ -957,6 +976,7 @@ mod tests {
             hi: 2,
             level: 1,
             cost: 24,
+            generation: Value::Null,
             text: generated["text"].as_str().unwrap().to_owned(),
             identity,
             structured: true,
