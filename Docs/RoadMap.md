@@ -113,7 +113,7 @@
 
   **模板工具库（2026-12-06 已在开发版验收）。** 桌面模板页和管理 CLI 共用按职能分组的工具目录，新建 Codex 模板默认略去重叠的应用工具。网关与本地 Codex 已分别完成中文样稿读取。后续可推进 agent 自助注册 MCP，扩充可用工具来源。[验收记录与截图](../openspec/changes/archive/2026-12-06-add-template-tool-library/acceptance.md)
 
-- **角色卡、提示词库与按需组群（第一阶段于 2026-12-11 归档）。** 接续模板工具库，让用户、应用内 Agent 和外部管理 CLI 能按场景查找角色卡与提示词片段，为单聊或某位群成员组装并预览指令。开发协作与桌面跑团作为两条验收路径。模板编辑弹窗已有独立待办。[第一阶段归档提案](../openspec/changes/archive/2026-12-11-add-scenario-prompt-library/proposal.md)
+- **角色卡、提示词库与按需组群（第一阶段于 2026-12-11 归档）。** 接续模板工具库，让用户、应用内 Agent 和外部管理 CLI 能按场景查找角色卡与提示词片段，为单聊或某位群成员组装并预览指令。开发协作与桌面跑团作为两条验收路径。模板编辑与建群已[完成并归档](../openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/verification.md)。[第一阶段归档提案](../openspec/changes/archive/2026-12-11-add-scenario-prompt-library/proposal.md)
 
   **第一阶段，按场景复用，按接收者组装。** 角色卡记录长期职责、典型交付和所需能力，提示词片段记录可复用的工作方法或规则。各运行环境用自己的 SQLite 保存 Markdown 正文与版本，按名称、用途和标签查摘要，按需取全文。默认只查当前场景，跨场景复用须显式选择共享条目。具体项目或战役再限定本次会话的共用说明与成员专属资料。单聊和每位群成员保存实际采用的版本、顺序与正文。待真实检索出现明显漏项时，再评估向量索引。
 
@@ -121,11 +121,11 @@
 
   **验收看每位成员收到什么。** 开发群中，群主与用户讨论并修订工件，执行者收到分工和交付规则，群主身份由运行时任命。跑团群中，城主收到剧情底稿，玩家收到公开设定和自己的角色背景，NPC 收到自己的行动动机。两场战役可使用同一张城主卡，各自的剧情留在本场。第二阶段再验收按需补建执行者或验收员并一次建群。全局及项目提示词文件的自动加载另有待办。[相关待办](../TODO.md)
 
-- **浏览器工具 headless 化 + 按需小窗（2026-11-28 explore 定方向，用户拍板按推荐方案记录）**：浏览器工具从 headed 外置窗口改为**默认全隐的 headless**，可见性降级为可选功能——用户原话「暂时不用我上手操作，甚至不用我看见，可以做成一个我点击后才会打开的小窗」，直接覆盖当年 headed 的理由（worker 注释「so the user can see it」）。形态：点浏览器工具卡上的按钮开**应用内浮动面板**（不是 OS 小窗——那会把放置/DPI 问题类重新请回来），经新增 `browser.screenshot` RPC 轮询截图（请求-响应现有形状，零新推送通道），关掉即停拉、浏览器继续后台跑；不做接管/输入转发。**为什么是现在**：前端 web 化第一次提供了应用内宿主表面，browser-tool spec 的 Purpose 当年明确把 in-app page display 划为 out of scope，如今前提变了可以拿进来；且 headed 路线的 live 真实桌面验证从未通过（白屏卡死 + probe 超时 + 孤儿进程风险，见 `TODO.md` 缺陷条），headless 预期消解白屏问题类，但**须重跑 live 验证才能关那条缺陷**。**是减法不是加法**：worker 的放置/重钉/DPI/遮挡机制族（台账 1–9、16–19 条的问题类）被 headless 整体溶解；模型侧契约不变（仍拿文本 snapshot）。**范围**：headless 判别 spike（拿用户实际站点验，唯一外部风险）与孤儿进程可靠清理仍在范围内；probe 超时另案（C++ subprocess 包装，与 headed/headless 无关）；screencast 实时帧、会话级常驻指示器、OS 小窗留作可选升级。截图尺寸/质量/刷新间隔做配置键，不写魔数。**spec delta**：browser-tool 的 headed/user-visible → headless、关窗 watchdog → 进程 watchdog、用户接管信号 REMOVE（不上手）、stay-hidden 变结构性保证。**已立项（2026-11-29）**：change `browser-headless-panel` 完整工件已出（proposal/design/specs delta×4/tasks，`validate --strict` 通过，主规范 68/0）；**live 验证改走无头核心**（`agent.send` + browser-record 通道，取代已坏的 旧桌面窗口版 live），为下条「退役 旧桌面窗口」立范式。独立候选，不阻塞主线；实现待用户发话 apply。待办见 `TODO.md` 对应条目。
+- **浏览器工具 headless 化** 已于 2026-11-30 [归档](../openspec/changes/archive/2026-11-30-browser-headless-panel/proposal.md)。
 
 - **旧桌面窗口退役**　界面已统一到 Web，Windows 由 WebView2 壳承载，Android 使用移动端布局。
 
-- **旧聊天工具卡归属修复（活跃 change `fix-history-tool-card-attribution`，2026-11-29 立项）**：长会话上翻加载旧页时工具卡归属随分页漂移、聚合轮看起来「被重置只剩一两条」（用户实测）。根因已用真实库数据复现：最终消息整轮聚合 toolCalls × 全局工具 id 去重 × 一轮可超过页大小，分页把聚合消息与源中间消息切开（详见 `Docs/known-bugs.md`）。修法 = **轮次对齐的分页加载**（前端，轮次不被切页），现有全局去重对完整轮次即正确；不改后端分页/聚合写库/模型 replay，也不重写去重算法。spec delta：`web-chat-screen` 两条要求（分页加载 + 渲染一致）。独立缺陷修复，不阻塞主线；待办见 `TODO.md` 对应条目。
+- **旧聊天工具卡归属修复** 已于 2026-11-30 [归档](../openspec/changes/archive/2026-11-30-fix-history-tool-card-attribution/proposal.md)。
 
 - **命令行 grace 转后台 + job + 完成通知（2026-11-29 explore 定方向，用户拍板，一个 change 完成）**：解「agent 死等命令行不回话」。现状 `run_command` 纯同步、超 10 分钟杀树（长命令跑不完）。改为 **grace 到点转后台不杀**（DSH pwsh 已验证「on expiry moves to background instead of being killed」）：快命令同步秒回、长命令 detach 成 job 继续跑、grace 内流式吐输出可见进度。**用户拍板两条**：grace 归全局总控（`command.grace_ms`，agent 不传 `timeout_ms`）；job 完成通知触发 agent 主动回报。job 登记处 per-context（job object 避孤儿）、`job_output`/`job_kill`/`job_list` 工具、完成通知署名区别于正文 + 触发轮防循环。grace UI 放独立通用设置面（**不动用户明令锁死的「恰好两项」菜单**）。**已立项**：change `add-background-command-jobs` 完整工件已出（proposal/design/specs delta×5/tasks，validate 通过）；spec：command-tool 改 + background-jobs 新 + tool-output-spill/agent-runtime/web-management-ui 改。独立候选，不阻塞主线；实现待用户发话 apply。待办见 `TODO.md` 对应条目。
 

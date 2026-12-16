@@ -206,35 +206,21 @@
 - 信任定性与 `run_command` 同级（零审批全权限）；即时生效 = 下一次装配带新工具（当前在途请求不变）。
 - spec delta 全落 `mcp-client`（ADDED×4）；测试：test/unit + test/integration（fake_mcp_server 夹具）+ integration_test live + 文档守卫。方向见 `Docs/RoadMap.md` 三节；实现待发话 apply。
 
-### [ ] 持久群主（路由走群主自己的成员实例）—— 已立项待做：change `persistent-group-owner`（2026-12-02 用户拍板，优先级高于 add-external-harness-agent）
+### [x] 持久群主（2026-12-04 已归档）
 
-- 方向：重做 group-smart-routing 的核心决策——路由从「借群主模板配置的无状态裸调用（成员名单+最近5条公开行，无记忆）」改为**群主自己的成员实例跑私有路由轮**，结构化输出走 `group_route` 工具（镜像 `group_react` 机制），无状态路由器（`group_router` 裸调用路径）退役。
-- 关键决策（2026-12-02 用户确认的设计骨架）：路由轮私有（不进公开时间线）、`routingDecisions` 归因保留；路由轮只暴露 `group_route` 一个工具；不占 `maxRounds` 但占群主自己的上下文；mention 强制首轮优先于路由收窄；群主失败沿用可见兜底全员；群主未指定 = 全员反应现状。
-- 连锁收益：本 change 落地后「外部成员不能当群主」的前提消失（外部群主用自己的 harness thread 跑路由轮，`group_route` 经 external change 的 MCP 桥暴露）。
-- 风险：群主上下文增长变快（每条触发消息多一轮），压缩机制兜底，文档如实写。
-- **已立项**：change `persistent-group-owner` 工件生成中；实现待用户发话 apply。
+[设计与范围](openspec/changes/archive/2026-12-04-persistent-group-owner/proposal.md) · [执行记录](openspec/changes/archive/2026-12-04-persistent-group-owner/tasks.md)。
 
-### [ ] 外部 harness agent 种类（首接 Codex，后续 Gemini；Claude 暂不考虑）—— 已立项待做：change `add-external-harness-agent`（2026-11-30 explore 定方向；2026-12-02 用户两次修订：决策① native-thread + provider 抽象；**排在 persistent-group-owner 之后**）
+### [x] 外部成员接入（2026-12-05 已归档）
 
-- 方向：走各家官方路径把外部 harness 包成 AliasAgent 的 agent 种类，可单聊可进群聊。**首接 Codex**（App Server / `codex exec --json` / config.toml `[mcp_servers]`）；**后续考虑 Gemini CLI**（`gemini -p --output-format json` / ACP / `mcpServers`，个人 Google 免费额度对群聊最友好）；**Claude Code 暂不考虑**（2026-11-30 用户明确）。设计按通用种类做：一个执行路径（支持 full-view / native-thread 两种上下文模式）+ 每家薄适配器声明用哪种，不做 Codex 专用。先例：magpie 驱动 claude 二进制 + MCP 桥；DSH subagent external 模式。
-- 关键决策（① 于 2026-12-02 用户修订，②③ 各家通用）：① **Codex 走 native-thread 增量特例**——用它的持久 thread（2026-12-02 核官方文档：`codex exec` 默认把 rollout 落盘 `~/.codex/sessions`、`--json` 首事件 `thread.started` 带 thread_id、`codex exec resume <SESSION_ID>` 续跑复用工作目录/沙箱、SDK `resumeThread` 可从磁盘重建），AliasAgent 每轮只发增量（单聊=新消息；群=成员 lastReactedSeq 以来的新公共行+@我），逐成员投影照常过滤（隐私不失守），压缩主权让渡给 Codex 自己的 auto-compact；② `group_react` 走内置 MCP server 桥（结构化 PASS 保留，台账 #29）③ 工具用外部自带、工作目录对齐、事件翻译成 private-to-author 行、取消 = 杀进程。
-- 人格注入（2026-12-02 核官方 config-reference）：`developer_instructions` 配置键（"Additional developer instructions injected into the session"），每次调用经 `-c` / SDK `config:{}` 现传——指令信封非会话历史，推断 compact 压不掉（resume 时是否需每轮重传待实测）；`model_instructions_file` 可整体替换内置指令；AGENTS.md 为工作区级持久指令。
-- 集成路径倾向 App Server（2026-12-02 核官方 app-server 文档）：长驻 JSON-RPC、thread 一等对象——`thread/resume` / `thread/fork` / `thread/revert`（可收回已发出的轮）/ `thread/inject_items`（不开轮直接向模型可见历史注入条目）/ 分页历史；exec+resume 优势只剩无长驻进程、崩了好恢复。
-- 代价与让渡：每轮仍是一次外部进程/调用启动（延迟高于原生成员），增量投喂 + 前缀稳定吃 prompt caching 后 token 成本接近原生、不再是「每轮全量视图」；压缩主权让渡（我们的层级摘要/占用环不适用，`turn.completed` 带 usage 可显示每轮用量）；可观察性改道 rollout JSONL（落盘可读、Codex 格式）；缓解=外部成员默认 mention-only。
-- 待解设计问题：thread_id 持久化（单聊 sessions / 群成员各一份 `external_thread_id`）；thread 丢失恢复（开新 thread + bootstrap 消息带近期上下文/摘要）；杀进程留半个 turn 在 rollout 里的 resume 行为待实测；同成员 resume 不可并发（现有执行器串行天然满足）。
-- 配置形态（2026-12-02 用户拍板，推翻 11-30 的「新 agent 种类（非 provider）」）：**Codex 抽象成一种特殊 provider**——provider 条目加判别 kind，用户用它创建 agent 模板；模型选项走 `model/list` RPC（回退 `~/.codex/models_cache.json`），推理强度档位按所选模型的 `supportedReasoningEfforts`（两者均已从本机 schema 核实）；多个 Codex 条目结构不拒绝、v1 按单个 provider 走（无设计用途，2026-12-02 用户确认）。集成路径已定 App Server（每成员一进程）；本机 MSIX 版 CLI 实测可用（`OpenAI.Codex_2p2nqsd0c76g0` 包内 `codex.exe`，0.171.0-alpha.13.2），命令走自动发现链（PATH→MSIX→npm→shim）。
-- 开放问题（余项）：Gemini 走哪种上下文模式、事件翻译保真、速率限制、auth/CODEX_HOME 复用等 live 待实测项（完整清单见 change design）。协同：`add-background-command-jobs`（进程管理）、`add-agent-mcp-registration`（MCP 桥）。方向见 `Docs/RoadMap.md` 三节；**已立项**：change `add-external-harness-agent` 完整工件已出（validate --strict 通过），实现待用户发话 apply。
+[设计与范围](openspec/changes/archive/2026-12-05-add-external-harness-agent/proposal.md) · [执行记录](openspec/changes/archive/2026-12-05-add-external-harness-agent/tasks.md)。Gemini 尚未在本机验证。Codex 会话独立存储另行处理。
 
 ### [x] 模板工具库与按职能选配 —— 2026-12-06 开发版验收通过
 
 桌面模板页与管理 CLI 共用职能分组，新建网关与 Codex 模板按执行方式推荐应用工具。[提案与验收范围](openspec/changes/archive/2026-12-06-add-template-tool-library/proposal.md)
 
-### [ ] 在应用内弹窗中新建和编辑 Agent 模板
+### [x] 模板编辑和建群交互（2026-12-17 已归档）
 
-当前表单在列表页内展开，滚到工具库时容易看不清正在编辑哪个角色。「添加模板」和「编辑」共用一个大弹窗，沿用现有字段和工具分组。
-
-- 表单独立滚动。滚到工具库底部时，顶部仍显示「新建模板」或「编辑模板 · 角色名」，底部仍可点「取消」「保存」。
-- 有未保存修改时，按 Esc 或点关闭先确认是否放弃。编辑结束后恢复列表滚动位置和焦点；新建保存成功后定位到新模板。
+[设计与范围](openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/proposal.md) · [执行记录](openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/tasks.md)。
 
 ### [x] Agent 友好 CLI（外部 agent 当管家）—— 2026-12-06 完成模板、单聊和群聊验收
 
@@ -250,11 +236,9 @@
 - 待敲定（倾向）：失败隔离 vs 中止整链、强制成员保序与否、共享工作区写锁（读并行写排队）、并发上限默认、每组 parallel 开关（沿用 reactionsEnabled 迁移）。
 - 前置均已归档；正是 GUI web 化节留待后续的「并行反应 / 自动编排」。方向与理由见 `Docs/RoadMap.md` 三节；确定要做时单独立项（含 user-guide 与单元 / 集成 / live 测试）。
 
-### [ ] 旧聊天工具卡归属修复 —— 已立项待做：change `fix-history-tool-card-attribution`（2026-11-29）
+### [x] 旧聊天工具卡归属修复（2026-11-30 已归档）
 
-- 缺陷（用户实测，根因与复现见 `Docs/known-bugs.md`「web 聊天屏：长会话上翻加载时工具卡归属随分页漂移」）：长会话上翻时聚合轮工具卡「6→0」跳动、看起来被重置只剩一两条；工具总数守恒非真丢。
-- 修法（change design D1）：轮次对齐的分页加载（前端 `web/src/App.tsx` / `web/src/chat/paging.ts`，轮次不切页）；现有全局去重对完整轮次即正确，不改后端与去重算法。spec delta：`web-chat-screen` 分页加载 + 渲染一致两条。
-- 测试：vitest（轮次对齐 + 归属稳定 + 单消息轮）、`test/integration/web_core_rpc_test`（长轮次跨页数据完整）、puppeteer 长会话上翻真实渲染。方向与理由见 `Docs/RoadMap.md` 三节；实现待用户发话 apply。
+[设计与范围](openspec/changes/archive/2026-11-30-fix-history-tool-card-attribution/proposal.md) · [执行记录](openspec/changes/archive/2026-11-30-fix-history-tool-card-attribution/tasks.md)。
 
 ### [ ] 命令行 grace 转后台 + job + 完成通知 —— 已立项待做：change `add-background-command-jobs`（2026-11-29）
 
@@ -411,13 +395,9 @@
 
 ---
 
-### [ ] 浏览器工具 headless 化 + 按需小窗 —— 已立项待做：change `browser-headless-panel`（2026-11-29）
+### [x] 无头浏览器与按需小窗（2026-11-30 已归档）
 
-- 方向（用户原话：「暂时不用我上手操作，甚至不用我看见，可以做成一个我点击后才会打开的小窗」）：默认全隐 headless，无 OS 窗口；可见性是可选功能——点浏览器工具卡上的按钮开**应用内浮动面板**，经新增 `browser.screenshot` RPC 轮询截图（请求-响应，零新推送通道），关掉停拉、浏览器继续后台跑。不做接管/输入转发；screencast 实时帧、会话级常驻指示器、OS 小窗均留作后续可选升级。
-- 减法改造：worker `headless=False` 翻转 + 删放置/重钉/DPI/遮挡机制族（台账 1–9、16–19 条的问题类被溶解）；模型侧契约不变（仍文本 snapshot）。截图尺寸/质量/刷新间隔做配置键，不写魔数。
-- 仍在范围：headless 判别 spike（拿用户实际站点验）；孤儿进程可靠清理（上方缺陷条 `in_job=false` 那半）；headless 化后重跑 live 验证以关闭上方「白屏卡死」条。probe 超时另案（与 headed/headless 无关）。
-- spec delta：browser-tool 的 headed/user-visible → headless、关窗 watchdog → 进程 watchdog、用户接管信号 REMOVE、stay-hidden 变结构性保证、Purpose 的 out-of-scope in-app page display 拿进来。方向与理由见 `Docs/RoadMap.md` 三节。
-- **立项（2026-11-29）**：change `browser-headless-panel` 完整工件已出（proposal/design/specs delta×4/tasks，`validate --strict` 通过，主规范 68/0），10 组任务按执行序：headless spike → worker 翻转/删放置族 → C++ 删减/截图 export → worker 截图命令 → 旧核心 桥/配置/RPC → web 浮窗 → 孤儿清理 → live 重验 → 文档 → 全量验证。**live 验证改走无头核心**（`agent.send` + browser-record 通道，取代已坏的 旧桌面窗口版 `browser_live_test`），为下方「退役 旧桌面窗口」立范式。实现待用户发话 apply。
+[设计与范围](openspec/changes/archive/2026-11-30-browser-headless-panel/proposal.md) · [执行记录](openspec/changes/archive/2026-11-30-browser-headless-panel/tasks.md)。
 
 ### [ ] 退役 旧桌面窗口（live 测试迁无头核心 + 删 旧桌面 UI 层）—— 候选，独立（2026-11-29 用户拍板「之后应该要退役旧界面框架窗口」）
 
