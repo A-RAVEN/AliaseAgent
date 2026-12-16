@@ -1,0 +1,33 @@
+{"at":1797444617561,"detail":null,"epoch":1,"event":"listen","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444617571,"detail":null,"epoch":1,"event":"spawn","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":39764,"profile":"dev"}
+{"at":1797444619701,"detail":{"at":1797444619701,"result":"verified","source":"startup"},"epoch":1,"event":"check","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":39764,"profile":"dev"}
+{"at":1797444619702,"detail":{"changed":false,"recoveryMs":null},"epoch":1,"event":"ready","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":39764,"profile":"dev"}
+{"at":1797444664740,"detail":{"kind":"output"},"epoch":1,"event":"fault","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":39764,"profile":"dev"}
+{"at":1797444664745,"detail":{"by":"supervisor","exitCode":1,"unavailable":false},"epoch":1,"event":"exit","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":39764,"profile":"dev"}
+{"at":1797444664746,"detail":{"delayMs":2000,"reason":"cpolar 暂时连不上服务，正在重试"},"epoch":1,"event":"retry","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444666761,"detail":null,"epoch":2,"event":"listen","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444666773,"detail":null,"epoch":2,"event":"spawn","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46540,"profile":"dev"}
+{"at":1797444668699,"detail":{"at":1797444668699,"result":"verified","source":"startup"},"epoch":2,"event":"check","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46540,"profile":"dev"}
+{"at":1797444668700,"detail":{"changed":true,"recoveryMs":3960},"epoch":2,"event":"ready","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46540,"profile":"dev"}
+{"at":1797444713720,"detail":{"kind":"output"},"epoch":2,"event":"fault","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46540,"profile":"dev"}
+{"at":1797444713727,"detail":{"by":"supervisor","exitCode":1,"unavailable":false},"epoch":2,"event":"exit","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46540,"profile":"dev"}
+{"at":1797444713728,"detail":{"delayMs":2000,"reason":"cpolar 暂时连不上服务，正在重试"},"epoch":2,"event":"retry","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444715730,"detail":null,"epoch":3,"event":"listen","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444715740,"detail":null,"epoch":3,"event":"spawn","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46748,"profile":"dev"}
+{"at":1797444717577,"detail":{"at":1797444717577,"result":"verified","source":"startup"},"epoch":3,"event":"check","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46748,"profile":"dev"}
+{"at":1797444717578,"detail":{"changed":true,"recoveryMs":3858},"epoch":3,"event":"ready","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46748,"profile":"dev"}
+{"at":1797444762586,"detail":{"kind":"output"},"epoch":3,"event":"fault","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46748,"profile":"dev"}
+{"at":1797444762594,"detail":{"by":"supervisor","exitCode":1,"unavailable":false},"epoch":3,"event":"exit","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":46748,"profile":"dev"}
+{"at":1797444762595,"detail":{"delayMs":2000,"reason":"cpolar 暂时连不上服务，正在重试"},"epoch":3,"event":"retry","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444764608,"detail":null,"epoch":4,"event":"listen","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444764618,"detail":null,"epoch":4,"event":"spawn","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":40820,"profile":"dev"}
+{"at":1797444766591,"detail":{"at":1797444766591,"result":"verified","source":"startup"},"epoch":4,"event":"check","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":40820,"profile":"dev"}
+{"at":1797444766592,"detail":{"changed":true,"recoveryMs":4006},"epoch":4,"event":"ready","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":40820,"profile":"dev"}
+{"at":1797444811598,"detail":{"kind":"output"},"epoch":4,"event":"fault","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":40820,"profile":"dev"}
+{"at":1797444811606,"detail":{"by":"supervisor","exitCode":1,"unavailable":false},"epoch":4,"event":"exit","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":40820,"profile":"dev"}
+{"at":1797444811607,"detail":{"delayMs":2000,"reason":"cpolar 暂时连不上服务，正在重试"},"epoch":4,"event":"retry","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444813611,"detail":null,"epoch":5,"event":"listen","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":null,"profile":"dev"}
+{"at":1797444813622,"detail":null,"epoch":5,"event":"spawn","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":31968,"profile":"dev"}
+{"at":1797444816102,"detail":{"at":1797444816102,"result":"verified","source":"startup"},"epoch":5,"event":"check","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":31968,"profile":"dev"}
+{"at":1797444816103,"detail":{"changed":true,"recoveryMs":4505},"epoch":5,"event":"ready","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":31968,"profile":"dev"}
+{"at":1797444820596,"detail":{"by":"localControl"},"epoch":5,"event":"stopRequested","fixed":false,"launchId":"064CAB2E4CD5CF6E42848F38F81DA573193443A3F7D50D91","pid":31968,"profile":"dev"}

@@ -283,6 +283,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             let mut ping = json!({"ok":true,"service":"alias-agent-headless-core","protocolVersion":1,
                 "atomicGroupCreate":true,"sessionListEvents":true,"profile":core.profile});
             if let Some(device) = device {
+                core.mobile.mobile_ping();
                 ping["dataRoot"] = json!(format!("mobile/{device}"));
             } else {
                 ping["dataRoot"] = json!(core.root);

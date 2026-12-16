@@ -4,6 +4,7 @@ use super::*;
 use resources::Response;
 use tokio::sync::oneshot;
 mod auth;
+mod diagnostics;
 mod tunnel;
 use auth::{Credentials, digest, save, secret};
 
@@ -15,6 +16,7 @@ pub(super) struct State {
 }
 #[derive(Default)]
 struct Gateway {
+    trace: diagnostics::Trace,
     auth: Credentials,
     epoch: u64,
     options: Value,
@@ -31,10 +33,15 @@ impl Gateway {
         if let Some(o) = options.as_object_mut() {
             o.remove("verifiedDigest");
         }
-        json!({"enabled":self.enabled,"state":self.status,"origin":self.auth.origin,"options":options,"devices":self.auth.list()})
+        json!({"phase":if self.enabled { self.trace.phase } else {"disabled"},"addressChanged":self.trace.changed,"enabled":self.enabled,"state":self.status,"origin":self.auth.origin,"options":options,"devices":self.auth.list()})
     }
 }
 impl State {
+    pub(super) fn mobile_ping(&self) {
+        let mut g = self.inner.lock().unwrap();
+        g.trace.pings += 1;
+        g.trace.ping_at = Some(now_ms());
+    }
     pub(super) fn consume(&self, id: u64, token: &str) -> Option<String> {
         self.inner.lock().unwrap().auth.consume(id, token)
     }
@@ -174,6 +181,9 @@ pub(super) fn restore(core: &Core) {
 async fn release(core: &Core) {
     let (task, epoch) = {
         let mut g = core.mobile.inner.lock().unwrap();
+        if g.enabled {
+            g.emit_event(core, "stopRequested", json!({"by":"localControl"}));
+        }
         g.auth.bind(None);
         g.enabled = false;
         g.listener.take();
@@ -251,7 +261,15 @@ async fn control(
         return Ok(Response::text(401, ""));
     }
     let value = match path {
-        "/mobile-control/status" => core.mobile.inner.lock().unwrap().status(),
+        "/mobile-control/status" => {
+            let g = core.mobile.inner.lock().unwrap();
+            let mut v = g.status();
+            if auth.is_none() {
+                v["diagnostics"] = g.diagnostics(core);
+            }
+            v
+        }
+        "/mobile-control/probe" if auth.is_none() => tunnel::probe(core).await?,
         "/mobile-control/pair" => core.mobile.inner.lock().unwrap().auth.open()?,
         "/mobile-control/revoke" => {
             let id = p["id"]
@@ -389,6 +407,9 @@ async fn handle_inner(
         if method == "POST" && matches!(path, "/pair/renew" | "/pair/exchange") {
             if origin != expected {
                 return forbidden();
+            }
+            if path == "/pair/renew" {
+                g.trace.renewal = Some(now_ms());
             }
             if path == "/pair/renew" && valid {
                 return Ok(Response::text(204, ""));

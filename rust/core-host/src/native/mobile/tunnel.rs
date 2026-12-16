@@ -305,6 +305,26 @@ async fn verify(origin: &str, code: &str) -> Option<bool> {
     }
     Some(body == code.as_bytes())
 }
+pub(super) async fn probe(core: &Core) -> RpcResult {
+    let (epoch, origin, code) = {
+        let g = core.mobile.inner.lock().unwrap();
+        (
+            g.epoch,
+            g.auth
+                .origin
+                .clone()
+                .ok_or_else(|| RpcError::invalid("入口未就绪"))?,
+            g.challenge.clone(),
+        )
+    };
+    let outcome = verify(&origin, &code).await;
+    let mut g = core.mobile.inner.lock().unwrap();
+    if !g.enabled || g.epoch != epoch || g.auth.origin.as_ref() != Some(&origin) {
+        return Err(RpcError::invalid("入口已变更"));
+    }
+    g.checked(core, "manual", outcome);
+    Ok(g.trace.last_check.clone())
+}
 async fn pump(reader: impl AsyncRead + Unpin, tx: mpsc::Sender<String>) {
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -360,6 +380,11 @@ async fn connect(
     let mut child = cmd
         .spawn()
         .map_err(|_| "无法启动 cpolar，请检查客户端和账号配置")?;
+    {
+        let mut g = core.mobile.inner.lock().unwrap();
+        g.trace.pid = child.id();
+        g.emit_event(core, "spawn", Value::Null);
+    }
     let (tx, mut lines) = mpsc::channel(16);
     tokio::spawn(pump(child.stdout.take().unwrap(), tx.clone()));
     tokio::spawn(pump(child.stderr.take().unwrap(), tx));
@@ -373,20 +398,33 @@ async fn connect(
                 _=child.wait()=>return Err("cpolar 已退出，请检查客户端授权和隧道配额"),
                 line=lines.recv()=>{
                     let line=line.ok_or("cpolar 输出已关闭")?;
-                    let Some(origin)=address(&line,&options)?else{continue;};
+                    let parsed=address(&line,&options);
+                    if parsed.is_err(){
+                        let mut g=core.mobile.inner.lock().unwrap();
+                        g.trace.warnings+=1;
+                        g.fault(core,"output");
+                    }
+                    let Some(origin)=parsed?else{continue;};
                     core.mobile.inner.lock().unwrap().status="正在验证公网入口".into();
-                    if verify(&origin,&code).await!=Some(true){return Err("公网入口验证失败");}
+                    let verified=verify(&origin,&code).await;
+                    core.mobile.inner.lock().unwrap().checked(core,if ready{"recheck"}else{"startup"},verified);
+                    if verified!=Some(true){return Err("公网入口验证失败");}
                     let mut g=core.mobile.inner.lock().unwrap();
                     if epoch!=g.epoch||!g.enabled{return Err("已关闭");}
-                    if g.auth.origin.as_deref()!=Some(&origin){g.auth.bind(Some(origin));}
-                    g.status="公网入口已就绪".into();
+                    g.ready(core,origin);
                     ready=true;
                 }
             }
         }
     }
     .await;
-    let _ = child.kill().await;
+    let natural = matches!(child.try_wait(), Ok(Some(_)));
+    if !natural {
+        let _ = child.start_kill();
+    }
+    let code = child.wait().await.ok().and_then(|s| s.code());
+    let mut g = core.mobile.inner.lock().unwrap();
+    g.emit_event(core,"exit",json!({"by":if natural{"process"}else{"supervisor"},"exitCode":code,"unavailable":code.is_none()}));
     result
 }
 pub(super) async fn run(core: Core) {
@@ -400,6 +438,9 @@ pub(super) async fn run(core: Core) {
             let (tx, rx) = oneshot::channel();
             g.listener = Some(tx);
             g.epoch += 1;
+            g.trace.phase = "starting";
+            g.trace.pid = None;
+            g.emit_event(&core, "listen", Value::Null);
             g.challenge = secret();
             g.lost = Arc::new(Notify::new());
             (g.epoch, rx, g.lost.clone())
@@ -416,6 +457,15 @@ pub(super) async fn run(core: Core) {
             if g.auth.origin.is_some() {
                 attempts = 0;
             }
+            g.fault(&core, reason);
+            g.trace.pid = None;
+            g.trace.phase = "retrying";
+            g.trace.restarts += 1;
+            g.emit_event(
+                &core,
+                "retry",
+                json!({"reason":reason,"delayMs":1000u64<<((attempts+1).min(6))}),
+            );
             g.auth.bind(None);
             g.status = reason.into();
         }

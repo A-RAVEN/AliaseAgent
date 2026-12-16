@@ -1,7 +1,7 @@
 AliasAgent CLI @version@
 aliasagent [--profile daily|dev|test] [--port N] [--config PATH] methods [NAME]
 aliasagent [--profile daily|dev|test] [--port N] [--config PATH] call NAME [--empty]
-aliasagent [环境选项] mobile status|enable|apply|disable|pair|revoke [--empty]
+aliasagent [环境选项] mobile status|probe|enable|apply|disable|pair|revoke [--empty]
 aliasagent [环境选项] task status --group G --send-id K
 aliasagent [环境选项] task wait --group G --send-id K [--timeout 秒]
 

@@ -313,7 +313,7 @@ async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
     let valid = if is_mobile {
         matches!(
             name.as_str(),
-            "status" | "enable" | "apply" | "disable" | "pair" | "revoke"
+            "status" | "probe" | "enable" | "apply" | "disable" | "pair" | "revoke"
         )
     } else {
         entry.is_some()
@@ -337,7 +337,7 @@ async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
     }
     let params = if let Some(query) = &task {
         query.params.clone()
-    } else if empty || is_mobile && matches!(name.as_str(), "status" | "disable" | "pair") {
+    } else if empty || is_mobile && matches!(name.as_str(), "status" | "probe" | "disable" | "pair") {
         json!({})
     } else {
         let mut bytes = Vec::new();

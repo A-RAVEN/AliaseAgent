@@ -75,8 +75,8 @@ pub(super) async fn run(
         if g.epoch != epoch || !g.enabled {
             return Err("fixture superseded");
         }
-        g.auth.bind(Some(ORIGIN.to_owned()));
-        g.status = "公网入口已就绪".into();
+        g.checked(core, "startup", Some(true));
+        g.ready(core, ORIGIN.to_owned());
     }
     eprintln!("[fixture] trusted TLS and challenge verified, epoch={epoch}");
     lost.notified().await;

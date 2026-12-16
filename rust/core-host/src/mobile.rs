@@ -218,6 +218,7 @@ pub async fn desktop(State(state): State<DesktopMobile>, request: Request) -> Re
     if !matches!(
         request.uri().path(),
         "/mobile-control/status"
+            | "/mobile-control/probe"
             | "/mobile-control/enable"
             | "/mobile-control/disable"
             | "/mobile-control/pair"
