@@ -269,6 +269,8 @@ public class RestartFailureHandlingTests
         Assert.Contains("重启核心失败", balloon.Value.Title, StringComparison.Ordinal);
         Assert.Contains(logPath, balloon.Value.Text, StringComparison.Ordinal);
         Assert.Contains("壳保持运行", logText, StringComparison.Ordinal);
+        Assert.Contains("\"phase\":\"runtime\"", logText);
+        Assert.Contains(DesktopAlert.Instruction, logText);
         Assert.Contains("状态迁移：StartingCore --RestartFailed--> CoreCrashed", logText,
             StringComparison.Ordinal);
         Assert.Contains("托盘菜单已刷新：CoreCrashed", logText, StringComparison.Ordinal);
@@ -283,6 +285,7 @@ public class RestartFailureHandlingTests
     [Fact]
     public void FirstLaunchFailureStillRecyclesAndExitsNonZero()
     {
+        var beforeDialog = "";
         var repoRoot = CreateRepoRootWithoutWebDist();
         var logPath = Path.Combine(
             Path.GetTempPath(), $"aliasagent-shell-6.1e-first-{Guid.NewGuid():N}.log");
@@ -312,6 +315,11 @@ public class RestartFailureHandlingTests
                     startupOverride: null,
                     startupFailureDialog: (title, text) =>
                     {
+                        // The caller has already been notified even if the modal
+                        // display blocks here until the person dismisses it.
+                        using var stream = File.Open(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        using var reader = new StreamReader(stream);
+                        beforeDialog = reader.ReadToEnd();
                         lock (dialogs) dialogs.Add($"{title}：{text}");
                     });
 
@@ -372,10 +380,24 @@ public class RestartFailureHandlingTests
         Assert.True(runReturned, "首次启动失败没有结束 Application.Run（ExitThread 没被调用）");
         Assert.Equal(1, exitCode);
         Assert.True(singleInstanceReleased, "首次启动失败必须释放单实例锁（否则下次启动报已有实例）");
+        Assert.Contains("\"event\":\"desktop.alert\"", beforeDialog);
+        Assert.Contains("\"pause\":true", beforeDialog);
+        Assert.Contains(DesktopAlert.Instruction, beforeDialog);
         Assert.Single(dialogLines);
         Assert.Contains("AliasAgent 启动失败：环境不满足", dialogLines[0], StringComparison.Ordinal);
         Assert.Contains("启动失败（启动失败：环境不满足）", logText, StringComparison.Ordinal);
         Assert.DoesNotContain("重启核心失败", logText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AlertTellsCallerToResumeAfterVerifiedFix()
+    {
+        using var stream = new StringWriter();
+        DesktopAlert.Report("startup", "error", "测试", "故障", "test", destination: stream);
+        using var message = System.Text.Json.JsonDocument.Parse(stream.ToString());
+        var instruction = message.RootElement.GetProperty("instruction").GetString();
+        Assert.Contains("优先完成该问题的修复，暂停手头工作", instruction);
+        Assert.Contains("修复并验证通过后，立即从中断点继续原任务，无需用户再次确认", instruction);
     }
 
     // ---------------------------------------------------------------------

@@ -1,0 +1,7 @@
+2026-12-17 01:10:05.961 [core:err] [rust-worker] output drained
+2026-12-17 01:10:05.972 [shell] 核心进程已退出（pid=10244，exit=0）
+2026-12-17 01:10:05.981 [shell] Job 进程树已退出（检查耗时 0ms）
+2026-12-17 01:10:05.982 [shell] 状态迁移：HiddenToTray --CoreUnexpectedExit--> CoreCrashed
+2026-12-17 01:10:05.982 [shell] 托盘菜单已刷新：CoreCrashed ⇒ [打开窗口 / 重启核心 / 退出]
+2026-12-17 01:10:05.987 [shell] 核心非预期退出（exit=0）：进入崩溃态（不自动重启）
+2026-12-17 01:10:05.989 [shell] 窗口已切到错误页：核心已退出

@@ -1,0 +1,429 @@
+[
+  {
+    "time": "2026-12-17T01:14:55.5289733+08:00",
+    "method": "group.list",
+    "params": {},
+    "code": 0,
+    "result": [
+      {
+        "id": "b64e00cb-c966-4615-9029-a1ed465d44ba",
+        "title": "设计复核",
+        "parentGroupId": "bd2fd3c0-525c-4656-aa04-be34d2699469",
+        "ownerMemberId": "cd01149c-1f76-4e40-a0be-e5e29be32e2c",
+        "members": {
+          "id": "2c265fef-329f-44ab-9c87-584879f0312b",
+          "name": "复核员"
+        }
+      },
+      {
+        "id": "bd2fd3c0-525c-4656-aa04-be34d2699469",
+        "title": "移动端改版",
+        "parentGroupId": null,
+        "ownerMemberId": "b4e9a292-eb6e-43f5-b603-f5899cb07318",
+        "members": [
+          {
+            "id": "b4e9a292-eb6e-43f5-b603-f5899cb07318",
+            "name": "林经理"
+          },
+          {
+            "id": "c48d1b1e-f371-4850-a28f-dcd5c6dcd712",
+            "name": "阿青"
+          },
+          {
+            "id": "616348be-76a7-41cc-940a-2aea29090567",
+            "name": "评审"
+          },
+          {
+            "id": "23a38832-9ea7-4857-b79b-bedaf9134077",
+            "name": "测试"
+          }
+        ]
+      },
+      {
+        "id": "0ed33991-1208-477b-8d4d-fb63edaa5512",
+        "title": "项目经理",
+        "parentGroupId": null,
+        "ownerMemberId": "57722509-b1d1-4d74-9bd1-cfda22f457e5",
+        "members": {
+          "id": "57722509-b1d1-4d74-9bd1-cfda22f457e5",
+          "name": "项目经理"
+        }
+      }
+    ]
+  },
+  {
+    "time": "2026-12-17T01:14:55.5845767+08:00",
+    "method": "group.create",
+    "params": {
+      "clientRequestId": "ux-delete-171",
+      "owner": {
+        "templateName": "项目经理"
+      },
+      "title": "本轮待删除样本"
+    },
+    "code": 0,
+    "result": {
+      "id": "88a91d36-aaeb-48e6-b56e-0b5c3a851232",
+      "title": "本轮待删除样本",
+      "ownerMemberId": "20500666-39c2-4505-8996-f32562258bfa"
+    }
+  },
+  {
+    "time": "2026-12-17T01:14:55.6310416+08:00",
+    "method": "group.delete",
+    "params": {
+      "groupId": "88a91d36-aaeb-48e6-b56e-0b5c3a851232"
+    },
+    "code": 0,
+    "result": {
+      "deleted": true,
+      "groupId": "88a91d36-aaeb-48e6-b56e-0b5c3a851232"
+    }
+  },
+  {
+    "time": "2026-12-17T01:14:55.6794682+08:00",
+    "method": "session.list",
+    "params": {},
+    "code": 0,
+    "result": [
+      {
+        "id": "b64e00cb-c966-4615-9029-a1ed465d44ba",
+        "title": "设计复核",
+        "parentGroupId": "bd2fd3c0-525c-4656-aa04-be34d2699469"
+      },
+      {
+        "id": "bd2fd3c0-525c-4656-aa04-be34d2699469",
+        "title": "移动端改版",
+        "parentGroupId": null
+      },
+      {
+        "id": "0ed33991-1208-477b-8d4d-fb63edaa5512",
+        "title": "项目经理",
+        "parentGroupId": null
+      }
+    ]
+  },
+  {
+    "time": "2026-12-17T01:14:55.7224004+08:00",
+    "method": "workspace.show",
+    "params": {
+      "target": "mobileAccess"
+    },
+    "code": 0,
+    "result": {
+      "requested": true
+    }
+  },
+  {
+    "time": "2026-12-17T01:14:57.8107688+08:00",
+    "method": "workspace.show",
+    "params": {
+      "focus": "commonNotes",
+      "target": "groupCreate"
+    },
+    "code": 0,
+    "result": {
+      "requested": true
+    }
+  },
+  {
+    "time": "2026-12-17T01:14:58.1265416+08:00",
+    "method": "workspace.inspect",
+    "params": {
+      "target": "groupCreate"
+    },
+    "code": 0,
+    "result": {
+      "cancelVisible": true,
+      "dirty": false,
+      "fieldVisible": true,
+      "focused": "commonNotes",
+      "matched": true,
+      "members": 1,
+      "pending": false,
+      "saveVisible": true,
+      "viewportHeight": 1210
+    }
+  },
+  {
+    "time": "2026-12-17T01:14:59.5321265+08:00",
+    "method": "workspace.show",
+    "params": {
+      "target": "templateEditor",
+      "focus": "maxContextTokens",
+      "id": "项目经理"
+    },
+    "code": 0,
+    "result": {
+      "requested": true
+    }
+  },
+  {
+    "time": "2026-12-17T01:14:59.8396665+08:00",
+    "method": "workspace.inspect",
+    "params": {
+      "target": "templateEditor",
+      "id": "项目经理"
+    },
+    "code": 0,
+    "result": {
+      "cancelVisible": true,
+      "dirty": false,
+      "fieldVisible": true,
+      "focused": "maxContextTokens",
+      "matched": true,
+      "pending": false,
+      "saveVisible": true,
+      "viewportHeight": 1210
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:01.240832+08:00",
+    "method": "session.imageCapability",
+    "params": {
+      "sessionId": "0ed33991-1208-477b-8d4d-fb63edaa5512"
+    },
+    "code": 0,
+    "result": {
+      "imagesSupported": false,
+      "templateName": "项目经理"
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:01.2815378+08:00",
+    "method": "group.send",
+    "params": {
+      "attachments": [
+        "not-sent.png"
+      ],
+      "groupId": "0ed33991-1208-477b-8d4d-fb63edaa5512",
+      "text": "图片预检，失败时不要写入",
+      "clientSendId": "ux-photo-171",
+      "expectImagesSupported": true
+    },
+    "code": 4,
+    "result": {
+      "error": {
+        "code": -32602,
+        "message": "当前模板的图片输入能力已变化，请重新查询后发送"
+      },
+      "kind": "rpc",
+      "target": "test ws://127.0.0.1:18946/ws"
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:01.3707746+08:00",
+    "method": "group.send",
+    "params": {
+      "groupId": "0ed33991-1208-477b-8d4d-fb63edaa5512",
+      "text": "图片不可用，改用文字确认。",
+      "clientSendId": "ux-text-171"
+    },
+    "code": 0,
+    "result": {
+      "groupId": "0ed33991-1208-477b-8d4d-fb63edaa5512",
+      "triggerSeq": 1,
+      "status": "started"
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:01.4169647+08:00",
+    "method": "group.send",
+    "params": {
+      "groupId": "bd2fd3c0-525c-4656-aa04-be34d2699469",
+      "text": "请评审核对移动端改版。",
+      "speaker": "616348be-76a7-41cc-940a-2aea29090567",
+      "clientSendId": "ux-named-171"
+    },
+    "code": 0,
+    "result": {
+      "groupId": "bd2fd3c0-525c-4656-aa04-be34d2699469",
+      "triggerSeq": 3,
+      "status": "started"
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:01.8786281+08:00",
+    "method": "group.chain",
+    "params": {
+      "groupId": "bd2fd3c0-525c-4656-aa04-be34d2699469"
+    },
+    "code": 0,
+    "result": {
+      "groupId": "bd2fd3c0-525c-4656-aa04-be34d2699469",
+      "status": "completed",
+      "stopReason": "all_passed",
+      "rounds": 2,
+      "triggerSeq": 4
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:01.9154836+08:00",
+    "method": "message.query",
+    "params": {
+      "anchor": "tail",
+      "sessionId": "bd2fd3c0-525c-4656-aa04-be34d2699469",
+      "pageSize": 20
+    },
+    "code": 0,
+    "result": [
+      {
+        "seq": 3,
+        "role": "user",
+        "author": null,
+        "content": "请评审核对移动端改版。"
+      },
+      {
+        "seq": 4,
+        "role": "assistant",
+        "author": "616348be-76a7-41cc-940a-2aea29090567",
+        "content": "评审已收到点名，移动端改版待核对。"
+      },
+      {
+        "seq": 5,
+        "role": "assistant",
+        "author": "b4e9a292-eb6e-43f5-b603-f5899cb07318",
+        "content": "评审已收到点名，移动端改版待核对。"
+      },
+      {
+        "seq": 6,
+        "role": "assistant",
+        "author": "b4e9a292-eb6e-43f5-b603-f5899cb07318",
+        "content": "评审已收到点名，移动端改版待核对。"
+      }
+    ]
+  },
+  {
+    "time": "2026-12-17T01:15:02.3460367+08:00",
+    "method": "group.chain",
+    "params": {
+      "groupId": "0ed33991-1208-477b-8d4d-fb63edaa5512"
+    },
+    "code": 0,
+    "result": {
+      "groupId": "0ed33991-1208-477b-8d4d-fb63edaa5512",
+      "status": "completed",
+      "stopReason": "all_passed",
+      "rounds": 1,
+      "triggerSeq": 1
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:02.3789324+08:00",
+    "method": "message.query",
+    "params": {
+      "anchor": "tail",
+      "sessionId": "0ed33991-1208-477b-8d4d-fb63edaa5512",
+      "pageSize": 20
+    },
+    "code": 0,
+    "result": [
+      {
+        "seq": 1,
+        "role": "user",
+        "author": null,
+        "content": "图片不可用，改用文字确认。"
+      },
+      {
+        "seq": 2,
+        "role": "assistant",
+        "author": "57722509-b1d1-4d74-9bd1-cfda22f457e5",
+        "content": "已收到文字确认。"
+      }
+    ]
+  },
+  {
+    "time": "2026-12-17T01:15:02.4120784+08:00",
+    "method": "workspace.show",
+    "params": {
+      "target": "groupComposer",
+      "focus": "message",
+      "id": "0ed33991-1208-477b-8d4d-fb63edaa5512"
+    },
+    "code": 0,
+    "result": {
+      "requested": true
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:02.7169959+08:00",
+    "method": "workspace.inspect",
+    "params": {
+      "target": "groupComposer",
+      "id": "0ed33991-1208-477b-8d4d-fb63edaa5512"
+    },
+    "code": 0,
+    "result": {
+      "attachments": 0,
+      "dirty": false,
+      "fieldVisible": true,
+      "focused": "message",
+      "matched": true,
+      "pending": false,
+      "viewportHeight": 1210
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:04.4884509+08:00",
+    "method": "workspace.show",
+    "params": {
+      "target": "groupComposer",
+      "focus": "message",
+      "id": "bd2fd3c0-525c-4656-aa04-be34d2699469"
+    },
+    "code": 0,
+    "result": {
+      "requested": true
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:04.7885596+08:00",
+    "method": "workspace.inspect",
+    "params": {
+      "target": "groupComposer",
+      "id": "bd2fd3c0-525c-4656-aa04-be34d2699469"
+    },
+    "code": 0,
+    "result": {
+      "attachments": 0,
+      "dirty": false,
+      "fieldVisible": true,
+      "focused": "message",
+      "matched": true,
+      "pending": false,
+      "viewportHeight": 1210
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:06.3085605+08:00",
+    "method": "workspace.show",
+    "params": {
+      "target": "groupInvite",
+      "focus": "name",
+      "id": "bd2fd3c0-525c-4656-aa04-be34d2699469"
+    },
+    "code": 0,
+    "result": {
+      "requested": true
+    }
+  },
+  {
+    "time": "2026-12-17T01:15:06.6124056+08:00",
+    "method": "workspace.inspect",
+    "params": {
+      "target": "groupInvite",
+      "id": "bd2fd3c0-525c-4656-aa04-be34d2699469"
+    },
+    "code": 0,
+    "result": {
+      "cancelVisible": true,
+      "dirty": false,
+      "fieldVisible": true,
+      "focused": "name",
+      "matched": true,
+      "pending": false,
+      "saveVisible": true,
+      "viewportHeight": 1210
+    }
+  }
+]

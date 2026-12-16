@@ -76,6 +76,7 @@ function New-QAProcess([string]$File, [string[]]$Arguments) {
     $info
 }
 function Invoke-GroupCLI([string]$Method, [hashtable]$Params) {
+    if (!$closing) { $monitor.Check() }
     $arguments = @('--profile','dev','--port',"$port",'--config',(Join-Path $data 'config.json'),'call',$Method)
     if (!$Params) { $arguments += '--empty' }
     $info = New-QAProcess $cliFile $arguments
@@ -109,12 +110,16 @@ function Invoke-GroupCLI([string]$Method, [hashtable]$Params) {
 $start = New-QAProcess $shellFile @('--profile','dev','--port',"$port",'--exit-stdin')
 $start.RedirectStandardInput = $true
 $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
-$shell = [Diagnostics.Process]::Start($start)
+. (Join-Path $PSScriptRoot 'desktop_alerts.ps1')
+$monitor = [AliasAgent.DesktopMonitor]::new($start)
+$shell = $monitor.Shell
+$closing = $false
 $identity = $null
 $ownedTree = $false
 try {
     $until = [DateTime]::UtcNow.AddSeconds(70)
     do {
+        $monitor.Check()
         if ($shell.HasExited) { throw "Owned shell exited early: $($shell.ExitCode)" }
         try { $identity = Invoke-GroupCLI 'core.ping' } catch { Start-Sleep -Milliseconds 500 }
     } until ($identity -or [DateTime]::UtcNow -gt $until)
@@ -133,6 +138,7 @@ try {
         $task.userSeq -ne $turn.triggerSeq -or $task.evidenceCompleteness -ne 'complete') {
         throw 'Desktop did not restore the original durable task'
     }
+    $monitor.Check()
     $until = [DateTime]::UtcNow.AddSeconds(15)
     do { $shell.Refresh(); if ($shell.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 200 }
     while ([DateTime]::UtcNow -lt $until)
@@ -153,11 +159,13 @@ try {
         & (Join-Path $PSScriptRoot 'capture_windows_release_window.ps1') -WindowPid $shell.Id -ShellPath $shellFile -Dest $singleImage
         $singleHash = (Get-FileHash $singleImage).Hash
     }
+    $monitor.Check()
     [ordered]@{groupId=$record.groupId; clientSendId=$turn.clientSendId; port=$port
         singleId=$record.single.sessionId; singleSendId=$record.single.clientSendId; singleImageSha256=$singleHash
         dataRoot=$data; launchId=$identity.launchId; windowPid=$shell.Id; hostPid=$hostProcess.ProcessId; workerPid=$identity.pid
         manifestSha256=$actualManifest; receiptManifestSha256=$receiptManifest; imageSha256=(Get-FileHash $image).Hash} | ConvertTo-Json
 } finally {
+    $closing = $true
     try {
         if ($ownedTree) {
             $live = Invoke-GroupCLI 'core.ping'

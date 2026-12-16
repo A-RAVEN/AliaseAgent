@@ -13,6 +13,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useS
 
 import { applyAgentEvent, type AgentEventLike } from './chat/events';
 import { DraftStore } from './chat/drafts';
+import { canShowEditor, inspectEditor, isEditor, type EditorRequest } from './workspaceEditor';
 import { coreChatStorageScope } from './chat/coreStorage';
 import type { Draft } from './components/Composer';
 import { SendProgress } from './chat/SendProgress';
@@ -112,8 +113,10 @@ async function renewMobile() {
 const coreWsUrl: string = remoteMobile ? `wss://${location.host}/ws` :
   (import.meta.env.VITE_CORE_WS as string | undefined) ??
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-type CoreIdentity = { profile?: string; dataRoot?: string; sessionListEvents?: boolean };
+type CoreIdentity = { atomicGroupCreate?: boolean; profile?: string; dataRoot?: string; sessionListEvents?: boolean };
+
 type WorkspaceRequest = { destination: WorkspaceTarget; isCurrent: () => boolean };
+const workspaceEnabled = !remoteMobile || import.meta.env.MODE === 'paired-acceptance';
 
 function createChatStorage(client: RpcClient, scope: string | undefined, isVerified: () => boolean) {
   const request = <T,>(method: string, params?: Record<string, unknown>): Promise<T> =>
@@ -177,8 +180,9 @@ export default function App() {
   const client = useMemo(() => new RpcClient({
     config: layoutConfig,
     beforeConnect: remoteMobile ? renewMobile : undefined,
-    // Only the paired QA bundle accepts the test worker's group selection.
-    allowWorkspaceShow: !remoteMobile || import.meta.env.MODE === 'paired-acceptance',
+    // Remote views opt into workspace navigation only in the paired QA bundle.
+    allowWorkspaceShow: workspaceEnabled,
+    inspectEditor,
   }), []);
   const [storage, setStorage] = useState(() => createChatStorage(client, undefined, () => false));
   const knownStorage = useRef<typeof storage | null>(null);
@@ -194,6 +198,7 @@ export default function App() {
   const [memberTarget, setMemberTarget] = useState<{ groupId: string; memberId: string } | null>(null);
   const [previewTemplate, setPreviewTemplate] = useState<string>();
   const [workspaceRequest, setWorkspaceRequest] = useState<WorkspaceRequest | null>(null);
+  const [editorRequest, setEditorRequest] = useState<EditorRequest>();
   const hasSessionListEvents = useRef(false);
   const [view, setView] = useState<ChatView>(emptyChatView);
   const [earlierCursor, setEarlierCursor] = useState<number | null>(null);
@@ -203,6 +208,7 @@ export default function App() {
   const [metering, setMetering] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const atomicCreation = useRef(false);
   const [templates, setTemplates] = useState<string[]>([]);
   const templateRequest = useRef(0);
   const [capabilityRevision, refreshCapability] = useState(0);
@@ -226,6 +232,7 @@ export default function App() {
   const phoneNavigation = usePhoneNavigation();
   const readingSequences = phoneNavigation.readingSequences.current;
   const openPanel = (next: NonNullable<typeof panel>) => {
+    if (!window.dispatchEvent(new Event('aliasagent:leave-template', {cancelable:true}))) return;
     setPreviewTemplate(undefined);
     phoneNavigation.open({ name: next, enter: () => setPanel(next), leave: () => setPanel(null) });
   };
@@ -1041,6 +1048,7 @@ export default function App() {
         if (!errorText(error).startsWith('[-32601]')) throw error;
       }
       if (generation !== connectionGeneration) return;
+      atomicCreation.current = identity?.atomicGroupCreate === true;
       hasSessionListEvents.current = identity?.sessionListEvents === true;
       const scope = coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
       const previous = knownStorage.current;
@@ -1070,7 +1078,10 @@ export default function App() {
       await loadSessions();
       if (generation !== connectionGeneration) return;
       initializedStorage.current = next;
-      if (remoteMobile) document.documentElement.dataset.aliasagentMobile = 'ready';
+      if (remoteMobile) {
+        if (navigator.userAgent.includes('AliasAgentSwitch/1')) document.documentElement.dataset.aliasagentSwitch = '1';
+        document.documentElement.dataset.aliasagentMobile = 'ready';
+      }
       await loadGroupOptions();
       await checkConfig();
     };
@@ -1078,6 +1089,7 @@ export default function App() {
       const generation = ++connectionGeneration;
       workspaceReady = false;
       latestWorkspaceRequest = null;
+      setEditorRequest(undefined);
       templateRequest.current++;
       verifiedStorage.current = null;
       if (nextStatus !== 'open') {
@@ -1087,6 +1099,8 @@ export default function App() {
       void initialize(generation).then(() => {
         if (generation !== connectionGeneration) return;
         workspaceReady = true;
+        // An older core still supports ordinary workspace.show navigation.
+        if (workspaceEnabled) void client.request('workspace.attach').catch(() => {});
         if (latestWorkspaceRequest) setWorkspaceRequest(latestWorkspaceRequest);
       }).catch((error: unknown) => {
         if (generation === connectionGeneration) setError(errorText(error));
@@ -1125,6 +1139,7 @@ export default function App() {
   }, [activateSession, client, loadSessions, loadTemplates, loadProfile, checkConfig, onEvent, refreshAfterReconnect, refreshChatConfiguration]);
 
   const showSession = async (selected: Session) => {
+    if (!window.dispatchEvent(new Event('aliasagent:leave-template', {cancelable:true}))) return;
     setPanel(null);
     if (phoneNavigation.phone) openPhoneChat(selected);
     else {
@@ -1139,6 +1154,28 @@ export default function App() {
   };
 
   const showWorkspace = useEffectEvent((destination: WorkspaceTarget, selected?: Session) => {
+    if (!canShowEditor(isEditor(destination) ? destination : undefined)) return;
+    if (isEditor(destination)) {
+      if (panel === 'providers') return;
+      const request: EditorRequest = {
+        editor: destination,
+        done: () => setEditorRequest(previous => previous === request ? undefined : previous),
+      };
+      setEditorRequest(request);
+      if (destination.target === 'groupCreate') {
+        if (panel !== 'configure-create') openPanel('configure-create');
+      } else if (destination.target === 'templateEditor') {
+        if (panel !== 'templates') openPanel('templates');
+        else setPreviewTemplate(undefined);
+      } else if (selected) {
+        setMemberTarget(null);
+        const alreadyVisible = !phoneNavigation.phone || (phoneNavigation.main === 'chat' && !panel);
+        if (selected.id === currentSessionIdRef.current && alreadyVisible) setPanel(null);
+        else void showSession(selected);
+      }
+      return;
+    }
+    setEditorRequest(undefined);
     if (destination.target === 'mobileAccess') {
       if (panel !== 'mobile-access') openPanel('mobile-access');
     } else if (destination.target === 'compactionTemplate') {
@@ -1160,14 +1197,15 @@ export default function App() {
     const { destination } = workspaceRequest;
     const apply = async () => {
       if (!isCurrent() || !await checkConfig(isCurrent) || !isCurrent()) return;
-      if (destination.target === 'mobileAccess' || destination.target === 'compactionTemplate') {
+      if (destination.target === 'mobileAccess' || destination.target === 'compactionTemplate' ||
+          destination.target === 'groupCreate' || destination.target === 'templateEditor') {
         showWorkspace(destination);
         return;
       }
       const sessions = await reloadSessions(isCurrent);
       if (!isCurrent()) return;
       const selected = sessions.find((session) => session.id === destination.id &&
-        session.kind === (destination.target === 'group' ? 'group' : 'single'));
+        session.kind === (destination.target === 'session' ? 'single' : 'group'));
       if (selected) showWorkspace(destination, selected);
     };
     void apply().catch(() => undefined).finally(() => {
@@ -1352,28 +1390,15 @@ export default function App() {
     };
   }, [status, reloadSessions, refreshChatConfiguration]);
 
-  const createSession = () => createGroup();
-
-  const createGroup = async (params: Record<string, unknown> = {}, configured = false) => {
+  const createGroup = async (params: Record<string, unknown>) => {
+    if (!atomicCreation.current) throw new Error('当前核心不支持安全建群，请先升级电脑端。');
     if (creatingSessionRef.current) return false;
     creatingSessionRef.current = true;
     setCreatingSession(true);
     setError(null);
     setSwitchFailure(null);
-    if (!configured) setPanel(null);
     try {
-      let created: { group: Session };
-      try {
-        const templateName = templates.includes('general') ? 'general' : templates[0];
-        if (!params.owner && !templateName) throw new Error('请先配置群主模板');
-        created = await client.request<{ group: Session }>('group.create', {
-          owner: { name: templateName, templateName }, ...params,
-        });
-      } catch (createError: unknown) {
-        if (configured) throw createError;
-        setError(`新建组失败：${errorText(createError)}`);
-        return false;
-      }
+      const created = await client.request<{ group: Session }>('group.create', params);
       let listError: string | null = null;
       try {
         await reloadSessions();
@@ -1381,7 +1406,7 @@ export default function App() {
         listError = `列表刷新失败：${errorText(refreshError)}`;
       }
       await activateSession(created.group);
-      openPhoneChat(created.group, configured);
+      openPhoneChat(created.group, true);
       if (listError !== null) setError(listError);
       return true;
     } finally {
@@ -1603,8 +1628,7 @@ export default function App() {
           sessions={sessions}
           currentSessionId={currentSessionId}
           onSelect={(sessionId) => void selectSession(sessionId)}
-          onCreate={() => void createSession()}
-          onConfigureCreate={() => openPanel('configure-create')}
+          onCreate={() => openPanel('configure-create')}
           onRename={(sessionId, title) => void renameSession(sessionId, title)}
           onDelete={(session) => void deleteSession(session)}
           disabled={status !== 'open'}
@@ -1614,7 +1638,7 @@ export default function App() {
         <>
           {/* 管理入口收归左栏底部（change `global-settings-menu` D1/D5）：菜单在用户头像块
               之上，<aside> 常驻 ⇒ 单聊 / 群聊 / 空选中都能开管理页。 */}
-          <button className="w-full px-3 py-2 text-left text-sm text-muted hover:text-fg" onClick={() => openPanel('mobile-access')}>移动访问</button>
+          <button className="w-full px-3 py-2 text-left text-sm text-muted hover:text-fg" onClick={() => openPanel('mobile-access')}>{remoteMobile ? '当前电脑' : '连接手机'}</button>
           <GlobalSettingsMenu
             onOpenProviders={() => openPanel('providers')}
             onOpenTemplates={() => openPanel('templates')}
@@ -1636,9 +1660,11 @@ export default function App() {
       }
       overlay={
         panel === 'mobile-access' ? <MobileAccess onClose={closePanel} remote={remoteMobile} /> : panel === 'configure-create' ? (
-          <ConfiguredCreation client={client} templates={templateSummaries}
+          <ConfiguredCreation key={storage.scope} client={client} templates={templateSummaries}
+            editorRequest={editorRequest}
+            scope={storage.scope} onTemplatesChanged={() => void loadTemplates(true)}
             onClose={closePanel}
-            onCreate={(_kind, params) => createGroup(params, true)} />
+            onCreate={(_kind, params) => createGroup(params)} />
         ) : panel === 'providers' ? (
           <ProvidersPage
             client={client}
@@ -1653,6 +1679,7 @@ export default function App() {
           <SavedCompaction client={client} name={previewTemplate} onClose={closePanel} />
         ) : panel === 'templates' ? (
           <TemplatesPage
+            editorRequest={editorRequest}
             client={client}
             connectionStatus={status}
             onClose={closePanel}
@@ -1671,6 +1698,7 @@ export default function App() {
       {mode === 'group' ? (
         groupSummary !== null && groupFirstPageReady ? (
           <GroupView
+            editorRequest={!panel ? editorRequest : undefined}
             contextTarget={memberTarget?.groupId === groupSummary.id ? memberTarget : null}
             onContextLocated={() => setMemberTarget(null)}
             // 换群重置由 `groupFirstPageReady` 门保证：`activateSession` 会先把它置假，
@@ -1702,6 +1730,7 @@ export default function App() {
             snapshots={groupSnapshots}
             templates={templates}
             templateSummaries={templateSummaries}
+            onTemplatesChanged={() => void loadTemplates(true)}
             thinkingEfforts={groupEfforts}
             toolNames={groupToolNames}
             streamingMembers={groupStreamingMembers}

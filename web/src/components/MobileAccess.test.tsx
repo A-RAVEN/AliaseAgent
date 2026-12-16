@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MobileAccess } from './MobileAccess';
+import { usePhoneNavigation } from '../layout/phoneNavigation';
 
 const ready = {
   state: '公网入口已就绪',
@@ -42,6 +43,83 @@ describe('MobileAccess 配对链接', () => {
 });
 
 describe('MobileAccess 状态恢复', () => {
+  it('换机交给原生层后仍在原聊天，系统返回和关闭面板不丢草稿', async () => {
+    vi.stubGlobal('matchMedia', () => ({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+    vi.spyOn(navigator,'userAgent','get').mockReturnValue('AliasAgentAndroid/1 AliasAgentSwitch/1');
+    const requests = vi.fn(async (_url: string) => json(ready));
+    vi.stubGlobal('fetch', requests);
+    function Chat() {
+      const nav = usePhoneNavigation();
+      return <>
+        <button onClick={() => nav.open({name:'chat'})}>进入原群</button>
+        <output data-testid="active-page">{nav.top}</output>
+        {nav.main === 'chat' && <input aria-label="草稿" />}
+        <button onClick={() => nav.open({name:'mobile-access'})}>查看连接</button>
+        {nav.top === 'mobile-access' && <MobileAccess remote onClose={() => nav.back('mobile-access')} />}
+      </>;
+    }
+    render(<Chat/>);
+    fireEvent.click(screen.getByText('进入原群'));
+    fireEvent.change(screen.getByLabelText('草稿'),{target:{value:'未发送'}});
+    for (const exit of ['关闭面板','系统返回','换电脑']) {
+      fireEvent.click(screen.getByText('查看连接'));
+      await screen.findByText(ready.state);
+      if (exit === '系统返回') window.dispatchEvent(new Event('aliasagent:back',{cancelable:true}));
+      else {
+        const action=screen.getByText(exit);
+        if (exit === '换电脑') action.addEventListener('click', e=>e.preventDefault());
+        fireEvent.click(action);
+      }
+      await waitFor(()=>expect(screen.getByTestId('active-page').textContent).toBe('chat'));
+      expect((screen.getByLabelText('草稿') as HTMLInputElement).value).toBe('未发送');
+    }
+    expect(requests.mock.calls.every(([url]) => url === '/mobile-control/status')).toBe(true);
+  });
+
+  it('入口差异、取消和结果未知只经状态读回核对，不重复写', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(ready))
+      .mockRejectedValueOnce(new TypeError('offline'))
+      .mockResolvedValueOnce(json({...ready,options:{...ready.options,region:'cn',reservedSubdomain:'sample'}}));
+    vi.stubGlobal('fetch',fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    const host = screen.getByLabelText('预留二级子域名');
+    const apply = () => screen.queryByText('应用入口设置并重连') as HTMLButtonElement | null;
+    expect(apply()).toBeNull();
+    fireEvent.change(host,{target:{value:'bad address'}});
+    expect(apply()?.disabled).toBe(true);
+    fireEvent.change(host,{target:{value:' '}});
+    expect(apply()).toBeNull();
+    fireEvent.change(host,{target:{value:' SAMPLE '}});
+    fireEvent.change(screen.getByLabelText('预留地区'),{target:{value:'cn'}});
+    fireEvent.click(apply()!);
+    expect(screen.getByText(/中断已连接设备/).textContent).toContain(ready.origin);
+    fireEvent.click(screen.getByText('取消'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(apply()!);
+    const submit=screen.getByText('确认重连');
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    fireEvent.click(await screen.findByText('重新读取状态'));
+    await waitFor(()=>expect(apply()).toBeNull());
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/mobile-control/status','/mobile-control/enable','/mobile-control/status']);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).reservedSubdomain).toBe('sample');
+  });
+
+  it('手机的当前电脑提供换机入口，打开扫描前退出面板，不改写原连接', async () => {
+    vi.spyOn(window.navigator,'userAgent','get').mockReturnValue('AliasAgentAndroid/1 AliasAgentSwitch/1');
+    const read = vi.fn().mockResolvedValueOnce(json(ready));
+    vi.stubGlobal('fetch',read);
+    const close=vi.fn();
+    render(<MobileAccess remote onClose={close}/>);
+    await screen.findByText(ready.state);
+    const link=screen.getByRole('link',{name:'换电脑'});
+    expect(link.getAttribute('href')).toBe('/.aliasagent/switch-computer');
+    link.addEventListener('click', event=>event.preventDefault());
+    fireEvent.click(link);
+    expect(close).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
   it('前台返回时标记过期状态，读取成功清除错误并保留输入', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(json(ready))
@@ -65,6 +143,10 @@ describe('MobileAccess 状态恢复', () => {
     await screen.findByText(ready.state);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(path.value).toBe('my-draft.exe');
+    expect(screen.getByText(/其他设备已更改/)).toBeTruthy();
+    expect((screen.getByText('应用入口设置并重连') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText('使用最新设置'));
+    expect(path.value).toBe('from-server.exe');
   });
 
   it('后台状态读回不会抹掉操作错误或重置表单', async () => {
@@ -75,7 +157,9 @@ describe('MobileAccess 状态恢复', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<MobileAccess onClose={() => {}} />);
     await screen.findByText(ready.state);
+    fireEvent.change(screen.getByLabelText('可执行文件路径（留空自动查找）'),{target:{value:'new.exe'}});
     fireEvent.click(screen.getByRole('button', { name: '应用入口设置并重连' }));
+    fireEvent.click(screen.getByText('确认重连'));
     expect((await screen.findByRole('alert')).textContent).toContain('cpolar 配置不匹配');
 
     fireEvent(document, new Event('visibilitychange'));
@@ -115,6 +199,7 @@ describe('MobileAccess 远程关闭和离线操作', () => {
     render(<MobileAccess remote onClose={() => {}} />);
     await screen.findByText(ready.state);
     fireEvent.click(screen.getByRole('button', { name: '关闭远程访问' }));
+    fireEvent.click(screen.getByText('确认关闭'));
 
     await screen.findByText(/请在电脑上重新开启/);
     expect(screen.queryByRole('button', { name: '开启远程访问' })).toBeNull();
@@ -138,10 +223,11 @@ describe('MobileAccess 远程关闭和离线操作', () => {
     render(<MobileAccess remote onClose={() => {}} />);
     await screen.findByText(ready.state);
     fireEvent.click(screen.getByRole('button', { name: '关闭远程访问' }));
+    fireEvent.click(screen.getByText('确认关闭'));
 
     await screen.findByText(/状态暂未刷新/);
     expect(screen.queryByText(/请在电脑上重新开启/)).toBeNull();
-    for (const name of ['关闭远程访问', '撤销', '应用入口设置并重连', '连接手机 · 生成二维码']) {
+    for (const name of ['关闭远程访问', '撤销', '连接手机 · 生成二维码']) {
       expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
     }
     expect((screen.getByRole('button', { name: '关闭面板' }) as HTMLButtonElement).disabled).toBe(false);
@@ -158,6 +244,7 @@ describe('MobileAccess 远程关闭和离线操作', () => {
     render(<MobileAccess onClose={() => {}} />);
     await screen.findByText(ready.state);
     fireEvent.click(screen.getByRole('button', { name: '关闭远程访问' }));
+    fireEvent.click(screen.getByText('确认关闭'));
     const enable = await screen.findByRole('button', { name: '开启远程访问' }) as HTMLButtonElement;
     expect(enable.disabled).toBe(false);
     expect(screen.queryByText(/请在电脑上重新开启/)).toBeNull();

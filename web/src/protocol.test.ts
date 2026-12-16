@@ -3,7 +3,7 @@
 // 通道钉死（design D13）：**假 WS 对端**。心跳超时这一条在真实核心上造不出来
 // （`_handlePing` 无条件同步回 ok），所以用 `ws` 起一个"接受连接但不回 ping"的
 // 对端，让客户端的超时判死真的触发；同时用"会回 ping"的对端证明它不会乱重连。
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, WebSocket as WsWebSocket, type WebSocket as WsSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
 import { createServer } from 'node:net';
@@ -12,6 +12,7 @@ import { once } from 'node:events';
 import {
   GROUP_RPC_METHODS,
   RpcClient,
+  RpcNotSentError,
   type ConnectionStatus,
   type GroupChainResult,
   type GroupSendResult,
@@ -126,9 +127,61 @@ async function setup(options: FakeCoreOptions = {}) {
   return { server, client, statuses, reconnectedCount: () => reconnected };
 }
 
+it('加人时传输层同步拒发，保留错误原因且不等待回执', async () => {
+  const server = await startFakeCore();
+  openServers.push(server);
+  let socket!: WebSocket;
+  const client = new RpcClient({
+    config: testConfig(),
+    webSocketFactory: url => (socket = new WsWebSocket(url) as unknown as WebSocket),
+  });
+  openClients.push(client);
+  await client.connect(server.url);
+  const cause = new Error('socket not open');
+  vi.spyOn(socket, 'send').mockImplementationOnce(() => { throw cause; });
+  const write = client.request('group.member.add', { groupId: 'original' });
+  await expect(write).rejects.toBeInstanceOf(RpcNotSentError);
+  await expect(write).rejects.toHaveProperty('cause', cause);
+  await client.request('core.ping');
+  expect(server.methods).not.toContain('group.member.add');
+  obs('邀请同步拒发', { endpoint: server.url, writes: 0 });
+});
+
+it('加人断线能区分未发出与丢回执，重连只核对原群', async () => {
+  const { server, client, reconnectedCount } = await setup();
+  const params = { groupId: 'original', name: '乙', templateName: 'general' };
+  await expect(client.request('group.member.add', params)).rejects.toBeInstanceOf(RpcNotSentError);
+  await client.connect(server.url);
+  const written: typeof params[] = [];
+  server.connections[0].on('message', data => {
+    const rpc = JSON.parse(data.toString());
+    if (rpc.method !== 'group.member.add') return;
+    written.push(rpc.params);
+    server.connections[0].terminate();
+  });
+  await expect(client.request('group.member.add', params)).rejects.toThrow('WebSocket 已断开');
+  await waitFor(() => reconnectedCount() === 1, '重新连接');
+  const socket = server.connections[1];
+  socket.on('message', data => {
+    const rpc = JSON.parse(data.toString());
+    if (rpc.method !== 'group.list') return;
+    const groups = [
+      { id: 'another', members: [{ name: '乙', template: '其他模板', removedAt: null }] },
+      { id: 'original', members: written.map(p => ({ name: p.name, template: p.templateName, removedAt: null })) },
+    ];
+    socket.send(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { groups } }));
+  });
+  const { groups } = await client.request<{ groups: GroupSummary[] }>('group.list');
+  expect(groups.find(g => g.id === params.groupId)?.members).toEqual([{ name: '乙', template: 'general', removedAt: null }]);
+  expect(server.methods.filter(m => m !== 'core.ping')).toEqual(['group.member.add', 'group.list']);
+  obs('邀请写入后断线', { endpoint: server.url, reconnects: reconnectedCount(), writes: written.length });
+});
+
 it('workspace.show dispatches only valid opt-in notifications without consuming RPC replies', async () => {
   const { server, client: disabled } = await setup();
+  const inspect = vi.fn(() => ({ matched:true, dirty:true, focused:'message' }));
   const enabled = new RpcClient({
+    inspectEditor: inspect,
     allowWorkspaceShow: true,
     webSocketFactory: (url) => new WsWebSocket(url) as unknown as WebSocket,
   });
@@ -144,10 +197,25 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
     { target: 'session', id: 'one' },
     { target: 'group', id: 'two' },
     { target: 'group', id: 'two', memberId: 'member' },
+    { target: 'templateEditor', id: 'general', focus:'systemPrompt' },
+    { target: 'groupCreate', focus:'commonNotes' },
+    { target: 'groupInvite', id:'two', focus:'name' },
+    { target: 'groupComposer', id:'two', focus:'message' },
   ];
+  const reports: unknown[] = [];
   for (const socket of server.connections) {
+    socket.on('message', raw => {
+      const rpc = JSON.parse(raw.toString());
+      if (rpc.method !== 'workspace.report') return;
+      reports.push(rpc.params);
+      socket.send(JSON.stringify({jsonrpc:'2.0', id:rpc.id, result:{received:true}}));
+    });
     for (const frame of [
       ...valid.map((params) => ({ jsonrpc: '2.0', method: 'workspace.show', params })),
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'groupCreate',focus:'button'} },
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'groupInvite',id:'g',text:'no'} },
+      { jsonrpc:'2.0', method:'workspace.inspect', params:{token:'discard',editor:valid[5]} },
+      { jsonrpc:'2.0', method:'workspace.inspect', params:{token:'once',editor:{target:'groupComposer',id:'two'}} },
       { jsonrpc: '2.0', method: 'workspace.show', params: { target: 'group', id: ' ' } },
       { jsonrpc: '2.0', method: 'workspace.show', params: { target: 'mobileAccess', id: 'one' } },
       { jsonrpc: '2.0', method: 'workspace.show', id: 1, params: { target: 'mobileAccess' } },
@@ -158,6 +226,10 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
   await expect(disabled.request('core.ping')).resolves.toEqual({ ok: true });
   expect(targets).toEqual(valid);
   expect(ignored).toEqual([]);
+  await waitFor(() => reports.length > 0, '工作区读回');
+  expect(inspect).toHaveBeenCalledOnce();
+  expect(reports).toEqual([{token:'once', state:{matched:true,dirty:true,focused:'message'}}]);
+  obs('工作区', {endpoint:server.url, reports:reports.length});
 });
 
 describe('断开自动重连（指数退避）', () => {

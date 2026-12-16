@@ -11,8 +11,8 @@
 3. 等 `core.ping` 通，然后在自己的窗口（WebView2）里加载
    `http://127.0.0.1:<port>/`。
 
-关窗口 **≠** 退出：关窗只是隐藏到右下角通知区域（托盘），核心继续常驻；只有托盘菜单
-的「退出」才真的停核心并结束进程。
+关窗会隐藏到右下角通知区域（托盘），核心继续常驻。要停止核心和桌面程序，请从托盘菜单选择「退出」。
+新版桌面壳也会识别本机 CLI 对本次启动的核心发出的 `core.shutdown` 请求。核心接受请求并正常退出后，桌面壳随之退出。旧版 1.7.0 请使用托盘退出，以免误报核心异常。
 
 Windows 开始菜单里，**AliasAgent 正式版**使用深色底和蓝色图案，**AliasAgent 开发版**使用亮绿底和深色图案。两个图标都由同一份 `Alias Agent` 像素图案生成。网页标签继续使用蓝色图标。
 
@@ -106,7 +106,17 @@ AliasAgent.Desktop.exe [--profile daily|dev|test] [--data-root <测试父目录>
 | `--data-root <path>` | 指定 test 模式的临时父目录，每次启动创建并清理自己的子目录 |
 | `--repo-root <path>` | 源码壳可显式指定仓库根。发布壳从自身目录读取版本清单 |
 | `--selftest` | 无窗口自检（见下） |
-| `--exit-stdin` | 仅限显式指定 `--profile dev` 或 `--profile test` 的验收，由启动方重定向标准输入并写入一行 `exit <壳 PID>`，走托盘退出流程 |
+| `--exit-stdin` | 仅限显式指定 `--profile dev` 或 `--profile test` 的验收。启动方重定向标准输入并写入一行 `exit <壳 PID>`，走托盘退出流程。启动失败直接报告原因并非零退出，不等待人工关闭对话框。 |
+
+### 调用方接收异常通知
+
+启动时就持续读取桌面壳的 UTF-8 标准错误流。壳在显示启动失败对话框、错误或警告气泡前，先写出并刷新一行 `desktop.alert` JSON。按事件的 `pid` 和 `profile` 关联本次启动，按 `phase` 区分预检、启动和运行期。`pause` 为真时立即暂停手头工作，记录中断点，优先修复 `detail` 描述的问题。按原触发条件验证通过后，调用方应立即从中断点继续原任务，无需用户再次确认。预检阶段可能尚无数据目录、日志路径和核心启动标识。普通的最小化到托盘提示不会触发故障通知。
+
+PowerShell 调用方可复用 `scripts/desktop_alerts.ps1`。点载脚本后用 `[AliasAgent.DesktopMonitor]::new($start)` 创建监视器，传入原来的 `ProcessStartInfo`。监视器从启动时就转发标准错误，用 `$monitor.Shell` 访问进程，在下一次操作前调用 `$monitor.Check()`，遇到异常会抛出首条通知。清理和保存证据仍应在 finally 块执行。历史版本未提供此事件。
+
+### 隔离构建桌面壳
+
+使用独立构建目录时，将程序根放在仓库的 `build` 下，准备仓库标记和调试核心。调用 `scripts/build_desktop_shell.ps1 -ProgramRoot <程序根> -WebBuild <本次 Web 构建目录>`，构建脚本自动同步已选版本的原生组件和依赖，校验哈希并把 Web 产物复制到程序根内。已有链接只有在明确指向指定输入时才会被替换。正式包通过发布清单校验自身文件，独立于开发目录。可用 `scripts/test_desktop_assets.ps1 -CoreBuild <核心目录> -WebBuild <Web 目录>` 回归缺少原生组件和 Web 目录越界的组合条件。
 
 ## 双击后看到什么
 

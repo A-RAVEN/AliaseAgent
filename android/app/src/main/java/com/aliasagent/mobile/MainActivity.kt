@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private val forgetInvite = Runnable { pendingInvite = null }
     private var ready = false
     private var imeVisible = false
+    private var webSwitch = false
     private var navigation = 0
     private var deadline = 0L
     private val timeout = Runnable { showFailure("暂时连不上电脑", "请检查网络及电脑上的移动访问，再重试原地址。") }
@@ -115,7 +116,7 @@ class MainActivity : Activity() {
 
     private fun updateKeyboardVisibility(visible: Boolean) {
         imeVisible = visible
-        if (::bar.isInitialized && ready) bar.visibility = if (visible) View.GONE else View.VISIBLE
+        if (::bar.isInitialized && ready) bar.visibility = if (visible || webSwitch) View.GONE else View.VISIBLE
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -244,7 +245,10 @@ class MainActivity : Activity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_NO_CACHE
             setSupportMultipleWindows(true) // Popups are declined; chat source links navigate with a gesture.
-            userAgentString += " AliasAgentAndroid/1"
+            userAgentString += " AliasAgentAndroid/1 AliasAgentSwitch/1"
+            if (packageName == "com.aliasagent.mobile.acceptance" && target == "https://aliasagent-fixture.cpolar.cn") {
+                userAgentString += " AliasAgentEditorQA/1"
+            }
         }
         CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(page, false) }
         page.webViewClient = Client(target)
@@ -355,6 +359,27 @@ class MainActivity : Activity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false
             val current = browser === view && ready
+            if (request.url.toString() == "$target/.aliasagent/switch-computer") {
+                if (current && webSwitch && request.hasGesture() && !request.isRedirect &&
+                    PairingAddress.httpsOrigin(view.url.orEmpty()) == target) scan()
+                return true
+            }
+            // Only the paired acceptance bundle can request the system IME after CLI focus.
+            // No text, keystrokes or selectors cross this boundary.
+            if (request.url.toString() == "$target/.aliasagent/editor-keyboard" &&
+                packageName == "com.aliasagent.mobile.acceptance" && target == "https://aliasagent-fixture.cpolar.cn") {
+                if (current && !request.isRedirect && PairingAddress.httpsOrigin(view.url.orEmpty()) == target) {
+                    view.post {
+                        if (browser === view && ready && hasWindowFocus() && view.isShown &&
+                            PairingAddress.httpsOrigin(view.url.orEmpty()) == target) {
+                            view.requestFocus()
+                            val keyboard = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                            keyboard?.showSoftInput(view, 0)
+                        }
+                    }
+                }
+                return true
+            }
             val navigation = PairingAddress.mainFrameNavigation(
                 target, request.url.toString(),
                 current && request.hasGesture() && !request.isRedirect,
@@ -415,12 +440,14 @@ class MainActivity : Activity() {
         if (PairingAddress.httpsOrigin(view.url.orEmpty()) != target) return
         val currentNavigation = navigation
         val script = """location.origin === ${JSONObject.quote(target)}
-            ? [location.pathname, document.documentElement.dataset.aliasagentMobile || ''].join(':') : ''"""
+            ? [location.pathname, document.documentElement.dataset.aliasagentMobile || ''].join(':')
+              + (document.documentElement.dataset.aliasagentSwitch === '1' ? ':switch' : '') : ''"""
         view.evaluateJavascript(script) { result ->
             if (browser !== view || navigation != currentNavigation ||
                 PairingAddress.httpsOrigin(view.url.orEmpty()) != target) return@evaluateJavascript
             when (result) {
-                "\"/:ready\"" -> {
+                "\"/:ready\"", "\"/:ready:switch\"" -> {
+                    webSwitch = result == "\"/:ready:switch\""
                     handler.removeCallbacksAndMessages(null)
                     forgetInvite.run()
                     if (!ready) view.clearHistory()
@@ -428,7 +455,8 @@ class MainActivity : Activity() {
                     preferences.edit().putString("origin", target).apply()
                     CookieManager.getInstance().flush()
                     panel.visibility = View.GONE
-                    bar.visibility = if (imeVisible) View.GONE else View.VISIBLE
+                    // Keep the original way to switch computers when paired with an older Web UI.
+                    bar.visibility = if (imeVisible || webSwitch) View.GONE else View.VISIBLE
                     hostLabel.text = target.removePrefix("https://")
                     view.visibility = View.VISIBLE
                 }

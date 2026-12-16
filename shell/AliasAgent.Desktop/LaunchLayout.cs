@@ -155,6 +155,37 @@ internal sealed class LaunchLayout
         };
     }
 
+    // Mirror the Rust worker's source layout checks before binding a port.
+    private void CheckSourceAssets(List<string> problems)
+    {
+        var native = Path.Combine(Root, "build", "dev-native");
+        var pointer = Path.Combine(native, "current.txt");
+        const string repair = "请在仓库根运行 pwsh -File scripts/rebuild_sidecar.ps1。";
+        try
+        {
+            var web = RuntimeProfile.Canonicalize(WebRoot);
+            if (!RuntimeProfile.Contains(Root, web))
+                problems.Add($"Web 客户端指向程序目录外的 {web}。请将构建文件放在 {WebRoot} 内。");
+            var version = File.Exists(pointer) ? File.ReadAllText(pointer).Trim() : "";
+            if (version.Length != 64 || !version.All(char.IsAsciiHexDigit))
+            {
+                problems.Add($"原生组件版本文件缺失或无效：{pointer}。{repair}");
+                return;
+            }
+            var bundle = Path.Combine(native, version);
+            foreach (var name in new[] { "sidecar.dll", "libcurl.dll", "zlib1.dll" })
+            {
+                var file = Path.Combine(bundle, name);
+                if (!File.Exists(file) || !RuntimeProfile.Contains(bundle, RuntimeProfile.Canonicalize(file)))
+                    problems.Add($"原生组件缺失或指向版本目录外：{file}。{repair}");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            problems.Add($"无法读取开发版启动文件：{e.Message}");
+        }
+    }
+
     public CoreCommand BuildCommand(RuntimeProfile profile, int port, string launchId)
     {
         var host = RustHost ?? Path.Combine(Root, "rust", "core-host", "target", "debug", "aliasagent-core.exe");
@@ -165,6 +196,7 @@ internal sealed class LaunchLayout
                 problems.Add($"缺少 Rust 核心：{host}。请运行 cargo build --locked --manifest-path rust/core-host/Cargo.toml");
             if (!File.Exists(Path.Combine(WebRoot, "index.html")))
                 problems.Add($"缺少 Web 客户端：{WebRoot}。请在 web 目录运行 npm ci 和 npm run build");
+            CheckSourceAssets(problems);
             if (problems.Count > 0)
                 throw new DesktopOptionException(string.Join(Environment.NewLine, problems));
         }

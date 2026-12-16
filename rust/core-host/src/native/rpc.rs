@@ -32,6 +32,7 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
             core.peers.lock().unwrap().insert(
                 id,
                 Peer {
+                    workspace: None,
                     compact: frame["compact"].as_bool().unwrap_or(false),
                     device,
                     pending: Arc::new(tokio::sync::Semaphore::new(64)),
@@ -102,6 +103,8 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                     }
                 }
                 if shutdown {
+                    #[cfg(windows)]
+                    desktop::signal_shutdown(&core.generation);
                     core.shutdown.notify_one();
                 }
             });
@@ -233,10 +236,31 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
         })
         .transpose()?;
     let device = resolved.as_deref();
+    if matches!(method, "workspace.attach" | "workspace.report") {
+        if device.is_some() && !(cfg!(feature = "mobile-fixture") && core.profile == "test") {
+            return Err(unknown());
+        }
+        return workspace::from_window(core, id, method, p);
+    }
     if let Some(device) = device {
         check_mobile(core, device, method, p)?;
     }
     match method {
+        "group.create" => {
+            let mut params = p.clone();
+            if !params.is_object() {
+                return Err(RpcError::invalid("建群参数必须为对象"));
+            }
+            // The scope is derived from the authenticated transport, never the client.
+            params["_createScope"] = json!(
+                device
+                    .map(|d| format!("mobile/{d}"))
+                    .unwrap_or_else(|| "local".into())
+            );
+            store::handle(core, method, &params)
+                .await
+                .ok_or_else(unknown)?
+        }
         "group.list" | "session.list" if device.is_some() => {
             let mut page = store::handle(core, method, p).await.ok_or_else(unknown)??;
             filter_group_links(
@@ -257,7 +281,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 }
             }
             let mut ping = json!({"ok":true,"service":"alias-agent-headless-core","protocolVersion":1,
-                "sessionListEvents":true,"profile":core.profile});
+                "atomicGroupCreate":true,"sessionListEvents":true,"profile":core.profile});
             if let Some(device) = device {
                 ping["dataRoot"] = json!(format!("mobile/{device}"));
             } else {
@@ -294,6 +318,8 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             core.wait_for_debug_stall().await;
             Ok(json!({"ok":true,"stalledSeconds":secs}))
         }
+        "workspace.inspect" => workspace::editor(core, method, p).await,
+        "workspace.show" if workspace::is_editor(p) => workspace::editor(core, method, p).await,
         "workspace.show" => {
             let fields = p.as_object().unwrap().len();
             match p["target"].as_str() {
@@ -461,6 +487,10 @@ mod cross_access {
         std::fs::create_dir_all(&root).unwrap();
         let core = crate::native::fixture::core(&root);
         for method in [
+            "workspace.show",
+            "workspace.inspect",
+            "workspace.attach",
+            "workspace.report",
             "group.participant.grant",
             "group.participant.revoke",
             "group.child.create",

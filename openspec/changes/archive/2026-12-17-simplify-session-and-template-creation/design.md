@@ -1,6 +1,6 @@
 ## Context
 
-以 [12 月 16 日审阅](../../../Docs/interaction-review-2026-12-16.md) 的编号跟踪，原型只演示普通路径。当前 `App.tsx` 的两个新建入口最终都走 `group.create`。顶层会话统一为群，单人直答取决于内部成员数。旧截图中的默认单聊和空群创建仅有历史意义，空群只保留修复路径。已有[列表](../archive/2026-12-15-add-parent-child-group-collaboration/evidence/android-tree.png)和[输入区](../archive/2026-12-15-add-parent-child-group-collaboration/evidence/android-home.png)截图可定位问题，不充当新验收结果。
+以 [12 月 16 日审阅](../../../../Docs/interaction-review-2026-12-16.md) 的编号跟踪，原型只演示普通路径。当前 `App.tsx` 的两个新建入口最终都走 `group.create`。顶层会话统一为群，单人直答取决于内部成员数。旧截图中的默认单聊和空群创建仅有历史意义，空群只保留修复路径。已有[列表](../2026-12-15-add-parent-child-group-collaboration/evidence/android-tree.png)和[输入区](../2026-12-15-add-parent-child-group-collaboration/evidence/android-home.png)截图可定位问题，不充当新验收结果。
 
 ## Goals / Non-Goals
 
@@ -48,7 +48,7 @@
 
 ### D6 相邻变更与验收（02、15、20）
 
-[隧道恢复](../stabilize-mobile-tunnel-recovery/design.md)负责未发送、结果未知和同群核对，本变更负责加人草稿不会被折叠或导航覆盖。[配对引导](../clarify-mobile-pairing-recovery/design.md)负责原生连接栏和公网设置动作，主变更保留能到达同一连接面板的入口。按同一群、同一成员、同一次操作合并证据。已存在的共享风格或连接改动按实际代码衔接，不重写其底层协议。
+[隧道恢复](../../stabilize-mobile-tunnel-recovery/design.md)负责未发送、结果未知和同群核对，本变更负责加人草稿不会被折叠或导航覆盖。[配对引导](../../clarify-mobile-pairing-recovery/design.md)负责原生连接栏和公网设置动作，主变更保留能到达同一连接面板的入口。按同一群、同一成员、同一次操作合并证据。已存在的共享风格或连接改动按实际代码衔接，不重写其底层协议。
 
 ## Risks / Trade-offs
 
@@ -59,3 +59,7 @@
 ## Migration Plan
 
 先验证旧行为和数据升级，再落地核心与 CLI、建群与群资料、消息、模板设置。新持久化字段或表走版本化迁移和快照，旧数据不重建实例。保留旧调用兼容测试。回退前保留新库及附件，使用匹配版本的快照和程序，核对旧群、手动标题、模板和私有可见范围。界面回退不能代替数据库回退。
+
+## 编辑器验收入口
+
+工作区就绪后按连接登记。新目标仅投递给唯一就绪窗口，旧导航保持原协议。核对时由核心生成单次标识，向原连接查询已渲染编辑器。只传递允许的状态和几何量，不保存草稿副本。字段采用枚举，拒绝任意选择器。生产手机不参与，仅测试配置的独立配对构建允许手机作为受查询窗口。焦点与可见视口可供核对，系统键盘及实际遮挡仍需同根截图。

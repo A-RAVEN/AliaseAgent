@@ -1,0 +1,62 @@
+{
+  "testRoot": "C:\\Users\\76956\\AppData\\Local\\Temp\\aliasagent-uxcreation\\aliasagent-test-work",
+  "desktop": {
+    "shellPid": 10288,
+    "host": 4988,
+    "worker": 44576,
+    "port": 18946,
+    "exit": 0,
+    "shellSha256": "65CC89BE2C21AD6EDFC5D60FC219E8CBF2DEBE514A18BAB2F70EBED9C9C07931",
+    "coreSha256": "54D82D2B474A29D7E6376F7201570FBEC69BA1C6DC6E3C5E5DB61209F30DE022",
+    "cliSha256": "0A8B43CA80E65132947C5B071B55C9B90AEC4E6B1C678954015522AE58947959",
+    "webSha256": "6BE0971C6503E2F9510D740C34A8272EF1AA7362A3AA20F3674025E76633C957",
+    "screens": [
+      {
+        "sha256": "F31ADD1E5972F5A36E73E8E659115CBD7F037999D6421111595D92EF77543D11",
+        "file": "pc-child.png"
+      },
+      {
+        "sha256": "7337C6B18ECA50F754A8A8AC50D8D518AD6D5B4E266B18873B1D9F162EA9B9B5",
+        "file": "pc-recovered.png"
+      },
+      {
+        "sha256": "B764C8B6FE8B6470F3AF57DDBCDCCDB728FDEBFDF4CEE280BEDE0882C7CB0A0C",
+        "file": "pc-reviewer.png"
+      },
+      {
+        "sha256": "4DC7E311DE53B3743E941D11B65427D8D98DFF0A63BBE76B878BFB150C3A6869",
+        "file": "pc-solo.png"
+      },
+      {
+        "sha256": "9BD27AF9B7F4D18DB5010F73B563328EFBB07BD5D91D6CEE0E4E8E43D0951362",
+        "file": "pc-style.png"
+      },
+      {
+        "sha256": "77414497B5A5DB2791D0F6E97A1071FC653B8266891B5484B797DFF0AE097C69",
+        "file": "pc-team.png"
+      }
+    ]
+  },
+  "mobile": {
+    "releaseVersion": "1.6.0-rc.7",
+    "hostSha256": "f50fc2fdfa6aa1ef3ad50aa0584c81a695f97daa39bf60cf41fd6b45bc71a811",
+    "cliSha256": "87fed0728bf903e308c92c4faa010bfe61782b3dc35a892979ba602e89d93468",
+    "fixtureWorkerSha256": "dfce225a21f4957bbdb8ff22de40ec76686427d508b74c60e868ec764a7483b8",
+    "fixtureWorker": true,
+    "existingAuthorizationUpgraded": true
+  },
+  "deviceCleanup": true,
+  "adb": 43708,
+  "verifiedSourceWeb": "D7F169E461167FD486D6271726637755F714ACCCA97DF318F9D271B63486970B",
+  "release": {
+    "at": "2026-12-17T00:21:07.4196538+08:00",
+    "pid": 47144,
+    "title": "AliasAgent",
+    "handle": 463472,
+    "version": "1.7.0",
+    "port": 16705,
+    "worker": 30144,
+    "profile": "daily",
+    "ok": true
+  }
+}

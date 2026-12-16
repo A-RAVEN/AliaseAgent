@@ -1,0 +1,9 @@
+{
+  "code": 0,
+  "shell": 47144,
+  "workerPid": 30144,
+  "response": "{\"ok\":true}",
+  "hostPid": 10244,
+  "time": "2026-12-17T01:10:05.9675697+08:00",
+  "method": "core.shutdown"
+}

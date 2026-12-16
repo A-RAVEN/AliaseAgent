@@ -74,6 +74,9 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
 
     [Theory]
     [InlineData("worker-missing")]
+    [InlineData("missing-sidecar")]
+    [InlineData("missing-web")]
+    [InlineData("outside-web")]
     [InlineData("missing-native-flag")]
     [InlineData("legacy-layout")]
     [InlineData("wrong-build")]
@@ -111,6 +114,9 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
             "scripts/fetch_worker.py", "scripts/browser_worker.py", "scripts/requirements.txt",
         };
         if (damage == "listed-engine") files.Add("core/old-runtime.exe");
+        if (damage == "missing-sidecar") files.Remove("native/sidecar.dll");
+        if (damage == "missing-web") files.Remove("web/dist/index.html");
+        if (damage == "outside-web") manifest["webRoot"] = "../web/dist";
         if (transport == "rust") files.Add("core/vcruntime140.dll");
         if (listedHost != null) files.Add(listedHost);
         if (damage != "missing-native-flag") manifest["nativeRust"] = true;

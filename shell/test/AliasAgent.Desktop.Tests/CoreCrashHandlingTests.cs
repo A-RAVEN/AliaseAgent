@@ -38,6 +38,32 @@ public class CoreCrashHandlingTests
     // ---------------------------------------------------------------------
 
     [Fact]
+    public void HiddenWindowAcceptsOnlyItsOwnShutdownSignal()
+    {
+        var state = new ShellStateMachine();
+        state.ForceStateForTests(ShellState.HiddenToTray);
+        var name = $@"Local\AliasAgent.CoreShutdown.{RuntimeProfile.NewLaunchId()}";
+        using var shell = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        using var worker = EventWaitHandle.OpenExisting(name);
+        worker.Set();
+        var next = ShellApplication.IsRequestedShutdown(0, shell) ? ShellEvent.ExitRequested : ShellEvent.CoreUnexpectedExit;
+        Assert.Equal(ShellState.Stopping, state.Transition(next));
+    }
+
+    [Fact]
+    public void ShutdownRequiresSignalForCurrentLaunchAndCleanExit()
+    {
+        using var active = new EventWaitHandle(false, EventResetMode.ManualReset);
+        using var previous = new EventWaitHandle(true, EventResetMode.ManualReset);
+        Assert.False(ShellApplication.IsRequestedShutdown(0, null));
+        Assert.False(ShellApplication.IsRequestedShutdown(0, active));
+        Assert.True(ShellApplication.IsRequestedShutdown(0, previous));
+        active.Set();
+        Assert.False(ShellApplication.IsRequestedShutdown(1, active));
+        Assert.True(ShellApplication.IsRequestedShutdown(0, active));
+    }
+
+    [Fact]
     public void StartupMustWireThePermanentCrashSubscription()
     {
         var repoRoot = new RepoRootLocator().Locate();

@@ -94,7 +94,13 @@ pub(super) async fn switch_template(core: &Core, p: &Value) -> RpcResult {
     let Some(member) = member else {
         return handle(core, "session.switchTemplate", p);
     };
-    let params = json!({"groupId":id,"memberId":member,"templateName":name});
+    if optional(p, "expectedMemberId")?.is_some_and(|expected| expected != member) {
+        return Err(invalid("唯一成员已变更"));
+    }
+    let mut params = json!({"groupId":id,"memberId":member,"templateName":name});
+    if let Some(revision) = p.get("expectedRevision") {
+        params["expectedRevision"] = revision.clone();
+    }
     let result = edit(core, "group.member.update", &params, true).await?;
     Ok(
         json!({"sessionId":id,"templateName":name,"agentType":name,"promptSnapshotRetained":result["promptSnapshotRetained"]}),
@@ -203,7 +209,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
         "session.rename" => {
             let title = text(p, "title")?.trim();
             db.execute(
-                "UPDATE sessions SET title=?,updated_at=? WHERE id=?",
+                "UPDATE sessions SET title=?,updated_at=?,auto_title=0 WHERE id=?",
                 params![title, now_ms(), id],
             )?;
             let result = get(&db, id)?;
@@ -479,14 +485,72 @@ fn rounds(value: &Value) -> Result<Option<i64>, RpcError> {
     }
     value
         .as_i64()
-        .filter(|n| (1..=50).contains(n))
+        .filter(|n| (1..=100).contains(n))
         .map(Some)
-        .ok_or_else(|| invalid("maxRounds 必须是 1..50 的整数或 null"))
+        .ok_or_else(|| invalid("maxRounds 必须是 1..100 的整数或 null"))
 }
 
 fn create(core: &Core, db: &mut Connection, cfg: &Value, p: &Value, group: bool) -> RpcResult {
+    use sha2::{Digest, Sha256};
     let tx = db.transaction()?;
-    let result = create_in(&tx, cfg, p, group)?;
+    let request = if group {
+        let key = optional(p, "clientRequestId")?;
+        if key.is_some_and(|k| k.trim().is_empty() || k.len() > 256) {
+            return Err(invalid("clientRequestId 不能为空或超过 256 字节"));
+        }
+        if let Some(input) = p.get("members") {
+            let list = input
+                .as_array()
+                .ok_or_else(|| invalid("members 必须为数组"))?;
+            if !list.is_empty() && key.is_none() {
+                return Err(invalid("多人建群必须提供 clientRequestId"));
+            }
+        }
+        key
+    } else {
+        None
+    };
+    let scope = optional(p, "_createScope")?.unwrap_or("local");
+    let digest = request.map(|_| format!("{:x}", Sha256::digest(p.to_string())));
+    if let (Some(key), Some(hash)) = (request, digest.as_ref()) {
+        let previous = tx.query_row(
+            "SELECT digest,group_id,member_ids FROM group_create_receipts WHERE scope=? AND request_id=?",
+            params![scope,key], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))
+        ).optional()?;
+        if let Some((saved, id, ids)) = previous {
+            if &saved != hash {
+                return Err(invalid(
+                    "request_conflict: 同一 clientRequestId 的建群内容不同",
+                ));
+            }
+            if !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)",
+                [&id],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(invalid("group_deleted: 该请求创建的群已删除"));
+            }
+            let mut row = get(&tx, &id)?;
+            row["members"] = members::list(&tx, cfg, &id)?;
+            row["commonNotes"] = json!(notes(&tx, &id)?);
+            let ids: Vec<String> =
+                serde_json::from_str(&ids).map_err(|_| internal("建群记录无效"))?;
+            return Ok(json!({"group":row,"initialMemberIds":ids,"replayed":true}));
+        }
+    }
+    let mut result = create_in(&tx, cfg, p, group)?;
+    if let (Some(key), Some(hash)) = (request, digest) {
+        let row = &result["group"];
+        let ids: Vec<_> = row["members"]
+            .as_array()
+            .ok_or_else(|| internal("建群结果缺少成员名单"))?
+            .iter()
+            .map(|m| field(m, "id"))
+            .collect();
+        tx.execute("INSERT INTO group_create_receipts(scope,request_id,digest,group_id,member_ids) VALUES(?,?,?,?,?)",
+            params![scope,key,hash,field(row,"id"),json!(ids).to_string()])?;
+        result["initialMemberIds"] = json!(ids);
+    }
     tx.commit()?;
     event(
         core,
@@ -498,10 +562,9 @@ fn create(core: &Core, db: &mut Connection, cfg: &Value, p: &Value, group: bool)
 }
 
 pub(super) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) -> RpcResult {
-    let title = optional(p, "title")?
+    let explicit = optional(p, "title")?
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(if group { "新组" } else { "New Chat" });
+        .filter(|s| !s.is_empty());
     let path = workspace(optional(p, "workspace")?.unwrap_or(""))?;
     let common = optional(p, "commonNotes")?.filter(|s| !s.trim().is_empty());
     let id = new_id();
@@ -532,16 +595,48 @@ pub(super) fn create_in(tx: &Connection, cfg: &Value, p: &Value, group: bool) ->
     let parallel = boolean(p, "parallelEnabled", true)?;
     let max = rounds(&p["maxRounds"])?;
     tx.execute("INSERT INTO sessions(id,title,agent_type,kind,created_at,updated_at,workspace,reactions_enabled,max_reaction_rounds,parallel_enabled)
-        VALUES(?1,?2,?3,'group',?4,?4,?5,?6,?7,?8)",params![id,title,name,now,path,reactions,max,parallel])?;
+        VALUES(?1,?2,?3,'group',?4,?4,?5,?6,?7,?8)",params![id,explicit.unwrap_or(&name),name,now,path,reactions,max,parallel])?;
     if let Some(body) = common {
         save_notes(&tx, &id, body)?;
     }
     let member = members::modify_in(&tx, cfg, &get(&tx, &id)?, "group.member.add", &first)?;
-    let mut row = get(&tx, &id)?;
-    row["members"] = json!([member["member"]]);
+    let mut roster = vec![member["member"].clone()];
+    if group {
+        for (index, input) in p["members"].as_array().into_iter().flatten().enumerate() {
+            if !input.is_object()
+                || ["id", "memberId", "ownerMemberId", "groupId"]
+                    .iter()
+                    .any(|k| input.get(*k).is_some())
+            {
+                return Err(invalid(format!(
+                    "members[{index}] 成员参数无效，ID 由核心生成"
+                )));
+            }
+            let mut item = input.clone();
+            if item.get("name").is_none() {
+                item["name"] = item["templateName"].clone();
+            }
+            let added = members::modify_in(tx, cfg, &get(tx, &id)?, "group.member.add", &item)
+                .map_err(|e| invalid(format!("members[{index}]: {}", e.message)))?;
+            roster.push(added["member"].clone());
+        }
+    }
+    if explicit.is_none() {
+        let names = roster
+            .iter()
+            .map(|m| field(m, "name"))
+            .collect::<Vec<_>>()
+            .join("、");
+        let title = names.chars().take(40).collect::<String>();
+        tx.execute(
+            "UPDATE sessions SET title=?,auto_title=1 WHERE id=?",
+            params![title, id],
+        )?;
+    }
+    let mut row = get(tx, &id)?;
+    row["members"] = json!(roster);
     row["commonNotes"] = json!(common);
     if group {
-        row["commonNotes"] = json!(common);
         Ok(json!({"group":row}))
     } else {
         Ok(json!({"session":row}))

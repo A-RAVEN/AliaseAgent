@@ -1,4 +1,5 @@
 import { usePhoneEditor, usePhonePages } from '../layout/phoneNavigation';
+import { focusEditor, type EditorRequest } from '../workspaceEditor';
 // 模板编辑页（change `web-management-ui` 任务 3.4 / design D9）。
 //
 // 字段：provider / model / tools / systemPrompt / thinkingEffort（执行层合法集合，
@@ -10,6 +11,7 @@ import { usePhoneEditor, usePhonePages } from '../layout/phoneNavigation';
 // 字段原样保留），失败原因直接显示核心给的那句（含字段名）。
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { permissionSummary } from './memberChoice';
 import { uploadAvatarFile } from '../avatars/upload';
 import {
   defaultEffortForCatalogEntry,
@@ -39,10 +41,12 @@ import { ImageModelPicker } from './ImageModelPicker';
 import { ConfigurationPageLoadStatus, useConfigurationPageLoad } from './ConfigurationPageLoad';
 
 export interface TemplatesPageProps {
+  editorRequest?: EditorRequest;
   client: CoreClient;
   connectionStatus?: ConnectionStatus;
   onClose: () => void;
   onChanged: () => void;
+  onCreated?: (name: string) => void;
   /**
    * 头像路径 → data URL 的**共用缓存**（change `chat-bubbles-avatars` D2：四个调用点
    * 共用 App 层那一份去重缓存，本组件不自己发 `attachment.read`）。
@@ -104,10 +108,11 @@ const EMPTY_FORM: TemplateFormState = {
 };
 
 export function TemplatesPage({
+  editorRequest,
   client,
   connectionStatus = 'open',
   onClose,
-  onChanged,
+  onChanged, onCreated,
   avatarDataUrls,
   onResolveAvatar,
 }: TemplatesPageProps) {
@@ -148,15 +153,71 @@ export function TemplatesPage({
   const [providerKinds, setProviderKinds] = useState<Record<string, string | undefined>>({});
   const [probingProvider, setProbingProvider] = useState<string | null>(null);
   const [form, setForm] = useState<TemplateFormState | null>(null);
-  const phoneEditing = usePhoneEditor('template-editor', form, setForm, null);
+  const editor = useRef<HTMLDivElement>(null);
+  const [modelQuery, setModelQuery] = useState<string>();
+  const [manualCapabilities, setManualCapabilities] = useState(false);
+  const pristine = useRef('');
+  const [avatarDraft, setAvatarDraft] = useState<string | null | undefined>(undefined);
+  const fingerprint = JSON.stringify([form, composition, avatarDraft]);
+  const dirty = useRef(false);
+  const formStart = useRef(false);
+  const discard = () => !dirty.current || window.confirm('放弃当前模板未保存的修改？取消可继续编辑。');
+  const cancel = () => {
+    if (!discard()) return;
+    dirty.current = false;
+    formStart.current = false;
+    setForm(null);
+    setAvatarDraft(undefined);
+    if (onCreated) { if (navigation?.top === 'template-editor') navigation.back('template-editor'); onClose(); }
+  };
+  const leaveFromHistory = () => {
+    if (!formStart.current) return;
+    if (!discard()) {
+      // Wait for the popstate handler to finish removing the old entry.
+      queueMicrotask(() => navigation?.open({name:'template-editor', leave:leaveFromHistory}));
+      return;
+    }
+    dirty.current = false;
+    setForm(null);
+    if (onCreated) onClose();
+  };
+  usePhoneEditor('template-editor', form, next => {
+    if (next) setForm(next);
+    else leaveFromHistory();
+  }, null);
   const [toolsEdited, setToolsEdited] = useState(false);
   const [formVersion, setFormVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [deleteErrors, setDeleteErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   // 头像三态草稿：undefined = 没碰（保存时不带该字段）、null = 清除、字符串 = 设为该路径。
-  const [avatarDraft, setAvatarDraft] = useState<string | null | undefined>(undefined);
   const avatarFileRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (!error || !editor.current) return;
+    const field = /窗口|context/i.test(error) ? 'max-context'
+      : /模型|model/i.test(error) ? 'model'
+      : /provider|服务/i.test(error) ? 'provider'
+      : /推理|effort/i.test(error) ? 'thinking' : 'name';
+    const node = editor.current.querySelector<HTMLElement>('[data-testid="template-form-' + field + '"]');
+    node?.focus();
+    node?.scrollIntoView?.({block:'center'});
+  }, [error]);
+  useEffect(() => {
+    if (form && !formStart.current) {
+      pristine.current = fingerprint;
+      setManualCapabilities(!!form.originalName && !!form.maxContextTokens);
+      setModelQuery(undefined);
+    }
+    formStart.current = !!form;
+    dirty.current = !!form && (fingerprint !== pristine.current || modelQuery !== undefined || editingStyle);
+  }, [fingerprint, form, modelQuery, editingStyle]);
+  useEffect(() => {
+    const protect = (event: Event) => {
+      if (dirty.current && !window.confirm('放弃当前模板未保存的修改？取消可继续编辑。')) event.preventDefault();
+    };
+    window.addEventListener('aliasagent:leave-template',protect);
+    return () => window.removeEventListener('aliasagent:leave-template',protect);
+  }, []);
 
   const read = useCallback(async () => {
     const [list, config] = await Promise.all([
@@ -202,6 +263,31 @@ export function TemplatesPage({
   }, [client]);
   const list = useConfigurationPageLoad(connectionStatus, read, true);
   const { load } = list;
+  function editTemplate(template: TemplateSummary) {
+    setError(null);
+    setAvatarDraft(undefined);
+    setFormVersion(version => version + 1);
+    setForm(formFromTemplate(template));
+    setDeriveSource(undefined);
+    setToolsEdited(true);
+    setComposition(template.promptComposition);
+    setShowComposition(false);
+  }
+  useEffect(() => {
+    const destination = editorRequest?.editor;
+    if (!editorRequest || destination?.target !== 'templateEditor' || !list.current) return;
+    if (form?.originalName === destination.id) {
+      focusEditor(destination);
+    } else if (!dirty.current && !busy && !showLibrary) {
+      const row = templates.find(item => item.name === destination.id);
+      if (row) {
+        formStart.current = false;
+        editTemplate(row);
+        return;
+      }
+    }
+    editorRequest.done();
+  }, [editorRequest, list.current, templates, form, busy, showLibrary]);
 
   // 列表里各模板的头像字节交给 App 层共用缓存去取（组件不自己发 attachment.read）。
   useEffect(() => {
@@ -242,7 +328,11 @@ export function TemplatesPage({
     : undefined;
   const effortOptions = providerIsExternal
     ? effortOptionsForCatalogEntry(selectedEntry, agy ? [] : thinkingEfforts)
-    : thinkingEfforts;
+    : thinkingEfforts.filter(level => !selectedEntry?.supported_reasoning_levels ||
+        selectedEntry.supported_reasoning_levels.some(e => e.effort === level));
+  const autoEffort = selectedEntry?.supported_reasoning_levels && effortOptions.length
+    ? '自动 · ' + effortOptions[Math.floor((effortOptions.length - 1) / 2)] : '自动';
+  const probeRevision = useRef(0);
 
   /** Codex provider 的模型目录为空：先探测一次（loading 可见；失败退回自由文本）。 */
   const ensureExternalCatalog = useCallback(
@@ -250,20 +340,26 @@ export function TemplatesPage({
       if (!providerName) return;
       if (isExternalProvider({ kind: providerKinds[providerName] }) !== true) return;
       if ((catalogs[providerName] ?? []).length > 0) return;
+      const version = ++probeRevision.current;
       setProbingProvider(providerName);
       try {
         await client.request('provider.probe', { providerName });
-        await load();
+        if (version === probeRevision.current) await load();
       } catch {
         // 失败不阻塞保存：界面会退回模型自由文本 + 可见提示。
       } finally {
-        setProbingProvider(current => current === providerName ? null : current);
+        if (version === probeRevision.current) setProbingProvider(current => current === providerName ? null : current);
       }
     },
     [catalogs, client, load, providerKinds],
   );
 
   const selectedProvider = form?.provider;
+  useEffect(() => {
+    if (!selectedProvider || isLocal(selectedProvider)) return;
+    void ensureExternalCatalog(selectedProvider);
+    return () => { probeRevision.current++; };
+  }, [selectedProvider]);
   useEffect(() => {
     if (connectionStatus !== 'open' || !selectedProvider || (selectedProvider !== localCodex && selectedProvider !== localAntigravity)) return;
     let active = true;
@@ -294,6 +390,11 @@ export function TemplatesPage({
         if (input.length > 0) next.inputModalities = input;
       }
     }
+    if (manualCapabilities && (next.maxContextTokens !== form.maxContextTokens ||
+        next.inputModalities.join() !== form.inputModalities.join()) &&
+        !window.confirm('该模型的窗口或图片能力与手动设置不同，使用目录值？取消将保留当前模型。')) return;
+    setManualCapabilities(false);
+    setModelQuery(undefined);
     setForm(next);
   };
 
@@ -303,11 +404,23 @@ export function TemplatesPage({
   const recommendedTools = (provider: string) =>
     [...new Set(targets?.find((target) => target.provider === provider)?.recommendedTools ?? defaultTools)];
 
+  const launched = useRef(false);
+  useEffect(() => {
+    if (onCreated && providers.length && !launched.current) {
+      launched.current = true;
+      setForm({...EMPTY_FORM,provider:providers[0],tools:recommendedTools(providers[0])});
+
+    }
+  }, [onCreated,providers]);
   const save = async () => {
     if (!form) return;
     setError(null);
     setBusy(true);
     try {
+      if (!form.name.trim()) throw new Error('请输入模板名');
+      if (form.thinkingEffort && selectedEntry?.supported_reasoning_levels && !effortOptions.includes(form.thinkingEffort)) {
+        throw new Error('当前模型不支持已选推理档位，请重新选择。');
+      }
       const payload = templateSavePayload(form);
       if (providerIsExternal && (form.originalName || form.compactionStyle || deriveSource)) {
         for (const field of ['compactionStyle', 'compactionTemplate', 'compactionInstructions', 'compactionL1Instructions', 'compactionL2Instructions']) {
@@ -326,10 +439,16 @@ export function TemplatesPage({
       } else {
         await client.request('template.save', payload);
       }
+      dirty.current = false;
+      formStart.current = false;
       setForm(null);
       setAvatarDraft(undefined);
-      await load();
       onChanged();
+      if (onCreated) {
+        if (navigation?.top === 'template-editor') navigation.back('template-editor');
+        onCreated(form.name.trim());
+      }
+      else await load();
     } catch (saveError: unknown) {
       setError(errorText(saveError));
     } finally {
@@ -354,6 +473,7 @@ export function TemplatesPage({
   };
 
   const remove = async (name: string) => {
+    if (name === 'general' || !window.confirm('删除模板「' + name + '」？删除后无法撤销。')) return;
     setError(null);
     setDeleteErrors((previous) => {
       const next = { ...previous };
@@ -374,18 +494,22 @@ export function TemplatesPage({
   return (
     <section
       data-testid="templates-page"
+      data-workspace-editor={form ? 'templateEditor' : undefined}
+      data-workspace-id={form?.originalName ?? undefined}
+      data-dirty={!!form && formStart.current && (fingerprint !== pristine.current || modelQuery !== undefined || editingStyle)}
+      data-pending={busy}
       className="flex h-full flex-col bg-bg text-fg"
       aria-label="Agent 模板管理"
     >
       <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <div>
-          <h2 className="text-xl font-semibold">Agent 模板</h2>
+          <h2 className="text-xl font-semibold">{form ? form.originalName ? '编辑模板' : '新增模板' : 'Agent 模板'}</h2>
           <p data-testid="template-effective-note" className="text-xs text-muted">
             {effectiveNote}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" className="rounded-card border border-line px-3 py-1 text-sm"
+          {!form && !onCreated && <><button type="button" className="rounded-card border border-line px-3 py-1 text-sm"
             onClick={openLibrary}>场景素材库</button>
           <button
             type="button"
@@ -408,11 +532,11 @@ export function TemplatesPage({
             className="rounded-card bg-accent px-3 py-1 text-sm font-semibold text-bg"
           >
             添加模板
-          </button>
+          </button></>}
           <button
             type="button"
             data-testid="templates-close"
-            onClick={phoneEditing ? () => setForm(null) : onClose}
+            onClick={form ? cancel : onClose}
             className="rounded-card border border-line px-3 py-1 text-sm text-muted hover:text-fg"
           >
             关闭
@@ -430,13 +554,14 @@ export function TemplatesPage({
         </p>
       )}
 
-      {form && (
-        <div className="min-h-0 flex-3 overflow-y-auto border-b border-line px-4 py-3">
+      {form && <>
+        <div ref={editor} data-testid="template-fields" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="text-xs text-muted">
               模板名{renameAllowed ? '（未被会话使用时可改名）' : '（创建后不可改）'}
               <input
                 data-testid="template-form-name"
+                data-workspace-field="name"
                 readOnly={form.originalName !== null && !renameAllowed}
                 data-readonly={form.originalName !== null && !renameAllowed ? 'true' : 'false'}
                 value={form.name}
@@ -451,6 +576,10 @@ export function TemplatesPage({
                 value={form.provider}
                 onChange={(event) => {
                   const provider = event.target.value;
+                  probeRevision.current++;
+                  setProbingProvider(null);
+                  setModelQuery(undefined);
+                  setManualCapabilities(false);
                   setForm({
                     ...form,
                     provider,
@@ -460,7 +589,7 @@ export function TemplatesPage({
                       ? recommendedTools(provider)
                       : form.tools,
                   });
-                  if (!isLocal(provider)) void ensureExternalCatalog(provider);
+
                 }}
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
               >
@@ -480,6 +609,7 @@ export function TemplatesPage({
               {providerIsExternal && !isLocal(form.provider) && catalog.length > 0 ? (
                 <select
                   data-testid="template-form-model"
+                  data-workspace-field="model"
                   value={form.model}
                   onChange={(event) => onPickCatalogModel(event.target.value)}
                   className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
@@ -497,13 +627,19 @@ export function TemplatesPage({
               ) : (
                 <input
                   data-testid="template-form-model"
+                  data-workspace-field="model"
                   data-free-text={providerIsExternal ? 'true' : 'false'}
                   placeholder={isLocal(form.provider) ? `使用 ${runtime} 默认模型` : undefined}
                   list="template-model-options"
-                  value={form.model}
-                  onChange={(event) =>
-                    agy ? onPickCatalogModel(event.target.value) : setForm({ ...form, model: event.target.value })
-                  }
+                  value={modelQuery ?? form.model}
+                  onChange={event => setModelQuery(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && modelQuery !== undefined) {
+                      event.preventDefault();
+                      onPickCatalogModel(modelQuery.trim());
+                    }
+                    if (event.key === 'Escape') setModelQuery(undefined);
+                  }}
                   className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                 />
               )}
@@ -515,24 +651,13 @@ export function TemplatesPage({
                 ))}
               </datalist>
             </label>
-            {!providerIsExternal && (
-              <label className="text-xs text-muted">
-                从目录选模型（回填窗口与模态）
-                <select
-                  data-testid="template-form-catalog-model"
-                  value=""
-                  onChange={(event) => onPickCatalogModel(event.target.value)}
-                  className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-                >
-                  <option value="">（目录 {catalog.length} 条）</option>
-                  {catalog.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.display_name ?? entry.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            {modelQuery !== undefined && <div className="flex items-center gap-2 text-xs">
+              <button type="button" className="rounded-card bg-accent px-3 py-2 text-bg"
+                onClick={() => onPickCatalogModel(modelQuery.trim())}>
+                {catalog.some(e => e.id === modelQuery.trim()) ? '使用目录模型' : '确认模型 ID'}
+              </button>
+              <button type="button" onClick={() => setModelQuery(undefined)}>取消选择</button>
+            </div>}
             <label className="text-xs text-muted">
               推理强度
               <select
@@ -543,9 +668,9 @@ export function TemplatesPage({
                 }
                 className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
               >
-                <option value="">{agy ? 'CLI 默认' : '关闭'}</option>
+                <option value="">{providerIsExternal ? '运行时默认' : autoEffort}</option>
                 {form.thinkingEffort && !effortOptions.includes(form.thinkingEffort) && (
-                  <option value={form.thinkingEffort}>{form.thinkingEffort}</option>
+                  <option value={form.thinkingEffort}>{form.thinkingEffort} · 请核对</option>
                 )}
                 {effortOptions.map((effort) => (
                   <option key={effort} value={effort}>
@@ -569,23 +694,11 @@ export function TemplatesPage({
                 {runtime} 的输入模态、上下文窗口与压缩参数由运行时管理。
               </p>
             )}
-            {!providerIsExternal && (
-              <label className="text-xs text-muted">
-                上下文窗口覆盖（留空 = 用目录窗口）
-                <input
-                  data-testid="template-form-max-context"
-                  value={form.maxContextTokens}
-                  onChange={(event) =>
-                    setForm({ ...form, maxContextTokens: event.target.value })
-                  }
-                  className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-                />
-              </label>
-            )}
             <label className="col-span-full text-xs text-muted">
               系统提示词
               <textarea
                 data-testid="template-form-system-prompt"
+                data-workspace-field="systemPrompt"
                 value={form.systemPrompt}
                 onChange={(event) =>
                   setForm({ ...form, systemPrompt: event.target.value })
@@ -594,6 +707,40 @@ export function TemplatesPage({
                 className="mt-1 w-full rounded-card border border-line bg-surface px-2 py-1 text-sm text-fg"
               />
             </label>
+            <div className="col-span-full text-xs text-muted">工具权限 · {permissionSummary(form.tools)} · {form.tools.length} 项</div>
+            {!providerIsExternal && <fieldset className="min-w-0 space-y-2 rounded-card border border-line p-3 sm:col-span-2">
+              <legend className="px-1 text-sm font-semibold text-fg">上下文整理</legend>
+              <MemoryStyleEditor key={formVersion} client={client} styles={styles} form={form}
+                change={patch => setForm(old => old && { ...old, ...patch })}
+                refresh={load} disabled={busy || !list.current} onEditing={setEditingStyle} />
+              <label className="block text-xs text-muted">整理模板
+                <select aria-label="整理模板" className="mt-1 block h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                  value={form.compactionTemplate ?? ''}
+                  onChange={e => setForm({ ...form, compactionTemplate: e.target.value })}>
+                  <option value="">沿用当前模型</option>
+                  {templates.filter(t => t.name !== form.name.trim() && t.provider && !isLocal(t.provider) &&
+                    !isExternalProvider({ kind: providerKinds[t.provider] })).map(t =>
+                    <option key={t.name} value={t.name}>{t.name} · {t.provider} / {t.model}</option>)}
+                </select>
+              </label>
+              <p className="text-xs text-muted">只借用模型和静态系统提示，不继承工具或其他成员的对话。留空沿用内置要求。</p>
+              <CompactionPreview result={review} />
+            </fieldset>}
+            <details className="col-span-full space-y-3" open={!!error || !!(!providerIsExternal && form.model && !selectedEntry?.context_window && !form.maxContextTokens)
+              || form.tools.some(name => !toolGroups.some(group => group.tools.some(tool => tool.name === name)))}>
+              <summary className="cursor-pointer text-sm font-medium">高级设置 · 工具、头像、场景与运行参数</summary>
+            {!providerIsExternal && (
+              <label className="text-xs text-muted">
+                上下文窗口覆盖（留空 = 用目录窗口）
+                <input
+                  data-testid="template-form-max-context"
+                  data-workspace-field="maxContextTokens"
+                  value={form.maxContextTokens}
+                  onChange={event => { setManualCapabilities(true); setForm({ ...form, maxContextTokens: event.target.value }); }}
+                  className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
+                />
+              </label>
+            )}
             <div className="col-span-full space-y-2 rounded-card border border-line p-2 text-xs">
               <button type="button" className="rounded-card border border-line px-2 py-1"
                 onClick={() => setShowComposition(!showComposition)}>场景组合</button>
@@ -654,12 +801,10 @@ export function TemplatesPage({
                         type="checkbox"
                         data-testid={`template-modality-${modality}`}
                         checked={form.inputModalities.includes(modality)}
-                        onChange={() =>
-                          setForm({
-                            ...form,
-                            inputModalities: toggle(form.inputModalities, modality),
-                          })
-                        }
+                        onChange={() => {
+                          setManualCapabilities(true);
+                          setForm({...form, inputModalities: toggle(form.inputModalities, modality)});
+                        }}
                       />
                       {modality}
                     </label>
@@ -693,24 +838,6 @@ export function TemplatesPage({
                 </div>
               </div>
             )}
-            {!providerIsExternal && <fieldset className="min-w-0 space-y-2 rounded-card border border-line p-3 sm:col-span-2">
-              <legend className="px-1 text-sm font-semibold text-fg">上下文整理</legend>
-              <MemoryStyleEditor key={formVersion} client={client} styles={styles} form={form}
-                change={patch => setForm(old => old && { ...old, ...patch })}
-                refresh={load} disabled={busy || !list.current} onEditing={setEditingStyle} />
-              <label className="block text-xs text-muted">整理模板
-                <select aria-label="整理模板" className="mt-1 block h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-                  value={form.compactionTemplate ?? ''}
-                  onChange={e => setForm({ ...form, compactionTemplate: e.target.value })}>
-                  <option value="">沿用当前模型</option>
-                  {templates.filter(t => t.name !== form.name.trim() && t.provider && !isLocal(t.provider) &&
-                    !isExternalProvider({ kind: providerKinds[t.provider] })).map(t =>
-                    <option key={t.name} value={t.name}>{t.name} · {t.provider} / {t.model}</option>)}
-                </select>
-              </label>
-              <p className="text-xs text-muted">只借用模型和静态系统提示，不继承工具或其他成员的对话。留空沿用内置要求。</p>
-              <CompactionPreview result={review} />
-            </fieldset>}
             <TemplateToolLibrary
               key={formVersion}
               groups={toolGroups}
@@ -726,15 +853,15 @@ export function TemplatesPage({
               providers={imageConfig.providers} defaultTarget={imageConfig.image_generation_default}
               value={form.imageGenerationModel ?? null}
               onChange={imageGenerationModel => setForm({ ...form, imageGenerationModel })} />}
+            </details>
           </div>
-          <div className="mt-2 flex justify-end gap-2">
+        </div>
+        <footer className="flex shrink-0 justify-end gap-2 border-t border-line bg-bg px-4 py-2">
             <button
               type="button"
               data-testid="template-form-cancel"
-              onClick={() => {
-                setForm(null);
-                setAvatarDraft(undefined);
-              }}
+              data-workspace-cancel
+              onClick={cancel} disabled={busy}
               className="rounded-card border border-line px-3 py-1 text-sm text-muted hover:text-fg"
             >
               取消
@@ -742,17 +869,17 @@ export function TemplatesPage({
             <button
               type="button"
               data-testid="template-form-save"
-              disabled={busy || editingStyle || !list.current || Boolean(!providerIsExternal && (form.compactionTemplate || form.compactionStyle) && !review.preview)}
+              data-workspace-save
+              disabled={modelQuery !== undefined || busy || editingStyle || !list.current || Boolean(!providerIsExternal && (form.compactionTemplate || form.compactionStyle) && !review.preview)}
               onClick={() => void save()}
               className="rounded-card bg-accent px-3 py-1 text-sm font-semibold text-bg disabled:opacity-40"
             >
               保存
             </button>
-          </div>
-        </div>
-      )}
+        </footer>
+      </>}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+      {!form && !onCreated && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         <ul className="space-y-2">
           {templates.map((template) => (
             <li
@@ -788,7 +915,7 @@ export function TemplatesPage({
                     </p>
                     <p className="truncate text-xs text-muted">
                       {targetName(template.provider ?? '')} · {template.model || '默认模型'} · 推理{' '}
-                      {template.thinking_effort || '关闭'} · 模态{' '}
+                      {template.thinking_effort || (isExternalProvider({kind:providerKinds[template.provider ?? '']}) ? '运行时默认' : '自动')} · 模态{' '}
                       {(template.input_modalities ?? ['text']).join('+')}
                     </p>
                   </div>
@@ -797,16 +924,7 @@ export function TemplatesPage({
                   <button
                     type="button"
                     data-testid="template-edit"
-                    onClick={() => {
-                      setError(null);
-                      setAvatarDraft(undefined);
-                      setFormVersion((version) => version + 1);
-                      setForm(formFromTemplate(template));
-                      setDeriveSource(undefined);
-                      setToolsEdited(true);
-                      setComposition(template.promptComposition);
-                      setShowComposition(false);
-                    }}
+                    onClick={() => editTemplate(template)}
                     className="rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
                   >
                     编辑
@@ -822,7 +940,7 @@ export function TemplatesPage({
                       setComposition(template.promptComposition);
                       setShowComposition(false);
                     }}>派生</button>
-                  <button
+                  {template.name !== 'general' && <button
                     type="button"
                     data-testid="template-delete"
                     disabled={!list.current}
@@ -830,7 +948,7 @@ export function TemplatesPage({
                     className="rounded-card border border-danger/40 px-2 py-1 text-xs text-danger"
                   >
                     删除
-                  </button>
+                  </button>}
                 </div>
               </div>
               {deleteErrors[template.name] && (
@@ -841,7 +959,7 @@ export function TemplatesPage({
             </li>
           ))}
         </ul>
-      </div>
+      </div>}
     </section>
   );
 }

@@ -8,6 +8,7 @@
 # 首次运行要下载 net10 的两个运行时包（Microsoft.NETCore.App.Runtime.win-x64 /
 # Microsoft.WindowsDesktop.App.Runtime.win-x64，上百 MB，需网络）；离线必失败，
 # 脚本会把这类失败归类成「网络/依赖源原因」，而不是含糊的「构建失败」。
+param([string]$ProgramRoot, [string]$WebBuild)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -19,6 +20,10 @@ if (-not (Test-Path (Join-Path $repoRoot 'rust/core-host/Cargo.toml'))) {
 
 # 关键：`dotnet` 只从**当前工作目录**向上找 global.json，所以必须真的站在仓库根。
 Set-Location $repoRoot
+if (!$ProgramRoot) { $ProgramRoot = $repoRoot }
+if (!$WebBuild) { $WebBuild = Join-Path $repoRoot 'web/dist' }
+& (Join-Path $PSScriptRoot 'prepare_desktop_assets.ps1') -ProgramRoot $ProgramRoot -WebBuild $WebBuild
+$shellOutput = Join-Path $ProgramRoot 'shell/dist'
 
 Write-Host "═══════════════════════════════════════════"
 Write-Host "  构建 AliasAgent 桌面壳（自包含 win-x64）"
@@ -73,7 +78,7 @@ $publishArgs = @(
     '-c', 'Release',
     '-r', 'win-x64',
     '--self-contained', 'true',
-    '-o', 'shell/dist'
+    '-o', $shellOutput
 )
 Write-Host "  dotnet $($publishArgs -join ' ')"
 & dotnet @publishArgs *>&1 | Tee-Object -FilePath $publishLog
@@ -105,8 +110,8 @@ if ($publishExit -ne 0) {
 # ── 3/4 校验产物 ────────────────────────────────────────
 Write-Host ""
 Write-Host "[3/4] 校验产物"
-$exePath = Join-Path $repoRoot 'shell/dist/AliasAgent.Desktop.exe'
-$loaderPath = Join-Path $repoRoot 'shell/dist/WebView2Loader.dll'
+$exePath = Join-Path $shellOutput 'AliasAgent.Desktop.exe'
+$loaderPath = Join-Path $shellOutput 'WebView2Loader.dll'
 $missing = @()
 if (-not (Test-Path $exePath)) { $missing += 'AliasAgent.Desktop.exe' }
 if (-not (Test-Path $loaderPath)) { $missing += 'WebView2Loader.dll' }

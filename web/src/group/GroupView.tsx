@@ -108,12 +108,14 @@ function fallbackAvatar(seed: string): AvatarData {
   return { dataUrl: null, source: 'identicon', seed };
 }
 
-export interface GroupComposerDraft { text: string; speaker: string; images?: PendingImage[]; migrated?: boolean }
+export interface GroupComposerDraft { text: string; speaker: string; pinned?: boolean; images?: PendingImage[]; migrated?: boolean }
 const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
 
 import { GroupLinks } from './GroupLinks';
+import { focusEditor, type EditorRequest } from '../workspaceEditor';
 
 export interface GroupViewProps {
+  editorRequest?: EditorRequest;
   contextTarget?: { memberId: string } | null;
   onContextLocated?: () => void;
   sessions?: import('../protocol').Session[];
@@ -158,6 +160,7 @@ export interface GroupViewProps {
   onLoadEarlier: () => void;
   /** 重拉组数据（`loadGroup` 的返回值 = 成功/失败，供 R.8 的 tick bump 判断）。 */
   onReload: () => Promise<boolean> | void;
+  onTemplatesChanged?: () => void;
   /** 只重拉一个成员的快照（成员视图的「重试」，不重载整条时间线）。 */
   onReadMember?: (memberId: string) => Promise<GroupMemberSummary | null>;
   onReloadMemberSnapshot: (memberId: string) => void;
@@ -169,6 +172,7 @@ export interface GroupViewProps {
 }
 
 export function GroupView({
+  editorRequest,
   contextTarget, onContextLocated,
   sessions, remote, onNavigate,
   client,
@@ -191,7 +195,7 @@ export function GroupView({
   loadingEarlier,
   error,
   onLoadEarlier,
-  onReload,
+  onReload, onTemplatesChanged,
   sendTracker,
   sendBlocked = false,
   sendProgress,
@@ -238,11 +242,15 @@ export function GroupView({
   const [localDraftStore] = useState(() => new DraftStore<GroupComposerDraft>());
   const groupDraftStore = draftStore ?? localDraftStore;
   const drafts = useSyncExternalStore(groupDraftStore.subscribe, groupDraftStore.getSnapshot);
-  const { text: draft, speaker, images = [] } = drafts.get(group.id) ?? emptyGroupDraft;
+  const { text: draft, speaker, pinned, images = [] } = drafts.get(group.id) ?? emptyGroupDraft;
+  const pendingMention = useRef<GroupComposerDraft | null>(null);
   const setDraft = (text: string) =>
-    groupDraftStore.update(group.id, (current) => ({ ...current ?? emptyGroupDraft, text }));
+    groupDraftStore.update(group.id, current => ({
+      ...current ?? emptyGroupDraft, text,
+      ...(current === pendingMention.current && { speaker: '' }),
+    }));
   const setSpeaker = (value: string) =>
-    groupDraftStore.update(group.id, (current) => ({ ...current ?? emptyGroupDraft, speaker: value }));
+    groupDraftStore.update(group.id, (current) => ({ ...current ?? emptyGroupDraft, speaker: value, pinned: false }));
   const [expandedPrivateGroups, setExpandedPrivateGroups] = useState(reading.groups);
   const [expandedPrivateTools, setExpandedPrivateTools] = useState(reading.tools);
   useLayoutEffect(() => {
@@ -250,7 +258,7 @@ export function GroupView({
     reading.tools = expandedPrivateTools;
   }, [reading, expandedPrivateGroups, expandedPrivateTools]);
   const publicRows = useMemo(() => groupTimelineRows(timeline, activities ?? []), [timeline, activities]);
-  const sendingRef = useRef(false);
+  const sendingRef = useRef<symbol | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [readingEditor, setReadingEditor] = useState(false);
   const editorRevision = useRef<string | undefined>(undefined);
@@ -362,7 +370,7 @@ export function GroupView({
     streamingMembers: streamingMembers.length,
     sending,
   });
-  const cancelEnabled = chainRunning;
+  const cancelEnabled = chainRunning && (!!group.busy || chain?.status === 'running' || streamingMembers.length > 0);
   // 群主管理的禁用态（链中禁用；可读原因一并算出来，组件不自己拼文案）。
   const ownerControlState = ownerControls({ chainRunning });
 
@@ -452,8 +460,8 @@ export function GroupView({
   // completed / cancelled / running / idle 一律清掉（旧错不许残留）。
   useEffect(() => {
     const failedSteps = chain?.steps.filter(step => step.status === 'failed') ?? [];
-    const allFailuresShown = failedSteps.length > 0 &&
-      failedSteps.every(step => step.reasonCode === 'protocol_corrections_exhausted');
+    const allFailuresShown = failedSteps.length > 0 && failedSteps.every(step =>
+      step.reasonCode === 'protocol_corrections_exhausted' || step.canRetry || step.canEnd || step.correctionsUsed !== undefined);
     if (chain?.status === 'failed' && chain.error && !allFailuresShown) {
       setChainError(failedSteps.length
         ? '有成员未完成回复，可在成员视图查看原因'
@@ -499,7 +507,7 @@ export function GroupView({
     }
   };
 
-  // 保存上限：留空 ⇒ `maxRounds: null`（恢复默认）；1..50 ⇒ 整数。越界不静默改正。
+  // 保存上限：留空 ⇒ `maxRounds: null`（恢复默认）；1..100 ⇒ 整数。越界不静默改正。
   const saveRoundCap = async () => {
     if (savingRoundCap) return;
     const parsed = parseMaxRoundsInput(roundCapDraft);
@@ -585,7 +593,7 @@ export function GroupView({
     }));
     setEffort((previous) => ({
       ...previous,
-      [member.id]: member.overrides?.thinkingEffort ?? '',
+      [member.id]: member.overrides?.thinkingEffort ?? 'inherit',
     }));
     setTemplateDraft((previous) => ({
       ...previous,
@@ -606,8 +614,16 @@ export function GroupView({
     const projected = projectMemberToolSubset(tools, subset[member.id]);
     if (projected !== undefined) overrides.toolsSubset = projected;
     overrides.systemPromptAppend = append[member.id] ?? '';
-    const effortValue = effort[member.id] ?? '';
-    if (effortValue !== '') overrides.thinkingEffort = effortValue;
+    const effortValue = effort[member.id] ?? 'inherit';
+    const target = templateSummaries?.find(t => t.name === selectedTemplate);
+    if (effortValue !== 'inherit') {
+      if ((effortValue === '' && target?.providerKind && target.providerKind !== 'gateway') ||
+          (effortValue && target?.supportedEfforts && !target.supportedEfforts.includes(effortValue))) {
+        onError('当前模型不支持该推理选项，请改为跟随模板或重新选择');
+        return;
+      }
+      overrides.thinkingEffort = effortValue;
+    }
     setBusy(true);
     try {
       const result = await client.request<{ configRevision?: string }>('group.member.update', {
@@ -647,16 +663,35 @@ export function GroupView({
   };
 
   const solo = activeMembers.length === 1 ? activeMembers[0] : undefined;
+  const capabilityKey = JSON.stringify([group.id, solo?.id, solo?.template, solo?.configRevision, sendBlocked]);
+  const [imageTarget, setImageTarget] = useState<string>();
+  const [switchFailure, setSwitchFailure] = useState('');
+  useLayoutEffect(() => {
+    setSending(false);
+    setSwitchFailure('');
+    sendingRef.current = null;
+    return () => { sendingRef.current = null; };
+  }, [capabilityKey]);
+  useEffect(() => {
+    setImageTarget(undefined);
+    if (!solo || sendBlocked || !sendTracker) return;
+    let live = true;
+    void client.request<{ imagesSupported: boolean }>('session.imageCapability', { sessionId: group.id })
+      .then(result => { if (live && result?.imagesSupported) setImageTarget(capabilityKey); })
+      .catch(() => { /* Recheck on reconnect or explicit send of a retained attachment. */ });
+    return () => { live = false; };
+  }, [client, capabilityKey, sendTracker, group.id, solo?.id]);
   const changeSoloTemplate = async (templateName: string) => {
-    if (!solo || busy) return;
+    if (!solo || busy || sendBlocked) return;
+    setSwitchFailure('');
     setBusy(true);
     try {
-      await client.request('group.member.update', {
-        groupId: group.id, memberId: solo.id, templateName, expectedRevision: solo.configRevision,
+      await client.request('session.switchTemplate', {
+        sessionId: group.id, expectedMemberId: solo.id, templateName, expectedRevision: solo.configRevision,
       });
       await onReload();
     } catch (error) {
-      onError('切换模板失败，已保留原配置和草稿。' + String(error));
+      setSwitchFailure('切换模板「' + templateName + '」失败，已保留原配置和草稿。' + String(error));
     } finally {
       setBusy(false);
     }
@@ -676,6 +711,11 @@ export function GroupView({
     // 本地校验按开关分流（design D10）：开启态发言人可选（空 + 有文本 = 纯触发）；
     // 关闭态含 `@` 允许空发言人（有效性由核心裁决，前端不复制 mention 解析规则）。
     const snapshot = draft;
+    const original = drafts.get(group.id);
+    if (speaker && !activeSpeaker) {
+      setSpeakerError('点名的成员已离群，请取消点名或重新选择。');
+      return;
+    }
     if (images.length && (!solo || !sendTracker)) {
       setSpeakerError('此会话暂不能发送图片。请移除附件，或保留草稿。');
       return;
@@ -684,7 +724,7 @@ export function GroupView({
       speaker: activeSpeaker || null,
       text: snapshot || (images.length ? '[图片]' : ''),
       viewMessages: [],
-      reactionsEnabled: activeMembers.length === 1 || group.reactionsEnabled,
+      reactionsEnabled: activeMembers.length === 1 || (!externalOwner && group.reactionsEnabled),
     });
     // 选了发言人且不带文本时的两个退化前置门由核心裁决（本地没有该成员视图，
     // 不能凭空调 viewMessages 之外的判断）；这里只拦截"必填项缺失"。
@@ -698,7 +738,15 @@ export function GroupView({
       return;
     }
     if (!owner) { onError('请先在群设置中指定群主'); return; }
-    sendingRef.current = true;
+    const token = Symbol();
+    sendingRef.current = token;
+    const unlock = () => {
+      if (sendingRef.current !== token) return;
+      sendingRef.current = null;
+      setSending(false);
+    };
+    const consumeDraft = () => groupDraftStore.update(group.id, current =>
+      current === original ? { text: '', speaker: pinned ? speaker : '', pinned } : current ?? emptyGroupDraft);
     setSending(true);
     setForcedNotice(null);
     setRoundCapNotice(null);
@@ -713,35 +761,42 @@ export function GroupView({
       if (images.length) {
         const capability = await client.request<{ imagesSupported: boolean }>(
           'session.imageCapability', { sessionId: group.id });
-        if (!capability.imagesSupported) throw new Error('当前模板不支持图片，已保留草稿和附件。');
+        if (sendingRef.current !== token || groupDraftStore.getSnapshot().get(group.id) !== original) return;
+        if (!capability.imagesSupported) {
+          setImageTarget(undefined);
+          throw new Error('当前模板不支持图片，已保留草稿和附件。');
+        }
         params.expectImagesSupported = true;
       }
       if (sendTracker) {
         const submission = sendTracker.submit('group.send', group.id, params,
           images.length ? images.map(image => ({ filename: image.name, base64: image.base64 })) : undefined);
-        groupDraftStore.update(group.id, current => ({
-          ...current ?? emptyGroupDraft,
-          text: current?.text === snapshot ? '' : current?.text ?? '',
-          images: current?.images?.filter(image => !images.includes(image)),
-        }));
-        queueMicrotask(() => {
-          sendingRef.current = false;
-          setSending(false);
-        });
-        await submission;
+        // The tracker owns the submitted payload. Retain the one-off recipient
+        // until acceptance, without reusing it for the next message.
+        const waiting = params.speaker && !pinned ? { text: '', speaker } : null;
+        if (waiting) {
+          pendingMention.current = waiting;
+          groupDraftStore.update(group.id, current => current === original ? waiting : current ?? emptyGroupDraft);
+        } else consumeDraft();
+        queueMicrotask(unlock);
+        let accepted = false;
+        try {
+          accepted = await submission;
+        } finally {
+          if (waiting && pendingMention.current === waiting) pendingMention.current = null;
+          if (waiting && accepted && groupDraftStore.getSnapshot().get(group.id) === waiting) {
+            groupDraftStore.update(group.id, () => emptyGroupDraft);
+          }
+        }
       } else {
         await client.request('group.send', params);
-        groupDraftStore.update(group.id, (current) =>
-          current?.text === snapshot ? { ...current, text: '' } : current ?? emptyGroupDraft);
+        consumeDraft();
       }
       await onReload();
     } catch (sendError) {
-      onError(`发送失败：${sendError instanceof Error ? sendError.message : String(sendError)}`);
+      if (sendingRef.current === token || !images.length) onError(`发送失败：${sendError instanceof Error ? sendError.message : String(sendError)}`);
     } finally {
-      if (!sendTracker) {
-        sendingRef.current = false;
-        setSending(false);
-      }
+      unlock();
     }
   };
 
@@ -923,6 +978,21 @@ export function GroupView({
     setMembersOpen(false);
     if (nextTab === 'chat') setChatUnread(false);
   };
+  useEffect(() => {
+    const target = editorRequest?.editor;
+    if (!editorRequest || !target || target.id !== group.id ||
+        (target.target !== 'groupInvite' && target.target !== 'groupComposer')) return;
+    if (tab !== 'chat' || membersOpen) {
+      switchTab('chat');
+      return;
+    }
+    if (target.target === 'groupInvite' && !editor) {
+      openEditor('member', draftInput.current ?? document.body);
+      return;
+    }
+    focusEditor(target);
+    editorRequest.done();
+  }, [editorRequest, group.id, editor, tab, membersOpen]);
   useLayoutEffect(() => {
     const route = navigationRef.current;
     if (!route || phone || tab !== 'members') return;
@@ -1015,7 +1085,12 @@ export function GroupView({
                 ? <button type="button" ref={membersToggleRef} data-testid="phone-group-details"
                     className="max-w-full truncate" onClick={openDetails}>{group.title} <span className="text-xs text-muted">· {activeMembers.length} 人 ›</span></button>
                 : tab === 'members' ? selectedMember?.name ?? '成员视图' : group.title
-            ) : group.title}</h1>
+            ) : <button type="button" className="max-w-full truncate" onClick={() => {
+              if (membersPanelRef.current?.clientWidth) {
+                membersPanelRef.current.scrollTop = 0;
+                membersPanelRef.current.querySelector('button')?.focus();
+              } else setMembersOpen(true);
+            }}>{group.title} ›</button>}</h1>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {chainRunning && (
@@ -1023,19 +1098,15 @@ export function GroupView({
                 {reactionText}
               </span>
             )}
-            {(!phone || chainRunning) && <button
+            {cancelEnabled && <button
               type="button"
               data-testid="group-cancel"
               disabled={!cancelEnabled}
               onClick={() => void cancelChain()}
               className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-xs text-danger/80 hover:text-danger disabled:opacity-40"
             >
-              取消反应链
+              停止本轮
             </button>}
-            <button type="button" data-testid="group-settings" onClick={event => openEditor('settings', event.currentTarget)}
-              className="group-settings-trigger rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg">
-              群设置
-            </button>
             {!phone && <span className="sr-only" data-testid="group-kind">
               kind={group.kind}
             </span>}
@@ -1117,7 +1188,7 @@ export function GroupView({
           </div>
         </div>
       </header>
-      {sessions && onNavigate && <GroupLinks {...{sessions, remote, onNavigate, group, client, templates, onError, onReload}} />}
+      {sessions && onNavigate && <GroupLinks key={group.id} {...{sessions, remote, onNavigate, group, client, templates, onError, onReload}} />}
 
       {error !== null && error !== undefined && (
         <div
@@ -1132,16 +1203,6 @@ export function GroupView({
         {activeMembers.length ? '请在群设置中指定群主后再发送。' : '请添加第一位成员作为群主。'}
       </p>}
 
-      {/* R.15：链失败真因（独立 testid，不复用加载/视图错误；一过性，下次发送清）。 */}
-      {chainError !== null && (
-        <div
-          data-testid="group-chain-error"
-          role="alert"
-          className="border-b border-danger/40 bg-danger/10 px-4 py-2 text-sm text-danger"
-        >
-          反应链失败：{chainError}
-        </div>
-      )}
 
       {/* 群聊标签：公开时间线 + 发送区（中） + 成员名单（右，< xl 抽屉）。
           这一层必须是 `relative`：抽屉背景的包含块在此（R.3），只覆盖时间线/发送区，
@@ -1219,7 +1280,9 @@ export function GroupView({
                 </div>
               ) : (
                 <p className="text-sm text-muted" data-testid="timeline-empty">
-                  还没有公开消息：可直接发给全群，或先点名一位成员。
+                  {!owner ? '请先设置群主。' : solo ? `发消息给 ${solo.name}，开始聊天。`
+                    : externalOwner || !group.reactionsEnabled ? '选择回复者，或在消息中 @ 一位成员。'
+                    : '可直接发给全群，或先点名一位成员。'}
                 </p>
               ))}
             <ul className="space-y-2">
@@ -1276,6 +1339,7 @@ export function GroupView({
               })}
             </ul>
             {tab === 'chat' && <>{runningNotices}{correctionNotices}</>}
+            {tab === 'chat' && chainError && <p role="alert" data-testid="group-chain-error" className="text-sm text-danger">{chainError}</p>}
           </section>
           {phone && newTimelineRows && (
             <button type="button" className="self-center rounded-card border border-line px-3 py-2 text-sm text-accent"
@@ -1292,7 +1356,10 @@ export function GroupView({
             </button>
           )}
 
-          <div className="group-composer border-t border-line px-4 py-2">
+          <div className="group-composer border-t border-line px-4 py-2"
+            data-workspace-editor={tab === 'chat' && !(phone && membersOpen) ? 'groupComposer' : undefined}
+            data-workspace-id={group.id} data-dirty={!!draft || !!speaker || !!images.length}
+            data-attachments={images.length} data-pending={sending}>
             {forcedNotice !== null && (
               <p className="mb-1 text-xs text-warn" data-testid="forced-notice">
                 {forcedNotice}
@@ -1310,12 +1377,8 @@ export function GroupView({
               </p>
             )}
             {speakerError && <p role="alert" className="mb-1 text-xs text-warn">{speakerError}</p>}
-            {(solo || images.length > 0) && <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
-              {solo && <label className="cursor-pointer rounded-card border border-line px-2 py-1 text-muted">
-                添加图片
-                <input className="sr-only" type="file" accept="image/*" multiple disabled={busy || sending}
-                  onChange={event => { void attach(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-              </label>}
+            {switchFailure && <p role="alert" data-testid="switch-failure" className="text-xs text-danger">{switchFailure}</p>}
+            {images.length > 0 && <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
               {images.map((image, index) => <button type="button" key={image.id + index}
                 aria-label={'移除图片 ' + image.name} className="flex items-center gap-1"
                 onClick={() => groupDraftStore.update(group.id, current => ({
@@ -1323,21 +1386,27 @@ export function GroupView({
                 }))}><img src={image.dataUrl} className="h-8 w-8 object-cover" alt={image.name} /> ×</button>)}
             </div>}
             <div className="group-composer-row">
-              {solo ? <label className="group-speaker flex items-center gap-1 text-xs text-muted">
-                模板
-                <select data-testid="composer-template-select" value={solo.template}
-                  className="h-7 min-w-0 rounded-card border border-line bg-surface px-1 text-xs"
-                  disabled={busy || sending || group.busy || ownerControlState.setOwnerDisabled}
+              <div className="group-composer-actions flex min-w-0 flex-wrap items-center gap-2">
+              {imageTarget === capabilityKey && <label className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center text-muted" title="添加图片">
+                <span aria-hidden="true">＋</span>
+                <input aria-label="添加图片" className="sr-only" type="file" accept="image/*" multiple disabled={busy || sending}
+                  onChange={event => { void attach(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
+              </label>}
+              {solo ? <label className="group-speaker relative flex items-center gap-1 text-xs text-muted" title={solo.template}>
+                <span className="max-w-32 truncate">{solo.name === solo.template ? solo.name : `${solo.name} · ${solo.template}`}</span>
+                {templates.length > 0 && <select aria-label={solo.name + ' 切换模板'} data-testid="composer-template-select" value={solo.template}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  disabled={sendBlocked || busy || sending || group.busy || ownerControlState.setOwnerDisabled}
                   onChange={event => void changeSoloTemplate(event.target.value)}>
-                  {!templates.includes(solo.template) && <option disabled value={solo.template}>{solo.template}（不可用）</option>}
+                  {!templates.includes(solo.template) && <option disabled value={solo.template}>{solo.template}（不在列表）</option>}
                   {templates.map(name => <option key={name} value={name}>{name}</option>)}
-                </select>
+                </select>}
               </label> : <label className="group-speaker flex items-center gap-1 text-xs text-muted">
-                请谁回复
-                <select
+                @
+                <select aria-label="请谁回复"
                   data-testid="speaker-select"
                   value={activeSpeaker}
-                  aria-describedby="group-reply-help"
+                  title={autoReplyMeaning}
                   disabled={!activeMembers.length}
                   onChange={(event) => {
                     setSpeaker(event.target.value);
@@ -1345,7 +1414,7 @@ export function GroupView({
                   }}
                   className="h-7 min-w-0 rounded-card border border-line bg-surface px-1 text-xs"
                 >
-                  <option value="" title={autoReplyMeaning}>自动选择</option>
+                  <option value="" title={autoReplyMeaning}>{externalOwner || !group.reactionsEnabled ? '请选择成员' : '自动选择'}</option>
                   {activeMembers.map((member) => (
                     <option key={member.id} value={member.id}>
                       {member.name}
@@ -1353,14 +1422,14 @@ export function GroupView({
                   ))}
                 </select>
               </label>}
-              <details className="group-reply-help">
-                <summary aria-label="自动回复规则" title={autoReplyMeaning}
-                  className="flex cursor-pointer list-none items-center justify-center rounded-card text-sm text-muted hover:text-fg">ⓘ</summary>
-                <p id="group-reply-help" className="rounded-card border border-line bg-surface p-2 text-xs text-muted shadow-lg">
-                  {autoReplyMeaning}
-                </p>
-              </details>
-              <button type="button" data-testid="group-expand-composer" aria-controls="group-draft"
+              {speaker && <>
+                {!solo && activeSpeaker && <button type="button" className="text-xs text-muted" aria-pressed={!!pinned}
+                  onClick={() => groupDraftStore.update(group.id, current => ({ ...current ?? emptyGroupDraft, pinned: !pinned }))}>
+                  {pinned ? '已固定' : '固定'}</button>}
+                <button type="button" aria-label="取消点名" onClick={() => { setSpeaker(''); setSpeakerError(null); }}>×</button>
+              </>}
+              </div>
+              {(composerExpanded || draft.length > 120 || draft.split('\n').length > 3) && <button type="button" data-testid="group-expand-composer" aria-controls="group-draft"
                 onPointerDown={event => {
                   if (event.button === 0 && document.activeElement === draftInput.current) event.preventDefault();
                 }}
@@ -1377,12 +1446,13 @@ export function GroupView({
                   });
                 }} className="group-expand-composer rounded-card border border-line px-2 text-xs text-muted">
                 {composerExpanded ? '收起输入' : '展开输入'}
-              </button>
+              </button>}
               <ChatDraftInput
                 inputRef={draftInput}
                 id="group-draft"
                 expanded={composerExpanded}
                 data-testid="group-input"
+                data-workspace-field="message"
                 value={draft}
                 disabled={activeMembers.length === 0}
                 onChange={(event) => { setDraft(event.target.value); setSpeakerError(null); }}
@@ -1448,6 +1518,14 @@ export function GroupView({
               : 'hidden w-72 shrink-0 flex-col overflow-y-auto border-l border-line bg-surface px-3 py-3 xl:static xl:flex'
           }
         >
+          <div className="mb-2 flex items-center justify-between gap-1 text-xs">
+            <span>{autoReplyMeaning}</span>
+            {(!owner || (activeMembers.length > 1 && !externalOwner)) &&
+              <button type="button" data-testid="group-settings" onClick={event => openEditor('settings', event.currentTarget)}
+                className="group-settings-trigger shrink-0 rounded-card border border-line px-2 py-1 text-muted hover:text-fg">
+                {owner ? '回复设置' : '补设群主'}
+              </button>}
+          </div>
           <div
             data-testid="group-workspace"
             className="mb-2 rounded-card border border-line bg-bg/40 p-2"
@@ -1516,6 +1594,8 @@ export function GroupView({
               });
               const controls = memberPanelControls({ removed: member.removedAt !== null });
               const selectedTemplate = templateDraft[member.id] ?? member.template;
+              const target = templateSummaries?.find(t => t.name === selectedTemplate);
+              const external = target?.providerKind ? target.providerKind !== 'gateway' : memberEditorMode(member).external;
               const authorizedTools = editing === member.id
                 ? templateMemberTools(templateSummaries, selectedTemplate, toolNames)
                 : undefined;
@@ -1615,6 +1695,20 @@ export function GroupView({
                       className="mt-2 space-y-1 text-xs"
                       data-testid={`override-editor-${member.id}`}
                     >
+                      {member.removedAt === null && <>
+                        <div className="flex flex-wrap gap-2">
+                          {member.id !== owner?.id && !(remote && externalOwner) &&
+                            <button type="button" data-testid={`member-set-owner-${member.id}`}
+                              disabled={busy || savingOwner || ownerControlState.setOwnerDisabled}
+                              className="min-h-8 rounded-card border border-line px-2" onClick={() => void applyOwner(member.id)}>
+                              {owner ? '转让群主' : '设为群主'}
+                            </button>}
+                          {owner && member.id !== owner.id && <button type="button"
+                            data-testid={`member-remove-${member.id}`} disabled={busy || chainRunning}
+                            className="min-h-8 rounded-card border border-line px-2 text-danger"
+                            onClick={() => { if (window.confirm('移除「' + member.name + '」？历史记录仍将保留。')) void removeMember(member); }}>移除</button>}
+                        </div>
+                        <details><summary className="cursor-pointer py-2">调整角色与权限</summary>
                       <label className="block">
                         模板
                         <select
@@ -1665,7 +1759,7 @@ export function GroupView({
                         思考强度
                         <select
                           data-testid={`effort-${member.id}`}
-                          value={effort[member.id] ?? ''}
+                          value={effort[member.id] ?? 'inherit'}
                           disabled={busy || controls.controlsDisabled}
                           onChange={(event) =>
                             setEffort((previous) => ({
@@ -1675,29 +1769,17 @@ export function GroupView({
                           }
                           className="mt-1 h-7 w-full rounded-card border border-line bg-surface px-1 text-xs"
                         >
-                          <option value="">（无覆盖）</option>
-                          <option value="">关闭思考（空串）</option>
-                          {externalEffortOptions(
-                            member,
-                            thinkingEfforts,
-                          ).map((value) => (
+                          <option value="inherit">跟随模板{target?.effectiveEffort ? ' · ' + target.effectiveEffort : ''}</option>
+                          {effort[member.id] && effort[member.id] !== 'inherit' && target?.supportedEfforts && !target.supportedEfforts.includes(effort[member.id]) &&
+                            <option disabled value={effort[member.id]}>不支持 · {effort[member.id]}</option>}
+                          {!external && <option value="">关闭思考</option>}
+                          {(target?.supportedEfforts ?? externalEffortOptions(member, thinkingEfforts)).map((value) => (
                             <option key={value} value={value}>
                               {value}
                             </option>
                           ))}
                         </select>
                       </label>
-                      {/* 生效结果只在面板里（卡面不再摊开长列表）。已移除成员也保留它。 */}
-                      <div className="font-semibold text-muted">生效结果</div>
-                      <p className="text-muted" data-testid={`effective-${member.id}`}>
-                        {memberEditorMode(member).external
-                          ? memberEditorMode(member).effectiveText
-                          : `生效工具：` +
-                            `${(member.effective?.tools ?? []).join('、') || '（无）'} · 思考：` +
-                            `${member.effective?.thinkingMode ?? 'disabled'}` +
-                            `${member.effective?.thinkingEffort ? `/${member.effective.thinkingEffort}` : ''}`}
-                      </p>
-                      <div className="flex gap-2">
                         <button
                           type="button"
                           data-testid={`member-save-${member.id}`}
@@ -1708,50 +1790,17 @@ export function GroupView({
                         >
                           保存（重建实例）
                         </button>
-                        <button
-                          type="button"
-                          data-testid={`member-remove-${member.id}`}
-                          disabled={busy || !owner || member.id === owner.id || controls.removeDisabled}
-                          title={member.id === owner?.id ? '请先将群主转让给其他成员' : undefined}
-                          aria-disabled={!owner || member.id === owner.id || controls.removeDisabled ? 'true' : undefined}
-                          onClick={() => void removeMember(member)}
-                          className="min-h-6 rounded-card border border-danger/40 px-2 py-1 text-danger/80 hover:text-danger disabled:opacity-40"
-                        >
-                          移除
-                        </button>
-                      </div>
-                      {/* 群主管理（4.1）：指定或转让群主；链中禁用并给可读原因。 */}
-                      <div className="border-t border-line pt-2">
-                        <div className="mb-1 font-semibold text-muted">群主</div>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            data-testid={`member-set-owner-${member.id}`}
-                            disabled={
-                              busy ||
-                              controls.controlsDisabled ||
-                              ownerControlState.setOwnerDisabled ||
-                              group.ownerMemberId === member.id
-                            }
-                            aria-disabled={
-                              ownerControlState.setOwnerDisabled ? 'true' : undefined
-                            }
-                            title={ownerControlState.reason ?? '指定该成员为群主'}
-                            onClick={() => void applyOwner(member.id)}
-                            className="min-h-6 rounded-card border border-accent px-2 py-1 text-accent disabled:opacity-40"
-                          >
-                            设为群主
-                          </button>
-                        </div>
-                        {ownerControlState.reason !== null && (
-                          <p
-                            className="mt-1 text-warn"
-                            data-testid={`owner-disabled-reason-${member.id}`}
-                          >
-                            {ownerControlState.reason}
-                          </p>
-                        )}
-                      </div>
+                        </details>
+                      </>}
+                      <div className="font-semibold text-muted">生效结果</div>
+                      <p className="text-muted" data-testid={`effective-${member.id}`}>
+                        {memberEditorMode(member).external
+                          ? memberEditorMode(member).effectiveText
+                          : `生效工具：` +
+                            `${(member.effective?.tools ?? []).join('、') || '（无）'} · 思考：` +
+                            `${member.effective?.thinkingMode ?? 'disabled'}` +
+                            `${member.effective?.thinkingEffort ? `/${member.effective.thinkingEffort}` : ''}`}
+                      </p>
                     </div>
                   )}
                 </li>
@@ -1825,12 +1874,13 @@ export function GroupView({
           <>
             {runningNotices}
             {correctionNotices}
-            <SavedPrompt key={selectedMember.id} client={client} sessionId={group.id} memberId={selectedMember.id} />
+            <details><summary className="cursor-pointer text-xs text-muted">成员指令</summary>
+              <SavedPrompt key={selectedMember.id} client={client} sessionId={group.id} memberId={selectedMember.id} /></details>
             {timeline.some(item => item.author === selectedMember.id && item.seq !== null) && (
               <section className="mt-4 space-y-2" aria-label="公开发言">
-                <h2 className="text-xs font-semibold text-muted">公开发言</h2>
+                <h2 className="text-xs font-semibold text-muted">最近回复</h2>
                 {timeline.filter(item => item.author === selectedMember.id && item.seq !== null)
-                  .map(item => <PublicImageMessage key={item.seq} text={item.content} attachmentIds={item.attachmentIds ?? []} referenceMember={selectedMember.id}
+                  .slice(-1).map(item => <PublicImageMessage key={item.seq} text={item.content} attachmentIds={item.attachmentIds ?? []} referenceMember={selectedMember.id}
                     scope={{ sessionId: group.id, publicSeq: item.seq! }} />)}
               </section>
             )}
@@ -1839,6 +1889,7 @@ export function GroupView({
                 真实上下文与占用
               </h2>
               {snapshotState?.compactionWarning && <p role="alert">{snapshotState.compactionWarning}</p>}
+              {!!snapshotState?.recentCompactions?.length && <details><summary>压缩记录</summary>
               {snapshotState?.recentCompactions?.map(item => (
                 <p key={item.level} className="mb-1 text-xs text-muted [overflow-wrap:anywhere]">
                   L{item.level} · {item.template} / {item.model} · {item.version.slice(0, 12)}
@@ -1846,7 +1897,7 @@ export function GroupView({
                   {item.accepted ? ' 摘要' : ' 保留子摘要'} · 生成 {item.actualOutputTokens ?? '缺测'} ·
                   投影估算 {item.projectionBefore} → {item.projectionAfter}
                 </p>
-              ))}
+              ))}</details>}
               {snapshotState === undefined || snapshotState.status === 'loading' ? (
                 <p className="text-sm text-muted" data-testid="member-snapshot-loading">
                   正在加载该成员的上下文…
@@ -1891,15 +1942,14 @@ export function GroupView({
                       没有占用拆分数据：不渲染环（不静默当成 0）。
                     </p>
                   )}
-                  <RealContextView snapshot={snapshotState.snapshot} />
+                  <details><summary className="cursor-pointer text-xs">查看原始请求</summary>
+                    <RealContextView snapshot={snapshotState.snapshot} /></details>
                 </div>
               )}
             </section>
 
-            <section data-testid="member-private-section" className="mt-4">
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                私有过程（仅该成员可见）
-              </h2>
+            <details data-testid="member-private-section" className="mt-4">
+              <summary className="mb-2 cursor-pointer text-xs font-semibold text-muted">私有过程（仅该成员可见）</summary>
               <ul data-testid="member-private-rows" className="space-y-1">
                 {privateSegments.map(({ key: segmentKey, author, seq, content, thinking, tools, runId }) => {
                   const hasContent = content.trim().length > 0;
@@ -1964,7 +2014,7 @@ export function GroupView({
                   {loadingEarlier ? '正在加载更早的消息…' : '加载更早的消息'}
                 </button>
               )}
-            </section>
+            </details>
           </>
         )}
       </div>
@@ -1972,7 +2022,7 @@ export function GroupView({
       {/* 文件夹选择对话框（返工 12.6）：模态、`z-50` 盖住本视图顶栏（z-30）与管理页
           覆盖层（z-40）；确认走 `group.setWorkspace`（传播到所有在册成员）。 */}
       {editor === 'settings' && <GroupSettingsDialog onClose={closeEditor}>
-          <label className="mb-2 flex items-center gap-3 text-sm">
+          {!owner && <label className="mb-2 flex items-center gap-3 text-sm">
             群主
             <select aria-label="群主" data-testid="group-owner-select" value={group.ownerMemberId ?? ''}
               disabled={savingOwner || ownerControlState.setOwnerDisabled || !!(remote && externalOwner)}
@@ -1983,7 +2033,7 @@ export function GroupView({
               {!owner && <option disabled value="">请选择群主</option>}
               {activeMembers.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
             </select>
-          </label>
+          </label>}
           {ownerControlState.reason && <p className="mb-2 text-xs text-muted">{ownerControlState.reason}</p>}
             <p
               className="text-xs text-muted [overflow-wrap:anywhere]"
@@ -1992,7 +2042,8 @@ export function GroupView({
             >
               {kOwnerMeaningText}
             </p>
-        <div className="mt-3 flex flex-wrap items-center gap-3">
+        <p className="mt-2 text-sm">{autoReplyMeaning}</p>
+        {activeMembers.length > 1 && !externalOwner && <div className="mt-3 flex flex-wrap items-center gap-3">
             {/* 自发反应开关（change `group-reactive-mode` D10）：链运行中禁用。 */}
             <label className="flex items-center gap-1 text-xs text-muted">
               <input
@@ -2006,7 +2057,7 @@ export function GroupView({
             </label>
             {/* 并行反应开关（change `group-parallel-reactions` D7）：与自发反应同排，
                 链运行中禁用；新建组默认开、旧组升级后默认关。 */}
-            <label className="flex items-center gap-1 text-xs text-muted">
+            {group.reactionsEnabled && <label className="flex items-center gap-1 text-xs text-muted">
               <input
                 type="checkbox"
                 data-testid="parallel-toggle"
@@ -2015,9 +2066,10 @@ export function GroupView({
                 onChange={(event) => void toggleParallel(event.target.checked)}
               />
               并行反应
-            </label>
-            {/* 反应轮数上限（change `group-reactive-mode` R.4 / D13）：null = 默认占位；
-                留空保存 ⇒ maxRounds: null（恢复默认）；链运行中禁用。 */}
+            </label>}
+            <details className="w-full text-xs text-muted"><summary className="cursor-pointer">
+              反应轮数 · {group.maxRounds ?? '默认 ' + kDefaultMaxReactionRounds} · 自定义
+            </summary>
             <label className="flex items-center gap-1 text-xs text-muted">
               反应轮数上限
               <input
@@ -2029,17 +2081,18 @@ export function GroupView({
                 placeholder={`默认 ${kDefaultMaxReactionRounds}`}
                 disabled={chainRunning || savingRoundCap}
                 onChange={(event) => setRoundCapDraft(event.target.value)}
-                onBlur={() => void saveRoundCap()}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
-                }}
+                onKeyDown={event => { if (event.key === 'Enter') void saveRoundCap(); }}
                 className="h-7 w-16 rounded-card border border-line bg-surface px-1 text-xs"
               />
             </label>
-        </div>
+              <button type="button" disabled={chainRunning || savingRoundCap} onClick={() => void saveRoundCap()}>保存轮数</button>
+            </details>
+        </div>}
       </GroupSettingsDialog>}
-      {editor === 'member' && <AddMemberDialog client={client} groupId={group.id} commonNotes={group.commonNotes}
-        templates={templates} summaries={templateSummaries} toolNames={toolNames} onSaved={() => void onReload()} onClose={closeEditor} />}
+      {editor === 'member' && <AddMemberDialog key={group.id} client={client} groupId={group.id} commonNotes={group.commonNotes}
+        templates={templates} summaries={templateSummaries} toolNames={toolNames}
+        existingNames={[...activeMembers.map(m => m.name), ...(group.externalParticipants ?? []).filter(m => !m.revokedAt).map(m => m.name)]}
+        offline={sendBlocked} onTemplatesChanged={onTemplatesChanged} onSaved={() => void onReload()} onClose={closeEditor} />}
       {editor === 'announcement' && <AnnouncementEditor value={group.commonNotes ?? ''} onClose={closeEditor}
         onSave={async commonNotes => {
           await client.request('group.update', { groupId: group.id, commonNotes });

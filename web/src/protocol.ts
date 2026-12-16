@@ -6,6 +6,7 @@
 // （周期 core.ping，超时判死）**。四个参数取 `tokens.ts` 的可配常量，不在本文件
 // 里写数字（design D12）；重连成功由 `onReconnected` 通知 App 重拉当前页。
 import { layoutConfig, type LayoutConfig } from './tokens';
+import { isEditor, type EditorTarget } from './workspaceEditor';
 import { isPhoneViewport, PHONE_QUERY } from './layout/phone';
 import type { DisplayPart } from './chat/model';
 
@@ -178,6 +179,9 @@ export interface PromptComposition {
 }
 
 export interface TemplateSummary {
+  providerKind?: string;
+  supportedEfforts?: string[];
+  effectiveEffort?: string | null;
   image_generation_model?: ImageGenerationTarget | null;
   name: string;
   provider?: string;
@@ -325,6 +329,7 @@ export interface AgentEvent {
 export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
 export type WorkspaceTarget =
+  | EditorTarget
   | { target: 'mobileAccess' }
   | { target: 'compactionTemplate'; id: string }
   | { target: 'session' | 'group'; id: string; memberId?: string };
@@ -337,6 +342,7 @@ type Pending = {
 export interface RpcClientOptions {
   beforeConnect?: () => Promise<void>;
   allowWorkspaceShow?: boolean;
+  inspectEditor?: (editor: EditorTarget) => unknown;
   /** 重连/心跳参数（默认取 tokens 的 `layoutConfig`，测试可注入小值）。 */
   config?: LayoutConfig;
   /** WebSocket 构造（默认浏览器全局；vitest 里注入 `ws` 的实现）。 */
@@ -362,6 +368,7 @@ export class RpcClient {
   constructor(options: RpcClientOptions = {}) {
     this.beforeConnect = options.beforeConnect;
     this.allowWorkspaceShow = options.allowWorkspaceShow === true;
+    this.inspectEditor = options.inspectEditor;
     this.config = options.config ?? layoutConfig;
     this.createSocket =
       options.webSocketFactory ?? ((url: string) => new WebSocket(url));
@@ -370,6 +377,7 @@ export class RpcClient {
   private readonly config: LayoutConfig;
   private readonly beforeConnect?: () => Promise<void>;
   private readonly allowWorkspaceShow: boolean;
+  private readonly inspectEditor?: RpcClientOptions['inspectEditor'];
   private readonly createSocket: (url: string) => WebSocket;
   private viewport?: MediaQueryList;
   private readonly viewportChanged = (event: MediaQueryListEvent) => {
@@ -445,12 +453,18 @@ export class RpcClient {
     }
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
+      const compact = isPhoneViewport() && (method === 'message.query' || method === 'group.view');
+      const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params: compact ? { ...params, compact } : params });
       this.pending.set(id, {
         resolve: (value) => resolve(value as T),
         reject,
       });
-      const compact = isPhoneViewport() && (method === 'message.query' || method === 'group.view');
-      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params: compact ? { ...params, compact } : params }));
+      try {
+        socket.send(payload);
+      } catch (error) {
+        this.pending.delete(id);
+        reject(new RpcNotSentError('WebSocket 未发送', { cause: error }));
+      }
     });
   }
 
@@ -639,13 +653,24 @@ export class RpcClient {
       return;
     }
     if (!decoded || typeof decoded !== 'object') return;
+    if (decoded.method === 'workspace.inspect') {
+      if (!this.allowWorkspaceShow || !this.inspectEditor || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
+      const params = decoded.params as Record<string, unknown> | null;
+      if (!params || typeof params.token !== 'string' || !params.token || !isEditor(params.editor) ||
+          'focus' in params.editor || Object.keys(params).length !== 2) return;
+      const state = this.inspectEditor(params.editor);
+      void this.request('workspace.report', {token: params.token, state}).catch(() => {});
+      return;
+    }
     if (decoded.method === 'workspace.show') {
       if (!this.allowWorkspaceShow || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
       const params = decoded.params;
       if (!params || typeof params !== 'object' || Array.isArray(params) || !('target' in params)) return;
       const { target } = params;
       let destination: WorkspaceTarget;
-      if (target === 'mobileAccess' && Object.keys(params).length === 1) {
+      if (isEditor(params)) {
+        destination = params;
+      } else if (target === 'mobileAccess' && Object.keys(params).length === 1) {
         destination = { target };
       } else if ((target === 'session' || target === 'group' || target === 'compactionTemplate') && Object.keys(params).length === 2 &&
         'id' in params && typeof params.id === 'string' && params.id.trim()) {

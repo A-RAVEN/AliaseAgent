@@ -304,6 +304,8 @@ export function ProvidersPage({
                     className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                   />
                 </label>
+                <details className="col-span-full" key={draft.originalName ?? 'new'} open={!draft.originalName}>
+                  <summary className="cursor-pointer text-xs">{draft.originalName ? '更换密钥' : '设置密钥'}</summary>
                 <label className="col-span-full text-xs text-muted">
                   API Key（留空 = 沿用原密钥；新增必须填）
                   <input
@@ -316,10 +318,11 @@ export function ProvidersPage({
                     placeholder={draft.originalName ? '(留空沿用原密钥)' : ''}
                     className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                   />
-                </label>
+                </label></details>
               </>
             ) : (
-              <>
+              <details className="col-span-full space-y-2" key={draft.originalName ?? draft.kind} open={!!error || !!(draft.originalName && notices[draft.originalName]?.startsWith('探测失败'))}>
+                <summary className="cursor-pointer text-xs">自动查找本地程序 · 设置路径和超时</summary>
                 <label className="col-span-full text-xs text-muted">
                   {draft.kind === 'antigravity' ? 'agy 命令（留空查找 PATH 和本地安装目录，需先登录 CLI）' : '命令（留空自动发现 Codex）'}
                   <input
@@ -354,7 +357,7 @@ export function ProvidersPage({
                     className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                   />
                 </label>
-              </>
+              </details>
             )}
           </div>
           <div className="mt-2 flex justify-end gap-2">
@@ -393,7 +396,22 @@ export function ProvidersPage({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-fg">{provider.name}</p>
+                    <button type="button" className="block min-h-9 max-w-full truncate text-left text-sm font-semibold text-fg hover:text-accent"
+                      data-testid="provider-edit"
+                      onClick={() => {
+                        setError(null);
+                        setDraft({
+                          originalName: provider.name,
+                          name: provider.name,
+                          baseUrl: provider.baseUrl,
+                          apiKey: '',
+                          kind: provider.kind === 'antigravity' ? 'antigravity' : isExternalProvider(provider) ? 'codex' : 'http',
+                          command: provider.command ?? '',
+                          startupTimeoutMs: String(provider.startupTimeoutMs ?? ''),
+                          shutdownTimeoutMs: String(provider.shutdownTimeoutMs ?? ''),
+                        });
+                      }}
+                    >{provider.name}</button>
                     <p className="truncate text-xs text-muted">
                       {providerSummaryText(provider)}
                     </p>
@@ -406,6 +424,11 @@ export function ProvidersPage({
                     </p>}
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
+                    {notices[provider.name]?.startsWith('探测失败') && <button type="button" className="text-xs text-accent"
+                      disabled={!list.current} onClick={() => void probe(provider.name)}>重试探测</button>}
+                    <details>
+                      <summary className="cursor-pointer p-2 text-sm">更多</summary>
+                      <div className="flex gap-1">
                     <button
                       type="button"
                       data-testid="provider-probe"
@@ -417,39 +440,13 @@ export function ProvidersPage({
                     </button>
                     <button
                       type="button"
-                      data-testid="provider-edit"
-                      onClick={() => {
-                        setError(null);
-                        setDraft({
-                          originalName: provider.name,
-                          name: provider.name,
-                          baseUrl: provider.baseUrl,
-                          apiKey: '',
-                          kind: provider.kind === 'antigravity' ? 'antigravity' : isExternalProvider(provider) ? 'codex' : 'http',
-                          command: provider.command ?? '',
-                          startupTimeoutMs:
-                            provider.startupTimeoutMs === undefined
-                              ? ''
-                              : String(provider.startupTimeoutMs),
-                          shutdownTimeoutMs:
-                            provider.shutdownTimeoutMs === undefined
-                              ? ''
-                              : String(provider.shutdownTimeoutMs),
-                        });
-                      }}
-                      className="rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
                       data-testid="provider-delete"
                       disabled={!list.current}
-                      onClick={() => void remove(provider.name)}
+                      onClick={() => { if (window.confirm('确认删除服务「' + provider.name + '」？')) void remove(provider.name); }}
                       className="rounded-card border border-danger/40 px-2 py-1 text-xs text-danger"
                     >
                       删除
-                    </button>
+                    </button></div></details>
                   </div>
                 </div>
                 {notices[provider.name] && (

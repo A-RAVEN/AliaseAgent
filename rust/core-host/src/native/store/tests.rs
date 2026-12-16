@@ -189,7 +189,7 @@ fn migrate_wal_backup_keeps_uncheckpointed_rows_and_proofs() {
     seed(&old);
     let db = root.db();
     let backup = root.snapshot();
-    for (conn, version) in [(&db, 29), (&backup, 20)] {
+    for (conn, version) in [(&db, database::VERSION), (&backup, 20)] {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
@@ -723,9 +723,9 @@ fn cross_group_migration_rollback_and_reopen() {
         assert_eq!(
             db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            28
+            database::VERSION
         );
-        db.prepare("SELECT parent_group_id FROM sessions").unwrap();
+        db.prepare("SELECT parent_group_id,auto_title FROM sessions").unwrap();
     }
 }
 

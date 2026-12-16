@@ -1,0 +1,6 @@
+2026-12-17 01:12:59.821 [core:err] [rust-worker] desktop shutdown signalled
+2026-12-17 01:12:59.833 [shell] 核心进程已退出（pid=6136，exit=0）
+2026-12-17 01:12:59.834 [shell] 收到本次启动的 core.shutdown 信号，核心正常退出，关闭桌面壳
+2026-12-17 01:12:59.835 [shell] 状态迁移：WindowShown --ExitRequested--> Stopping
+2026-12-17 01:12:59.845 [shell] 停机报告：GracefulRequested=False Exited=True KilledTree=False ExtremeFallback=False Pid= ExitCode=0
+2026-12-17 01:12:59.957 [shell] 壳退出（exit=0）

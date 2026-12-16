@@ -11,6 +11,7 @@ mod resources;
 mod rpc;
 mod store;
 mod tools;
+mod workspace;
 
 use serde_json::{Value, json};
 use std::{
@@ -90,6 +91,7 @@ pub fn new_id() -> String {
 }
 
 struct Peer {
+    workspace: Option<workspace::Window>,
     compact: bool,
     device: Option<String>,
     pending: Arc<tokio::sync::Semaphore>,
@@ -193,11 +195,11 @@ impl Core {
         for (&id, peer) in peers.iter() {
             if let Some(device) = &peer.device {
                 // Only the isolated pairing fixture may mirror a local CLI
-                // group or template selection. Mobile callers cannot issue workspace.show.
+                // workspace selection. Mobile callers cannot issue workspace.show.
                 let fixture_group = cfg!(feature = "mobile-fixture")
                     && self.profile == "test"
                     && method == "workspace.show"
-                    && matches!(params["target"].as_str(), Some("group" | "compactionTemplate"));
+                    && matches!(params["target"].as_str(), Some("group" | "compactionTemplate" | "mobileAccess"));
                 if !(method == "agent.event" || fixture_group) || !self.mobile.valid(device) {
                     continue;
                 }

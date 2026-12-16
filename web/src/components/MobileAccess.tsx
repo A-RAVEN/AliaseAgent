@@ -39,10 +39,39 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function normalized(options: Options) {
+  const reservedSubdomain = (options.reservedSubdomain ?? options.fixedHost ?? '').trim().toLowerCase()
+    .replace(/^https:\/\//, '').replace(/\/+$/, '');
+  return {reservedSubdomain, region: reservedSubdomain ? (options.region ?? '').trim() : '', executable: (options.executable ?? '').trim()};
+}
+
+function validHost(host: string) {
+  const parts = host.split('.');
+  return (!host || (parts.length === 1 || (parts.length >= 3 && parts.at(-2) === 'cpolar' &&
+    /^(cn|top|net|io|com)$/.test(parts.at(-1)!))) &&
+    parts.every(value => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value)));
+}
+
 export function MobileAccess({ onClose, remote = false }: { onClose: () => void; remote?: boolean }) {
   const [status, setStatus] = useState<Status>();
-  const [options, setOptions] = useState<Options>({ region:'', reservedSubdomain:'', executable:'' });
+  const [draft, setDraft] = useState<{base:string; options:Options}>();
+  const current = normalized(status?.options ?? {region:'', executable:''});
+  const options = draft?.options ?? current;
   const name = options.reservedSubdomain ?? '';
+  const nextOptions = normalized(options);
+  const base = JSON.stringify(current);
+  const changed = JSON.stringify(nextOptions) !== base;
+  const obsolete = changed && draft?.base !== base;
+  const invalid = (name.trim() && (!nextOptions.reservedSubdomain || !validHost(nextOptions.reservedSubdomain) ||
+    !/^[a-z0-9_]{1,30}$/.test(nextOptions.region)));
+  const [confirmation, setConfirmation] = useState<'enable'|'disable'>();
+  const [reload, setReload] = useState(0);
+  const uncertain = useRef<'enable'|'disable'|undefined>(undefined);
+  const setOptions = (value:Options) => {
+    setConfirmation(undefined);
+    setDraft({base: draft?.base ?? base, options:value});
+  };
+  useEffect(() => { setConfirmation(undefined); }, [base, status?.enabled, status?.origin]);
   const [pair,setPair] = useState<{url:string; expiresAt:number}>();
   const [now,setNow] = useState(Date.now());
   const [readError, setReadError] = useState('');
@@ -50,11 +79,10 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
   const [busy, setBusy] = useState(false);
   const [closedRemotely, setClosedRemotely] = useState(false);
   const remoteControlsUnavailable = remote && (closedRemotely || Boolean(readError));
-  const controlsDisabled = busy || remoteControlsUnavailable;
+  const controlsDisabled = busy || !!readError || remoteControlsUnavailable;
   const readRequest = useRef<AbortController | null>(null);
   const actionPending = useRef(false);
   useEffect(() => {
-    let initialized = false;
     async function poll(replacePending = false) {
       if (actionPending.current || (readRequest.current && !replacePending)) return;
       readRequest.current?.abort();
@@ -69,9 +97,11 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
         setStatus(result);
         setReadError('');
         if (result.enabled && result.origin) setClosedRemotely(false);
-        if (!initialized) {
-          initialized = true;
-          setOptions({ ...result.options, reservedSubdomain: result.options.reservedSubdomain ?? result.options.fixedHost ?? '' });
+        const received = JSON.stringify(normalized(result.options));
+        setDraft(previous => previous && JSON.stringify(normalized(previous.options)) !== received ? previous : undefined);
+        if (uncertain.current) {
+          setActionError('');
+          uncertain.current = undefined;
         }
       } catch (error) {
         if (!request.signal.aborted) setReadError(errorText(error));
@@ -101,10 +131,11 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
       window.removeEventListener('pageshow', resume);
       document.removeEventListener('visibilitychange', resume);
     };
-  }, []);
+  }, [reload]);
 
   async function act(action: string, body: object = {}) {
-    if (actionPending.current || remoteControlsUnavailable) return;
+    if (actionPending.current || controlsDisabled) return;
+    setConfirmation(undefined);
     actionPending.current = true;
     readRequest.current?.abort();
     readRequest.current = null;
@@ -117,13 +148,18 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
       } else {
         const result = await control<Status>(action, body);
         setStatus(result);
+        if (action === 'enable' && JSON.stringify(normalized(result.options)) === JSON.stringify(nextOptions)) setDraft(undefined);
         setReadError('');
         if (remote && action === 'disable' && result.enabled === false) setClosedRemotely(true);
         setPair(undefined);
       }
     } catch (error) {
       setActionError(errorText(error));
-      if (remote && error instanceof MobileConnectionError) setReadError(error.message);
+      if (error instanceof MobileConnectionError && (action === 'enable' || action === 'disable')) {
+        uncertain.current = action;
+        setReadError('操作结果未确认，请先核对连接状态。');
+        setActionError('');
+      } else if (remote && error instanceof MobileConnectionError) setReadError(error.message);
     } finally {
       actionPending.current = false;
       setBusy(false);
@@ -133,7 +169,10 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
   const field = cls + ' block w-full min-w-0';
   return <section role="dialog" aria-label="移动访问" className="absolute inset-0 z-30 overflow-auto bg-bg p-4 text-fg">
     <div className="mx-auto flex max-w-xl flex-col gap-4">
-      <header className="flex items-center justify-between"><h2>移动访问</h2><button className={cls} onClick={onClose}>关闭面板</button></header>
+      <header className="flex items-center justify-between"><h2>{remote ? '当前电脑' : '连接手机'}</h2><button className={cls} onClick={onClose}>关闭面板</button></header>
+      {remote && navigator.userAgent.includes('AliasAgentSwitch/1') &&
+        <div className="flex flex-wrap items-center gap-2"><span className="break-all">{location.host}</span>
+          <a href="/.aliasagent/switch-computer" className={cls} onClick={onClose}>换电脑</a></div>}
       {remote && <p className="text-sm text-muted">应用入口设置或关闭远程访问会断开当前连接。如果入口地址改变，请在电脑上查看新地址。撤销当前设备后，需要重新配对。</p>}
       <p role="status">{closedRemotely
         ? '远程访问已关闭。请在电脑上重新开启，同一入口恢复后会自动重连。'
@@ -142,6 +181,7 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
           : (status?.state ?? '正在读取状态…')}</p>
       {readError && !closedRemotely && <p role="alert" className="text-danger">读取移动访问状态失败。{readError}</p>}
       {actionError && <p role="alert" className="text-danger">移动访问操作失败。{actionError}</p>}
+      {readError && !closedRemotely && <button className={cls} disabled={busy} onClick={()=>setReload(n => n+1)}>重新读取状态</button>}
       <label>预留二级子域名 <input className={field} disabled={!status || busy} value={name} placeholder="留空使用动态地址"
         onChange={e=>setOptions({...options,reservedSubdomain:e.target.value})}/></label>
       {name.trim() && <label>预留地区 <select className={field} disabled={!status || busy} value={options.region}
@@ -161,12 +201,23 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
             target={externalLinkTarget()} rel="noreferrer">管理 cpolar 预留域名</a>
         </div>
       </details>
-      {!closedRemotely && <button className={cls}
-        disabled={!status || controlsDisabled || (Boolean(name.trim()) && !options.region)}
-        onClick={() => void act('enable', { reservedSubdomain: name.trim(), region: name.trim() ? options.region : '', executable: options.executable })}>
+      {invalid && <p className="text-warn">请填写有效的 cpolar 预留名称及对应地区。</p>}
+      {obsolete && <div>其他设备已更改入口设置，草稿已保留。
+        <button className={cls} onClick={()=>setDraft(undefined)}>使用最新设置</button>
+        <button className={cls} onClick={()=>setDraft({base,options})}>保留我的改动</button></div>}
+      {!closedRemotely && (!status?.enabled || changed) && <button className={cls}
+        disabled={!status || controlsDisabled || !!invalid || obsolete}
+        onClick={() => status?.enabled ? setConfirmation('enable') : void act('enable', nextOptions)}>
         {status?.enabled ? '应用入口设置并重连' : '开启远程访问'}
       </button>}
-      {status?.enabled && <button className={cls} disabled={controlsDisabled} onClick={() => void act('disable')}>关闭远程访问</button>}
+      {status?.enabled && <button className={cls} disabled={controlsDisabled} onClick={() => setConfirmation('disable')}>关闭远程访问</button>}
+      {confirmation && status?.enabled && <section aria-label="确认连接变化" className="space-y-2 rounded-card border border-line p-3">
+        <p>当前入口 {status.origin ?? '尚未就绪'}。{confirmation === 'enable' ? '重连' : '关闭'}会中断已连接设备，现有邀请可能失效。</p>
+        <button className={cls} onClick={()=>setConfirmation(undefined)}>取消</button>
+        <button className={cls} disabled={controlsDisabled || (confirmation === 'enable' && (!changed || !!invalid || obsolete))}
+          onClick={()=>void act(confirmation,confirmation === 'enable' ? nextOptions : {})}>
+          {confirmation === 'enable' ? '确认重连' : '确认关闭'}</button>
+      </section>}
       {status?.origin && <><p className="break-all">{status.origin}</p><button className={cls} disabled={controlsDisabled} onClick={()=>void act('pair')}>连接手机 · 生成二维码</button></>}
       {!remoteControlsUnavailable && pair && status?.origin===new URL(pair.url).origin && pair.expiresAt>now && <figure>
         <QRCodeSVG value={pair.url} size={208} marginSize={4} title="手机配对二维码"/>

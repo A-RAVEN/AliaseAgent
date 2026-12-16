@@ -75,9 +75,21 @@
   .chat-shell [data-testid="panel-overlay"] {
     overflow: hidden;
   }
-  .chat-shell :is([data-testid="providers-page"], [data-testid="templates-page"]) {
+  .chat-shell [data-testid="providers-page"] {
     display: block;
     overflow-y: auto;
+  }
+  .chat-shell [data-testid="templates-page"] {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .chat-shell [data-testid="templates-page"] > :is(header, [data-testid="templates-error"]) {
+    max-height: 24%;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+  .chat-shell [data-testid="templates-page"] > footer {
+    padding-bottom: max(.5rem, env(safe-area-inset-bottom));
   }
   .chat-shell :is([data-testid="providers-page"], [data-testid="templates-page"]) > header {
     align-items: start;
@@ -93,7 +105,12 @@
   }
   .chat-shell [data-testid="panel-overlay"] button,
   .chat-shell > aside button {
-    min-height: 36px;
+    min-height: 44px;
+  }
+  .chat-shell [data-testid="templates-page"] :is(button, select),
+  .chat-shell .group-editor-dialog :is(button, select) {
+    min-height: 44px;
+    min-width: 44px;
   }
   .chat-shell [data-testid="panel-overlay"] pre {
     max-width: 100%;
@@ -134,8 +151,19 @@
   html[data-keyboard-open=true] {
     --draft-room: max(2.75rem, calc(var(--phone-height, 100dvh) - 15.25rem));
   }
-  .chat-shell [data-testid="folder-picker"], .group-editor-dialog {
+  .chat-shell [data-testid="folder-picker"] {
     max-height: calc(var(--phone-height, 100dvh) - 1rem);
+  }
+  .chat-shell .group-editor-dialog {
+    inset: calc(var(--phone-top, 0px) + env(safe-area-inset-top) + .5rem) 0 auto;
+    max-height: calc(var(--phone-height, 100dvh) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 1rem);
+    overscroll-behavior: contain;
+  }
+  .chat-shell .group-editor-dialog > form > footer {
+    position: sticky;
+    bottom: -1rem;
+    padding-block: .5rem;
+    background: var(--color-surface);
   }
 }
 
@@ -348,6 +376,12 @@ html[data-panel-dragging] iframe { pointer-events: none; }
 }
 .single-template-label { max-width: 44%; }
 
+@media (pointer: coarse), (hover: none) {
+  .session-branch .session-action { display: none; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .session-branch .session-more { display: none; }
+}
 /* Keep the full title width at rest. Touch devices have no hover state. */
 @media (hover: hover) and (pointer: fine) {
   .session-branch:not(:hover):not(:focus-within) .session-action {

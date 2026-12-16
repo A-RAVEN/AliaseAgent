@@ -277,7 +277,34 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
     }
     out["compactionStyles"] = compaction_styles::list(cfg)?;
     out["executionTargets"] = json!(targets);
-    out["templates"] = json!(types.iter().map(|(n, t)| listed(n, t)).collect::<Vec<_>>());
+    out["templates"] = json!(
+        types
+            .iter()
+            .map(|(n, t)| {
+                let mut row = listed(n, t);
+                let kind = external_kind(cfg, t);
+                row["providerKind"] = json!(kind.unwrap_or("gateway"));
+                let entry = providers
+                    .get(field(t, "provider"))
+                    .and_then(|p| p["models"].as_array())
+                    .and_then(|models| models.iter().find(|m| m["id"] == t["model"]));
+                if let Some(levels) = entry.and_then(|e| e["supported_reasoning_levels"].as_array())
+                {
+                    row["supportedEfforts"] = json!(
+                        levels
+                            .iter()
+                            .filter_map(|v| v["effort"].as_str())
+                            .filter(|level| kind.is_some() || EFFORTS.contains(level))
+                            .collect::<Vec<_>>()
+                    );
+                }
+                if let Ok(actual) = effective(cfg, t, &Value::Null) {
+                    row["effectiveEffort"] = actual["thinkingEffort"].clone();
+                }
+                row
+            })
+            .collect::<Vec<_>>()
+    );
     out["providers"] = json!(providers.keys().collect::<Vec<_>>());
     out["tools"] = json!(names);
     out["defaultTools"] = json!(DEFAULTS);

@@ -4,7 +4,7 @@ use super::*;
 use rusqlite::OpenFlags;
 use std::fs;
 
-const VERSION: i64 = 29;
+pub(super) const VERSION: i64 = 30;
 const SCHEMA: &str = include_str!("schema.sql");
 
 pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {
@@ -189,6 +189,7 @@ fn upgrade(db: &Connection, old: i64) -> rusqlite::Result<()> {
         (26, "group_members", "history_after_seq INTEGER"),
         (26, "group_members", "legacy_until_seq INTEGER"),
         (26, "group_work", "published_seq INTEGER"),
+        (30, "sessions", "auto_title INTEGER NOT NULL DEFAULT 0"),
         (
             27,
             "sessions",

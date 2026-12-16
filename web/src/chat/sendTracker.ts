@@ -33,7 +33,7 @@ export function sendIsTerminal(send: TrackedSend): boolean {
 
 export class SendTracker {
   private readonly records = new Map<string, TrackedSend>();
-  private readonly runtime = new Map<string, () => void>();
+  private readonly runtime = new Map<string, (accepted: boolean) => void>();
   private readonly groupSubmissions = new Set<string>();
   private readonly checking = new Set<string>();
   private readonly listeners = new Set<() => void>();
@@ -73,7 +73,7 @@ export class SendTracker {
     sessionId: string,
     params: Record<string, unknown>,
     pendingUploads?: TrackedSend['pendingUploads'],
-  ): Promise<void> {
+  ): Promise<boolean> {
     const locked = method === 'group.send' ? this.groupSubmissions.has(sessionId) :
       [...this.records.values()].some((record) => record.sessionId === sessionId && !sendIsTerminal(record));
     if (locked) {
@@ -92,7 +92,7 @@ export class SendTracker {
       pendingUploads,
     };
     this.update(record);
-    return new Promise<void>((resolve) => {
+    return new Promise<boolean>((resolve) => {
       this.runtime.set(clientSendId, resolve);
       void this.prepareAndDispatch(record);
     });
@@ -107,7 +107,7 @@ export class SendTracker {
     const record = this.records.get(id);
     if (record?.phase !== 'retry') return;
     this.update({ ...record, phase: 'cancelled', error: undefined, pendingUploads: undefined });
-    this.runtime.get(id)?.();
+    this.runtime.get(id)?.(false);
     this.runtime.delete(id);
   };
 
@@ -159,7 +159,9 @@ export class SendTracker {
     if (receipt.status === 'unknown' ||
         (receipt.clientSendId != null && receipt.clientSendId !== record.clientSendId) ||
         (receipt.sessionId != null && receipt.sessionId !== record.sessionId)) return false;
-    this.runtime.get(record.clientSendId)?.();
+    // A failed model turn may still have a durable user message.
+    this.runtime.get(record.clientSendId)?.(receipt.status === 'accepted' ||
+      receipt.status === 'completed' || receipt.userSeq != null || record.userSeq != null);
     this.runtime.delete(record.clientSendId);
     const phase = receipt.status === 'completed' && receipt.result?.status === 'cancelled'
       ? 'cancelled' : receipt.status;

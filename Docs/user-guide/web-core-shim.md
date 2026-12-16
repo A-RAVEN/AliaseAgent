@@ -53,7 +53,7 @@
    - 上下文窗口、token 计量；整轮失败 / 技能未生效会有明确提示条。
    输入框里 `Enter` 发送、`Shift+Enter` 换行；输入法还在组词时按 `Enter` 只确认候选，不发送。生成中仍可继续打字，右侧按钮变成「停止」（行为见下面「停止与继续」）。
 4. 当前版本**可以在 web 里新建会话**：左侧会话栏标题右侧的 +（还支持改名 / 删除；
-   切换模板在单聊输入区的「模板」下拉，见 [web 管理屏](web-management.md)）。数据库里没有任何会话时页面会提示新建一个。
+   单成员群在输入区点成员名切换模板，见 [web 管理屏](web-management.md)）。数据库里没有任何会话时页面会提示新建一个。
 5. **空选中是空聊天屏**：没有任何会话（例如删除了最后一条）时，主区标题是
    「（未选择会话）」、输入禁用、消息为空，不残留上一条会话的快照 / 计量 / 提示条。
 6. **管理入口在左栏底部**（「设置」→「Provider 配置 / 模板配置」）：菜单在用户头像块上方，
@@ -223,7 +223,8 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `workspace.listDirs` | `{path?}` | `{path, parent, directories:[{name,path}], exists, isDirectory}`；**文件夹选择框的数据源**。`path` 省略 / 只有空白 ⇒ 起点是**应用主目录**；只列**子目录**（不含文件），按名字排序；`parent` 是上级绝对路径（POSIX 根 / UNC 共享根时为空，界面据此禁用「上级」）；`path` 为 `"@drives"` ⇒ Windows「此电脑」虚拟根：`directories` 是本机盘符（`name` 如 `C:`、`path` 如 `C:\`），`parent` 为 null、`isDirectory` 为 false（不是真实目录、不可被选成工作路径）；Windows 盘符根（`C:\`）的 `parent` 是 `"@drives"`（「上级」可回「此电脑」切换其它盘），POSIX 调 `"@drives"` ⇒ 可归因 `-32602`；不合法路径（不存在 / 是文件 / 相对路径 / 类型不对）⇒ `-32602`（消息含该路径与原因），**不静默返回空列表**；文件夹选择框的地址栏跳转也走它校验（合法才导航） |
 | `session.delete` | `{sessionId}` | `{sessionId, deleted}`；删除进行中的切换被拒（阶段 deleting） |
 | `session.rename` | `{sessionId, title}` | `{session}`；不存在的会话 → 可归因 `-32602` |
-| `workspace.show` | `{target:"mobileAccess"}` 或 `{target:"session"/"group", id}` | `{requested:true}`。仅向连接同一核心的本机客户端发送同名通知。移动端无法调用此方法，也不接收此通知。会话或群不存在、类型错误时返回 `-32602`。返回值仅表示已发出请求。 |
+| `workspace.show` | 传统目标 mobileAccess、session、group、compactionTemplate，或[编辑器目标及可选 focus](agent-management-cli.md) | `{requested:true}` 仅表示已发出请求。编辑器只投递到同一核心唯一就绪的工作区。会话、群、模板或字段无效时拒绝。生产移动端不能调用或接收。 |
+| `workspace.inspect` | `{target:"templateEditor"/"groupInvite"/"groupComposer",id}` 或 `{target:"groupCreate"}` | 只读查询目标是否在前台。未匹配仅返回 `{matched:false}`。匹配时返回焦点、视口与草稿状态，不回传正文。无就绪窗口、多窗口、断线或超时返回错误。仅测试配置的配对构建可作为手机接收端。 |
 | `session.switchTemplate` | `{sessionId, templateName}` | `{sessionId, agentType, templateName}`；失败消息含阶段与候选名 |
 | `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?}` | `{sessionId,pageSize,messages,nextCursor,prevCursor}`。`pageSize` **请求方必填且为正整数**，缺参/非法返回 `-32602`；核心不提供默认页大小，也不发明上限。`anchor`：`tail`（缺省，取**最新一页**）或 `head`（从最旧开始）；`cursor` = 上一页的 `nextCursor`（前向，seq 升序）；`before` = 上一页的 `prevCursor`（反向，取更早一页）；`cursor` 与 `before` 不能同时出现。`prevCursor` 是本页首条 seq（没有更早页时为 null）。 |
 | `agent.send` | `{sessionId, text, attachments?, clientSendId?, expectImagesSupported?}` | `{sessionId,status,finalText,error,metering}`；有附件时可传预检确认的布尔值。若实例能力已变化，核心在受理前拒绝。 |
@@ -247,9 +248,9 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `template.delete` | `{templateName}` | `{templateName, deleted}`；general 不可删、被会话引用拒删（名单在错误里） |
 | `attachment.upload` | `{filename, base64}` | `{path, bytes, format, mediaType, width, height}`；单张上限与文件头魔数校验见管理屏文档 |
 | `attachment.read` | `{path}` | `{path, bytes, base64, mediaType}`；只读附件目录内文件 |
-| `group.create` | `{title?, workspace?, reactionsEnabled?, maxRounds?}` | `{group}`；建组并建立组上下文（「workspace」 缺省 = 产品既有缺省工作区）；给了 `workspace` 时**先校验再落库**（重启后保留），只有空白 = 省略；`reactionsEnabled` 省略 = 新建组**开启**自发反应（取布尔 true），显式 false 落 0；`maxRounds` 省略 / 显式 null = 产品默认 8，范围 1..50，越界 / 非整数 ⇒ `-32602` |
+| `group.create` | `{owner, members?, clientRequestId?, title?, workspace?, commonNotes?, reactionsEnabled?, parallelEnabled?, maxRounds?}` | `{group, initialMemberIds?, replayed?}`。提供同伴时须带 `clientRequestId`，全员一次提交。同一授权下的相同请求重放返回当前群和最初成员 ID，标记 `replayed: true`。工作目录缺省或空白时使用默认目录，指定时先校验。自发反应和并行反应默认开启。`maxRounds` 省略或显式 null 使用默认 100，整数范围 1..100，越界或非整数返回 `-32602`。 |
 | `group.setWorkspace` | `{groupId, workspace}` | `{group}`；切换组的共享工作路径：校验（绝对 / 存在 / 是目录）→ 组上下文生效 → 落库（核对恰好一行）→ **传播到所有在册成员实例** → 重读返回。非法路径 / 单聊 id（指明改用 `session.setWorkspace`）/ 组不存在 ⇒ `-32602`；反应链或任一成员运行中 ⇒ 可归因 busy（不排队、不改值）；成员实例即时更新失败 ⇒ 可归因错误并点名成员（组与库已切换，成员轮开始会对齐） |
-| `group.update` | `{groupId, reactionsEnabled?, maxRounds?}` | `{group}`；改组的运行设置（**至少给一个字段**）。`reactionsEnabled` 必须布尔；`maxRounds` 必须是 1..50 的整数或**显式 null**（恢复默认；字段缺席 = 不改）。缺字段 / 类型不对 / 越界 ⇒ `-32602`（指明字段）；组不存在 ⇒ 带 `groupId` 的可归因错误；反应链运行中 ⇒ 可归因 busy（不排队、值不变） |
+| `group.update` | `{groupId, reactionsEnabled?, maxRounds?}` | `{group}`；改组的运行设置（**至少给一个字段**）。`reactionsEnabled` 必须布尔；`maxRounds` 必须是 1..100 的整数或**显式 null**（恢复默认；字段缺席 = 不改）。缺字段 / 类型不对 / 越界 ⇒ `-32602`（指明字段）；组不存在 ⇒ 带 `groupId` 的可归因错误；反应链运行中 ⇒ 可归因 busy（不排队、值不变） |
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 继续原成员的暂停步骤，返回最新群反应链快照。重复操作使用同一尝试标识。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新快照；其他成员的结果保留。 |
 | `group.chain` | `{groupId}` | `{groupId, sessionId, status, triggerSeq, rounds, stopReason, error, steps}`；当前 / 最近一条链的只读状态。`status ∈ {idle, running, completed, cancelled, failed}`（`idle` = 本进程内还没有链，核心重启后回到它）；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members}`（运行中为 null）；`error` 为失败真因：`failed` 时非空且含可归因文本，`completed` / `cancelled` / 运行中为 null；`rounds` 只计反应轮；`steps` 是 0..N 条观察数据（**不是第二份消息存储**） |

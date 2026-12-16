@@ -5,6 +5,31 @@ use hmac::{Hmac, Mac};
 use serde_json::json;
 use sha2::Sha256;
 
+// This handle is created and owned by the desktop for this single launch.
+// Standalone workers do not have a waiting shell.
+#[cfg(windows)]
+pub(super) fn signal_shutdown(generation: &str) {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent},
+    };
+    let name: Vec<u16> = format!("Local\\AliasAgent.CoreShutdown.{generation}\0")
+        .encode_utf16()
+        .collect();
+    // SAFETY: the name is NUL-terminated and the handle is closed exactly once.
+    unsafe {
+        let handle = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+        if !handle.is_null() {
+            if SetEvent(handle) == 0 {
+                eprintln!("[rust-worker] shutdown event failed: {}", io::Error::last_os_error());
+            } else {
+                eprintln!("[rust-worker] desktop shutdown signalled");
+            }
+            CloseHandle(handle);
+        }
+    }
+}
+
 pub(super) struct Attachment {
     key: [u8; 32],
     path: PathBuf,

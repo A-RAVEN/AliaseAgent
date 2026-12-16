@@ -1,0 +1,31 @@
+{
+  "desktop": 46932,
+  "processes": [
+    {
+      "Name": "AliasAgent.Desktop.exe",
+      "ProcessId": 46932,
+      "ParentProcessId": 40372
+    },
+    {
+      "Name": "aliasagent-core.exe",
+      "ProcessId": 48280,
+      "ParentProcessId": 46932
+    },
+    {
+      "Name": "aliasagent-core.exe",
+      "ProcessId": 42868,
+      "ParentProcessId": 48280
+    }
+  ],
+  "native": [
+    "E:\\Projects\\AliasAgent\\build\\simplify-session-and-template-creation\\invalid-layout\\build\\dev-native\\34adcfadebb76833bc048828d1e62fa5a3a54010b5723ced3ec909a2dbbd8a6b\\sidecar.dll",
+    "E:\\Projects\\AliasAgent\\build\\simplify-session-and-template-creation\\invalid-layout\\build\\dev-native\\34adcfadebb76833bc048828d1e62fa5a3a54010b5723ced3ec909a2dbbd8a6b\\libcurl.dll",
+    "E:\\Projects\\AliasAgent\\build\\simplify-session-and-template-creation\\invalid-layout\\build\\dev-native\\34adcfadebb76833bc048828d1e62fa5a3a54010b5723ced3ec909a2dbbd8a6b\\zlib1.dll"
+  ],
+  "web": "E:\\Projects\\AliasAgent\\build\\simplify-session-and-template-creation\\invalid-layout\\web\\dist",
+  "link": false,
+  "webHash": "6BE0971C6503E2F9510D740C34A8272EF1AA7362A3AA20F3674025E76633C957",
+  "port": 18946,
+  "profile": "test",
+  "ok": true
+}

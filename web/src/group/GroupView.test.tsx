@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 // 群视图交互（change `improve-chat-tool-experience` 4.2 / 4.3）：
 //   - Enter 发送、Shift+Enter 换行、输入法组词确认不发送；
-//   - 空群「添加第一位成员」直接聚焦显示名输入框；
+//   - 空群「添加第一位成员」默认聚焦模板；
 //   - 成员私有工具详情复用 ToolCard，且只出现在被选中成员的分栏（公开区 / 其他成员不串）。
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GroupView, type GroupViewProps } from './GroupView';
+import { inspectEditor, canShowEditor } from '../workspaceEditor';
 import { DraftStore } from '../chat/drafts';
+import { SendTracker } from '../chat/sendTracker';
 import { PhoneNavigation } from '../layout/phoneNavigation';
 import { mergeGroupActivities, type GroupActivity } from './activity';
 import { mergeMemberToolEvent, removePersistedMemberTools } from './memberPrivate';
+import { RpcNotSentError } from '../protocol';
 import type { Message, GroupMemberSummary, GroupSummary, CoreClient } from '../protocol';
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
 
@@ -28,15 +31,29 @@ it('单成员切换失败保留原模板、草稿及图片，不能取消群主'
   update({ draftStore, templates: [members[0].template,'另一模板'] });
   const select = screen.getByTestId('composer-template-select') as HTMLSelectElement;
   fireEvent.change(select, {target:{value:'另一模板'}});
-  await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining('工具不兼容')));
+  await waitFor(() => expect(screen.getByTestId('switch-failure').textContent).toContain('工具不兼容'));
+  expect(request).toHaveBeenCalledWith('session.switchTemplate', expect.objectContaining({expectedMemberId:'a'}));
   expect(select.value).toBe(members[0].template);
   expect((screen.getByTestId('group-input') as HTMLTextAreaElement).value).toBe('草稿');
   expect(screen.getByAltText('保留.png')).toBeTruthy();
-  fireEvent.click(screen.getByTestId('group-settings'));
-  expect((screen.getByTestId('group-owner-select') as HTMLSelectElement).options.length).toBe(1);
+  expect(screen.queryByTestId('group-owner-select')).toBeNull();
   expect(screen.queryByText('取消群主')).toBeNull();
 });
 
+
+it('成员思考关闭写空串，恢复继承移除覆盖，单人不显示无用反应选项',async () => {
+  const { client,update } = renderGroup({members:[member('a','甲')]});
+  update({templateSummaries:[{name:'general',providerKind:'gateway',supportedEfforts:['high'],tools:[]}]});
+  fireEvent.click(screen.getByTestId('member-edit-a'));
+  const effort = await screen.findByTestId('effort-a');
+  fireEvent.change(effort,{target:{value:''}});
+  fireEvent.click(screen.getByTestId('member-save-a'));
+  expect(client.request).toHaveBeenCalledWith('group.member.update',expect.objectContaining({overrides:expect.objectContaining({thinkingEffort:''})}));
+  await waitFor(()=>expect((screen.getByTestId('member-save-a') as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.change(effort,{target:{value:'inherit'}});
+  fireEvent.click(screen.getByTestId('member-save-a'));
+  expect(client.request).toHaveBeenLastCalledWith('group.member.update',expect.objectContaining({overrides:{systemPromptAppend:''}}));
+});
 
 it('keeps authorless work notices separate from the user and members', () => {
   renderGroup({ members: [member('a', '甲')], timeline: [
@@ -165,6 +182,29 @@ function renderGroup(options: {
   return { onReload, onError, client, update: (changes: Partial<GroupViewProps>) => rerender(view(changes)) };
 }
 
+it('工作区区分原群输入框与邀请，切换焦点不写入成员或发送消息', async () => {
+  const members = [member('a','甲')];
+  const {update,client} = renderGroup({members});
+  const id=groupOf(members).id;
+  const composer={target:'groupComposer',id,focus:'message'} as const;
+  update({editorRequest:{editor:composer,done:vi.fn()}});
+  expect(document.activeElement).toBe(screen.getByTestId('group-input'));
+  fireEvent.change(screen.getByTestId('group-input'),{target:{value:'未发送'}});
+  expect(inspectEditor(composer)).toMatchObject({dirty:true,attachments:0,focused:'message'});
+  expect(inspectEditor({...composer,id:'other'})).toEqual({matched:false});
+  const invite={target:'groupInvite',id,focus:'name'} as const;
+  update({editorRequest:{editor:invite,done:vi.fn()}});
+  const name=await screen.findByTestId('member-name-input');
+  expect(document.activeElement).toBe(name);
+  expect(inspectEditor(composer)).toEqual({matched:false});
+  fireEvent.change(name,{target:{value:'保密'}});
+  expect(canShowEditor(composer)).toBe(false);
+  expect(inspectEditor(invite)).toMatchObject({dirty:true,focused:'name',pending:false});
+  expect(JSON.stringify(inspectEditor(invite))).not.toContain('保密');
+  expect(client.request).not.toHaveBeenCalledWith('group.member.add',expect.anything());
+  expect(client.request).not.toHaveBeenCalledWith('group.send',expect.anything());
+});
+
 describe('群聊交卷暂停', () => {
   it('重连读回暂停状态，操作绑定原尝试，结束后收起动作', async () => {
     const request = vi.fn(async () => ({}));
@@ -218,11 +258,102 @@ describe('群聊交卷暂停', () => {
   });
 });
 
+it('旧群补主保留输入和群标识，补主后恢复发送', async () => {
+  const members = [member('a', '甲'), member('b', '乙')];
+  const { update, client, onReload } = renderGroup({ members });
+  const group = groupOf(members);
+  update({ group: { ...group, ownerMemberId: null, ownerRequired: true } });
+  const input = screen.getByTestId('group-input') as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: '原群草稿' } });
+  expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText('补设群主'));
+  fireEvent.change(screen.getByTestId('group-owner-select'), { target: { value: 'b' } });
+  await waitFor(() => expect(onReload).toHaveBeenCalledOnce());
+  expect(client.request).toHaveBeenCalledWith('group.update', { groupId: group.id, ownerMemberId: 'b' });
+  update({ group: { ...group, ownerMemberId: 'b', ownerRequired: false } });
+  expect(input.value).toBe('原群草稿');
+  expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('点名失败保留选择，接受后仅清空本次选择，固定时保留回复者', async () => {
+  const request = vi.fn().mockRejectedValueOnce(new Error('拒绝')).mockResolvedValue({});
+  const onError = vi.fn();
+  const { onReload } = renderGroup({
+    members: [member('a', '甲'), member('b', '乙')], client: { request } as unknown as CoreClient, onError,
+  });
+  const input = screen.getByTestId('group-input');
+  const select = screen.getByTestId('speaker-select') as HTMLSelectElement;
+  const send = screen.getByTestId('group-send');
+  fireEvent.change(select, { target: { value: 'b' } });
+  fireEvent.change(input, { target: { value: '核对结果' } });
+  fireEvent.click(send);
+  await waitFor(() => expect(onError).toHaveBeenCalledOnce());
+  expect(select.value).toBe('b');
+  fireEvent.click(send);
+  await waitFor(() => expect(onReload).toHaveBeenCalledOnce());
+  expect(request).toHaveBeenLastCalledWith('group.send', { groupId: 'g-1', speaker: 'b', text: '核对结果' });
+  expect(select.value).toBe('');
+  fireEvent.change(select, { target: { value: 'a' } });
+  fireEvent.click(screen.getByText('固定'));
+  fireEvent.change(input, { target: { value: '继续' } });
+  fireEvent.click(send);
+  await waitFor(() => expect(onReload).toHaveBeenCalledTimes(2));
+  expect(select.value).toBe('a');
+});
+
+it('发送跟踪器等待确认时保留点名，核对后不覆盖新回复者', async () => {
+  const request = vi.fn().mockRejectedValueOnce(new RpcNotSentError('未发送'))
+    .mockResolvedValueOnce({ receipt: { status: 'accepted' } })
+    .mockRejectedValueOnce(new Error('断线'))
+    .mockResolvedValueOnce({ status: 'unknown' })
+    .mockResolvedValueOnce({ status: 'accepted', userSeq: 3 });
+  const tracker = new SendTracker(request);
+  const { update, onReload } = renderGroup({ members: [member('a', '甲'), member('b', '乙')] });
+  update({ sendTracker: tracker });
+  const select = screen.getByTestId('speaker-select') as HTMLSelectElement;
+  const input = screen.getByTestId('group-input') as HTMLTextAreaElement;
+  const send = screen.getByTestId('group-send');
+  fireEvent.change(select, { target: { value: 'b' } });
+  fireEvent.change(input, { target: { value: '第一条' } });
+  fireEvent.click(send);
+  await waitFor(() => expect(tracker.getSnapshot()[0].phase).toBe('retry'));
+  expect(select.value).toBe('b');
+  await act(async () => tracker.retry(tracker.getSnapshot()[0].clientSendId));
+  await waitFor(() => expect(select.value).toBe(''));
+  expect(request.mock.calls[1]).toEqual(request.mock.calls[0]);
+  fireEvent.change(select, { target: { value: 'a' } });
+  fireEvent.change(input, { target: { value: '第二条' } });
+  fireEvent.click(send);
+  await waitFor(() => expect(tracker.getSnapshot()[1].phase).toBe('checking'));
+  expect(select.value).toBe('a');
+  fireEvent.change(input, { target: { value: '新草稿' } });
+  expect(select.value).toBe('');
+  fireEvent.change(select, { target: { value: 'b' } });
+  await act(async () => tracker.query(tracker.getSnapshot()[1].clientSendId));
+  await waitFor(() => expect(onReload).toHaveBeenCalledTimes(2));
+  expect(select.value).toBe('b');
+  expect(input.value).toBe('新草稿');
+});
+
+it('空时间线按群内回复方式引导，同名模板只显示一次', () => {
+  const members = [member('a', 'general')];
+  const { update } = renderGroup({ members });
+  expect(screen.getByTestId('timeline-empty').textContent).toBe('发消息给 general，开始聊天。');
+  expect(screen.getByTestId('composer-template-select').previousElementSibling?.textContent).toBe('general');
+  const groupMembers = [...members, member('b', '乙')];
+  update({ members: groupMembers, group: { ...groupOf(groupMembers), reactionsEnabled: false } });
+  expect(screen.getByTestId('timeline-empty').textContent).toContain('选择回复者');
+  update({ members: groupMembers, group: groupOf(groupMembers) });
+  expect(screen.getByTestId('timeline-empty').textContent).toContain('直接发给全群');
+});
+
 it('保留八行草稿，只列出有效回复者，并在群设置内管理反应', async () => {
   const members = [member('a', '甲'), { ...member('b', '乙'), removedAt: 12 }];
   const { update, client } = renderGroup({ members });
   const draft = Array.from({ length: 8 }, (_, index) => `第 ${index + 1} 行`).join('\n');
   const input = screen.getByTestId('group-input') as HTMLTextAreaElement;
+  expect(screen.queryByTestId('group-expand-composer')).toBeNull();
+  fireEvent.change(input, { target: { value: draft } });
   const expand = screen.getByTestId('group-expand-composer');
   expect(screen.getByTestId('composer-template-select')).toBeTruthy();
   expect(screen.queryByTestId('speaker-select')).toBeNull();
@@ -234,15 +365,13 @@ it('保留八行草稿，只列出有效回复者，并在群设置内管理反�
   expect(input.rows).toBe(1);
   expect(input.value).toBe(draft);
   expect(screen.queryByTestId('reactions-toggle')).toBeNull();
-  fireEvent.click(screen.getByTestId('group-settings'));
-  const settings = screen.getByRole('dialog', { name: '群设置' });
-  expect(screen.getByTestId('parallel-toggle')).toBeTruthy();
-  expect(screen.getByTestId('group-round-cap')).toBeTruthy();
-  fireEvent.click(within(settings).getByRole('button', { name: '关闭' }));
+  expect(screen.queryByTestId('group-settings')).toBeNull();
+  expect(screen.queryByTestId('parallel-toggle')).toBeNull();
+  expect(screen.queryByTestId('group-round-cap')).toBeNull();
   const invited = [...members, member('c', '丙')];
   update({ members: invited, group: { ...groupOf(invited), reactionsEnabled: false } });
   const speaker = screen.getByRole('combobox', { name: '请谁回复' });
-  expect(within(speaker).getAllByRole('option').map(option => option.textContent)).toEqual(['自动选择', '甲', '丙']);
+  expect(within(speaker).getAllByRole('option').map(option => option.textContent)).toEqual(['请选择成员', '甲', '丙']);
   expect(screen.queryByTestId('composer-template-select')).toBeNull();
   fireEvent.click(screen.getByTestId('group-send'));
   expect(screen.getByRole('alert')).toBeTruthy();
@@ -251,11 +380,43 @@ it('保留八行草稿，只列出有效回复者，并在群设置内管理反�
   fireEvent.click(screen.getByTestId('group-send'));
   await waitFor(() => expect(client.request).toHaveBeenCalledWith('group.send',
     { groupId: 'g-1', text: draft, speaker: 'a' }));
+  await waitFor(() => expect((speaker as HTMLSelectElement).value).toBe(''));
+  fireEvent.click(screen.getByTestId('group-settings'));
+  const cap = screen.getByTestId('group-round-cap');
+  fireEvent.change(cap, {target:{value:'100'}});
+  fireEvent.blur(cap);
+  expect(client.request).not.toHaveBeenCalledWith('group.update', expect.anything());
+  fireEvent.click(screen.getByText('保存轮数'));
+  expect(client.request).toHaveBeenCalledWith('group.update',{groupId:'g-1',maxRounds:100});
+});
+
+it.each([false, true])('图片预检失败后可移除图片并发文字，异常=%s', async throws => {
+  const request = vi.fn(async () => {
+    if (throws) throw new Error('能力查询失败');
+    return {imagesSupported:false};
+  });
+  const onError = vi.fn();
+  const {update} = renderGroup({members:[member('a','甲')],client:{request} as unknown as CoreClient,onError});
+  const draftStore: NonNullable<GroupViewProps['draftStore']> = new DraftStore();
+  draftStore.update('g-1', () => ({text:'保留',speaker:'',images:[
+    {id:'i',name:'a.png',mediaType:'image/png',dataUrl:'data:image/png;base64,AA==',base64:'AA=='}
+  ]}));
+  const submit = vi.fn(async () => {});
+  update({draftStore,sendTracker:{submit} as unknown as GroupViewProps['sendTracker']});
+  const send = screen.getByTestId('group-send');
+  fireEvent.click(send);
+  fireEvent.click(send);
+  await waitFor(() => expect(onError).toHaveBeenCalledOnce());
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('移除图片 a.png'));
+  fireEvent.click(send);
+  expect(submit).toHaveBeenCalledWith('group.send','g-1',{text:'保留',groupId:'g-1'},undefined);
 });
 
 it('指针展开时保留编辑焦点，未在编辑时允许正常聚焦按钮', () => {
   renderGroup({ members: [member('a', '甲')] });
   const input = screen.getByTestId('group-input') as HTMLTextAreaElement;
+  fireEvent.change(input, {target:{value:'行\n'.repeat(5)}});
   const expand = screen.getByTestId('group-expand-composer');
   const pointerDown = () => new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
   expect(fireEvent(expand, pointerDown())).toBe(true);
@@ -331,7 +492,7 @@ describe('GroupView：群输入手势与输入法', () => {
 });
 
 describe('GroupView：空群引导', () => {
-  it('零成员时给出添加入口，点击直接聚焦显示名输入框', async () => {
+  it('零成员时给出添加入口，默认聚焦模板', async () => {
     const onError = vi.fn();
     renderGroup({ members: [], onError });
     const empty = screen.getByTestId('group-empty-members');
@@ -342,7 +503,7 @@ describe('GroupView：空群引导', () => {
 
     fireEvent.click(screen.getByTestId('empty-group-add-member'));
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByTestId('member-name-input')),
+      expect(document.activeElement).toBe(screen.getByTestId('member-template-select')),
     );
     console.log('[量] 空群引导焦点', (document.activeElement as HTMLElement)?.dataset.testid);
   });
@@ -804,9 +965,84 @@ describe('群信息和编辑窗口', () => {
     expect((screen.getByLabelText('显示名') as HTMLInputElement).value).toBe('网关');
   });
 
+  it('加人未发出时保留原群与改名，恢复连接后等用户确认', async () => {
+    const request = vi.fn().mockRejectedValueOnce(new RpcNotSentError('WebSocket 未连接'))
+      .mockResolvedValueOnce({});
+    const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    fireEvent.change(screen.getByLabelText('显示名'), { target: { value: '编辑' } });
+    const add = screen.getByTestId('member-add') as HTMLButtonElement;
+    fireEvent.click(add);
+    await screen.findByText(/未发送，连接恢复后可以继续/);
+    update({ sendBlocked: true });
+    expect(add.disabled).toBe(true);
+    update({ sendBlocked: false });
+    expect(screen.queryByText('核对名单')).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(add.disabled).toBe(false);
+    fireEvent.click(add);
+    await waitFor(() => expect(screen.queryByTestId('member-add-dialog')).toBeNull());
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls[1]).toEqual(request.mock.calls[0]);
+    expect(request.mock.calls[1][1]).toMatchObject({ groupId: 'g-1', name: '编辑' });
+  });
+
+  it('断线前的迟到名单不能解锁重发，同名不同模板必须核对', async () => {
+    let finish!: (reply: unknown) => void;
+    const request = vi.fn().mockRejectedValueOnce(new Error('丢失回执'))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error('暂时不可用'))
+      .mockResolvedValueOnce({ groups: [{ id: 'g-1', members: [{ ...member('b', 'general'), template: '新模板' }] }] });
+    const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    const add = screen.getByTestId('member-add') as HTMLButtonElement;
+    fireEvent.click(add);
+    fireEvent.click(await screen.findByText('核对名单'));
+    update({ sendBlocked: true });
+    update({ sendBlocked: false });
+    await act(async () => finish({ groups: [{ id: 'g-1', members: [] }] }));
+    expect(add.disabled).toBe(true);
+    fireEvent.click(screen.getByText('核对名单'));
+    await screen.findByText(/核对失败/);
+    expect(add.disabled).toBe(true);
+    fireEvent.click(screen.getByText('核对名单'));
+    await screen.findByText(/不同的模板「新模板」/);
+    expect(add.disabled).toBe(true);
+    expect(request.mock.calls.map(c => c[0])).toEqual(['group.member.add', 'group.list', 'group.list', 'group.list']);
+  });
+
+  it('查无同名仅允许手动再提交，切到另一群不带走原群邀请草稿', async () => {
+    const request = vi.fn().mockRejectedValueOnce(new Error('丢失回执'))
+      .mockResolvedValueOnce({ groups: [{ id: 'g-1', members: [] }] });
+    const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    fireEvent.change(screen.getByLabelText('显示名'), { target: { value: '原群成员' } });
+    const add = screen.getByTestId('member-add') as HTMLButtonElement;
+    fireEvent.click(add);
+    fireEvent.click(await screen.findByText('核对名单'));
+    await screen.findByText(/可手动重试/);
+    expect(add.disabled).toBe(false);
+    expect(screen.queryByText(/加入结果未确认/)).toBeNull();
+    update({ group: { ...groupOf([]), id: 'g-2' } });
+    expect(screen.queryByDisplayValue('原群成员')).toBeNull();
+    expect(request.mock.calls.map(c => c[0])).toEqual(['group.member.add', 'group.list']);
+  });
+
+  it('加人回执丢失只按原群核对，不能自动重发', async () => {
+    const request = vi.fn().mockRejectedValueOnce(new Error('连接断开'))
+      .mockResolvedValueOnce({ groups: [{id:'g-1',members:[member('new','general')]}] });
+    renderGroup({members:[],client:{request} as unknown as CoreClient});
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    fireEvent.click(screen.getByTestId('member-add'));
+    fireEvent.click(await screen.findByText('核对名单'));
+    await screen.findByText(/群里已有/);
+    expect((screen.getByTestId('member-add') as HTMLButtonElement).disabled).toBe(true);
+    expect(request.mock.calls.map(c=>c[0])).toEqual(['group.member.add','group.list']);
+  });
+
   it('加人仅提交一次；工具子集与私有说明在失败后可重试', async () => {
     let resolve!: () => void;
-    const request = vi.fn().mockRejectedValueOnce(new Error('暂时不可用'))
+    const request = vi.fn().mockRejectedValueOnce(new Error('[-32602] 暂时不可用'))
       .mockImplementationOnce(() => new Promise<void>(done => { resolve = done; }));
     const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
     update({ templateSummaries: [{ name: 'general', tools: ['read_file', 'write_file'] }] });
@@ -818,7 +1054,7 @@ describe('群信息和编辑窗口', () => {
     fireEvent.click(screen.getByLabelText('write_file'));
     const add = screen.getByTestId('member-add');
     fireEvent.click(add);
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '暂时不可用');
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '[-32602] 暂时不可用');
     fireEvent.click(add);
     fireEvent.click(add);
     expect(request).toHaveBeenCalledTimes(2);
@@ -965,5 +1201,8 @@ it('外部群主仅显示身份，单人回复仍由内部成员负责，手机�
   expect(onNavigate).toHaveBeenCalledWith('home');
   update({group,onNavigate,sessions:[],remote:false});
   expect(screen.queryByText('↑ 开发群')).toBeNull();
+  fireEvent.click(screen.getByText('建子群'));
   expect(screen.getByText('创建子群')).toBeTruthy();
+  expect(screen.queryByText('授予权限')).toBeNull();
+  expect(screen.getByLabelText('子群名称')).toBeTruthy();
 });

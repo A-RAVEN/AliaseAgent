@@ -45,6 +45,28 @@ Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。
 
 将 `$sessionId` 替换为 `session.list` 返回的 ID。群聊使用 `target='group'` 和 `group.list` 返回的群 ID。测试环境改用 `--profile test --port <端口>`。此命令向连接同一核心的本机工作区发送导航请求。`requested:true` 表示请求已发出。没有打开工作区时不会启动窗口，CLI 无法确认界面已经显示。远程移动客户端不接收此请求。
 
+**定位编辑器并核对草稿**
+
+需要新版 CLI、核心及一个已就绪的工作区。可以先运行 `scripts\aliasagent.cmd methods workspace.inspect` 核对 CLI 是否支持。下面的命令定位已有模板的系统提示词，再按同一模板名称查询。不会保存模板或发送消息。
+
+```powershell
+'{"target":"templateEditor","id":"general","focus":"systemPrompt"}' |
+  & .\scripts\aliasagent.cmd --profile dev call workspace.show
+'{"target":"templateEditor","id":"general"}' |
+  & .\scripts\aliasagent.cmd --profile dev call workspace.inspect
+```
+
+| target | id | show 可选 focus |
+| --- | --- | --- |
+| templateEditor | 已有模板名 | name、model、systemPrompt、maxContextTokens、toolSearch（工具搜索）、lastTool（可见工具中最后一个可勾选项） |
+| groupCreate | 省略 | ownerName、commonNotes |
+| groupInvite | 已有群 ID | template、name |
+| groupComposer | 已有群 ID | message |
+
+`workspace.inspect` 不接受 focus。先看 `matched`，再核对实际的 `focused` 和 `fieldVisible`。异步加载期间可稍后只读查询。看不到目标时应先核对原有编辑器是否有未保存内容。原窗口断开、未就绪、存在多个已登记窗口或两秒内未响应时，查询失败，不返回历史状态。只有当前页面提供且可聚焦的字段才能取得焦点。
+
+`dirty` 表示草稿已有编辑或群输入框已有内容，`pending` 表示操作尚在处理或等待核对。建群返回 `members` 人数，群输入框返回 `attachments` 数量。查询不读取草稿正文、私有提示词或附件内容。编辑器还提供 `viewportHeight` 及适用的 `saveVisible`、`cancelVisible`。`saveHeight` 和 `cancelHeight` 是对应按钮的 CSS 像素高度。可见性按视口和滚动区边界计算。系统键盘是否弹出、实际遮挡和安全区仍需结合设备截图确认。
+
 ```powershell
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 @{ includeLocalCodex = $true } | ConvertTo-Json -Compress |
@@ -154,14 +176,22 @@ CLI 从同一目录的 `toolGroups` 读取稳定的组 ID、显示名称和用�
 
 ## 复用模板组群
 
+只带 `owner` 就能创建单成员群。一次加入多个成员时，`members` 仅列同伴。先核对 `core.ping` 的 `atomicGroupCreate`，旧核心需升级。每个新请求生成独立的 `clientRequestId`，响应丢失时在相同环境用原来的 `$params` 核对，勿重新生成标识。`initialMemberIds` 依次对应群主和同伴。任何一项失败都不会留下半个群。
+
+通过 `group.list` 核对实际群名、群主和每名成员的 `effective`。用 `group.update` 设置 `maxRounds`，允许整数 1–100，传 null 恢复默认 100，省略保持原值。网关模板未指定推理档时由模型目录决定。成员的 `overrides.thinkingEffort` 传空串代表关闭，重设覆盖对象并去掉该键代表跟随模板，其他自定义项须一并保留。工具子集的空数组表示不选任何可选工具。
+
 建群时在 owner 里指定群主模板。先确保下例的两个模板已保存。旧空群可以直接用 group.member.add 增加首位成员。已有成员的旧群缺主时，先从 group.list 找到在册成员 ID，用 group.update 指定。不能把群主设为空。
 
 ~~~powershell
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
-$group = (@{title='编辑部'; owner=@{name='主编'; templateName='主编'}} |
-  ConvertTo-Json -Compress | .\aliasagent.exe call group.create | ConvertFrom-Json).group
-$reviewer = (@{groupId=$group.id; name='审稿员'; templateName='审稿员'} |
-  ConvertTo-Json -Compress | .\aliasagent.exe call group.member.add | ConvertFrom-Json).member
+$params = @{
+  owner = @{name='主编'; templateName='主编'}
+  members = @(@{name='审稿员'; templateName='审稿员'})
+  clientRequestId = [guid]::NewGuid().ToString()
+} | ConvertTo-Json -Depth 8 -Compress
+$created = $params | .\aliasagent.exe call group.create | ConvertFrom-Json
+$group = $created.group
+$reviewer = $group.members | Where-Object id -eq $created.initialMemberIds[1]
 # 如需转让群主，等当前工作结束后执行
 @{groupId=$group.id; ownerMemberId=$reviewer.id} |
   ConvertTo-Json -Compress | .\aliasagent.exe call group.update

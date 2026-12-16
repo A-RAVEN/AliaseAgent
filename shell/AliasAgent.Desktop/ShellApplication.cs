@@ -51,6 +51,7 @@ internal sealed class ShellApplication : ApplicationContext
     /// 旧实例解绑，保证每个 launcher 只留一个订阅、不叠加也不泄漏。
     /// </summary>
     private CoreLauncher? _crashHandlerLauncher;
+    private EventWaitHandle? _shutdownSignal;
     private Action<int>? _crashHandler;
     private CoreLauncher? _handledCrashLauncher;
     private Task<(CoreStopReport? Report, bool Confirmed)>? _coreCleanup;
@@ -290,6 +291,8 @@ internal sealed class ShellApplication : ApplicationContext
         Process process;
         try
         {
+            _shutdownSignal = new EventWaitHandle(false, EventResetMode.ManualReset,
+                $@"Local\AliasAgent.CoreShutdown.{launchId}");
             process = launcher.Start();
         }
         catch (Exception e)
@@ -335,9 +338,7 @@ internal sealed class ShellApplication : ApplicationContext
             await FailStartupAsync(
                 mode,
                 "启动失败：核心在就绪前退出",
-                $"核心进程退出码 {exitCode}。\n最后一行输出：{lastLine}\n" +
-                $"日志：{_logger.LogPath}\n\n常见原因：已有核心在运行（单实例锁被占）、" +
-                $"端口 {_port} 被占用（请调整 core.port 或 --port）、或配置损坏。",
+                $"核心进程退出码 {exitCode}。",
                 includeCoreDetails: true).ConfigureAwait(true);
             return;
         }
@@ -787,6 +788,9 @@ internal sealed class ShellApplication : ApplicationContext
 
     private void ShowBalloon(string title, string text, ToolTipIcon icon)
     {
+        if (icon is ToolTipIcon.Error or ToolTipIcon.Warning)
+            DesktopAlert.Report("runtime", icon == ToolTipIcon.Error ? "error" : "warning",
+                title, text, _profile?.Name ?? _options.Profile, _logger, _launcher?.Command.LaunchId);
         LastBalloonForTests = (title, text, icon);
         _tray?.ShowBalloonTip(kBalloonTipTimeoutMs, title, text, icon);
     }
@@ -947,12 +951,21 @@ internal sealed class ShellApplication : ApplicationContext
         }
     }
 
+    internal static bool IsRequestedShutdown(int exitCode, EventWaitHandle? signal) =>
+        exitCode == 0 && signal?.WaitOne(0) == true;
+
     private void ObserveOwnedCoreExit(CoreLauncher source, int exitCode)
     {
         if (!ReferenceEquals(source, _crashHandlerLauncher) ||
             (_launcher != null && !ReferenceEquals(source, _launcher)) ||
             ReferenceEquals(source, _handledCrashLauncher) || _exitRequested) return;
         _handledCrashLauncher = source;
+        if (IsRequestedShutdown(exitCode, _shutdownSignal))
+        {
+            Log("[shell] 收到本次启动的 core.shutdown 信号，核心正常退出，关闭桌面壳");
+            _ = ExitAsync();
+            return;
+        }
         _ = StopCoreAndReleaseJobAsync("核心异常退出");
         HandleCoreCrashed(exitCode);
     }
@@ -1134,6 +1147,9 @@ internal sealed class ShellApplication : ApplicationContext
     private void ShowStartupFailureDialog(string title, string text)
     {
         var fullTitle = $"{Brand.Name} {title}";
+        DesktopAlert.Report("startup", "error", fullTitle, text, _profile?.Name ?? _options.Profile,
+            _logger, _launcher?.Command.LaunchId);
+        if (_options.ExitFromStdin) return;
         if (_startupFailureDialog != null)
         {
             _startupFailureDialog(fullTitle, text);
@@ -1232,6 +1248,8 @@ internal sealed class ShellApplication : ApplicationContext
             _crashHandlerLauncher.UnexpectedExit -= _crashHandler;
         _crashHandlerLauncher = null;
         _crashHandler = null;
+        _shutdownSignal?.Dispose();
+        _shutdownSignal = null;
         CoreStopReport? report = null;
         if (launcher != null)
         {

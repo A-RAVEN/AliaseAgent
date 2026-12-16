@@ -52,7 +52,7 @@ export function ChatShell({ sidebar, sidebarFooter = null, overlay = null, child
           // **上面**（顶部 101px 被盖住，`templates-close` 的命中结果是 `group-kind`）。
           // 旧入口只长在单聊头部（无 z-index），所以这个冲突在本 change 把入口搬到左栏
           // 底部、群视图首次能开管理页之后才暴露出来。
-          <div data-testid="panel-overlay" className="absolute inset-0 z-40 bg-bg">
+          <div data-workspace-panel data-testid="panel-overlay" className="absolute inset-0 z-40 bg-bg">
             {overlay}
           </div>
         ) : null}

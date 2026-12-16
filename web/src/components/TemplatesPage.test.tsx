@@ -5,10 +5,107 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { PhoneNavigation, usePhoneNavigation, usePhoneViewport } from '../layout/phoneNavigation';
 import { TemplatesPage } from './TemplatesPage';
+import { inspectEditor, canShowEditor } from '../workspaceEditor';
 import type { CoreClient, TemplateListResult } from '../protocol';
 
-afterEach(cleanup);
+afterEach(() => {cleanup(); vi.restoreAllMocks();vi.unstubAllGlobals();});
+
+it('工作区等模板加载后聚焦，重定位不覆盖已有修改，读回只报告视口内的控件', async () => {
+  const {client, requests} = fakeClient({providers:['gateway'],templates:[
+    {name:'general',provider:'gateway',system_prompt:'初始',tools:[]},
+  ]});
+  const editor = {target:'templateEditor',id:'general',focus:'systemPrompt'} as const;
+  const props={client,onClose:vi.fn(),onChanged:vi.fn()};
+  const {rerender}=render(<TemplatesPage {...props} editorRequest={{editor,done:vi.fn()}} />);
+  const field = await screen.findByTestId('template-form-system-prompt');
+  await waitFor(()=>expect(document.activeElement).toBe(field));
+  expect(inspectEditor(editor)).toMatchObject({matched:true,dirty:false,focused:'systemPrompt'});
+  rerender(<TemplatesPage {...props} />);
+  fireEvent.change(field,{target:{value:'私有提示'}});
+  expect(canShowEditor({...editor,id:'other'})).toBe(false);
+  expect(inspectEditor({...editor,id:'other'})).toEqual({matched:false});
+  rerender(<TemplatesPage {...props} editorRequest={{editor:{...editor,focus:'maxContextTokens'},done:vi.fn()}} />);
+  const advanced = screen.getByTestId('template-form-max-context');
+  expect(advanced.closest('details')?.open).toBe(true);
+  expect((field as HTMLTextAreaElement).value).toBe('私有提示');
+  vi.stubGlobal('visualViewport', {height:280,width:360,offsetTop:20,offsetLeft:0});
+  vi.spyOn(screen.getByTestId('template-form-save'),'getBoundingClientRect').mockReturnValue(new DOMRect(50,248,60,44));
+  vi.spyOn(screen.getByTestId('template-form-cancel'),'getBoundingClientRect').mockReturnValue(new DOMRect(150,270,60,44));
+  expect(inspectEditor(editor)).toMatchObject({dirty:true,focused:'maxContextTokens',saveVisible:true,cancelVisible:false,saveHeight:44,cancelHeight:44});
+  for (const focus of ['toolSearch','lastTool'] as const) {
+    rerender(<TemplatesPage {...props} editorRequest={{editor:{...editor,focus},done:vi.fn()}} />);
+    expect(inspectEditor(editor)).toMatchObject({focused:focus,dirty:true});
+  }
+  expect(JSON.stringify(inspectEditor(editor))).not.toContain('私有提示');
+  expect(requests.some(r=>r.method==='template.save')).toBe(false);
+});
+
+it('窄屏视口缩小时保存和取消独立于字段滚动区，关闭后移除键盘偏移', async () => {
+  const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', viewport);
+  const { client } = fakeClient({ providers: ['gateway'] });
+  function Page() {
+    usePhoneViewport(true);
+    return <TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} />;
+  }
+  const { unmount } = render(<Page />);
+  const add = await screen.findByTestId('template-add');
+  await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  const fields = screen.getByTestId('template-fields');
+  const save = screen.getByTestId('template-form-save');
+  const cancel = screen.getByTestId('template-form-cancel');
+  expect(fields.nextElementSibling).toBe(save.closest('footer'));
+  expect(save.closest('footer')).toBe(cancel.closest('footer'));
+  expect(fields.contains(screen.getByTestId('template-form-name'))).toBe(true);
+  viewport.height = 280;
+  viewport.offsetTop = 53;
+  viewport.dispatchEvent(new Event('resize'));
+  const root = document.documentElement;
+  expect(root.dataset.keyboardOpen).toBe('true');
+  expect(root.style.getPropertyValue('--phone-height')).toBe('280px');
+  expect(root.style.getPropertyValue('--phone-top')).toBe('53px');
+  viewport.height = window.innerHeight;
+  viewport.offsetTop = 0;
+  viewport.dispatchEvent(new Event('resize'));
+  expect(root.dataset.keyboardOpen).toBe('false');
+  unmount();
+  expect(root.style.getPropertyValue('--phone-top')).toBe('');
+  expect(root.dataset.keyboardOpen).toBeUndefined();
+});
+
+it('手机返回可继续编辑或逐层退出，未填名称会定位错误',async () => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn()})));
+  const {client}=fakeClient({providers:['gateway']});
+  function Page() {
+    const nav=usePhoneNavigation();
+    return <PhoneNavigation.Provider value={nav}>
+      <button onClick={()=>nav.open({name:'templates'})}>模板列表</button>
+      <output data-testid="page-name">{nav.top}</output>
+      <TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()}/>
+    </PhoneNavigation.Provider>;
+  }
+  render(<Page/>);
+  fireEvent.click(screen.getByText('模板列表'));
+  const add=await screen.findByTestId('template-add');
+  await waitFor(()=>expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  fireEvent.click(screen.getByTestId('template-form-save'));
+  const input=screen.getByTestId('template-form-name');
+  await waitFor(()=>expect(document.activeElement).toBe(input));
+  fireEvent.change(input,{target:{value:'草稿'}});
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const back=()=>window.dispatchEvent(new Event('aliasagent:back',{cancelable:true}));
+  back();
+  await waitFor(()=>expect(confirm).toHaveBeenCalledOnce());
+  expect((input as HTMLInputElement).value).toBe('草稿');
+  await waitFor(()=>expect(screen.getByTestId('page-name').textContent).toBe('template-editor'));
+  back();
+  await waitFor(()=>expect(screen.queryByTestId('template-form-save')).toBeNull());
+  expect(screen.getByTestId('page-name').textContent).toBe('templates');
+});
 
 function fakeClient(overrides: Partial<TemplateListResult> = {}) {
   const requests: { method: string; params: unknown }[] = [];
@@ -40,7 +137,7 @@ function fakeClient(overrides: Partial<TemplateListResult> = {}) {
       if (method === 'config.get') {
         return {
           providers: {
-            gateway: {},
+            gateway: {models:[{id:'image-model',context_window:64000,modalities:{input:['text','image']}}]},
             'codex-local': {
               kind: 'codex',
               models: [
@@ -198,13 +295,19 @@ describe('模板工具库', () => {
       { name: 'reader', provider: 'gateway', tools: ['read_file', 'list_dir'] },
       { name: 'reader-copy', provider: 'gateway', tools: [] },
     ]);
-    const [source, copy] = await screen.findAllByTestId('template-edit');
+    const [, copy] = await screen.findAllByTestId('template-edit');
     fireEvent.click(copy);
     target('@local');
     expect(tool('read_image').checked).toBe(false);
     expect(tool('read_file').checked).toBe(false);
 
-    fireEvent.click(source);
+    expect(screen.queryByTestId('template-edit')).toBeNull();
+    const confirm = vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(screen.getByTestId('template-form-cancel'));
+    expect(screen.getByTestId('template-form-name')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('template-form-cancel'));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getAllByTestId('template-edit')[0]);
     target('codex-local');
     expect(tool('read_file').checked).toBe(true);
     expect(tool('list_dir').checked).toBe(true);
@@ -219,6 +322,23 @@ describe('模板工具库', () => {
   });
 });
 
+it('搜索不改模型，确认精确 ID 同步填入窗口和图片，保护 general', async () => {
+  const {client,requests} = fakeClient({providers:['gateway'], templates:[{name:'general',provider:'gateway',model:'old'}]});
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()}/>);
+  fireEvent.click(await screen.findByTestId('template-edit'));
+  const model = screen.getByTestId('template-form-model');
+  fireEvent.change(model,{target:{value:'image-model'}});
+  expect((screen.getByTestId('template-form-save') as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByTestId('template-modality-image') as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(screen.getByText('使用目录模型'));
+  expect((screen.getByTestId('template-form-max-context') as HTMLInputElement).value).toBe('64000');
+  expect((screen.getByTestId('template-modality-image') as HTMLInputElement).checked).toBe(true);
+  expect(requests.some(r=>r.method==='template.save')).toBe(false);
+  vi.spyOn(window,'confirm').mockReturnValue(true);
+  fireEvent.click(screen.getByTestId('template-form-cancel'));
+  expect(screen.queryByTestId('template-delete')).toBeNull();
+});
+
 describe('场景组合模板草稿', () => {
   it('取消派生不写入，派生保留自由文本、工具和固定版本', async () => {
     const promptComposition = { sceneId: 'dev', role: { id: 'role', revision: 3 }, fragments: [] };
@@ -231,6 +351,7 @@ describe('场景组合模板草稿', () => {
     render(<TemplatesPage client={client} onClose={() => {}} onChanged={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: '派生' }));
     fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: '取消的草稿' } });
+    vi.spyOn(window,'confirm').mockReturnValue(true);
     fireEvent.click(screen.getByTestId('template-form-cancel'));
     expect(requests.some(({ method }) => method === 'template.derive')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: '派生' }));
@@ -256,6 +377,7 @@ it('local Antigravity retains a manually typed model and empty tools without a c
   change('name', 'writer');
   change('provider', '@local/antigravity');
   change('model', 'manual-model');
+  fireEvent.click(screen.getByText('确认模型 ID'));
   expect(screen.getByText('提供给 Antigravity 的 AliasAgent 工具')).toBeTruthy();
   fireEvent.click(screen.getByTestId('template-form-save'));
   await waitFor(() => expect(requests.find(r => r.method === 'template.save')?.params)
@@ -299,6 +421,7 @@ it('创建模板直接选择共享风格，不必逐一填写要求', async () =
   fireEvent.click(add);
   fireEvent.change(screen.getByTestId('template-form-name'), { target: { value: '工程师' } });
   fireEvent.change(screen.getByTestId('template-form-model'), { target: { value: 'm' } });
+  fireEvent.click(screen.getByText('确认模型 ID'));
   fireEvent.change(screen.getByLabelText('记忆风格'), { target: { value: '软件开发' } });
   expect(screen.getByText('保留关键路径')).toBeDefined();
   await screen.findByText('记录复现步骤');
@@ -320,6 +443,7 @@ it('修改风格、另存和删除的影响范围可见，删除后模板保留�
   fireEvent.click(screen.getByText('编辑风格'));
   expect(screen.getByText(/使用中的模板有 成员甲/)).toBeDefined();
   fireEvent.change(screen.getByLabelText('通用整理要求'), { target: { value: '重点记路径' } });
+  vi.spyOn(window,'confirm').mockReturnValue(true);
   fireEvent.click(screen.getByText('保存风格'));
   await waitFor(() => expect(requests.find(r => r.method === 'compactionStyle.save')?.params)
     .toMatchObject({ originalName: '软件开发', compactionInstructions: '重点记路径' }));

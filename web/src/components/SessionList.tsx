@@ -16,17 +16,14 @@ import type { Session } from '../protocol';
 import { ancestors, sessionTree, visibleRows } from './sessionTree';
 
 /** 行高：text-sm(20) + py-2(8×2) = 36。 */
-const ROW_HEIGHT = 36;
+const ROW_HEIGHT = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches ? 48 : 36;
 
 export interface SessionListProps {
   sessions: Session[];
   currentSessionId: string | null;
   onSelect: (sessionId: string) => void;
-  /** 新建会话（核心 `session.create`）。 */
+  /** 打开建群草稿。 */
   onCreate: () => void;
-  onConfigureCreate?: () => void;
-  /** 新建组（核心 `group.create`）；不传 = 不显示入口。 */
-  onCreateGroup?: () => void;
   /** 重命名（核心 `session.rename`）；页面负责继续拼 `session.title`。 */
   onRename: (sessionId: string, title: string) => void;
   /** 删除（核心 `session.delete` / 群聊 `group.delete`）；确认浮层由本组件负责。 */
@@ -40,13 +37,13 @@ export function SessionList({
   currentSessionId,
   onSelect,
   onCreate,
-  onConfigureCreate,
-  onCreateGroup,
   onRename,
   onDelete,
   disabled = false,
 }: SessionListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [menu, setMenu] = useState<string | null>(null);
+  const allGroups = sessions.every(item => item.kind === 'group');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
@@ -63,6 +60,10 @@ export function SessionList({
     estimateSize: () => ROW_HEIGHT,
     overscan: 6,
   });
+  const visible = virtualizer.getVirtualItems();
+  useLayoutEffect(() => {
+    if (menu && !visible.some(item => rows[item.index]?.node.session.id === menu)) setMenu(null);
+  },[visible,rows,menu]);
 
   // A navigation or reparent reveals the selection. A refresh must not undo
   // the user's choice to close the branch containing the current chat.
@@ -118,25 +119,6 @@ export function SessionList({
       <div className="flex items-center justify-between px-3 py-2">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">会话</h2>
         <div className="flex items-center gap-1">
-          {onConfigureCreate && <button type="button" disabled={disabled} onClick={onConfigureCreate}
-            className="rounded-card border border-line px-1 py-1 text-xs text-muted disabled:opacity-40">配置新建</button>}
-          {onCreateGroup && (
-            <button
-              type="button"
-              data-testid="group-create"
-              title="新建组"
-              aria-label="新建组"
-              disabled={disabled}
-              onClick={() => {
-                setPendingDeleteId(null);
-                setEditingId(null);
-                onCreateGroup();
-              }}
-              className="flex h-6 items-center justify-center rounded-card border border-line px-1 text-xs text-muted hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              + 组
-            </button>
-          )}
         <button
           type="button"
           data-testid="session-create"
@@ -148,19 +130,19 @@ export function SessionList({
             setEditingId(null);
             onCreate();
           }}
-          className="flex h-6 w-6 items-center justify-center rounded-card text-muted hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex h-11 w-11 items-center justify-center rounded-card text-muted hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Plus size={16} aria-hidden="true" />
         </button>
         </div>
       </div>
 
-      <div ref={scrollRef} data-testid="session-list" className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+      <div ref={scrollRef} data-testid="session-list" onScroll={() => setMenu(null)} className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
         {sessions.length === 0 ? (
           <p className="px-2 text-sm text-muted">没有会话：点上面的 + 新建一个。</p>
         ) : (
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
-            {virtualizer.getVirtualItems().map((virtualItem) => {
+            {visible.map((virtualItem) => {
               const { node, depth, last } = rows[virtualItem.index];
               const { session, children, parent } = node;
               const expanded = !collapsed.has(session.id);
@@ -168,7 +150,7 @@ export function SessionList({
               const containsSelection = !expanded && selectedParents.includes(session.id);
               const selected = session.id === currentSessionId;
               const editing = session.id === editingId;
-              const badge = sessionKindBadge(session);
+              const badge = allGroups ? null : sessionKindBadge(session);
               return (
                 <div
                   key={session.id}
@@ -274,6 +256,8 @@ export function SessionList({
                         </span>
                       </span>
                     </button>
+                      <button type="button" aria-label={'更多操作 ' + session.title} aria-expanded={menu === session.id}
+                        className="session-more min-h-11 min-w-11 text-muted" onClick={() => setMenu(menu === session.id ? null : session.id)}>•••</button>
                       <button
                         type="button"
                         data-testid="session-rename"
@@ -308,6 +292,17 @@ export function SessionList({
         )}
       </div>
 
+      {menu && sessions.filter(s => s.id === menu).map(item => (
+        <div key={item.id} role="dialog" aria-label={item.title + ' 更多操作'} className="absolute inset-x-2 bottom-2 z-20 rounded-panel border border-line bg-surface p-3 shadow-e2"
+          onKeyDown={e => { if (e.key === 'Escape') setMenu(null); }}>
+          <p className="truncate text-sm">{item.title}</p>
+          <div className="flex justify-between gap-2">
+            <button type="button" className="min-h-11" onClick={() => { setMenu(null); beginRename(item); }}>重命名</button>
+            <button type="button" className="min-h-11 text-danger" onClick={() => { setMenu(null);setPendingDeleteId(item.id); }}>删除</button>
+            <button type="button" className="min-h-11" onClick={() => setMenu(null)}>取消</button>
+          </div>
+        </div>
+      ))}
       {pendingDelete && (
         <div
           data-testid="delete-confirm"

@@ -213,6 +213,18 @@ async fn mobile(port: u16, action: &str, params: &Value) -> Result<Value> {
     Ok(value)
 }
 
+fn check_creation_capability(method: &str, params: &Value, ping: &Value) -> Result<()> {
+    if method == "group.create"
+        && (params.get("members").is_some() || params.get("clientRequestId").is_some())
+        && ping["atomicGroupCreate"] != true
+    {
+        return Err(Error::Input(
+            "目标核心不支持多人建群和请求核对，请先升级".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool) -> Result<Value> {
     let config = WebSocketConfig::default()
         .max_frame_size(Some(MAX_TEXT))
@@ -227,6 +239,7 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
     let result = async {
         let ping = request(&mut socket, 1, "core.ping", &json!({})).await?;
         endpoint.verify(&ping)?;
+        check_creation_capability(method, params, &ping)?;
         if is_mobile {
             // Keep the verified listener's WebSocket open during the HTTP request.
             mobile(endpoint.port, method, params).await

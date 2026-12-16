@@ -136,7 +136,7 @@ pub(super) fn accept(
             ],
         )?;
         let n = assign_inserted_seq(&tx)?;
-        if !text.trim().is_empty() {
+        if !child && !matches!(target, Target::External(..)) && !text.trim().is_empty() {
             let short: String = text
                 .trim()
                 .lines()
@@ -145,8 +145,13 @@ pub(super) fn accept(
                 .chars()
                 .take(40)
                 .collect();
-            if tx.execute("UPDATE sessions SET title=?2 WHERE id=?1 AND title IN ('New Chat','新对话','新会话')
-                AND NOT EXISTS(SELECT 1 FROM messages WHERE session_id=?1 AND seq<>?3)",params![sid,short,n])?==1 {title=Some(short)}
+            if tx.execute(
+                "UPDATE sessions SET title=?2,auto_title=0 WHERE id=?1 AND auto_title=1",
+                params![sid, short],
+            )? == 1
+            {
+                title = Some(short);
+            }
         }
         tx.execute(
             "UPDATE sessions SET updated_at=?2 WHERE id=?1",

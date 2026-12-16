@@ -79,7 +79,7 @@ if (releaseArg === '--checkpoint') {
 }
 assert(releaseArg && workerArg && new Set(modes).size === modes.length &&
   modes.every(mode => ['--usage-readback', '--preflight', '--stage2', '--stage3', '--stage4', '--stage5', '--android-diagnostics', '--network-ready'].includes(mode)
-    || mode === '--with-single' || mode === '--adb-readback' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)
+    || mode === '--editor-readback' || mode === '--editor-apk' || mode === '--with-single' || mode === '--adb-readback' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)
     || /^--group-receipts=[a-z0-9-]+$/.test(mode)),
   'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <fixture-worker> [--stage2 | --stage3 | --stage4 | --stage5] [--preflight] [--android-diagnostics] [--network-ready]');
 const requireNetwork = modes.includes('--network-ready');
@@ -97,9 +97,13 @@ const diagnosticsOnly = modes.includes('--android-diagnostics');
 // Only CLI navigation is allowed in this mode. Never send new model requests.
 const receipts = modes.find(mode => mode.startsWith('--group-receipts='))?.split('=')[1];
 const usageReadback = modes.includes('--usage-readback');
+const editorReadback = modes.includes('--editor-readback');
+const editorApk = modes.includes('--editor-apk') ? path.join(repo,'android/app/build/outputs/apk/acceptance/app-acceptance.apk') : null;
+if (editorApk) assert(editorReadback && fs.existsSync(editorApk), 'Build the isolated editor APK first');
+if (editorReadback) assert(receipts && !usageReadback, 'Editor readback needs its own isolated receipt set');
 if (usageReadback) assert(receipts, 'Usage readback requires an isolated receipt directory');
 if (receipts) assert(stage2 && requireNetwork && modes.every(mode =>
-  ['--usage-readback', '--preflight', '--stage2', '--network-ready', '--group-receipts=' + receipts].includes(mode)));
+  ['--usage-readback', '--editor-readback', '--editor-apk', '--preflight', '--stage2', '--network-ready', '--group-receipts=' + receipts].includes(mode)));
 const adbReadback = modes.includes('--adb-readback');
 assert(!adbReadback || (stage2 && requireNetwork && !diagnosticsOnly && !resumeFold && !combineSingle));
 assert(!diagnosticsOnly || stage2, 'Android diagnostics require --stage2');
@@ -125,7 +129,8 @@ const config = path.join(root, 'config.json');
 const portMarker = path.join(root, 'mobile-fixture-port');
 const samePath = (left, right) => path.normalize(left).toLowerCase() === path.normalize(right).toLowerCase();
 const release = fs.realpathSync(releaseArg);
-const programRoot = receipts ? path.join(repo, 'build', receipts + '-paired-program') : release;
+const programRoot = receipts ? path.join(repo, 'build', receipts + (editorApk ? '-ime' : editorReadback ? '-editor' : '') + '-paired-program') : release;
+const receiptFile = path.join(root, '..', editorReadback ? 'editor-receipts.json' : 'receipts.json');
 const ownedEnv = {
   ALIASAGENT_PROGRAM_ROOT: programRoot,
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -154,12 +159,18 @@ assert(worker.startsWith(path.join(repo, 'build') + path.sep) && worker.endsWith
 assert.equal(manifest.nativeRust, true);
 releaseFile('worker', 'core/aliasagent-worker.exe');
 const cli = releaseFile('cli', 'aliasagent.exe');
+const editorViews = new Set(['templateEditor', 'groupCreate', 'groupInvite', 'groupComposer']);
 const webRoot = path.join(programRoot, 'web', 'dist');
 if (receipts) {
   assert.equal(fs.readFileSync(path.join(root, '.aliasagent-test-rust-root'), 'utf8').trim(),
     'aliasagent-shell-rust-test-root-v1');
   assert(samePath(fs.realpathSync(webRoot), webRoot));
   assert(fs.existsSync(path.join(webRoot, 'index.html')));
+  const rows = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
+  if (rows.some(row => editorViews.has(row.view))) {
+    const catalog = JSON.parse(await check(cli, ['methods']));
+    assert(catalog.includes('workspace.inspect'), 'Editor readback requires a package with workspace.inspect');
+  }
 }
 {
   const index = path.join(release, 'web', 'dist', 'index.html');
@@ -814,6 +825,7 @@ try {
     5000, 'The isolated DNS or CONNECT relay did not start');
   checkpoint = 'owned-avd-identity-and-boot';
   android = spawnOwned(emulator, ['-avd', avd, '-port', String(consolePort), '-no-snapshot', '-no-audio',
+    ...(editorApk ? ['-read-only'] : []),
     '-dns-server', '127.0.0.2', '-http-proxy', 'http://127.0.0.1:' + proxyPort,
     '-camera-back', 'none', '-gpu', 'host', '-feature', '-Vulkan'], { windowsHide: false });
   await until(async () => await ownsEmulator(android) &&
@@ -823,6 +835,18 @@ try {
   const installed = await adbCommand('shell', 'dumpsys', 'package', packageName);
   assert(/versionName=1\.0\.0\b/.test(installed) && /versionCode=1\b/.test(installed),
     'Expected the original Android acceptance APK');
+  if (editorApk) {
+    checkpoint = 'ephemeral-editor-apk';
+    const metadata = JSON.parse(fs.readFileSync(path.join(path.dirname(editorApk),'output-metadata.json'),'utf8'));
+    assert.equal(metadata.applicationId, packageName);
+    const build = metadata.elements.find(item => item.outputFile === path.basename(editorApk));
+    assert(build && build.versionCode > 1);
+    const install = await adbCommand('install','-r',editorApk);
+    assert(install.includes('Success'), 'Isolated APK upgrade failed');
+    const updated = await adbCommand('shell','dumpsys','package',packageName);
+    assert(updated.includes('versionName=' + build.versionName) && updated.includes('versionCode=' + build.versionCode + ' '));
+    androidState.editorApk = {version:build.versionName, sha256:sha(editorApk), readOnly:true};
+  }
   if (requireNetwork) {
     checkpoint = 'avd-default-network-and-dns';
     await until(observeNetwork, 30000, 'Default network and assigned DNS unavailable', android);
@@ -877,12 +901,58 @@ try {
       checkpoint = 'paired-group-receipts';
       const rpc = gatewayAcceptance(cli, release).call;
       const core = {url: 'http://127.0.0.1:' + corePort, configPath: config, configDir: root};
-      const rows = JSON.parse(fs.readFileSync(path.join(root, '..', 'receipts.json'), 'utf8'));
+      const rows = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
+      const missedEditors = [];
       assert(Array.isArray(rows) && rows.length);
-      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId, memberId, usage, templateName, templateVersion, versions} of rows) {
+      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId, memberId, usage, templateName, templateVersion, versions, roster, focus} of rows) {
         assert(/^[a-z0-9-]+$/.test(label));
         checkpoint = 'paired-group-' + label;
-        if (view === 'compactionTemplate' && usageReadback) {
+        if (editorReadback && view === 'mobileAccess') {
+          const show = {target:'mobileAccess'};
+          const result = await rpc(core, 'workspace.show', show);
+          assert.equal(result.requested, true);
+          await delay(1500);
+          const file = path.join(output, 'android-' + label + '.png');
+          assert.equal(await captureForeground(() => file), 'captured');
+          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+            label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
+            emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
+            indexSha256:sha(path.join(webRoot,'index.html')), show, result, imageSha256:sha(file),
+          }) + '\n');
+          continue;
+        }
+        if (editorViews.has(view)) {
+          const editor = {target:view};
+          if (view !== 'groupCreate') editor.id = view === 'templateEditor' ? templateName : groupId;
+          const show = {...editor, focus};
+          const result = await rpc(core, 'workspace.show', show);
+          assert.equal(result.requested, true);
+          let state;
+          const deadline = Date.now() + 6000;
+          for (;;) {
+            state = await rpc(core, 'workspace.inspect', editor);
+            if (state.matched && (!focus || state.focused === focus)) break;
+            if (Date.now() >= deadline) break;
+            await delay(250);
+          }
+          // Focus can precede the keyboard and resulting visual viewport resize.
+          await delay(600);
+          state = await rpc(core, 'workspace.inspect', editor);
+          if (!state.matched || (focus && state.focused !== focus)) missedEditors.push(label);
+          const ime = await adbCommand('shell','dumpsys','input_method');
+          const inputShown = /\bmInputShown=(true|false)\b/.exec(ime)?.[1] ?? 'unknown';
+          const keyboard = Object.fromEntries([...ime.matchAll(/\b(mShowRequested|mShowExplicitlyRequested|mInputStarted|mShowImeWithHardKeyboard|mImeWindowVis)=(true|false|0x[0-9a-f]+)\b/gi)]
+            .map(([,key,value]) => [key,value]));
+          const file = path.join(output, 'android-' + label + '.png');
+          assert.equal(await captureForeground(() => file), 'captured');
+          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+            label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
+            emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
+            indexSha256:sha(path.join(webRoot,'index.html')), show, result, state, inputShown, keyboard, imageSha256:sha(file),
+          }) + '\n');
+          continue;
+        }
+        if (view === 'compactionTemplate') {
           const {compactionPreview} = await rpc(core, 'template.list', {compactionPreview:{name:templateName}});
           assert.equal(compactionPreview.version, templateVersion);
           const show = {target:'compactionTemplate', id:templateName};
@@ -901,7 +971,7 @@ try {
         if (view === 'sessionList') {
           // The paired app starts on the list. Read the same core before any navigation.
           assert.equal(rows[0].view, 'sessionList');
-          assert.equal(rows.length, 1);
+          assert.equal(label, rows[0].label);
           const {sessions} = await rpc(core, 'session.list', {});
           assert(parentGroupId && sessions.some(s => s.id === parentGroupId));
           assert.equal(sessions.find(s => s.id === groupId)?.parentGroupId, parentGroupId);
@@ -916,9 +986,19 @@ try {
           }) + '\n', {flag:'wx'});
           continue;
         }
-        const task = await rpc(core, 'group.task.get', {groupId, clientSendId});
-        assert.deepEqual([task.groupId, task.clientSendId, task.userSeq, task.status, task.stopReason],
-          [groupId, clientSendId, userSeq, status, stopReason]);
+        if (view === 'roster') {
+          // Newly created groups have no task receipt. Match the desktop CLI roster
+          // before navigating, without sending a message to trigger a model.
+          const {groups} = await rpc(core, 'group.list', {});
+          const group = groups.find(g => g.id === groupId);
+          assert(group && roster && roster.memberIds.length > 0);
+          assert.deepEqual({title:group.title, owner:group.ownerMemberId,
+            memberIds:group.members.filter(m => !m.removedAt).map(m => m.id).sort()}, roster);
+        } else {
+          const task = await rpc(core, 'group.task.get', {groupId, clientSendId});
+          assert.deepEqual([task.groupId, task.clientSendId, task.userSeq, task.status, task.stopReason],
+            [groupId, clientSendId, userSeq, status, stopReason]);
+        }
         const show = {target:'group', id:groupId};
         if (usageReadback) {
           assert(memberId && usage?.attemptId);
@@ -936,9 +1016,10 @@ try {
         fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
           label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
           emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot, indexSha256:sha(path.join(webRoot,'index.html')),
-          groupId, clientSendId, userSeq, status, stopReason, show, result, usage, versions, imageSha256:sha(file),
+          groupId, clientSendId, userSeq, status, stopReason, show, result, usage, versions, roster, imageSha256:sha(file),
         }) + '\n');
       }
+      assert.deepEqual(missedEditors, [], 'Editor or focus not observed, see groups.jsonl and screenshots');
     } else if (adbReadback) {
       checkpoint = 'paired-history-readback';
       const { readback } = await import('./android_history_readback.mjs');

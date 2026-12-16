@@ -23,9 +23,13 @@ export function TemplateToolLibrary({ groups, selected, codex, runtime = 'Codex'
       name.toLowerCase().includes(query) || summary.toLowerCase().includes(query)),
   })).filter((group) => group.matches.length > 0);
 
+  const lastTool = visible.flatMap(group => collapsed.includes(group.id) ? [] : group.matches)
+    .filter(tool => codex || tool.name !== 'load_skill').at(-1);
+
   function choose(names: string[], checked: boolean) {
     const next = new Set(selected);
     for (const name of names) {
+      if (!codex && name === 'load_skill') continue;
       if (checked) next.add(name);
       else next.delete(name);
     }
@@ -40,11 +44,12 @@ export function TemplateToolLibrary({ groups, selected, codex, runtime = 'Codex'
       <p className="text-xs text-muted">
         {codex
           ? `勾选的工具通过 MCP 桥提供给 ${runtime}。${runtime} 自身的文件与命令能力由外部运行时提供。群聊受群工作授权约束。`
-          : '网关会自动提供 load_skill，即使取消勾选也可以使用。'}
+          : '网关自动提供 load_skill · 必带工具'}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="search"
+          data-workspace-field="toolSearch"
           aria-label="搜索工具名称或用途"
           placeholder="搜索工具名称或用途"
           value={search}
@@ -104,7 +109,9 @@ export function TemplateToolLibrary({ groups, selected, codex, runtime = 'Codex'
                     <input
                       type="checkbox"
                       data-testid={`template-tool-${name}`}
-                      checked={selection.has(name)}
+                      data-workspace-field={name === lastTool?.name ? 'lastTool' : undefined}
+                      checked={(!codex && name === 'load_skill') || selection.has(name)}
+                      disabled={!codex && name === 'load_skill'}
                       onChange={(event) => choose([name], event.target.checked)}
                     />
                     <span className="font-mono">{name}</span>

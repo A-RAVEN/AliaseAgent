@@ -6,6 +6,34 @@ fn args(s: &str) -> Vec<String> {
 }
 
 #[test]
+fn workspace_editor_catalog() {
+    let catalog = methods();
+    let show = catalog.iter().find(|m|m["method"]=="workspace.show").unwrap();
+    let inspect = catalog.iter().find(|m|m["method"]=="workspace.inspect").unwrap();
+    for target in ["templateEditor","groupCreate","groupInvite","groupComposer"] {
+        assert!(show["parameters"]["focus"].as_str().unwrap().contains(target));
+        assert!(inspect["parameters"]["target"].as_str().unwrap().contains(target));
+    }
+    assert!(catalog.iter().all(|m| m["method"] != "workspace.report" && m["method"] != "workspace.attach"));
+}
+
+#[test]
+fn group_create_does_not_silently_downgrade_on_legacy_core() {
+    let legacy = json!({});
+    let current = json!({"atomicGroupCreate": true});
+    let owner = json!({"name":"甲","templateName":"general"});
+    let mut params = json!({"owner":owner});
+    assert!(check_creation_capability("group.create", &params, &legacy).is_ok());
+    params["clientRequestId"] = json!("request-1");
+    assert!(check_creation_capability("group.create", &params, &legacy).is_err());
+    params["members"] = json!([{"name":"乙","templateName":"general"}]);
+    assert!(check_creation_capability("group.create", &params, &current).is_ok());
+    assert!(check_creation_capability("group.list", &params, &legacy).is_ok());
+    let batch = json!({"owner":owner,"members":params["members"]});
+    assert!(check_creation_capability("group.create", &batch, &legacy).is_err());
+}
+
+#[test]
 fn offline_discovery_matches_the_frozen_public_contract() {
     let catalog = methods();
     // Independent v1 wire contract frozen before retiring the previous runtime.

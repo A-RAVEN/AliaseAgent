@@ -14,6 +14,10 @@ export function GroupLinks({ group, sessions = [], remote, onNavigate, client, t
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [busy, setBusy] = useState(false);
   const [source, setSource] = useState('');
+  const [intent,setIntent] = useState<'child' | 'move' | 'grant'>();
+  const [title,setTitle] = useState<string>();
+  const [memberName,setMemberName] = useState<string>();
+  const [choice,setChoice] = useState(templates[0] ?? '');
   const key = useRef('');
   const groupId = group.id;
   const others = sessions.filter(g => g.kind === 'group' && g.id !== groupId);
@@ -50,7 +54,7 @@ export function GroupLinks({ group, sessions = [], remote, onNavigate, client, t
       if (!remote && event.currentTarget.open) void client.request<{groups: GroupSummary[]}>('group.list')
         .then(v => setGroups(v.groups.filter(g => g.id !== groupId))).catch(e => onError(String(e)));
     }}>
-      <summary className="cursor-pointer py-1 text-muted">群协作 · {visitors.length} 位外部参与者 · {history.length} 笔委托{remote && ' · 仅电脑可管理'}</summary>
+      <summary className="cursor-pointer py-1 text-muted">群协作{visitors.length > 0 && ' · ' + visitors.length + ' 位外部参与者'}{history.length > 0 && ' · ' + history.length + ' 笔委托'}{remote && ' · 仅电脑可管理'}</summary>
       {history.map(d => {
         const incoming = d.groupId === groupId;
         const target = others.find(g => g.id === (incoming ? d.sourceGroupId : d.groupId));
@@ -73,7 +77,12 @@ export function GroupLinks({ group, sessions = [], remote, onNavigate, client, t
       </div>)}
       {remote ? <p className="py-2 text-muted">请在电脑端管理群关系和参与权限。</p> :
       <fieldset disabled={busy} className="space-y-3 py-2">
-        <form className="flex flex-wrap items-center gap-2" onChange={() => { key.current = ''; }} onSubmit={e => {
+        <div className="flex flex-wrap gap-2">
+          {([['child','建子群'],['move','移动群'],['grant','外部授权']] as const).map(([action,label]) =>
+            <button type="button" key={action} className={control} aria-expanded={intent===action}
+              onClick={() => {key.current=''; setIntent(intent===action ? undefined : action);}}>{label}</button>)}
+        </div>
+        {intent === 'child' && <form className="flex flex-wrap items-center gap-2" onChange={() => { key.current = ''; }} onSubmit={e => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
           key.current ||= crypto.randomUUID();
@@ -83,17 +92,17 @@ export function GroupLinks({ group, sessions = [], remote, onNavigate, client, t
             workspace:f.has('share') ? group.workspace : null});
         }}>
           <strong>新子群</strong>
-          <input className={control} name="title" placeholder="群名" required/>
+          <input className={control} aria-label="子群名称" name="title" required value={title ?? group.title + ' · ' + choice} onChange={e=>setTitle(e.target.value)}/>
           <select aria-label="创建者" className={control} name="creator" required>{group.members.filter(m => !m.removedAt).map(m =>
             <option key={m.id} value={m.id}>创建者 · {m.name}</option>)}</select>
           <select aria-label="主持方式" className={control} name="kind"><option value="internal">内部成员主持</option><option value="external">创建者在原群主持</option></select>
-          <input className={control} placeholder="首位内部成员" name="name" required/>
-          <select aria-label="子群模板" className={control} name="template" required>{templates.map(t => <option key={t}>{t}</option>)}</select>
+          <input className={control} aria-label="首位内部成员" name="name" required value={memberName ?? choice} onChange={e=>setMemberName(e.target.value)}/>
+          <select aria-label="子群模板" className={control} name="template" required value={choice} onChange={e=>setChoice(e.target.value)}>{templates.map(t => <option key={t}>{t}</option>)}</select>
           {group.workspace && <label><input name="share" type="checkbox"/>共享 {group.workspace}</label>}
           <button className={control}>创建子群</button>
           <p className="w-full text-muted">创建者可读、发言和委托。未共享时使用应用默认目录，可能与其他群共用。聊天记录与公告独立。</p>
-        </form>
-        <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
+        </form>}
+        {intent === 'move' && <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
           e.preventDefault();
           void update('group.parent.set', {groupId, expectedParentGroupId:group.parentGroupId ?? null,
             parentGroupId:new FormData(e.currentTarget).get('parent') || null});
@@ -103,8 +112,8 @@ export function GroupLinks({ group, sessions = [], remote, onNavigate, client, t
             <option value="">根层</option>{others.map(g => <option key={g.id} value={g.id}>{g.title}</option>)}
           </select>
           <button className={control}>移动</button>
-        </form>
-        <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
+        </form>}
+        {intent === 'grant' && <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
           e.preventDefault();
           const f = new FormData(e.currentTarget);
           void update('group.participant.grant', {groupId,sourceGroupId:source,sourceMemberId:f.get('member'),
@@ -121,7 +130,7 @@ export function GroupLinks({ group, sessions = [], remote, onNavigate, client, t
           <label><input name="send" type="checkbox"/>发言</label>
           <label><input name="delegate" type="checkbox"/>委托</label>
           <button className={control}>授予权限</button>
-        </form>
+        </form>}
       </fieldset>}
     </details>
   </nav>;

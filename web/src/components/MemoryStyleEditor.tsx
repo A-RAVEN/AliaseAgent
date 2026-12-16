@@ -58,6 +58,7 @@ export function MemoryStyleEditor({ client, styles, form, change, refresh, disab
   const cancel = () => { setDraft(undefined); setDeleting(false); setError(''); };
 
   const submit = async () => {
+    if (draft?.originalName && !window.confirm('修改共享风格将同步影响 ' + (affected || '后续引用它的模板') + '。取消外层模板编辑也不会撤销，确认保存？')) return;
     setPending(true);
     setError('');
     try {
@@ -90,6 +91,9 @@ export function MemoryStyleEditor({ client, styles, form, change, refresh, disab
       {selected.compactionInstructions || selected.compactionL1Instructions || selected.compactionL2Instructions}
     </p>}
     {!draft && !deleting && <>
+      {selected && <button type="button" className={button}
+        onClick={() => change({ compactionStyle: '', ...requirements(selected) })}>只调整当前模板</button>}
+      <details><summary className="cursor-pointer py-1">管理共享风格</summary>
       <div className="flex flex-wrap gap-2">
         {selected && <button type="button" className={button}
           onClick={() => setDraft({ ...requirements(selected), originalName: selected.name, name: selected.name })}>
@@ -100,11 +104,9 @@ export function MemoryStyleEditor({ client, styles, form, change, refresh, disab
           {selected || manual ? '另存为新风格' : '新建风格'}
         </button>
         {selected && <>
-          <button type="button" className={button}
-            onClick={() => change({ compactionStyle: '', ...requirements(selected) })}>转为自定义</button>
           <button type="button" className={button} onClick={() => setDeleting(true)}>删除风格</button>
         </>}
-      </div>
+      </div></details>
       {!form.compactionStyle && <details open={manual}>
         <summary className="cursor-pointer">高级设置 · 自定义要求</summary>
         <Instructions value={local} change={change} />

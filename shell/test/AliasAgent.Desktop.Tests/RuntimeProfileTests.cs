@@ -72,6 +72,12 @@ public sealed class RuntimeProfileTests : IDisposable
         var host = Path.Combine(layout.Root, "rust", "core-host", "target", "debug", "aliasagent-core.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(host)!);
         File.WriteAllText(host, "fixture");
+        var native = Path.Combine(layout.Root, "build", "dev-native");
+        var version = new string('a', 64);
+        var bundle = Directory.CreateDirectory(Path.Combine(native, version)).FullName;
+        File.WriteAllText(Path.Combine(native, "current.txt"), version);
+        foreach (var dll in new[] { "sidecar.dll", "libcurl.dll", "zlib1.dll" })
+            File.WriteAllText(Path.Combine(bundle, dll), "fixture");
         string? Read(string key) => key == "ALIASAGENT_TEST_RUST_ROOT" ? root : null;
         var options = DesktopOptions.Parse(["--profile", "test", "--data-root", parent, "--port", "55224"]);
         Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(options, layout, home, Read));
@@ -119,6 +125,25 @@ public sealed class RuntimeProfileTests : IDisposable
         Assert.Contains("cargo build", error.Message);
         Assert.Contains(layout.WebRoot, error.Message);
         Assert.Contains("npm run build", error.Message);
+        Assert.Contains("current.txt", error.Message);
+        Assert.Contains("rebuild_sidecar.ps1", error.Message);
+    }
+
+    [Fact]
+    public void SourceRejectsBrokenNativeSelectionBeforeStartingCore()
+    {
+        var layout = Layout();
+        using var profile = RuntimeProfile.Resolve(DesktopOptions.Parse([]), layout, _sandbox);
+        var native = Directory.CreateDirectory(Path.Combine(layout.Root, "build", "dev-native")).FullName;
+        var pointer = Path.Combine(native, "current.txt");
+        File.WriteAllText(pointer, "../native");
+        Assert.Contains(pointer, Assert.Throws<DesktopOptionException>(
+            () => layout.BuildCommand(profile, 43219, "test")).Message);
+        File.WriteAllText(pointer, new string('a', 64));
+        var error = Assert.Throws<DesktopOptionException>(() => layout.BuildCommand(profile, 43219, "test"));
+        Assert.Contains("sidecar.dll", error.Message);
+        Assert.Contains("libcurl.dll", error.Message);
+        Assert.Contains("zlib1.dll", error.Message);
     }
 
     [Fact]

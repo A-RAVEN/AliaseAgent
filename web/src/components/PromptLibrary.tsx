@@ -1,5 +1,10 @@
 import { usePhoneEditor } from '../layout/phoneNavigation';
-import { useEffect, useState } from 'react';
+import { focusEditor, type EditorRequest } from '../workspaceEditor';
+import { useEffect, useRef, useState } from 'react';
+import { RpcNotSentError } from '../protocol';
+import { permissionSummary, requestId, suggestName } from './memberChoice';
+import { TemplatesPage } from './TemplatesPage';
+import { MemberToolSubset, projectMemberToolSubset } from '../group/GroupEditors';
 import type { CoreClient, PromptComposition, PromptRef, TemplateSummary } from '../protocol';
 interface Scene { id: string; name: string }
 interface Summary extends PromptRef {
@@ -55,14 +60,17 @@ function useScenes(client: CoreClient, refresh = 0) {
   );
 }
 
-function Search({ client, sceneId, refresh = 0, onPick }: {
-  client: CoreClient; sceneId: string; refresh?: number; onPick: (item: Summary) => void;
+function Search({ client, sceneId, refresh = 0, onPick, onTags }: {
+  client: CoreClient; sceneId: string; refresh?: number; onPick: (item: Summary) => void; onTags?: (tags:string[])=>void;
 }) {
   const [query, setQuery] = useState('');
   const { result, error } = useResults(
     () => client.request<{ items: Summary[] }>('prompt.search', { sceneId, query }),
     [client, sceneId, query, refresh],
   );
+  useEffect(() => {
+    if (result && !query) onTags?.([...new Set(result.items.flatMap(item => item.tags))]);
+  }, [result,query,onTags]);
   return <div className="space-y-1">
     <label>搜索名称、摘要或标签<input className={field} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
     {error && <p role="alert">{error}</p>}
@@ -97,6 +105,11 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
   const [name, setName] = useState('');
   const [draft, setDraft] = useState<Item>();
   const phoneEditing = usePhoneEditor('prompt-item-editor', draft, setDraft, undefined);
+  const {result: catalog, error: catalogError} = useResults(
+    () => client.request<{tools:string[]}>('template.list'), [client]);
+  const suggested = draft?.body.trim().split(/[。！？\n]/)[0].slice(0,80) ?? '';
+  const [tag, setTag] = useState('');
+  const [tags,setTags] = useState<string[]>([]);
   const [selected, setSelected] = useState<PromptRef>();
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
@@ -137,15 +150,15 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
       {sceneId && <>
         {sceneId !== shared && <button type="button" className={button} onClick={() => {
           setSelected(undefined);
-          setDraft(emptyItem);
+          setTag(''); setDraft(emptyItem);
         }}>新建素材</button>}
-        <Search key={sceneId} client={client} sceneId={sceneId} refresh={refresh} onPick={(item) => {
+        <Search key={sceneId} client={client} sceneId={sceneId} refresh={refresh} onTags={setTags} onPick={(item) => {
           setDraft(undefined);
           setSelected(refOf(item));
         }} />
         {selected && !draft && <ReadItem client={client} sceneId={sceneId} reference={selected}>{(item) => <>
           <ItemBody item={item} />
-          <button type="button" className={button} onClick={() => setDraft(item)}>修订</button>
+          <button type="button" className={button} onClick={() => {setTag('');setDraft(item);}}>修订</button>
           {sceneId !== shared && <>
             <button type="button" className={button} onClick={() => void perform(async () => {
               await client.request('prompt.publish', { sceneId, ...refOf(item) });
@@ -161,18 +174,41 @@ export function PromptLibrary({ client, onClose }: { client: CoreClient; onClose
             onChange={(e) => setDraft({ ...draft, kind: e.target.value as Item['kind'] })}>
             <option value="role">角色卡</option><option value="fragment">片段</option>
           </select></label>
-          {([['name', '名称'], ['summary', '用途摘要'], ['body', 'Markdown 正文']] as const).map(([key, label]) =>
-            <label key={key}>{label}<textarea className={field} rows={key === 'body' ? 6 : 1} value={draft[key]}
-              onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} /></label>)}
-          <ListField label="标签（每行一项）" value={draft.tags} onChange={(tags) => setDraft({ ...draft, tags })} />
-          {draft.kind === 'role' && ([['duties', '职责'], ['deliverables', '交付'], ['capabilities', '所需能力']] as const)
-            .map(([key, label]) => <ListField key={key} label={label + '（每行一项）'} value={draft[key] ?? []}
-              onChange={(values) => setDraft({ ...draft, [key]: values })} />)}
+          <label>名称<input className={field} value={draft.name} onChange={e => setDraft({...draft,name:e.target.value})}/></label>
+          <label>Markdown 正文<textarea rows={6} className={field} value={draft.body} onChange={e => setDraft({...draft,body:e.target.value})}/></label>
+          <details>
+            <summary className="cursor-pointer">用途摘要、标签与能力 · {draft.summary || suggested || '填写正文后建议摘要'}</summary>
+            <label>用途摘要<input className={field} placeholder={suggested} value={draft.summary}
+              onChange={e => setDraft({...draft,summary:e.target.value})}/></label>
+            <div className="flex flex-wrap gap-1">
+              {draft.tags.map(t => <button type="button" className={button} key={t}
+                onClick={() => setDraft({...draft,tags:draft.tags.filter(s=>s!==t)})}>{t} ×</button>)}
+              <input className={field} aria-label="标签" list="known-tags" value={tag} onChange={e=>setTag(e.target.value)}/>
+              <datalist id="known-tags">{tags.map(t=><option key={t} value={t}/>)}</datalist>
+              <button type="button" className={button} disabled={!tag.trim()} onClick={()=>{
+                setDraft({...draft,tags:[...new Set([...draft.tags,tag.trim()])]});setTag('');
+              }}>添加标签</button>
+            </div>
+            {draft.kind === 'role' && <>
+              <ListField label="职责" value={draft.duties ?? []} onChange={duties=>setDraft({...draft,duties})}/>
+              <ListField label="交付" value={draft.deliverables ?? []} onChange={deliverables=>setDraft({...draft,deliverables})}/>
+              <fieldset><legend>所需能力</legend>
+                {catalogError && <p role="alert">{catalogError}</p>}
+                {[...new Set([...(draft.capabilities ?? []), ...catalog?.tools ?? []])].map(tool =>
+                  <label key={tool} className="mr-3 inline-flex items-center gap-1">
+                    <input type="checkbox" checked={draft.capabilities?.includes(tool) ?? false} onChange={e =>
+                      setDraft({...draft,capabilities:e.target.checked ? [...draft.capabilities ?? [],tool] : draft.capabilities?.filter(t=>t!==tool)})}/>
+                    {tool}{catalog?.tools && !catalog.tools.includes(tool) && '（已失效）'}
+                  </label>)}
+              </fieldset>
+            </>}
+          </details>
           <button type="button" className={button} onClick={() => setDraft(undefined)}>取消</button>
           <button type="button" className={button} onClick={() => void perform(async () => {
             const { id, revision, ...values } = draft;
+            if (tag.trim()) values.tags = [...new Set([...values.tags,tag.trim()])];
             const { item } = await client.request<{ item: Item }>('prompt.save', {
-              sceneId, ...values,
+              sceneId, ...values, summary: values.summary.trim() || suggested,
               ...Object.fromEntries((['tags', 'duties', 'deliverables', 'capabilities'] as const)
                 .map((key) => [key, (values[key] ?? []).map((entry) => entry.trim()).filter(Boolean)])),
               ...(id ? { id, baseRevision: revision } : {}),
@@ -344,15 +380,15 @@ function SavedPromptBody({ client, sessionId, memberId }: { client: CoreClient; 
   return result.snapshot ? <PreviewBody preview={result.snapshot} /> : <p>此实例没有提示词快照。</p>;
 }
 
-export function InstancePromptFields({ client, draft, template, tools, onChange, groupId, groupCommonNotes }: {
+export function InstancePromptFields({ client, draft, template, tools, onChange, groupId, groupCommonNotes, sharedReadOnly }: {
   client: CoreClient; draft: InstancePromptDraft; template?: TemplateSummary; tools?: string[];
-  onChange: (value: InstancePromptDraft) => void; groupId?: string; groupCommonNotes?: string | null;
+  onChange: (value: InstancePromptDraft) => void; groupId?: string; groupCommonNotes?: string | null; sharedReadOnly?: boolean;
 }) {
   const [editComposition, setEditComposition] = useState(false);
   const composition = draft.promptComposition === undefined ? template?.promptComposition : draft.promptComposition;
   return <div className="space-y-2">
-    {groupId ? <p className="whitespace-pre-wrap">群公告 · {groupCommonNotes || '无'}</p> :
-      <label>本次共用说明<textarea className={field} value={draft.commonNotes ?? ''} onChange={(e) => onChange({ ...draft, commonNotes: e.target.value })} /></label>}
+    {groupId || sharedReadOnly ? <p className="whitespace-pre-wrap">群公告 · {groupCommonNotes || '无'}</p> :
+      <label>本次共用说明<textarea data-workspace-field="commonNotes" className={field} value={draft.commonNotes ?? ''} onChange={(e) => onChange({ ...draft, commonNotes: e.target.value })} /></label>}
     <label>本次专属说明<textarea className={field} value={draft.privateNotes ?? ''} onChange={(e) => onChange({ ...draft, privateNotes: e.target.value })} /></label>
     <label>实例追加说明<textarea className={field} value={draft.systemPromptAppend ?? ''} onChange={(e) => onChange({ ...draft, systemPromptAppend: e.target.value })} /></label>
     <button type="button" className={button} onClick={() => setEditComposition(!editComposition)}>调整本次场景组合</button>
@@ -364,45 +400,149 @@ export function InstancePromptFields({ client, draft, template, tools, onChange,
 }
 
 
-export function ConfiguredCreation({ client, templates, onClose, onCreate }: {
-  client: CoreClient; templates: TemplateSummary[]; onClose: () => void;
-  onCreate: (kind: 'single' | 'group', params: Record<string, unknown>) => Promise<boolean>;
-}) {
+interface PersonDraft {
+  key: string;
+  templateName: string;
+  name: string;
+  manual?: boolean;
+  prompt: InstancePromptDraft;
+  subset?: string[];
+}
 
-  const [agentType, setAgentType] = useState(templates.find((entry) => entry.name === 'general')?.name ?? templates[0]?.name ?? '');
-  const [draft, setDraft] = useState<InstancePromptDraft>({});
+export function ConfiguredCreation({ client, templates, scope, onClose, onCreate, onTemplatesChanged, editorRequest }: {
+  editorRequest?: EditorRequest;
+  client: CoreClient; templates: TemplateSummary[]; scope?: string; onClose: () => void;
+  onTemplatesChanged?: () => void;
+  onCreate: (kind: 'group', params: Record<string, unknown>) => Promise<boolean>;
+}) {
+  const preference = scope && 'aliasagent:last-owner:' + scope;
+  function initial() {
+    let last: string | null = null;
+    try { if (preference) last = localStorage.getItem(preference); } catch { /* optional preference */ }
+    const templateName = (templates.find(t => t.name === last) ??
+      templates.find(t => t.name === 'general') ?? templates[0])?.name ?? '';
+    return [{key:'owner', templateName, name:templateName, prompt:{}}];
+  }
+  const [people, setPeople] = useState<PersonDraft[]>(initial);
+  const [owner, ...others] = people;
+  const [commonNotes, setNotes] = useState('');
+  const baseline = useRef(people);
+  useEffect(() => {
+    if (editorRequest?.editor.target !== 'groupCreate') return;
+    focusEditor(editorRequest.editor);
+    editorRequest.done();
+  }, [editorRequest]);
+  const [editing, setEditing] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  return <section aria-label="配置新会话" className="h-full space-y-3 overflow-y-auto bg-bg p-4 text-sm">
-    <h2 className="text-xl font-semibold">配置新会话</h2>
-    {error && <p role="alert">{error}</p>}
-    <fieldset className="space-y-2" disabled={busy}>
-      <p>群主会直接回复你的消息。创建后可在群设置中邀请其他成员。</p>
-        <label>群主模板<select className={field} value={agentType} onChange={(e) => {
-          setAgentType(e.target.value);
-          setDraft(({ promptComposition: _, ...rest }) => rest);
-        }}>
-          {templates.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
-        </select></label>
-        <InstancePromptFields key={agentType} client={client} draft={draft} onChange={setDraft}
-          template={templates.find((entry) => entry.name === agentType)} />
-      <button type="button" className={button} onClick={onClose}>取消</button>
-      <button type="button" className={button} disabled={!agentType} onClick={async () => {
-        setBusy(true);
-        setError('');
-        try {
-          const { commonNotes, systemPromptAppend, ...notes } = draft;
-          const created = await onCreate('group', { commonNotes, owner: {
-            name: agentType, templateName: agentType, ...notes,
-            ...(systemPromptAppend ? { overrides: { systemPromptAppend } } : {}),
-          } });
-          if (created) onClose();
-        } catch (failure) {
-          setError(errorText(failure));
-        } finally {
-          setBusy(false);
-        }
-      }}>创建</button>
+  const [pending, setPending] = useState<Record<string, unknown>>();
+  const locked = useRef(false);
+  const lastFocus = useRef<HTMLButtonElement | null>(null);
+  const available = (name: string) => templates.find(t => t.name === name);
+  const patch = (key: string, data: Partial<PersonDraft>) =>
+    setPeople(previous => previous.map(item => item.key === key ? {...item, ...data} : item));
+  function add(templateName: string) {
+    const name = suggestName(templateName, people.map(p => p.name));
+    setPeople([...people, { key: requestId(), templateName, name, prompt: {} }]);
+  }
+  function choose(person: PersonDraft, templateName: string) {
+    const names = people.filter(item => item !== person).map(p => p.name);
+    const {promptComposition: _, ...prompt} = person.prompt;
+    patch(person.key, { templateName, prompt, name: person.manual ? person.name : suggestName(templateName, names) });
+  }
+  const invalid = people.find(person => !available(person.templateName) || !person.name.trim() ||
+    people.some(other => other !== person && other.name.trim() === person.name.trim()));
+  function payload(person: PersonDraft) {
+    const {commonNotes: _, systemPromptAppend, ...notes} = person.prompt;
+    const toolsSubset = projectMemberToolSubset(available(person.templateName)?.tools, person.subset);
+    const overrides = {...(systemPromptAppend && {systemPromptAppend}), ...(toolsSubset && {toolsSubset})};
+    return {name:person.name.trim(),templateName:person.templateName,...notes,
+      ...(Object.keys(overrides).length > 0 && {overrides})};
+  }
+  async function submit() {
+    if (locked.current || (!pending && invalid)) return;
+    locked.current = true;
+    setBusy(true);
+    setError('');
+    const params = pending ?? {clientRequestId:requestId(), owner:payload(owner),
+      ...(commonNotes && {commonNotes}), ...(others.length && {members:others.map(payload)})};
+    try {
+      if (await onCreate('group',params)) {
+        try { if (preference) localStorage.setItem(preference,owner.templateName); } catch { /* already created */ }
+        onClose();
+      }
+    } catch (failure) {
+      const message = errorText(failure);
+      const unknown = !/^\[-?\d+\]/.test(message) && !(failure instanceof RpcNotSentError) && !message.includes('请先升级');
+      const retry = unknown || (!!pending && failure instanceof RpcNotSentError);
+      setPending(retry ? params : undefined);
+      setError(retry ? '尚未确认建群结果，请恢复连接后核对原请求。' + message : message);
+    } finally { locked.current = false; setBusy(false); }
+  }
+  function done(name?: string) {
+    if (name && editing === 'add') add(name);
+    else if (name) choose(people.find(p => p.key === editing) ?? owner, name);
+    setEditing(undefined);
+    requestAnimationFrame(() => lastFocus.current?.focus());
+  }
+  const newTemplate = (key:string) => <button type="button" className={button}
+    onClick={e => { lastFocus.current = e.currentTarget; setEditing(key); }}>新增模板</button>;
+  return <section aria-label="新建群聊" className="flex h-full min-h-0 flex-col bg-bg text-sm"
+    data-workspace-editor={!editing ? 'groupCreate' : undefined} data-members={people.length}
+    data-dirty={!!commonNotes || JSON.stringify(people) !== JSON.stringify(baseline.current)}
+    data-pending={busy || !!pending}>
+    {editing && <TemplatesPage client={client} onCreated={done} onChanged={() => onTemplatesChanged?.()} onClose={() => done()} />}
+    <fieldset hidden={!!editing} disabled={busy || !!pending} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+      <h2 className="text-xl font-semibold">和谁聊天</h2>
+      {people.map((person,index) => {
+        const template = available(person.templateName);
+        const projected = projectMemberToolSubset(template?.tools,person.subset);
+        return <article key={person.key} className="space-y-2 rounded-panel border border-line bg-surface p-3">
+          <div className="flex items-center gap-2">
+            <label className="min-w-0 flex-1">{index ? '成员模板' : '群主模板'}
+              <select autoFocus={!index} className={field} value={person.templateName} onChange={e => choose(person,e.target.value)}>
+                {!template && <option value={person.templateName} disabled>请选择可用模板</option>}
+                {templates.map(t => <option key={t.name}>{t.name}</option>)}
+              </select>
+            </label>
+            {newTemplate(person.key)}
+            {index > 0 && <>
+              <button type="button" className={button} onClick={() => setPeople([person,...others.filter(p => p !== person)])}>设为群主</button>
+              <button type="button" className={button} onClick={() => setPeople(people.filter(p => p !== person))}>移除</button>
+            </>}
+          </div>
+          <p className="text-xs text-muted">{template?.model || '默认模型'} · {permissionSummary(projected ?? template?.tools)}</p>
+          <details><summary className="cursor-pointer">{person.name || '未命名'} · 改名</summary>
+            <input data-workspace-field={!index ? 'ownerName' : undefined} aria-label="显示名" className={field} value={person.name} onChange={e => patch(person.key,{manual:true,name:e.target.value})}/>
+          </details>
+          <details><summary className="cursor-pointer">本次特别要求</summary>
+            <InstancePromptFields key={person.templateName} client={client} template={template} tools={projected}
+              draft={{...person.prompt, commonNotes}} sharedReadOnly={!!index} groupCommonNotes={commonNotes}
+              onChange={prompt => {if (!index) setNotes(prompt.commonNotes ?? ''); patch(person.key,{prompt});}} />
+            <MemberToolSubset tools={template?.tools ?? []} subset={projected} disabled={!template}
+              onChange={subset => patch(person.key,{subset})} />
+          </details>
+        </article>;
+      })}
+      <div className="flex flex-wrap items-center gap-2">
+        <span>邀请同伴</span>
+        {templates.map(t => <button type="button" className={button} key={t.name} onClick={() => add(t.name)}>＋ {t.name}</button>)}
+        {templates.length > 0 && newTemplate('add')}
+      </div>
+      <p className="text-xs text-muted">全体成员共享群公告和群工作目录。专属说明只交给指定成员。</p>
+      {invalid && <p className="text-warn">请为第 {people.indexOf(invalid)+1} 位选择有效模板和不重复的显示名。
+        {!available(invalid.templateName) && <button type="button" className={button} onClick={onTemplatesChanged}>刷新模板</button>}
+      </p>}
     </fieldset>
+    {!editing && <footer className="border-t border-line p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+      {error && <p role="alert" className="text-danger">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <button type="button" data-workspace-cancel className={button} disabled={busy} onClick={onClose}>取消</button>
+        <button type="button" data-workspace-save className="rounded-card bg-accent px-4 py-2 text-bg disabled:opacity-40"
+          disabled={busy || (!pending && !!invalid)} onClick={() => void submit()}>
+          {pending ? '核对建群结果' : others.length ? '创建群聊 · ' + people.length + ' 人' : '和 ' + owner.name + ' 开聊'}
+        </button>
+      </div>
+    </footer>}
   </section>;
 }

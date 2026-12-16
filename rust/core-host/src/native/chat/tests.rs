@@ -77,6 +77,7 @@ fn with_events(scratch: &Scratch) -> (Core, tokio::sync::mpsc::Receiver<Vec<u8>>
     core.peers.lock().unwrap().insert(
         1,
         crate::native::Peer {
+            workspace: None,
             compact: true,
             device: None,
             pending: Arc::new(tokio::sync::Semaphore::new(1)),
@@ -1314,6 +1315,190 @@ async fn unified_repair_owner_and_history_are_checked_at_the_effect_boundary() {
     assert_eq!(
         ledger::status(&db(&core).unwrap(), &sid, "block").unwrap()["status"],
         "unknown"
+    );
+}
+
+#[tokio::test]
+async fn legacy_owner_repair_keeps_group_members_and_receipt_across_reopen() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    // This historical state cannot be written by a current group.create request.
+    db(&core).unwrap().execute(
+        "UPDATE sessions SET owner_member_id=NULL,title='旧群' WHERE id=?",
+        [&sid],
+    ).unwrap();
+    let before = store::handle(&core, "group.list", &json!({})).await.unwrap().unwrap();
+    let old = &before["groups"][0];
+    assert_eq!(old["ownerRequired"], true);
+    let invalid = json!({"groupId":sid, "ownerMemberId":"missing"});
+    assert!(store::handle(&core, "group.update", &invalid).await.unwrap().is_err());
+    let repair = json!({"groupId":sid, "ownerMemberId":"B"});
+    let result = store::handle(&core, "group.update", &repair).await.unwrap().unwrap();
+    assert_eq!(result["group"]["ownerRequired"], false);
+    drop(core);
+    let core = fixture::core(&scratch.0);
+    let after = store::handle(&core, "group.list", &json!({})).await.unwrap().unwrap();
+    assert_eq!(after["groups"].as_array().unwrap().len(), 1);
+    let saved = &after["groups"][0];
+    assert_eq!(saved["id"], sid);
+    assert_eq!(saved["title"], "旧群");
+    assert_eq!(saved["ownerMemberId"], "B");
+    assert_eq!(saved["members"], old["members"]);
+    let receipt = ledger::status(&db(&core).unwrap(), &sid, "task").unwrap();
+    assert_eq!(receipt["userSeq"], 1);
+}
+
+#[tokio::test]
+async fn root_title_provenance_and_member_effort() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let mut cfg: Value = serde_json::from_slice(&fs::read(&core.config).unwrap()).unwrap();
+    cfg["providers"]["P"]["models"][0]["supported_reasoning_levels"] =
+        json!([{"effort":"low"},{"effort":"medium"},{"effort":"high"}]);
+    fs::write(&core.config, cfg.to_string()).unwrap();
+    macro_rules! call {
+        ($m:expr,$p:expr) => {
+            store::handle(&core, $m, &$p).await.unwrap().unwrap()
+        };
+    }
+    let list = call!("template.list", json!({}));
+    assert_eq!(list["templates"][0]["effectiveEffort"], "medium");
+    let root = call!("group.create", json!({"owner":{"templateName":"general"}}));
+    let id = root["group"]["id"].as_str().unwrap();
+    let member = &root["group"]["ownerMemberId"];
+    for (overrides, expected) in [
+        (json!({"thinkingEffort":""}), ""),
+        (json!({"thinkingEffort":"high"}), "high"),
+        (json!({}), "medium"),
+    ] {
+        call!(
+            "group.member.update",
+            json!({"groupId":id,"memberId":member,"overrides":overrides})
+        );
+        let list = call!("group.list", json!({}));
+        assert_eq!(
+            list["groups"][0]["members"][0]["effective"]["thinkingEffort"],
+            expected
+        );
+    }
+    for input in ["   ", "第一行\n第二行", "另一条"] {
+        ledger::accept(
+            &core,
+            id,
+            Some(input),
+            &[],
+            false,
+            None,
+            ledger::Target::Group,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        call!("group.list", json!({}))["groups"][0]["title"],
+        "第一行"
+    );
+    let manual = call!("group.create", json!({"owner":{"templateName":"general"}}));
+    let mid = manual["group"]["id"].as_str().unwrap();
+    call!("session.rename", json!({"sessionId":mid,"title":"新组"}));
+    ledger::accept(
+        &core,
+        mid,
+        Some("手动优先"),
+        &[],
+        false,
+        None,
+        ledger::Target::Group,
+    )
+    .unwrap();
+    assert_eq!(
+        db(&core)
+            .unwrap()
+            .query_row("SELECT title FROM sessions WHERE id=?", [mid], |r| r
+                .get::<_, String>(0))
+            .unwrap(),
+        "新组"
+    );
+}
+
+#[tokio::test]
+async fn atomic_root_creation_replay_and_rounds() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let p = json!({"owner":{"templateName":"general","name":"甲"},"members":[
+        {"templateName":"general","name":"乙","overrides":{"thinkingEffort":""}},
+        {"templateName":"general","name":"丙"}],"clientRequestId":"one","commonNotes":"公告"});
+    macro_rules! call {
+        ($m:expr,$p:expr) => {
+            store::handle(&core, $m, &$p).await.unwrap()
+        };
+    }
+    for (field, value) in [("name", "甲"), ("templateName", "missing")] {
+        let mut bad = p.clone();
+        bad["members"][1][field] = json!(value);
+        assert!(
+            call!("group.create", bad)
+                .unwrap_err()
+                .message
+                .contains("members[1]")
+        );
+    }
+    let mut bad = p.clone();
+    bad.as_object_mut().unwrap().remove("clientRequestId");
+    assert!(call!("group.create", bad).is_err());
+    assert_eq!(call!("group.list", json!({})).unwrap()["groups"], json!([]));
+    let (a, b) = tokio::join!(
+        store::handle(&core, "group.create", &p),
+        store::handle(&core, "group.create", &p)
+    );
+    let made = a.unwrap().unwrap();
+    let ids = &made["initialMemberIds"];
+    let group = &made["group"];
+    assert_eq!(ids.as_array().unwrap().len(), 3);
+    assert_eq!(group["ownerMemberId"], ids[0]);
+    assert_eq!(group["title"], "甲、乙、丙");
+    assert_eq!(group["members"][1]["overrides"]["thinkingEffort"], "");
+    assert_eq!(b.unwrap().unwrap()["initialMemberIds"], *ids);
+    let id = &group["id"];
+    let mut changed = p.clone();
+    changed["title"] = json!("冲突");
+    assert!(call!("group.create", changed).is_err());
+    changed["_createScope"] = json!("mobile/another");
+    assert_ne!(call!("group.create", changed).unwrap()["group"]["id"], *id);
+    for value in [json!(0), json!(101), json!(2.5)] {
+        assert!(call!("group.update", json!({"groupId":id,"maxRounds":value})).is_err());
+    }
+    for value in [json!(1), json!(50), json!(51), json!(100), Value::Null] {
+        call!("group.update", json!({"groupId":id,"maxRounds":value})).unwrap();
+        let list = call!("group.list", json!({})).unwrap();
+        let row = list["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| &g["id"] == id)
+            .unwrap();
+        assert_eq!(row["maxRounds"], value);
+    }
+    call!("session.rename", json!({"sessionId":id,"title":"新组"})).unwrap();
+    drop(core);
+    let core = fixture::core(&scratch.0);
+    let replay = store::handle(&core, "group.create", &p)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay["initialMemberIds"], *ids);
+    assert_eq!(replay["group"]["title"], "新组");
+    store::handle(&core, "group.delete", &json!({"groupId":id}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        store::handle(&core, "group.create", &p)
+            .await
+            .unwrap()
+            .unwrap_err()
+            .message
+            .contains("group_deleted")
     );
 }
 

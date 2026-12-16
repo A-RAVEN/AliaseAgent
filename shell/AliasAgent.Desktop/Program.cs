@@ -59,8 +59,11 @@ internal static class Program
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine(options.SelfTest ? $"[SELFTEST] 预检失败：{e.Message}" : e.Message);
-            if (!options.SelfTest)
+            if (options.SelfTest)
+                Console.Error.WriteLine($"[SELFTEST] 预检失败：{e.Message}");
+            else
+                DesktopAlert.Report("preflight", "error", "AliasAgent 启动失败", e.Message, options.Profile);
+            if (!options.SelfTest && !options.ExitFromStdin)
                 MessageBox.Show(e.Message, "AliasAgent 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return ExitCodeOptionError;
         }

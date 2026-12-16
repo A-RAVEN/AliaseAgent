@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { CoreClient, InstanceOverrides, TemplateSummary } from '../protocol';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { CoreClient, GroupSummary, InstanceOverrides, TemplateSummary } from '../protocol';
+import { TemplatesPage } from '../components/TemplatesPage';
+import { permissionSummary, suggestName } from '../components/memberChoice';
+import { RpcNotSentError } from '../protocol';
 import { InstancePromptFields, type InstancePromptDraft } from '../components/PromptLibrary';
 
 const field = 'block w-full rounded-card border border-line bg-bg px-2 py-2';
@@ -47,9 +50,10 @@ export function MemberToolSubset({ tools, subset, disabled = false, memberId, on
   </>;
 }
 
-function Editor({ title, testId, action, onSave, onClose, children }: {
-  title: string; testId: string; action: string; onSave: () => Promise<void>;
-  onClose: () => void; children: ReactNode;
+function Editor({ title, testId, action, onSave, onClose, children, blocked, invite }: {
+  invite?: { id: string; dirty: boolean; pending: boolean };
+  title: string; testId: string; action: string; onSave: () => Promise<void | false>;
+  onClose: () => void; children: ReactNode; blocked?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const lock = useRef(false);
@@ -63,13 +67,12 @@ function Editor({ title, testId, action, onSave, onClose, children }: {
     return () => { if (node.open && node.close) node.close(); };
   }, []);
   async function submit() {
-    if (lock.current) return;
+    if (lock.current || blocked) return;
     lock.current = true;
     setSaving(true);
     setError('');
     try {
-      await onSave();
-      onClose();
+      if (await onSave() !== false && dialog.current) onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -78,6 +81,8 @@ function Editor({ title, testId, action, onSave, onClose, children }: {
     }
   }
   return <dialog ref={dialog} data-testid={testId} aria-label={title} aria-modal="true"
+    data-workspace-editor={invite && 'groupInvite'} data-workspace-id={invite?.id}
+    data-dirty={invite?.dirty} data-pending={saving || invite?.pending}
     onCancel={e => { e.preventDefault(); if (!lock.current) onClose(); }}
     onKeyDown={e => {
       if (e.key !== 'Escape') return;
@@ -91,10 +96,10 @@ function Editor({ title, testId, action, onSave, onClose, children }: {
     <form onSubmit={e => { e.preventDefault(); void submit(); }}>
       <fieldset className="min-w-0 space-y-3" disabled={saving}>{children}</fieldset>
       {error && <p role="alert" className="mt-3 text-danger">{error}</p>}
-      <div className="mt-4 flex justify-end gap-2">
-        <button type="button" disabled={saving} className={secondary} onClick={onClose}>取消</button>
-        <button type="submit" disabled={saving} data-testid={testId === 'member-add-dialog' ? 'member-add' : 'group-announcement-save'} className={primary}>{action}</button>
-      </div>
+      <footer className="mt-4 flex justify-end gap-2">
+        <button type="button" data-workspace-cancel disabled={saving} className={secondary} onClick={onClose}>取消</button>
+        <button type="submit" data-workspace-save disabled={saving || blocked} data-testid={testId === 'member-add-dialog' ? 'member-add' : 'group-announcement-save'} className={primary}>{action}</button>
+      </footer>
     </form>
   </dialog>;
 }
@@ -129,43 +134,118 @@ export function AnnouncementEditor({ value, onSave, onClose }: {
   </Editor>;
 }
 
-export function AddMemberDialog({ client, groupId, commonNotes, templates, summaries, toolNames, onSaved, onClose }: {
+export function AddMemberDialog({ client, groupId, commonNotes, templates, summaries, toolNames, onSaved, onClose, existingNames, offline, onTemplatesChanged }: {
   client: CoreClient; groupId: string; commonNotes?: string | null; templates: string[]; summaries?: TemplateSummary[];
+  existingNames: string[]; offline: boolean; onTemplatesChanged?: () => void;
   toolNames: string[]; onSaved: () => void; onClose: () => void;
 }) {
   const [template, setTemplate] = useState(templates[0] ?? '');
-  const [name, setName] = useState(template);
+  const [name, setName] = useState(() => suggestName(template,existingNames));
+  const [creating, setCreating] = useState(false);
+  const [unknown, setUnknown] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [checkStatus, setCheckStatus] = useState('');
+  const rosterRequest = useRef<symbol | null>(null);
+  const active = useRef(true);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  useLayoutEffect(() => {
+    setChecking(false);
+    return () => { rosterRequest.current = null; };
+  }, [client, groupId, offline]);
+  async function checkRoster() {
+    if (rosterRequest.current || offline) return;
+    const request = Symbol();
+    rosterRequest.current = request;
+    setChecking(true);
+    setCheckStatus('');
+    try {
+      const {groups} = await client.request<{groups:GroupSummary[]}>('group.list');
+      if (rosterRequest.current !== request) return;
+      const found = groups.find(item => item.id === groupId);
+      if (!found) throw new Error('无法读取原群，请稍后重试。');
+      const existing = found.members.find(m => m.removedAt === null && m.name === name.trim());
+      if (existing) {
+        onSaved();
+        setCheckStatus(existing.template === template
+          ? '群里已有「' + existing.name + '」 · ' + existing.template + '，请关闭后核对，无需重复加入。'
+          : '群里有同名成员「' + existing.name + '」，使用了不同的模板「' + existing.template + '」。请先核对，未重复提交。');
+      } else {
+        setUnknown(false);
+        setCheckStatus('最新名单暂无该成员，确认后可手动重试。');
+      }
+    } catch (e) {
+      if (rosterRequest.current === request) setCheckStatus('核对失败，请重试。' + String(e));
+    } finally {
+      if (rosterRequest.current === request) {
+        rosterRequest.current = null;
+        setChecking(false);
+      }
+    }
+  }
+  const changeTemplate = (value:string) => {
+    setTemplate(value);
+    if (!named) setName(suggestName(value,existingNames));
+    setDraft(({ promptComposition: _, ...rest }) => rest);
+  };
   const [named, setNamed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<InstancePromptDraft>({});
   const [subset, setSubset] = useState<string[] | undefined>();
+  const initial = useRef({template, name});
   const selected = summaries?.find(item => item.name === template);
   const tools = templateMemberTools(summaries, template, toolNames);
   const projected = projectMemberToolSubset(tools, subset);
-  async function add() {
+  async function add(): Promise<void | false> {
+    setCheckStatus('');
     if (!template) throw new Error('请选择 Agent 模板');
     if (!name.trim()) throw new Error('请输入成员显示名');
     if (tools === undefined && subset !== undefined) throw new Error('无法读取目标模板的工具清单，请刷新后重试');
     const overrides: InstanceOverrides = {};
     if (draft.systemPromptAppend) overrides.systemPromptAppend = draft.systemPromptAppend;
     if (projected !== undefined) overrides.toolsSubset = projected;
-    await client.request('group.member.add', {
-      groupId, name: name.trim(), templateName: template,
-      ...(draft.promptComposition !== undefined && { promptComposition: draft.promptComposition }),
-      ...(draft.privateNotes !== undefined && { privateNotes: draft.privateNotes }),
-      ...(Object.keys(overrides).length > 0 && { overrides }),
-    });
-    onSaved();
+    try {
+      await client.request('group.member.add', {
+        groupId, name: name.trim(), templateName: template,
+        ...(draft.promptComposition !== undefined && { promptComposition: draft.promptComposition }),
+        ...(draft.privateNotes !== undefined && { privateNotes: draft.privateNotes }),
+        ...(Object.keys(overrides).length > 0 && { overrides }),
+      });
+    } catch (err) {
+      if (err instanceof RpcNotSentError) throw new Error('未发送，连接恢复后可以继续。');
+      if (err instanceof Error && /^\[-?\d+\]/.test(err.message)) throw err;
+      setUnknown(true);
+      return false;
+    }
+    if (active.current) onSaved();
   }
-  return <Editor title="添加成员" action="加入" testId="member-add-dialog" onSave={add} onClose={onClose}>
-    <label className="block">Agent 模板<select data-testid="member-template-select" className={field} value={template} onChange={e => {
-      const value = e.target.value;
-      setTemplate(value);
-      if (!named) setName(value);
-      setDraft(({ promptComposition: _, ...rest }) => rest);
-    }}>{templates.map(value => <option key={value}>{value}</option>)}</select></label>
-    <label className="block">显示名<input data-initial-focus data-testid="member-name-input" value={name} className={field}
-      onFocus={e => e.target.select()} onChange={e => { setName(e.target.value); setNamed(true); }} /></label>
+  if (creating) return <dialog open className="group-editor-dialog fixed inset-0 z-50 m-auto h-[90dvh] w-[min(95vw,48rem)] bg-bg text-fg">
+    <TemplatesPage client={client} onChanged={() => onTemplatesChanged?.()} onClose={() => setCreating(false)}
+      onCreated={name => { changeTemplate(name); setCreating(false); }} />
+  </dialog>;
+  return <Editor title="添加成员" action="加入" testId="member-add-dialog" onSave={add} onClose={onClose}
+    invite={{id: groupId, pending: unknown || checking,
+      dirty: template !== initial.current.template || name !== initial.current.name || subset !== undefined || !!Object.keys(draft).length}}
+    blocked={offline || unknown || !templates.includes(template)}>
+    {offline && <p role="status">已断线，保留当前选择。恢复后再加入。</p>}
+    {unknown && <button type="button" disabled={checking || offline} className={secondary} onClick={() => void checkRoster()}>
+      {checking ? '正在核对…' : '核对名单'}
+    </button>}
+    {checkStatus ? <p role="status">{checkStatus}</p> :
+      unknown && !checking && <p role="status">加入结果未确认，请先核对本群成员名单。</p>}
+    {!templates.includes(template) && <button type="button" className={secondary} onClick={onTemplatesChanged}>刷新模板</button>}
+    <fieldset className="min-w-0 space-y-2" disabled={unknown}>
+    <label className="block">Agent 模板<select data-initial-focus data-workspace-field="template" data-testid="member-template-select" className={field} value={template}
+      onChange={e => changeTemplate(e.target.value)}>
+      {!templates.includes(template) && <option value={template} disabled>请重新选择模板</option>}
+      {templates.map(value => <option key={value}>{value}</option>)}</select></label>
+    <button type="button" className={secondary} onClick={() => setCreating(true)}>新增模板</button>
+    <p className="text-xs text-muted">{selected?.model} · {permissionSummary(projected ?? tools)}。新成员看不到加入前的聊天，可见群公告和共享工作目录。</p>
+    <details><summary className="cursor-pointer">{name} · 改名</summary>
+    <label className="block">显示名<input data-workspace-field="name" data-testid="member-name-input" value={name} className={field}
+      onFocus={e => e.target.select()} onChange={e => { setName(e.target.value); setNamed(true); }} /></label></details>
     <button type="button" aria-expanded={expanded} className={secondary} onClick={() => setExpanded(!expanded)}>
       {expanded ? '收起成员提示词' : '配置成员提示词'}
     </button>
@@ -174,5 +254,6 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
     {((tools?.length ?? 0) > 0 || subset !== undefined) && <details><summary>配置成员工具</summary>
       <MemberToolSubset tools={tools ?? []} subset={subset} disabled={tools === undefined} onChange={setSubset} />
     </details>}
+    </fieldset>
   </Editor>;
 }

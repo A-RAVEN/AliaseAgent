@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { inspectEditor, canShowEditor } from '../workspaceEditor';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreClient, PromptComposition } from '../protocol';
-import { CompositionEditor, ConfiguredCreation, InstancePromptFields, SavedPrompt } from './PromptLibrary';
+import { PromptLibrary, CompositionEditor, ConfiguredCreation, InstancePromptFields, SavedPrompt } from './PromptLibrary';
 
 afterEach(cleanup);
 
@@ -26,6 +27,51 @@ function mockClient() {
 }
 
 describe('场景提示词管理', () => {
+  it('新增模板返回原成员位置，目录未刷新时只提示刷新，保留其余草稿', async () => {
+    const request=vi.fn(async (method:string) => {
+      if (method==='config.get') return {providers:{p:{kind:'codex'}}};
+      if (method==='template.list') return {templates:[template],tools:[],providers:['p']};
+      return {};
+    });
+    const props={client:{request} as unknown as CoreClient,onClose:vi.fn(),onCreate:vi.fn(),onTemplatesChanged:vi.fn()};
+    const {rerender}=render(<ConfiguredCreation templates={[template]} {...props}/>);
+    fireEvent.change(screen.getByLabelText('本次共用说明'),{target:{value:'保留这条公告'}});
+    fireEvent.click(screen.getByText('＋ general'));
+    fireEvent.click(screen.getAllByText('新增模板')[1]);
+    fireEvent.change(await screen.findByTestId('template-form-name'), {target:{value:'同伴'}});
+    fireEvent.click(screen.getByTestId('template-form-save'));
+    fireEvent.click(await screen.findByText('刷新模板'));
+    expect(props.onTemplatesChanged).toHaveBeenCalledTimes(2);
+    rerender(<ConfiguredCreation templates={[template,{...template,name:'同伴'}]} {...props}/>);
+    expect((screen.getByLabelText('成员模板') as HTMLSelectElement).value).toBe('同伴');
+    expect((screen.getByLabelText('本次共用说明') as HTMLTextAreaElement).value).toBe('保留这条公告');
+    fireEvent.click(screen.getByText('取消'));
+    expect(props.onCreate).not.toHaveBeenCalled();
+    expect(request.mock.calls.filter(([method])=>method==='template.save')).toHaveLength(1);
+    expect(request.mock.calls.some(([method])=>method==='template.delete')).toBe(false);
+  });
+
+  it('角色卡可从正文建议摘要、选择能力并添加标签',async () => {
+    const request=vi.fn(async (method:string,params?:Record<string,unknown>)=>{
+      if (method==='template.list') return {tools:['read_file']};
+      if (method==='scene.list') return {scenes:[{id:'dev',name:'开发'}]};
+      if (method==='prompt.search') return {items:[]};
+      return {item:{...first,...params}};
+    });
+    render(<PromptLibrary client={{request} as unknown as CoreClient} onClose={vi.fn()}/>);
+    await screen.findByText('开发');
+    fireEvent.change(screen.getByRole('combobox',{name:'场景'}),{target:{value:'dev'}});
+    fireEvent.click(screen.getByText('新建素材'));
+    fireEvent.change(screen.getByLabelText('名称'),{target:{value:'评审'}});
+    fireEvent.change(screen.getByLabelText('Markdown 正文'),{target:{value:'核对变更。保留上下文'}});
+    fireEvent.click(await screen.findByLabelText('read_file'));
+    fireEvent.change(screen.getByLabelText('标签'),{target:{value:'新标签'}});
+    fireEvent.click(screen.getByText('保存素材'));
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('prompt.save',expect.objectContaining({
+      name:'评审',summary:'核对变更',capabilities:['read_file'],tags:['新标签']
+    })));
+  });
+
   it('按场景搜索，保留修订并重排片段，切换场景时清空引用', async () => {
     const { client, request } = mockClient();
     function Editor() {
@@ -53,6 +99,70 @@ describe('场景提示词管理', () => {
     expect(request).toHaveBeenCalledWith('prompt.search', { sceneId: 'game', query: '' });
   });
 
+  it('工作区对滚动区裁切的字段报告不可见，传统导航也不能丢弃编辑', () => {
+    const {client}=mockClient();
+    const editor = {target:'groupCreate',focus:'ownerName'} as const;
+    render(<ConfiguredCreation client={client} templates={[template]} onClose={vi.fn()} onCreate={vi.fn()}
+      editorRequest={{editor,done:vi.fn()}} />);
+    const input = screen.getByLabelText('显示名');
+    const scroll = input.closest('fieldset')!;
+    scroll.style.overflowY='auto';
+    vi.spyOn(input,'getBoundingClientRect').mockReturnValue(new DOMRect(20,100,140,44));
+    const clip = vi.spyOn(scroll,'getBoundingClientRect').mockReturnValue(new DOMRect(0,20,240,90));
+    expect(inspectEditor(editor)).toMatchObject({focused:'ownerName',fieldVisible:false});
+    clip.mockReturnValue(new DOMRect(0,20,240,180));
+    expect(inspectEditor(editor)).toMatchObject({fieldVisible:true});
+    fireEvent.change(input,{target:{value:'修改'}});
+    expect(canShowEditor()).toBe(false);
+    expect(canShowEditor(editor)).toBe(true);
+  });
+
+  it('工作区定位建群说明，读回成员数，不泄露正文或覆盖草稿', () => {
+    const {client}=mockClient();
+    const editor = {target:'groupCreate', focus:'commonNotes'} as const;
+    const create = vi.fn(async () => true);
+    render(<ConfiguredCreation client={client} templates={[template]} onClose={vi.fn()} onCreate={create}
+      editorRequest={{editor, done:vi.fn()}} />);
+    const input = screen.getByLabelText('本次共用说明');
+    expect(input.closest('details')?.open).toBe(true);
+    expect(document.activeElement).toBe(input);
+    expect(inspectEditor(editor)).toMatchObject({matched:true, focused:'commonNotes', dirty:false, members:1});
+    fireEvent.change(input,{target:{value:'未发布'}});
+    fireEvent.click(screen.getByText('＋ general'));
+    expect(inspectEditor(editor)).toMatchObject({dirty:true, members:2});
+    expect(JSON.stringify(inspectEditor(editor))).not.toContain('未发布');
+    expect(canShowEditor({target:'templateEditor',id:'general'})).toBe(false);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('选好同伴并填写说明后取消，不发建群请求', () => {
+    const { client, request } = mockClient();
+    const create = vi.fn(async () => true);
+    const close = vi.fn();
+    render(<ConfiguredCreation client={client} templates={[template]} onClose={close} onCreate={create} />);
+    fireEvent.click(screen.getByText('＋ general'));
+    fireEvent.change(screen.getByLabelText('本次共用说明'), { target: { value: '仅草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(create).not.toHaveBeenCalled();
+    expect(request.mock.calls.some(([method]) => method === 'group.create')).toBe(false);
+  });
+
+  it('同模板两人免输入建群，回执未知仅核对原请求',async () => {
+    const {client}=mockClient();
+    const create=vi.fn(async () => true).mockRejectedValueOnce(new Error('连接断开'));
+    const close=vi.fn();
+    render(<ConfiguredCreation client={client} templates={[template]} onCreate={create} onClose={close}/>);
+    fireEvent.click(screen.getByText('＋ general'));
+    fireEvent.click(screen.getByText('创建群聊 · 2 人'));
+    fireEvent.click(await screen.findByText('核对建群结果'));
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce());
+    expect(create.mock.calls[0]).toEqual(create.mock.calls[1]);
+    expect(create).toHaveBeenCalledWith('group',expect.objectContaining({
+      owner:{name:'general',templateName:'general'},members:[{name:'general2',templateName:'general'}]
+    }));
+  });
+
   it('预览不创建实例且缺少能力不会改变工具，提交只发送目标实例配置', async () => {
     const { client, request } = mockClient();
     const create = vi.fn(async () => true);
@@ -68,10 +178,10 @@ describe('场景提示词管理', () => {
     expect(request).toHaveBeenCalledExactlyOnceWith('prompt.preview', expect.objectContaining({
       systemPrompt: template.system_prompt, tools: template.tools, commonNotes: '公开规则', privateNotes: '专属标记',
     }));
-    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+    fireEvent.click(screen.getByRole('button', { name: '和 general 开聊' }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     expect(create).toHaveBeenCalledExactlyOnceWith('group', {
-      commonNotes: '公开规则', owner: {
+      clientRequestId: expect.any(String), commonNotes: '公开规则', owner: {
         name: 'general', templateName: 'general', privateNotes: '专属标记', overrides: { systemPromptAppend: '追加' },
       },
     });

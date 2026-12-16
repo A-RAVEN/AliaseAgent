@@ -55,6 +55,14 @@ it.each([
 
     revision = 2;
     rerender(page('open'));
+    if (Page === TemplatesPage) {
+      await waitFor(() => expect((screen.getByTestId('template-form-save') as HTMLButtonElement).disabled).toBe(false));
+      expect(screen.queryByTestId(rowId)).toBeNull();
+      expect((screen.getByTestId(inputId) as HTMLTextAreaElement).value).toBe('unsaved draft');
+      const confirm = vi.spyOn(window,'confirm').mockReturnValue(true);
+      fireEvent.click(screen.getByTestId('template-form-cancel'));
+      confirm.mockRestore();
+    }
     await waitFor(() => expect(screen.getAllByTestId(rowId)).toHaveLength(2));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(input.value).toBe('unsaved draft');

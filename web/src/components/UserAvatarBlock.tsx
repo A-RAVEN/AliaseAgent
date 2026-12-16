@@ -80,13 +80,19 @@ export function UserAvatarBlock({
       aria-label="用户头像"
     >
       <div className="flex items-center gap-2">
-        <Avatar {...avatar} size={avatarSizes.member} label="用户头像" />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm text-fg">用户</p>
-          <p className="truncate" title={profile?.identitySeed ?? ''}>
-            {profile?.identitySeed ?? '—'}
-          </p>
-        </div>
+        <button type="button" data-testid="user-avatar-change" aria-label="换头像" title="换头像"
+          disabled={busy} onClick={() => fileRef.current?.click()} className="flex min-h-11 min-w-11 items-center justify-center rounded-full hover:bg-surface-2">
+          <Avatar {...avatar} size={avatarSizes.member} label="用户头像" />
+        </button>
+        {profile?.avatarPath && <button
+          type="button"
+          data-testid="user-avatar-reset"
+          disabled={busy}
+          onClick={() => void saveAvatar('')}
+          className="min-h-6 rounded-card border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40"
+        >
+          恢复默认
+        </button>}
       </div>
 
       {error !== null && (
@@ -108,26 +114,6 @@ export function UserAvatarBlock({
         </p>
       )}
 
-      <div className="mt-2 flex items-center gap-2">
-        <button
-          type="button"
-          data-testid="user-avatar-change"
-          disabled={busy}
-          onClick={() => fileRef.current?.click()}
-          className="min-h-6 rounded-card border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40"
-        >
-          换头像
-        </button>
-        <button
-          type="button"
-          data-testid="user-avatar-reset"
-          disabled={busy}
-          onClick={() => void saveAvatar('')}
-          className="min-h-6 rounded-card border border-line px-2 py-1 text-muted hover:text-fg disabled:opacity-40"
-        >
-          恢复默认
-        </button>
-      </div>
       <input
         ref={fileRef}
         type="file"

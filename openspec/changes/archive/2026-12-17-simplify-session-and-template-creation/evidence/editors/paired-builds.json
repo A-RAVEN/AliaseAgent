@@ -1,0 +1,54 @@
+[
+  {
+    "report": "ux-editor-1217",
+    "hostSha256": "4904d14a4c6eb3a72c0940261c2cf7ddcdb9f4896434e8f7a7efcae16d532e3b",
+    "cliSha256": "ad95783679ba5ef2fb1af6c4c52500f8ce0560311a4e9f94e2c987d601423e21",
+    "fixtureWorkerSha256": "c1f01104b4d97d2f6aebfebf0ce0b1f604f2f25bfcd8533da944ee97cead9fa8",
+    "releaseVersion": "1.7.1-rc.1",
+    "existingAuthorizationUpgraded": true,
+    "editorApk": null,
+    "cleanup": true,
+    "images": 8
+  },
+  {
+    "report": "ux-ime-1217",
+    "hostSha256": "4904d14a4c6eb3a72c0940261c2cf7ddcdb9f4896434e8f7a7efcae16d532e3b",
+    "cliSha256": "ad95783679ba5ef2fb1af6c4c52500f8ce0560311a4e9f94e2c987d601423e21",
+    "fixtureWorkerSha256": "c1f01104b4d97d2f6aebfebf0ce0b1f604f2f25bfcd8533da944ee97cead9fa8",
+    "releaseVersion": "1.7.1-rc.1",
+    "existingAuthorizationUpgraded": true,
+    "editorApk": null,
+    "cleanup": true,
+    "images": 1
+  },
+  {
+    "report": "ux-keyboard-1217",
+    "hostSha256": "4904d14a4c6eb3a72c0940261c2cf7ddcdb9f4896434e8f7a7efcae16d532e3b",
+    "cliSha256": "ad95783679ba5ef2fb1af6c4c52500f8ce0560311a4e9f94e2c987d601423e21",
+    "fixtureWorkerSha256": "c1f01104b4d97d2f6aebfebf0ce0b1f604f2f25bfcd8533da944ee97cead9fa8",
+    "releaseVersion": "1.7.1-rc.1",
+    "existingAuthorizationUpgraded": true,
+    "editorApk": {
+      "version": "1.7.0",
+      "sha256": "dff0820aaad618262b369beb31040cec564df1b0d2b0001e3da8db540e5fe0eb",
+      "readOnly": true
+    },
+    "cleanup": true,
+    "images": 4
+  },
+  {
+    "report": "ux-switch-1217",
+    "hostSha256": "4904d14a4c6eb3a72c0940261c2cf7ddcdb9f4896434e8f7a7efcae16d532e3b",
+    "cliSha256": "ad95783679ba5ef2fb1af6c4c52500f8ce0560311a4e9f94e2c987d601423e21",
+    "fixtureWorkerSha256": "d7211c6f3f5822922bf2390e8fbcbdfe95d3fb87bed2df485b7f43d1832f9f0e",
+    "releaseVersion": "1.7.1-rc.1",
+    "existingAuthorizationUpgraded": true,
+    "editorApk": {
+      "version": "1.7.0",
+      "sha256": "1fca3e1eef888388e6b30d7408bbcafb382f7327433ece6acd543f6eca394720",
+      "readOnly": true
+    },
+    "cleanup": true,
+    "images": 4
+  }
+]

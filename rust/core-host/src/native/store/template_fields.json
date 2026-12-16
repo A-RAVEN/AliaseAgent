@@ -6,7 +6,7 @@
     "imageGenerationModel": "固定的生图目标，null 跟随全局",
     "promptComposition": "场景及角色卡和片段版本引用，null 清除",
     "tools": "AliasAgent 工具名称数组，[] 清空；Codex 通过 MCP 接收这些工具，其自带能力独立提供",
-    "thinkingEffort": "推理强度，空串关闭",
+    "thinkingEffort": "模板推理强度，省略或空串使用自动档或外部运行时默认。成员 overrides.thinkingEffort 空串表示网关关闭思考",
     "maxContextTokens": "正整数或数字字符串，空串清除覆盖值",
     "inputModalities": "输入模态数组，[] 恢复默认输入模态",
     "compactionStyle": "template.list 返回的记忆风格名，空串或 null 解除引用，可改用手填要求",

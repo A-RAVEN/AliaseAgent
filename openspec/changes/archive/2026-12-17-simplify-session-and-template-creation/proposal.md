@@ -1,6 +1,6 @@
 ## Why
 
-用户想选一位群主、带上同伴就开聊。当前「＋」直接建默认群，「配置新建」才可选群主，却同时给出三段说明。模型选择、思考开关和轮数输入还存在界面承诺与运行结果不一致的问题。[交互审阅](../../../Docs/interaction-review-2026-12-16.md)记录了 24 项发现及源码位置。
+用户想选一位群主、带上同伴就开聊。当前「＋」直接建默认群，「配置新建」才可选群主，却同时给出三段说明。模型选择、思考开关和轮数输入还存在界面承诺与运行结果不一致的问题。[交互审阅](../../../../Docs/interaction-review-2026-12-16.md)记录了 24 项发现及源码位置。
 
 ## What Changes
 
@@ -8,7 +8,7 @@
 - 列表突出群名和父子关系。统一群资料、邀请与转让入口，按当前状态提供点名、停止、子群和授权操作。保留共享范围、删除后果和失败恢复。
 - 修复图片预检失败后不能继续发送、推理选项语义混淆、轮数校验不一致、模板草稿被替换和误删风险。把低频设置移出消息输入区。
 - 复用独立模板编辑器，统一模型选择，按需展示高级参数、共享记忆风格管理、服务连接和角色卡字段。让手动覆盖、危险权限及实际生效值可核对。
-- [手机连接引导](../clarify-mobile-pairing-recovery/proposal.md)维护换电脑和公网设置，[隧道恢复](../stabilize-mobile-tunnel-recovery/proposal.md)维护手机加人断线后的送达判断。本变更只核对交界处。
+- [手机连接引导](../../clarify-mobile-pairing-recovery/proposal.md)维护换电脑和公网设置，[隧道恢复](../../stabilize-mobile-tunnel-recovery/proposal.md)维护手机加人断线后的送达判断。本变更只核对交界处。
 
 ## Capabilities
 
@@ -19,7 +19,7 @@
 ### Modified Capabilities
 
 - `unified-group-sessions` 支持一个群主与可选同伴一次建群，保证原子性、重试及命名边界。
-- `agent-management-cli` 让外部 Agent 发现并执行同一建群流程，核对设置生效值。
+- `agent-management-cli` 让外部 Agent 发现并执行同一建群流程，核对设置生效值，定位编辑器并只读查询草稿状态。
 - `web-management-ui` 简化列表、建群草稿、用户头像、模型与模板编辑、服务配置和素材录入。
 - `agent-group-chat` 收拢成员、群资料、群协作、回复模式与轮数操作。
 - `web-chat-screen` 精简输入、切换模板、图片提交和失败恢复。
@@ -27,4 +27,4 @@
 
 ## Impact
 
-涉及 Rust 核心、管理 CLI、共享 Web 及桌面和 Android WebView。保留原有单成员调用、历史会话、模板及成员可见性边界。批量创建需要持久化请求标识，须验证升级和回退。产品操作沿用 AliasAgent CLI。交互草案见[离线示例](../../../Docs/interaction-review-2026-12-16.html)，示例中的模板和模型仅作演示。
+涉及 Rust 核心、管理 CLI、共享 Web 及桌面和 Android WebView。保留原有单成员调用、历史会话、模板及成员可见性边界。批量创建需要持久化请求标识，须验证升级和回退。产品操作沿用 AliasAgent CLI。交互草案见[离线示例](../../../../Docs/interaction-review-2026-12-16.html)，示例中的模板和模型仅作演示。

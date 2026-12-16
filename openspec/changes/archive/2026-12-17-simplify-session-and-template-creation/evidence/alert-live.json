@@ -1,0 +1,18 @@
+{
+  "callerStopped": true,
+  "alert": {
+    "event": "desktop.alert",
+    "time": "2026-12-17T00:15:39.6168249+08:00",
+    "pid": 42636,
+    "profile": "test",
+    "launchId": null,
+    "phase": "preflight",
+    "severity": "error",
+    "pause": true,
+    "instruction": "优先完成该问题的修复，暂停手头工作",
+    "title": "AliasAgent 启动失败",
+    "detail": "找不到有效仓库根：E:\\Projects\\AliasAgent\\build\\simplify-session-and-template-creation\\no-source-markers。请用 --repo-root 指定仓库的绝对路径。",
+    "logPath": null
+  },
+  "exit": 2
+}

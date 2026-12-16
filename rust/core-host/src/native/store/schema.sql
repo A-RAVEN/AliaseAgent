@@ -1,8 +1,18 @@
--- Schema 29. Shared with the legacy DatabaseService, including the proof
+-- Schema 30. Shared with the legacy DatabaseService, including the proof
 -- invalidation graph and transactional receipt-to-task trigger.
+-- Survives group deletion so a lost acknowledgement cannot recreate it.
+CREATE TABLE IF NOT EXISTS group_create_receipts (
+  scope TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  member_ids TEXT NOT NULL,
+  PRIMARY KEY(scope, request_id)
+);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL DEFAULT 'New Chat',
+  auto_title INTEGER NOT NULL DEFAULT 0,
   agent_type TEXT NOT NULL DEFAULT 'general',
   parent_session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
   parent_group_id TEXT REFERENCES sessions(id) ON DELETE RESTRICT,

@@ -1,4 +1,4 @@
-param([string]$SourceDirectory)
+param([string]$SourceDirectory, [string]$ProgramRoot)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $SourceDirectory) {
@@ -8,7 +8,8 @@ $sidecar = Get-Item -LiteralPath (Join-Path $SourceDirectory 'sidecar.dll')
 $deps = @(Get-ChildItem -LiteralPath $SourceDirectory -File | Where-Object { $_.Name -match '^(libcurl.*|zlib.*)\.dll$' })
 if (-not ($deps.Name -like 'libcurl*') -or -not ($deps.Name -like 'zlib*')) { throw "Missing sidecar dependencies in $SourceDirectory" }
 $files = @($sidecar) + $deps | Sort-Object Name
-$native = Join-Path $root 'build/dev-native'
+if (!$ProgramRoot) { $ProgramRoot = $root }
+$native = Join-Path $ProgramRoot 'build/dev-native'
 [void][IO.Directory]::CreateDirectory($native)
 $stage = [IO.Directory]::CreateDirectory((Join-Path $native ([guid]::NewGuid().ToString('N'))))
 try {
@@ -27,6 +28,16 @@ try {
     if (-not [IO.Directory]::Exists($version)) {
         try { [IO.Directory]::Move($stage.FullName, $version) }
         catch [IO.IOException] { if (-not [IO.Directory]::Exists($version)) { throw } }
+    }
+    if ((Get-Item -LiteralPath $version).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Linked native bundle: $version"
+    }
+    foreach ($file in $files) {
+        $selected = Get-Item -LiteralPath (Join-Path $version $file.Name)
+        if (($selected.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $selected.FullName).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+            throw "Native bundle mismatch: $($selected.FullName)"
+        }
     }
     # Probe exactly the immutable bundle selected below. Never resolve its
     # dependencies through the current directory or the caller's PATH.
