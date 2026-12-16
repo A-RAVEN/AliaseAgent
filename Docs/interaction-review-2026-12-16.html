@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AliasAgent · 建群交互草案</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b0f19;color:#edf3fb;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:970px;margin:auto;min-height:100svh;display:grid;grid-template-columns:1fr minmax(340px,400px);gap:7%;align-items:center;padding:44px 24px}
+small,.hint{display:block;color:#a5b3c9;font-size:13px}
+.eyebrow{color:#68d1ff;font-size:13px;letter-spacing:.1em;font-weight:650}
+h1{font-size:clamp(29px,4vw,46px);line-height:1.3;margin:18px 0}
+p{color:#b7c4d7}strong{color:#f4f8ff}
+article{background:#111827;border:1px solid #303f57;border-radius:26px;box-shadow:0 24px 65px #0004;min-height:534px;padding:22px;display:flex;flex-direction:column}
+header,.row{display:flex;gap:12px;align-items:center}
+header{justify-content:space-between;margin-bottom:20px}
+h2{margin:0;font-size:20px}h3{margin:0 0 10px;font-size:14px;font-weight:500;color:#b8c8de}
+button,select{color:inherit;font:inherit;background:#19253a;border:1px solid #344561;border-radius:12px;cursor:pointer;min-height:46px;padding:0 12px}
+button:hover,select:hover{border-color:#68d1ff}
+:focus-visible{outline:3px solid #70dcff;outline-offset:3px}
+button.primary{background:#6ad1ff;color:#092037;font-weight:650;border:0}
+button.primary:hover{background:#92dfff}
+button.plain{background:none;border:0;color:#87dbff}
+.plus{font-size:28px;width:46px;line-height:1}
+footer{margin-top:auto;padding-top:22px}
+footer button,select{width:100%}
+.row{width:100%;text-align:left;padding:12px 4px;margin-bottom:6px}
+.mark{background:#20405c;color:#84d8ff;font-weight:650;display:grid;place-items:center;border-radius:11px;flex:0 0 40px;height:40px}
+.m1{background:#123f3b;color:#79e6bd}.m2{background:#383054;color:#ceb8ff}
+.row b{font-weight:570}
+.choice{background:#141f31;padding:12px;width:100%;margin-top:10px}
+.choice[aria-pressed=true]{background:#142e44;border-color:#67caf7}
+.end{margin-left:auto;color:#89d9ff;font-size:14px}
+#tip{border-top:1px solid #283447;padding-top:18px;margin-top:28px;min-height:100px}
+[hidden]{display:none!important}
+@media(max-width:740px){main{grid-template-columns:1fr;gap:18px;padding:22px 14px;max-width:470px}article{min-height:485px;padding:19px}h1{margin:8px 0}p{margin:8px 0}#tip{min-height:0;margin:10px 0 0;padding:8px 0}.intro{font-size:14px}}
+</style>
+<main>
+<section class="intro">
+<div class="eyebrow">ALIASAGENT　／　建群交互草案</div>
+<h1>选好搭档就开聊</h1>
+<p>试着建一个由<strong>项目经理</strong>主持、<strong>编程工程师</strong>参与的群。也可以只选一位群主。</p>
+<small>离线演示 · 不连接应用，不创建真实群聊</small>
+<p id="tip" aria-live="polite"></p>
+</section>
+<article id="list">
+<header><h2>聊天</h2><button class="primary plus" aria-label="新建群聊" id="add">＋</button></header>
+<div class="row"><span class="mark">移</span><div><b>移动端断线排查</b><small>项目经理 · 编程工程师</small></div></div>
+<div class="row"><span class="mark m1">测</span><div><b>发布前检查</b><small>编程工程师</small></div></div>
+<div class="row"><span class="mark m2">周</span><div><b>本周计划</b><small>项目经理</small></div></div>
+<footer><small>示例列表 · 仅演示右上角的建群入口</small></footer>
+</article>
+<article id="compose" hidden>
+<header><h2>新建群聊</h2><button class="plain" id="cancel">取消</button></header>
+<h3><label for="owner">由谁主持</label></h3>
+<select id="owner"></select>
+<h3 style="margin-top:24px">邀请成员（可选）</h3>
+<div id="choices"></div>
+<footer><small style="margin-bottom:12px">沿用模板权限。群名可在创建后修改。</small><button id="create" class="primary"></button></footer>
+</article>
+<article id="done" hidden>
+<header><h2 id="result" tabindex="-1">群聊预览</h2></header>
+<div id="members"></div>
+<p class="hint">现在可以直接发第一条消息。需要特别交代的内容，可以在群设置里补充。</p>
+<footer><button class="primary" id="again">再试一次</button></footer>
+</article>
+</main>
+<script>
+const roles = [['项目经理','GPT-6.3-Astra'],['编程工程师','DeepSeek Flash'],['通用助手','general']];
+const el = id => document.getElementById(id);
+const selected = new Set();
+const owner = el('owner');
+roles.forEach(([name,model],i)=>owner.add(new Option(name+' · '+model,String(i))));
+function show(page,tip,focus){
+  for(const id of ['list','compose','done'])el(id).hidden=id!==page;
+  el('tip').textContent=tip;
+  el(focus).focus({preventScroll:true});
+}
+function start(){
+  owner.value='0';selected.clear();
+  show('list','点「＋」开始。演示默认选中项目经理，可以换成其他模板。','add');
+}
+function label(i){
+  const [name,model]=roles[i];
+  return '<span class="mark m'+i+'">'+name[0]+'</span><span><b>'+name+'</b><small>'+model+'</small></span>';
+}
+function update(){
+  el('create').textContent=selected.size?'创建群聊 · '+(selected.size+1)+' 人':'和'+roles[owner.value][0]+'开聊';
+}
+function render(){
+  selected.delete(Number(owner.value));
+  el('choices').replaceChildren();
+  roles.forEach((role,i)=>{
+    if(i===Number(owner.value))return;
+    const btn=document.createElement('button');
+    btn.className='row choice';
+    const refresh=()=>{
+      btn.setAttribute('aria-pressed',String(selected.has(i)));
+      btn.innerHTML=label(i)+'<span class="end">'+(selected.has(i)?'✓ 已选':'＋ 邀请')+'</span>';
+    };
+    btn.onclick=()=>{if(selected.has(i))selected.delete(i);else selected.add(i);refresh();update()};
+    refresh();el('choices').append(btn);
+  });
+  update();
+}
+el('add').onclick=()=>{render();show('compose','点一下编程工程师，再点创建。这里没有需要打字的地方。','owner')};
+owner.onchange=render;
+el('create').onclick=()=>{
+  el('members').replaceChildren();
+  [Number(owner.value),...selected].forEach((i,pos)=>{
+    const row=document.createElement('div');row.className='row';
+    row.innerHTML=label(i)+'<span class="end">'+(pos?'成员':'群主')+'</span>';
+    el('members').append(row);
+  });
+  show('done','这次选了 '+(1+selected.size)+' 位 Agent，手填 0 项。示意到这里结束，实际数据没有变化。','result');
+};
+el('cancel').onclick=el('again').onclick=start;
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!el('compose').hidden)start()});
+start();
+</script>
+</html>
