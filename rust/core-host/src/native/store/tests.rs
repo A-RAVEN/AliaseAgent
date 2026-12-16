@@ -348,6 +348,60 @@ fn provider_migration_preserves_identity_and_rejects_partial_updates() {
 }
 
 #[test]
+fn missing_window_does_not_create_a_removed_member_or_reassign_history() {
+    let dir = Temp::new();
+    let mut db = dir.db();
+    seed(&db);
+    let mut cfg = json!({
+        "agent_types": {
+            "owner":{"provider":"p","model":"M","max_context_tokens":64000},
+            "guest":{"provider":"p","model":"M"}
+        },
+        "providers":{"p":{"models":[]}}
+    });
+    let group = json!({"id":"g"});
+    let owner = json!({"name":"甲","templateName":"owner"});
+    let guest = json!({"name":"乙","templateName":"guest"});
+    let add = |db: &mut Connection, cfg: &Value, p: &Value| {
+        members::modify(db, cfg, &group, "group.member.add", p)
+    };
+    add(&mut db, &cfg, &owner).unwrap();
+    let reject = |db: &mut Connection, cfg: &Value| {
+        let before = members::list(db, cfg, "g").unwrap();
+        let err = add(db, cfg, &guest).unwrap_err();
+        assert!(err.message.contains("上下文窗口未知"), "{}", err.message);
+        assert_eq!(members::list(db, cfg, "g").unwrap(), before);
+        before
+    };
+    let before = reject(&mut db, &cfg);
+    drop(db);
+    let mut db = dir.db();
+    assert_eq!(members::list(&db, &cfg, "g").unwrap(), before);
+    cfg["agent_types"]["guest"]["max_context_tokens"] = json!(64000);
+    let old = add(&mut db, &cfg, &guest).unwrap()["member"]["id"].clone();
+    db.execute("UPDATE messages SET author=? WHERE id='c'", [old.as_str()]).unwrap();
+    members::modify(&mut db, &cfg, &group, "group.member.remove",
+        &json!({"memberId":old})).unwrap();
+    cfg["agent_types"]["guest"]["max_context_tokens"] = Value::Null;
+    let removed = reject(&mut db, &cfg);
+    assert_eq!(removed[1]["id"], old);
+    assert!(removed[1]["removedAt"].is_i64());
+    cfg["providers"]["p"]["models"] = json!([{"id":"M","context_window":128000}]);
+    let new = add(&mut db, &cfg, &guest).unwrap()["member"]["id"].clone();
+    assert_ne!(new, old);
+    drop(db);
+    let db = dir.db();
+    let all = members::list(&db, &cfg, "g").unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    assert_eq!(all[1]["id"], old);
+    assert_eq!(all[1]["removedAt"], removed[1]["removedAt"]);
+    assert_eq!(all[2]["id"], new);
+    assert!(all[2]["removedAt"].is_null());
+    let author: String = db.query_row("SELECT author FROM messages WHERE id='c'", [], |r| r.get(0)).unwrap();
+    assert_eq!(old, author);
+}
+
+#[test]
 fn member_edit_keeps_identity_checks_revision_and_protects_owner() {
     let dir = Temp::new();
     let mut db = dir.db();

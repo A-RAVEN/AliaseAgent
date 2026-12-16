@@ -1026,8 +1026,13 @@ try {
           const {groups} = await rpc(core, 'group.list', {});
           const group = groups.find(g => g.id === groupId);
           assert(group && roster && roster.memberIds.length > 0);
-          assert.deepEqual({title:group.title, owner:group.ownerMemberId,
-            memberIds:group.members.filter(m => !m.removedAt).map(m => m.id).sort()}, roster);
+          const actual = {title:group.title, owner:group.ownerMemberId,
+            memberIds:group.members.filter(m => m.removedAt == null).map(m => m.id).sort()};
+          // Negative invitations must not be hidden by the active-only roster filter.
+          if (Object.hasOwn(roster, 'removedMemberIds')) {
+            actual.removedMemberIds = group.members.filter(m => m.removedAt != null).map(m => m.id).sort();
+          }
+          assert.deepEqual(actual, roster);
         } else {
           const task = await rpc(core, 'group.task.get', {groupId, clientSendId});
           assert.deepEqual([task.groupId, task.clientSendId, task.userSeq, task.status, task.stopReason],
