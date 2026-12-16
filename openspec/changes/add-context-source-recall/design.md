@@ -1,6 +1,6 @@
 ## Context
 
-现有 SQLite 原文与摘要节点分离，摘要覆盖证据和依赖能用于定位历史。模板的 standing_requirements 用于常驻要求。新能力针对某个群成员视角下的具体消息，沿用[压缩模板](../configure-compaction-templates/design.md)的可见边界和计量依据。
+现有 SQLite 原文与摘要节点分离，摘要覆盖证据和依赖能用于定位历史。模板的 standing_requirements 用于常驻要求。新能力针对某个群成员视角下的具体消息，沿用[压缩模板](../archive/2026-12-17-configure-compaction-templates/design.md)的可见边界和计量依据。
 
 ## Goals / Non-Goals
 
