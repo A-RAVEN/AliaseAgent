@@ -36,7 +36,7 @@ impl Gateway {
         if let Some(o) = options.as_object_mut() {
             o.remove("verifiedDigest");
         }
-        json!({"phase":if self.enabled { self.trace.phase } else {"disabled"},"addressChanged":self.trace.changed,"enabled":self.enabled,"state":self.status,"origin":self.auth.origin,"options":options,"devices":self.auth.list()})
+        json!({"invitationExpiresAt":self.auth.invitation_expiry(),"phase":if self.enabled { self.trace.phase } else {"disabled"},"addressChanged":self.trace.changed,"enabled":self.enabled,"state":self.status,"origin":self.auth.origin,"options":options,"devices":self.auth.list()})
     }
 }
 impl State {

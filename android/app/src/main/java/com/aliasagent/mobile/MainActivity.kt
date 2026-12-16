@@ -65,7 +65,7 @@ class MainActivity : Activity() {
     private var webSwitch = false
     private var navigation = 0
     private var deadline = 0L
-    private val timeout = Runnable { showFailure("暂时连不上电脑", "请检查网络及电脑上的移动访问，再重试原地址。") }
+    private val timeout = Runnable { showFailure("暂时连不上电脑", "请重试原地址。如果电脑上「连接手机」的地址已变，请扫描新码。") }
     private val inspect = Runnable { browser?.let { checkPage(it) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,7 +116,7 @@ class MainActivity : Activity() {
 
     private fun updateKeyboardVisibility(visible: Boolean) {
         imeVisible = visible
-        if (::bar.isInitialized && ready) bar.visibility = if (visible || webSwitch) View.GONE else View.VISIBLE
+        if (::bar.isInitialized && ready) bar.visibility = if (PairingAddress.showLegacyBar(webSwitch, visible)) View.VISIBLE else View.GONE
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -145,7 +145,7 @@ class MainActivity : Activity() {
     }
 
     private fun welcome() {
-        message("连接 AliasAgent", "打开电脑上的「移动访问」，生成配对二维码。")
+        message("连接 AliasAgent", "在电脑上打开「连接手机」，生成配对二维码。")
         panel.addView(button("扫码连接电脑") { scan() })
     }
 
@@ -169,7 +169,7 @@ class MainActivity : Activity() {
         val url = data?.getStringExtra(ScannerActivity.EXTRA_QR).orEmpty()
         val target = PairingAddress.fromInvitation(url)
         if (target == null) {
-            Toast.makeText(this, "请扫描电脑「移动访问」生成的配对二维码", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请扫描电脑「连接手机」生成的配对二维码", Toast.LENGTH_LONG).show()
         } else {
             handler.removeCallbacks(forgetInvite)
             pendingInvite = url
@@ -349,8 +349,7 @@ class MainActivity : Activity() {
         if (needsScan) forgetInvite.run()
         if (!needsScan && target != null) panel.addView(button("重试连接") { connect(target, pendingInvite ?: "$target/") })
         panel.addView(button("扫码连接电脑") { scan() })
-        val previous = savedOrigin
-        if (previous != null && previous != target) {
+        PairingAddress.previousComputer(savedOrigin, target)?.let { previous ->
             panel.addView(button("返回原电脑") { connect(previous, "$previous/") })
         }
     }
@@ -360,8 +359,8 @@ class MainActivity : Activity() {
             if (!request.isForMainFrame) return false
             val current = browser === view && ready
             if (request.url.toString() == "$target/.aliasagent/switch-computer") {
-                if (current && webSwitch && request.hasGesture() && !request.isRedirect &&
-                    PairingAddress.httpsOrigin(view.url.orEmpty()) == target) scan()
+                if (PairingAddress.canScan(target, view.url.orEmpty(), current && webSwitch,
+                        request.hasGesture(), request.isRedirect)) scan()
                 return true
             }
             // Only the paired acceptance bundle can request the system IME after CLI focus.
@@ -456,7 +455,7 @@ class MainActivity : Activity() {
                     CookieManager.getInstance().flush()
                     panel.visibility = View.GONE
                     // Keep the original way to switch computers when paired with an older Web UI.
-                    bar.visibility = if (imeVisible || webSwitch) View.GONE else View.VISIBLE
+                    bar.visibility = if (PairingAddress.showLegacyBar(webSwitch, imeVisible)) View.VISIBLE else View.GONE
                     hostLabel.text = target.removePrefix("https://")
                     view.visibility = View.VISIBLE
                 }
@@ -475,7 +474,7 @@ class MainActivity : Activity() {
         val view = browser
         val previous = savedOrigin
         if (!ready || view == null) {
-            if (previous != null && previous != origin) connect(previous, "$previous/")
+            if (previous != null && PairingAddress.previousComputer(previous, origin) != null) connect(previous, "$previous/")
             else moveTaskToBack(true)
             return
         }

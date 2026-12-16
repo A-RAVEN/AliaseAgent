@@ -49,6 +49,6 @@
 
 1. **先修可复现的错误。** 为 01、03–06 各补一个能暴露旧行为的回归场景。02 已由 [断线恢复提案](../openspec/changes/stabilize-mobile-tunnel-recovery/proposal.md)覆盖，避免重复设计。
 2. **第一批界面改动围绕建群、加人、发第一条消息。** 修订 [现有创建流程提案](../openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/proposal.md)，移除仍以单聊、空群为基础的验收项。根群 [当前只创建群主](../rust/core-host/src/native/store/sessions.rs#L509)，一次邀请多人应由核心统一校验并原子提交，或明确给出已加入名单和只补失败成员的路径，避免重复建群。CLI 需要能完成同样的操作。
-3. **第二批收起低频管理项。** 15、20 与 [配对引导提案](../openspec/changes/clarify-mobile-pairing-recovery/proposal.md)合并。其余设置按用户目标分组，不把所有字段堆进另一个「高级」长表单。
+3. **第二批收起低频管理项。** 15、20 与 [配对引导提案](../openspec/changes/archive/2026-12-17-clarify-mobile-pairing-recovery/proposal.md)合并。其余设置按用户目标分组，不把所有字段堆进另一个「高级」长表单。
 
 建议用三个任务验收。普通建群和按模板加人全程无需手填，只有主动改名才弹键盘。日常发消息不要求理解反应链、模型目录或上下文预算。授权变更、共享范围、删除与断开设备仍清楚可见，失败后用户知道哪些操作已经生效。

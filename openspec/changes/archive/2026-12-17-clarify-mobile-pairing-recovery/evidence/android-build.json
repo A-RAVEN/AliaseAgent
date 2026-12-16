@@ -1,0 +1,20 @@
+{
+  "host": "4904d14a4c6eb3a72c0940261c2cf7ddcdb9f4896434e8f7a7efcae16d532e3b",
+  "cli": "ad95783679ba5ef2fb1af6c4c52500f8ce0560311a4e9f94e2c987d601423e21",
+  "worker": "0d461f7ec4af8c889468ecc146041d6ea4d4dcabc949bf5b0b2b3d8ba64a29a5",
+  "version": "1.7.1-rc.1",
+  "apk": {
+    "version": "1.7.0",
+    "sha256": "618f745670d4b952d4160feac153eef680258bc8e12ee49f1fd52e2e793a4bf2",
+    "readOnly": true
+  },
+  "upgraded": true,
+  "clean": true,
+  "device": {
+    "time": "2026-12-17T02:34:59.6493664+08:00",
+    "code": 0,
+    "adb": 1192,
+    "alive": [],
+    "ports": []
+  }
+}

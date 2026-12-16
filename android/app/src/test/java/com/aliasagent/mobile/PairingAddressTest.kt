@@ -5,6 +5,22 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PairingAddressTest {
+    @Test fun scannerRequiresActiveVerifiedPageWithGesture() {
+        val here = "https://demo.cpolar.cn"
+        val other = "https://other.cpolar.cn"
+        assertEquals(true, PairingAddress.canScan(here, "$here/", true, true, false))
+        assertEquals(false, PairingAddress.canScan(here, other, true, true, false))
+        assertEquals(false, PairingAddress.canScan(here, here, true, false, false))
+        assertEquals(false, PairingAddress.canScan(here, here, false, true, false))
+        assertEquals(false, PairingAddress.canScan(here, here, true, true, true))
+        assertEquals(here, PairingAddress.previousComputer(here, other))
+        assertNull(PairingAddress.previousComputer(here, here))
+        assertNull(PairingAddress.previousComputer(null, other))
+        assertEquals(false, PairingAddress.showLegacyBar(true, true))
+        assertEquals(false, PairingAddress.showLegacyBar(true, false))
+        assertEquals(true, PairingAddress.showLegacyBar(false, false))
+        assertEquals(false, PairingAddress.showLegacyBar(false, true))
+    }
     @Test fun dualFixtureDomainsRemainDistinctNativeOrigins() {
         val primary = "https://aliasagent-fixture.cpolar.cn"
         val secondary = "https://aliasagent-fixture-second.cpolar.cn"

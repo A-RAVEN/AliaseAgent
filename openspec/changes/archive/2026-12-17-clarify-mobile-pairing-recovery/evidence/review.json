@@ -1,0 +1,58 @@
+[
+  {
+    "time": "2026-12-17T02:29:57.8883122+08:00",
+    "method": "group.list",
+    "params": {},
+    "code": 0,
+    "result": []
+  },
+  {
+    "time": "2026-12-17T02:29:57.9396389+08:00",
+    "method": "group.create",
+    "params": {
+      "clientRequestId": "mobile-restore-1217",
+      "owner": {
+        "templateName": "项目经理"
+      },
+      "title": "移动连接验收"
+    },
+    "code": 0,
+    "result": {
+      "id": "e98f1ba1-cdd0-4bde-802d-b1052921b53d",
+      "newMember": null
+    }
+  },
+  {
+    "time": "2026-12-17T02:29:57.9878666+08:00",
+    "method": "group.member.add",
+    "params": {
+      "overrides": {
+        "toolsSubset": []
+      },
+      "templateName": "程序员",
+      "groupId": "e98f1ba1-cdd0-4bde-802d-b1052921b53d",
+      "name": "连接检查员"
+    },
+    "code": 0,
+    "result": {
+      "id": "e98f1ba1-cdd0-4bde-802d-b1052921b53d",
+      "newMember": "e075f881-ad89-4dc6-9e44-28ea128b89b8"
+    }
+  },
+  {
+    "time": "2026-12-17T02:29:58.0360446+08:00",
+    "method": "group.list",
+    "params": {},
+    "code": 0,
+    "result": [
+      {
+        "memberIds": [
+          "41557fc2-5e06-408c-b7b2-032abfbe8084",
+          "e075f881-ad89-4dc6-9e44-28ea128b89b8"
+        ],
+        "id": "e98f1ba1-cdd0-4bde-802d-b1052921b53d",
+        "title": "移动连接验收"
+      }
+    ]
+  }
+]

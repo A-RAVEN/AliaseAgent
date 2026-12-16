@@ -1,0 +1,22 @@
+{
+  "enabled": false,
+  "deviceCount": 1,
+  "diag": {
+    "clientTimeoutAt": null,
+    "epoch": 0,
+    "lastCheck": null,
+    "lastFault": null,
+    "lastMobilePingAt": null,
+    "lastReadyAt": null,
+    "lastRenewalAt": null,
+    "launchId": "EF846E4A6325CA93EFB05416A39512FF3480DB97B535A975",
+    "mobilePingCount": 0,
+    "pid": null,
+    "recoveryMs": null,
+    "restartCount": 0,
+    "warningCount": 0,
+    "writeError": false
+  },
+  "op": "mobile status --empty",
+  "phase": "disabled"
+}

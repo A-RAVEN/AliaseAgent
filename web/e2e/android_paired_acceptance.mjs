@@ -904,10 +904,44 @@ try {
       const rows = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
       const missedEditors = [];
       assert(Array.isArray(rows) && rows.length);
-      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId, memberId, usage, templateName, templateVersion, versions, roster, focus} of rows) {
+      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId, memberId, usage, templateName, templateVersion, versions, roster, focus, verifyInvitationExpiry} of rows) {
         assert(/^[a-z0-9-]+$/.test(label));
         checkpoint = 'paired-group-' + label;
         if (editorReadback && view === 'mobileAccess') {
+          if (verifyInvitationExpiry === true) {
+            // Only in an isolated test fixture. Keep invitation URLs out of both the log and screenshots.
+            const mobile = async action => call('mobile', action, '--empty');
+            const status = await mobile('status');
+            assert.equal(status.phase, 'ready');
+            assert.equal(status.origin, 'https://aliasagent-fixture.cpolar.cn');
+            assert.equal(status.invitationExpiresAt, null);
+            const first = await mobile('pair');
+            assert(new URL(first.url).origin === status.origin);
+            assert(first.expiresAt > Date.now() && first.expiresAt <= Date.now() + 121000);
+            const proof = path.join(output, 'mobile-checks.jsonl');
+            const read = async () => {
+              const {phase, origin, diagnostics, devices, invitationExpiresAt} = await mobile('status');
+              assert.equal(origin, status.origin);
+              assert.equal(phase, 'ready');
+              const row = {at:Date.now(), launchId, phase, devices:devices.length, invitationExpiresAt,
+                epoch:diagnostics.epoch, pingCount:diagnostics.mobilePingCount,
+                lastMobilePingAt:diagnostics.lastMobilePingAt, renewalAt:diagnostics.lastRenewalAt};
+              fs.appendFileSync(proof, JSON.stringify(row) + '\n');
+              return row;
+            };
+            const initial = await read();
+            assert.equal(initial.invitationExpiresAt, first.expiresAt);
+            while (Date.now() < first.expiresAt) {
+              await delay(Math.min(5000, first.expiresAt - Date.now() + 100));
+              await read();
+            }
+            const expired = await read();
+            assert.equal(expired.invitationExpiresAt, null);
+            assert(expired.pingCount > initial.pingCount);
+            const replacement = await mobile('pair');
+            assert(replacement.url !== first.url && replacement.expiresAt > first.expiresAt);
+            assert.equal((await read()).invitationExpiresAt, replacement.expiresAt);
+          }
           const show = {target:'mobileAccess'};
           const result = await rpc(core, 'workspace.show', show);
           assert.equal(result.requested, true);

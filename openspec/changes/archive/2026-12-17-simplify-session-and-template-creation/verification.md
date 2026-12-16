@@ -99,7 +99,7 @@ Web 生产构建、配对构建、TypeScript、Rust editor_tool_metrics、模板
 
 ### 连接交界与待验项
 
-按[提案范围](proposal.md)与[配对引导](../../clarify-mobile-pairing-recovery/tasks.md)、[隧道恢复](../../stabilize-mobile-tunnel-recovery/tasks.md)共享证据。下列缺口依任务 5.5 单列，历史截图不计作本轮通过。
+按[提案范围](proposal.md)与[配对引导](../2026-12-17-clarify-mobile-pairing-recovery/tasks.md)、[隧道恢复](../../stabilize-mobile-tunnel-recovery/tasks.md)共享证据。下列缺口依任务 5.5 单列，历史截图不计作本轮通过。
 
 - L07、N07 由 Android 冷启动复用已有授权及实际 WebSocket 连接覆盖。L11 的写入断点见[加人断线](#加人断线)。真实公网中断、后台恢复和换址由隧道恢复任务 4.2 追踪。
 - M01 两端状态见本轮截图。M02–M06、M12 有配置与断连确认组件证据，公网启停、外部管理页和真实重连未操作。M07–M11 邀请到期、打开链接、撤销与重新配对沿用[相邻清单](../../add-android-mobile-client/gui-parity.md)的状态，未变更设备授权。

@@ -142,7 +142,7 @@ $changes.compactionRoute = $reply.compactionPreview.route
 .\aliasagent.exe mobile disable
 ```
 
-入口就绪后，`mobile pair` 在 stdout 返回一次性邀请的 `url` 和 `expiresAt`。可用 `$invite = .\aliasagent.exe mobile pair | ConvertFrom-Json` 保存在当前 PowerShell 会话，用于交给本次配对设备。请将邀请 URL 当作临时凭据，截图、日志和报告只记录到期、设备状态与结果。设备配对成功后可通过 `mobile status` 取得撤销用的 `id`，并在相同核心的移动访问面板读回。控制请求被拒绝时，CLI 退出 4 并返回 `httpStatus`。`--profile`、`--port` 和 `--config` 的选用方式与其他命令一致。
+入口就绪后，`mobile pair` 在 stdout 返回一次性邀请的 `url` 和 `expiresAt`。可用 `$invite = .\aliasagent.exe mobile pair | ConvertFrom-Json` 保存在当前 PowerShell 会话，用于交给本次配对设备。请将邀请 URL 当作临时凭据，截图、日志和报告只记录到期、设备状态与结果。`mobile status` 中的 `invitationExpiresAt` 是仍可使用的邀请到期时间（毫秒），没有可用邀请时为空。该字段不能用于还原二维码。设备配对成功后可通过 `mobile status` 取得撤销用的 `id`，并在相同核心的移动访问面板读回。控制请求被拒绝时，CLI 退出 4 并返回 `httpStatus`。`--profile`、`--port` 和 `--config` 的选用方式与其他命令一致。
 
 ## 创建独立角色
 

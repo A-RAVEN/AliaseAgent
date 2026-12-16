@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MobileAccess } from './MobileAccess';
 import { usePhoneNavigation } from '../layout/phoneNavigation';
@@ -22,6 +22,67 @@ afterEach(() => {
 });
 
 describe('MobileAccess 配对链接', () => {
+  it('状态读取超时取消请求，保留一次手动重试入口', async () => {
+    vi.useFakeTimers();
+    try {
+      const request = vi.fn((_url, init) => new Promise<Response>((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('cancel')));
+      }));
+      vi.stubGlobal('fetch', request);
+      render(<MobileAccess onClose={vi.fn()} />);
+      await act(() => vi.advanceTimersByTimeAsync(7999));
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.calls[0][1].signal.aborted).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(2));
+      expect(request.mock.calls[0][1].signal.aborted).toBe(true);
+      // The next scheduled poll may run on the same tick as the timeout.
+      expect(request.mock.calls.every(([url]) => url === '/mobile-control/status')).toBe(true);
+      expect(request.mock.calls.filter(([, init]) => !init.signal.aborted).length).toBeLessThanOrEqual(1);
+      expect(screen.getByRole('button', {name:'重新读取状态'})).toBeTruthy();
+      expect(screen.queryByText('开启远程访问')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('加载中不显示空设备，连接就绪时按配对、设备、入口管理排序',async()=>{
+    let finish!: (response:Response)=>void;
+    vi.stubGlobal('fetch',vi.fn(()=>new Promise<Response>(resolve=>{finish=resolve;})));
+    render(<MobileAccess onClose={vi.fn()} />);
+    expect(screen.queryByText('暂无已配对设备')).toBeNull();
+    expect(screen.queryByText('开启远程访问')).toBeNull();
+    finish(json(ready));
+    const connect=await screen.findByText(/连接手机 · 生成二维码/);
+    const devices=screen.getByText('已配对设备');
+    const advanced=screen.getByText('入口管理');
+    expect(connect.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(devices.compareDocumentPosition(advanced) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(advanced.closest('details')?.open).toBe(false);
+    expect(screen.getByText('暂无已配对设备')).toBeTruthy();
+  });
+
+  it.each(['到期','换址','已使用','离线'])('邀请%s后收起旧码，旧地址再次出现也不复活',async reason=>{
+    const at=Date.now();
+    const url=ready.origin+'/pair#'+'a'.repeat(43);
+    const refresh=reason==='换址'?{...ready,origin:'https://new.invalid'}:
+      reason==='已使用'?{...ready,invitationExpiresAt:null}:ready;
+    const clock=vi.spyOn(Date,'now').mockReturnValue(at);
+    const mock=vi.fn().mockResolvedValueOnce(json(ready)).mockResolvedValueOnce(json({url,expiresAt:at+120000}));
+    if(reason==='离线')mock.mockRejectedValueOnce(new TypeError('offline'));
+    else mock.mockResolvedValueOnce(json(refresh));
+    mock.mockResolvedValueOnce(json(ready));
+    vi.stubGlobal('fetch',mock);
+    render(<MobileAccess onClose={vi.fn()}/>);
+    fireEvent.click(await screen.findByText('连接手机 · 生成二维码'));
+    await screen.findByText('打开配对链接');
+    if(reason==='到期')clock.mockReturnValue(at+120001);
+    fireEvent(window,new Event('focus'));
+    await waitFor(()=>expect(screen.queryByText('打开配对链接')).toBeNull());
+    fireEvent(window,new Event('pageshow'));
+    await screen.findByText('重新生成二维码');
+    expect(screen.queryByText('打开配对链接')).toBeNull();
+    expect(mock.mock.calls.filter(c=>c[0]==='/mobile-control/pair')).toHaveLength(1);
+  });
   it.each([
     ['Mozilla/5.0 (Linux; Android) AliasAgentAndroid/1', '_self'],
     ['Mozilla/5.0 (Linux; Android)', '_blank'],
@@ -154,7 +215,8 @@ describe('MobileAccess 状态恢复', () => {
     fireEvent(window, new Event('focus'));
     expect((await screen.findByRole('alert')).textContent).toContain('暂时无法连接电脑');
     expect(screen.queryByText(ready.state)).toBeNull();
-    expect(screen.getByRole('status').textContent).toContain('状态暂未刷新');
+    expect(screen.getByRole('alert').textContent).toContain('状态暂未刷新');
+    expect(screen.getByRole('alert').textContent).toContain('上次读取');
 
     fireEvent(window, new Event('pageshow'));
     await screen.findByText(ready.state);

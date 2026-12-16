@@ -30,6 +30,14 @@ internal object PairingAddress {
         }
     }
 
+    fun canScan(target: String, page: String, active: Boolean, gesture: Boolean, redirect: Boolean) =
+        active && gesture && !redirect && savedOrigin(target) != null && httpsOrigin(page) == target
+
+    fun previousComputer(saved: String?, candidate: String?): String? =
+        savedOrigin(saved)?.takeIf { it != candidate }
+
+    fun showLegacyBar(webSwitch: Boolean, imeVisible: Boolean) = !webSwitch && !imeVisible
+
     enum class Navigation { STAY, EXTERNAL, BLOCK }
 
     fun mainFrameNavigation(

@@ -44,6 +44,11 @@ impl Credentials {
             })
             .collect()
     }
+    pub fn invitation_expiry(&self) -> Option<i64> {
+        self.pair.as_ref().and_then(|(_, expires, attempts)| {
+            (*expires > now_ms() && *attempts < 20).then_some(*expires)
+        })
+    }
     pub fn open(&mut self) -> RpcResult {
         let origin = self
             .origin
@@ -196,9 +201,11 @@ mod tests {
         auth.bind(Some("https://test.invalid".to_string()));
         let qr = auth.open().unwrap();
         let code = qr["url"].as_str().unwrap().split_once('#').unwrap().1;
+        assert_eq!(auth.invitation_expiry(), qr["expiresAt"].as_i64());
         let (ticket, Some(device)) = auth.exchange(&path, code, "Android").unwrap() else {
             panic!()
         };
+        assert_eq!(auth.invitation_expiry(), None);
         assert!(auth.exchange(&path, code, "Android").is_none());
         assert!(!fs::read_to_string(&path).unwrap().contains(&device));
         let session = digest(ticket);
