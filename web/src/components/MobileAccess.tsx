@@ -7,7 +7,10 @@ const regions: Record<string,string> = {
   cn:'China', cn_vip:'China VIP', cn_top:'China Top', cn_vip_top:'China VIP Top', cn_nas:'China NAS',
   hk:'Hong Kong', tw:'Taiwan', us:'United States', eu:'Europe', au:'Australia', ap:'Asia/Pacific', zaf:'South Africa',
 };
-type Status = { enabled: boolean; state: string; origin: string | null; options: Options;
+type Status = {
+  phase?: string; addressChanged?: boolean;
+  diagnostics?: {lastFault?: {at:number;kind:string} | null; recoveryMs?:number|null; restartCount:number;writeError:boolean};
+  enabled: boolean; state: string; origin: string | null; options: Options;
   devices: { id: string; label?: string; origin: string; created: number; lastSeen: number }[] };
 class MobileConnectionError extends Error {}
 
@@ -79,6 +82,9 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
   const [busy, setBusy] = useState(false);
   const [closedRemotely, setClosedRemotely] = useState(false);
   const remoteControlsUnavailable = remote && (closedRemotely || Boolean(readError));
+  const verified = !!status?.origin && (!status.phase || status.phase === 'ready');
+  const diagnostics = !remote && status?.enabled && !readError ? status.diagnostics : undefined;
+  const reapply = status?.phase === 'blocked' && !changed && !remote;
   const controlsDisabled = busy || !!readError || remoteControlsUnavailable;
   const readRequest = useRef<AbortController | null>(null);
   const actionPending = useRef(false);
@@ -179,6 +185,18 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
         : readError
           ? (status ? '状态暂未刷新，正在重试…' : '正在重试读取状态…')
           : (status?.state ?? '正在读取状态…')}</p>
+      {verified && !readError && status?.addressChanged && !remote &&
+        <p className="text-warn">公网地址已改变。请让使用旧地址的手机重新扫码。已有预留域名可在入口设置中配置。</p>}
+      {diagnostics?.lastFault && <details>
+        <summary>最近一次连接异常{diagnostics.recoveryMs != null && verified ? ' · 已恢复' : ''}</summary>
+        <p>{new Date(diagnostics.lastFault.at).toLocaleString()} · {({
+          timeoutWarning:'隧道超时告警', heartbeatWarning:'隧道心跳告警', connectionWarning:'连接告警',
+          unknownWarning:'隧道告警', outputClosed:'输出流已关闭', addressCandidate:'入口地址待验证',
+          verificationUnavailable:'公网验证失败', challengeMismatch:'网关验证不匹配',
+        } as Record<string,string>)[diagnostics.lastFault.kind] ?? diagnostics.lastFault.kind}</p>
+        <p>自动重启 {diagnostics.restartCount} 次{diagnostics.recoveryMs != null && ' · 恢复耗时 ' + diagnostics.recoveryMs + ' 毫秒'}</p>
+      </details>}
+      {diagnostics?.writeError && <p role="alert">诊断记录未写入，请检查电脑日志目录的可用空间和写入权限。</p>}
       {readError && !closedRemotely && <p role="alert" className="text-danger">读取移动访问状态失败。{readError}</p>}
       {actionError && <p role="alert" className="text-danger">移动访问操作失败。{actionError}</p>}
       {readError && !closedRemotely && <button className={cls} disabled={busy} onClick={()=>setReload(n => n+1)}>重新读取状态</button>}
@@ -205,21 +223,21 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
       {obsolete && <div>其他设备已更改入口设置，草稿已保留。
         <button className={cls} onClick={()=>setDraft(undefined)}>使用最新设置</button>
         <button className={cls} onClick={()=>setDraft({base,options})}>保留我的改动</button></div>}
-      {!closedRemotely && (!status?.enabled || changed) && <button className={cls}
+      {!closedRemotely && (!status?.enabled || changed || reapply) && <button className={cls}
         disabled={!status || controlsDisabled || !!invalid || obsolete}
         onClick={() => status?.enabled ? setConfirmation('enable') : void act('enable', nextOptions)}>
-        {status?.enabled ? '应用入口设置并重连' : '开启远程访问'}
+        {reapply ? '重新启动入口' : status?.enabled ? '应用入口设置并重连' : '开启远程访问'}
       </button>}
       {status?.enabled && <button className={cls} disabled={controlsDisabled} onClick={() => setConfirmation('disable')}>关闭远程访问</button>}
       {confirmation && status?.enabled && <section aria-label="确认连接变化" className="space-y-2 rounded-card border border-line p-3">
         <p>当前入口 {status.origin ?? '尚未就绪'}。{confirmation === 'enable' ? '重连' : '关闭'}会中断已连接设备，现有邀请可能失效。</p>
         <button className={cls} onClick={()=>setConfirmation(undefined)}>取消</button>
-        <button className={cls} disabled={controlsDisabled || (confirmation === 'enable' && (!changed || !!invalid || obsolete))}
+        <button className={cls} disabled={controlsDisabled || (confirmation === 'enable' && ((!changed && !reapply) || !!invalid || obsolete))}
           onClick={()=>void act(confirmation,confirmation === 'enable' ? nextOptions : {})}>
           {confirmation === 'enable' ? '确认重连' : '确认关闭'}</button>
       </section>}
-      {status?.origin && <><p className="break-all">{status.origin}</p><button className={cls} disabled={controlsDisabled} onClick={()=>void act('pair')}>连接手机 · 生成二维码</button></>}
-      {!remoteControlsUnavailable && pair && status?.origin===new URL(pair.url).origin && pair.expiresAt>now && <figure>
+      {verified && status?.origin && <><p className="break-all">{status.origin}</p><button className={cls} disabled={controlsDisabled} onClick={()=>void act('pair')}>连接手机 · 生成二维码</button></>}
+      {verified && !controlsDisabled && pair && status?.origin===new URL(pair.url).origin && pair.expiresAt>now && <figure>
         <QRCodeSVG value={pair.url} size={208} marginSize={4} title="手机配对二维码"/>
         <figcaption>使用手机相机扫描，{Math.ceil((pair.expiresAt-now)/1000)} 秒后过期</figcaption>
         <a href={pair.url} rel="noreferrer noopener" target={externalLinkTarget()}>打开配对链接</a></figure>}

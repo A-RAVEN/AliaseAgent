@@ -43,6 +43,23 @@ describe('MobileAccess 配对链接', () => {
 });
 
 describe('MobileAccess 状态恢复', () => {
+  it('复核中暂停配对，同址恢复显示耗时，只有已验证换址才提醒扫码', async () => {
+    const diagnostics={lastFault:{at:Date.now(),kind:'timeoutWarning'},recoveryMs:166,restartCount:0};
+    const read=vi.fn().mockResolvedValueOnce(json({...ready,phase:'recovering',state:'正在复核'}))
+      .mockResolvedValueOnce(json({...ready,phase:'ready',diagnostics}))
+      .mockResolvedValueOnce(json({...ready,phase:'ready',addressChanged:true,diagnostics}));
+    vi.stubGlobal('fetch',read);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText('正在复核');
+    expect(screen.queryByText(/生成二维码/)).toBeNull();
+    fireEvent(window,new Event('focus'));
+    await screen.findByText(/恢复耗时 166 毫秒/);
+    expect(screen.queryByText(/公网地址已改变/)).toBeNull();
+    expect(screen.getByText(/生成二维码/)).toBeTruthy();
+    fireEvent(window,new Event('focus'));
+    await screen.findByText(/公网地址已改变/);
+    expect(read.mock.calls.every(c => c[0] === '/mobile-control/status')).toBe(true);
+  });
   it('换机交给原生层后仍在原聊天，系统返回和关闭面板不丢草稿', async () => {
     vi.stubGlobal('matchMedia', () => ({matches:true,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
     vi.spyOn(navigator,'userAgent','get').mockReturnValue('AliasAgentAndroid/1 AliasAgentSwitch/1');

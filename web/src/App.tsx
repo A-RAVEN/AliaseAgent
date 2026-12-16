@@ -1697,7 +1697,7 @@ export default function App() {
     >
       {mode === 'group' ? (
         groupSummary !== null && groupFirstPageReady ? (
-          <GroupView
+          <GroupView key={storage.scope}
             editorRequest={!panel ? editorRequest : undefined}
             contextTarget={memberTarget?.groupId === groupSummary.id ? memberTarget : null}
             onContextLocated={() => setMemberTarget(null)}

@@ -243,6 +243,7 @@ fn subdomain(p: &Value) -> &str {
         .or_else(|| p["fixedHost"].as_str()?.split('.').next())
         .unwrap_or("")
 }
+mod supervise;
 fn address(line: &str, p: &Value) -> Result<Option<String>, &'static str> {
     if let Some((_, host)) = line.split_once("Tunnel established at https://") {
         let host = host
@@ -255,30 +256,9 @@ fn address(line: &str, p: &Value) -> Result<Option<String>, &'static str> {
             || !short.is_empty() && host.split('.').next() != Some(short)
             || p["fixedHost"] != "" && p["fixedHost"] != host
         {
-            return Err("实际域名与预留域名不符，请核对地区、名称和配额");
+            return Err(supervise::ADDRESS);
         }
         return Ok(Some(format!("https://{host}")));
-    }
-    if line.contains("level=error") || line.contains("level=fatal") {
-        let reason = line.to_lowercase();
-        let has = |words: &[&str]| words.iter().any(|s| reason.contains(s));
-        return Err(
-            if has(&[
-                "authtoken",
-                "authentication",
-                "unauthorized",
-                "认证",
-                "授权",
-            ]) {
-                "cpolar 账号授权失败，请在本机客户端检查 Authtoken"
-            } else if has(&["quota", "limit", "too many", "配额", "上限"]) {
-                "cpolar 在线进程或隧道已达配额，请检查控制台中的在线列表"
-            } else if has(&["reserved", "subdomain", "region", "域名", "地区"]) {
-                "cpolar 未接受此域名，请核对预留名称和地区"
-            } else {
-                "cpolar 暂时连不上服务，正在重试"
-            },
-        );
     }
     Ok(None)
 }
@@ -299,13 +279,18 @@ async fn verify(origin: &str, code: &str) -> Option<bool> {
     let mut body = vec![];
     while let Some(chunk) = res.chunk().await.ok()? {
         if body.len() + chunk.len() > code.len() {
-            return None;
+            return Some(false);
         }
         body.extend_from_slice(&chunk);
     }
     Some(body == code.as_bytes())
 }
 pub(super) async fn probe(core: &Core) -> RpcResult {
+    let _gate = core
+        .mobile
+        .probing
+        .try_lock()
+        .map_err(|_| RpcError::invalid("正在验证入口"))?;
     let (epoch, origin, code) = {
         let g = core.mobile.inner.lock().unwrap();
         (
@@ -323,6 +308,11 @@ pub(super) async fn probe(core: &Core) -> RpcResult {
         return Err(RpcError::invalid("入口已变更"));
     }
     g.checked(core, "manual", outcome);
+    if outcome == Some(false) {
+        g.fault(core, "challengeMismatch");
+        g.auth.bind(None);
+        g.lost.notify_one();
+    }
     Ok(g.trace.last_check.clone())
 }
 async fn pump(reader: impl AsyncRead + Unpin, tx: mpsc::Sender<String>) {
@@ -340,6 +330,7 @@ async fn connect(
     epoch: u64,
     rx: oneshot::Receiver<Option<u16>>,
     lost: Arc<Notify>,
+    stable: &mut bool,
 ) -> Result<(), &'static str> {
     core.emit(json!({"kind":"mobile.listen","opId":2*epoch,"epoch":epoch}))
         .map_err(|_| "移动监听不可用")?;
@@ -351,6 +342,9 @@ async fn connect(
         .ok_or("无法建立移动监听")?;
     let (options, code) = {
         let mut g = core.mobile.inner.lock().unwrap();
+        if !g.enabled || g.epoch != epoch {
+            return Err(supervise::STOP);
+        }
         g.status = "网关已就绪，正在连接 cpolar".into();
         (g.options.clone(), g.challenge.clone())
     };
@@ -385,52 +379,64 @@ async fn connect(
         g.trace.pid = child.id();
         g.emit_event(core, "spawn", Value::Null);
     }
-    let (tx, mut lines) = mpsc::channel(16);
+    let (tx, lines) = mpsc::channel(16);
     tokio::spawn(pump(child.stdout.take().unwrap(), tx.clone()));
     tokio::spawn(pump(child.stderr.take().unwrap(), tx));
-    let deadline = Instant::now() + Duration::from_secs(45);
-    let mut ready = false;
-    let result = async {
-        loop {
-            tokio::select! {
-                _=lost.notified()=>return Err("网关监听已断开"),
-                _=tokio::time::sleep_until(deadline),if !ready=>return Err("cpolar 连接超时"),
-                _=child.wait()=>return Err("cpolar 已退出，请检查客户端授权和隧道配额"),
-                line=lines.recv()=>{
-                    let line=line.ok_or("cpolar 输出已关闭")?;
-                    let parsed=address(&line,&options);
-                    if parsed.is_err(){
-                        let mut g=core.mobile.inner.lock().unwrap();
-                        g.trace.warnings+=1;
-                        g.fault(core,"output");
-                    }
-                    let Some(origin)=parsed?else{continue;};
-                    core.mobile.inner.lock().unwrap().status="正在验证公网入口".into();
-                    let verified=verify(&origin,&code).await;
-                    core.mobile.inner.lock().unwrap().checked(core,if ready{"recheck"}else{"startup"},verified);
-                    if verified!=Some(true){return Err("公网入口验证失败");}
-                    let mut g=core.mobile.inner.lock().unwrap();
-                    if epoch!=g.epoch||!g.enabled{return Err("已关闭");}
-                    g.ready(core,origin);
-                    ready=true;
-                }
+    let result = supervise::watch(
+        core, epoch, &options, &code, lost, &mut child, lines, stable,
+    )
+    .await;
+    {
+        let mut g = core.mobile.inner.lock().unwrap();
+        if g.enabled {
+            if let Err(reason) = result {
+                g.fault(core, reason);
             }
         }
+        g.auth.bind(None);
+        g.trace.phase = "stopping";
     }
-    .await;
     let natural = matches!(child.try_wait(), Ok(Some(_)));
     if !natural {
         let _ = child.start_kill();
     }
     let code = child.wait().await.ok().and_then(|s| s.code());
     let mut g = core.mobile.inner.lock().unwrap();
-    g.emit_event(core,"exit",json!({"by":if natural{"process"}else{"supervisor"},"exitCode":code,"unavailable":code.is_none()}));
+    let by = if natural {
+        "process"
+    } else if !g.enabled {
+        "requested"
+    } else {
+        "supervisor"
+    };
+    g.emit_event(
+        core,
+        "exit",
+        json!({"by":by,"exitCode":code,"unavailable":code.is_none()}),
+    );
     result
 }
+async fn retire(core: &Core, epoch: u64) -> bool {
+    let (tx, rx) = oneshot::channel();
+    core.mobile.inner.lock().unwrap().release_ack = Some(tx);
+    if core
+        .emit(json!({"kind":"mobile.unlisten","opId":2*epoch+1,"epoch":epoch}))
+        .is_err()
+    {
+        return false;
+    }
+    // During worker shutdown the control reader has already stopped. The host
+    // drains its listener on exit, and no new generation can be launched.
+    if core.mobile.stopping.load(Ordering::Acquire) {
+        return true;
+    }
+    matches!(timeout(Duration::from_secs(3), rx).await, Ok(Ok(())))
+}
+
 pub(super) async fn run(core: Core) {
     let mut attempts = 0;
     loop {
-        let (epoch, rx, lost) = {
+        let (epoch, rx, lost, cancel) = {
             let mut g = core.mobile.inner.lock().unwrap();
             if !g.enabled {
                 return;
@@ -440,39 +446,71 @@ pub(super) async fn run(core: Core) {
             g.epoch += 1;
             g.trace.phase = "starting";
             g.trace.pid = None;
+
             g.emit_event(&core, "listen", Value::Null);
             g.challenge = secret();
             g.lost = Arc::new(Notify::new());
-            (g.epoch, rx, g.lost.clone())
+            g.cancel = Arc::new(Notify::new());
+            (g.epoch, rx, g.lost.clone(), g.cancel.clone())
         };
-        let reason = connect(&core, epoch, rx, lost)
+        let mut stable = false;
+        let reason = connect(&core, epoch, rx, lost.clone(), &mut stable)
             .await
             .err()
             .unwrap_or("无法连接 cpolar");
+        if stable {
+            attempts = 0;
+        }
+        {
+            let mut g = core.mobile.inner.lock().unwrap();
+            g.auth.bind(None);
+            if g.enabled {
+                g.fault(&core, reason);
+            }
+            g.trace.pid = None;
+            g.trace.phase = "stopping";
+        }
+        expire(&core, 4001, "renew");
+        let retired = retire(&core, epoch).await;
+        let delay = supervise::backoff(attempts, rand::random());
         {
             let mut g = core.mobile.inner.lock().unwrap();
             if !g.enabled || g.epoch != epoch {
                 return;
             }
-            if g.auth.origin.is_some() {
-                attempts = 0;
+            if !retired || supervise::blocked(reason) {
+                g.trace.phase = "blocked";
+                g.status = if retired {
+                    reason
+                } else {
+                    "移动监听释放未确认，请关闭后重新开启"
+                }
+                .into();
+                g.emit_event(
+                    &core,
+                    "blocked",
+                    json!({"reason":reason,"listenerReleased":retired}),
+                );
+                return;
             }
-            g.fault(&core, reason);
-            g.trace.pid = None;
             g.trace.phase = "retrying";
-            g.trace.restarts += 1;
+            g.status = reason.into();
             g.emit_event(
                 &core,
                 "retry",
-                json!({"reason":reason,"delayMs":1000u64<<((attempts+1).min(6))}),
+                json!({"reason":reason,"delayMs":delay.as_millis()}),
             );
-            g.auth.bind(None);
-            g.status = reason.into();
         }
-        let _ = core.emit(json!({"kind":"mobile.unlisten","opId":2*epoch+1,"epoch":epoch}));
-        expire(&core, 4001, "renew");
-        attempts = (attempts + 1).min(6);
-        sleep(Duration::from_secs(1 << attempts)).await;
+        tokio::select! {
+            _=sleep(delay)=>{},
+            _=cancel.notified()=>return,
+        }
+        let mut g = core.mobile.inner.lock().unwrap();
+        if !g.enabled {
+            return;
+        }
+        g.trace.restarts += 1;
+        attempts = (attempts + 1).min(5);
     }
 }
 #[cfg(test)]

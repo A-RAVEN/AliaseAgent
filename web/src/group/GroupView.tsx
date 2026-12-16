@@ -2091,7 +2091,7 @@ export function GroupView({
       </GroupSettingsDialog>}
       {editor === 'member' && <AddMemberDialog key={group.id} client={client} groupId={group.id} commonNotes={group.commonNotes}
         templates={templates} summaries={templateSummaries} toolNames={toolNames}
-        existingNames={[...activeMembers.map(m => m.name), ...(group.externalParticipants ?? []).filter(m => !m.revokedAt).map(m => m.name)]}
+        memberIds={activeMembers.map(m => m.id)} existingNames={[...activeMembers.map(m => m.name), ...(group.externalParticipants ?? []).filter(m => !m.revokedAt).map(m => m.name)]}
         offline={sendBlocked} onTemplatesChanged={onTemplatesChanged} onSaved={() => void onReload()} onClose={closeEditor} />}
       {editor === 'announcement' && <AnnouncementEditor value={group.commonNotes ?? ''} onClose={closeEditor}
         onSave={async commonNotes => {

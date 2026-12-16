@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { CoreClient, GroupSummary, InstanceOverrides, TemplateSummary } from '../protocol';
+import type { CoreClient, GroupSummary, InstanceOverrides, TemplateListResult, TemplateSummary } from '../protocol';
 import { TemplatesPage } from '../components/TemplatesPage';
 import { permissionSummary, suggestName } from '../components/memberChoice';
 import { RpcNotSentError } from '../protocol';
@@ -134,11 +134,17 @@ export function AnnouncementEditor({ value, onSave, onClose }: {
   </Editor>;
 }
 
-export function AddMemberDialog({ client, groupId, commonNotes, templates, summaries, toolNames, onSaved, onClose, existingNames, offline, onTemplatesChanged }: {
+export function AddMemberDialog({ client, groupId, commonNotes, templates: suppliedNames, summaries: suppliedSummaries, toolNames: suppliedTools, onSaved, onClose, existingNames, memberIds, offline, onTemplatesChanged }: {
   client: CoreClient; groupId: string; commonNotes?: string | null; templates: string[]; summaries?: TemplateSummary[];
-  existingNames: string[]; offline: boolean; onTemplatesChanged?: () => void;
+  existingNames: string[]; memberIds: string[]; offline: boolean; onTemplatesChanged?: () => void;
   toolNames: string[]; onSaved: () => void; onClose: () => void;
 }) {
+  const [snapshot, setSnapshot] = useState<TemplateListResult>();
+  const summaries = snapshot?.templates ?? suppliedSummaries;
+  const templates = snapshot?.templates.map(t => t.name) ?? suppliedNames;
+  const toolNames = snapshot?.tools ?? suppliedTools;
+  const before = useRef<Set<string>>(new Set());
+  const [needsRefresh, setNeedsRefresh] = useState(offline);
   const [template, setTemplate] = useState(templates[0] ?? '');
   const [name, setName] = useState(() => suggestName(template,existingNames));
   const [creating, setCreating] = useState(false);
@@ -153,6 +159,8 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
   }, []);
   useLayoutEffect(() => {
     setChecking(false);
+    if (offline) setNeedsRefresh(true);
+    else if (needsRefresh) void checkRoster();
     return () => { rosterRequest.current = null; };
   }, [client, groupId, offline]);
   async function checkRoster() {
@@ -167,14 +175,29 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
       const found = groups.find(item => item.id === groupId);
       if (!found) throw new Error('无法读取原群，请稍后重试。');
       const existing = found.members.find(m => m.removedAt === null && m.name === name.trim());
-      if (existing) {
+      if (unknown && existing) {
         onSaved();
+        if (before.current.has(existing.id)) {
+          setCheckStatus('这个名字在提交前已存在，请核对原群成员。');
+          return;
+        }
         setCheckStatus(existing.template === template
           ? '群里已有「' + existing.name + '」 · ' + existing.template + '，请关闭后核对，无需重复加入。'
           : '群里有同名成员「' + existing.name + '」，使用了不同的模板「' + existing.template + '」。请先核对，未重复提交。');
       } else {
+        if (found.members.some(m => m.removedAt === null) && !found.ownerMemberId) {
+          throw new Error('群主已变更，请先核对群主。');
+        }
+        const current = await client.request<TemplateListResult>('template.list');
+        if (rosterRequest.current !== request) return;
+        const refreshed = current.templates.find(t => t.name === template);
+        setSnapshot(current);
+        setNeedsRefresh(false);
         setUnknown(false);
-        setCheckStatus('最新名单暂无该成员，确认后可手动重试。');
+        if (!refreshed) setCheckStatus('原模板已不可用，请重新选择。');
+        else if (JSON.stringify(refreshed.tools) !== JSON.stringify(selected?.tools))
+          setCheckStatus('模板工具已变化，请核对权限后再加入。');
+        else setCheckStatus(unknown ? '最新名单暂无该成员，确认后可手动重试。' : '已恢复连接，请确认后加入。');
       }
     } catch (e) {
       if (rosterRequest.current === request) setCheckStatus('核对失败，请重试。' + String(e));
@@ -186,6 +209,7 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
     }
   }
   const changeTemplate = (value:string) => {
+    setCheckStatus('');
     setTemplate(value);
     if (!named) setName(suggestName(value,existingNames));
     setDraft(({ promptComposition: _, ...rest }) => rest);
@@ -207,6 +231,7 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
     if (draft.systemPromptAppend) overrides.systemPromptAppend = draft.systemPromptAppend;
     if (projected !== undefined) overrides.toolsSubset = projected;
     try {
+      before.current = new Set(memberIds);
       await client.request('group.member.add', {
         groupId, name: name.trim(), templateName: template,
         ...(draft.promptComposition !== undefined && { promptComposition: draft.promptComposition }),
@@ -214,7 +239,11 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
         ...(Object.keys(overrides).length > 0 && { overrides }),
       });
     } catch (err) {
-      if (err instanceof RpcNotSentError) throw new Error('未发送，连接恢复后可以继续。');
+      if (!active.current) return false;
+      if (err instanceof RpcNotSentError) {
+        setCheckStatus('未发送，连接恢复后可以继续。');
+        return false;
+      }
       if (err instanceof Error && /^\[-?\d+\]/.test(err.message)) throw err;
       setUnknown(true);
       return false;
@@ -223,25 +252,25 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates, summa
   }
   if (creating) return <dialog open className="group-editor-dialog fixed inset-0 z-50 m-auto h-[90dvh] w-[min(95vw,48rem)] bg-bg text-fg">
     <TemplatesPage client={client} onChanged={() => onTemplatesChanged?.()} onClose={() => setCreating(false)}
-      onCreated={name => { changeTemplate(name); setCreating(false); }} />
+      onCreated={name => { setSnapshot(undefined); changeTemplate(name); setCreating(false); }} />
   </dialog>;
   return <Editor title="添加成员" action="加入" testId="member-add-dialog" onSave={add} onClose={onClose}
-    invite={{id: groupId, pending: unknown || checking,
+    invite={{id: groupId, pending: unknown || checking || needsRefresh,
       dirty: template !== initial.current.template || name !== initial.current.name || subset !== undefined || !!Object.keys(draft).length}}
-    blocked={offline || unknown || !templates.includes(template)}>
+    blocked={offline || checking || needsRefresh || unknown || !templates.includes(template)}>
     {offline && <p role="status">已断线，保留当前选择。恢复后再加入。</p>}
-    {unknown && <button type="button" disabled={checking || offline} className={secondary} onClick={() => void checkRoster()}>
+    {(unknown || (needsRefresh && !offline)) && <button type="button" disabled={checking || offline} className={secondary} onClick={() => void checkRoster()}>
       {checking ? '正在核对…' : '核对名单'}
     </button>}
     {checkStatus ? <p role="status">{checkStatus}</p> :
       unknown && !checking && <p role="status">加入结果未确认，请先核对本群成员名单。</p>}
-    {!templates.includes(template) && <button type="button" className={secondary} onClick={onTemplatesChanged}>刷新模板</button>}
-    <fieldset className="min-w-0 space-y-2" disabled={unknown}>
+    {!templates.includes(template) && <button type="button" className={secondary} disabled={offline || checking} onClick={() => void checkRoster()}>刷新模板</button>}
+    <fieldset className="min-w-0 space-y-2" disabled={unknown || checking}>
     <label className="block">Agent 模板<select data-initial-focus data-workspace-field="template" data-testid="member-template-select" className={field} value={template}
       onChange={e => changeTemplate(e.target.value)}>
       {!templates.includes(template) && <option value={template} disabled>请重新选择模板</option>}
       {templates.map(value => <option key={value}>{value}</option>)}</select></label>
-    <button type="button" className={secondary} onClick={() => setCreating(true)}>新增模板</button>
+    <button type="button" disabled={offline} className={secondary} onClick={() => setCreating(true)}>新增模板</button>
     <p className="text-xs text-muted">{selected?.model} · {permissionSummary(projected ?? tools)}。新成员看不到加入前的聊天，可见群公告和共享工作目录。</p>
     <details><summary className="cursor-pointer">{name} · 改名</summary>
     <label className="block">显示名<input data-workspace-field="name" data-testid="member-name-input" value={name} className={field}

@@ -1,0 +1,10 @@
+{"at":1797445154974,"detail":null,"epoch":1,"event":"listen","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":null,"profile":"dev"}
+{"at":1797445154988,"detail":null,"epoch":1,"event":"spawn","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}
+{"at":1797445157758,"detail":{"at":1797445157758,"result":"verified","source":"startup"},"epoch":1,"event":"check","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}
+{"at":1797445157759,"detail":{"changed":false,"recoveryMs":null},"epoch":1,"event":"ready","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}
+{"at":1797445202805,"detail":{"kind":"timeoutWarning"},"epoch":1,"event":"fault","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}
+{"at":1797445202970,"detail":{"at":1797445202970,"result":"verified","source":"recheck"},"epoch":1,"event":"check","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}
+{"at":1797445202971,"detail":{"changed":false,"recoveryMs":166},"epoch":1,"event":"ready","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}
+{"at":1797445359358,"detail":{"at":1797445359358,"result":"verified","source":"manual"},"epoch":1,"event":"check","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}
+{"at":1797445363970,"detail":{"by":"control"},"epoch":1,"event":"stopRequested","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}
+{"at":1797445363975,"detail":{"by":"requested","exitCode":1,"unavailable":false},"epoch":1,"event":"exit","fixed":false,"launchId":"C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155","pid":17360,"profile":"dev"}

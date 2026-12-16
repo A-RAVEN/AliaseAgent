@@ -127,6 +127,10 @@ $changes.compactionRoute = $reply.compactionPreview.route
 
 ## 管理移动访问
 
+`mobile status --empty` 只读本机状态，不发送公网保活请求。查看 `phase`、`addressChanged` 和本机专有的 `diagnostics`。其中 `epoch`、`pid` 标识本轮进程，`lastFault`、`lastCheck`、`recoveryMs` 和 `restartCount` 用于分辨就地恢复与重建。诊断日志位于当前数据根的 `logs/mobile-tunnel.jsonl`，另保留最近两份轮转。手机的 `mobilePingCount` 与 `lastRenewalAt` 是不同事件，无法据此判断手机端是否超时。
+
+需要从电脑核对公网入口时，执行 `mobile probe --empty`。它会发起一次外网请求并验证当前网关，不跟随跳转。普通网络不可达不会主动重启，挑战内容不符会立即撤下信任。请勿分享完整 status 输出，其中包含入口地址及设备信息。
+
 使用带 `mobile` 子命令的 CLI 连接已运行的本机核心。CLI 校验核心身份，并通过同一环回端口使用桌面移动访问面板的控制入口。`status` 输出启用状态、入口地址、设置及设备名单。`enable` 和 `apply` 接收完整的设置对象，`{}` 使用动态地址和默认客户端。使用预留地址时同时给出预留名称和对应的 `region`，指定客户端时传本机 `executable` 路径。
 
 ```powershell

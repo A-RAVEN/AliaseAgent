@@ -1,0 +1,66 @@
+{
+  "build": {
+    "time": "2026-12-17T02:19:14.8311706+08:00",
+    "shell": 25908,
+    "hostPid": 42428,
+    "worker": 49132,
+    "port": 18946,
+    "root": "C:\\Users\\76956\\AppData\\Local\\Temp\\aa-recovery-1217\\.aliasagent-dev",
+    "hwnd": "6427346",
+    "shellDll": "73F0E6F63E33BA78E82121934923D7CACAAC6A1DC33511103D210D88050E56F6",
+    "shellSha": "65CC89BE2C21AD6EDFC5D60FC219E8CBF2DEBE514A18BAB2F70EBED9C9C07931",
+    "hostSha": "20A6C9DA63375A50AB14634574F601A466986DE75F53F0E54AD371A96B77CC97",
+    "webSha": "55C5122A5A88E12ED4E5BDE027AFBDFB90E04571C325B072ADA385072B437FBF",
+    "cliSha": "72E343414C5E7A57FDEC1811331342A6749243B54EEE356AC23DC2ABE3F4205E"
+  },
+  "launchId": "C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155",
+  "group": "E",
+  "elapsedMs": 206211,
+  "checkCount": 1,
+  "restarts": 0,
+  "lastRead": {
+    "time": "2026-12-17T02:22:43.9310546+08:00",
+    "op": "status",
+    "phase": "ready",
+    "state": "公网入口已就绪",
+    "diag": {
+      "clientTimeoutAt": null,
+      "epoch": 1,
+      "lastCheck": {
+        "at": 1797445359358,
+        "result": "verified",
+        "source": "manual"
+      },
+      "lastFault": {
+        "at": 1797445202805,
+        "epoch": 1,
+        "kind": "timeoutWarning",
+        "pid": 17360
+      },
+      "lastMobilePingAt": null,
+      "lastReadyAt": 1797445202971,
+      "lastRenewalAt": null,
+      "launchId": "C49C139D392F8A08BAE4EC2BA82DC08E231B2EAB950B5155",
+      "mobilePingCount": 0,
+      "pid": 17360,
+      "recoveryMs": 166,
+      "restartCount": 0,
+      "warningCount": 1,
+      "writeError": false
+    },
+    "verified": null
+  },
+  "cleanup": {
+    "alert": null,
+    "alive": 0,
+    "listeners": 0,
+    "time": "2026-12-17T02:22:44.7221973+08:00",
+    "exit": 0
+  },
+  "network": {
+    "pids": [],
+    "privateConfig": 0,
+    "listeners": 0,
+    "linkRemoved": true
+  }
+}

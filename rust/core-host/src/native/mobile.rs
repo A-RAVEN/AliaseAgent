@@ -12,6 +12,7 @@ use auth::{Credentials, digest, save, secret};
 pub(super) struct State {
     inner: Mutex<Gateway>,
     changes: tokio::sync::Mutex<()>,
+    probing: tokio::sync::Mutex<()>,
     stopping: AtomicBool,
 }
 #[derive(Default)]
@@ -26,6 +27,8 @@ struct Gateway {
     listener: Option<oneshot::Sender<Option<u16>>>,
     supervisor: Option<tokio::task::JoinHandle<()>>,
     lost: Arc<Notify>,
+    cancel: Arc<Notify>,
+    release_ack: Option<oneshot::Sender<()>>,
 }
 impl Gateway {
     fn status(&self) -> Value {
@@ -69,6 +72,11 @@ pub(super) fn incoming(core: &Core, frame: Value) {
         Some("mobile.listenerResult") if frame["opId"] == g.epoch * 2 => {
             if let Some(tx) = g.listener.take() {
                 let _ = tx.send(frame["port"].as_u64().and_then(|p| u16::try_from(p).ok()));
+            }
+        }
+        Some("mobile.listenerResult") if frame["opId"] == g.epoch * 2 + 1 => {
+            if let Some(tx) = g.release_ack.take() {
+                let _ = tx.send(());
             }
         }
         Some("mobile.listenerLost") => {
@@ -179,22 +187,23 @@ pub(super) fn restore(core: &Core) {
     });
 }
 async fn release(core: &Core) {
-    let (task, epoch) = {
+    let task = {
         let mut g = core.mobile.inner.lock().unwrap();
         if g.enabled {
-            g.emit_event(core, "stopRequested", json!({"by":"localControl"}));
+            g.emit_event(core,"stopRequested",json!({"by":if core.mobile.stopping.load(Ordering::Acquire){"shutdown"}else{"control"}}));
         }
-        g.auth.bind(None);
         g.enabled = false;
+        g.auth.bind(None);
         g.listener.take();
-        (g.supervisor.take(), g.epoch)
+        g.lost.notify_one();
+        g.cancel.notify_one();
+        if core.mobile.stopping.load(Ordering::Acquire) {
+            g.release_ack.take();
+        }
+        g.supervisor.take()
     };
     if let Some(task) = task {
-        task.abort();
         let _ = task.await;
-    }
-    if epoch > 0 {
-        let _ = core.emit(json!({"kind":"mobile.unlisten","opId":2*epoch+1,"epoch":epoch}));
     }
     expire(core, 4001, "renew");
 }
@@ -270,7 +279,13 @@ async fn control(
             v
         }
         "/mobile-control/probe" if auth.is_none() => tunnel::probe(core).await?,
-        "/mobile-control/pair" => core.mobile.inner.lock().unwrap().auth.open()?,
+        "/mobile-control/pair" => {
+            let mut g = core.mobile.inner.lock().unwrap();
+            if g.trace.phase != "ready" {
+                return Err(RpcError::invalid("入口正在恢复，请等待验证成功"));
+            }
+            g.auth.open()?
+        }
         "/mobile-control/revoke" => {
             let id = p["id"]
                 .as_str()
@@ -413,6 +428,9 @@ async fn handle_inner(
             }
             if path == "/pair/renew" && valid {
                 return Ok(Response::text(204, ""));
+            }
+            if path == "/pair/exchange" && g.trace.phase != "ready" {
+                return Ok(Response::text(503, ""));
             }
             let file = folder(core).join("devices.json");
             let grant = if path == "/pair/exchange" {

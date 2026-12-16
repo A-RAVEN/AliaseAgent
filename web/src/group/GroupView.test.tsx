@@ -967,6 +967,8 @@ describe('群信息和编辑窗口', () => {
 
   it('加人未发出时保留原群与改名，恢复连接后等用户确认', async () => {
     const request = vi.fn().mockRejectedValueOnce(new RpcNotSentError('WebSocket 未连接'))
+      .mockResolvedValueOnce({groups:[{id:'g-1',members:[]}]})
+      .mockResolvedValueOnce({templates:[{name:'general'}],tools:[]})
       .mockResolvedValueOnce({});
     const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
     fireEvent.click(screen.getByTestId('empty-group-add-member'));
@@ -977,14 +979,15 @@ describe('群信息和编辑窗口', () => {
     update({ sendBlocked: true });
     expect(add.disabled).toBe(true);
     update({ sendBlocked: false });
+    await screen.findByText(/已恢复连接，请确认后加入/);
     expect(screen.queryByText('核对名单')).toBeNull();
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.map(c=>c[0])).toEqual(['group.member.add','group.list','template.list']);
     expect(add.disabled).toBe(false);
     fireEvent.click(add);
     await waitFor(() => expect(screen.queryByTestId('member-add-dialog')).toBeNull());
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(request.mock.calls[1]).toEqual(request.mock.calls[0]);
-    expect(request.mock.calls[1][1]).toMatchObject({ groupId: 'g-1', name: '编辑' });
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(request.mock.calls[3]).toEqual(request.mock.calls[0]);
+    expect(request.mock.calls[3][1]).toMatchObject({ groupId: 'g-1', name: '编辑' });
   });
 
   it('断线前的迟到名单不能解锁重发，同名不同模板必须核对', async () => {
@@ -1002,7 +1005,6 @@ describe('群信息和编辑窗口', () => {
     update({ sendBlocked: false });
     await act(async () => finish({ groups: [{ id: 'g-1', members: [] }] }));
     expect(add.disabled).toBe(true);
-    fireEvent.click(screen.getByText('核对名单'));
     await screen.findByText(/核对失败/);
     expect(add.disabled).toBe(true);
     fireEvent.click(screen.getByText('核对名单'));
@@ -1013,7 +1015,8 @@ describe('群信息和编辑窗口', () => {
 
   it('查无同名仅允许手动再提交，切到另一群不带走原群邀请草稿', async () => {
     const request = vi.fn().mockRejectedValueOnce(new Error('丢失回执'))
-      .mockResolvedValueOnce({ groups: [{ id: 'g-1', members: [] }] });
+      .mockResolvedValueOnce({ groups: [{ id: 'g-1', members: [] }] })
+      .mockResolvedValueOnce({templates:[{name:'general'}],tools:[]});
     const { update } = renderGroup({ members: [], client: { request } as unknown as CoreClient });
     fireEvent.click(screen.getByTestId('empty-group-add-member'));
     fireEvent.change(screen.getByLabelText('显示名'), { target: { value: '原群成员' } });
@@ -1025,7 +1028,25 @@ describe('群信息和编辑窗口', () => {
     expect(screen.queryByText(/加入结果未确认/)).toBeNull();
     update({ group: { ...groupOf([]), id: 'g-2' } });
     expect(screen.queryByDisplayValue('原群成员')).toBeNull();
-    expect(request.mock.calls.map(c => c[0])).toEqual(['group.member.add', 'group.list']);
+    expect(request.mock.calls.map(c => c[0])).toEqual(['group.member.add', 'group.list', 'template.list']);
+  });
+
+  it('断线期间保留可编辑的草稿，重连后原模板已删除时禁止提交', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce({groups:[{id:'g-1',members:[]}]})
+      .mockResolvedValueOnce({templates:[{name:'新版',tools:[]}],tools:[]});
+    const {update}=renderGroup({members:[],client:{request} as unknown as CoreClient});
+    fireEvent.click(screen.getByTestId('empty-group-add-member'));
+    update({sendBlocked:true});
+    fireEvent.change(screen.getByLabelText('显示名'),{target:{value:'暂存'}});
+    expect(request).not.toHaveBeenCalled();
+    update({sendBlocked:false});
+    await screen.findByText(/原模板已不可用/);
+    expect(screen.getByDisplayValue('暂存')).toBeTruthy();
+    expect((screen.getByTestId('member-add') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('member-template-select'),{target:{value:'新版'}});
+    expect((screen.getByTestId('member-add') as HTMLButtonElement).disabled).toBe(false);
+    expect(request.mock.calls.map(c=>c[0])).toEqual(['group.list','template.list']);
   });
 
   it('加人回执丢失只按原群核对，不能自动重发', async () => {
