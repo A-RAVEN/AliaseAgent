@@ -17,6 +17,7 @@ import { ReferencePreview } from '../components/ReferencePreview';
 import { usePhonePages, useReadingState } from '../layout/phoneNavigation';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 import { AddMemberDialog, AnnouncementEditor, GroupSettingsDialog, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
+import { ContextSources, KeepMessage, gatewayMember } from './ContextSources';
 import { SavedPrompt } from '../components/PromptLibrary';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Settings } from 'lucide-react';
@@ -224,9 +225,10 @@ export function GroupView({
   const [composerExpanded, setComposerExpanded] = useState(reading.composerExpanded);
   const draftInput = useRef<HTMLTextAreaElement>(null);
   const [speakerError, setSpeakerError] = useState<string | null>(null);
-  const [editor, setEditor] = useState<'member' | 'announcement' | 'settings' | null>(null);
+  const [editor, setEditor] = useState<'member' | 'announcement' | 'settings' | 'retention' | null>(null);
+  const [keepId,setKeepId] = useState('');
   const editorTrigger = useRef<HTMLElement | null>(null);
-  function openEditor(kind: 'member' | 'announcement' | 'settings', trigger: HTMLElement) {
+  function openEditor(kind: 'member' | 'announcement' | 'settings' | 'retention', trigger: HTMLElement) {
     editorTrigger.current = trigger;
     if (phone) navigation.open({ name: 'group-editor', enter: () => setEditor(kind), leave: dismissEditor });
     else setEditor(kind);
@@ -354,6 +356,7 @@ export function GroupView({
   }, [phone, timelineTail]);
 
   const activeMembers = members.filter((member) => member.removedAt === null);
+  const keepMembers = activeMembers.filter(gatewayMember);
   const activeSpeaker = activeMembers.some(member => member.id === speaker) ? speaker : '';
   const externalOwner = group.externalParticipants?.find(p => p.id === group.ownerMemberId && p.revokedAt === null);
   const owner = externalOwner ?? activeMembers.find(member => member.id === group.ownerMemberId);
@@ -1315,6 +1318,7 @@ export function GroupView({
                     data-timeline-key={row.key}
                     data-testid="timeline-item"
                     data-seq={item.seq ?? ''}
+                    className="group/retain"
                     data-bubble-side={isUser ? 'user' : 'member'}
                   >
                     <MessageBubble
@@ -1322,6 +1326,14 @@ export function GroupView({
                       avatar={avatar}
                       avatarSize={avatarSizes.bubble}
                       testId={isUser ? 'timeline-user-message' : 'timeline-member-message'}
+                      action={item.seq !== null && item.messageId && item.content.trim() && keepMembers.length > 0 &&
+                        <button type="button" title="保留原文" aria-label={`保留第 ${item.seq} 条原文`}
+                          className="shrink-0 rounded-card p-2 text-muted hover:text-accent focus-visible:opacity-100 group-hover/retain:opacity-100 [@media(hover:hover)]:opacity-0"
+                          onClick={e=>{setKeepId(item.messageId!);openEditor('retention',e.currentTarget);}}>
+                          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+                            <path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/>
+                          </svg>
+                        </button>}
                       name={isUser ? null : group.externalParticipants?.find(p => p.id === author)
                         ? '外部 · ' + group.externalParticipants.find(p => p.id === author)?.name : item.authorName}
                       onAvatarClick={phone && author && memberIds.has(author)
@@ -1888,6 +1900,17 @@ export function GroupView({
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
                 真实上下文与占用
               </h2>
+              {gatewayMember(selectedMember) && <ContextSources key={group.id+':'+selectedMember.id}
+                sessionId={group.id} memberId={selectedMember.id} client={client}
+                revision={snapshotState?.snapshot?.capturedAt}
+                loaded={new Set(timeline.flatMap(t=>t.seq === null ? [] : [t.seq]))}
+                jump={seq=>{
+                  if(phone && navigation?.top==='group-member') navigation.back('group-member');
+                  else switchTab('chat');
+                  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+                    timelineRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)?.scrollIntoView({block:'center'});
+                  }));
+                }} />}
               {snapshotState?.compactionWarning && <p role="alert">{snapshotState.compactionWarning}</p>}
               {!!snapshotState?.recentCompactions?.length && <details><summary>压缩记录</summary>
               {snapshotState?.recentCompactions?.map(item => (
@@ -2089,6 +2112,10 @@ export function GroupView({
             </details>
         </div>}
       </GroupSettingsDialog>}
+      {editor==='retention' && keepMembers.length>0 && <KeepMessage key={group.id+':'+keepId}
+        client={client} sessionId={group.id} members={keepMembers} messageId={keepId}
+        memberId={keepMembers.find(m=>m.id===selectedMemberId)?.id ?? keepMembers[0].id}
+        onClose={closeEditor} />}
       {editor === 'member' && <AddMemberDialog key={group.id} client={client} groupId={group.id} commonNotes={group.commonNotes}
         templates={templates} summaries={templateSummaries} toolNames={toolNames}
         memberIds={activeMembers.map(m => m.id)} existingNames={[...activeMembers.map(m => m.name), ...(group.externalParticipants ?? []).filter(m => !m.revokedAt).map(m => m.name)]}

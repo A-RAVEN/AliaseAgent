@@ -23,6 +23,7 @@ export interface MessageBubbleProps {
   name?: string | null;
   onAvatarClick?: MouseEventHandler<HTMLButtonElement>;
   children: ReactNode;
+  action?: ReactNode;
 }
 
 export function MessageBubble({
@@ -33,6 +34,7 @@ export function MessageBubble({
   name = null,
   onAvatarClick,
   children,
+  action,
 }: MessageBubbleProps) {
   const user = side === 'user';
   const avatarNode = <Avatar
@@ -71,6 +73,7 @@ export function MessageBubble({
           {children}
         </div>
       </div>
+      {action}
     </div>
   );
 }

@@ -127,6 +127,10 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
             | "config.get"
             | "config.save"
             | "context.detail"
+            | "context.retention.get"
+            | "context.retention.set"
+            | "context.retention.list"
+            | "context.source.read"
             | "core.ping"
             | "generatedImage.read"
             | "group.chain"
@@ -246,6 +250,10 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
         check_mobile(core, device, method, p)?;
     }
     match method {
+        "context.retention.get"
+        | "context.retention.set"
+        | "context.retention.list"
+        | "context.source.read" => chat::recall::rpc(core, method, p, device),
         "group.create" => {
             let mut params = p.clone();
             if !params.is_object() {
@@ -326,8 +334,10 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             match p["target"].as_str() {
                 Some("mobileAccess") if fields == 1 => {}
                 Some("compactionTemplate") if fields == 2 => {
-                    let name=p["id"].as_str().ok_or_else(|| RpcError::invalid("缺少模板名"))?;
-                    super::store::load_template(core,name)?;
+                    let name = p["id"]
+                        .as_str()
+                        .ok_or_else(|| RpcError::invalid("缺少模板名"))?;
+                    super::store::load_template(core, name)?;
                 }
                 Some(target @ ("group" | "session"))
                     if fields == 2

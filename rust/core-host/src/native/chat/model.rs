@@ -156,6 +156,7 @@ impl Config {
             .filter(|n| {
                 subset.is_none_or(|s| s.iter().any(|v| v == *n))
                     && (!child || *n != "spawn_subagent")
+                    && (*n != "read_context_source" || (!external && member.is_some()))
                     && !matches!(*n, "group_react" | "group_route")
             })
             .map(str::to_owned)
@@ -261,6 +262,8 @@ impl Config {
 
 #[derive(Default)]
 pub(super) struct Attempt {
+    // Retries reuse the markers and retention revision of the same messages.
+    projection: fold::Projection,
     pub messages: Vec<Value>,
     pub exhausted: bool,
     pub experiment: String,
@@ -752,6 +755,13 @@ pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
 
 async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let name = required(call, "name")?;
+    if name == "read_context_source" {
+        return recall::tool(
+            turn,
+            &call["input"],
+            call["sourceBudgetBytes"].as_u64().unwrap_or(0) as usize,
+        );
+    }
     if matches!(
         name,
         "group_create_child"
@@ -1007,10 +1017,9 @@ pub(super) async fn execute(
         projection::link_images(turn, cfg, &mut reply);
         return Ok(reply);
     }
-    let mut projection = fold::Projection::default();
     if attempt.messages.is_empty() {
-        projection = fold::project(turn, cfg, &system, &defs, false).await?;
-        attempt.messages = projection.messages.clone();
+        attempt.projection = fold::project(turn, cfg, &system, &defs, false).await?;
+        attempt.messages = std::mem::take(&mut attempt.projection.messages);
     }
     let mut corrections = 0;
     let mut rejected = None;
@@ -1043,7 +1052,7 @@ pub(super) async fn execute(
         let mut scoped = turn.clone();
         scoped.work_execution = work::snapshot(turn)?;
         let turn = &scoped;
-        let budget = projection.fit(
+        let budget = attempt.projection.fit(
             turn,
             cfg,
             &system,
@@ -1053,7 +1062,8 @@ pub(super) async fn execute(
             purpose,
             retry.as_deref(),
         )?;
-        projection.check(turn)?;
+        attempt.projection.check(turn)?;
+        attempt.projection.activate(turn)?;
         let mut record = usage::Record::begin(turn, cfg, purpose, &budget, retry.as_deref())?;
         let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record).await;
         let Output {
@@ -1065,7 +1075,7 @@ pub(super) async fn execute(
             Err(e) if retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
                 retry = Some(record.id);
                 rejected = budget["inputTokens"].as_i64();
-                if !projection.omit_oldest(&mut attempt.messages) {
+                if !attempt.projection.omit_oldest(&mut attempt.messages) {
                     return Err(e);
                 }
                 continue;
@@ -1133,7 +1143,16 @@ pub(super) async fn execute(
                 }
                 continue;
             }
-            let call = calls[start].take();
+            let mut call = calls[start].take();
+            if call["name"] == "read_context_source" {
+                let left = cfg
+                    .window
+                    .saturating_sub(budget["inputTokens"].as_i64().unwrap_or(cfg.window))
+                    .saturating_sub(budget["reservedOutputTokens"].as_i64().unwrap_or_default())
+                    .saturating_sub(256)
+                    .max(0);
+                call["sourceBudgetBytes"] = json!(left.min(8192));
+            }
             let is_control = structured && call["name"] == ctl;
             let output = if turn.speech.is_some()
                 && matches!(call["name"].as_str(), Some("group_send" | "group_read"))

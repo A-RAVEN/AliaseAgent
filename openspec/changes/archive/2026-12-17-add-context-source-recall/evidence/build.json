@@ -1,0 +1,178 @@
+{
+  "pc-off.png": "ecf7a9c842f73f48667ffcc6a338b42bc72b7779770e62818de93cbb551301aa",
+  "pc-persist.png": "11cb0118d45c5ae3d3180ecc1e8aa3e6eaf3b5b3e019fc96644a9fa391336ac3",
+  "pc-pin.png": "70a48b8f3315cf1f90bc89c01d2838b89b0a2501a234e16b898e7a7f5b74c90a",
+  "desktop": {
+    "time": "2026-12-17T03:28:12.1471128+08:00",
+    "shell": 45872,
+    "hostPid": 40132,
+    "worker": 38040,
+    "port": 49174,
+    "root": "%TEMP%/aliasagent-calibration/aliasagent-test-usage",
+    "hwnd": "6558574",
+    "shellDll": "73F0E6F63E33BA78E82121934923D7CACAAC6A1DC33511103D210D88050E56F6",
+    "shellSha": "65CC89BE2C21AD6EDFC5D60FC219E8CBF2DEBE514A18BAB2F70EBED9C9C07931",
+    "hostSha": "31BDC64CA097255459B32629CA51F58AA09CFFF8F2EB5C57B3DCB11EC058D23E",
+    "webSha": "82CDBA3675598A2B6A8A6811A5FD4E209588752C7F6D6AFC362DDD05C638BC4E",
+    "cliSha": "889344C2B9EEE095194BA965715E12C6911BFF141BF408556B10FAB9B1778EB7",
+    "cleanup": {
+      "time": "2026-12-17T03:32:19.9561609+08:00",
+      "alive": 0,
+      "exit": 0,
+      "alert": null,
+      "listeners": 0
+    }
+  },
+  "restart": {
+    "time": "2026-12-17T03:36:47.9010043+08:00",
+    "shell": 34408,
+    "hostPid": 24584,
+    "worker": 39544,
+    "port": 49174,
+    "root": "%TEMP%/aliasagent-calibration/aliasagent-test-usage",
+    "hwnd": "4198044",
+    "shellDll": "73F0E6F63E33BA78E82121934923D7CACAAC6A1DC33511103D210D88050E56F6",
+    "shellSha": "65CC89BE2C21AD6EDFC5D60FC219E8CBF2DEBE514A18BAB2F70EBED9C9C07931",
+    "hostSha": "31BDC64CA097255459B32629CA51F58AA09CFFF8F2EB5C57B3DCB11EC058D23E",
+    "webSha": "82CDBA3675598A2B6A8A6811A5FD4E209588752C7F6D6AFC362DDD05C638BC4E",
+    "cliSha": "889344C2B9EEE095194BA965715E12C6911BFF141BF408556B10FAB9B1778EB7",
+    "cleanup": {
+      "time": "2026-12-17T03:36:48.7522703+08:00",
+      "alert": null,
+      "exit": 0,
+      "listeners": 0,
+      "alive": 0
+    }
+  },
+  "gateway": {
+    "pid": 34252,
+    "alive": 0,
+    "listeners": 0
+  },
+  "android-production-web.png": "cfe2fd3e3d460e69535225cae43027de1356cb072a7e4dad3a56d42688b1fef1",
+  "production-web": {
+    "hostSha256": "4904d14a4c6eb3a72c0940261c2cf7ddcdb9f4896434e8f7a7efcae16d532e3b",
+    "cliSha256": "ad95783679ba5ef2fb1af6c4c52500f8ce0560311a4e9f94e2c987d601423e21",
+    "fixtureWorkerSha256": "f213bc245b6ac5f903f65354f930aeef1ef8000aadbc67cdb05f8437343a5fb2",
+    "releaseVersion": "1.7.1-rc.1",
+    "existingAuthorizationUpgraded": true,
+    "receipt": {
+      "label": "recall",
+      "root": "%TEMP%/aliasagent-calibration/aliasagent-test-usage",
+      "launchId": "aaabf373-679a-480a-ba95-57173ab7a52c",
+      "port": 55224,
+      "host": 33188,
+      "worker": 48112,
+      "emulator": 47124,
+      "apk": 1836,
+      "webRoot": "build/calibration-paired-program/web/dist",
+      "indexSha256": "82cdba3675598a2b6a8a6811a5fd4e209588752c7f6d6afc362ddd05c638bc4e",
+      "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+      "clientSendId": "recall-1217-persist",
+      "userSeq": 144,
+      "status": "completed",
+      "stopReason": "no_members",
+      "show": {
+        "target": "group",
+        "id": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "result": {
+        "requested": true
+      },
+      "usage": {
+        "actualInputTokens": 12210,
+        "calibrationSource": "scope_changed",
+        "calibrationTokens": 0,
+        "conversationTokens": 3607,
+        "estimatedInputTokens": 4930,
+        "fixedOverheadTokens": 1323,
+        "level1Tokens": 206,
+        "level2Tokens": 457,
+        "rawTokens": 2944,
+        "reason": "confirmed",
+        "reservedOutputTokens": 4096,
+        "source": "messages.split.v1",
+        "usedTokens": 4930,
+        "windowTokens": 51200,
+        "attemptId": "a510cf03-51ab-44f1-a071-e4cc41aed828"
+      },
+      "versions": [
+        "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca",
+        "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      ],
+      "imageSha256": "cfe2fd3e3d460e69535225cae43027de1356cb072a7e4dad3a56d42688b1fef1"
+    },
+    "cleanup": true,
+    "ports": {
+      "ports": [],
+      "time": "2026-12-17T03:34:22.1898696+08:00",
+      "code": 0,
+      "alive": [],
+      "adb": 40068
+    }
+  },
+  "android-paired.png": "74aba30d38c977f12e9359db7c8ba33321f41b49ac8d1f19abd4800fbcf14a63",
+  "paired": {
+    "hostSha256": "4904d14a4c6eb3a72c0940261c2cf7ddcdb9f4896434e8f7a7efcae16d532e3b",
+    "cliSha256": "ad95783679ba5ef2fb1af6c4c52500f8ce0560311a4e9f94e2c987d601423e21",
+    "fixtureWorkerSha256": "f213bc245b6ac5f903f65354f930aeef1ef8000aadbc67cdb05f8437343a5fb2",
+    "releaseVersion": "1.7.1-rc.1",
+    "existingAuthorizationUpgraded": true,
+    "receipt": {
+      "label": "recall",
+      "root": "%TEMP%/aliasagent-calibration/aliasagent-test-usage",
+      "launchId": "fe933411-697c-417d-b411-8b137f1a1932",
+      "port": 55224,
+      "host": 45532,
+      "worker": 16204,
+      "emulator": 35404,
+      "apk": 1827,
+      "webRoot": "build/calibration-paired-program/web/dist",
+      "indexSha256": "debbc59f96cb765f82c2c3ff8b4ecb5c9dafee571ce385ff47721f1b33ed45cc",
+      "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+      "clientSendId": "recall-1217-persist",
+      "userSeq": 144,
+      "status": "completed",
+      "stopReason": "no_members",
+      "show": {
+        "target": "group",
+        "id": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "result": {
+        "requested": true
+      },
+      "usage": {
+        "actualInputTokens": 12210,
+        "calibrationSource": "scope_changed",
+        "calibrationTokens": 0,
+        "conversationTokens": 3607,
+        "estimatedInputTokens": 4930,
+        "fixedOverheadTokens": 1323,
+        "level1Tokens": 206,
+        "level2Tokens": 457,
+        "rawTokens": 2944,
+        "reason": "confirmed",
+        "reservedOutputTokens": 4096,
+        "source": "messages.split.v1",
+        "usedTokens": 4930,
+        "windowTokens": 51200,
+        "attemptId": "a510cf03-51ab-44f1-a071-e4cc41aed828"
+      },
+      "versions": [
+        "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca",
+        "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      ],
+      "imageSha256": "74aba30d38c977f12e9359db7c8ba33321f41b49ac8d1f19abd4800fbcf14a63"
+    },
+    "cleanup": true,
+    "ports": {
+      "time": "2026-12-17T03:36:16.3098326+08:00",
+      "ports": [],
+      "alive": [],
+      "code": 0,
+      "adb": 40248
+    }
+  }
+}

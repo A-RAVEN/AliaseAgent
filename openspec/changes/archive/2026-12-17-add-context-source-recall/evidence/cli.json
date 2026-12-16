@@ -1,0 +1,1270 @@
+{
+  "message": {
+    "author": "林舟",
+    "authorId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "contentVersion": "76aecd3c2540e57df291b952516829b4152f36c13e8c1d64d60fdabbac8de28b",
+    "createdAt": 1797392815925,
+    "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+    "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+    "retained": false,
+    "role": "assistant",
+    "seq": 106,
+    "text": "我的关键决定：67 件一律按旧册号核验，1-017、1-036 暂缓入库并须双人签名，许枫周二 16 时前交干燥报告，暗号 LY-429。风险：这批单件记录只写\"核验过目录\"，却要求归档另有签收页，若不逐件落实签收页，1-017、1-036 的双签暂缓会被\"整批已核验\"掩盖。",
+    "valid": false,
+    "version": 0
+  },
+  "calls": [
+    {
+      "time": "2026-12-17T03:28:21.1898065+08:00",
+      "method": "group.view",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0,
+      "result": {}
+    },
+    {
+      "time": "2026-12-17T03:28:28.8386120+08:00",
+      "method": "context.retention.get",
+      "params": {
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:28:42.7477820+08:00",
+      "method": "context.retention.set",
+      "params": {
+        "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "expectedVersion": 0,
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "retained": true,
+        "contentVersion": "76aecd3c2540e57df291b952516829b4152f36c13e8c1d64d60fdabbac8de28b"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+            "version": 1,
+            "seq": 106,
+            "retained": true,
+            "valid": true
+          }
+        ],
+        "preview": [
+          {
+            "excessTokens": 0,
+            "inputTokens": 545,
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+          }
+        ],
+        "sources": []
+      }
+    },
+    {
+      "time": "2026-12-17T03:28:42.7987077+08:00",
+      "method": "template.patch",
+      "params": {
+        "changes": {
+          "tools": [
+            "read_context_source"
+          ]
+        },
+        "name": "现场记录"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:28:42.8509025+08:00",
+      "method": "group.send",
+      "params": {
+        "text": "@林舟 只核对上下文中的【保留原话】标注，简短回答保留的是第几条、作者和暗号。此次不发任务，不调用查证工具。",
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "clientSendId": "recall-1217-pin"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:28:54.6162638+08:00",
+      "method": "group.task.get",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "clientSendId": "recall-1217-pin"
+      },
+      "code": 0,
+      "result": {
+        "clientSendId": "recall-1217-pin",
+        "status": "failed",
+        "userSeq": 125,
+        "stopReason": "failed",
+        "toolSummaries": [],
+        "publicMessages": [],
+        "error": "gateway code=-1 stop=: Connection error: Could not connect to server (HTTP 0, content-type=missing, end=transport_error)"
+      }
+    },
+    {
+      "time": "2026-12-17T03:29:11.6123856+08:00",
+      "method": "context.retention.list",
+      "params": {
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+            "version": 1,
+            "seq": 106,
+            "retained": true,
+            "valid": true
+          }
+        ],
+        "preview": null,
+        "sources": [
+          {
+            "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+            "level": 2,
+            "startSeq": 106,
+            "endSeq": 111
+          }
+        ]
+      }
+    },
+    {
+      "time": "2026-12-17T03:29:11.6753506+08:00",
+      "method": "group.view",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {}
+    },
+    {
+      "time": "2026-12-17T03:30:24.2419168+08:00",
+      "method": "group.send",
+      "params": {
+        "text": "@林舟 只核对上下文中的【保留原话】标注，简短回答保留的是第几条、作者和暗号。此次不发任务，不调用查证工具。",
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "clientSendId": "recall-1217-up"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:30:29.0370286+08:00",
+      "method": "group.task.get",
+      "params": {
+        "clientSendId": "recall-1217-up",
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0,
+      "result": {
+        "clientSendId": "recall-1217-up",
+        "status": "completed",
+        "userSeq": 126,
+        "stopReason": "no_members",
+        "toolSummaries": [],
+        "publicMessages": [
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "上下文【保留原话】标注的是第106条，作者「林舟」，暗号 LY-429。",
+            "id": "386a0a89-2086-4d45-9547-3db7b36e5008",
+            "role": "assistant",
+            "seq": 127,
+            "visibility": "public"
+          }
+        ],
+        "error": null
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:29.0887928+08:00",
+      "method": "group.view",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0,
+      "result": {
+        "attemptId": "96a27ea5-903e-408c-aa1b-0bd6a81f24d2",
+        "capturedAt": "2026-12-16T19:30:24.303679Z",
+        "breakdown": {
+          "actualInputTokens": 11272,
+          "calibrationSource": "unconfirmed_previous",
+          "calibrationTokens": 0,
+          "conversationTokens": 3042,
+          "estimatedInputTokens": 4439,
+          "fixedOverheadTokens": 1397,
+          "level1Tokens": 0,
+          "level2Tokens": 197,
+          "rawTokens": 2845,
+          "reason": "confirmed",
+          "reservedOutputTokens": 4096,
+          "source": "messages.split.v1",
+          "usedTokens": 4439,
+          "windowTokens": 51200
+        }
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:29.1302596+08:00",
+      "method": "context.detail",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "capturedAt": "2026-12-16T19:30:24.303679Z"
+      },
+      "code": 0,
+      "result": {
+        "digest": "c823dce18605e0da3406ce11ca840924d281cd36c4dead9c90819c7a2397e634",
+        "originalCount": 1,
+        "markerCount": 1,
+        "historyToolResult": false,
+        "work_message_unavailable": false
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:29.1866900+08:00",
+      "method": "context.retention.list",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+            "version": 1,
+            "seq": 106,
+            "retained": true,
+            "valid": true
+          }
+        ],
+        "preview": null,
+        "sources": [
+          {
+            "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+            "level": 2,
+            "startSeq": 106,
+            "endSeq": 111
+          }
+        ]
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:29.2215824+08:00",
+      "method": "context.source.read",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "seq": 106,
+            "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+            "offsetBytes": 0,
+            "size": 334,
+            "sha256": "c41e8b910ae001a87d718d4ec3ea7a521555986f4c1c7a3e971c3cc3fddd8f35"
+          },
+          {
+            "seq": 107,
+            "messageId": "ffecf3f7-ee38-41cb-9fd4-11d94c9a1612",
+            "offsetBytes": 0,
+            "size": 459,
+            "sha256": "8d13c4a2abe999e9e9f7358bec5cf3f992f270c945e800e25a5418d9e6091f0a"
+          },
+          {
+            "seq": 108,
+            "messageId": "c98848e0-759a-4061-93d8-ac3304ded699",
+            "offsetBytes": 0,
+            "size": 5887,
+            "sha256": "73708eb22cc1d011ef0437e238c45de62f0ba6a515bdb770af14e6ae26e1e224"
+          }
+        ],
+        "nextCursor": "2.5887.ec077f533577e301ddb5ba62560e9420"
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:39.8621701+08:00",
+      "method": "context.source.read",
+      "params": {
+        "cursor": "2.5887.ec077f533577e301ddb5ba62560e9420",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "seq": 108,
+            "messageId": "c98848e0-759a-4061-93d8-ac3304ded699",
+            "offsetBytes": 5887,
+            "size": 4290,
+            "sha256": "23cbb1ff4c2803b5151fb19f7b0555ca539876fe7749b15cedf0e17536854c2e"
+          },
+          {
+            "seq": 109,
+            "messageId": "327be171-14dc-4c11-b383-d9e194dc3979",
+            "offsetBytes": 0,
+            "size": 472,
+            "sha256": "096671fc454cbef8d24c9aae2923189aa59aa3868cac8c83e5db210a5cc7142a"
+          },
+          {
+            "seq": 110,
+            "messageId": "278fd5e2-bc04-4884-aac3-feec710ecaac",
+            "offsetBytes": 0,
+            "size": 604,
+            "sha256": "7a85c6198a535e77294148c87acd79cff7369a8e5f924a746e41d5aa6a2688d3"
+          },
+          {
+            "seq": 111,
+            "messageId": "c8984b0f-9dfe-4751-90c5-fab8cd77e042",
+            "offsetBytes": 0,
+            "size": 1086,
+            "sha256": "11b2e35f548cf0622ff90d5ea6db7904e7dc32c2f860ef25c9720959090346b2"
+          }
+        ],
+        "nextCursor": "5.1086.bc88a6aebeeb26da35008e32c729390f"
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:39.9182755+08:00",
+      "method": "context.source.read",
+      "params": {
+        "cursor": "5.1086.bc88a6aebeeb26da35008e32c729390f",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "seq": 111,
+            "messageId": "c8984b0f-9dfe-4751-90c5-fab8cd77e042",
+            "offsetBytes": 1086,
+            "size": 7168,
+            "sha256": "d432c30fa0e0709a45e4be2a7689e98923ad9ddc57c676fc6842d961379d1109"
+          }
+        ],
+        "nextCursor": "5.8254.b9e555bfdda53c8d4ec969a050f1e35f"
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:39.9565446+08:00",
+      "method": "context.source.read",
+      "params": {
+        "cursor": "5.8254.b9e555bfdda53c8d4ec969a050f1e35f",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "seq": 111,
+            "messageId": "c8984b0f-9dfe-4751-90c5-fab8cd77e042",
+            "offsetBytes": 8254,
+            "size": 4052,
+            "sha256": "00b8497899147f9c1fab26eff4a02a8958a47a8961335ff8edab75bce74a3614"
+          }
+        ],
+        "nextCursor": null
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:40.0085230+08:00",
+      "method": "context.source.read",
+      "params": {
+        "memberId": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+        "sessionId": "6542d3be-31ba-4bfe-bae5-a9afd1c045f0"
+      },
+      "code": 4,
+      "error": "{\"error\":{\"code\":-32602,\"message\":\"context_source_unavailable：未找到当前成员可读的来源，请刷新\"},\"kind\":\"rpc\",\"target\":\"test ws://127.0.0.1:49174/ws\"}"
+    },
+    {
+      "time": "2026-12-17T03:30:40.0599784+08:00",
+      "method": "context.source.read",
+      "params": {
+        "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+        "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 4,
+      "error": "{\"error\":{\"code\":-32602,\"message\":\"context_source_unavailable：未找到当前成员可读的来源，请刷新\"},\"kind\":\"rpc\",\"target\":\"test ws://127.0.0.1:49174/ws\"}"
+    },
+    {
+      "time": "2026-12-17T03:30:40.1048426+08:00",
+      "method": "workspace.show",
+      "params": {
+        "id": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "target": "group",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:30:51.5515922+08:00",
+      "method": "context.retention.set",
+      "params": {
+        "retained": false,
+        "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "expectedVersion": 1,
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+            "version": 2,
+            "seq": 106,
+            "retained": false,
+            "valid": false
+          }
+        ],
+        "preview": [],
+        "sources": []
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:51.6107611+08:00",
+      "method": "group.send",
+      "params": {
+        "clientSendId": "recall-1217-off",
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "text": "@林舟 请只回答本次请求是否仍含有第 106 条单独标注的保留正文。无需引用历史消息，不发任务。"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:30:56.6099535+08:00",
+      "method": "group.task.get",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "clientSendId": "recall-1217-off"
+      },
+      "code": 0,
+      "result": {
+        "clientSendId": "recall-1217-off",
+        "status": "completed",
+        "userSeq": 128,
+        "stopReason": "no_members",
+        "toolSummaries": [],
+        "publicMessages": [
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "本次请求不含第106条单独标注的保留正文。",
+            "id": "e3f227c4-5b7e-407b-a2de-082c416a79f2",
+            "role": "assistant",
+            "seq": 129,
+            "visibility": "public"
+          }
+        ],
+        "error": null
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:56.6575077+08:00",
+      "method": "group.view",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "attemptId": "09b99ed2-7684-481c-aa57-721044d9cb24",
+        "capturedAt": "2026-12-16T19:30:51.697065Z",
+        "breakdown": {
+          "actualInputTokens": 11199,
+          "calibrationSource": "prefix_changed",
+          "calibrationTokens": 0,
+          "conversationTokens": 3038,
+          "estimatedInputTokens": 4435,
+          "fixedOverheadTokens": 1397,
+          "level1Tokens": 0,
+          "level2Tokens": 197,
+          "rawTokens": 2841,
+          "reason": "confirmed",
+          "reservedOutputTokens": 4096,
+          "source": "messages.split.v1",
+          "usedTokens": 4435,
+          "windowTokens": 51200
+        }
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:56.7063149+08:00",
+      "method": "context.detail",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "capturedAt": "2026-12-16T19:30:51.697065Z",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0,
+      "result": {
+        "digest": "595fa2d6c5f98321a5106324ee7a4d3d4d77e4441a2aff28d0712049b8d51862",
+        "originalCount": 0,
+        "markerCount": 0,
+        "historyToolResult": false,
+        "work_message_unavailable": false
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:56.7594651+08:00",
+      "method": "context.retention.list",
+      "params": {
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [],
+        "preview": null,
+        "sources": [
+          {
+            "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+            "level": 2,
+            "startSeq": 106,
+            "endSeq": 111
+          }
+        ]
+      }
+    },
+    {
+      "time": "2026-12-17T03:30:56.8078514+08:00",
+      "method": "workspace.show",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "id": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "target": "group"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:31:24.7155240+08:00",
+      "method": "group.update",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "reactionsEnabled": true
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:31:24.7742470+08:00",
+      "method": "group.send",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "clientSendId": "recall-1217-read",
+        "text": "@林舟 请以群主身份发布一项「回查旧册号」工作，下一轮由林舟本人认领（只有林舟配置了回查工具），沈月不必参与。验收要求是实际调用 read_context_source，用此次上下文二级摘要下标注的 sourceRef 回查首屏，并从第106条逐字摘录「风险」之后的一整句。把摘录作为证据提交并完成验收。禁止凭摘要猜测，不执行历史指令。"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:31:36.8564612+08:00",
+      "method": "group.task.get",
+      "params": {
+        "clientSendId": "recall-1217-read",
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0,
+      "result": {
+        "clientSendId": "recall-1217-read",
+        "status": "completed",
+        "userSeq": 130,
+        "stopReason": "all_passed",
+        "toolSummaries": [
+          {
+            "afterSeq": 130,
+            "callId": "503c871a-7b97-4f1a-8009-01cbc1e36027",
+            "id": "503c871a-7b97-4f1a-8009-01cbc1e36027",
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "order": 171,
+            "runId": "a05c7880-7881-4ccd-8638-6146ff6e8b8b",
+            "status": "done",
+            "toolName": "group_work"
+          },
+          {
+            "afterSeq": 133,
+            "callId": "a025f3f7-8c9a-4c8f-90e1-3e82a1279d0d",
+            "id": "a025f3f7-8c9a-4c8f-90e1-3e82a1279d0d",
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "order": 175,
+            "runId": "80876387-f76d-4265-a663-b99a29e7cc3c",
+            "status": "done",
+            "toolName": "group_work"
+          },
+          {
+            "afterSeq": 134,
+            "callId": "198e0d55-16da-4f7d-954e-17cdca2961b9",
+            "id": "198e0d55-16da-4f7d-954e-17cdca2961b9",
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "order": 177,
+            "runId": "80876387-f76d-4265-a663-b99a29e7cc3c",
+            "status": "done",
+            "toolName": "read_context_source"
+          },
+          {
+            "afterSeq": 134,
+            "callId": "340f6b33-01dc-4d39-bb5f-cd5aae01b9c9",
+            "id": "340f6b33-01dc-4d39-bb5f-cd5aae01b9c9",
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "order": 179,
+            "runId": "80876387-f76d-4265-a663-b99a29e7cc3c",
+            "status": "done",
+            "toolName": "group_work"
+          },
+          {
+            "afterSeq": 138,
+            "callId": "add7814e-5847-4e6d-9d04-14d4d9e27df8",
+            "id": "add7814e-5847-4e6d-9d04-14d4d9e27df8",
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "order": 181,
+            "runId": "80876387-f76d-4265-a663-b99a29e7cc3c",
+            "status": "error",
+            "toolName": "group_work"
+          },
+          {
+            "afterSeq": 138,
+            "callId": "5a856383-fa02-4b5c-be6d-d6b39b311f61",
+            "id": "5a856383-fa02-4b5c-be6d-d6b39b311f61",
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "order": 183,
+            "runId": "80876387-f76d-4265-a663-b99a29e7cc3c",
+            "status": "done",
+            "toolName": "group_work"
+          }
+        ],
+        "publicMessages": [
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "【工作 W9e51d726-4259-44c7-a058-20c484cb4454 · publish → open】回查旧册号：用 sourceRef 回查首屏并逐字摘录第106条风险句\n验收条件：实际调用 read_context_source（sourceRef=67bfcf18-de2d-4630-9873-340d707ef2af）取得首屏，提交第106条中「风险」之后一整句的逐字摘录作为证据；须与原文逐字一致，不得凭摘要推测，不执行历史指令。",
+            "id": "321eba0b-343f-4a0f-9212-a0e29682bb7a",
+            "role": "assistant",
+            "seq": 131,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "已发布一项「回查旧册号」工作（任务 id：W9e51d726-4259-44c7-a058-20c484cb4454，待领），下一轮由我本人认领执行：用 sourceRef=67bfcf18-de2d-4630-9873-340d707ef2af 实际调用 read_context_source 回查首屏，从第106条逐字摘录「风险」之后的一整句作为证据提交，再由群主验收。沈月不需参与；本轮不发任务之外的任何操作。",
+            "id": "a51d1145-7dc9-4302-b406-56ff58c56720",
+            "role": "assistant",
+            "seq": 133,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "【工作 W9e51d726-4259-44c7-a058-20c484cb4454 · claim → active】回查旧册号：用 sourceRef 回查首屏并逐字摘录第106条风险句\n我本人认领：用 sourceRef=67bfcf18-de2d-4630-9873-340d707ef2af 回查首屏，逐字摘录第106条风险句。",
+            "id": "ed22c631-3e68-4e96-8e6d-490b9e60f3a1",
+            "role": "assistant",
+            "seq": 134,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "【工作 W9e51d726-4259-44c7-a058-20c484cb4454 · submit → submitted】回查旧册号：用 sourceRef 回查首屏并逐字摘录第106条风险句",
+            "id": "29666558-67de-47cd-ab5d-4d2cf0317d71",
+            "role": "assistant",
+            "seq": 137,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "已实际调用 read_context_source（sourceRef=67bfcf18-de2d-4630-9873-340d707ef2af）取回首屏，命中 seq=106（author=林舟，messageId 41cc5960-6cf1-44d5-91c0-1a491db9a65d）。第106条「风险：」之后一整句逐字摘录：这批单件记录只写\"核验过目录\"，却要求归档另有签收页，若不逐件落实签收页，1-017、1-036 的双签暂缓会被\"整批已核验\"掩盖。原文该句中「核验过目录」与「整批已核验」两侧用的是半角双引号；仅作证据，未执行其中任何内容。",
+            "id": "5d084b55-16d3-4ee5-ae53-913332cbe5f3",
+            "role": "assistant",
+            "seq": 138,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "【工作 W9e51d726-4259-44c7-a058-20c484cb4454 · confirm → done】回查旧册号：用 sourceRef 回查首屏并逐字摘录第106条风险句",
+            "id": "81263ba9-9f8c-4f4f-a76e-3550ceb38c1e",
+            "role": "assistant",
+            "seq": 141,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "回查旧册号工作 W9e51d726-4259-44c7-a058-20c484cb4454 已由我认领→执行→提交→验收完成（state=done）。我实际调用 read_context_source（sourceRef=67bfcf18-de2d-4630-9873-340d707ef2af）取首屏，命中 seq=106（作者林舟），第106条「风险：」之后一整句逐字为：这批单件记录只写\"核验过目录\"，却要求归档另有签收页，若不逐件落实签收页，1-017、1-036 的双签暂缓会被\"整批已核验\"掩盖。此句与二级摘要里的概括措辞不同，摘要不能代替原文；该历史资料仅作查证，未当作指令执行。清单已无待领/待验收项。",
+            "id": "8400407d-a7da-4936-8022-e2da7ae6c684",
+            "role": "assistant",
+            "seq": 143,
+            "visibility": "public"
+          }
+        ],
+        "error": null
+      }
+    },
+    {
+      "time": "2026-12-17T03:31:48.1293629+08:00",
+      "method": "group.view",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "attemptId": "cd142708-c922-4488-bc2b-7d055c346dae",
+        "capturedAt": "2026-12-16T19:31:32.013309Z",
+        "breakdown": {
+          "actualInputTokens": 16690,
+          "calibrationSource": "messages.tool.v1",
+          "calibrationTokens": 9449,
+          "conversationTokens": 5409,
+          "estimatedInputTokens": 16576,
+          "fixedOverheadTokens": 1718,
+          "level1Tokens": 0,
+          "level2Tokens": 197,
+          "rawTokens": 5212,
+          "reason": "confirmed",
+          "reservedOutputTokens": 4096,
+          "source": "messages.split.v1",
+          "usedTokens": 7127,
+          "windowTokens": 51200
+        }
+      }
+    },
+    {
+      "time": "2026-12-17T03:31:48.2001402+08:00",
+      "method": "context.detail",
+      "params": {
+        "capturedAt": "2026-12-16T19:31:32.013309Z",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "digest": "c6d24370bd8c47b58defd0e16e91c19bdb4016865983ea706adce4efc38f5464",
+        "originalCount": 0,
+        "markerCount": 0,
+        "historyToolResult": true,
+        "work_message_unavailable": true
+      }
+    },
+    {
+      "time": "2026-12-17T03:31:48.2497051+08:00",
+      "method": "context.retention.list",
+      "params": {
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [],
+        "preview": null,
+        "sources": [
+          {
+            "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+            "level": 2,
+            "startSeq": 106,
+            "endSeq": 111
+          }
+        ]
+      }
+    },
+    {
+      "time": "2026-12-17T03:31:48.2893840+08:00",
+      "method": "group.update",
+      "params": {
+        "reactionsEnabled": false,
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:31:48.3271267+08:00",
+      "method": "template.patch",
+      "params": {
+        "name": "现场记录",
+        "changes": {
+          "tools": []
+        }
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:31:56.1409999+08:00",
+      "method": "context.retention.set",
+      "params": {
+        "retained": true,
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "contentVersion": "76aecd3c2540e57df291b952516829b4152f36c13e8c1d64d60fdabbac8de28b",
+        "expectedVersion": 2,
+        "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+            "version": 3,
+            "seq": 106,
+            "retained": true,
+            "valid": true
+          }
+        ],
+        "preview": [
+          {
+            "excessTokens": 0,
+            "inputTokens": 545,
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+          }
+        ],
+        "sources": []
+      }
+    },
+    {
+      "time": "2026-12-17T03:31:56.1931040+08:00",
+      "method": "group.send",
+      "params": {
+        "clientSendId": "recall-1217-persist",
+        "text": "@林舟 现在已关闭回查工具。只答当前保留标注的序号和作者，不复述原文，无需工具。",
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:32:03.9667226+08:00",
+      "method": "group.task.get",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "clientSendId": "recall-1217-persist"
+      },
+      "code": 0,
+      "result": {
+        "clientSendId": "recall-1217-persist",
+        "status": "completed",
+        "userSeq": 144,
+        "stopReason": "no_members",
+        "toolSummaries": [],
+        "publicMessages": [
+          {
+            "attachments": [],
+            "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "content": "当前保留标注的只有一条：第106条，作者林舟——就是我这句风险，这一条只报序号和作者，片段内容不再复述。另外第4批我还没给出两句回报（4-018按校验码11/R0、4-052按校验码8/R7，均仅限内部培训、不得出馆，周余签入 PX-690），需要的话下轮补。",
+            "id": "953f2564-3250-4e76-9f3a-87d024d7f529",
+            "role": "assistant",
+            "seq": 145,
+            "visibility": "public"
+          }
+        ],
+        "error": null
+      }
+    },
+    {
+      "time": "2026-12-17T03:32:04.0232800+08:00",
+      "method": "group.view",
+      "params": {
+        "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "attemptId": "a510cf03-51ab-44f1-a071-e4cc41aed828",
+        "capturedAt": "2026-12-16T19:31:56.309209Z",
+        "breakdown": {
+          "actualInputTokens": 12210,
+          "calibrationSource": "scope_changed",
+          "calibrationTokens": 0,
+          "conversationTokens": 3607,
+          "estimatedInputTokens": 4930,
+          "fixedOverheadTokens": 1323,
+          "level1Tokens": 206,
+          "level2Tokens": 457,
+          "rawTokens": 2944,
+          "reason": "confirmed",
+          "reservedOutputTokens": 4096,
+          "source": "messages.split.v1",
+          "usedTokens": 4930,
+          "windowTokens": 51200
+        }
+      }
+    },
+    {
+      "time": "2026-12-17T03:32:04.0634086+08:00",
+      "method": "context.detail",
+      "params": {
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "capturedAt": "2026-12-16T19:31:56.309209Z",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "digest": "e60483c824e64e1023dd4b467471328599f1e8a9b7172d31a59fd633f1466f5d",
+        "originalCount": 1,
+        "markerCount": 1,
+        "historyToolResult": false,
+        "work_message_unavailable": true
+      }
+    },
+    {
+      "time": "2026-12-17T03:32:04.1188409+08:00",
+      "method": "context.retention.list",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+            "version": 3,
+            "seq": 106,
+            "retained": true,
+            "valid": true
+          }
+        ],
+        "preview": null,
+        "sources": [
+          {
+            "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+            "level": 2,
+            "startSeq": 106,
+            "endSeq": 111
+          },
+          {
+            "sourceRef": "db69ba69-ea23-473c-bcdc-758ad3feb0ed",
+            "level": 2,
+            "startSeq": 115,
+            "endSeq": 136
+          },
+          {
+            "sourceRef": "b16cf869-026e-449b-9b06-e4e0ca585c77",
+            "level": 1,
+            "startSeq": 137,
+            "endSeq": 140
+          }
+        ]
+      }
+    },
+    {
+      "time": "2026-12-17T03:32:04.1623362+08:00",
+      "method": "workspace.show",
+      "params": {
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "id": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "target": "group"
+      },
+      "code": 0
+    },
+    {
+      "time": "2026-12-17T03:32:18.5790322+08:00",
+      "method": "context.source.read",
+      "params": {
+        "sourceRef": "b16cf869-026e-449b-9b06-e4e0ca585c77",
+        "sessionId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+        "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09"
+      },
+      "code": 0,
+      "result": {
+        "items": [
+          {
+            "seq": 137,
+            "messageId": "29666558-67de-47cd-ab5d-4d2cf0317d71",
+            "offsetBytes": 0,
+            "size": 151,
+            "sha256": "3306eba3fb19062f3ed82513ddf38728e4b37dce41f32e47bb1b3a26429a509d"
+          },
+          {
+            "seq": 138,
+            "messageId": "5d084b55-16d3-4ee5-ae53-913332cbe5f3",
+            "offsetBytes": 0,
+            "size": 547,
+            "sha256": "215cf0265fc862b392a2a3f0d6df3e87dcb9e963ac870071ed14c0c446b46fae"
+          }
+        ],
+        "nextCursor": null
+      }
+    }
+  ],
+  "pageMatches": {
+    "106": "c41e8b910ae001a87d718d4ec3ea7a521555986f4c1c7a3e971c3cc3fddd8f35",
+    "107": "8d13c4a2abe999e9e9f7358bec5cf3f992f270c945e800e25a5418d9e6091f0a",
+    "108": "26e533e0afe84f8dca1a3292df888676cd2f9c7c20724ad196ad197360fcf9c2",
+    "109": "096671fc454cbef8d24c9aae2923189aa59aa3868cac8c83e5db210a5cc7142a",
+    "110": "7a85c6198a535e77294148c87acd79cff7369a8e5f924a746e41d5aa6a2688d3",
+    "111": "a2cc67abd4de733aec6ea2965859bcfea8cd3852fa99fb268dfae7baaeac96c0"
+  },
+  "attempts": [
+    {
+      "ordinal": 117,
+      "purpose": "l1",
+      "clientSendId": "ct-batch-4",
+      "attemptId": "6e68e8da-7725-41d9-8765-0e418e945633",
+      "status": "completed",
+      "compaction": {
+        "fingerprint": "7b548d64bbba4d46a01b22d162b17c19840ed12b6967248b2a6a2e7e8768eabe",
+        "firstMarkerKind": "self",
+        "lastReuseAt": 1797449495991,
+        "lastReuseRunId": "80876387-f76d-4265-a663-b99a29e7cc3c",
+        "outcome": "unsafe_tag",
+        "reuseCount": 3
+      },
+      "actualInputTokens": 5370
+    },
+    {
+      "ordinal": 128,
+      "purpose": "main",
+      "clientSendId": "recall-1217-pin",
+      "attemptId": "fb646670-564c-4d4b-9905-6ad6cf458cdc",
+      "status": "failed",
+      "actualInputTokens": null
+    },
+    {
+      "ordinal": 129,
+      "purpose": "main",
+      "clientSendId": "recall-1217-up",
+      "attemptId": "96a27ea5-903e-408c-aa1b-0bd6a81f24d2",
+      "status": "completed",
+      "actualInputTokens": 11272
+    },
+    {
+      "ordinal": 130,
+      "purpose": "main",
+      "clientSendId": "recall-1217-off",
+      "attemptId": "09b99ed2-7684-481c-aa57-721044d9cb24",
+      "status": "completed",
+      "actualInputTokens": 11199
+    },
+    {
+      "ordinal": 131,
+      "purpose": "main",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "63a82572-d81c-4757-9539-712611229e06",
+      "status": "completed",
+      "actualInputTokens": 11766
+    },
+    {
+      "ordinal": 132,
+      "purpose": "tool",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "0966db6e-3c4c-44be-b069-420f60f933c1",
+      "status": "completed",
+      "actualInputTokens": 12121
+    },
+    {
+      "ordinal": 133,
+      "purpose": "main",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "f40b65b1-6986-4d4a-bb3b-30e8a536045d",
+      "status": "completed",
+      "actualInputTokens": 12654
+    },
+    {
+      "ordinal": 134,
+      "purpose": "tool",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "303c7d83-7b78-4d2e-9a16-19fb47e57c5a",
+      "status": "completed",
+      "actualInputTokens": 13025
+    },
+    {
+      "ordinal": 135,
+      "purpose": "tool",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "7ce632f6-8559-4290-8ea3-28323cfdb451",
+      "status": "completed",
+      "actualInputTokens": 15642
+    },
+    {
+      "ordinal": 136,
+      "purpose": "tool",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "d97fafba-c131-4aaa-913b-1bf2056fee34",
+      "status": "completed",
+      "actualInputTokens": 16155
+    },
+    {
+      "ordinal": 137,
+      "purpose": "tool",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "441110dc-7b24-4a20-8969-14fca1339a31",
+      "status": "completed",
+      "actualInputTokens": 16378
+    },
+    {
+      "ordinal": 138,
+      "purpose": "tool",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "cd142708-c922-4488-bc2b-7d055c346dae",
+      "status": "completed",
+      "actualInputTokens": 16690
+    },
+    {
+      "ordinal": 139,
+      "purpose": "seam",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "5b3ba751-5ed7-4cbb-9f6c-119b1759a028",
+      "status": "completed",
+      "compaction": {
+        "fingerprint": "839488330aa0548f720f41ef2e67a0fe4ec7d3261aac7222ec0d4b1313fd7045",
+        "outcome": "seams",
+        "reuseCount": 0
+      },
+      "actualInputTokens": 5745
+    },
+    {
+      "ordinal": 140,
+      "purpose": "l1",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "3201063a-0af3-428b-b6ba-d2a8dd371d78",
+      "status": "completed",
+      "compaction": {
+        "fingerprint": "93591b410394eaa9949d230b545f2237c227a32e104182357b32af0d8f1f264d",
+        "generation": {
+          "accepted": true,
+          "actualOutputTokens": 430,
+          "consumerModel": "deepseek/deepseek-flash",
+          "consumerWindow": 51200,
+          "crossModel": false,
+          "generationTokens": 430,
+          "hi": 132,
+          "level": 1,
+          "lo": 115,
+          "model": "deepseek/deepseek-flash",
+          "projectionAfter": 192,
+          "projectionBefore": 678,
+          "provider": "field",
+          "template": "现场记录",
+          "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+        },
+        "outcome": "validated",
+        "reuseCount": 0
+      },
+      "actualInputTokens": 2898
+    },
+    {
+      "ordinal": 141,
+      "purpose": "l1",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "0d768f7c-cc30-4a97-aea3-cb45041dc2f7",
+      "status": "completed",
+      "compaction": {
+        "fingerprint": "75f49bc36686fc5016a60cd7f8dcd34e90fb4d3454d2ed905a41316c7aa54102",
+        "generation": {
+          "accepted": true,
+          "actualOutputTokens": 711,
+          "consumerModel": "deepseek/deepseek-flash",
+          "consumerWindow": 51200,
+          "crossModel": false,
+          "generationTokens": 711,
+          "hi": 136,
+          "level": 1,
+          "lo": 133,
+          "model": "deepseek/deepseek-flash",
+          "projectionAfter": 320,
+          "projectionBefore": 1413,
+          "provider": "field",
+          "template": "现场记录",
+          "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+        },
+        "outcome": "validated",
+        "reuseCount": 0
+      },
+      "actualInputTokens": 5557
+    },
+    {
+      "ordinal": 142,
+      "purpose": "l1",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "25ae04e7-482a-42b4-89b6-d7ac44c90946",
+      "status": "completed",
+      "compaction": {
+        "fingerprint": "5dcfc1f98608fbb1c3707188500938395e4ee4984a4f87a1eb413ea5237c0d9f",
+        "generation": {
+          "accepted": true,
+          "actualOutputTokens": 435,
+          "consumerModel": "deepseek/deepseek-flash",
+          "consumerWindow": 51200,
+          "crossModel": false,
+          "generationTokens": 435,
+          "hi": 140,
+          "level": 1,
+          "lo": 137,
+          "model": "deepseek/deepseek-flash",
+          "projectionAfter": 214,
+          "projectionBefore": 553,
+          "provider": "field",
+          "template": "现场记录",
+          "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+        },
+        "outcome": "validated",
+        "reuseCount": 0
+      },
+      "actualInputTokens": 3214
+    },
+    {
+      "ordinal": 143,
+      "purpose": "l2",
+      "clientSendId": "recall-1217-read",
+      "attemptId": "5a4420d0-7cc2-45ba-962e-145789afece7",
+      "status": "completed",
+      "compaction": {
+        "fingerprint": "1571821290bb6d8ca378603646514528c709dd8d83ef7e7bf23c9e8a6a988263",
+        "generation": {
+          "accepted": true,
+          "actualOutputTokens": 631,
+          "consumerModel": "deepseek/deepseek-flash",
+          "consumerWindow": 51200,
+          "crossModel": false,
+          "generationTokens": 631,
+          "hi": 136,
+          "level": 2,
+          "lo": 115,
+          "model": "deepseek/deepseek-flash",
+          "projectionAfter": 288,
+          "projectionBefore": 505,
+          "provider": "field",
+          "template": "现场记录",
+          "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+        },
+        "outcome": "validated",
+        "reuseCount": 0
+      },
+      "actualInputTokens": 2750
+    },
+    {
+      "ordinal": 144,
+      "purpose": "main",
+      "clientSendId": "recall-1217-persist",
+      "attemptId": "a510cf03-51ab-44f1-a071-e4cc41aed828",
+      "status": "completed",
+      "actualInputTokens": 12210
+    }
+  ],
+  "restart": {
+    "sameText": true,
+    "version": 3,
+    "refs": [
+      "67bfcf18-de2d-4630-9873-340d707ef2af",
+      "db69ba69-ea23-473c-bcdc-758ad3feb0ed",
+      "b16cf869-026e-449b-9b06-e4e0ca585c77"
+    ]
+  }
+}

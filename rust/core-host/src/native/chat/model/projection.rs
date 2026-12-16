@@ -19,7 +19,7 @@ pub(in crate::native::chat) fn history(
         turn.lease["visibilitySeq"].as_i64(),
     )
 }
-fn history_at(
+pub(in crate::native::chat) fn history_at(
     conn: &Connection,
     sid: &str,
     member: Option<&str>,

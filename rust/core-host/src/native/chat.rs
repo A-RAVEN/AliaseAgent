@@ -20,6 +20,7 @@ mod fold;
 mod group;
 mod ledger;
 mod model;
+pub(super) mod recall;
 mod speech;
 #[cfg(test)]
 mod tests;

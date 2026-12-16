@@ -96,6 +96,25 @@ CREATE INDEX IF NOT EXISTS idx_summary_nodes_span ON summary_nodes(session_id, m
 
 CREATE INDEX IF NOT EXISTS idx_summary_nodes_leaf_owner ON summary_nodes(session_id, member_id, covered_min_seq, covered_max_seq);
 
+CREATE TABLE IF NOT EXISTS context_retention (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES group_members(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL,
+  retained INTEGER NOT NULL CHECK(retained IN (0,1)),
+  actor TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(session_id,member_id,message_id)
+);
+
+CREATE TABLE IF NOT EXISTS context_sources (
+  node_id INTEGER PRIMARY KEY REFERENCES summary_nodes(id) ON DELETE CASCADE,
+  source_ref TEXT NOT NULL UNIQUE,
+  seal TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS summary_dependencies (
   node_id INTEGER NOT NULL REFERENCES summary_nodes(id) ON DELETE CASCADE,
   source_id INTEGER NOT NULL REFERENCES summary_nodes(id) ON DELETE CASCADE,

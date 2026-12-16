@@ -66,6 +66,27 @@ it('keeps authorless work notices separate from the user and members', () => {
   expect(screen.getByTestId('timeline-system-message').textContent).toContain('失败原因：unclaimed');
 });
 
+it('书签只允许给当前网关成员保留有身份的公开消息', async () => {
+  const request = vi.fn(async (method: string) => method === 'context.retention.get'
+    ? {memberId:'a',messageId:'m',author:'用户',seq:1,text:'待保留',version:0,retained:false}
+    : undefined);
+  const codex=member('b','外部助手');
+  codex.effective={providerKind:'codex',tools:[]};
+  const removed={...member('c','离开成员'),removedAt:150};
+  renderGroup({ client:{request} as unknown as CoreClient,
+    members:[member('a','甲'),codex,removed], timeline:[
+      {seq:1, messageId:'m',role:'user',author:null,authorName:null,content:'核对'},
+      {seq:2,role:'assistant',author:'a',authorName:'甲',content:'暂无 ID'},
+    ]});
+  expect(screen.queryByLabelText('保留第 2 条原文')).toBeNull();
+  fireEvent.click(screen.getByLabelText('保留第 1 条原文'));
+  const dialog=await screen.findByTestId('keep-message');
+  expect((await within(dialog).findByText('待保留')).textContent).toBe('待保留');
+  expect(within(dialog).queryByText('外部助手')).toBeNull();
+  expect(within(dialog).queryByText('离开成员')).toBeNull();
+  expect(request).toHaveBeenCalledWith('context.retention.get',{sessionId:'g-1',memberId:'a',messageId:'m'});
+});
+
 function member(id: string, name: string): GroupMemberSummary {
   return {
     id,

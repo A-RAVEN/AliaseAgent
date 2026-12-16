@@ -50,7 +50,7 @@ export function MemberToolSubset({ tools, subset, disabled = false, memberId, on
   </>;
 }
 
-function Editor({ title, testId, action, onSave, onClose, children, blocked, invite }: {
+export function Editor({ title, testId, action, onSave, onClose, children, blocked, invite }: {
   invite?: { id: string; dirty: boolean; pending: boolean };
   title: string; testId: string; action: string; onSave: () => Promise<void | false>;
   onClose: () => void; children: ReactNode; blocked?: boolean;

@@ -1,6 +1,6 @@
 ## Context
 
-[计量校准](../archive/2026-12-16-calibrate-gateway-context-usage/validation.md)验证读数，[整理模板](../archive/2026-12-17-configure-compaction-templates/design.md)改变摘要内容，[原文追溯与保留](../add-context-source-recall/design.md)提供补救手段。三者完成后才有条件判断记忆来自摘要、常驻原话、主动查证，还是原文仍在最近上下文中。
+[计量校准](../archive/2026-12-16-calibrate-gateway-context-usage/validation.md)验证读数，[整理模板](../archive/2026-12-17-configure-compaction-templates/design.md)改变摘要内容，[原文追溯与保留](../archive/2026-12-17-add-context-source-recall/design.md)提供补救手段。三者完成后才有条件判断记忆来自摘要、常驻原话、主动查证，还是原文仍在最近上下文中。
 
 ## Goals / Non-Goals
 

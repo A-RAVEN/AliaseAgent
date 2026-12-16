@@ -622,7 +622,7 @@ fn publish_step(t: &Turn, id: &str, title: &str) -> Value {
     step.lease["stepId"] = json!(id);
     work_call(&step, id, publish_input(title)).unwrap()
 }
-fn publish_then_claim(t: &Turn, id: &str, title: &str) -> Value {
+pub(super) fn publish_then_claim(t: &Turn, id: &str, title: &str) -> Value {
     let job = publish_step(t, &format!("publish-{id}"), title);
     work_call(t, id, json!({"action":"claim","id":job[0]["id"]})).unwrap()
 }

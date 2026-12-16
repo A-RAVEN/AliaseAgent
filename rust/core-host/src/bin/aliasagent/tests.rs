@@ -60,7 +60,9 @@ fn offline_discovery_matches_the_frozen_public_contract() {
         .iter()
         .position(|m| *m == "context.detail")
         .unwrap();
-    expected.insert(index, "context.usage.list");
+    expected.splice(index..index, ["context.usage.list","context.retention.get","context.retention.set","context.retention.list","context.source.read"]);
+    let index = expected.iter().position(|m| *m == "workspace.listDirs").unwrap();
+    expected.insert(index, "workspace.inspect");
     let index = expected.iter().position(|m| *m == "template.list").unwrap();
     expected.splice(
         index..index,

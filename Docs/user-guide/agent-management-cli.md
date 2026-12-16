@@ -288,6 +288,49 @@ foreach ($item in $links.requests | Where-Object operation -eq 'send') {
 
 已知跨群请求时也可只传 requestId 调用 group.delegation.get。来源发送、执行、目标回执和审计编号可相互核对。检查重放时应对照请求 ID 和触发序号，相同正文可能来自不同委托。
 
+## 保留消息和核对摘要来源
+
+以 `group.list` 返回的群 ID 和成员 ID、`message.query` 返回的公开消息 ID 为准。以下示例在 PowerShell 中连接已经运行的开发版。将 G、A、M 替换成实际 ID。
+
+```powershell
+$cli = '.\scripts\aliasagent.cmd'
+$scope = @{sessionId='G'; memberId='A'}
+$key = $scope + @{messageId='M'}
+$row = $key | ConvertTo-Json -Compress | & $cli --profile dev call context.retention.get | ConvertFrom-Json
+$row | Select-Object seq,author,text,version,retained
+```
+
+核对原话和成员后再执行写入。保留需要正文指纹，解除用最近一次读取的关系版本。版本冲突时重新读取并核对。一次写入多个成员时，用 `targets` 数组替代顶层的成员和版本字段，每项分别提供 `memberId`、`expectedVersion` 和保留时的 `contentVersion`，任一目标失败都不写入。
+
+```powershell
+$pin = $key + @{retained=$true; expectedVersion=$row.version; contentVersion=$row.contentVersion}
+$pin | ConvertTo-Json -Compress | & $cli --profile dev call context.retention.set
+$library = $scope | ConvertTo-Json -Compress | & $cli --profile dev call context.retention.list | ConvertFrom-Json
+$library.sources | Select-Object level,startSeq,endSeq,summary
+```
+
+`preview` 预估保留内容和基本开销，实际发送还会计入其他必要消息。查阅下例的第一个来源时，每次原样传回上页的 `nextCursor`。同一条消息跨页时，按 `messageId` 和 `offsetBytes` 拼接文字。来源失效后需重新列举。
+
+```powershell
+if ($library.sources.Count) {
+    $query = $scope + @{sourceRef=$library.sources[0].sourceRef}
+    do {
+        $page = $query | ConvertTo-Json -Compress | & $cli --profile dev call context.source.read | ConvertFrom-Json
+        if ($LASTEXITCODE) { break }
+        $page.items | Select-Object seq,author,messageId,offsetBytes,text
+        $query.cursor = $page.nextCursor
+    } while ($query.cursor)
+}
+```
+
+要解除这条消息的保留，执行以下命令。
+
+```powershell
+$current = $key | ConvertTo-Json -Compress | & $cli --profile dev call context.retention.get | ConvertFrom-Json
+$off = $key + @{retained=$false; expectedVersion=$current.version}
+$off | ConvertTo-Json -Compress | & $cli --profile dev call context.retention.set
+```
+
 ## 查找本地 Antigravity
 
 先用上面的 `core.ping` 核对数据根。开发版示例只查询本机目标。

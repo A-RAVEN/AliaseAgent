@@ -171,7 +171,7 @@
 - [x] [普通网关上下文计量与压缩预算校准](openspec/changes/archive/2026-12-16-calibrate-gateway-context-usage/implementation.md)已逐次对账并核对父子群长任务和双端用量。限已验证路由的无图工具续轮，保持原有百分比阈值。
 - [x] [压缩结果复用与身份协议](openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)已完成逐段恢复、前后台共享和重开验证。
 - [x] [可定制的压缩模板](openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)已完成可编辑共享风格、分层偏好、整理目标隔离、独立预算与双端读回。
-- [ ] [摘要原文追溯与选择性保留](openspec/changes/add-context-source-recall/tasks.md)按成员权限核对原文、撤销、回查和投影成本。
+- [x] [摘要原文追溯与选择性保留](openspec/changes/archive/2026-12-17-add-context-source-recall/tasks.md)按成员权限核对原文、撤销、回查和投影成本。
 - [ ] [长期群聊记忆质量实验](openspec/changes/evaluate-long-term-group-memory/tasks.md)对照摘要模型、分层风格、原文保留与按需查证，给出适用范围。
 - 按[统一群模型](Docs/unified-groups.md)在长期记忆实验后，再确定异步投递、唤醒和停止规则。保留阶段 4 的历史归档。
 

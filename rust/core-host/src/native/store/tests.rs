@@ -35,6 +35,19 @@ impl Drop for Temp {
 }
 
 #[test]
+fn recall_upgrades_v30_without_inventing_evidence() {
+    let dir = Temp::new();
+    let c=dir.db();
+    c.execute_batch("DROP TABLE context_retention; DROP TABLE context_sources; PRAGMA user_version=30;").unwrap();
+    drop(c);
+    let c=dir.db();
+    assert_eq!(c.query_row("SELECT count(*) FROM context_sources",[],|r| r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(dir.snapshot().query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),30);
+    drop(c);
+    assert_eq!(dir.db().query_row("SELECT count(*) FROM context_retention",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+}
+
+#[test]
 fn unified_legacy_top_level_only_and_recovery() {
     let dir = Temp::new();
     let db = dir.db();

@@ -111,7 +111,7 @@ fn measure(blocks: &mut Value, images: &mut usize) {
         }
     }
 }
-fn budget(
+pub(super) fn budget(
     cfg: &Config,
     system: &str,
     messages: &[Value],
@@ -159,6 +159,8 @@ struct Marker {
 pub(super) struct Projection {
     pub messages: Vec<Value>,
     markers: Vec<Marker>,
+    retention: Option<String>,
+    retained_ids: Vec<String>,
     wait: Value,
 }
 impl Projection {
@@ -264,13 +266,35 @@ impl Projection {
             let mut record = usage::Record::begin(turn, cfg, purpose, &result, retry)?;
             record.finish(turn, "rejected", &Value::Null);
             if !self.omit_oldest(messages) {
+                if !self.retained_ids.is_empty() {
+                    return Err(failed(format!(
+                        "上下文容量不足，超出 {} tokens，可解除保留的消息 {}。请减少保留内容后再发送。",
+                        result["excessTokens"],
+                        self.retained_ids.join("、")
+                    )));
+                }
                 return Err(failed(format!("上下文容量不足，无法发送：{result}")));
             }
         }
     }
+    pub fn activate(&self, turn: &Turn) -> Result<(), RpcError> {
+        if self.retention.is_some() {
+            recall::activate(
+                turn,
+                &self.markers.iter().map(|m| m.node_id).collect::<Vec<_>>(),
+            )?;
+        }
+        Ok(())
+    }
     pub fn check(&self, turn: &Turn) -> Result<(), RpcError> {
         let conn = db(&turn.core)?;
         turn.validate(&conn)?;
+        if let (Some(member), Some(stamp)) = (turn.member(), self.retention.as_ref()) {
+            let current = recall::retained(&conn, &turn.sid, member)?;
+            if digest(&Value::Array(current)) != *stamp {
+                return Err(failed("保留状态已改变，请重新发送"));
+            }
+        }
         check_nodes(
             &conn,
             turn,
@@ -317,7 +341,7 @@ impl Span {
         })
     }
 }
-fn proof(rows: &[Value]) -> String {
+pub(super) fn proof(rows: &[Value]) -> String {
     digest(&Value::Array(
         rows.iter().map(|r| r["proof"].clone()).collect(),
     ))
@@ -541,6 +565,27 @@ fn render(
     let mut output = Projection::default();
     let mut blocks = vec![];
     let mut ids = HashSet::new();
+    let pins = if let Some(mid) = turn.member() {
+        let c = db(&turn.core)?;
+        let all = recall::retained(&c, &turn.sid, mid)?;
+        output.retention = Some(digest(&json!(all)));
+        let valid = all
+            .into_iter()
+            .filter(|v| {
+                v["valid"] == true
+                    && turn.lease["visibilitySeq"]
+                        .as_i64()
+                        .is_none_or(|limit| seq(v) <= limit || v["authorId"] == mid)
+            })
+            .collect::<Vec<_>>();
+        output.retained_ids = valid
+            .iter()
+            .filter_map(|v| v["messageId"].as_str().map(str::to_owned))
+            .collect();
+        valid
+    } else {
+        vec![]
+    };
     for span in spans {
         if let Some(node) = span.node.as_ref().filter(|_| span.selected(bands)) {
             output.markers.push(Marker {
@@ -549,7 +594,26 @@ fn render(
                 level: node.level,
                 node_id: node.id,
             });
-            blocks.push(summaries::summary_block(node.action(), node.level));
+            let mut block = summaries::summary_block(node.action(), node.level);
+            if let Some(mid) = turn.member() {
+                let c = db(&turn.core)?;
+                if let Some(reference) = recall::handle(&c, &turn.sid, mid, node.id, rows)?
+                    && cfg.names.iter().any(|name| name == "read_context_source")
+                {
+                    block["text"] = json!(format!(
+                        "{}\n[查回历史原话 · read_context_source · sourceRef={reference}]",
+                        block["text"].as_str().unwrap_or_default()
+                    ));
+                }
+            }
+            blocks.push(block);
+            // Keep the quotes separate from the marker so L2 eviction cannot remove them.
+            for pin in pins
+                .iter()
+                .filter(|v| (node.lo..=node.hi).contains(&seq(v)))
+            {
+                blocks.push(json!({"type":"text","text":recall::quote(pin)}));
+            }
             continue;
         }
         for row in &rows[span.start..span.end] {
@@ -756,6 +820,24 @@ async fn project_inner(
         return Ok(Some(baseline));
     }
     if !background {
+        if !baseline.retained_ids.is_empty()
+            && let Some(mid) = turn.member()
+        {
+            let c = db(&turn.core)?;
+            let mandatory = recall::retained(&c, &turn.sid, mid)?
+                .into_iter()
+                .filter(|v| baseline.retained_ids.iter().any(|id| v["messageId"] == *id))
+                .map(|v| json!({"role":"user","content":v["text"]}))
+                .collect::<Vec<_>>();
+            let bound = budget(cfg, system, &mandatory, defs, &cfg.thinking, 0)?;
+            if bound["fits"] != true {
+                return Err(failed(format!(
+                    "上下文容量不足，必需原文已超出 {} tokens，可解除保留的消息 {}。",
+                    bound["excessTokens"],
+                    baseline.retained_ids.join("、")
+                )));
+            }
+        }
         let mut cost = baseline.measure(cfg, system, &baseline.messages, defs)?;
         usage::forecast::prepare(
             turn,
@@ -930,6 +1012,92 @@ mod tests {
         );
         turn.finish();
         forget(&turn.sid);
+    }
+
+    #[tokio::test]
+    async fn recall_persists_one_verbatim_copy_with_or_without_summary() {
+        use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let sid = tracked_group(core);
+        let mut turn = work_turn(core, &sid, "A");
+        turn.lease["visibilitySeq"] = json!(101);
+        let mut cfg = Config::load(core, &sid, Some("A")).unwrap();
+        cfg.names.push("read_context_source".into());
+        let (rows, id, level1, level2) = {
+            let c = db(core).unwrap();
+            c.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES ('key',100,?,'user','约定：P-54321',1)",[&sid]).unwrap();
+            let rows = model::history(&turn, &c).unwrap();
+            let id = rows.last().unwrap()["id"].clone();
+            let leaf = recall::tests::seed_node(&c, &sid, "A", 1, &rows);
+            let parent = recall::tests::seed_node(&c, &sid, "A", 2, &rows);
+            c.execute(
+                "INSERT INTO summary_dependencies VALUES (?,?)",
+                params![parent, leaf],
+            )
+            .unwrap();
+            (rows, id, leaf, parent)
+        };
+        let mut p = json!({"sessionId":sid,"memberId":"A","messageId":id,"expectedVersion":0,"retained":true});
+        p["contentVersion"] =
+            recall::rpc(core, "context.retention.get", &p, None).unwrap()["contentVersion"].clone();
+        recall::rpc(core, "context.retention.set", &p, None).unwrap();
+        let bands = json!({"level1":vec![true;rows.len()],"level2":vec![true;rows.len()]});
+        let nodes = load(&turn, &cfg, &db(core).unwrap(), &rows).unwrap().0;
+        let render_with = |id: i64| {
+            render(
+                &turn,
+                &cfg,
+                &rows,
+                &[Span {
+                    start: 0,
+                    end: rows.len(),
+                    node: nodes.iter().find(|n| n.id == id).cloned(),
+                    attempted: false,
+                }],
+                &bands,
+            )
+            .unwrap()
+        };
+        for id in [0, level1, level2] {
+            let view = render_with(id);
+            let serialized = json!(view.messages).to_string();
+            assert_eq!(serialized.matches("P-54321").count(), 1);
+            assert_eq!(serialized.contains("sourceRef="), id != 0);
+        }
+        let mut view = render_with(level2);
+        let mut messages = view.messages.clone();
+        assert!(view.omit_oldest(&mut messages));
+        assert_eq!(json!(messages).to_string().matches("P-54321").count(), 1);
+        assert!(!json!(messages).to_string().contains("sourceRef="));
+        p["retained"] = json!(false);
+        p["expectedVersion"] = json!(1);
+        recall::rpc(core, "context.retention.set", &p, None).unwrap();
+        assert!(view.check(&turn).is_err());
+        assert!(
+            !json!(render_with(level2).messages)
+                .to_string()
+                .contains("P-54321")
+        );
+        assert!(
+            json!(render_with(0).messages)
+                .to_string()
+                .contains("P-54321")
+        );
+    }
+
+    #[test]
+    fn recall_does_not_change_strict_l2_window_boundaries() {
+        for window in [500000i64, 1000000] {
+            let t = window / 4;
+            let size = if window == 500000 { 5000 } else { 10000 };
+            let mut entries = vec![];
+            for i in 0..26 {
+                entries.push(json!({"level":1,"summary":true,"covered":false,"verbatim":false,"attempted":false,"oldest":i,"newest":i,"tokens":size}));
+                let result = plan("plan.l2", &json!({"entries":entries,"threshold":t})).unwrap();
+                assert_eq!(result["group"].is_object(), i == 25);
+            }
+        }
     }
 
     #[test]
