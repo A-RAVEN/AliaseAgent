@@ -14,6 +14,13 @@
     <!-- 自包含发布由 scripts/build_desktop_shell.ps1 指定 RID 与自包含开关。 -->
     <!-- 程序图标（change `gui-polish-batch` D8）：exe 的 Win32 图标 + 运行期内嵌资源。 -->
     <ApplicationIcon>..\..\assets\brand\alias-agent-icon.ico</ApplicationIcon>
+    <AssemblyTitle>AliasAgent</AssemblyTitle>
+  </PropertyGroup>
+
+  <!-- 本地自包含开发壳也用 Release 编译，按发布布局区分资源管理器中的默认身份。 -->
+  <PropertyGroup Condition="'$(AliasAgentReleaseLayout)' != 'true'">
+    <ApplicationIcon>..\..\assets\brand\alias-agent-dev.ico</ApplicationIcon>
+    <AssemblyTitle>AliasAgent 开发版</AssemblyTitle>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(AliasAgentReleaseLayout)' == 'true'">
@@ -25,6 +32,8 @@
          是 AppIcon.cs 的唯一资源名，改名要两边一起改。 -->
     <EmbeddedResource Include="..\..\assets\brand\alias-agent-icon.ico"
                       LogicalName="AliasAgent.Desktop.app.ico" />
+    <EmbeddedResource Include="..\..\assets\brand\alias-agent-dev.ico"
+                      LogicalName="AliasAgent.Desktop.dev.ico" />
   </ItemGroup>
 
   <ItemGroup>

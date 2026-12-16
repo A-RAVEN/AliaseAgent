@@ -28,14 +28,15 @@ internal sealed class MainForm : Form
     private bool _lastNavigationFailed;
     private WebView2ProcessFailureHandler? _processFailureHandler;
 
-    public MainForm(string url, Action<string> log)
+    public MainForm(string url, Action<string> log, DesktopBrand? brand = null)
     {
         _url = url ?? throw new ArgumentNullException(nameof(url));
         _log = log ?? (_ => { });
 
-        Text = "AliasAgent";
+        brand ??= DesktopBrand.Daily;
+        Text = brand.Name;
         // 窗口 / 任务栏图标（change `gui-polish-batch` D8）：与托盘同一份品牌内嵌资源。
-        Icon = AppIcon.Load();
+        Icon = AppIcon.Load(brand);
         StartPosition = FormStartPosition.CenterScreen;
         WindowState = FormWindowState.Maximized;
         _webView = new WebView2 { Dock = DockStyle.Fill };

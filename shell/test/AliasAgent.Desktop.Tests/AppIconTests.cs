@@ -12,7 +12,7 @@ namespace AliasAgent.Desktop.Tests;
 /// 覆盖四件事（每件坏了都会红）：
 ///   (a) `AppIcon.Load()` 能读出内嵌资源，像素里有 accent 与深色底、没有成片近白像素
 ///       —— 三条一起把「系统默认图标」与「默认白底 logo」都排除；
-///   (b) 资源缺失时 `LoadFrom(null)` 抛**点名资源名**的 `InvalidOperationException`，
+///   (b) 资源缺失时 `AppIcon.Load` 抛**点名资源名**的 `InvalidOperationException`，
 ///       不静默回退 `SystemIcons.Application`；
 ///   (c) csproj 的 `<ApplicationIcon>` 指向存在的品牌 ICO，同一文件被声明为内嵌资源；
 ///   (d) `MainForm.Icon`（窗口 / 任务栏）也走同一个加载器。
@@ -82,11 +82,11 @@ public class AppIconTests
     }
 
     [Fact]
-    public void LoadFromNullThrowsNamedResourceError()
+    public void MissingIconThrowsNamedResourceError()
     {
-        var error = Assert.Throws<InvalidOperationException>(() => AppIcon.LoadFrom(null));
-        _output.WriteLine($"[app-icon] LoadFrom(null) ⇒ {error.Message}");
-        Assert.Contains("AliasAgent.Desktop.app.ico", error.Message, StringComparison.Ordinal);
+        var missing = new DesktopBrand("Missing", "AliasAgent.Desktop.missing.ico");
+        var error = Assert.Throws<InvalidOperationException>(() => AppIcon.Load(missing));
+        Assert.Contains(missing.IconResource, error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("SystemIcons", error.Message, StringComparison.Ordinal);
     }
 
@@ -133,5 +133,33 @@ public class AppIconTests
         Assert.NotNull(icon);
         using var bitmap = icon!.ToBitmap();
         AssertBrandPixels(bitmap, "MainForm.Icon");
+    }
+
+    [Theory]
+    [InlineData("daily", "AliasAgent", false)]
+    [InlineData("dev", "AliasAgent 开发版", true)]
+    [InlineData("test", "AliasAgent 测试版", true)]
+    public void WindowAndTrayIdentifyTheSelectedProfile(string profile, string title, bool green)
+    {
+        var brand = DesktopBrand.ForProfile(profile);
+        using var form = new MainForm("http://127.0.0.1:1/", _ => { }, brand);
+        using var tray = AppIcon.Load(brand);
+        Assert.Equal(title, form.Text);
+        Assert.Equal(title, brand.TrayText(ShellState.WindowShown, false));
+        Assert.Equal(title + " · 已连接独立核心", brand.WindowTitle(true));
+        foreach (var state in Enum.GetValues<ShellState>())
+            Assert.StartsWith(title, brand.TrayText(state, true));
+        Assert.NotEqual(form.Icon!.Handle, tray.Handle);
+        using var windowImage = form.Icon.ToBitmap();
+        using var trayImage = tray.ToBitmap();
+        int greenPixels = 0;
+        for (int y = 0; y < windowImage.Height; y++)
+        for (int x = 0; x < windowImage.Width; x++)
+        {
+            var pixel = windowImage.GetPixel(x, y);
+            Assert.Equal(pixel, trayImage.GetPixel(x, y));
+            if (pixel.A == 255 && pixel.G > 180 && pixel.G > pixel.B + 50) greenPixels++;
+        }
+        Assert.Equal(green, greenPixels > windowImage.Width * windowImage.Height / 3);
     }
 }

@@ -39,6 +39,8 @@ export const avatarTints = ['#38BDF8', '#D338F8', '#F87338'] as const;
  * 的 `@theme` 对照**（`tokens.test.ts` 的调色板逐项比对只覆盖 `palette`）。
  */
 export const appIconBackground = '#0F172A';
+/** Windows 开发环境使用高亮绿底，缩小到托盘尺寸时仍能和日常版区分。 */
+export const devIconBackground = '#4ADE80';
 
 /** 五档字阶（design D3）：12/14/16 沿用既有档，20/25 从 16 按 1.25 延伸。 */
 export const typeScale = {

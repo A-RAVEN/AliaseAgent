@@ -174,9 +174,9 @@ function insideRoundedRect(x, y) {
 }
 
 /** 输出尺寸 → RGBA（非预乘；圆角外 alpha=0）。 */
-function rasterize(size, model) {
-  const background = hexToRgb(TOKENS.background);
-  const fill = hexToRgb(TOKENS.tints[model.colorIndex]);
+function rasterize(size, model, bg = TOKENS.background, fg = TOKENS.tints[model.colorIndex]) {
+  const background = hexToRgb(bg);
+  const fill = hexToRgb(fg);
   const rgba = Buffer.alloc(size * size * 4);
   const scale = CANVAS / size;
   const subsamples = 4;
@@ -341,6 +341,10 @@ const pngs = SIZES.map((size) => ({ size, bytes: buildPng(size, rasterize(size, 
 const ico = buildIco(
   SIZES.map((size) => ({ size, rgba: rasterize(size, model) })),
 );
+const devBackground = readStringToken('devIconBackground');
+const devFrames = SIZES.map((size) => ({
+  size, rgba: rasterize(size, model, devBackground, TOKENS.background),
+}));
 
 const brandDir = path.join(ROOT, 'assets', 'brand');
 fs.mkdirSync(brandDir, { recursive: true });
@@ -357,6 +361,9 @@ for (const png of pngs) {
   writeOutput(path.join(brandDir, `alias-agent-icon-${png.size}.png`), png.bytes);
 }
 writeOutput(path.join(brandDir, 'alias-agent-icon.ico'), ico);
+writeOutput(path.join(brandDir, 'alias-agent-dev.ico'), buildIco(devFrames));
+const preview = devFrames.find(({ size }) => size === 256);
+writeOutput(path.join(brandDir, 'alias-agent-dev-256.png'), buildPng(preview.size, preview.rgba));
 writeOutput(path.join(ROOT, 'web', 'public', 'favicon.svg'), Buffer.from(svg, 'utf8'));
 
 // 可观察输出：seed / golden / 每个文件的字节数与 sha256。

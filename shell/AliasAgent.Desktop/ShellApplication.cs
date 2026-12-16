@@ -26,6 +26,7 @@ internal sealed class ShellApplication : ApplicationContext
     private readonly DesktopOptions _options;
     private readonly LaunchLayout? _layout;
     private readonly RuntimeProfile? _profile;
+    private DesktopBrand Brand => DesktopBrand.ForProfile(_profile?.Name ?? _options.Profile ?? "daily");
     private readonly SingleInstance _singleInstance;
     private readonly ShellLogger _logger;
     private readonly ShellStateMachine _state;
@@ -450,7 +451,7 @@ internal sealed class ShellApplication : ApplicationContext
         {
             // 首次启动（或旧窗口已释放）：WebView2 初始化失败要**先回收**（停核心 + 放锁）
             // 再弹可归因对话框；重启路径则回崩溃态、壳继续运行（6.1e）。
-            _form = new MainForm($"http://127.0.0.1:{_port}/", Log);
+            _form = new MainForm($"http://127.0.0.1:{_port}/", Log, Brand);
             _form.FormClosing += OnFormClosing;
             var policy = new WebView2FailurePolicy(() =>
                 throw new InvalidOperationException("生产路径用异步初始化（见 MainForm.InitializeWebView2Async）"));
@@ -479,7 +480,7 @@ internal sealed class ShellApplication : ApplicationContext
         }
 
         MainForm = _form;
-        _form!.Text = _standaloneCore == null ? "AliasAgent" : "AliasAgent · 已连接独立核心";
+        _form!.Text = Brand.WindowTitle(_standaloneCore != null);
         if (_exitRequested) return false;
         // Subscribe and then check for exits during WebView2 initialization.
         if (launcher != null) AttachCoreCrashHandler(launcher);
@@ -760,8 +761,8 @@ internal sealed class ShellApplication : ApplicationContext
         {
             // 品牌程序图标（change `gui-polish-batch` D8）：与窗口同一图案，
             // 资源缺失时 AppIcon 抛点名异常，不静默回退系统默认图标。
-            Icon = AppIcon.Load(),
-            Text = "AliasAgent 正在启动核心",
+            Icon = AppIcon.Load(Brand),
+            Text = Brand.TrayText(ShellState.StartingCore, false),
             Visible = true,
         };
         _tray.DoubleClick += (_, _) => OnOpenWindowRequested();
@@ -808,14 +809,7 @@ internal sealed class ShellApplication : ApplicationContext
         }
 
         _tray.ContextMenuStrip = menu;
-        _tray.Text = _state.State switch
-        {
-            ShellState.StartingCore => "AliasAgent 正在启动核心",
-            ShellState.WaitingReady => "AliasAgent 正在等待核心就绪",
-            ShellState.CoreCrashed => "AliasAgent（核心已退出）",
-            _ when _standaloneCore != null => "AliasAgent · 已连接独立核心",
-            _ => "AliasAgent",
-        };
+        _tray.Text = Brand.TrayText(_state.State, _standaloneCore != null);
     }
 
     private void OnTrayMenuClicked(string text)
@@ -851,7 +845,7 @@ internal sealed class ShellApplication : ApplicationContext
         {
             _hiddenHintShown = true;
             // 防「幽灵进程」困惑的唯一可见信号。
-            ShowBalloon("AliasAgent 仍在后台运行",
+            ShowBalloon($"{Brand.Name} 仍在后台运行",
                 "双击托盘图标可重新打开，右键菜单可退出。", ToolTipIcon.Info);
         }
     }
@@ -969,7 +963,7 @@ internal sealed class ShellApplication : ApplicationContext
         _state.Transition(ShellEvent.CoreUnexpectedExit);
         RefreshTrayMenu();
         Log($"[shell] 核心非预期退出（exit={exitCode}）：进入崩溃态（不自动重启）");
-        ShowBalloon("AliasAgent 核心已退出",
+        ShowBalloon($"{Brand.Name} 核心已退出",
             $"退出码 {exitCode}。日志：{_logger.LogPath}。右键托盘菜单可「重启核心」。",
             ToolTipIcon.Error);
         _form?.ShowErrorPage(
@@ -1139,7 +1133,7 @@ internal sealed class ShellApplication : ApplicationContext
     /// </summary>
     private void ShowStartupFailureDialog(string title, string text)
     {
-        var fullTitle = $"AliasAgent {title}";
+        var fullTitle = $"{Brand.Name} {title}";
         if (_startupFailureDialog != null)
         {
             _startupFailureDialog(fullTitle, text);
@@ -1194,7 +1188,7 @@ internal sealed class ShellApplication : ApplicationContext
         RefreshTrayMenu();
 
         ShowBalloon(
-            "AliasAgent 重启核心失败",
+            $"{Brand.Name} 重启核心失败",
             $"{summary}。日志：{_logger.LogPath}。修好原因后右键托盘菜单可再次点「重启核心」，或点「退出」。",
             ToolTipIcon.Error);
         _form?.ShowErrorPage(
