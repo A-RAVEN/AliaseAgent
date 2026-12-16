@@ -37,7 +37,7 @@
 
 ## 前置条件
 
-- 本机装了 **Codex CLI**，并且**已经登录**（在终端里跑一次 `codex` 完成登录）。登录状态由 Codex 自己保存；AliasAgent 不存你的 Codex 登录信息。
+- 本机需要安装 **Codex CLI**。由 Codex 自己管理当前环境的独立登录。
 - CLI **不一定**在 `PATH` 里。应用按下面的**自动发现链**逐个找，每个候选都要 `--version` 成功才采纳：
   1. Codex provider 条目里显式写的 `command`（**显式优先**）；
   2. `PATH`；
@@ -51,7 +51,28 @@
 
 Windows 桌面版会自动检测本机 Codex。全新配置可以在首启页点「使用本地 Codex」建立默认模板。已有配置时，在「设置 → Agent 模板 → 添加模板」的「执行方式」中选「本地 Codex」，填写模板名即可保存。模型留空时由 Codex 选择，也可指定模型。这个入口不需要创建 Provider。
 
-本机 Codex 已登录时，日常版和开发版的单聊、群聊都直接使用该登录状态。AliasAgent 的聊天记录和模板仍按版本分别保存。自动化测试使用独立的 Codex 目录。
+### 首次登录和独立存储
+
+AliasAgent 创建的 Codex 会话保存在当前数据根的 `codex` 子目录。日常版和开发版各自登录一次，同一版本的所有成员共用该登录，每位成员有自己的线程。模型缓存和新生成的图片也在独立目录中。旧单聊可继续打开。测试夹具不继承桌面凭据。
+
+如果提示独立 Codex 尚未登录，在 PowerShell 中运行下列命令。开发版将 `.aliasagent` 改为 `.aliasagent-dev`。有自定义数据根时使用提示中的完整路径。若找不到 codex，可用安装的 codex.exe 绝对路径替代。
+
+```powershell
+$previousHome = $env:CODEX_HOME
+try {
+    $env:CODEX_HOME = Join-Path $HOME '.aliasagent\codex'
+    New-Item -ItemType Directory -Path $env:CODEX_HOME -Force | Out-Null
+    codex login
+} finally {
+    $env:CODEX_HOME = $previousHome
+}
+```
+
+登录后回到群里重试。请勿复制桌面的 auth.json。独立目录可能包含登录凭据和原始会话，请妥善保管。需要自定义模型服务时在独立目录配置 Codex，桌面插件和配置不会自动导入。[Codex 官方认证说明](https://developers.openai.com/codex/auth/)
+
+### 已有线程
+
+旧成员下次发言时才核对它绑定的线程 ID、旧索引、原始路径与创建方。核对成功后，应用通过独立副本续聊。只有回复成功并保存进度、原件仍未变化时，才请求 Codex 归档原件。没有继续使用的旧线程可能仍显示在桌面侧栏。无法核对的记录保留原件，线程不可用时仍按已有规则从当前可见聊天重建。用户自己创建的线程不在迁移范围内。回退版本请保留独立目录，旧程序可能无法接续新版线程。
 
 Codex 不弹出人工审批窗口。每次启动或恢复会话，AliasAgent 只为本轮通过自身 MCP 桥提供的工具逐项配置 Codex 审批。工具仍需通过应用的成员身份和工作授权检查。比如群成员可以用 `group_react` 提交回复，但没有认领工作时，即使模板勾选了 `write_file` 也不能写文件。此设置不改动其他 MCP 服务、Codex 原生沙箱或你的全局配置。
 
@@ -127,9 +148,9 @@ Codex 不弹出人工审批窗口。每次启动或恢复会话，AliasAgent 只
 | 现象 | 原因 | 怎么办 |
 |---|---|---|
 | 发送/探测报错，正文点名「没有找到可用的 Codex CLI」并列出「试过的位置」 | 自动发现链全部落空（没装、没在 PATH、商店包/npm/版本管理器都没有） | 安装 Codex CLI 并登录；或在 **Codex provider 条目**的 `command` 写绝对路径 |
-| 探测失败，提示「模型发现失败」并同时点名 `model/list` 与缓存文件 | Codex 未登录 / 网络不可用，且 `~/.codex/models_cache.json` 不存在或读不了 | 先在终端完成 Codex 登录；或手填模型名（模板仍可保存） |
+| 探测失败，提示「模型发现失败」并同时点名 `model/list` 与缓存文件 | Codex 未登录 / 网络不可用，且 `<当前数据根>/codex/models_cache.json` 不存在或读不了 | 在对应独立目录完成 Codex 登录；或手填模型名（模板仍可保存） |
 | 发消息报「App Server 启动失败 / 握手失败」 | `command` 指向的不是可用的 codex，或该版本不支持 app-server 协议 | 跑 `codex --version` 确认；升级 Codex；在 provider 的 `command` 指向正确的可执行文件 |
-| 报「登录失效 / 未登录」 | Codex 侧登录过期 | 在终端重新登录 Codex |
+| 报「登录失效 / 未登录」 | Codex 侧登录过期 | 在当前版本的独立目录重新登录 Codex |
 | 报「非 git 工作区」相关错误 | Codex 的某些能力要求工作目录是 git 仓库 | 把会话/组的工作路径切到一个 git 仓库，或接受该能力不可用 |
 | 下一轮突然从「首轮情境」重新开始 | Codex 的 native thread 丢了（被外部清理、进程异常退出等） | 这是既定恢复：会新建 thread + 重新发首轮情境（群名册/触发消息）。更早的 native 历史**不可恢复** |
 | 某步 `failed`，错误里带 `turn "<id>" 失败：<原因>` | Codex 的 turn 失败（模型错误、被中断等） | 按原因修；失败 turn 不写公开行。注意：失败后下一轮**可能重复投递**同一批公开行（水位只在前一轮成功时推进） |
@@ -146,7 +167,7 @@ Codex 不弹出人工审批窗口。每次启动或恢复会话，AliasAgent 只
 - **每个外部成员一个 Codex 进程**：内存 / 句柄成本随成员数增长。
 - **MCP 令牌走本机 loopback（回环地址）**：本机其它进程若拿到令牌，理论上可以冒充该成员调用 `group_react` / `group_route` 或该成员被勾选的应用工具。这是本机信任边界内的设计，不对局域网开放。
 - **Codex 版本 / 协议变化可能导致适配失败**：本产品按 app-server 的 JSON-RPC 协议对接，Codex 大版本改动可能让适配失效；失败会以可归因错误显示。
-- **`model/list` 依赖登录与网络**：失败时回退 `~/.codex/models_cache.json`；两者都失败只能手填模型。
+- **`model/list` 依赖登录与网络**：失败时回退 `<当前数据根>/codex/models_cache.json`；两者都失败只能手填模型。
 - **不支持 Claude Code**（本版没有它的适配器）；Gemini CLI 后续再看。
 
 ## 相关文档

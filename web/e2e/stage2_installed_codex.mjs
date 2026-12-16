@@ -11,9 +11,12 @@ import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-const [mode, releaseArg, codexArg, outputArg] = process.argv.slice(2);
-assert(['--preflight', '--run'].includes(mode) && releaseArg && codexArg && outputArg,
-  'node web/e2e/stage2_installed_codex.mjs --preflight|--run <release-directory> <absolute-installed-codex.exe> <new-evidence-root>');
+const [mode, releaseArg, codexArg, outputArg, previousCore] = process.argv.slice(2);
+const storage = mode === '--storage';
+const upgrading = storage && !!previousCore;
+const action = storage ? 'group_route' : 'read_file';
+assert(['--preflight', '--run', '--storage'].includes(mode) && releaseArg && codexArg && outputArg,
+  'node web/e2e/stage2_installed_codex.mjs --preflight|--run|--storage <release-directory> <absolute-installed-codex.exe> <new-evidence-root> [prior-native-core.exe]');
 assert(path.isAbsolute(codexArg), 'Use a verified absolute Codex executable');
 const release = fs.realpathSync(releaseArg);
 const codex = fs.realpathSync(codexArg);
@@ -45,18 +48,26 @@ const home = path.join(output, 'home');
 const data = path.join(home, '.aliasagent');
 const workspace = path.join(data, 'workspace');
 const temp = path.join(output, 'temp');
-const codexHome = path.join(home, '.codex');
+const desktopHome = path.join(home, '.codex');
+const codexHome = storage ? path.join(data, 'codex') : desktopHome;
 const filename = 'qa-stage2-read.txt';
 const marker = 'QA_STAGE2_RUST_CODEX_READ_VALIDATED';
 const model = 'gpt-5.3-codex';
-for (const dir of [workspace, temp, codexHome]) fs.mkdirSync(dir, { recursive: true });
+for (const dir of [workspace, temp, codexHome, desktopHome]) fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(workspace, filename), marker + '\n');
+const canary = path.join(desktopHome, 'personal.txt');
+fs.writeFileSync(canary, 'desktop-only');
+function checkDesktop() {
+  if (!storage) return;
+  if (!upgrading) assert.deepEqual(fs.readdirSync(desktopHome), ['personal.txt'], 'Desktop Codex storage changed');
+  assert.equal(fs.readFileSync(canary, 'utf8'), 'desktop-only');
+}
 const system = process.env.SystemRoot;
 const baseEnv = {
   SystemRoot: system, WINDIR: system, ComSpec: path.join(system, 'System32/cmd.exe'),
   Path: path.join(system, 'System32'), TEMP: temp, TMP: temp,
   USERPROFILE: home, LOCALAPPDATA: home, APPDATA: home, HOME: home,
-  CODEX_HOME: codexHome, LOCAL_CAPTURE_TOKEN: 'fixture-loopback-only',
+  CODEX_HOME: desktopHome, ...(storage && {CODEX_SQLITE_HOME: desktopHome}), LOCAL_CAPTURE_TOKEN: 'fixture-loopback-only',
   HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1',
   NO_PROXY: '127.0.0.1,localhost,::1',
 };
@@ -176,7 +187,8 @@ async function respond(request, response) {
   await current.pidObserved.promise;
   const result = input.input?.find(item => item?.type === 'function_call_output' && item.call_id === current.callId);
   if (result) {
-    assert(JSON.stringify(result.output).includes(marker), 'Real MCP read did not return the synthetic file');
+    assert(JSON.stringify(result.output).includes(storage ? '已记录本轮提交' : marker),
+      'Real MCP operation did not return the expected receipt');
     assert.equal(++current.results, 1, 'Duplicate tool result');
     const part = { type: 'output_text', text: current.reply, annotations: [], logprobs: [] };
     const item = { type: 'message', id: 'msg_' + id, role: 'assistant', status: 'completed', content: [part] };
@@ -193,12 +205,12 @@ async function respond(request, response) {
   const discovered = (input.input ?? []).filter(item => item?.type === 'tool_search_output' && item.call_id === current.searchId)
     .flatMap(item => item.tools ?? []);
   const toolset = [...(input.tools ?? []), ...discovered];
-  let tool = toolset.find(entry => entry.type === 'function' && entry.name === 'mcp__aliasagent__read_file');
+  let tool = toolset.find(entry => entry.type === 'function' && entry.name === 'mcp__aliasagent__' + action);
   let namespace;
   if (!tool) {
     for (const group of toolset) {
       if (group.type !== 'namespace' || !['aliasagent', 'mcp__aliasagent'].includes(group.name)) continue;
-      const fn = group.tools?.find(entry => entry.type === 'function' && entry.name === 'read_file');
+      const fn = group.tools?.find(entry => entry.type === 'function' && entry.name === action);
       if (fn) {
         tool = fn;
         namespace = group.name;
@@ -211,13 +223,13 @@ async function respond(request, response) {
     current.searchRequests++;
     sendEvents(response, id, {
       type: 'tool_search_call', id: 'ts_' + id, call_id: current.searchId,
-      execution: 'client', status: 'completed', arguments: { query: 'aliasagent read_file' },
+      execution: 'client', status: 'completed', arguments: { query: 'aliasagent ' + action },
     }, []);
     return;
   }
-  assert(tool, 'Actual Codex request did not advertise the authorized AliasAgent read_file function');
+  assert(tool, 'Actual Codex request did not advertise ' + action);
   assert.equal(++current.calls, 1, 'Duplicate tool request');
-  const args = JSON.stringify({ path: filename });
+  const args = JSON.stringify(storage ? {pass:false, message:current.reply, members:[]} : { path: filename });
   const item = { type: 'function_call', id: 'fc_' + id, call_id: current.callId,
     name: tool.name, ...(namespace && { namespace }), arguments: args, status: 'completed' };
   const fields = { item_id: item.id, output_index: 0 };
@@ -335,7 +347,7 @@ async function cleanChildren(children) {
   }
 }
 
-async function start() {
+async function start(hostExe, workerFile) {
   const launchId = randomUUID();
   // Packaged daily hosts require a nonzero explicit port; bind ownership is verified below.
   const port = await availableLoopbackPort();
@@ -448,7 +460,7 @@ async function start() {
 function boundThread(sessionId) {
   const db = new DatabaseSync(path.join(data, 'aliasagent.db'), { readOnly: true });
   try {
-    return db.prepare('SELECT external_thread_id AS threadId FROM sessions WHERE id = ?').get(sessionId)?.threadId;
+    return db.prepare(storage ? 'SELECT external_thread_id AS threadId FROM group_members WHERE group_session_id = ?' : 'SELECT external_thread_id AS threadId FROM sessions WHERE id = ?').get(sessionId)?.threadId;
   } finally { db.close(); }
 }
 
@@ -461,44 +473,55 @@ async function sendTurn(instance, sessionId, roundNumber) {
     upstreamSeen: received.resolve, upstreamFailed: received.reject, pidObserved };
   const sendId = randomUUID();
   const sending = instance.call('agent.send', {
-    sessionId, clientSendId: sendId, text: 'Use the authorized read_file on ' + filename,
+    sessionId, clientSendId: sendId, text: storage ? 'Verify isolated thread, round ' + roundNumber : 'Use the authorized read_file on ' + filename,
   });
   sending.catch(() => {});
   let codexPid;
   try {
     await Promise.race([
       received.promise,
-      sending.then(result => { fs.writeFileSync(path.join(diagnostics,'early-result-'+roundNumber+'.json'),JSON.stringify({status:result.status,error:redact(String(result.error))})); throw serverFailure ?? new Error('Turn ended before actual Codex requested the file'); }),
+      sending.then(result => { if (round.calls) return; fs.writeFileSync(path.join(diagnostics,'early-result-'+roundNumber+'.json'),JSON.stringify({status:result.status,error:redact(String(result.error))})); throw serverFailure ?? new Error('Turn ended before actual Codex requested the file'); }),
       delay(40000, undefined, { ref: false }).then(() => { throw new Error('No loopback Responses request was received'); }),
     ]);
     codexPid = await instance.codexPid();
+    checkDesktop();
   } finally { pidObserved.resolve(); }
   const result = await sending;
   if (serverFailure) throw serverFailure;
   assert.equal(result.status, 'completed');
-  assert.equal(result.finalText, round.reply);
+  if (!storage) assert.equal(result.finalText, round.reply);
   assert.equal(round.calls, 1);
   assert.equal(round.results, 1);
   const history = (await instance.call('message.query', { sessionId, pageSize: 30 })).messages;
   assert(history.some(entry => entry.content === round.reply), 'Delivery missing from public product history');
-  assert(JSON.stringify(history).includes('read_file'), 'Tool is missing from persisted product history');
-  return { hostPid: instance.pid, codexPid, clientSendId: sendId, readRequests: round.calls,
+  if (!storage) assert(JSON.stringify(history).includes('read_file'), 'Tool is missing from persisted product history');
+  return { hostPid: instance.pid, codexPid, clientSendId: sendId, tool: action, toolRequests: round.calls,
     verifiedToolOutputs: round.results, searches: round.searchRequests, delivered: true };
 }
 
-const evidence = { source: 'installed Codex App Server and real AliasAgent MCP read_file; synthetic loopback Responses model', ...binaries };
+const evidence = { source: 'installed Codex App Server and real AliasAgent MCP ' + action + '; synthetic loopback Responses model', ...binaries };
 let instance;
 let stage = 'first-startup';
 try {
-  instance = await start();
+  if (upgrading) {
+    const old = fs.realpathSync(previousCore);
+    evidence.priorNativeCoreSha256 = hash(old);
+    assert.notEqual(evidence.priorNativeCoreSha256, binaries.workerSha256);
+    fs.copyFileSync(path.join(codexHome,'config.toml'), path.join(desktopHome,'config.toml'));
+    instance = await start(old, old);
+  } else {
+    instance = await start(hostExe, workerFile);
+  }
   stage = 'first-cli-config';
   await instance.call('config.save', { providers: { [toolProvider]: {
     kind: 'codex', command: codex, startup_timeout_ms: 20000, shutdown_timeout_ms: 5000,
   } } });
   await instance.call('template.save', { name: template, provider: toolProvider, model, tools: ['read_file'] });
-  const { session } = await instance.call('session.create', {
+  const session = storage ? (await instance.call('group.create', {
+    title:'Codex isolated group', owner:{templateName:template, name:'QA'}, workspace,
+  })).group : (await instance.call('session.create', {
     title: 'Stage 2 isolated Codex read', workspace, agentType: template,
-  });
+  })).session;
   evidence.sessionId = session.id;
   stage = 'first-real-codex-turn';
   evidence.first = await sendTurn(instance, session.id, 1);
@@ -510,7 +533,10 @@ try {
   instance = undefined;
   fs.writeFileSync(path.join(output, 'checkpoint.json'), JSON.stringify({ ...evidence, stage }, null, 2));
   stage = 'second-startup';
-  instance = await start();
+  const oldRollout = upgrading ? fs.readdirSync(path.join(desktopHome,'sessions'), {recursive:true})
+    .find(name => name.endsWith('-' + thread + '.jsonl')) : undefined;
+  if (upgrading) assert(oldRollout, 'Missing legacy thread before upgrade');
+  instance = await start(hostExe, workerFile);
   const history = (await instance.call('message.query', { sessionId: session.id, pageSize: 30 })).messages;
   assert(history.some(entry => entry.content === 'Verified isolated file, round 1'));
   stage = 'second-real-codex-turn';
@@ -519,6 +545,18 @@ try {
   assert.equal(boundThread(session.id), thread, 'Persisted native thread was replaced');
   await instance.stop();
   instance = undefined;
+  checkDesktop();
+  if (storage) {
+    const rollouts = fs.readdirSync(path.join(codexHome, 'sessions'), {recursive: true})
+      .filter(name => name.endsWith('-' + thread + '.jsonl'));
+    assert.equal(rollouts.length, 1, 'Expected exactly one persistent private rollout');
+    evidence.storage = {personalFileUnchanged: true, nativeThread: thread, rollout: rollouts[0]};
+    if (upgrading) {
+      assert(!fs.existsSync(path.join(desktopHome,'sessions',oldRollout)));
+      assert(fs.existsSync(path.join(desktopHome, 'archived_sessions', path.basename(oldRollout))));
+      evidence.storage.oldThreadArchived = true;
+    } else evidence.storage.desktopUnchanged = true;
+  }
   evidence.sameNativeThread = true;
   evidence.priorDeliveryReadAfterRestart = true;
   fs.writeFileSync(path.join(output, 'evidence.json'), JSON.stringify(evidence, null, 2));

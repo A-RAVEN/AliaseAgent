@@ -178,7 +178,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 
 ### Codex 型 Provider（外部 harness）
 
-把 Codex 这类**外部 agent harness** 当成一种特殊 provider：用 `kind: "codex"` 的 provider 建普通模板，模板仍按 provider 名字引用（模板侧没有新字段）。它不需要 `api_key` / `base_url`；模型与思考档位来自 Codex 自己（`model/list`，失败时回退 `~/.codex/models_cache.json`）。完整用法、限制与失败症状见 [外部 harness agent](external-harness-agent.md)。
+把 Codex 这类**外部 agent harness** 当成一种特殊 provider：用 `kind: "codex"` 的 provider 建普通模板，模板仍按 provider 名字引用（模板侧没有新字段）。它不需要 `api_key` / `base_url`；模型与思考档位来自 Codex 自己（`model/list`，失败时回退 `<当前数据根>/codex/models_cache.json`）。完整用法、限制与失败症状见 [外部 harness agent](external-harness-agent.md)。
 
 ```json
 {
@@ -219,7 +219,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | `shutdown_timeout_ms` | Codex provider | 关闭外部进程与等待取消中断的上限（毫秒）。缺失或非法回落 `5000` 并留一行日志；范围 `100..60000`。缺省与范围复用 `kMcpDefaultShutdownTimeoutMs` 等 MCP 关闭常量。对 HTTP provider 不适用 | `5000` |
 | `api_key` | 每个 HTTP provider | 模型服务的 key | HTTP provider 必填，缺了会报数据结构错误；Codex provider 不需要（也不写回） |
 | `base_url` | 每个 HTTP provider | 服务地址 | HTTP provider 空字符串；Codex provider 不需要（也不写回） |
-| `models` | 每个供应商 | 模型目录快照：HTTP provider 来自上一次"探测"从网关 `GET /v1/models` 取回的条目数组；Codex provider 来自 `model/list`（失败回退 `~/.codex/models_cache.json`）。没探测过就不写这个键（按空目录读） | 空目录（`Providers` 页显示"未探测"） |
+| `models` | 每个供应商 | 模型目录快照：HTTP provider 来自上一次"探测"从网关 `GET /v1/models` 取回的条目数组；Codex provider 来自 `model/list`（失败回退 `<当前数据根>/codex/models_cache.json`）。没探测过就不写这个键（按空目录读） | 空目录（`Providers` 页显示"未探测"） |
 | `discovered_at` | 每个供应商 | 上一次探测成功的时刻（UTC ISO 8601）；没探测过就不写这个键 | 从未探测 |
 | `agent_types` | 顶层 | agent 模板表；每个会话按自己保存的模板名选一个（历史会话没有记录时用 `general`）。每个会话用的模板名保存在数据库 `sessions.agent_type` 列里 | 会话引用的模板不存在时，创建 Agent 失败并显示模板名，不会悄悄改用 `general` |
 | `provider` | 每个 agent | 用哪个供应商（对应 `providers` 里的键名） | 必填；引用了未定义的 provider 会拒绝创建实例 |

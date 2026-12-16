@@ -179,7 +179,7 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 
 ### Requirement: 外部 harness agent 的用户文档
 
-用户指南 SHALL 同时覆盖 Codex 和 Antigravity 的安装、配置、权限、单聊与群聊使用、限制与恢复。
+指南 SHALL 说明独立 CODEX_HOME 的首次登录、同环境复用、旧线程核对和归档边界。用户指南 SHALL 同时覆盖 Codex 和 Antigravity 的安装、配置、权限、单聊与群聊使用、限制与恢复。
 
 #### Scenario: 首次阅读接入指南
 - **WHEN** 用户查看两种外部执行方式
@@ -187,7 +187,7 @@ Configuration keys and tool names that appear in the usage documents SHALL be ve
 
 #### Scenario: 判断风险与恢复范围
 - **WHEN** 用户核对执行成本、工作区影响与失败恢复
-- **THEN** 已知限制 SHALL 如实写出：外部 harness **自带**的工具由外部程序执行（经 MCP 桥转发的应用工具仍由本产品 sidecar 执行）、工作区边界对自带工具无效、Codex 单聊没有沙箱也没有审批提示且操作可能不可撤销，群聊受正式工作授权约束，Antigravity 单聊应注明实际权限与外部策略；不转发图片附件（界面提示「图片未发送」）；turn 失败后下一轮可能重复投递同一批公开行；thread 丢失后更早的 native 历史不可恢复；仅保存模板不重建实例不会热更新运行中的外部成员；每个执行中的外部成员独占相应运行器进程，执行结束回收（内存/句柄成本随成员数增长）；MCP 令牌走 loopback、本机其它进程若拿到令牌可冒充该成员；Codex 版本/协议变化可能导致适配失败；`model/list` 依赖登录/网络，失败时会回退 `~/.codex/models_cache.json`，两者都失败只能手填模型。文档 SHALL 写明外部成员**可担任群主**、可经桥使用模板勾选的全部应用工具（2026-12-05 用户裁定），MUST NOT 再出现「外部成员暂不能担任群主」「工具对 Codex provider 不适用」的旧口径。文档 MUST NOT 声称支持 Claude Code、MUST NOT 声称本产品对外部成员做压缩或画占用环、MUST NOT 发明「最近 N 条」历史窗口、MUST NOT 再写模板级 `kind` 或 `external_harness` 顶层块。
+- **THEN** 已知限制 SHALL 如实写出：外部 harness **自带**的工具由外部程序执行（经 MCP 桥转发的应用工具仍由本产品 sidecar 执行）、工作区边界对自带工具无效、Codex 单聊没有沙箱也没有审批提示且操作可能不可撤销，群聊受正式工作授权约束，Antigravity 单聊应注明实际权限与外部策略；不转发图片附件（界面提示「图片未发送」）；turn 失败后下一轮可能重复投递同一批公开行；thread 丢失后更早的 native 历史不可恢复；仅保存模板不重建实例不会热更新运行中的外部成员；每个执行中的外部成员独占相应运行器进程，执行结束回收（内存/句柄成本随成员数增长）；MCP 令牌走 loopback、本机其它进程若拿到令牌可冒充该成员；Codex 版本/协议变化可能导致适配失败；`model/list` 依赖登录/网络，失败时会回退 `<当前数据根>/codex/models_cache.json`，两者都失败只能手填模型。文档 SHALL 写明外部成员**可担任群主**、可经桥使用模板勾选的全部应用工具（2026-12-05 用户裁定），MUST NOT 再出现「外部成员暂不能担任群主」「工具对 Codex provider 不适用」的旧口径。文档 MUST NOT 声称支持 Claude Code、MUST NOT 声称本产品对外部成员做压缩或画占用环、MUST NOT 发明「最近 N 条」历史窗口、MUST NOT 再写模板级 `kind` 或 `external_harness` 顶层块。
 
 #### Scenario: 查找外部目标配置示例
 - **WHEN** 用户查找字段和默认值

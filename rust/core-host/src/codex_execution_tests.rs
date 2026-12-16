@@ -17,6 +17,49 @@ use windows_sys::Win32::{
 
 const GENERATION: &str = "codex-fixture";
 
+#[test]
+fn codex_storage_restricts_archive_and_account_operations() {
+    use super::CodexLifecycle;
+    let msg = |name: &str, params: Value| json!({"message":{"method":name,"params":params,"id":1}});
+    let mut regular = CodexLifecycle::default();
+    let thread = json!({"threadId":"ours"});
+    assert!(
+        regular
+            .command(msg("account/read", json!({"refreshToken":false})))
+            .is_ok()
+    );
+    assert!(
+        regular
+            .command(msg("account/read", json!({"refreshToken":true})))
+            .is_err()
+    );
+    assert!(
+        regular
+            .command(msg("thread/archive", thread.clone()))
+            .is_err()
+    );
+    let mut archive = CodexLifecycle {
+        archive_thread: Some("ours".into()),
+        ..Default::default()
+    };
+    for method in ["thread/read", "thread/archive"] {
+        assert!(archive.command(msg(method, thread.clone())).is_ok());
+        assert!(
+            archive
+                .command(msg(method, json!({"threadId":"other"})))
+                .is_err()
+        );
+    }
+    for method in [
+        "account/read",
+        "turn/start",
+        "thread/resume",
+        "thread/start",
+    ] {
+        assert!(archive.command(msg(method, thread.clone())).is_err());
+    }
+}
+
 struct Fixture {
     directory: PathBuf,
     executable: PathBuf,

@@ -89,7 +89,7 @@
 
 ## 三、独立能力候选（不阻塞上述主线）
 
-**Codex 会话独立存储（2026-12-16 已定方案，待立项）。** AliasAgent 启动的 Codex 成员使用独立的 `CODEX_HOME`，将持久对话与用户的 Codex 桌面应用分开。新对话在运行中和结束后都不出现在用户的 Codex 侧栏。各成员保留自己的线程，重启后在原线程继续对话。优先复用已有登录态，兼容性待验证。历史对话仅按 AliasAgent 保存的线程 ID 确认归属，验证迁移后能续聊再归档原记录，保留用户自行创建的对话。
+**[Codex 会话独立存储](../openspec/changes/archive/2026-12-17-isolate-codex-session-storage/verification.md)（2026-12-17）。** 每个环境使用独立 CODEX_HOME，成员按原线程续聊。同一环境共用登录，首次可能需要单独登录。已用本机 Codex 和隔离模型验证新会话、重启和跨版本迁移。历史记录按成员绑定和来源核对，独立副本完成后续一轮并保存水位后才归档旧线程。没有批量触碰桌面会话。
 
 **群成员压缩摘要的固定视角（2026-12-11 已实现）。** 普通网关群成员的私有摘要按稳定成员 ID 确定归属。一级摘要记录本人的行为时写成 `你[成员名]`；二级合并继续读取并保存带名正文。其他成员沿用各自署名，用户称“用户”，直接引语保留原话。[OpenSpec 提案](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/proposal.md) · [群聊读回验收](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/acceptance.md) · [真实摘要生成验收](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/generation-acceptance.md)
 

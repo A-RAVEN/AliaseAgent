@@ -9,12 +9,19 @@ mod app_server;
 mod bridge;
 mod delivery;
 mod events;
+mod migration;
+mod storage;
 
 use app_server::Server;
 pub(crate) use app_server::{codex_path, known_codex, models};
 use bridge::Guard;
 pub(crate) use bridge::mcp;
 use delivery::Delivery;
+
+pub(crate) fn catalog_cache(core: &Core) -> Result<PathBuf, RpcError> {
+    let (home, _) = storage::layout(core, None)?;
+    Ok(home.join("models_cache.json"))
+}
 
 enum Runner {
     Codex(Server),
@@ -64,12 +71,7 @@ fn verify_group_sandbox(response: &Value) -> Result<(), RpcError> {
     Ok(())
 }
 
-fn codex_thread_params(
-    cfg: &model::Config,
-    system: &str,
-    group: bool,
-    guard: &Guard,
-) -> Value {
+fn codex_thread_params(cfg: &model::Config, system: &str, group: bool, guard: &Guard) -> Value {
     let mut params = json!({"cwd":cfg.workspace,"approvalPolicy":"never","sandbox":"danger-full-access","developerInstructions":system});
     // "never" forbids asking for approval. Delegate only this bridge's advertised
     // tools to Binding::call, which checks the active lease and work permission.
@@ -105,15 +107,25 @@ async fn open_thread(
     if let Some(id) = thread {
         let mut resume = params.clone();
         resume["threadId"] = json!(id);
+        if let Some(import) = &server.migration {
+            resume["path"] = json!(import.target);
+        }
         match server.request("thread/resume", resume).await {
             Ok(v) if v["thread"]["id"] == id => {
+                if let Some(import) = &server.migration {
+                    import.verify(&v["thread"], false)?;
+                }
                 if group {
                     verify_group_sandbox(&v)?;
                 }
                 return Ok((id.into(), false));
             }
             Ok(_) => return Err(failed("Codex 恢复了错误的会话")),
-            Err(err) if !preserve && err.message.starts_with("Codex thread/resume rejected") => {
+            Err(err)
+                if !preserve
+                    && server.migration.is_none()
+                    && err.message.starts_with("Codex thread/resume rejected") =>
+            {
                 eprintln!(
                     "[native] codex thread resume rejected, starting a new thread with bootstrap"
                 );
@@ -167,6 +179,18 @@ async fn setup(
             Some((&key, &guard.token)),
         )
         .await?;
+        if server.trusted
+            && let Some(id) = thread.as_deref()
+            && delivery.previous.as_deref() == Some(id)
+        {
+            match migration::Migration::prepare(&turn.core, &key, id).await {
+                Ok(import) => server.migration = import,
+                Err(e) => eprintln!(
+                    "[native] codex legacy import skipped thread={id} code={}",
+                    e.code
+                ),
+            }
+        }
         let (opened, created) = open_thread(
             &mut server,
             cfg,
@@ -351,10 +375,26 @@ pub(super) async fn execute(
         ];
     }
     drop(guard);
+    let migration = match &mut server {
+        Runner::Codex(c) => c.migration.take(),
+        _ => None,
+    };
     server.close().await;
     turn.check()?;
     let reply = outcome?;
     delivery.save(turn, cfg, &thread)?;
+    if let Some(import) = migration
+        && import.id == thread
+        && !fresh
+    {
+        match import.archive(&turn.core, &cfg.provider).await {
+            Ok(()) => eprintln!("[native] codex legacy thread archived thread={thread}"),
+            Err(e) => eprintln!(
+                "[native] codex legacy thread retained thread={thread} code={}",
+                e.code
+            ),
+        }
+    }
     Ok(reply)
 }
 
@@ -408,9 +448,12 @@ mod tests {
         drop(empty);
         let guard = Guard::register(turn, &cfg, &json!([{"name":"repo.lookup"}]));
         let params = codex_thread_params(&cfg, "", false, &guard);
-        assert_eq!(params["config"], json!({
-            "mcp_servers.aliasagent.tools":{"repo.lookup":{"approval_mode":"approve"}}
-        }));
+        assert_eq!(
+            params["config"],
+            json!({
+                "mcp_servers.aliasagent.tools":{"repo.lookup":{"approval_mode":"approve"}}
+            })
+        );
         drop(guard);
         turn.finish();
     }

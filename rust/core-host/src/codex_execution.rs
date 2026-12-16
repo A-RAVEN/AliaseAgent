@@ -35,6 +35,7 @@ struct Launch {
     arguments: Vec<String>,
     environment: BTreeMap<String, String>,
     inherit_environment: bool,
+    archive_thread: Option<String>,
     startup_timeout_ms: u64,
     shutdown_timeout_ms: u64,
 }
@@ -137,7 +138,9 @@ fn build_command(launch: &Launch) -> Result<Command, &'static str> {
         .env_remove("ALIASAGENT_PIPE_WORKER")
         .env_remove("ALIASAGENT_PIPE_PORT")
         .env_remove("ALIASAGENT_EXECUTION_VERSION")
-        .env_remove("ALIASAGENT_LAUNCH_ID");
+        .env_remove("ALIASAGENT_LAUNCH_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("CODEX_INTERNAL_ORIGINATOR_OVERRIDE");
     #[cfg(windows)]
     command.creation_flags(
         windows_sys::Win32::System::Threading::CREATE_SUSPENDED
@@ -156,6 +159,7 @@ enum Opens {
 
 #[derive(Default)]
 struct CodexLifecycle {
+    archive_thread: Option<String>,
     thread: Option<String>,
     turn: Option<String>,
     pending: BTreeMap<u64, Opens>,
@@ -194,21 +198,35 @@ impl CodexLifecycle {
             .thread
             .as_deref()
             .is_some_and(|thread| params["threadId"].as_str() == Some(thread));
-        let opens = match message["method"].as_str() {
-            Some("thread/start") => Some(Opens::Thread),
-            Some("thread/resume") if params["threadId"].is_string() => Some(Opens::Thread),
-            Some("turn/start") if matches_thread => Some(Opens::Turn),
-            Some("turn/interrupt")
-                if matches_thread
-                    && self
-                        .turn
-                        .as_deref()
-                        .is_some_and(|turn| params["turnId"].as_str() == Some(turn)) =>
+        // An archive job may inspect and archive just the verified legacy ID.
+        // It cannot start or resume threads, send turns or change account state.
+        let opens = if let Some(target) = &self.archive_thread {
+            if !matches!(
+                message["method"].as_str(),
+                Some("thread/read" | "thread/archive")
+            ) || params != &json!({"threadId":target})
             {
-                None
+                return Err("codex_invalid_archive_command");
             }
-            Some("model/list" | "mcpServerStatus/list") => None,
-            _ => return Err("codex_invalid_lifecycle_command"),
+            None
+        } else {
+            match message["method"].as_str() {
+                Some("thread/start") => Some(Opens::Thread),
+                Some("thread/resume") if params["threadId"].is_string() => Some(Opens::Thread),
+                Some("turn/start") if matches_thread => Some(Opens::Turn),
+                Some("turn/interrupt")
+                    if matches_thread
+                        && self
+                            .turn
+                            .as_deref()
+                            .is_some_and(|turn| params["turnId"].as_str() == Some(turn)) =>
+                {
+                    None
+                }
+                Some("model/list" | "mcpServerStatus/list") => None,
+                Some("account/read") if params == &json!({"refreshToken":false}) => None,
+                _ => return Err("codex_invalid_lifecycle_command"),
+            }
         };
         if self.pending.contains_key(&id) || (opens.is_some() && self.pending.len() >= 16) {
             return Err("codex_pending_lifecycle_limit");
@@ -356,7 +374,7 @@ pub async fn run(
         };
         initialization?;
         emit(&sink, json!({"kind":"started","pid":pid})).await?;
-        let mut lifecycle = CodexLifecycle::default();
+        let mut lifecycle = CodexLifecycle {archive_thread:launch.archive_thread.clone(),..Default::default()};
         let mut close_deadline = None;
         let mut stdout_open = true;
         loop {

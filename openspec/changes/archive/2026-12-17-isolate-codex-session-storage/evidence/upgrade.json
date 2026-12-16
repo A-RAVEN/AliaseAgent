@@ -1,0 +1,38 @@
+{
+  "source": "installed Codex App Server and real AliasAgent MCP group_route; synthetic loopback Responses model",
+  "manifestSha256": "966c51af6cf831c60fce0851969c3c07a66df488e9548b901ceaeffbdfc2ea14",
+  "hostSha256": "c1ed6bbf77e09ee915e2aa7b0949a7963547de52bfa9aafb9aa2a58bf226e068",
+  "workerSha256": "c1ed6bbf77e09ee915e2aa7b0949a7963547de52bfa9aafb9aa2a58bf226e068",
+  "codexSha256": "1b282960b16ec4295ca060ea1dd3f7db6825f6d4c5f030c8e63fb78ab717c418",
+  "cliSha256": "72e343414c5e7a57fdec1811331342a6749243b54eee356ac23dc2abe3f4205e",
+  "priorNativeCoreSha256": "a6777508db68eb13286a7674f6b28501120c299bac6554e562f1f3b2c299a075",
+  "sessionId": "5f2bf7f4-a0dc-47d6-8ac9-32fd36c299f4",
+  "first": {
+    "hostPid": 13408,
+    "codexPid": 21096,
+    "clientSendId": "3a0d2704-afd0-49e2-9f1f-2ba6d2f65f37",
+    "tool": "group_route",
+    "toolRequests": 1,
+    "verifiedToolOutputs": 1,
+    "searches": 0,
+    "delivered": true
+  },
+  "second": {
+    "hostPid": 47424,
+    "codexPid": 20412,
+    "clientSendId": "fe5e2e2a-ebf2-47f9-ab0a-fd80610da7b4",
+    "tool": "group_route",
+    "toolRequests": 1,
+    "verifiedToolOutputs": 1,
+    "searches": 0,
+    "delivered": true
+  },
+  "storage": {
+    "personalFileUnchanged": true,
+    "nativeThread": "01a28036-0cf3-7ad0-8983-72f49d0c4816",
+    "rollout": "2026\\12\\17\\rollout-2026-12-17T02-55-55-01a28036-0cf3-7ad0-8983-72f49d0c4816.jsonl",
+    "oldThreadArchived": true
+  },
+  "sameNativeThread": true,
+  "priorDeliveryReadAfterRestart": true
+}

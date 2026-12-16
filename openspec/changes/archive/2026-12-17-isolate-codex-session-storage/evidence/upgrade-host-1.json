@@ -1,0 +1,13 @@
+{
+  "pid": 13408,
+  "port": 64055,
+  "ready": true,
+  "workerPid": 23620,
+  "exitCode": 0,
+  "signal": null,
+  "codexPid": 21096,
+  "shutdownAcknowledged": true,
+  "hostReleased": true,
+  "forcedChildren": [],
+  "childrenReleased": true
+}

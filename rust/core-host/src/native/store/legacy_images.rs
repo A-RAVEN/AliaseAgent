@@ -21,7 +21,7 @@ pub fn native_image_candidates(
     if !component(thread) || !component(item) {
         return vec![];
     }
-    let mut homes = Vec::new();
+    let mut homes = vec![core.root.join("codex")];
     if core.profile != "test" {
         let home = env::var_os("CODEX_HOME")
             .map(PathBuf::from)
@@ -33,9 +33,6 @@ pub fn native_image_candidates(
         if let Some(h) = home {
             homes.push(h)
         }
-    }
-    if core.profile != "daily" {
-        homes.push(core.root.join("codex"))
     }
     if let Some(m) = member.filter(|s| component(s)) {
         homes.push(core.root.join("external").join(m));

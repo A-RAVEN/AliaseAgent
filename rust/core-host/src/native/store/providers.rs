@@ -1,5 +1,4 @@
 use super::*;
-use std::path::PathBuf;
 use std::time::Duration;
 
 fn now() -> String {
@@ -614,18 +613,10 @@ async fn codex_models(core: &Core, p: &Value) -> Value {
         }
         Err(e) => e.to_string(),
     };
-    let home = if core.profile == "test" {
-        core.root.join("codex")
-    } else {
-        std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                    .map(|d| PathBuf::from(d).join(".codex"))
-            })
-            .unwrap_or_else(|| core.root.join("codex"))
+    let path = match super::super::chat::external::catalog_cache(core) {
+        Ok(path) => path,
+        Err(e) => return failure(format!("model/list：{reason}，独立缓存目录不可用：{e}")),
     };
-    let path = home.join("models_cache.json");
     let cache = match std::fs::read(&path)
         .map_err(RpcError::from)
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(RpcError::from))

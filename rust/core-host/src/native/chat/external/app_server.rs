@@ -235,20 +235,6 @@ pub(super) fn filtered_environment() -> HashMap<String, String> {
         .collect()
 }
 
-fn home(core: &Core) -> PathBuf {
-    if core.profile == "test" {
-        return core.root.join("codex");
-    }
-    env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                .map(|p| PathBuf::from(p).join(".codex"))
-        })
-        .unwrap_or_else(|| core.root.join("codex"))
-}
-
 fn settings(
     core: &Core,
     identity: Option<(&str, &str)>,
@@ -259,7 +245,14 @@ fn settings(
     } else {
         filtered_environment()
     };
-    let mut account = home(core);
+    let (account, state) = storage::layout(core, identity.map(|(key, _)| key))?;
+    environment.insert(
+        "CODEX_SQLITE_HOME".into(),
+        state.to_string_lossy().into_owned(),
+    );
+    if core.profile != "test" {
+        args.extend(["-c".into(), format!("sqlite_home={}", json!(state))]);
+    }
     #[cfg(windows)]
     if !env::vars_os().any(|(key, _)| {
         matches!(
@@ -273,27 +266,11 @@ fn settings(
         environment.insert("HTTP_PROXY".into(), proxy.clone());
         environment.insert("HTTPS_PROXY".into(), proxy);
     }
-    if let Some((key, token)) = identity {
-        if key.is_empty()
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return Err(invalid("外部成员标识无效"));
-        }
-        let folder = core.root.join("external").join(key);
-        fs::create_dir_all(&folder)?;
-        if !folder
-            .canonicalize()?
-            .starts_with(core.root.canonicalize()?)
-        {
-            return Err(invalid("外部成员目录越界"));
-        }
+    if let Some((_, token)) = identity {
         let endpoint = format!("http://127.0.0.1:{}/mcp/{token}", core.port);
         if core.profile == "test" {
             // Only the fixture's private home uses a file. Deployment never
             // writes MCP credentials to the user's Codex configuration.
-            account = folder;
             let path = account.join("config.toml");
             if path.symlink_metadata().is_ok() {
                 if !path.is_file()
@@ -308,10 +285,6 @@ fn settings(
             let mut file = fs::File::create_new(path)?;
             writeln!(file, "[mcp_servers.aliasagent]\nurl = \"{endpoint}\"")?;
         } else {
-            environment.insert(
-                "CODEX_SQLITE_HOME".into(),
-                folder.to_string_lossy().into_owned(),
-            );
             args.extend([
                 "-c".into(),
                 format!("mcp_servers.aliasagent.url=\"{endpoint}\""),
@@ -333,9 +306,6 @@ fn settings(
         let bypass = hosts.join(",");
         environment.insert("NO_PROXY".into(), bypass.clone());
         environment.insert("no_proxy".into(), bypass);
-    }
-    if core.profile == "test" {
-        fs::create_dir_all(&account)?;
     }
     environment.insert("CODEX_HOME".into(), account.to_string_lossy().into_owned());
     Ok((args, environment))
@@ -390,6 +360,8 @@ async fn locate(
 }
 
 pub(super) struct Server {
+    pub(super) trusted: bool,
+    pub(super) migration: Option<migration::Migration>,
     run: Run,
     serial: u64,
     buffered: VecDeque<Value>,
@@ -399,7 +371,11 @@ pub(super) struct Server {
 }
 // Older runners can silently ignore unknown turn fields. Require schema
 // support before starting a group App Server or delivering any conversation.
-async fn check_group_protocol(executable: &Path, core: &Core) -> Result<(), RpcError> {
+async fn check_group_protocol(
+    executable: &Path,
+    core: &Core,
+    environment: &HashMap<String, String>,
+) -> Result<(), RpcError> {
     let dir = core.root.join(format!("runner-schema-{}", new_id()));
     fs::create_dir(&dir)?;
     struct Scratch(PathBuf);
@@ -410,14 +386,18 @@ async fn check_group_protocol(executable: &Path, core: &Core) -> Result<(), RpcE
     }
     let _scratch = Scratch(dir.clone());
     let mut cmd = tokio::process::Command::new(executable);
-    cmd.args([
-        "app-server",
-        "generate-json-schema",
-        "--experimental",
-        "--out",
-    ])
-    .arg(&dir)
-    .kill_on_drop(true);
+    if core.profile != "daily" {
+        cmd.env_clear();
+    }
+    cmd.envs(environment)
+        .args([
+            "app-server",
+            "generate-json-schema",
+            "--experimental",
+            "--out",
+        ])
+        .arg(&dir)
+        .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     let status = cmd.output().await?;
@@ -433,12 +413,40 @@ async fn check_group_protocol(executable: &Path, core: &Core) -> Result<(), RpcE
     Ok(())
 }
 
+fn login_required(account: &Value, root: &Path) -> Result<(), RpcError> {
+    if account["requiresOpenaiAuth"] == true && account["account"].is_null() {
+        return Err(failed(format!(
+            "AliasAgent 的独立 Codex 尚未登录。请将 CODEX_HOME 设为 {} 并执行 codex login，再重试。",
+            root.join("codex").display()
+        )));
+    }
+    Ok(())
+}
+
 impl Server {
     pub async fn open(
         core: &Core,
         provider: &Value,
         workspace: &Path,
         identity: Option<(&str, &str)>,
+    ) -> Result<Self, RpcError> {
+        Self::launch(core, provider, workspace, identity, None).await
+    }
+
+    pub(super) async fn archive_reader(
+        core: &Core,
+        provider: &Value,
+        source: &migration::Migration,
+    ) -> Result<Self, RpcError> {
+        Self::launch(core, provider, &core.root, None, Some(source)).await
+    }
+
+    async fn launch(
+        core: &Core,
+        provider: &Value,
+        workspace: &Path,
+        identity: Option<(&str, &str)>,
+        archive: Option<&migration::Migration>,
     ) -> Result<Self, RpcError> {
         let start = provider["startup_timeout_ms"]
             .as_u64()
@@ -450,21 +458,37 @@ impl Server {
             .unwrap_or(5000);
         let startup = Duration::from_millis(start);
         timeout(startup,async {
-            let (mut arguments,environment)=settings(core,identity)?;
+            let (mut arguments,mut environment)=settings(core,identity)?;
             let inherit=core.profile=="daily";
             let executable=locate(provider,&environment,inherit).await?;
+            let trusted=core.profile!="test" && known_codex(&executable);
+            if let Some(old)=archive {
+                if !trusted {return Err(invalid("旧线程归档只支持已发现的 Codex"))}
+                environment.insert("CODEX_HOME".into(),old.desktop.to_string_lossy().into_owned());
+                environment.insert("CODEX_SQLITE_HOME".into(),old.index.to_string_lossy().into_owned());
+                arguments=vec!["app-server".into(),"-c".into(),format!("sqlite_home={}",json!(old.index)),
+                    "-c".into(),"features.plugins=false".into(),"-c".into(),"features.apps=false".into()];
+            }
             if identity.is_some_and(|(key,_)|!key.starts_with("session-")){
-                check_group_protocol(&executable,core).await?;
+                check_group_protocol(&executable,core,&environment).await?;
                 for setting in ["features.shell_tool=false","features.unified_exec=false","features.plugins=false","features.multi_agent=false","features.multi_agent_v2=false","features.apps=false","web_search=\"disabled\""]{
                     arguments.extend(["-c".to_owned(),setting.to_owned()]);
                 }
             }
             let mut run=core.start("codex.appServer",json!({"executable":executable,"workspace":workspace,"arguments":arguments,
-                "environment":environment,"inheritEnvironment":inherit,"startupTimeoutMs":start,"shutdownTimeoutMs":shutdown}))?;
+                "environment":environment,"inheritEnvironment":inherit,"archiveThread":archive.map(|m|&m.id),"startupTimeoutMs":start,"shutdownTimeoutMs":shutdown}))?;
             let event=run.next().await?.ok_or_else(||failed("Codex 启动前退出"))?;
             if event["kind"]!="started"{return Err(failed("Codex 握手失败"))}
             eprintln!("[native] codex initialized pid={}",event["pid"]);
-            Ok(Self{run,serial:0,buffered:VecDeque::new(),chunks:vec![],shutdown:Duration::from_millis(shutdown),startup})
+            let mut server=Self{run,trusted,migration:None,serial:0,buffered:VecDeque::new(),chunks:vec![],shutdown:Duration::from_millis(shutdown),startup};
+            if trusted && archive.is_none() && identity.is_some() {
+                let account=server.request("account/read",json!({"refreshToken":false})).await?;
+                if let Err(error)=login_required(&account,&core.root){
+                    server.close().await;
+                    return Err(error);
+                }
+            }
+            Ok(server)
         }).await.map_err(|_|failed("Codex 启动超时"))?
     }
 
@@ -577,9 +601,14 @@ impl Server {
         .map_err(|_| failed(format!("Codex {method} 超时")))?
     }
 
-    pub(super) async fn catalog(&mut self, thread:&str, owner:bool)->Result<(),RpcError>{
-        let rows=self.pages("mcpServerStatus/list",json!({"threadId":thread,"detail":"toolsAndAuthOnly"})).await?;
-        check_catalog(&rows,owner)
+    pub(super) async fn catalog(&mut self, thread: &str, owner: bool) -> Result<(), RpcError> {
+        let rows = self
+            .pages(
+                "mcpServerStatus/list",
+                json!({"threadId":thread,"detail":"toolsAndAuthOnly"}),
+            )
+            .await?;
+        check_catalog(&rows, owner)
     }
     pub async fn pages(&mut self, method: &str, mut params: Value) -> Result<Vec<Value>, RpcError> {
         let mut rows = vec![];
@@ -618,6 +647,75 @@ pub(crate) async fn models(core: &Core, provider: &Value) -> Result<Vec<Value>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn codex_storage_separates_members_catalog_and_test_credentials() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        let mut core = fixture.turn.core.clone();
+        for env in ["daily", "dev"] {
+            core.profile = env.into();
+            let root = &core.root;
+            let (args, a) = settings(&core, Some(("member-a", "bridge-a"))).unwrap();
+            let (_, b) = settings(&core, Some(("member-b", "bridge-b"))).unwrap();
+            let (_, c) = settings(&core, None).unwrap();
+            let (_, solo) = settings(&core, Some(("session-1", "bridge-single"))).unwrap();
+            assert!(args.iter().any(|s| s.contains("bridge-a")));
+            let states: HashSet<_> = [&a, &b, &c, &solo]
+                .into_iter()
+                .map(|m| {
+                    assert_eq!(Path::new(&m["CODEX_HOME"]), root.join("codex"));
+                    assert!(Path::new(&m["CODEX_SQLITE_HOME"]).starts_with(root));
+                    &m["CODEX_SQLITE_HOME"]
+                })
+                .collect();
+            assert_eq!(states.len(), 4);
+            assert!(settings(&core, Some(("../bad", "bridge"))).is_err());
+            let image = store::native_image_candidates(&core, "thread", "art", Some("member-a"));
+            assert_eq!(image[0], root.join("codex/generated_images/thread/art.png"));
+            assert!(!root.join("codex/config.toml").exists());
+        }
+        core.profile = "test".into();
+        let (_, t) = settings(&core, Some(("fixture", "test-only"))).unwrap();
+        assert_eq!(
+            Path::new(&t["CODEX_HOME"]),
+            core.root.join("external/fixture")
+        );
+        assert_eq!(t["CODEX_SQLITE_HOME"], t["CODEX_HOME"]);
+        assert!(!t.keys().any(|k| k.to_ascii_lowercase().contains("token")));
+        let source = core.root.join("personal.json");
+        fs::write(&source, "sentinel").unwrap();
+        fs::hard_link(&source, core.root.join("codex/auth.json")).unwrap();
+        assert!(settings(&core, None).is_err());
+        assert_eq!(fs::read_to_string(source).unwrap(), "sentinel");
+    }
+
+    #[tokio::test]
+    async fn codex_storage_sign_in_and_cache_follow_environment() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let error = login_required(
+            &json!({"requiresOpenaiAuth":true,"account":null}),
+            &core.root,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains(&core.root.join("codex").display().to_string())
+        );
+        assert!(error.message.contains("codex login"));
+        for account in [
+            json!({"requiresOpenaiAuth":false}),
+            json!({"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}),
+        ] {
+            assert!(login_required(&account, &core.root).is_ok());
+        }
+        let cache = super::super::catalog_cache(core).unwrap();
+        assert_eq!(cache, core.root.join("codex/models_cache.json"));
+        let other = core.root.join("desktop-cache");
+        fs::write(&other, "unrelated").unwrap();
+        fs::hard_link(other, cache).unwrap();
+        assert!(super::super::catalog_cache(core).is_err());
+    }
     #[test]
     fn windows_proxy_prefers_https_and_preserves_explicit_scheme() {
         assert_eq!(
