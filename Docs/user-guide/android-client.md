@@ -36,4 +36,4 @@ cd android
 
 构建产物在 `android/app/build/outputs/apk/debug/app-debug.apk`，使用本机 Android 调试证书签名。若手机已安装同一签名的前一版，可覆盖安装并保留配对。普通扫码和安装可直接在手机上完成，USB 和 ADB 仅用于开发调试。
 
-桌面和 Android 的逐项操作及当前验收进度见 [GUI 验收清单](../../openspec/changes/add-android-mobile-client/gui-parity.md)。配对客户端初版曾在 Android 15 x86_64 模拟器与 Windows 桌面上验证配对、会话同步、应用冷启动及设备撤销。[验收记录与截图](../../openspec/changes/add-android-mobile-client/acceptance.md)
+桌面和 Android 的逐项操作及当前验收进度见 [GUI 验收清单](../../openspec/changes/archive/2026-12-19-add-android-mobile-client/gui-parity.md)。配对客户端初版曾在 Android 15 x86_64 模拟器与 Windows 桌面上验证配对、会话同步、应用冷启动及设备撤销。[验收记录与截图](../../openspec/changes/archive/2026-12-19-add-android-mobile-client/acceptance.md)

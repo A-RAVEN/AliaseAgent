@@ -1,3 +1,5 @@
+> **2026-12-19 范围复核。** 区分 PC、模拟器和实体手机。真实断线及加人已有隔离模拟器证据，原生与实体设备缺口保留。 见[当前任务说明](tasks.md)。以下保留当时的记录。
+
 # Android 移动客户端验收
 
 当前的桌面与 Android 逐项操作及截图见 [GUI 验收清单](gui-parity.md)。
@@ -48,7 +50,7 @@
 
 ## 群聊模型交卷的已知问题
 
-隔离 Android 验收中，模型连续以合法的 Anthropic `end_turn` 结束，只返回正文，未提交本轮所需的结构化工具调用。普通成员使用 `group_react`，群主使用 `group_route`。核心按群聊规约追加单句提醒后继续请求，现场观察到至少 153 次请求，使用可见窗口中的「取消反应链」结束。夹具改为按请求内的工具定义返回有效 `tool_use` 后，点名群聊通过。持续纠正规则见 [普通成员纯文本纠正](../../specs/agent-group-chat/spec.md#scenario-group_react-纯文本轮收到一句话提醒)和[群主纯文本纠正](../../specs/agent-group-chat/spec.md#scenario-纯文本轮得到一句话提醒)。
+隔离 Android 验收中，模型连续以合法的 Anthropic `end_turn` 结束，只返回正文，未提交本轮所需的结构化工具调用。普通成员使用 `group_react`，群主使用 `group_route`。核心按群聊规约追加单句提醒后继续请求，现场观察到至少 153 次请求，使用可见窗口中的「取消反应链」结束。夹具改为按请求内的工具定义返回有效 `tool_use` 后，点名群聊通过。持续纠正规则见 [普通成员纯文本纠正](../../../specs/agent-group-chat/spec.md#scenario-group_react-纯文本轮收到一句话提醒)和[群主纯文本纠正](../../../specs/agent-group-chat/spec.md#scenario-纯文本轮得到一句话提醒)。
 
 这条已知问题对应有正文且正常结束的流。没有可识别内容、没有正常结束事件等无效 SSE 走模型响应错误路径，分别记录和验证。
 

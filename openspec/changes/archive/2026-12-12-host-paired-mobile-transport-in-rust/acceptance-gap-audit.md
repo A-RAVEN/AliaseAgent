@@ -31,7 +31,7 @@
 
 09:17 的原生补测将 Windows L07 从纯待验更新为部分。真实双击开发版快捷方式已唤回同一壳。工具将实际开发窗口归为另一构建，标题栏关闭和同一会话读回仍缺。[L07 实测及绑定错误](native-desktop.md#l07-固定开发版入口实测)
 
-N04–N06 的扫描器和「换电脑」由 [Android 客户端规格](../../add-android-mobile-client/specs/android-mobile-client/spec.md) 定义。桌面的跨端检查是核对 A、B 各自签发的入口和设备清单。当前仅有两个 TLS 来源的隔离测试，尚缺手机完成或取消切换时对应的双端读回；这三项继续保留待验。
+N04–N06 的扫描器和「换电脑」由 [Android 客户端规格](../2026-12-19-add-android-mobile-client/specs/android-mobile-client/spec.md) 定义。桌面的跨端检查是核对 A、B 各自签发的入口和设备清单。当前仅有两个 TLS 来源的隔离测试，尚缺手机完成或取消切换时对应的双端读回；这三项继续保留待验。
 
 - M08 的严格 TLS 正反例已有记录，可见 Firefox 被自动审批拒绝，正常可见点击与设备读回仍待验。[阻断与隔离证据](evidence/windows-pair-browser.md)
 - A01、T06、S18 和 V08 的本机未完子项可以从网页打开实际系统选择器，但还需要真实鼠标选图、取消并核对草稿。对模板头像已取得 PC 读回和清除，Windows 本端上传仍待验。[用户头像入口](../../../../web/src/components/UserAvatarBlock.tsx#L109) · [模板头像入口](../../../../web/src/components/TemplatesPage.tsx#L580) · [聊天选图入口](../../../../web/src/components/Composer.tsx#L589)

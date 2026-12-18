@@ -6,7 +6,7 @@
 
 ## 双端检查点与截图
 
-下表对应 [162 项桌面与 Android 操作基线](../../add-android-mobile-client/gui-parity.md)。Windows、Android 的记录只描述本轮现场操作和读回。截图中的组名 `Hi`、成员 `general`、已移除成员 A 属于第一组测试；小林和 C 属于另一个原为空的隔离群。两组的历史回复数不能相加。
+下表对应 [162 项桌面与 Android 操作基线](../2026-12-19-add-android-mobile-client/gui-parity.md)。Windows、Android 的记录只描述本轮现场操作和读回。截图中的组名 `Hi`、成员 `general`、已移除成员 A 属于第一组测试；小林和 C 属于另一个原为空的隔离群。两组的历史回复数不能相加。
 
 | 编号与操作 | Windows | Android 15 模拟器 | 完成范围 |
 | --- | --- | --- | --- |
@@ -33,7 +33,7 @@
 
 群主小林收到「请群主分配本轮任务」后，测试网关连续五次返回成员工具 `group_react`。Windows 和 Android 在同一触发下均显示「群主使用了错误的交卷工具，已自动纠正 4 次」。在 Windows 通过群详情切换工作路径至隔离目录「换根验收」后，已打开的 Android 群聊同步显示「本次已结束，可重新点名」，两端均撤下重试与结束按钮。此前 C 的公开发言仍然可见。[Windows 暂停](evidence/mouse/pc-wrong-tool-paused.jpg) · [Android 暂停](evidence/mouse/android-wrong-tool-paused.jpg) · [Windows 切换路径后](evidence/mouse/pc-workspace-expired.jpg) · [Android 同步结果](evidence/mouse/android-workspace-expired.jpg)
 
-上表列出 G24–G27、G29–G31 共 7 个重点编号。其余 155 行按原编号列在下表。本轮随流程发生的模板保存、加成员、浏览名单等准备操作有截图，未按这些行的全部前置和检查点另行验收。原基线中的历史通过、部分、待验及不适用继续保留。[原始逐项记录](../../add-android-mobile-client/gui-parity.md)
+上表列出 G24–G27、G29–G31 共 7 个重点编号。其余 155 行按原编号列在下表。本轮随流程发生的模板保存、加成员、浏览名单等准备操作有截图，未按这些行的全部前置和检查点另行验收。原基线中的历史通过、部分、待验及不适用继续保留。[原始逐项记录](../2026-12-19-add-android-mobile-client/gui-parity.md)
 
 | 基线范围 | 项数 | 本轮状态 |
 | --- | ---: | --- |

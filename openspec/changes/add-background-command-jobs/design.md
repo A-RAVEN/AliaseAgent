@@ -28,7 +28,7 @@
 
 **D4：grace 内流式输出。** 接上 `subprocess::on_stdout_chunk`，grace 期同步跑也实时把输出吐给界面（解「觉得死等」）；转后台后输出继续流式落 spill，`read_spill` 运行中可读。
 
-**D5：完成通知触发轮。** job 结束→运行时生成一条完成通知（`kind=job-settled`，署名区别于 agent 正文，DSH subagent-settled vs agent-message 先例）：job_id/exit_code/duration/输出 spill ref/status。注入对话作为刺激：agent 空闲→触发新一轮（读结果主动回报）；在跑→排队/边界注入。与用户消息吸收式排序（不丢不拒绝，台账 #28）。**防循环**：通知触发的轮又起 job→又通知…需预算/收敛（复用群聊 reactive 的预算思路，配置或有出处）。
+**D5：完成通知触发轮。** Rust 按所属群、成员与作业标识去重入队。通知不授予任务权限，公开回报遵循群发言顺序。 job 结束→运行时生成一条完成通知（`kind=job-settled`，署名区别于 agent 正文，DSH subagent-settled vs agent-message 先例）：job_id/exit_code/duration/输出 spill ref/status。注入对话作为刺激：agent 空闲→触发新一轮（读结果主动回报）；在跑→排队/边界注入。与用户消息吸收式排序（不丢不拒绝，台账 #28）。**防循环**：通知触发的轮又起 job→又通知…需预算/收敛（复用群聊 reactive 的预算思路，配置或有出处）。
 
 **D6：grace UI 独立设置面。** 不动「恰好两项」菜单；grace 旋钮放独立通用设置面（新 `web-management-ui` 要求）。具体宿主待用户确认；v1 可先 config.json 可编辑 + 文档，UI 随后。
 
@@ -41,7 +41,7 @@
 - [通知触发自主轮循环] → 预算/收敛（D5），配置或有出处。
 - [孤儿进程] → 每 context job object（D3）+ dispose 终止；sidecar/test 钉住。
 - [grace 默认值无出处] → 待用户定「几秒」，配置键 + 范围，不写魔数。
-- [change 偏大（C++ 异步 + job + 通知触发轮 + UI）] → 一个 change 内分组任务按依赖序；通知触发轮是最重一块，单独任务组 + live 验收。
+- [change 偏大（C++ 异步 + job + 通知触发轮 + UI）] → 一个 change 内分组任务按依赖序；通知触发轮是最重一块，单列调度回归，模型行为缺证时不作通过结论。
 
 ## Migration Plan
 

@@ -1,3 +1,5 @@
+> **2026-12-19 范围复核。** 区分 PC、模拟器和实体手机。真实断线及加人已有隔离模拟器证据，原生与实体设备缺口保留。 见[当前任务说明](tasks.md)。以下保留当时的记录。
+
 # 桌面与 Android GUI 操作验收
 
 后续在隔离核心用 AliasAgent CLI 发起已支持的操作，从同一数据根的实际界面读回并截图。保存类操作要重新打开界面读回。分别标明桌面 Web、Windows 原生壳、Android 模拟器及真机的运行范围。缺少 CLI 入口的检查点单列覆盖缺口，协议或组件结果单独记载。以下状态和截图记录已取得的历史观测。
@@ -8,10 +10,10 @@
 
 | 原编号 | 可复核的结果 | 证据和边界 |
 | --- | --- | --- |
-| L07、L11、N07 | 已有设备无需扫码即可续期，电脑退出后重新启动隔离核心，手机读回同一群和两名成员 | [启动、角色、请求、实际画面及清理](../archive/2026-12-17-clarify-mobile-pairing-recovery/verification.md)。未切后台或锁屏，未验证断线瞬间的发件数 |
-| M01、M07–09 | Windows 显示入口关闭。Android 显示当前电脑、1 台设备、邀请和换机入口。CLI 连续采样核对到期和再生成 | [两端截图](../archive/2026-12-17-clarify-mobile-pairing-recovery/verification.md#同一数据根两个前台)和[脱敏采样](../archive/2026-12-17-clarify-mobile-pairing-recovery/evidence/mobile-checks.jsonl)。CLI 不会使真实面板显示邀请内容，码图仍待验 |
-| S01–05、G01–06 | 新建单人群替代旧单聊，建群必须有群主。多人创建、改名、邀请和删除有 CLI 及两端读回 | [当前操作定义](../archive/2026-12-17-simplify-session-and-template-creation/verification.md#建群场景)与[两端原图](../archive/2026-12-17-simplify-session-and-template-creation/verification.md#真实应用)。不把历史空群和配置新建表单作为现行目标 |
-| N01–06、N08、M10–11 | 已核对当前电脑入口和键盘可用高度 | [键盘与换机](../archive/2026-12-17-simplify-session-and-template-creation/verification.md#键盘与换机)。目前只有一个配对，未撤销它。扫码、切换两台电脑、系统权限以及真实公网断开仍待验 |
+| L07、L11、N07 | 已有设备无需扫码即可续期，电脑退出后重新启动隔离核心，手机读回同一群和两名成员 | [启动、角色、请求、实际画面及清理](../2026-12-17-clarify-mobile-pairing-recovery/verification.md)。未切后台或锁屏，未验证断线瞬间的发件数 |
+| M01、M07–09 | Windows 显示入口关闭。Android 显示当前电脑、1 台设备、邀请和换机入口。CLI 连续采样核对到期和再生成 | [两端截图](../2026-12-17-clarify-mobile-pairing-recovery/verification.md#同一数据根两个前台)和[脱敏采样](../2026-12-17-clarify-mobile-pairing-recovery/evidence/mobile-checks.jsonl)。CLI 不会使真实面板显示邀请内容，码图仍待验 |
+| S01–05、G01–06 | 新建单人群替代旧单聊，建群必须有群主。多人创建、改名、邀请和删除有 CLI 及两端读回 | [当前操作定义](../2026-12-17-simplify-session-and-template-creation/verification.md#建群场景)与[两端原图](../2026-12-17-simplify-session-and-template-creation/verification.md#真实应用)。不把历史空群和配置新建表单作为现行目标 |
+| N01–06、N08、M10–11 | 已核对当前电脑入口和键盘可用高度 | [键盘与换机](../2026-12-17-simplify-session-and-template-creation/verification.md#键盘与换机)。目前只有一个配对，未撤销它。扫码、切换两台电脑、系统权限以及真实公网断开仍待验 |
 
 ## 验收进度
 

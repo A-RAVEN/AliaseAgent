@@ -2,7 +2,7 @@
 
 ## 2026-12-17 适用范围复核
 
-本实验比较的是 12 月 13 日前后的可选策略。后续[任务授权](../archive/2026-12-14-enforce-group-task-authorization/field-report.md)和[强制群主](../archive/2026-12-14-unify-owner-led-group-sessions/tasks.md)已改变前提。当前产品不得通过创建无主群来补做旧对照，也不能用新规则下的结果回填旧数据。
+本实验比较的是 12 月 13 日前后的可选策略。后续[任务授权](../2026-12-14-enforce-group-task-authorization/field-report.md)和[强制群主](../2026-12-14-unify-owner-led-group-sessions/tasks.md)已改变前提。当前产品不得通过创建无主群来补做旧对照，也不能用新规则下的结果回填旧数据。
 
 - 1.2、2.2、2.3、3.2、3.3 保留当时未覆盖的交错、增量收信、界面与退出证据。现有受控模型和真实群的结果见各轮记录。
 - 7.3–7.5 的九组静态任务没有冻结的同条件交付，不能拿动态题的结果代替。8.4 的十二组已有发送，普通 H 中断，十一组取得终态。按[预注册限制](round5/dynamic.md)不补抽。未取得的 Android 记录保持待验。
@@ -51,4 +51,4 @@
 只校准生成器与评分器，没有执行真实模型矩阵。[校准结果](round5/calibration.json)按 CLI 与 API 两个入口合计 36 项。required 故障版失败 36 项，preview 与 normal 分别失败 26 项。核心修复后仅 required 返回 E42，完整参考实现三条线路各通过 36 项。Windows 首次校准在 verify.py 打印中文时出现 cp1252 UnicodeEncodeError，退出码 1。显式设置两条输出流为 UTF-8 后已读回预期回执。
 
 ## 第五轮动态改线
-[十二格实验结果](round5/dynamic-report.md)与[运行记录](round5/dynamic-run.md)。静态九格仍待执行。
+[十二格实验结果](round5/dynamic-report.md)与[运行记录](round5/dynamic-run.md)。静态九格当时未执行，实验已停止，不再补抽。

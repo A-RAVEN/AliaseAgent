@@ -18,7 +18,7 @@
 
 ### Requirement: job 工具（job_output / job_kill / job_list）
 
-系统 SHALL 提供三个工具：`job_output(job_id, wait?, timeout_ms?)` SHALL 返回该 job 自上次读取以来的增量输出（运行中）或最终结果（已结束，含 exit_code / status / 输出 spill 引用）；`wait=true` SHALL 阻塞到 job 结束或等待超时（超时不杀 job）；`job_kill(job_id)` SHALL 请求终止该 job；`job_list` SHALL 列出本上下文的 job（id / 状态 / 命令摘要）。未知 job_id SHALL 返回可归因错误，MUST NOT 静默成功。这些工具 SHALL 是 sidecar job 服务的薄适配器，进 ToolCatalog 与模板工具清单。
+系统 SHALL 提供三个工具：`job_output(job_id, wait?, timeout_ms?)` SHALL 返回该 job 自上次读取以来的增量输出（运行中）或最终结果（已结束，含 exit_code / status / 输出 spill 引用）；`wait=true` SHALL 阻塞到 job 结束或等待超时（超时不杀 job）；`job_kill(job_id)` SHALL 请求终止该 job；`job_list` SHALL 列出本上下文的 job（id / 状态 / 命令摘要）。未知 job_id SHALL 返回可归因错误，MUST NOT 静默成功。这些工具 SHALL 是 sidecar job 服务的薄适配器，进入 Rust 工具目录与模板工具清单，遵守群工作授权和上下文隔离。
 
 #### Scenario: 增量读运行中 job
 - **WHEN** 对一个运行中 job 连续两次 `job_output`

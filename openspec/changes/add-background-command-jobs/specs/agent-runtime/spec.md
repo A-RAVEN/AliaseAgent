@@ -2,6 +2,8 @@
 
 ### Requirement: 后台 job 完成通知触发 Agent 轮
 
+通知 SHALL 仅投递给对应群的原成员，按作业标识去重。通知 MUST NOT 代替任务认领或恢复失效权限。公开回报 SHALL 服从群发言顺序。
+
 后台 job 的完成通知（`background-jobs`「job 完成通知」）SHALL 作为刺激触发 Agent 反应：Agent **空闲**时 SHALL 触发新一轮，让 Agent 读 job 结果并主动回报（无需用户先发消息）；Agent **在跑**时 SHALL 把通知排队/在轮边界注入（下一轮看到），MUST NOT 打断在途工具轮。通知与用户消息 SHALL 吸收式按序处理（不丢、不拒绝用户发送，台账 #28）。通知触发的轮 SHALL 受预算/收敛约束（防「通知→轮→又起 job→又通知」无限循环），预算配置或有出处，MUST NOT 写魔数。通知 SHALL 以运行时通知署名进入上下文（区别于 agent 正文）。
 
 #### Scenario: 空闲时通知触发主动回报

@@ -148,7 +148,7 @@ R1 复用上文真实工作模型和[第 146 条原文三页续轮](evidence/sou
 
 ### 1.3 对照 PC 操作清单
 
-以[双端操作表](../../add-android-mobile-client/gui-parity.md)的用户动作为准，按本次影响范围核对。已合并为单成员群的旧单聊只取相关动作。这里核对取证和清理流程，各项业务验收仍按[放行清单](acceptance.md)分别判断。
+以[双端操作表](../2026-12-19-add-android-mobile-client/gui-parity.md)的用户动作为准，按本次影响范围核对。已合并为单成员群的旧单聊只取相关动作。这里核对取证和清理流程，各项业务验收仍按[放行清单](acceptance.md)分别判断。
 
 | 原操作 | 对应用户结果 | 真实证据与覆盖边界 |
 |---|---|---|
@@ -157,7 +157,7 @@ R1 复用上文真实工作模型和[第 146 条原文三页续轮](evidence/sou
 | T01、T04 的模板设置 | S1 修改共享风格后、删除前读回 | [桌面](evidence/desktop-edited-style.png)与[模拟器](evidence/android-edited-style.png)对应复审资料员及版本 6cda2a8c694c。[CLI 与屏幕](evidence/style-and-default.json)和[原始构建信息](evidence/style-build.json)按 launchId 和截图散列关联。 |
 | G29–30 的成员上下文 | R1 原文分页及保留状态 | [原文三页](evidence/source.json)拼合散列一致。版本 6 [手机](evidence/1218-phone-off-live.png)和版本 8 [桌面](evidence/1218-desktop-off.png)分别对同一来源核对解除。 |
 | P01、T01、G31 的 Codex 账号入口 | C1 本机可用，配对端无账号管理权 | 本机 CLI 显示状态和设置截图见[账号核验](#dec19-check)。配对权限是定向回归。未保存草稿和个人登录对照仍缺。 |
-| L09、N01–06、N08、M10–11 | M2 扫码、返回、切换、撤销 | [历史原生操作](../../add-android-mobile-client/gui-parity.md#android-原生接入)的截图使用旧版鼠标路径。新入口成功、失败返回两项在历史表中也待验。当前 CLI 缺原生扫码与系统返回能力，未撤销设备。M2 未通过。 |
+| L09、N01–06、N08、M10–11 | M2 扫码、返回、切换、撤销 | [历史原生操作](../2026-12-19-add-android-mobile-client/gui-parity.md#android-原生接入)的截图使用旧版鼠标路径。新入口成功、失败返回两项在历史表中也待验。当前 CLI 缺原生扫码与系统返回能力，未撤销设备。M2 未通过。 |
 
 双端共用的测试根为 aliasagent-test-usage。本机 Codex 和数据库回退分别使用单独的开发根。默认建群和风格使用 1.7.1-rc.1 传输制品，手机为 1.7.0 验收 APK。12 月 18 日的手机运行使用 1.7.1-review.1 与配对验收前端。Windows 的开发壳、核心和 Web 构建分别按原回执中的散列识别。复核 20 张相关截图及三次模拟器清理记录。live、source、ping 的宿主 PID 依次为 14096、40284、8780，端口 55224 串行使用。桌面 PID 50836、12404、48496 和临时网关均已退出，原回执无残留监听。12 月 19 日复核时未发现 AliasAgent、模拟器或验收浏览器，49174–49177、55224、5554 和 5555 均无监听。未启停日常正式版。
 

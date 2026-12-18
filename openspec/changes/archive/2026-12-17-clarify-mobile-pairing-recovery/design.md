@@ -4,9 +4,9 @@ Windows 原生壳与已配对手机复用 `web/src/components/MobileAccess.tsx`�
 
 | 检查点 | 已有证据 | 本次复测关注点 |
 | --- | --- | --- |
-| M01、M07、M09 | [Windows 就绪面板](../../add-android-mobile-client/evidence/mouse/win-remote-ready.png)、[桌面 Web 已遮盖的邀请](../../add-android-mobile-client/evidence/mouse/pc-pair-code-masked.png) | 优先操作的顺序、二维码过期与再生成。M09 双端待验 |
-| N03、N04、N07 | [过期邀请](../../add-android-mobile-client/evidence/mouse/android-expired-qr.png)、[取消换机回到 D](../../add-android-mobile-client/evidence/mouse/android-native-change-cancel.png)、[原授权冷启动](../../add-android-mobile-client/evidence/mouse/android-cold-reconnected.png) | 从连接状态换机、返回原会话及草稿。N05、N06 的当前版本交互待验 |
-| M11、M12、L11 | [撤销后需重新配对](../../add-android-mobile-client/evidence/mouse/android-self-revoke-required.png)、[电脑关闭入口后手机重试](../../add-android-mobile-client/evidence/mouse/android-pc-turned-tunnel-off.png)、[手机主动关闭后提示](../../add-android-mobile-client/evidence/mouse/android-remote-closed-guidance.png) | 从证据区分状态。隔离入口同址恢复已验，真实公网和真机锁屏重连待验 |
+| M01、M07、M09 | [Windows 就绪面板](../2026-12-19-add-android-mobile-client/evidence/mouse/win-remote-ready.png)、[桌面 Web 已遮盖的邀请](../2026-12-19-add-android-mobile-client/evidence/mouse/pc-pair-code-masked.png) | 优先操作的顺序、二维码过期与再生成。M09 双端待验 |
+| N03、N04、N07 | [过期邀请](../2026-12-19-add-android-mobile-client/evidence/mouse/android-expired-qr.png)、[取消换机回到 D](../2026-12-19-add-android-mobile-client/evidence/mouse/android-native-change-cancel.png)、[原授权冷启动](../2026-12-19-add-android-mobile-client/evidence/mouse/android-cold-reconnected.png) | 从连接状态换机、返回原会话及草稿。N05、N06 的当前版本交互待验 |
+| M11、M12、L11 | [撤销后需重新配对](../2026-12-19-add-android-mobile-client/evidence/mouse/android-self-revoke-required.png)、[电脑关闭入口后手机重试](../2026-12-19-add-android-mobile-client/evidence/mouse/android-pc-turned-tunnel-off.png)、[手机主动关闭后提示](../2026-12-19-add-android-mobile-client/evidence/mouse/android-remote-closed-guidance.png) | 从证据区分状态。隔离入口同址恢复已验，真实公网和真机锁屏重连待验 |
 
 ## Goals / Non-Goals
 

@@ -1,22 +1,22 @@
-## 1. 核心注册服务（写路径，design D1/D2/D6）
+## 1. Rust 配置与连接
 
-- [ ] 1.1 新增 MCP 注册服务（`lib/services/mcp/` 下）：`registerMcpServer(name, entry)` / `unregisterMcpServer(name)`——复用 `McpConfig` 校验规则（先于写盘，可归因文案）→ 读最新配置 → `copyWith(mcp:)` → 整份写回 → `McpManager.applyConfig` → 对目标服务器 await 连接 + `tools/list`（受 `connect_timeout_ms` 约束）→ 返回三分支结构化结果（校验失败 ok:false 不写盘 / connected 带公开名清单 / failed 保留条目带原因）。`test/unit` 用例：校验失败 config 逐字节不变、写回不动 providers/agent_types/profile/既有 mcp 条目、三分支结果映射、同名注册走差量更新。判据：校验失败仍写盘、或写回丢其它块，用例红。
+- [ ] 1.1 在 `rust/core-host/src/native/store/config.rs` 的现有写入边界内修改最新的 `mcp.servers`。复用 `native/mcp.rs` 的校验与差量更新，明确区分拒绝写入、保存并连接、保存但连接失败。等待目标版本的发现结果，不能把并发更新后的工具清单返回给前一请求。
 
-## 2. agent 工具面（design D3/D4）
+## 2. 成员工具与协议回归
 
-- [ ] 2.1 `lib/services/tool_bootstrap` / `tool_catalog` 注册 `mcp_register` / `mcp_unregister` / `mcp_list` 三个工具定义（进 `kBaseToolNames`；描述含「修改持久配置 / stdio 以本机用户权限起进程 / 无沙箱无审批不可撤销 / 下一次请求起可用」告知段）+ `agent` 分发薄适配到 1.1 服务与 `McpManager.statuses`。`test/unit` 用例：三工具在目录与基础清单、描述含告知字样、模板排除后不出现。判据：描述缺告知段、或排除后仍出现，用例红。
-- [ ] 2.2 `test/integration` 端到端（复用 `fixtures/fake_mcp_server`）：经工具注册假服务器 → 结果带公开名清单 → 下一次装配含 `mcp__*` → 对该工具发起调用按既有路由到达假服务器 → `mcp_unregister` 后下一轮装配不含且再调用按「已移除」可归因失败。判据：注册后下一轮仍无工具、或注销后仍可见，用例红。
+- [ ] 2.1 在 `native/tool_definitions.json`、工具目录及分发中接入注册、注销和列表查询。沿用模板可见性与群工作授权。写入前复核权限，变更来源后旧豁免失效。注册结果只列公开名，不回显环境变量、请求头和凭据。
+- [ ] 2.2 用 Rust 定向测试核对错误不写盘、并发保存不丢其它配置、同名变更、服务不可达、移除后不可调用和重启恢复。隔离 stdio 固定响应只验证协议。权限回归覆盖无任务、过期任务、模板排除和服务重绑。
 
-## 3. RPC 面（design D5）
+## 3. 管理 CLI 和本机真实操作
 
-- [ ] 3.1 `lib/core/headless_core` 注册 `mcp.register` / `mcp.unregister`（进 `kCoreRpcMethodNames` 与 `_registerMethods`，薄适配 1.1 同一服务）。`test/integration` RPC 用例（仿 `mcp_status_rpc_test`）：两方法可调、`kCoreRpcMethodNames` 与实现一致、经 RPC 注册后装配含工具且 `mcp.status` 为 connected。判据：漏注册或行为与工具面不一致，用例红。
+- [ ] 3.1 在 `native/rpc.rs`、管理 CLI 清单及 `src/bin/aliasagent/methods.json` 接入本机注册与注销，共用 1.1。核对 `mcp.status` 保持兼容，未授权调用不得写配置或启动进程。
+- [ ] 3.2 先准备可在本机独立启动、提供实际可调用工具且无需账号的 MCP 服务，记录版本和工具清单。在当前 PC 用 AliasAgent CLI 管理独立开发根中无需登录的本地 MCP 服务。查方法帮助，分别核对非法配置无写入、注册后真实发现、同名更新、重开后状态、注销后移除及不可达时的失败原因。按操作保留脱敏回执、进程退出和端口回收记录。配置丢失、状态与实际服务不符或残留进程均失败。
 
-## 4. 文档同步与守卫
+## 4. 文档和范围核对
 
-- [ ] 4.1 更新 `Docs/user-guide/mcp.md`（agent 自助注册节：三个工具、三分支结果、即时生效口径、告知段含义）与 `Docs/user-guide/web-core-shim.md`（RPC 表加 `mcp.register` / `mcp.unregister` 两行）；`README.md` 索引如需同步。
-- [ ] 4.2 文档守卫用例：user-guide 的工具名/RPC 表行与代码 grep 一致（能失败的验收：文档缺行或名字不符即红）。
+- [ ] 4.1 同步 MCP 指南、RPC 表和管理 CLI 示例。以实际方法清单和结果核对字段及失败分支。
+- [ ] 4.2 记录原生测试、CLI 实际操作与模型自主调用各自能证明的结果。对照 [设计](design.md) 和现行群权限规格复核，严格校验 OpenSpec。
 
-## 5. live 与验证清单
+## 验收边界
 
-- [ ] 5.1 扩展 `integration_test/mcp_live_test` 或新增用例，由 AliasAgent CLI 发送两轮消息，驱动真实模型用 `mcp_register` 注册测试 MCP 服务器并调用其工具。比对实际工具名、输入和结果，从同一数据根的实际 GUI 读回两轮并将截图保存到 `test/live_visual/`。判据为真实模型完成注册后下一轮工具调用。
-- [ ] 5.2 记录分层验证结果。先检查 `python scripts/check_native_sources.py`，再按改动范围执行 `cargo test --locked --manifest-path rust/core-host/Cargo.toml` 对应的回归项→ live（5.1，CLI 操作后只读采集双端截图）→ `openspec validate` 通过。
+旧 5.1 的 `integration_test` 入口随 Dart 退出。当前没有为本项确认真实模型服务与账号条件，不安排模型请求、额外登录或实体设备操作。尚无真实成员自主注册和使用工具的结论。管理 CLI 和协议结果不能代替该结论。

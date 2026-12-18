@@ -7,6 +7,17 @@
 
 ---
 
+## 2026-12-19 活跃变更清理
+
+当前保留[长期群聊记忆实验准备](openspec/changes/evaluate-long-term-group-memory/tasks.md)、[成员自助注册 MCP](openspec/changes/add-agent-mcp-registration/tasks.md)和[后台命令](openspec/changes/add-background-command-jobs/tasks.md)。
+
+按开发状态归档，保留历史未验项。下列归档不代表全量放行。
+
+- [管理 CLI](openspec/changes/archive/2026-12-19-ship-agent-management-cli/tasks.md)已交付，实施前派工失败和净机证据缺口保留。
+- [Android 客户端](openspec/changes/archive/2026-12-19-add-android-mobile-client/tasks.md)已实现，原生操作和双端覆盖存在缺口。
+- [隧道恢复](openspec/changes/archive/2026-12-19-stabilize-mobile-tunnel-recovery/tasks.md)已实现，缺少公网手机对照。
+- [自由发言旧实验](openspec/changes/archive/2026-12-19-experiment-free-group-turns/tasks.md)已终止，保留负面结果，未同步为产品要求。
+
 ## 2026-12-17 归档复审
 
 - **已归档，未放行（44/51）** [统一修复五项归档遗留问题](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/tasks.md)。按[验收清单](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/acceptance.md)核对 C1、C3、C4、M2 及文档和最终证据。真实账号交付、重启续聊、手机短断续期、建群、启动告警、记忆风格及原文回查已有对应范围的证据。保留登录和配对。
@@ -22,8 +33,7 @@
 - [x] 4．迁移原创上下文压缩，并核对跨轮身份与数据可见范围。
 - [x] 5．迁移剩余管理能力和 CLI，移除旧运行时和构建链，并验收独立 Windows 发布目录。见 [1.6.0 发布记录](Docs/releases/1.6.0.md)。
 
-- [ ] 在无 SDK 的独立 Windows x64 环境验证正式版。
-- [ ] 在生产 cpolar 上验证原设备跨版本升级与回退续期。
+覆盖限制包括独立无 SDK Windows 环境及生产 cpolar 原设备跨版本升级、回退续期。缺少相应条件，未验证。
 
 - [x] [失败邀请不产生已移除成员](openspec/changes/archive/2026-12-17-guard-failed-member-creation/verification.md)。Rust 在写入前拒绝缺上下文窗口的模板，同名重试保留原有移除历史，已核对双端完整名单。
 
@@ -170,13 +180,13 @@
 - [x] [统一会话与强制群主](openspec/changes/archive/2026-12-14-unify-owner-led-group-sessions/tasks.md)已完成并归档。旧单聊原地迁移，成员增减不更换会话，只有当前群主能发布工作。
 - [x] [父子群和跨群协作](openspec/changes/archive/2026-12-15-add-parent-child-group-collaboration/tasks.md)已实现显式建群、委托、读取、追问和汇报。两种主持方式均有真实网关记录，定向取消与重复发送已核验。
 
-关联实验 [无群主并行工作与发言复核](openspec/changes/experiment-free-group-turns/proposal.md) 已完成首轮[对照实验](openspec/changes/experiment-free-group-turns/verification.md)，[第二轮](openspec/changes/experiment-free-group-turns/round2/report.md)确认长任务并发，发现重复写和漏答。[第三轮](openspec/changes/experiment-free-group-turns/round3/report.md)验证串行前台和后台许可，主动分工未通过。[第四轮](openspec/changes/experiment-free-group-turns/round4/report.md)验证群主发布与提议审批，主动提议仍待改进，保留默认策略。[第五轮复杂任务](openspec/changes/experiment-free-group-turns/round5/plan.md)已设计并校准题目，真实模型对照待执行。[动态改线实验](openspec/changes/experiment-free-group-turns/round5/dynamic-report.md)十二格已发送，十一格取得终态，三种模式均未通过改线回归。
+[自由发言实验记录](openspec/changes/archive/2026-12-19-experiment-free-group-turns/verification.md)已封存。强制群主和工作授权取代了旧实验前提，停止执行旧矩阵。
 
 - [x] [普通网关上下文计量与压缩预算校准](openspec/changes/archive/2026-12-16-calibrate-gateway-context-usage/implementation.md)已逐次对账并核对父子群长任务和双端用量。限已验证路由的无图工具续轮，保持原有百分比阈值。
 - [x] [压缩结果复用与身份协议](openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)已完成逐段恢复、前后台共享和重开验证。
 - [ ] [可定制的压缩模板](openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)已实现共享风格、分层偏好、整理目标隔离与独立预算。[S1 双端读回](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)已通过，统一变更已归档，未整体放行。
 - [ ] [摘要原文追溯与选择性保留](openspec/changes/archive/2026-12-17-add-context-source-recall/tasks.md)[R1、R2 实测与 F3–F5 定向回归](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#dec18-check)已通过，统一变更已归档，未整体放行。
-- [ ] [长期群聊记忆质量实验](openspec/changes/evaluate-long-term-group-memory/tasks.md)对照摘要模型、分层风格、原文保留与按需查证，给出适用范围。
+- [ ] [长期群聊记忆实验准备](openspec/changes/evaluate-long-term-group-memory/tasks.md)整理既有证据、对照材料及盲评规则。真实对照未执行。
 - 按[统一群模型](Docs/unified-groups.md)在长期记忆实验后，再确定异步投递、唤醒和停止规则。保留阶段 4 的历史归档。
 
 ### [ ] 进程即 agent（每 agent 一个 exe）—— 未立项，长期
@@ -203,12 +213,9 @@
 
 - 由 AliasAgent 作为客户端发现外部工具并转成现有工具定义；不要求模型服务支持服务端工具，也不是子 agent 的前置。
 
-### [ ] agent 自助注册 MCP —— 已立项待做：change `add-agent-mcp-registration`（2026-11-29）
+### [ ] [成员自助注册 MCP](openspec/changes/add-agent-mcp-registration/tasks.md)
 
-- 方向（用户提出）：agent 自己注册/注销 MCP 服务器，免得用户手编 config.json，注册完立刻生效。热生效机制已就位（`McpManager.applyConfig` 差量重连 + 装配每轮现读），只缺写入口与工具面。
-- 形态：`mcp_register` / `mcp_unregister` / `mcp_list` 三薄工具（进基础清单，描述含「改持久配置 / 无沙箱无审批」告知）+ 唯一写路径（校验先于写盘 → 写回 → applyConfig → await 发现）+ 结果三分支（校验失败不写盘 / connected 带工具清单 / failed 保留条目）+ RPC `mcp.register` / `mcp.unregister`（与工具共用实现）。
-- 信任定性与 `run_command` 同级（零审批全权限）；即时生效 = 下一次装配带新工具（当前在途请求不变）。
-- spec delta 全落 `mcp-client`（ADDED×4）；测试：test/unit + test/integration（fake_mcp_server 夹具）+ integration_test live + 文档守卫。方向见 `Docs/RoadMap.md` 三节；实现待发话 apply。
+Rust 核心复用同一配置写入路径，提供注册、注销与列表工具以及对应管理 CLI。工具受模板和群工作授权约束，发现后的变化从下一次模型请求起生效。
 
 ### [x] 持久群主（2026-12-04 已归档）
 
@@ -244,12 +251,9 @@
 
 [设计与范围](openspec/changes/archive/2026-11-30-fix-history-tool-card-attribution/proposal.md) · [执行记录](openspec/changes/archive/2026-11-30-fix-history-tool-card-attribution/tasks.md)。
 
-### [ ] 命令行 grace 转后台 + job + 完成通知 —— 已立项待做：change `add-background-command-jobs`（2026-11-29）
+### [ ] [后台命令与完成通知](openspec/changes/add-background-command-jobs/tasks.md)
 
-- 方向（用户拍板）：`run_command` grace 到点转后台不杀（快命令同步秒回、长命令成 job 继续跑、grace 内流式输出）；grace 归全局总控 `command.grace_ms`（agent 不传 `timeout_ms`）；job 完成通知触发 agent 主动回报。DSH pwsh 已验证此机制。
-- 范围：C++ 异步 subprocess + per-context job 登记处（job object 避孤儿）+ 流式 spill；`job_output`/`job_kill`/`job_list` 工具；完成通知（job-settled 署名）触发轮（空闲→新轮 / 在跑→排队 / 吸收排序 / 防循环）；独立通用设置面 grace 旋钮（不动「恰好两项」菜单）。
-- 待用户定：grace 默认值（「几秒」）与范围、grace UI 宿主、写竞争取写锁还是串行。
-- spec：command-tool 改 + background-jobs 新 + tool-output-spill / agent-runtime / web-management-ui 改。测试：sidecar/test + test/unit + test/integration + integration_test live + web vitest/puppeteer。方向见 `Docs/RoadMap.md` 三节；实现待发话 apply。
+由用户全局控制同步等待时长。长命令转后台，按上下文管理进程、输出与通知。默认值、范围、设置位置和并发写入策略见[设计](openspec/changes/add-background-command-jobs/design.md)。
 
 ### [ ] GUI web 化（路线 C）—— 核心 shim/聊天屏/管理界面已归档，余规模优化/TS 迁移/原生壳
 

@@ -32,4 +32,4 @@
 
 ## Impact
 
-涉及 Rust 宿主与核心、桌面壳和启动脚本、Web、Android、管理 CLI、测试和指南。记忆风格沿用既有行为，只补证据。保留六项原始归档及测试数据，不重做已通过的失败邀请回归。公网隧道的独有场景仍由[原 change](../../stabilize-mobile-tunnel-recovery/tasks.md)追踪，共享有效证据。本次提案不更新安装包或修改用户登录状态。
+涉及 Rust 宿主与核心、桌面壳和启动脚本、Web、Android、管理 CLI、测试和指南。记忆风格沿用既有行为，只补证据。保留六项原始归档及测试数据，不重做已通过的失败邀请回归。公网隧道的独有场景仍由[原 change](../2026-12-19-stabilize-mobile-tunnel-recovery/tasks.md)追踪，共享有效证据。本次提案不更新安装包或修改用户登录状态。

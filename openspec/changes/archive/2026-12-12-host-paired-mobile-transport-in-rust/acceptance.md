@@ -4,7 +4,7 @@
 
 12 月 12 日，桌面原生壳在同一隔离数据根读到[已有 CLI 创建的会话](evidence/cli-session-original.png)；随后对其 ID 执行管理 CLI 改名，[列表和选中标题同步更新](evidence/cli-session-renamed.png)。本项使用现行 原核心。[标识、命令与范围](remaining-checks.md#单聊现有记录)
 
-下文按原编号保留已经发生的观察、截图和当时的缺口，见[原 162 项操作定义](../../add-android-mobile-client/gui-parity.md)及[工作区补充检查点](../2026-12-10-streamline-chat-workspace/evidence/checklist.md)。本轮仅选取 1C 改动相关的代表性链路，已有证据直接引用。无对应 CLI 或同根 GUI 截图的断言在[合并后的待验清单](remaining-checks.md)归并留存。
+下文按原编号保留已经发生的观察、截图和当时的缺口，见[原 162 项操作定义](../2026-12-19-add-android-mobile-client/gui-parity.md)及[工作区补充检查点](../2026-12-10-streamline-chat-workspace/evidence/checklist.md)。本轮仅选取 1C 改动相关的代表性链路，已有证据直接引用。无对应 CLI 或同根 GUI 截图的断言在[合并后的待验清单](remaining-checks.md)归并留存。
 
 ## 已有截图与本轮证据索引
 

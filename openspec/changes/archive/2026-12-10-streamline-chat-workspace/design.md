@@ -1,13 +1,13 @@
 ## Context
 
-Windows 原生壳和 Android WebView 共用聊天组件。现状依据来自[双端验收矩阵](../../add-android-mobile-client/gui-parity.md)，下列截图用于定位改动前的行为；本次三组改前与改后原图、实测结果及待验项见[现场记录](evidence/index.md)。
+Windows 原生壳和 Android WebView 共用聊天组件。现状依据来自[双端验收矩阵](../2026-12-19-add-android-mobile-client/gui-parity.md)，下列截图用于定位改动前的行为；本次三组改前与改后原图、实测结果及待验项见[现场记录](evidence/index.md)。
 
 | 基线 | 可复核的现象 |
 | --- | --- |
-| L02、L10、S06、S17 | Windows 在极窄窗仍保留 Hi 群，回复对象被截短。Android 修复后键盘上方可发送短草稿，但提示词占据一段高度。矩阵把长草稿列为待验。[Windows 窄窗](../../add-android-mobile-client/evidence/mouse/win-narrow-selected.png) · [Android 键盘](../../add-android-mobile-client/evidence/mouse/android-keyboard-prompt-fixed.png) |
-| G14、G24、G25、G27、G29 | Windows 群页并列设置、发言人及成员编辑；Android 已能点名 A、分别查看成员。部分失败恢复仍需夹具。[Windows 宽屏](../../add-android-mobile-client/evidence/mouse/win-wide-selected.png) · [Android 点名 A](../../add-android-mobile-client/evidence/mouse/android-second-speaker-result.png) |
-| N09、S18、S19、S20 | Android 带图消息下方有“本次只发送了文字”。S19 的换模板重试和 S20 重复消息核对仍待验。[Android 发送后提示](../../add-android-mobile-client/evidence/mouse/android-image-preview-return.png) |
-| G22、G23 | 群目录保存后列表只露出公共路径前段；Windows 同步读回已验，本机保存尚待验。[Android 群目录](../../add-android-mobile-client/evidence/mouse/android-group-folder-saved.png) · [Windows 读回](../../add-android-mobile-client/evidence/mouse/win-synced-group.png) |
+| L02、L10、S06、S17 | Windows 在极窄窗仍保留 Hi 群，回复对象被截短。Android 修复后键盘上方可发送短草稿，但提示词占据一段高度。矩阵把长草稿列为待验。[Windows 窄窗](../2026-12-19-add-android-mobile-client/evidence/mouse/win-narrow-selected.png) · [Android 键盘](../2026-12-19-add-android-mobile-client/evidence/mouse/android-keyboard-prompt-fixed.png) |
+| G14、G24、G25、G27、G29 | Windows 群页并列设置、发言人及成员编辑；Android 已能点名 A、分别查看成员。部分失败恢复仍需夹具。[Windows 宽屏](../2026-12-19-add-android-mobile-client/evidence/mouse/win-wide-selected.png) · [Android 点名 A](../2026-12-19-add-android-mobile-client/evidence/mouse/android-second-speaker-result.png) |
+| N09、S18、S19、S20 | Android 带图消息下方有“本次只发送了文字”。S19 的换模板重试和 S20 重复消息核对仍待验。[Android 发送后提示](../2026-12-19-add-android-mobile-client/evidence/mouse/android-image-preview-return.png) |
+| G22、G23 | 群目录保存后列表只露出公共路径前段；Windows 同步读回已验，本机保存尚待验。[Android 群目录](../2026-12-19-add-android-mobile-client/evidence/mouse/android-group-folder-saved.png) · [Windows 读回](../2026-12-19-add-android-mobile-client/evidence/mouse/win-synced-group.png) |
 
 ### 三组布局对照
 

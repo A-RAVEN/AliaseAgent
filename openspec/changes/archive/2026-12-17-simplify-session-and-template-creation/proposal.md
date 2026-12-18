@@ -8,7 +8,7 @@
 - 列表突出群名和父子关系。统一群资料、邀请与转让入口，按当前状态提供点名、停止、子群和授权操作。保留共享范围、删除后果和失败恢复。
 - 修复图片预检失败后不能继续发送、推理选项语义混淆、轮数校验不一致、模板草稿被替换和误删风险。把低频设置移出消息输入区。
 - 复用独立模板编辑器，统一模型选择，按需展示高级参数、共享记忆风格管理、服务连接和角色卡字段。让手动覆盖、危险权限及实际生效值可核对。
-- [手机连接引导](../2026-12-17-clarify-mobile-pairing-recovery/proposal.md)维护换电脑和公网设置，[隧道恢复](../../stabilize-mobile-tunnel-recovery/proposal.md)维护手机加人断线后的送达判断。本变更只核对交界处。
+- [手机连接引导](../2026-12-17-clarify-mobile-pairing-recovery/proposal.md)维护换电脑和公网设置，[隧道恢复](../2026-12-19-stabilize-mobile-tunnel-recovery/proposal.md)维护手机加人断线后的送达判断。本变更只核对交界处。
 
 ## Capabilities
 

@@ -35,7 +35,7 @@
 
 ## 建群场景
 
-以下场景替换[原验收清单](../../add-android-mobile-client/gui-parity.md)中的单聊与空群创建操作。真实应用的资源和截图沿用上表。组件、协议与 Rust 断言单独列出。
+以下场景替换[原验收清单](../2026-12-19-add-android-mobile-client/gui-parity.md)中的单聊与空群创建操作。真实应用的资源和截图沿用上表。组件、协议与 Rust 断言单独列出。
 
 | 编号 | 新场景 | 结果与来源 |
 | --- | --- | --- |
@@ -101,9 +101,9 @@ Web 生产构建、配对构建、TypeScript、Rust editor_tool_metrics、模板
 
 ### 连接交界与待验项
 
-按[提案范围](proposal.md)与[配对引导](../2026-12-17-clarify-mobile-pairing-recovery/tasks.md)、[隧道恢复](../../stabilize-mobile-tunnel-recovery/tasks.md)共享证据。下列缺口依任务 5.5 单列，历史截图不计作本轮通过。
+按[提案范围](proposal.md)与[配对引导](../2026-12-17-clarify-mobile-pairing-recovery/tasks.md)、[隧道恢复](../2026-12-19-stabilize-mobile-tunnel-recovery/tasks.md)共享证据。下列缺口依任务 5.5 单列，历史截图不计作本轮通过。
 
 - L07、N07 由 Android 冷启动复用已有授权及实际 WebSocket 连接覆盖。L11 的写入断点见[加人断线](#加人断线)。真实公网中断、后台恢复和换址由隧道恢复任务 4.2 追踪。
-- M01 两端状态见本轮截图。M02–M06、M12 有配置与断连确认组件证据，公网启停、外部管理页和真实重连未操作。M07–M11 邀请到期、打开链接、撤销与重新配对沿用[相邻清单](../../add-android-mobile-client/gui-parity.md)的状态，未变更设备授权。
+- M01 两端状态见本轮截图。M02–M06、M12 有配置与断连确认组件证据，公网启停、外部管理页和真实重连未操作。M07–M11 邀请到期、打开链接、撤销与重新配对沿用[相邻清单](../2026-12-19-add-android-mobile-client/gui-parity.md)的状态，未变更设备授权。
 - N01–N06、N08 的相机授权、扫码、换机成功、失败返回与重试无相应 CLI 操作。N04 此轮覆盖到原生交接时页面状态，未操纵系统扫描器。原生换机完整路径由配对引导 2.1 继续跟踪。
 - G01 的旧群缺群主修复有 Rust 与组件证据。CLI 不创建这种历史数据，未取得两端真实截图。L03 宽屏拖动、S08 和 S09 菜单取消及实际系统返回手势不在 CLI 能力内，未将组件结果算作真机操作。

@@ -28,8 +28,8 @@
 ## Impact
 
 - C++ sidecar：`subprocess`（异步模式 + job object）、`command_tool`（grace 转后台 + 流式）、新增 job 登记处与导出；`spill`（运行中流式写）。
-- 原核心：job 工具（薄适配器）、grace 全局配置解析与迁移、完成通知触发轮（Agent/单聊刺激机制）。
+- Rust 核心负责配置迁移、命令和作业工具、权限检查、群内通知与调度。
 - web：通用设置面 grace 旋钮（独立于两项菜单）；job 活动/通知的界面呈现。
 - 配置：全局 `command.grace_ms`（默认值待用户定「几秒」）；per-template 旧超时键迁移/废弃告警。
-- spec：上述 4 改 1 新；测试：sidecar/test（异步 subprocess/job/流式）、test/unit + test/integration（grace 配置/通知触发）、web vitest + puppeteer（设置面/job 呈现）、integration_test live（长命令转后台 + 完成通知）。
+- 验证覆盖 C++ 进程及输出、Rust 权限与调度、Web 组件和本机 CLI 设置读回。模型行为的证据范围见[任务表](tasks.md)。
 - **BREAKING**：`run_command` 超时行为（杀→转后台）与入参（去 timeout_ms）变更；per-template 超时配置迁移。

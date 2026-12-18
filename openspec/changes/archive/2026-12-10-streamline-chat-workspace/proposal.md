@@ -23,4 +23,4 @@
 
 ## Impact
 
-主要影响 Web 工作区、群视图、模板/图片输入控件和已有发送跟踪器，Windows 壳和 Android WebView 共用。范围从已打开的会话开始；设备接入和核心重启另案处理。依据为 [Android 与桌面验收记录](../../add-android-mobile-client/gui-parity.md)。
+主要影响 Web 工作区、群视图、模板/图片输入控件和已有发送跟踪器，Windows 壳和 Android WebView 共用。范围从已打开的会话开始；设备接入和核心重启另案处理。依据为 [Android 与桌面验收记录](../2026-12-19-add-android-mobile-client/gui-parity.md)。

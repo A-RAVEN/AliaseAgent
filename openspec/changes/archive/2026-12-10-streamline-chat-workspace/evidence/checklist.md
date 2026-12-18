@@ -6,17 +6,17 @@
 
 | 原矩阵分段 | 编号 | 项数 |
 | --- | --- | --- |
-| [窗口、布局与连接](../../../add-android-mobile-client/gui-parity.md#窗口布局与连接) | L01, L02, L03, L04, L05, L06, L07, L08, L09, L10, L11, L12, L13, L14 | 14 |
-| [首启向导](../../../add-android-mobile-client/gui-parity.md#首启向导) | W01, W02, W03, W04, W05 | 5 |
-| [移动访问管理](../../../add-android-mobile-client/gui-parity.md#移动访问管理) | M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12 | 12 |
-| [Android 原生接入](../../../add-android-mobile-client/gui-parity.md#android-原生接入) | N01, N02, N03, N04, N05, N06, N07, N08, N09, N10, N11 | 11 |
-| [Provider 配置](../../../add-android-mobile-client/gui-parity.md#provider-配置) | P01, P02, P03, P04, P05, P06, P07, P08, P09, P10, P11, P12, P13 | 13 |
-| [Agent 模板与工具](../../../add-android-mobile-client/gui-parity.md#agent-模板与工具) | T01, T02, T03, T04, T05, T06, T07, T08, T09, T10, T11, T12, T13, T14, T15, T16 | 16 |
-| [场景素材、版本与组合](../../../add-android-mobile-client/gui-parity.md#场景素材版本与组合) | R01, R02, R03, R04, R05, R06, R07, R08, R09, R10, R11, R12, R13 | 13 |
-| [用户身份](../../../add-android-mobile-client/gui-parity.md#用户身份) | A01, A02, A03 | 3 |
-| [单聊](../../../add-android-mobile-client/gui-parity.md#单聊) | S01, S02, S03, S04, S05, S06, S07, S08, S09, S10, S11, S12, S13, S14, S15, S16, S17, S18, S19, S20, S21, S22, S23, S24, S25, S26, S27, S28, S29, S30 | 30 |
-| [群聊](../../../add-android-mobile-client/gui-parity.md#群聊) | G01, G02, G03, G04, G05, G06, G07, G08, G09, G10, G11, G12, G13, G14, G15, G16, G17, G18, G19, G20, G21, G22, G23, G24, G25, G26, G27, G28, G29, G30, G31, G32, G33 | 33 |
-| [消息、文件和浏览器预览](../../../add-android-mobile-client/gui-parity.md#消息文件和浏览器预览) | V01, V02, V03, V04, V05, V06, V07, V08, V09, V10, V11, V12 | 12 |
+| [窗口、布局与连接](../../2026-12-19-add-android-mobile-client/gui-parity.md#窗口布局与连接) | L01, L02, L03, L04, L05, L06, L07, L08, L09, L10, L11, L12, L13, L14 | 14 |
+| [首启向导](../../2026-12-19-add-android-mobile-client/gui-parity.md#首启向导) | W01, W02, W03, W04, W05 | 5 |
+| [移动访问管理](../../2026-12-19-add-android-mobile-client/gui-parity.md#移动访问管理) | M01, M02, M03, M04, M05, M06, M07, M08, M09, M10, M11, M12 | 12 |
+| [Android 原生接入](../../2026-12-19-add-android-mobile-client/gui-parity.md#android-原生接入) | N01, N02, N03, N04, N05, N06, N07, N08, N09, N10, N11 | 11 |
+| [Provider 配置](../../2026-12-19-add-android-mobile-client/gui-parity.md#provider-配置) | P01, P02, P03, P04, P05, P06, P07, P08, P09, P10, P11, P12, P13 | 13 |
+| [Agent 模板与工具](../../2026-12-19-add-android-mobile-client/gui-parity.md#agent-模板与工具) | T01, T02, T03, T04, T05, T06, T07, T08, T09, T10, T11, T12, T13, T14, T15, T16 | 16 |
+| [场景素材、版本与组合](../../2026-12-19-add-android-mobile-client/gui-parity.md#场景素材版本与组合) | R01, R02, R03, R04, R05, R06, R07, R08, R09, R10, R11, R12, R13 | 13 |
+| [用户身份](../../2026-12-19-add-android-mobile-client/gui-parity.md#用户身份) | A01, A02, A03 | 3 |
+| [单聊](../../2026-12-19-add-android-mobile-client/gui-parity.md#单聊) | S01, S02, S03, S04, S05, S06, S07, S08, S09, S10, S11, S12, S13, S14, S15, S16, S17, S18, S19, S20, S21, S22, S23, S24, S25, S26, S27, S28, S29, S30 | 30 |
+| [群聊](../../2026-12-19-add-android-mobile-client/gui-parity.md#群聊) | G01, G02, G03, G04, G05, G06, G07, G08, G09, G10, G11, G12, G13, G14, G15, G16, G17, G18, G19, G20, G21, G22, G23, G24, G25, G26, G27, G28, G29, G30, G31, G32, G33 | 33 |
+| [消息、文件和浏览器预览](../../2026-12-19-add-android-mobile-client/gui-parity.md#消息文件和浏览器预览) | V01, V02, V03, V04, V05, V06, V07, V08, V09, V10, V11, V12 | 12 |
 | 合计 | | 162 |
 
 
