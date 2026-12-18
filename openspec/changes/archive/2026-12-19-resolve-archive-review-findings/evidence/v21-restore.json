@@ -1,0 +1,141 @@
+{
+  "time": "2026-12-19T01:08:25.959481+08:00",
+  "version": "56186b5dfd0b3006ccc512b32f234b30b9f37800",
+  "builds": [
+    {
+      "hash": "0000BBD71D18B0BB38AC748F6A91725504792C516EA40C9B65EF491E6A426346",
+      "name": "aliasagent-core.exe"
+    },
+    {
+      "hash": "A0456C67FA94014C945F1C71AA0F31FA8F499F6A60DC347BB297AE5A4A36C74F",
+      "name": "aliasagent.exe"
+    }
+  ],
+  "port": 49176,
+  "rootHash": "b501c2052d4b389b43944a2dd62dfc4730dfa22be4d997831040077ecc299579",
+  "restoredSha256": "c0467fe941cd0d3e55dbbdc1f3e81466f15a7e45725d521cc57fb5cfd0ab650e",
+  "operations": [
+    {
+      "time": "2026-12-19T01:08:26.135413+08:00",
+      "method": "core.ping",
+      "params": {},
+      "exit": 0,
+      "reply": {
+        "dataRoot": "%isolated%\\.aliasagent-dev",
+        "launchId": "8b0a426114c648c5b89960096f93c7d5",
+        "ok": true,
+        "pid": 50456,
+        "profile": "dev",
+        "protocolVersion": 1,
+        "service": "alias-agent-headless-core",
+        "sessionListEvents": true
+      }
+    },
+    {
+      "time": "2026-12-19T01:08:26.185015+08:00",
+      "method": "session.list",
+      "params": {},
+      "exit": 0,
+      "reply": {
+        "sessions": [
+          {
+            "agentType": "general",
+            "createdAt": 1797611667435,
+            "id": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+            "kind": "group",
+            "maxRounds": null,
+            "overrides": null,
+            "ownerMemberId": "01f92402-b621-496f-828a-84a649644640",
+            "parallelEnabled": true,
+            "parentSessionId": null,
+            "reactionsEnabled": true,
+            "title": "v21 群迁移",
+            "updatedAt": 1797611667435,
+            "workspace": "%isolated%\\sample"
+          },
+          {
+            "agentType": "历史核查",
+            "createdAt": 1797611667395,
+            "id": "fd43af89-80a1-4bfb-b0d6-4918bac89365",
+            "kind": "single",
+            "maxRounds": null,
+            "overrides": null,
+            "ownerMemberId": null,
+            "parallelEnabled": true,
+            "parentSessionId": null,
+            "reactionsEnabled": true,
+            "title": "v21 单聊迁移",
+            "updatedAt": 1797611667395,
+            "workspace": "%isolated%\\sample"
+          }
+        ]
+      }
+    },
+    {
+      "time": "2026-12-19T01:08:26.225882+08:00",
+      "method": "group.list",
+      "params": {},
+      "exit": 0,
+      "reply": {
+        "groups": [
+          {
+            "agentType": "general",
+            "busy": false,
+            "commonNotes": null,
+            "createdAt": 1797611667435,
+            "id": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+            "kind": "group",
+            "maxRounds": null,
+            "members": [
+              {
+                "configRevision": "d7c41feaa302cf2223634d1775c0c1557e47107f370ae0fbc7f80594a09edf48",
+                "effective": {
+                  "model": "gpt-6.3-astra",
+                  "providerKind": "codex",
+                  "thinkingEffort": null
+                },
+                "id": "01f92402-b621-496f-828a-84a649644640",
+                "name": "核查员",
+                "overrides": null,
+                "removedAt": null,
+                "template": "历史核查"
+              }
+            ],
+            "overrides": null,
+            "ownerMemberId": "01f92402-b621-496f-828a-84a649644640",
+            "parallelEnabled": true,
+            "parentSessionId": null,
+            "reactionsEnabled": true,
+            "runningMemberId": null,
+            "runningMemberIds": [],
+            "title": "v21 群迁移",
+            "updatedAt": 1797611667435,
+            "workspace": "%isolated%\\sample"
+          }
+        ]
+      }
+    },
+    {
+      "time": "2026-12-19T01:08:26.268367+08:00",
+      "method": "core.shutdown",
+      "params": {},
+      "exit": 0,
+      "reply": {
+        "ok": true
+      }
+    }
+  ],
+  "pid": 26904,
+  "worker": 50456,
+  "sameSessionsAndGroups": true,
+  "exit": 0,
+  "finished": "2026-12-19T01:08:26.31215+08:00",
+  "originalSnapshotUnchanged": true,
+  "integrity": "ok",
+  "listeningAfter": false,
+  "cleanup": {
+    "listeners": 0,
+    "checkedAt": "2026-12-19T01:08:38.5642195+08:00",
+    "remaining": 0
+  }
+}

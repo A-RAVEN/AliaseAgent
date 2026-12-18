@@ -201,12 +201,37 @@ internal sealed class ShellApplication : ApplicationContext
 
     // The launching harness owns this pipe. EOF, a disconnected driver and a
     // mismatched PID are never authorization to shut down the application.
+    internal bool ProbeExitAlert { get; private set; }
+
     private async Task ListenForExitAsync()
     {
         try
         {
             var line = await Task.Run(Console.ReadLine).ConfigureAwait(true);
-            if (_exitRequested || line != $"exit {Environment.ProcessId}") return;
+#if !ALIASAGENT_RELEASE
+            // Controlled delivery probes use the same redirected test pipe and
+            // reporter as real alerts. Never accept arbitrary content or an exit
+            // request without the normal PID check.
+            if (!_exitRequested && _profile?.Name == "test" && _layout?.IsRelease == false)
+            {
+                if (line == $"probe-runtime {Environment.ProcessId}")
+                {
+                    DesktopAlert.Report("runtime", "warning", "验收通知链路检查", "受控运行期告警",
+                        _profile.Name, _logger, _launcher?.Command.LaunchId);
+                    line = await Task.Run(Console.ReadLine).ConfigureAwait(true);
+                }
+                if (line == $"probe-tail {Environment.ProcessId}")
+                {
+                    ProbeExitAlert = true;
+                    line = await Task.Run(Console.ReadLine).ConfigureAwait(true);
+                }
+            }
+#endif
+            if (_exitRequested || line != $"exit {Environment.ProcessId}")
+            {
+                ProbeExitAlert = false;
+                return;
+            }
             Log("[shell] 启动方请求验收窗口礼停");
             await ExitAsync().ConfigureAwait(true);
         }

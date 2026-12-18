@@ -612,14 +612,24 @@ pub async fn generated_image(
     .await
 }
 
-pub async fn mcp(State(resources): State<Arc<Resources>>, request: Request) -> Response {
-    let Some(raw) = request.uri().path().strip_prefix("/mcp/") else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+fn bridge_authorization(request: &mut Request) -> Option<String> {
+    let raw = request.uri().path().strip_prefix("/mcp/")?;
     if raw.is_empty() || raw.contains('/') {
-        return StatusCode::NOT_FOUND.into_response();
+        return None;
     }
-    let Ok(token) = percent_decode_str(raw).decode_utf8() else {
+    if raw == "codex" {
+        if request.headers().get_all(header::AUTHORIZATION).iter().count() != 1 {
+            return None;
+        }
+        let header = request.headers_mut().remove(header::AUTHORIZATION)?;
+        let token = header.to_str().ok()?.strip_prefix("Bearer ")?;
+        return (!token.is_empty() && !token.contains(char::is_whitespace)).then(|| token.to_owned());
+    }
+    Some(percent_decode_str(raw).decode_utf8().ok()?.into_owned())
+}
+
+pub async fn mcp(State(resources): State<Arc<Resources>>, mut request: Request) -> Response {
+    let Some(token) = bridge_authorization(&mut request) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if !matches!(*request.method(), Method::GET | Method::POST) {
@@ -632,9 +642,7 @@ pub async fn mcp(State(resources): State<Arc<Resources>>, request: Request) -> R
     serve_resource(
         resources,
         ResourceRoute::Mcp,
-        ResourceMetadata::Mcp {
-            token: token.into_owned(),
-        },
+        ResourceMetadata::Mcp { token },
         request,
     )
     .await
@@ -1022,6 +1030,28 @@ mod tests {
             };
             assert_eq!(download.next().await.unwrap_err(), StatusCode::BAD_GATEWAY);
         }
+    }
+
+    #[test]
+    fn codex_bridge_requires_one_authorization_and_strips_it_before_forwarding() {
+        for (headers, expected) in [
+            (vec![], None),
+            (vec!["Basic fixture"], None),
+            (vec!["Bearer first", "Bearer second"], None),
+            (vec!["Bearer fixture"], Some("fixture")),
+        ] {
+            let mut req = Request::post("/mcp/codex");
+            for h in headers {
+                req = req.header(header::AUTHORIZATION, h);
+            }
+            let mut req = req.body(Body::empty()).unwrap();
+            assert_eq!(bridge_authorization(&mut req).as_deref(), expected);
+            if expected.is_some() {
+                assert!(!req.headers().contains_key(header::AUTHORIZATION));
+            }
+        }
+        let mut other = Request::post("/mcp/synthetic").body(Body::empty()).unwrap();
+        assert_eq!(bridge_authorization(&mut other).as_deref(), Some("synthetic"));
     }
 
     #[tokio::test]

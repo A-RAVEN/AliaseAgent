@@ -90,6 +90,16 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                 } else {
                     Err(RpcError::invalid("Expected named parameters"))
                 };
+                #[cfg(feature = "mobile-fixture")]
+                if core.profile == "test" && device.is_some() && method == "core.ping"
+                    && result.is_ok()
+                    && core.peers.lock().unwrap().get_mut(&id)
+                        .and_then(|peer| peer.workspace.as_mut())
+                        .is_some_and(|window| std::mem::take(&mut window.drop_ping))
+                {
+                    eprintln!("[fixture] withheld one heartbeat reply peer={id}");
+                    return;
+                }
                 let shutdown = method == "core.shutdown" && result.is_ok() && device.is_none();
                 if request.get("id").is_some() {
                     let body = match result {
@@ -135,6 +145,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
             | "generatedImage.read"
             | "group.chain"
             | "group.create"
+            | "group.create.status"
             | "group.delete"
             | "group.list"
             | "group.member.add"
@@ -187,6 +198,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
         "session.create"
         | "session.setWorkspace"
         | "group.create"
+        | "group.create.status"
         | "group.setWorkspace"
         | "workspace.listDirs"
         | "group.workspaceDirectories" => {
@@ -248,13 +260,25 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
     }
     if let Some(device) = device {
         check_mobile(core, device, method, p)?;
+        #[cfg(feature = "mobile-fixture")]
+        if core.profile == "test"
+            && let Some(i) = ["group.create", "group.send", "group.member.add"]
+                .iter().position(|&name| method == name)
+        {
+            core.mobile.writes.lock().unwrap()[i] += 1;
+        }
     }
     match method {
+        "codex.auth.start" | "codex.auth.status" | "codex.auth.cancel" | "codex.auth.logout"
+            if device.is_none() =>
+        {
+            chat::external::auth::rpc(core, method, p).await
+        }
         "context.retention.get"
         | "context.retention.set"
         | "context.retention.list"
         | "context.source.read" => chat::recall::rpc(core, method, p, device),
-        "group.create" => {
+        "group.create" | "group.create.status" => {
             let mut params = p.clone();
             if !params.is_object() {
                 return Err(RpcError::invalid("建群参数必须为对象"));
@@ -289,7 +313,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 }
             }
             let mut ping = json!({"ok":true,"service":"alias-agent-headless-core","protocolVersion":1,
-                "atomicGroupCreate":true,"sessionListEvents":true,"profile":core.profile});
+                "atomicGroupCreate":true,"groupCreateStatus":true,"sessionListEvents":true,"profile":core.profile});
             if let Some(device) = device {
                 core.mobile.mobile_ping();
                 ping["dataRoot"] = json!(format!("mobile/{device}"));
@@ -327,6 +351,8 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             core.wait_for_debug_stall().await;
             Ok(json!({"ok":true,"stalledSeconds":secs}))
         }
+        #[cfg(feature = "mobile-fixture")]
+        "workspace.paired" if core.profile == "test" && device.is_none() => workspace::paired(core, p),
         "workspace.inspect" => workspace::editor(core, method, p).await,
         "workspace.show" if workspace::is_editor(p) => workspace::editor(core, method, p).await,
         "workspace.show" => {
@@ -341,7 +367,8 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 }
                 Some(target @ ("group" | "session"))
                     if fields == 2
-                        || (fields == 3 && target == "group" && p["memberId"].is_string()) =>
+                        || (target == "group" && p["id"].is_string() && p["memberId"].is_string()
+                        && (fields == 3 || (fields == 4 && p["sourceRef"].is_string()))) =>
                 {
                     let key = p["id"]
                         .as_str()
@@ -359,6 +386,11 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                     if let Some(member)=p["memberId"].as_str()
                         && !core.db.lock().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=?1 AND id=?2 AND removed_at IS NULL)",[key,member],|r|r.get::<_,bool>(0))? {
                         return Err(RpcError::invalid("成员不可用"));
+                    }
+                    if let Some(reference)=p.get("sourceRef") {
+                        if target!="group" || fields!=4 {return Err(RpcError::invalid("来源需要指定群和成员"))}
+                        let scope=json!({"sessionId":key,"memberId":p["memberId"],"sourceRef":reference});
+                        chat::recall::rpc(core,"context.source.read",&scope,device)?;
                     }
                     if kind.is_none_or(|k| (k == "group") != (target == "group")) {
                         return Err(RpcError::invalid(
@@ -492,14 +524,70 @@ mod cross_access {
         assert!(!data.to_string().contains("secret"));
         assert_eq!(data[0]["externalParticipants"][0]["name"], "historical");
     }
+    #[cfg(feature = "mobile-fixture")]
+    #[tokio::test]
+    async fn paired_actions_require_isolated_profile_and_exact_business_fields() {
+        let root = std::env::temp_dir().join(crate::native::new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let mut core = crate::native::fixture::core(&root);
+        let call = "workspace.paired";
+        let counts = json!({"action":"counts"});
+        assert_eq!(route(&core, 0, None, call, &counts).await.unwrap(),
+            json!({"create":0,"send":0,"add":0}));
+        for bad in [
+            json!({"action":"counts","script":"not allowed"}),
+            json!({"action":"sendMessage","text":"not allowed"}),
+            json!({"action":"joinMember","id":"missing"}),
+            json!({"action":"scan"}),
+            json!({"action":"expire"}),
+        ] {
+            assert!(route(&core, 0, None, call, &bad).await.is_err());
+        }
+        for id in [7,8] {
+            incoming(&core, json!({"kind":"open","id":id}));
+            workspace::from_window(&core, id, "workspace.attach", &json!({})).unwrap();
+            assert!(route(&core, 0, None, call, &json!({"action":"prepareGroup"})).await.is_err());
+        }
+        for profile in ["dev","daily"] {
+            core.profile = profile.into();
+            assert_eq!(route(&core, 0, None, call, &counts).await.unwrap_err().code, -32601);
+        }
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn local_account_change_notification_excludes_mobile() {
+        let root = std::env::temp_dir().join(crate::native::new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let (core, mut rx) = crate::native::fixture::with_pipe(&root);
+        for id in [7, 8] {
+            incoming(&core, json!({"kind":"open","id":id}));
+        }
+        core.peers.lock().unwrap().get_mut(&8).unwrap().device = Some("phone".into());
+        core.notify("codex.auth.changed", json!({}));
+        let frame: Value = serde_json::from_slice(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(frame["id"], 7);
+        let msg: Value = serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+        assert_eq!(msg, json!({"jsonrpc":"2.0","method":"codex.auth.changed","params":{}}));
+        assert!(rx.try_recv().is_err());
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn cross_group_desktop_only() {
         let root = std::env::temp_dir().join(crate::native::new_id());
         std::fs::create_dir_all(&root).unwrap();
         let core = crate::native::fixture::core(&root);
         for method in [
+            "codex.auth.status",
+            "codex.auth.start",
+            "codex.auth.cancel",
+            "codex.auth.logout",
             "workspace.show",
             "workspace.inspect",
+            "workspace.paired",
             "workspace.attach",
             "workspace.report",
             "group.participant.grant",

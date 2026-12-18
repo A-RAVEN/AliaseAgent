@@ -1,5 +1,7 @@
 # 保留原文和摘要回查验收
 
+> **2026-12-17 复审更正。** 保留已有群聊及保留态证据。长页、来源有效性、超预算事务、解除读回和完整投影成本待补（R1、R2、F3–F5）。见[统一修复与验收](../2026-12-19-resolve-archive-review-findings/acceptance.md)。以下为原始记录。
+
 2026-12-17（香港时间）。[CLI 请求、结果与账本摘录](evidence/cli.json) · [构建、资源、截图哈希和清理](evidence/build.json)。完整现场留在本机 build/ux-recovery-1217/recall-results 与 recall-restart，未上传个人配置或原始上下文。
 
 ## 在同一份真实群记录上验证

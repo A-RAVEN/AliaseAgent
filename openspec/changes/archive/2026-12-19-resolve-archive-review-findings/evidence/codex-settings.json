@@ -1,0 +1,46 @@
+{
+  "time": "2026-12-18T21:24:10.5444983+08:00",
+  "dataRootHash": "A11EC1F3264BDD9B33A7DA4FAA3B169B34A09B5F5F9B72920E20682037135D3A",
+  "port": 49175,
+  "builds": [
+    {
+      "name": "AliasAgent.Desktop.dll",
+      "hash": "CC808EA5AF3CEC56792DCEF2981A5B0B767C948D1B4CB1BFCF49247B12747CF9"
+    },
+    {
+      "name": "aliasagent-core.exe",
+      "hash": "51D0A69C97951483BA0EFB3E7F27A83E49EEBC0522BF3FFA548A48D27BC88F8E"
+    },
+    {
+      "name": "aliasagent.exe",
+      "hash": "0F784041FABF40247C0B26120901CFB35514B4D3E0CC61E4235454744F228E33"
+    },
+    {
+      "name": "index.html",
+      "hash": "64A964A1C8E8D778BA846131EB4D436260171D6F7F5E524235A8B34C5711440F"
+    }
+  ],
+  "shell": 5400,
+  "hwnd": 2888812,
+  "worker": 52904,
+  "params": {
+    "target": "codexAccount"
+  },
+  "before": {
+    "matched": false
+  },
+  "show": {
+    "requested": true
+  },
+  "inspect": {
+    "matched": true
+  },
+  "status": {
+    "state": "signedOut"
+  },
+  "image": "1A6BE2EDBA468EE91B4E824CE748875D480F9D21277B477541DDE95B4902FC1A",
+  "exit": 0,
+  "alertCount": 0,
+  "remaining": 0,
+  "listeners": 0
+}

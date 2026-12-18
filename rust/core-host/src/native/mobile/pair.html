@@ -7,10 +7,12 @@ const retry=document.getElementById('retry'),statusText=document.getElementById(
 const mobile=document.documentElement.dataset;
 async function connect(){mobile.aliasagentMobile='pairing';retry.hidden=true;statusText.textContent='正在连接电脑…';try {
 async function post(path,body){return fetch(path,{method:'POST',body,cache:'no-store'})}
-let res=await post('/pair/renew');if(res.status===401&&code)res=await post('/pair/exchange',code);
-if(res.ok){location.replace('/');return}
-mobile.aliasagentMobile=res.status===401?'unauthorized':'offline';
-retry.hidden=res.status===401;
-statusText.textContent=res.status===401?'请在电脑上打开「连接手机」，生成新码，再用 AliasAgent 扫码。':'连接失败，请检查电脑上的移动访问状态。';
+async function rejected(response){return response.status===401&&(await response.text())==='pairing_required'}
+let res=await post('/pair/renew'),needsPair=await rejected(res);
+if(needsPair&&code){res=await post('/pair/exchange',code);needsPair=await rejected(res)}
+if(res.status===204){location.replace('/');return}
+mobile.aliasagentMobile=needsPair?'unauthorized':'offline';
+retry.hidden=needsPair;
+statusText.textContent=needsPair?'请在电脑上打开「连接手机」，生成新码，再用 AliasAgent 扫码。':'连接失败，请检查电脑上的移动访问状态。';
 }catch{mobile.aliasagentMobile='offline';statusText.textContent='暂时连不上电脑，请检查网络后重试。';retry.hidden=false}}
 retry.onclick=connect;connect()</script></html>

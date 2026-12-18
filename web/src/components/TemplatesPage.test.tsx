@@ -162,6 +162,38 @@ function fakeClient(overrides: Partial<TemplateListResult> = {}) {
   return { client: client as unknown as CoreClient, requests };
 }
 
+it('取消已有授权操作后，模板保留未保存的提示词与编辑状态', async () => {
+  const {client, requests} = fakeClient({
+    localCodex: '@local/codex',
+    templates: [{name:'核查', provider:'@local/codex', system_prompt:'已保存', tools:[]}],
+  });
+  const calls: Array<[string, unknown]> = [];
+  const request = client.request;
+  client.request = async <T,>(method: string, params?: Record<string, unknown>) => {
+    if (!method.startsWith('codex.auth.')) return request<T>(method, params);
+    calls.push([method, params]);
+    if (method === 'codex.auth.cancel') return {state:'cancelled'} as T;
+    if (method !== 'codex.auth.status') throw new Error('编辑期间不应变更授权');
+    return (calls.length === 1 ? {state:'pending',operationId:'op'} : {state:'signedIn'}) as T;
+  };
+  const editor = {target:'templateEditor',id:'核查',focus:'systemPrompt'} as const;
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()}
+    editorRequest={{editor,done:vi.fn()}} />);
+  const field = await screen.findByTestId<HTMLTextAreaElement>('template-form-system-prompt');
+  expect(field.value).toBe('已保存');
+  fireEvent.change(field, {target:{value:'未保存的提示词'}});
+  fireEvent.click(await screen.findByText('取消登录'));
+  await screen.findByText('退出本环境');
+  expect(calls).toEqual([
+    ['codex.auth.status', {}],
+    ['codex.auth.cancel', {operationId:'op'}],
+    ['codex.auth.status', {}],
+  ]);
+  expect(screen.getByTestId<HTMLTextAreaElement>('template-form-system-prompt').value).toBe('未保存的提示词');
+  expect(inspectEditor(editor)).toMatchObject({matched:true,dirty:true});
+  expect(requests.some(({method}) => method === 'template.save')).toBe(false);
+});
+
 describe('模板编辑器：Codex provider 的工具勾选（任务 14.5）', () => {
   it('Codex provider 下渲染工具勾选控件，勾选进入 template.save payload', async () => {
     const { client, requests } = fakeClient();

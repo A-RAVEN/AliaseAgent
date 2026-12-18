@@ -54,6 +54,8 @@ class MainActivity : Activity() {
     private lateinit var bar: LinearLayout
     private lateinit var hostLabel: TextView
     private var browser: WebView? = null
+    // Keep the original page (including unsent drafts) until the new host is verified.
+    private var previousPage: WebView? = null
     private var imageResult: ValueCallback<Array<Uri>>? = null
     private var imageRequestActive = false
     private var scriptDialog: AlertDialog? = null
@@ -230,7 +232,30 @@ class MainActivity : Activity() {
     }
 
     private fun connect(target: String, url: String) {
+        if (ready && target != origin && previousPage == null) {
+            cancelPageInteractions()
+            previousPage = browser
+            previousPage?.let {
+                it.visibility = View.INVISIBLE
+                it.onPause()
+                body.removeView(it)
+            }
+            browser = null
+        }
         releaseBrowser()
+        val original = previousPage
+        if (target == savedOrigin && original != null && url == "$target/") {
+            forgetInvite.run()
+            previousPage = null
+            origin = target
+            browser = original
+            body.addView(original, 0, FrameLayout.LayoutParams(-1, -1))
+            original.onResume()
+            connecting(target)
+            armTimeout()
+            checkPage(original)
+            return
+        }
         if (url != pendingInvite) forgetInvite.run()
         origin = target
         val page = WebView(this)
@@ -450,6 +475,8 @@ class MainActivity : Activity() {
                     handler.removeCallbacksAndMessages(null)
                     forgetInvite.run()
                     if (!ready) view.clearHistory()
+                    previousPage?.destroy()
+                    previousPage = null
                     ready = true
                     preferences.edit().putString("origin", target).apply()
                     CookieManager.getInstance().flush()
@@ -498,6 +525,8 @@ class MainActivity : Activity() {
         outState.putBoolean(IMAGE_REQUEST_ACTIVE, imageRequestActive)
     }
     override fun onDestroy() {
+        previousPage?.destroy()
+        previousPage = null
         releaseBrowser()
         handler.removeCallbacksAndMessages(null)
         forgetInvite.run()

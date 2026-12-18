@@ -1,3 +1,4 @@
+import { CodexAccount } from './CodexAccount';
 import { usePhoneEditor } from '../layout/phoneNavigation';
 // Provider 管理页（change `web-management-ui` 任务 3.3 / design D8）。
 //
@@ -38,6 +39,7 @@ interface ProviderDraftState {
 }
 
 export interface ProvidersPageProps {
+  remote?: boolean;
   client: CoreClient;
   connectionStatus?: ConnectionStatus;
   onClose: () => void;
@@ -49,7 +51,7 @@ function errorText(error: unknown): string {
 }
 
 export function ProvidersPage({
-  client, connectionStatus = 'open', onClose, onChanged,
+  client, remote, connectionStatus = 'open', onClose, onChanged,
 }: ProvidersPageProps) {
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const [draft, setDraft] = useState<ProviderDraftState | null>(null);
@@ -228,6 +230,7 @@ export function ProvidersPage({
           </button>
         </div>
       </header>
+      {!remote && <div className="contents" data-workspace-editor="codexAccount"><CodexAccount client={client} /></div>}
 
       <ConfigurationPageLoadStatus status={connectionStatus} result={list} />
       {error && (

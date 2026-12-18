@@ -391,3 +391,15 @@ html[data-panel-dragging] iframe { pointer-events: none; }
     pointer-events: none;
   }
 }
+
+/* Keep drafts mounted while hiding protected content until the next verified ping. */
+html:is([data-aliasagent-mobile="reconnecting"], [data-aliasagent-mobile="unauthorized"]) #root {
+  visibility: hidden;
+}
+html[data-aliasagent-mobile="reconnecting"] body::after {
+  content: '正在重新验证电脑连接…';
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}

@@ -148,6 +148,53 @@ describe('场景提示词管理', () => {
     expect(request.mock.calls.some(([method]) => method === 'group.create')).toBe(false);
   });
 
+  it('换根不携带未决请求，回到原根可以按原 ID 查询', async () => {
+    const {client}=mockClient();
+    const create=vi.fn().mockRejectedValueOnce(new Error('lost')).mockResolvedValue(true);
+    const pane=(scope:string)=><ConfiguredCreation key={scope} scope={scope} client={client} templates={[template]} onCreate={create} onClose={vi.fn()}/>;
+    const {rerender}=render(pane('root-a'));
+    fireEvent.click(screen.getByText('和 general 开聊'));
+    await screen.findByText('核对建群结果');
+    rerender(pane('root-b'));
+    expect(screen.queryByText('核对建群结果')).toBeNull();
+    rerender(pane('root-a'));
+    fireEvent.click(screen.getByText('核对建群结果'));
+    await waitFor(()=>expect(create.mock.calls[1]).toEqual([...create.mock.calls[0],true]));
+  });
+
+  it.each(['group_deleted','request_conflict'])('明确回执 %s 可以退出并重新建群',async reason=>{
+    const {client}=mockClient();
+    const create=vi.fn().mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error(reason));
+    const show=()=>render(<ConfiguredCreation scope={'resolved-'+reason} client={client} templates={[template]} onCreate={create} onClose={vi.fn()}/>);
+    const first=show();
+    fireEvent.click(screen.getByText('和 general 开聊'));
+    fireEvent.click(await screen.findByText('核对建群结果'));
+    await screen.findByText(reason);
+    first.unmount();
+    show();
+    expect(screen.queryByText('核对建群结果')).toBeNull();
+    expect(screen.getByText('和 general 开聊')).toBeTruthy();
+  });
+
+  it('断线期间禁止提交，核对未写入后手动复用原请求',async () => {
+    const {client}=mockClient();
+    const create=vi.fn().mockRejectedValueOnce(new Error('连接断开')).mockResolvedValueOnce(false).mockResolvedValue(true);
+    const close=vi.fn();
+    const pane=(ready:boolean)=><ConfiguredCreation client={client} templates={[template]} onCreate={create} onClose={close} canSubmit={ready}/>;
+    const {rerender}=render(pane(false));
+    fireEvent.click(screen.getByText('等待电脑确认建群能力'));
+    expect(create).not.toHaveBeenCalled();
+    rerender(pane(true));
+    fireEvent.click(screen.getByText('和 general 开聊'));
+    fireEvent.click(await screen.findByText('核对建群结果'));
+    const retry=await screen.findByText('重试建群');
+    expect(create.mock.calls).toHaveLength(2);
+    expect(create.mock.calls[1]).toEqual([...create.mock.calls[0],true]);
+    fireEvent.click(retry);
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce());
+    expect(create.mock.calls[2]).toEqual(create.mock.calls[0]);
+  });
+
   it('同模板两人免输入建群，回执未知仅核对原请求',async () => {
     const {client}=mockClient();
     const create=vi.fn(async () => true).mockRejectedValueOnce(new Error('连接断开'));
@@ -157,7 +204,7 @@ describe('场景提示词管理', () => {
     fireEvent.click(screen.getByText('创建群聊 · 2 人'));
     fireEvent.click(await screen.findByText('核对建群结果'));
     await waitFor(()=>expect(close).toHaveBeenCalledOnce());
-    expect(create.mock.calls[0]).toEqual(create.mock.calls[1]);
+    expect(create.mock.calls[1]).toEqual([...create.mock.calls[0],true]);
     expect(create).toHaveBeenCalledWith('group',expect.objectContaining({
       owner:{name:'general',templateName:'general'},members:[{name:'general2',templateName:'general'}]
     }));

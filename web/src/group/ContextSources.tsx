@@ -73,7 +73,16 @@ export function KeepMessage({client,sessionId,memberId,messageId,members,onClose
           setRow(saved.items[0]);
           return false;
         }
-      } catch(e){setRow(undefined);setError(errorText(e));return false;}
+      } catch(e) {
+        const data = (e as {data?: {excessTokens?:number; releasableMessageIds?:string[]}})?.data;
+        if (data?.excessTokens && errorText(e).includes('context_retention_budget')) {
+          const n=data.releasableMessageIds?.length ?? 0;
+          setNotice(`超出 ${data.excessTokens} tokens，本次未保留。` +
+            (n ? `可在原文列表解除其他 ${n} 条保留后再试。` : '请缩短原文或增大上下文窗口。'));
+          return false;
+        }
+        setRow(undefined);setError(errorText(e));return false;
+      }
     }}>
     <p className="text-muted">压缩聊天记录后，所选成员仍能逐字看到这条消息。保留的文字占用上下文。</p>
     <div className="flex flex-wrap gap-2" role="group" aria-label="选择成员">
@@ -90,7 +99,12 @@ export function KeepMessage({client,sessionId,memberId,messageId,members,onClose
   </Editor>;
 }
 
-function PageView({client,sessionId,memberId,source}:Props & {source:Source}) {
+type Navigation = {origin?: {sourceRef?:string} | null};
+function PageView({client,sessionId,memberId,source,origin}:Props & Navigation & {source:Source}) {
+  const detail=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    if(origin?.sourceRef===source.sourceRef && detail.current) detail.current.open=true;
+  },[origin,source.sourceRef]);
   const [page,setPage]=useState<Page>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -105,36 +119,43 @@ function PageView({client,sessionId,memberId,source}:Props & {source:Source}) {
     } catch(e) {setPage(undefined);setError(errorText(e));}
     finally {pending.current=false;setBusy(false);}
   }
-  return <details className="py-1" onToggle={e=>{
+  return <details ref={detail} className="py-1" onToggle={e=>{
     if(e.currentTarget.open) void load();
     else setPage(undefined);
   }}>
     <summary className="cursor-pointer py-1">第 {source.level} 层 · #{source.startSeq}–{source.endSeq}　{source.summary}</summary>
     {error && <p role="alert">{error}<button type="button" className={link} onClick={()=>void load()}>重新核对</button></p>}
+    <div className="max-h-60 overflow-auto" key={page?.nextCursor ?? "end"}>
     {busy ? <p role="status">读取原话…</p> : page?.items.map(item=><blockquote key={item.messageId}
       className="my-2 whitespace-pre-wrap border-l-2 border-line pl-2 [overflow-wrap:anywhere]">
       <span className="block text-muted">{label(item)}</span>{item.text}
     </blockquote>)}
+    </div>
     {page?.nextCursor && <button className={link} type="button" disabled={busy}
       onClick={()=>void load(page.nextCursor!)}>下一页原文</button>}
   </details>;
 }
 
-export function ContextSources(props:Props & {revision?:string; jump:(seq:number)=>void; loaded:Set<number>}) {
+export function ContextSources(props:Props & Navigation & {revision?:string; jump:(seq:number)=>void; loaded:Set<number>}) {
   const {client,sessionId,memberId,revision}=props;
   const [library,setLibrary]=useState<Library>();
   const [refresh,reload]=useState(0);
   const [error,setError]=useState('');
   const [saving,setSaving]=useState(false);
   const lock=useRef(false);
+  useEffect(()=>client.onEvent?.(event=>{
+    if(event.type==='context.retention.changed' && event.sessionId===sessionId &&
+       event.memberId===memberId && !lock.current) reload(n=>n+1);
+  }),[client,sessionId,memberId]);
   useEffect(()=>{
     let current=true;
     setLibrary(undefined);
+    setError('');
     Promise.resolve(client.request<Library>('context.retention.list',{sessionId,memberId}))
       .then(data=>{if(current && data?.items && data?.sources)setLibrary(data);})
       .catch(e=>{if(current)setError(errorText(e));});
     return ()=>{current=false;};
-  },[client,sessionId,memberId,revision,refresh]);
+  },[client,sessionId,memberId,revision,refresh,props.origin]);
   async function release(row:Original){
     if(lock.current)return;
     lock.current=true; setSaving(true);setError('');

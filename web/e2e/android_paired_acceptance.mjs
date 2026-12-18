@@ -79,7 +79,7 @@ if (releaseArg === '--checkpoint') {
 }
 assert(releaseArg && workerArg && new Set(modes).size === modes.length &&
   modes.every(mode => ['--usage-readback', '--preflight', '--stage2', '--stage3', '--stage4', '--stage5', '--android-diagnostics', '--network-ready'].includes(mode)
-    || mode === '--editor-readback' || mode === '--editor-apk' || mode === '--with-single' || mode === '--adb-readback' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)
+    || mode === '--review-live' || mode === '--review-readback' || mode === '--editor-readback' || mode === '--editor-apk' || mode === '--with-single' || mode === '--adb-readback' || /^--resume-fold=stage5-[a-z0-9-]+$/.test(mode)
     || /^--group-receipts=[a-z0-9-]+$/.test(mode)),
   'node web/e2e/android_paired_acceptance.mjs <release-directory> <report-name> <fixture-worker> [--stage2 | --stage3 | --stage4 | --stage5] [--preflight] [--android-diagnostics] [--network-ready]');
 const requireNetwork = modes.includes('--network-ready');
@@ -98,12 +98,16 @@ const diagnosticsOnly = modes.includes('--android-diagnostics');
 const receipts = modes.find(mode => mode.startsWith('--group-receipts='))?.split('=')[1];
 const usageReadback = modes.includes('--usage-readback');
 const editorReadback = modes.includes('--editor-readback');
-const editorApk = modes.includes('--editor-apk') ? path.join(repo,'android/app/build/outputs/apk/acceptance/app-acceptance.apk') : null;
-if (editorApk) assert(editorReadback && fs.existsSync(editorApk), 'Build the isolated editor APK first');
+// Read a separate ledger so a follow-up review never overwrites earlier evidence.
+const reviewLive = modes.includes('--review-live');
+const reviewReadback = reviewLive || modes.includes('--review-readback');
+if (reviewReadback) assert(usageReadback && receipts === 'calibration' && !editorReadback);
+const editorApk = (reviewReadback || modes.includes('--editor-apk')) ? path.join(repo,'android/app/build/outputs/apk/acceptance/app-acceptance.apk') : null;
+if (editorApk) assert((editorReadback || reviewReadback) && fs.existsSync(editorApk), 'Build the isolated editor APK first');
 if (editorReadback) assert(receipts && !usageReadback, 'Editor readback needs its own isolated receipt set');
 if (usageReadback) assert(receipts, 'Usage readback requires an isolated receipt directory');
 if (receipts) assert(stage2 && requireNetwork && modes.every(mode =>
-  ['--usage-readback', '--editor-readback', '--editor-apk', '--preflight', '--stage2', '--network-ready', '--group-receipts=' + receipts].includes(mode)));
+  ['--review-live', '--review-readback', '--usage-readback', '--editor-readback', '--editor-apk', '--preflight', '--stage2', '--network-ready', '--group-receipts=' + receipts].includes(mode)));
 const adbReadback = modes.includes('--adb-readback');
 assert(!adbReadback || (stage2 && requireNetwork && !diagnosticsOnly && !resumeFold && !combineSingle));
 assert(!diagnosticsOnly || stage2, 'Android diagnostics require --stage2');
@@ -129,8 +133,8 @@ const config = path.join(root, 'config.json');
 const portMarker = path.join(root, 'mobile-fixture-port');
 const samePath = (left, right) => path.normalize(left).toLowerCase() === path.normalize(right).toLowerCase();
 const release = fs.realpathSync(releaseArg);
-const programRoot = receipts ? path.join(repo, 'build', receipts + (editorApk ? '-ime' : editorReadback ? '-editor' : '') + '-paired-program') : release;
-const receiptFile = path.join(root, '..', editorReadback ? 'editor-receipts.json' : 'receipts.json');
+const programRoot = reviewReadback ? path.join(repo, 'build', 'resolve-archive-review', 'paired-program') : receipts ? path.join(repo, 'build', receipts + (editorApk ? '-ime' : editorReadback ? '-editor' : '') + '-paired-program') : release;
+const receiptFile = reviewReadback ? path.join(programRoot, '..', 'review-receipts.json') : path.join(root, '..', editorReadback ? 'editor-receipts.json' : 'receipts.json');
 const ownedEnv = {
   ALIASAGENT_PROGRAM_ROOT: programRoot,
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -159,6 +163,12 @@ assert(worker.startsWith(path.join(repo, 'build') + path.sep) && worker.endsWith
 assert.equal(manifest.nativeRust, true);
 releaseFile('worker', 'core/aliasagent-worker.exe');
 const cli = releaseFile('cli', 'aliasagent.exe');
+if (reviewReadback) {
+  const {stdout} = await promisify(execFile)(cli,['methods'],{windowsHide:true});
+  const catalog = JSON.parse(stdout);
+  for (const method of ['context.retention.list','workspace.show','workspace.inspect'])
+    assert(catalog.includes(method), 'Missing review CLI method: '+method);
+}
 const editorViews = new Set(['templateEditor', 'groupCreate', 'groupInvite', 'groupComposer']);
 const webRoot = path.join(programRoot, 'web', 'dist');
 if (receipts) {
@@ -211,6 +221,23 @@ try {
     fs.writeFileSync(path.join(output, 'failure.json'), JSON.stringify(failure, null, 2), { flag: 'wx' });
   }
   throw new Error(JSON.stringify(failure));
+}
+if (reviewLive) {
+  // The worker resolves its provider DLL next to the selected web root.
+  // Include the matching package runtime even when Web is built separately.
+  const native = path.join(programRoot, 'native');
+  assert(samePath(fs.realpathSync(programRoot), programRoot));
+  fs.mkdirSync(native, {recursive:true});
+  assert(samePath(fs.realpathSync(native), native));
+  for (const name of ['sidecar.dll','libcurl.dll','zlib1.dll','msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll']) {
+    const entry = manifest.files.find(item => item.path === 'native/' + name);
+    const source = path.join(release, 'native', name);
+    const dest = path.join(native, name);
+    assert(entry && samePath(fs.realpathSync(source), source) && sha(source) === entry.sha256.toLowerCase(),
+      'Unverified packaged runtime: ' + name);
+    if (!fs.existsSync(dest)) fs.copyFileSync(source, dest, fs.constants.COPYFILE_EXCL);
+    assert(samePath(fs.realpathSync(dest), dest) && sha(dest) === sha(source), 'Stale paired runtime: ' + name);
+  }
 }
 if (modes.includes('--preflight')) {
   console.log('Original fixture paths, public TLS chain and packaged component hashes match.');
@@ -897,14 +924,37 @@ try {
   };
   if (stage2) {
     saveTransport();
-    if (receipts) {
+    if (reviewLive) {
+      // Keep the original pairing, supervision and foreground capture gates.
+      // Only the local AliasAgent CLI may drive the product during this window.
+      checkpoint = 'paired-live-cli';
+      fs.writeFileSync(path.join(output, 'live.json'), JSON.stringify({
+        host:host.pid, worker:workerIdentity.pid, emulator:android.pid, apk:androidState.firstProcess.apkPid,
+        indexSha256:sha(path.join(webRoot,'index.html')), cliSha256:sha(cli), port:corePort,
+      }), {flag:'wx'});
+      const deadline = Date.now() + 15 * 60_000;
+      const capture = path.join(output,'capture');
+      while (!fs.existsSync(path.join(output,'finish'))) {
+        assert(Date.now() < deadline && host.exitCode === null && android.exitCode === null, 'Live CLI window closed');
+        if (fs.existsSync(capture)) {
+          const label = fs.readFileSync(capture,'utf8').trim();
+          assert(/^[a-z0-9-]{1,42}$/.test(label));
+          const file = path.join(output,'android-' + label + '.png');
+          assert(!fs.existsSync(file));
+          assert.equal(await captureForeground(() => file), 'captured');
+          fs.appendFileSync(path.join(output,'captures.jsonl'),JSON.stringify({label,at:Date.now(),sha256:sha(file)})+'\n');
+          fs.unlinkSync(capture);
+        }
+        await delay(250);
+      }
+    } else if (receipts) {
       checkpoint = 'paired-group-receipts';
       const rpc = gatewayAcceptance(cli, release).call;
       const core = {url: 'http://127.0.0.1:' + corePort, configPath: config, configDir: root};
       const rows = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
       const missedEditors = [];
       assert(Array.isArray(rows) && rows.length);
-      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, parentGroupId, memberId, usage, templateName, templateVersion, versions, roster, focus, verifyInvitationExpiry} of rows) {
+      for (const {label, groupId, clientSendId, userSeq, status, stopReason, view, sourceRef, parentGroupId, memberId, usage, templateName, templateVersion, versions, roster, focus, verifyInvitationExpiry} of rows) {
         assert(/^[a-z0-9-]+$/.test(label));
         checkpoint = 'paired-group-' + label;
         if (editorReadback && view === 'mobileAccess') {
@@ -984,6 +1034,27 @@ try {
             emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
             indexSha256:sha(path.join(webRoot,'index.html')), show, result, state, inputShown, keyboard, imageSha256:sha(file),
           }) + '\n');
+          continue;
+        }
+        if (reviewReadback && view === 'source') {
+          checkpoint = 'paired-source-list';
+          const library = await rpc(core, 'context.retention.list', {sessionId:groupId,memberId});
+          assert.equal(library.items.length,0);
+          assert(library.sources.some(s => s.sourceRef === sourceRef));
+          checkpoint = 'paired-source-navigation';
+          const show = {target:'group',id:groupId,memberId,sourceRef};
+          const result = await rpc(core,'workspace.show',show);
+          assert.equal(result.requested,true);
+          checkpoint = 'paired-source-capture';
+          await delay(2300);
+          const file = path.join(output, 'android-' + label + '.png');
+          assert.equal(await captureForeground(() => file), 'captured');
+          fs.appendFileSync(path.join(output,'groups.jsonl'), JSON.stringify({
+            label,root,launchId,port:corePort,host:host.pid,worker:workerIdentity.pid,
+            emulator:android.pid,apk:androidState.firstProcess.apkPid,webRoot,
+            indexSha256:sha(path.join(webRoot,'index.html')),show,result,retained:library.items.length,
+            imageSha256:sha(file),
+          })+'\n');
           continue;
         }
         if (view === 'compactionTemplate') {
@@ -1113,6 +1184,8 @@ try {
   }
   failedAt = failureClass(checkpoint, relayStats, androidState.afterLaunch, mobileUpgrade, readiness);
   fs.writeFileSync(report, JSON.stringify({checkpoint, root, stage2, stage5, category: error.name, lastProbeError,
+    assertion: /^Management CLI failed: [a-zA-Z.]+/.exec(error.message)?.[0],
+    frame: error.stack?.split('\n').map(s=>s.match(/android_paired_acceptance[.]mjs:\d+:\d+/)?.[0]).find(Boolean),
     failureClass: failedAt, tlsCheck,
     privateHostLog: Boolean(hostLog),
     hostPid: host?.pid, workerPid: workerIdentity?.pid, emulatorPid: android?.pid,

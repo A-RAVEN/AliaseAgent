@@ -513,11 +513,28 @@ async fn summarize(
     let mut ids = vec![];
     while let Some(input) = inputs.pop() {
         turn.check()?;
-        check_nodes(
-            &*db(&turn.core)?,
-            turn,
-            &refs.iter().map(|n| n.id).collect::<Vec<_>>(),
-        )?;
+        {
+            let conn = db(&turn.core)?;
+            let mut deps = refs.iter().map(|n| n.id).collect::<Vec<_>>();
+            if level == 2 {
+                deps.extend(
+                    source
+                        .iter()
+                        .filter_map(|v| v["id"].as_i64())
+                        .filter(|&id| id > 0),
+                );
+            } else if let (Some(first), Some(last)) = (source.first(), source.last()) {
+                let fresh = model::history(turn, &conn)?;
+                let visible: Vec<_> = fresh
+                    .into_iter()
+                    .filter(|v| (seq(first)..=seq(last)).contains(&seq(v)))
+                    .collect();
+                if proof(&visible) != proof(source) {
+                    return Err(failed("摘要来源已变化"));
+                }
+            }
+            check_nodes(&conn, turn, &deps)?;
+        }
         let output = checkpoint::request(
             turn,
             cfg,
@@ -615,10 +632,44 @@ pub(super) fn summary_block(text: &str, level: i64) -> Value {
 }
 
 fn projected(cfg: &Config, messages: &[Value]) -> Result<i64, RpcError> {
-    let cost = budget(cfg, "", messages, &json!([]), &cfg.thinking, 0)?;
-    Ok(cost["messageTokens"].as_i64().unwrap_or_default()
-        + cost["imageTokens"].as_i64().unwrap_or_default())
+    let cost = budget(
+        cfg,
+        &cfg.system,
+        messages,
+        &tools::definitions(&cfg.names),
+        &cfg.thinking,
+        0,
+    )?;
+    Ok(cost["inputTokens"].as_i64().unwrap_or_default())
 }
+
+// A sourceRef is a UUID. Its UTF-16 length is known before the node ID
+// exists. Never allocate an active reference for an unaccepted candidate.
+pub(super) fn candidate_blocks(
+    turn: &Turn,
+    cfg: &Config,
+    text: &str,
+    level: i64,
+    lo: i64,
+    hi: i64,
+    pins: &[Value],
+) -> Result<Vec<Value>, RpcError> {
+    let mut reference = None;
+    if let Some(mid) = turn.member()
+        && cfg.names.iter().any(|name| name == "read_context_source")
+    {
+        let c = db(&turn.core)?;
+        let visible=c.query_row("SELECT EXISTS(SELECT 1 FROM messages m JOIN group_members g ON g.group_session_id=m.session_id AND g.id=?2 AND g.removed_at IS NULL
+            WHERE m.session_id=?1 AND m.seq BETWEEN ?3 AND ?4 AND m.seq>coalesce(g.history_after_seq,-1) AND m.visibility='public' AND length(trim(m.content))>0)",
+            params![turn.sid,mid,lo,hi],|r|r.get::<_,bool>(0))?;
+        if visible {
+            reference = Some("00000000-0000-0000-0000-000000000000")
+        }
+    }
+    Ok(summary_blocks(cfg, text, level, lo, hi, pins, reference))
+}
+
+type Comparison<'a> = (&'a Consumer<'a>, &'a [Span], std::ops::Range<usize>);
 
 fn assess(
     turn: &Turn,
@@ -630,13 +681,42 @@ fn assess(
     prior: i64,
     before: i64,
     mixed: bool,
+    comparison: Option<Comparison<'_>>,
 ) -> RpcResult {
     let (text, identity, cost, ids) = generated;
     let snap = cfg.compaction.as_ref().ok().and_then(Option::as_ref);
-    let block = summary_block(identity["actionText"].as_str().unwrap_or(text), level);
-    let after = projected(cfg, &[json!({"role":"user","content":[block]})])?;
+    let (before, after) = if let Some((consumer, table, range)) = comparison {
+        let candidate = Node {
+            id: 0,
+            lo,
+            hi,
+            level,
+            cost: *cost,
+            text: text.clone(),
+            identity: identity.clone(),
+            generation: Value::Null,
+            covered: false,
+            structured: turn.member().is_some(),
+        };
+        consumer.compare(turn, cfg, table, range, &candidate)?
+    } else {
+        let pins = visible_pins(turn, &mut Projection::default())?;
+        let blocks = candidate_blocks(
+            turn,
+            cfg,
+            identity["actionText"].as_str().unwrap_or(text),
+            level,
+            lo,
+            hi,
+            &pins,
+        )?;
+        (
+            before,
+            projected(cfg, &[json!({"role":"user","content":blocks})])?,
+        )
+    };
     let cross = mixed || snap.is_some_and(|s| s.cross_model);
-    let accepted = *cost < prior && (!cross || after < before);
+    let accepted = *cost < prior && after < before;
     let db = db(&turn.core)?;
     let measured:Option<i64>=db.query_row(
         "SELECT CASE WHEN count(*)=?1 AND count(*)>0 AND min(coalesce(json_extract(record,'$.counts.output_tokens'),0))>0
@@ -662,6 +742,7 @@ pub(super) async fn l1(
     cfg: &Config,
     rows: &[Value],
     available: &[Node],
+    comparison: Option<Comparison<'_>>,
 ) -> Result<(Node, Vec<i64>), RpcError> {
     let (lo, hi) = (seq(&rows[0]), seq(rows.last().unwrap()));
     let images = rows
@@ -687,12 +768,18 @@ pub(super) async fn l1(
     let mut refs = references(available, lo);
     let generated = summarize(turn, cfg, rows, &mut refs, 1, &suffix).await?;
     let raw = rows.iter().map(raw_cost).sum();
-    let mut messages = vec![];
-    for row in rows {
-        messages.extend(model::render_row(turn, cfg, row)?);
-    }
-    let before = projected(cfg, &messages)?;
-    let generation = assess(turn, cfg, 1, lo, hi, &generated, raw, before, false)?;
+    let before = if comparison.is_some() {
+        0
+    } else {
+        let mut messages = vec![];
+        for row in rows {
+            messages.extend(model::render_row(turn, cfg, row)?);
+        }
+        projected(cfg, &messages)?
+    };
+    let generation = assess(
+        turn, cfg, 1, lo, hi, &generated, raw, before, false, comparison,
+    )?;
     let (text, identity, cost, _) = generated;
     let deps = refs.iter().map(|n| n.id).collect();
     Ok((
@@ -712,7 +799,12 @@ pub(super) async fn l1(
     ))
 }
 
-pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<Node, RpcError> {
+pub(super) async fn l2(
+    turn: &Turn,
+    cfg: &Config,
+    children: &[Node],
+    comparison: Option<Comparison<'_>>,
+) -> Result<Node, RpcError> {
     let sum: i64 = children.iter().map(|n| n.cost).sum();
     let parts = children
         .iter()
@@ -725,11 +817,24 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
             None
         };
     let generation = if let Some(result) = &generated {
-        let blocks = children
-            .iter()
-            .map(|n| summary_block(n.action(), 1))
-            .collect::<Vec<_>>();
-        let before = projected(cfg, &[json!({"role":"user","content":blocks})])?;
+        let before = if comparison.is_some() {
+            0
+        } else {
+            let pins = visible_pins(turn, &mut Projection::default())?;
+            let mut blocks = Vec::new();
+            for child in children {
+                blocks.extend(candidate_blocks(
+                    turn,
+                    cfg,
+                    child.action(),
+                    1,
+                    child.lo,
+                    child.hi,
+                    &pins,
+                )?);
+            }
+            projected(cfg, &[json!({"role":"user","content":blocks})])?
+        };
         let mixed = children.iter().any(|n| {
             n.generation["crossModel"] == true
                 || n.generation["model"]
@@ -746,6 +851,7 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
             sum,
             before,
             mixed,
+            comparison,
         )?
     } else {
         Value::Null
@@ -791,6 +897,26 @@ pub(super) async fn l2(turn: &Turn, cfg: &Config, children: &[Node]) -> Result<N
     })
 }
 
+// These protocol tests also pass the production source checks. Materialize
+// their isolated inputs and obtain the same row proofs as normal history.
+#[cfg(all(test, windows))]
+fn saved_inputs(t: &Turn, input: &[Value]) -> Vec<Value> {
+    let c = db(&t.core).unwrap();
+    for row in input {
+        if c.execute(
+            "UPDATE messages SET content=? WHERE session_id=? AND seq=?",
+            params![row["content"].as_str(), t.sid, seq(row)],
+        )
+        .unwrap()
+            == 0
+        {
+            c.execute("INSERT INTO messages(id,session_id,seq,role,content,created_at) VALUES(?,?,?,'user',?,1)",
+                params![new_id(),t.sid,seq(row),row["content"].as_str()]).unwrap();
+        }
+    }
+    model::history(t, &c).unwrap()
+}
+
 #[cfg(test)]
 #[path = "summaries_tests.rs"]
 mod recovery_tests;
@@ -798,3 +924,39 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "template_tests.rs"]
 mod template_tests;
+
+#[tokio::test]
+async fn recall_candidate_charges_pins_and_source_metadata() {
+    use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+    let f = SingleDisplay::new().await;
+    let core = &f.turn.core;
+    let sid = tracked_group(core);
+    let mut turn = work_turn(core, &sid, "A");
+    turn.lease["visibilitySeq"] = json!(100);
+    let mut cfg = Config::load(core, &sid, Some("A")).unwrap();
+    cfg.names.push("read_context_source".into());
+    let raw = "x".repeat(10000);
+    db(core).unwrap().execute("INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES('p',100,?1,'user',?2,1)",params![sid,raw]).unwrap();
+    let mut p =
+        json!({"sessionId":sid,"memberId":"A","messageId":"p","expectedVersion":0,"retained":true});
+    p["contentVersion"] =
+        recall::rpc(core, "context.retention.get", &p, None).unwrap()["contentVersion"].clone();
+    let generated = ("short".to_string(), Value::Null, 2, vec![]);
+    let before = projected(
+        &cfg,
+        &[json!({"role":"user","content":[{"type":"text","text":raw}]})],
+    )
+    .unwrap();
+    let short = assess(
+        &turn, &cfg, 1, 100, 100, &generated, 2500, before, true, None,
+    )
+    .unwrap();
+    assert_eq!(short["accepted"], true);
+    recall::rpc(core, "context.retention.set", &p, None).unwrap();
+    let pinned = assess(
+        &turn, &cfg, 1, 100, 100, &generated, 2500, before, true, None,
+    )
+    .unwrap();
+    assert_eq!(pinned["accepted"], false);
+    assert!(pinned["projectionAfter"].as_i64().unwrap() > before);
+}

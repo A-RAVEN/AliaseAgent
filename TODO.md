@@ -7,6 +7,10 @@
 
 ---
 
+## 2026-12-17 归档复审
+
+- **已归档，未放行（44/51）** [统一修复五项归档遗留问题](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/tasks.md)。按[验收清单](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/acceptance.md)核对 C1、C3、C4、M2 及文档和最终证据。真实账号交付、重启续聊、手机短断续期、建群、启动告警、记忆风格及原文回查已有对应范围的证据。保留登录和配对。
+
 ## Rust 核心迁移
 
 按 [RoadMap](Docs/RoadMap.md#Windows-核心分阶段迁往-Rust) 顺序推进。以下勾选表示开发已交付并归档。阶段一按用户决定带遗留项归档。
@@ -170,8 +174,8 @@
 
 - [x] [普通网关上下文计量与压缩预算校准](openspec/changes/archive/2026-12-16-calibrate-gateway-context-usage/implementation.md)已逐次对账并核对父子群长任务和双端用量。限已验证路由的无图工具续轮，保持原有百分比阈值。
 - [x] [压缩结果复用与身份协议](openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)已完成逐段恢复、前后台共享和重开验证。
-- [x] [可定制的压缩模板](openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)已完成可编辑共享风格、分层偏好、整理目标隔离、独立预算与双端读回。
-- [x] [摘要原文追溯与选择性保留](openspec/changes/archive/2026-12-17-add-context-source-recall/tasks.md)按成员权限核对原文、撤销、回查和投影成本。
+- [ ] [可定制的压缩模板](openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)已实现共享风格、分层偏好、整理目标隔离与独立预算。[S1 双端读回](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)已通过，统一变更已归档，未整体放行。
+- [ ] [摘要原文追溯与选择性保留](openspec/changes/archive/2026-12-17-add-context-source-recall/tasks.md)[R1、R2 实测与 F3–F5 定向回归](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#dec18-check)已通过，统一变更已归档，未整体放行。
 - [ ] [长期群聊记忆质量实验](openspec/changes/evaluate-long-term-group-memory/tasks.md)对照摘要模型、分层风格、原文保留与按需查证，给出适用范围。
 - 按[统一群模型](Docs/unified-groups.md)在长期记忆实验后，再确定异步投递、唤醒和停止规则。保留阶段 4 的历史归档。
 
@@ -212,13 +216,13 @@
 
 ### [x] 外部成员接入（2026-12-05 已归档）
 
-[设计与范围](openspec/changes/archive/2026-12-05-add-external-harness-agent/proposal.md) · [执行记录](openspec/changes/archive/2026-12-05-add-external-harness-agent/tasks.md)。Gemini 尚未在本机验证。Codex 会话独立存储另行处理。
+[设计与范围](openspec/changes/archive/2026-12-05-add-external-harness-agent/proposal.md) · [执行记录](openspec/changes/archive/2026-12-05-add-external-harness-agent/tasks.md)。Gemini 尚未在本机验证。Codex 会话独立存储尚未通过真实用户验收，见统一修复 C1–C4。
 
 ### [x] 模板工具库与按职能选配 —— 2026-12-06 开发版验收通过
 
 桌面模板页与管理 CLI 共用职能分组，新建网关与 Codex 模板按执行方式推荐应用工具。[提案与验收范围](openspec/changes/archive/2026-12-06-add-template-tool-library/proposal.md)
 
-### [x] 模板编辑和建群交互（2026-12-17 已归档）
+### [ ] 模板编辑和建群交互（G1、D1 和 F2 专项核对已通过，统一变更已归档，未整体放行）
 
 [设计与范围](openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/proposal.md) · [执行记录](openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/tasks.md)。
 

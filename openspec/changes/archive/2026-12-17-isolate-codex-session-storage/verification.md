@@ -1,5 +1,7 @@
 # Codex 独立存储验证
 
+> **2026-12-17 复审更正。** 撤回完整交付结论。本机 Codex 接预编响应只验证协议集成。真实账号登录、模型交付、桌面列表、旧单聊迁移与冲突保护待补（C1–C4、F1、F6）。见[统一修复与验收](../2026-12-19-resolve-archive-review-findings/acceptance.md)。以下为原始记录。
+
 ## 2026-12-17 协议对照
 
 使用本机 codex-cli 0.177.4，临时 USERPROFILE、独立旧目录 desktop、目标 separate、旧成员索引 member、新索引 member/new。清空继承的模型凭据，代理仅指向本机关闭的端口，没有连真实模型。通过 App Server 的 thread/inject_items 写入两条合成输入。原始输出位于 build/ux-recovery-1217/phase-*.log，证据目录 codex-probe。合成线程 ID 为 01a2802b-dc89-7d22-99f6-b6ddfd7242bd。

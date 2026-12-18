@@ -40,7 +40,25 @@ fn usage() -> String {
 }
 
 fn methods() -> Vec<Value> {
-    serde_json::from_str(include_str!("aliasagent/methods.json")).expect("embedded RPC catalog")
+    let catalog: Vec<Value> =
+        serde_json::from_str(include_str!("aliasagent/methods.json")).expect("embedded RPC catalog");
+    #[cfg(feature = "mobile-fixture")]
+    let catalog = {
+        let mut entries = catalog;
+        entries.push(json!({
+            "method": "workspace.paired",
+            "parameters": {
+                "action": "counts / peer / expire / dropPing / prepareGroup / submitGroup / prepareMessage / sendMessage / joinMember",
+                "id": "prepareMessage、sendMessage、joinMember 必填当前群 ID，其他动作不接受"
+            },
+            "required": ["action"],
+            "conditions": ["仅限配对验收构建、本机管理 CLI、test 根。除 counts 外需要唯一配对窗口。"],
+            "paramsExample": {"action": "counts"},
+            "resultExample": {"create": 0, "send": 0, "add": 0}
+        }));
+        entries
+    };
+    catalog
 }
 
 #[derive(Debug)]

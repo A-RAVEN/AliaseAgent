@@ -1,0 +1,19 @@
+{
+  "hostSha256": "4904d14a4c6eb3a72c0940261c2cf7ddcdb9f4896434e8f7a7efcae16d532e3b",
+  "cliSha256": "ad95783679ba5ef2fb1af6c4c52500f8ce0560311a4e9f94e2c987d601423e21",
+  "fixtureWorkerSha256": "06bfa51af9c3893254d869991217784c7cdf5513db314117b8b165a87ccacc7c",
+  "releaseVersion": "1.7.1-rc.1",
+  "existingAuthorizationUpgraded": true,
+  "apk": {
+    "version": "1.7.0",
+    "sha256": "fed2d90bcf48d5449e98bdd8a8019a96ce69befa08203a54f31b918596e81ec3",
+    "readOnly": true
+  },
+  "launchId": "9f298d8b-e5f2-49ab-9108-183c2abfbd86",
+  "source": "build\\1d-transport-discovery\\review-1217",
+  "files": {
+    "transport.json": "f976c10e44c867d1d8a1d8f5e7ee0645bb2d65574d1f20555b42edc50c090c3c",
+    "groups.jsonl": "4802c1a83d2bfbbd4c8b6a54fdab8f9b01e8f3502769507a738f32585f922062",
+    "cleanup.json": "a246bae5c48d0b5be5ef1bd7c3037e41a93fe6db2615294ad11dc8d2e8f41f57"
+  }
+}

@@ -1447,6 +1447,8 @@ async fn atomic_root_creation_replay_and_rounds() {
     bad.as_object_mut().unwrap().remove("clientRequestId");
     assert!(call!("group.create", bad).is_err());
     assert_eq!(call!("group.list", json!({})).unwrap()["groups"], json!([]));
+    assert_eq!(call!("group.create.status",p).unwrap(),json!({"found":false}));
+    assert_eq!(call!("group.list",json!({})).unwrap()["groups"],json!([]));
     let (a, b) = tokio::join!(
         store::handle(&core, "group.create", &p),
         store::handle(&core, "group.create", &p)
@@ -1460,6 +1462,7 @@ async fn atomic_root_creation_replay_and_rounds() {
     assert_eq!(group["members"][1]["overrides"]["thinkingEffort"], "");
     assert_eq!(b.unwrap().unwrap()["initialMemberIds"], *ids);
     let id = &group["id"];
+    assert_eq!(call!("group.create.status",p).unwrap()["group"]["id"],*id);
     let mut changed = p.clone();
     changed["title"] = json!("冲突");
     assert!(call!("group.create", changed).is_err());

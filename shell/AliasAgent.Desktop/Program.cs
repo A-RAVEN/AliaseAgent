@@ -105,6 +105,10 @@ internal static class Program
         singleInstance.WriteOwnPid(Environment.ProcessId);
         var app = new ShellApplication(options, singleInstance, logger, layout, profile);
         Application.Run(app);
+#if !ALIASAGENT_RELEASE
+        if (app.ProbeExitAlert && options.ExitFromStdin && profile.Name == "test" && !layout.IsRelease)
+            DesktopAlert.Report("shutdown", "warning", "验收通知链路检查", "受控退出尾部告警", profile.Name, logger);
+#endif
         return Environment.ExitCode;
     }
 }

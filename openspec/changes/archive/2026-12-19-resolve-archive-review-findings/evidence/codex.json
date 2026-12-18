@@ -1,0 +1,51 @@
+{
+  "cli": [
+    {
+      "label": "signed-out-after-trust-check",
+      "reply": {
+        "state": "signedOut"
+      },
+      "method": "codex.auth.status",
+      "time": "2026-12-17T14:56:30.514352+08:00",
+      "arguments": {}
+    }
+  ],
+  "build": {
+    "dataRoot": "%TEMP%\\aliasagent-dev-review-p2zboud3.5tw\\.aliasagent-dev",
+    "profile": "dev",
+    "shellPid": 42988,
+    "core": 32624,
+    "port": 49175,
+    "hwnd": 18419770,
+    "builds": [
+      {
+        "Path": "E:\\Projects\\AliasAgent\\shell\\dist\\AliasAgent.Desktop.exe",
+        "Hash": "E4E617F643BB217A0BA58E88DD4535D75B00B62213FA7E50156A41A01B4A2371"
+      },
+      {
+        "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent.exe",
+        "Hash": "3603DDA6781E5B95A6013F765A1CE0F64BAF1D32CE38C9EF9A93675F115BFC44"
+      },
+      {
+        "Path": "E:\\Projects\\AliasAgent\\shell\\dist\\AliasAgent.Desktop.dll",
+        "Hash": "A41CEDED26222330CE3833192850C4BE07AC5E98B62A92B43B0629ACC92F59E0"
+      },
+      {
+        "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+        "Hash": "F8EAD843237CA8E25C9C5FC49A2CC7DBE6B8ADC12A7429D9979DFB0E69777F9E"
+      },
+      {
+        "Path": "E:\\Projects\\AliasAgent\\web\\dist\\index.html",
+        "Hash": "6DD78F7AB7EAFD93125744BA4B2D045D067FEF6A61A734E188B291422ADFCBD9"
+      }
+    ]
+  },
+  "cleanup": {
+    "listeners": 0,
+    "at": "2026-12-17T14:56:39.4357079+08:00",
+    "pid": 42988,
+    "exit": 0,
+    "alert": null,
+    "remaining": 0
+  }
+}

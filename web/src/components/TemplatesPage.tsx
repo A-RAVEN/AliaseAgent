@@ -1,3 +1,4 @@
+import { CodexAccount } from './CodexAccount';
 import { usePhoneEditor, usePhonePages } from '../layout/phoneNavigation';
 import { focusEditor, type EditorRequest } from '../workspaceEditor';
 // 模板编辑页（change `web-management-ui` 任务 3.4 / design D9）。
@@ -42,6 +43,7 @@ import { ConfigurationPageLoadStatus, useConfigurationPageLoad } from './Configu
 
 export interface TemplatesPageProps {
   editorRequest?: EditorRequest;
+  remote?: boolean;
   client: CoreClient;
   connectionStatus?: ConnectionStatus;
   onClose: () => void;
@@ -109,6 +111,7 @@ const EMPTY_FORM: TemplateFormState = {
 
 export function TemplatesPage({
   editorRequest,
+  remote,
   client,
   connectionStatus = 'open',
   onClose,
@@ -142,6 +145,7 @@ export function TemplatesPage({
   const [toolGroups, setToolGroups] = useState<TemplateToolGroup[]>([]);
   const [targets, setTargets] = useState<TemplateListResult['executionTargets']>();
   const [localAntigravity, setLocalAntigravity] = useState<string>();
+  const [accountRevision, refreshAccount] = useState(0);
   const [localCodex, setLocalCodex] = useState<string>();
   const [providers, setProviders] = useState<string[]>([]);
   const [imageConfig, setImageConfig] = useState<ConfigGetResult>();
@@ -369,7 +373,7 @@ export function TemplatesPage({
       })
       .catch(() => {}); // The CLI default and manual model ID are available offline.
     return () => { active = false; };
-  }, [client, connectionStatus, selectedProvider, localCodex, localAntigravity]);
+  }, [client, connectionStatus, selectedProvider, localCodex, localAntigravity, accountRevision]);
 
   const onPickCatalogModel = (modelId: string) => {
     if (!form) return;
@@ -679,6 +683,7 @@ export function TemplatesPage({
                 ))}
               </select>
             </label>
+            {!remote && form.provider === localCodex && <CodexAccount client={client} onChanged={() => refreshAccount(n => n + 1)} />}
             {providerIsExternal && !isLocal(form.provider) && catalog.length === 0 && (
               <p
                 data-testid="template-codex-model-fallback"

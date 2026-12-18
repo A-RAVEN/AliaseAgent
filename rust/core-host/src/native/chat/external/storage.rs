@@ -24,7 +24,7 @@ pub(super) fn child(base: &Path, name: &str) -> Result<PathBuf, RpcError> {
     Ok(path)
 }
 
-fn redirected(path: &Path) -> io::Result<bool> {
+pub(super) fn redirected(path: &Path) -> io::Result<bool> {
     let m = path.symlink_metadata()?;
     #[cfg(windows)]
     {

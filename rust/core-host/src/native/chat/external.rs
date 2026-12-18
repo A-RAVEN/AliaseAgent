@@ -6,6 +6,7 @@ pub(crate) mod acp;
 mod acp_events;
 mod acp_group;
 mod app_server;
+pub(crate) mod auth;
 mod bridge;
 mod delivery;
 mod events;
@@ -112,6 +113,7 @@ async fn open_thread(
         }
         match server.request("thread/resume", resume).await {
             Ok(v) if v["thread"]["id"] == id => {
+                server.verify_location(&v["thread"], false)?;
                 if let Some(import) = &server.migration {
                     import.verify(&v["thread"], false)?;
                 }
@@ -124,7 +126,7 @@ async fn open_thread(
             Err(err)
                 if !preserve
                     && server.migration.is_none()
-                    && err.message.starts_with("Codex thread/resume rejected") =>
+                    && err.message == "Codex thread missing" =>
             {
                 eprintln!(
                     "[native] codex thread resume rejected, starting a new thread with bootstrap"
@@ -137,6 +139,7 @@ async fn open_thread(
         params["environments"] = json!([]);
     }
     let started = server.request("thread/start", params).await?;
+    server.verify_location(&started["thread"], true)?;
     if group {
         verify_group_sandbox(&started)?;
     }
@@ -183,13 +186,8 @@ async fn setup(
             && let Some(id) = thread.as_deref()
             && delivery.previous.as_deref() == Some(id)
         {
-            match migration::Migration::prepare(&turn.core, &key, id).await {
-                Ok(import) => server.migration = import,
-                Err(e) => eprintln!(
-                    "[native] codex legacy import skipped thread={id} code={}",
-                    e.code
-                ),
-            }
+            server.migration =
+                migration::Migration::prepare(&turn.core, &key, &turn.sid, id).await?;
         }
         let (opened, created) = open_thread(
             &mut server,
@@ -342,10 +340,21 @@ pub(super) async fn execute(
         .remove(turn.member().unwrap_or(""));
     let delivery = Delivery::load(turn, cfg, attempt)?;
     let mut stop = turn.stop.clone();
-    let (mut server, guard, thread, fresh) = tokio::select! {biased;
+    let opened = tokio::select! {biased;
         _=stop.changed()=>return Err(failed("cancelled")),
         r=setup(turn,cfg,defs,system,&delivery)=>r?,
     };
+    deliver(turn, cfg, meter, attempt, delivery, opened).await
+}
+
+async fn deliver(
+    turn: &Turn,
+    cfg: &model::Config,
+    meter: &mut Meter,
+    attempt: &mut model::Attempt,
+    delivery: Delivery,
+    (mut server, guard, thread, fresh): (Runner, Guard, String, bool),
+) -> Result<Reply, RpcError> {
     let mut input = if fresh {
         delivery.bootstrap.clone()
     } else {
@@ -383,11 +392,12 @@ pub(super) async fn execute(
     turn.check()?;
     let reply = outcome?;
     delivery.save(turn, cfg, &thread)?;
+    turn.check()?;
     if let Some(import) = migration
         && import.id == thread
         && !fresh
     {
-        match import.archive(&turn.core, &cfg.provider).await {
+        match import.archive(turn, &cfg.provider).await {
             Ok(()) => eprintln!("[native] codex legacy thread archived thread={thread}"),
             Err(e) => eprintln!(
                 "[native] codex legacy thread retained thread={thread} code={}",
@@ -402,6 +412,48 @@ pub(super) async fn execute(
 mod tests {
     use super::*;
     use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+
+    #[tokio::test]
+    async fn codex_storage_cancelled_or_failed_watermark_keeps_old_binding() {
+        for cancel in [false, true] {
+            let fixture = SingleDisplay::new().await;
+            let core = &fixture.turn.core;
+            let sid = tracked_group(core);
+            let t = work_turn(core, &sid, "A");
+            let cfg = model::Config::load(core, &sid, Some("A")).unwrap();
+            let delivery = delivery::Delivery {
+                previous: Some("previous".into()),
+                watermark: Some(11),
+                thread: Some("previous".into()),
+                retry: false,
+                bootstrap: String::new(),
+                increment: String::new(),
+            };
+            db(core).unwrap().execute("UPDATE group_members SET external_thread_id='previous',external_last_seq=3 WHERE id='A'",[]).unwrap();
+            if cancel {
+                t.state
+                    .active
+                    .lock()
+                    .unwrap()
+                    .get("A")
+                    .unwrap()
+                    .send(true)
+                    .unwrap();
+            } else {
+                db(core).unwrap().execute_batch("CREATE TRIGGER deny_watermark BEFORE UPDATE OF external_last_seq ON group_members BEGIN SELECT RAISE(ABORT,'failed watermark'); END;").unwrap();
+            }
+            assert!(delivery.save(&t, &cfg, "continued").is_err());
+            let saved: (String, i64) = db(core)
+                .unwrap()
+                .query_row(
+                    "SELECT external_thread_id,external_last_seq FROM group_members WHERE id='A'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(saved, ("previous".into(), 3));
+        }
+    }
 
     #[tokio::test]
     async fn codex_thread_approval_tracks_current_group_role() {

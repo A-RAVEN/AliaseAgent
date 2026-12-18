@@ -51,7 +51,7 @@ export function MemberToolSubset({ tools, subset, disabled = false, memberId, on
 }
 
 export function Editor({ title, testId, action, onSave, onClose, children, blocked, invite }: {
-  invite?: { id: string; dirty: boolean; pending: boolean };
+  invite?: { client: CoreClient; id: string; dirty: boolean; pending: boolean };
   title: string; testId: string; action: string; onSave: () => Promise<void | false>;
   onClose: () => void; children: ReactNode; blocked?: boolean;
 }) {
@@ -66,6 +66,12 @@ export function Editor({ title, testId, action, onSave, onClose, children, block
     node.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
     return () => { if (node.open && node.close) node.close(); };
   }, []);
+  useEffect(() => {
+    if (import.meta.env.MODE !== 'paired-acceptance' || !invite || invite.dirty || invite.pending) return;
+    return invite.client.onPairedAction?.((action, id) => {
+      if (action === 'joinMember' && id === invite.id) void submit();
+    });
+  });
   async function submit() {
     if (lock.current || blocked) return;
     lock.current = true;
@@ -255,7 +261,7 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
       onCreated={name => { setSnapshot(undefined); changeTemplate(name); setCreating(false); }} />
   </dialog>;
   return <Editor title="添加成员" action="加入" testId="member-add-dialog" onSave={add} onClose={onClose}
-    invite={{id: groupId, pending: unknown || checking || needsRefresh,
+    invite={{client, id: groupId, pending: unknown || checking || needsRefresh,
       dirty: template !== initial.current.template || name !== initial.current.name || subset !== undefined || !!Object.keys(draft).length}}
     blocked={offline || checking || needsRefresh || unknown || !templates.includes(template)}>
     {offline && <p role="status">已断线，保留当前选择。恢复后再加入。</p>}

@@ -1,5 +1,7 @@
 # 配对恢复与同群读回 · 2026-12-17
 
+> **2026-12-17 复审更正。** 保留在线读回和邀请证据。短断重新签发、扫码取消、换机及失效分类待补（M1、M2、F2）。见[统一修复与验收](../2026-12-19-resolve-archive-review-findings/acceptance.md)。以下为原始记录。
+
 ## 同一数据根，两个前台
 
 本轮开始前已核对实例。两端串行使用 %TEMP%/aliasagent-uxcreation/aliasagent-test-work，先 Windows 后 Android。截图分别来自可见窗口只读采集和模拟器屏幕只读采集，无输入脚本。测试后均已停机，未启动日常版。

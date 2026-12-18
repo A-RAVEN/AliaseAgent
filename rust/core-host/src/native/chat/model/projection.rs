@@ -12,12 +12,29 @@ pub(in crate::native::chat) fn history(
     turn: &Turn,
     conn: &Connection,
 ) -> Result<Vec<Value>, RpcError> {
-    history_at(
+    let mut rows = history_at(
         conn,
         &turn.sid,
         turn.member(),
         turn.lease["visibilitySeq"].as_i64(),
-    )
+    )?;
+    if let Some(mid) = turn.member()
+        && rows.iter().any(|row| {
+            row["toolCalls"].as_array().is_some_and(|calls| {
+                calls.iter().any(|call| {
+                    call["name"] == "read_context_source"
+                        || call["toolName"] == "read_context_source"
+                })
+            })
+        })
+        && !Config::load_from(&turn.core, &turn.sid, Some(mid), Some(conn))?
+            .names
+            .iter()
+            .any(|s| s == "read_context_source")
+    {
+        recall::revalidate(conn, &turn.sid, mid, &mut rows, false)?;
+    }
+    Ok(rows)
 }
 pub(in crate::native::chat) fn history_at(
     conn: &Connection,
@@ -88,6 +105,9 @@ pub(in crate::native::chat) fn history_at(
         out.push(json!({"id":id,"sessionId":sid,"seq":seq,"role":role,"content":content,"thinking":parse(thinking),
             "toolCalls":parse(calls),"visibility":visibility,"author":author,"attachmentAuthor":attachment_author,
             "attachments":paths,"attachment_ids":ids,"createdAt":r.get::<_,i64>(9)?,"proof":proof}));
+    }
+    if let Some(mid) = member {
+        recall::revalidate(conn, sid, mid, &mut out, true)?;
     }
     Ok(out)
 }

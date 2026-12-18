@@ -62,12 +62,16 @@ fn offline_discovery_matches_the_frozen_public_contract() {
         .unwrap();
     expected.splice(index..index, ["context.usage.list","context.retention.get","context.retention.set","context.retention.list","context.source.read"]);
     let index = expected.iter().position(|m| *m == "workspace.listDirs").unwrap();
-    expected.insert(index, "workspace.inspect");
+    expected.splice(index..index, ["workspace.inspect","codex.auth.status","codex.auth.start","codex.auth.cancel","codex.auth.logout"]);
     let index = expected.iter().position(|m| *m == "template.list").unwrap();
     expected.splice(
         index..index,
         ["compactionStyle.save", "compactionStyle.delete"],
     );
+    let create=expected.iter().position(|m|*m=="group.create").unwrap();
+    expected.insert(create+1,"group.create.status");
+    #[cfg(feature = "mobile-fixture")]
+    expected.push("workspace.paired");
     assert_eq!(actual, expected);
     for entry in &catalog {
         assert!(entry["parameters"].is_object());

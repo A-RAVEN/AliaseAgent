@@ -85,16 +85,62 @@ async fn recall_blocks_excess_before_generation() {
     let mut p = json!({"sessionId":sid,"memberId":"A","messageId":"over","expectedVersion":0,"retained":true});
     p["contentVersion"] =
         rpc(core, "context.retention.get", &p, None).unwrap()["contentVersion"].clone();
-    let preview = rpc(core, "context.retention.set", &p, None).unwrap();
-    assert!(preview["preview"][0]["excessTokens"].as_i64().unwrap() > 0);
+    let bad = rpc(core, "context.retention.set", &p, None).unwrap_err();
+    assert!(bad.data.unwrap()["excessTokens"].as_i64().unwrap() > 0);
+    let mut batch = p.clone();
+    batch["targets"] =
+        json!([p,{"memberId":"B","expectedVersion":0,"contentVersion":p["contentVersion"]}]);
+    assert!(
+        rpc(core, "context.retention.set", &batch, None)
+            .unwrap_err()
+            .message
+            .contains("context_retention_budget")
+    );
+    for mid in ["A", "B"] {
+        assert_eq!(
+            item(&db(core).unwrap(), &sid, mid, "over").unwrap()["version"],
+            0
+        );
+    }
+    // Commit a legal pin first, then lower the actual consumer request window.
+    message(&db(core).unwrap(), &sid, "pinned", 11, &"x".repeat(4096));
+    p["messageId"] = json!("pinned");
+    p["contentVersion"] =
+        rpc(core, "context.retention.get", &p, None).unwrap()["contentVersion"].clone();
+    let saved = rpc(core, "context.retention.set", &p, None).unwrap();
+    assert_eq!(saved["items"][0]["version"], 1);
+    assert_eq!(saved["preview"][0]["excessTokens"], 0);
+    let mut cfg = cfg;
+    cfg.window = 512;
     let error = fold::project(&turn, &cfg, &cfg.system, &json!([]), false)
         .await
         .err()
         .unwrap();
     assert!(
-        error.message.contains("over") && error.message.contains("tokens"),
+        error.message.contains("pinned") && error.message.contains("tokens"),
         "{}",
         error.message
+    );
+    assert_eq!(
+        item(&db(core).unwrap(), &sid, "A", "pinned").unwrap()["version"],
+        1
+    );
+    assert_eq!(
+        db(core)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM gateway_attempts WHERE session_id=?",
+                [&sid],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        0
+    );
+    p["retained"] = json!(false);
+    p["expectedVersion"] = json!(1);
+    assert_eq!(
+        rpc(core, "context.retention.set", &p, None).unwrap()["items"][0]["version"],
+        2
     );
 }
 
@@ -203,4 +249,115 @@ async fn recall_proven_contributions_paging_and_permissions() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn recall_tool_continuation_long_pages_and_revocation() {
+    let f = SingleDisplay::new().await;
+    let core = &f.turn.core;
+    let sid = tracked_group(core);
+    let mut turn = work_turn(core, &sid, "A");
+    turn.lease["visibilitySeq"] = json!(20);
+    let mut settings: Value =
+        serde_json::from_slice(&std::fs::read(&core.config).unwrap()).unwrap();
+    settings["agent_types"]["general"]["tools"] = json!(["read_context_source"]);
+    std::fs::write(&core.config, settings.to_string()).unwrap();
+    let cfg = model::Config::load(core, &sid, Some("A")).unwrap();
+    let text = "a".repeat(10000) + &"中文\t😀\\\"\n".repeat(1100);
+    let (reference, node) = {
+        let c = db(core).unwrap();
+        message(&c, &sid, "long", 10, &text);
+        let rows = model::history(&turn, &c).unwrap();
+        let node = seed_node(&c, &sid, "A", 1, &rows[rows.len() - 1..]);
+        (handle(&c, &sid, "A", node, &rows).unwrap().unwrap(), node)
+    };
+    activate(&turn, &[node]).unwrap();
+    crate::native::chat::tests::publish_then_claim(&turn, "check", "review source");
+    turn.work_execution = work::snapshot(&turn).unwrap();
+    let mut args = json!({"sourceRef":reference});
+    let mut joined = String::new();
+    let mut saved = Value::Null;
+    let mut pending = Vec::new();
+    for i in 0..12 {
+        let mut call = json!({"id":format!("page-{i}"),"name":"read_context_source","input":args,"sourceBudgetBytes":8192});
+        let result = model::tool(&turn, &cfg, &call).await.unwrap();
+        call["status"] = json!("done");
+        call["result"] = result["content"].clone();
+        let row = json!({"role":"assistant","toolCalls":[call]});
+        let rendered = model::render_row(&turn, &cfg, &row).unwrap();
+        let body = rendered[1]["content"][0]["content"].as_str().unwrap();
+        assert!(
+            serde_json::to_vec(&rendered[1]["content"][0])
+                .unwrap()
+                .len()
+                <= 8192
+        );
+        assert!(body.len() <= 8192 && body.encode_utf16().count() <= 8000);
+        let page: Value = serde_json::from_str(body.split_once('\n').unwrap().1).unwrap();
+        joined.push_str(page["items"][0]["text"].as_str().unwrap());
+        if i == 0 {
+            check_upload(&turn, &rendered).unwrap();
+            pending = rendered;
+            saved = call
+        }
+        if page["nextCursor"].is_null() {
+            break;
+        }
+        args["cursor"] = page["nextCursor"].clone();
+    }
+    assert_eq!(joined, text);
+    let c = db(core).unwrap();
+    c.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at,tool_calls,author,visibility)
+        VALUES('past',11,?1,'assistant','',11,?2,'A','private-to-author')",params![sid,json!([saved]).to_string()]).unwrap();
+    assert!(
+        model::history(&turn, &c)
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("aaaaa")
+    );
+    settings["agent_types"]["general"]["tools"] = json!([]);
+    std::fs::write(&core.config, settings.to_string()).unwrap();
+    let scrubbed = model::history(&turn, &c).unwrap();
+    let last = scrubbed.last().unwrap();
+    assert!(!last.to_string().contains("aaaaa"));
+    drop(c);
+    let clean = model::render_row(&turn, &cfg, last).unwrap();
+    assert!(check_upload(&turn, &pending).is_err());
+    assert!(check_upload(&turn, &clean).is_ok());
+    settings["agent_types"]["general"]["tools"] = json!(["read_context_source"]);
+    std::fs::write(&core.config, settings.to_string()).unwrap();
+    let c = db(core).unwrap();
+    let original = model::history(&turn, &c).unwrap();
+    let tail = original.last().unwrap();
+    let leaf = seed_node(&c, &sid, "A", 1, std::slice::from_ref(tail));
+    let parent = seed_node(&c, &sid, "A", 2, std::slice::from_ref(tail));
+    c.execute(
+        "INSERT INTO summary_dependencies VALUES(?,?)",
+        params![parent, leaf],
+    )
+    .unwrap();
+    validate_nodes(&c, &turn, &[leaf, parent]).unwrap();
+    c.execute(
+        "UPDATE messages SET visibility='private-to-author',author='B' WHERE id='long'",
+        [],
+    )
+    .unwrap();
+    drop(c);
+    assert!(check_upload(&turn, &pending).is_err());
+    let c = db(core).unwrap();
+    assert!(sources::read(&c, &sid, "A", &args, 8192).is_err());
+    let rows = model::history(&turn, &c).unwrap();
+    assert!(!rows.last().unwrap().to_string().contains("aaaaa"));
+    assert!(validate_nodes(&c, &turn, &[leaf]).is_err());
+    assert!(validate_nodes(&c, &turn, &[parent]).is_err());
+    let reopened = Connection::open_with_flags(
+        c.path().unwrap(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let recovered = model::history(&turn, &reopened).unwrap();
+    assert!(!recovered.last().unwrap().to_string().contains("aaaaa"));
+    assert!(validate_nodes(&reopened, &turn, &[leaf, parent]).is_err());
 }

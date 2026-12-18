@@ -10,13 +10,12 @@ const scope = {sessionId:'s',memberId:'a'};
 const members = [{id:'a',name:'甲'},{id:'b',name:'乙'}] as GroupMemberSummary[];
 const client = (request:unknown) => ({request} as CoreClient);
 
-it('晚到的甲成员状态不能替乙确认或覆盖乙的版本，预算不足也可以直接解除', async()=>{
+it('晚到的甲成员状态不能替乙确认或覆盖乙的版本，预算不足保留旧版本和状态', async()=>{
   let resolve!:(value:unknown)=>void;
   const delayed = new Promise(done=>{resolve=done;});
   const selected = {...row, memberId:'b', version:0, retained:false};
   const request = vi.fn().mockReturnValueOnce(delayed).mockResolvedValueOnce(selected)
-    .mockResolvedValueOnce({items:[{...selected, version:1,retained:true}],preview:[{excessTokens:20}]})
-    .mockResolvedValueOnce({items:[]});
+    .mockRejectedValueOnce(Object.assign(new Error('context_retention_budget'),{data:{excessTokens:20,releasableMessageIds:['previous']}}));
   const close=vi.fn();
   render(<KeepMessage client={client(request)} {...scope} members={members} messageId="m" onClose={close}/>);
   fireEvent.click(screen.getByText('乙'));
@@ -27,9 +26,9 @@ it('晚到的甲成员状态不能替乙确认或覆盖乙的版本，预算不�
   await screen.findByText(/超出 20 tokens/);
   expect(request).toHaveBeenCalledWith('context.retention.set',{sessionId:'s',memberId:'b',messageId:'m',expectedVersion:0,retained:true,contentVersion:'abc'});
   expect(close).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button',{name:'解除保留'}));
-  await waitFor(()=>expect(close).toHaveBeenCalledOnce());
-  expect(request).toHaveBeenLastCalledWith('context.retention.set',{sessionId:'s',memberId:'b',messageId:'m',expectedVersion:1,retained:false});
+  expect(screen.queryByRole('button',{name:'解除保留'})).toBeNull();
+  expect(screen.getByRole('button',{name:'保留'})).toBeTruthy();
+  expect(screen.getByText(/其他 1 条/)).toBeTruthy();
 });
 
 it('只在展开后读取，翻页重验失败就清除原文，解除后从新列表移除', async()=>{
@@ -52,4 +51,26 @@ it('只在展开后读取，翻页重验失败就清除原文，解除后从新�
   fireEvent.click(screen.getByText('解除保留'));
   await waitFor(()=>expect(screen.queryByText(row.text)).toBeNull());
   expect(request).toHaveBeenCalledWith('context.retention.set',{...scope,messageId:'m',expectedVersion:2,retained:false});
+});
+
+it('其他客户端解除同一成员的保留后立即更新，忽略不同成员和迟到结果', async()=>{
+  let notify!: Parameters<NonNullable<CoreClient['onEvent']>>[0];
+  let finish!: (data:unknown)=>void;
+  const wait = new Promise(resolve=>{finish=resolve;});
+  const request=vi.fn().mockResolvedValueOnce({items:[row],sources:[]})
+    .mockReturnValueOnce(wait).mockResolvedValueOnce({items:[],sources:[]});
+  const off=vi.fn();
+  const {unmount}=render(<ContextSources client={{...client(request),onEvent:fn=>{notify=fn;return off;}}}
+    {...scope} loaded={new Set()} jump={vi.fn()}/>);
+  await screen.findByText('解除保留');
+  const event={...scope,type:'context.retention.changed',data:{}};
+  act(()=>notify({...event,memberId:'b'}));
+  expect(request).toHaveBeenCalledTimes(1);
+  act(()=>notify(event));
+  await act(async()=>notify(event));
+  await act(async()=>{finish({items:[row],sources:[]});await wait;});
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(screen.queryByText('解除保留')).toBeNull();
+  unmount();
+  expect(off).toHaveBeenCalledOnce();
 });

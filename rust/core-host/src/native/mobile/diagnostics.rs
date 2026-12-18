@@ -16,6 +16,7 @@ pub(super) struct Trace {
     pub last_check: Value,
     pub pings: u64,
     pub ping_at: Option<i64>,
+    pub renewal_attempt: Option<i64>,
     pub renewal: Option<i64>,
     pub warnings: u64,
     pub write_error: bool,
@@ -99,7 +100,7 @@ impl Gateway {
             "lastFault":t.last_fault,"lastReadyAt":t.last_ready,"recoveryMs":t.elapsed,
             "restartCount":t.restarts,"lastCheck":t.last_check,"writeError":t.write_error,
             "warningCount":t.warnings,"mobilePingCount":t.pings,"lastMobilePingAt":t.ping_at,
-            "lastRenewalAt":t.renewal,"clientTimeoutAt":null})
+            "lastRenewalAttemptAt":t.renewal_attempt,"lastRenewalAt":t.renewal,"clientTimeoutAt":null})
     }
 }
 

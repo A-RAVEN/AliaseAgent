@@ -1,6 +1,7 @@
 /** Fixed editor names and field names. Wire input never becomes a DOM selector. */
 const fields = {
-  templateEditor: ['name', 'model', 'systemPrompt', 'maxContextTokens', 'toolSearch', 'lastTool'],
+  templateEditor: ['name', 'model', 'systemPrompt', 'maxContextTokens', 'toolSearch', 'lastTool', 'memoryStyle'],
+  codexAccount: [],
   groupCreate: ['ownerName', 'commonNotes'],
   groupInvite: ['template', 'name'],
   groupComposer: ['message'],
@@ -8,7 +9,7 @@ const fields = {
 
 export type EditorTarget = {
   [K in keyof typeof fields]: { target: K; focus?: typeof fields[K][number] } &
-    (K extends 'groupCreate' ? { id?: never } : { id: string })
+    (K extends 'groupCreate' | 'codexAccount' ? { id?: never } : { id: string })
 }[keyof typeof fields];
 
 export function isEditor(value: unknown): value is EditorTarget {
@@ -17,7 +18,7 @@ export function isEditor(value: unknown): value is EditorTarget {
   if (typeof p.target !== 'string' || !Object.hasOwn(fields, p.target)) return false;
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
-  if (p.target === 'groupCreate' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
+  if (p.target === 'groupCreate' || p.target === 'codexAccount' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
   return Object.keys(p).every(key => ['target','id','focus'].includes(key));
 }
 
@@ -67,6 +68,7 @@ export function focusEditor(editor: EditorTarget) {
 export function inspectEditor(editor: EditorTarget) {
   const root = foreground();
   if (!root || !matches(root, editor)) return {matched: false};
+  if (editor.target === 'codexAccount') return {matched: true};
   const active = document.activeElement;
   const focused = active instanceof HTMLElement && root.contains(active) ? active.dataset.workspaceField : null;
   const viewport = window.visualViewport;
@@ -93,6 +95,7 @@ export function inspectEditor(editor: EditorTarget) {
   return {
     matched: true, dirty: dirty === 'true', pending: pending === 'true',
     focused: focused ?? null, fieldVisible: !!focused && visible(active), viewportHeight: height,
+    ...(editor.target === 'groupCreate' && {advancedOpen: !!root.querySelector('details[open]')}),
     ...(members !== undefined && {members: Number(members)}),
     ...(attachments !== undefined && {attachments: Number(attachments)}),
     ...(editor.target !== 'groupComposer' && {

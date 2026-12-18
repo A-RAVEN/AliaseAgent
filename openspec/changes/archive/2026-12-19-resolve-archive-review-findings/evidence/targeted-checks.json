@@ -1,0 +1,180 @@
+{
+  "failed-states.log": {
+    "sha256": "abcd612f216ddac4d7470c1f9962e2a5b98c0e9a7f37586ddd2e9ddf18485908",
+    "results": [
+      "test native::mobile::auth::tests::renewal_http_contract_distinguishes_failure_and_reissue ... ok",
+      "test native::chat::external::tests::codex_storage_cancelled_or_failed_watermark_keeps_old_binding ... ok",
+      "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 235 filtered out; finished in 0.15s"
+    ]
+  },
+  "fixture-guards.log": {
+    "sha256": "5215130694d208f5bd452ae51ca68d5c0a5e7fb1fe97fd4f7f54329ba3404141",
+    "results": [
+      "test tests::workspace_editor_catalog ... ok",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s",
+      "test native::rpc::cross_access::paired_actions_require_isolated_profile_and_exact_business_fields ... ok",
+      "test native::rpc::cross_access::cross_group_desktop_only ... ok",
+      "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 236 filtered out; finished in 0.02s"
+    ]
+  },
+  "paired-discovery.log": {
+    "sha256": "2c0d253798dbe0789a782eea8dd8c3b63c10ff6ba4189a571a2f7400a83ad382",
+    "results": [
+      "assertion failed: entry[\"paramsExample\"].is_object()",
+      "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    ]
+  },
+  "paired-discovery-fixed.log": {
+    "sha256": "f3006a773d58f41d94347adeacb3d1139b7a481b1b1d7a5b3c650be6dbcd0b98",
+    "results": [
+      "test tests::offline_discovery_matches_the_frozen_public_contract ... ok",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    ]
+  },
+  "phone-components.log": {
+    "sha256": "e538a8389418ca665665ce9ec1c07078ff25d15be079143eaf2362caa0ea2dcb",
+    "results": [
+      "✓ src/group/ContextSources.test.tsx (3 tests) 268ms",
+      "✓ src/components/PromptLibrary.test.tsx (14 tests) 822ms",
+      "✓ src/group/GroupView.test.tsx (43 tests) 2653ms",
+      "Test Files  1 failed | 3 passed (4)",
+      "Tests  1 failed | 74 passed (75)",
+      "Start at  20:49:40",
+      "Duration  37.75s (environment 81%, import 9%, tests 8%, transform 2%)"
+    ]
+  },
+  "heartbeat-fix.log": {
+    "sha256": "d3a738ff20724fb429cf486d577bc54a9219677e2b4387e5f4c0620503e51f4f",
+    "results": [
+      "✓ src/protocol.test.ts (16 tests) 918ms",
+      "Test Files  1 passed (1)",
+      "Tests  16 passed (16)",
+      "Start at  20:52:28",
+      "Duration  1.27s (tests 83%, transform 9%, import 7%)"
+    ]
+  },
+  "mobile-generation.log": {
+    "sha256": "2eb3595546896dcb29d4986fee1e91e8216bafd88ce40d2614fc410d6fa10b2d",
+    "results": [
+      "✓ src/App.mobile.test.tsx (1 test) 5869ms",
+      "Test Files  1 passed (1)",
+      "Tests  1 passed (1)",
+      "Start at  21:04:44",
+      "Duration  6.97s (tests 86%, environment 11%, import 2%)"
+    ]
+  },
+  "cleanup-dot.log": {
+    "sha256": "16be20f9f6a92e8f6d14e87b512198ec9c3e44dbf3552ed36c02033d461bb455",
+    "results": [
+      "已通过! - 失败:     0，通过:    12，已跳过:     0，总计:    12，持续时间: 542 ms - AliasAgent.Desktop.Tests.dll (net10.0)"
+    ]
+  },
+  "official-guards.log": {
+    "sha256": "fe22364f47ffd33c31038aa16ff4c685842464650fc4e5a5a677faa32d0fc427",
+    "results": [
+      "test native::chat::external::auth::tests::codex_account_pending_and_stale_operations ... ok",
+      "test native::chat::external::app_server::tests::codex_storage_resume_only_bootstraps_confirmed_loss ... ok",
+      "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 236 filtered out; finished in 0.07s"
+    ]
+  },
+  "bridge.log": {
+    "sha256": "c5cf7668da1c8b0184fd284cf5288dd66b135edb2281c79082fedb9e5a17182b",
+    "results": [
+      "test resources::tests::codex_bridge_requires_one_authorization_and_strips_it_before_forwarding ... ok",
+      "test native::chat::external::app_server::tests::codex_storage_sign_in_and_cache_follow_environment ... ok",
+      "test native::chat::external::app_server::tests::codex_storage_separates_members_catalog_and_test_credentials ... ok",
+      "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 236 filtered out; finished in 0.10s"
+    ]
+  },
+  "account-joined.log": {
+    "sha256": "21fe261c22541ad9e75c3ae8220458e489442ae650e81649710b88682c5f24f7",
+    "results": [
+      "test native::chat::external::migration::tests::codex_storage_directory_redirect_is_not_a_fresh_rollout ... ok",
+      "test native::chat::external::auth::tests::codex_account_idle_concurrent_starts_ignore_other_callback ... ok",
+      "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 239 filtered out; finished in 0.04s"
+    ]
+  },
+  "migration-counts.log": {
+    "sha256": "b0872f82ee2d8da9d344b59820b8be6e83ac65e63be17149f976a301134bf3a6",
+    "results": [
+      "test native::chat::external::migration::tests::codex_storage_guarded_delivery_and_archive_counts ... ok",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 241 filtered out; finished in 0.46s"
+    ]
+  },
+  "migration-read-cancel.log": {
+    "sha256": "a074666308b146b0f5804e0f42971402df47556936d9fcb06751441870767cb4",
+    "results": [
+      "test native::chat::external::migration::tests::codex_storage_guarded_delivery_and_archive_counts ... ok",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 241 filtered out; finished in 0.60s"
+    ]
+  },
+  "provider-contract.log": {
+    "sha256": "db71b4c6b965f8c2bc455bfc584cb029261abbde77ec3136bd0fe7a4b84a4c82",
+    "results": [
+      "test tests::workspace_editor_catalog ... ok",
+      "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s",
+      "test native::chat::external::auth::tests::codex_account_pending_and_stale_operations ... ok",
+      "test native::workspace::tests::editor_contract ... ok",
+      "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 240 filtered out; finished in 2.02s",
+      "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s"
+    ]
+  },
+  "provider-protocol.log": {
+    "sha256": "b32632e7050e01b44e4c366c431c2273a356efaf4f5d72118006a4869820643f",
+    "results": [
+      "✓ src/protocol.test.ts (16 tests | 15 skipped) 50ms",
+      "Test Files  1 passed (1)",
+      "Tests  1 passed | 15 skipped (16)",
+      "Start at  21:23:02",
+      "Duration  389ms (transform 40%, import 36%, tests 21%, worker 3%)"
+    ]
+  },
+  "provider-web.log": {
+    "sha256": "774cd772a243e16d6c500018ef1986caacdcb58786333a385fee12d6197e2c19",
+    "results": [
+      "✓ built in 4.19s"
+    ]
+  },
+  "phone-native-tests.log": {
+    "sha256": "cced7d6537857408fabfdee962c7bd39b71cb6ae837b1d94163588d178d47b38",
+    "results": [
+      "BUILD SUCCESSFUL in 13s"
+    ]
+  },
+  "TEST-com.aliasagent.mobile.ImageSelectionTest.xml": {
+    "sha256": "fe57d42391f8abf85b7929217e03fd42bc62644b92da5a316a81d33670aa9550",
+    "tests": "2",
+    "failures": "0",
+    "errors": "0",
+    "skipped": "0",
+    "timestamp": "2026-12-18T13:25:05.333Z",
+    "methods": [
+      "rejectsFilesAndNonImageProviderResults",
+      "allowsImageAttachmentsAndAvatars"
+    ]
+  },
+  "TEST-com.aliasagent.mobile.PairingAddressTest.xml": {
+    "sha256": "2deb4e31eda464daeb92281d402633d0468f6b01a59bc04dee1793e8fa8cb325",
+    "tests": "6",
+    "failures": "0",
+    "errors": "0",
+    "skipped": "0",
+    "timestamp": "2026-12-18T13:25:05.341Z",
+    "methods": [
+      "scannerRequiresActiveVerifiedPageWithGesture",
+      "dualFixtureDomainsRemainDistinctNativeOrigins",
+      "mainFrameFollowsOnlyItsOriginAndHandsOffUserLinks",
+      "rejectsUntrustedAndMalformedInput",
+      "fixedAndDynamicOrigins",
+      "onlyReadyGestureMayHandOffSameOriginInvitation"
+    ]
+  },
+  "draft-cancel-19.log": {
+    "sha256": "e8662e20d8f5692de73e8935b4f0f26abf4e00bfae5cb6f804a676b79f57db5c",
+    "results": [
+      "✓ src/components/TemplatesPage.test.tsx (14 tests | 13 skipped) 229ms",
+      "Test Files  1 passed (1)",
+      "Tests  1 passed | 13 skipped (14)"
+    ]
+  }
+}

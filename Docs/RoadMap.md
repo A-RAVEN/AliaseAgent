@@ -4,6 +4,10 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
+## 2026-12-17 归档复审后的优先工作
+
+[统一修复与验收](../openspec/changes/archive/2026-12-19-resolve-archive-review-findings/tasks.md)覆盖五项原归档，已按用户指示归档，未整体放行。12 月 19 日已核对桌面告警、Codex 双成员真实交付与重启续聊、手机短断后的重新签发、建群与加人、原文回查、压缩收益和风格双端读回。仍缺账号取消时的未保存草稿与个人登录对照、个人存储基线、旧线程迁移以及手机换机与系统返回。保留当前登录和配对，不安排重新登录。失败邀请的既有结论保留。[复审依据](../openspec/changes/archive/2026-12-19-resolve-archive-review-findings/review.md) · [放行条件](../openspec/changes/archive/2026-12-19-resolve-archive-review-findings/acceptance.md)
+
 ## 一、判断依据（为什么是这个顺序）
 
 1. **先修"看得见内容不全会丢"的问题**。工具输出只留尾部会丢掉构建的第一条错误 —— 这是每天都会踩的痛，而且修法明确、不牵动架构。
@@ -68,8 +72,8 @@
 
 1. **[上下文计量与压缩预算校准](../openspec/changes/archive/2026-12-16-calibrate-gateway-context-usage/implementation.md)** 已实现。逐次核对实际输入和缓存，完成父子群两级压缩与双端读数核对。仅已验证的无图工具续轮启用保守校准，普通主请求继续本地估算。[对照结果](../openspec/changes/archive/2026-12-16-calibrate-gateway-context-usage/evidence/comparison.md)同时记录了尚未覆盖的模型与缓存状态。
 2. **[压缩结果复用与身份协议](../openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)** 已实现并验证。按私有可见输入保存和复用成功分段，前后台共享生成，程序验证 Markdown 成员标记。保留原有两级阈值和可信摘要。
-3. **[可定制的压缩模板](../openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)** 已实现。普通网关成员可沿用工作模型或引用另一份模板，共享可编辑、可删除的记忆风格，或分别定制 L1 现场和 L2 决定。已核对 Flash 与 V4 Pro 的实际写回、重开和双端版本。工作窗口决定阈值，整理窗口只影响摘要请求。署名不可靠时保留原料。
-4. **[摘要原文追溯与选择性保留](../openspec/changes/archive/2026-12-17-add-context-source-recall/verification.md)** 已实现。可按成员保留或解除公开消息正文，展开摘要来源分页查证。工具受成员权限和工作授权限制，保留和回查产生的输入均纳入预算。已核对两层摘要、实机重启读回、跨群拒绝及配对 Android 模拟器显示。
+3. **[可定制的压缩模板](../openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)** 已实现。普通网关成员可沿用工作模型或引用另一份模板，共享可编辑、可删除的记忆风格，或分别定制 L1 现场和 L2 决定。已核对 Flash 与 V4 Pro 的实际写回和重开，[风格改名后、删除前的桌面与手机状态已核对](../openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)。工作窗口决定阈值，整理窗口只影响摘要请求。署名不可靠时保留原料。
+4. **[摘要原文追溯与选择性保留](../openspec/changes/archive/2026-12-17-add-context-source-recall/verification.md)** 已实现。可按成员保留或解除公开消息正文，展开摘要来源分页查证。工具受成员权限和工作授权限制，保留和回查产生的输入均纳入预算。已核对两层摘要、重启读回、跨群拒绝及配对 Android 模拟器的保留状态。[补验](../openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#dec18-check)已覆盖长页实际回查、压缩净收益和双端解除。失权与超限写入由定向回归覆盖。
 5. **[长期群聊记忆质量实验](../openspec/changes/evaluate-long-term-group-memory/proposal.md)**。按[五组对照](../openspec/changes/evaluate-long-term-group-memory/protocol.md)区分摘要本身、整理风格、模型选择、逐字保留和查证的效果，核对长期约束、角色身份、任务状态、隐私与成本，再决定推荐配置。
 
 #### 后续调度
@@ -89,7 +93,7 @@
 
 ## 三、独立能力候选（不阻塞上述主线）
 
-**[Codex 会话独立存储](../openspec/changes/archive/2026-12-17-isolate-codex-session-storage/verification.md)（2026-12-17）。** 每个环境使用独立 CODEX_HOME，成员按原线程续聊。同一环境共用登录，首次可能需要单独登录。已用本机 Codex 和隔离模型验证新会话、重启和跨版本迁移。历史记录按成员绑定和来源核对，独立副本完成后续一轮并保存水位后才归档旧线程。没有批量触碰桌面会话。
+**[Codex 会话独立存储](../openspec/changes/archive/2026-12-17-isolate-codex-session-storage/verification.md)（2026-12-17）。** 已实现按环境隔离 CODEX_HOME。原协议验证已补[真实账号、目标模型、双成员续聊、桌面列表和 v21 数据库回退](../openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#dec19-check)。旧样本没有原生线程绑定，尚未验证旧线程续聊和归档。完整交付结论仍保留待验。
 
 **群成员压缩摘要的固定视角（2026-12-11 已实现）。** 普通网关群成员的私有摘要按稳定成员 ID 确定归属。一级摘要记录本人的行为时写成 `你[成员名]`；二级合并继续读取并保存带名正文。其他成员沿用各自署名，用户称“用户”，直接引语保留原话。[OpenSpec 提案](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/proposal.md) · [群聊读回验收](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/acceptance.md) · [真实摘要生成验收](../openspec/changes/archive/2026-12-11-anchor-group-summary-perspective/generation-acceptance.md)
 
@@ -113,7 +117,7 @@
 
   **模板工具库（2026-12-06 已在开发版验收）。** 桌面模板页和管理 CLI 共用按职能分组的工具目录，新建 Codex 模板默认略去重叠的应用工具。网关与本地 Codex 已分别完成中文样稿读取。后续可推进 agent 自助注册 MCP，扩充可用工具来源。[验收记录与截图](../openspec/changes/archive/2026-12-06-add-template-tool-library/acceptance.md)
 
-- **角色卡、提示词库与按需组群（第一阶段于 2026-12-11 归档）。** 接续模板工具库，让用户、应用内 Agent 和外部管理 CLI 能按场景查找角色卡与提示词片段，为单聊或某位群成员组装并预览指令。开发协作与桌面跑团作为两条验收路径。模板编辑与建群已[完成并归档](../openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/verification.md)。[第一阶段归档提案](../openspec/changes/archive/2026-12-11-add-scenario-prompt-library/proposal.md)
+- **角色卡、提示词库与按需组群（第一阶段于 2026-12-11 归档）。** 接续模板工具库，让用户、应用内 Agent 和外部管理 CLI 能按场景查找角色卡与提示词片段，为单聊或某位群成员组装并预览指令。开发协作与桌面跑团作为两条验收路径。模板编辑与建群的重连写入保护、默认界面和告警接收仍待修复或验证，详见[原始归档](../openspec/changes/archive/2026-12-17-simplify-session-and-template-creation/verification.md)。[第一阶段归档提案](../openspec/changes/archive/2026-12-11-add-scenario-prompt-library/proposal.md)
 
   **第一阶段，按场景复用，按接收者组装。** 角色卡记录长期职责、典型交付和所需能力，提示词片段记录可复用的工作方法或规则。各运行环境用自己的 SQLite 保存 Markdown 正文与版本，按名称、用途和标签查摘要，按需取全文。默认只查当前场景，跨场景复用须显式选择共享条目。具体项目或战役再限定本次会话的共用说明与成员专属资料。单聊和每位群成员保存实际采用的版本、顺序与正文。待真实检索出现明显漏项时，再评估向量索引。
 

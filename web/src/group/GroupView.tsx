@@ -1,3 +1,4 @@
+import { CodexAccount } from '../components/CodexAccount';
 import { UsageDetails } from '../components/ContextRing';
 import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
 import { readFileAsDataUrl } from '../avatars/upload';
@@ -117,7 +118,7 @@ import { focusEditor, type EditorRequest } from '../workspaceEditor';
 
 export interface GroupViewProps {
   editorRequest?: EditorRequest;
-  contextTarget?: { memberId: string } | null;
+  contextTarget?: { memberId: string; sourceRef?:string } | null;
   onContextLocated?: () => void;
   sessions?: import('../protocol').Session[];
   remote?: boolean;
@@ -344,7 +345,6 @@ export function GroupView({
   useLayoutEffect(() => {
     const previous = previousTimelineTail.current;
     previousTimelineTail.current = timelineTail;
-    if (!phone) return;
     if (!timelineTail || timelineTail === previous) return;
     if (followTimeline.current) {
       const scroller = timelineRef.current;
@@ -353,7 +353,7 @@ export function GroupView({
         timelineScrollRef.current = scroller.scrollTop;
       }
     } else if (previous) setNewTimelineRows(true);
-  }, [phone, timelineTail]);
+  }, [timelineTail]);
 
   const activeMembers = members.filter((member) => member.removedAt === null);
   const keepMembers = activeMembers.filter(gatewayMember);
@@ -708,6 +708,15 @@ export function GroupView({
       }));
     } catch (error) { onError('读取图片失败。' + String(error)); }
   };
+  useEffect(() => {
+    if (import.meta.env.MODE !== 'paired-acceptance' || editor || tab !== 'chat') return;
+    return client.onPairedAction?.((action, id) => {
+      if (id !== group.id || images.length || speaker) return;
+      const check = '手机端续签核对。请简短确认收到，无需操作文件。';
+      if (action === 'prepareMessage' && !draft) setDraft(check);
+      if (action === 'sendMessage' && draft === check) void send();
+    });
+  });
   const send = async () => {
     // 防重入：Enter 与「发送」按钮可能在同一批事件里各触发一次。
     if (sendingRef.current || sendBlocked) return;
@@ -903,12 +912,14 @@ export function GroupView({
       setPanelState(previous => selectGroupMember({ ...previous, tab: 'members' }, memberId, members));
     }
   };
+  const [sourceTarget, setSourceTarget]=useState<typeof contextTarget>(null);
   const contextSection = useRef<HTMLElement>(null);
   const lastTarget = useRef<typeof contextTarget>(null);
   useEffect(() => {
     if (!contextTarget || !members.some(m => m.id === contextTarget.memberId)) return;
     if (lastTarget.current !== contextTarget) {
       lastTarget.current = contextTarget;
+      setSourceTarget(contextTarget.sourceRef ? contextTarget : null);
       openMemberFromStatus(contextTarget.memberId, timelineRef.current ?? document.body);
     }
     if (tab !== 'members' || selectedMemberId !== contextTarget.memberId) return;
@@ -1202,6 +1213,8 @@ export function GroupView({
         </div>
       )}
 
+      {!remote && /Codex.*(登录|授权|unauthorized|401)/i.test([error, chainError, ...chain?.steps.filter(s => s.status === 'failed').map(s => s.error) ?? []].join(' ')) &&
+        <CodexAccount client={client} />}
       {!owner && <p role="status" className="border-b border-warn/40 px-4 py-2 text-sm text-warn">
         {activeMembers.length ? '请在群设置中指定群主后再发送。' : '请添加第一位成员作为群主。'}
       </p>}
@@ -1353,7 +1366,7 @@ export function GroupView({
             {tab === 'chat' && <>{runningNotices}{correctionNotices}</>}
             {tab === 'chat' && chainError && <p role="alert" data-testid="group-chain-error" className="text-sm text-danger">{chainError}</p>}
           </section>
-          {phone && newTimelineRows && (
+          {newTimelineRows && (
             <button type="button" className="self-center rounded-card border border-line px-3 py-2 text-sm text-accent"
               onClick={() => {
                 const scroller = timelineRef.current;
@@ -1902,6 +1915,7 @@ export function GroupView({
               </h2>
               {gatewayMember(selectedMember) && <ContextSources key={group.id+':'+selectedMember.id}
                 sessionId={group.id} memberId={selectedMember.id} client={client}
+                origin={sourceTarget?.memberId===selectedMember.id ? sourceTarget : null}
                 revision={snapshotState?.snapshot?.capturedAt}
                 loaded={new Set(timeline.flatMap(t=>t.seq === null ? [] : [t.seq]))}
                 jump={seq=>{

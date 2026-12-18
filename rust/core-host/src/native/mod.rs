@@ -125,6 +125,7 @@ pub struct Core {
     runs: Arc<Mutex<Runs>>,
     mobile: Arc<mobile::State>,
     resources: Arc<resources::State>,
+    codex_auth: Arc<chat::external::auth::Account>,
     contexts: Arc<Mutex<tools::contexts::State>>,
 }
 impl Core {
@@ -477,6 +478,7 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
         runs: Default::default(),
         mobile: Default::default(),
         resources: Default::default(),
+        codex_auth: Default::default(),
         contexts: Default::default(),
     };
     std::thread::spawn(move || {

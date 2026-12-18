@@ -351,6 +351,9 @@ impl Exchange {
             Some("turn/completed") if params["turn"]["id"] == id => {
                 let status = params["turn"]["status"].as_str().unwrap_or("unknown");
                 if status != "completed" {
+                    if params["turn"]["error"]["codexErrorInfo"] == "unauthorized" {
+                        return Err(failed("Codex 授权已失效，请重新登录"));
+                    }
                     let reason = params["turn"]["error"]["message"]
                         .as_str()
                         .unwrap_or_default();

@@ -31,6 +31,23 @@ public sealed class RuntimeProfileTests : IDisposable
         Assert.NotEqual(release.DefaultPort, source.DefaultPort);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RejectsNestedProgramDataBeforeStateCreation(bool release)
+    {
+        var layout = Layout(release);
+        var nested = Path.Combine(layout.Root, "build", "review", "devHome");
+        var args = DesktopOptions.Parse(["--profile", "dev", "--exit-stdin"]);
+        var error = Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(args, layout, nested));
+        Assert.Contains("重叠", error.Message);
+        Assert.False(Directory.Exists(nested));
+        var test = DesktopOptions.Parse(["--profile", "test", "--data-root", nested]);
+        Assert.Throws<DesktopOptionException>(() => RuntimeProfile.Resolve(test, layout, Path.Combine(_sandbox, "user")));
+        using var safe = RuntimeProfile.Resolve(args, layout, Path.Combine(_sandbox, "qa"));
+        Assert.Equal("dev", safe.Name);
+    }
+
     [Fact]
     public void TestRootsCoexistAndCleanupOwnDataOnly()
     {
@@ -248,6 +265,23 @@ public sealed class RuntimeProfileTests : IDisposable
     private sealed class NoOpActivator : IWindowActivator
     {
         public bool AllowSetForegroundWindow(int pid) => true;
+    }
+
+    [Fact]
+    public void TestRootCleanupWaitsForProfileLock()
+    {
+        var parent = Directory.CreateDirectory(Path.Combine(_sandbox, "ephemeral")).FullName;
+        using var profile = RuntimeProfile.Resolve(
+            DesktopOptions.Parse(["--profile", "test", "--data-root", parent]),
+            Layout(), _sandbox, _ => null);
+        var folder = Directory.CreateDirectory(Path.Combine(profile.DataRoot, "WebView2"));
+        using var file = File.Open(Path.Combine(folder.FullName, "lockfile"),
+            FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var release = new Thread(() => { Thread.Sleep(130); file.Dispose(); });
+        release.Start();
+        profile.Dispose();
+        release.Join();
+        Assert.False(Directory.Exists(profile.DataRoot));
     }
 
     public void Dispose() => Directory.Delete(_sandbox, recursive: true);

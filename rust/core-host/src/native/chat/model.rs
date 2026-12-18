@@ -52,8 +52,23 @@ impl Config {
         )
     }
     pub fn load(core: &Core, sid: &str, member: Option<&str>) -> Result<Self, RpcError> {
+        Self::load_from(core, sid, member, None)
+    }
+    fn load_from(
+        core: &Core,
+        sid: &str,
+        member: Option<&str>,
+        existing: Option<&Connection>,
+    ) -> Result<Self, RpcError> {
         let (template_name, workspace, overrides, snap, common, members, child) = {
-            let conn = db(core)?;
+            let guard;
+            let conn = match existing {
+                Some(conn) => conn,
+                None => {
+                    guard = db(core)?;
+                    &*guard
+                }
+            };
             if is_group(&conn, sid)? != member.is_some() {
                 return Err(invalid("会话身份不匹配"));
             }
@@ -366,6 +381,40 @@ pub(super) struct Output {
     pub reason: String,
 }
 
+fn control_name(turn: &Turn) -> &'static str {
+    if turn.mode() == "owner" {
+        "group_route"
+    } else {
+        "group_react"
+    }
+}
+
+// Only a usable response from the active member turn acknowledges delivery.
+pub(super) fn confirm_response(
+    turn: &Turn,
+    projection: &fold::Projection,
+    reviews: u8,
+    response: Result<Output, RpcError>,
+) -> Result<Output, RpcError> {
+    let output = response?;
+    turn.check()?;
+    if output.calls.is_empty()
+        && output.reply.text.trim().is_empty()
+        && (turn.mode() != "ordinary" || output.reason != "end_turn")
+    {
+        return Err(failed(format!(
+            "模型响应没有可识别的正文或工具调用，stop_reason={}",
+            output.reason
+        )));
+    }
+    if reviews > 0 && output.calls.iter().any(|c| c["name"] != control_name(turn)) {
+        return Err(failed("review_tools_denied"));
+    }
+    projection.check(turn)?;
+    projection.activate(turn)?;
+    Ok(output)
+}
+
 pub(super) async fn request(
     turn: &Turn,
     cfg: &Config,
@@ -382,6 +431,7 @@ pub(super) async fn request(
         let path = turn.core.sidecar.clone();
         let gateway = Gateway::open(&path)
             .map_err(|err| failed(format!("model gateway {}: {err}", path.display())))?;
+        recall::check_upload(turn,messages)?;
         let mut stream = gateway.start_with_upload(GatewayRequest {
             api_key: cfg.provider["api_key"].as_str().unwrap_or_default().into(),
             base_url: cfg.provider["base_url"].as_str().map(str::to_owned),
@@ -758,6 +808,7 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     if name == "read_context_source" {
         return recall::tool(
             turn,
+            required(call, "id")?,
             &call["input"],
             call["sourceBudgetBytes"].as_u64().unwrap_or(0) as usize,
         );
@@ -1063,14 +1114,13 @@ pub(super) async fn execute(
             retry.as_deref(),
         )?;
         attempt.projection.check(turn)?;
-        attempt.projection.activate(turn)?;
         let mut record = usage::Record::begin(turn, cfg, purpose, &budget, retry.as_deref())?;
         let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record).await;
         let Output {
             mut reply,
             mut calls,
-            reason,
-        } = match response {
+            reason: _,
+        } = match confirm_response(turn, &attempt.projection, attempt.reviews, response) {
             Ok(o) => o,
             Err(e) if retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
                 retry = Some(record.id);
@@ -1090,24 +1140,11 @@ pub(super) async fn execute(
         meter.tools += calls.len() as i64;
         turn.event("agent.metering", meter.json());
         let structured = turn.mode() != "ordinary";
-        if calls.is_empty() && reply.text.trim().is_empty() && (structured || reason != "end_turn")
-        {
-            return Err(failed(format!(
-                "模型响应没有可识别的正文或工具调用，stop_reason={reason}"
-            )));
-        }
         if calls.is_empty() && !structured {
             projection::link_images(turn, cfg, &mut reply);
             return Ok(reply);
         }
-        let ctl = if turn.mode() == "owner" {
-            "group_route"
-        } else {
-            "group_react"
-        };
-        if attempt.reviews > 0 && calls.iter().any(|c| c["name"] != ctl) {
-            return Err(failed("review_tools_denied"));
-        }
+        let ctl = control_name(turn);
         let controls = calls.iter().filter(|c| c["name"] == ctl).count();
         let mixed = calls.len() > 1;
         let mut saved = vec![];

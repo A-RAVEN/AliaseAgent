@@ -1,0 +1,438 @@
+{
+  "old": {
+    "time": "2026-12-19T00:34:25.7172946+08:00",
+    "commit": "56186b5dfd0b3006ccc512b32f234b30b9f37800",
+    "port": 49176,
+    "rootHash": "D845D6213A271488A90DD250AA6DF81B375B479DCA6441982458AF027FF8A13C",
+    "builds": [
+      {
+        "hash": "0000BBD71D18B0BB38AC748F6A91725504792C516EA40C9B65EF491E6A426346",
+        "name": "aliasagent-core.exe"
+      },
+      {
+        "hash": "A0456C67FA94014C945F1C71AA0F31FA8F499F6A60DC347BB297AE5A4A36C74F",
+        "name": "aliasagent.exe"
+      }
+    ],
+    "pid": 50844,
+    "worker": 52140,
+    "exit": 0,
+    "alerts": 0,
+    "remaining": 0,
+    "listeners": 0
+  },
+  "upgrade": {
+    "time": "2026-12-19T00:35:24.8259882+08:00",
+    "dataRootHash": "006748DDF371BF77F40D0D6F158B269553A70C598CE73BC971F22CD151F724C1",
+    "port": 49175,
+    "builds": [
+      {
+        "hash": "CC808EA5AF3CEC56792DCEF2981A5B0B767C948D1B4CB1BFCF49247B12747CF9",
+        "name": "AliasAgent.Desktop.dll"
+      },
+      {
+        "hash": "51D0A69C97951483BA0EFB3E7F27A83E49EEBC0522BF3FFA548A48D27BC88F8E",
+        "name": "aliasagent-core.exe"
+      },
+      {
+        "hash": "0F784041FABF40247C0B26120901CFB35514B4D3E0CC61E4235454744F228E33",
+        "name": "aliasagent.exe"
+      },
+      {
+        "hash": "64A964A1C8E8D778BA846131EB4D436260171D6F7F5E524235A8B34C5711440F",
+        "name": "index.html"
+      }
+    ],
+    "shell": 51572,
+    "hwnd": 21171724,
+    "worker": 41232,
+    "groups": [
+      {
+        "members": [
+          {
+            "model": "gpt-6.3-astra",
+            "template": "历史核查",
+            "kind": "codex",
+            "id": "01f92402-b621-496f-828a-84a649644640"
+          }
+        ],
+        "owner": "01f92402-b621-496f-828a-84a649644640",
+        "title": "v21 群迁移",
+        "id": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95"
+      },
+      {
+        "members": [
+          {
+            "model": "gpt-6.3-astra",
+            "template": "历史核查",
+            "kind": "codex",
+            "id": "a433a490-0b93-5637-a9e1-197d2e4500d7"
+          }
+        ],
+        "owner": "a433a490-0b93-5637-a9e1-197d2e4500d7",
+        "title": "v21 单聊迁移",
+        "id": "fd43af89-80a1-4bfb-b0d6-4918bac89365"
+      }
+    ],
+    "views": [
+      {
+        "reply": {
+          "requested": true
+        },
+        "sha256": "52ABAC6ADA47981A572EA3C00EED504EF0978E0B69C52D5984895C520F04C91B",
+        "time": "2026-12-19T00:35:34.3432708+08:00",
+        "params": {
+          "id": "fd43af89-80a1-4bfb-b0d6-4918bac89365",
+          "target": "group"
+        },
+        "image": "v21-single.png"
+      },
+      {
+        "reply": {
+          "requested": true
+        },
+        "sha256": "80128EC77724DA63F2E3765474D7E8D6DA219108384C95EC93D31900F315C848",
+        "time": "2026-12-19T00:35:35.2170725+08:00",
+        "params": {
+          "id": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+          "target": "group"
+        },
+        "image": "v21-group.png"
+      }
+    ],
+    "backup": [
+      "v21-737dc413-ec5d-45d4-a788-4a722a222e1a"
+    ],
+    "status": {
+      "state": "signedOut"
+    },
+    "exit": 0,
+    "alertCount": 0,
+    "remaining": 0,
+    "listeners": 0
+  },
+  "steps": [
+    {
+      "at": "2026-12-19T00:34:27.3629934+08:00",
+      "method": "template.save",
+      "request": {
+        "provider": "@local/codex",
+        "model": "gpt-6.3-astra",
+        "tools": [
+          "read_file"
+        ],
+        "systemPrompt": "你在已授权的历史升级验收环境中核对记录。只进行用户要求的对话，不操作文件。",
+        "name": "历史核查"
+      },
+      "response": {
+        "created": true,
+        "template": {
+          "command_max_timeout_ms": 600000,
+          "command_timeout_ms": 120000,
+          "compaction_threshold_percent": 25,
+          "compaction_wait_threshold_percent": 75,
+          "input_modalities": [
+            "text"
+          ],
+          "model": "gpt-6.3-astra",
+          "name": "历史核查",
+          "provider": "@local/codex",
+          "system_prompt": "你在已授权的历史升级验收环境中核对记录。只进行用户要求的对话，不操作文件。",
+          "tools": [
+            "read_file"
+          ]
+        }
+      }
+    },
+    {
+      "at": "2026-12-19T00:34:27.4032541+08:00",
+      "method": "session.create",
+      "request": {
+        "title": "v21 单聊迁移",
+        "agentType": "历史核查",
+        "workspace": "%isolated%\\sample"
+      },
+      "response": {
+        "session": {
+          "agentType": "历史核查",
+          "createdAt": 1797611667395,
+          "id": "fd43af89-80a1-4bfb-b0d6-4918bac89365",
+          "kind": "single",
+          "maxRounds": null,
+          "overrides": null,
+          "ownerMemberId": null,
+          "parallelEnabled": true,
+          "parentSessionId": null,
+          "reactionsEnabled": true,
+          "title": "v21 单聊迁移",
+          "updatedAt": 1797611667395,
+          "workspace": "%isolated%\\sample"
+        }
+      }
+    },
+    {
+      "at": "2026-12-19T00:34:27.4443736+08:00",
+      "method": "group.create",
+      "request": {
+        "workspace": "%isolated%\\sample",
+        "title": "v21 群迁移"
+      },
+      "response": {
+        "group": {
+          "agentType": "general",
+          "commonNotes": null,
+          "createdAt": 1797611667435,
+          "id": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+          "kind": "group",
+          "maxRounds": null,
+          "overrides": null,
+          "ownerMemberId": null,
+          "parallelEnabled": true,
+          "parentSessionId": null,
+          "reactionsEnabled": true,
+          "title": "v21 群迁移",
+          "updatedAt": 1797611667435,
+          "workspace": "%isolated%\\sample"
+        }
+      }
+    },
+    {
+      "at": "2026-12-19T00:34:27.4851719+08:00",
+      "method": "group.member.add",
+      "request": {
+        "groupId": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+        "templateName": "历史核查",
+        "name": "核查员"
+      },
+      "response": {
+        "groupId": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+        "member": {
+          "configRevision": "d7c41feaa302cf2223634d1775c0c1557e47107f370ae0fbc7f80594a09edf48",
+          "effective": {
+            "model": "gpt-6.3-astra",
+            "providerKind": "codex",
+            "thinkingEffort": null
+          },
+          "id": "01f92402-b621-496f-828a-84a649644640",
+          "name": "核查员",
+          "overrides": null,
+          "removedAt": null,
+          "template": "历史核查"
+        }
+      }
+    },
+    {
+      "at": "2026-12-19T00:34:27.5324774+08:00",
+      "method": "group.update",
+      "request": {
+        "ownerMemberId": "01f92402-b621-496f-828a-84a649644640",
+        "groupId": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95"
+      },
+      "response": {
+        "group": {
+          "agentType": "general",
+          "commonNotes": null,
+          "createdAt": 1797611667435,
+          "id": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+          "kind": "group",
+          "maxRounds": null,
+          "overrides": null,
+          "ownerMemberId": "01f92402-b621-496f-828a-84a649644640",
+          "parallelEnabled": true,
+          "parentSessionId": null,
+          "reactionsEnabled": true,
+          "title": "v21 群迁移",
+          "updatedAt": 1797611667435,
+          "workspace": "%isolated%\\sample"
+        }
+      }
+    },
+    {
+      "at": "2026-12-19T00:34:27.5683923+08:00",
+      "method": "group.list",
+      "request": {},
+      "response": {
+        "groups": [
+          {
+            "agentType": "general",
+            "busy": false,
+            "commonNotes": null,
+            "createdAt": 1797611667435,
+            "id": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+            "kind": "group",
+            "maxRounds": null,
+            "members": [
+              {
+                "configRevision": "d7c41feaa302cf2223634d1775c0c1557e47107f370ae0fbc7f80594a09edf48",
+                "effective": {
+                  "model": "gpt-6.3-astra",
+                  "providerKind": "codex",
+                  "thinkingEffort": null
+                },
+                "id": "01f92402-b621-496f-828a-84a649644640",
+                "name": "核查员",
+                "overrides": null,
+                "removedAt": null,
+                "template": "历史核查"
+              }
+            ],
+            "overrides": null,
+            "ownerMemberId": "01f92402-b621-496f-828a-84a649644640",
+            "parallelEnabled": true,
+            "parentSessionId": null,
+            "reactionsEnabled": true,
+            "runningMemberId": null,
+            "runningMemberIds": [],
+            "title": "v21 群迁移",
+            "updatedAt": 1797611667435,
+            "workspace": "%isolated%\\sample"
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-19T00:34:27.602396+08:00",
+      "method": "session.list",
+      "request": {},
+      "response": {
+        "sessions": [
+          {
+            "agentType": "general",
+            "createdAt": 1797611667435,
+            "id": "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+            "kind": "group",
+            "maxRounds": null,
+            "overrides": null,
+            "ownerMemberId": "01f92402-b621-496f-828a-84a649644640",
+            "parallelEnabled": true,
+            "parentSessionId": null,
+            "reactionsEnabled": true,
+            "title": "v21 群迁移",
+            "updatedAt": 1797611667435,
+            "workspace": "%isolated%\\sample"
+          },
+          {
+            "agentType": "历史核查",
+            "createdAt": 1797611667395,
+            "id": "fd43af89-80a1-4bfb-b0d6-4918bac89365",
+            "kind": "single",
+            "maxRounds": null,
+            "overrides": null,
+            "ownerMemberId": null,
+            "parallelEnabled": true,
+            "parentSessionId": null,
+            "reactionsEnabled": true,
+            "title": "v21 单聊迁移",
+            "updatedAt": 1797611667395,
+            "workspace": "%isolated%\\sample"
+          }
+        ]
+      }
+    },
+    {
+      "at": "2026-12-19T00:34:27.6412952+08:00",
+      "method": "core.shutdown",
+      "request": {},
+      "response": {
+        "ok": true
+      }
+    }
+  ],
+  "orig": {
+    "schema": 21,
+    "integrity": "ok",
+    "sessions": [
+      [
+        "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+        "group",
+        "01f92402-b621-496f-828a-84a649644640",
+        null,
+        null
+      ],
+      [
+        "fd43af89-80a1-4bfb-b0d6-4918bac89365",
+        "single",
+        null,
+        null,
+        null
+      ]
+    ],
+    "members": [
+      [
+        "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+        "01f92402-b621-496f-828a-84a649644640",
+        "历史核查",
+        null,
+        null
+      ]
+    ],
+    "sha256": "5750ab6e87128412f6ea0791920f8a45ffb85ca3990a32d45559c4db467d938e"
+  },
+  "backup": {
+    "schema": 21,
+    "integrity": "ok",
+    "sessions": [
+      [
+        "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+        "group",
+        "01f92402-b621-496f-828a-84a649644640",
+        null,
+        null
+      ],
+      [
+        "fd43af89-80a1-4bfb-b0d6-4918bac89365",
+        "single",
+        null,
+        null,
+        null
+      ]
+    ],
+    "members": [
+      [
+        "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+        "01f92402-b621-496f-828a-84a649644640",
+        "历史核查",
+        null,
+        null
+      ]
+    ],
+    "sha256": "c0467fe941cd0d3e55dbbdc1f3e81466f15a7e45725d521cc57fb5cfd0ab650e"
+  },
+  "new": {
+    "schema": 31,
+    "integrity": "ok",
+    "sessions": [
+      [
+        "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+        "group",
+        "01f92402-b621-496f-828a-84a649644640",
+        null,
+        null
+      ],
+      [
+        "fd43af89-80a1-4bfb-b0d6-4918bac89365",
+        "group",
+        "a433a490-0b93-5637-a9e1-197d2e4500d7",
+        null,
+        null
+      ]
+    ],
+    "members": [
+      [
+        "a98a35ef-ab59-4c2b-8bdf-c223c04c2c95",
+        "01f92402-b621-496f-828a-84a649644640",
+        "历史核查",
+        null,
+        null
+      ],
+      [
+        "fd43af89-80a1-4bfb-b0d6-4918bac89365",
+        "a433a490-0b93-5637-a9e1-197d2e4500d7",
+        "历史核查",
+        null,
+        null
+      ]
+    ],
+    "sha256": "865f65eb06e0aa1a2b34af218fb71317dc70a4e90c535c35da98e66d0620c8b3"
+  }
+}

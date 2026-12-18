@@ -124,6 +124,7 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         | "message.query"
         | "tool.detail"
         | "group.create"
+        | "group.create.status"
         | "group.update"
         | "group.list"
         | "group.setWorkspace"

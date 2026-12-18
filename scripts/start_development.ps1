@@ -73,6 +73,10 @@ try {
     if (!$BuildOnly) {
         $flags = @('--profile','dev')
         if ($Port) { $flags += @('--port',"$Port") }
-        Start-Process -FilePath "$repo/shell/dist/AliasAgent.Desktop.exe" -WorkingDirectory $repo -ArgumentList $flags
+        . (Join-Path $PSScriptRoot 'desktop_alerts.ps1')
+        $start = [Diagnostics.ProcessStartInfo]::new("$repo/shell/dist/AliasAgent.Desktop.exe")
+        $start.WorkingDirectory = $repo
+        foreach ($flag in $flags) { $start.ArgumentList.Add($flag) }
+        Invoke-MonitoredDesktop $start
     }
 } finally { Pop-Location }

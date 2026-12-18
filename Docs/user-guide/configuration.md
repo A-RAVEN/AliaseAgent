@@ -16,15 +16,15 @@ C:\Users\你的名字\.aliasagent\config.json
 
 这个文件分三块：**供应商**（连哪个模型服务、用什么 key）、**agent 类型**（用哪个模型、带哪些工具、上下文多大）、**搜索服务**（联网搜索用哪家）。
 
-Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单可以列出、添加和修改模板，改完会写回这个文件的 `agent_types` 段。怎么用见 [Agent 模板](agent-templates.md)。
+在「设置 → 模板配置」中可以查看、添加和修改模板。保存后写回配置文件的 `agent_types` 段。操作见 [Agent 模板](agent-templates.md)。
 
-供应商也有图形界面：会话侧栏的 `Providers` 入口可以新增、编辑、改名、删除 Provider，并点"探测"拉取网关的模型目录（写回以下两个键）。怎么用见 [Provider 与模型目录](provider-models.md)。
+在「设置 → Provider 配置」中可以新增、编辑、改名、删除 Provider，点「探测」获取网关的模型目录。操作见 [Provider 与模型目录](provider-models.md)。
 
 ## 在哪用
 
 - **第一次启动**：Windows 桌面版检测到本地 Codex 时，可直接点「使用本地 Codex」创建默认模板。选择网关时，会进入两步向导：第一步问 Provider 名字、网关地址与密钥，第二步**当场探测网关的模型目录**并从目录里选模型（没有窗口输入这一步——上下文窗口也取自目录）。
-- **改 Agent 模板**：用侧栏的 `Agents` 菜单（不用重启；保存后**推理强度**从下一条消息起对运行中的对话生效，其余字段对之后创建或恢复的实例生效）。
-- **改 Provider（增删改、探测模型目录）**：用侧栏的 `Providers` 入口（保存后立即写回文件；之后创建或恢复的实例使用新 Provider 配置）。
+- **改 Agent 模板**：用「设置 → 模板配置」（不用重启；保存后**推理强度**从下一条消息起对运行中的对话生效，其余字段对之后创建或恢复的实例生效）。
+- **改 Provider（增删改、探测模型目录）**：用「设置 → Provider 配置」（保存后立即写回文件；之后创建或恢复的实例使用新 Provider 配置）。
 - **改搜索、spill 或没有界面入口的模板字段**：直接用文本编辑器改上面那个文件，然后**重启应用**（这些段只在启动时读一次）。
 
 ## 怎么操作
@@ -40,7 +40,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | 第 2 步：`模型` 下拉 | 探测成功后才出现，缺省是目录**第一项**（网关给什么顺序就是什么顺序，本产品不排序）；显示网关给的 `display_name`，存的是模型 id，可以改选。模型名与上下文窗口都从这次探测的目录来 |
 | 第 2 步的 `Start` | 探测成功且目录非空后才保存并进入界面；探测失败或目录为空时 `Start` 不会完成向导，红字写明原因（例如 `探测失败：连接失败：Connection refused`） |
 
-整条向导在两步都成功之前不能关闭（点对话框外面也不会关）。**选择网关的首启流程要求网关可达**：探测不通就完不成首启——这是"模型名与窗口都从目录读"的必然代价。先起网关（或到 `Providers` 页探测成功）再来走向导。补问（已有配置、只是缺密钥等）会跳过第 1 步的默认值猜测，把名字与地址预填成 `general` 实际在用的 Provider；密钥不回显，需要重新输入；补问**不碰**已有模板的模型与窗口字段。
+整条向导在两步都成功之前不能关闭（点对话框外面也不会关）。**选择网关的首启流程要求网关可达**：探测不通就完不成首启——这是"模型名与窗口都从目录读"的必然代价。先起网关（或到 「设置 → Provider 配置」探测成功）再来走向导。补问（已有配置、只是缺密钥等）会跳过第 1 步的默认值猜测，把名字与地址预填成 `general` 实际在用的 Provider；密钥不回显，需要重新输入；补问**不碰**已有模板的模型与窗口字段。
 
 按 `Start` 之后，应用会写出这样一份配置（供应商名默认是 `magpie`，可以改；默认地址是 `http://127.0.0.1:3425`、默认密钥预填 `magpie`；模型 = 探测到的目录第一项；工具给当前**十一项基础工具**；目录与 `discovered_at` 在同一次保存里写回；**没有** `max_context_tokens` 键——缺席表示"窗口从目录读"）：
 
@@ -79,7 +79,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 }
 ```
 >
-> 上一版的十项完整默认清单（也就是少了 `spawn_subagent` 的那份）**不会**自动升级：它和"你主动删掉了 `spawn_subagent`"在文件里完全一样，应用无法区分。要让某个模板用上子 Agent，请在 `Agents` 菜单里显式勾选（见 [子 Agent](agent-subagents.md)）。
+> 上一版的十项完整默认清单（也就是少了 `spawn_subagent` 的那份）**不会**自动升级：它和"你主动删掉了 `spawn_subagent`"在文件里完全一样，应用无法区分。要让某个模板用上子 Agent，请在 「设置 → 模板配置」里显式勾选（见 [子 Agent](agent-subagents.md)）。
 
 ### 手写一份完整配置
 
@@ -164,7 +164,7 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 
 ### 生成图片的 Provider 和模型
 
-在 Providers 页保存网关或点“探测”会查询聊天目录和 `/v1/models?kind=image`。生图目录依据明确的图片生成能力识别模型，探测不消耗生成额度。首次收到空列表会显示“未能确认”。同一地址和凭据曾验证过分类查询时，后续空列表才表示 0 个模型。更换地址或密钥后会重新验证。
+在「设置 → Provider 配置」保存网关或点“探测”会查询聊天目录和 `/v1/models?kind=image`。生图目录依据明确的图片生成能力识别模型，探测不消耗生成额度。首次收到空列表会显示“未能确认”。同一地址和凭据曾验证过分类查询时，后续空列表才表示 0 个模型。更换地址或密钥后会重新验证。
 
 在全局工具设置中，从汇总列表直接选择生图模型，每项会显示来源 Provider。模板勾选 `generate_image` 后可以跟随全局，或为这个角色固定目标。全局修改从下一次跟随调用生效，模板覆盖在实例创建或恢复时生效。界面支持在兼容网关目录未列出所需模型时手填完整 ID，包括 ID 中的斜杠。固定模型无法使用时，错误中会显示目标和原因。
 
@@ -186,7 +186,6 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
   "providers": {
     "codex-local": {
       "kind": "codex",
-      "command": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_2p2nqsd0c76g0\\app\\resources\\codex.exe",
       "startup_timeout_ms": 60000,
       "shutdown_timeout_ms": 5000,
       "models": [
@@ -214,12 +213,12 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | `version` | 顶层 | 配置格式版本，目前是 `1` | 按 `1` 处理 |
 | `providers` | 顶层 | 供应商表，键名随便起（上面用了 `magpie`） | 没有可用供应商，发消息会报错 |
 | `kind` | 每个供应商 | 供应商类型。**不写 / 空串 = HTTP provider**（走网关地址 + 密钥）；`codex` = 外部 Codex harness（Codex CLI 在自己的进程里跑，不用网关地址与密钥）。其它非空值会在保存 / 配置校验 / 候选预检三处被**可归因拒绝**并列出当前支持的类型（`codex`），不会被静默当成 HTTP | HTTP provider |
-| `command` | Codex provider | Codex CLI 的可执行文件（可选）。**显式配置优先**；不写（或写 `codex`）时走自动发现链：PATH → MSIX 商店包（`Get-AppxPackage -Name OpenAI.Codex` → `<InstallLocation>\app\resources\codex.exe`）→ npm 全局 → 版本管理器 shim（volta / fnm / scoop），每个候选都要 `--version` 成功才采纳。MSIX 的安装路径随商店更新变化，**每次启动现解析、不写死版本目录**。对 HTTP provider 不适用（出现时只忽略并留一行日志） | 自动发现 |
+| `command` | Codex provider | 日常版及开发版使用已验证的官方 Codex 桌面程序。省略或填 `codex` 即可。显式路径必须与当前已注册的官方程序一致。安装目录可能随更新变化，建议留空。 | 自动发现 |
 | `startup_timeout_ms` | Codex provider | 启动 / 握手等待上限（毫秒）。缺失或非法（非整数 / 越界）回落 `60000` 并留一行日志；范围 `1000..600000`。对 HTTP provider 不适用 | `60000` |
 | `shutdown_timeout_ms` | Codex provider | 关闭外部进程与等待取消中断的上限（毫秒）。缺失或非法回落 `5000` 并留一行日志；范围 `100..60000`。缺省与范围复用 `kMcpDefaultShutdownTimeoutMs` 等 MCP 关闭常量。对 HTTP provider 不适用 | `5000` |
 | `api_key` | 每个 HTTP provider | 模型服务的 key | HTTP provider 必填，缺了会报数据结构错误；Codex provider 不需要（也不写回） |
 | `base_url` | 每个 HTTP provider | 服务地址 | HTTP provider 空字符串；Codex provider 不需要（也不写回） |
-| `models` | 每个供应商 | 模型目录快照：HTTP provider 来自上一次"探测"从网关 `GET /v1/models` 取回的条目数组；Codex provider 来自 `model/list`（失败回退 `<当前数据根>/codex/models_cache.json`）。没探测过就不写这个键（按空目录读） | 空目录（`Providers` 页显示"未探测"） |
+| `models` | 每个供应商 | 模型目录快照：HTTP provider 来自上一次"探测"从网关 `GET /v1/models` 取回的条目数组；Codex provider 来自 `model/list`（失败回退 `<当前数据根>/codex/models_cache.json`）。没探测过就不写这个键（按空目录读） | 空目录（「设置 → Provider 配置」显示"未探测"） |
 | `discovered_at` | 每个供应商 | 上一次探测成功的时刻（UTC ISO 8601）；没探测过就不写这个键 | 从未探测 |
 | `agent_types` | 顶层 | agent 模板表；每个会话按自己保存的模板名选一个（历史会话没有记录时用 `general`）。每个会话用的模板名保存在数据库 `sessions.agent_type` 列里 | 会话引用的模板不存在时，创建 Agent 失败并显示模板名，不会悄悄改用 `general` |
 | `provider` | 每个 agent | 用哪个供应商（对应 `providers` 里的键名） | 必填；引用了未定义的 provider 会拒绝创建实例 |
@@ -392,10 +391,10 @@ Agent 类型（模板）现在有图形界面：会话侧栏的 `Agents` 菜单�
 | 对话框里红字 `探测成功但目录为空：这个网关没有返回任何模型，无法确定模型名与上下文窗口` | 探测通了但 `GET /v1/models` 返回空目录 | 去网关侧确认模型已注册；目录为空时无法确定模型名与窗口，向导不会写出配置 |
 | 整屏 `Configuration Error`，下面一行 `Invalid JSON in <路径>: ...` | 配置文件不是合法 JSON（少逗号、多逗号、引号没配对） | 按提示的路径打开文件修好，重启应用 |
 | 整屏 `Configuration Error`，下面一行 `Unexpected data structure in <路径>: ...` | JSON 合法但结构不对（例如某个供应商少了 `api_key`，或 `agent_types` 里少了 `general`） | 按上面的完整示例补全 |
-| 又弹一次欢迎对话框 | 配置文件不存在（这是**唯一**的自动入口）。缺 `max_context_tokens` **不会**再弹它——那是合法状态 | 按对话框填；已有配置只是缺窗口的话，去 `Agents` 菜单写覆盖值或先在 `Providers` 页探测目录 |
-| 界面顶部红条 `Agent 模板 "<名字>" 的上下文窗口无法确定：...两条出路：① 去 Providers 页探测 provider "<名字>" 的目录；② 在 agent_types.<名字>.max_context_tokens 写一个正整数覆盖。` | 该模板的模型在 Provider 目录里没有正数 `context_window`，配置里也没有正整数覆盖值 | 二选一：到 `Providers` 页探测这个 Provider（推荐，此后窗口跟随目录）；或在 `config.json` 的该模板下写一个正整数 `max_context_tokens`。修好前这个模板不能创建实例，也不会按 0 继续发送全文 |
-| 界面顶部红条 `Agent 模板 "<名字>" 不存在：拒绝创建实例，也不会退回 general` | 会话保存的模板名在 `agent_types` 里找不到 | 用 `Agents` 菜单添加一个同名模板，或用当前会话工具栏的模板下拉把它换到一个已存在的模板（切换后数据库 `sessions.agent_type` 会更新；本版没有改名入口） |
-| 界面顶部红条 `未知工具：<名字>（模板 "<名字>"）：不在 ToolCatalog 中。不会静默丢弃...` | 模板的 `tools` 里写了工具目录中不存在的名字 | 用 `Agents` 菜单改工具集合；不会静默删掉这个名字继续跑 |
+| 又弹一次欢迎对话框 | 配置文件不存在（这是**唯一**的自动入口）。缺 `max_context_tokens` **不会**再弹它——那是合法状态 | 按对话框填；已有配置只是缺窗口的话，去 「设置 → 模板配置」写覆盖值或先在 「设置 → Provider 配置」探测目录 |
+| 界面顶部红条 `Agent 模板 "<名字>" 的上下文窗口无法确定：...两条出路：① 去 Providers 页探测 provider "<名字>" 的目录；② 在 agent_types.<名字>.max_context_tokens 写一个正整数覆盖。` | 该模板的模型在 Provider 目录里没有正数 `context_window`，配置里也没有正整数覆盖值 | 二选一：到 「设置 → Provider 配置」探测这个 Provider（推荐，此后窗口跟随目录）；或在 `config.json` 的该模板下写一个正整数 `max_context_tokens`。修好前这个模板不能创建实例，也不会按 0 继续发送全文 |
+| 界面顶部红条 `Agent 模板 "<名字>" 不存在：拒绝创建实例，也不会退回 general` | 会话保存的模板名在 `agent_types` 里找不到 | 用 「设置 → 模板配置」添加一个同名模板，或用当前会话工具栏的模板下拉把它换到一个已存在的模板（切换后数据库 `sessions.agent_type` 会更新；本版没有改名入口） |
+| 界面顶部红条 `未知工具：<名字>（模板 "<名字>"）：不在 ToolCatalog 中。不会静默丢弃...` | 模板的 `tools` 里写了工具目录中不存在的名字 | 用 「设置 → 模板配置」改工具集合；不会静默删掉这个名字继续跑 |
 | 日志里多一行 `compaction_threshold_percent=... is absent or not an integer in 1..100 — using the default 25% ...` | 这个键写了小数、`0`、负数、大于 `100`、或者写成了字符串 | 改成 1 到 100 的整数；不改也能用（按 25% 走） |
 | 日志里多一行 `compaction_wait_threshold_percent=... is absent or not an integer in 1..100 — using the default 75% ...` | `compaction_wait_threshold_percent` 写了小数、`0`、负数、大于 `100`、或者写成了字符串 | 改成 1 到 100 的整数；不改也能用（按 75% 走） |
 
@@ -424,11 +423,11 @@ Vite 环境变量（`VITE_BOTTOM_THRESHOLD_PX`、`VITE_RECONNECT_BASE_MS`、
 
 ## 限制
 
-- **搜索、spill 改完要重启应用**：配置只在启动时读一次，运行中改这些段不生效（Provider 例外：用 `Providers` 页改完立即写回，之后创建或恢复的实例就用新值）。
-- **Agent 模板用 `Agents` 菜单改，不用重启**：保存只影响**之后创建或恢复**的实例；已经运行的会话继续使用创建时的配置。要让当前会话立刻用上新模板，用工具栏的模板下拉显式切换（它会替换运行实例并更新数据库 `sessions.agent_type`）；只在会话列表里重新选中它不会重建实例。
+- **搜索、spill 改完要重启应用**：配置只在启动时读一次，运行中改这些段不生效（Provider 例外：用 「设置 → Provider 配置」改完立即写回，之后创建或恢复的实例就用新值）。
+- **Agent 模板用 「设置 → 模板配置」改，不用重启**：保存只影响**之后创建或恢复**的实例；已经运行的会话继续使用创建时的配置。要让当前会话立刻用上新模板，用工具栏的模板下拉显式切换（它会替换运行实例并更新数据库 `sessions.agent_type`）；只在会话列表里重新选中它不会重建实例。
 - **模板没有删除入口、也不能改名**：模板名是会话的持久化引用键，创建后只读；本版只支持添加与修改。
-- **Provider 用 `Providers` 页改，不重启生效**：新增 / 编辑 / 改名 / 删除与"探测"都在侧栏的 `Providers` 入口里；密钥框是遮蔽输入，列表不显示明文。也可以继续手改文件里的 `api_key`、`base_url`，那种方式仍需重启。
-- **`spawn_subagent` 不会自动加到既有模板**：新首启配置包含它；旧十项清单与"用户主动删除"形状相同，迁移不会替你加回，需要时在 `Agents` 菜单里显式勾选（见 [子 Agent](agent-subagents.md)）。
+- **Provider 用 「设置 → Provider 配置」改，不重启生效**：新增 / 编辑 / 改名 / 删除与"探测"都在「设置 → Provider 配置」里；密钥框是遮蔽输入，列表不显示明文。也可以继续手改文件里的 `api_key`、`base_url`，那种方式仍需重启。
+- **`spawn_subagent` 不会自动加到既有模板**：新首启配置包含它；旧十项清单与"用户主动删除"形状相同，迁移不会替你加回，需要时在 「设置 → 模板配置」里显式勾选（见 [子 Agent](agent-subagents.md)）。
 ## 成员 / 会话覆盖层（不是 config.json 键）
 
 一个 Agent 实例的生效配置 = **模板 + 覆盖层**。覆盖层只做「收紧」与「追加」，v1 只有

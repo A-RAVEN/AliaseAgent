@@ -1,0 +1,586 @@
+{
+  "time": "2026-12-19T00:39:19.648564+08:00",
+  "dataRootHash": "A11EC1F3264BDD9B33A7DA4FAA3B169B34A09B5F5F9B72920E20682037135D3A",
+  "port": 49175,
+  "builds": [
+    {
+      "hash": "CC808EA5AF3CEC56792DCEF2981A5B0B767C948D1B4CB1BFCF49247B12747CF9",
+      "name": "AliasAgent.Desktop.dll"
+    },
+    {
+      "hash": "ECB940B3343D541EEB506D9B1E4EAA5E4B986BA51C1DFC4B90E745980D0DF957",
+      "name": "aliasagent-core.exe"
+    },
+    {
+      "hash": "BDF95ADB42390275389869D31A827CB8B90800D5DD855117440D818E329BAFF7",
+      "name": "aliasagent.exe"
+    },
+    {
+      "hash": "119DE765D185DF8753F2D63D7218370DA2639B1F2F8BF76CB0B1AA89E0DD165D",
+      "name": "index.html"
+    }
+  ],
+  "shell": 20196,
+  "hwnd": 12189852,
+  "worker": 49772,
+  "params": {
+    "target": "codexAccount"
+  },
+  "before": {
+    "matched": false
+  },
+  "show": {
+    "requested": true
+  },
+  "inspect": {
+    "matched": true
+  },
+  "status": {
+    "state": "signedOut"
+  },
+  "startImage": "F770018955C3817C07BCC0E2DF9B195201598F7A2FF512FF1A9396753DCEDCAE",
+  "endImage": "A05C1A5598193F922C19EA41887F801F8589BE4168CA7FB7E757ED6D1E4FA10A",
+  "eventCount": 49,
+  "exit": 0,
+  "alertCount": 0,
+  "remaining": 0,
+  "listeners": 0,
+  "events": [
+    {
+      "at": "2026-12-19T00:39:23.6511246+08:00",
+      "method": "codex.auth.status",
+      "state": "signedOut",
+      "op": null,
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:24.1810157+08:00",
+      "method": "codex.auth.start",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:29.5570088+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:33.6368325+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:37.7382403+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:41.8175206+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:45.890695+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:50.0127289+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:54.0968344+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:39:58.2242096+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:02.3348046+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:06.5122406+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:10.641761+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:14.7726796+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:18.855371+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:22.9436244+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:27.0167503+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:31.0922278+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:35.1654645+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:39.2347706+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:43.2996304+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:47.3925031+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:51.4478778+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:55.5326328+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:40:59.5997002+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:03.6753829+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:07.7500049+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:11.8204971+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:15.886549+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:19.9621613+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:24.0448934+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:28.1199645+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:32.1964273+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:36.2796731+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:40.3605159+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:44.5031995+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:48.6527248+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:52.8434931+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:41:57.0193488+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:01.1605728+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:05.2639067+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:09.3564279+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:13.4339996+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:17.4939501+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:21.5539209+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:25.6240037+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:29.6869211+08:00",
+      "method": "codex.auth.status",
+      "state": "pending",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:33.761189+08:00",
+      "method": "codex.auth.status",
+      "state": "cancelled",
+      "op": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+      "unexpectedFields": 0
+    },
+    {
+      "at": "2026-12-19T00:42:34.1065922+08:00",
+      "method": "codex.auth.status",
+      "state": "signedOut",
+      "op": null,
+      "unexpectedFields": 0
+    }
+  ],
+  "cancel": {
+    "operationId": "e3887c15-fe7a-41b6-8780-4c87d3fe57a1",
+    "state": "cancelling"
+  },
+  "appLists": {
+    "start": {
+      "at": "2026-12-19T00:36:27.1252771+08:00",
+      "list": {
+        "archived": [
+          "201B393D9A84B10D6EE5620B11CB469F04BD4F3003EA49D9FFEDB44B06388AE0",
+          "F0F484F6AF05654F83E8EA98F382F7153116959DDBE5C737B964689A7AB3180C",
+          "B7F6CEFE5866A4583353EEF03B1883F09AA8BFA1CE9206EA43632D75A7AC6706",
+          "69183DEF342CB7BA535C2320D0403888CF8F903AC013FECB86A2AB4EA2645B22",
+          "F100465971F0A4E8F3BAA58EC5B0C52FB01A4AEC3C732C58616FA45E1EA9F605",
+          "CE6C32CE32361B32280C68BAFBDC1907DF28E5DE6B572ADEFA270584752D349B",
+          "9E1F257179B0B05D939BAA4592C1CD0BE1588C5FFDAAF0460B7CB0BB8B92CE30",
+          "8849AFCDDECA9767A130E7EA5AA7A16C77898EC6E4E9615023C12F974E1AEA48",
+          "56773665859DF7861E1CF37478DE520EF1AD140F07AFFA90294D1DC8A877FBA7",
+          "8E486F7480D49F6850377F9EF9E8DDC0D5F4A2D52C619D5C7EF9F1C1EDFEB26B",
+          "1509316B07F0BE718CD6DCD5CB1A610F2D3D7570C65FE3B4AE65CE4CE9C34B12",
+          "13FDE883333DFE876EF8D78C101179B4A9B7C0002882E2FC3D1A5617B585917D",
+          "4E4AAD649D670FC388260B01B50BF6BC94863BD3C850B4A9006FA4D5F9318976",
+          "62079B37E319BC725C05A70E70C5EFC254205BBD84C043B109A0F9095BCBD992",
+          "37015E0FCF405B17D47555B7B6E430C85C906E58E20CD82251812A944D57084B",
+          "8367BB65939E461310FF9318833DBCA0D32AD1B8D17B7A316873AB45C4AF067D",
+          "0D8B7D61032AF00A119604E928E1C0CFB2B909D1B4B42CAD1CF436C82CEE351C"
+        ],
+        "archivePages": 1,
+        "archivesDone": true,
+        "recent": [
+          "732E9E53CE5890D25B8148292A75CF79AD3A183BA70FC9BAA5EF0DE930AB6223",
+          "1ED90690E673D0D1F71975D6347A282DC2B026DAFB43E3E4141412D12192C364",
+          "27DC608C71EE6A9920C34D7D8005E123B74273B295FB71D2F43A9BE286D446DC",
+          "633E7C967273859CCED732D5D2CF8A273971FB38545CC18157B6F352EFC09F1B",
+          "D33A6A1C643218041874C0C4AED4934A9A991987F8BB8A5C8A1E96A6A4F3BB6D",
+          "1A8AF2CB9E27896310BEFA85337B43B8D9213EF96836EB1FD821CA90E20EAB6E",
+          "7E7A62FD3EC3FB0FDBCC8B371F63B5C6ED97160A51CCCD5C5855E941EE315A4C",
+          "AF51AF70E4D3B7A05590C42B2B25EB9827641EEBF43B40465653123B71AB805E"
+        ],
+        "pinned": [
+          "82C8072D522E8F1DEB189A87AFA8F6A3DCA71053DADEA6AD3F1AB591C0811BDB"
+        ],
+        "history": [
+          "732E9E53CE5890D25B8148292A75CF79AD3A183BA70FC9BAA5EF0DE930AB6223",
+          "1ED90690E673D0D1F71975D6347A282DC2B026DAFB43E3E4141412D12192C364",
+          "27DC608C71EE6A9920C34D7D8005E123B74273B295FB71D2F43A9BE286D446DC",
+          "633E7C967273859CCED732D5D2CF8A273971FB38545CC18157B6F352EFC09F1B",
+          "82C8072D522E8F1DEB189A87AFA8F6A3DCA71053DADEA6AD3F1AB591C0811BDB"
+        ],
+        "done": true,
+        "pages": 1,
+        "unavailableHosts": 0,
+        "unavailableSources": 0,
+        "changes": {}
+      }
+    },
+    "pending": {
+      "list": {
+        "archived": [
+          "201B393D9A84B10D6EE5620B11CB469F04BD4F3003EA49D9FFEDB44B06388AE0",
+          "F0F484F6AF05654F83E8EA98F382F7153116959DDBE5C737B964689A7AB3180C",
+          "B7F6CEFE5866A4583353EEF03B1883F09AA8BFA1CE9206EA43632D75A7AC6706",
+          "69183DEF342CB7BA535C2320D0403888CF8F903AC013FECB86A2AB4EA2645B22",
+          "F100465971F0A4E8F3BAA58EC5B0C52FB01A4AEC3C732C58616FA45E1EA9F605",
+          "CE6C32CE32361B32280C68BAFBDC1907DF28E5DE6B572ADEFA270584752D349B",
+          "9E1F257179B0B05D939BAA4592C1CD0BE1588C5FFDAAF0460B7CB0BB8B92CE30",
+          "8849AFCDDECA9767A130E7EA5AA7A16C77898EC6E4E9615023C12F974E1AEA48",
+          "56773665859DF7861E1CF37478DE520EF1AD140F07AFFA90294D1DC8A877FBA7",
+          "8E486F7480D49F6850377F9EF9E8DDC0D5F4A2D52C619D5C7EF9F1C1EDFEB26B",
+          "1509316B07F0BE718CD6DCD5CB1A610F2D3D7570C65FE3B4AE65CE4CE9C34B12",
+          "13FDE883333DFE876EF8D78C101179B4A9B7C0002882E2FC3D1A5617B585917D",
+          "4E4AAD649D670FC388260B01B50BF6BC94863BD3C850B4A9006FA4D5F9318976",
+          "62079B37E319BC725C05A70E70C5EFC254205BBD84C043B109A0F9095BCBD992",
+          "37015E0FCF405B17D47555B7B6E430C85C906E58E20CD82251812A944D57084B",
+          "8367BB65939E461310FF9318833DBCA0D32AD1B8D17B7A316873AB45C4AF067D",
+          "0D8B7D61032AF00A119604E928E1C0CFB2B909D1B4B42CAD1CF436C82CEE351C"
+        ],
+        "archivePages": 1,
+        "archivesDone": true,
+        "recent": [
+          "732E9E53CE5890D25B8148292A75CF79AD3A183BA70FC9BAA5EF0DE930AB6223",
+          "1ED90690E673D0D1F71975D6347A282DC2B026DAFB43E3E4141412D12192C364",
+          "27DC608C71EE6A9920C34D7D8005E123B74273B295FB71D2F43A9BE286D446DC",
+          "633E7C967273859CCED732D5D2CF8A273971FB38545CC18157B6F352EFC09F1B",
+          "D33A6A1C643218041874C0C4AED4934A9A991987F8BB8A5C8A1E96A6A4F3BB6D",
+          "1A8AF2CB9E27896310BEFA85337B43B8D9213EF96836EB1FD821CA90E20EAB6E",
+          "7E7A62FD3EC3FB0FDBCC8B371F63B5C6ED97160A51CCCD5C5855E941EE315A4C",
+          "AF51AF70E4D3B7A05590C42B2B25EB9827641EEBF43B40465653123B71AB805E"
+        ],
+        "pinned": [
+          "82C8072D522E8F1DEB189A87AFA8F6A3DCA71053DADEA6AD3F1AB591C0811BDB"
+        ],
+        "history": [
+          "1ED90690E673D0D1F71975D6347A282DC2B026DAFB43E3E4141412D12192C364",
+          "732E9E53CE5890D25B8148292A75CF79AD3A183BA70FC9BAA5EF0DE930AB6223",
+          "27DC608C71EE6A9920C34D7D8005E123B74273B295FB71D2F43A9BE286D446DC",
+          "633E7C967273859CCED732D5D2CF8A273971FB38545CC18157B6F352EFC09F1B",
+          "82C8072D522E8F1DEB189A87AFA8F6A3DCA71053DADEA6AD3F1AB591C0811BDB"
+        ],
+        "done": true,
+        "pages": 1,
+        "unavailableHosts": 0,
+        "unavailableSources": 0,
+        "changes": {
+          "recent": {
+            "added": 0,
+            "removed": 0
+          },
+          "history": {
+            "added": 0,
+            "removed": 0
+          },
+          "pinned": {
+            "added": 0,
+            "removed": 0
+          },
+          "archived": {
+            "added": 0,
+            "removed": 0
+          }
+        }
+      },
+      "at": "2026-12-19T00:39:49.401568+08:00"
+    },
+    "after": {
+      "list": {
+        "archived": [
+          "201B393D9A84B10D6EE5620B11CB469F04BD4F3003EA49D9FFEDB44B06388AE0",
+          "F0F484F6AF05654F83E8EA98F382F7153116959DDBE5C737B964689A7AB3180C",
+          "B7F6CEFE5866A4583353EEF03B1883F09AA8BFA1CE9206EA43632D75A7AC6706",
+          "69183DEF342CB7BA535C2320D0403888CF8F903AC013FECB86A2AB4EA2645B22",
+          "F100465971F0A4E8F3BAA58EC5B0C52FB01A4AEC3C732C58616FA45E1EA9F605",
+          "CE6C32CE32361B32280C68BAFBDC1907DF28E5DE6B572ADEFA270584752D349B",
+          "9E1F257179B0B05D939BAA4592C1CD0BE1588C5FFDAAF0460B7CB0BB8B92CE30",
+          "8849AFCDDECA9767A130E7EA5AA7A16C77898EC6E4E9615023C12F974E1AEA48",
+          "56773665859DF7861E1CF37478DE520EF1AD140F07AFFA90294D1DC8A877FBA7",
+          "8E486F7480D49F6850377F9EF9E8DDC0D5F4A2D52C619D5C7EF9F1C1EDFEB26B",
+          "1509316B07F0BE718CD6DCD5CB1A610F2D3D7570C65FE3B4AE65CE4CE9C34B12",
+          "13FDE883333DFE876EF8D78C101179B4A9B7C0002882E2FC3D1A5617B585917D",
+          "4E4AAD649D670FC388260B01B50BF6BC94863BD3C850B4A9006FA4D5F9318976",
+          "62079B37E319BC725C05A70E70C5EFC254205BBD84C043B109A0F9095BCBD992",
+          "37015E0FCF405B17D47555B7B6E430C85C906E58E20CD82251812A944D57084B",
+          "8367BB65939E461310FF9318833DBCA0D32AD1B8D17B7A316873AB45C4AF067D",
+          "0D8B7D61032AF00A119604E928E1C0CFB2B909D1B4B42CAD1CF436C82CEE351C"
+        ],
+        "archivePages": 1,
+        "archivesDone": true,
+        "recent": [
+          "732E9E53CE5890D25B8148292A75CF79AD3A183BA70FC9BAA5EF0DE930AB6223",
+          "1ED90690E673D0D1F71975D6347A282DC2B026DAFB43E3E4141412D12192C364",
+          "27DC608C71EE6A9920C34D7D8005E123B74273B295FB71D2F43A9BE286D446DC",
+          "633E7C967273859CCED732D5D2CF8A273971FB38545CC18157B6F352EFC09F1B",
+          "D33A6A1C643218041874C0C4AED4934A9A991987F8BB8A5C8A1E96A6A4F3BB6D",
+          "1A8AF2CB9E27896310BEFA85337B43B8D9213EF96836EB1FD821CA90E20EAB6E",
+          "7E7A62FD3EC3FB0FDBCC8B371F63B5C6ED97160A51CCCD5C5855E941EE315A4C",
+          "AF51AF70E4D3B7A05590C42B2B25EB9827641EEBF43B40465653123B71AB805E"
+        ],
+        "pinned": [
+          "82C8072D522E8F1DEB189A87AFA8F6A3DCA71053DADEA6AD3F1AB591C0811BDB"
+        ],
+        "history": [
+          "732E9E53CE5890D25B8148292A75CF79AD3A183BA70FC9BAA5EF0DE930AB6223",
+          "1ED90690E673D0D1F71975D6347A282DC2B026DAFB43E3E4141412D12192C364",
+          "27DC608C71EE6A9920C34D7D8005E123B74273B295FB71D2F43A9BE286D446DC",
+          "633E7C967273859CCED732D5D2CF8A273971FB38545CC18157B6F352EFC09F1B",
+          "82C8072D522E8F1DEB189A87AFA8F6A3DCA71053DADEA6AD3F1AB591C0811BDB"
+        ],
+        "done": true,
+        "pages": 1,
+        "unavailableHosts": 0,
+        "unavailableSources": 0,
+        "changes": {
+          "recent": {
+            "added": 0,
+            "removed": 0
+          },
+          "history": {
+            "added": 0,
+            "removed": 0
+          },
+          "pinned": {
+            "added": 0,
+            "removed": 0
+          },
+          "archived": {
+            "added": 0,
+            "removed": 0
+          }
+        }
+      },
+      "at": "2026-12-19T00:43:03.601138+08:00"
+    }
+  }
+}

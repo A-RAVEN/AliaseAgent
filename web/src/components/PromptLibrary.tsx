@@ -409,12 +409,19 @@ interface PersonDraft {
   subset?: string[];
 }
 
-export function ConfiguredCreation({ client, templates, scope, onClose, onCreate, onTemplatesChanged, editorRequest }: {
+// A lost response may outlive the form. Keep the exact request in the
+// current window, isolated by verified root. Never persist notes to disk.
+const unfinished = new Map<string, { people: PersonDraft[]; notes: string; params: Record<string, unknown> }>();
+
+export function ConfiguredCreation({ client, templates, canSubmit = true, requiresUpdate, scope, onClose, onCreate, onTemplatesChanged, editorRequest }: {
   editorRequest?: EditorRequest;
   client: CoreClient; templates: TemplateSummary[]; scope?: string; onClose: () => void;
   onTemplatesChanged?: () => void;
-  onCreate: (kind: 'group', params: Record<string, unknown>) => Promise<boolean>;
+  canSubmit?: boolean;
+  requiresUpdate?: boolean;
+  onCreate: (kind: 'group', params: Record<string, unknown>, lookup?: boolean) => Promise<boolean>;
 }) {
+  const saved = scope ? unfinished.get(scope) : undefined;
   const preference = scope && 'aliasagent:last-owner:' + scope;
   function initial() {
     let last: string | null = null;
@@ -423,9 +430,9 @@ export function ConfiguredCreation({ client, templates, scope, onClose, onCreate
       templates.find(t => t.name === 'general') ?? templates[0])?.name ?? '';
     return [{key:'owner', templateName, name:templateName, prompt:{}}];
   }
-  const [people, setPeople] = useState<PersonDraft[]>(initial);
+  const [people, setPeople] = useState<PersonDraft[]>(saved?.people ?? initial);
   const [owner, ...others] = people;
-  const [commonNotes, setNotes] = useState('');
+  const [commonNotes, setNotes] = useState(saved?.notes ?? '');
   const baseline = useRef(people);
   useEffect(() => {
     if (editorRequest?.editor.target !== 'groupCreate') return;
@@ -435,7 +442,7 @@ export function ConfiguredCreation({ client, templates, scope, onClose, onCreate
   const [editing, setEditing] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [pending, setPending] = useState<Record<string, unknown>>();
+  const [pending, setPending] = useState<Record<string, unknown> | undefined>(saved?.params);
   const locked = useRef(false);
   const lastFocus = useRef<HTMLButtonElement | null>(null);
   const available = (name: string) => templates.find(t => t.name === name);
@@ -459,26 +466,47 @@ export function ConfiguredCreation({ client, templates, scope, onClose, onCreate
     return {name:person.name.trim(),templateName:person.templateName,...notes,
       ...(Object.keys(overrides).length > 0 && {overrides})};
   }
+  const [confirmedAbsent, setConfirmedAbsent] = useState(false);
   async function submit() {
-    if (locked.current || (!pending && invalid)) return;
+    if (!canSubmit || locked.current || (!pending && invalid)) return;
     locked.current = true;
     setBusy(true);
     setError('');
     const params = pending ?? {clientRequestId:requestId(), owner:payload(owner),
       ...(commonNotes && {commonNotes}), ...(others.length && {members:others.map(payload)})};
     try {
-      if (await onCreate('group',params)) {
+      if (scope) unfinished.set(scope, {people, notes: commonNotes, params});
+      const lookup = !!pending && !confirmedAbsent;
+      setConfirmedAbsent(false);
+      if (await (lookup ? onCreate('group',params,true) : onCreate('group',params))) {
+        if (scope && unfinished.get(scope)?.params === params) unfinished.delete(scope);
         try { if (preference) localStorage.setItem(preference,owner.templateName); } catch { /* already created */ }
         onClose();
+      } else if (lookup) {
+        setConfirmedAbsent(true);
+        setError('未查到已创建的群。可用原请求重试。');
       }
     } catch (failure) {
       const message = errorText(failure);
       const unknown = !/^\[-?\d+\]/.test(message) && !(failure instanceof RpcNotSentError) && !message.includes('请先升级');
-      const retry = unknown || (!!pending && failure instanceof RpcNotSentError);
+      const resolved = /group_deleted|request_conflict/.test(message);
+      const retry = !resolved && (unknown || (!!pending && !confirmedAbsent) || (!!pending && failure instanceof RpcNotSentError));
+      if (!retry && scope && unfinished.get(scope)?.params === params) unfinished.delete(scope);
       setPending(retry ? params : undefined);
       setError(retry ? '尚未确认建群结果，请恢复连接后核对原请求。' + message : message);
     } finally { locked.current = false; setBusy(false); }
   }
+  useEffect(() => {
+    if (import.meta.env.MODE !== 'paired-acceptance' || editing || !canSubmit || busy || pending) return;
+    return client.onPairedAction?.(action => {
+      if (action === 'prepareGroup' && people.length === 1 && available('复审原文核查')) {
+        choose(owner, '复审原文核查');
+        setNotes('移动端重连核对');
+      }
+      if (action === 'submitGroup' && owner.templateName === '复审原文核查' &&
+          commonNotes === '移动端重连核对' && people.length === 1) void submit();
+    });
+  });
   function done(name?: string) {
     if (name && editing === 'add') add(name);
     else if (name) choose(people.find(p => p.key === editing) ?? owner, name);
@@ -500,7 +528,7 @@ export function ConfiguredCreation({ client, templates, scope, onClose, onCreate
         return <article key={person.key} className="space-y-2 rounded-panel border border-line bg-surface p-3">
           <div className="flex items-center gap-2">
             <label className="min-w-0 flex-1">{index ? '成员模板' : '群主模板'}
-              <select autoFocus={!index} className={field} value={person.templateName} onChange={e => choose(person,e.target.value)}>
+              <select className={field} value={person.templateName} onChange={e => choose(person,e.target.value)}>
                 {!template && <option value={person.templateName} disabled>请选择可用模板</option>}
                 {templates.map(t => <option key={t.name}>{t.name}</option>)}
               </select>
@@ -537,10 +565,13 @@ export function ConfiguredCreation({ client, templates, scope, onClose, onCreate
     {!editing && <footer className="border-t border-line p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
       {error && <p role="alert" className="text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button type="button" data-workspace-cancel className={button} disabled={busy} onClick={onClose}>取消</button>
+        <button type="button" data-workspace-cancel className={button} disabled={busy} onClick={() => {
+          if (confirmedAbsent && scope && unfinished.get(scope)?.params === pending) unfinished.delete(scope);
+          onClose();
+        }}>取消</button>
         <button type="button" data-workspace-save className="rounded-card bg-accent px-4 py-2 text-bg disabled:opacity-40"
-          disabled={busy || (!pending && !!invalid)} onClick={() => void submit()}>
-          {pending ? '核对建群结果' : others.length ? '创建群聊 · ' + people.length + ' 人' : '和 ' + owner.name + ' 开聊'}
+          disabled={!canSubmit || busy || (!pending && !!invalid)} onClick={() => void submit()}>
+          {requiresUpdate ? '请更新电脑端后建群' : !canSubmit ? '等待电脑确认建群能力' : confirmedAbsent ? '重试建群' : pending ? '核对建群结果' : others.length ? '创建群聊 · ' + people.length + ' 人' : '和 ' + owner.name + ' 开聊'}
         </button>
       </div>
     </footer>}

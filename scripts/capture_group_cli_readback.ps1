@@ -104,6 +104,7 @@ function Invoke-GroupCLI([string]$Method, [hashtable]$Params) {
                 error=$stderr.Result; port=$port} | ConvertTo-Json | Set-Content -LiteralPath $failure
             throw "CLI failed: $Method ($($p.ExitCode)), see $failure"
         }
+        if (!$closing) { $monitor.Check() }
         $stdout.Result | ConvertFrom-Json
     } finally { $p.Dispose() }
 }
@@ -140,27 +141,30 @@ try {
     }
     $monitor.Check()
     $until = [DateTime]::UtcNow.AddSeconds(15)
-    do { $shell.Refresh(); if ($shell.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 200 }
+    do { $shell.Refresh(); if ($shell.MainWindowHandle -ne 0) { break }; $monitor.Wait(200) }
     while ([DateTime]::UtcNow -lt $until)
     if ($shell.MainWindowHandle -eq 0) { throw 'No visible desktop window found' }
-    Start-Sleep -Seconds 2
+    $monitor.Wait(2000)
     $shown = Invoke-GroupCLI 'workspace.show' @{target='group';id=$record.groupId}
     if (!$shown.requested) { throw 'Workspace navigation failed' }
-    Start-Sleep -Seconds 2
+    $monitor.Wait(2000)
     & (Join-Path $PSScriptRoot 'capture_windows_release_window.ps1') -WindowPid $shell.Id -ShellPath $shellFile -Dest $image
+    $monitor.Check()
     if ($record.single.sessionId) {
         $single = $record.single
         $receipt = Invoke-GroupCLI 'send.status' @{sessionId=$single.sessionId;clientSendId=$single.clientSendId}
         if ($receipt.status -ne 'completed') { throw 'Previous single delivery not restored' }
         $shown = Invoke-GroupCLI 'workspace.show' @{target='session';id=$single.sessionId}
         if (!$shown.requested) { throw 'Single session navigation failed' }
-        Start-Sleep -Seconds 2
+        $monitor.Wait(2000)
         $singleImage = Join-Path $evidence 'desktop-single.png'
+        $monitor.Check()
         & (Join-Path $PSScriptRoot 'capture_windows_release_window.ps1') -WindowPid $shell.Id -ShellPath $shellFile -Dest $singleImage
+        $monitor.Check()
         $singleHash = (Get-FileHash $singleImage).Hash
     }
     $monitor.Check()
-    [ordered]@{groupId=$record.groupId; clientSendId=$turn.clientSendId; port=$port
+    $receipt = [ordered]@{groupId=$record.groupId; clientSendId=$turn.clientSendId; port=$port
         singleId=$record.single.sessionId; singleSendId=$record.single.clientSendId; singleImageSha256=$singleHash
         dataRoot=$data; launchId=$identity.launchId; windowPid=$shell.Id; hostPid=$hostProcess.ProcessId; workerPid=$identity.pid
         manifestSha256=$actualManifest; receiptManifestSha256=$receiptManifest; imageSha256=(Get-FileHash $image).Hash} | ConvertTo-Json
@@ -194,9 +198,12 @@ try {
             }
         }
         if (!$shell.HasExited) { $shell.Kill(); $shell.WaitForExit() }
+        $shell.WaitForExit()
         $shell.Dispose()
         if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
             throw 'Release port still listens after shutdown'
         }
     }
 }
+if ($monitor.Alert) { throw $monitor.Alert }
+$receipt

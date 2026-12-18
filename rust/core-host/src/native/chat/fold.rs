@@ -324,6 +324,7 @@ impl Node {
         self.identity["actionText"].as_str().unwrap_or(&self.text)
     }
 }
+#[derive(Clone)]
 struct Span {
     start: usize,
     end: usize,
@@ -464,7 +465,7 @@ fn check_nodes(conn: &Connection, turn: &Turn, ids: &[i64]) -> Result<(), RpcErr
     if n != ids.len() {
         return Err(failed("摘要已失效"));
     }
-    Ok(())
+    recall::validate_nodes(conn, turn, ids)
 }
 async fn publish(
     turn: &Turn,
@@ -555,16 +556,7 @@ fn summary_marker(level: i64) -> &'static str {
     }
 }
 
-fn render(
-    turn: &Turn,
-    cfg: &Config,
-    rows: &[Value],
-    spans: &[Span],
-    bands: &Value,
-) -> Result<Projection, RpcError> {
-    let mut output = Projection::default();
-    let mut blocks = vec![];
-    let mut ids = HashSet::new();
+fn visible_pins(turn: &Turn, output: &mut Projection) -> Result<Vec<Value>, RpcError> {
     let pins = if let Some(mid) = turn.member() {
         let c = db(&turn.core)?;
         let all = recall::retained(&c, &turn.sid, mid)?;
@@ -586,6 +578,47 @@ fn render(
     } else {
         vec![]
     };
+    Ok(pins)
+}
+
+// Keep the quote blocks outside the marker so L2 eviction cannot delete them.
+// Both generation assessment and actual rendering use this exact layout.
+fn summary_blocks(
+    cfg: &Config,
+    text: &str,
+    level: i64,
+    lo: i64,
+    hi: i64,
+    pins: &[Value],
+    reference: Option<&str>,
+) -> Vec<Value> {
+    let mut block = summaries::summary_block(text, level);
+    if let Some(reference) = reference
+        && cfg.names.iter().any(|name| name == "read_context_source")
+    {
+        block["text"] = json!(format!(
+            "{}\n[查回历史原话 · read_context_source · sourceRef={reference}]",
+            block["text"].as_str().unwrap_or_default()
+        ));
+    }
+    let mut blocks = vec![block];
+    for pin in pins.iter().filter(|v| (lo..=hi).contains(&seq(v))) {
+        blocks.push(json!({"type":"text","text":recall::quote(pin)}));
+    }
+    blocks
+}
+
+fn render(
+    turn: &Turn,
+    cfg: &Config,
+    rows: &[Value],
+    spans: &[Span],
+    bands: &Value,
+) -> Result<Projection, RpcError> {
+    let mut output = Projection::default();
+    let mut blocks = vec![];
+    let mut ids = HashSet::new();
+    let pins = visible_pins(turn, &mut output)?;
     for span in spans {
         if let Some(node) = span.node.as_ref().filter(|_| span.selected(bands)) {
             output.markers.push(Marker {
@@ -594,26 +627,33 @@ fn render(
                 level: node.level,
                 node_id: node.id,
             });
-            let mut block = summaries::summary_block(node.action(), node.level);
-            if let Some(mid) = turn.member() {
+            if node.id == 0 {
+                blocks.extend(summaries::candidate_blocks(
+                    turn,
+                    cfg,
+                    node.action(),
+                    node.level,
+                    node.lo,
+                    node.hi,
+                    &pins,
+                )?);
+                continue;
+            }
+            let reference = if let Some(mid) = turn.member() {
                 let c = db(&turn.core)?;
-                if let Some(reference) = recall::handle(&c, &turn.sid, mid, node.id, rows)?
-                    && cfg.names.iter().any(|name| name == "read_context_source")
-                {
-                    block["text"] = json!(format!(
-                        "{}\n[查回历史原话 · read_context_source · sourceRef={reference}]",
-                        block["text"].as_str().unwrap_or_default()
-                    ));
-                }
-            }
-            blocks.push(block);
-            // Keep the quotes separate from the marker so L2 eviction cannot remove them.
-            for pin in pins
-                .iter()
-                .filter(|v| (node.lo..=node.hi).contains(&seq(v)))
-            {
-                blocks.push(json!({"type":"text","text":recall::quote(pin)}));
-            }
+                recall::handle(&c, &turn.sid, mid, node.id, rows)?
+            } else {
+                None
+            };
+            blocks.extend(summary_blocks(
+                cfg,
+                node.action(),
+                node.level,
+                node.lo,
+                node.hi,
+                &pins,
+                reference.as_deref(),
+            ));
             continue;
         }
         for row in &rows[span.start..span.end] {
@@ -665,10 +705,78 @@ fn spans(tree: &Value, closed: &[Node]) -> Vec<Span> {
         .collect()
 }
 
+fn rollup_candidate(spans: &[Span], bands: &Value) -> RpcResult {
+    let entries:Vec<_>=spans.iter().map(|s|json!({
+            "level":s.node.as_ref().map_or(0,|n|n.level),"summary":s.node.is_some(),"verbatim":s.node.is_none(),
+            "covered":s.node.as_ref().is_some_and(|n|n.covered),"attempted":s.attempted,
+            "oldest":s.start,"newest":s.end-1,"tokens":s.node.as_ref().map_or(0,|n|n.cost)
+        })).collect();
+    let candidate = plan(
+        "plan.l2",
+        &json!({"entries":entries,"threshold":bands["threshold"]}),
+    )?;
+    Ok(candidate)
+}
+
+// Compare the same request twice. Only substitute the candidate range.
+// This keeps adjacent blocks, tool deduplication and the actual tool surface.
+struct Consumer<'a> {
+    rows: &'a [Value],
+    bands: &'a Value,
+    system: &'a str,
+    defs: &'a Value,
+    finish: &'a (dyn Fn(Projection) -> Projection + Sync),
+}
+impl Consumer<'_> {
+    fn compare(
+        &self,
+        turn: &Turn,
+        cfg: &Config,
+        table: &[Span],
+        range: std::ops::Range<usize>,
+        candidate: &Node,
+    ) -> Result<(i64, i64), RpcError> {
+        let mut bands = self.bands.clone();
+        let start = table[range.start].start;
+        let end = table[range.end - 1].end;
+        // Even an early cached candidate must be assessed in its selected form.
+        if candidate.level == 1 {
+            bands["level1"][start] = json!(true);
+        } else {
+            bands["level2"][end - 1] = json!(true);
+        }
+        let measure = |spans: &[Span]| -> Result<(i64, Option<String>), RpcError> {
+            let p = (self.finish)(render(turn, cfg, self.rows, spans, &bands)?);
+            let cost = p.measure(cfg, self.system, &p.messages, self.defs)?;
+            Ok((
+                cost["inputTokens"]
+                    .as_i64()
+                    .ok_or_else(|| failed("缺少投影成本"))?,
+                p.retention,
+            ))
+        };
+        let (before, stamp) = measure(table)?;
+        let mut changed = table.to_vec();
+        changed.splice(
+            range,
+            [Span {
+                start,
+                end,
+                node: Some(candidate.clone()),
+                attempted: true,
+            }],
+        );
+        let (after, second) = measure(&changed)?;
+        if stamp != second {
+            return Err(failed("保留状态已变化"));
+        }
+        Ok((before, after))
+    }
+}
 async fn roll_up(
     turn: &Turn,
     cfg: &Config,
-    history: &[Value],
+    consumer: &Consumer<'_>,
     spans: &mut Vec<Span>,
     bands: &Value,
     progress: &mut Progress<'_>,
@@ -676,15 +784,7 @@ async fn roll_up(
     let mut segment = 0;
     loop {
         turn.check()?;
-        let entries:Vec<_>=spans.iter().map(|s|json!({
-            "level":s.node.as_ref().map_or(0,|n|n.level),"summary":s.node.is_some(),"verbatim":s.node.is_none(),
-            "covered":s.node.as_ref().is_some_and(|n|n.covered),"attempted":s.attempted,
-            "oldest":s.start,"newest":s.end-1,"tokens":s.node.as_ref().map_or(0,|n|n.cost)
-        })).collect();
-        let candidate = plan(
-            "plan.l2",
-            &json!({"entries":entries,"threshold":bands["threshold"]}),
-        )?;
+        let candidate = rollup_candidate(spans, bands)?;
         let Some(start) = candidate["group"]["start"].as_u64().map(|n| n as usize) else {
             break;
         };
@@ -699,12 +799,18 @@ async fn roll_up(
             check_nodes(&*db(&turn.core)?, turn, &deps)?;
             segment += 1;
             progress.stage("level2", segment, None);
-            let parent = summaries::l2(turn, cfg, &children).await?;
-            publish(turn, cfg, &history[lo..hi], parent, &deps).await
+            let parent =
+                summaries::l2(turn, cfg, &children, Some((consumer, spans, start..end))).await?;
+            if parent.generation["accepted"] == false {
+                return Ok(None);
+            }
+            publish(turn, cfg, &consumer.rows[lo..hi], parent, &deps)
+                .await
+                .map(Some)
         }
         .await;
         match result {
-            Ok(node) if bands["level2"][hi - 1] == true => {
+            Ok(Some(node)) if bands["level2"][hi - 1] == true => {
                 spans.splice(
                     start..end,
                     [Span {
@@ -892,7 +998,15 @@ async fn project_inner(
         .filter(|(index, s)| s.node.is_none() && tree["segments"][*index]["summary"] == true)
         .count();
     let mut segment = 0;
-    for (index, span) in table.iter_mut().enumerate() {
+    let consumer = Consumer {
+        rows: &rows,
+        bands: &bands,
+        system,
+        defs,
+        finish: &finish,
+    };
+    for index in 0..table.len() {
+        let span = &table[index];
         if span.node.is_some() || tree["segments"][index]["summary"] != true {
             continue;
         }
@@ -901,7 +1015,14 @@ async fn project_inner(
         progress.stage("level1", segment, Some(total));
         let batch = &rows[span.start..span.end];
         let result = async {
-            let (node, deps) = summaries::l1(turn, cfg, batch, &available).await?;
+            let (node, deps) = summaries::l1(
+                turn,
+                cfg,
+                batch,
+                &available,
+                Some((&consumer, &table, index..index + 1)),
+            )
+            .await?;
             if node.generation["accepted"] != true {
                 return Ok(None);
             }
@@ -911,7 +1032,7 @@ async fn project_inner(
         match result {
             Ok(Some(node)) => {
                 available.push(node.clone());
-                span.node = Some(node);
+                table[index].node = Some(node);
             }
             Ok(None) => {}
             Err(err) => eprintln!(
@@ -922,7 +1043,7 @@ async fn project_inner(
             ),
         }
     }
-    roll_up(turn, cfg, &rows, &mut table, &bands, &mut progress).await?;
+    roll_up(turn, cfg, &consumer, &mut table, &bands, &mut progress).await?;
     turn.check()?;
     let mut output = finish(render(turn, cfg, &rows, &table, &bands)?);
     output.wait = baseline.wait;
@@ -1084,6 +1205,237 @@ mod tests {
                 .to_string()
                 .contains("P-54321")
         );
+    }
+
+    #[tokio::test]
+    async fn recall_only_current_accepted_response_changes_source() {
+        use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let sid = tracked_group(core);
+        let mut old = work_turn(core, &sid, "A");
+        old.lease["mode"] = json!("owner");
+        let (node, token) = {
+            let c = db(core).unwrap();
+            c.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES ('proof',100,?,'user','protected',1)",[&sid]).unwrap();
+            let rows = model::history(&old, &c).unwrap();
+            let node = recall::tests::seed_node(&c, &sid, "A", 1, &rows);
+            (
+                node,
+                recall::handle(&c, &sid, "A", node, &rows).unwrap().unwrap(),
+            )
+        };
+        let still_active = || {
+            db(core)
+                .unwrap()
+                .query_row(
+                    "SELECT active FROM context_sources WHERE source_ref=?",
+                    [&token],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap()
+        };
+        let view = Projection {
+            retention: Some(digest(&json!([]))),
+            ..Default::default()
+        };
+        let ok = || {
+            Ok(model::Output {
+                reason: "end_turn".into(),
+                reply: Reply {
+                    text: "ok".into(),
+                    ..Default::default()
+                },
+                calls: vec![],
+            })
+        };
+        recall::activate(&old, &[node]).unwrap();
+        assert!(model::confirm_response(&old, &view, 0, Err(failed("HTTP 0"))).is_err());
+        assert!(still_active());
+        assert!(
+            model::confirm_response(
+                &old,
+                &view,
+                0,
+                Ok(model::Output {
+                    reason: "end_turn".into(),
+                    reply: Reply::default(),
+                    calls: vec![]
+                })
+            )
+            .is_err()
+        );
+        assert!(still_active());
+        old.finish();
+        let next = work_turn(core, &sid, "A");
+        assert!(!old.cancelled());
+        assert!(model::confirm_response(&old, &view, 0, ok()).is_err());
+        assert!(still_active());
+        next.state
+            .active
+            .lock()
+            .unwrap()
+            .get("A")
+            .unwrap()
+            .send(true)
+            .unwrap();
+        assert!(model::confirm_response(&next, &view, 0, ok()).is_err());
+        assert!(still_active());
+        next.finish();
+        let final_turn = work_turn(core, &sid, "A");
+        model::confirm_response(&final_turn, &view, 0, ok()).unwrap();
+        assert!(!still_active());
+    }
+
+    #[tokio::test]
+    async fn recall_large_windows_keep_original_across_strict_boundaries() {
+        use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+        let f = SingleDisplay::new().await;
+        let core = &f.turn.core;
+        let sid = tracked_group(core);
+        let mut turn = work_turn(core, &sid, "A");
+        turn.lease["visibilitySeq"] = json!(1000);
+        let mut cfg = Config::load(core, &sid, Some("A")).unwrap();
+        cfg.names.push("read_context_source".into());
+        let (mut rows, node_id) = {
+            let c = db(core).unwrap();
+            c.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES('bound',100,?,'user','PIN-WINDOW',1)",[&sid]).unwrap();
+            let rows = model::history(&turn, &c).unwrap();
+            let last = rows.last().unwrap().clone();
+            let id = recall::tests::seed_node(&c, &sid, "A", 1, std::slice::from_ref(&last));
+            (vec![last], id)
+        };
+        let mut p = json!({"sessionId":sid,"memberId":"A","messageId":"bound","expectedVersion":0,"retained":true});
+        p["contentVersion"] =
+            recall::rpc(core, "context.retention.get", &p, None).unwrap()["contentVersion"].clone();
+        recall::rpc(core, "context.retention.set", &p, None).unwrap();
+        for window in [500_000, 1_000_000] {
+            cfg.window = window;
+            let t = window / 4;
+            rows.truncate(1);
+            rows.push(json!({"role":"user","seq":101,"content":"x".repeat(((t-4)*4) as usize)}));
+            assert_eq!(raw_cost(&rows[1]), t);
+            for crossed in [false, true] {
+                if crossed {
+                    rows.push(json!({"role":"user","seq":102,"content":"new turn"}))
+                }
+                let history:Vec<_>=rows.iter().map(|row|json!({"seq":row["seq"],"raw":raw_cost(row),"tools":false,"role":"user"})).collect();
+                let bands =
+                    plan("plan.bands", &json!({"window":window,"history":history})).unwrap();
+                let mut spans = vec![Span {
+                    start: 0,
+                    end: 1,
+                    attempted: false,
+                    node: Some(Node {
+                        id: node_id,
+                        lo: 100,
+                        hi: 100,
+                        cost: 8,
+                        level: 1,
+                        covered: false,
+                        generation: Value::Null,
+                        identity: Value::Null,
+                        structured: true,
+                        text: "L1-0".into(),
+                    }),
+                }];
+                spans.push(Span {
+                    start: 1,
+                    end: rows.len(),
+                    node: None,
+                    attempted: false,
+                });
+                let view = render(&turn, &cfg, &rows, &spans, &bands).unwrap();
+                let out = json!(view.messages).to_string();
+                assert_eq!(out.matches("PIN-WINDOW").count(), 1);
+                assert_eq!(out.contains("L1-0"), crossed);
+                assert_eq!(out.contains("sourceRef="), crossed);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn recall_large_windows_distinct_l1_and_protected_tool_round() {
+        use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+        for window in [500_000i64, 1_000_000] {
+            let f = SingleDisplay::new().await;
+            let core = &f.turn.core;
+            let sid = tracked_group(core);
+            let mut turn = work_turn(core, &sid, "A");
+            turn.lease["visibilitySeq"] = json!(1000);
+            let mut cfg = Config::load(core, &sid, Some("A")).unwrap();
+            cfg.window = window;
+            cfg.names.push("read_context_source".into());
+            let t = window / 4;
+            let cost = t / 25;
+            let mut rows = Vec::new();
+            let mut spans = Vec::new();
+            for i in 0..26 {
+                let seq = i + 100;
+                let id = format!("{sid}-{seq}");
+                let (row, node_id) = {
+                    let c = db(core).unwrap();
+                    c.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES(?1,?2,?3,'user',?4,1)",params![id,seq,sid,if i==0{"PIN-ONE"}else{"other"}]).unwrap();
+                    let row = model::history(&turn, &c).unwrap().pop().unwrap();
+                    let node_id =
+                        recall::tests::seed_node(&c, &sid, "A", 1, std::slice::from_ref(&row));
+                    (row, node_id)
+                };
+                if i == 0 {
+                    let mut p = json!({"sessionId":sid,"memberId":"A","messageId":id,"retained":true,"expectedVersion":0});
+                    p["contentVersion"] = recall::rpc(core, "context.retention.get", &p, None)
+                        .unwrap()["contentVersion"]
+                        .clone();
+                    recall::rpc(core, "context.retention.set", &p, None).unwrap();
+                }
+                let text = format!("L1-{i:02} {}", "x".repeat((cost * 4 - 6) as usize));
+                assert_eq!(tokens(&text), cost);
+                spans.push(Span {
+                    start: rows.len(),
+                    end: rows.len() + 1,
+                    attempted: false,
+                    node: Some(Node {
+                        id: node_id,
+                        level: 1,
+                        lo: seq,
+                        hi: seq,
+                        cost,
+                        text,
+                        covered: false,
+                        structured: true,
+                        identity: Value::Null,
+                        generation: Value::Null,
+                    }),
+                });
+                rows.push(row);
+                if i < 24 {
+                    continue;
+                }
+                let mut request = rows.clone();
+                request.push(json!({"seq":150,"role":"user","content":"y".repeat((t*4) as usize)}));
+                request.push(json!({"seq":151,"role":"assistant","content":"","toolCalls":[{"name":"read_file","id":"protected","input":{},"status":"done","result":"TOOL-END"}]}));
+                let history:Vec<_>=request.iter().map(|v|json!({"seq":v["seq"],"raw":raw_cost(v),"tools":v["toolCalls"].is_array(),"role":v["role"]})).collect();
+                let bands =
+                    plan("plan.bands", &json!({"window":window,"history":history})).unwrap();
+                let mut table = spans.clone();
+                table.push(Span {
+                    start: rows.len(),
+                    end: request.len(),
+                    node: None,
+                    attempted: false,
+                });
+                let before = render(&turn, &cfg, &request, &table, &bands).unwrap();
+                let out = json!(before.messages).to_string();
+                assert_eq!(out.matches("sourceRef=").count(), rows.len());
+                assert_eq!(out.matches("PIN-ONE").count(), 1);
+                assert_eq!(out.matches("TOOL-END").count(), 1);
+                assert_eq!(out.matches("protected").count(), 2);
+                assert_eq!(
+                    rollup_candidate(&table, &bands).unwrap()["group"].is_object(),
+                    i == 25
+                );
+            }
+        }
     }
 
     #[test]

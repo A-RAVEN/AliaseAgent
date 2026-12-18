@@ -341,3 +341,26 @@ $off | ConvertTo-Json -Compress | & $cli --profile dev call context.retention.se
 ```
 
 选择 `executionTargets` 里的 `localAntigravity`，以其 `provider` 和 `recommendedTools` 调用 `template.save`，模型可留空。按上文 `session.create` 选择隔离工作区，再用 `agent.send` 试发一条消息并核对终态。若仅有已登记的 `antigravity`，使用其名称及有效的模型 ID。发送会消耗 CLI 账号额度。
+
+## 本机 Codex 账号及建群结果
+
+在仓库根目录使用本机管理 CLI。以下命令适用于已在默认数据目录启动、监听 49175 的开发版。变更过配置路径时，额外传入该实例的 `--config` 路径。
+
+~~~powershell
+& .\scripts\aliasagent.cmd --profile dev --port 49175 call codex.auth.status --empty
+~~~
+
+用以下命令打开本机「设置 → Provider 配置」并核对账号区。需要一个已就绪的桌面窗口。返回 `matched: true` 只代表页面已显示，登录结果以 `codex.auth.status` 为准。
+
+~~~powershell
+'{"target":"codexAccount"}' | & .\scripts\aliasagent.cmd --profile dev --port 49175 call workspace.show
+'{"target":"codexAccount"}' | & .\scripts\aliasagent.cmd --profile dev --port 49175 call workspace.inspect
+~~~
+
+`signedIn` 表示可复用现有登录。关掉开发版或结束验收时保留登录和原数据根。
+
+`signedOut` 表示本环境尚未登录。`expired` 表示授权已过期。`codex.auth.start` 会打开系统浏览器，仅在有人值守、用户主动要求登录、确认在场并明确同意本次操作后调用。无人值守时保留现状，记录受阻项。已打开的本机 Provider 配置页会重新查询状态。只用返回的 `operationId` 调用 `codex.auth.status` 核对本次结果，或交给 `codex.auth.cancel` 取消。取消未确认时使用无参状态查询核对现有登录。无参 `codex.auth.logout` 影响当前根全部成员。不要传入令牌或记录浏览器地址。配对端无账号管理权限。
+
+建群前确认 `core.ping` 同时提供 `atomicGroupCreate` 和 `groupCreateStatus`。若响应丢失，连接到原数据根，用完整原参数调用 `group.create.status`。返回 `group` 时使用该群。返回 `found:false` 后才可主动重试原请求，保留原 `clientRequestId`。不同请求不要复用标识。
+
+`workspace.show` 的 `target=groupCreate` 可省略焦点。用相同目标调用 `workspace.inspect` 检查 `matched`、`advancedOpen` 和 `focused`。要定位某条摘要原文，先用 `context.retention.list` 取该成员当前的来源，再把 `target=group`、群 `id`、`memberId` 和 `sourceRef` 一起交给 `workspace.show`。返回 requested 仅表示导航请求已发出。

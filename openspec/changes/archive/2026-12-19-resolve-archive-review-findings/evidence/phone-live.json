@@ -1,0 +1,1938 @@
+{
+  "root": "%TEMP%/aliasagent-calibration/aliasagent-test-usage",
+  "group": {
+    "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+    "title": "手机端续签核对。请简短确认收到，无需操作文件。",
+    "ownerMemberId": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+    "commonNotes": "移动端重连核对",
+    "members": [
+      {
+        "name": "复审原文核查",
+        "id": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+        "removedAt": null
+      },
+      {
+        "name": "collaboration",
+        "id": "4070f021-56d7-4947-a146-b5b83e3aaa33",
+        "removedAt": null
+      }
+    ]
+  },
+  "messages": [
+    {
+      "id": "4dfec4c4-8026-4612-9050-427f239cdeff",
+      "seq": 174,
+      "role": "user",
+      "author": null,
+      "content": "手机端续签核对。请简短确认收到，无需操作文件。"
+    },
+    {
+      "id": "c7e84116-828f-4a25-bcdb-cd852a416d76",
+      "seq": 175,
+      "role": "user",
+      "author": null,
+      "content": "手机端续签核对。请简短确认收到，无需操作文件。"
+    },
+    {
+      "id": "42ecc47b-ffc2-4568-81f5-563b0f816d30",
+      "seq": 176,
+      "role": "user",
+      "author": null,
+      "content": "手机端续签核对。请简短确认收到，无需操作文件。"
+    },
+    {
+      "id": "439c1eee-f89b-493b-968e-206beec5b592",
+      "seq": 177,
+      "role": "assistant",
+      "author": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+      "content": "收到，手机端续签核对。不操作文件。"
+    }
+  ],
+  "reopened": [
+    {
+      "id": "4dfec4c4-8026-4612-9050-427f239cdeff",
+      "seq": 174,
+      "role": "user",
+      "author": null
+    },
+    {
+      "id": "c7e84116-828f-4a25-bcdb-cd852a416d76",
+      "seq": 175,
+      "role": "user",
+      "author": null
+    },
+    {
+      "id": "42ecc47b-ffc2-4568-81f5-563b0f816d30",
+      "seq": 176,
+      "role": "user",
+      "author": null
+    },
+    {
+      "id": "439c1eee-f89b-493b-968e-206beec5b592",
+      "seq": 177,
+      "role": "assistant",
+      "author": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf"
+    }
+  ],
+  "desktopMessages": [
+    {
+      "id": "4dfec4c4-8026-4612-9050-427f239cdeff",
+      "seq": 174,
+      "role": "user",
+      "author": null
+    },
+    {
+      "id": "c7e84116-828f-4a25-bcdb-cd852a416d76",
+      "seq": 175,
+      "role": "user",
+      "author": null
+    },
+    {
+      "id": "42ecc47b-ffc2-4568-81f5-563b0f816d30",
+      "seq": 176,
+      "role": "user",
+      "author": null
+    },
+    {
+      "id": "439c1eee-f89b-493b-968e-206beec5b592",
+      "seq": 177,
+      "role": "assistant",
+      "author": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf"
+    }
+  ],
+  "gwCleanup": {
+    "pid": 49612,
+    "exited": true,
+    "listeners": 0
+  },
+  "usage": [
+    {
+      "memberId": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+      "sessionId": "445121d1-0c8a-449d-8308-476e3d85dd41",
+      "clientSendId": "e8da22a0-58cc-4d31-b99e-ed584f5e9cd8",
+      "attemptId": "ff63230b-3bc3-4e6d-9960-32d87b331256",
+      "runId": "8f134194-bf7c-46ac-82e0-b4a756abdd69",
+      "bodySha256": null,
+      "model": "deepseek/deepseek-flash",
+      "status": "failed",
+      "actualInputTokens": null,
+      "startedAt": 1797597646000,
+      "finishedAt": 1797597646007,
+      "gatewayCode": null,
+      "uploaded": false
+    },
+    {
+      "memberId": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+      "sessionId": "445121d1-0c8a-449d-8308-476e3d85dd41",
+      "clientSendId": "ca5d1e2f-6f2b-4e2d-ad70-eb84a20816a3",
+      "attemptId": "f129b4c9-2c93-48c9-8e81-a11753dfa128",
+      "runId": "d397712b-10a2-446f-b885-ab0c51bd821b",
+      "bodySha256": null,
+      "model": "deepseek/deepseek-flash",
+      "status": "failed",
+      "actualInputTokens": null,
+      "startedAt": 1797597781966,
+      "finishedAt": 1797597784026,
+      "gatewayCode": -1,
+      "uploaded": false
+    },
+    {
+      "memberId": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+      "sessionId": "445121d1-0c8a-449d-8308-476e3d85dd41",
+      "clientSendId": "4b792807-a62d-48fb-9f2e-c0b36a413b26",
+      "attemptId": "685daef4-ce6a-4635-a1b1-3f878fbdf140",
+      "runId": "522a4dd8-9962-4473-834e-14fd7ea06d2e",
+      "bodySha256": "68be083d863353872c1481f809a60ad23445aa13bb358671bd99ddbf5ff93a74",
+      "model": "deepseek/deepseek-flash",
+      "status": "completed",
+      "actualInputTokens": 3027,
+      "startedAt": 1797598052743,
+      "finishedAt": 1797598054189,
+      "gatewayCode": 0,
+      "uploaded": true
+    }
+  ],
+  "desktop": {
+    "cleanup": {
+      "pid": 48496,
+      "remaining": 0,
+      "alert": null,
+      "exit": 0,
+      "time": "2026-12-18T20:56:55.1999023+08:00",
+      "listeners": 0
+    },
+    "trace": [
+      {
+        "reply": {
+          "requested": true
+        },
+        "at": "2026-12-18T20:56:23.6026752+08:00",
+        "method": "workspace.show",
+        "params": {
+          "target": "group",
+          "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+        }
+      },
+      {
+        "reply": {
+          "requested": true
+        },
+        "at": "2026-12-18T20:56:27.3034646+08:00",
+        "method": "workspace.show",
+        "params": {
+          "target": "group",
+          "sourceRef": "78a4290b-d397-4b7e-8466-6d47b9d6624a",
+          "id": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+          "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55"
+        }
+      },
+      {
+        "reply": {
+          "retained": false,
+          "version": 6,
+          "seq": 146,
+          "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+        },
+        "at": "2026-12-18T20:56:29.3607431+08:00",
+        "method": "context.retention.get",
+        "params": {
+          "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+          "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+          "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f"
+        }
+      },
+      {
+        "reply": {
+          "retained": true,
+          "version": 7,
+          "seq": 146
+        },
+        "at": "2026-12-18T20:56:29.4217427+08:00",
+        "method": "context.retention.set",
+        "params": {
+          "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+          "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+          "expectedVersion": 6,
+          "retained": true,
+          "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+          "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+        }
+      },
+      {
+        "reply": {
+          "retained": true,
+          "version": 7,
+          "seq": 146,
+          "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+        },
+        "at": "2026-12-18T20:56:29.4616963+08:00",
+        "method": "context.retention.get",
+        "params": {
+          "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+          "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+          "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f"
+        }
+      },
+      {
+        "params": {
+          "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+          "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+          "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55"
+        },
+        "at": "2026-12-18T20:56:40.7384268+08:00",
+        "method": "context.retention.get",
+        "reply": {
+          "retained": true,
+          "version": 7,
+          "seq": 146,
+          "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+        }
+      },
+      {
+        "params": {
+          "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+          "expectedVersion": 7,
+          "retained": false,
+          "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+          "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479"
+        },
+        "at": "2026-12-18T20:56:40.7867131+08:00",
+        "method": "context.retention.set",
+        "reply": {
+          "retained": false,
+          "version": 8,
+          "seq": 146
+        }
+      },
+      {
+        "params": {
+          "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+          "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+          "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55"
+        },
+        "at": "2026-12-18T20:56:40.8227397+08:00",
+        "method": "context.retention.get",
+        "reply": {
+          "retained": false,
+          "version": 8,
+          "seq": 146,
+          "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+        }
+      }
+    ],
+    "builds": [
+      {
+        "sha256": "E4E617F643BB217A0BA58E88DD4535D75B00B62213FA7E50156A41A01B4A2371",
+        "file": "AliasAgent.Desktop.exe"
+      },
+      {
+        "sha256": "B49ED7BC4E9DD39274BA9FEFE894EE9733975AE77702B0D877CEEE273580E835",
+        "file": "aliasagent.exe"
+      },
+      {
+        "sha256": "D5C89EA832C7B62CDD475D02E885C83671223FFF713DE7CC51655F28E3F881F7",
+        "file": "AliasAgent.Desktop.dll"
+      },
+      {
+        "sha256": "DC9AEC40314E1D814BF0A674326E4E41DDA850D57ABFFE354722AD3816723D42",
+        "file": "aliasagent-core.exe"
+      },
+      {
+        "sha256": "79E74A2F618DD6A4ECEF1C0B795E6F43134640E31FBF452E574B402E3EDB1F9C",
+        "file": "index.html"
+      }
+    ],
+    "worker": 8764,
+    "shell": 48496
+  },
+  "runs": [
+    {
+      "tag": "live",
+      "processes": {
+        "host": 14096,
+        "worker": 43284,
+        "emulator": 53416,
+        "apk": 1858,
+        "indexSha256": "3ffdb5aa9651c51299a1e810b951a7e6fdb7a537f41b93ee83b56cb5121a4d40",
+        "cliSha256": "5451ec78f961b604f696a42c52a349236efd800418c1ac7dea83baa285eebb43",
+        "port": 55224
+      },
+      "transport": {
+        "hostSha256": "1a016582778ebbfeff91c391d4833864aa086360a150b09309408a43f634ecf4",
+        "fixtureWorkerSha256": "bfb7cc654099a32bb3239154c6a5589926944d60ca0b3c0af5c9acfcd22d42a2",
+        "existingAuthorizationUpgraded": true,
+        "releaseVersion": "1.7.1-review.1"
+      },
+      "apk": {
+        "version": "1.7.0",
+        "sha256": "fed2d90bcf48d5449e98bdd8a8019a96ce69befa08203a54f31b918596e81ec3",
+        "readOnly": true
+      },
+      "cleanup": true,
+      "events": [
+        {
+          "at": "2026-12-18T20:39:38.706528+08:00",
+          "params": {},
+          "reply": {
+            "profile": "test",
+            "rootMatches": true,
+            "pid": 43284
+          },
+          "method": "core.ping"
+        },
+        {
+          "at": "2026-12-18T20:39:38.750879+08:00",
+          "params": {},
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597556200,
+            "attempt": 1797597556591,
+            "epoch": 1,
+            "ping": 2
+          },
+          "method": "mobile.status"
+        },
+        {
+          "at": "2026-12-18T20:39:38.7872347+08:00",
+          "params": {
+            "action": "counts"
+          },
+          "reply": {
+            "add": 0,
+            "create": 0,
+            "send": 0
+          },
+          "method": "workspace.paired"
+        },
+        {
+          "at": "2026-12-18T20:39:38.825956+08:00",
+          "params": {
+            "target": "groupCreate"
+          },
+          "reply": {
+            "requested": true
+          },
+          "method": "workspace.show"
+        },
+        {
+          "at": "2026-12-18T20:39:39.7807349+08:00",
+          "params": {
+            "target": "groupCreate"
+          },
+          "reply": {
+            "advancedOpen": false,
+            "cancelHeight": 44,
+            "cancelVisible": true,
+            "dirty": false,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "members": 1,
+            "pending": false,
+            "saveHeight": 44,
+            "saveVisible": true,
+            "viewportHeight": 772
+          },
+          "method": "workspace.inspect"
+        },
+        {
+          "reply": {
+            "requested": true
+          },
+          "method": "workspace.paired",
+          "at": "2026-12-18T20:39:47.6419549+08:00",
+          "params": {
+            "action": "prepareGroup"
+          }
+        },
+        {
+          "reply": {
+            "advancedOpen": false,
+            "cancelHeight": 44,
+            "cancelVisible": true,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "members": 1,
+            "pending": false,
+            "saveHeight": 44,
+            "saveVisible": true,
+            "viewportHeight": 772
+          },
+          "method": "workspace.inspect",
+          "at": "2026-12-18T20:39:48.2047933+08:00",
+          "params": {
+            "target": "groupCreate"
+          }
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597556200,
+            "attempt": 1797597556591,
+            "epoch": 1,
+            "ping": 3
+          },
+          "method": "mobile.status",
+          "params": {},
+          "at": "2026-12-18T20:40:01.520048+08:00"
+        },
+        {
+          "reply": {
+            "add": 0,
+            "create": 0,
+            "send": 0
+          },
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:40:01.5615464+08:00"
+        },
+        {
+          "reply": {
+            "requested": true
+          },
+          "method": "workspace.paired",
+          "params": {
+            "action": "expire"
+          },
+          "at": "2026-12-18T20:40:01.593213+08:00"
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597602628,
+            "attempt": 1797597602625,
+            "epoch": 1,
+            "ping": 4
+          },
+          "method": "mobile.status",
+          "params": {},
+          "at": "2026-12-18T20:40:02.7493929+08:00"
+        },
+        {
+          "reply": {
+            "advancedOpen": false,
+            "cancelHeight": 44,
+            "cancelVisible": true,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "members": 1,
+            "pending": false,
+            "saveHeight": 44,
+            "saveVisible": true,
+            "viewportHeight": 772
+          },
+          "method": "workspace.inspect",
+          "params": {
+            "target": "groupCreate"
+          },
+          "at": "2026-12-18T20:40:04.8202477+08:00"
+        },
+        {
+          "reply": {
+            "add": 0,
+            "create": 0,
+            "send": 0
+          },
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:40:04.8493963+08:00"
+        },
+        {
+          "reply": {
+            "requested": true
+          },
+          "method": "workspace.paired",
+          "params": {
+            "action": "submitGroup"
+          },
+          "at": "2026-12-18T20:40:17.5620172+08:00"
+        },
+        {
+          "reply": {
+            "add": 0,
+            "create": 1,
+            "send": 0
+          },
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:40:19.6088334+08:00"
+        },
+        {
+          "at": "2026-12-18T20:40:31.2257153+08:00",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "method": "workspace.inspect",
+          "reply": {
+            "attachments": 0,
+            "dirty": false,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:31.2676587+08:00",
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "action": "prepareMessage"
+          },
+          "method": "workspace.paired",
+          "reply": {
+            "requested": true
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:31.8193449+08:00",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "method": "workspace.inspect",
+          "reply": {
+            "attachments": 0,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:31.8645868+08:00",
+          "params": {},
+          "method": "mobile.status",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597602628,
+            "attempt": 1797597602625,
+            "epoch": 1,
+            "ping": 5
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:31.8940689+08:00",
+          "params": {
+            "action": "counts"
+          },
+          "method": "workspace.paired",
+          "reply": {
+            "add": 0,
+            "create": 1,
+            "send": 0
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:31.9233857+08:00",
+          "params": {
+            "action": "expire"
+          },
+          "method": "workspace.paired",
+          "reply": {
+            "requested": true
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:33.0714682+08:00",
+          "params": {},
+          "method": "mobile.status",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597602628,
+            "attempt": 1797597602625,
+            "epoch": 1,
+            "ping": 5
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:34.2248827+08:00",
+          "params": {},
+          "method": "mobile.status",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597633656,
+            "attempt": 1797597633653,
+            "epoch": 1,
+            "ping": 6
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:36.2884852+08:00",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "method": "workspace.inspect",
+          "reply": {
+            "attachments": 0,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          }
+        },
+        {
+          "at": "2026-12-18T20:40:36.330937+08:00",
+          "params": {
+            "action": "counts"
+          },
+          "method": "workspace.paired",
+          "reply": {
+            "add": 0,
+            "create": 1,
+            "send": 0
+          }
+        },
+        {
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "action": "sendMessage"
+          },
+          "at": "2026-12-18T20:40:45.9487853+08:00",
+          "method": "workspace.paired",
+          "reply": {
+            "requested": true
+          }
+        },
+        {
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:40:48.0025745+08:00",
+          "method": "workspace.paired",
+          "reply": {
+            "add": 0,
+            "create": 1,
+            "send": 1
+          }
+        },
+        {
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "target": "groupInvite"
+          },
+          "reply": {
+            "requested": true
+          },
+          "method": "workspace.show",
+          "at": "2026-12-18T20:41:00.7108695+08:00"
+        },
+        {
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "target": "groupInvite"
+          },
+          "reply": {
+            "cancelHeight": 44,
+            "cancelVisible": true,
+            "dirty": false,
+            "fieldVisible": true,
+            "focused": "template",
+            "matched": true,
+            "pending": false,
+            "saveHeight": 44,
+            "saveVisible": true,
+            "viewportHeight": 772
+          },
+          "method": "workspace.inspect",
+          "at": "2026-12-18T20:41:01.7757222+08:00"
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597633656,
+            "attempt": 1797597633653,
+            "epoch": 1,
+            "ping": 8
+          },
+          "params": {},
+          "method": "mobile.status",
+          "at": "2026-12-18T20:41:13.3094706+08:00"
+        },
+        {
+          "reply": {
+            "add": 0,
+            "create": 1,
+            "send": 1
+          },
+          "params": {
+            "action": "counts"
+          },
+          "method": "workspace.paired",
+          "at": "2026-12-18T20:41:13.3496828+08:00"
+        },
+        {
+          "reply": {
+            "requested": true
+          },
+          "params": {
+            "action": "expire"
+          },
+          "method": "workspace.paired",
+          "at": "2026-12-18T20:41:13.3789986+08:00"
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597633656,
+            "attempt": 1797597633653,
+            "epoch": 1,
+            "ping": 8
+          },
+          "params": {},
+          "method": "mobile.status",
+          "at": "2026-12-18T20:41:14.5235736+08:00"
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597633656,
+            "attempt": 1797597633653,
+            "epoch": 1,
+            "ping": 8
+          },
+          "params": {},
+          "method": "mobile.status",
+          "at": "2026-12-18T20:41:15.6607655+08:00"
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597676007,
+            "attempt": 1797597676004,
+            "epoch": 1,
+            "ping": 9
+          },
+          "params": {},
+          "method": "mobile.status",
+          "at": "2026-12-18T20:41:16.7977119+08:00"
+        },
+        {
+          "reply": {
+            "cancelHeight": 44,
+            "cancelVisible": true,
+            "dirty": false,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "saveHeight": 44,
+            "saveVisible": true,
+            "viewportHeight": 772
+          },
+          "params": {
+            "target": "groupInvite",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "method": "workspace.inspect",
+          "at": "2026-12-18T20:41:18.85434+08:00"
+        },
+        {
+          "reply": {
+            "add": 0,
+            "create": 1,
+            "send": 1
+          },
+          "params": {
+            "action": "counts"
+          },
+          "method": "workspace.paired",
+          "at": "2026-12-18T20:41:18.8823908+08:00"
+        },
+        {
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          },
+          "reply": {
+            "add": 0,
+            "create": 1,
+            "send": 1
+          },
+          "at": "2026-12-18T20:42:09.1077864+08:00"
+        },
+        {
+          "method": "workspace.paired",
+          "reply": {
+            "requested": true
+          },
+          "params": {
+            "action": "joinMember",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "at": "2026-12-18T20:42:36.5403342+08:00"
+        },
+        {
+          "method": "workspace.paired",
+          "reply": {
+            "add": 1,
+            "create": 1,
+            "send": 1
+          },
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:42:38.5833559+08:00"
+        },
+        {
+          "method": "workspace.inspect",
+          "reply": {
+            "matched": false
+          },
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "target": "groupInvite"
+          },
+          "at": "2026-12-18T20:42:38.6807646+08:00"
+        },
+        {
+          "method": "workspace.paired",
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "action": "prepareMessage"
+          },
+          "at": "2026-12-18T20:42:51.1755712+08:00",
+          "reply": {
+            "requested": true
+          }
+        },
+        {
+          "method": "workspace.inspect",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "at": "2026-12-18T20:42:51.7367632+08:00",
+          "reply": {
+            "attachments": 0,
+            "dirty": true,
+            "fieldVisible": true,
+            "focused": "message",
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          }
+        },
+        {
+          "method": "mobile.status",
+          "params": {},
+          "at": "2026-12-18T20:42:51.7830027+08:00",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597676007,
+            "attempt": 1797597676004,
+            "epoch": 1,
+            "ping": 15
+          }
+        },
+        {
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:42:51.8120209+08:00",
+          "reply": {
+            "add": 1,
+            "create": 1,
+            "send": 1
+          }
+        },
+        {
+          "method": "workspace.paired",
+          "params": {
+            "action": "expire"
+          },
+          "at": "2026-12-18T20:42:51.8403575+08:00",
+          "reply": {
+            "requested": true
+          }
+        },
+        {
+          "method": "mobile.status",
+          "params": {},
+          "at": "2026-12-18T20:42:52.9883832+08:00",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597676007,
+            "attempt": 1797597676004,
+            "epoch": 1,
+            "ping": 15
+          }
+        },
+        {
+          "method": "mobile.status",
+          "params": {},
+          "at": "2026-12-18T20:42:54.1343742+08:00",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597676007,
+            "attempt": 1797597676004,
+            "epoch": 1,
+            "ping": 15
+          }
+        },
+        {
+          "method": "mobile.status",
+          "params": {},
+          "at": "2026-12-18T20:42:55.2771215+08:00",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597676007,
+            "attempt": 1797597676004,
+            "epoch": 1,
+            "ping": 15
+          }
+        },
+        {
+          "method": "mobile.status",
+          "params": {},
+          "at": "2026-12-18T20:42:56.4293553+08:00",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597776216,
+            "attempt": 1797597776214,
+            "epoch": 1,
+            "ping": 16
+          }
+        },
+        {
+          "method": "workspace.inspect",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "at": "2026-12-18T20:42:58.4989716+08:00",
+          "reply": {
+            "attachments": 0,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          }
+        },
+        {
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:42:58.5271532+08:00",
+          "reply": {
+            "add": 1,
+            "create": 1,
+            "send": 1
+          }
+        },
+        {
+          "method": "workspace.inspect",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "at": "2026-12-18T20:43:01.8879583+08:00",
+          "reply": {
+            "attachments": 0,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          }
+        },
+        {
+          "method": "workspace.paired",
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "action": "sendMessage"
+          },
+          "at": "2026-12-18T20:43:01.9164438+08:00",
+          "reply": {
+            "requested": true
+          }
+        },
+        {
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:43:03.9556408+08:00",
+          "reply": {
+            "add": 1,
+            "create": 1,
+            "send": 2
+          }
+        },
+        {
+          "at": "2026-12-18T20:43:10.7253346+08:00",
+          "params": {
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479"
+          },
+          "reply": {
+            "retained": false,
+            "version": 2,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          },
+          "method": "context.retention.get"
+        },
+        {
+          "method": "context.retention.get",
+          "reply": {
+            "retained": false,
+            "version": 2,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          },
+          "at": "2026-12-18T20:44:46.8376415+08:00",
+          "params": {
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f"
+          }
+        },
+        {
+          "method": "context.retention.set",
+          "reply": {
+            "retained": null,
+            "version": null,
+            "seq": null
+          },
+          "at": "2026-12-18T20:44:47.0726966+08:00",
+          "params": {
+            "retained": true,
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "expectedVersion": 2,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b",
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55"
+          }
+        },
+        {
+          "method": "context.retention.get",
+          "reply": {
+            "retained": true,
+            "version": 3,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          },
+          "at": "2026-12-18T20:44:47.2300988+08:00",
+          "params": {
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f"
+          }
+        },
+        {
+          "method": "workspace.show",
+          "reply": {
+            "requested": true
+          },
+          "at": "2026-12-18T20:44:47.4322471+08:00",
+          "params": {
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "sourceRef": "78a4290b-d397-4b7e-8466-6d47b9d6624a",
+            "target": "group",
+            "id": "25024392-fa98-44d0-b02a-e9bf10bd2479"
+          }
+        },
+        {
+          "params": {
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f"
+          },
+          "method": "context.retention.get",
+          "reply": {
+            "retained": true,
+            "version": 3,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          },
+          "at": "2026-12-18T20:45:24.1970019+08:00"
+        },
+        {
+          "params": {
+            "retained": false,
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "expectedVersion": 3,
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55"
+          },
+          "method": "context.retention.set",
+          "reply": {
+            "retained": null,
+            "version": null,
+            "seq": null
+          },
+          "at": "2026-12-18T20:45:25.1937979+08:00"
+        },
+        {
+          "params": {
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f"
+          },
+          "method": "context.retention.get",
+          "reply": {
+            "retained": false,
+            "version": 4,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          },
+          "at": "2026-12-18T20:45:25.2415657+08:00"
+        },
+        {
+          "params": {
+            "target": "group",
+            "id": "25024392-fa98-44d0-b02a-e9bf10bd2479"
+          },
+          "method": "workspace.show",
+          "reply": {
+            "requested": true
+          },
+          "at": "2026-12-18T20:45:25.291314+08:00"
+        },
+        {
+          "params": {
+            "id": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "target": "group",
+            "sourceRef": "78a4290b-d397-4b7e-8466-6d47b9d6624a"
+          },
+          "method": "workspace.show",
+          "reply": {
+            "requested": true
+          },
+          "at": "2026-12-18T20:45:26.3528399+08:00"
+        },
+        {
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "target": "groupComposer"
+          },
+          "method": "workspace.show",
+          "reply": {
+            "requested": true
+          },
+          "at": "2026-12-18T20:47:12.9822778+08:00"
+        },
+        {
+          "params": {
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41",
+            "target": "groupComposer"
+          },
+          "method": "workspace.inspect",
+          "reply": {
+            "attachments": 0,
+            "dirty": false,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          },
+          "at": "2026-12-18T20:47:15.0451539+08:00"
+        },
+        {
+          "reply": {
+            "requested": true
+          },
+          "at": "2026-12-18T20:47:23.4456109+08:00",
+          "method": "workspace.paired",
+          "params": {
+            "action": "prepareMessage",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          }
+        },
+        {
+          "reply": {
+            "attachments": 0,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          },
+          "at": "2026-12-18T20:47:23.9171101+08:00",
+          "method": "workspace.inspect",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          }
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597776216,
+            "attempt": 1797597776214,
+            "epoch": 1,
+            "ping": 33
+          },
+          "at": "2026-12-18T20:47:23.9604274+08:00",
+          "method": "mobile.status",
+          "params": {}
+        },
+        {
+          "reply": {
+            "add": 1,
+            "create": 1,
+            "send": 2
+          },
+          "at": "2026-12-18T20:47:23.9894266+08:00",
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          }
+        },
+        {
+          "reply": {
+            "requested": true
+          },
+          "at": "2026-12-18T20:47:24.0162695+08:00",
+          "method": "workspace.paired",
+          "params": {
+            "action": "expire"
+          }
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597776216,
+            "attempt": 1797597776214,
+            "epoch": 1,
+            "ping": 33
+          },
+          "at": "2026-12-18T20:47:25.1611327+08:00",
+          "method": "mobile.status",
+          "params": {}
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797597776216,
+            "attempt": 1797597776214,
+            "epoch": 1,
+            "ping": 33
+          },
+          "at": "2026-12-18T20:47:26.3033287+08:00",
+          "method": "mobile.status",
+          "params": {}
+        },
+        {
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797598046690,
+            "attempt": 1797598046686,
+            "epoch": 1,
+            "ping": 34
+          },
+          "at": "2026-12-18T20:47:27.4372687+08:00",
+          "method": "mobile.status",
+          "params": {}
+        },
+        {
+          "reply": {
+            "attachments": 0,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          },
+          "at": "2026-12-18T20:47:29.4864295+08:00",
+          "method": "workspace.inspect",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          }
+        },
+        {
+          "reply": {
+            "add": 1,
+            "create": 1,
+            "send": 2
+          },
+          "at": "2026-12-18T20:47:29.5155667+08:00",
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          }
+        },
+        {
+          "reply": {
+            "attachments": 0,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "pending": false,
+            "viewportHeight": 772
+          },
+          "at": "2026-12-18T20:47:32.6674926+08:00",
+          "method": "workspace.inspect",
+          "params": {
+            "target": "groupComposer",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          }
+        },
+        {
+          "reply": {
+            "requested": true
+          },
+          "at": "2026-12-18T20:47:32.6965586+08:00",
+          "method": "workspace.paired",
+          "params": {
+            "action": "sendMessage",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          }
+        },
+        {
+          "reply": {
+            "add": 1,
+            "create": 1,
+            "send": 3
+          },
+          "at": "2026-12-18T20:47:35.7260486+08:00",
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          }
+        },
+        {
+          "method": "workspace.show",
+          "params": {
+            "target": "group",
+            "memberId": "4070f021-56d7-4947-a146-b5b83e3aaa33",
+            "id": "445121d1-0c8a-449d-8308-476e3d85dd41"
+          },
+          "reply": {
+            "requested": true
+          },
+          "at": "2026-12-18T20:47:50.1301412+08:00"
+        },
+        {
+          "params": {
+            "action": "counts"
+          },
+          "at": "2026-12-18T20:48:06.2289513+08:00",
+          "reply": {
+            "add": 1,
+            "create": 1,
+            "send": 3
+          },
+          "method": "workspace.paired"
+        }
+      ],
+      "captures": [
+        {
+          "label": "draft",
+          "at": 1797597591839,
+          "sha256": "db77771eac2e1bf8be7fe4b94afa2a5a59cf14fb594e559fcd71cfc985bef190"
+        },
+        {
+          "label": "draft-restored",
+          "at": 1797597608003,
+          "sha256": "4fd71843b71403d9f5ad4f701d2ec061173cac9adc00aa628ac38c4a5e00cb6b"
+        },
+        {
+          "label": "group",
+          "at": 1797597622918,
+          "sha256": "3ad3a1f960e661c9a773871d24e9c70530040a17913fe60dd8b479ad7486b07d"
+        },
+        {
+          "label": "message-restored",
+          "at": 1797597639428,
+          "sha256": "1b796a693359ed00c693b110eefb7c0978fd6bd57c3e73d0f7fcf49a27719c8d"
+        },
+        {
+          "label": "failed-response",
+          "at": 1797597660580,
+          "sha256": "73fdf9359e703ef8c1d52e6be2d9ba747bf95371b99b3771a27bc28b72484489"
+        },
+        {
+          "label": "invite-restored",
+          "at": 1797597681978,
+          "sha256": "ed14fb60dfb820ce639bcab4a2b7c793d3fec3b2ba4e2b837954ef9d5f5f4839"
+        },
+        {
+          "label": "joined",
+          "at": 1797597761930,
+          "sha256": "430970a65995739b52fa379bba13f755bfe3c27d001383a40a972e4681a8a42d"
+        },
+        {
+          "label": "message-verified-runtime",
+          "at": 1797597781794,
+          "sha256": "cb2256f0a70bb23fe8301bb232e78aa503f3c7ed8504cf3eb41b79d21c349914"
+        },
+        {
+          "label": "source-retained",
+          "at": 1797597895754,
+          "sha256": "d13aa5e300080b7fb50cd10fcf12973c7b09db087c17f058ff3e8c5d3e56a936"
+        },
+        {
+          "label": "source-cleared",
+          "at": 1797597935700,
+          "sha256": "a0b05c7cff38721ac416b6921c304b69227761bf7860b2f76b55d7b21d05e454"
+        },
+        {
+          "label": "restored-gateway",
+          "at": 1797598052596,
+          "sha256": "c812d99099518d42b9ec8c070a4eaf01f1dfa852498e8ee78f6c29488be17fa0"
+        },
+        {
+          "label": "response",
+          "at": 1797598069907,
+          "sha256": "2fe5105558ce8931c1898e7c3c31abcb67adcb3a901aadcc05d8f3c73ee666c5"
+        },
+        {
+          "label": "new-member",
+          "at": 1797598074274,
+          "sha256": "b2a2c37046e4b9f4dc0df879f20c0e7c01d17ea5a2e3cc8161b03dd640b994cf"
+        }
+      ]
+    },
+    {
+      "tag": "source",
+      "processes": {
+        "host": 40284,
+        "worker": 45696,
+        "emulator": 35224,
+        "apk": 1873,
+        "indexSha256": "ddefd836e61be1eff2bc84200c95ae8a98b359905b09dc0a156afab12300b6ce",
+        "cliSha256": "5451ec78f961b604f696a42c52a349236efd800418c1ac7dea83baa285eebb43",
+        "port": 55224
+      },
+      "transport": {
+        "hostSha256": "1a016582778ebbfeff91c391d4833864aa086360a150b09309408a43f634ecf4",
+        "fixtureWorkerSha256": "2f26412e6b88b9ee70a4cafbe772a77fcc8c906960167d8f1e8eef40106ee43c",
+        "existingAuthorizationUpgraded": true,
+        "releaseVersion": "1.7.1-review.1"
+      },
+      "apk": {
+        "version": "1.7.0",
+        "sha256": "fed2d90bcf48d5449e98bdd8a8019a96ce69befa08203a54f31b918596e81ec3",
+        "readOnly": true
+      },
+      "cleanup": true,
+      "events": [
+        {
+          "reply": {
+            "rootMatches": true,
+            "profile": "test",
+            "pid": 45696
+          },
+          "method": "core.ping",
+          "at": "2026-12-18T20:50:36.3807999+08:00",
+          "params": {}
+        },
+        {
+          "reply": {
+            "requested": true
+          },
+          "method": "workspace.show",
+          "at": "2026-12-18T20:50:36.4305058+08:00",
+          "params": {
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "target": "group",
+            "sourceRef": "78a4290b-d397-4b7e-8466-6d47b9d6624a",
+            "id": "25024392-fa98-44d0-b02a-e9bf10bd2479"
+          }
+        },
+        {
+          "reply": {
+            "retained": false,
+            "version": 4,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          },
+          "method": "context.retention.get",
+          "at": "2026-12-18T20:50:39.4945751+08:00",
+          "params": {
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f"
+          }
+        },
+        {
+          "reply": {
+            "retained": null,
+            "version": null,
+            "seq": null
+          },
+          "method": "context.retention.set",
+          "at": "2026-12-18T20:50:39.5466892+08:00",
+          "params": {
+            "expectedVersion": 4,
+            "retained": true,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479"
+          }
+        },
+        {
+          "reply": {
+            "retained": true,
+            "version": 5,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          },
+          "method": "context.retention.get",
+          "at": "2026-12-18T20:50:39.5939224+08:00",
+          "params": {
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f"
+          }
+        },
+        {
+          "method": "context.retention.get",
+          "at": "2026-12-18T20:50:51.9332862+08:00",
+          "params": {
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479"
+          },
+          "reply": {
+            "retained": true,
+            "version": 5,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          }
+        },
+        {
+          "method": "context.retention.set",
+          "at": "2026-12-18T20:50:51.9810863+08:00",
+          "params": {
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479",
+            "retained": false,
+            "expectedVersion": 5
+          },
+          "reply": {
+            "retained": null,
+            "version": null,
+            "seq": null
+          }
+        },
+        {
+          "method": "context.retention.get",
+          "at": "2026-12-18T20:50:52.0178504+08:00",
+          "params": {
+            "memberId": "d39ab787-522d-4bcd-b13f-f6b56257ee55",
+            "messageId": "4711bc70-de47-41ae-ac4a-1dcf34ecad5f",
+            "sessionId": "25024392-fa98-44d0-b02a-e9bf10bd2479"
+          },
+          "reply": {
+            "retained": false,
+            "version": 6,
+            "seq": 146,
+            "contentVersion": "9fb4c9c3744272290f5c7b2e6caa1cbe46de42cb1e5a95c6993327adcf54816b"
+          }
+        }
+      ],
+      "captures": [
+        {
+          "label": "pin-live",
+          "at": 1797598243658,
+          "sha256": "b1118f587fc341bdbb6e575046ba2cd34766dd96315dd69ce43574d58d25883a"
+        },
+        {
+          "label": "off-live",
+          "at": 1797598256213,
+          "sha256": "11513ec1877c60746b02b03ab712a74139ac1c9361df20e14ca541d81c97a4cd"
+        }
+      ]
+    },
+    {
+      "tag": "ping",
+      "processes": {
+        "host": 8780,
+        "worker": 56608,
+        "emulator": 40276,
+        "apk": 1868,
+        "indexSha256": "4d271855ce0293299bbfced257e451c8544827e3fcc0f97627dba1f029da7bd6",
+        "cliSha256": "5451ec78f961b604f696a42c52a349236efd800418c1ac7dea83baa285eebb43",
+        "port": 55224
+      },
+      "transport": {
+        "hostSha256": "1a016582778ebbfeff91c391d4833864aa086360a150b09309408a43f634ecf4",
+        "fixtureWorkerSha256": "c9b83f568f63be57e01093bdcbbcce975639316b6aea368810a8b12bca064319",
+        "existingAuthorizationUpgraded": true,
+        "releaseVersion": "1.7.1-review.1"
+      },
+      "apk": {
+        "version": "1.7.0",
+        "sha256": "fed2d90bcf48d5449e98bdd8a8019a96ce69befa08203a54f31b918596e81ec3",
+        "readOnly": true
+      },
+      "cleanup": true,
+      "events": [
+        {
+          "at": "2026-12-18T20:53:39.696843+08:00",
+          "reply": {
+            "profile": "test",
+            "rootMatches": true,
+            "pid": 56608
+          },
+          "params": {},
+          "method": "core.ping"
+        },
+        {
+          "at": "2026-12-18T20:53:39.7304623+08:00",
+          "reply": {
+            "requested": true
+          },
+          "params": {
+            "target": "groupCreate"
+          },
+          "method": "workspace.show"
+        },
+        {
+          "at": "2026-12-18T20:53:40.7783354+08:00",
+          "reply": {
+            "peer": 3,
+            "requested": true
+          },
+          "params": {
+            "action": "prepareGroup"
+          },
+          "method": "workspace.paired"
+        },
+        {
+          "at": "2026-12-18T20:53:41.5406944+08:00",
+          "reply": {
+            "advancedOpen": false,
+            "cancelHeight": 44,
+            "cancelVisible": true,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "members": 1,
+            "pending": false,
+            "saveHeight": 44,
+            "saveVisible": true,
+            "viewportHeight": 772
+          },
+          "params": {
+            "target": "groupCreate"
+          },
+          "method": "workspace.inspect"
+        },
+        {
+          "at": "2026-12-18T20:53:41.5726592+08:00",
+          "reply": {
+            "add": 0,
+            "create": 0,
+            "send": 0
+          },
+          "params": {
+            "action": "counts"
+          },
+          "method": "workspace.paired"
+        },
+        {
+          "at": "2026-12-18T20:53:41.6102318+08:00",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797598412193,
+            "attempt": 1797598412409,
+            "epoch": 1,
+            "ping": 1
+          },
+          "params": {},
+          "method": "mobile.status"
+        },
+        {
+          "at": "2026-12-18T20:53:41.6525502+08:00",
+          "reply": {
+            "peer": 3,
+            "requested": true
+          },
+          "params": {
+            "action": "dropPing"
+          },
+          "method": "workspace.paired"
+        },
+        {
+          "method": "workspace.paired",
+          "reply": {
+            "peer": 3,
+            "pendingDrop": false
+          },
+          "params": {
+            "action": "peer"
+          },
+          "at": "2026-12-18T20:53:48.8176916+08:00"
+        },
+        {
+          "at": "2026-12-18T20:53:56.2551993+08:00",
+          "reply": {
+            "peer": 12,
+            "pendingDrop": false
+          },
+          "method": "workspace.paired",
+          "params": {
+            "action": "peer"
+          }
+        },
+        {
+          "at": "2026-12-18T20:53:56.3011041+08:00",
+          "reply": {
+            "advancedOpen": false,
+            "cancelHeight": 44,
+            "cancelVisible": true,
+            "dirty": true,
+            "fieldVisible": false,
+            "focused": null,
+            "matched": true,
+            "members": 1,
+            "pending": false,
+            "saveHeight": 44,
+            "saveVisible": true,
+            "viewportHeight": 772
+          },
+          "method": "workspace.inspect",
+          "params": {
+            "target": "groupCreate"
+          }
+        },
+        {
+          "at": "2026-12-18T20:53:56.3316818+08:00",
+          "reply": {
+            "add": 0,
+            "create": 0,
+            "send": 0
+          },
+          "method": "workspace.paired",
+          "params": {
+            "action": "counts"
+          }
+        },
+        {
+          "at": "2026-12-18T20:53:56.3776081+08:00",
+          "reply": {
+            "phase": "ready",
+            "devices": 1,
+            "renew": 1797598412193,
+            "attempt": 1797598433440,
+            "epoch": 1,
+            "ping": 3
+          },
+          "method": "mobile.status",
+          "params": {}
+        }
+      ],
+      "captures": [
+        {
+          "label": "reconnected",
+          "at": 1797598439701,
+          "sha256": "ea30a812751b3162e299862cf047dad82083c0470e91ae54effca02abf831e95"
+        }
+      ]
+    }
+  ],
+  "images": [
+    {
+      "sha256": "DB77771EAC2E1BF8BE7FE4B94AFA2A5A59CF14FB594E559FCD71CFC985BEF190",
+      "file": "1218-phone-draft.png"
+    },
+    {
+      "sha256": "4FD71843B71403D9F5AD4F701D2EC061173CAC9ADC00AA628AC38C4A5E00CB6B",
+      "file": "1218-phone-draft-restored.png"
+    },
+    {
+      "sha256": "3AD3A1F960E661C9A773871D24E9C70530040A17913FE60DD8B479AD7486B07D",
+      "file": "1218-phone-group.png"
+    },
+    {
+      "sha256": "1B796A693359ED00C693B110EEFB7C0978FD6BD57C3E73D0F7FCF49A27719C8D",
+      "file": "1218-phone-message-restored.png"
+    },
+    {
+      "sha256": "ED14FB60DFB820CE639BCAB4A2B7C793D3FEC3B2BA4E2B837954EF9D5F5F4839",
+      "file": "1218-phone-invite-restored.png"
+    },
+    {
+      "sha256": "B2A2C37046E4B9F4DC0DF879F20C0E7C01D17EA5A2E3CC8161B03DD640B994CF",
+      "file": "1218-phone-new-member.png"
+    },
+    {
+      "sha256": "2FE5105558CE8931C1898E7C3C31ABCB67ADCB3A901AADCC05D8F3C73EE666C5",
+      "file": "1218-phone-response.png"
+    },
+    {
+      "sha256": "A0B05C7CFF38721AC416B6921C304B69227761BF7860B2F76B55D7B21D05E454",
+      "file": "1218-phone-source-cleared.png"
+    },
+    {
+      "sha256": "B1118F587FC341BDBB6E575046BA2CD34766DD96315DD69CE43574D58D25883A",
+      "file": "1218-phone-pin-live.png"
+    },
+    {
+      "sha256": "11513EC1877C60746B02B03AB712A74139AC1C9361DF20E14CA541D81C97A4CD",
+      "file": "1218-phone-off-live.png"
+    },
+    {
+      "sha256": "EA30A812751B3162E299862CF047DAD82083C0470E91AE54EFFCA02ABF831E95",
+      "file": "1218-phone-ping.png"
+    },
+    {
+      "sha256": "F864C54C22E9CFBE610F3F81644B1DABE2BC185417698020C6ED58D1ADFC803B",
+      "file": "1218-desktop-phone-group.png"
+    },
+    {
+      "sha256": "16BE8AA04E253631A682D9AF990AD9A1AD7DA00CC8C78B838F39A227BF95705D",
+      "file": "1218-desktop-pin.png"
+    },
+    {
+      "sha256": "78A3600AE9F88E0521C68FE736DD3313D005B3C3D81944F3875F4830CFB4A0D7",
+      "file": "1218-desktop-off.png"
+    }
+  ],
+  "failures": [
+    {
+      "status": "failed",
+      "error": "model gateway %REPO%\\build\\resolve-archive-review\\paired-program\\native/sidecar.dll: 系统找不到指定的路径。 (os error 3)",
+      "seq": 174,
+      "steps": {
+        "stepId": "fc04aaf3-d682-482d-8709-1c3aaa0cae05-1",
+        "attemptId": "fc04aaf3-d682-482d-8709-1c3aaa0cae05-1",
+        "memberId": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+        "status": "failed",
+        "finalText": null,
+        "publicSeq": null
+      }
+    },
+    {
+      "status": "failed",
+      "error": "gateway code=-1 stop=: Connection error: Could not connect to server (HTTP 0, content-type=missing, end=transport_error)",
+      "seq": 175,
+      "steps": {
+        "stepId": "9dc55dca-4173-4b86-8fbf-2c2edbbd6d54-1",
+        "attemptId": "9dc55dca-4173-4b86-8fbf-2c2edbbd6d54-1",
+        "memberId": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+        "status": "failed",
+        "finalText": null,
+        "publicSeq": null
+      }
+    },
+    {
+      "status": "completed",
+      "error": "",
+      "seq": 176,
+      "steps": {
+        "stepId": "ce9baff5-e24b-4c6d-a80e-4ecfbbe4520e-1",
+        "attemptId": "ce9baff5-e24b-4c6d-a80e-4ecfbbe4520e-1",
+        "memberId": "8fb81662-3341-4a52-a8da-87bd7fb2f2bf",
+        "status": "replied",
+        "finalText": "收到，手机端续签核对。不操作文件。",
+        "publicSeq": 177
+      }
+    }
+  ]
+}

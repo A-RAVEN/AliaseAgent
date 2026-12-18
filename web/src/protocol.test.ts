@@ -188,6 +188,8 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
   openClients.push(enabled);
   const targets: WorkspaceTarget[] = [];
   const ignored: WorkspaceTarget[] = [];
+  const accountChanged = vi.fn();
+  enabled.onCodexAccountChanged(accountChanged);
   enabled.onWorkspaceShow((target) => targets.push(target));
   disabled.onWorkspaceShow((target) => ignored.push(target));
   await Promise.all([enabled.connect(server.url), disabled.connect(server.url)]);
@@ -201,6 +203,7 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
     { target: 'groupCreate', focus:'commonNotes' },
     { target: 'groupInvite', id:'two', focus:'name' },
     { target: 'groupComposer', id:'two', focus:'message' },
+    { target: 'codexAccount' },
   ];
   const reports: unknown[] = [];
   for (const socket of server.connections) {
@@ -211,7 +214,10 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
       socket.send(JSON.stringify({jsonrpc:'2.0', id:rpc.id, result:{received:true}}));
     });
     for (const frame of [
+      { jsonrpc:'2.0', method:'codex.auth.changed', params:{} },
+      { jsonrpc:'2.0', method:'codex.auth.changed', params:{operationId:'ignored'} },
       ...valid.map((params) => ({ jsonrpc: '2.0', method: 'workspace.show', params })),
+      { jsonrpc:'2.0', method:'workspace.show', params:{target:'codexAccount',action:'start'} },
       { jsonrpc:'2.0', method:'workspace.show', params:{target:'groupCreate',focus:'button'} },
       { jsonrpc:'2.0', method:'workspace.show', params:{target:'groupInvite',id:'g',text:'no'} },
       { jsonrpc:'2.0', method:'workspace.inspect', params:{token:'discard',editor:valid[5]} },
@@ -224,6 +230,7 @@ it('workspace.show dispatches only valid opt-in notifications without consuming 
 
   await expect(enabled.request('core.ping')).resolves.toEqual({ ok: true });
   await expect(disabled.request('core.ping')).resolves.toEqual({ ok: true });
+  expect(accountChanged).toHaveBeenCalledOnce();
   expect(targets).toEqual(valid);
   expect(ignored).toEqual([]);
   await waitFor(() => reports.length > 0, '工作区读回');
@@ -296,6 +303,37 @@ describe('心跳探活（周期 core.ping + 超时判死）', () => {
     obs('服务端收到的方法', server.methods);
     obs('连接数（不应增长）', server.connections.length);
     expect(server.connections.length).toBe(1);
+  });
+
+  it('心跳判死不等待关闭握手，迟到的关闭事件不能再触发重连', async () => {
+    const server = await startFakeCore({ respond: false });
+    openServers.push(server);
+    const sockets: WsWebSocket[] = [];
+    const client = new RpcClient({
+      config: testConfig({VITE_HEARTBEAT_PERIOD_MS:'120'}),
+      webSocketFactory:url=>{
+        const socket=new WsWebSocket(url);
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
+      },
+    });
+    openClients.push(client);
+    const states: ConnectionStatus[]=[];
+    client.onStatus(s=>states.push(s));
+    await client.connect(server.url);
+    const delayed=vi.spyOn(sockets[0],'close').mockImplementation(()=>{});
+    try {
+      await waitFor(()=>sockets.length===2 && states.at(-1)==='open','新连接打开');
+      expect(delayed).toHaveBeenCalledOnce();
+      delayed.mockRestore();
+      sockets[0].close();
+      await once(sockets[0],'close');
+      expect(states.filter(s=>s==='reconnecting')).toHaveLength(1);
+      expect(states.at(-1)).toBe('open');
+    } finally {
+      delayed.mockRestore();
+      sockets[0].terminate();
+    }
   });
 
   it('假对端接受连接但不回 ping：心跳超时判死并触发重连', async () => {
@@ -539,4 +577,31 @@ describe('群聊协议形状', () => {
     client.close();
     server.close();
   });
+});
+
+it('过期的续签不能让新一代连接回到配对或重连', async () => {
+  const server = await startFakeCore();
+  openServers.push(server);
+  let resume!: () => void;
+  const delayed=new Promise<void>(done => { resume=done; });
+  let attempts=0;
+  let staleRedirect=false;
+  const client = new RpcClient({
+    config: testConfig(),
+    webSocketFactory: url => new WsWebSocket(url) as unknown as WebSocket,
+    beforeConnect: async current => {
+      if (++attempts!==1) return;
+      await delayed;
+      staleRedirect=current();
+      throw new Error('上一代授权失败');
+    },
+  });
+  openClients.push(client);
+  const first = client.connect(server.url).catch(e => e.message);
+  await client.connect(server.url);
+  resume();
+  expect(await first).toBe('上一代授权失败');
+  expect(staleRedirect).toBe(false);
+  await expect(client.request('core.ping')).resolves.toEqual({ok:true});
+  expect(attempts).toBe(2);
 });

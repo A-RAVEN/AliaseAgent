@@ -1,0 +1,291 @@
+{
+  "scope": "2026-12-19，已采集证据的完整性与跨操作核对。保留各原始制品边界，不表示全部用户路径通过。",
+  "receipts": [
+    {
+      "file": "1219-auth.json",
+      "sha256": "545cec3287699103ac761871439291978dfc6e1dd2b808c3c71bf0f5ce0d47fd"
+    },
+    {
+      "file": "1219-live.json",
+      "sha256": "d94666304f20c5630062ef78ef059d0e0cddf60c735e541cde8503be823623fa"
+    },
+    {
+      "file": "codex-live.json",
+      "sha256": "ceec37b11e2dd857b562a3a7c56eaab7a797dab7d76ac9bc42b10e8f5ab60fbf"
+    },
+    {
+      "file": "codex-settings.json",
+      "sha256": "103bbcd3f22d4793408e206e33c6cea55d1dff9bb4bf30734588fbd2eab82a1d"
+    },
+    {
+      "file": "codex.json",
+      "sha256": "8fdbe55f4dfd02ddf4a66967a396405733347a8fd8cfacd77c6651ec41b17c53"
+    },
+    {
+      "file": "cost.json",
+      "sha256": "faf6e721f0b38677b8604d20870d24e8804d6812d7e74125cf8f022e1b1e712d"
+    },
+    {
+      "file": "desktop-alerts.json",
+      "sha256": "2ad564bcf069a217eebcc8c76d8409f1440a8b7626442d4fa236909371eb6e31"
+    },
+    {
+      "file": "phone-live.json",
+      "sha256": "6b488961e03307ffd09f2fc6b88d7050ffe305ae90c989089092bfe2bd63ff15"
+    },
+    {
+      "file": "source.json",
+      "sha256": "53c16c9281916aef524ad5e82e5d2b556a9f04e6a0b499a777b5a1756e91c8ee"
+    },
+    {
+      "file": "style-and-default.json",
+      "sha256": "2c8eebf23e6898064db51ab0780ac28df82923e9a9d29d6960a789ea84d5fb65"
+    },
+    {
+      "file": "style-build.json",
+      "sha256": "82d02ca2a3b4c50f612783352a1dd40b51a7cc627b04a261a2fd4d19b4881d57"
+    },
+    {
+      "file": "targeted-checks.json",
+      "sha256": "8275cb20e64cbf9a8d5cc03544f839b4f05915cafccc0901a39810a55757b7de"
+    },
+    {
+      "file": "v21-restore.json",
+      "sha256": "376ac01b2f8f634c6fb7802551f50dce8afb7186c85a5467dc311fff9056ef53"
+    },
+    {
+      "file": "v21-upgrade.json",
+      "sha256": "9ca40b8626911b86563da44d2cc656616fa989b94485de5f30b84ba9bf0628d7"
+    }
+  ],
+  "images": [
+    {
+      "image": "1218-desktop-off.png",
+      "sha256": "78a3600ae9f88e0521c68fe736dd3313d005b3c3d81944f3875f4830cfb4a0d7",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-desktop-phone-group.png",
+      "sha256": "f864c54c22e9cfbe610f3f81644b1dabe2bc185417698020c6ed58d1adfc803b",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-desktop-pin.png",
+      "sha256": "16be8aa04e253631a682d9af990ad9a1ad7da00cc8c78b838f39a227bf95705d",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-draft-restored.png",
+      "sha256": "4fd71843b71403d9f5ad4f701d2ec061173cac9adc00aa628ac38c4a5e00cb6b",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-draft.png",
+      "sha256": "db77771eac2e1bf8be7fe4b94afa2a5a59cf14fb594e559fcd71cfc985bef190",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-group.png",
+      "sha256": "3ad3a1f960e661c9a773871d24e9c70530040a17913fe60dd8b479ad7486b07d",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-invite-restored.png",
+      "sha256": "ed14fb60dfb820ce639bcab4a2b7c793d3fec3b2ba4e2b837954ef9d5f5f4839",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-message-restored.png",
+      "sha256": "1b796a693359ed00c693b110eefb7c0978fd6bd57c3e73d0f7fcf49a27719c8d",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-new-member.png",
+      "sha256": "b2a2c37046e4b9f4dc0df879f20c0e7c01d17ea5a2e3cc8161b03dd640b994cf",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-off-live.png",
+      "sha256": "11513ec1877c60746b02b03ab712a74139ac1c9361df20e14ca541d81c97a4cd",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-pin-live.png",
+      "sha256": "b1118f587fc341bdbb6e575046ba2cd34766dd96315dd69ce43574d58d25883a",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-ping.png",
+      "sha256": "ea30a812751b3162e299862cf047dad82083c0470e91ae54effca02abf831e95",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-response.png",
+      "sha256": "2fe5105558ce8931c1898e7c3c31abcb67adcb3a901aadcc05d8f3c73ee666c5",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1218-phone-source-cleared.png",
+      "sha256": "a0b05c7cff38721ac416b6921c304b69227761bf7860b2f76b55d7b21d05e454",
+      "receipt": "phone-live.json"
+    },
+    {
+      "image": "1219-login-result.png",
+      "sha256": "a05c1a5598193f922c19ea41887f801f8589be4168ca7fb7e757ed6d1e4fa10a",
+      "receipt": "1219-auth.json"
+    },
+    {
+      "image": "1219-login-started.png",
+      "sha256": "f770018955c3817c07bcc0e2df9b195201598f7a2ff512ff1a9396753dcedcae",
+      "receipt": "1219-auth.json"
+    },
+    {
+      "image": "1219-pending.png",
+      "sha256": "e77d42f99fa7ae359119f73668cc0b2cc7db67b30be4ed46a1be27e249680715",
+      "receipt": "1219-live.json"
+    },
+    {
+      "image": "1219-replies.png",
+      "sha256": "4a2e6cfa4457e55a580810dd77cf6b99c4a7439d5bd7fe68695ac44538dceb8d",
+      "receipt": "1219-live.json"
+    },
+    {
+      "image": "1219-signed-in.png",
+      "sha256": "888ae4314ab08e9dfaa670775dbaa9d85e58bd737e50a16847af5e141069dda3",
+      "receipt": "1219-live.json"
+    },
+    {
+      "image": "1219-signed-out.png",
+      "sha256": "a23e61817af10da69181676686d245fd5646f8e8228c1b97153d74bb419809a0",
+      "receipt": "1219-live.json"
+    },
+    {
+      "image": "android-default.png",
+      "sha256": "271c59b0aa28be38e36472909bdbe7633ab7a028629f29bc63aebdbfa6332310",
+      "receipt": "style-and-default.json"
+    },
+    {
+      "image": "android-edited-style.png",
+      "sha256": "30eefe71a82e746fa3e2e8c16cafbce0df8f7a776d141b08f2d179b96555a432",
+      "receipt": "style-and-default.json"
+    },
+    {
+      "image": "android-source.png",
+      "sha256": "ea5b1ae461ffe56dd0d0de00375df0cfa819db7bf96d0c066a29769ad70db56f",
+      "receipt": "source.json"
+    },
+    {
+      "image": "codex-first-delivered.png",
+      "sha256": "9734e9c50dc51212388f3f52a3c28dacca069a1b10b10b0aebef78b4462666aa",
+      "receipt": "codex-live.json"
+    },
+    {
+      "image": "codex-first-signed-in.png",
+      "sha256": "f2242c893039c61e587f4379c9bc1e682202890296b86b178f5ae3cd9dcd0de8",
+      "receipt": "codex-live.json"
+    },
+    {
+      "image": "codex-fixed-cancelled.png",
+      "sha256": "39c1576b023aab3ec1d304c6e98b7bfe4fb4efb93d7bc4674d39445c430fb306",
+      "receipt": "codex-live.json"
+    },
+    {
+      "image": "codex-fixed-pending.png",
+      "sha256": "4aac1cc139b69539629b683344869d7c6b1dd0b337636d31838330aab206116c",
+      "receipt": "codex-live.json"
+    },
+    {
+      "image": "codex-fixed-signed-out.png",
+      "sha256": "2467724c9a715ac4a0a327ff05163484c60a286657675d5cc7f859ef4ebd58f5",
+      "receipt": "codex-live.json"
+    },
+    {
+      "image": "codex-fixed-tail.png",
+      "sha256": "d8f23be7f0e91bcc5f8360ffa628552d1f65ab57fd2a384599452a672e2951d9",
+      "receipt": "codex-live.json"
+    },
+    {
+      "image": "codex-second-cancelled.png",
+      "sha256": "61249217dd1d504ca72500fa8e06bada29e60791069eef239217f504a30b9ce0",
+      "receipt": "codex-live.json"
+    },
+    {
+      "image": "codex-second-resumed.png",
+      "sha256": "848f12321c8d3f080ed63a3c5e43833f2d72fe848f5a6d679f30842b3c82e348",
+      "receipt": "codex-live.json"
+    },
+    {
+      "image": "codex-settings.png",
+      "sha256": "1a6be2edba468ee91b4e824ce748875d480f9d21277b477541dde95b4902fc1a",
+      "receipt": "codex-settings.json"
+    },
+    {
+      "image": "desktop-default.png",
+      "sha256": "067804e1d729913098322c77cf0f75bad35e887ed15d9dae394cf0c97bad2e25",
+      "receipt": "style-and-default.json"
+    },
+    {
+      "image": "desktop-edited-style.png",
+      "sha256": "44b641408d854cd40873172d6ff130fd8e29643434fe73485a26357d7c5ff1a6",
+      "receipt": "style-and-default.json"
+    },
+    {
+      "image": "desktop-source.png",
+      "sha256": "9d55f6fa7522e077a432143d88a0803d31cf7792ddae077906e6ffd91e73e81a",
+      "receipt": "source.json"
+    },
+    {
+      "image": "v21-group.png",
+      "sha256": "80128ec77724da63f2e3765474d7e8d6da219108384c95ec93d31900f315c848",
+      "receipt": "v21-upgrade.json"
+    },
+    {
+      "image": "v21-single.png",
+      "sha256": "52abac6ada47981a572ea3c00eed504ef0978e0b69c52d5984895c520f04c91b",
+      "receipt": "v21-upgrade.json"
+    }
+  ],
+  "checkedOriginalLogs": 25,
+  "crosschecks": {
+    "C2": {
+      "group": "e1ceae37-f04c-4b6e-a82d-b6f5455b908a",
+      "request": "50b69163-8b19-4e10-8a19-e4035090a399",
+      "threads": [
+        "01a28916-9360-7912-9207-aedca9ccee89",
+        "01a28916-eeb6-7af0-b4a5-d5b86f7dc66b"
+      ],
+      "tools": 3,
+      "statusAfter": "signedIn"
+    },
+    "C3": {
+      "firstListObservations": 6,
+      "newListObservations": 3,
+      "newHistoryScope": [
+        "recent",
+        "history",
+        "pinned",
+        "archived"
+      ],
+      "personalStorageBaseline": false
+    },
+    "C4": {
+      "snapshotBefore": "c0467fe941cd0d3e55dbbdc1f3e81466f15a7e45725d521cc57fb5cfd0ab650e",
+      "restored": "c0467fe941cd0d3e55dbbdc1f3e81466f15a7e45725d521cc57fb5cfd0ab650e",
+      "groupListEqual": true,
+      "sessionListEqual": true,
+      "oldThreadAvailable": false
+    },
+    "R1": {
+      "pages": 3,
+      "utf8Bytes": 18985,
+      "sha256": "f499c5f06da1389036fef4b467d03316115ae51624603cb97a137a4af7cea897"
+    },
+    "R2": {
+      "distinctAttemptIds": 6
+    },
+    "D1": {
+      "entry-sequence-window": 2,
+      "entry-normal": 0
+    }
+  }
+}

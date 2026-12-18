@@ -118,8 +118,33 @@ fn candidates() -> Vec<PathBuf> {
         .collect()
 }
 
+// Never probe a PATH shim or provider command with the managed account.
+// Require the registered publisher AND its protected package directory.
+fn official_codex() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let apps = PathBuf::from(env::var_os("ProgramFiles")?).join("WindowsApps");
+        for dir in registered_codex_dirs() {
+            let package = dir.parent()?.parent()?;
+            let name = package.file_name()?.to_str()?;
+            let exe = dir.join("codex.exe");
+            if package.parent() == Some(apps.as_path())
+                && name.starts_with("OpenAI.Codex_")
+                && name.ends_with("__2p2nqsd0c76g0")
+                && exe.is_file()
+                && [package, dir.parent()?, &dir, &exe]
+                    .iter()
+                    .all(|p| matches!(storage::redirected(p), Ok(false)))
+            {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn codex_path() -> Option<PathBuf> {
-    candidates().into_iter().next()
+    official_codex()
 }
 
 pub(crate) fn known_codex(path: &Path) -> bool {
@@ -128,7 +153,7 @@ pub(crate) fn known_codex(path: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }
-    candidates().iter().any(|candidate| {
+    official_codex().iter().any(|candidate| {
         candidate == path
             || (cfg!(windows)
                 && candidate
@@ -267,8 +292,8 @@ fn settings(
         environment.insert("HTTPS_PROXY".into(), proxy);
     }
     if let Some((_, token)) = identity {
-        let endpoint = format!("http://127.0.0.1:{}/mcp/{token}", core.port);
         if core.profile == "test" {
+            let endpoint = format!("http://127.0.0.1:{}/mcp/{token}", core.port);
             // Only the fixture's private home uses a file. Deployment never
             // writes MCP credentials to the user's Codex configuration.
             let path = account.join("config.toml");
@@ -285,9 +310,14 @@ fn settings(
             let mut file = fs::File::create_new(path)?;
             writeln!(file, "[mcp_servers.aliasagent]\nurl = \"{endpoint}\"")?;
         } else {
+            // The bridge grants access to a live turn. Keep its short-lived
+            // authorization out of command lines and HTTP request paths.
+            environment.insert("ALIASAGENT_MCP_TOKEN".into(), token.into());
             args.extend([
                 "-c".into(),
-                format!("mcp_servers.aliasagent.url=\"{endpoint}\""),
+                format!(r#"mcp_servers.aliasagent.url="http://127.0.0.1:{}/mcp/codex""#, core.port),
+                "-c".into(),
+                r#"mcp_servers.aliasagent.bearer_token_env_var="ALIASAGENT_MCP_TOKEN""#.into(),
             ]);
         }
         let previous = env::var("NO_PROXY")
@@ -361,6 +391,8 @@ async fn locate(
 
 pub(super) struct Server {
     pub(super) trusted: bool,
+    home: PathBuf,
+    _lease: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
     pub(super) migration: Option<migration::Migration>,
     run: Run,
     serial: u64,
@@ -390,6 +422,8 @@ async fn check_group_protocol(
         cmd.env_clear();
     }
     cmd.envs(environment)
+        // Schema discovery does not participate in this member's tool turn.
+        .env_remove("ALIASAGENT_MCP_TOKEN")
         .args([
             "app-server",
             "generate-json-schema",
@@ -413,24 +447,38 @@ async fn check_group_protocol(
     Ok(())
 }
 
-fn login_required(account: &Value, root: &Path) -> Result<(), RpcError> {
+fn login_required(account: &Value) -> Result<(), RpcError> {
     if account["requiresOpenaiAuth"] == true && account["account"].is_null() {
-        return Err(failed(format!(
-            "AliasAgent 的独立 Codex 尚未登录。请将 CODEX_HOME 设为 {} 并执行 codex login，再重试。",
-            root.join("codex").display()
-        )));
+        return Err(failed("AliasAgent 的独立 Codex 尚未登录。请在设置的 Provider 配置页登录 Codex，再重试。"));
     }
     Ok(())
 }
 
+fn missing_thread(error: &Value) -> bool {
+    let text = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    text.starts_with("no rollout found for thread")
+        || text.starts_with("thread not found")
+        || text.starts_with("thread does not exist")
+}
+
 impl Server {
+    pub(super) fn verify_location(&self, thread: &Value, fresh: bool) -> Result<(), RpcError> {
+        if self.trusted {
+            migration::verify_location(&self.home, thread, fresh)?;
+        }
+        Ok(())
+    }
+
     pub async fn open(
         core: &Core,
         provider: &Value,
         workspace: &Path,
         identity: Option<(&str, &str)>,
     ) -> Result<Self, RpcError> {
-        Self::launch(core, provider, workspace, identity, None).await
+        Self::launch(core, provider, workspace, identity, None, false).await
     }
 
     pub(super) async fn archive_reader(
@@ -438,7 +486,17 @@ impl Server {
         provider: &Value,
         source: &migration::Migration,
     ) -> Result<Self, RpcError> {
-        Self::launch(core, provider, &core.root, None, Some(source)).await
+        Self::launch(core, provider, &core.root, None, Some(source), false).await
+    }
+
+    pub(super) async fn account(core: &Core) -> Result<Self, RpcError> {
+        if core.profile == "test" {
+            return Err(invalid("普通测试环境不支持真实登录"));
+        }
+        let official = official_codex();
+        let exe =
+            official.ok_or_else(|| failed("未发现可核验的官方 Codex 安装，请安装或更新桌面版"))?;
+        Self::launch(core, &json!({"command":exe}), &core.root, None, None, true).await
     }
 
     async fn launch(
@@ -447,6 +505,7 @@ impl Server {
         workspace: &Path,
         identity: Option<(&str, &str)>,
         archive: Option<&migration::Migration>,
+        manage: bool,
     ) -> Result<Self, RpcError> {
         let start = provider["startup_timeout_ms"]
             .as_u64()
@@ -458,10 +517,23 @@ impl Server {
             .unwrap_or(5000);
         let startup = Duration::from_millis(start);
         timeout(startup,async {
+            let lease = if manage { None } else { Some(core.codex_auth.usage.clone().try_read_owned().map_err(|_|failed("Codex 正在变更登录，请稍后再试"))?) };
             let (mut arguments,mut environment)=settings(core,identity)?;
+            if manage {
+                arguments.extend(["-c".into(),"features.plugins=false".into(),"-c".into(),"features.apps=false".into()]);
+            }
             let inherit=core.profile=="daily";
-            let executable=locate(provider,&environment,inherit).await?;
-            let trusted=core.profile!="test" && known_codex(&executable);
+            let trusted=core.profile!="test";
+            let executable=if trusted {
+                let exe=official_codex().ok_or_else(||failed("缺少可核验的官方 Codex 桌面安装"))?;
+                let command=provider["command"].as_str().unwrap_or("").trim();
+                if !matches!(command,""|"codex") && !exe.to_string_lossy().eq_ignore_ascii_case(command) {
+                    return Err(invalid("独立登录仅支持已核验的官方 Codex 程序，请改用本地 Codex"));
+                }
+                exe
+            } else {
+                locate(provider,&environment,inherit).await?
+            };
             if let Some(old)=archive {
                 if !trusted {return Err(invalid("旧线程归档只支持已发现的 Codex"))}
                 environment.insert("CODEX_HOME".into(),old.desktop.to_string_lossy().into_owned());
@@ -476,14 +548,14 @@ impl Server {
                 }
             }
             let mut run=core.start("codex.appServer",json!({"executable":executable,"workspace":workspace,"arguments":arguments,
-                "environment":environment,"inheritEnvironment":inherit,"archiveThread":archive.map(|m|&m.id),"startupTimeoutMs":start,"shutdownTimeoutMs":shutdown}))?;
+                "environment":environment,"inheritEnvironment":inherit,"accountManagement":manage,"archiveThread":archive.map(|m|&m.id),"startupTimeoutMs":start,"shutdownTimeoutMs":shutdown}))?;
             let event=run.next().await?.ok_or_else(||failed("Codex 启动前退出"))?;
             if event["kind"]!="started"{return Err(failed("Codex 握手失败"))}
             eprintln!("[native] codex initialized pid={}",event["pid"]);
-            let mut server=Self{run,trusted,migration:None,serial:0,buffered:VecDeque::new(),chunks:vec![],shutdown:Duration::from_millis(shutdown),startup};
+            let mut server=Self{run,trusted,_lease:lease,home:PathBuf::from(&environment["CODEX_HOME"]),migration:None,serial:0,buffered:VecDeque::new(),chunks:vec![],shutdown:Duration::from_millis(shutdown),startup};
             if trusted && archive.is_none() && identity.is_some() {
                 let account=server.request("account/read",json!({"refreshToken":false})).await?;
-                if let Err(error)=login_required(&account,&core.root){
+                if let Err(error)=login_required(&account){
                     server.close().await;
                     return Err(error);
                 }
@@ -580,6 +652,13 @@ impl Server {
                 let mut msg = self.read().await?;
                 if msg["id"] == id {
                     if !msg["result"].is_object() {
+                        if method == "account/read" &&
+                            (msg["error"]["code"] == 401 || msg["error"]["data"]["codexErrorInfo"] == "unauthorized") {
+                            return Err(failed("Codex 授权已失效，请重新登录"));
+                        }
+                        if method == "thread/resume" && missing_thread(&msg["error"]) {
+                            return Err(failed("Codex thread missing"));
+                        }
                         return Err(failed(format!(
                             "Codex {method} rejected (code={})",
                             msg["error"]["code"].as_i64().unwrap_or_default()
@@ -588,7 +667,9 @@ impl Server {
                     return Ok(msg["result"].take());
                 }
                 // Item notifications can arrive before turn/start returns.
-                if method == "turn/start" && msg["method"].is_string() {
+                if matches!(method, "turn/start" | "account/login/start")
+                    && msg["method"].is_string()
+                {
                     bytes += msg.to_string().len();
                     if self.buffered.len() >= 2048 || bytes > 48 * 1024 * 1024 {
                         return Err(failed("Codex 提前通知超过上限"));
@@ -645,8 +726,70 @@ pub(crate) async fn models(core: &Core, provider: &Value) -> Result<Vec<Value>, 
 }
 
 #[cfg(test)]
+impl Server {
+    pub(super) fn protocol_test(core: &Core) -> Self {
+        Self {
+            run: core.start("codex", json!({})).unwrap(), trusted: false,
+            _lease: None, home: core.root.clone(), migration: None,
+            serial: 0, buffered: VecDeque::new(), chunks: vec![],
+            shutdown: Duration::from_secs(1), startup: Duration::from_secs(1),
+        }
+    }
+
+    pub(super) fn protocol_migration(core: &Core, home: PathBuf, import: migration::Migration) -> Self {
+        Self { trusted: true, home, migration: Some(import), ..Self::protocol_test(core) }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    // Protocol regression only. Feed controlled errors through the existing
+    // worker pipe and count the requests made by the actual recovery path.
+    #[tokio::test]
+    async fn codex_storage_resume_only_bootstraps_confirmed_loss() {
+        use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+        let fixture = SingleDisplay::new().await;
+        let mut core = fixture.turn.core.clone();
+        let sid = tracked_group(&core);
+        let turn = work_turn(&core, &sid, "A");
+        let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+        cfg.provider = json!({"kind":"codex"});
+        let guard = Guard::register(&turn, &cfg, &json!([]));
+        for (reply, preserve, fresh) in [
+            (json!({"error":{"message":"no rollout found for thread old"}}), false, true),
+            (json!({"error":{"message":"thread not found"}}), true, false),
+            (json!({"error":{"message":"permission denied"}}), false, false),
+            (json!({"result":{"thread":{"id":"different"}}}), false, false),
+        ] {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+            core.tx = tx;
+            let mut server = Server::protocol_test(&core);
+            let started:Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+            let replacement = json!({"result":{"thread":{"id":"new"},"sandbox":{"type":"readOnly"}}});
+            for (i,mut msg) in [reply,replacement].into_iter().enumerate() {
+                msg["id"] = json!(i+1);
+                core.event(json!({"generation":core.generation,"run":started["run"],
+                    "sequence":i+1,"event":{"kind":"message","message":msg}}));
+            }
+            let result = open_thread(&mut server, &cfg, "", Some("old"), preserve, true, &guard).await;
+            if fresh {
+                assert_eq!(result.unwrap(), ("new".into(), true));
+            } else {
+                assert!(result.is_err());
+            }
+            let mut methods = vec![];
+            while let Ok(frame) = rx.try_recv() {
+                let frame:Value=serde_json::from_slice(&frame).unwrap();
+                if frame["action"] == "write" {
+                    methods.push(frame["payload"]["message"]["method"].as_str().unwrap().to_owned());
+                }
+            }
+            assert_eq!(methods, if fresh { vec!["thread/resume","thread/start"] } else { vec!["thread/resume"] });
+        }
+        turn.finish();
+    }
+
     #[tokio::test]
     async fn codex_storage_separates_members_catalog_and_test_credentials() {
         let fixture = crate::native::chat::tests::SingleDisplay::new().await;
@@ -658,7 +801,11 @@ mod tests {
             let (_, b) = settings(&core, Some(("member-b", "bridge-b"))).unwrap();
             let (_, c) = settings(&core, None).unwrap();
             let (_, solo) = settings(&core, Some(("session-1", "bridge-single"))).unwrap();
-            assert!(args.iter().any(|s| s.contains("bridge-a")));
+            assert!(args.iter().all(|s| !s.contains("bridge-a")));
+            assert!(args.iter().any(|s| s.contains("bearer_token_env_var")));
+            assert_eq!(a["ALIASAGENT_MCP_TOKEN"], "bridge-a");
+            assert_eq!(b["ALIASAGENT_MCP_TOKEN"], "bridge-b");
+            assert!(!c.contains_key("ALIASAGENT_MCP_TOKEN"));
             let states: HashSet<_> = [&a, &b, &c, &solo]
                 .into_iter()
                 .map(|m| {
@@ -694,20 +841,15 @@ mod tests {
         let core = &fixture.turn.core;
         let error = login_required(
             &json!({"requiresOpenaiAuth":true,"account":null}),
-            &core.root,
         )
         .unwrap_err();
-        assert!(
-            error
-                .message
-                .contains(&core.root.join("codex").display().to_string())
-        );
-        assert!(error.message.contains("codex login"));
+        assert!(error.message.contains("Provider 配置页"));
+        assert!(!error.message.contains("CODEX_HOME"));
         for account in [
             json!({"requiresOpenaiAuth":false}),
             json!({"requiresOpenaiAuth":true,"account":{"type":"chatgpt"}}),
         ] {
-            assert!(login_required(&account, &core.root).is_ok());
+            assert!(login_required(&account).is_ok());
         }
         let cache = super::super::catalog_cache(core).unwrap();
         assert_eq!(cache, core.root.join("codex/models_cache.json"));

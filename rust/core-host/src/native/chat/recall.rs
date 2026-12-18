@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::HashSet;
 mod sources;
-pub(super) use sources::{activate, handle, tool};
+pub(super) use sources::{activate, check_upload, handle, revalidate, tool, validate_nodes};
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -190,9 +190,27 @@ pub(in crate::native) fn rpc(
                 &cfg.thinking,
                 0,
             )?;
+            if let Some(over) = cost["excessTokens"].as_i64().filter(|n| *n > 0) {
+                let removable: Vec<_> = all
+                    .iter()
+                    .filter(|v| v["valid"] == true && v["messageId"] != id)
+                    .map(|v| &v["messageId"])
+                    .collect();
+                return Err(invalid(format!(
+                    "context_retention_budget：成员 {mid} 超出 {over} tokens，未更改保留内容"
+                ))
+                .with_data(
+                    json!({"memberId":mid,"excessTokens":over,"releasableMessageIds":removable}),
+                ));
+            }
             preview.push(json!({"memberId":mid,"inputTokens":cost["inputTokens"],"excessTokens":cost["excessTokens"]}));
         }
         tx.commit()?;
+        drop(conn);
+        // Only signal invalidation. Readers must pass their normal access checks.
+        for mid in seen {
+            event(core, sid, true, Some(mid), "context.retention.changed", json!({}));
+        }
         return Ok(json!({"items":rows,"preview":preview}));
     }
     let mid = required(p, "memberId")?;

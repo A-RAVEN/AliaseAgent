@@ -79,6 +79,9 @@ export interface Session {
  * 不需要起核心进程。
  */
 export interface CoreClient {
+  onCodexAccountChanged?(handler: () => void): () => void;
+  onEvent?(handler: (event: AgentEvent) => void): () => void;
+  onPairedAction?(handler: (action: string, id?: string) => void): () => void;
   request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
   generatedImageUrl?(params: URLSearchParams): URL | null;
 }
@@ -332,7 +335,7 @@ export type WorkspaceTarget =
   | EditorTarget
   | { target: 'mobileAccess' }
   | { target: 'compactionTemplate'; id: string }
-  | { target: 'session' | 'group'; id: string; memberId?: string };
+  | { target: 'session' | 'group'; id: string; memberId?: string; sourceRef?: string };
 
 type Pending = {
   resolve: (value: unknown) => void;
@@ -340,7 +343,7 @@ type Pending = {
 };
 
 export interface RpcClientOptions {
-  beforeConnect?: () => Promise<void>;
+  beforeConnect?: (current: () => boolean) => Promise<void>;
   allowWorkspaceShow?: boolean;
   inspectEditor?: (editor: EditorTarget) => unknown;
   /** 重连/心跳参数（默认取 tokens 的 `layoutConfig`，测试可注入小值）。 */
@@ -375,7 +378,7 @@ export class RpcClient {
   }
 
   private readonly config: LayoutConfig;
-  private readonly beforeConnect?: () => Promise<void>;
+  private readonly beforeConnect?: (current: () => boolean) => Promise<void>;
   private readonly allowWorkspaceShow: boolean;
   private readonly inspectEditor?: RpcClientOptions['inspectEditor'];
   private readonly createSocket: (url: string) => WebSocket;
@@ -386,11 +389,13 @@ export class RpcClient {
       void this.request('core.ping', { compactEvents: event.matches }).catch(() => {});
     }
   };
+  private generation = 0;
   private socket: WebSocket | null = null;
   private url: string | null = null;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly eventHandlers = new Set<(event: AgentEvent) => void>();
+  private readonly codexAccountHandlers = new Set<() => void>();
   private readonly workspaceHandlers = new Set<(target: WorkspaceTarget) => void>();
   private readonly statusHandlers = new Set<(status: ConnectionStatus) => void>();
   private readonly reconnectedHandlers = new Set<() => void>();
@@ -409,6 +414,17 @@ export class RpcClient {
     return () => this.eventHandlers.delete(handler);
   }
 
+  private readonly pairedHandlers = new Set<(action: string, id?: string) => void>();
+
+  onPairedAction(handler: (action: string, id?: string) => void): () => void {
+    this.pairedHandlers.add(handler);
+    return () => { this.pairedHandlers.delete(handler); };
+  }
+
+  onCodexAccountChanged(handler: () => void): () => void {
+    this.codexAccountHandlers.add(handler);
+    return () => this.codexAccountHandlers.delete(handler);
+  }
   onWorkspaceShow(handler: (target: WorkspaceTarget) => void): () => void {
     this.workspaceHandlers.add(handler);
     return () => this.workspaceHandlers.delete(handler);
@@ -471,6 +487,7 @@ export class RpcClient {
   close(): void {
     this.viewport?.removeEventListener?.('change', this.viewportChanged);
     this.viewport = undefined;
+    ++this.generation;
     this.closedByUser = true;
     this.clearReconnectTimer();
     this.stopHeartbeat();
@@ -492,10 +509,20 @@ export class RpcClient {
   // -------------------------------------------------------------------------
 
   private async openSocket(): Promise<void> {
+    const generation = ++this.generation;
+    const current = () => this.generation === generation && !this.closedByUser;
+    this.clearReconnectTimer();
+    if (this.socket) {
+      const stale = this.socket;
+      this.socket = null;
+      this.stopHeartbeat();
+      this.rejectPending(new Error('连接已变更'));
+      stale.close();
+    }
     if (this.beforeConnect) {
-      try { await this.beforeConnect(); }
-      catch (error) { this.scheduleReconnect(); throw error; }
-      if (this.closedByUser) return;
+      try { await this.beforeConnect(current); }
+      catch (error) { if (current()) this.scheduleReconnect(); throw error; }
+      if (!current()) return;
     }
     const url = this.url;
     if (!url) return Promise.reject(new Error('没有 WebSocket 地址'));
@@ -507,6 +534,7 @@ export class RpcClient {
       this.socket = socket;
 
       socket.onopen = () => {
+        if (!current() || this.socket !== socket) { socket.close(); resolve(); return; }
         this.emitStatus('open');
         this.reconnectAttempt = 0;
         this.startHeartbeat();
@@ -524,6 +552,7 @@ export class RpcClient {
         reject(new Error(`无法连接核心 WebSocket：${url}`));
       };
       socket.onclose = () => {
+        if (!current() || this.socket !== socket) { resolve(); return; }
         this.stopHeartbeat();
         this.rejectPending(new Error('WebSocket 已断开'));
         if (this.socket === socket) this.socket = null;
@@ -595,8 +624,7 @@ export class RpcClient {
       if (settled) return;
       settled = true;
       this.heartbeatInFlight = false;
-      // 超时判死：主动关连接，onclose 会走退避重连。
-      this.markDead();
+      if (this.socket === socket) this.markDead();
     }, this.config.heartbeatTimeoutMs);
     this.request('core.ping').then(
       () => {
@@ -624,11 +652,12 @@ export class RpcClient {
     }
     this.socket = null;
     try {
-      // 关连接后由 onclose 走同一条退避重连路径（只排一次，避免双倍退避）。
       socket.close();
     } catch {
-      this.scheduleReconnect();
+      // A failed close must not stop recovery.
     }
+    // onclose ignores detached sockets and may never arrive on a dead link.
+    this.scheduleReconnect();
   }
 
   // -------------------------------------------------------------------------
@@ -653,6 +682,16 @@ export class RpcClient {
       return;
     }
     if (!decoded || typeof decoded !== 'object') return;
+    if (import.meta.env.MODE === 'paired-acceptance' && decoded.method === 'workspace.paired') {
+      if (!this.allowWorkspaceShow || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
+      const p = decoded.params as Record<string, unknown> | null;
+      if (!p || typeof p.action !== 'string') return;
+      const group = ['prepareMessage','sendMessage','joinMember'].includes(p.action);
+      if (group ? (typeof p.id !== 'string' || !p.id || Object.keys(p).length !== 2)
+        : (!['prepareGroup','submitGroup'].includes(p.action) || Object.keys(p).length !== 1)) return;
+      for (const handler of this.pairedHandlers) handler(p.action, group ? String(p.id) : undefined);
+      return;
+    }
     if (decoded.method === 'workspace.inspect') {
       if (!this.allowWorkspaceShow || !this.inspectEditor || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
       const params = decoded.params as Record<string, unknown> | null;
@@ -660,6 +699,13 @@ export class RpcClient {
           'focus' in params.editor || Object.keys(params).length !== 2) return;
       const state = this.inspectEditor(params.editor);
       void this.request('workspace.report', {token: params.token, state}).catch(() => {});
+      return;
+    }
+    if (decoded.method === 'codex.auth.changed') {
+      if (decoded.jsonrpc === '2.0' && !('id' in decoded) && decoded.params &&
+          typeof decoded.params === 'object' && !Array.isArray(decoded.params) && !Object.keys(decoded.params).length) {
+        for (const handler of this.codexAccountHandlers) handler();
+      }
       return;
     }
     if (decoded.method === 'workspace.show') {
@@ -675,10 +721,10 @@ export class RpcClient {
       } else if ((target === 'session' || target === 'group' || target === 'compactionTemplate') && Object.keys(params).length === 2 &&
         'id' in params && typeof params.id === 'string' && params.id.trim()) {
         destination = { target, id: params.id };
-      } else if (target === 'group' && Object.keys(params).length === 3 &&
+      } else if (target === 'group' && (Object.keys(params).length === 3 || (Object.keys(params).length === 4 && 'sourceRef' in params && typeof params.sourceRef === 'string')) &&
         'id' in params && typeof params.id === 'string' && params.id.trim() &&
         'memberId' in params && typeof params.memberId === 'string' && params.memberId.trim()) {
-        destination = { target, id: params.id, memberId: params.memberId };
+        destination = { target, id: params.id, memberId: params.memberId, ...('sourceRef' in params && typeof params.sourceRef==='string' ? {sourceRef:params.sourceRef} : {}) };
       } else return;
       for (const handler of this.workspaceHandlers) handler(destination);
       return;
@@ -698,6 +744,7 @@ export class RpcClient {
       const error = new Error(
         `[${response.error.code}] ${response.error.message}`,
       );
+      Object.assign(error, { data: response.error.data });
       pending.reject(error);
     } else {
       pending.resolve(response.result);

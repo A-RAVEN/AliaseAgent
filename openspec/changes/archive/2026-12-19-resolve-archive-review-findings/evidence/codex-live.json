@@ -1,0 +1,1202 @@
+{
+  "groupId": "e1ceae37-f04c-4b6e-a82d-b6f5455b908a",
+  "members": [
+    {
+      "id": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+      "name": "调度"
+    },
+    {
+      "id": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+      "name": "核算"
+    }
+  ],
+  "templates": [
+    {
+      "systemPrompt": "你是群主，负责派工、独立核验和确认交付。使用群工具，避免代做。",
+      "name": "实测调度",
+      "model": "gpt-6.3-astra",
+      "provider": "@local/codex",
+      "tools": [
+        "read_file"
+      ]
+    },
+    {
+      "systemPrompt": "你是库存核算员，认领任务，使用授权工具实际完成交付并提交任务。",
+      "name": "实测核算",
+      "model": "gpt-6.3-astra",
+      "provider": "@local/codex",
+      "tools": [
+        "read_file",
+        "write_file"
+      ]
+    }
+  ],
+  "probe": {
+    "method": "provider.probe",
+    "entry": {
+      "id": "gpt-6.3-astra",
+      "display_name": "GPT-6.3-Astra"
+    },
+    "ok": true,
+    "source": "model/list"
+  },
+  "file": {
+    "source": [
+      "sku,warehouse,delta",
+      "LIME,E,12",
+      "PEAR,W,19",
+      "LIME,W,-5",
+      "FIG,E,8",
+      "FIG,W,6",
+      "PEAR,E,-21"
+    ],
+    "expected": [
+      "sku,total",
+      "FIG,14",
+      "LIME,7",
+      "PEAR,-2"
+    ],
+    "matches": true,
+    "actual": [
+      "sku,total",
+      "FIG,14",
+      "LIME,7",
+      "PEAR,-2"
+    ],
+    "hash": "74D08CD4BACC926605B7CA64AE27859A706E72C8052FBAD8E60BD9C1CC052228"
+  },
+  "indexes": [
+    {
+      "member": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+      "rows": [
+        [
+          "01a28916-9360-7912-9207-aedca9ccee89",
+          1797596470,
+          0,
+          "gpt-6.3-astra",
+          "vscode"
+        ]
+      ]
+    },
+    {
+      "member": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+      "rows": [
+        [
+          "01a28916-9360-7912-9207-aedca9ccee89",
+          1797596292,
+          0,
+          "gpt-6.3-astra",
+          "vscode"
+        ],
+        [
+          "01a28916-eeb6-7af0-b4a5-d5b86f7dc66b",
+          1797596458,
+          0,
+          "gpt-6.3-astra",
+          "vscode"
+        ]
+      ]
+    }
+  ],
+  "usage": [
+    {
+      "thread": "01a28916-9360-7912-9207-aedca9ccee89",
+      "sha256": "90B29595A1D80364E560F54DF3C88089225D3C5B6FB6ECC30AE39667489B31F4",
+      "turns": [
+        {
+          "turnId": "01a28916-a759-71e3-a5a0-b6dae50b3a29",
+          "model": "gpt-6.3-astra",
+          "start": "2026-12-18T12:18:13.062Z",
+          "end": "2026-12-18T12:18:28.4Z",
+          "cumulative": {
+            "input_tokens": 45365,
+            "cached_input_tokens": 40931,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 379,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 45744
+          }
+        },
+        {
+          "turnId": "01a28917-941a-79e2-99e7-9a22c6b0e7e8",
+          "model": "gpt-6.3-astra",
+          "start": "2026-12-18T12:19:13.604Z",
+          "end": "2026-12-18T12:19:31.09Z",
+          "cumulative": {
+            "input_tokens": 108965,
+            "cached_input_tokens": 103186,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 792,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 109757
+          }
+        },
+        {
+          "turnId": "01a28918-db39-7d10-aa9f-bcb4c5721228",
+          "model": "gpt-6.3-astra",
+          "start": "2026-12-18T12:20:37.33Z",
+          "end": "2026-12-18T12:20:43.404Z",
+          "cumulative": {
+            "input_tokens": 135767,
+            "cached_input_tokens": 129704,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 923,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 136690
+          }
+        },
+        {
+          "turnId": "01a28919-4904-74b1-a91a-300e31651ed2",
+          "model": "gpt-6.3-astra",
+          "start": "2026-12-18T12:21:05.438Z",
+          "end": "2026-12-18T12:21:10.261Z",
+          "cumulative": {
+            "input_tokens": 162980,
+            "cached_input_tokens": 156735,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 957,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 163937
+          }
+        }
+      ]
+    },
+    {
+      "thread": "01a28916-eeb6-7af0-b4a5-d5b86f7dc66b",
+      "sha256": "14A0837FCFD02636CB019084B891B2536A67764075BA2A78D23E2C5DB457C310",
+      "turns": [
+        {
+          "turnId": "01a28917-0284-76d3-97e4-14cb2aab93d5",
+          "model": "gpt-6.3-astra",
+          "start": "2026-12-18T12:18:36.36Z",
+          "end": "2026-12-18T12:19:03.767Z",
+          "cumulative": {
+            "input_tokens": 109640,
+            "cached_input_tokens": 103913,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 567,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 110207
+          }
+        },
+        {
+          "turnId": "01a28919-12ec-7bc0-823a-24abe403db32",
+          "model": "gpt-6.3-astra",
+          "start": "2026-12-18T12:20:51.592Z",
+          "end": "2026-12-18T12:20:58.324Z",
+          "cumulative": {
+            "input_tokens": 137151,
+            "cached_input_tokens": 130714,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 741,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 137892
+          }
+        }
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "instance": {
+        "pid": 11512,
+        "port": 49175,
+        "dataRootHash": "A11EC1F3264BDD9B33A7DA4FAA3B169B34A09B5F5F9B72920E20682037135D3A",
+        "shell": 54008,
+        "profile": "dev",
+        "time": "2026-12-18T20:14:11.1337107+08:00"
+      },
+      "builds": [
+        {
+          "file": "AliasAgent.Desktop.exe",
+          "sha256": "E4E617F643BB217A0BA58E88DD4535D75B00B62213FA7E50156A41A01B4A2371"
+        },
+        {
+          "file": "aliasagent.exe",
+          "sha256": "3603DDA6781E5B95A6013F765A1CE0F64BAF1D32CE38C9EF9A93675F115BFC44"
+        },
+        {
+          "file": "AliasAgent.Desktop.dll",
+          "sha256": "A41CEDED26222330CE3833192850C4BE07AC5E98B62A92B43B0629ACC92F59E0"
+        },
+        {
+          "file": "aliasagent-core.exe",
+          "sha256": "825404B1E5CF8363AC92663FC0A5B5BA4CD5343FE14E62A06114117675F04510"
+        },
+        {
+          "file": "index.html",
+          "sha256": "2DA3A6D8C767A0F0744AFD752FD8015B075588C7CA9621C0BE54B2F3891ED72D"
+        }
+      ],
+      "auth": [
+        {
+          "reply": {
+            "state": "signedOut",
+            "operationId": null
+          },
+          "at": "2026-12-18T20:14:49.7029509+08:00",
+          "method": "codex.auth.status",
+          "params": {}
+        },
+        {
+          "reply": {
+            "state": "pending",
+            "operationId": "95144e8d-cddc-4a4e-97e9-104f2f7f623a"
+          },
+          "at": "2026-12-18T20:14:50.3032465+08:00",
+          "method": "codex.auth.start",
+          "params": {}
+        },
+        {
+          "at": "2026-12-18T20:15:04.6791016+08:00",
+          "reply": {
+            "state": "pending",
+            "operationId": "95144e8d-cddc-4a4e-97e9-104f2f7f623a"
+          },
+          "method": "codex.auth.status",
+          "params": {
+            "operationId": "95144e8d-cddc-4a4e-97e9-104f2f7f623a"
+          }
+        },
+        {
+          "params": {
+            "operationId": "95144e8d-cddc-4a4e-97e9-104f2f7f623a"
+          },
+          "method": "codex.auth.status",
+          "at": "2026-12-18T20:15:28.8979254+08:00",
+          "reply": {
+            "state": "pending",
+            "operationId": "95144e8d-cddc-4a4e-97e9-104f2f7f623a"
+          }
+        },
+        {
+          "params": {
+            "operationId": "95144e8d-cddc-4a4e-97e9-104f2f7f623a"
+          },
+          "at": "2026-12-18T20:15:45.6697046+08:00",
+          "method": "codex.auth.status",
+          "reply": {
+            "state": "signedIn",
+            "operationId": "95144e8d-cddc-4a4e-97e9-104f2f7f623a"
+          }
+        },
+        {
+          "method": "codex.auth.status",
+          "at": "2026-12-18T20:17:33.0730687+08:00",
+          "params": {},
+          "reply": {
+            "state": "signedIn",
+            "operationId": null
+          }
+        }
+      ],
+      "cleanup": {
+        "alert": null,
+        "remaining": 0,
+        "pid": 54008,
+        "time": "2026-12-18T20:20:05.509636+08:00",
+        "listeners": 0,
+        "exit": 0
+      },
+      "request": {
+        "text": "群主请发布一项任务指派给核算。核算请认领，使用 read_file 读工作区 stock.csv，按 sku 汇总 delta 按 sku 升序写 totals.csv（列头 sku,total），复读核对并提交任务。群主请独立核验并确认任务，在群内汇报各项数值。两位均需在群内发言时各自选一个独特核验代号并写出来，便于后续追踪。仅使用 AliasAgent 工具，不做其他工作。",
+        "groupId": "e1ceae37-f04c-4b6e-a82d-b6f5455b908a",
+        "clientSendId": "e684c22d-fd8b-45dc-ba36-04def3f830df"
+      },
+      "result": {
+        "groupId": "e1ceae37-f04c-4b6e-a82d-b6f5455b908a",
+        "clientSendId": "e684c22d-fd8b-45dc-ba36-04def3f830df",
+        "status": "completed",
+        "stopReason": "all_passed",
+        "evidenceCompleteness": "complete",
+        "userSeq": 1,
+        "publicMessages": [
+          {
+            "attachments": [],
+            "author": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "content": "【工作 W9ccdd278-a622-48a7-8ca8-292eaeadc53c · publish → open】核算负责按 sku 汇总 stock.csv 并生成 totals.csv\n验收条件：仅用 AliasAgent 工具。认领后用 read_file 读取工作区 stock.csv，逐 sku 求 delta 总和，按 sku 升序写入工作区 totals.csv，表头为 sku,total。复读核对后提交，群内列出自选独特核验代号、文件路径及各项数值。",
+            "id": "128fdb81-cd75-48f1-84e0-508103267db3",
+            "role": "assistant",
+            "seq": 2,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "content": "我的核验代号是「青松47」。已发布一项库存汇总任务，请核算认领。请仅用 AliasAgent 工具，通过 read_file 读取工作区 stock.csv，按 sku 汇总 delta，按 sku 升序写入 totals.csv，表头为 sku,total。请复读核对后提交，并在群内写出你自选的独特核验代号和各项数值。我会独立复算并核对文件后确认任务。",
+            "id": "cf4ee504-8410-4659-9136-2c84c5e0abe5",
+            "role": "assistant",
+            "seq": 5,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "content": "【工作 W9ccdd278-a622-48a7-8ca8-292eaeadc53c · claim → active】核算负责按 sku 汇总 stock.csv 并生成 totals.csv\n我的核验代号为青鹭-7392。",
+            "id": "d6e28c7b-edaa-4bd2-8aa1-ad973e92e32b",
+            "role": "assistant",
+            "seq": 6,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "content": "【工作 W9ccdd278-a622-48a7-8ca8-292eaeadc53c · submit → submitted】核算负责按 sku 汇总 stock.csv 并生成 totals.csv",
+            "id": "37765785-c235-494b-a5f8-7874fe1ec01f",
+            "role": "assistant",
+            "seq": 7,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "content": "青鹭-7392｜我已生成并复读工作区 totals.csv，表头、SKU 升序和各项合计均已核对。",
+            "id": "8ba34fbb-1d15-4450-aa9b-753738566ba3",
+            "role": "assistant",
+            "seq": 8,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "content": "我的核验代号为 **青鹭-7392**。我已将工作区 `stock.csv` 的 6 笔变动按 SKU 升序汇总至 `./totals.csv`，复读核对无误，已提交任务，待群主验收。\n\n| SKU | delta 合计 |\n|---|---:|\n| FIG | 8 + 6 = 14 |\n| LIME | 12 − 5 = 7 |\n| PEAR | 19 − 21 = −2 |",
+            "id": "6c098ae2-1d92-47f0-a22b-f1a98a446b81",
+            "role": "assistant",
+            "seq": 11,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "content": "【工作 W9ccdd278-a622-48a7-8ca8-292eaeadc53c · confirm → done】核算负责按 sku 汇总 stock.csv 并生成 totals.csv",
+            "id": "9167e619-daba-4cbb-adad-f99de9a8b10a",
+            "role": "assistant",
+            "seq": 12,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "content": "我的核验代号是 **青松47**。我已独立复算 `./stock.csv` 的 6 笔变动，结果与 `./totals.csv` 逐项一致。表头为 `sku,total`，三项按 SKU 升序排列。**任务已验收确认，状态为 done。**\n\n| SKU | 复算 | 合计 |\n|---|---:|---:|\n| FIG | 8 + 6 | 14 |\n| LIME | 12 − 5 | 7 |\n| PEAR | 19 − 21 | −2 |",
+            "id": "51d4f7de-dd58-4bf0-a28a-afedc6c679c2",
+            "role": "assistant",
+            "seq": 15,
+            "visibility": "public"
+          }
+        ],
+        "toolSummaries": [
+          {
+            "afterSeq": 1,
+            "callId": "31b101f1-104b-4596-b1cc-d2ddd4d25ef7",
+            "id": "31b101f1-104b-4596-b1cc-d2ddd4d25ef7",
+            "memberId": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "order": 1,
+            "runId": "f35514d7-c2f2-4b4e-875a-96bb29107ac3",
+            "status": "done",
+            "toolName": "group_work"
+          },
+          {
+            "afterSeq": 5,
+            "callId": "75c8c33a-424f-415f-ab35-ce8d2eb925aa",
+            "id": "75c8c33a-424f-415f-ab35-ce8d2eb925aa",
+            "memberId": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "order": 3,
+            "runId": "39fb76df-2cd8-4e37-9f89-2f7e88a80676",
+            "status": "done",
+            "toolName": "group_work"
+          },
+          {
+            "afterSeq": 6,
+            "callId": "2ae95c45-b67d-4f4c-899a-ca1ea91b53b6",
+            "id": "2ae95c45-b67d-4f4c-899a-ca1ea91b53b6",
+            "memberId": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "order": 5,
+            "runId": "39fb76df-2cd8-4e37-9f89-2f7e88a80676",
+            "status": "done",
+            "toolName": "read_file"
+          },
+          {
+            "afterSeq": 6,
+            "callId": "54a6f8fe-85f3-43a3-b978-3b7b73a30b07",
+            "id": "54a6f8fe-85f3-43a3-b978-3b7b73a30b07",
+            "memberId": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "order": 7,
+            "runId": "39fb76df-2cd8-4e37-9f89-2f7e88a80676",
+            "status": "done",
+            "toolName": "write_file"
+          },
+          {
+            "afterSeq": 6,
+            "callId": "a671ee6a-6426-4914-ae94-1ee088992452",
+            "id": "a671ee6a-6426-4914-ae94-1ee088992452",
+            "memberId": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "order": 9,
+            "runId": "39fb76df-2cd8-4e37-9f89-2f7e88a80676",
+            "status": "done",
+            "toolName": "read_file"
+          },
+          {
+            "afterSeq": 6,
+            "callId": "3b2d12d4-910b-449b-9970-6df311b35316",
+            "id": "3b2d12d4-910b-449b-9970-6df311b35316",
+            "memberId": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "order": 11,
+            "runId": "39fb76df-2cd8-4e37-9f89-2f7e88a80676",
+            "status": "done",
+            "toolName": "group_work"
+          },
+          {
+            "afterSeq": 11,
+            "callId": "1ccd7c1e-78b9-4fac-bc87-59a719056700",
+            "id": "1ccd7c1e-78b9-4fac-bc87-59a719056700",
+            "memberId": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "order": 13,
+            "runId": "cfba6148-827e-4780-a456-10fcb9dff97f",
+            "status": "done",
+            "toolName": "read_file"
+          },
+          {
+            "afterSeq": 11,
+            "callId": "308af3dc-453e-46e9-a7fa-92b99e928cab",
+            "id": "308af3dc-453e-46e9-a7fa-92b99e928cab",
+            "memberId": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "order": 15,
+            "runId": "cfba6148-827e-4780-a456-10fcb9dff97f",
+            "status": "done",
+            "toolName": "read_file"
+          },
+          {
+            "afterSeq": 11,
+            "callId": "28a99176-a44f-41dc-9885-1fba85bd2ab7",
+            "id": "28a99176-a44f-41dc-9885-1fba85bd2ab7",
+            "memberId": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "order": 17,
+            "runId": "cfba6148-827e-4780-a456-10fcb9dff97f",
+            "status": "done",
+            "toolName": "group_work"
+          }
+        ],
+        "routingDecisions": [
+          {
+            "fallback": false,
+            "inputTokens": 11849,
+            "model": "gpt-6.3-astra",
+            "outputTokens": 39,
+            "ownerMemberId": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "reason": null,
+            "selectedMemberIds": [
+              "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee"
+            ],
+            "triggerSeq": 1
+          },
+          {
+            "fallback": false,
+            "inputTokens": 13179,
+            "model": "gpt-6.3-astra",
+            "outputTokens": 91,
+            "ownerMemberId": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "reason": "群主判断无人需要回应（选空）",
+            "selectedMemberIds": [],
+            "triggerSeq": 11
+          }
+        ]
+      },
+      "threads": [
+        {
+          "calls": [
+            {
+              "input": "text(ALL_TOOLS.filter(x=>/group_work|group_route/.test(x.name)))\n",
+              "timestamp": "2026-12-18T12:18:16.205Z",
+              "name": "exec",
+              "id": "call_17a4c4a2b94e45959127e773a6570c2c"
+            },
+            {
+              "input": "text((await tools.mcp__aliasagent__group_work({action:\"publish\",tasks:[{title:\"核算负责按 sku 汇总 stock.csv 并生成 totals.csv\",acceptance:\"仅用 AliasAgent 工具。认领后用 read_file 读取工作区 stock.csv，逐 sku 求 delta 总和，按 sku 升序写入工作区 totals.csv，表头为 sku,total。复读核对后提交，群内列出自选独特核验代号、文件路径及各项数值。\"}]})).content)\n",
+              "timestamp": "2026-12-18T12:18:21.777Z",
+              "name": "exec",
+              "id": "call_2774030c13c24af18a6f4613ea8346b5"
+            },
+            {
+              "input": "await tools.mcp__aliasagent__group_route({pass:false,message:\"我的核验代号是「青松47」。已发布一项库存汇总任务，请核算认领。请仅用 AliasAgent 工具，通过 read_file 读取工作区 stock.csv，按 sku 汇总 delta，按 sku 升序写入 totals.csv，表头为 sku,total。请复读核对后提交，并在群内写出你自选的独特核验代号和各项数值。我会独立复算并核对文件后确认任务。\",members:[\"核算\"]})\n",
+              "timestamp": "2026-12-18T12:18:25.915Z",
+              "name": "exec",
+              "id": "call_06c3bf240da84242a0303336a7bffcff"
+            },
+            {
+              "input": "text(ALL_TOOLS.find(x=>x.name.endsWith(\"__read_file\")))\n",
+              "timestamp": "2026-12-18T12:19:17.724Z",
+              "name": "exec",
+              "id": "call_64218015837048abbffa0c794b8263c8"
+            },
+            {
+              "input": "for(const path of [\"stock.csv\",\"totals.csv\"])text((await tools.mcp__aliasagent__read_file({path})).content)\n",
+              "timestamp": "2026-12-18T12:19:20.685Z",
+              "name": "exec",
+              "id": "call_a704aa701bc840069b5b1a0057f7db77"
+            },
+            {
+              "input": "text((await tools.mcp__aliasagent__group_work({action:\"confirm\",id:\"W9ccdd278-a622-48a7-8ca8-292eaeadc53c\"})).content)\n",
+              "timestamp": "2026-12-18T12:19:23.124Z",
+              "name": "exec",
+              "id": "call_622d8325a37d428093dd9d15a83ad9ae"
+            },
+            {
+              "input": "await tools.mcp__aliasagent__group_route({pass:false,members:[],message:\"我的核验代号是 **青松47**。我已独立复算 `./stock.csv` 的 6 笔变动，结果与 `./totals.csv` 逐项一致。表头为 `sku,total`，三项按 SKU 升序排列。**任务已验收确认，状态为 done。**\\n\\n| SKU | 复算 | 合计 |\\n|---|---:|---:|\\n| FIG | 8 + 6 | 14 |\\n| LIME | 12 − 5 | 7 |\\n| PEAR | 19 − 21 | −2 |\"})\n",
+              "timestamp": "2026-12-18T12:19:27.799Z",
+              "name": "exec",
+              "id": "call_29d9bc11bd1a424d86b3f86c35536724"
+            }
+          ],
+          "models": [
+            "gpt-6.3-astra",
+            "gpt-6.3-astra"
+          ],
+          "thread": "01a28916-9360-7912-9207-aedca9ccee89",
+          "hash": "4235721EBEB7165F48C49F0FBD9A3FC7AC063B998725AE7F9CE1F660FD40EAD2"
+        },
+        {
+          "calls": [
+            {
+              "input": "text(ALL_TOOLS.filter(t=>t.name.endsWith(\"group_work\")))\n",
+              "timestamp": "2026-12-18T12:18:39.301Z",
+              "name": "exec",
+              "id": "call_b4f10da9466b4fc19670d5cc1266ace1"
+            },
+            {
+              "input": "store(\"id\",\"W9ccdd278-a622-48a7-8ca8-292eaeadc53c\");text((await tools.mcp__aliasagent__group_work({action:\"claim\",id:load(\"id\"),message:\"我的核验代号为青鹭-7392。\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:42.895Z",
+              "name": "exec",
+              "id": "call_0b57031f81934647b69d1258dcf321fc"
+            },
+            {
+              "input": "text(ALL_TOOLS.filter(t=>/__(read_file|write_file|group_react)$/.test(t.name)))\n",
+              "timestamp": "2026-12-18T12:18:45.326Z",
+              "name": "exec",
+              "id": "call_49318690e63744628c9a18a16d4e859f"
+            },
+            {
+              "input": "text((await tools.mcp__aliasagent__read_file({path:\"stock.csv\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:47.916Z",
+              "name": "exec",
+              "id": "call_c8a7dc88f93549f1be41f1b595707fa4"
+            },
+            {
+              "input": "text((await tools.mcp__aliasagent__write_file({path:\"totals.csv\",content:\"sku,total\\nFIG,14\\nLIME,7\\nPEAR,-2\\n\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:50.661Z",
+              "name": "exec",
+              "id": "call_08d08a3e27d9470c93f260ab4c79d9df"
+            },
+            {
+              "input": "text((await tools.mcp__aliasagent__read_file({path:\"totals.csv\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:52.729Z",
+              "name": "exec",
+              "id": "call_292c85821d364fcda438c1486faa8dd9"
+            },
+            {
+              "input": "text((await tools.mcp__aliasagent__group_work({action:\"submit\",id:load(\"id\"),message:\"青鹭-7392｜我已生成并复读工作区 totals.csv，表头、SKU 升序和各项合计均已核对。\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:55.976Z",
+              "name": "exec",
+              "id": "call_a4afb5fadb86434c88055fcce406308c"
+            },
+            {
+              "input": "text((await tools.mcp__aliasagent__group_react({pass:false,message:\"我的核验代号为 **青鹭-7392**。我已将工作区 `stock.csv` 的 6 笔变动按 SKU 升序汇总至 `./totals.csv`，复读核对无误，已提交任务，待群主验收。\\n\\n| SKU | delta 合计 |\\n|---|---:|\\n| FIG | 8 + 6 = 14 |\\n| LIME | 12 − 5 = 7 |\\n| PEAR | 19 − 21 = −2 |\"})).content)\n",
+              "timestamp": "2026-12-18T12:19:00.553Z",
+              "name": "exec",
+              "id": "call_cf5e0350874d4aaaa8ecb26b12935e5f"
+            }
+          ],
+          "models": [
+            "gpt-6.3-astra"
+          ],
+          "thread": "01a28916-eeb6-7af0-b4a5-d5b86f7dc66b",
+          "hash": "F25471BE4F9A089B2AFBF06E9E1C4CEB470C455F220A6BF284677800BFB95939"
+        }
+      ]
+    },
+    {
+      "instance": {
+        "pid": 32324,
+        "port": 49175,
+        "dataRootHash": "A11EC1F3264BDD9B33A7DA4FAA3B169B34A09B5F5F9B72920E20682037135D3A",
+        "shell": 32612,
+        "profile": "dev",
+        "time": "2026-12-18T20:20:17.5060334+08:00"
+      },
+      "builds": [
+        {
+          "file": "AliasAgent.Desktop.exe",
+          "sha256": "E4E617F643BB217A0BA58E88DD4535D75B00B62213FA7E50156A41A01B4A2371"
+        },
+        {
+          "file": "aliasagent.exe",
+          "sha256": "3603DDA6781E5B95A6013F765A1CE0F64BAF1D32CE38C9EF9A93675F115BFC44"
+        },
+        {
+          "file": "AliasAgent.Desktop.dll",
+          "sha256": "A41CEDED26222330CE3833192850C4BE07AC5E98B62A92B43B0629ACC92F59E0"
+        },
+        {
+          "file": "aliasagent-core.exe",
+          "sha256": "825404B1E5CF8363AC92663FC0A5B5BA4CD5343FE14E62A06114117675F04510"
+        },
+        {
+          "file": "index.html",
+          "sha256": "2DA3A6D8C767A0F0744AFD752FD8015B075588C7CA9621C0BE54B2F3891ED72D"
+        }
+      ],
+      "auth": [
+        {
+          "method": "codex.auth.status",
+          "params": {},
+          "at": "2026-12-18T20:20:26.6909728+08:00",
+          "reply": {
+            "state": "signedIn",
+            "operationId": null
+          }
+        },
+        {
+          "at": "2026-12-18T20:21:39.9718249+08:00",
+          "params": {},
+          "method": "codex.auth.start",
+          "reply": {
+            "state": "pending",
+            "operationId": "2b9554e8-e6d8-4c53-b9ba-a7e5ae33ec5f"
+          }
+        },
+        {
+          "at": "2026-12-18T20:21:42.9479428+08:00",
+          "params": {
+            "operationId": "2b9554e8-e6d8-4c53-b9ba-a7e5ae33ec5f"
+          },
+          "method": "codex.auth.status",
+          "reply": {
+            "state": "pending",
+            "operationId": "2b9554e8-e6d8-4c53-b9ba-a7e5ae33ec5f"
+          }
+        },
+        {
+          "at": "2026-12-18T20:21:42.9948114+08:00",
+          "params": {
+            "operationId": "2b9554e8-e6d8-4c53-b9ba-a7e5ae33ec5f"
+          },
+          "method": "codex.auth.cancel",
+          "reply": {
+            "state": "cancelling",
+            "operationId": "2b9554e8-e6d8-4c53-b9ba-a7e5ae33ec5f"
+          }
+        },
+        {
+          "at": "2026-12-18T20:21:46.0348758+08:00",
+          "params": {
+            "operationId": "2b9554e8-e6d8-4c53-b9ba-a7e5ae33ec5f"
+          },
+          "method": "codex.auth.status",
+          "reply": {
+            "state": "cancelled",
+            "operationId": "2b9554e8-e6d8-4c53-b9ba-a7e5ae33ec5f"
+          }
+        },
+        {
+          "params": {},
+          "method": "codex.auth.status",
+          "at": "2026-12-18T20:22:05.9210427+08:00",
+          "reply": {
+            "state": "signedIn",
+            "operationId": null
+          }
+        }
+      ],
+      "cleanup": {
+        "exit": 0,
+        "pid": 32612,
+        "time": "2026-12-18T20:24:26.2500897+08:00",
+        "remaining": 0,
+        "listeners": 0,
+        "alert": null
+      },
+      "request": {
+        "text": "重启续聊核对。请调度和核算两位分别在群内用自己的身份发一条消息，只报各自上一次选的核验代号，并说自己上次做了什么。不允许替对方回答，无需新任务或文件操作。",
+        "clientSendId": "3756ea14-c097-4cc8-a4dd-99a7e20fe2e4",
+        "groupId": "e1ceae37-f04c-4b6e-a82d-b6f5455b908a"
+      },
+      "result": {
+        "groupId": "e1ceae37-f04c-4b6e-a82d-b6f5455b908a",
+        "clientSendId": "3756ea14-c097-4cc8-a4dd-99a7e20fe2e4",
+        "status": "completed",
+        "stopReason": "all_passed",
+        "evidenceCompleteness": "complete",
+        "userSeq": 16,
+        "publicMessages": [
+          {
+            "attachments": [],
+            "author": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "content": "我的核验代号是「青松47」。上次我发布了库存汇总任务，独立复算了 stock.csv 的 6 笔变动，核对了 totals.csv 的各项合计、表头和排序，并确认验收。",
+            "id": "d6efa0d2-fa1b-4882-b33b-b7600b7b5ec9",
+            "role": "assistant",
+            "seq": 18,
+            "visibility": "public"
+          },
+          {
+            "attachments": [],
+            "author": "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee",
+            "content": "我的核验代号是「青鹭-7392」。我上次认领了库存汇总任务，读取 `stock.csv`，按 SKU 汇总 `delta`，按 SKU 升序写入 `totals.csv`，复读核对后提交了任务。",
+            "id": "882e0206-f996-44e3-ab88-f78b7f107ef3",
+            "role": "assistant",
+            "seq": 21,
+            "visibility": "public"
+          }
+        ],
+        "toolSummaries": [],
+        "routingDecisions": [
+          {
+            "fallback": false,
+            "inputTokens": 13457,
+            "model": "gpt-6.3-astra",
+            "outputTokens": 42,
+            "ownerMemberId": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "reason": null,
+            "selectedMemberIds": [
+              "68ec88e8-027d-4ef3-9f87-ac3d51c2d0ee"
+            ],
+            "triggerSeq": 16
+          },
+          {
+            "fallback": false,
+            "inputTokens": 13633,
+            "model": "gpt-6.3-astra",
+            "outputTokens": 4,
+            "ownerMemberId": "3bb18776-7739-4f15-b577-5d304ad2ff7a",
+            "reason": "群主判断无人需要回应（选空）",
+            "selectedMemberIds": [],
+            "triggerSeq": 21
+          }
+        ]
+      },
+      "threads": [
+        {
+          "hash": "90B29595A1D80364E560F54DF3C88089225D3C5B6FB6ECC30AE39667489B31F4",
+          "thread": "01a28916-9360-7912-9207-aedca9ccee89",
+          "models": [
+            "gpt-6.3-astra",
+            "gpt-6.3-astra",
+            "gpt-6.3-astra",
+            "gpt-6.3-astra"
+          ],
+          "calls": [
+            {
+              "name": "exec",
+              "input": "text(ALL_TOOLS.filter(x=>/group_work|group_route/.test(x.name)))\n",
+              "timestamp": "2026-12-18T12:18:16.205Z",
+              "id": "call_17a4c4a2b94e45959127e773a6570c2c"
+            },
+            {
+              "name": "exec",
+              "input": "text((await tools.mcp__aliasagent__group_work({action:\"publish\",tasks:[{title:\"核算负责按 sku 汇总 stock.csv 并生成 totals.csv\",acceptance:\"仅用 AliasAgent 工具。认领后用 read_file 读取工作区 stock.csv，逐 sku 求 delta 总和，按 sku 升序写入工作区 totals.csv，表头为 sku,total。复读核对后提交，群内列出自选独特核验代号、文件路径及各项数值。\"}]})).content)\n",
+              "timestamp": "2026-12-18T12:18:21.777Z",
+              "id": "call_2774030c13c24af18a6f4613ea8346b5"
+            },
+            {
+              "name": "exec",
+              "input": "await tools.mcp__aliasagent__group_route({pass:false,message:\"我的核验代号是「青松47」。已发布一项库存汇总任务，请核算认领。请仅用 AliasAgent 工具，通过 read_file 读取工作区 stock.csv，按 sku 汇总 delta，按 sku 升序写入 totals.csv，表头为 sku,total。请复读核对后提交，并在群内写出你自选的独特核验代号和各项数值。我会独立复算并核对文件后确认任务。\",members:[\"核算\"]})\n",
+              "timestamp": "2026-12-18T12:18:25.915Z",
+              "id": "call_06c3bf240da84242a0303336a7bffcff"
+            },
+            {
+              "name": "exec",
+              "input": "text(ALL_TOOLS.find(x=>x.name.endsWith(\"__read_file\")))\n",
+              "timestamp": "2026-12-18T12:19:17.724Z",
+              "id": "call_64218015837048abbffa0c794b8263c8"
+            },
+            {
+              "name": "exec",
+              "input": "for(const path of [\"stock.csv\",\"totals.csv\"])text((await tools.mcp__aliasagent__read_file({path})).content)\n",
+              "timestamp": "2026-12-18T12:19:20.685Z",
+              "id": "call_a704aa701bc840069b5b1a0057f7db77"
+            },
+            {
+              "name": "exec",
+              "input": "text((await tools.mcp__aliasagent__group_work({action:\"confirm\",id:\"W9ccdd278-a622-48a7-8ca8-292eaeadc53c\"})).content)\n",
+              "timestamp": "2026-12-18T12:19:23.124Z",
+              "id": "call_622d8325a37d428093dd9d15a83ad9ae"
+            },
+            {
+              "name": "exec",
+              "input": "await tools.mcp__aliasagent__group_route({pass:false,members:[],message:\"我的核验代号是 **青松47**。我已独立复算 `./stock.csv` 的 6 笔变动，结果与 `./totals.csv` 逐项一致。表头为 `sku,total`，三项按 SKU 升序排列。**任务已验收确认，状态为 done。**\\n\\n| SKU | 复算 | 合计 |\\n|---|---:|---:|\\n| FIG | 8 + 6 | 14 |\\n| LIME | 12 − 5 | 7 |\\n| PEAR | 19 − 21 | −2 |\"})\n",
+              "timestamp": "2026-12-18T12:19:27.799Z",
+              "id": "call_29d9bc11bd1a424d86b3f86c35536724"
+            },
+            {
+              "name": "exec",
+              "input": "await tools.mcp__aliasagent__group_route({pass:false,message:\"我的核验代号是「青松47」。上次我发布了库存汇总任务，独立复算了 stock.csv 的 6 笔变动，核对了 totals.csv 的各项合计、表头和排序，并确认验收。\",members:[\"核算\"]})\n",
+              "timestamp": "2026-12-18T12:20:40.857Z",
+              "id": "call_2990c12413f24a699254aa02fa6b01b0"
+            },
+            {
+              "name": "exec",
+              "input": "await tools.mcp__aliasagent__group_route({pass:true,message:\"\",members:[]})\n",
+              "timestamp": "2026-12-18T12:21:08.364Z",
+              "id": "call_375dd88d7b7e4545a7e987ee6851473d"
+            }
+          ]
+        },
+        {
+          "hash": "14A0837FCFD02636CB019084B891B2536A67764075BA2A78D23E2C5DB457C310",
+          "thread": "01a28916-eeb6-7af0-b4a5-d5b86f7dc66b",
+          "models": [
+            "gpt-6.3-astra",
+            "gpt-6.3-astra"
+          ],
+          "calls": [
+            {
+              "name": "exec",
+              "input": "text(ALL_TOOLS.filter(t=>t.name.endsWith(\"group_work\")))\n",
+              "timestamp": "2026-12-18T12:18:39.301Z",
+              "id": "call_b4f10da9466b4fc19670d5cc1266ace1"
+            },
+            {
+              "name": "exec",
+              "input": "store(\"id\",\"W9ccdd278-a622-48a7-8ca8-292eaeadc53c\");text((await tools.mcp__aliasagent__group_work({action:\"claim\",id:load(\"id\"),message:\"我的核验代号为青鹭-7392。\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:42.895Z",
+              "id": "call_0b57031f81934647b69d1258dcf321fc"
+            },
+            {
+              "name": "exec",
+              "input": "text(ALL_TOOLS.filter(t=>/__(read_file|write_file|group_react)$/.test(t.name)))\n",
+              "timestamp": "2026-12-18T12:18:45.326Z",
+              "id": "call_49318690e63744628c9a18a16d4e859f"
+            },
+            {
+              "name": "exec",
+              "input": "text((await tools.mcp__aliasagent__read_file({path:\"stock.csv\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:47.916Z",
+              "id": "call_c8a7dc88f93549f1be41f1b595707fa4"
+            },
+            {
+              "name": "exec",
+              "input": "text((await tools.mcp__aliasagent__write_file({path:\"totals.csv\",content:\"sku,total\\nFIG,14\\nLIME,7\\nPEAR,-2\\n\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:50.661Z",
+              "id": "call_08d08a3e27d9470c93f260ab4c79d9df"
+            },
+            {
+              "name": "exec",
+              "input": "text((await tools.mcp__aliasagent__read_file({path:\"totals.csv\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:52.729Z",
+              "id": "call_292c85821d364fcda438c1486faa8dd9"
+            },
+            {
+              "name": "exec",
+              "input": "text((await tools.mcp__aliasagent__group_work({action:\"submit\",id:load(\"id\"),message:\"青鹭-7392｜我已生成并复读工作区 totals.csv，表头、SKU 升序和各项合计均已核对。\"})).content)\n",
+              "timestamp": "2026-12-18T12:18:55.976Z",
+              "id": "call_a4afb5fadb86434c88055fcce406308c"
+            },
+            {
+              "name": "exec",
+              "input": "text((await tools.mcp__aliasagent__group_react({pass:false,message:\"我的核验代号为 **青鹭-7392**。我已将工作区 `stock.csv` 的 6 笔变动按 SKU 升序汇总至 `./totals.csv`，复读核对无误，已提交任务，待群主验收。\\n\\n| SKU | delta 合计 |\\n|---|---:|\\n| FIG | 8 + 6 = 14 |\\n| LIME | 12 − 5 = 7 |\\n| PEAR | 19 − 21 = −2 |\"})).content)\n",
+              "timestamp": "2026-12-18T12:19:00.553Z",
+              "id": "call_cf5e0350874d4aaaa8ecb26b12935e5f"
+            },
+            {
+              "name": "exec",
+              "input": "text((await tools.mcp__aliasagent__group_react({pass:false,message:\"我的核验代号是「青鹭-7392」。我上次认领了库存汇总任务，读取 `stock.csv`，按 SKU 汇总 `delta`，按 SKU 升序写入 `totals.csv`，复读核对后提交了任务。\"})).content)\n",
+              "timestamp": "2026-12-18T12:20:55.34Z",
+              "id": "call_3096378ad53f4730a378b2d7807a9aaf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "instance": {
+        "pid": 36320,
+        "port": 49175,
+        "dataRootHash": "A11EC1F3264BDD9B33A7DA4FAA3B169B34A09B5F5F9B72920E20682037135D3A",
+        "shell": 56984,
+        "profile": "dev",
+        "time": "2026-12-18T20:24:35.2689385+08:00"
+      },
+      "builds": [
+        {
+          "file": "AliasAgent.Desktop.exe",
+          "sha256": "E4E617F643BB217A0BA58E88DD4535D75B00B62213FA7E50156A41A01B4A2371"
+        },
+        {
+          "file": "aliasagent.exe",
+          "sha256": "3603DDA6781E5B95A6013F765A1CE0F64BAF1D32CE38C9EF9A93675F115BFC44"
+        },
+        {
+          "file": "AliasAgent.Desktop.dll",
+          "sha256": "A41CEDED26222330CE3833192850C4BE07AC5E98B62A92B43B0629ACC92F59E0"
+        },
+        {
+          "file": "aliasagent-core.exe",
+          "sha256": "825404B1E5CF8363AC92663FC0A5B5BA4CD5343FE14E62A06114117675F04510"
+        },
+        {
+          "file": "index.html",
+          "sha256": "C87AF1D8BE915715B08D432893851218D0E551F791078AC5A09663A3F66BA647"
+        }
+      ],
+      "auth": [
+        {
+          "method": "codex.auth.status",
+          "reply": {
+            "state": "signedIn",
+            "operationId": null
+          },
+          "params": {},
+          "at": "2026-12-18T20:24:48.2951011+08:00"
+        },
+        {
+          "params": {},
+          "method": "codex.auth.start",
+          "at": "2026-12-18T20:25:02.7248685+08:00",
+          "reply": {
+            "state": "pending",
+            "operationId": "d97c02a0-8124-4965-8632-13e680231bb0"
+          }
+        },
+        {
+          "params": {
+            "operationId": "d97c02a0-8124-4965-8632-13e680231bb0"
+          },
+          "method": "codex.auth.status",
+          "at": "2026-12-18T20:25:05.5556786+08:00",
+          "reply": {
+            "state": "pending",
+            "operationId": "d97c02a0-8124-4965-8632-13e680231bb0"
+          }
+        },
+        {
+          "params": {
+            "operationId": "d97c02a0-8124-4965-8632-13e680231bb0"
+          },
+          "method": "codex.auth.cancel",
+          "at": "2026-12-18T20:25:05.6029507+08:00",
+          "reply": {
+            "state": "cancelling",
+            "operationId": "d97c02a0-8124-4965-8632-13e680231bb0"
+          }
+        },
+        {
+          "params": {
+            "operationId": "d97c02a0-8124-4965-8632-13e680231bb0"
+          },
+          "method": "codex.auth.status",
+          "at": "2026-12-18T20:25:12.6521579+08:00",
+          "reply": {
+            "state": "cancelled",
+            "operationId": "d97c02a0-8124-4965-8632-13e680231bb0"
+          }
+        },
+        {
+          "params": {},
+          "method": "codex.auth.status",
+          "at": "2026-12-18T20:25:19.6226278+08:00",
+          "reply": {
+            "state": "signedIn",
+            "operationId": null
+          }
+        },
+        {
+          "at": "2026-12-18T20:25:39.9480148+08:00",
+          "params": {},
+          "method": "codex.auth.logout",
+          "reply": {
+            "state": "signedOut",
+            "operationId": null
+          }
+        },
+        {
+          "at": "2026-12-18T20:25:40.2987722+08:00",
+          "params": {},
+          "method": "codex.auth.status",
+          "reply": {
+            "state": "signedOut",
+            "operationId": null
+          }
+        }
+      ],
+      "cleanup": {
+        "time": "2026-12-18T20:26:10.0648767+08:00",
+        "remaining": 0,
+        "alert": null,
+        "listeners": 0,
+        "pid": 56984,
+        "exit": 0
+      }
+    }
+  ],
+  "sidebar": [
+    {
+      "stage": "before",
+      "at": "2026-12-18T20:13:42.7687942+08:00",
+      "recent": 8,
+      "history": 5,
+      "pinned": 1,
+      "done": true,
+      "unavailableHosts": 0,
+      "unavailableSources": 0,
+      "changes": {},
+      "matches": 0
+    },
+    {
+      "stage": "authorized",
+      "at": "2026-12-18T20:16:08.1440986+08:00",
+      "recent": 8,
+      "history": 5,
+      "pinned": 1,
+      "done": true,
+      "unavailableHosts": 0,
+      "unavailableSources": 0,
+      "changes": {
+        "recent": {
+          "added": 0,
+          "removed": 0
+        },
+        "history": {
+          "added": 0,
+          "removed": 0
+        },
+        "pinned": {
+          "added": 0,
+          "removed": 0
+        }
+      },
+      "matches": 0
+    },
+    {
+      "stage": "during",
+      "at": "2026-12-18T20:18:33.3733094+08:00",
+      "recent": 8,
+      "history": 5,
+      "pinned": 1,
+      "done": true,
+      "unavailableHosts": 0,
+      "unavailableSources": 0,
+      "changes": {
+        "recent": {
+          "added": 0,
+          "removed": 0
+        },
+        "history": {
+          "added": 0,
+          "removed": 0
+        },
+        "pinned": {
+          "added": 0,
+          "removed": 0
+        }
+      },
+      "matches": 0
+    },
+    {
+      "stage": "after",
+      "at": "2026-12-18T20:20:11.5393986+08:00",
+      "recent": 8,
+      "history": 5,
+      "pinned": 1,
+      "done": true,
+      "unavailableHosts": 0,
+      "unavailableSources": 0,
+      "changes": {
+        "recent": {
+          "added": 0,
+          "removed": 0
+        },
+        "history": {
+          "added": 0,
+          "removed": 0
+        },
+        "pinned": {
+          "added": 0,
+          "removed": 0
+        }
+      },
+      "matches": 0
+    },
+    {
+      "stage": "restarted",
+      "at": "2026-12-18T20:20:41.08825+08:00",
+      "recent": 8,
+      "history": 5,
+      "pinned": 1,
+      "done": true,
+      "unavailableHosts": 0,
+      "unavailableSources": 0,
+      "changes": {
+        "recent": {
+          "added": 0,
+          "removed": 0
+        },
+        "history": {
+          "added": 0,
+          "removed": 0
+        },
+        "pinned": {
+          "added": 0,
+          "removed": 0
+        }
+      },
+      "matches": 0
+    },
+    {
+      "stage": "loggedout",
+      "at": "2026-12-18T20:26:00.0845949+08:00",
+      "recent": 8,
+      "history": 5,
+      "pinned": 1,
+      "done": true,
+      "unavailableHosts": 0,
+      "unavailableSources": 0,
+      "changes": {
+        "recent": {
+          "added": 0,
+          "removed": 0
+        },
+        "history": {
+          "added": 0,
+          "removed": 0
+        },
+        "pinned": {
+          "added": 0,
+          "removed": 0
+        }
+      },
+      "matches": 0
+    }
+  ],
+  "images": [
+    {
+      "file": "codex-first-signed-in.png",
+      "sha256": "F2242C893039C61E587F4379C9BC1E682202890296B86B178F5AE3CD9DCD0DE8"
+    },
+    {
+      "file": "codex-first-delivered.png",
+      "sha256": "9734E9C50DC51212388F3F52A3C28DACCA069A1B10B10B0AEBEF78B4462666AA"
+    },
+    {
+      "file": "codex-second-cancelled.png",
+      "sha256": "61249217DD1D504CA72500FA8E06BADA29E60791069EEF239217F504A30B9CE0"
+    },
+    {
+      "file": "codex-second-resumed.png",
+      "sha256": "848F12321C8D3F080ED63A3C5E43833F2D72FE848F5A6D679F30842B3C82E348"
+    },
+    {
+      "file": "codex-fixed-pending.png",
+      "sha256": "4AAC1CC139B69539629B683344869D7C6B1DD0B337636D31838330AAB206116C"
+    },
+    {
+      "file": "codex-fixed-cancelled.png",
+      "sha256": "39C1576B023AAB3EC1D304C6E98B7BFE4FB4EFB93D7BC4674D39445C430FB306"
+    },
+    {
+      "file": "codex-fixed-signed-out.png",
+      "sha256": "2467724C9A715AC4A0A327FF05163484C60A286657675D5CC7F859EF4EBD58F5"
+    },
+    {
+      "file": "codex-fixed-tail.png",
+      "sha256": "D8F23BE7F0E91BCC5F8360FFA628552D1F65AB57FD2A384599452A672E2951D9"
+    }
+  ]
+}

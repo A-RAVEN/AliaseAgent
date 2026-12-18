@@ -30,8 +30,9 @@ async fn checkpoint_resume_after_third_segment_fails() {
         sid = tracked_group(&core);
         let t = work_turn(&core, &sid, "A");
         let cfg = configure(&core, &sid);
+        let rows = saved_inputs(&t, &rows);
         assert_eq!(batches(&t, &cfg, &rows, &mut vec![], 1).unwrap().len(), 3);
-        let result = l1(&t, &cfg, &rows, &[]).await;
+        let result = l1(&t, &cfg, &rows, &[], None).await;
         assert!(result.is_err(), "third request must fail");
         let c = db(&core).unwrap();
         let counts:(i64,i64,i64)=c.query_row("SELECT (SELECT count(*) FROM compaction_parts),(SELECT count(*) FROM summary_nodes),(SELECT count(*) FROM gateway_attempts WHERE status='failed')",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
@@ -43,7 +44,8 @@ async fn checkpoint_resume_after_third_segment_fails() {
     let core = open();
     let t = work_turn(&core, &sid, "A");
     let cfg = configure(&core, &sid);
-    let (node, _) = l1(&t, &cfg, &rows, &[]).await.unwrap();
+    let rows = model::history(&t, &db(&core).unwrap()).unwrap();
+    let (node, _) = l1(&t, &cfg, &rows, &[], None).await.unwrap();
     assert_eq!(
         node.text,
         "summary-carrier\n\nsummary-carrier\n\nsummary-carrier"
@@ -113,8 +115,10 @@ async fn reuse_no_gain_and_foreground_join() {
         &json!({"memberId":"A","name":"A","authors":["A"],"parts":[{"self":"你"},"来"]}),
     )
     .unwrap();
+    let rows = model::history(&t, &db(&core).unwrap()).unwrap();
+    let id = recall::tests::seed_node(&db(&core).unwrap(), &sid, "A", 1, &rows);
     let child = Node {
-        id: 1,
+        id,
         lo: 1,
         hi: 3,
         level: 1,
@@ -126,10 +130,10 @@ async fn reuse_no_gain_and_foreground_join() {
         structured: true,
     };
     let children = [child];
-    let first = l2(&t, &cfg, &children).await.unwrap();
+    let first = l2(&t, &cfg, &children, None).await.unwrap();
     server.await.unwrap();
     assert_eq!(first.action(), "你来");
-    let again = l2(&t, &cfg, &children).await.unwrap();
+    let again = l2(&t, &cfg, &children, None).await.unwrap();
     assert_eq!(first.text, again.text);
     let result = usage::list(&core, &json!({"sessionId":sid,"memberId":"A"})).unwrap();
     let a = result["attempts"].as_array().unwrap();
@@ -188,16 +192,18 @@ async fn truncated_parent_reuses_children_and_only_recomputes_changed_piece() {
     let mut cfg = Config::load(&core, &sid, Some("A")).unwrap();
     cfg.provider = json!({"api_key":"synthetic-gateway-test","base_url":url});
     cfg.model = "split-carrier".into();
-    let mut rows = [
+    let rows = [
         json!({"seq":1,"role":"user","content":"cold-left"}),
         json!({"seq":2,"role":"user","content":"cold-right"}),
     ];
-    let (first, _) = l1(&t, &cfg, &rows, &[]).await.unwrap();
+    let mut rows = saved_inputs(&t, &rows);
+    let (first, _) = l1(&t, &cfg, &rows, &[], None).await.unwrap();
     assert_eq!(first.text, "split-carrier\n\nsplit-carrier");
-    let (unchanged, _) = l1(&t, &cfg, &rows, &[]).await.unwrap();
+    let (unchanged, _) = l1(&t, &cfg, &rows, &[], None).await.unwrap();
     assert_eq!(first.text, unchanged.text);
     rows[1]["content"] = json!("cold-right edited");
-    let (updated, _) = l1(&t, &cfg, &rows, &[]).await.unwrap();
+    let rows = saved_inputs(&t, &rows);
+    let (updated, _) = l1(&t, &cfg, &rows, &[], None).await.unwrap();
     assert_eq!(updated.text, first.text);
     server.await.unwrap();
     let report = usage::list(&core, &json!({"sessionId":sid,"memberId":"A"})).unwrap();

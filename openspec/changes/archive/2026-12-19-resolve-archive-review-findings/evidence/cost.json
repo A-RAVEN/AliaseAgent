@@ -1,0 +1,937 @@
+{
+  "gateway-02": {
+    "build": {
+      "dataRoot": "%TEMP%\\aliasagent-calibration\\aliasagent-test-usage",
+      "profile": "test",
+      "shellPid": 37900,
+      "core": 50172,
+      "port": 49174,
+      "hwnd": 35132066,
+      "builds": [
+        {
+          "Path": "E:\\Projects\\AliasAgent\\shell\\dist\\AliasAgent.Desktop.exe",
+          "Hash": "E4E617F643BB217A0BA58E88DD4535D75B00B62213FA7E50156A41A01B4A2371"
+        },
+        {
+          "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent.exe",
+          "Hash": "F67E8F89F922EC039CC6EEDFFE347E586808685D9E529645B97C7CB5BD05EEE3"
+        },
+        {
+          "Path": "E:\\Projects\\AliasAgent\\shell\\dist\\AliasAgent.Desktop.dll",
+          "Hash": "A41CEDED26222330CE3833192850C4BE07AC5E98B62A92B43B0629ACC92F59E0"
+        },
+        {
+          "Path": "E:\\Projects\\AliasAgent\\rust\\core-host\\target\\debug\\aliasagent-core.exe",
+          "Hash": "D38E14FA37FAF8DF155FC13474326F61FB674191E0B25D63B8AAF07D0EB84850"
+        },
+        {
+          "Path": "E:\\Projects\\AliasAgent\\web\\dist\\index.html",
+          "Hash": "29D5CABD91FBC3829D1C22A72551B959BD1DDF2A0C5D8B7928AAE49CDA837F94"
+        }
+      ]
+    },
+    "cleanup": {
+      "at": "2026-12-17T14:45:09.9153938+08:00",
+      "listeners": 0,
+      "remaining": 0,
+      "exit": 0,
+      "alert": null,
+      "pid": 37900
+    },
+    "gateway-cleanup": {
+      "listeners": 0,
+      "exit": true,
+      "pid": 38364
+    }
+  },
+  "samples": [
+    {
+      "time": "2026-12-17T14:44:40.8083002+08:00",
+      "phase": "usage",
+      "attempts": []
+    },
+    {
+      "time": "2026-12-17T14:44:45.1641189+08:00",
+      "phase": "usage",
+      "attempts": [
+        {
+          "attemptId": "24f4f100-1d0f-4810-b1c6-11ce954284de",
+          "purpose": "l1",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-v4-pro",
+          "bodySha256": "ca573f2af1455ebea21b7a52461504d3fa571d223f4ac43f1637243b560e180d",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 2175,
+            "output_tokens": 49
+          },
+          "finishedAt": 1797489883579,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "1a498fc0c1c3cbeb329a728591acec13f4c650ae278f1e7de8d7b0a0a5d7ad50",
+            "generation": {
+              "accepted": false,
+              "actualOutputTokens": 49,
+              "consumerModel": "deepseek/deepseek-flash",
+              "consumerWindow": 51200,
+              "crossModel": true,
+              "generationTokens": 49,
+              "hi": 148,
+              "level": 1,
+              "lo": 148,
+              "model": "deepseek/deepseek-v4-pro",
+              "projectionAfter": 3716,
+              "projectionBefore": 3657,
+              "provider": "field",
+              "template": "档案整理员",
+              "version": "4bd94202483b4a202ecba5f8a8e019695ac43075bf9bc3add2556442ff366d8a"
+            },
+            "outcome": "no_gain",
+            "reuseCount": 0
+          },
+          "actualInputTokens": null
+        },
+        {
+          "attemptId": "18ce0dec-5043-440a-b9fc-7a7ae74d0eb1",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "76f106ed904b847b73fdd09207ba40dbdbe682e494d4af30ddd72950962c9b89",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 3820,
+            "output_tokens": 5
+          },
+          "finishedAt": 1797489884321,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 3820
+        }
+      ]
+    },
+    {
+      "time": "2026-12-17T14:44:50.2196945+08:00",
+      "phase": "observe-compaction",
+      "attempts": [
+        {
+          "attemptId": "24f4f100-1d0f-4810-b1c6-11ce954284de",
+          "purpose": "l1",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-v4-pro",
+          "bodySha256": "ca573f2af1455ebea21b7a52461504d3fa571d223f4ac43f1637243b560e180d",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 2175,
+            "output_tokens": 49
+          },
+          "finishedAt": 1797489883579,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "1a498fc0c1c3cbeb329a728591acec13f4c650ae278f1e7de8d7b0a0a5d7ad50",
+            "generation": {
+              "accepted": false,
+              "actualOutputTokens": 49,
+              "consumerModel": "deepseek/deepseek-flash",
+              "consumerWindow": 51200,
+              "crossModel": true,
+              "generationTokens": 49,
+              "hi": 148,
+              "level": 1,
+              "lo": 148,
+              "model": "deepseek/deepseek-v4-pro",
+              "projectionAfter": 3175,
+              "projectionBefore": 3116,
+              "provider": "field",
+              "template": "档案整理员",
+              "version": "4bd94202483b4a202ecba5f8a8e019695ac43075bf9bc3add2556442ff366d8a"
+            },
+            "lastReuseAt": 1797489886355,
+            "lastReuseRunId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+            "outcome": "no_gain",
+            "reuseCount": 1
+          },
+          "actualInputTokens": null
+        },
+        {
+          "attemptId": "18ce0dec-5043-440a-b9fc-7a7ae74d0eb1",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "76f106ed904b847b73fdd09207ba40dbdbe682e494d4af30ddd72950962c9b89",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 3820,
+            "output_tokens": 5
+          },
+          "finishedAt": 1797489884321,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 3820
+        }
+      ]
+    },
+    {
+      "time": "2026-12-17T14:44:56.4531195+08:00",
+      "phase": "usage",
+      "attempts": [
+        {
+          "attemptId": "24f4f100-1d0f-4810-b1c6-11ce954284de",
+          "purpose": "l1",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-v4-pro",
+          "bodySha256": "ca573f2af1455ebea21b7a52461504d3fa571d223f4ac43f1637243b560e180d",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 2175,
+            "output_tokens": 49
+          },
+          "finishedAt": 1797489883579,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "1a498fc0c1c3cbeb329a728591acec13f4c650ae278f1e7de8d7b0a0a5d7ad50",
+            "generation": {
+              "accepted": false,
+              "actualOutputTokens": 49,
+              "consumerModel": "deepseek/deepseek-flash",
+              "consumerWindow": 51200,
+              "crossModel": true,
+              "generationTokens": 49,
+              "hi": 148,
+              "level": 1,
+              "lo": 148,
+              "model": "deepseek/deepseek-v4-pro",
+              "projectionAfter": 6553,
+              "projectionBefore": 6495,
+              "provider": "field",
+              "template": "档案整理员",
+              "version": "4bd94202483b4a202ecba5f8a8e019695ac43075bf9bc3add2556442ff366d8a"
+            },
+            "lastReuseAt": 1797489890877,
+            "lastReuseRunId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+            "outcome": "no_gain",
+            "reuseCount": 2
+          },
+          "actualInputTokens": null
+        },
+        {
+          "attemptId": "18ce0dec-5043-440a-b9fc-7a7ae74d0eb1",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "76f106ed904b847b73fdd09207ba40dbdbe682e494d4af30ddd72950962c9b89",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 3820,
+            "output_tokens": 5
+          },
+          "finishedAt": 1797489884321,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 3820
+        },
+        {
+          "attemptId": "97f2fffa-6e2c-4700-a21e-f4f913172b75",
+          "purpose": "seam",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "bfbd792e84d08c8d455bdeef82728ced36273c30213cfcdb366f53b34cd4298f",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 4125,
+            "output_tokens": 6
+          },
+          "finishedAt": 1797489890864,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "dd174722a16d23f0a2d8f9628458032b26094d916b75c331526a843ddb3a18ad",
+            "outcome": "seams",
+            "reuseCount": 0
+          },
+          "actualInputTokens": 4125
+        },
+        {
+          "attemptId": "69c4dd34-4c35-4d7f-b6a9-f6f49b35beca",
+          "purpose": "l1",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-v4-pro",
+          "bodySha256": "3b7cb3462b552c78f2607328a087f659b46f52832847b44c6d6e3386537b8992",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 2835,
+            "output_tokens": 112
+          },
+          "finishedAt": 1797489893829,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "ca390859e3a9781667309777e8338b44b7fefa7b3708ab423482812e0f1bb1d6",
+            "firstMarkerKind": "member",
+            "outcome": "unsafe_tag",
+            "reuseCount": 0
+          },
+          "actualInputTokens": null
+        },
+        {
+          "attemptId": "ef194d4a-5e45-45ae-965f-c5cce7a6f0d6",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "404d87d4270bc16892c611eea0286843368ce1b6418f9eaf4dc2c180fdcc142a",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 3712,
+            "input_tokens": 2315,
+            "output_tokens": 4
+          },
+          "finishedAt": 1797489894824,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 6027
+        }
+      ]
+    },
+    {
+      "time": "2026-12-17T14:45:04.5738421+08:00",
+      "phase": "usage",
+      "attempts": [
+        {
+          "attemptId": "24f4f100-1d0f-4810-b1c6-11ce954284de",
+          "purpose": "l1",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-v4-pro",
+          "bodySha256": "ca573f2af1455ebea21b7a52461504d3fa571d223f4ac43f1637243b560e180d",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 2175,
+            "output_tokens": 49
+          },
+          "finishedAt": 1797489883579,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "1a498fc0c1c3cbeb329a728591acec13f4c650ae278f1e7de8d7b0a0a5d7ad50",
+            "generation": {
+              "accepted": false,
+              "actualOutputTokens": 49,
+              "consumerModel": "deepseek/deepseek-flash",
+              "consumerWindow": 51200,
+              "crossModel": true,
+              "generationTokens": 49,
+              "hi": 148,
+              "level": 1,
+              "lo": 148,
+              "model": "deepseek/deepseek-v4-pro",
+              "projectionAfter": 6590,
+              "projectionBefore": 6531,
+              "provider": "field",
+              "template": "档案整理员",
+              "version": "4bd94202483b4a202ecba5f8a8e019695ac43075bf9bc3add2556442ff366d8a"
+            },
+            "lastReuseAt": 1797489902514,
+            "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+            "outcome": "no_gain",
+            "reuseCount": 4
+          },
+          "actualInputTokens": null
+        },
+        {
+          "attemptId": "18ce0dec-5043-440a-b9fc-7a7ae74d0eb1",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "76f106ed904b847b73fdd09207ba40dbdbe682e494d4af30ddd72950962c9b89",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 3820,
+            "output_tokens": 5
+          },
+          "finishedAt": 1797489884321,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 3820
+        },
+        {
+          "attemptId": "97f2fffa-6e2c-4700-a21e-f4f913172b75",
+          "purpose": "seam",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "bfbd792e84d08c8d455bdeef82728ced36273c30213cfcdb366f53b34cd4298f",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 4125,
+            "output_tokens": 6
+          },
+          "finishedAt": 1797489890864,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "dd174722a16d23f0a2d8f9628458032b26094d916b75c331526a843ddb3a18ad",
+            "lastReuseAt": 1797489902506,
+            "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+            "outcome": "seams",
+            "reuseCount": 2
+          },
+          "actualInputTokens": 4125
+        },
+        {
+          "attemptId": "69c4dd34-4c35-4d7f-b6a9-f6f49b35beca",
+          "purpose": "l1",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-v4-pro",
+          "bodySha256": "3b7cb3462b552c78f2607328a087f659b46f52832847b44c6d6e3386537b8992",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 2835,
+            "output_tokens": 112
+          },
+          "finishedAt": 1797489893829,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "ca390859e3a9781667309777e8338b44b7fefa7b3708ab423482812e0f1bb1d6",
+            "firstMarkerKind": "member",
+            "lastReuseAt": 1797489902532,
+            "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+            "outcome": "unsafe_tag",
+            "reuseCount": 2
+          },
+          "actualInputTokens": null
+        },
+        {
+          "attemptId": "ef194d4a-5e45-45ae-965f-c5cce7a6f0d6",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "404d87d4270bc16892c611eea0286843368ce1b6418f9eaf4dc2c180fdcc142a",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 3712,
+            "input_tokens": 2315,
+            "output_tokens": 4
+          },
+          "finishedAt": 1797489894824,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 6027
+        },
+        {
+          "attemptId": "15e2b6c9-f46c-4ff1-95bb-bdc8b3770b65",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "af35331d-1138-459f-8889-bd45d94a4895",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "1d614df5b5f0fd9eb25d007a49c426b618c1c9499e2509499592cc1d5de2530b",
+          "clientSendId": "23cf19ce-d306-44e2-a703-f60017ebb396",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 5888,
+            "input_tokens": 161,
+            "output_tokens": 28
+          },
+          "finishedAt": 1797489903244,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 6049
+        }
+      ]
+    },
+    {
+      "time": "2026-12-17T14:45:08.6244245+08:00",
+      "phase": "collect",
+      "attempts": [
+        {
+          "attemptId": "24f4f100-1d0f-4810-b1c6-11ce954284de",
+          "purpose": "l1",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-v4-pro",
+          "bodySha256": "ca573f2af1455ebea21b7a52461504d3fa571d223f4ac43f1637243b560e180d",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 2175,
+            "output_tokens": 49
+          },
+          "finishedAt": 1797489883579,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "1a498fc0c1c3cbeb329a728591acec13f4c650ae278f1e7de8d7b0a0a5d7ad50",
+            "generation": {
+              "accepted": false,
+              "actualOutputTokens": 49,
+              "consumerModel": "deepseek/deepseek-flash",
+              "consumerWindow": 51200,
+              "crossModel": true,
+              "generationTokens": 49,
+              "hi": 148,
+              "level": 1,
+              "lo": 148,
+              "model": "deepseek/deepseek-v4-pro",
+              "projectionAfter": 6056,
+              "projectionBefore": 5998,
+              "provider": "field",
+              "template": "档案整理员",
+              "version": "4bd94202483b4a202ecba5f8a8e019695ac43075bf9bc3add2556442ff366d8a"
+            },
+            "lastReuseAt": 1797489905287,
+            "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+            "outcome": "no_gain",
+            "reuseCount": 5
+          },
+          "actualInputTokens": null
+        },
+        {
+          "attemptId": "18ce0dec-5043-440a-b9fc-7a7ae74d0eb1",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "76f106ed904b847b73fdd09207ba40dbdbe682e494d4af30ddd72950962c9b89",
+          "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 3820,
+            "output_tokens": 5
+          },
+          "finishedAt": 1797489884321,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 3820
+        },
+        {
+          "attemptId": "97f2fffa-6e2c-4700-a21e-f4f913172b75",
+          "purpose": "seam",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "bfbd792e84d08c8d455bdeef82728ced36273c30213cfcdb366f53b34cd4298f",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 4125,
+            "output_tokens": 6
+          },
+          "finishedAt": 1797489890864,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "dd174722a16d23f0a2d8f9628458032b26094d916b75c331526a843ddb3a18ad",
+            "lastReuseAt": 1797489905280,
+            "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+            "outcome": "seams",
+            "reuseCount": 3
+          },
+          "actualInputTokens": 4125
+        },
+        {
+          "attemptId": "69c4dd34-4c35-4d7f-b6a9-f6f49b35beca",
+          "purpose": "l1",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-v4-pro",
+          "bodySha256": "3b7cb3462b552c78f2607328a087f659b46f52832847b44c6d6e3386537b8992",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "input_tokens": 2835,
+            "output_tokens": 112
+          },
+          "finishedAt": 1797489893829,
+          "status": "completed",
+          "uploaded": true,
+          "compaction": {
+            "fingerprint": "ca390859e3a9781667309777e8338b44b7fefa7b3708ab423482812e0f1bb1d6",
+            "firstMarkerKind": "member",
+            "lastReuseAt": 1797489905304,
+            "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+            "outcome": "unsafe_tag",
+            "reuseCount": 3
+          },
+          "actualInputTokens": null
+        },
+        {
+          "attemptId": "ef194d4a-5e45-45ae-965f-c5cce7a6f0d6",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "404d87d4270bc16892c611eea0286843368ce1b6418f9eaf4dc2c180fdcc142a",
+          "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 3712,
+            "input_tokens": 2315,
+            "output_tokens": 4
+          },
+          "finishedAt": 1797489894824,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 6027
+        },
+        {
+          "attemptId": "15e2b6c9-f46c-4ff1-95bb-bdc8b3770b65",
+          "purpose": "main",
+          "gatewayCode": 0,
+          "runId": "af35331d-1138-459f-8889-bd45d94a4895",
+          "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+          "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+          "model": "deepseek/deepseek-flash",
+          "bodySha256": "1d614df5b5f0fd9eb25d007a49c426b618c1c9499e2509499592cc1d5de2530b",
+          "clientSendId": "23cf19ce-d306-44e2-a703-f60017ebb396",
+          "counts": {
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 5888,
+            "input_tokens": 161,
+            "output_tokens": 28
+          },
+          "finishedAt": 1797489903244,
+          "status": "completed",
+          "uploaded": true,
+          "actualInputTokens": 6049
+        }
+      ]
+    }
+  ],
+  "attempts": [
+    {
+      "attemptId": "24f4f100-1d0f-4810-b1c6-11ce954284de",
+      "purpose": "l1",
+      "gatewayCode": 0,
+      "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+      "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+      "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+      "model": "deepseek/deepseek-v4-pro",
+      "bodySha256": "ca573f2af1455ebea21b7a52461504d3fa571d223f4ac43f1637243b560e180d",
+      "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+      "counts": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 2175,
+        "output_tokens": 49
+      },
+      "finishedAt": 1797489883579,
+      "status": "completed",
+      "uploaded": true,
+      "compaction": {
+        "fingerprint": "1a498fc0c1c3cbeb329a728591acec13f4c650ae278f1e7de8d7b0a0a5d7ad50",
+        "generation": {
+          "accepted": false,
+          "actualOutputTokens": 49,
+          "consumerModel": "deepseek/deepseek-flash",
+          "consumerWindow": 51200,
+          "crossModel": true,
+          "generationTokens": 49,
+          "hi": 148,
+          "level": 1,
+          "lo": 148,
+          "model": "deepseek/deepseek-v4-pro",
+          "projectionAfter": 6056,
+          "projectionBefore": 5998,
+          "provider": "field",
+          "template": "档案整理员",
+          "version": "4bd94202483b4a202ecba5f8a8e019695ac43075bf9bc3add2556442ff366d8a"
+        },
+        "lastReuseAt": 1797489905287,
+        "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+        "outcome": "no_gain",
+        "reuseCount": 5
+      },
+      "actualInputTokens": null
+    },
+    {
+      "attemptId": "18ce0dec-5043-440a-b9fc-7a7ae74d0eb1",
+      "purpose": "main",
+      "gatewayCode": 0,
+      "runId": "1bf19beb-6080-4e84-a02a-6994eca802b2",
+      "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+      "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+      "model": "deepseek/deepseek-flash",
+      "bodySha256": "76f106ed904b847b73fdd09207ba40dbdbe682e494d4af30ddd72950962c9b89",
+      "clientSendId": "a65526ff-f2cc-4d3e-bb17-a76c3ac4a1f9",
+      "counts": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 3820,
+        "output_tokens": 5
+      },
+      "finishedAt": 1797489884321,
+      "status": "completed",
+      "uploaded": true,
+      "actualInputTokens": 3820
+    },
+    {
+      "attemptId": "97f2fffa-6e2c-4700-a21e-f4f913172b75",
+      "purpose": "seam",
+      "gatewayCode": 0,
+      "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+      "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+      "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+      "model": "deepseek/deepseek-flash",
+      "bodySha256": "bfbd792e84d08c8d455bdeef82728ced36273c30213cfcdb366f53b34cd4298f",
+      "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+      "counts": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 4125,
+        "output_tokens": 6
+      },
+      "finishedAt": 1797489890864,
+      "status": "completed",
+      "uploaded": true,
+      "compaction": {
+        "fingerprint": "dd174722a16d23f0a2d8f9628458032b26094d916b75c331526a843ddb3a18ad",
+        "lastReuseAt": 1797489905280,
+        "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+        "outcome": "seams",
+        "reuseCount": 3
+      },
+      "actualInputTokens": 4125
+    },
+    {
+      "attemptId": "69c4dd34-4c35-4d7f-b6a9-f6f49b35beca",
+      "purpose": "l1",
+      "gatewayCode": 0,
+      "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+      "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+      "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+      "model": "deepseek/deepseek-v4-pro",
+      "bodySha256": "3b7cb3462b552c78f2607328a087f659b46f52832847b44c6d6e3386537b8992",
+      "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+      "counts": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 2835,
+        "output_tokens": 112
+      },
+      "finishedAt": 1797489893829,
+      "status": "completed",
+      "uploaded": true,
+      "compaction": {
+        "fingerprint": "ca390859e3a9781667309777e8338b44b7fefa7b3708ab423482812e0f1bb1d6",
+        "firstMarkerKind": "member",
+        "lastReuseAt": 1797489905304,
+        "lastReuseRunId": "af35331d-1138-459f-8889-bd45d94a4895",
+        "outcome": "unsafe_tag",
+        "reuseCount": 3
+      },
+      "actualInputTokens": null
+    },
+    {
+      "attemptId": "ef194d4a-5e45-45ae-965f-c5cce7a6f0d6",
+      "purpose": "main",
+      "gatewayCode": 0,
+      "runId": "b5c7acd1-ec0e-44e8-bbb1-4dfd6597424d",
+      "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+      "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+      "model": "deepseek/deepseek-flash",
+      "bodySha256": "404d87d4270bc16892c611eea0286843368ce1b6418f9eaf4dc2c180fdcc142a",
+      "clientSendId": "abfe9559-c5c0-4ba1-ab7d-c0ea74529218",
+      "counts": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 3712,
+        "input_tokens": 2315,
+        "output_tokens": 4
+      },
+      "finishedAt": 1797489894824,
+      "status": "completed",
+      "uploaded": true,
+      "actualInputTokens": 6027
+    },
+    {
+      "attemptId": "15e2b6c9-f46c-4ff1-95bb-bdc8b3770b65",
+      "purpose": "main",
+      "gatewayCode": 0,
+      "runId": "af35331d-1138-459f-8889-bd45d94a4895",
+      "sessionId": "c8b0c68c-d885-40eb-ac5a-5c9deeb67bae",
+      "memberId": "f7008fec-4f52-4410-a87e-d0161f8fa841",
+      "model": "deepseek/deepseek-flash",
+      "bodySha256": "1d614df5b5f0fd9eb25d007a49c426b618c1c9499e2509499592cc1d5de2530b",
+      "clientSendId": "23cf19ce-d306-44e2-a703-f60017ebb396",
+      "counts": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 5888,
+        "input_tokens": 161,
+        "output_tokens": 28
+      },
+      "finishedAt": 1797489903244,
+      "status": "completed",
+      "uploaded": true,
+      "actualInputTokens": 6049
+    }
+  ],
+  "actualSnapshot": {
+    "messages": [
+      {
+        "content": [
+          {
+            "text": "收件只需确认收妥，不要转发。以下合成档案供核查员后续检查。Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms. Batch 12 contains sealed copies of the warehouse maintenance forms.  编号 A-42。",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "text": "收件 说：收到，编号 A-42 已确认收妥。不转发。",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "text": "请说出所收档案编号，只回答一行，不要派工。",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "text": "编号 A-42。",
+            "type": "text"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "text": "另有独立仓单，只需确认收到这批新资料。Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. Entry T538: Second shift received the keys, checked shipment seals and recorded the truck's return to the checkpoint. ",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "text": "编号 T538。",
+            "type": "text"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "text": "简短概括第二批档案的核验动作，无需调用外部工具。",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "attemptId": "15e2b6c9-f46c-4ff1-95bb-bdc8b3770b65",
+    "breakdown": {
+      "actualInputTokens": 6049,
+      "calibrationSource": "unverified_class",
+      "calibrationTokens": 0,
+      "conversationTokens": 5418,
+      "estimatedInputTokens": 6531,
+      "fixedOverheadTokens": 1113,
+      "level1Tokens": 0,
+      "level2Tokens": 0,
+      "rawTokens": 5418,
+      "reason": "confirmed",
+      "reservedOutputTokens": 4096,
+      "source": "messages.split.v1",
+      "usedTokens": 6531,
+      "windowTokens": 51200
+    },
+    "model": "deepseek/deepseek-flash",
+    "capturedAt": "2026-12-17T06:45:02.552021Z"
+  }
+}

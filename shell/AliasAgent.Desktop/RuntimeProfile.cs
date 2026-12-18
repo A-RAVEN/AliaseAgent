@@ -59,15 +59,18 @@ internal sealed class RuntimeProfile : IDisposable
 
         if (name != "daily" && (Contains(daily, root) || Contains(root, daily)))
             throw new DesktopOptionException($"数据目录 {root} 与日常目录 {daily} 重叠。");
-        if (layout.IsRelease && (Contains(layout.Root, root) || Contains(root, layout.Root)))
-            throw new DesktopOptionException($"数据目录 {root} 与发布目录 {layout.Root} 重叠。");
+        // The native worker protects both installed and source program roots.
+        // Validate before creating any state, mutex, watchdog or core process.
+        var program = Canonicalize(layout.Root);
+        if (Contains(program, root) || Contains(root, program))
+            throw new DesktopOptionException($"数据目录 {root} 与程序目录 {program} 重叠。请在程序目录外使用独立数据目录。");
 
         var requestedConfig = options.ConfigPath ?? Path.Combine(root, "config.json");
         var config = Canonicalize(name == "daily" ? Path.GetFullPath(requestedConfig) : requestedConfig);
         if (name != "daily" && (!Contains(root, config) || Equal(root, config)))
             throw new DesktopOptionException($"配置文件 {config} 必须位于环境目录 {root} 内。");
-        if (layout.IsRelease && Contains(layout.Root, config))
-            throw new DesktopOptionException($"配置文件 {config} 位于发布目录 {layout.Root}。");
+        if (Contains(program, config))
+            throw new DesktopOptionException($"配置文件 {config} 位于程序目录 {layout.Root}。");
 
         var lockPath = Canonicalize(Path.Combine(root, "core.lock"));
         if (!Equal(lockPath, Path.Combine(root, "core.lock")))
@@ -120,7 +123,22 @@ internal sealed class RuntimeProfile : IDisposable
         _disposed = true;
         try
         {
-            Directory.Delete(DataRoot, recursive: true);
+            // WebView2 may still be releasing its profile lock after our UI
+            // loop exits. Retry only for this process's disposable test root.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    Directory.Delete(DataRoot, recursive: true);
+                    break;
+                }
+                catch (DirectoryNotFoundException) when (!Directory.Exists(DataRoot)) { break; }
+                catch (Exception error) when (attempt < 15 &&
+                    error is IOException or UnauthorizedAccessException)
+                {
+                    Thread.Sleep(Math.Min(20 << Math.Min(attempt, 4), 250));
+                }
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

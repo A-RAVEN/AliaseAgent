@@ -5,12 +5,14 @@ use tokio::sync::oneshot;
 #[derive(Default)]
 pub(super) struct Window {
     query: Option<(String, oneshot::Sender<Value>)>,
+    #[cfg(feature = "mobile-fixture")]
+    pub(super) drop_ping: bool,
 }
 
 pub(super) fn is_editor(p: &Value) -> bool {
     matches!(
         p["target"].as_str(),
-        Some("templateEditor" | "groupCreate" | "groupInvite" | "groupComposer")
+        Some("templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount")
     )
 }
 
@@ -25,8 +27,10 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             "maxContextTokens",
             "toolSearch",
             "lastTool",
+            "memoryStyle",
         ],
         "groupCreate" => &["ownerName", "commonNotes"],
+        "codexAccount" => &[],
         "groupInvite" => &["name", "template"],
         "groupComposer" => &["message"],
         _ => return Err(invalid()),
@@ -35,11 +39,11 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
     if focus
         .is_some_and(|f| method != "workspace.show" || !fields.contains(&f.as_str().unwrap_or("")))
         || p.as_object().ok_or_else(invalid)?.len()
-            != 1 + usize::from(target != "groupCreate") + usize::from(focus.is_some())
+            != 1 + usize::from(!matches!(target, "groupCreate" | "codexAccount")) + usize::from(focus.is_some())
     {
         return Err(invalid());
     }
-    if target == "groupCreate" {
+    if matches!(target, "groupCreate" | "codexAccount") {
         return Ok(());
     }
     let id = p["id"]
@@ -64,7 +68,7 @@ fn summary(state: &Value) -> RpcResult {
     }
     for (key, value) in map {
         let ok = match key.as_str() {
-            "matched" | "dirty" | "pending" | "fieldVisible" | "saveVisible" | "cancelVisible" => {
+            "advancedOpen" | "matched" | "dirty" | "pending" | "fieldVisible" | "saveVisible" | "cancelVisible" => {
                 value.is_boolean()
             }
             "members" | "attachments" | "viewportHeight" | "saveHeight" | "cancelHeight" => {
@@ -81,6 +85,7 @@ fn summary(state: &Value) -> RpcResult {
                                 | "maxContextTokens"
                                 | "toolSearch"
                                 | "lastTool"
+                                | "memoryStyle"
                                 | "ownerName"
                                 | "commonNotes"
                                 | "template"
@@ -124,13 +129,56 @@ pub(super) fn from_window(core: &Core, id: u64, method: &str, p: &Value) -> RpcR
     Ok(json!({"received":true}))
 }
 
+// No general RPC forwarding or arbitrary form data. A fixture request only
+// asks the attached phone to run a normal, guarded business action.
+#[cfg(feature = "mobile-fixture")]
+pub(super) fn paired(core: &Core, p: &Value) -> RpcResult {
+    let invalid = || RpcError::invalid("配对验收操作无效");
+    let action = p["action"].as_str().ok_or_else(invalid)?;
+    let count = p.as_object().ok_or_else(invalid)?.len();
+    match action {
+        "counts" if count == 1 => {
+            let [create, send, add] = *core.mobile.writes.lock().unwrap();
+            return Ok(json!({"create":create,"send":send,"add":add}));
+        }
+        "peer" | "expire" | "dropPing" | "prepareGroup" | "submitGroup" if count == 1 => {}
+        "prepareMessage" | "sendMessage" | "joinMember" if count == 2 => {
+            validate(core, "workspace.inspect", &json!({"target":"groupComposer","id":p["id"]}))?;
+        }
+        _ => return Err(invalid()),
+    }
+    let mut peers = core.peers.lock().unwrap();
+    let mut windows = peers.iter_mut().filter(|(_, peer)| peer.workspace.is_some());
+    let (&id, peer) = windows.next().ok_or_else(invalid)?;
+    let hash = peer.device.as_deref().ok_or_else(invalid)?;
+    if windows.next().is_some() || !core.mobile.valid(hash) {
+        return Err(invalid());
+    }
+    if action == "peer" {
+        return Ok(json!({"peer":id,"pendingDrop":peer.workspace.as_ref().ok_or_else(invalid)?.drop_ping}));
+    }
+    if action == "dropPing" {
+        peer.workspace.as_mut().ok_or_else(invalid)?.drop_ping = true;
+        return Ok(json!({"requested":true, "peer":id}));
+    } else if action == "expire" {
+        // Leave device authorization, saved pairing and socket handling intact.
+        // The ordinary session sweeper will close the expired connection.
+        if !core.mobile.expire_session(hash) {
+            return Err(invalid());
+        }
+    } else {
+        core.send(id, &json!({"jsonrpc":"2.0","method":"workspace.paired","params":p}).to_string());
+    }
+    Ok(json!({"requested":true,"peer":id}))
+}
+
 pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
     validate(core, method, p)?;
     let token = new_id();
     let (id, rx) = {
         let mut peers = core.peers.lock().unwrap();
         let mut windows = peers.iter_mut().filter_map(|(&id, peer)| {
-            if peer.device.as_ref().is_some_and(|d| !core.mobile.valid(d)) {
+            if peer.device.as_ref().is_some_and(|d| p["target"] == "codexAccount" || !core.mobile.valid(d)) {
                 return None;
             }
             peer.workspace.as_mut().map(|window| (id, window))
@@ -200,7 +248,11 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let (core, mut rx) = fixture::with_pipe(&root);
         let target = json!({"target":"groupCreate"});
+        assert!(validate(&core, "workspace.show", &json!({"target":"codexAccount"})).is_ok());
         for p in [
+            json!({"target":"codexAccount","action":"start"}),
+            json!({"target":"codexAccount","id":"foo"}),
+            json!({"target":"codexAccount","focus":"login"}),
             json!({"target":"groupCreate","id":"foo"}),
             json!({"target":"groupCreate","focus":"script"}),
             json!({"target":"groupInvite","id":"missing"}),

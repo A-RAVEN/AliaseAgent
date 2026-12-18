@@ -763,6 +763,21 @@ it('splits a member’s private tool groups at thinking, text and run boundaries
   expect(screen.getAllByTestId('tool-group')[0].dataset.expanded).toBe('true');
 });
 
+it('桌面群聊跟随新回复，上翻时保持原位并可回到最新', () => {
+  const first: GroupTimelineItem = { seq: 1, role: 'user', author: null, authorName: null, content: '起点' };
+  const { update } = renderGroup({ members: [], timeline: [] });
+  const timeline = screen.getByTestId('group-timeline');
+  Object.defineProperties(timeline, { clientHeight: {value: 400}, scrollHeight: {value: 900} });
+  update({timeline:[first]});
+  expect(timeline.scrollTop).toBe(900);
+  timeline.scrollTop = 120;
+  fireEvent.scroll(timeline);
+  update({timeline:[first, {...first, seq:2, content:'新回复'}]});
+  expect(timeline.scrollTop).toBe(120);
+  fireEvent.click(screen.getByText('有新消息 · 跳到最新'));
+  expect(timeline.scrollTop).toBe(900);
+});
+
 it('preserves the timeline anchor after prepending a page and while switching tabs', () => {
   const first: GroupTimelineItem = { seq: 4, role: 'user', author: null, authorName: null, content: '在读消息' };
   const onLoadEarlier = vi.fn();

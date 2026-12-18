@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import type { TemplateFormState } from '../manage/logic';
 import type { CoreClient, MemoryStyle } from '../protocol';
 
@@ -47,7 +47,7 @@ export function MemoryStyleEditor({ client, styles, form, change, refresh, disab
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const editing = !!draft || deleting;
-  useEffect(() => {
+  useLayoutEffect(() => {
     onEditing(editing);
     return () => onEditing(false);
   }, [editing, onEditing]);
@@ -80,7 +80,7 @@ export function MemoryStyleEditor({ client, styles, form, change, refresh, disab
 
   return <fieldset className="min-w-0 space-y-2 text-xs text-muted" disabled={disabled || pending}>
     <label className="block">记忆风格
-      <select className={input} value={form.compactionStyle ?? ''} disabled={!!draft || deleting}
+      <select data-workspace-field="memoryStyle" className={input} value={form.compactionStyle ?? ''} disabled={!!draft || deleting}
         onChange={e => change({ compactionStyle: e.target.value })}>
         <option value="">{manual ? '自定义要求' : '默认整理'}</option>
         {form.compactionStyle && !selected && <option value={form.compactionStyle}>风格已失效，请重新选择</option>}

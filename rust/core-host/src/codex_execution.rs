@@ -35,6 +35,8 @@ struct Launch {
     arguments: Vec<String>,
     environment: BTreeMap<String, String>,
     inherit_environment: bool,
+    #[serde(default)]
+    account_management: bool,
     archive_thread: Option<String>,
     startup_timeout_ms: u64,
     shutdown_timeout_ms: u64,
@@ -112,6 +114,11 @@ async fn read_output(reader: impl AsyncBufRead + Unpin, output: mpsc::Sender<Out
 }
 
 fn build_command(launch: &Launch) -> Result<Command, &'static str> {
+    if let Some(grant) = launch.environment.get("ALIASAGENT_MCP_TOKEN")
+        && (grant.is_empty() || launch.arguments.iter().any(|arg| arg.contains(grant)))
+    {
+        return Err("codex_invalid_launch");
+    }
     if !launch.executable.is_absolute()
         || !launch.workspace.is_absolute()
         || launch.arguments.first().map(String::as_str) != Some("app-server")
@@ -159,6 +166,7 @@ enum Opens {
 
 #[derive(Default)]
 struct CodexLifecycle {
+    account_management: bool,
     archive_thread: Option<String>,
     thread: Option<String>,
     turn: Option<String>,
@@ -200,7 +208,16 @@ impl CodexLifecycle {
             .is_some_and(|thread| params["threadId"].as_str() == Some(thread));
         // An archive job may inspect and archive just the verified legacy ID.
         // It cannot start or resume threads, send turns or change account state.
-        let opens = if let Some(target) = &self.archive_thread {
+        let opens = if self.account_management && self.archive_thread.is_none() {
+            match message["method"].as_str() {
+                Some("account/read") if params == &json!({"refreshToken":true}) => None,
+                Some("account/login/start") if params == &json!({"type":"chatgpt"}) => None,
+                Some("account/login/cancel") if params.as_object().is_some_and(|o|o.len()==1)
+                    && params["loginId"].is_string() => None,
+                Some("account/logout") if params == &json!({}) => None,
+                _ => return Err("codex_invalid_account_command"),
+            }
+        } else if let Some(target) = &self.archive_thread {
             if !matches!(
                 message["method"].as_str(),
                 Some("thread/read" | "thread/archive")
@@ -374,7 +391,7 @@ pub async fn run(
         };
         initialization?;
         emit(&sink, json!({"kind":"started","pid":pid})).await?;
-        let mut lifecycle = CodexLifecycle {archive_thread:launch.archive_thread.clone(),..Default::default()};
+        let mut lifecycle = CodexLifecycle {account_management:launch.account_management,archive_thread:launch.archive_thread.clone(),..Default::default()};
         let mut close_deadline = None;
         let mut stdout_open = true;
         loop {

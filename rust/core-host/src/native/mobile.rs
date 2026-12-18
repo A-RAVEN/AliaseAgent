@@ -11,6 +11,8 @@ use auth::{Credentials, digest, save, secret};
 #[derive(Default)]
 pub(super) struct State {
     inner: Mutex<Gateway>,
+    #[cfg(feature = "mobile-fixture")]
+    pub(super) writes: Mutex<[u64; 3]>,
     changes: tokio::sync::Mutex<()>,
     probing: tokio::sync::Mutex<()>,
     stopping: AtomicBool,
@@ -40,6 +42,10 @@ impl Gateway {
     }
 }
 impl State {
+    #[cfg(feature = "mobile-fixture")]
+    pub(super) fn expire_session(&self, hash: &str) -> bool {
+        self.inner.lock().unwrap().auth.expire_session(hash)
+    }
     pub(super) fn mobile_ping(&self) {
         let mut g = self.inner.lock().unwrap();
         g.trace.pings += 1;
@@ -424,7 +430,7 @@ async fn handle_inner(
                 return forbidden();
             }
             if path == "/pair/renew" {
-                g.trace.renewal = Some(now_ms());
+                g.trace.renewal_attempt = Some(now_ms());
             }
             if path == "/pair/renew" && valid {
                 return Ok(Response::text(204, ""));
@@ -434,17 +440,26 @@ async fn handle_inner(
             }
             let file = folder(core).join("devices.json");
             let grant = if path == "/pair/exchange" {
-                g.auth.exchange(
+                match g.auth.exchange_checked(
                     &file,
                     std::str::from_utf8(body).unwrap_or(""),
                     header(meta, "user-agent").unwrap_or(""),
-                )
+                ) {
+                    Ok(value) => value,
+                    Err(_) => return Ok(Response::text(503, "exchange_unavailable")),
+                }
             } else {
-                g.auth
-                    .renew(&file, cookie(meta, "__Host-aa_device").unwrap_or(""))
+                match g.auth.renew_checked(&file,cookie(meta,"__Host-aa_device").unwrap_or("")) {
+                    Ok(Some(grant)) => {
+                        g.trace.renewal = Some(now_ms());
+                        Some(grant)
+                    }
+                    Ok(None) => return Ok(Response::text(401, "pairing_required")),
+                    Err(_) => return Ok(Response::text(503, "renewal_unavailable")),
+                }
             };
             let Some((session, device)) = grant else {
-                return Ok(Response::text(401, ""));
+                return Ok(Response::text(401, "pairing_required"));
             };
             let mut r = Response::text(204, "");
             r.cookies.push(format!("__Host-aa_session={session}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=1800"));

@@ -158,7 +158,7 @@ async fn template_compaction_frozen_styles_and_scope() {
     )
     .await
     .unwrap();
-    assert!(l1(&t, &cfg, &rows, &[]).await.is_err());
+    assert!(l1(&t, &cfg, &rows, &[], None).await.is_err());
     let report = usage::list(&core, &json!({"sessionId":sid,"memberId":"A"})).unwrap();
     assert_eq!(report["attempts"][0]["budget"]["reason"], "target_changed");
     assert_eq!(report["attempts"][0]["uploaded"], false);
@@ -201,7 +201,8 @@ async fn template_compaction_separate_budgets_and_savings() {
     let generator = generation_config(&cfg);
     assert_eq!((cfg.window, generator.window), (128000, 2250));
     let rows=(1..=2).map(|n|json!({"role":"user","seq":n,"id":n,"proof":n,"content":format!("{n} {}","a".repeat(4400))})).collect::<Vec<_>>();
-    let (node, _) = l1(&t, &cfg, &rows, &[]).await.unwrap();
+    let rows = saved_inputs(&t, &rows);
+    let (node, _) = l1(&t, &cfg, &rows, &[], None).await.unwrap();
     server.await.unwrap();
     assert_eq!(node.generation["attemptIds"].as_array().unwrap().len(), 2);
     assert_eq!(node.generation["model"], "summary-carrier");
@@ -216,7 +217,7 @@ async fn template_compaction_separate_budgets_and_savings() {
     assert!(refs.is_empty());
     let output = ("超长".repeat(400), Value::Null, 1, vec![]);
     assert_eq!(
-        assess(&t, &cfg, 1, 1, 2, &output, 20, 20, false).unwrap()["accepted"],
+        assess(&t, &cfg, 1, 1, 2, &output, 20, 20, false, None).unwrap()["accepted"],
         false
     );
     let report = usage::list(&core, &json!({"sessionId":sid,"memberId":"A"})).unwrap();
@@ -265,6 +266,7 @@ async fn template_rejects_tools_and_cancelled_stream() {
         cfg.model = "tool-carrier".into();
         cfg.provider = json!({"api_key":"synthetic-gateway-test","base_url":url});
         let rows = [json!({"role":"user","seq":1,"id":1,"content":"读文件"})];
+        let rows = saved_inputs(&t, &rows);
         let signal = async {
             if stall {
                 loop {
@@ -279,7 +281,7 @@ async fn template_rejects_tools_and_cancelled_stream() {
             }
         };
         let (result, _) = tokio::join!(
-            l1(&t, &cfg, &rows, &[]),
+            l1(&t, &cfg, &rows, &[], None),
             tokio::time::timeout(std::time::Duration::from_secs(4), signal)
         );
         let e = result.err().unwrap();

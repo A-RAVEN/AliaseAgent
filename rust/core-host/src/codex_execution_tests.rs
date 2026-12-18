@@ -18,9 +18,44 @@ use windows_sys::Win32::{
 const GENERATION: &str = "codex-fixture";
 
 #[test]
+fn codex_bridge_rejects_grant_in_process_arguments() {
+    let directory = std::env::current_dir().unwrap();
+    let mut launch: super::Launch = serde_json::from_value(json!({
+        "executable":directory.join("runner.exe"),
+        "workspace":directory,
+        "arguments":["app-server","-c","mcp_servers.aliasagent.url=\"http://127.0.0.1:1234/mcp/codex\""],
+        "environment":{"ALIASAGENT_MCP_TOKEN":"fixture-grant"},
+        "inheritEnvironment":false,"startupTimeoutMs":5000,"shutdownTimeoutMs":5000
+    })).unwrap();
+    assert!(super::build_command(&launch).is_ok());
+    launch.arguments[2].push_str("fixture-grant");
+    assert!(matches!(super::build_command(&launch), Err("codex_invalid_launch")));
+}
+
+#[test]
 fn codex_storage_restricts_archive_and_account_operations() {
     use super::CodexLifecycle;
     let msg = |name: &str, params: Value| json!({"message":{"method":name,"params":params,"id":1}});
+    let mut manager = CodexLifecycle {
+        account_management: true,
+        ..Default::default()
+    };
+    for (method, params, ok) in [
+        ("account/read", json!({"refreshToken":true}), true),
+        ("account/login/start", json!({"type":"chatgpt"}), true),
+        ("account/login/start", json!({"type":"apiKey"}), false),
+        ("account/login/cancel", json!({"loginId":"one"}), true),
+        (
+            "account/login/cancel",
+            json!({"loginId":"one","extra":true}),
+            false,
+        ),
+        ("account/logout", json!({}), true),
+        ("account/logout", json!({"force":true}), false),
+        ("thread/start", json!({}), false),
+    ] {
+        assert_eq!(manager.command(msg(method, params)).is_ok(), ok, "{method}");
+    }
     let mut regular = CodexLifecycle::default();
     let thread = json!({"threadId":"ours"});
     assert!(

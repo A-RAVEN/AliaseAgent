@@ -31,6 +31,7 @@ pub(crate) fn with_pipe(root: &Path) -> (Core, mpsc::Receiver<Vec<u8>>) {
         runs: Default::default(),
         mobile: Default::default(),
         resources: Default::default(),
+        codex_auth: Default::default(),
         contexts: Default::default(),
     };
     (core, rx)

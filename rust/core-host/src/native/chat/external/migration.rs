@@ -65,6 +65,50 @@ fn digest(mut file: impl Read) -> io::Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
+// A new rollout can be materialized lazily by Codex on first input.
+pub(super) fn verify_location(home: &Path, thread: &Value, fresh: bool) -> Result<(), RpcError> {
+    let id = required(thread, "id")?;
+    let path = Path::new(required(thread, "path")?);
+    let err = || invalid("Codex 线程路径或身份不可信");
+    let root = home.canonicalize()?;
+    let relative = path
+        .strip_prefix(home)
+        .or_else(|_| path.strip_prefix(&root))
+        .map_err(|_| err())?;
+    let parts = relative
+        .iter()
+        .map(|v| v.to_str().ok_or_else(err))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ["sessions", year, month, day, name] = parts.as_slice() else {
+        return Err(err());
+    };
+    if uuid::Uuid::parse_str(id).is_err()
+        || !name.starts_with("rollout-")
+        || !name.ends_with(&format!("-{id}.jsonl"))
+        || [(*year, 4), (*month, 2), (*day, 2)]
+            .iter()
+            .any(|(s, n)| s.len() != *n || !s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(err());
+    }
+    let mut dir = root.clone();
+    for component in &parts {
+        dir.push(component);
+        match fs::symlink_metadata(&dir) {
+            Ok(_) if storage::redirected(&dir)? || dir.canonicalize()? != dir => return Err(err()),
+            Err(e) if fresh && e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+            _ => {}
+        }
+    }
+    if fresh && dir.metadata()?.len() == 0 {
+        single_link(&File::open(&dir)?, &dir)?;
+    } else {
+        checked(&dir, id)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -73,6 +117,7 @@ pub(super) struct Migration {
     pub(super) target: PathBuf,
     pub(super) desktop: PathBuf,
     pub(super) index: PathBuf,
+    current_index: PathBuf,
     source: PathBuf,
     original: [u8; 32],
 }
@@ -81,6 +126,7 @@ impl Migration {
     pub(super) async fn prepare(
         core: &Core,
         key: &str,
+        sid: &str,
         id: &str,
     ) -> Result<Option<Self>, RpcError> {
         if core.profile == "test" || uuid::Uuid::parse_str(id).is_err() {
@@ -92,9 +138,67 @@ impl Migration {
         let index = storage::member(&core.root, key)?;
         let home = storage::child(&core.root, "codex")?;
         let id = id.to_owned();
-        tokio::task::spawn_blocking(move || Self::copy(&desktop, &index, &home, &id))
-            .await
-            .map_err(|_| failed("Codex 线程导入任务中断"))?
+        let legacy = (key == crate::native::resources::key(json!(["v26-owner", sid])))
+            .then(|| storage::member(&core.root, &format!("session-{sid}")))
+            .transpose()?;
+        tokio::task::spawn_blocking(move || {
+            Self::resolve(&desktop, &index, legacy.as_deref(), &home, &id)
+        })
+        .await
+        .map_err(|_| failed("Codex 线程导入任务中断"))?
+    }
+
+    fn resolve(
+        desktop: &Path,
+        index: &Path,
+        legacy: Option<&Path>,
+        home: &Path,
+        id: &str,
+    ) -> Result<Option<Self>, RpcError> {
+        let current = indexed(&index.join("codex-state"), id)?;
+        if let Some(path) = &current {
+            // Allow only an actually absent path under our own verified tree to
+            // proceed to official resume. Only a confirmed missing thread can reset.
+            verify_location(home, &json!({"path":path,"id":id}), !path.try_exists()?)?;
+        }
+        let mut old = index;
+        if let Some(dir) = legacy
+            && indexed(dir, id)?.is_some()
+        {
+            if indexed(index, id)?.is_some() {
+                return Err(invalid("Codex 旧单聊与成员索引冲突"));
+            }
+            old = dir;
+        }
+        if let Some(path) = indexed(old, id)? {
+            if let Some(new) = &current
+                && path.file_name() != new.file_name()
+            {
+                return Err(invalid("Codex 同 ID 的历史路径冲突"));
+            }
+            if current.is_none() {
+                let relative = path
+                    .strip_prefix(desktop)
+                    .map_err(|_| invalid("旧线程来源路径不可信"))?;
+                let target = home.join(relative);
+                if target.try_exists()? && target.metadata()?.len() != path.metadata()?.len() {
+                    return Err(invalid("未登记的 Codex 副本长度与旧记录不符"));
+                }
+            }
+            let mut import = Self::copy(desktop, old, home, id)?
+                .ok_or_else(|| invalid("无法验证 Codex 旧线程来源，已停止恢复"))?;
+            import.current_index = index.into();
+            if let Some(new) = current
+                && new.canonicalize()? != import.target.canonicalize()?
+            {
+                return Err(invalid("Codex 已有副本与旧索引冲突"));
+            }
+            return Ok(Some(import));
+        }
+        if current.is_none() {
+            return Err(invalid("缺少成员索引，无法核对 Codex 线程归属"));
+        }
+        Ok(None)
     }
 
     fn copy(desktop: &Path, index: &Path, home: &Path, id: &str) -> Result<Option<Self>, RpcError> {
@@ -104,6 +208,7 @@ impl Migration {
         if !desktop.is_dir() || !path.is_file() || !path.is_absolute() {
             return Ok(None);
         }
+        let original_home = desktop;
         let desktop = desktop.canonicalize()?;
         if desktop == home.canonicalize()? {
             return Ok(None);
@@ -124,6 +229,7 @@ impl Migration {
         {
             return Ok(None);
         }
+        verify_location(original_home, &json!({"id":id,"path":path}), false)?;
         let mut src = checked(&source, id)?;
         let mut dest = home.to_path_buf();
         for dir in ["sessions", year, month, day] {
@@ -161,6 +267,7 @@ impl Migration {
             id: id.into(),
             desktop,
             index: index.into(),
+            current_index: index.into(),
             source,
             target,
             original,
@@ -178,8 +285,23 @@ impl Migration {
     }
 
     fn can_archive(&self) -> Result<bool, RpcError> {
+        verify_location(
+            &self.desktop,
+            &json!({"id":self.id,"path":self.source}),
+            false,
+        )?;
+        let root = self
+            .current_index
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| invalid("成员目录无效"))?;
+        verify_location(
+            &root.join("codex"),
+            &json!({"id":self.id,"path":self.target}),
+            false,
+        )?;
         let old = indexed(&self.index, &self.id)?;
-        let new = indexed(&self.index.join("codex-state"), &self.id)?;
+        let new = indexed(&self.current_index.join("codex-state"), &self.id)?;
         let (Some(old), Some(new)) = (old, new) else {
             return Ok(false);
         };
@@ -201,8 +323,12 @@ impl Migration {
             && digest(dst.take(len))? == self.original)
     }
 
-    pub(super) async fn archive(self, core: &Core, provider: &Value) -> Result<(), RpcError> {
-        let mut server = Server::archive_reader(core, provider, &self).await?;
+    pub(super) async fn archive(self, turn: &Turn, provider: &Value) -> Result<(), RpcError> {
+        let server = Server::archive_reader(&turn.core, provider, &self).await?;
+        self.archive_with(turn, server).await
+    }
+
+    async fn archive_with(self, turn: &Turn, mut server: Server) -> Result<(), RpcError> {
         let result = async {
             let params = json!({"threadId":self.id});
             let read = server.request("thread/read", params.clone()).await?;
@@ -213,6 +339,9 @@ impl Migration {
             if !allowed {
                 return Err(failed("Codex 旧记录或副本已变化，保留原件"));
             }
+            // Cancellation during process startup, thread/read or the file
+            // checks must keep the source in the original user's list.
+            turn.check()?;
             server.request("thread/archive", params).await?;
             Ok(())
         }

@@ -126,6 +126,7 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     let cfg = match method {
         "session.create"
         | "group.create"
+        | "group.create.status"
         | "session.switchTemplate"
         | "session.imageCapability"
         | "group.list"
@@ -137,8 +138,15 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
     let mut db = core.db.lock().map_err(|_| internal("数据库锁不可用"))?;
     match method {
         "session.list" | "group.list" => return list(core, &db, &cfg, method == "group.list"),
-        "session.create" | "group.create" => {
-            return create(core, &mut db, &cfg, p, method == "group.create");
+        "session.create" | "group.create" | "group.create.status" => {
+            return create(
+                core,
+                &mut db,
+                &cfg,
+                p,
+                method.starts_with("group."),
+                method == "group.create.status",
+            );
         }
         _ => {}
     }
@@ -311,25 +319,36 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
                 out["lastUsage"] = chat::last_usage(&db, id, member)?;
             }
             if out["external"] != true && m["removedAt"].is_null() {
-                let name=field(&m,"template");
-                let current=compaction::snapshot(&cfg,name,&cfg["agent_types"][name]);
-                if let Err(reason)=&current {
-                    out["compactionWarning"]=json!(reason);
+                let name = field(&m, "template");
+                let current = compaction::snapshot(&cfg, name, &cfg["agent_types"][name]);
+                if let Err(reason) = &current {
+                    out["compactionWarning"] = json!(reason);
                 }
-                let version=current.ok().flatten().map(|s|s.version).unwrap_or_else(||"builtin".into());
-                let mut recent=vec![];
-                for level in [1,2] {
-                    let raw:Option<String>=db.query_row("SELECT json_extract(summary_json,'$.generation') FROM summary_nodes
+                let version = current
+                    .ok()
+                    .flatten()
+                    .map(|s| s.version)
+                    .unwrap_or_else(|| "builtin".into());
+                let mut recent = vec![];
+                for level in [1, 2] {
+                    let raw: Option<String> = db
+                        .query_row(
+                            "SELECT json_extract(summary_json,'$.generation') FROM summary_nodes
                         WHERE session_id=? AND member_id=? AND level=? AND source_proof IS NOT NULL
-                        ORDER BY id DESC LIMIT 1",params![id,member,level],|r|r.get(0)).optional()?.flatten();
-                    if let Some(raw)=raw {
-                        let mut info:Value=serde_json::from_str(&raw)?;
-                        info["currentVersion"]=json!(version);
+                        ORDER BY id DESC LIMIT 1",
+                            params![id, member, level],
+                            |r| r.get(0),
+                        )
+                        .optional()?
+                        .flatten();
+                    if let Some(raw) = raw {
+                        let mut info: Value = serde_json::from_str(&raw)?;
+                        info["currentVersion"] = json!(version);
                         recent.push(info);
                     }
                 }
                 if !recent.is_empty() {
-                    out["recentCompactions"]=json!(recent);
+                    out["recentCompactions"] = json!(recent);
                 }
             }
             Ok(out)
@@ -490,7 +509,14 @@ fn rounds(value: &Value) -> Result<Option<i64>, RpcError> {
         .ok_or_else(|| invalid("maxRounds 必须是 1..100 的整数或 null"))
 }
 
-fn create(core: &Core, db: &mut Connection, cfg: &Value, p: &Value, group: bool) -> RpcResult {
+fn create(
+    core: &Core,
+    db: &mut Connection,
+    cfg: &Value,
+    p: &Value,
+    group: bool,
+    lookup: bool,
+) -> RpcResult {
     use sha2::{Digest, Sha256};
     let tx = db.transaction()?;
     let request = if group {
@@ -537,6 +563,12 @@ fn create(core: &Core, db: &mut Connection, cfg: &Value, p: &Value, group: bool)
                 serde_json::from_str(&ids).map_err(|_| internal("建群记录无效"))?;
             return Ok(json!({"group":row,"initialMemberIds":ids,"replayed":true}));
         }
+    }
+    if lookup {
+        if request.is_none() {
+            return Err(invalid("核对建群结果需要原 clientRequestId"));
+        }
+        return Ok(json!({"found":false}));
     }
     let mut result = create_in(&tx, cfg, p, group)?;
     if let (Some(key), Some(hash)) = (request, digest) {

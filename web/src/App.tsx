@@ -101,19 +101,21 @@ function newestPersistedSeq(messages: ChatView['messages']): number | undefined 
 }
 
 const remoteMobile = !!document.querySelector('meta[name="aliasagent-mobile-access"]');
-async function renewMobile() {
+async function renewMobile(current: () => boolean) {
+  document.documentElement.dataset.aliasagentMobile = 'reconnecting';
   const result = await fetch('/pair/renew', { method:'POST', cache:'no-store' });
-  if (result.status === 401 || result.status === 403) {
+  if (result.status === 401 && (await result.text()) === 'pairing_required') {
+    if (!current()) return;
     document.documentElement.dataset.aliasagentMobile = 'unauthorized';
     location.replace('/pair');
     throw new Error('设备需要重新配对');
   }
-  if (!result.ok) throw new Error('移动访问暂时不可用');
+  if (result.status !== 204) throw new Error('移动访问暂时不可用');
 }
 const coreWsUrl: string = remoteMobile ? `wss://${location.host}/ws` :
   (import.meta.env.VITE_CORE_WS as string | undefined) ??
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-type CoreIdentity = { atomicGroupCreate?: boolean; profile?: string; dataRoot?: string; sessionListEvents?: boolean };
+type CoreIdentity = { atomicGroupCreate?: boolean; groupCreateStatus?: boolean; profile?: string; dataRoot?: string; sessionListEvents?: boolean };
 
 type WorkspaceRequest = { destination: WorkspaceTarget; isCurrent: () => boolean };
 const workspaceEnabled = !remoteMobile || import.meta.env.MODE === 'paired-acceptance';
@@ -195,7 +197,7 @@ export default function App() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [creatingSession, setCreatingSession] = useState(false);
   const creatingSessionRef = useRef(false);
-  const [memberTarget, setMemberTarget] = useState<{ groupId: string; memberId: string } | null>(null);
+  const [memberTarget, setMemberTarget] = useState<{ groupId: string; memberId: string; sourceRef?: string } | null>(null);
   const [previewTemplate, setPreviewTemplate] = useState<string>();
   const [workspaceRequest, setWorkspaceRequest] = useState<WorkspaceRequest | null>(null);
   const [editorRequest, setEditorRequest] = useState<EditorRequest>();
@@ -209,6 +211,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const atomicCreation = useRef(false);
+  const connectionEpoch = useRef(0);
+  const [creationReady, setCreationReady] = useState(false);
   const [templates, setTemplates] = useState<string[]>([]);
   const templateRequest = useRef(0);
   const [capabilityRevision, refreshCapability] = useState(0);
@@ -1039,6 +1043,7 @@ export default function App() {
   useEffect(() => {
     let connectionGeneration = 0;
     let workspaceReady = false;
+    let retryInit: number | undefined;
     let latestWorkspaceRequest: WorkspaceRequest | null = null;
     const initialize = async (generation: number) => {
       let identity: CoreIdentity | undefined;
@@ -1048,7 +1053,8 @@ export default function App() {
         if (!errorText(error).startsWith('[-32601]')) throw error;
       }
       if (generation !== connectionGeneration) return;
-      atomicCreation.current = identity?.atomicGroupCreate === true;
+      atomicCreation.current = identity?.atomicGroupCreate === true && identity.groupCreateStatus === true && !!coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
+      setCreationReady(atomicCreation.current);
       hasSessionListEvents.current = identity?.sessionListEvents === true;
       const scope = coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
       const previous = knownStorage.current;
@@ -1078,32 +1084,48 @@ export default function App() {
       await loadSessions();
       if (generation !== connectionGeneration) return;
       initializedStorage.current = next;
-      if (remoteMobile) {
-        if (navigator.userAgent.includes('AliasAgentSwitch/1')) document.documentElement.dataset.aliasagentSwitch = '1';
-        document.documentElement.dataset.aliasagentMobile = 'ready';
-      }
       await loadGroupOptions();
       await checkConfig();
     };
     const offStatus = client.onStatus((nextStatus) => {
+      window.clearTimeout(retryInit);
+      connectionEpoch.current++;
       const generation = ++connectionGeneration;
       workspaceReady = false;
       latestWorkspaceRequest = null;
       setEditorRequest(undefined);
       templateRequest.current++;
       verifiedStorage.current = null;
+      atomicCreation.current = false;
+      setCreationReady(false);
+      if (remoteMobile && document.documentElement.dataset.aliasagentMobile !== 'unauthorized')
+        document.documentElement.dataset.aliasagentMobile = 'reconnecting';
       if (nextStatus !== 'open') {
         setStatus(nextStatus);
         return;
       }
       void initialize(generation).then(() => {
         if (generation !== connectionGeneration) return;
+        if (remoteMobile) {
+          if (navigator.userAgent.includes('AliasAgentSwitch/1')) document.documentElement.dataset.aliasagentSwitch = '1';
+          document.documentElement.dataset.aliasagentMobile = 'ready';
+        }
         workspaceReady = true;
         // An older core still supports ordinary workspace.show navigation.
         if (workspaceEnabled) void client.request('workspace.attach').catch(() => {});
         if (latestWorkspaceRequest) setWorkspaceRequest(latestWorkspaceRequest);
       }).catch((error: unknown) => {
-        if (generation === connectionGeneration) setError(errorText(error));
+        if (generation !== connectionGeneration) return;
+        setError(errorText(error));
+        if (remoteMobile) {
+          verifiedStorage.current = null;
+          atomicCreation.current = false;
+          setCreationReady(false);
+          setStatus('reconnecting');
+          retryInit = window.setTimeout(() => {
+            if (generation === connectionGeneration) void client.connect(coreWsUrl).catch(() => {});
+          }, 3000);
+        }
       });
     });
     const offWorkspace = client.onWorkspaceShow((destination) => {
@@ -1128,6 +1150,7 @@ export default function App() {
     client.connect(coreWsUrl).catch((error: unknown) => setError(errorText(error)));
     return () => {
       connectionGeneration++;
+      window.clearTimeout(retryInit);
       verifiedStorage.current = null;
       document.removeEventListener('visibilitychange', onForeground);
       window.clearInterval(poll);
@@ -1157,6 +1180,13 @@ export default function App() {
     if (!canShowEditor(isEditor(destination) ? destination : undefined)) return;
     if (isEditor(destination)) {
       if (panel === 'providers') return;
+      if (destination.target === 'codexAccount') {
+        if (!remoteMobile) {
+          setEditorRequest(undefined);
+          openPanel('providers');
+        }
+        return;
+      }
       const request: EditorRequest = {
         editor: destination,
         done: () => setEditorRequest(previous => previous === request ? undefined : previous),
@@ -1182,7 +1212,7 @@ export default function App() {
       if (panel !== 'templates') openPanel('templates');
       setPreviewTemplate(destination.id);
     } else if (selected) {
-      setMemberTarget(destination.memberId ? { groupId: selected.id, memberId: destination.memberId } : null);
+      setMemberTarget(destination.memberId ? { groupId: selected.id, memberId: destination.memberId, sourceRef:destination.sourceRef } : null);
       if (selected.id === currentSessionIdRef.current && !phoneNavigation.phone) setPanel(null);
       else void showSession(selected);
     }
@@ -1198,7 +1228,7 @@ export default function App() {
     const apply = async () => {
       if (!isCurrent() || !await checkConfig(isCurrent) || !isCurrent()) return;
       if (destination.target === 'mobileAccess' || destination.target === 'compactionTemplate' ||
-          destination.target === 'groupCreate' || destination.target === 'templateEditor') {
+          destination.target === 'codexAccount' || destination.target === 'groupCreate' || destination.target === 'templateEditor') {
         showWorkspace(destination);
         return;
       }
@@ -1390,7 +1420,9 @@ export default function App() {
     };
   }, [status, reloadSessions, refreshChatConfiguration]);
 
-  const createGroup = async (params: Record<string, unknown>) => {
+  const createGroup = async (params: Record<string, unknown>, lookup = false) => {
+    if (verifiedStorage.current !== storage) throw new RpcNotSentError('等待核验电脑身份');
+    const epoch = connectionEpoch.current;
     if (!atomicCreation.current) throw new Error('当前核心不支持安全建群，请先升级电脑端。');
     if (creatingSessionRef.current) return false;
     creatingSessionRef.current = true;
@@ -1398,14 +1430,19 @@ export default function App() {
     setError(null);
     setSwitchFailure(null);
     try {
-      const created = await client.request<{ group: Session }>('group.create', params);
+      const created = await client.request<{ group?: Session; found?: boolean }>(lookup ? 'group.create.status' : 'group.create', params);
+      if (epoch !== connectionEpoch.current || verifiedStorage.current !== storage) throw new Error('连接已变更，请核对原建群结果');
+      if (lookup && created.found === false) return false;
+      if (!created.group) throw new Error('未确认建群结果');
       let listError: string | null = null;
       try {
         await reloadSessions();
       } catch (refreshError: unknown) {
         listError = `列表刷新失败：${errorText(refreshError)}`;
       }
+      if (epoch !== connectionEpoch.current || verifiedStorage.current !== storage) throw new Error('连接已变更，请核对原建群结果');
       await activateSession(created.group);
+      if (epoch !== connectionEpoch.current || verifiedStorage.current !== storage) throw new Error('连接已变更，请核对原建群结果');
       openPhoneChat(created.group, true);
       if (listError !== null) setError(listError);
       return true;
@@ -1664,9 +1701,11 @@ export default function App() {
             editorRequest={editorRequest}
             scope={storage.scope} onTemplatesChanged={() => void loadTemplates(true)}
             onClose={closePanel}
-            onCreate={(_kind, params) => createGroup(params)} />
+            requiresUpdate={status === 'open' && !creationReady}
+            canSubmit={creationReady && verifiedStorage.current === storage}
+            onCreate={(_kind, params, lookup) => createGroup(params, lookup)} />
         ) : panel === 'providers' ? (
-          <ProvidersPage
+          <ProvidersPage remote={remoteMobile}
             client={client}
             connectionStatus={status}
             onClose={closePanel}
@@ -1678,7 +1717,7 @@ export default function App() {
         ) : panel === 'templates' && previewTemplate ? (
           <SavedCompaction client={client} name={previewTemplate} onClose={closePanel} />
         ) : panel === 'templates' ? (
-          <TemplatesPage
+          <TemplatesPage remote={remoteMobile}
             editorRequest={editorRequest}
             client={client}
             connectionStatus={status}
