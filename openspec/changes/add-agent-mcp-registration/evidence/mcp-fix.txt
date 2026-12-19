@@ -1,0 +1,44 @@
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.18s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 3 tests
+test native::mcp::protocol::tests::mcp_rejects_null_or_missing_list ... ok
+test native::mcp::protocol::tests::mcp_unanswered_probe_can_initialize ... ok
+test native::mcp::registration::tests::mcp_registration_input_and_secrets ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 256 filtered out; finished in 0.00s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.39s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 1 test
+test native::mcp::registration::tests::mcp_registration_template_lock_order ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 258 filtered out; finished in 0.03s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 1 test
+first={"name":"files","ok":true,"state":"superseded","tools":[]} replacement={"name":"files","ok":true,"state":"disabled","tools":[]}
+[MCP] files started pid=55088
+[MCP] files discovery failed: 服务连接或握手失败，请检查服务地址和可用性
+[MCP] files shutdown timed out pid=55088
+[MCP] files reaped pid=55088 exit code: 1
+[MCP] files started pid=15128
+[MCP] files connected version=2025-06-18 tools=0
+legacy={"name":"files","ok":true,"state":"connected","tools":[]}
+[MCP] files exited pid=15128 exit code: 0
+[MCP] files reaped pid=15128 exit code: 0
+[MCP] files started pid=30168
+[MCP] files discovery failed: 探针超时 1000 ms，initialize 失败：超时
+deadline=2022ms result={"error":"探针超时 1000 ms，initialize 失败：超时","name":"files","ok":true,"state":"failed","tools":[]}
+[MCP] files shutdown timed out pid=30168
+[MCP] files reaped pid=30168 exit code: 1
+test native::mcp::registration::tests::mcp_legacy_deadline_and_supersession ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 258 filtered out; finished in 3.64s
+
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.19s

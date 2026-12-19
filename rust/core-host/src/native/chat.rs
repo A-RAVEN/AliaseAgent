@@ -27,6 +27,7 @@ mod tests;
 mod usage;
 mod work;
 pub(super) use ledger::activity_page;
+pub(super) use model::media::member_info;
 pub(crate) use model::projection::links::rewrite as rewrite_links;
 pub(super) use usage::last_usage;
 pub(crate) fn link_path(raw: &str, workspace: &std::path::Path) -> Option<PathBuf> {
@@ -82,10 +83,19 @@ fn event(core: &Core, sid: &str, group: bool, member: Option<&str>, kind: &str, 
     core.notify("agent.event", envelope);
 }
 
+struct ActiveTurn {
+    request: Option<String>,
+    stop: watch::Sender<bool>,
+}
+impl std::ops::Deref for ActiveTurn {
+    type Target = watch::Sender<bool>;
+    fn deref(&self) -> &Self::Target { &self.stop }
+}
+
 #[derive(Default)]
 struct Slot {
     writes: Arc<RwLock<()>>,
-    active: Mutex<HashMap<String, watch::Sender<bool>>>,
+    active: Mutex<HashMap<String, ActiveTurn>>,
     idle_folds: Mutex<HashMap<String, watch::Sender<bool>>>,
     generating: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     started_folds: Mutex<HashMap<String, watch::Sender<bool>>>,
@@ -188,7 +198,10 @@ pub async fn drain(core: &Core, id: &str) -> Result<OwnedRwLockWriteGuard<()>, R
     if is_group(&*db(core)?, id)? {
         group::cancel(core, id, None).await?;
     }
-    for list in [&state.active, &state.idle_folds, &state.started_folds] {
+    for active in state.active.lock().unwrap().values() {
+        let _ = active.send(true);
+    }
+    for list in [&state.idle_folds, &state.started_folds] {
         for sender in list.lock().unwrap().values() {
             let _ = sender.send(true);
         }
@@ -216,6 +229,7 @@ struct Turn {
     state: Arc<Slot>,
     stop: watch::Receiver<bool>,
     run_id: String,
+    video: Arc<Mutex<model::media::Delivery>>,
     positions: Arc<Mutex<display::Positions>>,
     work_execution: Option<String>,
     speech: Option<Arc<speech::Speech>>,
@@ -235,7 +249,10 @@ impl Turn {
             if active.contains_key(&key) {
                 return Err(failed("成员已有在途请求"));
             }
-            active.insert(key, tx);
+            active.insert(key, ActiveTurn {
+                request: lease["requestId"].as_str().map(str::to_owned),
+                stop: tx,
+            });
         }
         core.set_busy(sid, true);
         let turn = Self {
@@ -247,6 +264,7 @@ impl Turn {
             state,
             stop: rx,
             run_id: new_id(),
+            video: Default::default(),
             positions: Default::default(),
             work_execution: None,
             speech: None,

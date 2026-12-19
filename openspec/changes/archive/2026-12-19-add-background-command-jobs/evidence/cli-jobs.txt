@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.60s
+     Running unittests src\bin\aliasagent.rs (rust\core-host\target\debug\build\aliasagent-core/bcd75d97df4a1242\out\aliasagent-bcd75d97df4a1242.exe)
+
+running 1 test
+test tests::offline_discovery_matches_the_frozen_public_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s

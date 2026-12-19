@@ -8,6 +8,8 @@ use std::path::Path;
 pub(super) mod compaction;
 mod compaction_styles;
 mod config;
+pub(crate) use config::grace;
+pub(super) use config::edit_mcp;
 pub(super) mod cross;
 mod database;
 mod legacy_images;
@@ -17,6 +19,8 @@ mod prompts;
 mod providers;
 mod sessions;
 mod templates;
+mod video_tools;
+pub(super) use video_tools::resolve as resolved_tools;
 
 pub use database::open;
 pub use legacy_images::native_image_candidates;
@@ -96,7 +100,9 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         }
         "config.save" => Some(providers::save_and_refresh(core, params, false).await),
         "config.get"
+        | "command.setGrace"
         | "profile.save"
+        | "videoAnalysis.setDefault"
         | "imageGeneration.setDefault"
         | "compactionStyle.save"
         | "compactionStyle.delete"

@@ -1,0 +1,10 @@
+{
+  "at": "2026-12-19T02:57:19.4584711+08:00",
+  "source": "Retrospective process and port check after CLI acceptance. Original console excerpt recorded separately.",
+  "originalConsoleExcerpt": "exit=0 port=61683 released",
+  "shell": 49644,
+  "worker": 45136,
+  "port": 61683,
+  "livePids": [],
+  "listeners": []
+}

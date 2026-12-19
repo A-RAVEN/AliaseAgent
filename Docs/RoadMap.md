@@ -6,7 +6,29 @@
 
 ## 2026-12-19 活跃变更
 
-管理 CLI、Android 客户端和隧道恢复已按开发状态归档。旧自由发言实验已终止，现行群主与授权规则保持不变。[归档依据与覆盖缺口](../TODO.md#2026-12-19-活跃变更清理)分项记录。当前保留长期记忆实验准备、成员自助注册 MCP、后台命令三个变更。
+### 优先修复日常交互（方案已立项，尚未实施）
+
+遵守[项目第一原则](../AGENTS.md)，按[全量修复方案](../openspec/changes/simplify-everyday-agent-interactions/design.md)处理[20 项审计发现](../openspec/changes/simplify-everyday-agent-interactions/audit.md)。先把退出账号和撤销配对移出容易误触的位置。随后分开任务记录与公开回答，合并同一问题的进度及失败提示，再完成群附件读取与视频路径识别。最后简化建群、模型、记忆及服务设置，调整桌面恢复通知。
+
+本轮优先于新增视频生成功能。沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。用户能直接看到结果，仍能按需查清每一次失败和重试。
+
+### 既有工作
+
+管理 CLI、Android 客户端和隧道恢复已按开发状态归档。旧自由发言实验已终止，现行群主与授权规则保持不变。[归档依据与覆盖缺口](../TODO.md#2026-12-19-活跃变更清理)分项记录。视频能力按下列顺序推进，独立于长期记忆对照研究。
+
+### 工具调用与回报
+
+- [本机文件](../openspec/changes/allow-local-files-beyond-workspace/tasks.md)以工作区解析相对路径。其他目录可直接读写，工作授权及过期编辑检查保留。
+- [群聊诊断](../openspec/changes/distinguish-group-tool-and-notice-failures/tasks.md)区分回复、工具尝试和后台通知。公开成员图片只回放引用，按需读取。
+- [调用前提与纠正提示](../openspec/changes/improve-tool-call-guidance/tasks.md)根据群授权和 MCP 绑定标记工具说明，搜索错误给出正确的目录参数。实测范围见各变更执行记录。
+
+### 群聊视频能力（PC 草稿已验证，旧模板与路径读取待补，生成尚未实施）
+
+1. **[视频附件、原生理解、概览与连续帧读取](../openspec/changes/add-native-video-and-frame-reading/proposal.md)**。先让群消息可以保存、播放和定位视频。按每位成员的网关目录声明和接口能力判断，能原生读视频时默认直接发送视频，无需维护型号表。能看图的成员都可按需查看带时间戳的概览、逐帧复查或放大局部，包括原生模型可能漏看的短暂事件。纯文本成员可使用用户明确配置的视觉模型。
+   - [本轮补充](../openspec/changes/add-native-video-and-frame-reading/tasks.md)让旧模板继承视频读取能力。桌面粘贴本机 MP4 后可随消息发送可播放的卡片，成员也可按权限主动查看本地视频。工作区只用于解析相对路径。用户附加文件和成员自行读取分别授权。
+2. **[异步视频生成](../openspec/changes/add-async-video-generation/proposal.md)**。在群视频附件、权限和公开交付能力就绪后，沿用生图的全局与模板目标选择方式提交作业。等待时可继续聊天，完成后可播放、分享和再次分析。输入与生成能力分开判断，重连或重启不能重复提交。
+
+[视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
 
 ## 2026-12-17 归档复审后的优先工作
 
@@ -135,7 +157,7 @@
 
 - **旧聊天工具卡归属修复** 已于 2026-11-30 [归档](../openspec/changes/archive/2026-11-30-fix-history-tool-card-attribution/proposal.md)。
 
-- **[后台命令与完成通知](../openspec/changes/add-background-command-jobs/design.md)**。先在 C++ 执行层保障进程回收和持续输出，再由 Rust 管理全局等待时长、任务授权和群内通知。用户通过设置与 CLI 调整等待时间。
+- **[后台命令与完成通知](../openspec/changes/archive/2026-12-19-add-background-command-jobs/design.md)** 已归档。用户可以通过设置与 CLI 调整等待时间。[本机实测](../openspec/changes/archive/2026-12-19-add-background-command-jobs/execution.md)确认原成员无需用户追问即可公开回报，群主未在提交后正式验收，群工作最终失败。
 
 - **群聊并行反应·事件驱动（2026-11-28 explore 定方向，用户拍板记录）**：群聊反应链从「轮内串行」改为**无屏障独立反应**——成员空闲即起跑、并行干活，想写文件的成员不用等轮到，慢成员（如 30 分钟长任务）只占用自己、不挡别人。**投递用 queue**（DSH subagent delivery 语义：轮初快照装配，同伴回复在下次装配 / catch-up 时看到，不做轮中重投影）；**收敛靠 quiescent**（无成员运行 + 无未反应新消息）而非凑齐一轮；**预算闸新不闸旧**（反应预算耗尽只停新反应启动，在途成员跑完——长任务绝不被自动收敛取消，只有用户主动 cancel 才停在途）；**react-to-latest**（lastReactedSeq 对最新未反应公开 seq 反应，不逐条起轮，无触发风暴）。**为什么无屏障**：屏障的真实用途是收敛记账（轮数 / all_passed / round_cap / 轮末 trigger），不是可见性；DSH workflow 原语明写 pipeline「NO barrier（prefer）」、parallel 屏障「only when a stage genuinely needs every prior result together」——群成员独立反应不需凑齐同轮结果，故无屏障（曾提的「轮末屏障」作废，它会令慢成员挡住所有人下一轮）。**执行器改造**：从中央轮调度改为事件驱动（启动空闲成员 → 完成即重规划 → 预算闸新 → quiescent 收尾）；每成员轮机制（assembleMemberView / send / group_react）不变。**硬不变量**：自动收敛只 drain 在途、绝不取消；group.send 仍永不 busy、每组仍单吸收式执行器（台账 #27/#28 不推翻）。**spec delta**：SHALL NOT 并行 → 反转；串行可见性 → 跨轮 / catch-up；轮末 trigger / round_cap / all_passed → 最新刺激 / 反应预算 / quiescent；runningMemberId → 复数；失败 / 取消口径。**待敲定（倾向）**：失败隔离 vs 中止整链、强制成员（@mention/speaker）是否保序、共享工作区写锁（读并行写排队）、并发上限默认、每组 parallel 开关（沿用 reactionsEnabled 迁移先例）。**位置**：独立候选，不阻塞主线；正是本文件 GUI web 化节里留待后续的「并行反应 / token 预算治理 / 自动编排」；前置（上下文句柄、Agent 对象、逐成员投影、lastReactedSeq、吸收式执行器）均已归档。待办见 `TODO.md` 对应条目。
 

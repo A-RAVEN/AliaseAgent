@@ -1,0 +1,18 @@
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.10s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 1 test
+[MCP] documents started pid=35456
+Secure MCP Filesystem Server running on stdio
+Client does not support MCP Roots, using allowed directories set from server args: [
+  '<HOME>\\AppData\\Local\\Temp\\aliasagent-chat-a8f81123-596c-4e43-a8fe-ddeb13b0387b\\documents'
+]
+[MCP] documents connected version=2025-06-18 tools=14
+member register={"name":"documents","ok":true,"state":"connected","tools":["mcp__documents__create_directory","mcp__documents__directory_tree","mcp__documents__edit_file","mcp__documents__get_file_info","mcp__documents__list_allowed_directories","mcp__documents__list_directory","mcp__documents__list_directory_with_sizes","mcp__documents__move_file","mcp__documents__read_file","mcp__documents__read_media_file","mcp__documents__read_multiple_files","mcp__documents__read_text_file","mcp__documents__search_files","mcp__documents__write_file"]}
+target=0d4c9c97-de0f-45fb-9f90-d433e49d7e69 read_text_file={"content":"0d4c9c97-de0f-45fb-9f90-d433e49d7e69","ok":true}
+[MCP] documents exited pid=35456 exit code: 0
+[MCP] documents reaped pid=35456 exit code: 0
+test native::chat::tests::mcp_authorized_member_uses_discovered_service ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 254 filtered out; finished in 0.45s

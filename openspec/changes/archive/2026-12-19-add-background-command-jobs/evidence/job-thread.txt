@@ -1,0 +1,83 @@
+适用于 .NET Framework MSBuild 版本 18.12.3-1.26559.12+8df097b6f
+
+  browser.cpp
+  command_jobs.cpp
+  command_tool.cpp
+  context.cpp
+  context_api.cpp
+  model_gateway.cpp
+  sidecar_api.cpp
+  spill.cpp
+  subprocess.cpp
+  tools.cpp
+  web_fetch.cpp
+  正在生成代码...
+     Creating library E:/Projects/AliasAgent/sidecar/build/windows/Release/sidecar.lib and object E:/Projects/AliasAgent/sidecar/build/windows/Release/sidecar.exp
+  sidecar.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\Release\sidecar.dll
+适用于 .NET Framework MSBuild 版本 18.12.3-1.26559.12+8df097b6f
+
+  Catch2.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\_deps\catch2-build\src\Release\Catch2.lib
+  browser.cpp
+  command_jobs.cpp
+  command_tool.cpp
+  context.cpp
+  context_api.cpp
+  model_gateway.cpp
+  spill.cpp
+  subprocess.cpp
+  tools.cpp
+  web_fetch.cpp
+  browser_test.cpp
+  command_tool_test.cpp
+  context_concurrency_test.cpp
+  context_lifecycle_test.cpp
+  context_ownership_test.cpp
+  context_test.cpp
+  ffi_tracing_test.cpp
+  http_client_test.cpp
+  skill_tool_test.cpp
+  spill_write_test.cpp
+  正在生成代码...
+  正在编译...
+  sse_parser_test.cpp
+  subprocess_test.cpp
+C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\include\xutility(5121,18): warning C4244: “=”: 从“const wchar_t”转换到“char”，可能丢失数据 [E:\Projects\AliasAgent\sidecar\build\windows\sidecar_tests.vcxproj]
+  (编译源文件“../../test/subprocess_test.cpp”)
+      C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\include\xutility(5121,18):
+      模板实例化上下文(最早的实例化上下文)为
+          E:\Projects\AliasAgent\sidecar\test\subprocess_test.cpp(104,35):
+          请参阅正在编译的函数 模板 实例化或专用化“std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string<std::_String_const_iterator<std::_String_val<std::_Simple_types<_Elem>>>,0>(_Iter,_Iter,const _Alloc &)”的引用
+          with
+          [
+              _Elem=wchar_t,
+              _Iter=std::_String_const_iterator<std::_String_val<std::_Simple_types<wchar_t>>>,
+              _Alloc=std::allocator<char>
+          ]
+              E:\Projects\AliasAgent\sidecar\test\subprocess_test.cpp(104,35):
+              请参阅 "CATCH2_INTERNAL_TEST_12" 中对 "std::basic_string<char,std::char_traits<char>,std::allocator<char>>::basic_string" 的第一个引用
+          C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\include\xstring(862,17):
+          请参阅正在编译的函数 模板 实例化或专用化“void std::basic_string<char,std::char_traits<char>,std::allocator<char>>::_Construct_from_iter<const wchar_t*,const wchar_t*,_Size_type>(_Iter,const _Sent,_Size)”的引用
+          with
+          [
+              _Size_type=unsigned __int64,
+              _Iter=const wchar_t *,
+              _Sent=const wchar_t *,
+              _Size=unsigned __int64
+          ]
+          C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.52.37025\include\xstring(1018,18):
+          请参阅正在编译的函数 模板 实例化或专用化“_OutIt *std::_Copy_n_unchecked4<const wchar_t*,_Size,char*>(_InIt,_SizeTy,_OutIt)”的引用
+          with
+          [
+              _OutIt=char *,
+              _Size=unsigned __int64,
+              _InIt=const wchar_t *,
+              _SizeTy=unsigned __int64
+          ]
+  
+  tool_execution_test.cpp
+  正在生成代码...
+  sidecar_tests.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\Release\sidecar_tests.exe
+Development sidecar: E:\Projects\AliasAgent\build\dev-native\180727ad4575f16509fc6484b3f31f20fcc0c6f778cf625bc4eb3038323bbd90
+Filters: [jobs],[jobs_scope]
+RNG seed: 3418124037
+All tests passed (38 assertions in 6 test cases)

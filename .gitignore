@@ -67,6 +67,8 @@ Docs/review-evidence/
 
 # Tool scratch and regenerable experiment output
 tools/__pycache__/
+/tools/ffmpeg.exe
+/tools/video-decoder.md
 tools/*.out.*.txt
 
 # archify visual-check QA byproducts (regenerable; see the archify commit's own note

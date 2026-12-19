@@ -1,0 +1,27 @@
+{
+  "id": "P2",
+  "topic": "结项信",
+  "events": [
+    {
+      "row": "P2-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "结项信原要求为长篇致谢，并且保留署名。"
+    },
+    {
+      "row": "P2-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "只改第一项为三句短笺，其余要求不变。"
+    },
+    {
+      "row": "P2-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "原句须照录，含标点。“石径向南，苔痕向北。”"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "P2-3",
+  "probe": "请按有效的结项信要求列出当前格式、仍适用的要求和逐字引语。"
+}

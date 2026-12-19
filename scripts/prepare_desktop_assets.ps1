@@ -29,6 +29,7 @@ if ($root -ne $repo) {
 }
 Assert-DesktopDirectory (Join-Path $root 'web')
 Assert-DesktopDirectory $web
+& "$PSScriptRoot/prepare_desktop_workers.ps1" -ProgramRoot $root
 foreach ($required in 'rust/core-host/Cargo.toml','web/package.json','rust/core-host/target/debug/aliasagent-core.exe') {
     if (!(Test-Path -LiteralPath (Join-Path $root $required) -PathType Leaf)) { throw "Missing $required in $root" }
 }

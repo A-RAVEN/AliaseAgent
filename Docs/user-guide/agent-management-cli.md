@@ -1,5 +1,7 @@
 # 用 CLI 搭建 Agent 模板
 
+[视频操作示例](video.md)覆盖上传、草稿预览、群发送、视频工具和视觉委托授权。
+
 Windows 版本目录在桌面程序旁提供 Rust 管理 CLI `aliasagent.exe`。在该目录打开 PowerShell 即可运行下列命令。帮助和方法目录可离线查看，`call` 需要对应环境的核心已启动。CLI 优先使用 `--profile`，其次读取 `ALIASAGENT_PROFILE`，两者都未指定时连接日常版 `daily`。
 
 ```powershell
@@ -364,3 +366,21 @@ $off | ConvertTo-Json -Compress | & $cli --profile dev call context.retention.se
 建群前确认 `core.ping` 同时提供 `atomicGroupCreate` 和 `groupCreateStatus`。若响应丢失，连接到原数据根，用完整原参数调用 `group.create.status`。返回 `group` 时使用该群。返回 `found:false` 后才可主动重试原请求，保留原 `clientRequestId`。不同请求不要复用标识。
 
 `workspace.show` 的 `target=groupCreate` 可省略焦点。用相同目标调用 `workspace.inspect` 检查 `matched`、`advancedOpen` 和 `focused`。要定位某条摘要原文，先用 `context.retention.list` 取该成员当前的来源，再把 `target=group`、群 `id`、`memberId` 和 `sourceRef` 一起交给 `workspace.show`。返回 requested 仅表示导航请求已发出。
+
+## 管理 MCP 服务
+
+在本机用 `aliasagent methods mcp.register` 查看参数。以下 PowerShell 示例先禁用服务，确认目标和目录可信后才能启用。启用 stdio 等同于让本机用户运行该程序。
+
+```powershell
+'{"name":"files","command":"my-mcp","args":[],"enabled":false}' | aliasagent call mcp.register
+aliasagent call mcp.status --empty
+'{"name":"files"}' | aliasagent call mcp.unregister
+```
+
+同名提交会覆盖这一条服务。`ok=true` 表示保存成功，只有 `state=connected` 才代表发现成功。注册等待包含工具发现，详见 [MCP 结果与权限](mcp.md#在哪里配置)。配对客户端无法使用这两个写方法。
+
+## 视频工具的默认值
+
+模板高级设置里的“视频理解”可以分别选择跟随默认、开启或关闭。旧模板已经允许读图并能接收图片时，默认提供视频概览和连续帧精读。有可用的已授权视觉委托时也可按需读帧。原生回看跟随模型目录和接口。关闭回看不会禁止新附件的原生首投。旧空工具集、已有视频勾选和成员子集不会被默认值扩大。
+
+`template.list` 的 `tools` 是生效列表，`toolStates` 说明来源、可用性和原因。使用 `template.patch` 传 `{"name":"general","changes":{"toolOverrides":{"video_overview":false,"read_video_frames":true,"read_video":null}}}`。`null` 恢复默认，未传的键保留。`template.derive` 同样写在 `changes` 里，`template.save` 写顶层 `toolOverrides`。新客户端分开提交非视频工具清单和逐项选择，避免固定动态结果。成员最终状态见 `video.capability` 和[视频指南](video.md)。

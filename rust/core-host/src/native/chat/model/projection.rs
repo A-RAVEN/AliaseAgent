@@ -107,6 +107,13 @@ pub(in crate::native::chat) fn history_at(
             "attachments":paths,"attachment_ids":ids,"createdAt":r.get::<_,i64>(9)?,"proof":proof}));
     }
     if let Some(mid) = member {
+        for row in &mut out{
+            if row["visibility"]=="private-to-author"{
+                for call in row["toolCalls"].as_array_mut().into_iter().flatten(){
+                    crate::native::video::annotate(conn,sid,mid,call)?;
+                }
+            }
+        }
         recall::revalidate(conn, sid, mid, &mut out, true)?;
     }
     Ok(out)
@@ -227,19 +234,11 @@ pub(super) fn visible_image(turn: &Turn, id: &str) -> RpcResult {
     }
     Err(invalid("图片不存在或超出本轮可见范围"))
 }
-fn result_image(turn: &Turn, cfg: &Config, path: &str) -> RpcResult {
+fn result_image(turn: &Turn, path: &str) -> RpcResult {
     if let Some(id) = path.strip_prefix("attachment:") {
         return visible_image(turn, id);
     }
-    let path = Path::new(path);
-    if !path.is_absolute() || path.to_string_lossy().starts_with(r"\\") {
-        return Err(invalid("图片路径无效"));
-    }
-    let source = path.canonicalize()?;
-    if !source.starts_with(cfg.workspace.canonicalize()?) {
-        return Err(invalid("图片超出当前工作目录"));
-    }
-    image(&source)
+    image(&resources::ordinary_image(&turn.core.root, Path::new(path))?)
 }
 fn result_text(call: &Value) -> String {
     let raw = call["result"]
@@ -286,12 +285,17 @@ pub(in crate::native::chat) fn render_row(
     if let Some(text) = row["content"].as_str().filter(|s| !s.is_empty()) {
         content.push(json!({"type":"text","text":text}))
     }
+    // Public member images are references, including the member's own
+    // earlier replies. Peer messages have already been re-labelled as user.
+    let reference_only = turn.member().is_some() && row["visibility"] == "public"
+        && (row["role"] == "assistant" || row["attachmentAuthor"].is_string());
     for path in row["attachments"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
     {
+        if reference_only { continue; }
         let block = if cfg.images {
             attachment(&turn.core, path)
                 .and_then(|p| image(&p))
@@ -307,12 +311,17 @@ pub(in crate::native::chat) fn render_row(
         .flatten()
         .filter_map(Value::as_str)
     {
+        if id.starts_with("vid_"){
+            let note=super::media::note(turn,cfg,id);
+            content.push(json!({"type":"text","text":note}));
+            continue;
+        }
         content.push(json!({"type":"text","text":format!("[attachment:{id}]")}));
         let author = row["attachmentAuthor"]
             .as_str()
             .or(row["author"].as_str())
             .or(turn.member());
-        if cfg.images
+        if !reference_only && cfg.images
             && let Some(path) = resources::path_for(&turn.core, &turn.sid, author, id)
             && let Ok(block) = image(&path)
         {
@@ -334,7 +343,7 @@ pub(in crate::native::chat) fn render_row(
             && call["status"] == "done"
             && let Some(path) = call["image"]["path"].as_str()
         {
-            match result_image(turn, cfg, path) {
+            match result_image(turn, path) {
                 Ok(block) => json!([{"type":"text","text":text},block]),
                 Err(_) => {
                     text.push_str("\n[历史图片不可用]");

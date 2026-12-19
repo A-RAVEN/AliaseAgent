@@ -125,3 +125,17 @@ fn rc5_catalog_gate_keeps_ping_shutdown_and_independent_mcp_status_responsive() 
         &json!({"name":"甲"})
     ));
 }
+
+#[test]
+fn bundled_input_contracts_cover_required_keys() {
+    let defs: Value = serde_json::from_str(include_str!("../../tool_definitions.json")).unwrap();
+    for (name, tool) in defs.as_object().unwrap() {
+        assert_eq!(tool["name"], *name);
+        assert!(tool["description"].as_str().is_some_and(|s| !s.is_empty()), "{name}");
+        let schema = &tool["input_schema"];
+        assert_eq!(schema["type"], "object", "{name}");
+        for key in schema["required"].as_array().into_iter().flatten() {
+            assert!(schema["properties"][key.as_str().unwrap()].is_object(), "{name} {key}");
+        }
+    }
+}

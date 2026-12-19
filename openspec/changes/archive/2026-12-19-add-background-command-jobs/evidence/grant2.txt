@@ -1,0 +1,28 @@
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.85s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 21 tests
+test native::chat::external::tests::work_external_requires_read_only_without_network ... ok
+test native::chat::external::events::tests::tool_result_status_and_image_privacy ... ok
+test native::mcp::work_mcp_identity_includes_source_configuration_and_schema ... ok
+test group_execution::tests::commands_hold_request_then_wake_only_original_member_with_budget ... ok
+test native::store::tests::work_restart_never_resurrects_grants ... ok
+test native::store::tests::work_v22_keeps_existing_event_snapshots ... ok
+test native::chat::group::commands::tests::command_notices_are_private_and_idempotent ... ok
+test native::chat::tests::work_legacy_single_keeps_its_own_tool_surface ... ok
+test native::chat::tests::work_revocation_on_member_change_and_rollback ... ok
+test native::chat::tests::work_gate_stops_dispatch_before_effects ... ok
+test native::chat::tests::work_owner_can_publish_repeatedly_even_after_a_denied_claim ... ok
+test native::chat::tests::unclaimed_prompt_uses_committed_open_work_and_a_fresh_owner_step ... ok
+test native::chat::tests::work_batch_publish_is_atomic_replayable_and_independently_claimable ... ok
+test native::chat::tests::command_grant_cannot_escape_to_next_send ... ok
+test native::chat::tests::work_transport_requires_verified_binding ... ok
+test native::chat::tests::speech_handoff_keeps_work_running_and_orders_the_outbox ... ok
+test native::chat::tests::work_cancel_only_interrupts_the_matching_active_job ... ok
+test native::chat::tests::work_race_and_exemption_intersection ... ok
+test native::store::tests::work_v21_migrates_existing_groups_without_claiming_from_text ... ok
+test native::chat::tests::work_authorization_owner_and_stale_calls ... ok
+test native::store::tests::work_v23_preserves_existing_tasks_without_criteria ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 229 filtered out; finished in 0.36s

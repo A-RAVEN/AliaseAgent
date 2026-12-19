@@ -37,7 +37,7 @@ bool is_within_workspace(const std::string& resolved);
 /// Files >2000 lines are truncated with a notice when read without offset/limit.
 std::string read_file(const std::string& request_json);
 
-/// Create or overwrite a file within the workspace.
+/// Create or overwrite a local file.
 /// Request JSON: {"path":"...", "content":"..."}
 /// Returns JSON:
 ///   {"ok":true,"path":"...","bytes_written":N,"created":true|false}
@@ -57,7 +57,7 @@ std::string edit_file(const std::string& request_json);
 /// or {"ok":false,"error":"..."}
 std::string list_dir(const std::string& path);
 
-/// Find files within the workspace matching a glob pattern (ripgrep-backed).
+/// Find files under the selected search root matching a glob pattern (ripgrep-backed).
 /// Request JSON: {"pattern":"...", "max_results":N}
 /// Returns JSON: {"ok":true,"paths":["..."],"count":N,"truncated":true|false}
 /// or {"ok":false,"error":"..."}
@@ -70,7 +70,7 @@ std::string glob_file(const std::string& request_json);
 /// or {"ok":false,"error":"..."}
 std::string grep_file(const std::string& request_json);
 
-/// Validate an image file inside the workspace and describe it.
+/// Validate a local image file and describe it.
 ///
 /// The bytes do NOT come back through this call. caller reads the file itself and
 /// puts it into the outgoing request as an `image` content block; this tool only

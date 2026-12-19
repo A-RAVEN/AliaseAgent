@@ -5,6 +5,7 @@
     "systemPrompt": "系统提示词，保留换行",
     "imageGenerationModel": "固定的生图目标，null 跟随全局",
     "promptComposition": "场景及角色卡和片段版本引用，null 清除",
+    "toolOverrides": "视频工具逐项覆盖。true 开启，false 关闭，null 恢复默认，省略不改变",
     "tools": "AliasAgent 工具名称数组，[] 清空；Codex 通过 MCP 接收这些工具，其自带能力独立提供",
     "thinkingEffort": "模板推理强度，省略或空串使用自动档或外部运行时默认。成员 overrides.thinkingEffort 空串表示网关关闭思考",
     "maxContextTokens": "正整数或数字字符串，空串清除覆盖值",
@@ -19,6 +20,15 @@
     "avatarPath": "已上传的头像绝对路径，空串清除"
   },
   "toolGroups": [
+    {
+      "id":"video",
+      "label":"视频阅读",
+      "tools":[
+        {"name":"read_video","summary":"使用原生视频输入回看指定片段"},
+        {"name":"video_overview","summary":"查看带时间戳的画面概览"},
+        {"name":"read_video_frames","summary":"按时间连续取帧或放大局部"}
+      ]
+    },
     {
       "id": "image-generation",
       "label": "图片生成",
@@ -112,7 +122,19 @@
         {
           "name": "run_command",
           "summary": "运行本机命令并读取执行结果"
-        }
+        },
+        {"name":"job_output","summary":"读取后台命令的新输出"},
+        {"name":"job_list","summary":"列出当前执行范围的后台命令"},
+        {"name":"job_kill","summary":"停止后台命令"}
+      ]
+    },
+    {
+      "id": "mcp-management",
+      "label": "MCP 服务管理",
+      "tools": [
+        {"name":"mcp_list","summary":"查看连接状态"},
+        {"name":"mcp_register","summary":"注册或替换持久服务，可启动本机进程"},
+        {"name":"mcp_unregister","summary":"从持久配置移除服务"}
       ]
     },
     {
@@ -136,6 +158,10 @@
         {
           "name": "get_current_time",
           "summary": "查询当前时间"
+        },
+        {
+          "name": "read_context_source",
+          "summary": "按当前成员权限分页回查摘要来源，仅适用于网关群成员"
         },
         {
           "name": "read_spill",

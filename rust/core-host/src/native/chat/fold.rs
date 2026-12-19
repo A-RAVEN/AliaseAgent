@@ -87,6 +87,9 @@ fn raw_cost(row: &Value) -> i64 {
             if let Some(o) = call.as_object_mut() {
                 o.remove("hunks");
             }
+            if call["videoRead"]["delivery"]=="extracted" && call["videoRead"]["attempt"]["uploaded"]==true {
+                cost+=1024*call["videoRead"]["imageCount"].as_i64().unwrap_or(0);
+            }
             if !call["image"].is_null() {
                 cost += 1024
             }
@@ -97,7 +100,7 @@ fn raw_cost(row: &Value) -> i64 {
         cost += tokens(t) + 4
     }
     for k in ["attachments", "attachment_ids"] {
-        cost += 1024 * row[k].as_array().map_or(0, Vec::len) as i64;
+        cost += 1024 * row[k].as_array().into_iter().flatten().filter(|v|!v.as_str().is_some_and(|s|s.starts_with("vid_"))).count() as i64;
     }
     cost
 }
@@ -106,6 +109,8 @@ fn measure(blocks: &mut Value, images: &mut usize) {
         if block["type"] == "image" {
             *block = json!({"type":"image"});
             *images += 1;
+        } else if block["type"]=="video"{
+            *block=json!({"type":"video","reserve":block["_video"]["reserve"]});
         } else if block["type"] == "tool_result" && block["content"].is_array() {
             measure(&mut block["content"], images)
         }
@@ -124,12 +129,24 @@ pub(super) fn budget(
     for msg in &mut normalized {
         measure(&mut msg["content"], &mut images)
     }
-    plan(
+    let reserve:i64=normalized.iter().flat_map(|m|m["content"].as_array().into_iter().flatten())
+        .filter(|b|b["type"]=="video").filter_map(|b|b["reserve"].as_i64()).sum();
+    let mut result=plan(
         "plan.budget",
         &json!({"contextWindow":cfg.window,"thinkingMode":mode,"systemUnits":units(system),
         "toolUnits":units(&tools.to_string()),"messageUnits":units(&serde_json::to_string(&normalized)?),"imageCount":images,
         "imageTokensPerImage":1024,"measuredSummaryAdjustment":adjustment}),
-    )
+    )?;
+    if reserve>0{
+        result["videoReserveTokens"]=json!(reserve);
+        result["actualVideoTokens"]=Value::Null;
+        let input=result["inputTokens"].as_i64().unwrap()+reserve;
+        result["inputTokens"]=json!(input);
+        let excess=(input+result["reservedOutputTokens"].as_i64().unwrap()-cfg.window).max(0);
+        result["fits"]=json!(excess==0);
+        result["excessTokens"]=json!(excess);
+    }
+    Ok(result)
 }
 
 pub(super) fn overflow(error: &str) -> bool {
@@ -225,7 +242,7 @@ impl Projection {
             result[if level == 1 { "level1" } else { "level2" }] = json!(cost);
             left -= cost;
         }
-        result["raw"] = json!(left + result["imageTokens"].as_i64().unwrap());
+        result["raw"] = json!(left + result["imageTokens"].as_i64().unwrap()+result["videoReserveTokens"].as_i64().unwrap_or(0));
         Ok(result)
     }
     pub fn fit(

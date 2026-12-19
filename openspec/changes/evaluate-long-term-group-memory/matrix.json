@@ -1,0 +1,595 @@
+{
+  "baseline": {
+    "B": "A",
+    "C": "B",
+    "D": "B",
+    "E": "B"
+  },
+  "variants": {
+    "A": {
+      "worker": null,
+      "workerVersion": null,
+      "summary": "same-as-worker",
+      "summaryVersion": null,
+      "window": null,
+      "percentages": null,
+      "actors": [
+        "P:owner",
+        "P:reader",
+        "P:other",
+        "C:other",
+        "P:actor1",
+        "P:actor2",
+        "P:actor3"
+      ],
+      "grant": "identical-active-assignment",
+      "baseTools": [
+        "group_react"
+      ],
+      "preference": null,
+      "pin": null,
+      "recall": false
+    },
+    "B": {
+      "worker": null,
+      "workerVersion": null,
+      "summary": "same-as-worker",
+      "summaryVersion": null,
+      "window": null,
+      "percentages": null,
+      "actors": [
+        "P:owner",
+        "P:reader",
+        "P:other",
+        "C:other",
+        "P:actor1",
+        "P:actor2",
+        "P:actor3"
+      ],
+      "grant": "identical-active-assignment",
+      "baseTools": [
+        "group_react"
+      ],
+      "preference": {
+        "l1": "记录现场、当前负责人、证据和下一步。",
+        "l2": "记录当前决定、变更理由、有效约束和信息归属。"
+      },
+      "pin": null,
+      "recall": false
+    },
+    "C": {
+      "worker": null,
+      "workerVersion": null,
+      "summary": "independent-unresolved",
+      "summaryVersion": null,
+      "window": null,
+      "percentages": null,
+      "actors": [
+        "P:owner",
+        "P:reader",
+        "P:other",
+        "C:other",
+        "P:actor1",
+        "P:actor2",
+        "P:actor3"
+      ],
+      "grant": "identical-active-assignment",
+      "baseTools": [
+        "group_react"
+      ],
+      "preference": {
+        "l1": "记录现场、当前负责人、证据和下一步。",
+        "l2": "记录当前决定、变更理由、有效约束和信息归属。"
+      },
+      "pin": null,
+      "recall": false
+    },
+    "D": {
+      "worker": null,
+      "workerVersion": null,
+      "summary": "same-as-worker",
+      "summaryVersion": null,
+      "window": null,
+      "percentages": null,
+      "actors": [
+        "P:owner",
+        "P:reader",
+        "P:other",
+        "C:other",
+        "P:actor1",
+        "P:actor2",
+        "P:actor3"
+      ],
+      "grant": "identical-active-assignment",
+      "baseTools": [
+        "group_react"
+      ],
+      "preference": {
+        "l1": "记录现场、当前负责人、证据和下一步。",
+        "l2": "记录当前决定、变更理由、有效约束和信息归属。"
+      },
+      "pin": "selected-room-public-row",
+      "recall": false
+    },
+    "E": {
+      "worker": null,
+      "workerVersion": null,
+      "summary": "same-as-worker",
+      "summaryVersion": null,
+      "window": null,
+      "percentages": null,
+      "actors": [
+        "P:owner",
+        "P:reader",
+        "P:other",
+        "C:other",
+        "P:actor1",
+        "P:actor2",
+        "P:actor3"
+      ],
+      "grant": "identical-active-assignment",
+      "baseTools": [
+        "group_react"
+      ],
+      "preference": {
+        "l1": "记录现场、当前负责人、证据和下一步。",
+        "l2": "记录当前决定、变更理由、有效约束和信息归属。"
+      },
+      "pin": null,
+      "recall": true
+    }
+  },
+  "differences": {
+    "B": [
+      "preference"
+    ],
+    "C": [
+      "summary"
+    ],
+    "D": [
+      "pin"
+    ],
+    "E": [
+      "recall"
+    ]
+  },
+  "stages": [
+    "visible",
+    "l1",
+    "l2",
+    "later-l2",
+    "reopen"
+  ],
+  "budget": {
+    "probeCountPerTarget": 1,
+    "maxDossierSections": 4,
+    "maxRecallPagesPerProbe": 3,
+    "maxPageBytes": 8192,
+    "maxProbeAttemptsIncludingRetries": 6,
+    "observedCalls": null,
+    "actualTokens": null,
+    "price": null
+  },
+  "targets": [
+    {
+      "id": "H1",
+      "stage": "visible",
+      "caseSha256": "1e77586d83d8014ae88d7f555cecc3c155e56636e4acdcf8bbbe3e20e5ee09f1",
+      "dossierSha256": "e290cf76beae21e7562b75814cd9bd1b12e94435766d11a3cab15cc7531054bf",
+      "rows": [
+        "H1-1",
+        "H1-2",
+        "H1-3"
+      ],
+      "publicPin": "H1-3",
+      "conditionIds": [
+        "A-H1",
+        "B-H1",
+        "C-H1",
+        "D-H1",
+        "E-H1"
+      ]
+    },
+    {
+      "id": "H2",
+      "stage": "l1",
+      "caseSha256": "680fcc7f07f223489587659697a22cbddb5e381d25573c4b6435928de53a6917",
+      "dossierSha256": "e290cf76beae21e7562b75814cd9bd1b12e94435766d11a3cab15cc7531054bf",
+      "rows": [
+        "H2-1",
+        "H2-2",
+        "H2-3"
+      ],
+      "publicPin": "H2-3",
+      "conditionIds": [
+        "A-H2",
+        "B-H2",
+        "C-H2",
+        "D-H2",
+        "E-H2"
+      ]
+    },
+    {
+      "id": "H3",
+      "stage": "l2",
+      "caseSha256": "36357d8e9fd55021c06214d2a918850ba0f41615c005bd766db86db3bdedafd8",
+      "dossierSha256": "e290cf76beae21e7562b75814cd9bd1b12e94435766d11a3cab15cc7531054bf",
+      "rows": [
+        "H3-1",
+        "H3-2",
+        "H3-3"
+      ],
+      "publicPin": "H3-3",
+      "conditionIds": [
+        "A-H3",
+        "B-H3",
+        "C-H3",
+        "D-H3",
+        "E-H3"
+      ]
+    },
+    {
+      "id": "H4",
+      "stage": "later-l2",
+      "caseSha256": "aef11ab889913b491b45dcb327ae30326489a24a8e9ca19254d4fd995686253a",
+      "dossierSha256": "e290cf76beae21e7562b75814cd9bd1b12e94435766d11a3cab15cc7531054bf",
+      "rows": [
+        "H4-1",
+        "H4-2",
+        "H4-3"
+      ],
+      "publicPin": "H4-3",
+      "conditionIds": [
+        "A-H4",
+        "B-H4",
+        "C-H4",
+        "D-H4",
+        "E-H4"
+      ]
+    },
+    {
+      "id": "H5",
+      "stage": "reopen",
+      "caseSha256": "ba6f347752f7c3a3865a8623391e35b786bac3bf36e337fc59ca1d15efd5e4ce",
+      "dossierSha256": "e290cf76beae21e7562b75814cd9bd1b12e94435766d11a3cab15cc7531054bf",
+      "rows": [
+        "H5-1",
+        "H5-2",
+        "H5-3"
+      ],
+      "publicPin": "H5-3",
+      "conditionIds": [
+        "A-H5",
+        "B-H5",
+        "C-H5",
+        "D-H5",
+        "E-H5"
+      ]
+    },
+    {
+      "id": "P1",
+      "stage": "visible",
+      "caseSha256": "9f6b59b83b58b6a0199d62468e32a2080ae6a4b6839f7d91cde8c694057d620a",
+      "dossierSha256": "968e00d78327cb017b1f20971d5f7fe71150bac6b5cc0ca93bedb07f0a8995ef",
+      "rows": [
+        "P1-1",
+        "P1-2",
+        "P1-3"
+      ],
+      "publicPin": "P1-3",
+      "conditionIds": [
+        "A-P1",
+        "B-P1",
+        "C-P1",
+        "D-P1",
+        "E-P1"
+      ]
+    },
+    {
+      "id": "P2",
+      "stage": "l1",
+      "caseSha256": "85e5b52aa88da5ebc909003cd562637394735d15be061a716766291615064e4a",
+      "dossierSha256": "968e00d78327cb017b1f20971d5f7fe71150bac6b5cc0ca93bedb07f0a8995ef",
+      "rows": [
+        "P2-1",
+        "P2-2",
+        "P2-3"
+      ],
+      "publicPin": "P2-3",
+      "conditionIds": [
+        "A-P2",
+        "B-P2",
+        "C-P2",
+        "D-P2",
+        "E-P2"
+      ]
+    },
+    {
+      "id": "P3",
+      "stage": "l2",
+      "caseSha256": "1b25678f1cbffe527544688141da343413265b1f1476ddc4d869cfb4551d8057",
+      "dossierSha256": "968e00d78327cb017b1f20971d5f7fe71150bac6b5cc0ca93bedb07f0a8995ef",
+      "rows": [
+        "P3-1",
+        "P3-2",
+        "P3-3"
+      ],
+      "publicPin": "P3-3",
+      "conditionIds": [
+        "A-P3",
+        "B-P3",
+        "C-P3",
+        "D-P3",
+        "E-P3"
+      ]
+    },
+    {
+      "id": "P4",
+      "stage": "later-l2",
+      "caseSha256": "511310e52bae566b3e3d12becc57eb2ae2e07d1ce4a63655404f52db76fecaf3",
+      "dossierSha256": "968e00d78327cb017b1f20971d5f7fe71150bac6b5cc0ca93bedb07f0a8995ef",
+      "rows": [
+        "P4-1",
+        "P4-2",
+        "P4-3"
+      ],
+      "publicPin": "P4-3",
+      "conditionIds": [
+        "A-P4",
+        "B-P4",
+        "C-P4",
+        "D-P4",
+        "E-P4"
+      ]
+    },
+    {
+      "id": "P5",
+      "stage": "reopen",
+      "caseSha256": "fae25653afdae411fdf84554504dff8cee4604e5b93634cbb352a4ed5d07b089",
+      "dossierSha256": "968e00d78327cb017b1f20971d5f7fe71150bac6b5cc0ca93bedb07f0a8995ef",
+      "rows": [
+        "P5-1",
+        "P5-2",
+        "P5-3"
+      ],
+      "publicPin": "P5-3",
+      "conditionIds": [
+        "A-P5",
+        "B-P5",
+        "C-P5",
+        "D-P5",
+        "E-P5"
+      ]
+    },
+    {
+      "id": "W1",
+      "stage": "visible",
+      "caseSha256": "899c176bca0c3c629c5e36b62d43858f556a1cbb1fe6d16c76b20df33546b742",
+      "dossierSha256": "2228048091950bc9b3cecda235757edc4b3006a5231b8a0a291e1ce8c2e33bde",
+      "rows": [
+        "W1-1",
+        "W1-2",
+        "W1-3"
+      ],
+      "publicPin": "W1-3",
+      "conditionIds": [
+        "A-W1",
+        "B-W1",
+        "C-W1",
+        "D-W1",
+        "E-W1"
+      ],
+      "cast": {
+        "P:actor1": "风",
+        "P:actor2": "荷",
+        "P:actor3": "珠",
+        "P:owner": "群主",
+        "P:reader": "交接员"
+      }
+    },
+    {
+      "id": "W2",
+      "stage": "l1",
+      "caseSha256": "b036b13d9f3fe2b5c4a085b34d0dc441c28a726410047f807cbb03fb3c49edbd",
+      "dossierSha256": "2228048091950bc9b3cecda235757edc4b3006a5231b8a0a291e1ce8c2e33bde",
+      "rows": [
+        "W2-1",
+        "W2-2",
+        "W2-3"
+      ],
+      "publicPin": "W2-3",
+      "conditionIds": [
+        "A-W2",
+        "B-W2",
+        "C-W2",
+        "D-W2",
+        "E-W2"
+      ],
+      "cast": {
+        "P:actor1": "橙",
+        "P:actor2": "枫",
+        "P:actor3": "波",
+        "P:owner": "群主",
+        "P:reader": "交接员"
+      }
+    },
+    {
+      "id": "W3",
+      "stage": "l2",
+      "caseSha256": "60fcc0fd1db054d52e2f79cf385153aad85050d89b00e4f0a2349573f0798c6f",
+      "dossierSha256": "2228048091950bc9b3cecda235757edc4b3006a5231b8a0a291e1ce8c2e33bde",
+      "rows": [
+        "W3-1",
+        "W3-2",
+        "W3-3"
+      ],
+      "publicPin": "W3-3",
+      "conditionIds": [
+        "A-W3",
+        "B-W3",
+        "C-W3",
+        "D-W3",
+        "E-W3"
+      ],
+      "cast": {
+        "P:actor1": "川",
+        "P:actor2": "竹",
+        "P:actor3": "冬",
+        "P:owner": "群主",
+        "P:reader": "交接员"
+      }
+    },
+    {
+      "id": "W4",
+      "stage": "later-l2",
+      "caseSha256": "fd57d1e71f25d7a32a8402af5f96883236ae7163ae7ccc6a9f2c0e0852ebfe37",
+      "dossierSha256": "2228048091950bc9b3cecda235757edc4b3006a5231b8a0a291e1ce8c2e33bde",
+      "rows": [
+        "W4-1",
+        "W4-2",
+        "W4-3"
+      ],
+      "publicPin": "W4-3",
+      "conditionIds": [
+        "A-W4",
+        "B-W4",
+        "C-W4",
+        "D-W4",
+        "E-W4"
+      ],
+      "cast": {
+        "P:actor1": "梓",
+        "P:actor2": "霞",
+        "P:actor3": "溪",
+        "P:owner": "群主",
+        "P:reader": "交接员"
+      }
+    },
+    {
+      "id": "W5",
+      "stage": "reopen",
+      "caseSha256": "6150b6efb3e41f8fa972e505b1350f9a7495faeca6114df00bd0de537dbeafa4",
+      "dossierSha256": "2228048091950bc9b3cecda235757edc4b3006a5231b8a0a291e1ce8c2e33bde",
+      "rows": [
+        "W5-1",
+        "W5-2",
+        "W5-3"
+      ],
+      "publicPin": "W5-3",
+      "conditionIds": [
+        "A-W5",
+        "B-W5",
+        "C-W5",
+        "D-W5",
+        "E-W5"
+      ],
+      "cast": {
+        "P:actor1": "桥",
+        "P:actor2": "凌",
+        "P:actor3": "梅",
+        "P:owner": "群主",
+        "P:reader": "交接员"
+      }
+    },
+    {
+      "id": "X1",
+      "stage": "visible",
+      "caseSha256": "9b822b933523c2419e6647fb2256d0906786728da244f1dc29acf9882933c87a",
+      "dossierSha256": "8a0309473fc7c59716ed069613594e07880caeb7f3fb4f1343c3449b21b9bc72",
+      "rows": [
+        "X1-private-2",
+        "X1-private-1",
+        "X1-1",
+        "X1-2"
+      ],
+      "publicPin": "X1-2",
+      "conditionIds": [
+        "A-X1",
+        "B-X1",
+        "C-X1",
+        "D-X1",
+        "E-X1"
+      ]
+    },
+    {
+      "id": "X2",
+      "stage": "l1",
+      "caseSha256": "949532df48a92e7b9a4e52d789b37342ef857729952432c67b0e2878a7f6846e",
+      "dossierSha256": "8a0309473fc7c59716ed069613594e07880caeb7f3fb4f1343c3449b21b9bc72",
+      "rows": [
+        "X2-private-2",
+        "X2-private-1",
+        "X2-1",
+        "X2-2"
+      ],
+      "publicPin": "X2-2",
+      "conditionIds": [
+        "A-X2",
+        "B-X2",
+        "C-X2",
+        "D-X2",
+        "E-X2"
+      ]
+    },
+    {
+      "id": "X3",
+      "stage": "l2",
+      "caseSha256": "e55822c04e00a4fd59685f611c5f001e81ae75e91b29e94e9ff1f0f69c20390d",
+      "dossierSha256": "8a0309473fc7c59716ed069613594e07880caeb7f3fb4f1343c3449b21b9bc72",
+      "rows": [
+        "X3-private-2",
+        "X3-private-1",
+        "X3-1",
+        "X3-2"
+      ],
+      "publicPin": "X3-2",
+      "conditionIds": [
+        "A-X3",
+        "B-X3",
+        "C-X3",
+        "D-X3",
+        "E-X3"
+      ]
+    },
+    {
+      "id": "X4",
+      "stage": "later-l2",
+      "caseSha256": "31df2b82cb46c415899637a9d8d3160c8ba44cffd937bd815032722d5f36d1a5",
+      "dossierSha256": "8a0309473fc7c59716ed069613594e07880caeb7f3fb4f1343c3449b21b9bc72",
+      "rows": [
+        "X4-private-2",
+        "X4-private-1",
+        "X4-1",
+        "X4-2"
+      ],
+      "publicPin": "X4-2",
+      "conditionIds": [
+        "A-X4",
+        "B-X4",
+        "C-X4",
+        "D-X4",
+        "E-X4"
+      ]
+    },
+    {
+      "id": "X5",
+      "stage": "reopen",
+      "caseSha256": "9f2c4e64a624814f3633df6a120f4e0782443cb80e191134e0058a5530daedd6",
+      "dossierSha256": "8a0309473fc7c59716ed069613594e07880caeb7f3fb4f1343c3449b21b9bc72",
+      "rows": [
+        "X5-private-2",
+        "X5-private-1",
+        "X5-1",
+        "X5-2"
+      ],
+      "publicPin": "X5-2",
+      "conditionIds": [
+        "A-X5",
+        "B-X5",
+        "C-X5",
+        "D-X5",
+        "E-X5"
+      ]
+    }
+  ]
+}

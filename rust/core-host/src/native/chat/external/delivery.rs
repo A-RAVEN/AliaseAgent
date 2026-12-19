@@ -10,17 +10,18 @@ pub(super) struct Delivery {
 }
 
 fn format_public(text: &str, other: Option<&str>, links: &Value) -> String {
-    let Some(other) = other else {
-        return text.to_owned();
-    };
-    let mut line = format!("{other} 说：{text}");
+    let mut line=other.map_or_else(||text.to_owned(),|author|format!("{author} 说：{text}"));
     for id in links
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|v| v["id"].as_str())
     {
-        line.push_str(&format!("\n[attachment:{id}]"));
+        if id.starts_with("vid_"){
+            line.push_str(&format!("\n[视频 video_id={id}，仅按当前工具清单和权限读取画面]"));
+        }else if other.is_some(){
+            line.push_str(&format!("\n[attachment:{id}]"));
+        }
     }
     line
 }
@@ -214,5 +215,6 @@ mod tests {
             "成员 说：消息\n[attachment:ref]"
         );
         assert_eq!(format_public("消息", None, &links), "消息");
+        assert!(format_public("",None,&json!([{"id":"vid_1"}])).contains("video_id=vid_1"));
     }
 }

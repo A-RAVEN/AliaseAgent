@@ -83,8 +83,8 @@ std::string build_command_line(const std::vector<std::string>& argv) {
 
 /// 最近一次"起进程失败"的 `GetLastError()` 与当时有没有带自定义环境块。
 /// 只给测试与排错用（`Docs/known-bugs.md` 里记着"调用方拿不到失败原因"这条缺陷）。
-DWORD g_last_start_error = 0;
-bool g_last_start_had_env = false;
+thread_local DWORD g_last_start_error = 0;
+thread_local bool g_last_start_had_env = false;
 
 /// Same quoting rule as quote_arg, on UTF-16 code units. Kept as a separate
 /// function (rather than converting the byte result) so that a wide code unit
@@ -212,10 +212,23 @@ static bool start_process_wide(const std::vector<std::string>& argv,
   // CREATE_UNICODE_ENVIRONMENT 不是可选的：不带上它，我们自己拼的宽字符环境块会被
   // 当成 ANSI 解释、校验不过，CreateProcessW 直接以 ERROR_INVALID_PARAMETER(87) 失败
   // （实测：同样的块，不带这个标志 err=87，带上 err=0）。
-  const DWORD flags = CREATE_NO_WINDOW |
+  const DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT |
                       (env_ptr ? CREATE_UNICODE_ENVIRONMENT : 0);
-  const BOOL started = CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
-                                      flags, env_ptr, cwd_ptr, si, pi);
+  // Never let concurrent commands inherit one another's pipe ends.
+  STARTUPINFOEXW extended{};
+  extended.StartupInfo = *si;
+  extended.StartupInfo.cb = sizeof(extended);
+  SIZE_T size = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+  std::vector<unsigned char> storage(size);
+  extended.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+  if (!InitializeProcThreadAttributeList(extended.lpAttributeList, 1, 0, &size)) return false;
+  HANDLE handles[] = {si->hStdInput, si->hStdOutput, si->hStdError};
+  const BOOL started = UpdateProcThreadAttribute(extended.lpAttributeList, 0,
+      PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof(handles), nullptr, nullptr) &&
+      CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
+                     flags, env_ptr, cwd_ptr, &extended.StartupInfo, pi);
+  DeleteProcThreadAttributeList(extended.lpAttributeList);
   if (!started) {
     // 起不来的原因目前只在这里记下（kn-1.7：调用方拿不到，见 Docs/known-bugs.md）
     g_last_start_error = GetLastError();
@@ -262,7 +275,10 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
   if (hJob) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli = {};
     jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+    if (!SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli))) {
+      CloseHandle(hJob);
+      hJob = nullptr;
+    }
   }
 
   PROCESS_INFORMATION pi = {};
@@ -282,16 +298,24 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
     return res; // started=false
   }
 
-  res.started = true;
-  // Track whether the child is actually inside our job: when the host process
-  // is itself inside a job (CI, sandboxed shell, Task Scheduler), CreateProcess
-  // inherits that job and AssignProcessToJobObject fails with
-  // ERROR_ACCESS_DENIED — TerminateJobObject on our empty job would then kill
-  // nothing. Fall back to TerminateProcess on the direct child in that case.
-  bool in_job = false;
-  if (hJob) {
-    in_job = AssignProcessToJobObject(hJob, pi.hProcess) != 0;
+  // Attach both scopes before the command can start descendants. A restrictive
+  // outer job may reject nesting; never run an uncontained managed command.
+  const bool managed = bool(opts.cancelled);
+  const bool outer = !managed || (opts.context_job &&
+      AssignProcessToJobObject(opts.context_job, pi.hProcess));
+  const bool in_job = outer && hJob && AssignProcessToJobObject(hJob, pi.hProcess);
+  if ((managed && (!in_job || opts.cancelled())) || ResumeThread(pi.hThread) == DWORD(-1)) {
+    TerminateProcess(pi.hProcess, 1);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(hStdInWr);
+    CloseHandle(hStdOutRd);
+    CloseHandle(hStdErrRd);
+    if (hJob) CloseHandle(hJob);
+    return res;
   }
+  res.started = true;
   CloseHandle(pi.hThread);
 
   // Write request data to stdin, then close write end.
@@ -307,15 +331,53 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
   // 及时把管道里的输出捞出来，不是超时精度 —— 唤醒后立刻按毫秒核对是否到点。
   const long long timeout_ms = effective_timeout_ms(opts);
 
+  // Job accounting may drop to zero before a terminating process handle
+  // becomes signalled. Hold handles from this exact job across termination.
+  auto stop_tree = [&]() {
+    if (!in_job) { TerminateProcess(pi.hProcess, 1); return; }
+    std::vector<HANDLE> children;
+    std::vector<ULONG_PTR> words(32);
+    while (managed) {
+      auto* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(words.data());
+      if (!QueryInformationJobObject(hJob, JobObjectBasicProcessIdList, list,
+                                      static_cast<DWORD>(words.size()*sizeof(ULONG_PTR)), nullptr)) {
+        if (GetLastError() != ERROR_MORE_DATA) break;
+        words.resize(words.size()*2);
+        continue;
+      }
+      for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i) {
+        const DWORD pid = static_cast<DWORD>(list->ProcessIdList[i]);
+        if (pid == pi.dwProcessId) continue;
+        HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!h) continue;
+        BOOL belongs = FALSE;
+        if (IsProcessInJob(h, hJob, &belongs) && belongs) children.push_back(h);
+        else CloseHandle(h);
+      }
+      break;
+    }
+    TerminateJobObject(hJob, 1);
+    for (HANDLE child : children) {
+      WaitForSingleObject(child, INFINITE);
+      CloseHandle(child);
+    }
+  };
   auto drain = [&](HANDLE hPipe, bool is_stdout) {
     DWORD avail = 0;
+    unsigned chunks = 0;
     while (PeekNamedPipe(hPipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+      if (managed && ++chunks > 64 && WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT) break;
       char buf[4096];
       DWORD rd = 0;
       DWORD to_read = (avail < sizeof(buf) - 1) ? avail : sizeof(buf) - 1;
       if (!ReadFile(hPipe, buf, to_read, &rd, nullptr) || rd == 0) break;
       if (is_stdout && opts.on_stdout_chunk) {
         if (opts.on_stdout_chunk(std::string(buf, rd))) {
+          handler_stop = true;
+          break;
+        }
+      } else if (!is_stdout && opts.on_stderr_chunk) {
+        if (opts.on_stderr_chunk(std::string(buf, rd))) {
           handler_stop = true;
           break;
         }
@@ -338,10 +400,10 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
     DWORD wait_slice = left_ms <= 0 ? 0
                                     : static_cast<DWORD>(left_ms < 100 ? left_ms : 100);
 
-    if (handler_stop) {
+    if (managed) wait_slice = 20;
+    if (handler_stop || (managed && opts.cancelled())) {
       // Stream consumer decided we have enough — kill the process tree.
-      if (in_job) TerminateJobObject(hJob, 1);
-      else TerminateProcess(pi.hProcess, 1);
+      stop_tree();
       WaitForSingleObject(pi.hProcess, 2000);
       drain(hStdOutRd, true);
       drain(hStdErrRd, false);
@@ -351,6 +413,7 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
 
     DWORD wr = WaitForSingleObject(pi.hProcess, wait_slice);
     if (wr == WAIT_OBJECT_0) {
+      if (managed) stop_tree();
       // Process exited — final drain to capture remaining buffered data.
       drain(hStdOutRd, true);
       drain(hStdErrRd, false);
@@ -359,10 +422,9 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
 
     const long long elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::steady_clock::now() - start_time).count();
-    if (elapsed_ms >= timeout_ms) {
+    if (!managed && elapsed_ms >= timeout_ms) {
       res.timed_out = true;
-      if (in_job) TerminateJobObject(hJob, 1);
-      else TerminateProcess(pi.hProcess, 1);
+      stop_tree();
       WaitForSingleObject(pi.hProcess, 2000);
       drain(hStdOutRd, true);
       drain(hStdErrRd, false);
@@ -370,6 +432,13 @@ Result run(const std::vector<std::string>& argv, const Options& opts) {
     }
   }
 
+  if (managed) {
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+    while (QueryInformationJobObject(hJob, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr)
+           && info.ActiveProcesses) Sleep(1);
+    drain(hStdOutRd, true);
+    drain(hStdErrRd, false);
+  }
   DWORD exit_code = 0;
   GetExitCodeProcess(pi.hProcess, &exit_code);
   res.exit_code = static_cast<int>(exit_code);

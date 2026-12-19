@@ -1,0 +1,10 @@
+适用于 .NET Framework MSBuild 版本 18.12.3-1.26559.12+8df097b6f
+
+  Catch2.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\_deps\catch2-build\src\Release\Catch2.lib
+  command_tool_test.cpp
+  sidecar_tests.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\Release\sidecar_tests.exe
+Filters: [jobs_scope]
+RNG seed: 2419577771
+E:\Projects\AliasAgent\sidecar\test\command_tool_test.cpp(540): failed: WaitForSingleObject(child,0)==((((DWORD )0x00000000L) ) + 0 ) for: 258 (0x102) == 0 with 1 message: '{"duration_ms":1467,"exit_code":0,"ok":true,"spill":{"stderr":{"head":"","omitted_bytes":0,"ref":"<HOME>\\AppData\\Local\\Temp\\st_BCAC.tmp\\spill\\_implicit\\000002-stderr.txt","tail":"","total_bytes":0},"stdout":{"head":"4728","omitted_bytes":0,"ref":"<HOME>\\AppData\\Local\\Temp\\st_BCAC.tmp\\spill\\_implicit\\000001-stdout.txt","tail":"","total_bytes":4}},"stderr":"","stdout":"4728","timed_out":false,"truncated":{"stderr":false,"stdout":false}}'
+test cases:  2 | 1 passed | 1 failed
+assertions: 10 | 9 passed | 1 failed

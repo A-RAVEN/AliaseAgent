@@ -12,6 +12,7 @@ mod rpc;
 mod store;
 mod tools;
 mod workspace;
+mod video;
 
 use serde_json::{Value, json};
 use std::{

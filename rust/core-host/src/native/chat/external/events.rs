@@ -36,7 +36,7 @@ fn as_text(value: &Value) -> String {
         .unwrap_or_else(|| value.to_string())
 }
 
-fn tool(item: &Value) -> Option<Value> {
+fn tool(item: &Value, group: bool) -> Option<Value> {
     let id = item["id"].as_str()?;
     if id.is_empty() || id.len() > 512 {
         return None;
@@ -94,7 +94,8 @@ fn tool(item: &Value) -> Option<Value> {
         "mcpToolCall" => {
             let server = item["server"].as_str().unwrap_or("");
             let tool = item["tool"].as_str()?;
-            if server == "aliasagent" && matches!(tool, "group_react" | "group_route") {
+            if server == "aliasagent" && (matches!(tool, "group_react" | "group_route")
+                || (group && tool == "run_command")) {
                 return None;
             }
             let name = if server.is_empty() {
@@ -102,7 +103,9 @@ fn tool(item: &Value) -> Option<Value> {
             } else {
                 format!("mcp:{server}/{tool}")
             };
-            let result = if server == "aliasagent" && tool == "read_image" {
+            let result = if server=="aliasagent" && matches!(tool,"read_video_frames"|"video_overview"|"read_video"){
+                if error{"视频读取失败".into()}else{"视频读取已返回，画面省略".into()}
+            }else if server == "aliasagent" && tool == "read_image" {
                 if error {
                     "图片读取失败".into()
                 } else {
@@ -265,7 +268,7 @@ impl Exchange {
                 }
             }
             _ => {
-                let Some(mut call) = tool(item) else {
+                let Some(mut call) = tool(item, turn.member().is_some()) else {
                     return Ok(());
                 };
                 let id = required(&call, "id")?.to_owned();
@@ -551,13 +554,16 @@ mod tests {
     fn tool_result_status_and_image_privacy() {
         let mut item = json!({"type":"mcpToolCall","server":"aliasagent","tool":"read_image","arguments":{"path":"test"},
             "id":"r","status":"completed","result":{"isError":true,"content":[{"type":"image","data":"never-save-base64"}]}});
-        let call = tool(&item).unwrap();
+        let call = tool(&item, false).unwrap();
         assert_eq!(call["status"], "error");
         assert!(!call.to_string().contains("never-save-base64"));
         item["tool"] = json!("group_route");
-        assert!(tool(&item).is_none());
+        assert!(tool(&item, false).is_none());
+        item["tool"] = json!("run_command");
+        assert!(tool(&item, true).is_none());
+        assert!(tool(&item, false).is_some());
         let cmd = tool(
-            &json!({"id":"test","type":"commandExecution","exitCode":7,"aggregatedOutput":"no"}),
+            &json!({"id":"test","type":"commandExecution","exitCode":7,"aggregatedOutput":"no"}), false,
         )
         .unwrap();
         assert_eq!(cmd["name"], "command");

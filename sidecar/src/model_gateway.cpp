@@ -61,6 +61,48 @@ static bool provider_context_error(std::string reason) {
   return false;
 }
 
+// Private transport may return only fixed diagnostics. Never echo provider
+// field names, model input, request IDs, or an excerpt from the response.
+static const char* private_request_diagnostic(const std::string& body) {
+  const auto parsed = json::parse(body, nullptr, false);
+  if (!parsed.is_object()) return "unknown: 未提供可识别的拒绝原因";
+  const auto nested = parsed.find("error");
+  const auto& error = nested != parsed.end() && nested->is_object() ? *nested : parsed;
+  const auto field = [&](const char* key) {
+    const auto it = error.find(key);
+    if (it == error.end() || !it->is_string()) return std::string();
+    auto value = it->get<std::string>();
+    for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return value;
+  };
+  const auto code = field("code");
+  const auto type = field("type");
+  const auto param = field("param");
+  const auto message = field("message");
+  const auto matches = [&](const char* key) { return code == key || type == key; };
+  const auto has = [&](const char* part) { return message.find(part) != std::string::npos; };
+  if (matches("invalid_tool_call_id") || matches("tool_result_mismatch") ||
+      (has("tool_result") && has("tool_use") &&
+       (has("without") || has("missing") || has("unexpected") || has("not found"))) ||
+      (has("tool_call_id") && (has("must be followed") || has("did not have response"))))
+    return "tool_pair: 请检查工具调用与结果是否一一对应";
+  if (matches("invalid_image") || matches("invalid_image_url") || matches("unsupported_image") ||
+      matches("invalid_video") || matches("unsupported_media_type") ||
+      has("image is not supported") || has("does not support image") ||
+      has("image blocks are not allowed") || has("invalid image data") || has("invalid video data"))
+    return "media: 请核对媒体格式和模型输入能力";
+  if (matches("invalid_messages") || matches("invalid_message") || param == "messages" ||
+      param.rfind("messages[", 0) == 0 || param.rfind("messages.", 0) == 0 ||
+      message.rfind("messages.", 0) == 0 || message.rfind("messages[", 0) == 0)
+    return "messages: 请核对消息角色和内容块顺序";
+  if (matches("invalid_parameter") || matches("unsupported_parameter") ||
+      matches("missing_required_parameter") || matches("invalid_tool_schema") ||
+      param == "tools" || param == "max_tokens" || param == "temperature" ||
+      param.rfind("tools[", 0) == 0 || message.rfind("tools.", 0) == 0)
+    return "parameter: 请核对模型参数和工具定义";
+  return "unknown: 未提供可识别的拒绝原因";
+}
+
 std::string describe_api_error_reason(const std::string& raw_body) {
   if (raw_body.empty()) return std::string();
   bool parsed_as_json = false;
@@ -970,6 +1012,10 @@ int ModelGateway::execute(
       const bool context_error = (http_code == 400 || http_code == 413 || http_code == 422) &&
           provider_context_error(reason);
       if (context_error) err += " — context_length_exceeded:";
+      if (!context_error && (http_code == 400 || http_code == 422)) {
+        err += " — ";
+        err += private_request_diagnostic(impl_->raw_body);
+      }
       err = gateway_failure(impl_, err, "http_error");
     } else if (!reason.empty()) {
       err += " — " + reason;

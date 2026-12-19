@@ -18,6 +18,8 @@
 #include <nlohmann/json.hpp>
 
 #include "command_tool.h"
+#include "context_api.h"
+#include <future>
 #include "context.h"
 #include "spill.h"
 #include "subprocess.h"
@@ -321,40 +323,60 @@ TEST_CASE("run_command: preview_chars 非法时回落到缺省 1000", "[command_
 // 生效超时的算法
 // ---------------------------------------------------------------------------
 
-TEST_CASE("run_command: 生效超时的算法", "[command_tool]") {
-    // 不填超时 → 用缺省值（命令很快结束，这里只看它没被当成"立刻超时"）
-    {
-        const json r = run_req(json{{"command", "Write-Output 'no-timeout-given'"}}.dump());
-        REQUIRE(r["ok"] == true);
-        REQUIRE(r["timed_out"] == false);
-    }
-    // 给一个小于上限的超时 → 按给的值执行（500 毫秒对 5 秒睡眠，必然超时）
-    {
-        const json r = run_req(json{{"command", "Start-Sleep -Seconds 5"},
-                                    {"timeout_ms", 500},
-                                    {"max_timeout_ms", 600000}}
-                                       .dump());
-        INFO("r = " << r.dump());
-        REQUIRE(r["ok"] == true);
-        REQUIRE(r["timed_out"] == true);
-        REQUIRE(r["duration_ms"].get<long long>() < 3000);  // 没有被抬成整秒
-    }
-    // 给一个大于上限的超时 → 按上限执行（上限设成 500，命令睡 5 秒）
-    {
-        const json r = run_req(json{{"command", "Start-Sleep -Seconds 5"},
-                                    {"timeout_ms", 600000},
-                                    {"max_timeout_ms", 500}}
-                                       .dump());
-        INFO("r = " << r.dump());
-        REQUIRE(r["ok"] == true);
-        REQUIRE(r["timed_out"] == true);
-        REQUIRE(r["duration_ms"].get<long long>() < 3000);
-    }
+static json job(const char* op, json input) {
+    return json::parse(command_tool::control(context::Context::current(), op, input.dump()));
 }
 
-// ---------------------------------------------------------------------------
-// 工作目录
-// ---------------------------------------------------------------------------
+TEST_CASE("command jobs: grace, incremental reads, wait, exit and scope", "[command_tool][jobs]") {
+    auto r = run_req(json{{"command", "[Console]::Write('前'); Start-Sleep -Milliseconds 1800; [Console]::Write('后'); exit 7"},
+                          {"timeout_ms", 1}, {"grace_ms", 500}}.dump());
+    INFO(r.dump());
+    REQUIRE(r["status"] == "running");
+    REQUIRE_FALSE(r["timed_out"].get<bool>());
+    REQUIRE(r["duration_ms"].get<int>() >= 450);
+    REQUIRE(r["duration_ms"].get<int>() < 1000);
+    json key = {{"job_id",r["job_id"]}};
+    REQUIRE(job("job_output", {{"job_id",r["job_id"]},{"_scope","other"}})["ok"] == false);
+    key["wait"] = true;
+    key["timeout_ms"] = 500;
+    auto mid = job("job_output", key);
+    REQUIRE(mid["stdout"] == "前");
+    REQUIRE(mid["status"] == "running");
+    auto ref = mid["spill"]["stdout"]["ref"].get<std::string>();
+    std::ifstream input(std::filesystem::u8path(ref), std::ios::binary);
+    REQUIRE(std::string(std::istreambuf_iterator<char>(input), {}) == "前");
+    key["wait"] = false;
+    REQUIRE(job("job_output", key)["stdout"] == "");
+    key["wait"] = true;
+    key["timeout_ms"] = 4500;
+    auto end = job("job_output", key);
+    REQUIRE(end["stdout"] == "后");
+    REQUIRE(end["exit_code"] == 7);
+    REQUIRE(end["status"] == "failed");
+    REQUIRE(end["spill"]["stdout"]["ref"] == ref);
+    std::ifstream full(std::filesystem::u8path(ref), std::ios::binary);
+    REQUIRE(std::string(std::istreambuf_iterator<char>(full), {}) == "前后");
+    REQUIRE(job("job_output", {{"job_id","unknown"}})["ok"] == false);
+}
+
+TEST_CASE("command jobs: independent trees in the same context", "[command_tool][jobs]") {
+    std::string request = json{{"command","Start-Sleep -Seconds 30"},{"grace_ms",100}}.dump();
+    auto a = run_req(request), b = run_req(request);
+    REQUIRE(a["job_id"] != b["job_id"]);
+    REQUIRE(job("job_kill", {{"job_id",a["job_id"]}})["status"] == "killed");
+    REQUIRE(job("job_status", {{"job_id",b["job_id"]}})["status"] == "running");
+    command_tool::stop_jobs(context::Context::current());
+    REQUIRE(job("job_list", json::object())["jobs"].empty());
+}
+
+TEST_CASE("command jobs: invalid containing job never executes user code", "[command_tool][jobs]") {
+    subprocess::Options opts;
+    opts.cancelled = [] { return false; };
+    opts.context_job = INVALID_HANDLE_VALUE;
+    auto result = subprocess::run({"cmd.exe", "/c", "echo NEVER"}, opts);
+    REQUIRE_FALSE(result.started);
+    REQUIRE(result.stdout_data.empty());
+}
 
 TEST_CASE("run_command: workdir 真的成为本次命令的工作目录", "[command_tool]") {
     TempDir tmp;
@@ -432,7 +454,7 @@ TEST_CASE("run_command: 输出含非法 UTF-8 字节时不崩、返回结构合�
     REQUIRE(out.find("\xEF\xBF\xBD") != std::string::npos);  // 坏字节被换成替换字符
 }
 
-TEST_CASE("run_command: 超时终止整棵进程树（子进程不残留）", "[command_tool]") {
+TEST_CASE("run_command: 按作业终止整棵进程树（子进程不残留）", "[command_tool][jobs]") {
     // 命令先拉起一个孙进程并打印它的 PID，然后自己长睡到被超时终止。
     // 超时之后那个孙进程必须不存在 —— 只杀直接子进程的实现会让它留下来。
     const std::string cmd =
@@ -442,10 +464,11 @@ TEST_CASE("run_command: 超时终止整棵进程树（子进程不残留）", "[
         "[System.Threading.Thread]::Sleep(60000)\n";
     // PowerShell cold start shares this deadline with the command. Let the child
     // print its PID even on a build machine running the other test suites.
-    const json r = run_req(json{{"command", cmd}, {"timeout_ms", 12000}}.dump());
+    const json r = run_req(json{{"command", cmd}, {"grace_ms", 2500}}.dump());
     INFO("r = " << r.dump());
     REQUIRE(r["ok"] == true);
-    REQUIRE(r["timed_out"] == true);
+    REQUIRE(r["status"] == "running");
+    REQUIRE(job("job_kill", {{"job_id",r["job_id"]}})["status"] == "killed");
 
     // 从输出里把孙进程的 PID 抠出来
     const std::string out = r["stdout"].get<std::string>();
@@ -479,4 +502,59 @@ TEST_CASE("run_command: 出错路径返回可读的中文说明", "[command_tool
         REQUIRE(r["ok"] == false);
         REQUIRE(r["error"].get<std::string>().find("JSON") != std::string::npos);
     }
+}
+
+TEST_CASE("command jobs: dispose one context while another command drains", "[jobs_scope]") {
+    const auto run = [](const char* sid) {
+        context_api::create_context_json(sid);
+        const auto req=json{{"command","[Console]::Write($PID); Start-Sleep -Seconds 30"},{"grace_ms",1800}}.dump();
+        return json::parse(context_api::run_command(sid,req.c_str()));
+    };
+    auto first=std::async(std::launch::async,run,"async-A");
+    auto b=run("async-B");
+    auto a=first.get();
+    INFO(a.dump());
+    INFO(b.dump());
+    REQUIRE(a["status"]=="running");
+    REQUIRE(b["status"]=="running");
+    auto pid=a["stdout"].get<std::string>();
+    const auto bytes=json{{"ref",a["spill"]["stdout"]["ref"]},{"offset",0},{"limit",pid.size()}}.dump();
+    REQUIRE(json::parse(context_api::read_spill("async-A",bytes.c_str()))["text"]==pid);
+    HANDLE process=OpenProcess(SYNCHRONIZE,FALSE,std::stoul(pid));
+    REQUIRE(process!=nullptr);
+    REQUIRE(WaitForSingleObject(process,0)==WAIT_TIMEOUT);
+    REQUIRE(json::parse(context_api::dispose_context_json("async-A"))["disposed"]==true);
+    REQUIRE(WaitForSingleObject(process,0)==WAIT_OBJECT_0);
+    CloseHandle(process);
+    const auto key=json{{"job_id",b["job_id"]}}.dump();
+    REQUIRE(json::parse(context_api::command_job("async-B","job_status",key.c_str()))["status"]=="running");
+    REQUIRE(json::parse(context_api::dispose_context_json("async-B"))["disposed"]==true);
+}
+
+TEST_CASE("command jobs: parent exit closes descendants", "[jobs_scope]") {
+    auto r=run_req(json{{"command","$p=Start-Process cmd.exe -ArgumentList '/C','ping -n 60 127.0.0.1' -PassThru -WindowStyle Hidden; [Console]::Write($p.Id)"}}.dump());
+    INFO(r.dump());
+    auto pid=std::stoul(r["stdout"].get<std::string>());
+    HANDLE child=OpenProcess(SYNCHRONIZE,FALSE,pid);
+    if (child) {
+        REQUIRE(WaitForSingleObject(child,0)==WAIT_OBJECT_0);
+        CloseHandle(child);
+    } else {
+        REQUIRE(GetLastError()==ERROR_INVALID_PARAMETER);
+    }
+}
+
+TEST_CASE("command jobs: process creation failure after handoff", "[jobs_failure]") {
+    auto& ctx = context::Context::current();
+    auto r = json::parse(command_tool::launch(ctx, {"bad<name>.exe"}, {},
+        "missing", "", "", 0, 100));
+    REQUIRE(r["status"] == "running");
+    auto terminal = json::parse(command_tool::control(ctx, "job_output",
+        json{{"job_id", r["job_id"]}, {"wait", true}}.dump()));
+    REQUIRE(terminal["ok"] == false);
+    REQUIRE(terminal["status"] == "failed");
+    REQUIRE(terminal["job_id"] == r["job_id"]);
+    REQUIRE(terminal["duration_ms"].is_number());
+    REQUIRE(terminal["error"].is_string());
+    REQUIRE(terminal["spill"]["stdout"]["ref"].is_string());
 }

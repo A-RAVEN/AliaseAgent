@@ -1,0 +1,11 @@
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.19s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 1 test
+[config] 模板命令超时已废弃并忽略，使用 command.grace_ms
+start={"duration_ms":928,"job_id":"64ff7975-2322-4ca8-a699-54b8d0c4d38b","ok":true,"spill":{"stderr":{"head":"","omitted_bytes":0,"ref":"E:\\Projects\\AliasAgent\\build\\batch-command-dll\\spill\\76d98a78-c865-4a67-a856-e7788a540c23%3A%3A%41\\000002-stderr.txt","tail":"","total_bytes":0},"stdout":{"head":"","omitted_bytes":0,"ref":"E:\\Projects\\AliasAgent\\build\\batch-command-dll\\spill\\76d98a78-c865-4a67-a856-e7788a540c23%3A%3A%41\\000001-stdout.txt","tail":"","total_bytes":0}},"status":"running","stderr":"","stdout":"","timed_out":false,"truncated":{"stderr":false,"stdout":false}}
+end={"duration_ms":1108,"exit_code":1,"job_id":"64ff7975-2322-4ca8-a699-54b8d0c4d38b","ok":true,"spill":{"stderr":{"head":"","omitted_bytes":0,"ref":"E:\\Projects\\AliasAgent\\build\\batch-command-dll\\spill\\76d98a78-c865-4a67-a856-e7788a540c23%3A%3A%41\\000002-stderr.txt","tail":"","total_bytes":0},"stdout":{"head":"running","omitted_bytes":0,"ref":"E:\\Projects\\AliasAgent\\build\\batch-command-dll\\spill\\76d98a78-c865-4a67-a856-e7788a540c23%3A%3A%41\\000001-stdout.txt","tail":"","total_bytes":7}},"status":"killed","stderr":"","stdout":"running","timed_out":false,"truncated":{"stderr":false,"stdout":false}}
+test native::chat::group::commands::tests::command_cancel_after_dispatch_reaps_and_settles ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 248 filtered out; finished in 1.36s

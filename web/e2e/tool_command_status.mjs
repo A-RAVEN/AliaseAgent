@@ -252,7 +252,7 @@ await run('命令终态与摘要一致；空流路径只在显式展开的原文
     assert(initial.count === 5, `执行过程计数应为 5，实测 ${initial.count}`);
     assert(initial.failed === 4, `摘要失败数应为 4（exit7/超时/Codex 两路），实测 ${initial.failed}`);
     assert(initial.text.includes('5 次调用'), `入口必须露出 5 次调用，实测「${initial.text}」`);
-    assert(initial.text.includes('4 失败'), `入口必须露出 4 失败，实测「${initial.text}」`);
+    assert(initial.text.includes('4 次未成功'), `入口必须露出 4 次未成功，实测「${initial.text}」`);
 
     await expandAll(page);
     const cards = await page.$$eval('[data-testid="tool-card"]', (nodes) =>
@@ -489,7 +489,7 @@ await run('调用中维持运行态：迟到的退出标记不提前改判，too
     });
     obs('live 终态现场', terminal);
     assert(terminal.failed === 1, `收到 tool.result 后必须计入 1 次失败，实测 ${terminal.failed}`);
-    assert(terminal.groupText.includes('1 失败'), `摘要必须显示 1 失败，实测「${terminal.groupText}」`);
+    assert(terminal.groupText.includes('1 次未成功'), `摘要必须显示 1 次未成功，实测「${terminal.groupText}」`);
     assert(terminal.status === '失败', `终态卡必须显示失败，实测「${terminal.status}」`);
     assert(terminal.badge === '退出码 7', `终态卡必须显示退出码 7，实测「${terminal.badge}」`);
   } finally {

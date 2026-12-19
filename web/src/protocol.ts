@@ -1,3 +1,4 @@
+import { inspectVideo } from './components/Video';
 // 无头核心的线上契约，与 Rust 核心的 RPC 和事件格式保持一致。
 //
 // 只覆盖 web 客户端用到的字段；未知字段一律按 unknown 处理（不假装知道）。
@@ -6,7 +7,8 @@
 // （周期 core.ping，超时判死）**。四个参数取 `tokens.ts` 的可配常量，不在本文件
 // 里写数字（design D12）；重连成功由 `onReconnected` 通知 App 重拉当前页。
 import { layoutConfig, type LayoutConfig } from './tokens';
-import { isEditor, type EditorTarget } from './workspaceEditor';
+import { flushSync } from 'react-dom';
+import { applyVideoDraft, isEditor, type EditorTarget } from './workspaceEditor';
 import { isPhoneViewport, PHONE_QUERY } from './layout/phone';
 import type { DisplayPart } from './chat/model';
 
@@ -109,6 +111,7 @@ export interface Profile {
 
 /** 模板目录里的一个模型条目（`provider.models`，只取界面用到的字段）。 */
 export interface CatalogEntry {
+  kind?:string;
   id?: string;
   display_name?: string;
   context_window?: number | null;
@@ -134,6 +137,8 @@ export interface ImageGenerationTarget {
 }
 
 export interface ConfigGetResult {
+  command?: { grace_ms: number };
+  video_analysis_default?: {provider_id:string;model:string} | null;
   image_generation_default?: ImageGenerationTarget | null;
   missing: boolean;
   configPath?: string;
@@ -182,6 +187,8 @@ export interface PromptComposition {
 }
 
 export interface TemplateSummary {
+  toolOverrides?: Record<string,boolean>;
+  toolStates?: Record<string,{enabled:boolean;source:string;available:boolean;reason:string;defaultEnabled:boolean}>;
   providerKind?: string;
   supportedEfforts?: string[];
   effectiveEffort?: string | null;
@@ -221,6 +228,7 @@ export interface MemoryStyle {
 }
 
 export interface TemplateListResult {
+  toolPolicyVersion?: number;
   compactionStyles?: MemoryStyle[];
   localCodex?: string;
   localAntigravity?: string;
@@ -264,6 +272,7 @@ export interface Message {
   createdAt: number;
   attachments: string[];
   attachment_ids?: string[];
+  videoIds?: string[];
   /** 稳定成员 id（用户消息为 null）。 */
   author: string | null;
   /** public / private-to-author。 */
@@ -332,6 +341,7 @@ export interface AgentEvent {
 export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
 export type WorkspaceTarget =
+  | import('./components/Video').VideoTarget
   | EditorTarget
   | { target: 'mobileAccess' }
   | { target: 'compactionTemplate'; id: string }
@@ -692,9 +702,24 @@ export class RpcClient {
       for (const handler of this.pairedHandlers) handler(p.action, group ? String(p.id) : undefined);
       return;
     }
+    if (decoded.method === 'group.draft.attachVideo') {
+      if (!this.allowWorkspaceShow || !this.inspectEditor || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
+      const params = decoded.params as {token:string;editor:import('./group/videoDraft').Attach}|null;
+      if (!params || typeof params.token!=='string')return;
+      const applied=flushSync(()=>applyVideoDraft(params.editor));
+      const state=applied?this.inspectEditor({target:'groupComposer',id:params.editor.id}):{matched:false};
+      void this.request('workspace.report',{token:params.token,state}).catch(()=>{});
+      return;
+    }
     if (decoded.method === 'workspace.inspect') {
       if (!this.allowWorkspaceShow || !this.inspectEditor || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
       const params = decoded.params as Record<string, unknown> | null;
+      if (params && typeof params.token === 'string' && params.token && typeof params.editor === 'object' && params.editor &&
+          'target' in params.editor && params.editor.target==='video' && 'id' in params.editor && typeof params.editor.id==='string') {
+        const id=params.editor.id;
+        void this.request('workspace.report',{token:params.token,state:inspectVideo(id)}).catch(()=>{});
+        return;
+      }
       if (!params || typeof params.token !== 'string' || !params.token || !isEditor(params.editor) ||
           'focus' in params.editor || Object.keys(params).length !== 2) return;
       const state = this.inspectEditor(params.editor);
@@ -714,7 +739,9 @@ export class RpcClient {
       if (!params || typeof params !== 'object' || Array.isArray(params) || !('target' in params)) return;
       const { target } = params;
       let destination: WorkspaceTarget;
-      if (isEditor(params)) {
+      if(target==='video'&&'id' in params&&typeof params.id==='string'&&params.id.startsWith('vid_')){
+        destination=params as WorkspaceTarget;
+      } else if (isEditor(params)) {
         destination = params;
       } else if (target === 'mobileAccess' && Object.keys(params).length === 1) {
         destination = { target };
@@ -828,7 +855,7 @@ export interface GroupCreateResult {
 }
 
 /** 反应链 step 的来源（封闭枚举，与核心 `kReactionStepSources` 一致）。 */
-export type GroupSendStepSource = 'speaker' | 'mention' | 'reaction';
+export type GroupSendStepSource = 'speaker' | 'mention' | 'reaction' | 'job-settled';
 
 /** 反应链 step 的状态（封闭枚举，与核心 `kReactionStepStatuses` 一致）。 */
 export type GroupSendStepStatus =
@@ -842,6 +869,8 @@ export type GroupSendStepStatus =
 
 /** 反应链的一步（`group.chain` 的 `steps` 项；只是观察，不是第二套消息存储）。 */
 export interface GroupSendStep {
+  requestId?: string;
+  clientSendId?: string | null;
   unclaimedWorkIds?: string[];
   reviewWorkIds?: string[];
   failedWorkIds?: string[];

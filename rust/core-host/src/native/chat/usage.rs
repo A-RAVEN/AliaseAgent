@@ -103,14 +103,14 @@ impl Record {
         retry: Option<&str>,
     ) -> Result<Self, RpcError> {
         let id = new_id();
-        let main = !matches!(purpose, "seam" | "l1" | "l2" | "summary_repair");
+        let main = !matches!(purpose, "seam" | "l1" | "l2" | "summary_repair" | "video_analysis");
         let mut data = json!({"attemptId":id,"sessionId":turn.sid,"memberId":turn.member(),
           "runId":turn.run_id,"clientSendId":turn.task(),"purpose":purpose,"retryOf":retry,
           "startedAt":now_ms(),"model":cfg.model,"provider":cfg.template["provider"],
           "protocol":"messages","version":1,"window":cfg.window,"budget":budget,
           "configHash":digest(&json!([cfg.model,cfg.window,cfg.thinking,cfg.effort,cfg.names,cfg.template_name,cfg.provider["base_url"]])),
           "stage":"preflight","uploaded":false,"actualInputTokens":null,"reason":"pending"});
-        if !main && purpose != "seam" {
+        if !main && !matches!(purpose,"seam"|"video_analysis") {
             let snapshot = cfg.compaction.as_ref().ok().and_then(Option::as_ref);
             data["summaryTemplate"] = json!({
                 "consumer":cfg.template_name,
@@ -159,7 +159,17 @@ impl Record {
             }
         }
     }
+    pub fn media_dispatch(&mut self,turn:&Turn,items:Vec<Value>)->Result<(),RpcError>{
+        self.data["videoDeliveries"]=json!(items);
+        self.data["stage"]=json!("media_assembled");
+        self.data["triggerSeq"]=turn.lease["triggerSeq"].clone();
+        if !self.persist(turn,"pending"){return Err(failed("视频投递记录写入失败，未提交"))}
+        Ok(())
+    }
     pub fn uploaded(&mut self, turn: &Turn, sha: String, bytes: usize) {
+        if let Some(items)=self.data.get_mut("videoDeliveries").and_then(Value::as_array_mut){
+            for item in items{item["delivery"]=json!("uploaded");}
+        }
         self.data["uploaded"] = json!(true);
         self.data["uploadedAt"] = json!(now_ms());
         self.data["bodySha256"] = json!(sha);

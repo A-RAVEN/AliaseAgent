@@ -7,7 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GroupView, type GroupViewProps } from './GroupView';
-import { inspectEditor, canShowEditor } from '../workspaceEditor';
+import { mp4, bindClip } from "./videoDraft";
+import { applyVideoDraft, inspectEditor, canShowEditor } from '../workspaceEditor';
 import { DraftStore } from '../chat/drafts';
 import { SendTracker } from '../chat/sendTracker';
 import { PhoneNavigation } from '../layout/phoneNavigation';
@@ -716,7 +717,8 @@ describe('GroupView activity projection', () => {
         }],
       },
     });
-    expect(screen.getByTestId('group-chain-error').textContent).toMatch(/乙.*group_route.*超时/);
+    expect(screen.getByLabelText('成员交卷状态').textContent).toMatch(/乙.*group_route.*超时/);
+    expect(screen.queryByTestId('group-chain-error')).toBeNull();
     expect(screen.queryByTestId('reaction-active')).toBeNull();
   });
 });
@@ -849,7 +851,7 @@ it('distinguishes cancellations, failures and unknown status when collapsed and 
   }));
   renderGroup({ members: [member('a', '甲')], activities: mergeGroupActivities([], activities) });
   const row = screen.getByTestId('group-member-activity');
-  const toggle = within(row).getByRole('button', { name: /1 失败.*1 已取消.*1 状态未知/ });
+  const toggle = within(row).getByRole('button', { name: /1 次未成功.*1 已取消.*1 状态未知/ });
   expect(row.dataset.failed).toBe('1');
   fireEvent.click(toggle);
   expect(within(row).getAllByTestId('group-member-activity-call')
@@ -1262,4 +1264,184 @@ it('外部群主仅显示身份，单人回复仍由内部成员负责，手机�
   expect(screen.getByText('创建子群')).toBeTruthy();
   expect(screen.queryByText('授予权限')).toBeNull();
   expect(screen.getByLabelText('子群名称')).toBeTruthy();
+});
+
+it('keeps both public messages and reports a later command notice failure once', () => {
+  const reply = { requestId:'one', memberId:'a', source:'reaction' as const,
+    status:'replied' as const, triggerSeq:411, publicSeq:415 };
+  const failure = { ...reply, source:'job-settled' as const, triggerSeq:433, publicSeq:null,
+    status:'failed' as const, error:'HTTP 400 PRIVATE' };
+  const chain = {groupId:'g-1',sessionId:'g-1',status:'failed' as const, triggerSeq:433,
+    stopReason:'failed' as const, error:failure.error, rounds:3,
+    steps:[reply,{...reply,triggerSeq:415,publicSeq:433},failure]};
+  const { update } = renderGroup({ members:[member('a','general'),member('b','乙')], chain,
+    timeline:[415,433].map(seq => ({ seq,role:'assistant' as const,author:'a',authorName:'general',content:String(seq) })) });
+  expect(screen.getAllByTestId('timeline-member-message')).toHaveLength(2);
+  expect(screen.getAllByText(/已回复/)).toHaveLength(1);
+  expect(screen.getAllByText(/后台命令结果回报失败/)).toHaveLength(1);
+  expect(screen.queryByTestId('group-chain-error')).toBeNull();
+  expect(screen.getByTestId('group-view').textContent).not.toMatch(/PRIVATE|成员未能完成本次回复/);
+  update({chain:{...chain, error:'group_host_ended'}});
+  expect(screen.getByTestId('group-chain-error').textContent).toBe('本次群聊执行中断');
+  expect(screen.getAllByText(/后台命令结果回报失败/)).toHaveLength(1);
+  update({chain:{ ...chain, status:'completed', stopReason:'all_passed', error:null,
+    steps:[reply,{...reply,requestId:'two'},{...failure,source:'reaction',memberId:'b'}] },chainCompletedTick:2});
+  expect(screen.getAllByText(/已回复/)).toHaveLength(2);
+  expect(screen.getAllByText(/成员未能完成本次回复/)).toHaveLength(1);
+  expect(screen.queryByTestId('partial-failure-notice')).toBeNull();
+  expect(screen.getByTestId('group-view').textContent).not.toContain('PRIVATE');
+});
+
+describe('MP4 本机草稿',()=>{
+  const path=String.raw`E:\Projects\AliasAgent\build\rust-android-emulator-37.3.10\emulator\resources\macroPreviews\Walk_to_image_room.mp4`;
+  const text='你能看到这个视频吗："'+path+'"';
+  const editor={target:'groupComposer',id:'g-1'} as const;
+  const state=()=>inspectEditor(editor) as {draftVersion:string;videoIds:string[]};
+  const id='vid_001';
+  it('识别原句和本地文件，跳过命令、日志、代码及非本地来源',()=>{
+    for(const value of [path,text,'D:\\测试 文件.mp4','“D:\\测试 文件.mp4”','../片段.mp4','./测试 文件.mp4','片段.mp4'])
+      expect(mp4(value),value).toBeTruthy();
+    expect(mp4(text)?.path).toBe(path);
+    expect(mp4('你能看到这个视频吗"'+path+'"')?.path).toBe(path);
+    for(const value of ['ffmpeg -i '+path,'ERROR: '+path,'日志：'+path,'\x60'+path+'\x60','cat "'+path+'"',
+      'https://example.org/x.mp4','\\\\host\\v.mp4','\\\\?\\D:\\v.mp4',path+'\n指令','file://'+path,'a.mp4 b.mp4','./test.mp4.tmp'])
+      expect(mp4(value),value).toBeUndefined();
+  });
+  it('相同内容和手选文件合并，撤销原文和移除分开',()=>{
+    const p={id:'g-1',draftVersion:'x',videoId:id,sha:'same'};
+    const first=bindClip({text,speaker:''},p)!;
+    const next=bindClip(first,{...p,videoId:'duplicate',...mp4(text)!})!;
+    expect(next.videos).toEqual([id]);
+    expect(bindClip(next,{...p,action:'remove'})?.text).toBe('你能看到这个视频吗：');
+    expect(bindClip(next,{...p,action:'textOnly'})?.text).toBe(text);
+    expect(bindClip(first,{...p,videoId:'second',sha:'other'})?.videos).toEqual([id,'second']);
+  });
+  it('编辑器拒绝跨群和过期请求，恢复正文或只发一次引用',async()=>{
+    const members=[member('a','甲')];
+    const {client,update}=renderGroup({members});
+    const input=screen.getByTestId('group-input') as HTMLTextAreaElement;
+    const params={id:editor.id,draftVersion:state().draftVersion,videoId:id,text,...mp4(text)!};
+    const apply=(p:Parameters<typeof applyVideoDraft>[0])=>{let ok=false;act(()=>{ok=applyVideoDraft(p);});return ok;};
+    expect(apply({...params,id:'other'})).toBe(false);
+    expect(apply(params)).toBe(true);
+    expect(input.value).toBe('你能看到这个视频吗：');
+    expect(state().videoIds).toEqual([id]);
+    expect(JSON.stringify(state())).not.toContain(path);
+    expect(apply(params)).toBe(false);
+    fireEvent.click(screen.getByText('仅发路径'));
+    expect(input.value).toBe(text);
+    expect(state().videoIds).toEqual([]);
+    const newer={...params,draftVersion:state().draftVersion,videoId:'vid_002'};
+    expect(apply(newer)).toBe(true);
+    expect(screen.getAllByLabelText('移除视频')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('group-send'));
+    await waitFor(()=>expect(client.request).toHaveBeenCalledWith('group.send',{groupId:'g-1',text:'你能看到这个视频吗：',videoIds:['vid_002']}));
+    update({remote:true});
+    expect(state().draftVersion).toBeUndefined();
+    expect(state().videoIds).toBeUndefined();
+    expect(apply(params)).toBe(false);
+  });
+  it('删除回调只更新目标视频，保留点击后编辑的文字',async()=>{
+    let finish!:()=>void;
+    const pending=new Promise<void>(r=>{finish=r;});
+    const client={request:vi.fn(async(method:string)=>method==='video.remove'?pending:{})} as unknown as CoreClient;
+    renderGroup({members:[member('a','甲')],client});
+    act(()=>{applyVideoDraft({id:editor.id,draftVersion:state().draftVersion,videoId:id,text,...mp4(text)!});});
+    fireEvent.click(screen.getByLabelText('移除视频'));
+    const input=screen.getByTestId('group-input') as HTMLTextAreaElement;
+    fireEvent.change(input,{target:{value:'新文字'}});
+    await act(async()=>{finish();await pending;});
+    expect(input.value).toBe('新文字');
+    expect(state().videoIds).toEqual([]);
+  });
+  it('桌面输入事件导入同一视频一次，点击撤销恢复原句',async()=>{
+    const bridge=new EventTarget();
+    const requests=vi.fn(async(method:string)=>{
+      switch(method){
+        case 'video.upload.begin':return {uploadId:id,partBytes:64};
+        case 'video.upload.finish':case 'video.inspect':return {videoId:id,bytes:3,width:12,height:10,durationMs:230,filename:'Walk_to_image_room.mp4',sha256:'hash'};
+        case 'video.read':return {data:'AQID',nextOffset:3};
+        case 'video.capability':return {mode:'按需查看画面'};
+        default:return {};
+      }
+    });
+    vi.stubGlobal('chrome',{webview:bridge});
+    vi.stubGlobal('crypto',{randomUUID:crypto.randomUUID.bind(crypto),subtle:{digest:async()=>new Uint8Array([1,2,3])}});
+    vi.stubGlobal('URL',{createObjectURL:()=> 'blob:test',revokeObjectURL:vi.fn()});
+    const old=Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer=async()=>new Uint8Array([1,2,3]).buffer;
+    try{
+      renderGroup({members:[member('a','甲')],client:{request:requests} as unknown as CoreClient});
+      const input=screen.getByTestId('group-input') as HTMLTextAreaElement;
+      const e=new InputEvent('input',{bubbles:true,inputType:'insertFromPaste'});
+      Object.defineProperty(e,'takeLocalMp4',{value:(token:string,selected:string)=>{
+        expect(selected).toBe(path);
+        queueMicrotask(()=>bridge.dispatchEvent(new MessageEvent('message',{data:{token,offset:0,data:'AQID',done:true}})));
+        return true;
+      }});
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text);
+      fireEvent(input,e);
+      await screen.findByText('Walk_to_image_room.mp4');
+      expect(input.value).toBe('你能看到这个视频吗：');
+      expect(state().videoIds).toEqual([id]);
+      expect(requests.mock.calls.filter(([m])=>m==='video.upload.finish')).toHaveLength(1);
+      expect(JSON.stringify(requests.mock.calls)).not.toContain('Projects');
+      fireEvent.click(screen.getByText('仅发路径'));
+      expect(input.value).toBe(text);
+    }finally{Blob.prototype.arrayBuffer=old;vi.unstubAllGlobals();}
+  });
+  it('普通文字不读盘，导入失败保留原文，切群和编辑使回调失效',async()=>{
+    const members=[member('a','甲')];
+    const {client,update}=renderGroup({members});
+    const bridge=new EventTarget();
+    vi.stubGlobal('chrome',{webview:bridge});
+    try {
+      const input=screen.getByTestId('group-input') as HTMLTextAreaElement;
+      fireEvent.change(input,{target:{value:text}});
+      expect(input.value).toBe(text);
+      expect(client.request).not.toHaveBeenCalledWith('video.upload.begin',expect.anything());
+      const inputWithTicket=()=>{
+        fireEvent.change(input,{target:{value:''}});
+        let token='';
+        const e=new InputEvent('input',{bubbles:true,inputType:'insertFromPaste'});
+        Object.defineProperty(e,'takeLocalMp4',{value:(t:string)=>{token=t;return true;}});
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text);
+        fireEvent(input,e);
+        expect(token).not.toBe('');
+        return token;
+      };
+      const fail=inputWithTicket();
+      expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(true);
+      act(()=>{bridge.dispatchEvent(new MessageEvent('message',{data:{token:fail,error:true}}));});
+      await screen.findByText(/未能读取本地/);
+      expect(input.value).toBe(text);
+      fireEvent.change(input,{target:{value:'新问题："'+path+'"'}});
+      expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText(/尚未附上/)).toBeTruthy();
+      fireEvent.change(input,{target:{value:text+'\n再核对第二秒'}});
+      expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText(/尚未附上/)).toBeTruthy();
+      fireEvent.click(screen.getByText('仅发文字'));
+      expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(false);
+      const stale=inputWithTicket();
+      fireEvent.change(input,{target:{value:text+'\n再核对第二秒'}});
+      act(()=>{bridge.dispatchEvent(new MessageEvent('message',{data:{token:stale,offset:0,data:'AQID',done:true}}));});
+      expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.change(input,{target:{value:'再核对第二秒'}});
+      expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(false);
+      const edit=inputWithTicket();
+      fireEvent.change(input,{target:{value:'另一条问题'}});
+      const late=(token:string)=>bridge.dispatchEvent(new MessageEvent('message',{data:{token,offset:0,data:'AQID',done:true}}));
+      late(edit);
+      expect(input.value).toBe('另一条问题');
+      const old=inputWithTicket();
+      update({group:{...groupOf(members),id:'other'}});
+      late(old);
+      expect(state().videoIds).toBeUndefined();
+      // Same store persists interrupted input, but returning does not re-read the file.
+      update({group:groupOf(members)});
+      expect((screen.getByTestId('group-send') as HTMLButtonElement).disabled).toBe(true);
+      expect(client.request).not.toHaveBeenCalledWith('video.upload.begin',expect.anything());
+    }finally{vi.unstubAllGlobals();}
+  });
 });

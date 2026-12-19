@@ -1,0 +1,40 @@
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.08s
+     Running unittests src\bin\aliasagent.rs (rust\core-host\target\debug\build\aliasagent-core/bcd75d97df4a1242\out\aliasagent-bcd75d97df4a1242.exe)
+
+running 1 test
+test tests::offline_discovery_matches_the_frozen_public_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 17 tests
+test native::chat::tests::mcp_registration_catalog_scope_and_redaction ... ok
+test native::chat::tests::work_transport_requires_verified_binding ... ok
+test native::mcp::http::tests::event_stream_matches_only_the_expected_id_across_utf8_and_crlf_splits ... ok
+test native::mcp::http::tests::name_header_encodes_unicode_and_literal_sentinels ... ok
+test native::mcp::protocol::tests::discovery_probe_and_legacy_requests_differ ... ok
+test native::mcp::protocol::tests::rc2_mcp_legacy_fallback_pages_and_forwards_raw_name_once ... ok
+test native::mcp::protocol::tests::rc2_mcp_modern_rejects_repeated_cursor_without_replacing_last_generation ... ok
+test native::mcp::protocol::tests::reject_malformed_responses_and_surface_protocol_errors ... ok
+test native::mcp::registration::tests::mcp_file_service ... ignored, dedicated process with the actual filesystem MCP server
+test native::mcp::registration::tests::mcp_registration_input_and_secrets ... ok
+test native::mcp::stdio::tests::inherited_secrets_do_not_reach_the_stdio_server ... ok
+test native::mcp::tests::configuration_isolated_per_server ... ok
+test native::mcp::tools::tests::result_text_omits_binary_and_preserves_errors ... ok
+test native::mcp::tools::tests::translation_is_deterministic_lossless_and_atomic ... ok
+test native::mcp::work_mcp_identity_includes_source_configuration_and_schema ... ok
+test native::rpc::cross_access::cross_group_desktop_only ... ok
+test native::tools::catalog::tests::rc5_catalog_gate_keeps_ping_shutdown_and_independent_mcp_status_responsive ... ok
+
+test result: ok. 16 passed; 0 failed; 1 ignored; 0 measured; 237 filtered out; finished in 0.13s
+
+     Running tests\task_cli.rs (rust\core-host\target\debug\build\aliasagent-core/9150a9c20c55d03c\out\task_cli-9150a9c20c55d03c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.16s

@@ -290,22 +290,6 @@ static bool is_binary(const std::string& path) {
 }
 
 // ---------------------------------------------------------------------------
-// check_path — common validation: resolve and sandbox only.
-// Callers must perform their own existence and is-file/is-dir checks.
-// ---------------------------------------------------------------------------
-
-static std::string check_path(const std::string& path, std::string& resolved) {
-  resolved = resolve(path);
-  if (resolved.empty()) {
-    if (workspace().empty()) return "No workspace set";
-    return "Cannot resolve path: " + path;
-  }
-  if (!is_within_workspace(resolved)) {
-    return "Access denied: path outside workspace";
-  }
-  return ""; // success — resolved is set
-}
-
 // Resolve physical Windows names (including junctions and 8.3 names), keeping
 // missing leaf components so write_file can still create a file and parents.
 static std::string physical_file_path(std::filesystem::path path) {
@@ -377,14 +361,30 @@ static std::string check_file_path(const std::string& path, std::string& resolve
     if (target.has_root_name() || target.has_root_directory()) return "Cannot resolve path: " + path;
     target = native_path(root) / target;
   }
+  if (path.find('\0') != std::string::npos) return "Invalid local path";
+#ifdef _WIN32
+  // Only local drive paths. Never pass a device, UNC name or alternate stream to Win32.
+  const auto local = [](const std::filesystem::path& p) {
+    const auto drive = p.root_name().native();
+    return drive.size() == 2 && drive[1] == L':' &&
+           p.relative_path().native().find(L':') == std::wstring::npos &&
+           GetDriveTypeW(p.root_path().c_str()) != DRIVE_REMOTE;
+  };
+  if (!local(target)) return "Invalid local path";
+#endif
   resolved = physical_file_path(target);
   if (resolved.empty()) return "Cannot resolve path: " + path;
-  if (!root.empty()) {
-    const auto physical_root = physical_file_path(native_path(root));
-    if (physical_root.empty() || !within_physical_workspace(physical_root, resolved)) {
-      return "Access denied: path outside workspace";
-    }
-  }
+#ifdef _WIN32
+  if (!local(native_path(resolved))) return "Invalid local path";
+#endif
+  return {};
+}
+
+static std::string search_directory(const std::string& requested, std::string& root) {
+  if (requested.empty()) return "root must be a non-empty directory path";
+  auto error = check_file_path(requested, root);
+  if (!error.empty()) return error;
+  if (!is_dir(root)) return "Not a directory: " + requested;
   return {};
 }
 
@@ -495,7 +495,7 @@ std::string read_file(const std::string& request_json) {
     return error_result("limit must be >= 1");
   }
 
-  // Resolve and sandbox
+  // Resolve the local path
   std::string resolved;
   std::string err = check_file_path(path, resolved);
   if (!err.empty()) return error_result(err);
@@ -823,7 +823,6 @@ static std::string write_atomically(const std::string& resolved, const std::stri
     return error_result("Cannot replace file: " + resolved + " (rename failed, error " +
                         std::to_string(static_cast<unsigned long>(code)) + ")");
   }
-  return "";
 #else
   FILE* fp = std::fopen(temp.c_str(), "wb");
   if (fp == nullptr) {
@@ -853,8 +852,11 @@ static std::string write_atomically(const std::string& resolved, const std::stri
     return error_result("Cannot replace file: " + resolved + " (rename failed, error " +
                         std::to_string(code) + ")");
   }
-  return "";
 #endif
+  // A second workspace can commit to the same target as soon as the staging
+  // lock is released. Record this edit's version before that can happen.
+  if (before_publication) record_observation(resolved);
+  return "";
 }
 
 static std::string stale_file_result(const std::string& resolved) {
@@ -911,7 +913,7 @@ std::string write_file(const std::string& request_json) {
     return error_result("path is required");
   }
 
-  // Resolve and sandbox
+  // Resolve the local path
   std::string resolved;
   std::string err = check_file_path(path, resolved);
   if (!err.empty()) return error_result(err);
@@ -969,7 +971,6 @@ std::string write_file(const std::string& request_json) {
   resp["created"] = created;
 
   LOG_INFO("write_file: " + resolved + " (" + std::to_string(content.size()) + " bytes, created=" + (created ? "true" : "false") + ")");
-  record_observation(resolved);
   return resp.dump();
 }
 
@@ -1389,7 +1390,7 @@ std::string edit_file(const std::string& request_json) {
     }
   }
 
-  // ---- Resolve and sandbox ----
+  // ---- Resolve the local path ----
   std::string resolved;
   std::string err = check_file_path(path, resolved);
   if (!err.empty()) return error_result(err);
@@ -1571,7 +1572,6 @@ std::string edit_file(const std::string& request_json) {
   }
 
   LOG_INFO("edit_file: " + resolved + " " + std::to_string(hits.size()) + " replacements (batch)");
-  record_observation(resolved);
   json resp;
   resp["ok"] = true;
   resp["replacements"] = replacements;
@@ -1593,9 +1593,9 @@ std::string edit_file(const std::string& request_json) {
 
 std::string list_dir(const std::string& path) {
   LOG_TRACE("tools::list_dir entry: " + path);
-  // Resolve and sandbox
+  // Resolve the local path
   std::string resolved;
-  std::string err = check_path(path, resolved);
+  std::string err = check_file_path(path, resolved);
   if (!err.empty()) return error_result(err);
 
   // Check existence
@@ -1744,7 +1744,9 @@ static bool is_valid_glob_pattern(const std::string& pattern, std::string& error
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789*?.,_/-[]{}!";
   for (char c : pattern) {
     if (strchr(kAllowed, c) == nullptr) {
-      error = std::string("invalid character in glob pattern: ") + c;
+      // Never construct a JSON error from just the first byte of a UTF-8 character.
+      error = static_cast<unsigned char>(c) >= 128 ? "invalid character in glob pattern"
+          : std::string("invalid character in glob pattern: ") + c;
       return false;
     }
   }
@@ -1764,7 +1766,13 @@ static bool is_valid_glob_pattern(const std::string& pattern, std::string& error
   return true;
 }
 
-/// Convert an rg output path to a workspace-relative path (de-rooting).
+static std::string glob_error(const std::string& error) {
+  if (error == "pattern is required") return error_result(error);
+  return json{{"ok", false}, {"error", error},
+      {"hint", "Put the directory in root. Use a relative glob such as **/*.md with forward slashes."}}.dump();
+}
+
+/// Convert an rg output path to a search-root-relative path (de-rooting).
 /// Handles absolute-under-root (strip prefix + separator), already-relative
 /// (use as-is, normalize backslashes), and absolute-outside-root (keep as-is,
 /// logged by caller). Path comparison is case-insensitive on Windows.
@@ -1788,6 +1796,7 @@ static std::string strip_root_prefix(const std::string& path, const std::string&
 #endif
     if (prefix_match) {
       if (p.size() == root.size()) return ".";
+      if (root.back() == '/') return p.substr(root.size());
       if (p[root.size()] == '/') {
         return p.substr(root.size() + 1);
       }
@@ -1804,10 +1813,13 @@ static std::string strip_root_prefix(const std::string& path, const std::string&
 std::string glob_file(const std::string& request_json) {
   LOG_TRACE("tools::glob_file entry");
 
+  std::string requested_root;
   std::string pattern;
   int max_results = 200;
   try {
     auto req = json::parse(request_json);
+    if (req.contains("root") && !req["root"].is_string()) return error_result("root must be a directory path");
+    requested_root = req.value("root", ".");
     pattern = req.value("pattern", "");
     if (req.contains("max_results") && req["max_results"].is_number()) {
       max_results = req["max_results"].get<int>();
@@ -1817,10 +1829,10 @@ std::string glob_file(const std::string& request_json) {
   }
 
   std::string verr;
-  if (!is_valid_glob_pattern(pattern, verr)) return error_result(verr);
+  if (!is_valid_glob_pattern(pattern, verr)) return glob_error(verr);
   if (max_results <= 0) return error_result("max_results must be >= 1");
-  const std::string glob_root = workspace();
-  if (glob_root.empty()) return error_result("No workspace set");
+  std::string glob_root;
+  if (auto error = search_directory(requested_root, glob_root); !error.empty()) return error_result(error);
 
   std::string rg = resolve_rg_path();
   if (rg.empty()) {
@@ -1974,12 +1986,15 @@ json build_match_entry(const json& data, const std::string& root) {
 std::string grep_file(const std::string& request_json) {
   LOG_TRACE("tools::grep_file entry");
 
+  std::string requested_root;
   std::string pattern;
   std::string glob;
   bool ignore_case = false;
   int max_results = 100;
   try {
     auto req = json::parse(request_json);
+    if (req.contains("root") && !req["root"].is_string()) return error_result("root must be a directory path");
+    requested_root = req.value("root", ".");
     pattern = req.value("pattern", "");
     glob = req.value("glob", "");
     if (req.contains("ignore_case") && req["ignore_case"].is_boolean()) {
@@ -1996,10 +2011,10 @@ std::string grep_file(const std::string& request_json) {
   if (max_results <= 0) return error_result("max_results must be >= 1");
   if (!glob.empty()) {
     std::string verr;
-    if (!is_valid_glob_pattern(glob, verr)) return error_result(verr);
+    if (!is_valid_glob_pattern(glob, verr)) return glob_error(verr);
   }
-  const std::string grep_root = workspace();
-  if (grep_root.empty()) return error_result("No workspace set");
+  std::string grep_root;
+  if (auto error = search_directory(requested_root, grep_root); !error.empty()) return error_result(error);
 
   std::string rg = resolve_rg_path();
   if (rg.empty()) {
@@ -2162,7 +2177,7 @@ std::string read_image(const std::string& request_json) {
 
   // 1. 沙箱 → 2. 存在 → 3. 是文件
   std::string resolved;
-  std::string err = check_path(path, resolved);
+  std::string err = check_file_path(path, resolved);
   if (!err.empty()) return error_result(err);
   if (!path_exists(resolved)) return error_result("File not found: " + path);
   if (is_dir(resolved)) return error_result("Path is a directory, not a file: " + path);

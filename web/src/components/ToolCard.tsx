@@ -51,6 +51,16 @@ const statusClass = {
 
 /** 折叠态摘要：输入的前两个键值（超出部分在展开里看，不静默省略）。 */
 export function toolSummary(tool: ToolCardModel): string {
+  const video = tool.videoRead;
+  if (video) {
+    const mode = video.mode === 'overview' ? '概览' : video.mode === 'continuous' ? '连续帧' : video.mode === 'sample' ? '采样' : '原片';
+    const attempt = video.attempt as {uploaded?:boolean; status?:string} | undefined;
+    const destination = video.delivery === 'delegated' ? '视觉委托' : video.delivery === 'bridge' ? '外部工具桥' : '当前模型';
+    const state = attempt?.uploaded ? '已上传' : '已提取，未确认上传';
+    const failed = attempt && !['pending','completed'].includes(attempt.status ?? '') ? '，请求失败' : '';
+    const audio = video.mode === 'native' ? '上游采样及声音处理未知' : '未读声音';
+    return [mode, destination, state+failed, audio].join(' · ');
+  }
   if (tool.detailRef) return '展开读取详情';
   if (tool.inputAvailable === false) return '参数信息不可用';
   const entries = Object.entries(tool.input ?? {});
@@ -327,6 +337,8 @@ export function ToolCard({
             </span>
           )}
           <span className="min-w-0 flex-1 truncate text-sm text-muted">{toolSummary(tool)}</span>
+          {isCommandTool(tool.toolName) && displayStatus === 'executing' && mainResult &&
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{mainResult.trim().slice(-120)}</span>}
         </button>
         {viewParams !== null && (
           <button

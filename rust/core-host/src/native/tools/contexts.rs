@@ -49,20 +49,41 @@ pub(super) fn enter(
     member: Option<&str>,
     existing: bool,
 ) -> Result<Lease, RpcError> {
+    acquire(core, session, member, existing)?.ok_or_else(|| {
+        let key = (session.to_owned(), member.map(str::to_owned));
+        RpcError::internal(format!("browser.screenshot: no_session ({})", handle(&key)))
+    })
+}
+
+// Jobs and screenshots may borrow an existing registration but never recreate it.
+pub(super) fn registered(
+    core: &Core,
+    session: &str,
+    member: Option<&str>,
+) -> Result<Option<Lease>, RpcError> {
+    acquire(core, session, member, true)
+}
+
+fn acquire(
+    core: &Core,
+    session: &str,
+    member: Option<&str>,
+    existing: bool,
+) -> Result<Option<Lease>, RpcError> {
     let key = (session.to_owned(), member.map(str::to_owned));
     let mut state = core.contexts.lock().unwrap();
     if state.closed {
         return Err(RpcError::internal("侧车已停止接收调用"));
     }
     let entry = if existing {
-        state
+        let Some(entry) = state
             .entries
             .get(&key)
             .filter(|entry| entry.library.lock().unwrap().is_some())
-            .ok_or_else(|| {
-                RpcError::internal(format!("browser.screenshot: no_session ({})", handle(&key)))
-            })?
-            .clone()
+        else {
+            return Ok(None);
+        };
+        entry.clone()
     } else {
         state.entries.entry(key.clone()).or_default().clone()
     };
@@ -71,11 +92,11 @@ pub(super) fn enter(
         .clone()
         .try_read_owned()
         .map_err(|_| RpcError::internal("侧车上下文正在排空"))?;
-    Ok(Lease {
+    Ok(Some(Lease {
         handle: handle(&key),
         entry,
         _read: read,
-    })
+    }))
 }
 
 // chat::drain or chat::idle excludes new turns while a session or member is

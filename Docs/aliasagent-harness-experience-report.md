@@ -34,7 +34,7 @@
 
 后台命令已有提案。验收时可以用真实构建走完整条链路：Codex 通过 AliasAgent MCP 发起，聊天里能看到进度，结束后结果回到原会话，运行中也能取消。
 
-[后台命令提案](../openspec/changes/add-background-command-jobs/proposal.md)
+[后台命令提案](../openspec/changes/archive/2026-12-19-add-background-command-jobs/proposal.md)
 
 ## 建议顺序
 

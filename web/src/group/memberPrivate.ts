@@ -21,6 +21,7 @@ function callKey(runId: string, toolId: string): string {
 interface RawCall {
   id?: unknown;
   runId?: unknown;
+  jobId?: unknown;
   startedAfterSeq?: unknown;
   startOrder?: unknown;
 }
@@ -64,7 +65,7 @@ export function removePersistedMemberTools(
   const persisted = new Map(messages.flatMap((message) => rawCalls(message)
     .map((call) => [JSON.stringify([message.author, call?.runId, call?.id]), toolStart(call)] as const)));
   const retained = Object.entries(previous).filter(([key, call]) =>
-    !persisted.has(key) || (call.start !== undefined && persisted.get(key) === undefined));
+    (call.tool.status === "executing" && call.tool.toolName === "run_command") || !persisted.has(key) || (call.start !== undefined && persisted.get(key) === undefined));
   return retained.length === Object.keys(previous).length ? previous : Object.fromEntries(retained);
 }
 
@@ -91,6 +92,16 @@ export function memberPrivateSegments(
   liveTools: MemberLiveTool[],
   activities: GroupActivity[],
 ) {
+  const completions = new Map<string, {status:string; exit_code:number; duration_ms:number}>();
+  for (const m of messages) {
+    if (!m.id.startsWith('job-settled-') || !m.content.startsWith('[运行时通知 job-settled] ')) continue;
+    try {
+      const notice = JSON.parse(m.content.slice('[运行时通知 job-settled] '.length).split('\n')[0]);
+      if (notice.kind === 'job-settled' && 'job-settled-' + notice.job_id === m.id) {
+        completions.set(notice.job_id, notice);
+      }
+    } catch { /* Keep the original text if an old notification cannot be parsed. */ }
+  }
   const pending = new Map(liveTools.map((entry) => [callKey(entry.runId, entry.tool.id), entry]));
   const positioned = new Map<string, MemberLiveTool & { start: ToolStart }>();
   const rows: PrivateSegment[] = [];
@@ -111,7 +122,12 @@ export function memberPrivateSegments(
       const key = callKey(runId, tool.id);
       const previous = positioned.get(key) ?? pending.get(key);
       pending.delete(key);
-      const merged = previous ? mergeToolModels(previous.tool, tool) : tool;
+      const settled = typeof call?.jobId === 'string' ? completions.get(call.jobId) : undefined;
+      const merged = previous ? (call?.jobId ? mergeToolModels(tool, previous.tool) : mergeToolModels(previous.tool, tool)) : {...tool};
+      if (settled) {
+        merged.status = settled.status === 'done' ? 'done' : 'error';
+        merged.result = (merged.result ?? '') + '\n[exit code: ' + settled.exit_code + ']';
+      }
       const start = toolStart(call) ?? previous?.start;
       if (!start) {
         unpositionedRuns.add(runId);

@@ -5,7 +5,7 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 ## Requirements
 ### Requirement: 命令构造与输出取舍由 C++ 单测覆盖
 
-`sidecar/test` 下的 C++ 单测（构建进 `sidecar_tests`）SHALL 覆盖：起进程 argv 的形状；编码前缀的**位置与完整内容**；环境变量注入（注入项存在且父进程原有变量仍可见）；输出超过预览阈值时**头尾标记都保留**并给出 `spill` 引用与省略量；输出未超限时**也落盘**且内联全文；超时按毫秒判定、终止进程**及其子进程**；`workdir` 真的成为本次命令的工作目录；可执行文件的解析顺序与前缀不改变报错行号。这些用例 SHALL 在对应行为被改坏时失败（例如把命令字符串拆成多个参数、把编码前缀放到单独一行或删掉其中一条赋值、**把只留尾部改回来**、把毫秒超时截断成整秒、**把"未超限也落盘"改成不落盘**）。
+`sidecar/test` 下的 C++ 单测（构建进 `sidecar_tests`）SHALL 覆盖：起进程 argv 的形状；编码前缀的**位置与完整内容**；环境变量注入（注入项存在且父进程原有变量仍可见）；输出超过预览阈值时**头尾标记都保留**并给出 `spill` 引用与省略量；输出未超限时**也落盘**且内联全文；按毫秒转后台，显式终止进程**及其子进程**；`workdir` 真的成为本次命令的工作目录；可执行文件的解析顺序与前缀不改变报错行号。这些用例 SHALL 在对应行为被改坏时失败（例如把命令字符串拆成多个参数、把编码前缀放到单独一行或删掉其中一条赋值、**把只留尾部改回来**、把毫秒等待截断成整秒、**把"未超限也落盘"改成不落盘**）。
 
 > **2026-10-25 修改**：本条由 `spill-large-tool-output` 改写。原条文钉的是旧交付方式（"保留尾部 + 写出原有字节数与保留字节数"、"未超限不留文件"、"超过写文件上限就不落文件"），那三条现在都不成立；标题逐字沿用是因为 MODIFIED 要求与主规范一致。以下是改写后的完整条文。
 
@@ -34,10 +34,10 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 - **WHEN** 运行未超限那条单测
 - **THEN** 它 SHALL 断言 spill 目录里**有**本次调用的文件、`omitted_bytes` 为 0、正文是全文，且系统临时目录里**没有**新增 `aliasagent_run_command_*.log`；把"未超限不落盘"做出来会让它失败
 
-#### Scenario: 毫秒超时的断言能失败
+#### Scenario: 毫秒等待的断言能失败
 
-- **WHEN** 运行超时单测，超时给一个小的毫秒数、命令跑得比它久
-- **THEN** 它 SHALL 断言 `timed_out` 为真且实测耗时与给的毫秒数同量级；把毫秒截断成整秒（例如 500 毫秒变成 0 而立即触发、或变成 1 秒）会让它失败
+- **WHEN** 运行转后台单测，grace 给一个小的毫秒数、命令跑得比它久
+- **THEN** 它 SHALL 断言 `status` 为 running、有 `job_id`、未超时终止且进程仍活着且实测耗时与给的毫秒数同量级；把毫秒截断成整秒（例如 500 毫秒变成 0 而立即触发、或变成 1 秒）会让它失败
 
 #### Scenario: 写盘失败的断言能失败
 
@@ -46,22 +46,21 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 
 #### Scenario: 子进程不残留的断言能失败
 
-- **WHEN** 运行超时单测
-- **THEN** 它 SHALL 核对被命令拉起的子进程在调用返回后不再存在；只杀直接子进程、留下孙进程会让它失败
+- **WHEN** 运行显式终止单测
+- **THEN** 它 SHALL 核对被命令拉起的子进程在显式终止返回后不再存在；只杀直接子进程、留下孙进程会让它失败
 
 #### Scenario: workdir 被采用的断言能失败
 
 - **WHEN** 运行工作目录单测，把一个工作区内的子目录作为 `workdir`
 - **THEN** 它 SHALL 断言命令报告出来的当前目录等于该子目录；忽略 `workdir`、或无论传什么都拒绝，都会让它失败
 
-#### Scenario: 生效超时的算法被断言
-
-- **WHEN** 分别给一个小于上限的调用超时、一个大于上限的调用超时、以及一个不填超时的调用
-- **THEN** 单测 SHALL 断言三者的生效超时分别等于"给的值"、"上限值"、"配置的缺省值"；把上限判断漏掉或把缺省值写错会让它失败
+#### Scenario: grace 的来源
+- **WHEN** 模型传旧超时字段
+- **THEN** 全局 grace 不变。缺省和越界回落须有回归用例。
 
 ### Requirement: 跨语言链路与真实执行由 旧核心 集成测试覆盖
 
-`test/integration` 下 SHALL 有经**真实动态库**（仓库根的 `sidecar.dll`）执行**真实命令**的集成测试，覆盖：非零退出码仍算成功执行且退出码原样带回；标准输出与标准错误分开；中文输出经真实链路往返不乱码；超时被终止且返回已收集的输出；工作区之外的 `workdir` 被拒绝且命令未执行；`workdir` 生效与"`cd` 不跨调用"；**配置改小之后实际输出跟着变短**（这条穿过发起调用那一侧的组装路径，证明配置值真的到了执行侧）。用例 SHALL 在断言前打印本次实际执行的命令与实测读数（退出码、输出长度、是否截断、耗时），并写明本用例覆盖哪几件事。
+Rust 核心中 SHALL 有经**真实动态库**（匹配本次构建的 `sidecar.dll`）执行**真实命令**的集成测试，覆盖：非零退出码仍算成功执行且退出码原样带回；标准输出与标准错误分开；中文输出经真实链路往返不乱码；超 grace 仍运行且保留部分输出；工作区之外的 `workdir` 被拒绝且命令未执行；`workdir` 生效与"`cd` 不跨调用"；**配置改小之后实际输出跟着变短**（这条穿过发起调用那一侧的组装路径，证明配置值真的到了执行侧）。用例 SHALL 在断言前打印本次实际执行的命令与实测读数（退出码、输出长度、是否截断、耗时），并写明本用例覆盖哪几件事。
 
 #### Scenario: 退出码与两条流的分开被一起验证
 
@@ -85,31 +84,19 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 
 ### Requirement: 接口与测试替身同步，业务进程侧编译不被工具新增打断
 
-`lib/services/sidecar_bridge` 的 `ISidecar` 抽象接口 SHALL 加上 `runCommand`；实现该接口的两个类（`SidecarBridge` 与测试替身 `test/integration/helpers/fake_sidecar` 里的 `FakeSidecar`）SHALL 同时实现它。**只改真实桥接、忘了测试替身，会让所有用假 sidecar 的用例编译不过** —— 这是本变更最容易漏的一处，因此它本身要有一条检查：假 sidecar 的 `runCommand` SHALL 可被用例设定返回值，且至少有一条用例经由它走通"工具定义 → 组装请求 → 调用 → 渲染结果"这条路（不依赖真实动态库，跑得快，适合日常回归）。
+Rust 工具目录 SHALL 与 DLL 导出、模型结果呈现一致。固定响应仅证明协议。
 
-#### Scenario: 测试替身漏实现会让编译或检查失败
-
-- **WHEN** 接口里加了 `runCommand` 而测试替身没有实现
-- **THEN** 使用假 sidecar 的用例 SHALL 编译不过（缺实现），这一条 SHALL 由编译检查或测试运行直接暴露，不靠人工记得
-
-#### Scenario: 假 sidecar 里走通一次完整渲染
-
-- **WHEN** 用例让假 sidecar 的 `runCommand` 返回一份成功结果，然后走工具的执行与渲染路径
-- **THEN** 模型看到的那段文本 SHALL 含有命令输出与（非零退出时的）退出码标记；渲染分支写错会让它失败
+#### Scenario: 运行中结果
+- **WHEN** 命令转后台且有 stdout
+- **THEN** 模型结果仍包含 job_id、运行状态与双流引用。
 
 ### Requirement: 文档一致性检查覆盖新工具与新配置键
 
-`test/unit/user_docs_test` 的检查 SHALL 覆盖本工具：它的名字 SHALL 出现在 `Docs/user-guide/` 的文档里，它的四个配置键 SHALL 能在产品代码的配置解析路径里找到，且它是"已注册但没有任何文档提到"这类失败的一个实例 —— 新增工具而不写文档、或写了文档却把名字写错，两种情形 SHALL 都让检查变红。
+文档 SHALL 与 Rust 工具目录和配置解析一致。
 
-#### Scenario: 已注册但没写进文档会红
-
-- **WHEN** 工具已注册进发给模型的工具定义，而 `Docs/user-guide/` 下没有任何文档提到它
-- **THEN** 检查 SHALL 失败并列出它；这是"新增工具必须同时写文档"的守卫
-
-#### Scenario: 文档里的配置键能在代码里核到
-
-- **WHEN** 文档把 `command_timeout_ms`、`command_max_timeout_ms`、`command_max_output_chars`、`command_output_full_chars` 当成配置键写出来
-- **THEN** 检查 SHALL 在配置解析路径里找到这四个键；文档里写一个代码没有的键 SHALL 失败
+#### Scenario: 目录与配置核对
+- **WHEN** 核对命令指南与 Rust 实现
+- **THEN** 逐一核对 `command.grace_ms`、`spill.preview_chars`、`job_output`、`job_list`、`job_kill`，旧模板超时键只用于废弃说明。
 
 ### Requirement: subprocess 宽字符改动的回归用例
 

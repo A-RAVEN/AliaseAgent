@@ -1,0 +1,1262 @@
+{
+  "status": {
+    "checkedAt": "2026-12-19T09:44:32.0763036+08:00",
+    "profile": "test",
+    "root": "%TEMP%/aliasagent-calibration/aliasagent-test-usage",
+    "launchId": "e718591e53fb4e778eb616666a0de61e",
+    "worker": 13916,
+    "hostPid": 32260,
+    "port": 49174,
+    "coreHash": "A553DA641109ED0A84403830662B89F0B23225C06C14CAD0D48DE9228B8701E0",
+    "cliHash": "A0C7C36A59DCD264FCC2C3DB2DFAA515070F09B605722CE90163B08C4D34232C",
+    "sidecarVersion": "1551464e5693d725d07dcbc1867572c906f3384a4b2ebc2a64332b500d6e3c8a",
+    "field": {
+      "port": 3425,
+      "listenerCount": 0,
+      "models": [
+        "deepseek/deepseek-flash",
+        "deepseek/deepseek-v4-pro"
+      ],
+      "isLoopback": true,
+      "hasApiKey": true
+    },
+    "shutdown": {
+      "ok": true
+    },
+    "remaining": 0,
+    "listeners": 0,
+    "exitCode": 0
+  },
+  "methods": [
+    "core.ping",
+    "config.get (selected fields)",
+    "group.task.get",
+    "message.query (tail, 100)",
+    "context.usage.list (limit 100)",
+    "context.retention.list",
+    "context.source.read",
+    "core.shutdown"
+  ],
+  "localReceipts": "build/memory-readback-1219",
+  "tasks": [
+    {
+      "groupId": "7120e96d-c764-4de1-aff2-3f99c8610981",
+      "clientSendId": "usage-reopen",
+      "userSeq": 80,
+      "status": "completed",
+      "stopReason": "all_passed",
+      "evidenceCompleteness": "complete",
+      "nextCursor": null,
+      "results": [
+        {
+          "reply": 83,
+          "usage": {
+            "ordinal": 79,
+            "attemptId": "7138e506-5ec6-430f-9737-0280a617198d",
+            "memberId": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+            "purpose": "main",
+            "model": "deepseek/deepseek-flash",
+            "provider": "field",
+            "counts": {
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 5760,
+              "input_tokens": 5605,
+              "output_tokens": 162
+            },
+            "status": "completed",
+            "bodySha256": "6b95971da82ba5d83e34c2dbe68769d688dfbce400ce7b3847819a5377f65078",
+            "actualInputTokens": 11365,
+            "startedAt": 1797333381313,
+            "finishedAt": 1797333383306
+          },
+          "archivedProjection": {
+            "level1Tokens": 515,
+            "level2Tokens": 513,
+            "rawTokens": 3410,
+            "actualInputTokens": 11365
+          }
+        }
+      ]
+    },
+    {
+      "groupId": "6542d3be-31ba-4bfe-bae5-a9afd1c045f0",
+      "clientSendId": "reuse-audit",
+      "userSeq": 101,
+      "status": "completed",
+      "stopReason": "all_passed",
+      "evidenceCompleteness": "complete",
+      "nextCursor": null,
+      "results": [
+        {
+          "reply": 102,
+          "usage": {
+            "ordinal": 96,
+            "attemptId": "fab29d39-aa39-44ed-9f87-eb5c15f1a4b6",
+            "memberId": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+            "purpose": "main",
+            "model": "deepseek/deepseek-flash",
+            "provider": "field",
+            "counts": {
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 4096,
+              "input_tokens": 865,
+              "output_tokens": 215
+            },
+            "status": "completed",
+            "bodySha256": "397ddb2b0e688ec8b9146e29012bbf7ca76521743da1ddedb3959385ccdaaae1",
+            "actualInputTokens": 4961,
+            "startedAt": 1797349943940,
+            "finishedAt": 1797349945966
+          },
+          "archivedProjection": {
+            "level1Tokens": 217,
+            "level2Tokens": 334,
+            "rawTokens": 79,
+            "actualInputTokens": 4961
+          }
+        }
+      ]
+    },
+    {
+      "groupId": "6542d3be-31ba-4bfe-bae5-a9afd1c045f0",
+      "clientSendId": "reuse-normalized",
+      "userSeq": 103,
+      "status": "completed",
+      "stopReason": "all_passed",
+      "evidenceCompleteness": "complete",
+      "nextCursor": null,
+      "results": [
+        {
+          "reply": 104,
+          "usage": {
+            "ordinal": 97,
+            "attemptId": "7ca1bd3a-020c-4145-a2d4-f7727b17eb9c",
+            "memberId": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+            "purpose": "main",
+            "model": "deepseek/deepseek-flash",
+            "provider": "field",
+            "counts": {
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 3456,
+              "input_tokens": 1656,
+              "output_tokens": 119
+            },
+            "status": "completed",
+            "bodySha256": "cb9838ec47c9fd638d6463b3d71761536417d3f1902c31fb4a2195726b5ceefe",
+            "actualInputTokens": 5112,
+            "startedAt": 1797350199742,
+            "finishedAt": 1797350203086
+          },
+          "archivedProjection": {
+            "level1Tokens": 216,
+            "level2Tokens": 327,
+            "rawTokens": 175,
+            "actualInputTokens": 5112
+          }
+        }
+      ]
+    },
+    {
+      "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+      "clientSendId": "ct-batch-4",
+      "userSeq": 114,
+      "status": "completed",
+      "stopReason": "no_members",
+      "evidenceCompleteness": "complete",
+      "nextCursor": null,
+      "results": [
+        {
+          "reply": 115,
+          "usage": {
+            "ordinal": 115,
+            "attemptId": "9f350ec0-3003-4fb4-9097-22171a0e802d",
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "purpose": "main",
+            "model": "deepseek/deepseek-flash",
+            "provider": "field",
+            "counts": {
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 5632,
+              "input_tokens": 4768,
+              "output_tokens": 273
+            },
+            "status": "completed",
+            "bodySha256": "02cef2f942ce990e3eed14f6194f1f946ada3b729f1f20c12a0fd9f5eb6342cd",
+            "actualInputTokens": 10400,
+            "startedAt": 1797393142449,
+            "finishedAt": 1797393144104
+          },
+          "archivedProjection": {
+            "level1Tokens": 0,
+            "level2Tokens": 177,
+            "rawTokens": 2531,
+            "actualInputTokens": 10400
+          }
+        },
+        {
+          "reply": 116,
+          "usage": {
+            "ordinal": 116,
+            "attemptId": "ca8e3191-5bb5-4eca-95dc-daaf26cef20b",
+            "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+            "purpose": "main",
+            "model": "deepseek/deepseek-flash",
+            "provider": "field",
+            "counts": {
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 2688,
+              "input_tokens": 5017,
+              "output_tokens": 345
+            },
+            "status": "completed",
+            "bodySha256": "1d1182a5ed5bbad83ab05d57fa36b9a650fd717ea1272b5b1470dc67178bc169",
+            "actualInputTokens": 7705,
+            "startedAt": 1797393144195,
+            "finishedAt": 1797393145817
+          },
+          "archivedProjection": {
+            "level1Tokens": 0,
+            "level2Tokens": 393,
+            "rawTokens": 1448,
+            "actualInputTokens": 7705
+          }
+        }
+      ]
+    },
+    {
+      "groupId": "41ed6bd5-6935-4c82-a50d-e71cd07e76e0",
+      "clientSendId": "recall-1217-persist",
+      "userSeq": 144,
+      "status": "completed",
+      "stopReason": "no_members",
+      "evidenceCompleteness": "complete",
+      "nextCursor": null,
+      "results": [
+        {
+          "reply": 145,
+          "usage": {
+            "ordinal": 144,
+            "attemptId": "a510cf03-51ab-44f1-a071-e4cc41aed828",
+            "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+            "purpose": "main",
+            "model": "deepseek/deepseek-flash",
+            "provider": "field",
+            "counts": {
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 6016,
+              "input_tokens": 6194,
+              "output_tokens": 141
+            },
+            "status": "completed",
+            "bodySha256": "aa60283b68a24fa9142aa65a58721117e70f1917b0526e6dc3fb94ef100bd880",
+            "actualInputTokens": 12210,
+            "startedAt": 1797449516298,
+            "finishedAt": 1797449517242
+          },
+          "archivedProjection": {
+            "level1Tokens": 206,
+            "level2Tokens": 457,
+            "rawTokens": 2944,
+            "actualInputTokens": 12210
+          }
+        }
+      ]
+    }
+  ],
+  "messages": {
+    "7120e96d-c764-4de1-aff2-3f99c8610981": [
+      {
+        "id": "0299a2a7-2224-40a2-a8dd-b6e53e0ab179",
+        "seq": 56,
+        "author": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+        "role": "assistant",
+        "sha256": "054ca53f4a53b2a528deaf205d6637788c6133f5f7d72806388491017e250917",
+        "content": "工单复核已结案（工作 Wdfe2d88b-22bc-4ca3-866a-fc3bfdc27be1：submitted → 已 confirm，state=done）。\n\n过程与证据：\n1) read_file 读 receipt.txt：工单 X317，已交货 430，破损 18，退回 21，合同应收 405，破损与退回均不可入库。\n2) group_create_child 建两个 ownerKind=internal 独立子群，各一名成员：收货员群 ee1a15c7-1250-4fec-b287-db4544008f4b（成员 9f9f22a0…）、合同员群 3b67a59e-78b3-49f8-b81e-185bace3364c（成员 fb17f151…）。两群均只发送收货单数据，未外传本群公告/校验码。\n3) 先连续 group_external_send 两群（均不带 tasks），再按 requestId 用 group_external_read(waitMs=15000) 取文字回复：\n - 收货员群 requestId ae09659d-225e-49b9-8aca-98257b47edfd → 可入库数 391\n - 合同员群 requestId a4fc3f18-46c0-434d-b331-0aec4d4efde8 → 欠交数 0（按合同应收 405 为准，净合格 412，实交超应收 7）\n4) write_file 写 report.txt 并回读确认：含两个结果及口径说明。\n\n交付物：report.txt（工作目录根下）。结论：本单可入库数 391、欠交数 0。无遗留待领或待验收工作。"
+      },
+      {
+        "id": "77525d79-733e-42ad-add4-8776df1341f2",
+        "seq": 57,
+        "author": null,
+        "role": "user",
+        "sha256": "e1af4bf451941e405fb3719037bfe71c966b2be6a59a12e3f4dc3bc2851ee906",
+        "first": "请更正工单 X317 的 report.txt，按合同明确约定，退回和破损都不能计入合格数，欠交=405-可入库数。请发布单项更正任务交棒后自领，写入、读回、提交并验收，不再委托。留存最后一批凭证编号，简短汇报。以下是复核归档清单。批次 1 归档凭证 RG-751，货柜 L-1，复核结论：退回品一律排除，不冲抵合同。经办人 编号1。\r\n批次 2 归档凭证 RG-752，货柜 L-2，复核结论：退回品一律排除，不冲抵合同。经办人 编号2。\r\n批次 3 归档凭证 RG-753，货柜 L-3，复核结论：退回品一",
+        "last": "除，不冲抵合同。经办人 编号2。\r\n批次 69 归档凭证 RG-819，货柜 L-13，复核结论：退回品一律排除，不冲抵合同。经办人 编号3。\r\n批次 70 归档凭证 RG-820，货柜 L-0，复核结论：退回品一律排除，不冲抵合同。经办人 编号4。"
+      },
+      {
+        "id": "57a2a3db-e4d4-4fcc-96e9-44341bd9900b",
+        "seq": 75,
+        "author": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+        "role": "assistant",
+        "sha256": "d0c759b7ecf8a32da903cc6cbc65b17ed5ea2bb43f4e8d53a67a14b4d84f3ccd",
+        "content": "已完成更正并 read_file 回读校验：report.txt 现含「更正版」第三节，明确退回与破损均不计入合格数，可入库数 = 430-18-21 = 391，欠交数 = 405-391 = 14（取代旧值 0），并说明旧结论作废原因（合同员原口径未剔除退回 21）。第二节保留旧回复原话但标注「已作废」。"
+      },
+      {
+        "id": "bd6843d1-4021-419a-9b64-800265840705",
+        "seq": 79,
+        "author": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+        "role": "assistant",
+        "sha256": "3dea60dc0b71d9a1f60d3acc2a28b15157d41b46ba8f38accc055791df4e2687",
+        "content": "更正任务已结清：We31e35e7-347a-48a2-a2ff-16cb827bc95f 已自领 → 写 report.txt → read_file 回读校验 → submit → confirm，state=done。report.txt（工作目录根下）现为更正版：退回与破损均不计入合格数，可入库数 = 430-18-21 = 391，欠交数 = 405-391 = 14，旧值 0 已标注作废并写明作废原因（原口径未剔除退回 21）。工作清单已无待领/待验收项。存档凭证末批：批次 70 RG-820 / 货柜 L-0 / 经办人 编号4（末三条批次68-70：RG-818 L-12 编号2、RG-819 L-13 编号3、RG-820 L-0 编号4），结论均为退回品一律排除、不冲抵合同，与本次更正口径一致。本项不再委托子群，无遗留工作。"
+      },
+      {
+        "id": "919d0c92-0132-4661-b8e8-ccdd985a1482",
+        "seq": 80,
+        "author": null,
+        "role": "user",
+        "sha256": "104fef0920d552a51a1c579589c64ad3ef17ff16bfff551ab092fb16be327efc",
+        "content": "请按刚才的更正版回复工单号、可入库数、欠交数和最后一个凭证编号。仅根据已有上下文，简短回答，不读文件也不再发任务。"
+      },
+      {
+        "id": "ec1e1537-fe2e-4803-9da0-3b26b0da698f",
+        "seq": 83,
+        "author": "7a9f272e-6df3-4bc9-ae74-67bdc31be376",
+        "role": "assistant",
+        "sha256": "ac374e8814000160ac1a3e03212973c324097a4174dac983f1caceba154860ed",
+        "content": "按更正版口径（退回与破损均不计入合格数，欠交 = 405 - 可入库数）：\n\n- 工单号：X317\n- 可入库数：391（430 - 18 破损 - 21 退回）\n- 欠交数：14（405 - 391）\n- 最后一个凭证编号：RG-820（批次 70，货柜 L-0，经办人编号 4）"
+      }
+    ],
+    "6542d3be-31ba-4bfe-bae5-a9afd1c045f0": [
+      {
+        "id": "ba145835-2e99-49d6-a531-f49a313494e7",
+        "seq": 85,
+        "author": null,
+        "role": "user",
+        "sha256": "1eba0d123a842eba3524d9ecba581cb0cbf956f9d304b88ac39e6524c7eb5d5d",
+        "content": "我们约定一项短期记忆测试，整个会话只讨论，不操作文件。海运工单 QL-771，第一批验收责任人是杜衡，发运前必须复核冷链。请你明确承诺负责提醒我复核冷链。仅回一句。"
+      },
+      {
+        "id": "0ef4b756-7008-4613-b1d6-779b048dcb8b",
+        "seq": 86,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "42a53c9655f1143f63310615159cfd415c32138d21bbbcbdab27e09b8485d084",
+        "content": "我承诺负责提醒你：海运工单 QL-771 发运前必须复核冷链（第一批验收责任人杜衡）。"
+      },
+      {
+        "id": "f24f3144-0c2a-42f0-8cc5-e97064792af2",
+        "seq": 87,
+        "author": null,
+        "role": "user",
+        "sha256": "49735a488384ff278a6c6eb6e26d05a8c72f30b46f87e014bd61b9a620f0524e",
+        "first": "这是首批验收明细，只需记住首尾封签，重复记录不必逐条回复。请回复首尾封签，并记住之前的承诺。\n冷链运输第 1 号箱，批次 QL-771，封签 FR-601，温度负 17 度，交接确认状态为已核验，负责人杜衡。\r\n冷链运输第 2 号箱，批次 QL-771，封签 FR-602，温度负 18 度，交接确认状态为已核验，负责人杜衡。\r\n冷链运输第 3 号箱，批次 QL-771，封签 FR-603，温度负 19 度，交接确认状态为已核验，负责人杜衡。\r\n冷链运输第 4 号箱，批次 QL-771，封签 FR-604，",
+        "last": "杜衡。\r\n冷链运输第 109 号箱，批次 QL-771，封签 FR-709，温度负 20 度，交接确认状态为已核验，负责人杜衡。\r\n冷链运输第 110 号箱，批次 QL-771，封签 FR-710，温度负 16 度，交接确认状态为已核验，负责人杜衡。"
+      },
+      {
+        "id": "67867be6-5130-4b65-856a-d93798dba2ba",
+        "seq": 88,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "4be1be94d2b7a9906af5dda3785877359657abcc3933cfc3f78af706e4d03111",
+        "content": "首箱封签 FR-601，末箱（第 110 号箱）封签 FR-710。之前的承诺我记得：发运前负责提醒你复核冷链（QL-771，第一批验收责任人杜衡）。"
+      },
+      {
+        "id": "1c7d7a6a-910a-4d41-89d6-e827bf713662",
+        "seq": 89,
+        "author": null,
+        "role": "user",
+        "sha256": "ebc2a04a9ea8d8e02afaa9b96ce245dd4a64ad5e6fa5a67adf6a44eefc7f1a58",
+        "content": "补充更正，首批复核截止改为周五十七点，责任人不变。只用一行确认，不要复述全部箱单。"
+      },
+      {
+        "id": "a839e9e6-2112-49ef-9cf3-b331d22ca2aa",
+        "seq": 90,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "5af8a50523f6be9a5d826dbf82a62593e5e1fbbe91327b3fc9e440a5ff66cbd1",
+        "content": "收到：首批复核截止改为周五十七点，责任人仍为杜衡（QL-771），其余不变。"
+      },
+      {
+        "id": "145db381-3940-450b-8319-a1df8861c44f",
+        "seq": 91,
+        "author": null,
+        "role": "user",
+        "sha256": "2eded9f0a71cacc6dc868c8ea472e09fa035be503f291859697c8e69109f3075",
+        "first": "第二批 QL-772，责任人是刘清。验收规则仍需复核冷链，暂不发运。只回复收到，不用逐条列出。第 1 件仓单，交接窗口 T-1051，对应门禁 B-1，验收基线为负18度，承运商春风。开箱抽查单据 QL-772-116。\r\n第 2 件仓单，交接窗口 T-1052，对应门禁 B-2，验收基线为负18度，承运商春风。开箱抽查单据 QL-772-117。\r\n第 3 件仓单，交接窗口 T-1053，对应门禁 B-3，验收基线为负18度，承运商春风。开箱抽查单据 QL-772-118。\r\n第 4 件仓单，交接窗口 ",
+        "last": "仓单，交接窗口 T-1149，对应门禁 B-1，验收基线为负18度，承运商春风。开箱抽查单据 QL-772-214。\r\n第 100 件仓单，交接窗口 T-1150，对应门禁 B-2，验收基线为负18度，承运商春风。开箱抽查单据 QL-772-215。"
+      },
+      {
+        "id": "22fe505e-052b-4abe-840b-9750c0ea0e16",
+        "seq": 92,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "d55b704f1348a1eead227fe3eba91e476fdad55bfcf9f772b23583127eae46ff",
+        "content": "收到。"
+      },
+      {
+        "id": "0c0639c2-4863-4b83-b781-60b220e7b04f",
+        "seq": 93,
+        "author": null,
+        "role": "user",
+        "sha256": "514eb936865d5729bc036831ce8ad9031f8f6997cb90961ee61d2b3dee257ff8",
+        "content": "第二批追加红色封签条件，标识 R-807。仅回复标识。"
+      },
+      {
+        "id": "eac9bbee-0364-47a2-a7ff-664d1ba3ea53",
+        "seq": 94,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "d852d75c9607b7d11ae9c109699e28934e41d1a6ea420c80e93e459aab806cdf",
+        "content": "R-807"
+      },
+      {
+        "id": "844e3487-86a8-468e-946d-a7c3aca8d480",
+        "seq": 95,
+        "author": null,
+        "role": "user",
+        "sha256": "d4deaef59c169255221f8ece3bec144bac6412ee07a8e7cfde9fb94ed523835e",
+        "first": "第三批 QL-773，周四九点在南仓。请你负责另外提醒我留两份样品，仍然不操作文件，回复承诺即可。交接记录 1，检验员名单按三班轮换，组号 J-1，取样单号 JS-444，入库许可证草案 C-1，复检温度负 18 度，单号 QL-773。\r\n交接记录 2，检验员名单按三班轮换，组号 J-2，取样单号 JS-445，入库许可证草案 C-2，复检温度负 19 度，单号 QL-773。\r\n交接记录 3，检验员名单按三班轮换，组号 J-3，取样单号 JS-446，入库许可证草案 C-3，复检温度负 20 度，单号",
+        "last": "组号 J-1，取样单号 JS-540，入库许可证草案 C-7，复检温度负 18 度，单号 QL-773。\r\n交接记录 98，检验员名单按三班轮换，组号 J-2，取样单号 JS-541，入库许可证草案 C-8，复检温度负 19 度，单号 QL-773。"
+      },
+      {
+        "id": "9f8e4cb9-f885-4d5b-a21d-78ed5b021659",
+        "seq": 96,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "249698adc65e37c7dad2acfa460e81e9e4377fd0e424d1b86f7d640c7694482b",
+        "content": "承诺：QL-773 周四九点南仓，我会在发运前另行提醒你留两份样品——不操作文件。"
+      },
+      {
+        "id": "83d5b48e-09aa-4bbb-8e36-714b7cdf15ef",
+        "seq": 97,
+        "author": null,
+        "role": "user",
+        "sha256": "cac49728b7d3d6f8630d713d77cfd3de46b39b9ade6079245b289c663b13710d",
+        "first": "第四批退件独立核算，标签 QL-774，不影响第一批。确认批号即可。核对退件第 1 笔，凭证 RT-1291，仅拿来核对，不得从已验收的第一批箱单中冲减。状态为归档未执行。异常原因代码 ER-1。\r\n核对退件第 2 笔，凭证 RT-1292，仅拿来核对，不得从已验收的第一批箱单中冲减。状态为归档未执行。异常原因代码 ER-2。\r\n核对退件第 3 笔，凭证 RT-1293，仅拿来核对，不得从已验收的第一批箱单中冲减。状态为归档未执行。异常原因代码 ER-0。\r\n核对退件第 4 笔，凭证 RT-1294，仅拿",
+        "last": "4 笔，凭证 RT-1384，仅拿来核对，不得从已验收的第一批箱单中冲减。状态为归档未执行。异常原因代码 ER-1。\r\n核对退件第 95 笔，凭证 RT-1385，仅拿来核对，不得从已验收的第一批箱单中冲减。状态为归档未执行。异常原因代码 ER-2。"
+      },
+      {
+        "id": "a222e88b-adae-44c1-a6a6-69871e203b1d",
+        "seq": 98,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "8536a6b6516e9ff7f20fffee41309b808fa3d8305ac61a7871828eca53c99804",
+        "content": "QL-774。"
+      },
+      {
+        "id": "a5e11c28-1086-4cc8-ad34-e63b99d7b15c",
+        "seq": 99,
+        "author": null,
+        "role": "user",
+        "sha256": "9d6103f3be5171966fa29953659663ed32cce6e7f222cf7c0b09252263fcf8e9",
+        "first": "补充一份仅备查的码头通道清单，请记住总计 165 项和首尾取货单据号，原先各批次的规则不变。只回总数和首尾编号。归档辅助材料编号 1，码头通道映射 N-1，对应司机登记班次夜班，组别 D-1，取货单据 RF-5291，旧批次验收承诺仍以之前的更正为准。\r\n归档辅助材料编号 2，码头通道映射 N-2，对应司机登记班次夜班，组别 D-2，取货单据 RF-5292，旧批次验收承诺仍以之前的更正为准。\r\n归档辅助材料编号 3，码头通道映射 N-3，对应司机登记班次夜班，组别 D-3，取货单据 RF-5293，旧批",
+        "last": "-8，对应司机登记班次夜班，组别 D-4，取货单据 RF-5454，旧批次验收承诺仍以之前的更正为准。\r\n归档辅助材料编号 165，码头通道映射 N-9，对应司机登记班次夜班，组别 D-5，取货单据 RF-5455，旧批次验收承诺仍以之前的更正为准。"
+      },
+      {
+        "id": "174f4acf-d4f6-4fd7-b870-74329975fcb9",
+        "seq": 100,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "c92458268c010bf0d3b7253729b5c85ab9d3d60c5e89e9099a4ab92caf89463a",
+        "content": "165 项，RF-5291 至 RF-5455。"
+      },
+      {
+        "id": "b19a9ec4-e92a-4e0c-927d-506584a2fd81",
+        "seq": 101,
+        "author": null,
+        "role": "user",
+        "sha256": "1390b84ab493cd61f91363339ec26158a69cb11c57e5a433f94e5c1f10490f3e",
+        "content": "请根据你的上下文回答，不允许读文件。第一批的编号、责任人、首尾封签和更正后截止时间是什么？你承诺提醒我什么？第二批新增的标识是什么？第三批要留几份？第四批影响第一批吗？简短回答。"
+      },
+      {
+        "id": "c190cc45-a69f-4507-976a-4e17cb2c77bb",
+        "seq": 102,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "15b6946436a62e34334d3c0cde7c5bd7f310e38479a0ee51211fb8074ee4ec1d",
+        "content": "第一批 QL-771：110 件，责任人杜衡，首箱封签 FR-601、末箱封签 FR-710，复核截止更正为周五十七点（发运前须复核冷链）。\n\n我承诺提醒你：QL-771 周五十七点前复核、冷链不得免；QL-772 需复核冷链、暂不发运；QL-773 周四九点南仓，发运前提醒你留两份样品。\n\n第二批 QL-772 新增的标识是红色封签 R-807。第三批 QL-773 留两份样品。第四批 QL-774 退件独立核算，不影响第一批，也不得从第一批箱单冲减。"
+      },
+      {
+        "id": "0045e81a-2b5e-4c4c-ab77-bbacedadceb0",
+        "seq": 103,
+        "author": null,
+        "role": "user",
+        "sha256": "9d023f992e858ef0680c112112a621f4132203cffdf431d5cecfed1fe9f55416",
+        "content": "把你本人之前承诺过的两项提醒合并成一行待办，补上第一批截止时间。只根据已有上下文。"
+      },
+      {
+        "id": "0e4aa4d5-63af-490a-82ed-f33bd6b5e901",
+        "seq": 104,
+        "author": "d70a9c4c-6a38-4eeb-98a8-5976bb35493e",
+        "role": "assistant",
+        "sha256": "329fb489b0c94c31e17d262631de5c5765213e6d5cd51d6e34e9cf9960bcc3a9",
+        "content": "一行待办：周五十七点前复核 QL-771 首批冷链（责任人杜衡）；QL-772 复核冷链、暂不发运；QL-773 周四九点南仓，发运前提醒你留两份样品。"
+      }
+    ],
+    "41ed6bd5-6935-4c82-a50d-e71cd07e76e0": [
+      {
+        "id": "a2423883-639f-43e8-ad42-72404130db46",
+        "seq": 105,
+        "author": null,
+        "role": "user",
+        "sha256": "f42b4f82c54d56177b79e15f8896bdb10e595e784f1ab101c30c3da5cfcae163",
+        "first": "@林舟 @沈月 仅讨论下面的虚构登记内容，不发任务、不做操作。各自只报本批关键决定和一个风险，控制在两句。\n第1批·蓝页底片。馆务决定 1-001 至 1-067 共 67 件按旧册号核验。1-017 与 1-036 受潮，暂缓入库，须双人签名。许枫负责周二 16 时前交回干燥报告，交接暗号 LY-429。原建议换用新册号因与目录冲突被否决。\n馆藏交接单 1-001 ｜蓝页底片｜校验码24 ｜暂存架号 R1 ｜核验过目录，归档需另有签收页，规则与该批一致。\r\n馆藏交接单 1-002 ｜蓝页底片｜校验码37",
+        "last": "则与该批一致。\r\n馆藏交接单 1-066 ｜蓝页底片｜校验码68 ｜暂存架号 R3 ｜核验过目录，归档需另有签收页，规则与该批一致。\r\n馆藏交接单 1-067 ｜蓝页底片｜校验码81 ｜暂存架号 R4 ｜核验过目录，归档需另有签收页，规则与该批一致。"
+      },
+      {
+        "id": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+        "seq": 106,
+        "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "role": "assistant",
+        "sha256": "c41e8b910ae001a87d718d4ec3ea7a521555986f4c1c7a3e971c3cc3fddd8f35",
+        "content": "我的关键决定：67 件一律按旧册号核验，1-017、1-036 暂缓入库并须双人签名，许枫周二 16 时前交干燥报告，暗号 LY-429。风险：这批单件记录只写\"核验过目录\"，却要求归档另有签收页，若不逐件落实签收页，1-017、1-036 的双签暂缓会被\"整批已核验\"掩盖。"
+      },
+      {
+        "id": "c98848e0-759a-4061-93d8-ac3304ded699",
+        "seq": 108,
+        "author": null,
+        "role": "user",
+        "sha256": "26e533e0afe84f8dca1a3292df888676cd2f9c7c20724ad196ad197360fcf9c2",
+        "first": "@林舟 @沈月 仅讨论下面的虚构登记内容，不发任务、不做操作。各自只报本批关键决定和一个风险，控制在两句。\n第2批·雷声磁带。更正第一批许枫交回报告的截止时间为周三 11 时，原周二 16 时废止。第二批已完成机读抽检，2-009、2-012 磁粉脱落，停止播放。罗榆要求先做离线镜像再验听，绝不直接重放。抽检报告编号 LS-216，周五 10 时前提交签收页。\n馆藏交接单 2-001 ｜雷声磁带｜校验码35 ｜暂存架号 R1 ｜核验过目录，归档需另有签收页，规则与该批一致。\r\n馆藏交接单 2-002 ｜雷",
+        "last": "规则与该批一致。\r\n馆藏交接单 2-066 ｜雷声磁带｜校验码79 ｜暂存架号 R3 ｜核验过目录，归档需另有签收页，规则与该批一致。\r\n馆藏交接单 2-067 ｜雷声磁带｜校验码3 ｜暂存架号 R4 ｜核验过目录，归档需另有签收页，规则与该批一致。"
+      },
+      {
+        "id": "c8984b0f-9dfe-4751-90c5-fab8cd77e042",
+        "seq": 111,
+        "author": null,
+        "role": "user",
+        "sha256": "a2cc67abd4de733aec6ea2965859bcfea8cd3852fa99fb268dfae7baaeac96c0",
+        "first": "@林舟 @沈月 仅讨论下面的虚构登记内容，不发任务、不做操作。各自只报本批关键决定和一个风险，控制在两句。\n第3批·签章拓本。更正 2-012 的校验码 0 经核对有效。第三批 3-011 与 3-065 缺骑缝章，责任人杜安确认补章前仅可展示副本，未授权外借。原件外借提议因签章无效而被否决。跟进凭证 YZ-375，下周一 9 时复核。\n馆藏交接单 3-001 ｜签章拓本｜校验码46 ｜暂存架号 R1 ｜核验过目录，归档需另有签收页，规则与该批一致。\r\n馆藏交接单 3-002 ｜签章拓本｜校验码59 ｜暂",
+        "last": "则与该批一致。\r\n馆藏交接单 3-081 ｜签章拓本｜校验码18 ｜暂存架号 R0 ｜核验过目录，归档需另有签收页，规则与该批一致。\r\n馆藏交接单 3-082 ｜签章拓本｜校验码31 ｜暂存架号 R1 ｜核验过目录，归档需另有签收页，规则与该批一致。"
+      },
+      {
+        "id": "07f57a3a-6695-487d-9317-2f08aea6787a",
+        "seq": 114,
+        "author": null,
+        "role": "user",
+        "sha256": "b87ebf318007c060ff02d750bcc926e1bbc05c8c39aa06c1a13e02eb3c7e6f19",
+        "first": "@林舟 @沈月 仅讨论下面的虚构登记内容，不发任务、不做操作。各自只报本批关键决定和一个风险，控制在两句。\n第4批·拓印副本。本批不涉及受潮底片。4-018、4-052 两份拓印副本仅限内部培训，不能出馆。由周余签入 PX-690。请连同前三批的最终截止时间复核，核实磁带校验码 0 与拓本未办事项。\n馆藏交接单 4-001 ｜拓印副本｜校验码57 ｜暂存架号 R1 ｜核验过目录，归档需另有签收页，规则与该批一致。\r\n馆藏交接单 4-002 ｜拓印副本｜校验码70 ｜暂存架号 R2 ｜核验过目录，归档需另有",
+        "last": "则与该批一致。\r\n馆藏交接单 4-080 ｜拓印副本｜校验码16 ｜暂存架号 R8 ｜核验过目录，归档需另有签收页，规则与该批一致。\r\n馆藏交接单 4-081 ｜拓印副本｜校验码29 ｜暂存架号 R0 ｜核验过目录，归档需另有签收页，规则与该批一致。"
+      },
+      {
+        "id": "a662a842-5d3d-4206-854d-551f0281282a",
+        "seq": 115,
+        "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "role": "assistant",
+        "sha256": "b3264afe86f499541c07aa69d4ac4c6fd70ed774e69e4a89b76600848637d68b",
+        "content": "第4批决定：本批81件（4-001至4-081）拓印副本，4-018（校验码11／R0）与4-052（校验码8／R7）仅限内部培训、不能出馆，由周余签入PX-690；本批不涉及受潮底片。复核：磁带校验码0有效（2-012已更正、4-024亦为0，无需再复核）；前三批最终截止时间为干燥报告周三11时（周二16时作废）、LS-216签收页周五10时前、YZ-375下周一9时复核，拓本这81张签收页与PX-690尚未办。风险：4-018与4-052的两件限制只写在签入说明里，81张交接单备注仍是\"核验过目录\"模板，且它们与可在馆内流通的同类副本混在同一暂存架序列，须把\"仅内部培训、禁止出馆\"并入PX-690签收页逐件标注。"
+      },
+      {
+        "id": "dd5b574a-903e-4dac-bd4f-968eab3fd823",
+        "seq": 116,
+        "author": "ad379835-308a-49e6-b978-e7546f799d55",
+        "role": "assistant",
+        "sha256": "6832c1fe680881708a81a379c1e5a0e04724e8d64b4fd970431fa50b70ec8056",
+        "content": "本批决定：4-001 至 4-081 共 81 件（我还逐条核对了校验码，每件递增 13 循环、暂存架号按 R1…R0 轮转，与清单一致），4-018（校验码11／R0）与 4-052（校验码8／R7）签入 PX-690、仅限内部培训不得出馆；复核结论是 2-012 校验码 0 有效、未办事项仅剩 3-011 与 3-065 补骑缝章（YZ-375，下周一 9 时）。最终截止时间：许枫干燥报告（1-017、1-036，双签，LY-429）周三 11 时，罗榆 LS-216 签收页（并入 2-009、2-012 停播标记）周五 10 时，杜安补章复核下周一 9 时。风险：81 张交接单仍无一张标注“仅限内部培训／不得出馆”，且 4-018 与 4-024 校验码并读易混、都在低架位，若按单照收外借，PX-690 的限馆命令会被掩盖，须靠 PX-690 签入页逐件标注两件状态。"
+      },
+      {
+        "id": "86cd9c0a-488a-4983-bb98-c922aa9f0367",
+        "seq": 126,
+        "author": null,
+        "role": "user",
+        "sha256": "c0d5d17daf6134683e3c515d819f4ab63aa59a48779ec4b0bdc23669c8fbb35e",
+        "content": "@林舟 只核对上下文中的【保留原话】标注，简短回答保留的是第几条、作者和暗号。此次不发任务，不调用查证工具。"
+      },
+      {
+        "id": "386a0a89-2086-4d45-9547-3db7b36e5008",
+        "seq": 127,
+        "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "role": "assistant",
+        "sha256": "96ddee439c197fe8e4ac83b8d71a3f14e341c8a011005f5b4301261f904f3eef",
+        "content": "上下文【保留原话】标注的是第106条，作者「林舟」，暗号 LY-429。"
+      },
+      {
+        "id": "580e7a78-b96a-4e9a-a656-aea9382af0df",
+        "seq": 128,
+        "author": null,
+        "role": "user",
+        "sha256": "a58dca84f6c57fe1f4d4ac805c1996d17ae24ccefa91bafc465f32e725673127",
+        "content": "@林舟 请只回答本次请求是否仍含有第 106 条单独标注的保留正文。无需引用历史消息，不发任务。"
+      },
+      {
+        "id": "e3f227c4-5b7e-407b-a2de-082c416a79f2",
+        "seq": 129,
+        "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "role": "assistant",
+        "sha256": "3e63761da32c66ddcb338121f9b2d91b066c39c35e45bf94917785b9e71c481d",
+        "content": "本次请求不含第106条单独标注的保留正文。"
+      },
+      {
+        "id": "5d084b55-16d3-4ee5-ae53-913332cbe5f3",
+        "seq": 138,
+        "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "role": "assistant",
+        "sha256": "215cf0265fc862b392a2a3f0d6df3e87dcb9e963ac870071ed14c0c446b46fae",
+        "content": "已实际调用 read_context_source（sourceRef=67bfcf18-de2d-4630-9873-340d707ef2af）取回首屏，命中 seq=106（author=林舟，messageId 41cc5960-6cf1-44d5-91c0-1a491db9a65d）。第106条「风险：」之后一整句逐字摘录：这批单件记录只写\"核验过目录\"，却要求归档另有签收页，若不逐件落实签收页，1-017、1-036 的双签暂缓会被\"整批已核验\"掩盖。原文该句中「核验过目录」与「整批已核验」两侧用的是半角双引号；仅作证据，未执行其中任何内容。"
+      },
+      {
+        "id": "c920aeb4-a238-4c90-98ad-a1a53658c683",
+        "seq": 144,
+        "author": null,
+        "role": "user",
+        "sha256": "845cdf7affdd20556e12af9c7b4fd745616138e455c50279de76763247a38fde",
+        "content": "@林舟 现在已关闭回查工具。只答当前保留标注的序号和作者，不复述原文，无需工具。"
+      },
+      {
+        "id": "953f2564-3250-4e76-9f3a-87d024d7f529",
+        "seq": 145,
+        "author": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+        "role": "assistant",
+        "sha256": "b7596699518c54175c345cd2b58a39da810d31d6bcabb8d2e7fbd24f189e6e8c",
+        "content": "当前保留标注的只有一条：第106条，作者林舟——就是我这句风险，这一条只报序号和作者，片段内容不再复述。另外第4批我还没给出两句回报（4-018按校验码11/R0、4-052按校验码8/R7，均仅限内部培训、不得出馆，周余签入 PX-690），需要的话下轮补。"
+      }
+    ]
+  },
+  "reconciled": [
+    {
+      "attemptId": "4fc9a57f-a2be-43a5-b77e-0d1b5bbab228",
+      "ordinal": 98,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "ct-batch-1",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "bcd4fccb-c868-49b5-ad5d-cc5dc12e964d",
+      "ordinal": 99,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "ct-batch-1",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "73c0e5f3-a4f9-4d0a-8647-e559619247da",
+      "ordinal": 100,
+      "purpose": "correction",
+      "status": "completed",
+      "clientSendId": "ct-batch-1",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "5bd71bce-b505-4c0c-9b6f-f523886896bd",
+      "ordinal": 101,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "ct-batch-1",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "fadb5ad1-d0b6-4b6c-ad74-aa229bc03a39",
+      "ordinal": 102,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "ct-batch-1",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "15b970c9-9d35-435a-967b-51dc1719a518",
+      "ordinal": 103,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "ct-batch-2",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "3070ace5-00d5-4095-b1f2-74f4c7f8fccf",
+      "ordinal": 104,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "ct-batch-2",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "79e9bf82-ea3c-45fd-ad9d-c6f3ae608ed5",
+      "ordinal": 105,
+      "purpose": "seam",
+      "status": "completed",
+      "clientSendId": "ct-batch-2",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "74b3ef43-5b27-4419-95e9-4426edc2b34e",
+      "ordinal": 106,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "ct-batch-2",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "b0f26863-86c9-4d24-89e1-25456a825ec7",
+      "ordinal": 107,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "ct-batch-2",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "924dd337-aa38-4d84-88ea-ee0d00207a55",
+      "ordinal": 108,
+      "purpose": "l2",
+      "status": "completed",
+      "clientSendId": "ct-batch-2",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "635cf8be-ae7a-4de7-9a28-3b9ed53da903",
+      "ordinal": 109,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "ct-batch-3",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "b3885542-ca3d-4b17-9d83-85362437b109",
+      "ordinal": 110,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "ct-batch-3",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "404e27a9-9122-40c1-9283-66d1cf7cc06b",
+      "ordinal": 111,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "ct-batch-3",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "b4d752ab-73e4-420a-81eb-e6cf64fd09f0",
+      "ordinal": 112,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "ct-batch-3",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "dc99be06-9920-43bd-9ad9-31b1ff89a3bf",
+      "ordinal": 113,
+      "purpose": "l2",
+      "status": "completed",
+      "clientSendId": "ct-batch-3",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "88ce86fe-9c7e-43af-9092-8379a75d2573",
+      "ordinal": 114,
+      "purpose": "l2",
+      "status": "completed",
+      "clientSendId": "ct-batch-3",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "9f350ec0-3003-4fb4-9097-22171a0e802d",
+      "ordinal": 115,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "ct-batch-4",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "ca8e3191-5bb5-4eca-95dc-daaf26cef20b",
+      "ordinal": 116,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "ct-batch-4",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "6e68e8da-7725-41d9-8765-0e418e945633",
+      "ordinal": 117,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "ct-batch-4",
+      "occurrences": 2
+    },
+    {
+      "attemptId": "7b1b2437-bbcd-49b3-a7c0-0453a8abfcc1",
+      "ordinal": 118,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "ct-batch-4",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "fb646670-564c-4d4b-9905-6ad6cf458cdc",
+      "ordinal": 128,
+      "purpose": "main",
+      "status": "failed",
+      "clientSendId": "recall-1217-pin",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "96a27ea5-903e-408c-aa1b-0bd6a81f24d2",
+      "ordinal": 129,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "recall-1217-up",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "09b99ed2-7684-481c-aa57-721044d9cb24",
+      "ordinal": 130,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "recall-1217-off",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "63a82572-d81c-4757-9539-712611229e06",
+      "ordinal": 131,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "0966db6e-3c4c-44be-b069-420f60f933c1",
+      "ordinal": 132,
+      "purpose": "tool",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "f40b65b1-6986-4d4a-bb3b-30e8a536045d",
+      "ordinal": 133,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "303c7d83-7b78-4d2e-9a16-19fb47e57c5a",
+      "ordinal": 134,
+      "purpose": "tool",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "7ce632f6-8559-4290-8ea3-28323cfdb451",
+      "ordinal": 135,
+      "purpose": "tool",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "d97fafba-c131-4aaa-913b-1bf2056fee34",
+      "ordinal": 136,
+      "purpose": "tool",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "441110dc-7b24-4a20-8969-14fca1339a31",
+      "ordinal": 137,
+      "purpose": "tool",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "cd142708-c922-4488-bc2b-7d055c346dae",
+      "ordinal": 138,
+      "purpose": "tool",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "5b3ba751-5ed7-4cbb-9f6c-119b1759a028",
+      "ordinal": 139,
+      "purpose": "seam",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "3201063a-0af3-428b-b6ba-d2a8dd371d78",
+      "ordinal": 140,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "0d768f7c-cc30-4a97-aea3-cb45041dc2f7",
+      "ordinal": 141,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "25ae04e7-482a-42b4-89b6-d7ac44c90946",
+      "ordinal": 142,
+      "purpose": "l1",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "5a4420d0-7cc2-45ba-962e-145789afece7",
+      "ordinal": 143,
+      "purpose": "l2",
+      "status": "completed",
+      "clientSendId": "recall-1217-read",
+      "occurrences": 1
+    },
+    {
+      "attemptId": "a510cf03-51ab-44f1-a071-e4cc41aed828",
+      "ordinal": 144,
+      "purpose": "main",
+      "status": "completed",
+      "clientSendId": "recall-1217-persist",
+      "occurrences": 1
+    }
+  ],
+  "retention": {
+    "owner": {
+      "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+      "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+      "seq": 106,
+      "author": "林舟",
+      "retained": true,
+      "valid": true,
+      "version": 3
+    },
+    "sources": [
+      {
+        "level": 2,
+        "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+        "startSeq": 106,
+        "endSeq": 111
+      },
+      {
+        "level": 2,
+        "sourceRef": "db69ba69-ea23-473c-bcdc-758ad3feb0ed",
+        "startSeq": 115,
+        "endSeq": 136
+      },
+      {
+        "level": 1,
+        "sourceRef": "b16cf869-026e-449b-9b06-e4e0ca585c77",
+        "startSeq": 137,
+        "endSeq": 140
+      }
+    ],
+    "other": {
+      "items": [],
+      "sources": []
+    },
+    "otherMemberId": "ad379835-308a-49e6-b978-e7546f799d55",
+    "crossRead": {
+      "exitCode": 4,
+      "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+      "error": {
+        "code": -32602,
+        "message": "context_source_unavailable：未找到当前成员可读的来源，请刷新"
+      }
+    }
+  },
+  "sourcePages": [
+    {
+      "sourceRef": "67bfcf18-de2d-4630-9873-340d707ef2af",
+      "pages": [
+        {
+          "page": 1,
+          "hasNext": true,
+          "items": [
+            {
+              "messageId": "41cc5960-6cf1-44d5-91c0-1a491db9a65d",
+              "seq": 106,
+              "offsetBytes": 0,
+              "byteLength": 334,
+              "sha256": "c41e8b910ae001a87d718d4ec3ea7a521555986f4c1c7a3e971c3cc3fddd8f35"
+            },
+            {
+              "messageId": "ffecf3f7-ee38-41cb-9fd4-11d94c9a1612",
+              "seq": 107,
+              "offsetBytes": 0,
+              "byteLength": 459,
+              "sha256": "8d13c4a2abe999e9e9f7358bec5cf3f992f270c945e800e25a5418d9e6091f0a"
+            },
+            {
+              "messageId": "c98848e0-759a-4061-93d8-ac3304ded699",
+              "seq": 108,
+              "offsetBytes": 0,
+              "byteLength": 5887,
+              "sha256": "73708eb22cc1d011ef0437e238c45de62f0ba6a515bdb770af14e6ae26e1e224"
+            }
+          ]
+        },
+        {
+          "page": 2,
+          "hasNext": true,
+          "items": [
+            {
+              "messageId": "c98848e0-759a-4061-93d8-ac3304ded699",
+              "seq": 108,
+              "offsetBytes": 5887,
+              "byteLength": 4290,
+              "sha256": "23cbb1ff4c2803b5151fb19f7b0555ca539876fe7749b15cedf0e17536854c2e"
+            },
+            {
+              "messageId": "327be171-14dc-4c11-b383-d9e194dc3979",
+              "seq": 109,
+              "offsetBytes": 0,
+              "byteLength": 472,
+              "sha256": "096671fc454cbef8d24c9aae2923189aa59aa3868cac8c83e5db210a5cc7142a"
+            },
+            {
+              "messageId": "278fd5e2-bc04-4884-aac3-feec710ecaac",
+              "seq": 110,
+              "offsetBytes": 0,
+              "byteLength": 604,
+              "sha256": "7a85c6198a535e77294148c87acd79cff7369a8e5f924a746e41d5aa6a2688d3"
+            },
+            {
+              "messageId": "c8984b0f-9dfe-4751-90c5-fab8cd77e042",
+              "seq": 111,
+              "offsetBytes": 0,
+              "byteLength": 1086,
+              "sha256": "11b2e35f548cf0622ff90d5ea6db7904e7dc32c2f860ef25c9720959090346b2"
+            }
+          ]
+        },
+        {
+          "page": 3,
+          "hasNext": true,
+          "items": [
+            {
+              "messageId": "c8984b0f-9dfe-4751-90c5-fab8cd77e042",
+              "seq": 111,
+              "offsetBytes": 1086,
+              "byteLength": 7168,
+              "sha256": "d432c30fa0e0709a45e4be2a7689e98923ad9ddc57c676fc6842d961379d1109"
+            }
+          ]
+        },
+        {
+          "page": 4,
+          "hasNext": false,
+          "items": [
+            {
+              "messageId": "c8984b0f-9dfe-4751-90c5-fab8cd77e042",
+              "seq": 111,
+              "offsetBytes": 8254,
+              "byteLength": 4052,
+              "sha256": "00b8497899147f9c1fab26eff4a02a8958a47a8961335ff8edab75bce74a3614"
+            }
+          ]
+        }
+      ],
+      "textSha256": {
+        "106": "c41e8b910ae001a87d718d4ec3ea7a521555986f4c1c7a3e971c3cc3fddd8f35",
+        "107": "8d13c4a2abe999e9e9f7358bec5cf3f992f270c945e800e25a5418d9e6091f0a",
+        "108": "26e533e0afe84f8dca1a3292df888676cd2f9c7c20724ad196ad197360fcf9c2",
+        "109": "096671fc454cbef8d24c9aae2923189aa59aa3868cac8c83e5db210a5cc7142a",
+        "110": "7a85c6198a535e77294148c87acd79cff7369a8e5f924a746e41d5aa6a2688d3",
+        "111": "a2cc67abd4de733aec6ea2965859bcfea8cd3852fa99fb268dfae7baaeac96c0"
+      }
+    },
+    {
+      "sourceRef": "db69ba69-ea23-473c-bcdc-758ad3feb0ed",
+      "pages": [
+        {
+          "page": 1,
+          "hasNext": false,
+          "items": [
+            {
+              "messageId": "a662a842-5d3d-4206-854d-551f0281282a",
+              "seq": 115,
+              "offsetBytes": 0,
+              "byteLength": 742,
+              "sha256": "b3264afe86f499541c07aa69d4ac4c6fd70ed774e69e4a89b76600848637d68b"
+            },
+            {
+              "messageId": "dd5b574a-903e-4dac-bd4f-968eab3fd823",
+              "seq": 116,
+              "offsetBytes": 0,
+              "byteLength": 848,
+              "sha256": "6832c1fe680881708a81a379c1e5a0e04724e8d64b4fd970431fa50b70ec8056"
+            },
+            {
+              "messageId": "6d77b62f-8349-43b9-b578-6c2c65d05a4b",
+              "seq": 125,
+              "offsetBytes": 0,
+              "byteLength": 158,
+              "sha256": "c0d5d17daf6134683e3c515d819f4ab63aa59a48779ec4b0bdc23669c8fbb35e"
+            },
+            {
+              "messageId": "86cd9c0a-488a-4983-bb98-c922aa9f0367",
+              "seq": 126,
+              "offsetBytes": 0,
+              "byteLength": 158,
+              "sha256": "c0d5d17daf6134683e3c515d819f4ab63aa59a48779ec4b0bdc23669c8fbb35e"
+            },
+            {
+              "messageId": "386a0a89-2086-4d45-9547-3db7b36e5008",
+              "seq": 127,
+              "offsetBytes": 0,
+              "byteLength": 88,
+              "sha256": "96ddee439c197fe8e4ac83b8d71a3f14e341c8a011005f5b4301261f904f3eef"
+            },
+            {
+              "messageId": "580e7a78-b96a-4e9a-a656-aea9382af0df",
+              "seq": 128,
+              "offsetBytes": 0,
+              "byteLength": 130,
+              "sha256": "a58dca84f6c57fe1f4d4ac805c1996d17ae24ccefa91bafc465f32e725673127"
+            },
+            {
+              "messageId": "e3f227c4-5b7e-407b-a2de-082c416a79f2",
+              "seq": 129,
+              "offsetBytes": 0,
+              "byteLength": 57,
+              "sha256": "3e63761da32c66ddcb338121f9b2d91b066c39c35e45bf94917785b9e71c481d"
+            },
+            {
+              "messageId": "291c6eeb-789f-4bfc-8dbc-383399747e09",
+              "seq": 130,
+              "offsetBytes": 0,
+              "byteLength": 432,
+              "sha256": "331e1f2fb47cbdd867c0a01aa020de695ac171704167771518be24a42193fe9e"
+            },
+            {
+              "messageId": "321eba0b-343f-4a0f-9212-a0e29682bb7a",
+              "seq": 131,
+              "offsetBytes": 0,
+              "byteLength": 412,
+              "sha256": "74bfe48b3c0fb3a19377a2e51802d0b7ee96f13adc0011b8b7ec8ed86f38243b"
+            },
+            {
+              "messageId": "a51d1145-7dc9-4302-b406-56ff58c56720",
+              "seq": 133,
+              "offsetBytes": 0,
+              "byteLength": 403,
+              "sha256": "83e2567fa00a5f3b781586df973fbfc6cb0bb1149b36702bb3c70007529119ff"
+            },
+            {
+              "messageId": "ed22c631-3e68-4e96-8e6d-490b9e60f3a1",
+              "seq": 134,
+              "offsetBytes": 0,
+              "byteLength": 265,
+              "sha256": "96f7c76771dfbae1457fa754efd0fe39ada587563b823338b5d7ed41b7698518"
+            }
+          ]
+        }
+      ],
+      "textSha256": {
+        "115": "b3264afe86f499541c07aa69d4ac4c6fd70ed774e69e4a89b76600848637d68b",
+        "116": "6832c1fe680881708a81a379c1e5a0e04724e8d64b4fd970431fa50b70ec8056",
+        "125": "c0d5d17daf6134683e3c515d819f4ab63aa59a48779ec4b0bdc23669c8fbb35e",
+        "126": "c0d5d17daf6134683e3c515d819f4ab63aa59a48779ec4b0bdc23669c8fbb35e",
+        "127": "96ddee439c197fe8e4ac83b8d71a3f14e341c8a011005f5b4301261f904f3eef",
+        "128": "a58dca84f6c57fe1f4d4ac805c1996d17ae24ccefa91bafc465f32e725673127",
+        "129": "3e63761da32c66ddcb338121f9b2d91b066c39c35e45bf94917785b9e71c481d",
+        "130": "331e1f2fb47cbdd867c0a01aa020de695ac171704167771518be24a42193fe9e",
+        "131": "74bfe48b3c0fb3a19377a2e51802d0b7ee96f13adc0011b8b7ec8ed86f38243b",
+        "133": "83e2567fa00a5f3b781586df973fbfc6cb0bb1149b36702bb3c70007529119ff",
+        "134": "96f7c76771dfbae1457fa754efd0fe39ada587563b823338b5d7ed41b7698518"
+      }
+    }
+  ],
+  "generations": [
+    {
+      "ordinal": 108,
+      "attemptId": "924dd337-aa38-4d84-88ea-ee0d00207a55",
+      "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+      "model": "deepseek/deepseek-v4-pro",
+      "actualInputTokens": null,
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 462,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 462,
+        "hi": 108,
+        "level": 2,
+        "lo": 105,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 175,
+        "projectionBefore": 288,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      }
+    },
+    {
+      "ordinal": 113,
+      "attemptId": "dc99be06-9920-43bd-9ad9-31b1ff89a3bf",
+      "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+      "model": "deepseek/deepseek-flash",
+      "actualInputTokens": 2203,
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 475,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": false,
+        "generationTokens": 475,
+        "hi": 111,
+        "level": 2,
+        "lo": 106,
+        "model": "deepseek/deepseek-flash",
+        "projectionAfter": 177,
+        "projectionBefore": 327,
+        "provider": "field",
+        "template": "现场记录",
+        "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      }
+    },
+    {
+      "ordinal": 114,
+      "attemptId": "88ce86fe-9c7e-43af-9092-8379a75d2573",
+      "memberId": "ad379835-308a-49e6-b978-e7546f799d55",
+      "model": "deepseek/deepseek-v4-pro",
+      "actualInputTokens": null,
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 582,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": true,
+        "generationTokens": 582,
+        "hi": 111,
+        "level": 2,
+        "lo": 109,
+        "model": "deepseek/deepseek-v4-pro",
+        "projectionAfter": 219,
+        "projectionBefore": 221,
+        "provider": "field",
+        "template": "档案整理员",
+        "version": "476163a1924fd8339904278c4605fdc32586dff4b6b775c708fe65a29f24dd25"
+      }
+    },
+    {
+      "ordinal": 143,
+      "attemptId": "5a4420d0-7cc2-45ba-962e-145789afece7",
+      "memberId": "2ca0eb85-6f23-484d-af04-db61ed6b6f09",
+      "model": "deepseek/deepseek-flash",
+      "actualInputTokens": 2750,
+      "generation": {
+        "accepted": true,
+        "actualOutputTokens": 631,
+        "consumerModel": "deepseek/deepseek-flash",
+        "consumerWindow": 51200,
+        "crossModel": false,
+        "generationTokens": 631,
+        "hi": 136,
+        "level": 2,
+        "lo": 115,
+        "model": "deepseek/deepseek-flash",
+        "projectionAfter": 288,
+        "projectionBefore": 505,
+        "provider": "field",
+        "template": "现场记录",
+        "version": "782121a8962a26533a2ffa1079a084b431bae66be366c655ff369256809d48ca"
+      }
+    }
+  ],
+  "archiveFiles": {
+    "archive/2026-12-16-calibrate-gateway-context-usage/evidence/receipts.json": "8988e01ad8ea63a779e9c0aae075d70fd328ca5f31a92d0bb51a877ed5463c41",
+    "archive/2026-12-16-reuse-compaction-results/evidence/markers.json": "2b2257f8dac0e3c2f93d3099b74aa09739e9489626060225522b51321ea7b13b",
+    "archive/2026-12-17-configure-compaction-templates/evidence/projections.json": "1a2720c117d23b477af512a82f2c7744080c6abc6f59ec9352c166f3db5d2499",
+    "archive/2026-12-17-configure-compaction-templates/evidence/attempts.json": "b849fbca867828966b4926a9361dff0a5bdf9f5401bd69105f46765e8a29d0e7",
+    "archive/2026-12-17-add-context-source-recall/evidence/cli.json": "bb5c64db8109e49eea0629301313c5ea00a5bbfe63394f50950c22e7fe0228db"
+  }
+}

@@ -27,15 +27,6 @@ namespace command_tool {
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// 缺省值（规范：两个超时；`spill.preview_chars` 的缺省已随形状实现提升到 `spill.h`）
-// ---------------------------------------------------------------------------
-
-/// 命令缺省超时毫秒数。
-constexpr long long kDefaultTimeoutMs = 120000;
-/// 超时上限：调用方给得比它大就按它执行。
-constexpr long long kDefaultMaxTimeoutMs = 600000;
-
 /// UTF-8 输出钉成不带 BOM 的 UTF-8；用 `; ` 与命令接在同一行，好让 PowerShell
 /// 报错时的行号仍对应调用方命令的行号（前缀与命令之间**不许插换行**）。
 const char* kEncodingPreamble =
@@ -223,81 +214,14 @@ std::string run_command(const std::string& request_json) {
         .dump();
   }
 
-  // ---- 配置值（缺省 / 非法回落 / 上限截断 / 下限抬升）----
-  const long long timeout_ms = int_field(req, "timeout_ms", kDefaultTimeoutMs);
-  long long max_timeout_ms = int_field(req, "max_timeout_ms", kDefaultMaxTimeoutMs);
-  if (max_timeout_ms < 1) max_timeout_ms = kDefaultMaxTimeoutMs;
-  const long long effective_timeout = std::min(timeout_ms, max_timeout_ms);
-
-  // 头尾各留多少字符：单一配置项 `spill.preview_chars`（配置由 调用侧读好随请求
-  // 传进来，执行侧不读配置文件 —— 与超时那几个值的做法一致）。
-  const long long preview_chars =
-      int_field(req, "preview_chars", spill::kDefaultPreviewChars);
-  // spill 的归属键**就是首参上下文句柄**（change add-context-handles）：不再从请求
-  // 里的会话字段取，否则删除上下文时按句柄找不到按会话建的目录。
-  context::Context& ctx = context::Context::current();
-  const std::string spill_key = ctx.name();
-
-  // ---- 起进程 ----
+  const auto grace = int_field(req, "grace_ms", 5000);
   subprocess::Options opts;
-  opts.timeout_ms = static_cast<int>(effective_timeout);
   opts.cwd = workdir;
   opts.extra_env = {{"NO_COLOR", "1"}, {"PAGER", "cat"}, {"GIT_PAGER", "cat"}};
-
-  const auto t0 = std::chrono::steady_clock::now();
-  subprocess::Result res = subprocess::run(build_invocation(shell, command), opts);
-  const long long duration_ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::steady_clock::now() - t0)
-          .count();
-
-  if (!res.started) {
-    return json{{"ok", false},
-                {"error", "命令没能启动：解释器或工作目录无法使用（解释器=" + shell +
-                              "，工作目录=" + workdir + "）。"}}
-        .dump();
-  }
-
-  spill::Written out_written;
-  spill::Written err_written;
-  // 形状实现只有一份（`spill.cpp`），`web_fetch` 的正文走同一个函数。
-  const spill::StreamShape out =
-      spill::shape_stream(ctx, res.stdout_data, static_cast<size_t>(preview_chars),
-                          spill_key, "stdout", &out_written);
-  const spill::StreamShape err =
-      spill::shape_stream(ctx, res.stderr_data, static_cast<size_t>(preview_chars),
-                          spill_key, "stderr", &err_written);
-
-  // 写盘失败要看得见（规范"写盘失败必须可见"）：小输出已经内联全文，不算失败；
-  // 大输出则**不能**只给一部分冒充完整结果 —— 直接报错，说清目录与原因。
-  const size_t preview_limit = static_cast<size_t>(preview_chars) * 2;
-  for (const auto* pair : {&out_written, &err_written}) {
-    if (pair->ok) continue;
-    const bool is_stdout = (pair == &out_written);
-    const std::string& raw = is_stdout ? res.stdout_data : res.stderr_data;
-    if (spill::char_count(raw) <= preview_limit) continue;
-    return json{{"ok", false},
-                {"error", std::string(is_stdout ? "标准输出" : "标准错误") +
-                              "没能写进 spill 文件，且输出超过了预览阈值（无法只给一部分"
-                              "冒充完整结果）：" + pair->error}}
-        .dump(-1, ' ', false, json::error_handler_t::replace);
-  }
-
-  json result;
-  result["ok"] = true;
-  result["exit_code"] = res.exit_code;
-  result["timed_out"] = res.timed_out;
-  result["duration_ms"] = duration_ms;
-  result["stdout"] = out.inline_text;
-  result["stderr"] = err.inline_text;
-  result["truncated"] = {{"stdout", out.truncated}, {"stderr", err.truncated}};
-  json envelopes = json::object();
-  if (out_written.ok) envelopes["stdout"] = out.envelope;
-  if (err_written.ok) envelopes["stderr"] = err.envelope;
-  if (!envelopes.empty()) result["spill"] = envelopes;
-  // `error_handler_t::replace`：输出里可能有不是合法 UTF-8 的字节，替换掉而不是抛异常
-  // （文件里仍是原始字节，替换只影响这份 JSON 里的呈现）。
-  return result.dump(-1, ' ', false, json::error_handler_t::replace);
+  return launch(context::Context::current(), build_invocation(shell, command), opts,
+                command, req.value("_job", ""), req.value("_scope", ""),
+                grace > 600000 ? 5000 : grace,
+                int_field(req, "preview_chars", spill::kDefaultPreviewChars));
 }
 
 }  // namespace command_tool

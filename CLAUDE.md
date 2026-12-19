@@ -1,5 +1,7 @@
 # AliasAgent
 
+**[产品第一原则](AGENTS.md)优先适用。用户默认看到进展和结果，Agent 通过结构化协议协作，开发者按需查诊断。**
+
 WebView2 桌面 AI 对话应用，由 Rust 宿主和业务进程调用 C++ Sidecar 动态库（Anthropic API + 工具执行）。
 
 > 当前开发、测试和验收遵守 [AGENTS.md](AGENTS.md) 与 [测试指南](Docs/TESTING.md)。旧 SDK 命令、旧测试路径及事故引用只作历史说明。

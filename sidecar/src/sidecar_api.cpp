@@ -237,6 +237,18 @@ SIDECAR_API const char* browser_screenshot(const char* handle, const char* reque
   return context_api::browser_screenshot(handle, request_json);
 }
 
+SIDECAR_API const char* job_list(const char* handle, const char* request_json) {
+  return context_api::command_job(handle, "job_list", request_json);
+}
+SIDECAR_API const char* job_output(const char* handle, const char* request_json) {
+  return context_api::command_job(handle, "job_output", request_json);
+}
+SIDECAR_API const char* job_kill(const char* handle, const char* request_json) {
+  return context_api::command_job(handle, "job_kill", request_json);
+}
+SIDECAR_API const char* job_status(const char* handle, const char* request_json) {
+  return context_api::command_job(handle, "job_status", request_json);
+}
 SIDECAR_API const char* run_command(const char* handle, const char* request_json) {
   return context_api::run_command(handle, request_json);
 }

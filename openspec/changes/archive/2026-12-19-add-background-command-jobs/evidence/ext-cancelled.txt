@@ -1,0 +1,16 @@
+适用于 .NET Framework MSBuild 版本 18.12.3-1.26559.12+8df097b6f
+
+  command_jobs.cpp
+     Creating library E:/Projects/AliasAgent/sidecar/build/windows/Release/sidecar.lib and object E:/Projects/AliasAgent/sidecar/build/windows/Release/sidecar.exp
+  sidecar.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\Release\sidecar.dll
+Development sidecar: E:\Projects\AliasAgent\build\dev-native\1551464e5693d725d07dcbc1867572c906f3384a4b2ebc2a64332b500d6e3c8a
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.30s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 1 test
+delegated="done" code=0
+external tool rows=1 summaries=[{"afterSeq":3,"callId":"07c0254a-2e62-4adc-bbd7-b127f6811784","id":"07c0254a-2e62-4adc-bbd7-b127f6811784","memberId":"A","order":1,"runId":"1b1f688d-8658-41ee-8c34-9a1f8d8d9111","status":"cancelled","toolName":"run_command"}]
+test native::chat::group::commands::tests::command_external_cancel_and_delegated_completion ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 250 filtered out; finished in 2.24s

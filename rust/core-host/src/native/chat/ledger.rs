@@ -91,6 +91,7 @@ pub(super) enum Target<'a> {
     Single(&'a str),
     External(&'a Turn, &'a Value),
     Group,
+    Videos(&'a [String], &'a str),
 }
 pub(super) fn accept(
     core: &Core,
@@ -119,10 +120,13 @@ pub(super) fn accept(
         // A single turn is keyed by the same user ID in live updates and history.
         let id = match target {
             Target::Single(id) => id.to_owned(),
-            Target::Group | Target::External(..) => new_id(),
+            Target::Group | Target::Videos(..) | Target::External(..) => new_id(),
         };
         let now = now_ms();
-        let links: Vec<_> = paths.iter().map(|p| json!({"path":p})).collect();
+        let mut links: Vec<_> = paths.iter().map(|p| json!({"path":p})).collect();
+        if let Target::Videos(ids,_) = target{
+            links.extend(ids.iter().map(|id| json!({"id":id,"type":"video"})));
+        }
         tx.execute(
             "INSERT INTO messages(id,session_id,role,content,created_at,attachments,display_parts)
             VALUES(?1,?2,'user',?3,?4,?5,?6)",
@@ -135,6 +139,13 @@ pub(super) fn accept(
                 (!paths.is_empty()).then(|| json!({"imagesSupportedAtSend":images}).to_string())
             ],
         )?;
+        if let Target::Videos(ids,scope)=target{
+            for video in ids {
+                if tx.execute("UPDATE videos SET session_id=?1,message_id=?2 WHERE id=?3 AND scope=?4 AND author IS NULL AND session_id IS NULL AND (draft_group IS NULL OR draft_group=?1)",params![sid,id,video,scope])? != 1 {
+                    return Err(invalid("视频草稿已发送、失效或无权使用"))
+                }
+            }
+        }
         let n = assign_inserted_seq(&tx)?;
         if !child && !matches!(target, Target::External(..)) && !text.trim().is_empty() {
             let short: String = text
@@ -159,6 +170,7 @@ pub(super) fn accept(
         )?;
         seq = Some(n);
         let mut event = json!({"id":id,"sessionId":sid,"role":"user","content":text,"seq":n,"createdAt":now,"attachments":paths,"visibility":"public","author":null,"toolCalls":null,"thinking":null,"tokenCount":null,"outputTokenCount":null});
+        if let Target::Videos(ids,_)=target{event["videoIds"]=json!(ids);}
         if !paths.is_empty() {
             event["imagesSupportedAtSend"] = json!(images)
         }
@@ -246,6 +258,12 @@ fn store_reply(
     } else {
         "public"
     };
+    let mut sanitized;
+    let calls = if calls.iter().any(|v| matches!(v["name"].as_str(), Some("mcp_register"|"mcp:aliasagent/mcp_register"))) {
+        sanitized = calls.to_vec();
+        for call in &mut sanitized { super::super::mcp::redact_call(call); }
+        sanitized.as_slice()
+    } else { calls };
     let tools = (!calls.is_empty()).then(|| json!(calls));
     let parts = display::for_row(turn, reply, calls);
     let links: Vec<_> = reply
@@ -263,6 +281,11 @@ fn store_reply(
         params![id,sid,reply.text,now,member,visibility,tools.as_ref().map(Value::to_string),
             (!thinking.is_null()).then(||thinking.to_string()),reply.input,reply.output,(!links.is_empty()).then(||json!(links).to_string()),
             parts.as_ref().map(Value::to_string)])?;
+    if !private {
+        for vid in reply.attachments.iter().filter(|s|s.starts_with("vid_")){
+            if tx.execute("UPDATE videos SET message_id=coalesce(message_id,?) WHERE id=? AND session_id=? AND author=?",params![id,vid,sid,member])?!=1{return Err(invalid("视频作者或群不匹配"))}
+        }
+    }
     let n = assign_inserted_seq(&tx)?;
     tx.execute(
         "UPDATE sessions SET updated_at=?2 WHERE id=?1",
@@ -282,7 +305,9 @@ fn store_reply(
     let mut row = json!({"id":id,"sessionId":sid,"role":"assistant","content":reply.text,"seq":n,"createdAt":now,
         "author":member,"visibility":visibility,"toolCalls":tools,"thinking":thinking,"tokenCount":reply.input,"outputTokenCount":reply.output,"attachments":[],"isFinal":terminal&&calls.is_empty()&&!private&&(!reply.text.is_empty()||!links.is_empty())});
     if !links.is_empty() {
-        row["attachment_ids"] = json!(reply.attachments)
+        let (videos,images):(Vec<_>,Vec<_>)=reply.attachments.iter().partition(|id|id.starts_with("vid_"));
+        if !videos.is_empty(){row["videoIds"]=json!(videos);}
+        if !images.is_empty(){row["attachment_ids"]=json!(images);}
     }
     if let Some(parts) = parts {
         row["displayParts"] = parts;
@@ -351,7 +376,7 @@ pub(super) fn finish_activities(turn: &Turn, member: &str) -> Result<Vec<Value>,
     };
     let mut stmt = conn.prepare(
         "UPDATE group_activities SET status=?5 WHERE group_id=?1 AND member_id=?2
-        AND run_id=?3 AND process_id=?4 AND status='executing' RETURNING *",
+        AND run_id=?3 AND process_id=?4 AND status='executing' AND NOT EXISTS (SELECT 1 FROM work_audit a WHERE a.sid=?1 AND a.member=?2 AND a.run=?3 AND a.call_id=group_activities.call_id AND a.tool='run_command' AND a.decision IN ('started','exempt_running')) RETURNING *",
     )?;
     let mut changes = stmt
         .query_map(
@@ -388,6 +413,7 @@ pub(super) fn record_tool(turn: &Turn, call: &Value, status: &str) -> Result<(),
     let name = required(call, "name")?;
     let call_id = required(call, "id")?;
     let mut data = call.clone();
+    super::super::mcp::redact_call(&mut data);
     data["toolName"] = json!(name);
     data["status"] = json!(status);
     if let Some(member) = turn.member() {
@@ -509,7 +535,9 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
                     }
                     let mut v=json!({"id":r.get::<_,String>(0)?,"seq":r.get::<_,i64>(1)?,"author":r.get::<_,Option<String>>(2)?,
                         "role":"assistant","visibility":"public","content":r.get::<_,String>(3)?,"attachments":paths});
-                    if !ids.is_empty(){v["attachment_ids"]=json!(ids)}
+                    let (video_ids,images):(Vec<_>,Vec<_>)=ids.into_iter().partition(|s|s.starts_with("vid_"));
+                    if !images.is_empty(){v["attachment_ids"]=json!(images)}
+                    if !video_ids.is_empty(){v["videoIds"]=json!(video_ids)}
                     Ok(v)
                 }).optional()?,
             _=>None

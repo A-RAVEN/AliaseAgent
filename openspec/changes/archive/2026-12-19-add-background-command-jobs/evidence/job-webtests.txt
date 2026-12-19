@@ -1,0 +1,66 @@
+
+> alias-agent-web@0.0.0 test
+> vitest run src/components/TemplatesPage.test.tsx src/group/commandJobs.test.ts src/group/GroupView.test.tsx src/App.workspace.test.tsx
+
+
+ RUN  v5.1.1 E:/Projects/AliasAgent/web
+
+ ❯ src/group/commandJobs.test.ts (1 test | 1 failed) 25ms
+   × 进度属于原成员，运行时回执结束活动，迟到的进度不能回退终态 22ms
+stdout | src/components/TemplatesPage.test.tsx > 模板编辑器：Codex provider 的工具勾选（任务 14.5） > Codex provider 下渲染工具勾选控件，勾选进入 template.save payload
+[量] template.save payload {
+  name: 'codex-writer',
+  provider: 'codex-local',
+  model: 'gpt-6.2-sol',
+  thinkingEffort: 'ultra',
+  systemPrompt: '',
+  tools: [ 'read_file' ],
+  maxContextTokens: '',
+  inputModalities: [ 'text' ]
+}
+
+ ✓ src/App.workspace.test.tsx (1 test) 264ms
+ ✓ src/components/TemplatesPage.test.tsx (15 tests) 2503ms
+   ✓ 工作区等模板加载后聚焦，重定位不覆盖已有修改，读回只报告视口内的控件 499ms
+   ✓ 模板工具库 (3)
+     ✓ keeps recommendations until manual selection and keeps selections on directory refresh 321ms
+   ✓ 预览整理去向与分层要求，保存绑定预览并支持显式清空 351ms
+stdout | src/group/GroupView.test.tsx > GroupView：群输入手势与输入法 > Shift+Enter 换行不发送；输入法组词确认不发送；Enter 只发送一次
+[量] 群 Enter 发送 payload { groupId: 'g-1', text: '第一行' }
+
+stdout | src/group/GroupView.test.tsx > GroupView：空群引导 > 零成员时给出添加入口，默认聚焦模板
+[量] 空群引导焦点 member-template-select
+
+stdout | src/group/GroupView.test.tsx > GroupView：成员私有工具详情与隐私 > 私有工具卡只显示在选中成员的分栏，公开区无私有工具名
+[量] 甲私有工具卡 {
+  rows: 1,
+  tools: '1',
+  text: '私有过程（仅该成员可见）执行过程1 次调用read_file完成path: a.txt'
+}
+[量] 乙私有工具卡 { rows: 1, text: '私有过程（仅该成员可见）执行过程1 次调用group_react完成message: 乙交卷' }
+
+ ✓ src/group/GroupView.test.tsx (43 tests) 3917ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/group/commandJobs.test.ts > 进度属于原成员，运行时回执结束活动，迟到的进度不能回退终态
+AssertionError: expected 'executing' to be 'done' // Object.is equality
+
+Expected: "done"
+Received: "executing"
+
+ ❯ src/group/commandJobs.test.ts:13:54
+     11|     {id:'job-settled-j',author:'m',seq:2,content:'[运行时通知 job-settled] …
+     12|   const segments = memberPrivateSegments(messages,'g',Object.values(li…
+     13|   expect(segments.flatMap(row=>row.tools)[0].status).toBe('done');
+       |                                                      ^
+     14| });
+     15|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 3 passed (4)
+      Tests  1 failed | 59 passed (60)
+   Start at  02:10:35
+   Duration  8.80s (environment 41%, tests 35%, import 17%, transform 7%)

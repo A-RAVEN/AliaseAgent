@@ -174,7 +174,7 @@ fn response(id: u64, method: &str, text: &str) -> Result<Option<Value>> {
 
 async fn request(socket: &mut Socket, id: u64, method: &str, params: &Value) -> Result<Value> {
     let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-    let limit = Duration::from_secs(if id == 1 { 5 } else { 300 });
+    let limit = Duration::from_secs(if id == 1 { 5 } else if method == "mcp.register" { 1230 } else { 300 });
     timeout(limit, async {
         socket
             .send(Message::Text(body.to_string().into()))
@@ -243,6 +243,26 @@ fn check_creation_capability(method: &str, params: &Value, ping: &Value) -> Resu
     Ok(())
 }
 
+async fn upload_video(socket:&mut Socket,p:&Value)->Result<Value>{
+    use base64::{Engine,engine::general_purpose::STANDARD};
+    use sha2::{Digest,Sha256};
+    let path=p["path"].as_str().ok_or_else(||Error::Input("需要本地视频 path".into()))?;
+    let file=std::fs::File::open(path).map_err(|e|Error::Input(e.to_string()))?;
+    let mut bytes=vec![];
+    file.take(32*1024*1024+1).read_to_end(&mut bytes).map_err(|e|Error::Input(e.to_string()))?;
+    let started=request(socket,2,"video.upload.begin",&json!({"groupId":p["groupId"],"bytes":bytes.len(),"sha256":format!("{:x}",Sha256::digest(&bytes))})).await?;
+    let id=&started["uploadId"];
+    let size=started["partBytes"].as_u64().filter(|s|*s>0&&*s<=524288).ok_or_else(||Error::Input("无效分块大小".into()))?;
+    let result=async {
+        for (i,chunk) in bytes.chunks(size as usize).enumerate(){
+            request(socket,3+i as u64,"video.upload.part",&json!({"uploadId":id,"part":i,"data":STANDARD.encode(chunk)})).await?;
+        }
+        request(socket,100,"video.upload.finish",&json!({"uploadId":id,"filename":std::path::Path::new(path).file_name().and_then(|s|s.to_str())})).await
+    }.await;
+    if result.is_err(){let _=request(socket,101,"video.upload.abort",&json!({"uploadId":id})).await;}
+    result
+}
+
 async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool) -> Result<Value> {
     let config = WebSocketConfig::default()
         .max_frame_size(Some(MAX_TEXT))
@@ -258,7 +278,9 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
         let ping = request(&mut socket, 1, "core.ping", &json!({})).await?;
         endpoint.verify(&ping)?;
         check_creation_capability(method, params, &ping)?;
-        if is_mobile {
+        if method=="video.upload"{
+            upload_video(&mut socket,params).await
+        } else if is_mobile {
             // Keep the verified listener's WebSocket open during the HTTP request.
             mobile(endpoint.port, method, params).await
         } else if method == "core.ping" && params.as_object().is_some_and(|p| p.is_empty()) {

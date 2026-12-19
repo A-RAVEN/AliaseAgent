@@ -108,17 +108,18 @@ TEST_CASE("read_file: file not found", "[tool_execution]") {
 }
 
 // ============================================================================
-// 3.7 — read_file: path traversal (..) → access denied
+// 3.7 — read_file: read a parent path
 // ============================================================================
-TEST_CASE("read_file: path traversal attempt", "[tool_execution]") {
+TEST_CASE("read_file: parent path", "[tool_execution]") {
     TempDir tmp;
     tmp.mkdir("subdir");
     WorkspaceGuard ws(tmp.path() + "/subdir");
 
+    tmp.write("outside.txt", "shared");
     std::string result = tools::read_file("../outside.txt");
     auto j = parse_result(result);
-    REQUIRE(j["ok"] == false);
-    REQUIRE(j["error"] == "Access denied: path outside workspace");
+    REQUIRE(j["ok"] == true);
+    REQUIRE(j["content"].get<std::string>().find("shared") != std::string::npos);
 }
 
 // ============================================================================
@@ -278,17 +279,16 @@ TEST_CASE("list_dir: path is a file", "[tool_execution]") {
 }
 
 // ============================================================================
-// 3.17 — list_dir: path traversal (..) → access denied
+// 3.17 — list_dir: read a parent path
 // ============================================================================
-TEST_CASE("list_dir: path traversal attempt", "[tool_execution]") {
+TEST_CASE("list_dir: parent path", "[tool_execution]") {
     TempDir tmp;
     tmp.mkdir("sub");
     WorkspaceGuard ws(tmp.path() + "/sub");
 
     std::string result = tools::list_dir("..");
     auto j = parse_result(result);
-    REQUIRE(j["ok"] == false);
-    REQUIRE(j["error"] == "Access denied: path outside workspace");
+    REQUIRE(j["ok"] == true);
 }
 
 // ============================================================================
@@ -410,16 +410,14 @@ TEST_CASE("write_file: create parent directories", "[write_file]") {
     REQUIRE(content == "nested");
 }
 
-TEST_CASE("write_file: path outside workspace rejected", "[write_file]") {
+TEST_CASE("write_file: path outside workspace", "[write_file]") {
     TempDir tmp;
     tmp.mkdir("subdir");
     WorkspaceGuard ws(tmp.path() + "/subdir");
 
-    // Try to access a file outside workspace via ".." traversal
     std::string result = tools::write_file("{\"path\":\"../outside.txt\",\"content\":\"bad\"}");
     auto j = parse_result(result);
-    REQUIRE(j["ok"] == false);
-    REQUIRE(j["error"] == "Access denied: path outside workspace");
+    REQUIRE(j["ok"] == true);
 }
 
 TEST_CASE("write_file: empty path rejected", "[write_file]") {
@@ -570,10 +568,11 @@ TEST_CASE("edit_file: path outside workspace", "[edit_file]") {
     tmp.mkdir("subdir");
     WorkspaceGuard ws(tmp.path() + "/subdir");
 
+    tmp.write("outside.txt", "x");
+    REQUIRE(parse_result(tools::read_file(tmp.path() + "/outside.txt"))["ok"] == true);
     std::string result = tools::edit_file("{\"path\":\"../outside.txt\",\"edits\":[{\"old_text\":\"x\",\"new_text\":\"y\"}]}");
     auto j = parse_result(result);
-    REQUIRE(j["ok"] == false);
-    REQUIRE(j["error"] == "Access denied: path outside workspace");
+    REQUIRE(j["ok"] == true);
 }
 
 TEST_CASE("edit_file: edit of directory rejected", "[edit_file]") {
@@ -1939,14 +1938,15 @@ TEST_CASE("read_image: path is a directory", "[image]") {
     REQUIRE(j["error"] == "Path is a directory, not a file: folder.png");
 }
 
-TEST_CASE("read_image: path outside workspace is denied", "[image]") {
+TEST_CASE("read_image: path outside workspace", "[image]") {
     TempDir tmp;
     tmp.mkdir("sub");
     WorkspaceGuard ws(tmp.path() + "/sub");
 
+    tmp.write("outside.png", image_fixture_bytes("tiny.png"));
     auto j = parse_result(tools::read_image("{\"path\":\"../outside.png\"}"));
-    REQUIRE(j["ok"] == false);
-    REQUIRE(j["error"] == "Access denied: path outside workspace");
+    REQUIRE(j["ok"] == true);
+    REQUIRE(j["image"]["width"] == 4);
 }
 
 TEST_CASE("read_image: oversized file is rejected before reading it", "[image]") {

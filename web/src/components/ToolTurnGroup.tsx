@@ -92,8 +92,8 @@ export function ToolTurnGroup({
           {tools.length} 次调用
         </span>
         {failed > 0 && (
-          <span data-testid="tool-group-failures" className="shrink-0 text-sm text-danger">
-            {failed} 失败
+          <span data-testid="tool-group-failures" className="shrink-0 text-sm text-muted">
+            · {failed} 次未成功
           </span>
         )}
       </button>

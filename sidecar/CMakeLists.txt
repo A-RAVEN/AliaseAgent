@@ -63,6 +63,7 @@ set(SOURCES
   src/kimi_search.cpp
   src/browser.cpp
   src/command_tool.cpp
+  src/command_jobs.cpp
   src/spill.cpp
   src/skill_tool.cpp
   src/deepseek_search.cpp
@@ -123,6 +124,7 @@ add_executable(sidecar_tests
   src/kimi_search.cpp
   src/browser.cpp
   src/command_tool.cpp
+  src/command_jobs.cpp
   src/spill.cpp
   src/skill_tool.cpp
   src/deepseek_search.cpp

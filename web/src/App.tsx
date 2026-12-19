@@ -13,6 +13,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useS
 
 import { applyAgentEvent, type AgentEventLike } from './chat/events';
 import { DraftStore } from './chat/drafts';
+import { VideoPlayer, type VideoTarget } from './components/Video';
 import { canShowEditor, inspectEditor, isEditor, type EditorRequest } from './workspaceEditor';
 import { coreChatStorageScope } from './chat/coreStorage';
 import type { Draft } from './components/Composer';
@@ -200,6 +201,7 @@ export default function App() {
   const [memberTarget, setMemberTarget] = useState<{ groupId: string; memberId: string; sourceRef?: string } | null>(null);
   const [previewTemplate, setPreviewTemplate] = useState<string>();
   const [workspaceRequest, setWorkspaceRequest] = useState<WorkspaceRequest | null>(null);
+  const [videoCommand,setVideoCommand]=useState<VideoTarget>();
   const [editorRequest, setEditorRequest] = useState<EditorRequest>();
   const hasSessionListEvents = useRef(false);
   const [view, setView] = useState<ChatView>(emptyChatView);
@@ -891,6 +893,14 @@ export default function App() {
     // 组事件按 payload（groupId/memberId）归位：消息类事件到达时重拉组数据，
     // 不依赖 DOM 选中的标签（design D11 的 payload 判据）。
     if (event.groupId && event.groupId === currentSessionIdRef.current) {
+      if (event.type === 'command.progress') {
+        const { stdout, stderr, background } = event.data;
+        const result = [background ? '已转后台' : '', stdout, stderr].filter(Boolean).join('\n');
+        setGroupLiveTools(previous => mergeMemberToolEvent(previous, {
+          ...event, data: {...event.data, toolName:'run_command', status:'executing', result},
+        }));
+        return;
+      }
       if (event.type === 'tool.call' || event.type === 'tool.result') {
         setGroupLiveTools((previous) => mergeMemberToolEvent(previous, event));
         return;
@@ -931,6 +941,7 @@ export default function App() {
       }
       if (
         event.type === 'group.step.changed' ||
+        event.type === 'command.settled' ||
         event.type === 'group.settings.changed' ||
         event.type === 'user.message' ||
         event.type === 'assistant.message' ||
@@ -1093,6 +1104,7 @@ export default function App() {
       const generation = ++connectionGeneration;
       workspaceReady = false;
       latestWorkspaceRequest = null;
+      setVideoCommand(undefined);
       setEditorRequest(undefined);
       templateRequest.current++;
       verifiedStorage.current = null;
@@ -1177,6 +1189,10 @@ export default function App() {
   };
 
   const showWorkspace = useEffectEvent((destination: WorkspaceTarget, selected?: Session) => {
+    if(destination.target==='video'){
+      setVideoCommand(previous=>destination.action==='close'?(previous?.id===destination.id?undefined:previous):destination);
+      return;
+    }
     if (!canShowEditor(isEditor(destination) ? destination : undefined)) return;
     if (isEditor(destination)) {
       if (panel === 'providers') return;
@@ -1194,7 +1210,7 @@ export default function App() {
       setEditorRequest(request);
       if (destination.target === 'groupCreate') {
         if (panel !== 'configure-create') openPanel('configure-create');
-      } else if (destination.target === 'templateEditor') {
+      } else if (destination.target === 'templateEditor' || destination.target === 'commandSettings') {
         if (panel !== 'templates') openPanel('templates');
         else setPreviewTemplate(undefined);
       } else if (selected) {
@@ -1226,9 +1242,11 @@ export default function App() {
       workspaceRequest.isCurrent() && !creatingSessionRef.current;
     const { destination } = workspaceRequest;
     const apply = async () => {
-      if (!isCurrent() || !await checkConfig(isCurrent) || !isCurrent()) return;
+      if (!isCurrent()) return;
+      if (destination.target === 'video') {showWorkspace(destination); return;}
+      if (!await checkConfig(isCurrent) || !isCurrent()) return;
       if (destination.target === 'mobileAccess' || destination.target === 'compactionTemplate' ||
-          destination.target === 'codexAccount' || destination.target === 'groupCreate' || destination.target === 'templateEditor') {
+          destination.target === 'commandSettings' || destination.target === 'codexAccount' || destination.target === 'groupCreate' || destination.target === 'templateEditor') {
         showWorkspace(destination);
         return;
       }
@@ -1644,7 +1662,8 @@ export default function App() {
   );
 
   if (configMissing) {
-    return (
+    return (<>
+      {videoCommand&&<VideoPlayer key={videoCommand.id} id={videoCommand.id} client={client} command={videoCommand} close={()=>setVideoCommand(undefined)}/>}
       <Wizard
         client={client}
         onDone={() => {
@@ -1654,12 +1673,14 @@ export default function App() {
             await loadTemplates();
           })();
         }}
-      />
+      /></>
     );
   }
 
   return (
-    <PhoneNavigation.Provider value={phoneNavigation}><GeneratedImageClient.Provider value={client}><ReadChatAttachment.Provider value={resolveAttachments}><ChatShell
+    <PhoneNavigation.Provider value={phoneNavigation}><GeneratedImageClient.Provider value={client}><ReadChatAttachment.Provider value={resolveAttachments}>
+      {videoCommand&&<VideoPlayer key={videoCommand.id} id={videoCommand.id} client={client} command={videoCommand} close={()=>setVideoCommand(undefined)}/>}
+      <ChatShell
       sidebar={
         <SessionList
           sessions={sessions}

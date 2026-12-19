@@ -1585,7 +1585,7 @@ function startServer() {
       return;
     }
     // 造一条**失败的链**（R.15）：`group.chain` 返回 failed + error，并发
-    // `group.chain.completed`（与真核心一致），让界面重拉后显示 group-chain-error。
+    // `group.chain.completed`（与真核心一致），让界面重拉后显示成员步骤。
     if (requestPath === '/__fail_chain') {
       const q = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams;
       const group = groups.get(q.get('groupId'));
@@ -3881,7 +3881,7 @@ await run('9.4 取消：链中按钮可用并发出 agent.cancel；重连（刷�
   }
 });
 
-await run('R.15 失败链显示真因：group-chain-error 可见含文本、不复用其它错误、下次发送清除', async () => {
+await run('R.15 成员失败只在步骤显示，真因留在成员视图，下次发送清除', async () => {
   const seeded = await seedReactionGroup('反应组失败归因');
   const page = await openPage();
   try {
@@ -3890,13 +3890,14 @@ await run('R.15 失败链显示真因：group-chain-error 可见含文本、不�
     await fetch(
       `${staticServer.url}__fail_chain?groupId=${encodeURIComponent(seeded.id)}&error=${encodeURIComponent(reason)}`,
     );
-    await page.waitForSelector('[data-testid="group-chain-error"]', { timeout: 15000 });
+    await page.waitForSelector('[data-step-status="failed"]', { timeout: 15000 });
     const shown = await page.$eval(
-      '[data-testid="group-chain-error"]',
+      '[data-step-status="failed"]',
       (element) => element.textContent ?? '',
     );
-    obs('group-chain-error 文案', shown);
-    assert(shown.includes('成员视图') && !shown.includes(reason), '群公开提示应引导查看成员视图');
+    obs('成员步骤文案', shown);
+    assert(await page.$('[data-testid="group-chain-error"]') === null, '不能再用链横幅重复提示');
+    assert(shown.includes('成员未能完成本次回复') && !shown.includes(reason), '群内仅显示安全的成员失败提示');
     await clickByTestId(page, 'group-tab-members');
     await page.waitForFunction(text => [...document.querySelectorAll('[aria-label="成员交卷状态"] details')]
       .some(details => details.textContent.includes(text)), { timeout: 15000 }, reason);
@@ -3923,10 +3924,10 @@ await run('R.15 失败链显示真因：group-chain-error 可见含文本、不�
     await page.type('[data-testid="group-input"]', '失败之后重新发一条');
     await clickByTestId(page, 'group-send');
     await page.waitForFunction(
-      () => document.querySelector('[data-testid="group-chain-error"]') === null,
+      () => document.querySelector('[data-step-status="failed"]') === null,
       { timeout: 15000 },
     );
-    obs('下次发送后 group-chain-error', await page.$('[data-testid="group-chain-error"]'));
+    obs('下次发送后失败步骤', await page.$('[data-step-status="failed"]'));
   } finally {
     await page.close();
   }
@@ -8025,7 +8026,7 @@ await run('10.3 部分失败可辨：completed 链含 failed 成员 ⇒ 点名�
       '普通链进入 completed',
       15000,
     );
-    const absent = await page.$('[data-testid="partial-failure-notice"]');
+    const absent = await page.$('[data-step-status="failed"]');
     obs('无失败成员时的部分失败提示', absent === null ? '（不存在）' : '存在');
     assert(absent === null, '没有失败成员时不得出现「部分失败」提示（否则与全员成功混淆）');
 
@@ -8075,20 +8076,20 @@ await run('10.3 部分失败可辨：completed 链含 failed 成员 ⇒ 点名�
       .at(-1);
     obs('部分失败链的 group.chain', chainAfter?.result);
     const noticeNow = await page.evaluate(
-      () => document.querySelector('[data-testid="partial-failure-notice"]')?.textContent ?? null,
+      () => document.querySelector('[data-step-status="failed"]')?.textContent ?? null,
     );
     obs('链结束后 DOM 里的部分失败提示', noticeNow);
-    await page.waitForSelector('[data-testid="partial-failure-notice"]', {
+    await page.waitForSelector('[data-step-status="failed"]', {
       timeout: 15000,
     });
     const notice = await page.$eval(
-      '[data-testid="partial-failure-notice"]',
+      '[data-step-status="failed"]',
       (element) => element.textContent ?? '',
     );
     obs('部分失败提示', notice);
     assert(
-      notice.includes('1 名成员失败'),
-      `部分失败提示必须写出失败成员计数，实测「${notice}」`,
+      (await page.$$('[data-step-status="failed"]')).length === 1,
+      `应仅有一个失败成员步骤，实测「${notice}」`,
     );
     assert(
       notice.includes('甲'),

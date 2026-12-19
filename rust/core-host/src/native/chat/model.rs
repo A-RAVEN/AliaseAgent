@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 mod group_prompts;
+pub(super) mod media;
 pub(super) mod projection;
 pub(super) use projection::{history, render_row, validate_attachment};
 
@@ -163,7 +164,8 @@ impl Config {
                 a.iter().all(|v| v == "text" || v == "image") && a.iter().any(|v| v == "image")
             });
         let subset = overrides["toolsSubset"].as_array();
-        let mut names: Vec<String> = template["tools"]
+        let resolved = store::resolved_tools(&global,&template);
+        let mut names: Vec<String> = resolved["tools"]
             .as_array()
             .into_iter()
             .flatten()
@@ -176,6 +178,7 @@ impl Config {
             })
             .map(str::to_owned)
             .collect();
+        if member.is_none(){names.retain(|n|!matches!(n.as_str(),"video_overview"|"read_video"|"read_video_frames"))}
         if !names.iter().any(|n| n == "load_skill") {
             names.push("load_skill".into())
         }
@@ -432,12 +435,19 @@ pub(super) async fn request(
         let gateway = Gateway::open(&path)
             .map_err(|err| failed(format!("model gateway {}: {err}", path.display())))?;
         recall::check_upload(turn,messages)?;
+        let outgoing=media::outgoing(turn,messages).inspect_err(|_|{
+            record.data["stage"]=json!("media_preflight");
+            record.data["videoDeliveries"]=json!(media::attempted(messages));
+        })?;
+        if !outgoing.1.is_empty(){
+            record.media_dispatch(turn,outgoing.1)?;
+        }
         let mut stream = gateway.start_with_upload(GatewayRequest {
             api_key: cfg.provider["api_key"].as_str().unwrap_or_default().into(),
             base_url: cfg.provider["base_url"].as_str().map(str::to_owned),
             model: cfg.model.clone(),
             system_prompt: Some(system.to_string()),
-            messages_json: serde_json::to_string(messages)?,
+            messages_json: outgoing.0,
             tools_json: Some(definitions.to_string()),
             thinking_mode: Some(if summary {
                 "summary".into()
@@ -645,7 +655,10 @@ pub(super) fn control(
     self_id: &str,
     turn: &Turn,
 ) -> Result<Reply, String> {
-    if turn.speech.is_some() && work::snapshot(turn).map_err(|e| e.message)?.is_some() {
+    if turn.speech.is_some()
+        && work::snapshot(turn).map_err(|e| e.message)?.is_some()
+        && !work::command_pending(turn).map_err(|e| e.message)?
+    {
         return Err("工作尚未交付，请继续执行。用 group_send 发进度，完成后 submit，无法继续时说明原因并 cancel。".into());
     }
     let input = &call["input"];
@@ -704,6 +717,9 @@ pub(super) fn body(output: &Value) -> String {
     }
     if let Some(s) = output["content"].as_str() {
         return s.into();
+    }
+    if output.get("job_id").is_some() {
+        return output.to_string();
     }
     if let Some(stdout) = output["stdout"].as_str() {
         let mut text = stdout.to_owned();
@@ -777,34 +793,104 @@ pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let cfg = cfg.clone();
     let call = call.clone();
     committed(turn, move |task| async move {
-        let principal = task.delegated_by.as_deref().unwrap_or(&task);
-        let admission = work::admit(principal, &call)?;
-        let result = if let Some(binding) = &admission.binding {
-            let principal = principal.clone();
-            let key = binding.clone();
-            super::super::mcp::call(
-                &task.core,
-                required(&call, "name")?,
-                &call["input"],
-                Some(binding),
-                Some(Box::new(move || work::recheck(&principal, &key).is_ok())),
-            )
-            .await
+        // Transport item IDs need not equal the bridge RPC ID. Own a single
+        // durable call even when the external waiter disconnects mid-command.
+        if call["name"] == "run_command" && task.member().is_some() && cfg.external() {
+            let mut call = call;
+            call["id"] = json!(new_id());
+            call["runId"] = json!(task.run_id);
+            ledger::record_tool(&task, &call, "executing")?;
+            let outcome = admitted_tool(task.clone(), cfg, call.clone()).await;
+            let delivered = deliver(&task, call, outcome.clone())?;
+            let row = ledger::assistant(&task, &Reply::default(), true, &[delivered])?;
+            task.event("assistant.message", row);
+            outcome
         } else {
-            dispatch(&task, &cfg, &call).await
-        };
-        admission.finish(
-            result
-                .as_ref()
-                .is_ok_and(|v| v["ok"] != false && v["error"].is_null()),
-        )?;
-        result
+            admitted_tool(task, cfg, call).await
+        }
     })
     .await
 }
 
+async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
+    let principal = task.delegated_by.as_deref().unwrap_or(&task);
+    let admission = work::admit(principal, &call)?;
+    if call["name"] == "run_command" {
+        let mut cfg = cfg;
+        let id = new_id();
+        cfg.template["_job"] = json!(id);
+        let scope = principal.work_execution.clone().unwrap_or_default();
+        cfg.template["_jobScope"] = json!(scope);
+        let mut result = {
+            let dispatch = dispatch(&task, &cfg, &call);
+            tokio::pin!(dispatch);
+            let mut previous = Value::Null;
+            loop {
+                tokio::select! {
+                    value = &mut dispatch => break value,
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(125)) => {
+                        let stop = work::recheck(principal,"run_command").is_err();
+                        if let Ok(row) = tools::observe_command(&task.core,&task.sid,task.member(),&id,&scope,stop).await
+                            && row["status"] == "running" {
+                            let preview = json!({"stdout":row["stdout"],"stderr":row["stderr"]});
+                            if preview != previous {
+                                task.event("command.progress",json!({"id":call["id"],"runId":task.run_id,
+                                    "jobId":id,"stdout":preview["stdout"],"stderr":preview["stderr"]}));
+                                previous = preview;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if result.as_ref().is_ok_and(|v| v["status"]=="running") {
+            if task.member().is_some() && task.delegated_by.is_none() {
+                group::watch_job(task,admission,id,required(&call,"id")?.to_string(),scope).await;
+                return result;
+            }
+            // A legacy delegated session has no independent group scheduler.
+            loop {
+                let stop = work::recheck(principal,"run_command").is_err();
+                result = tools::observe_command(&task.core,&task.sid,task.member(),&id,&scope,stop).await;
+                if !result.as_ref().is_ok_and(|v|v["status"]=="running"){break}
+                tokio::time::sleep(std::time::Duration::from_millis(125)).await;
+            }
+        }
+        admission.finish(result.as_ref().is_ok_and(|v|v["ok"]==true && v["status"]!="killed"))?;
+        return result;
+    }
+    let name = required(&call, "name")?;
+    let result = if matches!(name, "mcp_register" | "mcp_unregister" | "mcp_list") {
+        super::super::mcp::manage(&task.core, name, &call["input"],
+            |conn| work::recheck_locked(principal, name, conn)).await
+    } else if let Some(binding) = &admission.binding {
+        let principal = principal.clone();
+        let key = binding.clone();
+        super::super::mcp::call(
+            &task.core,
+            required(&call, "name")?,
+            &call["input"],
+            Some(binding),
+            &cfg.template["_mcpSources"][required(&call, "name")?],
+            Some(Box::new(move || work::recheck(&principal, &key).is_ok())),
+        )
+        .await
+    } else {
+        dispatch(&task, &cfg, &call).await
+    };
+    admission.finish(
+        result
+            .as_ref()
+            .is_ok_and(|v| v["ok"] != false && v["error"].is_null()),
+    )?;
+    result
+}
+
 async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let name = required(call, "name")?;
+    if matches!(name, "mcp_register" | "mcp_unregister" | "mcp_list") {
+        return super::super::mcp::manage(&turn.core,name,&call["input"],|_|Ok(())).await;
+    }
     if name == "read_context_source" {
         return recall::tool(
             turn,
@@ -821,6 +907,9 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
             | "group_external_decide"
     ) {
         return cross::tool(turn, call).await;
+    }
+    if matches!(name,"read_video"|"video_overview"|"read_video_frames"){
+        return media::tool(turn,cfg,call).await;
     }
     if name == "read_image" {
         if !cfg.images && !cfg.external() {
@@ -840,6 +929,13 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         return committed(turn, move |turn| delegate(turn, cfg, args)).await;
     }
     let mut template = cfg.template.clone();
+    if name.starts_with("job_") {
+        let principal = turn.delegated_by.as_deref().unwrap_or(turn);
+        if principal.member().is_some() {
+            work::recheck(principal, name)?;
+        }
+        template["_jobScope"] = json!(principal.work_execution.as_deref().unwrap_or(""));
+    }
     if name == "generate_image" {
         template["_requestId"] = json!(turn.lease["requestId"].as_str().unwrap_or(&turn.run_id));
     }
@@ -870,7 +966,7 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
             .await;
             // Cancellation can tear down the external stream before its
             // mcpToolCall item arrives. Keep the completed effect as evidence.
-            if external && task.cancelled() {
+            if external && task.cancelled() && !(name == "run_command" && task.member().is_some()) {
                 ledger::record_tool(&task, &call, "executing")?;
                 let completed = deliver(&task, call, result.clone())?;
                 let row = ledger::assistant(
@@ -931,9 +1027,10 @@ fn tool_groups(calls: &[Value], limit: usize) -> Vec<(usize, usize)> {
 }
 
 fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
+    super::super::mcp::redact_call(&mut call);
     let cancelled = output.as_ref().is_err_and(|err| err.message == "cancelled");
     let value = output.unwrap_or_else(|err| json!({"ok":false,"error":err.message}));
-    let status = if cancelled {
+    let status = if cancelled || (call["name"] == "run_command" && value["status"] == "killed") {
         "cancelled"
     } else if value["ok"] == false || value["error"].is_string() {
         "error"
@@ -958,6 +1055,7 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     } else {
         text.clone()
     });
+    if let Some(info)=value.get("videoRead"){call["videoRead"]=info.clone();}
     call["result"] = json!(text);
     call["status"] = json!(status);
     if !value["hunks"].is_null() {
@@ -968,7 +1066,14 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     {
         call["image"] = json!({"path":path});
     }
-    ledger::record_tool(turn, &call, status)?;
+    if value["status"] == "running" && call["name"] == "run_command" {
+        call["jobId"] = value["job_id"].clone();
+        call["status"] = json!("executing");
+        turn.event("command.progress",json!({"id":call["id"],"runId":turn.run_id,
+            "jobId":value["job_id"],"stdout":value["stdout"],"stderr":value["stderr"],"background":true}));
+    } else {
+        ledger::record_tool(turn, &call, status)?;
+    }
     Ok(call)
 }
 
@@ -982,11 +1087,14 @@ fn capture(
 ) {
     let budget = &record.data["budget"];
     let stamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
-    let snapshot = json!({"attemptId":record.id,"sessionId":turn.sid,"model":cfg.model,"system":system,"messages":messages,"tools":defs.to_string(),"agentType":cfg.template_name,
+    let safe=media::snapshot(messages);
+    let messages=&safe;
+    let snapshot = json!({"attemptId":record.id,"sessionId":turn.sid,"model":cfg.model,"system":system,"messages":messages,"videoDeliveries":record.data["videoDeliveries"],"tools":defs.to_string(),"agentType":cfg.template_name,
         "thinkingMode":cfg.thinking,"thinkingEffort":cfg.effort,"capturedAt":stamp,"windowTokens":cfg.window,
         "breakdown":{"level1Tokens":budget["level1"],"level2Tokens":budget["level2"],"rawTokens":budget["raw"],
         "fixedOverheadTokens":budget["systemTokens"].as_i64().unwrap_or(0)+budget["toolTokens"].as_i64().unwrap_or(0),
-        "windowTokens":cfg.window,"usedTokens":budget["localInputTokens"],"conversationTokens":budget["messageTokens"].as_i64().unwrap_or(0)+budget["imageTokens"].as_i64().unwrap_or(0),
+        "windowTokens":cfg.window,"usedTokens":budget["localInputTokens"],"conversationTokens":budget["messageTokens"].as_i64().unwrap_or(0)+budget["imageTokens"].as_i64().unwrap_or(0)+budget["videoReserveTokens"].as_i64().unwrap_or(0),
+        "videoReserveTokens":budget["videoReserveTokens"],
         "reservedOutputTokens":budget["reservedOutputTokens"],"estimatedInputTokens":budget["inputTokens"],
         "calibrationTokens":budget["adjustment"],"calibrationSource":budget["decision"],"reason":"pending","actualInputTokens":null}});
     turn.state
@@ -1006,14 +1114,7 @@ pub(super) async fn execute(
     turn.validate(&*db(&turn.core)?)?;
     let mut configured = cfg.clone();
     let (mut system, mut defs) = cfg.surface(turn);
-    if let Some(items) = defs.as_array_mut() {
-        for tool in super::super::mcp::definitions(&turn.core, &cfg.names).await {
-            if let Some(name) = tool["name"].as_str().filter(|n| n.starts_with("mcp__")) {
-                configured.names.push(name.into());
-                items.push(tool);
-            }
-        }
-    }
+    super::super::mcp::refresh(&mut configured.names, &mut configured.template, &mut defs);
     let cfg = &configured;
     let mut local = Attempt::default();
     let attempt = context.unwrap_or(&mut local);
@@ -1046,6 +1147,7 @@ pub(super) async fn execute(
     }
     if turn.member().is_some() {
         work::configure(turn, &mut system, &mut defs)?;
+        work::describe_access(turn, &cfg.template, &mut defs)?;
         if turn.speech.is_some() {
             speech::configure(&mut system, &mut defs);
         }
@@ -1076,8 +1178,13 @@ pub(super) async fn execute(
     let mut rejected = None;
     let mut retry: Option<String> = None;
     let mut previous_corrections = 0;
-    for _ in 0..50 {
+    for round in 0..50 {
         turn.check()?;
+        if round > 0 && attempt.reviews == 0 {
+            super::super::mcp::refresh(&mut configured.names, &mut configured.template, &mut defs);
+            work::describe_access(turn, &configured.template, &mut defs)?;
+        }
+        let cfg = &configured;
         if matches!(
             attempt.experiment.as_str(),
             "I" | "C" | "D" | "S" | "T" | "P"
@@ -1103,6 +1210,16 @@ pub(super) async fn execute(
         let mut scoped = turn.clone();
         scoped.work_execution = work::snapshot(turn)?;
         let turn = &scoped;
+        if round==0 && attempt.reviews==0 && meter.requests==0 {
+            media::initial(turn,cfg,&mut attempt.messages)?;
+        }
+        let notices = if turn.member().is_some() && turn.delegated_by.is_none() {
+            group::attach_notices(turn, &mut attempt.messages).await
+        } else {
+            vec![]
+        };
+        media::attach_results(turn,&mut attempt.messages);
+        media::fit_pictures(&mut attempt.messages,48*1024*1024)?;
         let budget = attempt.projection.fit(
             turn,
             cfg,
@@ -1116,13 +1233,15 @@ pub(super) async fn execute(
         attempt.projection.check(turn)?;
         let mut record = usage::Record::begin(turn, cfg, purpose, &budget, retry.as_deref())?;
         let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record).await;
+        let sent_video=media::release(&mut attempt.messages);
+
         let Output {
             mut reply,
             mut calls,
             reason: _,
         } = match confirm_response(turn, &attempt.projection, attempt.reviews, response) {
             Ok(o) => o,
-            Err(e) if retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
+            Err(e) if !sent_video && retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
                 retry = Some(record.id);
                 rejected = budget["inputTokens"].as_i64();
                 if !attempt.projection.omit_oldest(&mut attempt.messages) {
@@ -1132,6 +1251,7 @@ pub(super) async fn execute(
             }
             Err(e) => return Err(e),
         };
+        group::acknowledge_notices(turn, &notices, &attempt.messages).await;
         rejected = None;
         retry = None;
         meter.input += reply.input;
@@ -1181,6 +1301,10 @@ pub(super) async fn execute(
                 continue;
             }
             let mut call = calls[start].take();
+            if call["name"]=="read_video_frames"{
+                let left=cfg.window-budget["inputTokens"].as_i64().unwrap_or(cfg.window)-budget["reservedOutputTokens"].as_i64().unwrap_or_default();
+                call["frameLimit"]=json!((left.saturating_sub(512)/1280).clamp(0,16));
+            }
             if call["name"] == "read_context_source" {
                 let left = cfg
                     .window
@@ -1343,6 +1467,70 @@ pub(super) async fn execute(
 mod tests {
     use super::*;
     use crate::native::chat::tests::SingleDisplay;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires the matching locally built DLL"]
+    async fn external_files_through_group_grant_and_history() {
+        use crate::native::chat::tests::{Scratch, publish_then_claim, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let mut core = crate::native::fixture::core(&scratch.0);
+        core.sidecar = PathBuf::from(std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").unwrap());
+        let mut settings = store::load_config(&core).unwrap();
+        settings["agent_types"]["general"]["tools"] =
+            json!(["read_file","write_file","edit_file","read_image"]);
+        std::fs::write(&core.config, settings.to_string()).unwrap();
+        *core.config_guard.lock().unwrap() = None;
+        let sid = tracked_group(&core);
+        let mut a = work_turn(&core, &sid, "A");
+        let b = work_turn(&core, &sid, "B");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let path = scratch.0.join("交付记录.md");
+        assert!(!path.starts_with(&cfg.workspace));
+        std::fs::write(scratch.0.join("原图.png"),
+            include_bytes!("../../../../../sidecar/test/fixtures/images/tiny.png")).unwrap();
+        let write = json!({"path":path,"content":"before"});
+        for (id, name, input, expected) in [
+            ("refused","write_file",write.clone(),"execution_permission_required"),
+            ("write","write_file",write,"finished"),
+            ("read","read_file",json!({"path":"../交付记录.md"}),"exempt"),
+            ("edit","edit_file",json!({"path":path,"edits":[{"old_text":"before","new_text":"after"}]}),"finished"),
+            ("image","read_image",json!({"path":"../原图.png"}),"finished"),
+        ] {
+            if id == "write" {
+                publish_then_claim(&a,"take","核对本地文件");
+                a.work_execution = work::snapshot(&a).unwrap();
+            }
+            let call = json!({"id":id,"runId":a.run_id,"name":name,"input":input});
+            ledger::record_tool(&a,&call,"executing").unwrap();
+            let result = tool(&a,&cfg,&call).await;
+            if id == "refused" {
+                assert!(result.as_ref().unwrap_err().message.contains(expected));
+                assert!(!path.exists());
+            } else {
+                let v = result.as_ref().unwrap();
+                assert_eq!(v["ok"],true,"{id}: {v}");
+            }
+            let saved = deliver(&a,call,result).unwrap();
+            ledger::assistant(&a,&Reply::default(),true,&[saved]).unwrap();
+            let decision:String = db(&core).unwrap().query_row(
+                "SELECT decision FROM work_audit WHERE sid=? AND call_id=?",
+                params![sid,id], |r| r.get(0)).unwrap();
+            assert_eq!(decision,expected,"{id}");
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(),"after");
+        let rows = history(&a,&db(&core).unwrap()).unwrap();
+        let projection:Vec<_> = rows.iter().flat_map(|row|render_row(&a,&cfg,row).unwrap()).collect();
+        assert!(projection.iter().any(|m|m["content"][0]["tool_use_id"]=="image"
+            && m["content"][0]["content"][1]["type"]=="image"));
+        assert!(projection.iter().any(|m|m["content"][0]["tool_use_id"]=="read"
+            && m["content"][0]["content"].as_str().unwrap().contains("before")));
+        let other = history(&b,&db(&core).unwrap()).unwrap();
+        assert!(other.iter().all(|row|row["toolCalls"].as_array().is_none_or(Vec::is_empty)));
+        a.finish();
+        b.finish();
+        crate::native::tools::contexts::stop(&core).await.unwrap();
+    }
 
     #[tokio::test]
     async fn unavailable_template_tool_is_rejected_unless_excluded_by_subset() {

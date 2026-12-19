@@ -10,3 +10,5 @@ call 从标准输入读取 UTF-8 JSON 对象至 EOF。空输入或 --empty 表�
 mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标准输入读取 JSON。
 先验证核心身份，再发起调用。成功向 stdout 写一个 JSON 值。
 退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足。任务结果写 stdout，诊断写 stderr。
+
+通过 call video.upload 传入 {"path":"clip.mp4"}，CLI 自动分块。用 video.overview 概览，video.frames 查看指定毫秒区间。

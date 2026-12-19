@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 1 test
+[config] 模板命令超时已废弃并忽略，使用 command.grace_ms
+start={"duration_ms":917,"job_id":"e21e1c52-4ac8-4f3f-8be0-f21748fd952a","ok":true,"spill":{"stderr":{"head":"","omitted_bytes":0,"ref":"E:\\Projects\\AliasAgent\\build\\batch-command-dll\\spill\\edaf24b9-20a2-44da-9cef-ce59bdd32d61%3A%3A%41\\000002-stderr.txt","tail":"","total_bytes":0},"stdout":{"head":"running","omitted_bytes":0,"ref":"E:\\Projects\\AliasAgent\\build\\batch-command-dll\\spill\\edaf24b9-20a2-44da-9cef-ce59bdd32d61%3A%3A%41\\000001-stdout.txt","tail":"","total_bytes":7}},"status":"running","stderr":"","stdout":"running","timed_out":false,"truncated":{"stderr":false,"stdout":false}}
+end={"duration_ms":1085,"exit_code":1,"job_id":"e21e1c52-4ac8-4f3f-8be0-f21748fd952a","ok":true,"spill":{"stderr":{"head":"","omitted_bytes":0,"ref":"E:\\Projects\\AliasAgent\\build\\batch-command-dll\\spill\\edaf24b9-20a2-44da-9cef-ce59bdd32d61%3A%3A%41\\000002-stderr.txt","tail":"","total_bytes":0},"stdout":{"head":"running","omitted_bytes":0,"ref":"E:\\Projects\\AliasAgent\\build\\batch-command-dll\\spill\\edaf24b9-20a2-44da-9cef-ce59bdd32d61%3A%3A%41\\000001-stdout.txt","tail":"","total_bytes":7}},"status":"killed","stderr":"","stdout":"running","timed_out":false,"truncated":{"stderr":false,"stdout":false}}
+test native::chat::group::commands::tests::command_cancel_after_dispatch_reaps_and_settles ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 249 filtered out; finished in 1.14s

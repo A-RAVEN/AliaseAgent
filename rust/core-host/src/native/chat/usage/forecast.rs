@@ -117,7 +117,7 @@ pub(in crate::native::chat) fn prepare(
     let decision = match result {
         Err(reason) => reason,
         Ok(_) if !verified_route(cfg) => "unverified_route",
-        Ok(_) if retry || purpose != "tool" || b["imageCount"] != 0 => "unverified_class",
+        Ok(_) if retry || purpose != "tool" || b["imageCount"] != 0 || b["videoReserveTokens"].is_number() => "unverified_class",
         Ok(_) if !prev.is_some_and(|p| p.approved) => "unverified_source",
         Ok(_) => "messages.tool.v1",
     };

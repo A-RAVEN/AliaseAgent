@@ -3,7 +3,7 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::sync::Semaphore;
 mod files;
-pub(crate) use files::{allow_attachment, import_bytes, import_local, owns, path_for};
+pub(crate) use files::{allow_attachment, local_name, ordinary_image, read_file as bounded_read, import_bytes, import_local, owns, path_for};
 pub(super) use files::{key, owner_dir, probe};
 const MAX_IMAGE: usize = 32 * 1024 * 1024;
 

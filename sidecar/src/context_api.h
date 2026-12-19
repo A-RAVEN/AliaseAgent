@@ -112,6 +112,7 @@ const char* glob_file(const char* handle, const char* request_json);
 const char* grep_file(const char* handle, const char* request_json);
 const char* read_image(const char* handle, const char* request_json);
 const char* read_clipboard_image(const char* handle, const char* request_json);
+const char* command_job(const char* handle, const char* operation, const char* request);
 const char* run_command(const char* handle, const char* request_json);
 const char* read_spill(const char* handle, const char* request_json);
 const char* load_skill(const char* handle, const char* request_json);

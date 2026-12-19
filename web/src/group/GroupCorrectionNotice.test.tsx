@@ -42,3 +42,14 @@ it('操作失败时也不展示 RPC 原始错误', async () => {
   expect((await screen.findByRole('alert')).textContent).toContain('操作未能确认');
   expect(view.textContent).not.toContain('PRIVATE_VALUE');
 });
+
+it('keeps gateway categories in member diagnostics only', () => {
+  const step: GroupSendStep = { memberId:'m', source:'job-settled', status:'failed', triggerSeq:1,
+    publicSeq:null, error:'HTTP 400 — media: 请核对媒体格式和模型输入能力' };
+  const props = {step, groupId:'g', offline:false, client:{} as CoreClient, refresh:() => {}};
+  const view = render(<GroupCorrectionNotice {...props}/>);
+  expect(view.container.textContent).not.toMatch(/HTTP 400|媒体格式/);
+  view.rerender(<GroupCorrectionNotice {...props} memberView/>);
+  fireEvent.click(screen.getByText('查看诊断'));
+  expect(view.container.querySelector('details')?.textContent).toContain(step.error);
+});

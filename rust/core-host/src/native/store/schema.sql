@@ -373,3 +373,21 @@ CREATE TABLE IF NOT EXISTS compaction_parts (
   checksum TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_compaction_parts_session ON compaction_parts(session_id, member_id);
+
+-- Original bytes and the published message have one transactional lifetime.
+CREATE TABLE IF NOT EXISTS videos(
+ id TEXT PRIMARY KEY, scope TEXT NOT NULL, draft_group TEXT,
+ session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+ message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+ author TEXT, sha TEXT NOT NULL, media BLOB NOT NULL, timeline TEXT NOT NULL,
+ created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS videos_by_message ON videos(message_id);
+CREATE TABLE IF NOT EXISTS video_uploads(
+ id TEXT PRIMARY KEY, scope TEXT NOT NULL, group_id TEXT, expected INTEGER NOT NULL,
+ sha TEXT, touched INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS video_parts(
+ upload TEXT NOT NULL REFERENCES video_uploads(id) ON DELETE CASCADE,
+ part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(upload,part)
+);

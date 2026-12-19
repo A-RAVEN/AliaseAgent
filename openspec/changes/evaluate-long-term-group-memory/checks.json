@@ -1,0 +1,57 @@
+{
+  "type": "offline-material-audit",
+  "historySha256": "3e60820cb1053a725ecdb7f5c93c5ea0ddb428486b35d4890b207ced6bf80cdd",
+  "matrixSha256": "a36ffa0cd5d0eff87cab0a8e6a920b8f84be69e1907d0371432335f6dc7142c4",
+  "keySha256": "360b6aa8b61a177cb565618b00e375458e60d2d247ca0628a85b3f161be63720",
+  "files": {
+    "H-dossier.json": "e290cf76beae21e7562b75814cd9bd1b12e94435766d11a3cab15cc7531054bf",
+    "H1.json": "1e77586d83d8014ae88d7f555cecc3c155e56636e4acdcf8bbbe3e20e5ee09f1",
+    "H2.json": "680fcc7f07f223489587659697a22cbddb5e381d25573c4b6435928de53a6917",
+    "H3.json": "36357d8e9fd55021c06214d2a918850ba0f41615c005bd766db86db3bdedafd8",
+    "H4.json": "aef11ab889913b491b45dcb327ae30326489a24a8e9ca19254d4fd995686253a",
+    "H5.json": "ba6f347752f7c3a3865a8623391e35b786bac3bf36e337fc59ca1d15efd5e4ce",
+    "P-dossier.json": "968e00d78327cb017b1f20971d5f7fe71150bac6b5cc0ca93bedb07f0a8995ef",
+    "P1.json": "9f6b59b83b58b6a0199d62468e32a2080ae6a4b6839f7d91cde8c694057d620a",
+    "P2.json": "85e5b52aa88da5ebc909003cd562637394735d15be061a716766291615064e4a",
+    "P3.json": "1b25678f1cbffe527544688141da343413265b1f1476ddc4d869cfb4551d8057",
+    "P4.json": "511310e52bae566b3e3d12becc57eb2ae2e07d1ce4a63655404f52db76fecaf3",
+    "P5.json": "fae25653afdae411fdf84554504dff8cee4604e5b93634cbb352a4ed5d07b089",
+    "W-dossier.json": "2228048091950bc9b3cecda235757edc4b3006a5231b8a0a291e1ce8c2e33bde",
+    "W1.json": "899c176bca0c3c629c5e36b62d43858f556a1cbb1fe6d16c76b20df33546b742",
+    "W2.json": "b036b13d9f3fe2b5c4a085b34d0dc441c28a726410047f807cbb03fb3c49edbd",
+    "W3.json": "60fcc0fd1db054d52e2f79cf385153aad85050d89b00e4f0a2349573f0798c6f",
+    "W4.json": "fd57d1e71f25d7a32a8402af5f96883236ae7163ae7ccc6a9f2c0e0852ebfe37",
+    "W5.json": "6150b6efb3e41f8fa972e505b1350f9a7495faeca6114df00bd0de537dbeafa4",
+    "X-dossier.json": "8a0309473fc7c59716ed069613594e07880caeb7f3fb4f1343c3449b21b9bc72",
+    "X1.json": "9b822b933523c2419e6647fb2256d0906786728da244f1dc29acf9882933c87a",
+    "X2.json": "949532df48a92e7b9a4e52d789b37342ef857729952432c67b0e2878a7f6846e",
+    "X3.json": "e55822c04e00a4fd59685f611c5f001e81ae75e91b29e94e9ff1f0f69c20390d",
+    "X4.json": "31df2b82cb46c415899637a9d8d3160c8ba44cffd937bd815032722d5f36d1a5",
+    "X5.json": "9f2c4e64a624814f3633df6a120f4e0782443cb80e191134e0058a5530daedd6"
+  },
+  "counts": {
+    "scenes": 4,
+    "targets": 20,
+    "distinctPrompts": 20,
+    "negativePrivateTokens": 10,
+    "checkedUniqueLiterals": 70,
+    "uniqueSupportingRows": 512,
+    "plannedCombinationsOnly": 100,
+    "newGatewaySamples": 0
+  },
+  "diff": {
+    "B": [
+      "preference"
+    ],
+    "C": [
+      "summary"
+    ],
+    "D": [
+      "pin"
+    ],
+    "E": [
+      "recall"
+    ]
+  },
+  "liveIsolationTested": false
+}

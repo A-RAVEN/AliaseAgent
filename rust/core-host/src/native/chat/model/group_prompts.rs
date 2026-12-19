@@ -18,6 +18,7 @@ fn identity(name: &str) -> String {
 
 macro_rules! image_delivery {
     () => {concat!(
+    "群视频优先用 video_id 引用。只有本地路径时可用 path 私下读取，不能交卷。可按需概览或直接逐帧核对。抽样不代表逐帧检查，不能推断未提供的音轨。只可用 attachment_ids 公开本人在本群生成的视频。",
     "群里发图时，AliasAgent generate_image 的结果可用 attachment_ids 提交；",
     "外部执行器原生生图或已有本机图片可在交卷 message 中写 ![说明](<完整图片路径>)，",
     "图片会在该位置公开，无须复制或重新生成。需要查看群里已分享的图时，将 attachment:ID 传给 read_image 的 path。",
@@ -166,7 +167,7 @@ pub(super) fn round(system: &mut String, owner: bool, forced: bool) -> Value {
         "type":"object",
         "properties":{
             "attachment_ids":{"type":"array","items":{"type":"string"},
-                "description":"要公开的本成员生成图片 ID，可只发图。在 message 中用 ![说明](attachment:ID) 指定位置；未指定的图附在文末。"},
+                "description":"要公开的本成员生成图片或视频 ID，可只发附件。在 message 中用 ![说明](attachment:ID) 指定位置；未指定的图附在文末。"},
             "pass":{"type":"boolean","description": if owner {
                 "true = 你这轮沉默（message 被忽略）；false = 你这轮发言。必填。"
             } else {

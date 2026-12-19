@@ -544,7 +544,7 @@ async fn mixed_legacy_native_seq_uses_sqlite_rowid_across_sessions() {
         .unwrap()
         .execute_batch(
             "
-        INSERT INTO sessions(id,created_at,updated_at) VALUES ('first',0,0),('second',0,0);
+        INSERT INTO sessions(id,created_at,updated_at,auto_title) VALUES ('first',0,0,0),('second',0,0,1);
         INSERT INTO messages(rowid,id,seq,session_id,role,content,created_at)
             VALUES(670,'prior',670,'first','user','legacy',1);",
         )
@@ -845,6 +845,8 @@ async fn work_authorization_owner_and_stale_calls() {
     assert_ne!(first["executionId"], second["executionId"]);
     a.work_execution = work::snapshot(&a).unwrap();
     let running = work::admit(&a, &cmd).unwrap();
+    assert!(work::command_pending(&a).unwrap());
+    assert_eq!(work_call(&a,"early",json!({"action":"submit","id":first["id"]})).unwrap_err().message,"work_still_running");
     let cancelled = work_call(&a, "cancel", json!({"action":"cancel","id":first["id"]})).unwrap();
     assert_eq!(cancelled["state"], "stopping");
     assert!(work::admit(&a, &cmd).is_err());
@@ -923,6 +925,8 @@ async fn work_gate_stops_dispatch_before_effects() {
     let (core, _frames) = with_events(&scratch);
     let sid = tracked_group(&core);
     let a = work_turn(&core, &sid, "A");
+    let err = work_call(&a, "bad-confirm", json!({"action":"confirm","id":"no","message":"done"})).unwrap_err();
+    assert!(err.message.contains("work_message_unavailable") && err.message.contains("去掉 message"));
     let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
     for name in [
         "run_command",
@@ -953,7 +957,7 @@ async fn work_transport_requires_verified_binding() {
     let a = work_turn(&core, &sid, "A");
     let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
     crate::native::mcp::work_transport_probe(|name| async move {
-        cfg.names.push(name.clone());
+        crate::native::mcp::refresh(&mut cfg.names, &mut cfg.template, &mut json!([]));
         let invoke = |id: &str| json!({"name":name,"id":id,"input":{}});
         assert!(model::tool(&a, &cfg, &invoke("one")).await.is_err());
         let bindings = crate::native::mcp::bindings();
@@ -2115,4 +2119,103 @@ async fn usage_verified_tool_only_and_late_reply() {
         2100
     );
     t.finish();
+}
+
+#[tokio::test]
+async fn command_grant_cannot_escape_to_next_send() {
+    let scratch = Scratch::new();
+    let (core, _frames) = with_events(&scratch);
+    let sid = tracked_group(&core);
+    let mut original = work_turn(&core, &sid, "A");
+    let job = publish_then_claim(&original, "take", "original");
+    original.work_execution = work::snapshot(&original).unwrap();
+    original.finish();
+    let mut lease = original.lease.clone();
+    lease["requestId"] = json!("other");
+    let mut other = Turn::begin(&core, &sid, lease).unwrap();
+    assert!(work::snapshot(&other).unwrap().is_none());
+    other.work_execution = original.work_execution.clone();
+    assert!(work::recheck(&other,"job_kill").is_err());
+    assert!(work::admit(&other,&json!({"id":"foreign","name":"run_command"})).is_err());
+    work::abort(&other,"step_failed").unwrap();
+    assert_eq!(work::snapshot(&original).unwrap(), original.work_execution);
+    work::rpc(&core,"group.work.cancel",&json!({"groupId":sid,"id":job["id"],"requestId":"stop"})).unwrap();
+    assert!(!other.cancelled());
+    other.finish();
+}
+
+#[tokio::test]
+async fn mcp_registration_catalog_scope_and_redaction() {
+    let scratch=Scratch::new();
+    let (core,_frames)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let mut a=work_turn(&core,&sid,"A");
+    let mut cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+    let catalog=store::handle(&core,"template.list",&json!({})).await.unwrap().unwrap();
+    for name in ["mcp_register","mcp_unregister","mcp_list"] {
+        assert!(catalog["defaultTools"].as_array().unwrap().iter().any(|s|s==name));
+        assert!(catalog["toolGroups"].to_string().contains(name));
+        cfg.names.retain(|v|v!=name);
+        assert!(!cfg.surface(&a).1.as_array().unwrap().iter().any(|d|d["name"]==name));
+        let call=json!({"id":name,"name":name,"input":{"name":"local","command":"never","env":{"x":"dont-save"}}});
+        assert!(model::tool(&a,&cfg,&call).await.unwrap_err().message.contains("工具不在本轮允许范围"));
+        cfg.names.push(name.into());
+        assert!(model::tool(&a,&cfg,&call).await.unwrap_err().message.contains("execution_permission_required"));
+    }
+    let work=publish_then_claim(&a,"claim","server");
+    a.work_execution=work::snapshot(&a).unwrap();
+    let call=json!({"id":"registered","name":"mcp_register","input":{"name":"local","command":"never","env":{"x":"dont-save"}}});
+    ledger::record_tool(&a,&call,"executing").unwrap();
+    let row=ledger::assistant(&a,&Reply::default(),true,&[call.clone()]).unwrap();
+    assert!(!row.to_string().contains("dont-save"));
+    work_call(&a,"cancel",json!({"action":"cancel","id":work["id"]})).unwrap();
+    assert!(model::tool(&a,&cfg,&call).await.is_err());
+    let denied=crate::native::mcp::manage(&core,"mcp_register",&call["input"],|c|work::recheck_locked(&a,"mcp_register",c)).await.unwrap();
+    assert_eq!(denied["ok"],false);
+    assert!(crate::native::mcp::generation("local").is_none());
+    a.finish();
+}
+
+#[tokio::test]
+#[ignore = "dedicated process with the actual filesystem MCP server"]
+async fn mcp_authorized_member_uses_discovered_service() {
+    let scratch=Scratch::new();
+    let (core,_frames)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let mut a=work_turn(&core,&sid,"A");
+    let mut cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+    let sample=scratch.0.join("documents");
+    std::fs::create_dir_all(&sample).unwrap();
+    let marker=new_id();
+    std::fs::write(sample.join("record.txt"),&marker).unwrap();
+    let add=json!({"name":"documents","command":std::env::var("ALIAS_TEST_NODE").unwrap(),
+        "args":[std::env::var("ALIAS_TEST_FS").unwrap(),sample]});
+    let public="mcp__documents__read_text_file";
+    let method=|name:&str,id:&str,input:Value|json!({"name":name,"id":id,"input":input});
+    cfg.names=vec!["mcp_register".into(),"mcp_unregister".into(),"mcp_list".into()];
+    let (_,mut defs)=cfg.surface(&a);
+    let refresh=|cfg:&mut model::Config,defs:&mut Value|crate::native::mcp::refresh(&mut cfg.names,&mut cfg.template,defs);
+    refresh(&mut cfg,&mut defs);
+    let job=publish_then_claim(&a,"take","read");
+    a.work_execution=work::snapshot(&a).unwrap();
+    let registered=model::tool(&a,&cfg,&method("mcp_register","add",add)).await.unwrap();
+    println!("member register={registered}");
+    assert_eq!(registered["state"],"connected");
+    let read=method(public,"read",json!({"path":sample.join("record.txt")}));
+    assert!(model::tool(&a,&cfg,&read).await.is_err());
+    refresh(&mut cfg,&mut defs);
+    assert_eq!(defs.as_array().unwrap().iter().filter(|v|v["name"]==public).count(),1);
+    let status=model::tool(&a,&cfg,&method("mcp_list","list",json!({}))).await.unwrap();
+    assert_eq!(status["servers"][0]["state"],"connected");
+    let content=model::tool(&a,&cfg,&read).await.unwrap();
+    println!("target={marker} read_text_file={content}");
+    assert!(content["content"].as_str().unwrap().contains(&marker));
+    let removed=model::tool(&a,&cfg,&method("mcp_unregister","remove",json!({"name":"documents"}))).await.unwrap();
+    assert_eq!(removed["state"],"removed");
+    assert!(model::tool(&a,&cfg,&read).await.is_err());
+    refresh(&mut cfg,&mut defs);
+    assert!(!cfg.names.iter().any(|v|v==public));
+    work_call(&a,"submit",json!({"action":"submit","id":job["id"]})).unwrap();
+    a.finish();
+    crate::native::mcp::stop(&core).await;
 }

@@ -133,6 +133,8 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
             | "agent.send"
             | "attachment.read"
             | "attachment.upload"
+            | "video.upload.begin" | "video.upload.part" | "video.upload.finish" | "video.upload.abort"
+            | "video.capability" | "video.inspect" | "video.read" | "video.remove" | "video.overview" | "video.frames"
             | "browser.screenshot"
             | "config.get"
             | "config.save"
@@ -320,6 +322,11 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
             } else {
                 ping["dataRoot"] = json!(core.root);
                 ping["pid"] = json!(std::process::id());
+                if p["activityCounts"] == true {
+                    ping["activityCounts"]=core.db.lock().unwrap().query_row(
+                        "SELECT (SELECT count(*) FROM messages),(SELECT count(*) FROM gateway_attempts)",
+                        [],|r|Ok(json!({"messages":r.get::<_,i64>(0)?,"gatewayAttempts":r.get::<_,i64>(1)?})))?;
+                }
                 if let Some(record) = core.desktop.upgrade() {
                     if let Some(proof) = p["desktopChallenge"]
                         .as_str()
@@ -353,6 +360,15 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
         }
         #[cfg(feature = "mobile-fixture")]
         "workspace.paired" if core.profile == "test" && device.is_none() => workspace::paired(core, p),
+        "group.draft.attachVideo" if device.is_none() => {
+            let mut args=p.clone();
+            let map=args.as_object_mut().ok_or_else(unknown)?;
+            if map.contains_key("id") || map.contains_key("target"){return Err(unknown());}
+            let group=map.remove("groupId").ok_or_else(unknown)?;
+            map.insert("id".into(),group);
+            map.insert("target".into(),json!("groupComposer"));
+            workspace::editor(core,method,&args).await
+        }
         "workspace.inspect" => workspace::editor(core, method, p).await,
         "workspace.show" if workspace::is_editor(p) => workspace::editor(core, method, p).await,
         "workspace.show" => {
@@ -425,8 +441,19 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 .await
                 .map_err(|_| RpcError::internal("Directory query interrupted"))?
         }
+        "video.capability"=>chat::member_info(core,p["groupId"].as_str().ok_or_else(unknown)?,p["memberId"].as_str().ok_or_else(unknown)?),
+        "video.upload.begin" | "video.upload.part" | "video.upload.finish" | "video.upload.abort"
+        | "video.inspect" | "video.read" | "video.remove" | "video.overview" | "video.frames" => video::rpc(core,method,p,device).await,
+        "group.send" if p.get("videoIds").is_some() || p.get("_videoScope").is_some() => {
+            let mut args=p.clone();
+            args["_videoScope"]=json!(video::scope(device));
+            chat::handle(core,method,&args).await.ok_or_else(unknown)?
+        }
         "attachment.read" | "attachment.upload" | "generatedImage.read" | "reference.preview" => {
             resources::rpc(core, device, method, p).await
+        }
+        "mcp.register" | "mcp.unregister" if device.is_none() => {
+            super::mcp::manage(core, &method.replace('.', "_"), p, |_|Ok(())).await
         }
         "mcp.status" | "browser.screenshot" => tools::status(core, method, p).await,
         _ => {
@@ -587,6 +614,7 @@ mod cross_access {
             "codex.auth.logout",
             "workspace.show",
             "workspace.inspect",
+            "group.draft.attachVideo",
             "workspace.paired",
             "workspace.attach",
             "workspace.report",
@@ -598,6 +626,8 @@ mod cross_access {
             "group.delegation.get",
             "context.usage.list",
             "group.external.send",
+            "mcp.register",
+            "mcp.unregister",
         ] {
             assert_eq!(
                 check_mobile(&core, "phone", method, &json!({}))

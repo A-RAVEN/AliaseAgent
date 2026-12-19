@@ -51,6 +51,7 @@ enum SlotId {
   kSlotCreateContext,
   kSlotDisposeContext,
   kSlotCancelRequest,
+  kSlotJob,
 };
 
 result_buffer::Slot& op_slot(SlotId id) {
@@ -206,6 +207,7 @@ const char* dispose_context_json(const char* handle) {
     // 关闭入口 → 取消模型请求 → 等在途调用归零 → 关浏览器上下文、删 spill、移除。
     ctx->cancel_model_if_any();
     ctx->wait_for_idle();
+    command_tool::stop_jobs(*ctx);
     browser::close_context(*ctx);
     spill::remove_context_dir(name);
     context::Registry::instance().remove(name);
@@ -579,6 +581,16 @@ const char* read_clipboard_image(const char* handle, const char* request_json) {
   auto ctx = resolve_handle(handle);
   if (!ctx) return op_slot(kSlotReadClipboardImage).set(unknown_context_json(handle));
   return read_clipboard_image(*ctx, request_json);
+}
+
+const char* command_job(const char* handle, const char* operation, const char* request) {
+  auto& slot = op_slot(kSlotJob);
+  auto ctx = resolve_handle(handle);
+  if (!ctx) return slot.set(unknown_context_json(handle));
+  Lease lease(*ctx);
+  return guarded(slot, operation, [&]() {
+    return slot.set(command_tool::control(*ctx, operation, require_request(request)));
+  });
 }
 
 const char* run_command(const char* handle, const char* request_json) {

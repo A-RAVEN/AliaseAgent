@@ -138,7 +138,7 @@ fn text(message: &str, error: bool) -> Value {
     json!({"content":[{"type":"text","text":message}],"isError":error})
 }
 
-fn image_response(workspace: &std::path::Path, result: &Value) -> RpcResult {
+fn image_response(root: &std::path::Path, result: &Value) -> RpcResult {
     use std::{fs::File, io::Read, path::Path};
     if result["readImageBlock"].is_object() {
         let source = &result["readImageBlock"]["source"];
@@ -152,12 +152,9 @@ fn image_response(workspace: &std::path::Path, result: &Value) -> RpcResult {
     let image = &result["image"];
     let path = Path::new(required(image, "path")?);
     let max = 32 * 1024 * 1024;
-    if !path.is_absolute()
-        || !path.canonicalize()?.starts_with(workspace.canonicalize()?)
-        || !path.is_file()
-        || path.metadata()?.len() > max
-    {
-        return Err(invalid("图片路径不可用或超出工作区"));
+    let path = crate::native::resources::ordinary_image(root, path)?;
+    if path.metadata()?.len() > max {
+        return Err(invalid("图片过大"));
     }
     let mut bytes = vec![];
     File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
@@ -263,10 +260,15 @@ impl Binding {
             return Err(failed("工具请求已失效"));
         }
         let error = result["ok"] == false || result["error"].is_string();
+        if !error && let Some(images)=result["videoImages"].as_array(){
+            let mut content=vec![json!({"type":"text","text":model::body(&result)})];
+            content.extend(images.iter().map(|s|json!({"type":"image","mimeType":"image/jpeg","data":s})));
+            return Ok(json!({"content":content,"isError":false}))
+        }
         if !error && name == "read_image" {
-            let workspace = self.cfg.workspace.clone();
             let image = result["image"].clone();
-            let response = tokio::task::spawn_blocking(move || image_response(&workspace, &result))
+            let root = self.turn.core.root.clone();
+            let response = tokio::task::spawn_blocking(move || image_response(&root, &result))
                 .await
                 .map_err(|_| failed("图片读取任务中断"))?;
             if !self.available() {
@@ -350,6 +352,112 @@ pub(crate) async fn mcp(core: &Core, token: &str, method: &str, body: &[u8]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn video_path_on_external_bridge() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn,publish_then_claim};
+        let scratch=Scratch::new();
+        let mut core=crate::native::fixture::core(&scratch.0);
+        core.program=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let sid=tracked_group(&core);
+        let turn=work_turn(&core,&sid,"A");
+        let mut cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+        cfg.provider["kind"]=json!("codex");
+        let (_,defs)=cfg.surface(&turn);
+        let guard=Guard::register(&turn,&cfg,&defs);
+        guard.start();
+        let frame=guard.binding.catalog.iter().find(|d|d["name"]=="read_video_frames").unwrap();
+        assert!(frame["inputSchema"]["properties"]["path"].is_object());
+        assert_eq!(frame["inputSchema"]["required"],json!(["start_ms","end_ms"]));
+        let original=core.program.join("build/rust-android-emulator-37.3.10/emulator/resources/macroPreviews/Walk_to_image_room.mp4");
+        let file=scratch.0.join("视频 1.mp4");
+        std::fs::copy(original,file).unwrap();
+        let p=json!({"name":"read_video_frames","arguments":{"path":"../视频 1.mp4","start_ms":0,"end_ms":500}});
+        assert_eq!(guard.binding.call(&json!("no_grant"),&p).await.unwrap()["isError"],true);
+        publish_then_claim(&turn,"check","inspect");
+        let result=guard.binding.call(&json!("frames"),&p).await.unwrap();
+        assert_eq!(result["isError"],false,"{}",result["content"][0]);
+        assert_eq!(result["content"].as_array().unwrap().len(),2);
+        assert_eq!(result["content"][1]["mimeType"],"image/jpeg");
+        assert!(!result["content"][0]["text"].as_str().unwrap().contains("视频 1.mp4"));
+        drop(guard);
+        crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn catalog_access_follows_policy_binding_and_bridge() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut turn = work_turn(&core, &sid, "A");
+        turn.lease["mode"] = json!("reaction");
+        let mut cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
+        let (mut system,mut defs) = cfg.surface(&turn);
+        work::configure(&turn,&mut system,&mut defs).unwrap();
+        db(&core).unwrap().execute("INSERT INTO trusted_work_tools VALUES('trusted')",[]).unwrap();
+        defs.as_array_mut().unwrap().push(json!({"name":"mcp__demo__read",
+            "description":"read","input_schema":{"type":"object"}}));
+        cfg.template["_mcpSources"] = json!({"mcp__demo__read":["trusted",1]});
+        let original = defs.as_array().unwrap().len();
+        let description = |rows:&Value,name:&str| rows.as_array().unwrap().iter()
+            .find(|d|d["name"]==name).unwrap()["description"].as_str().unwrap().to_owned();
+        for _ in 0..2 {
+            work::describe_access(&turn,&cfg.template,&mut defs).unwrap();
+        }
+        assert_eq!(defs.as_array().unwrap().len(),original);
+        assert_eq!(description(&defs,"mcp__demo__read"),"【免认领】read");
+        assert!(description(&defs,"read_file").starts_with("【免认领】"));
+        assert!(description(&defs,"read_image").starts_with("【需当前任务授权】"));
+        assert!(!description(&defs,"group_work").contains("任务授权"));
+        cfg.template["_mcpSources"]["mcp__demo__read"] = json!(["changed",2]);
+        work::describe_access(&turn,&cfg.template,&mut defs).unwrap();
+        assert_eq!(description(&defs,"mcp__demo__read"),"【需当前任务授权】read");
+        assert!(description(&defs,"read_file").starts_with("【免认领】"));
+        work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":[]})).unwrap();
+        work::describe_access(&turn,&cfg.template,&mut defs).unwrap();
+        assert_eq!(description(&defs,"mcp__demo__read"),"【需当前任务授权】read");
+        let guard = Guard::register(&turn,&cfg,&defs);
+        let response = guard.binding.dispatch(&json!(1),&json!({"method":"tools/list"})).await.unwrap();
+        assert!(description(&response["tools"],"read_file").starts_with("【需当前任务授权】"));
+        assert_eq!(description(&response["tools"],"mcp__demo__read"),"【需当前任务授权】read");
+        drop(guard);
+        turn.finish();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires the matching locally built DLL"]
+    async fn search_hint_from_dll_reaches_both_surfaces() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let mut core = crate::native::fixture::core(&scratch.0);
+        core.sidecar = std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").unwrap().into();
+        let sid = tracked_group(&core);
+        let turn = work_turn(&core,&sid,"A");
+        let mut cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
+        cfg.names.push("glob_file".to_owned());
+        let (_,mut defs) = cfg.surface(&turn);
+        work::describe_access(&turn,&cfg.template,&mut defs).unwrap();
+        let guard = Guard::register(&turn,&cfg,&defs);
+        guard.start();
+        let params = json!({"name":"glob_file","arguments":{"pattern":"../extra/*.txt"}});
+        let result = guard.binding.call(&json!("bridge"),&params).await.unwrap();
+        assert_eq!(result["isError"],true);
+        let direct = model::tool(&turn,&cfg,&json!({"name":"glob_file","id":"native","input":params["arguments"]})).await.unwrap();
+        assert_eq!(direct["error"],"path traversal not allowed (..)");
+        assert!(direct["hint"].as_str().unwrap().contains("root"));
+        assert_eq!(result["content"][0]["text"],model::body(&direct));
+        std::fs::create_dir_all(core.root.join("extra")).unwrap();
+        std::fs::write(core.root.join("extra/a.txt"),"ok").unwrap();
+        let corrected = guard.binding.call(&json!("corrected"),
+            &json!({"name":"glob_file","arguments":{"root":"../extra","pattern":"*.txt"}})).await.unwrap();
+        assert_eq!(corrected["isError"],false, "{corrected}");
+        assert!(corrected["content"][0]["text"].as_str().unwrap().contains("a.txt"));
+        drop(guard);
+        turn.finish();
+        crate::native::tools::contexts::stop(&core).await.unwrap();
+    }
     #[test]
     fn fifth_shared_correction_exhausts_attempt() {
         let mut state = Submission::default();
@@ -357,6 +465,24 @@ mod tests {
             assert!(!state.reject());
         }
         assert!(state.reject());
+    }
+    #[test]
+    fn bridge_allows_external_images_but_not_managed_paths() {
+        let root = std::env::temp_dir().join(new_id());
+        let bytes = include_bytes!("../../../../../../sidecar/test/fixtures/images/tiny.png");
+        for name in ["other", "generated-images", "attachments"] {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("image.png");
+            std::fs::write(&path, bytes).unwrap();
+            let response = image_response(&root, &json!({"image":{"path":path,"width":4,"height":3,"bytes":bytes.len(),"media_type":"image/png"}}));
+            if name == "other" {
+                assert_eq!(response.unwrap()["content"][1]["data"], STANDARD.encode(bytes));
+            } else {
+                assert!(response.is_err());
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn attachment_bytes_are_sent_as_an_image_not_in_the_note() {

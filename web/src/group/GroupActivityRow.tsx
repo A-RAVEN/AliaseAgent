@@ -35,7 +35,7 @@ export function GroupActivityRow({ row, memberName, reading }: {
         <span className="min-w-0 truncate font-semibold" title={memberName}>{memberName}</span>
         {active && <span className="min-w-0 truncate text-accent" title={active.toolName}>执行中 · {active.toolName}</span>}
         <span className="shrink-0 text-muted">{row.calls.length} 次调用</span>
-        {failed > 0 && <span className="shrink-0 text-danger">{failed} 失败</span>}
+        {failed > 0 && <span className="shrink-0 text-muted">· {failed} 次未成功</span>}
         {cancelled > 0 && <span className="shrink-0 text-warn">{cancelled} 已取消</span>}
         {unknown > 0 && <span className="shrink-0 text-warn">{unknown} 状态未知</span>}
       </button>

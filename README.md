@@ -44,7 +44,7 @@ Windows x64，PowerShell 7.3+，Rust MSVC 工具链，.NET 10 SDK，Visual Studi
 | [文件工具](Docs/user-guide/tools-file.md) | 读写/编辑/查找文件这七个工具（含 `read_image` 让模型看图）、工作区边界、各类拒绝 |
 | [联网工具](Docs/user-guide/tools-web.md) | 搜索、抓网页、当前时间；搜索可以走 DeepSeek 自己的（不用另买 key），也可以配付费服务 |
 | [浏览器工具](Docs/user-guide/tools-browser.md) | 开真实浏览器窗口操作网页；下载与权限请求会被拦 |
-| [命令行工具](Docs/user-guide/tools-command.md) | 在你自己的电脑上真的执行 PowerShell 命令；没有沙箱、不能事后撤销 |
+| [命令行工具](Docs/user-guide/tools-command.md) | 本机 PowerShell、命令转后台和完成通知。没有沙箱，操作不可撤销 |
 | [技能](Docs/user-guide/skills.md) | 把反复要用的做法写成 `SKILL.md` 放进 `~/.aliasagent/skills/`，助手按需自动加载；格式兼容开放规范 Agent Skills，装法=放文件（下一条消息就生效，无需重启），无开关 |
 | [斜杠命令](Docs/user-guide/slash-commands.md) | 输入 `/技能名 正文` 显式让这一条按某技能处理：模型收到"先加载技能"的指示，对话气泡、标题与落库仍是原文；未命中静默透传 |
 | [无头核心与 web 客户端（完整聊天屏）](Docs/user-guide/web-core-shim.md) | 无头 Rust 核心 + WebSocket JSON-RPC + 本机静态服务 + 完整聊天屏（卡片折叠/贴底跟随/跳底按钮/虚拟滚动/分页/自动重连与心跳）；固定端口（`--port` > `core.port` > 默认 16705）、`core.shutdown` 优雅停机、单实例守卫、回退方式、开发期 Vite 代理、参数键表与已知限制 |

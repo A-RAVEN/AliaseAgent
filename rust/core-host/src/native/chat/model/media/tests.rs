@@ -1,0 +1,752 @@
+use super::*;
+use crate::native::chat::{fold, forget, group, ledger, model};
+use crate::native::{
+    chat::tests::{Scratch, publish_then_claim, tracked_group, work_turn},
+    fixture,
+};
+#[test]
+fn video_capabilities_are_from_input_only() {
+    for v in [Value::Null, json!([]), json!(["video", 42]), json!("video")] {
+        assert_eq!(
+            video::declaration(&json!({"modalities":{"input":v}})),
+            "unknown"
+        );
+    }
+    assert_eq!(
+        video::declaration(&json!({"modalities":{"input":["image"],"output":["video"]}})),
+        "unsupported"
+    );
+    assert_eq!(
+        video::declaration(&json!({"modalities":{"input":["text","video"]}})),
+        "declared"
+    );
+    let target = json!({"provider_id":"one","model":"m"});
+    let catalog = json!({"providers":{"first":{"provider_id":"one","base_url":"https://first.invalid","models":[{"id":"m","context_window":8192,"modalities":{"input":["text"]}}]},
+        "second":{"provider_id":"two","base_url":"https://second.invalid","models":[{"id":"m","context_window":8192,"modalities":{"input":["image"]}}]}}});
+    assert!(video::analysis_target(&catalog, &target).is_err());
+    assert!(video::analysis_target(&catalog, &json!({"provider_id":"two","model":"m"})).is_ok());
+    for route in [
+        "https://example.invalid/chat/completions",
+        "https://example.invalid/v1/messages",
+        "https://example.invalid/responses",
+        "not a URL",
+    ] {
+        assert!(!video::messages_route(&json!({"base_url":route})));
+    }
+    assert!(native_block("vid_id", &vec![0; NATIVE_LIMIT + 1], 0, 1).is_err());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn video_group_delivery_and_retention() {
+    let scratch = Scratch::new();
+    let mut core = fixture::core(&scratch.0);
+    core.program = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let sid = tracked_group(&core);
+    let source = scratch.0.join("原始文件.mp4");
+    std::fs::write(&source, video::tests::movie(&core.program)).unwrap();
+    let bytes = std::fs::read(&source).unwrap();
+    let up = video::rpc(
+        &core,
+        "video.upload.begin",
+        &json!({"groupId":sid,"bytes":bytes.len()}),
+        None,
+    )
+    .await
+    .unwrap();
+    let id = up["uploadId"].as_str().unwrap();
+    video::rpc(
+        &core,
+        "video.upload.part",
+        &json!({"uploadId":id,"part":0,"data":STANDARD.encode(&bytes)}),
+        None,
+    )
+    .await
+    .unwrap();
+    video::rpc(
+        &core,
+        "video.upload.finish",
+        &json!({"uploadId":id,"filename":"原始文件.mp4"}),
+        None,
+    )
+    .await
+    .unwrap();
+    let p = json!({"groupId":sid,"videoIds":[id],"clientSendId":"movie"});
+    let mut conflict = p.clone();
+    conflict["videoIds"] = json!([id, "vid_missing"]);
+    assert!(
+        group::handle(&core, "group.send", &conflict)
+            .await
+            .unwrap_err()
+            .message
+            .contains("草稿")
+    );
+    assert_eq!(
+        ledger::status(&db(&core).unwrap(), &sid, "movie").unwrap()["status"],
+        "unknown"
+    );
+    // No execution host is attached in this fixture. The transport fails
+    // after acceptance. Retrying the identical request must recover its receipt.
+    let first = group::handle(&core, "group.send", &p).await;
+    let replay = group::handle(&core, "group.send", &p).await;
+    assert!(replay.is_ok(), "{first:?} {replay:?}");
+    let seq = replay.unwrap()["triggerSeq"].as_i64().unwrap();
+    assert!(
+        group::handle(&core, "group.send", &conflict)
+            .await
+            .unwrap_err()
+            .message
+            .contains("clientSendId")
+    );
+    let before = store::handle(
+        &core,
+        "message.query",
+        &json!({"sessionId":sid,"pageSize":10}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        before["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["videoIds"] == json!([id]))
+            .count(),
+        1
+    );
+    assert!(
+        video::rpc(&core, "video.remove", &json!({"videoId":id}), None)
+            .await
+            .is_err()
+    );
+    std::fs::write(&source, b"replacement").unwrap();
+    forget(&sid);
+    drop(core);
+    let mut core = fixture::core(&scratch.0);
+    core.program = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let after = store::handle(
+        &core,
+        "message.query",
+        &json!({"sessionId":sid,"pageSize":10}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(before["messages"], after["messages"]);
+    assert!(
+        !after
+            .to_string()
+            .contains(&scratch.0.to_string_lossy().to_string())
+    );
+    let reopened = video::rpc(&core, "video.inspect", &json!({"videoId":id}), None)
+        .await
+        .unwrap();
+    assert_eq!(reopened["filename"], "原始文件.mp4");
+    assert_eq!(reopened["sha256"], video::digest(&bytes));
+    let mut turn = work_turn(&core, &sid, "A");
+    turn.lease["triggerSeq"] = json!(seq);
+    turn.lease["visibilitySeq"] = json!(seq);
+    let mut cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    let mut restricted = cfg.clone();
+    restricted
+        .names
+        .retain(|n| !matches!(n.as_str(), "video_overview" | "read_video_frames"));
+    assert!(!note(&turn, &restricted, id).contains("read_video_frames"));
+    let mut other = cfg.clone();
+    cfg.provider["models"][0]["modalities"] = json!({"input":["text","video"]});
+    assert!(native(&cfg) && !native(&other));
+    cfg.images = false;
+    let row = model::history(&turn, &db(&core).unwrap())
+        .unwrap()
+        .pop()
+        .unwrap();
+    let mut messages = model::render_row(&turn, &cfg, &row).unwrap();
+    initial(&turn, &cfg, &mut messages).unwrap();
+    let (wire, info) = outgoing(&turn, &messages).unwrap();
+    assert_eq!(info.len(), 1);
+    assert!(wire.contains(&STANDARD.encode(&bytes)));
+    fn has_private_marker(v:&Value)->bool{
+        match v {
+            Value::Object(map)=>map.contains_key("_video")||map.contains_key("_grant")||map.values().any(has_private_marker),
+            Value::Array(rows)=>rows.iter().any(has_private_marker),
+            _=>false,
+        }
+    }
+    assert!(!has_private_marker(&serde_json::from_str(&wire).unwrap()));
+    assert!(wire.contains("read_video_frames"));
+    assert!(!json!(snapshot(&messages)).to_string().contains("base64"));
+    let b = fold::budget(&cfg, "", &messages, &json!([]), "disabled", 0).unwrap();
+    assert_eq!(b["videoReserveTokens"], 1024);
+    assert_eq!(b["imageTokens"], 0);
+    let mut record = usage::Record::begin(&turn, &cfg, "main", &b, None).unwrap();
+    record.media_dispatch(&turn, info).unwrap();
+    record.finish(&turn, "failed", &Value::Null);
+    let mut resumed = model::render_row(&turn, &cfg, &row).unwrap();
+    initial(&turn, &cfg, &mut resumed).unwrap();
+    assert!(
+        outgoing(&turn, &resumed).unwrap().1.is_empty(),
+        "no automatic retry on later lease"
+    );
+    assert!(release(&mut messages));
+    assert!(!outgoing(&turn, &messages).unwrap().0.contains("base64"));
+    let mut text = model::render_row(&turn, &other, &row).unwrap();
+    initial(&turn, &other, &mut text).unwrap();
+    assert!(text[0].to_string().contains(id) && !text[0].to_string().contains("base64"));
+    let call = json!({"name":"read_video_frames","id":"frames","input":{"video_id":id,"start_ms":100,"end_ms":400}});
+    other.names.push("read_video_frames".into());
+    assert!(model::tool(&turn, &other, &call).await.is_err());
+    let task = publish_then_claim(&turn, "check", "inspect");
+    turn.work_execution = work::snapshot(&turn).unwrap();
+    let out = model::tool(&turn, &other, &call).await.unwrap();
+    assert_eq!(out["videoRead"]["imageCount"], 3);
+    let mut results = vec![
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"frames","content":out["content"]}]}),
+    ];
+    attach_results(&turn, &mut results);
+    let b = fold::budget(&other, "", &results, &json!([]), "disabled", 0).unwrap();
+    assert_eq!(b["imageTokens"], 3072);
+    assert_eq!(outgoing(&turn, &results).unwrap().1.len(), 3);
+    assert!(!json!(snapshot(&results)).to_string().contains("base64"));
+    let mut overview =
+        json!({"name":"video_overview","id":"tiles","input":{"video_id":id,"max_frames":6}});
+    let tiles = tool(&turn, &cfg, &call).await.unwrap();
+    assert!(tiles["content"].as_str().unwrap().contains("仅有元数据"));
+    let mut native_direct = cfg.clone();
+    native_direct.images = true;
+    let direct = tool(&turn, &native_direct, &overview).await.unwrap();
+    assert_eq!(direct["videoRead"]["imageCount"], 1);
+    assert_eq!(direct["videoRead"]["decodedSelections"], 6);
+    let mut sheet = vec![
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"tiles","content":direct["content"]}]}),
+    ];
+    attach_results(&turn, &mut sheet);
+    assert_eq!(
+        fold::budget(&cfg, "", &sheet, &json!([]), "disabled", 0).unwrap()["imageTokens"],
+        1024
+    );
+    assert!(!outgoing(&turn, &sheet).unwrap().0.contains("_grant"));
+    let cached_frames = turn.video.lock().unwrap().frames;
+    overview["id"] = json!("repeat");
+    let cached = tool(&turn, &native_direct, &overview).await.unwrap();
+    assert_eq!(
+        cached["videoRead"]["samples"],
+        direct["videoRead"]["samples"]
+    );
+    assert_eq!(turn.video.lock().unwrap().frames, cached_frames + 6);
+    let mut ext = other.clone();
+    ext.provider["kind"] = json!("codex");
+    let single = tool(&turn, &ext, &call).await.unwrap();
+    assert_eq!(single["videoImages"].as_array().unwrap().len(), 1);
+    assert!(single["videoRead"]["cursor"].is_string());
+    let mut more = call.clone();
+    more["input"]["cursor"] = single["videoRead"]["cursor"].clone();
+    assert_eq!(
+        tool(&turn, &ext, &more).await.unwrap()["videoRead"]["samples"][0]["frame"],
+        2
+    );
+    ext.template["input_modalities"] = json!(["text"]);
+    let meta = tool(&turn, &ext, &call).await.unwrap();
+    assert!(meta["content"].as_str().unwrap().contains("仅有元数据"));
+    let native_call = json!({"name":"read_video","id":"clip","input":{"video_id":id,"start_ms":200,"end_ms":500}});
+    let output = tool(&turn, &cfg, &native_call).await.unwrap();
+    assert_eq!(output["videoRead"]["startMs"], 200.0);
+    assert_eq!(output["videoRead"]["endMs"], 500.0);
+    turn.video.lock().unwrap().native_bytes = 24 * 1024 * 1024;
+    assert!(
+        tool(&turn, &cfg, &native_call)
+            .await
+            .unwrap_err()
+            .message
+            .contains("回看预算")
+    );
+    let mut clip = vec![
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"clip","content":output["content"]}]}),
+    ];
+    attach_results(&turn, &mut clip);
+    assert!(clip[0]["content"][0]["content"].is_string());
+    assert_eq!(clip[1]["role"], "user");
+    assert_eq!(clip[1]["content"][0]["type"], "video");
+    assert_eq!(outgoing(&turn, &clip).unwrap().1.len(), 1);
+    let four = native_block(id, &vec![0; 4 * 1024 * 1024], 0, 10000).unwrap();
+    let too_large = vec![json!({"role":"user","content":[four,four]})];
+    assert!(
+        outgoing(&turn, &too_large)
+            .unwrap_err()
+            .message
+            .contains("合计超过视频内联上限")
+    );
+    turn.video.lock().unwrap().frames = 96;
+    assert!(
+        tool(&turn, &other, &call)
+            .await
+            .unwrap_err()
+            .message
+            .contains("预算")
+    );
+    turn.video.lock().unwrap().frames = 0;
+    turn.video.lock().unwrap().bytes = 24 * 1024 * 1024;
+    assert!(
+        tool(&turn, &other, &call)
+            .await
+            .unwrap_err()
+            .message
+            .contains("预算")
+    );
+    let (cancel, rx) = tokio::sync::watch::channel(false);
+    let mut stopped = turn.clone();
+    stopped.stop = rx;
+    cancel.send(true).unwrap();
+    assert!(
+        tool(&stopped, &other, &call)
+            .await
+            .unwrap_err()
+            .message
+            .contains("cancelled")
+    );
+    use crate::native::chat::tests::work_call;
+    work_call(&turn, "cancel", json!({"action":"cancel","id":task["id"]})).unwrap();
+    work_call(&turn, "reopen", json!({"action":"reopen","id":task["id"]})).unwrap();
+    work_call(&turn, "new", json!({"action":"claim","id":task["id"]})).unwrap();
+    turn.work_execution = work::snapshot(&turn).unwrap();
+    assert!(
+        outgoing(&turn, &clip)
+            .unwrap_err()
+            .message
+            .contains("execution_grant_expired")
+    );
+    assert!(
+        outgoing(&turn, &results)
+            .unwrap_err()
+            .message
+            .contains("execution_grant_expired")
+    );
+    db(&core)
+        .unwrap()
+        .execute(
+            "UPDATE group_members SET history_after_seq=? WHERE id='A'",
+            [seq],
+        )
+        .unwrap();
+    assert!(outgoing(&turn, &results).is_err());
+    assert!(tool(&turn, &other, &call).await.is_err());
+    assert!(video::load(&core, id, "", Some(("other", "A", seq))).is_err());
+    turn.finish();
+    forget(&sid);
+}
+
+#[test]
+fn video_delegate_budget_and_boundary() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let turn = work_turn(&core, &sid, "A");
+    let cfg = model::Config::load(&core, &sid, Some("A")).unwrap();
+    let page = json!({"mode":"continuous","samples":[{"frame":5,"timeMs":200}],"pixelRect":[1,2,3,4],"cursor":"private","videoId":"private","hasAudio":true});
+    let block = json!({"type":"image","_video":{"videoId":"private"},"_grant":"private","source":{"data":"sample","type":"base64","media_type":"image/jpeg"}});
+    let messages = delegated_messages(
+        &page,
+        &json!({"question":"发生了什么","history":"private"}),
+        &[block],
+    );
+    let wire = json!(messages).to_string();
+    assert!(!wire.contains("private") && wire.contains("发生了什么") && wire.contains("timeMs"));
+    assert_eq!(messages.len(), 1);
+    let budget = fold::budget(&cfg, "", &messages, &json!([]), "disabled", 0).unwrap();
+    assert_eq!(budget["imageTokens"], 1024);
+    let mut record = usage::Record::begin(&turn, &cfg, "video_analysis", &budget, None).unwrap();
+    assert!(!record.main);
+    record
+        .media_dispatch(
+            &turn,
+            vec![json!({"videoId":"vid_x","callId":"x","audio":"not_read"})],
+        )
+        .unwrap();
+    assert_eq!(record.data["uploaded"], false);
+    record.uploaded(&turn, "hash".into(), 1200);
+    record.finish(&turn, "failed", &Value::Null);
+    assert_eq!(record.data["videoDeliveries"][0]["delivery"], "uploaded");
+    assert_eq!(record.data["reason"], "failed");
+    let mut metadata = page.clone();
+    metadata["delegate"] = json!({"attemptId":record.id,"uploaded":true});
+    let rejected = delegation_result(metadata, Err(failed("上游拒收")));
+    let mut call = model::deliver(
+        &turn,
+        json!({"name":"read_video_frames","id":"x","runId":turn.run_id}),
+        rejected,
+    )
+    .unwrap();
+    assert_eq!(call["status"], "error");
+    assert_eq!(call["videoRead"]["samples"][0]["frame"], 5);
+    assert_eq!(call["videoRead"]["delegate"]["attemptId"], record.id);
+    video::annotate(&db(&core).unwrap(), &sid, "B", &mut call).unwrap();
+    assert!(call["videoRead"]["attempt"].is_null());
+    video::annotate(&db(&core).unwrap(), &sid, "A", &mut call).unwrap();
+    assert_eq!(call["videoRead"]["attempt"]["status"], "failed");
+    assert_eq!(call["videoRead"]["attempt"]["uploaded"], true);
+    assert!(record.data["actualInputTokens"].is_null());
+    assert!(!record.data.to_string().contains("base64"));
+    turn.finish();
+    forget(&sid);
+}
+
+#[test]
+fn video_mixed_image_budget() {
+    let picture = json!({"type":"image","source":{"data":"YQ=="}});
+    let mut frame = picture.clone();
+    frame["_video"] = json!({"videoId":"vid_a"});
+    let mut messages = vec![
+        json!({"role":"user","content":[picture,picture,{"type":"tool_result","content":[frame]}]}),
+    ];
+    fit_pictures(&mut messages, 8).unwrap();
+    assert_eq!(messages[0]["content"][0]["type"], "text");
+    assert_eq!(messages[0]["content"][1], picture);
+    assert_eq!(messages[0]["content"][2]["content"][0], frame);
+    let mut png = vec![0; 24];
+    png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    png[12..16].copy_from_slice(b"IHDR");
+    png[16..20].copy_from_slice(&5000u32.to_be_bytes());
+    png[20..24].copy_from_slice(&2u32.to_be_bytes());
+    let mut content = vec![picture; 14];
+    content[2]["source"]["data"] = json!(STANDARD.encode(png));
+    content.push(frame);
+    let mut wide = vec![json!({"role":"user","content":content})];
+    fit_pictures(&mut wide, 1024).unwrap();
+    assert!(
+        wide[0]["content"][2]["text"]
+            .as_str()
+            .unwrap()
+            .contains("4096")
+    );
+    assert_eq!(wide[0]["content"][14]["type"], "image");
+}
+
+#[test]
+fn video_control_only_publishes_owned_attachments() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let a = work_turn(&core, &sid, "A");
+    db(&core).unwrap().execute("INSERT INTO videos(id,scope,session_id,author,sha,media,timeline,created_at) VALUES('vid_demo','private',?,'A','demo',x'01','{}',0)",[&sid]).unwrap();
+    let mut call =
+        json!({"input":{"pass":false,"message":"","members":[],"attachment_ids":["vid_demo"]}});
+    let reply = model::control(&call, true, &[], "A", &a).unwrap();
+    assert_eq!(reply.attachments, vec!["vid_demo"]);
+    call["input"]["attachment_ids"] = json!(["vid_demo", "img_invalid"]);
+    assert!(model::control(&call, false, &[], "A", &a).is_err());
+    call["input"]["pass"] = json!(true);
+    assert!(
+        model::control(&call, false, &[], "A", &a)
+            .unwrap()
+            .attachments
+            .is_empty()
+    );
+    assert!(!crate::native::resources::owns(
+        &core,
+        &sid,
+        Some("B"),
+        "vid_demo"
+    ));
+    a.finish();
+    forget(&sid);
+}
+
+#[tokio::test]
+async fn video_template_inheritance() {
+    let s = Scratch::new();
+    let core = fixture::core(&s.0);
+    let sid = tracked_group(&core);
+    let before = std::fs::read(&core.config).unwrap();
+    let cfg = store::load_config(&core).unwrap();
+    let t = &cfg["agent_types"]["general"];
+    let get = |tools: Value| {
+        let mut v = t.clone();
+        v["tools"] = tools;
+        store::resolved_tools(&cfg, &v)
+    };
+    assert_eq!(get(json!([]))["tools"], json!([]));
+    assert_eq!(
+        get(json!(["read_image", "video_overview"]))["tools"],
+        json!(["read_image", "video_overview"])
+    );
+    let mut txt = t.clone();
+    txt["input_modalities"] = json!(["text"]);
+    let mut proxy = cfg.clone();
+    proxy["providers"]["P"]["models"][0]["modalities"] = json!({"input":["image"]});
+    proxy["video_analysis_default"] =
+        json!({"provider_id":proxy["providers"]["P"]["provider_id"],"model":"m"});
+    assert_eq!(
+        store::resolved_tools(&cfg, &txt)["toolStates"]["video_overview"]["enabled"],
+        false
+    );
+    assert_eq!(
+        store::resolved_tools(&proxy, &txt)["toolStates"]["video_overview"]["enabled"],
+        true
+    );
+    let list = store::handle(&core, "template.list", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    let row = list["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "general")
+        .unwrap();
+    assert_eq!(
+        row["tools"],
+        json!([
+            "read_file",
+            "read_image",
+            "video_overview",
+            "read_video_frames"
+        ])
+    );
+    assert_eq!(row["toolOverrides"], json!({}));
+    let info = member_info(&core, &sid, "A").unwrap();
+    assert_eq!(info["toolStates"], row["toolStates"]);
+    assert_eq!(std::fs::read(&core.config).unwrap(), before);
+    let change = |delta: Value| json!({"name":"general","changes":delta});
+    let off = change(json!({"toolOverrides":{"video_overview":false}}));
+    let patched = store::handle(&core, "template.patch", &off)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        patched["template"]["toolStates"]["video_overview"]["enabled"],
+        false
+    );
+    let copy = store::handle(
+        &core,
+        "template.derive",
+        &json!({"source":"general","name":"copy","changes":{"systemPrompt":"test"}}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        copy["template"]["toolOverrides"],
+        json!({"video_overview":false})
+    );
+    let full = json!({"name":"copy","originalName":"copy","provider":"P","model":"m","inputModalities":["image","text"],
+        "tools":["read_file","read_image"],"toolOverrides":{"read_video_frames":false}});
+    store::handle(&core, "template.save", &full)
+        .await
+        .unwrap()
+        .unwrap();
+    let persisted: Value = serde_json::from_slice(&std::fs::read(&core.config).unwrap()).unwrap();
+    assert_eq!(
+        persisted["agent_types"]["copy"]["tool_overrides"],
+        json!({"video_overview":false,"read_video_frames":false})
+    );
+    assert_eq!(
+        persisted["agent_types"]["copy"]["tools"],
+        json!(["read_file", "read_image"])
+    );
+    let illegal = change(json!({"toolOverrides":{"write_file":true}}));
+    assert!(
+        store::handle(&core, "template.patch", &illegal)
+            .await
+            .unwrap()
+            .is_err()
+    );
+    let reset = change(json!({"toolOverrides":{"video_overview":null}}));
+    store::handle(&core, "template.patch", &reset)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(core);
+    let core = fixture::core(&s.0);
+    let reopened = store::handle(&core, "template.list", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    let copy = reopened["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "copy")
+        .unwrap();
+    assert_eq!(
+        copy["toolOverrides"],
+        json!({"video_overview":false,"read_video_frames":false})
+    );
+    let mut refreshed = store::load_config(&core).unwrap();
+    refreshed["providers"]["P"]["models"][0]["modalities"] = json!({"input":["video","image"]});
+    std::fs::write(&core.config, refreshed.to_string()).unwrap();
+    let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+    assert!(
+        cfg.names.contains(&"read_video".into()) && cfg.names.contains(&"video_overview".into())
+    );
+    db(&core)
+        .unwrap()
+        .execute(
+            "UPDATE group_members SET overrides_json=? WHERE group_session_id=? AND id='A'",
+            params![json!({"toolsSubset":["read_file"]}).to_string(), sid],
+        )
+        .unwrap();
+    let info = member_info(&core, &sid, "A").unwrap();
+    assert_eq!(info["overview"], false);
+    assert_eq!(info["toolStates"]["read_video"]["enabled"], false);
+    forget(&sid);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn video_private_path() {
+    let scratch = Scratch::new();
+    let mut core = fixture::core(&scratch.0);
+    core.program = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let sid = tracked_group(&core);
+    let bytes = video::tests::movie(&core.program);
+    let mut config = store::load_config(&core).unwrap();
+    config["providers"]["P"]["models"][0]["modalities"] = json!({"input":["image","video"]});
+    std::fs::write(&core.config, config.to_string()).unwrap();
+    let path = scratch.0.join("外部 片段.mp4");
+    std::fs::write(&path, &bytes).unwrap();
+    let mut turn = work_turn(&core, &sid, "A");
+    let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+    let call = json!({"name":"read_video_frames","id":"outside","input":{"path":path,"start_ms":100,"end_ms":400,"crop":{"x":0,"y":0,"width":0.5,"height":0.5}}});
+    assert!(model::tool(&turn, &cfg, &call).await.is_err());
+    publish_then_claim(&turn, "check", "inspect");
+    turn.work_execution = work::snapshot(&turn).unwrap();
+    for target in [
+        "missing.mp4",
+        "..",
+        r"\\server\movie.mp4",
+        "https://example.invalid/movie.mp4",
+    ] {
+        let mut denied = call.clone();
+        denied["input"]["path"] = json!(target);
+        let error = tool(&turn, &cfg, &denied).await.unwrap_err();
+        assert!(error.message.contains("本地") && !error.message.contains(target));
+    }
+    let mut mixed = call.clone();
+    mixed["input"]["video_id"] = json!("vid_other");
+    assert!(tool(&turn, &cfg, &mixed).await.is_err());
+    let mut restricted = cfg.clone();
+    restricted.names.retain(|n| n != "read_file");
+    assert!(tool(&turn, &restricted, &call).await.is_err());
+    let page = model::tool(&turn, &cfg, &call).await.unwrap();
+    let id = page["videoRead"]["videoId"].as_str().unwrap();
+    assert!(id.starts_with("private_") && !page.to_string().contains("外部"));
+    assert!(authorized(&work_turn(&core, &sid, "B"), id).is_err());
+    let mut relative = call.clone();
+    relative["input"]["path"] = json!("../外部 片段.mp4");
+    relative["id"] = json!("relative");
+    let same = tool(&turn, &cfg, &relative).await.unwrap();
+    for k in ["pixelRect", "samples"] {
+        assert_eq!(page["videoRead"][k], same["videoRead"][k]);
+    }
+    let up = video::rpc(
+        &core,
+        "video.upload.begin",
+        &json!({"groupId":sid,"bytes":bytes.len()}),
+        None,
+    )
+    .await
+    .unwrap();
+    let upid = &up["uploadId"];
+    for (i, part) in bytes.chunks(512 * 1024).enumerate() {
+        video::rpc(
+            &core,
+            "video.upload.part",
+            &json!({"uploadId":upid,"part":i,"data":STANDARD.encode(part)}),
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    video::rpc(
+        &core,
+        "video.upload.finish",
+        &json!({"uploadId":upid}),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut attached = call["input"].clone();
+    attached.as_object_mut().unwrap().remove("path");
+    attached["videoId"] = upid.clone();
+    let by_id = video::rpc(&core, "video.frames", &attached, None)
+        .await
+        .unwrap();
+    for k in ["pixelRect", "samples"] {
+        assert_eq!(page["videoRead"][k], by_id[k]);
+    }
+    let mut messages = vec![
+        json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"outside","content":page["content"]}]}),
+    ];
+    attach_results(&turn, &mut messages);
+    assert_eq!(outgoing(&turn, &messages).unwrap().1.len(), 3);
+    let mut ext = cfg.clone();
+    ext.provider["kind"] = json!("codex");
+    let bridge = tool(&turn, &ext, &relative).await.unwrap();
+    assert_eq!(bridge["videoImages"].as_array().unwrap().len(), 1);
+    assert!(bridge["videoRead"]["cursor"].is_string());
+    let clip = tool(
+        &turn,
+        &cfg,
+        &json!({"name":"read_video","id":"clip","input":{"path":path}}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        clip["videoRead"]["videoId"]
+            .as_str()
+            .unwrap()
+            .starts_with("private_")
+    );
+    assert!(
+        tool(
+            &turn,
+            &cfg,
+            &json!({"name":"video_overview","id":"overview","input":{"path":path}})
+        )
+        .await
+        .is_ok()
+    );
+    let publish = json!({"input":{"pass":false,"message":"","members":[],"attachment_ids":[id]}});
+    assert!(model::control(&publish, true, &[], "A", &turn).is_err());
+    let mut changed = bytes.clone();
+    changed.extend_from_slice(&[0, 0, 0, 8, b'f', b'r', b'e', b'e']);
+    std::fs::write(&path, changed).unwrap();
+    assert!(authorized(&turn, id).is_err());
+    assert_eq!(
+        video::rpc(&core, "video.frames", &attached, None)
+            .await
+            .unwrap()["samples"],
+        by_id["samples"]
+    );
+    relative["input"]["cursor"] = bridge["videoRead"]["cursor"].clone();
+    assert!(
+        tool(&turn, &ext, &relative)
+            .await
+            .unwrap_err()
+            .message
+            .contains("游标")
+    );
+    std::fs::write(&path, bytes).unwrap();
+    outgoing(&turn, &messages).unwrap();
+    db(&core)
+        .unwrap()
+        .execute(
+            "UPDATE group_members SET overrides_json=? WHERE group_session_id=? AND id='A'",
+            params![
+                json!({"toolsSubset":["read_video_frames"]}).to_string(),
+                sid
+            ],
+        )
+        .unwrap();
+    assert!(outgoing(&turn, &messages).is_err());
+    forget(&sid);
+}

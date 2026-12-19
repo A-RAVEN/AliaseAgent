@@ -18,6 +18,10 @@ if (Test-Path -LiteralPath "$root/build/dev-native/current.txt") { throw 'Expect
 if ($LASTEXITCODE) { throw 'Desktop build failed' }
 $version = [IO.File]::ReadAllText("$root/build/dev-native/current.txt").Trim()
 $source = "$repo/build/dev-native/$version"
+foreach ($worker in 'browser_worker.py','fetch_worker.py','requirements.txt') {
+    if ((Get-FileHash -LiteralPath "$root/scripts/$worker").Hash -ne
+        (Get-FileHash -LiteralPath "$repo/scripts/$worker").Hash) { throw "Wrong worker: $worker" }
+}
 foreach ($name in 'libcurl.dll','zlib1.dll','sidecar.dll') {
     if ((Get-FileHash -LiteralPath "$source/$name").Hash -ne
         (Get-FileHash -LiteralPath "$root/build/dev-native/$version/$name").Hash) { throw "Wrong component: $name" }

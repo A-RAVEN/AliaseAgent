@@ -24,6 +24,7 @@ export interface GroupLane {
 export interface GroupTimelineItem {
   messageId?: string;
   attachmentIds?: string[];
+  videoIds?: string[];
   seq: number | null;
   author: string | null;
   authorName: string | null;
@@ -178,6 +179,7 @@ export function splitGroupMessages(
     }
     timeline.push({
       messageId: message.id,
+      ...(message.videoIds?.length ? {videoIds:message.videoIds}:{}),
       ...(message.attachment_ids?.length ? { attachmentIds: message.attachment_ids } : {}),
       seq: message.seq,
       author: message.author,

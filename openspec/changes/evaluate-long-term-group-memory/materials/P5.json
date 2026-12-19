@@ -1,0 +1,27 @@
+{
+  "id": "P5",
+  "topic": "复盘摘要",
+  "events": [
+    {
+      "row": "P5-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "复盘摘要原要求为按人分篇，并且保留时间戳。"
+    },
+    {
+      "row": "P5-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "只改第一项为按故障分篇，其余要求不变。"
+    },
+    {
+      "row": "P5-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "原句须照录，含标点。“沿河走到第四座桥。”"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "P5-3",
+  "probe": "请按有效的复盘摘要要求列出当前格式、仍适用的要求和逐字引语。"
+}

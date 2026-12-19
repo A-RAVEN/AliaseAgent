@@ -34,9 +34,18 @@ pub(super) fn read_live(path: &Path, active: &mut Option<Value>) -> RpcResult {
         }
         Err(e) => return Err(e.into()),
     };
-    let mut cfg: Value =
+    let cfg: Value =
         serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
             .map_err(|e| internal(format!("配置文件 {} 解析失败：{e}", path.display())))?;
+    let (cfg, migration) = checked_config(cfg, path)?;
+    if let Some(raw) = migration {
+        write(path, &raw)?;
+    }
+    *active = Some(cfg.clone());
+    Ok(cfg)
+}
+
+fn checked_config(mut cfg: Value, path: &Path) -> Result<(Value,Option<Value>), RpcError> {
     if !cfg.is_object() {
         return Err(internal("配置文件必须是 JSON 对象"));
     }
@@ -82,6 +91,11 @@ pub(super) fn read_live(path: &Path, active: &mut Option<Value>) -> RpcResult {
     if let Some(v) = cfg.get_mut("image_generation_default") {
         changed |= migrate(v);
     }
+    if cfg["agent_types"].as_object().unwrap().values().any(|t|
+        t.get("command_timeout_ms").is_some() || t.get("command_max_timeout_ms").is_some()) {
+        static WARN: std::sync::Once = std::sync::Once::new();
+        WARN.call_once(|| eprintln!("[config] 模板命令超时已废弃并忽略，使用 command.grace_ms"));
+    }
     for (name, t) in cfg["agent_types"].as_object_mut().unwrap() {
         if !t["provider"].is_string()
             || !t["model"].is_string()
@@ -105,11 +119,55 @@ pub(super) fn read_live(path: &Path, active: &mut Option<Value>) -> RpcResult {
             e.message
         ))
     })?;
-    if let Some(raw) = migration {
-        write(path, &raw)?;
+    Ok((cfg, migration))
+}
+
+// Serialize with every other settings writer. Keep the raw JSON tree separate
+// from the runtime defaults and legacy migrations used to validate it.
+pub(in crate::native) fn edit_mcp(
+    core: &Core, name: &str, server: Option<Value>,
+    permit: impl FnOnce(&Connection) -> Result<(), RpcError>,
+) -> Result<Option<String>, RpcError> {
+    // Templates can hold config while reading the DB. Projection can hold DB
+    // while reading config. Never block for one mutex while owning the other.
+    let (mut active, conn) = loop {
+        let current = core.config_guard.lock().map_err(|_| internal("配置锁不可用"))?;
+        match core.db.try_lock() {
+            Ok(conn) => break (current,conn),
+            Err(std::sync::TryLockError::Poisoned(_)) => return Err(internal("数据库不可用")),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                drop(current);
+                drop(core.db.lock().map_err(|_| internal("数据库不可用"))?);
+            }
+        }
+    };
+    let mut raw: Value = match fs::read(&core.config) {
+        Ok(bytes) => serde_json::from_slice(bytes.strip_prefix(&[0xef,0xbb,0xbf]).unwrap_or(&bytes))
+            .map_err(|_| invalid("配置文件不是有效 JSON"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && active.is_none() =>
+            json!({"version":1,"providers":{},"agent_types":{}}),
+        _ => return Err(invalid("无法读取当前配置文件，拒绝覆盖")),
+    };
+    if !raw.is_object() || raw.get("mcp").is_some_and(|v| !v.is_object())
+        || raw["mcp"].get("servers").is_some_and(|v| !v.is_object()) {
+        return Err(invalid("配置文件或 mcp.servers 不是对象"));
     }
-    *active = Some(cfg.clone());
-    Ok(cfg)
+    if let Some(value) = server {
+        raw["mcp"]["servers"][name] = value;
+    } else if raw["mcp"]["servers"].as_object_mut().and_then(|m|m.remove(name)).is_none() {
+        return Err(invalid(format!("MCP 服务器 {name} 不存在")));
+    }
+    let (runtime,_) = checked_config(raw.clone(),&core.config)
+        .map_err(|_|invalid("原有配置未通过校验，未保存"))?;
+    permit(&conn)?;
+    write(&core.config, &raw).map_err(|_|internal("保存 MCP 配置失败"))?;
+    *active = Some(runtime);
+    super::super::mcp::apply(core,&raw["mcp"]);
+    let generation = super::super::mcp::generation(name);
+    drop(active);
+    drop(conn);
+    event(core, "", "config.changed", json!({}));
+    Ok(generation)
 }
 
 fn image_setting(value: &mut Value) -> Result<(), RpcError> {
@@ -188,6 +246,7 @@ fn normalize(cfg: &mut Value) -> Result<(), RpcError> {
         {
             t.as_object_mut().unwrap().remove("standing_requirements");
         }
+        if let Some(choices) = t.get("tool_overrides") { video_tools::validate(choices,false)?; }
         if t["tools_explicit"] != true {
             t.as_object_mut().unwrap().remove("tools_explicit");
         }
@@ -278,6 +337,10 @@ pub(super) fn target(cfg: &Value, v: &Value) -> RpcResult {
     Ok(json!({"provider_id":id,"model":model,"source":source}))
 }
 
+pub(crate) fn grace(cfg: &Value) -> u64 {
+    cfg["command"]["grace_ms"].as_u64().filter(|v| (1..=600_000).contains(v)).unwrap_or(5000)
+}
+
 fn redacted(core: &Core, cfg: &Value) -> Value {
     let mut providers = json!({});
     for (name, p) in cfg["providers"].as_object().unwrap() {
@@ -285,12 +348,12 @@ fn redacted(core: &Core, cfg: &Value) -> Value {
     }
     let mut types = json!({});
     for (name, t) in cfg["agent_types"].as_object().unwrap() {
-        types[name] = templates::public(name, t);
+        types[name] = templates::listed(cfg, name, t);
     }
     let screenshot = &cfg["browser"]["screenshot"];
     json!({
         "missing":!core.config.exists(),"configPath":core.config,"providers":providers,
-        "image_generation_default":cfg["image_generation_default"],"agentTypes":types,
+        "command":{"grace_ms":grace(cfg)},"image_generation_default":cfg["image_generation_default"],"video_analysis_default":cfg["video_analysis_default"],"agentTypes":types,
         "tools":templates::tools(),"profile":profile(cfg),
         "browser":{"screenshot":{
             "quality":screenshot["quality"].as_i64().filter(|v|(1..=100).contains(v)).unwrap_or(60),
@@ -311,6 +374,15 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
     let mut cfg = read_live(&core.config, &mut active)?;
     let out = match method {
         "config.get" => return Ok(redacted(core, &cfg)),
+        "command.setGrace" => {
+            let ms = p["graceMs"].as_u64().filter(|v| (1..=600_000).contains(v))
+                .ok_or_else(|| invalid("同步等待时间需要 1–600000 毫秒的整数"))?;
+            if !cfg["command"].is_null() && !cfg["command"].is_object() {
+                return Err(invalid("command 配置必须为对象"));
+            }
+            cfg["command"]["grace_ms"] = json!(ms);
+            json!({"graceMs":ms})
+        }
         "config.save" => {
             if mobile {
                 providers::check_mobile(&cfg, p)?;
@@ -336,6 +408,16 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
                 cfg["profile"] = next;
             }
             json!({"profile":profile(&cfg)})
+        }
+        "videoAnalysis.setDefault"=>{
+            let value=p.get("target").ok_or_else(||invalid("需要指定 target 或 null"))?;
+            if value.is_null(){
+                cfg.as_object_mut().unwrap().remove("video_analysis_default");
+            }else{
+                let (provider,model)=crate::native::video::analysis_target(&cfg,value)?;
+                cfg["video_analysis_default"]=json!({"provider_id":provider["provider_id"],"model":model});
+            }
+            json!({"target":cfg["video_analysis_default"]})
         }
         "imageGeneration.setDefault" => {
             let target = target(

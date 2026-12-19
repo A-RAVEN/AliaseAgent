@@ -737,6 +737,34 @@ fn assess(
     Ok(generation)
 }
 
+fn video_suffix(rows:&[Value])->String{
+    let mut suffix=String::new();
+    for row in rows {
+        for id in row["attachment_ids"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|s|s.starts_with("vid_")){
+            suffix.push_str(&format!("\n[视频引用 {id}]"));
+        }
+        for call in row["toolCalls"].as_array().into_iter().flatten(){
+            if call["videoRead"].is_object(){
+                let mut info=call["videoRead"].clone();
+                info.as_object_mut().unwrap().remove("cursor");
+                suffix.push_str(&format!("\n[视频提取记录 {info}]"));
+            }
+        }
+    }
+    suffix
+}
+#[test]
+fn video_summary_keeps_discrete_and_continuous_ranges(){
+    let result=video_suffix(&[json!({"attachment_ids":["vid_sample"],"toolCalls":[
+      {"videoRead":{"mode":"overview","hasAudio":true,"audio":"not_read","samples":[{"frame":2},{"frame":7}],"cursor":"omit-me"}},
+      {"videoRead":{"mode":"continuous","samples":[{"frame":3},{"frame":4}],"pixelRect":[0,0,80,96],"attempt":{"uploaded":false,"status":"failed"}}}
+    ]})]);
+    for part in ["vid_sample","overview","not_read","continuous","pixelRect","failed",r#""uploaded":false"#,r#""frame":7"#]{
+        assert!(result.contains(part));
+    }
+    assert!(!result.contains("omit-me"));
+}
+
 pub(super) async fn l1(
     turn: &Turn,
     cfg: &Config,
@@ -749,16 +777,18 @@ pub(super) async fn l1(
         .iter()
         .map(|r| {
             r["attachments"].as_array().map_or(0, Vec::len)
-                + r["attachment_ids"].as_array().map_or(0, Vec::len)
+                + r["attachment_ids"].as_array().into_iter().flatten().filter(|s|!s.as_str().is_some_and(|s|s.starts_with("vid_"))).count()
                 + r["toolCalls"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|call| !call["image"].is_null())
-                    .count()
+                    .map(|call|if call["videoRead"]["delivery"]=="extracted" && call["videoRead"]["attempt"]["uploaded"]==true{call["videoRead"]["imageCount"].as_u64().unwrap_or(0) as usize}else{usize::from(!call["image"].is_null())})
+                    .sum::<usize>()
         })
         .sum::<usize>();
-    let suffix = if images > 0 {
+    let mut suffix=video_suffix(rows);
+    let media_references=suffix.clone();
+    suffix+=&if images > 0 {
         format!(
             "\n\n（本段另有 {images} 张图片，已随原文压缩省略；原始记录仍在本地数据库，可用「真实上下文」查看）"
         )
@@ -780,7 +810,8 @@ pub(super) async fn l1(
     let generation = assess(
         turn, cfg, 1, lo, hi, &generated, raw, before, false, comparison,
     )?;
-    let (text, identity, cost, _) = generated;
+    let (text, mut identity, cost, _) = generated;
+    if !media_references.is_empty(){identity["videoReferences"]=json!(media_references);}
     let deps = refs.iter().map(|n| n.id).collect();
     Ok((
         Node {
@@ -812,7 +843,8 @@ pub(super) async fn l2(
         .collect::<Vec<_>>();
     let generated =
         if turn.member().is_none() || children.iter().all(|n| n.identity["parts"].is_array()) {
-            Some(summarize(turn, cfg, &parts, &mut vec![], 2, "").await?)
+            let refs=children.iter().filter_map(|n|n.identity["videoReferences"].as_str()).collect::<String>();
+            Some(summarize(turn, cfg, &parts, &mut vec![], 2, &refs).await?)
         } else {
             None
         };

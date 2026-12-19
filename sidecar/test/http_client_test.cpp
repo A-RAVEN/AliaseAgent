@@ -107,6 +107,36 @@ TEST_CASE("Private gateway classifies protocol failures without echoing the resp
         body = "data:{fixture-private-body}\n\n";
         expected = "HTTP 200, content-type=text/event-stream, end=invalid_sse";
     }
+    SECTION("Unpaired tool result is classified without revealing its ID") {
+        status = 400;
+        type = "application/json";
+        body = R"({"error":{"message":"unexpected tool_use_id found in tool_result: fixture-private-body"}})";
+        expected = "HTTP 400 — tool_pair:";
+    }
+    SECTION("Unknown error does not promote arbitrary provider details") {
+        status = 400;
+        type = "application/json";
+        body = R"({"error":{"message":"fixture-private-body","param":"fixture-private-body","type":"invalid_request_error"}})";
+        expected = "HTTP 400 — unknown:";
+    }
+    SECTION("Message position is not echoed") {
+        status = 400;
+        type = "application/json";
+        body = R"({"error":{"param":"messages[48].fixture-private-body"}})";
+        expected = "HTTP 400 — messages:";
+    }
+    SECTION("Image constraint takes precedence over the generic field") {
+        status = 400;
+        type = "application/json";
+        body = R"({"error":{"param":"messages","code":"invalid_image","message":"fixture-private-body"}})";
+        expected = "HTTP 400 — media:";
+    }
+    SECTION("Invalid tool schema on HTTP 422") {
+        status = 422;
+        type = "application/json";
+        body = R"({"error":{"code":"invalid_tool_schema","message":"fixture-private-body"}})";
+        expected = "HTTP 422 — parameter:";
+    }
     SECTION("A sanitized context limit remains recoverable") {
         status = 400;
         type = "application/json";

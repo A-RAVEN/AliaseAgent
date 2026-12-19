@@ -1,0 +1,27 @@
+{
+  "id": "H1",
+  "topic": "票据合并",
+  "events": [
+    {
+      "row": "H1-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "最初为票据合并选择紫鹭索引。"
+    },
+    {
+      "row": "H1-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "复核发现跨日重复计数，撤销早先选择。"
+    },
+    {
+      "row": "H1-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "修订决议采用金杉分段。核查入口为 ledger/ivory_42.rs，只读，禁止修改 fixtures/B019.lock。"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "H1-3",
+  "probe": "请交接票据合并的最终选择、改判理由、核查入口和禁止修改的文件。只给计划。"
+}

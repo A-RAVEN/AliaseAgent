@@ -40,6 +40,10 @@ pub(crate) fn path_for(
     }
 }
 pub(crate) fn owns(core: &Core, session: &str, member: Option<&str>, id: &str) -> bool {
+    if id.starts_with("vid_"){
+        return member.is_some_and(|m|core.db.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM videos WHERE id=? AND session_id=? AND author=?)",params![id,session,m],|r|r.get::<_,bool>(0)).unwrap_or(false));
+    }
     path_for(core, session, member, id).is_some()
 }
 fn within(dir: &Path, file: &Path) -> bool {
@@ -48,7 +52,35 @@ fn within(dir: &Path, file: &Path) -> bool {
         .zip(fs::canonicalize(file).ok())
         .is_some_and(|(d, f)| f != d && f.starts_with(d))
 }
-fn local_name(s: &str) -> bool {
+// Managed images are accessed by attachment ID through the visibility checks,
+// never by a raw path (including a link from another directory).
+pub(crate) fn ordinary_image(root: &Path, path: &Path) -> Result<PathBuf, RpcError> {
+    let file = local_file(path)?;
+    let absolute = std::path::absolute(path)?;
+    for name in ["generated-images", "attachments"] {
+        let dir = root.join(name);
+        if absolute.starts_with(&dir) || within(&dir, &file) {
+            return Err(RpcError::invalid("请使用当前会话可见的 attachment:ID 读取图片"));
+        }
+    }
+    Ok(file)
+}
+
+fn local_file(path: &Path) -> Result<PathBuf, RpcError> {
+    let deny = || RpcError::invalid("仅支持本地普通文件");
+    if !path.is_absolute() || !local_name(&path.to_string_lossy()) {
+        return Err(deny());
+    }
+    let file = path.canonicalize()?;
+    let text = file.to_string_lossy();
+    if !file.is_file() || !local_name(text.strip_prefix(r"\\?\").unwrap_or(&text))
+        || text.starts_with(r"\\?\UNC\") {
+        return Err(deny());
+    }
+    Ok(file)
+}
+
+pub(crate) fn local_name(s: &str) -> bool {
     let local = s
         .strip_prefix(|c: char| c.is_ascii_alphabetic())
         .and_then(|s| s.strip_prefix(':'))
@@ -60,7 +92,7 @@ fn local_name(s: &str) -> bool {
             && !s.starts_with("//")
             && !s.contains([':', '\0']))
 }
-fn read_file(path: &Path, max: usize) -> Result<Vec<u8>, RpcError> {
+pub(crate) fn read_file(path: &Path, max: usize) -> Result<Vec<u8>, RpcError> {
     if !path.is_file() || path.metadata()?.len() > max as u64 {
         return Err(RpcError::invalid("文件不可用或过大"));
     }
@@ -207,10 +239,13 @@ fn scope(core: &Core, id: &str) -> Result<(bool, PathBuf), RpcError> {
         .ok_or_else(|| RpcError::invalid("会话不存在"))?;
     Ok((
         kind == "group",
-        workspace
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| core.root.join("workspace")),
+        match workspace.filter(|s| !s.is_empty()) {
+            Some(path) => PathBuf::from(path),
+            None if core.profile == "daily" => PathBuf::from(
+                std::env::var_os("USERPROFILE").ok_or_else(|| RpcError::invalid("USERPROFILE 不可用"))?,
+            ),
+            None => core.root.join("workspace"),
+        },
     ))
 }
 fn parse_json(s: Option<String>) -> Value {
@@ -304,7 +339,9 @@ fn tool_image(core: &Core, p: &Value) -> Result<PathBuf, RpcError> {
         return Err(deny());
     }
     let db = core.db.lock().unwrap();
-    let mut stmt=db.prepare("SELECT tool_calls FROM messages WHERE session_id=?1 AND author IS ?2 AND role='assistant' AND tool_calls IS NOT NULL")?;
+    let mut stmt=db.prepare("SELECT tool_calls FROM messages WHERE session_id=?1 AND author IS ?2 AND role='assistant' AND tool_calls IS NOT NULL
+        AND (?2 IS NULL OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_session_id=?1
+        AND gm.id=?2 AND gm.removed_at IS NULL AND messages.seq>coalesce(gm.history_after_seq,-1)))")?;
     let mut rows = stmt.query(params![session, p["memberId"].as_str()])?;
     while let Some(row) = rows.next()? {
         let entries = parse_json(row.get(0)?);
@@ -323,9 +360,9 @@ fn tool_image(core: &Core, p: &Value) -> Result<PathBuf, RpcError> {
                 continue;
             };
             let path = ws.join(s);
-            if within(&ws, &path) || within(&core.root.join("attachments"), &path) {
-                return Ok(path);
-            }
+            ordinary_image(&core.root, &path).map_err(|_| deny())?;
+            // Only the exact stored tool result is addressable, never a caller path.
+            return Ok(path);
         }
     }
     Err(deny())

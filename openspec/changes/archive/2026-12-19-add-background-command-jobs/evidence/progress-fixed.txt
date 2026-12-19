@@ -1,0 +1,13 @@
+
+> alias-agent-web@0.0.0 test
+> vitest run src/group/commandJobs.test.ts
+
+
+ RUN  v5.1.1 E:/Projects/AliasAgent/web
+
+ ✓ src/group/commandJobs.test.ts (1 test) 5ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  02:11:49
+   Duration  350ms (transform 48%, import 38%, worker 8%, tests 5%)

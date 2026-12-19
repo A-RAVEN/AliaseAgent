@@ -1,0 +1,580 @@
+[
+  {
+    "time": "2026-12-19T02:37:36.352605+08:00",
+    "root": "<TEMP>\\aliasagent-mcp-v48jdp2b\\.aliasagent-dev",
+    "cli": "7626ee88320da97218f0c0c9a0f620c04e12a2144606df46c4a3d203cb77a2c8",
+    "core": "5466778ec790d1a0164f2f4c439b89a3b9ef073f477593a6f1a184b563dce516",
+    "service": " \"1.0.0\"",
+    "js": "68e6aae96c907bf00089dd48b9f2fdd06113e6588d9915f19852cb468f9296d8"
+  },
+  {
+    "time": "2026-12-19T02:37:37.058160+08:00",
+    "pid": 54800,
+    "port": 51959
+  },
+  {
+    "time": "2026-12-19T02:37:37.152667+08:00",
+    "method": "mcp.register",
+    "help": true,
+    "params": {},
+    "response": {
+      "conditions": [
+        "受信本机。command 和 url 二选一。"
+      ],
+      "documentation": "Docs/user-guide/web-core-shim.md",
+      "errors": {
+        "-32601": "目标核心未注册此方法，请核对版本。",
+        "-32602": "参数或目标状态不符合要求，详见核心返回的 message。",
+        "-32603": "核心执行错误，详见 message。"
+      },
+      "method": "mcp.register",
+      "notes": "写入配置并等待发现。stdio 以本机权限运行。请核对 state，failed 仍已保存。",
+      "parameters": {
+        "args": "array",
+        "command": "string",
+        "cwd": "string",
+        "enabled": "boolean",
+        "env": "object",
+        "headers": "object",
+        "name": "string",
+        "url": "string"
+      },
+      "paramsExample": {
+        "args": [],
+        "command": "my-mcp",
+        "enabled": false,
+        "name": "local"
+      },
+      "required": [
+        "name"
+      ],
+      "resultExample": {
+        "name": "local",
+        "ok": true,
+        "state": "disabled",
+        "tools": []
+      }
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:37.186403+08:00",
+    "method": "mcp.unregister",
+    "help": true,
+    "params": {},
+    "response": {
+      "conditions": [
+        "受信本机"
+      ],
+      "documentation": "Docs/user-guide/web-core-shim.md",
+      "errors": {
+        "-32601": "目标核心未注册此方法，请核对版本。",
+        "-32602": "参数或目标状态不符合要求，详见核心返回的 message。",
+        "-32603": "核心执行错误，详见 message。"
+      },
+      "method": "mcp.unregister",
+      "notes": "按名删除服务配置并撤销路由。",
+      "parameters": {
+        "name": "string"
+      },
+      "paramsExample": {
+        "name": "local"
+      },
+      "required": [
+        "name"
+      ],
+      "resultExample": {
+        "name": "local",
+        "ok": true,
+        "state": "removed"
+      }
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:37.227082+08:00",
+    "method": "mcp.status",
+    "help": true,
+    "params": {},
+    "response": {
+      "conditions": [],
+      "documentation": "Docs/user-guide/web-core-shim.md",
+      "errors": {
+        "-32601": "目标核心未注册此方法，请核对版本。",
+        "-32602": "参数或目标状态不符合要求，详见核心返回的 message。",
+        "-32603": "核心执行错误，详见 message。"
+      },
+      "method": "mcp.status",
+      "notes": "读取已配置 MCP 服务的连接状态。",
+      "parameters": {},
+      "paramsExample": {},
+      "required": [],
+      "resultExample": {
+        "servers": []
+      }
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:37.269400+08:00",
+    "method": "mcp.status",
+    "help": false,
+    "params": {},
+    "response": {
+      "servers": []
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:37.310030+08:00",
+    "method": "mcp.register",
+    "help": false,
+    "params": {
+      "name": "bad name",
+      "url": "https://invalid.local",
+      "command": "bad"
+    },
+    "response": {
+      "error": "name 只允许 A-Za-z0-9_- 的 1..32 个字符",
+      "ok": false
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:37.316032+08:00",
+    "before": "absent",
+    "after": "absent"
+  },
+  {
+    "time": "2026-12-19T02:37:37.700201+08:00",
+    "method": "mcp.register",
+    "help": false,
+    "params": {
+      "name": "files",
+      "command": "E:\\NodeJS\\node.exe",
+      "args": [
+        "E:\\Projects\\AliasAgent\\build\\batch-mcp-service\\node_modules\\@modelcontextprotocol\\server-filesystem\\dist\\index.js",
+        "<TEMP>\\aliasagent-mcp-v48jdp2b\\sample-a"
+      ]
+    },
+    "response": {
+      "name": "files",
+      "ok": true,
+      "state": "connected",
+      "tools": [
+        "mcp__files__create_directory",
+        "mcp__files__directory_tree",
+        "mcp__files__edit_file",
+        "mcp__files__get_file_info",
+        "mcp__files__list_allowed_directories",
+        "mcp__files__list_directory",
+        "mcp__files__list_directory_with_sizes",
+        "mcp__files__move_file",
+        "mcp__files__read_file",
+        "mcp__files__read_media_file",
+        "mcp__files__read_multiple_files",
+        "mcp__files__read_text_file",
+        "mcp__files__search_files",
+        "mcp__files__write_file"
+      ]
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:37.720701+08:00",
+    "children": [
+      [
+        55716,
+        "conhost.exe"
+      ],
+      [
+        51488,
+        "aliasagent-core.exe"
+      ],
+      [
+        55640,
+        "python.exe"
+      ],
+      [
+        784,
+        "node.exe"
+      ],
+      [
+        56092,
+        "conhost.exe"
+      ],
+      [
+        45008,
+        "conhost.exe"
+      ],
+      [
+        57324,
+        "node.exe"
+      ]
+    ]
+  },
+  {
+    "time": "2026-12-19T02:37:38.104061+08:00",
+    "method": "mcp.register",
+    "help": false,
+    "params": {
+      "name": "files",
+      "command": "E:\\NodeJS\\node.exe",
+      "args": [
+        "E:\\Projects\\AliasAgent\\build\\batch-mcp-service\\node_modules\\@modelcontextprotocol\\server-filesystem\\dist\\index.js",
+        "<TEMP>\\aliasagent-mcp-v48jdp2b\\sample-b"
+      ]
+    },
+    "response": {
+      "name": "files",
+      "ok": true,
+      "state": "connected",
+      "tools": [
+        "mcp__files__create_directory",
+        "mcp__files__directory_tree",
+        "mcp__files__edit_file",
+        "mcp__files__get_file_info",
+        "mcp__files__list_allowed_directories",
+        "mcp__files__list_directory",
+        "mcp__files__list_directory_with_sizes",
+        "mcp__files__move_file",
+        "mcp__files__read_file",
+        "mcp__files__read_media_file",
+        "mcp__files__read_multiple_files",
+        "mcp__files__read_text_file",
+        "mcp__files__search_files",
+        "mcp__files__write_file"
+      ]
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.125489+08:00",
+    "children": [
+      [
+        55716,
+        "conhost.exe"
+      ],
+      [
+        51488,
+        "aliasagent-core.exe"
+      ],
+      [
+        55640,
+        "python.exe"
+      ],
+      [
+        39984,
+        "node.exe"
+      ],
+      [
+        45408,
+        "conhost.exe"
+      ],
+      [
+        45008,
+        "conhost.exe"
+      ],
+      [
+        57324,
+        "node.exe"
+      ],
+      [
+        25356,
+        "msedge.exe"
+      ],
+      [
+        40952,
+        "msedge.exe"
+      ]
+    ]
+  },
+  {
+    "time": "2026-12-19T02:37:38.134491+08:00",
+    "beforeRestart": "4bf4f7c3fc45053df230a2aad06f2bed91db4ee39d13608a1d9a471dd819a1f2"
+  },
+  {
+    "time": "2026-12-19T02:37:38.153489+08:00",
+    "children": [
+      [
+        55716,
+        "conhost.exe"
+      ],
+      [
+        51488,
+        "aliasagent-core.exe"
+      ],
+      [
+        55640,
+        "python.exe"
+      ],
+      [
+        39984,
+        "node.exe"
+      ],
+      [
+        45408,
+        "conhost.exe"
+      ],
+      [
+        45008,
+        "conhost.exe"
+      ],
+      [
+        57324,
+        "node.exe"
+      ],
+      [
+        25356,
+        "msedge.exe"
+      ],
+      [
+        40952,
+        "msedge.exe"
+      ]
+    ]
+  },
+  {
+    "time": "2026-12-19T02:37:38.195293+08:00",
+    "method": "core.shutdown",
+    "help": false,
+    "params": {},
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.222306+08:00",
+    "exit": 0,
+    "alive": [],
+    "listening": false,
+    "serviceEvents": [
+      "[MCP] files started pid=784",
+      "[MCP] files connected version=2025-06-18 tools=14",
+      "[MCP] files exited pid=784 exit code: 0",
+      "[MCP] files reaped pid=784 exit code: 0",
+      "[MCP] files started pid=39984",
+      "[MCP] files connected version=2025-06-18 tools=14",
+      "[MCP] files exited pid=39984 exit code: 0",
+      "[MCP] files reaped pid=39984 exit code: 0"
+    ]
+  },
+  {
+    "time": "2026-12-19T02:37:38.239056+08:00",
+    "pid": 50344,
+    "port": 51987
+  },
+  {
+    "time": "2026-12-19T02:37:38.303350+08:00",
+    "afterRestart": "4bf4f7c3fc45053df230a2aad06f2bed91db4ee39d13608a1d9a471dd819a1f2"
+  },
+  {
+    "time": "2026-12-19T02:37:38.348791+08:00",
+    "method": "mcp.status",
+    "help": false,
+    "params": {},
+    "response": {
+      "servers": [
+        {
+          "era": null,
+          "lastConnectedAt": null,
+          "lastError": null,
+          "name": "files",
+          "protocolVersion": null,
+          "state": "connecting",
+          "toolCount": 0,
+          "transport": "stdio"
+        }
+      ]
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.603810+08:00",
+    "method": "mcp.status",
+    "help": false,
+    "params": {},
+    "response": {
+      "servers": [
+        {
+          "era": "legacy",
+          "lastConnectedAt": "2026-12-18T18:37:38.587Z",
+          "lastError": null,
+          "name": "files",
+          "protocolVersion": "2025-06-18",
+          "state": "connected",
+          "toolCount": 14,
+          "transport": "stdio"
+        }
+      ]
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.622509+08:00",
+    "children": [
+      [
+        25172,
+        "conhost.exe"
+      ],
+      [
+        52684,
+        "aliasagent-core.exe"
+      ],
+      [
+        53632,
+        "node.exe"
+      ],
+      [
+        46636,
+        "python.exe"
+      ],
+      [
+        57180,
+        "conhost.exe"
+      ],
+      [
+        40192,
+        "conhost.exe"
+      ]
+    ]
+  },
+  {
+    "time": "2026-12-19T02:37:38.670701+08:00",
+    "method": "mcp.unregister",
+    "help": false,
+    "params": {
+      "name": "files"
+    },
+    "response": {
+      "name": "files",
+      "ok": true,
+      "state": "removed"
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.714891+08:00",
+    "method": "mcp.unregister",
+    "help": false,
+    "params": {
+      "name": "files"
+    },
+    "response": {
+      "error": "MCP 服务器 files 不存在",
+      "ok": false
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.758392+08:00",
+    "method": "mcp.status",
+    "help": false,
+    "params": {},
+    "response": {
+      "servers": []
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.836625+08:00",
+    "method": "mcp.register",
+    "help": false,
+    "params": {
+      "name": "files",
+      "command": "<TEMP>\\aliasagent-mcp-v48jdp2b\\no-such-program.exe"
+    },
+    "response": {
+      "error": "无法启动命令，请检查程序是否存在及执行权限",
+      "name": "files",
+      "ok": true,
+      "state": "failed",
+      "tools": []
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.878725+08:00",
+    "method": "mcp.status",
+    "help": false,
+    "params": {},
+    "response": {
+      "servers": [
+        {
+          "era": null,
+          "lastConnectedAt": null,
+          "lastError": "无法启动命令，请检查程序是否存在及执行权限",
+          "name": "files",
+          "protocolVersion": null,
+          "state": "failed",
+          "toolCount": 0,
+          "transport": "stdio"
+        }
+      ]
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.929255+08:00",
+    "method": "mcp.unregister",
+    "help": false,
+    "params": {
+      "name": "files"
+    },
+    "response": {
+      "name": "files",
+      "ok": true,
+      "state": "removed"
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.971152+08:00",
+    "method": "mcp.status",
+    "help": false,
+    "params": {},
+    "response": {
+      "servers": []
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:38.992997+08:00",
+    "children": [
+      [
+        25172,
+        "conhost.exe"
+      ],
+      [
+        52684,
+        "aliasagent-core.exe"
+      ],
+      [
+        46636,
+        "python.exe"
+      ],
+      [
+        57180,
+        "conhost.exe"
+      ],
+      [
+        4568,
+        "node.exe"
+      ],
+      [
+        30792,
+        "msedge.exe"
+      ],
+      [
+        5528,
+        "msedge.exe"
+      ]
+    ]
+  },
+  {
+    "time": "2026-12-19T02:37:39.039293+08:00",
+    "method": "core.shutdown",
+    "help": false,
+    "params": {},
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "time": "2026-12-19T02:37:39.055508+08:00",
+    "exit": 0,
+    "alive": [],
+    "listening": false,
+    "serviceEvents": [
+      "[MCP] files started pid=53632",
+      "[MCP] files connected version=2025-06-18 tools=14",
+      "[MCP] files exited pid=53632 exit code: 0",
+      "[MCP] files reaped pid=53632 exit code: 0",
+      "[MCP] files launch failed: 无法启动命令，请检查程序是否存在及执行权限"
+    ]
+  }
+]

@@ -1,0 +1,39 @@
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.23s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 1 test
+[MCP] files started pid=27908
+Secure MCP Filesystem Server running on stdio
+Client does not support MCP Roots, using allowed directories set from server args: [
+  '<HOME>\\AppData\\Local\\Temp\\4ccf85e9-d61e-4b7e-b40e-2915862755f6\\sample'
+]
+[MCP] files connected version=2025-06-18 tools=14
+first={"name":"files","ok":true,"state":"connected","tools":["mcp__files__create_directory","mcp__files__directory_tree","mcp__files__edit_file","mcp__files__get_file_info","mcp__files__list_allowed_directories","mcp__files__list_directory","mcp__files__list_directory_with_sizes","mcp__files__move_file","mcp__files__read_file","mcp__files__read_media_file","mcp__files__read_multiple_files","mcp__files__read_text_file","mcp__files__search_files","mcp__files__write_file"]}
+sample=b7755586-20b1-4ec8-a675-561839f9bacd actual={"content":"[FILE] b7755586-20b1-4ec8-a675-561839f9bacd.txt","ok":true}
+[MCP] files exited pid=27908 exit code: 0
+[MCP] files reaped pid=27908 exit code: 0
+[MCP] files started pid=6612
+Secure MCP Filesystem Server running on stdio
+Client does not support MCP Roots, using allowed directories set from server args: [
+  '<HOME>\\AppData\\Local\\Temp\\4ccf85e9-d61e-4b7e-b40e-2915862755f6\\sample'
+]
+[MCP] files connected version=2025-06-18 tools=14
+[MCP] files exited pid=6612 exit code: 0
+[MCP] files reaped pid=6612 exit code: 0
+[MCP] files started pid=50108
+Secure MCP Filesystem Server running on stdio
+Client does not support MCP Roots, using allowed directories set from server args: [
+  '<HOME>\\AppData\\Local\\Temp\\4ccf85e9-d61e-4b7e-b40e-2915862755f6\\sample'
+]
+[MCP] files connected version=2025-06-18 tools=14
+[MCP] files exited pid=50108 exit code: 0
+[MCP] files reaped pid=50108 exit code: 0
+[MCP] files started pid=53596
+[MCP] files discovery failed: MCP 发现超时
+deadline=4034ms result={"error":"MCP 发现超时","name":"files","ok":true,"state":"failed","tools":[]}
+[MCP] files shutdown timed out pid=53596
+[MCP] files reaped pid=53596 exit code: 1
+test native::mcp::registration::tests::mcp_file_service ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 252 filtered out; finished in 10.10s

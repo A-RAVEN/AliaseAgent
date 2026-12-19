@@ -119,7 +119,7 @@ pub(super) fn prepare(
     } else {
         &p["overrides"]
     };
-    let overrides = templates::overrides(incoming, t, external)?;
+    let overrides = templates::overrides(cfg, incoming, t, external)?;
     let value = overrides.as_ref().unwrap_or(&Value::Null);
     templates::effective(cfg, t, value)?;
     Ok(Some(Edit {
@@ -181,6 +181,7 @@ pub(super) fn modify_in(
             params![member, id],
         )?;
         prompts::bind(
+            cfg,
             tx,
             id,
             Some(&member),

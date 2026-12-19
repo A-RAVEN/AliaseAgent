@@ -12,6 +12,8 @@ use tokio::{
     task::JoinHandle,
 };
 mod http;
+mod registration;
+pub(super) use registration::{manage, redact_call};
 mod protocol;
 mod stdio;
 mod tools;
@@ -93,6 +95,7 @@ fn validate(name: &str, s: &Value) -> Result<bool, &'static str> {
 }
 
 struct Snapshot {
+    generation: String,
     row: Value,
     tools: Vec<Tool>,
 }
@@ -112,6 +115,7 @@ impl Snapshot {
             Err(_) => "failed",
         };
         Self {
+            generation: super::new_id(),
             row: json!({"name":name,"transport":transport,"state":state,"era":null,
             "protocolVersion":null,"toolCount":0,"lastError":valid.err(),"lastConnectedAt":null}),
             tools: vec![],
@@ -148,7 +152,7 @@ fn binding(server: &str, config: &Value, raw: &str, definition: &Value) -> Strin
 pub(super) fn bindings() -> BTreeMap<String, String> {
     routes()
         .into_iter()
-        .map(|(_, _, d, b)| (d["name"].as_str().unwrap().to_owned(), b))
+        .map(|(_, _, d, b, _)| (d["name"].as_str().unwrap().to_owned(), b))
         .collect()
 }
 
@@ -221,10 +225,15 @@ pub(super) fn apply(core: &Core, mcp: &Value) {
                 calls: rx,
             };
             Some(tokio::spawn(async move {
-                if let Some(previous) = preceding {
-                    let _ = previous.await;
+                let deadline = tokio::time::Instant::now() + limits.connect;
+                if let Some(mut previous) = preceding {
+                    if tokio::time::timeout_at(deadline, &mut previous).await.is_err() {
+                        runtime.view.lock().unwrap().failed("等待上个连接退出超时");
+                        let _ = previous.await;
+                        return;
+                    }
                 }
-                runtime.run().await;
+                runtime.run(deadline).await;
             }))
         } else {
             None
@@ -274,8 +283,11 @@ pub fn status(_: &Core) -> RpcResult {
 
 // A name may be ambiguous across server names containing "__". Never infer
 // the destination by splitting the public name or by accepting a later collision.
-fn routes() -> Vec<(mpsc::Sender<Call>, String, Value, String)> {
-    let mgr = MANAGER.lock().unwrap();
+type Route = (mpsc::Sender<Call>, String, Value, String, String);
+fn routes() -> Vec<Route> {
+    routes_for(&MANAGER.lock().unwrap())
+}
+fn routes_for(mgr: &Manager) -> Vec<Route> {
     let mut names = BTreeMap::<String, usize>::new();
     let mut routes = vec![];
     for (server, s) in &mgr.active {
@@ -287,20 +299,32 @@ fn routes() -> Vec<(mpsc::Sender<Call>, String, Value, String)> {
                 t.raw.clone(),
                 t.definition.clone(),
                 binding(server, &s.config, &t.raw, &t.definition),
+                snapshot.generation.clone(),
             ));
         }
     }
-    routes.retain(|(_, _, d, _)| names[d["name"].as_str().unwrap()] == 1);
+    routes.retain(|(_, _, d, _, _)| names[d["name"].as_str().unwrap()] == 1);
     routes
 }
-pub async fn definitions(_: &Core, _: &[String]) -> Vec<Value> {
-    routes().into_iter().map(|(_, _, d, _)| d).collect()
+pub(super) fn refresh(names: &mut Vec<String>, template: &mut Value, defs: &mut Value) {
+    names.retain(|n| !n.starts_with("mcp__"));
+    let items = defs.as_array_mut().expect("tool definitions");
+    items.retain(|t| !t["name"].as_str().is_some_and(|n| n.starts_with("mcp__")));
+    let mut sources = json!({});
+    for (_, _, d, binding, generation) in routes() {
+        let name = d["name"].as_str().unwrap().to_owned();
+        sources[&name] = json!([binding, generation]);
+        names.push(name);
+        items.push(d);
+    }
+    template["_mcpSources"] = sources;
 }
 pub async fn call(
     _: &Core,
     name: &str,
     input: &Value,
     expected: Option<&str>,
+    source: &Value,
     recheck: Option<Box<dyn FnOnce() -> bool + Send>>,
 ) -> RpcResult {
     let unavailable = || {
@@ -308,15 +332,16 @@ pub async fn call(
             "MCP: tool \"{name}\" is not available: 未发现唯一可用的工具或服务器已关闭"
         ))
     };
-    let Some((calls, raw, _, binding)) =
-        routes().into_iter().find(|(_, _, d, _)| d["name"] == name)
+    let Some((calls, raw, _, binding, generation)) =
+        routes().into_iter().find(|(_, _, d, _, _)| d["name"] == name)
     else {
         return Ok(unavailable());
     };
     if !input.is_object() {
         return Ok(error("MCP 工具参数必须是对象"));
     }
-    if expected.is_some_and(|b| b != binding) {
+    if expected.is_some_and(|b| b != binding)
+        || source[0] != binding || source[1] != generation {
         return Ok(unavailable());
     }
     let (reply, result) = oneshot::channel();
@@ -347,7 +372,7 @@ struct Runtime {
     calls: mpsc::Receiver<Call>,
 }
 impl Runtime {
-    async fn open(&mut self) -> Option<Connection> {
+    async fn open(&mut self, deadline: tokio::time::Instant) -> Option<Connection> {
         if *self.shutdown.borrow() {
             return None;
         }
@@ -356,13 +381,17 @@ impl Runtime {
         let mut conn = match Connection::new(&self.core, name, &self.config, self.limits) {
             Ok(c) => c,
             Err(reason) => {
-                eprintln!("[MCP] {name} launch failed: {reason}");
-                self.view.lock().unwrap().failed(&reason);
+                let safe = registration::safe_reason(&reason, true);
+                eprintln!("[MCP] {name} launch failed: {safe}");
+                self.view.lock().unwrap().failed(safe);
                 return None;
             }
         };
         let result = tokio::select! {biased;
             _=self.shutdown.changed()=>Err("已关闭".to_string()),
+            // Legacy servers may ignore the probe for the first full window.
+            // Bound initialization and all pages by a second, shared window.
+            _=tokio::time::sleep_until(deadline + self.limits.connect)=>Err("MCP 发现超时".into()),
             r=conn.discover(name)=>r,
         };
         match result {
@@ -376,15 +405,21 @@ impl Runtime {
                 Some(conn)
             }
             Err(reason) => {
-                eprintln!("[MCP] {name} discovery failed: {reason}");
-                self.view.lock().unwrap().failed(&reason);
+                let safe = if conn.probe_timed_out && conn.version.is_empty() {
+                    let cause = if reason.contains("超时") || reason.contains("没有响应") {
+                        "超时"
+                    } else { registration::safe_reason(&reason, false) };
+                    format!("探针超时 {} ms，initialize 失败：{cause}",self.limits.connect.as_millis())
+                } else { registration::safe_reason(&reason, false).to_owned() };
+                eprintln!("[MCP] {name} discovery failed: {safe}");
+                self.view.lock().unwrap().failed(&safe);
                 conn.close().await;
                 None
             }
         }
     }
-    async fn run(mut self) {
-        let mut conn = self.open().await;
+    async fn run(mut self, deadline: tokio::time::Instant) {
+        let mut conn = self.open(deadline).await;
         while !*self.shutdown.borrow() {
             let Some(mut call) = (tokio::select! {biased;
                 _=self.shutdown.changed()=>None,
@@ -401,7 +436,7 @@ impl Runtime {
                 continue;
             }
             if conn.is_none() {
-                conn = self.open().await;
+                conn = self.open(tokio::time::Instant::now() + self.limits.connect).await;
             }
             if *self.shutdown.borrow() {
                 break;
@@ -449,7 +484,7 @@ impl Runtime {
                     } else if e.status == Some(404) {
                         "会话已失效（HTTP 404），下一次调用会重连；本次调用失败".into()
                     } else {
-                        e.message
+                        registration::diagnostic(&self.config, e.code, &e.message)
                     };
                     let _ = call.reply.send(error(format!("MCP {name}: {message}")));
                     self.view.lock().unwrap().failed(&message);
@@ -558,4 +593,8 @@ where
     probe(public).await;
     MANAGER.lock().unwrap().active.remove(name);
     assert_eq!(delivery.await.unwrap(), 1);
+}
+
+pub(super) fn generation(name: &str) -> Option<String> {
+    MANAGER.lock().unwrap().active.get(name).map(|s| s.view.lock().unwrap().generation.clone())
 }

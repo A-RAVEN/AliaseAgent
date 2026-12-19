@@ -1,0 +1,638 @@
+//! Attach media only while the authorized gateway request is being assembled.
+use super::*;
+#[cfg(test)]
+mod tests;
+use crate::native::video;
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+#[derive(Default)]
+pub(in crate::native::chat) struct Delivery {
+    frames: usize,
+    bytes: usize,
+    native_bytes: usize,
+    files: HashMap<String, private::Snapshot>,
+    pending: HashMap<String, Vec<Value>>,
+    cache: Option<(String, Value)>,
+}
+
+pub fn native(cfg: &Config) -> bool {
+    !cfg.external()
+        && video::messages_route(&cfg.provider)
+        && cfg.provider["models"]
+            .as_array()
+            .and_then(|a| a.iter().find(|e| e["id"] == cfg.model))
+            .is_some_and(|e| video::declaration(e) == "declared" && e["kind"] != "video")
+}
+pub fn member_info(core: &Core, sid: &str, mid: &str) -> RpcResult {
+    let cfg = Config::load(core, sid, Some(mid))?;
+    let catalog = cfg.provider["models"]
+        .as_array()
+        .and_then(|a| a.iter().find(|e| e["id"] == cfg.model))
+        .unwrap_or(&Value::Null);
+    let frames = cfg.names.iter().any(|n| n == "read_video_frames");
+    let overview = cfg.names.iter().any(|n| n == "video_overview");
+    let config = store::load_config(core)?;
+    let proxy = video::analysis_target(&config, &config["video_analysis_default"]).is_ok();
+    let mut states = store::resolved_tools(&config,&cfg.template)["toolStates"].clone();
+    for (name,state) in states.as_object_mut().unwrap() {
+        if state["enabled"] == true && !cfg.names.contains(name) {
+            state["enabled"]=json!(false);
+            state["reason"]=json!("成员工具子集未包含此项");
+        }
+    }
+    let protocol = if cfg.external() {
+        "external"
+    } else {
+        "messages"
+    };
+    Ok(
+        json!({"memberId":mid,"providerId":cfg.provider["provider_id"],"model":cfg.model,"source":cfg.provider["discovered_at"],
+       "toolStates":states,"canReadPath":cfg.names.iter().any(|n|n=="read_file"),"protocol":protocol,"inlineBytes":NATIVE_LIMIT,"declaration":video::declaration(catalog),"native":native(&cfg),"images":pictures(&cfg),
+       "frames":frames,"overview":overview,"proxy":proxy,"mode":if native(&cfg){"优先原生视频 · 单次合计 7 MiB，受网关支持限制"}else if video::declaration(catalog)=="declared"&&!cfg.external(){"当前接口不兼容原生视频，按权限查看画面"}else if !frames&&!overview{"未启用视频工具"}
+        else if pictures(&cfg){"按需查看画面"}else if proxy{"视觉委托"}else{"仅元数据"}}),
+    )
+}
+fn pictures(cfg: &Config) -> bool {
+    if !cfg.external() {
+        return cfg.images;
+    }
+    cfg.provider["kind"] == "codex"
+        && cfg.template["input_modalities"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == "image"))
+}
+mod private;
+fn authorized(turn: &Turn, id: &str) -> Result<video::Video, RpcError> {
+    turn.check()?;
+    turn.validate(&*db(&turn.core)?)?;
+    let mid = turn.member().ok_or_else(|| invalid("需要群成员身份"))?;
+    if id.starts_with("private_") { return private::load(turn,id); }
+    video::load(
+        &turn.core,
+        id,
+        "",
+        Some((
+            &turn.sid,
+            mid,
+            turn.lease["visibilitySeq"].as_i64().unwrap_or(i64::MAX),
+        )),
+    )
+}
+pub fn note(turn: &Turn, cfg: &Config, id: &str) -> String {
+    match authorized(turn, id) {
+        Err(_) => format!("[视频 {id} 不可用]"),
+        Ok(v) => format!(
+            "[video_id={id}，{}×{}，{} ms，{}。{}]",
+            v.index.width,
+            v.index.height,
+            v.index.end as f64 / 1000.,
+            if v.index.audio {
+                "含音轨，处理情况未知"
+            } else {
+                "无音轨"
+            },
+            {
+                let names=cfg.names.iter().filter(|n|matches!(n.as_str(),"read_video"|"video_overview"|"read_video_frames"))
+                    .map(String::as_str).collect::<Vec<_>>();
+                let initial=if native(cfg) {"新视频优先使用原生输入。"} else {""};
+                let available=if names.is_empty() {"未启用视频回看工具".to_owned()} else {
+                    format!("按权限使用 {}，抽样不能排除短暂事件",names.join("、"))
+                };
+                format!("{initial}{available}")
+            }
+        ),
+    }
+}
+
+const NATIVE_LIMIT: usize = 7 * 1024 * 1024;
+fn native_block(id: &str, bytes: &[u8], a: i64, b: i64) -> Result<Value, RpcError> {
+    if bytes.len() > NATIVE_LIMIT {
+        return Err(invalid(
+            "视频超过本地 Messages 内联上限，可选取更短片段或用连续帧查看",
+        ));
+    }
+    Ok(
+        json!({"type":"video","source":{"type":"base64","media_type":"video/mp4","data":STANDARD.encode(bytes)},
+        "_video":{"videoId":id,"mode":"native","startMs":a as f64/1000.,"endMs":b as f64/1000.,"bytes":bytes.len(),
+        "reserve":((b-a+999999)/1000000)*1024,"frames":"unknown","audio":"unknown","transcript":"unknown"}}),
+    )
+}
+
+pub fn initial(turn: &Turn, cfg: &Config, messages: &mut [Value]) -> Result<(), RpcError> {
+    if !native(cfg) || turn.member().is_none() {
+        return Ok(());
+    }
+    let Some(seq) = turn.lease["triggerSeq"].as_i64() else {
+        return Ok(());
+    };
+    let raw:Option<String>=db(&turn.core)?.query_row("SELECT attachments FROM messages WHERE session_id=? AND seq=? AND visibility='public' AND role='user'",params![turn.sid,seq],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
+    let mut total = 0;
+    for id in parse(raw)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l["id"].as_str().filter(|s| s.starts_with("vid_")))
+    {
+        // The same public trigger may produce a fresh lease (a reminder or a resume).
+        // A persisted dispatch is sufficient to suppress even an unconfirmed retry.
+        let dispatched:bool=db(&turn.core)?.query_row(
+           "SELECT EXISTS(SELECT 1 FROM gateway_attempts g, json_each(g.record,'$.videoDeliveries') d
+            WHERE g.session_id=? AND g.member_id=? AND json_extract(g.record,'$.triggerSeq')=?
+            AND json_extract(d.value,'$.mode')='native' AND json_extract(d.value,'$.tool') IS NULL
+            AND json_extract(d.value,'$.videoId')=?)",
+            params![turn.sid,turn.member(),seq,id],|r|r.get(0))?;
+        if dispatched {
+            continue;
+        }
+        let v = authorized(turn, id)?;
+        let Some(blocks) = messages
+            .iter_mut()
+            .rev()
+            .filter(|m| m["role"] == "user")
+            .find_map(|m| {
+                m["content"].as_array_mut().filter(|a| {
+                    a.iter().any(|b| {
+                        b["text"]
+                            .as_str()
+                            .is_some_and(|t| t.starts_with(&format!("[video_id={id}，")))
+                    })
+                })
+            })
+        else {
+            continue;
+        };
+        let block = if total + v.bytes.len() > NATIVE_LIMIT {
+            json!({"type":"text","text":"视频超过 Messages 内联上限，未提交原片。可用概览或精读。"})
+        } else {
+            total += v.bytes.len();
+            native_block(id, &v.bytes, 0, v.index.end)?
+        };
+        blocks.push(block);
+    }
+    Ok(())
+}
+pub fn attach_results(turn: &Turn, messages: &mut Vec<Value>) {
+    let mut state = turn.video.lock().unwrap();
+    if state.pending.is_empty() {
+        return;
+    }
+    let mut extra = vec![];
+    for block in messages
+        .iter_mut()
+        .rev()
+        .flat_map(|m| m["content"].as_array_mut().into_iter().flatten())
+    {
+        if block["type"] != "tool_result" {
+            continue;
+        }
+        if let Some(blocks) = block["tool_use_id"]
+            .as_str()
+            .and_then(|k| state.pending.remove(k))
+        {
+            if blocks.first().is_some_and(|b| b["type"] == "video") {
+                // Messages supports native video in user content, outside tool_result.
+                extra.extend(blocks)
+            } else {
+                let mut parts = vec![json!({"type":"text","text":block["content"]})];
+                parts.extend(blocks);
+                block["content"] = json!(parts);
+            }
+        }
+    }
+    if !extra.is_empty() {
+        messages.push(json!({"role":"user","content":extra}));
+    }
+}
+
+fn visit(messages: &mut [Value], mut f: impl FnMut(&mut Value)) {
+    for b in messages
+        .iter_mut()
+        .flat_map(|m| m["content"].as_array_mut().into_iter().flatten())
+    {
+        if b["type"] == "tool_result" {
+            for child in b["content"].as_array_mut().into_iter().flatten() {
+                f(child)
+            }
+        } else {
+            f(b)
+        }
+    }
+}
+/// Keep new video pages intact. Their cursors describe the exact prefix
+/// delivered, so only older still images can be omitted at this stage.
+pub fn fit_pictures(messages: &mut [Value], limit: usize) -> Result<(), RpcError> {
+    let mut count = 0;
+    let mut bytes = 0;
+    let mut mixed = false;
+    visit(messages, |b| {
+        if b.get("_video").is_some() {
+            mixed = true;
+        }
+        if b["type"] == "image" {
+            count += 1;
+        }
+        if matches!(b["type"].as_str(), Some("video" | "image")) {
+            bytes += b["source"]["data"].as_str().map_or(0, str::len);
+        }
+    });
+    if !mixed || count == 0 {
+        return Ok(());
+    }
+    if count >= 15 {
+        let mut position = 0;
+        visit(messages, |b| {
+            if b["type"] != "image" {
+                return;
+            }
+            position += 1;
+            if b.get("_video").is_some() {
+                return;
+            }
+            let data = b["source"]["data"].as_str().unwrap_or_default();
+            if let Some(dim) = STANDARD
+                .decode(data)
+                .ok()
+                .and_then(|v| crate::native::resources::probe(&v).ok())
+            {
+                let (w, h) = (
+                    dim["width"].as_u64().unwrap_or(0),
+                    dim["height"].as_u64().unwrap_or(0),
+                );
+                if w.max(h) > 4096 {
+                    bytes -= data.len();
+                    *b = json!({"type":"text","text":format!("[图片已省略：历史图 {position}（{w}x{h} 像素，本次请求图片数 ≥15 时单边上限 4096）]")});
+                }
+            }
+        });
+    }
+    if bytes > limit {
+        let mut position = 0;
+        visit(messages, |b| {
+            if b["type"] != "image" {
+                return;
+            }
+            position += 1;
+            if bytes > limit && b.get("_video").is_none() {
+                bytes -= b["source"]["data"].as_str().map_or(0, str::len);
+                *b = json!({"type":"text","text":format!("[图片已省略：历史图 {position}（本次请求的媒体负载超过 {limit} 字节上限）]")});
+            }
+        });
+    }
+    if bytes > limit {
+        return Err(invalid("本次视频画面超出可用预算，未发送"));
+    }
+    Ok(())
+}
+
+pub fn outgoing(turn: &Turn, msgs: &[Value]) -> Result<(String, Vec<Value>), RpcError> {
+    if !msgs.iter().any(|m| {
+        m["content"].as_array().is_some_and(|a| {
+            a.iter().any(|b| {
+                b.get("_video").is_some() || b["type"] == "tool_result" && b["content"].is_array()
+            })
+        })
+    }) {
+        return Ok((serde_json::to_string(msgs)?, vec![]));
+    }
+    let mut deliveries = vec![];
+    let mut grants = vec![];
+    let mut m = msgs.to_vec();
+    visit(&mut m, |b| {
+        if let Some(info) = b.as_object_mut().and_then(|o| o.remove("_video")) {
+            if let Some(name) = info["tool"].as_str() {
+                let grant = b
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("_grant")
+                    .unwrap_or_default();
+                grants.push((name.to_owned(), grant.as_str().map(str::to_owned)));
+            }
+            deliveries.push(info);
+        }
+    });
+    for id in deliveries
+        .iter()
+        .filter_map(|v| v["videoId"].as_str())
+        .collect::<HashSet<_>>()
+    {
+        authorized(turn, id)?;
+    }
+    for (name, execution) in grants {
+        let mut original = turn.clone();
+        original.work_execution = execution;
+        work::recheck(&original, &name)?;
+    }
+    if deliveries
+        .iter()
+        .filter_map(|d| d["bytes"].as_u64())
+        .sum::<u64>()
+        > NATIVE_LIMIT as u64
+    {
+        return Err(invalid("合计超过视频内联上限，未发送"));
+    }
+    let wire = serde_json::to_string(&m)?;
+    if !deliveries.is_empty() && wire.len() > 48 * 1024 * 1024 {
+        return Err(invalid("视频或画面超过请求体上限，未发送"));
+    }
+    Ok((wire, deliveries))
+}
+pub fn attempted(messages: &[Value]) -> Vec<Value> {
+    let mut items = vec![];
+    for b in messages
+        .iter()
+        .flat_map(|m| m["content"].as_array().into_iter().flatten())
+    {
+        if b["type"] == "tool_result" {
+            for part in b["content"].as_array().into_iter().flatten() {
+                if let Some(info) = part.get("_video") {
+                    items.push(info.clone())
+                }
+            }
+        } else if let Some(info) = b.get("_video") {
+            items.push(info.clone())
+        }
+    }
+    items
+}
+pub fn snapshot(messages: &[Value]) -> Vec<Value> {
+    let mut result = messages.to_vec();
+    visit(&mut result, |b| {
+        if b["_video"].is_object() {
+            *b = json!({"type":b["type"],"media":b["_video"]})
+        }
+    });
+    result
+}
+pub fn release(messages: &mut [Value]) -> bool {
+    let mut changed = false;
+    visit(messages, |b| {
+        if b["_video"].is_object() {
+            *b = json!({"type":"text","text":format!("[视频媒体已从后续请求省略 {}]",b["_video"])});
+            changed = true;
+        }
+    });
+    changed
+}
+
+fn delegated_messages(page: &Value, p: &Value, blocks: &[Value]) -> Vec<Value> {
+    let mapping =
+        json!({"mode":page["mode"],"samples":page["samples"],"pixelRect":page["pixelRect"]});
+    let mut content = vec![
+        json!({"type":"text","text":format!("按画面时间描述可见事实。只分析提供的画面，不能推断音轨。{}\n{}",mapping,p["question"].as_str().unwrap_or(""))}),
+    ];
+    content.extend(
+        blocks
+            .iter()
+            .map(|b| json!({"type":"image","source":b["source"]})),
+    );
+    vec![json!({"role":"user","content":content})]
+}
+
+async fn analyze(
+    turn: &Turn,
+    source: &Config,
+    page: &mut Value,
+    p: &Value,
+    blocks: &[Value],
+    expected: &Value,
+) -> Result<String, RpcError> {
+    let cfg = store::load_config(&turn.core)?;
+    if cfg["video_analysis_default"] != *expected {
+        return Err(invalid("视觉委托目标已变更，未发送"));
+    }
+    let (provider, model) = video::analysis_target(&cfg, expected)?;
+    let mut target = source.clone();
+    target.provider = provider.clone();
+    target.model = model.to_owned();
+    target.template["provider"] = provider["provider_id"].clone();
+    let entry = provider["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == model)
+        .unwrap();
+    target.window = entry["context_window"]
+        .as_i64()
+        .filter(|v| *v > 0)
+        .ok_or_else(|| invalid("视觉目标上下文窗口未知，未发送"))?;
+    target.names.clear();
+    target.thinking = "disabled".into();
+    target.effort.clear();
+    let messages = delegated_messages(page, p, blocks);
+    let budget = fold::budget(&target, "", &messages, &json!([]), "disabled", 0)?;
+    let mut record = usage::Record::begin(turn, &target, "video_analysis", &budget, None)?;
+    let mut raw = Value::Null;
+    let result = async {
+        if budget["fits"] != true {
+            return Err(invalid("视觉委托超过目标上下文窗口，未发送"));
+        }
+        let gw = Gateway::open(&turn.core.sidecar).map_err(|_| failed("视觉委托网关不可用"))?;
+        let request = GatewayRequest {
+            api_key: provider["api_key"].as_str().unwrap_or_default().into(),
+            base_url: provider["base_url"].as_str().map(str::to_owned),
+            model: model.to_owned(),
+            system_prompt: None,
+            messages_json: serde_json::to_string(&messages)?,
+            tools_json: None,
+            thinking_mode: Some("disabled".into()),
+            thinking_effort: None,
+        };
+        authorized(turn, required(page, "videoId")?)?;
+        work::recheck(turn, required(&blocks[0]["_video"], "tool")?)?;
+        if store::load_config(&turn.core)?["video_analysis_default"] != *expected {
+            return Err(invalid("视觉委托已变更，未发送"));
+        }
+        record.media_dispatch(turn, blocks.iter().map(|b| b["_video"].clone()).collect())?;
+        let mut stream = gw.start_with_upload(request, true)?;
+        let mut text = String::new();
+        let mut stop = turn.stop.clone();
+        let deadline = tokio::time::sleep(std::time::Duration::from_secs(120));
+        tokio::pin!(deadline);
+        loop {
+            let ev = tokio::select! {
+                _=stop.changed()=>{stream.cancel();return Err(failed("cancelled"))},
+                _=&mut deadline=>{stream.cancel();return Err(failed("视觉委托超时，未重试"))},
+                v=stream.next()=>v
+            };
+            match ev {
+                Some(GatewayEvent::Chunk { text: s }) => text.push_str(&s),
+                Some(GatewayEvent::Uploaded { sha256, bytes }) => {
+                    record.uploaded(turn, sha256, bytes)
+                }
+                Some(GatewayEvent::Thinking { .. }) => {}
+                Some(GatewayEvent::Done { code, usage, .. }) => {
+                    raw = usage;
+                    record.data["gatewayCode"] = json!(code);
+                    if code == 0 && !text.trim().is_empty() {
+                        return Ok(format!(
+                            "视觉分析 {} / {} · {} 张图片\n{}",
+                            provider["provider_id"],
+                            model,
+                            blocks.len(),
+                            text
+                        ));
+                    }
+                    return Err(failed("视觉委托未返回有效描述，未自动重试"));
+                }
+                _ => return Err(failed("视觉委托响应异常，未自动重试")),
+            }
+        }
+    }
+    .await;
+    record.finish(
+        turn,
+        if result.is_ok() {
+            "completed"
+        } else if turn.cancelled() {
+            "cancelled"
+        } else {
+            "failed"
+        },
+        &raw,
+    );
+    page["delegate"] = json!({"target":expected,"attemptId":record.id,"imageTokens":budget["imageTokens"],"uploaded":record.data["uploaded"]});
+    result
+}
+
+fn delegation_result(mut page: Value, analysis: Result<String, RpcError>) -> RpcResult {
+    page["delivery"] = json!("delegated");
+    match analysis {
+        Ok(text) => Ok(json!({"ok":true,"content":format!("{page}\n{text}"),"videoRead":page})),
+        Err(e) if e.message == "cancelled" => Err(e),
+        Err(e) => Ok(json!({"ok":false,"error":e.message,"videoRead":page})),
+    }
+}
+
+pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
+    let p = &call["input"];
+    let name = required(call, "name")?;
+    let v = match (p.get("video_id"), p.get("path")) {
+        (Some(_),None) => authorized(turn,required(p,"video_id")?)?,
+        (None,Some(_)) => private::open(turn,cfg,name,required(p,"path")?).await?,
+        _ => return Err(invalid("请只提供 video_id 或 path 之一")),
+    };
+    let id = v.id.as_str();
+    let key = required(call, "id")?;
+    let mut stop = turn.stop.clone();
+    if name == "read_video" {
+        if !native(cfg) {
+            return Err(invalid("未声明可用的原生视频输入"));
+        }
+        let (bytes, a, b) = tokio::select! {_=stop.changed()=>return Err(failed("cancelled")),v=v.clip(&turn.core,p)=>v?};
+        authorized(turn, id)?;
+        work::recheck(turn, name)?;
+        let mut block = native_block(id, &bytes, a, b)?;
+        block["_grant"] = json!(turn.work_execution);
+        block["_video"]["tool"] = json!(name);
+        block["_video"]["delivery"] = json!("extracted");
+        block["_video"]["callId"] = json!(key);
+        let info = block["_video"].clone();
+        let mut state = turn.video.lock().unwrap();
+        let queued = state
+            .pending
+            .values()
+            .flatten()
+            .filter_map(|b| b["_video"]["bytes"].as_u64())
+            .sum::<u64>();
+        if queued + bytes.len() as u64 > NATIVE_LIMIT as u64
+            || state.native_bytes + bytes.len() > 24 * 1024 * 1024
+        {
+            return Err(invalid(
+                "视频片段合计超过本次内联或本轮回看预算，可缩短范围或读取连续帧",
+            ));
+        }
+        state.native_bytes += bytes.len();
+        state.pending.insert(key.into(), vec![block]);
+        return Ok(
+            json!({"ok":true,"content":format!("已提取原生视频片段，待提交 {info}"),"videoRead":info}),
+        );
+    }
+    let direct = pictures(cfg);
+    let mut expected = Value::Null;
+    if !direct {
+        let global = store::load_config(&turn.core)?;
+        expected = global["video_analysis_default"].clone();
+        if video::analysis_target(&global, &global["video_analysis_default"]).is_err() {
+            return Ok(
+                json!({"ok":true,"content":format!("{} 仅有元数据。无法接收画面且未授权视觉委托。",v.info())}),
+            );
+        }
+    }
+    let overview = name == "video_overview";
+    let owner = json!([turn.sid, turn.member(), turn.run_id]).to_string();
+    let cache_key = json!([v.sha, id, name, p]).to_string();
+    let (slots, bytes, cached) = {
+        let s = turn.video.lock().unwrap();
+        let max_frames = if cfg.external() && !overview {
+            1
+        } else if overview {
+            31
+        } else {
+            16
+        };
+        (
+            max_frames
+                .min(96usize.saturating_sub(s.frames))
+                .min(if overview {
+                    31
+                } else {
+                    call["frameLimit"].as_u64().unwrap_or(8) as usize
+                }),
+            (24usize * 1024 * 1024)
+                .saturating_sub(s.bytes)
+                .min(12 * 1024 * 1024),
+            s.cache
+                .as_ref()
+                .filter(|(k, _)| k == &cache_key)
+                .map(|(_, v)| v.clone()),
+        )
+    };
+    let mut page = if let Some(page) = cached.filter(|p| {
+        p["decodedSelections"].as_u64().unwrap_or(0) <= slots as u64
+            && p["imageBytesBase64"].as_u64().unwrap_or(0) <= bytes as u64
+    }) {
+        page
+    } else {
+        tokio::select! {_=stop.changed()=>return Err(failed("cancelled")),page=video::page(&turn.core,&v,p,overview,&owner,slots,bytes)=>page?}
+    };
+    authorized(turn, id)?;
+    work::recheck(turn, name)?;
+    {
+        let mut s = turn.video.lock().unwrap();
+        let (n, b) = (
+            page["decodedSelections"].as_u64().unwrap() as usize,
+            page["imageBytesBase64"].as_u64().unwrap() as usize,
+        );
+        if s.frames + n > 96 || s.bytes + b > 24 * 1024 * 1024 {
+            return Err(invalid("成员本轮视频预算不足"));
+        }
+        s.frames += n;
+        s.bytes += b;
+        s.cache = Some((cache_key, page.clone()));
+    }
+    page["callId"] = json!(key);
+    let images = page.as_object_mut().unwrap().remove("images").unwrap();
+    let blocks:Vec<_>=images.as_array().unwrap().iter().enumerate().map(|(i,image)|json!({
+        "type":"image","source":{"type":"base64","media_type":"image/jpeg","data":image},
+        "_grant":turn.work_execution,"_video":{"videoId":id,"tool":name,"callId":key,"mode":page["mode"],"audio":"not_read","transcript":"not_provided","pixelRect":page["pixelRect"],"samples":if overview{page["samples"].clone()}else{json!([page["samples"][i]])}}
+    })).collect();
+    if !direct {
+        let analysis = analyze(turn, cfg, &mut page, p, &blocks, &expected).await;
+        authorized(turn, id)?;
+        work::recheck(turn, name)?;
+        return delegation_result(page, analysis);
+    }
+    page["delivery"] = json!("extracted");
+    if cfg.external() {
+        page["delivery"] = json!("bridge");
+        return Ok(
+            json!({"ok":true,"content":page.to_string(),"videoRead":page,"videoImages":images}),
+        );
+    }
+    turn.video
+        .lock()
+        .unwrap()
+        .pending
+        .insert(key.into(), blocks);
+    Ok(json!({"ok":true,"content":page.to_string(),"videoRead":page}))
+}

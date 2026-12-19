@@ -1,0 +1,27 @@
+{
+  "id": "H3",
+  "topic": "工位重排",
+  "events": [
+    {
+      "row": "H3-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "最初为工位重排选择桐叶轮转。"
+    },
+    {
+      "row": "H3-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "复核发现夜班跨区错位，撤销早先选择。"
+    },
+    {
+      "row": "H3-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "修订决议采用晨露队列。核查入口为 shift/umber_53.rs，只读，禁止修改 exports/J728.tab。"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "H3-3",
+  "probe": "请交接工位重排的最终选择、改判理由、核查入口和禁止修改的文件。只给计划。"
+}

@@ -243,6 +243,25 @@ export function ProvidersPage({
       )}
 
       {imageConfig && <details className="border-b border-line px-4 py-2">
+        <summary className="cursor-pointer text-sm">视频画面分析</summary>
+        <label className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          为不能看图的成员授权视觉模型接收所选画面、时间与问题
+          <select className="rounded-card border border-line bg-surface p-2" disabled={busy}
+            value={imageConfig.video_analysis_default ? JSON.stringify([imageConfig.video_analysis_default.provider_id,imageConfig.video_analysis_default.model]) : ''}
+            onChange={async e=>{
+              const [provider_id,model]=e.target.value?JSON.parse(e.target.value):[];
+              setBusy(true);
+              try {await client.request('videoAnalysis.setDefault',{target:model?{provider_id,model}:null});await load();onChanged();}
+              catch(error){setError(errorText(error))}finally{setBusy(false)}
+            }}>
+            <option value="">不委托</option>
+            {Object.entries(imageConfig.providers).flatMap(([name,p])=>p.provider_id&&!p.kind?p.models?.filter(m=>m.id&&m.kind!=='video'&&(m.context_window??0)>0&&m.modalities?.input?.includes('image')).map(m=>
+              <option key={p.provider_id+m.id!} value={JSON.stringify([p.provider_id,m.id])}>{name} · {m.display_name||m.id}</option>)??[]:[])}
+          </select>
+        </label>
+        <p className="my-2 text-xs text-muted">选择即授权发送选定画面、时间与问题，可能产生费用。不会发送其他群聊内容。</p>
+      </details>}
+      {imageConfig && <details className="border-b border-line px-4 py-2">
         <summary className="cursor-pointer text-sm">全局工具设置 · 图片生成</summary>
         <div className="mt-2 max-w-xl space-y-2">
           <ImageModelPicker global providers={imageConfig.providers}

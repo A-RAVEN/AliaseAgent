@@ -444,10 +444,15 @@ impl Group {
 
     #[cfg(test)]
     fn next(&mut self) -> Value {
-        self.next_with_work(&HashMap::new())
+        self.next_with_work(&HashMap::new(), &HashMap::new(), &HashSet::new())
     }
 
-    fn next_with_work(&mut self, pending: &HashMap<String, BTreeMap<String, String>>) -> Value {
+    fn next_with_work(
+        &mut self,
+        pending: &HashMap<String, BTreeMap<String, String>>,
+        commands: &HashMap<String, Vec<String>>,
+        running: &HashSet<String>,
+    ) -> Value {
         let mut dispatch = Vec::new();
         let mut busy: HashSet<_> = self.active.keys().cloned().collect();
         let count = self.requests.len();
@@ -460,6 +465,10 @@ impl Group {
                 .active
                 .values()
                 .any(|lease| &lease.request == request_id);
+            // An empty list still pins a send while a command runs. A settled
+            // member is removed by the worker only after receiving its lease.
+            let waiting_commands = commands.get(request_id);
+            let has_running = running.contains(request_id);
             let remaining = pending.get(request_id).filter(|jobs| !jobs.is_empty());
             if remaining.is_none() {
                 request.reminded.clear();
@@ -537,6 +546,42 @@ impl Group {
                 eprintln!("[rust-core] host_group_orchestration=v1 group_dispatch");
                 self.active.insert(lease.candidate.member.clone(), lease);
             }
+            let mut waiting_notice = false;
+            if !request.stopped && !request.serial_failed
+                && let Some(members) = waiting_commands
+            {
+                for member in members {
+                    if !request.has_member(member) {
+                        continue;
+                    }
+                    if busy.contains(member)
+                        || ((!request.admission.parallel
+                            || (!request.admission.reactions_enabled && !request.admission.external_owner))
+                            && !busy.is_empty())
+                    {
+                        waiting_notice = true;
+                        continue;
+                    }
+                    if request.rounds >= request.admission.max_rounds {
+                        request.capped = true;
+                        break;
+                    }
+                    request.rounds += 1;
+                    request.started += 1;
+                    let lease = self.lease(
+                        &request,
+                        Candidate {
+                            member: member.clone(),
+                            mode: "reaction",
+                            source: "job-settled",
+                            forced: false,
+                        },
+                    );
+                    busy.insert(member.clone());
+                    dispatch.push(lease.value.clone());
+                    self.active.insert(member.clone(), lease);
+                }
+            }
             if request.ordinal == self.ordinal {
                 self.rounds = request.rounds;
                 self.trigger = request.trigger;
@@ -554,6 +599,12 @@ impl Group {
             {
                 earlier_busy = true;
                 owner_barrier |= request.blocks_owner(&self.active);
+                self.requests.push_back(request);
+            } else if waiting_notice
+                || has_running
+                || waiting_commands.is_some_and(|v| v.is_empty())
+            {
+                // Sleeping jobs do not take the serial floor from a later user send.
                 self.requests.push_back(request);
             } else {
                 let status = request.status();
@@ -914,7 +965,18 @@ impl Group {
                     }
                     None => HashMap::new(),
                 };
-                Ok(self.next_with_work(&pending))
+                let jobs = match params.get("commandJobs") {
+                    Some(value) => {
+                        serde_json::from_value(value.clone()).map_err(|_| "invalid_command_jobs")?
+                    }
+                    None => HashMap::new(),
+                };
+                let running = match params.get("commandRunning") {
+                    Some(value) => serde_json::from_value(value.clone())
+                        .map_err(|_| "invalid_running_commands")?,
+                    None => HashSet::new(),
+                };
+                Ok(self.next_with_work(&pending, &jobs, &running))
             }
             "preparePublication" => self.prepare(params),
             "ackPublication" => self.ack(params),

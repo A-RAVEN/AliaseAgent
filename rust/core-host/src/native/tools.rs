@@ -60,6 +60,18 @@ pub async fn execute_scoped(
     if !name.starts_with("mcp__") && !available(name) {
         return Ok(failure(format!("Unknown tool: {name}")));
     }
+    if name == "read_image"
+        && let Some(path) = input["path"].as_str().filter(|s| !s.is_empty())
+    {
+        if !resources::local_name(path) {
+            return Ok(failure("仅支持本地图片路径"));
+        }
+        let path = workspace.join(path);
+        // Let the DLL keep its existing diagnostics for missing files/directories.
+        if path.is_file() && let Err(e) = resources::ordinary_image(&core.root, &path) {
+            return Ok(failure(e.message));
+        }
+    }
     let cfg = settings(core);
     let mut request = input.clone();
     match name {
@@ -81,8 +93,11 @@ pub async fn execute_scoped(
         }
         "run_command" => {
             request = json!({"command":input["command"],"workdir":input["workdir"].as_str().unwrap_or(""),
-                "timeout_ms":input["timeout_ms"].as_u64().or_else(||template["command_timeout_ms"].as_u64()).unwrap_or(120000),
-                "max_timeout_ms":template["command_max_timeout_ms"].as_u64().unwrap_or(600000)});
+                "grace_ms":store::grace(&cfg),"_job":template["_job"].as_str().unwrap_or(""),
+                "_scope":template["_jobScope"].as_str().unwrap_or("")});
+        }
+        "job_output" | "job_list" | "job_kill" => {
+            request["_scope"] = json!(template["_jobScope"].as_str().unwrap_or(""));
         }
         "load_skill" => {
             let slug = input["skill"].as_str().unwrap_or("");
@@ -109,7 +124,15 @@ pub async fn execute_scoped(
         | "read_file" | "grep_file" | "glob_file" | "list_dir" | "browser_navigate"
         | "browser_click" | "browser_type" | "browser_snapshot" => {}
         _ if name.starts_with("mcp__") => {
-            return super::mcp::call(core, name, input, None, None).await;
+            return super::mcp::call(
+                core,
+                name,
+                input,
+                None,
+                &template["_mcpSources"][name],
+                None,
+            )
+            .await;
         }
         _ => return Ok(failure(format!("Unknown tool: {name}"))),
     }
@@ -119,8 +142,39 @@ pub async fn execute_scoped(
     ) {
         request["preview_chars"] = json!(cfg["spill"]["preview_chars"].as_u64().unwrap_or(1000));
     }
-    let lease = contexts::enter(core, session, member, false)?;
+    let lease = if name.starts_with("job_") {
+        let Some(lease) = contexts::registered(core, session, member)? else {
+            return Ok(if name == "job_list" {
+                json!({"ok":true,"jobs":[]})
+            } else {
+                failure("找不到该上下文和执行授权下的作业")
+            });
+        };
+        lease
+    } else {
+        contexts::enter(core, session, member, false)?
+    };
     invoke(core, workspace, lease, name, request).await
+}
+
+pub(in crate::native) async fn observe_command(
+    core: &Core,
+    sid: &str,
+    member: Option<&str>,
+    id: &str,
+    scope: &str,
+    kill: bool,
+) -> RpcResult {
+    let lease = contexts::registered(core, sid, member)?
+        .ok_or_else(|| RpcError::internal("找不到该上下文和执行授权下的作业"))?;
+    invoke(
+        core,
+        Path::new(""),
+        lease,
+        if kill { "job_kill" } else { "job_status" },
+        json!({"job_id":id,"_scope":scope}),
+    )
+    .await
 }
 
 async fn prompt(
@@ -247,6 +301,11 @@ fn native_call(
         let dispose: One = unsafe { std::mem::transmute(symbol("dispose_context")?) };
         return read(unsafe { dispose(ctx.as_ptr()) });
     }
+    if name.starts_with("job_") {
+        let operation: Two = unsafe { std::mem::transmute(symbol(name)?) };
+        let data = string(&input.to_string())?;
+        return read(unsafe { operation(ctx.as_ptr(), data.as_ptr()) });
+    }
     if name == "browser_screenshot" {
         let screenshot: Two = unsafe { std::mem::transmute(symbol("browser_screenshot")?) };
         let data = string(&input.to_string())?;
@@ -348,4 +407,174 @@ pub async fn status(core: &Core, method: &str, p: &Value) -> RpcResult {
         "byteLength":result["byteLength"].as_u64().unwrap_or_default(),
         "url":result["url"].as_str().unwrap_or_default(),
         "title":result["title"].as_str().unwrap_or_default()}))
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+    #[test]
+    fn command_settings_and_schema() {
+        for bad in [json!(null), json!(0), json!(600001), json!(-1), json!("2")] {
+            assert_eq!(store::grace(&json!({"command":{"grace_ms":bad}})), 5000);
+        }
+        assert_eq!(store::grace(&json!({"command":{"grace_ms":27}})), 27);
+        let defs =
+            definitions(&["run_command", "job_output", "job_kill", "job_list"].map(str::to_owned));
+        assert_eq!(defs.as_array().unwrap().len(), 4);
+        assert!(
+            defs[0]["input_schema"]["properties"]
+                .get("timeout_ms")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn jobs_before_any_command_are_empty() {
+        let root = std::env::temp_dir().join(format!("alias-jobs-{}", new_id()));
+        fs::create_dir_all(&root).unwrap();
+        let core = crate::native::fixture::core(&root);
+        let scope = new_id();
+        let template = json!({"_jobScope":scope});
+        for name in ["job_output", "job_kill", "job_list"] {
+            let result = execute_scoped(
+                &core,
+                &root,
+                "s",
+                Some("m"),
+                &template,
+                "call",
+                name,
+                &json!({"job_id":scope}),
+            )
+            .await
+            .unwrap();
+            if name == "job_list" {
+                assert_eq!(result, json!({"ok":true, "jobs":[]}));
+            } else {
+                assert_eq!(result, failure("找不到该上下文和执行授权下的作业"));
+            }
+        }
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires the matching locally built DLL"]
+    async fn files_real_sidecar() {
+        let root = std::env::temp_dir().join(format!("alias-local-{}", new_id()));
+        for sub in ["a", "b"] { fs::create_dir_all(root.join(sub)).unwrap(); }
+        let mut core = crate::native::fixture::core(&root);
+        core.sidecar = PathBuf::from(std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").unwrap());
+        let file = root.join("共享.txt");
+        let call = |who: &'static str, name: &'static str, input: Value| {
+            let (core, ws) = (core.clone(), root.join(who));
+            async move {
+                execute_scoped(&core, &ws, who, Some("m"), &json!({}), "c", name, &input)
+                    .await.unwrap()
+            }
+        };
+        let written = call("a", "write_file", json!({"path":file,"content":"old"})).await;
+        assert_eq!(written["ok"], true, "{written}");
+        for who in ["a", "b"] {
+            let read = call(who,"read_file",json!({"path":"../共享.txt"})).await;
+            assert!(read["content"].as_str().unwrap().contains("old"), "{read}");
+        }
+        let edit = json!({"path":file,"edits":[{"old_text":"old","new_text":"updated"}]});
+        let changed = call("a", "edit_file", edit.clone()).await;
+        assert_eq!(changed["ok"], true, "{changed}");
+        let stale = call("b","edit_file",edit).await;
+        assert_eq!(stale["code"], "stale", "{stale}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "updated");
+        fs::write(root.join("pic.png"), include_bytes!("../../../../sidecar/test/fixtures/images/tiny.png")).unwrap();
+        let image = call("b","read_image",json!({"path":"../pic.png"})).await;
+        assert_eq!(image["image"]["width"], 4, "{image}");
+        for dir in ["attachments", "generated-images"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            let managed = root.join(dir).join("pic.png");
+            fs::copy(root.join("pic.png"), &managed).unwrap();
+            let denied = call("a","read_image",json!({"path":managed})).await;
+            assert!(denied["error"].as_str().unwrap().contains("attachment:ID"));
+        }
+        contexts::stop(&core).await.unwrap();
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires the matching locally built DLL"]
+    async fn command_real_sidecar() {
+        let root = std::env::temp_dir().join(format!("alias-command-{}", new_id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut core = crate::native::fixture::core(&root);
+        core.sidecar = PathBuf::from(std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").unwrap());
+        let sid = new_id();
+        let t = json!({"command_timeout_ms":1,"_jobScope":"first","_job":new_id()});
+        let call = |name: &'static str, input: Value| {
+            let (core, root, sid, t) = (core.clone(), root.clone(), sid.clone(), t.clone());
+            async move {
+                execute_scoped(&core, &root, &sid, Some("m"), &t, "c", name, &input)
+                    .await
+                    .unwrap()
+            }
+        };
+        let cmd = json!({"command":"[Console]::Write('始');[Console]::Error.Write('错误');Start-Sleep -Milliseconds 1800;[Console]::Write('终');exit 7","timeout_ms":1});
+        for ms in [5000, 1100] {
+            let set = store::handle(&core, "command.setGrace", &json!({"graceMs":ms}))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(set["graceMs"], ms);
+            let future = call("run_command", cmd.clone());
+            tokio::pin!(future);
+            let mut observed = false;
+            let r = loop {
+                tokio::select! {
+                    value=&mut future=>break value,
+                    _=tokio::time::sleep(std::time::Duration::from_millis(80))=>{
+                        if let Ok(v)=observe_command(&core,&sid,Some("m"),t["_job"].as_str().unwrap(),"first",false).await{
+                            observed |= v["status"]=="running" && v["stdout"]=="始" && v["stderr"]=="错误";
+                        }
+                    }
+                }
+            };
+            println!(
+                "command={} grace={ms} before_return={observed} result={r}",
+                cmd["command"]
+            );
+            assert!(observed);
+            if ms == 5000 {
+                assert_eq!(r["exit_code"], 7);
+                assert_eq!(r["stdout"], "始终");
+                assert_eq!(r["stderr"], "错误");
+                assert!(r.get("job_id").is_none());
+            } else {
+                assert_eq!(r["status"], "running");
+                let id = r["job_id"].clone();
+                let list = call("job_list", json!({})).await;
+                assert_eq!(list["jobs"][0]["job_id"], id);
+                let other = observe_command(
+                    &core,
+                    &sid,
+                    Some("m"),
+                    id.as_str().unwrap(),
+                    "second",
+                    false,
+                )
+                .await
+                .unwrap();
+                assert_eq!(other["ok"], false);
+                let done = call("job_output", json!({"job_id":id,"wait":true})).await;
+                println!("result={done}");
+                assert_eq!(done["status"], "failed");
+                assert_eq!(done["exit_code"], 7);
+                assert_eq!(done["stdout"], "始终");
+                assert_eq!(done["stderr"], "错误");
+            }
+        }
+        contexts::dispose(&core, &sid, None).await.unwrap();
+        drop(core);
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

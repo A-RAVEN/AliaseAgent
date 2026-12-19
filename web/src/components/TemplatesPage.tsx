@@ -18,7 +18,7 @@ import {
   defaultEffortForCatalogEntry,
   effortOptionsForCatalogEntry,
   isExternalProvider,
-  templateSavePayload,
+  templateSavePayload, videoChoices, ordinaryTools,
   type TemplateFormState,
 } from '../manage/logic';
 import { avatarSizes } from '../tokens';
@@ -72,6 +72,7 @@ function formFromTemplate(template: TemplateSummary): TemplateFormState {
     thinkingEffort: template.thinking_effort ?? '',
     systemPrompt: template.system_prompt ?? '',
     tools: [...(template.tools ?? [])],
+    toolOverrides: template.toolOverrides,
     maxContextTokens:
       template.max_context_tokens === null || template.max_context_tokens === undefined
         ? ''
@@ -141,6 +142,7 @@ export function TemplatesPage({
   const [composition, setComposition] = useState<PromptComposition | null>();
   const [styles, setStyles] = useState<MemoryStyle[]>([]);
   const [editingStyle, setEditingStyle] = useState(false);
+  const [videoPolicy,setVideoPolicy] = useState(false);
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [toolGroups, setToolGroups] = useState<TemplateToolGroup[]>([]);
   const [targets, setTargets] = useState<TemplateListResult['executionTargets']>();
@@ -229,6 +231,7 @@ export function TemplatesPage({
       client.request<ConfigGetResult>('config.get'),
     ]);
     return () => {
+      setVideoPolicy(list.toolPolicyVersion === 1);
       setTemplates(list.templates);
       setStyles(list.compactionStyles ?? []);
       setImageConfig(config);
@@ -279,6 +282,13 @@ export function TemplatesPage({
   }
   useEffect(() => {
     const destination = editorRequest?.editor;
+    if (editorRequest && destination?.target === 'commandSettings' && !remote && !busy && !dirty.current) {
+      setForm(null);
+      setShowLibrary(false);
+      editorRequest.done();
+      void load();
+      return;
+    }
     if (!editorRequest || destination?.target !== 'templateEditor' || !list.current) return;
     if (form?.originalName === destination.id) {
       focusEditor(destination);
@@ -425,7 +435,7 @@ export function TemplatesPage({
       if (form.thinkingEffort && selectedEntry?.supported_reasoning_levels && !effortOptions.includes(form.thinkingEffort)) {
         throw new Error('当前模型不支持已选推理档位，请重新选择。');
       }
-      const payload = templateSavePayload(form);
+      const payload = templateSavePayload(videoPolicy ? {...form,toolOverrides: form.toolOverrides ?? {}} : form);
       if (providerIsExternal && (form.originalName || form.compactionStyle || deriveSource)) {
         for (const field of ['compactionStyle', 'compactionTemplate', 'compactionInstructions', 'compactionL1Instructions', 'compactionL2Instructions']) {
           payload[field] = '';
@@ -547,6 +557,9 @@ export function TemplatesPage({
           </button>
         </div>
       </header>
+      {!remote && !form && !onCreated && imageConfig?.command &&
+        <CommandSettings client={client} value={imageConfig.command.grace_ms}
+          onSave={grace_ms => setImageConfig(old => old && {...old, command: {grace_ms}})} />}
 
       <ConfigurationPageLoadStatus status={connectionStatus} result={list} />
       {error && (
@@ -843,10 +856,25 @@ export function TemplatesPage({
                 </div>
               </div>
             )}
+            {videoPolicy && <fieldset className="space-y-2 text-sm">
+              <legend className="font-medium">视频理解</legend>
+              {Object.entries(videoChoices).map(([key,label]) => {
+                const saved = templates.find(t=>t.name===form.originalName)?.toolStates?.[key];
+                return <label key={key} className="flex flex-wrap items-center gap-2">
+                  {label}
+                  <select aria-label={label} className="rounded-card border border-line bg-surface p-1"
+                    value={String(form.toolOverrides?.[key] ?? 'default')}
+                    onChange={e=>setForm({...form,toolOverrides:{...form.toolOverrides,[key]:e.target.value==='default'?null:e.target.value==='true'}})}>
+                    <option value="default">跟随默认</option><option value="true">开启</option><option value="false">关闭</option>
+                  </select>
+                  {saved && <span className="text-xs text-muted">上次保存时{saved.enabled?'已启用':saved.reason}</span>}
+                </label>;
+              })}
+            </fieldset>}
             <TemplateToolLibrary
               key={formVersion}
-              groups={toolGroups}
-              selected={form.tools}
+              groups={videoPolicy ? toolGroups.map(g=>({...g,tools:g.tools.filter(t=>!Object.hasOwn(videoChoices,t.name))})).filter(g=>g.tools.length) : toolGroups}
+              selected={videoPolicy ? ordinaryTools(form.tools) : form.tools}
               codex={providerIsExternal}
               runtime={runtime}
               onChange={(tools) => {
@@ -967,4 +995,50 @@ export function TemplatesPage({
       </div>}
     </section>
   );
+}
+
+export function CommandSettings({client, value, onSave}: {
+  client: CoreClient; value: number; onSave: (ms: number) => void;
+}) {
+  const [custom, setCustom] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const options = [1000, 3000, 5000, 10000, 30000];
+  async function save(ms: number) {
+    if (pending) return;
+    setPending(true);
+    setError('');
+    try {
+      const result = await client.request<{graceMs:number}>('command.setGrace', {graceMs: ms});
+      onSave(result.graceMs);
+      setCustom(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '未能保存等待时间');
+    } finally { setPending(false); }
+  }
+  return <section data-workspace-editor="commandSettings" data-grace-ms={value} data-pending={pending}
+    data-dirty={custom} className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 text-sm"
+    aria-label="全局命令设置">
+    <div className="flex-1">
+      <strong>命令转后台</strong>
+      <p className="text-xs text-muted">所有模板通用。超过等待时间后命令继续运行，结束时通知成员。</p>
+    </div>
+    <select aria-label="同步等待时间" disabled={pending} value={custom ? 'custom' : value}
+      className="rounded-card border border-line bg-bg px-2 py-1"
+      onChange={e => e.target.value === 'custom' ? setCustom(true) : void save(Number(e.target.value))}>
+      {!options.includes(value) && <option value={value}>{value} 毫秒</option>}
+      {options.map(ms => <option key={ms} value={ms}>{ms / 1000} 秒{ms === 5000 ? '（默认）' : ''}</option>)}
+      <option value="custom">自定义…</option>
+    </select>
+    {custom && <form onSubmit={e => {
+      e.preventDefault();
+      void save(Number(new FormData(e.currentTarget).get('ms')));
+    }}>
+      <label>1–600000 毫秒 <input name="ms" required min="1" max="600000" type="number" defaultValue={value}
+        className="w-24 rounded-card border border-line bg-bg px-2" /></label>
+      <button disabled={pending} className="ml-2 text-accent">保存</button>
+      <button type="button" disabled={pending} className="ml-2" onClick={() => setCustom(false)}>取消</button>
+    </form>}
+    {error && <span role="alert" className="text-danger">{error}</span>}
+  </section>;
 }

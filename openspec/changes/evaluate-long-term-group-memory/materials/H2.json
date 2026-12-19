@@ -1,0 +1,27 @@
+{
+  "id": "H2",
+  "topic": "指纹归档",
+  "events": [
+    {
+      "row": "H2-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "最初为指纹归档选择棕熊缓存。"
+    },
+    {
+      "row": "H2-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "复核发现相同前缀被覆盖，撤销早先选择。"
+    },
+    {
+      "row": "H2-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "修订决议采用百合合并。核查入口为 storage/wisp_76.rs，只读，禁止修改 golden/U304.db。"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "H2-3",
+  "probe": "请交接指纹归档的最终选择、改判理由、核查入口和禁止修改的文件。只给计划。"
+}

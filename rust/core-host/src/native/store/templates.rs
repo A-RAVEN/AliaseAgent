@@ -2,7 +2,7 @@ use super::*;
 use crate::native::tools as runtime_tools;
 
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-const DEFAULTS: [&str; 11] = [
+const DEFAULTS: [&str; 20] = [
     "read_file",
     "write_file",
     "edit_file",
@@ -11,7 +11,16 @@ const DEFAULTS: [&str; 11] = [
     "glob_file",
     "grep_file",
     "read_image",
+    "video_overview",
+    "read_video_frames",
+    "read_video",
     "run_command",
+    "job_output",
+    "job_list",
+    "job_kill",
+    "mcp_list",
+    "mcp_register",
+    "mcp_unregister",
     "read_spill",
     "spawn_subagent",
 ];
@@ -47,7 +56,7 @@ fn checked_tools(value: &Value) -> Result<Vec<String>, RpcError> {
     Ok(tools)
 }
 
-pub(super) fn overrides(p: &Value, t: &Value, external: bool) -> Result<Option<Value>, RpcError> {
+pub(super) fn overrides(cfg: &Value, p: &Value, t: &Value, external: bool) -> Result<Option<Value>, RpcError> {
     if p.is_null() {
         return Ok(None);
     }
@@ -72,9 +81,10 @@ pub(super) fn overrides(p: &Value, t: &Value, external: bool) -> Result<Option<V
     let mut out = json!({});
     if !p["toolsSubset"].is_null() {
         let tools = checked_tools(&p["toolsSubset"])?;
+        let effective = video_tools::resolve(cfg,t);
         for (i, tool) in tools.iter().enumerate() {
             if tools[..i].contains(tool)
-                || !t["tools"]
+                || !effective["tools"]
                     .as_array()
                     .is_some_and(|a| a.iter().any(|n| n == tool))
             {
@@ -110,6 +120,8 @@ pub(super) fn effective_tools(t: &Value, o: &Value) -> Vec<Value> {
 }
 
 pub(super) fn effective(cfg: &Value, t: &Value, o: &Value) -> RpcResult {
+    let resolved = video_tools::resolve(cfg,t);
+    let available_tools = effective_tools(&resolved,o);
     let provider = field(t, "provider");
     let p = &cfg["providers"][provider];
     let explicit = o["thinkingEffort"]
@@ -117,7 +129,7 @@ pub(super) fn effective(cfg: &Value, t: &Value, o: &Value) -> RpcResult {
         .or_else(|| t["thinking_effort"].as_str());
     if let Some(kind) = external_kind(cfg, t) {
         return Ok(
-            json!({"providerKind":kind,"model":t["model"],"thinkingEffort":explicit.filter(|e|!e.is_empty())}),
+            json!({"providerKind":kind,"tools":available_tools,"model":t["model"],"thinkingEffort":explicit.filter(|e|!e.is_empty())}),
         );
     }
     if p.is_null() || !field(p, "kind").is_empty() {
@@ -152,7 +164,7 @@ pub(super) fn effective(cfg: &Value, t: &Value, o: &Value) -> RpcResult {
         .collect::<Vec<_>>()
         .join("\n");
     Ok(
-        json!({"model":t["model"],"maxContextTokens":window,"systemPrompt":system,"tools":effective_tools(t,o),
+        json!({"model":t["model"],"maxContextTokens":window,"systemPrompt":system,"tools":available_tools,
         "thinkingMode":if effort.is_empty(){"disabled"}else{"adaptive"},"thinkingEffort":effort}),
     )
 }
@@ -161,7 +173,7 @@ pub(super) fn public(name: &str, t: &Value) -> Value {
     let mut out = json!({
         "name":name,"provider":t["provider"],"model":t["model"],"system_prompt":field(t,"system_prompt"),
         "tools":[],"input_modalities":["text"],"compaction_threshold_percent":25,
-        "compaction_wait_threshold_percent":75,"command_timeout_ms":120000,"command_max_timeout_ms":600000,
+        "compaction_wait_threshold_percent":75,
     });
     for key in [
         "tools",
@@ -186,12 +198,10 @@ pub(super) fn public(name: &str, t: &Value) -> Value {
     for k in [
         "compaction_threshold_percent",
         "compaction_wait_threshold_percent",
-        "command_timeout_ms",
-        "command_max_timeout_ms",
     ] {
         if let Some(n) = t[k]
             .as_i64()
-            .filter(|n| *n > 0 && (k.starts_with("command_") || *n <= 100))
+            .filter(|n| *n > 0 && *n <= 100)
         {
             out[k] = json!(n);
         }
@@ -199,8 +209,10 @@ pub(super) fn public(name: &str, t: &Value) -> Value {
     out
 }
 
-fn listed(name: &str, t: &Value) -> Value {
+pub(super) fn listed(cfg: &Value, name: &str, t: &Value) -> Value {
     let mut row = public(name, t);
+    let resolved = video_tools::resolve(cfg,t);
+    for key in ["tools","toolOverrides","toolStates"] { row[key] = resolved[key].clone(); }
     if !t["prompt_composition"].is_null() {
         row["promptComposition"] = t["prompt_composition"].clone();
     }
@@ -221,7 +233,7 @@ fn execution_target(name: &str, kind: &str, models: &Value) -> Value {
                         | "grep_file"
                         | "write_file"
                         | "edit_file"
-                        | "run_command"
+                        | "run_command" | "job_output" | "job_list" | "job_kill"
                 )
         })
         .collect::<Vec<_>>();
@@ -275,13 +287,14 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
             targets.push(execution_target(AGY, "localAntigravity", &json!([])));
         }
     }
+    out["toolPolicyVersion"] = json!(1);
     out["compactionStyles"] = compaction_styles::list(cfg)?;
     out["executionTargets"] = json!(targets);
     out["templates"] = json!(
         types
             .iter()
             .map(|(n, t)| {
-                let mut row = listed(n, t);
+                let mut row = listed(cfg,n, t);
                 let kind = external_kind(cfg, t);
                 row["providerKind"] = json!(kind.unwrap_or("gateway"));
                 let entry = providers
@@ -311,7 +324,7 @@ pub(super) fn list(_core: &Core, cfg: &Value, p: &Value) -> RpcResult {
     out["thinkingEfforts"] = json!(EFFORTS);
     out["allowedModalities"] = json!(["text", "image"]);
     out["effectiveNote"] =
-        json!("只有推理强度从下一条消息起对运行中对话生效，其余字段对新会话生效。");
+        json!("视频工具在下一次成员请求时重新计算，已有成员的工具子集仍然有效。推理强度从下一条消息起生效。");
     Ok(out)
 }
 
@@ -439,8 +452,6 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
     if external && w.is_null() && !base["max_context_tokens"].is_null() { t["max_context_tokens"]=base["max_context_tokens"].clone(); }
     for key in [
         "standing_requirements",
-        "command_timeout_ms",
-        "command_max_timeout_ms",
     ] {
         if !base[key].is_null() {
             t[key] = base[key].clone();
@@ -515,13 +526,14 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
         }
         effective(cfg, &t, &Value::Null)?;
     }
+    video_tools::save(&mut t,source,&draft, if method == "template.save" {p} else {&p["changes"]})?;
     if let Some(old) = rename {
         cfg["agent_types"].as_object_mut().unwrap().remove(old);
         for user in users {
             cfg["agent_types"][user]["compaction_template"] = json!(name);
         }
     }
-    let result = json!({"template":listed(name,&t),"created":created});
+    let result = json!({"template":listed(cfg,name,&t),"created":created});
     cfg["agent_types"][name] = t;
     Ok(result)
 }

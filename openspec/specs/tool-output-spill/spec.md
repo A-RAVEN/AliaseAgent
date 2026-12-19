@@ -3,14 +3,12 @@
 ## Purpose
 
 规定工具输出如何交付给模型：完整输出先原样落盘，再按体积决定内联全文还是只给头尾预览；省略的内容必须能用 `read_spill` 按字节读回；信封必须带量（总量、省略量、引用）；写盘失败必须可见。**本能力在 `run_command`、`web_fetch` 与 `load_skill` 上实现**；`grep_file` / `read_file` 暂不在列、另行立项。
-
 ## Requirements
-
 ### Requirement: 工具输出先落盘（适用范围：`run_command`、`web_fetch` 与 `load_skill`）
 
-`run_command` 的**每条流**、`web_fetch` 的**正文**与 `load_skill` 的**文件内容**在产生文本输出时 SHALL 先把**完整输出**写到一个 spill 文件，写成功之后才决定怎么交付给模型。**写盘失败时的交付方式见「写盘失败必须可见」那条**（输出不超过预览阈值 ⇒ 仍然直接内联全文），本句不覆盖那条豁免。
+`run_command` 每条流 SHALL 在运行中持续写入独立文件，预览只覆盖已写部分，终态保留完整原始字节。`web_fetch` 的**正文**与 `load_skill` 的**文件内容**在产生文本输出时 SHALL 先把**完整输出**写到一个 spill 文件，写成功之后才决定怎么交付给模型。**写盘失败时的交付方式见「写盘失败必须可见」那条**（输出不超过预览阈值 ⇒ 仍然直接内联全文），本句不覆盖那条豁免。
 
-> **适用范围**：本能力在 `run_command`、`web_fetch` 与 `load_skill` 上实现。"落盘 + 拼形状"的统一入口是 `spill::shape_stream`（内部调 `spill::write_for_context` 落盘），三个工具共读这一份实现；落盘调用点分别在 `sidecar/src/command_tool.cpp`、`sidecar/src/web_fetch.cpp`（web_fetch 侧的形状集中在包装函数 `web_fetch_shape_success_result` 内、由两个成功出口各调一次，见 `web-fetch` 能力与下方"交付形状实现只此一份"）与 `sidecar/src/skill_tool.cpp`。`grep_file` / `read_file` 的迁移**不在本期**、另行立项，它们现在仍按旧路径交付。`web_fetch` 的流名（tag）SHALL 为 `content`，文件形如 `<6 位序号>-content.txt`；`run_command` 的两条流名 `stdout` / `stderr` 不变；`load_skill` 的流名 SHALL 为 `skill`，文件形如 `<6 位序号>-skill.txt`。
+> **适用范围**：本能力在 `run_command`、`web_fetch` 与 `load_skill` 上实现。"落盘 + 拼形状"的统一入口是 `spill::shape_stream`（内部调 `spill::write_for_context` 落盘），后台输出复用相同的预览格式与路径生成规则；落盘调用点分别在 `sidecar/src/command_tool.cpp`、`sidecar/src/web_fetch.cpp`（web_fetch 侧的形状集中在包装函数 `web_fetch_shape_success_result` 内、由两个成功出口各调一次，见 `web-fetch` 能力与下方"交付形状实现只此一份"）与 `sidecar/src/skill_tool.cpp`。`grep_file` / `read_file` 的迁移**不在本期**、另行立项，它们现在仍按旧路径交付。`web_fetch` 的流名（tag）SHALL 为 `content`，文件形如 `<6 位序号>-content.txt`；`run_command` 的两条流名 `stdout` / `stderr` 不变；`load_skill` 的流名 SHALL 为 `skill`，文件形如 `<6 位序号>-skill.txt`。
 
 - 路径 SHALL 落在 `~/.aliasagent/spill/` 下，**按上下文句柄**分目录（键就是句柄，不是会话 id）。目录名 SHALL 由句柄**无损编码**得到：`[a-z0-9_-]` 原样保留，其余字节（含 A–Z 与 `.`）写成 `%XX`（大写十六进制）；因此两个不同的非空名字 SHALL NOT 落到同一个目录，目录名 SHALL 能唯一还原成原始名字，且 `..` / `.` 这类名字 SHALL NOT 让目录跑出 spill 根目录；
 - 文件名 SHALL 含调用序号与流名（`<6 位序号>-<流>.txt`，每条流一个文件），序号 SHALL 在**该上下文内**自增；上下文创建时 SHALL 扫描本目录已有文件的最大序号并从其后继续，进程重启后 SHALL NOT 从 1 重来覆盖旧文件；
@@ -152,3 +150,15 @@
 #### Scenario: 搬运不改变 run_command 行为
 - **WHEN** `shape_stream` 被提升为共享实现后运行 `run_command` 的既有 spill 测试（tag `[spill]`）
 - **THEN** 这些用例 SHALL 全绿；任何一条红都说明搬运改变了既有语义
+
+### Requirement: 运行中的 spill 文件可增量读回
+
+后台 job 的输出 SHALL 在运行中持续流式写入其 spill 文件（不只跑完才写）。`read_spill` SHALL 能读一个**仍在增长**的 spill 文件：返回当前已写入的字节范围，MUST NOT 要求文件已写完。读取运行中文件 SHALL 与读取已完成文件走同一套字节范围/编码校验（不截断多字节字符、只认 spill 目录）。job 结束后该文件 SHALL 是完整输出。
+
+#### Scenario: 运行中可读已写部分
+- **WHEN** 一个后台 job 正在产出输出，`read_spill` 读其 spill 文件
+- **THEN** SHALL 返回当前已写入的字节，不报错、不要求 job 结束
+
+#### Scenario: 结束后是完整输出
+- **WHEN** job 结束后再读同一 spill 文件全文
+- **THEN** SHALL 等于该 job 的完整输出字节（与同步落盘同一套写入规则）

@@ -3,6 +3,8 @@
 
 #include <string>
 #include <vector>
+namespace context { class Context; }
+namespace subprocess { struct Options; }
 
 /// `run_command` 工具：把一条 PowerShell 命令交给操作系统执行，把退出码、标准输出、
 /// 标准错误还给调用方。
@@ -14,13 +16,12 @@
 ///   2. 对子进程**额外注入**环境变量而不是替换（PATH 必须留给子进程）；
 ///   3. 每条流的**完整输出先落盘**到
 ///      `~/.aliasagent/spill/<上下文句柄的无损编码>/<序号>-<流>.txt`
-///      （原子写），内存里保留头尾各 `preview_chars` 个字符并给出可取回的引用。
+///      （逐块追加并刷新），内存里保留头尾各 `preview_chars` 个字符并给出可取回的引用。
 ///
 /// 请求 JSON：
 ///   {"command":"...",            // 必填，PowerShell 方言
 ///    "workdir":"...",            // 可选，缺省为当前工作区；越界拒绝
-///    "timeout_ms":120000,        // 可选，毫秒；非法值回落缺省；超过上限按上限
-///    "max_timeout_ms":600000,    // 可选，超时上限
+///    "grace_ms":5000,            // 全局同步等待毫秒数，届满转后台
 ///    "preview_chars":1000}       // 可选，头尾各留多少字符（配置键 spill.preview_chars）
 ///
 /// spill 的归属键是**调用方首参上下文句柄**，请求 JSON 里没有目录键字段。
@@ -34,6 +35,11 @@
 /// 工具自身无法执行、或输出超限又写不进 spill 时返回
 /// {"ok":false,"error":"<中文可读说明>"}。
 namespace command_tool {
+std::string launch(context::Context&, std::vector<std::string>, subprocess::Options,
+                   const std::string&, std::string, std::string, long long, size_t);
+void stop_jobs(context::Context& ctx);
+std::string control(context::Context& ctx, const std::string& operation,
+                    const std::string& request);
 
 /// 起进程时用的 argv。**单独暴露出来是为了能被断言**：规范要求"命令字符串作为
 /// `-Command` 的单个参数、数组长度为 5"（`subprocess_test` 那条 6 元素的形状是

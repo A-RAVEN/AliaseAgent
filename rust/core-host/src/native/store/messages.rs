@@ -48,6 +48,8 @@ fn message(row: &Row<'_>) -> rusqlite::Result<Value> {
         }
     }
     result["attachments"] = json!(paths);
+    let (videos,ids):(Vec<_>,Vec<_>)=ids.into_iter().partition(|s|s.starts_with("vid_"));
+    if !videos.is_empty(){result["videoIds"]=json!(videos);}
     if !ids.is_empty() {
         result["attachment_ids"] = json!(ids);
     }
@@ -210,6 +212,7 @@ pub(super) fn query(db: &Connection, p: &Value, id: &str, group: bool) -> RpcRes
         let msg_id = field(m, "id").to_owned();
         if let Some(calls) = m["toolCalls"].as_array_mut() {
             for call in calls {
+                if private {crate::native::video::annotate(db,id,&author,call)?;}
                 if private && call["runId"].is_string() && call["id"].is_string() {
                     if let Some((position, order)) = anchor
                         .query_row(

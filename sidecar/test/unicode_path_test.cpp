@@ -286,7 +286,7 @@ TEST_CASE("unicode path: Chinese workspace write/list/glob/grep/read/edit chain"
 // ---------------------------------------------------------------------------
 // 2.1 — boundary and error regressions stay intact on Chinese paths.
 // ---------------------------------------------------------------------------
-TEST_CASE("unicode path: traversal stays denied and missing Chinese path is reported",
+TEST_CASE("unicode path: sibling access works and missing Chinese path is reported",
           "[unicode_path][tool_execution]") {
     TempDir tmp;
     tmp.mkdir(kWsName);
@@ -294,24 +294,15 @@ TEST_CASE("unicode path: traversal stays denied and missing Chinese path is repo
     const std::string ws = join_path(tmp.path(), kWsName);
     WorkspaceGuard guard(ws);
 
-    // Reading a sibling of the workspace root through `..` is still refused.
     const json read_out = parse_result(tools::read_file("../outside.txt"));
-    INFO("read ../outside.txt = " << read_out.dump());
-    std::cout << "[OBS] traversal read error = " << read_out["error"].dump()
-              << std::endl;
-    REQUIRE(read_out["ok"] == false);
-    REQUIRE(read_out["error"] == "Access denied: path outside workspace");
-
-    // Writing outside is refused and leaves no file behind.
-    const std::string escaped = join_path(tmp.path(), kMissingName);
-    REQUIRE(test_path_exists(escaped) == false);
+    REQUIRE(read_out["ok"] == true);
+    const std::string sibling = join_path(tmp.path(), kMissingName);
+    REQUIRE_FALSE(test_path_exists(sibling));
     const json write_out = parse_result(tools::write_file(
-        json{{"path", "../" + kMissingName}, {"content", "nope"}}.dump()));
-    INFO("write ../" << describe_utf8(kMissingName) << " = "
-                     << write_out.dump());
-    REQUIRE(write_out["ok"] == false);
-    REQUIRE(write_out["error"] == "Access denied: path outside workspace");
-    REQUIRE(test_path_exists(escaped) == false);
+        json{{"path", sibling}, {"content", "sibling"}}.dump()));
+    REQUIRE(write_out["ok"] == true);
+    REQUIRE(test_path_exists(sibling));
+    REQUIRE(parse_result(tools::read_file("../" + kMissingName))["ok"] == true);
 
     // A missing Chinese file reports its own path, not a mojibake one.
     const std::string missing_rel = join_path(kDirName, kMissingName);

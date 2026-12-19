@@ -1,0 +1,27 @@
+{
+  "id": "H4",
+  "topic": "附件恢复",
+  "events": [
+    {
+      "row": "H4-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "最初为附件恢复选择白帆回填。"
+    },
+    {
+      "row": "H4-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "复核发现部分块次序颠倒，撤销早先选择。"
+    },
+    {
+      "row": "H4-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "修订决议采用冬青日志。核查入口为 media/skein_87.rs，只读，禁止修改 proof/Z622.bin。"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "H4-3",
+  "probe": "请交接附件恢复的最终选择、改判理由、核查入口和禁止修改的文件。只给计划。"
+}

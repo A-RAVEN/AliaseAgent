@@ -484,3 +484,32 @@ TEST_CASE("grep_file: lenient match-entry parsing degrades gracefully", "[grep_f
     auto e5 = tools::build_match_entry(json("not an object"), root);
     REQUIRE(e5.empty());
 }
+
+TEST_CASE("search root selects a sibling with the same filename", "[glob_file][grep_file]") {
+    TempDir tmp;
+    tmp.mkdir("work");
+    tmp.mkdir("extra");
+    tmp.write("work/shared.txt", "inner");
+    tmp.write("extra/shared.txt", "outer");
+    WorkspaceGuard guard(tmp.path() + "/work");
+    for (const auto& input : {"../extra/*.txt", "中文/*.txt"}) {
+        const auto rejected = parse_result(tools::glob_file(json{{"pattern",input}}.dump()));
+        REQUIRE(rejected["ok"] == false);
+        REQUIRE(rejected["hint"].get<std::string>().find("root") != std::string::npos);
+    }
+    const auto wrong = parse_result(tools::grep_file(
+        json{{"glob", "../extra/*.txt"}, {"pattern", "outer"}}.dump()));
+    REQUIRE(wrong["error"] == "path traversal not allowed (..)");
+    REQUIRE(wrong["hint"].get<std::string>().find("root") != std::string::npos);
+    const auto paths = parse_result(tools::glob_file(
+        json{{"root", "../extra"}, {"pattern", "*.txt"}}.dump()));
+    INFO(paths.dump());
+    REQUIRE(paths["paths"] == json::array({"shared.txt"}));
+    const auto matches = parse_result(tools::grep_file(
+        json{{"root", tmp.path() + "/extra"}, {"pattern", "outer"}}.dump()));
+    INFO(matches.dump());
+    REQUIRE(matches["matches"].size() == 1);
+    REQUIRE(matches["matches"][0]["path"] == "shared.txt");
+    REQUIRE(parse_result(tools::grep_file(R"({"pattern":"outer"})"))["count"] == 0);
+    REQUIRE(parse_result(tools::glob_file(R"({"root":"shared.txt","pattern":"*"})"))["ok"] == false);
+}

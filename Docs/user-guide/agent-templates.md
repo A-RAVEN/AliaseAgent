@@ -204,3 +204,9 @@ Agent 模板是一份"用哪个模型、带哪些工具、上下文多大"的可
 ## Antigravity 模板
 
 本地 Antigravity 可留空模型，已登记的 Provider 需指定模型。按 CLI 目录选择档位，留空使用 CLI 默认值。人格随每轮传给执行器，原生上下文及压缩由 CLI 管理。新建时可按建议选择应用工具，手选空集也会保留。若希望群成员通过应用执行文件或命令操作，显式勾选对应工具，并在群内按工作授权使用。
+
+## 视频工具的默认值
+
+模板高级设置里的“视频理解”可以分别选择跟随默认、开启或关闭。旧模板已经允许读图并能接收图片时，默认提供视频概览和连续帧精读。有可用的已授权视觉委托时也可按需读帧。原生回看跟随模型目录和接口。关闭回看不会禁止新附件的原生首投。旧空工具集、已有视频勾选和成员子集不会被默认值扩大。
+
+`template.list` 的 `tools` 是生效列表，`toolStates` 说明来源、可用性和原因。使用 `template.patch` 传 `{"name":"general","changes":{"toolOverrides":{"video_overview":false,"read_video_frames":true,"read_video":null}}}`。`null` 恢复默认，未传的键保留。`template.derive` 同样写在 `changes` 里，`template.save` 写顶层 `toolOverrides`。新客户端分开提交非视频工具清单和逐项选择，避免固定动态结果。成员最终状态见 `video.capability` 和[视频指南](video.md)。

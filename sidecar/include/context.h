@@ -21,6 +21,7 @@
 #include <string>
 
 class ModelGateway;
+namespace command_tool { struct Registry; }
 
 namespace context {
 
@@ -104,6 +105,9 @@ class Context {
   bool dispose_failed() const;
 
   // ---- 写操作闸门（set_workspace / write_file / edit_file / run_command）---
+  // Installed on the first command, under jobs_mutex.
+  std::mutex jobs_mutex;
+  std::shared_ptr<command_tool::Registry> jobs;
   std::mutex& write_gate() { return write_gate_; }
 
   // ---- 浏览器会话归属 ------------------------------------------------------

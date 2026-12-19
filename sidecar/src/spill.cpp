@@ -591,6 +591,8 @@ std::string sanitize_utf8(const std::string& in) {
 
 }  // namespace
 
+std::string preview_text(const std::string& s) { return sanitize_utf8(s); }
+
 StreamShape shape_stream(context::Context& ctx, const std::string& raw, size_t preview_chars,
                          const std::string& session, const char* tag,
                          Written* written_out) {

@@ -1,0 +1,24 @@
+{
+  "at": "2026-12-19T02:14:09.5526986+08:00",
+  "root": "TEMP\\aliasagent-dev-review-ab25lk0l.qd3\\.aliasagent-dev",
+  "window": 47384,
+  "worker": 52960,
+  "port": 54558,
+  "profile": "dev",
+  "cliHash": "9B527C31ACCB464243D04E6466576B932251FBBE4963B9E4D542F9894F4E91F3",
+  "coreHash": "49D95EDFE3F456576F87E5A658FD2194C70046F8EC7EC61034FA5D584707A3EE",
+  "webHash": "9E9A53C56CC3979E62C93924EA39DABD588C3E10E86208616407E1F6C8472086",
+  "native": "4ed0455efd0befb459503b452d92515e5d832f0979717dea04f84e1be8ac7307",
+  "before": "first launch PID 44732 port 51603",
+  "command.setGrace": "command.setGrace request graceMs=3000 (first launch)",
+  "after": {
+    "grace_ms": 3000
+  },
+  "workspace.show": {
+    "requested": true
+  },
+  "workspace.inspect": {
+    "graceMs": 3000,
+    "matched": true
+  }
+}

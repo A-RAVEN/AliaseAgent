@@ -14,6 +14,14 @@ const labels = {
   cancelled: '已取消',
 };
 
+function progressText(send: TrackedSend) {
+  if (send.method === 'group.send' && send.phase === 'failed') {
+    if (send.reasonCode === 'job_notice_failed') return '后台命令结果回报失败';
+    return '群聊执行失败，请查看本次群聊的执行状态';
+  }
+  return labels[send.phase] + (send.error ? '：' + send.error : '');
+}
+
 export function SendProgress({ tracker, sends, online, messageSeqs, chain }: {
   tracker: SendTracker;
   sends: TrackedSend[];
@@ -27,6 +35,11 @@ export function SendProgress({ tracker, sends, online, messageSeqs, chain }: {
   const failures = chain?.steps.filter(step => step.status === 'failed') ?? [];
   const visible = sends.filter(send => {
     if (send.method !== 'group.send' || send.phase !== 'failed') return true;
+    if (send.reasonCode === 'job_notice_failed') return !(chain?.groupId === send.sessionId &&
+      failures.some(step => step.clientSendId === send.clientSendId && step.source === 'job-settled'));
+    if (chain?.groupId === send.sessionId && failures.some(step =>
+      step.clientSendId === send.clientSendId &&
+      step.error === send.error)) return false;
     if (send.reasonCode) return send.reasonCode !== 'protocol_corrections_exhausted';
     if (knownPauses.current.has(send.clientSendId)) return false;
     return !(chain?.groupId === send.sessionId && chain.status === 'failed' &&
@@ -50,7 +63,7 @@ export function SendProgress({ tracker, sends, online, messageSeqs, chain }: {
         return <div key={send.clientSendId} data-testid="send-progress" data-phase={send.phase}
           className="my-1 flex flex-wrap items-baseline gap-x-2 text-xs [overflow-wrap:anywhere]">
           {summary && <span className="line-clamp-2 whitespace-pre-wrap">{summary}</span>}
-          <span>{labels[send.phase]}{send.error && `：${send.error}`}</span>
+          <span>{progressText(send)}</span>
           {send.phase === 'retry' && <>
             <button type="button" disabled={!online}
               className="underline" onClick={() => tracker.retry(send.clientSendId)}>重试原消息</button>

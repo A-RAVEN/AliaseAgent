@@ -249,7 +249,7 @@ describe('执行过程摘要：失败数与单卡终态同源', () => {
     );
     const { rerender } = render(group(false));
     expect(screen.getByTestId('tool-group-count').textContent).toBe('19 次调用');
-    expect(screen.getByTestId('tool-group-failures').textContent).toBe('5 失败');
+    expect(screen.getByTestId('tool-group-failures').textContent).toBe('· 5 次未成功');
     expect(screen.queryByTestId('tool-card')).toBeNull();
     rerender(group(true));
     expect(screen.getAllByTestId('tool-card').map((card) => card.dataset.toolName))
@@ -259,7 +259,7 @@ describe('执行过程摘要：失败数与单卡终态同源', () => {
     expect(screen.getByText('读取失败 0')).toBeTruthy();
   });
 
-  it('真实验收的最小现场：一轮 1 次 run_command(exit 7) ⇒ 1 次调用 1 失败', () => {
+  it('真实验收的最小现场：一轮 1 次 run_command(exit 7) ⇒ 1 次调用 1 次未成功', () => {
     render(
       <ToolTurnGroup
         turnKey="turn:single"
@@ -279,7 +279,7 @@ describe('执行过程摘要：失败数与单卡终态同源', () => {
     expect(group.dataset.count).toBe('1');
     expect(group.dataset.failed).toBe('1');
     expect(screen.getByTestId('tool-group-count').textContent).toContain('1 次调用');
-    expect(screen.getByTestId('tool-group-failures').textContent).toContain('1 失败');
+    expect(screen.getByTestId('tool-group-failures').textContent).toContain('1 次未成功');
   });
 
   it('exit7 + 超时 + MCP isError 计入失败，执行中与成功不计', () => {
@@ -317,7 +317,7 @@ describe('执行过程摘要：失败数与单卡终态同源', () => {
     );
     expect(group.dataset.count).toBe('5');
     expect(group.dataset.failed).toBe('3');
-    expect(screen.getByTestId('tool-group-failures').textContent).toContain('3 失败');
+    expect(screen.getByTestId('tool-group-failures').textContent).toContain('3 次未成功');
     expect(statuses).toEqual(['失败', '失败', '失败', '执行中', '完成']);
     // 运行中的那一条仍是当前动作，摘要不把它算进失败。
     expect(screen.getByTestId('tool-group-toggle').textContent).toContain(

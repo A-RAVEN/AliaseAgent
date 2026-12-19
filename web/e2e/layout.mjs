@@ -260,7 +260,7 @@ await run('单轮执行过程：默认单行 24px、展开逐项工具卡、展�
     assert(groups[0].cards === 0, `收起时不应渲染工具卡（实测 ${groups[0].cards} 张）`);
     assert(groups[0].text.includes('执行过程'), `入口文案必须可辨认，实测「${groups[0].text}」`);
     assert(groups[0].text.includes('2 次调用'), '入口必须露出调用总数');
-    assert(groups[0].text.includes('1 失败'), '入口必须露出失败数');
+    assert(groups[0].text.includes('1 次未成功'), '入口必须露出失败数');
 
     const thinking = await page.$eval('[data-testid="thinking-card"]', (node) => ({
       collapsed: node.dataset.collapsed,

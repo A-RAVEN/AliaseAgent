@@ -185,6 +185,7 @@ try {
     }
     Copy-Item -LiteralPath 'tools/rg.exe' -Destination (Join-Path $stage 'tools')
 
+    & "$PSScriptRoot/prepare_video_decoder.ps1" -Destination (Join-Path $stage 'tools') -Offline:$Offline
     $manifest = [ordered]@{
         version = $Version
         architecture = 'win-x64'

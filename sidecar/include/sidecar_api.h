@@ -263,14 +263,20 @@ SIDECAR_API const char* browser_snapshot(const char* handle, const char* request
 /// The base64 image is returned inline; it never enters any model-visible text.
 SIDECAR_API const char* browser_screenshot(const char* handle, const char* request_json);
 
+/// Context-scoped command controls. job_status never advances output cursors.
+SIDECAR_API const char* job_list(const char* handle, const char* request_json);
+SIDECAR_API const char* job_output(const char* handle, const char* request_json);
+SIDECAR_API const char* job_kill(const char* handle, const char* request_json);
+SIDECAR_API const char* job_status(const char* handle, const char* request_json);
+
 /// Run one PowerShell command and return its exit code, stdout and stderr.
 /// 命令字符串作为 `-Command` 的单个参数交出去，外层不再套第二层解析；
 /// 每条流的**完整输出先落盘**到
 /// `~/.aliasagent/spill/<上下文句柄的无损编码>/<序号>-<流>.txt`，
 /// 超长时只内联头尾各 `preview_chars` 个字符并给出可取回的引用。spill 的归属键
 /// 就是首参句柄；请求 JSON 里没有目录键字段。
-/// @param request_json  {"command":"...","workdir":"...","timeout_ms":N,
-///                       "max_timeout_ms":N,"preview_chars":N}
+/// @param request_json  {"command":"...","workdir":"...","grace_ms":N,"preview_chars":N}
+/// Running at grace: status="running", job_id and the current partial output.
 /// Returns JSON: {"ok":true,"exit_code":N,"stdout":"...","stderr":"...",
 ///                "timed_out":bool,"duration_ms":N,
 ///                "truncated":{"stdout":bool,"stderr":bool},

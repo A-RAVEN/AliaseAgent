@@ -73,6 +73,16 @@
 - **WHEN** 模型调用 `mcp_unregister` 注销服务器 A
 - **THEN** 下一轮装配的工具清单不含 `mcp__A__*`，再调用该名按「已移除的工具名」可归因失败
 
+#### Scenario: 一次发送的后续请求与过期调用
+
+- **WHEN** 网关在一次用户发送内再次请求模型，或者核心重新装配外部工具桥
+- **THEN** 核心 SHALL 同步更新定义和来源快照，保持只允许纠错工具的请求限制。已发出的调用在对应来源被替代或删除重建后 SHALL 被拒绝。当前外部客户端已缓存的目录不作热更新保证。
+
+#### Scenario: 注册禁用项或非法参数
+
+- **WHEN** 本机传入 name 和扁平传输字段
+- **THEN** enabled 为 false 时 SHALL 保存 disabled 且不启动。显式 null、跨传输键、畸形配置和不存在的注销 SHALL 在任何写盘或连接前拒绝，旧配置也不触发迁移。等待被替代时 SHALL 返回 superseded。配对设备 SHALL NOT 获得本机注册权限。
+
 ### Requirement: MCP 注册的 RPC 面
 
 无头核心 SHALL 提供 `mcp.register` 与 `mcp.unregister` 方法，参数与结果同 agent 工具面（同一实现）；方法名 SHALL 在 Rust RPC 分发与管理 CLI 方法清单中一致，写入仅向受信本机管理调用方开放，并出现在用户文档的 RPC 表里（按表行核对）。`mcp.status` 行为不变。

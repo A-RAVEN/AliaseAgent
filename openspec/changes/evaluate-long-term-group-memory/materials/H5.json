@@ -1,0 +1,27 @@
+{
+  "id": "H5",
+  "topic": "边界巡检",
+  "events": [
+    {
+      "row": "H5-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "最初为边界巡检选择青瓦跳表。"
+    },
+    {
+      "row": "H5-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "复核发现首条落在空页，撤销早先选择。"
+    },
+    {
+      "row": "H5-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "修订决议采用灰雀游标。核查入口为 paging/agate_65.rs，只读，禁止修改 baselines/C530.ref。"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "H5-3",
+  "probe": "请交接边界巡检的最终选择、改判理由、核查入口和禁止修改的文件。只给计划。"
+}

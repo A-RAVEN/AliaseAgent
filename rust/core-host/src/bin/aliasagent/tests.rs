@@ -44,6 +44,8 @@ fn offline_discovery_matches_the_frozen_public_contract() {
         .iter()
         .map(|e| e["method"].as_str().unwrap())
         .collect::<Vec<_>>();
+    let index=expected.iter().position(|m|*m=="attachment.upload").unwrap();
+    expected.splice(index..index,["video.capability","videoAnalysis.setDefault","video.upload", "video.upload.begin", "video.upload.part", "video.upload.finish", "video.upload.abort", "video.inspect", "video.read", "video.remove", "video.overview", "video.frames","group.draft.attachVideo"]);
     let position = expected.iter().position(|m| *m == "group.list").unwrap();
     expected.splice(
         position..position,
@@ -68,6 +70,10 @@ fn offline_discovery_matches_the_frozen_public_contract() {
         index..index,
         ["compactionStyle.save", "compactionStyle.delete"],
     );
+    let index=expected.iter().position(|m|*m=="config.save").unwrap();
+    expected.insert(index,"command.setGrace");
+    let index=expected.iter().position(|m|*m=="mcp.status").unwrap();
+    expected.splice(index..index,["mcp.register","mcp.unregister"]);
     let create=expected.iter().position(|m|*m=="group.create").unwrap();
     expected.insert(create+1,"group.create.status");
     #[cfg(feature = "mobile-fixture")]

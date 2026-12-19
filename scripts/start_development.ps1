@@ -27,6 +27,7 @@ try {
     $flags = @('build','--locked','--bins','--manifest-path','rust/core-host/Cargo.toml',
                '--target-dir', (Join-Path $repo 'rust/core-host/target'))
     if ($Offline) { $flags += '--offline' }
+    & "$PSScriptRoot/prepare_video_decoder.ps1" -Destination "$repo/tools" -Offline:$Offline
     Invoke-DevBuild $cargo $flags
     $sidecar = @{BuildType='Release'}
     if ($Catch2Source) { $sidecar.Catch2Source = $Catch2Source }

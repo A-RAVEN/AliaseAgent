@@ -23,13 +23,15 @@ namespace AliasAgent.Desktop;
 internal sealed class MainForm : Form
 {
     private string _url;
+    private readonly string? _videoWorkspace;
     private readonly Action<string> _log;
     private readonly WebView2 _webView;
     private bool _lastNavigationFailed;
     private WebView2ProcessFailureHandler? _processFailureHandler;
 
-    public MainForm(string url, Action<string> log, DesktopBrand? brand = null)
+    public MainForm(string url, Action<string> log, DesktopBrand? brand = null, string? videoWorkspace = null)
     {
+        _videoWorkspace = videoWorkspace;
         _url = url ?? throw new ArgumentNullException(nameof(url));
         _log = log ?? (_ => { });
 
@@ -73,6 +75,8 @@ internal sealed class MainForm : Form
             return false;
         }
 
+        try { await LocalVideoInput.Connect(core, () => _url, _videoWorkspace); }
+        catch (Exception) { _log("[shell] 本地视频输入不可用，仍可使用文件选择器"); }
         core.NavigationCompleted += OnNavigationCompleted;
         // 渲染进程失败（change `core-health-watchdog` 10.1）：今天渲染进程死掉就是一块白屏，
         // 无人知晓。处置逻辑抽在 WebView2ProcessFailureHandler（可单测），这里只做接线。

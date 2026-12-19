@@ -62,6 +62,7 @@ internal sealed class ShellApplication : ApplicationContext
     private bool _hiddenHintShown;
     private bool _started;
     private int _port;
+    private string? _videoWorkspace;
     private DateTime? _coreStartedAt;
 
     // ------------------------------------------------------------------
@@ -259,6 +260,7 @@ internal sealed class ShellApplication : ApplicationContext
 
         using var fallbackLifetime = fallbackProfile;
         var profile = _profile ?? fallbackProfile!;
+        _videoWorkspace = LocalVideoInput.DefaultWorkspace(profile.Name, profile.DataRoot);
         Log($"[shell] 环境={profile.Name} 数据目录={profile.DataRoot} 程序目录={layout.Root}");
 
         var configPath = profile.ConfigPath;
@@ -477,7 +479,7 @@ internal sealed class ShellApplication : ApplicationContext
         {
             // 首次启动（或旧窗口已释放）：WebView2 初始化失败要**先回收**（停核心 + 放锁）
             // 再弹可归因对话框；重启路径则回崩溃态、壳继续运行（6.1e）。
-            _form = new MainForm($"http://127.0.0.1:{_port}/", Log, Brand);
+            _form = new MainForm($"http://127.0.0.1:{_port}/", Log, Brand, _videoWorkspace);
             _form.FormClosing += OnFormClosing;
             var policy = new WebView2FailurePolicy(() =>
                 throw new InvalidOperationException("生产路径用异步初始化（见 MainForm.InitializeWebView2Async）"));

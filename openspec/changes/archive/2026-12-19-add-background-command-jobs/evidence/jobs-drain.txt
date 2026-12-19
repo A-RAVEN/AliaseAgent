@@ -1,0 +1,17 @@
+适用于 .NET Framework MSBuild 版本 18.12.3-1.26559.12+8df097b6f
+
+  command_jobs.cpp
+  subprocess.cpp
+  正在生成代码...
+     Creating library E:/Projects/AliasAgent/sidecar/build/windows/Release/sidecar.lib and object E:/Projects/AliasAgent/sidecar/build/windows/Release/sidecar.exp
+  sidecar.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\Release\sidecar.dll
+适用于 .NET Framework MSBuild 版本 18.12.3-1.26559.12+8df097b6f
+
+  Catch2.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\_deps\catch2-build\src\Release\Catch2.lib
+  command_jobs.cpp
+  subprocess.cpp
+  正在生成代码...
+  sidecar_tests.vcxproj -> E:\Projects\AliasAgent\sidecar\build\windows\Release\sidecar_tests.exe
+Filters: [jobs_scope],[jobs]
+RNG seed: 2287857837
+All tests passed (38 assertions in 6 test cases)

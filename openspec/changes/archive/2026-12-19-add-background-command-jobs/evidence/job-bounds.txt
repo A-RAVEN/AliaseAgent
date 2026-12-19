@@ -1,0 +1,9 @@
+
+ RUN  v5.1.1 E:/Projects/AliasAgent/web
+
+ ✓ src/components/TemplatesPage.test.tsx (16 tests | 15 skipped) 134ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed | 15 skipped (16)
+   Start at  02:20:16
+   Duration  1.56s (environment 68%, import 15%, tests 10%, transform 7%)

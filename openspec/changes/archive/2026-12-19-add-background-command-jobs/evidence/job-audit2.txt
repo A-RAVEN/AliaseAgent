@@ -1,0 +1,10 @@
+   Compiling aliasagent-core v0.1.0 (E:\Projects\AliasAgent\rust\core-host)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 27.63s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 3 tests
+test group_execution::tests::commands_hold_request_then_wake_only_original_member_with_budget ... ok
+test native::chat::group::commands::tests::command_notices_are_private_and_idempotent ... ok
+test native::chat::tests::work_authorization_owner_and_stale_calls ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 245 filtered out; finished in 0.26s

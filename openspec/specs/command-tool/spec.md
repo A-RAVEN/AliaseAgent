@@ -81,7 +81,7 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 
 ### Requirement: 返回结构与退出码
 
-成功执行（无论命令自身是否以非零码结束）时，工具 SHALL 返回 `ok` 为真，并包含：`exit_code`（命令的退出码）、`stdout`、`stderr`、`timed_out`（本次是否因超时被终止）、`duration_ms`（实测耗时），以及截断字段。**非零退出码 SHALL NOT 被当作工具失败**：命令跑了、跑完了、退出码是几，都算工具成功执行。只有工具自身无法执行时才返回 `ok` 为假，错误文本 SHALL 是中文可读说明，SHALL NOT 是内部错误码或英文堆栈。标准输出与标准错误 SHALL 分开收集、分开返回，SHALL NOT 合并成一条。
+同步结束或读取后台终态（无论命令自身是否以非零码结束）时，工具 SHALL 返回 `ok` 为真，并包含：`exit_code`（命令的退出码）、`stdout`、`stderr`、`timed_out`（本次是否因超时被终止）、`duration_ms`（实测耗时），以及截断字段。**非零退出码 SHALL NOT 被当作工具失败**：命令跑了、跑完了、退出码是几，都算工具成功执行。只有工具自身无法执行时才返回 `ok` 为假，错误文本 SHALL 是中文可读说明，SHALL NOT 是内部错误码或英文堆栈。标准输出与标准错误 SHALL 分开收集、分开返回，SHALL NOT 合并成一条。
 
 #### Scenario: 非零退出码仍是成功执行
 
@@ -98,9 +98,13 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 - **WHEN** 工具自身无法起进程（例如解释器缺失）
 - **THEN** 返回的 `ok` SHALL 为假，`error` SHALL 是中文可读说明；SHALL NOT 返回英文异常文本或内部编号
 
+#### Scenario: 后台状态尚无退出码
+- **WHEN** 作业仍在运行
+- **THEN** 返回 job_id、running、输出预览与引用，不得虚构退出码。
+
 ### Requirement: 输出有界、只保留尾部、截断可见
 
-每条流的**完整输出** SHALL 先写入 spill 文件（位置见 `tool-output-spill` 能力：`~/.aliasagent/spill/<上下文句柄的无损编码>/<6 位序号>-<流>.txt`，**每条流一个文件**，原子写），写成功之后才决定返回什么。写盘失败时按 `tool-output-spill` 的「写盘失败必须可见」处理：不超过预览阈值的小输出仍 SHALL 直接内联全文。`run_command` 的 spill 键 SHALL 来自首参上下文句柄，不再来自请求里的 `spill_session` 字段。
+每条流的**完整输出** SHALL 先写入 spill 文件（位置见 `tool-output-spill` 能力：`~/.aliasagent/spill/<上下文句柄的无损编码>/<6 位序号>-<流>.txt`，**每条流一个文件**，原子创建后流式追加，运行中只报告已写部分），写成功之后才决定返回什么。写盘失败时按 `tool-output-spill` 的「写盘失败必须可见」处理：不超过预览阈值的小输出仍 SHALL 直接内联全文。`run_command` 的 spill 键 SHALL 来自首参上下文句柄，不再来自请求里的 `spill_session` 字段。
 
 - 全文长度 ≤ `preview_chars × 2` ⇒ 返回里 SHALL 内联**全文**；
 - 全文长度 > `preview_chars × 2` ⇒ 返回里 SHALL 内联**头部前 `preview_chars` 个字符**与**尾部后 `preview_chars` 个字符**，中间段省略，并 SHALL 给出 spill 引用、总字节数、省略字节数。
@@ -150,74 +154,62 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 - **WHEN** 用户的配置里仍写着 `command_max_output_chars` 或 `command_output_full_chars`
 - **THEN** 产品 SHALL 读入这两个键并打一行"已废弃，改用 `spill.preview_chars`"的告警，SHALL NOT 静默忽略；行为 SHALL 以 `spill.preview_chars` 为准
 
-### Requirement: 超时按毫秒计、有上限、终止整棵进程树
-
-工具 SHALL 接受可选的超时毫秒数；未给出时 SHALL 取配置项 `command_timeout_ms`；给出的值非数字或不为正时 SHALL 按缺省值处理；超过 `command_max_timeout_ms` 时 SHALL 按该上限执行。**超时的判定精度 SHALL 是毫秒**：给出 500 毫秒时 SHALL 按 500 毫秒判定，SHALL NOT 因为下游只支持整秒而被截断成 0 或 1 秒。到点后 SHALL 终止该进程**以及它拉起的全部子进程**，并在返回里把 `timed_out` 标为真。超时终止的调用 SHALL 仍返回已经收集到的输出，SHALL NOT 丢掉现场。
-
-#### Scenario: 超时被终止且子进程不残留
-
-- **WHEN** 命令启动一个长于超时的子进程（例如再起一个 PowerShell 睡很久），超时设为较短的毫秒数
-- **THEN** 调用 SHALL 在超时附近返回、`timed_out` SHALL 为真，且该子进程在调用返回后 SHALL 不复存在（按进程标识核对，不残留）
-
-#### Scenario: 亚秒级超时按毫秒判定
-
-- **WHEN** 超时给成 500 毫秒，命令是一条必然跑得比它久的命令
-- **THEN** 返回的 `timed_out` SHALL 为真，且实测耗时 SHALL 落在秒级以下的量级（证明这个数没有被截断成 0 而立即触发、也没有被抬成整秒）
-
-#### Scenario: 非法超时值按缺省值处理
-
-- **WHEN** 超时给成零、负数或非数字
-- **THEN** 工具 SHALL 不报错，按配置的缺省值执行
-
-#### Scenario: 超时后仍带出已收集的输出
-
-- **WHEN** 命令先写出一段可识别的文本、随后陷入长时间等待而被超时终止
-- **THEN** 返回的 `stdout` SHALL 含那段文本，`timed_out` SHALL 为真
-
 ### Requirement: 四个配置项与缺省值，每次调用随请求带到执行侧
 
-命令工具 SHALL 只由**三个**配置值决定交付形状：缺省超时毫秒数 `command_timeout_ms`（缺省 120000）、超时上限 `command_max_timeout_ms`（缺省 600000），以及头尾预览长度 `spill.preview_chars`（顶层 `spill` 块下，缺省 1000，见 `tool-output-spill` 能力）。
+命令工具的交付形状 SHALL 由全局配置决定：**grace 毫秒数 `command.grace_ms`**（顶层 `command` 块，全局用户总控；缺省 5000 ms，范围 1–600000 ms）与头尾预览长度 `spill.preview_chars`（顶层 `spill` 块下，缺省 1000，见 `tool-output-spill`）。grace SHALL 由核心读全局配置后随请求带到执行侧（执行侧不读配置文件）；请求里缺失或非法 SHALL 回落缺省。`run_command` SHALL NOT 接受 agent 传入的 `timeout_ms`。
 
-> **2026-10-25 修改**：本条由 `spill-large-tool-output` 改写。标题沿用原句是因为解析器要求 MODIFIED 的标题与主规范**逐字一致**；正文已从"四个配置项"变成三个 —— 两个输出上限键废弃，改由 `spill.preview_chars` 一项决定头尾预览。
-
-- `command_max_output_chars` 与 `command_output_full_chars` SHALL 视为**已废弃**：读到它们 SHALL 打一行告警并忽略，行为 SHALL NOT 受其影响（它们原本描述的是"只留尾部 + 写系统临时文件"，那条交付方式已被 `tool-output-spill` 取代）。
-- 这三个值 SHALL 由发起调用的 Agent 的实例生效配置在每次调用时随请求一起交给执行侧（执行侧不读配置文件，也不读取随后可能修改的模板）；请求里缺失或非法的字段 SHALL 在两侧得到同一套缺省值（`preview_chars` 为非正值时回落到 1000）。
-- 命令工具是否可用 SHALL NOT 依赖搜索服务或浏览器栈；当 Agent 的实例生效配置包含 `run_command` 时，工具 SHALL 出现在该 Agent 的请求工具定义里，模板明确未包含时 SHALL NOT 出现在该 Agent 的请求里。
+- 旧 per-template `command_timeout_ms` / `command_max_timeout_ms` SHALL 视为**已废弃**：读到 SHALL 打一行告警并迁移/忽略（映射到全局 grace 或缺省），行为 SHALL NOT 再受 per-template 超时键控制。`command_max_output_chars` / `command_output_full_chars` 仍废弃（改用 `spill.preview_chars`）。
+- 命令工具是否可用 SHALL NOT 依赖搜索服务或浏览器栈；Agent 实例生效配置含 `run_command` 时工具 SHALL 出现在请求工具定义里，模板未含时 SHALL NOT 出现。
 
 #### Scenario: 没有配置项时用缺省值
-
-- **WHEN** 配置里既没有 `command_timeout_ms` / `command_max_timeout_ms`，也没有 `spill.preview_chars`
-- **THEN** 工具 SHALL 用 120000 / 600000 / 1000 三个缺省值工作
+- **WHEN** 配置里既没有 `command.grace_ms` 也没有 `spill.preview_chars`
+- **THEN** 工具 SHALL 用各自缺省值工作（grace 缺省、preview_chars=1000）
 
 #### Scenario: 非法值回落到缺省值
+- **WHEN** `command.grace_ms` 或 `spill.preview_chars` 写成零、负数或文字
+- **THEN** 非法值 SHALL 回落各自缺省，工具仍能执行命令
 
-- **WHEN** 某个键写成零、负数或文字（例如把 `spill.preview_chars` 配成 0）
-- **THEN** 非法值 SHALL 回落到各自的缺省值（`preview_chars` 回落到 1000），工具 SHALL 仍能执行命令
+#### Scenario: grace 全局生效
+- **WHEN** 把全局 `command.grace_ms` 改小再执行一条明显跑得比它久的命令
+- **THEN** 该命令 SHALL 更早转后台（grace 真的走到执行侧，而非只被解析）
 
-#### Scenario: 配置的值真的生效（`preview_chars` 改小 → 预览跟着变短）
-
-- **WHEN** 把 `spill.preview_chars` 配成 4000 再执行一条输出明显超过它的命令
-- **THEN** 返回的 `head` / `tail` SHALL 各为 4000 字符那一档，省略量随之变小 —— 差别证明这个值真的走到了执行侧，而不是只被解析出来又丢掉
-- **AND** 这条场景 **不** 要求整段结果仍不超过 8000 字符：头尾各 4000 已经正好 8000，撞上通用截断是预期行为；此时 SHALL 只要求 spill 引用仍留在结果里（见 `输出有界、只保留尾部、截断可见` 那条的说明）
-
-#### Scenario: 两个废弃键不再影响行为
-
-- **WHEN** 用户在 `agent_types.general` 段里仍写着 `command_max_output_chars` / `command_output_full_chars`
-- **THEN** 解析 SHALL 给出各自的缺省值并打一行废弃告警，实际交付形状 SHALL 与不写这两个键时完全相同
-
-#### Scenario: 超时上限参与计算（单测层判定，不靠真等十分钟）
-
-- **WHEN** 分别给一个小于上限的调用超时与一个大于上限的调用超时
-- **THEN** 生效的超时 SHALL 分别等于前者与上限值 —— 这条在单测层断言"生效值怎么算出来的"，SHALL NOT 以"真的等到超时"作为判据（缺省上限是 10 分钟，那样跑不起）
+#### Scenario: 旧 per-template 超时键废弃
+- **WHEN** 用户在 `agent_types.general` 段仍写 `command_timeout_ms` / `command_max_timeout_ms`
+- **THEN** 解析 SHALL 打废弃告警并迁移/忽略，实际 grace SHALL 以全局 `command.grace_ms` 为准
 
 #### Scenario: 模板未允许时不发送
-
 - **WHEN** 一个 Agent 的实例生效配置不含 `run_command`
-- **THEN** 该 Agent 的请求工具定义不包含 `run_command`，但其它包含它的 Agent 仍可使用该工具
+- **THEN** 该 Agent 的请求工具定义里 SHALL NOT 出现 `run_command`
 
-#### Scenario: 模板允许时不依赖搜索或浏览器
+### Requirement: grace 超时转后台（不杀）
 
-- **WHEN** 搜索服务与浏览器栈不可用，而 Agent 的实例生效配置包含 `run_command`
-- **THEN** 该 Agent 的请求工具定义仍包含 `run_command`
+`run_command` SHALL 先同步执行一个 **grace 期**：grace 期内进程退出 SHALL 返回正常同步结果（`exit_code` / `stdout` / `stderr` / spill 引用，快命令契约不变）；超过 grace 期 SHALL 把该进程 **detach 成后台 job 而非终止**，工具立即返回 `{job_id, status: "running", 部分输出, spill_ref}`，进程继续运行、输出继续流式落 spill。grace 判定精度 SHALL 是毫秒。grace SHALL 来自全局配置 `command.grace_ms`；`run_command` 的 input_schema SHALL NOT 含 `timeout_ms` 入参（agent 不传、不决定时机）。grace 期内 SHALL 流式吐输出（接 `subprocess::on_stdout_chunk`），让用户看见进度。后台 job 的查/停/列与完成通知见 `background-jobs` 能力。
 
+#### Scenario: 快命令同步秒回
+- **WHEN** 一条命令在 grace 期内跑完
+- **THEN** 返回正常同步结果（exit_code / stdout / stderr / spill），不产生 job，契约与变更前一致
+
+#### Scenario: 长命令转后台不杀
+- **WHEN** 一条命令跑得比 grace 久
+- **THEN** 工具在 grace 附近返回 `{job_id, status: "running", 部分输出, spill_ref}`，该进程在返回后 SHALL 仍在运行（按进程标识核对），不被终止
+
+#### Scenario: 转后台带出已收集的输出
+- **WHEN** 命令先写出一段可识别文本随后超过 grace
+- **THEN** 返回的部分输出 SHALL 含那段文本，并带 job_id 与 spill 引用
+
+#### Scenario: grace 毫秒精度
+- **WHEN** grace 配成亚秒级（如 500 毫秒），命令必然跑得比它久
+- **THEN** 转后台 SHALL 在 grace 附近发生，实测耗时落在秒级以下量级（不被截断成 0 或抬成整秒）
+
+#### Scenario: agent 不传超时参数
+- **WHEN** 检视 `run_command` 的 input_schema
+- **THEN** 不含 `timeout_ms` 字段；grace 只由全局配置决定
+
+### Requirement: grace 期内流式输出
+
+`run_command` 在 grace 期同步执行时 SHALL 把 stdout/stderr 增量实时交付界面（接 `subprocess::on_stdout_chunk`），MUST NOT 憋到跑完才一次性显示。转后台后输出 SHALL 继续流式落 spill（见 `tool-output-spill`）。
+
+#### Scenario: grace 内可见进度
+- **WHEN** 一条命令在 grace 期内持续产出输出
+- **THEN** 界面 SHALL 增量看到输出，而非等到命令结束才出现
 

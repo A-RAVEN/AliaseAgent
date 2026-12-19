@@ -48,6 +48,12 @@ struct Options {
   // 毫秒超时。**大于 0 时优先于 timeout_seconds** —— 模型给的超时是毫秒数，
   // 整秒装不下它（500 毫秒会被截成 0 而立即触发）。保持 0 即沿用整秒语义。
   int timeout_ms = 0;
+  // Managed commands run until exit or explicit cancellation.
+  std::function<bool()> cancelled;
+  StdoutChunkHandler on_stderr_chunk;
+#ifdef _WIN32
+  HANDLE context_job = nullptr;
+#endif
   StdoutChunkHandler on_stdout_chunk;  // if set, stdout is streamed here (not buffered)
   // 要**额外注入**给子进程的环境变量。是"并入"不是"替换"：子进程仍会拿到本进程
   // 的完整环境（PATH、SystemRoot、TEMP 等），只是这几项被覆盖/新增。键名按 Windows
@@ -88,8 +94,8 @@ std::wstring utf8_to_wide(const std::string& s);
 
 /// 最近一次"起进程失败"的 `GetLastError()`，以及当时有没有传自定义环境块。
 /// 仅供测试与排错：正式的失败原因还没有出口（见 `Docs/known-bugs.md`）。
-extern DWORD g_last_start_error;
-extern bool g_last_start_had_env;
+extern thread_local DWORD g_last_start_error;
+extern thread_local bool g_last_start_had_env;
 #endif
 
 } // namespace subprocess

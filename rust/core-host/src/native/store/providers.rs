@@ -33,6 +33,9 @@ fn model(input: &Value) -> Option<Value> {
             .collect::<Vec<_>>()
     };
     let mut out = json!({"id":id,"modalities":{"input":list(&input["modalities"]["input"]),"output":list(&input["modalities"]["output"])}});
+    if !input["modalities"]["input"].as_array().is_some_and(|a| a.iter().all(|v|v.as_str().is_some_and(|s|!s.trim().is_empty()))) {
+        out["modalities"]["input"]=json!([]);
+    }
     for key in ["kind", "display_name"] {
         if input[key].is_string() {
             out[key] = input[key].clone();

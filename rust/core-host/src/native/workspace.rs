@@ -12,13 +12,49 @@ pub(super) struct Window {
 pub(super) fn is_editor(p: &Value) -> bool {
     matches!(
         p["target"].as_str(),
-        Some("templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount")
+        Some("video" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings")
     )
 }
 
 fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
     let invalid = || RpcError::invalid("无效的编辑器、字段或参数");
     let target = p["target"].as_str().ok_or_else(invalid)?;
+    if method=="group.draft.attachVideo" {
+        if target!="groupComposer" || p["draftVersion"].as_str().is_none_or(|s|uuid::Uuid::parse_str(s).is_err())
+            || p["videoId"].as_str().is_none() || p["id"].as_str().is_none() {return Err(invalid())}
+        let action=p.get("action").map_or(Some("attach"),Value::as_str).ok_or_else(invalid)?;
+        let keys=match action {
+            "attach"=> {
+                let start=p["start"].as_u64().ok_or_else(invalid)?;
+                let end=p["end"].as_u64().ok_or_else(invalid)?;
+                if start>=end || end>65536 || p.get("text").is_some_and(|v|v.as_str().is_none_or(|s|s.len()>65536)) {return Err(invalid())}
+                &["start","end","text"][..]
+            }
+            "textOnly"|"remove"=>&[][..],
+            _=>return Err(invalid())
+        };
+        if p.as_object().unwrap().keys().any(|k|!["action","target","id","videoId","draftVersion"].contains(&k.as_str())&&!keys.contains(&k.as_str())) {return Err(invalid())}
+        let own=core.db.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM videos v JOIN sessions s ON s.id=v.draft_group WHERE v.id=? AND s.id=? AND s.kind='group' AND v.scope='local' AND v.session_id IS NULL AND v.author IS NULL)",
+            [p["videoId"].as_str().unwrap(),p["id"].as_str().unwrap()],|row|row.get::<_,bool>(0))?;
+        return if own {Ok(())} else {Err(RpcError::invalid("没有属于目标群的本地视频草稿"))}
+    }
+    if target=="video"{
+        let id=p["id"].as_str().filter(|id|id.starts_with("vid_")).ok_or_else(invalid)?;
+        if method=="workspace.inspect"{
+            if p.as_object().is_none_or(|o|o.len()!=2){return Err(invalid())}
+            return Ok(())
+        }
+        let action=p.get("action").map_or(Some("open"),Value::as_str).ok_or_else(invalid)?;
+        let seek=action=="seek";
+        if !matches!(action,"open"|"play"|"pause"|"seek"|"close") ||
+            p.as_object().is_none_or(|o|o.len()!=2+usize::from(p.get("action").is_some())+usize::from(seek)) {return Err(invalid())}
+        if action!="close" {
+            let v=video::load(core,id,"local",None)?;
+            if seek && p["timeMs"].as_f64().is_none_or(|t|t<0.||t>=v.index.end as f64/1000.){return Err(invalid())}
+        }
+        return Ok(())
+    }
     let fields: &[&str] = match target {
         "templateEditor" => &[
             "name",
@@ -30,7 +66,7 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             "memoryStyle",
         ],
         "groupCreate" => &["ownerName", "commonNotes"],
-        "codexAccount" => &[],
+        "codexAccount" | "commandSettings" => &[],
         "groupInvite" => &["name", "template"],
         "groupComposer" => &["message"],
         _ => return Err(invalid()),
@@ -39,11 +75,11 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
     if focus
         .is_some_and(|f| method != "workspace.show" || !fields.contains(&f.as_str().unwrap_or("")))
         || p.as_object().ok_or_else(invalid)?.len()
-            != 1 + usize::from(!matches!(target, "groupCreate" | "codexAccount")) + usize::from(focus.is_some())
+            != 1 + usize::from(!matches!(target, "groupCreate" | "codexAccount" | "commandSettings")) + usize::from(focus.is_some())
     {
         return Err(invalid());
     }
-    if matches!(target, "groupCreate" | "codexAccount") {
+    if matches!(target, "groupCreate" | "codexAccount" | "commandSettings") {
         return Ok(());
     }
     let id = p["id"]
@@ -53,8 +89,8 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
     if target == "templateEditor" {
         store::load_template(core, id)?;
     } else if !core.db.lock().unwrap().query_row(
-        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND kind='group' AND parent_session_id IS NULL)",
-        [id], |row| row.get::<_,bool>(0))? {
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?1 AND kind='group' AND (parent_session_id IS NULL OR ?2='groupComposer'))",
+        [id,target], |row| row.get::<_,bool>(0))? {
         return Err(RpcError::invalid("群不存在"));
     }
     Ok(())
@@ -68,10 +104,17 @@ fn summary(state: &Value) -> RpcResult {
     }
     for (key, value) in map {
         let ok = match key.as_str() {
+            "draftVersion"=>value.as_str().is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()),
+            "videoIds"=>value.as_array().is_some_and(|a|a.len()<=4 && a.iter().all(|v|v.as_str().and_then(|s|s.strip_prefix("vid_")).is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()))),
+            "playable"|"importing"=>value.is_boolean(),
+            "videoId"=>value.as_str().is_some_and(|s|s.starts_with("vid_") && uuid::Uuid::parse_str(&s[4..]).is_ok()),
+            "decodedFrames"|"readyState"|"mediaError"=>value.as_u64().is_some(),
+            "timeMs"|"durationMs"=>value.as_f64().is_some_and(|n|n>=0.&&n<=610000.),
+            "muted"|"paused"|"seeked"|"loading"|"failed"=>value.is_boolean(),
             "advancedOpen" | "matched" | "dirty" | "pending" | "fieldVisible" | "saveVisible" | "cancelVisible" => {
                 value.is_boolean()
             }
-            "members" | "attachments" | "viewportHeight" | "saveHeight" | "cancelHeight" => {
+            "graceMs" | "members" | "attachments" | "viewportHeight" | "saveHeight" | "cancelHeight" => {
                 value.as_u64().is_some_and(|n| n <= 1_000_000)
             }
             "focused" => {
@@ -178,7 +221,8 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
     let (id, rx) = {
         let mut peers = core.peers.lock().unwrap();
         let mut windows = peers.iter_mut().filter_map(|(&id, peer)| {
-            if peer.device.as_ref().is_some_and(|d| p["target"] == "codexAccount" || !core.mobile.valid(d)) {
+            if method=="group.draft.attachVideo" && peer.device.is_some(){return None;}
+            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings")) || !core.mobile.valid(d)) {
                 return None;
             }
             peer.workspace.as_mut().map(|window| (id, window))
@@ -209,6 +253,7 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
         (id, rx)
     };
     match tokio::time::timeout(Duration::from_secs(2), rx).await {
+        Ok(Ok(state)) if method=="group.draft.attachVideo" && state["matched"]!=true => Err(RpcError::invalid("目标群或草稿版本已改变，未覆盖输入")),
         Ok(Ok(state)) => Ok(state),
         Ok(Err(_)) => Err(RpcError::invalid("工作区已断开")),
         Err(_) => {
@@ -230,6 +275,38 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
 mod tests {
     use super::*;
     use crate::native::{fixture, rpc};
+
+    #[tokio::test]
+    async fn video_editor_local_binding() {
+        let root = std::env::temp_dir().join(new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let (core,mut rx)=fixture::with_pipe(&root);
+        let vid=format!("vid_{}",new_id());
+        {
+            let db=core.db.lock().unwrap();
+            db.execute("INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',1,1),('other','group',1,1)",[]).unwrap();
+            db.execute("INSERT INTO videos(id,scope,draft_group,sha,media,timeline,created_at) VALUES(?,'local','g','demo',x'01','{}',0)",[&vid]).unwrap();
+        }
+        let method="group.draft.attachVideo";
+        let params=json!({"id":"g","target":"groupComposer","videoId":vid,"draftVersion":new_id(),"text":"视频.mp4","start":0,"end":6});
+        for (key,value) in [("id",json!("other")),("path",json!("private")),("end",json!(0)),("draftVersion",json!(0))] {
+            let mut bad=params.clone(); bad[key]=value;
+            assert!(validate(&core,method,&bad).is_err());
+        }
+        rpc::incoming(&core,json!({"kind":"open","id":4}));
+        from_window(&core,4,"workspace.attach",&json!({})).unwrap();
+        let worker=core.clone();
+        let query=tokio::spawn(async move{editor(&worker,method,&params).await});
+        let frame:Value=serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+        let event:Value=serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
+        assert_eq!(event["method"],method);
+        let report=json!({"token":event["params"]["token"],"state":{"matched":true,"videoIds":[vid],"draftVersion":new_id(),"importing":false,"playable":false}});
+        from_window(&core,4,"workspace.report",&report).unwrap();
+        assert_eq!(query.await.unwrap().unwrap(),report["state"]);
+        assert!(summary(&json!({"matched":true,"path":"private"})).is_err());
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn editor_tool_metrics() {

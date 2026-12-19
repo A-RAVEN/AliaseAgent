@@ -1,6 +1,8 @@
 //! Only the host scheduler selects members, owns attempts, and authorizes
 //! publication. The worker holds the durable messages and confirms their seqs.
 use super::*;
+mod commands;
+pub(super) use commands::{watch_job, attach_notices, acknowledge_notices};
 
 #[derive(Clone)]
 pub(super) struct Member {
@@ -41,6 +43,8 @@ struct Pause {
 
 #[derive(Default)]
 pub(super) struct Chain {
+    job_stops: HashMap<String, (String, watch::Sender<bool>)>,
+    job_ready: HashMap<String, std::collections::BTreeMap<String, Vec<commands::Notice>>>,
     floor: Arc<AsyncMutex<()>>,
     answered: std::collections::HashSet<(String, i64)>,
     epoch: String,
@@ -184,6 +188,7 @@ impl Chain {
         // A replacement runner may finish a failed member's work. Only a
         // failure tied to a claim can be discharged by that recovery.
         let mut unrecovered = None;
+        let mut notice_only = !work_failed;
         for (step, error) in &request.failures {
             let key = json!([client, step]).to_string();
             let claimed: bool = tx.query_row(
@@ -191,8 +196,10 @@ impl Chain {
                 params![sid,key], |r|r.get(0)
             )?;
             if !claimed || work_failed {
-                unrecovered = Some(error.clone());
-                break;
+                unrecovered.get_or_insert_with(|| error.clone());
+                notice_only &= self.steps.iter().any(|s| {
+                    s["requestId"] == id && s["stepId"] == *step && s["source"] == "job-settled"
+                });
             }
         }
         let (task_status, task_reason) = match status {
@@ -208,6 +215,7 @@ impl Chain {
             "superseded" if work_failed => ("failed", "superseded"),
             _ => (status, reason),
         };
+        notice_only &= unrecovered.is_some();
         let error = if task_status == "failed" {
             unrecovered
                 .or_else(|| self.error.clone())
@@ -223,6 +231,8 @@ impl Chain {
                     && request.failures.keys().all(|s| self.pauses.contains_key(s))
                 {
                     "protocol_corrections_exhausted"
+                } else if notice_only {
+                    "job_notice_failed"
                 } else {
                     "group_execution_failed"
                 })
@@ -273,6 +283,9 @@ impl Chain {
             "[rust-worker] group={} epoch={} phase=dispatch error={}",
             sid, self.epoch, err
         );
+        for (_, stop) in self.job_stops.values() {
+            let _ = stop.send(true);
+        }
         self.status = "failed".into();
         self.reason = Some("failed".into());
         self.error = Some(err.message.clone());
@@ -296,7 +309,17 @@ impl Chain {
                 .get(id)
                 .is_some_and(|r| !r.settled && r.experiment.is_empty())
         });
-        Ok(json!({"pendingWork":pending}))
+        let mut jobs = HashMap::<String, Vec<String>>::new();
+        for (request, _) in self.job_stops.values() {
+            jobs.entry(request.clone()).or_default();
+        }
+        for (id, ready) in &self.job_ready {
+            if !ready.is_empty() {
+                jobs.insert(id.clone(), ready.keys().cloned().collect());
+            }
+        }
+        Ok(json!({"pendingWork":pending,"commandJobs":jobs,
+            "commandRunning":self.job_stops.values().map(|(id,_)| id).collect::<Vec<_>>()}))
     }
 
     async fn advance(&mut self, core: &Core, sid: &str) -> Result<(), RpcError> {
@@ -321,6 +344,11 @@ impl Chain {
             .as_array()
             .ok_or_else(|| failed("invalid_group_dispatch"))?
         {
+            if lease["source"] == "job-settled"
+                && let Some(members) = self.job_ready.get_mut(required(lease, "requestId")?)
+            {
+                members.remove(required(lease, "memberId")?);
+            }
             self.launch(core, sid, lease.clone(), None)?;
         }
         self.status = required(&next, "status")?.to_owned();
@@ -518,7 +546,7 @@ impl Chain {
         let step_id = required(lease, "stepId")?;
         let req = required(lease, "requestId")?;
         let attempt = required(lease, "attemptId")?;
-        let mut step = json!({"stepId":step_id,"attemptId":attempt,"triggerSeq":lease["triggerSeq"],"source":lease["source"],"memberId":turn.member(),
+        let mut step = json!({"requestId":req,"clientSendId":lease["clientSendId"],"stepId":step_id,"attemptId":attempt,"triggerSeq":lease["triggerSeq"],"source":lease["source"],"memberId":turn.member(),
             "error":null,"publicSeq":null,"finalText":null});
         for key in work::FOLLOWUP_KEYS {
             if let Some(ids) = lease.get(key) {
@@ -770,6 +798,13 @@ async fn send(
         serde_json::from_value(p["attachments"].clone())
             .map_err(|_| invalid("attachments 必须是字符串数组"))?
     };
+    let videos:Vec<String>=match p.get("videoIds"){
+        None=>vec![],
+        Some(v)=>serde_json::from_value(v.clone()).map_err(|_|invalid("videoIds 必须是字符串数组"))?
+    };
+    if !videos.is_empty() && (videos.len()>4 || compat || external.is_some() || !experiment.is_empty()) {
+        return Err(invalid("请通过 group.send 发送至多 4 个视频"));
+    }
     let mut legacy = json!([p["text"], paths]);
     if let Some(expect) = p.get("expectImagesSupported") {
         if paths.is_empty() || !expect.is_boolean() {
@@ -777,7 +812,7 @@ async fn send(
         }
         legacy.as_array_mut().unwrap().push(expect.clone());
     }
-    if speaker.is_none() && experiment.is_empty()
+    if videos.is_empty() && speaker.is_none() && experiment.is_empty()
         && let Some(r)=Receipt::from(p,"agent",legacy)?
         && db(core)?.query_row("SELECT EXISTS(SELECT 1 FROM send_receipts WHERE session_id=?1 AND client_send_id=?2 AND kind='agent')",params![sid,r.client],|row|row.get::<_,bool>(0))? {
         let result=ledger::replay(core,sid,&r)?.ok_or_else(||invalid("缺少发送记录"))?;
@@ -791,6 +826,7 @@ async fn send(
     if !experiment.is_empty() {
         fingerprint = json!([speaker, text, experiment]);
     }
+    if !videos.is_empty() { fingerprint=json!([fingerprint,{"videoIds":videos}]); }
     let receipt = Receipt::from(p, "group", fingerprint)?;
     if let Some(r) = &receipt
         && let Some(saved) = ledger::replay(core, sid, r)?
@@ -816,7 +852,7 @@ async fn send(
             if !members.iter().any(|m| m.id == id) {
                 return Err(invalid("speaker 不是本群活动成员"));
             }
-            if text.is_empty() && paths.is_empty() {
+            if text.is_empty() && paths.is_empty() && videos.is_empty() {
                 let tail:Option<(i64,Option<String>)>=conn.query_row("SELECT seq,author FROM messages WHERE session_id=?1 AND visibility='public' ORDER BY seq DESC LIMIT 1",[sid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
                 let (seq, author) = tail.ok_or_else(|| invalid("empty_view: 成员视图为空"))?;
                 if author.as_deref() == Some(id) {
@@ -872,7 +908,7 @@ async fn send(
         }
         mentioned.push(members[0].id.clone());
     }
-    if speaker.is_none() && text.is_empty() && paths.is_empty() {
+    if speaker.is_none() && text.is_empty() && paths.is_empty() && videos.is_empty() {
         return Err(invalid("no_trigger: 缺少文本或发言者"));
     }
     if !reactions && speaker.is_none() && mentioned.is_empty() {
@@ -885,12 +921,13 @@ async fn send(
     let user_seq = ledger::accept(
         core,
         sid,
-        (!text.is_empty() || !paths.is_empty()).then_some(text),
+        (!text.is_empty() || !paths.is_empty() || !videos.is_empty()).then_some(text),
         &paths,
         images,
         receipt.as_ref(),
         match external {
             Some((t, d)) => ledger::Target::External(t, d),
+            None if !videos.is_empty()=>ledger::Target::Videos(&videos,p["_videoScope"].as_str().unwrap_or("local")),
             None => ledger::Target::Group,
         },
     )?;
@@ -1053,6 +1090,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn notice_receipt_distinguishes_mixed_failures_and_retains_reply() {
+        for mixed in [false, true] {
+            let fixture = SingleDisplay::new().await;
+            let core = &fixture.turn.core;
+            let sid = tracked_group(core);
+            let mut chain = tracked_chain();
+            let req = chain.requests.get_mut("request").unwrap();
+            req.final_text = Some("sent".into());
+            for source in ["job-settled", "reaction"] {
+                if source == "reaction" && !mixed { continue; }
+                req.failures.insert(source.into(), "HTTP 400".into());
+                chain.steps.push(json!({"requestId":"request","stepId":source,
+                    "source":source,"status":"failed","error":"HTTP 400"}));
+            }
+            chain.settle(core, &sid, "request", "failed", "failed", true).unwrap();
+            let task = ledger::task(core, &json!({"groupId":sid,"clientSendId":"task"})).unwrap();
+            let receipt = &task["receipt"]["result"];
+            assert_eq!(receipt["status"], "failed");
+            assert_eq!(receipt["finalText"], "sent");
+            assert_eq!(receipt["reasonCode"], if mixed { "group_execution_failed" } else { "job_notice_failed" });
+            fixture.turn.finish();
+            forget(&sid);
+        }
+    }
+
+    #[tokio::test]
     async fn closure_recovery_preserves_failed_step_but_reports_success() {
         let fixture = SingleDisplay::new().await;
         let core = &fixture.turn.core;
@@ -1197,6 +1260,13 @@ pub(super) async fn cancel(core: &Core, sid: &str, member: Option<&str>) -> RpcR
         json!({"cancelled":false,"reactionChainStopped":false})
     };
     if response["reactionChainStopped"] == true {
+        for (_, stop) in chain.job_stops.values() {
+            let _ = stop.send(true);
+        }
+        chain.job_ready.clear();
+        if state.active.lock().unwrap().is_empty() && chain.job_stops.is_empty() {
+            chain.advance(core, sid).await?;
+        }
         for tx in state.active.lock().unwrap().values() {
             let _ = tx.send(true);
         }
@@ -1329,6 +1399,12 @@ pub(super) async fn decision(turn: &Turn, p: &Value) -> RpcResult {
 impl Chain {
     async fn stop_one(&mut self, core: &Core, sid: &str, id: &str) -> Result<(), RpcError> {
         let response = self.call("cancel", json!({"requestId":id})).await?;
+        self.job_ready.remove(id);
+        for (request, stop) in self.job_stops.values() {
+            if request == id {
+                let _ = stop.send(true);
+            }
+        }
         let state = slot(sid);
         for member in response["members"].as_array().into_iter().flatten() {
             if let Some(tx) = state

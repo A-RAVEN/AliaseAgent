@@ -620,10 +620,75 @@ fn cross_group_cancel_only_one_and_wait_for_review() {
         "one".to_owned(),
         BTreeMap::from([("work".to_owned(), "submitted".to_owned())]),
     )]);
-    let next = g.next_with_work(&pending);
+    let next = g.next_with_work(&pending, &HashMap::new(), &HashSet::new());
     assert_eq!(next["idle"], false);
     assert_eq!(next["settled"][0]["status"], "cancelled");
     let end = g.next();
     assert_eq!(end["settled"][0]["requestId"], "one");
     assert_eq!(end["settled"][0]["reason"], "all_passed");
+}
+
+#[test]
+fn commands_hold_request_then_wake_only_original_member_with_budget() {
+    let mut g = Group::new("test".into(), "commands".into());
+    admit(&mut g, "cmd", Some(1), None, &["reader"], false, false, 1);
+    let first = g.next();
+    let l = &leases(&first)[0];
+    let waiting = json!({"commandJobs":{"cmd":[]}});
+    let ready = json!({"commandJobs":{"cmd":["reader"]}});
+    assert!(leases(&g.handle("next", ready.clone()).unwrap()).is_empty());
+    complete(&mut g, l, "passed", None);
+    let sleeping = g.handle("next", waiting.clone()).unwrap();
+    assert_eq!(sleeping["idle"], false);
+    assert!(leases(&sleeping).is_empty());
+    admit(
+        &mut g,
+        "next",
+        Some(2),
+        None,
+        &["reviewer"],
+        false,
+        false,
+        1,
+    );
+    let user = g.handle("next", waiting).unwrap();
+    assert_eq!(leases(&user)[0]["requestId"], "next");
+    assert!(leases(&g.handle("next", ready.clone()).unwrap()).is_empty());
+    complete(&mut g, &leases(&user)[0], "passed", None);
+    let woke = g.handle("next", ready.clone()).unwrap();
+    assert_eq!(leases(&woke).len(), 1);
+    let wake = &leases(&woke)[0];
+    assert_eq!(wake["source"], "job-settled");
+    assert_eq!(wake["memberId"], "reader");
+    assert_eq!(wake["requestId"], "cmd");
+    complete(&mut g, wake, "passed", None);
+    let draining = g
+        .handle(
+            "next",
+            json!({"commandJobs":{"cmd":["reader"]},"commandRunning":["cmd"]}),
+        )
+        .unwrap();
+    assert_eq!(draining["idle"], false);
+    assert!(leases(&draining).is_empty());
+    let end = g.handle("next", ready).unwrap();
+    assert!(leases(&end).is_empty());
+    assert_eq!(end["idle"], true);
+}
+
+#[test]
+fn absorbed_command_on_last_busy_round_does_not_cap_the_request() {
+    let mut g = group();
+    admit(&mut g, "cmd", Some(1), None, &["reader"], false, false, 1);
+    let first = g.next();
+    complete(&mut g, &leases(&first)[0], "passed", None);
+    let ready = json!({"commandJobs":{"cmd":["reader"]}});
+    let wake = g.handle("next", ready.clone()).unwrap();
+    assert_eq!(leases(&wake)[0]["source"], "job-settled");
+    assert!(leases(&g.handle("next",ready).unwrap()).is_empty());
+    complete(&mut g, &leases(&wake)[0], "passed", None);
+    let end = g.next();
+    assert_eq!(end["idle"], true);
+    // With reactions disabled the ordinary finish reason is no_members.
+    assert_eq!(end["settled"][0]["reason"], "no_members", "{end}");
+    assert_eq!(end["rounds"], 1);
 }

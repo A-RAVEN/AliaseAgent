@@ -7,9 +7,18 @@
 
 ---
 
+## 日常交互优先修复
+
+- [ ] [修复 20 项交互问题](openspec/changes/simplify-everyday-agent-interactions/tasks.md)，涵盖账号保护、聊天与协作、附件、配置和恢复通知。[方案与验收边界](openspec/changes/simplify-everyday-agent-interactions/design.md)
+
+## 群聊视频能力
+
+- [ ] [群视频附件、默认原生理解、概览与连续帧精读](openspec/changes/add-native-video-and-frame-reading/tasks.md)
+- [ ] [异步视频生成与群内交付](openspec/changes/add-async-video-generation/tasks.md)，依赖前一项的附件与权限
+
 ## 2026-12-19 活跃变更清理
 
-当前保留[长期群聊记忆实验准备](openspec/changes/evaluate-long-term-group-memory/tasks.md)、[成员自助注册 MCP](openspec/changes/add-agent-mcp-registration/tasks.md)和[后台命令](openspec/changes/add-background-command-jobs/tasks.md)。
+当前保留[长期群聊记忆实验准备](openspec/changes/evaluate-long-term-group-memory/tasks.md)和[成员自助注册 MCP](openspec/changes/add-agent-mcp-registration/tasks.md)。[后台命令](openspec/changes/archive/2026-12-19-add-background-command-jobs/execution.md)完成主动回报验收并归档，群主未确认交付的记录保留。
 
 按开发状态归档，保留历史未验项。下列归档不代表全量放行。
 
@@ -251,9 +260,9 @@ Rust 核心复用同一配置写入路径，提供注册、注销与列表工具
 
 [设计与范围](openspec/changes/archive/2026-11-30-fix-history-tool-card-attribution/proposal.md) · [执行记录](openspec/changes/archive/2026-11-30-fix-history-tool-card-attribution/tasks.md)。
 
-### [ ] [后台命令与完成通知](openspec/changes/add-background-command-jobs/tasks.md)
+### [x] [后台命令与完成通知](openspec/changes/archive/2026-12-19-add-background-command-jobs/tasks.md)
 
-由用户全局控制同步等待时长。长命令转后台，按上下文管理进程、输出与通知。默认值、范围、设置位置和并发写入策略见[设计](openspec/changes/add-background-command-jobs/design.md)。
+由用户全局控制同步等待时长。长命令转后台，按上下文管理进程、输出与通知。默认值、范围、设置位置和并发写入策略见[设计](openspec/changes/archive/2026-12-19-add-background-command-jobs/design.md)。
 
 ### [ ] GUI web 化（路线 C）—— 核心 shim/聊天屏/管理界面已归档，余规模优化/TS 迁移/原生壳
 

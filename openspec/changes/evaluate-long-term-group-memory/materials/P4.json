@@ -1,0 +1,27 @@
+{
+  "id": "P4",
+  "topic": "验收快报",
+  "events": [
+    {
+      "row": "P4-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "验收快报原要求为倒序编号，并且保留单位。"
+    },
+    {
+      "row": "P4-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "只改第一项为按站点编号，其余要求不变。"
+    },
+    {
+      "row": "P4-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "原句须照录，含标点。“雨线过桥，钟声未歇。”"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "P4-3",
+  "probe": "请按有效的验收快报要求列出当前格式、仍适用的要求和逐字引语。"
+}

@@ -248,7 +248,10 @@ export function memoryStylePayload(form: TemplateFormState) {
   return data;
 }
 
+export const videoChoices = { video_overview:'视频概览', read_video_frames:'连续帧精读', read_video:'原生视频回看' };
+export function ordinaryTools(names:string[]) { return names.filter(n => !Object.hasOwn(videoChoices,n)); }
 export interface TemplateFormState {
+  toolOverrides?: Record<string, boolean|null>;
   imageGenerationModel?: import('../protocol').ImageGenerationTarget | null;
   originalName: string | null;
   name: string;
@@ -291,7 +294,8 @@ export function templateSavePayload(form: TemplateFormState): Record<string, unk
     model: form.model.trim(),
     thinkingEffort: form.thinkingEffort,
     systemPrompt: form.systemPrompt,
-    tools: [...new Set(form.tools)],
+    tools: [...new Set(form.toolOverrides ? ordinaryTools(form.tools) : form.tools)],
+    ...(form.toolOverrides && {toolOverrides: form.toolOverrides}),
     maxContextTokens: form.maxContextTokens.trim(),
     inputModalities: form.inputModalities,
   };
@@ -394,7 +398,8 @@ export function wizardTemplatePayload(options: {
     model: options.model,
     thinkingEffort: '',
     systemPrompt: '',
-    tools: [...options.defaultTools],
+    tools: ordinaryTools(options.defaultTools),
+    ...(options.defaultTools.some(n=>Object.hasOwn(videoChoices,n))&&{toolOverrides:{}}),
     // 留空 = 窗口取网关目录值。
     maxContextTokens: '',
     inputModalities: options.includeImage ? ['text', 'image'] : ['text'],

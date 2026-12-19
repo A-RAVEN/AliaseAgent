@@ -446,6 +446,7 @@ fn preview(db: &Connection, p: &Value) -> RpcResult {
 // Bound in the same transaction as its recipient. Later library edits do not
 // rewrite captured text or let other members inspect private notes.
 pub(super) fn bind(
+    cfg: &Value,
     db: &Connection,
     id: &str,
     member: Option<&str>,
@@ -470,7 +471,7 @@ pub(super) fn bind(
         db,
         &json!({"sessionId":id,"memberId":member,"promptComposition":composition,"commonNotes":common,
         "privateNotes":private,"systemPrompt":t["system_prompt"],"systemPromptAppend":o["systemPromptAppend"],
-        "tools":templates::effective_tools(t,o)}),
+        "tools":templates::effective_tools(&video_tools::resolve(cfg,t),o)}),
     )?;
     let mut snapshot = snapshot;
     snapshot["memberId"] = json!(member);
@@ -513,7 +514,7 @@ pub(super) fn tool(
         .map(|s| serde_json::from_str::<Value>(&s))
         .transpose()?
         .unwrap_or(Value::Null);
-    if !templates::effective_tools(t, &overrides)
+    if !templates::effective_tools(&video_tools::resolve(cfg,t), &overrides)
         .iter()
         .any(|v| v == name)
     {

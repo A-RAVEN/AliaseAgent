@@ -1,0 +1,263 @@
+[
+  {
+    "time": "2026-12-19T02:54:03.407888+08:00",
+    "root": "<TEMP>\\aliasagent-mcp-28vbi538\\.aliasagent-dev",
+    "cli": "a0c7c36a59dcd264fcc2c3db2dfaa515070f09b605722ce90163b08c4d34232c",
+    "core": "a553da641109ed0a84403830662b89f0b23225c06c14cad0d48de9228b8701e0",
+    "service": " \"1.0.0\"",
+    "js": "68e6aae96c907bf00089dd48b9f2fdd06113e6588d9915f19852cb468f9296d8"
+  },
+  {
+    "time": "2026-12-19T02:54:04.227798+08:00",
+    "pid": 50884,
+    "port": 54174
+  },
+  {
+    "time": "2026-12-19T02:54:09.597105+08:00",
+    "method": "template.list",
+    "help": false,
+    "params": {},
+    "response": {
+      "tools": [
+        "edit_file",
+        "generate_image",
+        "get_current_time",
+        "glob_file",
+        "grep_file",
+        "group_create_child",
+        "group_external_decide",
+        "group_external_read",
+        "group_external_send",
+        "job_kill",
+        "job_list",
+        "job_output",
+        "list_dir",
+        "load_skill",
+        "mcp_list",
+        "mcp_register",
+        "mcp_unregister",
+        "prompt_draft",
+        "prompt_lookup",
+        "read_context_source",
+        "read_file",
+        "read_image",
+        "read_spill",
+        "run_command",
+        "spawn_subagent",
+        "web_fetch",
+        "web_search",
+        "write_file"
+      ],
+      "toolGroups": [
+        {
+          "id": "image-generation",
+          "label": "图片生成",
+          "tools": [
+            {
+              "name": "generate_image",
+              "summary": "按提示生成一张会话图片"
+            }
+          ]
+        },
+        {
+          "id": "file-read",
+          "label": "查找与读取文件",
+          "tools": [
+            {
+              "name": "list_dir",
+              "summary": "列出目录中的文件与子目录"
+            },
+            {
+              "name": "glob_file",
+              "summary": "按路径通配符查找文件"
+            },
+            {
+              "name": "grep_file",
+              "summary": "在文件内容中搜索匹配的文本"
+            },
+            {
+              "name": "read_file",
+              "summary": "读取文本文件，可指定行范围"
+            },
+            {
+              "name": "read_image",
+              "summary": "读取图片文件供模型查看"
+            }
+          ]
+        },
+        {
+          "id": "file-write",
+          "label": "写入与编辑文件",
+          "tools": [
+            {
+              "name": "write_file",
+              "summary": "创建文件或覆盖其内容"
+            },
+            {
+              "name": "edit_file",
+              "summary": "替换文件中匹配的文本"
+            }
+          ]
+        },
+        {
+          "id": "web",
+          "label": "搜索与读取网页",
+          "tools": [
+            {
+              "name": "web_search",
+              "summary": "搜索网页并返回相关结果"
+            },
+            {
+              "name": "web_fetch",
+              "summary": "读取指定网址的网页内容"
+            }
+          ]
+        },
+        {
+          "id": "command",
+          "label": "执行命令",
+          "tools": [
+            {
+              "name": "run_command",
+              "summary": "运行本机命令并读取执行结果"
+            },
+            {
+              "name": "job_output",
+              "summary": "读取后台命令的新输出"
+            },
+            {
+              "name": "job_list",
+              "summary": "列出当前执行范围的后台命令"
+            },
+            {
+              "name": "job_kill",
+              "summary": "停止后台命令"
+            }
+          ]
+        },
+        {
+          "id": "mcp-management",
+          "label": "MCP 服务管理",
+          "tools": [
+            {
+              "name": "mcp_list",
+              "summary": "查看连接状态"
+            },
+            {
+              "name": "mcp_register",
+              "summary": "注册或替换持久服务，可启动本机进程"
+            },
+            {
+              "name": "mcp_unregister",
+              "summary": "从持久配置移除服务"
+            }
+          ]
+        },
+        {
+          "id": "prompt-library",
+          "label": "角色卡与提示词",
+          "tools": [
+            {
+              "name": "prompt_lookup",
+              "summary": "查找当前场景的素材或查看自己的组合"
+            },
+            {
+              "name": "prompt_draft",
+              "summary": "在当前场景起草可复用的角色卡与规则片段"
+            }
+          ]
+        },
+        {
+          "id": "utilities",
+          "label": "辅助工具",
+          "tools": [
+            {
+              "name": "get_current_time",
+              "summary": "查询当前时间"
+            },
+            {
+              "name": "read_context_source",
+              "summary": "按当前成员权限分页回查摘要来源，仅适用于网关群成员"
+            },
+            {
+              "name": "read_spill",
+              "summary": "读取保存在溢写文件中的完整工具输出"
+            },
+            {
+              "name": "group_create_child",
+              "summary": "创建有独立内部成员的子群"
+            },
+            {
+              "name": "group_external_send",
+              "summary": "向获授权的群发言或委托工作"
+            },
+            {
+              "name": "group_external_read",
+              "summary": "读取获授权的群公开消息与委托进度"
+            },
+            {
+              "name": "group_external_decide",
+              "summary": "处理提议、验收或取消原执行的委托"
+            },
+            {
+              "name": "spawn_subagent",
+              "summary": "将任务委派给子 agent"
+            },
+            {
+              "name": "load_skill",
+              "summary": "加载技能说明。网关会自动提供此工具，取消勾选后仍可使用"
+            }
+          ]
+        }
+      ],
+      "defaultTools": [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_dir",
+        "get_current_time",
+        "glob_file",
+        "grep_file",
+        "read_image",
+        "run_command",
+        "job_output",
+        "job_list",
+        "job_kill",
+        "mcp_list",
+        "mcp_register",
+        "mcp_unregister",
+        "read_spill",
+        "spawn_subagent"
+      ]
+    }
+  },
+  {
+    "time": "2026-12-19T02:54:09.613608+08:00",
+    "children": [
+      [
+        46500,
+        "conhost.exe"
+      ],
+      [
+        49576,
+        "aliasagent-core.exe"
+      ]
+    ]
+  },
+  {
+    "time": "2026-12-19T02:54:09.654658+08:00",
+    "method": "core.shutdown",
+    "help": false,
+    "params": {},
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "time": "2026-12-19T02:54:09.666425+08:00",
+    "exit": 0,
+    "alive": [],
+    "listening": false,
+    "serviceEvents": []
+  }
+]

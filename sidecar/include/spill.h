@@ -118,6 +118,7 @@ size_t char_count(const std::string& s);
 
 /// 按码点取头部 / 尾部 n 个字符。n 不小于总数时原样返回。两个方向都**不会**把
 /// 一个多字节字符切成半个（只能在码点边界落刀）。
+std::string preview_text(const std::string& s);
 std::string head_chars(const std::string& s, size_t n);
 std::string tail_chars(const std::string& s, size_t n);
 

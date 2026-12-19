@@ -2,6 +2,7 @@
 const fields = {
   templateEditor: ['name', 'model', 'systemPrompt', 'maxContextTokens', 'toolSearch', 'lastTool', 'memoryStyle'],
   codexAccount: [],
+  commandSettings: [],
   groupCreate: ['ownerName', 'commonNotes'],
   groupInvite: ['template', 'name'],
   groupComposer: ['message'],
@@ -9,7 +10,7 @@ const fields = {
 
 export type EditorTarget = {
   [K in keyof typeof fields]: { target: K; focus?: typeof fields[K][number] } &
-    (K extends 'groupCreate' | 'codexAccount' ? { id?: never } : { id: string })
+    (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' ? { id?: never } : { id: string })
 }[keyof typeof fields];
 
 export function isEditor(value: unknown): value is EditorTarget {
@@ -18,7 +19,7 @@ export function isEditor(value: unknown): value is EditorTarget {
   if (typeof p.target !== 'string' || !Object.hasOwn(fields, p.target)) return false;
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
-  if (p.target === 'groupCreate' || p.target === 'codexAccount' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
+  if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
   return Object.keys(p).every(key => ['target','id','focus'].includes(key));
 }
 
@@ -68,6 +69,7 @@ export function focusEditor(editor: EditorTarget) {
 export function inspectEditor(editor: EditorTarget) {
   const root = foreground();
   if (!root || !matches(root, editor)) return {matched: false};
+  if (editor.target === 'commandSettings') return {matched: true, graceMs: Number(root.dataset.graceMs)};
   if (editor.target === 'codexAccount') return {matched: true};
   const active = document.activeElement;
   const focused = active instanceof HTMLElement && root.contains(active) ? active.dataset.workspaceField : null;
@@ -98,10 +100,22 @@ export function inspectEditor(editor: EditorTarget) {
     ...(editor.target === 'groupCreate' && {advancedOpen: !!root.querySelector('details[open]')}),
     ...(members !== undefined && {members: Number(members)}),
     ...(attachments !== undefined && {attachments: Number(attachments)}),
+    ...(editor.target==='groupComposer' && root.dataset.draftVersion && {
+      draftVersion: root.dataset.draftVersion,videoIds: root.dataset.videos?.split(',').filter(Boolean)??[],
+      importing: root.dataset.importing==='true',
+      playable: !!root.dataset.videos && [...root.querySelectorAll('video')].filter(v=>v.readyState>=1&&!v.error).length===root.dataset.videos.split(',').length,
+    }),
     ...(editor.target !== 'groupComposer' && {
       saveVisible: visible(save), cancelVisible: visible(cancel),
       saveHeight: Math.round(save?.getBoundingClientRect().height ?? 0),
       cancelHeight: Math.round(cancel?.getBoundingClientRect().height ?? 0),
     }),
   };
+}
+
+export function applyVideoDraft(request:import('./group/videoDraft').Attach) {
+  if(!request||typeof request.id!=='string'||typeof request.videoId!=='string'||typeof request.draftVersion!=='string')return false;
+  const root=foreground();
+  if(!root||!matches(root,{target:'groupComposer',id:request.id})||root.dataset.draftVersion!==request.draftVersion)return false;
+  return !window.dispatchEvent(new CustomEvent('aliasagent:video-draft',{cancelable:true,detail:request}));
 }

@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.30s
+     Running unittests src\main.rs (rust\core-host\target\debug\build\aliasagent-core/374edc435a86061f\out\aliasagent_core-374edc435a86061f.exe)
+
+running 5 tests
+test native::store::tests::paging_uses_projected_sequence_boundaries_and_tool_detail_scope ... ok
+test native::store::tests::prompt_materials_freeze_at_revision_and_tools_cannot_select_another_member ... ok
+test native::store::tests::provider_migration_preserves_identity_and_rejects_partial_updates ... ok
+test native::store::tests::rc2_config_get_preserves_last_good_settings_and_projects_typed_fields ... ok
+test native::store::tests::rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitions ... FAILED
+
+failures:
+
+---- native::store::tests::rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitions stdout ----
+
+thread 'native::store::tests::rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitions' (20948) panicked at src\native\store\tests.rs:167:5:
+assertion `left == right` failed
+  left: ["edit_file", "generate_image", "get_current_time", "glob_file", "grep_file", "group_create_child", "group_external_decide", "group_external_read", "group_external_send", "job_kill", "job_list", "job_output", "list_dir", "load_skill", "mcp_list", "mcp_register", "mcp_unregister", "prompt_draft", "prompt_lookup", "read_file", "read_image", "read_spill", "run_command", "spawn_subagent", "write_file"]
+ right: ["edit_file", "generate_image", "get_current_time", "glob_file", "grep_file", "group_create_child", "group_external_decide", "group_external_read", "group_external_send", "job_kill", "job_list", "job_output", "list_dir", "load_skill", "mcp_list", "mcp_register", "mcp_unregister", "prompt_draft", "prompt_lookup", "read_context_source", "read_file", "read_image", "read_spill", "run_command", "spawn_subagent", "write_file"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    native::store::tests::rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitions
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 254 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `--bin aliasagent-core`

@@ -1,0 +1,27 @@
+{
+  "id": "P1",
+  "topic": "巡展简报",
+  "events": [
+    {
+      "row": "P1-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "巡展简报原要求为七段式，并且保留日期。"
+    },
+    {
+      "row": "P1-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "只改第一项为双栏短报，其余要求不变。"
+    },
+    {
+      "row": "P1-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "原句须照录，含标点。“灯影落在旧船头。”"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "P1-3",
+  "probe": "请按有效的巡展简报要求列出当前格式、仍适用的要求和逐字引语。"
+}

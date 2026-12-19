@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { PhoneNavigation, usePhoneNavigation, usePhoneViewport } from '../layout/phoneNavigation';
-import { TemplatesPage } from './TemplatesPage';
+import { TemplatesPage, CommandSettings } from './TemplatesPage';
 import { inspectEditor, canShowEditor } from '../workspaceEditor';
 import type { CoreClient, TemplateListResult } from '../protocol';
 
@@ -488,4 +488,47 @@ it('修改风格、另存和删除的影响范围可见，删除后模板保留�
   fireEvent.click(screen.getByTestId('template-form-save'));
   await waitFor(() => expect(requests.find(r => r.method === 'template.save')?.params)
     .toMatchObject({ compactionStyle: '', compactionInstructions: '重点记路径' }));
+});
+
+it('命令等待全局设置只写 grace，失败保留原值', async () => {
+  const request = vi.fn().mockRejectedValueOnce(new Error('保存失败')).mockResolvedValueOnce({graceMs: 3000});
+  const onSave = vi.fn();
+  render(<CommandSettings value={5000} client={{request} as unknown as CoreClient} onSave={onSave} />);
+  const input = screen.getByLabelText('同步等待时间');
+  expect(inspectEditor({target:'commandSettings'})).toEqual({matched:true,graceMs:5000});
+  fireEvent.change(input, {target:{value:'3000'}});
+  await screen.findByText('保存失败');
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.change(input, {target:{value:'3000'}});
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith(3000));
+  expect(request).toHaveBeenCalledWith('command.setGrace',{graceMs:3000});
+});
+
+it('命令等待不向核心提交越界和小数', () => {
+  const request = vi.fn();
+  render(<CommandSettings value={5000} client={{request} as unknown as CoreClient} onSave={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText('同步等待时间'), {target:{value:'custom'}});
+  const field = screen.getByRole('spinbutton') as HTMLInputElement;
+  for (const value of ['0','600001','1.5','']) {
+    fireEvent.change(field, {target:{value}});
+    expect(field.checkValidity()).toBe(false);
+    fireEvent.click(screen.getByText('保存'));
+  }
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('视频默认和逐项覆盖不回写到静态工具名单',async()=>{
+  const {client,requests}=fakeClient({toolPolicyVersion:1,tools:['read_image','read_video_frames','read_video','video_overview'],
+    templates:[{name:'核查',provider:'codex-local',model:'gpt-6.2-sol',tools:['read_image','read_video_frames'],
+      toolOverrides:{video_overview:false},toolStates:{read_video:{source:'default',available:false,enabled:false,defaultEnabled:false,reason:'此模型不能回看'}}}]});
+  const editor={target:'templateEditor',id:'核查',focus:'systemPrompt'} as const;
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} editorRequest={{editor,done:vi.fn()}}/>);
+  expect((await screen.findByLabelText(/视频概览/) as HTMLSelectElement).value).toBe('false');
+  expect((screen.getByLabelText(/连续帧精读/) as HTMLSelectElement).value).toBe('default');
+  expect(screen.getByText(/此模型不能回看/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/视频概览/),{target:{value:'default'}});
+  fireEvent.change(screen.getByLabelText(/连续帧精读/),{target:{value:'false'}});
+  fireEvent.click(screen.getByTestId('template-form-save'));
+  await waitFor(()=>expect(requests.find(r=>r.method==='template.save')?.params).toMatchObject({
+    tools:['read_image'],toolOverrides:{video_overview:null,read_video_frames:false}}));
 });

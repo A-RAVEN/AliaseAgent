@@ -44,5 +44,30 @@ it.each([
   ['explicit execution failure', { ...receipt, reasonCode: 'group_execution_failed' }, chain],
 ] as const)('preserves the delivery failure for %s', (_, send, state) => {
   render(progress(send, { ...state, steps: [...state.steps] }));
-  expect(screen.getByTestId('send-progress').textContent).toContain(send.error);
+  const text = screen.getByTestId('send-progress').textContent;
+  expect(text).toContain('失败');
+  if (send.method === 'group.send') expect(text).not.toContain(send.error);
+  else expect(text).toContain(send.error);
+});
+
+it('matches the failed job notice by send identity even after the public trigger advanced', () => {
+  const step: GroupSendStep = { ...paused, clientSendId:'send', source:'job-settled',
+    triggerSeq: 433, reasonCode:undefined, error:'HTTP 400 PRIVATE' };
+  const send = { ...receipt, error:step.error!, reasonCode:'group_execution_failed' };
+  const view = render(progress(send, { ...chain, steps:[step] }));
+  expect(screen.queryByTestId('send-progress')).toBeNull();
+  view.rerender(progress({ ...send, clientSendId:'different' }, { ...chain, steps:[step] }));
+  expect(screen.getByTestId('send-progress').textContent).not.toContain('PRIVATE');
+});
+
+it('preserves the specific notice receipt after the active chain changes', () => {
+  const send = { ...receipt, reasonCode:'job_notice_failed', error:'PRIVATE' };
+  const view = render(progress(send, { ...chain, steps:[{ ...paused, source:'job-settled',
+    reasonCode:undefined, clientSendId:send.clientSendId }] }));
+  expect(screen.queryByTestId('send-progress')).toBeNull();
+  view.rerender(progress(send, { ...chain, steps:[] }));
+  expect(screen.getByTestId('send-progress').textContent).toBe('后台命令结果回报失败');
+  view.unmount();
+  render(progress(send));
+  expect(screen.getByTestId('send-progress').textContent).toBe('后台命令结果回报失败');
 });

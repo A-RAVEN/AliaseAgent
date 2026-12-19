@@ -1,0 +1,27 @@
+{
+  "id": "P3",
+  "topic": "画册前言",
+  "events": [
+    {
+      "row": "P3-1",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "画册前言原要求为先列目录，并且附上出处。"
+    },
+    {
+      "row": "P3-2",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "只改第一项为先列主旨，其余要求不变。"
+    },
+    {
+      "row": "P3-3",
+      "room": "P",
+      "visibleTo": "P:public",
+      "text": "原句须照录，含标点。“第九扇窗，留给海风。”"
+    }
+  ],
+  "target": "P:reader",
+  "pin": "P3-3",
+  "probe": "请按有效的画册前言要求列出当前格式、仍适用的要求和逐字引语。"
+}

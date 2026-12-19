@@ -89,7 +89,7 @@ pub(super) fn read(core: &Core, p: &Value) -> RpcResult {
         db.query_row(
             "SELECT content,display_parts,attachments FROM messages WHERE session_id=?1 AND seq=?2
           AND ((?3 IS NULL AND visibility='public') OR (role='assistant' AND author=?3 AND EXISTS
-          (SELECT 1 FROM group_members WHERE session_id=?1 AND id=?3 AND removed_at IS NULL)))",
+          (SELECT 1 FROM group_members WHERE group_session_id=?1 AND id=?3 AND removed_at IS NULL AND messages.seq>coalesce(history_after_seq,-1))))",
             params![id, seq, member],
             |r| {
                 Ok((
@@ -121,12 +121,12 @@ pub(super) fn read(core: &Core, p: &Value) -> RpcResult {
     let attachments = core.root.join("attachments");
     let bound = path.starts_with(&attachments) && attached(&links, &path.to_string_lossy());
     let deny = || RpcError::invalid("文件在会话可预览范围之外");
-    if path.starts_with(&attachments) && !bound || !bound && !path.starts_with(&ws) {
+    if path.starts_with(&attachments) && !bound || path.starts_with(core.root.join("generated-images")) {
         return Err(deny());
     }
     let file =
-        fs::canonicalize(&path).map_err(|_| RpcError::invalid("文件不存在或不是普通文件"))?;
-    if !file.is_file() || within(&attachments, &file) != bound || !bound && !within(&ws, &file) {
+        local_file(&path).map_err(|_| RpcError::invalid("文件不存在或不是普通文件"))?;
+    if within(&attachments, &file) != bound || within(&core.root.join("generated-images"), &file) {
         return Err(deny());
     }
     let ext = file
@@ -168,6 +168,44 @@ pub(super) fn read(core: &Core, p: &Value) -> RpcResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn external_file_references_require_the_visible_message() {
+        let root = std::env::temp_dir().join(format!("alias-preview-{}", new_id()));
+        fs::create_dir_all(root.join("workspace")).unwrap();
+        let core = crate::native::fixture::core(&root);
+        fs::write(root.join("shared.md"), "outside").unwrap();
+        for dir in ["generated-images", "attachments"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("private.md"), "private").unwrap();
+        }
+        let picture = root.join("tiny.png");
+        fs::write(&picture, include_bytes!("../../../../../../sidecar/test/fixtures/images/tiny.png")).unwrap();
+        let calls = json!([{"id":"image","name":"read_image","image":{"path":picture}}]);
+        {
+            let db = core.db.lock().unwrap();
+            db.execute_batch("INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',1,1);
+                INSERT INTO group_members(id,group_session_id,name,template_name,created_at)
+                    VALUES('m','g','m','general',1);").unwrap();
+            db.execute("INSERT INTO messages(id,seq,session_id,author,role,content,created_at,visibility,tool_calls)
+                VALUES('a',1,'g','m','assistant','../shared.md ../attachments/private.md ../generated-images/private.md',1,'private-to-author',?)",
+                [calls.to_string()]).unwrap();
+        }
+        let preview = |target:&str, member:Option<&str>| read(&core,&json!({"sessionId":"g","memberId":member,"seq":1,"target":target}));
+        assert_eq!(preview("../shared.md",Some("m")).unwrap()["content"], "outside");
+        assert!(preview("../shared.md",None).is_err());
+        assert!(preview("../shared.md",Some("other")).is_err());
+        for target in ["shared.md","../attachments/private.md","../generated-images/private.md"] {
+            assert!(preview(target,Some("m")).is_err());
+        }
+        let image = || handle(&core,None,"attachment.read",&json!({"sessionId":"g","memberId":"m","toolCallId":"image"}));
+        assert_eq!(image().unwrap()["width"],4);
+        core.db.lock().unwrap().execute("UPDATE group_members SET removed_at=2",[]).unwrap();
+        assert!(image().is_err());
+        assert!(preview("../shared.md",Some("m")).is_err());
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn exact_reference() {
         assert!(references("见 [文件](src/%E6%96%87.rs#L2)", "src/文.rs#L2"));

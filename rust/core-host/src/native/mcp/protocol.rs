@@ -30,6 +30,7 @@ pub(super) struct Connection {
     limits: Deadlines,
     next_id: u64,
     pub version: &'static str,
+    pub probe_timed_out: bool,
 }
 
 fn client() -> Value {
@@ -97,6 +98,7 @@ impl Connection {
             transport,
             limits,
             next_id: 1,
+            probe_timed_out: false,
             version: "",
         })
     }
@@ -124,6 +126,9 @@ impl Connection {
                 let (expected, mut response) =
                     script.pop_front().expect("unexpected duplicate request");
                 assert_eq!(request["method"], expected);
+                if expected == "server/discover" && response.is_null() {
+                    return std::future::pending().await;
+                }
                 if !request["id"].is_null() {
                     response["id"] = request["id"].clone();
                 }
@@ -166,7 +171,10 @@ impl Connection {
                 self.version = modern(&e.data["supported"])?;
                 return Ok(());
             }
-            Err(e) => e.message,
+            Err(e) => {
+                self.probe_timed_out = e.timeout;
+                e.message
+            }
         };
         let response = self
             .request(
@@ -208,7 +216,6 @@ impl Connection {
                 .await
                 .map_err(|e| e.message)?;
             match &mut page["tools"] {
-                Value::Null => {}
                 Value::Array(a) => items.append(a),
                 _ => return Err("tools/list 返回的 tools 不是数组".into()),
             }
@@ -236,8 +243,36 @@ mod tests {
             transport: Transport::Script(calls.into()),
             limits: Deadlines::read(&json!({})),
             next_id: 1,
+            probe_timed_out: false,
             version: "",
         }
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_null_or_missing_list() {
+        for result in [json!({}),json!({"tools":null}),json!({"tools":[]})] {
+            let mut c=script(vec![
+                ("server/discover",json!({"error":{"code":-32601}})),
+                ("initialize",json!({"result":{"protocolVersion":LEGACY}})),
+                ("notifications/initialized", Value::Null),
+                ("tools/list",json!({"result":result})),
+            ]);
+            assert_eq!(c.discover("list").await.is_ok(),result["tools"].is_array());
+        }
+    }
+    #[tokio::test(start_paused=true)]
+    async fn mcp_unanswered_probe_can_initialize() {
+        let mut c = script(vec![
+            ("server/discover", Value::Null),
+            ("initialize",json!({"result":{"protocolVersion":LEGACY}})),
+            ("notifications/initialized", Value::Null),
+            ("tools/list",json!({"result":{"tools":[{"name":"ready","inputSchema":{}}]}})),
+        ]);
+        let start=tokio::time::Instant::now();
+        let tools=tokio::time::timeout(c.limits.connect*2,c.discover("legacy")).await.unwrap().unwrap();
+        assert_eq!(tools.len(),1);
+        assert!(c.probe_timed_out);
+        assert!(start.elapsed() >= c.limits.connect);
     }
 
     #[tokio::test]
