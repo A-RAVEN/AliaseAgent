@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS group_task_evidence (
   UNIQUE(group_id,client_send_id,kind,ref)
 );
 
+CREATE INDEX IF NOT EXISTS idx_group_public_evidence ON group_task_evidence(group_id,ref) WHERE kind='publicMessages';
 CREATE INDEX IF NOT EXISTS idx_group_activity_evidence ON group_task_evidence(group_id,ref) WHERE kind='toolSummaries';
 
 CREATE INDEX IF NOT EXISTS idx_group_task_page ON group_task_evidence(group_id,client_send_id,id);

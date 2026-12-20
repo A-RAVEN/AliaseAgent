@@ -108,6 +108,8 @@ export interface ProcessRow {
   position: number;
   calls: GroupActivity[];
   events: WorkRecord[];
+  firstFolded?:number;
+  folded?: GroupTimelineItem[];
 }
 
 export type GroupTimelineRow =
@@ -119,6 +121,7 @@ export function groupTimelineRows(
   timeline: GroupTimelineItem[],
   activities: GroupActivity[],
   events: WorkRecord[] = [],
+  all = false,
 ): GroupTimelineRow[] {
   const rows: GroupTimelineRow[] = [];
   const groups = new Map<string, ActivityRow>();
@@ -142,6 +145,17 @@ export function groupTimelineRows(
   let messageIndex = 0;
   const addMessage = () => {
     const message = timeline[messageIndex++];
+    const p = message.presentation;
+    if (message.role === 'assistant' && message.author && message.seq != null && !message.videoIds?.length &&
+        !message.attachmentIds?.length && p?.position === 'process' && p.seq === message.seq &&
+        p.clientSendId && Number.isSafeInteger(p.order)) {
+      const row = process(p.clientSendId, message.seq);
+      if (!all) {
+        (row.folded ??= []).push(message);
+        groups.clear();
+        return;
+      }
+    }
     rows.push({ kind: 'message', key: 'message:' + (message.seq ?? 'legacy-' + messageIndex), message });
     groups.clear();
   };
@@ -160,6 +174,8 @@ export function groupTimelineRows(
   }
   while (messageIndex < timeline.length) addMessage();
   for (const message of timeline) {
+    if (message.presentation?.firstFolded && message.seq != null)
+      process(message.presentation.clientSendId,message.seq).firstFolded=message.presentation.firstFolded;
     if (message.hasProcess && message.clientSendId && message.seq != null)
       process(message.clientSendId, message.seq);
   }

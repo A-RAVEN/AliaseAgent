@@ -50,3 +50,16 @@ it('退出确认打开后关闭面板不触发退出请求', async () => {
   view.unmount();
   expect(request.mock.calls.filter(([method]) => method === 'codex.auth.logout')).toHaveLength(0);
 });
+
+it('未检查和已缓存分别说明，命令与连接参数留在详情',async()=>{
+  const client={request:vi.fn(async()=>({providers:{
+    local:{kind:'codex',command:'sample command',startupTimeoutMs:2300,models:[]},
+    gateway:{baseUrl:'https://example.test',hasApiKey:true,models:[{id:'test'}]},
+  }}))} as unknown as CoreClient;
+  render(<ProvidersPage client={client} remote onChanged={vi.fn()} onClose={vi.fn()}/>);
+  expect(await screen.findByText(/尚未检查.*0 个目录模型/)).toBeTruthy();
+  expect(screen.getByText(/已有缓存，检查时间未知.*1 个目录模型/)).toBeTruthy();
+  expect(screen.getByText(/sample command/).closest('details')?.open).toBe(false);
+  expect(screen.getByText(/2300ms/)).toBeTruthy();
+  expect(screen.getByText(/https:\/\/example.test/).closest('details')?.open).toBe(false);
+});

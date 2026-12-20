@@ -283,6 +283,8 @@ export default function App() {
   const [workEvents, setWorkEvents] = useState<WorkRecord[]>([]);
   const [groupActivities, setGroupActivities] = useState<GroupActivity[]>([]);
   const [groupMessages, setGroupMessages] = useState<Message[]>([]);
+  const liveMessages = useRef(groupMessages);
+  liveMessages.current = groupMessages;
   const highWater = useRef<{ sessionId: string | null; seq?: number }>({ sessionId: null });
   const [groupEarlierCursor, setGroupEarlierCursor] = useState<number | null>(null);
   const [groupLoadingEarlier, setGroupLoadingEarlier] = useState(false);
@@ -613,10 +615,12 @@ export default function App() {
         const list = await client.request<GroupListResult>('group.list');
         if (!isCurrent()) return false;
         const summary = list.groups.find((entry) => entry.id === sessionId) ?? null;
+        const pending = liveMessages.current.flatMap(m =>
+          m.sessionId === sessionId && m.presentation && (m.presentation.pending || m.presentation.reason==="preserve_result") ? [m.presentation.clientSendId] : []);
         const page = await loadInitialPage(
           (method, params) => client.request(method, params),
           sessionId,
-          HISTORY_PAGE_SIZE,
+          HISTORY_PAGE_SIZE, [...new Set(pending)],
         );
         if (!isCurrent()) return false;
         const pages = await bridgeLatestPage(page,
@@ -636,7 +640,10 @@ export default function App() {
         // `activateSession` 已先清空消息，空列表合并结果恰好就是最新一页。
         setGroupMessages(
           (previous) => pages.reduce(
-            (messages, part) => mergeGroupLatest(messages, part) as Message[], previous),
+            (messages, part) => mergeGroupLatest(messages, part) as Message[], previous).map(m => {
+              const update = page.presentationUpdates?.[String(m.seq)];
+              return update && update.clientSendId === m.presentation?.clientSendId ? {...m, presentation:update} : m;
+            }),
         );
         // 游标只向前（更早）移动，不因重拉最新页后退。
         setGroupEarlierCursor((current) =>
@@ -1096,6 +1103,8 @@ export default function App() {
         return;
       }
       if (previous && !sameCore) {
+        phoneNavigation.readingStates.current.clear();
+        phoneNavigation.readingSequences.current.clear();
         setPanel(null);
         setSessions([]);
         await activateSession(null);
@@ -1207,8 +1216,8 @@ export default function App() {
       return;
     }
     if (!canShowEditor(isEditor(destination) ? destination : undefined)) return;
+    if (panel === 'providers' && document.querySelector('[data-provider-editing=true]')) return;
     if (isEditor(destination)) {
-      if (panel === 'providers') return;
       if (destination.target === 'codexAccount') {
         if (!remoteMobile) {
           setEditorRequest(undefined);

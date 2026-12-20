@@ -750,6 +750,7 @@ pub(super) fn control(
         }
     }
     Ok(Reply {
+        presentation: presentation::detail(turn,call,"reply"),
         text,
         pass,
         routes,

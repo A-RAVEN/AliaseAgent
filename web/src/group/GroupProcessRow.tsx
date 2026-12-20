@@ -24,30 +24,36 @@ const steps: Record<GroupSendStep['status'], string> = {
   cancelled: '已结束', empty: '未回应', failed: '未成功',
 };
 
-export function GroupProcessRow({ row, groupId, client, memberName, reading, reveal, revision }: {
+export function GroupProcessRow({ row, groupId, client, memberName, reading, reveal, revision, renderMessage, ensureHistory, jumpTo }: {
   row: ProcessRow;
   groupId: string;
   client: CoreClient;
   memberName: (id: string) => string;
   reading: Record<string, boolean>;
-  reveal?: object;
+  reveal?: { expanded?:boolean; messageSeq?:number };
+  ensureHistory?: (seq:number,retry?:boolean) => void;
+  jumpTo?: (seq:number) => void;
+  renderMessage?: (item:import('./model').GroupTimelineItem, key:string)=>ReactNode;
   revision?: string;
 }) {
   const [open, setOpen] = useState(reading[row.key] ?? false);
   const [pages, setPages] = useState<ProcessPage[]>([]);
+  const [loading,setLoading] = useState(false);
   const [incomplete, setIncomplete] = useState(false);
   const send = row.clientSendId;
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!reveal) return;
-    reading[row.key] = true;
-    setOpen(true);
-    button.current?.scrollIntoView?.({block:'center'});
+    const expanded = reveal.expanded ?? true;
+    reading[row.key] = expanded;
+    setOpen(expanded);
+    if (!reveal.messageSeq) button.current?.scrollIntoView?.({block:'center'});
   }, [reveal, row.key, reading]);
   useEffect(() => {
     if (!open || !send) return;
     let disposed = false;
     setIncomplete(false);
+    setLoading(true);
     void (async () => {
       const result: ProcessPage[] = [];
       let cursor = 0;
@@ -57,14 +63,21 @@ export function GroupProcessRow({ row, groupId, client, memberName, reading, rev
         if (disposed) return;
         if (page?.groupId !== groupId || page.clientSendId !== send) throw new Error();
         result.push(page);
+        if (page.nextCursor != null) setPages([...result]);
         if (page.nextCursor == null) break;
         if (!Number.isSafeInteger(page.nextCursor) || page.nextCursor <= cursor) throw new Error();
         cursor = page.nextCursor;
       }
       if (!disposed) setPages(result);
-    })().catch(() => { if (!disposed) setIncomplete(true); });
+    })().catch(() => { if (!disposed) setIncomplete(true); }).finally(()=>{if(!disposed)setLoading(false)});
     return () => { disposed = true; };
   }, [open, send, groupId, client, revision]);
+
+  useEffect(() => {
+    if (!open || !ensureHistory) return;
+    const earliest = pages.flatMap(p => p.publicMessages ?? []).reduce((lo,m) => Math.min(lo,m.seq),row.firstFolded ?? Infinity);
+    if (Number.isSafeInteger(earliest)) ensureHistory(earliest);
+  },[open, pages, ensureHistory, row.firstFolded]);
 
   const calls = mergeGroupActivities(row.calls, pages.flatMap(p => p.toolSummaries ?? []))
     .sort((a, b) => a.order - b.order);
@@ -77,6 +90,10 @@ export function GroupProcessRow({ row, groupId, client, memberName, reading, rev
   const add = (key: string, order: number | undefined, node: ReactNode) =>
     entries.push({ key, order: order ?? Infinity, node });
   if (open) {
+    for (const message of row.folded ?? []) {
+      const key = 'message:' + message.seq;
+      add(key, message.presentation?.order, renderMessage?.(message,key) ?? message.content);
+    }
     for (const event of events) add('event-' + event.seq, event.evidenceOrder,
       <WorkEvents events={[event]} memberName={memberName} />);
     for (const call of calls) add('call-' + call.id, call.evidenceOrder,
@@ -87,8 +104,11 @@ export function GroupProcessRow({ row, groupId, client, memberName, reading, rev
           <>邀请回复 · {route.selectedMemberIds.map(memberName).join('、')}</>);
       }
       for (const message of page.publicMessages ?? []) {
+        if (row.folded?.some(item => item.seq === message.seq)) continue;
         add('message-' + message.seq, message.evidenceOrder,
-          <>{message.author ? memberName(message.author) : '系统'} · 已发言</>);
+          <button type="button" className="text-accent hover:underline" onClick={()=>jumpTo?.(message.seq)}>
+            {message.author ? memberName(message.author) : '系统'} · 已发言 · 定位
+          </button>);
       }
       for (const step of page.steps ?? []) {
         if (step.status === 'replied' && step.publicSeq != null && !step.correctionsUsed && step.source !== 'job-settled') continue;
@@ -100,17 +120,18 @@ export function GroupProcessRow({ row, groupId, client, memberName, reading, rev
     entries.sort((a, b) => a.order - b.order);
   }
   const Chevron = open ? ChevronDown : ChevronRight;
-  return <li data-timeline-key={row.key} data-testid="group-process" className="text-xs text-muted">
+  return <li data-timeline-key={row.key} data-testid="group-process" aria-busy={open && loading} className="text-xs text-muted">
     <button ref={button} data-process-send={send} type="button" className="flex min-h-8 items-center gap-1 rounded-card px-2 hover:bg-surface-2"
-      aria-expanded={open} onClick={() => { reading[row.key] = !open; setOpen(!open); }}>
+      aria-expanded={open} onClick={() => { if (!open && row.firstFolded) ensureHistory?.(row.firstFolded,true); reading[row.key] = !open; setOpen(!open); }}>
       <Chevron size={14} aria-hidden="true" />
       {running ? memberName(running.memberId) + ' 正在处理 · ' : ''}
       {!open && failed.length > 0 && <span className="text-warn">{failed.length} 项工作未完成 · </span>}
       {open ? '收起过程' : '查看过程'}
+      {!!row.folded?.length && <span> · {row.folded.length} 条协作消息</span>}
     </button>
     {open && <div className="space-y-2 rounded-card border border-line bg-surface p-2 [overflow-wrap:anywhere]">
       <ol aria-label="过程记录" className="space-y-1">
-        {entries.map(entry => <li key={entry.key}>{entry.node}</li>)}
+        {entries.map(entry => entry.key.startsWith('message:') && renderMessage ? entry.node : <li key={entry.key}>{entry.node}</li>)}
       </ol>
       {jobs.map(job => <details key={job.workId} open={job.state === 'failed'}>
         <summary className="cursor-pointer">{job.title} · {Object.hasOwn(states, job.state) ? states[job.state] : '状态未知'}</summary>

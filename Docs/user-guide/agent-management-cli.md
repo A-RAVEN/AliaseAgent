@@ -384,3 +384,28 @@ aliasagent call mcp.status --empty
 模板高级设置里的“视频理解”可以分别选择跟随默认、开启或关闭。旧模板已经允许读图并能接收图片时，默认提供视频概览和连续帧精读。有可用的已授权视觉委托时也可按需读帧。原生回看跟随模型目录和接口。关闭回看不会禁止新附件的原生首投。旧空工具集、已有视频勾选和成员子集不会被默认值扩大。
 
 `template.list` 的 `tools` 是生效列表，`toolStates` 说明来源、可用性和原因。使用 `template.patch` 传 `{"name":"general","changes":{"toolOverrides":{"video_overview":false,"read_video_frames":true,"read_video":null}}}`。`null` 恢复默认，未传的键保留。`template.derive` 同样写在 `changes` 里，`template.save` 写顶层 `toolOverrides`。新客户端分开提交非视频工具清单和逐项选择，避免固定动态结果。成员最终状态见 `video.capability` 和[视频指南](video.md)。
+
+## 群聊里查看协作原文
+
+默认先显示讨论和结果。点击提问下的「查看过程」可以按顺序看认领、交接、提交和工具记录。点「全部消息」按发言时间阅读，点「精简显示」恢复默认。旧版没有可靠来源的发言继续显示。两种模式都保留原件，成员收到的公开消息相同。
+
+CLI 先用 `group.task.get` 查询原发送，再从 `publicMessages` 选取序号。`message.query` 和普通任务查询保留原文。可选的 `presentation.position` 表示主线（main）或过程（process）。`source`、`audience`、`reason` 分别表示来源、声明的用途和实际显示依据。缺失时显示原文。分页重连时可向消息查询传 `presentationFor` 发送标识数组，用 `presentationUpdates` 按序号校正已加载的历史。任务查询的 `publicOnly` 模式只返回消息引用、作者和顺序，原文由已有权限的历史记录提供。
+
+以下示例沿用已选定的群、发送和消息。用 `workspace.show` 设置目标，用 `workspace.inspect` 只读核对。同一时刻只保留一个就绪工作区。
+
+```powershell
+$target = @{target='groupComposer'; id=$groupId; clientSendId=$sendId; display='default'; messageSeq=$seq}
+$target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.show
+$target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
+@{target='groupComposer'; id=$groupId; display='all'} | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.show
+@{target='groupComposer'; id=$groupId; clientSendId=$sendId; display='default'; expanded=$false} | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.show
+```
+
+`messageSeq` 指定本次发送的公开成员发言，必要时会自动展开。返回的 `inProcess` 表示原文是否位于过程内。只看过程时省略序号，指定 `expanded` 为真或假，无需猜测原来的开合状态。仅切换阅读模式时省略发送标识。
+
+## 子群、模型和整理设置
+
+- `group.child.create` 的首位成员只需指定 `templateName`。名字留空时会避开创建者和其他成员，例如从 general 改为 general2。手填重名会被拒绝。两种主持方式都给创建者读取、发送和委托权限，选择主持方式不会共享历史或工作目录。
+- `workspace.show` 支持 `groupSettings` 和 `groupChild`。前者传群 ID，后者再传 `sourceMemberId`、`templateName` 打开草稿。用 `workspace.inspect` 加目标和 ID 核对是否自动命名、有无冲突。创建仍用 `group.child.create`。
+- `templateEditor` 的 `id` 为模板名。加 `modelId` 在未编辑的草稿里选择目录项。可核对 `modelSelected`、`imageEnabled`、`needsConfirmation`。仅搜索不更改配置，保存仍使用 `template.save`。用 `compactionTemplate` 查看现有模板的整理去向。服务页显示目录上次获取情况，缓存不能证明当前连通。
+- 设置、子群和模板页的 `action='close'` 请求退出。只用于未修改的设置和草稿，或原样保留的 CLI 选择。已有手动编辑不会被此操作覆盖。

@@ -1,3 +1,4 @@
+import { capabilities, ModelSearch } from './ModelSearch';
 import { CodexAccount } from './CodexAccount';
 import { usePhoneEditor, usePhonePages } from '../layout/phoneNavigation';
 import { focusEditor, type EditorRequest } from '../workspaceEditor';
@@ -161,11 +162,17 @@ export function TemplatesPage({
   const [form, setForm] = useState<TemplateFormState | null>(null);
   const editor = useRef<HTMLDivElement>(null);
   const [modelQuery, setModelQuery] = useState<string>();
-  const [manualCapabilities, setManualCapabilities] = useState(false);
+  const [manual, setManual] = useState({window:false, input:false});
+  const [conflict,setConflict] = useState<string>();
+  const cliSelection = useRef<string | null>(null);
+  const handledSelection = useRef<EditorRequest | null>(null);
   const pristine = useRef('');
   const [avatarDraft, setAvatarDraft] = useState<string | null | undefined>(undefined);
   const fingerprint = JSON.stringify([form, composition, avatarDraft]);
   const dirty = useRef(false);
+  // Only the exact result computed by the CLI action is disposable. A later
+  // keystroke must never become the baseline for closing a draft.
+  const selectionState=JSON.stringify([form,composition,avatarDraft,modelQuery,conflict,editingStyle]);
   const formStart = useRef(false);
   const discard = () => !dirty.current || window.confirm('放弃当前模板未保存的修改？取消可继续编辑。');
   const cancel = () => {
@@ -210,8 +217,12 @@ export function TemplatesPage({
   }, [error]);
   useEffect(() => {
     if (form && !formStart.current) {
+      cliSelection.current=null;
       pristine.current = fingerprint;
-      setManualCapabilities(!!form.originalName && !!form.maxContextTokens);
+      const caps = capabilities(catalogs[form.provider]?.find(e=>e.id===form.model),allowedModalities);
+      setManual({window: !!form.maxContextTokens && caps.window !== form.maxContextTokens,
+        input: !!form.originalName && form.inputModalities.join()!==caps.inputs.join()});
+      setConflict(undefined);
       setModelQuery(undefined);
     }
     formStart.current = !!form;
@@ -290,8 +301,23 @@ export function TemplatesPage({
       return;
     }
     if (!editorRequest || destination?.target !== 'templateEditor' || !list.current) return;
-    if (form?.originalName === destination.id) {
-      focusEditor(destination);
+    if (handledSelection.current===editorRequest) return;
+    if (destination.action==='close') {
+      const selection=cliSelection.current;
+      if (!busy && !editingStyle && form?.originalName===destination.id &&
+          ((fingerprint===pristine.current && modelQuery===undefined) || selection===selectionState)) {
+        dirty.current=false;formStart.current=false;
+        setForm(null);setAvatarDraft(undefined);setModelQuery(undefined);setConflict(undefined);
+        cliSelection.current=null;
+      }
+    } else if (form?.originalName === destination.id) {
+      if (destination.modelId && !busy && !dirty.current && !editingStyle &&
+          catalog.some(m=>m.id===destination.modelId)) {
+        handledSelection.current=editorRequest;
+        const result=onPickCatalogModel(destination.modelId);
+        cliSelection.current=result ?? null;
+      }
+      focusEditor({...destination,focus:destination.modelId?'model':destination.focus});
     } else if (!dirty.current && !busy && !showLibrary) {
       const row = templates.find(item => item.name === destination.id);
       if (row) {
@@ -385,7 +411,7 @@ export function TemplatesPage({
     return () => { active = false; };
   }, [client, connectionStatus, selectedProvider, localCodex, localAntigravity, accountRevision]);
 
-  const onPickCatalogModel = (modelId: string) => {
+  const onPickCatalogModel = (modelId: string, confirmed = false) => {
     if (!form) return;
     const entry = catalog.find((item) => item.id === modelId);
     const next: TemplateFormState = { ...form, model: modelId };
@@ -394,22 +420,26 @@ export function TemplatesPage({
         // Codex：档位来自该模型的 supportedReasoningEfforts；缺省预选默认档。
         next.thinkingEffort = defaultEffortForCatalogEntry(entry, agy ? [] : thinkingEfforts);
       } else {
-        // **动作时**回填（目录后续刷新不改已保存模板）。
-        if (typeof entry.context_window === 'number' && entry.context_window > 0) {
-          next.maxContextTokens = String(entry.context_window);
-        }
-        const input = (entry.modalities?.input ?? []).filter((value) =>
-          allowedModalities.includes(value),
-        );
-        if (input.length > 0) next.inputModalities = input;
+        const caps = capabilities(entry, allowedModalities);
+        next.maxContextTokens = caps.window || (manual.window ? form.maxContextTokens : '');
+        next.inputModalities = caps.known ? caps.inputs : manual.input ? form.inputModalities : ['text'];
       }
+    } else if (!providerIsExternal && modelId !== form.model) {
+      if (!manual.window) next.maxContextTokens='';
+      if (!manual.input) next.inputModalities=['text'];
     }
-    if (manualCapabilities && (next.maxContextTokens !== form.maxContextTokens ||
-        next.inputModalities.join() !== form.inputModalities.join()) &&
-        !window.confirm('该模型的窗口或图片能力与手动设置不同，使用目录值？取消将保留当前模型。')) return;
-    setManualCapabilities(false);
+    if (!confirmed && !providerIsExternal && ((manual.window && next.maxContextTokens !== form.maxContextTokens) ||
+        (manual.input && next.inputModalities.slice().sort().join() !== form.inputModalities.slice().sort().join()))) {
+      setConflict(modelId);
+      setModelQuery(modelId);
+      return JSON.stringify([form,composition,avatarDraft,modelId,modelId,editingStyle]);
+    }
+    setConflict(undefined);
+    const caps=capabilities(entry, allowedModalities);
+    setManual({window:manual.window && !caps.window,input:manual.input && !caps.known});
     setModelQuery(undefined);
     setForm(next);
+    return JSON.stringify([next,composition,avatarDraft,undefined,undefined,editingStyle]);
   };
 
   const toggle = (list: string[], value: string): string[] =>
@@ -510,6 +540,7 @@ export function TemplatesPage({
       data-testid="templates-page"
       data-workspace-editor={form ? 'templateEditor' : undefined}
       data-workspace-id={form?.originalName ?? undefined}
+      data-model={form?.model} data-image={form?.inputModalities.includes('image')} data-confirm={!!conflict}
       data-dirty={!!form && formStart.current && (fingerprint !== pristine.current || modelQuery !== undefined || editingStyle)}
       data-pending={busy}
       className="flex h-full flex-col bg-bg text-fg"
@@ -596,10 +627,12 @@ export function TemplatesPage({
                   probeRevision.current++;
                   setProbingProvider(null);
                   setModelQuery(undefined);
-                  setManualCapabilities(false);
+                  setManual({window:false,input:false});
+                  setConflict(undefined);
                   setForm({
                     ...form,
                     provider,
+                    inputModalities:['text'], maxContextTokens:'',
                     model: '',
                     thinkingEffort: '',
                     tools: form.originalName === null && !toolsEdited && provider !== form.provider
@@ -642,39 +675,26 @@ export function TemplatesPage({
                   ))}
                 </select>
               ) : (
-                <input
-                  data-testid="template-form-model"
-                  data-workspace-field="model"
-                  data-free-text={providerIsExternal ? 'true' : 'false'}
-                  placeholder={isLocal(form.provider) ? `使用 ${runtime} 默认模型` : undefined}
-                  list="template-model-options"
-                  value={modelQuery ?? form.model}
-                  onChange={event => setModelQuery(event.target.value)}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && modelQuery !== undefined) {
-                      event.preventDefault();
-                      onPickCatalogModel(modelQuery.trim());
-                    }
-                    if (event.key === 'Escape') setModelQuery(undefined);
-                  }}
-                  className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
-                />
+                <ModelSearch key={form.provider} value={form.model} query={modelQuery}
+                  catalog={catalog} external={providerIsExternal} pick={onPickCatalogModel}
+                  setQuery={value=>{setConflict(undefined);setModelQuery(value)}}
+                  localDefault={isLocal(form.provider) ? '使用 '+runtime+' 默认模型' : undefined}/>
               )}
-              <datalist id="template-model-options">
-                {catalog.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.display_name ?? entry.id}
-                  </option>
-                ))}
-              </datalist>
             </label>
-            {modelQuery !== undefined && <div className="flex items-center gap-2 text-xs">
-              <button type="button" className="rounded-card bg-accent px-3 py-2 text-bg"
-                onClick={() => onPickCatalogModel(modelQuery.trim())}>
-                {catalog.some(e => e.id === modelQuery.trim()) ? '使用目录模型' : '确认模型 ID'}
+            {modelQuery !== undefined && <div className="flex flex-wrap items-center gap-2 text-xs">
+              {conflict !== undefined && <p role="alert">目录中的窗口或看图能力与手动设置不同。使用目录值会替换冲突的设置。</p>}
+              <button type="button" disabled={!modelQuery.trim() && !isLocal(form.provider)} className="rounded-card bg-accent px-3 py-2 text-bg"
+                onClick={() => onPickCatalogModel(modelQuery.trim(), conflict === modelQuery.trim())}>
+                {conflict !== undefined ? '改用目录设置' : catalog.some(e => e.id === modelQuery.trim()) ? '使用目录模型' : '确认模型 ID'}
               </button>
-              <button type="button" onClick={() => setModelQuery(undefined)}>取消选择</button>
+              <button type="button" onClick={() => {setConflict(undefined);setModelQuery(undefined)}}>取消选择</button>
             </div>}
+            {!providerIsExternal && <p className="text-xs text-muted">
+              {capabilities(catalog.find(m=>m.id===form.model),allowedModalities).known
+                ? form.inputModalities.includes('image') ? '已启用看图' : '未启用看图'
+                : '目录未说明输入能力，请按实际能力设置'}
+              {form.maxContextTokens && ' · 窗口 '+form.maxContextTokens}
+            </p>}
             <label className="text-xs text-muted">
               推理强度
               <select
@@ -750,12 +770,12 @@ export function TemplatesPage({
               <summary className="cursor-pointer text-sm font-medium">高级设置 · 工具、头像、场景与运行参数</summary>
             {!providerIsExternal && (
               <label className="text-xs text-muted">
-                上下文窗口覆盖（留空 = 用目录窗口）
+                上下文窗口（目录未提供时使用手填值）
                 <input
                   data-testid="template-form-max-context"
                   data-workspace-field="maxContextTokens"
                   value={form.maxContextTokens}
-                  onChange={event => { setManualCapabilities(true); setForm({ ...form, maxContextTokens: event.target.value }); }}
+                  onChange={event => { setManual({...manual,window:!!event.target.value}); setForm({ ...form, maxContextTokens: event.target.value }); }}
                   className="mt-1 h-8 w-full rounded-card border border-line bg-surface px-2 text-sm text-fg"
                 />
               </label>
@@ -821,7 +841,7 @@ export function TemplatesPage({
                         data-testid={`template-modality-${modality}`}
                         checked={form.inputModalities.includes(modality)}
                         onChange={() => {
-                          setManualCapabilities(true);
+                          setManual({...manual,input:true});
                           setForm({...form, inputModalities: toggle(form.inputModalities, modality)});
                         }}
                       />

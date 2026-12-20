@@ -19,7 +19,7 @@ pub(super) fn reserve(floor: Arc<AsyncMutex<()>>) -> impl Future<Output = Guard>
 
 #[derive(Default)]
 struct Queue {
-    pending: HashMap<String, (String, tokio::sync::oneshot::Sender<()>)>,
+    pending: HashMap<String, (String, tokio::sync::oneshot::Sender<()>, Value)>,
     receipts: HashMap<String, (String, Value)>,
     workers: Vec<tokio::task::JoinHandle<Result<(), RpcError>>>,
     closed: bool,
@@ -73,13 +73,13 @@ impl Speech {
         }
         Ok(())
     }
-    fn publish(turn: &Turn, body: String) -> RpcResult {
-        let row = ledger::progress(turn, body)?;
+    fn publish(turn: &Turn, body: String, detail: Value) -> RpcResult {
+        let row = ledger::progress(turn, body, detail)?;
         let seq = row["seq"].clone();
         turn.event("assistant.message", row);
         Ok(json!({"status":"published","seq":seq}))
     }
-    fn send(&self, turn: &Turn, input: &Value, q: &mut Queue) -> RpcResult {
+    fn send(&self, turn: &Turn, input: &Value, detail: Value, q: &mut Queue) -> RpcResult {
         let action = opt(input, "action")?.unwrap_or("send");
         if matches!(action, "update" | "withdraw") {
             let id = required(input, "id")?;
@@ -92,6 +92,8 @@ impl Speech {
                 return Ok(json!({"status":"withdrawn","id":id}));
             }
             entry.0 = required(input, "message")?.to_owned();
+            entry.2["audience"] = detail["audience"].clone();
+            entry.2["edited"] = json!(true);
             return Ok(json!({"status":"queued","id":id}));
         }
         if action != "send" {
@@ -99,15 +101,15 @@ impl Speech {
         }
         let body = required(input, "message")?.to_owned();
         if self.foreground() {
-            return Self::publish(turn, body);
+            return Self::publish(turn, body, detail);
         }
         let mut ticket = Box::pin(self.floor.clone().lock_owned());
         if let Some(_guard) = ticket.as_mut().now_or_never() {
-            return Self::publish(turn, body);
+            return Self::publish(turn, body, detail);
         }
         let id = new_id();
         let (cancel, withdrawn) = tokio::sync::oneshot::channel();
-        q.pending.insert(id.clone(), (body, cancel));
+        q.pending.insert(id.clone(), (body, cancel, detail));
         let key = id.clone();
         let t = turn.clone();
         let mut stop = t.stop.clone();
@@ -127,10 +129,10 @@ impl Speech {
                 .unwrap()
                 .pending
                 .remove(&key);
-            if let Some((text, _)) = pending
+            if let Some((text, _, detail)) = pending
                 && !t.cancelled()
             {
-                Self::publish(&t, text)?;
+                Self::publish(&t, text, detail)?;
             }
             Ok(())
         }));
@@ -150,6 +152,10 @@ impl Speech {
 }
 
 pub(super) fn call(turn: &Turn, call: &Value) -> RpcResult {
+    call_with_source(turn, call, "progress")
+}
+
+pub(super) fn call_with_source(turn: &Turn, call: &Value, source: &str) -> RpcResult {
     let speech = turn
         .speech
         .as_ref()
@@ -169,7 +175,7 @@ pub(super) fn call(turn: &Turn, call: &Value) -> RpcResult {
     }
     let result = match required(call, "name")? {
         "group_read" => speech.read(turn)?,
-        "group_send" => speech.send(turn, &call["input"], &mut q)?,
+        "group_send" => speech.send(turn, &call["input"], presentation::detail(turn,call,source), &mut q)?,
         _ => return Err(invalid("unknown_speech_action")),
     };
     let output = json!({"ok":true,"content":result.to_string()});
@@ -184,8 +190,8 @@ pub(super) fn configure(system: &mut String, defs: &mut Value) {
         "有适合自己且当前可领的工作时，优先单独调用 group_work 的 claim，哪怕没有新观点。",
         "认领只写入工作记录，无需另发声明。不要说完“我去认领”就结束本轮。",
     ));
-    system.push_str("\n群内协作：成功 claim 后自动让出发言权，继续当前工作直到 submit 或明确取消。工作中不能用沉默结束，必要时用 group_send 报告进度或阻塞，用 group_read 获取新消息。认领失败不交接。交付后按本轮要求收尾。已发送或排队的内容不重复说，点名时只在最终发言中交付一次。");
+    system.push_str("\n群内协作：成功 claim 后自动让出发言权，继续当前工作直到 submit 或明确取消。工作中不能用沉默结束，必要时用 group_send 报告进度或阻塞，用 group_read 获取新消息。认领失败不交接。交付后按本轮要求收尾。面向用户的结论、问题、风险或阻塞标 audience=user，仅供成员分工、交接和进度同步的公开发言标 group，认领与提交附言默认供协作。发布后成员已能查到任务，通常无需再发分工清单。只给同伴的派工和供群主验收的交接用 group，不要在用户回复里抄任务编号、工具名或整份验收要求。用户主动要求的技术细节保留。已有交付附言时，除非点名必答或有新情况，否则不要再发一遍。已发送或排队的内容不重复说，点名时只在最终发言中交付一次。");
     let tools = defs.as_array_mut().unwrap();
-    tools.push(json!({"name":"group_send","description":"公开发言，不结束执行。前台立即发，后台按发言顺序排队。默认 send 提供 message。update 用 id 与 message 改稿，withdraw 用 id 撤回，仅限自己本轮的待发消息。","input_schema":{"type":"object","properties":{"action":{"type":"string","enum":["send","update","withdraw"]},"id":{"type":"string"},"message":{"type":"string"}},"additionalProperties":false}}));
+    tools.push(json!({"name":"group_send","description":"公开发言，不结束执行。前台立即发，后台按发言顺序排队。默认 send 提供 message。update 用 id 与 message 改稿，withdraw 用 id 撤回，仅限自己本轮的待发消息。","input_schema":{"type":"object","properties":{"audience":presentation::audience(),"action":{"type":"string","enum":["send","update","withdraw"]},"id":{"type":"string"},"message":{"type":"string"}},"additionalProperties":false}}));
     tools.push(json!({"name":"group_read","description":"读取本轮可见位置或上次读取之后的群公开消息，每次最多 50 条。","input_schema":{"type":"object","properties":{},"additionalProperties":false}}));
 }

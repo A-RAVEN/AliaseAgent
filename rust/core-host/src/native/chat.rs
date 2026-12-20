@@ -22,6 +22,7 @@ mod ledger;
 mod model;
 pub(super) mod recall;
 mod speech;
+pub(super) mod presentation;
 #[cfg(test)]
 mod tests;
 mod usage;
@@ -455,6 +456,7 @@ impl Meter {
 
 #[derive(Default)]
 struct Reply {
+    presentation: Value,
     text: String,
     parts: Vec<Value>,
     pass: bool,

@@ -159,6 +159,7 @@ function renderGroup(options: {
   workEvents?: GroupViewProps['workEvents'];
   chain?: GroupViewProps['chain'];
   hasEarlier?: boolean;
+  earlierCursor?:number;
   onLoadEarlier?: () => void;
   lanes?: GroupLane[];
   snapshots?: Record<string, MemberSnapshotState>;
@@ -192,6 +193,7 @@ function renderGroup(options: {
       streamingMembers={[]}
       chain={options.chain ?? null}
       chainCompletedTick={0}
+      earlierCursor={options.earlierCursor}
       hasEarlier={options.hasEarlier ?? false}
       loadingEarlier={false}
       error={null}
@@ -1111,7 +1113,7 @@ describe('群信息和编辑窗口', () => {
     fireEvent.click(screen.getByText('配置成员提示词'));
     fireEvent.change(screen.getByLabelText('本次专属说明'), { target: { value: '只负责核对' } });
     fireEvent.click(screen.getByText('配置成员工具'));
-    fireEvent.click(screen.getByLabelText('自定义工具子集'));
+    fireEvent.click(screen.getByLabelText('只允许使用指定工具'));
     fireEvent.click(screen.getByLabelText('write_file'));
     const add = screen.getByTestId('member-add');
     fireEvent.click(add);
@@ -1219,7 +1221,7 @@ describe('群成员工具覆盖仅来自当前模板', () => {
       overrides: { systemPromptAppend: '', toolsSubset: [] },
     }));
     await waitFor(() => expect((screen.getByTestId('member-save-a') as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByLabelText('自定义工具子集'));
+    fireEvent.click(screen.getByLabelText('只允许使用指定工具'));
     expect((screen.getByTestId('tool-a-write_file') as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByTestId('member-save-a'));
     await waitFor(() => expect(client.request).toHaveBeenLastCalledWith('group.member.update', {
@@ -1645,4 +1647,62 @@ it('hides a recovered worker failure only after the same work is finished', () =
   expect(screen.getByText(/成员未能完成本次回复/)).toBeTruthy();
   update({workEvents:[claim,{...other,workId:'W'}]});
   expect(screen.queryByText(/成员未能完成本次回复/)).toBeNull();
+});
+
+it('按原序号折叠两份交接，全部、恢复和直接定位都保留原文', async () => {
+  const request = vi.fn(async () => ({groupId:'g-1', clientSendId:'s',
+    publicMessages:[814,816,833,835,849].map(seq=>({seq,author:'a',evidenceOrder:seq}))}));
+  const timeline:GroupTimelineItem[] = [814,816,833,835,849].map(seq=>({
+    seq,author:'a',authorName:'甲',role:'assistant', content:seq===849?'核查完成':seq===816||seq===835?'相同交接':'提交'+seq,
+    presentation:{seq,clientSendId:'s',position:seq===849?'main':'process',reason:'test',order:seq},
+  }));
+  const {update}=renderGroup({members:[member('a','甲')],timeline,client:{request} as unknown as CoreClient});
+  const ids=()=>screen.getAllByTestId('timeline-item').map(m=>Number(m.dataset.seq));
+  expect(ids()).toEqual([849]);
+  fireEvent.click(screen.getByText(/查看过程/));
+  await waitFor(()=>expect(ids()).toEqual([814,816,833,835,849]));
+  expect(screen.getAllByText('相同交接')).toHaveLength(2);
+  fireEvent.click(screen.getByText('全部消息'));
+  expect(ids()).toEqual([814,816,833,835,849]);
+  expect(within(screen.getByLabelText('过程记录')).queryByText('提交814')).toBeNull();
+  fireEvent.click(screen.getByText('精简显示'));
+  fireEvent.click(screen.getByText(/收起过程/));
+  expect(ids()).toEqual([849]);
+  const editor={target:'groupComposer' as const,id:'g-1',clientSendId:'s',messageSeq:833};
+  update({editorRequest:{editor,done:vi.fn()}});
+  await waitFor(()=>expect(inspectEditor(editor)).toMatchObject({matched:true,inProcess:true,display:'default'}));
+  update({editorRequest:{editor:{...editor,messageSeq:undefined,expanded:false},done:vi.fn()}});
+  await waitFor(()=>expect(ids()).toEqual([849]));
+});
+
+it('早页协作消息按同一发送补页，即使过程服务不可用也能展开原文', async () => {
+  const onLoadEarlier=vi.fn();
+  const request=vi.fn(async()=>{throw new Error('offline')});
+  const item=(seq:number):GroupTimelineItem=>({seq,author:'a',authorName:'甲',role:'assistant',content:'原文'+seq,
+    presentation:{clientSendId:'s',seq,firstFolded:17,order:seq,reason:'test',position:seq===17?'process':'main'}});
+  const {update}=renderGroup({members:[member('a','甲')],client:{request} as unknown as CoreClient,
+    timeline:[item(60)],hasEarlier:true,earlierCursor:40,onLoadEarlier});
+  fireEvent.click(screen.getByText(/查看过程/));
+  await waitFor(()=>expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+  update({timeline:[item(17),item(60)],hasEarlier:false,earlierCursor:null});
+  expect(screen.getByText('原文17')).toBeTruthy();
+  expect(screen.getAllByText('原文60')).toHaveLength(1);
+});
+
+it('子群草稿的模板和创建者失效时要求重选，不会改为授权第一位',async()=>{
+  const members=[member('a','甲'),member('b','general')];
+  const request=vi.fn(async(_method:string)=>({groups:[]}));
+  const {update}=renderGroup({members,client:{request} as unknown as CoreClient});
+  const target={target:'groupChild' as const,id:'g-1',sourceMemberId:'b',templateName:'general'};
+  const props={sessions:[],onNavigate:vi.fn(),remote:false};
+  update({...props,editorRequest:{editor:target,done:vi.fn()}});
+  await waitFor(()=>expect(inspectEditor(target)).toMatchObject({matched:true,automaticName:true}));
+  expect(screen.getByLabelText<HTMLInputElement>('首位内部成员').value).toBe('general2');
+  expect(inspectEditor({...target,sourceMemberId:'a'})).toEqual({matched:false});
+  update({...props,group:groupOf([members[0]]),templates:['other']});
+  expect(inspectEditor(target)).toEqual({matched:false});
+  expect((screen.getByText('创建子群') as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText(/已不可用，请重新选择/)).toBeTruthy();
+  fireEvent.submit(screen.getByText('创建子群').closest('form')!);
+  expect(request.mock.calls.some(call=>String(call[0])==='group.child.create')).toBe(false);
 });

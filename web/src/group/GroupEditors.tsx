@@ -26,9 +26,10 @@ export function projectMemberToolSubset(
   return tools.filter(tool => subset.includes(tool));
 }
 
-export function MemberToolSubset({ tools, subset, disabled = false, memberId, onChange }: {
+export function MemberToolSubset({ tools, subset, disabled = false, unavailable = false, memberId, onChange }: {
   tools: string[];
   subset: string[] | undefined;
+  unavailable?: boolean;
   disabled?: boolean;
   memberId?: string;
   onChange: (subset: string[] | undefined) => void;
@@ -37,8 +38,13 @@ export function MemberToolSubset({ tools, subset, disabled = false, memberId, on
   return <>
     <label className="block py-1">
       <input type="checkbox" checked={subset !== undefined} disabled={disabled}
-        onChange={e => onChange(e.target.checked ? [...tools] : undefined)} /> 自定义工具子集
+        onChange={e => onChange(e.target.checked ? [...tools] : undefined)} /> 只允许使用指定工具
     </label>
+    <p className="text-xs text-muted">
+      {unavailable ? '无法读取工具权限' : subset === undefined ? '跟随模板，模板修改后也会更新' :
+        selected.length ? '只允许下方勾选的工具' : '不允许使用任何模板工具'}
+      {!unavailable && selected.length > 0 && ' · ' + permissionSummary(selected)}
+    </p>
     {tools.map(tool => <label key={tool} className="flex items-center gap-1">
       <input type="checkbox" checked={selected.includes(tool)} disabled={disabled}
         data-testid={memberId && `tool-${memberId}-${tool}`}
@@ -110,7 +116,7 @@ export function Editor({ title, testId, action, onSave, onClose, children, block
   </dialog>;
 }
 
-export function GroupSettingsDialog({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+export function GroupSettingsDialog({ groupId, dirty, onClose, children }: { groupId:string; dirty:boolean; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = dialog.current!;
@@ -118,7 +124,7 @@ export function GroupSettingsDialog({ onClose, children }: { onClose: () => void
     else node.setAttribute('open', '');
     return () => { if (node.open && node.close) node.close(); };
   }, []);
-  return <dialog ref={dialog} data-testid="group-settings-dialog" aria-label="群设置" aria-modal="true"
+  return <dialog ref={dialog} data-testid="group-settings-dialog" data-workspace-editor="groupSettings" data-workspace-id={groupId} data-dirty={dirty} aria-label="群设置" aria-modal="true"
     onCancel={event => { event.preventDefault(); onClose(); }}
     className="fixed inset-0 m-auto group-editor-dialog overflow-y-auto rounded-panel border border-line bg-surface p-4 text-sm text-fg backdrop:bg-black/60">
     <h2 className="mb-3 text-base font-semibold">群设置</h2>
@@ -287,7 +293,7 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
     {expanded && <InstancePromptFields key={template} client={client} groupId={groupId} groupCommonNotes={commonNotes}
       template={selected} tools={projected} draft={draft} onChange={setDraft} />}
     {((tools?.length ?? 0) > 0 || subset !== undefined) && <details><summary>配置成员工具</summary>
-      <MemberToolSubset tools={tools ?? []} subset={subset} disabled={tools === undefined} onChange={setSubset} />
+      <MemberToolSubset tools={tools ?? []} subset={subset} disabled={tools === undefined} unavailable={tools === undefined} onChange={setSubset} />
     </details>}
     </fieldset>
   </Editor>;

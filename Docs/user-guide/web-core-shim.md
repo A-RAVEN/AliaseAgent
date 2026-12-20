@@ -377,3 +377,7 @@ npm --prefix web test
   同进程运行中目录被删则按工具自身的「文件不存在 / 工作目录不存在」如实报错。
 - **MCP 没有管理界面**：外部 MCP 服务器的状态看日志（`[MCP] ...`）、聊天里的工具卡片
   （`mcp__` 前缀的真实调用与结果），或调 `mcp.status`。用本机 CLI 注册、注销，或手改配置后重启（见 [MCP 服务器](mcp.md)）。
+
+### 群过程与设置定位
+
+[群过程阅读与 CLI 示例](agent-management-cli.md#群聊里查看协作原文)列出 groupComposer 的 display、clientSendId、expanded、messageSeq 参数。groupSettings、groupChild 和 templateEditor 目录选择仅供本机主动定位。inspect 只核对状态，不返回消息、提示词和密钥。

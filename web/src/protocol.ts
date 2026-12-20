@@ -260,6 +260,7 @@ export interface SessionSwitchResult {
 export interface Message {
   id: string;
   hasProcess?: boolean;
+  presentation?: { clientSendId: string; order: number; seq: number; position: 'main' | 'process'; firstFolded?: number; answeredClientSendId?:string; source?:string; stepId?:string; audience?:string; reason: string; pending?: boolean };
   clientSendId?: string;
   seq: number | null;
   sessionId: string;

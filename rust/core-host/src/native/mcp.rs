@@ -284,7 +284,18 @@ pub fn status(_: &Core) -> RpcResult {
 // A name may be ambiguous across server names containing "__". Never infer
 // the destination by splitting the public name or by accepting a later collision.
 type Route = (mpsc::Sender<Call>, String, Value, String, String);
+// Keep this unit probe independent of concurrent config reload/stop tests.
+// The caller and delivery task still go through the same routes_for and admission checks.
+#[cfg(test)]
+thread_local! {
+    // #[tokio::test] uses one thread per runtime, including committed()'s spawned task.
+    static PROBE_MANAGER: std::cell::RefCell<Option<Manager>> = const {std::cell::RefCell::new(None)};
+}
 fn routes() -> Vec<Route> {
+    #[cfg(test)]
+    if let Some(routes)=PROBE_MANAGER.with(|manager|manager.borrow().as_ref().map(routes_for)) {
+        return routes;
+    }
     routes_for(&MANAGER.lock().unwrap())
 }
 fn routes_for(mgr: &Manager) -> Vec<Route> {
@@ -573,14 +584,9 @@ where
         quit,
         task: None,
     };
-    assert!(
-        MANAGER
-            .lock()
-            .unwrap()
-            .active
-            .insert(name.into(), server)
-            .is_none()
-    );
+    let mut isolated = Manager::default();
+    isolated.active.insert(name.into(),server);
+    PROBE_MANAGER.with(|manager|manager.replace(Some(isolated)));
     let delivery = tokio::spawn(async move {
         let mut sent = 0;
         while let Some(mut item) = rx.recv().await {
@@ -591,7 +597,8 @@ where
         sent
     });
     probe(public).await;
-    MANAGER.lock().unwrap().active.remove(name);
+    PROBE_MANAGER.with(|manager|manager.take());
+
     assert_eq!(delivery.await.unwrap(), 1);
 }
 

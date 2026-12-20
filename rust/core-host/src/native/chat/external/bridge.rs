@@ -53,7 +53,7 @@ impl Guard {
             .collect();
         if turn.member().is_some() && !catalog.iter().any(|v| v["name"] == "group_react") {
             catalog.push(json!({"name":"group_react","description":"群成员提交发言，主持轮请使用 group_route。只说有用的新信息，工作状态已记录，已公开或排队的交付不要重复。",
-                "inputSchema":{"type":"object","properties":{"pass":{"type":"boolean"},"message":{"type":"string"},
+                "inputSchema":{"type":"object","properties":{"audience":crate::native::chat::presentation::audience(),"pass":{"type":"boolean"},"message":{"type":"string"},
                 "attachment_ids":{"type":"array","items":{"type":"string"}}},"required":["pass"]}}));
         }
         let binding = Arc::new(Binding {

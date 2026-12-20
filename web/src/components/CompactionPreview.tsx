@@ -49,16 +49,24 @@ export function CompactionPreview({ result, expanded = false }: {
   if (!p) return <p className="text-xs text-muted">{result.error ??
     (result.key ? '正在核对整理目标…' : '填写模板名称和模型后可预览。')}</p>;
   return <div className="space-y-2 rounded-card border border-line bg-surface p-3 text-xs text-fg [overflow-wrap:anywhere]">
+    <p>整理旧对话：较早的对话会被整理成摘要，供后续继续使用。</p>
     {p.style && <p className="font-semibold">记忆风格 · {p.style}</p>}
-    <p className="font-semibold">{p.template || '沿用当前模型'} · {p.provider} / {p.model} · 窗口 {p.window.toLocaleString()}</p>
+    <p className="font-semibold">整理模板 {p.template || '沿用当前模型'} · 整理服务 {p.provider} · 模型 {p.model}</p>
     {p.origin && <p className="text-muted">接收服务 {p.origin}</p>}
-    <p className="text-muted">版本 {p.version.slice(0, 12)} · {p.scope}</p>
+    <p className="text-muted"><span className="font-semibold">范围与生效时机</span>：<span>{p.scope}</span></p>
     {p.crossProvider && <p role="alert">跨服务发送，请在保存前核对接收方 {p.provider}。</p>}
     {p.needsReview && <p role="alert">整理服务或模型已变化，已停止发送。保存后使用上方新去向。</p>}
-    {(['l1', 'l2'] as const).map(level => <details key={level} open={expanded}>
-      <summary className="cursor-pointer font-semibold">{level === 'l1' ? 'L1 · 工作现场' : 'L2 · 长期记忆'}</summary>
-      <p className="mt-1 whitespace-pre-wrap leading-relaxed">{p[level]}</p>
-    </details>)}
+    <details open={expanded}>
+      <summary className="cursor-pointer font-semibold">版本、窗口、层级与详细提示</summary>
+      <div className="mt-1 space-y-2">
+        <p className="text-muted">版本 {p.version} · 窗口 {p.window.toLocaleString()}</p>
+        <p className="text-muted">整理方式 {p.route}</p>
+        {(['l1', 'l2'] as const).map(level => <div key={level}>
+          <p className="font-semibold">{level === 'l1' ? 'L1 · 工作现场' : 'L2 · 长期记忆'}</p>
+          <p className="mt-1 whitespace-pre-wrap leading-relaxed">{p[level]}</p>
+        </div>)}
+      </div>
+    </details>
   </div>;
 }
 
@@ -72,7 +80,7 @@ export function SavedCompaction({ client, name, onClose }: {
       <button type="button" onClick={onClose} className="rounded-card border border-line px-3 py-1 text-sm">关闭</button>
     </header>
     <div className="min-h-0 overflow-y-auto p-4">
-      <CompactionPreview result={result} expanded />
+      <CompactionPreview result={result} />
     </div>
   </section>;
 }

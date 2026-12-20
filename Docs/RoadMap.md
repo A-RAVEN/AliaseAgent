@@ -6,15 +6,15 @@
 
 ## 2026-12-20 活跃变更
 
-### 优先修复日常交互（前三批已完成代码与分项回归，整体验收进行中）
+### 优先修复日常交互（前四批已完成代码与分项回归，整体验收进行中）
 
 遵守[项目第一原则](../AGENTS.md)，按[全量修复方案](../openspec/changes/simplify-everyday-agent-interactions/design.md)处理[20 项审计发现](../openspec/changes/simplify-everyday-agent-interactions/audit.md)。先把退出账号和撤销配对移出容易误触的位置。随后分开任务记录与公开回答，合并同一问题的进度及失败提示，再完成群附件读取与视频路径识别。最后简化建群、模型、记忆及服务设置，调整桌面恢复通知。
 
 本轮优先于新增视频生成功能。沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。用户能直接看到结果，仍能按需查清每一次失败和重试。
 
-### 下一步收起群内协作发言（已立项，尚未实施）
+### 群聊协作发言折叠（开发版已验证）
 
-[第三批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。先接着第二批的过程入口做[群聊协作发言折叠](../openspec/changes/fold-group-collaboration-messages/proposal.md)，再继续第四批日常设置与后续恢复通知。两个变更分别验收，复用同一开发版和同一次真实协作的证据。
+[第三批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。[第四批日常设置](../openspec/changes/simplify-everyday-agent-interactions/batch-4.md)已在开发版接入。同次真实协作验证了[群聊发言折叠](../openspec/changes/fold-group-collaboration-messages/execution.md)，7 条发言中 4 条进入过程。仍有成员把长篇派工和重复交付标成面向用户。下一批处理恢复通知。
 
 默认直接显示回答、普通讨论、风险和需要用户决定的问题。认领说明、提交附言和有明确依据的成员交接收进原问题的「查看过程」，一次展开可读原文，也可切回「全部消息」。保留全部历史和成员上下文，继续按原规则交棒、并行执行、排队发言、验收及跨群交付。缺少可靠依据时保留原文，成员唯一的交付不能随过程一起收起。
 

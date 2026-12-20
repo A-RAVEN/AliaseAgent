@@ -296,6 +296,26 @@ pub(crate) fn create(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {
         if !matches!(kind, "external" | "internal") {
             return Err(invalid("invalid_owner_kind"));
         }
+        // Resolve omitted names inside the same transaction as membership and
+        // the external grant. Replay uses the original request fingerprint.
+        let creator: String = c.query_row("SELECT name FROM group_members WHERE group_session_id=? AND id=? AND removed_at IS NULL",
+            [src,member],|r|r.get(0)).optional()?.ok_or_else(||invalid("source_member_required"))?;
+        let mut list = list.clone();
+        let mut occupied=std::collections::HashSet::from([creator.trim().to_owned()]);
+        for entry in &list {
+            if let Some(name)=optional(entry,"name")?.map(str::trim).filter(|s|!s.is_empty())
+                && !occupied.insert(name.to_owned()) {return Err(invalid("participant_conflict: 名字已使用，请换一个名字"))}
+        }
+        for entry in &mut list {
+            if optional(entry,"name")?.is_none_or(|s|s.trim().is_empty()) {
+                let base=text(entry,"templateName")?.trim();
+                let mut name=base.to_owned();
+                let mut n=2;
+                while occupied.contains(&name) { name=format!("{base}{n}"); n+=1; }
+                occupied.insert(name.clone());
+                entry["name"]=json!(name);
+            }
+        }
         let created = sessions::create_in(
             c,
             cfg,

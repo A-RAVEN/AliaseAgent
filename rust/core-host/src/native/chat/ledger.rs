@@ -219,11 +219,12 @@ pub(super) fn assistant(turn: &Turn, reply: &Reply, private: bool, calls: &[Valu
     store_reply(turn, reply, private, calls, true)
 }
 
-pub(super) fn progress(turn: &Turn, text: String) -> RpcResult {
+pub(super) fn progress(turn: &Turn, text: String, presentation: Value) -> RpcResult {
     store_reply(
         turn,
         &Reply {
             text,
+            presentation,
             ..Default::default()
         },
         false,
@@ -298,7 +299,7 @@ fn store_reply(
             turn.task(),
             "publicMessages",
             Some(&n.to_string()),
-            None,
+            reply.presentation.is_object().then_some(&reply.presentation),
         )?
     }
     tx.commit()?;
@@ -605,6 +606,9 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
             out[&kind].as_array_mut().unwrap().push(v)
         }
     }
+    if p["publicOnly"] != true {
+        presentation::annotate(conn,sid,out["publicMessages"].as_array_mut().unwrap(),&Value::Null);
+    }
     Ok(out)
 }
 
@@ -616,6 +620,7 @@ mod tests {
     fn task_pages_follow_receipt_links_without_leaking_interleaved_or_private_messages() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("
+            CREATE TABLE work_events(sid,actor,turn_key,action,result);
             CREATE TABLE send_receipts(session_id TEXT, client_send_id TEXT, kind TEXT, user_seq INTEGER, status TEXT, result_json TEXT);
             CREATE TABLE group_tasks(group_id TEXT, client_send_id TEXT, status TEXT, stop_reason TEXT);
             CREATE TABLE group_task_evidence(id INTEGER PRIMARY KEY AUTOINCREMENT,group_id TEXT,client_send_id TEXT,kind TEXT,ref TEXT,detail TEXT,UNIQUE(group_id,client_send_id,kind,ref));

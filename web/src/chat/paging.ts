@@ -13,6 +13,7 @@ export type RequestFn = <T = unknown>(
 
 export interface MessagePageResult {
   messages: RawMessage[];
+  presentationUpdates?: Record<string, NonNullable<import('../protocol').Message['presentation']>>;
   groupActivities?: unknown[];
   groupWorkEvents?: unknown[];
   nextCursor: number | null;
@@ -22,6 +23,7 @@ export interface MessagePageResult {
 /** 一页窗口：本页消息 + 更早一页的反向游标（null = 没有更早页）。 */
 export interface PageWindow {
   messages: RawMessage[];
+  presentationUpdates?: Record<string, NonNullable<import('../protocol').Message['presentation']>>;
   groupActivities?: unknown[];
   groupWorkEvents?: unknown[];
   earlierCursor: number | null;
@@ -32,6 +34,7 @@ function toWindow(result: MessagePageResult): PageWindow {
   const earlierCursor = result.prevCursor ?? null;
   return {
     messages: result.messages ?? [],
+    ...(result.presentationUpdates && {presentationUpdates: result.presentationUpdates}),
     groupActivities: result.groupActivities,
     groupWorkEvents: result.groupWorkEvents,
     earlierCursor,
@@ -44,11 +47,13 @@ export async function loadInitialPage(
   request: RequestFn,
   sessionId: string,
   pageSize: number,
+  presentationFor?: string[],
 ): Promise<PageWindow> {
   const result = await request<MessagePageResult>('message.query', {
     sessionId,
     pageSize,
     anchor: 'tail',
+    ...(presentationFor?.length ? { presentationFor } : {}),
   });
   return toWindow(result);
 }

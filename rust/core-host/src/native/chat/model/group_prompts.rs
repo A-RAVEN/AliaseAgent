@@ -187,6 +187,7 @@ pub(super) fn round(system: &mut String, owner: bool, forced: bool) -> Value {
         },
         "required":["pass","message"]
     });
+    schema["properties"]["audience"] = crate::native::chat::presentation::audience();
     let (name, description) = if owner {
         schema["properties"]["members"] = json!({"type":"array","items":{"type":"string"},
             "description":"有序的显示名数组（下一波起跑优先级）；无人需要接话就给空数组 []。必填。"});

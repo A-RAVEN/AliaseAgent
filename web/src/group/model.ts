@@ -23,6 +23,8 @@ export interface GroupLane {
 
 export interface GroupTimelineItem {
   hasProcess?: boolean;
+  createdAt?:number;
+  presentation?: Message['presentation'];
   clientSendId?: string;
   messageId?: string;
   attachmentIds?: string[];
@@ -181,6 +183,8 @@ export function splitGroupMessages(
     }
     timeline.push({
       messageId: message.id,
+      ...(message.createdAt ? {createdAt:message.createdAt}:{}),
+      ...(message.presentation ? { presentation: message.presentation } : {}),
       ...(message.hasProcess ? { hasProcess: true } : {}),
       ...(message.clientSendId ? { clientSendId: message.clientSendId } : {}),
       ...(message.videoIds?.length ? {videoIds:message.videoIds}:{}),

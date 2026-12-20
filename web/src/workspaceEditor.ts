@@ -6,12 +6,16 @@ const fields = {
   commandSettings: [],
   groupCreate: ['ownerName', 'commonNotes'],
   groupInvite: ['template', 'name'],
+  groupSettings: [], groupChild: [],
   groupComposer: ['message'],
 } as const;
 
 export type EditorTarget = {
   [K in keyof typeof fields]: { target: K; focus?: typeof fields[K][number] } &
-    (K extends 'groupComposer' ? { clientSendId?: string } : unknown) &
+    (K extends 'groupSettings'|'groupChild'|'templateEditor' ? {action?:'close'} : unknown) &
+    (K extends 'templateEditor' ? {modelId?:string} : unknown) &
+    (K extends 'groupChild' ? {templateName?:string;sourceMemberId?:string} : unknown) &
+    (K extends 'groupComposer' ? { clientSendId?: string; display?: 'all'|'default'; expanded?: boolean; messageSeq?: number } : unknown) &
     (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' ? { id?: never } : { id: string })
 }[keyof typeof fields];
 
@@ -22,8 +26,20 @@ export function isEditor(value: unknown): value is EditorTarget {
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
   if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
-  if ('clientSendId' in p) return p.target === 'groupComposer' && typeof p.clientSendId === 'string'
-    && !!p.clientSendId.trim() && Object.keys(p).length === 3;
+  if ('action' in p) return ['groupSettings','groupChild','templateEditor'].includes(p.target)
+    && p.action==='close' && Object.keys(p).length===3;
+  if ('modelId' in p) return p.target==='templateEditor' && typeof p.modelId==='string' && !!p.modelId.trim() && Object.keys(p).length===3;
+  if (p.target==='groupChild' && Object.keys(p).length!==2)
+    return typeof p.templateName==='string' && !!p.templateName.trim() && typeof p.sourceMemberId==='string'
+      && !!p.sourceMemberId.trim() && Object.keys(p).length===4;
+  if (['clientSendId','display','expanded','messageSeq'].some(key => key in p)) {
+    return p.target === 'groupComposer' && Object.keys(p).every(k => ['target','id','display','clientSendId','expanded','messageSeq'].includes(k))
+      && (!('display' in p) || p.display === 'all' || p.display === 'default')
+      && (!('expanded' in p) || typeof p.expanded === 'boolean')
+      && (!('messageSeq' in p) || (Number.isSafeInteger(p.messageSeq) && Number(p.messageSeq)>0 && p.expanded !== false))
+      && (typeof p.clientSendId === 'string' && !!p.clientSendId.trim() ||
+        !('clientSendId' in p || 'expanded' in p || 'messageSeq' in p));
+  }
   return Object.keys(p).every(key => ['target','id','focus'].includes(key));
 }
 
@@ -73,12 +89,32 @@ export function focusEditor(editor: EditorTarget) {
 export function inspectEditor(editor: EditorTarget) {
   const root = foreground();
   if (!root || !matches(root, editor)) return {matched: false};
-  if (editor.target === 'groupComposer' && editor.clientSendId) {
+  if (editor.target === 'groupComposer' && (editor.clientSendId || editor.display)) {
     const view = root.closest('[data-group-conversation]');
     const button = Array.from(view?.querySelectorAll<HTMLElement>('[data-process-send]') ?? [])
       .find(node => node.dataset.processSend === editor.clientSendId);
-    return button ? {matched: true, expanded: button.getAttribute('aria-expanded') === 'true'} : {matched: false};
+    const mode = editor.display || editor.messageSeq ? {display: view?.getAttribute('data-display')} : {};
+    if (!editor.clientSendId) return {matched: !!view, ...mode};
+    const expanded = button?.getAttribute('aria-expanded') === 'true';
+    if (editor.messageSeq) {
+      const message = Array.from(view?.querySelectorAll<HTMLElement>('[data-seq]') ?? [])
+        .find(node => node.dataset.seq === String(editor.messageSeq));
+      const viewport=message?.closest('[data-testid="group-timeline"]')?.getBoundingClientRect();
+      const box=message?.getBoundingClientRect();
+      if (!message || !viewport || !box || message.closest('[aria-busy=true]') ||
+          (viewport.height>0 && Math.min(box.bottom,viewport.bottom) - Math.max(box.top,viewport.top) < Math.min(64,box.height*0.75))) return {matched:false};
+      return message ? {matched:true, ...mode, expanded, messageSeq:editor.messageSeq,
+        inProcess: !!message.closest('[data-testid="group-process"]')} : {matched:false};
+    }
+    return button ? {matched:true, expanded, ...mode} : {matched:false};
   }
+  if (editor.target==='groupChild') {
+    if (!root.closest('details[open]') || !root.dataset.creator || !root.dataset.template ||
+        (editor.sourceMemberId && root.dataset.creator!==editor.sourceMemberId) ||
+        (editor.templateName && root.dataset.template!==editor.templateName)) return {matched:false};
+    return {matched:true, automaticName:root.dataset.auto==='true',nameConflict:root.dataset.conflict==='true'};
+  }
+  if (editor.target==='groupSettings') return {matched:true,dirty:root.dataset.dirty==='true'};
   if (editor.target === 'commandSettings') return {matched: true, graceMs: Number(root.dataset.graceMs)};
   if (editor.target === 'codexAccount') return {matched: true};
   const active = document.activeElement;
@@ -107,6 +143,9 @@ export function inspectEditor(editor: EditorTarget) {
   return {
     matched: true, dirty: dirty === 'true', pending: pending === 'true',
     focused: focused ?? null, fieldVisible: !!focused && visible(active), viewportHeight: height,
+    ...(editor.target==='templateEditor' && editor.modelId && {
+      modelSelected:root.dataset.model===editor.modelId,
+      imageEnabled:root.dataset.image==='true',needsConfirmation:root.dataset.confirm==='true'}),
     ...(editor.target === 'groupCreate' && {advancedOpen: !!root.querySelector('details[open]')}),
     ...(members !== undefined && {members: Number(members)}),
     ...(attachments !== undefined && {attachments: Number(attachments)}),

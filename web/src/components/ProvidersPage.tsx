@@ -121,7 +121,7 @@ export function ProvidersPage({
       const text = report.ok
         ? `探测成功：新增 ${report.added}，更新 ${report.updated}，移除 ${report.removed}，` +
           `丢弃 ${report.dropped}；目录 ${report.entries.length} 条，` +
-          `discovered_at=${report.discoveredAt ?? '(缺失)'}`
+          `检查时间 ${report.discoveredAt ?? '(缺失)'}`
         : `探测失败：${report.error ?? '(未知原因)'}` +
           (report.errorFilePath ? `（完整响应见 ${report.errorFilePath}）` : '');
       setNotices((previous) => ({ ...previous, [name]: text }));
@@ -193,9 +193,9 @@ export function ProvidersPage({
     >
       <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <div>
-          <h2 className="text-xl font-semibold">Providers</h2>
+          <h2 data-provider-editing={!!draft || busy || imageDraft!==undefined} className="text-xl font-semibold">模型服务</h2>
           <p className="text-xs text-muted">
-            密钥不回显：编辑时密钥框留空 = 沿用原密钥；保存成功后会自动探测一次。
+            编辑时留空即可保留原密钥。保存后会检查服务。目录只反映上次获取的结果。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -218,7 +218,7 @@ export function ProvidersPage({
             }}
             className="rounded-card bg-accent px-3 py-1 text-sm font-semibold text-bg"
           >
-            添加 Provider
+            添加服务
           </button>
           <button
             type="button"
@@ -230,7 +230,7 @@ export function ProvidersPage({
           </button>
         </div>
       </header>
-      {!remote && <div className="contents" data-workspace-editor="codexAccount"><CodexAccount client={client} mode="manage" /></div>}
+      {!remote && connectionStatus==='open' && <div className="contents" data-workspace-editor="codexAccount"><CodexAccount client={client} mode="manage" /></div>}
 
       <ConfigurationPageLoadStatus status={connectionStatus} result={list} />
       {error && (
@@ -406,7 +406,7 @@ export function ProvidersPage({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         {providers.length === 0 ? (
-          list.current && <p className="text-sm text-muted">还没有任何 Provider：点「添加 Provider」开始。</p>
+          list.current && <p className="text-sm text-muted">还没有任何 Provider：点「添加服务」开始。</p>
         ) : (
           <ul className="space-y-2">
             {providers.map((provider) => (
@@ -434,9 +434,14 @@ export function ProvidersPage({
                         });
                       }}
                     >{provider.name}</button>
-                    <p className="truncate text-xs text-muted">
-                      {providerSummaryText(provider)}
+                    <p className="text-xs text-muted [overflow-wrap:anywhere]">
+                      {provider.discoveredAt ? '上次获取于 '+provider.discoveredAt : provider.models.length ? '已有缓存，检查时间未知' : '尚未检查'}
+                      {' · '+provider.models.filter(m=>m.id?.trim()).length+' 个目录模型'}
                     </p>
+                    <details className="text-xs text-muted [overflow-wrap:anywhere]">
+                      <summary className="cursor-pointer py-1">连接详情</summary>
+                      {providerSummaryText(provider)}
+                    </details>
                     {!isExternalProvider(provider) && <p className="text-xs text-muted">
                       生图目录 · {imageConfig?.providers[provider.name]?.image_discovery_status === 'ready'
                         ? (imageConfig.providers[provider.name].image_models?.length ?? 0) + ' 个模型'

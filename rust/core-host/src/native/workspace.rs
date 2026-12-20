@@ -12,7 +12,7 @@ pub(super) struct Window {
 pub(super) fn is_editor(p: &Value) -> bool {
     matches!(
         p["target"].as_str(),
-        Some("video" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings")
+        Some("video" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings")
     )
 }
 
@@ -70,16 +70,55 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
         }
         return Ok(())
     }
-    if target == "groupComposer" && p.get("clientSendId").is_some() {
+    if target == "groupComposer" && ["clientSendId","messageSeq","expanded","display"].iter().any(|k| p.get(k).is_some()) {
         let sid = p["id"].as_str().ok_or_else(invalid)?;
+        let check = |k:&str| p.get(k).is_some();
+        if p.as_object().unwrap().keys().any(|k| !matches!(k.as_str(),"target"|"id"|"display"|"clientSendId"|"messageSeq"|"expanded"))
+            || check("display") && !matches!(p["display"].as_str(),Some("all"|"default"))
+            || check("expanded") && !p["expanded"].is_boolean()
+            || check("messageSeq") && (p["messageSeq"].as_i64().is_none_or(|s|s<=0) || p["expanded"]==false) {
+            return Err(invalid());
+        }
+        let db=core.db.lock().unwrap();
+        if !check("clientSendId") {
+            return if !check("messageSeq") && !check("expanded") && db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND kind='group')",[sid],|r|r.get::<_,bool>(0))? {Ok(())} else {Err(invalid())};
+        }
         let send = p["clientSendId"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(invalid)?;
-        if p.as_object().is_none_or(|o| o.len()!=3) {return Err(invalid());}
-        let found: bool = core.db.lock().unwrap().query_row(
+        if let Some(seq)=p["messageSeq"].as_i64() {
+            if !db.query_row("SELECT EXISTS(SELECT 1 FROM group_task_evidence e JOIN messages m ON m.session_id=e.group_id
+                AND m.seq=?3 AND m.visibility='public' AND m.role='assistant'
+                WHERE e.group_id=?1 AND e.kind='publicMessages' AND e.ref=CAST(?3 AS TEXT)
+                AND (e.client_send_id=?2 OR EXISTS(SELECT 1 FROM send_receipts r WHERE r.session_id=?1 AND r.kind='group'
+                AND r.client_send_id=?2 AND r.user_seq=CASE WHEN json_valid(e.detail) THEN json_extract(e.detail,'$.answeredSeq') END)))",
+                rusqlite::params![sid,send,seq],|r|r.get::<_,bool>(0))? {return Err(invalid());}
+            if !check("expanded") {return Ok(())}
+        }
+        let found: bool = db.query_row(
             &format!("SELECT EXISTS(SELECT 1 FROM group_task_evidence e JOIN sessions s ON s.id=e.group_id
              WHERE e.group_id=?1 AND e.client_send_id=?2 AND s.kind='group'
              AND {})", super::chat::PROCESS_EVIDENCE),
             [sid,send], |r|r.get(0))?;
-        return if found { Ok(()) } else { Err(RpcError::invalid("本次发送没有可定位的过程记录")) };
+        return if found || super::chat::presentation::has_folded(&db,sid,send) { Ok(()) } else { Err(RpcError::invalid("本次发送没有可定位的过程记录")) };
+    }
+    if matches!(target,"groupSettings"|"groupChild") || (target=="templateEditor" && (p.get("modelId").is_some() || p.get("action").is_some())) {
+        let arg=|k:&str| p[k].as_str().filter(|s|!s.trim().is_empty()).ok_or_else(invalid);
+        let id=arg("id")?;
+        let count=p.as_object().ok_or_else(invalid)?.len();
+        let close=method=="workspace.show" && p["action"]=="close" && count==3;
+        if target=="templateEditor" {
+            if !close && (count!=3 || arg("modelId").is_err()) {return Err(invalid())}
+            store::load_template(core,id)?;
+        } else {
+            if !core.db.lock().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND kind='group')",[id],|r|r.get::<_,bool>(0))? {return Err(invalid())}
+            if !close && target=="groupChild" && (method=="workspace.show" || count!=2) {
+                if count!=4 {return Err(invalid())}
+                store::load_template(core,arg("templateName")?)?;
+                if !core.db.lock().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=? AND id=? AND removed_at IS NULL)",
+                    [id,arg("sourceMemberId")?],|r|r.get::<_,bool>(0))? {return Err(invalid())}
+            } else if !close && count!=2 {return Err(invalid())}
+        }
+        return Ok(());
     }
     let fields: &[&str] = match target {
         "templateEditor" => &[
@@ -132,7 +171,9 @@ fn summary(state: &Value) -> RpcResult {
         let ok = match key.as_str() {
             "draftVersion"=>value.as_str().is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()),
             "videoIds"=>value.as_array().is_some_and(|a|a.iter().all(|v|v.as_str().and_then(|s|s.strip_prefix("vid_")).is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()))),
-            "playable"|"importing"|"expanded"=>value.is_boolean(),
+            "display"=>matches!(value.as_str(),Some("all"|"default")),
+            "messageSeq"=>value.as_u64().is_some(),
+            "modelSelected"|"imageEnabled"|"needsConfirmation"|"nameConflict"|"automaticName"|"inProcess"|"playable"|"importing"|"expanded"=>value.is_boolean(),
             "videoId"=>value.as_str().is_some_and(|s|s.starts_with("vid_") && uuid::Uuid::parse_str(&s[4..]).is_ok()),
             "start"|"end"|"textLength"=>value.as_u64().is_some(),
             "decodedFrames"|"readyState"|"mediaError"=>value.as_u64().is_some(),
@@ -249,7 +290,7 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
         let mut peers = core.peers.lock().unwrap();
         let mut windows = peers.iter_mut().filter_map(|(&id, peer)| {
             if method=="group.draft.attachVideo" && peer.device.is_some(){return None;}
-            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings")) || !core.mobile.valid(d)) {
+            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings"|"groupChild"|"groupSettings")) || p.get("modelId").is_some() || p["action"]=="close" && p["target"]=="templateEditor" || !core.mobile.valid(d)) {
                 return None;
             }
             peer.workspace.as_mut().map(|window| (id, window))
@@ -384,6 +425,29 @@ mod tests {
         }
         assert!(validate(&core,"workspace.show",&process).is_ok());
         assert!(validate(&core,"workspace.inspect",&process).is_ok());
+        let locate=json!({"target":"groupComposer","id":"g","clientSendId":"s","messageSeq":3});
+        assert!(validate(&core,"workspace.show",&locate).is_err());
+        {
+            let db=core.db.lock().unwrap();
+            db.execute_batch("INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status)
+                VALUES('g','follow','group','g',2,'accepted');
+                INSERT INTO messages(id,session_id,seq,role,content,author,visibility,created_at)
+                VALUES('msg','g',3,'assistant','answer','a','public',1);").unwrap();
+            db.execute("INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref,detail) VALUES('g','s','publicMessages','3',?)",
+              [json!({"source":"reply","stepId":"1","author":"a","answeredSeq":2,"audience":"group"}).to_string()]).unwrap();
+            let mut rows=vec![json!({"seq":3})];
+            super::super::chat::presentation::annotate(&db,"g",&mut rows,&Value::Null);
+            assert_eq!(rows[0]["presentation"]["position"],"main");
+            assert_eq!(rows[0]["presentation"]["answeredClientSendId"],"follow");
+        }
+        assert!(validate(&core,"workspace.show",&locate).is_ok());
+        let mut alias=locate.clone();
+        alias["clientSendId"]=json!("follow");
+        assert!(validate(&core,"workspace.show",&alias).is_ok());
+        alias["clientSendId"]=json!("other");
+        assert!(validate(&core,"workspace.show",&alias).is_err());
+        assert!(validate(&core,"workspace.show",&json!({"target":"groupComposer","id":"g","display":"invalid"})).is_err());
+        assert!(validate(&core,"workspace.show",&json!({"target":"groupSettings","id":"g"})).is_ok());
         assert!(summary(&json!({"matched":true,"expanded":true})).is_ok());
         let target = json!({"target":"groupCreate"});
         assert!(validate(&core, "workspace.show", &json!({"target":"codexAccount"})).is_ok());

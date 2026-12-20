@@ -215,7 +215,7 @@ pub(super) fn preview(cfg: &Value, draft: &Value) -> RpcResult {
         json!({"style":t["compaction_style"],"provider":s.provider,"origin":origin,"model":s.model,"window":s.window,"template":s.target,
         "crossProvider":t["provider"]!=s.provider,"route":s.route,"version":if custom{s.version.as_str()}else{"builtin"},
         "needsReview":!s.target.is_empty() && source["compaction_template"]==s.target && source["compaction_route"]!=s.route,
-        "scope":"仅发送当前成员可见的历史、工具记录和旧摘要。新建或恢复成员时生效，在途批次不变。",
+        "scope":"只发送这位成员能看到的聊天、工具记录和旧摘要。新建或恢复成员时生效，正在进行的对话整理不受影响。",
         "l1":prompts[0],"l2":prompts[1]}),
     )
 }

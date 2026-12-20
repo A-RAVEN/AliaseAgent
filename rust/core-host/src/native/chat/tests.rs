@@ -1266,9 +1266,9 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     assert!(!a.speech.as_ref().unwrap().foreground());
     b.speech = Some(Arc::new(speech::Speech::new(floor.clone(), next.await, 0)));
     let send = |id: &str, input: Value| speech_tool(&a, id, "group_send", input);
-    let first = send("1", json!({"message":"draft"})).unwrap();
+    let first = send("1", json!({"message":"draft","audience":"group"})).unwrap();
     assert_eq!(first["status"], "queued");
-    assert_eq!(first, send("1", json!({"message":"draft"})).unwrap());
+    assert_eq!(first, send("1", json!({"message":"draft","audience":"group"})).unwrap());
     assert!(
         speech_tool(
             &b,
@@ -1312,9 +1312,59 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0]["message"], "updated");
     assert_eq!(rows[1]["message"], "delivered");
+    let task = ledger::task(&core,&json!({"groupId":sid,"clientSendId":"task"})).unwrap();
+    let public = task["publicMessages"].as_array().unwrap();
+    let find = |s:&str| public.iter().find(|v|v["content"]==s).unwrap()["presentation"].clone();
+    assert_eq!(find("updated")["edited"],true);
+    assert_eq!(find("updated")["position"],"main");
+    assert_eq!(find("on it")["source"],"claim");
+    assert_eq!(find("delivered")["source"],"submit");
+    let safe=ledger::task(&core,&json!({"groupId":sid,"clientSendId":"task","publicOnly":true})).unwrap();
+    assert!(safe["publicMessages"].as_array().unwrap().iter().all(|m|m.as_object().unwrap().len()==3 && m.get("presentation").is_none()));
+
     assert_eq!(rows[0]["author"], "A");
     a.finish();
     b.finish();
+}
+
+#[tokio::test]
+async fn collaboration_projection_survives_pages_failure_reopen_and_reconnect() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let (mut seqs, long)=(Vec::new(),"用户明确索要的清单".repeat(1200));
+    {
+        let c=db(&core).unwrap();
+        for (source,audience,text) in [
+            ("submit",Value::Null,"同文"),
+            ("reply",json!("group"),"同文"),
+            ("reply",Value::Null,"有个问题"),
+            ("reply",json!("user"),&long[..]),
+        ] {
+            c.execute("INSERT INTO messages(id,session_id,role,content,author,visibility,created_at) VALUES(?,?,'assistant',?,'A','public',1)",
+                params![new_id(),sid,text]).unwrap();
+            let n=ledger::assign_inserted_seq(&c).unwrap();
+            ledger::evidence(&c,&sid,Some("task"),"publicMessages",Some(&n.to_string()),
+                Some(&json!({"source":source,"author":"A","audience":audience,"stepId":"step"}))).unwrap();
+            seqs.push(n);
+        }
+    }
+    for (state,expected) in [("failed","main"),("running","process"),("completed","process")] {
+        db(&core).unwrap().execute("UPDATE group_tasks SET status=? WHERE group_id=?",params![state,sid]).unwrap();
+        let result=store::handle(&core,"message.query",&json!({"sessionId":sid,"pageSize":1,"anchor":"tail","presentationFor":["task"]})).await.unwrap().unwrap();
+        assert_eq!(result["messages"][0]["content"],long);
+        assert_eq!(result["messages"][0]["presentation"]["position"],"main");
+        let updates=&result["presentationUpdates"];
+        assert_eq!(updates[seqs[0].to_string()]["position"],expected);
+        assert_eq!(updates[seqs[1].to_string()]["position"],expected);
+        assert_eq!(updates[seqs[2].to_string()]["position"],"main");
+        let prior=store::handle(&core,"message.query",&json!({"sessionId":sid,"pageSize":1,"before":seqs[2]})).await.unwrap().unwrap();
+        assert_eq!(prior["messages"][0]["presentation"],updates[seqs[1].to_string()]);
+        let task=ledger::task(&core,&json!({"groupId":sid,"clientSendId":"task"})).unwrap();
+        assert_eq!(task["publicMessages"].as_array().unwrap().len(),4);
+        assert_eq!(task["publicMessages"][0]["content"],"同文");
+        assert_eq!(task["publicMessages"][1]["content"],"同文");
+    }
 }
 
 #[tokio::test]
@@ -1745,6 +1795,27 @@ async fn unified_create_transfer_and_reinvite_are_atomic() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["content"], "visible");
     t.finish();
+}
+
+#[tokio::test]
+async fn child_auto_names_reserve_creator_and_manual_names() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    db(&core).unwrap().execute("UPDATE group_members SET name='general' WHERE id='A'",[]).unwrap();
+    for owner in ["external","internal"] {
+        let mut p=json!({"parentGroupId":sid,"sourceMemberId":"A","ownerKind":owner,"clientRequestId":owner,
+            "title":"review","members":[{"templateName":"general","name":" "},{"templateName":"general","name":"general2"},{"templateName":"general"}]});
+        let (first,again)=tokio::join!(store::handle(&core,"group.child.create",&p),store::handle(&core,"group.child.create",&p));
+        let g=first.unwrap().unwrap()["group"].clone();
+        assert_eq!(again.unwrap().unwrap()["group"]["id"],g["id"]);
+        assert_eq!(g["ownerKind"],owner);
+        let names:Vec<_>=g["members"].as_array().unwrap().iter().map(|m|m["name"].as_str().unwrap()).collect();
+        assert!(["general2","general3","general4"].iter().all(|n|names.contains(n)));
+        p["members"][0]["name"]=json!("general");
+        p["clientRequestId"]=json!(format!("bad-{owner}"));
+        assert!(store::handle(&core,"group.child.create",&p).await.unwrap().is_err());
+    }
 }
 
 #[tokio::test]

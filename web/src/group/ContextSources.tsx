@@ -171,7 +171,7 @@ export function ContextSources(props:Props & Navigation & {revision?:string; jum
       {library.items.map(row=><div key={row.messageId} className="mt-2">
         <div className="flex flex-wrap items-center">
           <span className="mr-auto text-muted">{label(row)}</span>
-          {props.loaded.has(row.seq) && row.valid && <button type="button" className={link} onClick={()=>props.jump(row.seq)}>定位</button>}
+          {row.valid && <button type="button" className={link} onClick={()=>props.jump(row.seq)}>定位</button>}
           <button type="button" className={link} disabled={saving} onClick={()=>void release(row)}>解除保留</button>
         </div>
         {row.valid ? <div className="max-h-24 overflow-auto whitespace-pre-wrap">{row.text}</div> : <span className="text-warn">{row.reason}</span>}

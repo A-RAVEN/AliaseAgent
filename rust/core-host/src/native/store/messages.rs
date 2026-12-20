@@ -246,6 +246,8 @@ pub(super) fn query(db: &Connection, p: &Value, id: &str, group: bool) -> RpcRes
     let mut out =
         json!({"sessionId":id,"pageSize":size,"messages":page,"prevCursor":prev,"nextCursor":next});
     if group {
+        let updates = super::super::chat::presentation::annotate(db,id,out["messages"].as_array_mut().unwrap(),&p["presentationFor"]);
+        if !p["presentationFor"].is_null() { out["presentationUpdates"] = updates; }
         let upper = before.or_else(|| {
             if forward {
                 next.and_then(|s| s.checked_add(1))

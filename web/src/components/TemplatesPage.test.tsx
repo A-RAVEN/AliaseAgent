@@ -466,7 +466,8 @@ it('创建模板直接选择共享风格，不必逐一填写要求', async () =
   fireEvent.click(screen.getByText('确认模型 ID'));
   fireEvent.change(screen.getByLabelText('记忆风格'), { target: { value: '软件开发' } });
   expect(screen.getByText('保留关键路径')).toBeDefined();
-  await screen.findByText('记录复现步骤');
+  await waitFor(()=>expect((screen.getByTestId('template-form-save') as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.getAllByText('记录复现步骤').length).toBeGreaterThan(0);
   fireEvent.click(screen.getByTestId('template-form-save'));
   await waitFor(() => expect(requests.find(r => r.method === 'template.save')?.params)
     .toMatchObject({ name: '工程师', compactionStyle: '软件开发' }));
@@ -541,4 +542,46 @@ it('视频默认和逐项覆盖不回写到静态工具名单',async()=>{
   fireEvent.click(screen.getByTestId('template-form-save'));
   await waitFor(()=>expect(requests.find(r=>r.method==='template.save')?.params).toMatchObject({
     tools:['read_image'],toolOverrides:{video_overview:null,read_video_frames:false}}));
+});
+
+it('方向键和点击选择目录项，输入法回车不确认，切到未知模型清除上个模型的能力', async () => {
+  const {client}=fakeClient({providers:['gateway'],templates:[{name:'general',provider:'gateway',model:'old'}]});
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()}/>);
+  fireEvent.click(await screen.findByTestId('template-edit'));
+  const model=screen.getByTestId('template-form-model');
+  const image=screen.getByTestId('template-modality-image') as HTMLInputElement;
+  fireEvent.change(model,{target:{value:'image-'}});
+  fireEvent.keyDown(model,{key:'ArrowDown'});
+  fireEvent.keyDown(model,{key:'Enter',isComposing:true});
+  expect(image.checked).toBe(false);
+  fireEvent.keyDown(model,{key:'Enter'});
+  expect(image.checked).toBe(true);
+  fireEvent.change(model,{target:{value:'unknown'}});
+  fireEvent.click(screen.getByText('确认模型 ID'));
+  expect(image.checked).toBe(false);
+  fireEvent.change(model,{target:{value:'image-'}});
+  fireEvent.click(screen.getByRole('option',{name:/image-model/}));
+  expect(image.checked).toBe(true);
+  fireEvent.click(image);
+  fireEvent.change(model,{target:{value:'image-'}});
+  fireEvent.click(screen.getByRole('option',{name:/image-model/}));
+  expect(image.checked).toBe(false);
+  fireEvent.click(screen.getByText('改用目录设置'));
+  expect(image.checked).toBe(true);
+});
+
+it('CLI 重选原模型后用户只改一次提示词，关闭请求也保留原稿', async()=>{
+  const {client,requests}=fakeClient({providers:['gateway'],templates:[
+    {name:'general',provider:'gateway',model:'image-model',max_context_tokens:64000,input_modalities:['text','image'],tools:[]}]});
+  const props={client,onClose:vi.fn(),onChanged:vi.fn()};
+  const editor={target:'templateEditor' as const,id:'general'};
+  const {rerender}=render(<TemplatesPage {...props}/>);
+  fireEvent.click(await screen.findByTestId('template-edit'));
+  rerender(<TemplatesPage {...props} editorRequest={{editor:{...editor,modelId:'image-model'},done:vi.fn()}}/>);
+  rerender(<TemplatesPage {...props}/>);
+  const field=screen.getByTestId('template-form-system-prompt');
+  fireEvent.change(field,{target:{value:'一次粘贴的人工草稿'}});
+  rerender(<TemplatesPage {...props} editorRequest={{editor:{...editor,action:'close' as const},done:vi.fn()}}/>);
+  expect(screen.getByTestId<HTMLTextAreaElement>('template-form-system-prompt').value).toBe('一次粘贴的人工草稿');
+  expect(requests.some(r=>r.method==='template.save')).toBe(false);
 });

@@ -574,12 +574,17 @@ impl Chain {
             "cancelled"
         } else {
             match result {
-                Ok(reply) => {
+                Ok(mut reply) => {
                     let status = if reply.pass {
                         if forced { "forced_pass" } else { "passed" }
                     } else if reply.text.trim().is_empty() && reply.attachments.is_empty() {
                         if forced { "forced_empty" } else { "empty" }
                     } else {
+                        if !reply.presentation.is_object() {
+                            reply.presentation = presentation::detail(turn, &Value::Null, "reply");
+                        }
+                        reply.presentation["forced"] = json!(forced);
+                        reply.presentation["answeredSeq"] = json!(context.ack);
                         let seq = self.publish(turn, &reply, false).await?;
                         if let Some(board) = context.next_board.take() {
                             step["board"] = json!(board);

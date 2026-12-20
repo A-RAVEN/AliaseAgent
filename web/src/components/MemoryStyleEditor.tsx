@@ -87,9 +87,10 @@ export function MemoryStyleEditor({ client, styles, form, change, refresh, disab
         {styles.map(style => <option key={style.name} value={style.name}>{style.name}</option>)}
       </select>
     </label>
-    {selected && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-      {selected.compactionInstructions || selected.compactionL1Instructions || selected.compactionL2Instructions}
-    </p>}
+    {selected && <details><summary className="cursor-pointer py-1">查看风格要求</summary>
+      {[selected.compactionInstructions, selected.compactionL1Instructions, selected.compactionL2Instructions].map((text,i)=>
+        text && <p key={i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>)}
+    </details>}
     {!draft && !deleting && <>
       {selected && <button type="button" className={button}
         onClick={() => change({ compactionStyle: '', ...requirements(selected) })}>只调整当前模板</button>}
@@ -107,7 +108,7 @@ export function MemoryStyleEditor({ client, styles, form, change, refresh, disab
           <button type="button" className={button} onClick={() => setDeleting(true)}>删除风格</button>
         </>}
       </div></details>
-      {!form.compactionStyle && <details open={manual}>
+      {!form.compactionStyle && <details>
         <summary className="cursor-pointer">高级设置 · 自定义要求</summary>
         <Instructions value={local} change={change} />
       </details>}

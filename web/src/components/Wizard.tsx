@@ -6,7 +6,8 @@
 //   → ⑤ Start：`config.save`（带探测到的目录）+ `template.save` + 组合根同步（核心做）。
 //
 // 探测失败或中途放弃都不写盘（probeFetch 不落盘）——不会留半份配置。
-import { useEffect, useState } from 'react';
+import { capabilities } from './ModelSearch';
+import { useEffect, useState, useRef } from 'react';
 
 import {
   pickDefaultModel,
@@ -15,11 +16,7 @@ import {
 } from '../manage/logic';
 import type { CoreClient } from '../protocol';
 
-interface CatalogEntry {
-  id?: string;
-  display_name?: string;
-  context_window?: number | null;
-}
+import type { CatalogEntry } from '../protocol';
 
 export interface WizardProps {
   client: CoreClient;
@@ -43,7 +40,9 @@ export function Wizard({ client, onDone }: WizardProps) {
   const [includeImage, setIncludeImage] = useState(false);
   const [defaultTools, setDefaultTools] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [probing, setProbing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const busy = probing || saving;
 
   useEffect(() => {
     client
@@ -57,9 +56,28 @@ export function Wizard({ client, onDone }: WizardProps) {
       .catch(() => setDefaultTools([]));
   }, [client]);
 
+  const revision = useRef(0);
+  const [override,setOverride]=useState<boolean>();
+  const [pending,setPending]=useState<string>();
+  const invalidate=()=>{
+    if(saving)return;
+    revision.current++;
+    setProbing(false);
+    setEntries([]); setPending(undefined);setOverride(undefined);setError(null);
+  };
+  const choose=(id:string, confirmed=false)=>{
+    const caps=capabilities(entries.find(e=>e.id===id));
+    if(!confirmed && caps.known && override!==undefined && override!==caps.inputs.includes('image')){
+      setPending(id);return;
+    }
+    setSelectedModel(id);setPending(undefined);
+    setIncludeImage(caps.known ? caps.inputs.includes('image') : override ?? false);
+    if(caps.known)setOverride(undefined);
+  };
   const probe = async () => {
+    const current=++revision.current;
     setError(null);
-    setBusy(true);
+    setProbing(true);
     try {
       const result = await client.request<{
         ok: boolean;
@@ -71,6 +89,7 @@ export function Wizard({ client, onDone }: WizardProps) {
         baseUrl: baseUrl.trim(),
         apiKey: apiKey.trim(),
       });
+      if(current!==revision.current)return;
       if (!result.ok) {
         setError(
           `探测失败：${result.error ?? '(未知原因)'}` +
@@ -90,16 +109,19 @@ export function Wizard({ client, onDone }: WizardProps) {
       }
       setEntries(result.entries);
       setSelectedModel(first);
+      setIncludeImage(capabilities(result.entries.find(e=>e.id===first)).inputs.includes('image'));
       setStep('model');
     } catch (probeError: unknown) {
+      if(current!==revision.current)return;
       setError(`探测失败：${errorText(probeError)}`);
     } finally {
-      setBusy(false);
+      if(current===revision.current)setProbing(false);
     }
   };
 
   const startLocal = async (target: string) => {
-    setBusy(true);
+    if(busy)return;
+    setSaving(true);
     setError(null);
     try {
       await client.request('template.save', wizardTemplatePayload({
@@ -109,17 +131,18 @@ export function Wizard({ client, onDone }: WizardProps) {
     } catch (failure) {
       setError(errorText(failure));
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   };
 
   const start = async () => {
     setError(null);
+    if (pending || busy) return;
     if (!selectedModel) {
       setError('还没有选中模型：先探测目录并选择首项。');
       return;
     }
-    setBusy(true);
+    setSaving(true);
     try {
       const providerPayload = wizardProviderPayload({
         name: providerName,
@@ -141,7 +164,7 @@ export function Wizard({ client, onDone }: WizardProps) {
     } catch (startError: unknown) {
       setError(`首启配置写入失败：${errorText(startError)}`);
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   };
 
@@ -182,18 +205,18 @@ export function Wizard({ client, onDone }: WizardProps) {
           <label className="block text-xs text-muted">
             Provider 名
             <input
-              data-testid="wizard-provider-name"
+              data-testid="wizard-provider-name" disabled={saving}
               value={providerName}
-              onChange={(event) => setProviderName(event.target.value)}
+              onChange={(event) => {invalidate(); setProviderName(event.target.value)}}
               className="mt-1 h-9 w-full rounded-card border border-line bg-bg px-2 text-sm text-fg"
             />
           </label>
           <label className="block text-xs text-muted">
             网关地址
             <input
-              data-testid="wizard-base-url"
+              data-testid="wizard-base-url" disabled={saving}
               value={baseUrl}
-              onChange={(event) => setBaseUrl(event.target.value)}
+              onChange={(event) => {invalidate(); setBaseUrl(event.target.value)}}
               placeholder="http://127.0.0.1:3425"
               className="mt-1 h-9 w-full rounded-card border border-line bg-bg px-2 text-sm text-fg"
             />
@@ -201,10 +224,10 @@ export function Wizard({ client, onDone }: WizardProps) {
           <label className="block text-xs text-muted">
             API Key
             <input
-              data-testid="wizard-api-key"
+              data-testid="wizard-api-key" disabled={saving}
               type="password"
               value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
+              onChange={(event) => {invalidate(); setApiKey(event.target.value)}}
               className="mt-1 h-9 w-full rounded-card border border-line bg-bg px-2 text-sm text-fg"
             />
           </label>
@@ -228,9 +251,9 @@ export function Wizard({ client, onDone }: WizardProps) {
           <label className="block text-xs text-muted">
             模型
             <select
-              data-testid="wizard-model-select"
+              data-testid="wizard-model-select" disabled={saving}
               value={selectedModel}
-              onChange={(event) => setSelectedModel(event.target.value)}
+              onChange={(event) => choose(event.target.value)}
               className="mt-1 h-9 w-full rounded-card border border-line bg-bg px-2 text-sm text-fg"
             >
               {entries.map((entry) => (
@@ -243,20 +266,25 @@ export function Wizard({ client, onDone }: WizardProps) {
           <label className="flex items-center gap-2 text-sm text-fg">
             <input
               type="checkbox"
-              data-testid="wizard-include-image"
+              data-testid="wizard-include-image" disabled={saving}
               checked={includeImage}
-              onChange={(event) => setIncludeImage(event.target.checked)}
+              onChange={(event) => {setOverride(event.target.checked);setIncludeImage(event.target.checked);setPending(undefined)}}
             />
-            这个模型能看图（勾上会写入 input_modalities: text+image）
+            允许使用图片
           </label>
+          {pending && <div role="alert">新模型的看图能力与手动设置不同。
+            <button type="button" onClick={()=>choose(pending,true)}>改用目录设置</button>
+            <button type="button" onClick={()=>setPending(undefined)}>取消选择</button>
+          </div>}
+          {!capabilities(entries.find(e=>e.id===selectedModel)).known && <p className="text-xs text-muted">目录未说明看图能力，确认模型支持后再启用。</p>}
           <p className="text-xs text-muted">
-            general 模板会用这条模型与核心给的默认工具清单；点 Start 才写盘（探测本身不写盘）。
+            开始后才会保存服务，并用这个模型创建 general 模板。
           </p>
           <div className="flex justify-between">
             <button
               type="button"
-              data-testid="wizard-back"
-              onClick={() => setStep('provider')}
+              data-testid="wizard-back" disabled={saving}
+              onClick={() => {invalidate();setStep('provider')}}
               className="rounded-card border border-line px-3 py-2 text-sm text-muted hover:text-fg"
             >
               上一步
@@ -264,7 +292,7 @@ export function Wizard({ client, onDone }: WizardProps) {
             <button
               type="button"
               data-testid="wizard-start"
-              disabled={busy}
+              disabled={busy || !!pending}
               onClick={() => void start()}
               className="rounded-card bg-accent px-4 py-2 text-sm font-semibold text-bg disabled:opacity-40"
             >
