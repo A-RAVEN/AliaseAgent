@@ -11,7 +11,7 @@ namespace AliasAgent.Desktop.Tests;
 ///
 /// 覆盖哪几件事（每件坏了都会红）：
 ///   (a) 判定假死 ⇒ **先**采证据（事件包目录真的存在、incident.json 已写）**再**重启；
-///   (b) 重启成功 ⇒ 托盘气泡用 spec 原文「检测到核心无响应，已抓现场并重启」；
+///   (b) 重启成功 ⇒ 托盘气泡与启动方诊断分离；
 ///   (c) `core.health.auto_restart=false` ⇒ 只证据 + 提示，**不**重启，转显式路径；
 ///   (d) cooldown 窗内第二次假死 ⇒ 只证据 + 提示 + 日志写明退化原因，不再自动重启；
 ///   (e) 自动重启失败（就绪失败）⇒ 证据仍在 + 可归因失败气泡，且**这一次尝试也进冷却窗**
@@ -107,14 +107,13 @@ public class CoreHealthSupervisorTests : IDisposable
         HeartbeatIntervalMs = 1000,
     };
 
-    private sealed record Balloon(string Title, string Text, bool IsError);
 
     [Fact]
-    public async Task EvidenceIsCapturedBeforeRestartAndBalloonSaysSo()
+    public async Task EvidencePrecedesRestartAndOnlyTheAlertContainsPaths()
     {
         var config = Config();
         var watchdog = new CoreHealthWatchdog(config, _logs.Add);
-        var balloons = new List<Balloon>();
+        var balloons = new List<RecoveryNotice>();
         var restartCalls = 0;
         IncidentEvidence? evidenceAtRestart = null;
         CoreHealthSupervisor? supervisor = null;
@@ -129,7 +128,7 @@ public class CoreHealthSupervisorTests : IDisposable
                 Assert.True(File.Exists(evidenceAtRestart!.IncidentJsonPath));
                 return Task.FromResult(true);
             },
-            (title, text, isError) => balloons.Add(new Balloon(title, text, isError)),
+            balloons.Add,
             watchdog);
 
         var outcome = await supervisor.HandleJudgedAsync(CancellationToken.None);
@@ -142,11 +141,58 @@ public class CoreHealthSupervisorTests : IDisposable
         Assert.Equal(1, restartCalls);
         Assert.NotNull(evidenceAtRestart);
         Assert.Equal(CoreHealthText.StalledRestartedTitle, balloons.Single().Title);
-        Assert.Equal(CoreHealthText.StalledRestartedTitle, "检测到核心无响应，已抓现场并重启");
-        Assert.Contains(supervisor.LastEvidence!.Directory, balloons.Single().Text, StringComparison.Ordinal);
+        var notice = Assert.Single(balloons);
+        Assert.Equal(CoreHealthText.StalledRestartedBody, notice.Text);
+        Assert.DoesNotContain(supervisor.LastEvidence!.Directory, notice.Text, StringComparison.Ordinal);
+        Assert.Contains(supervisor.LastEvidence.Directory, notice.Detail, StringComparison.Ordinal);
+        Assert.Contains("日志：", notice.Detail, StringComparison.Ordinal);
         Assert.Equal(1, supervisor.AutoRestartAttempts);
         Assert.Equal(CoreHealthState.Healthy, watchdog.State);
         Assert.Contains(_logs, line => line.Contains("开始自动重启核心", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(ShellState.WindowShown)]
+    [InlineData(ShellState.HiddenToTray)]
+    public void OnlyStalledOwnedWindowOffersExplicitRestart(ShellState state)
+    {
+        Assert.DoesNotContain(TrayMenuModel.Build(state, CoreHealthState.Healthy),
+            item => item.Text == TrayMenuText.RestartCore);
+        Assert.DoesNotContain(TrayMenuModel.Build(state, CoreHealthState.Recovering),
+            item => item.Text == TrayMenuText.RestartCore);
+        Assert.Contains(TrayMenuModel.Build(state, CoreHealthState.CooldownDegraded),
+            item => item.Text == TrayMenuText.RestartCore && item.Enabled);
+    }
+
+    [Fact]
+    public async Task ExplicitRestartKeepsAutomaticCooldownOnFreshMonitor()
+    {
+        var config = Config(autoRestart: true);
+        var watchdog = new CoreHealthWatchdog(config, _logs.Add);
+        var supervisor = new CoreHealthSupervisor(config, _paths, _logs.Add, Context,
+            _ => throw new InvalidOperationException("意外的自动重启"), _ => { }, watchdog,
+            lastAutoRestartAt: DateTime.Now);
+        Assert.Equal(CoreHealthState.Healthy, watchdog.State);
+        Assert.Equal(AutoRecoveryOutcome.DegradedToExplicit,
+            await supervisor.HandleJudgedAsync(CancellationToken.None));
+        Assert.Equal(0, supervisor.AutoRestartAttempts);
+        Assert.Equal(CoreHealthState.CooldownDegraded, watchdog.State);
+    }
+
+    [Fact]
+    public async Task ContextFailureStillReportsRealReasonAndAttemptsRecovery()
+    {
+        var notices = new List<RecoveryNotice>();
+        var supervisor = new CoreHealthSupervisor(Config(), _paths, _logs.Add,
+            () => throw new InvalidOperationException("进程身份不可读"),
+            _ => Task.FromResult(true), notices.Add);
+
+        Assert.Equal(AutoRecoveryOutcome.Restarted, await supervisor.HandleJudgedAsync(CancellationToken.None));
+        Assert.Null(supervisor.LastEvidence);
+        var notice = Assert.Single(notices);
+        Assert.Contains("进程身份不可读", notice.Detail);
+        Assert.DoesNotContain("进程身份不可读", notice.Text);
+        Assert.Contains(_logs, line => line.Contains("采集失败"));
     }
 
     [Fact]
@@ -154,7 +200,7 @@ public class CoreHealthSupervisorTests : IDisposable
     {
         var config = Config(autoRestart: false);
         var watchdog = new CoreHealthWatchdog(config, _logs.Add);
-        var balloons = new List<Balloon>();
+        var balloons = new List<RecoveryNotice>();
         var restartCalls = 0;
         var supervisor = new CoreHealthSupervisor(
             config, _paths, _logs.Add, Context,
@@ -163,7 +209,7 @@ public class CoreHealthSupervisorTests : IDisposable
                 restartCalls++;
                 return Task.FromResult(true);
             },
-            (title, text, isError) => balloons.Add(new Balloon(title, text, isError)),
+            balloons.Add,
             watchdog);
 
         var outcome = await supervisor.HandleJudgedAsync(CancellationToken.None);
@@ -172,6 +218,8 @@ public class CoreHealthSupervisorTests : IDisposable
         Assert.Equal(AutoRecoveryOutcome.EvidenceOnly, outcome);
         Assert.Equal(0, restartCalls);
         Assert.Equal(CoreHealthText.AutoRestartDisabledTitle, balloons.Single().Title);
+        Assert.Equal(CoreHealthText.AutoRestartDisabledBody, balloons.Single().Text);
+        Assert.Contains(supervisor.LastEvidence!.Directory, balloons.Single().Detail);
         Assert.NotNull(supervisor.LastEvidence);
         Assert.Equal(CoreHealthState.CooldownDegraded, watchdog.State);
         Assert.Contains(_logs, line => line.Contains("已关闭自动重启", StringComparison.Ordinal));
@@ -182,7 +230,7 @@ public class CoreHealthSupervisorTests : IDisposable
     {
         var config = Config(cooldownMs: 600000);
         var watchdog = new CoreHealthWatchdog(config, _logs.Add);
-        var balloons = new List<Balloon>();
+        var balloons = new List<RecoveryNotice>();
         var restartCalls = 0;
         var supervisor = new CoreHealthSupervisor(
             config, _paths, _logs.Add, Context,
@@ -191,7 +239,7 @@ public class CoreHealthSupervisorTests : IDisposable
                 restartCalls++;
                 return Task.FromResult(true);
             },
-            (title, text, isError) => balloons.Add(new Balloon(title, text, isError)),
+            balloons.Add,
             watchdog);
 
         var first = await supervisor.HandleJudgedAsync(CancellationToken.None);
@@ -205,6 +253,8 @@ public class CoreHealthSupervisorTests : IDisposable
         Assert.Equal(AutoRecoveryOutcome.DegradedToExplicit, second);
         Assert.Equal(1, restartCalls);
         Assert.Equal(CoreHealthText.CooldownDegradedTitle, balloons[1].Title);
+        Assert.Equal(CoreHealthText.CooldownDegradedBody, balloons[1].Text);
+        Assert.Contains(supervisor.LastEvidence!.Directory, balloons[1].Detail);
         Assert.Contains("自动恢复退化", string.Join("\n", _logs), StringComparison.Ordinal);
         Assert.Contains("冷却窗", string.Join("\n", _logs), StringComparison.Ordinal);
         // 第二次也有自己的事件包（证据不因退化而丢）。
@@ -216,7 +266,7 @@ public class CoreHealthSupervisorTests : IDisposable
     {
         var config = Config();
         var watchdog = new CoreHealthWatchdog(config, _logs.Add);
-        var balloons = new List<Balloon>();
+        var balloons = new List<RecoveryNotice>();
         var restartCalls = 0;
         var supervisor = new CoreHealthSupervisor(
             config, _paths, _logs.Add, Context,
@@ -225,10 +275,11 @@ public class CoreHealthSupervisorTests : IDisposable
                 restartCalls++;
                 return Task.FromResult(false); // 就绪失败
             },
-            (title, text, isError) => balloons.Add(new Balloon(title, text, isError)),
+            balloons.Add,
             watchdog);
 
         var outcome = await supervisor.HandleJudgedAsync(CancellationToken.None);
+        var firstEvidence = supervisor.LastEvidence;
         var second = await supervisor.HandleJudgedAsync(CancellationToken.None);
         _output.WriteLine($"[9.2] 重启失败 ⇒ 结局={outcome}，紧接着第二次={second}，重启调用={restartCalls}");
         _output.WriteLine($"[9.2] 气泡：{string.Join(" | ", balloons.Select(b => b.Title))}");
@@ -236,6 +287,9 @@ public class CoreHealthSupervisorTests : IDisposable
         Assert.Equal(AutoRecoveryOutcome.RestartFailed, outcome);
         Assert.True(balloons[0].IsError, "重启失败的气泡要用错误图标");
         Assert.Equal(CoreHealthText.RestartFailedTitle, balloons[0].Title);
+        Assert.Equal(CoreHealthText.RestartFailedBody, balloons[0].Text);
+        Assert.Contains(firstEvidence!.Directory, balloons[0].Detail);
+        Assert.Contains(supervisor.LastEvidence!.Directory, balloons[1].Detail);
         Assert.NotNull(supervisor.LastEvidence);
         // 失败的尝试也进冷却窗 ⇒ 第二次不再锤重启。
         Assert.Equal(AutoRecoveryOutcome.DegradedToExplicit, second);

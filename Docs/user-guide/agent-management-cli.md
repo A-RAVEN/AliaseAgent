@@ -409,3 +409,7 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 - `workspace.show` 支持 `groupSettings` 和 `groupChild`。前者传群 ID，后者再传 `sourceMemberId`、`templateName` 打开草稿。用 `workspace.inspect` 加目标和 ID 核对是否自动命名、有无冲突。创建仍用 `group.child.create`。
 - `templateEditor` 的 `id` 为模板名。加 `modelId` 在未编辑的草稿里选择目录项。可核对 `modelSelected`、`imageEnabled`、`needsConfirmation`。仅搜索不更改配置，保存仍使用 `template.save`。用 `compactionTemplate` 查看现有模板的整理去向。服务页显示目录上次获取情况，缓存不能证明当前连通。
 - 设置、子群和模板页的 `action='close'` 请求退出。只用于未修改的设置和草稿，或原样保留的 CLI 选择。已有手动编辑不会被此操作覆盖。
+
+## 核对视频发送和回复
+
+`group.draft.importVideo` 接受 `groupId`、当前 `draftVersion` 和含路径的原句。先查 `workspace.inspect` 确认输入区没有别人的草稿，再按[视频指南](video.md)核对卡片。直接调用 `group.send` 时传 `text`、同一组 `videoIds` 和唯一的 `clientSendId`。这条命令独立发送，前台输入区可能仍留有草稿，勿再次发送。用原发送标识读取 `group.task.get` 和 `context.usage.list`，分别核对公开回答和本次请求实际上传的帧。查看历史时以 `message.query` 的可见记录为准，工作事件与成员私有过程分别查询。

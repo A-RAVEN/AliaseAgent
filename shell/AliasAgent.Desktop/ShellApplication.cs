@@ -74,6 +74,11 @@ internal sealed class ShellApplication : ApplicationContext
     private CoreHealthSupervisor? _supervisor;
     private CancellationTokenSource? _healthCts;
     private Task? _healthLoop;
+    private DateTime? _lastAutoRestartAt;
+    // 每个监控循环只处理自己观察到的故障。实际进程退出和显式重试使其迟到通知失效。
+    private long _recoveryGeneration;
+    private bool _automaticRestart;
+    private string? _restartDiagnostic;
 
     /// <summary>
     /// 仅测试用：关掉健康监控的接线（测试接缝不碰真实 `~/.aliasagent`）。
@@ -415,7 +420,8 @@ internal sealed class ShellApplication : ApplicationContext
         // Only a launcher we created can ever receive shutdown or enter a Job.
         var cleanup = await StopCoreAndReleaseJobAsync("切换至独立核心");
         if (!cleanup.Confirmed) { core.Dispose(); return false; }
-        await StopHealthMonitoringAsync();
+        // 自动恢复由监控循环发起，切到独立核心时不等待自己的回调。
+        await StopHealthMonitoringAsync(waitForLoop: !_automaticRestart);
         if (_exitRequested) { core.Dispose(); return true; }
         _standaloneCore = core;
         CreateTray();
@@ -528,8 +534,7 @@ internal sealed class ShellApplication : ApplicationContext
         // 「打开窗口」，要等首次关窗/开窗才恢复。启动与重启都经过这里。
         RefreshTrayMenu();
 
-        // 8.x：核心已就绪 ⇒ 开始双信号监控（只在第一次启动时接线；重启后复用同一个
-        // watchdog 与循环 —— 循环读的是「当前 launcher」，重启不需要重建监控）。
+        // 自动重启仍在原监控循环中。显式重启从旧监控退出后重新接线。
         if (launcher != null && !ReferenceEquals(_handledCrashLauncher, launcher)) StartHealthMonitoring();
         return true;
     }
@@ -537,7 +542,7 @@ internal sealed class ShellApplication : ApplicationContext
     /// <summary>
     /// 起双信号监控 + 限频恢复（change `core-health-watchdog` 任务 7.1 / 9.1）。
     ///
-    /// 只在第一次就绪后接线（幂等）：重启复用同一份 watchdog / 循环，循环里的
+    /// 自动恢复复用原监控，手动重试重新接线。循环里的
     /// `alive` 与 `port` 读的都是「当前」的壳状态，所以重启后自动对准新核心。
     ///
     /// 监控只在运行态（WindowShown / HiddenToTray）有意义：其它状态（启动中、崩溃态、
@@ -599,25 +604,26 @@ internal sealed class ShellApplication : ApplicationContext
                     Log($"[shell] 本地核心连接恢复时刻写入失败：{e.GetType().Name}");
                 }
             });
-        _supervisor = new CoreHealthSupervisor(
+        var generation = ++_recoveryGeneration;
+        var supervisor = _supervisor = new CoreHealthSupervisor(
             _healthConfig,
             _healthPaths,
             Log,
             contextFactory: BuildStallContext,
             restartAsync: RestartCoreForHealthAsync,
-            balloon: (title, text, isError) =>
-                ShowBalloon(title, text, isError ? ToolTipIcon.Error : ToolTipIcon.Warning),
-            watchdog: _watchdog);
+            balloon: notice => ReportRecovery(notice, generation),
+            watchdog: _watchdog,
+            lastAutoRestartAt: _lastAutoRestartAt);
 
         _healthCts = new CancellationTokenSource();
         _healthLoop = loop.RunAsync(
             () => _port,
             async (observation, token) =>
             {
-                if (_supervisor == null) return;
+                if (token.IsCancellationRequested || !ReferenceEquals(_supervisor, supervisor)) return;
                 LastStallObservationForTests = observation;
                 Log($"[shell] 判定假死，开始采集证据：{observation.Describe()}");
-                await _supervisor.HandleJudgedAsync(token).ConfigureAwait(true);
+                await supervisor.HandleJudgedAsync(token).ConfigureAwait(true);
             },
             _healthCts.Token);
         Log("[shell] 核心健康监控已启动（WS ping + 心跳文件双信号；判定后先抓证据再限频恢复）");
@@ -667,7 +673,7 @@ internal sealed class ShellApplication : ApplicationContext
     /// 窗口重载（复用显式重启链路 `StartupCoreAsync(RestartAfterCrash)`）。
     ///
     /// 返回 true 表示「核心已重新就绪」（窗口回到正常态）。失败时 `FailRestartAsync`
-    /// 已经把壳留在崩溃态并给了可归因提示 —— 这里只如实返回 false。
+    /// 保留手动重试入口与诊断，由监督器统一告知结果。
     /// </summary>
     private Task<bool> RestartCoreForHealthAsync(CancellationToken cancellationToken)
     {
@@ -686,29 +692,19 @@ internal sealed class ShellApplication : ApplicationContext
         return completion.Task;
     }
 
-    private async Task<bool> RestartOwnedCoreForHealthAsync(CancellationToken cancellationToken)
+    internal async Task<bool> RestartOwnedCoreForHealthAsync(CancellationToken cancellationToken)
     {
         if (_exitRequested || cancellationToken.IsCancellationRequested ||
             _state.State is not (ShellState.WindowShown or ShellState.HiddenToTray)) return false;
-        Log("[shell] 假死恢复：证据已落盘，开始礼停并终止旧核心");
-        var previous = await StopCoreAndReleaseJobAsync("假死恢复").ConfigureAwait(true);
-        if (_exitRequested || cancellationToken.IsCancellationRequested) return false;
-        if (!previous.Confirmed)
-        {
-            Log("[shell] 假死恢复：没有确认旧核心进程树退出，终止本次自动重启");
-            HandleCoreCrashed(previous.Report?.ExitCode ?? -1);
-            return false;
-        }
-        Log("[shell] 假死恢复：旧核心已收摊，重新启动");
-        _state.Transition(ShellEvent.CoreUnexpectedExit);
-        await RestartCoreAsync().ConfigureAwait(true);
+        // 与显式重启共用回收及确认逻辑。自动恢复在监控循环中等待，不能反过来等待该循环。
+        await RestartCoreAsync(automatic: true).ConfigureAwait(true);
         var ok = _state.State is ShellState.WindowShown or ShellState.HiddenToTray;
         Log($"[shell] 假死恢复：重启结果={(ok ? "成功（核心已就绪）" : "失败（停在崩溃态，等用户显式重启）")}");
         return ok;
     }
 
     /// <summary>退出/停机前停掉监控（先停监控再动进程，避免把「我们自己的停机」读成假死）。</summary>
-    private async Task StopHealthMonitoringAsync()
+    private async Task StopHealthMonitoringAsync(bool waitForLoop = true)
     {
         var cts = _healthCts;
         _healthCts = null;
@@ -726,7 +722,7 @@ internal sealed class ShellApplication : ApplicationContext
 
         var loop = _healthLoop;
         _healthLoop = null;
-        if (loop != null)
+        if (loop != null && waitForLoop)
         {
             try
             {
@@ -738,7 +734,10 @@ internal sealed class ShellApplication : ApplicationContext
             }
         }
 
-        cts?.Dispose();
+        if (!waitForLoop && loop != null && cts != null)
+            _ = loop.ContinueWith(_ => cts.Dispose(), TaskScheduler.Default);
+        else cts?.Dispose();
+        _lastAutoRestartAt = _supervisor?.LastAutoRestartAt ?? _lastAutoRestartAt;
         _watchdog = null;
         _supervisor = null;
     }
@@ -813,18 +812,46 @@ internal sealed class ShellApplication : ApplicationContext
     /// </summary>
     internal (string Title, string Text, ToolTipIcon Icon)? LastBalloonForTests { get; private set; }
 
+    // 与进程退出事件在 UI 线程串行处理，先通知启动方再显示对应的托盘提示。
+    internal void ReportRecovery(RecoveryNotice notice, long generation)
+    {
+        if (!_uiMarshaller.Post(() =>
+        {
+            if (_exitRequested || generation != _recoveryGeneration)
+            {
+                Log($"[shell] 已退出或故障已由其他路径处理，保留原诊断：{notice.Detail}");
+                return;
+            }
+            var detail = notice.IsError && _restartDiagnostic != null
+                ? $"{notice.Detail}\n{_restartDiagnostic}" : notice.Detail;
+            DesktopAlert.Report("runtime", notice.IsError ? "error" : "warning",
+                notice.Title, detail, _profile?.Name ?? _options.Profile, _logger, _launcher?.Command.LaunchId);
+            RefreshTrayMenu();
+            PresentBalloon(notice.Title, notice.Text, notice.IsError ? ToolTipIcon.Error : ToolTipIcon.Warning);
+        }))
+        {
+            DesktopAlert.Report("runtime", "error", notice.Title, $"无法显示恢复通知。{notice.Detail}",
+                _profile?.Name ?? _options.Profile, _logger, _launcher?.Command.LaunchId);
+        }
+    }
+
     private void ShowBalloon(string title, string text, ToolTipIcon icon)
     {
         if (icon is ToolTipIcon.Error or ToolTipIcon.Warning)
             DesktopAlert.Report("runtime", icon == ToolTipIcon.Error ? "error" : "warning",
                 title, text, _profile?.Name ?? _options.Profile, _logger, _launcher?.Command.LaunchId);
+        PresentBalloon(title, text, icon);
+    }
+
+    private void PresentBalloon(string title, string text, ToolTipIcon icon)
+    {
         LastBalloonForTests = (title, text, icon);
         _tray?.ShowBalloonTip(kBalloonTipTimeoutMs, title, text, icon);
     }
 
     private void RefreshTrayMenu()
     {
-        var items = TrayMenuModel.Build(_state.State);
+        var items = TrayMenuModel.Build(_state.State, _watchdog?.State);
         // 先记模型再渲染：托盘对象不存在时（测试）也能观察「这次刷新到底给了什么菜单」。
         LastTrayMenuForTests = items;
         Log($"[shell] 托盘菜单已刷新：{_state.State} ⇒ " +
@@ -997,9 +1024,10 @@ internal sealed class ShellApplication : ApplicationContext
         HandleCoreCrashed(exitCode);
     }
 
-    private void HandleCoreCrashed(int exitCode)
+    internal void HandleCoreCrashed(int exitCode)
     {
         if (_exitRequested) return;
+        ++_recoveryGeneration;
         _state.Transition(ShellEvent.CoreUnexpectedExit);
         RefreshTrayMenu();
         Log($"[shell] 核心非预期退出（exit={exitCode}）：进入崩溃态（不自动重启）");
@@ -1021,21 +1049,36 @@ internal sealed class ShellApplication : ApplicationContext
     /// 就是「点了没反应」且状态卡在 StartingCore（菜单连「重启核心」都没有），
     /// 正是 spec 禁止的静默无响应。
     /// </summary>
-    private async Task RestartCoreAsync()
+    private async Task RestartCoreAsync(bool automatic = false)
     {
-        if (_exitRequested || _state.State != ShellState.CoreCrashed) return;
-        Log("[shell] 用户要求重启核心");
+        if (_exitRequested || _automaticRestart) return;
+        if (automatic || TrayMenuModel.CanRestartStalled(_state.State, _watchdog?.State))
+        {
+            if (_state.State is not (ShellState.WindowShown or ShellState.HiddenToTray) ||
+                _standaloneCore != null) return;
+            _state.Transition(ShellEvent.CoreUnexpectedExit);
+        }
+        if (_state.State != ShellState.CoreCrashed) return;
+        if (!automatic) ++_recoveryGeneration;
+        _automaticRestart = automatic;
+        _restartDiagnostic = null;
+        Log(automatic ? "[shell] 假死恢复：自动重启核心" : "[shell] 用户要求重启核心");
         _state.Transition(ShellEvent.RestartCoreRequested);
         RefreshTrayMenu();
         try
         {
+            // 手动重启时旧循环可能已退出或处于抑制状态。就绪后重建并延续冷却计时。
+            if (!automatic) await StopHealthMonitoringAsync().ConfigureAwait(true);
+            if (_exitRequested) return;
             var previous = await StopCoreAndReleaseJobAsync("重启前回收").ConfigureAwait(true);
             if (_exitRequested) return;
             if (!previous.Confirmed)
             {
                 _state.Transition(ShellEvent.RestartFailed);
                 RefreshTrayMenu();
-                ShowBalloon("无法重启核心", $"旧核心进程树尚未确认退出。日志：{_logger.LogPath}", ToolTipIcon.Error);
+                _restartDiagnostic = $"旧核心进程树尚未确认退出。日志：{_logger.LogPath}";
+                Log($"[shell] 无法重启核心：{_restartDiagnostic}");
+                if (!automatic) ShowBalloon("无法重启核心", _restartDiagnostic, ToolTipIcon.Error);
                 return;
             }
             // 重新走启动序列里「起核心 → 等就绪 → 导航」这一段。
@@ -1056,6 +1099,10 @@ internal sealed class ShellApplication : ApplicationContext
                 // 提示本身也失败时至少留日志，不许静默消失在启动态。
                 Log($"[shell] 重启失败提示未能完成：{notifyFailure.Message}");
             }
+        }
+        finally
+        {
+            _automaticRestart = false;
         }
     }
 
@@ -1230,6 +1277,11 @@ internal sealed class ShellApplication : ApplicationContext
         _state.Transition(ShellEvent.RestartFailed);
         RefreshTrayMenu();
 
+        if (_automaticRestart)
+        {
+            _restartDiagnostic = $"{summary}。{text}";
+            return;
+        }
         ShowBalloon(
             $"{Brand.Name} 重启核心失败",
             $"{summary}。日志：{_logger.LogPath}。修好原因后右键托盘菜单可再次点「重启核心」，或点「退出」。",

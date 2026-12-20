@@ -50,11 +50,15 @@ public static class TrayMenuText
 /// 托盘菜单模型（design D4）：
 ///   - 启动期（`StartingCore` / `WaitingReady`）只有「退出」——不提供点了什么都不发生的项；
 ///   - 正常态（`WindowShown` / `HiddenToTray`）「打开窗口」+「退出」；
-///   - 崩溃态（`CoreCrashed`）追加「重启核心」（显式重启，不自动重启）。
+///   - 崩溃或已判定无响应等待手动恢复时追加「重启核心」（显式重启，不自动重启）。
 /// </summary>
 public static class TrayMenuModel
 {
-    public static IReadOnlyList<TrayMenuItem> Build(ShellState state) => state switch
+    public static bool CanRestartStalled(ShellState state, CoreHealthState? health) =>
+        (state is ShellState.WindowShown or ShellState.HiddenToTray) && health == CoreHealthState.CooldownDegraded;
+
+    public static IReadOnlyList<TrayMenuItem> Build(ShellState state, CoreHealthState? health = null) =>
+        (CanRestartStalled(state, health) ? ShellState.CoreCrashed : state) switch
     {
         ShellState.StartingCore or ShellState.WaitingReady or ShellState.Resolving
             or ShellState.Stopping or ShellState.FatalDialog =>

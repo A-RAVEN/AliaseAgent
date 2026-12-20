@@ -108,8 +108,11 @@ public class RestartFailureHandlingTests
     // (a) 6.1e 行为：重启失败 ⇒ 壳不退出、回崩溃态、菜单仍有「重启核心」、有可归因提示
     // ---------------------------------------------------------------------
 
-    [Fact]
-    public void RestartFailureKeepsTheShellAliveInCrashedStateWithAttributablePrompt()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void RestartFailureKeepsTheShellAliveInCrashedStateWithAttributablePrompt(bool automatic, bool exitedDuringCapture)
     {
         var repoRoot = CreateRepoRootWithoutWebDist();
         var logPath = Path.Combine(
@@ -151,7 +154,7 @@ public class RestartFailureHandlingTests
                         try
                         {
                             // 崩溃现场：状态 CoreCrashed、旧窗口停在错误页、菜单有「重启核心」。
-                            app!.StateMachineForTests.ForceStateForTests(ShellState.CoreCrashed);
+                            app!.StateMachineForTests.ForceStateForTests(automatic ? ShellState.WindowShown : ShellState.CoreCrashed);
                             var form = new MainForm("http://127.0.0.1:1/", line =>
                             {
                                 formLogs.Add(line);
@@ -163,7 +166,17 @@ public class RestartFailureHandlingTests
                             app.SetFormForTests(form);
 
                             // 生产里由托盘「重启核心」触发；这里走同一个真实入口（不模拟失败）。
-                            await app.RestartCoreForTestsAsync().ConfigureAwait(true);
+                            if (automatic)
+                            {
+                                if (exitedDuringCapture) app.HandleCoreCrashed(42);
+                                Assert.False(await app.RestartOwnedCoreForHealthAsync(CancellationToken.None));
+                                if (!exitedDuringCapture) Assert.Null(app.LastBalloonForTests);
+                                app.ReportRecovery(new RecoveryNotice(AutoRecoveryOutcome.RestartFailed,
+                                    CoreHealthText.RestartFailedTitle, CoreHealthText.RestartFailedBody,
+                                    "事件包：incident-test"), generation: 0);
+                                await Task.Yield();
+                            }
+                            else await app.RestartCoreForTestsAsync().ConfigureAwait(true);
                             restartReturned = true;
                         }
                         catch (Exception e)
@@ -264,17 +277,37 @@ public class RestartFailureHandlingTests
         Assert.Equal(
             new[] { TrayMenuText.OpenWindow, TrayMenuText.RestartCore, TrayMenuText.Exit },
             menuTexts);
-        Assert.True(errorPageShown, "重启失败没有给出窗口错误页（可归因提示缺失）");
         Assert.NotNull(balloon);
-        Assert.Contains("重启核心失败", balloon.Value.Title, StringComparison.Ordinal);
-        Assert.Contains(logPath, balloon.Value.Text, StringComparison.Ordinal);
+        Assert.Single(logText.Split('\n').Where(line => line.Contains("\"event\":\"desktop.alert\"")));
+        if (exitedDuringCapture)
+        {
+            Assert.Contains("核心已退出", balloon.Value.Title);
+            Assert.Contains("退出码 42", balloon.Value.Text);
+            Assert.Contains("incident-test", logText);
+            Assert.Contains(DesktopAlert.Instruction, logText);
+            return;
+        }
+        if (automatic)
+        {
+            Assert.False(errorPageShown);
+            Assert.Equal(CoreHealthText.RestartFailedTitle, balloon.Value.Title);
+            Assert.Equal(CoreHealthText.RestartFailedBody, balloon.Value.Text);
+            Assert.Contains("incident-test", logText);
+            Assert.Contains(logPath.Replace("\\", "\\\\"), logText);
+        }
+        else
+        {
+            Assert.True(errorPageShown, "重启失败没有给出窗口错误页（可归因提示缺失）");
+            Assert.Contains("重启核心失败", balloon.Value.Title, StringComparison.Ordinal);
+            Assert.Contains(logPath, balloon.Value.Text, StringComparison.Ordinal);
+        }
         Assert.Contains("壳保持运行", logText, StringComparison.Ordinal);
         Assert.Contains("\"phase\":\"runtime\"", logText);
         Assert.Contains(DesktopAlert.Instruction, logText);
         Assert.Contains("状态迁移：StartingCore --RestartFailed--> CoreCrashed", logText,
             StringComparison.Ordinal);
         Assert.Contains("托盘菜单已刷新：CoreCrashed", logText, StringComparison.Ordinal);
-        Assert.Contains(formLines,
+        if (!automatic) Assert.Contains(formLines,
             line => line.Contains("窗口已切到错误页：重启核心失败", StringComparison.Ordinal));
     }
 
@@ -409,7 +442,7 @@ public class RestartFailureHandlingTests
     {
         var source = ReadShellApplicationSource();
         var startup = ExtractMethodBody(source, "private async Task StartupCoreAsync(StartupMode mode)");
-        var restart = ExtractMethodBody(source, "private async Task RestartCoreAsync()");
+        var restart = ExtractMethodBody(source, "private async Task RestartCoreAsync(");
         var failStartup = ExtractMethodBody(source, "private async Task FailStartupAsync(");
         var failRestart = ExtractMethodBody(source, "private async Task FailRestartAsync(");
         var showWindow = ExtractMethodBody(

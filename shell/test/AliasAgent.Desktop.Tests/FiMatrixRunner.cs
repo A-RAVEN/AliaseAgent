@@ -267,7 +267,7 @@ public static class FiMatrixRunner
                 Interlocked.Increment(ref restartCount);
                 return Task.FromResult(true);
             },
-            (_, _, _) => { },
+            _ => { },
             watchdog);
 
         var loop = new CoreHealthWatchdogLoop(
@@ -399,7 +399,7 @@ public static class FiMatrixRunner
                 restartReady = nextPort == port;
                 return restartReady;
             },
-            (_, _, _) => { },
+            _ => { },
             watchdog);
 
         var loop = new CoreHealthWatchdogLoop(
