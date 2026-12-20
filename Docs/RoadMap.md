@@ -12,9 +12,17 @@
 
 本轮优先于新增视频生成功能。沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。用户能直接看到结果，仍能按需查清每一次失败和重试。
 
-### 群聊协作发言折叠（开发版已验证）
+### 群聊阅读方式（第一阶段已验证，第二阶段待实施）
 
-[第三批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。[第四批日常设置](../openspec/changes/simplify-everyday-agent-interactions/batch-4.md)已在开发版接入。同次真实协作验证了[群聊发言折叠](../openspec/changes/fold-group-collaboration-messages/execution.md)，7 条发言中 4 条进入过程。仍有成员把长篇派工和重复交付标成面向用户。下一批处理恢复通知。
+[第三批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。[第四批日常设置](../openspec/changes/simplify-everyday-agent-interactions/batch-4.md)已在开发版接入。同次真实协作验证了[群聊发言折叠](../openspec/changes/fold-group-collaboration-messages/execution.md)，7 条发言中 4 条进入过程。仍有成员把长篇派工和重复交付标成面向用户。[第五批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-5.md)已完成桌面恢复提示的代码与组件检查。原群收到新版提示后仍向用户复述分工、交付和编号。单人群也出现不实的任务限制说明。
+
+下一步实施[群聊折叠第二阶段](../openspec/changes/fold-group-collaboration-messages/tasks.md)。先由核心根据原提问、工作步骤、验收与投递记录区分过程和结果。成员自报用途不决定展示位置。保留普通讨论、点名回答、风险、失败和用户需要处理的事情，成员协作及权限不变。
+
+- **默认**直接看结果，一次展开「查看过程」。不增加模型调用。
+- **全部消息**按原顺序查看获准公开原文。
+- **精简**经用户确认服务、发送范围和费用后，由独立摘要 Agent 整理交付。短版可追到原文，生成失败仍能读结果。与成员上下文压缩分开。
+
+第五批的视频播报仍未通过。核对默认模式和真实回复时分别记录，不能靠切到精简模式放行。
 
 默认直接显示回答、普通讨论、风险和需要用户决定的问题。认领说明、提交附言和有明确依据的成员交接收进原问题的「查看过程」，一次展开可读原文，也可切回「全部消息」。保留全部历史和成员上下文，继续按原规则交棒、并行执行、排队发言、验收及跨群交付。缺少可靠依据时保留原文，成员唯一的交付不能随过程一起收起。
 

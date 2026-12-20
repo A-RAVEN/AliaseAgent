@@ -1,3 +1,5 @@
+> 本记录仅覆盖第一阶段。第二阶段的依据见[第五批实测](../simplify-everyday-agent-interactions/batch-5.md)，后续工作见[任务 6–9](tasks.md)。
+
 # 实施记录
 
 本机时区 UTC+8，无本次截止时间。用户指定先提交基线、实施折叠、原地更新开发版，再用原群完成第四批并验证。基线 a35fba3。方案和实施前复核见 review.md。证据目录 build/ux-dispatch-9b949fc/batch4。仅开发版，保留已有群和授权，不操作正式版。

@@ -10,7 +10,8 @@
 ## 日常交互优先修复
 
 - [ ] [修复 20 项交互问题](openspec/changes/simplify-everyday-agent-interactions/tasks.md)，涵盖账号保护、聊天与协作、附件、配置和恢复通知。[方案与验收边界](openspec/changes/simplify-everyday-agent-interactions/design.md)
-- [x] [收起群聊中的内部协作发言](openspec/changes/fold-group-collaboration-messages/tasks.md)，[第四批实测](openspec/changes/fold-group-collaboration-messages/execution.md)验证展开、定位及恢复默认，保留完整原文和成员上下文。
+- [x] [群聊协作折叠第一阶段](openspec/changes/fold-group-collaboration-messages/tasks.md)，[第四批实测](openspec/changes/fold-group-collaboration-messages/execution.md)验证展开、定位及恢复默认，保留完整原文和成员上下文。
+- [ ] [群聊阅读第二阶段](openspec/changes/fold-group-collaboration-messages/tasks.md)，按工作记录归入过程和交付，支持默认、全部消息与独立摘要。保留[第五批反例](openspec/changes/simplify-everyday-agent-interactions/batch-5.md)，核对默认视图及原发言。
 
 ## 群聊视频能力
 
