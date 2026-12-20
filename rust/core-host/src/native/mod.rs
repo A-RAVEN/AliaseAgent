@@ -92,6 +92,7 @@ pub fn new_id() -> String {
 }
 
 struct Peer {
+    participant: Option<chat::independent::Channel>,
     workspace: Option<workspace::Window>,
     compact: bool,
     device: Option<String>,
@@ -195,6 +196,7 @@ impl Core {
         let mut compact = None;
         let peers = self.peers.lock().unwrap();
         for (&id, peer) in peers.iter() {
+            if peer.participant.is_some(){continue}
             if let Some(device) = &peer.device {
                 // Only the isolated pairing fixture may mirror a local CLI
                 // workspace selection. Mobile callers cannot issue workspace.show.

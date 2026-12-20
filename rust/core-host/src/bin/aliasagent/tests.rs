@@ -78,6 +78,8 @@ fn offline_discovery_matches_the_frozen_public_contract() {
     expected.insert(create+1,"group.create.status");
     #[cfg(feature = "mobile-fixture")]
     expected.push("workspace.paired");
+    let i=expected.iter().position(|m|*m=="group.participant.grant").unwrap();
+    expected.splice(i..i,["caller.register","caller.list","caller.revoke"]);
     assert_eq!(actual, expected);
     for entry in &catalog {
         assert!(entry["parameters"].is_object());

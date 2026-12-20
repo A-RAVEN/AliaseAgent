@@ -443,3 +443,23 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 模板的 toolOverrides 支持 group_create_child、group_external_read、group_external_send、group_external_decide。true 开启，false 关闭，null 恢复默认，省略不变。template.list 的 toolStates 说明实际选择，成员仍受工具子集和工作授权约束。
 
 群成员用 group_send 的 notifyParticipantId 指定已授权读取的外部参与者。排队后改稿省略该字段保留原目标，null 清除。普通文字提及不会触发通知。group.delegation.get 的 events 可核对委托结束及待验收的关联事件。consumed 为 read 表示主动读取，其他非空值指向接收执行，实际模型接收仍需核对输入和请求状态。failure 说明提醒未送达，原委托状态单独查看。
+
+## 应用外调用者
+
+在 Windows 本机，管理者通过 `call caller.register` 传入 `{"name":"Codex"}`，用 `call caller.list --empty` 核对。登记只在当前配置档建立本机绑定。群的「邀请应用外 Agent」或 `group.participant.grant` 传 `groupId`、`callerId`、`read`、`send`、`delegate` 授权。独立来源不传来源群或来源成员。读取范围从加入后开始。点名可能唤醒其他群成员，委托会请求本群模型，均可能产生费用。
+
+将登记返回的 callerId 设置为调用环境的 `ALIASAGENT_CALLER`，凭据留在当前 Windows 凭据管理器内。只向调用者开放固定的 `participant` 子命令及 JSON 输入。受限连接不能执行管理操作，不接收其他群的广播。仅设置环境变量不会隔离原本已有管理权限的本机进程。不要把通用终端、其他绑定、管理接口或普通 `call` 授给需要限制的调用者。普通 CLI 的 `group.send` 仍代表用户。此功能与 AliasAgent 内托管的 Codex 模型和服务登录相互独立。
+
+```powershell
+$env:ALIASAGENT_CALLER = $registration.callerId
+.\aliasagent.exe --profile dev participant whoami
+'{"group":"编辑部"}' | .\aliasagent.exe --profile dev participant read
+'{"group":"编辑部","clientRequestId":"note-01","text":"校对已结束。"}' | .\aliasagent.exe --profile dev participant post
+'{"group":"编辑部","clientRequestId":"ask-02","text":"请概括最新修改。"}' | .\aliasagent.exe --profile dev participant delegate
+'{"group":"编辑部","clientRequestId":"ask-02"}' | .\aliasagent.exe --profile dev participant receipt
+'{"group":"编辑部","waitMs":30000}' | .\aliasagent.exe --profile dev participant events
+```
+
+同名群按 whoami 的结果用 groupId 替代 group。read 只读公开文字，可传 afterSeq 翻页、requestId 限定本人的请求。post 用 canNotify 中的 participantId 作为 notifyParticipantId 点名，不请求本群回复。delegate 需要发言和委托权限。断线重试用原键和相同参数，只取原回执。追问使用新键及 previousRequestId。events 返回引用，不含正文，读取后保存 cursor，下次原样传回，按 Ctrl+C 停止等待。旧游标重放仍返回原事件 ID。
+
+单个群撤权用 `group.participant.revoke` 的 groupId 和 participantId。撤销整个绑定用 `caller.revoke` 的 callerId，会停止所有群授权。原消息与署名保留，重加按新的参与 ID 和可见起点执行，原游标失效。遇到拒绝先核对绑定和群权限，不要切换为用户代发。

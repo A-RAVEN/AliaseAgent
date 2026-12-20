@@ -248,6 +248,7 @@ impl Bridge {
         &self,
         mut socket: WebSocket,
         compact: bool,
+        participant: bool,
         id: u64,
         mut mobile: Option<MobilePermit>,
     ) {
@@ -278,6 +279,7 @@ impl Bridge {
             .forward(HostFrame::Open {
                 id,
                 compact,
+                participant,
                 mobile_permit,
             })
             .await
@@ -410,7 +412,7 @@ pub async fn websocket(
         .on_upgrade(move |socket| async move {
             let _slot = slot;
             bridge
-                .serve_socket(socket, query.chat.as_deref() == Some("compact"), id, None)
+                .serve_socket(socket, query.chat.as_deref() == Some("compact"),query.chat.as_deref()==Some("participant"), id, None)
                 .await;
         })
 }

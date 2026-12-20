@@ -91,7 +91,7 @@ impl Delivery {
             .or(last);
         // Project only the text and public image identifiers. Never read a
         // different member's private thought, tool input, or tool output.
-        let mut stmt=conn.prepare("SELECT m.seq,m.content,coalesce(g.name,'外部参与者 '||e.name,m.author),m.attachments
+        let mut stmt=conn.prepare("SELECT m.seq,m.content,coalesce(g.name,CASE WHEN e.source='@caller' THEN '应用外参与者（非用户授权） '||e.name||' ['||e.id||']' ELSE '外部参与者 '||e.name END,m.author),m.attachments
             FROM messages m LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
             LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
             WHERE m.session_id=?1 AND m.visibility='public' AND m.seq IS NOT NULL AND (?2 IS NULL OR m.seq<=?2)

@@ -12,6 +12,8 @@ use tokio_tungstenite::{
 
 #[path = "../wire_limits.rs"]
 mod wire_limits;
+#[path="../caller_key.rs"] mod caller_key;
+#[path="aliasagent/participant.rs"] mod participant;
 use wire_limits::MAX_TEXT;
 
 #[path = "aliasagent/profile.rs"]
@@ -326,7 +328,7 @@ async fn wait_task(endpoint: &Endpoint, params: &Value, budget: Duration) -> Res
 async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
     let index = args
         .iter()
-        .position(|s| matches!(s.as_str(), "methods" | "call" | "task" | "mobile"))
+        .position(|s| matches!(s.as_str(), "methods" | "call" | "task" | "mobile" | "participant"))
         .unwrap_or(args.len());
     let options = profile::Options::parse(&args[..index])?;
     if options.help {
@@ -338,6 +340,7 @@ async fn run(args: &[String], target: &mut Option<String>) -> Result<u8> {
         .ok_or_else(|| Error::Input(usage()))?
         .as_str();
     let trailing = &args[index + 1..];
+    if command=="participant" {return participant::execute(&options.endpoint()?,trailing).await}
     let is_mobile = command == "mobile";
     let task = if command == "task" {
         Some(task(trailing)?)

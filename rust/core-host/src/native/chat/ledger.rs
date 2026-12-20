@@ -89,7 +89,7 @@ pub(super) fn assign_inserted_seq(conn: &Connection) -> Result<i64, RpcError> {
 }
 pub(super) enum Target<'a> {
     Single(&'a str),
-    External(&'a Turn, &'a Value),
+    External(Option<&'a Turn>, &'a Value),
     Group,
     Videos(&'a [String], &'a str),
 }
@@ -189,7 +189,8 @@ pub(super) fn accept(
             params![sid,r.client,r.kind,r.fingerprint,seq])?;
     }
     let notices = if let Target::External(turn, d) = target {
-        cross::record(&tx, turn, d, seq.ok_or_else(|| invalid("missing_trigger"))?)?
+        let n=seq.ok_or_else(||invalid("missing_trigger"))?;
+        if let Some(turn)=turn{cross::record(&tx, turn, d,n)?}else{independent::record(&tx,d,n)?}
     } else {
         vec![]
     };

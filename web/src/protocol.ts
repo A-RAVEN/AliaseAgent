@@ -836,6 +836,10 @@ export interface GroupMemberSummary {
 }
 
 export interface ExternalParticipant {
+  sourceKind?: 'member'|'independent';
+  callerId?: string;
+  avatarSeed?: string;
+  sourceTemplate?: string | null;
   mentionFailure?: string | null;
   id: string; name: string; sourceGroupId: string | null; sourceMemberId: string | null;
   read: boolean; send: boolean; delegate: boolean;
@@ -843,11 +847,12 @@ export interface ExternalParticipant {
 }
 export interface GroupDelegation {
   noticeFailure?: string | null;
-  requestId: string; sourceGroupId: string; groupId: string;
+  requestId: string; sourceGroupId: string | null; sourceKind?:'independent'|'member'; groupId: string;
   sourceClientSendId?: string | null; clientSendId?: string;
   previousRequestId: string | null; triggerSeq: number; status: string; reason?: string | null;
 }
 export interface GroupSummary extends Session {
+  availableCallers?: {callerId:string;name:string}[];
   commonNotes?: string | null;
   members: GroupMemberSummary[];
   /**

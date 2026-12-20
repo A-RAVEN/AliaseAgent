@@ -77,6 +77,7 @@ fn with_events(scratch: &Scratch) -> (Core, tokio::sync::mpsc::Receiver<Vec<u8>>
     core.peers.lock().unwrap().insert(
         1,
         crate::native::Peer {
+            participant:None,
             workspace: None,
             compact: true,
             device: None,
@@ -2030,7 +2031,7 @@ async fn cross_group_projection_and_decision() {
         &[],
         false,
         Some(&r),
-        ledger::Target::External(&a, &d),
+        ledger::Target::External(Some(&a), &d),
     )
     .unwrap();
     let projected = model::projection::history_at(&db(&core).unwrap(), target, g["members"][0]["id"].as_str(), None).unwrap();
@@ -2255,7 +2256,7 @@ async fn cross_group_read_window_replay_and_restart() {
         &[],
         false,
         Some(&r),
-        ledger::Target::External(&a, &d),
+        ledger::Target::External(Some(&a), &d),
     )
     .unwrap();
     a.finish();

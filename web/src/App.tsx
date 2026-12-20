@@ -884,6 +884,11 @@ export default function App() {
     if (event.type === 'session.list.changed') {
       const scope = verifiedStorage.current;
       void reloadSessions().then((rows) => {
+        const active=currentSessionIdRef.current;
+        if(data.participantsChanged===true && active && scope===verifiedStorage.current &&
+          rows.some(row=>row.id===active && row.kind==='group')){
+          void loadGroup(active,{preserveLoadedContent:true});
+        }
         if (data.deleted === true && scope === verifiedStorage.current &&
             currentSessionIdRef.current === event.sessionId) {
           void activateSession(rows[0] ?? null);
@@ -1844,12 +1849,16 @@ export default function App() {
               if (currentSessionIdRef.current === groupSummary.id) setError(message);
             }}
             userAvatar={userAvatar}
-            memberAvatars={Object.fromEntries(
-              (groupSummary.members ?? []).map((member) => [
-                member.id,
-                avatarFor(member.id, templateAvatarPaths[member.template]),
+            memberAvatars={Object.fromEntries([
+              ...(groupSummary.members ?? []).map(member => [
+                member.id, avatarFor(member.id, templateAvatarPaths[member.template]),
               ]),
-            )}
+              ...(groupSummary.externalParticipants ?? []).map(p => {
+                const visible = p.sourceGroupId && sessions.some(s => s.id===p.sourceGroupId);
+                return [p.id, avatarFor(visible && p.sourceMemberId ? p.sourceMemberId : p.avatarSeed ?? p.id,
+                  visible && p.sourceTemplate ? templateAvatarPaths[p.sourceTemplate] : null)];
+              }),
+            ])}
           />
         ) : (
           <GroupLoading error={error} />

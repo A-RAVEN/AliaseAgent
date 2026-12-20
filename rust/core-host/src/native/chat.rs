@@ -20,6 +20,7 @@ mod display;
 pub(crate) mod external;
 mod fold;
 mod group;
+pub(super) mod independent;
 mod ledger;
 mod model;
 pub(super) mod recall;

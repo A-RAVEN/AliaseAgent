@@ -32,6 +32,7 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
             core.peers.lock().unwrap().insert(
                 id,
                 Peer {
+                    participant:(frame["participant"]==true).then(Default::default),
                     workspace: None,
                     compact: frame["compact"].as_bool().unwrap_or(false),
                     device,
@@ -43,12 +44,12 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
             core.peers.lock().unwrap().remove(&id);
         }
         Some("binary" | "text") => {
-            let Some((device, slots)) = core
+            let Some((device, slots, restricted)) = core
                 .peers
                 .lock()
                 .unwrap()
                 .get(&id)
-                .map(|p| (p.device.clone(), p.pending.clone()))
+                .map(|p| (p.device.clone(), p.pending.clone(),p.participant.is_some()))
             else {
                 return;
             };
@@ -85,7 +86,9 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                 }
                 let empty = json!({});
                 let params = request.get("params").unwrap_or(&empty);
-                let result = if params.is_object() {
+                let result = if restricted {
+                    chat::independent::restricted(&core,id,method,params).await
+                } else if params.is_object() {
                     route(&core, id, device.as_deref(), method, params).await
                 } else {
                     Err(RpcError::invalid("Expected named parameters"))
@@ -297,7 +300,22 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 .await
                 .ok_or_else(unknown)?
         }
+        "caller.register"|"caller.list"|"caller.revoke" if device.is_none()=>chat::independent::admin(core,method,p),
         "group.reading" => chat::brief::rpc(core, permit, p).await,
+        "group.list" if device.is_none()=>{
+            let mut page=store::handle(core,method,p).await.ok_or_else(unknown)??;
+            let data=chat::independent::admin(core,"caller.list",&json!({}))?;
+            if let Some(groups)=page["groups"].as_array_mut(){
+                for g in groups {
+                    let mut available=vec![];
+                    for a in data["callers"].as_array().into_iter().flatten().filter(|a|a["revokedAt"].is_null()){
+                        if !g["externalParticipants"].as_array().into_iter().flatten().any(|m|m["revokedAt"].is_null() && m["callerId"]==a["callerId"]){available.push(a.clone())}
+                    }
+                    if !available.is_empty(){g["availableCallers"]=json!(available);}
+                }
+            }
+            Ok(page)
+        }
         "group.list" | "session.list" if device.is_some() => {
             let mut page = store::handle(core, method, p).await.ok_or_else(unknown)??;
             filter_group_links(
@@ -508,6 +526,10 @@ fn directories(root: &Path, value: Value) -> RpcResult {
 
 // Links can reference a deleted group, a revoked invite or a group outside
 // the device's current list. Do not turn a stale link into a new capability.
+pub(super) fn scope_seed(id:&str)->String{
+    use sha2::{Sha256,Digest};
+    format!("{:x}",Sha256::digest(id.as_bytes()))
+}
 fn filter_group_links(rows: &mut Value) {
     let Some(groups) = rows.as_array_mut() else {
         return;
@@ -524,9 +546,14 @@ fn filter_group_links(rows: &mut Value) {
         }
         if let Some(items) = group["externalParticipants"].as_array_mut() {
             for p in items {
+                if p["sourceKind"]=="independent" {
+                    p["avatarSeed"]=json!(scope_seed(p["callerId"].as_str().unwrap_or_default()));
+                    p.as_object_mut().unwrap().remove("callerId");
+                }
                 if !p["revokedAt"].is_null() || !allowed(&p["sourceGroupId"]) {
                     p["sourceGroupId"] = Value::Null;
                     p["sourceMemberId"] = Value::Null;
+                    p["sourceTemplate"] = Value::Null;
                 }
             }
         }

@@ -121,6 +121,7 @@ pub enum HostFrame {
     Open {
         id: u64,
         compact: bool,
+        participant: bool,
         #[serde(rename = "mobilePermit", skip_serializing_if = "Option::is_none")]
         mobile_permit: Option<String>,
     },

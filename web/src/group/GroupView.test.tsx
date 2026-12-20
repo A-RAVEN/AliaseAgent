@@ -1832,3 +1832,55 @@ it('切到全部消息同时定位发言，延迟回执前不能消耗跳转',as
     expect(inspectEditor(editor)).toMatchObject({matched:true,inProcess:false});
   }finally{HTMLElement.prototype.scrollIntoView=before}
 });
+
+it('应用外身份在成员和历史中按原作者显示头像，不能转让群主',()=>{
+  const members=[member('a','群主')];
+  const group=groupOf(members);
+  const p={name:'Codex',sourceKind:'independent' as const,sourceGroupId:null,sourceMemberId:null,send:true,read:true,delegate:true,historyAfterSeq:0};
+  group.externalParticipants=[{...p,id:'old',revokedAt:2},{...p,id:'new',revokedAt:null}];
+  const {update}=renderGroup({members});
+  const avatar=(seed:string)=>({source:'identicon' as const,seed,dataUrl:null});
+  update({group,memberAvatars:{old:avatar('first'),new:avatar('second')},timeline:[
+    {role:'user',content:'早先的发言',author:'old',authorName:'Codex',seq:1},
+    {role:'user',content:'刚才的发言',author:'new',authorName:'Codex',seq:3},
+  ]});
+  expect(screen.getByTestId('participant-avatar-new').getAttribute('data-seed')).toBe('second');
+  expect(screen.queryByTestId('participant-avatar-old')).toBeNull();
+  const rows=screen.getAllByTestId('timeline-member-message');
+  expect(rows.map(el=>el.querySelector('[data-seed]')?.getAttribute('data-seed'))).toEqual(['first','second']);
+  const visitors=screen.getByRole('region',{name:'外部参与者'});
+  fireEvent.click(within(visitors).getByRole('button'));
+  expect(visitors.textContent).toContain('应用外');
+  expect(visitors.textContent).not.toContain('转让群主');
+});
+it('邀请应用外身份显示范围和费用，取消不写入',async()=>{
+  const members=[member('a','群主')];
+  const group=groupOf(members);
+  group.availableCallers=[{name:'校对',callerId:'X'}];
+  const client={request:vi.fn(async()=>({}))} as unknown as CoreClient;
+  const {update}=renderGroup({members,client});
+  update({group});
+  fireEvent.click(screen.getByText('邀请应用外 Agent'));
+  fireEvent.change(screen.getByLabelText('参与权限'),{target:{value:'delegate'}});
+  const visitors=screen.getByRole('region',{name:'外部参与者'});
+  expect(visitors.textContent).toContain('可能产生费用');
+  fireEvent.click(within(visitors).getByText('取消'));
+  expect(client.request).not.toHaveBeenCalledWith('group.participant.grant',expect.anything());
+  fireEvent.click(screen.getByText('邀请应用外 Agent'));
+  fireEvent.click(screen.getByText('邀请 校对'));
+  expect(client.request).toHaveBeenCalledWith('group.participant.grant',{groupId:group.id,callerId:'X',read:true,send:false,delegate:false});
+});
+
+it('选中的调用者不再可邀请时，另一人不会接替原授权范围',()=>{
+  const members=[member('a','群主')];
+  const group=groupOf(members);
+  const remaining={name:'校对',callerId:'second'};
+  const {update}=renderGroup({members});
+  update({group:{...group,availableCallers:[{name:'翻译',callerId:'first'},remaining]}});
+  fireEvent.click(screen.getByText('邀请应用外 Agent'));
+  fireEvent.change(screen.getByLabelText('参与权限'),{target:{value:'delegate'}});
+  update({group:{...group,availableCallers:[remaining]}});
+  expect(screen.queryByText('邀请 校对')).toBeNull();
+  fireEvent.click(screen.getByText('邀请应用外 Agent'));
+  expect((screen.getByLabelText('参与权限') as HTMLSelectElement).value).toBe('read');
+});

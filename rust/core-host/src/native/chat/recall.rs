@@ -18,7 +18,7 @@ fn active(c: &Connection, sid: &str, member: &str) -> Result<(), RpcError> {
 // Shared by management, source paging and the gateway projection. No tool
 // payloads, paths or thinking blocks are returned to the management surface.
 fn public(c: &Connection, sid: &str, member: &str, id: &str) -> Result<Option<Value>, RpcError> {
-    let mut value=c.query_row("SELECT m.id,m.seq,m.role,m.content,m.author,m.created_at,coalesce(a.name,e.name)
+    let mut value=c.query_row("SELECT m.id,m.seq,m.role,m.content,m.author,m.created_at,coalesce(a.name,CASE WHEN e.source='@caller' THEN '应用外 · '||e.name ELSE e.name END)
       FROM messages m JOIN group_members g ON g.group_session_id=m.session_id AND g.id=?2 AND g.removed_at IS NULL
       LEFT JOIN group_members a ON a.group_session_id=m.session_id AND a.id=m.author
       LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author

@@ -435,3 +435,28 @@ CREATE TRIGGER IF NOT EXISTS notify_review AFTER UPDATE OF state ON group_work
  JOIN sessions s ON s.id=e.target AND s.owner_member_id=e.id
  WHERE d.id=NEW.request_id AND d.target=NEW.sid AND e.revoked IS NULL AND e.can_delegate AND e.can_read;
 END;
+
+-- @caller is a source discriminator, never a session. The second part of
+-- this composite key is an immutable registration, never a display name.
+CREATE TABLE IF NOT EXISTS independent_callers(
+ id TEXT PRIMARY KEY CHECK(length(id)>0), name TEXT NOT NULL CHECK(length(trim(name))>0),
+ created INTEGER NOT NULL, revoked INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS caller_name ON independent_callers(name) WHERE revoked IS NULL;
+CREATE TRIGGER IF NOT EXISTS reserved_source BEFORE INSERT ON sessions WHEN NEW.id='@caller'
+ BEGIN SELECT RAISE(ABORT,'reserved source'); END;
+CREATE TRIGGER IF NOT EXISTS verify_source BEFORE INSERT ON external_participants
+ WHEN length(trim(NEW.source))=0 OR length(trim(NEW.member))=0 OR
+ (NEW.source='@caller' AND NOT EXISTS(SELECT 1 FROM independent_callers WHERE id=NEW.member AND name=NEW.name AND revoked IS NULL))
+ BEGIN SELECT RAISE(ABORT,'invalid source'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_source BEFORE UPDATE OF id,target,source,member ON external_participants
+ BEGIN SELECT RAISE(ABORT,'immutable source'); END;
+CREATE TRIGGER IF NOT EXISTS verify_caller_request BEFORE INSERT ON delegations
+ WHEN NEW.source='@caller' AND (NEW.execution IS NOT NULL OR NEW.source_send IS NOT NULL OR
+ NOT EXISTS(SELECT 1 FROM external_participants e WHERE e.id=NEW.participant AND e.source=NEW.source AND e.member=NEW.member AND e.target=NEW.target AND e.revoked IS NULL AND e.can_delegate AND e.can_send))
+ BEGIN SELECT RAISE(ABORT,'invalid caller request'); END;
+CREATE TABLE IF NOT EXISTS caller_receipts(
+ caller TEXT NOT NULL REFERENCES independent_callers(id), client_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+ participant TEXT NOT NULL, target TEXT NOT NULL, seq INTEGER NOT NULL, request TEXT,
+ PRIMARY KEY(caller,client_key)
+);

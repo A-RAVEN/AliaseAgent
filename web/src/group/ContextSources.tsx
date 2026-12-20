@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CoreClient, GroupMemberSummary } from '../protocol';
+import { Avatar,type AvatarData } from '../components/Avatar';
+import { avatarSizes } from '../tokens';
 import { Editor } from './GroupEditors';
 
 interface Original {
@@ -7,6 +9,7 @@ interface Original {
   memberId: string;
   seq: number;
   author: string;
+  authorId?:string;
   text?: string;
   retained: boolean;
   version: number;
@@ -26,10 +29,13 @@ interface Page {
   nextCursor: string | null;
 }
 interface Library { items: Original[]; sources: Source[] }
-type Props = {client:CoreClient; sessionId:string; memberId:string};
+type Props = {avatars?:Record<string,AvatarData>; client:CoreClient; sessionId:string; memberId:string};
 const errorText = (err:unknown) => err instanceof Error ? err.message : String(err);
 const link = 'rounded px-2 py-1 text-accent hover:underline disabled:opacity-50';
-const label = (r:Original) => r.seq ? `#${r.seq} · ${r.author}` : '原文不可用';
+const label = (r:Original,avatars?:Props['avatars']) => {
+  const image=r.authorId && avatars?.[r.authorId];
+  return r.seq ? <span className="inline-flex items-center gap-1">{image&&<Avatar {...image} size={avatarSizes.bubble} label={r.author}/>}{`#${r.seq} · ${r.author}`}</span> : '原文不可用';
+};
 
 async function change({client, sessionId, memberId}:Props, row:Original, retained:boolean) {
   return client.request<{items:Original[];preview:{excessTokens:number}[]}>('context.retention.set', {
@@ -43,7 +49,7 @@ export function gatewayMember(member:GroupMemberSummary) {
     !['codex','antigravity'].includes(member.effective?.providerKind ?? '');
 }
 
-export function KeepMessage({client,sessionId,memberId,messageId,members,onClose}:Props & {
+export function KeepMessage({avatars,client,sessionId,memberId,messageId,members,onClose}:Props & {
   members:GroupMemberSummary[]; messageId:string; onClose:()=>void;
 }) {
   const [target, select] = useState(memberId);
@@ -92,7 +98,7 @@ export function KeepMessage({client,sessionId,memberId,messageId,members,onClose
     </div>
     {error ? <p role="alert">{error}<button type="button" className={link} onClick={()=>setReload(n=>n+1)}>重新读取</button></p>
       : selected ? <div className="space-y-1">
-        <div className="text-xs text-muted">{label(selected)} {selected.retained && '· 已保留'}</div>
+        <div className="text-xs text-muted">{label(selected,avatars)} {selected.retained && '· 已保留'}</div>
         <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap border-l-2 border-accent pl-3 [overflow-wrap:anywhere]">{selected.reason ?? selected.text}</blockquote>
       </div> : <p role="status">正在核对原文…</p>}
     {notice && <p role="alert" className="text-warn">{notice}</p>}
@@ -100,7 +106,7 @@ export function KeepMessage({client,sessionId,memberId,messageId,members,onClose
 }
 
 type Navigation = {origin?: {sourceRef?:string} | null};
-function PageView({client,sessionId,memberId,source,origin}:Props & Navigation & {source:Source}) {
+function PageView({avatars,client,sessionId,memberId,source,origin}:Props & Navigation & {source:Source}) {
   const detail=useRef<HTMLDetailsElement>(null);
   useEffect(()=>{
     if(origin?.sourceRef===source.sourceRef && detail.current) detail.current.open=true;
@@ -128,7 +134,7 @@ function PageView({client,sessionId,memberId,source,origin}:Props & Navigation &
     <div className="max-h-60 overflow-auto" key={page?.nextCursor ?? "end"}>
     {busy ? <p role="status">读取原话…</p> : page?.items.map(item=><blockquote key={item.messageId}
       className="my-2 whitespace-pre-wrap border-l-2 border-line pl-2 [overflow-wrap:anywhere]">
-      <span className="block text-muted">{label(item)}</span>{item.text}
+      <span className="block text-muted">{label(item,avatars)}</span>{item.text}
     </blockquote>)}
     </div>
     {page?.nextCursor && <button className={link} type="button" disabled={busy}
@@ -170,7 +176,7 @@ export function ContextSources(props:Props & Navigation & {revision?:string; jum
       <h3 className="font-semibold">保留原文 · {library.items.length}</h3>
       {library.items.map(row=><div key={row.messageId} className="mt-2">
         <div className="flex flex-wrap items-center">
-          <span className="mr-auto text-muted">{label(row)}</span>
+          <span className="mr-auto text-muted">{label(row,props.avatars)}</span>
           {row.valid && <button type="button" className={link} onClick={()=>props.jump(row.seq)}>定位</button>}
           <button type="button" className={link} disabled={saving} onClick={()=>void release(row)}>解除保留</button>
         </div>

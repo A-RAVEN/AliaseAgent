@@ -12,3 +12,13 @@ mobile 使用同一核心的本机管理入口。enable/apply 和 revoke 从标�
 退出码：2 输入错误，3 连接或身份错误，4 核心方法错误，5 等待超时，6 任务失败、提前停止或证据不足。任务结果写 stdout，诊断写 stderr。
 
 通过 call video.upload 传入 {"path":"clip.mp4"}，CLI 自动分块。用 video.overview 概览，video.frames 查看指定毫秒区间。
+
+应用外参与者（Windows 本机，独立于普通 call）
+管理者使用 caller.register 登记，再用 group.participant.grant 授予指定群权限。
+在调用环境设置 ALIASAGENT_CALLER 为登记返回的 callerId。只向调用者提供以下受限入口。
+  aliasagent --profile dev participant whoami
+  aliasagent --profile dev participant read | post | delegate | receipt | events
+后五项从标准输入读取 JSON。用 group 选唯一群名，或用 groupId。read 可传 afterSeq、requestId。
+post 仅发言，可传 notifyParticipantId。delegate 请求群内模型答复，可能计费，可传 previousRequestId。
+两者均需 text 和 clientRequestId。只在相同请求重试时复用键。receipt 传 clientRequestId。
+events 可传上次的 cursor 和 waitMs，按 Ctrl+C 停止等待。示例见 Docs/user-guide/group-chat.md。

@@ -74,3 +74,12 @@ it('其他客户端解除同一成员的保留后立即更新，忽略不同成�
   unmount();
   expect(off).toHaveBeenCalledOnce();
 });
+
+it('保留原话时按参与身份显示原作者头像，同名重加不改变原图案',async()=>{
+  const request=vi.fn().mockResolvedValue({...row,author:'应用外 · 主编',authorId:'old'});
+  const avatars={old:{source:'identicon' as const,seed:'old-pattern',dataUrl:null},
+    current:{source:'identicon' as const,seed:'new-pattern',dataUrl:null}};
+  const {container}=render(<KeepMessage avatars={avatars} client={client(request)} {...scope} members={members} messageId="m" onClose={()=>{}}/>);
+  await screen.findByText(row.text);
+  expect(container.querySelector('[data-seed]')?.getAttribute('data-seed')).toBe('old-pattern');
+});

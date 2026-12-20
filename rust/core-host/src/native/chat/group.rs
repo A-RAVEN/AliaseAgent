@@ -45,7 +45,7 @@ struct Pause {
 pub(super) struct Chain {
     job_stops: HashMap<String, (String, watch::Sender<bool>)>,
     job_ready: HashMap<String, std::collections::BTreeMap<String, Vec<commands::Notice>>>,
-    floor: Arc<AsyncMutex<()>>,
+    pub(super) floor: Arc<AsyncMutex<()>>,
     answered: std::collections::HashSet<(String, i64)>,
     epoch: String,
     revision: String,
@@ -257,7 +257,7 @@ impl Chain {
             ledger::finish(&tx, sid, client, &result)?;
         }
         let source = tx
-            .query_row("SELECT source FROM delegations WHERE id=?", [id], |r| {
+            .query_row("SELECT source FROM delegations WHERE id=? AND source<>'@caller'", [id], |r| {
                 r.get::<_, String>(0)
             })
             .optional()?;
@@ -792,11 +792,11 @@ async fn send(
     p: &Value,
     chain: &mut Chain,
     compat: bool,
-    external: Option<(&Turn, &Value)>,
+    external: Option<(Option<&Turn>, &Value)>,
 ) -> RpcResult {
     if external.is_none()
         && [
-            "participantId",
+            "participantId","callerId","sourceKind","notifyParticipantId","authorId",
             "externalParticipantId",
             "sourceExecutionId",
             "sourceClientSendId",
@@ -968,6 +968,7 @@ async fn send(
     if chain.run.is_none() {
         *chain = Chain {
             epoch: new_id(),
+            floor:chain.floor.clone(),
             revision,
             ..Chain::default()
         };
@@ -1437,7 +1438,7 @@ pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result
     };
     if !chain.pauses.is_empty(){return Err(invalid("已有暂停的工作，请先处理"))}
     let request_id=new_id();
-    *chain=Chain{epoch:new_id(),revision:revision(&members,Some(&owner)),..Default::default()};
+    *chain=Chain{epoch:new_id(),floor:chain.floor.clone(),revision:revision(&members,Some(&owner)),..Default::default()};
     chain.requests.insert(request_id.clone(),Request{board:Default::default(),experiment:String::new(),
         claims:HashMap::new(),client:None,failures:HashMap::new(),settled:false,meter:Meter::default(),final_text:None});
     chain.start(core,sid,false)?;
@@ -1454,6 +1455,29 @@ pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result
     result
 }
 
+pub(super) async fn independent_send(core:&Core,id:&str,action:&str,p:&Value)->RpcResult{
+ let sid=required(p,"groupId")?;
+ let state=slot(sid);
+ let _writing=state.enter()?;
+ // A retry only needs the durable receipt, even while the first reply owns the floor.
+ let (existing,replayed)=independent::prepare(&*db(core)?,id,action,p)?;
+ if replayed{return Ok(existing)}
+ let floor=state.chain.lock().await.floor.clone();
+ let _guard=speech::reserve(floor).await;
+ let mut chain=state.chain.lock().await;
+ let (d,replay)=independent::prepare(&*db(core)?,id,action,p)?;
+ if replay{return Ok(d)}
+ if action=="post"{
+   ledger::accept(core,sid,Some(required(p,"text")?),&[],false,None,ledger::Target::External(None,&d))?;
+   participation::dispatch(core);
+ }else{
+   let args=json!({"text":required(p,"text")?,"clientSendId":d["clientSendId"]});
+   send(core,sid,&args,&mut chain,false,Some((None,&d))).await?;
+   cross::supervise(core.clone(),sid.to_owned(),required(&d,"requestId")?.to_owned());
+ }
+ independent::result(&*db(core)?,id,&d)
+}
+
 pub(super) async fn incoming(turn: &Turn, p: &Value) -> RpcResult {
     let sid = required(p, "groupId")?;
     let state = slot(sid);
@@ -1462,7 +1486,7 @@ pub(super) async fn incoming(turn: &Turn, p: &Value) -> RpcResult {
     let (d, replay) = cross::prepare(&*db(&turn.core)?, turn, p)?;
     if !replay {
         let args = json!({"text":required(p,"text")?,"clientSendId":d["clientSendId"]});
-        send(&turn.core, sid, &args, &mut chain, false, Some((turn, &d))).await?;
+        send(&turn.core, sid, &args, &mut chain, false, Some((Some(turn), &d))).await?;
         event(
             &turn.core,
             &turn.sid,

@@ -1,7 +1,9 @@
 import {useEffect,useState,useRef} from 'react';
+import {Avatar} from '../components/Avatar';
+import {avatarSizes} from '../tokens';
 import type {GroupViewProps} from './GroupView';
 
-type Props=Pick<GroupViewProps,'group'|'sessions'|'client'|'onReload'|'onError'|'onNavigate'|'remote'|'editorRequest'>;
+type Props=Pick<GroupViewProps,'memberAvatars'|'group'|'sessions'|'client'|'onReload'|'onError'|'onNavigate'|'remote'|'editorRequest'>;
 export function failureReason(code:string){
   switch(code){
     case 'stopped':return '接收方已停止';
@@ -10,7 +12,7 @@ export function failureReason(code:string){
     default:return '接收方未能收到通知';
   }
 }
-export function Participants({group,sessions,client,onReload,onError,onNavigate,remote,editorRequest}:Props){
+export function Participants({memberAvatars={},group,sessions,client,onReload,onError,onNavigate,remote,editorRequest}:Props){
   const [opened,open]=useState('');
   const [confirm,setConfirm]=useState<'transfer'|'revoke'>();
   const [busy,setBusy]=useState(false);
@@ -25,7 +27,24 @@ export function Participants({group,sessions,client,onReload,onError,onNavigate,
     }
   },[editorRequest,group.id]);
   useEffect(()=>{current.current?.scrollIntoView?.({block:'nearest'})},[opened]);
-  if(!list.length)return null;
+  const [invite,setInvite]=useState(false);
+  const [chosen,choose]=useState('');
+  const [scope,setScope]=useState('read');
+  const available=remote?[]:group.availableCallers??[];
+  const selected=available.find(c=>c.callerId===chosen);
+  useEffect(()=>{
+    if(invite&&!selected){setInvite(false);choose('');setScope('read')}
+  },[invite,selected]);
+  if(!list.length&&!available.length)return null;
+  const grant=async()=>{
+    if(!selected||busy||remote)return;
+    setBusy(true);
+    try {
+      await client.request('group.participant.grant',{groupId:group.id,callerId:selected.callerId,
+        read:scope!=='post',send:scope!=='read',delegate:scope==='delegate'});
+      setInvite(false);setScope('read');choose('');await onReload();
+    }catch(e){onError(String(e))}finally{setBusy(false)}
+  };
   const update=async(participantId:string)=>{
     if(busy||!confirm||remote)return;
     setBusy(true);
@@ -37,24 +56,49 @@ export function Participants({group,sessions,client,onReload,onError,onNavigate,
     } catch(e){onError(String(e))} finally{setBusy(false)}
   };
   return <section aria-label="外部参与者" className="mt-4 space-y-2 text-xs">
-    <h2 className="font-semibold text-muted">外部参与者（{list.length}）</h2>
+    <div className="flex items-center justify-between gap-2">
+      <h2 className="font-semibold text-muted">外部参与者（{list.length}）</h2>
+      {!!available.length&&!invite&&<button type="button" className="text-accent"
+        onClick={()=>{choose(available[0].callerId);setScope('read');setInvite(true)}}>邀请应用外 Agent</button>}
+    </div>
+    {invite&&selected&&<fieldset disabled={busy} className="space-y-2 rounded-card border border-line p-2">
+      <label className="block">邀请到「{group.title}」
+        <select className="block w-full bg-panel p-1" aria-label="应用外调用者" value={chosen}
+          onChange={e=>{choose(e.target.value);setScope('read')}}>
+          {available.map(c=><option key={c.callerId} value={c.callerId}>{c.name}</option>)}
+        </select>
+      </label>
+      <select aria-label="参与权限" className="block w-full bg-panel p-1" value={scope} onChange={e=>setScope(e.target.value)}>
+        <option value="read">只读</option><option value="post">只发言</option>
+        <option value="both">读取和发言</option><option value="delegate">读取、发言和委托</option>
+      </select>
+      <p>{scope==='post'?'不能读取群消息。':'只可读取加入后的公开消息。'}
+        {scope!=='read'&&'点名可能唤醒其他群的模型并产生费用。'}
+        {scope==='delegate'&&'委托还会请求本群模型回复，可能产生费用。'}</p>
+      <button onClick={()=>setInvite(false)}>取消</button>
+      <button className="ml-3 text-accent" onClick={()=>void grant()}>邀请 {selected.name}</button>
+    </fieldset>}
     {list.map(p=>{
       const source=sessions?.find(s=>s.id===p.sourceGroupId && s.kind==='group');
       const owner=group.ownerMemberId===p.id;
+      const outside=p.sourceKind==='independent';
+      const image=memberAvatars[p.id]??{source:'identicon' as const,dataUrl:null,seed:p.avatarSeed??p.id};
       const show=opened===p.id;
       return <div key={p.id} ref={show?current:undefined} className="rounded-card border border-line p-2 [overflow-wrap:anywhere]">
         <button type="button" className="w-full text-left" aria-expanded={show} onClick={()=>select(show?'':p.id)}>
           <span className="float-right text-muted">{show?'▴':'▾'}</span>
+          <span className="float-left mr-2"><Avatar {...image} size={avatarSizes.member} label={p.name} testId={'participant-avatar-'+p.id}/></span>
           <strong className="text-sm">{p.name}</strong>{owner&&<span className="ml-2 text-accent">外部群主</span>}
-          <span className="mt-1 block truncate text-muted" title={source?.title}>{source?'来自 '+source.title:'外部参与者'}</span>
+          <span className="mt-1 block truncate text-muted" title={source?.title}>{outside?'应用外':source?'来自 '+source.title:'外部参与者'}</span>
         </button>
         {show&&<div className="mt-2 space-y-2" data-participant={p.id} data-target-group={group.id}>
           <p>{[p.read&&'读取',p.send&&'发言',p.delegate&&'委托'].filter(Boolean).join(' · ')||'暂无权限'}</p>
+          {outside&&p.read&&<p>只可读取加入后的公开消息</p>}
           {p.mentionFailure&&<p>上次点名未送达，{failureReason(p.mentionFailure)}。原消息仍在本群，可重新点名。</p>}
           <div className="flex flex-wrap gap-3">
             {source&&onNavigate&&<button className="text-accent" onClick={()=>void onNavigate(source.id).catch(e=>onError(String(e)))}>查看归属群</button>}
             {!remote&&!owner&&!confirm&&<>
-              {p.read&&p.send&&p.delegate&&<button onClick={()=>setConfirm('transfer')}>转让群主</button>}
+              {!outside&&p.read&&p.send&&p.delegate&&<button onClick={()=>setConfirm('transfer')}>转让群主</button>}
               <button className="text-danger" onClick={()=>setConfirm('revoke')}>撤销参与</button>
             </>}
           </div>

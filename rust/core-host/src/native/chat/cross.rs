@@ -11,7 +11,7 @@ pub(super) fn live(c: &Connection, t: &Turn) -> Result<(), RpcError> {
     if let Some(id)=t.lease["requestId"].as_str()
         && c.query_row("SELECT EXISTS(SELECT 1 FROM delegations d JOIN external_participants e ON e.id=d.participant
            WHERE d.id=? AND d.target=? AND (d.status NOT IN ('accepted','running') OR d.deadline<=? OR e.revoked IS NOT NULL
-           OR NOT EXISTS(SELECT 1 FROM group_work w WHERE w.sid=d.source AND w.execution=d.execution AND w.state='active')))",
+           OR (d.source<>'@caller' AND NOT EXISTS(SELECT 1 FROM group_work w WHERE w.sid=d.source AND w.execution=d.execution AND w.state='active'))))",
            params![id,t.sid,now_ms()],|r|r.get::<_,bool>(0))? {
           return Err(invalid("delegation_expired"))
     }
@@ -220,6 +220,9 @@ pub(super) fn receipt(c: &Connection, t: &Turn, p: &Value) -> RpcResult {
 
 fn read(c: &Connection, t: &Turn, p: &Value) -> RpcResult {
     let a = access(c, t, p, "read")?;
+    public_read(c,&a,p,true)
+}
+pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool)->RpcResult{
     let sid = required(p, "groupId")?;
     let request = opt(p, "requestId")?;
     let mut status = None;
@@ -251,13 +254,13 @@ fn read(c: &Connection, t: &Turn, p: &Value) -> RpcResult {
         .unwrap_or(0)
         .max(a["after"].as_i64().unwrap());
     let limit = p["limit"].as_i64().unwrap_or(20).clamp(1, 50);
-    let mut q=c.prepare("SELECT m.seq,m.author,m.content,coalesce(g.name,e.name),e.id IS NOT NULL FROM messages m
+    let mut q=c.prepare("SELECT m.seq,m.author,m.content,coalesce(g.name,e.name),e.id IS NOT NULL,e.source='@caller' FROM messages m
  LEFT JOIN group_members g ON g.group_session_id=m.session_id AND g.id=m.author
  LEFT JOIN external_participants e ON e.target=m.session_id AND e.id=m.author
  WHERE m.session_id=?1 AND m.seq>?2 AND m.visibility='public' AND m.content<>'' AND
  (?3 IS NULL OR EXISTS(SELECT 1 FROM group_task_evidence ev JOIN delegations d ON d.target=ev.group_id AND d.target_send=ev.client_send_id WHERE d.id=?3 AND ev.kind='publicMessages' AND ev.ref=cast(m.seq AS TEXT)))
  ORDER BY m.seq LIMIT ?4")?;
-    let rows=q.query_map(params![sid,after,request,limit+1],|r|Ok(json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,Option<String>>(1)?,"text":r.get::<_,String>(2)?,"name":r.get::<_,Option<String>>(3)?,"external":r.get::<_,bool>(4)?})))?;
+    let rows=q.query_map(params![sid,after,request,limit+1],|r|Ok(json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,Option<String>>(1)?,"text":r.get::<_,String>(2)?,"name":r.get::<_,Option<String>>(3)?,"external":r.get::<_,bool>(4)?,"independent":r.get::<_,Option<bool>>(5)?.unwrap_or(false)})))?;
     let mut messages = vec![];
     let mut bytes = 0;
     let mut more = false;
@@ -270,7 +273,7 @@ fn read(c: &Connection, t: &Turn, p: &Value) -> RpcResult {
         bytes += row.to_string().len();
         messages.push(row);
     }
-    participation::read_back(c,&a,request,status.as_deref(),&jobs,&messages)?;
+    if consume {participation::read_back(c,a,request,status.as_deref(),&jobs,&messages)?;}
     Ok(
         json!({"source":"external_public_data","groupId":sid,"requestId":request,"status":status,"work":jobs,"afterSeq":messages.last().map(|v|&v["seq"]),"hasMore":more,"messages":messages}),
     )
@@ -335,11 +338,11 @@ pub(super) fn supervise(core: Core, sid: String, id: String) {
                 Ok(c.query_row(
                     "SELECT deadline>?
             AND e.revoked IS NULL
-            AND EXISTS(SELECT 1
+            AND (d.source='@caller' OR EXISTS(SELECT 1
             FROM group_work w
             WHERE w.sid=d.source
             AND w.execution=d.execution
-            AND w.state='active')
+            AND w.state='active'))
             FROM delegations d
             JOIN external_participants e ON e.id=d.participant
             WHERE d.id=?

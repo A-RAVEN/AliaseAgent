@@ -23,7 +23,18 @@ pub(super) fn decorate(c: &Connection, g: &mut Value) -> Result<(), RpcError> {
             WHERE target=?
             ORDER BY rowid",
     )?;
-    let participants=q.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"sourceMemberId":r.get::<_,String>(2)?,"name":r.get::<_,String>(3)?,"read":r.get::<_,bool>(4)?,"send":r.get::<_,bool>(5)?,"delegate":r.get::<_,bool>(6)?,"historyAfterSeq":r.get::<_,i64>(7)?,"revokedAt":r.get::<_,Option<i64>>(8)?,"mentionFailure":r.get::<_,Option<String>>(9)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut participants=q.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"sourceMemberId":r.get::<_,String>(2)?,"name":r.get::<_,String>(3)?,"read":r.get::<_,bool>(4)?,"send":r.get::<_,bool>(5)?,"delegate":r.get::<_,bool>(6)?,"historyAfterSeq":r.get::<_,i64>(7)?,"revokedAt":r.get::<_,Option<i64>>(8)?,"mentionFailure":r.get::<_,Option<String>>(9)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for a in &mut participants {
+        if a["sourceGroupId"]=="@caller" {
+            a["sourceKind"]=json!("independent");
+            a["callerId"]=a["sourceMemberId"].take();
+            a["avatarSeed"]=json!(crate::native::rpc::scope_seed(a["callerId"].as_str().unwrap()));
+            a["sourceGroupId"]=Value::Null;
+        }else{
+            a["sourceKind"]=json!("member");
+            a["sourceTemplate"]=json!(c.query_row("SELECT template_name FROM group_members WHERE group_session_id=? AND id=?",params![a["sourceGroupId"].as_str(),a["sourceMemberId"].as_str()],|r|r.get::<_,String>(0)).optional()?);
+        }
+    }
     let external = participants.iter().any(|p| p["id"] == g["ownerMemberId"]);
     let mut q = c.prepare(
         "SELECT id,source,target,source_send,target_send,trigger_seq,previous,status,reason,
@@ -35,6 +46,9 @@ pub(super) fn decorate(c: &Connection, g: &mut Value) -> Result<(), RpcError> {
             ORDER BY rowid DESC",
     )?;
     g["delegations"]=Value::Array(q.query_map([id],|r|Ok(json!({"requestId":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"groupId":r.get::<_,String>(2)?,"sourceClientSendId":r.get::<_,Option<String>>(3)?,"clientSendId":r.get::<_,String>(4)?,"triggerSeq":r.get::<_,i64>(5)?,"previousRequestId":r.get::<_,Option<String>>(6)?,"status":r.get::<_,String>(7)?,"reason":r.get::<_,Option<String>>(8)?,"noticeFailure":r.get::<_,Option<String>>(9)?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
+    for d in g["delegations"].as_array_mut().unwrap() {
+        if d["sourceGroupId"]=="@caller"{d["sourceGroupId"]=Value::Null;d["sourceKind"]=json!("independent");}
+    }
     g["externalParticipants"] = Value::Array(participants);
     g["ownerKind"] = json!(if external { "external" } else { "internal" });
     Ok(())
@@ -104,8 +118,11 @@ fn grant(
     member: &str,
     p: &Value,
 ) -> Result<String, RpcError> {
+    let name: String = if source=="@caller" {
+        c.query_row("SELECT name FROM independent_callers WHERE id=? AND revoked IS NULL",[member],|r|r.get(0)).optional()?.ok_or_else(||invalid("此调用者已失效"))?
+    } else {
     group(c, source)?;
-    let name: String = c
+    c
         .query_row(
             "SELECT name
             FROM group_members
@@ -116,7 +133,7 @@ fn grant(
             |r| r.get(0),
         )
         .optional()?
-        .ok_or_else(|| invalid("source_member_required"))?;
+        .ok_or_else(|| invalid("source_member_required"))?};
     if target == source
         || c.query_row(
             "SELECT EXISTS(SELECT 1
@@ -155,6 +172,7 @@ fn transfer(c: &Connection, target: &str, id: &str) -> Result<(), RpcError> {
             WHERE target=?1
             AND id=?2
             AND revoked IS NULL
+            AND source<>'@caller'
             AND can_send
             AND can_read
             AND can_delegate)",
@@ -201,7 +219,7 @@ fn lookup(c: &Connection, p: &Value) -> RpcResult {
             AND (?4 IS NULL
             OR client_key=?4)
             ORDER BY rowid")?;
-    let requests=q.query_map(params![src,req,send,key],|r|{
+    let mut requests=q.query_map(params![src,req,send,key],|r|{
  let s=|i|r.get::<_,Option<String>>(i);
  Ok(json!({"requestId":s(0)?,"sourceGroupId":s(1)?,"sourceMemberId":s(2)?,"sourceClientSendId":s(3)?,"executionId":s(4)?,"clientRequestId":s(5)?,"groupId":s(6)?,"participantId":s(7)?,"clientSendId":s(8)?,"triggerSeq":r.get::<_,Option<i64>>(9)?,"previousRequestId":s(10)?,"status":if s(12)?.as_deref()==Some("target_deleted"){Some("unavailable".to_owned())}else{s(11)?},"lastStatus":s(11)?,"reason":s(12)?,"createdAt":r.get::<_,i64>(13)?,"operation":s(14)?}))
  })?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -232,6 +250,13 @@ fn lookup(c: &Connection, p: &Value) -> RpcResult {
             )
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    for row in &mut requests {
+        if row["sourceGroupId"]=="@caller" {
+           row["sourceKind"]=json!("independent");
+           row["callerId"]=row["sourceMemberId"].take();
+           row["sourceGroupId"]=Value::Null;
+        }
+    }
     let mut events=vec![];
     for row in &requests {
         let mut q=c.prepare("SELECT seq,kind,ref,version,outcome,consumed,failure FROM participation_events WHERE request=? ORDER BY seq")?;
@@ -389,13 +414,17 @@ fn change(c: &Connection, method: &str, p: &Value) -> RpcResult {
             )?;
         }
         "group.participant.grant" => {
-            let participant = grant(
-                c,
-                id,
-                text(p, "sourceGroupId")?,
-                text(p, "sourceMemberId")?,
-                p,
-            )?;
+            let participant = if let Some(caller)=optional(p,"callerId")? {
+                if p.get("sourceGroupId").is_some() || p.get("sourceMemberId").is_some() || (boolean(p,"delegate",false)? && !boolean(p,"send",false)?)
+                    || !(boolean(p,"send",false)? || boolean(p,"read",false)?) {
+                    return Err(invalid("请选择一种来源并核对权限，委托还需发言权限"));
+                }
+                grant(c,id,"@caller",caller,p)?
+            } else {
+                let source=text(p,"sourceGroupId")?;
+                if source=="@caller"{return Err(invalid("请选择已登记调用者"))}
+                grant(c,id,source,text(p,"sourceMemberId")?,p)?
+            };
             return Ok(json!({"groupId":id,"participantId":participant}));
         }
         "group.participant.revoke" => {
@@ -474,6 +503,9 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             audit(&tx, &entry, method, "allowed")?;
             tx.commit()?;
             drop(c);
+            if matches!(method,"group.participant.grant"|"group.participant.revoke"|"group.owner.transfer"){
+                event(core,field(&entry,"groupId"),"group.settings.changed",json!({}));
+            }
             event(
                 core,
                 field(&entry, "groupId"),

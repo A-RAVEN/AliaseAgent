@@ -86,7 +86,7 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
         const incoming = d.groupId === groupId;
         const target = others.find(g => g.id === (incoming ? d.sourceGroupId : d.groupId));
         return <div key={d.requestId} className="flex flex-wrap gap-2 py-1">
-          {target ? go(target.id, (incoming ? '回到来源 · ' : '前往 · ') + target.title) : '关联群不可访问'}
+          {d.sourceKind==='independent' ? '应用外委托' : target ? go(target.id, (incoming ? '回到来源 · ' : '前往 · ') + target.title) : '关联群不可访问'}
           <span>#{d.triggerSeq} {status[d.status] ?? d.status}</span>
           {d.noticeFailure && <span>提醒未送达，{failureReason(d.noticeFailure)}。可查看原委托进度</span>}
           {d.previousRequestId && <span>追问 #{history.find(h => h.requestId === d.previousRequestId)?.triggerSeq ?? '历史委托'}</span>}

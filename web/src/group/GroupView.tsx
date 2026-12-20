@@ -1228,6 +1228,7 @@ export function GroupView({
       );
     }
     const isUser = author === null;
+    const visitor = group.externalParticipants?.find(p=>p.id===author);
     const original=<PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []}
                 scope={{ sessionId: group.id, publicSeq: item.seq ?? undefined }} />;
     const avatar = isUser
@@ -1260,8 +1261,8 @@ export function GroupView({
                 <path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/>
               </svg>
             </button>}
-          name={isUser ? null : group.externalParticipants?.find(p => p.id === author)
-            ? '外部 · ' + group.externalParticipants.find(p => p.id === author)?.name : item.authorName}
+          name={isUser ? null : visitor
+            ? visitor.name + (visitor.sourceKind==='independent'?' · 外部参与者（应用外）':' · 外部参与者') : item.authorName}
           onAvatarClick={phone && author && memberIds.has(author)
             ? event => openMember(author, event.currentTarget)
             : undefined}
@@ -2001,7 +2002,7 @@ export function GroupView({
               );
             })}
           </ul>
-          <Participants key={group.id} {...{group,sessions,client,onReload,onError,onNavigate,remote,editorRequest}} />
+          <Participants memberAvatars={memberAvatars} key={group.id} {...{group,sessions,client,onReload,onError,onNavigate,remote,editorRequest}} />
         </aside>
       </div>
 
@@ -2085,7 +2086,7 @@ export function GroupView({
               <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
                 真实上下文与占用
               </h2>
-              {gatewayMember(selectedMember) && <ContextSources key={group.id+':'+selectedMember.id}
+              {gatewayMember(selectedMember) && <ContextSources avatars={memberAvatars} key={group.id+':'+selectedMember.id}
                 sessionId={group.id} memberId={selectedMember.id} client={client}
                 origin={sourceTarget?.memberId===selectedMember.id ? sourceTarget : null}
                 revision={snapshotState?.snapshot?.capturedAt}
@@ -2296,7 +2297,7 @@ export function GroupView({
             </details>
         </div>}
       </GroupSettingsDialog>}
-      {editor==='retention' && keepMembers.length>0 && <KeepMessage key={group.id+':'+keepId}
+      {editor==='retention' && keepMembers.length>0 && <KeepMessage avatars={memberAvatars} key={group.id+':'+keepId}
         client={client} sessionId={group.id} members={keepMembers} messageId={keepId}
         memberId={keepMembers.find(m=>m.id===selectedMemberId)?.id ?? keepMembers[0].id}
         onClose={closeEditor} />}

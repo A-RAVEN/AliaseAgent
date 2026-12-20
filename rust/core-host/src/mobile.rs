@@ -422,7 +422,7 @@ async fn websocket(
             state
                 .host
                 .bridge
-                .serve_socket(socket, true, id, Some(ticket))
+                .serve_socket(socket, true,false, id, Some(ticket))
                 .await;
         }))
 }

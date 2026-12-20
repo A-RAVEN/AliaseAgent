@@ -1,0 +1,89 @@
+use super::*;
+
+pub(super) async fn execute(endpoint: &Endpoint, args: &[String]) -> Result<u8> {
+    let action = args.first().map(String::as_str).unwrap_or("");
+    if args.len() != 1
+        || !matches!(
+            action,
+            "whoami" | "read" | "post" | "delegate" | "events" | "receipt"
+        )
+    {
+        return Err(Error::Input("participant whoami | read | post | delegate | receipt | events。post 只发言，delegate 会请求群内模型回复。详见 --help。".into()));
+    }
+    let id = env::var("ALIASAGENT_CALLER")
+        .map_err(|_| Error::Input("当前调用环境未绑定，请设置已登记的 ALIASAGENT_CALLER".into()))?;
+    let mut p = if action == "whoami" {
+        json!({})
+    } else {
+        let mut raw = Vec::new();
+        std::io::stdin().read_to_end(&mut raw).map_err(connection)?;
+        stdin_object(&raw)?
+    };
+    let wait = if action == "events" {
+        p.as_object_mut()
+            .unwrap()
+            .remove("waitMs")
+            .map(|v| {
+                v.as_u64()
+                    .ok_or_else(|| Error::Input("waitMs 应为非负整数".into()))
+            })
+            .transpose()?
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let start = Instant::now();
+    let mut waiting = false;
+    loop {
+        let url = format!("{}?chat=participant", endpoint.url());
+        let config = WebSocketConfig::default()
+            .max_frame_size(Some(MAX_TEXT))
+            .max_message_size(Some(MAX_TEXT));
+        let (mut socket, _) = timeout(
+            Duration::from_secs(5),
+            connect_async_with_config(url, Some(config), false),
+        )
+        .await
+        .map_err(connection)?
+        .map_err(connection)?;
+        let hello = request(&mut socket, 1, "participant.hello", &json!({"callerId":id})).await?;
+        if hello["profile"] != endpoint.profile
+            || endpoint
+                .root
+                .as_ref()
+                .is_some_and(|root| hello["rootTag"] != caller_key::root_tag(root))
+        {
+            return Err(connection("核心身份或数据根不匹配"));
+        }
+        let nonce = hello["challenge"]
+            .as_str()
+            .ok_or_else(|| connection("核心不支持独立参与"))?;
+        let proof = caller_key::sign(&endpoint.profile, &id, nonce, action, &p)
+            .ok_or_else(|| Error::Input("本机缺少对应调用者的有效绑定，请核对调用环境".into()))?;
+        let v = request(
+            &mut socket,
+            2,
+            "participant.invoke",
+            &json!({"action":action,"input":p,"proof":proof}),
+        )
+        .await?;
+        let _ = socket.close(None).await;
+        if wait == 0
+            || start.elapsed() >= Duration::from_millis(wait)
+            || !v["events"].as_array().is_some_and(Vec::is_empty)
+        {
+            println!("{v}");
+            return Ok(0);
+        }
+        if !waiting {
+            eprintln!("正在等待新事件，按 Ctrl+C 可停止等待");
+            waiting = true;
+        }
+        p["cursor"] = v["cursor"].clone();
+        sleep(
+            Duration::from_millis(500)
+                .min(Duration::from_millis(wait).saturating_sub(start.elapsed())),
+        )
+        .await;
+    }
+}
