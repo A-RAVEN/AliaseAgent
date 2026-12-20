@@ -3,7 +3,7 @@
 use super::*;
 pub(super) mod forecast;
 
-fn counts(raw: &Value) -> Value {
+pub(super) fn counts(raw: &Value) -> Value {
     let mut out = json!({});
     for path in [
         "/input_tokens",
@@ -30,7 +30,7 @@ fn counts(raw: &Value) -> Value {
     out
 }
 
-fn normalize(v: &Value) -> Result<(i64, &'static str), &'static str> {
+pub(super) fn normalize(v: &Value) -> Result<(i64, &'static str), &'static str> {
     if v.as_object()
         .unwrap()
         .values()

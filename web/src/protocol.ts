@@ -82,6 +82,8 @@ export interface Session {
  */
 export interface CoreClient {
   onCodexAccountChanged?(handler: () => void): () => void;
+  onStatus?(handler:(s:ConnectionStatus)=>void):()=>void;
+  onReading?(handler: (groupId:string) => void): () => void;
   onEvent?(handler: (event: AgentEvent) => void): () => void;
   onPairedAction?(handler: (action: string, id?: string) => void): () => void;
   request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
@@ -260,7 +262,9 @@ export interface SessionSwitchResult {
 export interface Message {
   id: string;
   hasProcess?: boolean;
-  presentation?: { clientSendId: string; order: number; seq: number; position: 'main' | 'process'; firstFolded?: number; answeredClientSendId?:string; source?:string; stepId?:string; audience?:string; reason: string; pending?: boolean };
+  missingDelivery?:boolean;
+  presentation?: { clientSendId: string; order: number; seq: number; position: 'main' | 'process'; firstFolded?: number; attemptId?:string; partial?:boolean; validTitles?: string[];
+    delivery?: {workId:string; submit:number; confirm:number}[]; attention?:string; reminders?:string[]; answeredClientSendId?:string; source?:string; stepId?:string; audience?:string; reason: string; pending?: boolean };
   clientSendId?: string;
   seq: number | null;
   sessionId: string;
@@ -407,6 +411,11 @@ export class RpcClient {
   private url: string | null = null;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
+  private readonly readingHandlers = new Set<(groupId:string)=>void>();
+  onReading(handler:(groupId:string)=>void) {
+    this.readingHandlers.add(handler);
+    return () => { this.readingHandlers.delete(handler); };
+  }
   private readonly eventHandlers = new Set<(event: AgentEvent) => void>();
   private readonly codexAccountHandlers = new Set<() => void>();
   private readonly workspaceHandlers = new Set<(target: WorkspaceTarget) => void>();
@@ -764,6 +773,11 @@ export class RpcClient {
       for (const handler of this.workspaceHandlers) handler(destination);
       return;
     }
+    if (decoded.method === 'group.reading.changed') {
+      const id=(decoded.params as {groupId?:string})?.groupId;
+      if(id) for(const handle of this.readingHandlers) handle(id);
+      return;
+    }
     if (decoded.method === 'agent.event' && decoded.params) {
       for (const handler of this.eventHandlers) {
         handler(decoded.params as AgentEvent);
@@ -1013,6 +1027,7 @@ export const GROUP_RPC_METHODS = [
   'group.member.update',
   'group.send',
   'group.view',
+  'group.reading',
   // change `custom-workspace`：切换组的共享工作路径（第十一个群聊方法）。
   'group.setWorkspace',
 ] as const;

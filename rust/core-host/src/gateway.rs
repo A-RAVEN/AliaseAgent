@@ -651,13 +651,19 @@ pub(crate) mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             for n in 1..=count {
-                respond(&listener, label, stall, fail_on == Some(n), n).await;
+                respond(&listener, label, stall, fail_on == Some(n), n,None).await;
             }
         });
         (url, task)
     }
 
-    async fn respond(listener: &TcpListener, label: &str, stall: bool, fail: bool, n: usize) {
+    type Gate = (tokio::sync::oneshot::Sender<Value>,tokio::sync::oneshot::Receiver<()>);
+    pub(crate) async fn deferred_summary(gate:Gate)->(String,tokio::task::JoinHandle<()>) {
+        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url=format!("http://{}",listener.local_addr().unwrap());
+        (url,tokio::spawn(async move{respond(&listener,"summary-carrier",false,false,1,Some(gate)).await;}))
+    }
+    async fn respond(listener: &TcpListener, label: &str, stall: bool, fail: bool, n: usize,gate:Option<Gate>) {
         let (mut connection, _) = listener.accept().await.unwrap();
         let mut wire = Vec::new();
         let header_end = loop {
@@ -688,6 +694,10 @@ pub(crate) mod tests {
         }
         let request: Value =
             serde_json::from_slice(&wire[header_end..header_end + length]).unwrap();
+        if let Some((sent,resume))=gate{
+            sent.send(request.clone()).unwrap();
+            resume.await.unwrap();
+        }
         assert_eq!(request["model"], label);
         assert_eq!(request["stream"], true);
         if matches!(label, "queued-budget" | "long-tool-run") {

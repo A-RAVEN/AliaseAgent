@@ -387,9 +387,11 @@ aliasagent call mcp.status --empty
 
 ## 群聊里查看协作原文
 
-默认先显示讨论和结果。点击提问下的「查看过程」可以按顺序看认领、交接、提交和工具记录。点「全部消息」按发言时间阅读，点「精简显示」恢复默认。旧版没有可靠来源的发言继续显示。两种模式都保留原件，成员收到的公开消息相同。
+默认先显示讨论和结果。点击提问下的「查看过程」可以按顺序看认领、交接、提交和工具记录。在群内选择「全部消息」按发言时间阅读，选择「默认」恢复折叠。旧版「精简显示」对应现在的默认模式。没有可靠来源的历史发言继续显示。三种模式都保留原件，成员收到的公开消息相同。
 
 CLI 先用 `group.task.get` 查询原发送，再从 `publicMessages` 选取序号。`message.query` 和普通任务查询保留原文。可选的 `presentation.position` 表示主线（main）或过程（process）。`source`、`audience`、`reason` 分别表示来源、声明的用途和实际显示依据。缺失时显示原文。分页重连时可向消息查询传 `presentationFor` 发送标识数组，用 `presentationUpdates` 按序号校正已加载的历史。任务查询的 `publicOnly` 模式只返回消息引用、作者和顺序，原文由已有权限的历史记录提供。
+
+有工作时，按同一次成功验收、实际送达和公开提交选择结果。成员自报的用途不决定展示。交付条目的 `presentation.delivery` 列出工作、提交和确认序号，`partial` 表示原答复只对其中部分工作有效。成员提出的风险、问题和纠错在过程入口按作者汇总，系统告警单独显示。
 
 以下示例沿用已选定的群、发送和消息。用 `workspace.show` 设置目标，用 `workspace.inspect` 只读核对。同一时刻只保留一个就绪工作区。
 
@@ -413,3 +415,23 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 ## 核对视频发送和回复
 
 `group.draft.importVideo` 接受 `groupId`、当前 `draftVersion` 和含路径的原句。先查 `workspace.inspect` 确认输入区没有别人的草稿，再按[视频指南](video.md)核对卡片。直接调用 `group.send` 时传 `text`、同一组 `videoIds` 和唯一的 `clientSendId`。这条命令独立发送，前台输入区可能仍留有草稿，勿再次发送。用原发送标识读取 `group.task.get` 和 `context.usage.list`，分别核对公开回答和本次请求实际上传的帧。查看历史时以 `message.query` 的可见记录为准，工作事件与成员私有过程分别查询。
+
+### 按群启用或停用精简阅读
+
+使用 `aliasagent.exe --profile dev call group.reading`，从标准输入提供 JSON。每次带上 `groupId`，由连接确定本机或配对身份。不能指定另一个阅读者。阅读本身不授予成员任何新权限。
+
+| action | 操作与参数 |
+| --- | --- |
+| `preview`、`state` | 查看可用模板、服务地址、模型、外发范围与费用提示。只读，不请求模型 |
+| `enable` | 用户明确接受后，传所选 `template`、同一项的 `confirmation` 和 `confirm=true`。只自动处理此后在精简模式内新确认且已结清的交付 |
+| `mode` | 用 `display=default`、`all` 或已授权的 `brief` 切换。切出精简停止自动生成。回看历史不会补跑 |
+| `get` | 传 `clientSendId` 与交付原件 `seq`，查状态、原件来源、当前摘要和用量。只读 |
+| `generate`、`retry` | 使用同一原件参数。按条生成可能收费，同一版本已有结果时直接读回。只对失败记录重试时加上最近的 `request`，不重做群工作 |
+| `disable` | 撤回该群的摘要授权并恢复默认 |
+
+```powershell
+@{groupId=$groupId; action='preview'} | ConvertTo-Json | .\aliasagent.exe --profile dev call group.reading
+@{groupId=$groupId; action='get'; clientSendId=$sendId; seq=$seq} | ConvertTo-Json | .\aliasagent.exe --profile dev call group.reading
+```
+
+`workspace.show` 可用 `display='brief'` 进入已启用的精简模式。定位 `messageSeq` 展开对应原文。目标或授权变化、来源不适用、未配置服务时保留原文，重新预览后再决定是否启用。不要替用户确认外发。

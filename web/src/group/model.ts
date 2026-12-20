@@ -23,6 +23,7 @@ export interface GroupLane {
 
 export interface GroupTimelineItem {
   hasProcess?: boolean;
+  missingDelivery?:boolean;
   createdAt?:number;
   presentation?: Message['presentation'];
   clientSendId?: string;
@@ -185,6 +186,7 @@ export function splitGroupMessages(
       messageId: message.id,
       ...(message.createdAt ? {createdAt:message.createdAt}:{}),
       ...(message.presentation ? { presentation: message.presentation } : {}),
+      ...(message.missingDelivery ? {missingDelivery:true} : {}),
       ...(message.hasProcess ? { hasProcess: true } : {}),
       ...(message.clientSendId ? { clientSendId: message.clientSendId } : {}),
       ...(message.videoIds?.length ? {videoIds:message.videoIds}:{}),

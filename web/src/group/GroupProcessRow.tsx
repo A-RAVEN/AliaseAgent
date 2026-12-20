@@ -127,6 +127,7 @@ export function GroupProcessRow({ row, groupId, client, memberName, reading, rev
       {running ? memberName(running.memberId) + ' 正在处理 · ' : ''}
       {!open && failed.length > 0 && <span className="text-warn">{failed.length} 项工作未完成 · </span>}
       {open ? '收起过程' : '查看过程'}
+      {!!row.reminders?.length && <span className="text-accent"> · 成员有提醒（{row.reminders.map(memberName).join('、')}）</span>}
       {!!row.folded?.length && <span> · {row.folded.length} 条协作消息</span>}
     </button>
     {open && <div className="space-y-2 rounded-card border border-line bg-surface p-2 [overflow-wrap:anywhere]">

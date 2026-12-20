@@ -187,6 +187,7 @@ pub(super) fn round(system: &mut String, owner: bool, forced: bool) -> Value {
         },
         "required":["pass","message"]
     });
+    schema["properties"]["attention"] = crate::native::chat::presentation::attention();
     schema["properties"]["audience"] = crate::native::chat::presentation::audience();
     let (name, description) = if owner {
         schema["properties"]["members"] = json!({"type":"array","items":{"type":"string"},

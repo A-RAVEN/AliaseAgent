@@ -45,6 +45,11 @@ fn thinking(explicit: Option<&str>, catalog: &Value) -> (String, String) {
     }
 }
 
+pub(super) fn needs_output_limit(provider:&Value)->bool{
+    let base=provider["base_url"].as_str().unwrap_or("").trim();
+    base.is_empty() || reqwest::Url::parse(base).ok().is_some_and(|u|u.host_str()==Some("api.anthropic.com"))
+}
+
 impl Config {
     // A visual delegate can switch both provider and model after Config::load.
     pub(super) fn catalog_output(&self) -> Option<i64> {
@@ -54,9 +59,7 @@ impl Config {
     }
 
     pub(super) fn resolve_output(&self, budget: &mut Value, summary: bool) {
-        let base = self.provider["base_url"].as_str().unwrap_or("").trim();
-        let required = base.is_empty() || reqwest::Url::parse(base).ok()
-            .is_some_and(|u| u.host_str() == Some("api.anthropic.com"));
+        let required = needs_output_limit(&self.provider);
         let ceiling = self.catalog_output();
         let remaining = self.window.saturating_sub(budget["inputTokens"].as_i64().unwrap_or(self.window));
         let requested = (remaining > 0 && (required || (!summary && ceiling.is_some())))

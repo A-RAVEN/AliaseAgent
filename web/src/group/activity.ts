@@ -109,6 +109,7 @@ export interface ProcessRow {
   calls: GroupActivity[];
   events: WorkRecord[];
   firstFolded?:number;
+  reminders?: string[];
   folded?: GroupTimelineItem[];
 }
 
@@ -176,6 +177,8 @@ export function groupTimelineRows(
   for (const message of timeline) {
     if (message.presentation?.firstFolded && message.seq != null)
       process(message.presentation.clientSendId,message.seq).firstFolded=message.presentation.firstFolded;
+    if (message.presentation?.reminders?.length && message.seq != null)
+      process(message.presentation.clientSendId,message.seq).reminders=message.presentation.reminders;
     if (message.hasProcess && message.clientSendId && message.seq != null)
       process(message.clientSendId, message.seq);
   }

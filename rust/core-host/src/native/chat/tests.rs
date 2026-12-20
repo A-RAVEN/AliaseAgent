@@ -1266,9 +1266,9 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     assert!(!a.speech.as_ref().unwrap().foreground());
     b.speech = Some(Arc::new(speech::Speech::new(floor.clone(), next.await, 0)));
     let send = |id: &str, input: Value| speech_tool(&a, id, "group_send", input);
-    let first = send("1", json!({"message":"draft","audience":"group"})).unwrap();
+    let first = send("1", json!({"message":"draft","audience":"group","attention":"risk"})).unwrap();
     assert_eq!(first["status"], "queued");
-    assert_eq!(first, send("1", json!({"message":"draft","audience":"group"})).unwrap());
+    assert_eq!(first, send("1", json!({"message":"draft","audience":"group","attention":"risk"})).unwrap());
     assert!(
         speech_tool(
             &b,
@@ -1316,6 +1316,10 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     let public = task["publicMessages"].as_array().unwrap();
     let find = |s:&str| public.iter().find(|v|v["content"]==s).unwrap()["presentation"].clone();
     assert_eq!(find("updated")["edited"],true);
+    let updated:String=db(&core).unwrap().query_row("SELECT e.detail FROM group_task_evidence e JOIN messages m
+      ON m.session_id=e.group_id AND m.seq=CAST(e.ref AS INTEGER) WHERE e.group_id=? AND e.kind='publicMessages' AND m.content='updated'",[&sid],|r|r.get(0)).unwrap();
+    assert!(serde_json::from_str::<Value>(&updated).unwrap()["attention"].is_null());
+    assert_eq!(find("delivered")["workSeq"],task["workEvents"].as_array().unwrap().iter().find(|e|e["action"]=="submit").unwrap()["seq"]);
     assert_eq!(find("updated")["position"],"main");
     assert_eq!(find("on it")["source"],"claim");
     assert_eq!(find("delivered")["source"],"submit");

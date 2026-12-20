@@ -13,6 +13,7 @@ use tokio::sync::{
 };
 
 mod board;
+pub(super) mod brief;
 mod cross;
 mod display;
 pub(crate) mod external;

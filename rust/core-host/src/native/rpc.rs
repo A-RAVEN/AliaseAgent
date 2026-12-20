@@ -159,6 +159,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
             | "group.step.retry"
             | "group.update"
             | "group.view"
+            | "group.reading"
             | "group.workspaceDirectories"
             | "imageGeneration.setDefault"
             | "mcp.status"
@@ -246,6 +247,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
 
 async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Value) -> RpcResult {
     tools::ready(method, p).await;
+    let permit = device;
     let resolved = device
         .map(|hash| {
             core.mobile
@@ -295,6 +297,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 .await
                 .ok_or_else(unknown)?
         }
+        "group.reading" => chat::brief::rpc(core, permit, p).await,
         "group.list" | "session.list" if device.is_some() => {
             let mut page = store::handle(core, method, p).await.ok_or_else(unknown)??;
             filter_group_links(

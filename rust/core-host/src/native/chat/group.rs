@@ -277,6 +277,9 @@ impl Chain {
         if latest {
             self.latest_outcome = Some((task_status.into(), task_reason.into(), error));
         }
+        if task_status=="completed" && let Some(send)=client {
+            brief::settled(core,sid,send);
+        }
         request.settled = true;
         Ok(())
     }
@@ -599,8 +602,10 @@ impl Chain {
                         step["finalText"] = json!(reply.text);
                         "replied"
                     };
+                    step["routed"]=json!(false);
                     if turn.mode() == "owner" {
-                        let route = json!({"ownerMemberId":turn.member(),"triggerSeq":lease["triggerSeq"],"selectedMemberIds":reply.routes,
+                        step["routed"] = json!(!reply.routes.is_empty());
+                        let route = json!({"stepId":step_id,"attemptId":attempt,"ownerMemberId":turn.member(),"triggerSeq":lease["triggerSeq"],"selectedMemberIds":reply.routes,
                         "model":model,"inputTokens":meter.input,"outputTokens":meter.output,"fallback":false,
                         "reason":if reply.routes.is_empty(){Some("群主判断无人需要回应（选空）")}else{None}});
                         ledger::evidence(

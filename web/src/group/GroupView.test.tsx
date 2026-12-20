@@ -1662,10 +1662,10 @@ it('按原序号折叠两份交接，全部、恢复和直接定位都保留原�
   fireEvent.click(screen.getByText(/查看过程/));
   await waitFor(()=>expect(ids()).toEqual([814,816,833,835,849]));
   expect(screen.getAllByText('相同交接')).toHaveLength(2);
-  fireEvent.click(screen.getByText('全部消息'));
+  fireEvent.change(screen.getByLabelText('群聊阅读方式'),{target:{value:'all'}});
   expect(ids()).toEqual([814,816,833,835,849]);
   expect(within(screen.getByLabelText('过程记录')).queryByText('提交814')).toBeNull();
-  fireEvent.click(screen.getByText('精简显示'));
+  fireEvent.change(screen.getByLabelText('群聊阅读方式'),{target:{value:'default'}});
   fireEvent.click(screen.getByText(/收起过程/));
   expect(ids()).toEqual([849]);
   const editor={target:'groupComposer' as const,id:'g-1',clientSendId:'s',messageSeq:833};
@@ -1705,4 +1705,125 @@ it('子群草稿的模板和创建者失效时要求重选，不会改为授权�
   expect(screen.getByText(/已不可用，请重新选择/)).toBeTruthy();
   fireEvent.submit(screen.getByText('创建子群').closest('form')!);
   expect(request.mock.calls.some(call=>String(call[0])==='group.child.create')).toBe(false);
+});
+
+it('精简先预览，取消、读回和定位不生成；失败只重试一条摘要，能看原件',async()=>{
+  let enabled=false;
+  let status='failed';
+  const log:string[]=[];
+  const request=vi.fn(async (_:string,p:Record<string,unknown>)=>{
+    const action=String(p.action);
+    log.push(action);
+    if(action==='enable'){
+      expect(p).toMatchObject({confirmation:'scope',confirm:true,template:'general'});
+      enabled=true;
+    }
+    if(action==='retry'){expect(p.request).toBe('old');status='ready'}
+    if(['retry','get'].includes(action))return {status,request:'old',message:'摘要未生成',text:'短版',
+      source:{groupId:'g-1',clientSendId:'s',seq:999,target:{model:'模型'}}};
+    return {enabled,display:enabled?'brief':'default',choices:[{template:'general',service:'网关',model:'模型',origin:'https://example.invalid',confirmation:'scope'}],scope:'可能收费'};
+  });
+  const timeline:GroupTimelineItem[]=[{seq:999,role:'assistant',author:'a',authorName:'甲',content:'实际交付',
+    presentation:{seq:999,clientSendId:'s',position:'main',reason:'delivery',delivery:[{workId:'v',submit:991,confirm:996}],order:999}}];
+  const {update}=renderGroup({members:[member('a','甲')],timeline,client:{request,onReading:()=>()=>{}} as unknown as CoreClient});
+  const choose=()=>fireEvent.change(screen.getByLabelText('群聊阅读方式'),{target:{value:'brief'}});
+  choose();
+  expect(await screen.findByText('可能收费')).toBeTruthy();
+  fireEvent.click(within(screen.getByRole('region',{name:'摘要设置'})).getByText('取消'));
+  expect(log).toEqual(['state','preview']);
+  choose();
+  fireEvent.click(await screen.findByText('同意发送并启用精简'));
+  const retry=await screen.findByText(/重试摘要/);
+  expect(screen.getByText('实际交付')).toBeTruthy();
+  fireEvent.click(retry);
+  expect(await screen.findByText('短版')).toBeTruthy();
+  fireEvent.click(screen.getByText('查看原文'));
+  expect(screen.getByText('实际交付')).toBeTruthy();
+  fireEvent.click(screen.getByText('查看摘要'));
+  update({editorRequest:{editor:{target:'groupComposer',id:'g-1',clientSendId:'s',messageSeq:999},done:vi.fn()}});
+  expect(await screen.findByText('实际交付')).toBeTruthy();
+  expect(log.filter(a=>a==='retry')).toHaveLength(1);
+  expect(log).not.toContain('generate');
+});
+
+it('成员提醒合并到同一过程，不用原话生成系统警报',async()=>{
+  const timeline:GroupTimelineItem[]=[10,11].map(seq=>({seq,role:'assistant',author:'a',authorName:'甲',content:'请注意'+seq,
+    presentation:{seq,clientSendId:'s',position:'process',reason:'work',attention:'risk',reminders:['a'],order:seq}}));
+  renderGroup({members:[member('a','甲')],timeline});
+  expect(screen.getAllByText(/成员有提醒（甲）/)).toHaveLength(1);
+  expect(screen.queryByText('请注意10')).toBeNull();
+  fireEvent.click(screen.getByText(/查看过程/));
+  expect(await screen.findByText('请注意11')).toBeTruthy();
+});
+
+it('跨群定位在授权回包之前直接设置模式，显示原件，停用失败保留当前选择', async()=>{
+  let changed:((e:{groupId:string;type:string;data:Record<string,unknown>})=>void)|undefined;
+  let superseded=false;
+  const actions:string[]=[];
+  const request=vi.fn(async (_:string,p:Record<string,unknown>)=>{
+    actions.push(String(p.action));
+    if(p.action==='state')return new Promise(()=>{});
+    if(p.action==='mode'&&p.display==='default')throw new Error('offline');
+    if(p.action==='get'){
+      if(superseded)throw new Error('reopened');
+      return {status:'ready',text:'短版',source:{groupId:'g-1',clientSendId:'s',seq:999,target:{model:'m'}}};
+    }
+    return {display:'brief',enabled:true,choices:[]};
+  });
+  const timeline:GroupTimelineItem[]=[{seq:999,role:'assistant',author:'a',authorName:'甲',content:'原件',
+    presentation:{seq:999,clientSendId:'s',position:'main',reason:'delivery',delivery:[{workId:'v',submit:991,confirm:996}],order:999}}];
+  const {update}=renderGroup({members:[member('a','甲')],timeline,client:{request,onReading:()=>()=>{},
+    onEvent:(h:typeof changed)=>{changed=h;return ()=>{}}} as unknown as CoreClient});
+  const editor={target:'groupComposer' as const,id:'g-1',clientSendId:'s',display:'brief' as const,messageSeq:999};
+  update({editorRequest:{editor,done:vi.fn()}});
+  await screen.findByText('查看摘要');
+  expect(inspectEditor(editor)).toMatchObject({matched:true,display:'brief'});
+  expect(actions).not.toContain('preview');
+  update({editorRequest:undefined});
+  fireEvent.click(screen.getByText('查看摘要'));
+  expect(inspectEditor(editor).matched).toBe(false);
+  expect(inspectEditor({...editor,display:'default' as const})).toEqual({matched:false});
+  update({editorRequest:{editor:{...editor},done:vi.fn()}});
+  await screen.findByText('查看摘要');
+  expect(screen.getByText('原件')).toBeTruthy();
+  expect(inspectEditor(editor)).toMatchObject({matched:true,display:'brief'});
+  update({editorRequest:undefined});
+  fireEvent.click(await screen.findByText('查看摘要'));
+  fireEvent.change(screen.getByLabelText('群聊阅读方式'),{target:{value:'default'}});
+  await screen.findByText(/阅读设置未能确认/);
+  expect((screen.getByLabelText('群聊阅读方式') as HTMLSelectElement).value).toBe('brief');
+  superseded=true;
+  act(()=>changed?.({groupId:'g-1',type:'group.work',data:{action:'reopen',workId:'v'}}));
+  expect(await screen.findByText('原件')).toBeTruthy();
+  expect(screen.queryByText('短版')).toBeNull();
+});
+
+it('切到全部消息同时定位发言，延迟回执前不能消耗跳转',async()=>{
+  let release!:(value:unknown)=>void;
+  const gate=new Promise(r=>{release=r});
+  const client={onReading:()=>()=>{},request:async(method:string,p:Record<string,unknown>)=>{
+    if(method==='group.task.get')return {groupId:'g-1',clientSendId:'s',publicMessages:[{seq:1012,author:'a'}]};
+    if(p.action==='mode')return gate;
+    return {display:'default',enabled:false,choices:[]};
+  }} as unknown as CoreClient;
+  const {update}=renderGroup({members:[member('a','甲')],client,timeline:[
+    {seq:1012,role:'assistant',author:'a',authorName:'甲',content:'派工',
+      presentation:{seq:1012,clientSendId:'s',position:'process',reason:'work',order:1012}}
+  ]});
+  fireEvent.click(screen.getByText(/查看过程/));
+  await screen.findByText('派工');
+  const motions:string[]=[];
+  const before=HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView=function(){
+    if(this.dataset.seq==='1012')motions.push(this.closest('[data-group-conversation]')!.getAttribute('data-display')!);
+  };
+  try{
+    const editor={target:'groupComposer' as const,id:'g-1',clientSendId:'s',display:'all' as const,messageSeq:1012};
+    update({editorRequest:{editor,done:vi.fn()}});
+    await act(async()=>{await new Promise(requestAnimationFrame)});
+    expect(motions).toEqual([]);
+    await act(async()=>{release({display:'all',choices:[],enabled:false})});
+    await waitFor(()=>expect(motions).toEqual(['all']));
+    expect(inspectEditor(editor)).toMatchObject({matched:true,inProcess:false});
+  }finally{HTMLElement.prototype.scrollIntoView=before}
 });

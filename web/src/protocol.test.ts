@@ -375,6 +375,7 @@ describe('群聊协议形状', () => {
       'group.member.update',
       'group.send',
       'group.view',
+      'group.reading',
       'group.setWorkspace',
     ]);
   });

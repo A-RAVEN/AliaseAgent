@@ -74,10 +74,13 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
         let sid = p["id"].as_str().ok_or_else(invalid)?;
         let check = |k:&str| p.get(k).is_some();
         if p.as_object().unwrap().keys().any(|k| !matches!(k.as_str(),"target"|"id"|"display"|"clientSendId"|"messageSeq"|"expanded"))
-            || check("display") && !matches!(p["display"].as_str(),Some("all"|"default"))
+            || check("display") && !matches!(p["display"].as_str(),Some("all"|"default"|"brief"))
             || check("expanded") && !p["expanded"].is_boolean()
             || check("messageSeq") && (p["messageSeq"].as_i64().is_none_or(|s|s<=0) || p["expanded"]==false) {
             return Err(invalid());
+        }
+        if method=="workspace.show" && p["display"]=="brief" {
+            super::chat::brief::check_desktop(core,sid)?;
         }
         let db=core.db.lock().unwrap();
         if !check("clientSendId") {
@@ -171,7 +174,7 @@ fn summary(state: &Value) -> RpcResult {
         let ok = match key.as_str() {
             "draftVersion"=>value.as_str().is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()),
             "videoIds"=>value.as_array().is_some_and(|a|a.iter().all(|v|v.as_str().and_then(|s|s.strip_prefix("vid_")).is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()))),
-            "display"=>matches!(value.as_str(),Some("all"|"default")),
+            "display"=>matches!(value.as_str(),Some("all"|"default"|"brief")),
             "messageSeq"=>value.as_u64().is_some(),
             "modelSelected"|"imageEnabled"|"needsConfirmation"|"nameConflict"|"automaticName"|"inProcess"|"playable"|"importing"|"expanded"=>value.is_boolean(),
             "videoId"=>value.as_str().is_some_and(|s|s.starts_with("vid_") && uuid::Uuid::parse_str(&s[4..]).is_ok()),

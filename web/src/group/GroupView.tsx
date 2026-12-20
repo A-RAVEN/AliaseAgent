@@ -35,6 +35,7 @@ import type {
 } from '../protocol';
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
 import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
+import { BriefAnswer, useGroupReading } from './GroupReading';
 import { GroupProcessRow } from './GroupProcessRow';
 import { currentJobs, groupTimelineRows, type GroupActivity, type WorkRecord } from './activity';
 import { GroupActivityRow } from './GroupActivityRow';
@@ -88,7 +89,7 @@ import {
   type WorkspaceDirsResult,
 } from '../workspace/picker';
 
-type TimelineAnchor = { key: string; offset: number };
+type TimelineAnchor = { key: string; offset: number; processKey?: string };
 
 function captureTimelineAnchor(scroller: HTMLElement): TimelineAnchor | null {
   const top = scroller.getBoundingClientRect().top;
@@ -96,16 +97,17 @@ function captureTimelineAnchor(scroller: HTMLElement): TimelineAnchor | null {
     .filter(element => element.getBoundingClientRect().bottom > top);
   const row = candidates.find(el => el.dataset.seq && el.getBoundingClientRect().top < scroller.getBoundingClientRect().bottom) ?? candidates[0];
   return row?.dataset.timelineKey
-    ? { key: row.dataset.timelineKey, offset: row.getBoundingClientRect().top - top }
+    ? { key: row.dataset.timelineKey, processKey:row.dataset.processKey, offset: row.getBoundingClientRect().top - top }
     : null;
 }
 
 function restoreTimelineAnchor(scroller: HTMLElement, anchor: TimelineAnchor | null): boolean {
   if (!anchor) return false;
-  const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-timeline-key]'))
-    .find(element => element.dataset.timelineKey === anchor.key);
+  const rows = Array.from(scroller.querySelectorAll<HTMLElement>('[data-timeline-key]'));
+  const original = rows.find(element => element.dataset.timelineKey === anchor.key);
+  const row = original ?? (anchor.processKey && rows.find(element => element.dataset.timelineKey === anchor.processKey));
   if (!row) return false;
-  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - (original ? anchor.offset : 0);
   return true;
 }
 
@@ -226,19 +228,15 @@ export function GroupView({
     follow: true,
     members: new Map<string | null, number>(),
     detailsOffset: 0,
-    all: false,
     composerExpanded: false,
     groups: {} as Record<string, boolean>,
     tools: {} as Record<string, boolean>,
     activities: {} as Record<string, boolean>,
   }));
-  const [display, setDisplay] = useState({reading, all:reading.all});
-  const all = display.reading === reading ? display.all : reading.all;
-  const showAll = (value:boolean) => {
+  const display=useGroupReading(client,group.id,()=>{
     if (timelineRef.current) timelinePageAnchor.current=captureTimelineAnchor(timelineRef.current);
-    reading.all = value;
-    setDisplay({reading, all:value});
-  };
+  });
+  const all=display.mode==='all';
   const [composerExpanded, setComposerExpanded] = useState(reading.composerExpanded);
   const draftInput = useRef<HTMLTextAreaElement>(null);
   const [speakerError, setSpeakerError] = useState<string | null>(null);
@@ -1021,15 +1019,25 @@ export function GroupView({
     setMembersOpen(false);
     if (nextTab === 'chat') setChatUnread(false);
   };
+  const changingDisplay = useRef<EditorRequest | null>(null);
   const lastProcessPage = useRef<{ request: EditorRequest; first?: number | null } | null>(null);
   const request = editorRequest?.editor.target === 'groupComposer' ? editorRequest.editor : undefined;
   const revealSend = request?.clientSendId;
-  const [jump, setJump] = useState<{seq:number}>();
+  const [jump, setJump] = useState<{seq:number;display?:'default'|'brief'|'all'}>();
+  const waitingForMode=!!jump?.display && display.mode!==jump.display;
+  const [located,setLocated]=useState<{seq:number}>();
+  useLayoutEffect(()=>{if(jump)setLocated(jump)},[jump]);
   const jumpTarget = timeline.find(m => m.seq === jump?.seq);
-  const jumpSend = !all && jumpTarget?.presentation?.position === 'process' ? jumpTarget.presentation.clientSendId : undefined;
+  const jumpSend = !waitingForMode && !all && jumpTarget?.presentation?.position === 'process' ? jumpTarget.presentation.clientSendId : undefined;
   useEffect(() => {
     const scroll=timelineRef.current;
     if (!jump || !scroll || tab !== 'chat' || membersOpen || loadingEarlier) return;
+    // Wait for the requested layout. A folded row and the all-messages row
+    // share the same sequence but occupy different scroll positions.
+    if (waitingForMode) {
+      if (display.error) setJump(undefined);
+      return;
+    }
     if (!jumpTarget) {
       if (hasEarlier && earlierCursor && jump.seq<earlierCursor) ensureHistory(jump.seq);
       else {setJump(undefined);onError('当前记录中找不到这条消息');}
@@ -1041,15 +1049,28 @@ export function GroupView({
       frame=requestAnimationFrame(()=>{
         const node=scroll.querySelector<HTMLElement>('[data-seq="'+jump.seq+'"]');
         if(!node || scroll.querySelector('[data-testid="group-process"][aria-busy=true]'))return;
-        node.scrollIntoView?.({block:'center'});
-        setJump(undefined);
+        timelinePageAnchor.current=null;
+        followTimeline.current=false;
+        node.scrollIntoView?.({block:'center',behavior:'instant'});
+        // Expanded process rows can move a message by several viewports.
+        // Check the actual timeline after the browser applies scroll anchoring.
+        frame=requestAnimationFrame(()=>{
+          if(!node.isConnected)return;
+          const box=node.getBoundingClientRect(), viewport=scroll.getBoundingClientRect();
+          if(viewport.height>0 && (box.top>=viewport.bottom || box.bottom<=viewport.top)){
+            scroll.scrollTop+=box.top-viewport.top-Math.max(0,(viewport.height-box.height)/2);
+          }
+          timelineScrollRef.current=scroll.scrollTop;
+          reading.anchor=captureTimelineAnchor(scroll);
+          setJump(undefined);
+        });
       });
     };
     const watch=new MutationObserver(locate);
     watch.observe(scroll,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-busy']});
     locate();
     return ()=>{watch.disconnect();cancelAnimationFrame(frame)};
-  }, [jump,tab,membersOpen,publicRows,loadingEarlier,earlierCursor,hasEarlier]);
+  }, [jump,waitingForMode,display.error,tab,membersOpen,publicRows,loadingEarlier,earlierCursor,hasEarlier]);
   useEffect(() => {
     const target = editorRequest?.editor;
     if (editorRequest && target?.target==='groupSettings' && target.id===group.id) {
@@ -1069,6 +1090,15 @@ export function GroupView({
       openEditor('member', draftInput.current ?? document.body);
       return;
     }
+    if(request?.display && request.messageSeq && display.mode!==request.display){
+      if(changingDisplay.current!==editorRequest){
+        changingDisplay.current=editorRequest;
+        display.change(request.display,true);
+      } else if(display.error || !client.onReading && request.display==='brief'){
+        editorRequest.done();
+      }
+      return;
+    }
     if (revealSend) {
       if (loadingEarlier) return;
       if (request?.messageSeq ? !timeline.some(m => m.seq === request.messageSeq && (m.presentation?.clientSendId === revealSend || m.presentation?.answeredClientSendId===revealSend))
@@ -1081,11 +1111,13 @@ export function GroupView({
         }
         onError('当前记录中没有找到这次提问的过程');
         editorRequest.done();return;
-      } else if (request?.messageSeq) setJump({seq:request.messageSeq});
+      } else if (request?.messageSeq) setJump({seq:request.messageSeq,display:request.display});
     } else if (!request?.display) focusEditor(target);
-    if(request?.display && all!==(request.display==='all')) showAll(request.display==='all');
+    if(request?.display && changingDisplay.current!==editorRequest) display.change(request.display,true);
+    changingDisplay.current=null;
+    if(request?.messageSeq)timelinePageAnchor.current=null;
     editorRequest.done();
-  }, [editorRequest, group.id, editor, tab, membersOpen, revealSend, loadingEarlier, hasEarlier, earlierCursor, publicRows, onLoadEarlier, onError]);
+  }, [editorRequest, group.id, editor, tab, membersOpen, revealSend, display.mode,display.error,loadingEarlier, hasEarlier, earlierCursor, publicRows, onLoadEarlier, onError]);
   useLayoutEffect(() => {
     const route = navigationRef.current;
     if (!route || phone || tab !== 'members') return;
@@ -1150,7 +1182,7 @@ export function GroupView({
   }, [all,timeline,earlierCursor,loadingEarlier,hasEarlier]);
   const loadEarlierFromTimeline = () => {
     const scroller = timelineRef.current;
-    if (scroller) timelinePageAnchor.current = captureTimelineAnchor(scroller);
+    if (scroller && !jump) timelinePageAnchor.current = captureTimelineAnchor(scroller);
     onLoadEarlier();
   };
 
@@ -1190,6 +1222,8 @@ export function GroupView({
       );
     }
     const isUser = author === null;
+    const original=<PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []}
+                scope={{ sessionId: group.id, publicSeq: item.seq ?? undefined }} />;
     const avatar = isUser
       ? userAvatar
       : memberAvatars[author] ?? fallbackAvatar(author);
@@ -1197,6 +1231,7 @@ export function GroupView({
       <li
         key={key}
         data-timeline-key={key}
+        data-process-key={item.presentation?.position==='process'?'process:'+item.presentation.clientSendId:undefined}
         data-testid="timeline-item"
         data-seq={item.seq ?? ''}
         className="group/retain"
@@ -1225,12 +1260,20 @@ export function GroupView({
             ? event => openMember(author, event.currentTarget)
             : undefined}
         >
+          {item.presentation?.partial && <div className="text-xs text-muted">部分工作已重新打开。这条答复仍适用于「{item.presentation.validTitles?.join("、")}」。</div>}
+          {item.presentation?.reason==='unverified' && !item.presentation.pending && <div className="text-xs text-muted">尚未确认这条发言对应的交付，已保留原文。</div>}
           {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id}/>)}
           {isUser
             ? <ChatMarkdown preserveLineBreaks text={item.content} scope={{seq: item.seq ?? undefined}} />
-            : <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []}
-                scope={{ sessionId: group.id, publicSeq: item.seq ?? undefined }} />}
+            : display.mode==='brief' && item.presentation?.delivery?.length && item.seq!=null &&
+              !item.presentation.partial && !item.attachmentIds?.length && !item.videoIds?.length ?
+              <BriefAnswer client={client} key={JSON.stringify([group.id,item.seq,item.presentation.delivery])}
+                seq={item.seq} groupId={group.id} send={item.presentation.clientSendId}
+                tick={display.tick} locate={jump?.seq===item.seq ? jump : located?.seq===item.seq ? located : undefined}>
+                {original}
+              </BriefAnswer> : original}
         </MessageBubble>
+        {item.missingDelivery && <div className="text-xs text-muted">工作已确认，未收到公开答复。可查看过程。</div>}
         {isUser && item.seq !== null && sendProgressForMessage?.(item.seq)}
         {item.role === 'user' && item.clientSendId && noticesBySend.get(item.clientSendId)}
       </li>
@@ -1342,9 +1385,7 @@ export function GroupView({
             </button>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
-            {tab === 'chat' && (all || timeline.some(m => m.presentation?.position === 'process' || m.presentation?.firstFolded)) &&
-              <button type="button" className="min-h-8 rounded-card px-2 text-xs text-accent hover:bg-surface-2"
-                onClick={() => showAll(!all)}>{all ? '精简显示' : '全部消息'}</button>}
+            {tab === 'chat' && display.menu}
             {/* 群主（change `group-smart-routing` 4.1）：当前群主 + 一句含义。
                 指定即开启发言路由——没有独立的 routing 开关（D1：一个概念一个控制点）。 */}
             <span className="text-xs text-muted" data-testid="group-owner">
@@ -1389,7 +1430,8 @@ export function GroupView({
         className={tab === 'chat' ? 'relative flex min-h-0 flex-1' : 'relative hidden'}
       >
         {/* R.6：主地标由 `ChatShell` 提供，这里用 section（时间线列不写 main）。 */}
-        <section data-group-conversation data-display={all ? "all":"default"} className="group-conversation flex min-w-0 flex-1 flex-col" inert={phone && membersOpen}>
+        <section data-group-conversation data-display={display.mode} className="group-conversation flex min-w-0 flex-1 flex-col" inert={phone && membersOpen}>
+          {display.panel}
           <section
             ref={timelineRef}
             className="min-h-0 flex-1 overflow-y-auto px-4 py-3"

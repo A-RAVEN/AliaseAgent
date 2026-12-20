@@ -15,7 +15,7 @@ export type EditorTarget = {
     (K extends 'groupSettings'|'groupChild'|'templateEditor' ? {action?:'close'} : unknown) &
     (K extends 'templateEditor' ? {modelId?:string} : unknown) &
     (K extends 'groupChild' ? {templateName?:string;sourceMemberId?:string} : unknown) &
-    (K extends 'groupComposer' ? { clientSendId?: string; display?: 'all'|'default'; expanded?: boolean; messageSeq?: number } : unknown) &
+    (K extends 'groupComposer' ? { clientSendId?: string; display?: 'all'|'default'|'brief'; expanded?: boolean; messageSeq?: number } : unknown) &
     (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' ? { id?: never } : { id: string })
 }[keyof typeof fields];
 
@@ -34,7 +34,7 @@ export function isEditor(value: unknown): value is EditorTarget {
       && !!p.sourceMemberId.trim() && Object.keys(p).length===4;
   if (['clientSendId','display','expanded','messageSeq'].some(key => key in p)) {
     return p.target === 'groupComposer' && Object.keys(p).every(k => ['target','id','display','clientSendId','expanded','messageSeq'].includes(k))
-      && (!('display' in p) || p.display === 'all' || p.display === 'default')
+      && (!('display' in p) || p.display === 'all' || p.display === 'default' || p.display === 'brief')
       && (!('expanded' in p) || typeof p.expanded === 'boolean')
       && (!('messageSeq' in p) || (Number.isSafeInteger(p.messageSeq) && Number(p.messageSeq)>0 && p.expanded !== false))
       && (typeof p.clientSendId === 'string' && !!p.clientSendId.trim() ||
@@ -94,6 +94,7 @@ export function inspectEditor(editor: EditorTarget) {
     const button = Array.from(view?.querySelectorAll<HTMLElement>('[data-process-send]') ?? [])
       .find(node => node.dataset.processSend === editor.clientSendId);
     const mode = editor.display || editor.messageSeq ? {display: view?.getAttribute('data-display')} : {};
+    if (editor.display && view?.getAttribute('data-display')!==editor.display) return {matched:false};
     if (!editor.clientSendId) return {matched: !!view, ...mode};
     const expanded = button?.getAttribute('aria-expanded') === 'true';
     if (editor.messageSeq) {
@@ -101,7 +102,7 @@ export function inspectEditor(editor: EditorTarget) {
         .find(node => node.dataset.seq === String(editor.messageSeq));
       const viewport=message?.closest('[data-testid="group-timeline"]')?.getBoundingClientRect();
       const box=message?.getBoundingClientRect();
-      if (!message || !viewport || !box || message.closest('[aria-busy=true]') ||
+      if (!message || message.querySelector('[data-brief-text]') || !viewport || !box || message.closest('[aria-busy=true]') ||
           (viewport.height>0 && Math.min(box.bottom,viewport.bottom) - Math.max(box.top,viewport.top) < Math.min(64,box.height*0.75))) return {matched:false};
       return message ? {matched:true, ...mode, expanded, messageSeq:editor.messageSeq,
         inProcess: !!message.closest('[data-testid="group-process"]')} : {matched:false};

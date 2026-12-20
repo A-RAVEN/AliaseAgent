@@ -396,3 +396,16 @@ CREATE TABLE IF NOT EXISTS video_parts(
  upload TEXT NOT NULL REFERENCES video_uploads(id) ON DELETE CASCADE,
  part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(upload,part)
 );
+
+-- Reading preferences and chargeable requests never enter the group ledger.
+CREATE TABLE IF NOT EXISTS group_readers (
+  sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, reader TEXT NOT NULL,
+  mode TEXT NOT NULL, target TEXT, consent TEXT, revision TEXT NOT NULL, since_seq INTEGER NOT NULL,
+  PRIMARY KEY(sid,reader)
+);
+CREATE TABLE IF NOT EXISTS group_briefs (
+  sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, reader TEXT NOT NULL, cache_id TEXT NOT NULL,
+  request TEXT PRIMARY KEY, generation TEXT NOT NULL, started INTEGER NOT NULL, finished INTEGER,
+  origin TEXT NOT NULL, state TEXT NOT NULL, body TEXT, usage TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_group_brief ON group_briefs(sid,reader,cache_id);

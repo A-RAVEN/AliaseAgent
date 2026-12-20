@@ -1,12 +1,17 @@
 //! Reading projection only. Never change the public transcript or scheduling.
 use super::*;
 
+#[path="delivery.rs"]
+mod delivery;
+pub(super) fn attention() -> Value {
+    json!({"type":"string","enum":["question","risk","correction"],"description":"仅在本次工作确有问题需用户回答、风险或纠错时附上。提醒合并显示，原话仍在过程里。"})
+}
 pub(super) fn audience() -> Value {
-    json!({"type":"string","enum":["user","group"],"description":"两种发言都公开。给用户的结论、提问、纠错、风险、阻塞或需决定的事项选 user。仅成员间分工、交接或同步进展选 group，可在过程里查看。"})
+    json!({"type":"string","enum":["user","group"],"description":"两种发言都公开，工作期间由实际交付记录决定展示位置。给用户的结论、提问、纠错、风险、阻塞或需决定的事项选 user。仅成员间分工、交接或同步进展选 group，可在过程里查看。"})
 }
 pub(super) fn detail(turn: &Turn, call: &Value, source: &str) -> Value {
     json!({"source":source,"author":turn.member(),"stepId":turn.lease["stepId"].as_str().unwrap_or(&turn.run_id),
-        "call":call["id"],"audience":call["input"]["audience"]})
+        "attemptId":turn.lease["attemptId"],"attention":call["input"]["attention"],"workSeq":call["workSeq"],"workId":if matches!(source,"claim"|"submit"){&call["workId"]}else{&Value::Null},"call":call["id"],"audience":call["input"]["audience"]})
 }
 
 // Old receipts must identify exactly one delivered message and its original work step.
@@ -147,7 +152,7 @@ fn project(db: &Connection, sid: &str, page: &mut [Value], refresh: &Value) -> R
         let attachments = r.get::<_, Option<String>>(4)?.is_some_and(|s| s != "[]");
         let v = json!({"clientSendId":send,"order":r.get::<_,i64>(1)?,"seq":r.get::<_,i64>(2)?,
             "answeredClientSendId":r.get::<_,Option<String>>(9)?,"source":d["source"],"audience":d["audience"].as_str().filter(|s|matches!(*s,"user"|"group")),"forced":d["forced"]==true,"stepId":d["stepId"],"answeredSeq":d["answeredSeq"],"edited":d["edited"]==true,
-            "reason":classify(&d,attachments)});
+            "actor":author,"workId":d["workId"],"workSeq":d["workSeq"],"attemptId":d["attemptId"],"notice":d["attention"],"reason":classify(&d,attachments)});
         sends.entry(send).or_insert((r.get(6)?, vec![])).1.push(v);
     }
     let mut processes = std::collections::HashSet::new();
@@ -155,9 +160,16 @@ fn project(db: &Connection, sid: &str, page: &mut [Value], refresh: &Value) -> R
     let mut updates = json!({});
     for (send, (status, mut rows)) in sends {
         place(&mut rows, &status);
+        delivery::apply(db,sid,&send,&mut rows)?;
         let requested = refresh
             .as_array()
             .is_some_and(|a| a.iter().any(|s| s == &send));
+        let mut reminders=Vec::new();
+        for v in &rows{
+            if v["position"]=="process" && v["attention"].is_string() && !reminders.contains(&v["actor"]){
+                reminders.push(v["actor"].clone());
+            }
+        }
         let first = rows
             .iter()
             .filter(|v| v["position"] == "process")
@@ -167,6 +179,8 @@ fn project(db: &Connection, sid: &str, page: &mut [Value], refresh: &Value) -> R
             processes.insert(send.clone());
         }
         for mut v in rows {
+            v.as_object_mut().unwrap().retain(|k,_| !matches!(k.as_str(),"actor"|"notice"|"workId"));
+            if !reminders.is_empty(){v["reminders"]=json!(reminders)}
             if let Some(seq) = first {
                 v["firstFolded"] = json!(seq);
             }
@@ -178,6 +192,19 @@ fn project(db: &Connection, sid: &str, page: &mut [Value], refresh: &Value) -> R
         }
     }
     for m in page {
+        if m["role"]=="user" && let Some(send)=m["clientSendId"].as_str()
+            && !by_seq.as_object().unwrap().values().any(|v|v["clientSendId"]==send && v["position"]=="main" && v["source"]!="claim")
+            && db.query_row("SELECT EXISTS(SELECT 1 FROM group_tasks t
+               JOIN group_task_evidence e ON t.group_id=e.group_id AND t.client_send_id=e.client_send_id
+               JOIN messages a ON a.session_id=t.group_id AND a.seq=CAST(e.ref AS INTEGER)
+               JOIN group_work w ON w.sid=t.group_id AND w.id=CASE WHEN json_valid(a.content) THEN json_extract(a.content,'$.workId') END
+               WHERE t.group_id=?1 AND t.client_send_id=?2 AND t.status='completed' AND e.kind='workEvents'
+               AND a.visibility='work-event' AND w.state='done' AND json_extract(a.content,'$.action')='confirm'
+               AND NOT EXISTS(SELECT 1 FROM group_task_evidence p WHERE p.group_id=?1 AND p.client_send_id=?2 AND p.kind='publicMessages'
+                  AND coalesce(CASE WHEN json_valid(p.detail) THEN json_extract(p.detail,'$.source') END,'')!='claim'))",
+               params![sid,send],|r|r.get::<_,bool>(0))?{
+                m["missingDelivery"]=json!(true);
+        }
         if m["role"] == "user"
             && m["clientSendId"]
                 .as_str()

@@ -50,6 +50,7 @@ group.work.delete
 group.work.resolve
 group.work.policy
 group.work.trust
+group.reading
 group.task.get
 group.step.retry
 group.step.end

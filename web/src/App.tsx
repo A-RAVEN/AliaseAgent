@@ -616,7 +616,7 @@ export default function App() {
         if (!isCurrent()) return false;
         const summary = list.groups.find((entry) => entry.id === sessionId) ?? null;
         const pending = liveMessages.current.flatMap(m =>
-          m.sessionId === sessionId && m.presentation && (m.presentation.pending || m.presentation.reason==="preserve_result") ? [m.presentation.clientSendId] : []);
+          m.sessionId === sessionId && m.presentation && (m.presentation.pending || m.presentation.delivery || m.presentation.reason==="unverified" || m.presentation.reason==="preserve_result") ? [m.presentation.clientSendId] : []);
         const page = await loadInitialPage(
           (method, params) => client.request(method, params),
           sessionId,
@@ -923,6 +923,12 @@ export default function App() {
       }
       if (event.type === 'group.work') {
         setWorkEvents(previous => mergeWorkEvents(previous, [event.data]));
+        if(['reopen','cancel','delete','fail','resolve','settle'].includes(String(event.data.action))) {
+          // Do not keep a superseded summary on screen while the full projection refreshes.
+          setGroupMessages(previous=>previous.map(m=>m.presentation?.delivery?.some(v=>v.workId===event.data.workId)
+            ? {...m,presentation:{...m.presentation,reason:'unverified',delivery:undefined}} : m));
+          void loadGroup(event.groupId,{preserveLoadedContent:true});
+        }
         return;
       }
       if (event.type === 'group.activity') {
