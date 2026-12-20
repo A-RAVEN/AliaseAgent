@@ -204,14 +204,14 @@ TEST_CASE("HTTP: request body with all fields", "[http_client]") {
         "sk-key", server.base_url().c_str(), "claude-opus-4-8",
         "You are helpful.", VALID_MSG,
         R"([{"name":"read_file","description":"Read a file","input_schema":{"type":"object"}}])",
-        "", "", nullptr, nullptr, nullptr, s_done_nop
+        "", "", nullptr, nullptr, nullptr, s_done_nop, 0, 393216
     );
     server.join();
 
     auto body = json::parse(server.last_body());
     REQUIRE(body["model"] == "claude-opus-4-8");
     REQUIRE(body["stream"] == true);
-    REQUIRE(body["max_tokens"] == 4096);
+    REQUIRE(body["max_tokens"] == 393216);
     REQUIRE(body["system"] == "You are helpful.");
     REQUIRE(body["messages"].is_array());
     REQUIRE(body["tools"].is_array());
@@ -543,7 +543,7 @@ TEST_CASE("HTTP: adaptive thinking request body", "[http_client][thinking]") {
     REQUIRE(body["thinking"]["display"] == "summarized");
     REQUIRE(body.contains("output_config"));
     REQUIRE(body["output_config"]["effort"] == "high");
-    REQUIRE(body["max_tokens"] == 16000);
+    REQUIRE_FALSE(body.contains("max_tokens"));
 }
 
 TEST_CASE("HTTP: thinking disabled when mode is not adaptive", "[http_client][thinking]") {
@@ -568,75 +568,24 @@ TEST_CASE("HTTP: thinking disabled when mode is not adaptive", "[http_client][th
     REQUIRE(body.contains("thinking"));
     REQUIRE(body["thinking"]["type"] == "disabled");
     REQUIRE(!body.contains("output_config"));
-    REQUIRE(body["max_tokens"] == 4096);
+    REQUIRE_FALSE(body.contains("max_tokens"));
 }
 
-// Summary-profile request (compaction): thinking disabled, and NO output-length
-// constant of this codebase's own. This case used to assert
-// `body["max_tokens"] == 1024`; that constant was removed on 2026-09-20 because
-// the summary length is not something this design gets to pin (the model/endpoint
-// default applies, and "smaller than what it replaced" is enforced by measuring
-// the real output). The two assertions that carry the real requirement — thinking
-// explicitly disabled, and no output_config — are unchanged.
-TEST_CASE("HTTP: summary profile caps max_tokens", "[http_client][thinking]") {
+TEST_CASE("HTTP: summary profile uses the supplied budget only when required", "[http_client][thinking]") {
+    const int64_t budget = GENERATE(0, 731);
     MockServer server;
     server.start(fixture("text_delta.txt"));
     server.wait_ready();
-
-    ModelGateway gw;
+    ModelGateway gw(true);
     gw.set_timeout(5);
-
-    gw.execute(
-        "sk-key", server.base_url().c_str(), "claude-sonnet-4-6",
-        "", VALID_MSG, "",
-        "summary", "",
-        nullptr, nullptr, nullptr, s_done_nop
-    );
+    gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG,
+        "", "summary", "", nullptr, nullptr, nullptr, s_done_nop, 0, budget);
     server.join();
-
-    auto body = json::parse(server.last_body());
-    // Thinking must be EXPLICITLY disabled (DeepSeek defaults to enabled) ->
-    // thinking.type == "disabled", not merely absent.
-    REQUIRE(body.contains("thinking"));
+    const auto body = json::parse(server.last_body());
     REQUIRE(body["thinking"]["type"] == "disabled");
-    REQUIRE(!body.contains("output_config"));
-    const bool still_sends_the_design_constant =
-        body.contains("max_tokens") && body["max_tokens"] == 1024;
-    REQUIRE_FALSE(still_sends_the_design_constant);
-}
-
-// Summary-profile request (compaction): the output length is NOT pinned by this
-// codebase. A hardcoded max_tokens here would be a design constant nobody asked
-// for, and the sentence "the summary is smaller than what it replaced" is
-// enforced by measuring the real output, not by a number in the request.
-// The assertion may only say "not the constant this design used to send" — it
-// must NOT say "equals 8000/8192": the local API notes document an 8K default
-// only in the chat/completions field table, not for /v1/messages.
-TEST_CASE("HTTP: summary profile leaves max_tokens to the model", "[http_client][thinking]") {
-    MockServer server;
-    server.start(fixture("text_delta.txt"));
-    server.wait_ready();
-
-    ModelGateway gw;
-    gw.set_timeout(5);
-
-    gw.execute(
-        "sk-key", server.base_url().c_str(), "claude-sonnet-4-6",
-        "", VALID_MSG, "",
-        "summary", "",
-        nullptr, nullptr, nullptr, s_done_nop
-    );
-    server.join();
-
-    auto body = json::parse(server.last_body());
-    // Thinking must stay EXPLICITLY disabled (DeepSeek's /v1/messages defaults
-    // thinking to enabled, so absence is NOT a disable).
-    REQUIRE(body.contains("thinking"));
-    REQUIRE(body["thinking"]["type"] == "disabled");
-    REQUIRE(!body.contains("output_config"));
-    const bool still_sends_the_design_constant =
-        body.contains("max_tokens") && body["max_tokens"] == 1024;
-    REQUIRE_FALSE(still_sends_the_design_constant);
+    REQUIRE_FALSE(body.contains("output_config"));
+    if (budget) REQUIRE(body["max_tokens"] == budget);
+    else REQUIRE_FALSE(body.contains("max_tokens"));
 }
 
 TEST_CASE("HTTP: thinking disabled with empty mode string", "[http_client][thinking]") {
@@ -658,47 +607,24 @@ TEST_CASE("HTTP: thinking disabled with empty mode string", "[http_client][think
     auto body = json::parse(server.last_body());
     REQUIRE(body.contains("thinking"));
     REQUIRE(body["thinking"]["type"] == "disabled");
-    REQUIRE(body["max_tokens"] == 4096);
+    REQUIRE_FALSE(body.contains("max_tokens"));
 }
 
-TEST_CASE("HTTP: max_tokens 16000 when thinking enabled, 4096 when disabled", "[http_client][thinking]") {
-    // Enabled
-    {
-        MockServer server;
-        server.start(fixture("text_delta.txt"));
-        server.wait_ready();
-        ModelGateway gw;
-        gw.set_timeout(5);
-        gw.execute(
-            "sk-key", server.base_url().c_str(), "claude-sonnet-4-6",
-            "", VALID_MSG, "",
-            "adaptive", "max",
-            nullptr, nullptr, nullptr, s_done_nop
-        );
-        server.join();
-        auto body = json::parse(server.last_body());
-        REQUIRE(body["max_tokens"] == 16000);
-        REQUIRE(body["thinking"]["type"] == "adaptive");
-    }
-    // Disabled
-    {
-        MockServer server;
-        server.start(fixture("text_delta.txt"));
-        server.wait_ready();
-        ModelGateway gw;
-        gw.set_timeout(5);
-        gw.execute(
-            "sk-key", server.base_url().c_str(), "claude-sonnet-4-6",
-            "", VALID_MSG, "",
-            "", "",
-            nullptr, nullptr, nullptr, s_done_nop
-        );
-        server.join();
-        auto body = json::parse(server.last_body());
-        REQUIRE(body["max_tokens"] == 4096);
-        REQUIRE(body.contains("thinking"));
-        REQUIRE(body["thinking"]["type"] == "disabled");
-    }
+TEST_CASE("HTTP: output budget is independent of reasoning effort", "[http_client][thinking]") {
+    const bool adaptive = GENERATE(true, false);
+    MockServer server;
+    server.start(fixture("text_delta.txt"));
+    server.wait_ready();
+    ModelGateway gw(true);
+    gw.set_timeout(5);
+    gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG, "",
+        adaptive ? "adaptive" : "disabled", adaptive ? "max" : "",
+        nullptr, nullptr, nullptr, s_done_nop, 0, 393216);
+    server.join();
+    const auto body = json::parse(server.last_body());
+    REQUIRE(body["max_tokens"] == 393216);
+    REQUIRE(body["thinking"]["type"] == (adaptive ? "adaptive" : "disabled"));
+    if (adaptive) REQUIRE(body["output_config"]["effort"] == "max");
 }
 
 TEST_CASE("HTTP: adaptive thinking without explicit effort still enables thinking", "[http_client][thinking]") {
@@ -720,6 +646,165 @@ TEST_CASE("HTTP: adaptive thinking without explicit effort still enables thinkin
     auto body = json::parse(server.last_body());
     REQUIRE(body["thinking"]["type"] == "adaptive");
     REQUIRE(body["thinking"]["display"] == "summarized");
-    REQUIRE(body["max_tokens"] == 16000);
+    REQUIRE_FALSE(body.contains("max_tokens"));
     // output_config.effort may be absent when empty
+}
+
+TEST_CASE("HTTP: idle timeout distinguishes active and stalled streams", "[http_client][gateway_flow]") {
+    MockServer server;
+    bool stall = false;
+    std::string body;
+    SECTION("regular SSE progress outlasts the idle interval") {
+        for (int i = 0; i < 40; ++i) body += "data: {\"type\":\"ping\"}\n\n";
+        server.set_streaming_chunks(96, 180);
+    }
+    SECTION("an idle connection times out") {
+        stall = true;
+        body = ":" + std::string(120, 'x') + "\n\n";
+        server.set_streaming_chunks(160, 2400);
+    }
+    server.set_response_body(body + "data: {\"type\":\"message_stop\"}\n\n");
+    server.start("");
+    server.wait_ready();
+    ModelGateway gw(true);
+    gw.set_timeout(1);
+    int calls = 0, result = 0;
+    std::string error;
+    gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG, "", "", "",
+        nullptr, nullptr, nullptr, [&](int code, const char* message, const char*, int, int) {
+            ++calls;
+            result = code;
+            error = message;
+        });
+    server.join();
+    REQUIRE(calls == 1);
+    REQUIRE(result == (stall ? -1 : 0));
+    if (stall) REQUIRE(error.find("idle timeout") != std::string::npos);
+}
+
+TEST_CASE("HTTP: consumed SSE data releases its buffer", "[http_client][gateway_flow]") {
+    MockServer server;
+    const std::string text(70 * 1024, 'x');
+    const std::string event = "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\""
+        + text + "\"}}\n\n";
+    std::string body;
+    const size_t events = (32 * 1024 * 1024) / text.size() + 1;
+    for (size_t n = 0; n < events; ++n) body += event;
+    server.set_response_body(body + "data: {\"type\":\"message_stop\"}\n\n");
+    server.set_streaming_chunks(16384, 0);
+    server.start("");
+    server.wait_ready();
+    ModelGateway gw(true);
+    gw.set_timeout(5);
+    size_t bytes = 0;
+    int result = -1;
+    gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG, "", "", "",
+        [&](const char* part) { bytes += std::strlen(part); }, nullptr, nullptr,
+        [&](int code, const char*, const char*, int, int) { result = code; });
+    server.join();
+    REQUIRE(result == 0);
+    REQUIRE(bytes == events * text.size());
+}
+
+TEST_CASE("HTTP: embedded NUL never delivers a valid-looking prefix", "[http_client][gateway_flow]") {
+    const bool private_transport = GENERATE(false, true);
+    std::string body;
+    int expected_output = 0;
+    SECTION("text delta") {
+        body = R"(data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"prefix\u0000suffix"}})";
+    }
+    SECTION("stop reason") {
+        body = R"(data: {"type":"message_delta","delta":{"stop_reason":"end_turn\u0000max_tokens"},"usage":{"output_tokens":9}})";
+        expected_output = 9;
+    }
+    MockServer server;
+    server.set_response_body(body + "\n\ndata: {\"type\":\"message_stop\"}\n\n");
+    server.start("");
+    server.wait_ready();
+    ModelGateway gw(private_transport);
+    gw.set_timeout(5);
+    int chunks = 0, terminals = 0, result = 0, output = -1;
+    std::string error, reason;
+    gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG, "", "", "",
+        [&](const char*) { ++chunks; }, nullptr, nullptr,
+        [&](int code, const char* message, const char* stop, int, int out) {
+            ++terminals;
+            result = code;
+            error = message;
+            reason = stop;
+            output = out;
+        });
+    server.join();
+    REQUIRE(chunks == 0);
+    REQUIRE(terminals == 1);
+    REQUIRE(result == -1);
+    REQUIRE(error.find("contains NUL") != std::string::npos);
+    REQUIRE(reason.empty());
+    REQUIRE(output == expected_output);
+}
+
+TEST_CASE("HTTP: incomplete tool input preserves the terminal usage and stop reason", "[http_client][gateway_flow]") {
+    MockServer server;
+    server.set_response_body(
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"input\":{}}}\n\n"
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\"}}\n\n"
+        "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":730}}\n\n"
+        "data: {\"type\":\"message_stop\"}\n\n");
+    server.start("");
+    server.wait_ready();
+    ModelGateway gw(true);
+    gw.set_timeout(5);
+    int tools = 0, result = 0, output = 0;
+    std::string reason;
+    gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG, "", "", "",
+        nullptr, [&](const char*) { ++tools; }, nullptr,
+        [&](int code, const char*, const char* stop, int, int out) {
+            result = code;
+            reason = stop;
+            output = out;
+        });
+    server.join();
+    REQUIRE(tools == 0);
+    REQUIRE(result == -1);
+    REQUIRE(reason == "max_tokens");
+    REQUIRE(output == 730);
+}
+
+TEST_CASE("HTTP: pending tool fragments and the unfinished line share one buffer", "[http_client][gateway_flow]") {
+    MockServer server;
+    const std::string fragment = "data: {\"type\":\"content_block_delta\",\"index\":1,"
+        "\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"" +
+        std::string(1024 * 1024, 'x') + "\"}}\n\n";
+    std::string body =
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"input\":{}}}\n\n";
+    body.reserve(body.size() + 48 * fragment.size());
+    for (int i = 0; i < 48; ++i) body += fragment;
+    server.set_response_body(body);
+    server.set_streaming_chunks(16384, 0);
+    server.start("");
+    server.wait_ready();
+    ModelGateway gw(true);
+    gw.set_timeout(5);
+    int result = 0;
+    std::string error;
+    gw.execute("sk-key", server.base_url().c_str(), "model", "", VALID_MSG, "", "", "",
+        nullptr, nullptr, nullptr, [&](int code, const char* message, const char*, int, int) {
+            result = code;
+            error = message;
+        });
+    server.join();
+    REQUIRE(result == -1);
+    REQUIRE(error.find("gateway SSE buffer exceeded its byte budget") != std::string::npos);
+}
+
+TEST_CASE("HTTP: request size is checked after JSON escaping", "[http_client][gateway_flow]") {
+    ModelGateway gw(true);
+    const std::string system(8 * 1024 * 1024, '\x01');
+    std::string error;
+    const int result = gw.execute("sk-key", "http://127.0.0.1:1", "model", system.c_str(),
+        VALID_MSG, "", "", "", nullptr, nullptr, nullptr,
+        [&](int, const char* message, const char*, int, int) { error = message; });
+    REQUIRE(result == -1);
+    REQUIRE(error == "gateway request exceeded its byte budget");
 }

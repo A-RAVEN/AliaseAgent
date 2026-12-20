@@ -7,15 +7,14 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::io;
 use std::path::Path;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 
 const REQUEST_ID: i32 = 1; // Each call owns a distinct native model context.
 const MAX_ACTIVE: usize = 16;
 const MAX_EVENTS: usize = 128;
 const MAX_QUEUED_BYTES: usize = 4 * 1024 * 1024;
-const MAX_REQUEST_BYTES: usize = 48 * 1024 * 1024;
+pub(crate) const MAX_REQUEST_BYTES: usize = 48 * 1024 * 1024;
 static GATEWAY_SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
 
 #[derive(Deserialize)]
@@ -29,6 +28,7 @@ pub struct GatewayRequest {
     pub tools_json: Option<String>,
     pub thinking_mode: Option<String>,
     pub thinking_effort: Option<String>,
+    pub max_tokens: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -80,6 +80,23 @@ pub struct Gateway {
     slots: Arc<Semaphore>,
 }
 
+/// One transfer slot. Dropping it without sending releases the slot, e.g.
+/// when authorization changes while the caller is waiting for admission.
+pub struct GatewayReservation {
+    gateway: Gateway,
+    slot: OwnedSemaphorePermit,
+}
+
+impl GatewayReservation {
+    pub fn start_with_upload(
+        self,
+        request: GatewayRequest,
+        observe: bool,
+    ) -> io::Result<GatewayCall> {
+        self.gateway.start_inner(request, observe, Some(self.slot))
+    }
+}
+
 impl Gateway {
     pub fn open(sidecar_path: &Path) -> io::Result<Self> {
         Ok(Self {
@@ -88,8 +105,27 @@ impl Gateway {
         })
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) async fn hold_all_slots(&self) -> OwnedSemaphorePermit {
+        Arc::clone(&self.slots).acquire_many_owned(MAX_ACTIVE as u32).await.unwrap()
+    }
+
     pub fn start(&self, request: GatewayRequest) -> io::Result<GatewayCall> {
         self.start_with_upload(request, false)
+    }
+
+    /// Await admission before checking revocable access to the outbound data.
+    pub async fn reserve(&self) -> io::Result<GatewayReservation> {
+        let slot = self
+            .slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| io::Error::other("gateway is shutting down"))?;
+        Ok(GatewayReservation {
+            gateway: self.clone(),
+            slot,
+        })
     }
 
     pub fn start_with_upload(
@@ -97,48 +133,96 @@ impl Gateway {
         request: GatewayRequest,
         observe: bool,
     ) -> io::Result<GatewayCall> {
+        self.start_inner(request, observe, None)
+    }
+
+    fn start_inner(
+        &self,
+        request: GatewayRequest,
+        observe: bool,
+        reserved: Option<OwnedSemaphorePermit>,
+    ) -> io::Result<GatewayCall> {
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| io::Error::other("gateway requires an active Tokio runtime"))?;
         let request = NativeRequest::try_from(request)?;
-        let slot = self
-            .slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "gateway is at capacity"))?;
-        let native = Arc::new(NativeTransport::new(self.native.clone())?);
+        let slots = self.slots.clone();
+        let api = self.native.clone();
         let (send, receive) = mpsc::channel(MAX_EVENTS);
         let (done, terminal) = oneshot::channel();
+        let (cancel, mut cancelled) = watch::channel(false);
+        let active = Arc::new(OnceLock::new());
         let call = GatewayCall {
             receive,
             terminal: Some(terminal),
-            native: Arc::downgrade(&native),
+            cancel,
+            active: active.clone(),
         };
-        runtime.spawn_blocking(move || {
-            let _slot = slot;
-            let state = Callbacks {
-                send,
-                native,
-                queue_budget: Arc::new(Semaphore::new(MAX_QUEUED_BYTES)),
-                overflowed: AtomicBool::new(false),
-                terminal: Mutex::new(None),
-            };
-            // This call returns only after the last native callback has exited.
-            state.native.send(&request, &state, observe);
-            let outcome = if state.overflowed.load(Ordering::Acquire) {
-                GatewayEvent::failure("gateway stream exceeded its queue budget")
-            } else {
-                state
+        let launch = move |slot: OwnedSemaphorePermit,
+                           cancelled: watch::Receiver<bool>,
+                           done: oneshot::Sender<GatewayEvent>| {
+            let runtime = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || {
+                let Ok(native) = NativeTransport::new(api) else {
+                    let _ = done.send(GatewayEvent::failure("unable to create model transport"));
+                    return;
+                };
+                let native = Arc::new(native);
+                let _ = active.set(Arc::downgrade(&native));
+                // Cancel can race registration. Once registered, targeted
+                // native cancellation also covers the gap before send.
+                if *cancelled.borrow() || send.is_closed() {
+                    let _ = done.send(GatewayEvent::failure("cancelled"));
+                    return;
+                }
+                let state = Callbacks {
+                    queue: EventQueue {
+                        send,
+                        runtime,
+                        budget: Arc::new(Semaphore::new(MAX_QUEUED_BYTES)),
+                        cancelled,
+                    },
+                    native,
+                    terminal: Mutex::new(None),
+                };
+                // This call returns only after the last native callback has exited.
+                state.native.send(&request, &state, observe);
+                let outcome = state
                     .terminal
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .take()
                     .unwrap_or_else(|| {
                         GatewayEvent::failure("gateway exited without a terminal event")
-                    })
-            };
-            drop(state);
-            let _ = done.send(outcome);
-        });
+                    });
+                drop(state);
+                drop(slot);
+                let _ = done.send(outcome);
+            });
+        };
+        if let Some(slot) = reserved {
+            // The caller has already rechecked authorization. Never acquire
+            // a second slot or join the admission queue again.
+            launch(slot, cancelled, done);
+        } else {
+            // Queued callers own no CURL handles, OS threads or blocking-pool
+            // slots, and can cancel without waiting for a peer.
+            runtime.spawn(async move {
+                let slot = tokio::select! {
+                    biased;
+                    _ = cancelled.changed() => {
+                        let _ = done.send(GatewayEvent::failure("cancelled"));
+                        return;
+                    }
+                    slot = slots.acquire_owned() => slot,
+                };
+                match slot {
+                    Ok(slot) => launch(slot, cancelled, done),
+                    Err(_) => {
+                        let _ = done.send(GatewayEvent::failure("gateway is shutting down"));
+                    }
+                }
+            });
+        }
         Ok(call)
     }
 }
@@ -146,7 +230,8 @@ impl Gateway {
 pub struct GatewayCall {
     receive: mpsc::Receiver<QueuedEvent>,
     terminal: Option<oneshot::Receiver<GatewayEvent>>,
-    native: Weak<NativeTransport>,
+    cancel: watch::Sender<bool>,
+    active: Arc<OnceLock<Weak<NativeTransport>>>,
 }
 
 impl GatewayCall {
@@ -161,7 +246,8 @@ impl GatewayCall {
     }
 
     pub fn cancel(&self) {
-        if let Some(native) = self.native.upgrade() {
+        self.cancel.send_replace(true);
+        if let Some(native) = self.active.get().and_then(Weak::upgrade) {
             native.cancel();
         }
     }
@@ -175,12 +261,19 @@ impl Drop for GatewayCall {
 
 struct NativeRequest {
     args: [CString; 8],
+    max_tokens: i64,
 }
 
 impl TryFrom<GatewayRequest> for NativeRequest {
     type Error = io::Error;
 
     fn try_from(request: GatewayRequest) -> io::Result<Self> {
+        if request.max_tokens.is_some_and(|limit| limit <= 0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "max_tokens must be positive when supplied",
+            ));
+        }
         let args = [
             request.api_key,
             request.base_url.unwrap_or_default(),
@@ -191,7 +284,9 @@ impl TryFrom<GatewayRequest> for NativeRequest {
             request.thinking_mode.unwrap_or_default(),
             request.thinking_effort.unwrap_or_default(),
         ];
-        if args.iter().map(String::len).sum::<usize>() > MAX_REQUEST_BYTES {
+        // Exclude HTTP credentials and the endpoint. The native serializer
+        // enforces the final wire-body limit after encoding and escaping.
+        if args[2..].iter().map(String::len).sum::<usize>() > MAX_REQUEST_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "gateway request exceeded its byte budget",
@@ -208,6 +303,7 @@ impl TryFrom<GatewayRequest> for NativeRequest {
                 )
             })?;
         Ok(Self {
+            max_tokens: request.max_tokens.unwrap_or_default(),
             args: args
                 .try_into()
                 .map_err(|_| io::Error::other("invalid gateway request shape"))?,
@@ -216,11 +312,16 @@ impl TryFrom<GatewayRequest> for NativeRequest {
 }
 
 struct Callbacks {
-    send: mpsc::Sender<QueuedEvent>,
+    queue: EventQueue,
     native: Arc<NativeTransport>,
-    queue_budget: Arc<Semaphore>,
-    overflowed: AtomicBool,
     terminal: Mutex<Option<GatewayEvent>>,
+}
+
+struct EventQueue {
+    send: mpsc::Sender<QueuedEvent>,
+    runtime: tokio::runtime::Handle,
+    budget: Arc<Semaphore>,
+    cancelled: watch::Receiver<bool>,
 }
 
 struct QueuedEvent {
@@ -230,31 +331,35 @@ struct QueuedEvent {
 
 impl Callbacks {
     fn event(&self, event: GatewayEvent, bytes: usize) {
-        if self.overflowed.load(Ordering::Acquire) {
-            return;
-        }
-        let Ok(bytes) = u32::try_from(bytes) else {
-            self.overflow();
-            return;
-        };
-        let Ok(budget) = self.queue_budget.clone().try_acquire_many_owned(bytes) else {
-            self.overflow();
-            return;
-        };
-        let queued = QueuedEvent {
-            event,
-            _budget: budget,
-        };
-        match self.send.try_send(queued) {
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Full(_)) => self.overflow(),
-            Err(mpsc::error::TrySendError::Closed(_)) => self.native.cancel(),
+        if !self.queue.push(event, bytes) {
+            self.native.cancel();
         }
     }
+}
 
-    fn overflow(&self) {
-        self.overflowed.store(true, Ordering::Release);
-        self.native.cancel();
+impl EventQueue {
+    // Called only on the native transfer thread. Slow readers apply pressure
+    // to CURL without blocking Tokio's workers or losing any events.
+    fn push(&self, event: GatewayEvent, bytes: usize) -> bool {
+        if *self.cancelled.borrow() {
+            return false;
+        }
+        // One large (native-buffer-checked) frame can occupy the whole queue.
+        // Asking the semaphore for more than its capacity would never finish.
+        let charge = bytes.clamp(1, MAX_QUEUED_BYTES) as u32;
+        let mut cancelled = self.cancelled.clone();
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = cancelled.wait_for(|stopped| *stopped) => false,
+                result = async {
+                    let Ok(permit) = self.budget.clone().acquire_many_owned(charge).await else {
+                        return false;
+                    };
+                    self.send.send(QueuedEvent { event, _budget: permit }).await.is_ok()
+                } => result,
+            }
+        })
     }
 }
 
@@ -353,6 +458,7 @@ type SendMessage = unsafe extern "C" fn(
     Done,
     *mut c_void,
     i32,
+    i64,
 ) -> i32;
 
 struct NativeApi {
@@ -419,6 +525,7 @@ impl NativeTransport {
                 on_done,
                 std::ptr::from_ref(state).cast_mut().cast(),
                 REQUEST_ID,
+                request.max_tokens,
             );
         }
     }
@@ -508,7 +615,7 @@ mod windows {
                 },
                 send: unsafe {
                     std::mem::transmute::<FARPROC, SendMessage>(
-                        library.symbol(c"send_message_with_userdata")?,
+                        library.symbol(c"send_message_with_userdata_v2")?,
                     )
                 },
                 observe: library
@@ -544,13 +651,13 @@ pub(crate) mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             for n in 1..=count {
-                respond(&listener, label, stall, fail_on == Some(n)).await;
+                respond(&listener, label, stall, fail_on == Some(n), n).await;
             }
         });
         (url, task)
     }
 
-    async fn respond(listener: &TcpListener, label: &str, stall: bool, fail: bool) {
+    async fn respond(listener: &TcpListener, label: &str, stall: bool, fail: bool, n: usize) {
         let (mut connection, _) = listener.accept().await.unwrap();
         let mut wire = Vec::new();
         let header_end = loop {
@@ -583,6 +690,13 @@ pub(crate) mod tests {
             serde_json::from_slice(&wire[header_end..header_end + length]).unwrap();
         assert_eq!(request["model"], label);
         assert_eq!(request["stream"], true);
+        if matches!(label, "queued-budget" | "long-tool-run") {
+            assert_eq!(request["max_tokens"], 393216);
+            assert_eq!(request["thinking"]["type"], "adaptive");
+            assert_eq!(request["output_config"]["effort"], "max");
+        } else if label == "summary-carrier" {
+            assert!(request.get("max_tokens").is_none());
+        }
 
         if fail {
             connection.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 6\r\nConnection: close\r\n\r\nfailed").await.unwrap();
@@ -601,13 +715,12 @@ pub(crate) mod tests {
             connection.write_all(payload.as_bytes()).await.unwrap();
             // Keep the SSE carrier open until the client cancels.
             let mut byte = [0];
-            assert_eq!(
-                timeout(Duration::from_secs(8), connection.read(&mut byte))
-                    .await
-                    .unwrap()
-                    .unwrap(),
-                0
-            );
+            // Windows can reset the socket when the user cancels a live stream.
+            match timeout(Duration::from_secs(8), connection.read(&mut byte)).await.unwrap() {
+                Ok(0) => {}
+                Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
+                other => panic!("expected disconnect after cancellation, got {other:?}"),
+            }
             return;
         }
         if matches!(label, "summary-carrier" | "split-carrier") {
@@ -633,6 +746,28 @@ pub(crate) mod tests {
                     .unwrap(),
                 0
             );
+            return;
+        }
+        if label == "long-tool-run" {
+            // Verify the next wire request actually includes the previous read.
+            if n > 1 {
+                let last = request["messages"].as_array().unwrap().last().unwrap();
+                assert!(
+                    last.to_string().contains("fixture file contents"),
+                    "missing read at {n}"
+                );
+            }
+            for block in [
+                json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":format!("read-{n}"),"name":"read_file","input":{}}}),
+                json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"qa.txt\"}"}}),
+                json!({"type":"content_block_stop","index":1}),
+                json!({"type":"message_delta","delta":{"stop_reason":if n == 52 {"max_tokens"} else {"tool_use"}},"usage":{"output_tokens":if n == 52 {16000} else {3}}}),
+                json!({"type":"message_stop"}),
+            ] {
+                payload.push_str(&format!("data: {block}\n\n"));
+            }
+            connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
+            connection.write_all(payload.as_bytes()).await.unwrap();
             return;
         }
         let rest = [
@@ -666,6 +801,7 @@ pub(crate) mod tests {
             tools_json: None,
             thinking_mode: None,
             thinking_effort: None,
+            max_tokens: None,
         }
     }
 
@@ -675,6 +811,129 @@ pub(crate) mod tests {
             events.push(event);
         }
         events
+    }
+
+    #[test]
+    fn output_budget_requires_a_positive_value_or_absence() {
+        let mut input = request(String::new(), "fixture");
+        input.max_tokens = Some(0);
+        assert!(NativeRequest::try_from(input).is_err());
+        let input = request(String::new(), "fixture");
+        assert_eq!(NativeRequest::try_from(input).unwrap().max_tokens, 0);
+    }
+
+    #[tokio::test]
+    async fn slow_readers_apply_backpressure_and_cancellation_wakes_both_waits() {
+        for full_by_bytes in [false, true] {
+            for stop in [false, true] {
+                let (send, mut receive) = mpsc::channel(if full_by_bytes { 2 } else { 1 });
+                let (cancel, cancelled) = watch::channel(false);
+                let queue = EventQueue {
+                    send,
+                    runtime: tokio::runtime::Handle::current(),
+                    budget: Arc::new(Semaphore::new(MAX_QUEUED_BYTES)),
+                    cancelled,
+                };
+                let (filled, ready) = oneshot::channel();
+                let worker = tokio::task::spawn_blocking(move || {
+                    let size = if full_by_bytes {
+                        MAX_QUEUED_BYTES + 1
+                    } else {
+                        1
+                    };
+                    let first = GatewayEvent::Chunk {
+                        text: "a".repeat(size),
+                    };
+                    assert!(queue.push(first, size));
+                    filled.send(()).unwrap();
+                    queue.push(GatewayEvent::Chunk { text: "b".into() }, 1)
+                });
+                timeout(Duration::from_secs(5), ready)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(!worker.is_finished());
+                if stop {
+                    cancel.send_replace(true);
+                } else {
+                    drop(receive.recv().await.unwrap());
+                }
+                let sent = timeout(Duration::from_secs(5), worker)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(sent, !stop);
+                let event = receive.recv().await.unwrap().event;
+                assert!(
+                    matches!(event, GatewayEvent::Chunk { text } if text.starts_with(if stop { 'a' } else { 'b' }))
+                );
+                assert!(receive.recv().await.is_none());
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL pointing at the compiled sidecar"]
+    async fn reserved_request_uses_one_slot_and_releases_it_on_abandonment_or_completion() {
+        let sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL").unwrap();
+        let mut gateway = Gateway::open(Path::new(&sidecar)).unwrap();
+        gateway.slots = Arc::new(Semaphore::new(1));
+        let rejected = gateway.reserve().await.unwrap();
+        assert_eq!(gateway.slots.available_permits(), 0);
+        drop(rejected);
+        assert_eq!(gateway.slots.available_permits(), 1);
+
+        let reserved = gateway.reserve().await.unwrap();
+        let (url, server) = fixture("reserved", false).await;
+        let call = reserved
+            .start_with_upload(request(url, "reserved"), true)
+            .unwrap();
+        let events = collect(call).await;
+        assert!(matches!(
+            events.first(),
+            Some(GatewayEvent::Uploaded { .. })
+        ));
+        assert!(matches!(
+            events.last(),
+            Some(GatewayEvent::Done { code: 0, .. })
+        ));
+        assert_eq!(gateway.slots.available_permits(), 1);
+        server.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL pointing at the compiled sidecar"]
+    async fn queued_requests_can_cancel_or_resume_and_forward_the_budget() {
+        let sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL").unwrap();
+        let mut gateway = Gateway::open(Path::new(&sidecar)).unwrap();
+        // Isolate the admission gate from other concurrent fixture tests.
+        gateway.slots = Arc::new(Semaphore::new(MAX_ACTIVE));
+        let held = gateway
+            .slots
+            .clone()
+            .acquire_many_owned(MAX_ACTIVE as u32)
+            .await
+            .unwrap();
+        let (url, server) = fixture("queued-budget", false).await;
+        let cancelled = gateway.start(request(url.clone(), "unsent")).unwrap();
+        let mut input = request(url, "queued-budget");
+        input.max_tokens = Some(393216);
+        input.thinking_mode = Some("adaptive".into());
+        input.thinking_effort = Some("max".into());
+        let queued = gateway.start(input).unwrap();
+        cancelled.cancel();
+        let events = collect(cancelled).await;
+        assert!(
+            matches!(events.as_slice(), [GatewayEvent::Done { code: -1, error, .. }] if error == "cancelled")
+        );
+        assert!(queued.active.get().is_none());
+        drop(held);
+        let events = collect(queued).await;
+        assert!(matches!(
+            events.last(),
+            Some(GatewayEvent::Done { code: 0, .. })
+        ));
+        server.await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

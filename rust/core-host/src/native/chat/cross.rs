@@ -1,6 +1,7 @@
 //! Cross-group requests always run with the original member's current grant.
 //! No target turn, thread, private transcript or implicit directory is inherited.
 use super::*;
+use std::collections::HashSet;
 use std::time::Duration;
 use store::cross as admin;
 
@@ -84,9 +85,6 @@ fn create(t: &Turn, p: &Value) -> RpcResult {
         }
         members.push(child);
     }
-    if members.len() > 16 {
-        return Err(invalid("too_many_members"));
-    }
     args["parentGroupId"] = json!(t.sid);
     args["members"] = json!(members);
     args["title"] = json!(required(p, "title")?);
@@ -128,19 +126,19 @@ pub(super) fn budget(c: &Connection, t: &Turn, target: &str) -> Result<i64, RpcE
     let mut deadline = now_ms() + 240000;
     let mut group = t.sid.clone();
     let mut client = t.task().map(str::to_owned);
-    for _ in 0..8 {
-        if group == target {
+    let mut visited = HashSet::new();
+    loop {
+        if group == target || !visited.insert(group.clone()) {
             return Err(invalid("delegation_cycle"));
         }
         let Some((src,send,end))=c.query_row("SELECT source,source_send,deadline FROM delegations WHERE target=? AND target_send=?",params![group,client],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?))).optional()? else{return Ok(deadline)};
-        deadline = deadline.min(end - 5000);
+        deadline = deadline.min(end.saturating_sub(5000));
         if deadline <= now_ms() {
             return Err(invalid("delegation_timeout"));
         }
         group = src;
         client = send;
     }
-    Err(invalid("delegation_depth"))
 }
 pub(super) fn prepare(c: &Connection, t: &Turn, p: &Value) -> Result<(Value, bool), RpcError> {
     let a = access(c, t, p, "send")?;
@@ -151,9 +149,7 @@ pub(super) fn prepare(c: &Connection, t: &Turn, p: &Value) -> Result<(Value, boo
     {
         return Err(invalid("external_owner_required"));
     }
-    if required(p, "text")?.len() > 32768 {
-        return Err(invalid("message_too_long"));
-    }
+    required(p, "text")?;
     if let Some(prev) = opt(p, "previousRequestId")?
         && !c.query_row(
             "SELECT EXISTS(SELECT 1

@@ -22,6 +22,8 @@ export interface GroupLane {
 }
 
 export interface GroupTimelineItem {
+  hasProcess?: boolean;
+  clientSendId?: string;
   messageId?: string;
   attachmentIds?: string[];
   videoIds?: string[];
@@ -179,6 +181,8 @@ export function splitGroupMessages(
     }
     timeline.push({
       messageId: message.id,
+      ...(message.hasProcess ? { hasProcess: true } : {}),
+      ...(message.clientSendId ? { clientSendId: message.clientSendId } : {}),
       ...(message.videoIds?.length ? {videoIds:message.videoIds}:{}),
       ...(message.attachment_ids?.length ? { attachmentIds: message.attachment_ids } : {}),
       seq: message.seq,
@@ -446,8 +450,7 @@ export function ownerUpdateParams(groupId: string, memberId: string): Record<str
  * 三态（spec「可归因」）：
  *   - 无群主 ⇒ null（不显示）；
  *   - 有群主但本链还没有路由决策 ⇒ null（没有可报的结论）；
- *   - 有决策 ⇒ 「群主路由：乙、丙」/「群主路由：全员（降级）」。
- * 选空（没人需要回应）如实显示「群主路由：无人需要回应」，不冒充降级。
+ *   - 只显示仍在处理的成员。选空不显示。
  */
 export function routingNotice(args: {
   ownerMemberId: string | null | undefined;
@@ -458,11 +461,11 @@ export function routingNotice(args: {
   const decisions = args.routingDecisions ?? [];
   if (decisions.length === 0) return null;
   const latest = decisions[decisions.length - 1];
-  if (latest.fallback) return '群主路由：全员（降级）';
+  if (latest.fallback) return '正在等待大家回复';
   if (latest.selectedMemberIds.length === 0) {
-    return '群主路由：无人需要回应';
+    return null;
   }
   const names = new Map(args.members.map((member) => [member.id, member.name]));
-  const selected = latest.selectedMemberIds.map((id) => names.get(id) ?? id);
-  return `群主路由：${selected.join('、')}`;
+  const selected = latest.selectedMemberIds.map((id) => names.get(id) ?? '其他成员');
+  return `等待回复 · ${selected.join('、')}`;
 }

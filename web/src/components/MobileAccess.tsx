@@ -64,6 +64,44 @@ function validHost(host: string) {
     parts.every(value => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value)));
 }
 
+type Device = Status['devices'][number];
+type RevokeTarget = { id: string; name: string; signature: string };
+
+function deviceName(device: { id: string; label?: string }) {
+  const label = (device.label ?? '').trim();
+  if (label) return label;
+  return device.id.length <= 8 ? device.id : `${device.id.slice(0, 4)}…${device.id.slice(-4)}`;
+}
+
+function validateStatus(result: Status) {
+  if (typeof result.state !== 'string' || typeof result.enabled !== 'boolean' ||
+      !result.options || typeof result.options !== 'object' || !Array.isArray(result.devices) ||
+      result.devices.some(d => !d || typeof d.id !== 'string' || !d.id ||
+        (d.label != null && typeof d.label !== 'string') || typeof d.origin !== 'string' ||
+        !Number.isFinite(d.created) || !Number.isFinite(d.lastSeen))) {
+    throw new Error('未收到有效的移动访问状态，请重试');
+  }
+}
+
+function pairingName(device: Device, list: Device[]) {
+  const name = deviceName(device);
+  const same = list.filter(d => deviceName(d) === name);
+  if (same.length < 2) return name;
+  let size = 4;
+  while (size < device.id.length && same.some(d => d.id !== device.id &&
+    d.id.slice(-size) === device.id.slice(-size))) size++;
+  return name + ' · ' + device.id.slice(-size);
+}
+
+function revokeTargetOf(device: Device, devices: Device[] = []): RevokeTarget {
+  return {
+    id: device.id,
+    name: pairingName(device, devices),
+    // A heartbeat updates lastSeen without changing the pairing.
+    signature: JSON.stringify([device.id, device.label ?? '', device.origin, device.created]),
+  };
+}
+
 export function MobileAccess({ onClose, remote = false }: { onClose: () => void; remote?: boolean }) {
   const [status, setStatus] = useState<Status>();
   const [draft, setDraft] = useState<{base:string; options:Options}>();
@@ -77,13 +115,20 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
   const invalid = (name.trim() && (!nextOptions.reservedSubdomain || !validHost(nextOptions.reservedSubdomain) ||
     !/^[a-z0-9_]{1,30}$/.test(nextOptions.region)));
   const [confirmation, setConfirmation] = useState<'enable'|'disable'>();
+  const [revokeTarget, setRevokeTarget] = useState<RevokeTarget>();
+  const [revokeNeedsCheck, setRevokeNeedsCheck] = useState(false);
   const [reload, setReload] = useState(0);
-  const uncertain = useRef<'enable'|'disable'|undefined>(undefined);
+  const uncertain = useRef<'enable'|'disable'|'revoke'|undefined>(undefined);
   const setOptions = (value:Options) => {
     setConfirmation(undefined);
     setDraft({base: draft?.base ?? base, options:value});
   };
   useEffect(() => { setConfirmation(undefined); }, [base, status?.enabled, status?.origin]);
+  useEffect(() => {
+    if (!revokeTarget) return;
+    const device = status?.devices.find(d => d.id === revokeTarget.id);
+    if (!device || revokeTargetOf(device).signature !== revokeTarget.signature) setRevokeTarget(undefined);
+  }, [status, revokeTarget]);
   const [pair,setPair] = useState<{url:string; expiresAt:number}>();
   const [lastRead,setLastRead] = useState<number>();
   const [unusable,setUnusable] = useState(false);
@@ -110,6 +155,8 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
   },[pair,now,status,readError,verified]);
   const readRequest = useRef<AbortController | null>(null);
   const actionPending = useRef(false);
+  const checkingRevoke = useRef<AbortController | null>(null);
+  useEffect(() => () => checkingRevoke.current?.abort(), []);
   useEffect(() => {
     async function poll(replacePending = false) {
       if (actionPending.current || (readRequest.current && !replacePending)) return;
@@ -119,13 +166,12 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
       try {
         const result = await control<Status>('status', {}, request.signal);
         if (request.signal.aborted) return;
-        if (typeof result.state !== 'string' || !result.options || !Array.isArray(result.devices)) {
-          throw new Error('未收到有效的移动访问状态，请重试');
-        }
+        validateStatus(result);
         setNow(Date.now());
         setLastRead(Date.now());
         setStatus(result);
         setReadError('');
+        setRevokeNeedsCheck(false);
         if (result.enabled && result.origin) setClosedRemotely(false);
         const received = JSON.stringify(normalized(result.options));
         setDraft(previous => previous && JSON.stringify(normalized(previous.options)) !== received ? previous : undefined);
@@ -184,6 +230,7 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
         setNow(Date.now());
       } else {
         const result = await control<Status>(action, body);
+        validateStatus(result);
         setStatus(result);
         if (action === 'enable' && JSON.stringify(normalized(result.options)) === JSON.stringify(nextOptions)) setDraft(undefined);
         setReadError('');
@@ -198,6 +245,72 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
         setActionError('');
       } else if (remote && error instanceof MobileConnectionError) setReadError(error.message);
     } finally {
+      actionPending.current = false;
+      setBusy(false);
+    }
+  }
+  function askRevoke(device: Device) {
+    if (actionPending.current || controlsDisabled || revokeNeedsCheck) return;
+    const next = revokeTargetOf(device, status?.devices);
+    if (revokeTarget && revokeTarget.signature !== next.signature) {
+      setRevokeTarget(undefined);
+      return;
+    }
+    setActionError('');
+    setConfirmation(undefined);
+    setRevokeTarget(next);
+  }
+  async function confirmRevoke() {
+    const target = revokeTarget;
+    if (!target || actionPending.current || controlsDisabled || revokeNeedsCheck) return;
+    setConfirmation(undefined);
+    actionPending.current = true;
+    readRequest.current?.abort();
+    readRequest.current = null;
+    setBusy(true);
+    setActionError('');
+    let sent = false;
+    try {
+      // 确认前重新核对目标：先读取最新状态，目标消失或变化就取消，不发撤销。
+      const check = new AbortController();
+      checkingRevoke.current = check;
+      const fresh = await control<Status>('status', {}, check.signal);
+      if (check.signal.aborted) return;
+      validateStatus(fresh);
+      setNow(Date.now());
+      setLastRead(Date.now());
+      setStatus(fresh);
+      setReadError('');
+      const device = fresh.devices.find(d => d.id === target.id);
+      if (!device || revokeTargetOf(device).signature !== target.signature) {
+        setActionError('设备列表已变化，已取消撤销。请重新核对设备后再操作。');
+        return;
+      }
+      sent = true;
+      const result = await control<Status>('revoke', { id: target.id });
+      validateStatus(result);
+      if (result.devices.some(d => d.id === target.id)) {
+        throw new Error('该设备仍在配对列表中，请先核对状态。');
+      }
+      setNow(Date.now());
+      setLastRead(Date.now());
+      setStatus(result);
+      setReadError('');
+      setPair(undefined);
+      setRevokeNeedsCheck(false);
+    } catch (error) {
+      setRevokeNeedsCheck(true);
+      if (sent) {
+        if (error instanceof MobileConnectionError) {
+          uncertain.current = 'revoke';
+          setReadError('操作结果未确认，请先核对连接状态。');
+          setActionError('');
+        } else setActionError(errorText(error));
+      } else if (error instanceof MobileConnectionError) setReadError(errorText(error));
+      else setActionError(errorText(error));
+    } finally {
+      checkingRevoke.current = null;
+      setRevokeTarget(undefined);
       actionPending.current = false;
       setBusy(false);
     }
@@ -234,8 +347,22 @@ export function MobileAccess({ onClose, remote = false }: { onClose: () => void;
         </button>}
       </section>}
       <h3>已配对设备</h3>{!status.devices.length && <p>暂无已配对设备</p>}
-      {status.devices.map(d=><div key={d.id} className="flex flex-wrap items-center justify-between gap-2"><span>{d.label ?? '手机浏览器'} · 最近使用 {new Date(d.lastSeen).toLocaleString()}{status.origin && d.origin !== status.origin && ' · 旧地址，需重新扫码'}</span>
-        <button className={cls} disabled={controlsDisabled} onClick={()=>void act('revoke',{id:d.id})}>撤销</button></div>)}
+      {status.devices.map(d => {
+        const confirming = revokeTarget?.id === d.id;
+        return <div key={d.id} className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{pairingName(d, status.devices)} · 最近使用 {new Date(d.lastSeen).toLocaleString()}{status.origin && d.origin !== status.origin && ' · 旧地址，需重新扫码'}</span>
+            <button className={cls} disabled={controlsDisabled || revokeNeedsCheck} onClick={()=>askRevoke(d)}>撤销</button>
+          </div>
+          {confirming && revokeTarget && <section aria-label="确认撤销设备" className="space-y-2 rounded-card border border-line p-3">
+            <p>撤销「{revokeTarget.name}」的配对后，该设备会立即失去对当前电脑的访问，需要重新扫码配对才能再次连接。</p>
+            <button className={cls} disabled={busy} onClick={()=>setRevokeTarget(undefined)}>取消</button>
+            <button className={cls} disabled={controlsDisabled || revokeNeedsCheck} onClick={()=>void confirmRevoke()}>确认撤销</button>
+          </section>}
+        </div>;
+      })}
+      {revokeNeedsCheck && !readError && <p>上次撤销结果尚未核对，请先重新读取设备状态后再试。
+        <button className={cls} disabled={busy} onClick={()=>setReload(n => n+1)}>重新读取状态</button></p>}
 
       {verified && !readError && status?.addressChanged && !remote &&
         <p className="text-warn">公网地址已改变。请让使用旧地址的手机重新扫码。已有预留域名可在入口设置中配置。</p>}

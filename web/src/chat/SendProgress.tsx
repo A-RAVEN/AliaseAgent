@@ -22,19 +22,24 @@ function progressText(send: TrackedSend) {
   return labels[send.phase] + (send.error ? '：' + send.error : '');
 }
 
-export function SendProgress({ tracker, sends, online, messageSeqs, chain }: {
+export function SendProgress({ tracker, sends, online, messageSeqs, chain, failedWorkSends }: {
   tracker: SendTracker;
   sends: TrackedSend[];
   online: boolean;
   messageSeqs: ReadonlySet<number>;
   chain?: GroupChainResult | null;
+  failedWorkSends?: ReadonlySet<string>;
 }) {
   // Older receipts have no typed cause. Match their accepted user message to
   // the failed step, and remember that attribution across a retry of the step.
   const knownPauses = useRef(new Set<string>());
   const failures = chain?.steps.filter(step => step.status === 'failed') ?? [];
   const visible = sends.filter(send => {
-    if (send.method !== 'group.send' || send.phase !== 'failed') return true;
+    if (send.method !== 'group.send') return true;
+    if (send.phase === 'completed' || (send.phase === 'accepted' &&
+        send.userSeq != null && messageSeqs.has(send.userSeq))) return false;
+    if (send.phase !== 'failed') return true;
+    if (send.reasonCode === 'group_execution_failed' && failedWorkSends?.has(send.clientSendId)) return false;
     if (send.reasonCode === 'job_notice_failed') return !(chain?.groupId === send.sessionId &&
       failures.some(step => step.clientSendId === send.clientSendId && step.source === 'job-settled'));
     if (chain?.groupId === send.sessionId && failures.some(step =>
@@ -48,7 +53,7 @@ export function SendProgress({ tracker, sends, online, messageSeqs, chain }: {
       failures.every(step => step.reasonCode === 'protocol_corrections_exhausted'));
   });
   useEffect(() => {
-    knownPauses.current = new Set(sends.filter(send => !visible.includes(send)).map(send => send.clientSendId));
+    knownPauses.current = new Set(sends.filter(send => send.phase === 'failed' && !visible.includes(send)).map(send => send.clientSendId));
   }, [sends, visible]);
   const latest = sends.at(-1);
   if (!visible.length) return null;

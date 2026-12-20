@@ -46,6 +46,32 @@ fn thinking(explicit: Option<&str>, catalog: &Value) -> (String, String) {
 }
 
 impl Config {
+    // A visual delegate can switch both provider and model after Config::load.
+    pub(super) fn catalog_output(&self) -> Option<i64> {
+        self.provider["models"].as_array()?.iter()
+            .find(|entry| entry["id"] == self.model)?["max_output_tokens"]
+            .as_i64().filter(|n| *n > 0)
+    }
+
+    pub(super) fn resolve_output(&self, budget: &mut Value, summary: bool) {
+        let base = self.provider["base_url"].as_str().unwrap_or("").trim();
+        let required = base.is_empty() || reqwest::Url::parse(base).ok()
+            .is_some_and(|u| u.host_str() == Some("api.anthropic.com"));
+        let ceiling = self.catalog_output();
+        let remaining = self.window.saturating_sub(budget["inputTokens"].as_i64().unwrap_or(self.window));
+        let requested = (remaining > 0 && (required || (!summary && ceiling.is_some())))
+            .then(|| ceiling.unwrap_or(remaining).min(remaining));
+        budget["requestedMaxTokens"] = json!(requested);
+        if let Some(n) = requested
+            && !summary && budget["reservedOutputTokens"].as_i64().is_some_and(|r| r > n)
+        {
+            budget["reservedOutputTokens"] = json!(n);
+            budget["outputSource"] = json!("remainingWindow");
+            budget["excessTokens"] = json!(0);
+            budget["fits"] = json!(true);
+        }
+    }
+
     pub(super) fn external(&self) -> bool {
         matches!(
             self.provider["kind"].as_str(),
@@ -418,6 +444,19 @@ pub(super) fn confirm_response(
     Ok(output)
 }
 
+async fn reserve_gateway(turn: &Turn, gateway: &Gateway) -> Result<crate::gateway::GatewayReservation, RpcError> {
+    let mut stop = turn.stop.clone();
+    turn.check()?;
+    let slot = tokio::select! {
+        biased;
+        _ = stop.changed() => return Err(failed("cancelled")),
+        slot = gateway.reserve() => slot?,
+    };
+    // A delegation, member or work grant can expire while we await capacity.
+    turn.validate(&*db(&turn.core)?)?;
+    Ok(slot)
+}
+
 pub(super) async fn request(
     turn: &Turn,
     cfg: &Config,
@@ -425,6 +464,7 @@ pub(super) async fn request(
     messages: &[Value],
     definitions: &Value,
     record: &mut usage::Record,
+    validate_source: impl FnOnce() -> Result<(), RpcError>,
 ) -> Result<Output, RpcError> {
     let summary = !record.main;
     let mut usage = Value::Null;
@@ -434,20 +474,26 @@ pub(super) async fn request(
         let path = turn.core.sidecar.clone();
         let gateway = Gateway::open(&path)
             .map_err(|err| failed(format!("model gateway {}: {err}", path.display())))?;
+        let slot = reserve_gateway(turn, &gateway).await?;
+        if summary && record.data["purpose"] != "seam" {
+            fold::verify_summary_route(turn, cfg)?;
+        }
+        validate_source()?;
         recall::check_upload(turn,messages)?;
-        let outgoing=media::outgoing(turn,messages).inspect_err(|_|{
+        let outgoing=media::outgoing_to(turn,cfg,messages).inspect_err(|_|{
             record.data["stage"]=json!("media_preflight");
             record.data["videoDeliveries"]=json!(media::attempted(messages));
         })?;
         if !outgoing.1.is_empty(){
             record.media_dispatch(turn,outgoing.1)?;
         }
-        let mut stream = gateway.start_with_upload(GatewayRequest {
+        let mut stream = slot.start_with_upload(GatewayRequest {
             api_key: cfg.provider["api_key"].as_str().unwrap_or_default().into(),
             base_url: cfg.provider["base_url"].as_str().map(str::to_owned),
             model: cfg.model.clone(),
             system_prompt: Some(system.to_string()),
             messages_json: outgoing.0,
+            max_tokens: record.data["budget"]["requestedMaxTokens"].as_i64(),
             tools_json: Some(definitions.to_string()),
             thinking_mode: Some(if summary {
                 "summary".into()
@@ -485,7 +531,8 @@ pub(super) async fn request(
                 if !summary {capture(turn,cfg,system,messages,definitions,record)}
                 continue;
             }
-            if let GatewayEvent::Done{usage:raw,code,..}=&ev{
+            if let GatewayEvent::Done{usage:raw,code,stop_reason,..}=&ev{
+                record.data["stopReason"] = json!(stop_reason);
                 usage=raw.clone();
                 record.data["gatewayCode"]=json!(code);
             }
@@ -600,9 +647,7 @@ impl Response {
                 let call: Value = serde_json::from_str(&json)?;
                 let id = required(&call, "id")?;
                 let name = required(&call, "name")?;
-                if id.len() > 256
-                    || calls.len() >= 1024
-                    || !ids.insert(id.to_owned())
+                if !ids.insert(id.to_owned())
                     || !call["input"].is_object()
                     || !definitions
                         .as_array()
@@ -623,6 +668,11 @@ impl Response {
                 output_tokens,
                 ..
             } => {
+                if !summary && crate::execution::truncated(&stop_reason) {
+                    return Err(failed(format!(
+                        "模型输出达到长度限制，回复未完成。本次回复中的工具未执行，可缩小任务范围后重试。({stop_reason})"
+                    )));
+                }
                 if code != 0 {
                     return Err(failed(format!(
                         "gateway code={code} stop={stop_reason}: {error}"
@@ -716,6 +766,9 @@ pub(super) fn body(output: &Value) -> String {
         return output.to_string();
     }
     if let Some(s) = output["content"].as_str() {
+        if let Some(note) = output["notice"].as_str().filter(|n| !n.trim().is_empty()) {
+            return format!("{s}\n{note}");
+        }
         return s.into();
     }
     if output.get("job_id").is_some() {
@@ -814,7 +867,8 @@ pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
 
 async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
     let principal = task.delegated_by.as_deref().unwrap_or(&task);
-    let admission = work::admit(principal, &call)?;
+    let attachment = media::eligible(&task, &cfg, &call)?;
+    let admission = work::admit_scoped(principal, &call, attachment)?;
     if call["name"] == "run_command" {
         let mut cfg = cfg;
         let id = new_id();
@@ -912,12 +966,14 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         return media::tool(turn,cfg,call).await;
     }
     if name == "read_image" {
-        if !cfg.images && !cfg.external() {
+        if !media::pictures(cfg) {
             return Err(invalid("当前模型未声明图片输入能力"));
         }
         let path = required(&call["input"], "path")?;
         if let Some(id) = path.strip_prefix("attachment:") {
+            if turn.member().is_some() { media::guard_call(turn,cfg,call)?; }
             let image = projection::visible_image(turn, id)?;
+            if turn.member().is_some() { media::guard_call(turn,cfg,call)?; }
             return Ok(
                 json!({"ok":true,"content":format!("已读取图片 {path}"),"image":{"path":path},"readImageBlock":image}),
             );
@@ -1059,7 +1115,9 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     call["result"] = json!(text);
     call["status"] = json!(status);
     if !value["hunks"].is_null() {
-        call["hunks"] = value["hunks"].clone()
+        call["hunks"] = value["hunks"].clone();
+    } else if let Some(reason) = value["hunks_omitted"].as_str() {
+        call["hunksOmitted"] = json!(reason);
     }
     if call["name"] == "read_image"
         && let Some(path) = value["image"]["path"].as_str()
@@ -1095,7 +1153,7 @@ fn capture(
         "fixedOverheadTokens":budget["systemTokens"].as_i64().unwrap_or(0)+budget["toolTokens"].as_i64().unwrap_or(0),
         "windowTokens":cfg.window,"usedTokens":budget["localInputTokens"],"conversationTokens":budget["messageTokens"].as_i64().unwrap_or(0)+budget["imageTokens"].as_i64().unwrap_or(0)+budget["videoReserveTokens"].as_i64().unwrap_or(0),
         "videoReserveTokens":budget["videoReserveTokens"],
-        "reservedOutputTokens":budget["reservedOutputTokens"],"estimatedInputTokens":budget["inputTokens"],
+        "requestedMaxTokens":budget["requestedMaxTokens"],"reservedOutputTokens":budget["reservedOutputTokens"],"estimatedInputTokens":budget["inputTokens"],
         "calibrationTokens":budget["adjustment"],"calibrationSource":budget["decision"],"reason":"pending","actualInputTokens":null}});
     turn.state
         .latest
@@ -1103,6 +1161,17 @@ fn capture(
         .unwrap()
         .insert(turn.member().unwrap_or("").into(), snapshot.clone());
     turn.event("context.snapshot", snapshot);
+}
+
+// Keep the space recovered by omitting history on an overflow retry.
+fn limit_retry_output(budget: &mut Value, previous: Option<i64>) {
+    if let (Some(prior), Some(next)) = (previous, budget["requestedMaxTokens"].as_i64()) {
+        budget["requestedMaxTokens"] = json!(next.min(prior));
+        if budget["reservedOutputTokens"].as_i64().is_some_and(|n| n > prior) {
+            budget["reservedOutputTokens"] = json!(prior);
+            budget["outputSource"] = json!("retryLimit");
+        }
+    }
 }
 
 pub(super) async fn execute(
@@ -1147,7 +1216,7 @@ pub(super) async fn execute(
     }
     if turn.member().is_some() {
         work::configure(turn, &mut system, &mut defs)?;
-        work::describe_access(turn, &cfg.template, &mut defs)?;
+        work::describe_access(turn, cfg, &mut defs)?;
         if turn.speech.is_some() {
             speech::configure(&mut system, &mut defs);
         }
@@ -1178,11 +1247,14 @@ pub(super) async fn execute(
     let mut rejected = None;
     let mut retry: Option<String> = None;
     let mut previous_corrections = 0;
-    for round in 0..50 {
+    let mut first = true;
+    let mut retry_ceiling = None;
+    loop {
+        let initial = std::mem::take(&mut first);
         turn.check()?;
-        if round > 0 && attempt.reviews == 0 {
+        if !initial && attempt.reviews == 0 {
             super::super::mcp::refresh(&mut configured.names, &mut configured.template, &mut defs);
-            work::describe_access(turn, &configured.template, &mut defs)?;
+            work::describe_access(turn, &configured, &mut defs)?;
         }
         let cfg = &configured;
         if matches!(
@@ -1210,7 +1282,7 @@ pub(super) async fn execute(
         let mut scoped = turn.clone();
         scoped.work_execution = work::snapshot(turn)?;
         let turn = &scoped;
-        if round==0 && attempt.reviews==0 && meter.requests==0 {
+        if initial && attempt.reviews==0 && meter.requests==0 {
             media::initial(turn,cfg,&mut attempt.messages)?;
         }
         let notices = if turn.member().is_some() && turn.delegated_by.is_none() {
@@ -1219,8 +1291,8 @@ pub(super) async fn execute(
             vec![]
         };
         media::attach_results(turn,&mut attempt.messages);
-        media::fit_pictures(&mut attempt.messages,48*1024*1024)?;
-        let budget = attempt.projection.fit(
+        media::fit_media(cfg, &system, &defs, &mut attempt.messages)?;
+        let mut budget = attempt.projection.fit(
             turn,
             cfg,
             &system,
@@ -1230,10 +1302,11 @@ pub(super) async fn execute(
             purpose,
             retry.as_deref(),
         )?;
-        attempt.projection.check(turn)?;
+        limit_retry_output(&mut budget, retry_ceiling.take());
         let mut record = usage::Record::begin(turn, cfg, purpose, &budget, retry.as_deref())?;
-        let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record).await;
-        let sent_video=media::release(&mut attempt.messages);
+        let response = request(turn, cfg, &system, &attempt.messages, &defs, &mut record,
+            || attempt.projection.check(turn)).await;
+        let sent_media=media::release(&mut attempt.messages);
 
         let Output {
             mut reply,
@@ -1241,7 +1314,8 @@ pub(super) async fn execute(
             reason: _,
         } = match confirm_response(turn, &attempt.projection, attempt.reviews, response) {
             Ok(o) => o,
-            Err(e) if !sent_video && retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
+            Err(e) if !sent_media && retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
+                retry_ceiling = budget["requestedMaxTokens"].as_i64();
                 retry = Some(record.id);
                 rejected = budget["inputTokens"].as_i64();
                 if !attempt.projection.omit_oldest(&mut attempt.messages) {
@@ -1460,7 +1534,6 @@ pub(super) async fn execute(
             corrections += 1;
         }
     }
-    Err(failed("超过工具轮次上限 50"))
 }
 
 #[cfg(test)]
@@ -1586,6 +1659,123 @@ mod tests {
         }
         assert_eq!(a.reviews, 2);
         fixture.turn.finish();
+        forget(&turn.sid);
+    }
+
+    #[tokio::test]
+    async fn catalog_output_tracks_target_forecast_and_retry() {
+        let fixture = SingleDisplay::new().await;
+        let turn = &fixture.turn;
+        let mut cfg = Config::load(&turn.core, &turn.sid, None).unwrap();
+        cfg.model = "deepseek/deepseek-flash".into();
+        cfg.window = 1_048_576;
+        cfg.provider = json!({"base_url":"https://gateway.invalid","models":[
+            {"id":"other","max_output_tokens":7},
+            {"id":cfg.model,"max_output_tokens":393216}
+        ]});
+        for mode in ["adaptive", "disabled"] {
+            cfg.thinking = mode.into();
+            let mut history = vec![json!({"role":"user","content":"test"})];
+            let b = fold::Projection::default().fit(turn, &cfg, "", &mut history, &json!([]), None, "main", None).unwrap();
+            assert_eq!(b["requestedMaxTokens"], 393216);
+            assert_eq!(b["reservedOutputTokens"], 52429);
+        }
+        cfg.window = 8192;
+        let mut budget = json!({"inputTokens":7783,"reservedOutputTokens":410,"fits":false,"excessTokens":1});
+        cfg.resolve_output(&mut budget, false);
+        assert_eq!(budget["requestedMaxTokens"], 409);
+        assert_eq!(budget["reservedOutputTokens"], 409);
+        assert_eq!(budget["fits"], true);
+        budget["inputTokens"] = json!(7000);
+        cfg.resolve_output(&mut budget, false);
+        assert_eq!(budget["requestedMaxTokens"], 1192);
+        limit_retry_output(&mut budget, Some(409));
+        assert_eq!(budget["requestedMaxTokens"], 409);
+        cfg.resolve_output(&mut budget, true);
+        assert!(budget["requestedMaxTokens"].is_null());
+        cfg.model = "other".into();
+        cfg.resolve_output(&mut budget, false);
+        assert_eq!(budget["requestedMaxTokens"], 7);
+        cfg.model = "absent".into();
+        cfg.resolve_output(&mut budget, false);
+        assert!(budget["requestedMaxTokens"].is_null());
+        for url in ["", "https://api.anthropic.com/"] {
+            cfg.provider["base_url"] = json!(url);
+            for summary in [true, false] {
+                cfg.resolve_output(&mut budget, summary);
+                assert_eq!(budget["requestedMaxTokens"], 1192);
+            }
+        }
+        fixture.turn.finish();
+        forget(&turn.sid);
+    }
+
+    #[tokio::test]
+    async fn incomplete_tool_response_is_never_dispatched() {
+        let fixture = SingleDisplay::new().await;
+        let mut turn = fixture.turn.clone();
+        turn.lease = json!({"memberId":"observer"});
+        let defs = json!([{"name":"read_file"}]);
+        let mut response = Response::default();
+        for i in 0..1025 {
+            let call = json!({"id":format!("{}-{i}", "x".repeat(513)), "name":"read_file","input":{}});
+            assert!(response.ingest(&turn, &defs, false, GatewayEvent::ToolCall { json:call.to_string() }).unwrap().is_none());
+        }
+        for reason in ["length", "max_tokens", "model_context_window_exceeded", "max_output_tokens"] {
+            let mut end = done();
+            if let GatewayEvent::Done { stop_reason, .. } = &mut end {
+                *stop_reason = reason.into();
+            }
+            let err = response.ingest(&turn, &defs, false, end).err().unwrap();
+            assert!(err.message.contains("未执行"));
+            assert_eq!(response.calls.len(), 1025);
+        }
+        fixture.turn.finish();
+        forget(&turn.sid);
+    }
+
+    #[test]
+    fn file_read_notices_reach_model() {
+        let note = "read_file offset=2001";
+        assert_eq!(body(&json!({"content":"text","notice":note})), format!("text\n{note}"));
+        assert!(body(&json!({"content":"","notice":note})).ends_with(note));
+        assert_eq!(body(&json!({"content":"all"})), "all");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL"]
+    async fn catalog_budget_crosses_fifty_tool_rounds_then_stops_before_truncated_call() {
+        let mut fixture = SingleDisplay::new().await;
+        let turn = &mut fixture.turn;
+        turn.core.sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL").unwrap().into();
+        turn.core.peers.lock().unwrap().clear();
+        let mut cfg = Config::load(&turn.core, &turn.sid, None).unwrap();
+        cfg.workspace = turn.core.root.clone();
+        std::fs::write(cfg.workspace.join("qa.txt"), "fixture file contents").unwrap();
+        cfg.names = vec!["read_file".into()];
+        let (url, server) = crate::gateway::tests::sequence("long-tool-run", false, 52, None).await;
+        cfg.provider = json!({"base_url":url,"api_key":"synthetic-gateway-test",
+            "models":[{"id":"long-tool-run","max_output_tokens":393216}]});
+        cfg.model = "long-tool-run".into();
+        cfg.thinking = "adaptive".into();
+        cfg.effort = "max".into();
+        cfg.window = 1048576;
+        let mut meter = Meter::default();
+        let err = execute(turn, &cfg, &mut meter, None).await.err().unwrap();
+        assert!(err.message.contains("未执行"), "{}", err.message);
+        server.await.unwrap();
+        assert_eq!(meter.tools, 51);
+        // This fixture is an internal session. The public usage RPC is group-scoped.
+        let (status, raw): (String, String) = db(&turn.core).unwrap().query_row(
+            "SELECT status,record FROM gateway_attempts WHERE session_id=? ORDER BY ordinal DESC LIMIT 1",
+            [&turn.sid], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let record: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(status, "failed");
+        assert_eq!(record["stopReason"], "max_tokens");
+        assert_eq!(record["budget"]["requestedMaxTokens"], 393216);
+        assert_eq!(record["counts"]["output_tokens"], 16000);
+        turn.finish();
         forget(&turn.sid);
     }
 

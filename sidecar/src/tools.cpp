@@ -3,10 +3,12 @@
 #include "context.h"
 #include "logger.h"
 #include "subprocess.h"
+#include "spill.h"
 #include "image_probe.h"
 #include "clipboard_image.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <map>
 #include <atomic>
@@ -456,7 +458,7 @@ void reset_observation_state_for_tests() {
 }
 
 // ---------------------------------------------------------------------------
-// read_file (enhanced: line numbers + offset/limit + 2000-line cap)
+// read_file: count all lines, retaining only the requested page.
 // ---------------------------------------------------------------------------
 
 std::string read_file(const std::string& request_json) {
@@ -464,19 +466,29 @@ std::string read_file(const std::string& request_json) {
 
   // Parse request JSON
   std::string path;
-  int offset = 1;
-  int limit = 2000;
+  std::uint64_t offset = 1;
+  std::uint64_t column = 1;
+  std::uint64_t limit = 2000;
 
   try {
     // Support both plain path string and JSON object for backward compat
     if (!request_json.empty() && request_json[0] == '{') {
       auto req = json::parse(request_json);
       path = req.value("path", "");
-      if (req.contains("offset")) {
-        if (req["offset"].is_number()) offset = req["offset"].get<int>();
+      if (req.contains("offset") && req["offset"].is_number()) {
+        if (!req["offset"].is_number_integer()) return error_result("offset must be an integer");
+        if (req["offset"] < 1) return error_result("offset must be >= 1");
+        offset = req["offset"].get<std::uint64_t>();
       }
-      if (req.contains("limit")) {
-        if (req["limit"].is_number()) limit = req["limit"].get<int>();
+      if (req.contains("column")) {
+        if (!req["column"].is_number_integer() || req["column"] < 1) {
+          return error_result("column must be an integer >= 1");
+        }
+        column = req["column"].get<std::uint64_t>();
+      }
+      if (req.contains("limit") && req["limit"].is_number()) {
+        if (req["limit"] < 1) return error_result("limit must be >= 1");
+        limit = req["limit"] > 100000 ? 100000 : req["limit"].get<std::uint64_t>();
       }
     } else {
       // Plain path string (backward compat)
@@ -485,14 +497,6 @@ std::string read_file(const std::string& request_json) {
   } catch (const json::parse_error&) {
     // If JSON parsing fails, treat as plain path
     path = request_json;
-  }
-
-  // Validate offset
-  if (offset <= 0) {
-    return error_result("offset must be >= 1");
-  }
-  if (limit <= 0) {
-    return error_result("limit must be >= 1");
   }
 
   // Resolve the local path
@@ -510,131 +514,101 @@ std::string read_file(const std::string& request_json) {
     return error_result("Path is a directory, not a file: " + path);
   }
 
-  // Binary check
+  FileVersion observed;
+  if (!stat_version(resolved, observed)) return error_result("Cannot open file: " + path);
   if (is_binary(resolved)) {
     return error_result("Cannot read binary file");
   }
 
-  // Check file size (10 MB limit, same as CURLOPT_MAXFILESIZE)
-  {
-    std::ifstream fs(native_path(resolved), std::ios::binary | std::ios::ate);
-    if (fs) {
-      auto sz = fs.tellg();
-      if (sz > 10 * 1024 * 1024) {
-        return error_result("File too large for read_file (>10MB). Use offset/limit or a text editor.");
-      }
-    }
-  }
-
-  // Read content
-  FileVersion observed;
-  if (!stat_version(resolved, observed)) return error_result("Cannot open file: " + path);
   std::ifstream f(native_path(resolved), std::ios::binary);
   if (!f) {
     return error_result("Cannot open file: " + path);
   }
-  std::ostringstream ss;
-  ss << f.rdbuf();
-  std::string content = ss.str();
 
-  // Split into lines
-  std::vector<std::string> lines;
-  std::string line;
-  for (size_t i = 0; i < content.size(); ++i) {
-    if (content[i] == '\n') {
-      lines.push_back(line);
-      line.clear();
-    } else if (content[i] == '\r') {
-      // Handle CRLF: skip \r, the \n will be processed next
-      if (i + 1 < content.size() && content[i + 1] == '\n') {
-        lines.push_back(line);
-        line.clear();
-        ++i; // skip the \n
-      } else {
-        // Bare \r
-        lines.push_back(line);
-        line.clear();
+  // Skipped lines can themselves be arbitrarily long. Carry CRLF and an
+  // unfinished line across reads, without buffering even one skipped line.
+  std::string page;
+  std::uint64_t total_lines = 0, end = 0, first_line_chars = 0;
+  bool in_line = false, after_cr = false, keep = false;
+  char buffer[64 * 1024];
+  while (f.read(buffer, sizeof(buffer)) || f.gcount()) {
+    std::string_view chunk(buffer, static_cast<size_t>(f.gcount()));
+    while (!chunk.empty()) {
+      if (after_cr) {
+        after_cr = false;
+        if (chunk.front() == '\n') {
+          chunk.remove_prefix(1);
+          continue;
+        }
       }
-    } else {
-      line += content[i];
+      if (!in_line) {
+        in_line = true;
+        ++total_lines;
+        keep = total_lines >= offset && total_lines - offset < limit;
+        if (keep) {
+          end = total_lines;
+          const auto number = std::to_string(total_lines);
+          if (number.size() < 6) page.append(6 - number.size(), ' ');
+          page += number;
+          page += '\t';
+        }
+      }
+      const auto newline = chunk.find_first_of("\r\n");
+      if (keep) {
+        auto text = chunk.substr(0, newline);
+        // Count UTF-8 leading bytes, matching Rust str::chars(). A skipped
+        // scalar can span buffers, and so can the first scalar we retain.
+        if (total_lines == offset && column > 1 && first_line_chars < column) {
+          while (!text.empty()) {
+            if ((static_cast<unsigned char>(text.front()) & 0xc0) != 0x80 &&
+                ++first_line_chars == column) break;
+            text.remove_prefix(1);
+          }
+        }
+        page.append(text);
+      }
+      if (newline == std::string_view::npos) break;
+      if (keep) page += '\n';
+      in_line = false;
+      after_cr = chunk[newline] == '\r';
+      chunk.remove_prefix(newline + 1);
     }
   }
-  // Don't add a trailing empty line for files ending with \n
-  if (!line.empty() || (!content.empty() && content.back() != '\n' && content.back() != '\r')) {
-    lines.push_back(line);
-  }
-
-  int total_lines = static_cast<int>(lines.size());
-
-  // Empty file: return empty content without misleading notice
-  if (total_lines == 0) {
-    json resp;
-    resp["ok"] = true;
-    resp["content"] = "";
-    resp["total_lines"] = 0;
-    resp["start_line"] = 0;
-    resp["end_line"] = 0;
-    LOG_INFO("read_file: " + resolved + " (empty file)");
-    record_observation(resolved, observed);
-    return resp.dump();
-  }
-
-  // Validate offset range
-  if (offset > total_lines) {
-    json resp;
-    resp["ok"] = true;
-    resp["content"] = "";
-    resp["total_lines"] = total_lines;
-    resp["start_line"] = 0;
-    resp["end_line"] = 0;
-    resp["notice"] = "offset exceeds file length (" + std::to_string(total_lines) + " lines)";
-    record_observation(resolved, observed);
-    return resp.dump();
-  }
-
-  // Sanity bound: cap limit to prevent integer overflow with extreme offset+limit
-  if (limit > 100000) limit = 100000;
-
-  // Calculate range
-  int start = offset - 1; // 0-indexed
-  int end = std::min(start + limit, total_lines);
-
-  // Build output with line numbers (cat -n format)
-  // Format: 6-char right-aligned line number + tab + line content
-  std::ostringstream out;
-  for (int i = start; i < end; ++i) {
-    char num_buf[8];
-    snprintf(num_buf, sizeof(num_buf), "%6d\t", i + 1);
-    out << num_buf << lines[i] << '\n';
-  }
-
-  std::string result_content = out.str();
-  // 只要这一次没读到文件末尾，就要给标记与续读参数 —— 不只是"默认第一页"那次。
-  // 模型自己传 limit=5000 读 8000 行时，尾部被截掉同样必须说出来。
-  bool truncated = (end < total_lines);
+  if (f.bad() || !f.eof()) return error_result("Cannot read file: " + path);
+  if (in_line && keep) page += '\n';
 
   json resp;
   resp["ok"] = true;
-  resp["content"] = result_content;
+  resp["content"] = std::move(page);
   resp["total_lines"] = total_lines;
-  resp["start_line"] = offset;
+  resp["start_line"] = end ? offset : 0;
+  resp["start_column"] = end ? column : 0;
   resp["end_line"] = end;
 
-  if (truncated) {
+  if (total_lines && !end) {
+    resp["notice"] = "offset exceeds file length (" + std::to_string(total_lines) + " lines)";
+  } else if (end < total_lines) {
     resp["truncated"] = true;
     std::ostringstream notice;
     // 续读参数要给成**能直接照抄**的（fix-silent-truncation 8.1）：原来只写
     // "Use offset/limit to read more."，调用方还得自己算下一段从哪行开始。
-    const int next_offset = end + 1;
+    const auto next_offset = end + 1;
     notice << "File has " << total_lines << " lines, showing " << offset << "-" << end
            << ". To continue reading, call read_file with {\"path\": \"<same path>\", \"offset\": "
            << next_offset << ", \"limit\": " << limit << "}.";
     resp["notice"] = notice.str();
   }
 
-  LOG_INFO("read_file: " + resolved + " (" + std::to_string(content.size()) + " bytes, lines " + std::to_string(offset) + "-" + std::to_string(end) + ")");
+  // A page that cannot cross the JSON boundary did not observe the file.
+  std::string encoded;
+  try {
+    encoded = resp.dump();
+  } catch (const json::type_error&) {
+    return error_result("Cannot read file: expected valid UTF-8 text");
+  }
+  LOG_INFO("read_file: " + resolved + " (" + std::to_string(observed.size) + " bytes, lines " + std::to_string(offset) + "-" + std::to_string(end) + ")");
   record_observation(resolved, observed);
-  return resp.dump();
+  return encoded;
 }
 
 // ---------------------------------------------------------------------------
@@ -1006,22 +980,19 @@ static FileMeta detect_file_meta(const std::string& content) {
   int tab_lines = 0;
   int space_lines = 0;
   std::vector<int> space_widths;
-  int lines_scanned = 0;
-
-  std::istringstream stream(content);
-  std::string line;
-  while (std::getline(stream, line) && lines_scanned < 50) {
-    lines_scanned++;
-    if (line.empty()) continue;
-    if (line[0] == '\t') {
+  size_t start = 0;
+  for (int line = 0; line < 50 && start < content.size(); ++line) {
+    if (content[start] == '\t') {
       tab_lines++;
-    } else if (line[0] == ' ') {
+    } else if (content[start] == ' ') {
       space_lines++;
-      // Count leading spaces
       int count = 0;
-      while (count < static_cast<int>(line.size()) && line[count] == ' ') count++;
+      while (count <= 8 && start + count < content.size() && content[start + count] == ' ') ++count;
       if (count > 0 && count <= 8) space_widths.push_back(count);
     }
+    const auto newline = content.find('\n', start);
+    if (newline == std::string::npos) break;
+    start = newline + 1;
   }
 
   if (tab_lines > space_lines) {
@@ -1051,20 +1022,17 @@ static FileMeta detect_file_meta(const std::string& content) {
 // Whitespace normalization
 // ---------------------------------------------------------------------------
 
-static std::string normalize_whitespace(const std::string& text, const FileMeta& meta) {
+static std::string normalize_whitespace(std::string_view text, const FileMeta& meta) {
   std::string result;
   result.reserve(text.size());
-
+  const auto trim_trailing = [&] {
+    while (!result.empty() && (result.back() == ' ' || result.back() == '\t')) result.pop_back();
+  };
   for (size_t i = 0; i < text.size(); ++i) {
     char c = text[i];
-    // CRLF → LF
-    if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') {
-      result += '\n';
-      i++;
-      continue;
-    }
-    // Bare CR → LF
-    if (c == '\r') {
+    if (c == '\r' || c == '\n') {
+      trim_trailing();
+      if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
       result += '\n';
       continue;
     }
@@ -1076,37 +1044,39 @@ static std::string normalize_whitespace(const std::string& text, const FileMeta&
     result += c;
   }
 
-  // Strip trailing whitespace from each line
-  std::string stripped;
-  std::istringstream stream(result);
-  std::string line;
-  bool first = true;
-  while (std::getline(stream, line)) {
-    if (!first) stripped += '\n';
-    first = false;
-    // Remove trailing whitespace
-    while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) {
-      line.pop_back();
-    }
-    stripped += line;
-  }
-  // Handle trailing newline in original
-  if (!result.empty() && result.back() == '\n') {
-    stripped += '\n';
-  }
-
-  return stripped;
+  trim_trailing();
+  return result;
 }
 
 // ---------------------------------------------------------------------------
 // Levenshtein distance
 // ---------------------------------------------------------------------------
 
-static int levenshtein_distance(const std::string& a, const std::string& b) {
-  size_t m = a.size();
-  size_t n = b.size();
-  if (m == 0) return static_cast<int>(n);
-  if (n == 0) return static_cast<int>(m);
+constexpr size_t kEditPreviewBytes = 1024 * 1024;
+
+#ifdef SIDECAR_SRC_DIR  // sidecar_tests only
+static thread_local void (*g_diagnostic_hook)() = nullptr;
+void set_diagnostic_hook_for_tests(void (*hook)()) { g_diagnostic_hook = hook; }
+#endif
+
+// Only the optional nearest-line suggestion spends this budget. Compare the
+// shorter string across columns, so two rows of at most sqrt(budget) + 1
+// integers are live. No matrix is allocated until the work fits.
+static std::optional<size_t> levenshtein_distance(std::string_view a, std::string_view b,
+                                                 size_t& cells, const FileWriteOperation& operation) {
+  while (!a.empty() && !b.empty() && a.front() == b.front()) {
+    a.remove_prefix(1);
+    b.remove_prefix(1);
+  }
+  while (!a.empty() && !b.empty() && a.back() == b.back()) {
+    a.remove_suffix(1);
+    b.remove_suffix(1);
+  }
+  if (a.size() < b.size()) std::swap(a, b);
+  const size_t m = a.size(), n = b.size();
+  if (!n) return m;
+  if (m > cells / n) return std::nullopt;
+  cells -= m * n;
 
   std::vector<int> prev(n + 1);
   std::vector<int> curr(n + 1);
@@ -1114,6 +1084,10 @@ static int levenshtein_distance(const std::string& a, const std::string& b) {
   for (size_t j = 0; j <= n; ++j) prev[j] = static_cast<int>(j);
 
   for (size_t i = 0; i < m; ++i) {
+#ifdef SIDECAR_SRC_DIR
+    if (g_diagnostic_hook) g_diagnostic_hook();
+#endif
+    if (operation && operation->load() == FileWriteState::cancelled) return std::nullopt;
     curr[0] = static_cast<int>(i) + 1;
     for (size_t j = 0; j < n; ++j) {
       int cost = (a[i] == b[j]) ? 0 : 1;
@@ -1130,36 +1104,61 @@ static int levenshtein_distance(const std::string& a, const std::string& b) {
 }
 
 // ---------------------------------------------------------------------------
-// Diagnostic match — sliding window Levenshtein to find closest match
+// Diagnostic match — suggest a nearest line only if its distance is proven.
 // ---------------------------------------------------------------------------
 
-static json diagnostic_match(const std::string& content, const std::string& old_text,
-                              const FileMeta& meta) {
-  // Build line list for the content
-  std::vector<std::pair<int, std::string>> content_lines; // (line_number, text)
-  std::istringstream stream(content);
-  std::string line;
-  int line_num = 1;
-  while (std::getline(stream, line)) {
-    content_lines.push_back({line_num++, line});
+static std::optional<json> diagnostic_match(const std::string& content,
+                                            std::string_view normalized,
+                                            const std::string& old_text,
+                                            const FileMeta& meta,
+                                            const FileWriteOperation& operation) {
+  json diagnosis;
+  diagnosis["file_indent"] = meta.indent_style == "tabs" ? "tabs" : (std::to_string(meta.indent_width) + " spaces");
+  diagnosis["file_line_ending"] = meta.line_ending;
+  if (old_text.size() > kEditPreviewBytes) {
+    diagnosis["closest_match_omitted"] = "Comparison text exceeds the diagnostic preview size";
+    return diagnosis;
   }
-
-  // Normalize old_text for comparison
   std::string norm_old = normalize_whitespace(old_text, meta);
+  size_t best_line = 0;
+  std::string_view best_text;
+  size_t best_dist = std::string_view::npos, skipped_lower_bound = std::string_view::npos;
+  size_t cells = 8 * 1024 * 1024; // per failure, across all lines, <24 KiB of row storage
 
-  // Scan through content with a sliding window (±5 lines around each line)
-  int best_line = 0;
-  std::string best_text;
-  int best_dist = INT_MAX;
-
-  for (const auto& [ln, text] : content_lines) {
-    std::string norm_text = normalize_whitespace(text, meta);
-    int dist = levenshtein_distance(norm_text, norm_old);
-    if (dist < best_dist) {
-      best_dist = dist;
-      best_line = ln;
-      best_text = text;
+  // Reuse tier 2's normalized lines. Normalization preserves line boundaries.
+  std::string_view remaining(content);
+  for (size_t ln = 1; !remaining.empty(); ++ln) {
+    if (operation && operation->load() == FileWriteState::cancelled) return std::nullopt;
+    const auto newline = remaining.find_first_of("\r\n");
+    const auto text = remaining.substr(0, newline);
+    const auto norm_text = normalized.substr(0, normalized.find('\n'));
+    // Every insertion or deletion changes length by exactly one.
+    const auto lower = std::max(norm_text.size(), norm_old.size()) -
+                       std::min(norm_text.size(), norm_old.size());
+    if (lower < best_dist) {
+      const auto dist = levenshtein_distance(norm_text, norm_old, cells, operation);
+      if (!dist) {
+        if (operation && operation->load() == FileWriteState::cancelled) return std::nullopt;
+        skipped_lower_bound = std::min(skipped_lower_bound, lower);
+      } else if (*dist < best_dist) {
+        best_dist = *dist;
+        best_line = ln;
+        best_text = text;
+      }
     }
+    if (newline == std::string_view::npos || !best_dist) break;
+    const bool crlf = remaining[newline] == '\r' && newline + 1 < remaining.size() &&
+                      remaining[newline + 1] == '\n';
+    remaining.remove_prefix(newline + (crlf ? 2 : 1));
+    normalized.remove_prefix(std::min(normalized.size(), norm_text.size() + 1));
+  }
+  if (skipped_lower_bound < best_dist) {
+    diagnosis["closest_match_omitted"] = "Nearest line could not be verified within the diagnostic work budget";
+    return diagnosis;
+  }
+  if (best_text.size() > kEditPreviewBytes - old_text.size()) {
+    diagnosis["closest_match_omitted"] = "Comparison text exceeds the diagnostic preview size";
+    return diagnosis;
   }
 
   // Generate difference list
@@ -1189,20 +1188,16 @@ static json diagnostic_match(const std::string& content, const std::string& old_
     differences.push_back("line ending: file uses LF, you used CRLF");
   }
 
-  json diagnosis;
-  diagnosis["file_indent"] = meta.indent_style == "tabs" ? "tabs" : (std::to_string(meta.indent_width) + " spaces");
-  diagnosis["file_line_ending"] = meta.line_ending;
-
   json closest;
   closest["line"] = best_line;
-  closest["actual_text"] = best_text;
+  closest["actual_text"] = std::string(best_text);
   closest["your_text"] = old_text;
 
   if (!differences.empty()) {
     closest["differences"] = differences;
   }
 
-  diagnosis["closest_match"] = closest;
+  diagnosis["closest_match"] = std::move(closest);
   return diagnosis;
 }
 
@@ -1223,14 +1218,17 @@ struct HitRange {
   size_t end;
 };
 
-/// Line number (1-based) of a byte offset within content.
-static int line_of(const std::string& content, size_t offset) {
-  int line = 1;
-  for (size_t i = 0; i < offset && i < content.size(); ++i) {
-    if (content[i] == '\n') line++;
+// Both ambiguous matches and diff hunks are reported in increasing byte order.
+struct LineCursor {
+  size_t pos = 0, line = 1;
+  size_t advance(const std::string& content, size_t offset) {
+    for (; pos < offset; ++pos) {
+      if (content[pos] == '\n' ||
+          (content[pos] == '\r' && (pos + 1 == content.size() || content[pos + 1] != '\n'))) ++line;
+    }
+    return line;
   }
-  return line;
-}
+};
 
 /// Resolve `old_text` against `content`, returning hit ranges in ORIGINAL byte
 /// coordinates. Exact matches are used when present; otherwise whitespace
@@ -1239,38 +1237,27 @@ static int line_of(const std::string& content, size_t offset) {
 static MatchTier resolve_edit_hits(const std::string& content,
                                    const std::string& old_text,
                                    const FileMeta& meta,
+                                   std::optional<std::string>& norm_content,
                                    std::vector<HitRange>& ranges) {
   ranges.clear();
 
   // ---- Tier 1: Exact match ----
-  std::vector<size_t> positions;
   size_t pos = 0;
   while ((pos = content.find(old_text, pos)) != std::string::npos) {
-    positions.push_back(pos);
+    ranges.push_back({pos, pos + old_text.size()});
     pos += old_text.size();
   }
-  if (!positions.empty()) {
-    for (size_t p : positions) ranges.push_back({p, p + old_text.size()});
-    return MatchTier::Exact;
-  }
+  if (!ranges.empty()) return MatchTier::Exact;
 
   // ---- Tier 2: Whitespace-normalized match ----
-  std::string norm_content = normalize_whitespace(content, meta);
   std::string norm_old = normalize_whitespace(old_text, meta);
+  if (!norm_content) norm_content = normalize_whitespace(content, meta);
   if (norm_old.empty()) return MatchTier::None;
 
-  std::vector<size_t> norm_positions;
-  pos = 0;
-  while ((pos = norm_content.find(norm_old, pos)) != std::string::npos) {
-    norm_positions.push_back(pos);
-    pos += norm_old.size();
-  }
-  if (norm_positions.empty()) return MatchTier::None;
-
   // Map normalized positions back to original content coordinates by
-  // simulating normalization and tracking both positions simultaneously.
+  // advancing both positions only once for the entire sequence of hits.
+  size_t oi = 0, ni = 0, whitespace_end = 0;
   auto map_norm_to_orig = [&](size_t target_norm_pos) -> size_t {
-    size_t oi = 0, ni = 0;
     while (oi < content.size() && ni < target_norm_pos) {
       char c = content[oi];
       if (c == '\r' && oi + 1 < content.size() && content[oi + 1] == '\n') {
@@ -1283,11 +1270,12 @@ static MatchTier resolve_edit_hits(const std::string& content,
         // boundary or EOF, which means normalize_whitespace would strip it
         // entirely. A bare \r counts as a boundary too: normalize_whitespace
         // converts bare \r to \n FIRST and then strips trailing whitespace.
-        size_t peek = oi;
+        size_t peek = std::max(oi, whitespace_end);
         while (peek < content.size() &&
                (content[peek] == ' ' || content[peek] == '\t')) {
           peek++;
         }
+        whitespace_end = peek;
         if (peek >= content.size() || content[peek] == '\n' ||
             content[peek] == '\r') {
           oi = peek; // skip all trailing whitespace, no ni advance
@@ -1312,27 +1300,14 @@ static MatchTier resolve_edit_hits(const std::string& content,
     return oi;
   };
 
-  for (size_t np : norm_positions) {
-    size_t s = map_norm_to_orig(np);
-    size_t e = map_norm_to_orig(np + norm_old.size());
-    if (e > s) ranges.push_back({s, e});
+  pos = 0;
+  while ((pos = norm_content->find(norm_old, pos)) != std::string::npos) {
+    const size_t start = map_norm_to_orig(pos);
+    pos += norm_old.size();
+    const size_t end = map_norm_to_orig(pos);
+    if (end > start) ranges.push_back({start, end});
   }
-
-  // Merge overlapping ranges (can happen with whitespace stripping).
-  if (ranges.size() > 1) {
-    std::sort(ranges.begin(), ranges.end(),
-              [](const HitRange& a, const HitRange& b) { return a.start < b.start; });
-    std::vector<HitRange> merged;
-    for (const auto& r : ranges) {
-      if (!merged.empty() && r.start <= merged.back().end) {
-        merged.back().end = std::max(merged.back().end, r.end);
-      } else {
-        merged.push_back(r);
-      }
-    }
-    ranges = std::move(merged);
-  }
-  return MatchTier::Normalized;
+  return ranges.empty() ? MatchTier::None : MatchTier::Normalized;
 }
 
 // ---------------------------------------------------------------------------
@@ -1354,13 +1329,7 @@ std::string edit_file(const std::string& request_json) {
       return error_result("edits must contain at least one replacement");
     }
     const auto& edits = req["edits"];
-    constexpr int kMaxEdits = 100;
-    if (edits.size() > kMaxEdits) {
-      json resp;
-      resp["ok"] = false;
-      resp["error"] = "too many edits (max " + std::to_string(kMaxEdits) + ")";
-      return resp.dump();
-    }
+    pairs.reserve(edits.size());
     for (const auto& e : edits) {
       if (!e.is_object()) {
         return error_result("edits entries must be objects");
@@ -1403,17 +1372,7 @@ std::string edit_file(const std::string& request_json) {
     return error_result("Path is a directory, not a file: " + path);
   }
 
-  // ---- Non-text / large file protection (whole request level) ----
-  {
-    std::ifstream fs(native_path(resolved), std::ios::binary | std::ios::ate);
-    if (fs) {
-      auto sz = fs.tellg();
-      if (sz > 1024 * 1024) {
-        return error_result("File too large for edit_file (>1MB)");
-      }
-    }
-  }
-
+  // ---- Non-text protection (whole request level) ----
   {
     std::ifstream fs(native_path(resolved), std::ios::binary);
     if (fs) {
@@ -1429,7 +1388,7 @@ std::string edit_file(const std::string& request_json) {
   }
 
   // ---- Read-before-edit and freshness guard ----
-  // Placed after the unreadable/oversized/directory protections (their verdicts are
+  // Placed after the unreadable/directory protections (their verdicts are
   // final and "go read it first" would be wrong advice) and before reading the
   // content (a stale basis must report staleness, not a misleading match failure).
   FileVersion read_version;
@@ -1450,10 +1409,21 @@ std::string edit_file(const std::string& request_json) {
   if (!f) {
     return error_result("Cannot open file: " + path);
   }
-  std::ostringstream ss;
-  ss << f.rdbuf();
-  std::string content = ss.str();
+  std::string content;
+  if (read_version.size < 0 || static_cast<std::uint64_t>(read_version.size) > content.max_size()) {
+    return error_result("File cannot fit in memory: " + path);
+  }
+  content.resize(static_cast<size_t>(read_version.size));
+  if (!f.read(content.data(), static_cast<std::streamsize>(content.size())) ||
+      f.peek() != std::char_traits<char>::eof() || f.bad()) {
+    FileVersion current;
+    if (!stat_version(resolved, current) || !current.unchanged_since(read_version)) return stale_file_result(resolved);
+    return error_result("Cannot read file: " + path);
+  }
   f.close();
+
+  // An earlier page may not have included the invalid part of this file.
+  if (!spill::is_valid_utf8(content)) return error_result("Cannot edit file: expected valid UTF-8 text");
 
   // ---- Detect file metadata ----
   FileMeta meta = detect_file_meta(content);
@@ -1467,20 +1437,24 @@ std::string edit_file(const std::string& request_json) {
 
   std::vector<HitRange> ranges;
   std::vector<AppliedHit> hits;
+  std::optional<std::string> norm_content;
   bool any_normalized = false;
 
   for (size_t i = 0; i < pairs.size(); ++i) {
     if (operation && operation->load() == FileWriteState::cancelled) return cancelled_write_result();
     const EditPair& p = pairs[i];
-    MatchTier tier = resolve_edit_hits(content, p.old_text, meta, ranges);
+    MatchTier tier = resolve_edit_hits(content, p.old_text, meta, norm_content, ranges);
     if (tier == MatchTier::None) {
       // Tier 3: diagnostic error identifying the failing pair
-      json diagnosis = diagnostic_match(content, p.old_text, meta);
+      auto diagnosis = diagnostic_match(content, *norm_content, p.old_text, meta, operation);
+      if (!diagnosis || (operation && operation->load() == FileWriteState::cancelled)) {
+        return cancelled_write_result();
+      }
       json resp;
       resp["ok"] = false;
       resp["error"] = "old_text not found in file";
       resp["pair"] = i;
-      resp["diagnosis"] = diagnosis;
+      resp["diagnosis"] = std::move(*diagnosis);
       return resp.dump();
     }
     if (tier == MatchTier::Normalized) {
@@ -1488,15 +1462,17 @@ std::string edit_file(const std::string& request_json) {
     }
     if (!p.replace_all && ranges.size() > 1) {
       // Multiple matches — reject with line numbers
-      std::vector<int> match_lines;
+      LineCursor cursor;
+      std::vector<size_t> match_lines;
+      match_lines.reserve(ranges.size());
       for (const auto& r : ranges) {
-        match_lines.push_back(line_of(content, r.start));
+        match_lines.push_back(cursor.advance(content, r.start));
       }
       json resp;
       resp["ok"] = false;
       resp["error"] = "old_text matches " + std::to_string(ranges.size()) + " locations";
       resp["pair"] = i;
-      resp["matches"] = match_lines;
+      resp["matches"] = std::move(match_lines);
       resp["hint"] = "Use replace_all:true to replace all, or provide more context to make old_text unique";
       if (tier == MatchTier::Normalized) {
         resp["matched_with"] = "whitespace normalization";
@@ -1508,20 +1484,21 @@ std::string edit_file(const std::string& request_json) {
       hits.push_back({ranges[k].start, ranges[k].end, i});
     }
   }
+  norm_content.reset();
+  std::vector<HitRange>().swap(ranges);
 
   // ---- Overlap detection: different pairs' hit ranges must not overlap ----
   if (hits.size() > 1) {
-    std::vector<AppliedHit> sorted = hits;
-    std::sort(sorted.begin(), sorted.end(),
+    std::sort(hits.begin(), hits.end(),
               [](const AppliedHit& a, const AppliedHit& b) {
                 if (a.start != b.start) return a.start < b.start;
                 return a.end < b.end;
               });
     // Interval lemma: sorted by start, ANY overlap implies some ADJACENT pair
-    // overlaps. Same-pair ranges never overlap (find-advance / merged), so an
+    // overlaps. Same-pair ranges never overlap (find advances past each hit), so an
     // adjacent overlap here necessarily crosses pairs.
-    for (size_t i = 1; i < sorted.size(); ++i) {
-      if (sorted[i].start < sorted[i - 1].end) {
+    for (size_t i = 1; i < hits.size(); ++i) {
+      if (hits[i].start < hits[i - 1].end) {
         json resp;
         resp["ok"] = false;
         resp["error"] = "edits overlap";
@@ -1535,56 +1512,61 @@ std::string edit_file(const std::string& request_json) {
   // whitespace-normalized match reports the bytes that really left the file,
   // not the caller's old_text.
   json hunks_json = json::array();
-  {
-    std::vector<AppliedHit> ordered = hits;
-    std::sort(ordered.begin(), ordered.end(),
-              [](const AppliedHit& a, const AppliedHit& b) {
-                if (a.start != b.start) return a.start < b.start;
-                return a.end < b.end;
-              });
-    for (const auto& h : ordered) {
-      json hunk;
-      hunk["start_line"] = line_of(content, h.start);
-      hunk["old_text"] = content.substr(h.start, h.end - h.start);
-      hunk["new_text"] = pairs[h.pair].new_text;
-      hunks_json.push_back(hunk);
-    }
-  }
-
-  // ---- Apply: per-hit, global reverse byte-offset order ----
-  std::sort(hits.begin(), hits.end(),
-            [](const AppliedHit& a, const AppliedHit& b) {
-              if (a.start != b.start) return a.start > b.start;
-              return a.end > b.end;
-            });
-
-  std::string result = content;
-  int replacements = 0;
+  LineCursor cursor;
+  size_t preview_left = kEditPreviewBytes - 2; // serialized array excluding []
   for (const auto& h : hits) {
-    result.replace(h.start, h.end - h.start, pairs[h.pair].new_text);
-    replacements++;
+    const auto& replacement = pairs[h.pair].new_text;
+    const auto removed = h.end - h.start;
+    if (removed > preview_left || replacement.size() > preview_left - removed) break;
+    json hunk;
+    hunk["start_line"] = cursor.advance(content, h.start);
+    hunk["old_text"] = content.substr(h.start, removed);
+    hunk["new_text"] = replacement;
+    const size_t encoded = hunk.dump().size() + (hunks_json.empty() ? 0 : 1);
+    if (encoded > preview_left) break;
+    preview_left -= encoded;
+    hunks_json.push_back(std::move(hunk));
   }
 
-  {
-    std::string write_err = write_atomically(resolved, result,
-        [&] { return claim_publication(operation, path, resolved, read_version); });
-    if (!write_err.empty()) return write_err;
+  // Fill from the end in reverse original-offset order. Each unchanged span
+  // and each replacement is copied once, even when every hit changes length.
+  std::string result;
+  size_t output_size = content.size();
+  for (const auto& h : hits) output_size -= h.end - h.start;
+  for (const auto& h : hits) {
+    const auto added = pairs[h.pair].new_text.size();
+    if (added > result.max_size() - output_size) return error_result("Edited file cannot fit in memory: " + path);
+    output_size += added;
   }
+  result.resize(output_size);
+  size_t src = content.size(), dest = output_size;
+  for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+    if (operation && operation->load() == FileWriteState::cancelled) return cancelled_write_result();
+    const size_t unchanged = src - it->end;
+    dest -= unchanged;
+    std::memcpy(result.data() + dest, content.data() + it->end, unchanged);
+    const auto& replacement = pairs[it->pair].new_text;
+    dest -= replacement.size();
+    std::memcpy(result.data() + dest, replacement.data(), replacement.size());
+    src = it->start;
+  }
+  std::memcpy(result.data(), content.data(), src);
 
-  LOG_INFO("edit_file: " + resolved + " " + std::to_string(hits.size()) + " replacements (batch)");
   json resp;
   resp["ok"] = true;
-  resp["replacements"] = replacements;
+  resp["replacements"] = hits.size();
   if (any_normalized) resp["matched_with"] = "whitespace normalization";
-  // A replace_all over a large file can produce tens of thousands of hits; the
-  // serialized hunks would then dwarf the whole-file text we refused to return.
-  // Same 1MB bound as the file itself, and the omission is stated, never silent.
-  if (hunks_json.dump().size() > 1024 * 1024) {
+  if (hunks_json.size() != hits.size()) {
     resp["hunks_omitted"] = "too large";
   } else {
-    resp["hunks"] = hunks_json;
+    resp["hunks"] = std::move(hunks_json);
   }
-  return resp.dump();
+  auto encoded = resp.dump();
+  std::string write_err = write_atomically(resolved, result,
+      [&] { return claim_publication(operation, path, resolved, read_version); });
+  if (!write_err.empty()) return write_err;
+  LOG_INFO("edit_file: " + resolved + " " + std::to_string(hits.size()) + " replacements (batch)");
+  return encoded;
 }
 
 // ---------------------------------------------------------------------------

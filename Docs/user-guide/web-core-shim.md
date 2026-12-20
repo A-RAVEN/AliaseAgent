@@ -224,12 +224,12 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `session.delete` | `{sessionId}` | `{sessionId, deleted}`；删除进行中的切换被拒（阶段 deleting） |
 | `session.rename` | `{sessionId, title}` | `{session}`；不存在的会话 → 可归因 `-32602` |
 | `workspace.show` | [视频播放器](video.md)、传统目标 mobileAccess、session、group、compactionTemplate，或[编辑器目标及可选 focus](agent-management-cli.md) | `{requested:true}` 仅表示已发出请求。编辑器只投递到同一核心唯一就绪的工作区。会话、群、模板或字段无效时拒绝。生产移动端不能调用或接收。 |
-| `workspace.inspect` | `{target:"templateEditor"/"groupInvite"/"groupComposer",id}` 或 `{target:"groupCreate"}` | 只读查询目标是否在前台。未匹配仅返回 `{matched:false}`。匹配时返回焦点、视口与草稿状态，不回传正文。无就绪窗口、多窗口、断线或超时返回错误。仅测试配置的配对构建可作为手机接收端。 |
+| `workspace.inspect` | `{target:"templateEditor"/"groupInvite"/"groupComposer",id}` 或 `{target:"groupCreate"}` | groupComposer 可在 workspace.show 和 workspace.inspect 中同时指定群 id 和 clientSendId，前者展开对应过程，后者返回 matched 和 expanded。无可定位记录时返回明确错误，不回退到最近发送。只读查询目标是否在前台。未匹配仅返回 `{matched:false}`。匹配时返回焦点、视口与草稿状态，不回传正文。无就绪窗口、多窗口、断线或超时返回错误。仅测试配置的配对构建可作为手机接收端。 |
 | `session.switchTemplate` | `{sessionId, templateName}` | `{sessionId, agentType, templateName}`；失败消息含阶段与候选名 |
 | `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?}` | `{sessionId,pageSize,messages,nextCursor,prevCursor}`。`pageSize` **请求方必填且为正整数**，缺参/非法返回 `-32602`；核心不提供默认页大小，也不发明上限。`anchor`：`tail`（缺省，取**最新一页**）或 `head`（从最旧开始）；`cursor` = 上一页的 `nextCursor`（前向，seq 升序）；`before` = 上一页的 `prevCursor`（反向，取更早一页）；`cursor` 与 `before` 不能同时出现。`prevCursor` 是本页首条 seq（没有更早页时为 null）。 |
 | `agent.send` | `{sessionId, text, attachments?, clientSendId?, expectImagesSupported?}` | `{sessionId,status,finalText,error,metering}`；有附件时可传预检确认的布尔值。若实例能力已变化，核心在受理前拒绝。 |
 | `send.status` | `{sessionId, clientSendId}` | 查询持久化发送回执，群聊使用群会话 ID。 |
-| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 只读查询一次派工。首页含状态、停止原因、证据完整性和公开证据。按 nextCursor 继续翻页，pageSize 为 1..100。重试后返回最新任务结论和历次步骤，send.status 保留原回执。 |
+| `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 只读查询一次派工。publicMessages 是实际发言，workEvents 分开记录工作动作、当时状态和当前状态。publicOnly=true 只取过程展示字段和发言位置，按 evidenceOrder 合并各类记录。按 nextCursor 继续翻页，pageSize 为 1..100。重试后返回最新任务结论和历次步骤，send.status 保留原回执。 |
 | `tool.detail` | `{sessionId, memberId?, toolCallId, messageId?, detailRef}` | 按消息或活动标识与版本读取完整工具内容，群私有活动须提供对应成员。 |
 | `context.detail` | `{sessionId, memberId?, capturedAt}` | 按查看范围读取该时间的实际上下文，已被替换的快照返回明确错误。 |
 | `agent.cancel` | `{sessionId, memberId?}` | `{sessionId,cancelled,reason?,memberId?,groupId?,reactionChainStopped?}`。单会话按实例表；**组会话按组路由**：链运行中停整条反应链并回 `reactionChainStopped: true`（带当前成员）；带 `memberId` 且该成员**在链里排队未轮到** ⇒ 停链但 `cancelled:false`（不谎报）；带 `memberId` 且该成员既不在链里也没在运行 ⇒ 「当前没有在运行」，链继续；组内没有成员在运行时说明「该组当前没有成员在运行」（不是"查不到实例"）。 |
@@ -250,6 +250,8 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `video.upload.begin/part/finish/abort` | 依次传文件信息、分块和上传 ID | [视频附件与 CLI 读取](video.md)。`video.upload` 是本机 CLI 封装 |
 | `video.inspect/read/remove` | `{videoId,offset?,length?}` | 元数据、受控范围读取、移除本人草稿 |
 | `video.overview/frames` | `{videoId,start_ms?,end_ms?,…}` | 拼图或独立帧及时间映射。精读须给起止时间 |
+| `group.draft.importVideo` | `{groupId,draftVersion,text}` | Windows 本机 CLI 调用当前输入区解析原句，核对唯一绝对路径后上传并附到原草稿。不发送消息，版本变化时不覆盖新稿 |
+| `group.draft.attachVideo` | `{groupId,draftVersion,videoId,action?,start?,end?,text?}` | 本机绑定已有视频或移除、恢复路径。范围为 UTF-16 半开区间 |
 | `video.capability` | `{groupId,memberId}` | 读取方式和限制 |
 | `videoAnalysis.setDefault` | `{target:{provider_id,model}}` 或 `{target:null}` | 本机显式授权或关闭视觉委托 |
 | `attachment.upload` | `{filename, base64}` | `{path, bytes, format, mediaType, width, height}`；单张上限与文件头魔数校验见管理屏文档 |
@@ -260,7 +262,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `group.step.retry` | `{groupId, stepId, attemptId}` | 继续原成员的暂停步骤，返回最新群反应链快照。重复操作使用同一尝试标识。 |
 | `group.step.end` | `{groupId, stepId, attemptId}` | 结束本次纠正并返回最新快照；其他成员的结果保留。 |
 | `group.chain` | `{groupId}` | `{groupId, sessionId, status, triggerSeq, rounds, stopReason, error, steps}`；当前 / 最近一条链的只读状态。`status ∈ {idle, running, completed, cancelled, failed}`（`idle` = 本进程内还没有链，核心重启后回到它）；`stopReason ∈ {all_passed, round_cap, cancelled, failed, no_members}`（运行中为 null）；`error` 为失败真因：`failed` 时非空且含可归因文本，`completed` / `cancelled` / 运行中为 null；`rounds` 只计反应轮；`steps` 是 0..N 条观察数据（**不是第二份消息存储**） |
-| `group.work.list` | `{"groupId": "G"}` | 群工作清单，与发送回执分离。 |
+| `group.work.list` | `{"groupId": "G"}` | 群工作清单，可附加 clientSendId 限定有结构化记录的工作。删除前的历史通过 group.task.get 查。 |
 | `group.work.get` | `{"groupId": "G", "id": "W1"}` | 按工作编号查看当前状态。 |
 | `group.work.cancel` | `{"groupId": "G", "id": "W1", "requestId": "req1"}` | 撤销执行授权并记录失败，在途操作停止前为 stopping，重复请求沿用同一 requestId。 |
 | `group.work.delete` | `{"groupId": "G", "id": "W1", "requestId": "req3"}` | 删除不再需要的未完成工作，保留审计与公开记录。执行中或停止中的工作不可删除。 |

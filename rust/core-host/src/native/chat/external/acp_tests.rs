@@ -265,7 +265,9 @@ async fn acp_role_catalog_and_submission_replay() {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        let template = cfg.template["tools"].as_array().unwrap();
+        // Legacy templates inherit video tools before the member subset applies.
+        let resolved = store::resolved_tools(&store::load_config(core).unwrap(), &cfg.template);
+        let template = resolved["tools"].as_array().unwrap();
         let mut expected: BTreeSet<_> = catalog
             .iter()
             .map(String::as_str)

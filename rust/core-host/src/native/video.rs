@@ -56,6 +56,17 @@ impl Video {
         Ok((decoder::clip(core, &self.bytes, start, b).await?, start, b))
     }
 }
+const VISIBLE:&str = " FROM videos v LEFT JOIN messages m ON m.id=v.message_id AND m.session_id=v.session_id
+     WHERE v.id=?1 AND ((?3='' AND v.scope=?2 AND v.session_id IS NULL AND v.author IS NULL)
+       OR (m.visibility='public' AND EXISTS(SELECT 1 FROM json_each(m.attachments) WHERE json_extract(value,'$.id')=v.id)
+         AND (?3='' OR (m.session_id=?3 AND m.seq<=?5 AND EXISTS(SELECT 1 FROM group_members g
+         WHERE g.group_session_id=m.session_id AND g.id=?4 AND g.removed_at IS NULL AND m.seq>coalesce(g.history_after_seq,-1))))))";
+
+pub(super) fn check_visible(core:&Core,id:&str,sid:&str,member:&str,seq:i64)->Result<(),RpcError>{
+    core.db.lock().unwrap().query_row(&format!("SELECT 1{VISIBLE}"),
+        params![id,"",sid,member,seq],|_|Ok(())).optional()?.ok_or_else(missing)
+}
+
 pub fn load(
     core: &Core,
     id: &str,
@@ -65,11 +76,7 @@ pub fn load(
     let db = core.db.lock().unwrap();
     let (sid, mid, seq) = member.unwrap_or_default();
     let (sha,meta,bytes):(String,String,Vec<u8>)=db.query_row(
-    "SELECT v.sha,v.timeline,v.media FROM videos v LEFT JOIN messages m ON m.id=v.message_id AND m.session_id=v.session_id
-     WHERE v.id=?1 AND ((?3='' AND v.scope=?2 AND v.session_id IS NULL AND v.author IS NULL)
-       OR (m.visibility='public' AND EXISTS(SELECT 1 FROM json_each(m.attachments) WHERE json_extract(value,'$.id')=v.id)
-         AND (?3='' OR (m.session_id=?3 AND m.seq<=?5 AND EXISTS(SELECT 1 FROM group_members g
-         WHERE g.group_session_id=m.session_id AND g.id=?4 AND g.removed_at IS NULL AND m.seq>coalesce(g.history_after_seq,-1))))))",
+    &format!("SELECT v.sha,v.timeline,v.media{VISIBLE}"),
     params![id,scope,sid,mid,seq],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?.ok_or_else(missing)?;
     drop(db);
     Ok(Video {

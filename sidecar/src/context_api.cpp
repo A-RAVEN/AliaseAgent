@@ -242,10 +242,12 @@ const char* get_workspace(context::Context& ctx) {
 
 const char* read_file(context::Context& ctx, const char* path) {
   result_buffer::Slot& slot = op_slot(kSlotReadFile);
-  Lease lease(ctx);
-  LOG_TRACE("read_file: path=" + std::string(path ? path : "null"));
-  if (!path) return fail(slot, "No path provided");
-  return slot.set(tools::read_file(path));
+  return guarded(slot, "read_file", [&]() -> const char* {
+    Lease lease(ctx);
+    LOG_TRACE("read_file: path=" + std::string(path ? path : "null"));
+    if (!path) return fail(slot, "No path provided");
+    return slot.set(tools::read_file(path));
+  });
 }
 
 const char* list_dir(context::Context& ctx, const char* path) {
@@ -258,20 +260,24 @@ const char* list_dir(context::Context& ctx, const char* path) {
 
 const char* write_file(context::Context& ctx, const char* request_json) {
   result_buffer::Slot& slot = op_slot(kSlotWriteFile);
-  Lease lease(ctx);
-  std::lock_guard<std::mutex> gate(ctx.write_gate());
-  LOG_TRACE("write_file called");
-  if (!request_json) return fail(slot, "No request provided");
-  return slot.set(tools::write_file(request_json));
+  return guarded(slot, "write_file", [&]() -> const char* {
+    Lease lease(ctx);
+    std::lock_guard<std::mutex> gate(ctx.write_gate());
+    LOG_TRACE("write_file called");
+    if (!request_json) return fail(slot, "No request provided");
+    return slot.set(tools::write_file(request_json));
+  });
 }
 
 const char* edit_file(context::Context& ctx, const char* request_json) {
   result_buffer::Slot& slot = op_slot(kSlotEditFile);
-  Lease lease(ctx);
-  std::lock_guard<std::mutex> gate(ctx.write_gate());
-  LOG_TRACE("edit_file called");
-  if (!request_json) return fail(slot, "No request provided");
-  return slot.set(tools::edit_file(request_json));
+  return guarded(slot, "edit_file", [&]() -> const char* {
+    Lease lease(ctx);
+    std::lock_guard<std::mutex> gate(ctx.write_gate());
+    LOG_TRACE("edit_file called");
+    if (!request_json) return fail(slot, "No request provided");
+    return slot.set(tools::edit_file(request_json));
+  });
 }
 
 const char* glob_file(context::Context& ctx, const char* request_json) {

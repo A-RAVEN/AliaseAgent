@@ -57,19 +57,21 @@ struct Budget {
     image_tokens_per_image: u32,
     measured_summary_adjustment: i64,
     effective_default_max_tokens: Option<i64>,
+    catalog_max_output_tokens: Option<i64>,
 }
 
 fn budget(b: Budget) -> Decision {
     // Units describe the exact UTF-16 render, including escaped wrappers but
     // with image data replaced by a placeholder even inside tool results.
+    // Plan space for a response, without reserving the entire catalog maximum.
+    // The actual request is resolved after media and forecast adjustments.
+    let estimate = ((i128::from(b.context_window.max(1)) + 19) / 20) as i64;
     let (reserve, source) = match (b.thinking_mode.as_str(), b.effective_default_max_tokens) {
-        ("adaptive", _) => (16000, "explicitLimit"),
         ("summary", Some(n)) if n > 0 => (n, "effectiveDefault"),
-        ("summary", _) => (
-            ((i128::from(b.context_window) + 19) / 20) as i64,
-            "estimatedDefault",
-        ),
-        _ => (4096, "explicitLimit"),
+        _ => match b.catalog_max_output_tokens {
+            Some(n) if n > 0 && n < estimate => (n, "catalogLimit"),
+            _ => (estimate, "estimatedDefault"),
+        },
     };
     let tokens = |units: u64| units.div_ceil(4) as i64;
     let system = tokens(b.system_units);

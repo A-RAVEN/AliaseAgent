@@ -9,9 +9,7 @@ use serde_json::{Value, json};
 use crate::execution::{ExecCommand, ExecInput, ExecSink};
 
 const MAX_QUEUE: usize = 4096;
-const MAX_MEMBERS: usize = 512;
 const MAX_ID: usize = 256;
-const MAX_PARKED: usize = 32;
 
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -354,12 +352,11 @@ impl Group {
             || !valid_revision(&admission.roster_revision)
             || admission.max_rounds == 0
             || admission.max_rounds > 100
-            || admission.members.len() > MAX_MEMBERS
-            || admission.mentioned_ids.len() > MAX_MEMBERS
         {
             return Err("invalid_group_admission");
         }
-        if self.requests.len() >= MAX_QUEUE || self.admission_ids.len() >= MAX_QUEUE {
+        // The queue is for outstanding work. The deduplication keys also cover settled sends.
+        if self.requests.len() >= MAX_QUEUE {
             return Err("group_queue_limit");
         }
         let member_ids: HashSet<&str> = admission
@@ -769,7 +766,7 @@ impl Group {
         } else {
             let route: Vec<String> = serde_json::from_value(params["routeIds"].clone())
                 .map_err(|_| "invalid_group_route")?;
-            if route.len() > MAX_MEMBERS || route.iter().any(|id| !valid_id(id)) {
+            if route.iter().any(|id| !valid_id(id)) {
                 return Err("invalid_group_route");
             }
             Some(route)
@@ -1017,7 +1014,8 @@ fn valid_revision(value: &Value) -> bool {
 #[derive(Default)]
 struct Registry {
     live: HashMap<String, String>,
-    parked: VecDeque<Group>,
+    // Only a new chain in this group, a matching resume or explicit discard retires a pause.
+    parked: HashMap<String, Group>,
 }
 
 impl Registry {
@@ -1026,14 +1024,9 @@ impl Registry {
             return Err("group_already_running");
         }
         let group = if resume {
-            let index = self
-                .parked
-                .iter()
-                .position(|group| group.id == id && group.epoch == epoch)
-                .ok_or("stale_group_attempt")?;
-            self.parked.remove(index).ok_or("stale_group_attempt")?
+            self.take_parked(id, epoch).ok_or("stale_group_attempt")?
         } else {
-            self.parked.retain(|group| group.id != id);
+            self.parked.remove(id);
             Group::new(id.to_owned(), epoch.to_owned())
         };
         self.live.insert(id.to_owned(), epoch.to_owned());
@@ -1047,15 +1040,19 @@ impl Registry {
     fn park(&mut self, group: Group) {
         debug_assert!(Self::can_park(&group));
         self.finish(&group.id, &group.epoch);
-        if self.parked.len() == MAX_PARKED {
-            self.parked.pop_front();
+        self.parked.insert(group.id.clone(), group);
+    }
+
+    fn take_parked(&mut self, id: &str, epoch: &str) -> Option<Group> {
+        if self.parked.get(id)?.epoch == epoch {
+            self.parked.remove(id)
+        } else {
+            None
         }
-        self.parked.push_back(group);
     }
 
     fn discard(&mut self, id: &str, epoch: &str) {
-        self.parked
-            .retain(|group| group.id != id || group.epoch != epoch);
+        self.take_parked(id, epoch);
     }
 
     fn finish(&mut self, id: &str, epoch: &str) {
@@ -1068,6 +1065,19 @@ impl Registry {
 fn registry() -> &'static Mutex<Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
     REGISTRY.get_or_init(Mutex::default)
+}
+
+pub(crate) fn discard_parked(payload: &Value) -> Result<(), &'static str> {
+    if let (Some(id), Some(epoch)) = (
+        payload["groupId"].as_str().filter(|id| valid_id(id)),
+        payload["chainEpoch"].as_str().filter(|epoch| valid_id(epoch)),
+    ) {
+        registry()
+            .lock()
+            .map_err(|_| "group_registry_unavailable")?
+            .discard(id, epoch);
+    }
+    Ok(())
 }
 
 /// The guard also covers transport cancellation while Rust is waiting on a reply credit.

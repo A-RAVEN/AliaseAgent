@@ -116,7 +116,20 @@ SIDECAR_API int send_message_with_userdata(
     GatewayStreamCallback on_chunk, GatewayStreamCallback on_tool_call,
     GatewayStreamCallback on_thinking, GatewayDoneCallback on_done,
     void* user_data, int request_id) {
-  if (!gateway || !api_key || !model || !messages_json || request_id <= 0) {
+  return send_message_with_userdata_v2(
+      gateway, api_key, base_url, model, system_prompt, messages_json, tools_json,
+      thinking_mode, thinking_effort, on_chunk, on_tool_call, on_thinking, on_done,
+      user_data, request_id, 0);
+}
+
+SIDECAR_API int send_message_with_userdata_v2(
+    void* gateway, const char* api_key, const char* base_url, const char* model,
+    const char* system_prompt, const char* messages_json, const char* tools_json,
+    const char* thinking_mode, const char* thinking_effort,
+    GatewayStreamCallback on_chunk, GatewayStreamCallback on_tool_call,
+    GatewayStreamCallback on_thinking, GatewayDoneCallback on_done,
+    void* user_data, int request_id, int64_t max_tokens) {
+  if (!gateway || !api_key || !model || !messages_json || request_id <= 0 || max_tokens < 0) {
     if (on_done) on_done(user_data, -1, "Invalid model transport request", "", 0, 0, "{}");
     return -1;
   }
@@ -149,7 +162,7 @@ SIDECAR_API int send_message_with_userdata(
         api_key, base_url ? base_url : "", model, system_prompt ? system_prompt : "",
         messages_json, tools_json ? tools_json : "", thinking_mode ? thinking_mode : "",
         thinking_effort ? thinking_effort : "", stream(on_chunk), stream(on_tool_call),
-        stream(on_thinking), done, request_id);
+        stream(on_thinking), done, request_id, max_tokens);
   } catch (...) {
     if (on_done && !terminal_delivered)
       on_done(user_data, -1, "Model transport failed", "", 0, 0, "{}");

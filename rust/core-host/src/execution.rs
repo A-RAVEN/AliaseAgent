@@ -13,7 +13,6 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 use crate::{codex_execution, gateway::Gateway, pipe::HostFrame};
 
-const MAX_RUNS: usize = 16;
 const QUEUED_BYTES: usize = 64 * 1024 * 1024;
 const EVENT_LIMIT: usize = 48 * 1024 * 1024;
 const STREAM_WINDOW: usize = 8;
@@ -233,6 +232,11 @@ impl Executions {
             }
             return Ok(());
         };
+        // Parked chains have released their run. Only the current worker can
+        // retire a pause, independently of admission for new executions.
+        if run == "0" && action == "discard_group_pause" {
+            return crate::group_execution::discard_parked(&payload).map_err(io::Error::other);
+        }
         let Ok(number) = run.parse::<u64>() else {
             return Ok(());
         };
@@ -291,7 +295,8 @@ impl Executions {
             .bytes
             .clone()
             .try_acquire_many_owned(size.min(u32::MAX as usize) as u32);
-        if self.active.len() >= MAX_RUNS || permit.is_err() {
+        // A group chain may own many child runs. Admission follows queued bytes.
+        if permit.is_err() {
             return self
                 .frames
                 .try_send(HostFrame::ExecutionEvent {
@@ -374,6 +379,10 @@ impl Executions {
     }
 }
 
+pub(crate) fn truncated(reason: &str) -> bool {
+    matches!(reason, "max_tokens" | "length" | "model_context_window_exceeded" | "max_output_tokens")
+}
+
 async fn gateway_turn(
     sidecar: PathBuf,
     mut projection: Value,
@@ -401,6 +410,7 @@ async fn gateway_turn(
         );
         let mut names = Vec::new();
         let mut ids: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
         loop {
             tokio::select! {
                 biased;
@@ -414,11 +424,16 @@ async fn gateway_turn(
                     let done = kind == "done";
                     if kind == "toolCall" {
                         let (id, name, json) = validate_tool_call(
-                            value["json"].as_str().ok_or("invalid_tool_call")?, round, &ids, &allowed,
+                            value["json"].as_str().ok_or("invalid_tool_call")?, round, &seen, &allowed,
                         )?;
+                        seen.insert(id.clone());
                         ids.push(id);
                         names.push(name);
                         value["json"] = Value::String(json);
+                    }
+                    if done && value["code"] == 0 && value["stopReason"].as_str().is_some_and(truncated) {
+                        value["code"] = json!(-1);
+                        value["error"] = json!("model_output_truncated");
                     }
                     let success = value["code"].as_i64() == Some(0);
                     sink.emit(value).await?;
@@ -489,14 +504,9 @@ async fn gateway_command(commands: &mut ExecInput, expected: &str) -> Result<Val
 fn validate_tool_call(
     raw: &str,
     round: u64,
-    prior_ids: &[String],
+    prior_ids: &HashSet<String>,
     allowed: &HashSet<String>,
 ) -> Result<(String, String, String), &'static str> {
-    const MAX_TOOL_ID_BYTES: usize = 256;
-    const MAX_TOOL_CALLS: usize = 1024;
-    if prior_ids.len() >= MAX_TOOL_CALLS {
-        return Err("too_many_tool_calls");
-    }
     let mut tool: Value = serde_json::from_str(raw).map_err(|_| "invalid_tool_call")?;
     let name = tool["name"].as_str().ok_or("invalid_tool_call")?.to_owned();
     if !allowed.contains(&name) {
@@ -507,7 +517,7 @@ fn validate_tool_call(
     }
     let id = match &tool["id"] {
         Value::Null => format!("tool_{}_{}", round, prior_ids.len()),
-        Value::String(id) if !id.is_empty() && id.len() <= MAX_TOOL_ID_BYTES => id.clone(),
+        Value::String(id) if !id.trim().is_empty() => id.clone(),
         _ => return Err("invalid_tool_call"),
     };
     if prior_ids.contains(&id) {
@@ -587,7 +597,10 @@ mod tests {
     #[test]
     fn tool_dispatch_rejects_invalid_and_duplicate_calls() {
         let allowed = HashSet::from(["read_file".to_owned()]);
-        let ids = vec!["seen".to_owned()];
+        let prior: HashSet<_> = (0..1024).map(|n| n.to_string()).collect();
+        let raw = json!({"name":"read_file","id":"a".repeat(513),"input":{}}).to_string();
+        assert!(validate_tool_call(&raw, 4, &prior, &allowed).is_ok());
+        let ids = HashSet::from(["seen".to_owned()]);
         for (raw, error) in [
             (
                 r#"{"name":"read_file","id":"new","input":[]}"#,

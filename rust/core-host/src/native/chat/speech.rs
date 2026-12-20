@@ -180,11 +180,11 @@ pub(super) fn call(turn: &Turn, call: &Value) -> RpcResult {
 
 pub(super) fn configure(system: &mut String, defs: &mut Value) {
     system.push_str(concat!(
-        "\n认领和发言是两个决定。沉默前先检查 open 工作，必要时用 group_read 同步最新分工。",
+        "\n认领和发言是两个决定。沉默前先检查 open 工作，必要时用 group_work 的 list 同步最新分工。",
         "有适合自己且当前可领的工作时，优先单独调用 group_work 的 claim，哪怕没有新观点。",
-        "认领本身会公开，无需另发声明。不要说完“我去认领”就结束本轮。",
+        "认领只写入工作记录，无需另发声明。不要说完“我去认领”就结束本轮。",
     ));
-    system.push_str("\n群内协作：成功 claim 后自动让出发言权，继续当前工作直到 submit 或明确取消。工作中不能用沉默结束，必要时用 group_send 报告进度或阻塞，用 group_read 获取新消息。认领失败不交接。交付后再按本轮要求收尾。排队消息无需重复发送。");
+    system.push_str("\n群内协作：成功 claim 后自动让出发言权，继续当前工作直到 submit 或明确取消。工作中不能用沉默结束，必要时用 group_send 报告进度或阻塞，用 group_read 获取新消息。认领失败不交接。交付后按本轮要求收尾。已发送或排队的内容不重复说，点名时只在最终发言中交付一次。");
     let tools = defs.as_array_mut().unwrap();
     tools.push(json!({"name":"group_send","description":"公开发言，不结束执行。前台立即发，后台按发言顺序排队。默认 send 提供 message。update 用 id 与 message 改稿，withdraw 用 id 撤回，仅限自己本轮的待发消息。","input_schema":{"type":"object","properties":{"action":{"type":"string","enum":["send","update","withdraw"]},"id":{"type":"string"},"message":{"type":"string"}},"additionalProperties":false}}));
     tools.push(json!({"name":"group_read","description":"读取本轮可见位置或上次读取之后的群公开消息，每次最多 50 条。","input_schema":{"type":"object","properties":{},"additionalProperties":false}}));

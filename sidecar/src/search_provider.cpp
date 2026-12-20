@@ -13,6 +13,7 @@
 #include <memory>
 #include <future>
 #include <chrono>
+#include <climits>
 #include <algorithm>
 #include <cstring>
 #include <atomic>
@@ -375,9 +376,10 @@ std::string dispatch_web_search(const std::string& request_json) {
 
     int max_results = 5;
     if (req.contains("max_results")) {
-      max_results = req["max_results"].get<int>();
-      if (max_results < 1) max_results = 1;
-      if (max_results > 10) max_results = 10;
+      // The provider interface takes an int. Only the provider knows its
+      // service limit, so preserve the requested count up to that type's range.
+      max_results = static_cast<int>(std::clamp(req["max_results"].get<double>(), 1.0,
+                                               static_cast<double>(INT_MAX)));
     }
 
     std::string depth = "basic";

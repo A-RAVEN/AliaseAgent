@@ -19,6 +19,10 @@
 
 using json = nlohmann::json;
 
+// Bound a serialized request or the data retained to assemble an SSE block.
+// Bytes already consumed by the synchronous receiver cost no parser space.
+static constexpr size_t gateway_buffer_bytes = 48 * 1024 * 1024;
+
 // ---------------------------------------------------------------------------
 // API 报错原因（fix-silent-truncation 8.6）
 // ---------------------------------------------------------------------------
@@ -181,6 +185,12 @@ struct PendingThinking {
   std::string signature;
 };
 
+struct PendingTool {
+  json header;
+  std::string partial;
+  size_t header_bytes;
+};
+
 // ---------------------------------------------------------------------------
 // Internal state
 // ---------------------------------------------------------------------------
@@ -189,6 +199,10 @@ struct ModelGateway::Impl {
   CURL* curl = nullptr;
   struct curl_slist* headers = nullptr;
   long timeout_secs = 120;
+  std::chrono::steady_clock::time_point last_progress;
+  curl_off_t last_download = 0;
+  curl_off_t last_upload = 0;
+  bool timed_out = false;
 
   // FFI ring buffer (always on, independent of log level)
   FfiRingBuffer ffi_ring;
@@ -211,6 +225,11 @@ struct ModelGateway::Impl {
   std::atomic<bool> cancel_flag{false};
   std::atomic<int> cancel_request_id{0};
 
+  bool cancelled() const {
+    return cancel_flag.load(std::memory_order_relaxed) ||
+        (request_id != 0 && cancel_request_id.load(std::memory_order_relaxed) == request_id);
+  }
+
   // ---- Callback string lifetime (D3) --------------------------------------
   // Incremental event texts are stored in a deque of strings; the curl thread
   // hands out pointers to element addresses (std::deque::emplace_back does not
@@ -228,9 +247,19 @@ struct ModelGateway::Impl {
   const char* upload_body = nullptr;
   bool private_transport = false;
   json usage = json::object();
-  size_t private_response_bytes = 0;
+  size_t retained_bytes = 0;
   size_t sse_data_fields = 0;
   const char* private_stream_error = nullptr;
+  bool invalid_tool_input = false;
+
+  bool retain(size_t bytes) {
+    if (bytes > gateway_buffer_bytes - retained_bytes) {
+      private_stream_error = "gateway SSE buffer exceeded its byte budget";
+      return false;
+    }
+    retained_bytes += bytes;
+    return true;
+  }
 
   // ---- SSE parsing state (single writer: curl thread) ---------------------
   std::string line_buf;
@@ -238,8 +267,7 @@ struct ModelGateway::Impl {
   // Raw response body buffer (capped at 64KB, logged on HTTP errors)
   std::string raw_body;
   // Tool use assembly: accumulate input_json_delta partial_json per block index
-  std::map<int, json> pending_tool_uses;
-  std::map<int, std::string> partial_jsons;
+  std::map<int, PendingTool> pending_tool_uses;
   // Thinking block assembly: accumulate thinking/signature deltas per block index
   std::map<int, PendingThinking> pending_thinking;
   // stop_reason from message_delta, carried into DONE events
@@ -287,11 +315,18 @@ static const char* stable_str(ModelGateway::Impl* impl, std::string&& s) {
 
 static void emit_text(ModelGateway::Impl* impl, const ModelGateway::StreamCallback& callback, std::string text) {
   if (impl->private_transport) callback(text.c_str());
-  else callback(stable_str(impl, std::move(text)));
+  else if (impl->retain(sizeof(std::string) + text.size())) callback(stable_str(impl, std::move(text)));
 }
 
 static void record_usage(ModelGateway::Impl* impl, const json& usage) {
-  if (impl->private_transport) impl->usage.update(usage, true);
+  if (impl->private_transport) {
+    // Count the merged snapshot, not every update to the same usage fields.
+    const size_t before = impl->usage.dump().size();
+    impl->usage.update(usage, true);
+    const size_t after = impl->usage.dump().size();
+    if (after < before) impl->retained_bytes -= before - after;
+    else if (!impl->retain(after - before)) impl->usage = json::object();
+  }
   for (const char* field : {"input_tokens", "prompt_tokens"}) {
     const auto value = usage.find(field);
     if (value != usage.end() && value->is_number_integer()) {
@@ -318,14 +353,6 @@ static void record_usage(ModelGateway::Impl* impl, const json& usage) {
 static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdata) {
   auto* impl = static_cast<ModelGateway::Impl*>(userdata);
   size_t total = size * nmemb;
-  if (impl->private_transport && !impl->done_dispatched) {
-    constexpr size_t max_response_bytes = 32 * 1024 * 1024;
-    if (total > max_response_bytes - impl->private_response_bytes) {
-      impl->private_stream_error = "gateway stream exceeded its byte budget";
-      return 0;
-    }
-    impl->private_response_bytes += total;
-  }
 
   // Append to raw_body buffer (capped at 64KB) for error logging
   if (impl->raw_body.size() < 64 * 1024) {
@@ -342,15 +369,10 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
     // message_stop would otherwise invoke callbacks after the terminal event.
     if (impl->done_dispatched) break;
     char c = ptr[i];
-    // 64KB line_buf cap — prevents unbounded memory growth on malicious streams
-    if (impl->line_buf.size() >= 64 * 1024) {
-      if (impl->private_transport) impl->private_stream_error = "gateway SSE line exceeded its byte budget";
-      LOG_ERR("SSE line exceeded 64KB cap, aborting transfer");
-      return 0;
-    }
     if (c == '\n') {
-      std::string line = impl->line_buf;
-      impl->line_buf.clear();
+      if (impl->cancelled()) return 0;
+      std::string line;
+      line.swap(impl->line_buf);
       if (!line.empty() && line.back() == '\r') line.pop_back();
       if (line.empty()) continue;
 
@@ -389,6 +411,12 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
               std::string delta_type = delta.value("type", "");
               if (delta_type == "text_delta") {
                 std::string text = delta.value("text", "");
+                // These two fields cross the C ABI as raw NUL-terminated
+                // strings. A JSON-escaped NUL must never become a valid prefix.
+                if (text.find('\0') != std::string::npos) {
+                  impl->private_stream_error = "gateway text delta contains NUL";
+                  return 0;
+                }
                 if (!impl->private_transport) LOG_TRACE("SSE: content_block_delta text=\"" + text + "\"");
                 // Real-time delivery (D5): text streams while curl is active
                 if (impl->on_chunk) {
@@ -398,12 +426,20 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
               } else if (delta_type == "input_json_delta") {
                 int idx = ev.value("index", -1);
                 std::string pj = delta.value("partial_json", "");
-                impl->partial_jsons[idx] += pj;
+                auto it = impl->pending_tool_uses.find(idx);
+                if (it == impl->pending_tool_uses.end()) {
+                  impl->invalid_tool_input = true;
+                  continue;
+                }
+                if (!impl->retain(pj.size())) return 0;
+                it->second.partial += pj;
                 if (!impl->private_transport) LOG_TRACE("SSE: input_json_delta index=" + std::to_string(idx) + " partial=" + pj);
               } else if (delta_type == "thinking_delta") {
                 int idx = ev.value("index", -1);
                 std::string thinking = delta.value("thinking", "");
-                impl->pending_thinking[idx].thinking += thinking;
+                auto [it, inserted] = impl->pending_thinking.try_emplace(idx);
+                if (!impl->retain(thinking.size() + (inserted ? sizeof(PendingThinking) : 0))) return 0;
+                it->second.thinking += thinking;
                 LOG_TRACE("SSE: thinking_delta index=" + std::to_string(idx) + " len=" + std::to_string(thinking.size()));
                 // Real-time delivery (D4): incremental event
                 // wire: content_block_delta {index, delta:{type:"thinking_delta", thinking:...}}
@@ -421,7 +457,9 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
               } else if (delta_type == "signature_delta") {
                 int idx = ev.value("index", -1);
                 std::string sig = delta.value("signature", "");
-                impl->pending_thinking[idx].signature += sig;
+                auto [it, inserted] = impl->pending_thinking.try_emplace(idx);
+                if (!impl->retain(sig.size() + (inserted ? sizeof(PendingThinking) : 0))) return 0;
+                it->second.signature += sig;
                 LOG_TRACE("SSE: signature_delta index=" + std::to_string(idx) + " len=" + std::to_string(sig.size()));
               }
             }
@@ -431,12 +469,18 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
               auto& cb = ev["content_block"];
               if (cb.value("type", "") == "tool_use") {
                 int idx = ev.value("index", -1);
-                impl->pending_tool_uses[idx] = cb;
-                impl->partial_jsons[idx] = "";
+                const size_t header_bytes = cb.dump().size() + sizeof(PendingTool);
+                if (impl->pending_tool_uses.count(idx)) {
+                  impl->private_stream_error = "duplicate gateway tool block";
+                  return 0;
+                }
+                if (!impl->retain(header_bytes)) return 0;
                 if (!impl->private_transport) LOG_TRACE("SSE: content_block_start tool_use index=" + std::to_string(idx) + " name=" + cb.value("name", ""));
+                impl->pending_tool_uses.emplace(idx, PendingTool{std::move(cb), {}, header_bytes});
               } else if (cb.value("type", "") == "thinking") {
                 int idx = ev.value("index", -1);
-                impl->pending_thinking[idx] = {};
+                if (impl->pending_thinking.try_emplace(idx).second &&
+                    !impl->retain(sizeof(PendingThinking))) return 0;
                 LOG_TRACE("SSE: content_block_start thinking index=" + std::to_string(idx));
               } else {
                 if (!impl->private_transport) LOG_TRACE("SSE: content_block_start type=" + cb.value("type", ""));
@@ -486,13 +530,15 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
             // event carries only {type,index}, no content_block object)
             auto th_it = impl->pending_thinking.find(idx);
             if (th_it != impl->pending_thinking.end()) {
+              impl->retained_bytes -= sizeof(PendingThinking) + th_it->second.thinking.size() +
+                  th_it->second.signature.size();
               json thinking;
               thinking["type"] = "thinking";
               thinking["index"] = idx;
-              thinking["thinking"] = th_it->second.thinking;
-              thinking["signature"] = th_it->second.signature;
+              thinking["thinking"] = std::move(th_it->second.thinking);
+              thinking["signature"] = std::move(th_it->second.signature);
               std::string thinking_json_str = thinking.dump();
-              LOG_TRACE("SSE: thinking final len=" + std::to_string(th_it->second.thinking.size()));
+              LOG_TRACE("SSE: thinking final len=" + std::to_string(thinking_json_str.size()));
               if (impl->on_thinking) {
                 impl->ffi_ring.push(FfiEventType::THINKING, thinking_json_str.size());
                 emit_text(impl, impl->on_thinking, std::move(thinking_json_str));
@@ -502,17 +548,19 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
             // Tool use final (block-complete delivery — never incremental)
             auto it = impl->pending_tool_uses.find(idx);
             if (it != impl->pending_tool_uses.end()) {
-              json tool = it->second;
-              auto pj_it = impl->partial_jsons.find(idx);
-              if (pj_it != impl->partial_jsons.end() && !pj_it->second.empty()) {
+              PendingTool block = std::move(it->second);
+              impl->pending_tool_uses.erase(it);
+              impl->retained_bytes -= block.header_bytes + block.partial.size();
+              json tool = std::move(block.header);
+              if (!block.partial.empty()) {
                 try {
-                  tool["input"] = json::parse(pj_it->second);
+                  tool["input"] = json::parse(block.partial);
                 } catch (const json::parse_error& e) {
-                  if (impl->private_transport) {
-                    impl->private_stream_error = "invalid gateway tool input";
-                    return 0;
-                  }
-                  else LOG_ERR("SSE: failed to parse accumulated input_json for block " + std::to_string(idx) + " — " + std::string(e.what()));
+                  // Preserve a later usage/stop_reason (e.g. max_tokens) but
+                  // never dispatch the malformed call, even as an empty input.
+                  impl->invalid_tool_input = true;
+                  if (!impl->private_transport) LOG_ERR("SSE: invalid tool input: " + std::string(e.what()));
+                  continue;
                 }
               }
               std::string tool_json = tool.dump();
@@ -521,19 +569,24 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
                 impl->ffi_ring.push(FfiEventType::TOOL_CALL, tool_json.size());
                 emit_text(impl, impl->on_tool_call, std::move(tool_json));
               }
-              impl->pending_tool_uses.erase(it);
-              impl->partial_jsons.erase(idx);
             }
           }
           else if (type == "message_delta") {
-            if (ev.contains("delta") && ev["delta"].is_object()) {
-              const auto stop = ev["delta"].find("stop_reason");
-              if (stop != ev["delta"].end() && stop->is_string())
-                impl->last_stop_reason = stop->get<std::string>();
-            }
-            // Usage rides on message_delta (output_tokens). Defensive parse.
+            // Retain reported usage even if the stop reason is invalid.
             if (ev.contains("usage") && ev["usage"].is_object()) {
               record_usage(impl, ev["usage"]);
+            }
+            if (ev.contains("delta") && ev["delta"].is_object()) {
+              const auto stop = ev["delta"].find("stop_reason");
+              if (stop != ev["delta"].end() && stop->is_string()) {
+                const auto& reason = stop->get_ref<const std::string&>();
+                if (reason.find('\0') != std::string::npos) {
+                  impl->last_stop_reason.clear();
+                  impl->private_stream_error = "gateway stop reason contains NUL";
+                  return 0;
+                }
+                impl->last_stop_reason = reason;
+              }
             }
             if (!impl->private_transport) LOG_TRACE("SSE: message_delta stop_reason=" + impl->last_stop_reason);
           }
@@ -552,10 +605,18 @@ static size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdat
           else LOG_ERR("SSE: JSON parse failed — " + std::string(e.what()) + " raw=" + data.substr(0, 512));
         }
       }
+      if (impl->private_stream_error) return 0;
     } else {
+      if (impl->line_buf.size() >= gateway_buffer_bytes - impl->retained_bytes) {
+        impl->private_stream_error = "gateway SSE buffer exceeded its byte budget";
+        return 0;
+      }
       impl->line_buf += c;
     }
   }
+  // Synchronous callbacks can wait for the local reader. Start the next
+  // network-idle interval only when the receiver is ready for more bytes.
+  impl->last_progress = std::chrono::steady_clock::now();
   return total;
 }
 
@@ -614,6 +675,10 @@ static std::string gateway_failure(ModelGateway::Impl* impl, const std::string& 
 /// fallback). The pending_strings pool also owns the error text.
 static void dispatch_done(ModelGateway::Impl* impl, int code, const std::string& err,
                           const std::string& stop_reason) {
+  if (code == 0 && (impl->invalid_tool_input || !impl->pending_tool_uses.empty())) {
+    dispatch_done(impl, -1, "invalid gateway tool input", stop_reason);
+    return;
+  }
   impl->ffi_ring.push(FfiEventType::DONE, 0);
   LOG_TRACE("FFI: on_done(code=" + std::to_string(code) +
             " input=" + std::to_string(impl->last_input_tokens) +
@@ -669,19 +734,25 @@ void ModelGateway::observe_upload(StreamCallback callback) {
 static int xferinfo_cb(void* userdata,
                        curl_off_t dltotal, curl_off_t dlnow,
                        curl_off_t ultotal, curl_off_t ulnow) {
-  (void)dltotal; (void)dlnow; (void)ultotal; (void)ulnow;
+  (void)dltotal;
   auto* impl = static_cast<ModelGateway::Impl*>(userdata);
+  if (impl->cancelled()) return 1;
   if (impl->on_upload && impl->upload_body && ultotal > 0 && ulnow >= ultotal) {
     const auto* body = impl->upload_body;
     impl->upload_body = nullptr;
     impl->on_upload(body);
   }
-  // Non-zero return aborts the transfer with CURLE_ABORTED_BY_CALLBACK. Also honor
-  // the request-id targeted cancel (D8) for the in-flight case.
-  bool generic_cancel = impl->cancel_flag.load(std::memory_order_relaxed);
-  bool targeted_cancel = impl->request_id != 0 &&
-      impl->cancel_request_id.load(std::memory_order_relaxed) == impl->request_id;
-  return (generic_cancel || targeted_cancel) ? 1 : 0;
+  const auto now = std::chrono::steady_clock::now();
+  if (dlnow != impl->last_download || ulnow != impl->last_upload) {
+    impl->last_download = dlnow;
+    impl->last_upload = ulnow;
+    impl->last_progress = now;
+  } else if (impl->timeout_secs > 0 &&
+             now - impl->last_progress >= std::chrono::seconds(impl->timeout_secs)) {
+    impl->timed_out = true;
+    return 1;
+  }
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +772,8 @@ int ModelGateway::execute(
   StreamCallback on_tool_call,
   StreamCallback on_thinking,
   DoneCallback on_done,
-  int request_id
+  int request_id,
+  int64_t max_tokens
 ) {
   // ---- Request serialization: at most one active request ------------------
   // Held across spawn + join. A second concurrent send_message (e.g. from a
@@ -736,12 +808,12 @@ int ModelGateway::execute(
   impl_->last_input_tokens = 0;
   impl_->last_output_tokens = 0;
   impl_->usage = json::object();
-  impl_->private_response_bytes = 0;
+  impl_->retained_bytes = 0;
   impl_->sse_data_fields = 0;
   impl_->private_stream_error = nullptr;
+  impl_->invalid_tool_input = false;
   impl_->pending_thinking.clear();
   impl_->pending_tool_uses.clear();
-  impl_->partial_jsons.clear();
   impl_->on_chunk = on_chunk;
   impl_->on_tool_call = on_tool_call;
   impl_->on_thinking = on_thinking;
@@ -773,6 +845,7 @@ int ModelGateway::execute(
   json body;
   body["model"] = model;
   body["stream"] = true;
+  if (max_tokens > 0) body["max_tokens"] = max_tokens;
 
   // Cheap layer (D10): DeepSeek prompt caching — set a STABLE app-level user_id so
   // the endpoint's KVCache is scoped to this app and consecutive requests with the
@@ -801,13 +874,8 @@ int ModelGateway::execute(
   //   output_config.effort | intensity ONLY (low/high/max), NOT the on/off switch.
   //   reasoning.effort / reasoning_effort | chat/completions only; NO effect on
   //                          /v1/messages (live-verified) — do not use for on/off here.
-  // Summary-profile request (compaction): thinking.type="disabled" only. The
-  // OUTPUT LENGTH is deliberately NOT pinned here — the codebase used to send a
-  // hardcoded max_tokens of 1024, a design constant nobody asked for and one more
-  // number to keep in sync. The request now carries no max_tokens at all, so the
-  // model/endpoint default applies. The guarantee that a summary is smaller than
-  // the content it replaced is enforced by MEASURING the real output tokens on the
-  // caller side, not by a constant in the request.
+  // The caller resolves the output budget independently for every profile.
+  // Summary requests also supply a budget when the endpoint requires one.
   const bool summary_mode = (thinking_mode && std::string(thinking_mode) == "summary");
   const bool thinking_enabled = (thinking_mode && std::string(thinking_mode) == "adaptive");
   if (thinking_enabled) {
@@ -816,24 +884,22 @@ int ModelGateway::execute(
     if (thinking_effort && std::strlen(thinking_effort) > 0) {
       body["output_config"]["effort"] = thinking_effort;
     }
-    body["max_tokens"] = 16000;
     if (!impl_->private_transport) LOG_INFO("Thinking: adaptive, effort=" + std::string(thinking_effort ? thinking_effort : "default"));
   } else if (summary_mode) {
-    // Summary profile: thinking.type="disabled" and NO max_tokens. DeepSeek's
+    // Summary profile: thinking.type="disabled". DeepSeek's
     // /v1/messages endpoint DEFAULTS thinking to enabled
     // (Docs/DeepSeekAPIDoc.md §2.7.1 注(1): 思考模式默认打开, 且 effort 默认为 high — this
     // is the §2.7.1 prose, NOT a field-table line; §3.1 is chat/completions),
     // so absence is NOT a disable — without thinking.type="disabled" the summary
     // burns the output budget on reasoning.
     body["thinking"]["type"] = "disabled";
-    LOG_INFO("Summary profile: thinking disabled, output length left to the model default");
+    LOG_INFO("Summary profile: thinking disabled");
   } else {
     // Interactive "disabled" path (agent has no / invalid thinkingEffort).
     // DeepSeek's Anthropic-format endpoint DEFAULTS thinking to enabled, so
     // absence is NOT a disable — we must explicitly send thinking.type="disabled"
     // or the model silently reasons. (R3-1: R1-1 only patched the summary branch.)
     body["thinking"]["type"] = "disabled";
-    body["max_tokens"] = 4096;
     LOG_INFO("Thinking: disabled");
   }
 
@@ -862,6 +928,10 @@ int ModelGateway::execute(
   }
 
   std::string body_str = body.dump();
+  if (body_str.size() > gateway_buffer_bytes) {
+    if (on_done) on_done(-1, "gateway request exceeded its byte budget", "", 0, 0);
+    return -1;
+  }
 
   std::string url = (base_url && std::strlen(base_url) > 0)
       ? std::string(base_url) + "/v1/messages"
@@ -904,7 +974,6 @@ int ModelGateway::execute(
     curl_easy_setopt(impl_->curl, CURLOPT_HTTPHEADER, impl_->headers);
     curl_easy_setopt(impl_->curl, CURLOPT_WRITEFUNCTION, write_callback);
     curl_easy_setopt(impl_->curl, CURLOPT_WRITEDATA, impl_);
-    curl_easy_setopt(impl_->curl, CURLOPT_TIMEOUT, impl_->timeout_secs);
     curl_easy_setopt(impl_->curl, CURLOPT_CONNECTTIMEOUT, 30L);
     curl_easy_setopt(impl_->curl, CURLOPT_USERAGENT, "AliasAgent/1.0");
     curl_easy_setopt(impl_->curl, CURLOPT_SSL_VERIFYPEER, 1L);
@@ -918,10 +987,13 @@ int ModelGateway::execute(
     curl_easy_setopt(impl_->curl, CURLOPT_XFERINFODATA, impl_);
     curl_easy_setopt(impl_->curl, CURLOPT_NOPROGRESS, 0L);
 
-    LOG_INFO("Sending request (timeout=" + std::to_string(impl_->timeout_secs) + "s)...");
+    LOG_INFO("Sending request (idle timeout=" + std::to_string(impl_->timeout_secs) + "s)...");
     if (!impl_->private_transport) LOG_TRACE("body=" + body_str);
 
     impl_->upload_body = body_str.c_str();
+    impl_->last_progress = std::chrono::steady_clock::now();
+    impl_->last_download = impl_->last_upload = 0;
+    impl_->timed_out = false;
     res = curl_easy_perform(impl_->curl);
     impl_->upload_body = nullptr;
 
@@ -930,10 +1002,7 @@ int ModelGateway::execute(
     // for it WITHOUT setting the generic cancel_flag. So the post-perform
     // classification must recognize BOTH, otherwise an in-flight targeted cancel
     // is mislabeled "Connection error" instead of on_done(-1,"cancelled").
-    bool abort_cancelled = impl_->cancel_flag.load(std::memory_order_relaxed) ||
-        (impl_->request_id != 0 &&
-         impl_->cancel_request_id.load(std::memory_order_relaxed) == impl_->request_id);
-    if (res == CURLE_ABORTED_BY_CALLBACK && abort_cancelled) {
+    if ((res == CURLE_ABORTED_BY_CALLBACK || res == CURLE_WRITE_ERROR) && impl_->cancelled()) {
       // 14.7 (F5): the abort may arrive AFTER the stream's done was already
       // dispatched in real-time (success path — _endStreaming's cancelRequest
       // aborts the curl thread still finishing the connection close). That is
@@ -951,6 +1020,7 @@ int ModelGateway::execute(
       return;
     }
 
+    if (impl_->timed_out) res = CURLE_OPERATION_TIMEDOUT;
     if (res != CURLE_OK) {
       LOG_ERR("Connection error: " + std::string(curl_easy_strerror(res)));
       return;
@@ -975,7 +1045,8 @@ int ModelGateway::execute(
       dispatch_done(impl_, -1, "cancelled", "");
     }
   } else if (res != CURLE_OK) {
-    std::string err = impl_->private_stream_error ? impl_->private_stream_error :
+    std::string err = impl_->timed_out ? "Gateway transfer idle timeout" :
+        impl_->private_stream_error ? impl_->private_stream_error :
         "Connection error: " + std::string(curl_easy_strerror(res));
     if (impl_->private_transport) {
       err = gateway_failure(impl_, err, impl_->private_stream_error ? "invalid_sse" : "transport_error");
@@ -985,7 +1056,7 @@ int ModelGateway::execute(
     // http_status_ok / done_dispatched guard).
     if (!impl_->done_dispatched) {
       impl_->done_dispatched = true;
-      dispatch_done(impl_, -1, err, "");
+      dispatch_done(impl_, -1, err, impl_->last_stop_reason);
     }
   } else if (http_code == 401) {
     LOG_ERR("Authentication failed (HTTP 401)");

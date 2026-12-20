@@ -14,6 +14,7 @@ export type RequestFn = <T = unknown>(
 export interface MessagePageResult {
   messages: RawMessage[];
   groupActivities?: unknown[];
+  groupWorkEvents?: unknown[];
   nextCursor: number | null;
   prevCursor: number | null;
 }
@@ -22,6 +23,7 @@ export interface MessagePageResult {
 export interface PageWindow {
   messages: RawMessage[];
   groupActivities?: unknown[];
+  groupWorkEvents?: unknown[];
   earlierCursor: number | null;
   hasEarlier: boolean;
 }
@@ -31,6 +33,7 @@ function toWindow(result: MessagePageResult): PageWindow {
   return {
     messages: result.messages ?? [],
     groupActivities: result.groupActivities,
+    groupWorkEvents: result.groupWorkEvents,
     earlierCursor,
     hasEarlier: earlierCursor !== null,
   };

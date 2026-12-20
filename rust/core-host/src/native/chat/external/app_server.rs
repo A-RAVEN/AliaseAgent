@@ -647,7 +647,7 @@ impl Server {
     pub async fn request(&mut self, method: &str, params: Value) -> RpcResult {
         let id = self.send(method, params)?;
         timeout(self.startup, async {
-            let mut bytes = 0;
+            let mut bytes: usize = self.buffered.iter().map(|msg| msg.to_string().len()).sum();
             loop {
                 let mut msg = self.read().await?;
                 if msg["id"] == id {
@@ -671,7 +671,7 @@ impl Server {
                     && msg["method"].is_string()
                 {
                     bytes += msg.to_string().len();
-                    if self.buffered.len() >= 2048 || bytes > 48 * 1024 * 1024 {
+                    if bytes > 48 * 1024 * 1024 {
                         return Err(failed("Codex 提前通知超过上限"));
                     }
                     self.buffered.push_back(msg);
@@ -705,7 +705,7 @@ impl Server {
                     return Ok(rows);
                 }
                 let cursor = required(&page, "nextCursor")?;
-                if !seen.insert(cursor.to_owned()) || seen.len() > 1024 {
+                if !seen.insert(cursor.to_owned()) {
                     return Err(failed(format!("Codex {method} 分页无效")));
                 }
                 params["cursor"] = json!(cursor);

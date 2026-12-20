@@ -329,3 +329,232 @@ describe('MobileAccess 远程关闭和离线操作', () => {
     expect(screen.queryByText(/请在电脑上重新开启/)).toBeNull();
   });
 });
+
+describe('MobileAccess 撤销设备确认', () => {
+  const alpha = { id: 'device-alpha-1234', label: '小林手机', origin: ready.origin, created: 1, lastSeen: 1 };
+  const beta = { id: 'device-beta-5678', origin: ready.origin, created: 2, lastSeen: 2 };
+  const twoDevices = { ...ready, devices: [alpha, beta] };
+  const oneDevice = { ...ready, devices: [alpha] };
+  const noDevice = { ...ready, devices: [] };
+
+  it('查看、取消和关闭面板都不发撤销请求，确认区写明目标与后果', async () => {
+    const fetchMock = vi.fn(async (_path: string) => json(twoDevices));
+    vi.stubGlobal('fetch', fetchMock);
+    const onClose = vi.fn();
+    render(<MobileAccess onClose={onClose} />);
+    await screen.findByText(ready.state);
+    expect(screen.getByRole('button', { name: '连接手机 · 生成二维码' })).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '撤销' })[0]);
+    const confirm = screen.getByLabelText('确认撤销设备');
+    expect(confirm.textContent).toContain('小林手机');
+    expect(confirm.textContent).toContain('失去对当前电脑的访问');
+    expect(confirm.textContent).toContain('重新扫码配对');
+    expect(screen.getByRole('button', { name: '连接手机 · 生成二维码' })).toBeTruthy();
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/mobile-control/status']);
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByLabelText('确认撤销设备')).toBeNull();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '撤销' })[1]);
+    expect(screen.getByLabelText('确认撤销设备').textContent).toContain('devi…5678');
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭面板' }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/mobile-control/status']);
+  });
+
+  it('确认期间换设备会取消原确认，需再次点击才为目标设备打开确认', async () => {
+    const fetchMock = vi.fn(async (_path: string) => json(twoDevices));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getAllByRole('button', { name: '撤销' })[0]);
+    expect(screen.getByLabelText('确认撤销设备').textContent).toContain('小林手机');
+
+    fireEvent.click(screen.getAllByRole('button', { name: '撤销' })[1]);
+    expect(screen.queryByLabelText('确认撤销设备')).toBeNull();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '撤销' })[1]);
+    expect(screen.getByLabelText('确认撤销设备').textContent).toContain('devi…5678');
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/mobile-control/status']);
+  });
+
+  it('确认期间列表刷新后目标消失，自动取消确认且不发撤销', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json(noDevice));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    expect(screen.getByLabelText('确认撤销设备').textContent).toContain('小林手机');
+
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(screen.queryByLabelText('确认撤销设备')).toBeNull());
+    expect(screen.getByText('暂无已配对设备')).toBeTruthy();
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/mobile-control/status', '/mobile-control/status']);
+  });
+
+  it('确认期间列表刷新后目标设备信息变化，自动取消确认且不发撤销', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json({ ...ready, devices: [{ ...alpha, label: '换了一部手机' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    expect(screen.getByLabelText('确认撤销设备').textContent).toContain('小林手机');
+
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(screen.queryByLabelText('确认撤销设备')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    expect(screen.getByLabelText('确认撤销设备').textContent).toContain('换了一部手机');
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/mobile-control/status', '/mobile-control/status']);
+  });
+
+  it('确认前重新核对目标，过期的目标只取消确认不发撤销请求', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json(noDevice));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
+
+    await screen.findByText(/设备列表已变化，已取消撤销/);
+    expect(screen.queryByLabelText('确认撤销设备')).toBeNull();
+    expect(screen.getByText('暂无已配对设备')).toBeTruthy();
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/mobile-control/status', '/mobile-control/status']);
+  });
+
+  it('确认撤销提交中禁用按钮，双击同一意图只发一次撤销请求', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json({ ...oneDevice, devices: [{ ...alpha, lastSeen: 9999 }] }))
+      .mockResolvedValueOnce(json(noDevice));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    const submit = screen.getByRole('button', { name: '确认撤销' });
+    fireEvent.click(submit);
+
+    expect((screen.getByRole('button', { name: '确认撤销' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
+    fireEvent.click(submit);
+
+    await screen.findByText('暂无已配对设备');
+    expect(screen.queryByLabelText('确认撤销设备')).toBeNull();
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      '/mobile-control/status', '/mobile-control/status', '/mobile-control/revoke',
+    ]);
+  });
+
+  it('撤销结果不明确时先读状态核对，核对前禁用撤销，读回后才允许重试', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json(noDevice));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
+
+    await screen.findByText(/操作结果未确认，请先核对连接状态/);
+    const revoke = screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement;
+    expect(revoke.disabled).toBe(true);
+    fireEvent.click(revoke);
+    expect(screen.queryByLabelText('确认撤销设备')).toBeNull();
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      '/mobile-control/status', '/mobile-control/status', '/mobile-control/revoke',
+    ]);
+
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect((screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/操作结果未确认/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
+    await screen.findByText('暂无已配对设备');
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      '/mobile-control/status', '/mobile-control/status', '/mobile-control/revoke',
+      '/mobile-control/status', '/mobile-control/status', '/mobile-control/revoke',
+    ]);
+  });
+
+  it.each([{}, oneDevice])('撤销结果缺字段或仍含目标时保留可见状态并禁止重复操作 %#', async result => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json(oneDevice)).mockResolvedValueOnce(json(result));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getByRole('button', {name:'撤销'}));
+    fireEvent.click(screen.getByRole('button', {name:'确认撤销'}));
+    await screen.findByText(/上次撤销结果尚未核对/);
+    expect((screen.getByRole('button', {name:'撤销'}) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('同名设备列表与确认使用同一配对标识', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json({...ready, devices:[
+      {...alpha, label:'Android 手机',id:'abc1234'}, {...beta,label:'Android 手机',id:'def1234'}
+    ]})));
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(/Android 手机 · c1234/);
+    expect(screen.getByText(/Android 手机 · f1234/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', {name:'撤销'})[0]);
+    expect(screen.getByLabelText('确认撤销设备').textContent).toContain('Android 手机 · c1234');
+  });
+
+  it('撤销请求失败后先重新读取状态才允许再次撤销', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json(oneDevice))
+      .mockResolvedValueOnce(json({ error: '设备记录已变化' }, 409))
+      .mockResolvedValueOnce(json(oneDevice));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    await screen.findByText(ready.state);
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
+
+    await screen.findByText(/设备记录已变化/);
+    expect(screen.getByText(/上次撤销结果尚未核对/)).toBeTruthy();
+    const revoke = screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement;
+    expect(revoke.disabled).toBe(true);
+    fireEvent.click(revoke);
+    expect(screen.queryByLabelText('确认撤销设备')).toBeNull();
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      '/mobile-control/status', '/mobile-control/status', '/mobile-control/revoke',
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: '重新读取状态' }));
+    await waitFor(() => expect(screen.queryByText(/上次撤销结果尚未核对/)).toBeNull());
+    expect((screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      '/mobile-control/status', '/mobile-control/status', '/mobile-control/revoke', '/mobile-control/status',
+    ]);
+  });
+
+  it('未配对时保留正常连接入口，可直接生成配对二维码', async () => {
+    const url = `${ready.origin}/pair#${'a'.repeat(43)}`;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(noDevice))
+      .mockResolvedValueOnce(json({ url, expiresAt: Date.now() + 120_000 }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<MobileAccess onClose={vi.fn()} />);
+    const pair = await screen.findByRole('button', { name: '连接手机 · 生成二维码' });
+    expect(screen.getByText('暂无已配对设备')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '撤销' })).toBeNull();
+    fireEvent.click(pair);
+    await screen.findByText('打开配对链接');
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/mobile-control/status', '/mobile-control/pair']);
+  });
+});

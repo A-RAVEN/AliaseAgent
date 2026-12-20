@@ -1,3 +1,4 @@
+import { VideoDraftCapabilities } from './VideoDraftCapabilities';
 import { CodexAccount } from '../components/CodexAccount';
 import { UsageDetails } from '../components/ContextRing';
 import { pendingPath, useVideoDraft, type Clip } from './videoDraft';
@@ -34,7 +35,8 @@ import type {
 } from '../protocol';
 import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model';
 import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
-import { groupTimelineRows, type GroupActivity } from './activity';
+import { GroupProcessRow } from './GroupProcessRow';
+import { currentJobs, groupTimelineRows, type GroupActivity, type WorkRecord } from './activity';
 import { GroupActivityRow } from './GroupActivityRow';
 import { GroupCorrectionNotice } from './GroupCorrectionNotice';
 import { ThinkingCard } from '../components/ThinkingCard';
@@ -135,6 +137,7 @@ export interface GroupViewProps {
   members: GroupMemberSummary[];
   timeline: GroupTimelineItem[];
   activities?: GroupActivity[];
+  workEvents?: WorkRecord[];
   liveTools?: Record<string, MemberLiveTool>;
   readToolImage?: ReadToolImage;
   lanes: GroupLane[];
@@ -156,6 +159,7 @@ export interface GroupViewProps {
    */
   chainCompletedTick: number;
   /** 还有更早的消息（= 上一页的 prevCursor 非空）。 */
+  earlierCursor?: number | null;
   hasEarlier: boolean;
   loadingEarlier: boolean;
   /** 当前错误横幅文本（App 的 `error`）；组模式下没有 ChatScreen 承载它。 */
@@ -183,6 +187,7 @@ export function GroupView({
   members,
   timeline,
   activities,
+  workEvents,
   liveTools,
   readToolImage,
   lanes,
@@ -194,6 +199,7 @@ export function GroupView({
   streamingMembers,
   chain,
   chainCompletedTick,
+  earlierCursor,
   hasEarlier,
   loadingEarlier,
   error,
@@ -262,7 +268,8 @@ export function GroupView({
     reading.groups = expandedPrivateGroups;
     reading.tools = expandedPrivateTools;
   }, [reading, expandedPrivateGroups, expandedPrivateTools]);
-  const publicRows = useMemo(() => groupTimelineRows(timeline, activities ?? []), [timeline, activities]);
+  const jobs = useMemo(() => currentJobs(workEvents ?? []), [workEvents]);
+  const publicRows = useMemo(() => groupTimelineRows(timeline, activities ?? [], workEvents), [timeline, activities, workEvents]);
   const sendingRef = useRef<symbol | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [readingEditor, setReadingEditor] = useState(false);
@@ -278,7 +285,6 @@ export function GroupView({
   const videoDraft=useVideoDraft(client,groupDraftStore,group.id,group.workspace,!!remote,drafts.get(group.id),sending);
   // `forced_pass` / `forced_empty` 的可归因提示：只在**本次链结束事件**后存在，
   // 刷新后不再显示（没有对应公开行，design D7）。也不走 turn.failed。
-  const [forcedNotice, setForcedNotice] = useState<string | null>(null);
   // 达每组轮数上限的提示（`stopReason = round_cap`；design D10 / D13）。
   const [roundCapNotice, setRoundCapNotice] = useState<string | null>(null);
   // R.15：链 `failed` 的真因（`group.chain.error`）。独立于加载/视图错误横幅，一过性：
@@ -296,7 +302,9 @@ export function GroupView({
   // 链活动里的群主路由指示（D7）：跟随当前 `group.chain`（断线重连后由 App 重拉）。
   const ownerRoutingText = routingNotice({
     ownerMemberId: group.ownerMemberId,
-    routingDecisions: chain?.routingDecisions ?? null,
+    routingDecisions: chain?.routingDecisions?.slice(-1).map(route => ({
+      ...route, selectedMemberIds: route.selectedMemberIds.filter(id => chain.runningMemberIds?.includes(id)),
+    })) ?? null,
     members,
   });
   // 群工作路径栏（change `custom-workspace` D9；返工 12.6 改成文件夹选择对话框）：
@@ -431,13 +439,12 @@ export function GroupView({
     );
     const nextForcedNotice =
       rejected.length > 0
-        ? '被点名的成员没有回应（返回 pass=true / 空 message）'
+        ? rejected.map(step => members.find(m => m.id === step.memberId)?.name ?? '被点名的成员').join('、') + ' 没有回应，可以再次点名。'
         : null;
     const nextRoundCapNotice =
       chain?.stopReason === 'round_cap'
-        ? '已达轮数上限（反应已停止；可继续点名，或调大该组的反应轮数上限）'
+        ? '本轮讨论已结束，可以点名继续。'
         : null;
-    setForcedNotice(nextForcedNotice);
     setRoundCapNotice(nextRoundCapNotice);
     // 提示产生时用户正在成员视图：群聊标签置未读点，避免提示在隐藏面板里静默丢失。
     if (
@@ -456,11 +463,13 @@ export function GroupView({
     // Step cards already identify member failures. Only a separate chain
     // error needs a banner, without raw provider diagnostics.
     const failures = chain?.steps.filter(step => step.status === 'failed') ?? [];
-    const explained = failures.some(step => step.error === chain?.error);
+    const explained = failures.some(step => step.error === chain?.error) ||
+      (chain?.stopReason === 'work_failed' && jobs.some(event => event.state === 'failed' &&
+        event.clientSendId && chain.steps.some(step => step.clientSendId === event.clientSendId)));
     setChainError(chain?.status === 'failed' && chain.error && !explained
       ? chain.stopReason === 'work_failed' ? '有工作未完成，请查看任务记录' : '本次群聊执行中断'
       : null);
-  }, [chain]);
+  }, [chain, jobs]);
 
   const toggleReactions = async (next: boolean) => {
     setTogglingReactions(true);
@@ -744,7 +753,6 @@ export function GroupView({
     const consumeDraft = () => groupDraftStore.update(group.id, current =>
       current === original ? { text: '', speaker: pinned ? speaker : '', pinned } : current ?? emptyGroupDraft);
     setSending(true);
-    setForcedNotice(null);
     setRoundCapNotice(null);
     // R.15：失败真因是一过性的，下次发送即清（若这次链也失败，会拿到新的 error）。
     setChainError(null);
@@ -914,15 +922,25 @@ export function GroupView({
     });
     return () => cancelAnimationFrame(frame);
   }, [contextTarget, members, tab, selectedMemberId, onContextLocated]);
-  const shownReplies = new Set<string>();
   const correctionNotices = (chain?.steps ?? [])
     .map((step, index) => {
       if (tab === 'members' && step.memberId !== selectedMemberId) return null;
-      if (tab === 'chat' && step.requestId && step.status === 'replied' &&
-          !step.resolution && !step.reasonCode && !step.canRetry && !step.canEnd && step.correctionsUsed === undefined) {
-        const key = JSON.stringify([step.requestId, step.memberId, step.source]);
-        if (shownReplies.has(key)) return null;
-        shownReplies.add(key);
+      if (tab === 'chat') {
+        if (step.status === 'forced_pass' || step.status === 'forced_empty') {
+          return <p key={step.attemptId ?? index} className="my-1 text-xs text-warn" data-testid="forced-notice">
+            {members.find(m => m.id === step.memberId)?.name ?? '被点名的成员'} 没有回应，可以再次点名。
+          </p>;
+        }
+        // Completed replies are already in the conversation.
+        if (step.status !== 'failed' && !step.canRetry && !step.canEnd) return null;
+        if (!step.canRetry && !step.canEnd && step.source !== 'job-settled' && step.stepId && step.clientSendId) {
+          const claims = workEvents?.filter(e => e.clientSendId === step.clientSendId &&
+            e.stepId === step.stepId && e.action === 'claim');
+          if (claims?.length && claims.every(claim => jobs.some(job =>
+            job.workId === claim.workId && job.state === 'done'))) return null;
+        }
+        if (step.resolution === 'retrying' || (step.stepId && chain?.steps.slice(index + 1).some(next =>
+          next.stepId === step.stepId && next.requestId === step.requestId))) return null;
       }
       const member = members.find(member => member.id === step.memberId);
       return <GroupCorrectionNotice
@@ -931,6 +949,16 @@ export function GroupView({
         memberView={tab === 'members'} offline={sendBlocked} refresh={onReload}
         openMember={tab === 'chat' && member ? trigger => openMemberFromStatus(member.id, trigger) : undefined} />;
     });
+  const loadedSends = new Set(timeline.flatMap(message => message.role === 'user' && message.clientSendId ? [message.clientSendId] : []));
+  const noticesBySend = new Map<string, typeof correctionNotices>();
+  correctionNotices.forEach((notice, index) => {
+    if (!notice || tab !== 'chat') return;
+    const send = chain?.steps[index].clientSendId;
+    const key = send && loadedSends.has(send) ? send : '';
+    const items = noticesBySend.get(key) ?? [];
+    items.push(notice);
+    noticesBySend.set(key, items);
+  });
   const runningNotices = members
     .filter(member => runningIds.has(member.id) && (tab === 'chat' || member.id === selectedMemberId))
     .map(member => <p key={member.id} role="status" className="my-2 text-xs text-accent">
@@ -968,7 +996,7 @@ export function GroupView({
   const reactionText =
     reactingNames.length > 0
       ? `回复中 · ${reactingNames.join('、')}`
-      : '反应链进行中';
+      : '正在处理…';
 
   const switchTab = (nextTab: 'chat' | 'members') => {
     if (panelState.tab === 'chat' && nextTab === 'members') {
@@ -984,6 +1012,8 @@ export function GroupView({
     setMembersOpen(false);
     if (nextTab === 'chat') setChatUnread(false);
   };
+  const lastProcessPage = useRef<{ request: EditorRequest; first?: number | null } | null>(null);
+  const revealSend = editorRequest?.editor.target === 'groupComposer' ? editorRequest.editor.clientSendId : undefined;
   useEffect(() => {
     const target = editorRequest?.editor;
     if (!editorRequest || !target || target.id !== group.id ||
@@ -996,9 +1026,20 @@ export function GroupView({
       openEditor('member', draftInput.current ?? document.body);
       return;
     }
-    focusEditor(target);
+    if (revealSend) {
+      if (loadingEarlier) return;
+      if (!publicRows.some(row => row.kind === 'process' && row.clientSendId === revealSend)) {
+        const first = earlierCursor;
+        if (hasEarlier && (lastProcessPage.current?.request !== editorRequest || lastProcessPage.current.first !== first)) {
+          lastProcessPage.current = { request: editorRequest, first };
+          onLoadEarlier();
+          return;
+        }
+        onError('当前记录中没有找到这次提问的过程');
+      }
+    } else focusEditor(target);
     editorRequest.done();
-  }, [editorRequest, group.id, editor, tab, membersOpen]);
+  }, [editorRequest, group.id, editor, tab, membersOpen, revealSend, loadingEarlier, hasEarlier, earlierCursor, publicRows, onLoadEarlier, onError]);
   useLayoutEffect(() => {
     const route = navigationRef.current;
     if (!route || phone || tab !== 'members') return;
@@ -1186,7 +1227,7 @@ export function GroupView({
               {externalOwner ? '外部群主 · ' + externalOwner.name : ownerLabel(group.ownerMemberId, members)}
             </span>
             {/* 链活动指示里的最近一次群主路由（D7）；无群主 / 本链无决策时不显示。 */}
-            {ownerRoutingText !== null && (
+            {chainRunning && ownerRoutingText !== null && (
               <span className="text-xs text-accent" data-testid="group-owner-routing">
                 {ownerRoutingText}
               </span>
@@ -1224,7 +1265,7 @@ export function GroupView({
         className={tab === 'chat' ? 'relative flex min-h-0 flex-1' : 'relative hidden'}
       >
         {/* R.6：主地标由 `ChatShell` 提供，这里用 section（时间线列不写 main）。 */}
-        <section className="group-conversation flex min-w-0 flex-1 flex-col" inert={phone && membersOpen}>
+        <section data-group-conversation className="group-conversation flex min-w-0 flex-1 flex-col" inert={phone && membersOpen}>
           <section
             ref={timelineRef}
             className="min-h-0 flex-1 overflow-y-auto px-4 py-3"
@@ -1243,7 +1284,7 @@ export function GroupView({
                 const visible = publicRows.findIndex(row => row.key === reading.anchor?.key);
                 for (let index = visible; index >= 0; index--) {
                   const row = publicRows[index];
-                  const seq = row.kind === 'message' ? row.message.seq : row.activity.calls[0]?.afterSeq;
+                  const seq = row.kind === 'message' ? row.message.seq : row.kind === 'process' ? row.position : row.activity.calls[0]?.afterSeq;
                   if (seq == null) continue;
                   navigation?.readingSequences.current.set(group.id, seq);
                   break;
@@ -1295,6 +1336,16 @@ export function GroupView({
               ))}
             <ul className="space-y-2">
               {publicRows.map((row) => {
+                if (row.kind === 'process') {
+                  return <GroupProcessRow reveal={revealSend && tab === 'chat' && !membersOpen &&
+                    editorRequest?.editor.id === group.id && revealSend === row.clientSendId ? editorRequest : undefined}
+                    revision={JSON.stringify([chainCompletedTick, chain?.status, chain?.steps.filter(step =>
+                      step.clientSendId === row.clientSendId).map(step => [step.attemptId,step.status,step.resolution])])}
+                    key={group.id + row.key} row={row} groupId={group.id}
+                    client={client} reading={reading.activities} memberName={id =>
+                      members.find(member => member.id === id)?.name ??
+                      group.externalParticipants?.find(member => member.id === id)?.name ?? '未知成员'} />;
+                }
                 if (row.kind === 'activity') {
                   return <GroupActivityRow key={row.key} row={row.activity} reading={reading.activities}
                     memberName={members.find((member) => member.id === row.activity.memberId)?.name ?? '未知成员'} />;
@@ -1352,11 +1403,12 @@ export function GroupView({
                             scope={{ sessionId: group.id, publicSeq: item.seq ?? undefined }} />}
                     </MessageBubble>
                     {isUser && item.seq !== null && sendProgressForMessage?.(item.seq)}
+                    {item.role === 'user' && item.clientSendId && noticesBySend.get(item.clientSendId)}
                   </li>
                 );
               })}
             </ul>
-            {tab === 'chat' && <>{runningNotices}{correctionNotices}</>}
+            {tab === 'chat' && noticesBySend.get('')}
             {tab === 'chat' && chainError && <p role="alert" data-testid="group-chain-error" className="text-sm text-danger">{chainError}</p>}
           </section>
           {newTimelineRows && (
@@ -1378,16 +1430,11 @@ export function GroupView({
             data-workspace-editor={tab === 'chat' && !(phone && membersOpen) ? 'groupComposer' : undefined}
             data-workspace-id={group.id} data-dirty={!!draft || !!speaker || !!images.length || !!videos.length}
             data-attachments={images.length+videos.length} data-pending={sending||videoDraft.busy}
-            data-draft-version={remote?undefined:videoDraft.version} data-videos={videos.join(',')} data-importing={videoDraft.busy&&!videoDraft.error}>
+            data-sending={sending} data-draft-version={remote?undefined:videoDraft.version} data-videos={videos.join(',')} data-importing={videoDraft.busy&&!videoDraft.error}>
             {videoDraft.busy&&<div role="status" className="flex gap-3 text-sm">
               {videoDraft.error??'正在导入视频…'}
-              <button type="button" onClick={videoDraft.cancel}>{draft?'仅发文字':'取消'}</button>
+              <button type="button" onClick={videoDraft.cancel}>{!draft?'取消':images.length||videos.length?'保留已有附件，新路径作为文字':'仅发文字'}</button>
             </div>}
-            {forcedNotice !== null && (
-              <p className="mb-1 text-xs text-warn" data-testid="forced-notice">
-                {forcedNotice}
-              </p>
-            )}
             {roundCapNotice !== null && (
               <p className="mb-1 text-xs text-warn" data-testid="round-cap-notice">
                 {roundCapNotice}
@@ -1395,13 +1442,13 @@ export function GroupView({
             )}
             {speakerError && <p role="alert" className="mb-1 text-xs text-warn">{speakerError}</p>}
             {switchFailure && <p role="alert" data-testid="switch-failure" className="text-xs text-danger">{switchFailure}</p>}
-            {videos.length>0&&<div className="flex flex-wrap gap-2">{activeMembers.map(m=>
-              <VideoMode key={m.id+m.template} client={client} groupId={group.id} memberId={m.id} name={m.name}/>)}</div>}
+            {videos.length>0&&<VideoDraftCapabilities client={client} groupId={group.id}
+              members={activeMembers} videoIds={videos}/>}
             {videos.length>0&&<div className="flex gap-2 overflow-x-auto">
               {videos.map(id=><div key={id} className="shrink-0">
                 <VideoPlayer client={client} id={id} remove={()=>videoDraft.detach(id,'remove')}/>
                 {drafts.get(group.id)?.clips?.[id]?.original&&<button type="button" className="block text-xs text-accent"
-                  onClick={()=>videoDraft.detach(id,'textOnly')}>仅发路径</button>}
+                  disabled={videoDraft.busy||sending} onClick={()=>videoDraft.detach(id,'textOnly')}>仅发路径</button>}
               </div>)}
             </div>}
             {images.length > 0 && <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
@@ -1413,7 +1460,7 @@ export function GroupView({
             </div>}
             <div className="group-composer-row">
               <div className="group-composer-actions flex min-w-0 flex-wrap items-center gap-2">
-              <VideoPicker client={client} groupId={group.id} disabled={busy||sending||videos.length>=4||(videoDraft.busy&&!videoDraft.error)} onError={onError}
+              <VideoPicker client={client} groupId={group.id} disabled={busy||sending||(videoDraft.busy&&!videoDraft.error)} onError={onError}
                 choose={videoDraft.choose}/>
               {imageTarget === capabilityKey && <label className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center text-muted" title="添加图片">
                 <span aria-hidden="true">＋</span>

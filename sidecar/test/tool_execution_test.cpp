@@ -14,6 +14,10 @@ extern "C" std::uint64_t begin_file_write() noexcept;
 extern "C" void cancel_file_write(std::uint64_t id) noexcept;
 extern "C" void end_file_write(std::uint64_t id) noexcept;
 
+namespace tools {
+void set_diagnostic_hook_for_tests(void (*hook)());
+}
+
 // Helper: parse tool result JSON
 static json parse_result(const std::string& raw) {
     return json::parse(raw);
@@ -519,7 +523,7 @@ TEST_CASE("edit_file: CRLF vs LF mismatch auto-corrected", "[edit_file][normaliz
 }
 
 // ============================================================================
-// edit_file tests — binary / large file protection
+// edit_file tests — binary protection and large text files
 // ============================================================================
 
 TEST_CASE("edit_file: binary file rejected", "[edit_file]") {
@@ -534,23 +538,127 @@ TEST_CASE("edit_file: binary file rejected", "[edit_file]") {
     REQUIRE(j["error"] == "Cannot edit binary or non-text file");
 }
 
-TEST_CASE("edit_file: large file rejected", "[edit_file]") {
+TEST_CASE("Large text files support paged reads and guarded edits beyond the page", "[read_file][edit_file][guard]") {
     TempDir tmp;
-    // Create a file larger than 1MB
-    {
-        std::ofstream f(tmp.path() + "/large.txt", std::ios::binary);
-        f << "x";
-        // Seek to 1MB + 1 byte
-        f.seekp(1024 * 1024 + 1);
-        f << "y";
-        f.close();
-    }
+    // CRLF straddles a 64 KiB buffer boundary. An empty line and a skipped
+    // line larger than the former whole-file read limit precede the page.
+    const auto prefix = std::string(65535, 'p') + "\r\n\r" + std::string(10 * 1024 * 1024, 'x') + "\n";
+    tmp.write("large.txt", prefix + "visible\r\ntail");
     WorkspaceGuard ws(tmp.path());
 
-    std::string result = tools::edit_file("{\"path\":\"large.txt\",\"edits\":[{\"old_text\":\"z\",\"new_text\":\"w\"}]}");
-    auto j = parse_result(result);
-    REQUIRE(j["ok"] == false);
-    REQUIRE(j["error"] == "File too large for edit_file (>1MB)");
+    const auto edit = R"({"path":"large.txt","edits":[{"old_text":"tail","new_text":"changed"}]})";
+    REQUIRE(parse_result(tools::edit_file(edit))["code"] == "not_observed");
+    const auto page = parse_result(tools::read_file(R"({"path":"large.txt","offset":4,"limit":1})"));
+    REQUIRE(page["ok"] == true);
+    REQUIRE(page["content"] == "     4\tvisible\n");
+    REQUIRE(page["total_lines"] == 5);
+    REQUIRE(page["truncated"] == true);
+    REQUIRE(page["notice"].get<std::string>().find("\"offset\": 5") != std::string::npos);
+
+    const auto applied = parse_result(tools::edit_file(edit));
+    REQUIRE(applied["ok"] == true);
+    REQUIRE(applied["hunks"][0]["start_line"] == 5);
+    REQUIRE(test_read_file(tmp.path() + "/large.txt") == prefix + "visible\r\nchanged");
+    tmp.write("large.txt", prefix + "external\n");
+    REQUIRE(parse_result(tools::edit_file(edit))["code"] == "stale");
+    REQUIRE(test_read_file(tmp.path() + "/large.txt") == prefix + "external\n");
+}
+
+TEST_CASE("read_file: column resumes a long UTF-8 line at scalar boundaries", "[read_file][truncation]") {
+    TempDir tmp;
+    // The emoji's leading byte ends the first 64 KiB buffer.
+    const std::string emoji = "\xf0\x9f\x98\x80";
+    const std::string suffix = u8"汉\tend";
+    tmp.write("column.txt", "first\n" + std::string(65529, 'x') + emoji + suffix + "\r\nnext");
+    WorkspaceGuard ws(tmp.path());
+    auto page = parse_result(tools::read_file(R"({"path":"column.txt","offset":2,"column":65530,"limit":1})"));
+    REQUIRE(page["ok"] == true);
+    REQUIRE(page["content"] == "     2\t" + emoji + suffix + "\n");
+    REQUIRE(page["truncated"] == true);
+    REQUIRE(page["notice"].get<std::string>().find("\"offset\": 3") != std::string::npos);
+    page = parse_result(tools::read_file(R"({"path":"column.txt","offset":2,"column":65531,"limit":2})"));
+    REQUIRE(page["start_column"] == 65531);
+    REQUIRE(page["content"] == "     2\t" + suffix + "\n     3\tnext\n");
+    REQUIRE(!page.contains("truncated"));
+    page = parse_result(tools::read_file(R"({"path":"column.txt","offset":2,"column":100000})"));
+    REQUIRE(page["content"] == "     2\t\n     3\tnext\n");
+    REQUIRE(parse_result(tools::read_file(R"({"path":"column.txt","column":0})"))["ok"] == false);
+}
+
+TEST_CASE("Invalid UTF-8 cannot authorize a failed read or be published after a valid page", "[read_file][edit_file][guard]") {
+    TempDir tmp;
+    const std::string original = "editable\n\xff\n";
+    tmp.write("invalid.txt", original);
+    WorkspaceGuard ws(tmp.path());
+    const auto edit = R"({"path":"invalid.txt","edits":[{"old_text":"editable","new_text":"changed"}]})";
+    auto failed = parse_result(tools::read_file("invalid.txt"));
+    REQUIRE(failed["ok"] == false);
+    REQUIRE(failed["error"].get<std::string>().find("UTF-8") != std::string::npos);
+    REQUIRE(parse_result(tools::edit_file(edit))["code"] == "not_observed");
+    REQUIRE(parse_result(tools::read_file(R"({"path":"invalid.txt","limit":1})"))["ok"] == true);
+    failed = parse_result(tools::edit_file(edit));
+    REQUIRE(failed["ok"] == false);
+    REQUIRE(failed["error"].get<std::string>().find("UTF-8") != std::string::npos);
+    REQUIRE(test_read_file(tmp.path() + "/invalid.txt") == original);
+}
+
+TEST_CASE("edit_file: huge missing-pattern diagnostics stay bounded and preserve exact edits", "[edit_file][diagnostic]") {
+    TempDir tmp;
+    WorkspaceGuard ws(tmp.path());
+    const std::string missing(4096, 'y');
+    const auto request = json{{"path", "huge.txt"},
+        {"edits", json::array({{{"old_text", missing}, {"new_text", "changed"}}})}}.dump();
+    // A naive 10 MiB x 4 KiB distance evaluation would visit 42,949,672,960 cells.
+    const std::string huge = std::string(10 * 1024 * 1024, 'x') + "tail";
+    SECTION("No verified candidate reports the omission, leaving a subsequent edit usable") {
+        tmp.write("huge.txt", huge);
+        REQUIRE(parse_result(tools::read_file(R"({"path":"huge.txt","offset":2})"))["ok"] == true);
+        auto result = parse_result(tools::edit_file(request));
+        REQUIRE(result["ok"] == false);
+        REQUIRE(result["error"] == "old_text not found in file");
+        REQUIRE(result["pair"] == 0);
+        REQUIRE(result["diagnosis"].contains("file_line_ending"));
+        REQUIRE(result["diagnosis"]["closest_match_omitted"].get<std::string>().find("work budget") != std::string::npos);
+        REQUIRE(!result["diagnosis"].contains("closest_match"));
+        REQUIRE(test_read_file(tmp.path() + "/huge.txt") == huge);
+        auto edited = parse_result(tools::edit_file(
+            R"({"path":"huge.txt","edits":[{"old_text":"tail","new_text":"updated"}]})"));
+        REQUIRE(edited["ok"] == true);
+        REQUIRE(test_read_file(tmp.path() + "/huge.txt") == huge.substr(0, huge.size() - 4) + "updated");
+    }
+    SECTION("A closer later line can be proven by the length lower bound") {
+        const auto near_line = missing.substr(1) + "z";
+        tmp.write("huge.txt", huge + "\r\n" + near_line);
+        REQUIRE(parse_result(tools::read_file(R"({"path":"huge.txt","offset":2})"))["ok"] == true);
+        auto result = parse_result(tools::edit_file(request));
+        REQUIRE(result["diagnosis"]["closest_match"]["line"] == 2);
+        REQUIRE(result["diagnosis"]["closest_match"]["actual_text"] == near_line);
+        REQUIRE(!result["diagnosis"].contains("closest_match_omitted"));
+    }
+    SECTION("Work accumulates across lines and an unverified candidate is never called closest") {
+        const std::string line(1024, 'x');
+        tmp.write("huge.txt", line + "\n" + line + "\n" + line);
+        REQUIRE(parse_result(tools::read_file("huge.txt"))["ok"] == true);
+        auto result = parse_result(tools::edit_file(request));
+        REQUIRE(result["diagnosis"].contains("closest_match_omitted"));
+        REQUIRE(!result["diagnosis"].contains("closest_match"));
+    }
+}
+
+TEST_CASE("read_file: page limit and continuation preserve seven-digit line numbers", "[read_file][truncation]") {
+    TempDir tmp;
+    tmp.write("million.txt", std::string(1000000, '\n') + "last");
+    WorkspaceGuard ws(tmp.path());
+    const auto page = parse_result(tools::read_file(R"({"path":"million.txt","offset":900001,"limit":100001})"));
+    REQUIRE(page["total_lines"] == 1000001);
+    REQUIRE(page["end_line"] == 1000000);
+    REQUIRE(page["truncated"] == true);
+    const auto notice = page["notice"].get<std::string>();
+    REQUIRE(notice.find("\"offset\": 1000001") != std::string::npos);
+    REQUIRE(notice.find("\"limit\": 100000") != std::string::npos);
+    const auto tail = parse_result(tools::read_file(R"({"path":"million.txt","offset":1000001})"));
+    REQUIRE(tail["content"] == "1000001\tlast\n");
+    REQUIRE(!tail.contains("truncated"));
 }
 
 TEST_CASE("edit_file: file not found", "[edit_file]") {
@@ -1176,22 +1284,34 @@ TEST_CASE("edit_file: missing edits field rejected", "[edit_file][batch]") {
     REQUIRE(j["error"] == "edits must contain at least one replacement");
 }
 
-TEST_CASE("edit_file: edits length limit exceeded", "[edit_file][batch]") {
+TEST_CASE("edit_file: 101 replacements validate against the original and commit together", "[edit_file][batch]") {
     TempDir tmp;
-    tmp.write("limit.txt", "aaaa\n");
-    WorkspaceGuard ws(tmp.path());
-
-    // Build 101 pairs (limit is 100)
-    std::string edits;
+    std::string original, expected;
+    json edits = json::array();
     for (int i = 0; i < 101; ++i) {
-      if (i > 0) edits += ",";
-      edits += "{\"old_text\":\"a\",\"new_text\":\"b\"}";
+      const auto old_text = "[" + std::to_string(i) + "]";
+      const auto new_text = "updated " + std::to_string(i);
+      original += old_text + "\n";
+      expected += new_text + "\n";
+      edits.push_back({{"old_text", old_text}, {"new_text", new_text}});
     }
-    std::string result = tools::edit_file(
-        "{\"path\":\"limit.txt\",\"edits\":[" + edits + "]}");
-    auto j = parse_result(result);
-    REQUIRE(j["ok"] == false);
-    REQUIRE(j["error"].get<std::string>().find("too many edits") != std::string::npos);
+    tmp.write("limit.txt", original);
+    WorkspaceGuard ws(tmp.path());
+    REQUIRE(parse_result(tools::read_file("limit.txt"))["ok"] == true);
+    json request{{"path", "limit.txt"}, {"edits", edits}};
+    request["edits"][100]["old_text"] = "updated 0";
+    const auto failed = parse_result(tools::edit_file(request.dump()));
+    REQUIRE(failed["ok"] == false);
+    REQUIRE(failed["pair"] == 100);
+    REQUIRE(failed["error"] == "old_text not found in file");
+    REQUIRE(test_read_file(tmp.path() + "/limit.txt") == original);
+
+    request["edits"][100] = edits[100];
+    const auto result = parse_result(tools::edit_file(request.dump()));
+    REQUIRE(result["ok"] == true);
+    REQUIRE(result["replacements"] == 101);
+    REQUIRE(result["hunks"][100]["start_line"] == 101);
+    REQUIRE(test_read_file(tmp.path() + "/limit.txt") == expected);
 }
 
 TEST_CASE("edit_file: array order differs from position order", "[edit_file][batch]") {
@@ -1389,6 +1509,34 @@ TEST_CASE("file write cancellation and publication have one winner", "[file_writ
         REQUIRE(read_all(file_path) == "new\n");
     }
     REQUIRE(entries_with_prefix(tmp.path(), "order.txt.tmp-").empty());
+}
+
+TEST_CASE("edit_file: cancellation inside closest-line computation leaves the file untouched", "[edit_file][diagnostic][file_write_commit]") {
+    TempDir tmp;
+    tmp.write("diagnostic.txt", "original\n");
+    WorkspaceGuard ws(tmp.path());
+    REQUIRE(parse_result(tools::read_file("diagnostic.txt"))["ok"] == true);
+    static thread_local std::uint64_t operation;
+    static thread_local size_t visited_rows;
+    operation = begin_file_write();
+    visited_rows = 0;
+    struct Scope {
+        ~Scope() { tools::set_diagnostic_hook_for_tests(nullptr); end_file_write(operation); }
+    } scope;
+    REQUIRE(operation != 0);
+    tools::set_diagnostic_hook_for_tests([] {
+        if (++visited_rows == 2) cancel_file_write(operation);
+    });
+    const auto request = json{{"_file_write_operation", operation},
+        {"_file_write_workspace", tools::workspace()}, {"_file_write_physical_workspace", tmp.path()},
+        {"path", "diagnostic.txt"}, {"edits", json::array({{{"old_text", "missing"}, {"new_text", "changed"}}})}};
+    auto result = parse_result(tools::edit_file(request.dump()));
+    REQUIRE(visited_rows == 2);
+    REQUIRE(result["ok"] == false);
+    REQUIRE(result["cancelled"] == true);
+    REQUIRE(!result.contains("diagnosis"));
+    REQUIRE(read_all(tmp.path() + "/diagnostic.txt") == "original\n");
+    REQUIRE(entries_with_prefix(tmp.path(), "diagnostic.txt.tmp-").empty());
 }
 
 TEST_CASE("edit rechecks the observed version immediately before publication", "[file_write_commit]") {
@@ -1660,7 +1808,7 @@ TEST_CASE("guard: reading an empty file counts as observing it", "[guard]") {
 }
 
 // ---- 2.5 ⑧: unreadable targets keep their original errors ----
-TEST_CASE("guard: binary, oversized and directory targets keep their own errors", "[guard]") {
+TEST_CASE("guard: binary and directory targets keep their own errors", "[guard]") {
     TempDir tmp;
     WorkspaceGuard ws(tmp.path());
 
@@ -1678,7 +1826,8 @@ TEST_CASE("guard: binary, oversized and directory targets keep their own errors"
     }
     auto big = parse_result(tools::edit_file(
         "{\"path\":\"big.txt\",\"edits\":[{\"old_text\":\"x\",\"new_text\":\"y\"}]}"));
-    REQUIRE(big["error"] == "File too large for edit_file (>1MB)");
+    // Sparse padding in the first 512 bytes is binary even for large files.
+    REQUIRE(big["error"] == "Cannot edit binary or non-text file");
     REQUIRE(!big.contains("code"));
 
     tmp.mkdir("subdir");
@@ -1845,6 +1994,23 @@ TEST_CASE("hunks: an oversized diff is omitted with a stated reason", "[hunks]")
     REQUIRE(!j.contains("hunks"));
     REQUIRE(j["hunks_omitted"] == "too large");
     REQUIRE(read_all(tmp.path() + "/h6.txt") == big_new + "\n");
+}
+
+TEST_CASE("hunks: many adjacent normalized replacements keep all edits when preview fills", "[edit_file][hunks][normalized]") {
+    TempDir tmp;
+    std::string original;
+    for (int i = 0; i < 25000; ++i) original += "a  \r\n";
+    tmp.write("many.txt", original);
+    WorkspaceGuard ws(tmp.path());
+    REQUIRE(parse_result(tools::read_file("many.txt"))["ok"] == true);
+    const auto result = parse_result(tools::edit_file(
+        R"({"path":"many.txt","edits":[{"old_text":"a\n","new_text":"z","replace_all":true}]})"));
+    REQUIRE(result["ok"] == true);
+    REQUIRE(result["matched_with"] == "whitespace normalization");
+    REQUIRE(result["replacements"] == 25000);
+    REQUIRE(result["hunks_omitted"] == "too large");
+    REQUIRE(!result.contains("hunks"));
+    REQUIRE(test_read_file(tmp.path() + "/many.txt") == std::string(25000, 'z'));
 }
 
 // ============================================================================

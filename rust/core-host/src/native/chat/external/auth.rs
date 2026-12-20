@@ -6,6 +6,9 @@ use tokio::sync::{RwLock, oneshot};
 pub(crate) struct Account {
     pub(super) usage: Arc<RwLock<()>>,
     operation: AsyncMutex<Option<Login>>,
+    // Ephemeral confirmation identity. No provider account ID or email is
+    // serialized into an API response, config, log or persistent store.
+    reference: std::sync::Mutex<Option<(String, String)>>,
 }
 struct Login {
     id: String,
@@ -43,16 +46,39 @@ fn authorize(url: &str) -> Result<(), RpcError> {
     }
     Err(failed("无法打开系统浏览器"))
 }
-async fn read(server: &mut Server) -> RpcResult {
+impl Account {
+    fn reference_for(&self, account: &Value) -> Option<String> {
+        let mut active = self.reference.lock().unwrap();
+        let id = account["id"].as_str().or_else(|| account["accountId"].as_str());
+        let email = account["email"].as_str();
+        if id.or(email).is_none_or(|s| s.is_empty()) {
+            *active = None;
+            return None;
+        }
+        let identity = digest(&json!([account["type"],id,email]));
+        if let Some((key, reference)) = active.as_ref()
+            && key == &identity
+        {
+            return Some(reference.clone());
+        }
+        let reference = new_id();
+        *active = Some((identity, reference.clone()));
+        Some(reference)
+    }
+}
+
+async fn read(server: &mut Server, state: &Account) -> RpcResult {
     let a = match server
         .request("account/read", json!({"refreshToken":true}))
         .await
     {
         Err(error) if error.message == "Codex 授权已失效，请重新登录" => {
+            state.reference_for(&Value::Null);
             return Ok(json!({"state":"expired"}));
         }
         result => result?,
     };
+    let reference = state.reference_for(&a["account"]);
     if a["account"].is_null() {
         return Ok(json!({"state":"signedOut"}));
     }
@@ -62,15 +88,16 @@ async fn read(server: &mut Server) -> RpcResult {
         .filter(char::is_ascii_alphanumeric)
         .map(|s| format!("{s}***"))
         .unwrap_or_else(|| "***".into());
-    Ok(json!({"state":"signedIn","accountHint":hint}))
+    Ok(json!({"state":"signedIn","accountHint":hint,"accountRef":reference}))
 }
-async fn finish(server: &mut Server, id: &str, rx: oneshot::Receiver<()>) -> RpcResult {
+async fn finish(server: &mut Server, id: &str, rx: oneshot::Receiver<()>, state: &Account) -> RpcResult {
     let completed = async {
         loop {
             let event = server.next().await?;
             if event["method"] == "account/login/completed" && event["params"]["loginId"] == id {
                 return if event["params"]["success"] == true {
-                    read(server).await
+                    state.reference_for(&Value::Null);
+                    read(server, state).await
                 } else {
                     Err(failed("登录失败"))
                 };
@@ -106,9 +133,11 @@ async fn dispatch(
 ) -> RpcResult {
     let query = matches!(method, "codex.auth.status" | "codex.auth.cancel");
     let id = p.get("operationId").and_then(Value::as_str);
+    let expected = p.get("accountRef").and_then(Value::as_str).filter(|s| !s.is_empty());
+    let guarded_logout = method == "codex.auth.logout" && expected.is_some();
     if !p
         .as_object()
-        .is_some_and(|o| o.len() == usize::from(query && id.is_some()))
+        .is_some_and(|o| o.len() == usize::from((query && id.is_some()) || guarded_logout))
         || (method == "codex.auth.cancel" && id.is_none())
     {
         return Err(invalid("账号操作参数无效"));
@@ -150,11 +179,18 @@ async fn dispatch(
     if method != "codex.auth.start" {
         let answer = async {
             if method == "codex.auth.logout" {
+                if let Some(reference) = expected {
+                    let fresh = read(&mut server, &core.codex_auth).await?;
+                    if fresh["state"] != "signedIn" || fresh["accountRef"] != reference {
+                        return Err(invalid("账号已变化，已取消退出"));
+                    }
+                }
                 server.request("account/logout", json!({})).await?;
+                core.codex_auth.reference_for(&Value::Null);
                 *current = None;
                 core.notify("codex.auth.changed", json!({}));
             }
-            read(&mut server).await
+            read(&mut server, &core.codex_auth).await
         }
         .await;
         server.close().await;
@@ -185,7 +221,7 @@ async fn dispatch(
     core.notify("codex.auth.changed", json!({}));
     let state = core.codex_auth.clone();
     tokio::spawn(async move {
-        let mut result = finish(&mut server, &login, rx)
+        let mut result = finish(&mut server, &login, rx, &state)
             .await
             .unwrap_or_else(|_| json!({"state":"failed"}));
         server.close().await;
@@ -203,6 +239,18 @@ async fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn masked_accounts_have_distinct_ephemeral_references() {
+        let state = Account::default();
+        let a = json!({"email":"a1@example.invalid"});
+        let b = json!({"email":"a2@example.invalid"});
+        let first = state.reference_for(&a).unwrap();
+        assert_eq!(state.reference_for(&a).unwrap(), first);
+        assert_ne!(state.reference_for(&b).unwrap(), first);
+        assert!(state.reference_for(&Value::Null).is_none());
+        assert_ne!(state.reference_for(&a).unwrap(), first);
+    }
+
     #[test]
     fn codex_account_browser_origin() {
         assert!(browser_url(
@@ -269,7 +317,11 @@ mod tests {
                 if status["state"] != "pending" { break status; }
             }
         }).await.unwrap();
-        assert_eq!(result, json!({"operationId":pending["operationId"],"state":"signedIn","accountHint":"x***"}));
+        assert_eq!(result["state"], "signedIn");
+        assert_eq!(result["operationId"], pending["operationId"]);
+        assert_eq!(result["accountHint"], "x***");
+        assert_eq!(result["accountRef"], json!(core.codex_auth.reference_for(&json!({"email":"x@example.invalid"}))));
+        assert!(!result.to_string().contains("@example.invalid"));
     }
 
     #[tokio::test]

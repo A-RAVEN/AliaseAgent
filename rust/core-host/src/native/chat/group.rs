@@ -97,6 +97,20 @@ fn mentions(text: &str, members: &[Member]) -> Vec<String> {
     found
 }
 impl Chain {
+    pub(super) fn discard_pauses(&mut self, core: &Core, sid: &str) {
+        if self.pauses.is_empty() {
+            return;
+        }
+        self.pauses.clear();
+        if let Err(error) = core.command(
+            "0",
+            "discard_group_pause",
+            json!({"groupId": sid, "chainEpoch": self.epoch}),
+        ) {
+            eprintln!("[rust-worker] group={sid} epoch={} phase=discard_pause error={error}", self.epoch);
+        }
+    }
+
     fn snapshot(&self, sid: &str) -> Value {
         let mut steps = self.steps.clone();
         for step in &mut steps {
@@ -686,7 +700,7 @@ impl Chain {
             revision(&roster(&conn, sid)?, owner(&conn, sid)?.as_deref())
         };
         if self.revision != current {
-            self.pauses.clear();
+            self.discard_pauses(core, sid);
             return Ok(self.snapshot(sid));
         }
         self.start(core, sid, true)?;
@@ -802,8 +816,8 @@ async fn send(
         None=>vec![],
         Some(v)=>serde_json::from_value(v.clone()).map_err(|_|invalid("videoIds 必须是字符串数组"))?
     };
-    if !videos.is_empty() && (videos.len()>4 || compat || external.is_some() || !experiment.is_empty()) {
-        return Err(invalid("请通过 group.send 发送至多 4 个视频"));
+    if !videos.is_empty() && (compat || external.is_some() || !experiment.is_empty()) {
+        return Err(invalid("请通过 group.send 在普通群聊中发送视频"));
     }
     let mut legacy = json!([p["text"], paths]);
     if let Some(expect) = p.get("expectImagesSupported") {
@@ -1006,6 +1020,44 @@ mod tests {
             },
         );
         chain
+    }
+
+    #[tokio::test]
+    async fn only_committed_workspace_changes_and_deletion_discard_the_parked_epoch() {
+        let scratch = crate::native::chat::tests::Scratch::new();
+        let (core, mut frames) = crate::native::fixture::with_pipe(&scratch.0);
+        let sid = tracked_group(&core);
+        let state = slot(&sid);
+        let pause = |chain: &mut Chain, epoch: &str| {
+            chain.epoch = epoch.into();
+            chain.pauses.insert("step".into(), Pause { lease: json!({}), messages: vec![] });
+        };
+        let expected = |epoch: &str| json!({
+            "kind":"execution.command", "generation":core.generation, "run":"0",
+            "action":"discard_group_pause","payload":{"groupId":sid,"chainEpoch":epoch}
+        });
+        let workspace = json!({"groupId":sid,"workspace":scratch.0});
+        let target = json!({"groupId":sid});
+        pause(&mut *state.chain.lock().await, "before-move");
+        store::handle(&core, "group.setWorkspace", &workspace).await.unwrap().unwrap();
+        assert!(state.chain.lock().await.pauses.is_empty());
+        assert_eq!(serde_json::from_slice::<Value>(&frames.try_recv().unwrap()).unwrap(), expected("before-move"));
+
+        pause(&mut *state.chain.lock().await, "after-move");
+        store::handle(&core, "group.setWorkspace", &workspace).await.unwrap().unwrap();
+        db(&core).unwrap().execute_batch(
+            "CREATE TRIGGER deny_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'denied'); END;"
+        ).unwrap();
+        assert!(store::handle(&core, "group.delete", &target).await.unwrap().is_err());
+        assert!(slot(&sid).chain.lock().await.pauses.contains_key("step"));
+        assert!(frames.try_recv().is_err());
+
+        db(&core).unwrap().execute_batch("DROP TRIGGER deny_delete").unwrap();
+        store::handle(&core, "group.delete", &target).await.unwrap().unwrap();
+        assert!(state.chain.lock().await.pauses.is_empty());
+        assert!(!slots().lock().unwrap().contains_key(&sid));
+        assert_eq!(serde_json::from_slice::<Value>(&frames.try_recv().unwrap()).unwrap(), expected("after-move"));
+        assert!(frames.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -1355,7 +1407,7 @@ pub(super) async fn incoming(turn: &Turn, p: &Value) -> RpcResult {
     let mut chain = state.chain.lock().await;
     let (d, replay) = cross::prepare(&*db(&turn.core)?, turn, p)?;
     if !replay {
-        let args = json!({"text":format!("【外部参与者 {}】\n{}",d["name"].as_str().unwrap(),required(p,"text")?),"clientSendId":d["clientSendId"]});
+        let args = json!({"text":required(p,"text")?,"clientSendId":d["clientSendId"]});
         send(&turn.core, sid, &args, &mut chain, false, Some((turn, &d))).await?;
         event(
             &turn.core,

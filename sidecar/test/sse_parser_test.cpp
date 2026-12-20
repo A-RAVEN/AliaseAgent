@@ -365,18 +365,15 @@ TEST_CASE("SSE: multiple tool_use blocks", "[sse_parser]") {
 }
 
 // ============================================================================
-// 2.17 — tool_use input_json parse failure → LOG_ERR, tool_use without input
+// 2.17 — malformed JSON cannot be substituted with the initial empty input.
 // ============================================================================
 TEST_CASE("SSE: tool_use input_json parse fail", "[sse_parser]") {
     auto r = run_fixture("tool_input_json_parse_fail.txt");
 
-    REQUIRE(r.tool_calls.size() == 1);
-    auto tool = json::parse(r.tool_calls[0]);
-    REQUIRE(tool["name"] == "bash");
-    // content_block_start provides "input":{} — parse failure leaves it empty
-    REQUIRE(tool.contains("input"));
-    REQUIRE(tool["input"].is_object());
-    REQUIRE(tool["input"].empty());
+    REQUIRE(r.tool_calls.empty());
+    REQUIRE(r.done_count == 1);
+    REQUIRE(r.done_code == -1);
+    REQUIRE(r.done_err == "invalid gateway tool input");
     REQUIRE(r.done_stop_reason == "tool_use");
 }
 
@@ -574,11 +571,11 @@ TEST_CASE("SSE: cancel aborts in-flight request", "[sse_parser][cancel]") {
 TEST_CASE("SSE: request-id targeted cancel aborts an IN-FLIGHT request with done 'cancelled'",
           "[sse_parser][cancel][reqid]") {
     MockServer server;
-    // Slow long stream so the cancel lands mid-transfer.
+    // Cancel between the first chunk and the terminal frame, independent
+    // of socket buffering, host speed or how long connection setup took.
     server.set_response_body(
         "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"x\"}}\n\n"
         "data: {\"type\":\"message_stop\"}\n\n");
-    server.set_streaming_chunks(200, 50);
     server.start("", 200);
     server.wait_ready();
 
@@ -588,25 +585,33 @@ TEST_CASE("SSE: request-id targeted cancel aborts an IN-FLIGHT request with done
     s_r = &r;
     std::atomic<bool> execute_returned{false};
     const int rid = 42;
+    std::promise<void> received, cancelled;
+    auto resume = cancelled.get_future();
     std::thread exec([&] {
         gw.execute("sk-test", server.base_url().c_str(), "m", "",
                    R"([{"role":"user","content":"hi"}])", "", "", "",
-                   s_on_chunk, s_on_tool_call, s_on_thinking, s_on_done, rid);
+                   [&](const char* text) {
+                       s_on_chunk(text);
+                       received.set_value();
+                       resume.wait_for(std::chrono::seconds(5));
+                   }, s_on_tool_call, s_on_thinking, s_on_done, rid);
         execute_returned.store(true);
     });
 
-    // Let the stream start, then cancel the SPECIFIC id.
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const auto status = received.get_future().wait_for(std::chrono::seconds(5));
     gw.cancel(rid);
+    cancelled.set_value();
 
     for (int i = 0; i < 200 && !execute_returned.load(); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    REQUIRE(execute_returned.load());
+    const bool prompt = execute_returned.load();
     exec.join();
     server.join();
     s_r = nullptr;
 
+    REQUIRE(status == std::future_status::ready);
+    REQUIRE(prompt);
     REQUIRE(r.done_count >= 1);
     REQUIRE(r.done_code == -1);
     REQUIRE(r.done_err == "cancelled"); // NOT "Connection error"

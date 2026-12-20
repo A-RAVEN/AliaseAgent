@@ -194,6 +194,8 @@ CREATE TABLE IF NOT EXISTS send_receipts (
   PRIMARY KEY(session_id, client_send_id)
 );
 
+CREATE INDEX IF NOT EXISTS idx_group_send_seq ON send_receipts(session_id,user_seq) WHERE kind='group';
+
 CREATE TABLE IF NOT EXISTS group_tasks (
   group_id TEXT NOT NULL, client_send_id TEXT NOT NULL,
   status TEXT NOT NULL, stop_reason TEXT,
@@ -214,6 +216,8 @@ CREATE TABLE IF NOT EXISTS group_task_evidence (
   FOREIGN KEY(group_id,client_send_id) REFERENCES group_tasks ON DELETE CASCADE,
   UNIQUE(group_id,client_send_id,kind,ref)
 );
+
+CREATE INDEX IF NOT EXISTS idx_group_activity_evidence ON group_task_evidence(group_id,ref) WHERE kind='toolSummaries';
 
 CREATE INDEX IF NOT EXISTS idx_group_task_page ON group_task_evidence(group_id,client_send_id,id);
 

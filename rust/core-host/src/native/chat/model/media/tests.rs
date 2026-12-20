@@ -159,7 +159,7 @@ async fn video_group_delivery_and_retention() {
         .names
         .retain(|n| !matches!(n.as_str(), "video_overview" | "read_video_frames"));
     assert!(!note(&turn, &restricted, id).contains("read_video_frames"));
-    let mut other = cfg.clone();
+    let other = cfg.clone();
     cfg.provider["models"][0]["modalities"] = json!({"input":["text","video"]});
     assert!(native(&cfg) && !native(&other));
     cfg.images = false;
@@ -169,7 +169,17 @@ async fn video_group_delivery_and_retention() {
         .unwrap();
     let mut messages = model::render_row(&turn, &cfg, &row).unwrap();
     initial(&turn, &cfg, &mut messages).unwrap();
-    let (wire, info) = outgoing(&turn, &messages).unwrap();
+    // Changing the binding while the original waits for the gateway must fail closed.
+    assert!(outgoing_to(&turn,&cfg,&messages).is_err());
+    let base=store::load_config(&core).unwrap();
+    let mut live=base.clone();
+    live["providers"]["P"]["models"][0]["modalities"]=json!({"input":["text","video"]});
+    std::fs::write(&core.config,live.to_string()).unwrap();
+    let mut changed=cfg.clone();
+    changed.provider["base_url"]=json!("https://changed.invalid");
+    assert!(outgoing_to(&turn,&changed,&messages).is_err());
+    let (wire, info) = outgoing_to(&turn,&cfg,&messages).unwrap();
+    std::fs::write(&core.config,base.to_string()).unwrap();
     assert_eq!(info.len(), 1);
     assert!(wire.contains(&STANDARD.encode(&bytes)));
     fn has_private_marker(v:&Value)->bool{
@@ -200,8 +210,52 @@ async fn video_group_delivery_and_retention() {
     initial(&turn, &other, &mut text).unwrap();
     assert!(text[0].to_string().contains(id) && !text[0].to_string().contains("base64"));
     let call = json!({"name":"read_video_frames","id":"frames","input":{"video_id":id,"start_ms":100,"end_ms":400}});
-    other.names.push("read_video_frames".into());
-    assert!(model::tool(&turn, &other, &call).await.is_err());
+    assert!(other.names.iter().any(|n|n=="read_video_frames"));
+    let permitted=member_info(&core,&sid,"A").unwrap();
+    assert!(permitted["attachmentReaders"].as_array().unwrap().contains(&json!("read_video_frames")));
+    let mut mixed=call.clone();
+    mixed["input"]["path"]=json!("test.mp4");
+    assert!(model::tool(&turn,&other,&mixed).await.is_err());
+    let mut delegated=turn.clone();
+    delegated.delegated_by=Some(std::sync::Arc::new(turn.clone()));
+    assert!(model::tool(&delegated,&other,&call).await.is_err());
+    let mut proxy=other.clone();
+    proxy.images=false;
+    assert!(model::tool(&turn,&proxy,&call).await.is_err());
+    let mut wrong=other.clone();
+    wrong.model="another".into();
+    assert!(model::tool(&turn,&wrong,&call).await.is_err());
+    let mut off=other.clone();
+    off.names.retain(|n|n!="read_video_frames");
+    assert!(model::tool(&turn,&off,&call).await.is_err());
+    let first=model::tool(&turn,&other,&call).await.unwrap();
+    let mut frames=vec![json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"frames","content":first["content"]}]})];
+    attach_results(&turn,&mut frames);
+    assert_eq!(outgoing_to(&turn,&other,&frames).unwrap().1.len(),3);
+    assert!(outgoing_to(&turn,&wrong,&frames).is_err());
+    let mut page=call.clone();
+    page["input"]["cursor"]=json!("old-page");
+    work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":[]})).unwrap();
+    assert_eq!(member_info(&core,&sid,"A").unwrap()["attachmentReaders"],json!([]));
+    assert!(outgoing_to(&turn,&other,&frames).is_err());
+    assert!(model::tool(&turn,&other,&call).await.is_err());
+    assert!(model::tool(&turn,&other,&page).await.unwrap_err().message.contains("execution_permission_required"));
+    work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":null})).unwrap();
+    assert!(model::tool(&turn,&other,&json!({"name":"video_overview","id":"free-overview","input":{"video_id":id,"max_frames":4}})).await.is_ok());
+    turn.video.lock().unwrap().pending.clear();
+    let mut config=store::load_config(&core).unwrap();
+    let initial_config=config.clone();
+    config["providers"]["P"]["models"][0]["modalities"]=json!({"input":["video","image"]});
+    std::fs::write(&core.config,config.to_string()).unwrap();
+    let native_cfg=Config::load(&core,&sid,Some("A")).unwrap();
+    let free_clip=json!({"name":"read_video","id":"free-clip","input":{"video_id":id,"start_ms":200,"end_ms":500}});
+    model::tool(&turn,&native_cfg,&free_clip).await.unwrap();
+    let mut original=vec![json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"free-clip","content":"clip"}]})];
+    attach_results(&turn,&mut original);
+    assert_eq!(outgoing_to(&turn,&native_cfg,&original).unwrap().1.len(),1);
+    std::fs::write(&core.config,initial_config.to_string()).unwrap();
+    assert!(outgoing_to(&turn,&native_cfg,&original).is_err());
+    assert!(model::tool(&turn,&native_cfg,&free_clip).await.is_err());
     let task = publish_then_claim(&turn, "check", "inspect");
     turn.work_execution = work::snapshot(&turn).unwrap();
     let out = model::tool(&turn, &other, &call).await.unwrap();
@@ -273,15 +327,12 @@ async fn video_group_delivery_and_retention() {
     assert!(clip[0]["content"][0]["content"].is_string());
     assert_eq!(clip[1]["role"], "user");
     assert_eq!(clip[1]["content"][0]["type"], "video");
+    std::fs::write(&core.config,config.to_string()).unwrap();
     assert_eq!(outgoing(&turn, &clip).unwrap().1.len(), 1);
     let four = native_block(id, &vec![0; 4 * 1024 * 1024], 0, 10000).unwrap();
-    let too_large = vec![json!({"role":"user","content":[four,four]})];
-    assert!(
-        outgoing(&turn, &too_large)
-            .unwrap_err()
-            .message
-            .contains("合计超过视频内联上限")
-    );
+    let mut combined = vec![json!({"role":"user","content":[four,four]})];
+    fit_media(&cfg, "", &json!([]), &mut combined).unwrap();
+    assert_eq!(outgoing(&turn, &combined).unwrap().1.len(), 2);
     turn.video.lock().unwrap().frames = 96;
     assert!(
         tool(&turn, &other, &call)
@@ -394,6 +445,42 @@ fn video_delegate_budget_and_boundary() {
     assert!(!record.data.to_string().contains("base64"));
     turn.finish();
     forget(&sid);
+}
+
+#[test]
+fn original_video_uses_remaining_message_capacity() {
+    let orig = native_block("vid_1", &[0; 8 * 1024 * 1024], 0, 1).unwrap();
+    let encoded = orig["source"]["data"].as_str().unwrap().len();
+    let mut messages = vec![json!({"role":"user","content":[orig]})];
+    fit_pictures(&mut messages, encoded).unwrap();
+    assert_eq!(messages[0]["content"][0]["type"], "video");
+    fit_pictures(&mut messages, encoded - 1).unwrap();
+    assert!(messages[0]["content"][0]["text"].as_str().unwrap().contains("未发送原片"));
+    let mut page = vec![json!({"role":"user","content":[{"type":"video",
+        "_video":{"tool":"read_video"},"source":{"data":"YQ=="}}]})];
+    assert!(fit_pictures(&mut page, 3).is_err());
+    let mut pictures = vec![json!({"role":"user","content":[{"type":"image","source":{"data":"YQ=="}}]})];
+    fit_pictures(&mut pictures, 3).unwrap();
+    assert_eq!(pictures[0]["content"][0]["type"], "text");
+}
+
+#[tokio::test]
+async fn original_video_falls_back_when_duration_exceeds_context() {
+    let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+    let t = &fixture.turn;
+    let mut cfg = Config::load(&t.core, &t.sid, None).unwrap();
+    cfg.window = 65536;
+    cfg.provider["models"] = json!([{"id":cfg.model,"max_output_tokens":393216}]);
+    let block = native_block("vid_long", &[1; 8], 0, 120_000_000).unwrap();
+    let mut messages = vec![json!({"role":"user","content":[block]})];
+    let b = fold::Projection::default().fit(t, &cfg, "", &mut messages, &json!([]), None, "main", None).unwrap();
+    assert_eq!(b["fits"], true);
+    assert!(messages[0]["content"][0]["text"].as_str().unwrap().contains("未发送原片 vid_long"));
+    messages[0]["content"][0] = block;
+    messages[0]["content"][0]["_video"]["tool"] = json!("read_video");
+    assert!(!omit_original(&mut messages));
+    t.finish();
+    forget(&t.sid);
 }
 
 #[test]

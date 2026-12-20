@@ -21,13 +21,28 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
     let target = p["target"].as_str().ok_or_else(invalid)?;
     if method=="group.draft.attachVideo" {
         if target!="groupComposer" || p["draftVersion"].as_str().is_none_or(|s|uuid::Uuid::parse_str(s).is_err())
-            || p["videoId"].as_str().is_none() || p["id"].as_str().is_none() {return Err(invalid())}
+            || p["id"].as_str().is_none() {return Err(invalid())}
         let action=p.get("action").map_or(Some("attach"),Value::as_str).ok_or_else(invalid)?;
+        if action == "parse" {
+            return if p.as_object().is_some_and(|m| m.len()==5)
+                && p["text"].as_str().is_some_and(|s| !s.is_empty() && s.encode_utf16().count()<=4096)
+            { Ok(()) } else { Err(invalid()) };
+        }
+        if p["videoId"].as_str().is_none() {return Err(invalid())}
         let keys=match action {
             "attach"=> {
                 let start=p["start"].as_u64().ok_or_else(invalid)?;
                 let end=p["end"].as_u64().ok_or_else(invalid)?;
-                if start>=end || end>65536 || p.get("text").is_some_and(|v|v.as_str().is_none_or(|s|s.len()>65536)) {return Err(invalid())}
+                // The editor indexes UTF-16 code units. If text is omitted, the live
+                // editor validates the range against its versioned draft.
+                if start >= end
+                    || end > (1_u64 << 53) - 1
+                    || p.get("text").is_some_and(|v| {
+                        v.as_str().is_none_or(|s| end > s.encode_utf16().count() as u64)
+                    })
+                {
+                    return Err(invalid());
+                }
                 &["start","end","text"][..]
             }
             "textOnly"|"remove"=>&[][..],
@@ -54,6 +69,17 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             if seek && p["timeMs"].as_f64().is_none_or(|t|t<0.||t>=v.index.end as f64/1000.){return Err(invalid())}
         }
         return Ok(())
+    }
+    if target == "groupComposer" && p.get("clientSendId").is_some() {
+        let sid = p["id"].as_str().ok_or_else(invalid)?;
+        let send = p["clientSendId"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(invalid)?;
+        if p.as_object().is_none_or(|o| o.len()!=3) {return Err(invalid());}
+        let found: bool = core.db.lock().unwrap().query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM group_task_evidence e JOIN sessions s ON s.id=e.group_id
+             WHERE e.group_id=?1 AND e.client_send_id=?2 AND s.kind='group'
+             AND {})", super::chat::PROCESS_EVIDENCE),
+            [sid,send], |r|r.get(0))?;
+        return if found { Ok(()) } else { Err(RpcError::invalid("本次发送没有可定位的过程记录")) };
     }
     let fields: &[&str] = match target {
         "templateEditor" => &[
@@ -105,9 +131,10 @@ fn summary(state: &Value) -> RpcResult {
     for (key, value) in map {
         let ok = match key.as_str() {
             "draftVersion"=>value.as_str().is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()),
-            "videoIds"=>value.as_array().is_some_and(|a|a.len()<=4 && a.iter().all(|v|v.as_str().and_then(|s|s.strip_prefix("vid_")).is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()))),
-            "playable"|"importing"=>value.is_boolean(),
+            "videoIds"=>value.as_array().is_some_and(|a|a.iter().all(|v|v.as_str().and_then(|s|s.strip_prefix("vid_")).is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()))),
+            "playable"|"importing"|"expanded"=>value.is_boolean(),
             "videoId"=>value.as_str().is_some_and(|s|s.starts_with("vid_") && uuid::Uuid::parse_str(&s[4..]).is_ok()),
+            "start"|"end"|"textLength"=>value.as_u64().is_some(),
             "decodedFrames"|"readyState"|"mediaError"=>value.as_u64().is_some(),
             "timeMs"|"durationMs"=>value.as_f64().is_some_and(|n|n>=0.&&n<=610000.),
             "muted"|"paused"|"seeked"|"loading"|"failed"=>value.is_boolean(),
@@ -288,11 +315,29 @@ mod tests {
             db.execute("INSERT INTO videos(id,scope,draft_group,sha,media,timeline,created_at) VALUES(?,'local','g','demo',x'01','{}',0)",[&vid]).unwrap();
         }
         let method="group.draft.attachVideo";
+        let mut parse=json!({"id":"g","target":"groupComposer","action":"parse","draftVersion":new_id(),"text":"看E:/演示.mp4"});
+        validate(&core,method,&parse).unwrap();
+        parse["path"]=json!("D:/other.mp4");
+        assert!(validate(&core,method,&parse).is_err());
+        summary(&json!({"matched":true,"start":1,"end":10})).unwrap();
+        assert!(summary(&json!({"matched":true,"path":"D:/other.mp4"})).is_err());
         let params=json!({"id":"g","target":"groupComposer","videoId":vid,"draftVersion":new_id(),"text":"视频.mp4","start":0,"end":6});
-        for (key,value) in [("id",json!("other")),("path",json!("private")),("end",json!(0)),("draftVersion",json!(0))] {
+        for (key,value) in [("id",json!("other")),("path",json!("private")),("end",json!(0)),("end",json!(7)),("text",json!(1)),("draftVersion",json!(0))] {
             let mut bad=params.clone(); bad[key]=value;
             assert!(validate(&core,method,&bad).is_err());
         }
+        let mut long = params.clone();
+        let prefix = "说明😀".repeat(17_000);
+        long["text"] = json!(format!("{prefix}\n视频.mp4"));
+        long["start"] = json!(68_001);
+        long["end"] = json!(68_007);
+        validate(&core, method, &long).unwrap();
+        long["end"] = json!(68_008);
+        assert!(validate(&core, method, &long).is_err());
+        long.as_object_mut().unwrap().remove("text");
+        validate(&core, method, &long).unwrap();
+        long["end"] = json!(1_u64 << 53);
+        assert!(validate(&core, method, &long).is_err());
         rpc::incoming(&core,json!({"kind":"open","id":4}));
         from_window(&core,4,"workspace.attach",&json!({})).unwrap();
         let worker=core.clone();
@@ -300,7 +345,12 @@ mod tests {
         let frame:Value=serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
         let event:Value=serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
         assert_eq!(event["method"],method);
-        let report=json!({"token":event["params"]["token"],"state":{"matched":true,"videoIds":[vid],"draftVersion":new_id(),"importing":false,"playable":false}});
+        let mut ids: Vec<_> = (0..4).map(|_| format!("vid_{}", new_id())).collect();
+        ids.push(vid);
+        let report=json!({"token":event["params"]["token"],"state":{"matched":true,"videoIds":ids,"draftVersion":new_id(),"importing":false,"playable":false}});
+        let mut malformed = report["state"].clone();
+        malformed["videoIds"][4] = json!("vid_invalid");
+        assert!(summary(&malformed).is_err());
         from_window(&core,4,"workspace.report",&report).unwrap();
         assert_eq!(query.await.unwrap().unwrap(),report["state"]);
         assert!(summary(&json!({"matched":true,"path":"private"})).is_err());
@@ -324,6 +374,17 @@ mod tests {
         let root = std::env::temp_dir().join(new_id());
         std::fs::create_dir_all(&root).unwrap();
         let (core, mut rx) = fixture::with_pipe(&root);
+        let process = json!({"target":"groupComposer","id":"g","clientSendId":"s"});
+        {
+            let db = core.db.lock().unwrap();
+            db.execute_batch("INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',1,1);
+                INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,user_seq,status)
+                VALUES('g','s','group','f',1,'accepted');
+                INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref) VALUES('g','s','workEvents','2');").unwrap();
+        }
+        assert!(validate(&core,"workspace.show",&process).is_ok());
+        assert!(validate(&core,"workspace.inspect",&process).is_ok());
+        assert!(summary(&json!({"matched":true,"expanded":true})).is_ok());
         let target = json!({"target":"groupCreate"});
         assert!(validate(&core, "workspace.show", &json!({"target":"codexAccount"})).is_ok());
         for p in [
@@ -331,6 +392,9 @@ mod tests {
             json!({"target":"codexAccount","id":"foo"}),
             json!({"target":"codexAccount","focus":"login"}),
             json!({"target":"groupCreate","id":"foo"}),
+            json!({"target":"groupComposer","id":"g","clientSendId":"other"}),
+            json!({"target":"groupComposer","id":"other","clientSendId":"s"}),
+            json!({"target":"groupComposer","id":"g","clientSendId":"s","focus":"message"}),
             json!({"target":"groupCreate","focus":"script"}),
             json!({"target":"groupInvite","id":"missing"}),
             json!({"target":"templateEditor","id":"missing"}),

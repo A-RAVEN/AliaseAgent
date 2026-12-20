@@ -696,7 +696,8 @@ export function TemplatesPage({
                 ))}
               </select>
             </label>
-            {!remote && form.provider === localCodex && <CodexAccount client={client} onChanged={() => refreshAccount(n => n + 1)} />}
+            {!remote && form.provider === localCodex && <TemplateAccount key={formVersion}
+              client={client} onChanged={() => refreshAccount(n => n + 1)} />}
             {providerIsExternal && !isLocal(form.provider) && catalog.length === 0 && (
               <p
                 data-testid="template-codex-model-fallback"
@@ -1041,4 +1042,14 @@ export function CommandSettings({client, value, onSave}: {
     </form>}
     {error && <span role="alert" className="text-danger">{error}</span>}
   </section>;
+}
+
+// Keep the draft mounted. Global workspace navigation refuses dirty editors.
+function TemplateAccount({ client, onChanged }: { client: CoreClient; onChanged: () => void }) {
+  const [manage, setManage] = useState(false);
+  return <div className="col-span-full">
+    {manage && <button type="button" className="px-4 text-sm text-accent" onClick={() => setManage(false)}>返回模板</button>}
+    <CodexAccount key={String(manage)} client={client} mode={manage ? 'manage' : 'inline'}
+      onManage={() => setManage(true)} onChanged={onChanged} />
+  </div>;
 }

@@ -64,7 +64,7 @@ namespace AliasAgent {
         throw "Cannot load $path with its local dependencies (Win32 $code)."
     }
     try {
-        foreach ($symbol in 'create_gateway_transport','destroy_gateway_transport','cancel_gateway_transport','send_message_with_userdata') {
+        foreach ($symbol in 'create_gateway_transport','destroy_gateway_transport','cancel_gateway_transport','send_message_with_userdata','send_message_with_userdata_v2') {
             if ([AliasAgent.DevLibrary]::GetProcAddress($handle,$symbol) -eq [IntPtr]::Zero) {
                 throw "Missing export $symbol in $path"
             }

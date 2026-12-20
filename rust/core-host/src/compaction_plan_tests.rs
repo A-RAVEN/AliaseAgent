@@ -28,14 +28,14 @@ fn same_render_and_projection_as_frozen_baseline() {
 #[test]
 fn wait_and_fit_are_independent_strict_boundaries() {
     let mut b = json!({
-        "contextWindow":8192,"thinkingMode":"disabled","systemUnits":4094*4,
+        "contextWindow":8192,"thinkingMode":"disabled","systemUnits":7780*4,
         "toolUnits":2,"messageUnits":2,"imageCount":0,"imageTokensPerImage":1024,
         "measuredSummaryAdjustment":0
     });
     let exact = ask("plan.budget", &b);
-    assert_eq!(exact["inputTokens"], 4096);
+    assert_eq!(exact["inputTokens"], 7782);
     assert_eq!(exact["fits"], true);
-    b["systemUnits"] = json!(4094 * 4 + 1);
+    b["systemUnits"] = json!(7780 * 4 + 1);
     let over = ask("plan.budget", &b);
     assert_eq!(over["excessTokens"], 1);
     assert_eq!(over["fits"], false);
@@ -56,7 +56,12 @@ fn wait_and_fit_are_independent_strict_boundaries() {
     }
     b["measuredSummaryAdjustment"] = json!(-100);
     b["thinkingMode"] = json!("adaptive");
-    assert_eq!(ask("plan.budget", &b)["reservedOutputTokens"], 16000);
+    assert_eq!(ask("plan.budget", &b)["reservedOutputTokens"], 410);
+    b["catalogMaxOutputTokens"] = json!(393216);
+    assert_eq!(ask("plan.budget", &b)["reservedOutputTokens"], 410);
+    b["catalogMaxOutputTokens"] = json!(120);
+    assert_eq!(ask("plan.budget", &b)["reservedOutputTokens"], 120);
+    b["catalogMaxOutputTokens"] = Value::Null;
     b["thinkingMode"] = json!("summary");
     b["effectiveDefaultMaxTokens"] = json!(1536);
     let verified = ask("plan.budget", &b);
@@ -223,7 +228,7 @@ fn usage_calibration_window_boundaries() {
             );
             let b = ask(
                 "plan.budget",
-                &json!({"contextWindow":c,"thinkingMode":"disabled","systemUnits":(c-4097+delta)*4,"messageUnits":4,"toolUnits":0,"imageCount":0,"imageTokensPerImage":1024,"measuredSummaryAdjustment":0}),
+                &json!({"contextWindow":c,"thinkingMode":"disabled","systemUnits":(c-(c+19)/20-1+delta)*4,"messageUnits":4,"toolUnits":0,"imageCount":0,"imageTokensPerImage":1024,"measuredSummaryAdjustment":0}),
             );
             assert_eq!(b["fits"], delta == 0);
             let l = ask(

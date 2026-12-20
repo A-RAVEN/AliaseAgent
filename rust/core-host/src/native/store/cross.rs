@@ -30,8 +30,7 @@ pub(super) fn decorate(c: &Connection, g: &mut Value) -> Result<(), RpcError> {
             WHERE (target=?1
             OR source=?1)
             AND operation='send'
-            ORDER BY rowid DESC
-            LIMIT 50",
+            ORDER BY rowid DESC",
     )?;
     g["delegations"]=Value::Array(q.query_map([id],|r|Ok(json!({"requestId":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"groupId":r.get::<_,String>(2)?,"sourceClientSendId":r.get::<_,Option<String>>(3)?,"clientSendId":r.get::<_,String>(4)?,"triggerSeq":r.get::<_,i64>(5)?,"previousRequestId":r.get::<_,Option<String>>(6)?,"status":r.get::<_,String>(7)?,"reason":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
     g["externalParticipants"] = Value::Array(participants);

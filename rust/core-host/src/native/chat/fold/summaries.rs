@@ -75,6 +75,7 @@ pub(super) async fn seam(turn: &Turn, cfg: &Config, rows: &[Value], choice: &Val
         system,
         &messages,
         None,
+        || validate_source(turn, rows, &[], 1),
     )
     .await?;
     if part.truncated {
@@ -365,6 +366,29 @@ fn strip_label(content: &str) -> &str {
     content
 }
 
+fn validate_source(turn: &Turn, source: &[Value], refs: &[&Node], level: i64) -> Result<(), RpcError> {
+    let conn = db(&turn.core)?;
+    let mut deps = refs.iter().map(|n| n.id).collect::<Vec<_>>();
+    if level == 2 {
+        deps.extend(
+            source
+                .iter()
+                .filter_map(|v| v["id"].as_i64())
+                .filter(|&id| id > 0),
+        );
+    } else if let (Some(first), Some(last)) = (source.first(), source.last()) {
+        let fresh = model::history(turn, &conn)?;
+        let visible: Vec<_> = fresh
+            .into_iter()
+            .filter(|v| (seq(first)..=seq(last)).contains(&seq(v)))
+            .collect();
+        if proof(&visible) != proof(source) {
+            return Err(failed("摘要来源已变化"));
+        }
+    }
+    check_nodes(&conn, turn, &deps)
+}
+
 // Do not let a repair invent an author. A decorated tag must already
 // contain one unambiguous alias. Only the tag (never the history or
 // the rest of the draft) can go back to the model.
@@ -375,6 +399,7 @@ async fn member_part(
     output: &checkpoint::Part,
     member: &str,
     level: i64,
+    validate: impl FnOnce() -> Result<(), RpcError>,
 ) -> RpcResult {
     let name = &cfg
         .members
@@ -408,6 +433,7 @@ async fn member_part(
                 system,
                 &messages,
                 Some(&output.id),
+                validate,
             )
             .await?;
             let accepted = fix.text == format!("<@{id}>");
@@ -451,7 +477,7 @@ fn split_at_safe_boundary(source: &[Value], level: i64) -> Result<usize, RpcErro
         .ok_or_else(|| failed("truncated_unsplittable_summary"))
 }
 
-pub(super) fn verify_route(turn: &Turn, cfg: &Config) -> Result<(), RpcError> {
+pub(in crate::native::chat) fn verify_route(turn: &Turn, cfg: &Config) -> Result<(), RpcError> {
     match &cfg.compaction {
         Ok(Some(snapshot)) => {
             snapshot.verify(&store::load_config(&turn.core)?)?;
@@ -513,28 +539,8 @@ async fn summarize(
     let mut ids = vec![];
     while let Some(input) = inputs.pop() {
         turn.check()?;
-        {
-            let conn = db(&turn.core)?;
-            let mut deps = refs.iter().map(|n| n.id).collect::<Vec<_>>();
-            if level == 2 {
-                deps.extend(
-                    source
-                        .iter()
-                        .filter_map(|v| v["id"].as_i64())
-                        .filter(|&id| id > 0),
-                );
-            } else if let (Some(first), Some(last)) = (source.first(), source.last()) {
-                let fresh = model::history(turn, &conn)?;
-                let visible: Vec<_> = fresh
-                    .into_iter()
-                    .filter(|v| (seq(first)..=seq(last)).contains(&seq(v)))
-                    .collect();
-                if proof(&visible) != proof(source) {
-                    return Err(failed("摘要来源已变化"));
-                }
-            }
-            check_nodes(&conn, turn, &deps)?;
-        }
+        let validate = || validate_source(turn, source, refs, level);
+        validate()?;
         let output = checkpoint::request(
             turn,
             cfg,
@@ -543,6 +549,7 @@ async fn summarize(
             &input.system,
             &input.messages,
             None,
+            validate,
         )
         .await?;
         if output.truncated {
@@ -567,7 +574,7 @@ async fn summarize(
         let result = if text.trim().is_empty() {
             Err(failed("empty_summary"))
         } else if let Some(member) = turn.member() {
-            member_part(turn, cfg, &input, &output, member, level).await
+            member_part(turn, cfg, &input, &output, member, level, validate).await
         } else {
             Ok(json!({"text":text}))
         };

@@ -6,6 +6,7 @@ use std::collections::HashSet;
 mod checkpoint;
 mod speakers;
 mod summaries;
+pub(super) use summaries::verify_route as verify_summary_route;
 
 // Diagnose a rejected checkpoint without exposing its private text or tags.
 // An empty author map makes the normal parser stop at the first actual marker,
@@ -133,7 +134,7 @@ pub(super) fn budget(
         .filter(|b|b["type"]=="video").filter_map(|b|b["reserve"].as_i64()).sum();
     let mut result=plan(
         "plan.budget",
-        &json!({"contextWindow":cfg.window,"thinkingMode":mode,"systemUnits":units(system),
+        &json!({"contextWindow":cfg.window,"thinkingMode":mode,"catalogMaxOutputTokens":cfg.catalog_output(),"systemUnits":units(system),
         "toolUnits":units(&tools.to_string()),"messageUnits":units(&serde_json::to_string(&normalized)?),"imageCount":images,
         "imageTokensPerImage":1024,"measuredSummaryAdjustment":adjustment}),
     )?;
@@ -268,6 +269,10 @@ impl Projection {
                 purpose,
                 retry.is_some(),
             );
+            cfg.resolve_output(&mut result, false);
+            if result["fits"] != true && model::media::omit_original(messages) {
+                continue;
+            }
             if !self.wait.is_null() {
                 result["waitGate"] = self.wait.take();
             }
@@ -952,7 +957,8 @@ async fn project_inner(
                 .filter(|v| baseline.retained_ids.iter().any(|id| v["messageId"] == *id))
                 .map(|v| json!({"role":"user","content":v["text"]}))
                 .collect::<Vec<_>>();
-            let bound = budget(cfg, system, &mandatory, defs, &cfg.thinking, 0)?;
+            let mut bound = budget(cfg, system, &mandatory, defs, &cfg.thinking, 0)?;
+            cfg.resolve_output(&mut bound, false);
             if bound["fits"] != true {
                 return Err(failed(format!(
                     "上下文容量不足，必需原文已超出 {} tokens，可解除保留的消息 {}。",
@@ -1114,9 +1120,8 @@ mod tests {
                 .sum::<i64>()
         );
         let tail = messages[1..].to_vec();
-        cfg.window = before["inputTokens"].as_i64().unwrap()
-            + before["reservedOutputTokens"].as_i64().unwrap()
-            - 1;
+        cfg.provider["base_url"] = json!("https://api.anthropic.com");
+        cfg.window = before["inputTokens"].as_i64().unwrap();
         let after = projection
             .fit(
                 turn,
@@ -1150,6 +1155,57 @@ mod tests {
         );
         turn.finish();
         forget(&turn.sid);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL"]
+    async fn queued_projection_cannot_send_after_retention_removed() {
+        use crate::native::chat::tests::{SingleDisplay, tracked_group, work_turn};
+        let mut fixture = SingleDisplay::new().await;
+        fixture.turn.core.sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL").unwrap().into();
+        let core = &fixture.turn.core;
+        let sid = tracked_group(core);
+        let mut turn = work_turn(core, &sid, "A");
+        turn.lease["visibilitySeq"] = json!(101);
+        let mut cfg = Config::load(core, &sid, Some("A")).unwrap();
+        cfg.provider = json!({"base_url":"http://127.0.0.1:0","api_key":"synthetic-gateway-test"});
+        db(core).unwrap().execute(
+            "INSERT INTO messages(id,seq,session_id,role,content,created_at) VALUES('pin',100,?,'user','retained',1)", [&sid]).unwrap();
+        let mut p = json!({"sessionId":sid,"memberId":"A","messageId":"pin","expectedVersion":0,"retained":true});
+        p["contentVersion"] = recall::rpc(core, "context.retention.get", &p, None).unwrap()["contentVersion"].clone();
+        recall::rpc(core, "context.retention.set", &p, None).unwrap();
+        let stamp = digest(&Value::Array(recall::retained(&db(core).unwrap(), &sid, "A").unwrap()));
+        let projection = Projection { retention:Some(stamp), ..Default::default() };
+        projection.check(&turn).unwrap();
+        let gate = crate::gateway::Gateway::open(&core.sidecar).unwrap();
+        let held = gate.hold_all_slots().await;
+        let messages = vec![json!({"role":"user","content":"retained"})];
+        let defs = json!([]);
+        let mut cost = budget(&cfg, "", &messages, &defs, "disabled", 0).unwrap();
+        cfg.resolve_output(&mut cost, false);
+        let mut record = usage::Record::begin(&turn, &cfg, "main", &cost, None).unwrap();
+        {
+            let pending = model::request(&turn, &cfg, "", &messages, &defs, &mut record,
+                || projection.check(&turn));
+            tokio::pin!(pending);
+            tokio::select! {
+                biased;
+                _ = &mut pending => panic!("request did not wait for capacity"),
+                _ = std::future::ready(()) => {}
+            }
+            p["expectedVersion"] = json!(1);
+            p["retained"] = json!(false);
+            recall::rpc(core, "context.retention.set", &p, None).unwrap();
+            drop(held);
+            let error = pending.await.err().unwrap();
+            assert!(error.message.contains("保留状态已改变"), "{}", error.message);
+        }
+        assert_eq!(record.data["uploaded"], false);
+        turn.finish();
+        forget(&sid);
+        fixture.turn.finish();
+        forget(&fixture.turn.sid);
     }
 
     #[tokio::test]

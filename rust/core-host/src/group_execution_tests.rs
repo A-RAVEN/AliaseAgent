@@ -412,6 +412,56 @@ fn speaker_only_group_send_has_an_identity_and_no_trigger_seq() {
 }
 
 #[test]
+fn large_rosters_mentions_and_routes_still_respect_membership_and_rounds() {
+    let ids: Vec<_> = (0..514).map(|n| format!("member-{n}")).collect();
+    let members: Vec<_> = ids.iter().map(|id| json!({"id":id,"configRevision":1})).collect();
+    let mut request = json!({
+        "groupId":"test","requestId":"large","userSeq":1,"rosterRevision":1,
+        "members":members,"ownerId":ids[0],"mentionedIds":ids[1..].to_vec(),
+        "parallel":true,"reactionsEnabled":true,"maxRounds":2
+    });
+    let mut mentions = group();
+    request["mentionedIds"][512] = json!("outsider");
+    assert_eq!(mentions.admit(request.clone()), Err("invalid_group_roster"));
+    request["mentionedIds"][512] = json!(ids[513]);
+    mentions.admit(request.clone()).unwrap();
+    let dispatch = mentions.next();
+    assert_eq!(leases(&dispatch).len(), ids.len());
+    assert_eq!(leases(&dispatch).last().unwrap()["memberId"], ids[513]);
+
+    let mut routed = group();
+    request["mentionedIds"] = json!([]);
+    routed.admit(request).unwrap();
+    let owner = routed.next();
+    let owner = &leases(&owner)[0];
+    let route: Vec<_> = ids.iter().rev().map(String::as_str).collect();
+    complete(&mut routed, owner, "passed", Some(&route));
+    let dispatch = routed.next();
+    assert_eq!(leases(&dispatch).len(), 1);
+    assert_eq!(leases(&dispatch)[0]["memberId"], ids[513]);
+    complete(&mut routed, &leases(&dispatch)[0], "passed", None);
+    assert_eq!(routed.next()["reason"], "round_cap");
+}
+
+#[test]
+fn queue_capacity_tracks_outstanding_requests_and_retains_deduplication() {
+    let mut g = group();
+    for n in 0..MAX_QUEUE {
+        admit(&mut g, &format!("request-{n}"), Some(1), None, &[], false, false, 1);
+    }
+    let next = json!({
+        "groupId":"test","requestId":"later","userSeq":1,"rosterRevision":1,
+        "members":[],"mentionedIds":[],"parallel":false,"reactionsEnabled":false,"maxRounds":1
+    });
+    assert_eq!(g.admit(next.clone()), Err("group_queue_limit"));
+    assert_eq!(g.next()["idle"], true);
+    let mut repeated = next.clone();
+    repeated["requestId"] = json!("request-0");
+    assert_eq!(g.admit(repeated), Err("duplicate_group_admission"));
+    assert_eq!(g.admit(next).unwrap()["accepted"], true);
+}
+
+#[test]
 fn parked_retry_releases_live_run_and_only_restores_the_exact_epoch() {
     let mut registry = Registry::default();
     let make_pause = |registry: &mut Registry, group_id: &str, epoch: &str| {
@@ -472,16 +522,24 @@ fn parked_retry_releases_live_run_and_only_restores_the_exact_epoch() {
         Some("stale_group_attempt")
     );
 
-    for number in 0..=MAX_PARKED {
+    let first = make_pause(&mut registry, "group-0", "paused");
+    for number in 1..=32 {
         make_pause(&mut registry, &format!("group-{number}"), "paused");
     }
-    assert_eq!(registry.parked.len(), MAX_PARKED);
+    assert_eq!(registry.parked.len(), 33);
     assert!(registry.live.is_empty());
+    registry.discard("group-0", "wrong");
+    let mut earliest = registry.start("group-0", "paused", true).unwrap();
+    let resumed = earliest.claim(json!({
+        "stepId":first["stepId"],"attemptId":first["attemptId"],"rosterRevision":1,"retry":true
+    })).unwrap();
+    assert_eq!(resumed["lease"]["memberId"], "reader");
+    registry.discard("group-1", "paused");
     assert_eq!(
-        registry.start("group-0", "paused", true).err(),
+        registry.start("group-1", "paused", true).err(),
         Some("stale_group_attempt")
     );
-    assert!(registry.start("group-1", "paused", true).is_ok());
+    assert!(registry.start("group-32", "paused", true).is_ok());
 }
 
 #[tokio::test]
@@ -563,7 +621,20 @@ async fn parking_more_than_the_shared_transport_limit_keeps_new_runs_available()
             panic!("parked group did not terminate its transport");
         };
         assert_eq!(event["kind"], "complete");
-        registry().lock().unwrap().discard(&group_id, "slot");
+        let discard = |service: &mut Executions, source: &str, epoch: &str| {
+            service.command(
+                source.to_owned(),
+                "0".into(),
+                "discard_group_pause".into(),
+                json!({"groupId":group_id,"chainEpoch":epoch}),
+            ).unwrap();
+        };
+        discard(&mut service, "expired-worker", "slot");
+        discard(&mut service, &generation, "obsolete");
+        assert!(registry().lock().unwrap().parked.contains_key(&group_id));
+        discard(&mut service, &generation, "slot");
+        assert!(!registry().lock().unwrap().parked.contains_key(&group_id));
+        assert!(replies.try_recv().is_err());
     }
 }
 
@@ -691,4 +762,32 @@ fn absorbed_command_on_last_busy_round_does_not_cap_the_request() {
     // With reactions disabled the ordinary finish reason is no_members.
     assert_eq!(end["settled"][0]["reason"], "no_members", "{end}");
     assert_eq!(end["rounds"], 1);
+}
+
+#[test]
+fn solo_owner_can_publish_claim_and_review_without_fabricating_progress_speech() {
+    let mut g = group();
+    g.admit(json!({
+        "groupId":"test", "requestId":"req", "clientSendId":"send", "userSeq":5,
+        "visibilitySeq":5, "rosterRevision":1, "members":[{"id":"owner","configRevision":1}],
+        "mentionedIds":[], "ownerId":"owner", "parallel":true,
+        "reactionsEnabled":true, "maxRounds":8
+    })).unwrap();
+    let start = g.next();
+    let first = &leases(&start)[0];
+    assert_eq!(first["mode"], "owner");
+    complete(&mut g, first, "passed", Some(&[]));
+    let next = g.handle("next", json!({"pendingWork":{"req":{"w":"open"}}})).unwrap();
+    let second = &leases(&next)[0];
+    assert_eq!(second["memberId"], "owner");
+    assert_eq!(second["unclaimedWorkIds"], json!(["w"]));
+    assert_ne!(first["stepId"],second["stepId"]);
+    complete(&mut g, second, "passed", Some(&[]));
+    let review = g.handle("next", json!({"pendingWork":{"req":{"w":"submitted"}}})).unwrap();
+    let third = &leases(&review)[0];
+    assert_eq!(third["triggerSeq"], 5);
+    assert_eq!(third["reviewWorkIds"], json!(["w"]));
+    publish(&mut g, third, 12);
+    complete(&mut g, third, "replied", Some(&[]));
+    assert_eq!(g.next()["idle"], true);
 }

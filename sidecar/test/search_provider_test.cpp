@@ -266,24 +266,29 @@ TEST_CASE("Input validation: empty query rejected", "[search_dispatch]") {
   REQUIRE(j["error"].get<std::string>().find("empty") != std::string::npos);
 }
 
-TEST_CASE("Input validation: max_results clamped", "[search_dispatch]") {
+TEST_CASE("Search dispatch preserves provider counts above ten and defaults to five", "[search_dispatch]") {
   // max_results=0 → clamp to 1; inject mock that records actual value
   int recorded = -1;
-  auto recorder = std::make_shared<RecordMaxResultsProvider>("recorder", recorded,
-    ProviderResult{{{"R", "http://r.com", "Content"}}, {"", false}});
+  ProviderResult response{};
+  for (int i = 0; i < 12; ++i) {
+    response.results.push_back({"R", "http://r.com/" + std::to_string(i), "Content"});
+  }
+  auto recorder = std::make_shared<RecordMaxResultsProvider>("recorder", recorded, std::move(response));
   set_test_providers({recorder});
 
   std::string result = dispatch_web_search(R"({"query":"test","max_results":0})");
   auto j = parse(result);
   REQUIRE(j["ok"] == true);
-  REQUIRE(recorded >= 1); // dispatcher clamped 0→1
+  REQUIRE(recorded == 1);
 
-  // max_results=100 → clamp to 10
-  recorded = -1;
+  REQUIRE(parse(dispatch_web_search(R"({"query":"test"})"))["ok"] == true);
+  REQUIRE(recorded == 5);
+
   result = dispatch_web_search(R"({"query":"test","max_results":100})");
   j = parse(result);
   REQUIRE(j["ok"] == true);
-  REQUIRE(recorded <= 10); // dispatcher clamped 100→10
+  REQUIRE(recorded == 100);
+  REQUIRE(j["results"]["recorder"]["results"].size() == 12);
 
   set_test_providers({});
 }

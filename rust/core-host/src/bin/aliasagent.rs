@@ -243,6 +243,9 @@ fn check_creation_capability(method: &str, params: &Value, ping: &Value) -> Resu
     Ok(())
 }
 
+#[path = "aliasagent/draft_video.rs"]
+mod draft_video;
+
 async fn upload_video(socket:&mut Socket,p:&Value)->Result<Value>{
     use base64::{Engine,engine::general_purpose::STANDARD};
     use sha2::{Digest,Sha256};
@@ -278,7 +281,9 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
         let ping = request(&mut socket, 1, "core.ping", &json!({})).await?;
         endpoint.verify(&ping)?;
         check_creation_capability(method, params, &ping)?;
-        if method=="video.upload"{
+        if method=="group.draft.importVideo" && !is_mobile {
+            draft_video::import(&mut socket,params).await
+        } else if method=="video.upload"{
             upload_video(&mut socket,params).await
         } else if is_mobile {
             // Keep the verified listener's WebSocket open during the HTTP request.

@@ -236,9 +236,6 @@ impl Core {
     }
     pub fn start(&self, operation: &str, args: Value) -> Result<Run, RpcError> {
         let mut runs = self.runs.lock().unwrap();
-        if runs.by_id.len() >= 16 {
-            return Err(RpcError::internal("Execution host busy"));
-        }
         runs.serial += 1;
         let id = runs.serial.to_string();
         let (tx, rx) = mpsc::channel(10);

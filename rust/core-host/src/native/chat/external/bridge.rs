@@ -52,7 +52,7 @@ impl Guard {
             })
             .collect();
         if turn.member().is_some() && !catalog.iter().any(|v| v["name"] == "group_react") {
-            catalog.push(json!({"name":"group_react","description":"群成员提交发言，主持轮请使用 group_route。",
+            catalog.push(json!({"name":"group_react","description":"群成员提交发言，主持轮请使用 group_route。只说有用的新信息，工作状态已记录，已公开或排队的交付不要重复。",
                 "inputSchema":{"type":"object","properties":{"pass":{"type":"boolean"},"message":{"type":"string"},
                 "attachment_ids":{"type":"array","items":{"type":"string"}}},"required":["pass"]}}));
         }
@@ -261,6 +261,7 @@ impl Binding {
         }
         let error = result["ok"] == false || result["error"].is_string();
         if !error && let Some(images)=result["videoImages"].as_array(){
+            model::media::guard_call(&turn,&self.cfg,&call)?;
             let mut content=vec![json!({"type":"text","text":model::body(&result)})];
             content.extend(images.iter().map(|s|json!({"type":"image","mimeType":"image/jpeg","data":s})));
             return Ok(json!({"content":content,"isError":false}))
@@ -273,6 +274,9 @@ impl Binding {
                 .map_err(|_| failed("图片读取任务中断"))?;
             if !self.available() {
                 return Err(failed("工具请求已失效"));
+            }
+            if turn.member().is_some() {
+                model::media::guard_call(&turn,&self.cfg,&call)?;
             }
             match response {
                 Ok(value) => {
@@ -354,6 +358,78 @@ mod tests {
     use super::*;
     #[cfg(windows)]
     #[tokio::test]
+    async fn standalone_image_on_external_bridge_has_no_group_work_gate() {
+        let scratch=crate::native::chat::tests::Scratch::new();
+        let core=crate::native::fixture::core(&scratch.0);
+        let sid=new_id();
+        db(&core).unwrap().execute("INSERT INTO sessions(id,agent_type,kind,created_at,updated_at)
+            VALUES(?,'general','single',1,1)",[&sid]).unwrap();
+        let mut cfg=model::Config::load(&core,&sid,None).unwrap();
+        cfg.provider["kind"]=json!("codex");
+        let turn=Turn::begin(&core,&sid,Value::Null).unwrap();
+        let file=core.root.join("own.gif");
+        std::fs::write(&file,b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x3b").unwrap();
+        let id=crate::native::resources::import_local(&core,&sid,None,&file).unwrap();
+        let (_,defs)=cfg.surface(&turn);
+        let guard=Guard::register(&turn,&cfg,&defs);
+        guard.start();
+        let p=json!({"name":"read_image","arguments":{"path":format!("attachment:{id}")}});
+        let response=guard.binding.call(&json!("own"),&p).await.unwrap();
+        assert_eq!(response["isError"],false);
+        drop(guard);
+        turn.finish();
+        crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn external_bridge_visible_image_requires_live_membership_and_policy() {
+        use crate::native::chat::tests::{Scratch,tracked_group,work_turn};
+        let scratch=Scratch::new();
+        let core=crate::native::fixture::core(&scratch.0);
+        let sid=tracked_group(&core);
+        let mut config=crate::native::store::load_config(&core).unwrap();
+        config["providers"]["P"]["kind"]=json!("codex");
+        std::fs::write(&core.config,config.to_string()).unwrap();
+        let file=core.root.join("shared.gif");
+        std::fs::write(&file,b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x3b").unwrap();
+        let image=crate::native::resources::import_local(&core,&sid,Some("B"),&file).unwrap();
+        db(&core).unwrap().execute("INSERT INTO messages(id,seq,session_id,author,role,content,attachments,created_at)
+            VALUES('m',20,?1,'B','assistant','共享',?2,2)",params![sid,json!([{"id":image}]).to_string()]).unwrap();
+        let mut turn=work_turn(&core,&sid,"A");
+        turn.lease["visibilitySeq"]=json!(20);
+        let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+        assert!(cfg.external());
+        let (_,defs)=cfg.surface(&turn);
+        let guard=Guard::register(&turn,&cfg,&defs);
+        guard.start();
+        let p=json!({"name":"read_image","arguments":{"path":format!("attachment:{image}")}});
+        let first=guard.binding.call(&json!("first"),&p).await.unwrap();
+        assert_eq!(first["isError"],false,"{}",first["content"][0]["text"]);
+        assert!(first["content"].as_array().unwrap().iter().any(|b|b["type"]=="image"));
+        work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":[]})).unwrap();
+        assert_eq!(guard.binding.call(&json!("closed"),&p).await.unwrap()["isError"],true);
+        work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":null})).unwrap();
+        db(&core).unwrap().execute("UPDATE group_members SET history_after_seq=20 WHERE id='A'",[]).unwrap();
+        assert_eq!(guard.binding.call(&json!("hidden"),&p).await.unwrap()["isError"],true);
+        drop(guard);
+        db(&core).unwrap().execute("UPDATE group_members SET history_after_seq=NULL WHERE id='A'",[]).unwrap();
+        config["agent_types"]["general"]["input_modalities"]=json!(["text"]);
+        std::fs::write(&core.config,config.to_string()).unwrap();
+        let text=model::Config::load(&core,&sid,Some("A")).unwrap();
+        assert!(text.external() && text.names.iter().any(|n|n=="read_image"));
+        crate::native::chat::tests::publish_then_claim(&turn,"text-image","核对图片");
+        let (_,defs)=text.surface(&turn);
+        let guard=Guard::register(&turn,&text,&defs);
+        guard.start();
+        let denied=guard.binding.call(&json!("text-only"),&p).await.unwrap();
+        assert_eq!(denied["isError"],true);
+        assert!(denied["content"][0]["text"].as_str().unwrap().contains("图片输入能力"),"{denied}");
+        assert!(denied["content"].as_array().unwrap().iter().all(|v|v["type"]=="text"));
+        drop(guard);
+        crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
     async fn video_path_on_external_bridge() {
         use crate::native::chat::tests::{Scratch, tracked_group, work_turn,publish_then_claim};
         let scratch=Scratch::new();
@@ -403,19 +479,19 @@ mod tests {
         let description = |rows:&Value,name:&str| rows.as_array().unwrap().iter()
             .find(|d|d["name"]==name).unwrap()["description"].as_str().unwrap().to_owned();
         for _ in 0..2 {
-            work::describe_access(&turn,&cfg.template,&mut defs).unwrap();
+            work::describe_access(&turn,&cfg,&mut defs).unwrap();
         }
         assert_eq!(defs.as_array().unwrap().len(),original);
         assert_eq!(description(&defs,"mcp__demo__read"),"【免认领】read");
         assert!(description(&defs,"read_file").starts_with("【免认领】"));
-        assert!(description(&defs,"read_image").starts_with("【需当前任务授权】"));
+        assert!(description(&defs,"read_image").starts_with("【本群可见附件直读免认领"));
         assert!(!description(&defs,"group_work").contains("任务授权"));
         cfg.template["_mcpSources"]["mcp__demo__read"] = json!(["changed",2]);
-        work::describe_access(&turn,&cfg.template,&mut defs).unwrap();
+        work::describe_access(&turn,&cfg,&mut defs).unwrap();
         assert_eq!(description(&defs,"mcp__demo__read"),"【需当前任务授权】read");
         assert!(description(&defs,"read_file").starts_with("【免认领】"));
         work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":[]})).unwrap();
-        work::describe_access(&turn,&cfg.template,&mut defs).unwrap();
+        work::describe_access(&turn,&cfg,&mut defs).unwrap();
         assert_eq!(description(&defs,"mcp__demo__read"),"【需当前任务授权】read");
         let guard = Guard::register(&turn,&cfg,&defs);
         let response = guard.binding.dispatch(&json!(1),&json!({"method":"tools/list"})).await.unwrap();
@@ -438,7 +514,7 @@ mod tests {
         let mut cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
         cfg.names.push("glob_file".to_owned());
         let (_,mut defs) = cfg.surface(&turn);
-        work::describe_access(&turn,&cfg.template,&mut defs).unwrap();
+        work::describe_access(&turn,&cfg,&mut defs).unwrap();
         let guard = Guard::register(&turn,&cfg,&defs);
         guard.start();
         let params = json!({"name":"glob_file","arguments":{"pattern":"../extra/*.txt"}});

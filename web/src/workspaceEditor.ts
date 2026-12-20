@@ -1,3 +1,4 @@
+import { mp4 } from './group/videoPath';
 /** Fixed editor names and field names. Wire input never becomes a DOM selector. */
 const fields = {
   templateEditor: ['name', 'model', 'systemPrompt', 'maxContextTokens', 'toolSearch', 'lastTool', 'memoryStyle'],
@@ -10,6 +11,7 @@ const fields = {
 
 export type EditorTarget = {
   [K in keyof typeof fields]: { target: K; focus?: typeof fields[K][number] } &
+    (K extends 'groupComposer' ? { clientSendId?: string } : unknown) &
     (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' ? { id?: never } : { id: string })
 }[keyof typeof fields];
 
@@ -20,6 +22,8 @@ export function isEditor(value: unknown): value is EditorTarget {
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
   if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
+  if ('clientSendId' in p) return p.target === 'groupComposer' && typeof p.clientSendId === 'string'
+    && !!p.clientSendId.trim() && Object.keys(p).length === 3;
   return Object.keys(p).every(key => ['target','id','focus'].includes(key));
 }
 
@@ -69,6 +73,12 @@ export function focusEditor(editor: EditorTarget) {
 export function inspectEditor(editor: EditorTarget) {
   const root = foreground();
   if (!root || !matches(root, editor)) return {matched: false};
+  if (editor.target === 'groupComposer' && editor.clientSendId) {
+    const view = root.closest('[data-group-conversation]');
+    const button = Array.from(view?.querySelectorAll<HTMLElement>('[data-process-send]') ?? [])
+      .find(node => node.dataset.processSend === editor.clientSendId);
+    return button ? {matched: true, expanded: button.getAttribute('aria-expanded') === 'true'} : {matched: false};
+  }
   if (editor.target === 'commandSettings') return {matched: true, graceMs: Number(root.dataset.graceMs)};
   if (editor.target === 'codexAccount') return {matched: true};
   const active = document.activeElement;
@@ -102,6 +112,7 @@ export function inspectEditor(editor: EditorTarget) {
     ...(attachments !== undefined && {attachments: Number(attachments)}),
     ...(editor.target==='groupComposer' && root.dataset.draftVersion && {
       draftVersion: root.dataset.draftVersion,videoIds: root.dataset.videos?.split(',').filter(Boolean)??[],
+      textLength: root.querySelector('textarea')?.value.length ?? 0,
       importing: root.dataset.importing==='true',
       playable: !!root.dataset.videos && [...root.querySelectorAll('video')].filter(v=>v.readyState>=1&&!v.error).length===root.dataset.videos.split(',').length,
     }),
@@ -118,4 +129,14 @@ export function applyVideoDraft(request:import('./group/videoDraft').Attach) {
   const root=foreground();
   if(!root||!matches(root,{target:'groupComposer',id:request.id})||root.dataset.draftVersion!==request.draftVersion)return false;
   return !window.dispatchEvent(new CustomEvent('aliasagent:video-draft',{cancelable:true,detail:request}));
+}
+
+export function parseVideoDraft(request:{id:string;draftVersion:string;text?:string}) {
+  const root=foreground();
+  const field=root?.querySelector('textarea');
+  if(!root||!field||!matches(root,{target:'groupComposer',id:request.id})||
+    root.dataset.draftVersion!==request.draftVersion||root.dataset.sending==='true'||root.dataset.importing==='true'||
+    typeof request.text!=='string'||(field.value && field.value!==request.text))return {matched:false};
+  const match=mp4(request.text);
+  return match?{matched:true,start:match.start,end:match.end}:{matched:false};
 }

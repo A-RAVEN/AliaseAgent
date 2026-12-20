@@ -26,7 +26,7 @@ mod speech;
 mod tests;
 mod usage;
 mod work;
-pub(super) use ledger::activity_page;
+pub(super) use ledger::{PROCESS_EVIDENCE, WORK_PROJECTION, activity_page};
 pub(super) use model::media::member_info;
 pub(crate) use model::projection::links::rewrite as rewrite_links;
 pub(super) use usage::last_usage;
@@ -217,6 +217,27 @@ pub fn idle(sid: &str) -> Result<OwnedRwLockWriteGuard<()>, RpcError> {
 }
 pub fn forget(id: &str) {
     slots().lock().unwrap().remove(id);
+}
+
+/// Called only after the delete commits, while the writer lock still excludes new sends.
+pub(super) async fn forget_deleted(core: &Core, id: &str) {
+    let state = slots().lock().unwrap().remove(id);
+    if let Some(state) = state {
+        state.chain.lock().await.discard_pauses(core, id);
+    }
+}
+
+/// Keep a failed or unchanged workspace edit from consuming a valid pause.
+pub(super) fn change_workspace(
+    core: &Core,
+    id: &str,
+    commit: impl FnOnce() -> Result<(), RpcError>,
+) -> Result<(), RpcError> {
+    let state = slot(id);
+    let mut chain = state.chain.try_lock().map_err(|_| invalid("群正在执行任务"))?;
+    commit()?;
+    chain.discard_pauses(core, id);
+    Ok(())
 }
 
 #[derive(Clone)]

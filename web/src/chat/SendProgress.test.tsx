@@ -71,3 +71,21 @@ it('preserves the specific notice receipt after the active chain changes', () =>
   render(progress(send));
   expect(screen.getByTestId('send-progress').textContent).toBe('后台命令结果回报失败');
 });
+
+it('does not repeat accepted or completed group messages already visible in chat', () => {
+  for (const phase of ['accepted', 'completed'] as const) {
+    const {container} = render(<SendProgress tracker={tracker} sends={[{...receipt, phase}]}
+      online messageSeqs={new Set([8])} />);
+    expect(container.textContent).toBe('');
+  }
+});
+
+it('suppresses only the matching work failure when its process supplies the recovery entry', () => {
+  const send = {...receipt,reasonCode:'group_execution_failed'};
+  const {rerender,container} = render(<SendProgress tracker={tracker} sends={[send]} online
+    messageSeqs={new Set([8])} failedWorkSends={new Set(['other'])} />);
+  expect(container.textContent).toContain('群聊执行失败');
+  rerender(<SendProgress tracker={tracker} sends={[send]} online
+    messageSeqs={new Set([8])} failedWorkSends={new Set(['send'])} />);
+  expect(container.textContent).toBe('');
+});

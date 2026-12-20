@@ -473,7 +473,7 @@ impl Client {
                 _ => "当前是普通发言轮，直接回复。",
             };
             let current = delivery::announcement(turn)?;
-            blocks.push(json!({"type":"text","text":format!("[AliasAgent 当前轮状态]\n{role}\n{current}\n[/AliasAgent 当前轮状态]")}));
+            blocks.push(json!({"type":"text","text":format!("[AliasAgent 当前轮状态]\n{role}普通问题直接回答，不播报工作编号和交接。已公开或排队的结果不重复汇报。\n{current}\n[/AliasAgent 当前轮状态]")}));
         }
         blocks.push(json!({"type":"text","text":input}));
         let id = self.begin("session/prompt", json!({"sessionId":sid,"prompt":blocks}))?;

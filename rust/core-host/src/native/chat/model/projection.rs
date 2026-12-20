@@ -215,31 +215,70 @@ fn image(file: &Path) -> RpcResult {
         json!({"type":"image","source":{"type":"base64","media_type":mime,"data":STANDARD.encode(bytes)}}),
     )
 }
-pub(super) fn visible_image(turn: &Turn, id: &str) -> RpcResult {
-    if let Some(path) = resources::path_for(&turn.core, &turn.sid, turn.member(), id) {
-        return image(&path);
-    }
-    if turn.member().is_some() {
-        let author:Option<String>=db(&turn.core)?.query_row("SELECT m.author FROM messages m
-            WHERE m.session_id=?1 AND m.role='assistant' AND m.visibility='public' AND m.author IS NOT NULL
-            AND m.seq>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?4),-1) AND (?2 IS NULL OR m.seq<=?2) AND EXISTS(SELECT 1 FROM json_each(
-                CASE WHEN json_valid(m.attachments) THEN m.attachments ELSE '[]' END) a
-                WHERE a.type='object' AND json_extract(a.value,'$.id')=?3) LIMIT 1",
-            params![turn.sid,turn.lease["visibilitySeq"].as_i64(),id,turn.member()],|r|r.get(0)).optional()?;
-        if let Some(author) = author
-            && let Some(path) = resources::path_for(&turn.core, &turn.sid, Some(&author), id)
-        {
-            return image(&path);
-        }
-    }
-    Err(invalid("图片不存在或超出本轮可见范围"))
+// A file under a member's directory can also be an unpublished draft.
+// The exemption requires an actual public attachment in this history window.
+pub(super) fn shared_image(turn:&Turn,id:&str)->Result<PathBuf,RpcError>{
+    let member=turn.member().ok_or_else(||invalid("需要群成员身份"))?;
+    let author:Option<Option<String>>=db(&turn.core)?.query_row("SELECT m.author FROM messages m
+        JOIN group_members g ON g.group_session_id=m.session_id AND g.id=?4 AND g.removed_at IS NULL
+        WHERE m.session_id=?1 AND m.role IN ('assistant','user') AND m.visibility='public'
+        AND m.seq>coalesce(g.history_after_seq,-1) AND (?2 IS NULL OR m.seq<=?2)
+        AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(m.attachments) THEN m.attachments ELSE '[]' END) a
+            WHERE a.type='object' AND json_extract(a.value,'$.id')=?3) LIMIT 1",
+        params![turn.sid,turn.lease["visibilitySeq"].as_i64(),id,member],|r|r.get(0)).optional()?;
+    author.and_then(|owner|resources::path_for(&turn.core,&turn.sid,owner.as_deref(),id))
+        .ok_or_else(|| invalid("图片不存在或超出本轮可见范围"))
 }
-fn result_image(turn: &Turn, path: &str) -> RpcResult {
+pub(super) fn permitted_image(turn:&Turn,id:&str)->Result<PathBuf,RpcError>{
+    if turn.work_execution.is_some()
+        && let Some(path)=resources::path_for(&turn.core,&turn.sid,turn.member(),id) {
+        return Ok(path)
+    }
+    shared_image(turn,id)
+}
+
+pub(super) fn visible_image(turn: &Turn, id: &str) -> RpcResult {
+    if turn.member().is_some() {
+        return image(&permitted_image(turn,id)?);
+    }
+    let path=resources::path_for(&turn.core,&turn.sid,None,id)
+        .ok_or_else(||invalid("图片不存在或超出本轮可见范围"))?;
+    image(&path)
+}
+fn result_image(turn: &Turn, cfg:&Config, path: &str) -> RpcResult {
     if let Some(id) = path.strip_prefix("attachment:") {
+        if turn.member().is_some() {
+            super::media::guard_reference(turn,cfg,"read_image",id)?;
+            let mut block=visible_image(turn,id)?;
+            block["_imageAccess"]=json!({"id":id,"execution":turn.work_execution});
+            return Ok(block);
+        }
         return visible_image(turn, id);
     }
     image(&resources::ordinary_image(&turn.core.root, Path::new(path))?)
 }
+#[test]
+fn preview_does_not_repeat_non_bmp_content() {
+    let preview = result_text(&json!({"result":format!("{}middle{}", "🎬".repeat(2000), "😀".repeat(2000))}));
+    assert!(!preview.contains("middle"));
+    assert_eq!(preview.matches('🎬').count(), 2000);
+    assert_eq!(preview.matches('😀').count(), 2000);
+}
+
+#[test]
+fn read_file_preview_resumes_inside_a_long_unicode_line() {
+    let mut call = json!({"name":"read_file","status":"done","input":{"path":"a.txt","offset":12,"column":5,"limit":2},
+        "result":format!("    12\t{}", "😀".repeat(5000))});
+    let preview = result_text(&call);
+    assert!(preview.contains(r#""column":2001"#)); // 3993 UTF-16 units fit 1996 scalars
+    assert!(preview.contains(r#""offset":12"#));
+    call["result"] = json!(format!("    12\ta\n    13\t{}", "x".repeat(10000)));
+    let preview = result_text(&call);
+    assert!(preview.contains(r#""offset":13"#));
+    assert!(preview.contains(r#""column":3985"#));
+    assert!(preview.contains(r#""limit":1"#));
+}
+
 fn result_text(call: &Value) -> String {
     let raw = call["result"]
         .as_str()
@@ -248,15 +287,37 @@ fn result_text(call: &Value) -> String {
     if raw.encode_utf16().count() <= 8000 || call["name"] == "spawn_subagent" {
         return raw.into();
     }
-    let head: String = raw.chars().take(4000).collect();
-    let tail: String = raw
-        .chars()
-        .rev()
-        .take(4000)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+    // Slice at scalar boundaries but measure the contract in UTF-16 units.
+    let edge = |mut iter: std::str::Chars<'_>, back: bool| {
+        let mut units = 0;
+        let mut bytes = 0;
+        while let Some(c) = if back { iter.next_back() } else { iter.next() } {
+            units += c.len_utf16();
+            if units > 4000 { break; }
+            bytes += c.len_utf8();
+        }
+        bytes
+    };
+    let head = &raw[..edge(raw.chars(), false)];
+    let tail = &raw[raw.len() - edge(raw.chars(), true)..];
+    if (call["name"] == "read_file" || call["toolName"] == "read_file")
+        && call["status"] == "done"
+    {
+        // The next position refers to the last character actually shown at
+        // the front, not to the end of the (possibly very large) native page.
+        let (complete, partial) = head.rsplit_once('\n').unwrap_or(("", head));
+        let offset = call["input"]["offset"].as_u64().unwrap_or(1);
+        let lines = head.matches('\n').count() as u64;
+        let line = offset.saturating_add(lines);
+        let base = if lines == 0 { call["input"]["column"].as_u64().unwrap_or(1) } else { 1 };
+        let shown = partial.split_once('\t').map_or(0, |(_, text)| text.chars().count());
+        let column = base.saturating_add(shown as u64);
+        let limit = call["input"]["limit"].as_u64().unwrap_or(2000).min(100000);
+        let next = json!({"path":call["input"]["path"],"offset":line,"column":column,
+            "limit":limit.saturating_sub(lines).max(1)});
+        let head = if partial.contains('\t') { head } else { complete };
+        return format!("{head}\n[后续内容已省略，继续读取请调用 read_file {next}]");
+    }
     let from = call["input"]["path"]
         .as_str()
         .or_else(|| call["input"]["url"].as_str())
@@ -343,7 +404,7 @@ pub(in crate::native::chat) fn render_row(
             && call["status"] == "done"
             && let Some(path) = call["image"]["path"].as_str()
         {
-            match result_image(turn, path) {
+            match result_image(turn, cfg, path) {
                 Ok(block) => json!([{"type":"text","text":text},block]),
                 Err(_) => {
                     text.push_str("\n[历史图片不可用]");

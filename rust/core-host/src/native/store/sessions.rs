@@ -39,9 +39,9 @@ pub(super) async fn delete(core: &Core, method: &str, p: &Value) -> RpcResult {
     contexts::dispose(core, id, None).await?;
     let result = handle(core, method, p)?;
     for child in &descendants {
-        chat::forget(child);
+        chat::forget_deleted(core, child).await;
     }
-    chat::forget(id);
+    chat::forget_deleted(core, id).await;
     Ok(result)
 }
 
@@ -233,12 +233,20 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             let path =
                 workspace(text(p, "workspace")?)?.ok_or_else(|| invalid("工作路径不能为空"))?;
             busy()?;
-            if db.execute(
-                "UPDATE sessions SET workspace=? WHERE id=?",
-                params![path, id],
-            )? != 1
-            {
-                return Err(invalid("未更新到唯一工作路径"));
+            let commit = || {
+                if db.execute(
+                    "UPDATE sessions SET workspace=? WHERE id=?",
+                    params![path, id],
+                )? != 1
+                {
+                    return Err(invalid("未更新到唯一工作路径"));
+                }
+                Ok(())
+            };
+            if group && session["workspace"] != path {
+                chat::change_workspace(core, id, commit)?;
+            } else {
+                commit()?;
             }
             let row = get(&db, id)?;
             if group {

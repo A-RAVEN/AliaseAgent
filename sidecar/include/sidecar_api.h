@@ -1,6 +1,8 @@
 #ifndef SIDECAR_API_H
 #define SIDECAR_API_H
 
+#include <stdint.h>
+
 // ============================================================================
 // AliasAgent sidecar 导出接口（change `add-context-handles` 之后的契约）
 //
@@ -153,6 +155,16 @@ SIDECAR_API int send_message_with_userdata(
     GatewayStreamCallback on_chunk, GatewayStreamCallback on_tool_call,
     GatewayStreamCallback on_thinking, GatewayDoneCallback on_done,
     void* user_data, int request_id);
+
+/// Same ownership and callback contract as send_message_with_userdata.
+/// A positive max_tokens is sent verbatim. Zero leaves the field unset.
+SIDECAR_API int send_message_with_userdata_v2(
+    void* gateway, const char* api_key, const char* base_url, const char* model,
+    const char* system_prompt, const char* messages_json, const char* tools_json,
+    const char* thinking_mode, const char* thinking_effort,
+    GatewayStreamCallback on_chunk, GatewayStreamCallback on_tool_call,
+    GatewayStreamCallback on_thinking, GatewayDoneCallback on_done,
+    void* user_data, int request_id, int64_t max_tokens);
 
 /// Read back the workspace root this context currently holds (read-only).
 /// 成功 {"ok":true,"workspace":"…"}；空工作区如实返回空字符串，不替换成主目录。

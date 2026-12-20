@@ -38,7 +38,7 @@ fn as_text(value: &Value) -> String {
 
 fn tool(item: &Value, group: bool) -> Option<Value> {
     let id = item["id"].as_str()?;
-    if id.is_empty() || id.len() > 512 {
+    if id.trim().is_empty() {
         return None;
     }
     let kind = item["type"].as_str()?;
@@ -400,9 +400,8 @@ impl Exchange {
                     if !call["result"].is_string() {
                         call["result"] = json!("");
                     }
-                    if let Value::String(value) = &mut call["result"]
-                        && value.len() < 1024 * 1024
-                    {
+                    if let Value::String(value) = &mut call["result"] {
+                        value.try_reserve(delta.len()).map_err(|_| failed("命令输出占用内存过大，无法保存后续内容"))?;
                         value.push_str(delta);
                     }
                 }
@@ -454,6 +453,35 @@ impl Exchange {
 mod tests {
     use super::*;
     use crate::native::chat::tests::SingleDisplay;
+
+    #[tokio::test]
+    async fn command_deltas_keep_tail_without_final_aggregate() {
+        let fixture = SingleDisplay::new().await;
+        let turn = &fixture.turn;
+        let cfg = model::Config::load(&turn.core, &turn.sid, None).unwrap();
+        let guard = Guard::register(turn, &cfg, &json!([]));
+        let mut exchange = Exchange::default();
+        let mut meter = Meter::default();
+        let id = "x".repeat(513);
+        for (method, params) in [
+            ("item/started", json!({"item":{"id":id,"type":"commandExecution","command":"example"}})),
+            ("item/commandExecution/outputDelta", json!({"itemId":id,"delta":"X".repeat(1024*1024)})),
+            ("item/commandExecution/outputDelta", json!({"itemId":id,"delta":"TAIL"})),
+            ("item/completed", json!({"item":{"id":id,"type":"commandExecution","exitCode":0}})),
+        ] {
+            exchange.ingest(turn,&guard,&mut meter,"thread","turn",
+                &json!({"method":method,"params":params})).unwrap();
+        }
+        // Single-chat tools are moved to the ledger as soon as they complete.
+        let text: String = db(&turn.core).unwrap().query_row(
+            "SELECT json_extract(tool_calls,'$[0].result') FROM messages WHERE session_id=? AND tool_calls IS NOT NULL ORDER BY seq DESC LIMIT 1",
+            [&turn.sid], |row| row.get(0)).unwrap();
+        assert_eq!(text.len(), 1024*1024+4);
+        assert!(text.ends_with("TAIL"));
+        drop(guard);
+        fixture.turn.finish();
+        forget(&turn.sid);
+    }
 
     #[tokio::test]
     async fn codex_display_parts_follow_start_order_and_correct_split_text_by_item_id() {

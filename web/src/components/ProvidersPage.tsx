@@ -230,7 +230,7 @@ export function ProvidersPage({
           </button>
         </div>
       </header>
-      {!remote && <div className="contents" data-workspace-editor="codexAccount"><CodexAccount client={client} /></div>}
+      {!remote && <div className="contents" data-workspace-editor="codexAccount"><CodexAccount client={client} mode="manage" /></div>}
 
       <ConfigurationPageLoadStatus status={connectionStatus} result={list} />
       {error && (

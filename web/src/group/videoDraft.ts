@@ -1,3 +1,5 @@
+import { mp4, type VideoPathMatch as Match } from './videoPath';
+export { mp4 };
 import { useLayoutEffect, useRef, useState } from 'react';
 import { uploadVideo, type Info } from '../components/Video';
 import type { CoreClient } from '../protocol';
@@ -6,30 +8,9 @@ import type { GroupComposerDraft as Draft } from './GroupView';
 
 export type Clip = {sha?:string; original?:string; at?:number};
 export type Attach = {id:string;draftVersion:string;videoId:string;action?:'attach'|'remove'|'textOnly';text?:string;start?:number;end?:number;sha?:string};
-type Match = {start:number;end:number;path:string};
 type ReadEvent=Event & {takeLocalMp4?:(token:string,path:string,workspace:string|null)=>boolean};
 type Bridge=EventTarget & {postMessage:(v:unknown)=>void};
 const max=32*1024*1024;
-
-// Restrict recognition to an unambiguous standalone path or a delimited
-// argument in a short question. Never scan rendered conversation text.
-export function mp4(text:string):Match|undefined {
-  if (text.length>4096 || /[\r\n`<>|*=\u0000-\u001f]|:\/\//u.test(text) ||
-      (text.match(/\.mp4/gi)?.length??0)!==1) return;
-  const line=text.trim();
-  if (/^(?:代码|示例|日志|错误|命令|路径示例|输出|\d{4}-\d\d-\d\d|\d+:\d+|\[)/.test(line))return;
-  const match=/^(?:(?![a-z]:[\\/]|["“']|\.{1,2}[\\/])(.{1,120}?(?:[：:，,？?！!\s]|(?=["“']))))?(["“']?)((?:[A-Za-z]:[\\/]|\.{1,2}[\\/])?[^"“”'：?？!！]+?\.mp4)(["”']?)(.*)$/iu.exec(line);
-  if(!match)return;
-  const [,prefix='',open,path,close,end]=match;
-  if((open==='“'?'”':open)!==close || /^[\\/]/.test(path) || /[:]/.test(path.replace(/^[a-z]:[\\/]/i,'')) ||
-      path.trim()!==path || (end && !/^(?:[，。！？?,\s]|\.(?:\s|$))/.test(end)) ||
-      /^(?:INFO|TRACE|DEBUG|WARN|ERROR|LOG|PS\b|[>$#\[])/i.test(prefix) ||
-      /(?:^|\s)(?:ffmpeg|ffprobe|cat|type|dir|copy|echo|start|python|cmd|powershell|Get-\w+)\s/i.test(prefix) ||
-      (prefix && !/[：:，,？?！!]/u.test(prefix) && !/[\u4e00-\u9fff]/.test(prefix) && !/[?？]/.test(end)) ||
-      (!open && !/^(?:[a-z]:[\\/]|\.{1,2}[\\/])/i.test(path) && /[\s]/.test(path)))return;
-  const start=text.indexOf(line)+prefix.length;
-  return {start,end:start+open.length+path.length+close.length,path};
-}
 
 // Editing surrounding prose can invalidate recognition, but does not
 // authorize sending a previously identified path or another disk read.
@@ -44,6 +25,19 @@ export function pendingPath(text:string,previous?:string):Match|undefined {
   return {path:previous,start:wrapped?i-1:i,end:wrapped?end+1:end};
 }
 
+// An explicit binding references an already uploaded video. Only check the
+// selected path here, without expanding automatic disk reads to long drafts.
+function selectedPath(text:string,start?:number,end?:number):Match|undefined {
+  if(start===undefined||end===undefined||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||
+    start<0||start>=end||end>text.length)return;
+  if((start>0&&!/[\s：:，,。！？?!]/u.test(text[start-1]))||
+    (end<text.length&&!/[\s，,。！？?!]/u.test(text[end])))return;
+  const range=text.slice(start,end);
+  const match=mp4(range);
+  if(!match||match.start!==0||match.end!==range.length)return;
+  return {start,end,path:match.path};
+}
+
 export function bindClip(d:Draft,p:Attach):Draft|undefined {
   const videos=d.videos??[], clips={...d.clips};
   const id=p.videoId;
@@ -52,7 +46,7 @@ export function bindClip(d:Draft,p:Attach):Draft|undefined {
     const clip=clips[id];
     let text=d.text;
     if(p.action==='textOnly'){
-      if(!clip?.original)return;
+      if(!clip?.original || (d.text!==d.plainVideoText && pendingPath(d.text,d.pendingVideoPath)))return;
       const i=Math.min(clip.at??text.length,text.length);
       text=text.slice(0,i)+clip.original+text.slice(i);
     }
@@ -64,14 +58,13 @@ export function bindClip(d:Draft,p:Attach):Draft|undefined {
   let text=d.text||p.text||'';
   const item:Clip={sha:p.sha};
   if(p.start!==undefined||p.end!==undefined){
-    const found=pendingPath(text,d.pendingVideoPath);
+    const found=pendingPath(text,d.pendingVideoPath)??selectedPath(text,p.start,p.end);
     if(!found||found.start!==p.start||found.end!==p.end)return;
     item.at=found.start;
     item.original=text.slice(found.start,found.end);
     text=text.slice(0,found.start)+text.slice(found.end);
   }
   const existing=videos.find(v=>v===id||p.sha&&clips[v]?.sha===p.sha);
-  if(!existing && videos.length>=4)return;
   if(!existing||item.original)clips[existing??id]=item;
   return {...d,text,videos:existing?videos:[...videos,id],clips,
     pendingVideoPath:item.original&&!text.includes(d.pendingVideoPath??'')?undefined:d.pendingVideoPath,
@@ -119,7 +112,7 @@ export function useVideoDraft(client:CoreClient,store:DraftStore<Draft>,group:st
   const unresolved=!remote&&draft?.text!==draft?.plainVideoText&&draft?.text&&pendingPath(draft.text,draft.pendingVideoPath);
   const active=status?.group===group;
   const busy=active||!!unresolved;
-  const error=active?status.error:unresolved?'尚未附上视频。请选择文件，或仅发文字。':undefined;
+  const error=active?status.error:unresolved?'新视频尚未附上。请选择文件或保留原文。':undefined;
   const discard=(videoId:string)=>void client.request('video.remove',{videoId}).catch(()=>{});
   const cancel=()=>{job.current?.abort();job.current=null;setStatus(undefined);};
   useLayoutEffect(()=>{setStatus(undefined);return ()=>{job.current?.abort();job.current=null;};},[group,store,remote]);
@@ -127,16 +120,17 @@ export function useVideoDraft(client:CoreClient,store:DraftStore<Draft>,group:st
     if(remote)return;
     function bind(e:Event) {
       const request=(e as CustomEvent<Attach>).detail;
-      if(group!==request.id||version!==request.draftVersion||sending||active||job.current||store.getSnapshot().get(group)!==draft)return;
+      if(group!==request.id||version!==request.draftVersion||sending||(active&&!status?.error)||job.current||store.getSnapshot().get(group)!==draft)return;
       const next=bindClip(draft??{text:'',speaker:''},request);
       if(!next)return;
       store.update(group,()=>next);
+      setStatus(undefined);
       if(request.action==='textOnly'||request.action==='remove')discard(request.videoId);
       e.preventDefault();
     }
     window.addEventListener('aliasagent:video-draft',bind);
     return ()=>window.removeEventListener('aliasagent:video-draft',bind);
-  },[version,group,store,remote,active,draft,sending]);
+  },[version,group,store,remote,active,status?.error,draft,sending]);
 
   function start(read:Promise<File>,match?:Match,controller=new AbortController()){
     job.current?.abort();
@@ -157,7 +151,7 @@ export function useVideoDraft(client:CoreClient,store:DraftStore<Draft>,group:st
         const next=bindClip(original??{text:'',speaker:''},{id:group,videoId:id,draftVersion:version,sha:uploaded.sha256,
           start:match?.start,end:match?.end});
         if(!next||!next.videos?.includes(id))discard(id);
-        if(!next)throw Error('每条消息最多附上四个视频，请检查草稿。');
+        if(!next)throw Error('视频路径与当前草稿不一致，请检查后重新选择。');
         store.update(group,()=>next);
         setStatus(undefined);
       }catch(e){if(!controller.signal.aborted)setStatus({group,error:String(e)});}

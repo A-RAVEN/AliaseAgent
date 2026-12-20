@@ -118,12 +118,14 @@ pub(super) async fn request(
     system: &str,
     messages: &[Value],
     parent: Option<&str>,
+    validate_source: impl FnOnce() -> Result<(), RpcError>,
 ) -> Result<Part, RpcError> {
     let key = key(turn, cfg, purpose, source, system, messages);
     if let Some(part) = load(turn, &key)? {
         return Ok(part);
     }
     let mut cost = budget(cfg, system, messages, &json!([]), "summary", 0)?;
+    cfg.resolve_output(&mut cost, true);
     cost["compactionKey"] = json!(key);
     let mut record = usage::Record::begin(turn, cfg, purpose, &cost, parent)?;
     if purpose != "seam"
@@ -137,12 +139,12 @@ pub(super) async fn request(
         record.finish(turn, "rejected", &Value::Null);
         return Err(failed("compaction_capacity_exceeded"));
     }
-    let output = model::request(turn, cfg, system, messages, &json!([]), &mut record).await?;
+    let output = model::request(turn, cfg, system, messages, &json!([]), &mut record, validate_source).await?;
     if !output.calls.is_empty() {
         outcome(turn, &record.id, "forbidden_tool")?;
         return Err(failed("forbidden_summary_tool"));
     }
-    let truncated = matches!(output.reason.as_str(), "max_tokens" | "length");
+    let truncated = crate::execution::truncated(&output.reason);
     if !truncated && output.reason != "end_turn" {
         outcome(turn, &record.id, "incomplete")?;
         return Err(failed("incomplete_summary"));

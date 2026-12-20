@@ -35,10 +35,11 @@ public:
     StreamCallback on_tool_call,
     StreamCallback on_thinking,
     DoneCallback on_done,
-    int request_id = 0
+    int request_id = 0,
+    int64_t max_tokens = 0
   );
 
-  /// Set network timeout in seconds (default 120).
+  /// Set the network inactivity timeout in seconds (default 120).
   void set_timeout(long seconds);
   void observe_upload(StreamCallback callback);
 

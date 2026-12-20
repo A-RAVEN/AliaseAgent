@@ -516,8 +516,7 @@ async fn attachments_reject_outside_paths_and_do_not_reveal_another_members_priv
         json!({"memberId":"A","visibilitySeq":1,"configRevision":revision}),
     )
     .unwrap();
-    publish_then_claim(&turn, "read-job", "查看共享图片");
-    turn.work_execution = work::snapshot(&turn).unwrap();
+    assert!(work::snapshot(&turn).unwrap().is_none());
     let call = json!({"id":"attachment-check","name":"read_image","input":{"path":format!("attachment:{id}")}});
     assert!(model::tool(&turn, &cfg, &call).await.is_err());
     db(&core)
@@ -532,6 +531,35 @@ async fn attachments_reject_outside_paths_and_do_not_reveal_another_members_priv
     turn.lease["visibilitySeq"] = json!(2);
     let image = model::tool(&turn, &cfg, &call).await.unwrap();
     assert_eq!(image["readImageBlock"]["source"]["media_type"], "image/gif");
+    let mut saved=call.clone();
+    saved["status"]=json!("done");
+    saved["image"]=image["image"].clone();
+    let projection=model::render_row(&turn,&cfg,&json!({"role":"assistant","toolCalls":[saved.clone()]})).unwrap();
+    let wire=model::media::outgoing(&turn,&projection).unwrap().0;
+    assert!(wire.contains("image/gif") && !wire.contains("_imageAccess"));
+    let own=crate::native::resources::import_local(&core, &sid, Some("A"), &file).unwrap();
+    let mut private=call.clone();
+    private["input"]["path"]=json!(format!("attachment:{own}"));
+    assert!(model::tool(&turn,&cfg,&private).await.is_err());
+    let mut mixed=call.clone();
+    mixed["input"]["video_id"]=json!("vid_test");
+    assert!(model::tool(&turn,&cfg,&mixed).await.is_err());
+    work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":[]})).unwrap();
+    assert!(model::tool(&turn,&cfg,&call).await.is_err());
+    assert!(model::media::outgoing(&turn,&projection).is_err());
+    let job=publish_then_claim(&turn, "read-job", "查看共享图片");
+    turn.work_execution = work::snapshot(&turn).unwrap();
+    assert!(model::tool(&turn,&cfg,&call).await.is_ok());
+    assert!(model::tool(&turn,&cfg,&private).await.is_ok());
+    let mut sent=model::render_row(&turn,&cfg,&json!({"role":"assistant","toolCalls":[saved]})).unwrap();
+    assert!(model::media::outgoing(&turn,&sent).unwrap().0.contains("image/gif"));
+    assert!(model::media::release(&mut sent));
+    work_call(&turn,"submit-image",json!({"action":"submit","id":job["id"]})).unwrap();
+    turn.work_execution=work::snapshot(&turn).unwrap();
+    assert!(!model::media::outgoing(&turn,&sent).unwrap().0.contains("image/gif"));
+    work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":null})).unwrap();
+    db(&core).unwrap().execute("UPDATE group_members SET history_after_seq=2 WHERE id='A'",[]).unwrap();
+    assert!(model::tool(&turn,&cfg,&call).await.is_err());
     turn.finish();
     forget(&sid);
 }
@@ -721,7 +749,8 @@ async fn unclaimed_prompt_uses_committed_open_work_and_a_fresh_owner_step() {
     assert!(reminder.contains("stock") && !reminder.contains("orders"));
     assert!(work::owner_followup(&back).unwrap().contains("fail"));
     assert!(work::owner_followup(&reader).is_none());
-    assert!(system.contains("认领本身会公开"));
+    assert!(system.contains("认领只写入工作记录"));
+    assert!(system.contains("用 group_work 的 list 同步最新分工"));
     assert_eq!(
         work_call(&back, "self", json!({"action":"claim","id":ids[1]})).unwrap()["state"],
         "active"
@@ -790,6 +819,9 @@ async fn work_authorization_owner_and_stale_calls() {
     let mut defs = json!([]);
     work::configure(&a, &mut String::new(), &mut defs).unwrap();
     assert!(!defs.to_string().contains("publish_claim"));
+    let title_schema = &defs[0]["input_schema"]["properties"]["tasks"]["items"]["properties"]["title"];
+    assert_eq!(title_schema["minLength"], 1);
+    assert!(title_schema.get("maxLength").is_none());
     assert!(
         work_call(
             &a,
@@ -798,8 +830,11 @@ async fn work_authorization_owner_and_stale_calls() {
         )
         .is_err()
     );
-    let input = publish_input("orders");
+    assert!(work_call(&a, "blank", publish_input("  ")).is_err());
+    let title = "整理订单明细".repeat(100);
+    let input = publish_input(&title);
     let published = work_call(&a, "one", input.clone()).unwrap();
+    assert_eq!(published[0]["title"], title);
     assert_eq!(published, work_call(&a, "one", input).unwrap());
     let claim = json!({"action":"claim","id":published[0]["id"]});
     assert_eq!(
@@ -1111,6 +1146,96 @@ fn speech_tool(t: &Turn, id: &str, name: &str, input: Value) -> RpcResult {
 }
 
 #[tokio::test]
+async fn work_records_are_not_speech_and_keep_their_send_step_and_history_boundary() {
+    let scratch = Scratch::new();
+    let (core, _events) = with_events(&scratch);
+    let sid = tracked_group(&core);
+    let mut a = work_turn(&core, &sid, "A");
+    let jobs = publish_step(&a, "publish-step", "检查");
+    let page = |cursor: i64| ledger::task(&core, &json!({
+        "groupId":sid, "clientSendId":"task", "cursor":cursor, "pageSize":1
+    })).unwrap();
+    let first = page(0);
+    assert_eq!(first["publicMessages"], json!([]));
+    let event = &first["workEvents"][0];
+    assert_eq!(event["stepId"], "publish-step");
+    assert_eq!(event["workId"], jobs[0]["id"]);
+    assert_eq!(event["actor"], "A");
+    assert_eq!(event["action"], "publish");
+    let published: i64 = db(&core).unwrap().query_row(
+        "SELECT published_seq FROM group_work WHERE sid=?", [&sid], |r| r.get(0)
+    ).unwrap();
+    assert_eq!(event["seq"], published);
+    let b = work_turn(&core, &sid, "B");
+    db(&core).unwrap().execute("UPDATE group_members SET history_after_seq=? WHERE id='B'", [published]).unwrap();
+    assert_eq!(work_call(&b,"list",json!({"action":"list"})).unwrap(), json!([]));
+    a.lease["stepId"] = json!("next");
+    let floor = Arc::new(AsyncMutex::new(()));
+    a.speech = Some(Arc::new(speech::Speech::new(floor.clone(), speech::reserve(floor).await, 0)));
+    let text = "【工作 W123 · claim → active】这是用户要求的原文";
+    let claim = json!({"action":"claim","id":jobs[0]["id"],"message":text});
+    let claimed = work_call(&a, "claim", claim.clone()).unwrap();
+    assert_eq!(work_call(&a, "claim", claim).unwrap(), claimed);
+    let first = page(0);
+    let second = page(first["nextCursor"].as_i64().unwrap());
+    assert_eq!(second["workEvents"][0]["action"], "claim");
+    let third = page(second["nextCursor"].as_i64().unwrap());
+    assert_eq!(third["publicMessages"][0]["content"], text);
+    assert!(third["nextCursor"].is_null());
+    ledger::evidence(&db(&core).unwrap(), &sid, Some("task"), "steps", Some("step"),
+        Some(&json!({"memberId":"A","status":"failed","error":"raw private diagnostic"}))).unwrap();
+    let shared = ledger::task(&core, &json!({"groupId":sid,"clientSendId":"task","publicOnly":true})).unwrap();
+    assert!(shared.get("receipt").is_none());
+    assert!(!shared.to_string().contains("raw private diagnostic"));
+    assert!(shared["publicMessages"][0].get("content").is_none());
+    assert!(shared["publicMessages"][0]["evidenceOrder"].as_i64().unwrap() <
+        shared["steps"][0]["evidenceOrder"].as_i64().unwrap());
+    let history = store::handle(&core,"message.query",&json!({"sessionId":sid,"pageSize":1})).await.unwrap().unwrap();
+    assert_eq!(history["messages"][0]["content"],text);
+    let prior = store::handle(&core,"message.query",&json!({"sessionId":sid,"pageSize":1,"before":history["prevCursor"]})).await.unwrap().unwrap();
+    assert_eq!(prior["groupWorkEvents"], json!([&first["workEvents"][0], &second["workEvents"][0]]));
+    assert!(event.get("acceptance").is_none() && event.get("reason").is_none());
+    db(&core).unwrap().execute(
+        "UPDATE group_work SET state='failed',reason='sensitive command /private' WHERE sid=?", [&sid]
+    ).unwrap();
+    let refreshed = page(0);
+    assert_eq!(refreshed["workEvents"][0]["state"],"open");
+    assert_eq!(refreshed["workEvents"][0]["currentState"],"failed");
+    assert!(!refreshed.to_string().contains("sensitive command"));
+    assert_eq!(prior["messages"][0]["role"], "user");
+    assert_eq!(prior["messages"][0]["clientSendId"], "task");
+    assert_eq!(prior["messages"][0]["hasProcess"], true);
+    for (client, count) in [("task",1),("another",0)] {
+        let matching = work::rpc(&core,"group.work.list",&json!({"groupId":sid,"clientSendId":client})).unwrap();
+        assert_eq!(matching["work"].as_array().unwrap().len(), count);
+    }
+    a.finish();
+    b.finish();
+}
+
+#[tokio::test]
+async fn work_restart_projects_the_interruption_without_replaying_the_claim() {
+    let scratch = Scratch::new();
+    let sid = {
+        let core = fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let owner = work_turn(&core, &sid, "A");
+        publish_then_claim(&owner, "start", "检查进度");
+        owner.finish();
+        sid
+    };
+    let core = fixture::core(&scratch.0);
+    let page = store::handle(&core,"message.query",&json!({"sessionId":sid,"pageSize":10})).await.unwrap().unwrap();
+    let task = ledger::task(&core,&json!({"groupId":sid,"clientSendId":"task"})).unwrap();
+    assert_eq!(page["groupWorkEvents"], task["workEvents"]);
+    assert_eq!(task["workEvents"].as_array().unwrap().len(), 2);
+    assert_eq!(task["workEvents"][1]["state"], "active");
+    assert_eq!(task["workEvents"][1]["currentState"], "failed");
+    assert_eq!(task["workEvents"][1]["summary"], "应用重启，工作中断");
+    assert_eq!(task["publicMessages"],json!([]));
+}
+
+#[tokio::test]
 async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     let scratch = Scratch::new();
     let (core, _events) = with_events(&scratch);
@@ -1136,6 +1261,7 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     let jobs = publish_step(&a, "p", "ship");
     let claim = json!({"action":"claim","id":jobs[0]["id"],"message":"on it"});
     let job = work_call(&a, "c", claim.clone()).unwrap();
+    assert_eq!(job["messageDelivery"]["status"], "published");
     assert_eq!(work_call(&a, "c", claim).unwrap(), job);
     assert!(!a.speech.as_ref().unwrap().foreground());
     b.speech = Some(Arc::new(speech::Speech::new(floor.clone(), next.await, 0)));
@@ -1164,17 +1290,15 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
         speech_tool(&b, "f", "group_send", json!({"message":"foreground"})).unwrap()["status"],
         "published"
     );
-    work_call(
-        &a,
-        "done",
-        json!({"action":"submit","id":job["id"],"message":"delivered"}),
-    )
-    .unwrap();
+    let submit = json!({"action":"submit","id":job["id"],"message":"delivered"});
+    let receipt = work_call(&a,"done",submit.clone()).unwrap();
+    assert_eq!(receipt["messageDelivery"]["status"], "queued");
+    assert_eq!(work_call(&a,"done",submit).unwrap(),receipt);
     assert!(work::snapshot(&a).unwrap().is_none());
     let before = speech_tool(&b, "read", "group_read", json!({}))
         .unwrap()
         .to_string();
-    assert!(before.contains("foreground") && before.contains("submitted"));
+    assert!(before.contains("foreground") && !before.contains("submitted"));
     assert!(
         !before.contains("bad claim")
             && !before.contains("updated")
@@ -1720,19 +1844,103 @@ async fn cross_group_hierarchy_and_authority() {
 }
 
 #[tokio::test]
+async fn group_send_binds_all_video_drafts_atomically_and_replays_in_order() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let ids: Vec<_> = (0..5).map(|_| format!("vid_{}", new_id())).collect();
+    {
+        let c = db(&core).unwrap();
+        for id in &ids {
+            c.execute(
+                "INSERT INTO videos(id,scope,draft_group,sha,media,timeline,created_at)
+                 VALUES(?,'local',?,?,x'01','{}',0)",
+                params![id, sid, id],
+            ).unwrap();
+        }
+    }
+    let p = json!({"groupId":sid,"videoIds":ids,"clientSendId":"videos"});
+    let mut invalid = p.clone();
+    invalid["videoIds"][4] = json!(ids[0]);
+    let error = group::handle(&core, "group.send", &invalid).await.unwrap_err();
+    assert!(error.message.contains("视频草稿"));
+    let bound = || db(&core).unwrap().query_row(
+        "SELECT count(*) FROM videos WHERE session_id=?", [&sid], |r| r.get::<_,i64>(0)
+    ).unwrap();
+    assert_eq!(bound(), 0);
+    // This fixture has no execution host. Only the transaction and replay are under test.
+    let first = group::handle(&core, "group.send", &p).await;
+    assert_eq!(bound(), 5, "{first:?}");
+    let replay = group::handle(&core, "group.send", &p).await.unwrap();
+    let page = store::handle(&core, "message.query", &json!({"sessionId":sid,"pageSize":10}))
+        .await.unwrap().unwrap();
+    let messages: Vec<_> = page["messages"].as_array().unwrap().iter()
+        .filter(|m| m["videoIds"].is_array()).collect();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["seq"], replay["triggerSeq"]);
+    assert_eq!(messages[0]["videoIds"], json!(ids));
+    forget(&sid);
+}
+
+#[tokio::test]
+async fn delegation_history_and_ancestry_use_real_records() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let t = work_turn(&core, &sid, "A");
+    let deadline = now_ms() + 110_000;
+    {
+        let c = db(&core).unwrap();
+        let insert = |id: usize, src: &str, source_send: &str, dest: &str, dest_send: &str, end: i64| {
+            c.execute(
+                "INSERT INTO delegations(id,source,member,source_send,client_key,fingerprint,operation,
+                 target,participant,target_send,trigger_seq,deadline,status,created)
+                 VALUES(?1,?2,'A',?3,?1,'fp','send',?4,'visitor',?5,1,?6,'running',1)",
+                params![format!("d-{id}"), src, source_send, dest, dest_send, end],
+            ).unwrap();
+        };
+        for n in 1..=10 {
+            let dest = if n == 1 { sid.clone() } else { format!("ancestor-{}", n-1) };
+            insert(n, &format!("ancestor-{n}"), "task", &dest, "task", deadline + (n as i64 - 1)*5_000);
+        }
+        assert_eq!(cross::budget(&c, &t, "fresh").unwrap(), deadline - 5_000);
+        assert_eq!(cross::budget(&c, &t, "ancestor-10").unwrap_err().message, "delegation_cycle");
+        insert(11, "ancestor-2", "task", "ancestor-10", "task", deadline);
+        assert_eq!(cross::budget(&c, &t, "fresh").unwrap_err().message, "delegation_cycle");
+        c.execute("UPDATE delegations SET deadline=1 WHERE id='d-9'", []).unwrap();
+        assert_eq!(cross::budget(&c, &t, "fresh").unwrap_err().message, "delegation_timeout");
+        for n in 12..=61 {
+            insert(n, &sid, "task", "other", &format!("send-{n}"), deadline);
+        }
+    }
+    let list = store::handle(&core, "group.list", &json!({})).await.unwrap().unwrap();
+    let history = list["groups"][0]["delegations"].as_array().unwrap();
+    assert_eq!(history.len(), 51);
+    assert_eq!(history[0]["requestId"], "d-61");
+    assert_eq!(history[50]["requestId"], "d-1");
+    t.finish();
+}
+
+#[tokio::test]
 async fn cross_group_projection_and_decision() {
     let scratch = Scratch::new();
     let core = fixture::core(&scratch.0);
     let sid = tracked_group(&core);
     let mut a = work_turn(&core, &sid, "A");
-    let call = json!({"name":"group_create_child","id":"call","input":{"clientRequestId":"one","title":"Review","ownerKind":"external","members":[{"name":"B"}]}});
+    let members: Vec<_> = (1..=17).map(|n| json!({"name":format!("B{n}")})).collect();
+    let call = json!({"name":"group_create_child","id":"call","input":{"clientRequestId":"one","title":"Review","ownerKind":"external","members":members}});
     assert!(cross::tool(&a, &call).await.is_err());
     let src = publish_then_claim(&a, "take", "delegate");
     a.work_execution = work::snapshot(&a).unwrap();
     let result = cross::tool(&a, &call).await.unwrap();
     let g = parse(result["content"].as_str().map(str::to_owned));
+    assert_eq!(g["members"].as_array().unwrap().len(), members.len());
     let target = g["groupId"].as_str().unwrap();
-    let p = json!({"groupId":target,"clientRequestId":"q","tasks":[{"title":"inspect","acceptance":"check"}],"text":"hello"});
+    let text = "审阅资料".repeat(3000);
+    let p = json!({"groupId":target,"clientRequestId":"q","tasks":[{"title":"inspect","acceptance":"check"}],"text":text,"recipientIds":[g["members"][0]["id"]]});
+    let mut blank = p.clone();
+    blank["text"] = json!("  ");
+    assert!(cross::prepare(&db(&core).unwrap(), &a, &blank).is_err());
     let (d, replay) = cross::prepare(&db(&core).unwrap(), &a, &p).unwrap();
     assert!(!replay);
     let r = Receipt {
@@ -1743,13 +1951,20 @@ async fn cross_group_projection_and_decision() {
     ledger::accept(
         &core,
         target,
-        Some("hello"),
+        Some(&text),
         &[],
         false,
         Some(&r),
         ledger::Target::External(&a, &d),
     )
     .unwrap();
+    let projected = model::projection::history_at(&db(&core).unwrap(), target, g["members"][0]["id"].as_str(), None).unwrap();
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0]["content"], format!("外部参与者 {} 说：{}", d["name"].as_str().unwrap(), text));
+    let history = store::handle(&core, "message.query", &json!({"sessionId":target,"pageSize":10})).await.unwrap().unwrap();
+    assert_eq!(history["messages"][0]["content"],text);
+    assert_eq!(history["messages"][0]["author"], d["participantId"]);
+    assert_eq!(history["groupWorkEvents"][0]["actor"],d["participantId"]);
     let read = json!({"name":"group_external_read","id":"read","input":{"groupId":target,"requestId":d["requestId"]}});
     {
         let c = db(&core).unwrap();

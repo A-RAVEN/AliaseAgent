@@ -16,6 +16,10 @@ fn message(row: &Row<'_>) -> rusqlite::Result<Value> {
         "createdAt":n("created_at")?, "visibility":s("visibility")?,
         "tokenCount":n("token_count")?, "outputTokenCount":n("output_token_count")?
     });
+    if let Ok(Some(client)) = s("client_send_id") {
+        result["clientSendId"] = json!(client);
+        result["hasProcess"] = json!(row.get::<_,bool>("has_process")?);
+    }
     for (key, col) in [("toolCalls", "tool_calls"), ("thinking", "thinking_json")] {
         let raw = s(col)?;
         result[key] = decode(&raw);
@@ -172,7 +176,15 @@ pub(super) fn query(db: &Connection, p: &Value, id: &str, group: bool) -> RpcRes
     }
     let forward = after.is_some() || (before.is_none() && anchor == "head");
     let order = if forward { "ASC" } else { "DESC" };
-    let mut q=db.prepare(&format!("SELECT * FROM messages WHERE session_id=?1 AND (?2 IS NULL OR seq>?2) AND (?3 IS NULL OR seq<?3) ORDER BY seq {order} LIMIT ?4"))?;
+    let association = if group {
+        format!(", (SELECT client_send_id FROM send_receipts WHERE session_id=?1 AND kind='group'
+            AND user_seq=messages.seq AND messages.role='user' LIMIT 1) AS client_send_id,
+            EXISTS(SELECT 1 FROM send_receipts r JOIN group_task_evidence e
+            ON e.group_id=r.session_id AND e.client_send_id=r.client_send_id
+            WHERE r.session_id=?1 AND r.kind='group' AND r.user_seq=messages.seq AND messages.role='user'
+            AND {}) AS has_process", super::super::chat::PROCESS_EVIDENCE)
+    } else { String::new() };
+    let mut q=db.prepare(&format!("SELECT *{association} FROM messages WHERE session_id=?1 AND visibility!='work-event' AND (?2 IS NULL OR seq>?2) AND (?3 IS NULL OR seq<?3) ORDER BY seq {order} LIMIT ?4"))?;
     let mut page = q
         .query_map(params![id, after, before, size], message)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -188,7 +200,7 @@ pub(super) fn query(db: &Connection, p: &Value, id: &str, group: bool) -> RpcRes
             .as_i64()
             .ok_or_else(|| internal("消息缺少 seq"))?;
         if db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND seq<?)",
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND visibility!='work-event' AND seq<?)",
             params![id, start],
             |r| r.get::<_, bool>(0),
         )? {
@@ -197,7 +209,7 @@ pub(super) fn query(db: &Connection, p: &Value, id: &str, group: bool) -> RpcRes
         if (forward && page.len() as i64 == size)
             || (!forward
                 && db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND seq>?)",
+                    "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND visibility!='work-event' AND seq>?)",
                     params![id, end],
                     |r| r.get::<_, bool>(0),
                 )?)
@@ -241,6 +253,15 @@ pub(super) fn query(db: &Connection, p: &Value, id: &str, group: bool) -> RpcRes
                 None
             }
         });
+        // Work records share the sequence space, but never consume a chat
+        // page or appear as a speaker. Include gaps between adjacent pages.
+        let mut events = db.prepare_cached(&format!(
+            "{} AND (?2 IS NULL OR m.seq>?2) AND (?3 IS NULL OR m.seq<?3) ORDER BY m.seq",
+            super::super::chat::WORK_PROJECTION))?;
+        let records = events.query_map(params![id, after.or(prev), upper], |r| r.get::<_,String>(0))?
+            .map(|line| Ok(serde_json::from_str::<Value>(&line?)?))
+            .collect::<Result<Vec<_>,RpcError>>()?;
+        out["groupWorkEvents"] = Value::Array(records);
         out["groupActivities"] = super::super::chat::activity_page(db, id, after.or(prev), upper)?;
     }
     Ok(out)

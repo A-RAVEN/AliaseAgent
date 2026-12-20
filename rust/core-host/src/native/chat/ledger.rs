@@ -333,12 +333,42 @@ fn project_activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Value>> 
         status = "unknown".into();
     }
     let id: String = row.get("id")?;
-    Ok(Some(
-        json!({"id":id,"callId":id,"memberId":row.get::<_,String>("member_id")?,
+    let mut item = json!({"id":id,"callId":id,"memberId":row.get::<_,String>("member_id")?,
         "runId":row.get::<_,String>("run_id")?,"toolName":row.get::<_,String>("tool_name")?,
-        "afterSeq":row.get::<_,i64>("after_seq")?,"order":row.get::<_,i64>("activity_order")?,"status":status}),
-    ))
+        "afterSeq":row.get::<_,i64>("after_seq")?,"order":row.get::<_,i64>("activity_order")?,"status":status});
+    if let Ok(Some(client)) = row.get::<_,Option<String>>("client_send_id") {
+        item["clientSendId"] = json!(client);
+    }
+    Ok(Some(item))
 }
+
+// Keep ordinary single replies free of empty disclosure controls.
+pub(in crate::native) const PROCESS_EVIDENCE: &str = "(
+ e.kind IN ('workEvents','toolSummaries')
+ OR (e.kind='routingDecisions' AND json_array_length(e.detail,'$.selectedMemberIds')>0)
+ OR (e.kind='steps' AND (json_extract(e.detail,'$.source')='job-settled'
+     OR json_extract(e.detail,'$.status') IN ('failed','forced_empty','forced_pass','cancelled','empty')
+     OR json_extract(e.detail,'$.correctionsUsed')>0)))";
+
+// The board can change on restart or revocation without a new speaker
+// turn. Preserve each historical state and project current state separately.
+// Keep free-form diagnostics and acceptance criteria out of shared history.
+pub(in crate::native) const WORK_PROJECTION: &str = "
+ SELECT json_set(json_remove(m.content,'$.acceptance','$.reason'),'$.seq',m.seq,
+         '$.currentState',coalesce(w.state,'deleted'),
+         '$.currentRunner',w.runner,'$.currentUpdatedAt',w.updated,
+         '$.summary',CASE w.reason
+            WHEN 'core_restarted' THEN '应用重启，工作中断'
+            WHEN 'member_changed' THEN '成员设置已变更'
+            WHEN 'workspace_changed' THEN '工作目录已变更'
+            WHEN 'unclaimed' THEN '无人认领'
+            WHEN 'unconfirmed' THEN '交付尚未确认'
+            WHEN 'cancelled' THEN '已取消'
+            WHEN 'step_failed' THEN '执行中断'
+            ELSE NULL END)
+ FROM messages m LEFT JOIN group_work w
+   ON w.sid=m.session_id AND w.id=json_extract(m.content,'$.workId')
+ WHERE m.session_id=?1 AND m.visibility='work-event'";
 
 pub(in crate::native) fn activity_page(
     conn: &Connection,
@@ -347,7 +377,9 @@ pub(in crate::native) fn activity_page(
     upper: Option<i64>,
 ) -> RpcResult {
     let mut query = conn.prepare(
-        "SELECT * FROM group_activities WHERE group_id=?1 AND position>=0
+        "SELECT a.*, e.client_send_id FROM group_activities a
+        LEFT JOIN group_task_evidence e ON e.group_id=a.group_id AND e.ref=a.id AND e.kind='toolSummaries'
+        WHERE a.group_id=?1 AND position>=0
         AND (?2 IS NULL OR position>=?2) AND (?3 IS NULL OR position<?3) ORDER BY activity_order",
     )?;
     let items = query
@@ -385,6 +417,9 @@ pub(super) fn finish_activities(turn: &Turn, member: &str) -> Result<Vec<Value>,
         )?
         .filter_map(Result::transpose)
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    if let Some(client) = turn.task() {
+        for item in &mut changes { item["clientSendId"] = json!(client); }
+    }
     changes.sort_by_key(|row| row["order"].as_i64());
     Ok(changes)
 }
@@ -454,7 +489,8 @@ pub(super) fn record_tool(turn: &Turn, call: &Value, status: &str) -> Result<(),
         }
         tx.commit()?;
         drop(conn);
-        if let Some(summary) = summary {
+        if let Some(mut summary) = summary {
+            if let Some(client) = turn.task() { summary["clientSendId"] = json!(client); }
             turn.event("group.activity", summary)
         }
     } else {
@@ -509,7 +545,10 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
         ),
     };
     let mut out = json!({"groupId":sid,"clientSendId":client,"status":state,"userSeq":receipt["userSeq"],"stopReason":reason,
-        "evidenceCompleteness":complete,"receipt":receipt,"nextCursor":null,"steps":[],"routingDecisions":[],"publicMessages":[],"toolSummaries":[]});
+        "evidenceCompleteness":complete,"receipt":receipt,"nextCursor":null,"steps":[],"routingDecisions":[],"publicMessages":[],"workEvents":[],"toolSummaries":[]});
+    if p["publicOnly"] == true {
+        out.as_object_mut().unwrap().remove("receipt");
+    }
     let mut stmt=conn.prepare("SELECT id,kind,ref,detail FROM group_task_evidence WHERE group_id=?1 AND client_send_id=?2 AND id>?3 ORDER BY id LIMIT ?4")?;
     let mut rows = stmt.query(params![sid, client, cursor, size + 1])?;
     let mut last = cursor;
@@ -523,8 +562,20 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
         let kind: String = r.get(1)?;
         let reference = r.get::<_, Option<String>>(2)?.unwrap_or_default();
         let value=match kind.as_str(){
-            "steps"|"routingDecisions"=>Some(serde_json::from_str::<Value>(&r.get::<_,String>(3)?)?),
-            "toolSummaries"=>activity(conn,sid,&reference)?,
+            "steps"|"routingDecisions"=>{
+                let mut detail = serde_json::from_str::<Value>(&r.get::<_,String>(3)?)?;
+                if p["publicOnly"] == true && let Some(fields) = detail.as_object_mut() {
+                    fields.retain(|key,_|matches!(key.as_str(),"memberId"|"stepId"|"attemptId"|"status"|
+                        "source"|"triggerSeq"|"publicSeq"|"selectedMemberIds"|"correctionsUsed"|"resolution"));
+                }
+                Some(detail)
+            },
+            "toolSummaries"=>activity(conn,sid,&reference)?.map(|mut item| {
+                item["clientSendId"] = json!(client);
+                item
+            }),
+            "workEvents"=>conn.query_row(&format!("{WORK_PROJECTION} AND m.seq=?2"),
+                params![sid,reference], |row|row.get::<_,String>(0)).optional()?.map(|s|serde_json::from_str::<Value>(&s)).transpose()?,
             "publicMessages"=>conn.query_row("SELECT id,seq,author,content,attachments FROM messages WHERE session_id=?1 AND seq=?2 AND role='assistant' AND visibility='public'",
                 params![sid,reference],|r|{
                     let links=parse(r.get(4)?);
@@ -542,7 +593,15 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
                 }).optional()?,
             _=>None
         };
-        if let Some(v) = value {
+        if let Some(mut v) = value {
+            if p["publicOnly"] == true {
+                // Public process rows refer to the original speech instead
+                // of redistributing the body or local attachment paths.
+                if kind == "publicMessages" {
+                    v = json!({"seq":v["seq"],"author":v["author"]});
+                }
+                v["evidenceOrder"] = json!(last);
+            }
             out[&kind].as_array_mut().unwrap().push(v)
         }
     }

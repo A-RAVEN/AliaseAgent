@@ -50,7 +50,7 @@ import { UserAvatarBlock } from './components/UserAvatarBlock';
 import type { AvatarData } from './components/Avatar';
 import { GroupView, type GroupComposerDraft } from './group/GroupView';
 import { mergeMemberToolEvent, removePersistedMemberTools, type MemberLiveTool } from './group/memberPrivate';
-import { mergeGroupActivities, type GroupActivity } from './group/activity';
+import { currentJobs, mergeGroupActivities, mergeWorkEvents, type GroupActivity, type WorkRecord } from './group/activity';
 import {
   loadingMemberSnapshot,
   snapshotStateFromView,
@@ -280,6 +280,7 @@ export default function App() {
   // 两处同步补、按 author/visibility 归位、不丢不重。
   const [groupSummary, setGroupSummary] = useState<GroupSummary | null>(null);
   const [groupLiveTools, setGroupLiveTools] = useState<Record<string, MemberLiveTool>>({});
+  const [workEvents, setWorkEvents] = useState<WorkRecord[]>([]);
   const [groupActivities, setGroupActivities] = useState<GroupActivity[]>([]);
   const [groupMessages, setGroupMessages] = useState<Message[]>([]);
   const highWater = useRef<{ sessionId: string | null; seq?: number }>({ sessionId: null });
@@ -334,8 +335,11 @@ export default function App() {
   highWater.current = { sessionId: currentSessionId, seq: newestPersistedSeq(progressMessages) };
   const messageSeqs = new Set(progressMessages.flatMap((message) =>
     typeof message.seq === 'number' ? [message.seq] : []));
+  const failedWorkSends = new Set(currentJobs(workEvents)
+    .flatMap(event => event.state === 'failed' && event.clientSendId ? [event.clientSendId] : []));
   const renderSendProgress = (sends: typeof sessionSends) => <SendProgress tracker={sendTracker} sends={sends}
     chain={mode === 'group' ? groupChain : null}
+    failedWorkSends={failedWorkSends}
     online={status === 'open'}
     messageSeqs={messageSeqs} />;
   const sendProgress = renderSendProgress(sessionSends.filter((send) =>
@@ -622,6 +626,8 @@ export default function App() {
         if (!isCurrent()) return false;
         // 分段提交（D2）：摘要只在首屏消息成功后提交，占位以 firstPageReady 为准。
         setGroupSummary(summary);
+        setWorkEvents((previous) => pages.reduce(
+          (events, part) => mergeWorkEvents(events, part.groupWorkEvents), previous));
         setGroupActivities((previous) => pages.reduce(
           (activities, part) => mergeGroupActivities(activities, part.groupActivities), previous));
         // change `fix-history-tool-card-attribution` D5：事件重载的成功路径是**合并**
@@ -691,6 +697,7 @@ export default function App() {
           // 首屏首次失败：清空并保留 GroupLoading 占位（不得用空时间线冒充完成）。
           setGroupSummary(null);
           setGroupLiveTools({});
+          setWorkEvents([]);
           setGroupActivities([]);
           setGroupMessages([]);
           setGroupEarlierCursor(null);
@@ -758,6 +765,7 @@ export default function App() {
       setGroupMessages(
         (previous) => prependOlder(previous, page.messages) as Message[],
       );
+      setWorkEvents(previous => mergeWorkEvents(previous, page.groupWorkEvents));
       setGroupActivities((previous) => mergeGroupActivities(previous, page.groupActivities));
       setGroupEarlierCursor(page.earlierCursor);
     } catch (loadError: unknown) {
@@ -794,6 +802,7 @@ export default function App() {
       setGroupChain(null);
       setGroupSummary(null);
       setGroupLiveTools({});
+      setWorkEvents([]);
       setGroupActivities([]);
       setGroupMessages([]);
       setGroupEarlierCursor(null);
@@ -903,6 +912,10 @@ export default function App() {
       }
       if (event.type === 'tool.call' || event.type === 'tool.result') {
         setGroupLiveTools((previous) => mergeMemberToolEvent(previous, event));
+        return;
+      }
+      if (event.type === 'group.work') {
+        setWorkEvents(previous => mergeWorkEvents(previous, [event.data]));
         return;
       }
       if (event.type === 'group.activity') {
@@ -1781,9 +1794,11 @@ export default function App() {
             members={groupSummary.members}
             timeline={groupSplit.timeline}
             activities={groupActivities}
+            workEvents={workEvents}
             liveTools={groupLiveTools}
             readToolImage={requestToolImage}
             lanes={groupSplit.lanes}
+            earlierCursor={groupEarlierCursor}
             hasEarlier={groupEarlierCursor !== null}
             loadingEarlier={groupLoadingEarlier}
             onLoadEarlier={() => void loadGroupEarlier()}

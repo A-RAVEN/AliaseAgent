@@ -8,7 +8,7 @@ import { inspectVideo } from './components/Video';
 // 里写数字（design D12）；重连成功由 `onReconnected` 通知 App 重拉当前页。
 import { layoutConfig, type LayoutConfig } from './tokens';
 import { flushSync } from 'react-dom';
-import { applyVideoDraft, isEditor, type EditorTarget } from './workspaceEditor';
+import { parseVideoDraft, applyVideoDraft, isEditor, type EditorTarget } from './workspaceEditor';
 import { isPhoneViewport, PHONE_QUERY } from './layout/phone';
 import type { DisplayPart } from './chat/model';
 
@@ -259,6 +259,8 @@ export interface SessionSwitchResult {
 
 export interface Message {
   id: string;
+  hasProcess?: boolean;
+  clientSendId?: string;
   seq: number | null;
   sessionId: string;
   role: 'user' | 'assistant';
@@ -704,9 +706,14 @@ export class RpcClient {
     }
     if (decoded.method === 'group.draft.attachVideo') {
       if (!this.allowWorkspaceShow || !this.inspectEditor || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
-      const params = decoded.params as {token:string;editor:import('./group/videoDraft').Attach}|null;
+      const params = decoded.params as {token:string;editor:import('./group/videoDraft').Attach | {action:'parse';id:string;draftVersion:string;text:string}}|null;
       if (!params || typeof params.token!=='string')return;
-      const applied=flushSync(()=>applyVideoDraft(params.editor));
+      const editor=params.editor;
+      if(editor.action==='parse'){
+        void this.request('workspace.report',{token:params.token,state:parseVideoDraft(editor)}).catch(()=>{});
+        return;
+      }
+      const applied=flushSync(()=>applyVideoDraft(editor));
       const state=applied?this.inspectEditor({target:'groupComposer',id:params.editor.id}):{matched:false};
       void this.request('workspace.report',{token:params.token,state}).catch(()=>{});
       return;

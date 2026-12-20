@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GroupView, type GroupViewProps } from './GroupView';
 import { mp4, bindClip } from "./videoDraft";
-import { applyVideoDraft, inspectEditor, canShowEditor } from '../workspaceEditor';
+import { parseVideoDraft, applyVideoDraft, inspectEditor, canShowEditor } from '../workspaceEditor';
 import { DraftStore } from '../chat/drafts';
 import { SendTracker } from '../chat/sendTracker';
 import { PhoneNavigation } from '../layout/phoneNavigation';
@@ -156,6 +156,7 @@ function renderGroup(options: {
   members: GroupMemberSummary[];
   timeline?: GroupTimelineItem[];
   activities?: GroupActivity[];
+  workEvents?: GroupViewProps['workEvents'];
   chain?: GroupViewProps['chain'];
   hasEarlier?: boolean;
   onLoadEarlier?: () => void;
@@ -182,6 +183,7 @@ function renderGroup(options: {
       members={options.members}
       timeline={options.timeline ?? []}
       activities={options.activities}
+      workEvents={options.workEvents}
       lanes={options.lanes ?? []}
       snapshots={snapshots}
       templates={['general']}
@@ -274,7 +276,7 @@ describe('群聊交卷暂停', () => {
     expect(request).toHaveBeenCalledExactlyOnceWith('group.step.retry',
       { groupId: 'g-1', stepId: 'step-b', attemptId: 'attempt-1' });
     const statuses = screen.getAllByRole('status').map(node => node.textContent);
-    expect(statuses).toContain('甲 · 已回复');
+    expect(statuses).not.toContain('甲 · 已回复');
     expect(statuses).toContain('乙 · 自动纠正已暂停');
     expect((screen.getByRole('button', { name: '重试此步骤' }) as HTMLButtonElement).disabled).toBe(false);
   });
@@ -1277,7 +1279,7 @@ it('keeps both public messages and reports a later command notice failure once',
   const { update } = renderGroup({ members:[member('a','general'),member('b','乙')], chain,
     timeline:[415,433].map(seq => ({ seq,role:'assistant' as const,author:'a',authorName:'general',content:String(seq) })) });
   expect(screen.getAllByTestId('timeline-member-message')).toHaveLength(2);
-  expect(screen.getAllByText(/已回复/)).toHaveLength(1);
+  expect(screen.queryByText(/已回复/)).toBeNull();
   expect(screen.getAllByText(/后台命令结果回报失败/)).toHaveLength(1);
   expect(screen.queryByTestId('group-chain-error')).toBeNull();
   expect(screen.getByTestId('group-view').textContent).not.toMatch(/PRIVATE|成员未能完成本次回复/);
@@ -1286,7 +1288,7 @@ it('keeps both public messages and reports a later command notice failure once',
   expect(screen.getAllByText(/后台命令结果回报失败/)).toHaveLength(1);
   update({chain:{ ...chain, status:'completed', stopReason:'all_passed', error:null,
     steps:[reply,{...reply,requestId:'two'},{...failure,source:'reaction',memberId:'b'}] },chainCompletedTick:2});
-  expect(screen.getAllByText(/已回复/)).toHaveLength(2);
+  expect(screen.queryByText(/已回复/)).toBeNull();
   expect(screen.getAllByText(/成员未能完成本次回复/)).toHaveLength(1);
   expect(screen.queryByTestId('partial-failure-notice')).toBeNull();
   expect(screen.getByTestId('group-view').textContent).not.toContain('PRIVATE');
@@ -1296,7 +1298,7 @@ describe('MP4 本机草稿',()=>{
   const path=String.raw`E:\Projects\AliasAgent\build\rust-android-emulator-37.3.10\emulator\resources\macroPreviews\Walk_to_image_room.mp4`;
   const text='你能看到这个视频吗："'+path+'"';
   const editor={target:'groupComposer',id:'g-1'} as const;
-  const state=()=>inspectEditor(editor) as {draftVersion:string;videoIds:string[]};
+  const state=()=>inspectEditor(editor) as {draftVersion:string;videoIds:string[];textLength:number};
   const id='vid_001';
   it('识别原句和本地文件，跳过命令、日志、代码及非本地来源',()=>{
     for(const value of [path,text,'D:\\测试 文件.mp4','“D:\\测试 文件.mp4”','../片段.mp4','./测试 文件.mp4','片段.mp4'])
@@ -1315,6 +1317,75 @@ describe('MP4 本机草稿',()=>{
     expect(bindClip(next,{...p,action:'remove'})?.text).toBe('你能看到这个视频吗：');
     expect(bindClip(next,{...p,action:'textOnly'})?.text).toBe(text);
     expect(bindClip(first,{...p,videoId:'second',sha:'other'})?.videos).toEqual([id,'second']);
+  });
+  it('显式绑定长草稿内的完整路径，不自动读取正文或接受错误范围',()=>{
+    const prefix='说明😀'.repeat(17000)+'\n';
+    const selected='“D:\\素材 文件.mp4”';
+    const original=prefix+selected+'\n后文';
+    const p={id:'g-1',draftVersion:'x',videoId:id,text:original,start:prefix.length,end:prefix.length+selected.length};
+    const draft={text:original,speaker:''};
+    expect(mp4(original)).toBeUndefined();
+    expect(bindClip(draft,{...p,start:p.start+1})).toBeUndefined();
+    expect(bindClip(draft,{...p,end:original.length+1})).toBeUndefined();
+    expect(bindClip(draft,{...p,text:'不同正文'})).toBeUndefined();
+    const bound=bindClip(draft,p)!;
+    expect(bound.text).toBe(prefix+'\n后文');
+    expect(bindClip(bound,{...p,action:'textOnly'})?.text).toBe(original);
+  });
+  it('第四个视频之后仍能选取，按草稿顺序一起发送',async()=>{
+    const {client}=renderGroup({members:[member('a','甲')]});
+    const ids=['vid_001','vid_002','vid_003','vid_004','vid_005'];
+    for(const videoId of ids){
+      expect((screen.getByLabelText('添加视频') as HTMLInputElement).disabled).toBe(false);
+      const filename=videoId+'.mp4';
+      act(()=>{expect(applyVideoDraft({
+        id:editor.id,draftVersion:state().draftVersion,videoId,text:filename,start:0,end:filename.length
+      })).toBe(true);});
+    }
+    expect(state().videoIds).toEqual(ids);
+    expect(screen.getAllByLabelText('移除视频')).toHaveLength(ids.length);
+    fireEvent.click(screen.getByTestId('group-send'));
+    await waitFor(()=>expect(client.request).toHaveBeenCalledWith('group.send',{
+      groupId:editor.id,videoIds:ids,text:''
+    }));
+  });
+  it('第二个路径未导入时明确保留已有附件，不宣称仅发文字',async()=>{
+    const {client}=renderGroup({members:[member('a','甲')]});
+    act(()=>{expect(applyVideoDraft({id:editor.id,draftVersion:state().draftVersion,videoId:id,
+      text:'A.mp4',start:0,end:5})).toBe(true);});
+    const input=screen.getByTestId('group-input') as HTMLTextAreaElement;
+    fireEvent.change(input,{target:{value:'看E:/另一个.mp4'}});
+    expect(screen.queryByText(/仅发文字/)).toBeNull();
+    expect((screen.getByText('仅发路径') as HTMLButtonElement).disabled).toBe(true);
+    expect(parseVideoDraft({id:editor.id,draftVersion:state().draftVersion,text:input.value}).matched).toBe(true);
+    expect(bindClip({text:input.value,speaker:'',videos:[id],clips:{[id]:{original:'A.mp4',at:0}}},
+      {id:editor.id,draftVersion:state().draftVersion,videoId:id,action:'textOnly'})).toBeUndefined();
+    fireEvent.click(screen.getByText('保留已有附件，新路径作为文字'));
+    expect(input.value).toBe('看E:/另一个.mp4');
+    expect(state().videoIds).toEqual([id]);
+    expect(client.request).not.toHaveBeenCalledWith('group.send',expect.anything());
+  });
+  it('显式导入只解析当前原文范围，绑定一次，能恢复无引号原句',()=>{
+    renderGroup({members:[member('a','甲')]});
+    const input=screen.getByTestId('group-input') as HTMLTextAreaElement;
+    const file='E:/Projects/AliasAgent/build/rust-android-emulator-37.3.10/emulator/resources/macroPreviews/Walk_to_image_room.mp4';
+    const prefix='你能看到这个视频吗';
+    const p={id:editor.id,draftVersion:state().draftVersion,text:prefix+file};
+    expect(parseVideoDraft({...p,id:'other'})).toEqual({matched:false});
+    expect(parseVideoDraft({...p,text:'ffmpeg -i '+file})).toEqual({matched:false});
+    const range=parseVideoDraft(p);
+    expect(range).toEqual({matched:true,start:prefix.length,end:p.text.length});
+    expect(input.value).toBe('');
+    const bind=()=>applyVideoDraft({...p,videoId:id,...range});
+    act(()=>{expect(bind()).toBe(true);});
+    expect(state().textLength).toBe(prefix.length);
+    expect(state().videoIds).toEqual([id]);
+    expect(parseVideoDraft(p)).toEqual({matched:false});
+    expect(bind()).toBe(false);
+    fireEvent.click(screen.getByText('仅发路径'));
+    expect(input.value).toBe(p.text);
+    expect(state().videoIds).toEqual([]);
+    expect(parseVideoDraft({...p,draftVersion:state().draftVersion,text:'E:/other.mp4'})).toEqual({matched:false});
   });
   it('编辑器拒绝跨群和过期请求，恢复正文或只发一次引用',async()=>{
     const members=[member('a','甲')];
@@ -1354,7 +1425,8 @@ describe('MP4 本机草稿',()=>{
     expect(input.value).toBe('新文字');
     expect(state().videoIds).toEqual([]);
   });
-  it('桌面输入事件导入同一视频一次，点击撤销恢复原句',async()=>{
+  it.each([['保留引号',text,'你能看到这个视频吗：'],['中文紧邻盘符','你能看到这个视频吗'+path,'你能看到这个视频吗']])(
+    '桌面输入事件导入同一视频一次，点击撤销恢复原句 %s',async(_,text,expected)=>{
     const bridge=new EventTarget();
     const requests=vi.fn(async(method:string)=>{
       switch(method){
@@ -1382,7 +1454,7 @@ describe('MP4 本机草稿',()=>{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text);
       fireEvent(input,e);
       await screen.findByText('Walk_to_image_room.mp4');
-      expect(input.value).toBe('你能看到这个视频吗：');
+      expect(input.value).toBe(expected);
       expect(state().videoIds).toEqual([id]);
       expect(requests.mock.calls.filter(([m])=>m==='video.upload.finish')).toHaveLength(1);
       expect(JSON.stringify(requests.mock.calls)).not.toContain('Projects');
@@ -1444,4 +1516,133 @@ describe('MP4 本机草稿',()=>{
       expect(client.request).not.toHaveBeenCalledWith('video.upload.begin',expect.anything());
     }finally{vi.unstubAllGlobals();}
   });
+});
+
+it('keeps actual speech and combines work and calls only by send, including earlier pages', async () => {
+  const record = {seq: 22, clientSendId: 's', action: 'claim', state: 'active',
+    workId: 'W123', actor: 'a', title: '检查视频'};
+  const call = {clientSendId:'s', id:'1', memberId:'a', runId:'r', order:1, toolName:'video_overview',
+    status:'done' as const, afterSeq:20};
+  const request = vi.fn(async (_method: string, params: {cursor: number}) => ({
+    groupId: 'g-1', clientSendId: 's', nextCursor: params.cursor ? null : 5,
+    workEvents: params.cursor ? [record] : [{ ...record, seq:21, action:'publish', state:'open' }],
+    toolSummaries: [{ ...call, input:'PRIVATE', result:'PRIVATE' }],
+  }));
+  const original = '【工作 W123 · claim → active】用户要求的原文';
+  const { update } = renderGroup({ members: [member('a', '甲')], client: {request} as unknown as CoreClient,
+    timeline: [{ seq:20,role:'user',author:null,authorName:null,content:'请查看视频' },
+      {seq:23,role:'assistant',author:'a',authorName:'甲',content:original}],
+    activities: [call, {...call, id:'2', runId:'r2', afterSeq:23, order:2}],
+    workEvents: [record],
+  });
+  expect(screen.getAllByTestId('group-process')).toHaveLength(1);
+  expect(screen.getByText(original)).toBeTruthy();
+  expect(screen.queryByText('检查视频')).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name:'查看过程'}));
+  await screen.findByText('发布任务');
+  expect(screen.getAllByText('认领任务')).toHaveLength(1);
+  expect(within(screen.getByLabelText('过程记录')).getAllByText(/video_overview/)).toHaveLength(2);
+  expect(request).toHaveBeenLastCalledWith('group.task.get', expect.objectContaining({clientSendId:'s',cursor:5}));
+  expect(screen.getByTestId('group-process').textContent).not.toContain('PRIVATE');
+  update({workEvents:[record,{...record,seq:34,clientSendId:'another'}]});
+  expect(screen.getAllByTestId('group-process')).toHaveLength(2);
+  expect(screen.getByText('收起过程')).toBeTruthy();
+});
+
+it('locates only the requested process, leaving the draft unchanged', async () => {
+  const request = vi.fn(async () => ({groupId:'g-1',clientSendId:'s'}));
+  const item = {seq:30,clientSendId:'s',action:'submit',state:'submitted',workId:'W',actor:'a',title:'核对'};
+  const {update} = renderGroup({members:[member('a','甲')], client:{request} as unknown as CoreClient,
+    workEvents:[item,{...item,seq:40,clientSendId:'t'}]});
+  const editor = {target:'groupComposer' as const,id:'g-1',clientSendId:'s'};
+  expect(inspectEditor(editor)).toEqual({matched:true,expanded:false});
+  const done = vi.fn();
+  update({editorRequest:{editor,done}});
+  await waitFor(() => expect(inspectEditor(editor)).toEqual({matched:true,expanded:true}));
+  expect(inspectEditor({...editor,clientSendId:'t'})).toEqual({matched:true,expanded:false});
+  expect(inspectEditor({...editor,clientSendId:'unknown'})).toEqual({matched:false});
+  expect(request.mock.calls).toHaveLength(1);
+  expect(done).toHaveBeenCalled();
+});
+
+it('shows the original interleaving, refreshes late steps and retains newer revocations', async () => {
+  const event = {seq:12, workId:'W', action:'claim', state:'active', currentState:'active',
+    actor:'a', runner:'a', title:'核对', clientSendId:'one', evidenceOrder:1};
+  let rounds = 0;
+  const request = vi.fn(async () => ({groupId:'g-1',clientSendId:'one',workEvents:[event],
+    routingDecisions:[{selectedMemberIds:['b'],evidenceOrder:2}],
+    toolSummaries:[3,5].map(n => ({id:'c'+n, memberId:'b', runId:'r', toolName:'tool_'+n,
+      order:n, afterSeq:n, status:'done', evidenceOrder:n})),
+    publicMessages:[{author:'a',seq:16,evidenceOrder:4,content:'not repeated'}],
+    steps:++rounds === 1 ? [] : [{source:'job-settled',status:'failed',memberId:'b',evidenceOrder:6}],
+  }));
+  const {update} = renderGroup({members:[member('a','甲'),member('b','乙')],
+    client:{request} as unknown as CoreClient, workEvents:[event]});
+  fireEvent.click(screen.getByText('查看过程'));
+  await screen.findByText(/邀请回复/);
+  const log = screen.getByLabelText('过程记录');
+  expect(log.textContent).toMatch(/邀请回复 · 乙.*tool_3.*甲 · 已发言.*tool_5/);
+  expect(log.textContent).not.toContain('not repeated');
+  update({chainCompletedTick:2,workEvents:[{...event,currentState:'failed',currentRunner:null,summary:'成员设置已变更'}]});
+  await screen.findByText(/后台通知 · 未成功/);
+  expect(screen.getByText('成员设置已变更')).toBeTruthy();
+  expect(screen.queryByText(/执行人/)).toBeNull();
+});
+
+it('locates a step-only process through a private page without guessing the latest send', async () => {
+  const load = vi.fn();
+  const onError = vi.fn();
+  const client = {request:vi.fn(async () => ({groupId:'g-1',clientSendId:'s',
+    steps:[{memberId:'a',source:'mention',status:'forced_pass'}]}))} as unknown as CoreClient;
+  const {update} = renderGroup({members:[member('a','甲')],client,onError,onLoadEarlier:load});
+  const editorRequest = {editor:{target:'groupComposer' as const,id:'g-1',clientSendId:'s'},done:vi.fn()};
+  update({editorRequest,hasEarlier:true,earlierCursor:90});
+  update({editorRequest,hasEarlier:true,earlierCursor:40});
+  expect(load).toHaveBeenCalledTimes(2);
+  update({editorRequest,hasEarlier:false,earlierCursor:null,timeline:[
+    {role:'user',content:'核对',author:null,authorName:null,seq:1,clientSendId:'s',hasProcess:true},
+  ]});
+  await screen.findByText(/甲 · 未回应/);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it('keeps a failed attempt and a missing reply with the first question after the next is answered', () => {
+  const base = {clientSendId:'one',memberId:'a',triggerSeq:1,publicSeq:null,source:'mention' as const};
+  renderGroup({members:[member('a','甲'),member('b','乙')],
+    timeline:[{seq:1,author:null,authorName:null,role:'user',content:'第一问',clientSendId:'one'},
+      {seq:2,author:null,authorName:null,role:'user',content:'第二问',clientSendId:'two'},
+      {seq:3,author:'b',authorName:'乙',role:'assistant',content:'第二问的答案'}],
+    chain:{groupId:'g-1',sessionId:'g-1',triggerSeq:2,status:'completed',rounds:2,stopReason:'all_passed',
+      steps:[{...base,status:'failed',canRetry:true,stepId:'p',attemptId:'a1'},
+        {...base,status:'forced_empty',memberId:'b'},
+        {...base,clientSendId:'two',triggerSeq:2,status:'replied',publicSeq:3}]}});
+  const [first,second] = screen.getAllByTestId('timeline-item');
+  expect(within(first).getByRole('button',{name:'重试此步骤'})).toBeTruthy();
+  expect(within(first).getByText(/乙 没有回应/)).toBeTruthy();
+  expect(second.textContent).toBe('第二问');
+  expect(screen.queryByText(/pass=true/)).toBeNull();
+});
+
+it('a newer board snapshot wins over an old loaded page when expanding', async () => {
+  const event = {seq:3,workId:'w',title:'核对',actor:'a',action:'claim',clientSendId:'s',
+    state:'active',currentState:'stopping',currentUpdatedAt:10};
+  const request = vi.fn(async () => ({groupId:'g-1',clientSendId:'s',workEvents:[
+    {...event,currentState:'failed',currentUpdatedAt:11,summary:'应用重启，工作中断'}]}));
+  renderGroup({members:[member('a','甲')],workEvents:[event],client:{request} as unknown as CoreClient});
+  fireEvent.click(screen.getByText('查看过程'));
+  await screen.findByText('应用重启，工作中断');
+  expect(screen.queryByText(/停止中/)).toBeNull();
+});
+
+it('hides a recovered worker failure only after the same work is finished', () => {
+  const step = {memberId:'a',clientSendId:'s',source:'reaction' as const,triggerSeq:1,publicSeq:null,
+    status:'failed' as const,stepId:'first',error:'private'};
+  const claim = {seq:2,clientSendId:'s',stepId:'first',workId:'W',action:'claim',state:'active',title:'核对',actor:'a'};
+  const other = {...claim,seq:4,actor:'b',workId:'other',stepId:'second',state:'done',action:'confirm'};
+  const {update} = renderGroup({members:[member('a','甲'),member('b','乙')],workEvents:[claim,other],
+    chain:{groupId:'g-1',sessionId:'g-1',status:'completed',triggerSeq:1,stopReason:'all_passed',rounds:2,steps:[step]}});
+  expect(screen.getByText(/成员未能完成本次回复/)).toBeTruthy();
+  update({workEvents:[claim,{...other,workId:'W'}]});
+  expect(screen.queryByText(/成员未能完成本次回复/)).toBeNull();
 });

@@ -17,7 +17,7 @@ AliasAgent(旧桌面 AI 对话应用,经 原生接口 调 C++ Sidecar,走 DeepSe
 |---|---|---|
 | 组装请求 | `_buildApiMessages`(lib/main:1077-1149)把会话**全量**拼进 `apiMessages`,`_callModel`(lib/main:689)原样发给 sidecar。 | 无截断、无压缩、无预算 |
 | sidecar | `model_gateway.cpp:500` `body["messages"] = json::parse(messages_json)`;`body["system"]`(:496)独立固定,不参与压缩;`body["tools"]`(:507)。 | 请求体 = 全量历史 |
-| 请求 profile | `thinking_mode == "adaptive"` 时 `max_tokens=16000`,否则 `max_tokens=4096`(model_gateway.cpp:481-493);请求**未设 `temperature`** → DeepSeek 默认 `temperature=1`(DeepSeekAPIDoc.md:235),摘要输出**非确定**。 | 影响摘要可复现 |
+| 请求 profile | 主请求按目标目录和校正后剩余窗口取小，推理档独立。兼容端摘要省略输出字段，原生必填端动态计算。请求**未设 `temperature`** → DeepSeek 默认 `temperature=1`(DeepSeekAPIDoc.md:235),摘要输出**非确定**。 | 影响摘要可复现 |
 | token 记账 | `Message.token_count` 列 + 字段**从未被写入**:仅出现在 schema(database_service:42/:92)、模型(message:8/:30/:42)、`message_repository` 的透传参数(:15/:25)与测试。**无任何 writer**。 | 零度量 |
 | usage 回传 | `OnDoneCallback(int code, const char* err, const char* stop_reason)`(sidecar/include/sidecar_api.h:19-23/:46)**不带 usage**。SSE 解析读得到 `message_start`/`message_delta` 的 usage(AnthropicAPIDoc.md:354/:372),但只在 model_gateway.cpp:278-280 处 LOG_TRACE,**并未回传 旧核心**。 | 零遥测 |
 | 预算锚点 | `Docs/DeepSeekAPIDoc.md:230("输入+输出 token 总长受模型上下文长度限制")`、`:328("达到 max_tokens 或上下文长度限制")` —— **均未给出具体上下文窗口数字**。 | 锚点不可验证 |
@@ -84,7 +84,7 @@ AliasAgent(旧桌面 AI 对话应用,经 原生接口 调 C++ Sidecar,走 DeepSe
 - **工整性保障**:带 tool_calls 的 assistant 消息**永远原样展开**(node_type 标记或被推导为 has_tool_calls),无论多旧;包含 tool_calls 叶子的 span 一律不塌缩。
 - **近端超大 tool_result 会单独爆预算**:recency 规则保留近端原样,但近端恰好是大体落点 → 允许**近区轮内裁剪**:把大结果体替换为"截断标记 + 再取记录(path/字节/line 范围)",保住该轮的文本与工具意图。
 - **后台折卷必须 idle-gated + 可抢占 + 断点续** [V:C6 结论成立,但前提要收窄]:串行的**只是模型路径**(g_gateway/request_mutex/curl join/旧核心 `_enqueue`);**web_search/web_fetch 在独立 worker isolate + 本地 CURL 句柄**(web_search 还 `std::async` 扇出),**文件工具是主 isolate 同步 FFI**——所以"单在飞"≠全 sidecar [R,原 RD10]。折卷须避开模型路径;且当前抢占原始对象是**全局 `cancel_flag`(无 request-id 目标)+ FIFO `_enqueue`** → 折卷排前面会让用户请求等它;TOCTOU 下 cancel 可能**误杀用户自己的请求**。**需 request-id 定向 cancel 或独立折卷通道(见决策点 D2)**。
-- **折卷是"贵的",不是默认路径**:折叠要重读本要省下的 input token。先评估便宜层——**DeepSeek prompt-caching**(`user_id`,DeepSeekAPIDoc.md:241)+ 直接裁剪远端历史;LLM 树仅作长会话升级。折卷用**专用 profile**(关 thinking、更便宜模型),**绝不**用交互式 16K 路径。(原文此处还写了 `max_tokens` 512-1024 —— **2026-09-20 作废**：摘要的输出长度不再由本设计写死，改用模型/接口自己的默认值；"摘要一定更小"这个保证只由**实测**承担。)
+- **折卷是"贵的",不是默认路径**:折叠要重读本要省下的 input token。先评估便宜层——**DeepSeek prompt-caching**(`user_id`,DeepSeekAPIDoc.md:241)+ 直接裁剪远端历史;LLM 树仅作长会话升级。折卷用**专用 profile**(关 thinking、更便宜模型),与交互请求分开。(原文此处还写了 `max_tokens` 512-1024 —— **2026-09-20 作废**：摘要的输出长度不再由本设计写死，改用模型/接口自己的默认值；"摘要一定更小"这个保证只由**实测**承担。)
 - **树是派生索引,原文永不破坏** [V]>rollup 只作请求 payload 投影,原始 `messages` 表逐字保留;树节点带 `(session_id, start_seq, end_seq)` 主键 + 按需展开路径(harness 注入,非 agent 工具),否则"原文留盘"是惰的。
 - **树形与存储**:`summary_nodes` 表按 `(session_id, level, start_seq, end_seq, node_type, parent_id, summary_json, token_cost, summary_prompt_version, model, covered_min_seq, covered_max_seq)`;用 `summary_json`(role blocks)而非单段 `summary_text`;memo 化摘要(content hash + prompt version + model)保可复现;`covered_min/max_seq` 稠密非重叠 + `leaf_owner` 平面索引保 O(1) 失效;parent_id 仅作导航。
 - **失效与重算**:加每会话 `tree_version` / dirty-seq 水位线;insert / delete / updateToolCalls 会 bump 并标记受影响 span + 祖先为 stale,lazy 重算。
@@ -211,7 +211,7 @@ for (final fixture in toolHeavyFixtures) {
 ```
 
 - **①触发(精确条件)**:不是定时器——每轮完成后评估一次,三者都满足才折:①有新满的段(未折叠历史超过一段阈值,暴露"新料");②空闲(模型槽空 + `_chain` 空 + 用户不在输入/发送);③~~折卷预算未超(每会话折卷次数/token 上限)~~ **该条已于 2026-09-20 删除**（理由见上面 Phase 4 与 `Docs/rejected-approaches.md` 第 22 条）。缺一 → 不折,零成本。
-- **②折卷请求**:复用 `model_gateway`,用**摘要 profile**(逻辑同 Claude Code:同 system/tools + 末条 user 追加 summarize 指令、`querySource:'compact'`、关 thinking、小 `max_tokens`)。L1 折段原文;L2 折"下层的若干摘要"。
+- **②折卷请求**:复用 `model_gateway`,用**摘要 profile**(逻辑同 Claude Code:同 system/tools + 末条 user 追加 summarize 指令、`querySource:'compact'`、关 thinking，输出按服务配置)。L1 折段原文;L2 折"下层的若干摘要"。
 - **③抢占/断点**:折卷在飞、用户发消息 → **定向取消该折卷**(D2:request-id 定向,非全局 flag,避免误杀用户请求)+ 写断点;下次空闲从 N 续折,不重读已折部分。
 - **④落库(原子)**:折卷结果写 `summary_nodes`,单事务提交 + `tree_version` 递增。**用户界面完全不变**(原始对话仍在磁盘/界面);同步的是"发给模型用的派生树",不是聊天记录。写另一半时不会被读到(dirty-seq / 未提交事务)。
 - **⑤下次组装**:组装走同一纯函数 `buildTree(history, config)` 读**已提交**的树 → 投影压缩后的 `messages`。后台折卷 = 给"纯函数算出的空壳"填上 LLM 内容并缓存 → **materialize(缓存后) == buildTree(纯函数)**(testability 等价测试保住)。

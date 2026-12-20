@@ -183,12 +183,22 @@ it('取消已有授权操作后，模板保留未保存的提示词与编辑状�
   expect(field.value).toBe('已保存');
   fireEvent.change(field, {target:{value:'未保存的提示词'}});
   fireEvent.click(await screen.findByText('取消登录'));
-  await screen.findByText('退出本环境');
+  await screen.findByText('管理账号');
+  expect(screen.queryByText('退出本环境')).toBeNull();
+  expect(screen.queryByText('重新登录')).toBeNull();
+  expect(screen.getByText(/已登录/)).toBeTruthy();
   expect(calls).toEqual([
     ['codex.auth.status', {}],
     ['codex.auth.cancel', {operationId:'op'}],
     ['codex.auth.status', {}],
   ]);
+  fireEvent.click(screen.getByText('管理账号'));
+  await screen.findByText('退出本环境');
+  fireEvent.click(screen.getByText('返回模板'));
+  await screen.findByText('管理账号');
+  expect(screen.queryByText('退出本环境')).toBeNull();
+  expect(requests.some(({method}) => method === 'workspace.show')).toBe(false);
+  expect(calls.slice(3)).toEqual([['codex.auth.status', {}], ['codex.auth.status', {}]]);
   expect(screen.getByTestId<HTMLTextAreaElement>('template-form-system-prompt').value).toBe('未保存的提示词');
   expect(inspectEditor(editor)).toMatchObject({matched:true,dirty:true});
   expect(requests.some(({method}) => method === 'template.save')).toBe(false);

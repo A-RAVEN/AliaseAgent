@@ -114,7 +114,6 @@ export function VideoPlayer({client,id,command,close,remove}:{
       </button>}
     <div className="flex items-center gap-3 px-2 text-xs">
       {info?<span>{info.filename && <b className="mr-2">{info.filename}</b>}{info.width} × {info.height} · {(info.durationMs/1000).toFixed(2)} 秒</span>:'视频'}
-      {remove&&info&&info.bytes>7*1024*1024&&<span>超出原片内联上限，可按权限看概览或连续帧</span>}
       {error&&<span role="alert">{error}</span>}
       {(close||remove)&&<button type="button" aria-label={remove?'移除视频':'关闭视频'} className="ml-auto p-1" onClick={async()=>{
         if(remove)try{await client.request('video.remove',{videoId:id});remove();}catch(e){setError(String(e));}

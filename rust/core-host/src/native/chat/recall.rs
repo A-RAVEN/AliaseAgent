@@ -182,7 +182,7 @@ pub(in crate::native) fn rpc(
                 .filter(|r| r["valid"] == true)
                 .map(|v| json!({"role":"user","content":quote(v)}))
                 .collect::<Vec<_>>();
-            let cost = fold::budget(
+            let mut cost = fold::budget(
                 &cfg,
                 &cfg.system,
                 &messages,
@@ -190,6 +190,7 @@ pub(in crate::native) fn rpc(
                 &cfg.thinking,
                 0,
             )?;
+            cfg.resolve_output(&mut cost, false);
             if let Some(over) = cost["excessTokens"].as_i64().filter(|n| *n > 0) {
                 let removable: Vec<_> = all
                     .iter()

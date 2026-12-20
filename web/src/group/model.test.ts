@@ -474,7 +474,7 @@ describe('群主：链活动指示（路由三态）', () => {
     ).toBeNull();
   });
 
-  it('选中子集 ⇒ 「群主路由：乙、丙」；降级 ⇒ 「群主路由：全员（降级）」', () => {
+  it('选中子集 ⇒ 「等待回复 · 乙、丙」；降级 ⇒ 「正在等待大家回复」', () => {
     const notice = routingNotice({
       ownerMemberId: 'a',
       routingDecisions: [decision({ selectedMemberIds: ['b', 'c'] })],
@@ -489,25 +489,25 @@ describe('群主：链活动指示（路由三态）', () => {
     });
     // ignore: avoid_print
     console.log('[量] 路由指示', { notice, fallback });
-    expect(notice).toBe('群主路由：乙、丙');
-    expect(fallback).toBe('群主路由：全员（降级）');
+    expect(notice).toBe('等待回复 · 乙、丙');
+    expect(fallback).toBe('正在等待大家回复');
   });
 
-  it('选空如实显示「无人需要回应」；未知成员 id 不退化成空串', () => {
+  it('选空不显示，未知成员不暴露编号', () => {
     expect(
       routingNotice({
         ownerMemberId: 'a',
         routingDecisions: [decision({ selectedMemberIds: [] })],
         members,
       }),
-    ).toBe('群主路由：无人需要回应');
+    ).toBeNull();
     expect(
       routingNotice({
         ownerMemberId: 'a',
         routingDecisions: [decision({ selectedMemberIds: ['ghost'] })],
         members,
       }),
-    ).toBe('群主路由：ghost');
+    ).toBe('等待回复 · 其他成员');
   });
 
   it('取最近一条决策（后一条覆盖前一条）', () => {
@@ -520,7 +520,7 @@ describe('群主：链活动指示（路由三态）', () => {
         ],
         members,
       }),
-    ).toBe('群主路由：全员（降级）');
+    ).toBe('正在等待大家回复');
   });
 });
 
