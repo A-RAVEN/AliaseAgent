@@ -934,9 +934,11 @@ async fn project_inner(
             } else {
                 "group_react"
             };
-            let instruction = work::owner_followup(turn)
+            let instruction = if participation::waking(turn) {
+                "本轮只处理接下来的跨群提醒。无需回答历史问题，用 group_react 私下收尾。".to_owned()
+            } else {work::owner_followup(turn)
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("请根据当前可见消息完成本轮，用 {control} 提交。"));
+                .unwrap_or_else(|| format!("请根据当前可见消息完成本轮，用 {control} 提交。"))};
             projection
                 .messages
                 .push(json!({"role":"user","content":instruction}));

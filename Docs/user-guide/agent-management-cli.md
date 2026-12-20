@@ -435,3 +435,11 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 ```
 
 `workspace.show` 可用 `display='brief'` 进入已启用的精简模式。定位 `messageSeq` 展开对应原文。目标或授权变化、来源不适用、未配置服务时保留原文，重新预览后再决定是否启用。不要替用户确认外发。
+
+### 外部参与者与私有提醒
+
+用 `group.list` 核对 externalParticipants 中身份、来源、授权与撤销记录。`workspace.show` 和 `workspace.inspect` 指定 target 为 groupParticipant、id 为群 ID，省略 participantId 查看名单，提供有效参与 ID 展开对应权限。
+
+模板的 toolOverrides 支持 group_create_child、group_external_read、group_external_send、group_external_decide。true 开启，false 关闭，null 恢复默认，省略不变。template.list 的 toolStates 说明实际选择，成员仍受工具子集和工作授权约束。
+
+群成员用 group_send 的 notifyParticipantId 指定已授权读取的外部参与者。排队后改稿省略该字段保留原目标，null 清除。普通文字提及不会触发通知。group.delegation.get 的 events 可核对委托结束及待验收的关联事件。consumed 为 read 表示主动读取，其他非空值指向接收执行，实际模型接收仍需核对输入和请求状态。failure 说明提醒未送达，原委托状态单独查看。

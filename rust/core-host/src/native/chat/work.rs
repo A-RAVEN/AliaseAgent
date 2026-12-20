@@ -733,6 +733,7 @@ pub(super) fn manage(turn: &Turn, call: &Value) -> RpcResult {
     )?;
     tx.commit()?;
     drop(conn);
+    if input["action"]=="submit" { participation::dispatch(&turn.core); }
     let changed = !msg.is_empty();
     let work_seq=msg.iter().find(|m|m["workId"]==job["id"] && m["action"]==input["action"]).and_then(|m|m["seq"].as_i64());
     notify(&turn.core, sid, Some(actor), stop, msg);

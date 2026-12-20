@@ -264,6 +264,7 @@ impl Chain {
         tx.commit()?;
         drop(conn);
         if let Some(source) = source {
+            participation::dispatch(core);
             event(
                 core,
                 &source,
@@ -388,6 +389,7 @@ impl Chain {
             }
             self.close(core, sid, park).await?;
             self.terminal(core, sid);
+            participation::dispatch(core);
         }
         Ok(())
     }
@@ -494,6 +496,7 @@ impl Chain {
             };
             let config = config.ok();
             let succeeded = result.is_ok();
+            if let Err(err)=participation::finish(&turn,succeeded) {eprintln!("提醒确认失败 {}",err.message);}
             let model_name = config.as_ref().map_or("", |cfg| cfg.model.as_str());
             let completed = chain
                 .complete(&turn, result, &meter, model_name, context)
@@ -578,7 +581,14 @@ impl Chain {
         } else {
             match result {
                 Ok(mut reply) => {
-                    let status = if reply.pass {
+                    let status = if participation::waking(turn) {
+                        // The wake is private. Only an explicit group_send publishes.
+                        if !reply.text.trim().is_empty() || !reply.attachments.is_empty() {
+                            let row=ledger::assistant(turn,&reply,true,&[])?;
+                            turn.event("assistant.message",row);
+                        }
+                        "passed"
+                    } else if reply.pass {
                         if forced { "forced_pass" } else { "passed" }
                     } else if reply.text.trim().is_empty() && reply.attachments.is_empty() {
                         if forced { "forced_empty" } else { "empty" }
@@ -1309,6 +1319,7 @@ pub(super) async fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
 }
 
 pub(super) async fn cancel(core: &Core, sid: &str, member: Option<&str>) -> RpcResult {
+    participation::stop(core,sid,member)?;
     let state = slot(sid);
     let mut chain = state.chain.lock().await;
     if let Some(id) = member
@@ -1408,6 +1419,39 @@ impl Chain {
             .map(|r| &mut r.board)
             .ok_or_else(|| invalid("missing_trial_board"))
     }
+}
+
+// A directed private wake uses the existing scheduler without a synthetic
+// group.send, user row or work grant. Busy chains drain on the next turn or idle.
+pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result<(),RpcError>{
+    let state=slot(sid);
+    let _writing=state.enter()?;
+    let mut chain=state.chain.lock().await;
+    if chain.run.is_some() { return Ok(()) }
+    let (members,owner,latest)={
+        let c=db(core)?;
+        if !participation::pending(&c,sid,member)? {return Ok(())}
+        let owner=owner(&c,sid)?.ok_or_else(||invalid("owner_required"))?;
+        let seq:i64=c.query_row("SELECT coalesce(max(seq),0) FROM messages WHERE session_id=?",[sid],|r|r.get(0))?;
+        (roster(&c,sid)?,owner,seq)
+    };
+    if !chain.pauses.is_empty(){return Err(invalid("已有暂停的工作，请先处理"))}
+    let request_id=new_id();
+    *chain=Chain{epoch:new_id(),revision:revision(&members,Some(&owner)),..Default::default()};
+    chain.requests.insert(request_id.clone(),Request{board:Default::default(),experiment:String::new(),
+        claims:HashMap::new(),client:None,failures:HashMap::new(),settled:false,meter:Meter::default(),final_text:None});
+    chain.start(core,sid,false)?;
+    let outside=!members.iter().any(|m|m.id==owner);
+    let args=json!({"groupId":sid,"requestId":request_id,"visibilitySeq":latest,"rosterRevision":chain.revision,
+        "members":members.iter().map(|m|json!({"id":m.id,"configRevision":m.revision})).collect::<Vec<_>>(),
+        "speakerId":member,"privateNotice":true,"noticeSeq":seq,"mentionedIds":[],"ownerId":(!outside).then_some(owner),"parallel":false,
+        "externalOwner":outside,"awaitingDecision":false,"reactionsEnabled":true,"maxRounds":1});
+    let result=async{
+        if chain.call("admit",args).await?["accepted"]!=true{return Err(failed("notice_admission_refused"))}
+        chain.advance(core,sid).await
+    }.await;
+    if let Err(ref e)=result{chain.fail(core,sid,e);}
+    result
 }
 
 pub(super) async fn incoming(turn: &Turn, p: &Value) -> RpcResult {

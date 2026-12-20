@@ -37,6 +37,9 @@ struct Admission {
     external_owner: bool,
     #[serde(default)]
     awaiting_decision: bool,
+    #[serde(default)]
+    private_notice: bool,
+    notice_seq: Option<i64>,
     max_rounds: u64,
 }
 
@@ -157,9 +160,10 @@ impl Request {
                 member: speaker.clone(),
                 source: "speaker",
                 mode,
-                forced: true,
+                forced: !self.admission.private_notice,
             });
         }
+        if self.admission.private_notice {return None;}
         let owner = self.admission.owner_id.as_deref();
         if self.admission.reactions_enabled
             && self.trigger.is_some()
@@ -426,7 +430,7 @@ impl Group {
             "rosterRevision": request.admission.roster_revision, "memberId": candidate.member,
             "configRevision": request.members.iter().find(|member| member.id == candidate.member).map(|member| &member.config_revision),
             "stepId": step, "attemptId": attempt, "source": candidate.source, "mode": candidate.mode,
-            "forced": candidate.forced,
+            "forced": candidate.forced,"privateNotice": request.admission.private_notice,"noticeSeq":request.admission.notice_seq,
         });
         Lease {
             value,

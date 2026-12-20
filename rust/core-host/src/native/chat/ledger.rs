@@ -293,6 +293,9 @@ fn store_reply(
         params![sid, now],
     )?;
     if member.is_some() && !private {
+        if let Some(p)=reply.presentation["notifyParticipantId"].as_str() {
+            participation::mention(&tx,sid,p,n)?;
+        }
         evidence(
             &tx,
             sid,
@@ -303,6 +306,8 @@ fn store_reply(
         )?
     }
     tx.commit()?;
+    drop(conn);
+    if !private && reply.presentation["notifyParticipantId"].is_string() {participation::dispatch(&turn.core);}
     let mut row = json!({"id":id,"sessionId":sid,"role":"assistant","content":reply.text,"seq":n,"createdAt":now,
         "author":member,"visibility":visibility,"toolCalls":tools,"thinking":thinking,"tokenCount":reply.input,"outputTokenCount":reply.output,"attachments":[],"isFinal":terminal&&calls.is_empty()&&!private&&(!reply.text.is_empty()||!links.is_empty())});
     if !links.is_empty() {

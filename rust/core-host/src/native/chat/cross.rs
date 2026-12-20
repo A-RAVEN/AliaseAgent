@@ -38,16 +38,7 @@ fn authority(c: &Connection, t: &Turn) -> Result<(), RpcError> {
 fn access(c: &Connection, t: &Turn, p: &Value, right: &str) -> RpcResult {
     authority(c, t)?;
     let target = required(p, "groupId")?;
-    let v=c.query_row("SELECT id,name,after_seq,can_read,can_send,can_delegate
-            FROM external_participants
-            WHERE source=?
-            AND member=?
-            AND target=?
-            AND revoked IS NULL",params![t.sid,t.member(),target],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"after":r.get::<_,i64>(2)?,"read":r.get::<_,bool>(3)?,"send":r.get::<_,bool>(4)?,"delegate":r.get::<_,bool>(5)?}))).optional()?.ok_or_else(||invalid("participant_unavailable"))?;
-    if v[right] != true {
-        return Err(invalid("permission_denied"));
-    }
-    Ok(v)
+    participation::access(c,&t.sid, t.member().ok_or_else(||invalid("member_required"))?,target,right)
 }
 fn origin(t: &Turn, p: &Value) -> Value {
     json!({"sourceGroupId":t.sid,"sourceMemberId":t.member(),"sourceClientSendId":t.task(),"executionId":t.work_execution,"stepId":t.lease["stepId"],"clientRequestId":p["clientRequestId"],"groupId":p["groupId"],"requestId":p["requestId"]})
@@ -279,6 +270,7 @@ fn read(c: &Connection, t: &Turn, p: &Value) -> RpcResult {
         bytes += row.to_string().len();
         messages.push(row);
     }
+    participation::read_back(c,&a,request,status.as_deref(),&jobs,&messages)?;
     Ok(
         json!({"source":"external_public_data","groupId":sid,"requestId":request,"status":status,"work":jobs,"afterSeq":messages.last().map(|v|&v["seq"]),"hasMore":more,"messages":messages}),
     )

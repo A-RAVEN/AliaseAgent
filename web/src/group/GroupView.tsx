@@ -119,6 +119,7 @@ function fallbackAvatar(seed: string): AvatarData {
 export interface GroupComposerDraft { text: string; speaker: string; pinned?: boolean; images?: PendingImage[]; videos?: string[]; clips?:Record<string,Clip>; plainVideoText?:string; pendingVideoPath?:string; migrated?: boolean }
 const emptyGroupDraft: GroupComposerDraft = { text: '', speaker: '' };
 
+import { Participants } from './Participants';
 import { GroupLinks } from './GroupLinks';
 import { focusEditor, type EditorRequest } from '../workspaceEditor';
 
@@ -1073,6 +1074,11 @@ export function GroupView({
   }, [jump,waitingForMode,display.error,tab,membersOpen,publicRows,loadingEarlier,earlierCursor,hasEarlier]);
   useEffect(() => {
     const target = editorRequest?.editor;
+    if(editorRequest && target?.target==='groupParticipant' && target.id===group.id){
+      if(tab!=='chat') switchTab('chat');
+      setMembersOpen(true);
+      return;
+    }
     if (editorRequest && target?.target==='groupSettings' && target.id===group.id) {
       if (target.action==='close') {
         if(editor==='settings' && roundCapDraft===String(group.maxRounds ?? '')) closeEditor();
@@ -1995,7 +2001,7 @@ export function GroupView({
               );
             })}
           </ul>
-
+          <Participants key={group.id} {...{group,sessions,client,onReload,onError,onNavigate,remote,editorRequest}} />
         </aside>
       </div>
 

@@ -4,7 +4,7 @@ use super::*;
 use rusqlite::OpenFlags;
 use std::fs;
 
-pub(super) const VERSION: i64 = 33;
+pub(super) const VERSION: i64 = 34;
 const SCHEMA: &str = include_str!("schema.sql");
 
 pub fn open(root: &Path, config: &Path) -> Result<Connection, RpcError> {

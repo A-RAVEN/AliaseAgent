@@ -537,6 +537,7 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
     tools::start(&core);
     mcp::start(&core);
     mobile::restore(&core);
+    chat::participation::dispatch(&core);
     let serving = loop {
         tokio::select! {
             biased;

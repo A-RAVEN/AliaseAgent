@@ -2,7 +2,7 @@
 
 今天从外部使用普通 `group.send` 时，`chat/ledger.rs` 记录的是用户消息。只有经校验的外部参与路径写入参与者署名。现有 `external_participants`、`delegations` 和 `chat/cross.rs` 假定来源为另一个群的在册成员，且操作须关联有效来源工作。当前对话里的 Codex 在应用外运行，没有这种来源。
 
-先实施 [improve-cross-group-participation](../improve-cross-group-participation/design.md)。沿用其中「目标群按参与身份产生协作事件」的契约。前一项交付共用规则及来源群成员路径，本项增加独立来源和 CLI 收件路径。同步主规格时先合入前一项的新增要求，再扩展来源绑定，保留两套场景。
+先实施 [improve-cross-group-participation](../archive/2026-12-20-improve-cross-group-participation/design.md)。沿用其中「目标群按参与身份产生协作事件」的契约。前一项交付共用规则及来源群成员路径，本项增加独立来源和 CLI 收件路径。同步主规格时先合入前一项的新增要求，再扩展来源绑定，保留两套场景。
 
 ## Goals / Non-Goals
 

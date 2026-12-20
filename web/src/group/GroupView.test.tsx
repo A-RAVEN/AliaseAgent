@@ -1259,6 +1259,11 @@ it('外部群主仅显示身份，单人回复仍由内部成员负责，手机�
   update({group,onNavigate,sessions:[{...group,id:'home',title:'开发群'}],remote:true});
   expect(screen.getByTestId('group-owner').textContent).toContain('外部群主 · 主编');
   expect(screen.getByRole('navigation', {name: '群协作'}).textContent).toContain('外部群主 · 主编');
+  const visitors=screen.getByRole('region',{name:'外部参与者'});
+  expect(visitors.textContent).toContain('来自 开发群');
+  fireEvent.click(within(visitors).getByRole('button'));
+  expect(visitors.textContent).toContain('读取 · 发言 · 委托');
+  expect(visitors.textContent).not.toContain('撤销参与');
   expect(screen.queryByText('创建子群')).toBeNull();
   fireEvent.click(screen.getByText('↑ 开发群'));
   expect(onNavigate).toHaveBeenCalledWith('home');

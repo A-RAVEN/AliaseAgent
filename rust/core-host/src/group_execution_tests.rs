@@ -791,3 +791,19 @@ fn solo_owner_can_publish_claim_and_review_without_fabricating_progress_speech()
     complete(&mut g, third, "replied", Some(&[]));
     assert_eq!(g.next()["idle"], true);
 }
+
+#[test]
+fn private_notice_does_not_start_a_new_public_wave() {
+    let mut group = group();
+    group.admit(json!({"groupId":"test","requestId":"private","privateNotice":true,
+        "visibilitySeq":7,"rosterRevision":1,"members":[{"id":"reader","configRevision":2}],
+        "speakerId":"reader","mentionedIds":[],"parallel":false,"reactionsEnabled":true,"maxRounds":1})).unwrap();
+    let started=group.next();
+    let lease=&leases(&started)[0];
+    assert_eq!(lease["forced"],false);
+    assert_eq!(lease["privateNotice"],true);
+    complete(&mut group,lease,"passed",None);
+    let settled=group.next();
+    assert!(leases(&settled).is_empty());
+    assert_eq!(settled["idle"],true);
+}

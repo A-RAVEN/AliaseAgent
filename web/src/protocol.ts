@@ -836,11 +836,13 @@ export interface GroupMemberSummary {
 }
 
 export interface ExternalParticipant {
+  mentionFailure?: string | null;
   id: string; name: string; sourceGroupId: string | null; sourceMemberId: string | null;
   read: boolean; send: boolean; delegate: boolean;
   historyAfterSeq: number; revokedAt: number | null;
 }
 export interface GroupDelegation {
+  noticeFailure?: string | null;
   requestId: string; sourceGroupId: string; groupId: string;
   sourceClientSendId?: string | null; clientSendId?: string;
   previousRequestId: string | null; triggerSeq: number; status: string; reason?: string | null;

@@ -2,7 +2,8 @@ use super::*;
 use crate::native::tools as runtime_tools;
 
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-const DEFAULTS: [&str; 20] = [
+pub(super) const DEFAULTS: [&str; 24] = [
+    "group_create_child", "group_external_send", "group_external_read", "group_external_decide",
     "read_file",
     "write_file",
     "edit_file",
@@ -526,7 +527,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
         }
         effective(cfg, &t, &Value::Null)?;
     }
-    video_tools::save(&mut t,source,&draft, if method == "template.save" {p} else {&p["changes"]})?;
+    video_tools::save(&mut t,source,&draft, if method == "template.save" {p} else {&p["changes"]}, method=="template.save")?;
     if let Some(old) = rename {
         cfg["agent_types"].as_object_mut().unwrap().remove(old);
         for user in users {

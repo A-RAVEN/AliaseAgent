@@ -12,7 +12,7 @@ pub(super) struct Window {
 pub(super) fn is_editor(p: &Value) -> bool {
     matches!(
         p["target"].as_str(),
-        Some("video" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings")
+        Some("video" | "groupParticipant" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings")
     )
 }
 
@@ -104,7 +104,7 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             [sid,send], |r|r.get(0))?;
         return if found || super::chat::presentation::has_folded(&db,sid,send) { Ok(()) } else { Err(RpcError::invalid("本次发送没有可定位的过程记录")) };
     }
-    if matches!(target,"groupSettings"|"groupChild") || (target=="templateEditor" && (p.get("modelId").is_some() || p.get("action").is_some())) {
+    if matches!(target,"groupParticipant"|"groupSettings"|"groupChild") || (target=="templateEditor" && (p.get("modelId").is_some() || p.get("action").is_some())) {
         let arg=|k:&str| p[k].as_str().filter(|s|!s.trim().is_empty()).ok_or_else(invalid);
         let id=arg("id")?;
         let count=p.as_object().ok_or_else(invalid)?.len();
@@ -114,7 +114,9 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             store::load_template(core,id)?;
         } else {
             if !core.db.lock().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND kind='group')",[id],|r|r.get::<_,bool>(0))? {return Err(invalid())}
-            if !close && target=="groupChild" && (method=="workspace.show" || count!=2) {
+            if target=="groupParticipant" && count!=2 {
+                if count!=3 || !core.db.lock().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM external_participants WHERE target=? AND id=? AND revoked IS NULL)",[id,arg("participantId")?],|r|r.get::<_,bool>(0))? { return Err(invalid()) }
+            } else if !close && target=="groupChild" && (method=="workspace.show" || count!=2) {
                 if count!=4 {return Err(invalid())}
                 store::load_template(core,arg("templateName")?)?;
                 if !core.db.lock().unwrap().query_row("SELECT EXISTS(SELECT 1 FROM group_members WHERE group_session_id=? AND id=? AND removed_at IS NULL)",
@@ -293,7 +295,7 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
         let mut peers = core.peers.lock().unwrap();
         let mut windows = peers.iter_mut().filter_map(|(&id, peer)| {
             if method=="group.draft.attachVideo" && peer.device.is_some(){return None;}
-            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings"|"groupChild"|"groupSettings")) || p.get("modelId").is_some() || p["action"]=="close" && p["target"]=="templateEditor" || !core.mobile.valid(d)) {
+            if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings"|"groupParticipant"|"groupChild"|"groupSettings")) || p.get("modelId").is_some() || p["action"]=="close" && p["target"]=="templateEditor" || !core.mobile.valid(d)) {
                 return None;
             }
             peer.workspace.as_mut().map(|window| (id, window))

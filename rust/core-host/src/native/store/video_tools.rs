@@ -1,7 +1,53 @@
-//! Resolve video choices without rewriting legacy templates on read.
+//! Resolve video and group tool choices without rewriting legacy templates on read.
 use super::*;
 use crate::native::video;
 const NAMES: [&str; 3] = ["video_overview", "read_video_frames", "read_video"];
+
+const CROSS: [&str; 4] = [
+    "group_create_child",
+    "group_external_send",
+    "group_external_read",
+    "group_external_decide",
+];
+
+// Only exact, known legacy presets can acquire new tools without an explicit choice.
+fn cross_default(t: &Value) -> bool {
+    if let Some(v) = t["cross_default"].as_bool() {
+        return v;
+    }
+    if t["tools_explicit"] == true || CROSS.iter().any(|n| has(t, n)) {
+        return false;
+    }
+    let Some(tools) = t["tools"].as_array() else {
+        return false;
+    };
+    let base = [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "list_dir",
+        "get_current_time",
+        "glob_file",
+        "grep_file",
+        "read_image",
+        "run_command",
+        "read_spill",
+        "spawn_subagent",
+        "generate_image",
+        "browser_navigate",
+        "browser_click",
+        "browser_type",
+        "browser_snapshot",
+    ];
+    let ordinary = |n: &&str| !NAMES.contains(n) && !CROSS.contains(n);
+    let actual = tools
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(ordinary)
+        .collect::<std::collections::BTreeSet<_>>();
+    actual == base.into_iter().collect()
+        || actual == templates::DEFAULTS.into_iter().filter(ordinary).collect()
+}
 
 fn has(t: &Value, name: &str) -> bool {
     t["tools"]
@@ -10,15 +56,21 @@ fn has(t: &Value, name: &str) -> bool {
 }
 
 fn choices(t: &Value) -> Value {
-    if t["tool_policy_version"] == 1 {
+    if t["tool_policy_version"] == 1 && !CROSS.iter().any(|name| has(t, name)) {
         return t.get("tool_overrides").cloned().unwrap_or(json!({}));
     }
-    let mut overrides = json!({});
-    if t["tools"].as_array().is_none_or(Vec::is_empty)
-        || t["tools_explicit"] == true
-        || NAMES.iter().any(|name| has(t, name))
+    let mut overrides = t.get("tool_overrides").cloned().unwrap_or(json!({}));
+    if t["tool_policy_version"] != 1
+        && (t["tools"].as_array().is_none_or(Vec::is_empty)
+            || t["tools_explicit"] == true
+            || NAMES.iter().any(|name| has(t, name)))
     {
         for name in NAMES {
+            overrides[name] = json!(has(t, name));
+        }
+    }
+    if CROSS.iter().any(|n| has(t, n)) {
+        for name in CROSS {
             overrides[name] = json!(has(t, name));
         }
     }
@@ -30,9 +82,11 @@ pub(super) fn validate(input: &Value, patch: bool) -> Result<(), RpcError> {
         .as_object()
         .ok_or_else(|| invalid("toolOverrides 必须是对象"))?;
     for (name, value) in entries {
-        if !NAMES.contains(&name.as_str()) || !(value.is_boolean() || patch && value.is_null()) {
+        if (!NAMES.contains(&name.as_str()) && !CROSS.contains(&name.as_str()))
+            || !(value.is_boolean() || patch && value.is_null())
+        {
             return Err(invalid(
-                "仅可对三个视频工具指定 true、false 或 null 恢复默认",
+                "仅可对视频或跨群工具指定 true、false 或 null 恢复默认",
             ));
         }
     }
@@ -44,6 +98,7 @@ pub(super) fn save(
     source: &Value,
     draft: &Value,
     changed: &Value,
+    full_save: bool,
 ) -> Result<(), RpcError> {
     let mut selected = if !source.is_null() {
         choices(source)
@@ -58,6 +113,40 @@ pub(super) fn save(
     {
         selected = choices(&json!({"tools":[]}));
     }
+    // Saving video preferences alone must never opt a restricted template in.
+    let provided = changed.get("tools").is_some();
+    let ordinary = |v: &Value| {
+        v["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|n| !NAMES.contains(n) && !CROSS.contains(n))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let unchanged = full_save
+        && !source.is_null()
+        && ordinary(t) == ordinary(source)
+        && changed.get("toolOverrides").is_some()
+        && !CROSS.iter().any(|n| has(t, n));
+    let replacing = provided && !unchanged;
+    let inherit = if replacing {
+        cross_default(t)
+    } else if source.is_null() {
+        true
+    } else {
+        cross_default(source)
+    };
+    if replacing {
+        for n in CROSS {
+            selected.as_object_mut().unwrap().remove(n);
+            if CROSS.iter().any(|k| has(t, k)) {
+                selected[n] = json!(has(t, n));
+            }
+        }
+    }
+    t["cross_default"] = json!(inherit);
     if let Some(delta) = draft.get("toolOverrides") {
         validate(delta, true)?;
         for (name, value) in delta.as_object().unwrap() {
@@ -68,10 +157,9 @@ pub(super) fn save(
             }
         }
     }
-    t["tools"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|n| !NAMES.contains(&n.as_str().unwrap_or("")));
+    t["tools"].as_array_mut().unwrap().retain(|n| {
+        !NAMES.contains(&n.as_str().unwrap_or("")) && !CROSS.contains(&n.as_str().unwrap_or(""))
+    });
     t["tool_policy_version"] = json!(1);
     t["tool_overrides"] = selected;
     Ok(())
@@ -79,7 +167,9 @@ pub(super) fn save(
 
 pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
     let mut result = t["tools"].as_array().cloned().unwrap_or_default();
-    result.retain(|v| !NAMES.contains(&v.as_str().unwrap_or("")));
+    result.retain(|v| {
+        !NAMES.contains(&v.as_str().unwrap_or("")) && !CROSS.contains(&v.as_str().unwrap_or(""))
+    });
     let settings = choices(t);
     let kind = templates::external_kind(cfg, t);
     let p = &cfg["providers"][field(t, "provider")];
@@ -127,5 +217,66 @@ pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
             result.push(json!(name));
         }
     }
+    let default = cross_default(t);
+    for name in CROSS {
+        let choice = settings[name].as_bool();
+        let enabled = choice.unwrap_or(default);
+        if enabled {
+            result.push(json!(name));
+        }
+        states[name] = json!({"source":if choice.is_some() {"explicit"} else {"default"},
+            "enabled":enabled,"available":true,"defaultEnabled":default,
+            "reason":if enabled {""} else if choice.is_some() {"已关闭"} else {"沿用原工具限制"}});
+    }
     json!({"tools":result,"toolOverrides":settings,"toolStates":states})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cross_legacy_selection_and_member_cap() {
+        let cfg = json!({});
+        let mut t = json!({"tools":["read_file","write_file","edit_file","list_dir","get_current_time","glob_file","grep_file","read_image","run_command","read_spill","spawn_subagent","generate_image","browser_navigate","browser_click","browser_type","browser_snapshot"],"tool_policy_version":1,"tool_overrides":{"read_video":false}});
+        assert!(CROSS.iter().all(|k| has(&resolve(&cfg, &t), k)));
+        let mut x = t.clone();
+        save(
+            &mut x,
+            &t,
+            &json!({"toolOverrides":{"group_external_read":false}}),
+            &json!({}),
+            false,
+        )
+        .unwrap();
+        assert!(!has(&resolve(&cfg, &x), "group_external_read"));
+        assert_eq!(x["tool_overrides"]["read_video"], false);
+        let before = x.clone();
+        save(
+            &mut x,
+            &before,
+            &json!({"toolOverrides":{"group_external_read":null}}),
+            &json!({}),
+            false,
+        )
+        .unwrap();
+        assert!(has(&resolve(&cfg, &x), "group_external_read"));
+        assert!(
+            templates::effective_tools(&resolve(&cfg, &x), &json!({"toolsSubset":[]})).is_empty()
+        );
+        t["tools_explicit"] = json!(true);
+        assert!(!cross_default(&t));
+        for tools in [
+            json!([]),
+            json!(["read_file"]),
+            json!(["group_external_send"]),
+        ] {
+            assert!(!has(
+                &resolve(&cfg, &json!({"tools":tools})),
+                "group_external_read"
+            ));
+        }
+        let legacy = json!({"tools":["group_external_send"],"tool_policy_version":1});
+        assert!(has(&resolve(&cfg, &legacy), "group_external_send"));
+        assert!(!has(&resolve(&cfg, &legacy), "group_create_child"));
+    }
 }

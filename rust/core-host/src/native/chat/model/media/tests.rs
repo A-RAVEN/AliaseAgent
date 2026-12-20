@@ -599,6 +599,23 @@ async fn video_template_inheritance() {
     let info = member_info(&core, &sid, "A").unwrap();
     assert_eq!(info["toolStates"], row["toolStates"]);
     assert_eq!(std::fs::read(&core.config).unwrap(), before);
+    for (name,fields,enabled) in [
+        ("fresh",json!({}),true),
+        ("empty",json!({"tools":[],"toolOverrides":{"read_video":true}}),false),
+        ("limited",json!({"tools":["read_file"],"toolOverrides":{"video_overview":true}}),false),
+    ] {
+        let mut draft=json!({"provider":"P","name":name,"model":"m"});
+        draft.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        store::handle(&core,"template.save",&draft).await.unwrap().unwrap();
+        let cfg:Value=serde_json::from_slice(&std::fs::read(&core.config).unwrap()).unwrap();
+        let row=store::resolved_tools(&cfg,&cfg["agent_types"][name]);
+        for k in ["group_create_child","group_external_read","group_external_send","group_external_decide"] {
+            assert_eq!(row["toolStates"][k]["enabled"],enabled,"{name} {k}");
+        }
+    }
+    let empty_patch=json!({"name":"fresh","changes":{"tools":[],"toolOverrides":{"read_video":false}}});
+    let replaced=store::handle(&core,"template.patch",&empty_patch).await.unwrap().unwrap();
+    assert_eq!(replaced["template"]["toolStates"]["group_external_send"]["enabled"],false);
     let change = |delta: Value| json!({"name":"general","changes":delta});
     let off = change(json!({"toolOverrides":{"video_overview":false}}));
     let patched = store::handle(&core, "template.patch", &off)

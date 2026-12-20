@@ -2075,10 +2075,12 @@ async fn cross_group_projection_and_decision() {
     b.lease["clientSendId"] = d["clientSendId"].clone();
     work_call(&b, "claim", json!({"action":"claim","id":job["id"]})).unwrap();
     let submitted = work_call(&b, "submit", json!({"action":"submit","id":job["id"]})).unwrap();
+    assert!(participation::pending(&db(&core).unwrap(),&sid,"A").unwrap());
     let mut decision = json!({"action":"confirm","groupId":target,"id":job["id"],"requestId":d["requestId"],"updatedAt":job["updatedAt"]});
     assert!(cross::decide(&a, &decision).is_err());
     decision["updatedAt"] = submitted["updatedAt"].clone();
     cross::decide(&a, &decision).unwrap();
+    assert!(!participation::pending(&db(&core).unwrap(),&sid,"A").unwrap());
     {
         let c = db(&core).unwrap();
         cross::live(&c, &b).unwrap();
@@ -2508,4 +2510,110 @@ async fn mcp_authorized_member_uses_discovered_service() {
     work_call(&a,"submit",json!({"action":"submit","id":job["id"]})).unwrap();
     a.finish();
     crate::native::mcp::stop(&core).await;
+}
+
+#[tokio::test]
+async fn directed_events_recheck_identity_scope_and_exact_consumption() {
+    let scratch=Scratch::new();
+    let core=fixture::core(&scratch.0);
+    let sid=tracked_group(&core);
+    let a=work_turn(&core,&sid,"A");
+    let b=work_turn(&core,&sid,"B");
+    let target=new_id();
+    {
+        let mut c=db(&core).unwrap();
+        c.execute("INSERT INTO sessions(id,kind,created_at,updated_at) VALUES(?,'group',1,1)",[&target]).unwrap();
+        c.execute("INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq) VALUES('p',?1,?2,'A','guest',1,1,1,5)",params![target,sid]).unwrap();
+        let tx=c.transaction().unwrap();
+        participation::mention(&tx,&target,"p",8).unwrap();
+        tx.rollback().unwrap();
+        participation::mention(&c,&target,"p",5).unwrap();
+        assert!(!participation::pending(&c,&sid,"A").unwrap());
+        for n in [8,8,9] {participation::mention(&c,&target,"p",n).unwrap();}
+        participation::read_back(&c,&json!({"id":"p"}),None,None,&[],&[json!({"seq":8})]).unwrap();
+    }
+    assert!(participation::take(&b).unwrap().is_empty());
+    let first=participation::take(&a).unwrap();
+    assert_eq!(first.len(),1);
+    assert!(first[0].contains(r#""ref":"9""#));
+    participation::uploaded(&a,&[],false).unwrap();
+    assert!(participation::pending(&db(&core).unwrap(),&sid,"A").unwrap());
+    participation::uploaded(&a,&[json!({"role":"user","content":[{"type":"text","text":first[0]}]})],false).unwrap();
+    assert!(!participation::pending(&db(&core).unwrap(),&sid,"A").unwrap());
+    assert_eq!(db(&core).unwrap().query_row("SELECT consumed FROM participation_events WHERE ref='9'",[],|r|r.get::<_,String>(0)).unwrap(),a.run_id);
+    assert!(participation::take(&a).unwrap().is_empty());
+    {
+        let c=db(&core).unwrap();
+        participation::mention(&c,&target,"p",10).unwrap();
+        c.execute("UPDATE external_participants SET revoked=2 WHERE id='p'",[]).unwrap();
+        c.execute("INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq) VALUES('new',?1,?2,'A','guest',1,1,1,10)",params![target,sid]).unwrap();
+        participation::mention(&c,&target,"p",11).unwrap();
+    }
+    assert!(participation::take(&a).unwrap().is_empty());
+    b.finish(); a.finish();
+}
+
+#[tokio::test]
+async fn queued_participant_notifications_publish_only_final_choice() {
+    let scratch = Scratch::new();
+    let (core,_events)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let mut a=work_turn(&core,&sid,"A");
+    let floor=Arc::new(AsyncMutex::new(()));
+    let voice=Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor.clone()).await,0));
+    a.speech=Some(voice.clone());
+    voice.handoff();
+    let hold=floor.lock_owned().await;
+    for (p,name) in [("old","Helen"),("next","Bob")] {
+        db(&core).unwrap().execute("INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq) VALUES(?1,?2,'another','member-'||?1,?3,1,1,1,0)",params![p,sid,name]).unwrap();
+    }
+    let send=|id:&str,input:Value| speech_tool(&a,id,"group_send",input).unwrap();
+    let first=send("send-one",json!({"message":"one","notifyParticipantId":"old"}));
+    send("correct",json!({"action":"update","id":first["id"],"message":"one again","notifyParticipantId":"next"}));
+    send("edit",json!({"action":"update","id":first["id"],"message":"final"}));
+    let second=send("send-two",json!({"message":"two","notifyParticipantId":"old"}));
+    send("clear",json!({"action":"update","id":second["id"],"message":"two","notifyParticipantId":null}));
+    let third=send("send-three",json!({"message":"three","notifyParticipantId":"old"}));
+    send("withdraw",json!({"action":"withdraw","id":third["id"]}));
+    send("plain",json!({"message":"@Helen"}));
+    assert_eq!(db(&core).unwrap().query_row("SELECT count(*) FROM participation_events",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    drop(hold);
+    voice.finish(&a,false).await.unwrap();
+    let result=db(&core).unwrap().query_row("SELECT count(*),participant,content FROM participation_events n JOIN messages m ON n.ref=cast(m.seq AS TEXT)",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).unwrap();
+    assert_eq!(result,(1,"next".into(),"final".into()));
+    a.finish();
+}
+
+#[tokio::test]
+async fn terminal_event_survives_running_read_and_targets_only_its_recipient(){
+    let scratch=Scratch::new();
+    let core=fixture::core(&scratch.0);
+    let sid=tracked_group(&core);
+    let a=work_turn(&core,&sid,"A");
+    {
+        let c=db(&core).unwrap();
+        c.execute("INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('dest','group',1,1)",[]).unwrap();
+        c.execute("INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq) VALUES('guest','dest',?,'A','guest',1,1,1,0)",[&sid]).unwrap();
+        c.execute("INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,status,created) VALUES('r',?,'A','c','hash','send','dest','guest','running',1)",[&sid]).unwrap();
+        c.execute("UPDATE delegations SET status='failed' WHERE id='r'",[]).unwrap();
+        participation::read_back(&c,&json!({"id":"guest"}),Some("r"),Some("running"),&[],&[]).unwrap();
+        assert!(participation::pending(&c,&sid,"A").unwrap());
+        assert!(!participation::pending(&c,&sid,"B").unwrap());
+    }
+    let staged=participation::take(&a).unwrap();
+    assert_eq!(staged.len(),1);
+    assert!(staged[0].contains("failed"));
+    let c=db(&core).unwrap();
+    participation::mention(&c,"dest","guest",99).unwrap();
+    drop(c);
+    participation::finish(&a,false).unwrap();
+    let state=|x:&str|db(&core).unwrap().query_row("SELECT consumed,failure FROM participation_events WHERE ref=?",[x],|r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,Option<String>>(1)?))).unwrap();
+    assert_eq!(state("r"),(None,Some("delivery_failed".into())));
+    assert_eq!(state("99"),(None,None));
+    assert_eq!(participation::take(&a).unwrap().len(),1);
+    participation::uploaded(&a,&[],false).unwrap();
+    participation::finish(&a,true).unwrap();
+    assert_eq!(state("99"),(None,Some("omitted".into())));
+    assert_eq!(state("r"),(None,Some("delivery_failed".into())));
+    a.finish();
 }

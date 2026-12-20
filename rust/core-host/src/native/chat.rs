@@ -15,6 +15,7 @@ use tokio::sync::{
 mod board;
 pub(super) mod brief;
 mod cross;
+pub(super) mod participation;
 mod display;
 pub(crate) mod external;
 mod fold;
@@ -254,6 +255,7 @@ struct Turn {
     run_id: String,
     video: Arc<Mutex<model::media::Delivery>>,
     positions: Arc<Mutex<display::Positions>>,
+    reminders: Arc<Mutex<Vec<(i64,String)>>>,
     work_execution: Option<String>,
     speech: Option<Arc<speech::Speech>>,
     delegated_by: Option<Arc<Turn>>,
@@ -289,6 +291,7 @@ impl Turn {
             run_id: new_id(),
             video: Default::default(),
             positions: Default::default(),
+            reminders: Default::default(),
             work_execution: None,
             speech: None,
             delegated_by: None,

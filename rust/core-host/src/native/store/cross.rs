@@ -17,22 +17,24 @@ pub(crate) fn owner(c: &Connection, id: &str) -> Result<Option<String>, RpcError
 pub(super) fn decorate(c: &Connection, g: &mut Value) -> Result<(), RpcError> {
     let id = field(g, "id");
     let mut q = c.prepare(
-        "SELECT id,source,member,name,can_read,can_send,can_delegate,after_seq,revoked
+        "SELECT id,source,member,name,can_read,can_send,can_delegate,after_seq,revoked,
+                (SELECT failure FROM participation_events WHERE participant=external_participants.id AND kind='mention' ORDER BY seq DESC LIMIT 1)
             FROM external_participants
             WHERE target=?
             ORDER BY rowid",
     )?;
-    let participants=q.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"sourceMemberId":r.get::<_,String>(2)?,"name":r.get::<_,String>(3)?,"read":r.get::<_,bool>(4)?,"send":r.get::<_,bool>(5)?,"delegate":r.get::<_,bool>(6)?,"historyAfterSeq":r.get::<_,i64>(7)?,"revokedAt":r.get::<_,Option<i64>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let participants=q.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"sourceMemberId":r.get::<_,String>(2)?,"name":r.get::<_,String>(3)?,"read":r.get::<_,bool>(4)?,"send":r.get::<_,bool>(5)?,"delegate":r.get::<_,bool>(6)?,"historyAfterSeq":r.get::<_,i64>(7)?,"revokedAt":r.get::<_,Option<i64>>(8)?,"mentionFailure":r.get::<_,Option<String>>(9)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let external = participants.iter().any(|p| p["id"] == g["ownerMemberId"]);
     let mut q = c.prepare(
-        "SELECT id,source,target,source_send,target_send,trigger_seq,previous,status,reason
+        "SELECT id,source,target,source_send,target_send,trigger_seq,previous,status,reason,
+            (SELECT failure FROM participation_events WHERE request=delegations.id AND failure IS NOT NULL ORDER BY seq DESC LIMIT 1)
             FROM delegations
             WHERE (target=?1
             OR source=?1)
             AND operation='send'
             ORDER BY rowid DESC",
     )?;
-    g["delegations"]=Value::Array(q.query_map([id],|r|Ok(json!({"requestId":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"groupId":r.get::<_,String>(2)?,"sourceClientSendId":r.get::<_,Option<String>>(3)?,"clientSendId":r.get::<_,String>(4)?,"triggerSeq":r.get::<_,i64>(5)?,"previousRequestId":r.get::<_,Option<String>>(6)?,"status":r.get::<_,String>(7)?,"reason":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
+    g["delegations"]=Value::Array(q.query_map([id],|r|Ok(json!({"requestId":r.get::<_,String>(0)?,"sourceGroupId":r.get::<_,String>(1)?,"groupId":r.get::<_,String>(2)?,"sourceClientSendId":r.get::<_,Option<String>>(3)?,"clientSendId":r.get::<_,String>(4)?,"triggerSeq":r.get::<_,i64>(5)?,"previousRequestId":r.get::<_,Option<String>>(6)?,"status":r.get::<_,String>(7)?,"reason":r.get::<_,Option<String>>(8)?,"noticeFailure":r.get::<_,Option<String>>(9)?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
     g["externalParticipants"] = Value::Array(participants);
     g["ownerKind"] = json!(if external { "external" } else { "internal" });
     Ok(())
@@ -230,7 +232,12 @@ fn lookup(c: &Connection, p: &Value) -> RpcResult {
             )
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(json!({"requests":requests,"audit":log}))
+    let mut events=vec![];
+    for row in &requests {
+        let mut q=c.prepare("SELECT seq,kind,ref,version,outcome,consumed,failure FROM participation_events WHERE request=? ORDER BY seq")?;
+        for item in q.query_map([row["requestId"].as_str()],|r|Ok(json!({"eventId":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"ref":r.get::<_,String>(2)?,"version":r.get::<_,i64>(3)?,"outcome":r.get::<_,Option<String>>(4)?,"consumed":r.get::<_,Option<String>>(5)?,"failure":r.get::<_,Option<String>>(6)?,"requestId":row["requestId"]})))? { events.push(item?); }
+    }
+    Ok(json!({"requests":requests,"audit":log,"events":events}))
 }
 
 pub(crate) fn create(c: &Connection, cfg: &Value, p: &Value) -> RpcResult {

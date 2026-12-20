@@ -1,3 +1,4 @@
+import { failureReason } from './Participants';
 import { childMemberName } from './childMemberName';
 import { useEffect, useRef, useState } from 'react';
 import type { GroupSummary } from '../protocol';
@@ -87,20 +88,10 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
         return <div key={d.requestId} className="flex flex-wrap gap-2 py-1">
           {target ? go(target.id, (incoming ? '回到来源 · ' : '前往 · ') + target.title) : '关联群不可访问'}
           <span>#{d.triggerSeq} {status[d.status] ?? d.status}</span>
+          {d.noticeFailure && <span>提醒未送达，{failureReason(d.noticeFailure)}。可查看原委托进度</span>}
           {d.previousRequestId && <span>追问 #{history.find(h => h.requestId === d.previousRequestId)?.triggerSeq ?? '历史委托'}</span>}
         </div>;
       })}
-      {visitors.map(p => <div key={p.id} className="flex flex-wrap items-center gap-2 py-1">
-        <strong>{p.name} · {group.ownerMemberId === p.id ? '外部群主' : '外部参与者'}</strong>
-        {[p.read && '读取', p.send && '发言', p.delegate && '委托'].filter(Boolean).join(' / ')}
-        {p.sourceGroupId && others.some(g => g.id === p.sourceGroupId) && go(p.sourceGroupId, '归属群')}
-        {!remote && group.ownerMemberId !== p.id && <>
-          {p.read && p.send && p.delegate && <button className={link} disabled={busy} onClick={() =>
-            void update('group.owner.transfer', {groupId, participantId:p.id, expectedOwnerMemberId:group.ownerMemberId})}>转让群主</button>}
-          <button className="text-danger" disabled={busy} onClick={() =>
-            void update('group.participant.revoke', {groupId, participantId:p.id})}>撤销</button>
-        </>}
-      </div>)}
       {remote ? <p className="py-2 text-muted">请在电脑端管理群关系和参与权限。</p> :
       <fieldset disabled={busy} className="space-y-3 py-2">
         <div className="flex flex-wrap gap-2">
@@ -111,6 +102,7 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
               }
               setIntent(intent===action ? undefined : action);}}>{label}</button>)}
         </div>
+        {(intent==='child'||intent==='grant') && <p className="text-muted">点名和委托提醒可能唤醒接收方并产生模型调用费用。</p>}
         {intent === 'child' && <form data-workspace-editor="groupChild" data-workspace-id={groupId}
           data-dirty={touched} data-pending={busy} data-creator={selected?.id} data-template={template} data-auto={!memberName?.trim()} data-conflict={naming.conflict}
           className="flex flex-wrap items-center gap-2" onChange={() => { key.current = ''; setTouched(true); }} onSubmit={e => {

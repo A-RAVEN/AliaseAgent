@@ -6,7 +6,7 @@ const fields = {
   commandSettings: [],
   groupCreate: ['ownerName', 'commonNotes'],
   groupInvite: ['template', 'name'],
-  groupSettings: [], groupChild: [],
+  groupSettings: [], groupChild: [], groupParticipant: [],
   groupComposer: ['message'],
 } as const;
 
@@ -14,6 +14,7 @@ export type EditorTarget = {
   [K in keyof typeof fields]: { target: K; focus?: typeof fields[K][number] } &
     (K extends 'groupSettings'|'groupChild'|'templateEditor' ? {action?:'close'} : unknown) &
     (K extends 'templateEditor' ? {modelId?:string} : unknown) &
+    (K extends 'groupParticipant' ? {participantId?:string} : unknown) &
     (K extends 'groupChild' ? {templateName?:string;sourceMemberId?:string} : unknown) &
     (K extends 'groupComposer' ? { clientSendId?: string; display?: 'all'|'default'|'brief'; expanded?: boolean; messageSeq?: number } : unknown) &
     (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' ? { id?: never } : { id: string })
@@ -26,6 +27,7 @@ export function isEditor(value: unknown): value is EditorTarget {
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
   if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
+  if(p.target==='groupParticipant')return Object.keys(p).length===2 || (Object.keys(p).length===3 && typeof p.participantId==='string' && !!p.participantId.trim());
   if ('action' in p) return ['groupSettings','groupChild','templateEditor'].includes(p.target)
     && p.action==='close' && Object.keys(p).length===3;
   if ('modelId' in p) return p.target==='templateEditor' && typeof p.modelId==='string' && !!p.modelId.trim() && Object.keys(p).length===3;
@@ -87,6 +89,10 @@ export function focusEditor(editor: EditorTarget) {
 }
 
 export function inspectEditor(editor: EditorTarget) {
+  if(editor.target==='groupParticipant'){
+    const row=Array.from(document.querySelectorAll<HTMLElement>('[data-target-group][data-participant]')).find(e=>e.dataset.targetGroup===editor.id&&!e.closest('[hidden],[inert],[aria-hidden="true"]'));
+    return {matched:editor.participantId?row?.dataset.participant===editor.participantId:!row && Array.from(document.querySelectorAll('[data-workspace-editor="groupComposer"]')).some(e=>e.getAttribute('data-workspace-id')===editor.id)};
+  }
   const root = foreground();
   if (!root || !matches(root, editor)) return {matched: false};
   if (editor.target === 'groupComposer' && (editor.clientSendId || editor.display)) {

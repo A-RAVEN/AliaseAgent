@@ -409,3 +409,29 @@ CREATE TABLE IF NOT EXISTS group_briefs (
   origin TEXT NOT NULL, state TEXT NOT NULL, body TEXT, usage TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_group_brief ON group_briefs(sid,reader,cache_id);
+
+-- A fact has one stable id per recipient. Delivery never owns work status.
+CREATE TABLE IF NOT EXISTS participation_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  participant TEXT NOT NULL REFERENCES external_participants(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, ref TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+  request TEXT, outcome TEXT, consumed TEXT, failure TEXT,
+  UNIQUE(participant,kind,ref,version)
+);
+CREATE INDEX IF NOT EXISTS pending_participation ON participation_events(participant,seq) WHERE consumed IS NULL;
+CREATE TRIGGER IF NOT EXISTS notify_delegation AFTER UPDATE OF status ON delegations
+ WHEN NEW.operation='send' AND NEW.status NOT IN ('accepted','running') AND OLD.status IN ('accepted','running')
+ BEGIN
+ INSERT OR IGNORE INTO participation_events(participant,kind,ref,request,outcome)
+ SELECT id,'result',NEW.id,NEW.id,NEW.status FROM external_participants
+ WHERE id=NEW.participant AND target=NEW.target AND revoked IS NULL AND can_send;
+END;
+CREATE TRIGGER IF NOT EXISTS notify_review AFTER UPDATE OF state ON group_work
+ WHEN NEW.state='submitted' AND OLD.state<>'submitted'
+ BEGIN
+ INSERT OR IGNORE INTO participation_events(participant,kind,ref,version,request)
+ SELECT e.id,'review',NEW.id,NEW.updated,d.id FROM delegations d
+ JOIN external_participants e ON e.id=d.participant AND e.target=NEW.sid
+ JOIN sessions s ON s.id=e.target AND s.owner_member_id=e.id
+ WHERE d.id=NEW.request_id AND d.target=NEW.sid AND e.revoked IS NULL AND e.can_delegate AND e.can_read;
+END;

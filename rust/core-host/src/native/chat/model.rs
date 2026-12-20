@@ -530,8 +530,12 @@ pub(super) async fn request(
                 break Err(failed("gateway_missing_terminal"));
             };
             if let GatewayEvent::Uploaded{sha256,bytes}=ev {
+                if !summary {
+                    let delivered=participation::uploaded(turn,messages,false)?;
+                    if !delivered.is_empty(){record.data["participationEvents"]=json!(delivered);}
+                }
                 record.uploaded(turn,sha256,bytes);
-                if !summary {capture(turn,cfg,system,messages,definitions,record)}
+                if !summary {capture(turn,cfg,system,messages,definitions,record);}
                 continue;
             }
             if let GatewayEvent::Done{usage:raw,code,stop_reason,..}=&ev{
@@ -1223,6 +1227,7 @@ pub(super) async fn execute(
         work::describe_access(turn, cfg, &mut defs)?;
         if turn.speech.is_some() {
             speech::configure(&mut system, &mut defs);
+            participation::roster(turn,&mut system)?;
         }
     }
     if attempt.reviews > 0 {
@@ -1236,7 +1241,10 @@ pub(super) async fn execute(
                 "group_work_runner_incompatible: 外部运行器未提供可强制的工具限制，已拒绝启动",
             ));
         }
+        let notices=participation::take(turn)?;
+        for notice in &notices { system.push_str(notice); }
         let result = external::execute(turn, cfg, meter, attempt, &system, &defs).await;
+        if result.is_ok(){participation::uploaded(turn,&[],true)?;}
         let _drained = turn.effects.write().await;
         turn.check()?;
         let mut reply = result?;
@@ -1294,6 +1302,12 @@ pub(super) async fn execute(
         } else {
             vec![]
         };
+        for notice in participation::take(turn)? {
+            let block=json!({"type":"text","text":notice});
+            if let Some(end)=attempt.messages.last_mut().filter(|m|m["role"]=="user" && m["content"].is_array()){
+                end["content"].as_array_mut().unwrap().push(block);
+            } else { attempt.messages.push(json!({"role":"user","content":[block]})); }
+        }
         media::attach_results(turn,&mut attempt.messages);
         media::fit_media(cfg, &system, &defs, &mut attempt.messages)?;
         let mut budget = attempt.projection.fit(
