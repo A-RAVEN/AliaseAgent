@@ -25,6 +25,6 @@
 ## 唯一开发版
 
 - 原地更新 E:/Projects/AliasAgent/shell/dist/AliasAgent.Desktop.exe 配套的开发核心和 Web。原壳不变。前后任务空闲、草稿无文字或附件。closed-49972、closed-53444 记录旧进程和端口释放。第一次更新的 pc-before、cleared、pc-template-update、pc-after 记录空设置清除、模板「开发协作 · Max」跟随、原生图 qwen-token-plan/wan2.7-image 不变。未知作业 vjob_73b8e22f-f4c1-4b2d-a8b9-08be6a5897b8 的 get、cancel、resume 均返回 -32602 视频作业不存在，定位未命中，无新增作业。
-- 最终窗口 39432，核心服务 4744 和同组进程 49420，数据根 C:/Users/76956/.aliasagent-dev。final-identity.json 核对三个进程、端口和六项哈希。final-global、final-template、final-jobs 的 JSON 与同名实窗 PNG 对照，默认 unset、模板 inherit，均未设置，原群为空列表。final-state.json 核对生图、模板和原群保留。video_post 已复核新制品与实窗。保留原先运行的开发版所对应的新版窗口。未打开正式版。
+- 最终窗口 39432，监听宿主 4744 和 core.ping 返回的核心进程 49420，数据根 C:/Users/76956/.aliasagent-dev。final-identity.json 核对三个进程、端口和六项哈希。final-global、final-template、final-jobs 的 JSON 与同名实窗 PNG 对照，默认 unset、模板 inherit，均未设置，原群为空列表。final-state.json 核对生图、模板和原群保留。video_post 已复核新制品与实窗。保留原先运行的开发版所对应的新版窗口。未打开正式版。
 
 本机没有获准的视频生成目标。真实计费生成、远端下载和生成结果在真实群里的播放未实测。当前 Magpie 不支持远端取消，停止本机等待后仍可能计费。

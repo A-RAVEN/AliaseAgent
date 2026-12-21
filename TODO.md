@@ -19,8 +19,8 @@
 ## 群聊视频能力
 
 - [ ] [群视频附件、默认原生理解、概览与连续帧精读](openspec/changes/add-native-video-and-frame-reading/tasks.md)
-- [ ] [第七批开发群自主分工](openspec/changes/evaluate-autonomous-group-development/tasks.md)，以异步视频生成全流程为开发目标，观察实际组织方式与工程结果
-- [ ] [异步视频生成与群内交付](openspec/changes/add-async-video-generation/tasks.md)，依赖群视频附件与权限
+- [x] [第七批开发群自主分工](openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)已完成评估。原群委托失败，保留原始记录与群外修正归属。
+- [x] [异步视频生成与群内交付](openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)已更新开发版。已验配置、空作业和受控协议，未调用真实计费生成。
 
 ## 2026-12-19 活跃变更清理
 
