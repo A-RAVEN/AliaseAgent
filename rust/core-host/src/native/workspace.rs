@@ -12,7 +12,7 @@ pub(super) struct Window {
 pub(super) fn is_editor(p: &Value) -> bool {
     matches!(
         p["target"].as_str(),
-        Some("video" | "groupParticipant" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings")
+        Some("groupTool" | "reference" | "video" | "groupParticipant" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings")
     )
 }
 
@@ -53,6 +53,35 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             "SELECT EXISTS(SELECT 1 FROM videos v JOIN sessions s ON s.id=v.draft_group WHERE v.id=? AND s.id=? AND s.kind='group' AND v.scope='local' AND v.session_id IS NULL AND v.author IS NULL)",
             [p["videoId"].as_str().unwrap(),p["id"].as_str().unwrap()],|row|row.get::<_,bool>(0))?;
         return if own {Ok(())} else {Err(RpcError::invalid("没有属于目标群的本地视频草稿"))}
+    }
+    if target=="groupTool" {
+        if p.as_object().unwrap().len()!=5 {return Err(invalid())}
+        let sid=p["id"].as_str().ok_or_else(invalid)?;
+        let member=p["memberId"].as_str().ok_or_else(invalid)?;
+        let call=p["toolCallId"].as_str().ok_or_else(invalid)?;
+        let seq=p["messageSeq"].as_i64().filter(|&s|s>0).ok_or_else(invalid)?;
+        let ok=core.db.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages m,json_each(m.tool_calls) j WHERE m.session_id=? AND m.author=? AND m.seq=? AND m.visibility='private-to-author' AND json_extract(j.value,'$.id')=?)",
+            rusqlite::params![sid,member,seq,call],|r|r.get::<_,bool>(0))?;
+        return if ok {Ok(())}else{Err(invalid())}
+    }
+    if target == "reference" {
+        let sid = p["id"].as_str().filter(|s|!s.is_empty()).ok_or_else(invalid)?;
+        let len = p.as_object().unwrap().len();
+        if method == "workspace.inspect" {
+            return if len == 2 { Ok(()) } else { Err(invalid()) };
+        }
+        match p["action"].as_str() {
+            Some("previous" | "next" | "close") if len == 3 => return Ok(()),
+            Some("open") if len == 5 && p["reference"].as_str().is_some_and(|s|!s.trim().is_empty()) => {
+                let seq = p["seq"].as_i64().filter(|s|(1..1_i64<<53).contains(s)).ok_or_else(invalid)?;
+                if core.db.lock().unwrap().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND seq=? AND visibility='public')",
+                    rusqlite::params![sid,seq],|r|r.get::<_,bool>(0))? { return Ok(()); }
+            }
+            _ => {}
+        }
+        return Err(invalid());
     }
     if target=="video"{
         let id=p["id"].as_str().filter(|id|id.starts_with("vid_")).ok_or_else(invalid)?;
@@ -177,11 +206,13 @@ fn summary(state: &Value) -> RpcResult {
             "draftVersion"=>value.as_str().is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()),
             "videoIds"=>value.as_array().is_some_and(|a|a.iter().all(|v|v.as_str().and_then(|s|s.strip_prefix("vid_")).is_some_and(|s|uuid::Uuid::parse_str(s).is_ok()))),
             "display"=>matches!(value.as_str(),Some("all"|"default"|"brief")),
-            "messageSeq"=>value.as_u64().is_some(),
+            "firstSeq"|"lastSeq"|"loadedCount"|"messageSeq"=>value.as_u64().is_some(),
+            "filled"=>value.is_boolean(),
             "modelSelected"|"imageEnabled"|"needsConfirmation"|"nameConflict"|"automaticName"|"inProcess"|"playable"|"importing"|"expanded"=>value.is_boolean(),
             "videoId"=>value.as_str().is_some_and(|s|s.starts_with("vid_") && uuid::Uuid::parse_str(&s[4..]).is_ok()),
             "start"|"end"|"textLength"=>value.as_u64().is_some(),
-            "decodedFrames"|"readyState"|"mediaError"=>value.as_u64().is_some(),
+            "startLine"|"endLine"|"startByte"|"endByte"|"decodedFrames"|"readyState"|"mediaError"=>value.as_u64().is_some(),
+            "open"|"hasPrevious"|"hasNext"=>value.is_boolean(),
             "timeMs"|"durationMs"=>value.as_f64().is_some_and(|n|n>=0.&&n<=610000.),
             "muted"|"paused"|"seeked"|"loading"|"failed"=>value.is_boolean(),
             "advancedOpen" | "matched" | "dirty" | "pending" | "fieldVisible" | "saveVisible" | "cancelVisible" => {
@@ -294,7 +325,7 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
     let (id, rx) = {
         let mut peers = core.peers.lock().unwrap();
         let mut windows = peers.iter_mut().filter_map(|(&id, peer)| {
-            if method=="group.draft.attachVideo" && peer.device.is_some(){return None;}
+            if (method=="group.draft.attachVideo" || p["target"] == "reference") && peer.device.is_some(){return None;}
             if peer.device.as_ref().is_some_and(|d| matches!(p["target"].as_str(), Some("codexAccount"|"commandSettings"|"groupParticipant"|"groupChild"|"groupSettings")) || p.get("modelId").is_some() || p["action"]=="close" && p["target"]=="templateEditor" || !core.mobile.valid(d)) {
                 return None;
             }
@@ -307,22 +338,18 @@ pub(super) async fn editor(core: &Core, method: &str, p: &Value) -> RpcResult {
             return Err(RpcError::invalid("有多个工作区，无法唯一定位窗口"));
         }
         if method == "workspace.show" {
-            core.send(
-                id,
-                &json!({"jsonrpc":"2.0","method":method,"params":p}).to_string(),
-            );
+            core.workspace_output(id,
+                &json!({"jsonrpc":"2.0","method":method,"params":p}).to_string())?;
             return Ok(json!({"requested":true}));
         }
         if window.query.as_ref().is_some_and(|(_, tx)| !tx.is_closed()) {
             return Err(RpcError::invalid("工作区正在核对，请稍后重试"));
         }
         let (tx, rx) = oneshot::channel();
-        window.query = Some((token.clone(), tx));
-        core.send(
-            id,
+        core.workspace_output(id,
             &json!({"jsonrpc":"2.0","method":method,"params":{"token":token,"editor":p}})
-                .to_string(),
-        );
+                .to_string())?;
+        window.query = Some((token.clone(), tx));
         (id, rx)
     };
     match tokio::time::timeout(Duration::from_secs(2), rx).await {
@@ -400,6 +427,32 @@ mod tests {
         from_window(&core,4,"workspace.report",&report).unwrap();
         assert_eq!(query.await.unwrap().unwrap(),report["state"]);
         assert!(summary(&json!({"matched":true,"path":"private"})).is_err());
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reference_editor_scope_and_summary() {
+        let root = std::env::temp_dir().join(new_id());
+        std::fs::create_dir_all(&root).unwrap();
+        let core=fixture::core(&root);
+        core.db.lock().unwrap().execute_batch(
+            "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',1,1);
+             INSERT INTO messages(id,session_id,seq,role,content,author,visibility,created_at)
+             VALUES('msg','g',3,'assistant','[sample](sample.txt:36001)','a','public',1),
+             ('other','g',4,'assistant','sample.txt:36001','a','private-to-author',1);").unwrap();
+        let mut open=json!({"target":"reference","id":"g","action":"open","seq":3,"reference":"sample.txt:36001"});
+        validate(&core,"workspace.show",&open).unwrap();
+        assert!(validate(&core,"workspace.inspect",&open).is_err());
+        open["seq"]=json!(4);
+        assert!(validate(&core,"workspace.show",&open).is_err());
+        for action in ["previous","next","close"] {
+            validate(&core,"workspace.show",&json!({"target":"reference","id":"g","action":action})).unwrap();
+        }
+        validate(&core,"workspace.inspect",&json!({"target":"reference","id":"g"})).unwrap();
+        summary(&json!({"matched":true,"open":true,"messageSeq":3,"startLine":35990,"endLine":36020,
+             "startByte":2900000,"endByte":2950000,"hasPrevious":true,"hasNext":true,"loading":false,"failed":false})).unwrap();
+        assert!(summary(&json!({"matched":true,"open":true,"content":"hidden"})).is_err());
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
     }

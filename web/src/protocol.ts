@@ -1,4 +1,5 @@
 import { inspectVideo } from './components/Video';
+import { inspectPreview, showPreview } from './workspace/reference';
 // 无头核心的线上契约，与 Rust 核心的 RPC 和事件格式保持一致。
 //
 // 只覆盖 web 客户端用到的字段；未知字段一律按 unknown 处理（不假装知道）。
@@ -263,7 +264,7 @@ export interface Message {
   id: string;
   hasProcess?: boolean;
   missingDelivery?:boolean;
-  presentation?: { clientSendId: string; order: number; seq: number; position: 'main' | 'process'; firstFolded?: number; attemptId?:string; partial?:boolean; validTitles?: string[];
+  presentation?: { questionSeq?:number; clientSendId: string; order: number; seq: number; position: 'main' | 'process'; firstFolded?: number; attemptId?:string; partial?:boolean; validTitles?: string[];
     delivery?: {workId:string; submit:number; confirm:number}[]; attention?:string; reminders?:string[]; answeredClientSendId?:string; source?:string; stepId?:string; audience?:string; reason: string; pending?: boolean };
   clientSendId?: string;
   seq: number | null;
@@ -430,6 +431,7 @@ export class RpcClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatInFlight = false;
+  private pieceProgress?: () => void;
 
   onEvent(handler: (event: AgentEvent) => void): () => void {
     this.eventHandlers.add(handler);
@@ -552,6 +554,7 @@ export class RpcClient {
       let settled = false;
       const endpoint = new URL(url, globalThis.location?.href);
       if (isPhoneViewport()) endpoint.searchParams.set('chat', 'compact');
+      endpoint.searchParams.set('wire','pieces');
       const socket = this.createSocket(endpoint.toString());
       this.socket = socket;
 
@@ -584,8 +587,27 @@ export class RpcClient {
         }
         this.scheduleReconnect();
       };
+      let fragments:string[]=[];
+      let bytes=0;
       socket.onmessage = (message) => {
-        if (this.socket === socket) this.handleMessage(message.data);
+        if(this.socket!==socket) return;
+        const part=message.data;
+        if(typeof part==='string' && (part.startsWith('~1')||part.startsWith('~0'))){
+          const body=part.slice(2);
+          const size = new TextEncoder().encode(body).length;
+          bytes += size;
+          // Intermediate pieces fill 16 KiB up to the last UTF-8 boundary.
+          if (!body || bytes > 48*1024*1024 || size > 16384 || (part[1]==='1' && size < 16384-3)) {
+            this.markDead();return;
+          }
+          fragments.push(body);
+          this.pieceProgress?.();
+          if(part[1]==='1')return;
+          const json=fragments.join('');
+          fragments=[];bytes=0;
+          this.handleMessage(json);
+        } else if(bytes>0) this.markDead();
+        else this.handleMessage(part);
       };
     });
   }
@@ -634,6 +656,7 @@ export class RpcClient {
       this.heartbeatTimer = null;
     }
     this.heartbeatInFlight = false;
+    this.pieceProgress=undefined;
   }
 
   private sendHeartbeat(): void {
@@ -642,23 +665,33 @@ export class RpcClient {
     if (!socket || socket.readyState !== SOCKET_OPEN) return;
     this.heartbeatInFlight = true;
     let settled = false;
-    const timeout = setTimeout(() => {
+    const expired = () => {
       if (settled) return;
       settled = true;
       this.heartbeatInFlight = false;
       if (this.socket === socket) this.markDead();
-    }, this.config.heartbeatTimeoutMs);
+    };
+    let timeout=setTimeout(expired,this.config.heartbeatTimeoutMs);
+    this.pieceProgress=()=>{
+      if(settled || this.socket!==socket) return;
+      clearTimeout(timeout);
+      timeout=setTimeout(expired,this.config.heartbeatTimeoutMs);
+    };
     this.request('core.ping').then(
       () => {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
+        if (this.socket !== socket) return;
+        this.pieceProgress = undefined;
         this.heartbeatInFlight = false;
       },
       () => {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
+        if (this.socket !== socket) return;
+        this.pieceProgress = undefined;
         this.heartbeatInFlight = false;
       },
     );
@@ -732,6 +765,12 @@ export class RpcClient {
       if (!this.allowWorkspaceShow || !this.inspectEditor || decoded.jsonrpc !== '2.0' || 'id' in decoded) return;
       const params = decoded.params as Record<string, unknown> | null;
       if (params && typeof params.token === 'string' && params.token && typeof params.editor === 'object' && params.editor &&
+          'target' in params.editor && params.editor.target==='reference' && 'id' in params.editor && typeof params.editor.id==='string' &&
+          Object.keys(params.editor).length === 2 && Object.keys(params).length === 2) {
+        void this.request('workspace.report',{token:params.token,state:inspectPreview(params.editor.id)}).catch(()=>{});
+        return;
+      }
+      if (params && typeof params.token === 'string' && params.token && typeof params.editor === 'object' && params.editor &&
           'target' in params.editor && params.editor.target==='video' && 'id' in params.editor && typeof params.editor.id==='string') {
         const id=params.editor.id;
         void this.request('workspace.report',{token:params.token,state:inspectVideo(id)}).catch(()=>{});
@@ -755,6 +794,7 @@ export class RpcClient {
       const params = decoded.params;
       if (!params || typeof params !== 'object' || Array.isArray(params) || !('target' in params)) return;
       const { target } = params;
+      if (target === 'reference') { showPreview(params); return; }
       let destination: WorkspaceTarget;
       if(target==='video'&&'id' in params&&typeof params.id==='string'&&params.id.startsWith('vid_')){
         destination=params as WorkspaceTarget;

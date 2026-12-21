@@ -1,3 +1,4 @@
+import { historyReader } from '../chat/history';
 // 工具调用卡：单行折叠 + 展开看输入、结构化结果、图片与原文
 // （change `web-chat-screen` 任务 3.2 / change `improve-chat-tool-experience` 3.3）。
 //
@@ -237,7 +238,7 @@ export function ToolCard({
     if (!isExpanded || !detailRef || !client) return;
     let active = true;
     setDetail(undefined);
-    client.request('tool.detail', { sessionId, memberId, toolCallId: id, detailRef, messageId: detailMessageId })
+    historyReader(client)('tool.detail', { sessionId, memberId, toolCallId: id, detailRef, messageId: detailMessageId })
       .then(result => {
         const [full] = normalizeToolCalls([result], { sessionId, memberId });
         if (!full) throw new Error('工具结果格式无效');
@@ -299,6 +300,8 @@ export function ToolCard({
       data-testid="tool-card"
       data-tool-name={tool.toolName}
       data-tool-id={tool.id}
+      data-message-seq={summary.messageSeq}
+      data-result-length={isExpanded && (!detailRef || resolved?.tool) ? fullResult.length : undefined}
       data-collapsed={isExpanded ? 'false' : 'true'}
     >
       <div className="flex w-full items-center gap-1">

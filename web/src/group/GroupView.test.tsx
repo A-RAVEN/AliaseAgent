@@ -795,7 +795,9 @@ it('preserves the timeline anchor after prepending a page and while switching ta
   vi.spyOn(timeline, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 50, 400, 400));
   vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() =>
     new DOMRect(0, 120 + pageHeight - timeline.scrollTop, 400, 40));
-  fireEvent.click(screen.getByTestId('group-load-earlier'));
+  expect(screen.queryByTestId('group-load-earlier')).toBeNull();
+  Object.defineProperties(timeline,{clientHeight:{value:400},scrollHeight:{value:900}});
+  fireEvent.scroll(timeline);
   expect(onLoadEarlier).toHaveBeenCalledOnce();
   update({ loadingEarlier: true });
   pageHeight = 200;
@@ -1883,4 +1885,20 @@ it('选中的调用者不再可邀请时，另一人不会接替原授权范围'
   expect(screen.queryByText('邀请 校对')).toBeNull();
   fireEvent.click(screen.getByText('邀请应用外 Agent'));
   expect((screen.getByLabelText('参与权限') as HTMLSelectElement).value).toBe('read');
+});
+
+it('fills a short public timeline and stops at a failed cursor until retried',()=>{
+  const load=vi.fn();
+  const {update}=renderGroup({members:[],hasEarlier:true,onLoadEarlier:load});
+  const el=screen.getByTestId('group-timeline');
+  Object.defineProperties(el,{clientHeight:{value:600},scrollHeight:{value:320}});
+  update({earlierCursor:1247,timeline:[{seq:1314,author:'a',authorName:'甲',role:'assistant',content:'完成'}]});
+  expect(load).toHaveBeenCalledOnce();
+  fireEvent.scroll(el);
+  expect(load).toHaveBeenCalledOnce();
+  update({earlierError:'游标重复'});
+  fireEvent.scroll(el);
+  expect(load).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByText('加载更早的消息失败，重试'));
+  expect(load).toHaveBeenCalledTimes(2);
 });

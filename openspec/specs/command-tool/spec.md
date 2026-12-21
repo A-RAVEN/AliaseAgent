@@ -113,9 +113,9 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 
 **截断 SHALL NOT 静默发生**：返回里的截断字段 SHALL 标明哪条流被省略、原有字节数、省略了多少、以及引用。
 
-`kToolResultElisionThreshold`（8000 字符）是通用截断的**触发阈值**，不是「任何配置下整段都装得下」的承诺。当 `preview_chars × 2` 小于该阈值时，拼好的正文 SHALL 不超过阈值；当它不小于阈值时，通用截断必然生效，此时 SHALL 只要求**引用与省略量出现在被保留下来的尾部区域**，不得落在被砍掉的中段。
+宿主 SHALL 按实际容量投递或提供授权续读，保留两条流的引用、省略量和退出信息。
 
-引用行后面最多还会追加 `[timed out …]` 与 `[exit code: …]` 两类短标记，因此规范不写「引用是最后一行」，而写「引用位于尾部区域且通用截断后仍可见」。
+引用行后面最多还会追加 `[timed out …]` 与 `[exit code: …]` 两类短标记，因此规范不写「引用是最后一行」，而写「引用位于尾部区域且续读后仍可见」。
 
 > **2026-10-25 修改**：本条由 `spill-large-tool-output` 改写 —— 完整输出不再写系统临时目录，内存里保留的也不再只是尾部。以下是改写后的完整条文。本次仅把 spill 的归属键从会话改为上下文句柄。
 
@@ -129,15 +129,15 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 - **WHEN** 命令的输出不超过预览阈值
 - **THEN** 截断字段 SHALL 为假、返回里 SHALL 内联全文，且该次调用 SHALL 仍然在 spill 目录里留下一个文件（写盘不因"输出小"而跳过）；系统临时目录下 SHALL NOT 新增文件
 
-#### Scenario: 未触发通用截断时整段不超阈值
+#### Scenario: 双流预览
 
-- **WHEN** `preview_chars × 2` 小于 `kToolResultElisionThreshold`，而命令同时写出远超预览阈值的标准输出与标准错误
-- **THEN** 渲染给模型的整段结果 SHALL 不超过 `kToolResultElisionThreshold`，且 spill 引用与省略量 SHALL 留在结果里
+- **WHEN** 命令同时写出远超预览阈值的标准输出与标准错误
+- **THEN** 渲染给模型的结果 SHALL 保留两条流的引用与省略量
 
-#### Scenario: 触发通用截断后引用仍在尾部
+#### Scenario: 触发续读后引用仍在尾部
 
-- **WHEN** `preview_chars` 配成 4000，使拼好的正文超过 8000 字符并被通用截断
-- **THEN** 允许整段超过 8000，但截断后的尾部 SHALL 含 spill 引用与省略量；其后即使再有 `[timed out …]` / `[exit code: …]` 行，也不得把它们连同引用一起砍掉
+- **WHEN** 单流预览长度设为 4000，拼好的正文超过 8000 字符
+- **THEN** 能容纳时 SHALL 完整投递，容量不足时仍可取回引用、省略量与退出状态
 
 #### Scenario: spill 写不进去时如实说明
 
@@ -212,4 +212,3 @@ TBD - created by archiving change add-command-tool. Update Purpose after archive
 #### Scenario: grace 内可见进度
 - **WHEN** 一条命令在 grace 期内持续产出输出
 - **THEN** 界面 SHALL 增量看到输出，而非等到命令结束才出现
-

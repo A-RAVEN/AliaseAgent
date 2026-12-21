@@ -270,6 +270,10 @@ impl Projection {
                 retry.is_some(),
             );
             cfg.resolve_output(&mut result, false);
+            continuation::check_wire(cfg, system, messages, defs, &mut result)?;
+            if result["fits"] != true && continuation::reduce(turn, messages, defs)? {
+                continue;
+            }
             if result["fits"] != true && model::media::omit_original(messages) {
                 continue;
             }

@@ -289,6 +289,10 @@ fn store_reply(
         }
     }
     let n = assign_inserted_seq(&tx)?;
+    for call in calls {
+        tx.execute("UPDATE tool_deliveries SET message=?1,body=NULL WHERE sid=?2 AND member IS ?3 AND run=?4 AND call_id=?5 AND body=?6 AND message IS NULL",
+            params![id,sid,member,turn.run_id,call["id"].as_str(),call["result"].as_str()])?;
+    }
     tx.execute(
         "UPDATE sessions SET updated_at=?2 WHERE id=?1",
         params![sid, now],

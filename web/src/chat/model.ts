@@ -46,6 +46,7 @@ export interface ToolIdentity {
 
 export interface ToolCardModel {
   videoRead?: Record<string,unknown>;
+  messageSeq?: number;
   detailRef?: string;
   detailMessageId?: string;
   displayTurnId?: string;

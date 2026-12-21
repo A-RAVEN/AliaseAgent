@@ -606,3 +606,43 @@ it('过期的续签不能让新一代连接回到配对或重连', async () => {
   await expect(client.request('core.ping')).resolves.toEqual({ok:true});
   expect(attempts).toBe(2);
 });
+
+it('长消息持续分片到达时心跳等待进展，停传后仍能判定失联', async () => {
+  vi.useFakeTimers();
+  const close = vi.fn();
+  const send = vi.fn();
+  const socket = {readyState: 1, send, close} as unknown as WebSocket;
+  const client = new RpcClient({
+    config: testConfig({VITE_HEARTBEAT_PERIOD_MS:'15000',VITE_HEARTBEAT_TIMEOUT_MS:'5000'}),
+    webSocketFactory: url => {
+      expect(new URL(url).searchParams.get('wire')).toBe('pieces');
+      return socket;
+    },
+  });
+  try {
+    const opening = client.connect('ws://localhost/ws');
+    socket.onopen?.(new Event('open'));
+    await opening;
+    const receive = (data: string) => socket.onmessage?.(new MessageEvent('message',{data}));
+    const reply = client.request('message.query');
+    const id = JSON.parse(send.mock.calls[0][0]).id;
+    const result = 'a'.repeat(36000)+'中文';
+    const wire = JSON.stringify({jsonrpc:'2.0', id, result});
+    client.resumeHeartbeat();
+    const ping = JSON.parse(send.mock.calls[1][0]);
+    for (let i=0; i<wire.length; i+=16384) {
+      await vi.advanceTimersByTimeAsync(4000);
+      receive((wire.length-i>16384?'~1':'~0')+wire.slice(i,i+16384));
+    }
+    receive(JSON.stringify({jsonrpc:'2.0',id:ping.id,result:{}}));
+    expect(await reply).toBe(result);
+    expect(close).not.toHaveBeenCalled();
+    client.resumeHeartbeat();
+    receive('~1'+wire.slice(0,16384));
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    client.close();
+    vi.useRealTimers();
+  }
+});

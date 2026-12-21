@@ -162,9 +162,11 @@ web 端不再只能聊天：左侧会话栏能新建 / 改名 / 删除；单成�
 | `session.rename` | `{sessionId, title}` | `{session}`；会话不存在 → `-32602` 可归因错误（不静默 no-op） |
 | `session.delete` | `{sessionId}` | `{sessionId, deleted:true}`；走 beginDelete/endDelete 守卫，删除进行中的切换被拒 |
 | `session.switchTemplate` | `{sessionId, templateName}` | `{sessionId, agentType, templateName}`；失败消息含阶段与候选名 |
-| `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?, compact?}` | 分页；手机端可先取紧凑工具摘要 |
-| `tool.detail` | `{sessionId, memberId?, toolCallId, messageId?, detailRef}` | 读取该视图中匹配版本的完整工具活动 |
-| `reference.preview` | `{sessionId, target, seq, memberId?}` | 从当前消息引用读取 PC 文件预览 |
+| `message.query` | `{sessionId,pageSize,anchor?,cursor?,before?,compact?,presentationFor?,publicOnly?,privateMemberId?,omitActivity?,bytePaging?,version?,offset?}` | 公开消息与成员私有记录独立翻页。详见[历史分段读取](web-core-shim.md#历史分段读取)。 |
+| `tool.detail` | `{sessionId,memberId?,toolCallId,messageId?,detailRef,bytePaging?,version?,offset?}` | 读取原成员视图下匹配版本的工具详情，可分段续读。 |
+| `reference.preview` | `{sessionId, target, seq, memberId?, page?, cursor?}` | 从当前消息引用读取 PC 文件预览，保留目标行和权限，按返回的 previous 或 next 续读。详见[分页参数](web-core-shim.md) |
+| `workspace.show` | `{"target":"reference","id":"群 ID","action":"open","seq":123,"reference":"report.txt:36001"}` | 在本机当前已打开的群或会话中预览公开消息的原引用。翻页或关闭只传 target、id，另加 action 为 previous、next 或 close |
+| `workspace.inspect` | `{"target":"reference","id":"群 ID"}` | 查看 matched、open、loading、failed、messageSeq、startLine、endLine、startByte、endByte、hasPrevious、hasNext。仅核对状态，不返回正文 |
 | `context.detail` | `{sessionId, memberId?, capturedAt}` | 按快照时间读取原始上下文 |
 | `send.status` | `{sessionId, clientSendId}` | 手机重连后核对 PC 是否已经接受该次发送，详见[手机聊天指南](mobile-web.md) |
 | `agent.send` | `{sessionId, text, attachments?}` | `{sessionId, status, finalText, error, metering}`；`attachments` 是 `attachment.upload` 返回的路径数组 |

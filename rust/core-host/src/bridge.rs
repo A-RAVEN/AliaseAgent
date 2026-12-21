@@ -5,15 +5,16 @@ use std::{
     time::Duration,
 };
 
+use crate::listener::ConnectionInfo;
 use axum::{
     extract::{
-        Query, State, WebSocketUpgrade,
+        ConnectInfo, Query, State, WebSocketUpgrade,
         ws::{CloseFrame, Message, WebSocket},
     },
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use futures_util::SinkExt;
+use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
@@ -24,11 +25,13 @@ use crate::pipe::{HostFrame, MAX_TEXT, WorkerFrame, fits_text_frame};
 
 const CLIENTS: u32 = 32;
 const PIPE_QUEUE: usize = 64;
-const CLIENT_QUEUE: usize = 16;
+// Slot capacity is derived from the byte budget, including metadata for
+// tiny frames. Tokio only allocates queue blocks as they are used.
+const CLIENT_QUEUE: usize = CLIENT_BYTES / size_of::<ToClient>();
 const PIPE_BYTES: usize = 2 * MAX_TEXT;
 const CLIENT_BYTES: usize = MAX_TEXT;
 const CLIENT_SMALL_REPLY_BYTES: usize = 64 * 1024;
-const CLIENT_TIMEOUT: Duration = Duration::from_secs(3);
+const WRITE_IDLE: Duration = Duration::from_secs(3);
 pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct ToWorker {
@@ -136,7 +139,7 @@ impl Bridge {
     }
 
     fn enqueue_text(&self, client: &Client, text: String) -> bool {
-        let size = text.len() as u32;
+        let size = text.len().max(size_of::<ToClient>()) as u32;
         let Ok(client_bytes) = client.bytes.clone().try_acquire_many_owned(size) else {
             return false;
         };
@@ -220,7 +223,9 @@ impl Bridge {
     }
 
     async fn forward(&self, frame: HostFrame) -> io::Result<()> {
-        timeout(CLIENT_TIMEOUT, async {
+        // write_frames owns the stall clock and drops this receiver on
+        // failure. A full queue while that writer is advancing is not EOF.
+        {
             let bytes = if let HostFrame::Text { text, .. } = &frame {
                 Some(
                     self.inbound_bytes
@@ -239,16 +244,16 @@ impl Bridge {
                 })
                 .await
                 .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "worker input closed"))
-        })
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "worker input queue stalled"))?
+        }
     }
 
     pub async fn serve_socket(
         &self,
-        mut socket: WebSocket,
+        socket: WebSocket,
+        connection: ConnectionInfo,
         compact: bool,
         participant: bool,
+        pieces: bool,
         id: u64,
         mut mobile: Option<MobilePermit>,
     ) {
@@ -288,59 +293,83 @@ impl Bridge {
             if let Some(permit) = mobile.as_mut() {
                 permit.release = None;
             }
-            loop {
-                let terminal = closed.borrow_and_update().clone();
-                if let Some(Terminal::Drop(frame)) = terminal {
-                    let _ = send(&mut socket, Message::Close(Some(frame))).await;
-                    break;
-                }
-                tokio::select! {
-                    biased;
-                    // A cancelled client drops its backlog before the next send.
-                    Ok(()) = closed.changed() => {}
-                    next = rx.recv() => match next {
-                        Some(next) => {
-                            if send(&mut socket, Message::Text(next.text.into())).await.is_err() {
+            let (mut writer, mut reader) = socket.split();
+            let write = async {
+                loop {
+                    let terminal = closed.borrow_and_update().clone();
+                    if let Some(Terminal::Drop(frame)) = terminal {
+                        let _ = progressing(
+                            || connection.written(),
+                            writer.send(Message::Close(Some(frame))),
+                        )
+                        .await;
+                        break;
+                    }
+                    let next = tokio::select! {
+                        biased;
+                        Ok(()) = closed.changed() => continue,
+                        next = rx.recv() => next,
+                    };
+                    let Some(next) = next else {
+                        if let Some(Terminal::Drain(frame)) = terminal {
+                            worker_closed = true;
+                            let _ = progressing(
+                                || connection.written(),
+                                writer.send(Message::Close(Some(frame))),
+                            )
+                            .await;
+                        }
+                        break;
+                    };
+                    // Keep the queue permits until the wire write finishes.
+                    // A revocation must interrupt even a progressing send.
+                    let sending = progressing(
+                        || connection.written(),
+                        async {
+                            if pieces && next.text.len()>PIECE {
+                                for part in text_parts(&next.text) {
+                                    writer.send(Message::Text(part.into())).await?;
+                                }
+                                Ok(())
+                            } else {
+                                writer.send(Message::Text(next.text.into())).await
+                            }
+                        },
+                    );
+                    tokio::pin!(sending);
+                    loop {
+                        tokio::select! {
+                            biased;
+                            Ok(()) = closed.changed() => {
+                                if matches!(&*closed.borrow(), Some(Terminal::Drop(_))) { return; }
+                            }
+                            result = &mut sending => {
+                                if result.is_err() { return; }
                                 break;
                             }
-                        }
-                        None => {
-                            if let Some(Terminal::Drain(frame)) = terminal {
-                                worker_closed = true;
-                                let _ = send(&mut socket, Message::Close(Some(frame))).await;
-                            }
-                            break;
-                        }
-                    },
-                    incoming = socket.recv(), if terminal.is_none() => {
-                        let frame = match incoming {
-                            Some(Ok(Message::Text(text))) => {
-                                if !fits_text_frame(text.as_str()) {
-                                    let _ = send(&mut socket, Message::Close(Some(close(1009, "pipe text limit")))).await;
-                                    break;
-                                }
-                                HostFrame::Text { id, text: text.to_string() }
-                            }
-                            Some(Ok(Message::Binary(_))) => HostFrame::Binary { id },
-                            Some(Ok(Message::Close(_))) => {
-                                let _ = timeout(CLIENT_TIMEOUT, socket.flush()).await;
-                                break;
-                            }
-                            Some(Ok(Message::Ping(_))) => {
-                                if !matches!(timeout(CLIENT_TIMEOUT, socket.flush()).await, Ok(Ok(()))) {
-                                    break;
-                                }
-                                continue;
-                            }
-                            Some(Ok(Message::Pong(_))) => continue,
-                            _ => break,
-                        };
-                        if self.forward(frame).await.is_err() {
-                            break;
                         }
                     }
                 }
-            }
+            };
+            // Keep reading cancellation and heartbeat traffic during a long
+            // outbound write. Tungstenite answers ping on the next read.
+            let read = async {
+                while let Some(Ok(message)) = reader.next().await {
+                    let frame = match message {
+                        Message::Text(text) if fits_text_frame(&text) => HostFrame::Text {
+                            id,
+                            text: text.to_string(),
+                        },
+                        Message::Binary(_) => HostFrame::Binary { id },
+                        Message::Ping(_) | Message::Pong(_) => continue,
+                        _ => break,
+                    };
+                    if self.forward(frame).await.is_err() {
+                        break;
+                    }
+                }
+            };
+            tokio::select! { _ = write => {}, _ = read => {} }
         }
         let accepting = {
             let mut clients = self.clients.lock().unwrap();
@@ -382,21 +411,52 @@ fn close(code: u16, reason: &'static str) -> CloseFrame {
     }
 }
 
-async fn send(socket: &mut WebSocket, message: Message) -> Result<(), ()> {
-    timeout(CLIENT_TIMEOUT, socket.send(message))
-        .await
-        .map_err(|_| ())?
-        .map_err(|_| ())
+// A timeout sample is only evidence of a stall if the socket itself
+// has not accepted another byte. Never restart a partially written frame.
+// Browser WebSocket APIs cannot observe progress inside a single message.
+// For opt-in peers only, deliver a long JSON document in ordered, TLS-record
+// sized messages. No extra queue or second copy of the whole payload.
+const PIECE:usize=16*1024;
+fn text_parts(mut remaining:&str)->impl Iterator<Item=String>+'_ {
+    std::iter::from_fn(move ||{
+        if remaining.is_empty(){return None}
+        let n=remaining.floor_char_boundary(PIECE.min(remaining.len()));
+        let (head,tail)=remaining.split_at(n);
+        remaining=tail;
+        Some(format!("~{}{}",if remaining.is_empty(){'0'}else{'1'},head))
+    })
+}
+
+async fn progressing<E>(
+    written: impl Fn() -> u64,
+    send: impl Future<Output = Result<(), E>>,
+) -> Result<(), ()> {
+    tokio::pin!(send);
+    let mut previous = written();
+    loop {
+        match timeout(WRITE_IDLE, &mut send).await {
+            Ok(result) => return result.map_err(|_| ()),
+            Err(_) => {
+                let current = written();
+                if current == previous {
+                    return Err(());
+                }
+                previous = current;
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
 pub struct ChatQuery {
     chat: Option<String>,
+    wire: Option<String>,
 }
 
 pub async fn websocket(
     State(bridge): State<Arc<Bridge>>,
     Query(query): Query<ChatQuery>,
+    ConnectInfo(connection): ConnectInfo<ConnectionInfo>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let Ok((id, slot)) = bridge.reserve(false) else {
@@ -412,7 +472,15 @@ pub async fn websocket(
         .on_upgrade(move |socket| async move {
             let _slot = slot;
             bridge
-                .serve_socket(socket, query.chat.as_deref() == Some("compact"),query.chat.as_deref()==Some("participant"), id, None)
+                .serve_socket(
+                    socket,
+                    connection,
+                    query.chat.as_deref() == Some("compact"),
+                    query.chat.as_deref() == Some("participant"),
+                    query.wire.as_deref()==Some("pieces"),
+                    id,
+                    None,
+                )
                 .await;
         })
 }
@@ -420,6 +488,14 @@ pub async fn websocket(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runtime_transport_browser_parts_preserve_unicode(){
+        let text=format!("{}{}","中".repeat(PIECE),"🌍".repeat(PIECE));
+        let parts=text_parts(&text).collect::<Vec<_>>();
+        assert!(parts.last().unwrap().starts_with("~0"));
+        assert!(parts[..parts.len()-1].iter().all(|s|s.starts_with("~1") && s.len()<=PIECE+2));
+        assert_eq!(parts.iter().map(|s|&s[2..]).collect::<String>(),text);
+    }
 
     #[tokio::test]
     async fn a_full_client_queue_does_not_block_another_client() {
@@ -436,7 +512,7 @@ mod tests {
                     Client {
                         text,
                         terminal,
-                        bytes: Arc::new(Semaphore::new(10)),
+                        bytes: Arc::new(Semaphore::new(2 * size_of::<ToClient>())),
                         small_reply_bytes: Arc::new(Semaphore::new(1)),
                         epoch: None,
                     },
@@ -468,11 +544,11 @@ mod tests {
         let client = Client {
             text,
             terminal,
-            bytes: Arc::new(Semaphore::new(5)),
+            bytes: Arc::new(Semaphore::new(size_of::<ToClient>())),
             small_reply_bytes: Arc::new(Semaphore::new(1)),
             epoch: None,
         };
-        assert!(!bridge.enqueue_text(&client, "too large".into()));
+        assert!(!bridge.enqueue_text(&client, "too large".repeat(size_of::<ToClient>())));
         assert!(bridge.enqueue_text(&client, "reply".into()));
         bridge.clients.lock().unwrap().by_id.insert(1, client);
         bridge
@@ -490,7 +566,8 @@ mod tests {
     #[tokio::test]
     async fn fast_client_keeps_small_reply_space_after_shared_pool_fills() {
         let (mut bridge, _, _) = Bridge::new();
-        Arc::get_mut(&mut bridge).unwrap().outbound_bytes = Arc::new(Semaphore::new(8));
+        Arc::get_mut(&mut bridge).unwrap().outbound_bytes =
+            Arc::new(Semaphore::new(2 * size_of::<ToClient>()));
         let mut receivers = Vec::new();
         for id in 1..=3 {
             let (text, incoming) = mpsc::channel(2);
@@ -500,8 +577,12 @@ mod tests {
                 Client {
                     text,
                     terminal,
-                    bytes: Arc::new(Semaphore::new(5)),
-                    small_reply_bytes: Arc::new(Semaphore::new(2)),
+                    bytes: Arc::new(Semaphore::new(size_of::<ToClient>())),
+                    small_reply_bytes: Arc::new(Semaphore::new(if id == 3 {
+                        size_of::<ToClient>()
+                    } else {
+                        0
+                    })),
                     epoch: None,
                 },
             );
@@ -521,5 +602,108 @@ mod tests {
         assert!(closed.borrow().is_none());
         assert_eq!(fast.recv().await.unwrap().text, "ok");
         assert_eq!(bridge.outbound_bytes.available_permits(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn runtime_transport_progress_extends_active_write_but_not_stalled_write() {
+        let written = std::cell::Cell::new(0u64);
+        let send = async {
+            for _ in 0..6 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                written.set(written.get() + 1);
+            }
+            Ok::<_, ()>(())
+        };
+        assert!(progressing(|| written.get(), send).await.is_ok());
+        assert_eq!(written.get(), 6);
+        let stalled = std::future::pending::<Result<(), ()>>();
+        assert!(progressing(|| written.get(), stalled).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn runtime_transport_two_clients_keep_order_through_burst() {
+        let (bridge, _, _) = Bridge::new();
+        let mut links = Vec::new();
+        for id in 1..=2 {
+            let (text, rx) = mpsc::channel(CLIENT_QUEUE);
+            let (terminal, closed) = watch::channel(None);
+            bridge.clients.lock().unwrap().by_id.insert(
+                id,
+                Client {
+                    text,
+                    terminal,
+                    bytes: Arc::new(Semaphore::new(CLIENT_BYTES)),
+                    small_reply_bytes: Arc::new(Semaphore::new(CLIENT_SMALL_REPLY_BYTES)),
+                    epoch: None,
+                },
+            );
+            links.push((rx, closed));
+        }
+        for n in 0..200 {
+            bridge
+                .dispatch(WorkerFrame::Text {
+                    id: 1,
+                    text: n.to_string(),
+                })
+                .unwrap();
+        }
+        bridge
+            .dispatch(WorkerFrame::Text {
+                id: 2,
+                text: "heartbeat".into(),
+            })
+            .unwrap();
+        assert_eq!(links[1].0.try_recv().unwrap().text, "heartbeat");
+        assert!(links[0].1.borrow().is_none());
+        bridge
+            .dispatch(WorkerFrame::Close {
+                id: 1,
+                code: 1000,
+                reason: "done".into(),
+            })
+            .unwrap();
+        for n in 0..200 {
+            assert_eq!(links[0].0.try_recv().unwrap().text, n.to_string());
+        }
+        assert!(links[0].0.recv().await.is_none());
+        assert!(matches!(&*links[0].1.borrow(),Some(Terminal::Drain(frame)) if frame.code==1000));
+        assert_eq!(bridge.outbound_bytes.available_permits(), PIPE_BYTES);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn runtime_transport_slow_duplex_advances_and_abandoned_pipe_releases() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // One byte in flight at a time. Progress comes from actual writes,
+        // not incoming pings or an unrelated client's traffic.
+        let (mut writer, mut reader) = tokio::io::duplex(1);
+        let count = std::cell::Cell::new(0);
+        let send = progressing(|| count.get(), async {
+            for byte in b"123456" {
+                writer.write_all(&[*byte]).await?;
+                count.set(count.get() + 1);
+            }
+            Ok::<_, io::Error>(())
+        });
+        let read = async {
+            for byte in b"123456" {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                assert_eq!(reader.read_u8().await.unwrap(), *byte);
+            }
+        };
+        let (result, _) = tokio::join!(send, read);
+        assert!(result.is_ok());
+        assert_eq!(count.get(), 6);
+        writer.write_all(b"A").await.unwrap();
+        assert!(
+            progressing(|| count.get(), writer.write_all(b"B"))
+                .await
+                .is_err()
+        );
+        drop(reader);
+        assert!(
+            progressing(|| count.get(), writer.write_all(b"C"))
+                .await
+                .is_err()
+        );
     }
 }

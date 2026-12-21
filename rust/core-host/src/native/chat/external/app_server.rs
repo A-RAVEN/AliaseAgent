@@ -656,6 +656,17 @@ impl Server {
                             (msg["error"]["code"] == 401 || msg["error"]["data"]["codexErrorInfo"] == "unauthorized") {
                             return Err(failed("Codex 授权已失效，请重新登录"));
                         }
+                        if matches!(method, "model/list" | "mcpServerStatus/list")
+                            && (matches!(msg["error"]["code"].as_i64(), Some(401 | 403))
+                                || msg["error"]["data"]["codexErrorInfo"] == "unauthorized")
+                        {
+                            return Err(failed("当前授权无法读取 Codex 目录，已停止刷新")
+                                .with_data(json!({"directoryIncomplete":true})));
+                        }
+                        if method == "model/list" && msg["error"]["code"] == -32601 {
+                            return Err(failed("当前 Codex 不支持 model/list")
+                                .with_data(json!({"modelListUnsupported":true})));
+                        }
                         if method == "thread/resume" && missing_thread(&msg["error"]) {
                             return Err(failed("Codex thread missing"));
                         }
@@ -694,25 +705,32 @@ impl Server {
     pub async fn pages(&mut self, method: &str, mut params: Value) -> Result<Vec<Value>, RpcError> {
         let mut rows = vec![];
         let mut seen = HashSet::new();
-        timeout(self.startup, async {
-            loop {
-                let mut page = self.request(method, params.clone()).await?;
-                let values = page["data"]
-                    .as_array_mut()
-                    .ok_or_else(|| failed(format!("Codex {method} 数据无效")))?;
-                rows.append(values);
-                if page["nextCursor"].is_null() {
-                    return Ok(rows);
+        // Only an explicit method-not-found on the first model/list request
+        // allows legacy cache fallback. Even a first-page stall is a failed refresh.
+        let incomplete = |e: RpcError| e.with_data(json!({"directoryIncomplete":true}));
+        loop {
+            let mut page = self.request(method, params.clone()).await.map_err(|e| {
+                if seen.is_empty() && method == "model/list"
+                    && e.data.as_ref().is_some_and(|d| d["modelListUnsupported"] == true)
+                {
+                    e
+                } else {
+                    incomplete(e)
                 }
-                let cursor = required(&page, "nextCursor")?;
-                if !seen.insert(cursor.to_owned()) {
-                    return Err(failed(format!("Codex {method} 分页无效")));
-                }
-                params["cursor"] = json!(cursor);
+            })?;
+            let values = page["data"]
+                .as_array_mut()
+                .ok_or_else(|| incomplete(failed(format!("Codex {method} 数据无效"))))?;
+            rows.append(values);
+            if page["nextCursor"].is_null() {
+                return Ok(rows);
             }
-        })
-        .await
-        .map_err(|_| failed(format!("Codex {method} 分页超时")))?
+            let cursor = required(&page, "nextCursor").map_err(incomplete)?;
+            if cursor.trim().is_empty() || !seen.insert(cursor.to_owned()) {
+                return Err(incomplete(failed(format!("Codex {method} 分页无效"))));
+            }
+            params["cursor"] = json!(cursor);
+        }
     }
 }
 
@@ -744,6 +762,94 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(start_paused=true)]
+    async fn codex_directory_first_page_only_falls_back_for_missing_method() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        for (event, compatible) in [
+            (Value::Null, false), // No first page, even after the startup window.
+            (json!({"kind":"complete"}), false),
+            (json!({"kind":"message","message":{"id":1,"error":{"code":-32603}}}), false),
+            (json!({"kind":"message","message":{"id":1,"error":{"code":-32601}}}), true),
+        ] {
+            let mut core = fixture.turn.core.clone();
+            let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+            core.tx = tx;
+            let mut server = Server::protocol_test(&core);
+            let started:Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+            if !event.is_null() {
+                core.event(json!({"generation":core.generation,"run":started["run"],
+                    "sequence":1,"event":event}));
+            }
+            let reason = server.pages("model/list",json!({})).await.unwrap_err();
+            let data = reason.data.unwrap();
+            assert_eq!(data["directoryIncomplete"] == true, !compatible);
+            assert_eq!(data["modelListUnsupported"] == true, compatible);
+        }
+    }
+
+    #[tokio::test(start_paused=true)]
+    async fn codex_directory_stops_after_revocation_or_a_stalled_page() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        for (method, response) in [
+            ("model/list",json!({"error":{"code":401}})),
+            ("mcpServerStatus/list",json!({"error":{"code":403}})),
+            ("model/list",json!({"result":{"data":["first"],"nextCursor":"second"}})),
+        ] {
+            let mut core = fixture.turn.core.clone();
+            let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+            core.tx = tx;
+            let mut server = Server::protocol_test(&core);
+            let started:Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+            let mut msg = response;
+            msg["id"] = json!(1);
+            core.event(json!({"generation":core.generation,"run":started["run"],
+                "sequence":1,"event":{"kind":"message","message":msg}}));
+            let reason = server.pages(method,json!({})).await.unwrap_err();
+            assert_eq!(reason.data.unwrap()["directoryIncomplete"],true);
+            if msg["error"].is_object() {
+                assert!(reason.message.contains("授权"));
+            } else {
+                assert!(reason.message.contains("超时"));
+            }
+        }
+    }
+
+    #[tokio::test(start_paused=true)]
+    async fn codex_directory_waits_for_each_page_without_reusing_partial_data() {
+        let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+        for (last, success) in [
+            (json!({"result":{"data":["b"]}}),true),
+            (json!({"result":{"data":["b"],"nextCursor":"x"}}),false),
+            (json!({"error":{"code":401}}),false),
+        ] {
+            let mut core = fixture.turn.core.clone();
+            let (tx, mut rx) = tokio::sync::mpsc::channel(24);
+            core.tx = tx;
+            let mut server = Server::protocol_test(&core);
+            let started:Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+            let responses = async {
+                for (i, mut msg) in [json!({"result":{"data":["a"],"nextCursor":"x"}}),last].into_iter().enumerate() {
+                    let request = loop {
+                        let frame:Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+                        if frame["action"] == "write" {break frame["payload"]["message"].clone()}
+                    };
+                    assert_eq!(request["method"],"model/list");
+                    if i==1 { assert_eq!(request["params"]["cursor"],"x"); }
+                    tokio::time::sleep(Duration::from_millis(750)).await;
+                    msg["id"]=request["id"].clone();
+                    core.event(json!({"generation":core.generation,"run":started["run"],
+                        "sequence":i+1,"event":{"kind":"message","message":msg}}));
+                }
+            };
+            let (result, ()) = tokio::join!(server.pages("model/list",json!({})), responses);
+            if success {
+                assert_eq!(result.unwrap(), vec![json!("a"),json!("b")]);
+            } else {
+                assert_eq!(result.unwrap_err().data.unwrap()["directoryIncomplete"],true);
+            }
+        }
+    }
+
     // Protocol regression only. Feed controlled errors through the existing
     // worker pipe and count the requests made by the actual recovery path.
     #[tokio::test]

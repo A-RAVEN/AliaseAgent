@@ -129,6 +129,9 @@ impl Connection {
                 if expected == "server/discover" && response.is_null() {
                     return std::future::pending().await;
                 }
+                if let Some(delay) = response["testDelay"].as_u64() {
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                }
                 if !request["id"].is_null() {
                     response["id"] = request["id"].clone();
                 }
@@ -147,18 +150,21 @@ impl Connection {
         let timeout = if method == "tools/call" {
             self.limits.call
         } else {
-            self.limits.connect
+            Some(self.limits.connect)
         };
         let id = self.next_id;
         self.next_id += 1;
         let req = envelope(id, method, params, self.version);
-        let response = tokio::time::timeout(timeout, self.send(&req))
-            .await
-            .map_err(|_| Failure {
-                timeout: true,
-                message: format!("{method} 请求在 {} ms 内没有响应", timeout.as_millis()),
-                ..Default::default()
-            })??;
+        let response = match timeout {
+            Some(limit) => tokio::time::timeout(limit, self.send(&req))
+                .await
+                .map_err(|_| Failure {
+                    timeout: true,
+                    message: format!("{method} 请求在 {} ms 内没有响应", limit.as_millis()),
+                    ..Default::default()
+                })??,
+            None => self.send(&req).await?,
+        };
         decode(response, id)
     }
     async fn negotiate(&mut self) -> Result<(), String> {
@@ -167,6 +173,7 @@ impl Connection {
                 self.version = modern(&discovery["supportedVersions"])?;
                 return Ok(());
             }
+            Err(e) if matches!(e.status, Some(401 | 403)) => return Err(e.message),
             Err(e) if e.code == Some(-32022) => {
                 self.version = modern(&e.data["supported"])?;
                 return Ok(());
@@ -219,9 +226,11 @@ impl Connection {
                 Value::Array(a) => items.append(a),
                 _ => return Err("tools/list 返回的 tools 不是数组".into()),
             }
-            let Some(next) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
+            if page["nextCursor"].is_null() {
                 break;
-            };
+            }
+            let next = page["nextCursor"].as_str().filter(|s| !s.trim().is_empty())
+                .ok_or("tools/list 返回了无效游标")?;
             if !seen.insert(next.to_owned()) {
                 return Err("tools/list 返回了重复游标".into());
             }
@@ -245,6 +254,75 @@ mod tests {
             next_id: 1,
             probe_timed_out: false,
             version: "",
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_http_rejection_stops_on_headers_without_auth_fallback() {
+        use axum::{Router, body::Body, http::StatusCode, routing::post};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for code in [401, 403, 404] {
+            let requests = Arc::new(AtomicUsize::new(0));
+            let count = requests.clone();
+            let app = Router::new().route("/", post(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let body = futures_util::stream::pending::<Result<String, std::io::Error>>();
+                    (StatusCode::from_u16(code).unwrap(), Body::from_stream(body))
+                }
+            }));
+            let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let cfg = json!({"url":format!("http://{}/",socket.local_addr().unwrap())});
+            let server = tokio::spawn(async move { axum::serve(socket,app).await.unwrap() });
+            let mut conn = script(vec![]);
+            conn.transport = Transport::Http(http::Streamable::new(&cfg, conn.limits.connect).unwrap());
+            tokio::time::timeout(Duration::from_secs(3), async {
+                if code != 404 {
+                    let err = conn.negotiate().await.unwrap_err();
+                    assert!(err.contains(&code.to_string()));
+                    assert_eq!(requests.load(Ordering::SeqCst), 1);
+                }
+                let err = conn.invoke("append", &json!({})).await.unwrap_err();
+                assert_eq!(err.status, Some(code));
+                assert_eq!(requests.load(Ordering::SeqCst), if code == 404 {1} else {2});
+            }).await.unwrap();
+            server.abort();
+            let _ = server.await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mcp_long_call_only_honors_explicit_timeout() {
+        for (cfg, success) in [
+            (json!({}), true),
+            (json!({"tool_call_timeout_ms":120000}), false),
+            (json!({"tool_call_timeout_ms":900000}), true),
+        ] {
+            let mut c = script(vec![("tools/call",json!({"testDelay":701,"result":{"content":[]}}))]);
+            c.limits = Deadlines::read(&cfg);
+            let start = tokio::time::Instant::now();
+            let r = c.invoke("read/raw",&json!({"sample":true})).await;
+            assert_eq!(r.is_ok(), success);
+            if let Err(e) = r {
+                assert!(e.timeout && e.message.contains("120000"));
+                assert_eq!(start.elapsed(), Duration::from_secs(120));
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mcp_each_directory_page_has_a_fresh_wait() {
+        for (cursor, success) in [(Value::Null,true),(json!("second"),false),(json!(3),false)] {
+            let mut c = script(vec![
+                ("server/discover",json!({"testDelay":50,"result":{}})),
+                ("tools/list",json!({"testDelay":50,"result":{"tools":[{"name":"a","inputSchema":{}}],"nextCursor":"second"}})),
+                ("tools/list",json!({"testDelay":50,"result":{"tools":[{"name":"b","inputSchema":{}}],"nextCursor":cursor}})),
+            ]);
+            let start=tokio::time::Instant::now();
+            let r=c.discover("demo").await;
+            assert!(start.elapsed() > c.limits.connect*2);
+            assert_eq!(r.is_ok(),success);
+            if let Ok(tools) = r { assert_eq!(tools.len(),2); }
         }
     }
 

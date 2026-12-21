@@ -7,6 +7,7 @@ mod health;
 mod isolation;
 mod mcp;
 mod mobile;
+mod output;
 mod resources;
 mod rpc;
 mod store;
@@ -120,7 +121,8 @@ pub struct Core {
     port: u16,
     busy: Arc<Mutex<HashSet<String>>>,
     peers: Arc<Mutex<HashMap<u64, Peer>>>,
-    tx: mpsc::Sender<Vec<u8>>,
+    tx: mpsc::Sender<output::Frame>,
+    output: output::Budget,
     stalled: Arc<Mutex<Option<tokio::time::Instant>>>,
     shutdown: Arc<Notify>,
     failing: Arc<AtomicBool>,
@@ -140,19 +142,6 @@ impl Core {
             tokio::time::sleep_until(deadline).await;
         }
     }
-    fn emit(&self, frame: Value) -> Result<(), RpcError> {
-        let mut encoded = serde_json::to_vec(&frame)?;
-        if encoded.len() > 256 * 1024 * 1024 {
-            return Err(RpcError::internal("Worker frame too large"));
-        }
-        encoded.push(b'\n');
-        if self.tx.try_send(encoded).is_err() {
-            self.failing.store(true, Ordering::Release);
-            self.shutdown.notify_one();
-            return Err(RpcError::internal("Worker output channel unavailable"));
-        }
-        Ok(())
-    }
     fn send(&self, id: u64, text: &str) {
         if !self.try_text(id, text, crate::pipe::MAX_TEXT) {
             eprintln!(
@@ -165,11 +154,22 @@ impl Core {
         if text.len() > limit || !crate::pipe::fits_text_frame(text) {
             return false;
         }
-        let _ = self.emit(json!({"kind":"text","id":id,"text":text}));
+        self.send_text(id, text, true);
         true
     }
-    fn reply(&self, id: u64, key: &Value, text: &str) {
-        self.reply_bounded(id, key, text, crate::pipe::MAX_TEXT);
+    fn send_text(&self, id:u64, text:&str, control:bool) {
+        if let Err(error) = self.try_output(json!({"kind":"text","id":id,"text":text}), control) {
+            // Both byte budgets are exhausted. Do not present a stream with
+            // silent gaps. Reconcile accepted sends on reconnect by receipt.
+            eprintln!("[rust-worker] peer={id} output error: {error}");
+            let _=self.emit(json!({"kind":"close","id":id,"code":1013,"reason":"refresh required"}));
+        }
+    }
+    async fn reply(&self, id: u64, key: &Value, text: &str, control: bool) {
+        if text.len() > crate::pipe::MAX_TEXT || !crate::pipe::fits_text_frame(text) {
+            return self.reply_bounded(id, key, text, crate::pipe::MAX_TEXT);
+        }
+        let _ = self.emit_wait(json!({"kind":"text","id":id,"text":text}),control).await;
     }
     fn reply_bounded(&self, id: u64, key: &Value, text: &str, limit: usize) {
         if self.try_text(id, text, limit) {
@@ -192,6 +192,9 @@ impl Core {
         }
     }
     pub fn notify(&self, method: &str, params: Value) {
+        let _=self.notify_checked(method,params);
+    }
+    fn notify_checked(&self,method:&str,params:Value)->Result<(),RpcError>{
         let full = json!({"jsonrpc":"2.0","method":method,"params":params}).to_string();
         let mut compact = None;
         let peers = self.peers.lock().unwrap();
@@ -208,16 +211,49 @@ impl Core {
                     continue;
                 }
             }
-            if peer.compact && method == "agent.event" {
-                let short = compact.get_or_insert_with(|| {
+            let text = if peer.compact && method == "agent.event" {
+                compact.get_or_insert_with(|| {
                     json!({"jsonrpc":"2.0","method":method,"params":rpc::compact(&params)})
                         .to_string()
-                });
-                self.send(id, short);
+                }).as_str()
             } else {
-                self.send(id, &full);
+                full.as_str()
+            };
+            if method=="workspace.show" {
+                self.workspace_output(id,text)?;
+                continue;
+            }
+            let kind = params["type"].as_str().unwrap_or_default();
+            let oversized = text.len() > crate::pipe::MAX_TEXT || !crate::pipe::fits_text_frame(text);
+            if (oversized || self.output_pressured(text.len()))
+                && method == "agent.event" && params["groupId"].is_string()
+                && matches!(kind, "assistant.message" | "user.message")
+                && params["data"]["id"].is_string() && params["data"]["seq"].is_i64()
+            {
+                // Only committed group rows can be replaced by an existing
+                // reload event, carrying the stable row id and sequence.
+                let reload=json!({"jsonrpc":"2.0","method":method,"params":{
+                    "type":"group.step.changed","sessionId":params["sessionId"],
+                    "groupId":params["groupId"],"memberId":params["memberId"],
+                    "data":{"id":params["data"]["id"],"seq":params["data"]["seq"]}
+                }}).to_string();
+                self.send_text(id,&reload,false);
+            } else if oversized {
+                // Reuse the normal detail reference when available.
+                let fallback=json!({"jsonrpc":"2.0","method":method,"params":rpc::compact(&params)}).to_string();
+                self.send(id,&fallback);
+            } else {
+                let terminal=matches!(kind, "turn.completed" | "turn.failed" | "turn.cancelled"
+                    | "group.chain.completed" | "command.settled");
+                self.send_text(id,text,terminal);
             }
         }
+        Ok(())
+    }
+    fn workspace_output(&self,id:u64,text:&str)->Result<(),RpcError>{
+        if !crate::pipe::fits_text_frame(text){return Err(RpcError::invalid("工作区请求超过传输容量"))}
+        self.try_output(json!({"kind":"text","id":id,"text":text}),true)
+            .map_err(|_|RpcError::internal("工作区连接繁忙，请稍后重试"))
     }
     pub fn is_busy(&self, id: &str) -> bool {
         self.busy.lock().unwrap().contains(id)
@@ -438,7 +474,7 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
         std::process::id()
     );
     let db = store::open(&root, &config).map_err(io::Error::other)?;
-    let (tx, mut out) = mpsc::channel::<Vec<u8>>(128);
+    let (tx, out) = mpsc::channel::<output::Frame>(output::SLOTS);
     let (input, mut rx) = mpsc::channel(64);
     let (done, drained) = tokio::sync::oneshot::channel();
     let attachment = if profile == "dev"
@@ -468,6 +504,7 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
         generation,
         port,
         tx,
+        output: Default::default(),
         db: Arc::new(Mutex::new(db)),
         config_guard: Default::default(),
         peers: Default::default(),
@@ -515,23 +552,9 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
         }
     });
     let stop = core.shutdown.clone();
+    let failed=core.failing.clone();
     std::thread::spawn(move || {
-        let stdout = io::stdout();
-        let mut stdout = stdout.lock();
-        while let Some(line) = out.blocking_recv() {
-            if line.is_empty() {
-                let _ = done.send(());
-                return;
-            }
-            if stdout
-                .write_all(&line)
-                .and_then(|_| stdout.flush())
-                .is_err()
-            {
-                break;
-            }
-        }
-        stop.notify_one();
+        output::drain(io::stdout().lock(),out,done,failed,stop);
     });
     heartbeat(&core);
     core.emit(json!({"kind":"ready","execution":{"version":1,"generation":core.generation,"profile":core.profile}})).map_err(io::Error::other)?;
@@ -560,13 +583,13 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
     mcp::stop(&core).await;
     let contexts = tools::contexts::stop(&core).await;
     let _ = fs::remove_file(core.root.join("core.heartbeat"));
-    let _ = core.tx.send(vec![]).await;
+    core.flush_output().await.map_err(io::Error::other)?;
     tokio::time::timeout(Duration::from_secs(3), drained)
         .await
         .map_err(|_| io::Error::other("Worker flush timeout"))?
         .map_err(io::Error::other)?;
     if core.failing.load(Ordering::Acquire) {
-        return Err(io::Error::other("Worker pipe overloaded"));
+        return Err(io::Error::other("Worker pipe closed"));
     }
     eprintln!("[rust-worker] output drained");
     serving?;

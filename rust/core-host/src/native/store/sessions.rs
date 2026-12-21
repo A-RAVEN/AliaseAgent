@@ -198,9 +198,13 @@ pub(super) fn handle(core: &Core, method: &str, p: &Value) -> RpcResult {
             if group {
                 legacy_images::restore(core, id, session["workspace"].as_str(), &mut page)?;
             }
-            Ok(page)
+            messages::wire_page(method, p, page)
         }
-        "tool.detail" => messages::detail(&db, p, id, group),
+        "tool.detail" => {
+            let call = messages::detail(&db, p, id, group)?;
+            drop(db);
+            messages::wire_page(method, p, call)
+        }
         "session.delete" | "group.delete" => {
             busy()?;
             cross::check_delete(&db, id)?;

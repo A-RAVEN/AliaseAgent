@@ -27,7 +27,7 @@ fn error(reason: impl Into<String>) -> Value {
 #[derive(Clone, Copy, PartialEq)]
 struct Deadlines {
     connect: Duration,
-    call: Duration,
+    call: Option<Duration>,
     shutdown: Duration,
 }
 impl Deadlines {
@@ -42,11 +42,37 @@ impl Deadlines {
         };
         Self {
             connect: read("connect_timeout_ms", 1000, 600000, 60000),
-            call: read("tool_call_timeout_ms", 1000, 600000, 120000),
+            // Every value also crosses the JSON/JavaScript client boundary.
+            call: cfg["tool_call_timeout_ms"].as_u64()
+                .filter(|n| (1000..=(1u64 << 53) - 1).contains(n))
+                .map(Duration::from_millis)
+                .filter(|d| tokio::time::Instant::now().checked_add(*d).is_some()),
             shutdown: read("shutdown_timeout_ms", 100, 60000, 5000),
         }
     }
 }
+fn timeout_status(cfg: &Value, d: Deadlines) -> Value {
+    let effective = json!({
+        "connect_timeout_ms":d.connect.as_millis(),
+        "tool_call_timeout_ms":d.call.map(|n|n.as_millis()),
+        "shutdown_timeout_ms":d.shutdown.as_millis()
+    });
+    let mut warnings = vec![];
+    for (key, rule) in [
+        ("connect_timeout_ms", "1000 到 600000"),
+        ("tool_call_timeout_ms", "至少 1000 且可由客户端和计时器无损表示"),
+        ("shutdown_timeout_ms", "100 到 60000"),
+    ] {
+        if let Some(value) = cfg.get(key)
+            && (value != &effective[key] || !value.is_u64())
+        {
+            let actual = effective[key].as_u64().map_or_else(||"不设总时限".into(), |v|format!("{v} 毫秒"));
+            warnings.push(format!("mcp.{key} 应为{rule}的整数毫秒数，本次采用{actual}"));
+        }
+    }
+    json!({"timeouts":effective,"warnings":warnings})
+}
+
 fn validate(name: &str, s: &Value) -> Result<bool, &'static str> {
     if !(1..=32).contains(&name.len()) || !name.bytes().all(tools::safe) {
         return Err("服务器名只允许 A-Za-z0-9_- 的 1..32 个字符");
@@ -156,9 +182,27 @@ pub(super) fn bindings() -> BTreeMap<String, String> {
         .collect()
 }
 
+type GrantCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
+fn expired() -> Value {
+    error("execution_grant_expired：工具授权已撤销，已停止等待，请先核对原操作结果")
+}
+
+async fn revoked(check: Option<&GrantCheck>) {
+    let Some(allowed) = check else {
+        return std::future::pending().await;
+    };
+    loop {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if !allowed() {
+            return;
+        }
+    }
+}
+
 struct Call {
     binding: String,
-    recheck: Option<Box<dyn FnOnce() -> bool + Send>>,
+    recheck: Option<GrantCheck>,
     public: String,
     raw: String,
     input: Value,
@@ -177,6 +221,7 @@ struct Manager {
     active: BTreeMap<String, Server>,
     closing: BTreeMap<String, JoinHandle<()>>,
     stopped: bool,
+    timeouts: Value,
 }
 static MANAGER: LazyLock<Mutex<Manager>> = LazyLock::new(Default::default);
 
@@ -193,6 +238,15 @@ pub(super) fn apply(core: &Core, mcp: &Value) {
     }
     let next = &mcp["servers"];
     let limits = Deadlines::read(mcp);
+    let status = timeout_status(mcp, limits);
+    if mgr.timeouts != status {
+        if let Some(warnings) = status["warnings"].as_array() {
+            for warning in warnings {
+                eprintln!("[MCP] {warning}");
+            }
+        }
+        mgr.timeouts = status;
+    }
     mgr.closing.retain(|_, task| !task.is_finished());
     for (name, server) in std::mem::take(&mut mgr.active) {
         if next.get(&name) == Some(&server.config) && limits == server.limits {
@@ -233,7 +287,7 @@ pub(super) fn apply(core: &Core, mcp: &Value) {
                         return;
                     }
                 }
-                runtime.run(deadline).await;
+                runtime.run().await;
             }))
         } else {
             None
@@ -278,7 +332,13 @@ pub fn status(_: &Core) -> RpcResult {
         .values()
         .map(|s| s.view.lock().unwrap().row.clone())
         .collect();
-    Ok(json!({"servers":rows}))
+    let mut result = if mgr.timeouts.is_null() {
+        timeout_status(&Value::Null, Deadlines::read(&Value::Null))
+    } else {
+        mgr.timeouts.clone()
+    };
+    result["servers"] = Value::Array(rows);
+    Ok(result)
 }
 
 // A name may be ambiguous across server names containing "__". Never infer
@@ -336,7 +396,7 @@ pub async fn call(
     input: &Value,
     expected: Option<&str>,
     source: &Value,
-    recheck: Option<Box<dyn FnOnce() -> bool + Send>>,
+    recheck: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 ) -> RpcResult {
     let unavailable = || {
         error(format!(
@@ -356,21 +416,44 @@ pub async fn call(
         return Ok(unavailable());
     }
     let (reply, result) = oneshot::channel();
-    if calls
-        .send(Call {
-            binding,
-            recheck,
-            public: name.into(),
-            raw,
-            input: input.clone(),
-            reply,
-        })
-        .await
-        .is_err()
-    {
-        return Ok(unavailable());
+    let request = Call {
+        binding,
+        recheck: recheck.map(Arc::from),
+        public: name.into(),
+        raw,
+        input: input.clone(),
+        reply,
+    };
+    Ok(wait_for_reply(&calls, request, result).await.unwrap_or_else(unavailable))
+}
+
+// The serialized worker may be occupied by a different tool indefinitely.
+// Keep cancellation live both outside the queue and after admission. Dropping
+// the receiver also interrupts a reconnect or an already executing request.
+async fn wait_for_reply(
+    calls: &mpsc::Sender<Call>,
+    request: Call,
+    result: oneshot::Receiver<Value>,
+) -> Option<Value> {
+    let check = request.recheck.clone();
+    let denied = || check.as_ref().is_some_and(|allowed| !allowed());
+    if denied() {
+        return Some(expired());
     }
-    Ok(result.await.unwrap_or_else(|_| unavailable()))
+    let operation = async {
+        let permit = calls.reserve().await.ok()?;
+        if denied() {
+            return Some(expired());
+        }
+        permit.send(request);
+        let value = result.await.ok()?;
+        // A response can race revocation before the next timer tick.
+        Some(if denied() { expired() } else { value })
+    };
+    tokio::select! {biased;
+        _ = revoked(check.as_ref()) => Some(expired()),
+        value = operation => value,
+    }
 }
 
 struct Runtime {
@@ -383,7 +466,7 @@ struct Runtime {
     calls: mpsc::Receiver<Call>,
 }
 impl Runtime {
-    async fn open(&mut self, deadline: tokio::time::Instant) -> Option<Connection> {
+    async fn open(&mut self, waiting: Option<&mut oneshot::Sender<Value>>) -> Option<Connection> {
         if *self.shutdown.borrow() {
             return None;
         }
@@ -400,9 +483,11 @@ impl Runtime {
         };
         let result = tokio::select! {biased;
             _=self.shutdown.changed()=>Err("已关闭".to_string()),
-            // Legacy servers may ignore the probe for the first full window.
-            // Bound initialization and all pages by a second, shared window.
-            _=tokio::time::sleep_until(deadline + self.limits.connect)=>Err("MCP 发现超时".into()),
+            _=async {
+                if let Some(reply)=waiting {reply.closed().await}
+                else {std::future::pending::<()>().await}
+            }=>Err("重连已取消".to_string()),
+            // Each handshake request and tools/list page has its own connect deadline.
             r=conn.discover(name)=>r,
         };
         match result {
@@ -429,8 +514,8 @@ impl Runtime {
             }
         }
     }
-    async fn run(mut self, deadline: tokio::time::Instant) {
-        let mut conn = self.open(deadline).await;
+    async fn run(mut self) {
+        let mut conn = self.open(None).await;
         while !*self.shutdown.borrow() {
             let Some(mut call) = (tokio::select! {biased;
                 _=self.shutdown.changed()=>None,
@@ -447,7 +532,10 @@ impl Runtime {
                 continue;
             }
             if conn.is_none() {
-                conn = self.open(tokio::time::Instant::now() + self.limits.connect).await;
+                conn = self.open(Some(&mut call.reply)).await;
+                if call.reply.is_closed() {
+                    continue;
+                }
             }
             if *self.shutdown.borrow() {
                 break;
@@ -472,25 +560,36 @@ impl Runtime {
                 )));
                 continue;
             };
-            if call.recheck.is_some_and(|check| !check()) {
+            if call.recheck.as_ref().is_some_and(|check| !check()) {
                 let _ = call.reply.send(error("execution_grant_expired"));
                 continue;
             }
             let result = tokio::select! {biased;
                 _=self.shutdown.changed()=>break,
                 _=call.reply.closed()=>{ self.view.lock().unwrap().failed("工具调用已取消"); if let Some(c)=conn.take(){c.close().await} continue; }
+                _=revoked(call.recheck.as_ref())=>{
+                    let _=call.reply.send(expired());
+                    self.view.lock().unwrap().failed("工具授权已撤销");
+                    if let Some(c)=conn.take(){c.close().await}
+                    continue;
+                }
                 result=c.invoke(&call.raw,&call.input)=>result,
             };
             match result {
                 Ok(v) => {
-                    let _ = call.reply.send(tools::result(name, &call.raw, &v));
+                    let value = if call.recheck.as_ref().is_some_and(|allowed| !allowed()) {
+                        expired()
+                    } else {
+                        tools::result(name, &call.raw, &v)
+                    };
+                    let _ = call.reply.send(value);
                 }
                 Err(e) => {
-                    let message = if e.timeout {
+                    let message = if e.timeout && let Some(limit) = self.limits.call {
                         format!(
                             "tools/call \"{}\" timed out after {} ms",
                             call.raw,
-                            self.limits.call.as_millis()
+                            limit.as_millis()
                         )
                     } else if e.status == Some(404) {
                         "会话已失效（HTTP 404），下一次调用会重连；本次调用失败".into()
@@ -514,6 +613,162 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::FutureExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    async fn submit(calls: &mpsc::Sender<Call>, grant: Arc<AtomicBool>) -> Value {
+        let (reply, result) = oneshot::channel();
+        let request = Call {
+            binding: "demo".into(),
+            recheck: Some(Arc::new(move || grant.load(Ordering::SeqCst))),
+            public: "mcp__demo__append".into(),
+            raw: "append".into(),
+            input: json!({}),
+            reply,
+        };
+        wait_for_reply(calls, request, result).await.unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mcp_revocation_unblocks_queued_and_unadmitted_calls() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let granted = Arc::new(AtomicBool::new(true));
+        let first = submit(&tx, Arc::new(AtomicBool::new(true)));
+        let second = submit(&tx, granted.clone());
+        let third = submit(&tx, granted.clone());
+        tokio::pin!(first, second, third);
+        assert!(first.as_mut().now_or_never().is_none());
+        let running = rx.recv().await.unwrap(); // Hold the only worker indefinitely.
+        assert!(second.as_mut().now_or_never().is_none());
+        assert_eq!(tx.capacity(), 0);
+        assert!(third.as_mut().now_or_never().is_none());
+        granted.store(false, Ordering::SeqCst);
+        let (queued, waiting) = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::join!(second, third)
+        }).await.unwrap();
+        assert_eq!(queued, expired());
+        assert_eq!(waiting, expired());
+        assert!(!running.reply.is_closed());
+        assert!(rx.recv().await.unwrap().reply.is_closed());
+        assert!(rx.try_recv().is_err());
+        running.reply.send(json!({"ok":true})).unwrap();
+        assert_eq!(first.await["ok"], true);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mcp_revocation_discards_immediate_result_before_next_tick() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let granted = Arc::new(AtomicBool::new(true));
+        let start = tokio::time::Instant::now();
+        let pending = submit(&tx, granted.clone());
+        tokio::pin!(pending);
+        assert!(pending.as_mut().now_or_never().is_none());
+        let call = rx.recv().await.unwrap();
+        assert!(call.recheck.as_ref().unwrap()());
+        granted.store(false, Ordering::SeqCst);
+        call.reply.send(json!({"ok":true,"content":"private-result"})).unwrap();
+        assert_eq!(pending.await, expired());
+        assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn mcp_abandoned_and_disconnected_calls_are_never_replayed() {
+        use axum::{Router, http::StatusCode, routing::post};
+        use std::fs;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (notice, mut submitted) = mpsc::unbounded_channel();
+        let counter = Arc::new(AtomicUsize::new(0));
+        let calls = counter.clone();
+        let definition = json!({"name":"append","inputSchema":{"type":"object"}});
+        let item = definition.clone();
+        let app = Router::new().route("/",post(move |body: String| {
+            let call = calls.clone();
+            let item = item.clone();
+            let notice = notice.clone();
+            async move {
+                let req: Value = serde_json::from_str(&body).unwrap();
+                let result = match req["method"].as_str().unwrap() {
+                    "server/discover" => json!({}),
+                    "tools/list" => json!({"tools":[item]}),
+                    "tools/call" => {
+                        let n=call.fetch_add(1,Ordering::SeqCst);
+                        assert_eq!(req["params"]["arguments"]["n"],n);
+                        notice.send(n).unwrap();
+                        match n {
+                            0 => return (StatusCode::NOT_FOUND,String::new()),
+                            1 | 2 => std::future::pending().await,
+                            _ => json!({"content":[{"type":"text","text":"done"}]}),
+                        }
+                    }
+                    _ => panic!("unexpected request"),
+                };
+                (StatusCode::OK,json!({"jsonrpc":"2.0","id":req["id"],"result":result}).to_string())
+            }
+        }));
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = json!({"url":format!("http://{}/",socket.local_addr().unwrap())});
+        let server = tokio::spawn(async move {axum::serve(socket,app).await.unwrap()});
+        let name = "demo";
+        let root=std::env::temp_dir().join(format!("aliasagent-mcp-{}",super::super::new_id()));
+        fs::create_dir(&root).unwrap();
+        let (quit,shutdown)=watch::channel(false);
+        let (tx,calls)=mpsc::channel(4);
+        let runtime = Runtime {
+            core: crate::native::fixture::core(&root),
+            name:name.into(), config:config.clone(), limits:Deadlines::read(&Value::Null),
+            view:Arc::new(Mutex::new(Snapshot::initial(name,&config,Ok(true)))),
+            shutdown, calls,
+        };
+        let task=tokio::spawn(runtime.run());
+        let tool=tools::translate(name,true,&[definition]).unwrap().pop().unwrap();
+        tokio::time::timeout(Duration::from_secs(10),async {
+            for n in 0..4 {
+                let (reply,result)=oneshot::channel();
+                let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                let grant = active.clone();
+                tx.send(Call {
+                    binding:binding(name,&config,&tool.raw,&tool.definition),
+                    recheck:Some(Arc::new(move ||grant.load(Ordering::SeqCst))),public:tool.public.clone(),raw:tool.raw.clone(),
+                    input:json!({"n":n}),reply,
+                }).await.unwrap();
+                assert_eq!(submitted.recv().await,Some(n));
+                match n {
+                    0 => assert!(result.await.unwrap()["error"].as_str().unwrap().contains("404")),
+                    1 => drop(result),
+                    2 => {
+                        active.store(false,Ordering::SeqCst);
+                        assert!(result.await.unwrap()["error"].as_str().unwrap().contains("execution_grant_expired"));
+                    }
+                    _ => assert_eq!(result.await.unwrap()["content"],"done"),
+                }
+            }
+            quit.send_replace(true);
+            task.await.unwrap();
+        }).await.unwrap();
+        assert_eq!(counter.load(Ordering::SeqCst),4);
+        server.abort();
+        let _=server.await;
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn mcp_effective_timeouts() {
+        for (cfg, expected, warnings) in [
+            (json!({}), None, 0),
+            (json!({"tool_call_timeout_ms":120000}), Some(120000), 0),
+            (json!({"tool_call_timeout_ms":900000}), Some(900000), 0),
+            (json!({"tool_call_timeout_ms":u64::MAX}), None, 1),
+            (json!({"tool_call_timeout_ms":"900000"}), None, 1),
+            (json!({"tool_call_timeout_ms":null}), None, 1),
+            (json!({"tool_call_timeout_ms":999,"connect_timeout_ms":0,"shutdown_timeout_ms":-1}), None, 3),
+        ] {
+            let d = Deadlines::read(&cfg);
+            let status = timeout_status(&cfg, d);
+            assert_eq!(status["timeouts"]["tool_call_timeout_ms"], json!(expected));
+            assert_eq!(status["warnings"].as_array().unwrap().len(), warnings);
+        }
+    }
+
     #[test]
     fn configuration_isolated_per_server() {
         assert!(validate("bad name", &json!({"url":"x"})).is_err());
@@ -527,7 +782,7 @@ mod tests {
             &json!({"connect_timeout_ms":0,"tool_call_timeout_ms":1001,"shutdown_timeout_ms":60001}),
         );
         assert_eq!(d.connect.as_millis(), 60000);
-        assert_eq!(d.call.as_millis(), 1001);
+        assert_eq!(d.call.unwrap().as_millis(), 1001);
         assert_eq!(d.shutdown.as_millis(), 5000);
     }
 }

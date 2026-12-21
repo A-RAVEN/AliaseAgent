@@ -72,7 +72,7 @@ async fn activities(core: &Core, sid: &str) -> Vec<Value> {
     page["groupActivities"].as_array().unwrap().clone()
 }
 
-fn with_events(scratch: &Scratch) -> (Core, tokio::sync::mpsc::Receiver<Vec<u8>>) {
+fn with_events(scratch: &Scratch) -> (Core, tokio::sync::mpsc::Receiver<crate::native::output::Frame>) {
     let (core, frames) = fixture::with_pipe(&scratch.0);
     core.peers.lock().unwrap().insert(
         1,
@@ -89,7 +89,7 @@ fn with_events(scratch: &Scratch) -> (Core, tokio::sync::mpsc::Receiver<Vec<u8>>
 
 pub(super) struct SingleDisplay {
     pub turn: Turn,
-    frames: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    frames: tokio::sync::mpsc::Receiver<crate::native::output::Frame>,
     _scratch: Scratch,
 }
 
@@ -1995,7 +1995,7 @@ async fn delegation_history_and_ancestry_use_real_records() {
     t.finish();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused=true)]
 async fn cross_group_projection_and_decision() {
     let scratch = Scratch::new();
     let core = fixture::core(&scratch.0);
@@ -2074,6 +2074,17 @@ async fn cross_group_projection_and_decision() {
         .unwrap()
         .to_owned();
     assert!(!content.contains("private") && !content.contains("unrelated"));
+    let mut watch=read.clone();
+    watch["input"]["waitMs"]=json!(60_000);
+    let start=tokio::time::Instant::now();
+    let (new_data,_)=tokio::join!(cross::tool(&a,&watch),async {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        let c=db(&core).unwrap();
+        c.execute("INSERT INTO messages(id,seq,session_id,role,content,created_at,visibility) VALUES('visible-progress',779,?1,'assistant','only-progress',2,'public')",[target]).unwrap();
+        ledger::evidence(&c,target,Some(&r.client),"publicMessages",Some("779"),None).unwrap();
+    });
+    assert_eq!(start.elapsed().as_secs(),20);
+    assert!(new_data.unwrap()["content"].as_str().unwrap().contains("only-progress"));
     let job = serde_json::from_str::<Value>(&content).unwrap()["work"][0].clone();
     let mut b = work_turn(&core, target, g["members"][0]["id"].as_str().unwrap());
     b.lease["requestId"] = d["requestId"].clone();
@@ -2183,8 +2194,9 @@ async fn cross_group_tree_conflicts_and_reinvitation() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused=true)]
 async fn cross_group_read_window_replay_and_restart() {
+    use std::time::Duration;
     let scratch = Scratch::new();
     let core = fixture::core(&scratch.0);
     let sid = tracked_group(&core);
@@ -2213,6 +2225,23 @@ async fn cross_group_read_window_replay_and_restart() {
     db(&core).unwrap().execute("INSERT INTO messages(id,session_id,seq,role,content,created_at,attachments,thinking_json) VALUES('second',?1,2,'assistant','visible',2,'hidden.png','secret'),('third',?1,3,'assistant','next',3,NULL,NULL)",[&target]).unwrap();
     let mut read = json!({"name":"group_external_read","id":"check","input":{"groupId":target,"afterSeq":0,"limit":1}});
     let first = cross::tool(&a, &read).await.unwrap();
+    let token:String=db(&core).unwrap().query_row("SELECT token FROM tool_deliveries WHERE sid=? AND call_id='check'",[&sid],|r|r.get(0)).unwrap();
+    let mut cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+    cfg.names.push("group_external_read".into());
+    let continuation_call=json!({"name":"read_tool_result","id":"resume","input":{"reference":token,"offset":0,"limit":64}});
+    assert!(continuation::read(&a,&cfg,&continuation_call).is_ok());
+    let mut watch=read.clone();
+    watch["input"]["waitMs"]=json!(u64::MAX);
+    assert!(cross::tool(&a,&watch).await.is_err());
+    watch["input"]["afterSeq"]=json!(3);
+    watch["input"]["waitMs"]=json!(60000);
+    let start=tokio::time::Instant::now();
+    let (late,_)=tokio::join!(cross::tool(&a,&watch), async{
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        db(&core).unwrap().execute("INSERT INTO messages(id,session_id,seq,role,content,created_at) VALUES('late',?,4,'assistant','advanced',4)",[&target]).unwrap();
+    });
+    assert!(late.unwrap()["content"].as_str().unwrap().contains("advanced"));
+    assert!(start.elapsed()>=Duration::from_secs(20) && start.elapsed()<Duration::from_secs(21));
     let raw = first["content"].as_str().unwrap();
     for hidden in ["before invite", "hidden.png", "secret", "next"] {
         assert!(!raw.contains(hidden));
@@ -2230,6 +2259,7 @@ async fn cross_group_read_window_replay_and_restart() {
         .unwrap()
         .unwrap();
     assert!(cross::tool(&a, &read).await.is_err());
+    assert!(continuation::read(&a,&cfg,&continuation_call).is_err());
     let mut grant = grant;
     grant["send"] = json!(true);
     store::handle(&core, "group.participant.grant", &grant)
@@ -2610,4 +2640,82 @@ async fn terminal_event_survives_running_read_and_targets_only_its_recipient(){
     assert_eq!(state("99"),(None,Some("omitted".into())));
     assert_eq!(state("r"),(None,Some("delivery_failed".into())));
     a.finish();
+}
+
+#[tokio::test]
+async fn long_result_delivery_is_exact_scoped_and_recoverable() {
+    let scratch=Scratch::new();
+    let core=fixture::core(&scratch.0);
+    let sid=tracked_group(&core);
+    let mut a=work_turn(&core,&sid,"A");
+    let b=work_turn(&core,&sid,"B");
+    let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+    let floor=Arc::new(AsyncMutex::new(()));
+    a.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
+    let content=format!("{}唯一中段{}","🎬".repeat(5000),"中".repeat(8000));
+    db(&core).unwrap().execute("INSERT INTO messages(id,session_id,seq,role,content,created_at) VALUES('long',?,9001,'user',?,1)",params![sid,content]).unwrap();
+    db(&core).unwrap().execute_batch("CREATE TEMP TRIGGER fail_delivery BEFORE INSERT ON tool_deliveries BEGIN SELECT RAISE(FAIL,'receipt'); END").unwrap();
+    assert!(speech_tool(&a,"first","group_read",json!({})).is_err());
+    db(&core).unwrap().execute_batch("DROP TRIGGER fail_delivery").unwrap();
+    let v=speech_tool(&a,"first","group_read",json!({})).unwrap();
+    assert_eq!(v["messages"].as_array().unwrap().last().unwrap()["message"],content);
+    assert_eq!(v,speech_tool(&a,"first","group_read",json!({})).unwrap());
+    assert!(speech_tool(&a,"next","group_read",json!({})).unwrap()["messages"].as_array().unwrap().is_empty());
+    let full=v.to_string();
+    let call=json!({"name":"group_read","id":"first","input":{},"runId":a.run_id,"result":full,"status":"done"});
+    let row=ledger::assistant(&a,&Reply::default(),true,&[call.clone()]).unwrap();
+    let mut messages=model::render_row(&a,&cfg,&row).unwrap();
+    assert_eq!(messages[1]["content"][0]["content"],full);
+    assert!(continuation::reduce(&a,&mut messages,&json!([continuation::definition()])).unwrap());
+    let mut page:Value=serde_json::from_str(messages[1]["content"][0]["content"].as_str().unwrap()).unwrap();
+    let mut joined=page["text"].as_str().unwrap().to_owned();
+    let mut request=json!({"id":"read","name":"read_tool_result","input":{"reference":page["reference"],"offset":0,"limit":1031}});
+    assert!(continuation::read(&b,&cfg,&request).is_err());
+    while page["nextOffset"].is_number(){
+        request["input"]["offset"]=page["nextOffset"].clone();
+        let r=continuation::read(&a,&cfg,&request).unwrap();
+        assert_eq!(r,continuation::read(&a,&cfg,&request).unwrap());
+        page=serde_json::from_str(r["content"].as_str().unwrap()).unwrap();
+        assert_eq!(page["offset"],joined.len());
+        joined+=page["text"].as_str().unwrap();
+    }
+    assert_eq!(full,joined);
+    request["input"]["offset"]=json!(full.find('🎬').unwrap()+1);
+    assert!(continuation::read(&a,&cfg,&request).is_err());
+    db(&core).unwrap().execute("UPDATE group_members SET removed_at=1 WHERE group_session_id=? AND id='A'",[sid]).unwrap();
+    request["input"]["offset"]=json!(0);
+    assert!(continuation::read(&a,&cfg,&request).is_err());
+}
+
+#[tokio::test]
+async fn long_result_bridge_without_known_window_and_service_binding() {
+    let scratch=Scratch::new();
+    let core=fixture::core(&scratch.0);
+    let sid=tracked_group(&core);
+    let turn=work_turn(&core,&sid,"A");
+    let mut cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+    cfg.window=0;
+    let call=json!({"name":"read_file","id":"actual"});
+    assert_eq!(continuation::bridge(&turn,&cfg,&call,"中文结果".into()).unwrap(),"中文结果");
+    let long="🌍".repeat(crate::gateway::MAX_REQUEST_BYTES/48+1);
+    let first:Value=serde_json::from_str(&continuation::bridge(&turn,&cfg,&call,long.clone()).unwrap()).unwrap();
+    let mut part=first;
+    let mut joined=part["text"].as_str().unwrap().to_owned();
+    while part["nextOffset"].is_number(){
+        let query=json!({"name":"read_tool_result","id":"r1","input":{"reference":part["reference"],"offset":part["nextOffset"]}});
+        let next=continuation::read(&turn,&cfg,&query).unwrap();
+        part=serde_json::from_str(next["content"].as_str().unwrap()).unwrap();
+        assert_eq!(part["offset"],joined.len());
+        joined+=part["text"].as_str().unwrap();
+    }
+    assert_eq!(joined,long);
+    let name="mcp__fixture__write";
+    cfg.template["_mcpSources"]=json!({name:["original-binding",3]});
+    let mut call=json!({"name":name,"id":"receipt","result":json!({"tool":"read_tool_result","reference":"external","text":"x".repeat(8001)}).to_string(),"input":{},"status":"done"});
+    continuation::stamp(&mut call,&cfg);
+    let row=ledger::assistant(&turn,&Reply::default(),true,&[call]).unwrap();
+    let mut messages=model::render_row(&turn,&cfg,&row).unwrap();
+    assert!(continuation::reduce(&turn,&mut messages,&json!([continuation::definition()])).unwrap());
+    let scope:String=db(&core).unwrap().query_row("SELECT scope FROM tool_deliveries WHERE call_id='receipt'",[],|r|r.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&scope).unwrap()["binding"],"original-binding");
 }

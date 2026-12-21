@@ -5,12 +5,10 @@
 让 AliasAgent 作为 **MCP 客户端**接入外部 Model Context Protocol 服务端：按配置连接（stdio 子进程或 Streamable HTTP）、协商协议时代与版本、发现服务端工具并翻译成现有工具定义喂给模型、在模型调用时把请求路由到服务端并把结果回喂。模型只看到普通工具，**不要求模型端点支持 MCP 服务端工具**（DeepSeek 兼容端点忽略 `mcp_servers`、不支持 `mcp_tool_use` / `mcp_tool_result`）。协议事实源是 `Docs/MCPDoc.md`（抓取时间与来源 URL 见该文件头部）。
 
 本能力不包含：MCP 管理界面、HTTP+SSE（`2024-11-05`）旧传输、resources / prompts / 订阅、MRTR（elicitation / sampling / roots）、OAuth 授权、沙箱与审批。
-
 ## Requirements
-
 ### Requirement: MCP 服务器配置块
 
-`config.json` SHALL 支持可选顶层 `mcp` 块：`servers`（对象，键为服务器名）与三个全局超时 `connect_timeout_ms`（缺省 `60000`，范围 `1000..600000`）、`tool_call_timeout_ms`（缺省 `120000`，范围 `1000..600000`）、`shutdown_timeout_ms`（缺省 `5000`，范围 `100..60000`）。每个服务器项 SHALL 是二选一的传输配置：stdio 用 `command`（必填）与可选 `args`（字符串数组）、`env`（字符串映射）、`cwd`；Streamable HTTP 用 `url`（必填）与可选 `headers`（字符串映射）。每项 SHALL 支持 `enabled`（缺省 `true`）。服务器名 SHALL 匹配 `[A-Za-z0-9_-]{1,32}`（32 由工具名硬限 128 反推：`mcp__` 5 + 服务器名 32 + `__` 2 + 原始名 64 + `__h` 3 + 12 位哈希 = 118 ≤ 128，见 `Docs/AnthropicAPIDoc.md` 的工具名字段约束）。
+`config.json` SHALL 支持可选顶层 `mcp` 块：`servers`（对象，键为服务器名）与三个全局超时 `connect_timeout_ms`（缺省 `60000`，范围 `1000..600000`）、`tool_call_timeout_ms`（缺省不设调用总时限，显式设置为不小于 1000 的整数毫秒数，必须可由配置、传输和计时器无损表示）、`shutdown_timeout_ms`（缺省 `5000`，范围 `100..60000`）。每个服务器项 SHALL 是二选一的传输配置：stdio 用 `command`（必填）与可选 `args`（字符串数组）、`env`（字符串映射）、`cwd`；Streamable HTTP 用 `url`（必填）与可选 `headers`（字符串映射）。每项 SHALL 支持 `enabled`（缺省 `true`）。服务器名 SHALL 匹配 `[A-Za-z0-9_-]{1,32}`（32 由工具名硬限 128 反推：`mcp__` 5 + 服务器名 32 + `__` 2 + 原始名 64 + `__h` 3 + 12 位哈希 = 118 ≤ 128，见 `Docs/AnthropicAPIDoc.md` 的工具名字段约束）。
 
 `mcp` 缺席、为空对象或 `servers` 为空 SHALL 等价于「没有 MCP」：工具清单与请求逐字不变，且不产生任何连接、进程或网络动作。
 
@@ -47,6 +45,11 @@
 
 - **WHEN** 读入一份含 `mcp` 块的配置，改一个 provider 的 `api_key` 后整份保存，再读回
 - **THEN** `mcp` 块与其中每个服务器项逐字段相同（含 `env` / `headers` / `enabled`）
+
+#### Scenario: 显式长调用时限
+
+- **WHEN** 用户设置 `tool_call_timeout_ms` 为 900000，保存后重新读取配置并查看状态
+- **THEN** 显示和执行均使用 900000 毫秒，不回退到 120000。非法值说明具体字段、原因与实际采用的策略，不能静默替换或溢出
 
 ### Requirement: 协议时代判定与版本协商
 
@@ -127,7 +130,7 @@ Streamable HTTP 传输下，带 `x-mcp-header` 注解的工具定义 SHALL 被�
 
 结果映射 SHALL 是：`text` 块原文拼接；`image` / `audio` 块 SHALL 变成**可见占位行**（含类型、`mimeType` 与 `data` 的 base64 字节数，并说明本版不转发该类内容）；`resource_link` SHALL 变成含 `name` 与 `uri` 的文本行；`resource` 块有 `text` 时用其原文（前置一行嵌入资源标识），只有 `blob` 时变成可见占位行；未知 `type` SHALL 变成 `unknown content type` 占位行。MUST NOT 静默丢内容。
 
-`isError: true` 的结果 SHALL 变成工具失败（`ok:false`，错误文本是映射后的内容），使模型能自我纠正。JSON-RPC 协议错误 SHALL 变成可归因失败（含服务器名、`code` 与 `message`）。超时 SHALL 变成可归因失败并写出实际毫秒数（来自 `tool_call_timeout_ms`）。`resultType: "input_required"`（MRTR）SHALL 变成可归因失败（说明该工具需要客户端交互、本版不支持），MUST NOT 假装成功、MUST NOT 自动重试。`structuredContent` 在 `content` 为空时 SHALL 以 JSON 文本形式交给模型。
+`isError: true` 的结果 SHALL 变成工具失败（`ok:false`，错误文本是映射后的内容），使模型能自我纠正。JSON-RPC 协议错误 SHALL 变成可归因失败（含服务器名、`code` 与 `message`）。显式调用时限到达时 SHALL 变成可归因失败并写出实际毫秒数，未配置总时限时不得仅因经过固定时长而失败。`resultType: "input_required"`（MRTR）SHALL 变成可归因失败（说明该工具需要客户端交互、本版不支持），MUST NOT 假装成功、MUST NOT 自动重试。`structuredContent` 在 `content` 为空时 SHALL 以 JSON 文本形式交给模型。
 
 对未连接、已移除或未知的 `mcp__` 工具名，调用 SHALL 返回可归因失败（含名字、服务器与原因），MUST NOT 落到通用 `Unknown tool` 文案、MUST NOT 静默成功。
 
@@ -150,7 +153,7 @@ Streamable HTTP 传输下，带 `x-mcp-header` 注解的工具定义 SHALL 被�
 
 #### Scenario: 协议错误与超时都可归因
 
-- **WHEN** 服务端对 `tools/call` 回 JSON-RPC 错误 `{code:-32602,message:"Unknown tool: x"}`，另一端对另一个工具永不回包
+- **WHEN** 服务端对 `tools/call` 回 JSON-RPC 错误 `{code:-32602,message:"Unknown tool: x"}`，另一端配置了明确的调用时限且对另一个工具永不回包
 - **THEN** 前者错误文本含 `-32602` 与 `Unknown tool: x`；后者在 `tool_call_timeout_ms` 后失败，文本含实际毫秒数与工具名
 
 #### Scenario: MRTR 显式不支持
@@ -167,6 +170,11 @@ Streamable HTTP 传输下，带 `x-mcp-header` 注解的工具定义 SHALL 被�
 
 - **WHEN** 模型调用一个曾存在但当前已从服务端工具集中消失的 `mcp__` 名字
 - **THEN** 结果失败并点名该名字与服务器，MUST NOT 返回通用 `Unknown tool`
+
+#### Scenario: 缺省长任务和断开
+
+- **WHEN** 未设置调用总时限，调用持续超过 120 秒且服务仍正常处理
+- **THEN** 保留原请求并可取消。无关事件不能冒充本次进展，失联或授权撤销及时结束等待，不能自动重发有副作用的操作
 
 ### Requirement: 连接生命周期与进程回收
 
@@ -249,3 +257,11 @@ MCP 工具的描述 SHALL 含固定告知段，向模型如实说明：该工具
 
 - **WHEN** `server/discover`（或 legacy `initialize`）的结果里带 `instructions`
 - **THEN** 实际请求的系统提示词不因它而改变（该字段只进日志/状态，不进入提示词）
+
+### Requirement: MCP 目录分页保留有效进展
+
+MCP 发现 SHALL 区分连接、单页和整体发现过程，逐页核对游标与当前身份。MUST NOT 因整次发现超过一次连接等待就丢弃正常推进的分页。
+
+#### Scenario: 多页进展或重复游标
+- **WHEN** 每页均按时返回但总耗时较长，或后续响应重复前一游标
+- **THEN** 前者允许读到完整目录，后者停止并报告原因。不能用不完整数据覆盖已确认目录或自动调用工具

@@ -347,15 +347,15 @@ mod tests {
         assert!(env.check("test", &env.root).is_err());
     }
 
-    #[test]
-    fn rc3_oversize_reply_preserves_request_id_and_keeps_peer_available() {
+    #[tokio::test]
+    async fn rc3_oversize_reply_preserves_request_id_and_keeps_peer_available() {
         let env = Scratch::new();
         let (core, mut receiver) = fixture::with_pipe(&env.root);
         let request = json!("请求-91");
         let accepted = json!({"jsonrpc":"2.0","id":92,"result":{"ok":true}});
         let big = json!({"jsonrpc":"2.0","id":request,"result":"大".repeat(100)});
         core.reply_bounded(7, &request, &big.to_string(), 200);
-        core.reply(7, &json!(92), &accepted.to_string());
+        core.reply(7, &json!(92), &accepted.to_string(),false).await;
         let mut next = || {
             let v: Value = serde_json::from_slice(&receiver.try_recv().unwrap()).unwrap();
             assert_eq!(v["kind"], "text");

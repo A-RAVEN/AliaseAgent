@@ -203,7 +203,9 @@ async fn setup(
         if turn.member().is_some() {
             let result = server.catalog(&opened, turn.mode() == "owner").await;
             if let Err(e) = result {
-                if retry {
+                if retry || e.data.as_ref().is_some_and(|data| data["directoryIncomplete"] == true) {
+                    drop(guard);
+                    server.close().await;
                     return Err(e);
                 }
                 // No user input has been sent. Reopen just this member, keep

@@ -2,7 +2,7 @@
 
 开发群成员读到一段很长的指示时，工具已经把消息标成读过，发给模型的内容却可能缺少中间一段。用户还会遇到大对话打不开、慢连接断开、生成图片时结果不明、视频翻到一半就无法继续等风险。用户应该能继续原来的工作，无需拆消息、重发可能计费的请求或反复调整超时。
 
-本项统一处理[并行审计](../remove-arbitrary-runtime-limits/limits-audit.md)余下的八类风险。此前已处理委托期限、排队 4096 条与短版摘要总时限，本项保留这些成果。审计中的静态风险不等于已在用户设备上复现。
+本项统一处理[并行审计](../../remove-arbitrary-runtime-limits/limits-audit.md)余下的八类风险。此前已处理委托期限、排队 4096 条与短版摘要总时限，本项保留这些成果。审计中的静态风险不等于已在用户设备上复现。
 
 ## What Changes
 
@@ -21,13 +21,14 @@
 
 ### Modified Capabilities
 
+- `command-tool`、`tool-execution-tests` 保留命令原件与引用，移除固定二次截断的假设。
 - `real-context-view` 区分实际传入模型的全文、部分正文和可续读引用。
 - `rust-core-transport` 处理核心拥堵、慢连接及大历史传输。
 - `web-chat-screen` 群聊按当前阅读模式实际可见的对话加载，保持提问与答复关联。
 - `agent-image-generation` 区分等待、下载停滞和已提交但结果未知。
 - `mcp-client` 支持长调用、可靠进展和有效超时配置。
 - `external-harness-agent` 修正 Codex 多页发现共用总截止。
-- `video-understanding` 以资源实际占用管理视频读取与解码，衔接待合并的[视频理解规格](../add-native-video-and-frame-reading/specs/video-understanding/spec.md)。
+- `video-understanding` 以资源实际占用管理视频读取与解码，衔接已同步的[视频理解规格](../../../specs/video-understanding/spec.md)。
 - `chat-reference-preview` 增加按行定位和分段查看，保持可见权限与 HTML 隔离。
 
 ## Impact

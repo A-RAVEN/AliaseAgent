@@ -86,6 +86,14 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                 }
                 let empty = json!({});
                 let params = request.get("params").unwrap_or(&empty);
+                // Wait only from this bounded request task. No database,
+                // group, peer or pipe-reader lock is held during admission.
+                let _history_slot = if matches!(method, "message.query" | "tool.detail") {
+                    tokio::select! {
+                        _ = core.tx.closed() => return,
+                        slot = core.output.history.acquire() => slot.ok(),
+                    }
+                } else { None };
                 let result = if restricted {
                     chat::independent::restricted(&core,id,method,params).await
                 } else if params.is_object() {
@@ -112,7 +120,8 @@ pub(super) fn incoming(core: &Core, mut frame: Value) {
                     if device.as_ref().is_none_or(|d| core.mobile.valid(d))
                         && core.peers.lock().unwrap().contains_key(&id)
                     {
-                        core.reply(id, key, &body.to_string());
+                        let control=matches!(method, "agent.cancel"|"core.ping"|"core.shutdown"|"group.work.cancel"|"group.step.end");
+                        core.reply(id, key, &body.to_string(),control).await;
                     }
                 }
                 if shutdown {
@@ -336,7 +345,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 }
             }
             let mut ping = json!({"ok":true,"service":"alias-agent-headless-core","protocolVersion":1,
-                "atomicGroupCreate":true,"groupCreateStatus":true,"sessionListEvents":true,"profile":core.profile});
+                "atomicGroupCreate":true,"groupCreateStatus":true,"sessionListEvents":true,"historyChunks":true,"profile":core.profile});
             if let Some(device) = device {
                 core.mobile.mobile_ping();
                 ping["dataRoot"] = json!(format!("mobile/{device}"));
@@ -437,7 +446,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 }
                 _ => return Err(RpcError::invalid("无效的目标或参数")),
             }
-            core.notify(method, p.clone());
+            core.notify_checked(method, p.clone())?;
             Ok(json!({"requested":true}))
         }
         "workspace.listDirs" | "group.workspaceDirectories" => {

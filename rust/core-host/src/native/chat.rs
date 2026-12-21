@@ -25,6 +25,7 @@ mod ledger;
 mod model;
 pub(super) mod recall;
 mod speech;
+mod continuation;
 pub(super) mod presentation;
 #[cfg(test)]
 mod tests;

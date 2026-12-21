@@ -40,6 +40,13 @@ function ContextBody({ snapshot }: { snapshot: SnapshotEventData }) {
     tools: snapshot.tools ?? '',
   };
   const text = JSON.stringify(raw, null, 2);
+  const partial = (Array.isArray(raw.messages)?raw.messages:[]).some(m =>
+    m && typeof m==='object' && 'content' in m && Array.isArray(m.content) && m.content.some((block:{type:string;content:unknown})=>{
+      if(block?.type!=='tool_result'||typeof block.content!=='string')return false;
+      if(/\[(工具结果部分省略|后续内容已省略)/.test(block.content))return true;
+      try {const v=JSON.parse(block.content);return v?.tool==='read_tool_result' && v.partial===true && !!v.reference;}
+      catch{return false;}
+    }));
 
   const copy = async () => {
     setCopied(await copyText(text) ? '已复制' : '复制失败');
@@ -58,6 +65,7 @@ function ContextBody({ snapshot }: { snapshot: SnapshotEventData }) {
           {copied}
         </button>
       </div>
+      {partial && <p className="px-2 text-xs text-muted">本次请求只包含部分工具结果。下方保留实际发送的片段与原有续读信息。</p>}
       <pre
         data-testid="real-context-json"
         className="max-h-64 overflow-auto px-2 py-2 text-xs text-muted"

@@ -168,6 +168,7 @@ pub(super) fn restore(core: &Core) {
     let weak = Arc::downgrade(&core.mobile);
     let peers = Arc::downgrade(&core.peers);
     let tx = core.tx.downgrade();
+    let output = core.output.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -177,14 +178,7 @@ pub(super) fn restore(core: &Core) {
             };
             p.lock().unwrap().retain(|id, peer| {
                 if peer.device.as_deref().is_some_and(|h| !m.valid(h)) {
-                    let _ = tx.try_send(
-                        format!(
-                            "{}\n",
-                            json!({"kind":"close","id":id,"code":4001,"reason":"renew"})
-                        )
-                        .into_bytes(),
-                    );
-                    false
+                    !output.expire(&tx,*id)
                 } else {
                     true
                 }

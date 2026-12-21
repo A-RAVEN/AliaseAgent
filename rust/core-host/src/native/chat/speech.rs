@@ -146,16 +146,19 @@ impl Speech {
         }));
         Ok(json!({"status":"queued","id":id}))
     }
-    fn read(&self, turn: &Turn) -> RpcResult {
+    fn read(&self, turn: &Turn, call:&Value) -> RpcResult {
         let mut cursor = self.cursor.lock().unwrap();
         let c = db(&turn.core)?;
         turn.validate(&c)?;
         let mut q=c.prepare("SELECT seq,author,role,content FROM messages WHERE session_id=? AND visibility='public' AND seq>max(?2,coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=?1 AND id=?3),-1)) ORDER BY seq LIMIT 50")?;
         let messages=q.query_map(params![turn.sid,*cursor,turn.member()], |r|Ok(json!({"seq":r.get::<_,i64>(0)?,"author":r.get::<_,Option<String>>(1)?,"role":r.get::<_,String>(2)?,"message":r.get::<_,String>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if let Some(last) = messages.last() {
-            *cursor = last["seq"].as_i64().unwrap();
+        let end=messages.last().map_or(*cursor,|m|m["seq"].as_i64().unwrap());
+        let out=json!({"messages":messages,"cursor":end});
+        if end!=*cursor {
+            continuation::save(&c,turn,call,&out.to_string(),Value::Null,None)?;
+            *cursor=end;
         }
-        Ok(json!({"messages":messages,"cursor":*cursor}))
+        Ok(out)
     }
 }
 
@@ -182,7 +185,7 @@ pub(super) fn call_with_source(turn: &Turn, call: &Value, source: &str) -> RpcRe
         return Err(invalid("speech_closed"));
     }
     let result = match required(call, "name")? {
-        "group_read" => speech.read(turn)?,
+        "group_read" => speech.read(turn,call)?,
         "group_send" => speech.send(turn, &call["input"], presentation::detail(turn,call,source), &mut q)?,
         _ => return Err(invalid("unknown_speech_action")),
     };

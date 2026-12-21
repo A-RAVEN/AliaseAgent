@@ -286,14 +286,24 @@ async fn video_group_delivery_and_retention() {
         1024
     );
     assert!(!outgoing(&turn, &sheet).unwrap().0.contains("_grant"));
-    let cached_frames = turn.video.lock().unwrap().frames;
     overview["id"] = json!("repeat");
     let cached = tool(&turn, &native_direct, &overview).await.unwrap();
     assert_eq!(
         cached["videoRead"]["samples"],
         direct["videoRead"]["samples"]
     );
-    assert_eq!(turn.video.lock().unwrap().frames, cached_frames + 6);
+    assert_eq!(cached["videoRead"]["cacheHit"],true);
+    assert_eq!(cached["videoRead"]["decodedSelections"],0);
+    // Each cached page still occupies space when sent again. Releasing each
+    // request permits further reads beyond the old cumulative frame quota.
+    for i in 0..18 {
+        let mut messages = vec![json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"repeat","content":"ok"}]})];
+        attach_results(&turn,&mut messages);
+        assert_eq!(attempted(&messages).len(),1);
+        assert!(release(&mut messages));
+        assert!(turn.video.lock().unwrap().pending.is_empty());
+        if i<17 {assert_eq!(tool(&turn,&native_direct,&overview).await.unwrap()["videoRead"]["cacheHit"],true);}
+    }
     let mut ext = other.clone();
     ext.provider["kind"] = json!("codex");
     let single = tool(&turn, &ext, &call).await.unwrap();
@@ -312,13 +322,14 @@ async fn video_group_delivery_and_retention() {
     let output = tool(&turn, &cfg, &native_call).await.unwrap();
     assert_eq!(output["videoRead"]["startMs"], 200.0);
     assert_eq!(output["videoRead"]["endMs"], 500.0);
-    turn.video.lock().unwrap().native_bytes = 24 * 1024 * 1024;
+    let mut too_large=native_call.clone();
+    too_large["mediaCapacity"]=json!({"tokens":0});
     assert!(
-        tool(&turn, &cfg, &native_call)
+        tool(&turn, &cfg, &too_large)
             .await
             .unwrap_err()
             .message
-            .contains("回看预算")
+            .contains("剩余上下文")
     );
     let mut clip = vec![
         json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"clip","content":output["content"]}]}),
@@ -333,18 +344,18 @@ async fn video_group_delivery_and_retention() {
     let mut combined = vec![json!({"role":"user","content":[four,four]})];
     fit_media(&cfg, "", &json!([]), &mut combined).unwrap();
     assert_eq!(outgoing(&turn, &combined).unwrap().1.len(), 2);
-    turn.video.lock().unwrap().frames = 96;
+    let mut no_room = call.clone();
+    no_room["mediaCapacity"]=json!({"tokens":0});
     assert!(
-        tool(&turn, &other, &call)
+        tool(&turn, &other, &no_room)
             .await
             .unwrap_err()
             .message
             .contains("预算")
     );
-    turn.video.lock().unwrap().frames = 0;
-    turn.video.lock().unwrap().bytes = 24 * 1024 * 1024;
+    no_room["mediaCapacity"]=json!({"bytes":1});
     assert!(
-        tool(&turn, &other, &call)
+        tool(&turn, &other, &no_room)
             .await
             .unwrap_err()
             .message
@@ -425,6 +436,7 @@ fn video_delegate_budget_and_boundary() {
     assert_eq!(record.data["videoDeliveries"][0]["delivery"], "uploaded");
     assert_eq!(record.data["reason"], "failed");
     let mut metadata = page.clone();
+    metadata["resumeCursor"]=json!("prior");
     metadata["delegate"] = json!({"attemptId":record.id,"uploaded":true});
     let rejected = delegation_result(metadata, Err(failed("上游拒收")));
     let mut call = model::deliver(
@@ -434,6 +446,7 @@ fn video_delegate_budget_and_boundary() {
     )
     .unwrap();
     assert_eq!(call["status"], "error");
+    assert_eq!(call["videoRead"]["cursor"],"prior");
     assert_eq!(call["videoRead"]["samples"][0]["frame"], 5);
     assert_eq!(call["videoRead"]["delegate"]["attemptId"], record.id);
     video::annotate(&db(&core).unwrap(), &sid, "B", &mut call).unwrap();
@@ -810,6 +823,8 @@ async fn video_private_path() {
             .unwrap()
             .starts_with("private_")
     );
+    assert_eq!(clip["videoRead"]["videoId"],id);
+    let retained=turn.video.lock().unwrap().files.len();
     assert!(
         tool(
             &turn,
@@ -819,6 +834,50 @@ async fn video_private_path() {
         .await
         .is_ok()
     );
+    assert_eq!(turn.video.lock().unwrap().files.len(),retained);
+    let mut no_clip=cfg.clone();
+    no_clip.names.retain(|n|n!="read_video");
+    assert!(tool(&turn,&no_clip,&json!({"name":"read_video","id":"denied","input":{"video_id":id}})).await.is_err());
+    turn.video.lock().unwrap().pending.clear();
+    // 17 distinct sources, one shared timeline. Cross both historical limits
+    // with real pages and valid MP4 padding, releasing each request in turn.
+    let mut padded=bytes.clone();
+    const PAD:u32=1536*1024;
+    padded.extend_from_slice(&PAD.to_be_bytes());
+    padded.extend_from_slice(b"free");
+    padded.resize(bytes.len()+PAD as usize,0);
+    let (mut total,mut frames,mut peak)=(0,0,0);
+    for i in 0..17 {
+        let path=scratch.0.join(format!("copy-{i}.mp4"));
+        std::fs::write(&path,&padded).unwrap();
+        let page=tool(&turn,&cfg,&json!({"name":"read_video_frames","id":"selection","input":{"path":path,"start_ms":0,"end_ms":1000,"max_frames":6}})).await.unwrap();
+        frames+=page["videoRead"]["decodedSelections"].as_u64().unwrap();
+        let clip=tool(&turn,&cfg,&json!({"name":"read_video","id":"media","input":{"video_id":page["videoRead"]["videoId"]}})).await.unwrap();
+        total+=clip["videoRead"]["bytes"].as_u64().unwrap();
+        let mut outgoing=vec![json!({"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"selection","content":"selection"},
+            {"type":"tool_result","tool_use_id":"media","content":"clip"}]})];
+        peak=peak.max(turn.video.lock().unwrap().pending.len());
+        attach_results(&turn,&mut outgoing);
+        assert_eq!(attempted(&outgoing).len(),7);
+        assert!(release(&mut outgoing));
+        assert!(turn.video.lock().unwrap().pending.is_empty());
+    }
+    assert!(total>24*1024*1024 && frames>96);
+    assert_eq!(peak,2);
+    assert_eq!(turn.video.lock().unwrap().files.len(),retained+17);
+    let job=|key:&str|json!({"name":"read_video_frames","id":key,"input":{"path":path,"start_ms":0,"end_ms":1000},
+        "mediaCapacity":{"tokens":1792}});
+    let (a,b)=(job("race-a"),job("race-b"));
+    let (one,two)=tokio::join!(tool(&turn,&cfg,&a),tool(&turn,&cfg,&b));
+    assert_ne!(one.is_ok(),two.is_ok());
+    let accepted=one.or(two).unwrap();
+    assert_eq!(accepted["videoRead"]["samples"][0]["frame"],0);
+    assert!(accepted["videoRead"]["cursor"].is_string());
+    assert_eq!(turn.video.lock().unwrap().pending.len(),1);
+    turn.video.lock().unwrap().pending.clear();
+    let retry=tool(&turn,&cfg,&a).await.unwrap();
+    assert_eq!(retry["videoRead"]["samples"],accepted["videoRead"]["samples"]);
     let publish = json!({"input":{"pass":false,"message":"","members":[],"attachment_ids":[id]}});
     assert!(model::control(&publish, true, &[], "A", &turn).is_err());
     let mut changed = bytes.clone();

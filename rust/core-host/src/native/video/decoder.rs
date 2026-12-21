@@ -2,13 +2,18 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::process::Stdio;
-use tokio::{io::AsyncReadExt, process::Command, sync::Semaphore};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    sync::{Semaphore, SemaphorePermit},
+};
 
 static SLOTS: Semaphore = Semaphore::const_new(2);
+const IDLE: Duration = Duration::from_secs(25);
 pub const MAX_FRAMES: usize = 18000;
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Index {
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filename: Option<String>,
     pub width: u32,
     pub height: u32,
@@ -24,16 +29,77 @@ impl Drop for Temp {
     }
 }
 
+async fn acquire(slots: &Semaphore) -> Result<SemaphorePermit<'_>, RpcError> {
+    slots.acquire().await.map_err(|_| bad("视频解码不可用"))
+}
+
+// stdout carries actual media. Only an advancing showinfo frame number
+// qualifies as progress on stderr, including when seeking a late selection.
+async fn drain(
+    mut out: impl AsyncRead + Unpin,
+    mut err: impl AsyncRead + Unpin,
+    max: usize,
+) -> Result<(Vec<u8>, Vec<u8>), RpcError> {
+    let (mut data, mut log) = (Vec::new(), Vec::new());
+    let (mut bytes, mut lines) = (vec![0; 64 * 1024], vec![0; 16 * 1024]);
+    let (mut eof, mut done) = (false, false);
+    let (mut offset, mut last) = (0, None);
+    let mut deadline = tokio::time::Instant::now() + IDLE;
+    while !eof || !done {
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return Err(bad("视频解码无进展，已停止，可缩小选段后重试")),
+            n = out.read(&mut bytes), if !eof => {
+                let n=n?;
+                eof=n==0;
+                if data.len()+n>max {return Err(bad("视频解码结果过大"))}
+                if n>0 {deadline=tokio::time::Instant::now()+IDLE;}
+                data.extend_from_slice(&bytes[..n]);
+            }
+            n = err.read(&mut lines), if !done => {
+                let n=n?;
+                done=n==0;
+                if log.len()+n>16*1024*1024 {return Err(bad("视频解码日志过大"))}
+                log.extend_from_slice(&lines[..n]);
+                while let Some(end)=log[offset..].iter().position(|b|*b==b'\n') {
+                    let line=String::from_utf8_lossy(&log[offset..offset+end]);
+                    if line.trim_start().starts_with("[Parsed_showinfo_")
+                        && let Some((_,num))=line.split_once("] n:")
+                        && let Some(frame)=num.split_whitespace().next().and_then(|v|v.parse::<usize>().ok())
+                        && last.is_none_or(|old|frame>old) {
+                        last=Some(frame);
+                        deadline=tokio::time::Instant::now()+IDLE;
+                    }
+                    offset+=end+1;
+                }
+            }
+        }
+    }
+    Ok((data, log))
+}
+
+// Cancellation drops the waiting future. Retain the slot and source file
+// until the child has actually exited, including on Windows.
+struct Running(Option<(tokio::process::Child, Temp, SemaphorePermit<'static>)>);
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some((mut child, temp, permit)) = self.0.take() {
+            let _ = child.start_kill();
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+                drop((temp, permit));
+            });
+        }
+    }
+}
+
 async fn run(
     core: &Core,
     bytes: &[u8],
     args: &[&str],
     max: usize,
-) -> Result<(Vec<u8>, String), RpcError> {
-    let _permit = tokio::time::timeout(Duration::from_secs(5), SLOTS.acquire())
-        .await
-        .map_err(|_| bad("视频解码繁忙"))?
-        .map_err(|_| bad("视频解码不可用"))?;
+) -> Result<(Vec<u8>, String, SemaphorePermit<'static>), RpcError> {
+    let permit = acquire(&SLOTS).await?;
     let dir = core.root.join("video-tmp");
     fs::create_dir_all(&dir)?;
     let temp = Temp(dir.join(format!("{}.mp4", new_id())));
@@ -79,29 +145,25 @@ async fn run(
         .args(args)
         .spawn()
         .map_err(|_| bad("本机视频解码组件不可用"))?;
-    let mut out = child.stdout.take().unwrap().take(max as u64 + 1);
-    let mut err = child.stderr.take().unwrap().take(16 * 1024 * 1024 + 1);
-    let (mut data, mut log) = (vec![], vec![]);
-    let status = tokio::time::timeout(Duration::from_secs(25), async {
-        let (n, m) = tokio::try_join!(out.read_to_end(&mut data), err.read_to_end(&mut log))?;
-        if n > max || m > 16 * 1024 * 1024 {
-            return Err(bad("视频解码结果过大"));
-        }
-        Ok::<_, RpcError>(child.wait().await?)
-    })
-    .await
-    .map_err(|_| bad("视频解码超时"))??;
+    let out = child.stdout.take().unwrap();
+    let err = child.stderr.take().unwrap();
+    let mut running = Running(Some((child, temp, permit)));
+    let (data, log) = drain(out, err, max).await?;
+    let status = tokio::time::timeout(IDLE, running.0.as_mut().unwrap().0.wait())
+        .await
+        .map_err(|_| bad("视频解码进程未退出"))??;
+    let (_, _, permit) = running.0.take().unwrap();
     if !status.success() {
         return Err(bad("无法解码 MP4 视频或选定片段"));
     }
-    Ok((data, String::from_utf8_lossy(&log).into_owned()))
+    Ok((data, String::from_utf8_lossy(&log).into_owned(), permit))
 }
 
 pub async fn probe(core: &Core, bytes: &[u8]) -> Result<Index, RpcError> {
     if bytes.get(4..8) != Some(b"ftyp") {
         return Err(bad("仅支持 MP4/H.264"));
     }
-    let (_, log) = run(
+    let (_, log, _permit) = run(
         core,
         bytes,
         &[
@@ -206,7 +268,7 @@ pub async fn probe(core: &Core, bytes: &[u8]) -> Result<Index, RpcError> {
         return Err(invalid());
     }
     Ok(Index {
-        filename:None,
+        filename: None,
         width,
         height,
         audio,
@@ -220,15 +282,15 @@ pub async fn frames(
     bytes: &[u8],
     index: &Index,
     ids: &[usize],
-) -> Result<Vec<u8>, RpcError> {
+) -> Result<(Vec<u8>, SemaphorePermit<'static>), RpcError> {
     let select = ids
         .iter()
         .map(|n| format!("eq(n\\,{n})"))
         .collect::<Vec<_>>()
         .join("+");
-    let filter = format!("select={select},format=rgb24");
+    let filter = format!("showinfo=checksum=0,select={select},format=rgb24");
     let max = (index.width * index.height * 3) as usize * ids.len();
-    let (out, _) = run(
+    let (out, _, permit) = run(
         core,
         bytes,
         &[
@@ -249,11 +311,11 @@ pub async fn frames(
     if out.len() != max {
         return Err(bad("视频帧不完整"));
     }
-    Ok(out)
+    Ok((out, permit))
 }
 
 pub async fn clip(core: &Core, bytes: &[u8], start: i64, end: i64) -> Result<Vec<u8>, RpcError> {
-    let (data, _) = run(
+    let (data, _, _permit) = run(
         core,
         bytes,
         &[
@@ -264,7 +326,7 @@ pub async fn clip(core: &Core, bytes: &[u8], start: i64, end: i64) -> Result<Vec
             "-t",
             &format!("{:.6}", (end - start) as f64 / 1e6),
             "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "showinfo=checksum=0,pad=ceil(iw/2)*2:ceil(ih/2)*2",
             "-pix_fmt",
             "yuv420p",
             "-c:v",
@@ -288,4 +350,63 @@ pub async fn clip(core: &Core, bytes: &[u8], start: i64, end: i64) -> Result<Vec
         return Err(bad("选定片段为空"));
     }
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncWriteExt, duplex, empty};
+    use tokio::time::sleep;
+
+    #[tokio::test(start_paused = true)]
+    async fn video_queue_accepts_slow_release_and_cancellation() {
+        let slots = Semaphore::new(1);
+        let first = acquire(&slots).await.unwrap();
+        tokio::select! {
+            _=sleep(Duration::from_secs(6))=>{},
+            _=acquire(&slots)=>panic!("busy slot acquired"),
+        }
+        let (second, _) = tokio::join!(acquire(&slots), async {
+            sleep(Duration::from_secs(7)).await;
+            drop(first);
+        });
+        assert_eq!(slots.available_permits(), 0);
+        drop(second.unwrap());
+        assert_eq!(slots.available_permits(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn video_decoder_counts_bytes_and_real_frames_only() {
+        let (out, mut data) = duplex(512);
+        let (err, mut log) = duplex(512);
+        let produce = async move {
+            sleep(Duration::from_secs(20)).await;
+            log.write_all(b"[Parsed_showinfo_0 @ 0] n: 12 pts: 345\n")
+                .await
+                .unwrap();
+            sleep(Duration::from_secs(20)).await;
+            data.write_all(b"ok").await.unwrap();
+            sleep(Duration::from_secs(20)).await;
+        };
+        let (result, _) = tokio::join!(drain(out, err, 2), produce);
+        assert_eq!(result.unwrap().0, b"ok");
+        let (err, mut log) = duplex(512);
+        let unrelated = async move {
+            loop {
+                if log
+                    .write_all(b"warning\n[Parsed_showinfo_1 @ 0] n: 12 pts: 345\n")
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                sleep(Duration::from_secs(10)).await;
+            }
+        };
+        let before = tokio::time::Instant::now();
+        let (result, _) = tokio::join!(drain(empty(), err, 0), unrelated);
+        assert!(result.unwrap_err().message.contains("无进展"));
+        assert!(before.elapsed() <= Duration::from_secs(31));
+        assert!(drain(&b"oversize"[..], empty(), 2).await.is_err());
+    }
 }

@@ -7,38 +7,45 @@ import ReactMarkdown from 'react-markdown';
 import { GeneratedImageClient } from './GeneratedImage';
 import { OpenReference, type ReferenceScope } from './ChatMarkdown';
 import { usePhonePages } from '../layout/phoneNavigation';
+import { registerPreview } from '../workspace/reference';
 
-type FilePreview = {path:string; content:string; truncated:boolean; line:number|null; kind:'code'|'markdown'|'html'|'text'};
-type Selection = {path:string; result?:FilePreview; error?:string};
+type FilePreview = {
+  path:string; content:string; truncated:boolean; line:number|null; kind:'code'|'markdown'|'html'|'text';
+  previous?:string; next?:string; startLine?:number; endLine?:number; startByte?:number; endByte?:number; version?:string;
+};
+type Direction = 'previous'|'next';
+type Source = {target:string; scope:ReferenceScope; path:string};
+type Selection = Source & {result?:FilePreview; error?:string};
 const HtmlPreview = lazy(async () => ({default: (await import('./ReferenceHtmlPreview')).ReferenceHtmlPreview}));
 
 function CodePreview({file}: {file:FilePreview}) {
   const viewport = useRef<HTMLDivElement>(null);
-  const lines = useMemo(() => file.content.split(/\r?\n/), [file.content]);
+  const first = file.startLine ?? 1;
+  const lines = useMemo(() => file.content.replace(/(?:\r\n?|\n)$/, '').split(/\r\n?|\n/), [file.content]);
   const rows = useVirtualizer({
     count: lines.length, getScrollElement: () => viewport.current,
     estimateSize: () => 22, overscan: 10,
   });
   useLayoutEffect(() => {
-    if (file.line && file.line <= lines.length) rows.scrollToIndex(file.line - 1, {align:'center'});
-  }, [file.line, lines, rows]);
+    if (file.line && file.line >= first && file.line - first < lines.length) rows.scrollToIndex(file.line - first, {align:'center'});
+  }, [file.line, first, lines, rows]);
   return <div className="reference-code" ref={viewport}>
     <div style={{height:rows.getTotalSize(), position:'relative'}}>
       {rows.getVirtualItems().map(row => <div key={row.index} className="code-line"
-        data-selected={file.line === row.index + 1} style={{transform:'translateY(' + row.start + 'px)'}}>
-        <span aria-hidden>{row.index + 1}</span>{lines[row.index] || ' '}</div>)}
+        data-selected={file.line === row.index + first} style={{transform:'translateY(' + row.start + 'px)'}}>
+        <span aria-hidden style={{width:Math.max(5,String(first+lines.length-1).length)+'ch'}}>{row.index + first}</span>{lines[row.index] || ' '}</div>)}
     </div>
   </div>;
 }
 
 function PreviewBody({file, close}: {file:FilePreview; close:() => void}) {
-  if (file.kind === 'html' && !file.truncated) return <Suspense fallback={<p className="p-4 text-muted">正在打开报告…</p>}>
+  if (file.kind === 'html' && file.truncated === false && !file.next && !file.previous) return <Suspense fallback={<p className="p-4 text-muted">正在打开报告…</p>}>
     <HtmlPreview html={file.content} close={close} />
   </Suspense>;
-  if (file.kind === 'markdown') return <div className="markdown-body p-4"><ReactMarkdown components={{
+  if (file.kind === 'markdown' && !file.line) return <div className="markdown-body p-4"><ReactMarkdown components={{
     img: ({alt}) => <span>{alt}</span>, a: ({children}) => <span>{children}</span>,
   }}>{file.content}</ReactMarkdown></div>;
-  if (file.kind === 'code') return <CodePreview file={file} />;
+  if (file.kind === 'code' || file.line || file.previous || file.next) return <CodePreview file={file} />;
   return <pre className="whitespace-pre-wrap break-words p-4 text-sm">{file.content}</pre>;
 }
 
@@ -86,28 +93,49 @@ export function ReferencePreview({children, sessionId, view}: {children:ReactNod
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
   }, [isOpen,close]);
-  const read = useCallback((target:string, scope:ReferenceScope, source:HTMLElement) => {
+  const read = useCallback(({target,scope,path}:Source, page?:Direction, cursor?:string) => {
     const request = ++token.current;
-    const path = source.title || target;
-    anchor.current = source;
+    const selected = {target,scope,path};
     setCopied('');
-    setSelection({path});
-    if (!client || !sessionId) { setSelection({path,error:'核心未连接'}); return; }
-    client.request<FilePreview>('reference.preview',{sessionId,target, ...scope}).then(result => {
-      if (token.current === request) setSelection({path,result});
+    setSelection(selected);
+    if (!client || !sessionId) { setSelection({...selected,error:'核心未连接'}); return; }
+    client.request<FilePreview>('reference.preview',{sessionId,target,...scope,...(page && {page,cursor})}).then(result => {
+      if (token.current === request) setSelection({...selected,result});
     }, error => {
       const message = error instanceof Error ? error.message : String(error);
-      if (token.current === request) setSelection({path,error:message.replace(/^\[-?\d+\]\s*/, '')});
+      if (token.current === request) setSelection({...selected,error:message.replace(/^\[-?\d+\]\s*/, '')});
     });
   },[client,sessionId]);
-  const open = useCallback((target:string, scope:ReferenceScope, source:HTMLElement) => {
-    const enter = () => read(target, scope, source);
+  const open = useCallback((target:string, scope:ReferenceScope, source?:HTMLElement) => {
+    anchor.current = source ?? null;
+    const enter = () => read({target, scope, path:source?.title || target});
     retry.current = enter;
     const route = navigationRef.current;
     if (route?.phone) route.open({ name: 'reference-preview', enter, leave: dismiss });
     else enter();
   }, [dismiss, read]);
   const result = selection?.result;
+  const move = useCallback((direction:Direction) => {
+    const cursor = result?.[direction];
+    if (selection && cursor) read(selection, direction, cursor);
+  },[selection,result,read]);
+  useLayoutEffect(() => {
+    if (!sessionId) return;
+    return registerPreview(sessionId,{
+      show(command) {
+        if (command.action === 'open') open(command.reference,{seq:command.seq});
+        else if (command.action === 'close') { if (isOpen) close(); }
+        else move(command.action);
+      },
+      inspect: () => ({
+        matched:true, open:isOpen, loading:isOpen && !result && !selection?.error, failed:!!selection?.error,
+        messageSeq:selection?.scope.seq ?? 0,
+        startLine:result?.startLine ?? 0, endLine:result?.endLine ?? 0,
+        startByte:result?.startByte ?? 0, endByte:result?.endByte ?? 0,
+        hasPrevious:!!result?.previous, hasNext:!!result?.next,
+      }),
+    });
+  },[sessionId,open,isOpen,close,move,result,selection]);
   const displayPath = result?.path || selection?.path || '';
   const filename = displayPath.split(/[\\/]/).at(-1);
   return <OpenReference.Provider value={open}><div className="reference-layout" data-preview-open={isOpen}>{children}{selection && <PanelSeparator panel="preview" />}{selection &&
@@ -118,10 +146,17 @@ export function ReferencePreview({children, sessionId, view}: {children:ReactNod
         <div>{displayPath} <button title={result ? '复制完整路径' : '复制引用路径'} onClick={async () => {
           setCopied(await copyText(displayPath) ? '已复制' : '复制失败');
         }}><Copy size={14}/></button> {copied}</div></details>}
-      {result?.truncated && <p role="status" className="px-4 py-2 text-warn">文件较大，内容已截断{result.kind === 'html' ? '，仅显示源码片段' : ''}</p>}
+      {result && (result.previous || result.next) ? <>
+        <nav aria-label="文件翻页" className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 text-sm">
+          <button type="button" disabled={!result.previous} className="cursor-pointer disabled:opacity-40" onClick={()=>move('previous')}>上一页</button>
+          <span role="status">第 {result.startLine}–{result.endLine} 行{result.startLine === result.endLine && ' · 字节 '+result.startByte+'–'+result.endByte}</span>
+          <button type="button" disabled={!result.next} className="cursor-pointer disabled:opacity-40" onClick={()=>move('next')}>下一页</button>
+        </nav>
+        {result.kind === 'html' && <p className="px-4 py-2 text-warn">报告仅显示源码片段，脚本已停用</p>}
+      </> : result?.truncated && <p role="status" className="px-4 py-2 text-warn">文件较大，当前核心仅支持部分预览{result.kind === 'html' ? '，仅显示源码片段' : ''}</p>}
       <section className="reference-content">{selection.error ? <div className="p-4">
         <p role="alert" className="text-warn">{selection.error}</p>
-        <button type="button" className="mt-2 rounded-card border border-line px-3 py-2" onClick={() => retry.current?.()}>重试</button>
+        <button type="button" className="mt-2 rounded-card border border-line px-3 py-2" onClick={() => retry.current?.()}>重新打开引用</button>
       </div>
         : result ? <PreviewBody file={result} close={close}/> : <p role="status" className="p-4 text-muted">正在读取文件…</p>}</section>
     </aside>}</div></OpenReference.Provider>;

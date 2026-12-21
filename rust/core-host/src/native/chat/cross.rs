@@ -35,7 +35,7 @@ fn authority(c: &Connection, t: &Turn) -> Result<(), RpcError> {
     }
     Ok(())
 }
-fn access(c: &Connection, t: &Turn, p: &Value, right: &str) -> RpcResult {
+pub(super) fn access(c: &Connection, t: &Turn, p: &Value, right: &str) -> RpcResult {
     authority(c, t)?;
     let target = required(p, "groupId")?;
     participation::access(c,&t.sid, t.member().ok_or_else(||invalid("member_required"))?,target,right)
@@ -222,10 +222,6 @@ pub(super) fn receipt(c: &Connection, t: &Turn, p: &Value) -> RpcResult {
             AND participant=?",params![required(p,"requestId")?,a["id"].as_str()],|r|Ok(json!({"requestId":r.get::<_,String>(0)?,"groupId":r.get::<_,String>(1)?,"clientSendId":r.get::<_,String>(2)?,"triggerSeq":r.get::<_,i64>(3)?,"status":r.get::<_,String>(4)?}))).optional()?.ok_or_else(||invalid("unknown_request"))
 }
 
-fn read(c: &Connection, t: &Turn, p: &Value) -> RpcResult {
-    let a = access(c, t, p, "read")?;
-    public_read(c,&a,p,true)
-}
 pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool)->RpcResult{
     let sid = required(p, "groupId")?;
     let request = opt(p, "requestId")?;
@@ -282,22 +278,44 @@ pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool)->RpcResu
         json!({"source":"external_public_data","groupId":sid,"requestId":request,"status":status,"work":jobs,"afterSeq":messages.last().map(|v|&v["seq"]),"hasMore":more,"messages":messages}),
     )
 }
-async fn wait(t: &Turn, p: &Value) -> RpcResult {
-    let end = now_ms() + p["waitMs"].as_i64().unwrap_or(0).clamp(0, 15000);
+fn wait_duration(p:&Value)->Result<Duration,RpcError>{
+    let ms=match p.get("waitMs"){
+        None=>0,
+        Some(v)=>v.as_u64().filter(|&x|x<=9_007_199_254_740_991)
+            .ok_or_else(||invalid("waitMs 须为可无损传输的非负整数毫秒数"))?,
+    };
+    Ok(Duration::from_millis(ms))
+}
+
+async fn wait(t:&Turn,call:&Value)->RpcResult {
+    let p=&call["input"];
+    let duration=wait_duration(p)?;
+    let start=tokio::time::Instant::now();
+    let mut initial=None;
     loop {
-        let v = read(&*db(&t.core)?, t, p)?;
-        if now_ms() >= end
-            || v["status"] != "running"
-            || v["work"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|j| matches!(j["state"].as_str(), Some("submitted" | "proposed")))
-            || (p.get("afterSeq").is_some() && !v["messages"].as_array().unwrap().is_empty())
         {
-            return Ok(v);
+            let mut conn=db(&t.core)?;
+            let tx=conn.transaction()?;
+            let a=access(&tx,t,p,"read")?;
+            let v=public_read(&tx,&a,p,false)?;
+            let jobs=v["work"].as_array().unwrap();
+            let messages=v["messages"].as_array().unwrap();
+            let latest=messages.last().and_then(|m|m["seq"].as_i64()).unwrap_or(0);
+            let advanced=latest>*initial.get_or_insert(latest);
+            if start.elapsed()>=duration || advanced || v["hasMore"]==true
+                || (v["status"].is_string() && !matches!(v["status"].as_str(),Some("running"|"accepted")))
+                || jobs.iter().any(|j|matches!(j["state"].as_str(),Some("submitted"|"proposed")))
+                || ((!v["status"].is_string() || p.get("afterSeq").is_some()) && !messages.is_empty()) {
+                let scope=json!({"groupId":p["groupId"],"participant":a,"execution":t.work_execution,"jobs":!jobs.is_empty()});
+                continuation::save(&tx,t,call,&v.to_string(),scope,None)?;
+                t.check()?;
+                participation::read_back(&tx,&a,v["requestId"].as_str(),v["status"].as_str(),jobs,messages)?;
+                tx.commit()?;
+                return Ok(v)
+            }
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        let pause=duration.saturating_sub(start.elapsed()).min(Duration::from_millis(200));
+        tokio::time::sleep(pause).await;
     }
 }
 pub(super) fn verify_decision(c: &Connection, t: &Turn, p: &Value, cancel: bool) -> RpcResult {
@@ -390,7 +408,7 @@ pub(super) async fn tool(t: &Turn, call: &Value) -> RpcResult {
         match name {
             "group_create_child" => create(t, p),
             "group_external_send" => group::incoming(t, p).await,
-            "group_external_read" => wait(t, p).await,
+            "group_external_read" => wait(t, call).await,
             _ => group::decision(t, p).await,
         }
     };

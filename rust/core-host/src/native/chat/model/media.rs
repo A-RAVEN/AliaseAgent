@@ -7,9 +7,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 #[derive(Default)]
 pub(in crate::native::chat) struct Delivery {
-    frames: usize,
-    bytes: usize,
-    native_bytes: usize,
+    // One in-flight page per member. Other members have their own lane.
+    lane: std::sync::Arc<tokio::sync::Mutex<()>>,
     files: HashMap<String, private::Snapshot>,
     pending: HashMap<String, Vec<Value>>,
     cache: Option<(String, Value)>,
@@ -118,7 +117,11 @@ pub(super) fn eligible(turn:&Turn,cfg:&Config,call:&Value)->Result<bool,RpcError
 }
 
 pub(super) fn guard_reference(turn:&Turn,cfg:&Config,name:&str,id:&str)->Result<(),RpcError>{
-    if turn.work_execution.is_some() || id.starts_with("private_") {
+    if id.starts_with("private_") {
+        private::allowed(turn,cfg,name)?;
+        return private::allowed(turn,&Config::load(&turn.core,&turn.sid,turn.member())?,name);
+    }
+    if turn.work_execution.is_some() {
         return work::recheck(turn,name)
     }
     let local=local_turn(turn,&*db(&turn.core)?)?;
@@ -282,6 +285,8 @@ pub fn attach_results(turn: &Turn, messages: &mut Vec<Value>) {
             }
         }
     }
+    // Results omitted from this projection no longer own a dispatch slot.
+    state.pending.clear();
     if !extra.is_empty() {
         messages.push(json!({"role":"user","content":extra}));
     }
@@ -321,6 +326,11 @@ pub fn fit_media(cfg: &Config, system: &str, defs: &Value, messages: &mut [Value
         }
     });
     if encoded == 0 { return Ok(()); }
+    let overhead = wire_size(cfg,system,defs,messages)?.saturating_sub(encoded);
+    fit_pictures(messages, crate::gateway::MAX_REQUEST_BYTES.saturating_sub(overhead))
+}
+
+pub(in crate::native::chat) fn wire_size(cfg:&Config,system:&str,defs:&Value,messages:&[Value])->Result<usize,RpcError>{
     let mut envelope = json!({"messages":[], "stream":true,"model":cfg.model,
         "metadata":{"user_id":"aliasagent"},"tools":defs,"thinking":{"type":cfg.thinking}});
     if !system.is_empty() { envelope["system"] = json!(system); }
@@ -337,8 +347,33 @@ pub fn fit_media(cfg: &Config, system: &str, defs: &Value, messages: &mut [Value
     let mut bytes = Size::default();
     serde_json::to_writer(&mut bytes, &envelope)?;
     serde_json::to_writer(&mut bytes, &messages)?;
-    let overhead = bytes.0 - encoded - 2;
-    fit_pictures(messages, crate::gateway::MAX_REQUEST_BYTES.saturating_sub(overhead))
+    Ok(bytes.0 - 2)
+}
+
+// The preceding request has already released its video payloads. Recompute
+// against what remains, including the catalog, history and output reserve.
+pub(super) fn remaining(cfg:&Config,system:&str,defs:&Value,messages:&[Value],call:&mut Value) -> Result<(),RpcError> {
+    let budget=fold::budget(cfg,system,messages,defs,&cfg.thinking,0)?;
+    let tokens=cfg.window.saturating_sub(budget["inputTokens"].as_i64().unwrap_or(cfg.window))
+        .saturating_sub(budget["reservedOutputTokens"].as_i64().unwrap_or_default()).max(0);
+    call["mediaCapacity"]=json!({"tokens":tokens,"bytes":crate::gateway::MAX_REQUEST_BYTES.saturating_sub(wire_size(cfg,system,defs,messages)?)});
+    Ok(())
+}
+
+impl Delivery {
+    fn available(&self,call:&Value)->(usize,usize){
+        let cap=&call["mediaCapacity"];
+        let mut bytes=cap["bytes"].as_u64().unwrap_or(crate::gateway::MAX_REQUEST_BYTES as u64) as usize;
+        let mut tokens=cap["tokens"].as_u64().unwrap_or(usize::MAX as u64) as usize;
+        // Allow for the tool_use/result wrapper and per-frame timing metadata
+        // here. fit_media and Projection::fit recheck the assembled request.
+        for block in self.pending.values().flatten() {
+            let encoded=block["source"]["data"].as_str().map_or(0,str::len);
+            bytes=bytes.saturating_sub(encoded+1024);
+            tokens=tokens.saturating_sub(block["_video"]["reserve"].as_u64().unwrap_or(1024) as usize+256);
+        }
+        (tokens.saturating_sub(512),bytes.saturating_sub(2048))
+    }
 }
 
 /// Keep new video pages intact. Their cursors describe the exact prefix
@@ -681,13 +716,27 @@ fn delegation_result(mut page: Value, analysis: Result<String, RpcError>) -> Rpc
     match analysis {
         Ok(text) => Ok(json!({"ok":true,"content":format!("{page}\n{text}"),"videoRead":page})),
         Err(e) if e.message == "cancelled" => Err(e),
-        Err(e) => Ok(json!({"ok":false,"error":e.message,"videoRead":page})),
+        Err(e) => {
+            // No description reached the caller. A retry must start on this
+            // same page even when the decoder had computed a successor.
+            page["cursor"]=page.as_object_mut().unwrap().remove("resumeCursor").unwrap_or_default();
+            Ok(json!({"ok":false,"error":e.message,"videoRead":page}))
+        }
     }
 }
 
 pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let p = &call["input"];
     let name = required(call, "name")?;
+    let mut stop=turn.stop.clone();
+    turn.check()?;
+    let lane=turn.video.lock().unwrap().lane.clone();
+    let _reservation=tokio::select! {
+        biased;
+        _=stop.changed()=>return Err(failed("cancelled")),
+        slot=lane.lock()=>slot,
+    };
+    let (tokens,available)=turn.video.lock().unwrap().available(call);
     if turn.member().is_some() && p.get("video_id").is_some() {
         guard_reference(turn,cfg,name,required(p,"video_id")?)?;
     }
@@ -698,7 +747,6 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     };
     let id = v.id.as_str();
     let key = required(call, "id")?;
-    let mut stop = turn.stop.clone();
     if name == "read_video" {
         if !native(cfg) {
             return Err(invalid("未声明可用的原生视频输入"));
@@ -712,22 +760,14 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         block["_video"]["delivery"] = json!("extracted");
         block["_video"]["callId"] = json!(key);
         let info = block["_video"].clone();
-        let mut state = turn.video.lock().unwrap();
-        let queued = state
-            .pending
-            .values()
-            .flatten()
-            .filter_map(|b| b["_video"]["bytes"].as_u64())
-            .sum::<u64>();
-        if queued + bytes.len() as u64 > NATIVE_LIMIT as u64
-            || state.native_bytes + bytes.len() > 24 * 1024 * 1024
+        if block["_video"]["reserve"].as_u64().unwrap_or_default() > tokens as u64
+            || block["source"]["data"].as_str().unwrap().len() > available
         {
             return Err(invalid(
-                "视频片段合计超过本次内联或本轮回看预算，可缩短范围或读取连续帧",
+                "视频片段超过本次请求容量或剩余上下文，未发送，可缩短范围或读取连续帧",
             ));
         }
-        state.native_bytes += bytes.len();
-        state.pending.insert(key.into(), vec![block]);
+        turn.video.lock().unwrap().pending.insert(key.into(), vec![block]);
         return Ok(
             json!({"ok":true,"content":format!("已提取原生视频片段，待提交 {info}"),"videoRead":info}),
         );
@@ -746,55 +786,39 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let overview = name == "video_overview";
     let owner = json!([turn.sid, turn.member(), turn.run_id]).to_string();
     let cache_key = json!([v.sha, id, name, p]).to_string();
-    let (slots, bytes, cached) = {
-        let s = turn.video.lock().unwrap();
-        let max_frames = if cfg.external() && !overview {
-            1
-        } else if overview {
-            31
-        } else {
-            16
-        };
-        (
-            max_frames
-                .min(96usize.saturating_sub(s.frames))
-                .min(if overview {
-                    31
-                } else {
-                    call["frameLimit"].as_u64().unwrap_or(8) as usize
-                }),
-            (24usize * 1024 * 1024)
-                .saturating_sub(s.bytes)
-                .min(12 * 1024 * 1024),
-            s.cache
-                .as_ref()
-                .filter(|(k, _)| k == &cache_key)
-                .map(|(_, v)| v.clone()),
-        )
+    let mut slots=if cfg.external() && !overview { 1 } else { 16 };
+    if direct && !cfg.external() {
+        slots=if overview { tokens.saturating_sub(1024).div_euclid(256).min(16) }
+            else { (tokens/1280).min(16) };
+    }
+    if !overview {
+        slots=slots.min(call["frameLimit"].as_u64().unwrap_or(16) as usize);
+    }
+    let bytes=available.min(12*1024*1024);
+    if slots==0 || bytes==0 {
+        return Err(invalid("当前请求的上下文或图片预算不足，未推进游标，可从同一位置继续"));
+    }
+    let cached = {
+        let s=turn.video.lock().unwrap();
+        s.cache.as_ref().filter(|(k,_)|k==&cache_key).map(|(_,v)|v.clone())
     };
-    let mut page = if let Some(page) = cached.filter(|p| {
-        p["decodedSelections"].as_u64().unwrap_or(0) <= slots as u64
+    let cached=cached.filter(|p| {
+        p["samples"].as_array().is_some_and(|a|a.len()<=slots)
             && p["imageBytesBase64"].as_u64().unwrap_or(0) <= bytes as u64
-    }) {
+    });
+    let hit=cached.is_some();
+    let mut page = if let Some(page) = cached {
         page
     } else {
         tokio::select! {_=stop.changed()=>return Err(failed("cancelled")),page=video::page(&turn.core,&v,p,overview,&owner,slots,bytes)=>page?}
     };
     authorized(turn, id)?;
     guard_reference(turn,cfg,name,id)?;
-    {
-        let mut s = turn.video.lock().unwrap();
-        let (n, b) = (
-            page["decodedSelections"].as_u64().unwrap() as usize,
-            page["imageBytesBase64"].as_u64().unwrap() as usize,
-        );
-        if s.frames + n > 96 || s.bytes + b > 24 * 1024 * 1024 {
-            return Err(invalid("成员本轮视频预算不足"));
-        }
-        s.frames += n;
-        s.bytes += b;
-        s.cache = Some((cache_key, page.clone()));
+    if !hit {
+        turn.video.lock().unwrap().cache = Some((cache_key, page.clone()));
     }
+    page["cacheHit"]=json!(hit);
+    if hit {page["decodedSelections"]=json!(0);}
     page["callId"] = json!(key);
     let images = page.as_object_mut().unwrap().remove("images").unwrap();
     let blocks:Vec<_>=images.as_array().unwrap().iter().enumerate().map(|(i,image)|json!({
@@ -805,6 +829,7 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         let analysis = analyze(turn, cfg, &mut page, p, &blocks, &expected).await;
         authorized(turn, id)?;
         work::recheck(turn, name)?;
+        if analysis.is_err() { page["resumeCursor"]=p["cursor"].clone(); }
         return delegation_result(page, analysis);
     }
     page["delivery"] = json!("extracted");

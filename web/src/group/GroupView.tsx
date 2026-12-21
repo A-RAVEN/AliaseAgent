@@ -1,3 +1,5 @@
+import { usePrivateHistory } from './usePrivateHistory';
+import { mergeLatest } from '../chat/paging';
 import { VideoDraftCapabilities } from './VideoDraftCapabilities';
 import { CodexAccount } from '../components/CodexAccount';
 import { UsageDetails } from '../components/ContextRing';
@@ -164,6 +166,8 @@ export interface GroupViewProps {
   chainCompletedTick: number;
   /** 还有更早的消息（= 上一页的 prevCursor 非空）。 */
   earlierCursor?: number | null;
+  historyRevision?:unknown;
+  earlierError?: string;
   hasEarlier: boolean;
   loadingEarlier: boolean;
   /** 当前错误横幅文本（App 的 `error`）；组模式下没有 ChatScreen 承载它。 */
@@ -205,6 +209,8 @@ export function GroupView({
   chainCompletedTick,
   earlierCursor,
   hasEarlier,
+  earlierError,
+  historyRevision,
   loadingEarlier,
   error,
   onLoadEarlier,
@@ -976,14 +982,51 @@ export function GroupView({
     selectedMemberId === null
       ? null
       : lanes.find((lane) => lane.memberId === selectedMemberId) ?? null;
+  const revealTool=editorRequest?.editor.target==='groupTool' && editorRequest.editor.id===group.id ? editorRequest.editor : undefined;
+  const [pinnedTool,setPinnedTool]=useState<typeof revealTool>();
+  const toolSection=useRef<HTMLDetailsElement>(null);
+  const privatePage=usePrivateHistory(client,group.id,tab==='members'?selectedMemberId:null,
+    pinnedTool?.memberId===selectedMemberId && pinnedTool?.id===group.id ? pinnedTool?.messageSeq:undefined,
+    historyRevision);
   const privateSegments = panelState.tab === 'members' && selectedMember
     ? memberPrivateSegments(
-        selectedLane?.messages ?? [],
+        mergeLatest(privatePage.rows,selectedLane?.messages ?? []) as import("../protocol").Message[],
         group.id,
         Object.values(liveTools ?? {}).filter(({ tool }) => tool.memberId === selectedMember.id),
         (activities ?? []).filter((activity) => activity.memberId === selectedMember.id),
       )
     : [];
+  useEffect(()=>{
+    if(!revealTool || !editorRequest)return;
+    if(revealTool!==pinnedTool){
+      setPinnedTool(revealTool);
+      openMemberFromStatus(revealTool.memberId,timelineRef.current??document.body);
+      return;
+    }
+    if(tab!=='members' || selectedMemberId!==revealTool.memberId || privatePage.busy)return;
+    if(privatePage.error){onError(privatePage.error);editorRequest.done();return;}
+    const match=privateSegments.find(s=>s.tools.some(t=>t.id===revealTool.toolCallId && t.messageSeq===revealTool.messageSeq));
+    const section=toolSection.current;
+    if(!match || !section)return;
+    section.open=true;
+    const turnKey=JSON.stringify([selectedMemberId,match.runId??match.key]);
+    const groupKey=JSON.stringify([turnKey,revealTool.toolCallId]);
+    const toolKey=turnKey+':'+revealTool.toolCallId;
+    if(!expandedPrivateGroups[groupKey])setExpandedPrivateGroups(prev=>({...prev,[groupKey]:true}));
+    if(!expandedPrivateTools[toolKey])setExpandedPrivateTools(prev=>({...prev,[toolKey]:true}));
+    const locate=()=>{
+      const card=[...section.querySelectorAll<HTMLElement>('[data-tool-id]')].find(node=>node.dataset.toolId===revealTool.toolCallId &&
+        node.dataset.messageSeq===String(revealTool.messageSeq));
+      if(!card || !card.dataset.resultLength) return false;
+      card.scrollIntoView?.({block:'start'});
+      editorRequest.done();
+      return true;
+    };
+    if(locate())return;
+    const observer=new MutationObserver(()=>{if(locate())observer.disconnect()});
+    observer.observe(section,{childList:true,subtree:true,attributes:true,attributeFilter:['data-result-length']});
+    return ()=>observer.disconnect();
+  },[editorRequest,selectedMemberId,tab,privatePage.rows,privatePage.busy,pinnedTool,expandedPrivateGroups,expandedPrivateTools]);
   const memberIds = new Set(members.map((member) => member.id));
   const unknownLanes = lanes.filter((lane) => !memberIds.has(lane.memberId));
   const snapshotState =
@@ -1175,7 +1218,7 @@ export function GroupView({
 
   const historyTarget = useRef<{group:string; seq:number; cursor?:number|null} | null>(null);
   const ensureHistory = (seq:number,retry=false) => {
-    if (!hasEarlier || !earlierCursor || seq >= earlierCursor || loadingEarlier || !Number.isSafeInteger(seq)) return;
+    if (earlierError || !hasEarlier || !earlierCursor || seq >= earlierCursor || loadingEarlier || !Number.isSafeInteger(seq)) return;
     if (!retry && historyTarget.current?.group === group.id && historyTarget.current.cursor === earlierCursor) return;
     historyTarget.current = {group:group.id, seq, cursor:earlierCursor};
     loadEarlierFromTimeline();
@@ -1186,9 +1229,29 @@ export function GroupView({
       ensureHistory(earliest);
     }
   }, [all,timeline,earlierCursor,loadingEarlier,hasEarlier]);
+  const requestedCursor = useRef<number|null>(null);
+  useLayoutEffect(()=>{requestedCursor.current=null;},[group.id]);
+  const maybeLoadEarlier = (scroller:HTMLElement, scrolling=false) => {
+    if (!hasEarlier || earlierError || loadingEarlier || tab!=='chat' || !scroller.clientHeight ||
+        requestedCursor.current===earlierCursor || jump || (phone && membersOpen)) return;
+    const short=scroller.scrollHeight<=scroller.clientHeight+1;
+    const sparse=publicRows.filter(r=>r.kind==='message').length<30 && timeline.length>=30;
+    if (!short && !sparse && !(scrolling && scroller.scrollTop<=scroller.clientHeight/3)) return;
+    requestedCursor.current=earlierCursor ?? null;
+    loadEarlierFromTimeline();
+  };
+  useEffect(()=>{
+    const el=timelineRef.current;
+    if(!el || tab!=='chat')return;
+    maybeLoadEarlier(el);
+    if(typeof ResizeObserver==='undefined')return;
+    const observer=new ResizeObserver(()=>maybeLoadEarlier(el));
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[tab,group.id,all,publicRows,earlierCursor,hasEarlier,earlierError,loadingEarlier,membersOpen,jump]);
   const loadEarlierFromTimeline = () => {
     const scroller = timelineRef.current;
-    if (scroller && !jump) timelinePageAnchor.current = captureTimelineAnchor(scroller);
+    if (scroller && !jump && scroller.scrollHeight>scroller.clientHeight) timelinePageAnchor.current = captureTimelineAnchor(scroller);
     onLoadEarlier();
   };
 
@@ -1448,6 +1511,7 @@ export function GroupView({
               const scroller = event.currentTarget;
               followTimeline.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
               reading.follow = followTimeline.current;
+              maybeLoadEarlier(scroller,true);
               if (followTimeline.current) {
                 reading.anchor = null;
                 navigation?.readingSequences.current.delete(group.id);
@@ -1469,17 +1533,11 @@ export function GroupView({
               <h2 className={phone ? 'sr-only' : 'text-xs font-semibold uppercase tracking-wide text-muted'}>
                 公开时间线
               </h2>
-              {hasEarlier && (
-                <button
-                  type="button"
-                  data-testid="group-load-earlier"
-                  disabled={loadingEarlier}
-                  onClick={loadEarlierFromTimeline}
-                  className="min-h-6 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg disabled:opacity-40"
-                >
-                  {loadingEarlier ? '正在加载更早的消息…' : '加载更早的消息'}
-                </button>
-              )}
+              {loadingEarlier && <span role="status" className="text-xs text-muted">正在加载…</span>}
+              {earlierError && <button type="button" title={earlierError}
+                onClick={loadEarlierFromTimeline} className="text-xs text-accent">
+                加载更早的消息失败，重试
+              </button>}
             </div>
             {publicRows.length === 0 &&
               (activeMembers.length === 0 ? (
@@ -2156,7 +2214,7 @@ export function GroupView({
               )}
             </section>
 
-            <details data-testid="member-private-section" className="mt-4">
+            <details ref={toolSection} data-tool-group={group.id} data-testid="member-private-section" className="mt-4">
               <summary className="mb-2 cursor-pointer text-xs font-semibold text-muted">私有过程（仅该成员可见）</summary>
               <ul data-testid="member-private-rows" className="space-y-1">
                 {privateSegments.map(({ key: segmentKey, author, seq, content, thinking, tools, runId }) => {
@@ -2211,17 +2269,15 @@ export function GroupView({
                   本次已加载页里没有私有行
                 </p>
               )}
-              {hasEarlier && (
-                <button
-                  type="button"
-                  data-testid="member-load-earlier"
-                  disabled={loadingEarlier}
-                  onClick={onLoadEarlier}
-                  className="mt-2 min-h-6 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg disabled:opacity-40"
-                >
+              {privatePage.enabled ? <>
+                {privatePage.busy && <span role="status">正在加载…</span>}
+                {(privatePage.cursor || privatePage.error) && <button type="button" data-testid="member-load-earlier"
+                  disabled={privatePage.busy} onClick={privatePage.more} title={privatePage.error}
+                  className="mt-2 text-xs text-accent">{privatePage.error?'读取失败，重试':'加载更早的消息'}</button>}
+              </> : hasEarlier && <button type="button" data-testid="member-load-earlier" disabled={loadingEarlier}
+                  onClick={onLoadEarlier} className="mt-2 text-xs text-accent">
                   {loadingEarlier ? '正在加载更早的消息…' : '加载更早的消息'}
-                </button>
-              )}
+              </button>}
             </details>
           </>
         )}

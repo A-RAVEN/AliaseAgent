@@ -844,6 +844,9 @@ fn delegate(
 
 pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let name = required(call, "name")?;
+    if name == "read_tool_result" {
+        return continuation::read(turn,cfg,call);
+    }
     if !cfg.names.iter().any(|allowed| allowed == name) {
         return Err(invalid("工具不在本轮允许范围"));
     }
@@ -871,6 +874,47 @@ pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         }
     })
     .await
+}
+
+// Dropping a UI waiter must not cancel an admitted write. An explicit turn
+// stop, however, must be able to abandon a slow response without replaying it.
+async fn wait_for_tool(turn: &Turn, name: &str, operation: impl std::future::Future<Output = RpcResult>) -> RpcResult {
+    if name != "generate_image" && !name.starts_with("mcp_") {
+        return operation.await;
+    }
+    turn.check()?;
+    let mut stop = turn.stop.clone();
+    tokio::select! {biased;
+        _ = stop.changed() => {
+            if name == "generate_image" {
+                Ok(json!({"ok":false,"unknown":true,"cancelled":true,
+                    "error":"已停止等待生图，上游结果未知，可能已计费，请勿自动重新生成。"}))
+            } else {
+                Ok(json!({"ok":false,"cancelled":true,
+                    "error":"已停止等待 MCP，请核对原操作的结果，避免重复执行。"}))
+            }
+        },
+        result = operation => result,
+    }
+}
+
+#[tokio::test]
+async fn picture_and_mcp_stop_only_abandon_the_wait() {
+    let fixture = crate::native::chat::tests::SingleDisplay::new().await;
+    for name in ["generate_image", "mcp__demo__example", "mcp_register"] {
+        let mut task = fixture.turn.clone();
+        let (cancel, stop) = tokio::sync::watch::channel(false);
+        task.stop = stop;
+        let result = wait_for_tool(&task, name, async {
+            cancel.send_replace(true);
+            std::future::pending().await
+        }).await.unwrap();
+        assert_eq!(result["cancelled"], true);
+        if name == "generate_image" {
+            assert_eq!(result["unknown"], true);
+            assert!(result["error"].as_str().unwrap().contains("可能已计费"));
+        }
+    }
 }
 
 async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
@@ -923,19 +967,19 @@ async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
     }
     let name = required(&call, "name")?;
     let result = if matches!(name, "mcp_register" | "mcp_unregister" | "mcp_list") {
-        super::super::mcp::manage(&task.core, name, &call["input"],
-            |conn| work::recheck_locked(principal, name, conn)).await
+        wait_for_tool(&task, name, super::super::mcp::manage(&task.core, name, &call["input"],
+            |conn| work::recheck_locked(principal, name, conn))).await
     } else if let Some(binding) = &admission.binding {
         let principal = principal.clone();
         let key = binding.clone();
-        super::super::mcp::call(
+        wait_for_tool(&task, name, super::super::mcp::call(
             &task.core,
             required(&call, "name")?,
             &call["input"],
             Some(binding),
             &cfg.template["_mcpSources"][required(&call, "name")?],
             Some(Box::new(move || work::recheck(&principal, &key).is_ok())),
-        )
+        ))
         .await
     } else {
         dispatch(&task, &cfg, &call).await
@@ -951,7 +995,7 @@ async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
 async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let name = required(call, "name")?;
     if matches!(name, "mcp_register" | "mcp_unregister" | "mcp_list") {
-        return super::super::mcp::manage(&turn.core,name,&call["input"],|_|Ok(())).await;
+        return wait_for_tool(turn, name, super::super::mcp::manage(&turn.core,name,&call["input"],|_|Ok(()))).await;
     }
     if name == "read_context_source" {
         return recall::tool(
@@ -1017,7 +1061,7 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         committed(turn, move |task| async move {
             let call_id = required(&call, "id")?;
             let name = required(&call, "name")?;
-            let result = tools::execute_scoped(
+            let result = wait_for_tool(&task, name, tools::execute_scoped(
                 &task.core,
                 &workspace,
                 &task.sid,
@@ -1026,7 +1070,7 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
                 call_id,
                 name,
                 &call["input"],
-            )
+            ))
             .await;
             // Cancellation can tear down the external stream before its
             // mcpToolCall item arrives. Keep the completed effect as evidence.
@@ -1094,7 +1138,7 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     super::super::mcp::redact_call(&mut call);
     let cancelled = output.as_ref().is_err_and(|err| err.message == "cancelled");
     let value = output.unwrap_or_else(|err| json!({"ok":false,"error":err.message}));
-    let status = if cancelled || (call["name"] == "run_command" && value["status"] == "killed") {
+    let status = if cancelled || value["cancelled"] == true || (call["name"] == "run_command" && value["status"] == "killed") {
         "cancelled"
     } else if value["ok"] == false || value["error"].is_string() {
         "error"
@@ -1229,6 +1273,9 @@ pub(super) async fn execute(
             speech::configure(&mut system, &mut defs);
             participation::roster(turn,&mut system)?;
         }
+    }
+    if defs.as_array().is_some_and(|v|!v.is_empty()) {
+        defs.as_array_mut().unwrap().push(continuation::definition());
     }
     if attempt.reviews > 0 {
         defs.as_array_mut()
@@ -1377,6 +1424,7 @@ pub(super) async fn execute(
             }
             for call in &mut calls[start..end] {
                 call["toolName"] = call["name"].clone();
+                continuation::stamp(call,cfg);
                 if turn.member().is_some() {
                     call["runId"] = json!(turn.run_id);
                     ledger::record_tool(turn, call, "executing")?;
@@ -1393,9 +1441,13 @@ pub(super) async fn execute(
                 continue;
             }
             let mut call = calls[start].take();
-            if call["name"]=="read_video_frames"{
-                let left=cfg.window-budget["inputTokens"].as_i64().unwrap_or(cfg.window)-budget["reservedOutputTokens"].as_i64().unwrap_or_default();
-                call["frameLimit"]=json!((left.saturating_sub(512)/1280).clamp(0,16));
+            if matches!(call["name"].as_str(),Some("read_video_frames"|"video_overview"|"read_video")){
+                media::remaining(cfg,&system,&defs,&attempt.messages,&mut call)?;
+            }
+            if call["name"]=="read_tool_result" {
+                let left=cfg.window.saturating_sub(budget["inputTokens"].as_i64().unwrap_or(cfg.window))
+                    .saturating_sub(budget["reservedOutputTokens"].as_i64().unwrap_or_default());
+                call["pageBytes"]=json!(left.saturating_sub(256).max(1));
             }
             if call["name"] == "read_context_source" {
                 let left = cfg

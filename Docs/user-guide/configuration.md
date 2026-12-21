@@ -332,7 +332,6 @@ C:\Users\你的名字\.aliasagent\config.json
       }
     },
     "connect_timeout_ms": 60000,
-    "tool_call_timeout_ms": 120000,
     "shutdown_timeout_ms": 5000
   }
 }
@@ -350,7 +349,7 @@ C:\Users\你的名字\.aliasagent\config.json
 | `headers` | 每个 HTTP 服务器 | 自定义请求头（字符串映射） | 空映射 |
 | `enabled` | 每个服务器 | false = 保留配置但不连接（`mcp.status` 里显示 disabled） | true |
 | `connect_timeout_ms` | `mcp` | 连接 / 版本协商 / 工具发现超时（毫秒） | `60000`；范围 `1000..600000` |
-| `tool_call_timeout_ms` | `mcp` | 单次工具调用超时（毫秒） | `120000`；范围 `1000..600000` |
+| `tool_call_timeout_ms` | `mcp` | 单次工具调用总时限（毫秒） | 缺省不设总时限，显式值须为至少 1000 的整数，客户端和计时器均须能无损表示。用 `mcp.status` 查看生效值和提醒 |
 | `shutdown_timeout_ms` | `mcp` | 关闭时等子进程自行退出的上限（毫秒），超时后强杀进程树 | `5000`；范围 `100..60000` |
 
 - **传输由字段推断**：同一个服务器项里 `command` 与 `url` **只能给一个**；两个都给或都不给

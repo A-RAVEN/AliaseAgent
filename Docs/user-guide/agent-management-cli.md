@@ -391,6 +391,8 @@ aliasagent call mcp.status --empty
 
 CLI 先用 `group.task.get` 查询原发送，再从 `publicMessages` 选取序号。`message.query` 和普通任务查询保留原文。可选的 `presentation.position` 表示主线（main）或过程（process）。`source`、`audience`、`reason` 分别表示来源、声明的用途和实际显示依据。缺失时显示原文。分页重连时可向消息查询传 `presentationFor` 发送标识数组，用 `presentationUpdates` 按序号校正已加载的历史。任务查询的 `publicOnly` 模式只返回消息引用、作者和顺序，原文由已有权限的历史记录提供。
 
+在支持 `core.ping.historyChunks` 的核心上，给 `message.query` 传 `{"sessionId":"G","pageSize":30,"publicOnly":true,"compact":true,"bytePaging":true}` 获取公开发言及关联提问。把 `publicOnly` 换成 `"privateMemberId":"A"` 单独查询该成员的过程。展开超大结果时用同一会话、成员和调用标识执行 `tool.detail`。如返回 `jsonChunk`，按[历史分段读取](web-core-shim.md#历史分段读取)中的版本和字节偏移继续。
+
 有工作时，按同一次成功验收、实际送达和公开提交选择结果。成员自报的用途不决定展示。交付条目的 `presentation.delivery` 列出工作、提交和确认序号，`partial` 表示原答复只对其中部分工作有效。成员提出的风险、问题和纠错在过程入口按作者汇总，系统告警单独显示。
 
 以下示例沿用已选定的群、发送和消息。用 `workspace.show` 设置目标，用 `workspace.inspect` 只读核对。同一时刻只保留一个就绪工作区。
@@ -463,3 +465,11 @@ $env:ALIASAGENT_CALLER = $registration.callerId
 同名群按 whoami 的结果用 groupId 替代 group。read 只读公开文字，可传 afterSeq 翻页、requestId 限定本人的请求。post 用 canNotify 中的 participantId 作为 notifyParticipantId 点名，不请求本群回复。delegate 需要发言和委托权限。新委托回执中的 `deadline` 为 `null`，没有固定执行时限。历史回执保留原值。退出事件等待不会取消工作。断线重试用原键和相同参数，只取原回执。追问使用新键及 previousRequestId。events 返回引用，不含正文，读取后保存 cursor，下次原样传回，按 Ctrl+C 停止等待。旧游标重放仍返回原事件 ID。
 
 单个群撤权用 `group.participant.revoke` 的 groupId 和 participantId。撤销整个绑定用 `caller.revoke` 的 callerId，会停止所有群授权。原消息与署名保留，重加按新的参与 ID 和可见起点执行，原游标失效。遇到拒绝先核对绑定和群权限，不要切换为用户代发。
+
+### 查看群聊历史和工具原文
+
+对 `workspace.inspect` 传 `{"target":"groupComposer","id":"群 ID"}`，可读取已呈现的首尾消息序号、条数以及内容是否超过一屏（firstSeq、lastSeq、loadedCount、filled）。它不会自动跳转或加载指定旧页。
+
+`workspace.show` 和 `workspace.inspect` 支持 `{"target":"groupTool","id":"群 ID","memberId":"成员 ID","messageSeq":1217,"toolCallId":"该行的调用 ID"}`。先核验归属，再在成员视图展开指定工具。inspect 返回实际展开的结果长度，原文仍通过 message.query 和 tool.detail 读取。成员视图保留私有过程的手动翻页。
+
+模型收到的是实际容量能容纳的正文。过大时工具结果给出 `read_tool_result`、`reference`、`text` 和下一段字节位置 `nextOffset`。按原权限取回后续段，按顺序连接 text，nextOffset 为空时结束。文件翻页和命令的 read_spill 原有入口继续可用。续读只访问原结果，服务绑定或跨群授权改变时会拒绝。真实上下文显示当次实际发送的形式。

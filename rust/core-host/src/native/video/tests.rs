@@ -15,6 +15,22 @@ pub(crate) fn movie(program: &Path) -> Vec<u8> {
 }
 #[cfg(windows)]
 #[tokio::test]
+async fn video_damaged_stream_releases_temp_and_slot() {
+    let root=env::temp_dir().join(new_id());
+    let mut core=fixture::core(&root);
+    core.program=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let bytes=movie(&core.program);
+    let broken=&bytes[..16];
+    assert_eq!(&broken[4..8],b"ftyp");
+    assert!(decoder::probe(&core,broken).await.unwrap_err().message.contains("解码"));
+    assert_eq!(fs::read_dir(root.join("video-tmp")).unwrap().count(),0);
+    assert_eq!(decoder::probe(&core,&bytes).await.unwrap().pts.len(),10);
+    assert_eq!(fs::read_dir(root.join("video-tmp")).unwrap().count(),0);
+    drop(core);
+    fs::remove_dir_all(root).unwrap();
+}
+#[cfg(windows)]
+#[tokio::test]
 async fn video_real_decode_crop_and_scope() {
     let root = env::temp_dir().join(new_id());
     let mut core = fixture::core(&root);

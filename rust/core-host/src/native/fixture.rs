@@ -6,10 +6,10 @@ pub(crate) fn core(root: &Path) -> Core {
     with_pipe(root).0
 }
 
-pub(crate) fn with_pipe(root: &Path) -> (Core, mpsc::Receiver<Vec<u8>>) {
+pub(crate) fn with_pipe(root: &Path) -> (Core, mpsc::Receiver<crate::native::output::Frame>) {
     let config = root.join("config.json");
     let db = store::open(root, &config).unwrap();
-    let (tx, rx) = mpsc::channel(128);
+    let (tx, rx) = mpsc::channel(output::SLOTS);
     let core = Core {
         root: root.into(),
         program: root.into(),
@@ -21,6 +21,7 @@ pub(crate) fn with_pipe(root: &Path) -> (Core, mpsc::Receiver<Vec<u8>>) {
         generation: new_id(),
         port: 0,
         tx,
+        output: Default::default(),
         db: Arc::new(Mutex::new(db)),
         config_guard: Default::default(),
         peers: Default::default(),

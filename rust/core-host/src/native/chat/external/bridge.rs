@@ -228,7 +228,8 @@ impl Binding {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let call = json!({"name":name,"input":input,"id":id.to_string()});
+        let mut call = json!({"name":name,"input":input,"id":id.to_string()});
+        continuation::stamp(&mut call,&self.cfg);
         if matches!(name, "group_react" | "group_route") {
             return Ok(self.submit(id, &call));
         }
@@ -288,7 +289,7 @@ impl Binding {
                 Err(e) => return Ok(text(&e.message, true)),
             }
         }
-        Ok(text(&model::body(&result), error))
+        Ok(text(&continuation::bridge(&turn,&self.cfg,&call,model::body(&result))?, error))
     }
     async fn dispatch(&self, id: &Value, message: &Value) -> RpcResult {
         let params = &message["params"];

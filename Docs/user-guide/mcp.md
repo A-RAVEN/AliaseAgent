@@ -60,7 +60,6 @@ MCP（Model Context Protocol）是外部工具的事实标准。AliasAgent 可�
       }
     },
     "connect_timeout_ms": 60000,
-    "tool_call_timeout_ms": 120000,
     "shutdown_timeout_ms": 5000
   }
 }
@@ -87,7 +86,6 @@ MCP（Model Context Protocol）是外部工具的事实标准。AliasAgent 可�
       }
     },
     "connect_timeout_ms": 60000,
-    "tool_call_timeout_ms": 120000,
     "shutdown_timeout_ms": 5000
   }
 }
@@ -111,8 +109,12 @@ MCP（Model Context Protocol）是外部工具的事实标准。AliasAgent 可�
 | `headers` | 每个 HTTP 服务器 | 自定义请求头 | 空映射 |
 | `enabled` | 每个服务器 | 关掉后保留配置但不连接 | true |
 | `connect_timeout_ms` | `mcp` | 连接 / 版本协商 / 工具发现的超时 | `60000`，范围 `1000..600000` |
-| `tool_call_timeout_ms` | `mcp` | 单次工具调用的超时 | `120000`，范围 `1000..600000` |
+| `tool_call_timeout_ms` | `mcp` | 单次工具调用的总时限 | 缺省不限时。设置时填写至少 1000 的整数毫秒数，须能由客户端与计时器精确表示 |
 | `shutdown_timeout_ms` | `mcp` | 关闭时等子进程自行退出的上限 | `5000`，范围 `100..60000` |
+
+不设置 `tool_call_timeout_ms` 时，工具安静运行也可以继续等待。已有的 `120000` 仍表示 2 分钟，`900000` 表示 15 分钟。停止等待或断线后，请先核对服务端结果，避免重复执行。连接、握手、目录每一页以及关闭进程仍有各自的等待保护。
+
+使用 `scripts/aliasagent.cmd --profile dev call mcp.status` 查看实际生效的 `timeouts` 和配置提醒 `warnings`。其中 `tool_call_timeout_ms` 显示为 `null` 表示未设置总时限。想取消原有时限时，删除配置里的这个字段。
 
 超时写成非整数或越界时**回落到默认值并留一行日志**（不拒绝启动）。`mcp` 块缺席、为空、
 或 `servers` 为空，行为与没有这个功能时**完全一致**。
@@ -123,7 +125,7 @@ MCP（Model Context Protocol）是外部工具的事实标准。AliasAgent 可�
    工具卡片显示的就是这个名字，展开能看到真实入参与结果。
 2. **看日志**：启动时逐条打印 `[MCP] <服务器> connecting ...` / `connected (era=... 
    version=... tools=N)` / `failed: <原因>` / `reconnected` / `closed`。
-3. **调 `mcp.status`**（无头核心 JSON-RPC，无参数）：返回 `{servers: [...]}`，每项含
+3. **调 `mcp.status`**（无头核心 JSON-RPC，无参数）：返回的 `servers` 数组每项含
    `name`、`transport`、`state`（`disabled` / `connecting` / `connected` / `failed`）、
    `era`（`modern` / `legacy`）、`protocolVersion`、`toolCount`、`lastError`、
    `lastConnectedAt`。没配置时返回空表（不是错误）。
@@ -136,7 +138,7 @@ MCP（Model Context Protocol）是外部工具的事实标准。AliasAgent 可�
 | 现象 | 含义 / 怎么办 |
 |---|---|
 | `无法启动命令，请检查程序是否存在及执行权限` | 核对程序、路径和工作目录 |
-| `探针超时 N ms，initialize 失败` | 客户端会给忽略探针的旧服务器留出握手机会。等待旧服务退出和发现合计最多两个 `connect_timeout_ms` 窗口，翻页不会逐页重置总时限 |
+| `探针超时 N ms，initialize 失败` | 客户端会给忽略探针的旧服务器留出握手机会。握手和目录每一页分别使用 `connect_timeout_ms` 窗口，重复游标会停止发现 |
 | `服务协议版本不兼容` | 核对服务端支持的协议版本。连接状态不会回显原始握手错误 |
 | `ok=false` | 核对名字、字段类型及传输。stdio 和 HTTP 字段不能混用 |
 | 调用失败 `MCP <服务器>: -32602 Unknown tool: ...` | 服务端自己拒绝了这个名字：工具可能已从服务端移除，重启/重连后重新发现 |

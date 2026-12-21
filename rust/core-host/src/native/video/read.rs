@@ -197,7 +197,7 @@ pub async fn page(
         .min(96 * 1024 * 1024 / raw);
     let mut spent = 0;
     loop {
-        if n == 0 || byte_limit < 1024 {
+        if n == 0 || byte_limit == 0 {
             return Err(bad("当前视频读取预算不足"));
         }
         let binding = json!([caller, v.id, v.sha, a, b, fps, p["crop"]]).to_string();
@@ -217,7 +217,7 @@ pub async fn page(
         let samples = &plan[pos..plan.len().min(pos + n)];
         let mut ids = samples.iter().map(|s| s.0).collect::<Vec<_>>();
         ids.dedup();
-        let data = decoder::frames(core, &v.bytes, idx, &ids).await?;
+        let (data,_permit) = decoder::frames(core, &v.bytes, idx, &ids).await?;
         let (mut mapping, mut images, mut thumbs) = (vec![], Vec::<String>::new(), vec![]);
         let mut used = 0usize;
         let mut last = None;
@@ -271,7 +271,7 @@ pub async fn page(
             used = encoded.len();
             if used > byte_limit && n > 1 {
                 spent += ids.len();
-                n = (n / 2).min(frame_limit.saturating_sub(spent));
+                n /= 2;
                 continue;
             }
             if used <= byte_limit {

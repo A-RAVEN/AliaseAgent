@@ -3,6 +3,7 @@
 use super::*;
 use crate::native::resources;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct Snapshot {
@@ -11,15 +12,38 @@ pub(super) struct Snapshot {
     run: String,
     path: PathBuf,
     sha: String,
-    index: video::Index,
-    tool: String,
+    index: Arc<video::Index>,
+}
+// Retained locators and distinct timelines together may occupy one maximum
+// input file. MP4 bytes themselves are never retained in the lookup table.
+fn resident(files: &HashMap<String, Snapshot>) -> usize {
+    let mut seen = HashSet::new();
+    files
+        .iter()
+        .map(|(id, s)| {
+            let timeline = if seen.insert(Arc::as_ptr(&s.index)) {
+                std::mem::size_of::<video::Index>()
+                    + s.index.pts.capacity() * std::mem::size_of::<i64>()
+            } else {
+                0
+            };
+            std::mem::size_of::<(String, Snapshot)>()
+                + id.capacity()
+                + s.sid.capacity()
+                + s.member.capacity()
+                + s.run.capacity()
+                + s.path.capacity()
+                + s.sha.capacity()
+                + timeline
+        })
+        .sum()
 }
 fn bytes(turn: &Turn, path: &Path) -> Result<Vec<u8>, RpcError> {
     let file = resources::ordinary_image(&turn.core.root, path)
         .map_err(|_| invalid("视频路径不可读，请选择本地普通文件"))?;
     resources::bounded_read(&file, video::MAX_BYTES).map_err(|_| invalid("文件不可读或超过 32 MiB"))
 }
-fn allowed(turn: &Turn, cfg: &Config, tool: &str) -> Result<(), RpcError> {
+pub(super) fn allowed(turn: &Turn, cfg: &Config, tool: &str) -> Result<(), RpcError> {
     turn.check()?;
     for name in ["read_file", tool] {
         if !cfg.names.iter().any(|n| n == name) {
@@ -44,7 +68,7 @@ pub(super) fn load(turn: &Turn, id: &str) -> Result<video::Video, RpcError> {
     allowed(
         turn,
         &Config::load(&turn.core, &turn.sid, turn.member())?,
-        &s.tool,
+        "read_file",
     )?;
     let data = bytes(turn, &s.path)?;
     if video::digest(&data) != s.sha {
@@ -53,7 +77,7 @@ pub(super) fn load(turn: &Turn, id: &str) -> Result<video::Video, RpcError> {
     Ok(video::Video {
         id: id.to_owned(),
         sha: s.sha,
-        index: s.index,
+        index: (*s.index).clone(),
         bytes: data,
     })
 }
@@ -76,26 +100,33 @@ pub(super) async fn open(
         .member()
         .ok_or_else(|| invalid("需要群成员身份"))?
         .to_owned();
-    let scope = json!([turn.sid, member, turn.run_id, path, sha, tool]).to_string();
+    // Reuse the source across tools. Authorize the current tool at use and
+    // again before dispatch rather than treating an ID as a tool grant.
+    let scope = json!([turn.sid, member, turn.run_id, path, sha]).to_string();
     let id = format!("private_{}", video::digest(scope.as_bytes()));
     let cached = turn
         .video
         .lock()
         .unwrap()
         .files
-        .get(&id)
+        .values()
+        .find(|s| s.sha == sha && s.sid == turn.sid && s.member == member && s.run == turn.run_id)
         .map(|s| s.index.clone());
     let index = match cached {
         Some(index) => index,
         None => {
             let mut stop = turn.stop.clone();
-            tokio::select! {_=stop.changed()=>return Err(failed("cancelled")),r=video::probe(&turn.core,&data)=>r?}
+            Arc::new(
+                tokio::select! {_=stop.changed()=>return Err(failed("cancelled")),r=video::probe(&turn.core,&data)=>r?},
+            )
         }
     };
+    allowed(
+        turn,
+        &Config::load(&turn.core, &turn.sid, turn.member())?,
+        tool,
+    )?;
     let mut state = turn.video.lock().unwrap();
-    if state.files.len() >= 16 && !state.files.contains_key(&id) {
-        return Err(invalid("本轮私有视频数量已达上限"));
-    }
     state.files.insert(
         id.clone(),
         Snapshot {
@@ -105,13 +136,18 @@ pub(super) async fn open(
             path,
             sha: sha.clone(),
             index: index.clone(),
-            tool: tool.to_owned(),
         },
     );
+    if resident(&state.files) > video::MAX_BYTES {
+        state.files.remove(&id);
+        return Err(invalid(
+            "私有视频索引占用超过 32 MiB，请在新一轮从原路径继续",
+        ));
+    }
     Ok(video::Video {
         id,
         sha,
-        index,
+        index: (*index).clone(),
         bytes: data,
     })
 }

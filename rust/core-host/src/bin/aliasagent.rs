@@ -176,8 +176,12 @@ fn response(id: u64, method: &str, text: &str) -> Result<Option<Value>> {
 
 async fn request(socket: &mut Socket, id: u64, method: &str, params: &Value) -> Result<Value> {
     let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-    let limit = Duration::from_secs(if id == 1 { 5 } else if method == "mcp.register" { 1230 } else { 300 });
-    timeout(limit, async {
+    // Long processing/transfer is supervised by the owner of the operation.
+    // This caller may be cancelled but must never retry an accepted request.
+    let supervised = id != 1 && (method.starts_with("video.") ||
+        matches!(method, "mcp.register" | "provider.probe" | "reference.preview" |
+                         "message.query" | "tool.detail"));
+    let exchange = async {
         socket
             .send(Message::Text(body.to_string().into()))
             .await
@@ -195,9 +199,12 @@ async fn request(socket: &mut Socket, id: u64, method: &str, params: &Value) -> 
             }
         }
         Err(connection("核心关闭了连接"))
-    })
-    .await
-    .map_err(connection)?
+    };
+    if supervised {
+        exchange.await
+    } else {
+        timeout(Duration::from_secs(if id == 1 {5} else {300}),exchange).await.map_err(connection)?
+    }
 }
 
 async fn mobile(port: u16, action: &str, params: &Value) -> Result<Value> {
@@ -283,6 +290,12 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
         let ping = request(&mut socket, 1, "core.ping", &json!({})).await?;
         endpoint.verify(&ping)?;
         check_creation_capability(method, params, &ping)?;
+        if matches!(method, "message.query" | "tool.detail")
+            && (params["bytePaging"] == true || params["publicOnly"] == true || params["privateMemberId"].is_string() || params["omitActivity"]==true)
+            && ping["historyChunks"] != true
+        {
+            return Err(Error::Input("此核心不支持公开筛选和分段历史，请升级后重新读取".into()));
+        }
         if method=="group.draft.importVideo" && !is_mobile {
             draft_video::import(&mut socket,params).await
         } else if method=="video.upload"{

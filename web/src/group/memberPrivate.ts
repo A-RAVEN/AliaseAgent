@@ -61,11 +61,12 @@ function rawCalls(message: Message): RawCall[] {
 export function removePersistedMemberTools(
   previous: Record<string, MemberLiveTool>,
   messages: readonly Message[],
+  persistedEvent=false,
 ): Record<string, MemberLiveTool> {
   const persisted = new Map(messages.flatMap((message) => rawCalls(message)
     .map((call) => [JSON.stringify([message.author, call?.runId, call?.id]), toolStart(call)] as const)));
   const retained = Object.entries(previous).filter(([key, call]) =>
-    (call.tool.status === "executing" && call.tool.toolName === "run_command") || !persisted.has(key) || (call.start !== undefined && persisted.get(key) === undefined));
+    (call.tool.status === "executing" && call.tool.toolName === "run_command") || !persisted.has(key) || (!persistedEvent && call.start !== undefined && persisted.get(key) === undefined));
   return retained.length === Object.keys(previous).length ? previous : Object.fromEntries(retained);
 }
 
@@ -115,6 +116,7 @@ export function memberPrivateSegments(
       groupId,
       memberId: message.author ?? undefined,
     }).flatMap((tool) => {
+      if (message.seq) tool.messageSeq=message.seq;
       const call = calls.find((entry) => entry?.id === tool.id);
       const runId = call?.runId;
       if (typeof runId !== 'string') return [tool];

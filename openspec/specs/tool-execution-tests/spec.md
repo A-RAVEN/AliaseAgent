@@ -1,9 +1,7 @@
 ## Purpose
 
 约束工具执行：工作区限制、参数校验、结果形状与错误分支。测试覆盖工作区设置、文件读取和目录列表，并验证命令输出截断时保留首尾内容及可读取的引用。
-
 ## Requirements
-
 ### Requirement: set_workspace configures the workspace root
 The C++ Sidecar SHALL validate and set **the given context's** workspace directory, returning an error message on failure or empty string on success. Setting one context SHALL NOT change another context's workspace.
 
@@ -134,7 +132,7 @@ The C++ Sidecar SHALL return appropriate errors for unreadable directories and a
 
 SHALL NOT 再保留"只截到尾部 + 系统临时文件路径"的旧行为。
 
-> **2026-10-25 修改（对抗验证后）**：初稿这里写的是"也 SHALL NOT 在 业务进程侧对结果做第二次截断"，那条与实现正好相反 —— `lib/main` 的 `elideOversizedToolResult` 对**每个**工具结果（含 `run_command`）都生效，正文超过 8000 字符就保头保尾砍中段。本变更真正保证的是：**引用与省略量留在正文尾部区域，所以那道通用截断掐不到它们**，而不是"不截"。引用行之后还可能追加 `[timed out …]` / `[exit code: …]`，所以规范不要求它是最后一行。原先判据在 `spill-large-tool-output` 归档的 tasks 3.2 / 9.1 / 9.2；本次把路径归属改为上下文句柄，并补上跨上下文引用拒绝。
+宿主 SHALL 按实际容量投递或提供授权续读，保留两条流的引用、省略量和退出信息。
 
 #### Scenario: 构建失败的头一条错误可见
 - **WHEN** 执行一条先打印 500 行日志、再在头部第 2 行打出 `error C2065` 的命令
@@ -144,9 +142,9 @@ SHALL NOT 再保留"只截到尾部 + 系统临时文件路径"的旧行为。
 - **WHEN** 同一条命令的最后一行是 `Build FAILED.`
 - **THEN** 结果里 SHALL 也能看到 `Build FAILED.`（落在尾部 1000 字符内）
 
-#### Scenario: 通用截断发生时引用仍可见
-- **WHEN** 把 `preview_chars` 配到 4000（头尾合计 8000），使整段结果必然超过 `kToolResultElisionThreshold`
-- **THEN** 截断后的尾部区域 SHALL 仍含 spill 引用与省略量（它们不落在被砍掉的中段里），且 `read_spill` 能按该引用读回文件里的任意合法区间；引用之后是否还有超时/退出码行不影响判定
+#### Scenario: 长结果分页时引用仍可见
+- **WHEN** 单流预览长度设为 4000，拼好的正文超过 8000 字符
+- **THEN** 结果尾部 SHALL 仍含 spill 引用与省略量，且 `read_spill` 能按该引用读回文件里的任意合法区间；引用之后是否还有超时/退出码行不影响判定
 
 #### Scenario: 超时或非零退出码之后引用仍在尾部
 - **WHEN** 一条命令超时或退出码非零，结果里因此追加了 `[timed out …]` 或 `[exit code: …]`
@@ -159,4 +157,3 @@ SHALL NOT 再保留"只截到尾部 + 系统临时文件路径"的旧行为。
 #### Scenario: 另一个上下文不能读这份引用
 - **WHEN** 甲产生一份 spill 文件后，用乙的句柄调用 `read_spill` 读取甲返回的绝对路径引用
 - **THEN** 结果 SHALL 是 `ok:false`，且错误 SHALL 指出引用不属于乙的上下文，SHALL NOT 返回甲文件内容
-

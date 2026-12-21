@@ -1,3 +1,4 @@
+import { historyReader, historyCapability } from './chat/history';
 // web 客户端入口装配（change `web-chat-screen`）：RPC ↔ 聊天视图状态 ↔ 壳层。
 //
 // 分工：
@@ -116,7 +117,7 @@ async function renewMobile(current: () => boolean) {
 const coreWsUrl: string = remoteMobile ? `wss://${location.host}/ws` :
   (import.meta.env.VITE_CORE_WS as string | undefined) ??
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-type CoreIdentity = { atomicGroupCreate?: boolean; groupCreateStatus?: boolean; profile?: string; dataRoot?: string; sessionListEvents?: boolean };
+type CoreIdentity = { historyChunks?:boolean; atomicGroupCreate?: boolean; groupCreateStatus?: boolean; profile?: string; dataRoot?: string; sessionListEvents?: boolean };
 
 type WorkspaceRequest = { destination: WorkspaceTarget; isCurrent: () => boolean };
 const workspaceEnabled = !remoteMobile || import.meta.env.MODE === 'paired-acceptance';
@@ -288,6 +289,8 @@ export default function App() {
   const highWater = useRef<{ sessionId: string | null; seq?: number }>({ sessionId: null });
   const [groupEarlierCursor, setGroupEarlierCursor] = useState<number | null>(null);
   const [groupLoadingEarlier, setGroupLoadingEarlier] = useState(false);
+  const [earlierError,setEarlierError] = useState('');
+  const loadingPage = useRef<symbol | null>(null);
   const [groupSnapshots, setGroupSnapshots] = useState<Record<string, MemberSnapshotState>>({});
   // 首屏消息是否已就绪：与 `groupSummary` 一起提交，占位以它为准（D2）。
   const [groupFirstPageReady, setGroupFirstPageReady] = useState(false);
@@ -504,13 +507,13 @@ export default function App() {
         const isCurrent = () => currentSessionIdRef.current === sessionId &&
           loadGenerationRef.current === generation;
         const tail = await loadInitialPage(
-          (method, params) => client.request(method, params),
+          historyReader(client),
           sessionId,
           HISTORY_PAGE_SIZE,
         );
         const pages = await bridgeLatestPage(tail, readingSequences.get(sessionId),
           before => loadEarlierPage(
-            (method, params) => client.request(method, params),
+            historyReader(client),
             sessionId, HISTORY_PAGE_SIZE, before,
           ), isCurrent);
         if (!isCurrent()) return;
@@ -521,7 +524,7 @@ export default function App() {
           earlierCursor: pages[0].earlierCursor,
         }, (beforeSeq) =>
           loadEarlierPage(
-            (method, params) => client.request(method, params),
+            historyReader(client),
             sessionId,
             HISTORY_PAGE_SIZE,
             beforeSeq,
@@ -552,14 +555,14 @@ export default function App() {
     setLoadingEarlier(true);
     try {
       const earlier = await loadEarlierPage(
-        (method, params) => client.request(method, params),
+        historyReader(client),
         sessionId,
         HISTORY_PAGE_SIZE,
         earlierCursor,
       );
       const page = await extendToTurnStart(earlier, (beforeSeq) =>
         loadEarlierPage(
-          (method, params) => client.request(method, params),
+          historyReader(client),
           sessionId,
           HISTORY_PAGE_SIZE,
           beforeSeq,
@@ -618,14 +621,14 @@ export default function App() {
         const pending = liveMessages.current.flatMap(m =>
           m.sessionId === sessionId && m.presentation && (m.presentation.pending || m.presentation.delivery || m.presentation.reason==="unverified" || m.presentation.reason==="preserve_result") ? [m.presentation.clientSendId] : []);
         const page = await loadInitialPage(
-          (method, params) => client.request(method, params),
+          historyReader(client,true),
           sessionId,
           HISTORY_PAGE_SIZE, [...new Set(pending)],
         );
         if (!isCurrent()) return false;
         const pages = await bridgeLatestPage(page,
           preserveLoadedContent ? lastSeenSeq : readingSequences.get(sessionId),
-          (before) => loadEarlierPage((method, params) => client.request(method, params),
+          (before) => loadEarlierPage(historyReader(client,true),
             sessionId, HISTORY_PAGE_SIZE, before), isCurrent);
         if (!isCurrent()) return false;
         // 分段提交（D2）：摘要只在首屏消息成功后提交，占位以 firstPageReady 为准。
@@ -760,25 +763,24 @@ export default function App() {
   const loadGroupEarlier = useCallback(async () => {
     const sessionId = currentSessionIdRef.current;
     if (!sessionId || groupEarlierCursor === null || groupLoadingEarlier) return;
+    if (loadingPage.current) return;
+    const ticket=Symbol();
+    loadingPage.current=ticket;
     setGroupLoadingEarlier(true);
+    setEarlierError('');
     try {
-      const page = await loadEarlierPage(
-        (method, params) => client.request(method, params),
-        sessionId,
-        HISTORY_PAGE_SIZE,
-        groupEarlierCursor,
-      );
-      if (currentSessionIdRef.current !== sessionId) return;
-      setGroupMessages(
-        (previous) => prependOlder(previous, page.messages) as Message[],
-      );
+      const page = await loadEarlierPage(historyReader(client,true),sessionId,HISTORY_PAGE_SIZE,groupEarlierCursor);
+      if (loadingPage.current!==ticket || currentSessionIdRef.current!==sessionId) return;
+      if (page.earlierCursor!==null && page.earlierCursor>=groupEarlierCursor)
+        throw new Error('消息位置没有前进');
+      setGroupMessages(previous => mergeGroupLatest(previous,page) as Message[]);
       setWorkEvents(previous => mergeWorkEvents(previous, page.groupWorkEvents));
-      setGroupActivities((previous) => mergeGroupActivities(previous, page.groupActivities));
-      setGroupEarlierCursor(page.earlierCursor);
-    } catch (loadError: unknown) {
-      setError(`加载更早消息失败：${errorText(loadError)}`);
+      setGroupActivities(previous => mergeGroupActivities(previous, page.groupActivities));
+      setGroupEarlierCursor(previous=>previous===null||page.earlierCursor===null ? null : Math.min(previous,page.earlierCursor));
+    } catch (error:unknown) {
+      if(loadingPage.current===ticket) setEarlierError(errorText(error));
     } finally {
-      setGroupLoadingEarlier(false);
+      if(loadingPage.current===ticket) {loadingPage.current=null;setGroupLoadingEarlier(false);}
     }
   }, [client, groupEarlierCursor, groupLoadingEarlier]);
 
@@ -813,6 +815,7 @@ export default function App() {
       setGroupActivities([]);
       setGroupMessages([]);
       setGroupEarlierCursor(null);
+      loadingPage.current=null; setEarlierError("");
       setGroupLoadingEarlier(false);
       setGroupSnapshots({});
       setGroupFirstPageReady(false);
@@ -925,6 +928,10 @@ export default function App() {
       if (event.type === 'tool.call' || event.type === 'tool.result') {
         setGroupLiveTools((previous) => mergeMemberToolEvent(previous, event));
         return;
+      }
+      if (event.type==='assistant.message' && event.memberId && Array.isArray(data.toolCalls)){
+        const saved={...data,author:event.memberId} as unknown as Message;
+        setGroupLiveTools(previous=>removePersistedMemberTools(previous,[saved],true));
       }
       if (event.type === 'group.work') {
         setWorkEvents(previous => mergeWorkEvents(previous, [event.data]));
@@ -1051,12 +1058,12 @@ export default function App() {
         return;
       }
       const page = await loadInitialPage(
-        (method, params) => client.request(method, params),
+        historyReader(client),
         sessionId,
         HISTORY_PAGE_SIZE,
       );
       const pages = await bridgeLatestPage(page, lastSeenSeq,
-        (before) => loadEarlierPage((method, params) => client.request(method, params),
+        (before) => loadEarlierPage(historyReader(client),
           sessionId, HISTORY_PAGE_SIZE, before), isCurrent);
       if (!isCurrent()) return;
       const sends = verified.sends.getSnapshot().filter((send) =>
@@ -1097,6 +1104,7 @@ export default function App() {
       if (generation !== connectionGeneration) return;
       atomicCreation.current = identity?.atomicGroupCreate === true && identity.groupCreateStatus === true && !!coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
       setCreationReady(atomicCreation.current);
+      historyCapability(client, identity?.historyChunks === true);
       hasSessionListEvents.current = identity?.sessionListEvents === true;
       const scope = coreChatStorageScope(coreWsUrl, import.meta.env.MODE, identity);
       const previous = knownStorage.current;
@@ -1818,6 +1826,8 @@ export default function App() {
             liveTools={groupLiveTools}
             readToolImage={requestToolImage}
             lanes={groupSplit.lanes}
+            historyRevision={groupMessages}
+            earlierError={earlierError}
             earlierCursor={groupEarlierCursor}
             hasEarlier={groupEarlierCursor !== null}
             loadingEarlier={groupLoadingEarlier}

@@ -226,11 +226,11 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `workspace.show` | [视频播放器](video.md)、传统目标 mobileAccess、session、group、compactionTemplate，或[编辑器目标及可选 focus](agent-management-cli.md) | `{requested:true}` 仅表示已发出请求。编辑器只投递到同一核心唯一就绪的工作区。会话、群、模板或字段无效时拒绝。生产移动端不能调用或接收。 |
 | `workspace.inspect` | `{target:"templateEditor"/"groupInvite"/"groupComposer",id}` 或 `{target:"groupCreate"}` | groupComposer 可在 workspace.show 和 workspace.inspect 中同时指定群 id 和 clientSendId，前者展开对应过程，后者返回 matched 和 expanded。无可定位记录时返回明确错误，不回退到最近发送。只读查询目标是否在前台。未匹配仅返回 `{matched:false}`。匹配时返回焦点、视口与草稿状态，不回传正文。无就绪窗口、多窗口、断线或超时返回错误。仅测试配置的配对构建可作为手机接收端。 |
 | `session.switchTemplate` | `{sessionId, templateName}` | `{sessionId, agentType, templateName}`；失败消息含阶段与候选名 |
-| `message.query` | `{sessionId, pageSize, anchor?, cursor?, before?}` | `{sessionId,pageSize,messages,nextCursor,prevCursor}`。`pageSize` **请求方必填且为正整数**，缺参/非法返回 `-32602`；核心不提供默认页大小，也不发明上限。`anchor`：`tail`（缺省，取**最新一页**）或 `head`（从最旧开始）；`cursor` = 上一页的 `nextCursor`（前向，seq 升序）；`before` = 上一页的 `prevCursor`（反向，取更早一页）；`cursor` 与 `before` 不能同时出现。`prevCursor` 是本页首条 seq（没有更早页时为 null）。 |
+| `message.query` | `{sessionId,pageSize,anchor?,cursor?,before?,compact?,presentationFor?,publicOnly?,privateMemberId?,omitActivity?,bytePaging?,version?,offset?}` | `pageSize` 必填正整数。默认从尾部读，`anchor:"head"` 从头读。继续向前查询用 `cursor:nextCursor`，向更早查询用 `before:prevCursor`，二者互斥。响应按 seq 升序，游标按相同可见范围计算。完整参数与[历史分段读取](#历史分段读取)同步。 |
 | `agent.send` | `{sessionId, text, attachments?, clientSendId?, expectImagesSupported?}` | `{sessionId,status,finalText,error,metering}`；有附件时可传预检确认的布尔值。若实例能力已变化，核心在受理前拒绝。 |
 | `send.status` | `{sessionId, clientSendId}` | 查询持久化发送回执，群聊使用群会话 ID。 |
 | `group.task.get` | `{groupId, clientSendId, cursor?, pageSize?}` | 只读查询一次派工。publicMessages 是实际发言，workEvents 分开记录工作动作、当时状态和当前状态。publicOnly=true 只取过程展示字段和发言位置，按 evidenceOrder 合并各类记录。按 nextCursor 继续翻页，pageSize 为 1..100。重试后返回最新任务结论和历次步骤，send.status 保留原回执。 |
-| `tool.detail` | `{sessionId, memberId?, toolCallId, messageId?, detailRef}` | 按消息或活动标识与版本读取完整工具内容，群私有活动须提供对应成员。 |
+| `tool.detail` | `{sessionId,memberId?,toolCallId,messageId?,detailRef,bytePaging?,version?,offset?}` | 按原会话、成员、工具调用和版本读取详情。建议随附 `messageId`。分段续读重新核验归属。 |
 | `context.detail` | `{sessionId, memberId?, capturedAt}` | 按查看范围读取该时间的实际上下文，已被替换的快照返回明确错误。 |
 | `agent.cancel` | `{sessionId, memberId?}` | `{sessionId,cancelled,reason?,memberId?,groupId?,reactionChainStopped?}`。单会话按实例表；**组会话按组路由**：链运行中停整条反应链并回 `reactionChainStopped: true`（带当前成员）；带 `memberId` 且该成员**在链里排队未轮到** ⇒ 停链但 `cancelled:false`（不谎报）；带 `memberId` 且该成员既不在链里也没在运行 ⇒ 「当前没有在运行」，链继续；组内没有成员在运行时说明「该组当前没有成员在运行」（不是"查不到实例"）。 |
 | `config.get` | 无 | `{missing, configPath, providers, agentTypes, tools, profile, browser}`；**api_key 不回显**（只给 hasApiKey）；`profile` = `{avatarPath, userId, identitySeed}`（`identitySeed` 是读取期派生值，不写回配置）；`browser` = `{screenshot: {quality, maxWidth, intervalMs}}`（生效的截图配置，浮窗据此定轮询间隔；写路径仍是 `config.json` 本体） |
@@ -239,7 +239,7 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `profile.save` | `{avatarPath}` | `{profile}`；`avatarPath` **必填字符串**：`''` = 清除用户头像、非空 = 设为附件目录内真实存在的文件；省略 / null / 其它类型 ⇒ `-32602`；整份配置写回，不参与运行中 Agent 装配 |
 | `imageGeneration.setDefault` | `{target: {provider_id, model, source} 或 null}`；source 取 catalog/manual | `{target}`，保存下一次生图调用的全局默认 |
 | `generatedImage.read` | `{sessionId, attachmentId, memberId?, publicSeq?}` | 按会话、成员视图或公开消息读取生成图片，成员视图与公开消息参数互斥 |
-| `reference.preview` | `{sessionId, seq, target, memberId?}` | 按当前视图可见的已保存消息引用读取本地文件（相对路径以工作区为准）或该消息关联的受控附件。返回 `{path, kind, content, line, truncated}`。读取上限为 2 MiB，截断的 HTML 以源码展示。 |
+| `reference.preview` | `{sessionId, seq, target, memberId?, page?, cursor?}` | 按当前视图可见的已保存消息引用读取本地文件或该消息关联的受控附件。相对路径以工作区为准。返回 `{path, kind, content, line, truncated, version, startLine, endLine, startByte, endByte, previous?, next?}`。大于 2 MiB 的文件按目标行定位，每页至多 64 KiB、256 行，保留 UTF-8 字符和完整换行。字节区间从零起，含起点、不含终点，第一段正文去掉 UTF-8 BOM。续读保留原参数，增加 `page` 为 `previous` 或 `next`，`cursor` 取上页同名字段。每次核验版本及原权限。分段 HTML 保持惰性。 |
 | `provider.probe` | `{providerName}` | 探测报告（新增/更新/移除/丢弃 + `discovered_at`），成功写回目录 |
 | `provider.probeFetch` | `{providerName?, baseUrl, apiKey}` | 探测结果，**只探测不写盘**（首启向导用） |
 | `template.list` | `{includeLocalCodex?}` | `{templates, tools, toolGroups, providers, defaultTools, thinkingEfforts, allowedModalities, effectiveNote, executionTargets, fields, localCodex?}` |
@@ -381,3 +381,16 @@ npm --prefix web test
 ### 群过程与设置定位
 
 [群过程阅读与 CLI 示例](agent-management-cli.md#群聊里查看协作原文)列出 groupComposer 的 display、clientSendId、expanded、messageSeq 参数。groupSettings、groupChild 和 templateEditor 目录选择仅供本机主动定位。inspect 只核对状态，不返回消息、提示词和密钥。
+
+### 历史分段读取
+
+`core.ping` 返回 `historyChunks: true` 后，桌面、手机和 CLI 可以对 `message.query` 与 `tool.detail` 使用 `bytePaging: true`。普通消息页仍返回 `sessionId`、`messages`、`pageSize`、`prevCursor`、`nextCursor`。核心将消息、工作、活动和跨页修订一起按 JSON 字节数计入帧。缩页后按返回游标继续，不能按本页条数或请求条数推算下一页。旧核心继续使用原参数和可容纳的读取范围。
+
+- `publicOnly: true` 只查公开消息。参与者委托和本地提问都通过回执关联 `clientSendId`，可核对答复的 `presentation.questionSeq`。点查一个已知提问时传 `before: seq+1`、`pageSize: 1` 和 `omitActivity: true`，核对返回序号。普通公开页保留工作和活动摘要。
+- `privateMemberId` 限定同一群内一名成员的私有记录，包括已移除成员的历史。使用独立游标，省去群活动与工作，不能与 `publicOnly: true` 同传。
+- `compact: true` 提供轻量工具摘要。查看完整内容时，把调用的 `id`、`detailMessageId` 和 `detailRef` 分别作为 `toolCallId`、`messageId` 和 `detailRef` 传给 `tool.detail`，保留会话和成员范围。
+- 单条仍超出帧时，响应含 `jsonChunk`、`version`、`offset`、`nextOffset` 和 `totalBytes`。第一段偏移为零，后续沿用原方法和全部参数，另传原 `version` 和 `offset: nextOffset`。核对版本和总长度一致，偏移等于已收 UTF-8 字节数且每次前进。到 `nextOffset: null` 核对总长度，再解析所有 `jsonChunk` 拼成的 JSON。版本变化、归属不符或游标出错应停止，按当前权限从头读取，禁止重跑原工具。
+
+核心按在途字节保留队列，独立预留取消、撤权和终态的通道。持续有写入进展的连接可以继续传输。连接真正停滞或达到在用内存保护时，只关闭受影响的连接。恢复后通过消息游标和原发送标识查询回执，勿重复提交已经受理的工作。
+
+新版 WebSocket 客户端用查询参数 `wire=pieces` 接受分段的长响应。核心按 UTF-8 字符边界切分，每段正文至多 16 KiB，中间段以 `~1` 开头，最后一段以 `~0` 开头。按序拼接去掉前缀的正文再解析，整条仍受 48 MiB 传输保护。心跳等待期间收到有效段会重新计时，长时间收不到一段时按断线恢复。短消息和未协商分段的连接沿用完整 JSON。

@@ -7,6 +7,7 @@ const fields = {
   groupCreate: ['ownerName', 'commonNotes'],
   groupInvite: ['template', 'name'],
   groupSettings: [], groupChild: [], groupParticipant: [],
+  groupTool: [],
   groupComposer: ['message'],
 } as const;
 
@@ -14,6 +15,7 @@ export type EditorTarget = {
   [K in keyof typeof fields]: { target: K; focus?: typeof fields[K][number] } &
     (K extends 'groupSettings'|'groupChild'|'templateEditor' ? {action?:'close'} : unknown) &
     (K extends 'templateEditor' ? {modelId?:string} : unknown) &
+    (K extends 'groupTool' ? {memberId:string; messageSeq:number; toolCallId:string} : unknown) &
     (K extends 'groupParticipant' ? {participantId?:string} : unknown) &
     (K extends 'groupChild' ? {templateName?:string;sourceMemberId?:string} : unknown) &
     (K extends 'groupComposer' ? { clientSendId?: string; display?: 'all'|'default'|'brief'; expanded?: boolean; messageSeq?: number } : unknown) &
@@ -27,6 +29,8 @@ export function isEditor(value: unknown): value is EditorTarget {
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
   if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
+  if(p.target==='groupTool')return Object.keys(p).length===5 && Number.isSafeInteger(p.messageSeq) && Number(p.messageSeq)>0 &&
+    typeof p.memberId==='string' && !!p.memberId && typeof p.toolCallId==='string' && !!p.toolCallId;
   if(p.target==='groupParticipant')return Object.keys(p).length===2 || (Object.keys(p).length===3 && typeof p.participantId==='string' && !!p.participantId.trim());
   if ('action' in p) return ['groupSettings','groupChild','templateEditor'].includes(p.target)
     && p.action==='close' && Object.keys(p).length===3;
@@ -89,6 +93,13 @@ export function focusEditor(editor: EditorTarget) {
 }
 
 export function inspectEditor(editor: EditorTarget) {
+  if(editor.target==='groupTool'){
+    const card=[...document.querySelectorAll<HTMLElement>('[data-tool-id][data-result-length]')].find(node=>
+      node.dataset.toolId===editor.toolCallId && node.closest<HTMLElement>('[data-tool-group]')?.dataset.toolGroup===editor.id &&
+      node.closest<HTMLElement>('[data-author]')?.dataset.author===editor.memberId && node.dataset.messageSeq===String(editor.messageSeq)
+      && node.closest('details[open]') && !node.closest('[hidden],[inert],[aria-hidden=true]'));
+    return card ? {matched:true,messageSeq:editor.messageSeq,textLength:Number(card.dataset.resultLength)}:{matched:false};
+  }
   if(editor.target==='groupParticipant'){
     const row=Array.from(document.querySelectorAll<HTMLElement>('[data-target-group][data-participant]')).find(e=>e.dataset.targetGroup===editor.id&&!e.closest('[hidden],[inert],[aria-hidden="true"]'));
     return {matched:editor.participantId?row?.dataset.participant===editor.participantId:!row && Array.from(document.querySelectorAll('[data-workspace-editor="groupComposer"]')).some(e=>e.getAttribute('data-workspace-id')===editor.id)};
@@ -156,6 +167,12 @@ export function inspectEditor(editor: EditorTarget) {
     ...(editor.target === 'groupCreate' && {advancedOpen: !!root.querySelector('details[open]')}),
     ...(members !== undefined && {members: Number(members)}),
     ...(attachments !== undefined && {attachments: Number(attachments)}),
+    ...(editor.target==='groupComposer' && (() => {
+      const timeline=root.closest('[data-group-conversation]')?.querySelector<HTMLElement>('[data-testid="group-timeline"]');
+      const seqs=Array.from(timeline?.querySelectorAll<HTMLElement>('[data-seq]')??[],n=>Number(n.dataset.seq)).filter(n=>n>0);
+      return {firstSeq:seqs[0]??0,lastSeq:seqs.at(-1)??0,loadedCount:seqs.length,
+        filled:!!timeline && timeline.scrollHeight>timeline.clientHeight};
+    })()),
     ...(editor.target==='groupComposer' && root.dataset.draftVersion && {
       draftVersion: root.dataset.draftVersion,videoIds: root.dataset.videos?.split(',').filter(Boolean)??[],
       textLength: root.querySelector('textarea')?.value.length ?? 0,

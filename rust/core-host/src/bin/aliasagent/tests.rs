@@ -5,6 +5,29 @@ fn args(s: &str) -> Vec<String> {
     s.split_whitespace().map(str::to_owned).collect()
 }
 
+#[tokio::test(start_paused = true)]
+async fn provider_probe_waits_for_supervised_catalog_without_reissuing() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (client, peer) = tokio::join!(
+        TcpStream::connect(listener.local_addr().unwrap()),
+        listener.accept()
+    );
+    let mut client = Socket::from_raw_socket(MaybeTlsStream::Plain(client.unwrap()), Role::Client, None).await;
+    let mut peer = WebSocketStream::from_raw_socket(peer.unwrap().0, Role::Server, None).await;
+    let params = json!({"name":"catalog"});
+    let serve = async {
+        let frame = peer.next().await.unwrap().unwrap();
+        let req: Value = serde_json::from_slice(&frame.into_data()).unwrap();
+        assert_eq!(req["method"], "provider.probe");
+        tokio::time::advance(Duration::from_secs(301)).await;
+        peer.send(Message::Text(json!({"jsonrpc":"2.0","id":req["id"],"result":{"ok":true}})
+            .to_string().into())).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(request(&mut client, 2, "provider.probe", &params), serve);
+    assert_eq!(result.unwrap()["ok"], true);
+}
+
 #[test]
 fn workspace_editor_catalog() {
     let catalog = methods();

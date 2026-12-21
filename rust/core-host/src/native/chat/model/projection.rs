@@ -258,74 +258,12 @@ fn result_image(turn: &Turn, cfg:&Config, path: &str) -> RpcResult {
     image(&resources::ordinary_image(&turn.core.root, Path::new(path))?)
 }
 #[test]
-fn preview_does_not_repeat_non_bmp_content() {
-    let preview = result_text(&json!({"result":format!("{}middle{}", "🎬".repeat(2000), "😀".repeat(2000))}));
-    assert!(!preview.contains("middle"));
-    assert_eq!(preview.matches('🎬').count(), 2000);
-    assert_eq!(preview.matches('😀').count(), 2000);
+fn long_result_replays_without_invented_omissions() {
+    let raw=format!("{}middle{}", "🎬".repeat(2000), "😀".repeat(2000));
+    assert_eq!(result_text(&json!({"result":raw})),raw);
 }
-
-#[test]
-fn read_file_preview_resumes_inside_a_long_unicode_line() {
-    let mut call = json!({"name":"read_file","status":"done","input":{"path":"a.txt","offset":12,"column":5,"limit":2},
-        "result":format!("    12\t{}", "😀".repeat(5000))});
-    let preview = result_text(&call);
-    assert!(preview.contains(r#""column":2001"#)); // 3993 UTF-16 units fit 1996 scalars
-    assert!(preview.contains(r#""offset":12"#));
-    call["result"] = json!(format!("    12\ta\n    13\t{}", "x".repeat(10000)));
-    let preview = result_text(&call);
-    assert!(preview.contains(r#""offset":13"#));
-    assert!(preview.contains(r#""column":3985"#));
-    assert!(preview.contains(r#""limit":1"#));
-}
-
 fn result_text(call: &Value) -> String {
-    let raw = call["result"]
-        .as_str()
-        .or_else(|| call["resultPreview"].as_str())
-        .unwrap_or("");
-    if raw.encode_utf16().count() <= 8000 || call["name"] == "spawn_subagent" {
-        return raw.into();
-    }
-    // Slice at scalar boundaries but measure the contract in UTF-16 units.
-    let edge = |mut iter: std::str::Chars<'_>, back: bool| {
-        let mut units = 0;
-        let mut bytes = 0;
-        while let Some(c) = if back { iter.next_back() } else { iter.next() } {
-            units += c.len_utf16();
-            if units > 4000 { break; }
-            bytes += c.len_utf8();
-        }
-        bytes
-    };
-    let head = &raw[..edge(raw.chars(), false)];
-    let tail = &raw[raw.len() - edge(raw.chars(), true)..];
-    if (call["name"] == "read_file" || call["toolName"] == "read_file")
-        && call["status"] == "done"
-    {
-        // The next position refers to the last character actually shown at
-        // the front, not to the end of the (possibly very large) native page.
-        let (complete, partial) = head.rsplit_once('\n').unwrap_or(("", head));
-        let offset = call["input"]["offset"].as_u64().unwrap_or(1);
-        let lines = head.matches('\n').count() as u64;
-        let line = offset.saturating_add(lines);
-        let base = if lines == 0 { call["input"]["column"].as_u64().unwrap_or(1) } else { 1 };
-        let shown = partial.split_once('\t').map_or(0, |(_, text)| text.chars().count());
-        let column = base.saturating_add(shown as u64);
-        let limit = call["input"]["limit"].as_u64().unwrap_or(2000).min(100000);
-        let next = json!({"path":call["input"]["path"],"offset":line,"column":column,
-            "limit":limit.saturating_sub(lines).max(1)});
-        let head = if partial.contains('\t') { head } else { complete };
-        return format!("{head}\n[后续内容已省略，继续读取请调用 read_file {next}]");
-    }
-    let from = call["input"]["path"]
-        .as_str()
-        .or_else(|| call["input"]["url"].as_str())
-        .unwrap_or("");
-    format!(
-        "{head}\n[工具结果部分省略，原始长度 {} bytes，可重新读取 {from}]\n{tail}",
-        raw.len()
-    )
+    call["result"].as_str().or_else(||call["resultPreview"].as_str()).unwrap_or("").to_owned()
 }
 
 pub(in crate::native::chat) fn render_row(

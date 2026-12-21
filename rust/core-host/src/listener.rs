@@ -60,6 +60,11 @@ struct Delivery {
 }
 
 impl ConnectionInfo {
+    pub(crate) fn written(&self) -> u64 {
+        self.0.bytes.load(Ordering::Relaxed)
+    }
+
+
     pub fn upgraded(&self) {
         self.0.upgraded.store(true, Ordering::Relaxed);
     }

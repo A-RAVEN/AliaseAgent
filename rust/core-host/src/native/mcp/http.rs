@@ -22,7 +22,7 @@ fn encode(value: &str) -> String {
 
 fn http_error(e: reqwest::Error) -> Failure {
     Failure {
-        timeout: e.is_timeout(),
+        // A connection timeout is not an elapsed user-specified tools/call limit.
         message: format!("HTTP 请求失败 {}", e.without_url()),
         ..Default::default()
     }
@@ -132,6 +132,16 @@ impl Streamable {
             .send()
             .await
             .map_err(http_error)?;
+        // These headers alone settle the request. Do not keep waiting for
+        // a streaming error body or adopt a rejected session identifier.
+        let status = response.status();
+        if matches!(status.as_u16(), 401 | 403 | 404) {
+            return Err(Failure {
+                message: format!("HTTP {status}"),
+                status: Some(status.as_u16()),
+                ..Default::default()
+            });
+        }
         if let Some(id) = response
             .headers()
             .get("mcp-session-id")
@@ -139,7 +149,6 @@ impl Streamable {
         {
             self.session = Some(id.clone());
         }
-        let status = response.status();
         let Some(id) = req["id"].as_u64() else {
             return if status.is_success() {
                 Ok(Value::Null)
@@ -174,9 +183,7 @@ impl Streamable {
             .ok()
             .filter(Value::is_object);
         if !status.is_success() {
-            if status.as_u16() != 404
-                && let Some(mut v) = parsed.filter(|v| v["error"].is_object())
-            {
+            if let Some(mut v) = parsed.filter(|v| v["error"].is_object()) {
                 if v["id"].is_null() {
                     v["id"] = json!(id)
                 }

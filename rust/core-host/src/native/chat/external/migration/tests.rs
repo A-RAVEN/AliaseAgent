@@ -11,7 +11,7 @@ fn worker_replies(core: &Core, run: &Value, messages: Vec<Value>) {
     core.event(json!({"generation":core.generation,"run":run,"sequence":end,"event":{"kind":"complete"}}));
 }
 
-fn calls(rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<String> {
+fn calls(rx: &mut tokio::sync::mpsc::Receiver<crate::native::output::Frame>) -> Vec<String> {
     let mut methods = vec![];
     while let Ok(frame) = rx.try_recv() {
         let frame: Value = serde_json::from_slice(&frame).unwrap();

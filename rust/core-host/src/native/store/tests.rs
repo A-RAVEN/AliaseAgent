@@ -869,3 +869,97 @@ fn usage_upgrade_and_interrupted_recovery() {
         );
     }
 }
+
+
+#[test]
+fn runtime_transport_public_and_member_cursors_respect_receipts() {
+    let root = Temp::new();
+    let db = root.db();
+    seed(&db);
+    db.execute_batch("UPDATE messages SET author='outside' WHERE seq=1;
+        INSERT INTO group_members(id,group_session_id,name,template_name,created_at,removed_at)
+            VALUES('A','g','A','test',1,12),('B','g','B','test',1,null);
+        INSERT INTO send_receipts(session_id,client_send_id,kind,fingerprint,status)
+            VALUES('g','client','group','proof','completed');
+        INSERT INTO independent_callers(id,name,created) VALUES('caller','Codex',1);
+        INSERT INTO external_participants(id,target,source,member,name,can_read,can_send,can_delegate,after_seq)
+            VALUES('outside','g','@caller','caller','Codex',1,1,1,0);
+        INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,
+            target_send,trigger_seq,status,created)
+            VALUES('d','@caller','caller','key','proof','send','g','outside','client',1,'completed',1);
+        INSERT INTO group_task_evidence(group_id,client_send_id,kind,ref)
+            VALUES('g','client','publicMessages','5'),('g','client','toolSummaries','local');
+        INSERT INTO messages(id,seq,session_id,role,content,created_at,visibility,author)
+            VALUES ('z',4,'g','user','other',15,'public',NULL),
+                   ('y',6,'g','assistant','private',16,'private-to-author','B');").unwrap();
+    let query=|p:&Value|messages::query(&db,p,"g",true);
+    let latest=query(&json!({"pageSize":1,"publicOnly":true,"presentationFor":["client"]})).unwrap();
+    assert_eq!(latest["presentationUpdates"]["5"]["questionSeq"],1);
+    assert_eq!(latest["messages"][0]["seq"],5);
+    assert_eq!(latest["messages"][0]["presentation"]["questionSeq"],1);
+    assert_eq!(latest["prevCursor"],5);
+    assert!(latest["nextCursor"].is_null());
+    let parent=query(&json!({"pageSize":1,"publicOnly":true,"before":2,"omitActivity":true})).unwrap();
+    assert_eq!(parent["messages"][0]["clientSendId"],"client");
+    assert_eq!(parent["messages"][0]["hasProcess"],true);
+    assert!(parent["groupActivities"].is_null());
+    assert!(parent["prevCursor"].is_null());
+    let member=query(&json!({"pageSize":10,"privateMemberId":"A"})).unwrap();
+    assert_eq!(member["messages"].as_array().unwrap().len(),1);
+    assert_eq!(member["messages"][0]["seq"],3);
+    assert!(member["groupWorkEvents"].is_null());
+    assert!(member["prevCursor"].is_null() && member["nextCursor"].is_null());
+    assert!(query(&json!({"pageSize":1,"privateMemberId":"missing"})).is_err());
+    assert!(query(&json!({"pageSize":1,"privateMemberId":"A","publicOnly":true})).is_err());
+}
+
+#[test]
+fn runtime_transport_pages_account_for_escaping_and_resume_both_ways() {
+    let root = Temp::new();
+    let db=root.db();
+    seed(&db);
+    // The two raw messages fit together. Escaping the JSON would exceed
+    // 48 MiB. Private rows in the gap must not affect either cursor.
+    let content = "\"\\".repeat(7*1024*1024);
+    db.execute("UPDATE messages SET content=? WHERE visibility='public'",[&content]).unwrap();
+    for (anchor, cursor, param, seq, other) in [
+        ("head","nextCursor","cursor",1,5),("tail","prevCursor","before",5,1)
+    ] {
+        let mut p=json!({"pageSize":3,"publicOnly":true,"anchor":anchor,"bytePaging":true});
+        let page = messages::query(&db,&p,"g",true).unwrap();
+        assert_eq!(page["messages"].as_array().unwrap().len(),1);
+        assert_eq!(page[cursor],seq);
+        assert!(serde_json::to_vec(&page).unwrap().len()<crate::pipe::MAX_TEXT);
+        p[param]=page[cursor].clone();
+        let next=messages::query(&db,&p,"g",true).unwrap();
+        assert_eq!(next["messages"][0]["seq"],other);
+        assert!(next[cursor].is_null());
+    }
+}
+
+#[test]
+fn runtime_transport_oversized_result_chunks_rejoin_without_replay() {
+    let mut p=json!({"sessionId":"s","toolCallId":"c","detailRef":"r","bytePaging":true,"memberId":"A"});
+    let value=json!({"id":"c","result":"中😀\\\"".repeat(5*1024*1024)});
+    let original=serde_json::to_string(&value).unwrap();
+    assert!(original.len()>crate::pipe::MAX_TEXT);
+    let mut raw=String::new();
+    loop {
+        let part=messages::wire_page("tool.detail",&p,value.clone()).unwrap();
+        assert_eq!(part["offset"],raw.len());
+        assert_eq!(part["totalBytes"],original.len());
+        let envelope=json!({"jsonrpc":"2.0","id":42,"result":part}).to_string();
+        assert!(envelope.len()<=crate::pipe::MAX_TEXT && crate::pipe::fits_text_frame(&envelope));
+        raw.push_str(part["jsonChunk"].as_str().unwrap());
+        if part["nextOffset"].is_null(){break}
+        p["version"]=part["version"].clone();
+        p["offset"]=part["nextOffset"].clone();
+    }
+    assert!(raw==original);
+    assert!(messages::wire_page("tool.detail",&p,json!({"id":"changed"})).is_err());
+    p["offset"]=json!(-1);
+    assert!(messages::wire_page("tool.detail",&p,value).is_err());
+    // A different query or a different member cannot reuse the version.
+    p["memberId"]=json!("B");
+    assert!(messages::wire_page("message.query",&p,Value::Null).is_err());
+}

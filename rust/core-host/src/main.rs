@@ -239,7 +239,7 @@ async fn run(options: Options) -> io::Result<i32> {
 
     let mut exited = None;
     let reason = {
-        let serve = axum::serve(listener::LoopbackListener::new(listener), router).into_future();
+        let serve = axum::serve(listener::LoopbackListener::new(listener), router.into_make_service_with_connect_info::<listener::ConnectionInfo>()).into_future();
         let read = async {
             while let Some(frame) = read_frame(&mut output).await? {
                 if let WorkerFrame::ExecutionCommand {
@@ -387,11 +387,15 @@ async fn write_frames(
         }
         let mut bytes = serde_json::to_vec(frame)?;
         bytes.push(b'\n');
-        timeout(PIPE_WRITE_TIMEOUT, input.write_all(&bytes))
-            .await
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::TimedOut, "writing worker pipe timed out")
-            })??;
+        // Renew the stall timer on each actual write, not once per message.
+        let mut remaining = bytes.as_slice();
+        while !remaining.is_empty() {
+            let sent = timeout(PIPE_WRITE_TIMEOUT, input.write(remaining))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "worker pipe stopped reading"))??;
+            if sent == 0 { return Err(io::ErrorKind::WriteZero.into()); }
+            remaining = &remaining[sent..];
+        }
     }
     Ok(())
 }

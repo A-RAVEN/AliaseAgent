@@ -211,11 +211,11 @@ async fn transmit(
     if !response.sse {
         response.headers["content-length"] = json!(response.body.len().to_string());
     }
-    core.emit(
+    core.emit_wait(
         json!({"kind":"resource.head","rid":rid,"status":response.status,"headers":response.headers,
         "mode":if response.sse{"sse"}else{"body"},"cookieHeaders":response.cookies,
         "asset":response.asset,"afterDelivery":response.after.is_some()}),
-    )?;
+    false).await?;
     for chunk in response.body.chunks(crate::pipe::CHUNK) {
         tokio::time::timeout(wait, credits.acquire())
             .await
@@ -223,11 +223,11 @@ async fn transmit(
             .and_then(Result::ok)
             .ok_or_else(|| RpcError::internal("Download stalled"))?
             .forget();
-        core.emit(
+        core.emit_wait(
             json!({"kind":"resource.responseChunk","rid":rid,"data":STANDARD.encode(chunk)}),
-        )?;
+        false).await?;
     }
-    core.emit(json!({"kind":"resource.end","rid":rid}))?;
+    core.emit_wait(json!({"kind":"resource.end","rid":rid}),false).await?;
     if let Some(action) = response.after {
         if matches!(tokio::time::timeout(wait, delivered).await, Ok(Ok(true))) {
             mobile::after_delivery(core, action).await;

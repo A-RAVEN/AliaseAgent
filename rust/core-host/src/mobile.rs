@@ -367,6 +367,7 @@ async fn websocket(
     connection: ConnectionInfo,
     request: Request,
 ) -> Result<Response, StatusCode> {
+    let pieces=request.uri().query().is_some_and(|q|q.split('&').any(|pair|pair=="wire=pieces"));
     let (id, slot) = state.host.bridge.reserve(true)?;
     let control = state.host.resources.reserve_control()?;
     let mut ticket = MobilePermit {
@@ -422,7 +423,7 @@ async fn websocket(
             state
                 .host
                 .bridge
-                .serve_socket(socket, true,false, id, Some(ticket))
+                .serve_socket(socket, connection, true,false,pieces, id, Some(ticket))
                 .await;
         }))
 }

@@ -614,6 +614,9 @@ async fn codex_models(core: &Core, p: &Value) -> Value {
             }
             "model/list 返回空目录".to_owned()
         }
+        Err(e) if e.data.as_ref().is_some_and(|data| data["directoryIncomplete"] == true) => {
+            return failure(format!("model/list 未完成，保留原目录：{e}"));
+        }
         Err(e) => e.to_string(),
     };
     let path = match super::super::chat::external::catalog_cache(core) {

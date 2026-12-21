@@ -9,6 +9,12 @@ pub(super) fn safe_reason(reason: &str, launch: bool) -> &'static str {
         "MCP 发现超时"
     } else if reason.contains("协议版本") {
         "服务协议版本不兼容"
+    } else if reason.contains("重复游标") {
+        "工具目录返回重复游标，已停止发现"
+    } else if reason.contains("无效游标") {
+        "工具目录返回无效游标，已停止发现"
+    } else if reason == "重连已取消" {
+        "重连已取消"
     } else if reason.contains("tools/list") {
         "服务未能返回有效工具列表"
     } else if launch {
@@ -143,6 +149,9 @@ fn receipt(name: &str, generation: &str) -> Option<Value> {
     }
     let state = snap.row["state"].as_str()?;
     if state == "connecting" {
+        if s.task.as_ref().is_none_or(|task| task.is_finished()) {
+            return Some(json!({"ok":true,"name":name,"state":"failed","error":"发现任务已退出","tools":[]}));
+        }
         return None;
     }
     let mut answer = json!({"ok":true,"name":name,"state":state,"tools":[]});
@@ -189,15 +198,9 @@ pub(in crate::native) async fn manage(
             json!({"ok":true,"name":name,"state":"failed","error":"服务管理器已关闭","tools":[]}),
         );
     };
-    let limit = tokio::time::Instant::now() + Duration::from_secs(1205);
     loop {
         if let Some(v) = receipt(&name, &generation) {
             return Ok(v);
-        }
-        if tokio::time::Instant::now() >= limit {
-            return Ok(
-                json!({"ok":true,"name":name,"state":"failed","error":"发现任务未返回","tools":[]}),
-            );
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -401,7 +404,7 @@ mod tests {
         let core = crate::native::fixture::core(&root);
         fs::write(
             &core.config,
-            json!({"mcp":{"connect_timeout_ms":1000,"shutdown_timeout_ms":200}}).to_string(),
+            json!({"mcp":{"connect_timeout_ms":1000,"tool_call_timeout_ms":900000,"shutdown_timeout_ms":200}}).to_string(),
         )
         .unwrap();
         let call = |method: &'static str, input: Value| {
@@ -441,6 +444,11 @@ mod tests {
         .await;
         println!("legacy={connected}");
         assert_eq!(connected["state"], "connected");
+        let saved = store::load_config(&core).unwrap();
+        let current = status(&core).unwrap();
+        assert_eq!(saved["mcp"]["tool_call_timeout_ms"], 900000);
+        assert_eq!(current["timeouts"]["tool_call_timeout_ms"], 900000);
+        assert_eq!(current["warnings"], json!([]));
         // A live local program deliberately provides no MCP response.
         let silent =
             json!({"name":"files","command":node,"args":["-e","setInterval(()=>{},1000)"]});

@@ -78,6 +78,13 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         }
         tx.pragma_update(None, "user_version", VERSION)?;
     }
+    // Additive for existing profiles. A pending receipt survives a failed first
+    // delivery. Once attached, the message is the sole copy of its body.
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS tool_deliveries(
+      token TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      member TEXT, revision TEXT NOT NULL, run TEXT NOT NULL, call_id TEXT NOT NULL,
+      tool TEXT NOT NULL, scope TEXT NOT NULL, body TEXT, message TEXT REFERENCES messages(id) ON DELETE CASCADE);
+      CREATE INDEX IF NOT EXISTS delivery_source ON tool_deliveries(sid, member, run, call_id);")?;
     tx.execute(
         "UPDATE gateway_attempts SET status='interrupted' WHERE status='pending'",
         [],

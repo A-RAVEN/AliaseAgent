@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { inspectPreview, showPreview } from '../workspace/reference';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CoreClient } from '../protocol';
 import { ChatMarkdown, OpenReference } from './ChatMarkdown';
@@ -7,6 +8,36 @@ import { GeneratedImageClient, PublicImageMessage } from './GeneratedImage';
 import { ReferencePreview } from './ReferencePreview';
 
 afterEach(cleanup);
+
+it('uses the same scoped paging path for desktop commands and buttons and keeps partial HTML inert', async () => {
+  const page = {path:'report.html',kind:'html',content:'<script>window.bad=true</script>',
+    line:36001, startLine:35841, endLine:36096, truncated:true, previous:'p',next:'n'};
+  const request = vi.fn().mockResolvedValueOnce(page)
+    .mockResolvedValueOnce({...page, previous:null,next:'back',startLine:35585,endLine:35840})
+    .mockResolvedValueOnce(page).mockRejectedValueOnce(new Error('文件已改变'));
+  const {container}=render(<GeneratedImageClient.Provider value={{request} as unknown as CoreClient}>
+    <ReferencePreview sessionId="s"><textarea defaultValue="留下草稿"/></ReferencePreview>
+  </GeneratedImageClient.Provider>);
+  const cmd={target:'reference',id:'s'};
+  const target='report.html:36001';
+  act(()=>showPreview({...cmd,action:'open',seq:18,reference:target}));
+  await screen.findByText('第 35841–36096 行');
+  expect(container.querySelector('iframe,script')).toBeNull();
+  expect(inspectPreview('other')).toEqual({matched:false});
+  expect(inspectPreview('s')).toMatchObject({matched:true,open:true,messageSeq:18,hasPrevious:true,hasNext:true});
+  fireEvent.click(screen.getByRole('button',{name:'上一页'}));
+  await screen.findByText('第 35585–35840 行');
+  expect(request).toHaveBeenLastCalledWith('reference.preview',{sessionId:'s',target,seq:18,page:'previous',cursor:'p'});
+  act(()=>showPreview({...cmd,action:'next'}));
+  await screen.findByText('第 35841–36096 行');
+  expect(request).toHaveBeenLastCalledWith('reference.preview',{sessionId:'s',target,seq:18,page:'next',cursor:'back'});
+  act(()=>showPreview({...cmd,action:'next'}));
+  await screen.findByText('文件已改变');
+  expect(inspectPreview('s')).toMatchObject({failed:true,hasNext:false});
+  act(()=>showPreview({...cmd,action:'close'}));
+  expect(inspectPreview('s')).toMatchObject({open:false});
+  expect(screen.getByDisplayValue('留下草稿')).toBeTruthy();
+});
 
 it('keeps user message line breaks without changing assistant Markdown or link handling', () => {
   const open = vi.fn();
