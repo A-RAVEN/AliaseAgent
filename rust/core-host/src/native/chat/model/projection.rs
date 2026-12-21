@@ -222,10 +222,11 @@ pub(super) fn shared_image(turn:&Turn,id:&str)->Result<PathBuf,RpcError>{
     let author:Option<Option<String>>=db(&turn.core)?.query_row("SELECT m.author FROM messages m
         JOIN group_members g ON g.group_session_id=m.session_id AND g.id=?4 AND g.removed_at IS NULL
         WHERE m.session_id=?1 AND m.role IN ('assistant','user') AND m.visibility='public'
-        AND m.seq>coalesce(g.history_after_seq,-1) AND (?2 IS NULL OR m.seq<=?2)
+        AND m.seq>coalesce(g.history_after_seq,-1) AND (?2 IS NULL OR m.seq<=?2
+            OR (m.author=?5 AND m.seq IN (SELECT value FROM json_each(?6))))
         AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(m.attachments) THEN m.attachments ELSE '[]' END) a
             WHERE a.type='object' AND json_extract(a.value,'$.id')=?3) LIMIT 1",
-        params![turn.sid,turn.lease["visibilitySeq"].as_i64(),id,member],|r|r.get(0)).optional()?;
+        params![turn.sid,turn.lease["visibilitySeq"].as_i64(),id,member,turn.lease["assignmentAuthor"].as_str(),json!(work::assignment_seqs(turn)).to_string()],|r|r.get(0)).optional()?;
     author.and_then(|owner|resources::path_for(&turn.core,&turn.sid,owner.as_deref(),id))
         .ok_or_else(|| invalid("图片不存在或超出本轮可见范围"))
 }

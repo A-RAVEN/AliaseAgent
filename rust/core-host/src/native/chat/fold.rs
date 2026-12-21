@@ -931,6 +931,7 @@ async fn project_inner(
     args["floor"] = chosen["coveredThrough"].clone();
     args["rebuild"] = chosen["rebuild"].clone();
     let initial = plan("plan.tree", &args)?;
+    let assignment = if background { String::new() } else { work::assignment(turn)? };
     let finish = |mut projection: Projection| {
         if !background && turn.mode() != "ordinary" {
             let control = if turn.mode() == "owner" {
@@ -943,9 +944,9 @@ async fn project_inner(
             } else {work::owner_followup(turn)
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("请根据当前可见消息完成本轮，用 {control} 提交。"))};
-            projection
-                .messages
-                .push(json!({"role":"user","content":instruction}));
+            let instruction = if assignment.is_empty() { instruction }
+                else { format!("{assignment}\n{instruction}") };
+            projection.messages.push(json!({"role":"user","content":instruction}));
         }
         projection
     };

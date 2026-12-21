@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 
 use crate::execution::{ExecCommand, ExecInput, ExecSink};
 
+#[path = "group_handoff.rs"]
+mod handoff;
+
 const MAX_ID: usize = 256;
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -78,6 +81,7 @@ struct Request {
     mentions: VecDeque<String>,
     planned: HashSet<String>,
     reminded: BTreeMap<String, String>,
+    handoffs: handoff::Handoffs,
     routing: Routing,
 }
 
@@ -105,6 +109,7 @@ impl Request {
             mentions: admission.mentioned_ids.iter().cloned().collect(),
             planned: HashSet::new(),
             reminded: BTreeMap::new(),
+            handoffs: Default::default(),
             routing: Routing::Unplanned,
             admission,
             members,
@@ -116,7 +121,8 @@ impl Request {
     }
 
     fn eligible(&self, id: &str) -> bool {
-        !self.planned.contains(id) && self.author.as_deref() != Some(id) && self.has_member(id)
+        !self.planned.contains(id) && self.has_member(id)
+            && (self.author.as_deref() != Some(id) || self.handoffs.assigned.contains_key(id))
     }
 
     fn new_wave(&mut self) -> bool {
@@ -131,6 +137,8 @@ impl Request {
         self.trigger = Some(seq);
         self.visibility = self.visibility.max(seq);
         self.author = Some(author);
+        self.handoffs.assigned.clear();
+        self.handoffs.reminder_only = false;
         self.routing = Routing::Unplanned;
         self.planned.clear();
         true
@@ -313,6 +321,7 @@ struct Group {
     waiters: HashMap<String, Lease>,
     ordinal: u64,
     serial: u64,
+    work_through: Option<u64>,
     cancelled: bool,
     last: (&'static str, &'static str),
     rounds: u64,
@@ -336,6 +345,7 @@ impl Group {
             waiters: HashMap::new(),
             ordinal: 0,
             serial: 0,
+            work_through: None,
             cancelled: false,
             last: ("completed", "no_members"),
             rounds: 0,
@@ -421,7 +431,7 @@ impl Group {
             "groupId": self.id, "chainEpoch": self.epoch, "requestId": request.admission.request_id,
             "clientSendId": request.admission.client_send_id, "ordinal": request.ordinal,
             "waveId": format!("{}-{}", request.ordinal, request.wave),
-            "triggerSeq": request.trigger, "visibilitySeq": request.visibility,
+            "triggerSeq": request.trigger, "visibilitySeq": request.visibility, "workThroughSeq": self.work_through,
             "rosterRevision": request.admission.roster_revision, "memberId": candidate.member,
             "configRevision": request.members.iter().find(|member| member.id == candidate.member).map(|member| &member.config_revision),
             "stepId": step, "attemptId": attempt, "source": candidate.source, "mode": candidate.mode,
@@ -466,6 +476,7 @@ impl Group {
             let waiting_commands = commands.get(request_id);
             let has_running = running.contains(request_id);
             let remaining = pending.get(request_id).filter(|jobs| !jobs.is_empty());
+            request.retain_open(remaining, &self.active);
             if remaining.is_none() {
                 request.reminded.clear();
             }
@@ -500,6 +511,7 @@ impl Group {
                         // Reuse the original trigger without a synthetic message.
                         request.wave += 1;
                         request.author = None;
+                        request.handoffs.reminder_only = true;
                         request.planned.clear();
                         request.routing = Routing::Unplanned;
                     }
@@ -518,6 +530,15 @@ impl Group {
                 request.charge(&candidate);
                 request.started += 1;
                 let mut lease = self.lease(&request, candidate);
+                request.attach_assignment(&mut lease);
+                if lease.candidate.mode == "owner" {
+                    let mut results = std::mem::take(&mut request.handoffs.results);
+                    results.retain(|v| remaining.and_then(|m| m.get(v["workId"].as_str()?))
+                        .is_some_and(|state| state == "open"));
+                    if !results.is_empty() {
+                        lease.value["handoffResults"] = Value::Array(results);
+                    }
+                }
                 if let Some(jobs) = reminder
                     && lease.candidate.mode == "owner"
                 {
@@ -702,6 +723,26 @@ impl Group {
         Ok(actual)
     }
 
+    // A mention gets a reservation immediately, but may still be waiting
+    // for the floor while this request's owner commits the assignment.
+    fn start_mention(&mut self, params: Value) -> Result<Value, &'static str> {
+        let mut lease = self.lookup(&params)?.clone();
+        if lease.candidate.source != "mention" || lease.invalidated {
+            return Err("stale_group_lease");
+        }
+        let request = self.requests.iter_mut()
+            .find(|r| r.admission.request_id == lease.request)
+            .ok_or("stale_group_lease")?;
+        request.attach_assignment(&mut lease);
+        if lease.value["offeredWork"].is_object() {
+            request.planned.insert(lease.candidate.member.clone());
+            lease.value["workThroughSeq"] = json!(self.work_through);
+        }
+        let value = lease.value.clone();
+        self.active.insert(lease.candidate.member.clone(), lease);
+        Ok(json!({"lease":value}))
+    }
+
     fn prepare(&mut self, params: Value) -> Result<Value, &'static str> {
         let lease = self.lookup(&params)?;
         if lease.invalidated {
@@ -760,6 +801,10 @@ impl Group {
         if retryable && !failed {
             return Err("invalid_group_result");
         }
+        let offers: Vec<handoff::Offer> = match params.get("offers") {
+            Some(value) => serde_json::from_value(value.clone()).map_err(|_| "invalid_pending_work")?,
+            None => Vec::new(),
+        };
         let route = if params["routeIds"].is_null() {
             None
         } else {
@@ -817,17 +862,20 @@ impl Group {
         } else if status != "cancelled" {
             request.success += 1;
         }
+        request.record_response(&lease, status, &params["rejectedClaims"]);
         if lease.candidate.mode == "owner" {
             request.routing = if failed || status == "cancelled" {
                 Routing::Failed
             } else {
                 let mut seen = HashSet::new();
                 let member = &lease.candidate.member;
-                let selected = route
+                let mut selected = route
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|id| id != member && request.has_member(id) && seen.insert(id.clone()))
                     .collect();
+                request.handoffs.published = params["assignmentSeqs"].clone();
+                request.route_work(&lease, &mut selected, offers, committed);
                 Routing::Ready(Some(selected))
             };
         }
@@ -955,6 +1003,7 @@ impl Group {
         match method {
             "admit" => self.admit(params),
             "next" => {
+                self.work_through = params["workThroughSeq"].as_u64();
                 let pending = match params.get("pendingWork") {
                     Some(value) => {
                         serde_json::from_value(value.clone()).map_err(|_| "invalid_pending_work")?
@@ -974,6 +1023,7 @@ impl Group {
                 };
                 Ok(self.next_with_work(&pending, &jobs, &running))
             }
+            "startMention" => self.start_mention(params),
             "preparePublication" => self.prepare(params),
             "ackPublication" => self.ack(params),
             "complete" => self.complete(params),

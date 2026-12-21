@@ -111,7 +111,7 @@ pub(super) fn eligible(turn:&Turn,cfg:&Config,call:&Value)->Result<bool,RpcError
     if name=="read_image" {
         projection::shared_image(turn,id)?;
     } else {
-        video::check_visible(&turn.core,id,&turn.sid,turn.member().unwrap(),turn.lease["visibilitySeq"].as_i64().unwrap_or(i64::MAX))?;
+        video::check_visible(&turn.core,id,&turn.sid,turn.member().unwrap(),attachment_limit(turn,id)?)?;
     }
     Ok(true)
 }
@@ -130,7 +130,7 @@ pub(super) fn guard_reference(turn:&Turn,cfg:&Config,name:&str,id:&str)->Result<
     }
     work::recheck(turn,work::ATTACHMENT)?;
     if name=="read_image"{projection::shared_image(turn,id)?;}
-    else {video::check_visible(&turn.core,id,&turn.sid,turn.member().unwrap(),turn.lease["visibilitySeq"].as_i64().unwrap_or(i64::MAX))?;}
+    else {video::check_visible(&turn.core,id,&turn.sid,turn.member().unwrap(),attachment_limit(turn,id)?)?;}
     Ok(())
 }
 
@@ -146,6 +146,18 @@ pub(in crate::native::chat) fn guard_call(turn:&Turn,cfg:&Config,call:&Value)->R
     }else{work::recheck(turn,name)}
 }
 mod private;
+// A supplemental grant is for this exact video only, never the interval.
+fn attachment_limit(turn: &Turn, id: &str) -> Result<i64,RpcError> {
+    let floor = turn.lease["visibilitySeq"].as_i64().unwrap_or(i64::MAX);
+    let seqs = work::assignment_seqs(turn);
+    if seqs.is_empty() { return Ok(floor); }
+    let granted = db(&turn.core)?.query_row("SELECT m.seq FROM messages m JOIN videos v ON v.message_id=m.id
+        WHERE v.id=? AND m.session_id=? AND m.author=? AND m.visibility='public'
+        AND m.seq IN (SELECT value FROM json_each(?))",
+        params![id,turn.sid,turn.lease["assignmentAuthor"].as_str(),json!(seqs).to_string()],
+        |r|r.get::<_,i64>(0)).optional()?;
+    Ok(floor.max(granted.unwrap_or(floor)))
+}
 fn authorized(turn: &Turn, id: &str) -> Result<video::Video, RpcError> {
     turn.check()?;
     turn.validate(&*db(&turn.core)?)?;
@@ -158,7 +170,7 @@ fn authorized(turn: &Turn, id: &str) -> Result<video::Video, RpcError> {
         Some((
             &turn.sid,
             mid,
-            turn.lease["visibilitySeq"].as_i64().unwrap_or(i64::MAX),
+            attachment_limit(turn,id)?,
         )),
     )
 }

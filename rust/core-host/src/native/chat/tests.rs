@@ -2719,3 +2719,139 @@ async fn long_result_bridge_without_known_window_and_service_binding() {
     let scope:String=db(&core).unwrap().query_row("SELECT scope FROM tool_deliveries WHERE call_id='receipt'",[],|r|r.get(0)).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&scope).unwrap()["binding"],"original-binding");
 }
+
+#[tokio::test]
+async fn handoff_only_supplements_authorized_messages_and_revokes_stale_claims() {
+    let scratch = Scratch::new();
+    let (core, _frames) = with_events(&scratch);
+    let sid = tracked_group(&core);
+    let mut a = work_turn(&core, &sid, "A");
+    let mut b = work_turn(&core, &sid, "B");
+    a.lease["stepId"] = json!("publish");
+    let id = work_call(&a, "publish", publish_input("rewrite")).unwrap()[0]["id"].clone();
+    let first = work_call(&b, "take", json!({"action":"claim","id":id})).unwrap();
+    work_call(&b, "submit", json!({"action":"submit","id":id})).unwrap();
+    a.lease["stepId"] = json!("review");
+    a.lease["attemptId"] = json!("revision");
+    let reopened = work_call(
+        &a,
+        "revise",
+        json!({"action":"reopen","id":id,"reason":"extra requirements"}),
+    )
+    .unwrap();
+    assert_eq!(reopened["previousRunner"], "B");
+    assert!(reopened["executionId"].is_null() && reopened["runner"].is_null());
+    let offer = &work::offers(&a).unwrap()[0];
+    assert_eq!(offer["previous"], "B");
+    let seq = offer["seq"].as_i64().unwrap();
+    let public = ledger::task(
+        &core,
+        &json!({"groupId":sid,"clientSendId":"task","publicOnly":true}),
+    )
+    .unwrap();
+    assert!(!public.to_string().contains("extra requirements"));
+    assert!(public.to_string().contains("previousRunner"));
+    let mut visible = Vec::new();
+    {
+        let c = db(&core).unwrap();
+        for (message, visibility) in [
+            ("first instruction", "public"),
+            ("interleaved", "public"),
+            ("private", "private-to-author"),
+            ("second instruction", "public"),
+        ] {
+            c.execute("INSERT INTO messages(id,session_id,role,content,created_at,author,visibility) VALUES(?,?,'assistant',?,1,'A',?)",
+                params![new_id(),sid,message,visibility]).unwrap();
+            let n = ledger::assign_inserted_seq(&c).unwrap();
+            if message != "interleaved" {
+                visible.push(n);
+            }
+        }
+    }
+    b.lease["visibilitySeq"] = json!(seq);
+    b.lease["assignmentAuthor"] = json!("A");
+    b.lease["assignmentSeqs"] = json!(visible);
+    b.lease["assignmentSeq"] = json!(visible[2]);
+    b.lease["offeredWork"] = json!({(id.as_str().unwrap()):seq});
+    let body = work::assignment(&b).unwrap();
+    b.lease["mode"] = json!("reaction");
+    let cfg = model::Config::load(&core, &sid, Some("B")).unwrap();
+    let view = fold::project(&b, &cfg, "", &json!([]), false)
+        .await
+        .unwrap();
+    let sent = json!(view.messages).to_string();
+    assert_eq!(sent.matches("second instruction").count(), 1);
+    assert!(!sent.contains("interleaved"));
+    assert!(body.contains("extra requirements") && body.contains("first instruction"));
+    assert_eq!(body.matches("second instruction").count(), 1);
+    assert!(!body.contains("interleaved") && !body.contains("private"));
+    assert_eq!(b.lease["visibilitySeq"], seq);
+    {
+        let c = db(&core).unwrap();
+        c.execute(
+            "UPDATE group_members SET history_after_seq=? WHERE id='B'",
+            [visible[2]],
+        )
+        .unwrap();
+    }
+    assert_eq!(work::assignment(&b).unwrap(), "");
+    db(&core)
+        .unwrap()
+        .execute(
+            "UPDATE group_members SET history_after_seq=NULL WHERE id='B'",
+            [],
+        )
+        .unwrap();
+    b.lease["workThroughSeq"] = json!(seq - 1);
+    let _ = work_call(&b, "list", json!({"action":"list"})).unwrap();
+    assert!(work::dispatch_work(&b, &json!({"input":{"action":"claim","id":id}}), true).is_err());
+    assert_eq!(b.rejected_claims.lock().unwrap()[0], id);
+    assert!(
+        work_call(&b, "late", json!({"action":"claim","id":id}))
+            .unwrap_err()
+            .message
+            .contains("work_opening_changed")
+    );
+    assert_eq!(work::snapshot(&b).unwrap(), None);
+    b.lease["workThroughSeq"] = json!(seq);
+    let second = work_call(&b, "resume", json!({"action":"claim","id":id})).unwrap();
+    assert_ne!(first["executionId"], second["executionId"]);
+    work_call(&b, "second", json!({"action":"submit","id":id})).unwrap();
+    let again = work_call(&a, "again", json!({"action":"reopen","id":id})).unwrap();
+    assert_ne!(again["submissionSeq"], reopened["submissionSeq"]);
+    assert!(work_call(&b, "older", json!({"action":"claim","id":id})).is_err());
+    a.lease["workThroughSeq"] = json!(seq);
+    assert!(work_call(&a, "takeover", json!({"action":"claim","id":id})).is_ok());
+    a.finish();
+    b.finish();
+}
+
+#[tokio::test]
+async fn handoff_group_send_without_client_receipt_survives_pass() {
+    let scratch = Scratch::new();
+    let (core, _frames) = with_events(&scratch);
+    let sid = tracked_group(&core);
+    let mut a = work_turn(&core, &sid, "A");
+    let mut b = work_turn(&core, &sid, "B");
+    a.lease["mode"] = json!("owner");
+    a.lease["clientSendId"] = Value::Null;
+    let floor = Arc::new(AsyncMutex::new(()));
+    let guard = speech::reserve(floor.clone()).await;
+    a.speech = Some(Arc::new(speech::Speech::new(floor, guard, 0)));
+    let sent = speech::call(
+        &a,
+        &json!({"id":"dispatch","name":"group_send","input":{"message":"only in this message"}}),
+    )
+    .unwrap();
+    assert!(sent.to_string().contains("published"));
+    a.speech.as_ref().unwrap().finish(&a, false).await.unwrap();
+    b.lease["assignmentSeqs"] = json!(a.published.lock().unwrap().clone());
+    b.lease["assignmentAuthor"] = json!("A");
+    assert!(
+        work::assignment(&b)
+            .unwrap()
+            .contains("only in this message")
+    );
+    a.finish();
+    b.finish();
+}

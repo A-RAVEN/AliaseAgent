@@ -1019,6 +1019,7 @@ export type GroupSendStepStatus =
 export interface GroupSendStep {
   requestId?: string;
   clientSendId?: string | null;
+  handoffResults?: { workId: string; memberId: string; outcome: string; openingSeq: number }[];
   unclaimedWorkIds?: string[];
   reviewWorkIds?: string[];
   failedWorkIds?: string[];

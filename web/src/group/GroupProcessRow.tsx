@@ -19,6 +19,16 @@ const states: Record<string, string> = {
   open: '待认领', proposed: '待审核', active: '进行中', submitted: '待验收', done: '已完成',
   rejected: '未采纳', stopping: '停止中', failed: '未完成', cancelled: '已取消', deleted: '已删除',
 };
+function handoffText(outcome: string) {
+  switch (outcome) {
+    case 'claim_rejected': return '认领未成功';
+    case 'unavailable': return '目前无法接手';
+    case 'busy': return '正在处理其他任务';
+    case 'owner': return '可重新接手';
+    case 'failed': case 'correction': return '本轮执行中断';
+    default: return '这次没有接手';
+  }
+}
 const steps: Record<GroupSendStep['status'], string> = {
   replied: '已回复', passed: '未发言', forced_empty: '未回应', forced_pass: '未回应',
   cancelled: '已结束', empty: '未回应', failed: '未成功',
@@ -111,6 +121,12 @@ export function GroupProcessRow({ row, groupId, client, memberName, reading, rev
           </button>);
       }
       for (const step of page.steps ?? []) {
+        for (const result of step.handoffResults ?? []) {
+          const job = jobs.find(item => item.workId === result.workId);
+          if (!job) continue;
+          add(`handoff-${step.attemptId}-${result.openingSeq}-${result.memberId}`, step.evidenceOrder,
+            <>{memberName(result.memberId)}{handoffText(result.outcome)}，已交回群主处理「{job.title}」</>);
+        }
         if (step.status === 'replied' && step.publicSeq != null && !step.correctionsUsed && step.source !== 'job-settled') continue;
         add('step-' + (step.attemptId ?? entries.length), step.evidenceOrder,
           <>{memberName(step.memberId)} · {step.source === 'job-settled' && '后台通知 · '}

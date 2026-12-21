@@ -1902,3 +1902,18 @@ it('fills a short public timeline and stops at a failed cursor until retried',()
   fireEvent.click(screen.getByText('加载更早的消息失败，重试'));
   expect(load).toHaveBeenCalledTimes(2);
 });
+
+it('shows a skipped handoff only in process and keeps the recovered job successful', async () => {
+  const job = {seq: 21, clientSendId:'s', action:'confirm', state:'done', workId:'W', actor:'a', title:'会议通知'};
+  const request = vi.fn(async () => ({groupId:'g-1', clientSendId:'s', workEvents:[job], steps:[
+    {status:'replied',memberId:'a',attemptId:'back',publicSeq:20,handoffResults:[
+      {workId:'W', openingSeq:10,memberId:'b',outcome:'passed'}]},
+  ]}));
+  renderGroup({members:[member('a','甲'),member('b','乙')],client:{request} as unknown as CoreClient,workEvents:[job]});
+  expect(screen.queryByText(/没有接手/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'查看过程'}));
+  await screen.findByText('乙这次没有接手，已交回群主处理「会议通知」');
+  const process = screen.getByTestId('group-process').textContent;
+  expect(process).not.toMatch(/认领未成功|工作未完成/);
+  expect(process).toContain('已完成');
+});

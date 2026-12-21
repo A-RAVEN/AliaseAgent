@@ -321,7 +321,9 @@ impl Chain {
         self.terminal(core, sid);
     }
     fn pending_work(&self, core: &Core, sid: &str) -> RpcResult {
-        let mut pending = work::pending(&*db(core)?, sid)?;
+        let conn = db(core)?;
+        let mut pending = work::pending(&conn, sid)?;
+        let through: i64 = conn.query_row("SELECT coalesce(max(seq),0) FROM messages WHERE session_id=?", [sid], |r|r.get(0))?;
         pending.retain(|id, _| {
             self.requests
                 .get(id)
@@ -336,7 +338,7 @@ impl Chain {
                 jobs.insert(id.clone(), ready.keys().cloned().collect());
             }
         }
-        Ok(json!({"pendingWork":pending,"commandJobs":jobs,
+        Ok(json!({"workThroughSeq":through,"pendingWork":pending,"commandJobs":jobs,
             "commandRunning":self.job_stops.values().map(|(id,_)| id).collect::<Vec<_>>()}))
     }
 
@@ -438,7 +440,17 @@ impl Chain {
             if serial && !skip {
                 context.enter(&floor, "start").await;
             }
-            let config = model::Config::load(&turn.core, &turn.sid, turn.member());
+            // Freeze queued mentions at the floor, before the first model
+            // request. A running member receives any later work separately.
+            let activation = if turn.lease["source"] == "mention" && turn.speech.is_some()
+                && context.messages.is_empty() && !turn.cancelled()
+            {
+                let mut chain = turn.state.chain.lock().await;
+                chain.call("startMention", json!({"lease":turn.lease})).await.map(|mut result| {
+                    turn.lease = result["lease"].take();
+                })
+            } else { Ok(()) };
+            let config = activation.and_then(|_| model::Config::load(&turn.core, &turn.sid, turn.member()));
             let (result, mut chain) = loop {
                 let mut result = if turn.cancelled() {
                     Err(failed("cancelled"))
@@ -568,7 +580,7 @@ impl Chain {
         let attempt = required(lease, "attemptId")?;
         let mut step = json!({"requestId":req,"clientSendId":lease["clientSendId"],"stepId":step_id,"attemptId":attempt,"triggerSeq":lease["triggerSeq"],"source":lease["source"],"memberId":turn.member(),
             "error":null,"publicSeq":null,"finalText":null});
-        for key in work::FOLLOWUP_KEYS {
+        for key in work::FOLLOWUP_KEYS.into_iter().chain(["assignmentSeq", "assignmentSeqs", "ownerStepId", "offeredWork", "handoffResults"]) {
             if let Some(ids) = lease.get(key) {
                 step[key] = ids.clone();
             }
@@ -658,6 +670,14 @@ impl Chain {
         if !context.experiment.is_empty() {
             step["trial"] = json!({"finish":chrono::Utc::now().timestamp_micros(),"arm":context.experiment,"cursor":context.cursor,"reviews":context.reviews,"events":context.trace,"meter":meter.json()});
         }
+        let rejected = turn.rejected_claims.lock().unwrap().clone();
+        if !rejected.is_empty() {
+            step["rejectedClaims"] = json!(rejected);
+        }
+        let published = turn.published.lock().unwrap().clone();
+        let offers = if turn.mode() == "owner" && matches!(status, "replied" | "passed") {
+            work::offers(turn)?
+        } else { Vec::new() };
         step["status"] = json!(status);
         let mut evidence = step.clone();
         evidence.as_object_mut().unwrap().remove("finalText");
@@ -700,7 +720,7 @@ impl Chain {
         );
         self.call(
             "complete",
-            json!({"lease":lease,"status":status,"retryable":retryable,"routeIds":routes}),
+            json!({"lease":lease,"status":status,"retryable":retryable,"routeIds":routes,"offers":offers,"rejectedClaims":rejected,"assignmentSeqs":published}),
         )
         .await?;
         Ok(())

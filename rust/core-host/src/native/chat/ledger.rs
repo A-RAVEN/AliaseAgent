@@ -315,6 +315,11 @@ fn store_reply(
     }
     tx.commit()?;
     drop(conn);
+    // Keep only committed public messages of this exact owner attempt.
+    // Sends without a client receipt have no group_task_evidence rows.
+    if !private && turn.mode() == "owner" {
+        turn.published.lock().unwrap().push(n);
+    }
     if !private && reply.presentation["notifyParticipantId"].is_string() {participation::dispatch(&turn.core);}
     let mut row = json!({"id":id,"sessionId":sid,"role":"assistant","content":reply.text,"seq":n,"createdAt":now,
         "author":member,"visibility":visibility,"toolCalls":tools,"thinking":thinking,"tokenCount":reply.input,"outputTokenCount":reply.output,"attachments":[],"isFinal":terminal&&calls.is_empty()&&!private&&(!reply.text.is_empty()||!links.is_empty())});
@@ -376,6 +381,8 @@ pub(in crate::native) const WORK_PROJECTION: &str = "
             WHEN 'member_changed' THEN '成员设置已变更'
             WHEN 'workspace_changed' THEN '工作目录已变更'
             WHEN 'unclaimed' THEN '无人认领'
+            WHEN 'round_cap' THEN '已用完本次协作轮次'
+            WHEN 'no_members' THEN '没有可接手的成员'
             WHEN 'unconfirmed' THEN '交付尚未确认'
             WHEN 'cancelled' THEN '已取消'
             WHEN 'step_failed' THEN '执行中断'
@@ -580,7 +587,7 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
                 let mut detail = serde_json::from_str::<Value>(&r.get::<_,String>(3)?)?;
                 if p["publicOnly"] == true && let Some(fields) = detail.as_object_mut() {
                     fields.retain(|key,_|matches!(key.as_str(),"memberId"|"stepId"|"attemptId"|"status"|
-                        "source"|"triggerSeq"|"publicSeq"|"selectedMemberIds"|"correctionsUsed"|"resolution"));
+                        "source"|"triggerSeq"|"publicSeq"|"handoffResults"|"selectedMemberIds"|"correctionsUsed"|"resolution"));
                 }
                 Some(detail)
             },

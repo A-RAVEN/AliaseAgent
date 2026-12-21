@@ -373,6 +373,9 @@ async fn deliver(
         } else {
             format!("请用 {expected} 完成本轮提交。\n\n{input}")
         };
+        if !delivery.retry {
+            input.push_str(&work::assignment(turn)?);
+        }
         if let Some(followup) = work::owner_followup(turn) {
             input.push_str("\n\n");
             input.push_str(followup);

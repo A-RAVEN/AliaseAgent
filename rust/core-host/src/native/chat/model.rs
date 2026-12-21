@@ -1506,11 +1506,7 @@ pub(super) async fn execute(
             {
                 speech::call(turn, &call)
             } else if turn.member().is_some() && call["name"] == "group_work" {
-                if mixed {
-                    Err(invalid("请单独调用 group_work"))
-                } else {
-                    work::manage(turn, &call)
-                }
+                work::dispatch_work(turn, &call, mixed)
             } else if matches!(attempt.experiment.as_str(), "T" | "P")
                 && call["name"] == "claim_work"
             {
