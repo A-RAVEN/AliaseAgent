@@ -295,6 +295,57 @@
       }
     }
   },
+  "generate_video": {
+    "name": "generate_video",
+    "description": "Start one asynchronous video generation job. The target and credentials come from host settings only. Returns a local job_id immediately so you can keep working; query with video_status. Never submit the same generation twice when the outcome is unknown.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "image_id": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "video_status": {
+    "name": "video_status",
+    "description": "Read the state of a video generation job you submitted. Never starts a new generation.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "video_cancel": {
+    "name": "video_cancel",
+    "description": "Ask to cancel a video generation job you submitted. A request is not a confirmed cancellation; when the service cannot cancel, tell the user the remote may keep running and billing.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "job_id": {
+          "type": "string"
+        }
+      }
+    }
+  },
   "prompt_lookup": {
     "name": "prompt_lookup",
     "description": "Search reusable material in your scene, read a specific revision, or preview your own bound instructions.",

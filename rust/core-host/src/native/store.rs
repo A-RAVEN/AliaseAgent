@@ -103,6 +103,7 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         | "command.setGrace"
         | "profile.save"
         | "videoAnalysis.setDefault"
+        | "videoGeneration.setDefault"
         | "imageGeneration.setDefault"
         | "compactionStyle.save"
         | "compactionStyle.delete"
@@ -140,6 +141,8 @@ pub async fn handle(core: &Core, method: &str, params: &Value) -> Option<RpcResu
         | "prompt.archive" | "prompt.publish" | "prompt.preview" | "prompt.snapshot" => {
             Some(prompts::handle(core, method, params))
         }
+        "videoGeneration.list" | "videoGeneration.get" | "videoGeneration.cancel"
+        | "videoGeneration.resume" => Some(super::video_jobs::manage(core, method, params).await),
         _ => None,
     }
 }

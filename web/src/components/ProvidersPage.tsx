@@ -7,7 +7,7 @@ import { usePhoneEditor } from '../layout/phoneNavigation';
 //   ② 改名在同一保存动作里级联改写引用模板（payload 带 rename_from）；
 //   ③ 密钥不明文：列表只显示 hasApiKey，编辑框是 password 且不回填原值，留空 = 沿用；
 //   ④ 保存成功后自动探测一次。
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, useEffect } from 'react';
 
 import {
   isExternalProvider,
@@ -16,9 +16,10 @@ import {
   providerSummaryText,
   type ProviderSummary,
 } from '../manage/logic';
-import type { ConnectionStatus, CoreClient, ConfigGetResult, ImageGenerationTarget } from '../protocol';
+import type { ConnectionStatus, CoreClient, ConfigGetResult, ImageGenerationTarget, VideoGenerationTarget } from '../protocol';
 import { ConfigurationPageLoadStatus, useConfigurationPageLoad } from './ConfigurationPageLoad';
 import { ImageModelPicker, imageTargetLabel } from './ImageModelPicker';
+import { VideoModelPicker, emptyVideoGenerationConfig, videoTargetLabel } from './VideoModelPicker';
 
 interface ProviderView extends ProviderSummary {
   name: string;
@@ -39,6 +40,7 @@ interface ProviderDraftState {
 }
 
 export interface ProvidersPageProps {
+  editorRequest?: import('../workspaceEditor').EditorRequest;
   remote?: boolean;
   client: CoreClient;
   connectionStatus?: ConnectionStatus;
@@ -51,7 +53,7 @@ function errorText(error: unknown): string {
 }
 
 export function ProvidersPage({
-  client, remote, connectionStatus = 'open', onClose, onChanged,
+  client, remote, editorRequest, connectionStatus = 'open', onClose, onChanged,
 }: ProvidersPageProps) {
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const [draft, setDraft] = useState<ProviderDraftState | null>(null);
@@ -62,7 +64,16 @@ export function ProvidersPage({
   const [busy, setBusy] = useState(false);
   const [imageConfig, setImageConfig] = useState<ConfigGetResult>();
   const [imageDraft, setImageDraft] = useState<ImageGenerationTarget | null | undefined>();
+  const [videoDraft, setVideoDraft] = useState<VideoGenerationTarget | null | undefined>();
 
+  const videoSection = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const target=editorRequest?.editor;
+    if(!editorRequest || target?.target!=='videoGeneration' || target.groupId || !videoSection.current) return;
+    videoSection.current.open=true;
+    videoSection.current.scrollIntoView?.({block:'center'});
+    editorRequest.done();
+  },[editorRequest,imageConfig]);
   const read = useCallback(async () => {
     const result = await client.request<ConfigGetResult>('config.get');
     const rows =
@@ -281,6 +292,43 @@ export function ProvidersPage({
                 } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
               }}>保存默认模型</button>
             <span className="text-xs text-muted">当前：{imageTargetLabel(imageConfig.image_generation_default ?? null, imageConfig.providers)}</span>
+          </div>
+        </div>
+      </details>}
+      {imageConfig && <details ref={videoSection} data-workspace-editor="videoGeneration" data-video-group="global"
+        data-video-target={imageConfig.video_generation_default ? 'set' : 'unset'}
+        data-video-source={imageConfig.video_generation_default?.source ?? 'unset'}
+        data-video-available={imageConfig.video_generation?.default?.available ? 'true' : 'false'}
+        data-video-reason={imageConfig.video_generation?.default?.reason ?? ''}
+        className="border-b border-line px-4 py-2">
+        <summary className="cursor-pointer text-sm">全局工具设置 · 视频生成</summary>
+        <div className="mt-2 max-w-xl space-y-2">
+          {providers.filter(p=>!isExternalProvider(p) && p.hasApiKey).map(p=>
+            <button key={p.name} type="button" className="mr-2 text-xs text-accent" disabled={busy}
+              onClick={async()=>{
+                setBusy(true);setError(null);
+                try {
+                  await client.request('provider.probe',{providerName:p.name,video:true});
+                  await load();onChanged();
+                } catch(e){setError(errorText(e))} finally{setBusy(false)}
+              }}>检查 {p.name} 的视频模型</button>)}
+          <VideoModelPicker global config={imageConfig.video_generation ?? emptyVideoGenerationConfig}
+            value={videoDraft === undefined ? imageConfig.video_generation_default ?? null : videoDraft}
+            onChange={setVideoDraft} />
+          <div className="flex items-center gap-2">
+            <button type="button" className="rounded-card border border-line px-3 py-1 text-sm"
+              disabled={busy || !list.current || videoDraft === undefined}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await client.request('videoGeneration.setDefault', { target: videoDraft });
+                  await load();
+                  setVideoDraft(undefined);
+                  onChanged();
+                } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+              }}>保存视频生成目标</button>
+            <span className="text-xs text-muted">当前：{videoTargetLabel(imageConfig.video_generation_default ?? null, imageConfig.video_generation?.candidates ?? [],imageConfig.video_generation?.manual)}</span>
           </div>
         </div>
       </details>}

@@ -67,6 +67,23 @@ pub(super) fn check_visible(core:&Core,id:&str,sid:&str,member:&str,seq:i64)->Re
         params![id,"",sid,member,seq],|_|Ok(())).optional()?.ok_or_else(missing)
 }
 
+/// 成员私有成品（生成后已取回、尚未公开）：只放行本机可信入口的 video.inspect / video.read，
+/// 按视频 ID 核对；设备入口不回退（不得自报 groupId/memberId 读别人的私有成品）。
+fn member_artifact(core: &Core, id: &str, local: bool, allowed: bool) -> Option<Video> {
+    if !local || !allowed {
+        return None;
+    }
+    let (sha, meta, bytes): (String, String, Vec<u8>) = {
+        let db = core.db.lock().unwrap();
+        db.query_row(
+            "SELECT v.sha,v.timeline,v.media FROM videos v JOIN video_jobs j ON j.video=v.id AND j.sid=v.session_id AND j.member=v.author AND j.status='ready' WHERE v.id=?1 AND v.message_id IS NULL",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional().ok()??
+    };
+    Some(Video { id: id.into(), sha, index: serde_json::from_str(&meta).ok()?, bytes })
+}
+
 pub fn load(
     core: &Core,
     id: &str,
@@ -259,7 +276,13 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
         }
         return Ok(json!({"removed":true}));
     }
-    let v = load(core, id, &owner, None)?;
+    let v = match load(core, id, &owner, None) {
+        Ok(v) => v,
+        Err(err) => match member_artifact(core, id, device.is_none(), matches!(method, "video.inspect" | "video.read")) {
+            Some(v) => v,
+            None => return Err(err),
+        },
+    };
     match method {
         "video.inspect" => Ok(v.info()),
         "video.read" => {

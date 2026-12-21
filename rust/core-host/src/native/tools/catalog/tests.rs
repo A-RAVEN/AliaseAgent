@@ -75,6 +75,9 @@ fn rc5_tool_discovery_fails_closed_per_feature_and_never_probes_a_chat_context()
         for name in [
             "read_file",
             "generate_image",
+            "generate_video",
+            "video_status",
+            "video_cancel",
             "load_skill",
             "prompt_draft",
             "spawn_subagent",

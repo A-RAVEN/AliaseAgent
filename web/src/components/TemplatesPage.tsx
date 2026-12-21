@@ -40,6 +40,7 @@ import { Avatar } from './Avatar';
 import { CompositionEditor, PromptLibrary, PromptPreview } from './PromptLibrary';
 import { TemplateToolLibrary } from './TemplateToolLibrary';
 import { ImageModelPicker } from './ImageModelPicker';
+import { VideoModelPicker, emptyVideoGenerationConfig } from './VideoModelPicker';
 import { ConfigurationPageLoadStatus, useConfigurationPageLoad } from './ConfigurationPageLoad';
 
 export interface TemplatesPageProps {
@@ -66,6 +67,7 @@ function errorText(error: unknown): string {
 function formFromTemplate(template: TemplateSummary): TemplateFormState {
   return {
     imageGenerationModel: template.image_generation_model ?? null,
+    videoGenerationModel: template.video_generation_model ?? null,
     originalName: template.name,
     name: template.name,
     provider: template.provider ?? '',
@@ -907,6 +909,11 @@ export function TemplatesPage({
               providers={imageConfig.providers} defaultTarget={imageConfig.image_generation_default}
               value={form.imageGenerationModel ?? null}
               onChange={imageGenerationModel => setForm({ ...form, imageGenerationModel })} />}
+            {imageConfig?.video_generation && <VideoModelPicker
+              config={imageConfig.video_generation ?? emptyVideoGenerationConfig}
+              defaultTarget={imageConfig.video_generation_default}
+              value={form.videoGenerationModel ?? null}
+              onChange={videoGenerationModel => setForm({ ...form, videoGenerationModel })} />}
             </details>
           </div>
         </div>

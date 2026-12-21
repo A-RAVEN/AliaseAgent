@@ -95,6 +95,10 @@ fn offline_discovery_matches_the_frozen_public_contract() {
     );
     let index=expected.iter().position(|m|*m=="config.save").unwrap();
     expected.insert(index,"command.setGrace");
+    let index=expected.iter().position(|m|*m=="imageGeneration.setDefault").unwrap();
+    expected.insert(index,"videoGeneration.setDefault");
+    let index=expected.iter().position(|m|*m=="browser.screenshot").unwrap()+1;
+    expected.splice(index..index,["videoGeneration.list","videoGeneration.get","videoGeneration.cancel","videoGeneration.resume"]);
     let index=expected.iter().position(|m|*m=="mcp.status").unwrap();
     expected.splice(index..index,["mcp.register","mcp.unregister"]);
     let create=expected.iter().position(|m|*m=="group.create").unwrap();

@@ -238,12 +238,15 @@ web 客户端本身是独立子项目，回退到最少形态就是恢复 `web/s
 | `config.save` | `{providers}` | `{config}`；整份 provider 表（没提交的现存 provider = 删除），支持 `rename_from` 改名级联与向导写目录 |
 | `profile.save` | `{avatarPath}` | `{profile}`；`avatarPath` **必填字符串**：`''` = 清除用户头像、非空 = 设为附件目录内真实存在的文件；省略 / null / 其它类型 ⇒ `-32602`；整份配置写回，不参与运行中 Agent 装配 |
 | `imageGeneration.setDefault` | `{target: {provider_id, model, source} 或 null}`；source 取 catalog/manual | `{target}`，保存下一次生图调用的全局默认 |
+| `videoGeneration.setDefault` | `{target: {provider_id, model, source} 或 null}`；source 取 catalog/manual/default（default 为网关默认路由，model 为空） | `{target}`，保存全局默认视频生成目标；只绑定稳定 Provider ID 与完整模型 ID；禁用原因在读回 `video_generation` 中说明；保存不触发生成 |
+| `videoGeneration.list` | `{groupId?,memberId?}` | 本机按群和成员读取视频作业 |
+| `videoGeneration.get`、`videoGeneration.cancel`、`videoGeneration.resume` | `{jobId,groupId?,memberId?}` | 本机查看详情、请求取消或查询一次原结果。当前 Magpie 无取消能力，恢复不会提交新生成 |
 | `generatedImage.read` | `{sessionId, attachmentId, memberId?, publicSeq?}` | 按会话、成员视图或公开消息读取生成图片，成员视图与公开消息参数互斥 |
 | `reference.preview` | `{sessionId, seq, target, memberId?, page?, cursor?}` | 按当前视图可见的已保存消息引用读取本地文件或该消息关联的受控附件。相对路径以工作区为准。返回 `{path, kind, content, line, truncated, version, startLine, endLine, startByte, endByte, previous?, next?}`。大于 2 MiB 的文件按目标行定位，每页至多 64 KiB、256 行，保留 UTF-8 字符和完整换行。字节区间从零起，含起点、不含终点，第一段正文去掉 UTF-8 BOM。续读保留原参数，增加 `page` 为 `previous` 或 `next`，`cursor` 取上页同名字段。每次核验版本及原权限。分段 HTML 保持惰性。 |
 | `provider.probe` | `{providerName}` | 探测报告（新增/更新/移除/丢弃 + `discovered_at`），成功写回目录 |
 | `provider.probeFetch` | `{providerName?, baseUrl, apiKey}` | 探测结果，**只探测不写盘**（首启向导用） |
 | `template.list` | `{includeLocalCodex?}` | `{templates, tools, toolGroups, providers, defaultTools, thinkingEfforts, allowedModalities, effectiveNote, executionTargets, fields, localCodex?}` |
-| `template.save` | `{originalName?, name, provider, model, thinkingEffort, systemPrompt, tools, maxContextTokens, inputModalities, compactionThresholdPercent?, compactionWaitThresholdPercent?, avatarPath?, imageGenerationModel?}` | `{template, created}`；校验失败可归因（含字段名）；`avatarPath` 三态：省略 / null = 不改、`''` = 清除、非空 = 附件目录内的真实文件（类型错 / 越界 / 不存在 / 目录 ⇒ `-32602`） |
+| `template.save` | `{originalName?, name, provider, model, thinkingEffort, systemPrompt, tools, maxContextTokens, inputModalities, compactionThresholdPercent?, compactionWaitThresholdPercent?, avatarPath?, imageGenerationModel?, videoGenerationModel?}` | `{template, created}`；校验失败可归因（含字段名）；`avatarPath` 三态：省略 / null = 不改、`''` = 清除、非空 = 附件目录内的真实文件（类型错 / 越界 / 不存在 / 目录 ⇒ `-32602`） |
 | `template.patch` | `{name, changes}`，只提交要改的 `template.save` 字段 | `{template, created: false}` |
 | `template.derive` | `{source, name, changes}`，复制源模板后应用修改 | `{template, created: true}` |
 | `template.delete` | `{templateName}` | `{templateName, deleted}`；general 不可删、被会话引用拒删（名单在错误里） |

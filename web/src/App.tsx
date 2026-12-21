@@ -1254,6 +1254,16 @@ export default function App() {
       } else if (destination.target === 'templateEditor' || destination.target === 'commandSettings') {
         if (panel !== 'templates') openPanel('templates');
         else setPreviewTemplate(undefined);
+      } else if (destination.target === 'videoGeneration') {
+        if (!destination.groupId) {
+          if (panel !== 'providers') openPanel('providers');
+        } else {
+          const target = selected ?? sessions.find(session => session.id === destination.groupId && session.kind === 'group');
+          if (!target) { setEditorRequest(undefined); return; }
+          setMemberTarget(null);
+          if (target.id === currentSessionIdRef.current && !phoneNavigation.phone) setPanel(null);
+          else void showSession(target);
+        }
       } else if (selected) {
         setMemberTarget(null);
         const alreadyVisible = !phoneNavigation.phone || (phoneNavigation.main === 'chat' && !panel);
@@ -1286,8 +1296,15 @@ export default function App() {
       if (!isCurrent()) return;
       if (destination.target === 'video') {showWorkspace(destination); return;}
       if (!await checkConfig(isCurrent) || !isCurrent()) return;
+      if (destination.target === 'videoGeneration' && destination.groupId) {
+        const sessions = await reloadSessions(isCurrent);
+        if (!isCurrent()) return;
+        const selected = sessions.find((session) => session.id === destination.groupId && session.kind === 'group');
+        showWorkspace(destination, selected);
+        return;
+      }
       if (destination.target === 'mobileAccess' || destination.target === 'compactionTemplate' ||
-          destination.target === 'commandSettings' || destination.target === 'codexAccount' || destination.target === 'groupCreate' || destination.target === 'templateEditor') {
+          destination.target === 'commandSettings' || destination.target === 'codexAccount' || destination.target === 'groupCreate' || destination.target === 'templateEditor' || destination.target === 'videoGeneration') {
         showWorkspace(destination);
         return;
       }
@@ -1767,7 +1784,7 @@ export default function App() {
             canSubmit={creationReady && verifiedStorage.current === storage}
             onCreate={(_kind, params, lookup) => createGroup(params, lookup)} />
         ) : panel === 'providers' ? (
-          <ProvidersPage remote={remoteMobile}
+          <ProvidersPage remote={remoteMobile} editorRequest={editorRequest}
             client={client}
             connectionStatus={status}
             onClose={closePanel}

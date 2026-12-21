@@ -14,6 +14,7 @@ mod store;
 mod tools;
 mod workspace;
 mod video;
+mod video_jobs;
 
 use serde_json::{Value, json};
 use std::{
@@ -557,9 +558,11 @@ pub async fn serve(args: Vec<OsString>) -> io::Result<()> {
         output::drain(io::stdout().lock(),out,done,failed,stop);
     });
     heartbeat(&core);
+    video_jobs::recover(&core).map_err(|e|io::Error::other(e.message))?;
     core.emit(json!({"kind":"ready","execution":{"version":1,"generation":core.generation,"profile":core.profile}})).map_err(io::Error::other)?;
     eprintln!("[rust-worker] database ready, native dispatcher started");
     tools::start(&core);
+
     mcp::start(&core);
     mobile::restore(&core);
     chat::participation::dispatch(&core);

@@ -185,6 +185,7 @@ pub(super) fn public(name: &str, t: &Value) -> Value {
         "standing_requirements",
         "prompt_composition",
         "image_generation_model",
+        "video_generation_model",
         "avatar_path",
     ] {
         if !t[key].is_null() {
@@ -397,7 +398,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
             }
             if !value.is_null()
                 || compaction::FIELDS.iter().any(|(k,_)| key == k)
-                || matches!(key.as_str(), "imageGenerationModel" | "promptComposition")
+                || matches!(key.as_str(), "imageGenerationModel" | "videoGenerationModel" | "promptComposition")
             {
                 draft[key] = value.clone();
             }
@@ -507,6 +508,14 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
     };
     if !image.is_null() {
         t["image_generation_model"] = image;
+    }
+    // 视频生成目标：null 跟随全局，固定目标覆盖；不改变生图目标。
+    let video = match draft.get("videoGenerationModel") {
+        Some(v) => config::video_target(cfg, v)?,
+        None => source["video_generation_model"].clone(),
+    };
+    if !video.is_null() {
+        t["video_generation_model"] = video;
     }
     let composition = draft
         .get("promptComposition")

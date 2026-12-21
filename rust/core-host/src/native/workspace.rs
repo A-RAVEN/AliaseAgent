@@ -12,7 +12,7 @@ pub(super) struct Window {
 pub(super) fn is_editor(p: &Value) -> bool {
     matches!(
         p["target"].as_str(),
-        Some("groupTool" | "reference" | "video" | "groupParticipant" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings")
+        Some("groupTool" | "reference" | "video" | "groupParticipant" | "groupSettings" | "groupChild" | "templateEditor" | "groupCreate" | "groupInvite" | "groupComposer" | "codexAccount" | "commandSettings" | "videoGeneration")
     )
 }
 
@@ -133,6 +133,27 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             [sid,send], |r|r.get(0))?;
         return if found || super::chat::presentation::has_folded(&db,sid,send) { Ok(()) } else { Err(RpcError::invalid("本次发送没有可定位的过程记录")) };
     }
+    if target == "videoGeneration" {
+        // 只读定位/读回：全局视频目标设置（groupId 缺省或 global）或指定群的视频作业卡。
+        let map = p.as_object().ok_or_else(invalid)?;
+        if map.keys().any(|k| !matches!(k.as_str(), "target" | "groupId" | "jobId")) {
+            return Err(invalid());
+        }
+        if let Some(group) = p.get("groupId") {
+            let id = group.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(invalid)?;
+            if !core.db.lock().unwrap().query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND kind='group')",
+                [id], |r| r.get::<_, bool>(0))? {
+                return Err(RpcError::invalid("群不存在"));
+            }
+        }
+        if let Some(job) = p.get("jobId") {
+            if p.get("groupId").is_none() || job.as_str().is_none_or(|s| !s.trim().starts_with("vjob_") || s.trim().len() <= 5) {
+                return Err(invalid());
+            }
+        }
+        return Ok(());
+    }
     if matches!(target,"groupParticipant"|"groupSettings"|"groupChild") || (target=="templateEditor" && (p.get("modelId").is_some() || p.get("action").is_some())) {
         let arg=|k:&str| p[k].as_str().filter(|s|!s.trim().is_empty()).ok_or_else(invalid);
         let id=arg("id")?;
@@ -162,7 +183,7 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             "maxContextTokens",
             "toolSearch",
             "lastTool",
-            "memoryStyle",
+            "memoryStyle","videoModel",
         ],
         "groupCreate" => &["ownerName", "commonNotes"],
         "codexAccount" | "commandSettings" => &[],
@@ -209,6 +230,11 @@ fn summary(state: &Value) -> RpcResult {
             "firstSeq"|"lastSeq"|"loadedCount"|"messageSeq"=>value.as_u64().is_some(),
             "filled"=>value.is_boolean(),
             "modelSelected"|"imageEnabled"|"needsConfirmation"|"nameConflict"|"automaticName"|"inProcess"|"playable"|"importing"|"expanded"=>value.is_boolean(),
+            "jobId"|"status"=>value.as_str().is_some(),
+            "groupId"=>value.as_str().is_some(),
+            "reason"=>value.is_null() || value.is_string(),
+            "targetSource"=>matches!(value.as_str(),Some("catalog"|"manual"|"default"|"unset"|"inherit")),
+            "targetConfigured"|"targetAvailable"=>value.is_boolean(),
             "videoId"=>value.as_str().is_some_and(|s|s.starts_with("vid_") && uuid::Uuid::parse_str(&s[4..]).is_ok()),
             "start"|"end"|"textLength"=>value.as_u64().is_some(),
             "startLine"|"endLine"|"startByte"|"endByte"|"decodedFrames"|"readyState"|"mediaError"=>value.as_u64().is_some(),
@@ -232,7 +258,7 @@ fn summary(state: &Value) -> RpcResult {
                                 | "maxContextTokens"
                                 | "toolSearch"
                                 | "lastTool"
-                                | "memoryStyle"
+                                | "memoryStyle" | "videoModel"
                                 | "ownerName"
                                 | "commonNotes"
                                 | "template"

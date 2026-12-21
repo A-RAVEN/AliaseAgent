@@ -462,6 +462,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn video_generation_on_external_bridge_uses_lease_and_member_identity() {
+        use crate::native::chat::tests::{Scratch,tracked_group,work_turn,publish_then_claim};
+        let scratch=Scratch::new();
+        let core=crate::native::fixture::core(&scratch.0);
+        let sid=tracked_group(&core);
+        let turn=work_turn(&core,&sid,"A");
+        let mut cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+        cfg.provider["kind"]=json!("codex");
+        cfg.names=vec!["generate_video".into(),"video_status".into(),"video_cancel".into()];
+        let mut data=store::load_config(&core).unwrap();
+        data["agent_types"]["general"]["tools"]=json!(cfg.names);
+        std::fs::write(&core.config,data.to_string()).unwrap();
+        let (_,defs)=cfg.surface(&turn);
+        let guard=Guard::register(&turn,&cfg,&defs);
+        guard.start();
+        for name in &cfg.names{assert!(guard.offers(name),"{name}")}
+        let p=json!({"name":"generate_video","arguments":{"prompt":"ocean"}});
+        let denied=guard.binding.call(&json!("no"),&p).await.unwrap();
+        assert_eq!(denied["isError"],true);
+        assert!(denied.to_string().contains("execution_permission_required"),"{denied}");
+        publish_then_claim(&turn,"video","ocean");
+        let no_target=guard.binding.call(&json!("yes"),&p).await.unwrap();
+        assert!(no_target.to_string().contains("视频生成服务"),"{no_target}");
+        data["agent_types"]["general"]["tools"]=json!([]);
+        std::fs::write(&core.config,data.to_string()).unwrap();
+        let revoked=guard.binding.call(&json!("revoked"),&p).await.unwrap();
+        assert!(revoked.to_string().contains("授权"),"{revoked}");
+        let jobs=crate::native::video_jobs::manage(&core,"videoGeneration.list",&json!({})).await.unwrap();
+        assert_eq!(jobs["jobs"],json!([]));
+        drop(guard);
+        turn.finish();
+        crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
     async fn catalog_access_follows_policy_binding_and_bridge() {
         use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
         let scratch = Scratch::new();

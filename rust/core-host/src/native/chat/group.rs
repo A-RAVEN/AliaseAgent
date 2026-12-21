@@ -2,7 +2,7 @@
 //! publication. The worker holds the durable messages and confirms their seqs.
 use super::*;
 mod commands;
-pub(super) use commands::{watch_job, attach_notices, acknowledge_notices};
+pub(super) use commands::{watch_job, watch_video, attach_notices, acknowledge_notices};
 
 #[derive(Clone)]
 pub(super) struct Member {

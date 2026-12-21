@@ -1,7 +1,7 @@
 import { mp4 } from './group/videoPath';
 /** Fixed editor names and field names. Wire input never becomes a DOM selector. */
 const fields = {
-  templateEditor: ['name', 'model', 'systemPrompt', 'maxContextTokens', 'toolSearch', 'lastTool', 'memoryStyle'],
+  templateEditor: ['name', 'model', 'systemPrompt', 'maxContextTokens', 'toolSearch', 'lastTool', 'memoryStyle', 'videoModel'],
   codexAccount: [],
   commandSettings: [],
   groupCreate: ['ownerName', 'commonNotes'],
@@ -9,6 +9,7 @@ const fields = {
   groupSettings: [], groupChild: [], groupParticipant: [],
   groupTool: [],
   groupComposer: ['message'],
+  videoGeneration: [],
 } as const;
 
 export type EditorTarget = {
@@ -19,7 +20,8 @@ export type EditorTarget = {
     (K extends 'groupParticipant' ? {participantId?:string} : unknown) &
     (K extends 'groupChild' ? {templateName?:string;sourceMemberId?:string} : unknown) &
     (K extends 'groupComposer' ? { clientSendId?: string; display?: 'all'|'default'|'brief'; expanded?: boolean; messageSeq?: number } : unknown) &
-    (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' ? { id?: never } : { id: string })
+    (K extends 'videoGeneration' ? { groupId?: string; jobId?: string } : unknown) &
+    (K extends 'groupCreate' | 'codexAccount' | 'commandSettings' | 'videoGeneration' ? { id?: never } : { id: string })
 }[keyof typeof fields];
 
 export function isEditor(value: unknown): value is EditorTarget {
@@ -28,7 +30,13 @@ export function isEditor(value: unknown): value is EditorTarget {
   if (typeof p.target !== 'string' || !Object.hasOwn(fields, p.target)) return false;
   const allowed: readonly string[] = fields[p.target as keyof typeof fields];
   if ('focus' in p && (typeof p.focus !== 'string' || !allowed.includes(p.focus))) return false;
-  if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
+  if (p.target === 'groupCreate' || p.target === 'codexAccount' || p.target === 'commandSettings' || p.target === 'videoGeneration' ? 'id' in p : typeof p.id !== 'string' || !p.id.trim()) return false;
+  if (p.target === 'videoGeneration') {
+    if (Object.keys(p).some(key => !['target','groupId','jobId'].includes(key))) return false;
+    if ('groupId' in p && (typeof p.groupId !== 'string' || !p.groupId.trim())) return false;
+    if ('jobId' in p && (!p.groupId || typeof p.jobId !== 'string' || !p.jobId.trim())) return false;
+    return true;
+  }
   if(p.target==='groupTool')return Object.keys(p).length===5 && Number.isSafeInteger(p.messageSeq) && Number(p.messageSeq)>0 &&
     typeof p.memberId==='string' && !!p.memberId && typeof p.toolCallId==='string' && !!p.toolCallId;
   if(p.target==='groupParticipant')return Object.keys(p).length===2 || (Object.keys(p).length===3 && typeof p.participantId==='string' && !!p.participantId.trim());
@@ -59,7 +67,7 @@ function foreground() {
   const scope = document.querySelector('[data-workspace-panel]') ?? document;
   const roots = [...scope.querySelectorAll<HTMLElement>('[data-workspace-editor]')]
     .filter(node => !node.closest('[hidden], [inert], [aria-hidden="true"]'));
-  return roots.find(root => root.dataset.workspaceEditor !== 'groupComposer') ?? roots[0];
+  return roots.find(root => !['groupComposer','videoGeneration'].includes(root.dataset.workspaceEditor ?? '')) ?? roots.find(root => root.dataset.workspaceEditor==='groupComposer') ?? roots[0];
 }
 
 function matches(root: HTMLElement, editor: EditorTarget) {
@@ -92,7 +100,35 @@ export function focusEditor(editor: EditorTarget) {
   }
 }
 
+function inspectVideoGeneration(editor: Extract<EditorTarget, { target: 'videoGeneration' }>) {
+  const roots = [...document.querySelectorAll<HTMLElement>('[data-workspace-editor="videoGeneration"]')]
+    .filter(node => !node.closest('[hidden], [inert], [aria-hidden="true"]'));
+  const root = roots.find(node => (node.dataset.videoGroup ?? 'global') === (editor.groupId ?? 'global'));
+  if (!root || (root instanceof HTMLDetailsElement && !root.open)) return { matched: false };
+  const detail = root.querySelector<HTMLElement>('[data-video-job-detail]');
+  const card = editor.jobId
+    ? (detail?.dataset.videoJobDetail === editor.jobId ? detail : undefined) ??
+      [...root.querySelectorAll<HTMLElement>('[data-video-job-id]')].find(node => node.dataset.videoJobId === editor.jobId)
+    : detail ?? undefined;
+  if (editor.jobId && !card) return { matched: false };
+  const state: Record<string, unknown> = { matched: true, groupId: root.dataset.videoGroup ?? 'global' };
+  if (root.dataset.videoTarget === 'set' || root.dataset.videoTarget === 'unset') {
+    state.targetSource = root.dataset.videoSource;
+    state.targetConfigured = root.dataset.videoTarget === 'set';
+    state.targetAvailable = root.dataset.videoAvailable === 'true';
+    state.reason = root.dataset.videoReason ? root.dataset.videoReason : null;
+  }
+  if (card) {
+    const jobId = card.dataset.videoJobId ?? card.dataset.videoJobDetail;
+    if (jobId) state.jobId = jobId;
+    if (card.dataset.videoStatus) state.status = card.dataset.videoStatus;
+    if (card.dataset.videoId) state.videoId = card.dataset.videoId;
+  }
+  return state;
+}
+
 export function inspectEditor(editor: EditorTarget) {
+  if (editor.target === 'videoGeneration') return inspectVideoGeneration(editor);
   if(editor.target==='groupTool'){
     const card=[...document.querySelectorAll<HTMLElement>('[data-tool-id][data-result-length]')].find(node=>
       node.dataset.toolId===editor.toolCallId && node.closest<HTMLElement>('[data-tool-group]')?.dataset.toolGroup===editor.id &&
@@ -161,6 +197,11 @@ export function inspectEditor(editor: EditorTarget) {
   return {
     matched: true, dirty: dirty === 'true', pending: pending === 'true',
     focused: focused ?? null, fieldVisible: !!focused && visible(active), viewportHeight: height,
+    ...(editor.target==='templateEditor' && focused==='videoModel' && {
+      targetConfigured:!!(active as HTMLSelectElement).value,
+      targetSource:(active as HTMLSelectElement).dataset.source,
+      targetAvailable:(active as HTMLSelectElement).dataset.available==='true',
+      reason:(active as HTMLSelectElement).dataset.reason || null}),
     ...(editor.target==='templateEditor' && editor.modelId && {
       modelSelected:root.dataset.model===editor.modelId,
       imageEnabled:root.dataset.image==='true',needsConfirmation:root.dataset.confirm==='true'}),

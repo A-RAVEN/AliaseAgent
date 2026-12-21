@@ -13,6 +13,7 @@ import { historyReader } from '../chat/history';
 // 点折叠，顺序保证它点的还是折叠），入口用 `order-first` 提到**视觉最左**。
 import { ChevronDown, ChevronRight, Eye } from 'lucide-react';
 import { useContext, useEffect, useState } from 'react';
+import { VideoGenerationJobs } from './VideoGenerationJobs';
 import { GeneratedImageClient } from './GeneratedImage';
 import { normalizeToolCalls } from '../chat/model';
 import { createPortal } from 'react-dom';
@@ -364,6 +365,8 @@ export function ToolCard({
           data-testid="tool-card-details"
           className="rounded-b-card border-x border-b border-line bg-surface px-2 py-2"
         >
+          {client && tool.videoJobId && (tool.groupId || sessionId) &&
+            <VideoGenerationJobs client={client} jobId={tool.videoJobId} groupId={tool.groupId || sessionId} memberId={memberId} inline/>}
           <div className="text-xs text-muted">输入</div>
           {inputAvailable ? (
             <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm text-fg">

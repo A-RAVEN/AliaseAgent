@@ -766,7 +766,7 @@ pub(super) fn manage(turn: &Turn, call: &Value) -> RpcResult {
 
 pub(super) fn command_pending(turn:&Turn)->Result<bool,RpcError> {
     Ok(db(&turn.core)?.query_row("SELECT EXISTS(SELECT 1 FROM work_audit a JOIN group_work w
-        ON a.execution=w.execution WHERE a.sid=? AND a.member=? AND a.tool='run_command'
+        ON a.execution=w.execution WHERE a.sid=? AND a.member=? AND a.tool IN ('run_command','generate_video')
         AND a.decision='started' AND w.state='active' AND w.request_id=?)",
         params![turn.sid,turn.member(),turn.lease["requestId"].as_str()],|r|r.get(0))?)
 }
@@ -784,7 +784,7 @@ pub(super) fn recheck(turn: &Turn, binding: &str) -> Result<(), RpcError> {
 
 pub(super) fn recheck_locked(turn: &Turn, binding: &str, c: &Connection) -> Result<(), RpcError> {
     turn.validate(c)?;
-    if policy(c, &turn.sid)?.contains(binding) {
+    if binding!="generate_video" && policy(c, &turn.sid)?.contains(binding) {
         return Ok(());
     }
     let grant = active(
@@ -826,7 +826,7 @@ pub(super) fn admit_scoped(turn: &Turn, call: &Value, attachment:bool) -> Result
         None
     };
     let allowed = policy(&c, &turn.sid)?;
-    let exempt = allowed.contains(binding.as_deref().unwrap_or(name))
+    let exempt = (name!="generate_video" && allowed.contains(binding.as_deref().unwrap_or(name)))
         || (attachment && turn.work_execution.is_none() && allowed.contains(ATTACHMENT));
     let expected = turn.work_execution.as_deref();
     let decision = if exempt {

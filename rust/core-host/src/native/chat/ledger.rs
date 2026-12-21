@@ -285,7 +285,10 @@ fn store_reply(
             parts.as_ref().map(Value::to_string)])?;
     if !private {
         for vid in reply.attachments.iter().filter(|s|s.starts_with("vid_")){
-            if tx.execute("UPDATE videos SET message_id=coalesce(message_id,?) WHERE id=? AND session_id=? AND author=?",params![id,vid,sid,member])?!=1{return Err(invalid("视频作者或群不匹配"))}
+            if !member.is_some_and(|m|crate::native::video_jobs::shareable(&tx,vid,sid,m))
+                || tx.execute("UPDATE videos SET message_id=coalesce(message_id,?) WHERE id=? AND session_id=? AND author=?",params![id,vid,sid,member])?!=1{
+                return Err(invalid("视频未完成或原工作授权已失效"))
+            }
         }
     }
     let n = assign_inserted_seq(&tx)?;

@@ -4,6 +4,7 @@
     "model": "模型名称，本机 Codex 可留空以沿用其默认模型",
     "systemPrompt": "系统提示词，保留换行",
     "imageGenerationModel": "固定的生图目标，null 跟随全局",
+    "videoGenerationModel": "固定的视频生成目标，null 跟随全局",
     "promptComposition": "场景及角色卡和片段版本引用，null 清除",
     "toolOverrides": "视频和跨群工具逐项覆盖。true 开启，false 关闭，null 恢复默认，省略不改变",
     "tools": "AliasAgent 工具名称数组，[] 清空；Codex 通过 MCP 接收这些工具，其自带能力独立提供",
@@ -27,6 +28,15 @@
         {"name":"read_video","summary":"使用原生视频输入回看指定片段"},
         {"name":"video_overview","summary":"查看带时间戳的画面概览"},
         {"name":"read_video_frames","summary":"按时间连续取帧或放大局部"}
+      ]
+    },
+    {
+      "id":"video-generation",
+      "label":"视频生成",
+      "tools":[
+        {"name":"generate_video","summary":"按提示生成视频，可能计费"},
+        {"name":"video_status","summary":"查看自己生成的视频进度"},
+        {"name":"video_cancel","summary":"请求取消，服务不支持时仍可能计费"}
       ]
     },
     {

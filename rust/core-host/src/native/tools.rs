@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 mod catalog;
 pub(super) mod contexts;
 mod picture;
+pub(super) mod video_generation;
 pub(super) use catalog::{available, names, ready, start};
 
 pub fn definitions(names: &[String]) -> Value {
@@ -77,6 +78,10 @@ pub async fn execute_scoped(
     match name {
         "generate_image" => {
             return picture::generate(core, session, member, template, call_id, input).await;
+        }
+        "generate_video" => return Ok(failure("视频生成需要群内执行权限")),
+        "video_status" | "video_cancel" => {
+            return super::video_jobs::tool(core, session, member, template, call_id, name, input).await;
         }
         "get_current_time" => {
             let now = chrono::Local::now();

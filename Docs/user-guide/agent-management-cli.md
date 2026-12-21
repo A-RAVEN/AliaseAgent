@@ -438,6 +438,32 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 
 `workspace.show` 可用 `display='brief'` 进入已启用的精简模式。定位 `messageSeq` 展开对应原文。目标或授权变化、来源不适用、未配置服务时保留原文，重新预览后再决定是否启用。不要替用户确认外发。
 
+### 视频生成目标与作业
+
+在本机调用 `provider.probe`，传 `providerName` 和 `video:true`，会同时读取视频工具能力。模板定位用 `workspace.show` 的 `target: "templateEditor"`、模板名称 `id` 与 `focus: "videoModel"`。
+
+视频生成目标是独立的全局默认与模板覆盖，不把生图目录、视频输入能力或 `video_analysis_default` 当作生成能力。`config.get` 返回 `video_generation_default`（已设置时只有 `provider_id`、`model`、`source`）、`video_generation`（`candidates` 每项含 `available` 与 `reason`，`default` 给出当前默认的 `available`/`reason`）和 `providers[*].video_models`。用 `videoGeneration.setDefault` 设全局默认，`{"target":null}` 清除：
+
+```powershell
+@{target=@{provider_id=$providerId; model='video-provider/example'; source='catalog'}} | ConvertTo-Json | .\aliasagent.exe --profile dev call videoGeneration.setDefault
+@{target=$null} | ConvertTo-Json | .\aliasagent.exe --profile dev call videoGeneration.setDefault
+```
+
+模板级覆盖用现有 `template.save`、`template.patch` 或 `template.derive` 的 `videoGenerationModel`（同形对象，`null` 跟随全局，省略则保留源模板选择）。`source` 为 `catalog`（目录或专用 `video_models` 声明的固定模型）、`manual`（手填完整 `provider/model`）或 `default`（网关默认路由，`model` 必须为空，不冒充固定模型；须有单独的默认路由声明，列出固定模型不代表已配置默认值）。目标目录未列出、Provider 已删除、未声明视频生成能力或仅能路由默认时，保存会被拒或读回 `available=false` 及 `reason`；不会自动换成别的来源。保存设置、目录与状态查询不提交生成，但实际生成可能计费。
+
+用 `videoGeneration.list` 看本机有权限的作业（可传 `groupId`、`memberId` 过滤）；`videoGeneration.get`、`videoGeneration.cancel`、`videoGeneration.resume` 传 `jobId`，可选 `memberId`（原成员以外会被拒）。作业 `status` 取 `submitting`、`unknown`（显示“结果未知，可能已计费”，只允许查证，不会重发）、`accepted`、`cancel_requested`（已提交取消请求，不等于已取消）、`cancelled`、`failed`、`retrieving`、`retrieval_failed`、`ready`；`events` 记状态变更，`remote` 是远端 `video_…` 任务，`video` 是本地视频附件 ID，`message` 为可读说明。当前 Magpie 不支持取消，远端可能继续执行与计费。若 `watchStopped=true`，后台已停止查询。`resume` 每次只查一次原作业或取回原结果，不重新生成，不代成员发言。
+
+```powershell
+@{groupId=$groupId} | ConvertTo-Json | .\aliasagent.exe --profile dev call videoGeneration.list
+@{jobId=$jobId} | ConvertTo-Json | .\aliasagent.exe --profile dev call videoGeneration.get
+@{jobId=$jobId} | ConvertTo-Json | .\aliasagent.exe --profile dev call videoGeneration.cancel
+@{jobId=$jobId} | ConvertTo-Json | .\aliasagent.exe --profile dev call videoGeneration.resume
+```
+
+发起用户侧的生成仍需通过现有模板与 `group.send`：先用 `template.list` / `template.save`（勾选 `generate_video`，需要时以 `videoGenerationModel` 覆盖全局）与 `videoGeneration.setDefault` 配置，再用 `group.send` 发提问，由成员按工具调用 `generate_video` / `video_status` / `video_cancel`；CLI 不能直接代成员提交生成或验收工作。待成员显式把已完成的视频 ID 交进公开回复后，用 `video.inspect {videoId}`（返回 `videoId`、`filename`、`sha256`、`bytes`、`width`、`height`、`durationMs`、`frames`、`hasAudio`、`mimeType`）和 `video.read {videoId, offset, length}` 核对最终附件。当前成品附件是成员私有（`session_id` 为群、`message_id` 为空）：成员在 `group_react` / `group_route` 的 `attachment_ids` 里显式提交自己已取回的视频 ID 后才进入原群公开消息，沉默或未提交保持私有。`video.inspect/read` 在本机可按视频 ID 读取成员私有成品（配对设备不能读取未公开的成品）；未公开前不会进入其他消息或上下文。等待超时、失联或授权失效只停止轮询并保留原记录与查询入口，不冒称失败、取消或成功；未确认真实视频服务前，配置回读、作业回执和本地附件都不能证明真实视频已生成。
+
+用 `workspace.show` / `workspace.inspect` 的 `{"target":"videoGeneration"}` 定位并只读核对：省略 `groupId` 对应 Providers 面板里的全局视频设置，读回 `groupId`（固定为 `global`）、`targetSource`（全局未设置为 `unset`，模板跟随为 `inherit`）、`targetConfigured`（未设置或清空后为 `false`）、`targetAvailable` 与 `reason`（未设置或禁用原因）；带 `groupId` 打开该群并展开视频生成作业卡（不在群聊标签或成员抽屉打开时先切回群聊），读回 `groupId`、`jobId`、`status` 与已取回附件的 `videoId`（这种定位不返回 `targetConfigured`/`targetAvailable`/`reason`）；`jobId`（`vjob_…`）只在群定位时定位单个作业卡，作业卡不在当前页面时返回 `matched:false`（不代拉列表）。不修改目标、不触发生成，也不代替成员确认工作。
+
 ### 外部参与者与私有提醒
 
 用 `group.list` 核对 externalParticipants 中身份、来源、授权与撤销记录。`workspace.show` 和 `workspace.inspect` 指定 target 为 groupParticipant、id 为群 ID，省略 participantId 查看名单，提供有效参与 ID 展开对应权限。

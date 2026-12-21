@@ -184,6 +184,32 @@ fn image_setting(value: &mut Value) -> Result<(), RpcError> {
     Ok(())
 }
 
+// 视频生成目标：只保留稳定 Provider ID、完整模型 ID 与来源，丢弃任何额外字段（如私有 note）。
+// source=default 表示网关默认路由：model 必须为空，不能冒充固定模型。
+fn video_setting(value: &mut Value) -> Result<(), RpcError> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let _ = value
+        .as_object()
+        .ok_or_else(|| invalid("视频生成目标必须是对象或 null"))?;
+    let id = text(value, "provider_id")?.trim();
+    let model = value["model"].as_str().ok_or_else(||invalid("缺少视频模型字段"))?.trim();
+    let source = text(value, "source")?;
+    if !matches!(source, "catalog" | "manual" | "default") {
+        return Err(invalid("视频生成目标来源必须为 catalog、manual 或 default"));
+    }
+    if id.is_empty() || (source == "default" && !model.is_empty()) || (source != "default" && model.is_empty()) {
+        return Err(invalid("视频生成目标缺少有效的 provider_id 或 model"));
+    }
+    *value = json!({"provider_id":id,"model":model,"source":source});
+    Ok(())
+}
+
+pub(super) fn video_target(cfg: &Value, value: &Value) -> RpcResult {
+    super::super::tools::video_generation::target(cfg, value)
+}
+
 fn normalize(cfg: &mut Value) -> Result<(), RpcError> {
     if !cfg["version"].is_null() && !cfg["version"].is_i64() {
         return Err(invalid("version 必须是整数"));
@@ -193,6 +219,9 @@ fn normalize(cfg: &mut Value) -> Result<(), RpcError> {
     }
     if let Some(value) = cfg.get_mut("image_generation_default") {
         image_setting(value)?;
+    }
+    if let Some(value) = cfg.get_mut("video_generation_default") {
+        video_setting(value)?;
     }
     for (name, p) in cfg["providers"].as_object_mut().unwrap() {
         for key in ["base_url", "api_key"] {
@@ -211,6 +240,17 @@ fn normalize(cfg: &mut Value) -> Result<(), RpcError> {
             }
             if !p["image_models"].is_null() {
                 strings(&p["image_models"], "image_models")?;
+            }
+            if !p["video_models"].is_null() {
+                strings(&p["video_models"], "video_models")?;
+            }
+            if !p["video_generation"].is_null() && !p["video_generation"].is_boolean() {
+                return Err(invalid(format!("provider {name} 的 video_generation 必须是布尔值")));
+            }
+            if let Some(keys) = p["video_models"].as_array() {
+                if keys.iter().any(|v| v.as_str().is_none_or(|s| s.trim().is_empty())) {
+                    return Err(invalid(format!("provider {name} 的 video_models 必须是非空模型 ID")));
+                }
             }
             if !p["credential_revision"].is_null() && !p["credential_revision"].is_i64() {
                 return Err(invalid(format!(
@@ -252,6 +292,9 @@ fn normalize(cfg: &mut Value) -> Result<(), RpcError> {
         }
         if let Some(value) = t.get_mut("image_generation_model") {
             image_setting(value)?;
+        }
+        if let Some(value) = t.get_mut("video_generation_model") {
+            video_setting(value)?;
         }
         trim_optional(t, "avatar_path");
         if let Some(v) = t.get_mut("input_modalities") {
@@ -353,7 +396,9 @@ fn redacted(core: &Core, cfg: &Value) -> Value {
     let screenshot = &cfg["browser"]["screenshot"];
     json!({
         "missing":!core.config.exists(),"configPath":core.config,"providers":providers,
-        "command":{"grace_ms":grace(cfg)},"image_generation_default":cfg["image_generation_default"],"video_analysis_default":cfg["video_analysis_default"],"agentTypes":types,
+        "command":{"grace_ms":grace(cfg)},"image_generation_default":cfg["image_generation_default"],"video_analysis_default":cfg["video_analysis_default"],
+        "video_generation_default":cfg["video_generation_default"],
+        "video_generation":super::super::tools::video_generation::catalog(cfg),"agentTypes":types,
         "tools":templates::tools(),"profile":profile(cfg),
         "browser":{"screenshot":{
             "quality":screenshot["quality"].as_i64().filter(|v|(1..=100).contains(v)).unwrap_or(60),
@@ -430,6 +475,20 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
                     .remove("image_generation_default");
             } else {
                 cfg["image_generation_default"] = target.clone();
+            }
+            json!({"target":target})
+        }
+        "videoGeneration.setDefault" => {
+            let target = video_target(
+                &cfg,
+                p.get("target").ok_or_else(|| invalid("缺 target 字段"))?,
+            )?;
+            if target.is_null() {
+                cfg.as_object_mut()
+                    .unwrap()
+                    .remove("video_generation_default");
+            } else {
+                cfg["video_generation_default"] = target.clone();
             }
             json!({"target":target})
         }

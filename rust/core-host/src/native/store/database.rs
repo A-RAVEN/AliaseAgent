@@ -89,6 +89,9 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         "UPDATE gateway_attempts SET status='interrupted' WHERE status='pending'",
         [],
     )?;
+    // Unlike local writes, a video job has a separate durable remote receipt.
+    // A restart ends its local watch without authorizing another submission.
+    tx.execute("UPDATE work_audit SET decision='interrupted' WHERE decision='started' AND tool='generate_video'",[])?;
     tx.execute("UPDATE group_work SET state=CASE WHEN EXISTS(SELECT 1 FROM work_audit a WHERE a.execution=group_work.execution AND decision='started') THEN 'stopping' ELSE 'failed' END, reason='core_restarted' WHERE state IN ('active','stopping','open','submitted')", [])?;
     tx.execute(
         "UPDATE group_work SET state='rejected',reason='core_restarted' WHERE state='proposed'",

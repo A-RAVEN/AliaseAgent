@@ -536,7 +536,24 @@ fn video_control_only_publishes_owned_attachments() {
     db(&core).unwrap().execute("INSERT INTO videos(id,scope,session_id,author,sha,media,timeline,created_at) VALUES('vid_demo','private',?,'A','demo',x'01','{}',0)",[&sid]).unwrap();
     let mut call =
         json!({"input":{"pass":false,"message":"","members":[],"attachment_ids":["vid_demo"]}});
+    // Merely setting the author on a draft must not make it shareable.
+    assert!(model::control(&call,true,&[],"A",&a).is_err());
+    crate::native::video_jobs::recover(&core).unwrap();
+    let job=publish_then_claim(&a,"video-share","share");
+    db(&core).unwrap().execute("INSERT INTO video_jobs(id,sid,member,send,call,run,target,fingerprint,prompt,status,video,created_at,updated_at)
+        VALUES('test',?,'A','send','call','run',json_object('execution',?),'fp','demo','ready','vid_demo',1,1)",params![sid,job["executionId"].as_str()]).unwrap();
     let reply = model::control(&call, true, &[], "A", &a).unwrap();
+    assert_eq!(model::control(&call,false,&[],"A",&a).unwrap().attachments,reply.attachments);
+    assert!(video::check_visible(&core,"vid_demo",&sid,"B",i64::MAX).is_err());
+    let message=ledger::assistant(&a,&reply,false,&[]).unwrap();
+    assert_eq!(message["videoIds"],json!(["vid_demo"]));
+    assert!(message["content"].as_str().unwrap().is_empty());
+    let seq=message["seq"].as_i64().unwrap();
+    assert!(video::check_visible(&core,"vid_demo",&sid,"B",seq-1).is_err());
+    assert!(video::check_visible(&core,"vid_demo",&sid,"B",seq).is_ok());
+    assert!(video::check_visible(&core,"vid_demo","another","B",seq).is_err());
+    let saved:String=db(&core).unwrap().query_row("SELECT attachments FROM messages WHERE id=?",[message["id"].as_str()],|r|r.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap(),json!([{"id":"vid_demo"}]));
     assert_eq!(reply.attachments, vec!["vid_demo"]);
     call["input"]["attachment_ids"] = json!(["vid_demo", "img_invalid"]);
     assert!(model::control(&call, false, &[], "A", &a).is_err());

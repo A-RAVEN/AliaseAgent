@@ -122,6 +122,83 @@ pub(in crate::native::chat) async fn watch_job(
     });
 }
 
+// Video jobs share the host's durable job-settled queue. A live admission
+// keeps the original work open without retaining its speaking turn.
+pub(in crate::native::chat) async fn watch_video(
+    turn: Turn, admission: work::Admission, id: String, cfg:model::Config
+) -> Result<(), RpcError> {
+    use crate::native::video_jobs as jobs;
+    let request = required(&turn.lease,"requestId")?.to_owned();
+    let (stop,mut rx) = watch::channel(false);
+    {
+        let mut chain = turn.state.chain.lock().await;
+        if chain.job_stops.contains_key(&id) {return admission.finish(true)}
+        if turn.cancelled() || chain.run.is_none() || turn.lease["chainEpoch"] != chain.epoch
+            || !chain.requests.get(&request).is_some_and(|r| !r.settled) {
+            let _=jobs::pause_watch(&turn.core,&id,"原发送已结束");
+            return admission.finish(false);
+        }
+        admission.background()?;
+        chain.job_stops.insert(id.clone(),(request.clone(),stop));
+    }
+    tokio::spawn(async move {
+        let valid=||model::video_authorized(&turn,&cfg,"generate_video");
+        let query=async {
+            loop {
+                let job=jobs::lookup(&turn.core,&id)?;
+                if job["status"]==jobs::RETRIEVING {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    continue;
+                }
+                if job["status"]!=jobs::ACCEPTED || job["error"].is_string(){return Ok::<_,RpcError>(job)}
+                if !valid(){return Err(invalid("视频工作授权已终止"))}
+                if !job["target"]["immediate"].as_bool().unwrap_or(false) {
+                    tokio::time::sleep(Duration::from_millis(jobs::next_poll_delay(&job) as u64)).await;
+                }
+                if !valid(){return Err(invalid("视频工作授权已终止"))}
+                if jobs::watch_expired(&job,now_ms()){return Err(invalid("自动等待已结束，可继续查询原视频"))}
+                let updated=jobs::poll_once(&turn.core,&job,valid).await?;
+                if updated["status"]!=jobs::ACCEPTED && updated["status"]!=jobs::RETRIEVING{return Ok(updated)}
+            }
+        };
+        let outcome={
+            tokio::pin!(query);
+            loop {
+                tokio::select! {biased;
+                    _=rx.changed()=>break Err(invalid("视频工作已中止")),
+                    _=tokio::time::sleep(Duration::from_millis(300))=>if !valid(){break Err(invalid("视频工作授权已终止"))},
+                    result=&mut query=>break result,
+                }
+            }
+        };
+        let outcome=outcome.or_else(|e| jobs::pause_watch(&turn.core,&id,&e.message));
+        let mut chain=turn.state.chain.lock().await;
+        chain.job_stops.remove(&id);
+        let live=chain.run.is_some() && turn.lease["chainEpoch"]==chain.epoch &&
+            chain.requests.get(&request).is_some_and(|r|!r.settled);
+        let wake=live && !*rx.borrow() && valid();
+        let ok=outcome.as_ref().is_ok_and(|j|j["status"]==jobs::READY);
+        let result=async {
+            admission.finish(ok)?;
+            if wake {
+                let notice=match outcome {
+                    Ok(job)=>json!({"kind":"video","job_id":id,"status":job["status"],"video_id":job["video"],"message":jobs::status_text(&job)}),
+                    Err(_)=>json!({"kind":"video","job_id":id,"status":"unknown","message":"暂时无法查证结果，可能已计费。请通过原作业恢复，禁止再次生成。"})
+                };
+                if let Some(message)=persist(&turn,&id,&notice)?{
+                    turn.event("command.settled",json!({"id":id,"runId":turn.run_id,"message":message,"job":notice}));
+                    chain.job_ready.entry(request).or_default().entry(turn.member().unwrap().to_owned()).or_default()
+                        .push(Notice{run:turn.run_id.clone(),message});
+                }
+            }
+            if live{chain.advance(&turn.core,&turn.sid).await?;}
+            Ok::<_,RpcError>(())
+        }.await;
+        if let Err(error)=result && live{chain.fail(&turn.core,&turn.sid,&error)}
+    });
+    Ok(())
+}
+
 #[derive(Clone)]
 pub(in crate::native::chat) struct Notice {
     run: String,
@@ -214,9 +291,9 @@ fn persist(turn: &Turn, id: &str, notice: &Value) -> Result<Option<Value>, RpcEr
     let tx = c.transaction()?;
     let member = turn.member().ok_or_else(|| invalid("group_required"))?;
     let key = format!("job-settled-{id}");
-    let text = format!(
-        "[运行时通知 job-settled] {notice}\n请核对结果并按群规则汇报，无需重新启动该命令。"
-    );
+    let text = if notice["kind"]=="video" {
+        format!("[运行时通知 job-settled] {notice}\n视频就绪后通过 attachment_ids 显式分享 video_id。不要重新生成。")
+    } else { format!("[运行时通知 job-settled] {notice}\n请核对结果并按群规则汇报，无需重新启动该命令。") };
     let now = now_ms();
     let count = tx.execute(
         "INSERT INTO messages(id,session_id,role,content,created_at,author,visibility)
@@ -322,6 +399,31 @@ mod tests {
             drop(chain);
             turn.finish();
         }
+    }
+
+    #[tokio::test]
+    async fn video_wait_releases_speech_but_blocks_submission_until_settled() {
+        use crate::native::chat::tests::{Scratch,publish_then_claim,work_call};
+        let scratch=Scratch::new();
+        let core=crate::native::fixture::core(&scratch.0);
+        let sid=tracked_group(&core);
+        let mut turn=work_turn(&core,&sid,"A");
+        let job=publish_then_claim(&turn,"video","clip");
+        turn.work_execution=work::snapshot(&turn).unwrap();
+        let admission=work::admit(&turn,&json!({"id":"call","name":"generate_video"})).unwrap();
+        admission.background().unwrap();
+        assert!(work::command_pending(&turn).unwrap());
+        assert_eq!(work_call(&turn,"early",json!({"action":"submit","id":job["id"]})).unwrap_err().message,"work_still_running");
+        let video=json!({"kind":"video","status":"ready","video_id":"vid_sample","job_id":"vjob_id"});
+        let notice=persist(&turn,"vjob_id",&video).unwrap().unwrap();
+        assert_eq!(notice["visibility"],"private-to-author");
+        assert!(persist(&turn,"vjob_id",&video).unwrap().is_none());
+        work_call(&turn,"stop",json!({"action":"cancel","id":job["id"]})).unwrap();
+        assert!(work::recheck(&turn,"generate_video").is_err());
+        admission.finish(false).unwrap();
+        assert!(!work::command_pending(&turn).unwrap());
+        turn.finish();
+        crate::native::chat::forget(&sid);
     }
 
     #[tokio::test]

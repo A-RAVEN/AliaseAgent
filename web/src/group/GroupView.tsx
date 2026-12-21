@@ -39,6 +39,7 @@ import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model'
 import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
 import { BriefAnswer, useGroupReading } from './GroupReading';
 import { GroupProcessRow } from './GroupProcessRow';
+import { VideoGenerationJobs } from '../components/VideoGenerationJobs';
 import { currentJobs, groupTimelineRows, type GroupActivity, type WorkRecord } from './activity';
 import { GroupActivityRow } from './GroupActivityRow';
 import { GroupCorrectionNotice } from './GroupCorrectionNotice';
@@ -340,6 +341,8 @@ export function GroupView({
   // 双标签与成员选择（change `group-chat-layout` D3/D4）：切换只改本地状态。
   const [panelState, setPanelState] = useState<GroupPanelState>(initialGroupPanelState);
   // 窄屏（< xl）成员名单抽屉的开关（D5）。
+  const [jobsOpen,setJobsOpen]=useState(false);
+  const [videoFocus,setVideoFocus]=useState<string>();
   const [membersOpen, setMembersOpen] = useState(false);
   const membersPanelRef = useRef<HTMLElement | null>(null);
   const membersToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -1129,6 +1132,21 @@ export function GroupView({
       editorRequest.done();
       return;
     }
+    if (editorRequest && target?.target === 'videoGeneration') {
+      if (target.groupId !== group.id) return;
+      if (tab !== 'chat' || membersOpen) {
+        switchTab('chat');
+        setMembersOpen(false);
+        return;
+      }
+      const section = document.querySelector<HTMLElement>(`[data-workspace-editor="videoGeneration"][data-video-group="${group.id}"]`);
+      setJobsOpen(true);
+      setVideoFocus(target.jobId);
+      if (section instanceof HTMLDetailsElement) section.open = true;
+      section?.scrollIntoView?.({ block: 'start' });
+      editorRequest.done();
+      return;
+    }
     if (!editorRequest || !target || target.id !== group.id ||
         (target.target !== 'groupInvite' && target.target !== 'groupComposer')) return;
     if (tab !== 'chat' || membersOpen) {
@@ -1603,6 +1621,15 @@ export function GroupView({
               有新消息 · 跳到最新
             </button>
           )}
+
+          {!remote && <details open={jobsOpen} onToggle={e=>{setJobsOpen(e.currentTarget.open);if(!e.currentTarget.open)setVideoFocus(undefined)}}
+            data-workspace-editor="videoGeneration" data-video-group={group.id}
+            className="border-t border-line px-4 py-2">
+            <summary className="cursor-pointer text-xs text-muted">生成的视频</summary>
+            {jobsOpen && <div className="mt-2 max-h-64 overflow-y-auto">
+              <VideoGenerationJobs key={group.id} client={client} groupId={group.id} jobId={videoFocus}/>
+            </div>}
+          </details>}
 
           <div className="group-composer border-t border-line px-4 py-2"
             data-workspace-editor={tab === 'chat' && !(phone && membersOpen) ? 'groupComposer' : undefined}

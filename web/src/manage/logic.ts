@@ -254,6 +254,7 @@ export function ordinaryTools(names:string[]) { return names.filter(n => !Object
 export interface TemplateFormState {
   toolOverrides?: Record<string, boolean|null>;
   imageGenerationModel?: import('../protocol').ImageGenerationTarget | null;
+  videoGenerationModel?: import('../protocol').VideoGenerationTarget | null;
   originalName: string | null;
   name: string;
   provider: string;
@@ -302,6 +303,7 @@ export function templateSavePayload(form: TemplateFormState): Record<string, unk
   };
   if (form.originalName !== null) payload.originalName = form.originalName;
   if (form.imageGenerationModel !== undefined) payload.imageGenerationModel = form.imageGenerationModel;
+  if (form.videoGenerationModel !== undefined) payload.videoGenerationModel = form.videoGenerationModel;
   if (form.compactionTemplate !== undefined) payload.compactionTemplate = form.compactionTemplate.trim();
   Object.assign(payload, memoryStylePayload(form));
   const threshold = parsePercentField(form.compactionThresholdPercent, '压缩阈值');

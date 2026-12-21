@@ -41,8 +41,7 @@ pub(crate) fn path_for(
 }
 pub(crate) fn owns(core: &Core, session: &str, member: Option<&str>, id: &str) -> bool {
     if id.starts_with("vid_"){
-        return member.is_some_and(|m|core.db.lock().unwrap().query_row(
-            "SELECT EXISTS(SELECT 1 FROM videos WHERE id=? AND session_id=? AND author=?)",params![id,session,m],|r|r.get::<_,bool>(0)).unwrap_or(false));
+        return member.is_some_and(|m|crate::native::video_jobs::shareable(&core.db.lock().unwrap(),id,session,m));
     }
     path_for(core, session, member, id).is_some()
 }

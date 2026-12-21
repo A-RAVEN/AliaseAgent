@@ -139,10 +139,84 @@ export interface ImageGenerationTarget {
   source: 'catalog' | 'manual';
 }
 
+/** 视频生成目标：source=default 是网关默认路由（model 为空，不冒充固定模型）。 */
+export interface VideoGenerationTarget {
+  cancel?: {ok:boolean;reason?:string};
+  provider_id: string;
+  model: string;
+  source: 'catalog' | 'manual' | 'default';
+}
+
+export interface VideoGenerationCandidate extends VideoGenerationTarget {
+  provider: string;
+  label: string;
+  default_route: boolean;
+  available: boolean;
+  reason: string | null;
+}
+
+export interface VideoGenerationConfig {
+  candidates: VideoGenerationCandidate[];
+  manual?: {provider_id:string;provider:string}[];
+  default: { target: VideoGenerationTarget | null; available: boolean; reason: string | null };
+}
+
+export type VideoGenerationJobStatus =
+  | 'submitting' | 'unknown' | 'accepted' | 'cancel_requested' | 'cancelled'
+  | 'failed' | 'retrieving' | 'retrieval_failed' | 'ready';
+
+export interface VideoGenerationJobEvent {
+  rev: number;
+  kind: string;
+  data: Record<string, unknown> | null;
+  at: number;
+}
+
+/** 视频生成作业（与核心 videoGeneration.list/get/cancel/resume 的返回一致）。 */
+export interface VideoGenerationJob {
+  id: string;
+  groupId: string;
+  member: string;
+  clientSendId: string;
+  callId: string;
+  runId: string;
+  target: VideoGenerationTarget;
+  fingerprint: string;
+  prompt: string;
+  image: string | null;
+  /** 远端任务 ID（video_ 前缀）；尚未关联时为 null。 */
+  remote: string | null;
+  watchStopped?: boolean;
+  status: VideoGenerationJobStatus;
+  version: number;
+  polls: number;
+  nextPollAt: number | null;
+  error: string | null;
+  /** 本地视频附件 ID（ready 后才有）；属于成员私有成品。 */
+  video: string | null;
+  notified: boolean;
+  createdAt: number;
+  updatedAt: number;
+  /** 后端给出的可读状态说明（含“结果未知，可能已计费”等）。 */
+  message: string;
+  terminal: boolean;
+  events: VideoGenerationJobEvent[];
+}
+
+export interface VideoGenerationJobResponse {
+  job: VideoGenerationJob;
+  message?: string;
+  resumed?: { query: boolean; retrieve: boolean };
+}
+
 export interface ConfigGetResult {
   command?: { grace_ms: number };
   video_analysis_default?: {provider_id:string;model:string} | null;
   image_generation_default?: ImageGenerationTarget | null;
+  /** 全局默认视频生成目标；只含稳定 provider_id、完整模型 ID 与来源。 */
+  video_generation_default?: VideoGenerationTarget | null;
+  /** 视频生成目录：去重后的固定候选与网关默认路由、可用性与禁用原因。 */
+  video_generation?: VideoGenerationConfig;
   missing: boolean;
   configPath?: string;
   providers: Record<
@@ -160,6 +234,10 @@ export interface ConfigGetResult {
       image_models?: string[];
       image_discovery_status?: 'unknown' | 'ready' | 'error';
       image_discovered_at?: string | null;
+      /** 专用视频生成目录（显式声明的完整模型 ID）。 */
+      video_models?: string[];
+      /** 服务显式声明已配置视频生成（默认路由的单独依据）。 */
+      video_generation?: boolean;
       discoveredAt?: string | null;
     }
   >;
@@ -196,6 +274,7 @@ export interface TemplateSummary {
   supportedEfforts?: string[];
   effectiveEffort?: string | null;
   image_generation_model?: ImageGenerationTarget | null;
+  video_generation_model?: VideoGenerationTarget | null;
   name: string;
   provider?: string;
   model?: string;

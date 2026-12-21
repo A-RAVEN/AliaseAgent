@@ -173,6 +173,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
             | "group.view"
             | "group.reading"
             | "group.workspaceDirectories"
+            | "videoGeneration.setDefault"
             | "imageGeneration.setDefault"
             | "mcp.status"
             | "message.query"

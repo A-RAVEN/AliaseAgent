@@ -96,6 +96,8 @@ fn copy_images(before: &Value, after: &mut Value) {
         "image_models",
         "image_discovery_status",
         "image_discovered_at",
+        "video_models",
+        "video_generation", "video_manual", "video_enumerated",
     ] {
         if !before[k].is_null() {
             after[k] = before[k].clone();
@@ -103,6 +105,9 @@ fn copy_images(before: &Value, after: &mut Value) {
     }
     if !after["image_models"].is_array() {
         after["image_models"] = json!([]);
+    }
+    if !after["video_models"].is_array() {
+        after["video_models"] = json!([]);
     }
     if !after["image_discovery_status"].is_string() {
         after["image_discovery_status"] = json!("unknown");
@@ -285,11 +290,13 @@ pub(super) fn save(cfg: &mut Value, args: &Value) -> Result<(), RpcError> {
         let id = &old["provider_id"];
         let lost = !id.is_null() && next[replaced]["provider_id"] != *id;
         let mut refs = vec![];
+        if lost && cfg["video_generation_default"]["provider_id"]==*id {refs.push("全局视频生成默认")}
         if lost && cfg["image_generation_default"]["provider_id"] == *id {
             refs.push("全局生图默认");
         }
         for (key, t) in types.as_object().unwrap() {
             if (unavailable && t["provider"] == name.as_str())
+                || (lost && t["video_generation_model"]["provider_id"] == *id)
                 || (lost && t["image_generation_model"]["provider_id"] == *id)
             {
                 refs.push(key);
@@ -446,6 +453,7 @@ fn commit(
     old: &Value,
     chat: &Value,
     images: Option<&Value>,
+    videos: Option<&Value>,
     save_chat: bool,
 ) -> RpcResult {
     let mut active = core
@@ -459,6 +467,11 @@ fn commit(
     let target = &mut cfg["providers"][name];
     if let Some(image) = images {
         apply_images(target, image, chat);
+    }
+    if let Some(v) = videos {
+        for name in ["video_models","video_generation","video_manual","video_enumerated"] {
+            target[name]=v[name].clone();
+        }
     }
     if save_chat && chat["ok"] == true {
         target["models"] = chat["entries"].clone();
@@ -502,7 +515,7 @@ pub(super) async fn save_and_refresh(core: &Core, p: &Value, mobile: bool) -> Rp
         )
         .await;
         let chat = parsed(catalog(old), 0);
-        commit(core, name, old, &chat, Some(&image), false)?;
+        commit(core, name, old, &chat, Some(&image), None, false)?;
         changed = true;
     }
     if changed {
@@ -558,7 +571,10 @@ pub(super) async fn probe(core: &Core, method: &str, p: &Value) -> RpcResult {
     let current = if local {
         old.clone()
     } else {
-        commit(core, name, &old, &out, image.as_ref(), true)?
+        let video = if p["video"]==true && image.is_some() {
+            Some(crate::native::video_jobs::discover(&old).await?)
+        }else{None};
+        commit(core, name, &old, &out, image.as_ref(), video.as_ref(), true)?
     };
     if image.is_some() {
         copy_images(&current, &mut out);

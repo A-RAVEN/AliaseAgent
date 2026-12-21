@@ -176,6 +176,22 @@ C:\Users\你的名字\.aliasagent\config.json
 
 模板使用 `template.patch` 的 `changes.imageGenerationModel` 设置同形对象。手填选择用 `source: "manual"`；提交 `imageGenerationModel: null` 恢复跟随全局。派生时省略该字段会保留源模板选择，Provider 改名会保留原身份。旧模板需要显式勾选生成工具才可使用。
 
+### 生成视频的 Provider 和模型
+
+视频生成是独立的默认目标与模板覆盖，不和生图、视频输入能力混用。候选只能来自明确的视频生成声明：模型目录 `modalities.output` 包含 `video` 的模型，或 Provider 配置里显式列出的专用生成目录 `video_models`（完整模型 ID 数组）。`modalities.input` 含 `video`、只在名字里带 video、`image_models` 和 `video_analysis_default` 都不会被当作生成能力；外部 Codex / Antigravity Provider 也不参与。固定候选按稳定 `provider_id` 与完整模型 ID 去重，同名模型不同来源各自列出。
+
+网关默认路由只在有单独依据时列出：在全局视频设置点服务名检查视频模型，探测到非空的结构化默认值，或在 Provider 配置里显式写 `"video_generation": true`。每个服务最多列出一个默认项，目标写作 `{"provider_id":"…","model":"","source":"default"}`，界面明确显示为“网关默认路由（不指定模型）”，不冒充固定模型；仅有工具存在或可省略的 model 字段不能启用默认路由。
+
+`config.get` 返回 `video_generation_default`（已设置时只含 `provider_id`、`model`、`source`，不含凭据或私有 note）、`video_generation`（`candidates` 每项含 `provider_id`、`provider`、`model`、`source`、`label`、`default_route`、`available`、`reason`，以及 `default` 的 `target`、`available`、`reason`）和 `providers[*].video_models`。用 `videoGeneration.setDefault` 提交下列 JSON，将 ID 替换成从 `config.get` 读到的值，清除默认用 `{"target":null}`：
+
+```json
+{"target":{"provider_id":"替换为 Provider ID","model":"video-provider/example","source":"catalog"}}
+```
+
+手填入口用 `source: "manual"` 并要求完整的 `provider/model`；网关默认路由用 `source: "default"` 且 `model` 必须为空。目标目录不列出、Provider 已删除、只支持视频输入、未声明视频生成能力等禁用原因会在保存时拒绝，或在 `config.get` 的 `available:false` 与 `reason` 中说明；不会切换到另一个来源或全局值。模板使用 `template.patch` 的 `changes.videoGenerationModel` 设置同形对象，传 `null` 恢复跟随全局，省略时派生保留源模板选择，旧 `image_generation_default` / `image_generation_model` 与 `video_analysis_default` 保持不变。
+
+保存设置和目录探测不提交任何生成请求。实际生成可能计费；未确认真实视频服务与授权前，配置读回和本地协议回归不能证明视频已生成。Magpie 适配器按 `tools/list` 声明提交、查询、首帧与下载能力，当前版本没有视频取消工具（取消声明为不支持并保留原因）；它只接受同源 `/v1/videos/<id>/content` 的已验证结果，响应只读 `result._meta`，首帧只接受 `data:image/...;base64,...`，不提交文件路径、外部 URL、正文或签名链接。
+
 ### Codex 型 Provider（外部 harness）
 
 把 Codex 这类**外部 agent harness** 当成一种特殊 provider：用 `kind: "codex"` 的 provider 建普通模板，模板仍按 provider 名字引用（模板侧没有新字段）。它不需要 `api_key` / `base_url`；模型与思考档位来自 Codex 自己（`model/list`，失败时回退 `<当前数据根>/codex/models_cache.json`）。完整用法、限制与失败症状见 [外部 harness agent](external-harness-agent.md)。

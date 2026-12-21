@@ -207,7 +207,7 @@ impl Config {
             })
             .map(str::to_owned)
             .collect();
-        if member.is_none(){names.retain(|n|!matches!(n.as_str(),"video_overview"|"read_video"|"read_video_frames"))}
+        if member.is_none(){names.retain(|n|!matches!(n.as_str(),"video_overview"|"read_video"|"read_video_frames"|"generate_video"|"video_status"|"video_cancel"))}
         if !names.iter().any(|n| n == "load_skill") {
             names.push("load_skill".into())
         }
@@ -879,16 +879,20 @@ pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
 // Dropping a UI waiter must not cancel an admitted write. An explicit turn
 // stop, however, must be able to abandon a slow response without replaying it.
 async fn wait_for_tool(turn: &Turn, name: &str, operation: impl std::future::Future<Output = RpcResult>) -> RpcResult {
-    if name != "generate_image" && !name.starts_with("mcp_") {
+    if name != "generate_image" && name != "generate_video" && !name.starts_with("mcp_") {
         return operation.await;
     }
     turn.check()?;
     let mut stop = turn.stop.clone();
     tokio::select! {biased;
         _ = stop.changed() => {
-            if name == "generate_image" {
+            if name == "generate_image" || name == "generate_video" {
                 Ok(json!({"ok":false,"unknown":true,"cancelled":true,
-                    "error":"已停止等待生图，上游结果未知，可能已计费，请勿自动重新生成。"}))
+                    "error": if name == "generate_video" {
+                        "已停止等待视频生成，上游结果未知，可能已计费，请只用 video_status 查证原作业，请勿自动重新提交。"
+                    } else {
+                        "已停止等待生图，上游结果未知，可能已计费，请勿自动重新生成。"
+                    }}))
             } else {
                 Ok(json!({"ok":false,"cancelled":true,
                     "error":"已停止等待 MCP，请核对原操作的结果，避免重复执行。"}))
@@ -901,7 +905,7 @@ async fn wait_for_tool(turn: &Turn, name: &str, operation: impl std::future::Fut
 #[tokio::test]
 async fn picture_and_mcp_stop_only_abandon_the_wait() {
     let fixture = crate::native::chat::tests::SingleDisplay::new().await;
-    for name in ["generate_image", "mcp__demo__example", "mcp_register"] {
+    for name in ["generate_image", "generate_video", "mcp__demo__example", "mcp_register"] {
         let mut task = fixture.turn.clone();
         let (cancel, stop) = tokio::sync::watch::channel(false);
         task.stop = stop;
@@ -910,17 +914,48 @@ async fn picture_and_mcp_stop_only_abandon_the_wait() {
             std::future::pending().await
         }).await.unwrap();
         assert_eq!(result["cancelled"], true);
-        if name == "generate_image" {
+        if matches!(name,"generate_image"|"generate_video") {
             assert_eq!(result["unknown"], true);
             assert!(result["error"].as_str().unwrap().contains("可能已计费"));
         }
     }
 }
 
+pub(super) fn video_authorized(task:&Turn,cfg:&Config,name:&str)->bool{
+    if task.member().is_none() || task.delegated_by.is_some() || work::recheck(task,name).is_err(){return false}
+    Config::load(&task.core,&task.sid,task.member()).is_ok_and(|live|{
+        live.names.iter().any(|n|n==name) && live.template_name==cfg.template_name &&
+        live.template["provider"]==cfg.template["provider"] && live.model==cfg.model &&
+        live.template["video_generation_model"]==cfg.template["video_generation_model"]
+    })
+}
 async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
     let principal = task.delegated_by.as_deref().unwrap_or(&task);
     let attachment = media::eligible(&task, &cfg, &call)?;
     let admission = work::admit_scoped(principal, &call, attachment)?;
+    if call["name"]=="generate_video" {
+        if task.member().is_none() || task.task().is_none() || task.delegated_by.is_some(){
+            admission.finish(false)?;
+            return Err(invalid("视频生成需要原群成员及可信发送记录"));
+        }
+        let mut template=cfg.template.clone();
+        template["_requestId"]=json!(task.task());
+        template["_videoRun"]=json!(task.run_id);
+        template["_videoExecution"]=json!(task.work_execution);
+        let check=||video_authorized(&task,&cfg,"generate_video");
+        let result=wait_for_tool(&task,"generate_video",crate::native::video_jobs::generate(
+            &task.core,&task.sid,task.member().unwrap(),&template,required(&call,"id")?,&call["input"],check
+        )).await;
+        if result.as_ref().is_err() || result.as_ref().is_ok_and(|v|v["cancelled"]==true) {
+            let _=crate::native::video_jobs::abandoned(&task.core,&task.sid,task.task().unwrap(),required(&call,"id")?,&task.run_id);
+        }
+        if let Ok(v)=&result && v["status"]==crate::native::video_jobs::ACCEPTED {
+            group::watch_video(task,admission,required(v,"job_id")?.to_string(),cfg).await?;
+        }else{
+            admission.finish(result.as_ref().is_ok_and(|v|v["ok"]==true))?;
+        }
+        return result;
+    }
     if call["name"] == "run_command" {
         let mut cfg = cfg;
         let id = new_id();
@@ -996,6 +1031,9 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let name = required(call, "name")?;
     if matches!(name, "mcp_register" | "mcp_unregister" | "mcp_list") {
         return wait_for_tool(turn, name, super::super::mcp::manage(&turn.core,name,&call["input"],|_|Ok(()))).await;
+    }
+    if matches!(name,"video_status"|"video_cancel") && !video_authorized(turn,cfg,name){
+        return Err(invalid("视频操作权限已变化，请重新查看"));
     }
     if name == "read_context_source" {
         return recall::tool(
@@ -1114,7 +1152,7 @@ where
     .map_err(|e| failed(format!("工具任务中断：{e}")))?
 }
 
-const READ_ONLY: [&str; 9] = [
+const READ_ONLY: [&str; 10] = [
     "read_file",
     "list_dir",
     "glob_file",
@@ -1124,6 +1162,7 @@ const READ_ONLY: [&str; 9] = [
     "get_current_time",
     "web_search",
     "web_fetch",
+    "video_status",
 ];
 fn tool_groups(calls: &[Value], limit: usize) -> Vec<(usize, usize)> {
     let read_only = READ_ONLY.into_iter().map(str::to_owned).collect();
@@ -1175,6 +1214,9 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
         && let Some(path) = value["image"]["path"].as_str()
     {
         call["image"] = json!({"path":path});
+    }
+    if matches!(call["name"].as_str(),Some("generate_video"|"video_status"|"video_cancel")) && value["job_id"].is_string(){
+        call["videoJobId"]=value["job_id"].clone();
     }
     if value["status"] == "running" && call["name"] == "run_command" {
         call["jobId"] = value["job_id"].clone();

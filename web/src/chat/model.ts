@@ -46,6 +46,7 @@ export interface ToolIdentity {
 
 export interface ToolCardModel {
   videoRead?: Record<string,unknown>;
+  videoJobId?: string;
   messageSeq?: number;
   detailRef?: string;
   detailMessageId?: string;
@@ -296,6 +297,7 @@ export function normalizeToolCalls(
       imagePath !== null;
     const tool: ToolCardModel = {
       id,
+      ...(typeof record.videoJobId==='string' ? {videoJobId:record.videoJobId} : {}),
       ...(asRecord(record.videoRead) ? {videoRead:asRecord(record.videoRead)!} : {}),
       detailRef: asStringOrNull(record.detailRef) ?? undefined,
       detailMessageId: asStringOrNull(record.detailMessageId) ?? undefined,

@@ -638,9 +638,10 @@ fn work_restart_never_resurrects_grants() {
         c.execute_batch(
             "INSERT INTO sessions(id,kind,created_at,updated_at) VALUES('g','group',0,0);
           INSERT INTO group_work(id,sid,title,publisher,state,runner,execution,updated) VALUES
-          ('w1','g','one','a','active','a','e1',0),('w2','g','two','b','active','b','e2',0);
+          ('w1','g','one','a','active','a','e1',0),('w2','g','two','b','active','b','e2',0),('w3','g','video','c','active','c','e3',0);
           INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at)
-          VALUES('g','a','run','call','write_file','w1','e1','policy','started',0)",
+          VALUES('g','a','run','call','write_file','w1','e1','policy','started',0),
+                ('g','c','run','video','generate_video','w3','e3','policy','started',0)",
         )
         .unwrap();
     }
@@ -655,6 +656,8 @@ fn work_restart_never_resurrects_grants() {
     };
     assert_eq!(state("w1"), "stopping");
     assert_eq!(state("w2"), "failed");
+    assert_eq!(state("w3"),"failed");
+    assert_eq!(c.query_row("SELECT decision FROM work_audit WHERE execution='e3'",[],|r|r.get::<_,String>(0)).unwrap(),"interrupted");
     assert_eq!(
         c.query_row(
             "SELECT call_id FROM work_audit WHERE execution='e1'",
@@ -962,4 +965,98 @@ fn runtime_transport_oversized_result_chunks_rejoin_without_replay() {
     // A different query or a different member cannot reuse the version.
     p["memberId"]=json!("B");
     assert!(messages::wire_page("message.query",&p,Value::Null).is_err());
+}
+
+#[test]
+fn video_generation_target_round_trips_and_keeps_image_and_video_analysis_unchanged() {
+    let root = Temp::new();
+    let core = super::super::fixture::core(&root.0);
+    let data = json!({
+        "providers": {
+            "alpha": {"provider_id": "prov-a", "video_generation":true, "api_key": "secret-a", "base_url": "https://a.example.test",
+                "models": [{"id": "shared/video-1", "modalities": {"input": ["text"], "output": ["video"]}},
+                    {"id": "alpha/input-only", "modalities": {"input": ["video"], "output": ["text"]}}],
+                "video_models": ["alpha/only"]},
+            "beta": {"provider_id": "prov-b", "video_generation":true, "api_key": "secret-b", "base_url": "https://b.example.test",
+                "models": [{"id": "shared/video-1", "modalities": {"input": ["text"], "output": ["video"]}}]},
+        },
+        "agent_types": {"general": {"provider": "alpha", "model": "m"}},
+        "image_generation_default": {"provider_id": "prov-a", "model": "img-only", "source": "manual"},
+        "video_analysis_default": {"provider_id": "prov-a", "model": "shared/video-1"},
+    });
+    config::write(&core.config, &data).unwrap();
+    let get = || config::handle(&core, "config.get", &json!({})).unwrap();
+    let initial = get();
+    assert!(initial["video_generation_default"].is_null());
+    assert_eq!(initial["video_generation"]["default"]["available"], false);
+    let candidates = initial["video_generation"]["candidates"].as_array().unwrap();
+    let fixed: Vec<_> = candidates
+        .iter()
+        .filter(|c| c["source"] == "catalog")
+        .map(|c| (c["provider_id"].as_str().unwrap(), c["model"].as_str().unwrap()))
+        .collect();
+    assert_eq!(fixed, vec![("prov-a", "shared/video-1"), ("prov-a", "alpha/only"), ("prov-b", "shared/video-1")]);
+    assert_eq!(candidates.iter().filter(|c| c["source"] == "default").count(), 2);
+    assert!(!initial.to_string().contains("secret-a"));
+    // 旧生图默认与视频画面分析保持不变，且不作为视频生成候选。
+    assert_eq!(initial["image_generation_default"]["model"], "img-only");
+    assert_eq!(initial["video_analysis_default"]["model"], "shared/video-1");
+    assert!(!initial["video_generation"].to_string().contains("img-only"));
+    assert!(!initial["video_generation"].to_string().contains("input-only"));
+
+    let route=json!({"provider_id":"prov-a","source":"default","model":""});
+    config::handle(&core,"videoGeneration.setDefault",&json!({"target":route})).unwrap();
+    assert_eq!(get()["video_generation_default"],route);
+
+    // 同名来源按稳定 provider_id 绑定；错误目标拒绝且不落盘。
+    let saved = config::handle(&core, "videoGeneration.setDefault", &json!({"target": {"provider_id": "prov-b", "model": "shared/video-1", "source": "catalog"}})).unwrap();
+    assert_eq!(saved["target"], json!({"provider_id": "prov-b", "model": "shared/video-1", "source": "catalog"}));
+    let before = fs::read(&core.config).unwrap();
+    for bad in [
+        json!({"provider_id": "prov-b", "model": "alpha/only", "source": "catalog"}),
+        json!({"provider_id": "prov-a", "model": "shared/video-1", "source": "default"}),
+        json!({"provider_id": "prov-a", "model": "", "source": "default", "note": "x"}),
+        json!({"provider_id": "missing", "model": "shared/video-1", "source": "catalog"}),
+        json!({"provider_id": "prov-a", "model": "shared/video-1", "source": "catalog", "note": "private"}),
+    ] {
+        assert!(config::handle(&core, "videoGeneration.setDefault", &json!({"target": bad})).is_err(), "{bad}");
+    }
+    assert_eq!(fs::read(&core.config).unwrap(), before);
+    let after = get();
+    assert_eq!(after["video_generation_default"], json!({"provider_id": "prov-b", "model": "shared/video-1", "source": "catalog"}));
+    assert_eq!(after["video_generation"]["default"]["available"], true);
+    assert_eq!(after["image_generation_default"]["model"], "img-only");
+
+    // 模板跟随/覆盖/清空与派生；旧生图覆盖互不影响。
+    let created = config::handle(&core, "template.save", &json!({"name": "viewer", "provider": "alpha", "model": "m", "tools": [],
+        "videoGenerationModel": {"provider_id": "prov-a", "model": "alpha/only", "source": "catalog"}})).unwrap();
+    assert_eq!(created["template"]["video_generation_model"], json!({"provider_id": "prov-a", "model": "alpha/only", "source": "catalog"}));
+    assert!(created["template"].get("image_generation_model").is_none());
+    let derived = config::handle(&core, "template.derive", &json!({"source": "viewer", "name": "viewer2", "changes": {}})).unwrap();
+    assert_eq!(derived["template"]["video_generation_model"]["model"], "alpha/only");
+    let patched = config::handle(&core, "template.patch", &json!({"name": "viewer", "changes": {"videoGenerationModel": null}})).unwrap();
+    assert!(patched["template"].get("video_generation_model").is_none());
+    let kept = config::handle(&core, "template.patch", &json!({"name": "viewer2", "changes": {"systemPrompt": "x"}})).unwrap();
+    assert_eq!(kept["template"]["video_generation_model"]["model"], "alpha/only");
+    let both = config::handle(&core, "template.patch", &json!({"name": "viewer", "changes": {
+        "imageGenerationModel": {"provider_id": "prov-a", "model": "img-only", "source": "manual"},
+        "videoGenerationModel": {"provider_id": "prov-b", "model": "shared/video-1", "source": "catalog"}}})).unwrap();
+    assert_eq!(both["template"]["image_generation_model"]["model"], "img-only");
+    assert_eq!(both["template"]["video_generation_model"]["provider_id"], "prov-b");
+
+    // 清除默认（null）；目标消失时读回给出禁用原因；配置文件里多余 note 被丢弃且不读回。
+    assert_eq!(config::handle(&core, "videoGeneration.setDefault", &json!({"target": null})).unwrap()["target"], Value::Null);
+    assert!(get()["video_generation_default"].is_null());
+    let mut cfg: Value = serde_json::from_slice(&fs::read(&core.config).unwrap()).unwrap();
+    cfg["video_generation_default"] = json!({"provider_id": "gone", "model": "shared/video-1", "source": "catalog"});
+    config::write(&core.config, &cfg).unwrap();
+    let unavailable = get();
+    assert_eq!(unavailable["video_generation"]["default"]["available"], false);
+    assert!(unavailable["video_generation"]["default"]["reason"].as_str().unwrap().contains("不存在"));
+    cfg["video_generation_default"] = json!({"provider_id": "prov-a", "model": "shared/video-1", "source": "catalog", "note": "do-not-share"});
+    config::write(&core.config, &cfg).unwrap();
+    let clean = get();
+    assert_eq!(clean["video_generation_default"], json!({"provider_id": "prov-a", "model": "shared/video-1", "source": "catalog"}));
+    assert!(!clean.to_string().contains("do-not-share"));
+    assert_eq!(clean["video_generation"]["default"]["available"], true);
 }
