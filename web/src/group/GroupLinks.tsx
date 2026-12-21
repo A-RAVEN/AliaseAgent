@@ -70,14 +70,14 @@ export function GroupLinks({ editorRequest, group, sessions = [], remote, onNavi
   const go = (id: string, label: string) =>
     <button key={id} className={link} onClick={() => void navigate(id)}>{label}</button>;
   if (remote && !parent && !children.length && !history.length && !visitors.length) return null;
-  return <nav aria-label="群协作" className="shrink-0 border-b border-line px-4 py-1.5 text-xs">
+  return <nav aria-label="群协作" className="shrink-0 border-b border-line px-4 py-2 text-xs">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
       {remote && host && <strong>外部群主 · {host.name}</strong>}
       {parent && go(parent.id, '↑ ' + parent.title)}
       {children.map(g => go(g.id, '子群 · ' + g.title))}
       {!!history.length && <span>{history[0].previousRequestId ? '追问' : '委托'} · {status[history[0].status] ?? history[0].status}</span>}
     </div>
-    <details ref={disclosure} className="max-h-[38vh] overflow-auto" onToggle={event => {
+    <details ref={disclosure} className="max-h-group-links overflow-auto" onToggle={event => {
       if (!remote && event.currentTarget.open) void client.request<{groups: GroupSummary[]}>('group.list')
         .then(v => setGroups(v.groups.filter(g => g.id !== groupId))).catch(e => onError(String(e)));
     }}>

@@ -16,6 +16,8 @@
 
 [第三批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。[第四批日常设置](../openspec/changes/simplify-everyday-agent-interactions/batch-4.md)已在开发版接入。同次真实协作验证了[群聊发言折叠](../openspec/changes/fold-group-collaboration-messages/execution.md)，7 条发言中 4 条进入过程。仍有成员把长篇派工和重复交付标成面向用户。[第五批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-5.md)已完成桌面恢复提示的代码与组件检查。原群收到新版提示后仍向用户复述分工、交付和编号。单人群也出现不实的任务限制说明。
 
+[第六批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-6.md)中，Codex 以外部身份在原群派工。普通成员「设备」获授权后按要求创建子群、分配并验收两项布局修复。原群折叠了五条协作发言，最终答复仍偏长且改动总数有误。
+
 [第二阶段实测](../openspec/changes/fold-group-collaboration-messages/execution.md)在原开发群新增一次真实协作，6 条公开发言中 5 条进入过程，默认只展示 1 条交付。核心根据原提问、工作步骤、验收与投递记录区分过程和结果。成员自报用途不决定展示位置。保留普通讨论、点名回答、风险、失败和用户需要处理的事情，成员协作及权限不变。
 
 - **默认**直接看结果，一次展开「查看过程」。不增加模型调用。

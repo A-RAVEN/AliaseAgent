@@ -47,7 +47,7 @@ export function UsageDetails({ detail }: { detail: UsageDetail }) {
   const source = detail.source === 'messages.split.v1' ? '含缓存分项' : '含缓存总量';
   const reason = detail.reason ? (reasons[detail.reason] ?? '缺少完整用量') : '旧版快照';
   return (
-    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-line pt-2 text-xs text-muted tabular-nums">
+    <dl className="mt-2 grid grid-cols-context-stats gap-x-3 gap-y-1 border-t border-line pt-2 text-xs text-muted tabular-nums">
       <dt>本地合计</dt><dd>{detail.usedTokens}（估算）</dd>
       <dt>校准调整</dt><dd>{detail.calibrationTokens ?? '未知'}
         {detail.calibrationSource && (detail.calibrationSource === 'messages.tool.v1' ? '（工具续轮）' : '（本地估算）')}

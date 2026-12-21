@@ -101,11 +101,11 @@ export function VideoPlayer({client,id,command,close,remove}:{
     if(v.readyState>=1)act();else v.addEventListener('loadedmetadata',act,{once:true});
     return ()=>v.removeEventListener('loadedmetadata',act);
   },[command,src]);
-  return <div className={command?'fixed inset-0 z-[200] flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-white':
+  return <div className={command?'fixed inset-0 z-video-preview flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-white':
     'relative my-1 inline-flex max-w-full flex-col gap-1 overflow-hidden rounded-xl bg-black/80 p-1 text-white'}>
     {loading?<video ref={video} data-workspace-video={command?id:undefined} data-failed={!!error}
       src={src||undefined} controls playsInline muted={!!command||!remove} preload="auto" autoPlay={!command&&!remove}
-      className={command?'max-h-[80vh] max-w-full':remove?'h-32 max-w-64':'max-h-80 max-w-full'}
+      className={command?'max-h-video-preview max-w-full':remove?'h-32 max-w-64':'max-h-80 max-w-full'}
       onSeeked={e=>{e.currentTarget.dataset.seeked='true'}}
       onError={e=>{if(e.currentTarget.src)setError('该视频无法在此设备上播放')}}/>:
       <button type="button" aria-label="播放视频" className="relative" onClick={()=>setLoading(true)}>

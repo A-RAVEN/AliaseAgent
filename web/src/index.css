@@ -219,7 +219,24 @@
      `tokens.ts` 的 browserPanelHeight 同值。固定高度（不是 max-height）保证截图从
      无到有、尺寸变化时浮窗高度不跳变；60dvh 比选择框小一档，左右留出聊天上下文。 */
   --height-browser-panel: 60dvh;
+
+  --grid-template-columns-context-stats: auto 1fr;
+  --spacing-prompt-safe: max(12px, env(safe-area-inset-bottom));
+  --z-index-video-preview: 200;
+  --height-video-preview: 80vh;
+  --height-group-create: 90dvh;
+  --width-group-create: min(95vw, 48rem);
+  --height-group-links: 38vh;
 }
+
+/* Keep these in the utility layer so dialog and phone layout rules retain priority. */
+@utility grid-cols-context-stats { grid-template-columns: var(--grid-template-columns-context-stats); }
+@utility pb-prompt-safe { padding-bottom: var(--spacing-prompt-safe); }
+@utility z-video-preview { z-index: var(--z-index-video-preview); }
+@utility max-h-video-preview { max-height: var(--height-video-preview); }
+@utility h-group-create { height: var(--height-group-create); }
+@utility w-group-create { width: var(--width-group-create); }
+@utility max-h-group-links { max-height: var(--height-group-links); }
 
 /* Tailwind 没有 height 的 theme 命名空间：用命名 token 生成工具类。组件写
    `h-folder-picker`（固定高度），不写方括号任意值（tokens 守卫会拦任意值）。 */

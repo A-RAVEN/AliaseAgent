@@ -262,7 +262,7 @@ export function AddMemberDialog({ client, groupId, commonNotes, templates: suppl
     }
     if (active.current) onSaved();
   }
-  if (creating) return <dialog open className="group-editor-dialog fixed inset-0 z-50 m-auto h-[90dvh] w-[min(95vw,48rem)] bg-bg text-fg">
+  if (creating) return <dialog open className="group-editor-dialog fixed inset-0 z-50 m-auto h-group-create w-group-create bg-bg text-fg">
     <TemplatesPage client={client} onChanged={() => onTemplatesChanged?.()} onClose={() => setCreating(false)}
       onCreated={name => { setSnapshot(undefined); changeTemplate(name); setCreating(false); }} />
   </dialog>;

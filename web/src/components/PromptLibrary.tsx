@@ -562,7 +562,7 @@ export function ConfiguredCreation({ client, templates, canSubmit = true, requir
         {!available(invalid.templateName) && <button type="button" className={button} onClick={onTemplatesChanged}>刷新模板</button>}
       </p>}
     </fieldset>
-    {!editing && <footer className="border-t border-line p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+    {!editing && <footer className="border-t border-line p-3 pb-prompt-safe">
       {error && <p role="alert" className="text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" data-workspace-cancel className={button} disabled={busy} onClick={() => {
