@@ -3,23 +3,21 @@
 ## Purpose
 
 规定如何将代理的思考力度配置转换为模型的自适应思考请求，如何在聊天中展示可折叠的思考卡片，以及如何保存最终思考块并保留签名以重建历史和 API 上下文。
-
 ## Requirements
-
 ### Requirement: Extended thinking enablement via adaptive API
-When an agent type config specifies a valid `thinking_effort` (`"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`), the C++ Sidecar SHALL include `"thinking":{"type":"adaptive","display":"summarized"}` and `"output_config":{"effort":"<level>"}` in the API request body. The system SHALL set `max_tokens` to 16000 to accommodate both thinking and output tokens. When `thinking_effort` is absent or unrecognized, no thinking parameter SHALL be sent and `max_tokens` SHALL remain at 4096.
+When an agent type config specifies a valid `thinking_effort` (`"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`), the C++ Sidecar SHALL include `"thinking":{"type":"adaptive","display":"summarized"}` and `"output_config":{"effort":"<level>"}` in the API request body. The output limit SHALL follow the model and remaining input window independently of thinking. Disabled profiles SHALL explicitly send `thinking.type=disabled` without an effort.
 
 #### Scenario: Thinking enabled with effort level
 - **WHEN** `send_message` is called with `thinking_mode = "adaptive"` and `thinking_effort = "high"`
-- **THEN** the request body includes `"thinking":{"type":"adaptive","display":"summarized"}`, `"output_config":{"effort":"high"}`, and `"max_tokens":16000`
+- **THEN** the request body includes `"thinking":{"type":"adaptive","display":"summarized"}`, `"output_config":{"effort":"high"}` and uses the independently resolved output budget
 
 #### Scenario: Thinking disabled (absent config)
-- **WHEN** an agent type config does not specify `thinking_effort`
-- **THEN** the request body does NOT include a `thinking` field, and `max_tokens` is set to 4096
+- **WHEN** the resolved profile has no valid thinking effort
+- **THEN** the request body includes `thinking.type=disabled` without output_config and uses the independently resolved output budget
 
 #### Scenario: Thinking disabled (unrecognized effort)
 - **WHEN** an agent type config has an unrecognized `thinking_effort` value
-- **THEN** the system treats it as disabled (same as absent)
+- **THEN** the system treats it as disabled
 
 ### Requirement: Thinking display configuration
 The system SHALL set `display: "summarized"` in the thinking configuration to ensure thinking content is visible on all supported models. Without this, Opus 4.7+ models default to `display: "omitted"` which returns empty thinking text.

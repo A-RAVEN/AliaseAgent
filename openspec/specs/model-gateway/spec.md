@@ -102,7 +102,7 @@ When building subsequent API requests, the system SHALL consistently use the con
 - **THEN** its content is `[{"type":"tool_result","tool_use_id":"...","content":"..."}]`, not a bare tool_result object
 
 ### Requirement: HTTP timeout
-The C++ Sidecar SHALL enforce a configurable HTTP timeout (default 120 seconds) for the API connection.
+The C++ Sidecar SHALL enforce a transfer inactivity timeout (default 120 seconds) for the API connection.
 
 #### Scenario: Request timeout
 - **WHEN** the API does not respond within the timeout period
@@ -136,7 +136,7 @@ The C++ Sidecar SHALL write diagnostic logs to `~/.aliasagent/logs/` directory, 
 - **THEN** the full response body is written to the log (truncated to 2048 characters)
 
 ### Requirement: Adaptive thinking parameter in request body
-The C++ Sidecar SHALL conditionally include adaptive thinking configuration in the API request body based on the `thinking_mode` and `thinking_effort` parameters. When `thinking_mode` is `"adaptive"`, the body SHALL contain `"thinking":{"type":"adaptive","display":"summarized"}` and `"output_config":{"effort":"<level>"}`, and `max_tokens` SHALL be set to 16000. When `thinking_mode` is not `"adaptive"` or is empty, no thinking or output_config fields SHALL be included and `max_tokens` SHALL remain at 4096. **Modified (this change): when a summary-profile request is used (thinking disabled for summarization), `thinking.type` SHALL be `"disabled"` and the request SHALL NOT carry a `max_tokens` constant chosen by the context-compaction design — the summarization output length SHALL be governed by the model/provider profile instead of a fixed design constant, and the "a summary is valid only if it is measured smaller than what it replaced" rule SHALL be the only size guarantee.**
+The C++ Sidecar SHALL conditionally include adaptive thinking configuration in the API request body based on the `thinking_mode` and `thinking_effort` parameters. When `thinking_mode` is `"adaptive"`, the body SHALL contain `"thinking":{"type":"adaptive","display":"summarized"}` and `"output_config":{"effort":"<level>"}`. Otherwise ordinary calls SHALL set `thinking.type=disabled` and omit output_config. Output SHALL follow the resolved request budget. **Modified (this change): when a summary-profile request is used (thinking disabled for summarization), `thinking.type` SHALL be `"disabled"` and the request SHALL NOT carry a `max_tokens` constant chosen by the context-compaction design — the summarization output length SHALL be governed by the model/provider profile instead of a fixed design constant, and the "a summary is valid only if it is measured smaller than what it replaced" rule SHALL be the only size guarantee.**
 
 **External validation (official docs, verified 2026-08-02 via MCP webReader)**:
 - DeepSeek Anthropic-compatible endpoint (https://api-docs.deepseek.com/guides/anthropic_api/): "thinking | Supported (`budget_tokens` is ignored)" and "output_config | Only `effort` is supported" — the ONLY effective thinking control is `output_config.effort`; `budgetTokens`/`budget_tokens` is ignored by the API.
@@ -145,15 +145,15 @@ The C++ Sidecar SHALL conditionally include adaptive thinking configuration in t
 
 #### Scenario: Adaptive thinking enabled
 - **WHEN** `send_message` receives `thinking_mode = "adaptive"` and `thinking_effort = "high"`
-- **THEN** the request JSON body includes `"thinking":{"type":"adaptive","display":"summarized"}`, `"output_config":{"effort":"high"}`, and `"max_tokens":16000`
+- **THEN** the request JSON body includes `"thinking":{"type":"adaptive","display":"summarized"}`, `"output_config":{"effort":"high"}` and uses the independently resolved output budget
 
 #### Scenario: Thinking disabled
 - **WHEN** `send_message` receives `thinking_mode = "disabled"` or empty string
-- **THEN** the request JSON body does NOT contain `thinking` or `output_config` keys, and `"max_tokens":4096`
+- **THEN** the request JSON body explicitly disables thinking without output_config and uses the independently resolved output budget
 
 #### Scenario: Summary profile output length is model-governed
 - **WHEN** a summary-profile request is made (thinking disabled for summarization)
-- **THEN** the request body sets `thinking.type` to `"disabled"` (so the summary does not spend its budget on reasoning) and does NOT carry a `max_tokens` constant chosen by the compaction design — the output length is the model/provider's default
+- **THEN** the request body sets `thinking.type` to `"disabled"` (so the summary does not spend its budget on reasoning) and does NOT carry a `max_tokens` constant chosen by the compaction design — compatible endpoints omit the field and required-field endpoints receive the dynamically resolved limit
 
 #### Scenario: display summarized always set
 - **WHEN** adaptive thinking is enabled
@@ -237,4 +237,3 @@ Tool use JSON SHALL continue to be delivered only at `content_block_stop` after 
 
 - **WHEN** 端点返回 4xx 但正文为空或不含可读原因
 - **THEN** 错误文本 SHALL 只报状态码并注明"没有更多信息"，SHALL NOT 编一个原因
-

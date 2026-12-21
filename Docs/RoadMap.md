@@ -52,7 +52,7 @@
 
 ### 工具调用与回报
 
-[运行限制复审](../openspec/changes/remove-arbitrary-runtime-limits/limits-audit.md)已清理委托总期限、逐层扣时、群队列条数和短版阅读总超时。[其余八类运行限制](../openspec/changes/archive/2026-12-21-remove-remaining-runtime-bottlenecks/execution.md)已在开发版更新。重新进群先看最近问答，上滚自动加载历史。长结果可续读，慢连接、核心排队、生图、MCP 和目录发现按实际进展处理。视频按在用资源计量，大文件可从目标行双向翻页。保留内存、授权、取消和防重复计费保护。
+[运行限制复审](../openspec/changes/archive/2026-12-21-remove-arbitrary-runtime-limits/limits-audit.md)已清理委托总期限、逐层扣时、群队列条数和短版阅读总超时。[其余八类运行限制](../openspec/changes/archive/2026-12-21-remove-remaining-runtime-bottlenecks/execution.md)已在开发版更新。重新进群先看最近问答，上滚自动加载历史。长结果可续读，慢连接、核心排队、生图、MCP 和目录发现按实际进展处理。视频按在用资源计量，大文件可从目标行双向翻页。保留内存、授权、取消和防重复计费保护。
 
 - [本机文件](../openspec/changes/allow-local-files-beyond-workspace/tasks.md)以工作区解析相对路径。其他目录可直接读写，工作授权及过期编辑检查保留。
 - [群聊诊断](../openspec/changes/distinguish-group-tool-and-notice-failures/tasks.md)区分回复、工具尝试和后台通知。公开成员图片只回放引用，按需读取。

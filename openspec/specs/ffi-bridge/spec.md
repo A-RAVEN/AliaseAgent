@@ -3,9 +3,7 @@
 ## Purpose
 
 规定 旧核心 与 C++ 动态库之间那层桥的接口形状：导出的符号名、入参 JSON、返回的可解析 JSON、以及失败时的统一形状（`ok:false` + `error`，不带成功字段）。图片相关的两个入口是 `read_image`（读工作区位图）与 `read_clipboard_image`（把剪贴板位图落成 PNG，且必须能注入剪贴板来源，让测试二进制永远不碰真实的 Win32 剪贴板、也不开窗口）。
-
 ## Requirements
-
 ### Requirement: Dynamic library loading
 The system SHALL load the C++ Sidecar dynamic library at 旧界面框架 application startup using `原生接口`, supporting `.so` (Linux), `.dylib` (Mac), and `.dll` (Windows).
 
@@ -56,7 +54,7 @@ The system SHALL provide a C function `send_message` whose first parameter is th
 
 #### Scenario: Thinking disabled
 - **WHEN** 旧核心 calls `send_message` with `thinking_mode = "disabled"` or empty string
-- **THEN** the C++ side sends no thinking configuration and uses default max_tokens
+- **THEN** the C++ side explicitly disables thinking and leaves the output length to the provider
 
 #### Scenario: Invalid parameters
 - **WHEN** 旧核心 calls `send_message` with an invalid context-independent parameter (for example malformed messages JSON)
@@ -69,6 +67,10 @@ The system SHALL provide a C function `send_message` whose first parameter is th
 #### Scenario: Unknown context
 - **WHEN** 旧核心 calls `send_message` with an unknown context handle
 - **THEN** C++ returns a negative code, delivers `unknown_context` through on_done, and does not enqueue the request
+
+#### Scenario: Versioned gateway budget
+- **WHEN** the Rust host calls `send_message_with_userdata_v2` with the resolved output budget
+- **THEN** the transport SHALL send a positive budget as `max_tokens`, omit it for zero, and preserve the original ABI for callers of the legacy export
 
 ### Requirement: Streaming text callback
 The system SHALL invoke the `on_chunk` callback from C++ to 旧核心 for each text chunk received from the model API via SSE.
@@ -180,6 +182,7 @@ The 旧核心 bridge SHALL assign a unique monotonically-increasing `request_id`
 #### Scenario: Cancel does not reach another context
 - **WHEN** two contexts each have a request in flight and one context cancels its own
 - **THEN** only that context's request aborts; the other context's request keeps streaming
+
 ### Requirement: read_image via FFI
 
 The dynamic library SHALL export `read_image(const char* handle, const char* request_json)` where `handle` is the context handle and `request_json` is `{"path":"…"}`. It SHALL return a NUL-terminated UTF-8 JSON string owned by the calling thread's result buffer: `{"ok":true,"content":"…","image":{…}}` on success, `{"ok":false,"error":"…"}` on failure. 旧核心 SHALL resolve the symbol at startup and a missing symbol SHALL surface as a startup error naming the function, not a crash.

@@ -4,7 +4,11 @@
 定义 `read_file` / `write_file` / `edit_file` 三个文件工具的对外行为：怎么读、怎么写、怎么改，以及在哪些情况下必须拒绝、拒绝时给什么文案。
 ## Requirements
 ### Requirement: read_file with line numbers and partial reading
-The `read_file` tool SHALL return file content with 1-indexed line number prefixes (cat -n format). It SHALL support optional `offset` (start line) and `limit` (line count) parameters for partial reading. Files exceeding 2000 lines SHALL be truncated with a notice when read without offset/limit. Invalid offset values SHALL return an error.
+The `read_file` tool SHALL return file content with 1-indexed line number prefixes (cat -n format). It SHALL support optional `offset` (start line) and `limit` (line count) parameters for partial reading. Files exceeding 2000 lines SHALL be truncated with a notice when read without offset/limit. Invalid offset values SHALL return an error. An optional positive `column` SHALL start the first selected line at a one-based Unicode scalar position. Additional lines start at column one. File size alone SHALL NOT reject a readable page. When rendering a shortened page the caller SHALL see where to resume from the end of the visible prefix.
+
+#### Scenario: Long first line
+- **WHEN** a file larger than 10 MiB has a first line too long to show in a model preview
+- **THEN** the model can resume at the next undisplayed character using offset and column, without skipping the middle of that line
 
 #### Scenario: Full file read with line numbers
 - **WHEN** `read_file` is called with only a path
@@ -42,7 +46,7 @@ The system SHALL provide a `write_file` tool that creates a new file (including 
 - **THEN** the response SHALL be `{"ok":false, "error":"Access denied: path outside workspace"}`
 
 ### Requirement: edit_file with exact string matching
-The `edit_file` tool SHALL accept a required `edits` array of 1..N replacement pairs `{old_text, new_text, replace_all?}`, replacing the former single-pair top-level fields (`old_text`/`new_text`/`replace_all` are removed — BREAKING). Each pair's `old_text` SHALL be non-empty (empty string rejected immediately with `{"ok":false,"error":"old_text must not be empty"}`). All replacements SHALL be validated against the original file content first; if any `old_text` is absent, or matches multiple locations without `replace_all:true`, the entire request SHALL fail with zero modifications. Overlapping match ranges between different edit pairs SHALL be rejected. After all validations pass, replacements SHALL be applied in reverse order of their per-hit byte offsets in the original content (every individual hit position, not per-pair, not array order — a `replace_all` pair contributes all its hit positions) so earlier positions are unaffected. Each pair SHALL independently support `replace_all:true`. The three-tier matching (exact → whitespace-normalized → diagnostic) SHALL apply per pair. The existing protections SHALL remain in effect for the whole request: non-text files (NUL in first 512 bytes) rejected, files larger than 1MB rejected, directories rejected.
+The `edit_file` tool SHALL accept a required `edits` array of 1..N replacement pairs `{old_text, new_text, replace_all?}`, replacing the former single-pair top-level fields (`old_text`/`new_text`/`replace_all` are removed — BREAKING). Each pair's `old_text` SHALL be non-empty (empty string rejected immediately with `{"ok":false,"error":"old_text must not be empty"}`). All replacements SHALL be validated against the original file content first; if any `old_text` is absent, or matches multiple locations without `replace_all:true`, the entire request SHALL fail with zero modifications. Overlapping match ranges between different edit pairs SHALL be rejected. After all validations pass, replacements SHALL be applied in reverse order of their per-hit byte offsets in the original content (every individual hit position, not per-pair, not array order — a `replace_all` pair contributes all its hit positions) so earlier positions are unaffected. Each pair SHALL independently support `replace_all:true`. The three-tier matching (exact → whitespace-normalized → diagnostic) SHALL apply per pair. The existing protections SHALL remain in effect for the whole request: non-text files (NUL in first 512 bytes) rejected, directories rejected.
 
 #### Scenario: Single replacement
 - **WHEN** `edit_file` is called with `{"path": "main", "edits": [{"old_text": "a", "new_text": "b"}]}`
@@ -73,17 +77,17 @@ The `edit_file` tool SHALL accept a required `edits` array of 1..N replacement p
 - **WHEN** `edits` is empty or missing
 - **THEN** the response SHALL be `{"ok":false, "error":"edits must contain at least one replacement"}`
 
-#### Scenario: Edits array length limit
-- **WHEN** `edits` contains more than 100 pairs
-- **THEN** the response SHALL be `{"ok":false}` with an error indicating the length limit is exceeded, and no edits are applied
+#### Scenario: Large edit batch
+- **WHEN** more than 100 valid non-overlapping pairs match
+- **THEN** the tool SHALL apply the batch atomically
 
 #### Scenario: Empty old_text rejected
 - **WHEN** any pair's `old_text` is an empty string
 - **THEN** the response SHALL be `{"ok":false, "error":"old_text must not be empty"}` and no edits are applied (prevents an infinite replace loop)
 
 #### Scenario: Existing protections retained
-- **WHEN** the target file is binary (NUL in first 512 bytes) or larger than 1MB
-- **THEN** the request SHALL fail with the existing error messages (`"Cannot edit binary or non-text file"` / `"File too large for edit_file (>1MB)"`) and no edits are applied
+- **WHEN** the target file is binary (NUL in first 512 bytes)
+- **THEN** the request SHALL fail with the binary-file error and no edits are applied
 
 ### Requirement: Whitespace-normalized matching
 When exact matching fails, the system SHALL attempt matching after normalizing whitespace (CRLF→LF, dominant indent style→spaces, trailing whitespace removal). Multiple normalized matches SHALL be rejected with line numbers, same as exact matching.
@@ -104,23 +108,27 @@ When exact matching fails, the system SHALL attempt matching after normalizing w
 When both exact and normalized matching fail, the system SHALL return diagnostic information to help the AI correct its `old_text`.
 
 #### Scenario: Closest match provided
-- **WHEN** `old_text` does not match the file even after normalization
+- **WHEN** `old_text` does not match the file even after normalization and the closest candidate can be verified within the diagnostic budget
 - **THEN** the response SHALL include the closest matching text (by edit distance), its line number, and a list of specific differences (indentation, missing characters, line endings)
 
 #### Scenario: File metadata provided
 - **WHEN** an edit fails
 - **THEN** the response SHALL include the file's detected indentation style and line ending format
 
+#### Scenario: Expensive similarity hint
+- **WHEN** the nearest line cannot be established within the diagnostic work or preview budget
+- **THEN** the tool SHALL report `diagnosis.closest_match_omitted`, identify the failed pair and retain indentation and line ending details. It SHALL leave the original file unchanged and permit cancellation.
+
 ### Requirement: Non-text file protection
-The system SHALL reject `edit_file` operations on files that appear to be non-text (NUL bytes in the first 512 bytes) or are too large for efficient matching (>1MB).
+The system SHALL reject `edit_file` operations on files that appear to be non-text (NUL bytes in the first 512 bytes).
 
 #### Scenario: Non-text file edit rejected
 - **WHEN** `edit_file` is called on a file containing NUL bytes within the first 512 bytes
 - **THEN** the response SHALL be `{"ok":false, "error":"Cannot edit binary or non-text file"}`. UTF-16 text files (NUL at every other byte) SHALL be rejected.
 
-#### Scenario: Large file edit rejected
-- **WHEN** `edit_file` is called on a file larger than 1MB
-- **THEN** the response SHALL be `{"ok":false, "error":"File too large for edit_file (>1MB)"}`
+#### Scenario: Large file edit
+- **WHEN** a valid edit targets an observed text file larger than 1MB
+- **THEN** the edit SHALL succeed without a fixed file size gate
 
 ### Requirement: File edit tools always available
 The `write_file` and `edit_file` tools SHALL be available independently of search-provider configuration. They SHALL be registered for an Agent when that Agent's resolved configuration includes them, alongside the other file tools allowed by that configuration; they SHALL NOT be sent to an Agent whose resolved configuration excludes them.
@@ -180,8 +188,8 @@ Observation is per path, not per line range: a `read_file` that returned only th
 
 #### Scenario: Unreadable targets keep their existing error rather than reporting not_observed
 
-- **WHEN** `edit_file` is called on a directory, on a file larger than 1MB, or on a file whose first 512 bytes contain a NUL byte, and that target was never observed
-- **THEN** the response SHALL be the existing error for that condition (`Path is a directory, not a file: …`, `File too large for edit_file (>1MB)`, or `Cannot edit binary or non-text file`) and SHALL NOT be `not_observed`
+- **WHEN** `edit_file` is called on a directory, or on a file whose first 512 bytes contain a NUL byte, and that target was never observed
+- **THEN** the response SHALL be the existing error for that condition (`Path is a directory, not a file: …`, or `Cannot edit binary or non-text file`) and SHALL NOT be `not_observed`
 
 #### Scenario: Reading an empty file counts as an observation
 
@@ -221,7 +229,7 @@ This requirement takes precedence over the existing "Diagnostic error on match f
 
 ### Requirement: edit_file reports the applied hunks
 
-A successful `edit_file` response SHALL include a `hunks` array describing what was actually replaced. Each element SHALL be `{start_line, old_text, new_text}` where `start_line` is the 1-based line number of the replacement's start in the original file, `old_text` is the exact byte sequence removed from disk, and `new_text` is the text written in its place. There SHALL be one element per applied hit position (a `replace_all` pair contributing N hits produces N elements), ordered by ascending start offset. When whitespace-normalized matching produced the hit, `old_text` SHALL be the bytes actually replaced, not the caller's original `old_text`. The existing `replacements` count and optional `matched_with` field SHALL be unchanged. When the serialized `hunks` would exceed **1MB** (the same bound `edit_file` already applies to the file itself), the response SHALL omit `hunks` and instead carry `"hunks_omitted": "too large"` together with the unchanged `replacements` count — the omission SHALL be stated, never silent.
+A successful `edit_file` response SHALL include a `hunks` array describing what was actually replaced. Each element SHALL be `{start_line, old_text, new_text}` where `start_line` is the 1-based line number of the replacement's start in the original file, `old_text` is the exact byte sequence removed from disk, and `new_text` is the text written in its place. There SHALL be one element per applied hit position (a `replace_all` pair contributing N hits produces N elements), ordered by ascending start offset. When whitespace-normalized matching produced the hit, `old_text` SHALL be the bytes actually replaced, not the caller's original `old_text`. The existing `replacements` count and optional `matched_with` field SHALL be unchanged. When the serialized `hunks` would exceed **1MB**, the response SHALL omit `hunks` and instead carry `"hunks_omitted": "too large"` together with the unchanged `replacements` count — the omission SHALL be stated, never silent.
 
 #### Scenario: Line numbers and exact replaced bytes
 
@@ -252,4 +260,3 @@ A successful `edit_file` response SHALL include a `hunks` array describing what 
 
 - **WHEN** a successful edit produces hunks whose serialized form would exceed 1MB (for example a single-character `replace_all` over a large file)
 - **THEN** the response SHALL carry `{"ok":true, "replacements": N, "hunks_omitted":"too large"}` with no `hunks` key, and the file SHALL contain the fully applied edit
-

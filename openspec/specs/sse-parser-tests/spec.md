@@ -1,9 +1,7 @@
 ## Purpose
 
 约束 SSE 流解析：各类事件被正确切分，截断与非法帧不崩。测试覆盖文本、思考、工具调用、结束标记和错误事件，也验证混合事件流与未知事件的处理。
-
 ## Requirements
-
 ### Requirement: Parse text delta event
 The C++ SSE parser SHALL extract and deliver text content from content_block_delta events.
 
@@ -40,7 +38,7 @@ The C++ SSE parser SHALL accumulate input_json_delta fragments and deliver the c
 
 #### Scenario: tool_use input_json parse failure
 - **WHEN** SSE stream contains content_block_start → malformed input_json_delta (not valid JSON) → content_block_stop
-- **THEN** LOG_ERR is emitted and on_tool_call delivers the tool_use JSON without the "input" field
+- **THEN** the parser SHALL report a failure without invoking on_tool_call for the malformed block and retain subsequent stop reason and usage
 
 ### Requirement: Parse thinking block events
 The C++ SSE parser SHALL accumulate thinking and signature deltas and deliver at content_block_stop.

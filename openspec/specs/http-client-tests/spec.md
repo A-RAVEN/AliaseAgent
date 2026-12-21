@@ -1,9 +1,7 @@
 ## Purpose
 
 约束 HTTP 请求构造与错误处理：请求形状可断言，错误码不被吞。测试覆盖请求头、请求体和默认地址，以及 API 密钥、JSON 输入、请求标识和非成功响应的处理。
-
 ## Requirements
-
 ### Requirement: HTTP request construction
 The C++ Sidecar SHALL construct HTTP POST requests with correct headers and JSON body.
 
@@ -13,7 +11,7 @@ The C++ Sidecar SHALL construct HTTP POST requests with correct headers and JSON
 
 #### Scenario: Request body includes all fields
 - **WHEN** build_request constructs an HTTP request with all fields present
-- **THEN** the JSON body includes model, messages, system, tools, stream:true, and max_tokens:4096 fields
+- **THEN** the JSON body includes model, messages, system, tools, stream:true, and the supplied max_tokens when specified
 
 #### Scenario: Optional fields omitted when empty
 - **WHEN** system is empty/null or tools is empty/null
