@@ -10,7 +10,7 @@
 
 遵守[项目第一原则](../AGENTS.md)，按[全量修复方案](../openspec/changes/simplify-everyday-agent-interactions/design.md)处理[20 项审计发现](../openspec/changes/simplify-everyday-agent-interactions/audit.md)。先把退出账号和撤销配对移出容易误触的位置。随后分开任务记录与公开回答，合并同一问题的进度及失败提示，再完成群附件读取与视频路径识别。最后简化建群、模型、记忆及服务设置，调整桌面恢复通知。
 
-日常交互保留原有验收缺口，沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。第七批可独立推进视频生成候选判断，不能抵消日常交互未通过的项目。
+日常交互保留原有验收缺口，沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。第七批的原群交付失败，视频生成已在群外补完。日常交互的原验收缺口仍保留。
 
 ### 群聊阅读方式（第二阶段已在开发版实测，真实摘要未验）
 
@@ -62,8 +62,8 @@
 
 1. **[视频附件、原生理解、概览与连续帧读取](../openspec/changes/add-native-video-and-frame-reading/proposal.md)**。先让群消息可以保存、播放和定位视频。按每位成员的网关目录声明和接口能力判断，能原生读视频时默认直接发送视频，无需维护型号表。能看图的成员都可按需查看带时间戳的概览、逐帧复查或放大局部，包括原生模型可能漏看的短暂事件。纯文本成员可使用用户明确配置的视觉模型。
    - [本轮补充](../openspec/changes/add-native-video-and-frame-reading/tasks.md)让旧模板继承视频读取能力。桌面粘贴本机 MP4 后可随消息发送可播放的卡片，成员也可按权限主动查看本地视频。工作区只用于解析相对路径。用户附加文件和成员自行读取分别授权。
-2. **[异步视频生成](../openspec/changes/add-async-video-generation/proposal.md)**。在群视频附件、权限和公开交付能力就绪后，沿用生图的全局与模板目标选择方式提交作业。等待时可继续聊天，完成后可播放、分享和再次分析。输入与生成能力分开判断，重连或重启不能重复提交。
-   - [第七批开发协作](../openspec/changes/evaluate-autonomous-group-development/proposal.md)已立项。由 Codex 在原开发群只给目标和边界，群主自行安排工作，成员自行决定是否开子群。以异步视频生成为完整开发目标，覆盖选择、提交、恢复和交付。按产品变更核对工程结果，另按原始记录核对实际分工。不预设委托总时长。
+2. **[异步视频生成](../openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)** 已接入开发版。可分别设置默认和模板模型，按原请求防重复提交，取回后由成员主动分享。PC 设置和空作业已验，提交、恢复和分享有受控回归，未实际调用计费生成。
+   - [第七批开发协作](../openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)已完成评估。原群自主分工，两名成员交付，后端三次退回后无人继续认领。原代码编译失败，后续由主审补完。保留原始委托、观察范围和修正归属。
 
 [视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
 

@@ -21,4 +21,4 @@
 
 ## Impact
 
-依赖[群视频附件](../add-native-video-and-frame-reading/specs/group-video-attachments/spec.md)。涉及 Rust Provider、模板、工具桥、作业存储和 CLI，以及 Web 设置与群聊。用户最终应能在原群打开生成的视频。真实生成依赖可用且获准的上游，可能计费。本次未确认这项条件，不能从模型名、图片接口或本地播放结果推断生成成功。
+依赖[群视频附件](../../add-native-video-and-frame-reading/specs/group-video-attachments/spec.md)。涉及 Rust Provider、模板、工具桥、作业存储和 CLI，以及 Web 设置与群聊。用户最终应能在原群打开生成的视频。真实生成依赖可用且获准的上游，可能计费。本次未确认这项条件，不能从模型名、图片接口或本地播放结果推断生成成功。
