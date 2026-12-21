@@ -9,6 +9,8 @@
 
 ## 日常交互优先修复
 
+- [ ] [修复群聊任务交接](openspec/changes/fix-group-work-handoffs/tasks.md)，让派工说明送达，退回时优先找原执行者，无人接手时及时交回群主。
+
 - [x] [首轮运行限制清理](openspec/changes/archive/2026-12-21-remove-arbitrary-runtime-limits/execution.md)，开发群最高推理档按模型能力确定输出预算，跨群委托按授权和实际结果结束。
 - [x] [统一清理剩余八类运行限制](openspec/changes/archive/2026-12-21-remove-remaining-runtime-bottlenecks/execution.md)，长结果支持续读，近期问答直接可见，向上滚动自动加载历史。
 

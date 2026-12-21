@@ -6,6 +6,12 @@
 
 ## 2026-12-21 活跃变更
 
+### 下次开发群派工前先修复任务交接（已立项）
+
+[第七批原群记录](../openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)显示，群主两次点名，原执行者最后收到的上下文却停在自己上次发言。群主在成员回应前已用掉一次待领提醒，最后无人接手。
+
+[修复群聊任务交接](../openspec/changes/fix-group-work-handoffs/proposal.md)按依赖顺序推进。先确保被点名的人实际读得到派工说明，再让退回的工作带着修改意见优先回到原执行者，接手仍须正式认领。最后让群主在收到接手结果后用剩余轮次改派、自领或结清。全程无需用户催办，交接细节留在过程里。
+
 ### 优先修复日常交互（前四批已完成代码与分项回归，整体验收进行中）
 
 遵守[项目第一原则](../AGENTS.md)，按[全量修复方案](../openspec/changes/simplify-everyday-agent-interactions/design.md)处理[20 项审计发现](../openspec/changes/simplify-everyday-agent-interactions/audit.md)。先把退出账号和撤销配对移出容易误触的位置。随后分开任务记录与公开回答，合并同一问题的进度及失败提示，再完成群附件读取与视频路径识别。最后简化建群、模型、记忆及服务设置，调整桌面恢复通知。
