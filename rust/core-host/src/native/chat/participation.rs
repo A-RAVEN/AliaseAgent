@@ -84,7 +84,7 @@ const PENDING: &str =
  OR (n.kind='review' AND e.can_read AND e.can_delegate AND EXISTS(
  SELECT 1 FROM group_work w JOIN sessions s ON s.id=w.sid JOIN delegations d ON d.id=w.request_id
  WHERE w.id=n.ref AND w.sid=e.target AND w.updated=n.version AND w.state='submitted'
- AND s.owner_member_id=e.id AND d.id=n.request AND d.deadline>unixepoch('subsec')*1000 AND d.status IN ('accepted','running'))))";
+ AND s.owner_member_id=e.id AND d.id=n.request AND d.status IN ('accepted','running'))))";
 
 pub(super) fn pending(c: &Connection, source: &str, member: &str) -> Result<bool, RpcError> {
     Ok(c.query_row(

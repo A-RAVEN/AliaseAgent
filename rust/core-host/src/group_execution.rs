@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 
 use crate::execution::{ExecCommand, ExecInput, ExecSink};
 
-const MAX_QUEUE: usize = 4096;
 const MAX_ID: usize = 256;
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -358,10 +357,6 @@ impl Group {
             || admission.max_rounds > 100
         {
             return Err("invalid_group_admission");
-        }
-        // The queue is for outstanding work. The deduplication keys also cover settled sends.
-        if self.requests.len() >= MAX_QUEUE {
-            return Err("group_queue_limit");
         }
         let member_ids: HashSet<&str> = admission
             .members

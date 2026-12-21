@@ -1964,7 +1964,7 @@ async fn delegation_history_and_ancestry_use_real_records() {
     let core = fixture::core(&scratch.0);
     let sid = tracked_group(&core);
     let t = work_turn(&core, &sid, "A");
-    let deadline = now_ms() + 110_000;
+    let legacy_deadline = 1;
     {
         let c = db(&core).unwrap();
         let insert = |id: usize, src: &str, source_send: &str, dest: &str, dest_send: &str, end: i64| {
@@ -1977,16 +1977,14 @@ async fn delegation_history_and_ancestry_use_real_records() {
         };
         for n in 1..=10 {
             let dest = if n == 1 { sid.clone() } else { format!("ancestor-{}", n-1) };
-            insert(n, &format!("ancestor-{n}"), "task", &dest, "task", deadline + (n as i64 - 1)*5_000);
+            insert(n, &format!("ancestor-{n}"), "task", &dest, "task", legacy_deadline);
         }
-        assert_eq!(cross::budget(&c, &t, "fresh").unwrap(), deadline - 5_000);
-        assert_eq!(cross::budget(&c, &t, "ancestor-10").unwrap_err().message, "delegation_cycle");
-        insert(11, "ancestor-2", "task", "ancestor-10", "task", deadline);
-        assert_eq!(cross::budget(&c, &t, "fresh").unwrap_err().message, "delegation_cycle");
-        c.execute("UPDATE delegations SET deadline=1 WHERE id='d-9'", []).unwrap();
-        assert_eq!(cross::budget(&c, &t, "fresh").unwrap_err().message, "delegation_timeout");
+        cross::check_ancestry(&c, &t, "fresh").unwrap();
+        assert_eq!(cross::check_ancestry(&c, &t, "ancestor-10").unwrap_err().message, "delegation_cycle");
+        insert(11, "ancestor-2", "task", "ancestor-10", "task", legacy_deadline);
+        assert_eq!(cross::check_ancestry(&c, &t, "fresh").unwrap_err().message, "delegation_cycle");
         for n in 12..=61 {
-            insert(n, &sid, "task", "other", &format!("send-{n}"), deadline);
+            insert(n, &sid, "task", "other", &format!("send-{n}"), legacy_deadline);
         }
     }
     let list = store::handle(&core, "group.list", &json!({})).await.unwrap().unwrap();
@@ -2045,6 +2043,12 @@ async fn cross_group_projection_and_decision() {
     {
         let c = db(&core).unwrap();
         assert!(cross::prepare(&c, &a, &p).unwrap().1);
+        assert!(c.query_row(
+            "SELECT deadline IS NULL FROM delegations WHERE target_send=?",
+            [&r.client], |row| row.get::<_, bool>(0),
+        ).unwrap());
+        c.execute("UPDATE delegations SET created=? WHERE target_send=?",
+            params![now_ms() - 300_000, r.client]).unwrap();
         let mut changed = p.clone();
         changed["text"] = json!("conflict");
         assert!(cross::prepare(&c, &a, &changed).is_err());
@@ -2085,19 +2089,8 @@ async fn cross_group_projection_and_decision() {
     {
         let c = db(&core).unwrap();
         cross::live(&c, &b).unwrap();
-        c.execute(
-            "UPDATE delegations SET deadline=1 WHERE target_send=?",
-            [&r.client],
-        )
-        .unwrap();
-        assert!(cross::live(&c, &b).is_err());
-        c.execute(
-            "UPDATE delegations SET deadline=? WHERE target_send=?",
-            params![now_ms() + 40000, r.client],
-        )
-        .unwrap();
-        assert!(cross::budget(&c, &b, &sid).is_err());
-        assert!(cross::budget(&c, &b, "other").unwrap() <= now_ms() + 35000);
+        assert!(cross::check_ancestry(&c, &b, &sid).is_err());
+        cross::check_ancestry(&c, &b, "other").unwrap();
         c.execute(
             "UPDATE external_participants SET revoked=? WHERE target=?",
             params![now_ms(), target],

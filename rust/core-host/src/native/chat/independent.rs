@@ -254,7 +254,6 @@ pub(super) fn prepare(
         if let Some(prev)=opt(p,"previousRequestId")? && !c.query_row("SELECT EXISTS(SELECT 1 FROM delegations WHERE id=? AND participant=? AND operation='send')",params![prev,a["id"].as_str()],|r|r.get::<_,bool>(0))?{return Err(invalid("无法引用此请求"))}
         d["requestId"] = json!(new_id());
         d["clientSendId"] = json!(new_id());
-        d["deadline"] = json!(now_ms() + 240000);
     }
     Ok((d, false))
 }
@@ -268,11 +267,11 @@ pub(super) fn record(c: &Connection, d: &Value, seq: i64) -> Result<Vec<Value>, 
         return Err(invalid(DENIED));
     }
     if let Some(req) = s("requestId") {
-        if a["delegate"] != true || d["deadline"].as_i64().is_none_or(|end| end <= now_ms()) {
+        if a["delegate"] != true {
             return Err(invalid(DENIED));
         }
-        c.execute("INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,previous,deadline,status,created)
-    VALUES(?,'@caller',?,?,?,'send',?,?,?,?,?,?,'accepted',?)",params![req,id,s("clientRequestId"),s("fingerprint"),s("groupId"),s("participantId"),s("clientSendId"),seq,s("previousRequestId"),d["deadline"].as_i64(),now_ms()])?;
+        c.execute("INSERT INTO delegations(id,source,member,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,previous,status,created)
+    VALUES(?,'@caller',?,?,?,'send',?,?,?,?,?,'accepted',?)",params![req,id,s("clientRequestId"),s("fingerprint"),s("groupId"),s("participantId"),s("clientSendId"),seq,s("previousRequestId"),now_ms()])?;
     }
     if let Some(recipient) = opt(d, "notifyParticipantId")? {
         if recipient==required(&a,"id")? || !c.query_row("SELECT EXISTS(SELECT 1 FROM external_participants WHERE id=? AND target=? AND revoked IS NULL AND can_read)",params![recipient,s("groupId")],|r|r.get::<_,bool>(0))?{return Err(invalid("请选择本群可接收通知的其他参与者"))}

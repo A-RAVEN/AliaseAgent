@@ -10,9 +10,9 @@ use store::cross as admin;
 pub(super) fn live(c: &Connection, t: &Turn) -> Result<(), RpcError> {
     if let Some(id)=t.lease["requestId"].as_str()
         && c.query_row("SELECT EXISTS(SELECT 1 FROM delegations d JOIN external_participants e ON e.id=d.participant
-           WHERE d.id=? AND d.target=? AND (d.status NOT IN ('accepted','running') OR d.deadline<=? OR e.revoked IS NOT NULL
+           WHERE d.id=? AND d.target=? AND (d.status NOT IN ('accepted','running') OR e.revoked IS NOT NULL
            OR (d.source<>'@caller' AND NOT EXISTS(SELECT 1 FROM group_work w WHERE w.sid=d.source AND w.execution=d.execution AND w.state='active'))))",
-           params![id,t.sid,now_ms()],|r|r.get::<_,bool>(0))? {
+           params![id,t.sid],|r|r.get::<_,bool>(0))? {
           return Err(invalid("delegation_expired"))
     }
     Ok(())
@@ -113,22 +113,26 @@ fn create(t: &Turn, p: &Value) -> RpcResult {
         json!({"groupId":id,"requestId":v["requestId"],"members":roster,"ownerKind":g["ownerKind"],"workspaceShared":p["shareWorkspace"]==true}),
     )
 }
-pub(super) fn budget(c: &Connection, t: &Turn, target: &str) -> Result<i64, RpcError> {
-    let mut deadline = now_ms() + 240000;
+// Follow the actual send chain. Work is bounded by its grant, not by elapsed time.
+pub(super) fn check_ancestry(c: &Connection, t: &Turn, target: &str) -> Result<(), RpcError> {
     let mut group = t.sid.clone();
     let mut client = t.task().map(str::to_owned);
     let mut visited = HashSet::new();
+    let mut parent = c.prepare(
+        "SELECT source,source_send FROM delegations WHERE target=? AND target_send=?",
+    )?;
     loop {
         if group == target || !visited.insert(group.clone()) {
             return Err(invalid("delegation_cycle"));
         }
-        let Some((src,send,end))=c.query_row("SELECT source,source_send,deadline FROM delegations WHERE target=? AND target_send=?",params![group,client],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?))).optional()? else{return Ok(deadline)};
-        deadline = deadline.min(end.saturating_sub(5000));
-        if deadline <= now_ms() {
-            return Err(invalid("delegation_timeout"));
-        }
-        group = src;
-        client = send;
+        let Some(send) = client else { return Ok(()) };
+        let Some(origin) = parent
+            .query_row(params![group, send], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?
+        else {
+            return Ok(());
+        };
+        (group, client) = origin;
     }
 }
 pub(super) fn prepare(c: &Connection, t: &Turn, p: &Value) -> Result<(Value, bool), RpcError> {
@@ -186,7 +190,7 @@ pub(super) fn prepare(c: &Connection, t: &Turn, p: &Value) -> Result<(Value, boo
     }
     d["requestId"] = json!(new_id());
     d["clientSendId"] = json!(new_id());
-    d["deadline"] = json!(budget(c, t, sid)?);
+    check_ancestry(c, t, sid)?;
     d["fingerprint"] = json!(fp);
     Ok((d, false))
 }
@@ -197,11 +201,11 @@ pub(super) fn record(
     seq: i64,
 ) -> Result<Vec<Value>, RpcError> {
     let a = access(c, t, d, "send")?;
-    if a["id"] != d["participantId"] || d["deadline"].as_i64().unwrap_or(0) <= now_ms() {
+    if a["id"] != d["participantId"] {
         return Err(invalid("authorization_changed"));
     }
     let s = |k: &str| d[k].as_str();
-    c.execute("INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,previous,deadline,status,created) VALUES(?,?,?,?,?,?,?,'send',?,?,?,?,?,?,'accepted',?)",params![s("requestId"),t.sid,t.member(),t.task(),t.work_execution,s("clientRequestId"),s("fingerprint"),s("groupId"),s("participantId"),s("clientSendId"),seq,s("previousRequestId"),d["deadline"].as_i64(),now_ms()])?;
+    c.execute("INSERT INTO delegations(id,source,member,source_send,execution,client_key,fingerprint,operation,target,participant,target_send,trigger_seq,previous,status,created) VALUES(?,?,?,?,?,?,?,'send',?,?,?,?,?,'accepted',?)",params![s("requestId"),t.sid,t.member(),t.task(),t.work_execution,s("clientRequestId"),s("fingerprint"),s("groupId"),s("participantId"),s("clientSendId"),seq,s("previousRequestId"),now_ms()])?;
     if d["tasks"].is_null() {
         return Ok(vec![]);
     }
@@ -307,13 +311,11 @@ pub(super) fn verify_decision(c: &Connection, t: &Turn, p: &Value, cancel: bool)
             WHERE id=?
             AND participant=?
             AND execution=?
-            AND status='running'
-            AND deadline>?",
+            AND status='running'",
             params![
                 required(p, "requestId")?,
                 a["id"].as_str(),
-                t.work_execution,
-                now_ms()
+                t.work_execution
             ],
             |r| r.get::<_, String>(0)
         )
@@ -336,8 +338,7 @@ pub(super) fn supervise(core: Core, sid: String, id: String) {
             tokio::time::sleep(Duration::from_millis(250)).await;
             let state = db(&core).and_then(|c| {
                 Ok(c.query_row(
-                    "SELECT deadline>?
-            AND e.revoked IS NULL
+                    "SELECT e.revoked IS NULL
             AND (d.source='@caller' OR EXISTS(SELECT 1
             FROM group_work w
             WHERE w.sid=d.source
@@ -347,7 +348,7 @@ pub(super) fn supervise(core: Core, sid: String, id: String) {
             JOIN external_participants e ON e.id=d.participant
             WHERE d.id=?
             AND d.status IN ('accepted','running')",
-                    params![now_ms(), id],
+                    [&id],
                     |r| r.get::<_, bool>(0),
                 )
                 .optional()?)

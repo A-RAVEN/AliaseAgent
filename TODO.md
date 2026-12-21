@@ -9,6 +9,8 @@
 
 ## 日常交互优先修复
 
+- [ ] [统一清理剩余八类运行限制](openspec/changes/remove-remaining-runtime-bottlenecks/tasks.md)，优先保证长工具结果可续读、核心和慢连接稳定、大对话可打开
+
 - [ ] [修复 20 项交互问题](openspec/changes/simplify-everyday-agent-interactions/tasks.md)，涵盖账号保护、聊天与协作、附件、配置和恢复通知。[方案与验收边界](openspec/changes/simplify-everyday-agent-interactions/design.md)
 - [x] [群聊协作折叠第一阶段](openspec/changes/fold-group-collaboration-messages/tasks.md)，[第四批实测](openspec/changes/fold-group-collaboration-messages/execution.md)验证展开、定位及恢复默认，保留完整原文和成员上下文。
 - [ ] [群聊阅读第二阶段](openspec/changes/fold-group-collaboration-messages/tasks.md)，按工作记录归入过程和交付，支持默认、全部消息与独立摘要。保留[第五批反例](openspec/changes/simplify-everyday-agent-interactions/batch-5.md)，核对默认视图及原发言。
@@ -16,7 +18,8 @@
 ## 群聊视频能力
 
 - [ ] [群视频附件、默认原生理解、概览与连续帧精读](openspec/changes/add-native-video-and-frame-reading/tasks.md)
-- [ ] [异步视频生成与群内交付](openspec/changes/add-async-video-generation/tasks.md)，依赖前一项的附件与权限
+- [ ] [第七批开发群自主分工](openspec/changes/evaluate-autonomous-group-development/tasks.md)，以异步视频生成全流程为开发目标，观察实际组织方式与工程结果
+- [ ] [异步视频生成与群内交付](openspec/changes/add-async-video-generation/tasks.md)，依赖群视频附件与权限
 
 ## 2026-12-19 活跃变更清理
 

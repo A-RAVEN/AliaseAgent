@@ -368,13 +368,9 @@ impl Job<'_> {
             (src, settings.revision)
         };
         let mut metering = json!({});
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(180),
-            self.upload(&src, &rev, &request, &mut metering),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok);
+        // The gateway handles stalled transfers. Queue time and active streaming
+        // must not invalidate a healthy, already authorized request.
+        let result = self.upload(&src, &rev, &request, &mut metering).await.ok();
         let cfg = store::load_config(core);
         let c = db(core)?;
         let current = cfg
@@ -956,6 +952,11 @@ mod tests {
         );
         assert!(!actual.to_string().contains("do not inherit"));
         assert!(actual["tools"].as_array().is_none_or(Vec::is_empty));
+        // Advancing Tokio's clock must not interrupt a live transfer.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(181)).await;
+        tokio::task::yield_now().await;
+        tokio::time::resume();
         assert_eq!(rpc(&core, None, &p).await.unwrap()["status"], "pending");
         rpc(&core, None, &json!({"groupId":sid,"action":"disable"}))
             .await

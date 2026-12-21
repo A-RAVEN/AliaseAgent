@@ -12,6 +12,8 @@
 - `runtime-capacity` 处理持续工作、群协作和分页的容量约束。
 
 ### Modified Capabilities
+- `cross-group-collaboration` 让委托按实际授权和终态结束，移除固定运行期限。
+- `group-task-authorization` 区分单次等待与工作授权有效期。
 - `model-gateway` 动态输出和空闲超时。
 - `extended-thinking` 推理强度与输出解耦。
 - `context-compaction` 分离规划与真实请求。

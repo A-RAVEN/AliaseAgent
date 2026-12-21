@@ -4,13 +4,13 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-20 活跃变更
+## 2026-12-21 活跃变更
 
 ### 优先修复日常交互（前四批已完成代码与分项回归，整体验收进行中）
 
 遵守[项目第一原则](../AGENTS.md)，按[全量修复方案](../openspec/changes/simplify-everyday-agent-interactions/design.md)处理[20 项审计发现](../openspec/changes/simplify-everyday-agent-interactions/audit.md)。先把退出账号和撤销配对移出容易误触的位置。随后分开任务记录与公开回答，合并同一问题的进度及失败提示，再完成群附件读取与视频路径识别。最后简化建群、模型、记忆及服务设置，调整桌面恢复通知。
 
-本轮优先于新增视频生成功能。沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。用户能直接看到结果，仍能按需查清每一次失败和重试。
+日常交互保留原有验收缺口，沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。第七批可独立推进视频生成候选判断，不能抵消日常交互未通过的项目。
 
 ### 群聊阅读方式（第二阶段已在开发版实测，真实摘要未验）
 
@@ -52,6 +52,8 @@
 
 ### 工具调用与回报
 
+[运行限制复审](../openspec/changes/remove-arbitrary-runtime-limits/limits-audit.md)已清理委托总期限、逐层扣时、群队列条数和短版阅读总超时。[其余八类限制统一清理](../openspec/changes/remove-remaining-runtime-bottlenecks/proposal.md)已立项。先解决工具返回无法续读、核心拥堵、慢连接和大历史，再处理生图、MCP 与目录发现，最后核对视频资源和大文件引用。保留内存、授权、取消和防重复计费保护。
+
 - [本机文件](../openspec/changes/allow-local-files-beyond-workspace/tasks.md)以工作区解析相对路径。其他目录可直接读写，工作授权及过期编辑检查保留。
 - [群聊诊断](../openspec/changes/distinguish-group-tool-and-notice-failures/tasks.md)区分回复、工具尝试和后台通知。公开成员图片只回放引用，按需读取。
 - [调用前提与纠正提示](../openspec/changes/archive/2026-12-20-improve-tool-call-guidance/execution.md)根据群授权和 MCP 绑定标记工具说明，搜索错误给出正确的目录参数。实测范围见各变更执行记录。
@@ -61,6 +63,7 @@
 1. **[视频附件、原生理解、概览与连续帧读取](../openspec/changes/add-native-video-and-frame-reading/proposal.md)**。先让群消息可以保存、播放和定位视频。按每位成员的网关目录声明和接口能力判断，能原生读视频时默认直接发送视频，无需维护型号表。能看图的成员都可按需查看带时间戳的概览、逐帧复查或放大局部，包括原生模型可能漏看的短暂事件。纯文本成员可使用用户明确配置的视觉模型。
    - [本轮补充](../openspec/changes/add-native-video-and-frame-reading/tasks.md)让旧模板继承视频读取能力。桌面粘贴本机 MP4 后可随消息发送可播放的卡片，成员也可按权限主动查看本地视频。工作区只用于解析相对路径。用户附加文件和成员自行读取分别授权。
 2. **[异步视频生成](../openspec/changes/add-async-video-generation/proposal.md)**。在群视频附件、权限和公开交付能力就绪后，沿用生图的全局与模板目标选择方式提交作业。等待时可继续聊天，完成后可播放、分享和再次分析。输入与生成能力分开判断，重连或重启不能重复提交。
+   - [第七批开发协作](../openspec/changes/evaluate-autonomous-group-development/proposal.md)已立项。由 Codex 在原开发群只给目标和边界，群主自行安排工作，成员自行决定是否开子群。以异步视频生成为完整开发目标，覆盖选择、提交、恢复和交付。按产品变更核对工程结果，另按原始记录核对实际分工。不预设委托总时长。
 
 [视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
 

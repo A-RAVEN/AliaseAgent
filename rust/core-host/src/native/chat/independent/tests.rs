@@ -201,10 +201,17 @@ async fn delegation_lifetime_and_followup() {
         assert!(!prepare(&c, "solo", "delegate", &p).unwrap().1);
         p["previousRequestId"] = json!("unknown");
         assert!(prepare(&c, "solo", "delegate", &p).is_err());
-        c.execute("UPDATE delegations SET deadline=1", []).unwrap();
-        assert!(cross::live(&c, &t).is_err());
-        c.execute("UPDATE delegations SET status='cancelled'", [])
+        let receipt_before = receipt(&c, &json!({"id":a}), "k").unwrap();
+        assert_eq!(receipt_before.get("deadline"), Some(&Value::Null));
+        c.execute("UPDATE delegations SET created=?", [now_ms() - 300_000]).unwrap();
+        cross::live(&c, &t).unwrap();
+        c.execute("UPDATE delegations SET status='cancelled',deadline=1", [])
             .unwrap();
+        assert!(cross::live(&c, &t).is_err());
+        // Old receipts remain readable and replay never resurrects a cancelled request.
+        let old = receipt(&c, &json!({"id":a}), "k").unwrap();
+        assert_eq!(old["deadline"], 1);
+        assert_eq!(old["status"], "cancelled");
     }
     let outcome = invoke(&core, "solo", "events", &json!({"groupId":sid}))
         .await

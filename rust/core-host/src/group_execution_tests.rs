@@ -444,21 +444,22 @@ fn large_rosters_mentions_and_routes_still_respect_membership_and_rounds() {
 }
 
 #[test]
-fn queue_capacity_tracks_outstanding_requests_and_retains_deduplication() {
+fn queue_accepts_more_than_4096_outstanding_requests_and_retains_deduplication() {
     let mut g = group();
-    for n in 0..MAX_QUEUE {
+    for n in 0..4096 {
         admit(&mut g, &format!("request-{n}"), Some(1), None, &[], false, false, 1);
     }
     let next = json!({
         "groupId":"test","requestId":"later","userSeq":1,"rosterRevision":1,
         "members":[],"mentionedIds":[],"parallel":false,"reactionsEnabled":false,"maxRounds":1
     });
-    assert_eq!(g.admit(next.clone()), Err("group_queue_limit"));
+    assert_eq!(g.admit(next.clone()).unwrap()["accepted"], true);
+    assert_eq!(g.requests.len(), 4097);
     assert_eq!(g.next()["idle"], true);
     let mut repeated = next.clone();
     repeated["requestId"] = json!("request-0");
     assert_eq!(g.admit(repeated), Err("duplicate_group_admission"));
-    assert_eq!(g.admit(next).unwrap()["accepted"], true);
+    assert_eq!(g.admit(next), Err("duplicate_group_admission"));
 }
 
 #[test]
