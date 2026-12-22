@@ -6,7 +6,7 @@
 
 ## 2026-12-22 活跃变更
 
-本机文件、群聊诊断、视频读取与群聊阅读已按下文核对的范围同步主规格并归档。剩余三项仍活跃。[日常交互](../openspec/changes/simplify-everyday-agent-interactions/tasks.md)的实际回答仍有过程播报，[MCP 注册](../openspec/changes/add-agent-mcp-registration/execution.md)的真实操作未注册成功，[长期记忆](../openspec/changes/evaluate-long-term-group-memory/execution.md)的样本核对还不能支持分组结论。
+本机文件、群聊诊断、视频读取与群聊阅读已按下文核对的范围同步主规格并归档。新增五项音频与音乐提案，另有三项既有工作仍活跃。[日常交互](../openspec/changes/simplify-everyday-agent-interactions/tasks.md)的实际回答仍有过程播报，[MCP 注册](../openspec/changes/add-agent-mcp-registration/execution.md)的真实操作未注册成功，[长期记忆](../openspec/changes/evaluate-long-term-group-memory/execution.md)的样本核对还不能支持分组结论。
 
 ### [精简群提示词，让程序管理协作流程](../openspec/changes/archive/2026-12-22-simplify-group-prompts-and-orchestration/proposal.md)（已实施并归档）
 
@@ -82,6 +82,16 @@
    - 完整提示词和历史作业按原权限在「查看过程」中查阅，保留作业管理和 CLI 接口。计费提示放在需要确认费用的操作之前。后续异步生成工具沿用这一方式。
 
 [视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
+
+### 群聊音频与音乐分析（五项已立项，尚未实施）
+
+接在视频附件与连续帧读取之后，优先解决音乐分析与参考创作。下列顺序表示开发优先级，编辑和生成可以独立交付。先用独立内置模块保留将来插件化的空间。详见[模块边界](audio-modules.md)、[RealVoice 调研](realvoice-reference.md)与[音乐分析设计](music-analysis.md)。
+
+1. **[音频模块、群附件与时间轴](../openspec/changes/add-group-audio-timeline/proposal.md)**。先抽出独立契约和可替换的本地解码与测量模块。群聊负责授权、引用和交付。原声与视频音轨按采样点定位，声音事件能跳回原片。
+2. **[本地音乐分析与逐段比较](../openspec/changes/analyze-and-compare-music/proposal.md)**。让纯文本成员也能看节奏、重复段、动态、音色和循环接缝，支持两段对照回听。基础链路无需音频大模型或语音转写。
+3. **[和声、旋律、分轨与 MIDI](../openspec/changes/deepen-music-transcription/proposal.md)**。从实测拍点和选段深入声部与乐器，按需接入独立引擎。缺少分轨模型时仍可读清晰旋律。
+4. **[用原声片段参考创作](../openspec/changes/generate-music-from-references/proposal.md)**。依赖前两项，按需使用第三项的声部。区分风格参考、节奏控制和保留源旋律的改编，成品回到原消息比较。真实生成后端未核实。
+5. **[音频剪辑、循环与混音](../openspec/changes/edit-and-mix-group-audio/proposal.md)**。仅依赖第一项，按需复用节拍或分轨。生成后端不可用时仍可直接处理本地素材。
 
 ## 2026-12-17 归档复审后的优先工作
 

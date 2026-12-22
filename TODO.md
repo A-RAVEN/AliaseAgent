@@ -20,6 +20,14 @@
 - [x] [群聊协作折叠第一阶段](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/tasks.md)，[第四批实测](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)验证展开、定位及恢复默认，保留完整原文和成员上下文。
 - [x] [群聊阅读第二阶段](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/tasks.md)，按工作记录归入过程和交付，支持默认、全部消息与独立摘要。保留[第五批反例](openspec/changes/simplify-everyday-agent-interactions/batch-5.md)，已核对默认视图、原发言和未授权时的原文回退。真实摘要生成未验。
 
+## 群聊音频与音乐
+
+- [ ] [音频模块、群附件与时间轴](openspec/changes/add-group-audio-timeline/tasks.md)
+- [ ] [本地音乐分析与逐段比较](openspec/changes/analyze-and-compare-music/tasks.md)
+- [ ] [和声、旋律、分轨与 MIDI](openspec/changes/deepen-music-transcription/tasks.md)
+- [ ] [用原声片段参考创作](openspec/changes/generate-music-from-references/tasks.md)
+- [ ] [音频剪辑、循环与混音](openspec/changes/edit-and-mix-group-audio/tasks.md)
+
 ## 群聊视频能力
 
 - [x] [把视频生成进度放回原消息](openspec/changes/archive/2026-12-22-move-video-generation-status-into-chat/execution.md)。开发版已移除常驻栏，保留进度、取消、原作业恢复、历史记录和 CLI 操作。
