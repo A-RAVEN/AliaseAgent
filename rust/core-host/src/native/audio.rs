@@ -28,7 +28,7 @@ fn kind(b: &[u8]) -> Result<(&'static str, &'static str), RpcError> {
     }
 }
 pub fn info(v: &Video) -> Value {
-    json!({"notesAvailable":transcription::enabled(),"musicAvailable":music::enabled(),"audioId":v.id,"videoId":v.id,"filename":v.index.filename,"bytes":v.bytes.len(),"sha256":v.sha,"hasAudio":true,"durationMs":v.index.end as f64/1000.,"mimeType":kind(&v.bytes).map(|t|t.1).unwrap_or("")})
+    json!({"editAvailable":editing::enabled(),"notesAvailable":transcription::enabled(),"musicAvailable":music::enabled(),"audioId":v.id,"videoId":v.id,"filename":v.index.filename,"bytes":v.bytes.len(),"sha256":v.sha,"hasAudio":true,"durationMs":v.index.end as f64/1000.,"mimeType":kind(&v.bytes).map(|t|t.1).unwrap_or("")})
 }
 
 async fn tracks(core: &Core, b: &[u8]) -> Result<Vec<Format>, RpcError> {
@@ -122,6 +122,9 @@ pub async fn probe(core: &Core, b: &[u8]) -> Result<video::Index, RpcError> {
 type Cached = Option<((String, u32, u64, u64), Arc<Chunk>)>;
 static LAST: OnceLock<Mutex<Cached>> = OnceLock::new();
 pub async fn decode(core: &Core, v: &Video, p: &Value) -> Result<Arc<Chunk>, RpcError> {
+    decode_at(core,v,p,None).await
+}
+pub async fn decode_at(core:&Core,v:&Video,p:&Value,bounds:Option<(u64,u64)>)->Result<Arc<Chunk>,RpcError>{
     if !v.index.audio {
         return Err(bad("该媒体没有音轨"));
     }
@@ -146,14 +149,14 @@ pub async fn decode(core: &Core, v: &Video, p: &Value) -> Result<Arc<Chunk>, Rpc
         return Err(bad("请指定原片内的有效起止时间"));
     }
     let origin = (f.offset_us.max(0) as f64 * f.rate as f64 / 1e6).round() as u64;
-    let a = f.frame(start).max(origin);
+    let (a,limit)=bounds.unwrap_or_else(||(f.frame(start).max(origin),f.frame(end)));
+    if a<origin||a>=limit||limit>f.frame(end){return Err(bad("采样范围不在音轨内"))}
+
     if f.frame(end) <= origin {
         return Err(bad("所选时间在音轨开始前，没有音频覆盖"));
     }
     let max = 96 * 1024 * 1024;
-    let b = f
-        .frame(end)
-        .min(a.saturating_add(max as u64 / 4 / f.channels as u64));
+    let b = limit.min(a.saturating_add(max as u64 / 4 / f.channels as u64));
     if b <= a {
         return Err(bad("选段短于一个采样点"));
     }
@@ -204,7 +207,7 @@ pub fn wave(c: &Chunk) -> Vec<u8> {
     out.extend(b"data");
     out.extend(bytes.to_le_bytes());
     for x in &c.samples {
-        out.extend(((x.clamp(-1., 1.) * 32767.).round() as i16).to_le_bytes())
+        out.extend(((x.clamp(-1., 1.) * 32768.).round() as i16).to_le_bytes())
     }
     out
 }

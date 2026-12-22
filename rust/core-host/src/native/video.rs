@@ -40,7 +40,7 @@ impl Video {
     pub fn audio_only(&self)->bool {self.index.width==0 && self.index.audio && self.index.pts.is_empty()}
     pub fn info(&self) -> Value {
         if self.audio_only(){return audio::info(self)}
-        json!({"notesAvailable":transcription::enabled(),"musicAvailable":music::enabled(),"videoId":self.id,"filename":self.index.filename,"sha256":self.sha,"bytes":self.bytes.len(),"width":self.index.width,"height":self.index.height,
+        json!({"editAvailable":editing::enabled(),"notesAvailable":transcription::enabled(),"musicAvailable":music::enabled(),"videoId":self.id,"filename":self.index.filename,"sha256":self.sha,"bytes":self.bytes.len(),"width":self.index.width,"height":self.index.height,
         "durationMs":self.index.end as f64/1000.,"frames":self.index.pts.len(),"hasAudio":self.index.audio,"mimeType":"video/mp4"})
     }
     pub async fn clip(&self, core: &Core, p: &Value) -> Result<(Vec<u8>, i64, i64), RpcError> {

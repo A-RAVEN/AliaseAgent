@@ -275,6 +275,9 @@ async fn upload_video(socket:&mut Socket,p:&Value)->Result<Value>{
     result
 }
 
+#[path = "aliasagent/save_mix.rs"]
+mod save_mix;
+
 async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool) -> Result<Value> {
     let config = WebSocketConfig::default()
         .max_frame_size(Some(MAX_TEXT))
@@ -298,6 +301,8 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
         }
         if method=="group.draft.importVideo" && !is_mobile {
             draft_video::import(&mut socket,params).await
+        } else if matches!(method,"audio.preview"|"audio.export") && params.get("version").is_some() && params.get("dest").is_some() && !is_mobile {
+            save_mix::save(&mut socket,method,params).await
         } else if matches!(method,"music.midi"|"music.parts") && params.get("dest").is_some() && !is_mobile {
             use base64::{Engine,engine::general_purpose::STANDARD};
             use std::io::Write;

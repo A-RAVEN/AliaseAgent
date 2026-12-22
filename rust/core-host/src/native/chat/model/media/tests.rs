@@ -619,7 +619,9 @@ async fn video_template_inheritance() {
     let mut expected=vec!["read_file","read_image","video_overview","read_video_frames","audio_overview","read_audio_section"];
     if music::enabled(){expected.extend(["music_overview","read_music_section","compare_music"]);}
     if crate::native::transcription::enabled(){expected.extend(["music_notes","music_parts"]);}
+    if crate::native::editing::enabled(){expected.push("audio_preview");}
     assert_eq!(row["tools"],json!(expected));
+    for k in ["audio_edit","audio_export"]{assert_eq!(row["toolStates"][k]["enabled"],false);}
     assert_eq!(row["toolStates"]["music_midi"]["enabled"],false);
     assert_eq!(row["toolOverrides"], json!({}));
     let info = member_info(&core, &sid, "A").unwrap();
@@ -1046,18 +1048,62 @@ async fn audio_authorization_and_native_budget() {
     assert!(release(&mut history));
     let retained=json!(history).to_string();
     assert!(!retained.contains("base64") && retained.contains("startMs") && retained.contains(id));
-    #[cfg(feature="transcription")]{
-      config["agent_types"]["general"]["tool_overrides"]=json!({"music_midi":true});
+    #[cfg(any(feature="transcription",feature="editing"))]{
+      config["agent_types"]["general"]["tool_overrides"]=json!({"music_midi":true,"audio_edit":true,"audio_export":true});
       std::fs::write(&core.config,config.to_string()).unwrap();
       let cfg=Config::load(&core,&sid,Some("A")).unwrap();
       let call=json!({"name":"music_midi","id":"export","input":{"audio_id":id}});
       assert!(tool(&turn,&cfg,&call).await.is_err());
       let _task=publish_then_claim(&turn,"score","midi");
       turn.work_execution=work::snapshot(&turn).unwrap();
+      #[cfg(feature="transcription")]{
       let result=tool(&turn,&cfg,&call).await.unwrap();
       let f=result["audioRead"]["privateFile"].as_str().unwrap();
       assert!(std::fs::read(core.config.parent().unwrap().join("audio-exports").join(f)).unwrap().starts_with(b"MThd"));
       assert!(result["audioRead"].get("midi").is_none());
+      }
+      #[cfg(feature="editing")]{
+        use crate::native::editing;
+        let mut free=turn.clone();free.work_execution=None;
+        let mut edit=json!({"name":"audio_edit","input":{"audio_id":id,"sources":[{"audioId":id,"first":11,"end":6011}],"plan":{"clips":[{}]}}});
+        assert!(tool(&free,&cfg,&edit).await.is_err());
+        let info=tool(&turn,&cfg,&edit).await.unwrap()["audioRead"].clone();
+        assert_eq!(info["report"]["frames"],6000);
+        let mut read=json!({"name":"audio_preview","input":{"audio_id":id,"version":info["version"]}});
+        assert_eq!(tool(&turn,&cfg,&read).await.unwrap()["audioRead"]["sha256"],info["sha256"]);
+        let req=json!({"audioId":id,"version":info["version"]});
+        assert!(editing::rpc(&core,"audio.preview",&req,None).await.is_err());
+        read["name"]=json!("audio_export");
+        assert!(tool(&free,&cfg,&read).await.is_err());
+        let out=tool(&turn,&cfg,&read).await.unwrap();
+        let filename=out["audioRead"]["privateFile"].as_str().unwrap();
+        assert!(core.root.join("audio-exports").join(filename).is_file());
+        edit["input"]["sources"][0]["end"]=json!(99999);
+        assert!(tool(&turn,&cfg,&edit).await.is_err());
+        assert!(tool(&hidden,&cfg,&read).await.is_err());
+        let request=json!({"audioId":id,"requestId":"abort","sources":[{"audioId":id,"first":0,"end":4000}],"plan":{"clips":[{}]}});
+        let (val,cancelled)=tokio::join!(biased;editing::rpc(&core,"audio.edit",&request,None),editing::rpc(&core,"audio.cancel",&request,None));
+        assert_eq!(cancelled.unwrap()["cancelled"],true);assert!(val.is_err());
+        let count=| | db(&core).unwrap().query_row("SELECT count(*) FROM audio_versions",[],|r|r.get::<_,i64>(0)).unwrap();
+        assert_eq!(count(),1);
+        db(&core).unwrap().execute("INSERT INTO videos(id,scope,session_id,message_id,author,sha,media,timeline,created_at) SELECT 'vid_mix',scope,session_id,message_id,author,sha,media,timeline,created_at FROM videos WHERE id=?",[id]).unwrap();
+        db(&core).unwrap().execute("UPDATE messages SET attachments=json_insert(attachments,'$[#]',json_object('id','vid_mix')) WHERE id=(SELECT message_id FROM videos WHERE id='vid_mix')",[]).unwrap();
+        edit["input"]["sources"]=json!([{"audioId":id,"first":0,"end":1000},{"audioId":"vid_mix","first":2111,"end":6100}]);
+        edit["input"]["plan"]=json!({"clips":[{},{"gainDb":-6}]});
+        let pair=tool(&turn,&cfg,&edit).await.unwrap();
+        let mut other=read.clone();other["input"]["version"]=pair["audioRead"]["version"].clone();
+        db(&core).unwrap().execute("UPDATE videos SET message_id=NULL WHERE id='vid_mix'",[]).unwrap();
+        assert!(authorized(&turn,id).is_ok());
+        assert!(tool(&turn,&cfg,&other).await.is_err());
+        other["name"]=json!("audio_preview");
+        assert!(tool(&turn,&cfg,&other).await.is_err());
+        assert!(tool(&turn,&cfg,&edit).await.is_err());
+        read["name"]=json!("audio_preview");
+        assert!(tool(&turn,&cfg,&read).await.is_ok());
+        assert_eq!(count(),2);
+        let mut hidden=turn.clone();hidden.lease["visibilitySeq"]=json!(0);
+        assert!(tool(&hidden,&cfg,&read).await.is_err());
+      }
     }
     forget(&sid);
 }

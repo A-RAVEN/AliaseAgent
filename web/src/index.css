@@ -224,6 +224,7 @@
   --spacing-prompt-safe: max(12px, env(safe-area-inset-bottom));
   --z-index-video-preview: 200;
   --height-video-preview: 80vh;
+  --height-music-preview: 60vh;
   --height-group-create: 90dvh;
   --width-group-create: min(95vw, 48rem);
   --height-group-links: 38vh;
@@ -233,6 +234,7 @@
 @utility grid-cols-context-stats { grid-template-columns: var(--grid-template-columns-context-stats); }
 @utility pb-prompt-safe { padding-bottom: var(--spacing-prompt-safe); }
 @utility z-video-preview { z-index: var(--z-index-video-preview); }
+@utility max-h-music-preview { max-height: var(--height-music-preview); }
 @utility max-h-video-preview { max-height: var(--height-video-preview); }
 @utility h-group-create { height: var(--height-group-create); }
 @utility w-group-create { width: var(--width-group-create); }

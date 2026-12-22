@@ -92,6 +92,9 @@ CREATE TABLE IF NOT EXISTS automatic_artifacts (
   attachment TEXT NOT NULL, PRIMARY KEY(execution,attachment)
 );
 ")?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS audio_versions(
+      owner TEXT NOT NULL, anchor TEXT NOT NULL, version TEXT NOT NULL, info TEXT NOT NULL,
+      wav BLOB NOT NULL, PRIMARY KEY(owner,anchor,version))")?;
     // Additive for existing profiles. A pending receipt survives a failed first
     // delivery. Once attached, the message is the sole copy of its body.
     tx.execute_batch("CREATE TABLE IF NOT EXISTS tool_deliveries(

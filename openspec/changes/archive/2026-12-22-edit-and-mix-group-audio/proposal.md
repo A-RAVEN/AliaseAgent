@@ -21,4 +21,4 @@
 
 推荐第五项。独立依赖第一项和本机 FFmpeg，节拍吸附可选用第二项。无需音乐生成服务、分轨账号或第三方插件即可处理用户素材。
 
-参见[音乐设计](../../../Docs/music-analysis.md)、[模块边界与验收依据](../../../Docs/audio-modules.md)和[RealVoice 调研](../../../Docs/realvoice-reference.md)。
+参见[音乐设计](../../../../Docs/music-analysis.md)、[模块边界与验收依据](../../../../Docs/audio-modules.md)和[RealVoice 调研](../../../../Docs/realvoice-reference.md)。

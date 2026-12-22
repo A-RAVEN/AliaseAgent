@@ -3,7 +3,7 @@ use super::*;
 use crate::native::video;
 const NAMES: [&str; 3] = ["video_overview", "read_video_frames", "read_video"];
 
-const AUDIO: [&str; 9] = ["audio_overview", "read_audio_section", "read_audio","music_overview","read_music_section","compare_music","music_notes","music_parts","music_midi"];
+const AUDIO: [&str; 12] = ["audio_overview", "read_audio_section", "read_audio","music_overview","read_music_section","compare_music","music_notes","music_parts","music_midi","audio_edit","audio_preview","audio_export"];
 const CROSS: [&str; 4] = [
     "group_create_child",
     "group_external_send",
@@ -227,9 +227,10 @@ pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
     for name in AUDIO {
         let native_audio = kind.is_none() && video::audio_route(p, entry);
         let available = name != "read_audio" || native_audio;
+        let available=available && (!matches!(name,"audio_edit"|"audio_preview"|"audio_export") || crate::native::editing::enabled());
         let available=available && (!matches!(name,"music_notes"|"music_parts"|"music_midi") || crate::native::transcription::enabled());
         let available=available && (!matches!(name,"music_overview"|"read_music_section"|"compare_music") || crate::native::music::enabled());
-        let default = available && name!="music_midi"
+        let default = available && !matches!(name,"music_midi"|"audio_edit"|"audio_export")
             && (has(t, name)
                 || !t["tools"].as_array().is_none_or(Vec::is_empty)
                     && (cross_default(t)

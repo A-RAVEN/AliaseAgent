@@ -115,7 +115,7 @@ export function MusicPanel({client,id,peers,command}:Props){
    const m=r.music,delta=m.levels.stereo?.rightMinusLeftDb;
    return <p>{name} · {m.intervalMs?('约 '+Math.round(60000/m.intervalMs)+' 拍/分'):'未确定拍速'} · {delta==null?'无立体声差值':Math.abs(delta)<.1?'左右均衡':(delta>0?'右':'左')+'侧高 '+Math.abs(delta).toFixed(1)+' dB'} · {m.levels.rmsDb.toFixed(1)} dBFS</p>;
  };
- return <div className="flex max-h-[60vh] max-w-full flex-col gap-2 overflow-y-auto rounded-lg bg-slate-900 p-3 text-sm text-white" style={{width:command?540:330}}>
+ return <div className="flex max-h-music-preview max-w-full flex-col gap-2 overflow-y-auto rounded-lg bg-slate-900 p-3 text-sm text-white" style={{width:command?540:330}}>
    <div className="flex gap-3"><strong>音乐分析</strong>
     {!command&&<button type="button" className="ml-auto" onClick={()=>setOpen(false)}>收起</button>}</div>
    {!!Object.keys(labels).length&&<select className="bg-slate-800" aria-label="另一版" value={other} onChange={e=>setOther(e.target.value)}>

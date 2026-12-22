@@ -1,0 +1,9 @@
+[package]
+name = "audio-edit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+audio-contract = {path = "../audio-contract"}
+serde = {version = "1",features = ["derive"]}
+serde_json = "1"

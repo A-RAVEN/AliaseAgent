@@ -28,3 +28,12 @@
 - CLI 使用 `music.notes`，指定 `audioId`、可选 `startMs`、`endMs`、`track`。附加 `otherId` 比较相对音程与实际移调。按 `nextMs` 续读。用 `workspace.show` 指定 `target=video`、`action=notes`、`id` 看同一附件的乐谱。
 - 用 `music.midi` 传相同范围、可选校正列表 `edits`（如 `[{"index":0,"midi":61}]`）和本机新文件 `dest`。省略校正即原版，换版本要换文件名。私有草稿不会自动发送。
 - `music.parts` 列出可选引擎。有可用引擎时传 `kind`（stems、instruments、polyphony、style），分轨另传从零起的 `index` 和 `dest` 可另存 WAV。本构建未随附这些引擎权重。群中可用 `music_notes`、`music_parts`。成员的 `music_midi` 默认关闭，启用后仍需工作授权，只写资料目录中的 audio-exports。
+
+## 剪辑与混音
+
+在群里的音频或带声音的视频下点「剪辑混音」。展开片段可选起止、放置位置和淡化，展开声像、均衡与动态可调左右增益、低高频和压缩。另选附件后点「叠加」或「接到末尾」。保存新版后用版本菜单在各版之间回听，切换前先保存要保留的调整。循环交叉淡化会让单周期缩短相应时长。「循环试听」连续播放三段同版内容，跨两次接缝。另存 WAV 保存一个周期。要交付请主动把该文件作为附件发送。预览、保存和导出都不会自动发言。
+
+- CLI 用 `audio.edit` 传 `audioId`、`sources` 和 `plan`。来源逐一指定 `audioId, track, first, end`，起止为原片时间线采样帧，含首不含尾。第一份来源和主引用相同。剪辑轨对齐 `plan.clips`，每条可设 offset、gainDb、leftDb、rightDb、pan（-1 到 1）、fadeIn、fadeOut、bassDb、trebleDb、thresholdDb（超过阈值按 4 比 1 压缩）。`plan` 可选 rate、channels、crossfade、targetRmsDb。时间线偏移和淡化都以输出帧计，跨采样率在渲染时换算。默认沿用首轨的采样率，声道不一致需明确选单声道或立体声。目标响度为 RMS dBFS。
+- `audio.versions` 列出同一主引用的版本，`audio.preview` 带 `version` 读回版本计划与 WAV，`nextOffset` 为下一页字节位置。自定义 `requestId` 可用 `audio.cancel` 中止渲染。修改计划时传旧版为 `parent`。用 `workspace.show` 传 `target=video`、`action=mix`、`id`、`version` 和 `mode=loop` 在桌面看循环预览，单次播放选 play。
+- 本机 `audio.export` 传 `audioId, version, dest`，仅在新文件名保存，需文件系统支持硬链接。版本内为 PCM16 双声道或单声道 WAV，不能无损还原高位深原片，原片独立保留。看到削波提示可调低增益后再另存。单段解码按 96 MiB 浮点缓存、合计输入及混音缓冲分别按 256 MiB 保护，过大时缩短范围后重试。
+- 成员只能通过 `audio_preview` 读自己的版本信息。`audio_edit` 和 `audio_export` 默认关闭，需单独启用和工作权限，导出仅写入资料目录下的 audio-exports，不可指定路径。

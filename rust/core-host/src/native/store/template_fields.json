@@ -21,7 +21,7 @@
     "avatarPath": "已上传的头像绝对路径，空串清除"
   },
   "toolGroups": [
-    {"id": "audio", "label": "音频阅读", "tools": [{"name": "audio_overview", "summary": "本地分析音频或视频音轨的时长、声道、音量与声音事件"}, {"name": "read_audio_section", "summary": "按原片毫秒精读音轨与相邻画面时间，可指定参照区间检索相近声音"}, {"name": "read_audio", "summary": "把授权片段的原声发送到当前支持音频的模型"}, {"name": "music_overview", "summary": "音乐概览"}, {"name": "read_music_section", "summary": "精读乐句"}, {"name": "compare_music", "summary": "比较音乐"}, {"name": "music_notes", "summary": "旋律与和声"}, {"name": "music_parts", "summary": "声部与乐器"}, {"name": "music_midi", "summary": "导出 MIDI 草稿"}]},
+    {"id": "audio", "label": "音频阅读", "tools": [{"name": "audio_overview", "summary": "本地分析音频或视频音轨的时长、声道、音量与声音事件"}, {"name": "read_audio_section", "summary": "按原片毫秒精读音轨与相邻画面时间，可指定参照区间检索相近声音"}, {"name": "read_audio", "summary": "把授权片段的原声发送到当前支持音频的模型"}, {"name": "music_overview", "summary": "音乐概览"}, {"name": "read_music_section", "summary": "精读乐句"}, {"name": "compare_music", "summary": "比较音乐"}, {"name": "music_notes", "summary": "旋律与和声"}, {"name": "music_parts", "summary": "声部与乐器"}, {"name": "music_midi", "summary": "导出 MIDI 草稿"}, {"name": "audio_edit", "summary": "剪辑混音"}, {"name": "audio_preview", "summary": "查看混音"}, {"name": "audio_export", "summary": "另存混音"}]},
     {
       "id":"video",
       "label":"视频阅读",

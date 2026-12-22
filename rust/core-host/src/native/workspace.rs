@@ -90,6 +90,11 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             return Ok(())
         }
         let action=p.get("action").map_or(Some("open"),Value::as_str).ok_or_else(invalid)?;
+        if action=="mix"{
+            if p.as_object().is_none_or(|o|o.keys().any(|k|!matches!(k.as_str(),"target"|"id"|"action"|"version"|"mode")))||!matches!(p["mode"].as_str(),None|Some("loop"|"open"|"play")){return Err(invalid())}
+            video::load(core,id,"local",None)?;
+            return Ok(())
+        }
         if matches!(action,"music"|"notes"){
             if p.as_object().is_none_or(|o|o.keys().any(|k|!matches!(k.as_str(),"target"|"id"|"action"|"mode"|"otherId"|"startMs"|"endMs"|"timeMs"|"track"|"otherTrack"|"otherStartMs"|"otherEndMs"))) {return Err(invalid())}
             if p.get("mode").is_some()&&!matches!(p["mode"].as_str(),Some("open"|"switch"|"loop"|"match"|"pause")){return Err(invalid())}
@@ -251,7 +256,9 @@ fn summary(state: &Value) -> RpcResult {
             "startLine"|"endLine"|"startByte"|"endByte"|"decodedFrames"|"readyState"|"mediaError"=>value.as_u64().is_some(),
             "open"|"hasPrevious"|"hasNext"=>value.is_boolean(),
             "sourceId"=>value.as_str().is_some_and(|s|s.starts_with("vid_") && uuid::Uuid::parse_str(&s[4..]).is_ok()),
-            "loops"=>value.as_u64().is_some(),
+            "version"|"sha256"=>value.as_str().is_some_and(|s|s.len()==64&&s.bytes().all(|x|x.is_ascii_hexdigit())),
+            "periodMs"=>value.as_f64().is_some_and(|n|n>0.),
+            "loops"|"crossings"=>value.as_u64().is_some(),
             "matchedVolume"=>value.is_boolean(),
             "switchFromMs"|"switchToMs"|"rangeStartMs"|"rangeEndMs"|"timeMs"|"durationMs"=>value.as_f64().is_some_and(|n|n>=0.&&n<=86400000.),
             "muted"|"paused"|"seeked"|"loading"|"failed"=>value.is_boolean(),
@@ -469,6 +476,13 @@ mod tests {
         assert!(summary(&json!({"matched":true,"path":"private"})).is_err());
         drop(core);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn audio_mix_playback_report(){
+      let mut state=json!({"matched":true,"videoId":format!("vid_{}",new_id()),"version":"a".repeat(64),"sha256":"b".repeat(64),"periodMs":3900,"crossings":2,"timeMs":8120.5,"muted":true,"paused":false,"readyState":4,"failed":false});
+      assert_eq!(summary(&state).unwrap(),state);
+      state["version"]=json!("bad");assert!(summary(&state).is_err());
     }
 
     #[test]

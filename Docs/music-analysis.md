@@ -1,6 +1,6 @@
 # 音乐分析与参考创作设计
 
-已拆成[五项提案](RoadMap.md)，尚未实施。接续 [RealVoice 调研](realvoice-reference.md) 和[独立模块设计](audio-modules.md)。优先支持没有原生听觉的群成员，用本地分析回答音乐问题。前两项完成后即可选段、扒节奏、比较版本，音乐生成器可以后接。
+[五项提案](RoadMap.md)中，本地分析、对比、转写与剪辑已接入，见[操作说明](user-guide/audio.md)。下文的参考创作和生成部分为规划。接续 [RealVoice 调研](realvoice-reference.md) 和[独立模块设计](audio-modules.md)。优先支持没有原生听觉的群成员，用本地分析回答音乐问题。前两项完成后即可选段、扒节奏、比较版本，音乐生成器可以后接。
 
 ## 用户会看到什么
 
