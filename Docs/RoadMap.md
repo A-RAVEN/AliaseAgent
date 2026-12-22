@@ -76,6 +76,8 @@
    - [本轮补充](../openspec/changes/add-native-video-and-frame-reading/tasks.md)让旧模板继承视频读取能力。桌面粘贴本机 MP4 后可随消息发送可播放的卡片，成员也可按权限主动查看本地视频。工作区只用于解析相对路径。用户附加文件和成员自行读取分别授权。
 2. **[异步视频生成](../openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)** 已接入开发版。归档后在「视频生成实测 · 红纸船」通过 HappyHorse 1.1 文生视频实测生成、取回、公开分享和桌面播放。重复的是群内发言，远端只有一次提交。后续由上面的群聊流程变更处理重复交付。该记录不覆盖真实中断恢复或原生视频输入。
    - [第七批开发协作](../openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)已完成评估。原群自主分工，两名成员交付，后端三次退回后无人继续认领。原代码编译失败，后续由主审补完。保留原始委托、观察范围和修正归属。
+3. **[把视频生成进度放回原消息](../openspec/changes/move-video-generation-status-into-chat/proposal.md)（已立项，待实施）**。移除输入区上方常驻的「生成的视频」栏。原消息旁直接显示进度和可用的取消入口，分享后在聊天里播放。失败或结果未知时，在原处说明原因和可行操作。恢复只查询或取回原作业，不重新生成。旧作业可从群设置按需查找。
+   - 完整提示词和历史作业按原权限在「查看过程」中查阅，保留作业管理和 CLI 接口。计费提示放在需要确认费用的操作之前。后续异步生成工具沿用这一方式。
 
 [视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
 

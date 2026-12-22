@@ -22,6 +22,7 @@
 
 ## 群聊视频能力
 
+- [ ] [把视频生成进度放回原消息](openspec/changes/move-video-generation-status-into-chat/tasks.md)。移除「生成的视频」常驻栏，保留进度、取消、原作业恢复、历史记录和 CLI 操作。
 - [ ] [群视频附件、默认原生理解、概览与连续帧精读](openspec/changes/add-native-video-and-frame-reading/tasks.md)
 - [x] [第七批开发群自主分工](openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)已完成评估。原群委托失败，保留原始记录与群外修正归属。
 - [x] [异步视频生成与群内交付](openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)已更新开发版。归档后在「视频生成实测 · 红纸船」验证真实生成、取回、公开分享与播放。重复发言由群聊流程变更跟进。
