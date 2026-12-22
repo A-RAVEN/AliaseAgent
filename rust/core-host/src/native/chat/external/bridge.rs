@@ -23,10 +23,14 @@ impl Submission {
         self.corrections > 4
     }
 }
+type Receipt = tokio::sync::watch::Receiver<Option<RpcResult>>;
 struct Binding {
+    calls: Mutex<HashMap<String,(String,Receipt)>>,
     turn: Turn,
     cfg: model::Config,
     catalog: Vec<Value>,
+    // A cached bridge catalog must never silently inherit an unrelated claim.
+    offered_turn: Mutex<Option<Turn>>,
     active: AtomicBool,
     started: AtomicBool,
     submitted: Mutex<Submission>,
@@ -57,9 +61,11 @@ impl Guard {
                 "attachment_ids":{"type":"array","items":{"type":"string"}}},"required":["pass"]}}));
         }
         let binding = Arc::new(Binding {
+            calls: Mutex::default(),
             turn: turn.clone(),
             cfg: cfg.clone(),
             catalog,
+            offered_turn: Mutex::default(),
             active: AtomicBool::new(true),
             started: AtomicBool::new(false),
             submitted: Mutex::default(),
@@ -172,6 +178,11 @@ fn image_response(root: &std::path::Path, result: &Value) -> RpcResult {
     )
 }
 impl Binding {
+    fn offered(&self, turn: &mut Turn) -> Result<Value, RpcError> {
+        let mut defs = Value::Array(self.catalog.clone());
+        work::surface(turn, &self.cfg, &mut String::new(), &mut defs)?;
+        Ok(defs)
+    }
     fn available(&self) -> bool {
         self.active.load(Ordering::Acquire) && !self.turn.cancelled()
     }
@@ -223,6 +234,37 @@ impl Binding {
             return Ok(text("当前没有有效的工具请求。", true));
         }
         self.turn.validate(&*db(&self.turn.core)?)?;
+        // Reserve before dispatch. Never re-admit a lost receipt under a newer
+        // work identity, even when the first HTTP waiter has disconnected.
+        let key=id.to_string();
+        let fingerprint=digest(params);
+        let (writer,mut rx)={
+            let mut calls=self.calls.lock().unwrap();
+            if let Some((hash,prior))=calls.get(&key) {
+                if *hash!=fingerprint {return Ok(text("工具调用标识已用于不同参数。",true))}
+                (None,prior.clone())
+            } else {
+                if self.submitted.lock().unwrap().decision.is_some() {
+                    return Ok(text("本轮已提交。",true));
+                }
+                let (tx,rx)=tokio::sync::watch::channel(None);
+                calls.insert(key,(fingerprint,rx.clone()));
+                (Some(tx),rx)
+            }
+        };
+        if let Some(tx)=writer {
+            let result=self.dispatch_once(id,params).await;
+            tx.send_replace(Some(result.clone()));
+            return result;
+        }
+        if rx.borrow().is_none() && rx.changed().await.is_err() {
+            return Ok(text("原调用结果未知，请查原记录。",true));
+        }
+        self.turn.validate(&*db(&self.turn.core)?)?;
+        let result=rx.borrow().clone();
+        result.unwrap_or_else(||Err(failed("原调用未返回回执")))
+    }
+    async fn dispatch_once(&self,id:&Value,params:&Value)->RpcResult {
         let name = required(params, "name")?;
         let input = params
             .get("arguments")
@@ -233,25 +275,53 @@ impl Binding {
         if matches!(name, "group_react" | "group_route") {
             return Ok(self.submit(id, &call));
         }
+        let mut turn = self.turn.clone();
+        let offered = self.offered(&mut turn)?;
+        let frozen=self.offered_turn.lock().unwrap().clone();
+        if let Some(snapshot)=frozen && !matches!(name,"group_work"|"group_send"|"group_read") {
+            if snapshot.work_execution!=turn.work_execution {
+                return Ok(text("执行授权已变更，请刷新工具清单。",true));
+            }
+            turn.auto_ticket=snapshot.auto_ticket;
+        }
+        if !offered.as_array().is_some_and(|rows|rows.iter().any(|item| item["name"] == name))
+            && self.catalog.iter().any(|v| v["name"] == name) {
+            return Ok(text("execution_permission_required：当前工作未授权此操作",true));
+        }
         if !input.is_object() || !self.catalog.iter().any(|item| item["name"] == name) {
             return Ok(text("本轮未授权该工具或工具参数无效。", true));
         }
-        let mut turn = self.turn.clone();
-        turn.work_execution = work::snapshot(&turn)?;
         let outcome = if matches!(name, "group_send" | "group_read" | "group_work")
             && turn.member().is_some()
         {
-            let state = self.submitted.lock().unwrap();
+            let mut state = self.submitted.lock().unwrap();
             if state.decision.is_some() || !self.available() {
                 return Ok(text("本轮已结束或已提交。", true));
             }
             if name == "group_work" {
-                work::manage(&turn, &call)
+                let outcome=work::manage(&turn, &call);
+                if turn.mode()=="reaction" && input["action"]=="submit"
+                    && let Ok(v)=&outcome && let Some(body)=v["content"].as_str()
+                    && let Ok(receipt)=serde_json::from_str::<Value>(body)
+                    && matches!(receipt["messageDelivery"]["status"].as_str(),Some("queued"|"published")) {
+                    state.decision=Some(Reply{pass:true,natural:true,..Default::default()});
+                }
+                if outcome.is_ok() && matches!(input["action"].as_str(),Some("claim"|"submit"|"cancel"|"fail")) {
+                    let mut fresh=self.turn.clone();
+                    self.offered(&mut fresh)?;
+                    *self.offered_turn.lock().unwrap()=Some(fresh);
+                }
+                outcome
             } else {
                 speech::call(&turn, &call)
             }
         } else {
-            model::tool(&turn, &self.cfg, &call).await
+            let outcome=model::tool(&turn, &self.cfg, &call).await;
+            if turn.auto_ticket.is_some() && work::automatic::active_auto(&turn)? {
+                self.offered(&mut turn)?;
+                *self.offered_turn.lock().unwrap()=Some(turn.clone());
+            }
+            outcome
         };
         let result = match outcome {
             Ok(v) => v,
@@ -300,7 +370,10 @@ impl Binding {
             "ping" => Ok(json!({})),
             "tools/list" => {
                 self.listed.store(true, Ordering::Release);
-                Ok(json!({"tools":self.catalog}))
+                let mut turn=self.turn.clone();
+                let tools=self.offered(&mut turn)?;
+                *self.offered_turn.lock().unwrap()=Some(turn);
+                Ok(json!({"tools":tools}))
             }
             "tools/call" => self.call(id, params).await,
             _ => Err(RpcError::new(-32601, "Method not found")),
@@ -483,10 +556,16 @@ mod tests {
         assert_eq!(denied["isError"],true);
         assert!(denied.to_string().contains("execution_permission_required"),"{denied}");
         publish_then_claim(&turn,"video","ocean");
+        let replay=guard.binding.call(&json!("no"),&p).await.unwrap();
+        assert_eq!(replay,denied);
+        let changed=guard.binding.call(&json!("no"),&json!({"name":"generate_video","arguments":{"prompt":"different"}})).await.unwrap();
+        assert_eq!(changed["isError"],true);
         let no_target=guard.binding.call(&json!("yes"),&p).await.unwrap();
         assert!(no_target.to_string().contains("视频生成服务"),"{no_target}");
         data["agent_types"]["general"]["tools"]=json!([]);
         std::fs::write(&core.config,data.to_string()).unwrap();
+        let narrowed=guard.binding.dispatch(&json!("relist"),&json!({"method":"tools/list"})).await.unwrap();
+        assert!(!narrowed["tools"].as_array().unwrap().iter().any(|definition|definition["name"]=="generate_video"));
         let revoked=guard.binding.call(&json!("revoked"),&p).await.unwrap();
         assert!(revoked.to_string().contains("授权"),"{revoked}");
         let jobs=crate::native::video_jobs::manage(&core,"videoGeneration.list",&json!({})).await.unwrap();
@@ -531,8 +610,8 @@ mod tests {
         assert_eq!(description(&defs,"mcp__demo__read"),"【需当前任务授权】read");
         let guard = Guard::register(&turn,&cfg,&defs);
         let response = guard.binding.dispatch(&json!(1),&json!({"method":"tools/list"})).await.unwrap();
-        assert!(description(&response["tools"],"read_file").starts_with("【需当前任务授权】"));
-        assert_eq!(description(&response["tools"],"mcp__demo__read"),"【需当前任务授权】read");
+        assert!(!response["tools"].as_array().unwrap().iter()
+            .any(|v| matches!(v["name"].as_str(), Some("read_file"|"mcp__demo__read"))));
         drop(guard);
         turn.finish();
     }
@@ -547,8 +626,10 @@ mod tests {
         core.sidecar = std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").unwrap().into();
         let sid = tracked_group(&core);
         let turn = work_turn(&core,&sid,"A");
-        let mut cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
-        cfg.names.push("glob_file".to_owned());
+        let mut data=store::load_config(&core).unwrap();
+        data["agent_types"]["general"]["tools"]=json!(["glob_file"]);
+        std::fs::write(&core.config,data.to_string()).unwrap();
+        let cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
         let (_,mut defs) = cfg.surface(&turn);
         work::describe_access(&turn,&cfg,&mut defs).unwrap();
         let guard = Guard::register(&turn,&cfg,&defs);
@@ -556,6 +637,9 @@ mod tests {
         let params = json!({"name":"glob_file","arguments":{"pattern":"../extra/*.txt"}});
         let result = guard.binding.call(&json!("bridge"),&params).await.unwrap();
         assert_eq!(result["isError"],true);
+        let retry=guard.binding.call(&json!("bridge"),&params).await.unwrap();
+        assert_eq!(retry,result);
+        assert_eq!(db(&core).unwrap().query_row("SELECT count(*) FROM work_audit WHERE tool='glob_file'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
         let direct = model::tool(&turn,&cfg,&json!({"name":"glob_file","id":"native","input":params["arguments"]})).await.unwrap();
         assert_eq!(direct["error"],"path traversal not allowed (..)");
         assert!(direct["hint"].as_str().unwrap().contains("root"));

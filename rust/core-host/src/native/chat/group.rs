@@ -27,6 +27,7 @@ pub(super) fn roster(conn: &Connection, sid: &str) -> Result<Vec<Member>, RpcErr
 }
 
 struct Request {
+    direct_owner: bool,
     board: board::Board,
     experiment: String,
     claims: HashMap<String, String>,
@@ -43,7 +44,7 @@ struct Pause {
 
 #[derive(Default)]
 pub(super) struct Chain {
-    job_stops: HashMap<String, (String, watch::Sender<bool>)>,
+    job_stops: HashMap<String, (String, String, watch::Sender<bool>)>,
     job_ready: HashMap<String, std::collections::BTreeMap<String, Vec<commands::Notice>>>,
     pub(super) floor: Arc<AsyncMutex<()>>,
     answered: std::collections::HashSet<(String, i64)>,
@@ -301,7 +302,7 @@ impl Chain {
             "[rust-worker] group={} epoch={} phase=dispatch error={}",
             sid, self.epoch, err
         );
-        for (_, stop) in self.job_stops.values() {
+        for (_, _, stop) in self.job_stops.values() {
             let _ = stop.send(true);
         }
         self.status = "failed".into();
@@ -330,16 +331,20 @@ impl Chain {
                 .is_some_and(|r| !r.settled && r.experiment.is_empty())
         });
         let mut jobs = HashMap::<String, Vec<String>>::new();
-        for (request, _) in self.job_stops.values() {
+        for (request, _, _) in self.job_stops.values() {
             jobs.entry(request.clone()).or_default();
         }
         for (id, ready) in &self.job_ready {
             if !ready.is_empty() {
-                jobs.insert(id.clone(), ready.keys().cloned().collect());
+                // Fetch all results for this member together. Other members
+                // and unrelated sends need not wait for the slower sibling.
+                jobs.insert(id.clone(), ready.keys().filter(|member|
+                    !self.job_stops.values().any(|(request,actor,_)|request==id && actor==*member)
+                ).cloned().collect());
             }
         }
         Ok(json!({"workThroughSeq":through,"pendingWork":pending,"commandJobs":jobs,
-            "commandRunning":self.job_stops.values().map(|(id,_)| id).collect::<Vec<_>>()}))
+            "commandRunning":self.job_stops.values().map(|(id,_,_)| id).collect::<Vec<_>>()}))
     }
 
     async fn advance(&mut self, core: &Core, sid: &str) -> Result<(), RpcError> {
@@ -421,6 +426,7 @@ impl Chain {
             && resume.is_none()
             && self.already_answered(&lease);
         let mut turn = Turn::begin(core, sid, lease)?;
+        turn.direct_owner = request.direct_owner && resume.is_none() && turn.lease["source"] != "job-settled";
         let ticket = experiment
             .is_empty()
             .then(|| speech::reserve(floor.clone()));
@@ -600,8 +606,16 @@ impl Chain {
                             turn.event("assistant.message",row);
                         }
                         "passed"
+                    } else if reply.natural && turn.mode()=="reaction"
+                        && let Some((seq,body))=turn.speech.as_ref().and_then(|s|s.submitted()) {
+                        let permit=self.call("preparePublication",json!({"lease":lease})).await?;
+                        if permit["allowed"]!=true {return Err(failed("publication_denied"))}
+                        self.call("ackPublication",json!({"lease":lease,"publicSeq":seq,"declaration":false})).await?;
+                        step["publicSeq"]=json!(seq);
+                        step["finalText"]=json!(body);
+                        "replied"
                     } else if reply.pass {
-                        if forced { "forced_pass" } else { "passed" }
+                        if forced && !reply.natural { "forced_pass" } else { "passed" }
                     } else if reply.text.trim().is_empty() && reply.attachments.is_empty() {
                         if forced { "forced_empty" } else { "empty" }
                     } else {
@@ -625,7 +639,7 @@ impl Chain {
                         "replied"
                     };
                     step["routed"]=json!(false);
-                    if turn.mode() == "owner" {
+                    if turn.mode() == "owner" && !reply.natural {
                         step["routed"] = json!(!reply.routes.is_empty());
                         let route = json!({"stepId":step_id,"attemptId":attempt,"ownerMemberId":turn.member(),"triggerSeq":lease["triggerSeq"],"selectedMemberIds":reply.routes,
                         "model":model,"inputTokens":meter.input,"outputTokens":meter.output,"fallback":false,
@@ -1003,6 +1017,9 @@ async fn send(
     chain.requests.insert(
         request_id.clone(),
         Request {
+            direct_owner: external.is_none() && user_seq.is_some() && !external_owner
+                && members.len() == 1 && owner.as_deref() == Some(members[0].id.as_str())
+                && experiment.is_empty(),
             board: Default::default(),
             experiment: experiment.to_owned(),
             claims: HashMap::new(),
@@ -1051,6 +1068,7 @@ mod tests {
         chain.requests.insert(
             "request".into(),
             Request {
+                direct_owner: false,
                 board: Default::default(),
                 experiment: String::new(),
                 claims: HashMap::new(),
@@ -1275,6 +1293,7 @@ mod tests {
         chain.requests.insert(
             "r".into(),
             Request {
+                direct_owner: false,
                 board: Default::default(),
                 experiment: "C".into(),
                 claims: HashMap::new(),
@@ -1355,7 +1374,7 @@ pub(super) async fn cancel(core: &Core, sid: &str, member: Option<&str>) -> RpcR
         json!({"cancelled":false,"reactionChainStopped":false})
     };
     if response["reactionChainStopped"] == true {
-        for (_, stop) in chain.job_stops.values() {
+        for (_, _, stop) in chain.job_stops.values() {
             let _ = stop.send(true);
         }
         chain.job_ready.clear();
@@ -1460,7 +1479,7 @@ pub(super) async fn wake_member(core:&Core,sid:&str,member:&str,seq:i64)->Result
     if !chain.pauses.is_empty(){return Err(invalid("已有暂停的工作，请先处理"))}
     let request_id=new_id();
     *chain=Chain{epoch:new_id(),floor:chain.floor.clone(),revision:revision(&members,Some(&owner)),..Default::default()};
-    chain.requests.insert(request_id.clone(),Request{board:Default::default(),experiment:String::new(),
+    chain.requests.insert(request_id.clone(),Request{direct_owner:false,board:Default::default(),experiment:String::new(),
         claims:HashMap::new(),client:None,failures:HashMap::new(),settled:false,meter:Meter::default(),final_text:None});
     chain.start(core,sid,false)?;
     let outside=!members.iter().any(|m|m.id==owner);
@@ -1551,7 +1570,7 @@ impl Chain {
     async fn stop_one(&mut self, core: &Core, sid: &str, id: &str) -> Result<(), RpcError> {
         let response = self.call("cancel", json!({"requestId":id})).await?;
         self.job_ready.remove(id);
-        for (request, stop) in self.job_stops.values() {
+        for (request, _, stop) in self.job_stops.values() {
             if request == id {
                 let _ = stop.send(true);
             }

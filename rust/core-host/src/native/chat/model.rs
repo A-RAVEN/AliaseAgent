@@ -294,11 +294,17 @@ impl Config {
         let mut system = self.system.clone();
         let mut definitions = tools::definitions(&self.names);
         if turn.mode() != "ordinary" {
-            let control = group_prompts::round(
+            let mut control = group_prompts::round(
                 &mut system,
                 turn.mode() == "owner",
                 turn.lease["forced"] == true,
+                self.members.len() == 1,
             );
+            if turn.mode()=="owner" && self.members.len()>1 {
+                let recipients:Vec<_>=self.members.iter().filter(|m|Some(m.id.as_str())!=turn.member())
+                    .map(|m|m.name.as_str()).collect();
+                control["input_schema"]["properties"]["members"]["items"]["enum"]=json!(recipients);
+            }
             if let Some(items) = definitions.as_array_mut() {
                 items.push(control)
             }
@@ -421,6 +427,20 @@ fn control_name(turn: &Turn) -> &'static str {
     }
 }
 
+// An end-of-turn signal only closes an optional contribution. A pending
+// question or assignment is never discharged by an empty assistant packet.
+pub(super) fn optional_end(turn:&Turn) -> Result<bool,RpcError> {
+    if turn.mode()!="reaction" || turn.lease["forced"]==true || turn.lease["source"]!="reaction"
+        || turn.lease["assignmentSeq"].is_number() || turn.lease["offeredWork"].is_object()
+        || work::FOLLOWUP_KEYS.iter().any(|key| turn.lease[*key].is_array())
+        || turn.lease["privateNotice"]==true || turn.delegated_by.is_some()
+        || work::snapshot(turn)?.is_some() {return Ok(false)}
+    let c=db(&turn.core)?;
+    Ok(c.query_row("SELECT (SELECT count(*) FROM group_members WHERE group_session_id=?1 AND removed_at IS NULL)>1
+        AND NOT EXISTS(SELECT 1 FROM group_work WHERE sid=?1 AND request_id=?2 AND state IN ('open','submitted','proposed','stopping'))",
+        params![turn.sid,turn.lease["requestId"].as_str()],|r|r.get(0))?)
+}
+
 // Only a usable response from the active member turn acknowledges delivery.
 pub(super) fn confirm_response(
     turn: &Turn,
@@ -432,7 +452,7 @@ pub(super) fn confirm_response(
     turn.check()?;
     if output.calls.is_empty()
         && output.reply.text.trim().is_empty()
-        && (turn.mode() != "ordinary" || output.reason != "end_turn")
+        && (output.reason != "end_turn" || (turn.mode() != "ordinary" && !optional_end(turn)?))
     {
         return Err(failed(format!(
             "模型响应没有可识别的正文或工具调用，stop_reason={}",
@@ -712,9 +732,12 @@ pub(super) fn control(
     self_id: &str,
     turn: &Turn,
 ) -> Result<Reply, String> {
+    if turn.member().is_some() && work::command_pending(turn).map_err(|e|e.message)? {
+        return Ok(Reply{pass:true,natural:true,..Default::default()});
+    }
     if turn.speech.is_some()
         && work::snapshot(turn).map_err(|e| e.message)?.is_some()
-        && !work::command_pending(turn).map_err(|e| e.message)?
+        && !work::automatic::active_auto(turn).map_err(|e|e.message)?
     {
         return Err("工作尚未交付，请继续执行。用 group_send 发进度，完成后 submit，无法继续时说明原因并 cancel。".into());
     }
@@ -727,10 +750,11 @@ pub(super) fn control(
     };
     let mut routes = vec![];
     if owner {
-        for entry in input["members"]
-            .as_array()
-            .ok_or("members 必须为成员显示名数组")?
-        {
+        let routes_in = match input.get("members") {
+            None if members.len()==1 => &[][..],
+            _ => input["members"].as_array().ok_or("members 必须为成员显示名数组")?.as_slice(),
+        };
+        for entry in routes_in {
             let key = normalized(entry.as_str().ok_or("成员名必须是字符串")?);
             let m = members
                 .iter()
@@ -757,6 +781,7 @@ pub(super) fn control(
         }
     }
     Ok(Reply {
+        natural: owner && input.get("members").is_none(),
         presentation: presentation::detail(turn,call,"reply"),
         text,
         pass,
@@ -929,10 +954,27 @@ pub(super) fn video_authorized(task:&Turn,cfg:&Config,name:&str)->bool{
         live.template["video_generation_model"]==cfg.template["video_generation_model"]
     })
 }
-async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
-    let principal = task.delegated_by.as_deref().unwrap_or(&task);
+async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
+    let tool_name=required(&call,"name")?;
     let attachment = media::eligible(&task, &cfg, &call)?;
+    let check_live=|task:&Turn| -> Result<(),RpcError> {
+        if task.member().is_none() || tool_name.starts_with("mcp__") {return Ok(())}
+        let current=Config::load(&task.core,&task.sid,task.member())?;
+        if !current.names.iter().any(|v|v==tool_name) || current.template_name!=cfg.template_name {
+            return Err(invalid("成员工具授权已变更"));
+        }
+        Ok(())
+    };
+    if task.auto_ticket.is_some() && task.delegated_by.is_none() {
+        check_live(&task)?;
+        work::automatic::prepare(&mut task,&call,attachment)?;
+    }
+    let principal = task.delegated_by.as_deref().unwrap_or(&task);
     let admission = work::admit_scoped(principal, &call, attachment)?;
+    if let Err(err)=check_live(&task) {
+        admission.finish(false)?;
+        return Err(err);
+    }
     if call["name"]=="generate_video" {
         if task.member().is_none() || task.task().is_none() || task.delegated_by.is_some(){
             admission.finish(false)?;
@@ -997,7 +1039,7 @@ async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
                 tokio::time::sleep(std::time::Duration::from_millis(125)).await;
             }
         }
-        admission.finish(result.as_ref().is_ok_and(|v|v["ok"]==true && v["status"]!="killed"))?;
+        admission.finish(result.as_ref().is_ok_and(|v|v["ok"]==true && v["status"]!="killed" && v["exit_code"]==0))?;
         return result;
     }
     let name = required(&call, "name")?;
@@ -1019,6 +1061,11 @@ async fn admitted_tool(task: Turn, cfg: Config, call: Value) -> RpcResult {
     } else {
         dispatch(&task, &cfg, &call).await
     };
+    if name=="generate_image" && let Some(exec)=&task.work_execution
+        && let Ok(v)=&result && let Some(id)=v["attachment_id"].as_str() {
+        db(&task.core)?.execute("INSERT OR IGNORE INTO automatic_artifacts(execution,attachment)
+            SELECT execution,? FROM automatic_work WHERE execution=?",params![id,exec])?;
+    }
     admission.finish(
         result
             .as_ref()
@@ -1203,6 +1250,11 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
         text.clone()
     });
     if let Some(info)=value.get("videoRead"){call["videoRead"]=info.clone();}
+    if call["name"]=="group_work" && call["input"]["action"]=="submit" && value["ok"]==true
+        && serde_json::from_str::<Value>(&text).ok().is_some_and(|j|
+            matches!(j["messageDelivery"]["status"].as_str(),Some("published"|"queued"))) {
+        call["submittedNote"]=json!(true);
+    }
     call["result"] = json!(text);
     call["status"] = json!(status);
     if !value["hunks"].is_null() {
@@ -1217,9 +1269,11 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     }
     if matches!(call["name"].as_str(),Some("generate_video"|"video_status"|"video_cancel")) && value["job_id"].is_string(){
         call["videoJobId"]=value["job_id"].clone();
+        if call["name"]=="generate_video" && value["status"]=="accepted" {call["background"]=json!(true);}
     }
     if value["status"] == "running" && call["name"] == "run_command" {
         call["jobId"] = value["job_id"].clone();
+        call["background"]=json!(true);
         call["status"] = json!("executing");
         turn.event("command.progress",json!({"id":call["id"],"runId":turn.run_id,
             "jobId":value["job_id"],"stdout":value["stdout"],"stderr":value["stderr"],"background":true}));
@@ -1308,6 +1362,8 @@ pub(super) async fn execute(
         system.push_str("\n当前为前台串行调度，其他成员在等你。普通对话或短操作可直接进行。准备独立承担耗时或可分工的工作时，建议先单独调用 claim_work 公开说明自己承担的部分，其他成员即可开始，你会继续在后台工作。留意已认领内容，避免重复。该工具不结束本轮，不锁文件。最终用 group_react 汇报。");
         defs.as_array_mut().unwrap().push(json!({"name":"claim_work","description":"公开认领工作并转入后台，允许其他成员并行。每次运行限一次。","input_schema":{"type":"object","properties":{"description":{"type":"string"}},"required":["description"]}}));
     }
+    let base_system = system.clone();
+    let mut candidates = defs.clone();
     if turn.member().is_some() {
         work::configure(turn, &mut system, &mut defs)?;
         work::describe_access(turn, cfg, &mut defs)?;
@@ -1330,6 +1386,8 @@ pub(super) async fn execute(
                 "group_work_runner_incompatible: 外部运行器未提供可强制的工具限制，已拒绝启动",
             ));
         }
+        // Keep the candidate catalog in the bridge for the next refresh.
+        work::surface(&mut turn.clone(),cfg,&mut system,&mut defs.clone())?;
         let notices=participation::take(turn)?;
         for notice in &notices { system.push_str(notice); }
         let result = external::execute(turn, cfg, meter, attempt, &system, &defs).await;
@@ -1339,6 +1397,10 @@ pub(super) async fn execute(
         let mut reply = result?;
         projection::link_images(turn, cfg, &mut reply);
         return Ok(reply);
+    }
+    let mut first_scope=turn.clone();
+    if attempt.reviews==0 {
+        work::surface(&mut first_scope, cfg, &mut system, &mut defs)?;
     }
     if attempt.messages.is_empty() {
         attempt.projection = fold::project(turn, cfg, &system, &defs, false).await?;
@@ -1353,9 +1415,23 @@ pub(super) async fn execute(
     loop {
         let initial = std::mem::take(&mut first);
         turn.check()?;
+        let mut scoped = first_scope.clone();
         if !initial && attempt.reviews == 0 {
-            super::super::mcp::refresh(&mut configured.names, &mut configured.template, &mut defs);
-            work::describe_access(turn, &configured, &mut defs)?;
+            super::super::mcp::refresh(&mut configured.names, &mut configured.template, &mut candidates);
+            defs = candidates.clone();
+            system = base_system.clone();
+            if turn.member().is_some() {
+                work::configure(turn, &mut system, &mut defs)?;
+                work::describe_access(turn, &configured, &mut defs)?;
+                if turn.speech.is_some() {
+                    speech::configure(&mut system, &mut defs);
+                    participation::roster(turn,&mut system)?;
+                }
+                work::surface(&mut scoped,&configured,&mut system,&mut defs)?;
+            }
+            if defs.as_array().is_some_and(|v|!v.is_empty()){
+                defs.as_array_mut().unwrap().push(continuation::definition());
+            }
         }
         let cfg = &configured;
         if matches!(
@@ -1380,8 +1456,6 @@ pub(super) async fn execute(
         previous_corrections = corrections;
         // Bind every call in this model response before dispatch. A stale response
         // cannot acquire a newer grant just because the member now has one.
-        let mut scoped = turn.clone();
-        scoped.work_execution = work::snapshot(turn)?;
         let turn = &scoped;
         if initial && attempt.reviews==0 && meter.requests==0 {
             media::initial(turn,cfg,&mut attempt.messages)?;
@@ -1418,7 +1492,7 @@ pub(super) async fn execute(
         let Output {
             mut reply,
             mut calls,
-            reason: _,
+            reason,
         } = match confirm_response(turn, &attempt.projection, attempt.reviews, response) {
             Ok(o) => o,
             Err(e) if !sent_media && retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
@@ -1445,9 +1519,14 @@ pub(super) async fn execute(
             projection::link_images(turn, cfg, &mut reply);
             return Ok(reply);
         }
+        if calls.is_empty() && reason=="end_turn" && reply.text.trim().is_empty()
+            && corrections==0 && attempt.experiment.is_empty() && optional_end(turn)? {
+            return Ok(Reply{pass:true,natural:true,..Default::default()});
+        }
         let ctl = control_name(turn);
         let controls = calls.iter().filter(|c| c["name"] == ctl).count();
         let mixed = calls.len() > 1;
+        let mixed_work = mixed && calls.iter().any(|call|call["name"]=="group_work");
         let mut saved = vec![];
         let mut correction = None;
         for (start, end) in tool_groups(
@@ -1471,6 +1550,12 @@ pub(super) async fn execute(
                     call["runId"] = json!(turn.run_id);
                     ledger::record_tool(turn, call, "executing")?;
                 }
+            }
+            if mixed_work {
+                for call in &mut calls[start..end] {
+                    saved.push(deliver(turn, call.take(), Err(invalid("group_work 必须单独调用，本批操作均未执行")))?);
+                }
+                continue;
             }
             if end - start > 1 {
                 let outputs = futures_util::future::join_all(
@@ -1522,6 +1607,7 @@ pub(super) async fn execute(
                         defs.as_array_mut()
                             .unwrap()
                             .retain(|d| d["name"] != "claim_work");
+                        candidates.as_array_mut().unwrap().retain(|d|d["name"]!="claim_work");
                     }
                     result
                 }
@@ -1631,6 +1717,15 @@ pub(super) async fn execute(
                     attempt.messages.extend(render_row(turn, cfg, &row)?);
                 }
                 turn.event("assistant.message", row);
+                if turn.member().is_some() && turn.delegated_by.is_none()
+                    && correction.is_none() && attempt.experiment.is_empty()
+                    && !turn.cancelled() && (saved.iter().any(|v| v["background"]==true)
+                    || (saved.len()==1 && saved[0]["submittedNote"]==true && turn.mode()=="reaction"
+                        && !turn.direct_owner)) {
+                    // The watcher holds the request and owns the next wake. There
+                    // is no model decision to make until a terminal result exists.
+                    return Ok(Reply{pass:true,natural:true,..Default::default()});
+                }
             }
         }
         turn.check()?;

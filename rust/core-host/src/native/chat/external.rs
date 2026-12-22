@@ -319,6 +319,10 @@ async fn turns(
             decision.output = meter.output;
             return Ok(decision);
         }
+        if guard.corrections()==0 && (work::command_pending(turn)?
+            || (reply.text.trim().is_empty() && model::optional_end(turn)?)) {
+            return Ok(Reply{pass:true,natural:true,..Default::default()});
+        }
         if guard.missed(before) {
             return Err(failed("protocol_corrections_exhausted"));
         }

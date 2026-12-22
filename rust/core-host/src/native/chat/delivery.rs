@@ -185,7 +185,8 @@ impl History {
                 .filter(|s| s["status"] == "replied" && s["answeredSeq"].is_null())
                 .filter(|_| {
                     self.events.iter().filter(|e| same(e, c)).all(|e| {
-                        matches!(e["action"].as_str(), Some("confirm" | "claim" | "submit"))
+                        (matches!(e["action"].as_str(), Some("confirm" | "claim" | "submit"))
+                            || (e["automatic"] == true && e["action"] == "publish" && e["workId"]==c["workId"]))
                             && self.events.iter().any(|other| {
                                 same(other, c)
                                     && other["workId"] == e["workId"]
@@ -204,7 +205,9 @@ impl History {
                                     && v["answeredSeq"].is_null()
                                     && v["attention"].is_null()
                                     && self.closing(s, order(v))
-                                    && order(c) < order(v)
+                                    && (order(c) < order(v) || (c["automatic"]==true
+                                        && c["deliverySeq"].is_i64() && c["deliverySeq"]==v["seq"]
+                                        && order(c)<order(s)))
                                     && order(v) < order(s)
                             })
                             .map(|(k, _)| k),

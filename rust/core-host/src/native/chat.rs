@@ -261,6 +261,9 @@ struct Turn {
     published: Arc<Mutex<Vec<i64>>>,
     rejected_claims: Arc<Mutex<Vec<String>>>,
     work_execution: Option<String>,
+    // Host-only. Never populated from model input, public roles or a lease supplied by a caller.
+    direct_owner: bool,
+    auto_ticket: Option<String>,
     speech: Option<Arc<speech::Speech>>,
     delegated_by: Option<Arc<Turn>>,
 }
@@ -299,6 +302,8 @@ impl Turn {
             published: Default::default(),
             rejected_claims: Default::default(),
             work_execution: None,
+            direct_owner: false,
+            auto_ticket: None,
             speech: None,
             delegated_by: None,
         };
@@ -466,6 +471,7 @@ impl Meter {
 
 #[derive(Default)]
 struct Reply {
+    natural: bool,
     presentation: Value,
     text: String,
     parts: Vec<Value>,

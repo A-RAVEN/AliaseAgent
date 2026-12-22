@@ -9,7 +9,7 @@
 
 ## 日常交互优先修复
 
-- [ ] [精简群提示词，让程序管理协作流程](openspec/changes/simplify-group-prompts-and-orchestration/tasks.md)。按状态提供工具，自动等待和结束，避免重复交付。单人群简化内部手续，多人群保留工作授权和验收。
+- [x] [精简群提示词，让程序管理协作流程](openspec/changes/archive/2026-12-22-simplify-group-prompts-and-orchestration/tasks.md)。按状态提供工具，自动等待和结束，避免重复交付。单人群简化内部手续，多人群保留工作授权和验收。
 
 - [x] [修复群聊任务交接](openspec/changes/archive/2026-12-21-fix-group-work-handoffs/execution.md)，让派工说明送达，退回时优先找原执行者，无人接手时及时交回群主。
 

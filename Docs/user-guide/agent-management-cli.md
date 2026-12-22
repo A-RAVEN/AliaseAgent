@@ -387,6 +387,8 @@ aliasagent call mcp.status --empty
 
 ## 群聊里查看协作原文
 
+单人群仍用同一条 `group.send`。用户直接发给唯一内部群主时，无需先发一条消息要求它认领。用原 `groupId`、`clientSendId` 调用 `group.task.get`，对照 `workEvents` 的自动登记标记 `automatic`、`deliverySeq` 与 `publicMessages` 实际序号。结果未投递时不要凭命令成功推断已完成。用 `group.work.get` 核对工作，视频查 `videoGeneration.list` 中的原作业。结果未知时不要换发送标识重试。通过 `participant delegate` 发起的外部请求、跨群工作和模型显式发布的工作仍按原流程认领和验收。
+
 默认先显示讨论和结果。点击提问下的「查看过程」可以按顺序看认领、交接、提交和工具记录。在群内选择「全部消息」按发言时间阅读，选择「默认」恢复折叠。旧版「精简显示」对应现在的默认模式。没有可靠来源的历史发言继续显示。三种模式都保留原件，成员收到的公开消息相同。
 
 CLI 先用 `group.task.get` 查询原发送，再从 `publicMessages` 选取序号。`message.query` 和普通任务查询保留原文。可选的 `presentation.position` 表示主线（main）或过程（process）。`source`、`audience`、`reason` 分别表示来源、声明的用途和实际显示依据。缺失时显示原文。分页重连时可向消息查询传 `presentationFor` 发送标识数组，用 `presentationUpdates` 按序号校正已加载的历史。任务查询的 `publicOnly` 模式只返回消息引用、作者和顺序，原文由已有权限的历史记录提供。

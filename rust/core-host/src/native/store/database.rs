@@ -78,6 +78,20 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         }
         tx.pragma_update(None, "user_version", VERSION)?;
     }
+    // Already-current profiles skip SCHEMA. Install the automatic work ledger
+    // additively in the same initialization transaction as tool deliveries.
+    tx.execute_batch("
+CREATE TABLE IF NOT EXISTS automatic_work (
+  sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL, member TEXT NOT NULL, work TEXT NOT NULL,
+  execution TEXT NOT NULL UNIQUE, ticket TEXT NOT NULL, delivered INTEGER,
+  PRIMARY KEY(sid, request_id)
+);
+CREATE TABLE IF NOT EXISTS automatic_artifacts (
+  execution TEXT NOT NULL REFERENCES automatic_work(execution) ON DELETE CASCADE,
+  attachment TEXT NOT NULL, PRIMARY KEY(execution,attachment)
+);
+")?;
     // Additive for existing profiles. A pending receipt survives a failed first
     // delivery. Once attached, the message is the sole copy of its body.
     tx.execute_batch("CREATE TABLE IF NOT EXISTS tool_deliveries(

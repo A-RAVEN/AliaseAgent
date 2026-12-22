@@ -313,8 +313,12 @@ fn store_reply(
             reply.presentation.is_object().then_some(&reply.presentation),
         )?
     }
+    let auto_events = if terminal && !private && member.is_some() && calls.is_empty() {
+        work::automatic::settle(&tx,turn,reply,n)?
+    } else { Vec::new() };
     tx.commit()?;
     drop(conn);
+    work::notify(&turn.core,sid,member,None,auto_events);
     // Keep only committed public messages of this exact owner attempt.
     // Sends without a client receipt have no group_task_evidence rows.
     if !private && turn.mode() == "owner" {

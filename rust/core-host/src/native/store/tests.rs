@@ -35,6 +35,21 @@ impl Drop for Temp {
 }
 
 #[test]
+fn current_profile_adds_automatic_ledger_without_replacing_history() {
+    let dir = Temp::new();
+    let c = dir.db();
+    c.execute_batch("DROP TABLE automatic_artifacts; DROP TABLE automatic_work;
+        INSERT INTO sessions(id,created_at,updated_at) VALUES('existing',1,1);").unwrap();
+    drop(c);
+    for _ in 0..2 {
+        let c=dir.db();
+        assert!(c.table_exists(None,"automatic_work").unwrap());
+        assert!(c.table_exists(None,"automatic_artifacts").unwrap());
+        assert!(c.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE id='existing')",[],|r|r.get::<_,bool>(0)).unwrap());
+    }
+}
+
+#[test]
 fn recall_upgrades_v30_without_inventing_evidence() {
     let dir = Temp::new();
     let c=dir.db();

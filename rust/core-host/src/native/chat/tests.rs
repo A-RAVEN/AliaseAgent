@@ -750,8 +750,12 @@ async fn unclaimed_prompt_uses_committed_open_work_and_a_fresh_owner_step() {
     assert!(reminder.contains("stock") && !reminder.contains("orders"));
     assert!(work::owner_followup(&back).unwrap().contains("fail"));
     assert!(work::owner_followup(&reader).is_none());
-    assert!(system.contains("认领只写入工作记录"));
-    assert!(system.contains("用 group_work 的 list 同步最新分工"));
+    let cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
+    work::surface(&mut back.clone(), &cfg, &mut system,&mut tools).unwrap();
+    let actions=&tools[0]["input_schema"]["properties"]["action"]["enum"];
+    for action in ["publish","claim","list"] {
+        assert!(actions.as_array().unwrap().contains(&json!(action)));
+    }
     assert_eq!(
         work_call(&back, "self", json!({"action":"claim","id":ids[1]})).unwrap()["state"],
         "active"
@@ -1308,6 +1312,7 @@ async fn speech_handoff_keeps_work_running_and_orders_the_outbox() {
     assert_eq!(before.matches("on it").count(), 1);
     b.speech.as_ref().unwrap().handoff();
     a.speech.as_ref().unwrap().finish(&a, false).await.unwrap();
+    assert_eq!(a.speech.as_ref().unwrap().submitted().unwrap().1,"delivered");
     let after = speech_tool(&b, "again", "group_read", json!({})).unwrap();
     let rows = after["messages"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
@@ -2854,4 +2859,113 @@ async fn handoff_group_send_without_client_receipt_survives_pass() {
     );
     a.finish();
     b.finish();
+}
+
+#[tokio::test]
+async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
+    for case in ["ok","error","private","group","review","attachment"] {
+        let succeeded=case!="error";
+        let scratch=Scratch::new();
+        let (core,_frames)=with_events(&scratch);
+        let sid=tracked_group(&core);
+        let mut t=work_turn(&core,&sid,"A");
+        t.lease["mode"]=json!("owner");
+        t.lease["stepId"]=json!("direct");
+        let mut data=store::load_config(&core).unwrap();
+        data["agent_types"]["general"]["tools"]=json!(["run_command","read_image"]);
+        std::fs::write(&core.config,data.to_string()).unwrap();
+        let floor=Arc::new(tokio::sync::Mutex::new(()));
+        let front=speech::reserve(floor.clone()).await;
+        t.speech=Some(Arc::new(speech::Speech::new(floor,front,0)));
+        let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+        let surface=|t:&mut Turn| {
+            let mut defs=json!([{"name":"run_command"},{"name":"mcp__third__send"}]);
+            work::surface(t,&cfg,&mut String::new(),&mut defs).unwrap();
+            defs
+        };
+        t.direct_owner=true;
+        assert_eq!(surface(&mut t),json!([]));
+        db(&core).unwrap().execute("UPDATE group_members SET removed_at=1 WHERE id='B'",[]).unwrap();
+        t.direct_owner=false;
+        assert_eq!(surface(&mut t),json!([]));
+        t.direct_owner=true;
+        assert_eq!(surface(&mut t).as_array().unwrap().len(),1);
+        assert!(work::snapshot(&t).unwrap().is_none());
+        let mut stale=t.clone();
+        surface(&mut stale);
+        let tool=match case {"attachment"=>"read_image","review"=>"write_file",_=>"run_command"};
+        let call=json!({"id":"one","name":tool,"input":{"command":"echo hi"}});
+        let attachment=case=="attachment";
+        if attachment {
+            work::automatic::prepare(&mut t,&call,true).unwrap();
+            assert!(work::snapshot(&t).unwrap().is_none());
+            db(&core).unwrap().execute("INSERT INTO work_policy(sid,exemptions) VALUES(?,'[]')",[&sid]).unwrap();
+        }
+        let mut second=t.clone();
+        work::automatic::prepare(&mut t,&call,attachment).unwrap();
+        work::automatic::prepare(&mut second,&call,attachment).unwrap();
+        assert_eq!(t.work_execution,second.work_execution);
+        assert!(work::automatic::prepare(&mut stale,&call,false).is_err());
+        let id:String=db(&core).unwrap().query_row("SELECT work FROM automatic_work",[],|r|r.get(0)).unwrap();
+        work::admit(&t,&call).unwrap().finish(succeeded).unwrap();
+        assert!(work::admit(&second,&call).is_err());
+        if case=="review" {
+            assert!(!work::automatic::active_auto(&t).unwrap());
+            assert!(ledger::assistant(&t,&Reply{text:"promise".into(),..Default::default()},false,&[]).is_err());
+            assert_eq!(work_call(&t,"manual",json!({"action":"submit","id":id})).unwrap()["state"],"submitted");
+            t.finish();
+            continue;
+        }
+        if case=="private" {
+            db(&core).unwrap().execute("INSERT INTO automatic_artifacts VALUES(?,'img_private')",[t.work_execution.as_ref().unwrap()]).unwrap();
+        }
+        assert!(work_call(&t,"submit",json!({"action":"submit","id":id})).is_err());
+        ledger::progress(&t,"progress".into(),Value::Null).unwrap();
+        assert!(work::automatic::active_auto(&t).unwrap());
+        let presentation=json!({"audience":if case=="group" {"group"}else{"user"}});
+        let row=ledger::assistant(&t,&Reply{text:"result".into(),presentation,..Default::default()},false,&[]).unwrap();
+        let (state,seq,count):(String,i64,i64)=db(&core).unwrap().query_row(
+            "SELECT w.state,a.delivered,(SELECT count(*) FROM work_audit WHERE execution=a.execution) FROM automatic_work a JOIN group_work w ON a.work=w.id",[],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(state,if matches!(case,"ok"|"attachment"){"done"}else{"failed"});
+        assert_eq!(row["seq"],seq);
+        assert_eq!(count,1);
+        assert!(work::admit(&second,&call).is_err());
+        t.finish();
+    }
+}
+
+#[tokio::test]
+async fn current_work_list_does_not_resurface_unrelated_closed_jobs() {
+    let scratch=Scratch::new();
+    let core=fixture::core(&scratch.0);
+    let sid=tracked_group(&core);
+    let a=work_turn(&core,&sid,"A");
+    let past=publish_step(&a,"past","old delivery");
+    work_call(&a,"fail",json!({"action":"fail","reason":"past","id":past[0]["id"]})).unwrap();
+    db(&core).unwrap().execute("UPDATE group_work SET request_id=NULL WHERE sid=?",[&sid]).unwrap();
+    let new=publish_step(&a,"new","current delivery");
+    assert_eq!(work_call(&a,"recent",json!({"action":"list"})).unwrap(),new);
+    let all=work_call(&a,"history",json!({"action":"list","history":true})).unwrap();
+    assert_eq!(all.as_array().unwrap().len(),2);
+    a.finish();
+}
+
+#[tokio::test]
+async fn voluntary_end_does_not_discharge_assignments_or_unanswered_solo_requests() {
+    let scratch=Scratch::new();
+    let core=fixture::core(&scratch.0);
+    let sid=tracked_group(&core);
+    let mut turn=work_turn(&core,&sid,"A");
+    turn.lease["mode"]=json!("reaction");
+    turn.lease["source"]=json!("reaction");
+    assert!(model::optional_end(&turn).unwrap());
+    for (key,value) in [("forced",json!(true)),("assignmentSeq",json!(7)),("offeredWork",json!({"job":1})),("reviewWorkIds",json!(["job"]))] {
+        let mut required=turn.clone();
+        required.lease[key]=value;
+        assert!(!model::optional_end(&required).unwrap());
+    }
+    db(&core).unwrap().execute("UPDATE group_members SET removed_at=1 WHERE id='B'",[]).unwrap();
+    assert!(!model::optional_end(&turn).unwrap());
+    turn.finish();
 }

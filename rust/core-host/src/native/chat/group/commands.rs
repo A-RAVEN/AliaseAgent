@@ -24,7 +24,7 @@ pub(in crate::native::chat) async fn watch_job(
         {
             let _ = stop.send(true);
         }
-        chain.job_stops.insert(id.clone(), (request.clone(), stop));
+        chain.job_stops.insert(id.clone(), (request.clone(), turn.member().unwrap().to_owned(), stop));
     }
     tokio::spawn(async move {
         let mut previous = Value::Null;
@@ -76,6 +76,7 @@ pub(in crate::native::chat) async fn watch_job(
                 && work::recheck(&turn, "run_command").is_ok();
             let notice = json!({"kind":"job-settled","job_id":id,"status":v["status"],
                 "exit_code":v["exit_code"],"duration_ms":v["duration_ms"],"error":v["error"],
+                "stdout":v["stdout"],"stderr":v["stderr"],
                 "stdout_ref":v["spill"]["stdout"]["ref"],"stderr_ref":v["spill"]["stderr"]["ref"]});
             let status = match v["status"].as_str() {
                 Some("done") => "done",
@@ -87,7 +88,7 @@ pub(in crate::native::chat) async fn watch_job(
                 &json!({"id":call,"name":"run_command","result":notice.to_string()}),
                 status,
             )?;
-            admission.finish(status == "done")?;
+            admission.finish(status == "done" && v["exit_code"] == 0)?;
             if let Some(message) = persist(&turn, &id, &notice)? {
                 turn.event(
                     "command.settled",
@@ -139,7 +140,7 @@ pub(in crate::native::chat) async fn watch_video(
             return admission.finish(false);
         }
         admission.background()?;
-        chain.job_stops.insert(id.clone(),(request.clone(),stop));
+        chain.job_stops.insert(id.clone(),(request.clone(),turn.member().unwrap().to_owned(),stop));
     }
     tokio::spawn(async move {
         let valid=||model::video_authorized(&turn,&cfg,"generate_video");
@@ -293,7 +294,7 @@ fn persist(turn: &Turn, id: &str, notice: &Value) -> Result<Option<Value>, RpcEr
     let key = format!("job-settled-{id}");
     let text = if notice["kind"]=="video" {
         format!("[运行时通知 job-settled] {notice}\n视频就绪后通过 attachment_ids 显式分享 video_id。不要重新生成。")
-    } else { format!("[运行时通知 job-settled] {notice}\n按需用 job_output 读取输出，无需重新运行命令。") };
+    } else { format!("[运行时通知 job-settled] {notice}") };
     let now = now_ms();
     let count = tx.execute(
         "INSERT INTO messages(id,session_id,role,content,created_at,author,visibility)
@@ -340,6 +341,12 @@ mod tests {
                         .or_default()
                         .insert(m.into(), vec![first.clone()]);
                 }
+                chain.job_stops.insert("slow".into(),("request".into(),"A".into(),watch::channel(false).0));
+                let pending=chain.pending_work(&turn.core,&turn.sid).unwrap();
+                assert_eq!(pending["commandJobs"]["request"],json!(["B"]));
+                assert_eq!(pending["commandJobs"]["other"],json!(["A"]));
+                chain.job_stops.remove("slow");
+                assert_eq!(chain.pending_work(&turn.core,&turn.sid).unwrap()["commandJobs"]["request"],json!(["A","B"]));
             }
             let mut messages = vec![
                 json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"call","content":"ok"}]}),
@@ -413,6 +420,8 @@ mod tests {
         let admission=work::admit(&turn,&json!({"id":"call","name":"generate_video"})).unwrap();
         admission.background().unwrap();
         assert!(work::command_pending(&turn).unwrap());
+        let early=model::control(&json!({"input":{"pass":false,"message":"premature"}}),false,&[],"A",&turn).unwrap();
+        assert!(early.natural && early.pass && early.text.is_empty());
         assert_eq!(work_call(&turn,"early",json!({"action":"submit","id":job["id"]})).unwrap_err().message,"work_still_running");
         let video=json!({"kind":"video","status":"ready","video_id":"vid_sample","job_id":"vjob_id"});
         let notice=persist(&turn,"vjob_id",&video).unwrap().unwrap();
@@ -606,9 +615,11 @@ mod tests {
             let mut turn = work_turn(&core, &sid, "A");
             publish_then_claim(&turn, "take", "test");
             turn.work_execution = work::snapshot(&turn).unwrap();
+            std::fs::write(&core.config,json!({"version":1,"providers":{"P":{"api_key":"test","base_url":"https://example.invalid/v1",
+                "models":[{"id":"m","context_window":128000}]}},"agent_types":{"general":{"provider":"P","model":"m","tools":["run_command"]}}}).to_string()).unwrap();
             let mut cfg = model::Config {
                 compaction: Ok(None),
-                template_name: "test".into(),
+                template_name: "general".into(),
                 template: json!({}),
                 provider: json!({}),
                 model: String::new(),
