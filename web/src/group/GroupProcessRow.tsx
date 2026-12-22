@@ -34,8 +34,9 @@ const steps: Record<GroupSendStep['status'], string> = {
   cancelled: '已结束', empty: '未回应', failed: '未成功',
 };
 
-export function GroupProcessRow({ row, groupId, client, memberName, reading, reveal, revision, renderMessage, ensureHistory, jumpTo }: {
+export function GroupProcessRow({ row, videoDetail, groupId, client, memberName, reading, reveal, revision, renderMessage, ensureHistory, jumpTo }: {
   row: ProcessRow;
+  videoDetail?: ReactNode;
   groupId: string;
   client: CoreClient;
   memberName: (id: string) => string;
@@ -147,6 +148,7 @@ export function GroupProcessRow({ row, groupId, client, memberName, reading, rev
       {!!row.folded?.length && <span> · {row.folded.length} 条协作消息</span>}
     </button>
     {open && <div className="space-y-2 rounded-card border border-line bg-surface p-2 [overflow-wrap:anywhere]">
+      {videoDetail}
       <ol aria-label="过程记录" className="space-y-1">
         {entries.map(entry => entry.key.startsWith('message:') && renderMessage ? entry.node : <li key={entry.key}>{entry.node}</li>)}
       </ol>

@@ -166,6 +166,7 @@ function renderGroup(options: {
   onError?: (message: string) => void;
   client?: CoreClient;
   navigation?: React.ContextType<typeof PhoneNavigation>;
+  remote?: boolean;
 }) {
   const onReload = vi.fn(async () => true);
   const onError: (message: string) => void = options.onError ?? (() => {});
@@ -180,6 +181,7 @@ function renderGroup(options: {
   const view = (changes: Partial<GroupViewProps> = {}) => (
     <PhoneNavigation.Provider value={options.navigation ?? null}><GroupView
       client={client}
+      remote={options.remote}
       group={groupOf(options.members)}
       members={options.members}
       timeline={options.timeline ?? []}
@@ -1916,4 +1918,97 @@ it('shows a skipped handoff only in process and keeps the recovered job successf
   const process = screen.getByTestId('group-process').textContent;
   expect(process).not.toMatch(/认领未成功|工作未完成/);
   expect(process).toContain('已完成');
+});
+
+describe('原提问的视频生成记录', () => {
+  const ask: GroupTimelineItem = {seq:10,role:'user',author:null,authorName:null,content:'小船',clientSendId:'s1'};
+  const job = {id:'j1',groupId:'g-1',member:'a',clientSendId:'s1',target:{cancel:{ok:true}},prompt:'完整的提示词',
+    status:'accepted',version:2,remote:'upstream',terminal:false};
+  const destination = {target:'videoGeneration', groupId:'g-1', jobId:'j1'} as const;
+
+  it('首次空列表后在原请求旁出现，过程未展开也可取消，完成胜过迟到的取消回执',async()=>{
+    let active = false;
+    let finish!: (result:unknown) => void;
+    const request = vi.fn(async(method:string) => {
+      if (method==='videoGeneration.list') return {jobs:active?[job,job]:[]};
+      if (method==='videoGeneration.get') return {job};
+      if (method==='videoGeneration.cancel') return new Promise(resolve=>{finish=resolve;});
+      return {};
+    });
+    const {update}=renderGroup({members:[member('a','甲')],timeline:[ask],client:{request} as unknown as CoreClient});
+    expect(request).toHaveBeenCalledWith('videoGeneration.list',{groupId:'g-1',clientSendIds:['s1']});
+    expect(screen.queryByText('生成的视频')).toBeNull();
+    active=true;
+    const activities:GroupActivity[]=[{id:'c',runId:'r',memberId:'a',clientSendId:'s1',status:'done',afterSeq:10,order:1,toolName:'generate_video'}];
+    update({activities});
+    const cancel=await screen.findByRole('button',{name:'请求取消'});
+    expect(screen.queryByText('完整的提示词')).toBeNull();
+    fireEvent.click(screen.getByText('查看过程'));
+    expect(await screen.findByText('完整的提示词')).toBeTruthy();
+    expect(screen.getAllByRole('button',{name:'请求取消'})).toHaveLength(1);
+    fireEvent.click(cancel);
+    fireEvent.click(cancel);
+    expect(request.mock.calls.filter(([method])=>method==='videoGeneration.cancel')).toHaveLength(1);
+    const ready={...job,video:'vid_ship',publishedSeq:null,status:'ready',terminal:true,version:3};
+    request.mockImplementation(async method=>method==='videoGeneration.list'?{jobs:[ready]}:{job:ready});
+    update({activities,chainCompletedTick:1});
+    await screen.findByText(/尚未分享/);
+    await act(async()=>finish({job:{...job,status:'cancel_requested'}}));
+    expect(screen.queryByText(/已请求取消/)).toBeNull();
+    expect(request).toHaveBeenCalledWith('videoGeneration.cancel',{groupId:'g-1',memberId:'a',jobId:'j1'});
+  });
+
+  it('同一版本稍后公开，保留两条原回复，过程不追加播放器，未加载的作业回到群记录',async()=>{
+    const ready = {...job,video:'vid_ship',status:'ready',terminal:true,publishedSeq:null as number|null};
+    const old = {...ready,clientSendId:'s0',id:'j0',video:'vid_old',publishedSeq:1};
+    const request=vi.fn(async(method:string,params:Record<string,unknown>)=>{
+      if(method==='videoGeneration.list') return {jobs:params.clientSendIds?[{...ready}]:[old,ready]};
+      if(method==='videoGeneration.get') return {job:params.jobId==='j1'?ready:old};
+      if(method==='video.overview') return {images:['AA==']};
+      if(method==='video.inspect') return {filename:'船.mp4',durationMs:900,width:32,height:32};
+      return {};
+    });
+    const {update}=renderGroup({members:[member('a','甲')],timeline:[ask],client:{request} as unknown as CoreClient});
+    await screen.findByText(/尚未分享/);
+    expect(screen.getByTestId('group-settings').textContent).toBe('群设置');
+    ready.publishedSeq=11;
+    const reply: GroupTimelineItem={seq:11,role:'assistant',author:'a',authorName:'甲',content:'视频',videoIds:['vid_ship']};
+    const timeline=[ask,reply,{...reply,seq:12}];
+    update({timeline,editorRequest:{editor:destination,done:vi.fn()}});
+    await waitFor(()=>expect(inspectEditor(destination)).toMatchObject({matched:true,jobId:'j1',status:'ready',videoId:'vid_ship'}));
+    expect(screen.queryByText(/尚未分享/)).toBeNull();
+    expect(screen.getAllByTestId('timeline-member-message')).toHaveLength(2);
+    expect(request.mock.calls.filter(([method])=>method==='video.inspect')).toHaveLength(2);
+    expect(screen.getAllByLabelText('播放视频')).toHaveLength(2);
+    expect(screen.getByTestId('group-settings').textContent).toBe('群设置');
+    expect(screen.queryByText('生成的视频')).toBeNull();
+    expect(inspectEditor({...destination,groupId:'other'})).toEqual({matched:false});
+    const previous={...destination,jobId:'j0'};
+    update({timeline,editorRequest:{editor:previous,done:vi.fn()}});
+    await waitFor(()=>expect(inspectEditor(previous)).toMatchObject({matched:true,videoId:'vid_old'}));
+    expect(inspectEditor(destination)).toEqual({matched:false});
+    expect(inspectEditor({target:'videoGeneration',groupId:'g-1'})).toMatchObject({matched:true});
+    expect(inspectEditor({target:'groupSettings',id:'g-1'})).toMatchObject({matched:true,dirty:false});
+    expect(request.mock.calls.map(([m])=>m).every(m=>!m.includes('cancel')&&!m.includes('resume'))).toBe(true);
+  });
+
+  it('配对端不请求作业，群设置不暴露本机生成记录',async()=>{
+    const request=vi.fn(async()=>({jobs:[job]}));
+    renderGroup({members:[member('a','甲'),member('b','乙')],timeline:[ask],remote:true,client:{request} as unknown as CoreClient});
+    fireEvent.click(screen.getByTestId('group-settings'));
+    expect(screen.queryByText('视频生成记录')).toBeNull();
+    expect(request).not.toHaveBeenCalledWith('videoGeneration.list',expect.anything());
+  });
+});
+
+it('单人群只有无关联的旧作业，从群设置按需找回，不预读历史',async()=>{
+  const request=vi.fn(async()=>({jobs:[{id:'old',status:'failed',prompt:'旧作业'}]}));
+  const members=[member('a','甲')];
+  const {update}=renderGroup({members,client:{request} as unknown as CoreClient});
+  update({group:{...groupOf(members),hasVideoJobs:true}});
+  fireEvent.click(screen.getByTestId('group-settings'));
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('视频生成记录'));
+  expect(await screen.findByText(/旧作业/)).toBeTruthy();
+  expect(request).toHaveBeenCalledWith('videoGeneration.list',{groupId:'g-1'});
 });

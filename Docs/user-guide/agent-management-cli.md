@@ -464,7 +464,13 @@ $target | ConvertTo-Json | .\aliasagent.exe --profile dev call workspace.inspect
 
 发起用户侧的生成仍需通过现有模板与 `group.send`：先用 `template.list` / `template.save`（勾选 `generate_video`，需要时以 `videoGenerationModel` 覆盖全局）与 `videoGeneration.setDefault` 配置，再用 `group.send` 发提问，由成员按工具调用 `generate_video` / `video_status` / `video_cancel`；CLI 不能直接代成员提交生成或验收工作。待成员显式把已完成的视频 ID 交进公开回复后，用 `video.inspect {videoId}`（返回 `videoId`、`filename`、`sha256`、`bytes`、`width`、`height`、`durationMs`、`frames`、`hasAudio`、`mimeType`）和 `video.read {videoId, offset, length}` 核对最终附件。当前成品附件是成员私有（`session_id` 为群、`message_id` 为空）：成员在 `group_react` / `group_route` 的 `attachment_ids` 里显式提交自己已取回的视频 ID 后才进入原群公开消息，沉默或未提交保持私有。`video.inspect/read` 在本机可按视频 ID 读取成员私有成品（配对设备不能读取未公开的成品）；未公开前不会进入其他消息或上下文。等待超时、失联或授权失效只停止轮询并保留原记录与查询入口，不冒称失败、取消或成功；未确认真实视频服务前，配置回读、作业回执和本地附件都不能证明真实视频已生成。
 
-用 `workspace.show` / `workspace.inspect` 的 `{"target":"videoGeneration"}` 定位并只读核对：省略 `groupId` 对应 Providers 面板里的全局视频设置，读回 `groupId`（固定为 `global`）、`targetSource`（全局未设置为 `unset`，模板跟随为 `inherit`）、`targetConfigured`（未设置或清空后为 `false`）、`targetAvailable` 与 `reason`（未设置或禁用原因）；带 `groupId` 打开该群并展开视频生成作业卡（不在群聊标签或成员抽屉打开时先切回群聊），读回 `groupId`、`jobId`、`status` 与已取回附件的 `videoId`（这种定位不返回 `targetConfigured`/`targetAvailable`/`reason`）；`jobId`（`vjob_…`）只在群定位时定位单个作业卡，作业卡不在当前页面时返回 `matched:false`（不代拉列表）。不修改目标、不触发生成，也不代替成员确认工作。
+用 `workspace.show` 定位，随后用相同参数调用 `workspace.inspect` 只读核对。定位不会修改目标、生成视频或替成员确认工作。
+
+- `{"target":"videoGeneration"}` 打开全局视频设置，读回 `groupId=global`、`targetSource`、`targetConfigured`、`targetAvailable` 和 `reason`。
+- `{"target":"videoGeneration","groupId":"G"}` 打开群设置中的「视频生成记录」。用 `{"target":"groupSettings","id":"G","action":"close"}` 关闭未编辑的设置。
+- `{"target":"videoGeneration","groupId":"G","jobId":"vjob_…"}` 优先展开原问题的「查看过程」。未加载或无法关联时打开群内对应的历史详情。核对 `matched`、`groupId`、`jobId`、`status` 和已取回的 `videoId`。仅有列表行或详情不可见时返回 `matched:false`，不会自动展开。
+
+按原提问批量读摘要时，给 `videoGeneration.list` 传 `{"groupId":"G","clientSendIds":["发送标识"]}`。摘要省略提示词和事件。已取回的成品有 `publishedSeq` 数值时可定位原公开消息，空值表示尚未分享，缺字段时无法核实。
 
 ### 外部参与者与私有提醒
 

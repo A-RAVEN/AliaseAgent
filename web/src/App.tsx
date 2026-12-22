@@ -1237,6 +1237,7 @@ export default function App() {
     if (!canShowEditor(isEditor(destination) ? destination : undefined)) return;
     if (panel === 'providers' && document.querySelector('[data-provider-editing=true]')) return;
     if (isEditor(destination)) {
+      if (destination.target === 'videoGeneration' && remoteMobile) return;
       if (destination.target === 'codexAccount') {
         if (!remoteMobile) {
           setEditorRequest(undefined);

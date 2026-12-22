@@ -62,6 +62,7 @@ export type EditorRequest = { editor: EditorTarget; done: () => void };
 function foreground() {
   // An editor inside a modal or panel takes precedence over the conversation underneath.
   const modal = document.querySelector('dialog[open]');
+  if (modal?.getAttribute('data-workspace-editor') === 'groupSettings') return modal as HTMLElement;
   if (modal) return modal.querySelector<HTMLElement>('[data-workspace-editor]') ??
     (modal.hasAttribute('data-workspace-editor') ? modal as HTMLElement : null);
   const scope = document.querySelector('[data-workspace-panel]') ?? document;
@@ -79,6 +80,8 @@ export function canShowEditor(editor?: EditorTarget) {
   if (root && editor && matches(root, editor)) return true;
   if (root && root.dataset.workspaceEditor !== 'groupComposer' &&
       (root.dataset.dirty === 'true' || root.dataset.pending === 'true')) return false;
+  if (root?.dataset.workspaceEditor === 'groupSettings' && editor?.target === 'videoGeneration'
+    && editor.groupId === root.dataset.workspaceId && root.querySelector('[data-video-history]')) return true;
   return !document.querySelector('dialog[open]');
 }
 
@@ -101,16 +104,22 @@ export function focusEditor(editor: EditorTarget) {
 }
 
 function inspectVideoGeneration(editor: Extract<EditorTarget, { target: 'videoGeneration' }>) {
-  const roots = [...document.querySelectorAll<HTMLElement>('[data-workspace-editor="videoGeneration"]')]
-    .filter(node => !node.closest('[hidden], [inert], [aria-hidden="true"]'));
-  const root = roots.find(node => (node.dataset.videoGroup ?? 'global') === (editor.groupId ?? 'global'));
-  if (!root || (root instanceof HTMLDetailsElement && !root.open)) return { matched: false };
-  const detail = root.querySelector<HTMLElement>('[data-video-job-detail]');
-  const card = editor.jobId
-    ? (detail?.dataset.videoJobDetail === editor.jobId ? detail : undefined) ??
-      [...root.querySelectorAll<HTMLElement>('[data-video-job-id]')].find(node => node.dataset.videoJobId === editor.jobId)
-    : detail ?? undefined;
-  if (editor.jobId && !card) return { matched: false };
+  const scope = document.querySelector('dialog[open]') ?? document.querySelector('[data-workspace-panel]') ?? document;
+  function shown(node: HTMLElement) {
+    if (node.closest('[hidden], [inert], [aria-hidden="true"], details:not([open]), dialog:not([open])')) return false;
+    for (let parent: HTMLElement | null = node; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+    }
+    return true;
+  }
+  const roots = [...scope.querySelectorAll<HTMLElement>('[data-workspace-editor="videoGeneration"]')]
+    .filter(node => (node.dataset.videoGroup ?? 'global') === (editor.groupId ?? 'global') && shown(node));
+  const card = roots.flatMap(node => [...node.querySelectorAll<HTMLElement>('[data-video-job-detail]')])
+    .find(node => (!editor.jobId || node.dataset.videoJobDetail === editor.jobId) && shown(node));
+  const root = editor.jobId ? card?.closest<HTMLElement>('[data-workspace-editor="videoGeneration"]')
+    : roots.find(node => !editor.groupId || node.dataset.videoHistory);
+  if (!root) return { matched:false };
   const state: Record<string, unknown> = { matched: true, groupId: root.dataset.videoGroup ?? 'global' };
   if (root.dataset.videoTarget === 'set' || root.dataset.videoTarget === 'unset') {
     state.targetSource = root.dataset.videoSource;

@@ -187,6 +187,8 @@ export interface VideoGenerationJob {
   /** 远端任务 ID（video_ 前缀）；尚未关联时为 null。 */
   remote: string | null;
   watchStopped?: boolean;
+  /** Original public attachment, null when private, absent when unknown. */
+  publishedSeq?: number | null;
   status: VideoGenerationJobStatus;
   version: number;
   polls: number;
@@ -971,6 +973,7 @@ export interface GroupDelegation {
   previousRequestId: string | null; triggerSeq: number; status: string; reason?: string | null;
 }
 export interface GroupSummary extends Session {
+  hasVideoJobs?: boolean;
   availableCallers?: {callerId:string;name:string}[];
   commonNotes?: string | null;
   members: GroupMemberSummary[];

@@ -39,7 +39,8 @@ import type { GroupLane, GroupTimelineItem, MemberSnapshotState } from './model'
 import { memberPrivateSegments, type MemberLiveTool } from './memberPrivate';
 import { BriefAnswer, useGroupReading } from './GroupReading';
 import { GroupProcessRow } from './GroupProcessRow';
-import { VideoGenerationJobs } from '../components/VideoGenerationJobs';
+import { VideoProgress, VideoProcessDetail, useVideoProgress } from './videoProgress';
+import { VideoGenerationJobs, GroupVideoHistory } from '../components/VideoGenerationJobs';
 import { currentJobs, groupTimelineRows, type GroupActivity, type WorkRecord } from './activity';
 import { GroupActivityRow } from './GroupActivityRow';
 import { GroupCorrectionNotice } from './GroupCorrectionNotice';
@@ -257,6 +258,8 @@ export function GroupView({
     else setEditor(kind);
   }
   function dismissEditor() {
+    setJobsOpen(false);
+    setVideoFocus(undefined);
     setEditor(null);
     requestAnimationFrame(() => editorTrigger.current?.focus({ preventScroll: true }));
   }
@@ -284,7 +287,29 @@ export function GroupView({
     reading.tools = expandedPrivateTools;
   }, [reading, expandedPrivateGroups, expandedPrivateTools]);
   const jobs = useMemo(() => currentJobs(workEvents ?? []), [workEvents]);
-  const publicRows = useMemo(() => groupTimelineRows(timeline, activities ?? [], workEvents, all), [timeline, activities, workEvents, all]);
+  const loadedSends = new Set(timeline.flatMap(message => message.role === 'user' && message.clientSendId ? [message.clientSendId] : []));
+  const [jobsOpen,setJobsOpen] = useState(false);
+  const [videoFocus,setVideoFocus] = useState<{id:string; expanded:true}>();
+  const historyOpen = editor === 'settings' && jobsOpen;
+  const videoRevision = JSON.stringify([chainCompletedTick, chain?.status, timeline.at(-1)?.seq,
+    timeline.flatMap(item => item.videoIds ?? []),
+    activities?.filter(a => a.toolName.includes('video')).map(a => [a.id,a.status])]);
+  const videoSource = loadedSends.size > 0 && (group.hasVideoJobs !== false ||
+    activities?.some(a => a.toolName === 'generate_video') || group.busy);
+  const hasVideoHistory = !remote && !!group.hasVideoJobs;
+  const progress = useVideoProgress(client,group.id,loadedSends,videoRevision,!!remote || !videoSource,historyOpen);
+  const videoSends = JSON.stringify([...progress.bySend.keys()]);
+  const publicRows = useMemo(() => {
+    const withVideo = new Set<string>(JSON.parse(videoSends));
+    return groupTimelineRows(timeline.map(item => item.role === 'user' && item.clientSendId && withVideo.has(item.clientSendId)
+      ? {...item,hasProcess:true} : item), activities ?? [], workEvents, all);
+  }, [timeline, activities, workEvents, all, videoSends]);
+
+  function openVideoHistory(id:string | undefined, trigger:HTMLElement) {
+    setVideoFocus(id ? {id,expanded:true} : undefined);
+    setJobsOpen(true);
+    if (!editor) openEditor('settings',trigger);
+  }
   const sendingRef = useRef<symbol | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [readingEditor, setReadingEditor] = useState(false);
@@ -341,8 +366,6 @@ export function GroupView({
   // 双标签与成员选择（change `group-chat-layout` D3/D4）：切换只改本地状态。
   const [panelState, setPanelState] = useState<GroupPanelState>(initialGroupPanelState);
   // 窄屏（< xl）成员名单抽屉的开关（D5）。
-  const [jobsOpen,setJobsOpen]=useState(false);
-  const [videoFocus,setVideoFocus]=useState<string>();
   const [membersOpen, setMembersOpen] = useState(false);
   const membersPanelRef = useRef<HTMLElement | null>(null);
   const membersToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -966,7 +989,6 @@ export function GroupView({
         memberView={tab === 'members'} offline={sendBlocked} refresh={onReload}
         openMember={tab === 'chat' && member ? trigger => openMemberFromStatus(member.id, trigger) : undefined} />;
     });
-  const loadedSends = new Set(timeline.flatMap(message => message.role === 'user' && message.clientSendId ? [message.clientSendId] : []));
   const noticesBySend = new Map<string, typeof correctionNotices>();
   correctionNotices.forEach((notice, index) => {
     if (!notice || tab !== 'chat') return;
@@ -1139,11 +1161,15 @@ export function GroupView({
         setMembersOpen(false);
         return;
       }
-      const section = document.querySelector<HTMLElement>(`[data-workspace-editor="videoGeneration"][data-video-group="${group.id}"]`);
-      setJobsOpen(true);
-      setVideoFocus(target.jobId);
-      if (section instanceof HTMLDetailsElement) section.open = true;
-      section?.scrollIntoView?.({ block: 'start' });
+      if (remote) { editorRequest.done(); return; }
+      if (target.jobId && videoSource && !progress.loaded && !historyOpen) return;
+      const original = target.jobId && [...progress.bySend.values()].find(job => job.id === target.jobId);
+      if (original && publicRows.some(row => row.kind === 'process' && row.clientSendId === original.clientSendId)) {
+        if (editor === 'settings') closeEditor();
+        setVideoFocus({id:original.id, expanded:true});
+      } else {
+        openVideoHistory(target.jobId, draftInput.current ?? document.body);
+      }
       editorRequest.done();
       return;
     }
@@ -1167,6 +1193,7 @@ export function GroupView({
       return;
     }
     if (revealSend) {
+      setVideoFocus(undefined);
       if (loadingEarlier) return;
       if (request?.messageSeq ? !timeline.some(m => m.seq === request.messageSeq && (m.presentation?.clientSendId === revealSend || m.presentation?.answeredClientSendId===revealSend))
         : !publicRows.some(row => row.kind === 'process' && row.clientSendId === revealSend)) {
@@ -1184,7 +1211,7 @@ export function GroupView({
     changingDisplay.current=null;
     if(request?.messageSeq)timelinePageAnchor.current=null;
     editorRequest.done();
-  }, [editorRequest, group.id, editor, tab, membersOpen, revealSend, display.mode,display.error,loadingEarlier, hasEarlier, earlierCursor, publicRows, onLoadEarlier, onError]);
+  }, [editorRequest, group.id, editor, tab, membersOpen, progress.loaded, revealSend, display.mode,display.error,loadingEarlier, hasEarlier, earlierCursor, publicRows, onLoadEarlier, onError]);
   useLayoutEffect(() => {
     const route = navigationRef.current;
     if (!route || phone || tab !== 'members') return;
@@ -1295,6 +1322,7 @@ export function GroupView({
   }, [phone, tab, membersOpen, reading]);
 
   function renderMessage(item:GroupTimelineItem, key:string) {
+    const video = item.role === 'user' && item.clientSendId && progress.bySend.get(item.clientSendId);
     const author = item.author;
     if (author === null && item.role === 'assistant') {
       return (
@@ -1363,12 +1391,14 @@ export function GroupView({
         </MessageBubble>
         {item.missingDelivery && <div className="text-xs text-muted">工作已确认，未收到公开答复。可查看过程。</div>}
         {isUser && item.seq !== null && sendProgressForMessage?.(item.seq)}
+        {video && <VideoProgress key={video.id} client={client} job={video} update={progress.update}/>}
         {item.role === 'user' && item.clientSendId && noticesBySend.get(item.clientSendId)}
       </li>
     );
   }
 
   return (
+    <GroupVideoHistory.Provider value={remote ? null : openVideoHistory}>
     <ReferencePreview sessionId={group.id} view={JSON.stringify([tab,selectedMemberId])}><div
       data-phone-details={phone && membersOpen && tab === 'chat'}
       className="relative flex h-full min-h-0 flex-col bg-bg text-fg"
@@ -1586,10 +1616,14 @@ export function GroupView({
             <ul className="space-y-2">
               {publicRows.map((row) => {
                 if (row.kind === 'process') {
-                  return <GroupProcessRow renderMessage={renderMessage} ensureHistory={ensureHistory} jumpTo={seq=>setJump({seq})}
+                  const video = row.clientSendId && progress.bySend.get(row.clientSendId);
+                  const focus = video && videoFocus?.id === video.id && !historyOpen ? videoFocus : undefined;
+                  return <GroupProcessRow
+                    videoDetail={video && <VideoProcessDetail key={video.id} job={video} client={client} focus={focus}/>}
+                    renderMessage={renderMessage} ensureHistory={ensureHistory} jumpTo={seq=>setJump({seq})}
                     reveal={jump && jumpSend === row.clientSendId ? {messageSeq:jump.seq} :
                       revealSend && tab === 'chat' && !membersOpen && request?.id === group.id && revealSend === row.clientSendId &&
-                      (!request.messageSeq || request.expanded !== undefined) ? request : undefined}
+                      (!request.messageSeq || request.expanded !== undefined) ? request : focus}
                     revision={JSON.stringify([chainCompletedTick, chain?.status, chain?.steps.filter(step =>
                       step.clientSendId === row.clientSendId).map(step => [step.attemptId,step.status,step.resolution])])}
                     key={group.id + row.key} row={row} groupId={group.id}
@@ -1604,6 +1638,8 @@ export function GroupView({
                 return renderMessage(row.message,row.key);
               })}
             </ul>
+            {progress.error && <p className="text-xs text-warn" role="alert">暂时无法核实视频生成状态。
+              <button type="button" onClick={progress.refresh}>重新查询</button></p>}
             {tab === 'chat' && noticesBySend.get('')}
             {tab === 'chat' && chainError && <p role="alert" data-testid="group-chain-error" className="text-sm text-danger">{chainError}</p>}
           </section>
@@ -1621,15 +1657,6 @@ export function GroupView({
               有新消息 · 跳到最新
             </button>
           )}
-
-          {!remote && <details open={jobsOpen} onToggle={e=>{setJobsOpen(e.currentTarget.open);if(!e.currentTarget.open)setVideoFocus(undefined)}}
-            data-workspace-editor="videoGeneration" data-video-group={group.id}
-            className="border-t border-line px-4 py-2">
-            <summary className="cursor-pointer text-xs text-muted">生成的视频</summary>
-            {jobsOpen && <div className="mt-2 max-h-64 overflow-y-auto">
-              <VideoGenerationJobs key={group.id} client={client} groupId={group.id} jobId={videoFocus}/>
-            </div>}
-          </details>}
 
           <div className="group-composer border-t border-line px-4 py-2"
             data-workspace-editor={tab === 'chat' && !(phone && membersOpen) ? 'groupComposer' : undefined}
@@ -1800,10 +1827,10 @@ export function GroupView({
         >
           <div className="mb-2 flex items-center justify-between gap-1 text-xs">
             <span>{autoReplyMeaning}</span>
-            {(!owner || (activeMembers.length > 1 && !externalOwner)) &&
+            {(!owner || hasVideoHistory || progress.hasJobs || (activeMembers.length > 1 && !externalOwner)) &&
               <button type="button" data-testid="group-settings" onClick={event => openEditor('settings', event.currentTarget)}
                 className="group-settings-trigger shrink-0 rounded-card border border-line px-2 py-1 text-muted hover:text-fg">
-                {owner ? '回复设置' : '补设群主'}
+                {owner ? hasVideoHistory || progress.hasJobs ? '群设置' : '回复设置' : '补设群主'}
               </button>}
           </div>
           <div
@@ -2313,6 +2340,15 @@ export function GroupView({
       {/* 文件夹选择对话框（返工 12.6）：模态、`z-50` 盖住本视图顶栏（z-30）与管理页
           覆盖层（z-40）；确认走 `group.setWorkspace`（传播到所有在册成员）。 */}
       {editor === 'settings' && <GroupSettingsDialog groupId={group.id} dirty={roundCapDraft!==String(group.maxRounds ?? '')} onClose={closeEditor}>
+          {!remote && (hasVideoHistory || progress.hasJobs || jobsOpen) && <details open={jobsOpen} onToggle={event => {
+            setJobsOpen(event.currentTarget.open);
+            if (!event.currentTarget.open) setVideoFocus(undefined);
+          }} className="mb-3 min-w-0">
+            <summary className="cursor-pointer py-1">视频生成记录</summary>
+            {historyOpen && <div data-workspace-editor="videoGeneration" data-video-group={group.id} data-video-history="true">
+              <VideoGenerationJobs key={videoFocus?.id ?? group.id} client={client} groupId={group.id} jobId={videoFocus?.id} focus={videoFocus}/>
+            </div>}
+          </details>}
           {!owner && <label className="mb-2 flex items-center gap-3 text-sm">
             群主
             <select aria-label="群主" data-testid="group-owner-select" value={group.ownerMemberId ?? ''}
@@ -2403,6 +2439,6 @@ export function GroupView({
             ? navigation.back('group-workspace') : setWorkspacePickerOpen(false)}
         />
       )}
-    </div></ReferencePreview>
+    </div></ReferencePreview></GroupVideoHistory.Provider>
   );
 }

@@ -63,6 +63,16 @@ fn conn(core: &Core) -> Result<std::sync::MutexGuard<'_, Connection>, RpcError> 
     ensure(&db)?;
     Ok(db)
 }
+/// Only the local group list gets this hint. It does not depend on timeline pagination.
+pub(in crate::native) fn groups_with_jobs(
+    core: &Core,
+) -> Result<std::collections::HashSet<String>, RpcError> {
+    let db = conn(core)?;
+    let mut q = db.prepare("SELECT DISTINCT sid FROM video_jobs")?;
+    Ok(q.query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 fn job_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": r.get::<_, String>(0)?, "groupId": r.get::<_, String>(1)?, "member": r.get::<_, String>(2)?,
@@ -474,7 +484,7 @@ pub(in crate::native) fn next_poll_delay(_: &Value) -> i64 {
     POLL_INTERVAL_MS
 }
 
-fn view(db: &Connection, job: &Value) -> Value {
+fn summary(db: &Connection, job: &Value) -> Value {
     let mut out = job.clone();
     out["watchStopped"] = json!(job["status"] == ACCEPTED && job["error"].is_string());
     if let Some(t) = out["target"].as_object_mut() {
@@ -487,6 +497,24 @@ fn view(db: &Connection, job: &Value) -> Value {
     }
     out["message"] = json!(status_text(job));
     out["terminal"] = json!(is_terminal(job["status"].as_str().unwrap_or("")));
+    // Sharing updates the attachment link, not the job version. Never infer it from ready.
+    if let Some(video) = job["video"].as_str() {
+        let published = db.query_row(
+            "SELECT m.seq FROM videos v JOIN messages m ON m.id=v.message_id AND m.session_id=v.session_id
+             WHERE v.id=?1 AND v.session_id=?2 AND v.author=?3 AND m.visibility='public'
+             AND EXISTS(SELECT 1 FROM json_each(m.attachments) WHERE json_extract(value,'$.id')=v.id)",
+            params![video, job["groupId"].as_str(), job["member"].as_str()],
+            |row| row.get::<_, i64>(0),
+        ).optional();
+        if let Ok(seq) = published {
+            out["publishedSeq"] = json!(seq);
+        }
+    }
+    out
+}
+
+fn view(db: &Connection, job: &Value) -> Value {
+    let mut out = summary(db, job);
     out["events"] = json!(db
         .prepare("SELECT rev,kind,data,created_at FROM video_job_events WHERE job=? ORDER BY rev")
         .and_then(|mut q| {
@@ -603,6 +631,50 @@ pub(in crate::native) async fn manage(core: &Core, method: &str, p: &Value) -> R
             let db = conn(core)?;
             let sid = p["groupId"].as_str().unwrap_or("");
             let member = p["memberId"].as_str().unwrap_or("");
+            if let Some(ids) = p.get("clientSendIds") {
+                if sid.is_empty()
+                    || !ids.as_array().is_some_and(|rows| {
+                        rows.iter()
+                            .all(|id| id.as_str().is_some_and(|s| !s.is_empty()))
+                    })
+                {
+                    return Err(RpcError::invalid("按发送查询需提供群和有效的发送列表"));
+                }
+                let mut stmt = db.prepare(&format!(
+                    "SELECT {COLUMNS} FROM video_jobs WHERE sid=?1 AND (?2='' OR member=?2)
+                     AND send IN (SELECT value FROM json_each(?3)) ORDER BY created_at DESC"
+                ))?;
+                let jobs = stmt
+                    .query_map(params![sid, member, ids.to_string()], job_row)?
+                    .map(|row| {
+                        let mut item = summary(&db, &row?);
+                        item.as_object_mut().unwrap().retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "id" | "groupId"
+                                    | "member"
+                                    | "clientSendId"
+                                    | "status"
+                                    | "version"
+                                    | "terminal"
+                                    | "watchStopped"
+                                    | "message"
+                                    | "target"
+                                    | "remote"
+                                    | "video"
+                                    | "publishedSeq"
+                            )
+                        });
+                        Ok(item)
+                    })
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let has_jobs = !jobs.is_empty() || db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM video_jobs WHERE sid=?1 AND (?2='' OR member=?2))",
+                    params![sid, member],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                return Ok(json!({"jobs": jobs,"hasJobs":has_jobs}));
+            }
             let mut stmt = db.prepare(&format!(
                 "SELECT {COLUMNS} FROM video_jobs WHERE (?1='' OR sid=?1) AND (?2='' OR member=?2) ORDER BY created_at DESC"
             ))?;
@@ -1121,6 +1193,70 @@ mod tests {
             Reservation::Fresh(job) => job,
             _ => panic!("expected fresh reservation"),
         }
+    }
+
+    #[tokio::test]
+    async fn scoped_summary_follows_public_attachment_without_job_revision() {
+        let (core, root) = setup();
+        assert!(groups_with_jobs(&core).unwrap().is_empty());
+        let job = fresh(&core, "send-1", "同一提示");
+        assert!(groups_with_jobs(&core).unwrap().contains("g1"));
+        fresh(&core, "send-2", "同一提示");
+        let query = json!({"groupId":"g1","clientSendIds":["send-1"]});
+        let list = async |p: &Value| manage(&core, "videoGeneration.list", p).await;
+        for empty in [
+            json!({"groupId":"g1","clientSendIds":[]}),
+            json!({"groupId":"other","clientSendIds":["send-1"]}),
+            json!({"groupId":"g1","memberId":"other","clientSendIds":["send-1"]}),
+        ] {
+            assert_eq!(list(&empty).await.unwrap()["jobs"], json!([]));
+        }
+        assert!(list(&json!({"clientSendIds":[]})).await.is_err());
+        conn(&core)
+            .unwrap()
+            .execute_batch(
+                "
+            UPDATE video_jobs SET status='ready',video='vid_test' WHERE send='send-1';
+            INSERT INTO videos(id,scope,session_id,author,sha,media,timeline,created_at)
+                VALUES('vid_test','private','g1','m1','demo',x'01','{}',0);",
+            )
+            .unwrap();
+        assert_eq!(
+            list(&json!({"groupId":"g1","clientSendIds":[]}))
+                .await
+                .unwrap()["hasJobs"],
+            true
+        );
+        assert_eq!(
+            list(&json!({"groupId":"g1","memberId":"other","clientSendIds":[]}))
+                .await
+                .unwrap()["hasJobs"],
+            false
+        );
+        let first = list(&query).await.unwrap();
+        assert_eq!(first["jobs"].as_array().unwrap().len(), 1);
+        let item = &first["jobs"][0];
+        assert_eq!(item["id"], job["id"]);
+        assert!(item.get("events").is_none() && item.get("prompt").is_none());
+        assert_eq!(item.get("publishedSeq"), Some(&Value::Null));
+        conn(&core).unwrap().execute_batch(r#"
+            INSERT INTO messages(id,session_id,seq,role,content,created_at,author,visibility,attachments)
+                VALUES('reply','g1',11,'assistant','',1,'m1','public','[{"id":"vid_other"}]');
+            UPDATE videos SET message_id='reply' WHERE id='vid_test';"#).unwrap();
+        assert!(list(&query).await.unwrap()["jobs"][0]["publishedSeq"].is_null());
+        conn(&core)
+            .unwrap()
+            .execute(
+                r#"UPDATE messages SET attachments='[{"id":"vid_test"}]' WHERE id='reply'"#,
+                [],
+            )
+            .unwrap();
+        let shared = list(&query).await.unwrap();
+        assert_eq!(shared["jobs"][0]["publishedSeq"], 11);
+        assert_eq!(shared["jobs"][0]["version"], item["version"]);
+        assert!(list(&json!({"groupId":"g1"})).await.unwrap()["jobs"][0]["events"].is_array());
+        drop(core);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

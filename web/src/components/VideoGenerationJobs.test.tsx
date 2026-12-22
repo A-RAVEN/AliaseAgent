@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 视频生成作业工具卡回归（change `add-async-video-generation` 2.5）。
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { VideoGenerationJobs, videoJobStatusLabel, videoJobTargetLabel } from './VideoGenerationJobs';
 import type { CoreClient, VideoGenerationJob } from '../protocol';
@@ -54,30 +54,42 @@ it('列表、详情与事件：未知状态显示结果未知可能已计费，�
   expect(videoJobTargetLabel({ provider_id: 'p', model: '', source: 'default' })).toBe('网关默认路由（不指定模型）');
 });
 
-it('取消请求不等于已取消：cancelSupported=false 时说明远端可能继续计费；确认后才显示已取消', async () => {
-  let cancelled = false;
-  const { client, request } = clientWith((method) => {
-    if (method === 'videoGeneration.list') return { jobs: [job({ status: cancelled ? 'cancelled' : 'accepted' })] };
-    if (method === 'videoGeneration.get') return { job: job({ status: cancelled ? 'cancelled' : 'accepted' }) };
-    if (method === 'videoGeneration.cancel') return {
-      job: job({ status: cancelled ? 'cancelled' : 'cancel_requested', message: cancelled ? '远端已确认取消。' : '已提交取消请求，尚未获得远端确认。' }),
-      message: cancelled ? '远端已确认取消。' : '当前视频服务未声明取消能力，远端可能继续执行与计费。',
-    };
-    return {};
+it('未声明取消能力或明确不支持时不提供取消操作', async () => {
+  for (const cancel of [undefined,{ok:false}]) {
+    const unsupported = job({target:{...job().target,cancel}});
+    const { client, request } = clientWith(method => method === 'videoGeneration.list' ? { jobs:[unsupported] } : { job:unsupported });
+    render(<VideoGenerationJobs client={client} groupId="g-1" jobId="vjob_1"/>);
+    const detail = await detailOf();
+    expect(detail.textContent).toContain('暂不支持取消，仍可能计费');
+    expect(screen.queryByRole('button',{name:'请求取消'})).toBeNull();
+    expect(request.mock.calls.map(call=>call[0])).not.toContain('videoGeneration.cancel');
+    cleanup();
+  }
+});
+
+it('取消请求只发一次，重新读取确认后才显示已取消', async () => {
+  const active = job({target:{...job().target,cancel:{ok:true}}});
+  let current = active;
+  const {client,request} = clientWith(method => {
+    if (method === 'videoGeneration.list') return {jobs:[current]};
+    if (method === 'videoGeneration.cancel') {
+      current = {...active,status:'cancel_requested',version:2,message:'等待确认'};
+      return {job:current,message:'已请求取消，仍可能计费'};
+    }
+    return {job:current};
   });
-  render(<VideoGenerationJobs client={client} groupId="g-1" jobId="vjob_1" />);
-  await detailOf();
-  fireEvent.click(screen.getByRole('button', { name: '请求取消' }));
-  await waitFor(() => expect(screen.getByRole('status').textContent).toContain('远端可能继续执行与计费'));
-  expect(request).toHaveBeenCalledWith('videoGeneration.cancel', { groupId:'g-1',jobId: 'vjob_1' });
-  const requested = await detailOf();
-  expect(within(requested).getByText(/已请求取消（尚未确认）/)).toBeTruthy();
-  expect(within(requested).queryByText(/^已取消$/)).toBeNull();
-  cancelled = true;
-  fireEvent.click(screen.getByRole('button', { name: '请求取消' }));
-  await waitFor(() => expect(screen.getByRole('status').textContent).toContain('远端已确认取消'));
-  const confirmed = await detailOf();
-  expect(within(confirmed).getByText(/^已取消$/)).toBeTruthy();
+  render(<VideoGenerationJobs client={client} groupId="g-1" jobId="vjob_1"/>);
+  const detail = await detailOf();
+  fireEvent.click(screen.getByRole('button', {name:'请求取消'}));
+  await waitFor(() => expect(screen.getByRole('status').textContent).toContain('仍可能计费'));
+  expect(request).toHaveBeenCalledWith('videoGeneration.cancel', {groupId:'g-1',jobId:'vjob_1'});
+  expect(within(detail).getByText(/已请求取消（尚未确认）/)).toBeTruthy();
+  expect(within(detail).queryByText(/^已取消$/)).toBeNull();
+  expect(screen.queryByRole('button',{name:'请求取消'})).toBeNull();
+  current = {...active,status:'cancelled',version:3,terminal:true,message:'远端已确认取消'};
+  fireEvent.click(screen.getByRole('button',{name:'刷新'}));
+  expect(await within(detail).findByText(/^已取消$/)).toBeTruthy();
+  expect(request.mock.calls.filter(call=>call[0]==='videoGeneration.cancel')).toHaveLength(1);
 });
 
 it('恢复只恢复原作业查询与取回，不重新生成', async () => {
@@ -157,4 +169,35 @@ it('后台已停止时明确提示可查原视频，不显示仍在自动生成'
   expect(within(detail).getByText(/自动查询已停止/)).toBeTruthy();
   expect(within(detail).getByRole('button',{name:'恢复查询/取回'})).toBeTruthy();
   expect(screen.queryByText('已受理，生成中')).toBeNull();
+});
+
+it('群历史只更新在途作业，断线重连重新读回，终态后停止',async()=>{
+  vi.useFakeTimers();
+  try {
+    let reconnect!:(s:'open')=>void;
+    let offline=false;
+    const done=job({status:'ready',terminal:true,video:'vid_x',publishedSeq:10});
+    const active=job({id:'other',clientSendId:'s2'});
+    const {client,request}=clientWith((method,params)=>{
+      if (offline) throw new Error('offline');
+      if(method==='videoGeneration.get') return {job:done};
+      return {jobs:params.clientSendIds?[active]:[done,active]};
+    });
+    client.onStatus=f=>{ reconnect=f;return ()=>{}; };
+    await act(async()=>{render(<VideoGenerationJobs client={client} groupId="g-1" jobId="vjob_1"/>);});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(5000);});
+    expect(request).toHaveBeenLastCalledWith('videoGeneration.list',{groupId:'g-1',clientSendIds:['s2']});
+    expect(request.mock.calls.filter(([m])=>m==='videoGeneration.get')).toHaveLength(1);
+    offline=true;
+    await act(async()=>{await vi.advanceTimersByTimeAsync(5000);});
+    expect(screen.getByRole('alert').textContent).toContain('刷新原记录');
+    offline=false;
+    Object.assign(active,{status:'cancelled',terminal:true,version:2});
+    await act(async()=>reconnect('open'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('已取消')).toBeTruthy();
+    const count=request.mock.calls.length;
+    await act(async()=>{await vi.advanceTimersByTimeAsync(10000);});
+    expect(request.mock.calls).toHaveLength(count);
+  } finally { vi.useRealTimers(); }
 });

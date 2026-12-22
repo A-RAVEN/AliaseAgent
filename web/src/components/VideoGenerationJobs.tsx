@@ -1,5 +1,6 @@
 import { VideoPlayer } from './Video';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import type { VideoSummary } from "../group/videoProgress";
+import { createContext, useCallback, useEffect, useRef, useState } from 'react';
 import type { CoreClient, VideoGenerationJob, VideoGenerationJobResponse, VideoGenerationTarget } from '../protocol';
 
 export function videoJobStatusLabel(status: string) {
@@ -30,7 +31,27 @@ function errorText(error: unknown) {
 
 type Attachment = { videoId?: string; bytes?: number; width?: number; height?: number; durationMs?: number; mimeType?: string; hasAudio?: boolean };
 
-export function VideoGenerationJobs({ client, groupId, memberId, jobId, inline }: {
+export const GroupVideoHistory = createContext<((jobId:string, trigger:HTMLElement) => void) | null | undefined>(undefined);
+
+export function VideoJobActions({ job, busy, act, compact }: {
+  job:VideoSummary; busy:boolean; compact?:boolean; act:(action:'cancel'|'resume')=>void;
+}) {
+  const cancellable = !job.terminal && ['submitting','accepted'].includes(job.status);
+  const button = 'min-h-6 rounded-card border border-line px-2 py-1';
+  return <>
+    {cancellable && (job.target?.cancel?.ok === true
+      ? <button type="button" className={button} disabled={busy} onClick={()=>act('cancel')}>请求取消</button>
+      : <span className="text-warn">暂不支持取消，仍可能计费。</span>)}
+    {job.remote && (job.status === 'retrieval_failed' || (job.status === 'accepted' && (!compact || job.watchStopped))) &&
+      <button type="button" className={button} disabled={busy} onClick={()=>act('resume')}>
+        {!compact ? '恢复查询/取回' : job.watchStopped ? '继续查询' : '重新取回'}
+      </button>}
+  </>;
+}
+
+export function VideoGenerationJobs({ client, groupId, memberId, jobId, inline, managed, focus }: {
+  managed?:VideoSummary;
+  focus?:object;
   inline?:boolean;
   client: CoreClient;
   groupId?: string;
@@ -46,6 +67,14 @@ export function VideoGenerationJobs({ client, groupId, memberId, jobId, inline }
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [attachmentNote, setAttachmentNote] = useState<string | null>(null);
   const serial = useRef(0);
+  const panel = useRef<HTMLDivElement>(null);
+  const located = useRef<object | undefined>(undefined);
+  useEffect(() => {
+    if (focus && detail && located.current !== focus) {
+      panel.current?.scrollIntoView?.({block:'center'});
+      located.current = focus;
+    }
+  },[focus,detail]);
   const scope = { ...(groupId ? {groupId}:{}), ...(memberId ? { memberId } : {}) };
 
   const refresh = useCallback(async (focus?: string) => {
@@ -64,7 +93,9 @@ export function VideoGenerationJobs({ client, groupId, memberId, jobId, inline }
         const got = await client.request<VideoGenerationJobResponse>('videoGeneration.get', { jobId: want, ...scope });
         if (id !== serial.current) return;
         setSelected(want);
-        setDetail(got?.job);
+        if (!got?.job || got.job.id !== want || (groupId && got.job.groupId !== groupId) ||
+            (memberId && got.job.member !== memberId)) throw new Error('未找到对应的视频作业');
+        setDetail(previous => previous?.id === want && previous.version > got.job.version ? previous : got.job);
         if(inline && got?.job) setJobs([got.job]);
         setAttachment(null);
         setAttachmentNote(null);
@@ -81,13 +112,65 @@ export function VideoGenerationJobs({ client, groupId, memberId, jobId, inline }
     }
   }, [client, groupId, memberId, jobId,inline]);
 
-  useEffect(() => { setDetail(undefined);setNotice(null);setJobs([]);void refresh(); return () => { serial.current++; }; }, [refresh]);
+  useEffect(() => {
+    setDetail(undefined);
+    setNotice(null);
+    setJobs([]);
+    void refresh();
+    return () => { serial.current++; };
+  }, [refresh]);
 
-  useEffect(()=>{
-    if(busy || error || !jobs.some(j=>!j.watchStopped && ['submitting','accepted','retrieving','cancel_requested'].includes(j.status))) return;
-    const timer=setTimeout(()=>void refresh(selected),5000);
-    return ()=>clearTimeout(timer);
-  },[jobs,busy,error,refresh,selected]);
+  useEffect(() => {
+    if (managed) return;
+    return client.onStatus?.(state => {
+      if (state === 'open' && !busy) void refresh(selected);
+    });
+  }, [managed,client,refresh,selected,busy]);
+
+  useEffect(() => {
+    if (managed || busy || error) return;
+    const active = jobs.filter(job => !job.watchStopped &&
+      ['submitting','accepted','retrieving','cancel_requested'].includes(job.status));
+    if (!active.length) return;
+    let disposed = false;
+    const timer = setTimeout(async () => {
+      if (inline) { void refresh(selected); return; }
+      // History can span many finished jobs. Only poll the original sends still in flight.
+      const epoch = serial.current;
+      try {
+        const {jobs: updates} = await client.request<{jobs: VideoSummary[]}>('videoGeneration.list', {
+          ...scope, clientSendIds: active.map(job => job.clientSendId),
+        });
+        if (disposed || epoch !== serial.current) return;
+        const byId = new Map(updates.filter(row => row.groupId === groupId).map(row => [row.id,row]));
+        const next = selected && byId.get(selected);
+        if (next && detail && next.version > detail.version) {
+          const response = await client.request<VideoGenerationJobResponse>('videoGeneration.get',{...scope,jobId:selected});
+          if (!disposed && epoch === serial.current && response.job.id === selected &&
+              response.job.groupId === groupId && response.job.version >= next.version) setDetail(response.job);
+        }
+        if (disposed || epoch !== serial.current) return;
+        setJobs(previous => previous.map(job => {
+          const next = byId.get(job.id);
+          return next && next.version >= job.version ? {...job,...next} : job;
+        }));
+      } catch {
+        if (!disposed && epoch === serial.current) setError('暂时无法读取视频进度，请刷新原记录。');
+      }
+    },5000);
+    return () => { disposed = true; clearTimeout(timer); };
+  },[jobs,busy,error,refresh,selected,managed,inline,client,groupId,memberId,detail]);
+
+  const refreshed = useRef('');
+  useEffect(() => {
+    if (!managed || !detail || busy || error) return;
+    const revision = JSON.stringify([managed.id,managed.version,managed.publishedSeq]);
+    if (refreshed.current !== revision && (managed.version > detail.version ||
+        (managed.publishedSeq != null && managed.publishedSeq !== detail.publishedSeq))) {
+      refreshed.current = revision;
+      void refresh(managed.id);
+    }
+  }, [managed, detail, busy, error, refresh]);
 
   async function act(action: 'cancel' | 'resume') {
     if (!detail) return;
@@ -136,12 +219,12 @@ export function VideoGenerationJobs({ client, groupId, memberId, jobId, inline }
     }
   }
 
-  return <div data-video-jobs className="space-y-2 text-sm">
-    <div className="flex flex-wrap items-center gap-2">
+  return <div data-video-jobs className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
+    {(!managed || error) && <div className="flex flex-wrap items-center gap-2">
       <button type="button" className="min-h-6 rounded-card border border-line px-2 py-1 text-xs text-muted hover:text-fg"
         disabled={busy} onClick={() => void refresh(selected)}>刷新</button>
       <span className="text-xs text-muted">视频生成可能计费。恢复只查询或取回原视频。</span>
-    </div>
+    </div>}
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     {notice && <p role="status" className="text-xs text-muted">{notice}</p>}
     {jobs.length === 0 && !busy && !error && <p className="text-xs text-muted">
@@ -157,18 +240,16 @@ export function VideoGenerationJobs({ client, groupId, memberId, jobId, inline }
         </button>
       </li>)}
     </ul>}
-    {detail && <div className="space-y-1 rounded-card border border-line bg-surface p-2 text-xs"
+    {detail && <div ref={panel} className="space-y-1 rounded-card border border-line bg-surface p-2 text-xs"
       data-video-job-detail={detail.id} data-video-job-id={detail.id}
       data-video-status={detail.status} data-video-id={detail.video ?? ''}>
       <p>{detail.watchStopped ? detail.message : <><strong>{videoJobStatusLabel(detail.status)}</strong> {detail.message}</>}</p>
-      {detail.video && detail.status==='ready' && <VideoPlayer key={detail.video} client={client} id={detail.video}/>}
+      {detail.prompt && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{detail.prompt}</p>}
+      {detail.publishedSeq != null && <p>已分享到群里，可在原回复播放。</p>}
+      {detail.video && detail.publishedSeq === null && detail.status==='ready' && <VideoPlayer key={detail.video} client={client} id={detail.video}/>}
       {detail.error && detail.error!==detail.message && <p className="text-warn">{detail.error}</p>}
       <div className="flex flex-wrap gap-2">
-        {!detail.terminal && detail.target.cancel?.ok===false && <span className="text-warn">此服务不支持取消，仍可能计费。</span>}
-        {!detail.terminal && detail.target.cancel?.ok!==false && <button type="button" className="min-h-6 rounded-card border border-line px-2 py-1"
-          disabled={busy || detail.terminal} onClick={() => void act('cancel')}>请求取消</button>}
-        {detail.remote && ['accepted','retrieval_failed'].includes(detail.status) && <button type="button" className="min-h-6 rounded-card border border-line px-2 py-1"
-          disabled={busy} onClick={() => void act('resume')}>恢复查询/取回</button>}
+        {!managed && <VideoJobActions job={detail} busy={busy} act={act}/>}
         {detail.video && <button type="button" className="min-h-6 rounded-card border border-line px-2 py-1"
           disabled={busy} onClick={() => void inspectAttachment()}>核对附件</button>}
       </div>
@@ -184,7 +265,7 @@ export function VideoGenerationJobs({ client, groupId, memberId, jobId, inline }
       <p>目标：{videoJobTargetLabel(detail.target)} · 来源发送：{detail.clientSendId} · 成员：{detail.member}</p>
       <p>{detail.remote ? '远端任务：' + detail.remote : '远端任务尚未关联'} · 轮询次数：{detail.polls}{detail.terminal ? ' · 已到终态' : ''}</p>
       {detail.error && <p className="text-warn">错误：{detail.error}</p>}
-      <p>{detail.video ? '本地附件：' + detail.video + '（成员私有成品，显式提交前不会进入其他消息）' : '尚无本地视频附件'}</p>
+      <p>{detail.video ? '本地附件：' + detail.video + (detail.publishedSeq === null ? '（尚未分享）' : '') : '尚无本地视频附件'}</p>
 
         <ol className="space-y-1">
           {(detail.events ?? []).map(event => <li key={event.rev}>#{event.rev} · {event.kind}

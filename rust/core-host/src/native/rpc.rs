@@ -315,8 +315,10 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
         "group.list" if device.is_none()=>{
             let mut page=store::handle(core,method,p).await.ok_or_else(unknown)??;
             let data=chat::independent::admin(core,"caller.list",&json!({}))?;
+            let video_groups = super::video_jobs::groups_with_jobs(core)?;
             if let Some(groups)=page["groups"].as_array_mut(){
                 for g in groups {
+                    g["hasVideoJobs"] = json!(video_groups.contains(g["id"].as_str().unwrap_or("")));
                     let mut available=vec![];
                     for a in data["callers"].as_array().into_iter().flatten().filter(|a|a["revokedAt"].is_null()){
                         if !g["externalParticipants"].as_array().into_iter().flatten().any(|m|m["revokedAt"].is_null() && m["callerId"]==a["callerId"]){available.push(a.clone())}
