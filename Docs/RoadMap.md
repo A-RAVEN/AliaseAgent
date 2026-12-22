@@ -6,6 +6,8 @@
 
 ## 2026-12-22 活跃变更
 
+本机文件、群聊诊断、视频读取与群聊阅读已按下文核对的范围同步主规格并归档。剩余三项仍活跃。[日常交互](../openspec/changes/simplify-everyday-agent-interactions/tasks.md)的实际回答仍有过程播报，[MCP 注册](../openspec/changes/add-agent-mcp-registration/execution.md)的真实操作未注册成功，[长期记忆](../openspec/changes/evaluate-long-term-group-memory/execution.md)的样本核对还不能支持分组结论。
+
 ### [精简群提示词，让程序管理协作流程](../openspec/changes/archive/2026-12-22-simplify-group-prompts-and-orchestration/proposal.md)（已实施并归档）
 
 群规精简后，由核心按身份和当前工作提供工具，接管后台等待、投递回执和符合条件的单人直接工作。外部请求与多人派工仍需正式授权。保留用户模板、公告、完整历史及执行审计。
@@ -22,15 +24,15 @@
 
 遵守[项目第一原则](../AGENTS.md)，按[全量修复方案](../openspec/changes/simplify-everyday-agent-interactions/design.md)处理[20 项审计发现](../openspec/changes/simplify-everyday-agent-interactions/audit.md)。先把退出账号和撤销配对移出容易误触的位置。随后分开任务记录与公开回答，合并同一问题的进度及失败提示，再完成群附件读取与视频路径识别。最后简化建群、模型、记忆及服务设置，调整桌面恢复通知。
 
-日常交互保留原有验收缺口，沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。第七批的原群交付失败，视频生成已在群外补完。日常交互的原验收缺口仍保留。
+日常交互沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。第七批的原群交付失败，视频生成已在群外补完。
 
-### 群聊阅读方式（第二阶段已在开发版实测，真实摘要未验）
+### 群聊阅读方式（第二阶段已归档，实测默认阅读和未授权回退，真实摘要未验）
 
-[第三批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。[第四批日常设置](../openspec/changes/simplify-everyday-agent-interactions/batch-4.md)已在开发版接入。同次真实协作验证了[群聊发言折叠](../openspec/changes/fold-group-collaboration-messages/execution.md)，7 条发言中 4 条进入过程。仍有成员把长篇派工和重复交付标成面向用户。[第五批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-5.md)已完成桌面恢复提示的代码与组件检查。原群收到新版提示后仍向用户复述分工、交付和编号。单人群也出现不实的任务限制说明。
+[第三批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。[第四批日常设置](../openspec/changes/simplify-everyday-agent-interactions/batch-4.md)已在开发版接入。同次真实协作验证了[群聊发言折叠](../openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)，7 条发言中 4 条进入过程。仍有成员把长篇派工和重复交付标成面向用户。[第五批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-5.md)已完成桌面恢复提示的代码与组件检查。原群收到新版提示后仍向用户复述分工、交付和编号。单人群也出现不实的任务限制说明。
 
 [第六批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-6.md)中，Codex 以外部身份在原群派工。普通成员「设备」获授权后按要求创建子群、分配并验收两项布局修复。原群折叠了五条协作发言，最终答复仍偏长且改动总数有误。
 
-[第二阶段实测](../openspec/changes/fold-group-collaboration-messages/execution.md)在原开发群新增一次真实协作，6 条公开发言中 5 条进入过程，默认只展示 1 条交付。核心根据原提问、工作步骤、验收与投递记录区分过程和结果。成员自报用途不决定展示位置。保留普通讨论、点名回答、风险、失败和用户需要处理的事情，成员协作及权限不变。
+[第二阶段实测](../openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)在原开发群新增一次真实协作，6 条公开发言中 5 条进入过程，默认只展示 1 条交付。核心根据原提问、工作步骤、验收与投递记录区分过程和结果。成员自报用途不决定展示位置。保留普通讨论、点名回答、风险、失败和用户需要处理的事情，成员协作及权限不变。
 
 - **默认**直接看结果，一次展开「查看过程」。不增加模型调用。
 - **全部消息**按原顺序查看获准公开原文。
@@ -66,20 +68,20 @@
 
 [运行限制复审](../openspec/changes/archive/2026-12-21-remove-arbitrary-runtime-limits/limits-audit.md)已清理委托总期限、逐层扣时、群队列条数和短版阅读总超时。[其余八类运行限制](../openspec/changes/archive/2026-12-21-remove-remaining-runtime-bottlenecks/execution.md)已在开发版更新。重新进群先看最近问答，上滚自动加载历史。长结果可续读，慢连接、核心排队、生图、MCP 和目录发现按实际进展处理。视频按在用资源计量，大文件可从目标行双向翻页。保留内存、授权、取消和防重复计费保护。
 
-- [本机文件](../openspec/changes/allow-local-files-beyond-workspace/tasks.md)以工作区解析相对路径。其他目录可直接读写，工作授权及过期编辑检查保留。
-- [群聊诊断](../openspec/changes/distinguish-group-tool-and-notice-failures/tasks.md)区分回复、工具尝试和后台通知。公开成员图片只回放引用，按需读取。
+- [本机文件](../openspec/changes/archive/2026-12-22-allow-local-files-beyond-workspace/tasks.md)以工作区解析相对路径。其他目录可直接读写，工作授权及过期编辑检查保留。
+- [群聊诊断](../openspec/changes/archive/2026-12-22-distinguish-group-tool-and-notice-failures/tasks.md)区分回复、工具尝试和后台通知。公开成员图片只回放引用，按需读取。
 - [调用前提与纠正提示](../openspec/changes/archive/2026-12-20-improve-tool-call-guidance/execution.md)根据群授权和 MCP 绑定标记工具说明，搜索错误给出正确的目录参数。实测范围见各变更执行记录。
 
 ### 群聊视频能力（PC 文生视频已实测，原生视频理解仍待验证）
 
-1. **[视频附件、原生理解、概览与连续帧读取](../openspec/changes/add-native-video-and-frame-reading/proposal.md)**。先让群消息可以保存、播放和定位视频。按每位成员的网关目录声明和接口能力判断，能原生读视频时默认直接发送视频，无需维护型号表。能看图的成员都可按需查看带时间戳的概览、逐帧复查或放大局部，包括原生模型可能漏看的短暂事件。纯文本成员可使用用户明确配置的视觉模型。
-   - [本轮补充](../openspec/changes/add-native-video-and-frame-reading/tasks.md)让旧模板继承视频读取能力。桌面粘贴本机 MP4 后可随消息发送可播放的卡片，成员也可按权限主动查看本地视频。工作区只用于解析相对路径。用户附加文件和成员自行读取分别授权。
+1. **[视频附件、原生理解、概览与连续帧读取](../openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/proposal.md)**。先让群消息可以保存、播放和定位视频。按每位成员的网关目录声明和接口能力判断，能原生读视频时默认直接发送视频，无需维护型号表。能看图的成员都可按需查看带时间戳的概览、逐帧复查或放大局部，包括原生模型可能漏看的短暂事件。纯文本成员可使用用户明确配置的视觉模型。
+   - [本轮补充](../openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/tasks.md)让旧模板继承视频读取能力。桌面粘贴本机 MP4 后可随消息发送可播放的卡片，成员也可按权限主动查看本地视频。工作区只用于解析相对路径。用户附加文件和成员自行读取分别授权。
 2. **[异步视频生成](../openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)** 已接入开发版。归档后在「视频生成实测 · 红纸船」通过 HappyHorse 1.1 文生视频实测生成、取回、公开分享和桌面播放。重复的是群内发言，远端只有一次提交。后续由上面的群聊流程变更处理重复交付。该记录不覆盖真实中断恢复或原生视频输入。
    - [第七批开发协作](../openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)已完成评估。原群自主分工，两名成员交付，后端三次退回后无人继续认领。原代码编译失败，后续由主审补完。保留原始委托、观察范围和修正归属。
 3. **[把视频生成进度放回原消息](../openspec/changes/archive/2026-12-22-move-video-generation-status-into-chat/execution.md)（已更新开发版）**。输入区上方不再常驻「生成的视频」。原问题旁显示进度、可用的取消操作和失败原因。分享后在原回复播放。群设置可查历史，恢复只处理原作业。PC 实窗已核对红、蓝纸船的历史记录与详情定位，取消及异常恢复由组件和协议回归覆盖。
    - 完整提示词和历史作业按原权限在「查看过程」中查阅，保留作业管理和 CLI 接口。计费提示放在需要确认费用的操作之前。后续异步生成工具沿用这一方式。
 
-[视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
+[视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
 
 ## 2026-12-17 归档复审后的优先工作
 

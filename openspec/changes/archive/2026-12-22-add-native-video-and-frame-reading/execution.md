@@ -89,3 +89,9 @@ video_supplement_post 首审定位到四个需要修正的实际行为。未决�
 本次使用 `video.upload` 和 `group.draft.attachVideo`。没有注入系统剪贴板事件，未发送测试消息，不能据此证明桌面自动粘贴入口、已发送消息实窗播放、模型选择或网关理解。旧群截图只能证明历史重新展示，重启后 `group.chain` 为 idle，原失败通知没有重新触发。旧记录中的实窗限制按以上范围更新。
 
 video_supplement_post 只读复核本次实窗截图、CLI 读回及构建修订通过，确认上述证据范围与清理结果。两个相关 change 均已严格校验。
+
+## 2026-12-22 归档核对
+
+[第五批 6.1、6.2](../../simplify-everyday-agent-interactions/batch-5.md) 补齐「你好」437 旧附件实窗解码、紧贴中文的无引号路径导入、972 发送与 987 实读。尝试 `aafbf86b-1ccc-4bf3-b8bc-449f1884f5db` 记录了概览和五帧上传，999 回答与参考画面相符。见 `build/ux-dispatch-9b949fc/batch5/` 的 history-video、import、video-usage 和 video-answer。旧图也在群内，不能推断答案唯一来源。977、999 的过程播报仍记为日常交互 6.2 失败。
+
+按附件和连续帧实际交付、原生路由协议验证的范围归档。未覆盖系统剪贴板手势、原生网关实传、视觉委托或手机实测。沿用已同步的 video-understanding 预算、现行宿主调度和外部成员工具范围，仅向现行群协议补入视频附件及读帧能力。

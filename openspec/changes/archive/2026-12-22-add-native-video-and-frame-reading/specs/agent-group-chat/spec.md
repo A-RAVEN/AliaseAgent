@@ -38,11 +38,11 @@
 反应轮 SHALL 是完整 Agent 轮：成员 MAY 调用工具；思考与工具过程 SHALL 落 `private-to-author` 行；最终公开行仅存交卷正文和经校验的公开图片或视频引用（`tool_calls` / `thinking_json` 为 NULL）。**沉默判定 SHALL 读结构化标记，MUST NOT 靠文本匹配**：
 
 - 每个反应轮（开启态自愿轮、开启态 speaker 强制轮、两态 `@mention` 强制轮）的请求 SHALL 注入一个**终态控制工具** `group_react`，`input_schema` 为 `{pass: boolean, message: string, attachment_ids?: string[]}`（前两项必填；`pass=true` 时 `message` 可空且被忽略）。
-- 模型 MUST 在结束本轮时调用 `group_react` **恰好一次**，作为终态调用；Agent 模型循环 SHALL 拦截该调用并结束本轮，MUST NOT 把它当普通工具执行、MUST NOT 为它写 tool 行。
+- 需要通过 `group_react` 声明发言或沉默时，模型 MUST 只提交一次有效调用。宿主拦截终态调用，不作普通工具执行或写 tool 行。满足「群聊自动等待和收尾」时，宿主 SHALL 直接等待或结束，无需另一次模型调用。
 - `pass=true` ⇒ 本轮沉默：SHALL NOT 写公开行、SHALL NOT 发 `assistant.message`；`attachment_ids` 被忽略，无论 `message` 写了什么（包括「我这回合不发言，等其它模型」这类元话术）都 SHALL 被吞掉。
-- `pass=false` ⇒ 本轮发言：公开行 SHALL 写 `message` 字段内容（不是模型正文里的解释），提交的图片及视频引用按生成附件的群与作者归属校验；正文为空且无附件才走空输出分支。
+- `pass=false` ⇒ 本轮发言：公开行 SHALL 写 `message` 字段内容（不是模型正文里的解释），提交的图片及视频引用按「成员可以随公开发言分享自己的生成图」校验；正文为空且无附件才走空输出分支。
 - 反应轮模型正文里的叙述（包括「我选择 PASS」「[PASS]」）SHALL NOT 直接进入公开时间线；只有 `message` 和交卷中明确提交的合法图片或视频引用能公开。
-- 普通成员仅输出正文时 SHALL 使用「请以 group_react 收尾。」私下提醒；非法或重复交卷按工具协议紧跟同 id 的一行 is_error 结果（原因和重新调用提示）。两者共用「群聊步骤的有界交卷纠正」预算。
+- 仍需显式交卷的普通成员仅输出正文时 SHALL 使用「请以 group_react 收尾。」私下提醒；非法或重复交卷按工具协议紧跟同 id 的一行 is_error 结果（原因和重新调用提示）。两者共用「群聊步骤的有界交卷纠正」预算。
 - 旧的 `isReactionPass` 文本全等逻辑与 `[PASS]` 哨兵主路径 SHALL 废弃（`kGroupPassSentinel` 不再参与判定）；普通轮（关闭态纯 speaker、单会话）不注入 `group_react`，`[PASS]` 按旧行为是普通正文。
 
 **适用面**：开启态 speaker 强制轮、两态 `@mention` 强制轮、开启态自愿反应轮 SHALL 注入并解析 `group_react`；**关闭态纯 speaker（无 @）普通轮 SHALL NOT 注入、不做结构化判定**。强制轮 `pass=true` ⇒ `forced_pass`；强制轮 `pass=false` + `message` 空且无附件 ⇒ `forced_empty`；自愿轮 `pass=false` + `message` 空且无附件 ⇒ `empty`；三者都 SHALL NOT 写公开行。`forced_pass` / `forced_empty` SHALL NOT 用 `turn.failed` 表达，只在 `group.chain` 的 `steps` 里可观察。私有工具轮在沉默/空输出时 SHALL 照常落库。
@@ -79,7 +79,7 @@
 
 #### Scenario: group_react 纯文本轮收到一句话提醒
 
-- **WHEN** 成员反应轮只回正文、没有调用任何工具
+- **WHEN** 成员反应轮只回正文、没有调用任何工具，且仍有未完成的显式答复义务
 - **THEN** 在预算内追加一句私有提醒「请以 group_react 收尾。」；预算耗尽时停止自动请求，按步骤范围报告暂停
 
 #### Scenario: 错误返回值不泄漏元话术
@@ -107,75 +107,13 @@
 - **WHEN** 单会话轮或关闭态纯 speaker 轮的最终内容是纯空白
 - **THEN** 走既有 `isNotEmpty` 路径，行为与本 change 前逐字一致（反应轮的结构化口径不扩散到普通轮）
 
-### Requirement: 反应提示词常量
-
-**开启态自愿反应轮** SHALL 在成员系统提示词末尾追加代码常量 `kGroupReactionPrompt`；**开启态 speaker 强制轮**与**两态下 `@mention` 强制轮** SHALL 追加代码常量 `kGroupMustRespondPrompt`。两段提示词都 SHALL 指示模型**用 `group_react` 工具**返回 `{pass, message}` 和可选的 `attachment_ids` 作为本轮终态决定，MUST NOT 让模型用正文叙述决定。`kGroupReactionPrompt` MUST 采用「**默认沉默**」框架并覆盖：
-
-1. **沉默是常态、发言是例外**：大多数轮应返回 `group_react {pass: true, message: ""}`；只有当你有一条**非说不可、别人没说过的实质新信息**时才返回 `pass: false` 并提交正文、图片或视频；`pass=true` 不是失败，是群聊礼仪。
-2. **few-shot 的 pass=true 情形（3–4 个）**：别人已表达过类似观点；你只是纯表态、没有新依据；对话已经充分收尾；这条消息与你的角色/职责无关。
-3. **相关性门槛**：只反应真正新的、与你相关的信息；其余 `pass=true`。
-4. **名点识别**：如果最新消息是在点名**其他成员**（`@别人` 或直接叫别人名字），除非你有别人没说过的实质性补充，否则 `pass=true`；如果点名的是**你**（叫你的名字或 `@你`），你应当回应：`pass=false` 并给出实质内容。成员凭系统提示词里的自我身份锚判断名点属于谁。
-5. **结构化纪律**：本轮必须调用 `group_react` 恰好一次；仅公开 `message` 及显式提交的 `attachment_ids`（`pass=true` 时忽略）；不要在正文里写「我 PASS / 我不发言」之类元话术；发言时 `message` 自包含（结论 + 文件指针）；有依据的同意 / 反对 / 补充 / 提问才算贡献。
-6. **第一人称发言**：用「我」直接说内容；MUST NOT 在 `message` 开头写自己的名字或「某某：」「某某（作者本人）：」「作为某某，我…」这类归属标签；公开行由系统自动署名；引用别人可用「甲说…」，说自己一律用「我」。
-7. **不替其它成员发言**：公开回复只代表你自己，不要替其它成员发言或编造他们的观点；不要抢答点名其它成员的问题；**可以**引用、回应、反驳别人实际说过的话（这是实质贡献，不是替发言）；不要模拟多个成员的对话。
-8. **对象未出现先等待**：如果被要求评价/回应/处理的对象尚未出现（别人还没讲笑话、还没给方案、还没贴正文），返回 `pass=true` 等待它出现；MUST NOT 凭空编造对象、假装读了不存在的文件、自己造一份再评。该纪律优先于名点识别：即使点名的是你，对象未出现也先 `pass=true`。
-
-`kGroupMustRespondPrompt` MUST 说明用户点名了该成员、本轮必须给出实质回应，并指示调用 `group_react {pass: false, message: "..."}`；它 SHALL NOT 包含「没有话说就 pass=true」这类沉默授权；**本 change 不修改它的必应口径**。它 SHALL 要求：对象还没出现时如实说「还没看到 X，请 X 先给出」，MUST NOT 编造对象或假装读过不存在的文件。
-
-**关闭态纯 speaker（无 @）的普通轮 SHALL NOT 追加这两段、也不注入 `group_react`**；单会话与其它非反应普通轮同样不追加。安静态的 `@mention` 强制轮 SHALL 追加 `kGroupMustRespondPrompt`（并做结构化判定防漏），它是「被点名轮」而不是普通轮。两段常量 SHALL 有逐字断言（测试断言常量全文实际出现在请求的系统提示词里），且断言默认沉默、few-shot 情形、`group_react`、「正文不要写元话术」与名点识别纪律都在常量里。
-
-#### Scenario: 自愿轮提示词逐字含默认沉默与 group_react
-
-- **WHEN** 一个开启态自愿反应轮的请求被捕获
-- **THEN** 它的系统提示词包含 `kGroupReactionPrompt` 全文（沉默是常态、发言是例外、多数轮 `pass=true`、`pass=true` 不是失败、非说不可的新信息、3–4 个 pass=true 情形、相关性门槛、必须调用 `group_react`、只公开交卷正文和显式提交的图片或视频、正文不要写元话术）
-
-#### Scenario: 提示词含名点识别纪律
-
-- **WHEN** 检查 `kGroupReactionPrompt` 常量全文
-- **THEN** 其中逐字包含「点名**其他成员**时除非有实质补充否则 `pass=true`」「点名的是**你**时应当回应」「`pass=false` 给出实质内容」等表述
-
-#### Scenario: 反应提示词含不替别人发言纪律
-
-- **WHEN** 检查 `kGroupReactionPrompt` 常量全文
-- **THEN** 其中逐字包含「只代表你自己」「不要替其它成员发言」「编造他们的观点」「不要抢答点名其它成员的问题」「可以引用、回应、反驳别人实际说过的话」「不要模拟多个成员的对话」
-
-#### Scenario: 反应提示词含第一人称纪律
-
-- **WHEN** 检查 `kGroupReactionPrompt` 与 `kGroupMustRespondPrompt` 常量全文
-- **THEN** 两者都逐字包含「第一人称」「开头写自己的名字」「归属标签」「系统自动署名」，且 `message` 由系统自动署名、不需要模型自己写名字
-
-#### Scenario: 评价对象未出现时等待而不编造
-
-- **WHEN** 自发反应开启，用户发送「丙讲个笑话，甲和乙评价一下」，丙还没有公开讲笑话
-- **THEN** 甲、乙应当 `pass=true` 等待；它们 MUST NOT 凭空编造一个笑话来评价、MUST NOT 引用不存在的文件；等丙的公开笑话出现后，后续轮再评价丙实际讲的那段
-
-#### Scenario: 强制轮遇到对象不存在
-
-- **WHEN** 用户 `@乙` 要求评价，但被评价的对象还没出现
-- **THEN** 乙必须回应，但回应内容是如实说「还没看到 X，请 X 先给出」，不得编造对象或假装读过不存在的文件
-
-#### Scenario: 必应轮提示词要求 group_react pass=false
-
-- **WHEN** 一个开启态 speaker 强制轮或 `@mention` 强制轮被捕获
-- **THEN** 它的系统提示词包含 `kGroupMustRespondPrompt` 全文，指示 `group_react {pass: false, message}`，且不含「没有话说就 pass=true」这类许可
-
-#### Scenario: 普通轮不追加反应提示词
-
-- **WHEN** 捕获单会话轮、关闭态纯 speaker 轮（无 `@mention`）或其它非反应轮的系统提示词
-- **THEN** 其中不含 `kGroupReactionPrompt` 或 `kGroupMustRespondPrompt`，也不含 `group_react` 工具定义
-
-#### Scenario: 成员角色说明仍在
-
-- **WHEN** 捕获任一成员轮（含反应轮）的系统提示词
-- **THEN** 其中仍包含 `kGroupMemberRolePrompt` 全文（反应提示词是追加，不是替换）
-
 ### Requirement: group_route 合并轮工具与危险区守卫
 
 `group_route` SHALL 是**合并轮的终态控制工具**（与 `group_react` 同口径的终态工具）：只在群主合并轮作为控制工具注入 `toolsJson`，MUST NOT 进入 `ToolCatalog`、MUST NOT 进入模板工具清单、MUST NOT 写 tool 行、MUST NOT 产生工具活动卡片；模型调用它即本轮终点。
 
-**工具契约（三必填）**：名字 `group_route`；`input_schema` 为对象，必填 `pass`（boolean）/ `message`（string）/ `members`（string[]），可选 `attachment_ids`（string[]）。`pass`/`message` 与显式提交的合法图片或视频是群主**自己作为普通成员**的反应（`pass=true` 忽略正文与附件；`pass=false` 且正文或合法附件非空 ⇒ 公开回复；`pass=false` 且正文和附件均空 按既有 `empty` 口径）；`members` 是**有序**（= 起跑优先级）的显示名数组，与未移除成员显示名**空白不敏感匹配**（两侧去掉全部空白后相等即命中，按名单**规范名**收敛），重复按规范名去重，`members: []` 合法。**包含群主自己的规范名 ⇒ MUST 剔除并写一行核心日志**（群主说不说只由 `pass` 决定）。结论 MUST 只来自该工具的参数，MUST NOT 解析正文。
+**多人群工具契约（三必填）**：名字 `group_route`；`input_schema` 为对象，必填 `pass`（boolean）/ `message`（string）/ `members`（string[]），可选 `attachment_ids`（string[]）。单人群无需选人时可省略 `members`，保留旧的空数组输入。多人群工具定义只列出其他内部成员的显示名，执行时仍复核在群身份。`pass`/`message` 与显式提交的合法图片或视频是群主**自己作为普通成员**的反应（`pass=true` 忽略正文与附件；`pass=false` 且正文或合法附件非空 ⇒ 公开回复；`pass=false` 且正文和附件均空 按既有 `empty` 口径）；`members` 是**有序**（= 起跑优先级）的显示名数组，与未移除成员显示名**空白不敏感匹配**（两侧去掉全部空白后相等即命中，按名单**规范名**收敛），重复按规范名去重，`members: []` 合法。**包含群主自己的规范名 ⇒ MUST 剔除并写一行核心日志**（群主说不说只由 `pass` 决定）。结论 MUST 只来自该工具的参数，MUST NOT 解析正文。
 
-**群主轮工具面**：群主合并轮的 `toolsJson` SHALL 含该成员**生效工具** + `group_route`，且 MUST NOT 注入 `group_react`（本轮的终态控制工具是 `group_route`）。普通成员轮的 `group_react` 工具面与提示词逐字不变。`group_route` 调用**恰好一次**：多次 / 形状非法 / 未知名字 ⇒ 该次调用收 `is_error` `tool_result`（极简一行，含原因 + 名单 + 重调），与纯文本提醒共用步骤纠正预算。纯文本轮追加「请以 group_route 收尾。」；仅含普通工具的工作轮先执行并回投结果。
+**群主轮工具面**：群主合并轮的 `toolsJson` SHALL 含该成员**生效工具** + `group_route`，且 MUST NOT 注入 `group_react`（本轮的终态控制工具是 `group_route`）。普通成员轮保留 `group_react` 契约。符合自动等待或收尾条件时不要求调用。需要显式交卷时 `group_route` 只接受一次合法调用：多次 / 形状非法 / 未知名字 ⇒ 该次调用收 `is_error` `tool_result`（极简一行，含原因 + 名单 + 重调），与纯文本提醒共用步骤纠正预算。仍需显式交卷的纯文本轮追加「请以 group_route 收尾。」；仅含普通工具的工作轮先执行并回投结果。
 
 **危险区守卫 v2（思考模式）**：当本次请求的思考模式开启时，请求中「**最后一条 user 消息之后的整段 assistant 连续段**」里的**每一条** assistant 消息都 SHALL 带 thinking 块（实证：P1 `[纯文本, THINK]`⇒400 / P2 `[THINK, THINK]`⇒200 / P3 `[THINK, 纯文本]`⇒400 / P4 `[纯文本]`⇒400；用户真实库 270 条视图原样 POST=400）。守卫 SHALL 对该段内**每一条**无 thinking 的 assistant 改写为 **user 角色注记**：`{'role':'user','content':'（系统注：这是你刚才的公开发言，原样保留）\n<原文>'}`；MUST NOT 丢弃该行内容；MUST NOT 修改数据库；每条改写的行 SHALL 写一行核心日志（点名 seq 与原因）。带 thinking 的 assistant 与尾段之外的历史 MUST NOT 被改写。思考模式关闭时 MUST NOT 改写。守卫作用于**所有**模型请求（普通成员轮 / 群主合并轮 / 工具轮循环里的每一次请求），因为普通成员的并行时序同样会产出危险区形状。
 
@@ -201,7 +139,7 @@
 
 #### Scenario: 纯文本轮得到一句话提醒
 
-- **WHEN** 群主合并轮返回纯文本、没有调用任何工具
+- **WHEN** 群主合并轮返回纯文本、没有调用任何工具，本轮仍需显式交卷
 - **THEN** 在预算内追加私有 user 消息「请以 group_route 收尾。」；耗尽时标明本轮自动纠正已暂停
 
 #### Scenario: 危险区 P1 形状被改写
@@ -244,7 +182,7 @@
 
 #### Scenario: 正常或强制反应轮完成
 - **WHEN** 外部成员提交反应结果或遗漏交卷
-- **THEN** 外部成员的反应轮 SHALL 通过 MCP 工具 `group_react` 表达沉默/发言（见「作为 MCP server 的 group_react 桥」），语义与内置完全一致：`pass=true` ⇒ 不写公开行；`pass=false` 且正文或合法附件非空 ⇒ 公开交卷正文与所选图片或视频；两者均空 ⇒ `empty` / `forced_empty`；强制轮 `pass=true` ⇒ `forced_pass`；交卷 SHALL 遵守同一有界预算，非法调用回一行 isError 结果，缺交卷时的私有提醒为「请以 group_react 收尾。」。最终公开行 SHALL 存交卷正文与已核准的公开图片或视频引用、`author` 为该成员 id、`visibility=public`；思考与工具过程 SHALL 落 `private-to-author` 行。MUST NOT 回退到文本 `[PASS]` 匹配。
+- **THEN** 外部成员的反应轮需要显式交卷时 SHALL 通过 MCP 工具 `group_react` 表达沉默/发言（见「作为 MCP server 的 group_react 桥」），语义与内置完全一致：`pass=true` ⇒ 不写公开行；`pass=false` 且正文或合法附件非空 ⇒ 公开交卷正文与所选图片或视频；两者均空 ⇒ `empty` / `forced_empty`；强制轮 `pass=true` ⇒ `forced_pass`；交卷 SHALL 遵守同一有界预算，非法调用回一行 isError 结果，仍需交卷却缺交卷时的私有提醒为「请以 group_react 收尾。」。最终公开行 SHALL 存交卷正文与已核准的公开图片或视频引用、`author` 为该成员 id、`visibility=public`；思考与工具过程 SHALL 落 `private-to-author` 行。MUST NOT 回退到文本 `[PASS]` 匹配。
 
 #### Scenario: 外部成员详情与生效值
 - **WHEN** 用户查询群列表、查看成员或编辑覆盖
@@ -256,7 +194,7 @@
 
 #### Scenario: 任命与主持
 - **WHEN** 群主变更或进入群主合并轮
-- **THEN** 外部成员可担任群主。`group.update {ownerMemberId}` 对外部成员与内置成员**同语义**接受。外部群主的合并轮 SHALL 由其 runner 执行：turn 输入带路由纪律与群名册，`group_route` 经 MCP 桥交卷（三项必填与可选附件字段的 schema 与内置逐字一致；交卷纪律与 `group_react` 同款——闩锁 / `isError` 一行 / 有界纠正，提醒句为「请以 group_route 收尾。」）；自我提名过滤、空白不敏感名单匹配、波次屏障、预算计次全部复用 `group_service` 既有逻辑，MUST NOT 因群主是外部成员而特判或跳过。群主选择入口 SHALL 对外部成员照常可选。
+- **THEN** 外部成员可担任群主。`group.update {ownerMemberId}` 对外部成员与内置成员**同语义**接受。外部群主的合并轮 SHALL 由其 runner 执行：turn 输入带当前职责与可见群名册，需显式交卷时，`group_route` 经 MCP 桥交卷（按群规模确定的必填字段与可选附件字段的 schema 与内置逐字一致；交卷纪律与 `group_react` 同款——闩锁 / `isError` 一行 / 有界纠正，提醒句为「请以 group_route 收尾。」）；自我提名过滤、空白不敏感名单匹配、波次屏障、预算计次全部复用 `group_service` 既有逻辑，MUST NOT 因群主是外部成员而特判或跳过。群主选择入口 SHALL 对外部成员照常可选。
 
 #### Scenario: 混合组里外部成员照常反应
 
@@ -285,7 +223,7 @@
 
 #### Scenario: 提醒 turn 中交卷成功
 
-- **WHEN** 外部成员一个 turn 结束时没有合法 `group_react` 交卷，随后在提醒 turn 里交卷
+- **WHEN** 外部成员一个 turn 结束时仍有答复义务但没有合法 `group_react` 交卷，随后在提醒 turn 里交卷
 - **THEN** 在预算内发送单句私有提醒 turn；合法交卷后正常收尾，pass=true 时不写公开行
 
 #### Scenario: 成员卡不画环且有外部徽标

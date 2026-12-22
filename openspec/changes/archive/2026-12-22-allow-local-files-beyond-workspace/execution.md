@@ -18,3 +18,9 @@
 ## 群成员分发补验
 
 `build/file-grant.log` 首次运行将 read_image 误判为豁免。核对 work.rs 的 READERS 后确认图片操作按任务授权。修订预期为 finished，`build/file-grant-verified.log` 通过。真实模板启用写入，未认领时 execution_permission_required 且目标不存在，群主通过不同步骤发布、认领后实际写入、读取、编辑、读图。对应审计为 finished、exempt、finished、finished。核对落盘内容、实际交付入库及两个成员历史，复用 `build/files-recheck.log` 的消息预览和移除成员用例。独立后审通过。本轮由测试给出工具参数，不涉及模型决策或实窗。
+
+## 2026-12-22 归档核对
+
+3.1、3.2 对应的群内授权与实际磁盘结果见 `build/file-grant-verified.log` 和 `build/files-recheck.log`。同一工作区外目标在无许可时未创建，认领后写入、读取、编辑及交付成功，另核对预览与移除成员的访问边界。[第六批](../../simplify-everyday-agent-interactions/batch-6.md)的真实群「第六批 · 界面布局」还记录了 1171 拒绝及只读成功、1172/1177 分别认领后 1179/1187 实际编辑。两组证据分别证明工作区外实际读写和真实成员按权限操作，未把测试提供的参数当作模型自主跨目录选址。
+
+同步时沿用现行大批量编辑和文件预算，仅合入路径与同文件并发规则。

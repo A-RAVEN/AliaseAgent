@@ -17,13 +17,13 @@
 - [x] [统一清理剩余八类运行限制](openspec/changes/archive/2026-12-21-remove-remaining-runtime-bottlenecks/execution.md)，长结果支持续读，近期问答直接可见，向上滚动自动加载历史。
 
 - [ ] [修复 20 项交互问题](openspec/changes/simplify-everyday-agent-interactions/tasks.md)，涵盖账号保护、聊天与协作、附件、配置和恢复通知。[方案与验收边界](openspec/changes/simplify-everyday-agent-interactions/design.md)
-- [x] [群聊协作折叠第一阶段](openspec/changes/fold-group-collaboration-messages/tasks.md)，[第四批实测](openspec/changes/fold-group-collaboration-messages/execution.md)验证展开、定位及恢复默认，保留完整原文和成员上下文。
-- [ ] [群聊阅读第二阶段](openspec/changes/fold-group-collaboration-messages/tasks.md)，按工作记录归入过程和交付，支持默认、全部消息与独立摘要。保留[第五批反例](openspec/changes/simplify-everyday-agent-interactions/batch-5.md)，核对默认视图及原发言。
+- [x] [群聊协作折叠第一阶段](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/tasks.md)，[第四批实测](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)验证展开、定位及恢复默认，保留完整原文和成员上下文。
+- [x] [群聊阅读第二阶段](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/tasks.md)，按工作记录归入过程和交付，支持默认、全部消息与独立摘要。保留[第五批反例](openspec/changes/simplify-everyday-agent-interactions/batch-5.md)，已核对默认视图、原发言和未授权时的原文回退。真实摘要生成未验。
 
 ## 群聊视频能力
 
 - [x] [把视频生成进度放回原消息](openspec/changes/archive/2026-12-22-move-video-generation-status-into-chat/execution.md)。开发版已移除常驻栏，保留进度、取消、原作业恢复、历史记录和 CLI 操作。
-- [ ] [群视频附件、默认原生理解、概览与连续帧精读](openspec/changes/add-native-video-and-frame-reading/tasks.md)
+- [x] [群视频附件、默认原生理解、概览与连续帧精读](openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/tasks.md)。[开发版实测](openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/execution.md)覆盖路径导入、原附件播放和真实取帧回答，原生网关实传未验。
 - [x] [第七批开发群自主分工](openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)已完成评估。原群委托失败，保留原始记录与群外修正归属。
 - [x] [异步视频生成与群内交付](openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)已更新开发版。归档后在「视频生成实测 · 红纸船」验证真实生成、取回、公开分享与播放。重复发言由群聊流程变更跟进。
 

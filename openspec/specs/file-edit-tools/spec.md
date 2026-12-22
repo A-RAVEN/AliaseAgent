@@ -31,7 +31,7 @@ The `read_file` tool SHALL return file content with 1-indexed line number prefix
 - **THEN** the response SHALL return `"offset exceeds file length (N lines)"` with empty content
 
 ### Requirement: write_file creates or overwrites files
-The system SHALL provide a `write_file` tool that creates a new file (including parent directories) or overwrites an existing file within the workspace. The response SHALL indicate whether the file was created or overwritten.
+The system SHALL provide a `write_file` tool that creates a new file (including parent directories) or overwrites an existing local file regardless of workspace location. The response SHALL indicate whether the file was created or overwritten.
 
 #### Scenario: Create new file
 - **WHEN** `write_file` is called with a path that does not exist and valid content
@@ -41,12 +41,13 @@ The system SHALL provide a `write_file` tool that creates a new file (including 
 - **WHEN** `write_file` is called with a path that already exists
 - **THEN** the file content SHALL be completely replaced with the new content, and the response SHALL include `{"ok":true, "created": false}`
 
-#### Scenario: Path outside workspace rejected
+#### Scenario: Path outside workspace accepted
 - **WHEN** `write_file` is called with a path that resolves outside the workspace
-- **THEN** the response SHALL be `{"ok":false, "error":"Access denied: path outside workspace"}`
+- **THEN** a writable target SHALL be created or overwritten with the requested content
 
 ### Requirement: edit_file with exact string matching
-The `edit_file` tool SHALL accept a required `edits` array of 1..N replacement pairs `{old_text, new_text, replace_all?}`, replacing the former single-pair top-level fields (`old_text`/`new_text`/`replace_all` are removed — BREAKING). Each pair's `old_text` SHALL be non-empty (empty string rejected immediately with `{"ok":false,"error":"old_text must not be empty"}`). All replacements SHALL be validated against the original file content first; if any `old_text` is absent, or matches multiple locations without `replace_all:true`, the entire request SHALL fail with zero modifications. Overlapping match ranges between different edit pairs SHALL be rejected. After all validations pass, replacements SHALL be applied in reverse order of their per-hit byte offsets in the original content (every individual hit position, not per-pair, not array order — a `replace_all` pair contributes all its hit positions) so earlier positions are unaffected. Each pair SHALL independently support `replace_all:true`. The three-tier matching (exact → whitespace-normalized → diagnostic) SHALL apply per pair. The existing protections SHALL remain in effect for the whole request: non-text files (NUL in first 512 bytes) rejected, directories rejected.
+
+The `edit_file` tool SHALL support the same local paths as `write_file` and SHALL accept a required `edits` array of 1..N replacement pairs `{old_text, new_text, replace_all?}`, replacing the former single-pair top-level fields (`old_text`/`new_text`/`replace_all` are removed — BREAKING). Each pair's `old_text` SHALL be non-empty (empty string rejected immediately with `{"ok":false,"error":"old_text must not be empty"}`). All replacements SHALL be validated against the original file content first; if any `old_text` is absent, or matches multiple locations without `replace_all:true`, the entire request SHALL fail with zero modifications. Overlapping match ranges between different edit pairs SHALL be rejected. After all validations pass, replacements SHALL be applied in reverse order of their per-hit byte offsets in the original content (every individual hit position, not per-pair, not array order — a `replace_all` pair contributes all its hit positions) so earlier positions are unaffected. Each pair SHALL independently support `replace_all:true`. The three-tier matching (exact → whitespace-normalized → diagnostic) SHALL apply per pair. The existing protections SHALL remain in effect for the whole request: non-text files (NUL in first 512 bytes) rejected, directories rejected.
 
 #### Scenario: Single replacement
 - **WHEN** `edit_file` is called with `{"path": "main", "edits": [{"old_text": "a", "new_text": "b"}]}`
@@ -88,6 +89,11 @@ The `edit_file` tool SHALL accept a required `edits` array of 1..N replacement p
 #### Scenario: Existing protections retained
 - **WHEN** the target file is binary (NUL in first 512 bytes)
 - **THEN** the request SHALL fail with the binary-file error and no edits are applied
+
+#### Scenario: Two workspaces edit one file
+
+- **WHEN** two contexts have read the same file outside their workspaces and the first commits a different version
+- **THEN** the second edit SHALL be refused as stale until the new version is observed
 
 ### Requirement: Whitespace-normalized matching
 When exact matching fails, the system SHALL attempt matching after normalizing whitespace (CRLF→LF, dominant indent style→spaces, trailing whitespace removal). Multiple normalized matches SHALL be rejected with line numbers, same as exact matching.

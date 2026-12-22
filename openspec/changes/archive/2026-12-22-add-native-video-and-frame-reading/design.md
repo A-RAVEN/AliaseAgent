@@ -58,7 +58,7 @@
 
 - [Gemini 的视频阅读模式](https://ai.google.dev/gemini-api/docs/video-understanding#agentic-video-understanding)和 [OpusClip 的局部复查流程](https://github.com/opus-pro/video-perception/blob/main/docs/observation-loop.md)支持按问题选择范围与精度。首期由现有成员主动调用工具，不要求上游有自主浏览接口。
 - [Qwen 的视觉输入](https://help.aliyun.com/zh/model-studio/vision/)与 [Kimi Code 的协议适配](https://github.com/MoonshotAI/kimi-code/blob/c07c0d822f89b96b9ae8176c7f568d7094820e2d/packages/core/src/llm/builtin/protocol/anthropic/lower.ts#L99-L122)说明采样、媒体类型及协议各有限制。只参考处理方法，不把某家服务的默认采样率或型号名单写成统一规则。
-- 按 [测试规范](../../../Docs/TESTING.md) 用当前 PC 的同一短片和草稿 ID 核对播放、定位、概览映射和精读图像，保留 CLI 回执与同窗截图。协议样例只验证请求与预算。未经真实目标模型和接口验证，不宣称网关传输了视频或模型理解了内容。
+- 按 [测试规范](../../../../Docs/TESTING.md) 用当前 PC 的同一短片和草稿 ID 核对播放、定位、概览映射和精读图像，保留 CLI 回执与同窗截图。协议样例只验证请求与预算。未经真实目标模型和接口验证，不宣称网关传输了视频或模型理解了内容。
 
 ### 6. 旧模板和新增工具
 
