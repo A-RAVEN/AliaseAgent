@@ -7,6 +7,8 @@ edition = "2024"
 mobile-fixture = []
 
 [dependencies]
+audio-contract = { path = "../audio-contract" }
+audio-local = { path = "../audio-local" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "query"] }
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

@@ -622,7 +622,9 @@ async fn video_template_inheritance() {
             "read_file",
             "read_image",
             "video_overview",
-            "read_video_frames"
+            "read_video_frames",
+            "audio_overview",
+            "read_audio_section"
         ])
     );
     assert_eq!(row["toolOverrides"], json!({}));
@@ -928,5 +930,86 @@ async fn video_private_path() {
         )
         .unwrap();
     assert!(outgoing(&turn, &messages).is_err());
+    forget(&sid);
+}
+#[cfg(windows)]
+#[tokio::test]
+async fn audio_authorization_and_native_budget() {
+    let scratch = Scratch::new();
+    let mut core = fixture::core(&scratch.0);
+    core.program = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let sid = tracked_group(&core);
+
+    let fmt=audio_contract::Format{rate:8000,channels:1,track:0,offset_us:0,layout:"mono".into()};
+    let bytes=audio::wave(&audio_contract::Chunk{first:0,format:fmt,samples:vec![0.1;8000]});
+    let up = video::rpc(
+        &core,
+        "video.upload.begin",
+        &json!({"groupId":sid,"bytes":bytes.len()}),
+        None,
+    )
+    .await
+    .unwrap();
+    let id = up["uploadId"].as_str().unwrap();
+    video::rpc(
+        &core,
+        "video.upload.part",
+        &json!({"uploadId":id,"part":0,"data":STANDARD.encode(&bytes)}),
+        None,
+    )
+    .await
+    .unwrap();
+    video::rpc(
+        &core,
+        "video.upload.finish",
+        &json!({"uploadId":id,"filename":"lead.wav"}),
+        None,
+    )
+    .await
+    .unwrap();
+    let p = json!({"groupId":sid,"videoIds":[id],"clientSendId":"movie"});
+
+    let _=group::handle(&core,"group.send",&p).await;
+    let seq=group::handle(&core,"group.send",&p).await.unwrap()["triggerSeq"].as_i64().unwrap();
+    let mut turn=work_turn(&core,&sid,"A");
+    turn.lease["triggerSeq"]=json!(seq);
+    turn.lease["visibilitySeq"]=json!(seq);
+    let mut config=store::load_config(&core).unwrap();
+    let m=&mut config["providers"]["P"]["models"][0];
+    m["modalities"]=json!({"input":["audio","text"]});
+    m["native_endpoints"]=json!(["/v1/messages"]);
+    std::fs::write(&core.config,config.to_string()).unwrap();
+    let cfg=Config::load(&core,&sid,Some("A")).unwrap();
+    assert!(direct(&cfg,"read_audio"));
+    let mut call=json!({"name":"read_audio","id":"sound","input":{"audio_id":id},"mediaCapacity":{"tokens":32}});
+    assert!(tool(&turn,&cfg,&call).await.unwrap_err().message.contains("预算"));
+    assert!(turn.video.lock().unwrap().pending.is_empty());
+    call["mediaCapacity"]=Value::Null;
+    let result=tool(&turn,&cfg,&call).await.unwrap();
+    assert_eq!(result["audioRead"]["frames"],8000);
+    let mut history=vec![json!({"role":"user","content":[{"type":"tool_result","tool_use_id":"sound","content":result["content"]}]})];
+    attach_results(&turn,&mut history);
+    let (wire,deliveries)=outgoing_to(&turn,&cfg,&history).unwrap();
+    assert!(wire.contains("audio/wav"));
+    assert_eq!(deliveries[0]["audioId"],id);
+    assert_eq!(fold::budget(&cfg,"",&history,&json!([]),"disabled",0).unwrap()["videoReserveTokens"],1024);
+    let mut task=turn.clone();
+    task.work_execution=Some("active".into());
+    let mut disabled=config.clone();
+    disabled["agent_types"]["general"]["tool_overrides"]=json!({"audio_overview":false});
+    std::fs::write(&core.config,disabled.to_string()).unwrap();
+    assert!(guard_reference(&task,&cfg,"audio_overview",id).unwrap_err().message.contains("权限"));
+    std::fs::write(&core.config,config.to_string()).unwrap();
+    let mut shadow=turn.clone();
+    shadow.sid="unknown".into();
+    assert!(authorized(&shadow,id).is_err());
+    work::rpc(&core,"group.work.policy",&json!({"groupId":sid,"exemptions":[]})).unwrap();
+    assert!(outgoing_to(&turn,&cfg,&history).is_err());
+    assert!(release(&mut history));
+    let retained=json!(history).to_string();
+    assert!(!retained.contains("base64") && retained.contains("startMs") && retained.contains(id));
     forget(&sid);
 }

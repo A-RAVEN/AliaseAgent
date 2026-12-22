@@ -22,7 +22,7 @@
 
 ## 群聊音频与音乐
 
-- [ ] [音频模块、群附件与时间轴](openspec/changes/add-group-audio-timeline/tasks.md)
+- [x] [音频模块、群附件与时间轴](openspec/changes/archive/2026-12-22-add-group-audio-timeline/tasks.md)
 - [ ] [本地音乐分析与逐段比较](openspec/changes/analyze-and-compare-music/tasks.md)
 - [ ] [和声、旋律、分轨与 MIDI](openspec/changes/deepen-music-transcription/tasks.md)
 - [ ] [用原声片段参考创作](openspec/changes/generate-music-from-references/tasks.md)

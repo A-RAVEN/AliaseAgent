@@ -249,8 +249,9 @@ export function memoryStylePayload(form: TemplateFormState) {
 }
 
 export const crossChoices = { group_create_child:'建子群', group_external_send:'跨群发言与委托', group_external_read:'读取外群消息', group_external_decide:'处理委托' };
+export const audioChoices = {audio_overview:'音频概览',read_audio_section:'音频精读',read_audio:'原生音频回听'};
 export const videoChoices = { video_overview:'视频概览', read_video_frames:'连续帧精读', read_video:'原生视频回看' };
-export function ordinaryTools(names:string[]) { return names.filter(n => !Object.hasOwn(videoChoices,n) && !Object.hasOwn(crossChoices,n)); }
+export function ordinaryTools(names:string[]) { return names.filter(n => !Object.hasOwn(audioChoices,n) && !Object.hasOwn(videoChoices,n) && !Object.hasOwn(crossChoices,n)); }
 export interface TemplateFormState {
   toolOverrides?: Record<string, boolean|null>;
   imageGenerationModel?: import('../protocol').ImageGenerationTarget | null;

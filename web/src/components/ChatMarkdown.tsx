@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Options } from 'react-markdown';
 import { FileText } from 'lucide-react';
 import type { Root, RootContent, PhrasingContent } from 'mdast';
@@ -72,6 +72,11 @@ const MessageScope = createContext<ReferenceScope>({});
 function MarkdownLink({href = '', children}: {href?: string; children?: ReactNode}) {
   const open = useContext(OpenReference);
   const scope = useContext(MessageScope);
+  const [missing,setMissing]=useState(false);
+  const audio=/^#audio=(vid_[\w-]+)&t=(\d+(?:\.\d+)?)(?:&track=(\d+))?$/.exec(href);
+  if(audio)return <button type="button" className="file-reference" onClick={()=>{
+    setMissing(window.dispatchEvent(new CustomEvent('aliasagent:listen',{cancelable:true,detail:{id:audio[1],ms:Number(audio[2]),track:Number(audio[3]??0)}})));
+  }}>{missing?'请先载入原消息':children}</button>;
   if (/^https?:\/\//i.test(href)) {
     try {
       const url = new URL(href);

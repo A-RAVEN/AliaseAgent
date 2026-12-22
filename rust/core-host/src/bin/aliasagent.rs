@@ -298,7 +298,11 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
         }
         if method=="group.draft.importVideo" && !is_mobile {
             draft_video::import(&mut socket,params).await
-        } else if method=="video.upload"{
+        } else if method=="audio.play" && !is_mobile {
+            let mut q=json!({"target":"video","id":params["audioId"],"action":params.get("action").cloned().unwrap_or(json!("play"))});
+            if let Some(ms)=params.get("timeMs"){q["timeMs"]=ms.clone();}
+            request(&mut socket,2,"workspace.show",&q).await
+        } else if method=="video.upload"||method=="audio.import"{
             upload_video(&mut socket,params).await
         } else if is_mobile {
             // Keep the verified listener's WebSocket open during the HTTP request.

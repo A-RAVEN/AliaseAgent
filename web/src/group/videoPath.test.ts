@@ -2,6 +2,16 @@
 // 纯函数单测，不读盘、不发请求。本轮未运行（待主审运行）。
 import { describe, expect, it } from 'vitest';
 
+import { ambiguousAudio, reconcileSent } from './videoDraft';
+it('双路径、紧邻文字和不支持的音频后缀不会直接发出',()=>{
+ for(const s of ['比较E:/甲.wav和E:/乙.flac','E:/秘密.wav这段怎么样','E:/录音.m4a'])expect(ambiguousAudio(s)).toBe(true);
+ expect(ambiguousAudio('聊聊 WAV')).toBe(false);
+});
+it('另一个客户端发送后只取消已提交的草稿引用',()=>{
+ const d={videos:['a','b'],clips:{a:{original:'a.wav'},b:{original:'b.wav'}},text:'明天听',speaker:'张'};
+ expect(reconcileSent(d,new Set(['a']))).toEqual({...d,videos:['b'],clips:{b:d.clips.b}});
+ expect(reconcileSent(d,new Set(['other']))).toBe(d);
+});
 import { mp4 } from './videoPath';
 
 const winPath = String.raw`E:\Projects\AliasAgent\build\rust-android-emulator-37.3.10\emulator\resources\macroPreviews\Walk_to_image_room.mp4`;
@@ -246,4 +256,12 @@ it.each(['Failed to open file: E:/b.mp4','File not found: E:/b.mp4','a.txt，E:/
 
 it('引号内的逗号属于文件名',()=>{
   expect(mp4('请看“E:/素材/一，二.mp4”。')?.path).toBe('E:/素材/一，二.mp4');
+});
+
+it.each(['wav','FLAC','mp3'])('binds adjacent audio paths %s once without leaking prose',ext=>{
+ const path='E:/音频/one two.'+ext;
+ expect(mp4('听听'+path+'。')?.path).toBe(path);
+ expect(mp4('“'+path+'”')?.path).toBe(path);
+ expect(mp4(path+'.tmp')).toBeUndefined();
+ expect(mp4(path+' E:/x.mp4')).toBeUndefined();
 });

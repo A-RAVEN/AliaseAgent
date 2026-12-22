@@ -3,6 +3,7 @@ use super::*;
 use crate::native::video;
 const NAMES: [&str; 3] = ["video_overview", "read_video_frames", "read_video"];
 
+const AUDIO: [&str; 3] = ["audio_overview", "read_audio_section", "read_audio"];
 const CROSS: [&str; 4] = [
     "group_create_child",
     "group_external_send",
@@ -39,7 +40,7 @@ fn cross_default(t: &Value) -> bool {
         "browser_type",
         "browser_snapshot",
     ];
-    let ordinary = |n: &&str| !NAMES.contains(n) && !CROSS.contains(n);
+    let ordinary = |n: &&str| !AUDIO.contains(n) && !NAMES.contains(n) && !CROSS.contains(n);
     let actual = tools
         .iter()
         .filter_map(Value::as_str)
@@ -82,11 +83,13 @@ pub(super) fn validate(input: &Value, patch: bool) -> Result<(), RpcError> {
         .as_object()
         .ok_or_else(|| invalid("toolOverrides 必须是对象"))?;
     for (name, value) in entries {
-        if (!NAMES.contains(&name.as_str()) && !CROSS.contains(&name.as_str()))
+        if (!AUDIO.contains(&name.as_str())
+            && !NAMES.contains(&name.as_str())
+            && !CROSS.contains(&name.as_str()))
             || !(value.is_boolean() || patch && value.is_null())
         {
             return Err(invalid(
-                "仅可对视频或跨群工具指定 true、false 或 null 恢复默认",
+                "仅可对音视频或跨群工具指定 true、false 或 null 恢复默认",
             ));
         }
     }
@@ -121,7 +124,7 @@ pub(super) fn save(
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|n| !NAMES.contains(n) && !CROSS.contains(n))
+            .filter(|n| !AUDIO.contains(n) && !NAMES.contains(n) && !CROSS.contains(n))
             .map(str::to_owned)
             .collect::<std::collections::BTreeSet<_>>()
     };
@@ -158,7 +161,9 @@ pub(super) fn save(
         }
     }
     t["tools"].as_array_mut().unwrap().retain(|n| {
-        !NAMES.contains(&n.as_str().unwrap_or("")) && !CROSS.contains(&n.as_str().unwrap_or(""))
+        !AUDIO.contains(&n.as_str().unwrap_or(""))
+            && !NAMES.contains(&n.as_str().unwrap_or(""))
+            && !CROSS.contains(&n.as_str().unwrap_or(""))
     });
     t["tool_policy_version"] = json!(1);
     t["tool_overrides"] = selected;
@@ -168,7 +173,9 @@ pub(super) fn save(
 pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
     let mut result = t["tools"].as_array().cloned().unwrap_or_default();
     result.retain(|v| {
-        !NAMES.contains(&v.as_str().unwrap_or("")) && !CROSS.contains(&v.as_str().unwrap_or(""))
+        !AUDIO.contains(&v.as_str().unwrap_or(""))
+            && !NAMES.contains(&v.as_str().unwrap_or(""))
+            && !CROSS.contains(&v.as_str().unwrap_or(""))
     });
     let settings = choices(t);
     let kind = templates::external_kind(cfg, t);
@@ -216,6 +223,24 @@ pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
         if enabled {
             result.push(json!(name));
         }
+    }
+    for name in AUDIO {
+        let native_audio = kind.is_none() && video::audio_route(p, entry);
+        let available = name != "read_audio" || native_audio;
+        let default = available
+            && (has(t, name)
+                || !t["tools"].as_array().is_none_or(Vec::is_empty)
+                    && (cross_default(t)
+                        || t["tools_explicit"] != true
+                            && has(t, "read_image")
+                            && !NAMES.iter().any(|k| has(t, k))));
+        let choice = settings[name].as_bool();
+        let enabled = available && choice.unwrap_or(default);
+        if enabled {
+            result.push(json!(name));
+        }
+        states[name] = json!({"source":if choice.is_some(){"explicit"}else{"default"},"enabled":enabled,"available":available,"defaultEnabled":default,
+        "reason":if enabled{""}else if !available{"接口未声明原生音频"}else if choice.is_some(){"已关闭"}else{"沿用原工具限制"}});
     }
     let default = cross_default(t);
     for name in CROSS {

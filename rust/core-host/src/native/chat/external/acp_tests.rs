@@ -280,7 +280,7 @@ async fn acp_role_catalog_and_submission_replay() {
             .collect();
         // The template is a ceiling. Only capabilities exempt in this
         // unclaimed multi-member turn can appear in the live catalog.
-        expected.retain(|n| matches!(*n,"read_file"|"list_dir"|"glob_file"|"grep_file"|"get_current_time"));
+        expected.retain(|n| matches!(*n,"read_file"|"list_dir"|"glob_file"|"grep_file"|"get_current_time"|"audio_overview"|"read_audio_section"));
         expected.extend([
             "group_work",
             "group_send",

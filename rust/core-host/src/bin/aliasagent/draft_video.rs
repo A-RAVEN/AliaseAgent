@@ -32,8 +32,8 @@ fn local_path(text: &str, range: &Value) -> Result<String> {
         || text.chars().any(char::is_control)
         || !drive(path.as_bytes().get(..3).unwrap_or_default())
         || text.as_bytes().windows(3).filter(|w| drive(w)).count() != 1
-        || !path.to_ascii_lowercase().ends_with(".mp4")
-        || text.to_ascii_lowercase().matches(".mp4").count() != 1
+        || ![".mp4",".wav",".mp3",".flac"].iter().any(|s|path.to_ascii_lowercase().ends_with(s))
+        || [".mp4",".mp3",".wav",".flac"].iter().map(|s|text.to_ascii_lowercase().matches(s).count()).sum::<usize>() != 1
         || path[3..].split(['/', '\\']).any(|part| {
             let stem = part.split('.').next().unwrap().trim().to_ascii_uppercase();
             part.is_empty()

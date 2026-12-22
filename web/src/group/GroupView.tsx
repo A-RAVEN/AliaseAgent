@@ -3,7 +3,7 @@ import { mergeLatest } from '../chat/paging';
 import { VideoDraftCapabilities } from './VideoDraftCapabilities';
 import { CodexAccount } from '../components/CodexAccount';
 import { UsageDetails } from '../components/ContextRing';
-import { pendingPath, useVideoDraft, type Clip } from './videoDraft';
+import { pendingPath, reconcileSent, useVideoDraft, type Clip } from './videoDraft';
 import { VideoPlayer, VideoPicker, VideoMode } from '../components/Video';
 import { pendingImageFromDataUrl, type PendingImage } from '../chat/attachments';
 import { readFileAsDataUrl } from '../avatars/upload';
@@ -323,6 +323,13 @@ export function GroupView({
   // `group.send` 的**同步阶段**状态（design D10）：收到 `started` 即解除，不等链结束。
   const [sending, setSending] = useState(false);
   const videoDraft=useVideoDraft(client,groupDraftStore,group.id,group.workspace,!!remote,drafts.get(group.id),sending);
+  useLayoutEffect(()=>{
+    if(sending||remote||!drafts.get(group.id)?.videos?.length)return;
+    const ids=new Set(timeline.flatMap(item=>item.role==='user'?item.videoIds??[]:[]));
+    const draft=drafts.get(group.id)!;
+    if(draft.videos!.some(id=>ids.has(id)))
+      groupDraftStore.update(group.id,current=>current?reconcileSent(current,ids):{text:'',speaker:''});
+  },[sending,remote,group.id,drafts,timeline,groupDraftStore]);
   // `forced_pass` / `forced_empty` 的可归因提示：只在**本次链结束事件**后存在，
   // 刷新后不再显示（没有对应公开行，design D7）。也不走 turn.failed。
   // 达每组轮数上限的提示（`stopReason = round_cap`；design D10 / D13）。
@@ -1664,7 +1671,7 @@ export function GroupView({
             data-attachments={images.length+videos.length} data-pending={sending||videoDraft.busy}
             data-sending={sending} data-draft-version={remote?undefined:videoDraft.version} data-videos={videos.join(',')} data-importing={videoDraft.busy&&!videoDraft.error}>
             {videoDraft.busy&&<div role="status" className="flex gap-3 text-sm">
-              {videoDraft.error??'正在导入视频…'}
+              {videoDraft.error??'正在导入媒体…'}
               <button type="button" onClick={videoDraft.cancel}>{!draft?'取消':images.length||videos.length?'保留已有附件，新路径作为文字':'仅发文字'}</button>
             </div>}
             {roundCapNotice !== null && (

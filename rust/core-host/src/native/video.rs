@@ -4,7 +4,7 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
-mod decoder;
+pub(super) mod decoder;
 mod read;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -37,11 +37,14 @@ pub struct Video {
     pub bytes: Vec<u8>,
 }
 impl Video {
+    pub fn audio_only(&self)->bool {self.index.width==0 && self.index.audio && self.index.pts.is_empty()}
     pub fn info(&self) -> Value {
+        if self.audio_only(){return audio::info(self)}
         json!({"videoId":self.id,"filename":self.index.filename,"sha256":self.sha,"bytes":self.bytes.len(),"width":self.index.width,"height":self.index.height,
         "durationMs":self.index.end as f64/1000.,"frames":self.index.pts.len(),"hasAudio":self.index.audio,"mimeType":"video/mp4"})
     }
     pub async fn clip(&self, core: &Core, p: &Value) -> Result<(Vec<u8>, i64, i64), RpcError> {
+        if self.audio_only(){return Err(bad("音频没有画面"))}
         let (a, b) = read::range(&self.index, p, false)?;
         if a == 0 && b == self.index.end {
             return Ok((self.bytes.clone(), a, b));
@@ -219,7 +222,7 @@ async fn finish(core: &Core, id: &str, owner: &str, filename:Option<&str>) -> Rp
     let probe = if expected.is_some_and(|s| !s.eq_ignore_ascii_case(&sha)) {
         Err(bad("视频指纹不符"))
     } else {
-        decoder::probe(core, &bytes).await.map(|mut index| {
+        (if audio::extension(filename) {audio::probe(core,&bytes).await} else {decoder::probe(core,&bytes).await}).map(|mut index| {
             index.filename=filename.filter(|s|!s.is_empty() && s.len()<=1024 && !s.contains(['/', '\\',':']) && !s.chars().any(char::is_control)).map(str::to_owned);
             index
         })
@@ -297,6 +300,7 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
             )
         }
         "video.overview" | "video.frames" => {
+            if v.audio_only(){return Err(bad("音频没有画面"))}
             let page = read::page(
                 core,
                 &v,
@@ -350,7 +354,8 @@ pub fn annotate(
     member: &str,
     call: &mut Value,
 ) -> Result<(), RpcError> {
-    if !call["videoRead"].is_object() {
+    let key_name=if call["audioRead"].is_object(){"audioRead"}else{"videoRead"};
+    if !call[key_name].is_object() {
         return Ok(());
     }
     let (Some(run), Some(key)) = (call["runId"].as_str(), call["id"].as_str()) else {
@@ -361,20 +366,27 @@ pub fn annotate(
        AND EXISTS(SELECT 1 FROM json_each(g.record,'$.videoDeliveries') d WHERE json_extract(d.value,'$.callId')=?)
        ORDER BY ordinal DESC LIMIT 1",params![sid,member,run,key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?;
     if let Some((status, uploaded, stage, attempt)) = row {
-        call["videoRead"]["attempt"] =
+        call[key_name]["attempt"] =
             json!({"status":status,"uploaded":uploaded,"stage":stage,"attemptId":attempt});
     }
     Ok(())
 }
 
 pub fn declaration(entry: &Value) -> &'static str {
+    modality(entry,"video")
+}
+pub fn audio_route(provider:&Value,entry:&Value)->bool{
+ messages_route(provider)&&modality(entry,"audio")=="declared" &&
+ entry["native_endpoints"].as_array().is_some_and(|a|a.iter().any(|x|x=="/v1/messages"))
+}
+pub fn modality(entry:&Value,kind:&str)->&'static str{
     match entry["modalities"]["input"].as_array() {
         Some(a)
             if !a.is_empty()
                 && a.iter()
                     .all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())) =>
         {
-            if a.iter().any(|s| s == "video") {
+            if a.iter().any(|s| s == kind) {
                 "declared"
             } else {
                 "unsupported"

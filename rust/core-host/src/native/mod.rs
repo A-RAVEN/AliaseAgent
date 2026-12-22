@@ -14,6 +14,7 @@ mod store;
 mod tools;
 mod workspace;
 mod video;
+mod audio;
 mod video_jobs;
 
 use serde_json::{Value, json};

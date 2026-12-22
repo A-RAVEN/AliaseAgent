@@ -207,7 +207,10 @@ impl Config {
             })
             .map(str::to_owned)
             .collect();
-        if member.is_none(){names.retain(|n|!matches!(n.as_str(),"video_overview"|"read_video"|"read_video_frames"|"generate_video"|"video_status"|"video_cancel"))}
+        if std::env::var_os("ALIASAGENT_DISABLE_AUDIO_ANALYSIS").is_some(){
+            names.retain(|n|!matches!(n.as_str(),"audio_overview"|"read_audio_section"));
+        }
+        if member.is_none(){names.retain(|n|!matches!(n.as_str(),"audio_overview"|"read_audio_section"|"read_audio"|"video_overview"|"read_video"|"read_video_frames"|"generate_video"|"video_status"|"video_cancel"))}
         if !names.iter().any(|n| n == "load_skill") {
             names.push("load_skill".into())
         }
@@ -1099,7 +1102,7 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     ) {
         return cross::tool(turn, call).await;
     }
-    if matches!(name,"read_video"|"video_overview"|"read_video_frames"){
+    if matches!(name,"read_video"|"video_overview"|"read_video_frames"|"audio_overview"|"read_audio_section"|"read_audio"){
         return media::tool(turn,cfg,call).await;
     }
     if name == "read_image" {
@@ -1249,6 +1252,7 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     } else {
         text.clone()
     });
+    if let Some(info)=value.get("audioRead"){call["audioRead"]=info.clone();}
     if let Some(info)=value.get("videoRead"){call["videoRead"]=info.clone();}
     if call["name"]=="group_work" && call["input"]["action"]=="submit" && value["ok"]==true
         && serde_json::from_str::<Value>(&text).ok().is_some_and(|j|
@@ -1568,7 +1572,7 @@ pub(super) async fn execute(
                 continue;
             }
             let mut call = calls[start].take();
-            if matches!(call["name"].as_str(),Some("read_video_frames"|"video_overview"|"read_video")){
+            if matches!(call["name"].as_str(),Some("read_video_frames"|"video_overview"|"read_video"|"read_audio")){
                 media::remaining(cfg,&system,&defs,&attempt.messages,&mut call)?;
             }
             if call["name"]=="read_tool_result" {

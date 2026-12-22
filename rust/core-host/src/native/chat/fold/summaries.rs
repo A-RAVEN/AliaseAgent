@@ -748,9 +748,14 @@ fn video_suffix(rows:&[Value])->String{
     let mut suffix=String::new();
     for row in rows {
         for id in row["attachment_ids"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|s|s.starts_with("vid_")){
-            suffix.push_str(&format!("\n[视频引用 {id}]"));
+            suffix.push_str(&format!("\n[媒体引用 {id}]"));
         }
         for call in row["toolCalls"].as_array().into_iter().flatten(){
+            if call["audioRead"].is_object(){
+                let mut info=call["audioRead"].clone();
+                info.as_object_mut().unwrap().remove("measurements");
+                suffix.push_str(&format!("\n[音轨读取记录 {info}]"));
+            }
             if call["videoRead"].is_object(){
                 let mut info=call["videoRead"].clone();
                 info.as_object_mut().unwrap().remove("cursor");
@@ -763,10 +768,11 @@ fn video_suffix(rows:&[Value])->String{
 #[test]
 fn video_summary_keeps_discrete_and_continuous_ranges(){
     let result=video_suffix(&[json!({"attachment_ids":["vid_sample"],"toolCalls":[
+      {"audioRead":{"audioId":"vid_sound","firstSample":5513,"frames":11025,"source":"local","measurements":"omit-me"}},
       {"videoRead":{"mode":"overview","hasAudio":true,"audio":"not_read","samples":[{"frame":2},{"frame":7}],"cursor":"omit-me"}},
       {"videoRead":{"mode":"continuous","samples":[{"frame":3},{"frame":4}],"pixelRect":[0,0,80,96],"attempt":{"uploaded":false,"status":"failed"}}}
     ]})]);
-    for part in ["vid_sample","overview","not_read","continuous","pixelRect","failed",r#""uploaded":false"#,r#""frame":7"#]{
+    for part in ["vid_sample","vid_sound","5513","11025","overview","not_read","continuous","pixelRect","failed",r#""uploaded":false"#,r#""frame":7"#]{
         assert!(result.contains(part));
     }
     assert!(!result.contains("omit-me"));

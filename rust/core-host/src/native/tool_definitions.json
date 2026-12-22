@@ -613,6 +613,9 @@
       ]
     }
   },
+  "audio_overview": {"name": "audio_overview", "description": "本地分析音频或视频音轨的时长、声道、音量与声音事件", "input_schema": {"type": "object", "properties": {"audio_id": {"type": "string"}, "track": {"type": "integer", "minimum": 0}, "startMs": {"type": "number"}, "endMs": {"type": "number"}, "cursor": {"type": "integer"}, "matchStartMs": {"type": "number"}, "matchEndMs": {"type": "number"}}, "required": ["audio_id"], "additionalProperties": false}},
+  "read_audio_section": {"name": "read_audio_section", "description": "按原片毫秒精读音轨与相邻画面时间，可指定参照区间检索相近声音", "input_schema": {"type": "object", "properties": {"audio_id": {"type": "string"}, "track": {"type": "integer", "minimum": 0}, "startMs": {"type": "number"}, "endMs": {"type": "number"}, "cursor": {"type": "integer"}, "matchStartMs": {"type": "number"}, "matchEndMs": {"type": "number"}}, "required": ["audio_id"], "additionalProperties": false}},
+  "read_audio": {"name": "read_audio", "description": "把授权片段的原声发送到当前支持音频的模型", "input_schema": {"type": "object", "properties": {"audio_id": {"type": "string"}, "track": {"type": "integer", "minimum": 0}, "startMs": {"type": "number"}, "endMs": {"type": "number"}}, "required": ["audio_id"], "additionalProperties": false}},
   "video_overview": {
     "name": "video_overview",
     "description": "按时间均匀采样，用带时间标签的拼图定位片段。不能据此排除短暂事件。 优先用已发布的 video_id。也可用 path 私下读本地文件，需 read_file 权限。二选一。",

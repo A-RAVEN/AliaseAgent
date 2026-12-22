@@ -99,6 +99,11 @@ async fn run(
     args: &[&str],
     max: usize,
 ) -> Result<(Vec<u8>, String, SemaphorePermit<'static>), RpcError> {
+    transcode(core,bytes,args,max,None).await
+}
+
+pub(crate) async fn transcode(core:&Core,bytes:&[u8],args:&[&str],max:usize,audio:Option<(&str,u32)>)
+ -> Result<(Vec<u8>, String, SemaphorePermit<'static>),RpcError>{
     let permit = acquire(&SLOTS).await?;
     let dir = core.root.join("video-tmp");
     fs::create_dir_all(&dir)?;
@@ -112,7 +117,7 @@ async fn run(
     let mut cmd = Command::new(core.program.join("tools").join("ffmpeg.exe"));
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
-    let mut child = cmd
+    cmd
         .kill_on_drop(true)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -130,18 +135,23 @@ async fn run(
             "2",
             "-protocol_whitelist",
             "file",
+        ]);
+    let fmt=audio.map_or("mov",|p|p.0);
+    if fmt=="mov"{cmd.args([
             "-enable_drefs",
             "0",
             "-use_absolute_path",
             "0",
-            "-f",
-            "mov",
+        ]);}
+    if audio.is_some(){cmd.args(["-copyts","-start_at_zero"]);}
+    let stream=audio.map_or("0:V:0".to_owned(),|(_,i)|format!("0:a:{i}"));
+    let mut child=cmd.args(["-f",fmt,
             "-max_pixels",
             "8294400",
             "-i",
         ])
         .arg(&temp.0)
-        .args(["-map", "0:V:0", "-sn", "-dn", "-map_metadata", "-1"])
+        .args(["-map", &stream, "-sn", "-dn", "-map_metadata", "-1"])
         .args(args)
         .spawn()
         .map_err(|_| bad("本机视频解码组件不可用"))?;
@@ -154,7 +164,7 @@ async fn run(
         .map_err(|_| bad("视频解码进程未退出"))??;
     let (_, _, permit) = running.0.take().unwrap();
     if !status.success() {
-        return Err(bad("无法解码 MP4 视频或选定片段"));
+        return Err(bad(if audio.is_some(){"无法解码音频，请检查文件或所选音轨"}else{"无法解码 MP4 视频或选定片段"}));
     }
     Ok((data, String::from_utf8_lossy(&log).into_owned(), permit))
 }
@@ -244,7 +254,7 @@ pub async fn probe(core: &Core, bytes: &[u8]) -> Result<Index, RpcError> {
         (width, height) = (w, h);
         let raw = val(" pts:")?.parse::<i64>().map_err(|_| invalid())?;
         let time = (raw
-            .checked_sub(*base.get_or_insert(raw))
+            .checked_sub(*base.get_or_insert(if audio {raw.min(0)} else {raw}))
             .ok_or_else(invalid)? as f64
             * scale.ok_or_else(invalid)?)
         .round() as i64;

@@ -14,6 +14,10 @@ const max=32*1024*1024;
 
 // Editing surrounding prose can invalidate recognition, but does not
 // authorize sending a previously identified path or another disk read.
+// Ambiguous paths block implicit sending but never grant a disk read.
+export function ambiguousAudio(text:string) {
+  return /(?:[a-z]:[\\/]|\\\\|(?:^|\s)\.{0,2}\/)[^\r\n]*\.(?:wav|mp3|flac|m4a|aac|opus|ogg|aiff?|wma|amr|caf|ac3)(?![\w.])/iu.test(text);
+}
 export function pendingPath(text:string,previous?:string):Match|undefined {
   const exact=mp4(text);
   if(exact||!previous)return exact;
@@ -36,6 +40,15 @@ function selectedPath(text:string,start?:number,end?:number):Match|undefined {
   const match=mp4(range);
   if(!match||match.start!==0||match.end!==range.length)return;
   return {start,end,path:match.path};
+}
+
+// An attachment is single-use. A send from another client only consumes those exact IDs.
+export function reconcileSent(d:Draft,ids:Set<string>):Draft {
+  const videos=d.videos?.filter(id=>!ids.has(id));
+  if(!videos || videos.length===d.videos?.length)return d;
+  const clips={...d.clips};
+  for(const id of ids)delete clips[id];
+  return {...d,videos,clips};
 }
 
 export function bindClip(d:Draft,p:Attach):Draft|undefined {
@@ -91,7 +104,7 @@ function receive(event:ReadEvent,path:string,workspace:string|null,signal:AbortS
         offset+=bytes.length;
         if(offset>max)return fail();
         parts.push(bytes);
-        if(part.done){stop();resolve(new File(parts,path.split(/[\\/]/).pop()!,{type:'video/mp4'}));}
+        if(part.done){stop();resolve(new File(parts,path.split(/[\\/]/).pop()!,{type:/\.mp4$/i.test(path)?'video/mp4':'audio/'+path.split('.').pop()}));}
       } catch { fail(); }
     }
     signal.addEventListener('abort',fail);
@@ -109,10 +122,10 @@ export function useVideoDraft(client:CoreClient,store:DraftStore<Draft>,group:st
     current.current={group,draft,remote,version:newVersion()};
   const version=current.current.version;
   // A path left by a failed or interrupted import is never implicitly sent.
-  const unresolved=!remote&&draft?.text!==draft?.plainVideoText&&draft?.text&&pendingPath(draft.text,draft.pendingVideoPath);
+  const unresolved=!remote&&draft?.text!==draft?.plainVideoText&&draft?.text&&(pendingPath(draft.text,draft.pendingVideoPath)||ambiguousAudio(draft.text));
   const active=status?.group===group;
   const busy=active||!!unresolved;
-  const error=active?status.error:unresolved?'新视频尚未附上。请选择文件或保留原文。':undefined;
+  const error=active?status.error:unresolved?'媒体尚未附上。请选择文件或保留原文。':undefined;
   const discard=(videoId:string)=>void client.request('video.remove',{videoId}).catch(()=>{});
   const cancel=()=>{job.current?.abort();job.current=null;setStatus(undefined);};
   useLayoutEffect(()=>{setStatus(undefined);return ()=>{job.current?.abort();job.current=null;};},[group,store,remote]);
@@ -145,13 +158,13 @@ export function useVideoDraft(client:CoreClient,store:DraftStore<Draft>,group:st
         const id=uploaded.videoId;
         if(controller.signal.aborted||store.getSnapshot().get(group)!==original){
           discard(id);
-          if(!controller.signal.aborted)setStatus({group,error:'草稿已更改，请重新选择视频。'});
+          if(!controller.signal.aborted)setStatus({group,error:'草稿已更改，请重新选择文件。'});
           return;
         }
         const next=bindClip(original??{text:'',speaker:''},{id:group,videoId:id,draftVersion:version,sha:uploaded.sha256,
           start:match?.start,end:match?.end});
         if(!next||!next.videos?.includes(id))discard(id);
-        if(!next)throw Error('视频路径与当前草稿不一致，请检查后重新选择。');
+        if(!next)throw Error('媒体路径与当前草稿不一致，请检查后重新选择。');
         store.update(group,()=>next);
         setStatus(undefined);
       }catch(e){if(!controller.signal.aborted)setStatus({group,error:String(e)});}

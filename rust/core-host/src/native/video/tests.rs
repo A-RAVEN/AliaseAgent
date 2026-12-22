@@ -267,3 +267,82 @@ async fn video_variable_rate_and_audio_track() {
     drop(core);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn audio_declarations_require_input_and_route(){
+ let p=json!({"base_url":"https://example.org/v1"});
+ for (a,expected) in [(json!(null),"unknown"),(json!([]),"unknown"),(json!(["video"]),"unsupported"),(json!(["audio",false]),"unknown"),(json!(["text","audio"]),"declared")]{
+ let mut entry=json!({"modalities":{"input":a,"output":["audio"]}});
+ assert_eq!(modality(&entry,"audio"),expected);
+ assert!(!audio_route(&p,&entry));
+ entry["native_endpoints"]=json!(["/v1/messages"]);
+ assert_eq!(audio_route(&p,&entry),expected=="declared");
+ }
+}
+#[cfg(windows)]
+#[tokio::test]
+async fn audio_decode_roundtrip(){
+ let root=env::temp_dir().join(new_id());
+ let mut core=fixture::core(&root);
+ core.program=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+ let samples=(0..88200).map(|i|if i%2==0{0.25}else{-0.5}).collect();
+ let chunk=audio_contract::Chunk{first:0,format:audio_contract::Format{rate:44100,channels:2,layout:"stereo".into(),track:0,offset_us:0},samples};
+ let wav=audio::wave(&chunk);
+ let mut v=Video{id:"example".into(),sha:digest(&wav),index:audio::probe(&core,&wav).await.unwrap(),bytes:wav};
+ assert!(v.audio_only());
+ let c=audio::decode(&core,&v,&json!({"startMs":125,"endMs":375})).await.unwrap();
+ assert_eq!((c.len(),c.first,c.format.channels),(11025,5513,2));
+ assert!(c.samples[0]>0.24 && c.samples[1]< -0.49);
+ assert!(audio::decode(&core,&v,&json!({"track":1})).await.is_err());
+ assert!(audio::probe(&core,b"RIFF").await.is_err());
+ v.index.audio=false;
+ assert!(audio::decode(&core,&v,&json!({})).await.is_err());
+ drop(core);fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn audio_video_offsets_and_rates() {
+ let root=env::temp_dir().join(new_id());
+ let mut core=fixture::core(&root);
+ core.program=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+ let path=root.join("tracks.mp4");
+ assert!(std::process::Command::new(core.program.join("tools/ffmpeg.exe"))
+ .args(["-v","error","-f","lavfi","-i","color=red:size=160x96:rate=25:duration=1",
+ "-f","lavfi","-i","anullsrc=r=44100:cl=mono:d=1","-itsoffset","0.25","-f","lavfi","-i","sine=frequency=440:sample_rate=44100:duration=0.7",
+ "-map","0:v","-map","1:a","-map","2:a","-ar:a:1","48000","-c:v","libx264","-c:a","aac"]).arg(&path).status().unwrap().success());
+ let bytes=fs::read(path).unwrap();
+ let v=Video{id:"offset".into(),sha:digest(&bytes),index:decoder::probe(&core,&bytes).await.unwrap(),bytes};
+ let a=audio::analyze(&core,&v,&json!({})).await.unwrap();
+ assert_eq!(a["measurements"]["silent"],true);
+ let b=audio::decode(&core,&v,&json!({"track":1})).await.unwrap();
+ assert_eq!(b.format.rate,48000);
+ assert!(b.format.offset_us>200000);
+ assert!((b.first as i64-(b.format.offset_us*48000/1000000)).abs()<=1);
+ assert!(audio::decode(&core,&v,&json!({"track":1,"endMs":100})).await.is_err());
+ assert!(b.samples[14400..].iter().any(|x|x.abs()>0.01));
+ drop(core);fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn audio_leads_picture_and_compressed_files() {
+ let root=env::temp_dir().join(new_id());
+ let mut core=fixture::core(&root);
+ core.program=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+ for ext in ["flac","mp3","mp4"]{
+ let path=root.join(format!("fixture.{ext}"));
+ let mut cmd=std::process::Command::new(core.program.join("tools/ffmpeg.exe"));
+ cmd.args(["-v","error","-f","lavfi","-i","sine=frequency=440:sample_rate=44100:duration=1"]);
+ if ext=="mp4" {cmd.args(["-itsoffset","0.2","-f","lavfi","-i","color=red:size=160x96:rate=25:duration=0.8","-fps_mode","passthrough","-c:v","libx264","-c:a","aac"]);}
+ assert!(cmd.arg(&path).status().unwrap().success());
+ let bytes=fs::read(path).unwrap();
+ let index=if ext=="mp4" {decoder::probe(&core,&bytes).await.unwrap()} else {audio::probe(&core,&bytes).await.unwrap()};
+ if ext=="mp4" {assert_eq!(index.pts[0],200000);}
+ let v=Video{id:"clip".into(),sha:digest(&bytes),bytes,index};
+ let data=audio::analyze(&core,&v,&json!({"startMs":125,"endMs":375})).await.unwrap();
+ assert_eq!(data["frames"],11025);
+ assert!(!data["measurements"]["events"].as_array().unwrap().iter().any(|e|e["kind"]=="onset"));
+ }
+ drop(core);fs::remove_dir_all(root).unwrap();
+}

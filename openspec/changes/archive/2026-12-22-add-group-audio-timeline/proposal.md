@@ -25,4 +25,4 @@
 
 第一项。影响 Rust 独立库、核心适配层、Web、网关请求和 CLI。现有 PC 已有 FFmpeg、桌面与 CLI。原生音频上游和真实成员本轮未确认，本地链路可独立使用。
 
-参见[音乐设计](../../../Docs/music-analysis.md)、[模块边界与验收依据](../../../Docs/audio-modules.md)和[RealVoice 调研](../../../Docs/realvoice-reference.md)。
+参见[音乐设计](../../../../Docs/music-analysis.md)、[模块边界与验收依据](../../../../Docs/audio-modules.md)和[RealVoice 调研](../../../../Docs/realvoice-reference.md)。

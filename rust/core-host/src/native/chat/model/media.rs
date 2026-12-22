@@ -2,7 +2,7 @@
 use super::*;
 #[cfg(test)]
 mod tests;
-use crate::native::video;
+use crate::native::{video,audio};
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 #[derive(Default)]
@@ -38,7 +38,7 @@ pub fn member_info(core: &Core, sid: &str, mid: &str) -> RpcResult {
     for (name,state) in states.as_object_mut().unwrap() {
         if state["enabled"] == true && !cfg.names.contains(name) {
             state["enabled"]=json!(false);
-            state["reason"]=json!("成员工具子集未包含此项");
+            state["reason"]=json!(if matches!(name.as_str(),"audio_overview"|"read_audio_section") && std::env::var_os("ALIASAGENT_DISABLE_AUDIO_ANALYSIS").is_some() {"本地音频分析已停用"} else {"成员工具子集未包含此项"});
         }
     }
     let protocol = if cfg.external() {
@@ -47,7 +47,7 @@ pub fn member_info(core: &Core, sid: &str, mid: &str) -> RpcResult {
         "messages"
     };
     Ok(
-        json!({"memberId":mid,"providerId":cfg.provider["provider_id"],"model":cfg.model,"source":cfg.provider["discovered_at"],
+        json!({"audioDeclaration":video::modality(catalog,"audio"),"audioNative":direct(&cfg,"read_audio"),"audioLocal":direct(&cfg,"audio_overview")||direct(&cfg,"read_audio_section"),"memberId":mid,"providerId":cfg.provider["provider_id"],"model":cfg.model,"source":cfg.provider["discovered_at"],
        "attachmentReaders":free,"toolStates":states,"canReadPath":cfg.names.iter().any(|n|n=="read_file"),"protocol":protocol,"inlineBytes":NATIVE_LIMIT,"declaration":video::declaration(catalog),"native":native(&cfg),"images":pictures(&cfg),
        "frames":frames,"overview":overview,"proxy":proxy,"mode":if native(&cfg){"优先发送原片，整条消息过大时可按权限查看画面"}else if video::declaration(catalog)=="declared"&&!cfg.external(){"当前接口不兼容原生视频，按权限查看画面"}else if !frames&&!overview{"未启用视频工具"}
         else if pictures(&cfg){"按需查看画面"}else if proxy{"视觉委托"}else{"仅元数据"}}),
@@ -66,6 +66,9 @@ pub(in crate::native::chat) fn direct(cfg:&Config,name:&str)->bool {
     cfg.names.iter().any(|n| n==name) && match name {
         "read_image"|"read_video_frames"|"video_overview"=>pictures(cfg),
         "read_video"=>native(cfg),
+        "audio_overview"|"read_audio_section"=>true,
+        "read_audio"=> !cfg.external() && cfg.provider["models"].as_array()
+           .and_then(|a|a.iter().find(|e|e["id"]==cfg.model)).is_some_and(|e|video::audio_route(&cfg.provider,e)),
         _=>false
     }
 }
@@ -97,6 +100,9 @@ fn reference<'a>(name:&str,input:&'a Value)->Option<&'a str>{
         return input["path"].as_str()?
             .strip_prefix("attachment:").filter(|id| id.starts_with("img_"));
     }
+    if matches!(name,"audio_overview"|"read_audio_section"|"read_audio") && input.get("path").is_none(){
+        return input["audio_id"].as_str().filter(|id|id.starts_with("vid_"))
+    }
     if !matches!(name,"video_overview"|"read_video_frames"|"read_video")
         || input.get("path").is_some() {return None}
     input["video_id"].as_str().filter(|id|id.starts_with("vid_"))
@@ -122,6 +128,7 @@ pub(super) fn guard_reference(turn:&Turn,cfg:&Config,name:&str,id:&str)->Result<
         return private::allowed(turn,&Config::load(&turn.core,&turn.sid,turn.member())?,name);
     }
     if turn.work_execution.is_some() {
+        if name.contains("audio"){current(turn,cfg,name)?;}
         return work::recheck(turn,name)
     }
     let local=local_turn(turn,&*db(&turn.core)?)?;
@@ -177,6 +184,7 @@ fn authorized(turn: &Turn, id: &str) -> Result<video::Video, RpcError> {
 pub fn note(turn: &Turn, cfg: &Config, id: &str) -> String {
     match authorized(turn, id) {
         Err(_) => format!("[视频 {id} 不可用]"),
+        Ok(v) if v.audio_only()=>format!("[音频 audio_id={id}，{} ms，{}]",v.index.end as f64/1000.,v.info()["mimeType"]),
         Ok(v) => format!(
             "[video_id={id}，{}×{}，{} ms，{}。{}]",
             v.index.width,
@@ -190,11 +198,12 @@ pub fn note(turn: &Turn, cfg: &Config, id: &str) -> String {
             {
                 let names=cfg.names.iter().filter(|n|matches!(n.as_str(),"read_video"|"video_overview"|"read_video_frames"))
                     .map(String::as_str).collect::<Vec<_>>();
+                let audio=if v.index.audio{format!("音轨 audio_id={id}。")}else{String::new()};
                 let initial=if native(cfg) {"新视频优先使用原生输入。"} else {""};
                 let available=if names.is_empty() {"未启用视频回看工具".to_owned()} else {
                     format!("按权限使用 {}，抽样不能排除短暂事件",names.join("、"))
                 };
-                format!("{initial}{available}")
+                format!("{initial}{available}{audio}")
             }
         ),
     }
@@ -242,6 +251,7 @@ pub fn initial(turn: &Turn, cfg: &Config, messages: &mut [Value]) -> Result<(), 
             continue;
         }
         let v = authorized(turn, id)?;
+        if v.audio_only(){continue}
         let Some(blocks) = messages
             .iter_mut()
             .rev()
@@ -287,7 +297,7 @@ pub fn attach_results(turn: &Turn, messages: &mut Vec<Value>) {
             .as_str()
             .and_then(|k| state.pending.remove(k))
         {
-            if blocks.first().is_some_and(|b| b["type"] == "video") {
+            if blocks.first().is_some_and(|b| b["type"] == "video" || b["type"]=="audio") {
                 // Messages supports native video in user content, outside tool_result.
                 extra.extend(blocks)
             } else {
@@ -333,7 +343,7 @@ impl std::io::Write for Size {
 pub fn fit_media(cfg: &Config, system: &str, defs: &Value, messages: &mut [Value]) -> Result<(), RpcError> {
     let mut encoded = 0;
     visit(messages, |b| {
-        if matches!(b["type"].as_str(), Some("video" | "image")) {
+        if matches!(b["type"].as_str(), Some("video" | "image" | "audio")) {
             encoded += b["source"]["data"].as_str().map_or(0, str::len);
         }
     });
@@ -397,7 +407,7 @@ pub fn fit_pictures(messages: &mut [Value], limit: usize) -> Result<(), RpcError
         if b["type"] == "image" {
             count += 1;
         }
-        if matches!(b["type"].as_str(), Some("video" | "image")) {
+        if matches!(b["type"].as_str(), Some("video" | "image" | "audio")) {
             bytes += b["source"]["data"].as_str().map_or(0, str::len);
         }
     });
@@ -543,11 +553,11 @@ pub(super) fn outgoing_to(turn:&Turn,cfg:&Config,msgs:&[Value])->Result<(String,
         .sum::<u64>()
         > NATIVE_LIMIT as u64
     {
-        return Err(invalid("合计超过视频内联上限，未发送"));
+        return Err(invalid("媒体合计超过内联上限，未发送"));
     }
     let wire = serde_json::to_string(&m)?;
     if !deliveries.is_empty() && wire.len() > crate::gateway::MAX_REQUEST_BYTES {
-        return Err(invalid("视频或画面超过请求体上限，未发送"));
+        return Err(invalid("媒体超过请求体上限，未发送"));
     }
     Ok((wire, deliveries))
 }
@@ -587,7 +597,7 @@ pub fn release(messages: &mut [Value]) -> bool {
             *b = json!({"type":"text","text":"[本次查看的图片不再重复发送]"});
             changed = true;
         } else if b["_video"].is_object() {
-            *b = json!({"type":"text","text":format!("[视频媒体已从后续请求省略 {}]",b["_video"])});
+            *b = json!({"type":"text","text":format!("[媒体已从后续请求省略 {}]",b["_video"])});
             changed = true;
         }
     });
@@ -749,6 +759,29 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         slot=lane.lock()=>slot,
     };
     let (tokens,available)=turn.video.lock().unwrap().available(call);
+    if matches!(name,"audio_overview"|"read_audio_section"|"read_audio"){
+        let id=reference(name,p).ok_or_else(||invalid("需要群附件 audio_id"))?;
+        guard_reference(turn,cfg,name,id)?;
+        let v=authorized(turn,id)?;
+        let mut result=if name=="read_audio"{
+            if !direct(cfg,name){return Err(invalid("未声明可用的音频通道"))}
+            let c=tokio::select!{_=stop.changed()=>return Err(failed("cancelled")),v=audio::decode(&turn.core,&v,p)=>v?};
+            let range=audio::coverage(&v,&c,p);
+            let reserve=((c.len() as u64*1024).div_ceil(c.format.rate as u64)) as usize;
+            if reserve>tokens as usize || (44+c.samples.len()*2).div_ceil(3)*4>available{return Err(invalid("音频超过可用预算，请缩短选段"))}
+            let bytes=audio::wave(&c);
+            let key=required(call,"id")?;
+            let block=json!({"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":STANDARD.encode(&bytes)},
+             "_grant":turn.work_execution,"_video":{"videoId":id,"audioId":id,"tool":name,"mode":"audio","delivery":"extracted","bytes":bytes.len(),"callId":key,"reserve":reserve,"startMs":range["startMs"],"endMs":range["endMs"]}});
+            guard_reference(turn,cfg,name,id)?;
+            turn.video.lock().unwrap().pending.insert(key.into(),vec![block]);
+            range
+        }else{tokio::select!{_=stop.changed()=>return Err(failed("cancelled")),r=audio::analyze(&turn.core,&v,p)=>r?}};
+        authorized(turn,id)?;
+        guard_reference(turn,cfg,name,id)?;
+        result["source"]=json!(if name=="read_audio"{"extracted"}else{"local"});
+        return Ok(json!({"ok":true,"content":result.to_string(),"audioRead":result}))
+    }
     if turn.member().is_some() && p.get("video_id").is_some() {
         guard_reference(turn,cfg,name,required(p,"video_id")?)?;
     }
@@ -757,6 +790,7 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         (None,Some(_)) => private::open(turn,cfg,name,required(p,"path")?).await?,
         _ => return Err(invalid("请只提供 video_id 或 path 之一")),
     };
+    if v.audio_only(){return Err(invalid("音频请使用音频读取工具"))}
     let id = v.id.as_str();
     let key = required(call, "id")?;
     if name == "read_video" {

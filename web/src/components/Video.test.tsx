@@ -44,3 +44,30 @@ it('CLI preview starts muted without DOM activation and reports seek completion 
   fireEvent.seeked(player);
   expect(inspectVideo('vid_a')).toMatchObject({seeked:true,decodedFrames:4});
 });
+
+it('keeps audio playable without autoplay or frame extraction',async()=>{
+ vi.stubGlobal('URL',{createObjectURL:()=> 'blob:audio',revokeObjectURL:vi.fn()});
+ const request=vi.fn(async(method:string)=>method==='video.inspect'
+ ?{mimeType:'audio/wav',filename:'piece.wav',bytes:1,durationMs:2000}
+ :{data:'AA==',nextOffset:1});
+ const view=render(<VideoPlayer client={{request} as unknown as CoreClient} id="vid_a"/>);
+ await waitFor(()=>expect(view.container.querySelector('video')?.getAttribute('src')).toBe('blob:audio'));
+ expect(view.container.querySelector('video')?.autoplay).toBe(false);
+ expect(view.container.textContent).toContain('piece.wav');
+ expect(request.mock.calls.some(([m])=>m==='video.overview')).toBe(false);
+});
+
+import { ChatMarkdown } from './ChatMarkdown';
+it('回听引用保留轨号并定位原画面',async()=>{
+ const create=vi.fn(()=> 'blob:source');
+ vi.spyOn(URL,'createObjectURL').mockImplementation(create);
+ vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+ vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
+ const request=vi.fn(async(m:string)=>m==='video.inspect'?{bytes:1,hasAudio:true,durationMs:1600}:m==='video.overview'?{images:['a']}:m==='audio.preview'?{wav:'YQ=='}:{data:'YQ==',nextOffset:1});
+ const view=render(<><VideoPlayer client={{request} as unknown as CoreClient} id="vid_a"/><ChatMarkdown text="[回听](#audio=vid_a&t=550&track=1)"/></>);
+ await view.findByAltText('视频封面');
+ fireEvent.click(view.getByText('回听'));
+ await view.findByLabelText('选中音轨试听');
+ expect(request).toHaveBeenCalledWith('audio.preview',{audioId:'vid_a',startMs:550,endMs:1600,track:1});
+ expect(view.container.querySelector('video')?.currentTime).toBe(.55);
+});

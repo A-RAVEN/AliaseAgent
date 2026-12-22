@@ -19,7 +19,7 @@ import {
   defaultEffortForCatalogEntry,
   effortOptionsForCatalogEntry,
   isExternalProvider,
-  templateSavePayload, videoChoices, crossChoices, ordinaryTools,
+  templateSavePayload, audioChoices, videoChoices, crossChoices, ordinaryTools,
   type TemplateFormState,
 } from '../manage/logic';
 import { avatarSizes } from '../tokens';
@@ -879,9 +879,9 @@ export function TemplatesPage({
                 </div>
               </div>
             )}
-            {videoPolicy && (['视频理解','跨群协作'] as const).map(section=><fieldset key={section} className="space-y-2 text-sm">
+            {videoPolicy && (['视频理解','音频阅读','跨群协作'] as const).map(section=><fieldset key={section} className="space-y-2 text-sm">
               <legend className="font-medium">{section}</legend>
-              {Object.entries(section==='视频理解'?videoChoices:crossChoices).map(([key,label]) => {
+              {Object.entries(section==='视频理解'?videoChoices:section==='音频阅读'?audioChoices:crossChoices).map(([key,label]) => {
                 const saved = templates.find(t=>t.name===form.originalName)?.toolStates?.[key];
                 return <label key={key} className="flex flex-wrap items-center gap-2">
                   {label}
@@ -896,7 +896,7 @@ export function TemplatesPage({
             </fieldset>)}
             <TemplateToolLibrary
               key={formVersion}
-              groups={videoPolicy ? toolGroups.map(g=>({...g,tools:g.tools.filter(t=>!Object.hasOwn(videoChoices,t.name)&&!Object.hasOwn(crossChoices,t.name))})).filter(g=>g.tools.length) : toolGroups}
+              groups={videoPolicy ? toolGroups.map(g=>({...g,tools:g.tools.filter(t=>!Object.hasOwn(audioChoices,t.name)&&!Object.hasOwn(videoChoices,t.name)&&!Object.hasOwn(crossChoices,t.name))})).filter(g=>g.tools.length) : toolGroups}
               selected={videoPolicy ? ordinaryTools(form.tools) : form.tools}
               codex={providerIsExternal}
               runtime={runtime}

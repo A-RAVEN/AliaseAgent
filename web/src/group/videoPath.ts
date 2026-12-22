@@ -4,9 +4,9 @@ const maxLength = 4096;
 
 // 允许路径前有短说明（旧语义：分隔符/引号前的中文说明），也允许中文紧邻盘符。
 // 盘符或 `./` `../` 开头的路径允许内部空格；裸文件名不带空白。
-const plainPath = /^(?:(?![A-Za-z]:[\\/]|["“']|\.{1,2}[\\/])(.{1,120}?(?:[：:，,？?！!\s]|(?=["“'])|(?=[A-Za-z]:[\\/]))))?((?:[A-Za-z]:[\\/][^"“”'：:?？!！，,。、；;\r\n]+?|\.{1,2}[\\/][^"“”'：:?？!！，,。、；;\r\n]+?|[^"“”'：:?？!！，,。、；;\s]+?)\.mp4)(.*)$/iu;
+const plainPath = /^(?:(?![A-Za-z]:[\\/]|["“']|\.{1,2}[\\/])(.{1,120}?(?:[：:，,？?！!\s]|(?=["“'])|(?=[A-Za-z]:[\\/]))))?((?:[A-Za-z]:[\\/][^"“”'：:?？!！，,。、；;\r\n]+?|\.{1,2}[\\/][^"“”'：:?？!！，,。、；;\r\n]+?|[^"“”'：:?？!！，,。、；;\s]+?)\.(?:mp4|wav|flac|mp3))(.*)$/iu;
 
-const quotedPath = /^(?:(?![A-Za-z]:[\\/]|["“']|\.{1,2}[\\/])(.{1,120}?(?:[：:，,？?！!\s]|(?=["“'])|(?=[A-Za-z]:[\\/]))))?(["“'])((?:[A-Za-z]:[\\/][^"“”'：:?？!！\r\n]+?|\.{1,2}[\\/][^"“”'：:?？!！\r\n]+?|[^"“”'：:?？!！\r\n]+?)\.mp4)(["”'])(.*)$/iu;
+const quotedPath = /^(?:(?![A-Za-z]:[\\/]|["“']|\.{1,2}[\\/])(.{1,120}?(?:[：:，,？?！!\s]|(?=["“'])|(?=[A-Za-z]:[\\/]))))?(["“'])((?:[A-Za-z]:[\\/][^"“”'：:?？!！\r\n]+?|\.{1,2}[\\/][^"“”'：:?？!！\r\n]+?|[^"“”'：:?？!！\r\n]+?)\.(?:mp4|wav|flac|mp3))(["”'])(.*)$/iu;
 
 const trailing = /^[\s，。！？?!,.、；;…~]*$/u;
 const command = /(?:^|[\s:：，,;；]|[\u4e00-\u9fff])(?:ffmpeg|ffplay|ffprobe|cat|type|dir|copy|echo|start|python|cmd|powershell|pwsh|bash|sh|ls|grep|sed|awk|curl|wget|git|node|npm|del|move|rename|mkdir|rmdir|rm|cp|mv|find|findstr|where|tasklist|certutil|Get-\w+)\s/i;
@@ -58,9 +58,7 @@ export function mp4(text: string): VideoPathMatch | undefined {
   if (/[A-Za-z][A-Za-z0-9+.-]*:\/\//i.test(text)) return undefined;
   if ((text.match(/[a-z]:[\\/]/gi)?.length ?? 0) > 1 || /[;&$]/.test(text.replace(/[;]+$/,''))) return undefined;
   if (text.includes('\\\\')) return undefined;
-  const lower = text.toLowerCase();
-  const at = lower.indexOf('.mp4');
-  if (at < 0 || lower.indexOf('.mp4', at + 4) !== -1) return undefined;
+  if (text.match(/\.(?:mp4|wav|flac|mp3)/gi)?.length !== 1) return undefined;
   const line = text.trim();
   if (!line || leading.test(line)) return undefined;
   const base = text.length - text.trimStart().length;

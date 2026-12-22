@@ -110,8 +110,8 @@ fn measure(blocks: &mut Value, images: &mut usize) {
         if block["type"] == "image" {
             *block = json!({"type":"image"});
             *images += 1;
-        } else if block["type"]=="video"{
-            *block=json!({"type":"video","reserve":block["_video"]["reserve"]});
+        } else if matches!(block["type"].as_str(),Some("video"|"audio")){
+            *block=json!({"type":block["type"],"reserve":block["_video"]["reserve"]});
         } else if block["type"] == "tool_result" && block["content"].is_array() {
             measure(&mut block["content"], images)
         }
@@ -131,7 +131,7 @@ pub(super) fn budget(
         measure(&mut msg["content"], &mut images)
     }
     let reserve:i64=normalized.iter().flat_map(|m|m["content"].as_array().into_iter().flatten())
-        .filter(|b|b["type"]=="video").filter_map(|b|b["reserve"].as_i64()).sum();
+        .filter(|b|matches!(b["type"].as_str(),Some("video"|"audio"))).filter_map(|b|b["reserve"].as_i64()).sum();
     let mut result=plan(
         "plan.budget",
         &json!({"contextWindow":cfg.window,"thinkingMode":mode,"catalogMaxOutputTokens":cfg.catalog_output(),"systemUnits":units(system),

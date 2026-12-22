@@ -15,6 +15,7 @@ pub(in crate::native::chat) fn supports(name: &str) -> bool {
             | "glob_file"
             | "grep_file"
             | "read_image"
+            | "audio_overview" | "read_audio_section" | "read_audio"
             | "video_overview"
             | "read_video_frames"
             | "read_video"

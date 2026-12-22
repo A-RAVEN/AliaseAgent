@@ -19,7 +19,7 @@ internal static class LocalVideoInput
     internal static async Task<byte[]> Read(string path, string? workspace, string? root)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Any(char.IsControl) ||
-            !path.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase) ||
+            System.IO.Path.GetExtension(path).ToLowerInvariant() is not (".mp4" or ".wav" or ".flac" or ".mp3") ||
             path.StartsWith('\\') || path.StartsWith('/') || path[2..].Contains(':') ||
             (Path.IsPathRooted(path) && !Path.IsPathFullyQualified(path))) throw new IOException();
         if (!Path.IsPathFullyQualified(path))
