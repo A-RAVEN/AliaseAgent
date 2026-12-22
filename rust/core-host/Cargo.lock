@@ -17,6 +17,7 @@ dependencies = [
  "hyper-util",
  "image",
  "music-analysis",
+ "music-transcription",
  "percent-encoding",
  "rand",
  "reqwest",
@@ -776,6 +777,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "midly"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "207d755f4cb882d20c4da58d707ca9130a0c9bc5061f657a4f299b8e36362b7a"
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -807,6 +814,18 @@ name = "music-analysis"
 version = "0.1.0"
 dependencies = [
  "audio-contract",
+ "realfft",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "music-transcription"
+version = "0.1.0"
+dependencies = [
+ "audio-contract",
+ "midly",
+ "music-analysis",
  "realfft",
  "serde",
  "serde_json",

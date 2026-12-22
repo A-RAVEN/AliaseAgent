@@ -298,6 +298,17 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
         }
         if method=="group.draft.importVideo" && !is_mobile {
             draft_video::import(&mut socket,params).await
+        } else if matches!(method,"music.midi"|"music.parts") && params.get("dest").is_some() && !is_mobile {
+            use base64::{Engine,engine::general_purpose::STANDARD};
+            use std::io::Write;
+            let mut q=params.clone();
+            let dest=q.as_object_mut().unwrap().remove("dest").unwrap();
+            let path=dest.as_str().ok_or_else(||Error::Input("请指定新文件".into()))?;
+            let mut result=request(&mut socket,2,method,&q).await?;
+            let data=result.as_object_mut().and_then(|m|m.remove(if method=="music.midi"{"midi"}else{"wav"})).ok_or_else(||Error::Input("未生成文件".into()))?;
+            let bytes=STANDARD.decode(data.as_str().unwrap_or_default()).map_err(|e|Error::Input(e.to_string()))?;
+            std::fs::File::create_new(path).and_then(|mut f|f.write_all(&bytes)).map_err(|e|Error::Input(e.to_string()))?;
+            result["dest"]=dest;Ok(result)
         } else if method=="music.play" && !is_mobile {
             let mut q=params.clone();
             q["target"]=json!("video");q["action"]=json!("music");

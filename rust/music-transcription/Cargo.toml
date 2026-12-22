@@ -1,0 +1,14 @@
+[package]
+version = "0.1.0"
+edition = "2024"
+name = "music-transcription"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+audio-contract = {path = "../audio-contract"}
+
+realfft = "3.5.1"
+
+midly={version="0.5.3",default-features=false,features=["std"]}
+music-analysis={path="../music-analysis"}

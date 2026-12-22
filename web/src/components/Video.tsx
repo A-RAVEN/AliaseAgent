@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import {NotesPanel} from './NotesPanel';
 import {MusicPanel,musicState} from './MusicPanel';
 import { AudioTimeline } from './AudioTimeline';
 import { Film, X } from 'lucide-react';
 import type { CoreClient } from '../protocol';
 
-export type Info = {musicAvailable?:boolean;hasAudio?:boolean;mimeType?:string;filename?:string;sha256?:string;videoId: string; bytes: number; durationMs: number; width: number; height: number};
-export type VideoTarget = {target:'video'; id:string; action?:'open'|'play'|'pause'|'seek'|'close'|'music'; timeMs?:number; otherId?:string; mode?:string;otherStartMs?:number;otherEndMs?:number; startMs?:number; endMs?:number; track?:number};
+export type Info = {notesAvailable?:boolean;musicAvailable?:boolean;hasAudio?:boolean;mimeType?:string;filename?:string;sha256?:string;videoId: string; bytes: number; durationMs: number; width: number; height: number};
+export type VideoTarget = {target:'video'; id:string; action?:'open'|'play'|'pause'|'seek'|'close'|'notes'|'music'; timeMs?:number; otherId?:string; mode?:string;otherTrack?:number;otherStartMs?:number;otherEndMs?:number; startMs?:number; endMs?:number; track?:number};
 
 export async function uploadVideo(client:CoreClient,file:File,groupId:string) {
   if (file.size > 32*1024*1024) throw new Error("媒体须在 32 MiB 以内");
@@ -149,6 +150,7 @@ export function VideoPlayer({client,id,command,close,remove,peers}:{
         <span className="absolute inset-0 grid place-items-center text-3xl">▶</span>
       </button>}
     {info?.hasAudio&&info.musicAvailable&&!remove&&(!command||command.action==="music")&&<MusicPanel client={client} id={id} peers={peers} command={command}/>}
+    {info?.hasAudio&&info.notesAvailable&&!remove&&(!command||command.action==="notes")&&<NotesPanel key={JSON.stringify([id,command])} client={client} id={id} peers={peers} command={command} seek={(ms,track)=>{setLoading(true);setAlternate("");setPoint({ms,track})}}/>}
     {alternate&&<audio controls autoPlay src={alternate} aria-label="选中音轨试听"/>}
     {loading&&src&&info?.hasAudio&&<AudioTimeline key={id} id={id} client={client} seek={ms=>{
       const player=video.current;

@@ -22,4 +22,4 @@
 
 依赖第二项提供的原片时间和拍点。基础调性和清晰单旋律采用本地算法。当前未确认已安装可分发的分轨、分类或多音转写权重，相关真实质量没有验证依据。
 
-参见[音乐设计](../../../Docs/music-analysis.md)、[模块边界与验收依据](../../../Docs/audio-modules.md)和[RealVoice 调研](../../../Docs/realvoice-reference.md)。
+参见[音乐设计](../../../../Docs/music-analysis.md)、[模块边界与验收依据](../../../../Docs/audio-modules.md)和[RealVoice 调研](../../../../Docs/realvoice-reference.md)。

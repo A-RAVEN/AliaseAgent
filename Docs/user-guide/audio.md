@@ -20,3 +20,11 @@
 - 用 `music.overview` 看概览，`music.section` 选秒段（毫秒数）或使用从零起、含始不含末的 `startBeat` 和 `endBeat`。可以用 `beatsMs` 传校正拍点。长段按 `nextMs` 续读，`continueFromMs` 指向第一段起点。提交自定 `requestId` 后，同一调用者可用 `music.cancel` 带原件和请求号取消。
 - `music.compare` 另传 `otherId`，可独立指定 `otherStartMs`、`otherEndMs`。比较结果分列原速、对齐与试听增益。示例为同一群两份附件。已授权成员使用 `music_overview`、`read_music_section` 和 `compare_music`。
 - `music.play` 传 `audioId`、可选 `otherId` 和时间范围，`mode` 为 open，`timeMs` 为选段内初始位置。后续使用同一主引用发送 switch、match、loop 或 pause。用 `workspace.inspect` 查看主引用对应的实际试听来源、时间和已播放遍数。
+
+## 读谱和导出
+
+点击「查看音符」，点任一音符回听原声。「升半音」「降半音」创建校正版，可以逐步撤销。导出 MIDI 仅保存当前选段和所选版本。校正随面板保留，关闭前请先导出。和声与声部为候选，旋律以最突出的音高为准。混音里的鼓点、泛音可能造成漏检或多报。
+
+- CLI 使用 `music.notes`，指定 `audioId`、可选 `startMs`、`endMs`、`track`。附加 `otherId` 比较相对音程与实际移调。按 `nextMs` 续读。用 `workspace.show` 指定 `target=video`、`action=notes`、`id` 看同一附件的乐谱。
+- 用 `music.midi` 传相同范围、可选校正列表 `edits`（如 `[{"index":0,"midi":61}]`）和本机新文件 `dest`。省略校正即原版，换版本要换文件名。私有草稿不会自动发送。
+- `music.parts` 列出可选引擎。有可用引擎时传 `kind`（stems、instruments、polyphony、style），分轨另传从零起的 `index` 和 `dest` 可另存 WAV。本构建未随附这些引擎权重。群中可用 `music_notes`、`music_parts`。成员的 `music_midi` 默认关闭，启用后仍需工作授权，只写资料目录中的 audio-exports。

@@ -616,17 +616,11 @@ async fn video_template_inheritance() {
         .iter()
         .find(|v| v["name"] == "general")
         .unwrap();
-    assert_eq!(
-        row["tools"],
-        json!([
-            "read_file",
-            "read_image",
-            "video_overview",
-            "read_video_frames",
-            "audio_overview",
-            "read_audio_section","music_overview","read_music_section","compare_music"
-        ])
-    );
+    let mut expected=vec!["read_file","read_image","video_overview","read_video_frames","audio_overview","read_audio_section"];
+    if music::enabled(){expected.extend(["music_overview","read_music_section","compare_music"]);}
+    if crate::native::transcription::enabled(){expected.extend(["music_notes","music_parts"]);}
+    assert_eq!(row["tools"],json!(expected));
+    assert_eq!(row["toolStates"]["music_midi"]["enabled"],false);
     assert_eq!(row["toolOverrides"], json!({}));
     let info = member_info(&core, &sid, "A").unwrap();
     assert_eq!(info["toolStates"], row["toolStates"]);
@@ -641,6 +635,9 @@ async fn video_template_inheritance() {
         store::handle(&core,"template.save",&draft).await.unwrap().unwrap();
         let cfg:Value=serde_json::from_slice(&std::fs::read(&core.config).unwrap()).unwrap();
         let row=store::resolved_tools(&cfg,&cfg["agent_types"][name]);
+        if name=="empty"{
+          for k in ["music_midi","music_notes","music_parts"]{assert_eq!(row["toolStates"][k]["enabled"],false);}
+        }
         for k in ["group_create_child","group_external_read","group_external_send","group_external_decide"] {
             assert_eq!(row["toolStates"][k]["enabled"],enabled,"{name} {k}");
         }
@@ -944,7 +941,7 @@ async fn audio_authorization_and_native_budget() {
     let sid = tracked_group(&core);
 
     let fmt=audio_contract::Format{rate:8000,channels:1,track:0,offset_us:0,layout:"mono".into()};
-    let bytes=audio::wave(&audio_contract::Chunk{first:0,format:fmt,samples:vec![0.1;8000]});
+    let bytes=audio::wave(&audio_contract::Chunk{first:0,format:fmt,samples:(0..8000).map(|i|0.2*(i as f32*std::f32::consts::TAU*440./8000.).sin()).collect()});
     let up = video::rpc(
         &core,
         "video.upload.begin",
@@ -984,6 +981,10 @@ async fn audio_authorization_and_native_budget() {
     std::fs::write(&core.config,config.to_string()).unwrap();
     let cfg=Config::load(&core,&sid,Some("A")).unwrap();
     assert!(direct(&cfg,"read_audio"));
+    assert!(note(&turn,&cfg,id).contains("lead.wav"));
+    let mut hidden=turn.clone();
+    hidden.lease["visibilitySeq"]=json!(0);
+    assert!(!note(&hidden,&cfg,id).contains("lead.wav"));
     #[cfg(feature="music")]
     {
       let mut pair=json!({"name":"compare_music","id":"both","input":{"audio_id":id,"other_id":"vid_unknown"}});
@@ -994,6 +995,29 @@ async fn audio_authorization_and_native_budget() {
       let mut hidden=turn.clone();
       hidden.lease["visibilitySeq"]=json!(0);
       assert!(guard_call(&hidden,&cfg,&pair).is_err());
+      #[cfg(feature="transcription")]
+      for name in ["music_notes","music_parts"]{
+        pair["name"]=json!(name);
+        assert!(guard_call(&turn,&cfg,&pair).is_ok());
+        assert!(guard_call(&hidden,&cfg,&pair).is_err());
+        pair["input"]["other_id"]=json!("vid_unknown");
+        assert!(tool(&turn,&cfg,&pair).await.is_err());
+        pair["input"]["other_id"]=json!(id);
+      }
+      #[cfg(feature="transcription")]
+      {
+        db(&core).unwrap().execute("INSERT INTO videos(id,scope,session_id,message_id,author,sha,media,timeline,created_at) SELECT 'vid_right',scope,session_id,message_id,author,sha,media,timeline,created_at FROM videos WHERE id=?",[id]).unwrap();
+        db(&core).unwrap().execute("UPDATE messages SET attachments=json_insert(attachments,'$[#]',json_object('id','vid_right')) WHERE id=(SELECT message_id FROM videos WHERE id='vid_right')",[]).unwrap();
+        pair["name"]=json!("music_notes");pair["input"]["other_id"]=json!("vid_right");
+        let both=tool(&turn,&cfg,&pair).await.unwrap();
+        assert_eq!(both["audioRead"]["other"]["audioId"],"vid_right");
+        db(&core).unwrap().execute("UPDATE videos SET message_id=NULL WHERE id='vid_right'",[]).unwrap();
+        assert!(authorized(&turn,id).is_ok());
+        assert!(guard_call(&turn,&cfg,&pair).is_err());
+        pair["input"].as_object_mut().unwrap().remove("other_id");
+      }
+      pair["name"]=json!("music_midi");
+      assert!(guard_call(&turn,&cfg,&pair).is_err());
     }
     let mut call=json!({"name":"read_audio","id":"sound","input":{"audio_id":id},"mediaCapacity":{"tokens":32}});
     assert!(tool(&turn,&cfg,&call).await.unwrap_err().message.contains("预算"));
@@ -1022,5 +1046,18 @@ async fn audio_authorization_and_native_budget() {
     assert!(release(&mut history));
     let retained=json!(history).to_string();
     assert!(!retained.contains("base64") && retained.contains("startMs") && retained.contains(id));
+    #[cfg(feature="transcription")]{
+      config["agent_types"]["general"]["tool_overrides"]=json!({"music_midi":true});
+      std::fs::write(&core.config,config.to_string()).unwrap();
+      let cfg=Config::load(&core,&sid,Some("A")).unwrap();
+      let call=json!({"name":"music_midi","id":"export","input":{"audio_id":id}});
+      assert!(tool(&turn,&cfg,&call).await.is_err());
+      let _task=publish_then_claim(&turn,"score","midi");
+      turn.work_execution=work::snapshot(&turn).unwrap();
+      let result=tool(&turn,&cfg,&call).await.unwrap();
+      let f=result["audioRead"]["privateFile"].as_str().unwrap();
+      assert!(std::fs::read(core.config.parent().unwrap().join("audio-exports").join(f)).unwrap().starts_with(b"MThd"));
+      assert!(result["audioRead"].get("midi").is_none());
+    }
     forget(&sid);
 }

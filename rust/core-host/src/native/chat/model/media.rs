@@ -66,7 +66,7 @@ pub(in crate::native::chat) fn direct(cfg:&Config,name:&str)->bool {
     cfg.names.iter().any(|n| n==name) && match name {
         "read_image"|"read_video_frames"|"video_overview"=>pictures(cfg),
         "read_video"=>native(cfg),
-        "music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"=>true,
+        "music_notes"|"music_parts"|"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"=>true,
         "read_audio"=> !cfg.external() && cfg.provider["models"].as_array()
            .and_then(|a|a.iter().find(|e|e["id"]==cfg.model)).is_some_and(|e|video::audio_route(&cfg.provider,e)),
         _=>false
@@ -100,7 +100,7 @@ fn reference<'a>(name:&str,input:&'a Value)->Option<&'a str>{
         return input["path"].as_str()?
             .strip_prefix("attachment:").filter(|id| id.starts_with("img_"));
     }
-    if matches!(name,"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"|"read_audio") && input.get("path").is_none(){
+    if matches!(name,"music_notes"|"music_parts"|"music_midi"|"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"|"read_audio") && input.get("path").is_none(){
         return input["audio_id"].as_str().filter(|id|id.starts_with("vid_"))
     }
     if !matches!(name,"video_overview"|"read_video_frames"|"read_video")
@@ -131,7 +131,7 @@ pub(super) fn guard_reference(turn:&Turn,cfg:&Config,name:&str,id:&str)->Result<
         return private::allowed(turn,&Config::load(&turn.core,&turn.sid,turn.member())?,name);
     }
     if turn.work_execution.is_some() {
-        if name.contains("audio")||matches!(name,"music_overview"|"read_music_section"|"compare_music"){current(turn,cfg,name)?;}
+        if name.contains("audio")||matches!(name,"music_notes"|"music_parts"|"music_midi"|"music_overview"|"read_music_section"|"compare_music"){current(turn,cfg,name)?;}
         return work::recheck(turn,name)
     }
     let local=local_turn(turn,&*db(&turn.core)?)?;
@@ -191,7 +191,8 @@ fn authorized(turn: &Turn, id: &str) -> Result<video::Video, RpcError> {
 pub fn note(turn: &Turn, cfg: &Config, id: &str) -> String {
     match authorized(turn, id) {
         Err(_) => format!("[视频 {id} 不可用]"),
-        Ok(v) if v.audio_only()=>format!("[音频 audio_id={id}，{} ms，{}]",v.index.end as f64/1000.,v.info()["mimeType"]),
+        Ok(v) if v.audio_only()=>format!("[音频 audio_id={id}，{} ms，{}{}]",v.index.end as f64/1000.,v.info()["mimeType"],
+            v.index.filename.as_ref().map(|n|format!("，文件名 {}",json!(n))).unwrap_or_default()),
         Ok(v) => format!(
             "[video_id={id}，{}×{}，{} ms，{}。{}]",
             v.index.width,
@@ -765,15 +766,17 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         _=stop.changed()=>return Err(failed("cancelled")),
         slot=lane.lock()=>slot,
     };
-    if music::NAMES.contains(&name){
+    if music::NAMES.contains(&name)||crate::native::transcription::NAMES.contains(&name){
         let id=reference(name,p).ok_or_else(||invalid("需要群附件 audio_id"))?;
         guard_call(turn,cfg,call)?;
         let v=authorized(turn,id)?;
         let b=music::other(name,p)?.map(|id|authorized(turn,id)).transpose()?;
-        let mut result=tokio::select!{_=stop.changed()=>return Err(failed("cancelled")),r=music::run(&turn.core,&v,b.as_ref(),p)=>r?};
+        let mut result=tokio::select!{_=stop.changed()=>return Err(failed("cancelled")),r=music::dispatch(&turn.core,name,&v,b.as_ref(),p)=>r?};
         guard_call(turn,cfg,call)?;
         authorized(turn,id)?;
         result["source"]=json!("local");
+        if name=="music_midi" {crate::native::transcription::save_private(&turn.core,&mut result)?;}
+        result.as_object_mut().unwrap().remove("wav");
         let text=result.to_string();
         result.as_object_mut().unwrap().remove("music");
         if let Some(o)=result["other"].as_object_mut(){o.remove("music");}

@@ -28,7 +28,7 @@ fn kind(b: &[u8]) -> Result<(&'static str, &'static str), RpcError> {
     }
 }
 pub fn info(v: &Video) -> Value {
-    json!({"musicAvailable":music::enabled(),"audioId":v.id,"videoId":v.id,"filename":v.index.filename,"bytes":v.bytes.len(),"sha256":v.sha,"hasAudio":true,"durationMs":v.index.end as f64/1000.,"mimeType":kind(&v.bytes).map(|t|t.1).unwrap_or("")})
+    json!({"notesAvailable":transcription::enabled(),"musicAvailable":music::enabled(),"audioId":v.id,"videoId":v.id,"filename":v.index.filename,"bytes":v.bytes.len(),"sha256":v.sha,"hasAudio":true,"durationMs":v.index.end as f64/1000.,"mimeType":kind(&v.bytes).map(|t|t.1).unwrap_or("")})
 }
 
 async fn tracks(core: &Core, b: &[u8]) -> Result<Vec<Format>, RpcError> {

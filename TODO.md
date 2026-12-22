@@ -24,7 +24,7 @@
 
 - [x] [音频模块、群附件与时间轴](openspec/changes/archive/2026-12-22-add-group-audio-timeline/tasks.md)
 - [x] [本地音乐分析与逐段比较](openspec/changes/archive/2026-12-22-analyze-and-compare-music/tasks.md)
-- [ ] [和声、旋律、分轨与 MIDI](openspec/changes/deepen-music-transcription/tasks.md)
+- [x] [和声、旋律、分轨与 MIDI](openspec/changes/archive/2026-12-22-deepen-music-transcription/tasks.md)
 - [ ] [用原声片段参考创作](openspec/changes/generate-music-from-references/tasks.md)
 - [ ] [音频剪辑、循环与混音](openspec/changes/edit-and-mix-group-audio/tasks.md)
 

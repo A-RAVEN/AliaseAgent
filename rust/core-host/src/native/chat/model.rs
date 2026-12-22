@@ -210,7 +210,7 @@ impl Config {
         if std::env::var_os("ALIASAGENT_DISABLE_AUDIO_ANALYSIS").is_some(){
             names.retain(|n|!matches!(n.as_str(),"audio_overview"|"read_audio_section"));
         }
-        if member.is_none(){names.retain(|n|!matches!(n.as_str(),"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"|"read_audio"|"video_overview"|"read_video"|"read_video_frames"|"generate_video"|"video_status"|"video_cancel"))}
+        if member.is_none(){names.retain(|n|!matches!(n.as_str(),"music_notes"|"music_parts"|"music_midi"|"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"|"read_audio"|"video_overview"|"read_video"|"read_video_frames"|"generate_video"|"video_status"|"video_cancel"))}
         if !names.iter().any(|n| n == "load_skill") {
             names.push("load_skill".into())
         }
@@ -1102,7 +1102,7 @@ async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     ) {
         return cross::tool(turn, call).await;
     }
-    if matches!(name,"read_video"|"video_overview"|"read_video_frames"|"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"|"read_audio"){
+    if matches!(name,"read_video"|"video_overview"|"read_video_frames"|"music_notes"|"music_parts"|"music_midi"|"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"|"read_audio"){
         return media::tool(turn,cfg,call).await;
     }
     if name == "read_image" {

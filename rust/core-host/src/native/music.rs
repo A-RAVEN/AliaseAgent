@@ -24,7 +24,12 @@ fn invalid(s: &str) -> RpcError {
     RpcError::invalid(s)
 }
 pub fn other<'a>(op: &str, p: &'a Value) -> Result<Option<&'a str>, RpcError> {
-    if matches!(op, "compare_music" | "music.compare") {
+    if matches!(op, "compare_music" | "music.compare")
+        || matches!(
+            op,
+            "music_notes" | "music.notes" | "music_parts" | "music.parts"
+        ) && (p.get("other_id").is_some() || p.get("otherId").is_some())
+    {
         return p["other_id"]
             .as_str()
             .or(p["otherId"].as_str())
@@ -33,6 +38,21 @@ pub fn other<'a>(op: &str, p: &'a Value) -> Result<Option<&'a str>, RpcError> {
             .ok_or_else(|| invalid("需要第二份音频引用"));
     }
     Ok(None)
+}
+pub async fn dispatch(
+    core: &Core,
+    name: &str,
+    v: &Video,
+    b: Option<&Video>,
+    p: &Value,
+) -> RpcResult {
+    if transcription::NAMES.contains(&name)
+        || matches!(name, "music.notes" | "music.midi" | "music.parts")
+    {
+        transcription::run(core, name, v, b, p).await
+    } else {
+        run(core, v, b, p).await
+    }
 }
 type Pending =
     std::collections::HashMap<(String, String, String), tokio::sync::oneshot::Sender<()>>;
@@ -73,7 +93,7 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
     let result = tokio::select! {
        biased;
        Ok(())=rx=>return Err(invalid("分析已取消，已完成区间可继续使用")),
-       r=run(core,&v,b.as_ref(),p)=>r?
+       r=dispatch(core,method,&v,b.as_ref(),p)=>r?
     };
     load(id)?;
     if let Some(w) = b {

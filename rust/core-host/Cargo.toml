@@ -4,11 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-default = ["music"]
+default = ["music","transcription"]
+transcription = ["music","dep:music-transcription"]
 music = ["dep:music-analysis"]
 mobile-fixture = []
 
 [dependencies]
+music-transcription={path="../music-transcription",optional=true}
 music-analysis = {path="../music-analysis",optional=true}
 audio-contract = { path = "../audio-contract" }
 audio-local = { path = "../audio-local" }
