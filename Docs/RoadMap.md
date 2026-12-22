@@ -90,7 +90,7 @@
 1. **[音频模块、群附件与时间轴](../openspec/changes/add-group-audio-timeline/proposal.md)**。先抽出独立契约和可替换的本地解码与测量模块。群聊负责授权、引用和交付。原声与视频音轨按采样点定位，声音事件能跳回原片。
 2. **[本地音乐分析与逐段比较](../openspec/changes/analyze-and-compare-music/proposal.md)**。让纯文本成员也能看节奏、重复段、动态、音色和循环接缝，支持两段对照回听。基础链路无需音频大模型或语音转写。
 3. **[和声、旋律、分轨与 MIDI](../openspec/changes/deepen-music-transcription/proposal.md)**。从实测拍点和选段深入声部与乐器，按需接入独立引擎。缺少分轨模型时仍可读清晰旋律。
-4. **[用原声片段参考创作](../openspec/changes/generate-music-from-references/proposal.md)**。依赖前两项，按需使用第三项的声部。区分风格参考、节奏控制和保留源旋律的改编，成品回到原消息比较。真实生成后端未核实。
+4. **[用原声片段参考创作](../openspec/changes/generate-music-from-references/proposal.md)**。依赖前两项，按需使用第三项的声部。仅调用已配置的外部音乐生成服务，不在 AliasAgent 内部署或管理生成模型。区分风格参考、节奏控制与改编，成品回原消息比较。真实服务能力尚未核实。
 5. **[音频剪辑、循环与混音](../openspec/changes/edit-and-mix-group-audio/proposal.md)**。仅依赖第一项，按需复用节拍或分轨。生成后端不可用时仍可直接处理本地素材。
 
 ## 2026-12-17 归档复审后的优先工作
