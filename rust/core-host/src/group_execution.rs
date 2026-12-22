@@ -835,7 +835,14 @@ impl Group {
             .iter_mut()
             .find(|request| request.admission.request_id == lease.request)
             .ok_or("stale_group_lease")?;
-        if let Some(seq) = committed.filter(|_| lease.candidate.mode != "owner") {
+        // A solo owner's background delivery is already its reply. Pending
+        // claims and reviews still dispatch through the ordinary work reminders.
+        let solo_delivery = lease.candidate.source == "job-settled"
+            && status == "replied"
+            && request.members.len() == 1
+            && request.admission.owner_id.as_ref() == Some(&lease.candidate.member)
+            && params["workActive"] != true;
+        if let Some(seq) = committed.filter(|_| lease.candidate.mode != "owner" && !solo_delivery) {
             if request
                 .last_message
                 .as_ref()

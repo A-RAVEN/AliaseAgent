@@ -718,9 +718,10 @@ impl Chain {
             "group.step.changed",
             json!({}),
         );
+        let work_active = lease["source"] == "job-settled" && work::snapshot(turn)?.is_some();
         self.call(
             "complete",
-            json!({"lease":lease,"status":status,"retryable":retryable,"routeIds":routes,"offers":offers,"rejectedClaims":rejected,"assignmentSeqs":published}),
+            json!({"lease":lease,"status":status,"retryable":retryable,"routeIds":routes,"offers":offers,"rejectedClaims":rejected,"assignmentSeqs":published,"workActive":work_active}),
         )
         .await?;
         Ok(())

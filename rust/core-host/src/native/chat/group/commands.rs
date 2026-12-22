@@ -293,7 +293,7 @@ fn persist(turn: &Turn, id: &str, notice: &Value) -> Result<Option<Value>, RpcEr
     let key = format!("job-settled-{id}");
     let text = if notice["kind"]=="video" {
         format!("[运行时通知 job-settled] {notice}\n视频就绪后通过 attachment_ids 显式分享 video_id。不要重新生成。")
-    } else { format!("[运行时通知 job-settled] {notice}\n请核对结果并按群规则汇报，无需重新启动该命令。") };
+    } else { format!("[运行时通知 job-settled] {notice}\n按需用 job_output 读取输出，无需重新运行命令。") };
     let now = now_ms();
     let count = tx.execute(
         "INSERT INTO messages(id,session_id,role,content,created_at,author,visibility)
@@ -450,6 +450,7 @@ mod tests {
             assert!(cfg.images);
             let (mut system, mut defs) = cfg.surface(t);
             work::configure(t, &mut system, &mut defs).unwrap();
+            assert!(!system.contains("后台命令完成通知"));
             let projection = fold::project(t,&cfg,&system,&defs,false).await.unwrap();
             let (wire, _) = model::media::outgoing(t,&projection.messages).unwrap();
             assert!(wire.contains("四张图"));

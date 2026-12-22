@@ -672,9 +672,6 @@ pub(super) fn configure(
     let jobs = list_for(&c, &turn.sid, None, true, Some(member))?;
     let owner = owner(&c, &turn.sid)?;
     let can_publish = owner.as_deref() == Some(member);
-    if turn.lease["source"] == "job-settled" {
-        system.push_str("\n这是原任务的后台命令完成通知。查看私有通知和退出码，按需使用 job_output 读取结果。不要重复启动已完成的命令。");
-    }
     if c.query_row("SELECT EXISTS(SELECT 1 FROM external_participants WHERE target=? AND id=? AND revoked IS NULL)",params![turn.sid,owner],|r|r.get::<_,bool>(0))?{
      system.push_str("\n外部群主在来源群主持，由你在本群处理点名。若有分配给你的待领工作，请先 claim，执行后 submit。若已通过附言交付或排队，不要重复汇报。验收由外部群主完成。");
     }

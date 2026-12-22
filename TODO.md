@@ -9,6 +9,8 @@
 
 ## 日常交互优先修复
 
+- [ ] [精简群提示词，让程序管理协作流程](openspec/changes/simplify-group-prompts-and-orchestration/tasks.md)。按状态提供工具，自动等待和结束，避免重复交付。单人群简化内部手续，多人群保留工作授权和验收。
+
 - [x] [修复群聊任务交接](openspec/changes/archive/2026-12-21-fix-group-work-handoffs/execution.md)，让派工说明送达，退回时优先找原执行者，无人接手时及时交回群主。
 
 - [x] [首轮运行限制清理](openspec/changes/archive/2026-12-21-remove-arbitrary-runtime-limits/execution.md)，开发群最高推理档按模型能力确定输出预算，跨群委托按授权和实际结果结束。
@@ -22,7 +24,7 @@
 
 - [ ] [群视频附件、默认原生理解、概览与连续帧精读](openspec/changes/add-native-video-and-frame-reading/tasks.md)
 - [x] [第七批开发群自主分工](openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)已完成评估。原群委托失败，保留原始记录与群外修正归属。
-- [x] [异步视频生成与群内交付](openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)已更新开发版。已验配置、空作业和受控协议，未调用真实计费生成。
+- [x] [异步视频生成与群内交付](openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)已更新开发版。归档后在「视频生成实测 · 红纸船」验证真实生成、取回、公开分享与播放。重复发言由群聊流程变更跟进。
 
 ## 2026-12-19 活跃变更清理
 

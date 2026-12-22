@@ -766,6 +766,63 @@ fn absorbed_command_on_last_busy_round_does_not_cap_the_request() {
 }
 
 #[test]
+fn solo_owner_job_delivery_does_not_trigger_itself() {
+    for parallel in [false, true] {
+        for state in ["done", "active", "submitted", "open"] {
+            let mut g = group();
+            g.admit(json!({
+                "groupId":"test", "requestId":"req", "clientSendId":"send", "userSeq":5,
+                "visibilitySeq":5, "rosterRevision":1, "members":[{"id":"owner","configRevision":1}],
+                "mentionedIds":[], "ownerId":"owner", "parallel":parallel,
+                "reactionsEnabled":true, "maxRounds":8
+            })).unwrap();
+            let start = g.next();
+            let owner = &leases(&start)[0];
+            publish(&mut g, owner, 6);
+            complete(&mut g, owner, "replied", Some(&[]));
+            let wake = g.handle("next", json!({"commandJobs":{"req":["owner"]}})).unwrap();
+            assert_eq!(leases(&wake).len(), 1);
+            let delivery = &leases(&wake)[0];
+            assert_eq!(delivery["source"], "job-settled");
+            publish(&mut g, delivery, 7);
+            g.complete(json!({"lease":delivery,"status":"replied","workActive":state=="active"})).unwrap();
+            if state != "done" {
+                let pending = if state == "active" { json!({}) } else { json!({"pendingWork":{"req":{"w":state}}}) };
+                let next = g.handle("next", pending).unwrap();
+                assert_eq!(leases(&next).len(), 1);
+                let review = &leases(&next)[0];
+                match state {
+                    "active" => assert_eq!(review["triggerSeq"], 7),
+                    "submitted" => assert_eq!(review["reviewWorkIds"], json!(["w"])),
+                    "open" => assert_eq!(review["unclaimedWorkIds"], json!(["w"])),
+                    _ => unreachable!(),
+                }
+                complete(&mut g, review, "passed", Some(&[]));
+            }
+            let end = g.next();
+            assert!(leases(&end).is_empty(), "{end}");
+            assert_eq!(end["idle"], true);
+        }
+    }
+}
+
+#[test]
+fn member_job_delivery_still_reaches_group_owner() {
+    let mut g = group();
+    admit(&mut g, "req", Some(5), Some("owner"), &[], true, true, 8);
+    let start = g.next();
+    complete(&mut g, &leases(&start)[0], "passed", Some(&[]));
+    let wake = g.handle("next", json!({"commandJobs":{"req":["reader"]}})).unwrap();
+    let delivery = &leases(&wake)[0];
+    publish(&mut g, delivery, 7);
+    complete(&mut g, delivery, "replied", None);
+    let next = g.next();
+    let owner = &leases(&next)[0];
+    assert_eq!(owner["memberId"], "owner");
+    assert_eq!(owner["triggerSeq"], 7);
+}
+
+#[test]
 fn solo_owner_can_publish_claim_and_review_without_fabricating_progress_speech() {
     let mut g = group();
     g.admit(json!({

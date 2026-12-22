@@ -4,7 +4,13 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-21 活跃变更
+## 2026-12-22 活跃变更
+
+### [精简群提示词，让程序管理协作流程](../openspec/changes/simplify-group-prompts-and-orchestration/proposal.md)（已立项，待实施）
+
+放在群聊任务交接修复之后、继续扩大自主开发批次之前。原开发群已能完成派工和退回，但第五批仍有成员复述内部协议。开发版「视频生成实测 · 红纸船」只生成一次，群主交付后又被自己的回复唤醒，连续发出两条相同视频。先消除多余的调度和提示，再用原群检验协作是否保持正常。
+
+按[设计顺序](../openspec/changes/simplify-group-prompts-and-orchestration/design.md)推进。先删重复说明和无关能力，再按当前权限提供工具，随后由核心处理后台等待、自然结束和交付去重。具备这些条件后，单人群才可为用户直接请求自动办理工作手续，多人群和外部委托保留显式授权。最后核对单人实际交付、原开发群分工验收和出站上下文。保留用户模板、完整过程和执行审计，不设提示词长度上限。
 
 ### 群聊任务交接（已在原开发群验证并归档）
 
@@ -64,11 +70,11 @@
 - [群聊诊断](../openspec/changes/distinguish-group-tool-and-notice-failures/tasks.md)区分回复、工具尝试和后台通知。公开成员图片只回放引用，按需读取。
 - [调用前提与纠正提示](../openspec/changes/archive/2026-12-20-improve-tool-call-guidance/execution.md)根据群授权和 MCP 绑定标记工具说明，搜索错误给出正确的目录参数。实测范围见各变更执行记录。
 
-### 群聊视频能力（PC 草稿已验证，旧模板与路径读取待补，生成尚未实施）
+### 群聊视频能力（PC 文生视频已实测，原生视频理解仍待验证）
 
 1. **[视频附件、原生理解、概览与连续帧读取](../openspec/changes/add-native-video-and-frame-reading/proposal.md)**。先让群消息可以保存、播放和定位视频。按每位成员的网关目录声明和接口能力判断，能原生读视频时默认直接发送视频，无需维护型号表。能看图的成员都可按需查看带时间戳的概览、逐帧复查或放大局部，包括原生模型可能漏看的短暂事件。纯文本成员可使用用户明确配置的视觉模型。
    - [本轮补充](../openspec/changes/add-native-video-and-frame-reading/tasks.md)让旧模板继承视频读取能力。桌面粘贴本机 MP4 后可随消息发送可播放的卡片，成员也可按权限主动查看本地视频。工作区只用于解析相对路径。用户附加文件和成员自行读取分别授权。
-2. **[异步视频生成](../openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)** 已接入开发版。可分别设置默认和模板模型，按原请求防重复提交，取回后由成员主动分享。PC 设置和空作业已验，提交、恢复和分享有受控回归，未实际调用计费生成。
+2. **[异步视频生成](../openspec/changes/archive/2026-12-21-add-async-video-generation/execution.md)** 已接入开发版。归档后在「视频生成实测 · 红纸船」通过 HappyHorse 1.1 文生视频实测生成、取回、公开分享和桌面播放。重复的是群内发言，远端只有一次提交。后续由上面的群聊流程变更处理重复交付。该记录不覆盖真实中断恢复或原生视频输入。
    - [第七批开发协作](../openspec/changes/archive/2026-12-21-evaluate-autonomous-group-development/execution.md)已完成评估。原群自主分工，两名成员交付，后端三次退回后无人继续认领。原代码编译失败，后续由主审补完。保留原始委托、观察范围和修正归属。
 
 [视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
