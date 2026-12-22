@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import {MusicPanel,musicState} from './MusicPanel';
 import { AudioTimeline } from './AudioTimeline';
 import { Film, X } from 'lucide-react';
 import type { CoreClient } from '../protocol';
 
-export type Info = {hasAudio?:boolean;mimeType?:string;filename?:string;sha256?:string;videoId: string; bytes: number; durationMs: number; width: number; height: number};
-export type VideoTarget = {target:'video'; id:string; action?:'open'|'play'|'pause'|'seek'|'close'; timeMs?:number};
+export type Info = {musicAvailable?:boolean;hasAudio?:boolean;mimeType?:string;filename?:string;sha256?:string;videoId: string; bytes: number; durationMs: number; width: number; height: number};
+export type VideoTarget = {target:'video'; id:string; action?:'open'|'play'|'pause'|'seek'|'close'|'music'; timeMs?:number; otherId?:string; mode?:string;otherStartMs?:number;otherEndMs?:number; startMs?:number; endMs?:number; track?:number};
 
 export async function uploadVideo(client:CoreClient,file:File,groupId:string) {
   if (file.size > 32*1024*1024) throw new Error("媒体须在 32 MiB 以内");
@@ -45,6 +46,7 @@ export function VideoPicker({client,groupId,disabled,added,onError,choose}:{
 }
 
 export function inspectVideo(id:string){
+  const music=musicState(id); if(music)return music;
   const v=document.querySelector<HTMLVideoElement>('video[data-workspace-video]');
   if(!v||v.dataset.workspaceVideo!==id)return {matched:false};
   return {matched:true,videoId:id,readyState:v.readyState,paused:v.paused,
@@ -53,8 +55,8 @@ export function inspectVideo(id:string){
     loading:!v.src,failed:v.dataset.failed==='true',mediaError:v.error?.code??0};
 }
 
-export function VideoPlayer({client,id,command,close,remove}:{
-  client:CoreClient; id:string; command?:VideoTarget; close?:()=>void; remove?:()=>void;
+export function VideoPlayer({client,id,command,close,remove,peers}:{
+  client:CoreClient; id:string; peers?:string[]; command?:VideoTarget; close?:()=>void; remove?:()=>void;
 }){
   const video=useRef<HTMLVideoElement>(null);
   const [info,setInfo]=useState<Info>();
@@ -146,6 +148,7 @@ export function VideoPlayer({client,id,command,close,remove}:{
         {poster&&<img src={poster} alt="视频封面" className="max-w-full"/>}
         <span className="absolute inset-0 grid place-items-center text-3xl">▶</span>
       </button>}
+    {info?.hasAudio&&info.musicAvailable&&!remove&&(!command||command.action==="music")&&<MusicPanel client={client} id={id} peers={peers} command={command}/>}
     {alternate&&<audio controls autoPlay src={alternate} aria-label="选中音轨试听"/>}
     {loading&&src&&info?.hasAudio&&<AudioTimeline key={id} id={id} client={client} seek={ms=>{
       const player=video.current;

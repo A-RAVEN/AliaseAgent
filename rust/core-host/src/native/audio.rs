@@ -28,7 +28,7 @@ fn kind(b: &[u8]) -> Result<(&'static str, &'static str), RpcError> {
     }
 }
 pub fn info(v: &Video) -> Value {
-    json!({"audioId":v.id,"videoId":v.id,"filename":v.index.filename,"bytes":v.bytes.len(),"sha256":v.sha,"hasAudio":true,"durationMs":v.index.end as f64/1000.,"mimeType":kind(&v.bytes).map(|t|t.1).unwrap_or("")})
+    json!({"musicAvailable":music::enabled(),"audioId":v.id,"videoId":v.id,"filename":v.index.filename,"bytes":v.bytes.len(),"sha256":v.sha,"hasAudio":true,"durationMs":v.index.end as f64/1000.,"mimeType":kind(&v.bytes).map(|t|t.1).unwrap_or("")})
 }
 
 async fn tracks(core: &Core, b: &[u8]) -> Result<Vec<Format>, RpcError> {
@@ -303,7 +303,7 @@ pub async fn analyze(core: &Core, v: &Video, p: &Value) -> RpcResult {
 pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> RpcResult {
     if method == "audio.capabilities" {
         let (cap, _) = meter(core);
-        return Ok(json!({"status":cap.status(true),"module":cap}));
+        return Ok(json!({"status":cap.status(true),"module":cap,"music":music::enabled(),"musicModule":music::capability(),"musicStatus":music::capability().status(true)}));
     }
     let id = p["audioId"]
         .as_str()

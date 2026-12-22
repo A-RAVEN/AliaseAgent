@@ -12,3 +12,11 @@
 - `audio.capabilities` 查询分析组件。查看成员可用工具时用 `video.capability`，传入群与成员 ID。模板的 `toolOverrides` 可分别覆盖 `audio_overview`、`read_audio_section` 和 `read_audio`，null 恢复继承。
 - `audio.inspect` 可查原片与音轨，`audio.overview` 和 `audio.range` 接收 `audioId`、从零开始的 `track`、`startMs`、`endMs`。时间以原片毫秒计，包含起点、不含终点。用 `nextCursor` 作为同一区间的 `cursor` 继续看事件，用 `nextMs` 作为下一段起点。带 `matchStartMs` 和 `matchEndMs` 可在当前页内找相似声音。
 - `audio.play` 在当前桌面定位同一原件。传 `action` 为 `seek` 并提供 `timeMs`。CLI 发起的播放静音，`workspace.inspect` 使用 `target=video` 和原件 ID 查询位置。`audio.preview` 提供选定音轨短段的 WAV 数据。
+
+## 比较音乐
+
+在附件下展开「分析音乐」，选择另一份音频即可比较。点乐句时间选段，再切到另一版，会保留在乐句里的相对位置。「匹配音量」只调低试听较响的一侧。循环两遍可以听接缝，原件不变。展开起音详情可以定位或用播放位置修正最近拍点。节拍、重复乐句和循环风险均为候选。
+
+- 用 `music.overview` 看概览，`music.section` 选秒段（毫秒数）或使用从零起、含始不含末的 `startBeat` 和 `endBeat`。可以用 `beatsMs` 传校正拍点。长段按 `nextMs` 续读，`continueFromMs` 指向第一段起点。提交自定 `requestId` 后，同一调用者可用 `music.cancel` 带原件和请求号取消。
+- `music.compare` 另传 `otherId`，可独立指定 `otherStartMs`、`otherEndMs`。比较结果分列原速、对齐与试听增益。示例为同一群两份附件。已授权成员使用 `music_overview`、`read_music_section` 和 `compare_music`。
+- `music.play` 传 `audioId`、可选 `otherId` 和时间范围，`mode` 为 open，`timeMs` 为选段内初始位置。后续使用同一主引用发送 switch、match、loop 或 pause。用 `workspace.inspect` 查看主引用对应的实际试听来源、时间和已播放遍数。

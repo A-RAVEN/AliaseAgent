@@ -90,6 +90,17 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             return Ok(())
         }
         let action=p.get("action").map_or(Some("open"),Value::as_str).ok_or_else(invalid)?;
+        if action=="music"{
+            if p.as_object().is_none_or(|o|o.keys().any(|k|!matches!(k.as_str(),"target"|"id"|"action"|"mode"|"otherId"|"startMs"|"endMs"|"timeMs"|"track"|"otherStartMs"|"otherEndMs"))) {return Err(invalid())}
+            if p.get("mode").is_some()&&!matches!(p["mode"].as_str(),Some("open"|"switch"|"loop"|"match"|"pause")){return Err(invalid())}
+            for key in ["id","otherId"]{
+              if let Some(value)=p.get(key){video::load(core,value.as_str().ok_or_else(invalid)?,"local",None)?;}
+            }
+            for key in ["timeMs","startMs","endMs","otherStartMs","otherEndMs","track"]{
+              if let Some(value)=p.get(key){if value.as_f64().is_none_or(|n|n<0.){return Err(invalid())}}
+            }
+            return Ok(())
+        }
         let seek=action=="seek";
         if !matches!(action,"open"|"play"|"pause"|"seek"|"close") ||
             p.as_object().is_none_or(|o|o.len()!=2+usize::from(p.get("action").is_some())+usize::from(seek)) {return Err(invalid())}
@@ -239,7 +250,10 @@ fn summary(state: &Value) -> RpcResult {
             "start"|"end"|"textLength"=>value.as_u64().is_some(),
             "startLine"|"endLine"|"startByte"|"endByte"|"decodedFrames"|"readyState"|"mediaError"=>value.as_u64().is_some(),
             "open"|"hasPrevious"|"hasNext"=>value.is_boolean(),
-            "timeMs"|"durationMs"=>value.as_f64().is_some_and(|n|n>=0.&&n<=610000.),
+            "sourceId"=>value.as_str().is_some_and(|s|s.starts_with("vid_") && uuid::Uuid::parse_str(&s[4..]).is_ok()),
+            "loops"=>value.as_u64().is_some(),
+            "matchedVolume"=>value.is_boolean(),
+            "switchFromMs"|"switchToMs"|"rangeStartMs"|"rangeEndMs"|"timeMs"|"durationMs"=>value.as_f64().is_some_and(|n|n>=0.&&n<=86400000.),
             "muted"|"paused"|"seeked"|"loading"|"failed"=>value.is_boolean(),
             "advancedOpen" | "matched" | "dirty" | "pending" | "fieldVisible" | "saveVisible" | "cancelVisible" => {
                 value.is_boolean()

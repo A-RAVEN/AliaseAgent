@@ -1385,7 +1385,7 @@ export function GroupView({
         >
           {item.presentation?.partial && <div className="text-xs text-muted">部分工作已重新打开。这条答复仍适用于「{item.presentation.validTitles?.join("、")}」。</div>}
           {item.presentation?.reason==='unverified' && !item.presentation.pending && <div className="text-xs text-muted">尚未确认这条发言对应的交付，已保留原文。</div>}
-          {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id}/>)}
+          {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} peers={timeline.flatMap(row=>row.videoIds??[])}/>)}
           {isUser
             ? <ChatMarkdown preserveLineBreaks text={item.content} scope={{seq: item.seq ?? undefined}} />
             : display.mode==='brief' && item.presentation?.delivery?.length && item.seq!=null &&
@@ -2196,7 +2196,7 @@ export function GroupView({
                 <h2 className="text-xs font-semibold text-muted">最近回复</h2>
                 {timeline.filter(item => item.author === selectedMember.id && item.seq !== null)
                   .slice(-1).map(item => <div key={item.seq}>
-                    {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id}/>)}
+                    {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} peers={timeline.flatMap(row=>row.videoIds??[])}/>)}
                     <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []} referenceMember={selectedMember.id}
                     scope={{ sessionId: group.id, publicSeq: item.seq! }} /></div>)}
               </section>

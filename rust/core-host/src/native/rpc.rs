@@ -146,6 +146,7 @@ fn check_mobile(core: &Core, device: &str, method: &str, params: &Value) -> Resu
             | "attachment.read"
             | "attachment.upload"
             | "video.upload.begin" | "video.upload.part" | "video.upload.finish" | "video.upload.abort"
+            | "music.cancel"|"music.overview"|"music.section"|"music.compare"
             | "audio.preview" | "audio.inspect" | "audio.range" | "audio.overview" | "audio.capabilities"
             | "video.capability" | "video.inspect" | "video.read" | "video.remove" | "video.overview" | "video.frames"
             | "browser.screenshot"
@@ -475,6 +476,7 @@ async fn route(core: &Core, id: u64, device: Option<&str>, method: &str, p: &Val
                 .await
                 .map_err(|_| RpcError::internal("Directory query interrupted"))?
         }
+        "music.cancel"|"music.overview"|"music.section"|"music.compare"=>music::rpc(core,method,p,device).await,
         "audio.capabilities"|"audio.preview"|"audio.inspect"|"audio.range"|"audio.overview"=>audio::rpc(core,method,p,device).await,
         "video.capability"=>chat::member_info(core,p["groupId"].as_str().ok_or_else(unknown)?,p["memberId"].as_str().ok_or_else(unknown)?),
         "video.upload.begin" | "video.upload.part" | "video.upload.finish" | "video.upload.abort"

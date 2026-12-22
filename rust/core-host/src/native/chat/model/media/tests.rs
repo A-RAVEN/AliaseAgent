@@ -624,7 +624,7 @@ async fn video_template_inheritance() {
             "video_overview",
             "read_video_frames",
             "audio_overview",
-            "read_audio_section"
+            "read_audio_section","music_overview","read_music_section","compare_music"
         ])
     );
     assert_eq!(row["toolOverrides"], json!({}));
@@ -984,6 +984,17 @@ async fn audio_authorization_and_native_budget() {
     std::fs::write(&core.config,config.to_string()).unwrap();
     let cfg=Config::load(&core,&sid,Some("A")).unwrap();
     assert!(direct(&cfg,"read_audio"));
+    #[cfg(feature="music")]
+    {
+      let mut pair=json!({"name":"compare_music","id":"both","input":{"audio_id":id,"other_id":"vid_unknown"}});
+      assert!(eligible(&turn,&cfg,&pair).is_err());
+      assert!(tool(&turn,&cfg,&pair).await.is_err());
+      pair["input"]["other_id"]=json!(id);
+      assert!(guard_call(&turn,&cfg,&pair).is_ok());
+      let mut hidden=turn.clone();
+      hidden.lease["visibilitySeq"]=json!(0);
+      assert!(guard_call(&hidden,&cfg,&pair).is_err());
+    }
     let mut call=json!({"name":"read_audio","id":"sound","input":{"audio_id":id},"mediaCapacity":{"tokens":32}});
     assert!(tool(&turn,&cfg,&call).await.unwrap_err().message.contains("预算"));
     assert!(turn.video.lock().unwrap().pending.is_empty());

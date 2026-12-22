@@ -68,7 +68,7 @@ fn offline_discovery_matches_the_frozen_public_contract() {
         .map(|e| e["method"].as_str().unwrap())
         .collect::<Vec<_>>();
     let index=expected.iter().position(|m|*m=="attachment.upload").unwrap();
-    expected.splice(index..index,["video.capability","videoAnalysis.setDefault","audio.import","audio.play","audio.inspect","audio.preview","audio.range","audio.overview","audio.capabilities","video.upload", "video.upload.begin", "video.upload.part", "video.upload.finish", "video.upload.abort", "video.inspect", "video.read", "video.remove", "video.overview", "video.frames","group.draft.attachVideo","group.draft.importVideo"]);
+    expected.splice(index..index,["video.capability","videoAnalysis.setDefault","audio.import","audio.play","audio.inspect","music.cancel","music.overview","music.section","music.compare","music.play","audio.preview","audio.range","audio.overview","audio.capabilities","video.upload", "video.upload.begin", "video.upload.part", "video.upload.finish", "video.upload.abort", "video.inspect", "video.read", "video.remove", "video.overview", "video.frames","group.draft.attachVideo","group.draft.importVideo"]);
     let position = expected.iter().position(|m| *m == "group.list").unwrap();
     expected.splice(
         position..position,

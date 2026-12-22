@@ -298,6 +298,11 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
         }
         if method=="group.draft.importVideo" && !is_mobile {
             draft_video::import(&mut socket,params).await
+        } else if method=="music.play" && !is_mobile {
+            let mut q=params.clone();
+            q["target"]=json!("video");q["action"]=json!("music");
+            q["id"]=q.as_object_mut().unwrap().remove("audioId").unwrap_or_default();
+            request(&mut socket,2,"workspace.show",&q).await
         } else if method=="audio.play" && !is_mobile {
             let mut q=json!({"target":"video","id":params["audioId"],"action":params.get("action").cloned().unwrap_or(json!("play"))});
             if let Some(ms)=params.get("timeMs"){q["timeMs"]=ms.clone();}

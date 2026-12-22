@@ -4,9 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
+default = ["music"]
+music = ["dep:music-analysis"]
 mobile-fixture = []
 
 [dependencies]
+music-analysis = {path="../music-analysis",optional=true}
 audio-contract = { path = "../audio-contract" }
 audio-local = { path = "../audio-local" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "query"] }

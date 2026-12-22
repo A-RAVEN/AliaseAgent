@@ -22,4 +22,4 @@
 
 依赖第一项的媒体契约和授权，不依赖生成或分轨模型。使用现有 PC、受控音乐样本、独立 Rust 模块、宿主适配及 Web 和 CLI。
 
-参见[音乐设计](../../../Docs/music-analysis.md)、[模块边界与验收依据](../../../Docs/audio-modules.md)和[RealVoice 调研](../../../Docs/realvoice-reference.md)。
+参见[音乐设计](../../../../Docs/music-analysis.md)、[模块边界与验收依据](../../../../Docs/audio-modules.md)和[RealVoice 调研](../../../../Docs/realvoice-reference.md)。

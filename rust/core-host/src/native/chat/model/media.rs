@@ -2,7 +2,7 @@
 use super::*;
 #[cfg(test)]
 mod tests;
-use crate::native::{video,audio};
+use crate::native::{video,audio,music};
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 #[derive(Default)]
@@ -66,7 +66,7 @@ pub(in crate::native::chat) fn direct(cfg:&Config,name:&str)->bool {
     cfg.names.iter().any(|n| n==name) && match name {
         "read_image"|"read_video_frames"|"video_overview"=>pictures(cfg),
         "read_video"=>native(cfg),
-        "audio_overview"|"read_audio_section"=>true,
+        "music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"=>true,
         "read_audio"=> !cfg.external() && cfg.provider["models"].as_array()
            .and_then(|a|a.iter().find(|e|e["id"]==cfg.model)).is_some_and(|e|video::audio_route(&cfg.provider,e)),
         _=>false
@@ -100,7 +100,7 @@ fn reference<'a>(name:&str,input:&'a Value)->Option<&'a str>{
         return input["path"].as_str()?
             .strip_prefix("attachment:").filter(|id| id.starts_with("img_"));
     }
-    if matches!(name,"audio_overview"|"read_audio_section"|"read_audio") && input.get("path").is_none(){
+    if matches!(name,"music_overview"|"read_music_section"|"compare_music"|"audio_overview"|"read_audio_section"|"read_audio") && input.get("path").is_none(){
         return input["audio_id"].as_str().filter(|id|id.starts_with("vid_"))
     }
     if !matches!(name,"video_overview"|"read_video_frames"|"read_video")
@@ -119,6 +119,9 @@ pub(super) fn eligible(turn:&Turn,cfg:&Config,call:&Value)->Result<bool,RpcError
     } else {
         video::check_visible(&turn.core,id,&turn.sid,turn.member().unwrap(),attachment_limit(turn,id)?)?;
     }
+    if let Some(second)=music::other(name,&call["input"])?{
+        video::check_visible(&turn.core,second,&turn.sid,turn.member().unwrap(),attachment_limit(turn,second)?)?;
+    }
     Ok(true)
 }
 
@@ -128,7 +131,7 @@ pub(super) fn guard_reference(turn:&Turn,cfg:&Config,name:&str,id:&str)->Result<
         return private::allowed(turn,&Config::load(&turn.core,&turn.sid,turn.member())?,name);
     }
     if turn.work_execution.is_some() {
-        if name.contains("audio"){current(turn,cfg,name)?;}
+        if name.contains("audio")||matches!(name,"music_overview"|"read_music_section"|"compare_music"){current(turn,cfg,name)?;}
         return work::recheck(turn,name)
     }
     let local=local_turn(turn,&*db(&turn.core)?)?;
@@ -143,6 +146,10 @@ pub(super) fn guard_reference(turn:&Turn,cfg:&Config,name:&str,id:&str)->Result<
 
 pub(in crate::native::chat) fn guard_call(turn:&Turn,cfg:&Config,call:&Value)->Result<(),RpcError>{
     let name=required(call,"name")?;
+    if let Some(second)=music::other(name,&call["input"])?{
+        guard_reference(turn,cfg,name,second)?;
+        authorized(turn,second)?;
+    }
     if let Some(id)=reference(name,&call["input"]) {
         if turn.work_execution.is_some(){
             current(turn,cfg,name)?;
@@ -758,6 +765,20 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         _=stop.changed()=>return Err(failed("cancelled")),
         slot=lane.lock()=>slot,
     };
+    if music::NAMES.contains(&name){
+        let id=reference(name,p).ok_or_else(||invalid("需要群附件 audio_id"))?;
+        guard_call(turn,cfg,call)?;
+        let v=authorized(turn,id)?;
+        let b=music::other(name,p)?.map(|id|authorized(turn,id)).transpose()?;
+        let mut result=tokio::select!{_=stop.changed()=>return Err(failed("cancelled")),r=music::run(&turn.core,&v,b.as_ref(),p)=>r?};
+        guard_call(turn,cfg,call)?;
+        authorized(turn,id)?;
+        result["source"]=json!("local");
+        let text=result.to_string();
+        result.as_object_mut().unwrap().remove("music");
+        if let Some(o)=result["other"].as_object_mut(){o.remove("music");}
+        return Ok(json!({"ok":true,"content":text,"audioRead":result}))
+    }
     let (tokens,available)=turn.video.lock().unwrap().available(call);
     if matches!(name,"audio_overview"|"read_audio_section"|"read_audio"){
         let id=reference(name,p).ok_or_else(||invalid("需要群附件 audio_id"))?;
