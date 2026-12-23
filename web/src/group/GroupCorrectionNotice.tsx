@@ -58,9 +58,11 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
   const resolved = step.resolution;
   const correction = step.reasonCode === 'protocol_corrections_exhausted' ||
     step.correctionsUsed !== undefined || step.canRetry || step.canEnd || resolved !== undefined;
-  const noticeFailure = !correction && step.status === 'failed' && step.source === 'job-settled';
+  const blocked = step.reasonCode === 'tool_recovery_blocked' && step.status === 'failed';
+  const noticeFailure = !blocked && !correction && step.status === 'failed' && step.source === 'job-settled';
   const ownerFailure = !correction && step.status === 'failed' && step.error?.includes('群主工具同步失败');
-  const summary = noticeFailure ? '后台命令结果回报失败'
+  const summary = blocked ? '操作受阻'
+    : noticeFailure ? '后台命令结果回报失败'
     : ownerFailure ? 'group_route 工具同步' + (step.error?.includes('超时') ? '超时' : '失败')
     : resolved === 'ended' ? '本次纠正已结束'
     : resolved === 'expired' ? '本次已结束，可重新点名'
@@ -71,7 +73,8 @@ export function GroupCorrectionNotice({ step, member, groupId, client, offline, 
   const mayRetry = actionable && step.canRetry;
   const mayEnd = actionable && step.canEnd;
   const needsDetail = correction || step.status === 'failed';
-  const reason = correction ? publicCorrectionReason(step.error)
+  const reason = blocked ? '多次尝试仍无法完成，未能给出答复。可查看过程后重新提问。'
+    : correction ? publicCorrectionReason(step.error)
     : noticeFailure ? '命令已结束，未能补充汇报结果'
     : ownerFailure ? '群主暂时无法安排发言' : '成员未能完成本次回复';
 

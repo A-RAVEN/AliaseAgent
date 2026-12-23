@@ -373,6 +373,7 @@ pub(in crate::native) const PROCESS_EVIDENCE: &str = "(
  OR (e.kind='routingDecisions' AND json_array_length(e.detail,'$.selectedMemberIds')>0)
  OR (e.kind='steps' AND (json_extract(e.detail,'$.source')='job-settled'
      OR json_extract(e.detail,'$.status') IN ('failed','forced_empty','forced_pass','cancelled','empty')
+     OR json_extract(e.detail,'$.hadToolError')=1
      OR json_extract(e.detail,'$.correctionsUsed')>0)))";
 
 // The board can change on restart or revocation without a new speaker
@@ -592,7 +593,9 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
             "steps"|"routingDecisions"=>{
                 let mut detail = serde_json::from_str::<Value>(&r.get::<_,String>(3)?)?;
                 if p["publicOnly"] == true && let Some(fields) = detail.as_object_mut() {
-                    fields.retain(|key,_|matches!(key.as_str(),"memberId"|"stepId"|"attemptId"|"status"|
+                    fields.retain(|key,value| (key == "reasonCode" && *value == model::recovery::BLOCKED)
+                        || (key == "hadToolError" && *value == true)
+                        || matches!(key.as_str(),"memberId"|"stepId"|"attemptId"|"status"|
                         "source"|"triggerSeq"|"publicSeq"|"handoffResults"|"selectedMemberIds"|"correctionsUsed"|"resolution"));
                 }
                 Some(detail)

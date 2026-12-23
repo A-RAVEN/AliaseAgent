@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 mod group_prompts;
+pub(super) mod recovery;
 pub(super) mod media;
 pub(super) mod projection;
 pub(super) use projection::{history, render_row, validate_attachment};
@@ -322,7 +323,7 @@ pub(super) struct Attempt {
     projection: fold::Projection,
     pub messages: Vec<Value>,
     pub exhausted: bool,
-    had_refusal: bool,
+    pub(super) recovery: recovery::Recovery,
     pub experiment: String,
     pub next_board: Option<board::Board>,
     pub ticket: Option<String>,
@@ -352,32 +353,45 @@ impl Attempt {
         reply: &Reply,
         calls: &[Value],
         defs: &Value,
-        corrections: &mut usize,
     ) -> Result<(), RpcError> {
         turn.check()?;
+        let closing = self.recovery.closing;
+        let grant = json!([turn.work_execution, digest(defs)]);
         let errors: Vec<_> = calls.iter().map(|call| {
             let offered = defs.as_array().is_some_and(|items| {
                 items.iter().any(|d| d["name"] == call["name"])
             });
-            let reason = if offered {
-                "同批含不可用工具，本次操作未执行。"
+            let name = call["name"].as_str().unwrap_or_default();
+            let reason = if let Some(problem) = call["preflightError"].as_str() {
+                problem
+            } else if !call["input"].is_object() {
+                "工具参数需要对象，本次操作未执行。"
+            } else if !offered {
+                "当前工具不可用，本次操作未执行。可换用可用工具或说明限制。"
+            } else if self.recovery.uncertain(name, &call["input"]) {
+                "原操作结果未知，不能重复提交，请先核对原记录。"
             } else {
-                "当前可用工具中没有此项，本次操作未执行。请用可用工具继续或直接说明限制。"
+                "同批有不符合要求的调用，本次操作未执行。"
             };
-            let mut data=json!({"name":call["name"],"id":call["id"],"input":call["input"],
+            let denied = !offered || call.get("preflightError").is_some() || !call["input"].is_object()
+                || self.recovery.uncertain(name, &call["input"]) || name=="group_work";
+            // Keep the rejected original private, but send a valid tool_use shape back.
+            let mut data=json!({"name":name,"id":call["id"],"input":call["input"],"notExecuted":true,"denied":denied,
                 "toolName":call["name"],"runId":turn.run_id,"status":"error","result":reason,"resultPreview":reason});
             crate::native::mcp::redact_call(&mut data);
             data
         }).collect();
+        self.recovery.batch(&grant, errors.iter().filter_map(|error| {
+            let name = error["name"].as_str()?;
+            if error["denied"] != true || matches!(name, "group_react" | "group_route") { return None; }
+            let listed = defs.as_array()?.iter().any(|d| d["name"] == name);
+            let input = if listed { &error["input"] } else { &Value::Null };
+            Some((name, input, &error["result"], true))
+        }));
         let row = ledger::assistant(turn, reply, true, &errors)?;
         self.messages.extend(render_row(turn, cfg, &row)?);
         turn.event("assistant.message", row);
-        // A tool result needs a follow-up even if the member has already used
-        // every delivery correction. Only repeated invalid batches burn one.
-        if self.had_refusal {
-            self.correct(corrections, "成员反复请求当前不可用的工具，本批操作未执行")?;
-        }
-        self.had_refusal = true;
+        if closing { return Err(failed(recovery::BLOCKED)); }
         Ok(())
     }
 
@@ -472,7 +486,7 @@ pub(super) struct Output {
     pub reason: String,
 }
 
-fn control_name(turn: &Turn) -> &'static str {
+pub(super) fn control_name(turn: &Turn) -> &'static str {
     if turn.mode() == "owner" {
         "group_route"
     } else {
@@ -499,6 +513,7 @@ pub(super) fn confirm_response(
     turn: &Turn,
     projection: &fold::Projection,
     reviews: u8,
+    closing: bool,
     response: Result<Output, RpcError>,
 ) -> Result<Output, RpcError> {
     let output = response?;
@@ -506,7 +521,7 @@ pub(super) fn confirm_response(
     if output.calls.is_empty()
         && output.refused.is_empty()
         && output.reply.text.trim().is_empty()
-        && (output.reason != "end_turn" || (turn.mode() != "ordinary" && !optional_end(turn)?))
+        && (output.reason != "end_turn" || (!closing && turn.mode() != "ordinary" && !optional_end(turn)?))
     {
         return Err(failed(format!(
             "模型响应没有可识别的正文或工具调用，stop_reason={}",
@@ -730,10 +745,10 @@ impl Response {
                 let call: Value = serde_json::from_str(&json)?;
                 let id = required(&call, "id")?;
                 let name = required(&call, "name")?;
-                if !ids.insert(id.to_owned()) || !call["input"].is_object() {
-                    return Err(failed(format!("无效的工具调用 {name}")));
+                if !ids.insert(id.to_owned()) {
+                    return Err(failed(format!("工具调用标识重复 {name}")));
                 }
-                if !definitions.as_array().is_some_and(|defs| defs.iter().any(|d| d["name"] == name)) {
+                if !call["input"].is_object() || !definitions.as_array().is_some_and(|defs| defs.iter().any(|d| d["name"] == name)) {
                     if summary || turn.member().is_none() || turn.delegated_by.is_some() {
                         return Err(failed(format!("未授权的工具调用 {name}")));
                     }
@@ -1317,6 +1332,9 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
             matches!(j["messageDelivery"]["status"].as_str(),Some("published"|"queued"))) {
         call["submittedNote"]=json!(true);
     }
+    if value["unknown"] == true || value["status"] == "unknown" {
+        call["uncertainOutcome"] = json!({"unknown":true});
+    }
     call["result"] = json!(text);
     call["status"] = json!(status);
     if !value["hunks"].is_null() {
@@ -1382,6 +1400,40 @@ fn limit_retry_output(budget: &mut Value, previous: Option<i64>) {
             budget["outputSource"] = json!("retryLimit");
         }
     }
+}
+
+fn refused_catalog(
+    turn: &Turn, cfg: &Config, attempt: &Attempt, defs: &Value, calls: &mut [Value],
+) -> Result<Option<Value>, RpcError> {
+    let closing = attempt.recovery.closing;
+    let ctl = control_name(turn);
+    // Recheck the live subset without ever adding a grant to this response.
+    let mut checked = defs.clone();
+    if attempt.reviews == 0 {
+        let mut live = turn.clone();
+        work::surface(&mut live, cfg, &mut String::new(), &mut checked)?;
+        let changed = live.work_execution != turn.work_execution;
+        if changed {
+            checked.as_array_mut().unwrap().retain(|d| d["name"] == ctl);
+        }
+    }
+    let active_id = if closing { work::active_id(turn)? } else { None };
+    for call in calls.iter_mut() {
+        if let Err(e) = media::preflight(turn, cfg, call) {
+            turn.check()?;
+            call["preflightError"] = json!(e.message);
+        }
+    }
+    let reject = calls.iter().any(|call| {
+        let name = call["name"].as_str().unwrap_or_default();
+        call.get("preflightError").is_some()
+            || !checked.as_array().is_some_and(|v| v.iter().any(|d| d["name"] == name))
+            || attempt.recovery.uncertain(name, &call["input"])
+            || (closing && !recovery::closing_action(name, &call["input"], ctl,
+                active_id.is_some() && call["input"]["id"].as_str() == active_id.as_deref()))
+            || (calls.len()>1 && matches!(name, "group_route" | "group_react" | "group_work"))
+    });
+    Ok(reject.then_some(checked))
 }
 
 pub(super) async fn execute(
@@ -1504,6 +1556,13 @@ pub(super) async fn execute(
         {
             attempt.refresh(turn, cfg, None)?;
         }
+        let closing = attempt.recovery.closing;
+        if closing {
+            if work::command_pending(&scoped)? {
+                return Ok(Reply { pass: true, natural: true, ..Default::default() });
+            }
+            recovery::restrict(&mut defs, control_name(&scoped), scoped.work_execution.is_some());
+        }
         let purpose = if corrections > previous_corrections || attempt.reviews > 0 {
             "correction"
         } else if attempt.messages.last().is_some_and(|m| {
@@ -1554,9 +1613,9 @@ pub(super) async fn execute(
         let Output {
             mut reply,
             mut calls,
-            refused,
+            mut refused,
             reason,
-        } = match confirm_response(turn, &attempt.projection, attempt.reviews, response) {
+        } = match confirm_response(turn, &attempt.projection, attempt.reviews, closing, response) {
             Ok(o) => o,
             Err(e) if !sent_media && retry.is_none() && !turn.cancelled() && fold::overflow(&e.message) => {
                 retry_ceiling = budget["requestedMaxTokens"].as_i64();
@@ -1569,6 +1628,8 @@ pub(super) async fn execute(
             }
             Err(e) => return Err(e),
         };
+        scoped.response_id = Some(record.id);
+        let turn = &scoped;
         group::acknowledge_notices(turn, &notices, &attempt.messages).await;
         rejected = None;
         retry = None;
@@ -1577,23 +1638,37 @@ pub(super) async fn execute(
         meter.requests += 1;
         meter.tools += (calls.len() + refused.len()) as i64;
         turn.event("agent.metering", meter.json());
+        let structured = turn.mode() != "ordinary";
+        let ctl = control_name(turn);
+        let mut checked = None;
+        if structured && !calls.is_empty() {
+            checked = refused_catalog(turn, cfg, attempt, &defs, &mut calls)?;
+            if checked.is_some() { refused = std::mem::take(&mut calls); }
+        }
         if !refused.is_empty() {
-            attempt.refuse_batch(turn, cfg, &reply, &refused, &defs, &mut corrections)?;
+            let invalid_submission = refused.iter().any(|c| matches!(c["name"].as_str(),Some("group_route"|"group_react")));
+            attempt.refuse_batch(turn, cfg, &reply, &refused, checked.as_ref().unwrap_or(&defs))?;
+            if invalid_submission {
+                attempt.correct(&mut corrections, "请单独使用本轮发言工具提交有效答复")?;
+            }
             continue;
         }
-        let structured = turn.mode() != "ordinary";
+        if closing && calls.is_empty() {
+            if optional_end(turn)? {
+                return Ok(Reply { pass: true, natural: true, ..Default::default() });
+            }
+            return Err(failed(recovery::BLOCKED));
+        }
         if calls.is_empty() && !structured {
             projection::link_images(turn, cfg, &mut reply);
             return Ok(reply);
         }
         if calls.is_empty() && reason=="end_turn" && reply.text.trim().is_empty()
-            && corrections==0 && !attempt.had_refusal && attempt.experiment.is_empty() && optional_end(turn)? {
+            && corrections==0 && !attempt.recovery.pending && attempt.experiment.is_empty() && optional_end(turn)? {
             return Ok(Reply{pass:true,natural:true,..Default::default()});
         }
-        let ctl = control_name(turn);
         let controls = calls.iter().filter(|c| c["name"] == ctl).count();
         let mixed = calls.len() > 1;
-        let mixed_work = mixed && calls.iter().any(|call|call["name"]=="group_work");
         let mut saved = vec![];
         let mut correction = None;
         for (start, end) in tool_groups(
@@ -1617,12 +1692,6 @@ pub(super) async fn execute(
                     call["runId"] = json!(turn.run_id);
                     ledger::record_tool(turn, call, "executing")?;
                 }
-            }
-            if mixed_work {
-                for call in &mut calls[start..end] {
-                    saved.push(deliver(turn, call.take(), Err(invalid("group_work 必须单独调用，本批操作均未执行")))?);
-                }
-                continue;
             }
             if end - start > 1 {
                 let outputs = futures_util::future::join_all(
@@ -1711,6 +1780,9 @@ pub(super) async fn execute(
                 } else {
                     decision
                 };
+                let decision = if closing || attempt.recovery.pending {
+                    decision.and_then(|reply| recovery::validate_close(turn, reply))
+                } else { decision };
                 match decision {
                     Ok(mut decision) => {
                         ledger::record_tool(turn, &call, "done")?;
@@ -1758,6 +1830,14 @@ pub(super) async fn execute(
             };
             saved.push(deliver(turn, call, output)?);
         }
+        if structured && controls == 0 && !saved.is_empty() {
+            let grant = json!([turn.work_execution, digest(&defs)]);
+            attempt.recovery.batch(&grant, saved.iter().map(|record| {
+                let name = record["name"].as_str().unwrap_or_default();
+                let outcome = record.get("uncertainOutcome").unwrap_or(&record["result"]);
+                (name, &record["input"], outcome, record["status"] == "error")
+            }));
+        }
         if saved.is_empty() {
             correction = Some(format!("missing_{ctl}"));
             attempt
@@ -1796,6 +1876,12 @@ pub(super) async fn execute(
             }
         }
         turn.check()?;
+        if closing {
+            if saved.len() == 1 && saved[0]["name"] == "group_work" && saved[0]["status"]=="done" {
+                continue;
+            }
+            return Err(failed(recovery::BLOCKED));
+        }
         if let Some(err) = correction {
             attempt.correct(&mut corrections,&err)?;
         }
@@ -1869,6 +1955,34 @@ mod tests {
         a.finish();
         b.finish();
         crate::native::tools::contexts::stop(&core).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires ALIASAGENT_TEST_COMMAND_DLL"]
+    async fn failed_read_preserves_sibling_success_and_order_in_next_request() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let mut core = crate::native::fixture::core(&scratch.0);
+        core.sidecar = std::env::var_os("ALIASAGENT_TEST_COMMAND_DLL").unwrap().into();
+        let sid = tracked_group(&core);
+        let turn = work_turn(&core,&sid,"A");
+        let cfg = Config::load(&core,&sid,Some("A")).unwrap();
+        std::fs::create_dir_all(&cfg.workspace).unwrap();
+        std::fs::write(cfg.workspace.join("found.txt"), "present text").unwrap();
+        let calls = ["missing.txt","found.txt"].map(|path| json!({"name":"read_file","input":{"path":path},"id":path}));
+        let results = futures_util::future::join_all(calls.iter().map(|c| tool(&turn,&cfg,c))).await;
+        let saved = calls.into_iter().zip(results).map(|(call,result)| deliver(&turn,call,result).unwrap()).collect::<Vec<_>>();
+        let row = ledger::assistant(&turn,&Reply::default(),true,&saved).unwrap();
+        let messages = render_row(&turn,&cfg,&row).unwrap();
+        let results = &messages.last().unwrap()["content"];
+        assert_eq!(results[0]["tool_use_id"], "missing.txt");
+        assert_eq!(results[0]["is_error"],true);
+        assert_eq!(results[1]["tool_use_id"], "found.txt");
+        assert_eq!(results[1]["is_error"],false);
+        assert!(results[1].to_string().contains("present text"));
+        turn.finish();
+        crate::native::tools::contexts::stop(&core).await.unwrap();
+        forget(&sid);
     }
 
     #[tokio::test]
@@ -2045,6 +2159,40 @@ mod tests {
         forget(&turn.sid);
     }
 
+    #[tokio::test]
+    #[ignore = "requires ALIASAGENT_TEST_GATEWAY_DLL"]
+    async fn unavailable_group_tool_recovers_on_wire_or_stops_without_replay() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        for label in ["recover-tools", "blocked-tools", "empty-close"] {
+            let scratch = Scratch::new();
+            let mut core = crate::native::fixture::core(&scratch.0);
+            core.sidecar = std::env::var_os("ALIASAGENT_TEST_GATEWAY_DLL").unwrap().into();
+            let sid = tracked_group(&core);
+            let mut turn = work_turn(&core, &sid, "A");
+            turn.lease["mode"] = json!("owner");
+            let mut cfg = Config::load(&core, &sid, Some("A")).unwrap();
+            let (url, server) = crate::gateway::tests::sequence(label, false, 3, None).await;
+            cfg.provider = json!({"base_url":url,"api_key":"synthetic-gateway-test","models":[{"id":label}]});
+            cfg.model = label.into();
+            cfg.window = 1048576;
+            let mut meter = Meter::default();
+            let mut attempt = Attempt::default();
+            let result = execute(&turn, &cfg, &mut meter, Some(&mut attempt)).await;
+            if label == "recover-tools" {
+                assert_eq!(result.unwrap().text, "当前无法确认。");
+            } else {
+                assert_eq!(result.err().unwrap().message, recovery::BLOCKED);
+            }
+            server.await.unwrap();
+            assert_eq!(meter.requests, 3);
+            assert!(!attempt.exhausted);
+            assert_eq!(db(&core).unwrap().query_row("SELECT count(*) FROM work_audit WHERE sid=?",
+                [&sid], |r| r.get::<_,i64>(0)).unwrap(), 0);
+            turn.finish();
+            forget(&sid);
+        }
+    }
+
     fn done() -> GatewayEvent {
         GatewayEvent::Done {
             code: 0,
@@ -2054,6 +2202,40 @@ mod tests {
             output_tokens: 2,
             usage: Value::Null,
         }
+    }
+
+    #[tokio::test]
+    async fn inaccessible_media_stops_sibling_speech_before_dispatch() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut turn = work_turn(&core,&sid,"A");
+        turn.lease["mode"] = json!("owner");
+        let cfg = Config::load(&core,&sid,Some("A")).unwrap();
+        let mut defs = json!([{"name":"audio_overview"},{"name":"group_send"}]);
+        work::surface(&mut turn, &cfg, &mut String::new(), &mut defs).unwrap();
+        assert_eq!(defs.as_array().unwrap().len(),2);
+        let mut calls = [
+            json!({"id":"speech","name":"group_send","input":{"message":"不可公开"}}),
+            json!({"id":"media","name":"audio_overview","input":{"audio_id":"vid_not_visible"}}),
+        ];
+        let mut attempt = Attempt::default();
+        let checked = refused_catalog(&turn,&cfg,&attempt,&defs,&mut calls).unwrap().unwrap();
+        assert!(calls[1]["preflightError"].is_string());
+        attempt.refuse_batch(&turn,&cfg,&Reply::default(),&calls,&checked).unwrap();
+        let results = &attempt.messages.last().unwrap()["content"];
+        assert_eq!(results[0]["tool_use_id"],"speech");
+        assert_eq!(results[1]["tool_use_id"],"media");
+        assert!(results.as_array().unwrap().iter().all(|v|v["is_error"]==true));
+        let c = db(&core).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM messages WHERE session_id=? AND visibility='public' AND author='A'",
+            [&sid],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(c.query_row("SELECT count(*) FROM group_activities WHERE group_id=?",[&sid],
+            |r|r.get::<_,i64>(0)).unwrap(),0);
+        drop(c);
+        turn.finish();
+        forget(&sid);
     }
 
     #[tokio::test]
@@ -2086,9 +2268,8 @@ mod tests {
             assert!(output.calls.is_empty());
             assert_eq!(output.refused.len(),if mixed {2}else{1});
             assert_eq!(output.reply.output,2);
-            let mut corrections = 0;
-            attempt.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs, &mut corrections).unwrap();
-            assert_eq!(corrections, usize::from(mixed));
+            attempt.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs).unwrap();
+            assert_eq!(attempt.recovery.closing, mixed);
             let results = &attempt.messages.last().unwrap()["content"];
             assert_eq!(results.as_array().unwrap().len(),output.refused.len());
             for (i,refused) in output.refused.iter().enumerate() {
@@ -2100,6 +2281,10 @@ mod tests {
         let count = |visibility: &str| db(&core).unwrap().query_row(
             "SELECT count(*) FROM messages WHERE session_id=? AND author='A' AND visibility=?",
             params![sid,visibility],|row|row.get::<_,i64>(0)).unwrap();
+        for pass in [false,true] {
+            assert!(recovery::validate_close(&turn, Reply { pass, text: " ".into(), ..Default::default() }).is_err());
+        }
+        assert!(recovery::validate_close(&turn, Reply { pass:true, routes:vec!["B".into()], ..Default::default() }).is_ok());
         assert_eq!(count("public"),0);
         assert_eq!(count("private-to-author"),2);
         let mut next=Response::default();
@@ -2111,7 +2296,8 @@ mod tests {
         assert_eq!(count("public"),1);
 
         let mut malformed=Response::default();
-        assert!(receive(&mut malformed,"x","load_skill",json!([])).is_err());
+        receive(&mut malformed,"x","load_skill",json!([])).unwrap();
+        assert_eq!(malformed.ingest(&turn,&defs,false,done()).unwrap().unwrap().refused.len(),1);
         let mut duplicate=Response::default();
         receive(&mut duplicate,"x","load_skill",json!({})).unwrap();
         assert!(receive(&mut duplicate,"x","group_route",json!({})).is_err());
@@ -2123,19 +2309,23 @@ mod tests {
         // The first refusal still gets a tool-result round when prior
         // delivery errors have already consumed the correction budget.
         let mut last = Attempt::default();
-        let mut used = 4;
+        let mut used = 3;
+        last.correct(&mut used, "prior").unwrap();
         let mut r = Response::default();
         receive(&mut r, "not-listed", "load_skill", json!({})).unwrap();
         let output = r.ingest(&turn, &defs, false, done()).unwrap().unwrap();
-        last.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs, &mut used).unwrap();
+        last.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs).unwrap();
         assert!(!last.exhausted);
         assert_eq!(used, 4);
         assert!(last.messages.last().unwrap()["content"][0]["is_error"] == true);
         let mut r = Response::default();
         receive(&mut r, "not-listed-again", "load_skill", json!({})).unwrap();
         let output = r.ingest(&turn, &defs, false, done()).unwrap().unwrap();
-        assert!(last.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs, &mut used).is_err());
-        assert!(last.exhausted);
+        last.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs).unwrap();
+        assert!(last.recovery.closing);
+        let err = last.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs).unwrap_err();
+        assert_eq!(err.message, recovery::BLOCKED);
+        assert!(!last.exhausted);
         assert_eq!(count("public"), 1);
         crate::native::chat::forget(&sid);
     }

@@ -833,6 +833,11 @@ pub(super) fn command_pending(turn:&Turn)->Result<bool,RpcError> {
         params![turn.sid,turn.member(),turn.lease["requestId"].as_str()],|r|r.get(0))?)
 }
 
+pub(super) fn active_id(turn: &Turn) -> Result<Option<String>, RpcError> {
+    let Some(member) = turn.member() else { return Ok(None); };
+    Ok(active(&*db(&turn.core)?, turn, member)?.map(|v| v.0))
+}
+
 pub(super) fn snapshot(turn: &Turn) -> Result<Option<String>, RpcError> {
     match turn.member() {
         None => Ok(None),
@@ -912,6 +917,9 @@ pub(super) fn admit_scoped(turn: &Turn, call: &Value, attachment:bool) -> Result
         return Err(invalid(format!(
             "{decision}：本次未执行 {name}。先用 group_work list 查看工作，单独 claim 成功后再调用此工具"
         )));
+    }
+    if decision == "started" && turn.direct_owner {
+        automatic::remember_read(turn, c.last_insert_rowid(), name, &call["input"]);
     }
     Ok(Admission {
         core: turn.core.clone(),

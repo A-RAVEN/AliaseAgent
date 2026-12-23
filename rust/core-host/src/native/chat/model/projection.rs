@@ -336,7 +336,10 @@ pub(in crate::native::chat) fn render_row(
         let Some(name) = call["toolName"].as_str().or(call["name"].as_str()) else {
             continue;
         };
-        content.push(json!({"type":"tool_use","id":id,"name":name,"input":call["input"]}));
+        let input = if call["notExecuted"] == true && !call["input"].is_object() {
+            json!({})
+        } else { call["input"].clone() };
+        content.push(json!({"type":"tool_use","id":id,"name":name,"input":input}));
         let mut text = result_text(call);
         let body = if cfg.images
             && name == "read_image"

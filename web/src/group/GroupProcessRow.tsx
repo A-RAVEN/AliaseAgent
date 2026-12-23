@@ -128,6 +128,15 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
           add(`handoff-${step.attemptId}-${result.openingSeq}-${result.memberId}`, step.evidenceOrder,
             <>{memberName(result.memberId)}{handoffText(result.outcome)}，已交回群主处理「{job.title}」</>);
         }
+        if (step.status === 'failed' && step.reasonCode === 'tool_recovery_blocked') {
+          add('blocked-' + (step.attemptId ?? entries.length), step.evidenceOrder,
+            <>{memberName(step.memberId)} · 操作多次受阻，未能答复</>);
+          continue;
+        }
+        if (step.status === 'replied' && step.hadToolError) {
+          add('continued-' + (step.attemptId ?? entries.length), step.evidenceOrder,
+            <>{memberName(step.memberId)} · 工具尝试未成功，随后已答复</>);
+        }
         if (step.status === 'replied' && step.publicSeq != null && !step.correctionsUsed && step.source !== 'job-settled') continue;
         add('step-' + (step.attemptId ?? entries.length), step.evidenceOrder,
           <>{memberName(step.memberId)} · {step.source === 'job-settled' && '后台通知 · '}

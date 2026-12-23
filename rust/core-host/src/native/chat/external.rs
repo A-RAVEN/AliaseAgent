@@ -255,7 +255,7 @@ async fn pump(
         loop {
             let next = tokio::select! {biased;
                 _=cancelled.changed()=>break Err(failed("cancelled")),
-                _=guard.exhausted()=>break Err(failed("protocol_corrections_exhausted")),
+                err=guard.exhausted()=>break Err(err),
                 ev=server.next()=>ev?,
             };
             turn.check()?;
@@ -268,7 +268,7 @@ async fn pump(
     guard.stop();
     if let Err(e) = result {
         exchange.abort(turn);
-        if turn.cancelled() || guard.corrections() > 4 {
+        if turn.cancelled() || guard.blocked() || guard.corrections() > 4 {
             server.interrupt(thread, id).await;
         }
         return Err(e);
@@ -294,6 +294,7 @@ async fn turns(
     loop {
         turn.check()?;
         let before = guard.corrections();
+        let closing = guard.closing();
         guard.start();
         let reply = match server {
             Runner::Codex(server) => {
@@ -319,9 +320,16 @@ async fn turns(
             decision.output = meter.output;
             return Ok(decision);
         }
+        if guard.blocked() { return Err(failed(model::recovery::BLOCKED)); }
+        let rejected = guard.needs_followup();
         if guard.corrections()==0 && (work::command_pending(turn)?
-            || (reply.text.trim().is_empty() && model::optional_end(turn)?)) {
+            || (!rejected && !closing && reply.text.trim().is_empty() && model::optional_end(turn)?)) {
             return Ok(Reply{pass:true,natural:true,..Default::default()});
+        }
+        if closing { return Err(failed(model::recovery::BLOCKED)); }
+        if rejected && guard.corrections() == before {
+            input = format!("请用可用工具继续或用 {expected} 说明限制。");
+            continue;
         }
         if guard.missed(before) {
             return Err(failed("protocol_corrections_exhausted"));
@@ -386,7 +394,8 @@ async fn deliver(
         }
     }
     let outcome = turns(&mut server, &guard, turn, cfg, meter, &thread, input).await;
-    if guard.corrections() > 4 && !turn.cancelled() {
+    attempt.recovery.had_error |= guard.had_tool_error();
+    if guard.corrections() > 4 && !guard.blocked() && !turn.cancelled() {
         attempt.exhausted = true;
         attempt.messages = vec![
             json!({"externalThreadId":delivery::bind(cfg,&thread),"watermark":delivery.watermark}),

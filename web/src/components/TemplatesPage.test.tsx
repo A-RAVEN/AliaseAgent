@@ -528,6 +528,20 @@ it('命令等待不向核心提交越界和小数', () => {
   expect(request).not.toHaveBeenCalled();
 });
 
+it('音轨读取继承与覆盖独立保存，不把默认读工具写进原名单',async()=>{
+  const {client,requests}=fakeClient({toolPolicyVersion:1,tools:['generate_video','audio_overview','read_audio_section'],
+    templates:[{name:'制片',provider:'codex-local',model:'gpt-6.2-sol',tools:['generate_video','audio_overview'],
+      toolOverrides:{read_audio_section:false},toolStates:{audio_overview:{source:'default',available:true,enabled:true,defaultEnabled:true,reason:''}}}]});
+  const editor={target:'templateEditor',id:'制片',focus:'systemPrompt'} as const;
+  render(<TemplatesPage client={client} onClose={vi.fn()} onChanged={vi.fn()} editorRequest={{editor,done:vi.fn()}}/>);
+  expect((await screen.findByLabelText(/音频概览/) as HTMLSelectElement).value).toBe('default');
+  expect((screen.getByLabelText(/音频精读/) as HTMLSelectElement).value).toBe('false');
+  fireEvent.change(screen.getByLabelText(/音频精读/),{target:{value:'default'}});
+  fireEvent.click(screen.getByTestId('template-form-save'));
+  await waitFor(()=>expect(requests.find(r=>r.method==='template.save')?.params).toMatchObject({
+    tools:['generate_video'],toolOverrides:{read_audio_section:null}}));
+});
+
 it('视频默认和逐项覆盖不回写到静态工具名单',async()=>{
   const {client,requests}=fakeClient({toolPolicyVersion:1,tools:['read_image','read_video_frames','read_video','video_overview'],
     templates:[{name:'核查',provider:'codex-local',model:'gpt-6.2-sol',tools:['read_image','read_video_frames'],

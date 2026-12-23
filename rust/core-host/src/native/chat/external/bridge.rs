@@ -34,6 +34,9 @@ struct Binding {
     active: AtomicBool,
     started: AtomicBool,
     submitted: Mutex<Submission>,
+    recovery: Mutex<model::recovery::Recovery>,
+    blocked: AtomicBool,
+    followup: AtomicBool,
     images: Mutex<HashMap<String, Value>>,
     exhausted: Notify,
     listed: AtomicBool,
@@ -69,6 +72,9 @@ impl Guard {
             active: AtomicBool::new(true),
             started: AtomicBool::new(false),
             submitted: Mutex::default(),
+            recovery: Mutex::default(),
+            blocked: AtomicBool::new(false),
+            followup: AtomicBool::new(false),
             images: Mutex::default(),
             exhausted: Notify::new(),
             listed: AtomicBool::new(false),
@@ -119,8 +125,22 @@ impl Guard {
             state.corrections > 4
         }
     }
-    pub async fn exhausted(&self) {
+    pub fn had_tool_error(&self) -> bool {
+        self.binding.recovery.lock().unwrap().had_error
+    }
+    pub fn blocked(&self) -> bool {
+        self.binding.blocked.load(Ordering::Acquire)
+    }
+    pub fn closing(&self) -> bool {
+        self.binding.recovery.lock().unwrap().closing
+    }
+    pub fn needs_followup(&self) -> bool {
+        // Scheduling a follow-up does not discharge a required reply.
+        self.binding.followup.swap(false, Ordering::AcqRel)
+    }
+    pub async fn exhausted(&self) -> RpcError {
         self.binding.exhausted.notified().await;
+        failed(if self.blocked() { model::recovery::BLOCKED } else { "protocol_corrections_exhausted" })
     }
     pub fn image(&self, path: &str) -> Option<Value> {
         self.binding.images.lock().unwrap().get(path).cloned()
@@ -181,6 +201,9 @@ impl Binding {
     fn offered(&self, turn: &mut Turn) -> Result<Value, RpcError> {
         let mut defs = Value::Array(self.catalog.clone());
         work::surface(turn, &self.cfg, &mut String::new(), &mut defs)?;
+        if self.recovery.lock().unwrap().closing {
+            model::recovery::restrict(&mut defs, model::control_name(turn), turn.work_execution.is_some());
+        }
         Ok(defs)
     }
     fn available(&self) -> bool {
@@ -212,11 +235,19 @@ impl Binding {
         } else {
             model::control(call, owner, &self.cfg.members, member, &self.turn)
         };
+        let (closing, pending) = {
+            let recovery = self.recovery.lock().unwrap();
+            (recovery.closing, recovery.pending)
+        };
+        let parsed = if pending || closing {
+            parsed.and_then(|reply| model::recovery::validate_close(&self.turn, reply))
+        } else { parsed };
         let result = match parsed {
             Ok(decision) => {
                 state.decision = Some(decision);
                 text("已记录本轮提交。", false)
             }
+            Err(reason) if closing => text(&reason, true),
             Err(reason) => {
                 if state.reject() {
                     self.exhausted.notify_one();
@@ -253,7 +284,7 @@ impl Binding {
             }
         };
         if let Some(tx)=writer {
-            let result=self.dispatch_once(id,params).await;
+            let result = self.dispatch_once(id, params).await;
             tx.send_replace(Some(result.clone()));
             return result;
         }
@@ -272,11 +303,62 @@ impl Binding {
             .unwrap_or_else(|| json!({}));
         let mut call = json!({"name":name,"input":input,"id":id.to_string()});
         continuation::stamp(&mut call,&self.cfg);
+        let group = self.turn.mode() != "ordinary" && self.turn.member().is_some();
+        let closing = group && self.recovery.lock().unwrap().closing;
+        if self.blocked.load(Ordering::Acquire) || self.corrections_exhausted() {
+            return Ok(text("本轮已结束。", true));
+        }
+        if closing {
+            let active = work::active_id(&self.turn)?;
+            if !model::recovery::closing_action(name, &input, model::control_name(&self.turn),
+                active.is_some() && input["id"].as_str() == active.as_deref()) {
+                self.stop_blocked();
+                return Ok(text("本轮只能说明已有结果或限制。", true));
+            }
+        }
         if matches!(name, "group_react" | "group_route") {
-            return Ok(self.submit(id, &call));
+            let result = self.submit(id, &call);
+            if closing && result["isError"] == true { self.stop_blocked(); }
+            return Ok(result);
         }
         let mut turn = self.turn.clone();
         let offered = self.offered(&mut turn)?;
+        let uncertain = self.recovery.lock().unwrap().uncertain(name, &input);
+        let listed = offered.as_array().is_some_and(|rows| rows.iter().any(|item| item["name"] == name));
+        let grant = json!([turn.work_execution, digest(&offered)]);
+        let result = if uncertain {
+            text("原操作结果未知，请先查原记录。", true)
+        } else {
+            self.invoke(turn, &offered, &call).await?
+        };
+        if group {
+            let mut recovery = self.recovery.lock().unwrap();
+            let normalized = if listed { &input } else { &Value::Null };
+            let outcome = result["content"][0]["text"].as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok());
+            recovery.observe(name, normalized, &grant, outcome.as_ref().unwrap_or(&result), result["isError"]==true);
+            self.followup.store(recovery.pending, Ordering::Release);
+            if closing && result["isError"] == true {
+                self.stop_blocked();
+            } else if recovery.closing && !closing {
+                return Ok(text("同一操作反复失败，请说明已完成的部分和限制。", true));
+            }
+        }
+        Ok(result)
+    }
+
+    fn corrections_exhausted(&self) -> bool {
+        self.submitted.lock().unwrap().corrections > 4
+    }
+
+    fn stop_blocked(&self) {
+        self.blocked.store(true, Ordering::Release);
+        self.exhausted.notify_one();
+    }
+
+    async fn invoke(&self, mut turn: Turn, offered: &Value, call: &Value) -> RpcResult {
+        let name = required(call, "name")?;
+        let input = &call["input"];
         let frozen=self.offered_turn.lock().unwrap().clone();
         if let Some(snapshot)=frozen && !matches!(name,"group_work"|"group_send"|"group_read") {
             if snapshot.work_execution!=turn.work_execution {
@@ -316,7 +398,7 @@ impl Binding {
                 speech::call(&turn, &call)
             }
         } else {
-            let outcome=model::tool(&turn, &self.cfg, &call).await;
+            let outcome=model::tool(&turn, &self.cfg, call).await;
             if turn.auto_ticket.is_some() && work::automatic::active_auto(&turn)? {
                 self.offered(&mut turn)?;
                 *self.offered_turn.lock().unwrap()=Some(turn.clone());
@@ -531,6 +613,65 @@ mod tests {
         assert_eq!(result["content"][1]["mimeType"],"image/jpeg");
         assert!(!result["content"][0]["text"].as_str().unwrap().contains("视频 1.mp4"));
         drop(guard);
+        crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn repeated_refusal_limits_bridge_without_spending_delivery_corrections() {
+        use crate::native::chat::tests::{Scratch,tracked_group,work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut turn = work_turn(&core,&sid,"A");
+        turn.lease["mode"] = json!("owner");
+        let cfg = model::Config::load(&core,&sid,Some("A")).unwrap();
+        let (_,defs) = cfg.surface(&turn);
+        for choice in ["answer","repeat","empty","pass","invalid","followup_pass"] {
+            let guard = Guard::register(&turn,&cfg,&defs);
+            guard.start();
+            let invoke = async |i: i32| {
+                guard.binding.call(&json!(i),&json!({"name":"unlisted","arguments":{}})).await.unwrap()
+            };
+            let first = invoke(1).await;
+            assert_eq!(first["isError"],true);
+            assert_eq!(invoke(1).await,first);
+            assert!(!guard.closing());
+            assert!(guard.needs_followup());
+            assert!(!guard.needs_followup());
+            if choice == "followup_pass" {
+                guard.stop();
+                guard.start();
+                let mut route = json!({"name":"group_route","arguments":{"message":"","pass":true,"members":[]}});
+                assert_eq!(guard.binding.call(&json!(2),&route).await.unwrap()["isError"],true);
+                assert!(guard.decision().is_none());
+                assert_eq!(guard.corrections(),1);
+                route["arguments"] = json!({"message":"暂时无法读取。","pass":false,"members":[]});
+                assert_eq!(guard.binding.call(&json!(3),&route).await.unwrap()["isError"],false);
+                assert_eq!(guard.decision().unwrap().text,"暂时无法读取。");
+                continue;
+            }
+            assert_eq!(invoke(2).await["isError"],true);
+            assert!(guard.closing());
+            let offered = guard.binding.offered(&mut turn.clone()).unwrap();
+            assert_eq!(offered.as_array().unwrap().len(),1);
+            assert_eq!(offered[0]["name"],"group_route");
+            if choice == "answer" {
+                let answer=json!({"name":"group_route","arguments":{"message":"当前无法读取音轨。","pass":false,"members":[]}});
+                assert_eq!(guard.binding.call(&json!(3),&answer).await.unwrap()["isError"],false);
+                assert_eq!(guard.decision().unwrap().text,"当前无法读取音轨。");
+            } else {
+                let rejected = if choice == "repeat" { invoke(3).await } else {
+                    let mut args = json!({"message":" ","pass":choice=="pass","members":[]});
+                    if choice == "invalid" { args["pass"] = json!("bad"); }
+                    guard.binding.call(&json!(3), &json!({"name":"group_route","arguments":args})).await.unwrap()
+                };
+                assert_eq!(rejected["isError"],true);
+                assert!(guard.decision().is_none());
+                assert!(guard.blocked());
+                assert_eq!(guard.exhausted().await.message,model::recovery::BLOCKED);
+            }
+            assert_eq!(guard.corrections(),0);
+        }
         crate::native::chat::forget(&sid);
     }
 

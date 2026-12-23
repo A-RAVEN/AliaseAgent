@@ -485,7 +485,7 @@ impl Client {
             loop {
                 let mut m = tokio::select! {biased;
                     _=stop.changed()=>return Err(failed("cancelled")),
-                    _=guard.exhausted()=>return Err(failed("protocol_corrections_exhausted")),
+                    err=guard.exhausted()=>return Err(err),
                     m=self.read()=>m?,
                 };
                 turn.check()?;
@@ -532,7 +532,7 @@ impl Client {
             Ok(final_result) => events.finish(turn, guard, meter, sid, &final_result),
             Err(e) => {
                 events.abort(turn);
-                if turn.cancelled() || guard.corrections() > 4 {
+                if turn.cancelled() || guard.blocked() || guard.corrections() > 4 {
                     self.cancel(sid, id).await
                 }
                 Err(e)

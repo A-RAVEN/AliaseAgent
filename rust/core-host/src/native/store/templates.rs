@@ -425,7 +425,7 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
         checked_tools(&draft["tools"])?
     };
     let mut t = json!({"provider":provider,"model":model,"system_prompt":optional(&draft,"systemPrompt")?.unwrap_or(""),"tools":tools});
-    if name == "general"
+    if source["tools_explicit"] == true || name == "general"
         && tools.len() == 2
         && tools.iter().any(|t| t == "read_file")
         && tools.iter().any(|t| t == "list_dir")

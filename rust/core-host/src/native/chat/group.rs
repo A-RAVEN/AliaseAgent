@@ -115,7 +115,7 @@ impl Chain {
     fn snapshot(&self, sid: &str) -> Value {
         let mut steps = self.steps.clone();
         for step in &mut steps {
-            if step.get("reasonCode").is_some() {
+            if step["reasonCode"] == "protocol_corrections_exhausted" {
                 let allowed = self.run.is_none()
                     && step["stepId"]
                         .as_str()
@@ -246,6 +246,9 @@ impl Chain {
                     && request.failures.keys().all(|s| self.pauses.contains_key(s))
                 {
                     "protocol_corrections_exhausted"
+                } else if !work_failed && !request.failures.is_empty()
+                    && request.failures.values().all(|e| e == model::recovery::BLOCKED) {
+                    model::recovery::BLOCKED
                 } else if notice_only {
                     "job_notice_failed"
                 } else {
@@ -660,6 +663,9 @@ impl Chain {
                 }
                 Err(err) => {
                     step["error"] = json!(err.message);
+                    if err.message == model::recovery::BLOCKED {
+                        step["reasonCode"] = json!(model::recovery::BLOCKED);
+                    }
                     if context.exhausted {
                         step["reasonCode"] = json!("protocol_corrections_exhausted");
                         step["correctionsUsed"] = json!(4);
@@ -692,6 +698,9 @@ impl Chain {
         let offers = if turn.mode() == "owner" && matches!(status, "replied" | "passed") {
             work::offers(turn)?
         } else { Vec::new() };
+        if context.recovery.had_error {
+            step["hadToolError"] = json!(true);
+        }
         step["status"] = json!(status);
         let mut evidence = step.clone();
         evidence.as_object_mut().unwrap().remove("finalText");
@@ -1225,6 +1234,30 @@ mod tests {
             fixture.turn.finish();
             forget(&sid);
         }
+    }
+
+    #[tokio::test]
+    async fn tool_blocked_is_distinct_from_invalid_publication() {
+        let fixture = SingleDisplay::new().await;
+        let core = &fixture.turn.core;
+        let sid = tracked_group(core);
+        let mut chain = tracked_chain();
+        let reason = model::recovery::BLOCKED;
+        chain.requests.get_mut("request").unwrap().failures.insert("s".into(), reason.into());
+        let step = json!({"requestId":"request","stepId":"s","status":"failed","reasonCode":reason,
+            "source":"reaction","error":"private detail","hadToolError":true});
+        chain.steps.push(step.clone());
+        ledger::evidence(&*db(core).unwrap(), &sid, Some("task"), "steps", Some("a"), Some(&step)).unwrap();
+        chain.settle(core, &sid, "request", "completed", "all_passed", true).unwrap();
+        let task = ledger::task(core, &json!({"groupId":sid,"clientSendId":"task"})).unwrap();
+        assert_eq!(task["receipt"]["result"]["reasonCode"], reason);
+        let public = ledger::task(core, &json!({"groupId":sid,"clientSendId":"task","publicOnly":true})).unwrap();
+        assert_eq!(public["steps"][0]["reasonCode"], reason);
+        assert_eq!(public["steps"][0]["hadToolError"], true);
+        assert!(public["steps"][0].get("error").is_none());
+        assert!(chain.snapshot(&sid)["steps"][0].get("canRetry").is_none());
+        fixture.turn.finish();
+        forget(&sid);
     }
 
     #[tokio::test]

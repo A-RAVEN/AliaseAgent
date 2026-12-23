@@ -60,6 +60,17 @@ it('matches the failed job notice by send identity even after the public trigger
   expect(screen.getByTestId('send-progress').textContent).not.toContain('PRIVATE');
 });
 
+it('restores the safe tool blockage only when the matching member notice is absent', () => {
+  const send = { ...receipt, reasonCode:'tool_recovery_blocked', error:'PRIVATE' };
+  const step = { ...paused, clientSendId:send.clientSendId, reasonCode:send.reasonCode };
+  const view = render(progress(send, { ...chain, steps:[step] }));
+  expect(screen.queryByTestId('send-progress')).toBeNull();
+  view.rerender(progress(send, { ...chain, steps:[] }));
+  const status = screen.getByTestId('send-progress');
+  expect(status.textContent).toContain('操作受阻');
+  expect(status.textContent).not.toMatch(/PRIVATE|纠正|群聊执行失败/);
+});
+
 it('preserves the specific notice receipt after the active chain changes', () => {
   const send = { ...receipt, reasonCode:'job_notice_failed', error:'PRIVATE' };
   const view = render(progress(send, { ...chain, steps:[{ ...paused, source:'job-settled',

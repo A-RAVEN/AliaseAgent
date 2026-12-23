@@ -57,10 +57,14 @@ fn has(t: &Value, name: &str) -> bool {
 }
 
 fn choices(t: &Value) -> Value {
-    if t["tool_policy_version"] == 1 && !CROSS.iter().any(|name| has(t, name)) {
-        return t.get("tool_overrides").cloned().unwrap_or(json!({}));
-    }
     let mut overrides = t.get("tool_overrides").cloned().unwrap_or(json!({}));
+    // A legacy positive selection must survive stripping managed tool names on save.
+    for name in AUDIO {
+        if has(t, name) && overrides.get(name).is_none()
+            && !matches!(name, "audio_edit" | "audio_export" | "music_midi") {
+            overrides[name] = json!(true);
+        }
+    }
     if t["tool_policy_version"] != 1
         && (t["tools"].as_array().is_none_or(Vec::is_empty)
             || t["tools_explicit"] == true
@@ -224,30 +228,32 @@ pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
             result.push(json!(name));
         }
     }
-    // Video makers can inspect sound in visible attachments locally. This
-    // grants neither native audio uploads nor editing or filesystem access.
-    let video_maker = has(t, "generate_video") && t["tools_explicit"] != true;
+    // Resolve against the stored tool selection, before adding any global tools.
+    // Do not broaden the original upload / editing policy with local analysis.
+    let local_default = t["tools_explicit"] != true
+        && t["tools"].as_array().is_some_and(|items| !items.is_empty());
+    let prior_default = local_default && (cross_default(t)
+        || (has(t, "read_image") && !NAMES.iter().any(|k| has(t, k))));
+    let analysis = std::env::var_os("ALIASAGENT_DISABLE_AUDIO_ANALYSIS").is_none();
     for name in AUDIO {
         let native_audio = kind.is_none() && video::audio_route(p, entry);
-        let available = name != "read_audio" || native_audio;
+        let local_reader = matches!(name, "audio_overview" | "read_audio_section");
+        let available = (!local_reader || analysis) && (name != "read_audio" || native_audio);
         let available=available && (!matches!(name,"audio_edit"|"audio_preview"|"audio_export") || crate::native::editing::enabled());
         let available=available && (!matches!(name,"music_notes"|"music_parts"|"music_midi") || crate::native::transcription::enabled());
         let available=available && (!matches!(name,"music_overview"|"read_music_section"|"compare_music") || crate::native::music::enabled());
         let default = available && !matches!(name,"music_midi"|"audio_edit"|"audio_export")
             && (has(t, name)
-                || (video_maker && matches!(name, "audio_overview" | "read_audio_section"))
-                || !t["tools"].as_array().is_none_or(Vec::is_empty)
-                    && (cross_default(t)
-                        || t["tools_explicit"] != true
-                            && has(t, "read_image")
-                            && !NAMES.iter().any(|k| has(t, k))));
+                || (local_default && (local_reader || matches!(name, "music_overview" | "read_music_section"
+                    | "compare_music" | "music_notes" | "music_parts")))
+                || prior_default);
         let choice = settings[name].as_bool();
         let enabled = available && choice.unwrap_or(default);
         if enabled {
             result.push(json!(name));
         }
         states[name] = json!({"source":if choice.is_some(){"explicit"}else{"default"},"enabled":enabled,"available":available,"defaultEnabled":default,
-        "reason":if enabled{""}else if !available && name!="read_audio"{"音乐模块未启用"}else if !available{"接口未声明原生音频"}else if choice.is_some(){"已关闭"}else{"沿用原工具限制"}});
+        "reason":if enabled{""}else if !available && local_reader{"本地音频分析已停用"}else if !available && name!="read_audio"{"音乐模块未启用"}else if !available{"接口未声明原生音频"}else if choice.is_some(){"已关闭"}else{"沿用原工具限制"}});
     }
     let default = cross_default(t);
     for name in CROSS {

@@ -1331,13 +1331,14 @@ mod tests {
             })
         };
         recall::activate(&old, &[node]).unwrap();
-        assert!(model::confirm_response(&old, &view, 0, Err(failed("HTTP 0"))).is_err());
+        assert!(model::confirm_response(&old, &view, 0, false, Err(failed("HTTP 0"))).is_err());
         assert!(still_active());
         assert!(
             model::confirm_response(
                 &old,
                 &view,
                 0,
+                false,
                 Ok(model::Output {
                     reason: "end_turn".into(),
                     reply: Reply::default(),
@@ -1351,7 +1352,7 @@ mod tests {
         old.finish();
         let next = work_turn(core, &sid, "A");
         assert!(!old.cancelled());
-        assert!(model::confirm_response(&old, &view, 0, ok()).is_err());
+        assert!(model::confirm_response(&old, &view, 0, false, ok()).is_err());
         assert!(still_active());
         next.state
             .active
@@ -1361,11 +1362,11 @@ mod tests {
             .unwrap()
             .send(true)
             .unwrap();
-        assert!(model::confirm_response(&next, &view, 0, ok()).is_err());
+        assert!(model::confirm_response(&next, &view, 0, false, ok()).is_err());
         assert!(still_active());
         next.finish();
         let final_turn = work_turn(core, &sid, "A");
-        model::confirm_response(&final_turn, &view, 0, ok()).unwrap();
+        model::confirm_response(&final_turn, &view, 0, false, ok()).unwrap();
         assert!(!still_active());
     }
 

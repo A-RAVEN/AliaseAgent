@@ -16,6 +16,7 @@ const labels = {
 
 function progressText(send: TrackedSend) {
   if (send.method === 'group.send' && send.phase === 'failed') {
+    if (send.reasonCode === 'tool_recovery_blocked') return '操作受阻，成员未能答复。可查看过程后重新提问。';
     if (send.reasonCode === 'job_notice_failed') return '后台命令结果回报失败';
     return '群聊执行失败，请查看本次群聊的执行状态';
   }
@@ -39,6 +40,8 @@ export function SendProgress({ tracker, sends, online, messageSeqs, chain, faile
     if (send.phase === 'completed' || (send.phase === 'accepted' &&
         send.userSeq != null && messageSeqs.has(send.userSeq))) return false;
     if (send.phase !== 'failed') return true;
+    if (send.reasonCode === 'tool_recovery_blocked') return !(chain?.groupId === send.sessionId &&
+      failures.some(step => step.clientSendId === send.clientSendId && step.reasonCode === send.reasonCode));
     if (send.reasonCode === 'group_execution_failed' && failedWorkSends?.has(send.clientSendId)) return false;
     if (send.reasonCode === 'job_notice_failed') return !(chain?.groupId === send.sessionId &&
       failures.some(step => step.clientSendId === send.clientSendId && step.source === 'job-settled'));

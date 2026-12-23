@@ -1039,6 +1039,7 @@ export interface GroupSendStep {
   attemptId?: string;
   reasonCode?: string;
   correctionsUsed?: number;
+  hadToolError?: boolean;
   canRetry?: boolean;
   canEnd?: boolean;
   resolution?: 'ended' | 'retrying' | 'expired';

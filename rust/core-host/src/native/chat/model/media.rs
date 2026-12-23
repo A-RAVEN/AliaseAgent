@@ -108,6 +108,45 @@ fn reference<'a>(name:&str,input:&'a Value)->Option<&'a str>{
     input["video_id"].as_str().filter(|id|id.starts_with("vid_"))
 }
 
+// No media decoding, work admission, forwarding or filesystem reads here.
+// Execution still repeats authorization after acquiring the real work grant.
+pub(super) fn preflight(turn: &Turn, cfg: &Config, call: &Value) -> Result<(), RpcError> {
+    let name = required(call, "name")?;
+    let input = &call["input"];
+    let Some(id) = reference(name, input) else {
+        if matches!(name, "audio_overview"|"read_audio_section"|"read_audio"|"music_overview"|
+            "read_music_section"|"compare_music"|"music_notes"|"music_parts"|"music_midi"|
+            "audio_edit"|"audio_preview"|"audio_export") {
+            return Err(invalid("需要本群可见的音频或视频引用"));
+        }
+        if matches!(name, "read_image"|"read_video"|"video_overview"|"read_video_frames") {
+            if turn.auto_ticket.is_none() { work::recheck(turn, name)?; }
+            if name != "read_image" {
+                if !cfg.names.iter().any(|n|n=="read_file") { return Err(invalid("没有本地文件读取权限")); }
+                if turn.auto_ticket.is_none() { work::recheck(turn, "read_file")?; }
+            }
+        }
+        return Ok(());
+    };
+    let fresh = current(turn, cfg, name)?;
+    if turn.work_execution.is_none() && turn.auto_ticket.is_none() {
+        if !direct(&fresh, name) || !local_turn(turn, &*db(&turn.core)?)? {
+            return Err(invalid("需要当前工作授权"));
+        }
+        work::recheck(turn, work::ATTACHMENT)?;
+    }
+    if name == "read_image" {
+        if turn.work_execution.is_some() { projection::permitted_image(turn, id)?; }
+        else { projection::shared_image(turn, id)?; }
+    } else {
+        let member = turn.member().ok_or_else(||invalid("需要群成员身份"))?;
+        for key in std::iter::once(id).chain(music::other(name, input)?) {
+            video::check_visible(&turn.core,key,&turn.sid,member,attachment_limit(turn,key)?)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn eligible(turn:&Turn,cfg:&Config,call:&Value)->Result<bool,RpcError>{
     let name=required(call,"name")?;
     if turn.delegated_by.is_some() || turn.member().is_none() {return Ok(false)}

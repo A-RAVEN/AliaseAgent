@@ -716,8 +716,10 @@ pub(crate) mod tests {
             json!({"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":7}}}),
             json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":label}}),
         ];
+        let empty_close = n == 3 && label == "empty-close";
         let mut payload = initial
             .iter()
+            .take(if empty_close { 1 } else { initial.len() })
             .map(|event| format!("data: {event}\r\n\r\n"))
             .collect::<String>();
         if stall {
@@ -756,6 +758,51 @@ pub(crate) mod tests {
                     .unwrap(),
                 0
             );
+            return;
+        }
+        if matches!(label, "recover-tools" | "blocked-tools" | "empty-close") {
+            let tools = request["tools"].as_array().unwrap();
+            assert!(!tools.iter().any(|tool| tool["name"] == "load_skill"));
+            assert!(!request["system"].as_str().unwrap().contains("load_skill"));
+            if n > 1 {
+                let last = request["messages"].as_array().unwrap().last().unwrap();
+                let result = &last["content"][0];
+                assert_eq!(result["type"], "tool_result");
+                assert_eq!(result["tool_use_id"], format!("call-{}", n-1));
+                assert_eq!(result["is_error"], true);
+            }
+            if n == 3 {
+                assert_eq!(tools.len(), 1);
+                assert_eq!(tools[0]["name"], "group_route");
+            }
+            if empty_close {
+                assert!(!payload.contains("text_delta"));
+                for block in [
+                    json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
+                    json!({"type":"message_stop"}),
+                ] {
+                    payload.push_str(&format!("data: {block}\n\n"));
+                }
+                connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
+                connection.write_all(payload.as_bytes()).await.unwrap();
+                return;
+            }
+            let (name, input) = if n == 3 && label == "recover-tools" {
+                ("group_route", json!({"pass":false,"message":"当前无法确认。","members":[]}))
+            } else {
+                ("load_skill", json!({"name":format!("unavailable-{n}")}))
+            };
+            for block in [
+                json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":format!("call-{n}"),"name":name,"input":{}}}),
+                json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":input.to_string()}}),
+                json!({"type":"content_block_stop","index":1}),
+                json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3}}),
+                json!({"type":"message_stop"}),
+            ] {
+                payload.push_str(&format!("data: {block}\n\n"));
+            }
+            connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").await.unwrap();
+            connection.write_all(payload.as_bytes()).await.unwrap();
             return;
         }
         if label == "long-tool-run" {

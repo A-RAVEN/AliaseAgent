@@ -264,6 +264,8 @@ struct Turn {
     // Host-only. Never populated from model input, public roles or a lease supplied by a caller.
     direct_owner: bool,
     auto_ticket: Option<String>,
+    response_id: Option<String>,
+    read_evidence: Arc<Mutex<work::automatic::ReadEvidence>>,
     speech: Option<Arc<speech::Speech>>,
     delegated_by: Option<Arc<Turn>>,
 }
@@ -304,6 +306,8 @@ impl Turn {
             work_execution: None,
             direct_owner: false,
             auto_ticket: None,
+            response_id: None,
+            read_evidence: Default::default(),
             speech: None,
             delegated_by: None,
         };

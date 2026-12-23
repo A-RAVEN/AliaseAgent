@@ -6,11 +6,11 @@
 
 ## 2026-12-23 活跃变更
 
-### [工具出错后仍能答复](../openspec/changes/decouple-tool-errors-from-reply-failures/proposal.md)（优先修复，已立项）
+### [工具出错后仍能答复](../openspec/changes/decouple-tool-errors-from-reply-failures/proposal.md)（优先修复，源码已改，原群待验）
 
 原群制片员连续两次因调用未开放的工具中断，连问候也没能回答。先让成员收到拒绝原因并继续处理，分开发言纠正与工具错误，避免无进展的重复调用。再统一新旧模板的媒体读取默认值，让用户无需重新配置就能询问视频里的声音。保留显式关闭、工作授权和外发限制。
 
-这项修复排在参考音乐创作之前，已有音频附件简化工作可独立收尾。当前仅有局部源码修补，仍需在原制片员群用两段纸船视频核对真实回答和界面。详见[故障证据与设计](../openspec/changes/decouple-tool-errors-from-reply-failures/design.md)和[实施任务](../openspec/changes/decouple-tool-errors-from-reply-failures/tasks.md)。
+这项修复排在参考音乐创作之前，已有音频附件简化工作可独立收尾。源码和定向回归已覆盖工具拒绝后的答复、无进展时停止重复调用，以及旧模板继承本地音轨分析。当前运行的开发版仍是旧构建。原地更新后，需在原制片员群用两段纸船视频核对真实回答、工具证据和界面。详见[故障证据与设计](../openspec/changes/decouple-tool-errors-from-reply-failures/design.md)和[实施任务](../openspec/changes/decouple-tool-errors-from-reply-failures/tasks.md)。
 
 ### 其他活跃工作
 

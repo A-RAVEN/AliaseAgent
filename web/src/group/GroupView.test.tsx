@@ -1279,6 +1279,20 @@ it('外部群主仅显示身份，单人回复仍由内部成员负责，手机�
   expect(screen.getByLabelText('子群名称')).toBeTruthy();
 });
 
+it('shows a blocked tool once without a fake correction pause or private detail', () => {
+  const step = {requestId:'one',memberId:'a',source:'reaction' as const,status:'failed' as const,
+    triggerSeq:411,publicSeq:null,reasonCode:'tool_recovery_blocked',error:'PRIVATE'};
+  const chain = {groupId:'g-1',sessionId:'g-1',status:'failed' as const,triggerSeq:411,
+    stopReason:'failed' as const,error:'PRIVATE',rounds:1,steps:[step]};
+  const {update} = renderGroup({members:[member('a','制片员')],chain});
+  expect(screen.getAllByText(/多次尝试仍无法完成/)).toHaveLength(1);
+  expect(screen.getByTestId('group-view').textContent).not.toMatch(/PRIVATE|自动纠正已暂停|重试此步骤/);
+  expect(screen.queryByTestId('group-chain-error')).toBeNull();
+  update({chain:{...chain,status:'completed',stopReason:'all_passed',error:null,steps:[
+    {...step,status:'replied',error:null,reasonCode:undefined,publicSeq:412}]}});
+  expect(screen.queryByText(/多次尝试仍无法完成/)).toBeNull();
+});
+
 it('keeps both public messages and reports a later command notice failure once', () => {
   const reply = { requestId:'one', memberId:'a', source:'reaction' as const,
     status:'replied' as const, triggerSeq:411, publicSeq:415 };
@@ -1600,6 +1614,21 @@ it('shows the original interleaving, refreshes late steps and retains newer revo
   expect(screen.getByText('成员设置已变更')).toBeTruthy();
   expect(screen.queryByText(/执行人/)).toBeNull();
 });
+
+it.each([['replied', '工具尝试未成功，随后已答复'], ['failed','操作多次受阻，未能答复']])(
+  'shows only a safe summary when reopening a past %s tool attempt',async (status, label)=>{
+    const client={request:vi.fn(async()=>({groupId:'g-1',clientSendId:'old',
+      steps:[{memberId:'a',source:'reaction',status,hadToolError:true,publicSeq:status==='replied'?2:null,
+        error:'PRIVATE',reasonCode:status==='failed'?'tool_recovery_blocked':undefined}]}))} as unknown as CoreClient;
+    renderGroup({members:[member('a','甲')],client,timeline:[
+      {role:'user',seq:1,content:'原问题',author:null,authorName:null,clientSendId:'old',hasProcess:true},
+      {role:'user',seq:3,content:'新问题',author:null,authorName:null,clientSendId:'next'},
+    ]});
+    expect(screen.queryByText(new RegExp(label))).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'查看过程'}));
+    expect(await screen.findByText(new RegExp(label))).toBeTruthy();
+    expect(screen.getByTestId('group-view').textContent).not.toMatch(/PRIVATE|load_skill|交卷/);
+  });
 
 it('locates a step-only process through a private page without guessing the latest send', async () => {
   const load = vi.fn();

@@ -2863,7 +2863,7 @@ async fn handoff_group_send_without_client_receipt_survives_pass() {
 
 #[tokio::test]
 async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
-    for case in ["ok","error","private","group","review","attachment"] {
+    for case in ["ok","error","private","group","review","attachment","recovered_read","failed_write","unrelated","other_file","other_first","same_batch"] {
         let succeeded=case!="error";
         let scratch=Scratch::new();
         let (core,_frames)=with_events(&scratch);
@@ -2893,8 +2893,16 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         assert!(work::snapshot(&t).unwrap().is_none());
         let mut stale=t.clone();
         surface(&mut stale);
-        let tool=match case {"attachment"=>"read_image","review"=>"write_file",_=>"run_command"};
-        let call=json!({"id":"one","name":tool,"input":{"command":"echo hi"}});
+        t.response_id = Some("first".into());
+        let retry = matches!(case, "recovered_read" | "failed_write" | "unrelated"
+            | "other_file" | "other_first" | "same_batch");
+        if retry {
+            db(&core).unwrap().execute("INSERT INTO work_policy(sid,exemptions) VALUES(?,'[]')",[&sid]).unwrap();
+        }
+        let tool=match case {"attachment"=>"read_image","review"=>"write_file",
+            "recovered_read"|"unrelated"|"other_file"|"other_first"|"same_batch"=>"read_file",_=>"run_command"};
+        let input = if tool == "read_file" { json!({"path":"a.txt"}) } else { json!({"command":"echo hi"}) };
+        let call=json!({"id":"one","name":tool,"input":input});
         let attachment=case=="attachment";
         if attachment {
             work::automatic::prepare(&mut t,&call,true).unwrap();
@@ -2907,7 +2915,19 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         assert_eq!(t.work_execution,second.work_execution);
         assert!(work::automatic::prepare(&mut stale,&call,false).is_err());
         let id:String=db(&core).unwrap().query_row("SELECT work FROM automatic_work",[],|r|r.get(0)).unwrap();
-        work::admit(&t,&call).unwrap().finish(succeeded).unwrap();
+        let name = if case == "unrelated" { "list_dir" } else { tool };
+        let next_input = if matches!(case, "other_file" | "other_first") {
+            json!({"path":"b.txt"})
+        } else { input };
+        let next=json!({"id":"two","name":name,"input":next_input});
+        if case == "other_first" {
+            work::admit(&t,&next).unwrap().finish(true).unwrap();
+        }
+        work::admit(&t,&call).unwrap().finish(succeeded && !retry).unwrap();
+        if retry && case != "other_first" {
+            if case != "same_batch" { t.response_id = Some("second".into()); }
+            work::admit(&t,&next).unwrap().finish(true).unwrap();
+        }
         assert!(work::admit(&second,&call).is_err());
         if case=="review" {
             assert!(!work::automatic::active_auto(&t).unwrap());
@@ -2927,9 +2947,9 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         let (state,seq,count):(String,i64,i64)=db(&core).unwrap().query_row(
             "SELECT w.state,a.delivered,(SELECT count(*) FROM work_audit WHERE execution=a.execution) FROM automatic_work a JOIN group_work w ON a.work=w.id",[],
             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
-        assert_eq!(state,if matches!(case,"ok"|"attachment"){"done"}else{"failed"});
+        assert_eq!(state,if matches!(case,"ok"|"attachment"|"recovered_read"){"done"}else{"failed"},"{case}");
         assert_eq!(row["seq"],seq);
-        assert_eq!(count,1);
+        assert_eq!(count,if retry { 2 } else { 1 });
         assert!(work::admit(&second,&call).is_err());
         t.finish();
     }

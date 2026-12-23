@@ -207,6 +207,52 @@ pub(in crate::native::chat) fn active_auto(t: &Turn) -> Result<bool, RpcError> {
     Ok(!needs_review(&c, &exec)?)
 }
 
+// Host-only proof for this live turn. No raw inputs in the audit log. Missing
+// proof (including a restart) cannot turn a failed operation into a success.
+#[derive(Default)]
+pub(in crate::native::chat) struct ReadEvidence(HashMap<i64, (String, String)>);
+
+pub(super) fn remember_read(t: &Turn, seq: i64, name: &str, input: &Value) {
+    let Some(response) = &t.response_id else { return };
+    if matches!(name, "read_file" | "list_dir" | "glob_file" | "grep_file" | "read_image"
+        | "video_overview" | "read_video_frames" | "audio_overview" | "read_audio_section"
+        | "music_overview" | "read_music_section" | "compare_music" | "music_notes" | "music_parts")
+    {
+        let key = digest(&json!([name, input]));
+        t.read_evidence.lock().unwrap().0.insert(seq, (key, response.clone()));
+    }
+}
+
+fn verified_calls(c: &Connection, t: &Turn, exec: &str) -> Result<bool, RpcError> {
+    let evidence = t.read_evidence.lock().unwrap();
+    let mut successes = HashMap::new();
+    let mut finished = false;
+    let mut stmt = c.prepare("SELECT seq, decision FROM work_audit
+        WHERE execution=? AND decision<>'exempt' ORDER BY seq DESC")?;
+    let mut rows = stmt.query([exec])?;
+    while let Some(row) = rows.next()? {
+        let proof = evidence.0.get(&row.get::<_, i64>(0)?);
+        match row.get::<_, String>(1)?.as_str() {
+            "finished" => {
+                finished = true;
+                if let Some((key, response)) = proof {
+                    successes.entry(key).or_insert(response);
+                }
+            }
+            "tool_error" => {
+                // Only an identical read in a later response counts. Siblings
+                // can be admitted in either order, even for the same resource.
+                let Some((key, response)) = proof else { return Ok(false) };
+                if !successes.get(key).is_some_and(|later| *later != response) {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(finished)
+}
+
 // Only an explicit terminal reply has a delivery receipt. The caller owns
 // the transaction inserting that reply: no intermediate successful state leaks.
 pub(in crate::native::chat) fn settle(
@@ -240,10 +286,7 @@ pub(in crate::native::chat) fn settle(
         params![exec, json!(reply.attachments).to_string()],
         |r| r.get(0),
     )?;
-    let verified:bool=videos_ok && images_ok && c.query_row("SELECT EXISTS(SELECT 1 FROM work_audit WHERE execution=?1 AND decision='finished')
-        AND NOT EXISTS(SELECT 1 FROM work_audit WHERE execution=?1 AND decision NOT IN ('finished','exempt'))
-       ",
-        params![exec],|r|r.get(0))?;
+    let verified = videos_ok && images_ok && verified_calls(c, t, &exec)?;
     if !verified
         || reply.presentation["audience"] == "group"
         || reply.presentation["attention"].is_string()

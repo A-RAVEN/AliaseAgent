@@ -622,6 +622,55 @@ async fn video_maker_inherits_only_local_audio_readers() {
 }
 
 #[tokio::test]
+#[ignore = "requires ALIASAGENT_DISABLE_AUDIO_ANALYSIS in this test process"]
+async fn audio_module_disabled_does_not_advertise_unavailable_tools() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let info = member_info(&core, &sid, "A").unwrap();
+    assert_eq!(info["audioLocal"], false);
+    for key in ["audio_overview", "read_audio_section"] {
+        assert_eq!(info["toolStates"][key]["available"], false);
+        assert_eq!(info["toolStates"][key]["reason"], "本地音频分析已停用");
+    }
+    forget(&sid);
+}
+
+#[tokio::test]
+async fn audio_defaults_respect_restricted_templates_and_do_not_expand_uploads() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let mut config = store::load_config(&core).unwrap();
+    let m = &mut config["providers"]["P"]["models"][0];
+    m["modalities"] = json!({"input":["audio","text"]});
+    m["native_endpoints"] = json!(["/v1/messages"]);
+    let mut t = config["agent_types"]["general"].clone();
+    t["tools"] = json!(["read_file"]);
+    t["tool_overrides"] = json!({});
+    let local = store::resolved_tools(&config, &t);
+    for name in ["audio_overview","read_audio_section","music_overview","read_music_section",
+        "compare_music","music_notes","music_parts"] {
+        let state = &local["toolStates"][name];
+        assert_eq!(state["enabled"], state["available"], "{name}");
+    }
+    assert_eq!(local["toolStates"]["read_audio"]["available"], true);
+    assert_eq!(local["toolStates"]["read_audio"]["enabled"], false);
+    t["tools_explicit"] = json!(true);
+    t["tools"] = json!(["read_file","audio_overview"]);
+    config["agent_types"]["restricted"] = t;
+    std::fs::write(&core.config, config.to_string()).unwrap();
+    for (method, input) in [
+        ("template.patch", json!({"name":"restricted","changes":{"systemPrompt":"updated"}})),
+        ("template.derive", json!({"name":"copy","source":"restricted","changes":{}})),
+        ("template.save", json!({"name":"copy","originalName":"copy","provider":"P","model":"m","tools":["read_file"],"toolOverrides":{}})),
+    ] {
+        let reply = store::handle(&core, method, &input).await.unwrap().unwrap();
+        assert_eq!(reply["template"]["tools"], json!(["read_file","audio_overview"]));
+        assert_eq!(reply["template"]["toolOverrides"]["audio_overview"],true);
+    }
+}
+
+#[tokio::test]
 async fn video_template_inheritance() {
     let s = Scratch::new();
     let core = fixture::core(&s.0);
@@ -636,8 +685,8 @@ async fn video_template_inheritance() {
     };
     assert_eq!(get(json!([]))["tools"], json!([]));
     assert_eq!(
-        get(json!(["read_image", "video_overview"]))["tools"],
-        json!(["read_image", "video_overview"])
+        get(json!(["read_image", "video_overview"]))["toolStates"]["read_video_frames"]["enabled"],
+        false
     );
     let mut txt = t.clone();
     txt["input_modalities"] = json!(["text"]);

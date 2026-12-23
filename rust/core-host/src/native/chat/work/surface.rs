@@ -98,7 +98,7 @@ pub(in crate::native::chat) fn surface(
     }
     let allowed = policy(&c, sid)?;
     let local = model::media::local_turn(turn, &c)?;
-    let mut locked = Vec::new();
+    let mut needs_work = false;
     let mut direct = false;
     let tools = defs
         .as_array_mut()
@@ -184,7 +184,7 @@ pub(in crate::native::chat) fn surface(
         // The host adds the generic skill loader to every template. Its
         // presence alone says nothing about the skills this member can use.
         if !automated && name != "load_skill" {
-            locked.push(name.to_string());
+            needs_work = true;
         }
         false
     });
@@ -196,8 +196,11 @@ pub(in crate::native::chat) fn surface(
     if direct {
         system.push_str("\n可直接使用当前工具，系统自动记录工作。");
     }
-    if !locked.is_empty() {
-        system.push_str(&format!("\n认领工作后可用：{}。", locked.join("、")));
+    if needs_work {
+        if let Some(work) = tools.iter_mut().find(|d| d["name"] == "group_work") {
+            let detail = work["description"].as_str().unwrap_or_default();
+            work["description"] = json!(format!("{detail} 认领后按工作权限开放其他操作。"));
+        }
     }
     if running {
         system.push_str("\n后台作业仍在运行，完成后会通知你。");
