@@ -211,6 +211,12 @@ pub fn wave(c: &Chunk) -> Vec<u8> {
     }
     out
 }
+// Preserve exact comparison windows. A longer analysis than the preview
+// transport supports still supplies a point cue, as in historical replies.
+pub fn listen(v:&Video,start:f64,end:f64,track:u32,samples:usize)->Value {
+    let tail=if samples<=2*1024*1024 {format!("&end={}",end.min(v.index.end as f64/1000.))}else{String::new()};
+    json!(format!("[回听](#audio={}&t={start}&track={track}{tail})",v.id))
+}
 pub fn coverage(v: &Video, c: &Chunk, p: &Value) -> Value {
     let frames = |ms: f64| {
         let time = (ms * 1000.).round() as i64;
@@ -220,7 +226,7 @@ pub fn coverage(v: &Video, c: &Chunk, p: &Value) -> Value {
     let end = p["endMs"].as_f64().unwrap_or(v.index.end as f64 / 1000.);
     let through = c.first + c.len() as u64;
     let mut value = json!({"requestedStartMs":p["startMs"].as_f64().unwrap_or_default(),"requestedEndMs":end,"audioId":v.id,"track":c.format,"durationMs":v.index.end as f64/1000.,"firstSample":c.first,"frames":c.len(),"startMs":c.time(0),"endMs":c.time(c.len()),"engine":"audio-local/1","samplePrecisionMs":1000./c.format.rate as f64});
-    value["listen"] = json!(format!("[回听](#audio={}&t={}&track={})", v.id, c.time(0), c.format.track));
+    value["listen"] = listen(v,c.time(0),c.time(c.len()),c.format.track,c.samples.len());
     if c.format.frame(end) > through + 1
         && c.len() + 1 >= 96 * 1024 * 1024 / 4 / c.format.channels as usize
     {
@@ -326,6 +332,8 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
         if c.samples.len()>2*1024*1024{return Err(bad("试听片段过长，请缩短范围"))}
         let mut value=coverage(&v,&c,p);
         use base64::Engine;
+        let mean_square=c.samples.iter().map(|s|f64::from(*s).powi(2)).sum::<f64>()/c.samples.len().max(1) as f64;
+        value["rmsDb"]=json!(10.*mean_square.max(1e-12).log10());
         value["wav"]=json!(base64::engine::general_purpose::STANDARD.encode(wave(&c)));
         value
     } else {

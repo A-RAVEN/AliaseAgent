@@ -16,6 +16,7 @@ mod workspace;
 mod video;
 mod audio;
 mod editing;
+mod audio_outputs;
 mod transcription;
 mod music;
 mod video_jobs;

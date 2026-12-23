@@ -191,6 +191,7 @@ fn authorized(turn: &Turn, id: &str) -> Result<video::Video, RpcError> {
 pub fn note(turn: &Turn, cfg: &Config, id: &str) -> String {
     match authorized(turn, id) {
         Err(_) => format!("[视频 {id} 不可用]"),
+        Ok(v) if v.midi()=>"[MIDI 乐谱，可下载]".into(),
         Ok(v) if v.audio_only()=>format!("[音频 audio_id={id}，{} ms，{}{}]",v.index.end as f64/1000.,v.info()["mimeType"],
             v.index.filename.as_ref().map(|n|format!("，文件名 {}",json!(n))).unwrap_or_default()),
         Ok(v) => format!(
@@ -259,7 +260,7 @@ pub fn initial(turn: &Turn, cfg: &Config, messages: &mut [Value]) -> Result<(), 
             continue;
         }
         let v = authorized(turn, id)?;
-        if v.audio_only(){continue}
+        if v.audio_only()||v.midi(){continue}
         let Some(blocks) = messages
             .iter_mut()
             .rev()
@@ -755,6 +756,14 @@ fn delegation_result(mut page: Value, analysis: Result<String, RpcError>) -> Rpc
     }
 }
 
+fn register_output(turn:&Turn,result:&mut Value,midi:bool)->Result<(),RpcError>{
+    use crate::native::audio_outputs::{Author,export};
+    let member=turn.member().ok_or_else(||invalid("需要群成员"))?;
+    let execution=turn.work_execution.as_deref().ok_or_else(||invalid("execution_permission_required"))?;
+    let owner=format!("member/{}/{member}",turn.sid);
+    export(&turn.core,&owner,Some(Author{sid:&turn.sid,member,execution}),result,midi)
+}
+
 pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let p = &call["input"];
     let name = required(call, "name")?;
@@ -777,8 +786,9 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         };
         guard_call(turn,cfg,call)?;
         let mut q=p.clone();q["audioId"]=json!(id);
-        let result=tokio::select!{biased;_=stop.changed()=>return Err(failed("cancelled")),r=crate::native::editing::run(&turn.core,name,&q,&owner,load)=>r?};
+        let mut result=tokio::select!{biased;_=stop.changed()=>return Err(failed("cancelled")),r=crate::native::editing::run(&turn.core,name,&q,&owner,load)=>r?};
         guard_call(turn,cfg,call)?;
+        if name=="audio_export" {register_output(turn,&mut result,false)?;}
         return Ok(json!({"ok":true,"content":result.to_string(),"audioRead":result}))
     }
     if music::NAMES.contains(&name)||crate::native::transcription::NAMES.contains(&name){
@@ -790,7 +800,7 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         guard_call(turn,cfg,call)?;
         authorized(turn,id)?;
         result["source"]=json!("local");
-        if name=="music_midi" {crate::native::transcription::save_private(&turn.core,&mut result)?;}
+        if name=="music_midi" {register_output(turn,&mut result,true)?;}
         result.as_object_mut().unwrap().remove("wav");
         let text=result.to_string();
         result.as_object_mut().unwrap().remove("music");
@@ -829,7 +839,7 @@ pub async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
         (None,Some(_)) => private::open(turn,cfg,name,required(p,"path")?).await?,
         _ => return Err(invalid("请只提供 video_id 或 path 之一")),
     };
-    if v.audio_only(){return Err(invalid("音频请使用音频读取工具"))}
+    if v.audio_only()||v.midi(){return Err(invalid("音频请使用音频读取工具"))}
     let id = v.id.as_str();
     let key = required(call, "id")?;
     if name == "read_video" {

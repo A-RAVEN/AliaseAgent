@@ -149,28 +149,7 @@ mod local {
                 .ok_or_else(|| bad("请选择一个已保存版本"))?;
             let mut info = get(core, owner, id, version, &load)?;
             let len = info["bytes"].as_u64().ok_or_else(|| bad("成品资料损坏"))?;
-            if op == "audio_export" {
-                let data = bytes(core, owner, id, version, 0, len)?;
-                if video::digest(&data) != info["sha256"] {
-                    return Err(bad("成品校验失败"));
-                }
-                let dir = core.root.join("audio-exports");
-                fs::create_dir_all(&dir)?;
-                let filename = format!("mix-{}.wav", new_id());
-                verify(&info, &load)?;
-                let path = dir.join(&filename);
-                let mut f = File::create_new(&path)?;
-                if let Err(e) = f
-                    .write_all(&data)
-                    .and_then(|_| f.sync_all())
-                    .and_then(|_| verify(&info, &load).map_err(io::Error::other))
-                {
-                    drop(f);
-                    let _ = fs::remove_file(path);
-                    return Err(e.into());
-                }
-                info["privateFile"] = json!(filename);
-            } else if matches!(op, "audio.preview" | "audio.export") {
+            if matches!(op, "audio.preview" | "audio.export") {
                 let start = p
                     .get("offset")
                     .map_or(Some(0), Value::as_u64)
@@ -181,6 +160,7 @@ mod local {
                 let end = start + data.len() as u64;
                 info["wav"] = json!(STANDARD.encode(&data));
                 info["offset"] = json!(start);
+                if op=="audio.export" {audio_outputs::export(core,owner,None,&mut info,false)?;}
                 if end < len {
                     info["nextOffset"] = json!(end);
                 }

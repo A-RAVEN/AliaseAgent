@@ -41,7 +41,9 @@ pub(crate) fn path_for(
 }
 pub(crate) fn owns(core: &Core, session: &str, member: Option<&str>, id: &str) -> bool {
     if id.starts_with("vid_"){
-        return member.is_some_and(|m|crate::native::video_jobs::shareable(&core.db.lock().unwrap(),id,session,m));
+        let db=core.db.lock().unwrap();
+        return member.is_some_and(|m|crate::native::video_jobs::shareable(&db,id,session,m)
+            || crate::native::audio_outputs::shareable(&db,id,session,m));
     }
     path_for(core, session, member, id).is_some()
 }

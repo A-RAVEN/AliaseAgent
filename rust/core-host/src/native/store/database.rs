@@ -95,6 +95,13 @@ CREATE TABLE IF NOT EXISTS automatic_artifacts (
     tx.execute_batch("CREATE TABLE IF NOT EXISTS audio_versions(
       owner TEXT NOT NULL, anchor TEXT NOT NULL, version TEXT NOT NULL, info TEXT NOT NULL,
       wav BLOB NOT NULL, PRIMARY KEY(owner,anchor,version))")?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS audio_outputs(
+      id TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+      sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      owner TEXT NOT NULL, execution TEXT NOT NULL, version TEXT NOT NULL,
+      mime TEXT NOT NULL, origins TEXT NOT NULL, sha TEXT NOT NULL, bytes INTEGER NOT NULL,
+      UNIQUE(sid,owner,execution,version,mime,origins));
+      CREATE INDEX IF NOT EXISTS audio_output_anchor ON audio_outputs(owner,mime,json_extract(origins,'$[0].audioId'))")?;
     // Additive for existing profiles. A pending receipt survives a failed first
     // delivery. Once attached, the message is the sole copy of its body.
     tx.execute_batch("CREATE TABLE IF NOT EXISTS tool_deliveries(

@@ -301,6 +301,8 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
         }
         if method=="group.draft.importVideo" && !is_mobile {
             draft_video::import(&mut socket,params).await
+        } else if method=="video.read" && params.get("dest").is_some() && !is_mobile {
+            save_mix::save(&mut socket,method,params).await
         } else if matches!(method,"audio.preview"|"audio.export") && params.get("version").is_some() && params.get("dest").is_some() && !is_mobile {
             save_mix::save(&mut socket,method,params).await
         } else if matches!(method,"music.midi"|"music.parts") && params.get("dest").is_some() && !is_mobile {
@@ -321,7 +323,9 @@ async fn call(endpoint: &Endpoint, method: &str, params: &Value, is_mobile: bool
             request(&mut socket,2,"workspace.show",&q).await
         } else if method=="audio.play" && !is_mobile {
             let mut q=json!({"target":"video","id":params["audioId"],"action":params.get("action").cloned().unwrap_or(json!("play"))});
-            if let Some(ms)=params.get("timeMs"){q["timeMs"]=ms.clone();}
+            for key in ["timeMs","version","mode","track","startMs","endMs"]{
+                if let Some(v)=params.get(key){q[key]=v.clone();}
+            }
             request(&mut socket,2,"workspace.show",&q).await
         } else if method=="video.upload"||method=="audio.import"{
             upload_video(&mut socket,params).await

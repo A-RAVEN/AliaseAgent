@@ -21,6 +21,7 @@ import { PanelSeparator } from '../components/PanelSeparator';
 // message.query / group.view），动作直接走 `group.*` RPC 再让 App 重拉。
 import { ReferencePreview } from '../components/ReferencePreview';
 import { usePhonePages, useReadingState } from '../layout/phoneNavigation';
+import {AudioReply} from '../components/AudioReply';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 import { AddMemberDialog, AnnouncementEditor, GroupSettingsDialog, MemberToolSubset, projectMemberToolSubset, templateMemberTools } from './GroupEditors';
 import { ContextSources, KeepMessage, gatewayMember } from './ContextSources';
@@ -1385,7 +1386,8 @@ export function GroupView({
         >
           {item.presentation?.partial && <div className="text-xs text-muted">部分工作已重新打开。这条答复仍适用于「{item.presentation.validTitles?.join("、")}」。</div>}
           {item.presentation?.reason==='unverified' && !item.presentation.pending && <div className="text-xs text-muted">尚未确认这条发言对应的交付，已保留原文。</div>}
-          {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} peers={timeline.flatMap(row=>row.videoIds??[])}/>)}
+          {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} onAttach={videoDraft.attach}/>)}
+          <AudioReply client={client} groupId={group.id}>
           {isUser
             ? <ChatMarkdown preserveLineBreaks text={item.content} scope={{seq: item.seq ?? undefined}} />
             : display.mode==='brief' && item.presentation?.delivery?.length && item.seq!=null &&
@@ -1395,6 +1397,7 @@ export function GroupView({
                 tick={display.tick} locate={jump?.seq===item.seq ? jump : located?.seq===item.seq ? located : undefined}>
                 {original}
               </BriefAnswer> : original}
+          </AudioReply>
         </MessageBubble>
         {item.missingDelivery && <div className="text-xs text-muted">工作已确认，未收到公开答复。可查看过程。</div>}
         {isUser && item.seq !== null && sendProgressForMessage?.(item.seq)}
@@ -2196,9 +2199,10 @@ export function GroupView({
                 <h2 className="text-xs font-semibold text-muted">最近回复</h2>
                 {timeline.filter(item => item.author === selectedMember.id && item.seq !== null)
                   .slice(-1).map(item => <div key={item.seq}>
-                    {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} peers={timeline.flatMap(row=>row.videoIds??[])}/>)}
+                    {item.videoIds?.map(id=><VideoPlayer key={id} client={client} id={id} onAttach={videoDraft.attach}/>)}
+                    <AudioReply client={client} groupId={group.id} memberId={selectedMember.id}>
                     <PublicImageMessage text={item.content} attachmentIds={item.attachmentIds ?? []} referenceMember={selectedMember.id}
-                    scope={{ sessionId: group.id, publicSeq: item.seq! }} /></div>)}
+                    scope={{ sessionId: group.id, publicSeq: item.seq! }} /></AudioReply></div>)}
               </section>
             )}
             <section ref={contextSection} data-testid="member-context-section" className="mt-4">
@@ -2295,7 +2299,7 @@ export function GroupView({
                       className="rounded-card border border-line/60 bg-surface px-3 py-2 text-xs text-muted"
                     >
                       {thinking.map((block) => <ThinkingCard key={block.index} thinking={block} />)}
-                      {hasContent && <ChatMarkdown text={content} scope={{seq: seq ?? undefined, memberId: selectedMember.id}} />}
+                      {hasContent && <AudioReply client={client} groupId={group.id} memberId={selectedMember.id}><ChatMarkdown text={content} scope={{seq: seq ?? undefined, memberId: selectedMember.id}} /></AudioReply>}
                       {tools.length > 0 && (
                         <div
                           data-testid="member-private-tools"

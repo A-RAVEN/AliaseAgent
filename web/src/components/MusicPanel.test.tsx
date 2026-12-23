@@ -30,6 +30,5 @@ it('切换保留乐句位置，匹配仅衰减试听，循环按实际结束事�
   expect(musicState('vid_a')?.loops).toBe(2);
   expect(play).toHaveBeenCalledTimes(2);
   expect(report.music.levels.rmsDb).toBe(-12);
-  fireEvent.click(view.getByText('精读选段'));
-  await waitFor(()=>expect(request).toHaveBeenCalledWith('music.compare',expect.objectContaining({startMs:0,endMs:4000,otherStartMs:4000,otherEndMs:12000})));
+  expect(view.queryByText('精读选段')).toBeNull();
 })

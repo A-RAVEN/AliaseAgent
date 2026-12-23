@@ -95,7 +95,7 @@ fn validate(core: &Core, method: &str, p: &Value) -> Result<(), RpcError> {
             video::load(core,id,"local",None)?;
             return Ok(())
         }
-        if matches!(action,"music"|"notes"){
+        if matches!(action,"music"|"notes"|"clip"){
             if p.as_object().is_none_or(|o|o.keys().any(|k|!matches!(k.as_str(),"target"|"id"|"action"|"mode"|"otherId"|"startMs"|"endMs"|"timeMs"|"track"|"otherTrack"|"otherStartMs"|"otherEndMs"))) {return Err(invalid())}
             if p.get("mode").is_some()&&!matches!(p["mode"].as_str(),Some("open"|"switch"|"loop"|"match"|"pause")){return Err(invalid())}
             for key in ["id","otherId"]{

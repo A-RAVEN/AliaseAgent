@@ -67,16 +67,18 @@ function label(children: ReactNode, href: string, fallback: string) {
   const value = Array.isArray(children) && children.length === 1 ? children[0] : children;
   return typeof value === 'string' && decode(value).replaceAll('\\', '/') === decode(href).replaceAll('\\', '/') ? fallback : children;
 }
+export const Listen=createContext<((button:HTMLButtonElement)=>void)|null>(null);
 const MessageScope = createContext<ReferenceScope>({});
 
 function MarkdownLink({href = '', children}: {href?: string; children?: ReactNode}) {
   const open = useContext(OpenReference);
   const scope = useContext(MessageScope);
   const [missing,setMissing]=useState(false);
-  const audio=/^#audio=(vid_[\w-]+)&t=(\d+(?:\.\d+)?)(?:&track=(\d+))?$/.exec(href);
-  if(audio)return <button type="button" className="file-reference" onClick={()=>{
-    setMissing(window.dispatchEvent(new CustomEvent('aliasagent:listen',{cancelable:true,detail:{id:audio[1],ms:Number(audio[2]),track:Number(audio[3]??0)}})));
-  }}>{missing?'请先载入原消息':children}</button>;
+  const listen=useContext(Listen);
+  const audio=/^#audio=(vid_[\w-]+)&t=(\d+(?:\.\d+)?)(?:&track=(\d+))?(?:&end=(\d+(?:\.\d+)?))?$/.exec(href);
+  if(audio)return <button type="button" className="file-reference" data-audio={audio[1]} data-ms={audio[2]} data-track={audio[3]??'0'} data-end={audio[4]}
+    onClick={e=>{if(listen)listen(e.currentTarget);else setMissing(true)}}>
+    {children}{missing?'（请在原群回听）':''}</button>;
   if (/^https?:\/\//i.test(href)) {
     try {
       const url = new URL(href);

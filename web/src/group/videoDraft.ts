@@ -184,6 +184,13 @@ export function useVideoDraft(client:CoreClient,store:DraftStore<Draft>,group:st
       if(file)start(file,match,controller);
     },
     choose(file:File){start(Promise.resolve(file),busy?pendingPath(draft?.text??'',draft?.pendingVideoPath):undefined);},
+    attach(videoId:string){
+      if(current.current.group!==group||current.current.version!==version||busy||sending||store.getSnapshot().get(group)!==draft)
+        throw Error('草稿已变化，请重试。');
+      const next=bindClip(draft??{text:'',speaker:''},{id:group,videoId,draftVersion:version});
+      if(!next)throw Error('无法加入草稿，请检查已有附件。');
+      store.update(group,()=>next);
+    },
     detach(videoId:string,action:'remove'|'textOnly'){
       store.update(group,current=>{
         if(!current)return {text:'',speaker:''};

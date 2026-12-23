@@ -141,6 +141,7 @@ pub(super) fn accept(
         )?;
         if let Target::Videos(ids,scope)=target{
             for video in ids {
+                crate::native::audio_outputs::check(&tx,video,None,Some(sid))?;
                 if tx.execute("UPDATE videos SET session_id=?1,message_id=?2 WHERE id=?3 AND scope=?4 AND author IS NULL AND session_id IS NULL AND (draft_group IS NULL OR draft_group=?1)",params![sid,id,video,scope])? != 1 {
                     return Err(invalid("视频草稿已发送、失效或无权使用"))
                 }
@@ -285,9 +286,10 @@ fn store_reply(
             parts.as_ref().map(Value::to_string)])?;
     if !private {
         for vid in reply.attachments.iter().filter(|s|s.starts_with("vid_")){
-            if !member.is_some_and(|m|crate::native::video_jobs::shareable(&tx,vid,sid,m))
+            if !member.is_some_and(|m|crate::native::video_jobs::shareable(&tx,vid,sid,m)
+                || crate::native::audio_outputs::shareable(&tx,vid,sid,m))
                 || tx.execute("UPDATE videos SET message_id=coalesce(message_id,?) WHERE id=? AND session_id=? AND author=?",params![id,vid,sid,member])?!=1{
-                return Err(invalid("视频未完成或原工作授权已失效"))
+                return Err(invalid("附件未完成、已交付或来源授权失效"))
             }
         }
     }

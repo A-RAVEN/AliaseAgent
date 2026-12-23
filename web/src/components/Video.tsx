@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {MixPanel,mixState} from './MixPanel';
 import {NotesPanel} from './NotesPanel';
 import {MusicPanel,musicState} from './MusicPanel';
-import { AudioTimeline } from './AudioTimeline';
+import {download,mediaBlob} from './AudioDownload';
 import { Film, X } from 'lucide-react';
 import type { CoreClient } from '../protocol';
 
-export type Info = {editAvailable?:boolean;notesAvailable?:boolean;musicAvailable?:boolean;hasAudio?:boolean;mimeType?:string;filename?:string;sha256?:string;videoId: string; bytes: number; durationMs: number; width: number; height: number};
-export type VideoTarget = {target:'video'; id:string; action?:'open'|'play'|'pause'|'seek'|'close'|'notes'|'mix'|'music';version?:string; timeMs?:number; otherId?:string; mode?:string;otherTrack?:number;otherStartMs?:number;otherEndMs?:number; startMs?:number; endMs?:number; track?:number};
+type Score={attachmentId:string;createdAt:number};
+export type Info = {hasScores?:boolean;scores?:Score[];messageSeq?:number;outputVersion?:string;hasMixes?:boolean;editAvailable?:boolean;notesAvailable?:boolean;musicAvailable?:boolean;hasAudio?:boolean;mimeType?:string;filename?:string;sha256?:string;videoId: string; bytes: number; durationMs: number; width: number; height: number};
+export type VideoTarget = {target:'video'; id:string; action?:'open'|'play'|'pause'|'seek'|'close'|'clip'|'notes'|'mix'|'music';version?:string; timeMs?:number; otherId?:string; mode?:string;otherTrack?:number;otherStartMs?:number;otherEndMs?:number; startMs?:number; endMs?:number; track?:number};
 
 export async function uploadVideo(client:CoreClient,file:File,groupId:string) {
   if (file.size > 32*1024*1024) throw new Error("媒体须在 32 MiB 以内");
@@ -58,39 +59,62 @@ export function inspectVideo(id:string){
     loading:!v.src,failed:v.dataset.failed==='true',mediaError:v.error?.code??0};
 }
 
-export function VideoPlayer({client,id,command,close,remove,peers}:{
-  client:CoreClient; id:string; peers?:string[]; command?:VideoTarget; close?:()=>void; remove?:()=>void;
+function Scores({client,id,onAttach}:{client:CoreClient;id:string;onAttach?:(id:string)=>void}){
+  const [items,show]=useState<Score[]>([]);
+  const [picked,select]=useState('');
+  const [error,fail]=useState('');
+  async function load(){
+    try{
+      fail('');
+      const {scores}=await client.request<Info>('video.inspect',{videoId:id,includeScores:true});
+      if(!scores?.length)throw Error('没有可用的未发送乐谱。');
+      show(scores);select(scores[0].attachmentId);
+    }catch(e){fail(String(e))}
+  }
+  return <div className="flex flex-wrap items-center gap-2 text-xs">
+    {items.length?<><select aria-label="已保存乐谱" className="max-w-full bg-black" value={picked} onChange={e=>{select(e.target.value);fail('')}}>
+      {items.map((s,i)=><option key={s.attachmentId} value={s.attachmentId}>乐谱 {items.length-i} · {new Date(s.createdAt).toLocaleString()}</option>)}
+    </select>
+    <VideoPlayer key={picked} client={client} id={picked}/>
+    {onAttach&&<button type="button" onClick={()=>{try{onAttach(picked)}catch(e){fail(String(e))}}}>加入草稿</button>}
+    <button type="button" onClick={()=>{show([]);fail('')}}>收起</button></>:
+    <button type="button" className="text-sky-300" onClick={()=>void load()}>我的乐谱</button>}
+    {error&&<span role="alert">{error}</span>}
+  </div>
+}
+
+export function VideoPlayer({client,id,command,close,remove,onAttach}:{
+  client:CoreClient; id:string; onAttach?:(id:string)=>void; command?:VideoTarget; close?:()=>void; remove?:()=>void;
 }){
+  const special=command&&['mix','notes','clip','music'].includes(command.action??'');
   const video=useRef<HTMLVideoElement>(null);
   const [info,setInfo]=useState<Info>();
   const [src,setSrc]=useState('');
   const [loading,setLoading]=useState(!!command||!!remove);
   const [error,setError]=useState('');
+  const [retry,refresh]=useState(0);
+  const [saving,save]=useState(false);
   const [poster,setPoster]=useState('');
   useEffect(()=>{
+    if(special)return;
+    setError('');
     let live=true,url='';
     const read=async()=>{
       const media=await client.request<Info>('video.inspect',{videoId:id});
       if(!live)return;
       setInfo(media);
-      if(media.mimeType?.startsWith('audio/')&&!loading){setLoading(true);return;}
-      if(!loading){
+      if(media.mimeType==='audio/midi')return;
+      if(!loading&&!media.mimeType?.startsWith('audio/')){
         const result=await client.request<{images:string[]}>('video.overview',{videoId:id,max_frames:1});
         if(live)setPoster('data:image/jpeg;base64,'+result.images[0]);
         return;
       }
-      const parts:Uint8Array<ArrayBuffer>[]=[];
-      for(let offset=0;live&&offset<media.bytes;){
-        const page=await client.request<{data:string;nextOffset:number}>('video.read',{videoId:id,offset});
-        if(page.nextOffset<=offset||page.nextOffset>media.bytes)throw Error('媒体读取范围异常');
-        parts.push(Uint8Array.from(atob(page.data),c=>c.charCodeAt(0)));
-        offset=page.nextOffset;
-      }
-      if(live){url=URL.createObjectURL(new Blob(parts,{type:media.mimeType||'video/mp4'}));setSrc(url);}
+      const blob=await mediaBlob(client,id,media,()=>live);
+      if(live){url=URL.createObjectURL(blob);setSrc(url);}
     };
     void read().catch(e=>{if(live)setError(String(e))});
     return ()=>{live=false;if(url)URL.revokeObjectURL(url);};
-  },[client,id,loading]);
+  },[client,id,loading,special,retry]);
   useEffect(()=>{
     const v=video.current;
     if(!v||!src||!command)return;
@@ -109,41 +133,28 @@ export function VideoPlayer({client,id,command,close,remove,peers}:{
     return ()=>v.removeEventListener('loadedmetadata',act);
   },[command,src]);
   const audio=!!info?.mimeType?.startsWith('audio/');
-  const [point,setPoint]=useState<{ms:number;track:number}>();
-  const [alternate,setAlternate]=useState('');
-  useEffect(()=>{
-    if(command||remove)return;
-    const jump=(e:Event)=>{
-      const request=(e as CustomEvent).detail;
-      if(request.id!==id||!info?.hasAudio||request.ms>=info.durationMs)return;
-      setLoading(true);setAlternate("");setPoint(request);
-      e.preventDefault();
-    };
-    window.addEventListener('aliasagent:listen',jump);
-    return ()=>window.removeEventListener('aliasagent:listen',jump);
-  },[id,command,remove,info]);
-  useEffect(()=>{
-    const player=video.current;
-    if(!player||!src||point===undefined)return;
-    player.scrollIntoView?.({block:'center'});
-    player.currentTime=point.ms/1000;
-    if(point.track&&info){
-      player.muted=true;
-      player.pause();
-      let live=true;
-      void client.request<{wav:string}>('audio.preview',{audioId:id,track:point.track,startMs:point.ms,endMs:Math.min(point.ms+3000,info.durationMs)})
-        .then(r=>{if(live)setAlternate('data:audio/wav;base64,'+r.wav)})
-        .catch(()=>{if(live)setError('音轨无法试听，请重新选择时间点')});
-      return ()=>{live=false};
-    }
-    player.muted=false;
-    void player.play().catch(()=>setError('请按播放键回听'));
-    setPoint(undefined);
-  },[point,src,info,id,client]);
-  return <div className={command?'fixed inset-0 z-video-preview flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-white':
+  const midi=info?.mimeType==='audio/midi';
+  const dismiss=(close||remove)&&<button type="button" aria-label={midi?(remove?'移除乐谱':'关闭乐谱'):audio?(remove?'移除音频':'关闭音频'):remove?'移除视频':'关闭视频'} className="ml-auto p-1" onClick={async()=>{
+    if(remove)try{await client.request('video.remove',{videoId:id});remove();}catch(e){setError(String(e));}
+    close?.();
+  }}><X size={16}/></button>;
+  async function get(){
+    if(!info)return;
+    setError('');save(true);
+    try{await download(info.filename??(midi?'melody.mid':'mix.wav'),()=>mediaBlob(client,id,info,()=>true))}
+    catch(e){setError(String(e))}finally{save(false)}
+  }
+  const preview='fixed inset-0 z-video-preview flex flex-col items-center justify-center gap-3 bg-black/90 p-6 text-white';
+  if(special&&command)return <div className={preview}>
+    {command.action==='mix'?<MixPanel key={JSON.stringify(command)} client={client} id={id} command={command}/>:
+     command.action==='notes'?<NotesPanel key={JSON.stringify(command)} client={client} id={id} command={command}/>:
+     <MusicPanel client={client} id={id} command={command}/>}
+    {dismiss}
+  </div>;
+  return <div className={command?preview:
     'relative my-1 inline-flex max-w-full flex-col gap-1 overflow-hidden rounded-xl bg-black/80 p-1 text-white'}>
-    {loading?<video ref={video} data-workspace-video={command?id:undefined} data-failed={!!error}
-      src={src||undefined} controls playsInline muted={!!command||(!audio&&!remove)} preload="auto" autoPlay={!audio&&!command&&!remove}
+    {midi?null:loading||audio?<video ref={video} data-workspace-video={command?id:undefined} data-failed={!!error}
+      src={src||undefined} controls playsInline muted={!!command||(!audio&&!remove)} preload="auto" autoPlay={!!info&&!audio&&!command&&!remove}
       className={audio?'h-14 w-80 max-w-full':command?'max-h-video-preview max-w-full':remove?'h-32 max-w-64':'max-h-80 max-w-full'}
       onSeeked={e=>{e.currentTarget.dataset.seeked='true'}}
       onError={e=>{if(e.currentTarget.src)setError('此媒体无法在此设备上播放')}}/>:
@@ -151,22 +162,14 @@ export function VideoPlayer({client,id,command,close,remove,peers}:{
         {poster&&<img src={poster} alt="视频封面" className="max-w-full"/>}
         <span className="absolute inset-0 grid place-items-center text-3xl">▶</span>
       </button>}
-    {info?.hasAudio&&info.musicAvailable&&!remove&&(!command||command.action==="music")&&<MusicPanel client={client} id={id} peers={peers} command={command}/>}
-    {info?.hasAudio&&info.notesAvailable&&!remove&&(!command||command.action==="notes")&&<NotesPanel key={JSON.stringify([id,command])} client={client} id={id} peers={peers} command={command} seek={(ms,track)=>{setLoading(true);setAlternate("");setPoint({ms,track})}}/>}
-    {info?.hasAudio&&info.editAvailable&&!remove&&(!command||command.action==="mix")&&<MixPanel key={JSON.stringify([id,command])} client={client} id={id} peers={peers} command={command}/>}
-    {alternate&&<audio controls autoPlay src={alternate} aria-label="选中音轨试听"/>}
-    {loading&&src&&info?.hasAudio&&<AudioTimeline key={id} id={id} client={client} seek={ms=>{
-      const player=video.current;
-      if(player){player.muted=false;player.currentTime=ms/1000;void player.play().catch(()=>setError('请按播放键回听'));}
-    }}/>}
-    <div className="flex items-center gap-3 px-2 text-xs">
-      {info?<span>{info.filename && <b className="mr-2">{info.filename}</b>}{audio?'音频':info.width+' × '+info.height} · {(info.durationMs/1000).toFixed(2)} 秒</span>:'正在载入…'}
-      {error&&<span role="alert">{error}</span>}
-      {(close||remove)&&<button type="button" aria-label={audio?(remove?'移除音频':'关闭音频'):remove?'移除视频':'关闭视频'} className="ml-auto p-1" onClick={async()=>{
-        if(remove)try{await client.request('video.remove',{videoId:id});remove();}catch(e){setError(String(e));}
-        close?.();
-      }}><X size={16}/></button>}
+    <div className="flex flex-wrap items-center gap-2 px-2 text-xs">
+      {info?<span>{info.filename&&<b className="mr-2">{info.filename}</b>}{midi?'MIDI 乐谱':(audio?'音频':info.width+' × '+info.height)+' · '+(info.durationMs/1000).toFixed(2)+' 秒'}</span>:!error&&'正在载入…'}
+      {!remove&&info?.outputVersion&&<button className="text-sky-300" type="button" disabled={saving} onClick={()=>void get()}>{midi?'下载 MIDI':'下载 WAV'}</button>}
+      {dismiss}
     </div>
+    {error&&<span role="alert">{error} <button type="button" onClick={()=>refresh(x=>x+1)}>重新读取</button></span>}
+    {info?.hasScores&&!remove&&!command&&<Scores client={client} id={id} onAttach={onAttach}/>}
+    {info?.hasMixes&&!remove&&!command&&<MixPanel client={client} id={id} onAttach={onAttach}/>}
   </div>
 }
 

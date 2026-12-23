@@ -90,7 +90,7 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
         None
     };
     let b = other(method, p)?.map(load).transpose()?;
-    let result = tokio::select! {
+    let mut result = tokio::select! {
        biased;
        Ok(())=rx=>return Err(invalid("分析已取消，已完成区间可继续使用")),
        r=dispatch(core,method,&v,b.as_ref(),p)=>r?
@@ -99,6 +99,7 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
     if let Some(w) = b {
         load(&w.id)?;
     }
+    if method=="music.midi" {audio_outputs::export(core,&owner,None,&mut result,true)?;}
     Ok(result)
 }
 #[cfg(not(feature = "music"))]
@@ -331,12 +332,10 @@ mod local {
         if beat.is_some() {
             view["startMs"] = json!(first as f64 * 1000. / rate);
             view["endMs"] = json!((first + n as u64) as f64 * 1000. / rate);
-            view["listen"] = json!(format!(
-                "[回听](#audio={}&t={}&track={})",
-                v.id,
-                first as f64 * 1000. / rate,
-                view["track"]["track"]
-            ));
+            view["listen"] = audio::listen(v, first as f64 * 1000. / rate,
+                (first + n as u64) as f64 * 1000. / rate,
+                view["track"]["track"].as_u64().unwrap_or_default() as u32,
+                n * view["track"]["channels"].as_u64().unwrap_or(1) as usize);
             view["firstSample"] = json!(first);
             view["frames"] = json!(n);
         } else if end > q["endMs"].as_f64().unwrap() && view["nextMs"].is_null() {

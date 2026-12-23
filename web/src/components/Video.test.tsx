@@ -58,16 +58,78 @@ it('keeps audio playable without autoplay or frame extraction',async()=>{
 });
 
 import { ChatMarkdown } from './ChatMarkdown';
-it('回听引用保留轨号并定位原画面',async()=>{
- const create=vi.fn(()=> 'blob:source');
- vi.spyOn(URL,'createObjectURL').mockImplementation(create);
+import {AudioReply} from './AudioReply';
+it('回听未挂载的历史消息，按原群、时间和轨道校验，拒绝无覆盖片段',async()=>{
+ vi.spyOn(URL,'createObjectURL').mockImplementation(()=> 'blob:source');
  vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
- vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
- const request=vi.fn(async(m:string)=>m==='video.inspect'?{bytes:1,hasAudio:true,durationMs:1600}:m==='video.overview'?{images:['a']}:m==='audio.preview'?{wav:'YQ=='}:{data:'YQ==',nextOffset:1});
- const view=render(<><VideoPlayer client={{request} as unknown as CoreClient} id="vid_a"/><ChatMarkdown text="[回听](#audio=vid_a&t=550&track=1)"/></>);
- await view.findByAltText('视频封面');
+ vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue();
+ const request=vi.fn(async(m:string)=>m==='video.inspect'?{videoId:'vid_a',hasAudio:true,messageSeq:15,durationMs:1600}:
+   {wav:'YQ==',startMs:550,endMs:1600,track:{track:1}});
+ const view=render(<AudioReply client={{request} as unknown as CoreClient} groupId="g">
+    <ChatMarkdown text="[回听](#audio=vid_a&t=550&track=1) [越界](#audio=vid_a&t=1600)"/>
+ </AudioReply>);
+ expect(request).not.toHaveBeenCalled();
  fireEvent.click(view.getByText('回听'));
- await view.findByLabelText('选中音轨试听');
+ await view.findByText(/试听 A/);
+ expect(request).toHaveBeenCalledWith('video.inspect',{videoId:'vid_a',groupId:'g'});
  expect(request).toHaveBeenCalledWith('audio.preview',{audioId:'vid_a',startMs:550,endMs:1600,track:1});
- expect(view.container.querySelector('video')?.currentTime).toBe(.55);
+ fireEvent.click(view.getByText('越界'));
+ await view.findByRole('alert');
+ expect(view.queryByText('回听')).not.toBeNull();
+ expect(view.container.querySelector('video')).toBeNull();
+});
+
+it('草稿、旧记录和视频只有原播放器，成品到达不打断输入，MIDI 只下载',async()=>{
+ vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:test');
+ vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+ const play=vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue();
+ const request=vi.fn(async(m:string,p:{videoId:string})=>{
+   const id=p.videoId;
+   if(m==='video.inspect')return {videoId:id,hasAudio:id!=='mid',musicAvailable:true,notesAvailable:true,editAvailable:true,
+     filename:id+'.file',mimeType:id==='mid'?'audio/midi':id==='mp4'?'video/mp4':'audio/wav',
+     bytes:1,durationMs:4000,outputVersion:['mid','wav'].includes(id)?'v':undefined};
+   if(m==='video.overview')return {images:['a']};
+   return {data:'AA==',nextOffset:1};
+ });
+ const client={request} as unknown as CoreClient;
+ const remove=vi.fn();
+ const original=<><input/><VideoPlayer client={client} id="voice"/><VideoPlayer client={client} id="draft" remove={remove}/>
+  <VideoPlayer client={client} id="mp4"/></>;
+ const v=render(<>{original}</>);
+ const input=v.getByRole('textbox');input.focus();
+ await v.findByText('voice.file');
+ v.rerender(<>{original}<VideoPlayer client={client} id="mid"/><VideoPlayer client={client} id="wav"/></>);
+ await v.findByText('下载 MIDI');await v.findByText('下载 WAV');
+ expect(document.activeElement).toBe(input);
+ expect(play).not.toHaveBeenCalled();
+ expect(v.container.querySelectorAll('video')).toHaveLength(3);
+ expect(v.container.querySelectorAll('dialog,details,select,[role=menu]')).toHaveLength(0);
+ expect(v.queryByText(/分析音乐|查看音符|剪辑混音|定位声音|我的混音/)).toBeNull();
+ expect(request.mock.calls.every(([m,p])=>m==='video.inspect'||m==='video.read'&&p.videoId!=='mid'||m==='video.overview'&&p.videoId==='mp4')).toBe(true);
+ fireEvent.click(v.getByLabelText('移除音频'));
+ await waitFor(()=>expect(remove).toHaveBeenCalledTimes(1));
+});
+it('同名双侧引用只在本条试听，第二轨有偏移时拒绝错位',async()=>{
+ vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:test');
+ vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+ const play=vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue();
+ let shifted=false;
+ const request=vi.fn(async(m:string,p:{videoId:string;audioId:string;track:number;startMs:number;endMs:number})=>
+   m==='video.inspect'?{messageSeq:34,videoId:p.videoId,hasAudio:true,filename:'same.wav',durationMs:5000}:
+   {track:{track:p.track},startMs:p.startMs+(shifted?125:0),endMs:p.endMs,wav:'YQ==',rmsDb:-14});
+ const client={request} as unknown as CoreClient;
+ const pair=<AudioReply groupId="g" client={client}><ChatMarkdown text="[第一段](#audio=vid_one&t=500&track=1&end=1500) [第二段](#audio=vid_two&t=1000&track=0&end=3000)"/></AudioReply>;
+ const v=render(<>{pair}{pair}</>);
+ fireEvent.click(v.getAllByText('第一段')[1]);
+ const toggle=await v.findByText('切到 B');
+ expect(v.container.querySelectorAll('video')).toHaveLength(1);
+ const el=v.container.querySelector('video')!;
+ fireEvent.loadedMetadata(el);
+ expect(play).toHaveBeenCalledTimes(1);
+ el.currentTime=.5;fireEvent.click(toggle);fireEvent.loadedMetadata(el);
+ expect(el.dataset.sourceId).toBe('vid_two');expect(el.currentTime).toBe(1);
+ shifted=true;
+ fireEvent.click(v.getAllByText('第一段')[1]);
+ await v.findByRole('alert');
+ expect(v.container.querySelector('video')).toBeNull();
 });

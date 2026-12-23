@@ -2012,3 +2012,24 @@ it('单人群只有无关联的旧作业，从群设置按需找回，不预读�
   expect(await screen.findByText(/旧作业/)).toBeTruthy();
   expect(request).toHaveBeenCalledWith('videoGeneration.list',{groupId:'g-1'});
 });
+
+it('公开成员回答可以直接对照未挂载的历史音频',async()=>{
+  const create=vi.spyOn(URL,'createObjectURL').mockReturnValue('blob:source');
+  const revoke=vi.spyOn(URL,'revokeObjectURL').mockImplementation(()=>{});
+  try{
+    const request=vi.fn(async(m:string,p:Record<string,unknown>)=>{
+      if(m==='video.inspect')return {videoId:p.videoId,messageSeq:1,hasAudio:true,durationMs:12000};
+      if(m==='audio.preview')return {startMs:p.startMs,endMs:p.endMs,wav:'YQ=='};
+      return {};
+    });
+    renderGroup({members:[member('a','甲')],client:{request} as unknown as CoreClient,timeline:[
+       {seq:100,role:'assistant',author:'a',authorName:'甲',content:'[回听](#audio=vid_a&t=0&track=1&end=4000) [回听](#audio=vid_b&t=4000&track=0&end=12000)'}
+    ]});
+    const row=within(screen.getByTestId('timeline-member-message'));
+    fireEvent.click(row.getAllByText('回听')[0]);
+    await row.findByText('切到 B');
+    expect(request).toHaveBeenCalledWith('video.inspect',{groupId:'g-1',videoId:'vid_a'});
+    expect(request).toHaveBeenCalledWith('audio.preview',expect.objectContaining({audioId:'vid_a',track:1,startMs:0,endMs:4000}));
+    expect(request).toHaveBeenCalledWith('audio.preview',expect.objectContaining({audioId:'vid_b',track:0,startMs:4000,endMs:12000}));
+  }finally{cleanup();create.mockRestore();revoke.mockRestore()}
+});

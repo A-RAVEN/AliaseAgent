@@ -1,5 +1,6 @@
 //! Host authorization surrounds this module in music::rpc and chat::model::media.
 use super::*;
+#[cfg(feature = "transcription")]
 use base64::{Engine, engine::general_purpose::STANDARD};
 use video::Video;
 pub const NAMES: [&str; 3] = ["music_notes", "music_parts", "music_midi"];
@@ -10,28 +11,6 @@ pub fn enabled() -> bool {
 }
 fn invalid(s: &str) -> RpcError {
     RpcError::invalid(s)
-}
-pub fn save_private(core: &Core, r: &mut Value) -> Result<(), RpcError> {
-    use std::io::Write;
-    let bytes = STANDARD
-        .decode(r["midi"].as_str().ok_or_else(|| invalid("缺少 MIDI"))?)
-        .map_err(|_| invalid("编码无效"))?;
-    let folder = core
-        .config
-        .parent()
-        .ok_or_else(|| invalid("未找到资料目录"))?
-        .join("audio-exports");
-    let path = folder.join(format!(
-        "{}-{}.mid",
-        r["version"].as_str().unwrap_or("draft"),
-        uuid::Uuid::new_v4()
-    ));
-    std::fs::create_dir_all(&folder)
-        .and_then(|_| std::fs::File::create_new(&path)?.write_all(&bytes))
-        .map_err(|_| invalid("无法保存私有草稿"))?;
-    r.as_object_mut().unwrap().remove("midi");
-    r["privateFile"] = json!(path.file_name().unwrap().to_string_lossy());
-    Ok(())
 }
 #[cfg(not(feature = "transcription"))]
 pub async fn run(_: &Core, _: &str, _: &Video, _: Option<&Video>, _: &Value) -> RpcResult {

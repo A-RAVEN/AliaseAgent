@@ -18,7 +18,7 @@ export function videoMode(c:Capability | null, size:number | null): VideoRecipie
   return 'unavailable';
 }
 
-type Summary={mixed?:boolean;audioModes?:string;key:string;recipients:VideoRecipient[];audio:boolean|null};
+type Summary={filesOnly?:boolean;mixed?:boolean;audioModes?:string;key:string;recipients:VideoRecipient[];audio:boolean|null};
 export function VideoDraftCapabilities({client,groupId,members,videoIds}:{
   client:CoreClient; groupId:string;
   members:readonly {id:string;name:string;template:string;configRevision?:unknown}[];
@@ -33,7 +33,9 @@ export function VideoDraftCapabilities({client,groupId,members,videoIds}:{
     void Promise.all([
       Promise.all(people.map(([memberId])=>client.request<Capability>('video.capability',{groupId,memberId}).catch(()=>null))),
       Promise.all(ids.map(videoId=>client.request<Media>('video.inspect',{videoId}).catch(()=>null))),
-    ]).then(([caps,media])=>{
+    ]).then(([caps,items])=>{
+      const media=items.filter(item=>item?.mimeType!=='audio/midi');
+      if(live&&!media.length){setSummary({key,audio:null,recipients:[],filesOnly:true});return}
       if(!live)return;
       const audio=media.some(m=>m?.hasAudio===true)?true:media.every(m=>m?.hasAudio===false)?false:null;
       const size=media.every(m=>m && Number.isFinite(m.bytes))?media.reduce((n,m)=>n+m!.bytes,0):null;
@@ -43,6 +45,7 @@ export function VideoDraftCapabilities({client,groupId,members,videoIds}:{
   },[client,key]);
   if(!members.length)return null;
   if(summary?.key!==key)return <p className="text-xs text-muted">正在确认成员能否读取附件…</p>;
+  if(summary.filesOnly)return null;
   if(summary.audioModes)return <><p className="text-xs text-muted">{summary.audioModes}</p>{summary.mixed&&<VideoRecipients recipients={summary.recipients} hasAudio={summary.audio}/>}</>;
   return <VideoRecipients recipients={summary.recipients} hasAudio={summary.audio}/>;
 }

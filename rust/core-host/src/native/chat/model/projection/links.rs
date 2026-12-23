@@ -169,7 +169,8 @@ pub(in crate::native::chat::model) fn link_images(turn: &Turn, cfg: &Config, rep
     let mut imported = HashMap::<PathBuf, String>::new();
     let mut resolve = |raw: &str| {
         let id = if let Some(id) = raw.strip_prefix("attachment:") {
-            if !resources::owns(&turn.core, &turn.sid, turn.member(), id) {
+            // Media products require an explicit attachment_ids selection.
+            if id.starts_with("vid_") || !resources::owns(&turn.core, &turn.sid, turn.member(), id) {
                 return None;
             }
             id.to_owned()

@@ -15,9 +15,9 @@ impl Drop for Partial {
 }
 fn fail(e: std::io::Error) -> Error {
     Error::Input(if e.kind() == std::io::ErrorKind::AlreadyExists {
-        "文件已存在，已保留原文件和混音版本，请换个名字另存".into()
+        "文件已存在，已保留原文件和版本，请换个名字另存".into()
     } else {
-        format!("另存未完成，已保留混音，请另选位置。{e}")
+        format!("另存未完成，已保留原件，请另选位置。{e}")
     })
 }
 pub async fn save(socket: &mut Socket, method: &str, params: &Value) -> Result<Value> {
@@ -34,29 +34,44 @@ pub async fn save(socket: &mut Socket, method: &str, params: &Value) -> Result<V
     let file = fs::File::create_new(&temp).map_err(fail)?;
     let partial = Partial(temp);
     let mut output = file;
+    let download = method == "video.read";
+    let info = if download {
+        request(socket, 2, "video.inspect", &q).await?
+    } else {
+        Value::Null
+    };
     let mut offset = 0;
-    let mut seq = 2;
+    let mut seq = 3;
     let mut hash = Sha256::new();
     loop {
         q["offset"] = json!(offset);
         let mut r = request(socket, seq, method, &q).await?;
         let data = r
             .as_object_mut()
-            .and_then(|m| m.remove("wav"))
-            .ok_or_else(|| Error::Input("未生成混音".into()))?;
+            .and_then(|m| m.remove(if download { "data" } else { "wav" }))
+            .ok_or_else(|| Error::Input("未取得文件".into()))?;
         let b = STANDARD
             .decode(data.as_str().unwrap_or_default())
             .map_err(|e| Error::Input(e.to_string()))?;
-        if r["version"] != q["version"] || r["offset"] != offset || b.is_empty() {
-            return Err(Error::Input("混音分页校验失败".into()));
+        if b.is_empty()
+            || if download {
+                r["nextOffset"] != offset + b.len()
+            } else {
+                r["version"] != q["version"] || r["offset"] != offset
+            }
+        {
+            return Err(Error::Input("文件分页校验失败".into()));
         }
         output.write_all(&b).map_err(fail)?;
         hash.update(&b);
-        offset += b.len() as u64;
+        offset += b.len();
         seq += 1;
-        if r.get("nextOffset").is_none() {
+        if (download && r["eof"] == true) || (!download && r.get("nextOffset").is_none()) {
+            if download {
+                r = info.clone();
+            }
             if r["bytes"] != offset || r["sha256"] != format!("{:x}", hash.finalize()) {
-                return Err(Error::Input("混音校验未通过，请重新另存".into()));
+                return Err(Error::Input("文件校验未通过，请重新另存".into()));
             }
             output.sync_all().map_err(fail)?;
             drop(output);

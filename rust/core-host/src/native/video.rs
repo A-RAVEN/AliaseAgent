@@ -38,13 +38,15 @@ pub struct Video {
 }
 impl Video {
     pub fn audio_only(&self)->bool {self.index.width==0 && self.index.audio && self.index.pts.is_empty()}
+    pub fn midi(&self)->bool {self.index.width==0 && !self.index.audio && self.bytes.starts_with(b"MThd")}
     pub fn info(&self) -> Value {
+        if self.midi(){return json!({"videoId":self.id,"filename":self.index.filename,"sha256":self.sha,"bytes":self.bytes.len(),"mimeType":"audio/midi","hasAudio":false})}
         if self.audio_only(){return audio::info(self)}
         json!({"editAvailable":editing::enabled(),"notesAvailable":transcription::enabled(),"musicAvailable":music::enabled(),"videoId":self.id,"filename":self.index.filename,"sha256":self.sha,"bytes":self.bytes.len(),"width":self.index.width,"height":self.index.height,
         "durationMs":self.index.end as f64/1000.,"frames":self.index.pts.len(),"hasAudio":self.index.audio,"mimeType":"video/mp4"})
     }
     pub async fn clip(&self, core: &Core, p: &Value) -> Result<(Vec<u8>, i64, i64), RpcError> {
-        if self.audio_only(){return Err(bad("音频没有画面"))}
+        if self.audio_only()||self.midi(){return Err(bad("音频没有画面"))}
         let (a, b) = read::range(&self.index, p, false)?;
         if a == 0 && b == self.index.end {
             return Ok((self.bytes.clone(), a, b));
@@ -59,14 +61,16 @@ impl Video {
         Ok((decoder::clip(core, &self.bytes, start, b).await?, start, b))
     }
 }
-const VISIBLE:&str = " FROM videos v LEFT JOIN messages m ON m.id=v.message_id AND m.session_id=v.session_id
+pub(super) const VISIBLE:&str = " FROM videos v LEFT JOIN messages m ON m.id=v.message_id AND m.session_id=v.session_id
      WHERE v.id=?1 AND ((?3='' AND v.scope=?2 AND v.session_id IS NULL AND v.author IS NULL)
        OR (m.visibility='public' AND EXISTS(SELECT 1 FROM json_each(m.attachments) WHERE json_extract(value,'$.id')=v.id)
          AND (?3='' OR (m.session_id=?3 AND m.seq<=?5 AND EXISTS(SELECT 1 FROM group_members g
          WHERE g.group_session_id=m.session_id AND g.id=?4 AND g.removed_at IS NULL AND m.seq>coalesce(g.history_after_seq,-1))))))";
 
 pub(super) fn check_visible(core:&Core,id:&str,sid:&str,member:&str,seq:i64)->Result<(),RpcError>{
-    core.db.lock().unwrap().query_row(&format!("SELECT 1{VISIBLE}"),
+    let db=core.db.lock().unwrap();
+    audio_outputs::check(&db,id,Some((sid,member,seq)),None)?;
+    db.query_row(&format!("SELECT 1{VISIBLE}"),
         params![id,"",sid,member,seq],|_|Ok(())).optional()?.ok_or_else(missing)
 }
 
@@ -94,6 +98,7 @@ pub fn load(
     member: Option<(&str, &str, i64)>,
 ) -> Result<Video, RpcError> {
     let db = core.db.lock().unwrap();
+    audio_outputs::check(&db,id,member,None)?;
     let (sid, mid, seq) = member.unwrap_or_default();
     let (sha,meta,bytes):(String,String,Vec<u8>)=db.query_row(
     &format!("SELECT v.sha,v.timeline,v.media{VISIBLE}"),
@@ -270,7 +275,11 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
     }
     let id = key(p, "videoId")?;
     if method == "video.remove" {
-        if core.db.lock().unwrap().execute(
+        let db=core.db.lock().unwrap();
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM audio_outputs o JOIN videos v USING(id) WHERE id=? AND o.owner=? AND v.session_id IS NULL AND v.author IS NULL)",params![id,owner],|r|r.get::<_,bool>(0))? {
+            return Ok(json!({"removed":true}))
+        }
+        if db.execute(
             "DELETE FROM videos WHERE id=? AND scope=? AND session_id IS NULL AND author IS NULL",
             params![id, owner],
         )? != 1
@@ -287,7 +296,11 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
         },
     };
     match method {
-        "video.inspect" => Ok(v.info()),
+        "video.inspect" => {
+            let mut info=v.info();
+            audio_outputs::describe(core,&owner,&v,p,&mut info)?;
+            Ok(info)
+        },
         "video.read" => {
             let a = p["offset"].as_u64().unwrap_or(0) as usize;
             let n = p["length"].as_u64().unwrap_or(PART as u64) as usize;
@@ -300,7 +313,7 @@ pub async fn rpc(core: &Core, method: &str, p: &Value, device: Option<&str>) -> 
             )
         }
         "video.overview" | "video.frames" => {
-            if v.audio_only(){return Err(bad("音频没有画面"))}
+            if v.audio_only()||v.midi(){return Err(bad("音频没有画面"))}
             let page = read::page(
                 core,
                 &v,
