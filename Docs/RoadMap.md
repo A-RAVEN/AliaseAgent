@@ -4,9 +4,17 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-22 活跃变更
+## 2026-12-23 活跃变更
 
-本机文件、群聊诊断、视频读取与群聊阅读已按下文核对的范围同步主规格并归档。新增五项音频与音乐提案，另有三项既有工作仍活跃。[日常交互](../openspec/changes/simplify-everyday-agent-interactions/tasks.md)的实际回答仍有过程播报，[MCP 注册](../openspec/changes/add-agent-mcp-registration/execution.md)的真实操作未注册成功，[长期记忆](../openspec/changes/evaluate-long-term-group-memory/execution.md)的样本核对还不能支持分组结论。
+### [工具出错后仍能答复](../openspec/changes/decouple-tool-errors-from-reply-failures/proposal.md)（优先修复，已立项）
+
+原群制片员连续两次因调用未开放的工具中断，连问候也没能回答。先让成员收到拒绝原因并继续处理，分开发言纠正与工具错误，避免无进展的重复调用。再统一新旧模板的媒体读取默认值，让用户无需重新配置就能询问视频里的声音。保留显式关闭、工作授权和外发限制。
+
+这项修复排在参考音乐创作之前，已有音频附件简化工作可独立收尾。当前仅有局部源码修补，仍需在原制片员群用两段纸船视频核对真实回答和界面。详见[故障证据与设计](../openspec/changes/decouple-tool-errors-from-reply-failures/design.md)和[实施任务](../openspec/changes/decouple-tool-errors-from-reply-failures/tasks.md)。
+
+### 其他活跃工作
+
+[日常交互](../openspec/changes/simplify-everyday-agent-interactions/tasks.md)的实际回答仍有过程播报，[MCP 注册](../openspec/changes/add-agent-mcp-registration/execution.md)的真实操作未注册成功，[长期记忆](../openspec/changes/evaluate-long-term-group-memory/execution.md)的样本核对还不能支持分组结论。
 
 ### [精简群提示词，让程序管理协作流程](../openspec/changes/archive/2026-12-22-simplify-group-prompts-and-orchestration/proposal.md)（已实施并归档）
 
@@ -83,9 +91,9 @@
 
 [视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
 
-### 群聊音频与音乐分析（四项已完成，优先简化附件与成果交付）
+### 群聊音频与音乐分析（四项已完成，附件与成果交付简化进行中）
 
-**下一项为[简化音频附件与成果交付](../openspec/changes/simplify-audio-attachments-and-deliveries/proposal.md)**。按[产品第一原则](../AGENTS.md#第一原则先让人看懂用得顺手)，用户在群里说需求，Agent 使用工具分析和制作。移除播放器下四个常驻入口，不移进菜单。原件默认保留播放、文件名和时长。用户从回复回听片段，按需对比、选择版本和下载 WAV 或 MIDI。保留历史成果、权限和 CLI。详见[实施任务](../openspec/changes/simplify-audio-attachments-and-deliveries/tasks.md)。
+**[简化音频附件与成果交付](../openspec/changes/simplify-audio-attachments-and-deliveries/proposal.md)正在验收**。按[产品第一原则](../AGENTS.md#第一原则先让人看懂用得顺手)，用户在群里说需求，Agent 使用工具分析和制作。移除播放器下四个常驻入口，不移进菜单。原件默认保留播放、文件名和时长。用户从回复回听片段，按需对比、选择版本和下载 WAV 或 MIDI。保留历史成果、权限和 CLI。详见[实施任务](../openspec/changes/simplify-audio-attachments-and-deliveries/tasks.md)。
 
 下列编号沿用原五项计划。参考创作仍待实施，独立内置模块为将来插件化保留空间。详见[模块边界](audio-modules.md)、[RealVoice 调研](realvoice-reference.md)与[音乐分析设计](music-analysis.md)。
 

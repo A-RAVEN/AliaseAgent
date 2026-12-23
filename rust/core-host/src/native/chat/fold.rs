@@ -1327,6 +1327,7 @@ mod tests {
                     ..Default::default()
                 },
                 calls: vec![],
+                refused: vec![],
             })
         };
         recall::activate(&old, &[node]).unwrap();
@@ -1340,7 +1341,8 @@ mod tests {
                 Ok(model::Output {
                     reason: "end_turn".into(),
                     reply: Reply::default(),
-                    calls: vec![]
+                    calls: vec![],
+                    refused: vec![]
                 })
             )
             .is_err()

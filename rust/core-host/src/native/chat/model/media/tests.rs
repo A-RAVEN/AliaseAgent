@@ -575,6 +575,53 @@ fn video_control_only_publishes_owned_attachments() {
 }
 
 #[tokio::test]
+async fn video_maker_inherits_only_local_audio_readers() {
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let mut config = store::load_config(&core).unwrap();
+    let maker = &mut config["agent_types"]["general"];
+    maker["tools"] = json!(["generate_video", "video_status"]);
+    maker["tool_policy_version"] = json!(1);
+    maker["tool_overrides"] = json!({});
+    maker["cross_default"] = json!(false);
+    let initial = config.to_string();
+    std::fs::write(&core.config, &initial).unwrap();
+    let info = member_info(&core, &sid, "A").unwrap();
+    assert_eq!(info["audioLocal"], true);
+    assert_eq!(info["audioNative"], false);
+    let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+    let mut turn = work_turn(&core, &sid, "A");
+    turn.lease["mode"] = json!("owner");
+    let (mut system, mut defs) = cfg.surface(&turn);
+    work::surface(&mut turn, &cfg, &mut system, &mut defs).unwrap();
+    for name in ["audio_overview", "read_audio_section"] {
+        let state = &info["toolStates"][name];
+        assert_eq!(state["source"], "default");
+        assert_eq!(state["defaultEnabled"], true);
+        assert!(defs.as_array().unwrap().iter().any(|d| d["name"] == name));
+    }
+    assert_eq!(std::fs::read_to_string(&core.config).unwrap(), initial);
+    for name in ["read_audio", "audio_edit", "audio_export", "read_file", "music_midi"] {
+        assert!(!cfg.names.iter().any(|n| n == name));
+    }
+
+    let patch = |value: Value| json!({"name":"general", "changes":{
+        "toolOverrides":{"audio_overview":value, "read_audio_section":value}}});
+    for value in [json!(false), Value::Null] {
+        store::handle(&core, "template.patch", &patch(value.clone())).await.unwrap().unwrap();
+        let info = member_info(&core, &sid, "A").unwrap();
+        assert_eq!(info["audioLocal"], value.is_null());
+    }
+    db(&core).unwrap().execute(
+        "UPDATE group_members SET overrides_json=? WHERE group_session_id=? AND id='A'",
+        params![json!({"toolsSubset":["generate_video","video_status"]}).to_string(),sid],
+    ).unwrap();
+    assert_eq!(member_info(&core, &sid, "A").unwrap()["audioLocal"], false);
+    forget(&sid);
+}
+
+#[tokio::test]
 async fn video_template_inheritance() {
     let s = Scratch::new();
     let core = fixture::core(&s.0);

@@ -181,7 +181,9 @@ pub(in crate::native::chat) fn surface(
         if media {
             return true;
         }
-        if !automated {
+        // The host adds the generic skill loader to every template. Its
+        // presence alone says nothing about the skills this member can use.
+        if !automated && name != "load_skill" {
             locked.push(name.to_string());
         }
         false

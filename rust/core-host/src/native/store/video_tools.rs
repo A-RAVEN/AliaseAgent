@@ -224,6 +224,9 @@ pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
             result.push(json!(name));
         }
     }
+    // Video makers can inspect sound in visible attachments locally. This
+    // grants neither native audio uploads nor editing or filesystem access.
+    let video_maker = has(t, "generate_video") && t["tools_explicit"] != true;
     for name in AUDIO {
         let native_audio = kind.is_none() && video::audio_route(p, entry);
         let available = name != "read_audio" || native_audio;
@@ -232,6 +235,7 @@ pub(in crate::native) fn resolve(cfg: &Value, t: &Value) -> Value {
         let available=available && (!matches!(name,"music_overview"|"read_music_section"|"compare_music") || crate::native::music::enabled());
         let default = available && !matches!(name,"music_midi"|"audio_edit"|"audio_export")
             && (has(t, name)
+                || (video_maker && matches!(name, "audio_overview" | "read_audio_section"))
                 || !t["tools"].as_array().is_none_or(Vec::is_empty)
                     && (cross_default(t)
                         || t["tools_explicit"] != true

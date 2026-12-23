@@ -322,6 +322,7 @@ pub(super) struct Attempt {
     projection: fold::Projection,
     pub messages: Vec<Value>,
     pub exhausted: bool,
+    had_refusal: bool,
     pub experiment: String,
     pub next_board: Option<board::Board>,
     pub ticket: Option<String>,
@@ -333,6 +334,53 @@ pub(super) struct Attempt {
     pub trace: Vec<Value>,
 }
 impl Attempt {
+    fn correct(&mut self, corrections: &mut usize, err: &str) -> Result<(), RpcError> {
+        if *corrections == 4 {
+            self.exhausted = true;
+            return Err(failed(format!("protocol_corrections_exhausted: {err}")));
+        }
+        *corrections += 1;
+        Ok(())
+    }
+
+    // No work admission, activity start, progress or public message. Report a
+    // paired result for every tool_use, including skipped siblings in the batch.
+    fn refuse_batch(
+        &mut self,
+        turn: &Turn,
+        cfg: &Config,
+        reply: &Reply,
+        calls: &[Value],
+        defs: &Value,
+        corrections: &mut usize,
+    ) -> Result<(), RpcError> {
+        turn.check()?;
+        let errors: Vec<_> = calls.iter().map(|call| {
+            let offered = defs.as_array().is_some_and(|items| {
+                items.iter().any(|d| d["name"] == call["name"])
+            });
+            let reason = if offered {
+                "同批含不可用工具，本次操作未执行。"
+            } else {
+                "当前可用工具中没有此项，本次操作未执行。请用可用工具继续或直接说明限制。"
+            };
+            let mut data=json!({"name":call["name"],"id":call["id"],"input":call["input"],
+                "toolName":call["name"],"runId":turn.run_id,"status":"error","result":reason,"resultPreview":reason});
+            crate::native::mcp::redact_call(&mut data);
+            data
+        }).collect();
+        let row = ledger::assistant(turn, reply, true, &errors)?;
+        self.messages.extend(render_row(turn, cfg, &row)?);
+        turn.event("assistant.message", row);
+        // A tool result needs a follow-up even if the member has already used
+        // every delivery correction. Only repeated invalid batches burn one.
+        if self.had_refusal {
+            self.correct(corrections, "成员反复请求当前不可用的工具，本批操作未执行")?;
+        }
+        self.had_refusal = true;
+        Ok(())
+    }
+
     pub async fn enter(&mut self, floor: &Arc<AsyncMutex<()>>, phase: &str) {
         self.front = Some(floor.clone().lock_owned().await);
         self.trace
@@ -419,6 +467,8 @@ impl Attempt {
 pub(super) struct Output {
     pub reply: Reply,
     pub(super) calls: Vec<Value>,
+    // Kept separate so even a mixed response cannot dispatch a partial batch.
+    pub(super) refused: Vec<Value>,
     pub reason: String,
 }
 
@@ -454,6 +504,7 @@ pub(super) fn confirm_response(
     let output = response?;
     turn.check()?;
     if output.calls.is_empty()
+        && output.refused.is_empty()
         && output.reply.text.trim().is_empty()
         && (output.reason != "end_turn" || (turn.mode() != "ordinary" && !optional_end(turn)?))
     {
@@ -620,6 +671,7 @@ struct Response {
     calls: Vec<Value>,
     thinking: Vec<Value>,
     ids: HashSet<String>,
+    outside_catalog: bool,
 }
 
 impl Response {
@@ -636,6 +688,7 @@ impl Response {
             calls,
             thinking,
             ids,
+            outside_catalog,
         } = self;
         match ev {
             GatewayEvent::Uploaded { .. } => return Ok(None),
@@ -677,13 +730,16 @@ impl Response {
                 let call: Value = serde_json::from_str(&json)?;
                 let id = required(&call, "id")?;
                 let name = required(&call, "name")?;
-                if !ids.insert(id.to_owned())
-                    || !call["input"].is_object()
-                    || !definitions
-                        .as_array()
-                        .is_some_and(|defs| defs.iter().any(|d| d["name"] == name))
-                {
-                    return Err(failed(format!("无效或未授权的工具调用 {name}")));
+                if !ids.insert(id.to_owned()) || !call["input"].is_object() {
+                    return Err(failed(format!("无效的工具调用 {name}")));
+                }
+                if !definitions.as_array().is_some_and(|defs| defs.iter().any(|d| d["name"] == name)) {
+                    if summary || turn.member().is_none() || turn.delegated_by.is_some() {
+                        return Err(failed(format!("未授权的工具调用 {name}")));
+                    }
+                    // Drain the stream for its real terminal status and usage.
+                    // The definitions belong to THIS request, never a later grant.
+                    *outside_catalog = true;
                 }
                 if !summary && turn.member().is_none() {
                     ledger::record_tool(turn, &call, "executing")?;
@@ -714,8 +770,10 @@ impl Response {
                 if !thinking.is_empty() {
                     reply.thinking = Value::Array(std::mem::take(thinking))
                 }
+                let refused = if *outside_catalog { std::mem::take(calls) } else { Vec::new() };
                 return Ok(Some(Output {
                     reply: std::mem::take(reply),
+                    refused,
                     calls: std::mem::take(calls),
                     reason: stop_reason,
                 }));
@@ -1496,6 +1554,7 @@ pub(super) async fn execute(
         let Output {
             mut reply,
             mut calls,
+            refused,
             reason,
         } = match confirm_response(turn, &attempt.projection, attempt.reviews, response) {
             Ok(o) => o,
@@ -1516,15 +1575,19 @@ pub(super) async fn execute(
         meter.input += reply.input;
         meter.output += reply.output;
         meter.requests += 1;
-        meter.tools += calls.len() as i64;
+        meter.tools += (calls.len() + refused.len()) as i64;
         turn.event("agent.metering", meter.json());
+        if !refused.is_empty() {
+            attempt.refuse_batch(turn, cfg, &reply, &refused, &defs, &mut corrections)?;
+            continue;
+        }
         let structured = turn.mode() != "ordinary";
         if calls.is_empty() && !structured {
             projection::link_images(turn, cfg, &mut reply);
             return Ok(reply);
         }
         if calls.is_empty() && reason=="end_turn" && reply.text.trim().is_empty()
-            && corrections==0 && attempt.experiment.is_empty() && optional_end(turn)? {
+            && corrections==0 && !attempt.had_refusal && attempt.experiment.is_empty() && optional_end(turn)? {
             return Ok(Reply{pass:true,natural:true,..Default::default()});
         }
         let ctl = control_name(turn);
@@ -1734,11 +1797,7 @@ pub(super) async fn execute(
         }
         turn.check()?;
         if let Some(err) = correction {
-            if corrections == 4 {
-                attempt.exhausted = true;
-                return Err(failed(format!("protocol_corrections_exhausted: {err}")));
-            }
-            corrections += 1;
+            attempt.correct(&mut corrections,&err)?;
         }
     }
 }
@@ -1995,6 +2054,90 @@ mod tests {
             output_tokens: 2,
             usage: Value::Null,
         }
+    }
+
+    #[tokio::test]
+    async fn unavailable_group_tool_is_refused_privately_before_any_dispatch() {
+        use crate::native::chat::tests::{Scratch, tracked_group, work_turn};
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut turn = work_turn(&core, &sid, "A");
+        turn.lease["mode"] = json!("owner");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let mut defs = json!([{"name":"group_route"},{"name":"load_skill"}]);
+        let mut system = String::new();
+        work::surface(&mut turn, &cfg, &mut system, &mut defs).unwrap();
+        assert!(!system.contains("load_skill"));
+        assert_eq!(defs, json!([{"name":"group_route"}]));
+
+        let receive = |r: &mut Response, id: &str, name: &str, input: Value| {
+            let json=json!({"name":name,"id":id,"input":input}).to_string();
+            r.ingest(&turn,&defs,false,GatewayEvent::ToolCall{json})
+        };
+        let mut attempt = Attempt::default();
+        for mixed in [false, true] {
+            let mut r = Response::default();
+            if mixed {
+                receive(&mut r,"early","group_route",json!({"pass":false,"message":"premature"})).unwrap();
+            }
+            receive(&mut r,"locked","load_skill",json!({"name":"audio"})).unwrap();
+            let output = r.ingest(&turn,&defs,false,done()).unwrap().unwrap();
+            assert!(output.calls.is_empty());
+            assert_eq!(output.refused.len(),if mixed {2}else{1});
+            assert_eq!(output.reply.output,2);
+            let mut corrections = 0;
+            attempt.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs, &mut corrections).unwrap();
+            assert_eq!(corrections, usize::from(mixed));
+            let results = &attempt.messages.last().unwrap()["content"];
+            assert_eq!(results.as_array().unwrap().len(),output.refused.len());
+            for (i,refused) in output.refused.iter().enumerate() {
+                assert_eq!(results[i]["tool_use_id"],refused["id"]);
+                assert_eq!(results[i]["is_error"],true);
+            }
+        }
+        assert!(work::snapshot(&turn).unwrap().is_none());
+        let count = |visibility: &str| db(&core).unwrap().query_row(
+            "SELECT count(*) FROM messages WHERE session_id=? AND author='A' AND visibility=?",
+            params![sid,visibility],|row|row.get::<_,i64>(0)).unwrap();
+        assert_eq!(count("public"),0);
+        assert_eq!(count("private-to-author"),2);
+        let mut next=Response::default();
+        receive(&mut next,"answer","group_route",json!({"pass":false,"message":"你好","members":[]})).unwrap();
+        let ok=next.ingest(&turn,&defs,false,done()).unwrap().unwrap();
+        assert!(ok.refused.is_empty());
+        let reply=control(&ok.calls[0],true,&cfg.members,"A",&turn).unwrap();
+        ledger::assistant(&turn,&reply,false,&[]).unwrap();
+        assert_eq!(count("public"),1);
+
+        let mut malformed=Response::default();
+        assert!(receive(&mut malformed,"x","load_skill",json!([])).is_err());
+        let mut duplicate=Response::default();
+        receive(&mut duplicate,"x","load_skill",json!({})).unwrap();
+        assert!(receive(&mut duplicate,"x","group_route",json!({})).is_err());
+        let mut truncated=Response::default();
+        receive(&mut truncated,"x","load_skill",json!({})).unwrap();
+        let mut end=done();
+        if let GatewayEvent::Done{stop_reason,..}=&mut end {*stop_reason="max_tokens".into();}
+        assert!(truncated.ingest(&turn,&defs,false,end).is_err());
+        // The first refusal still gets a tool-result round when prior
+        // delivery errors have already consumed the correction budget.
+        let mut last = Attempt::default();
+        let mut used = 4;
+        let mut r = Response::default();
+        receive(&mut r, "not-listed", "load_skill", json!({})).unwrap();
+        let output = r.ingest(&turn, &defs, false, done()).unwrap().unwrap();
+        last.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs, &mut used).unwrap();
+        assert!(!last.exhausted);
+        assert_eq!(used, 4);
+        assert!(last.messages.last().unwrap()["content"][0]["is_error"] == true);
+        let mut r = Response::default();
+        receive(&mut r, "not-listed-again", "load_skill", json!({})).unwrap();
+        let output = r.ingest(&turn, &defs, false, done()).unwrap().unwrap();
+        assert!(last.refuse_batch(&turn, &cfg, &output.reply, &output.refused, &defs, &mut used).is_err());
+        assert!(last.exhausted);
+        assert_eq!(count("public"), 1);
+        crate::native::chat::forget(&sid);
     }
 
     #[tokio::test]

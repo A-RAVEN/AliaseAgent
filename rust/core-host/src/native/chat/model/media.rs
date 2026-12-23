@@ -209,8 +209,8 @@ pub fn note(turn: &Turn, cfg: &Config, id: &str) -> String {
                     .map(String::as_str).collect::<Vec<_>>();
                 let audio=if v.index.audio{format!("音轨 audio_id={id}。")}else{String::new()};
                 let initial=if native(cfg) {"新视频优先使用原生输入。"} else {""};
-                let available=if names.is_empty() {"未启用视频回看工具".to_owned()} else {
-                    format!("按权限使用 {}，抽样不能排除短暂事件",names.join("、"))
+                let available=if names.is_empty() {"未启用画面回看工具。".to_owned()} else {
+                    format!("按权限使用 {}，抽样不能排除短暂事件。",names.join("、"))
                 };
                 format!("{initial}{available}{audio}")
             }
