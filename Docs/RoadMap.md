@@ -83,9 +83,11 @@
 
 [视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
 
-### 群聊音频与音乐分析（五项已立项，尚未实施）
+### 群聊音频与音乐分析（四项已完成，优先简化附件与成果交付）
 
-接在视频附件与连续帧读取之后，优先解决音乐分析与参考创作。下列顺序表示开发优先级，编辑和生成可以独立交付。先用独立内置模块保留将来插件化的空间。详见[模块边界](audio-modules.md)、[RealVoice 调研](realvoice-reference.md)与[音乐分析设计](music-analysis.md)。
+**下一项为[简化音频附件与成果交付](../openspec/changes/simplify-audio-attachments-and-deliveries/proposal.md)**。按[产品第一原则](../AGENTS.md#第一原则先让人看懂用得顺手)，用户在群里说需求，Agent 使用工具分析和制作。移除播放器下四个常驻入口，不移进菜单。原件默认保留播放、文件名和时长。用户从回复回听片段，按需对比、选择版本和下载 WAV 或 MIDI。保留历史成果、权限和 CLI。详见[实施任务](../openspec/changes/simplify-audio-attachments-and-deliveries/tasks.md)。
+
+下列编号沿用原五项计划。参考创作仍待实施，独立内置模块为将来插件化保留空间。详见[模块边界](audio-modules.md)、[RealVoice 调研](realvoice-reference.md)与[音乐分析设计](music-analysis.md)。
 
 1. **[已完成 · 音频模块、群附件与时间轴](../openspec/changes/archive/2026-12-22-add-group-audio-timeline/proposal.md)**。先抽出独立契约和可替换的本地解码与测量模块。群聊负责授权、引用和交付。原声与视频音轨按采样点定位，声音事件能跳回原片。
 2. **[已完成 · 本地音乐分析与逐段比较](../openspec/changes/archive/2026-12-22-analyze-and-compare-music/proposal.md)**。让纯文本成员也能看节奏、重复段、动态、音色和循环接缝，支持两段对照回听。基础链路无需音频大模型或语音转写。
