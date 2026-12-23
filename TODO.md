@@ -9,7 +9,7 @@
 
 ## 日常交互优先修复
 
-- [x] [工具出错后仍能答复](openspec/changes/decouple-tool-errors-from-reply-failures/tasks.md)。统一工具拒绝与恢复流程，补齐新旧模板的媒体读取默认值，在原制片员群核对两段纸船视频的音轨分析与后续问答。
+- [x] [工具出错后仍能答复](openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/tasks.md)。统一工具拒绝与恢复流程，补齐新旧模板的媒体读取默认值，在原制片员群核对两段纸船视频的音轨分析与后续问答。
 
 - [x] [精简群提示词，让程序管理协作流程](openspec/changes/archive/2026-12-22-simplify-group-prompts-and-orchestration/tasks.md)。按状态提供工具，自动等待和结束，避免重复交付。单人群简化内部手续，多人群保留工作授权和验收。
 
