@@ -18,6 +18,7 @@ const ACTIONS: [&str; 11] = [
 ];
 
 use store::cross::owner;
+pub(super) mod proof;
 mod handoff;
 pub(super) mod automatic;
 mod surface;
@@ -43,11 +44,14 @@ fn visible_work(
      WHERE sid=?1 AND (?2 IS NULL OR id=?2)
      AND (?5 IS NULL OR request_id=?5 OR (request_id IS NULL AND state NOT IN ('done','failed','cancelled','rejected')))
      AND (?4 IS NULL OR EXISTS(SELECT 1 FROM group_members m WHERE m.group_session_id=?1 AND m.id=?4 AND m.removed_at IS NULL AND (m.history_after_seq IS NULL OR coalesce(published_seq,0)>m.history_after_seq)) OR EXISTS(SELECT 1 FROM external_participants e WHERE e.target=?1 AND e.id=?4 AND e.revoked IS NULL AND e.can_delegate AND published_seq>e.after_seq)) AND (NOT ?3 OR state NOT IN ('done','rejected','cancelled','failed')) ORDER BY updated,rowid")?;
-    let rows=q.query_map(params![sid,id,current,member,scope],|r|Ok(json!({
+    let mut rows=q.query_map(params![sid,id,current,member,scope],|r|Ok(json!({
         "id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"publisher":r.get::<_,String>(2)?,
         "state":r.get::<_,String>(3)?,"runner":r.get::<_,Option<String>>(4)?,"executionId":r.get::<_,Option<String>>(5)?,
         "reason":r.get::<_,Option<String>>(6)?,"updatedAt":r.get::<_,i64>(7)?,"acceptance":r.get::<_,Option<String>>(8)?
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if member.is_none() || owner(c,sid)?.as_deref()==member {
+        for row in &mut rows {proof::decorate(c,sid,row)?;}
+    }
     if id.is_some() {
         return rows
             .into_iter()
@@ -85,6 +89,13 @@ fn notice(
         "clientSendId":send, "stepId":step, "attemptId":attempt, "actor":actor, "createdAt":now,
         "runner":job["runner"]
     });
+    if let Some(summary)=job["verification"]["summary"].as_str()
+        && matches!(action,"submit"|"confirm"|"fail") {
+        record["summary"]=json!(summary);
+    }
+    if action=="fail" && job["verification"]["fileMissing"]==true {
+        record["issue"]=json!("file_missing");
+    }
     if job["automatic"] == true {
         record["automatic"] = json!(true);
         if job["deliverySeq"].is_i64() {record["deliverySeq"] = job["deliverySeq"].clone();}
@@ -170,7 +181,16 @@ fn transition(
         if hash != fingerprint {
             return Err(invalid("work_call_conflict"));
         }
-        return Ok((serde_json::from_str(&stored)?, Vec::new()));
+        let result:Value=serde_json::from_str(&stored)?;
+        if a.member.is_some() && !can_publish && matches!(action,"confirm"|"publish"|"approve"|"reject"|"reopen"|"delete"){
+            return Err(invalid("work_role_denied"));
+        }
+        if let Some(member)=a.member && action!="delete"{
+            for item in result.as_array().map(Vec::as_slice).unwrap_or(std::slice::from_ref(&result)){
+                list_for(c,sid,Some(required(item,"id")?),false,Some(member))?;
+            }
+        }
+        return Ok((result, Vec::new()));
     }
     // A retry changes attemptId but retains the scheduled stepId.
     if host.as_deref() == Some(actor) && matches!(action, "publish" | "claim") {
@@ -280,6 +300,7 @@ fn create(
         "INSERT INTO group_work(id,sid,title,publisher,state,updated,acceptance) VALUES(?,?,?,?,?,?,?)",
         params![id, sid, title, actor, state, now_ms(), acceptance],
     )?;
+    proof::publish(c,&id,task)?;
     list(c, sid, Some(&id), false)
 }
 
@@ -385,6 +406,9 @@ fn update(
     if action=="submit" && c.query_row("SELECT EXISTS(SELECT 1 FROM delegations WHERE execution=? AND operation='send' AND status<>'completed')",[old["executionId"].as_str()],|r|r.get::<_,bool>(0))? {return Err(invalid("delegation_incomplete: 请核对委托进度，失败时请 fail"))}
     if action == "submit" && outstanding(c, &old)? {
         return Err(invalid("work_still_running"));
+    }
+    if matches!(action,"submit"|"confirm"){
+        proof::check(c,sid,&old,action,input)?;
     }
     c.execute(
         "UPDATE group_work SET state=?,updated=max(updated+1,?) WHERE sid=? AND id=?",
@@ -684,6 +708,15 @@ pub(super) fn configure(
     };
     let c = db(&turn.core)?;
     let mut jobs = visible_work(&c, &turn.sid, None, true, Some(member),turn.lease["requestId"].as_str())?;
+    if let Some(scope)=turn.lease["requestId"].as_str(){
+        let mut q=c.prepare("SELECT id FROM group_work WHERE sid=? AND request_id=? AND state='failed'
+           AND published_seq>coalesce((SELECT history_after_seq FROM group_members WHERE group_session_id=? AND id=?),-1)")?;
+        for row in q.query_map(params![turn.sid,scope,turn.sid,member],|r|r.get::<_,String>(0))?{
+            let item=list_for(&c,&turn.sid,Some(&row?),false,Some(member))?;
+            jobs.as_array_mut().unwrap().push(json!({"id":item["id"],"title":item["title"],"state":"failed"}));
+        }
+    }
+    proof::remember(turn,&jobs);
     for item in jobs.as_array_mut().into_iter().flatten() {
         if let Some(obj)=item.as_object_mut(){
             obj.retain(|key,v| !v.is_null() && !matches!(key.as_str(),"executionId"|"updatedAt"));
@@ -726,7 +759,7 @@ pub(super) fn configure(
     }
     defs.as_array_mut().unwrap().push(json!({"name":"group_work",
         "description":"单独调用。publish 用 tasks 发布一项或多项工作，propose 用 title 提议，其他变更按 id。",
-        "input_schema":{"type":"object","properties":{"audience":presentation::audience(),"attention":presentation::attention(),"history":{"type":"boolean","description":"list 默认查本次工作，查历史时设为 true。"},"action":{"type":"string","enum":ACTIONS.iter().copied().chain(["list"]).collect::<Vec<_>>()},"tasks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"acceptance":{"type":"string","minLength":1,"description":"可检查的验收条件"}},"required":["title","acceptance"],"additionalProperties":false}},"message":{"type":"string","description":"仅 claim 或 submit 可附言，confirm 等其他动作请省略"},"title":{"type":"string","description":"仅 propose 使用"},"reason":{"type":"string","description":"fail 的失败原因，或 reopen 的具体修改意见。退回后默认邀请原执行者重新认领，也可通过 group_route 改派"},"id":{"type":"string"}},"required":["action"],"additionalProperties":false}}));
+        "input_schema":{"type":"object","properties":{"audience":presentation::audience(),"attention":presentation::attention(),"history":{"type":"boolean","description":"list 默认查本次工作，查历史时设为 true。"},"action":{"type":"string","enum":ACTIONS.iter().copied().chain(["list"]).collect::<Vec<_>>()},"tasks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"acceptance":{"type":"string","minLength":1,"description":"可检查的验收条件"},"requiredResults":proof::schema()},"required":["title","acceptance"],"additionalProperties":false}},"message":{"type":"string","description":"仅 claim 或 submit 可附言，confirm 等其他动作请省略"},"title":{"type":"string","description":"仅 propose 使用"},"reason":{"type":"string","description":"fail 的失败原因，或 reopen 的具体修改意见。退回后默认邀请原执行者重新认领，也可通过 group_route 改派"},"id":{"type":"string"}},"required":["action"],"additionalProperties":false}}));
     Ok(())
 }
 
@@ -774,6 +807,15 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
     let step = turn.lease["stepId"].as_str().unwrap_or(&turn.run_id);
     let turn_key = json!([turn.task(), step]).to_string();
     let foreground = turn.speech.as_ref().is_some_and(|s| s.foreground());
+    if input["action"]=="confirm" && !tx.query_row("SELECT EXISTS(SELECT 1 FROM work_events WHERE sid=? AND actor=? AND request=?)",params![sid,actor,request],|r|r.get::<_,bool>(0))? {
+        let id=required(input,"id")?;
+        let seen=turn.review_versions.lock().unwrap();
+        if let Some(versions)=seen.as_ref() && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM group_work WHERE sid=? AND id=? AND updated=? AND state='submitted')",
+            params![sid,id,versions.get(id).map(|x|x.0)],|r|r.get::<_,bool>(0))?{
+            return Err(invalid("work_version_changed: 请核对当前提交再验收"));
+        }
+    }
     let (job, msg) = transition(
         &tx,
         Actor {
@@ -806,6 +848,9 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
         speech.handoff();
     }
     let mut response = json!({"ok":true,"content":job.to_string()});
+    if changed && input["action"]=="fail" && job["runner"]==actor && job["verification"]["fileMissing"]==true{
+        response["reportedFailure"]=json!(true);
+    }
     if changed
         && (input["action"] == "submit" || !foreground)
         && let Some(text) = message
@@ -913,17 +958,21 @@ pub(super) fn admit_scoped(turn: &Turn, call: &Value, attachment:bool) -> Result
     };
     c.execute("INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at) VALUES(?,?,?,?,?,?,?,?,?,?)",
         params![turn.sid,member,turn.run_id,required(call,"id")?,name,current.as_ref().map(|v|&v.0),expected,digest(&json!([allowed,binding,attachment])),decision,now_ms()])?;
+    let audit=c.last_insert_rowid();
+    if expected.is_some() && expected==current.as_ref().map(|v|v.1.as_str()) {
+        proof::start(&c,turn,call,audit,binding.as_deref(),!matches!(decision,"started"|"exempt"))?;
+    }
     if !matches!(decision, "started" | "exempt") {
         return Err(invalid(format!(
             "{decision}：本次未执行 {name}。先用 group_work list 查看工作，单独 claim 成功后再调用此工具"
         )));
     }
     if decision == "started" && turn.direct_owner {
-        automatic::remember_read(turn, c.last_insert_rowid(), name, &call["input"]);
+        automatic::remember_read(turn, audit, name, &call["input"]);
     }
     Ok(Admission {
         core: turn.core.clone(),
-        seq: c.last_insert_rowid(),
+        seq: audit,
         binding,
     })
 }
@@ -934,8 +983,14 @@ impl Admission {
         Ok(())
     }
     pub(super) fn finish(self, success: bool) -> Result<(), RpcError> {
+        self.settle(if success {"ok"} else {"failed"},None,None)
+    }
+    pub(super) fn settle(self, outcome:&str,generation:Option<&str>,artifact:Option<&str>)->Result<(),RpcError>{
+        let success=matches!(outcome,"ok"|"disabled");
         let mut c = db(&self.core)?;
         let tx = c.transaction()?;
+        tx.execute("UPDATE work_proofs SET outcome=?,generation=?,artifact=? WHERE audit=? AND outcome='pending'",
+            params![outcome,generation,artifact,self.seq])?;
         tx.execute(
             "UPDATE work_audit SET decision=CASE WHEN decision='exempt_running' THEN 'exempt' ELSE ? END WHERE seq=? AND decision IN ('started','exempt_running')",
             params![if success { "finished" } else { "tool_error" }, self.seq],
@@ -1016,4 +1071,35 @@ pub(super) fn external_action(
         input,
     )?
     .1)
+}
+
+pub(super) fn review_summary(c:&Connection,sid:&str,id:&str)->RpcResult{
+    Ok(list(c,sid,Some(id),false)?["verification"].clone())
+}
+
+// A review wake is for a specific set of submissions. Ordinary routing,
+// pending work on other sends and an incoming new submission do not block it.
+pub(super) fn review_pending(c: &Connection, t: &Turn) -> Result<bool, RpcError> {
+    Ok(!review_ids(c,t)?.is_empty())
+}
+
+pub(super) fn closing_ids(t:&Turn) -> Result<BTreeSet<String>,RpcError>{
+    let mut ids=review_ids(&*db(&t.core)?,t)?;
+    ids.extend(active_id(t)?);
+    Ok(ids)
+}
+
+fn review_ids(c:&Connection,t:&Turn) -> Result<BTreeSet<String>,RpcError>{
+    let (Some(member), Some(ids)) = (t.member(), t.lease["reviewWorkIds"].as_array()) else {
+        return Ok(BTreeSet::new());
+    };
+    if ids.is_empty() || owner(c, &t.sid)?.as_deref() != Some(member) {
+        return Ok(BTreeSet::new());
+    }
+    let mut q=c.prepare("SELECT id FROM group_work WHERE sid=?1 AND request_id=?2
+        AND state='submitted' AND id IN (SELECT value FROM json_each(?3))
+        AND coalesce(published_seq,0)>coalesce((SELECT history_after_seq FROM group_members
+            WHERE group_session_id=?1 AND id=?4),-1)")?;
+    Ok(q.query_map(params![t.sid, t.lease["requestId"].as_str(), json!(ids).to_string(), member],
+        |row|row.get(0))?.collect::<rusqlite::Result<_>>()?)
 }

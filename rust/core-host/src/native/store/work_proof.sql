@@ -1,0 +1,14 @@
+-- The outcome of an exempt call is independent of its permission decision.
+CREATE INDEX IF NOT EXISTS work_audit_execution ON work_audit(execution,seq);
+CREATE TABLE IF NOT EXISTS work_goals(
+  work TEXT PRIMARY KEY REFERENCES group_work(id) ON DELETE CASCADE, goals TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS work_proofs(
+  audit INTEGER PRIMARY KEY REFERENCES work_audit(seq) ON DELETE CASCADE,
+  kind TEXT NOT NULL, target TEXT NOT NULL, source TEXT NOT NULL,
+  batch TEXT NOT NULL, outcome TEXT NOT NULL, generation TEXT, artifact TEXT
+);
+CREATE TABLE IF NOT EXISTS work_reviews(
+  execution TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  proof TEXT NOT NULL, summary TEXT NOT NULL
+);

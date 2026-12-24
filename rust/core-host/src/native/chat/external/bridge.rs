@@ -202,7 +202,7 @@ impl Binding {
         let mut defs = Value::Array(self.catalog.clone());
         work::surface(turn, &self.cfg, &mut String::new(), &mut defs)?;
         if self.recovery.lock().unwrap().closing {
-            model::recovery::restrict(&mut defs, model::control_name(turn), turn.work_execution.is_some());
+            model::recovery::restrict(&mut defs, model::control_name(turn), !work::closing_ids(turn)?.is_empty());
         }
         Ok(defs)
     }
@@ -309,9 +309,9 @@ impl Binding {
             return Ok(text("本轮已结束。", true));
         }
         if closing {
-            let active = work::active_id(&self.turn)?;
+            let active = work::closing_ids(&self.turn)?;
             if !model::recovery::closing_action(name, &input, model::control_name(&self.turn),
-                active.is_some() && input["id"].as_str() == active.as_deref()) {
+                input["id"].as_str().is_some_and(|id|active.contains(id))) {
                 self.stop_blocked();
                 return Ok(text("本轮只能说明已有结果或限制。", true));
             }

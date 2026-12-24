@@ -357,6 +357,7 @@ impl Attempt {
         turn.check()?;
         let closing = self.recovery.closing;
         let grant = json!([turn.work_execution, digest(defs)]);
+        work::proof::refused(turn,calls)?;
         let errors: Vec<_> = calls.iter().map(|call| {
             let offered = defs.as_array().is_some_and(|items| {
                 items.iter().any(|d| d["name"] == call["name"])
@@ -620,6 +621,10 @@ pub(super) async fn request(
             };
             if let GatewayEvent::Uploaded{sha256,bytes}=ev {
                 if !summary {
+                    if let Some(reviews)=turn.review_versions.lock().unwrap().as_ref()
+                        && !reviews.is_empty(){
+                        record.data["workReviews"]=json!(reviews);
+                    }
                     let delivered=participation::uploaded(turn,messages,false)?;
                     if !delivered.is_empty(){record.data["participationEvents"]=json!(delivered);}
                 }
@@ -811,6 +816,10 @@ pub(super) fn control(
     if turn.member().is_some() && work::command_pending(turn).map_err(|e|e.message)? {
         return Ok(Reply{pass:true,natural:true,..Default::default()});
     }
+    if turn.lease["reviewWorkIds"].is_array()
+        && work::review_pending(&*db(&turn.core).map_err(|e|e.message)?, turn).map_err(|e|e.message)? {
+        return Err("请先用 group_work 验收、退回或报告失败。".into());
+    }
     if turn.speech.is_some()
         && work::snapshot(turn).map_err(|e| e.message)?.is_some()
         && !work::automatic::active_auto(turn).map_err(|e|e.message)?
@@ -995,7 +1004,7 @@ async fn wait_for_tool(turn: &Turn, name: &str, operation: impl std::future::Fut
                         "已停止等待生图，上游结果未知，可能已计费，请勿自动重新生成。"
                     }}))
             } else {
-                Ok(json!({"ok":false,"cancelled":true,
+                Ok(json!({"ok":false,"unknown":true,"cancelled":true,
                     "error":"已停止等待 MCP，请核对原操作的结果，避免重复执行。"}))
             }
         },
@@ -1070,7 +1079,7 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
         if let Ok(v)=&result && v["status"]==crate::native::video_jobs::ACCEPTED {
             group::watch_video(task,admission,required(v,"job_id")?.to_string(),cfg).await?;
         }else{
-            admission.finish(result.as_ref().is_ok_and(|v|v["ok"]==true))?;
+            admission.settle(work::proof::outcome("generate_video",&result),None,work::proof::artifact("generate_video",&result))?;
         }
         return result;
     }
@@ -1119,9 +1128,10 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
         return result;
     }
     let name = required(&call, "name")?;
+    let mut recorded = None;
     let result = if matches!(name, "mcp_register" | "mcp_unregister" | "mcp_list") {
-        wait_for_tool(&task, name, super::super::mcp::manage(&task.core, name, &call["input"],
-            |conn| work::recheck_locked(principal, name, conn))).await
+        wait_for_tool(&task, name, super::super::mcp::manage_recorded(&task.core, name, &call["input"],
+            |conn| work::recheck_locked(principal, name, conn), &mut recorded)).await
     } else if let Some(binding) = &admission.binding {
         let principal = principal.clone();
         let key = binding.clone();
@@ -1142,11 +1152,11 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
         db(&task.core)?.execute("INSERT OR IGNORE INTO automatic_artifacts(execution,attachment)
             SELECT execution,? FROM automatic_work WHERE execution=?",params![id,exec])?;
     }
-    admission.finish(
-        result
-            .as_ref()
-            .is_ok_and(|v| v["ok"] != false && v["error"].is_null()),
-    )?;
+    let generation=if name.starts_with("mcp__"){
+        cfg.template["_mcpSources"][name][1].as_str().map(str::to_owned)
+    } else {recorded};
+    let artifact=work::proof::artifact(name,&result);
+    admission.settle(work::proof::outcome(name,&result),generation.as_deref(),artifact)?;
     result
 }
 
@@ -1296,8 +1306,11 @@ fn tool_groups(calls: &[Value], limit: usize) -> Vec<(usize, usize)> {
     crate::execution::plan_tool_groups(&names, &read_only, limit)
 }
 
-fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
+pub(super) fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     super::super::mcp::redact_call(&mut call);
+    if call["name"]=="group_work" && output.as_ref().is_ok_and(|v|v["reportedFailure"]==true) {
+        call["reportedFailure"]=json!(true);
+    }
     let cancelled = output.as_ref().is_err_and(|err| err.message == "cancelled");
     let value = output.unwrap_or_else(|err| json!({"ok":false,"error":err.message}));
     let status = if cancelled || value["cancelled"] == true || (call["name"] == "run_command" && value["status"] == "killed") {
@@ -1329,6 +1342,7 @@ fn deliver(turn: &Turn, mut call: Value, output: RpcResult) -> RpcResult {
     if let Some(info)=value.get("videoRead"){call["videoRead"]=info.clone();}
     if call["name"]=="group_work" && call["input"]["action"]=="submit" && value["ok"]==true
         && serde_json::from_str::<Value>(&text).ok().is_some_and(|j|
+            j["verification"]["pendingMedia"]!=true &&
             matches!(j["messageDelivery"]["status"].as_str(),Some("published"|"queued"))) {
         call["submittedNote"]=json!(true);
     }
@@ -1417,7 +1431,7 @@ fn refused_catalog(
             checked.as_array_mut().unwrap().retain(|d| d["name"] == ctl);
         }
     }
-    let active_id = if closing { work::active_id(turn)? } else { None };
+    let closing_ids = if closing { work::closing_ids(turn)? } else { Default::default() };
     for call in calls.iter_mut() {
         if let Err(e) = media::preflight(turn, cfg, call) {
             turn.check()?;
@@ -1430,7 +1444,7 @@ fn refused_catalog(
             || !checked.as_array().is_some_and(|v| v.iter().any(|d| d["name"] == name))
             || attempt.recovery.uncertain(name, &call["input"])
             || (closing && !recovery::closing_action(name, &call["input"], ctl,
-                active_id.is_some() && call["input"]["id"].as_str() == active_id.as_deref()))
+                call["input"]["id"].as_str().is_some_and(|id|closing_ids.contains(id))))
             || (calls.len()>1 && matches!(name, "group_route" | "group_react" | "group_work"))
     });
     Ok(reject.then_some(checked))
@@ -1561,7 +1575,7 @@ pub(super) async fn execute(
             if work::command_pending(&scoped)? {
                 return Ok(Reply { pass: true, natural: true, ..Default::default() });
             }
-            recovery::restrict(&mut defs, control_name(&scoped), scoped.work_execution.is_some());
+            recovery::restrict(&mut defs, control_name(&scoped), !work::closing_ids(&scoped)?.is_empty());
         }
         let purpose = if corrections > previous_corrections || attempt.reviews > 0 {
             "correction"
@@ -1649,7 +1663,12 @@ pub(super) async fn execute(
             let invalid_submission = refused.iter().any(|c| matches!(c["name"].as_str(),Some("group_route"|"group_react")));
             attempt.refuse_batch(turn, cfg, &reply, &refused, checked.as_ref().unwrap_or(&defs))?;
             if invalid_submission {
-                attempt.correct(&mut corrections, "请单独使用本轮发言工具提交有效答复")?;
+                let hint=if defs.as_array().is_some_and(|d|d.iter().any(|v|v["name"]==ctl)){
+                    "请单独使用本轮发言工具提交有效答复"
+                }else{
+                    "请先用 group_work 处理当前工作"
+                };
+                attempt.correct(&mut corrections,hint)?;
             }
             continue;
         }
@@ -1840,9 +1859,12 @@ pub(super) async fn execute(
         }
         if saved.is_empty() {
             correction = Some(format!("missing_{ctl}"));
-            attempt
-                .messages
-                .push(json!({"role":"user","content":format!("请以 {ctl} 收尾。")}));
+            let hint=if defs.as_array().is_some_and(|d|d.iter().any(|v|v["name"]==ctl)){
+                format!("请以 {ctl} 收尾。")
+            }else{
+                "请用 group_work 处理当前工作。".to_owned()
+            };
+            attempt.messages.push(json!({"role":"user","content":hint}));
         } else {
             let private = turn.member().is_some();
             if private && controls > 0 {
@@ -1867,7 +1889,7 @@ pub(super) async fn execute(
                 if turn.member().is_some() && turn.delegated_by.is_none()
                     && correction.is_none() && attempt.experiment.is_empty()
                     && !turn.cancelled() && (saved.iter().any(|v| v["background"]==true)
-                    || (saved.len()==1 && saved[0]["submittedNote"]==true && turn.mode()=="reaction"
+                    || (saved.len()==1 && (saved[0]["submittedNote"]==true || saved[0]["reportedFailure"]==true) && turn.mode()=="reaction"
                         && !turn.direct_owner)) {
                     // The watcher holds the request and owns the next wake. There
                     // is no model decision to make until a terminal result exists.

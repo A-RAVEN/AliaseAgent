@@ -170,7 +170,13 @@ pub(super) fn save(cfg: &mut Value, args: &Value) -> Result<(), RpcError> {
         .as_object()
         .ok_or_else(|| invalid("providers 必须是对象"))?;
     let existing = &cfg["providers"];
-    let mut next = json!({});
+    // Adding a local endpoint must not require a round trip of private settings.
+    let add_only = match args.get("addOnly") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid("addOnly 必须为布尔值")),
+    };
+    let mut next = if add_only {existing.clone()} else {json!({})};
     let mut rename = std::collections::HashMap::new();
     for (raw, spec) in specs {
         let name = raw.trim();
@@ -183,6 +189,9 @@ pub(super) fn save(cfg: &mut Value, args: &Value) -> Result<(), RpcError> {
         if name == templates::AGY && existing.get(name).is_none()
             && cfg["agent_types"].as_object().is_some_and(|types| types.values().any(|t| t["provider"] == name)) {
             return Err(invalid("该名称已被本地 Antigravity 模板引用，请换名登记"));
+        }
+        if add_only && spec.get("rename_from").is_some(){
+            return Err(invalid("仅新增时不能改名"));
         }
         let kind = optional(spec, "kind")?.unwrap_or("").trim();
         if !matches!(kind, "" | "codex" | "antigravity") {
@@ -669,4 +678,19 @@ async fn codex_models(core: &Core, p: &Value) -> Value {
             .unwrap_or_else(now)
     );
     out
+}
+
+#[test]
+fn additive_local_provider_keeps_existing_records() {
+    let mut cfg=json!({"providers":{"daily":{"private_option":"untouched","api_key":"kept"}},"agent_types":{}});
+    let entry=cfg["providers"]["daily"].clone();
+    let p=json!({"addOnly":true,"providers":{"local":{"api_key":"local","base_url":"http://127.0.0.1:18888"}}});
+    save(&mut cfg,&p).unwrap();
+    assert_eq!(cfg["providers"]["daily"],entry);
+    let after=cfg.clone();
+    assert!(save(&mut cfg,&p).is_err());
+    let mut bad=p.clone();
+    bad["addOnly"]=json!("true");
+    assert!(save(&mut cfg,&bad).is_err());
+    assert_eq!(after,cfg);
 }

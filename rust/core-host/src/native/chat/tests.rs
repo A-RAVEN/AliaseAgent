@@ -2501,6 +2501,10 @@ async fn mcp_registration_catalog_scope_and_redaction() {
 #[ignore = "dedicated process with the actual filesystem MCP server"]
 async fn mcp_authorized_member_uses_discovered_service() {
     let scratch=Scratch::new();
+    let path=scratch.0.join("config.json");
+    let mut settings:Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    settings["agent_types"]["general"]["tools"]=json!(["mcp_register","mcp_unregister","mcp_list"]);
+    fs::write(path,settings.to_string()).unwrap();
     let (core,_frames)=with_events(&scratch);
     let sid=tracked_group(&core);
     let mut a=work_turn(&core,&sid,"A");
@@ -2513,7 +2517,7 @@ async fn mcp_authorized_member_uses_discovered_service() {
         "args":[std::env::var("ALIAS_TEST_FS").unwrap(),sample]});
     let public="mcp__documents__read_text_file";
     let method=|name:&str,id:&str,input:Value|json!({"name":name,"id":id,"input":input});
-    cfg.names=vec!["mcp_register".into(),"mcp_unregister".into(),"mcp_list".into()];
+    assert!(cfg.names.iter().any(|name|name=="mcp_register"));
     let (_,mut defs)=cfg.surface(&a);
     let refresh=|cfg:&mut model::Config,defs:&mut Value|crate::native::mcp::refresh(&mut cfg.names,&mut cfg.template,defs);
     refresh(&mut cfg,&mut defs);
@@ -2988,4 +2992,232 @@ async fn voluntary_end_does_not_discharge_assignments_or_unanswered_solo_request
     db(&core).unwrap().execute("UPDATE group_members SET removed_at=1 WHERE id='B'",[]).unwrap();
     assert!(!model::optional_end(&turn).unwrap());
     turn.finish();
+}
+
+#[tokio::test]
+async fn work_proof_blocks_all_failed_even_with_successful_noise() {
+    let scratch=Scratch::new();
+    let (core,_frames)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let host=work_turn(&core,&sid,"A");
+    let mut t=work_turn(&core,&sid,"B");
+    let j=work_call(&host,"post",publish_input("read")).unwrap()[0].clone();
+    work_call(&t,"take",json!({"action":"claim","id":j["id"]})).unwrap();
+    t.work_execution=work::snapshot(&t).unwrap();
+    let submit=json!({"action":"submit","id":j["id"]});
+    let bad=json!({"id":"registration","name":"mcp_register","input":{"name":"box","url":"private","command":"private"}});
+    work::admit(&t,&bad).unwrap().finish(false).unwrap();
+    work::admit(&t,&json!({"id":"clock","name":"get_current_time"})).unwrap().finish(true).unwrap();
+    work::admit(&t,&json!({"id":"other","name":"read_file","input":{"path":"other"}})).unwrap().finish(true).unwrap();
+    assert!(work_call(&t,"submit",submit).unwrap_err().message.contains("work_evidence_missing"));
+    assert!(work_call(&host,"confirm",json!({"action":"confirm","id":j["id"]})).is_err());
+    let row=work_call(&host,"check",json!({"action":"list"})).unwrap()[0].clone();
+    assert_eq!(row["state"],"active");
+    assert_eq!(row["verification"]["ready"],false);
+    assert!(!row.to_string().contains("private"));
+    assert_eq!(db(&core).unwrap().query_row("SELECT count(*) FROM work_events WHERE action IN ('submit','confirm')",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    work_call(&t,"report",json!({"action":"fail","id":j["id"],"reason":"未能连接"})).unwrap();
+}
+
+#[tokio::test]
+async fn work_proof_goals_exempt_recovery_and_stale_review() {
+    let scratch=Scratch::new();
+    let (core,_frames)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let host=work_turn(&core,&sid,"A");
+    let mut t=work_turn(&core,&sid,"B");
+    let mut input=publish_input("read");
+    input["tasks"][0]["requiredResults"]=json!([{"tool":"read_file","target":"a"},{"tool":"read_file","target":"b"}]);
+    let id=work_call(&host,"post",input).unwrap()[0]["id"].clone();
+    let act=|action:&str|json!({"action":action,"id":id});
+    let read=|t:&Turn,name:&str,success|work::admit(t,&json!({"id":new_id(),"name":"read_file","input":{"path":name}})).unwrap().finish(success).unwrap();
+    for round in ["first","again"]{
+        work_call(&t,round,act("claim")).unwrap();
+        t.work_execution=work::snapshot(&t).unwrap();
+        assert!(work_call(&t,"empty",act("submit")).is_err());
+        t.response_id=Some(new_id());
+        read(&t,"a",false);
+        read(&t,"a",true);
+        read(&t,"unrelated",true);
+        assert!(work_call(&t,"partial",act("submit")).is_err());
+        read(&t,"b",true);
+        assert!(work_call(&t,"sibling",act("submit")).is_err());
+        t.response_id=Some(new_id());
+        read(&t,"a",true);
+        work_call(&t,&new_id(),act("submit")).unwrap();
+        if round=="first"{
+            let mut system=String::new();
+            work::configure(&host,&mut system,&mut json!([])).unwrap();
+            assert!(system.contains("文件读取") && system.contains("已恢复"));
+            let mut back=act("reopen");back["reason"]=json!("请核对新版");
+            work_call(&host,"back",back).unwrap();
+        }
+    }
+    assert!(work_call(&host,"late",act("confirm")).unwrap_err().message.contains("work_version_changed"));
+    work::configure(&host,&mut String::new(),&mut json!([])).unwrap();
+    let done=work_call(&host,"fresh",act("confirm")).unwrap();
+    assert_eq!(done["state"],"done");
+    assert_eq!(done["verification"]["recovered"],true);
+    assert_eq!(work_call(&host,"fresh",act("confirm")).unwrap(),done);
+}
+
+#[tokio::test]
+async fn work_proof_preserves_text_but_denies_unverified_operations() {
+    for status in ["text","unknown","postponed","private","preflight","legacy"]{
+        let scratch=Scratch::new();
+        let (core,_frames)=with_events(&scratch);
+        let sid=tracked_group(&core);
+        let mut t=work_turn(&core,&sid,"A");
+        let j=publish_then_claim(&t,"take","proof");
+        t.work_execution=work::snapshot(&t).unwrap();
+        let call=json!({"id":"c","name":"read_file","input":{"path":"file"}});
+        match status{
+            "text"=>{},
+            "legacy"=>{db(&core).unwrap().execute("DELETE FROM work_goals",[]).unwrap();},
+            "preflight"=>work::proof::refused(&t,&[call]).unwrap(),
+            "postponed"=>{let _a=work::admit(&t,&call).unwrap();},
+            "private"=>work::admit(&t,&call).unwrap().settle("ok",None,Some("hidden")).unwrap(),
+            _=>work::admit(&t,&call).unwrap().settle("unknown",None,None).unwrap()
+        }
+        let s=work_call(&t,"submit",json!({"action":"submit","id":j["id"]}));
+        assert_eq!(s.is_ok(),status=="text","{status} {s:?}");
+    }
+    for s in ["failed","superseded"]{
+        assert_eq!(work::proof::outcome("mcp_register",&Ok(json!({"ok":true,"state":s}))),"failed");
+    }
+    assert_eq!(work::proof::outcome("mcp__box__read",&Ok(json!({"isError":true}))),"failed");
+}
+
+#[tokio::test]
+async fn work_proof_only_offer_valid_completion_actions() {
+    let scratch=Scratch::new();
+    let (core,_frames)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let mut t=work_turn(&core,&sid,"A");
+    let j=publish_then_claim(&t,"claim","proof");
+    let floor=Arc::new(AsyncMutex::new(()));
+    t.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
+    let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+    for active in [true,false]{
+        let mut system=String::new();
+        let mut defs=json!([{"name":"group_route"},{"name":"group_react"}]);
+        work::configure(&t,&mut system,&mut defs).unwrap();
+        speech::configure(&mut system,&mut defs);
+        work::surface(&mut t,&cfg,&mut system,&mut defs).unwrap();
+        let present=|name:&str|defs.as_array().unwrap().iter().any(|v|v["name"]==name);
+        assert_eq!(present("group_route"),!active);
+        assert_eq!(present("group_react"),!active);
+        assert!(present("group_send") && present("group_work"));
+        if active{work_call(&t,"submit",json!({"action":"submit","id":j["id"]})).unwrap();}
+    }
+}
+
+#[tokio::test]
+async fn work_proof_review_wake_cannot_end_with_only_a_verbal_confirmation() {
+    let scratch=Scratch::new();
+    let (core,_frames)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let mut host=work_turn(&core,&sid,"A");
+    let mut t=work_turn(&core,&sid,"B");
+    let id=work_call(&host,"post",publish_input("notice")).unwrap()[0]["id"].clone();
+    let act=|action:&str|json!({"action":action,"id":id});
+    work_call(&t,"take",act("claim")).unwrap();
+    t.work_execution=work::snapshot(&t).unwrap();
+    work_call(&t,"send",act("submit")).unwrap();
+    let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+    let call=json!({"name":"group_react","input":{"pass":false,"message":"已验收"}});
+    host.lease["reviewWorkIds"]=json!(["other"]);
+    assert!(!work::review_pending(&db(&core).unwrap(),&host).unwrap());
+    host.lease["reviewWorkIds"]=json!([id]);
+    for pending in [true,false] {
+        let mut system=String::new();
+        let mut tools=json!([{"name":"group_react"},{"name":"group_route"}]);
+        work::configure(&host,&mut system,&mut tools).unwrap();
+        work::surface(&mut host,&cfg,&mut system,&mut tools).unwrap();
+        for name in ["group_react","group_route"] {
+            assert_eq!(tools.as_array().unwrap().iter().any(|t|t["name"]==name),!pending);
+        }
+        assert_eq!(model::control(&call,false,&[],"A",&host).is_err(),pending);
+        let allowed=work::closing_ids(&host).unwrap();
+        assert_eq!(allowed.contains(id.as_str().unwrap()),pending);
+        if pending {
+            model::recovery::restrict(&mut tools,"group_react",!allowed.is_empty());
+            assert_eq!(tools.as_array().unwrap().len(),1);
+            assert_eq!(tools[0]["name"],"group_work");
+            assert_eq!(tools[0]["input_schema"]["properties"]["action"]["enum"],json!(["fail","cancel"]));
+            work_call(&host,"accept",act("confirm")).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn work_proof_formal_text_target_needs_real_delivery() {
+    let scratch=Scratch::new();
+    let (core,_frames)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let host=work_turn(&core,&sid,"A");
+    let mut t=work_turn(&core,&sid,"B");
+    let mut input=publish_input("notice");
+    input["tasks"][0]["requiredResults"]=json!([{"tool":"group_work","target":"text"}]);
+    let id=work_call(&host,"post",input).unwrap()[0]["id"].clone();
+    let act=|a:&str|json!({"action":a,"id":id});
+    work_call(&t,"take",act("claim")).unwrap();
+    t.work_execution=work::snapshot(&t).unwrap();
+    assert!(work_call(&t,"empty",act("submit")).is_err());
+    let floor=Arc::new(AsyncMutex::new(()));
+    t.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
+    let mut submit=act("submit");
+    submit["message"]=json!("周日十点去花展");
+    work_call(&t,"deliver",submit).unwrap();
+    assert_eq!(work_call(&host,"accept",act("confirm")).unwrap()["state"],"done");
+}
+
+#[tokio::test]
+async fn work_proof_media_receipts_require_public_delivery_before_confirmation() {
+    for (name,raw) in [
+        ("audio_export",json!({"ok":true,"audioRead":{"attachmentId":"vid_wav"}})),
+        ("music_midi",json!({"ok":true,"audioRead":{"attachmentId":"vid_midi"}})),
+        ("generate_image",json!({"attachment_id":"img_result"})),
+        ("generate_video",json!({"ok":true,"video_id":"vid_ready","status":"ready"})),
+        ("generate_video",json!({"video":"vid_watched","status":"ready"}))
+    ] {
+        let result=Ok(raw);
+        let scratch=Scratch::new();
+        let (core,_frames)=with_events(&scratch);
+        let sid=tracked_group(&core);
+        let host=work_turn(&core,&sid,"A");
+        let mut t=work_turn(&core,&sid,"B");
+        let mut input=publish_input("media");
+        input["tasks"][0]["requiredResults"]=json!([{"tool":"text"},{"tool":name}]);
+        let id=work_call(&host,"post",input).unwrap()[0]["id"].clone();
+        let act=|a:&str|json!({"action":a,"id":id});
+        work_call(&t,"take",act("claim")).unwrap();
+        t.work_execution=work::snapshot(&t).unwrap();
+        let key=work::proof::artifact(name,&result).unwrap();
+        work::admit(&t,&json!({"id":"create","name":name,"input":{}})).unwrap()
+             .settle(work::proof::outcome(name,&result),None,Some(key)).unwrap();
+        let floor=Arc::new(AsyncMutex::new(()));
+        t.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
+        let mut submit=act("submit");
+        submit["message"]=json!("已完成剪辑");
+        let send=json!({"id":"deliver","name":"group_work","input":submit});
+        let output=work::manage(&t,&send);
+        let receipt=model::deliver(&t,send,output).unwrap();
+        assert_eq!(receipt["status"],"done");
+        assert_ne!(receipt["submittedNote"],true);
+        assert!(work_call(&host,"no",act("confirm")).unwrap_err().message.contains("成品尚未交付"));
+        let cfg=model::Config::load(&core,&sid,Some("B")).unwrap();
+        let mut defs=json!([{"name":"group_react"}]);
+        work::surface(&mut t,&cfg,&mut String::new(),&mut defs).unwrap();
+        assert!(defs.as_array().unwrap().iter().any(|v|v["name"]=="group_react"));
+        if name=="generate_image" {
+            // Attachment authorization is checked at the publication boundary.
+            // This fixture supplies the public ledger row, not a generated image.
+            ledger::assistant(&t,&Reply{attachments:vec![key.to_owned()],text:"成果".into(),..Default::default()},false,&[]).unwrap();
+            assert_eq!(work_call(&host,"yes",act("confirm")).unwrap()["state"],"done");
+        }
+    }
+    for status in ["accepted","unknown","submitting","retrieving"] {
+        assert_eq!(work::proof::outcome("generate_video",&Ok(json!({"ok":true,"status":status}))),"unknown");
+    }
 }

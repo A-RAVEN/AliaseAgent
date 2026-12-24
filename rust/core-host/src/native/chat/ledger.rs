@@ -393,7 +393,7 @@ pub(in crate::native) const WORK_PROJECTION: &str = "
             WHEN 'unconfirmed' THEN '交付尚未确认'
             WHEN 'cancelled' THEN '已取消'
             WHEN 'step_failed' THEN '执行中断'
-            ELSE NULL END)
+            ELSE json_extract(m.content,'$.summary') END)
  FROM messages m LEFT JOIN group_work w
    ON w.sid=m.session_id AND w.id=json_extract(m.content,'$.workId')
  WHERE m.session_id=?1 AND m.visibility='work-event'";

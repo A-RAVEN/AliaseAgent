@@ -1,0 +1,535 @@
+//! Work receipts are separate from grant decisions. No tool bodies, arguments
+//! or user-controlled success messages enter the review projection.
+use super::*;
+
+pub(super) fn schema() -> Value {
+    json!({"type":"array","description":"需要实际操作时可指定必需的工具与目标。纯文字省略。",
+      "items":{"type":"object","properties":{"tool":{"type":"string"},"target":{"type":"string","description":"指定的文件路径、服务名称或资源编号"}},
+      "required":["tool"],"additionalProperties":false}})
+}
+
+fn control(name: &str) -> bool {
+    matches!(
+        name,
+        "group_work"
+            | "group_send"
+            | "group_react"
+            | "group_route"
+            | "group_read"
+            | "claim_work"
+            | "get_current_time"
+            | "mcp_list"
+            | "video_status"
+            | "job_status"
+            | "job_output"
+            | "read_spill"
+    )
+}
+
+fn kind(name: &str) -> &str {
+    match name {
+        "mcp_register_stdio" | "mcp_register_http" => "mcp_register",
+        _ => name,
+    }
+}
+
+fn label(tool: &str) -> &'static str {
+    match tool {
+        "read_file" => "文件读取",
+        "write_file" | "edit_file" => "文件修改",
+        "mcp_register" => "服务连接",
+        "mcp_unregister" => "服务移除",
+        "run_command" => "命令执行",
+        "generate_image" | "generate_video" | "audio_export" | "music_midi" => "媒体生成",
+        t if t.starts_with("mcp__") => "服务工具调用",
+        _ => "工具操作",
+    }
+}
+
+fn key(tool: &str, target: &str) -> String {
+    let path =
+        matches!(tool, "read_file" | "edit_file" | "write_file") || tool.starts_with("mcp__");
+    let value = if path && cfg!(windows) {
+        target.replace('\\', "/")
+    } else {
+        target.to_owned()
+    };
+    digest(&json!([tool, value]))
+}
+
+pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcError> {
+    let mut goals = Vec::new();
+    if let Some(raw) = task.get("requiredResults") {
+        for g in raw
+            .as_array()
+            .ok_or_else(|| invalid("requiredResults 必须是数组"))?
+        {
+            let name = required(g, "tool")?;
+            if name.trim().is_empty()
+                || (control(name) && !(name == "group_work" && g["target"] == "text"))
+                || g.as_object()
+                    .unwrap()
+                    .keys()
+                    .any(|k| !matches!(k.as_str(), "tool" | "target"))
+            {
+                return Err(invalid("请指定需要核对的实际操作和目标"));
+            }
+            // A formal text submission is a delivery requirement, never an operation.
+            let tool = if name == "group_work" {
+                "text"
+            } else {
+                kind(name)
+            };
+            let target = if tool == "text" {
+                if g.get("target").is_some() && g["target"] != "text" {
+                    return Err(invalid("文字交付不接受其他目标"));
+                }
+                None
+            } else if g.get("target").is_some() {
+                let t = required(g, "target")?;
+                if t.trim().is_empty() {
+                    return Err(invalid("工作目标不能为空"));
+                }
+                Some(key(tool, t))
+            } else {
+                None
+            };
+            let goal = json!({"tool":tool,"target":target});
+            if !goals.contains(&goal) {
+                goals.push(goal);
+            }
+        }
+    }
+    c.execute(
+        "INSERT INTO work_goals(work,goals) VALUES(?,?)",
+        params![id, json!(goals).to_string()],
+    )?;
+    Ok(())
+}
+
+pub(super) fn start(
+    c: &Connection,
+    turn: &Turn,
+    call: &Value,
+    seq: i64,
+    source: Option<&str>,
+    failed: bool,
+) -> Result<(), RpcError> {
+    let tool = kind(required(call, "name")?);
+    if control(tool) {
+        return Ok(());
+    }
+    let args = &call["input"];
+    let field = match tool {
+        "mcp_register" | "mcp_unregister" => Some("name"),
+        "read_file" | "write_file" | "edit_file" => Some("path"),
+        t if t.starts_with("mcp__") => Some("path"),
+        _ => None,
+    };
+    let target = field
+        .and_then(|f| args[f].as_str())
+        .or_else(|| {
+            ["video_id", "audio_id", "attachment_id"]
+                .iter()
+                .find_map(|k| args[*k].as_str())
+        })
+        .filter(|t| !t.is_empty())
+        .map(|t| key(tool, t))
+        .unwrap_or_else(|| digest(&json!([tool, args])));
+    let batch = turn.response_id.clone().unwrap_or_else(new_id);
+    c.execute(
+        "INSERT INTO work_proofs(audit,kind,target,source,batch,outcome) VALUES(?,?,?,?,?,?)",
+        params![
+            seq,
+            tool,
+            target,
+            source.unwrap_or_default(),
+            batch,
+            if failed { "failed" } else { "pending" }
+        ],
+    )?;
+    Ok(())
+}
+
+pub(in crate::native::chat) fn refused(turn: &Turn, calls: &[Value]) -> Result<(), RpcError> {
+    let (Some(member), Some(exec)) = (turn.member(), turn.work_execution.as_deref()) else {
+        return Ok(());
+    };
+    let mut c = db(&turn.core)?;
+    let tx = c.transaction()?;
+    let Some((id, current)) = active(&tx, turn, member)? else {
+        return Ok(());
+    };
+    if current != exec {
+        return Ok(());
+    }
+    for call in calls {
+        let Some(tool) = call["name"].as_str() else {
+            continue;
+        };
+        if control(tool) {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO work_audit(sid,member,run,call_id,tool,work,execution,policy,decision,at)
+            VALUES(?,?,?,?,?,?,?,'preflight','not_executed',?)",
+            params![
+                turn.sid,
+                member,
+                turn.run_id,
+                call["id"].as_str().unwrap_or(""),
+                tool,
+                id,
+                exec,
+                now_ms()
+            ],
+        )?;
+        start(&tx, turn, call, tx.last_insert_rowid(), None, true)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn produces_media(name: &str) -> bool {
+    matches!(
+        name,
+        "generate_image" | "generate_video" | "music_midi" | "audio_export"
+    )
+}
+
+pub(in crate::native::chat) fn artifact<'a>(name: &str, result: &'a RpcResult) -> Option<&'a str> {
+    let row = result.as_ref().ok()?;
+    match name {
+        "generate_image" => row["attachment_id"].as_str(),
+        "generate_video" => row["video_id"].as_str().or_else(|| row["video"].as_str()),
+        "music_midi" | "audio_export" => row["audioRead"]["attachmentId"]
+            .as_str()
+            .or_else(|| row["attachmentId"].as_str()),
+        _ => None,
+    }
+    .filter(|s| !s.is_empty())
+}
+
+pub(in crate::native::chat) fn outcome(name: &str, result: &RpcResult) -> &'static str {
+    let Ok(v) = result else {
+        return if name == "generate_video" {
+            "unknown"
+        } else {
+            "failed"
+        };
+    };
+    if name == "generate_video" {
+        return match v["status"].as_str() {
+            Some("ready") if v["ok"] != false && artifact(name, result).is_some() => "ok",
+            Some("failed" | "cancelled") => "failed",
+            None if v["ok"] == false && v["unknown"] != true => "failed",
+            _ => "unknown",
+        };
+    }
+    if name == "read_file"
+        && v["ok"] == false
+        && v["error"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("File not found:"))
+    {
+        return "file_missing";
+    }
+    if v["unknown"] == true || v["status"] == "unknown" {
+        return "unknown";
+    }
+    if v["ok"] == false || !v["error"].is_null() || v["isError"] == true || v["cancelled"] == true {
+        return "failed";
+    }
+    if produces_media(name) && artifact(name, result).is_none() {
+        return "failed";
+    }
+    if kind(name) == "mcp_register" {
+        return match v["state"].as_str() {
+            Some("connected") if v["tools"].is_array() => "ok",
+            Some("disabled") => "disabled",
+            _ => "failed",
+        };
+    }
+    if v["status"] == "accepted" || v["status"] == "running" {
+        return "unknown";
+    }
+    "ok"
+}
+
+#[derive(Debug)]
+struct Proof {
+    seq: i64,
+    tool: String,
+    target: String,
+    source: String,
+    batch: String,
+    state: String,
+    generation: Option<String>,
+    artifact: Option<String>,
+}
+
+fn receipts(c: &Connection, job: &Value) -> Result<Vec<Proof>, RpcError> {
+    let mut q=c.prepare("SELECT a.seq,p.kind,p.target,p.source,p.batch,p.outcome,p.generation,p.artifact
+      FROM work_audit a JOIN work_proofs p ON p.audit=a.seq WHERE a.work=? AND a.execution=? AND a.member=? ORDER BY a.seq")?;
+    Ok(q.query_map(
+        params![
+            job["id"].as_str(),
+            job["executionId"].as_str(),
+            job["runner"].as_str()
+        ],
+        |r| {
+            Ok(Proof {
+                seq: r.get(0)?,
+                tool: r.get(1)?,
+                target: r.get(2)?,
+                source: r.get(3)?,
+                batch: r.get(4)?,
+                state: r.get(5)?,
+                generation: r.get(6)?,
+                artifact: r.get(7)?,
+            })
+        },
+    )?
+    .collect::<rusqlite::Result<_>>()?)
+}
+
+fn goals(c: &Connection, job: &Value) -> Result<Option<Vec<Value>>, RpcError> {
+    let raw: Option<String> = c
+        .query_row(
+            "SELECT goals FROM work_goals WHERE work=?",
+            [job["id"].as_str()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(raw.map(|v| serde_json::from_str(&v)).transpose()?)
+}
+
+fn matches_goal(p: &Proof, g: &Value) -> bool {
+    g["tool"] == p.tool && (g["target"].is_null() || g["target"] == p.target)
+}
+
+fn recovered(rows: &[Proof], p: &Proof) -> bool {
+    rows.iter().any(|later| {
+        later.seq > p.seq
+            && later.batch != p.batch
+            && later.tool == p.tool
+            && later.target == p.target
+            && (p.source == later.source || p.source.is_empty())
+            && later.state == "ok"
+    })
+}
+
+fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), RpcError> {
+    let rows = receipts(c, job)?;
+    let goals = goals(c, job)?;
+    let mut missing = BTreeSet::new();
+    let mut verified = BTreeSet::new();
+    let mut restored = false;
+    let mut missing_file = false;
+    let mut state = Vec::new();
+    let required = goals.as_deref().unwrap_or_default();
+    if goals.is_none() {
+        missing.insert("历史执行依据");
+    }
+    for p in &rows {
+        state.push(json!([p.seq, p.state, p.generation, p.artifact]));
+        let effect = label(&p.tool);
+        let relevant = required.is_empty() || required.iter().any(|g| matches_goal(p, g));
+        match p.state.as_str() {
+            "ok" | "disabled" => {
+                if let Some(id) = p.artifact.as_deref() {
+                    let shared:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM messages m JOIN json_each(m.attachments) j
+                        WHERE m.session_id=? AND m.author=? AND m.visibility='public' AND json_extract(j.value,'$.id')=?)",
+                        params![sid,job["runner"].as_str(),id],|r|r.get(0))?;
+                    if !shared {
+                        missing.insert("成品尚未交付");
+                    }
+                }
+                if p.tool == "mcp_register" || p.tool.starts_with("mcp__") {
+                    let removed = rows.iter().any(|q| {
+                        q.seq > p.seq
+                            && q.tool == "mcp_unregister"
+                            && q.state == "ok"
+                            && p.generation.is_some()
+                            && q.generation == p.generation
+                    });
+                    let retired = removed && required.is_empty();
+                    if !retired
+                        && relevant
+                        && !super::super::super::mcp::proof_live(
+                            &p.tool,
+                            &p.source,
+                            p.generation.as_deref(),
+                        )
+                        && !recovered(&rows, p)
+                    {
+                        missing.insert("当前服务版本");
+                    }
+                }
+                verified.insert(if p.state == "disabled" {
+                    "已保存禁用配置"
+                } else {
+                    effect
+                });
+            }
+            "failed" | "file_missing" if recovered(&rows, p) => restored = true,
+            "file_missing" => {
+                missing_file = true;
+                missing.insert(effect);
+            }
+            "failed"
+                if !relevant
+                    && matches!(
+                        p.tool.as_str(),
+                        "list_dir" | "glob_file" | "grep_file" | "web_search"
+                    ) => {}
+            "unknown" => {
+                missing.insert("结果尚未核实");
+            }
+            _ => {
+                missing.insert(effect);
+            }
+        }
+    }
+    for goal in required {
+        if goal["tool"] == "text" {
+            let linked = match handoff::latest(c, sid, super::required(job, "id")?)? {
+                Some((seq, event))
+                    if event["action"] == "submit" && event["runner"] == job["runner"] =>
+                {
+                    c.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM group_task_evidence e
+                         JOIN messages m ON e.group_id=m.session_id AND m.seq=CAST(e.ref AS INTEGER)
+                         WHERE e.group_id=? AND e.kind='publicMessages' AND m.author=?
+                         AND m.visibility='public' AND length(trim(m.content))>0
+                         AND json_extract(e.detail,'$.source')='submit'
+                         AND json_extract(e.detail,'$.workSeq')=?)",
+                        params![sid, job["runner"].as_str(), seq],
+                        |r| r.get::<_, bool>(0),
+                    )?
+                }
+                _ => false,
+            };
+            if !linked {
+                missing.insert("文字成果尚未交付");
+            }
+            continue;
+        }
+        if !rows
+            .iter()
+            .any(|r| r.state == "ok" && matches_goal(r, goal))
+        {
+            missing.insert(label(goal["tool"].as_str().unwrap_or_default()));
+        }
+    }
+    let joined = |values: &BTreeSet<&str>| values.iter().copied().collect::<Vec<_>>().join("、");
+    let mut parts = Vec::new();
+    if !verified.is_empty() {
+        parts.push(format!("已有回执：{}", joined(&verified)))
+    }
+    if restored {
+        parts.push("先前失败已恢复".into())
+    }
+    if !missing.is_empty() {
+        parts.push(format!("尚缺依据：{}", joined(&missing)))
+    }
+    if parts.is_empty() {
+        parts.push("仅文字交付，未核实外部操作".into())
+    }
+    Ok((
+        digest(&json!([goals, state])),
+        json!({"pendingMedia":missing.contains("成品尚未交付"),"fileMissing":missing_file,"ready":missing.is_empty(),"summary":parts.join("。"),"successful":verified,"missing":missing,"recovered":restored}),
+    ))
+}
+
+pub(super) fn check(
+    c: &Connection,
+    sid: &str,
+    job: &Value,
+    action: &str,
+    input: &Value,
+) -> Result<(), RpcError> {
+    let exec = required(job, "executionId")?;
+    let (fingerprint, v) = project(c, sid, job)?;
+    // Formal workers release their grant before using the speech control
+    // that delivers generated attachments. A private file is never a receipt.
+    let awaiting_delivery = action == "submit"
+        && v["missing"].as_array().is_some_and(|missing| {
+            missing.iter().all(|item| match item.as_str() {
+                Some("文字成果尚未交付") => input["message"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty()),
+                Some("成品尚未交付") => true,
+                _ => false,
+            })
+        })
+        && receipts(c, job)?
+            .iter()
+            .filter(|r| r.artifact.is_some())
+            .all(|r| produces_media(&r.tool));
+    if v["ready"] != true && !awaiting_delivery {
+        return Err(invalid(format!(
+            "work_evidence_missing: {}。请补齐结果、退回或报告失败。",
+            v["summary"].as_str().unwrap_or_default()
+        )));
+    }
+    if action == "submit" {
+        c.execute(
+            "INSERT INTO work_reviews(execution,sid,proof,summary) VALUES(?,?,?,?)",
+            params![exec, sid, fingerprint, v.to_string()],
+        )?;
+    } else if !c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_reviews WHERE execution=? AND sid=? AND proof=?)",
+        params![exec, sid, fingerprint],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(invalid(
+            "work_version_changed: 交付依据已变化，请退回或报告失败",
+        ));
+    }
+    if action == "confirm" {
+        c.execute(
+            "UPDATE work_reviews SET summary=? WHERE execution=? AND sid=?",
+            params![v.to_string(), exec, sid],
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn decorate(c: &Connection, sid: &str, job: &mut Value) -> Result<(), RpcError> {
+    if job["executionId"].is_null() {
+        return Ok(());
+    }
+    if job["state"] == "done" {
+        if let Some(raw) = c
+            .query_row(
+                "SELECT summary FROM work_reviews WHERE execution=? AND sid=?",
+                params![job["executionId"].as_str(), sid],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            job["verification"] = serde_json::from_str(&raw)?;
+        }
+    } else {
+        job["verification"] = project(c, sid, job)?.1;
+    }
+    Ok(())
+}
+
+pub(super) fn remember(turn: &Turn, jobs: &Value) {
+    let mut seen = turn.review_versions.lock().unwrap();
+    *seen = Some(
+        jobs.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|j| j["state"] == "submitted")
+            .filter_map(|j| {
+                Some((
+                    j["id"].as_str()?.to_owned(),
+                    (j["updatedAt"].as_i64()?, j["verification"].clone()),
+                ))
+            })
+            .collect(),
+    );
+}

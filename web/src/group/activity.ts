@@ -67,6 +67,7 @@ export type WorkRecord = WorkEvent & {
   currentState?: string;
   currentUpdatedAt?: number | null;
   currentRunner?: string | null;
+  issue?: 'file_missing';
   summary?: string | null;
   runner?: string | null;
 };

@@ -126,6 +126,12 @@ pub(in crate::native::chat) fn surface(
             });
         }
         let mut detail = String::from("单独调用，按 id 操作。");
+        if actions.contains(&"submit") {
+            detail.push_str("submit 提交工作，message 可直接交付成果。无法完成用 fail 和 reason。");
+        }
+        if actions.contains(&"confirm"){
+            detail.push_str("confirm 验收，reopen 退回。");
+        }
         if can_publish {
             detail.push_str("publish 用 tasks 一次发布一项或多项。");
         }
@@ -134,10 +140,18 @@ pub(in crate::native::chat) fn surface(
         }
         item["description"] = json!(detail);
     }
+    let awaiting_decision = review_pending(&c, turn)?;
     tools.retain_mut(|item| {
         let Some(name) = item["name"].as_str() else {
             return false;
         };
+        // control() cannot release a member with unfinished explicit work.
+        // Keep speech, failure and job waits available, and restore the control
+        // immediately after the active grant ends.
+        if (awaiting_decision || (has_work && !automated && !running && turn.speech.is_some()))
+            && matches!(name,"group_react"|"group_route"){
+            return false;
+        }
         if matches!(
             name,
             "group_work"

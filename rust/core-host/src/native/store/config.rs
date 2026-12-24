@@ -152,6 +152,7 @@ pub(in crate::native) fn edit_mcp(
         || raw["mcp"].get("servers").is_some_and(|v| !v.is_object()) {
         return Err(invalid("配置文件或 mcp.servers 不是对象"));
     }
+    let removal = server.is_none();
     if let Some(value) = server {
         raw["mcp"]["servers"][name] = value;
     } else if raw["mcp"]["servers"].as_object_mut().and_then(|m|m.remove(name)).is_none() {
@@ -162,8 +163,9 @@ pub(in crate::native) fn edit_mcp(
     permit(&conn)?;
     write(&core.config, &raw).map_err(|_|internal("保存 MCP 配置失败"))?;
     *active = Some(runtime);
+    let previous = super::super::mcp::generation(name);
     super::super::mcp::apply(core,&raw["mcp"]);
-    let generation = super::super::mcp::generation(name);
+    let generation = if removal {previous} else {super::super::mcp::generation(name)};
     drop(active);
     drop(conn);
     event(core, "", "config.changed", json!({}));
@@ -430,6 +432,7 @@ pub(super) fn change(core: &Core, method: &str, p: &Value, mobile: bool) -> RpcR
         }
         "config.save" => {
             if mobile {
+                if p.get("addOnly").is_some(){return Err(invalid("仅限本机新增供应商"))}
                 providers::check_mobile(&cfg, p)?;
             }
             providers::save(&mut cfg, p)?;

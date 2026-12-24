@@ -133,7 +133,7 @@ pub(in crate::native::chat) async fn watch_video(
     let (stop,mut rx) = watch::channel(false);
     {
         let mut chain = turn.state.chain.lock().await;
-        if chain.job_stops.contains_key(&id) {return admission.finish(true)}
+        if chain.job_stops.contains_key(&id) {return admission.settle("unknown",None,None)}
         if turn.cancelled() || chain.run.is_none() || turn.lease["chainEpoch"] != chain.epoch
             || !chain.requests.get(&request).is_some_and(|r| !r.settled) {
             let _=jobs::pause_watch(&turn.core,&id,"原发送已结束");
@@ -178,9 +178,9 @@ pub(in crate::native::chat) async fn watch_video(
         let live=chain.run.is_some() && turn.lease["chainEpoch"]==chain.epoch &&
             chain.requests.get(&request).is_some_and(|r|!r.settled);
         let wake=live && !*rx.borrow() && valid();
-        let ok=outcome.as_ref().is_ok_and(|j|j["status"]==jobs::READY);
+        let result_state=work::proof::outcome("generate_video",&outcome);
         let result=async {
-            admission.finish(ok)?;
+            admission.settle(result_state,None,work::proof::artifact("generate_video",&outcome))?;
             if wake {
                 let notice=match outcome {
                     Ok(job)=>json!({"kind":"video","job_id":id,"status":job["status"],"video_id":job["video"],"message":jobs::status_text(&job)}),

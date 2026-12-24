@@ -286,7 +286,8 @@ pub(in crate::native::chat) fn settle(
         params![exec, json!(reply.attachments).to_string()],
         |r| r.get(0),
     )?;
-    let verified = videos_ok && images_ok && verified_calls(c, t, &exec)?;
+    let verified = videos_ok && images_ok && verified_calls(c, t, &exec)?
+        && list(c, &t.sid, Some(&id), false)?["verification"]["ready"] == true;
     if !verified
         || reply.presentation["audience"] == "group"
         || reply.presentation["attention"].is_string()

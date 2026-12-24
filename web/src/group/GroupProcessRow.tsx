@@ -151,7 +151,9 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
       aria-expanded={open} onClick={() => { if (!open && row.firstFolded) ensureHistory?.(row.firstFolded,true); reading[row.key] = !open; setOpen(!open); }}>
       <Chevron size={14} aria-hidden="true" />
       {running ? memberName(running.memberId) + ' 正在处理 · ' : ''}
-      {!open && failed.length > 0 && <span className="text-warn">{failed.length} 项工作未完成 · </span>}
+      {!open && failed.length > 0 && <span className="text-warn">{failed.length === 1 && failed[0].issue === 'file_missing'
+        ? '未找到文件，无法读取。请检查路径。'
+        : failed.length + ' 项工作未完成'} · </span>}
       {open ? '收起过程' : '查看过程'}
       {!!row.reminders?.length && <span className="text-accent"> · 成员有提醒（{row.reminders.map(memberName).join('、')}）</span>}
       {!!row.folded?.length && <span> · {row.folded.length} 条协作消息</span>}
@@ -164,6 +166,7 @@ export function GroupProcessRow({ row, videoDetail, groupId, client, memberName,
       {jobs.map(job => <details key={job.workId} open={job.state === 'failed'}>
         <summary className="cursor-pointer">{job.title} · {Object.hasOwn(states, job.state) ? states[job.state] : '状态未知'}</summary>
         {job.runner && <div>执行人 {memberName(job.runner)}</div>}
+        {job.issue === 'file_missing' && <div>未找到文件，无法读取。请检查路径。</div>}
         {job.summary && <div>{job.summary}</div>}
         <div>任务编号 {job.workId}</div>
       </details>)}

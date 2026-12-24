@@ -2062,3 +2062,11 @@ it('公开成员回答可以直接对照未挂载的历史音频',async()=>{
     expect(request).toHaveBeenCalledWith('audio.preview',expect.objectContaining({audioId:'vid_b',track:0,startMs:4000,endMs:12000}));
   }finally{cleanup();create.mockRestore();revoke.mockRestore()}
 });
+
+it('explains a missing file on the collapsed work row without private paths', () => {
+  renderGroup({members:[member('a','甲')],
+    timeline:[{seq:10,role:'user',author:null,authorName:null,content:'读一下文件'}],
+    workEvents:[{seq:11, clientSendId:'s', action:'fail', state:'failed', issue:'file_missing',
+      workId:'W1', actor:'a', title:'核对文件',summary:'尚缺依据：文件读取'}]});
+  expect(screen.getAllByText(/未找到文件，无法读取/)).toHaveLength(1);
+});

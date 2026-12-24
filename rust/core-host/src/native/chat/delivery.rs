@@ -167,7 +167,9 @@ impl History {
                 && related.iter().any(|e| e["action"] == "confirm")
             {
                 // Mixed-purpose answers are readable, but cannot cover another delivery.
-                v["reason"] = json!("unverified");
+                let confirmed_elsewhere=self.step(v).is_some_and(|s|s["routed"]==true)
+                    && related.iter().all(|e|self.valid_confirmation(e) && order(e)<order(v));
+                v["reason"] = if confirmed_elsewhere {json!("reply")} else {json!("unverified")};
                 continue;
             }
             v["position"] = json!("process");
@@ -439,6 +441,7 @@ mod tests {
             }
             h.assign(&mut rows);
             assert!(rows[5]["delivery"].is_null());
+            if case==0 {assert_eq!(rows[5]["reason"],"reply");}
             assert_eq!(mains(&rows), [945, 959, 971]);
         }
     }

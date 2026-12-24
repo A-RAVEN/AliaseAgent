@@ -13,7 +13,7 @@ use tokio::{
 };
 mod http;
 mod registration;
-pub(super) use registration::{manage, redact_call};
+pub(super) use registration::{manage, manage_recorded, redact_call};
 mod protocol;
 mod stdio;
 mod tools;
@@ -446,7 +446,8 @@ async fn wait_for_reply(
             return Some(expired());
         }
         permit.send(request);
-        let value = result.await.ok()?;
+        let value = result.await.unwrap_or_else(|_|json!({"ok":false,"unknown":true,
+            "error":"MCP 调用已交给服务，未收到结果。请核对原操作。"}));
         // A response can race revocation before the next timer tick.
         Some(if denied() { expired() } else { value })
     };
@@ -596,7 +597,9 @@ impl Runtime {
                     } else {
                         registration::diagnostic(&self.config, e.code, &e.message)
                     };
-                    let _ = call.reply.send(error(format!("MCP {name}: {message}")));
+                    let mut failure=error(format!("MCP {name}: {message}"));
+                    if e.timeout || (e.code.is_none() && e.status.is_none()) { failure["unknown"]=json!(true); }
+                    let _ = call.reply.send(failure);
                     self.view.lock().unwrap().failed(&message);
                     if let Some(c) = conn.take() {
                         c.close().await
@@ -859,4 +862,15 @@ where
 
 pub(super) fn generation(name: &str) -> Option<String> {
     MANAGER.lock().unwrap().active.get(name).map(|s| s.view.lock().unwrap().generation.clone())
+}
+
+pub(super) fn proof_live(tool:&str, binding:&str, generation:Option<&str>)->bool{
+    let Some(version)=generation else{return false};
+    if tool=="mcp_register"{
+        return MANAGER.lock().unwrap().active.values().any(|s|{
+            let snap=s.view.lock().unwrap();
+            snap.generation==version && (snap.row["state"]=="connected" || snap.row["state"]=="disabled")
+        });
+    }
+    routes().iter().any(|(_,_,d,b,g)|d["name"]==tool && b==binding && g==version)
 }

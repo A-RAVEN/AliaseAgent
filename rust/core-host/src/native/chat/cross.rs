@@ -248,6 +248,10 @@ pub(super) fn public_read(c:&Connection,a:&Value,p:&Value,consume:bool)->RpcResu
             )?;
             jobs=q.query_map(params![sid,id,a["after"].as_i64()],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"updatedAt":r.get::<_,i64>(3)?,"runner":r.get::<_,Option<String>>(4)?,"acceptance":r.get::<_,Option<String>>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         }
+        for job in &mut jobs{
+            let current=work::review_summary(c,sid,required(job,"id")?)?;
+            if !current.is_null(){job["verification"]=current;}
+        }
     }
     let after = p["afterSeq"]
         .as_i64()

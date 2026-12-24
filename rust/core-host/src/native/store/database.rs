@@ -78,6 +78,7 @@ fn initialize(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         }
         tx.pragma_update(None, "user_version", VERSION)?;
     }
+    tx.execute_batch(include_str!("work_proof.sql"))?;
     // Already-current profiles skip SCHEMA. Install the automatic work ledger
     // additively in the same initialization transaction as tool deliveries.
     tx.execute_batch("

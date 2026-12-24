@@ -160,7 +160,7 @@ fn rc5_conditional_tool_catalog_agrees_across_cli_validation_and_model_definitio
     let dir = Temp::new();
     let core = super::super::fixture::core(&dir.0);
     let settings = json!({"providers":{"p":{"api_key":"placeholder","provider_id":"p-id"}},
-        "agent_types":{"existing":{"provider":"p","model":"m","tools":["web_search"],"max_context_tokens":8000}}});
+        "agent_types":{"existing":{"provider":"p","model":"m","tools":["web_search"],"tools_explicit":true,"max_context_tokens":8000}}});
     config::write(&core.config, &settings).unwrap();
     let before = fs::read(&core.config).unwrap();
     let listing = config::handle(&core, "template.list", &json!({})).unwrap();

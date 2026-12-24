@@ -176,6 +176,18 @@ pub(in crate::native) async fn manage(
     params: &Value,
     permit: impl FnOnce(&rusqlite::Connection) -> Result<(), RpcError> + Send,
 ) -> RpcResult {
+    manage_recorded(core,method,params,permit,&mut None).await
+}
+
+// Keep the version captured while the config and database were locked.
+// A lookup after discovery could bind a concurrent replacement to this call.
+pub(in crate::native) async fn manage_recorded(
+    core: &Core,
+    method: &str,
+    params: &Value,
+    permit: impl FnOnce(&rusqlite::Connection) -> Result<(), RpcError> + Send,
+    recorded: &mut Option<String>,
+) -> RpcResult {
     if method == "mcp_list" {
         let mut result = status(core)?;
         result["ok"] = json!(true);
@@ -190,6 +202,7 @@ pub(in crate::native) async fn manage(
         Ok(g) => g,
         Err(e) => return Ok(error(e.message)),
     };
+    *recorded = generation.clone();
     if removal {
         return Ok(json!({"ok":true,"name":name,"state":"removed"}));
     }
