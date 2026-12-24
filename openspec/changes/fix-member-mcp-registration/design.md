@@ -1,6 +1,6 @@
 ## Context
 
-[提案](proposal.md)承接前置变更 `verify-group-work-before-completion` 的验收规则。实施前核对[群聊主规格](../../specs/agent-group-chat/spec.md)中已合并的「正式工作完成须有本次交付依据」和「群主按权限收到验收依据」。[原始回执](../archive/2026-12-24-add-agent-mcp-registration/evidence/local-model.json)中用户给出的参数包含 name、command、args。执行者第一次缺工作授权，认领后均在校验阶段失败。输入已整体脱敏，不能断言曾混填还是漏填。旧 schema 只要求 name，反馈无法区分两种错误，历史工具调用只余占位。没有进入服务发现阶段。
+[提案](proposal.md)承接前置变更 `verify-group-work-before-completion` 的验收规则。实施前核对前项 36316c9 已落地的[群聊增量规格](../verify-group-work-before-completion/specs/agent-group-chat/spec.md)中的「正式工作完成须有本次交付依据」和「群主按权限收到验收依据」。[原始回执](../archive/2026-12-24-add-agent-mcp-registration/evidence/local-model.json)中用户给出的参数包含 name、command、args。执行者第一次缺工作授权，认领后均在校验阶段失败。输入已整体脱敏，不能断言曾混填还是漏填。旧 schema 只要求 name，反馈无法区分两种错误，历史工具调用只余占位。没有进入服务发现阶段。
 
 ## Goals / Non-Goals
 
@@ -11,7 +11,7 @@
 
 ### 1. 模型只选择一种传输
 
-向获准成员提供 mcp_register_stdio 和 mcp_register_http 两个定义。本地要求 name、command，可带 args、env、cwd、enabled。HTTP 要求 name、url，可带 headers、enabled。两者禁止未知字段、空必填值和 null。相比只在单个定义里加 oneOf，分开后模型无需同时处理两组互斥字段，也不依赖网关对联合 schema 的支持。运行时按所调用入口先校验传输，不因多一个字段自动切换。
+向获准成员提供 mcp_register_stdio 和 mcp_register_http 两个定义。本地模型定义要求 name、command、args，允许 env、cwd、enabled。无参独立程序用空数组，兼容旧调用。HTTP 要求 name、url，可带 headers、enabled。两者禁止未知字段、空必填值和 null。相比只在单个定义里加 oneOf，分开后模型无需同时处理两组互斥字段，也不依赖网关对联合 schema 的支持。运行时按所调用入口先校验传输，不因多一个字段自动切换。
 
 保留 mcp_register 作为原有逻辑权限、模板持久键和兼容入口，新请求不同时展示第三个注册工具。原已发调用或旧桥按原权限严格校验，不能绕过当前提供范围。原 RPC mcp.register 参数和结果、mcp_list、mcp_unregister 不改。工具目录、管理 CLI、旧模板与受限模板、网关及外部桥用同一权限映射，子名不能额外授予权限。统一告知持久写入、本机启动风险及生效时间。三种输入统一进入现有 parse、授权复核、edit_mcp 和管理器，保持失效拒绝及单一写路径。
 
@@ -33,3 +33,9 @@
 
 - 拆分会改变模型目录。保留旧配置和旧记录，用兼容回归验证无重复展示和权限扩大。回退可恢复原目录，保留配置、授权与所有历史。
 - 本机已核对 Node、文件服务、llama-server、qwen.gguf 和开发壳。按[测试规范](../../../Docs/TESTING.md)经唯一开发版 CLI 使用本地真实模型和专用无敏感样本目录。只登记不冲突的测试服务，事后只注销自己登记且归属未变的服务，保留对话与样本。若本机服务或受控权限不可用，保留缺口，不用直接 RPC 注册或脚本代答替代。HTTP 使用受控协议回归，结论单列。
+
+## 前审修订
+
+- 逻辑权限贯穿目录、网关、桥接、豁免与持锁写入。只给已授权且本轮可用的入口，历史和旧 RPC 沿用旧契约，专用名称不能独立授予。错误分类只包含白名单结构，预拒绝、网关、旧名及桥接共用脱敏。纠错比较发生在值替换前，未知结果禁止重投。保留提交含待发附件时的桥接发言机会。
+- 明确目标使用 requiredResults 的 mcp_register 配服务名和 mcp__服务__read_text_file 配文件路径两项，必要时只声明 mcp_save_disabled 保存目标。缺少待执行的读取不能靠配置或别处读取抵消。工作检查使用真实路由来源和写入时的版本，核对仍连接和实际工具，不能拆分公开名猜服务。空目录仅证明接通。未声明读取且没有可观测读取时，只展示实际接入阶段，不能从自然语言推断有读取要求。无副作用且无有效服务名的校验错误只允许在明确且唯一的注册目标被覆盖时恢复，不冲销其他失败与未知。
+- 上传的实际过滤后工具目录和来源、工作中的使用记录、状态及注销依据按同一代次核对。新配置不得影响已有服务，不在记录中载入任何私有配置。

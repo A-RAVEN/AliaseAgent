@@ -297,6 +297,7 @@ impl Config {
     pub fn surface(&self, turn: &Turn) -> (String, Value) {
         let mut system = self.system.clone();
         let mut definitions = tools::definitions(&self.names);
+        super::super::mcp::expand(&mut definitions);
         if turn.mode() != "ordinary" {
             let mut control = group_prompts::round(
                 &mut system,
@@ -382,11 +383,11 @@ impl Attempt {
             crate::native::mcp::redact_call(&mut data);
             data
         }).collect();
-        self.recovery.batch(&grant, errors.iter().filter_map(|error| {
+        self.recovery.batch(&grant, errors.iter().zip(calls).filter_map(|(error,raw)| {
             let name = error["name"].as_str()?;
             if error["denied"] != true || matches!(name, "group_react" | "group_route") { return None; }
             let listed = defs.as_array()?.iter().any(|d| d["name"] == name);
-            let input = if listed { &error["input"] } else { &Value::Null };
+            let input = if listed { &raw["input"] } else { &Value::Null };
             Some((name, input, &error["result"], true))
         }));
         let row = ledger::assistant(turn, reply, true, &errors)?;
@@ -621,6 +622,10 @@ pub(super) async fn request(
             };
             if let GatewayEvent::Uploaded{sha256,bytes}=ev {
                 if !summary {
+                    let offered:Vec<_>=definitions.as_array().into_iter().flatten()
+                        .filter_map(|d|d["name"].as_str()).filter(|n|n.starts_with("mcp_"))
+                        .map(|name|json!({"tool":name,"generation":cfg.template["_mcpSources"][name][1]})).collect();
+                    if !offered.is_empty(){record.data["mcpTools"]=json!(offered);}
                     if let Some(reviews)=turn.review_versions.lock().unwrap().as_ref()
                         && !reviews.is_empty(){
                         record.data["workReviews"]=json!(reviews);
@@ -957,7 +962,7 @@ pub(super) async fn tool(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     if name == "read_tool_result" {
         return continuation::read(turn,cfg,call);
     }
-    if !cfg.names.iter().any(|allowed| allowed == name) {
+    if !cfg.names.iter().any(|allowed| allowed == super::super::mcp::capability(name)) {
         return Err(invalid("工具不在本轮允许范围"));
     }
     turn.check()?;
@@ -1045,7 +1050,7 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
     let check_live=|task:&Turn| -> Result<(),RpcError> {
         if task.member().is_none() || tool_name.starts_with("mcp__") {return Ok(())}
         let current=Config::load(&task.core,&task.sid,task.member())?;
-        if !current.names.iter().any(|v|v==tool_name) || current.template_name!=cfg.template_name {
+        if !current.names.iter().any(|v|v==super::super::mcp::capability(tool_name)) || current.template_name!=cfg.template_name {
             return Err(invalid("成员工具授权已变更"));
         }
         Ok(())
@@ -1129,9 +1134,9 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
     }
     let name = required(&call, "name")?;
     let mut recorded = None;
-    let result = if matches!(name, "mcp_register" | "mcp_unregister" | "mcp_list") {
+    let result = if matches!(super::super::mcp::capability(name), "mcp_register" | "mcp_unregister" | "mcp_list") {
         wait_for_tool(&task, name, super::super::mcp::manage_recorded(&task.core, name, &call["input"],
-            |conn| work::recheck_locked(principal, name, conn), &mut recorded)).await
+            |conn| work::recheck_locked(principal, super::super::mcp::capability(name), conn), &mut recorded)).await
     } else if let Some(binding) = &admission.binding {
         let principal = principal.clone();
         let key = binding.clone();
@@ -1162,7 +1167,7 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
 
 async fn dispatch(turn: &Turn, cfg: &Config, call: &Value) -> RpcResult {
     let name = required(call, "name")?;
-    if matches!(name, "mcp_register" | "mcp_unregister" | "mcp_list") {
+    if matches!(super::super::mcp::capability(name), "mcp_register" | "mcp_unregister" | "mcp_list") {
         return wait_for_tool(turn, name, super::super::mcp::manage(&turn.core,name,&call["input"],|_|Ok(()))).await;
     }
     if matches!(name,"video_status"|"video_cancel") && !video_authorized(turn,cfg,name){
@@ -1686,6 +1691,11 @@ pub(super) async fn execute(
             && corrections==0 && !attempt.recovery.pending && attempt.experiment.is_empty() && optional_end(turn)? {
             return Ok(Reply{pass:true,natural:true,..Default::default()});
         }
+        // Retain only step-local inputs for recovery. Neither the successful
+        // delivery nor replayed history may carry registration parameters.
+        let registration_inputs: Vec<_>=calls.iter().map(|call|
+            call["name"].as_str().is_some_and(super::super::mcp::registration_name)
+                .then(||call["input"].clone())).collect();
         let controls = calls.iter().filter(|c| c["name"] == ctl).count();
         let mixed = calls.len() > 1;
         let mut saved = vec![];
@@ -1843,7 +1853,7 @@ pub(super) async fn execute(
                     if claim && executed && !ok {
                         turn.state.chain.lock().await.release_failed(turn, key);
                     }
-                    attempt.trace.push(json!({"start":began,"end":chrono::Utc::now().timestamp_micros(),"tool":call["name"],"executed":executed,"ok":ok,"path":call["input"]["path"]}));
+                    attempt.trace.push(json!({"start":began,"end":chrono::Utc::now().timestamp_micros(),"tool":call["name"],"executed":executed,"ok":ok,"path":if super::super::mcp::registration_name(call["name"].as_str().unwrap_or("")){&Value::Null}else{&call["input"]["path"]}}));
                     result
                 }
             };
@@ -1851,10 +1861,11 @@ pub(super) async fn execute(
         }
         if structured && controls == 0 && !saved.is_empty() {
             let grant = json!([turn.work_execution, digest(&defs)]);
-            attempt.recovery.batch(&grant, saved.iter().map(|record| {
+            attempt.recovery.batch(&grant, saved.iter().enumerate().map(|(index,record)| {
                 let name = record["name"].as_str().unwrap_or_default();
                 let outcome = record.get("uncertainOutcome").unwrap_or(&record["result"]);
-                (name, &record["input"], outcome, record["status"] == "error")
+                let input=registration_inputs.get(index).and_then(Option::as_ref).unwrap_or(&record["input"]);
+                (name, input, outcome, record["status"] == "error")
             }));
         }
         if saved.is_empty() {

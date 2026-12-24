@@ -385,6 +385,7 @@ impl Binding {
                 if turn.mode()=="reaction" && input["action"]=="submit"
                     && let Ok(v)=&outcome && let Some(body)=v["content"].as_str()
                     && let Ok(receipt)=serde_json::from_str::<Value>(body)
+                    && receipt["verification"]["pendingMedia"]!=true
                     && matches!(receipt["messageDelivery"]["status"].as_str(),Some("queued"|"published")) {
                     state.decision=Some(Reply{pass:true,natural:true,..Default::default()});
                 }
@@ -583,6 +584,34 @@ mod tests {
         assert!(denied["content"].as_array().unwrap().iter().all(|v|v["type"]=="text"));
         drop(guard);
         crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn mcp_registration_bridge_respects_logical_grant_and_rejects_secrets(){
+        use crate::native::chat::tests::{Scratch,tracked_group,work_turn,publish_then_claim};
+        let scratch=Scratch::new();
+        let path=scratch.0.join("config.json");
+        let mut settings:Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        settings["agent_types"]["general"]["tools"]=json!(["mcp_register"]);
+        std::fs::write(&path,settings.to_string()).unwrap();
+        let core=crate::native::fixture::core(&scratch.0);
+        let sid=tracked_group(&core);
+        let t=work_turn(&core,&sid,"A");
+        let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+        let (_,defs)=cfg.surface(&t);
+        let guard=Guard::register(&t,&cfg,&defs);
+        guard.start();
+        // Loading a legacy template assigns provider_id before any tool is called.
+        let before=std::fs::read(&path).unwrap();
+        let p=json!({"name":"mcp_register_http","arguments":{"name":"files","command":"hidden","env":{"private":"private"}}});
+        let denied=guard.binding.call(&json!("no_grant"),&p).await.unwrap();
+        assert!(denied["isError"]==true && !denied.to_string().contains("hidden"));
+        publish_then_claim(&t,"claim","test");
+        let result=guard.binding.call(&json!("bad"),&p).await.unwrap();
+        assert_eq!(result["isError"],true);
+        assert!(result.to_string().contains("transport"),"{result}");
+        assert!(!result.to_string().contains("hidden") && !result.to_string().contains("private"));
+        assert_eq!(std::fs::read(&path).unwrap(),before);
     }
 
     #[tokio::test]

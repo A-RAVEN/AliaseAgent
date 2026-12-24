@@ -20,7 +20,7 @@ MCP（Model Context Protocol）是外部工具的事实标准。AliasAgent 可�
 
 ## 在哪里配置
 
-可以让有权限的成员调用 `mcp_register`、`mcp_unregister` 或 `mcp_list`。注册和注销会持久修改 `~/.aliasagent/config.json` 的 `mcp.servers`。成员还要满足模板、成员工具子集和群任务授权。旧模板不会自动增加管理权限。也可以用[本机 CLI](agent-management-cli.md#管理-mcp-服务)。
+告诉成员要接入哪项服务、接入后要办什么即可。模板仍用 `mcp_register` 管理注册权限。成员实际调用时，本机程序用 `mcp_register_stdio`，需要服务名、命令和启动参数列表。独立无参服务填空列表。通过 Node 启动时，把脚本路径和服务参数按顺序放在 `args` 中。HTTP 服务用 `mcp_register_http`，需要服务名和网址。查询和注销沿用 `mcp_list` 和 `mcp_unregister`。注册和注销会持久修改 `~/.aliasagent/config.json` 的 `mcp.servers`。成员还要满足模板、成员工具子集和群任务授权。旧模板不会自动增加管理权限。也可以用[本机 CLI](agent-management-cli.md#管理-mcp-服务)。
 
 **只注册可信的服务。** stdio 会以本机用户权限启动程序，没有沙箱或批准提示。注销只能停止后续使用，已经产生的外部影响无法撤销。凭据应在受控环境配置，避免通过聊天提供。URL、环境变量和请求头可能包含敏感信息，配置文件按原值保存。
 

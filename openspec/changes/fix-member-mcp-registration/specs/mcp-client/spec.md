@@ -41,12 +41,38 @@
 #### Scenario: 只呈现所选传输需要的参数
 
 - **WHEN** 获准成员获取工具定义
-- **THEN** 本地入口要求 name、command，仅另允许 args、env、cwd、enabled。HTTP 入口要求 name、url，仅另允许 headers、enabled。两者禁止额外字段，服务端独立校验，不根据错误输入静默切换传输
+- **THEN** 本地模型定义要求 name、command、args，无参程序填空数组，仅另允许 env、cwd、enabled。服务端兼容无参独立程序，启用裸 Node 且未指定脚本、启动选项或预载时先提示补全 args，不写入或启动。HTTP 入口要求 name、url，仅另允许 headers、enabled。两者禁止额外字段，服务端独立校验，不根据错误输入静默切换传输
 
 #### Scenario: 旧调用和实际连接结果
 
 - **WHEN** 旧调用或 RPC 提交合法的单一传输配置
 - **THEN** 使用相同授权和注册服务，保持原配置、持久化和连接状态语义。注册结果以实际发现为准，不将已保存等同于已连接
+
+### Requirement: 状态与可观测性
+
+系统 SHALL 为每个配置的服务器维护可读状态：名字、传输、状态（`disabled` / `connecting` / `connected` / `failed`）、时代与协商版本、工具数、最后错误。连接、发现、重连、关闭、失败 SHALL 各写一行日志，含服务器名与可归因原因；stdio 的 stderr SHALL 持续排空并逐行记录来源和安全标记，不记录服务原文或私有配置但 MUST NOT 被当作错误判定（规范明确 stderr 不是错误信号）。
+
+无头核心 SHALL 提供 `mcp.status` 方法返回这些状态（按名字排序；未配置时返回空列表而不是错误）；方法名 SHALL 出现在 `kCoreRpcMethodNames` 且与 `_registerMethods` 一致（漏注册抛错），并出现在用户文档的 RPC 表里（按表行核对）。
+
+#### Scenario: 状态反映三种情形
+
+- **WHEN** 配置里有一个连上的服务器、一个连不上的服务器、一个 `enabled:false` 的服务器，调用 `mcp.status`
+- **THEN** 返回三项：连上的 `state=connected` 且 `toolCount` 为其工具数、带 `era`/`protocolVersion`；连不上的 `state=failed` 且 `lastError` 非空；禁用的 `state=disabled` 且未建立连接
+
+#### Scenario: 未配置时是空表
+
+- **WHEN** 没有 `mcp` 配置时调用 `mcp.status`
+- **THEN** 返回 `{servers: []}`（成功响应，不是错误码）
+
+#### Scenario: 方法清单与文档一致
+
+- **WHEN** 核心启动并注册方法，对照 `Docs/user-guide/web-core-shim.md` 的 RPC 表
+- **THEN** `mcp.status` 可被调用、`kCoreRpcMethodNames` 与实现一致，且文档 RPC 表里有它独立一行
+
+#### Scenario: 失败日志可归因
+
+- **WHEN** 一个 stdio 服务器的可执行文件不存在
+- **THEN** 日志有一行含该服务器名、启动阶段与「找不到 / 无法启动」这类原因；stderr 行（若有）只以独立安全标记出现。不得泄漏 command、args、路径、环境变量、请求头或服务反射值
 
 ## ADDED Requirements
 

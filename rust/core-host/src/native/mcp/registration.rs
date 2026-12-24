@@ -41,25 +41,42 @@ pub(super) fn diagnostic(config: &Value, code: Option<i64>, message: &str) -> St
                 .flatten()
                 .filter_map(Value::as_str),
         )
-        .chain(config["url"].as_str())
+        .chain(["url","command","cwd"].iter().filter_map(|k|config[*k].as_str()))
         .filter(|v| !v.is_empty())
         .collect();
-    if let Some(url) = config["url"]
+    // Remove intact settings first. Rewriting a query value first would
+    // leave the rest of the reflected URL in the diagnostic.
+    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    for value in &values {
+        text = text.replace(*value, "[redacted]");
+    }
+    let parsed = config["url"]
         .as_str()
-        .and_then(|s| reqwest::Url::parse(s).ok())
-    {
+        .and_then(|s| reqwest::Url::parse(s).ok());
+    let mut keys: Vec<_> = ["headers","env"].iter()
+        .filter_map(|k|config[*k].as_object()).flat_map(|o|o.keys().cloned()).collect();
+    if let Some(url) = parsed {
+        text = text.replace(url.as_str(), "[redacted]");
         if let Some(p) = url.password().filter(|v| !v.is_empty()) {
             text = text.replace(p, "[redacted]");
         }
-        for (_, v) in url.query_pairs() {
+        for (k, v) in url.query_pairs() {
+            keys.push(k.into_owned());
             if !v.is_empty() {
                 text = text.replace(v.as_ref(), "[redacted]");
             }
         }
     }
-    values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    // A short key such as "k" is not the k inside "Unknown".
+    for key in keys.iter().filter(|s|!s.is_empty()){
+        let ident=|ch:char|ch.is_alphanumeric()||ch=='_';
+        let hits=text.match_indices(key).filter_map(|(at,_)|{
+            (!text[..at].chars().next_back().is_some_and(ident) &&
+            !text[at+key.len()..].chars().next().is_some_and(ident)).then_some(at)
+        }).collect::<Vec<_>>();
+        for at in hits.into_iter().rev(){text.replace_range(at..at+key.len(),"[redacted]");}
+    }
     for v in values {
-        text = text.replace(v, "[redacted]");
         if let Some(secret) = v
             .strip_prefix("Bearer ")
             .or_else(|| v.split_once('=').map(|p| p.1))
@@ -71,16 +88,7 @@ pub(super) fn diagnostic(config: &Value, code: Option<i64>, message: &str) -> St
     prefix + &text.chars().take(1024).collect::<String>()
 }
 
-pub(in crate::native) fn redact_call(call: &mut Value) {
-    if matches!(
-        call["name"].as_str(),
-        Some("mcp_register" | "mcp:aliasagent/mcp_register")
-    ) {
-        call["input"] = json!({"redacted":true});
-    }
-}
-
-fn parse(method: &str, params: &Value) -> Result<(String, Option<Value>), &'static str> {
+pub(super) fn parse(method: &str, params: &Value) -> Result<(String, Option<Value>), &'static str> {
     let name = params["name"].as_str().ok_or("name 必须是字符串")?;
     if !(1..=32).contains(&name.len()) || !name.bytes().all(tools::safe) {
         return Err("name 只允许 A-Za-z0-9_- 的 1..32 个字符");
@@ -94,9 +102,10 @@ fn parse(method: &str, params: &Value) -> Result<(String, Option<Value>), &'stat
         }
         return Ok((name.into(), None));
     }
-    if method != "mcp_register" {
+    if capability(method) != "mcp_register" {
         return Err("不支持的 MCP 操作");
     }
+    registration_input::check(method,params).map_err(|_|"注册参数无效")?;
     if object.values().any(Value::is_null) {
         return Err("command、url、enabled、cwd、args、headers、env 均不接受 null");
     }
@@ -193,9 +202,12 @@ pub(in crate::native) async fn manage_recorded(
         result["ok"] = json!(true);
         return Ok(result);
     }
+    if capability(method)=="mcp_register" {
+        if let Err(feedback)=registration_input::check(method,params){return Ok(feedback);}
+    }
     let (name, server) = match parse(method, params) {
         Ok(v) => v,
-        Err(e) => return Ok(error(e)),
+        Err(e) => return Ok(json!({"ok":false,"error":e,"saved":false,"code":"invalid_value","fields":registration_input::fields(params)})),
     };
     let removal = server.is_none();
     let generation = match store::edit_mcp(core, &name, server, permit) {
@@ -212,7 +224,9 @@ pub(in crate::native) async fn manage_recorded(
         );
     };
     loop {
-        if let Some(v) = receipt(&name, &generation) {
+        if let Some(mut v) = receipt(&name, &generation) {
+            v["generation"]=json!(generation);
+            v["saved"]=json!(true);
             return Ok(v);
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -223,8 +237,75 @@ pub(in crate::native) async fn manage_recorded(
 mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
+    #[tokio::test]
+    async fn mcp_invalid_fields_do_not_reach_registration(){
+        let root=std::env::temp_dir().join(crate::native::new_id());
+        fs::create_dir_all(&root).unwrap();
+        let core=crate::native::fixture::core(&root);
+        fs::write(&core.config,b"{}").unwrap();
+        for (method,args,code) in [
+            ("mcp_register",json!({"name":"a"}),"missing"),
+            ("mcp_register_stdio",json!({"name":"a","command":"E:/NodeJS/node.exe","enabled":true,"cwd":"private","env":{}}),"missing"),
+            ("mcp_register_stdio",json!({"name":"a","command":"E:\\NodeJS\\NODE.EXE","args":[]}),"missing"),
+            ("mcp_register",json!({"name":"a","url":"hidden","command":"hidden"}),"conflict"),
+            ("mcp_register_http",json!({"name":"a","url":"http://localhost","env":{"hidden":"hidden"}}),"transport"),
+            ("mcp_register_stdio",json!({"name":"a","command":"hidden","args":"hidden"}),"type"),
+            ("mcp_register_stdio",json!({"name":"a","command":"hidden","hidden":"hidden"}),"unknown_field"),
+        ]{
+            let res=manage(&core,method,&args,|_|panic!("write reached")).await.unwrap();
+            assert_eq!(res["code"],code);
+            assert_eq!(res["saved"],false);
+            assert!(!res.to_string().contains("hidden"));
+            assert_eq!(fs::read(&core.config).unwrap(),b"{}");
+        }
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(flavor="multi_thread",worker_threads=2)]
+    #[ignore="dedicated manager, controlled loopback HTTP"]
+    async fn mcp_http_registration_discovers_tools(){
+        use axum::{body::Bytes,Router,routing::post};
+        let root=std::env::temp_dir().join(crate::native::new_id());
+        fs::create_dir_all(&root).unwrap();
+        let core=crate::native::fixture::core(&root);
+        fs::write(&core.config,b"{}").unwrap();
+        let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url=format!("http://{}/",socket.local_addr().unwrap());
+        let app=Router::new().route("/",post(|raw:Bytes|async move{
+            let p:Value=serde_json::from_slice(&raw).unwrap();
+            let result=match p["method"].as_str().unwrap(){
+                "server/discover"=>json!({"supportedVersions":[protocol::MODERN]}),
+                "tools/list"=>json!({"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}),
+                _=>panic!("unexpected method"),
+            };
+            ([("content-type","application/json")],json!({"jsonrpc":"2.0","id":p["id"],"result":result}).to_string())
+        }));
+        let server=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
+        let result=manage(&core,"mcp_register_http",&json!({"name":"fixture","url":url}),|_|Ok(())).await.unwrap();
+        assert_eq!(result["state"],"connected","{result}");
+        assert_eq!(result["tools"],json!(["mcp__fixture__echo"]));
+        stop(&core).await;
+        server.abort();
+        let _=server.await;
+        drop(core);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn mcp_registration_input_and_secrets() {
+        for valid in [
+            json!({"command":"node","args":["-e","1"]}),
+            json!({"command":"node","args":["./server"]}),
+            json!({"command":"node","env":{"NODE_OPTIONS":"--import=setup"}}),
+            json!({"command":"node","enabled":false}),
+            json!({"command":"service","args":[]}),
+        ]{
+            let mut config=valid;
+            config["name"]=json!("sample");
+            assert!(parse("mcp_register_stdio",&config).is_ok());
+        }
+        assert!(parse("mcp_register",&json!({"name":"sample","command":"node"})).is_ok());
         for bad in [
             json!({"command":"p","url":"q"}),
             json!({"command":"p","env":{"a":1}}),
@@ -252,6 +333,10 @@ mod tests {
         assert!(!call.to_string().contains("private"));
         assert!(!safe_reason("server/discover private", false).contains("private"));
         let config = json!({"headers":{"authorization":"Bearer HOPE"},"env":{"k":"secret"},"url":"https://x/?key=PRIVATE"});
+        let reflected = json!({"url":"https://example.test/private-route?hiddenKey=abc"});
+        assert_eq!(diagnostic(&reflected, None,
+            "failed https://example.test/private-route?hiddenKey=abc hiddenKey abc"),
+            "failed [redacted] [redacted] [redacted]");
         let msg = diagnostic(&config, Some(-32602), "-32602 Unknown tool: x HOPE secret PRIVATE");
         assert_eq!(diagnostic(&json!({"args":["0"]}),Some(-32602),"-32602 Unknown tool: x0"),"-32602 Unknown tool: x[redacted]");
         assert!(

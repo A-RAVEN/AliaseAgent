@@ -10,7 +10,8 @@
 ## 日常交互优先修复
 
 - [x] 优先修复[群聊任务验收](openspec/changes/verify-group-work-before-completion/tasks.md)。提交和确认都核对本次实际成果，保留正常文字交付。
-- [ ] 随后修复[成员自助注册 MCP](openspec/changes/fix-member-mcp-registration/tasks.md)。区分传输方式，提供安全纠错信息，核对成员真实接入及读取。
+- [x] 随后修复[成员自助注册 MCP](openspec/changes/fix-member-mcp-registration/tasks.md)。区分传输方式，提供安全纠错信息，核对成员真实接入及读取。
+- [ ] 处理[普通派工没有真正发布却口头报喜](openspec/changes/fix-member-mcp-registration/execution.md)的问题。先检查混合调用被拒后如何恢复正式发布，保留正常的纯文字答复。
 
 - [x] [工具出错后仍能答复](openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/tasks.md)。统一工具拒绝与恢复流程，补齐新旧模板的媒体读取默认值，在原制片员群核对两段纸船视频的音轨分析与后续问答。
 

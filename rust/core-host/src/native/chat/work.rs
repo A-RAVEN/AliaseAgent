@@ -682,8 +682,8 @@ pub(super) fn describe_access(turn: &Turn, cfg: &model::Config, defs: &mut Value
         let Some(name) = item["name"].as_str() else { continue };
         let key = if name.starts_with("mcp__") {
             cfg.template["_mcpSources"][name][0].as_str()
-        } else if super::super::tools::available(name) {
-            Some(name)
+        } else if super::super::tools::available(super::super::mcp::capability(name)) {
+            Some(super::super::mcp::capability(name))
         } else {
             // Speech, submission and work management have separate rules.
             continue;
@@ -938,7 +938,7 @@ pub(super) fn admit_scoped(turn: &Turn, call: &Value, attachment:bool) -> Result
         None
     };
     let allowed = policy(&c, &turn.sid)?;
-    let exempt = (name!="generate_video" && allowed.contains(binding.as_deref().unwrap_or(name)))
+    let exempt = (name!="generate_video" && allowed.contains(binding.as_deref().unwrap_or(super::super::mcp::capability(name))))
         || (attachment && turn.work_execution.is_none() && allowed.contains(ATTACHMENT));
     let expected = turn.work_execution.as_deref();
     if let Some(exec)=expected && c.query_row(

@@ -171,6 +171,7 @@ pub(in crate::native::chat) fn surface(
             }
             binding
         } else {
+            let name=crate::native::mcp::capability(name);
             if live.template_name != cfg.template_name || !live.names.iter().any(|n| n == name) {
                 return false;
             }

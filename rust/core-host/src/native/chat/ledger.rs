@@ -262,7 +262,7 @@ fn store_reply(
         "public"
     };
     let mut sanitized;
-    let calls = if calls.iter().any(|v| matches!(v["name"].as_str(), Some("mcp_register"|"mcp:aliasagent/mcp_register"))) {
+    let calls = if calls.iter().any(|v| v["name"].as_str().is_some_and(super::super::mcp::registration_name)) {
         sanitized = calls.to_vec();
         for call in &mut sanitized { super::super::mcp::redact_call(call); }
         sanitized.as_slice()

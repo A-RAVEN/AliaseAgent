@@ -30,11 +30,18 @@ impl Recovery {
         let mut progress = false;
         for (name, input, outcome, error) in rows {
             if !error && self.failures.is_empty() { continue; }
-            let operation = digest(&json!([name, input]));
-            let key = digest(&json!([operation, grant, outcome]));
+            let registration=crate::native::mcp::registration_name(name);
+            let operation = if registration {
+                digest(&json!(["mcp_register",crate::native::mcp::operation(name,input)]))
+            }else{digest(&json!([name,input]))};
+            let key = if registration {
+                // Shape, validation cause and effective configuration are already
+                // in the operation token. Ignore varying response IDs and echoes.
+                digest(&json!([operation,grant]))
+            } else {digest(&json!([operation, grant, outcome]))};
             if error {
                 if outcome["unknown"] == true || outcome["status"] == "unknown" {
-                    self.uncertain.insert(operation);
+                    self.uncertain.insert(Self::effect(name,input));
                 }
                 failed.insert(key);
             } else {
@@ -50,8 +57,14 @@ impl Recovery {
         self.failures.extend(failed);
     }
 
+    fn effect(name:&str,input:&Value)->String{
+        if crate::native::mcp::registration_name(name){
+            digest(&json!(["mcp_register",input["name"]]))
+        }else{digest(&json!([name,input]))}
+    }
+
     pub fn uncertain(&self, name: &str, input: &Value) -> bool {
-        !self.uncertain.is_empty() && self.uncertain.contains(&digest(&json!([name, input])))
+        !self.uncertain.is_empty() && self.uncertain.contains(&Self::effect(name,input))
     }
 }
 
@@ -93,6 +106,26 @@ pub(in crate::native::chat) fn closing_action(name: &str, input: &Value, control
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn registration_recovery_uses_effective_inputs_before_redaction(){
+        let mut r=Recovery::default();
+        let observe=|r:&mut Recovery,v:Value|r.observe("mcp_register_stdio",&v,&json!("scope"),&json!({"ok":false}),true);
+        observe(&mut r,json!({"name":"f"}));
+        observe(&mut r,json!({"name":"f","command":1}));
+        assert!(!r.closing);
+        observe(&mut r,json!({"command":2,"name":"f","env":{"noise":"abc"}}));
+        assert!(r.closing);
+        let mut r=Recovery::default();
+        observe(&mut r,json!({"name":"f","command":"old"}));
+        observe(&mut r,json!({"name":"f","command":"new"}));
+        assert!(!r.closing);
+        observe(&mut r,json!({"name":"f","command":"new","enabled":true,"args":[]}));
+        assert!(r.closing);
+        let mut r=Recovery::default();
+        r.observe("mcp_register",&json!({"name":"f","command":"p"}),&Value::Null,&json!({"unknown":true}),true);
+        assert!(r.uncertain("mcp_register_stdio",&json!({"name":"f","command":"q"})));
+    }
+
     #[test]
     fn simultaneous_results_never_count_as_retries_or_hide_progress() {
         let err = ("load_skill", &Value::Null, &Value::Null, true);

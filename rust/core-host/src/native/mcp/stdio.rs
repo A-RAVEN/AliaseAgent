@@ -62,7 +62,7 @@ impl Pipe {
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
         for (key, value) in env::vars_os() {
             if inherit(&key.to_string_lossy(), core.profile == "daily") {
                 cmd.env(key, value);
@@ -103,6 +103,24 @@ impl Pipe {
         let pid = child.id().ok_or("子进程标识不可用")?;
         let job =
             OwnedJob::attach(&child, pid).map_err(|e| format!("无法管理进程树 pid={pid} {e}"))?;
+        // A service can reflect the entire environment on stderr. Count lines
+        // without decoding, buffering unbounded lines or trusting alert text.
+        let stderr=child.stderr.take().ok_or("缺少 stderr")?;
+        let service=name.to_owned();
+        tokio::spawn(async move{
+            let mut stream=BufReader::new(stderr);
+            let mut partial=false;
+            while let Ok(buf)=stream.fill_buf().await{
+                if buf.is_empty(){break;}
+                let len=buf.len();
+                for _ in buf.iter().filter(|b|**b==b'\n'){
+                    eprintln!("[MCP] {service} stderr: [redacted]");
+                }
+                partial=buf.last()!=Some(&b'\n');
+                stream.consume(len);
+            }
+            if partial{eprintln!("[MCP] {service} stderr: [redacted]");}
+        });
         let input = child.stdin.take().ok_or("缺少 stdin")?;
         let output = BufReader::new(child.stdout.take().ok_or("缺少 stdout")?);
         eprintln!("[MCP] {name} started pid={pid}");

@@ -38,6 +38,7 @@ fn label(tool: &str) -> &'static str {
         "read_file" => "文件读取",
         "write_file" | "edit_file" => "文件修改",
         "mcp_register" => "服务连接",
+        "mcp_save_disabled" => "保存禁用配置",
         "mcp_unregister" => "服务移除",
         "run_command" => "命令执行",
         "generate_image" | "generate_video" | "audio_export" | "music_midi" => "媒体生成",
@@ -90,7 +91,14 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
                 if t.trim().is_empty() {
                     return Err(invalid("工作目标不能为空"));
                 }
-                Some(key(tool, t))
+                Some(key(
+                    if tool == "mcp_save_disabled" {
+                        "mcp_register"
+                    } else {
+                        tool
+                    },
+                    t,
+                ))
             } else {
                 None
             };
@@ -136,6 +144,18 @@ pub(super) fn start(
         .filter(|t| !t.is_empty())
         .map(|t| key(tool, t))
         .unwrap_or_else(|| digest(&json!([tool, args])));
+    let target = if tool == "mcp_register"
+        && args["name"].as_str().is_none_or(|v| {
+            v.is_empty()
+                || v.len() > 32
+                || !v
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        }) {
+        String::new()
+    } else {
+        target
+    };
     let batch = turn.response_id.clone().unwrap_or_else(new_id);
     c.execute(
         "INSERT INTO work_proofs(audit,kind,target,source,batch,outcome) VALUES(?,?,?,?,?,?)",
@@ -237,6 +257,12 @@ pub(in crate::native::chat) fn outcome(name: &str, result: &RpcResult) -> &'stat
     if v["unknown"] == true || v["status"] == "unknown" {
         return "unknown";
     }
+    if kind(name) == "mcp_register" && v["saved"] == false {
+        return "invalid_config";
+    }
+    if kind(name) == "mcp_register" && v["state"] == "failed" && v["ok"] == true {
+        return "connection_failed";
+    }
     if v["ok"] == false || !v["error"].is_null() || v["isError"] == true || v["cancelled"] == true {
         return "failed";
     }
@@ -305,7 +331,8 @@ fn goals(c: &Connection, job: &Value) -> Result<Option<Vec<Value>>, RpcError> {
 }
 
 fn matches_goal(p: &Proof, g: &Value) -> bool {
-    g["tool"] == p.tool && (g["target"].is_null() || g["target"] == p.target)
+    (g["tool"] == p.tool || (g["tool"] == "mcp_save_disabled" && p.tool == "mcp_register"))
+        && (g["target"].is_null() || g["target"] == p.target)
 }
 
 fn recovered(rows: &[Proof], p: &Proof) -> bool {
@@ -327,13 +354,24 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
     let mut restored = false;
     let mut missing_file = false;
     let mut state = Vec::new();
+    let mut services = Vec::new();
     let required = goals.as_deref().unwrap_or_default();
     if goals.is_none() {
         missing.insert("历史执行依据");
     }
     for p in &rows {
         state.push(json!([p.seq, p.state, p.generation, p.artifact]));
-        let effect = label(&p.tool);
+        let service = p.tool == "mcp_register" || p.tool.starts_with("mcp__");
+        let read = p.tool.starts_with("mcp__")
+            && crate::native::mcp::file_read(&p.tool, p.generation.as_deref());
+        let effect = if read {
+            "服务文件读取"
+        } else {
+            label(&p.tool)
+        };
+        if service {
+            services.push(json!({"audit":p.seq,"generation":p.generation,"operation":effect,"outcome":p.state}));
+        }
         let relevant = required.is_empty() || required.iter().any(|g| matches_goal(p, g));
         match p.state.as_str() {
             "ok" | "disabled" => {
@@ -355,7 +393,6 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                     });
                     let retired = removed && required.is_empty();
                     if !retired
-                        && relevant
                         && !super::super::super::mcp::proof_live(
                             &p.tool,
                             &p.source,
@@ -372,7 +409,39 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                     effect
                 });
             }
-            "failed" | "file_missing" if recovered(&rows, p) => restored = true,
+            "invalid_config"
+                if {
+                    let mut goals = required.iter().filter(|g| {
+                        g["tool"] == "mcp_register" || g["tool"] == "mcp_save_disabled"
+                    });
+                    goals.next().is_some_and(|g| {
+                        g["target"].is_string()
+                            && (p.target.is_empty() || matches_goal(p, g))
+                            && goals.next().is_none()
+                            && rows.iter().any(|ok| {
+                                ok.seq > p.seq
+                                    && ok.batch != p.batch
+                                    && matches_goal(ok, g)
+                                    && if g["tool"] == "mcp_save_disabled" {
+                                        ok.state == "disabled"
+                                    } else {
+                                        ok.state == "ok"
+                                    }
+                            })
+                    })
+                } =>
+            {
+                restored = true
+            }
+            "failed" | "file_missing" | "invalid_config" | "connection_failed"
+                if recovered(&rows, p) =>
+            {
+                restored = true
+            }
+            "connection_failed" => {
+                verified.insert("已保存配置");
+                missing.insert("服务连接");
+            }
             "file_missing" => {
                 missing_file = true;
                 missing.insert(effect);
@@ -415,10 +484,31 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
             }
             continue;
         }
-        if !rows
-            .iter()
-            .any(|r| r.state == "ok" && matches_goal(r, goal))
-        {
+        if !rows.iter().any(|r| {
+            if !matches_goal(r, goal) {
+                return false;
+            }
+            if goal["tool"] == "mcp_save_disabled" {
+                return r.state == "disabled";
+            }
+            if r.state != "ok" {
+                return false;
+            }
+            if r.tool.starts_with("mcp__") && required.iter().any(|g| g["tool"] == "mcp_register") {
+                return r.generation.is_some()
+                    && rows.iter().any(|registration| {
+                        registration.tool == "mcp_register"
+                            && registration.state == "ok"
+                            && registration.seq < r.seq
+                            && registration.batch != r.batch
+                            && registration.generation == r.generation
+                            && required.iter().any(|g| {
+                                g["tool"] == "mcp_register" && matches_goal(registration, g)
+                            })
+                    });
+            }
+            true
+        }) {
             missing.insert(label(goal["tool"].as_str().unwrap_or_default()));
         }
     }
@@ -426,6 +516,9 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
     let mut parts = Vec::new();
     if !verified.is_empty() {
         parts.push(format!("已有回执：{}", joined(&verified)))
+    }
+    if verified.contains("服务连接") && !verified.contains("服务文件读取") {
+        parts.push("未核实服务文件读取".into());
     }
     if restored {
         parts.push("先前失败已恢复".into())
@@ -438,7 +531,7 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
     }
     Ok((
         digest(&json!([goals, state])),
-        json!({"pendingMedia":missing.contains("成品尚未交付"),"fileMissing":missing_file,"ready":missing.is_empty(),"summary":parts.join("。"),"successful":verified,"missing":missing,"recovered":restored}),
+        json!({"serviceReceipts":services,"pendingMedia":missing.contains("成品尚未交付"),"fileMissing":missing_file,"ready":missing.is_empty(),"summary":parts.join("。"),"successful":verified,"missing":missing,"recovered":restored}),
     ))
 }
 

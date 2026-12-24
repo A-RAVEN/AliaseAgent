@@ -7,7 +7,7 @@
 ## 2026-12-24 活跃变更
 
 1. **已修复[群聊任务验收](../openspec/changes/verify-group-work-before-completion/proposal.md)**。[文件服务接入记录](../openspec/changes/archive/2026-12-24-add-agent-mcp-registration/execution.md)显示，成员注册失败后没有读文件，群主仍确认完成。核心已依据本次实际操作核查提交与确认，群主按权限查看依据。纯文字任务照常交付，用户无需逐项审批。这项检查也适用于后续工具接入。
-2. **再修复[成员自助注册 MCP](../openspec/changes/fix-member-mcp-registration/proposal.md)**。分开本地命令和 HTTP 注册，提供可纠正且不暴露配置的错误信息。复用前一项的检查，分别核实服务连接、工具发现与实际文件读取。
+2. **已修复[成员自助注册 MCP](../openspec/changes/fix-member-mcp-registration/proposal.md)**。分开本地命令和 HTTP 注册，提供可纠正且不暴露配置的错误信息。[开发版实测](../openspec/changes/fix-member-mcp-registration/execution.md)中，明确要求连接和读取后，成员通过新服务读出了文件，群主核对两份回执后确认。普通派工仍可能没有正式发布就口头报喜，正式验收无法覆盖这种发言。
 3. **[原声片段参考创作](../openspec/changes/generate-music-from-references/tasks.md)**。排在两项修复之后。先核实外部音乐生成服务能否接收原声片段并区分风格参考、节奏控制和改编。目前尚未确认可用服务。
 
 ## 近期归档

@@ -2473,6 +2473,12 @@ async fn mcp_registration_catalog_scope_and_redaction() {
     let mut a=work_turn(&core,&sid,"A");
     let mut cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
     let catalog=store::handle(&core,"template.list",&json!({})).await.unwrap().unwrap();
+    let (_,disabled)=cfg.surface(&a);
+    assert!(!disabled.as_array().unwrap().iter().any(|t|t["name"].as_str().is_some_and(crate::native::mcp::registration_name)));
+    for alias in ["mcp_register_stdio","mcp_register_http"]{
+        let call=json!({"id":alias,"name":alias,"input":{"name":"s","command":"unused"}});
+        assert!(model::tool(&a,&cfg,&call).await.unwrap_err().message.contains("工具不在本轮允许范围"));
+    }
     for name in ["mcp_register","mcp_unregister","mcp_list"] {
         assert!(catalog["defaultTools"].as_array().unwrap().iter().any(|s|s==name));
         assert!(catalog["toolGroups"].to_string().contains(name));
@@ -2521,9 +2527,23 @@ async fn mcp_authorized_member_uses_discovered_service() {
     let (_,mut defs)=cfg.surface(&a);
     let refresh=|cfg:&mut model::Config,defs:&mut Value|crate::native::mcp::refresh(&mut cfg.names,&mut cfg.template,defs);
     refresh(&mut cfg,&mut defs);
-    let job=publish_then_claim(&a,"take","read");
+    let mut publication=publish_input("read");
+    publication["tasks"][0]["requiredResults"]=json!([
+        {"tool":"mcp_register","target":"documents"},
+        {"tool":public,"target":sample.join("record.txt")}
+    ]);
+    let job=work_call(&a,"publish",publication).unwrap()[0].clone();
+    a.lease["stepId"]=json!("next");
+    work_call(&a,"take",json!({"action":"claim","id":job["id"]})).unwrap();
+    let submit=json!({"action":"submit","id":job["id"]});
     a.work_execution=work::snapshot(&a).unwrap();
-    let registered=model::tool(&a,&cfg,&method("mcp_register","add",add)).await.unwrap();
+    assert_eq!(defs.as_array().unwrap().iter().filter(|v|v["name"]=="mcp_register_stdio"||v["name"]=="mcp_register_http").count(),2);
+    assert!(!defs.as_array().unwrap().iter().any(|v|v["name"]=="mcp_register"));
+    let invalid=model::tool(&a,&cfg,&method("mcp_register_stdio","invalid",json!({"command":"hidden"}))).await.unwrap();
+    assert_eq!(invalid["code"],"missing");
+    assert!(work_call(&a,"pretend",submit.clone()).is_err());
+    let registered=model::tool(&a,&cfg,&method("mcp_register_stdio","add",add.clone())).await.unwrap();
+    assert!(work_call(&a,"only_registration",submit.clone()).is_err());
     println!("member register={registered}");
     assert_eq!(registered["state"],"connected");
     let read=method(public,"read",json!({"path":sample.join("record.txt")}));
@@ -2535,12 +2555,39 @@ async fn mcp_authorized_member_uses_discovered_service() {
     let content=model::tool(&a,&cfg,&read).await.unwrap();
     println!("target={marker} read_text_file={content}");
     assert!(content["content"].as_str().unwrap().contains(&marker));
+    let submitted=work_call(&a,"submit",submit).unwrap();
+    assert_eq!(submitted["verification"]["ready"],true);
+    assert_eq!(submitted["verification"]["recovered"],true);
+    let mut replaced=add.clone();
+    replaced["env"]=json!({"REVISION":"2"});
+    let v=crate::native::mcp::manage(&core,"mcp_register",&replaced,|_|Ok(())).await.unwrap();
+    assert_ne!(v["generation"],registered["generation"]);
+    assert!(work_call(&a,"stale",json!({"action":"confirm","id":job["id"]})).is_err());
+    work_call(&a,"report",json!({"action":"fail","id":job["id"],"reason":"来源已替换"})).unwrap();
+    a.lease["stepId"]=json!("save");
+    let mut save=publish_input("disabled");
+    save["tasks"][0]["requiredResults"]=json!([{"tool":"mcp_save_disabled","target":"documents"}]);
+    let saved=work_call(&a,"save",save).unwrap()[0].clone();
+    a.lease["stepId"]=json!("save-take");
+    work_call(&a,"save_take",json!({"action":"claim","id":saved["id"]})).unwrap();
+    a.work_execution=work::snapshot(&a).unwrap();
+    let bad=model::tool(&a,&cfg,&method("mcp_register_stdio","bad_save",json!({"name":"documents","command":3,"enabled":false}))).await.unwrap();
+    assert_eq!(bad["saved"],false);
+    assert!(work_call(&a,"bad_save_submit",json!({"action":"submit","id":saved["id"]})).is_err());
+    let disabled=model::tool(&a,&cfg,&method("mcp_register_stdio","disable",json!({"name":"documents","command":"none","enabled":false}))).await.unwrap();
+    assert_eq!(disabled["state"],"disabled");
+    let accepted=work_call(&a,"disabled_submit",json!({"action":"submit","id":saved["id"]})).unwrap();
+    assert_eq!(accepted["verification"]["recovered"],true);
+    work_call(&a,"disabled_confirm",json!({"action":"confirm","id":saved["id"]})).unwrap();
+    a.lease["stepId"]=json!("cleanup");
+    let job=publish_then_claim(&a,"cleanup","cleanup");
+    a.work_execution=work::snapshot(&a).unwrap();
     let removed=model::tool(&a,&cfg,&method("mcp_unregister","remove",json!({"name":"documents"}))).await.unwrap();
     assert_eq!(removed["state"],"removed");
     assert!(model::tool(&a,&cfg,&read).await.is_err());
     refresh(&mut cfg,&mut defs);
     assert!(!cfg.names.iter().any(|v|v==public));
-    work_call(&a,"submit",json!({"action":"submit","id":job["id"]})).unwrap();
+    work_call(&a,"cleanup_submit",json!({"action":"submit","id":job["id"]})).unwrap();
     a.finish();
     crate::native::mcp::stop(&core).await;
 }
@@ -3083,7 +3130,8 @@ async fn work_proof_preserves_text_but_denies_unverified_operations() {
         assert_eq!(s.is_ok(),status=="text","{status} {s:?}");
     }
     for s in ["failed","superseded"]{
-        assert_eq!(work::proof::outcome("mcp_register",&Ok(json!({"ok":true,"state":s}))),"failed");
+        assert_eq!(work::proof::outcome("mcp_register",&Ok(json!({"ok":true,"state":s}))),
+            if s=="failed"{"connection_failed"}else{"failed"});
     }
     assert_eq!(work::proof::outcome("mcp__box__read",&Ok(json!({"isError":true}))),"failed");
 }

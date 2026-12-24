@@ -377,7 +377,7 @@ aliasagent call mcp.status --empty
 '{"name":"files"}' | aliasagent call mcp.unregister
 ```
 
-同名提交会覆盖这一条服务。`ok=true` 表示保存成功，只有 `state=connected` 才代表发现成功。注册等待包含工具发现，详见 [MCP 结果与权限](mcp.md#在哪里配置)。配对客户端无法使用这两个写方法。
+同名提交会覆盖这一条服务。`ok=true` 表示保存成功，只有 `state=connected` 才代表发现成功。注册等待包含工具发现，模板只保存 `mcp_register` 这一项授权。使用 `mcp.status` 查看服务当前的 `generation` 和工具数量。换代后请重新核对来源。`context.usage.list` 的 `mcpTools` 记录实际上传的 MCP 目录，`group.work.get` 的 `verification.serviceReceipts` 分开记录连接和使用。要核实接入并读取，发布时可用 `requiredResults` 同时指定 `{"tool":"mcp_register","target":"files"}` 和 `{"tool":"mcp__files__read_text_file","target":"文件路径"}`。只保存禁用配置用 `mcp_save_disabled` 作为结果要求。详见 [MCP 结果与权限](mcp.md#在哪里配置)。配对客户端无法使用这两个写方法。
 
 ## 音频与音乐工具的默认值
 

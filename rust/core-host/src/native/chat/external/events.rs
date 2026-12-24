@@ -103,6 +103,13 @@ fn tool(item: &Value, group: bool) -> Option<Value> {
             } else {
                 format!("mcp:{server}/{tool}")
             };
+            if server=="aliasagent" && crate::native::mcp::registration_name(tool){
+                let mut safe=json!({"id":id,"name":name,"toolName":name,"input":item["arguments"],
+                    "result":if error{"MCP 注册未成功，配置已隐藏"}else{"MCP 注册已返回，配置已隐藏"},
+                    "status":if error{"error"}else{"done"}});
+                crate::native::mcp::redact_call(&mut safe);
+                return Some(safe);
+            }
             let result = if server=="aliasagent" && matches!(tool,"read_video_frames"|"video_overview"|"read_video"){
                 if error{"视频读取失败".into()}else{"视频读取已返回，画面省略".into()}
             }else if server == "aliasagent" && tool == "read_image" {
@@ -596,5 +603,16 @@ mod tests {
         .unwrap();
         assert_eq!(cmd["name"], "command");
         assert_eq!(cmd["status"], "error");
+    }
+}
+
+#[test]
+fn mcp_registration_event_omits_reflected_configuration(){
+    for name in ["mcp_register","mcp_register_stdio","mcp_register_http"] {
+        let item=json!({"id":"called","type":"mcpToolCall","server":"aliasagent","tool":name,
+            "arguments":{"command":"hidden","args":["private"]},"error":{"message":"private hidden"}});
+        let outcome=tool(&item,true).unwrap();
+        assert!(!outcome.to_string().contains("hidden") && !outcome.to_string().contains("private"));
+        assert_eq!(outcome["input"]["fields"]["args"],"string[]");
     }
 }

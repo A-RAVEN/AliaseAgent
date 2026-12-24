@@ -13,7 +13,9 @@ use tokio::{
 };
 mod http;
 mod registration;
-pub(super) use registration::{manage, manage_recorded, redact_call};
+pub(super) use registration::{manage, manage_recorded};
+mod registration_input;
+pub(super) use registration_input::{expand,redact_call,registration_name,capability,operation};
 mod protocol;
 mod stdio;
 mod tools;
@@ -330,7 +332,12 @@ pub fn status(_: &Core) -> RpcResult {
     let rows: Vec<_> = mgr
         .active
         .values()
-        .map(|s| s.view.lock().unwrap().row.clone())
+        .map(|s| {
+            let snapshot=s.view.lock().unwrap();
+            let mut row=snapshot.row.clone();
+            row["generation"]=json!(snapshot.generation);
+            row
+        })
         .collect();
     let mut result = if mgr.timeouts.is_null() {
         timeout_status(&Value::Null, Deadlines::read(&Value::Null))
@@ -872,5 +879,13 @@ pub(super) fn proof_live(tool:&str, binding:&str, generation:Option<&str>)->bool
             snap.generation==version && (snap.row["state"]=="connected" || snap.row["state"]=="disabled")
         });
     }
-    routes().iter().any(|(_,_,d,b,g)|d["name"]==tool && b==binding && g==version)
+    let mgr=MANAGER.lock().unwrap();
+    mgr.active.values().any(|s|{
+        let snapshot=s.view.lock().unwrap();
+        snapshot.generation==version && snapshot.row["state"]=="connected"
+    }) && routes_for(&mgr).iter().any(|(_,_,d,b,g)|d["name"]==tool && b==binding && g==version)
+}
+
+pub(super) fn file_read(tool:&str,generation:Option<&str>)->bool{
+    routes().into_iter().any(|(_,raw,d,_,g)| d["name"]==tool && raw=="read_text_file" && Some(g.as_str())==generation)
 }
