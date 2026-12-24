@@ -6,9 +6,13 @@
 
 ## 2026-12-24 活跃变更
 
-[音频附件与成果交付](../openspec/changes/simplify-audio-attachments-and-deliveries/execution.md)已完成本机用户侧实窗验收。下一项[原声片段参考创作](../openspec/changes/generate-music-from-references/tasks.md)尚未确认可用的外部生成服务。
+当前只剩[原声片段参考创作](../openspec/changes/generate-music-from-references/tasks.md)。先核实外部音乐生成服务能否接收原声片段并区分风格参考、节奏控制和改编。目前尚未确认可用服务。
 
 ## 近期归档
+
+### [简化音频附件与成果交付](../openspec/changes/archive/2026-12-24-simplify-audio-attachments-and-deliveries/execution.md)（2026-12-24 已归档）
+
+开发版已验证默认播放器、片段回听、混音选版和用户分享 WAV 与 MIDI。现有模板未授权制作工具，未实测成员自主制作与交付。
 
 ### [工具出错后仍能答复](../openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/proposal.md)（已实施，开发版原群已验，已归档）
 
@@ -95,9 +99,9 @@
 
 [视频使用说明](user-guide/video.md)和[本轮执行记录](../openspec/changes/archive/2026-12-22-add-native-video-and-frame-reading/execution.md)区分 PC 本地结果和真实模型覆盖。首期概览按时间均匀采样。镜头检测、长视频语义检索、字幕索引和自动语音转写留作后续方向，复用同一视频引用、时间定位与权限检查。
 
-### 群聊音频与音乐分析（四项已完成，附件与成果交付已在开发版验收）
+### 群聊音频与音乐分析（四项已完成，附件与成果交付已归档）
 
-**[简化音频附件与成果交付](../openspec/changes/simplify-audio-attachments-and-deliveries/proposal.md)已完成用户侧验收**。在原群复核了历史混音、回听、对比和本人分享的 WAV 与 MIDI。现有成员未获制作权限，未验证成员自主制作与交付。按[产品第一原则](../AGENTS.md#第一原则先让人看懂用得顺手)，用户在群里说需求，Agent 使用工具分析和制作。移除播放器下四个常驻入口，不移进菜单。原件默认保留播放、文件名和时长。用户从回复回听片段，按需对比、选择版本和下载 WAV 或 MIDI。保留历史成果、权限和 CLI。详见[实施任务](../openspec/changes/simplify-audio-attachments-and-deliveries/tasks.md)。
+**[简化音频附件与成果交付](../openspec/changes/archive/2026-12-24-simplify-audio-attachments-and-deliveries/proposal.md)已完成用户侧验收**。在原群复核了历史混音、回听、对比和本人分享的 WAV 与 MIDI。现有成员未获制作权限，未验证成员自主制作与交付。按[产品第一原则](../AGENTS.md#第一原则先让人看懂用得顺手)，用户在群里说需求，Agent 使用工具分析和制作。移除播放器下四个常驻入口，不移进菜单。原件默认保留播放、文件名和时长。用户从回复回听片段，按需对比、选择版本和下载 WAV 或 MIDI。保留历史成果、权限和 CLI。详见[实施任务](../openspec/changes/archive/2026-12-24-simplify-audio-attachments-and-deliveries/tasks.md)。
 
 下列编号沿用原五项计划。参考创作仍待实施，独立内置模块为将来插件化保留空间。详见[模块边界](audio-modules.md)、[RealVoice 调研](realvoice-reference.md)与[音乐分析设计](music-analysis.md)。
 

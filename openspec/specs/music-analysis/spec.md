@@ -5,7 +5,7 @@ TBD - created by archiving change analyze-and-compare-music. Update Purpose afte
 ## Requirements
 ### Requirement: 独立的本地音乐概览
 
-音乐分析 SHALL 通过独立模块提供 music_overview、read_music_section 和 compare_music，三者有同义 CLI 与用户入口。默认本地运行，按轨道与覆盖范围工作。
+音乐分析 SHALL 通过独立模块提供 music_overview、read_music_section 和 compare_music，保留同义 CLI。用户通过群聊提出分析需求、读取结论和回听引用，无需选取工具或操作分析面板。默认本地运行，按轨道与覆盖范围工作。
 
 #### Scenario: 纯文字成员读取整曲
 
@@ -28,12 +28,17 @@ TBD - created by archiving change analyze-and-compare-music. Update Purpose afte
 
 ### Requirement: 可解释的分段比较
 
-系统 MUST 按关注维度给出两侧原片位置和差异，允许 A/B 对照。原速度、原响度与对齐或匹配后的结果 SHALL 分列。
+系统 MUST 按关注维度给出两侧原片位置和差异，允许从比较结果直接 A/B 对照。原速度、原响度与对齐或匹配后的结果 SHALL 分列。显式 CLI 试听须保留对位切换和循环能力，不依赖制作面板。
 
 #### Scenario: 同节奏不同音高与音色
 
 - **WHEN** 比较两段拍点接近但声道或音级分布不同的音乐
 - **THEN** 分别显示节奏和其他变化，单个相似度不得替代依据。可切换相应片段，响度匹配不改原件
+
+#### Scenario: 用户收到对比结果
+
+- **WHEN** 回复引用两个有权试听的片段
+- **THEN** 用户可直接选择一侧试听并切换到另一侧的对应位置，无需重新选择素材、填写时间范围或理解内部标识
 
 ### Requirement: 长曲计算可继续
 
