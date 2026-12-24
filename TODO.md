@@ -9,6 +9,9 @@
 
 ## 日常交互优先修复
 
+- [ ] 优先修复[群聊任务验收](openspec/changes/verify-group-work-before-completion/tasks.md)。提交和确认都核对本次实际成果，保留正常文字交付。
+- [ ] 随后修复[成员自助注册 MCP](openspec/changes/fix-member-mcp-registration/tasks.md)。区分传输方式，提供安全纠错信息，核对成员真实接入及读取。
+
 - [x] [工具出错后仍能答复](openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/tasks.md)。统一工具拒绝与恢复流程，补齐新旧模板的媒体读取默认值，在原制片员群核对两段纸船视频的音轨分析与后续问答。
 
 - [x] [精简群提示词，让程序管理协作流程](openspec/changes/archive/2026-12-22-simplify-group-prompts-and-orchestration/tasks.md)。按状态提供工具，自动等待和结束，避免重复交付。单人群简化内部手续，多人群保留工作授权和验收。
