@@ -37,3 +37,35 @@ attachment_pre 审查实现与评分，attachment_blind 独立解题。采纳权
 - 复核证据为 build/audio-simple/r5.log 的 3 项受影响核心回归、v4.log 的 95 项前端回归（与前次有重叠，不累加）、typecheck.txt 和 bundle.log。Vite 仅在内存中打包，未写入用户当前正在使用的 web/dist。未生成第二份应用。
 
 复审不支持归档。保留第 4 节及 5.1 待验，旧版实例和聊天原件不动。
+
+## 2026-12-24 续验
+
+基线 f0fae82，已加载 e28af7a 对应原地制品。Rust、Web、壳、脚本和 sidecar 没有后续差异，5 个文件散列均与 build/group-tool-refusal/dev-hash.json 匹配。启动前无实例，无 16706 监听。使用项目实时告警监控启动 shell/dist/AliasAgent.Desktop.exe，PID 53748，核心 38344 / 10376。build/audio-simple/live 下 instances.json、ping.json 为运行身份和 dev 数据根。原群与两版仍可用。access.json 及 cap.json 确认现有模板和听音员未获三项制作授权，不调整日常权限，不将本人交付认作真实成员自主制作。
+
+audio_resume_pre 原地续验前审通过。audio_liveraw 盲审及 audio_livejudge 判据复审均认可既有 v1，题面和验收范围不变。采纳补充取证建议。逐个附件判定默认态，草稿仅操作本次添加的引用。后台计算前后核对焦点、草稿与播放位置，排除自然结束。主动切换按片内比例对位，CLI 静音回执不证明听感或鼠标点击。旧版按来源、帧数及内容核对。用户发送以本轮两个引用、单条原话、真实作者及重开下载为准，不能靠历史同名文件判定。沉默不算失败。不得清理聊天。
+
+### 默认附件及回听
+
+- 原群 1778 lead.wav 和 1794 mix.wav 分别 4 秒、3.9 秒。prior.json、history.png、lead-playing、mix-playing、mix-state、mix-progress、lead-state 记录原消息、显式试听及播放进度。蓝船原件的 video-state 在解码前取得，随后 video.png 已显示画面，仅用于核对带声视频预览。均无四项制作面板。
+- draft-import、draft-attach、draft-now 和 draft.png 记录单个新附 lead.wav。只从输入草稿移除此引用，draft-remove 和 removed 证明版本更新、草稿净空。原件及历史不变。
+- lead-read 读取 176400 帧，comparison 对照 theme 0–4 秒与 variation 4–12 秒。before/after 实窗和 -c、-v 回执确认输入焦点、草稿版本及附件未变，播放从 222 ms 继续到 3680 ms。clip-current 与 clip.png 为 lead 的 0.5–3.5 秒。pair-1、pair-2 的实窗与回执确认主段 1/4 秒切换至另一段 2/8 秒，进度比例相同。CLI 播放静音。
+
+### 版本与私有文件
+
+theme-versions.png 显示原件下可取回的混音。versions、played-A、played-B、export-A、export-B 证明两个历史版本分别是 4 和 3.9 秒，试听与另存 SHA-256 分别等于原 D 组 original.wav 和 mix.wav。verified-exports.log 实读帧数分别 176400、171990，均 44100 Hz 双声道 PCM16。
+lead-notes、private-midi、scores、scores.png、presend.json 记录 1778 原件导出、切群后重新打开、仅第一份同名录音显示「我的乐谱」，发送前没有新公开消息。MIDI 为 113 字节，格式 0，8 对有效音符和结束事件，音高与源谱一致。music.midi 的 sha256 指原录音；另存 MIDI 的内容摘要由本机字节独立计算。
+
+### 交付与重开
+
+消息 1806，clientSendId `3379347d-6937-4bbb-901d-93089ed9ef2a`。delivery-request、delivery、receipt、new-public、reopened-history 记录一次本人发送，混音 B 和 MIDI 同条，群成员未发言。CLI 直接发送时仍在阅读早期消息，delivery.png、reopened.png 只证明有新消息提示。定位该次过程返回 -32602「本次发送没有可定位的过程记录」，该轮没有可展示的过程。改用 1794 的过程和 1796 的相邻回复定位，published.png、final-message.png 可核对 1806 的两份附件。未重发。
+从其他群返回后直接用消息中的两枚引用另存，download-wav、download-mid 及 from-message.wav / from-message.mid 分别对应 688004 与 113 字节，摘要与 chosen-B.wav 和 lead.mid 相同。shared-playing 为新分享的 3.9 秒 WAV 在播放。保留两次切群、所有原始消息和引用。未覆盖真实成员制作、系统文件保存对话框、主观听感或移动端。
+
+### 本轮收尾
+
+工作区中 11 个模板均未启用 audio_edit、audio_export 或 music_midi，原成员实际权限与此一致。4.4 的结论仅针对本人交付。MIDI 和 WAV 两次下载的 outputVersion 均与原导出一致。截图和原始回执在本机 build/audio-simple/live，真实记录在「音频验收 · 本地听音与音乐分析」1778、1784、1794 和 1806。仅本轮启动的开发版经 core.shutdown 正常退出，监控返回 0，无 desktop.alert。exit.json、cleanup.json 确认三进程均已退出、端口 16706 释放。
+
+audio_livepost 独立核查实窗、操作回执、文件和进程清理，确认 4.1–4.4 通过，未发现本次用户侧路径的阻断。全程没有以静音播放回执、成员协议用例或用户署名代替其他结论。对照四份主规格和本项增量，保留原有授权与历史边界，新增默认展示、版本和显式交付行为。变更严格校验通过。
+
+可从本机 live 目录中的回执核对公开文件。混音 2.wav 的引用为 `vid_9910a94c-9ec4-47c0-be46-7351338a4348`，SHA-256 为 `b4963a9d740a2fb18819737293b668868b765f3f7a7668f92ecd702c1d9b2337`。旋律 1.mid 的引用为 `vid_ce57be9e-e680-4984-861f-b94e74376995`，SHA-256 为 `c3ebb38702eb3b34e6bd43a7cb0f6ca236a3ea9afe27eba5ec50b1135a39dac2`。两份原件留在原群。全库严格校验 107 项通过。
+
+audio_livewrap 收尾复审通过。复核了五项开发版制品、原群第 1806 条消息与两份附件的哈希、进程和端口清理，以及本次提交范围，未发现跨项阻断。

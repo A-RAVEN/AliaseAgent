@@ -24,7 +24,7 @@
 
 ## 群聊音频与音乐
 
-- [ ] [简化音频附件与成果交付](openspec/changes/simplify-audio-attachments-and-deliveries/tasks.md)，优先移除四个制作入口，保留回听、对比、选版和下载。
+- [x] [简化音频附件与成果交付](openspec/changes/simplify-audio-attachments-and-deliveries/tasks.md)。已验证默认播放器、回听、对比、选版及本人交付后的下载。成员自主制作未实测，详见[验收记录](openspec/changes/simplify-audio-attachments-and-deliveries/execution.md)。
 - [x] [音频模块、群附件与时间轴](openspec/changes/archive/2026-12-22-add-group-audio-timeline/tasks.md)
 - [x] [本地音乐分析与逐段比较](openspec/changes/archive/2026-12-22-analyze-and-compare-music/tasks.md)
 - [x] [和声、旋律、分轨与 MIDI](openspec/changes/archive/2026-12-22-deepen-music-transcription/tasks.md)
