@@ -342,7 +342,10 @@ fn recovered(rows: &[Proof], p: &Proof) -> bool {
             && later.tool == p.tool
             && later.target == p.target
             && (p.source == later.source || p.source.is_empty())
-            && later.state == "ok"
+            && (later.state == "ok"
+                || (p.tool == "mcp_register"
+                    && matches!(p.state.as_str(), "ok" | "disabled")
+                    && later.state == "disabled"))
     })
 }
 
@@ -355,6 +358,7 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
     let mut missing_file = false;
     let mut state = Vec::new();
     let mut services = Vec::new();
+    let mut current = BTreeSet::new();
     let required = goals.as_deref().unwrap_or_default();
     if goals.is_none() {
         missing.insert("历史执行依据");
@@ -392,17 +396,18 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                             && q.generation == p.generation
                     });
                     let retired = removed && required.is_empty();
-                    if !retired
-                        && !super::super::super::mcp::proof_live(
-                            &p.tool,
-                            &p.source,
-                            p.generation.as_deref(),
-                        )
-                        && !recovered(&rows, p)
-                    {
-                        missing.insert("当前服务版本");
+                    if !retired && !crate::native::mcp::proof_live(
+                        &p.tool, &p.source, p.generation.as_deref(), p.state == "disabled",
+                    ) {
+                        if !recovered(&rows, p) {
+                            missing.insert("当前服务版本");
+                        }
+                        // Keep the old receipt for audit only. A later success can
+                        // replace an attempt, but cannot validate its old state.
+                        continue;
                     }
                 }
+                current.insert(p.seq);
                 verified.insert(if p.state == "disabled" {
                     "已保存禁用配置"
                 } else {
@@ -485,7 +490,7 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
             continue;
         }
         if !rows.iter().any(|r| {
-            if !matches_goal(r, goal) {
+            if !current.contains(&r.seq) || !matches_goal(r, goal) {
                 return false;
             }
             if goal["tool"] == "mcp_save_disabled" {
@@ -498,6 +503,7 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                 return r.generation.is_some()
                     && rows.iter().any(|registration| {
                         registration.tool == "mcp_register"
+                            && current.contains(&registration.seq)
                             && registration.state == "ok"
                             && registration.seq < r.seq
                             && registration.batch != r.batch

@@ -871,12 +871,13 @@ pub(super) fn generation(name: &str) -> Option<String> {
     MANAGER.lock().unwrap().active.get(name).map(|s| s.view.lock().unwrap().generation.clone())
 }
 
-pub(super) fn proof_live(tool:&str, binding:&str, generation:Option<&str>)->bool{
+pub(super) fn proof_live(tool:&str, binding:&str, generation:Option<&str>, disabled:bool)->bool{
     let Some(version)=generation else{return false};
     if tool=="mcp_register"{
         return MANAGER.lock().unwrap().active.values().any(|s|{
             let snap=s.view.lock().unwrap();
-            snap.generation==version && (snap.row["state"]=="connected" || snap.row["state"]=="disabled")
+            let expected = if disabled { "disabled" } else { "connected" };
+            snap.generation==version && snap.row["state"]==expected
         });
     }
     let mgr=MANAGER.lock().unwrap();

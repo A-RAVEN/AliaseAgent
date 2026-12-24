@@ -18,7 +18,15 @@ impl Scratch {
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap()
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            // A running test service can still own the directory on unwind.
+            // Preserve the original assertion instead of aborting on double panic.
+            if std::thread::panicking() {
+                eprintln!("test cleanup failed for {:?}: {error}", self.0);
+            } else {
+                panic!("test cleanup failed for {:?}: {error}", self.0);
+            }
+        }
     }
 }
 
@@ -2576,8 +2584,15 @@ async fn mcp_authorized_member_uses_discovered_service() {
     assert!(work_call(&a,"bad_save_submit",json!({"action":"submit","id":saved["id"]})).is_err());
     let disabled=model::tool(&a,&cfg,&method("mcp_register_stdio","disable",json!({"name":"documents","command":"none","enabled":false}))).await.unwrap();
     assert_eq!(disabled["state"],"disabled");
+    let online=model::tool(&a,&cfg,&method("mcp_register_stdio","enable_again",add.clone())).await.unwrap();
+    assert_eq!(online["state"],"connected");
+    assert!(work_call(&a,"online_submit",json!({"action":"submit","id":saved["id"]})).is_err());
+    let again=model::tool(&a,&cfg,&method("mcp_register_stdio","disable_again",json!({"name":"documents","command":"none","enabled":false}))).await.unwrap();
+    assert_eq!(again["state"],"disabled");
+    assert_ne!(again["generation"],disabled["generation"]);
     let accepted=work_call(&a,"disabled_submit",json!({"action":"submit","id":saved["id"]})).unwrap();
     assert_eq!(accepted["verification"]["recovered"],true);
+    assert!(!accepted["verification"]["summary"].as_str().unwrap().contains("服务连接"));
     work_call(&a,"disabled_confirm",json!({"action":"confirm","id":saved["id"]})).unwrap();
     a.lease["stepId"]=json!("cleanup");
     let job=publish_then_claim(&a,"cleanup","cleanup");

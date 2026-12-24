@@ -28,3 +28,7 @@ mcp_pre_review 范围复核通过。新 stdio 模型 schema 显式要求参数�
 mcp_post 逐项核对 1930 的原始记录、两次请求目录、实窗、服务代次、回执与样本。发现同名参数校验失败后改为保存禁用仍被拒，以及先过滤查询值会留下完整地址中的私有路径。改为仅在唯一明确且对象一致的注册目标下，用后续批次满足目标的结果恢复校验错误。对诊断先过滤完整配置，再处理单独出现的查询键和值。b6-mcp_authorized_member.log 覆盖先错后改、保存禁用和验收，b6-build.log 为原地开发版核心与 CLI 构建。b-full.log 中外部桥测试的旧配置首次加载会补 provider_id，已改成加载后、工具调用前取字节基线，仍要求拒绝后逐字节不变。mcp_post 复核修订无剩余阻断。以上收尾改动对应组件回归，未重复发送实测请求。
 
 build/work-check/b-final.log 中 CLI 9 通过，核心 411 通过、27 默认忽略，含带查询 URL 反射、外部桥及旧模板。五项 MCP 独立用例分别见 b4-mcp_http_registration、b4-mcp_legacy_deadline、b4-mcp_registration_template、b5-mcp_file_service、b6-mcp_authorized_member 日志，均通过。cleanup-final.json 核对本组进程和监听已释放。工作验收本地Qwen 供应商和验收模板保留，临时模型服务已停，原有配置和全部聊天保留。严格规格检查见 validate-final.log。
+
+## 整批复核
+
+mcp_batch_wrap 指出同名服务先禁用再启用，历史禁用可能误满足当前要求。修前 b7-before 测试退出码 0xc0000409，b7-trace.log 第 30 行定位到 online_submit 应拒绝却成功，随后清理仍占用的临时目录导致二次 panic。测试清理改为在原异常展开时记录错误，正常退出仍严格检查。现在只让当前代次、状态匹配的成功回执满足目标，历史保留供追溯，不进入当前成果。b7-after-mcp_authorized_member.log 使用实际本机文件服务，确认禁用后重新启用不再满足禁用目标，再次禁用后能提交和确认，摘要不再声称连接。b7-work.log 定向回归 26 项通过、5 项按配置隔离。b7-after-build.log 原地构建通过。mcp_post 复核通过。该边界为工具集成测试，未要求模型重复已取证的对话。
