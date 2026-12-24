@@ -51,12 +51,12 @@ Keep the core's health observable and recoverable from outside the process: a he
 
 ### Requirement: 限频自动恢复
 
-判定假死且证据采集完成后，壳 SHALL 自动恢复：`core.shutdown` 礼停 → 超时终止进程树 → 重新启动核心 → 就绪探测 → 窗口重载，并以托盘气泡告知「检测到核心无响应，已抓现场并重启」。`core.health.auto_restart`（默认 true）为 false 时 SHALL 只抓证据 + 气泡提示，转入既有显式重启路径。`core.health.auto_restart_cooldown_ms`（默认 600000，范围 60000–3600000）内第二次假死 SHALL 不再自动重启（只抓证据 + 提示），防止重启循环掩盖原因；该退化 SHALL 写日志。进程死亡的崩溃路径 MUST NOT 因本要求改变（仍显式重启）。
+判定假死且证据采集完成后，壳 SHALL 自动恢复：`core.shutdown` 礼停 → 超时终止进程树 → 重新启动核心 → 就绪探测 → 窗口重载，并以托盘通知说明服务是否恢复及用户下一步，状态未知时不得声称任务已完成或已恢复。默认通知不呈现配置键、日志路径、堆栈或转储术语，诊断记录与给启动方的实时告警保持完整。`core.health.auto_restart`（默认 true）为 false 时 SHALL 只抓证据 + 气泡提示，转入既有显式重启路径。`core.health.auto_restart_cooldown_ms`（默认 600000，范围 60000–3600000）内第二次假死 SHALL 不再自动重启（只抓证据 + 提示），防止重启循环掩盖原因；该退化 SHALL 写日志。进程死亡的崩溃路径 MUST NOT 因本要求改变（仍显式重启）。
 
 #### Scenario: 假死自动恢复并告知
 
 - **WHEN** 假死判定且证据采集完成（cooldown 外）
-- **THEN** 核心被重启、就绪后窗口重载、托盘气泡说明已抓现场；事件包在重启前已完整落盘
+- **THEN** 核心被重启、就绪后窗口重载、托盘通知说明已恢复并提示核对受影响的对话；先尝试落盘，采集失败时如实记录并继续恢复
 
 #### Scenario: cooldown 内第二次假死退化显式
 
@@ -67,6 +67,16 @@ Keep the core's health observable and recoverable from outside the process: a he
 
 - **WHEN** 核心进程意外退出（非假死）
 - **THEN** 行为与既有「核心崩溃可归因且可显式重启」一致，MUST NOT 自动重启
+
+#### Scenario: 自动重启关闭或短时间内再次卡住
+
+- **WHEN** 已判定无响应且不允许本次自动重启
+- **THEN** 通知区分关闭和重复故障，提示的托盘重启项实际可用，只有用户选择后才停止自管核心并在确认旧进程退出后启动
+
+#### Scenario: 自动恢复失败只提示一次
+
+- **WHEN** 旧核心无法确认退出或重新启动未成功
+- **THEN** 用户收到一次说明影响和手动重试入口的结果，启动方收到含诊断的实时告警，日志保留具体失败，MUST NOT 谎称任务完成或取证成功
 
 ### Requirement: 模型流停滞归因
 

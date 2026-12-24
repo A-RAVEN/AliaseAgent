@@ -1,10 +1,10 @@
 ## Context
 
-本变更沿用 [MCP 客户端](../../specs/mcp-client/spec.md) 的 stdio 与 Streamable HTTP 能力。Rust 的 `native/mcp.rs` 已有校验、连接、发现、公开名与状态快照。现有 `config.save` 从 `native/store/config.rs` 写入，`native/store/providers.rs` 触发刷新。现有 `mcp.status` 可读。新增内容是按服务器修改、等待当前目标的发现结果及将该能力提供给获准的成员和本机 CLI。
+本变更沿用 [MCP 客户端](../../../specs/mcp-client/spec.md) 的 stdio 与 Streamable HTTP 能力。Rust 的 `native/mcp.rs` 已有校验、连接、发现、公开名与状态快照。现有 `config.save` 从 `native/store/config.rs` 写入，`native/store/providers.rs` 触发刷新。现有 `mcp.status` 可读。新增内容是按服务器修改、等待当前目标的发现结果及将该能力提供给获准的成员和本机 CLI。
 
 ## Goals / Non-Goals
 
-同一配置写入路径服务于工具和本机管理。保留已连接服务器的运行状态，不添加管理页面、OAuth 或新的授权弹窗。只有受支持的配置进入持久化。遵守[群任务授权](../../specs/group-task-authorization/spec.md)，群成员不能通过注册改变自身权限。
+同一配置写入路径服务于工具和本机管理。保留已连接服务器的运行状态，不添加管理页面、OAuth 或新的授权弹窗。只有受支持的配置进入持久化。遵守[群任务授权](../../../specs/group-task-authorization/spec.md)，群成员不能通过注册改变自身权限。
 
 ## Decisions
 

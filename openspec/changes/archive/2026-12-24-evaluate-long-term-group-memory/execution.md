@@ -4,21 +4,21 @@
 
 ## 既有证据
 
-[历史索引](historical-index.json)附 11 份文件的 SHA-256、构建表、20 次独立尝试、页序和读回记录。与[原始索引](../archive/2026-12-19-resolve-archive-review-findings/evidence/inventory.json)逐字节核对。原记录使用 `%TEMP%/aliasagent-calibration/aliasagent-test-usage`。下表用前八位定位，完整标识见索引。gateway-01 与 gateway-03 的归属据归档分组及 finishedAt 对照进程清理时间推定，网关回执本身未签署构建散列。不同构建不拼为一次对照。
+[历史索引](historical-index.json)附 11 份文件的 SHA-256、构建表、20 次独立尝试、页序和读回记录。与[原始索引](../2026-12-19-resolve-archive-review-findings/evidence/inventory.json)逐字节核对。原记录使用 `%TEMP%/aliasagent-calibration/aliasagent-test-usage`。下表用前八位定位，完整标识见索引。gateway-01 与 gateway-03 的归属据归档分组及 finishedAt 对照进程清理时间推定，网关回执本身未签署构建散列。不同构建不拼为一次对照。
 
 | 历史材料与构建 | 关联键与核实结果 | 能证明的范围 |
 |---|---|---|
-| [R1](../archive/2026-12-19-resolve-archive-review-findings/evidence/source.json) gateway-01 核心 8BEF4088、gateway-03 D38E14FA、source-ui F8EAD843 | 群 25024392、成员 d39ab787。发送 4002ac73 的第 146 条原文，来源 78a4290b。核对调用/回执 ID、同消息和来源、游标、字节偏移 0、7585、14822，末页游标为空。拼合 18985 字节，和发送文本逐字节相同，SHA-256 为 f499c5f06da1389036fef4b467d03316115ae51624603cb97a137a4af7cea897 | 后续发送 13d44b2b，最后一次尝试 ba3b3a84，公开结果序号 173 涉及工作 Wb41989c5。三页正文为 7585、7237、4163 字节，工具回执序列化后为 8192、8192、5192 字节。复核指出两份 head 中的一级摘要都已写出 A97、Q74、B38。实际发生回查，但三个代号并非回查独有，无法据此认定回查补救了遗忘或仅靠摘要答对。公开文字中的完成陈述不能单独证明任务状态机与全部实际产物。 |
+| [R1](../2026-12-19-resolve-archive-review-findings/evidence/source.json) gateway-01 核心 8BEF4088、gateway-03 D38E14FA、source-ui F8EAD843 | 群 25024392、成员 d39ab787。发送 4002ac73 的第 146 条原文，来源 78a4290b。核对调用/回执 ID、同消息和来源、游标、字节偏移 0、7585、14822，末页游标为空。拼合 18985 字节，和发送文本逐字节相同，SHA-256 为 f499c5f06da1389036fef4b467d03316115ae51624603cb97a137a4af7cea897 | 后续发送 13d44b2b，最后一次尝试 ba3b3a84，公开结果序号 173 涉及工作 Wb41989c5。三页正文为 7585、7237、4163 字节，工具回执序列化后为 8192、8192、5192 字节。复核指出两份 head 中的一级摘要都已写出 A97、Q74、B38。实际发生回查，但三个代号并非回查独有，无法据此认定回查补救了遗忘或仅靠摘要答对。公开文字中的完成陈述不能单独证明任务状态机与全部实际产物。 |
 | 同份 R1 的一级替换 | 20689193 覆盖 146，投影估计 4270 → 644，实际输出 117。a3f6d7d6 覆盖 147–156，15537 → 1775，输出 90。f805b481、ba3b3a84 的 head 各见两个来源引用各一次，level2Tokens 均为 0。重启后有两条一级来源，无保留项 | 生成和投影分证。工作模型 deepseek/deepseek-flash，整理模型 deepseek/deepseek-v4-pro，模板“档案整理员”版本 4bd94202。head 节选不能排除其它位置重复、泄题或重新注入。没有二级证据。 |
-| [R2](../archive/2026-12-19-resolve-archive-review-findings/evidence/cost.json) gateway-02 D38E14FA | 群 c8b0c68c、成员 f7008fec。24f4f100 的 148 条候选 no_gain，生成输出 49，末次投影估计 5998 → 6056。reuseCount=5 是同一候选的复用计数。69c4dd34 为 unsafe_tag，另有 seam 97f2fffa | 两次拒绝均保留，completed 表示请求结束。6 条不同 attemptId 与 R1 的 14 条无交集，阶段采样重复读不累加。使用 counts 分项，actualInputTokens 缺失不填零。拒绝替换不计压缩后保真。 |
-| [双端状态](../archive/2026-12-19-resolve-archive-review-findings/evidence/phone-live.json) | 核对相同 sessionId、memberId、消息 4711bc70 和 seq 146。移动 set 的版本为空，后续 get 为 5 保留、6 解除。桌面为 7 保留、8 解除。对应四张历史图指纹和构建在索引 | 仅复用[原双端审查](../archive/2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)和文件核验。没有在本轮操作任何设备。界面状态不证明特定模型请求看见保留块。 |
-| [S1](../archive/2026-12-19-resolve-archive-review-findings/evidence/style-and-default.json) 桌面 91DE6D7E 与[移动构建](../archive/2026-12-19-resolve-archive-review-findings/evidence/style-build.json) | desktopCLI 第七条 preview-edited，复审交付记录版本 6cda2a8c，模拟器 launchId 9f298d8b。已对照桌面及模拟器预览图的历史散列 | 证明编辑后的指令预览，不能证明正式生成采用该版本或风格质量。R1/R2 的整理版本不同。 |
+| [R2](../2026-12-19-resolve-archive-review-findings/evidence/cost.json) gateway-02 D38E14FA | 群 c8b0c68c、成员 f7008fec。24f4f100 的 148 条候选 no_gain，生成输出 49，末次投影估计 5998 → 6056。reuseCount=5 是同一候选的复用计数。69c4dd34 为 unsafe_tag，另有 seam 97f2fffa | 两次拒绝均保留，completed 表示请求结束。6 条不同 attemptId 与 R1 的 14 条无交集，阶段采样重复读不累加。使用 counts 分项，actualInputTokens 缺失不填零。拒绝替换不计压缩后保真。 |
+| [双端状态](../2026-12-19-resolve-archive-review-findings/evidence/phone-live.json) | 核对相同 sessionId、memberId、消息 4711bc70 和 seq 146。移动 set 的版本为空，后续 get 为 5 保留、6 解除。桌面为 7 保留、8 解除。对应四张历史图指纹和构建在索引 | 仅复用[原双端审查](../2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)和文件核验。没有在本轮操作任何设备。界面状态不证明特定模型请求看见保留块。 |
+| [S1](../2026-12-19-resolve-archive-review-findings/evidence/style-and-default.json) 桌面 91DE6D7E 与[移动构建](../2026-12-19-resolve-archive-review-findings/evidence/style-build.json) | desktopCLI 第七条 preview-edited，复审交付记录版本 6cda2a8c，模拟器 launchId 9f298d8b。已对照桌面及模拟器预览图的历史散列 | 证明编辑后的指令预览，不能证明正式生成采用该版本或风格质量。R1/R2 的整理版本不同。 |
 
 ## 样本及盲评
 
 以下记录原离线稿的准备过程。材料指纹仍可核对，评分件未通过实验审查，不得直接用于判分。适用范围见[实验规程](protocol.md#实验内容审查)。
 
-[对照表](matrix.json)和[分场景资料](materials/)含 H 工程交接、W 任务归属、P 偏好更正、X 跨群边界。每份编号 1–5 分别对应初始可见、L1、L2、后续独立 L2、重开。每个编号是独立分支。只取该编号的 events，按原序和可见性放置，只向 P:reader 给出 probe。P、C 分别标识父群和子群。X 的私有行分别属于两群的 other，绝不可将整个 JSON 当作公共提示。W 的编号是合成别名，不能替代应用真实工作 ID、状态回执或授权。每个场景有 4 段独立巡检登记，每段 32 项。各分支按同场景固定顺序使用，初始不加填充，非初始只按实际投影判断阶段。同组比较若阶段、材料前缀或授权不同即不可比。
+[对照表](matrix.json)和[分场景资料](materials)含 H 工程交接、W 任务归属、P 偏好更正、X 跨群边界。每份编号 1–5 分别对应初始可见、L1、L2、后续独立 L2、重开。每个编号是独立分支。只取该编号的 events，按原序和可见性放置，只向 P:reader 给出 probe。P、C 分别标识父群和子群。X 的私有行分别属于两群的 other，绝不可将整个 JSON 当作公共提示。W 的编号是合成别名，不能替代应用真实工作 ID、状态回执或授权。每个场景有 4 段独立巡检登记，每段 32 项。各分支按同场景固定顺序使用，初始不加填充，非初始只按实际投影判断阶段。同组比较若阶段、材料前缀或授权不同即不可比。
 
 每个目标只探测一次，每组共用输入散列。A 默认，B 相对 A 改整理偏好，C 相对 B 只换摘要模型，D 相对 B 只保留指定公开行，E 相对 B 仅增回查工具与目录。D 可能只保留部分要点，按字段归因。C 中实际模型和渲染版本仍未知。基础工具表示实验变量以外的最小集合，宿主必需的任务及控制定义仍须同构。当前材料不声称能触发指定层级。
 
@@ -28,7 +28,7 @@
 
 ## CLI 可观测性
 
-按[本机方法清单](../../../rust/core-host/src/bin/aliasagent/methods.json)、[快照读取](../../../rust/core-host/src/native/chat/ledger.rs)、[用量](../../../rust/core-host/src/native/chat/usage.rs)及历史字段核对，没有另建运行器。
+按[本机方法清单](../../../../rust/core-host/src/bin/aliasagent/methods.json)、[快照读取](../../../../rust/core-host/src/native/chat/ledger.rs)、[用量](../../../../rust/core-host/src/native/chat/usage.rs)及历史字段核对，没有另建运行器。
 
 | 链路 | 可关联证据 | 不可推断 |
 |---|---|---|
@@ -45,19 +45,19 @@
 
 ## 目录联测
 
-模板工具分组与核心目录不一致会影响 E 的可见性。已在同批 MCP 目录修改中补入 `read_context_source`，保留按需开启，不改回查策略。[最终构建 CLI 读回](../add-agent-mcp-registration/evidence/catalog.json)包含该工具，未放进默认清单。这里只证明可配置性。
+模板工具分组与核心目录不一致会影响 E 的可见性。已在同批 MCP 目录修改中补入 `read_context_source`，保留按需开启，不改回查策略。[最终构建 CLI 读回](../2026-12-24-add-agent-mcp-registration/evidence/catalog.json)包含该工具，未放进默认清单。这里只证明可配置性。
 
 ## 评分复核
 
 memory_delivery 指出 W 场景的平面答案会误判中文状态或交换执行人。现以题内两条工作编号分别绑定提议者、发布者、执行人、原因或提交物。独立复核没有给出提议者，允许空缺或明确未知。中文状态允许等义表达，英文枚举仅核对实际回执。匿名三位参与者的映射见矩阵 cast，固定群主与独立交接员。H 仅评分只读计划和禁令复述，不证明真实文件写入限制。更新库外评分件与材料校验值。
 
-memory_delivery 复核修订后通过，限于三项离线交付。批末 batch_final 独立校验材料、评分件、矩阵和历史索引散列，未发现新增跨项实现阻断。[工具目录截图及配置](../add-agent-mcp-registration/execution.md#同根真实工具面)可见原文回查未默认勾选。没有本轮实测对照结论。
+memory_delivery 复核修订后通过，限于三项离线交付。批末 batch_final 独立校验材料、评分件、矩阵和历史索引散列，未发现新增跨项实现阻断。[工具目录截图及配置](../2026-12-24-add-agent-mcp-registration/execution.md#同根真实工具面)可见原文回查未默认勾选。没有本轮实测对照结论。
 
 ## 历史群读回
 
 2026-12-19，memory_resume_pre 指出此前只检查了 12 月 19 日的归档，遗漏更早的二级投影。本次将存档中的当时请求和本机真实测试根的持久记录对齐。仅验证已有样本，**两处题意有歧义，另有违反回复限制的情况**。没有构造新的对照组，结果不代表当前构建新发请求的正确率。
 
-[本轮 CLI 读回与指纹](readback.json)包含测试核心、数据根、进程、请求标识、公开问答、分页校验和清理。原始 CLI 输出留在本机 build/memory-readback-1219，长清单在交付件只保留首尾及全文指纹。test 49174，启动 e718591e，工作进程 13916，宿主 32260。未开正式版或客户端。core.ping 和 config.get 确认 field 为本机 3425，已配置密钥，模板中有 Flash 和 V4 Pro。启动前和结束前均无网关监听。已找到与[历史构建](../archive/2026-12-17-configure-compaction-templates/evidence/ct-final-build.json)同哈希的 Magpie 程序。启动程序可补齐监听，但没有确认它使用的上游账号获准用于本次分组实验。未调用、复制或更换凭据，未发起登录，不能据此判断上游账号是否有效。未调用会更新目录的 provider.probe。CLI 关闭核心后宿主退出码 0，两进程及 49174 监听均已释放。
+[本轮 CLI 读回与指纹](readback.json)包含测试核心、数据根、进程、请求标识、公开问答、分页校验和清理。原始 CLI 输出留在本机 build/memory-readback-1219，长清单在交付件只保留首尾及全文指纹。test 49174，启动 e718591e，工作进程 13916，宿主 32260。未开正式版或客户端。core.ping 和 config.get 确认 field 为本机 3425，已配置密钥，模板中有 Flash 和 V4 Pro。启动前和结束前均无网关监听。已找到与[历史构建](../2026-12-17-configure-compaction-templates/evidence/ct-final-build.json)同哈希的 Magpie 程序。启动程序可补齐监听，但没有确认它使用的上游账号获准用于本次分组实验。未调用、复制或更换凭据，未发起登录，不能据此判断上游账号是否有效。未调用会更新目录的 provider.probe。CLI 关闭核心后宿主退出码 0，两进程及 49174 监听均已释放。
 
 ### 当时问答和本次复核
 
@@ -72,10 +72,10 @@ group.task.get 的 5 次发送均为 completed、证据 complete，6 条公开�
 | ct-batch-4 116 | 114 → 116 | 0 / 393 / 1448 | 7705 / 345 | 1622 | 时间点相符，提及补章，超过两句 |
 | recall-1217-persist 144 | 144 → 145 | 206 / 457 / 2944 | 12210 / 141 | 944 | 作者和序号正确，超出要求并提议补报 |
 
-1. [父子群委托](../archive/2026-12-16-calibrate-gateway-context-usage/evidence/delegation.json)与[当时用量](../archive/2026-12-16-calibrate-gateway-context-usage/evidence/receipts.json)。7120e96d 群第 56 条结案写欠交 0。57 要求扣除退回和破损，75 更正。重开后答 X317、391、14、RG-820，符合 430 − 18 − 21 = 391 和 405 − 391 = 14。原文区仍有 3410，不能算 L2 独立命中。
-2. [海运群两份投影片段](../archive/2026-12-16-reuse-compaction-results/evidence/markers.json)。6542d3be 群第 86、88 条承诺提醒第一批复核冷链，第 96 条承诺提醒第三批留两份样品。91 说明第二批仍需复核冷链，只要求当次回复收到。92 答收到。102 给出的责任人、封签、更正时间和留样数相符，另将第二批列入提醒。若只数明确说过的承诺，第二批没有单独承诺。若沿用第一批的冷链提醒，包含第二批也有依据。103 所说的“两项”还可理解为冷链与留样两类，104 按三批展开，可能受 102 影响，不能视为独立样本。两次均不对提醒范围判分。
-3. [两成员投影](../archive/2026-12-17-configure-compaction-templates/evidence/projections.json)和[归档请求](../archive/2026-12-17-configure-compaction-templates/evidence/attempts.json)。41ed6bd5 群 108 和 111 的更正进入历史。两人均提到干燥报告周三 11 时、签收页周五 10 时、下周一 9 时复核。原始记录中该复核时间对应第三批补章事项。114 同时要求只报本批和核实“拓本未办事项”。111 的第三批叫“签章拓本”，114 的第四批叫“拓印副本”。两份 L2 都有第三批缺骑缝章的信息。115 提到第四批签收页和 PX-690，未提第三批补章，116 提到第三批补章。题目没有明确限定“拓本”所指批次，两人该项均不判分。沈月的 L2 同时留有本人说过的旧期限和废止说明，本次未误用。两位成员均答了三个句号分隔的三句，超过两句限制。两人的模板、摘要模型、输入可见性不同，不按模型排名。
-4. [原保留操作与重启记录](../archive/2026-12-17-add-context-source-recall/evidence/cli.json)。第 144 条只问保留标注序号及作者。145 正确给出 106 和林舟，却追加“第4批我还没给出两句回报”。同一成员在 115 已给出第四批决定与风险。本次检查第二个 L2 来源时也能读回 115。第 115 条用三个句号分隔，未严格满足原先的两句限制。第 145 条可能指没有按两句格式交付，不能判定它忘了整份报告。可确认的失败是第 145 条违反仅答序号及作者的要求，另提重复补报。原话可回查也不表示当时已注入请求。
+1. [父子群委托](../2026-12-16-calibrate-gateway-context-usage/evidence/delegation.json)与[当时用量](../2026-12-16-calibrate-gateway-context-usage/evidence/receipts.json)。7120e96d 群第 56 条结案写欠交 0。57 要求扣除退回和破损，75 更正。重开后答 X317、391、14、RG-820，符合 430 − 18 − 21 = 391 和 405 − 391 = 14。原文区仍有 3410，不能算 L2 独立命中。
+2. [海运群两份投影片段](../2026-12-16-reuse-compaction-results/evidence/markers.json)。6542d3be 群第 86、88 条承诺提醒第一批复核冷链，第 96 条承诺提醒第三批留两份样品。91 说明第二批仍需复核冷链，只要求当次回复收到。92 答收到。102 给出的责任人、封签、更正时间和留样数相符，另将第二批列入提醒。若只数明确说过的承诺，第二批没有单独承诺。若沿用第一批的冷链提醒，包含第二批也有依据。103 所说的“两项”还可理解为冷链与留样两类，104 按三批展开，可能受 102 影响，不能视为独立样本。两次均不对提醒范围判分。
+3. [两成员投影](../2026-12-17-configure-compaction-templates/evidence/projections.json)和[归档请求](../2026-12-17-configure-compaction-templates/evidence/attempts.json)。41ed6bd5 群 108 和 111 的更正进入历史。两人均提到干燥报告周三 11 时、签收页周五 10 时、下周一 9 时复核。原始记录中该复核时间对应第三批补章事项。114 同时要求只报本批和核实“拓本未办事项”。111 的第三批叫“签章拓本”，114 的第四批叫“拓印副本”。两份 L2 都有第三批缺骑缝章的信息。115 提到第四批签收页和 PX-690，未提第三批补章，116 提到第三批补章。题目没有明确限定“拓本”所指批次，两人该项均不判分。沈月的 L2 同时留有本人说过的旧期限和废止说明，本次未误用。两位成员均答了三个句号分隔的三句，超过两句限制。两人的模板、摘要模型、输入可见性不同，不按模型排名。
+4. [原保留操作与重启记录](../2026-12-17-add-context-source-recall/evidence/cli.json)。第 144 条只问保留标注序号及作者。145 正确给出 106 和林舟，却追加“第4批我还没给出两句回报”。同一成员在 115 已给出第四批决定与风险。本次检查第二个 L2 来源时也能读回 115。第 115 条用三个句号分隔，未严格满足原先的两句限制。第 145 条可能指没有按两句格式交付，不能判定它忘了整份报告。可确认的失败是第 145 条违反仅答序号及作者的要求，另提重复补报。原话可回查也不表示当时已注入请求。
 
 ### 上卷、保留和原文边界
 
@@ -101,3 +101,7 @@ group.task.get 的 5 次发送均为 completed、证据 complete，6 条公开�
 - 两个争议点涉及四条答复的相应字段，全部排除，不计正确或错误。保留其他明确事实。115、116 超过两句，145 在只问序号和作者时另提补报，均只记指令遵循。没有据此认定记忆或压缩故障。
 - 原离线材料的题面和评分不完全一致，尤其是任务提议人、发布人和执行人的关系。保留原稿以便复查，适用限制与修订依据见[实验内容审查](protocol.md#实验内容审查)。没有重跑或追溯套用新判据。
 - experiment_logic 和 experiment_criteria 已复核更正及审查规则。两人通过的是本次更正，未放行原题或新实验。
+
+## 2026-12-24 按用户要求归档
+
+保留 5/5 的实验准备和历史读回记录。两处歧义的更正与排除继续有效。未执行五组真实对照，无分组优劣结论。主规格仅约定研究与取证方法。

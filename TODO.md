@@ -18,9 +18,9 @@
 - [x] [首轮运行限制清理](openspec/changes/archive/2026-12-21-remove-arbitrary-runtime-limits/execution.md)，开发群最高推理档按模型能力确定输出预算，跨群委托按授权和实际结果结束。
 - [x] [统一清理剩余八类运行限制](openspec/changes/archive/2026-12-21-remove-remaining-runtime-bottlenecks/execution.md)，长结果支持续读，近期问答直接可见，向上滚动自动加载历史。
 
-- [ ] [修复 20 项交互问题](openspec/changes/simplify-everyday-agent-interactions/tasks.md)，涵盖账号保护、聊天与协作、附件、配置和恢复通知。[方案与验收边界](openspec/changes/simplify-everyday-agent-interactions/design.md)
+- **按现状归档，27/29** [修复 20 项交互问题](openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/tasks.md)，涵盖账号保护、聊天与协作、附件、配置和恢复通知。视频回答仍播报任务，6.2 和 6.6 未通过。[方案与验收边界](openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/design.md)
 - [x] [群聊协作折叠第一阶段](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/tasks.md)，[第四批实测](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)验证展开、定位及恢复默认，保留完整原文和成员上下文。
-- [x] [群聊阅读第二阶段](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/tasks.md)，按工作记录归入过程和交付，支持默认、全部消息与独立摘要。保留[第五批反例](openspec/changes/simplify-everyday-agent-interactions/batch-5.md)，已核对默认视图、原发言和未授权时的原文回退。真实摘要生成未验。
+- [x] [群聊阅读第二阶段](openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/tasks.md)，按工作记录归入过程和交付，支持默认、全部消息与独立摘要。保留[第五批反例](openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/batch-5.md)，已核对默认视图、原发言和未授权时的原文回退。真实摘要生成未验。
 
 ## 群聊音频与音乐
 
@@ -40,7 +40,7 @@
 
 ## 2026-12-19 活跃变更清理
 
-当前保留[长期群聊记忆实验准备](openspec/changes/evaluate-long-term-group-memory/tasks.md)和[成员自助注册 MCP](openspec/changes/add-agent-mcp-registration/tasks.md)。[后台命令](openspec/changes/archive/2026-12-19-add-background-command-jobs/execution.md)完成主动回报验收并归档，群主未确认交付的记录保留。
+2026-12-24 按现状归档[长期群聊记忆实验准备](openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/tasks.md)和[成员自助注册 MCP](openspec/changes/archive/2026-12-24-add-agent-mcp-registration/tasks.md)。[后台命令](openspec/changes/archive/2026-12-19-add-background-command-jobs/execution.md)完成主动回报验收并归档，群主未确认交付的记录保留。
 
 按开发状态归档，保留历史未验项。下列归档不代表全量放行。
 
@@ -217,7 +217,7 @@
 - [x] [压缩结果复用与身份协议](openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)已完成逐段恢复、前后台共享和重开验证。
 - [ ] [可定制的压缩模板](openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)已实现共享风格、分层偏好、整理目标隔离与独立预算。[S1 双端读回](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)已通过，统一变更已归档，未整体放行。
 - [ ] [摘要原文追溯与选择性保留](openspec/changes/archive/2026-12-17-add-context-source-recall/tasks.md)[R1、R2 实测与 F3–F5 定向回归](openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#dec18-check)已通过，统一变更已归档，未整体放行。
-- [ ] [长期群聊记忆实验准备](openspec/changes/evaluate-long-term-group-memory/tasks.md)整理既有证据、对照材料及盲评规则。真实对照未执行。
+- **已归档** [长期群聊记忆实验准备](openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/tasks.md)整理既有证据、对照材料及盲评规则。真实对照未执行。
 - 按[统一群模型](Docs/unified-groups.md)在长期记忆实验后，再确定异步投递、唤醒和停止规则。保留阶段 4 的历史归档。
 
 ### [ ] 进程即 agent（每 agent 一个 exe）—— 未立项，长期
@@ -244,7 +244,7 @@
 
 - 由 AliasAgent 作为客户端发现外部工具并转成现有工具定义；不要求模型服务支持服务端工具，也不是子 agent 的前置。
 
-### [ ] [成员自助注册 MCP](openspec/changes/add-agent-mcp-registration/tasks.md)
+### 已归档，成员自主注册未通过 · [成员自助注册 MCP](openspec/changes/archive/2026-12-24-add-agent-mcp-registration/tasks.md)
 
 Rust 核心复用同一配置写入路径，提供注册、注销与列表工具以及对应管理 CLI。工具受模板和群工作授权约束，发现后的变化从下一次模型请求起生效。
 

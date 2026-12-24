@@ -92,6 +92,6 @@ video_supplement_post 只读复核本次实窗截图、CLI 读回及构建修订
 
 ## 2026-12-22 归档核对
 
-[第五批 6.1、6.2](../../simplify-everyday-agent-interactions/batch-5.md) 补齐「你好」437 旧附件实窗解码、紧贴中文的无引号路径导入、972 发送与 987 实读。尝试 `aafbf86b-1ccc-4bf3-b8bc-449f1884f5db` 记录了概览和五帧上传，999 回答与参考画面相符。见 `build/ux-dispatch-9b949fc/batch5/` 的 history-video、import、video-usage 和 video-answer。旧图也在群内，不能推断答案唯一来源。977、999 的过程播报仍记为日常交互 6.2 失败。
+[第五批 6.1、6.2](../2026-12-24-simplify-everyday-agent-interactions/batch-5.md) 补齐「你好」437 旧附件实窗解码、紧贴中文的无引号路径导入、972 发送与 987 实读。尝试 `aafbf86b-1ccc-4bf3-b8bc-449f1884f5db` 记录了概览和五帧上传，999 回答与参考画面相符。见 `build/ux-dispatch-9b949fc/batch5/` 的 history-video、import、video-usage 和 video-answer。旧图也在群内，不能推断答案唯一来源。977、999 的过程播报仍记为日常交互 6.2 失败。
 
 按附件和连续帧实际交付、原生路由协议验证的范围归档。未覆盖系统剪贴板手势、原生网关实传、视觉委托或手机实测。沿用已同步的 video-understanding 预算、现行宿主调度和外部成员工具范围，仅向现行群协议补入视频附件及读帧能力。

@@ -4,7 +4,11 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-23 活跃变更
+## 2026-12-24 活跃变更
+
+先核对[音频附件与成果交付](../openspec/changes/simplify-audio-attachments-and-deliveries/tasks.md)的实窗结果，再推进[原声片段参考创作](../openspec/changes/generate-music-from-references/tasks.md)。后者尚未确认可用的外部生成服务。
+
+## 近期归档
 
 ### [工具出错后仍能答复](../openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/proposal.md)（已实施，开发版原群已验，已归档）
 
@@ -12,9 +16,9 @@
 
 这项修复排在参考音乐创作之前，已有音频附件简化工作可独立收尾。源码和定向回归已覆盖工具拒绝后的答复、无进展时停止重复调用，以及旧模板继承本地音轨分析。原地更新后，原制片员在模板不变的情况下实际读取两段纸船音轨，原问题和问候各公开答复一次。实测未触发工具拒绝，该分支为协议回归覆盖。模型对局部峰值的解释存在偏差，详见[验收记录](../openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/execution.md)、[故障证据与设计](../openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/design.md)和[实施任务](../openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/tasks.md)。
 
-### 其他活跃工作
+### 按现状归档的三项工作（2026-12-24）
 
-[日常交互](../openspec/changes/simplify-everyday-agent-interactions/tasks.md)的实际回答仍有过程播报，[MCP 注册](../openspec/changes/add-agent-mcp-registration/execution.md)的真实操作未注册成功，[长期记忆](../openspec/changes/evaluate-long-term-group-memory/execution.md)的样本核对还不能支持分组结论。
+[日常交互](../openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/tasks.md)的实际回答仍有过程播报，[MCP 注册](../openspec/changes/archive/2026-12-24-add-agent-mcp-registration/execution.md)的真实操作未注册成功，[长期记忆](../openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/execution.md)的样本核对还不能支持分组结论。
 
 ### [精简群提示词，让程序管理协作流程](../openspec/changes/archive/2026-12-22-simplify-group-prompts-and-orchestration/proposal.md)（已实施并归档）
 
@@ -28,17 +32,17 @@
 
 [修复后的原群实测](../openspec/changes/archive/2026-12-21-fix-group-work-handoffs/execution.md)中，账号跳过后群主改派给设备。退回时新增的要求进入设备下一次真实模型请求，重新认领后完成交付。7 条协作发言收在过程里，默认显示一条最终通知。空名单退回、预算耗尽和并行成员的等待顺序由受控回归覆盖。后续开发群可继续使用现有流程。
 
-### 优先修复日常交互（前四批已完成代码与分项回归，整体验收进行中）
+### 日常交互优化（已归档，视频回复体验和整体验收未通过）
 
-遵守[项目第一原则](../AGENTS.md)，按[全量修复方案](../openspec/changes/simplify-everyday-agent-interactions/design.md)处理[20 项审计发现](../openspec/changes/simplify-everyday-agent-interactions/audit.md)。先把退出账号和撤销配对移出容易误触的位置。随后分开任务记录与公开回答，合并同一问题的进度及失败提示，再完成群附件读取与视频路径识别。最后简化建群、模型、记忆及服务设置，调整桌面恢复通知。
+遵守[项目第一原则](../AGENTS.md)，按[全量修复方案](../openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/design.md)处理[20 项审计发现](../openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/audit.md)。先把退出账号和撤销配对移出容易误触的位置。随后分开任务记录与公开回答，合并同一问题的进度及失败提示，再完成群附件读取与视频路径识别。最后简化建群、模型、记忆及服务设置，调整桌面恢复通知。
 
 日常交互沿用下方视频读取和群聊诊断已有实现，合并同名规格时保留附件能力、历史归属和诊断证据。第七批的原群交付失败，视频生成已在群外补完。
 
 ### 群聊阅读方式（第二阶段已归档，实测默认阅读和未授权回退，真实摘要未验）
 
-[第三批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。[第四批日常设置](../openspec/changes/simplify-everyday-agent-interactions/batch-4.md)已在开发版接入。同次真实协作验证了[群聊发言折叠](../openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)，7 条发言中 4 条进入过程。仍有成员把长篇派工和重复交付标成面向用户。[第五批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-5.md)已完成桌面恢复提示的代码与组件检查。原群收到新版提示后仍向用户复述分工、交付和编号。单人群也出现不实的任务限制说明。
+[第三批实测](../openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/batch-3.md)中，系统已将工作事件移入「查看过程」，两名成员仍各自通过提交附言和独立回复汇报了两遍。[第四批日常设置](../openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/batch-4.md)已在开发版接入。同次真实协作验证了[群聊发言折叠](../openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)，7 条发言中 4 条进入过程。仍有成员把长篇派工和重复交付标成面向用户。[第五批实测](../openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/batch-5.md)已完成桌面恢复提示的代码与组件检查。原群收到新版提示后仍向用户复述分工、交付和编号。单人群也出现不实的任务限制说明。
 
-[第六批实测](../openspec/changes/simplify-everyday-agent-interactions/batch-6.md)中，Codex 以外部身份在原群派工。普通成员「设备」获授权后按要求创建子群、分配并验收两项布局修复。原群折叠了五条协作发言，最终答复仍偏长且改动总数有误。
+[第六批实测](../openspec/changes/archive/2026-12-24-simplify-everyday-agent-interactions/batch-6.md)中，Codex 以外部身份在原群派工。普通成员「设备」获授权后按要求创建子群、分配并验收两项布局修复。原群折叠了五条协作发言，最终答复仍偏长且改动总数有误。
 
 [第二阶段实测](../openspec/changes/archive/2026-12-22-fold-group-collaboration-messages/execution.md)在原开发群新增一次真实协作，6 条公开发言中 5 条进入过程，默认只展示 1 条交付。核心根据原提问、工作步骤、验收与投递记录区分过程和结果。成员自报用途不决定展示位置。保留普通讨论、点名回答、风险、失败和用户需要处理的事情，成员协作及权限不变。
 
@@ -173,7 +177,7 @@
 2. **[压缩结果复用与身份协议](../openspec/changes/archive/2026-12-16-reuse-compaction-results/implementation.md)** 已实现并验证。按私有可见输入保存和复用成功分段，前后台共享生成，程序验证 Markdown 成员标记。保留原有两级阈值和可信摘要。
 3. **[可定制的压缩模板](../openspec/changes/archive/2026-12-17-configure-compaction-templates/implementation.md)** 已实现。普通网关成员可沿用工作模型或引用另一份模板，共享可编辑、可删除的记忆风格，或分别定制 L1 现场和 L2 决定。已核对 Flash 与 V4 Pro 的实际写回和重开，[风格改名后、删除前的桌面与手机状态已核对](../openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)。工作窗口决定阈值，整理窗口只影响摘要请求。署名不可靠时保留原料。
 4. **[摘要原文追溯与选择性保留](../openspec/changes/archive/2026-12-17-add-context-source-recall/verification.md)** 已实现。可按成员保留或解除公开消息正文，展开摘要来源分页查证。工具受成员权限和工作授权限制，保留和回查产生的输入均纳入预算。已核对两层摘要、重启读回、跨群拒绝及配对 Android 模拟器的保留状态。[补验](../openspec/changes/archive/2026-12-19-resolve-archive-review-findings/execution.md#dec18-check)已覆盖长页实际回查、压缩净收益和双端解除。失权与超限写入由定向回归覆盖。
-5. **[长期群聊记忆质量实验](../openspec/changes/evaluate-long-term-group-memory/tasks.md)**。先复核既有证据并冻结样本与评分方法。[五组对照](../openspec/changes/evaluate-long-term-group-memory/protocol.md)保留为研究设计，尚无真实分组结论。
+5. **[长期群聊记忆质量实验](../openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/tasks.md)**。已归档历史核查和题面更正。[五组对照](../openspec/changes/archive/2026-12-24-evaluate-long-term-group-memory/protocol.md)保留为研究设计，尚无真实分组结论。
 
 #### 后续调度
 
@@ -241,7 +245,7 @@
 
 - **外部 harness agent 种类（2026-11-30 explore 定方向，用户拍板记录；同日泛化；2026-12-02 用户修订决策①为 native-thread 增量特例）**：走各家官方支持路径，把外部 agent harness 包成 AliasAgent 内的一个特殊 agent 种类——能正常单聊、能参与群聊。**首接 Codex**（App Server JSON-RPC / `codex exec --json` 无头事件流 / config.toml `[mcp_servers]`）；**后续考虑接入 Gemini CLI**（`gemini -p --output-format json` 无头 / ACP 开放协议 / `mcpServers`，个人 Google 账号免费额度对群聊反应成本最友好）；**Claude Code 暂不考虑**（2026-11-30 用户明确）。设计按通用「外部 harness agent 种类」做：一个执行路径（无头 CLI / App Server + JSON 事件流 + MCP 桥 + 取消杀进程，支持 full-view / native-thread 两种上下文模式）+ 每家一个薄适配器声明用哪种模式，不做成 Codex 专用。先例已验证：magpie 驱动真 claude 二进制 + MCP 桥工具；DSH subagent 有 external 执行模式。**三个关键决策**（②③ 各家通用；① 于 2026-12-02 用户修订）：① **Codex 走 native-thread 增量特例**——用它自己的持久 thread（2026-12-02 核官方文档：`codex exec` 默认把 rollout 落盘 `~/.codex/sessions`、`--json` 首事件 `thread.started` 带 thread_id、`codex exec resume <SESSION_ID>` 续跑复用工作目录/沙箱、SDK `resumeThread` 可从磁盘重建），AliasAgent 每轮只发增量（单聊=新消息；群=成员 lastReactedSeq 以来的新公共行+@我），逐成员投影照常过滤（隐私不失守），压缩主权让渡给 Codex 自己的 auto-compact（我们的层级摘要/占用环不适用，`turn.completed` 带 usage 可显示每轮用量）——「包成特殊 agent 的特殊之处」正在于此（2026-12-02 用户原话要旨）；**人格注入**走官方 `developer_instructions` 配置键（"Additional developer instructions injected into the session"，每次调用经 `-c` / SDK `config:{}` 现传，指令信封非会话历史、推断 compact 压不掉——resume 时是否需每轮重传待实测），`model_instructions_file` 可整体替换内置指令，AGENTS.md 为工作区级持久指令；② **group_react 走 MCP 桥**——内置小 MCP server 暴露 `group_react` 给外部 harness 配上，结构化 PASS 原样保留（台账 #29 不违反），MCP 能力反向用一次（这次我们当 server）；③ **工具用它自带的**（shell/文件/编辑是官方 harness 本职），工作目录对齐会话/群工作区，事件流翻译成 private-to-author 行，取消 = 杀进程。配置形态（2026-12-02 用户拍板，推翻 11-30 的「新 agent 种类（非 provider）」）：**Codex 抽象成一种特殊 provider**——provider 条目加判别 kind（无 base_url/api_key，带 command/超时），用户用它创建 agent 模板；模板侧零新字段，模型选项走 `model/list` RPC（回退 `~/.codex/models_cache.json`）、推理强度档位按所选模型的 `supportedReasoningEfforts`（均已从本机 0.171.0-alpha.13.2 生成的 v2 schema 核实）；多个 Codex 条目结构不拒绝、v1 按单个 provider 走（多条目无设计用途：账号隔离在成员 CODEX_HOME 不在 provider，2026-12-02 用户确认）；群聊成员/@mention/工作区/头像等既有机制照常工作。命令定位走自动发现链（PATH→MSIX→npm→shim，逐个 `--version` 验证；本机 MSIX 版 CLI 实测可用：`OpenAI.Codex_2p2nqsd0c76g0` 包内 `app\resources\codex.exe`）。**集成路径倾向 App Server**（2026-12-02 核官方 app-server 文档）：长驻 JSON-RPC、thread 一等对象——`thread/resume` / `thread/fork` / `thread/revert`（可收回已发出的轮，exec 路径无此能力）/ `thread/inject_items`（不开轮直接向模型可见历史注入条目）/ 分页历史，正合「每成员一条 thread、增量投喂、人格注入、出错可回退」的编排方角色；exec+resume 优势只剩无长驻进程、崩了好恢复。**代价（2026-12-02 修订）**：每轮仍是一次外部进程/调用启动（延迟高于原生成员），但增量投喂 + 前缀稳定吃 prompt caching 后 token 成本接近原生 agent，不再是「每轮全量视图」；可观察性改道 rollout JSONL（落盘可读、格式是 Codex 的）；缓解 = 外部成员默认 mention-only、接受「慢半拍但活儿好」定位、或优先用免费额度高的（Gemini）。**待解设计问题**：thread_id 持久化（单聊 sessions / 群成员各一份 `external_thread_id`）；thread 丢失恢复（开新 thread + bootstrap 消息带近期上下文/摘要）；杀进程留半个 turn 在 rollout 里的 resume 行为待实测；同成员 resume 不可并发（现有执行器串行天然满足）。**开放问题**：exec vs App Server 最终选型（天平倾向 App Server）、Gemini 走哪种上下文模式（它也有 resume/checkpoint）、事件翻译保真、各家速率限制。**协同**：`add-background-command-jobs`（进程管理）、`add-agent-mcp-registration`（MCP 桥）。独立候选，不阻塞主线。**已立项（2026-12-02）**：change `add-external-harness-agent` 完整工件已出（proposal/design/specs delta×9/tasks，`openspec validate --strict` 通过）；实现待用户发话 apply。**排队（2026-12-02 用户拍板）**：`persistent-group-owner`（持久群主：路由改走群主自己的成员实例 + `group_route` 工具，无状态路由器退役）优先级高于本项、先做——它落地后「外部成员不能当群主」的前提消失（外部群主用自己的 harness thread 跑路由轮，`group_route` 经本项的 MCP 桥暴露），本项工件中的群主限制条款届时顺势解除。待办见 `TODO.md` 对应条目。
 
-- **[成员自助注册 MCP](../openspec/changes/add-agent-mcp-registration/design.md)**。在现有 Rust MCP 客户端上共用配置写入与发现逻辑，先保证工具来源、权限和更新结果一致，再提供成员工具和管理 CLI。
+- **[成员自助注册 MCP](../openspec/changes/archive/2026-12-24-add-agent-mcp-registration/design.md)**。工具与管理 CLI 已实现并归档。本机服务的注册与发现有实际记录，成员自主注册未通过。
 
 - **GUI 改造（2026-11-16 用户拍板：直接 web 化，路线 A 取消）**：背景——同类项目（DSH=纯 web、Magpie=Wails v3+WebView2、Cherry Studio/Chatbox/Jan/Claude Desktop=Electron/Tauri）几乎清一色 web 技术栈，图的是 Markdown/流式渲染生态与现成设计组件；AliasAgent 的 旧界面框架 自绘路线缺少可抄作业，观感债在累积（反馈台账 F-002 卡片折叠、F-003/004 滚动，均记于 `Docs/feedback.md`）。**路线 C（唯一路线）：UI 层 web 化**——旧核心 业务层（Agent/压缩/技能/spill/配置/DB，全部 live 实测资产）抽成无头进程加 WebSocket/JSON-RPC shim，C++ sidecar 仍由该进程 FFI 加载，界面用 web 技术栈重写（Tauri 壳或直接内嵌浏览器窗口）；周级战略工程、独立多 change 项目、逐屏灰度迁移；架构先例=DSH（核心+web GUI）。**F-002~F-004 并入 C 的新界面需求，不在旧 旧桌面界面修**（2026-11-16 用户选定）。历史：2026-11-11 explore 曾定「A（旧界面框架 内立设计系统）先、C 后」，2026-11-16 用户反转——原话「既然web化是目标，就没有A的必要吧」，A 不再单独立项。
 - **阶段顺序（2026-11-18 登记，2026-11-22 更新，条目在 `TODO.md` 的 GUI web 化节）**：① `web-ui-core-shim`（无头核心 + RPC + 静态服务 + 最小验证页）——先做，因为它把「无头核心能否复用全部业务 / RPC 通道 / web 渲染」这条架构先验证掉，后续屏才敢往上堆；② 完整聊天屏 change（F-002~F-004、虚拟滚动、分页落地）——必须在 ① 之后，屏幕要复用已验证的通道与事件契约；③ `agent-group-chat`（群聊/聊天组：单一共享原文 + 逐成员视图投影 + 逐视图压缩 + 成员定制覆盖层）——排在聊天屏与管理界面之后，复用已验证的通道/事件契约/管理屏；**规模优化（`Agent.restore`/`_history` 内存边界）并入 ③ 当前置任务**——N 成员视图才是内存压力的真实触发器，用真实群跑测出压力再定边界（原「排在完整屏之后」的理由在此落地）；④ 核心 旧核心→TS 迁移 change（终态 C++ + TS）——最后，等界面与 RPC 契约稳定后再迁；C++ sidecar 恒留。**进度（2026-11-22）**：① 已归档（`fd9f340`）；② 已归档（`2f57b43`）；② 与 ③ 之间插入的管理界面 change `web-management-ui`（会话管理/图片+占用环/provider/模板/首启向导，2026-11-22 用户拍板三阶段合一）已归档（`f396feb`）——web 端可独立完成首启与全部管理；③ `agent-group-chat` 已归档（2026-11-22，66/66 + 主循环复核：全量 +1039、四变异红证据、真核心视觉 design_audit 0/86、live 真模型隐私隔离；用户拍板群聊方向：共享对话记录作公开上下文、各成员工具/思考仅自己与用户可见、单一原文 + 可见性剔除 + 主客体解析的视图口径、逐成员视图为压缩对象）——自动编排（@mention/主持人/并行）留待后续；③ 的延伸 `group-reactive-mode`（群聊自发反应）已归档（2026-11-23，34/34 + 主循环复核：全量 +1171、七变异红证据、live 真模型沉默率 80%/57% + all_passed 自然收敛 + @乙 重试后 replied）——用户实测推动四处根本修订：用户发送永不拒绝（吸收式执行器，台账#28）、结构化 group_react PASS 取代文本哨兵（台账#29）、缺调用纠正重试、默认沉默提示词；每组轮数上限可配置；③ 的口吻精修 `group-member-identity` 已归档（2026-11-23，15/15 + 主循环复核：全量 +1177、live 丙先讲甲乙评真笑话无编造）——用户实测推动六处提示词定制：身份锚第一人称视角、群成员名单每轮现读、不替别人发言、名点识别、禁自我署名、评价对象未出现等待不编造；自动编排（任务先后依赖）留后续；③ 的界面微信化 `group-chat-layout` 已归档（2026-11-24，43/43 + 主循环复核：web 115+20+39、旧界面框架 1192、真核心老群重启后反应正常、隔离核心 reactions 脚本 exit 0 + 成员视图视觉验收；提交 `0132c5f`）——会话列表常驻 + 群聊会话化 + 成员右置 + `[群聊 | 成员视图]` 双标签 + 窄屏抽屉；返工修复单聊加载错误出口 / 群加载代次入口 / 重载保留已加载内容 / 抽屉跨断点 / main 地标 / 群上下文跨核心重启存活 / `group.chain` 失败可归因。③ 的观感精修 `chat-bubbles-avatars` 已立项（2026-11-24，用户确认 SVG 样式稿「看起来还行」）——头像（模板 + 用户，默认 GitHub 式 identicon 哈希图案 + 可选上传覆盖）+ 聊天气泡（用户靠右 / 成员靠左带头像名字，单聊群聊一致）+ 右侧成员卡片重设计（头像 + 工作状态徽标 + 占用环只画环悬停看详情 + 齿轮 ⚙ 收纳模板/工具/提示词/思考/移除，隐藏工具长列表）；**插在 `group-chat-layout` 之后、④ 之前**——复用已稳定的群聊界面与 RPC 契约，纯界面 + 少量头像数据字段，不动投影/压缩/调度。③ 的桌面交付 `windows-desktop-shell` 已归档（2026-11-24 用户拍板方向 B 立项，2026-11-25 归档，43/43 任务含 6.1a–e 返工，`openspec/changes/archive/2026-11-25-windows-desktop-shell`）——Windows 桌面壳：WebView2 独立窗口 + 系统托盘后台运行（关窗隐藏到托盘、托盘菜单重开/退出停核心）+ 固定端口 + 核心子进程管理 + 单实例 + 就绪探测，解决「每次开界面都要助手手动开网页」的痛点；壳技术选型（C# WinForms+WebView2+NotifyIcon / Node+TS / PowerShell+.NET 程序集）由 propose 权衡项目 C+++TS 终态与工具链成本后定；**插在 `chat-bubbles-avatars` 之后、④ 之前**——复用已稳定的 web 界面与核心 RPC，是路线 C「Tauri 壳或内嵌浏览器窗口」里先落地的轻量原生壳（Tauri 正式壳留后续；主 spec `desktop-shell` 新建，`web-core-shim` / `desktop-build` delta 已同步，`openspec validate --specs` 66 → 67）。④ 未开始。 spawn_subagent 保持一次性委托形态不变，群聊是其持久化对等泛化，两形态并存。

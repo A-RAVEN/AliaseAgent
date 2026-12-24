@@ -4,7 +4,7 @@
 
 ## 1. 可独立执行的实验准备
 
-- [x] 1.1 对照[既有操作记录](../archive/2026-12-19-resolve-archive-review-findings/execution.md#dec18-check)和[双端核对](../archive/2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)，按构建、数据根和操作标识整理回查、压缩及风格证据。标出每份材料能证明的事实和缺口，不重复发起操作。
+- [x] 1.1 对照[既有操作记录](../2026-12-19-resolve-archive-review-findings/execution.md#dec18-check)和[双端核对](../2026-12-19-resolve-archive-review-findings/execution.md#paired-audit)，按构建、数据根和操作标识整理回查、压缩及风格证据。标出每份材料能证明的事实和缺口，不重复发起操作。
 - [x] 1.2 按[实验规程](protocol.md)整理合成样本、分组唯一变量、预算、材料指纹、判错例和盲评答案。用离线检查排除答案泄漏、分组混杂和重复样本，未知模型版本不得虚填。
 - [x] 1.3 核对现有 CLI 与脱敏记录能否关联尝试、投影、来源、任务及终态。列明遗漏、无效样本判据和可复用范围，检查 OpenSpec。不得另建运行器或将历史回执算作新样本。
 

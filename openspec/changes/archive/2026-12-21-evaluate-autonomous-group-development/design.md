@@ -1,6 +1,6 @@
 ## Context
 
-[第六批](../../simplify-everyday-agent-interactions/batch-6.md)已经验证原群、独立 Codex 身份、成员建群、两层交付、工具记录和截图可用。上轮由调用者指定谁改哪个文件，还具体教了怎么派工。这次只提供[工作目标和允许范围](brief.md)。沿用原群及其历史，观察已有经验下的实际选择。
+[第六批](../2026-12-24-simplify-everyday-agent-interactions/batch-6.md)已经验证原群、独立 Codex 身份、成员建群、两层交付、工具记录和截图可用。上轮由调用者指定谁改哪个文件，还具体教了怎么派工。这次只提供[工作目标和允许范围](brief.md)。沿用原群及其历史，观察已有经验下的实际选择。
 
 ## Goals / Non-Goals
 

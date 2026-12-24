@@ -37,6 +37,6 @@
 
 ## 2026-12-22 归档核对
 
-原群界面的交付与后续通知分别见 `build/desktop-video-20261219-225236/02-upgraded.png`、`09-member.png`，通知消费回归见 `build/notice-history.log`。[第五批 6.5](../../simplify-everyday-agent-interactions/batch-5.md) 在真实子群「日常设置验收 · 同名子群」记录了 978 命令被拒、988 认领后执行成功、998 只交付一次，文件大小和哈希核对一致，没有误报整轮失败。对应原件见 `build/ux-dispatch-9b949fc/batch5/hash-answer.json`。
+原群界面的交付与后续通知分别见 `build/desktop-video-20261219-225236/02-upgraded.png`、`09-member.png`，通知消费回归见 `build/notice-history.log`。[第五批 6.5](../2026-12-24-simplify-everyday-agent-interactions/batch-5.md) 在真实子群「日常设置验收 · 同名子群」记录了 978 命令被拒、988 认领后执行成功、998 只交付一次，文件大小和哈希核对一致，没有误报整轮失败。对应原件见 `build/ux-dispatch-9b949fc/batch5/hash-answer.json`。
 
 按恢复后不误报、通知可追溯与 3.1–3.3 的诊断覆盖归档。历史 HTTP 400 的具体上游拒绝理由仍未知，诊断分类由受控 HTTP 用例验证，未在真实服务人为重现通知失败。
