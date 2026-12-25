@@ -4,7 +4,7 @@
 
 ## Goals / Non-Goals
 
-用户按原方式配置或对话，成功后能看到实际可用工具，不能启动时只需补正确入口。Agent 通过现有管理 CLI 和获授权的动态目录操作。开发者核对发现结果、版本、调用和生效原因。工作通用目标匹配由[前项](../distinguish-work-results-from-auxiliary-attempts/design.md)负责，本项提供能力和来源。
+用户按原方式配置或对话，成功后能看到实际可用工具，不能启动时只需补正确入口。Agent 通过现有管理 CLI 和获授权的动态目录操作。开发者核对发现结果、版本、调用和生效原因。工作通用目标匹配由[前项](../archive/2026-12-25-distinguish-work-results-from-auxiliary-attempts/design.md)负责，本项提供能力和来源。
 
 ## Decisions
 

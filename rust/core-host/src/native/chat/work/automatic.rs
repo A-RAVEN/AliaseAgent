@@ -196,7 +196,7 @@ pub(super) fn current(c: &Connection, t: &Turn) -> Result<Option<(String, String
 }
 
 pub(super) fn needs_review(c: &Connection, exec: &str) -> Result<bool, RpcError> {
-    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM work_audit WHERE execution=? AND tool IN ('write_file','edit_file'))",[exec], |r|r.get(0))?)
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM work_audit WHERE execution=? AND decision<>'not_executed' AND tool IN ('write_file','edit_file'))",[exec], |r|r.get(0))?)
 }
 
 pub(in crate::native::chat) fn active_auto(t: &Turn) -> Result<bool, RpcError> {
@@ -215,7 +215,7 @@ pub(in crate::native::chat) struct ReadEvidence(HashMap<i64, (String, String)>);
 pub(super) fn remember_read(t: &Turn, seq: i64, name: &str, input: &Value) {
     let Some(response) = &t.response_id else { return };
     if matches!(name, "read_file" | "list_dir" | "glob_file" | "grep_file" | "read_image"
-        | "video_overview" | "read_video_frames" | "audio_overview" | "read_audio_section"
+        | "read_video" | "read_audio" | "video_overview" | "read_video_frames" | "audio_overview" | "read_audio_section"
         | "music_overview" | "read_music_section" | "compare_music" | "music_notes" | "music_parts")
     {
         let key = digest(&json!([name, input]));
@@ -227,8 +227,9 @@ fn verified_calls(c: &Connection, t: &Turn, exec: &str) -> Result<bool, RpcError
     let evidence = t.read_evidence.lock().unwrap();
     let mut successes = HashMap::new();
     let mut finished = false;
-    let mut stmt = c.prepare("SELECT seq, decision FROM work_audit
-        WHERE execution=? AND decision<>'exempt' ORDER BY seq DESC")?;
+    let mut stmt = c.prepare("SELECT a.seq,CASE WHEN a.decision='exempt' AND p.outcome='ok' THEN 'finished' ELSE a.decision END,a.tool
+        FROM work_audit a LEFT JOIN work_proofs p ON p.audit=a.seq
+        WHERE a.execution=? ORDER BY a.seq DESC")?;
     let mut rows = stmt.query([exec])?;
     while let Some(row) = rows.next()? {
         let proof = evidence.0.get(&row.get::<_, i64>(0)?);
@@ -239,6 +240,8 @@ fn verified_calls(c: &Connection, t: &Turn, exec: &str) -> Result<bool, RpcError
                     successes.entry(key).or_insert(response);
                 }
             }
+            "not_executed" | "exempt" => continue,
+            "tool_error" if proof::auxiliary(&row.get::<_,String>(2)?) => continue,
             "tool_error" => {
                 // Only an identical read in a later response counts. Siblings
                 // can be admitted in either order, even for the same resource.

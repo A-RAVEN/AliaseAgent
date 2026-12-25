@@ -90,7 +90,7 @@ pub(super) fn diagnostic(config: &Value, code: Option<i64>, message: &str) -> St
 
 pub(super) fn parse(method: &str, params: &Value) -> Result<(String, Option<Value>), &'static str> {
     let name = params["name"].as_str().ok_or("name 必须是字符串")?;
-    if !(1..=32).contains(&name.len()) || !name.bytes().all(tools::safe) {
+    if !super::valid_server_name(name) {
         return Err("name 只允许 A-Za-z0-9_- 的 1..32 个字符");
     }
     let mut server = params.clone();

@@ -6,6 +6,12 @@ mod picture;
 pub(super) mod video_generation;
 pub(super) use catalog::{available, names, ready, start};
 
+pub(super) fn result_schema() -> Value {
+    json!({"type":"array","description":"可指定实际操作和目标。服务连接用 mcp_register 和服务名，服务文件读取用 mcp__服务名__read_text_file 和文件路径，服务名替换为实际名称。纯文字省略。",
+      "items":{"type":"object","properties":{"tool":{"type":"string"},"target":{"type":"string","description":"指定的文件路径、服务名称或资源编号"}},
+      "required":["tool"],"additionalProperties":false}})
+}
+
 pub fn definitions(names: &[String]) -> Value {
     let catalog = catalog::current();
     let mut seen = HashSet::new();

@@ -12,3 +12,9 @@ CREATE TABLE IF NOT EXISTS work_reviews(
   execution TEXT PRIMARY KEY, sid TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   proof TEXT NOT NULL, summary TEXT NOT NULL
 );
+
+-- Opaque operation digest for version-sensitive recovery. No tool input is stored.
+CREATE TABLE IF NOT EXISTS work_proof_identity(
+  audit INTEGER PRIMARY KEY REFERENCES work_proofs(audit) ON DELETE CASCADE,
+  method TEXT NOT NULL, operation TEXT NOT NULL, sources TEXT NOT NULL
+);

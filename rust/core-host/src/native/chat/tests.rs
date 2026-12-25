@@ -2929,7 +2929,7 @@ async fn handoff_group_send_without_client_receipt_survives_pass() {
 
 #[tokio::test]
 async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
-    for case in ["ok","error","private","group","review","attachment","recovered_read","failed_write","unrelated","other_file","other_first","same_batch"] {
+    for case in ["ok","error","private","group","review","attachment","locator_sibling","locator_later","locator_switch","read_audio","read_video","recovered_read","failed_write","unrelated","other_file","other_first","same_batch"] {
         let succeeded=case!="error";
         let scratch=Scratch::new();
         let (core,_frames)=with_events(&scratch);
@@ -2960,14 +2960,14 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         let mut stale=t.clone();
         surface(&mut stale);
         t.response_id = Some("first".into());
-        let retry = matches!(case, "recovered_read" | "failed_write" | "unrelated"
+        let retry = matches!(case, "locator_sibling" | "locator_later" | "locator_switch" | "read_audio" | "read_video" | "recovered_read" | "failed_write" | "unrelated"
             | "other_file" | "other_first" | "same_batch");
         if retry {
             db(&core).unwrap().execute("INSERT INTO work_policy(sid,exemptions) VALUES(?,'[]')",[&sid]).unwrap();
         }
-        let tool=match case {"attachment"=>"read_image","review"=>"write_file",
+        let tool=match case {"locator_sibling"|"locator_later"|"locator_switch"=>"grep_file","read_audio"|"read_video"=>case,"attachment"=>"read_image","review"=>"write_file",
             "recovered_read"|"unrelated"|"other_file"|"other_first"|"same_batch"=>"read_file",_=>"run_command"};
-        let input = if tool == "read_file" { json!({"path":"a.txt"}) } else { json!({"command":"echo hi"}) };
+        let input = if tool=="grep_file"{json!({"root":"src","pattern":"ok"})}else if tool=="read_video"{json!({"video_id":"vid_sample"})}else if tool=="read_audio"{json!({"audio_id":"aud_sample"})}else if tool == "read_file" { json!({"path":"a.txt"}) } else { json!({"command":"echo hi"}) };
         let call=json!({"id":"one","name":tool,"input":input});
         let attachment=case=="attachment";
         if attachment {
@@ -2981,8 +2981,8 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         assert_eq!(t.work_execution,second.work_execution);
         assert!(work::automatic::prepare(&mut stale,&call,false).is_err());
         let id:String=db(&core).unwrap().query_row("SELECT work FROM automatic_work",[],|r|r.get(0)).unwrap();
-        let name = if case == "unrelated" { "list_dir" } else { tool };
-        let next_input = if matches!(case, "other_file" | "other_first") {
+        let name = if case=="locator_switch" {"read_file"} else if case == "unrelated" { "list_dir" } else { tool };
+        let next_input = if case=="locator_switch"{json!({"path":"src/file.md"})}else if matches!(case, "other_file" | "other_first") {
             json!({"path":"b.txt"})
         } else { input };
         let next=json!({"id":"two","name":name,"input":next_input});
@@ -2991,7 +2991,7 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         }
         work::admit(&t,&call).unwrap().finish(succeeded && !retry).unwrap();
         if retry && case != "other_first" {
-            if case != "same_batch" { t.response_id = Some("second".into()); }
+            if !matches!(case,"same_batch"|"locator_sibling") { t.response_id = Some("second".into()); }
             work::admit(&t,&next).unwrap().finish(true).unwrap();
         }
         assert!(work::admit(&second,&call).is_err());
@@ -3013,7 +3013,7 @@ async fn direct_solo_authorization_binds_one_response_and_a_real_delivery() {
         let (state,seq,count):(String,i64,i64)=db(&core).unwrap().query_row(
             "SELECT w.state,a.delivered,(SELECT count(*) FROM work_audit WHERE execution=a.execution) FROM automatic_work a JOIN group_work w ON a.work=w.id",[],
             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
-        assert_eq!(state,if matches!(case,"ok"|"attachment"|"recovered_read"){"done"}else{"failed"},"{case}");
+        assert_eq!(state,if matches!(case,"ok"|"attachment"|"recovered_read"|"read_video"|"read_audio"|"locator_later"|"locator_switch"){"done"}else{"failed"},"{case}");
         assert_eq!(row["seq"],seq);
         assert_eq!(count,if retry { 2 } else { 1 });
         assert!(work::admit(&second,&call).is_err());
@@ -3283,4 +3283,151 @@ async fn work_proof_media_receipts_require_public_delivery_before_confirmation()
     for status in ["accepted","unknown","submitting","retrieving"] {
         assert_eq!(work::proof::outcome("generate_video",&Ok(json!({"ok":true,"status":status}))),"unknown");
     }
+}
+
+#[tokio::test]
+async fn work_proof_locator_failure_needs_evidence_and_delivery() {
+    for (locator,input,text) in [
+        ("grep_file",json!({"root":"notes.md","pattern":"part"}),false),
+        ("list_dir",json!({"path":"manual.txt"}),true),
+    ] {
+        let scratch=Scratch::new();
+        let (core,_frames)=with_events(&scratch);
+        let sid=tracked_group(&core);
+        let host=work_turn(&core,&sid,"A");
+        let mut t=work_turn(&core,&sid,"B");
+        let mut input_task=publish_input("查阅");
+        if text {input_task["tasks"][0]["requiredResults"]=json!([{"tool":"text"}]);}
+        let id=work_call(&host,"publish",input_task).unwrap()[0]["id"].clone();
+        let act=|a:&str|json!({"action":a,"id":id});
+        work_call(&t,"take",act("claim")).unwrap();
+        t.work_execution=work::snapshot(&t).unwrap();
+        let floor=Arc::new(AsyncMutex::new(()));
+        t.speech=Some(Arc::new(speech::Speech::new(floor.clone(),speech::reserve(floor).await,0)));
+        let mut report=act("submit");
+        report["message"]=json!("正文中有修订说明");
+        work::admit(&t,&json!({"id":"find","name":locator,"input":input})).unwrap().finish(false).unwrap();
+        for key in ["empty","retry"] {
+            assert!(work_call(&t,key,report.clone()).unwrap_err().message.contains("尚未取得所需资料"));
+        }
+        work::admit(&t,&json!({"id":"elsewhere","name":"read_file","input":{"path":"other/b"}})).unwrap().finish(true).unwrap();
+        assert!(work_call(&t,"unrelated",report.clone()).is_err());
+        let path=input.get("root").unwrap_or(&input["path"]);
+        let sibling=format!("{}/../sibling.md",path.as_str().unwrap());
+        work::admit(&t,&json!({"id":"sibling","name":"read_file","input":{"path":sibling}})).unwrap().finish(true).unwrap();
+        assert!(work_call(&t,"still_missing",report.clone()).is_err());
+        work::admit(&t,&json!({"id":"read","name":"read_file","input":{"path":path}})).unwrap().finish(true).unwrap();
+        assert!(work_call(&t,"no_body",act("submit")).is_err());
+        work_call(&t,"delivered",report).unwrap();
+        let done=work_call(&host,"accept",act("confirm")).unwrap();
+        assert_eq!(done["state"],"done");
+        assert_eq!(done["verification"]["ready"],true);
+        let c=db(&core).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM work_proofs WHERE outcome='failed'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(c.query_row("SELECT count(*) FROM work_events WHERE action='submit'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+    }
+}
+
+#[tokio::test]
+async fn work_proof_explicit_missing_items_and_unexecuted_siblings() {
+    for first in [0,1] {
+        let scratch=Scratch::new();
+        let (core,_frames)=with_events(&scratch);
+        let sid=tracked_group(&core);
+        let host=work_turn(&core,&sid,"A");
+        let mut t=work_turn(&core,&sid,"B");
+        let paths=["internal-a","internal-b"];
+        let mut input=publish_input("双检索");
+        input["tasks"][0]["requiredResults"]=json!([paths[0],paths[0],paths[1]].map(|p|json!({"tool":"grep_file","target":p})));
+        let id=work_call(&host,"publish",input).unwrap()[0]["id"].clone();
+        let act=|a:&str|json!({"action":a,"id":id});
+        work_call(&t,"take",act("claim")).unwrap();
+        t.work_execution=work::snapshot(&t).unwrap();
+        let find=|p:&str|json!({"id":new_id(),"name":"grep_file","input":{"root":p,"pattern":"x"}});
+        work::proof::refused(&t,&[find(paths[first]),json!({"id":"bad","name":"wrong_tool"})]).unwrap();
+        work::admit(&t,&find(paths[first])).unwrap().finish(true).unwrap();
+        work::admit(&t,&find(paths[1-first])).unwrap().finish(false).unwrap();
+        work::admit(&t,&json!({"id":"other","name":"read_file","input":{"path":"unrelated"}})).unwrap().finish(true).unwrap();
+        assert!(work_call(&t,"partial",act("submit")).is_err());
+        for actor in [&t,&host] {
+            let view=work_call(actor,&new_id(),json!({"action":"list"})).unwrap()[0]["verification"].clone();
+            assert_eq!(view["results"][0]["met"],first==0);
+            assert_eq!(view["results"][1]["met"],first==0);
+            assert_eq!(view["results"][2]["met"],first==1);
+            assert_eq!(view["results"][2]["index"],3);
+            assert!(!view.to_string().contains("internal-"));
+        }
+        t.response_id=Some(new_id());
+        work::admit(&t,&find(paths[1-first])).unwrap().finish(true).unwrap();
+        work_call(&t,"delivered",act("submit")).unwrap();
+        assert_eq!(work_call(&host,"accept",act("confirm")).unwrap()["state"],"done");
+    }
+}
+
+#[tokio::test]
+async fn work_proof_cross_group_required_target_reaches_runner() {
+    let defs=crate::native::tools::definitions(&["group_external_send".to_owned()]);
+    assert_eq!(defs[0]["input_schema"]["properties"]["tasks"]["items"]["properties"]["requiredResults"],
+        crate::native::tools::result_schema());
+    let scratch = Scratch::new();
+    let core = fixture::core(&scratch.0);
+    let sid = tracked_group(&core);
+    let mut a = work_turn(&core, &sid, "A");
+    let members: Vec<_> = (1..=2).map(|n| json!({"name":format!("B{n}")})).collect();
+    let call = json!({"name":"group_create_child","id":"call","input":{"clientRequestId":"one","title":"Review","ownerKind":"external","members":members}});
+    assert!(cross::tool(&a, &call).await.is_err());
+    let _src = publish_then_claim(&a, "take", "delegate");
+    a.work_execution = work::snapshot(&a).unwrap();
+    let result = cross::tool(&a, &call).await.unwrap();
+    let g = parse(result["content"].as_str().map(str::to_owned));
+    assert_eq!(g["members"].as_array().unwrap().len(), members.len());
+    let target = g["groupId"].as_str().unwrap();
+    let text = "审阅资料";
+    let p = json!({"groupId":target,"clientRequestId":"q","tasks":[{"title":"inspect","acceptance":"check","requiredResults":[{"tool":"read_file","target":"chapter.md"}]}],"text":text,"recipientIds":[g["members"][0]["id"]]});
+    let mut blank = p.clone();
+    blank["text"] = json!("  ");
+    assert!(cross::prepare(&db(&core).unwrap(), &a, &blank).is_err());
+    let (d, replay) = cross::prepare(&db(&core).unwrap(), &a, &p).unwrap();
+    assert!(!replay);
+    let r = Receipt {
+        client: d["clientSendId"].as_str().unwrap().into(),
+        fingerprint: "message".into(),
+        kind: "group".into(),
+    };
+    ledger::accept(
+        &core,
+        target,
+        Some(&text),
+        &[],
+        false,
+        Some(&r),
+        ledger::Target::External(Some(&a), &d),
+    )
+    .unwrap();
+
+    let mut t=work_turn(&core,target,g["members"][0]["id"].as_str().unwrap());
+    t.lease["requestId"]=d["requestId"].clone();
+    t.lease["clientSendId"]=d["clientSendId"].clone();
+    let id=work_call(&t,"get",json!({"action":"list"})).unwrap()[0]["id"].clone();
+    work_call(&t,"claim",json!({"action":"claim","id":id})).unwrap();
+    t.work_execution=work::snapshot(&t).unwrap();
+    let submit=json!({"action":"submit","id":id});
+    work::admit(&t,&json!({"id":"other","name":"read_file","input":{"path":"other"}})).unwrap().finish(true).unwrap();
+    assert!(work_call(&t,"bad",submit.clone()).unwrap_err().message.contains("work_evidence_missing"));
+    work::admit(&t,&json!({"id":"chapter","name":"read_file","input":{"path":"chapter.md"}})).unwrap().finish(true).unwrap();
+    work_call(&t,"ok",submit).unwrap();
+}
+
+#[tokio::test]
+async fn work_proof_unbindable_goals_do_not_create_work() {
+    let scratch=Scratch::new();
+    let (core,_frames)=with_events(&scratch);
+    let sid=tracked_group(&core);
+    let host=work_turn(&core,&sid,"A");
+    for name in ["mcp__bad name__read_text_file","mcp_register","mcp__new__read_multiple_files","run_command"]{
+        let mut input=publish_input("不能绑定");
+        input["tasks"][0]["requiredResults"]=json!([{"tool":name,"target":"bad name"}]);
+        assert!(work_call(&host,&new_id(),input).is_err());
+    }
+    assert_eq!(db(&core).unwrap().query_row("SELECT COUNT(*) FROM group_work",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }

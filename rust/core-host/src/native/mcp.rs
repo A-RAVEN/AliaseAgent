@@ -177,6 +177,20 @@ fn binding(server: &str, config: &Value, raw: &str, definition: &Value) -> Strin
     )
 }
 
+pub(super) fn single_target(name:&str, registrations:&[&Value])->bool {
+    let Some((_,_,def,_,_))=routes().into_iter().find(|(_,_,d,_,_)|d["name"]==name) else {
+        // A registration and the standard filesystem read can be requested together.
+        return registrations.iter().any(|r|r["target"].as_str().is_some_and(|s|
+            valid_server_name(s) && name==format!("mcp__{s}__read_text_file")));
+    };
+    let properties=&def["input_schema"]["properties"];
+    ["path","filePath","uri"].iter().filter(|k|properties[**k]["type"]=="string").count()==1
+}
+
+pub(super) fn valid_server_name(name:&str)->bool {
+    (1..=32).contains(&name.len()) && name.bytes().all(tools::safe)
+}
+
 pub(super) fn bindings() -> BTreeMap<String, String> {
     routes()
         .into_iter()

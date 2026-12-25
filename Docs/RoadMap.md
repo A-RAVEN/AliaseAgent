@@ -8,7 +8,7 @@
 
 > [12 月 25 日项目专项审查](audit-2026-12-25.md)撤回受影响范围的通用放行结论，历史样本与未验项保留原样。涉及群聊验收、工具接入、媒体、计量、发布和验收脚本。下文各阶段的历史完成标记不能替代这些范围的复审。
 
-1. **先修[群任务验收](../openspec/changes/distinguish-work-results-from-auxiliary-attempts/proposal.md)**。十人审计留下十份报告，七项因辅助操作失败被拒收。沿用[原验收规则](../openspec/changes/verify-group-work-before-completion/proposal.md)对关键失败的拦截，按必要结果、实际交付和未决影响逐项判断。既允许换法完成，也防止仅添加文字要求就让全部操作失败的工作通过。
+1. **先修[群任务验收](../openspec/changes/archive/2026-12-25-distinguish-work-results-from-auxiliary-attempts/proposal.md)**。十人审计留下十份报告，七项因辅助操作失败被拒收。沿用[原验收规则](../openspec/changes/verify-group-work-before-completion/proposal.md)对关键失败的拦截，按必要结果、实际交付和未决影响逐项判断。既允许换法完成，也防止仅添加文字要求就让全部操作失败的工作通过。 原群新增任务已正式确认，修复已归档，保留原审计失败记录。
 2. **稳定[群成员列表刷新](../openspec/changes/stabilize-group-member-list-refresh/proposal.md)**。这项可以独立实施。同群后台更新不再把全员切回加载状态，名单不跳动。仍及时显示运行、错误和重试，避免旧状态误启用取消。与上一项同版时共用一次真实群协作取证。
 3. **修复[发布与验收检查](../openspec/changes/repair-release-and-acceptance-checks/proposal.md)**。先保证解码器清单一致、群聊测试不漏报失败、CLI 扩展不阻断后续检查，区分历史夹具与真实开发版证据。后续变更需要这些检查提供可信结果。
 4. **统一[MCP 与模板工具选择](../openspec/changes/fix-mcp-and-template-tool-selection/proposal.md)**。保留[原接入实测](../openspec/changes/fix-member-mcp-registration/execution.md)。核对启动身份、真实读取效果、全局超时变更和模板保存后的工具目录，避免错误来源或权限变化影响后续派工和媒体使用。

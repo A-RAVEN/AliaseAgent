@@ -52,6 +52,16 @@ fn visible_work(
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     if member.is_none() || owner(c,sid)?.as_deref()==member {
         for row in &mut rows {proof::decorate(c,sid,row)?;}
+    } else {
+        for row in &mut rows {
+            if row["runner"].as_str()==member && row["state"]=="active" {
+                proof::decorate(c,sid,row)?;
+                // A runner sees its own actionable result, not manager audit records.
+                if let Some(fields)=row["verification"].as_object_mut() {
+                    fields.retain(|key,_| matches!(key.as_str(),"results"|"summary"|"ready"));
+                }
+            }
+        }
     }
     if id.is_some() {
         return rows
@@ -779,7 +789,7 @@ pub(super) fn configure(
     }
     defs.as_array_mut().unwrap().push(json!({"name":"group_work",
         "description":"单独调用。publish 用 tasks 发布一项或多项工作，propose 用 title 提议，其他变更按 id。",
-        "input_schema":{"type":"object","properties":{"audience":presentation::audience(),"attention":presentation::attention(),"history":{"type":"boolean","description":"list 默认查本次工作，查历史时设为 true。"},"action":{"type":"string","enum":ACTIONS.iter().copied().chain(["list"]).collect::<Vec<_>>()},"tasks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"acceptance":{"type":"string","minLength":1,"description":"可检查的验收条件"},"requiredResults":proof::schema()},"required":["title","acceptance"],"additionalProperties":false}},"message":{"type":"string","description":"仅 claim 或 submit 可附言，confirm 等其他动作请省略"},"title":{"type":"string","description":"仅 propose 使用"},"reason":{"type":"string","description":"fail 的失败原因，或 reopen 的具体修改意见。退回后默认邀请原执行者重新认领，也可通过 group_route 改派"},"id":{"type":"string"}},"required":["action"],"additionalProperties":false}}));
+        "input_schema":{"type":"object","properties":{"audience":presentation::audience(),"attention":presentation::attention(),"history":{"type":"boolean","description":"list 默认查本次工作，查历史时设为 true。"},"action":{"type":"string","enum":ACTIONS.iter().copied().chain(["list"]).collect::<Vec<_>>()},"tasks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string","minLength":1},"acceptance":{"type":"string","minLength":1,"description":"可检查的验收条件"},"requiredResults":crate::native::tools::result_schema()},"required":["title","acceptance"],"additionalProperties":false}},"message":{"type":"string","description":"仅 claim 或 submit 可附言，confirm 等其他动作请省略"},"title":{"type":"string","description":"仅 propose 使用"},"reason":{"type":"string","description":"fail 的失败原因，或 reopen 的具体修改意见。退回后默认邀请原执行者重新认领，也可通过 group_route 改派"},"id":{"type":"string"}},"required":["action"],"additionalProperties":false}}));
     Ok(())
 }
 

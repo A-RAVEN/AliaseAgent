@@ -50,6 +50,7 @@ fn search_config(config: &Value) -> Value {
 fn build(browser: bool, providers: &Value) -> Value {
     let mut catalog: Value = serde_json::from_str(include_str!("../tool_definitions.json"))
         .expect("invalid bundled tool definitions");
+    catalog["group_external_send"]["input_schema"]["properties"]["tasks"]["items"]["properties"]["requiredResults"] = super::result_schema();
     if !browser {
         catalog
             .as_object_mut()

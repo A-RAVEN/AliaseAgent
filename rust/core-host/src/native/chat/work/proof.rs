@@ -2,12 +2,6 @@
 //! or user-controlled success messages enter the review projection.
 use super::*;
 
-pub(super) fn schema() -> Value {
-    json!({"type":"array","description":"可指定实际操作和目标。服务连接用 mcp_register 和服务名，服务文件读取用 mcp__服务名__read_text_file 和文件路径，服务名替换为实际名称。纯文字省略。",
-      "items":{"type":"object","properties":{"tool":{"type":"string"},"target":{"type":"string","description":"指定的文件路径、服务名称或资源编号"}},
-      "required":["tool"],"additionalProperties":false}})
-}
-
 fn control(name: &str) -> bool {
     matches!(
         name,
@@ -20,6 +14,7 @@ fn control(name: &str) -> bool {
             | "get_current_time"
             | "mcp_list"
             | "video_status"
+            | "job_list"
             | "job_status"
             | "job_output"
             | "read_spill"
@@ -36,6 +31,12 @@ fn kind(name: &str) -> &str {
 fn label(tool: &str) -> &'static str {
     match tool {
         "read_file" => "文件读取",
+        "grep_file" => "内容检索",
+        "glob_file" => "文件查找",
+        "list_dir" => "目录查看",
+        "web_search" => "网页搜索",
+        "read_audio" | "audio_overview" | "read_audio_section" => "音频读取",
+        "read_video" | "video_overview" | "read_video_frames" => "视频读取",
         "write_file" | "edit_file" => "文件修改",
         "mcp_register" => "服务连接",
         "mcp_save_disabled" => "保存禁用配置",
@@ -61,15 +62,148 @@ fn missing_label(tool: &str, reads: &BTreeSet<&str>) -> &'static str {
     }
 }
 
+pub(super) fn auxiliary(name: &str) -> bool {
+    matches!(name, "list_dir" | "glob_file" | "grep_file" | "web_search")
+}
+
+// Only bind fields with a resource contract. Arbitrary arguments are not a resource.
+fn resource_fields(tool: &str) -> &'static [&'static str] {
+    match tool {
+        "mcp_register" | "mcp_save_disabled" | "mcp_unregister" => &["name"],
+        "read_file" | "write_file" | "edit_file" | "list_dir" => &["path"],
+        "grep_file" | "glob_file" => &["root"],
+        "web_search" => &["query"],
+        "web_fetch" | "browser_navigate" => &["url"],
+        "read_context_source" => &["sourceRef"],
+        "read_image" => &["attachment_id", "path"],
+        "read_video" | "video_overview" | "read_video_frames" => &["video_id", "path"],
+        "audio_overview" | "read_audio_section" | "read_audio" | "music_overview"
+        | "read_music_section" | "compare_music" | "music_notes" | "music_parts" | "audio_edit"
+        | "audio_preview" | "audio_export" | "music_midi" => {
+            &["audio_id", "video_id", "attachment_id", "path"]
+        }
+        t if t.starts_with("mcp__") => &["path", "uri", "filePath"],
+        _ => &[],
+    }
+}
+
+fn identity(tool: &str, args: &Value) -> (String, String) {
+    let mut defaults;
+    let args = if matches!(tool, "glob_file" | "grep_file")
+        && args.is_object()
+        && args.get("root").is_none()
+    {
+        defaults = args.clone();
+        defaults["root"] = json!(".");
+        &defaults
+    } else {
+        args
+    };
+    let mut fields = resource_fields(tool)
+        .iter()
+        .filter_map(|k| args[*k].as_str().filter(|v| !v.trim().is_empty()));
+    let resource = fields.next();
+    let target = match (resource, fields.next()) {
+        (Some(v), None) => key(tool, v),
+        _ => digest(&json!([tool, args])),
+    };
+    // Same path is not sufficient for recovery when the operation has a
+    // revision, range, query or payload. Registration can correct bad settings.
+    let mut canonical = args.clone();
+    if let Some(value) = resource
+        && let Some(obj) = canonical.as_object_mut()
+    {
+        for field in resource_fields(tool) {
+            if obj.get(*field).and_then(Value::as_str) == Some(value) {
+                obj.insert(field.to_string(), json!(target));
+            }
+        }
+    }
+    let operation = if matches!(tool, "mcp_register" | "mcp_unregister") {
+        target.clone()
+    } else {
+        digest(&json!([1, tool, canonical]))
+    };
+    (target, operation)
+}
+
 fn key(tool: &str, target: &str) -> String {
-    let path =
-        matches!(tool, "read_file" | "edit_file" | "write_file") || tool.starts_with("mcp__");
-    let value = if path && cfg!(windows) {
-        target.replace('\\', "/")
+    let path = !tool.starts_with("mcp__")
+        && resource_fields(tool)
+            .iter()
+            .any(|k| matches!(*k, "root" | "path"));
+    let value = if path && !target.contains("://") {
+        let normalized = normalize_local(std::path::Path::new(target));
+        let value = normalized.to_string_lossy();
+        if value.is_empty() {
+            ".".to_owned()
+        } else if cfg!(windows) {
+            value.replace('\\', "/")
+        } else {
+            value.into_owned()
+        }
     } else {
         target.to_owned()
     };
     digest(&json!([tool, value]))
+}
+
+fn normalize_local(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut full = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if full.file_name().is_some() => {
+                full.pop();
+            }
+            Component::ParentDir if full.has_root() => {}
+            _ => full.push(part.as_os_str()),
+        }
+    }
+    full
+}
+
+// Store only digests. A successful local read covers its own file and
+// containing directories. Never infer that a remote URI is a local file.
+fn sources(c: &Connection, t: &Turn, name: &str, input: &Value) -> Result<String, RpcError> {
+    let path = match name {
+        "list_dir" | "read_file" | "read_image" | "read_video" | "video_overview"
+        | "read_video_frames" => input["path"].as_str(),
+        "grep_file" | "glob_file" => Some(input["root"].as_str().unwrap_or(".")),
+        _ => None,
+    };
+    let Some(path) = path else {
+        return Ok(String::new());
+    };
+    let base: Option<String> =
+        c.query_row("SELECT workspace FROM sessions WHERE id=?", [&t.sid], |r| {
+            r.get(0)
+        })?;
+    let base = base
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            if t.core.profile == "daily" {
+                std::env::var_os("USERPROFILE")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_default()
+            } else {
+                t.core.root.join("workspace")
+            }
+        });
+    let full = normalize_local(&base.join(path));
+    Ok(full
+        .ancestors()
+        .map(|p| {
+            digest(&json!(
+                p.components()
+                    .collect::<std::path::PathBuf>()
+                    .to_string_lossy()
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join(","))
 }
 
 pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcError> {
@@ -77,20 +211,43 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
     if let Some(raw) = task.get("requiredResults") {
         // Existing verification ties service calls to a registration in
         // this work only. Do not infer dependencies across separate jobs.
-        let registrations=raw.as_array().into_iter().flatten().filter(|g|
-            g["tool"].as_str().is_some_and(|t|kind(t)=="mcp_register")).collect::<Vec<_>>();
+        let registrations = raw
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|g| {
+                g["tool"]
+                    .as_str()
+                    .is_some_and(|t| kind(t) == "mcp_register")
+            })
+            .collect::<Vec<_>>();
         for (index, g) in raw
             .as_array()
-            .ok_or_else(|| invalid("requiredResults 必须是数组"))?.iter().enumerate()
+            .ok_or_else(|| invalid("requiredResults 必须是数组"))?
+            .iter()
+            .enumerate()
         {
             let bad = |msg: &str| invalid(format!("requiredResults[{index}].tool {msg}"));
-            let name = g["tool"].as_str().ok_or_else(||bad("请填写实际工具名"))?;
-            if name.starts_with("mcp__") && !registrations.is_empty() && registrations.iter().all(|r|
-                r["target"].as_str().is_some_and(|s| !name.starts_with(&format!("mcp__{s}__")))) {
-                return Err(bad("须使用本项实际注册的服务名组成 mcp__服务名__工具名，才能核对同一次接入。"));
+            let name = g["tool"].as_str().ok_or_else(|| bad("请填写实际工具名"))?;
+            if name.starts_with("mcp__")
+                && !registrations.is_empty()
+                && registrations.iter().all(|r| {
+                    r["target"]
+                        .as_str()
+                        .is_some_and(|s| !name.starts_with(&format!("mcp__{s}__")))
+                })
+            {
+                return Err(bad(
+                    "须使用本项实际注册的服务名组成 mcp__服务名__工具名，才能核对同一次接入。",
+                ));
             }
-            if matches!(name,"read_text_file" | "read_multiple_files" | "read_media_file") {
-                return Err(bad("请用服务公开名 mcp__服务名__工具名，不能只写服务内部名称。"));
+            if matches!(
+                name,
+                "read_text_file" | "read_multiple_files" | "read_media_file"
+            ) {
+                return Err(bad(
+                    "请用服务公开名 mcp__服务名__工具名，不能只写服务内部名称。",
+                ));
             }
             if name.trim().is_empty()
                 || (control(name) && !(name == "group_work" && g["target"] == "text"))
@@ -99,7 +256,9 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
                     .keys()
                     .any(|k| !matches!(k.as_str(), "tool" | "target"))
             {
-                return Err(bad("请指定实际业务工具。不能用群管理动作证明操作完成，服务连接请用 mcp_register 和服务名。"));
+                return Err(bad(
+                    "请指定实际业务工具。不能用群管理动作证明操作完成，服务连接请用 mcp_register 和服务名。",
+                ));
             }
             // A formal text submission is a delivery requirement, never an operation.
             let tool = if name == "group_work" {
@@ -114,6 +273,21 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
                 None
             } else if g.get("target").is_some() {
                 let t = required(g, "target")?;
+                if matches!(
+                    tool,
+                    "mcp_register" | "mcp_unregister" | "mcp_save_disabled"
+                ) && !crate::native::mcp::valid_server_name(t)
+                {
+                    return Err(bad("服务名须为 1 至 32 个英文字母、数字、下划线或短横线"));
+                }
+                if resource_fields(tool).is_empty()
+                    || (tool.starts_with("mcp__")
+                        && !crate::native::mcp::single_target(tool, &registrations))
+                {
+                    return Err(bad(
+                        "此工具不支持按资源绑定，请核对实际操作或去掉无法表达的目标",
+                    ));
+                }
                 if t.trim().is_empty() {
                     return Err(invalid("工作目标不能为空"));
                 }
@@ -128,10 +302,11 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
             } else {
                 None
             };
-            let goal = json!({"tool":tool,"target":target});
-            if !goals.contains(&goal) {
-                goals.push(goal);
+            let mut goal = json!({"version":1,"tool":tool,"target":target});
+            if name != tool && tool == "mcp_register" {
+                goal["method"] = json!(name);
             }
+            goals.push(goal);
         }
     }
     c.execute(
@@ -154,30 +329,12 @@ pub(super) fn start(
         return Ok(());
     }
     let args = &call["input"];
-    let field = match tool {
-        "mcp_register" | "mcp_unregister" => Some("name"),
-        "read_file" | "write_file" | "edit_file" => Some("path"),
-        t if t.starts_with("mcp__") => Some("path"),
-        _ => None,
-    };
-    let target = field
-        .and_then(|f| args[f].as_str())
-        .or_else(|| {
-            ["video_id", "audio_id", "attachment_id"]
-                .iter()
-                .find_map(|k| args[*k].as_str())
-        })
-        .filter(|t| !t.is_empty())
-        .map(|t| key(tool, t))
-        .unwrap_or_else(|| digest(&json!([tool, args])));
+    let (target, operation) = identity(tool, args);
     let target = if tool == "mcp_register"
-        && args["name"].as_str().is_none_or(|v| {
-            v.is_empty()
-                || v.len() > 32
-                || !v
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        }) {
+        && !args["name"]
+            .as_str()
+            .is_some_and(crate::native::mcp::valid_server_name)
+    {
         String::new()
     } else {
         target
@@ -192,6 +349,20 @@ pub(super) fn start(
             source.unwrap_or_default(),
             batch,
             if failed { "failed" } else { "pending" }
+        ],
+    )?;
+    c.execute(
+        "INSERT INTO work_proof_identity(audit,method,operation,sources) VALUES(?,?,?,?)",
+        params![
+            seq,
+            match call["name"].as_str() {
+                Some("mcp_register") if args["url"].is_string() => "mcp_register_http",
+                Some("mcp_register") if args["command"].is_string() => "mcp_register_stdio",
+                Some(name) => name,
+                None => unreachable!(),
+            },
+            operation,
+            sources(c, turn, tool, args)?
         ],
     )?;
     Ok(())
@@ -308,21 +479,26 @@ pub(in crate::native::chat) fn outcome(name: &str, result: &RpcResult) -> &'stat
     "ok"
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Proof {
     seq: i64,
     tool: String,
     target: String,
     source: String,
     batch: String,
+    method: Option<String>,
+    operation: Option<String>,
+    skipped: bool,
+    sources: String,
     state: String,
     generation: Option<String>,
     artifact: Option<String>,
 }
 
 fn receipts(c: &Connection, job: &Value) -> Result<Vec<Proof>, RpcError> {
-    let mut q=c.prepare("SELECT a.seq,p.kind,p.target,p.source,p.batch,p.outcome,p.generation,p.artifact
-      FROM work_audit a JOIN work_proofs p ON p.audit=a.seq WHERE a.work=? AND a.execution=? AND a.member=? ORDER BY a.seq")?;
+    let mut q=c.prepare("SELECT a.seq,p.kind,p.target,p.source,p.batch,p.outcome,p.generation,p.artifact,i.method,i.operation,a.decision,i.sources
+      FROM work_audit a JOIN work_proofs p ON p.audit=a.seq
+      LEFT JOIN work_proof_identity i ON i.audit=p.audit WHERE a.work=? AND a.execution=? AND a.member=? ORDER BY a.seq")?;
     Ok(q.query_map(
         params![
             job["id"].as_str(),
@@ -339,6 +515,10 @@ fn receipts(c: &Connection, job: &Value) -> Result<Vec<Proof>, RpcError> {
                 state: r.get(5)?,
                 generation: r.get(6)?,
                 artifact: r.get(7)?,
+                sources: r.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                method: r.get(8)?,
+                operation: r.get(9)?,
+                skipped: r.get::<_, String>(10)? == "not_executed",
             })
         },
     )?
@@ -358,21 +538,32 @@ fn goals(c: &Connection, job: &Value) -> Result<Option<Vec<Value>>, RpcError> {
 
 fn matches_goal(p: &Proof, g: &Value) -> bool {
     (g["tool"] == p.tool || (g["tool"] == "mcp_save_disabled" && p.tool == "mcp_register"))
+        && (g["method"].is_null() || g["method"].as_str() == p.method.as_deref())
         && (g["target"].is_null() || g["target"] == p.target)
 }
 
 fn recovered(rows: &[Proof], p: &Proof) -> bool {
     rows.iter().any(|later| {
-        later.seq > p.seq
+        !later.skipped
+            && later.seq > p.seq
             && later.batch != p.batch
             && later.tool == p.tool
             && later.target == p.target
+            && later.operation == p.operation
             && (p.source == later.source || p.source.is_empty())
             && (later.state == "ok"
                 || (p.tool == "mcp_register"
                     && matches!(p.state.as_str(), "ok" | "disabled")
                     && later.state == "disabled"))
     })
+}
+
+fn sole_registration(required: &[Value]) -> Option<&Value> {
+    let mut registrations = required
+        .iter()
+        .filter(|g| g["tool"] == "mcp_register" || g["tool"] == "mcp_save_disabled");
+    let first = registrations.next()?;
+    registrations.all(|other| other == first).then_some(first)
 }
 
 fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), RpcError> {
@@ -387,6 +578,10 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
     let mut current = BTreeSet::new();
     let mut reads = BTreeSet::new();
     let required = goals.as_deref().unwrap_or_default();
+    let business = required.iter().any(|g| g["tool"] != "text");
+    let mut locators = Vec::new();
+    let mut skipped = false;
+    let mut details = Vec::new();
     if goals.is_none() {
         missing.insert("历史执行依据");
     }
@@ -401,9 +596,13 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
             label(&p.tool)
         };
         if service {
-            services.push(json!({"audit":p.seq,"generation":p.generation,"operation":effect,"outcome":p.state}));
+            services.push(json!({"executed":!p.skipped,"audit":p.seq,"generation":p.generation,"operation":effect,"outcome":p.state}));
         }
-        let relevant = required.is_empty() || required.iter().any(|g| matches_goal(p, g));
+        let relevant = required.iter().any(|g| matches_goal(p, g));
+        if p.skipped {
+            skipped = true;
+            continue;
+        }
         match p.state.as_str() {
             "ok" | "disabled" => {
                 if let Some(id) = p.artifact.as_deref() {
@@ -422,10 +621,15 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                             && p.generation.is_some()
                             && q.generation == p.generation
                     });
-                    let retired = removed && required.is_empty();
-                    if !retired && !crate::native::mcp::proof_live(
-                        &p.tool, &p.source, p.generation.as_deref(), p.state == "disabled",
-                    ) {
+                    let retired = removed && !business;
+                    if !retired
+                        && !crate::native::mcp::proof_live(
+                            &p.tool,
+                            &p.source,
+                            p.generation.as_deref(),
+                            p.state == "disabled",
+                        )
+                    {
                         if !recovered(&rows, p) {
                             missing.insert("当前服务版本");
                         }
@@ -446,13 +650,9 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
             }
             "invalid_config"
                 if {
-                    let mut goals = required.iter().filter(|g| {
-                        g["tool"] == "mcp_register" || g["tool"] == "mcp_save_disabled"
-                    });
-                    goals.next().is_some_and(|g| {
+                    sole_registration(required).is_some_and(|g| {
                         g["target"].is_string()
                             && (p.target.is_empty() || matches_goal(p, g))
-                            && goals.next().is_none()
                             && rows.iter().any(|ok| {
                                 ok.seq > p.seq
                                     && ok.batch != p.batch
@@ -481,12 +681,9 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                 missing_file = true;
                 missing.insert(effect);
             }
-            "failed"
-                if !relevant
-                    && matches!(
-                        p.tool.as_str(),
-                        "list_dir" | "glob_file" | "grep_file" | "web_search"
-                    ) => {}
+            "failed" if !relevant && auxiliary(&p.tool) => {
+                locators.push(p);
+            }
             "unknown" => {
                 missing.insert("结果尚未核实");
             }
@@ -495,7 +692,62 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
             }
         }
     }
-    for goal in required {
+    // A rejected batch did not exercise its siblings. Keep the attempted
+    // operation visible until the same execution has real, independent results.
+    let incidental = !locators.is_empty();
+    // Without formal targets require a related source, not an unrelated
+    // success. A failed locator is not an extra deliverable in its own right.
+    let has_effect = rows.iter().any(|r| {
+        if !current.contains(&r.seq) || r.state != "ok" {
+            return false;
+        }
+        if r.artifact.is_some() {
+            return true;
+        }
+        locators.iter().any(|p| {
+            // An identical attempt belongs exclusively to recovered(), which
+            // enforces a later response. It cannot double as another method.
+            if r.tool == p.tool
+                && (r.operation == p.operation || r.batch == p.batch || r.seq <= p.seq)
+            {
+                return false;
+            }
+            if p.tool == "web_search" {
+                return matches!(r.tool.as_str(), "web_search" | "web_fetch");
+            }
+            if p.sources.is_empty() {
+                return false;
+            }
+            let root = p.sources.split(',').next().unwrap();
+            r.sources.split(',').any(|v| v == root)
+        })
+    });
+    if skipped
+        && !rows
+            .iter()
+            .any(|r| current.contains(&r.seq) && r.state == "ok")
+    {
+        missing.insert("操作尚未执行");
+    }
+    if incidental && !has_effect && !business {
+        missing.insert("尚未取得所需资料");
+    }
+    let needs_report = incidental
+        && !business
+        && has_effect
+        && !required.iter().any(|g| g["tool"] == "text")
+        && !rows.iter().any(|r| r.artifact.is_some() && r.state == "ok")
+        && !c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM automatic_work WHERE execution=?)",
+            [job["executionId"].as_str()],
+            |row| row.get::<_, bool>(0),
+        )?;
+    let report = json!({"tool":"text"});
+    for (index, goal) in required
+        .iter()
+        .chain(needs_report.then_some(&report))
+        .enumerate()
+    {
         if goal["tool"] == "text" {
             let linked = match handoff::latest(c, sid, super::required(job, "id")?)? {
                 Some((seq, event))
@@ -514,12 +766,13 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                 }
                 _ => false,
             };
+            details.push(json!({"index":index+1,"operation":"文字交付","met":linked}));
             if !linked {
                 missing.insert("文字成果尚未交付");
             }
             continue;
         }
-        if !rows.iter().any(|r| {
+        let met = rows.iter().any(|r| {
             if !current.contains(&r.seq) || !matches_goal(r, goal) {
                 return false;
             }
@@ -544,8 +797,14 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                     });
             }
             true
-        }) {
-            missing.insert(missing_label(goal["tool"].as_str().unwrap_or_default(), &reads));
+        });
+        let operation = label(goal["tool"].as_str().unwrap_or_default());
+        details.push(json!({"index":index+1,"operation":operation,"met":met}));
+        if !met {
+            missing.insert(missing_label(
+                goal["tool"].as_str().unwrap_or_default(),
+                &reads,
+            ));
         }
     }
     let joined = |values: &BTreeSet<&str>| values.iter().copied().collect::<Vec<_>>().join("、");
@@ -562,12 +821,26 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
     if !missing.is_empty() {
         parts.push(format!("尚缺依据：{}", joined(&missing)))
     }
+    let outstanding = details
+        .iter()
+        .filter(|item| item["met"] == false)
+        .map(|item| {
+            format!(
+                "第{}项{}",
+                item["index"],
+                item["operation"].as_str().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>();
+    if !outstanding.is_empty() {
+        parts.push(format!("请补交{}", outstanding.join("、")));
+    }
     if parts.is_empty() {
         parts.push("仅文字交付，未核实外部操作".into())
     }
     Ok((
         digest(&json!([goals, state])),
-        json!({"serviceReceipts":services,"pendingMedia":missing.contains("成品尚未交付"),"fileMissing":missing_file,"ready":missing.is_empty(),"summary":parts.join("。"),"successful":verified,"missing":missing,"recovered":restored}),
+        json!({"results":details,"serviceReceipts":services,"pendingMedia":missing.contains("成品尚未交付"),"fileMissing":missing_file,"ready":missing.is_empty(),"summary":parts.join("。"),"successful":verified,"missing":missing,"recovered":restored}),
     ))
 }
 
@@ -668,6 +941,68 @@ mod dispatch_diagnostics {
     use super::*;
 
     #[test]
+    fn work_proof_bound_identity_distinguishes_revision_and_transport() {
+        let register = json!({"tool":"mcp_register","target":"connection-a"});
+        let other = json!({"tool":"mcp_register","target":"connection-b"});
+        assert_eq!(
+            sole_registration(&[register.clone(), register.clone()]),
+            Some(&register)
+        );
+        assert!(sole_registration(&[register, other]).is_none());
+        for name in ["glob_file", "grep_file"] {
+            assert_eq!(
+                identity(name, &json!({"pattern":"test"})),
+                identity(name, &json!({"pattern":"test","root":"."}))
+            );
+            assert_eq!(identity(name, &json!({"pattern":"test"})).0, key(name, "."));
+        }
+        assert_eq!(key("read_file", "a"), key("read_file", "./dir/../a"));
+        assert_ne!(key("read_file", "a"), key("read_file", "../../a"));
+        assert_ne!(
+            key("mcp__example__get", "a"),
+            key("mcp__example__get", "./a")
+        );
+        let tool = "mcp__example__get";
+        let uri = "resource://ns/file";
+        let a = identity(tool, &json!({"uri":uri,"revision":1}));
+        let b = identity(tool, &json!({"uri":uri,"revision":2}));
+        assert_eq!(a.0, key(tool, uri));
+        assert_ne!(a.1, b.1);
+        assert_ne!(a.0, identity("mcp__other__get", &json!({"uri":uri})).0);
+        let p = Proof {
+            seq: 2,
+            tool: "mcp_register".into(),
+            target: key("mcp_register", "service"),
+            source: String::new(),
+            batch: "later".into(),
+            method: Some("mcp_register_http".into()),
+            operation: Some(b.1),
+            sources: String::new(),
+            skipped: false,
+            state: "ok".into(),
+            generation: None,
+            artifact: None,
+        };
+        assert!(!matches_goal(
+            &p,
+            &json!({"tool":"mcp_register","method":"mcp_register_stdio"})
+        ));
+        assert!(matches_goal(
+            &p,
+            &json!({"tool":"mcp_register","method":"mcp_register_http"})
+        ));
+        let mut old = Proof {
+            seq: 1,
+            batch: "early".into(),
+            operation: Some(a.1),
+            ..p.clone()
+        };
+        assert!(!recovered(std::slice::from_ref(&p), &old));
+        old.operation = p.operation.clone();
+        assert!(recovered(&[p], &old));
+    }
+
+    #[test]
     fn dispatch_different_service_is_not_a_missing_call_or_a_verified_file() {
         let expected = "mcp__filesystem__read_text_file";
         let actual = "mcp__post25d__read_text_file";
@@ -675,6 +1010,10 @@ mod dispatch_diagnostics {
         let goal = json!({"tool":expected, "target":key(expected, path)});
         let receipt = |tool: &str, path: &str| Proof {
             seq: 1,
+            method: None,
+            operation: None,
+            sources: String::new(),
+            skipped: false,
             tool: tool.into(),
             target: key(tool, path),
             source: String::new(),
@@ -691,8 +1030,14 @@ mod dispatch_diagnostics {
         assert!(message.contains("来自其他服务"));
         assert!(!message.contains("post25d") && !message.contains(path));
         assert_eq!(missing_label(expected, &BTreeSet::new()), label(expected));
-        assert_eq!(missing_label(expected, &BTreeSet::from([actual, expected])), label(expected));
-        assert_eq!(missing_label("mcp__filesystem__list_directory", &other), "服务工具调用");
+        assert_eq!(
+            missing_label(expected, &BTreeSet::from([actual, expected])),
+            label(expected)
+        );
+        assert_eq!(
+            missing_label("mcp__filesystem__list_directory", &other),
+            "服务工具调用"
+        );
         assert_eq!(missing_label("mcp__a__b__read_text_file", &other), message);
     }
 }

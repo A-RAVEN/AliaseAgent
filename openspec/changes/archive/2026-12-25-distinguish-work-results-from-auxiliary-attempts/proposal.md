@@ -1,6 +1,6 @@
 ## Why
 
-用户把工作交给群后，只需要看成果和真正没完成的部分。在[十人审计](../../../Docs/audit-2026-12-25.md)里，七人交出报告却累计被拒收二十次，原因是系统把途中失败的辅助检索也当成了交付要求。
+用户把工作交给群后，只需要看成果和真正没完成的部分。在[十人审计](../../../../Docs/audit-2026-12-25.md)里，七人交出报告却累计被拒收二十次，原因是系统把途中失败的辅助检索也当成了交付要求。
 
 ## What Changes
 
@@ -20,4 +20,4 @@
 
 ## Impact
 
-涉及 Rust 工作回执、群内工具及调度、CLI 查询和 Web 过程展示。沿用[原验收 change](../verify-group-work-before-completion/specs/agent-group-chat/spec.md)的关键失败拦截，独立增加规则，不改写其历史。错误派工目标的变更由[派工 change](../reliable-group-work-dispatch/proposal.md)负责。使用唯一开发版、已有群和已授权网关核对真实交付，不要求用户新登录。
+涉及 Rust 工作回执、群内工具及调度、CLI 查询和 Web 过程展示。沿用[原验收 change](../../verify-group-work-before-completion/specs/agent-group-chat/spec.md)的关键失败拦截，独立增加规则，不改写其历史。错误派工目标的变更由[派工 change](../../reliable-group-work-dispatch/proposal.md)负责。使用唯一开发版、已有群和已授权网关核对真实交付，不要求用户新登录。
