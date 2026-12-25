@@ -9,9 +9,14 @@
 
 ## 日常交互优先修复
 
-- [x] 优先修复[群聊任务验收](openspec/changes/verify-group-work-before-completion/tasks.md)。提交和确认都核对本次实际成果，保留正常文字交付。
-- [x] 随后修复[成员自助注册 MCP](openspec/changes/fix-member-mcp-registration/tasks.md)。区分传输方式，提供安全纠错信息，核对成员真实接入及读取。
-- [ ] [群主派工与失败恢复](openspec/changes/reliable-group-work-dispatch/tasks.md)。已验证正式派工、接手和未派出提示。[实测 1971](openspec/changes/reliable-group-work-dispatch/execution.md) 中群主选错验收服务，成员读到正确寄件码但无法正式交付。需解决错误目标的纠正和重复重开，核实同次交付与确认。
+- [ ] [按必要结果验收群任务](openspec/changes/distinguish-work-results-from-auxiliary-attempts/tasks.md)。修复辅助检索误拦、文字条件误放、目标绑定不一致和笼统诊断。保留关键失败拦截与真实文字交付。
+- [ ] [稳定群成员列表刷新](openspec/changes/stabilize-group-member-list-refresh/tasks.md)。保持行高与位置稳定，处理迟到、失败和权限失效，防止旧运行状态误启用取消。
+- [ ] [发布和验收检查](openspec/changes/repair-release-and-acceptance-checks/tasks.md)（28–34）。核对解码器库存、实际测试范围与退出结果、CLI 兼容和证据来源。
+- [ ] [MCP 与模板工具选择](openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)（14–17）。沿用[原接入记录](openspec/changes/fix-member-mcp-registration/execution.md)，补齐身份、效果、超时更新和工具保存语义。
+- [ ] [群主派工与失败恢复](openspec/changes/reliable-group-work-dispatch/tasks.md)（8–9）。按原项纠正，保护自领后的交付和未派出事实，保留[实测 1971](openspec/changes/reliable-group-work-dispatch/execution.md)的未完成项。
+- [ ] [音视频和音乐分析](openspec/changes/preserve-media-analysis-ranges-and-channels/tasks.md)（18–25）。核对两侧选区、拍点、声道、音轨起止、长段回听与无画面区间。
+- [ ] [上下文计量与阈值回退](openspec/changes/correct-context-calibration-and-threshold-fallback/tasks.md)（26–27）。核对准入、回退和存量异常配置，不改变本文件锁定的比例规则。
+- [ ] 逐项核对[项目审计报告](Docs/audit-2026-12-25.md)和各项复审。前两项分别覆盖 1–7 和 10–13，编号按用户收到的 34 项清单。保留未解决的阻断及历史样本原结论范围。
 
 - [x] [工具出错后仍能答复](openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/tasks.md)。统一工具拒绝与恢复流程，补齐新旧模板的媒体读取默认值，在原制片员群核对两段纸船视频的音轨分析与后续问答。
 

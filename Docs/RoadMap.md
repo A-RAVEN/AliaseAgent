@@ -6,10 +6,16 @@
 
 ## 2026-12-25 活跃变更
 
-1. **已修复[群聊任务验收](../openspec/changes/verify-group-work-before-completion/proposal.md)**。[文件服务接入记录](../openspec/changes/archive/2026-12-24-add-agent-mcp-registration/execution.md)显示，成员注册失败后没有读文件，群主仍确认完成。核心已依据本次实际操作核查提交与确认，群主按权限查看依据。纯文字任务照常交付，用户无需逐项审批。这项检查也适用于后续工具接入。
-2. **已修复[成员自助注册 MCP](../openspec/changes/fix-member-mcp-registration/proposal.md)**。分开本地命令和 HTTP 注册，提供可纠正且不暴露配置的错误信息。[开发版实测](../openspec/changes/fix-member-mcp-registration/execution.md)中，明确要求连接和读取后，成员通过新服务读出了文件，群主核对两份回执后确认。该次普通派工没有正式发布就口头报喜，转入下一项。
-3. **[群主派工与失败恢复](../openspec/changes/reliable-group-work-dispatch/execution.md)仍未通过完整验收**。发布时可选接手人，发布失败后不能凭空列表交接。开发版已验证未派出提示和成员实际接手。群主指定的验收服务与用户要求不符时，成员读到了正确内容仍交不了工作，重开也沿用原目标。已补充服务不匹配的诊断。优先解决目标写错后怎样纠正，以及怎样避免条件未变时反复重开，保留每次操作和原验收依据。
-4. **[原声片段参考创作](../openspec/changes/generate-music-from-references/tasks.md)**。排在群主派工修复之后。先核实外部音乐生成服务能否接收原声片段并区分风格参考、节奏控制和改编。目前尚未确认可用服务。
+> [12 月 25 日项目专项审查](audit-2026-12-25.md)撤回受影响范围的通用放行结论，历史样本与未验项保留原样。涉及群聊验收、工具接入、媒体、计量、发布和验收脚本。下文各阶段的历史完成标记不能替代这些范围的复审。
+
+1. **先修[群任务验收](../openspec/changes/distinguish-work-results-from-auxiliary-attempts/proposal.md)**。十人审计留下十份报告，七项因辅助操作失败被拒收。沿用[原验收规则](../openspec/changes/verify-group-work-before-completion/proposal.md)对关键失败的拦截，按必要结果、实际交付和未决影响逐项判断。既允许换法完成，也防止仅添加文字要求就让全部操作失败的工作通过。
+2. **稳定[群成员列表刷新](../openspec/changes/stabilize-group-member-list-refresh/proposal.md)**。这项可以独立实施。同群后台更新不再把全员切回加载状态，名单不跳动。仍及时显示运行、错误和重试，避免旧状态误启用取消。与上一项同版时共用一次真实群协作取证。
+3. **修复[发布与验收检查](../openspec/changes/repair-release-and-acceptance-checks/proposal.md)**。先保证解码器清单一致、群聊测试不漏报失败、CLI 扩展不阻断后续检查，区分历史夹具与真实开发版证据。后续变更需要这些检查提供可信结果。
+4. **统一[MCP 与模板工具选择](../openspec/changes/fix-mcp-and-template-tool-selection/proposal.md)**。保留[原接入实测](../openspec/changes/fix-member-mcp-registration/execution.md)。核对启动身份、真实读取效果、全局超时变更和模板保存后的工具目录，避免错误来源或权限变化影响后续派工和媒体使用。
+   - **同阶段收尾[群主派工与失败恢复](../openspec/changes/reliable-group-work-dispatch/tasks.md)**。纠正批次必须对应原项，自领后发布失败仍要如实处理。[实测 1971](../openspec/changes/reliable-group-work-dispatch/execution.md)中派错验收服务的问题保留未通过状态，沿用原题和原判据。
+5. **修复[音视频和音乐分析](../openspec/changes/preserve-media-analysis-ranges-and-channels/proposal.md)**。按实际轨道、声道和采样时间核实分析与回听，覆盖长段、跨页、不同起点和首帧前无画面的情况。先让参考素材的范围可信，再推进创作。
+6. **修复[上下文计量与阈值回退](../openspec/changes/correct-context-calibration-and-threshold-fallback/proposal.md)**。用可证实的计量语义替代本地别名判断，修复旧配置读取。保持按模型窗口百分比触发，未知用量不参与校准。
+7. **[原声片段参考创作](../openspec/changes/generate-music-from-references/tasks.md)**。保留独立探索。尚未确认能接收原声片段并区分风格、节奏控制与改编的服务，不作为本轮修复的验收条件。
 
 ## 近期归档
 
