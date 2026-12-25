@@ -107,52 +107,30 @@ pub(super) fn save(
     changed: &Value,
     full_save: bool,
 ) -> Result<(), RpcError> {
-    let mut selected = if !source.is_null() {
-        choices(source)
-    } else if draft.get("toolOverrides").is_some() {
-        json!({})
-    } else {
-        choices(t)
-    };
-    if t["tools"].as_array().is_some_and(Vec::is_empty)
-        && draft.get("toolOverrides").is_none()
-        && changed.get("tools").is_some()
-    {
-        selected = choices(&json!({"tools":[]}));
-    }
-    // Saving video preferences alone must never opt a restricted template in.
+    let mut selected = if source.is_null() { json!({}) } else { choices(source) };
     let provided = changed.get("tools").is_some();
-    let ordinary = |v: &Value| {
-        v["tools"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|n| !AUDIO.contains(n) && !NAMES.contains(n) && !CROSS.contains(n))
-            .map(str::to_owned)
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    let unchanged = full_save
-        && !source.is_null()
-        && ordinary(t) == ordinary(source)
-        && changed.get("toolOverrides").is_some()
-        && !CROSS.iter().any(|n| has(t, n));
-    let replacing = provided && !unchanged;
-    let inherit = if replacing {
-        cross_default(t)
-    } else if source.is_null() {
-        true
-    } else {
-        cross_default(source)
-    };
-    if replacing {
-        for n in CROSS {
-            selected.as_object_mut().unwrap().remove(n);
-            if CROSS.iter().any(|k| has(t, k)) {
-                selected[n] = json!(has(t, n));
-            }
+    let managed = || NAMES.iter().chain(AUDIO.iter()).chain(CROSS.iter());
+    let contains_managed = managed().any(|name| has(t, name));
+    let empty = t["tools"].as_array().is_some_and(Vec::is_empty);
+    // Editors send ordinary tools separately from per-tool overrides. A mixed
+    // list, or an explicit clear without overrides, replaces the entire set.
+    if provided && (contains_managed || (empty && changed.get("toolOverrides").is_none())) {
+        for &name in managed() {
+            selected[name] = json!(has(t, name));
         }
     }
+    let ordinary = |v: &Value| {
+        v["tools"].as_array().into_iter().flatten().filter_map(Value::as_str)
+            .filter(|n| !managed().any(|m| n == m)).map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let unchanged = full_save && !source.is_null() && !contains_managed
+        && changed.get("toolOverrides").is_some() && ordinary(t) == ordinary(source);
+    let inherit = if provided && !unchanged {
+        cross_default(t)
+    } else {
+        source.is_null() || cross_default(source)
+    };
     t["cross_default"] = json!(inherit);
     if let Some(delta) = draft.get("toolOverrides") {
         validate(delta, true)?;

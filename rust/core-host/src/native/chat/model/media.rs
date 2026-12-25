@@ -47,7 +47,7 @@ pub fn member_info(core: &Core, sid: &str, mid: &str) -> RpcResult {
         "messages"
     };
     Ok(
-        json!({"audioDeclaration":video::modality(catalog,"audio"),"audioNative":direct(&cfg,"read_audio"),"audioLocal":direct(&cfg,"audio_overview")||direct(&cfg,"read_audio_section"),"memberId":mid,"providerId":cfg.provider["provider_id"],"model":cfg.model,"source":cfg.provider["discovered_at"],
+        json!({"audioDeclaration":video::modality(catalog,"audio"),"audioNative":direct(&cfg,"read_audio"),"audioLocal":direct(&cfg,"audio_overview")||direct(&cfg,"read_audio_section"),"memberId":mid,"tools":cfg.names,"providerId":cfg.provider["provider_id"],"model":cfg.model,"source":cfg.provider["discovered_at"],
        "attachmentReaders":free,"toolStates":states,"canReadPath":cfg.names.iter().any(|n|n=="read_file"),"protocol":protocol,"inlineBytes":NATIVE_LIMIT,"declaration":video::declaration(catalog),"native":native(&cfg),"images":pictures(&cfg),
        "frames":frames,"overview":overview,"proxy":proxy,"mode":if native(&cfg){"优先发送原片，整条消息过大时可按权限查看画面"}else if video::declaration(catalog)=="declared"&&!cfg.external(){"当前接口不兼容原生视频，按权限查看画面"}else if !frames&&!overview{"未启用视频工具"}
         else if pictures(&cfg){"按需查看画面"}else if proxy{"视觉委托"}else{"仅元数据"}}),

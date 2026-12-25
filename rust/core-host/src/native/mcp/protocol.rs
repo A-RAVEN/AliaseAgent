@@ -27,10 +27,11 @@ enum Transport {
 }
 pub(super) struct Connection {
     transport: Transport,
-    limits: Deadlines,
+    pub(super) limits: Deadlines,
     next_id: u64,
     pub version: &'static str,
     pub probe_timed_out: bool,
+    filesystem: bool,
 }
 
 fn client() -> Value {
@@ -99,6 +100,7 @@ impl Connection {
             limits,
             next_id: 1,
             probe_timed_out: false,
+            filesystem: super::launch::filesystem(config),
             version: "",
         })
     }
@@ -236,7 +238,14 @@ impl Connection {
             }
             params = json!({"cursor":next});
         }
-        tools::translate(name, matches!(self.transport, Transport::Http(_)), &items)
+        let mut tools=tools::translate(name, matches!(self.transport, Transport::Http(_)), &items)?;
+        for tool in &mut tools {
+            if let Some(item)=items.iter().find(|v|v["name"]==tool.raw) {
+                let capability=super::effects::classify(self.filesystem,item);
+                if !capability.is_null() {tool.definition["_receipt"]=capability;}
+            }
+        }
+        Ok(tools)
     }
     pub async fn invoke(&mut self, raw: &str, input: &Value) -> Result<Value, Failure> {
         self.request("tools/call", json!({"name":raw,"arguments":input}))
@@ -249,6 +258,7 @@ mod tests {
     use super::*;
     fn script(calls: Vec<(&'static str, Value)>) -> Connection {
         Connection {
+            filesystem:false,
             transport: Transport::Script(calls.into()),
             limits: Deadlines::read(&json!({})),
             next_id: 1,

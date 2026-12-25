@@ -384,6 +384,13 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
     } else {
         source
     };
+    let selection=if method=="template.save"{p}else{&p["changes"]};
+    if selection.get("tools").is_some_and(|v|!v.is_array()) {
+        return Err(invalid("tools 必须为数组，清空请使用空数组"));
+    }
+    if selection.get("toolOverrides").is_some_and(|v|!v.is_object()) {
+        return Err(invalid("toolOverrides 必须为对象，恢复继承请将对应项设为 null"));
+    }
     let mut draft = p.clone();
     if method != "template.save" {
         let allowed: Value = serde_json::from_str(include_str!("template_fields.json"))?;
@@ -403,6 +410,9 @@ pub(super) fn modify(core: &Core, cfg: &mut Value, method: &str, p: &Value) -> R
                 draft[key] = value.clone();
             }
         }
+    }
+    if !source.is_null() && draft.get("tools").is_none() {
+        draft["tools"] = source["tools"].clone();
     }
     let provider = text(&draft, "provider")?.trim();
     let model = optional(&draft, "model")?.unwrap_or("").trim();

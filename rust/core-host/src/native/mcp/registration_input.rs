@@ -147,21 +147,7 @@ pub(super) fn check(method: &str, p: &Value) -> Result<(), Value> {
     }
     if method == STDIO_NAME
         && p["enabled"] != false
-        && p["command"]
-            .as_str()
-            .and_then(|s| s.rsplit(['/', '\\']).next())
-            .is_some_and(|s| s.eq_ignore_ascii_case("node") || s.eq_ignore_ascii_case("node.exe"))
-        && p["args"].as_array().is_none_or(|a| {
-            a.iter()
-                .all(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
-        })
-        && !p["env"].as_object().is_some_and(|m| {
-            m.iter().any(|(k, v)| {
-                k.eq_ignore_ascii_case("NODE_OPTIONS")
-                    && v.as_str().is_some_and(|s| !s.trim().is_empty())
-            })
-        })
-        && std::env::var_os("NODE_OPTIONS").is_none()
+        && super::launch::bare_node(p)
     {
         return err(
             "missing",

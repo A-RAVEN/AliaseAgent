@@ -18,3 +18,8 @@ CREATE TABLE IF NOT EXISTS work_proof_identity(
   audit INTEGER PRIMARY KEY REFERENCES work_proofs(audit) ON DELETE CASCADE,
   method TEXT NOT NULL, operation TEXT NOT NULL, sources TEXT NOT NULL
 );
+-- Successfully read resource hashes are separate from requested arguments.
+CREATE TABLE IF NOT EXISTS work_read_receipts(
+  audit INTEGER PRIMARY KEY REFERENCES work_proofs(audit) ON DELETE CASCADE,
+  requested INTEGER NOT NULL, targets TEXT NOT NULL
+);

@@ -1076,11 +1076,19 @@ impl Admission {
         self.settle(if success {"ok"} else {"failed"},None,None)
     }
     pub(super) fn settle(self, outcome:&str,generation:Option<&str>,artifact:Option<&str>)->Result<(),RpcError>{
+        self.settle_with_reads(outcome,generation,artifact,None)
+    }
+    pub(super) fn settle_with_reads(self,outcome:&str,generation:Option<&str>,artifact:Option<&str>,read:Option<(&str,&Value)>)->Result<(),RpcError>{
         let success=matches!(outcome,"ok"|"disabled");
         let mut c = db(&self.core)?;
         let tx = c.transaction()?;
         tx.execute("UPDATE work_proofs SET outcome=?,generation=?,artifact=? WHERE audit=? AND outcome='pending'",
             params![outcome,generation,artifact,self.seq])?;
+        if success && tx.changes()==1 && let Some((name,read))=read {
+            let hashes=proof::read_targets(name,read);
+            tx.execute("INSERT INTO work_read_receipts(audit,requested,targets) VALUES(?,?,?)",
+                params![self.seq,read["total"].as_u64(),hashes.to_string()])?;
+        }
         tx.execute(
             "UPDATE work_audit SET decision=CASE WHEN decision='exempt_running' THEN 'exempt' ELSE ? END WHERE seq=? AND decision IN ('started','exempt_running')",
             params![if success { "finished" } else { "tool_error" }, self.seq],

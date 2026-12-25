@@ -12,6 +12,10 @@ use tokio::{
     task::JoinHandle,
 };
 mod http;
+mod launch;
+#[cfg(test)]
+mod receipt_tests;
+mod effects;
 mod registration;
 pub(super) use registration::{manage, manage_recorded};
 mod registration_input;
@@ -177,14 +181,38 @@ fn binding(server: &str, config: &Value, raw: &str, definition: &Value) -> Strin
     )
 }
 
-pub(super) fn single_target(name:&str, registrations:&[&Value])->bool {
-    let Some((_,_,def,_,_))=routes().into_iter().find(|(_,_,d,_,_)|d["name"]==name) else {
-        // A registration and the standard filesystem read can be requested together.
-        return registrations.iter().any(|r|r["target"].as_str().is_some_and(|s|
-            valid_server_name(s) && name==format!("mcp__{s}__read_text_file")));
-    };
-    let properties=&def["input_schema"]["properties"];
-    ["path","filePath","uri"].iter().filter(|k|properties[**k]["type"]=="string").count()==1
+fn single_target(def:&Value)->bool {
+    let props=&def["input_schema"]["properties"];
+    ["path","filePath","uri"].iter().filter(|k|props[**k]["type"]=="string").count()==1
+}
+
+pub(super) fn target_supported(name:&str, registrations:&[&Value])->bool {
+    if let Some((_,_,def,_,_))=routes().into_iter().find(|(_,_,d,_,_)|d["name"]==name) {
+        return single_target(&def) || def["_receipt"].is_object()
+    }
+    registrations.iter().any(|r|r["target"].as_str().is_some_and(|s|
+        valid_server_name(s) && name.strip_prefix(&format!("mcp__{s}__")).and_then(effects::standard_key).is_some()))
+}
+
+pub(super) fn raw_only(name:&str)->bool {
+    !matches!(name,"text"|"mcp_save_disabled"|"mcp_register"|"mcp_register_stdio"|"mcp_register_http"|"mcp_unregister")
+        && !name.starts_with("mcp__") && !super::tools::available(name) &&
+        (effects::standard_key(name).is_some() || routes().iter().any(|(_,raw,..)|raw==name))
+}
+
+// Hints for pending goals are not evidence. Prefer the actual, unique route.
+// Before registration only canonical reference names have a known owner.
+pub(super) fn read_source(name:&str)->Option<String> {
+    let mgr=MANAGER.lock().unwrap();
+    let owners:Vec<_>=mgr.active.iter().filter_map(|(server,s)| {
+        let snap=s.view.lock().unwrap();
+        snap.tools.iter().find(|t|t.public==name).map(|t|(server,t.definition["_receipt"].is_object()))
+    }).collect();
+    if !owners.is_empty(){
+        return match owners.as_slice(){[(server,true)]=>Some((*server).clone()),_=>None}
+    }
+    let (server,raw)=name.strip_prefix("mcp__")?.rsplit_once("__")?;
+    (valid_server_name(server) && effects::standard_key(raw).is_some()).then(||server.to_owned())
 }
 
 pub(super) fn valid_server_name(name:&str)->bool {
@@ -226,7 +254,7 @@ struct Call {
 }
 struct Server {
     config: Value,
-    limits: Deadlines,
+    limits: Arc<Mutex<Deadlines>>,
     view: Shared,
     calls: mpsc::Sender<Call>,
     quit: watch::Sender<bool>,
@@ -248,7 +276,10 @@ pub fn start(core: &Core) {
     }
 }
 pub(super) fn apply(core: &Core, mcp: &Value) {
-    let mut mgr = MANAGER.lock().unwrap();
+    reconcile(core,mcp,&mut MANAGER.lock().unwrap())
+}
+
+fn reconcile(core:&Core, mcp:&Value, mgr:&mut Manager) {
     if mgr.stopped {
         return;
     }
@@ -265,7 +296,8 @@ pub(super) fn apply(core: &Core, mcp: &Value) {
     }
     mgr.closing.retain(|_, task| !task.is_finished());
     for (name, server) in std::mem::take(&mut mgr.active) {
-        if next.get(&name) == Some(&server.config) && limits == server.limits {
+        if next.get(&name) == Some(&server.config) {
+            *server.limits.lock().unwrap() = limits;
             mgr.active.insert(name, server);
         } else {
             server.quit.send_replace(true);
@@ -283,13 +315,14 @@ pub(super) fn apply(core: &Core, mcp: &Value) {
         let view = Arc::new(Mutex::new(Snapshot::initial(name, cfg, valid)));
         let (calls, rx) = mpsc::channel(32);
         let (quit, shutdown) = watch::channel(false);
+        let settings = Arc::new(Mutex::new(limits));
         let task = if valid == Ok(true) {
             let preceding = mgr.closing.remove(name);
             let runtime = Runtime {
                 core: core.clone(),
                 name: name.clone(),
                 config: cfg.clone(),
-                limits,
+                limits: settings.clone(),
                 view: view.clone(),
                 shutdown,
                 calls: rx,
@@ -312,7 +345,7 @@ pub(super) fn apply(core: &Core, mcp: &Value) {
             name.clone(),
             Server {
                 config: cfg.clone(),
-                limits,
+                limits: settings,
                 view,
                 calls,
                 quit,
@@ -350,6 +383,10 @@ pub fn status(_: &Core) -> RpcResult {
             let snapshot=s.view.lock().unwrap();
             let mut row=snapshot.row.clone();
             row["generation"]=json!(snapshot.generation);
+            if row["state"]=="connected" {
+                row["capabilities"]=json!(snapshot.tools.iter().map(|t|json!({"name":t.public,"raw":t.raw,
+                    "readContract":t.definition["_receipt"]})).collect::<Vec<_>>());
+            }
             row
         })
         .collect();
@@ -403,7 +440,8 @@ pub(super) fn refresh(names: &mut Vec<String>, template: &mut Value, defs: &mut 
     let items = defs.as_array_mut().expect("tool definitions");
     items.retain(|t| !t["name"].as_str().is_some_and(|n| n.starts_with("mcp__")));
     let mut sources = json!({});
-    for (_, _, d, binding, generation) in routes() {
+    for (_, _, mut d, binding, generation) in routes() {
+        d.as_object_mut().unwrap().remove("_receipt");
         let name = d["name"].as_str().unwrap().to_owned();
         sources[&name] = json!([binding, generation]);
         names.push(name);
@@ -445,7 +483,9 @@ pub async fn call(
         input: input.clone(),
         reply,
     };
-    Ok(wait_for_reply(&calls, request, result).await.unwrap_or_else(unavailable))
+    let mut value=wait_for_reply(&calls, request, result).await.unwrap_or_else(unavailable);
+    if expected.is_none() && let Some(obj)=value.as_object_mut(){obj.remove("_observedRead");}
+    Ok(value)
 }
 
 // The serialized worker may be occupied by a different tool indefinitely.
@@ -482,19 +522,24 @@ struct Runtime {
     core: Core,
     name: String,
     config: Value,
-    limits: Deadlines,
+    limits: Arc<Mutex<Deadlines>>,
     view: Shared,
     shutdown: watch::Receiver<bool>,
     calls: mpsc::Receiver<Call>,
 }
 impl Runtime {
+    async fn close(&self, mut conn: Connection) {
+        conn.limits.shutdown = self.limits.lock().unwrap().shutdown;
+        conn.close().await;
+    }
     async fn open(&mut self, waiting: Option<&mut oneshot::Sender<Value>>) -> Option<Connection> {
         if *self.shutdown.borrow() {
             return None;
         }
         let name = &self.name;
         self.view.lock().unwrap().row["state"] = json!("connecting");
-        let mut conn = match Connection::new(&self.core, name, &self.config, self.limits) {
+        let limits = *self.limits.lock().unwrap();
+        let mut conn = match Connection::new(&self.core, name, &self.config, limits) {
             Ok(c) => c,
             Err(reason) => {
                 let safe = registration::safe_reason(&reason, true);
@@ -527,11 +572,11 @@ impl Runtime {
                     let cause = if reason.contains("超时") || reason.contains("没有响应") {
                         "超时"
                     } else { registration::safe_reason(&reason, false) };
-                    format!("探针超时 {} ms，initialize 失败：{cause}",self.limits.connect.as_millis())
+                    format!("探针超时 {} ms，initialize 失败：{cause}",limits.connect.as_millis())
                 } else { registration::safe_reason(&reason, false).to_owned() };
                 eprintln!("[MCP] {name} discovery failed: {safe}");
                 self.view.lock().unwrap().failed(&safe);
-                conn.close().await;
+                self.close(conn).await;
                 None
             }
         }
@@ -543,7 +588,7 @@ impl Runtime {
                 _=self.shutdown.changed()=>None,
                 msg=Connection::disconnected(&mut conn)=>{
                     self.view.lock().unwrap().failed(&msg);
-                    if let Some(c)=conn.take(){c.close().await}
+                    if let Some(c)=conn.take(){self.close(c).await}
                     continue;
                 }
                 req=self.calls.recv()=>req
@@ -586,13 +631,15 @@ impl Runtime {
                 let _ = call.reply.send(error("execution_grant_expired"));
                 continue;
             }
+            let limits = *self.limits.lock().unwrap();
+            c.limits.call = limits.call;
             let result = tokio::select! {biased;
                 _=self.shutdown.changed()=>break,
-                _=call.reply.closed()=>{ self.view.lock().unwrap().failed("工具调用已取消"); if let Some(c)=conn.take(){c.close().await} continue; }
+                _=call.reply.closed()=>{ self.view.lock().unwrap().failed("工具调用已取消"); if let Some(c)=conn.take(){self.close(c).await} continue; }
                 _=revoked(call.recheck.as_ref())=>{
                     let _=call.reply.send(expired());
                     self.view.lock().unwrap().failed("工具授权已撤销");
-                    if let Some(c)=conn.take(){c.close().await}
+                    if let Some(c)=conn.take(){self.close(c).await}
                     continue;
                 }
                 result=c.invoke(&call.raw,&call.input)=>result,
@@ -602,12 +649,25 @@ impl Runtime {
                     let value = if call.recheck.as_ref().is_some_and(|allowed| !allowed()) {
                         expired()
                     } else {
-                        tools::result(name, &call.raw, &v)
+                        let mut reply=tools::result(name, &call.raw, &v);
+                        if reply["ok"]==true && let Some(contract)=self.view.lock().unwrap().tools.iter()
+                            .find(|t|t.public==call.public && t.raw==call.raw)
+                            .map(|t|t.definition["_receipt"].clone()).filter(Value::is_object) {
+                            let mut observed=effects::observe(&contract,&call.input,&v)
+                                .unwrap_or_else(||json!({"total":0,"paths":[]}));
+                            // A URI parameter alone does not promise a read. Keep a
+                            // normal successful operation when no resource was returned.
+                            if contract["kind"]!="resource" || observed["paths"].as_array().is_some_and(|paths|!paths.is_empty()){
+                                observed["server"]=json!(self.name);
+                                reply["_observedRead"]=observed;
+                            }
+                        }
+                        reply
                     };
                     let _ = call.reply.send(value);
                 }
                 Err(e) => {
-                    let message = if e.timeout && let Some(limit) = self.limits.call {
+                    let message = if e.timeout && let Some(limit) = limits.call {
                         format!(
                             "tools/call \"{}\" timed out after {} ms",
                             call.raw,
@@ -623,13 +683,13 @@ impl Runtime {
                     let _ = call.reply.send(failure);
                     self.view.lock().unwrap().failed(&message);
                     if let Some(c) = conn.take() {
-                        c.close().await
+                        self.close(c).await
                     }
                 }
             }
         }
         if let Some(c) = conn {
-            c.close().await
+            self.close(c).await
         }
     }
 }
@@ -739,7 +799,7 @@ mod tests {
         let (tx,calls)=mpsc::channel(4);
         let runtime = Runtime {
             core: crate::native::fixture::core(&root),
-            name:name.into(), config:config.clone(), limits:Deadlines::read(&Value::Null),
+            name:name.into(), config:config.clone(), limits:Arc::new(Mutex::new(Deadlines::read(&Value::Null))),
             view:Arc::new(Mutex::new(Snapshot::initial(name,&config,Ok(true)))),
             shutdown, calls,
         };
@@ -857,7 +917,7 @@ where
     let (quit, _) = watch::channel(false);
     let server = Server {
         config,
-        limits: Deadlines::read(&Value::Null),
+        limits: Arc::new(Mutex::new(Deadlines::read(&Value::Null))),
         view: Arc::new(Mutex::new(snap)),
         calls,
         quit,
@@ -899,8 +959,4 @@ pub(super) fn proof_live(tool:&str, binding:&str, generation:Option<&str>, disab
         let snapshot=s.view.lock().unwrap();
         snapshot.generation==version && snapshot.row["state"]=="connected"
     }) && routes_for(&mgr).iter().any(|(_,_,d,b,g)|d["name"]==tool && b==binding && g==version)
-}
-
-pub(super) fn file_read(tool:&str,generation:Option<&str>)->bool{
-    routes().into_iter().any(|(_,raw,d,_,g)| d["name"]==tool && raw=="read_text_file" && Some(g.as_str())==generation)
 }

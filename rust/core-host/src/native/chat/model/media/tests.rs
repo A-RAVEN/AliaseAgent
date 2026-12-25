@@ -1291,3 +1291,34 @@ async fn audio_authorization_and_native_budget() {
     }
     forget(&sid);
 }
+
+#[tokio::test]
+async fn managed_selection_survives_replace_derive_and_split_editor() {
+    let s=Scratch::new();
+    let core=fixture::core(&s.0);
+    let _=tracked_group(&core);
+    let call=|method:&'static str,p:Value| {
+        let reference=&core;
+        async move {store::handle(reference,method,&p).await.unwrap().unwrap()["template"].clone()}
+    };
+    let create=|name:&str,tools:Value|json!({"name":name,"provider":"P","model":"m","tools":tools,"inputModalities":["text","image"]});
+    let blank=call("template.save",create("initial",json!([]))).await;
+    assert_eq!(blank["tools"],json!([]));
+    let a=call("template.patch",json!({"name":"initial","changes":{"tools":["audio_overview"]}})).await;
+    assert_eq!(a["tools"],json!(["audio_overview"]));
+    for change in [json!({"tools":null}),json!({"tools":[],"toolOverrides":null})] {
+        assert!(store::handle(&core,"template.patch",&json!({"name":"initial","changes":change})).await.unwrap().is_err());
+    }
+    let b=call("template.derive",json!({"source":"initial","name":"variant","changes":{"tools":["video_overview"]}})).await;
+    assert_eq!(b["tools"],json!(["video_overview"]));
+    let mut save=create("variant",json!(["read_file","read_audio_section"]));
+    save["originalName"]=json!("variant");
+    save["toolOverrides"]=json!({"read_audio_section":false,"group_external_read":true});
+    assert_eq!(call("template.save",save).await["tools"],json!(["read_file","group_external_read"]));
+    let split=call("template.save",json!({"name":"variant","originalName":"variant","provider":"P","model":"m","toolOverrides":{"audio_overview":null}})).await;
+    assert_eq!(split["tools"],json!(["read_file","audio_overview","group_external_read"]));
+    let stored:Value=serde_json::from_slice(&std::fs::read(&core.config).unwrap()).unwrap();
+    assert_eq!(store::resolved_tools(&stored,&stored["agent_types"]["initial"])["tools"],a["tools"]);
+    let removed=call("template.patch",json!({"name":"variant","changes":{"tools":[]}})).await;
+    assert_eq!(removed["tools"],json!([]));
+}

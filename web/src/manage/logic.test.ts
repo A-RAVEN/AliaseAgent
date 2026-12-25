@@ -162,6 +162,19 @@ describe('模板保存 payload（3.4 / design D9）', () => {
     expect('compactionThresholdPercent' in payload).toBe(false);
   });
 
+  it('编辑时普通项与三类受管选择分开提交，保留恢复继承', () => {
+    const toolOverrides = { audio_overview: true, video_overview: null, group_external_read: false };
+    const payload = templateSavePayload({
+      originalName: 'before', name: 'after', provider: 'p', model: 'm', thinkingEffort: '',
+      systemPrompt: '', maxContextTokens: '', inputModalities: ['text'],
+      compactionThresholdPercent: '', compactionWaitThresholdPercent: '',
+      tools: ['read_file', 'audio_overview', 'video_overview', 'group_external_read'],
+      toolOverrides,
+    });
+    expect(payload.tools).toEqual(['read_file']);
+    expect(payload.toolOverrides).toEqual(toolOverrides);
+  });
+
   it('阈值不是整数时抛错（不许把 NaN 序列化成 null 静默当作"没填"）', () => {
     const base = {
       originalName: null,

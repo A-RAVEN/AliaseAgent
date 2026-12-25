@@ -26,13 +26,12 @@ fn inherit(key: &str, daily: bool) -> bool {
                     .iter()
                     .any(|s| upper.contains(s))))
 }
-#[cfg(windows)]
-fn executable(config: &Value) -> std::path::PathBuf {
+pub(super) fn executable(config: &Value) -> std::path::PathBuf {
     // Resolve npm-style .cmd shims without concatenating untrusted arguments into a shell command.
     use std::path::{Path, PathBuf};
     let command = config["command"].as_str().unwrap();
     let path = Path::new(command);
-    if path.components().count() == 1 && path.extension().is_none() {
+    if path.components().count() == 1 {
         let supplied = config["env"]
             .as_object()
             .and_then(|m| m.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH")))
@@ -42,13 +41,21 @@ fn executable(config: &Value) -> std::path::PathBuf {
             .or_else(|| env::var_os("PATH"))
             .unwrap_or_default();
         for dir in env::split_paths(&paths).filter(|p| p.is_absolute()) {
+            let joined = dir.join(command);
+            if !cfg!(windows) || path.extension().is_some() {
+                if joined.is_file() { return joined; }
+                continue;
+            }
             for ext in ["exe", "com", "cmd", "bat"] {
-                let candidate = dir.join(command).with_extension(ext);
+                let candidate = joined.with_extension(ext);
                 if candidate.is_file() {
                     return candidate;
                 }
             }
         }
+    }
+    if cfg!(windows) && path.extension().is_none() && path.with_extension("exe").is_file() {
+        return path.with_extension("exe");
     }
     PathBuf::from(command)
 }

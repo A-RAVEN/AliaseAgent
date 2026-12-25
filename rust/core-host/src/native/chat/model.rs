@@ -1150,7 +1150,7 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
     }
     let name = required(&call, "name")?;
     let mut recorded = None;
-    let result = if matches!(super::super::mcp::capability(name), "mcp_register" | "mcp_unregister" | "mcp_list") {
+    let mut result = if matches!(super::super::mcp::capability(name), "mcp_register" | "mcp_unregister" | "mcp_list") {
         wait_for_tool(&task, name, super::super::mcp::manage_recorded(&task.core, name, &call["input"],
             |conn| work::recheck_locked(principal, super::super::mcp::capability(name), conn), &mut recorded)).await
     } else if let Some(binding) = &admission.binding {
@@ -1176,8 +1176,12 @@ async fn admitted_tool(mut task: Turn, cfg: Config, call: Value) -> RpcResult {
     let generation=if name.starts_with("mcp__"){
         cfg.template["_mcpSources"][name][1].as_str().map(str::to_owned)
     } else {recorded};
+    let observed=if admission.binding.is_some() {
+        result.as_mut().ok().and_then(Value::as_object_mut).and_then(|o|o.remove("_observedRead"))
+    } else { None };
     let artifact=work::proof::artifact(name,&result);
-    admission.settle(work::proof::outcome(name,&result),generation.as_deref(),artifact)?;
+    admission.settle_with_reads(work::proof::outcome(name,&result),generation.as_deref(),artifact,
+        observed.as_ref().map(|r|(name,r)))?;
     result
 }
 

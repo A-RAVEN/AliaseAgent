@@ -393,6 +393,9 @@ aliasagent call mcp.status --empty
 
 `template.list` 的 `tools` 是生效列表，`toolStates` 说明来源、可用性和原因。使用 `template.patch` 传 `{"name":"general","changes":{"toolOverrides":{"video_overview":false,"read_video_frames":true,"read_video":null}}}`。`null` 恢复默认，未传的键保留。`template.derive` 同样写在 `changes` 里，`template.save` 写顶层 `toolOverrides`。新客户端分开提交非视频工具清单和逐项选择，避免固定动态结果。成员最终状态见 `video.capability` 和[视频指南](video.md)。
 
+明确限制模板时，可把完整工具列表写进 changes.tools。例如只保留本地音频概览，提交 {"tools":["audio_overview"]}。含音视频或跨群项的名单按整表处理，未选项关闭。仅传空数组清空。普通非空名单没有声明受管项时，保留未改的选择和既有默认继承。编辑器分开传普通项和 toolOverrides，同次逐项选择优先，null 恢复继承。用 template.list 核对实际选择和来源，用 video.capability 的 tools、toolStates 核对新成员的工具目录和受管状态。工作授权和当前动态服务目录单独核对。
+
+
 ## 群聊里查看协作原文
 
 单人群仍用同一条 `group.send`。用户直接发给唯一内部群主时，无需先发一条消息要求它认领。用原 `groupId`、`clientSendId` 调用 `group.task.get`，对照 `workEvents` 的自动登记标记 `automatic`、`deliverySeq` 与 `publicMessages` 实际序号。结果未投递时不要凭命令成功推断已完成。用 `group.work.get` 核对工作，视频查 `videoGeneration.list` 中的原作业。结果未知时不要换发送标识重试。通过 `participant delegate` 发起的外部请求、跨群工作和模型显式发布的工作仍按原流程认领和验收。

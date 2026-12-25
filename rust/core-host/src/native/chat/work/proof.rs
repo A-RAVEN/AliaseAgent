@@ -39,6 +39,7 @@ fn label(tool: &str) -> &'static str {
         "read_video" | "video_overview" | "read_video_frames" => "视频读取",
         "write_file" | "edit_file" => "文件修改",
         "mcp_register" => "服务连接",
+        "service_read" => "指定服务的文件读取",
         "mcp_save_disabled" => "保存禁用配置",
         "mcp_unregister" => "服务移除",
         "run_command" => "命令执行",
@@ -49,17 +50,18 @@ fn label(tool: &str) -> &'static str {
 }
 
 // Never infer file identity across services. These are public tool names
-// for successful, current read_text_file receipts in this execution only.
+// for successful, current resource receipts in this execution only.
 fn missing_label(tool: &str, reads: &BTreeSet<&str>) -> &'static str {
-    if tool.starts_with("mcp__")
-        && tool.ends_with("__read_text_file")
-        && !reads.is_empty()
-        && !reads.contains(tool)
-    {
-        "指定服务的文件读取（已有读取来自其他服务，请群主核对派工目标）"
-    } else {
-        label(tool)
+    if let Some(expected) = crate::native::mcp::read_source(tool) {
+        let sources: Vec<_> = reads
+            .iter()
+            .filter_map(|name| crate::native::mcp::read_source(name))
+            .collect();
+        if !sources.is_empty() && sources.iter().all(|source| source != &expected) {
+            return "指定服务的文件读取（已有读取来自其他服务，请群主核对派工目标）";
+        }
     }
+    label(tool)
 }
 
 pub(super) fn auxiliary(name: &str) -> bool {
@@ -127,7 +129,7 @@ fn identity(tool: &str, args: &Value) -> (String, String) {
     (target, operation)
 }
 
-fn key(tool: &str, target: &str) -> String {
+pub(super) fn key(tool: &str, target: &str) -> String {
     let path = !tool.starts_with("mcp__")
         && resource_fields(tool)
             .iter()
@@ -209,6 +211,25 @@ fn sources(c: &Connection, t: &Turn, name: &str, input: &Value) -> Result<String
 pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcError> {
     let mut goals = Vec::new();
     if let Some(raw) = task.get("requiredResults") {
+        let mut raw = raw.clone();
+        for (index, g) in raw.as_array_mut().into_iter().flatten().enumerate() {
+            if g.get("serviceName").is_some() {
+                let server = required(g, "serviceName")?;
+                if !crate::native::mcp::valid_server_name(server)
+                    || g.as_object()
+                        .unwrap()
+                        .keys()
+                        .any(|k| !matches!(k.as_str(), "serviceName" | "path"))
+                {
+                    return Err(invalid(format!(
+                        "requiredResults[{index}] 仅填有效服务名及可选的读取路径"
+                    )));
+                }
+                if g.get("path").is_none() {
+                    *g = json!({"tool":"mcp_register","target":server});
+                }
+            }
+        }
         // Existing verification ties service calls to a registration in
         // this work only. Do not infer dependencies across separate jobs.
         let registrations = raw
@@ -228,6 +249,19 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
             .enumerate()
         {
             let bad = |msg: &str| invalid(format!("requiredResults[{index}].tool {msg}"));
+            if let Some(server) = g["serviceName"].as_str() {
+                let path = required(g, "path")?;
+                if path.trim().is_empty()
+                    || (!registrations.is_empty()
+                        && !registrations
+                            .iter()
+                            .any(|r| r.get("target").is_none() || r["target"] == server))
+                {
+                    return Err(bad("请填本项接入的服务名和非空读取路径"));
+                }
+                goals.push(json!({"version":1,"tool":"service_read","server":key("mcp_register",server),"target":key("service_read",path)}));
+                continue;
+            }
             let name = g["tool"].as_str().ok_or_else(|| bad("请填写实际工具名"))?;
             if name.starts_with("mcp__")
                 && !registrations.is_empty()
@@ -241,15 +275,13 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
                     "须使用本项实际注册的服务名组成 mcp__服务名__工具名，才能核对同一次接入。",
                 ));
             }
-            if matches!(
-                name,
-                "read_text_file" | "read_multiple_files" | "read_media_file"
-            ) {
+            if crate::native::mcp::raw_only(name) {
                 return Err(bad(
                     "请用服务公开名 mcp__服务名__工具名，不能只写服务内部名称。",
                 ));
             }
             if name.trim().is_empty()
+                || name == "service_read"
                 || (control(name) && !(name == "group_work" && g["target"] == "text"))
                 || g.as_object()
                     .unwrap()
@@ -282,7 +314,7 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
                 }
                 if resource_fields(tool).is_empty()
                     || (tool.starts_with("mcp__")
-                        && !crate::native::mcp::single_target(tool, &registrations))
+                        && !crate::native::mcp::target_supported(tool, &registrations))
                 {
                     return Err(bad(
                         "此工具不支持按资源绑定，请核对实际操作或去掉无法表达的目标",
@@ -493,12 +525,32 @@ struct Proof {
     state: String,
     generation: Option<String>,
     artifact: Option<String>,
+    service: Value,
+    reads: Vec<String>,
+    requested: Option<usize>,
+}
+
+// The second namespace is never inferred from a composite tool name.
+pub(super) fn read_targets(tool: &str, read: &Value) -> Value {
+    let paths = || {
+        read["paths"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+    };
+    let tools = paths().map(|p| key(tool, p)).collect::<Vec<_>>();
+    let Some(server) = read["server"].as_str() else {
+        return json!(tools);
+    };
+    json!({"tools":tools,"server":key("mcp_register",server),
+        "paths":paths().map(|p|key("service_read",p)).collect::<Vec<_>>()})
 }
 
 fn receipts(c: &Connection, job: &Value) -> Result<Vec<Proof>, RpcError> {
-    let mut q=c.prepare("SELECT a.seq,p.kind,p.target,p.source,p.batch,p.outcome,p.generation,p.artifact,i.method,i.operation,a.decision,i.sources
+    let mut q=c.prepare("SELECT a.seq,p.kind,p.target,p.source,p.batch,p.outcome,p.generation,p.artifact,i.method,i.operation,a.decision,i.sources,rr.targets,rr.requested
       FROM work_audit a JOIN work_proofs p ON p.audit=a.seq
-      LEFT JOIN work_proof_identity i ON i.audit=p.audit WHERE a.work=? AND a.execution=? AND a.member=? ORDER BY a.seq")?;
+      LEFT JOIN work_proof_identity i ON i.audit=p.audit LEFT JOIN work_read_receipts rr ON rr.audit=p.audit WHERE a.work=? AND a.execution=? AND a.member=? ORDER BY a.seq")?;
     Ok(q.query_map(
         params![
             job["id"].as_str(),
@@ -506,6 +558,10 @@ fn receipts(c: &Connection, job: &Value) -> Result<Vec<Proof>, RpcError> {
             job["runner"].as_str()
         ],
         |r| {
+            let service = r
+                .get::<_, Option<String>>(12)?
+                .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+                .unwrap_or_default();
             Ok(Proof {
                 seq: r.get(0)?,
                 tool: r.get(1)?,
@@ -516,6 +572,10 @@ fn receipts(c: &Connection, job: &Value) -> Result<Vec<Proof>, RpcError> {
                 generation: r.get(6)?,
                 artifact: r.get(7)?,
                 sources: r.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                reads: serde_json::from_value(service.get("tools").unwrap_or(&service).clone())
+                    .unwrap_or_default(),
+                service,
+                requested: r.get(13)?,
                 method: r.get(8)?,
                 operation: r.get(9)?,
                 skipped: r.get::<_, String>(10)? == "not_executed",
@@ -537,9 +597,28 @@ fn goals(c: &Connection, job: &Value) -> Result<Option<Vec<Value>>, RpcError> {
 }
 
 fn matches_goal(p: &Proof, g: &Value) -> bool {
+    if g["tool"] == "service_read" {
+        return p.tool.starts_with("mcp__")
+            && p.state == "ok"
+            && !p.skipped
+            && p.generation.is_some()
+            && g["server"].is_string()
+            && g["server"] == p.service["server"]
+            && p.service["paths"]
+                .as_array()
+                .is_some_and(|paths| paths.contains(&g["target"]));
+    }
     (g["tool"] == p.tool || (g["tool"] == "mcp_save_disabled" && p.tool == "mcp_register"))
         && (g["method"].is_null() || g["method"].as_str() == p.method.as_deref())
-        && (g["target"].is_null() || g["target"] == p.target)
+        && if p.tool.starts_with("mcp__") && p.state == "ok" && p.requested.is_some() {
+            if let Some(target) = g["target"].as_str() {
+                p.reads.iter().any(|t| t == target)
+            } else {
+                p.requested.is_none_or(|n| n > 0 && p.reads.len() == n)
+            }
+        } else {
+            g["target"].is_null() || g["target"] == p.target
+        }
 }
 
 fn recovered(rows: &[Proof], p: &Proof) -> bool {
@@ -566,14 +645,85 @@ fn sole_registration(required: &[Value]) -> Option<&Value> {
     registrations.all(|other| other == first).then_some(first)
 }
 
-fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), RpcError> {
+// Existing submissions predate typed service receipts. Keep the original
+// proof format unless the work actually has new read evidence.
+fn fingerprints(goals: &Option<Vec<Value>>, rows: &[Proof]) -> (String, Option<String>) {
+    let typed = rows.iter().any(|p| p.service.is_object());
+    let read = rows.iter().any(|p| p.requested.is_some());
+    let hash = |extended: bool| {
+        let state = rows
+            .iter()
+            .map(|p| {
+                if typed {
+                    json!([
+                        p.seq,
+                        p.state,
+                        p.generation,
+                        p.artifact,
+                        p.requested,
+                        p.reads,
+                        p.service
+                    ])
+                } else if extended {
+                    json!([
+                        p.seq,
+                        p.state,
+                        p.generation,
+                        p.artifact,
+                        p.requested,
+                        p.reads
+                    ])
+                } else {
+                    json!([p.seq, p.state, p.generation, p.artifact])
+                }
+            })
+            .collect::<Vec<_>>();
+        digest(&json!([goals, state]))
+    };
+    (hash(read), (!typed && !read).then(|| hash(true)))
+}
+
+fn fulfilled(rows: &[Proof], current: &BTreeSet<i64>, required: &[Value], goal: &Value) -> bool {
+    rows.iter().any(|r| {
+        if !current.contains(&r.seq) || !matches_goal(r, goal) {
+            return false;
+        }
+        if goal["tool"] == "mcp_save_disabled" {
+            return r.state == "disabled";
+        }
+        if r.state != "ok" {
+            return false;
+        }
+        if r.tool.starts_with("mcp__") && required.iter().any(|g| g["tool"] == "mcp_register") {
+            return r.generation.is_some()
+                && rows.iter().any(|registration| {
+                    registration.tool == "mcp_register"
+                        && current.contains(&registration.seq)
+                        && registration.state == "ok"
+                        && registration.seq < r.seq
+                        && registration.batch != r.batch
+                        && registration.generation == r.generation
+                        && (goal["tool"] != "service_read" || goal["server"] == registration.target)
+                        && required
+                            .iter()
+                            .any(|g| g["tool"] == "mcp_register" && matches_goal(registration, g))
+                });
+        }
+        true
+    })
+}
+
+fn project(
+    c: &Connection,
+    sid: &str,
+    job: &Value,
+) -> Result<((String, Option<String>), Value), RpcError> {
     let rows = receipts(c, job)?;
     let goals = goals(c, job)?;
     let mut missing = BTreeSet::new();
     let mut verified = BTreeSet::new();
     let mut restored = false;
     let mut missing_file = false;
-    let mut state = Vec::new();
     let mut services = Vec::new();
     let mut current = BTreeSet::new();
     let mut reads = BTreeSet::new();
@@ -586,17 +736,16 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
         missing.insert("历史执行依据");
     }
     for p in &rows {
-        state.push(json!([p.seq, p.state, p.generation, p.artifact]));
         let service = p.tool == "mcp_register" || p.tool.starts_with("mcp__");
-        let read = p.tool.starts_with("mcp__")
-            && crate::native::mcp::file_read(&p.tool, p.generation.as_deref());
+        let read =
+            p.tool.starts_with("mcp__") && !p.reads.is_empty() && p.state == "ok" && !p.skipped;
         let effect = if read {
             "服务文件读取"
         } else {
             label(&p.tool)
         };
         if service {
-            services.push(json!({"executed":!p.skipped,"audit":p.seq,"generation":p.generation,"operation":effect,"outcome":p.state}));
+            services.push(json!({"executed":!p.skipped,"audit":p.seq,"generation":p.generation,"operation":effect,"outcome":p.state,"readCount":p.reads.len(),"requestedCount":p.requested}));
         }
         let relevant = required.iter().any(|g| matches_goal(p, g));
         if p.skipped {
@@ -772,39 +921,29 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
             }
             continue;
         }
-        let met = rows.iter().any(|r| {
-            if !current.contains(&r.seq) || !matches_goal(r, goal) {
-                return false;
-            }
-            if goal["tool"] == "mcp_save_disabled" {
-                return r.state == "disabled";
-            }
-            if r.state != "ok" {
-                return false;
-            }
-            if r.tool.starts_with("mcp__") && required.iter().any(|g| g["tool"] == "mcp_register") {
-                return r.generation.is_some()
-                    && rows.iter().any(|registration| {
-                        registration.tool == "mcp_register"
-                            && current.contains(&registration.seq)
-                            && registration.state == "ok"
-                            && registration.seq < r.seq
-                            && registration.batch != r.batch
-                            && registration.generation == r.generation
-                            && required.iter().any(|g| {
-                                g["tool"] == "mcp_register" && matches_goal(registration, g)
-                            })
-                    });
-            }
-            true
-        });
+        let met = fulfilled(&rows, &current, required, goal);
         let operation = label(goal["tool"].as_str().unwrap_or_default());
         details.push(json!({"index":index+1,"operation":operation,"met":met}));
         if !met {
-            missing.insert(missing_label(
-                goal["tool"].as_str().unwrap_or_default(),
-                &reads,
-            ));
+            let name = goal["tool"].as_str().unwrap_or_default();
+            let incomplete = rows
+                .iter()
+                .any(|p| current.contains(&p.seq) && p.tool == name && p.requested.is_some());
+            let other_service = name == "service_read"
+                && !reads.is_empty()
+                && !rows.iter().any(|p| {
+                    current.contains(&p.seq)
+                        && (!p.service["server"].is_string()
+                            || p.service["server"] == goal["server"])
+                        && !p.reads.is_empty()
+                });
+            missing.insert(if other_service {
+                "指定服务的文件读取（已有读取来自其他服务，请群主核对派工目标）"
+            } else if incomplete {
+                "指定资源尚未核实，请核对读取路径和逐项结果"
+            } else {
+                missing_label(name, &reads)
+            });
         }
     }
     let joined = |values: &BTreeSet<&str>| values.iter().copied().collect::<Vec<_>>().join("、");
@@ -839,7 +978,7 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
         parts.push("仅文字交付，未核实外部操作".into())
     }
     Ok((
-        digest(&json!([goals, state])),
+        fingerprints(&goals, &rows),
         json!({"results":details,"serviceReceipts":services,"pendingMedia":missing.contains("成品尚未交付"),"fileMissing":missing_file,"ready":missing.is_empty(),"summary":parts.join("。"),"successful":verified,"missing":missing,"recovered":restored}),
     ))
 }
@@ -852,7 +991,7 @@ pub(super) fn check(
     input: &Value,
 ) -> Result<(), RpcError> {
     let exec = required(job, "executionId")?;
-    let (fingerprint, v) = project(c, sid, job)?;
+    let ((fingerprint, previous), v) = project(c, sid, job)?;
     // Formal workers release their grant before using the speech control
     // that delivers generated attachments. A private file is never a receipt.
     let awaiting_delivery = action == "submit"
@@ -881,8 +1020,8 @@ pub(super) fn check(
             params![exec, sid, fingerprint, v.to_string()],
         )?;
     } else if !c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM work_reviews WHERE execution=? AND sid=? AND proof=?)",
-        params![exec, sid, fingerprint],
+        "SELECT EXISTS(SELECT 1 FROM work_reviews WHERE execution=? AND sid=? AND proof IN (?,?))",
+        params![exec, sid, fingerprint, previous],
         |r| r.get::<_, bool>(0),
     )? {
         return Err(invalid(
@@ -982,6 +1121,9 @@ mod dispatch_diagnostics {
             state: "ok".into(),
             generation: None,
             artifact: None,
+            service: Value::Null,
+            reads: vec![],
+            requested: None,
         };
         assert!(!matches_goal(
             &p,
@@ -1006,6 +1148,26 @@ mod dispatch_diagnostics {
     fn dispatch_different_service_is_not_a_missing_call_or_a_verified_file() {
         let expected = "mcp__filesystem__read_text_file";
         let actual = "mcp__post25d__read_text_file";
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE work_goals(work TEXT,goals TEXT);")
+            .unwrap();
+        for item in [
+            json!({"serviceName":"A","tool":"x"}),
+            json!({"path":"x"}),
+            json!({"serviceName":"A__B","path":"x"}),
+            json!({"serviceName":"A","path":" "}),
+            json!({"tool":"service_read"}),
+        ] {
+            assert!(
+                publish(
+                    &db,
+                    "job",
+                    &json!({"requiredResults":[{"serviceName":"A"},item]})
+                )
+                .is_err()
+            );
+        }
+        publish(&db,"job",&json!({"requiredResults":[{"serviceName":"A","path":"x"},{"tool":"mcp_register","target":"A"},{"serviceName":"B"},{"serviceName":"B","path":"x"}]})).unwrap();
         let path = "E:/Projects/AliasAgent/build/work-check/post25d/delivery.txt";
         let goal = json!({"tool":expected, "target":key(expected, path)});
         let receipt = |tool: &str, path: &str| Proof {
@@ -1021,12 +1183,101 @@ mod dispatch_diagnostics {
             state: "ok".into(),
             generation: Some("g".into()),
             artifact: None,
+            service: Value::Null,
+            reads: vec![key(tool, path)],
+            requested: Some(1),
         };
+        let declared = goals(&db, &json!({"id":"job"})).unwrap().unwrap();
+        let registration = |server: &str, seq: i64| Proof {
+            seq,
+            batch: seq.to_string(),
+            generation: Some(server.into()),
+            ..receipt("mcp_register", server)
+        };
+        let read = |server: &str, seq: i64, batch: i64| {
+            let mut p = receipt(&format!("mcp__{server}__read_file"), "x");
+            p.seq = seq;
+            p.batch = batch.to_string();
+            p.generation = Some(server.into());
+            p.service = read_targets(&p.tool, &json!({"server":server,"paths":["x"]}));
+            p
+        };
+        let mut rows = vec![
+            registration("A", 1),
+            read("B", 2, 2),
+            registration("B", 3),
+            read("A", 4, 4),
+            read("B", 5, 3),
+        ];
+        let live = BTreeSet::from([1, 2, 3, 4, 5, 6]);
+        assert!(fulfilled(&rows, &live, &declared, &declared[0]));
+        assert!(!fulfilled(&rows, &live, &declared, &declared[3]));
+        rows.push(Proof {
+            generation: Some("A".into()),
+            ..read("B", 6, 6)
+        });
+        assert!(!fulfilled(&rows, &live, &declared, &declared[3]));
+        rows[5].generation = Some("B".into());
+        assert!(fulfilled(&rows, &live, &declared, &declared[3]));
+        assert!(!fulfilled(
+            &rows,
+            &BTreeSet::from([1, 4, 6]),
+            &declared,
+            &declared[3]
+        ));
+        let old = receipt("read_file", "x");
+        let original = digest(&json!([null, [[1, "ok", "g", null]]]));
+        let plain = Proof {
+            requested: None,
+            reads: vec![],
+            ..old
+        };
+        assert_eq!(fingerprints(&None, &[plain]).0, original);
+        let mut typed = receipt("mcp__A__B__read_multiple_files", "x");
+        typed.service = read_targets(&typed.tool, &json!({"server":"A__B","paths":["x","y"]}));
+        let by_service = |server: &str, path: &str| json!({"tool":"service_read","server":key("mcp_register",server),"target":key("service_read",path)});
+        assert!(matches_goal(&typed, &by_service("A__B", "y")));
+        assert!(!matches_goal(&typed, &by_service("A", "y")));
+        assert!(!matches_goal(&typed, &by_service("A__B", "z")));
+        let (current, fallback) = fingerprints(&None, std::slice::from_ref(&typed));
+        assert_ne!(current, original);
+        assert!(fallback.is_none());
+        typed.generation = None;
+        assert!(!matches_goal(&typed, &by_service("A__B", "x")));
+        let normal = Proof {
+            requested: None,
+            reads: vec![],
+            ..receipt("mcp__A__inspect", "file:///x")
+        };
+        assert!(matches_goal(&normal, &json!({"tool":normal.tool})));
+        assert!(matches_goal(
+            &normal,
+            &json!({"tool":normal.tool,"target":normal.target})
+        ));
+        assert!(!matches_goal(
+            &normal,
+            &json!({"tool":normal.tool,"target":"wrong"})
+        ));
+        assert!(!matches_goal(&normal, &by_service("A", "file:///x")));
+        let mut batch = receipt(expected, path);
+        batch.requested = Some(2);
+        assert!(matches_goal(&batch, &goal));
+        assert!(!matches_goal(&batch, &json!({"tool":expected})));
+        assert!(!matches_goal(
+            &batch,
+            &json!({"tool":expected,"target":key(expected,"absent")})
+        ));
+        batch.reads.clear();
+        assert!(!matches_goal(&batch, &goal));
         assert!(!matches_goal(&receipt(actual, path), &goal));
         assert!(!matches_goal(&receipt(expected, "other.txt"), &goal));
         assert!(matches_goal(&receipt(expected, path), &goal));
         let other = BTreeSet::from([actual]);
         let message = missing_label(expected, &other);
+        assert_eq!(
+            missing_label(expected, &BTreeSet::from(["mcp__filesystem__read_file"])),
+            label(expected)
+        );
         assert!(message.contains("来自其他服务"));
         assert!(!message.contains("post25d") && !message.contains(path));
         assert_eq!(missing_label(expected, &BTreeSet::new()), label(expected));
