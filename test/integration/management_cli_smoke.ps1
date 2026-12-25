@@ -1,4 +1,7 @@
 #requires -Version 7.3
+param([switch]$FixtureOnly)
+if (!$FixtureOnly) { throw 'Historical protocol fixture only. This is not dev product acceptance.' }
+Write-Warning 'source=isolated-core productAcceptance=false'
 # One isolated native core. Negative checks target that instance or an unbound port.
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -88,8 +91,7 @@ try {
         $templateHelp = & $cli --profile daily methods $method | ConvertFrom-Json
         Assert-That ($templateHelp.notes.Contains('imageGenerationModel')) "$method must document per-template image model selection"
     }
-    $registration = Get-Content "$repo/rust/core-host/tests/fixtures/public_methods_v1.txt"
-    Assert-That (($names -join ', ') -ceq ($registration -join ', ')) 'Public catalog changed'
+    & "$repo/scripts/test_management_catalog.ps1" -Names $names
     $name = -join ([char[]](0x5BA1, 0x7A3F, 0x5458))
     $prompt = "$name `"sample.md`"`n$name"
     $listener.Start()
@@ -124,7 +126,7 @@ try {
     Assert-That ($process.WaitForExit(10000) -and $process.ExitCode -eq 0) 'Core did not stop'
     Assert-That ((Invoke-Call $core 'core.ping' @{} 3).kind -eq 'connection') 'Expected stopped-core connection error'
     $passed = $true
-    Write-Output 'Management CLI smoke passed.'
+
 } finally {
     if ($process) {
         if (!$process.HasExited) {
@@ -152,3 +154,4 @@ try {
         Remove-Item -LiteralPath $target -Recurse -Force
     }
 }
+Write-Output 'Isolated CLI fixture passed (catalog, help, port, parameters, save and readback). productAcceptance=false'

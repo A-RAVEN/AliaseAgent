@@ -43,7 +43,7 @@
 
 **无人值守期间禁止发起或继续任何需要用户本人操作登录的事项。** 不为登录询问用户是否在场，不发送登录请求，不打开登录或授权窗口，不生成需要用户处理的限时码、二维码或确认通知。不得执行会导致用户必须重新登录的操作。不得安排需要用户重新登录的开发、测试或验收任务，也不得把重新登录作为完成、归档或放行条件。只能复用已获准且无需用户参与的登录状态。遇到需要本人操作的步骤，保留登录和现场，将相关事项标为受阻，继续其他独立工作。
 
-1. 先核对验收范围、授权和登录状态。Codex 只向指定的隔离根查询无参数 `codex.auth.status`。未登录、已失效或需要本人确认时，记录依赖此账号的待验项，继续独立检查。无人值守期间不得发起会打开授权页、要求本人批准或需要代扫码的操作。
+1. 先核对验收范围、授权和登录状态。Codex 只向唯一开发版已获准的数据根查询无参数 `codex.auth.status`。未登录、已失效或需要本人确认时，记录依赖此账号的待验项，继续独立检查。无人值守期间不得发起会打开授权页、要求本人批准或需要代扫码的操作。
 2. 将已授权环境保留到所有需要它的真实工作、故障修复、重启续用、迁移及独立复查结束。识别问题后先复测受影响的路径，再决定是否满足退出条件。单次测试结束时正常关进程，保留账号和配对。
 3. 仅在用户已明确授权该次操作、且不需要用户再次处理登录弹窗时，才可在所有依赖项完成后验证退出、撤销或授权失效。历史验收中的退出步骤不能作为今后清除登录的授权。需要多次转换状态时预先准备独立且获准的测试对象。只有一个可用对象且无法自主重新获得授权时，保留该对象，把会破坏后续测试条件的步骤记为受阻。保留原来的首败、状态变化、设备标识与回执，禁止恢复或复制凭据来补验。
 
@@ -64,7 +64,7 @@
 | 断线后恢复且没有重复操作 | 确认断线、恢复和更新凭据等事件真的发生，按同一操作 ID 核对最终写入次数 | 一直在线的心跳、请求已发送 |
 | 某端能够操作或看到结果 | 从指定发起端经产品路径操作，在承诺的端和状态取证。消失或隔离须核对前后范围并有可见对照 | 另一端发起的写入、目录快照、组件截图 |
 
-受控输入、独立预期和隔离工作区可以用于真实验收。对需要账号的服务使用获准的真实账号，不得自动继承日常账号、复制凭据或规避授权。服务商要求账号本人批准时，未获批准就记录阻塞，验收仍由执行者完成。故障注入可证明相应异常分支，另验真实成功路径。协议夹具、模拟响应、单元测试和组件测试分别报告覆盖范围，无论程序是否真实安装，都不得代替用户结果。
+受控输入、独立预期和开发版内独立的群工作目录可以用于真实验收，禁止另建程序、配置或数据根。对需要账号的服务使用获准的真实账号，不得自动继承日常账号、复制凭据或规避授权。服务商要求账号本人批准时，未获批准就记录阻塞，验收仍由执行者完成。故障注入可证明相应异常分支，另验真实成功路径。协议夹具、模拟响应、单元测试和组件测试分别报告覆盖范围，无论程序是否真实安装，都不得代替用户结果。
 
 每项记录需求、场景、制品版本与散列、数据根标识、发起端、真实依赖及替代项、操作或请求 ID、预期、实测、脱敏原始证据位置和结论。保留首败与复验的关联，不拼接无关运行。禁止留存授权链接、验证码、密钥和私人对话。通过要求同一操作可核到最终结果。结果不符记失败，证据尚缺记待验，外部条件缺失记受阻并列出具体缺口。
 
@@ -101,10 +101,21 @@ cmake --build sidecar/build/windows --config Release --target sidecar_tests
 ctest --test-dir sidecar/build/windows -C Release --output-on-failure
 ```
 
+### 检查范围与来源
+
+管理 CLI 的旧兼容表和批准扩展保存在 rust/core-host/tests/fixtures，检查器不得从 methods 输出生成预期。Rust 的 route_contract 静态核对桌面分派和客户端组合入口，不能证明所有方法的业务结果。真实检查用当前开发版 CLI 核对 core.ping、端口与进程、帮助、输入拒绝、唯一名模板的保存与另次读取，再通过 workspace.show、workspace.inspect 和同一窗口截图核对。保留模板及各阶段原始结果。
+
+web 的 test:all 标明各阶段与首个失败，拒绝替代制品及筛选。group.mjs 单跑可按 GROUP_TEST_FILTER 定向检查，GROUP_DEFAULT 或 GROUP_TEST_DIST 同样仅作定向。GROUP_KEEP 只影响收尾。识别未完成发现、零命中、用例失败和中断，查看报告中的实际目录和执行统计。该浏览器检查器连接模拟核心，仅能提供夹具证据。可独立运行 node --test web/e2e/group_run.test.mjs 检查计数和退出逻辑，不操作产品。
+
+Windows 包离线用 scripts/test_windows_release.ps1 检查。历史原生资源导入不代表候选通过。壳布局测试先准备 tools/ffmpeg.exe，设置 ALIASAGENT_CHECK_RELEASE_DIRECTORY 可附加核对真实候选目录，不运行候选。
+
 ### 进程和协议
 
 ```powershell
-.\test\integration\management_cli_smoke.ps1
+# $names 取自本仓库开发版 CLI 的 methods。这里只检查离线目录。
+$names = ConvertFrom-Json -InputObject (& .\rust\core-host\target\debug\aliasagent.exe --profile dev methods)
+.\test\integration\management_catalog_checks.ps1 -Names $names
+# 以下为历史协议/离线工具，仅按当前实例和授权约束使用，不能据此补签产品验收。
 .\shell\dist\AliasAgent.Desktop.exe --selftest
 node web/e2e/core_compatibility.mjs --report "$env:TEMP/aliasagent-source.json"
 # $program 指向待验的完整版本目录
@@ -152,7 +163,7 @@ node web/e2e/core_compatibility.mjs --release $program --report "$env:TEMP/alias
 
 ### 配对模拟器与告警的定向复验
 
-使用已配对的隔离模拟器时，先查同一操作的回执。需要补验收时，使用现有 `android_paired_acceptance.mjs` 的 `--review-live` 模式。仅本机、test 根、带 mobile-fixture 的 CLI 与 worker 以及 paired-acceptance 前端可配合使用 `workspace.paired`。普通发行构建不提供此方法。确认 APK、工作区、模型网关和依赖 DLL 就绪，记录 host、worker、包内 CLI、验收 CLI、Web 和 APK 各自的散列。只用 `workspace.show` 定位和 `workspace.inspect` 读回，手机端业务请求通过原连接送往核心。
+当前用户验收只认上文唯一开发版、同根操作和真实界面。没有已获准的移动条件就记录限制。下文仅解释旧配对夹具记录，禁止照此另启验收实例。旧 android_paired_acceptance.mjs（含 --review-live、android_paired_cli_readback.mjs、android_history_readback.mjs 与 stage5_paired.mjs）、capture_group_cli_readback.ps1 与 management_cli_smoke.ps1 均为隔离夹具，显式标记来源也不授予运行许可。workspace.paired 只属于 mobile-fixture。旧截图和任意缺来源的结果不能作为当前产品证据。
 
 - `counts` 记录建群、发送和邀请请求数。`peer` 读连接标识。`expire` 仅让短会话过期。`dropPing` 只丢下一次心跳应答。核对设备、代次、最近签发时间、草稿和写入次数。
 - `prepareGroup` 和 `submitGroup` 分开执行。发送时分开使用 `prepareMessage` 和 `sendMessage`，邀请使用 `joinMember`。后三种操作必须提供当前群 id，不能传任意正文、令牌或脚本。用群和消息查询确认最终结果。

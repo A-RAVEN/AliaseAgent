@@ -44,7 +44,7 @@ export async function paired({cli,release,root,corePort,output,ownedEnv,resumeFo
     child.stdin.end(params===undefined?undefined:JSON.stringify(params))
     const [exit]=await once(child,'close')
     const result=exit===0?JSON.parse(Buffer.concat(stdout)):null
-    fs.appendFileSync(log,JSON.stringify({method,pid:child.pid,exit,at:new Date().toISOString(),id:
+    fs.appendFileSync(log,JSON.stringify({evidenceSource:'isolated-android-fixture',productAcceptance:false,method,pid:child.pid,exit,at:new Date().toISOString(),id:
       params?.groupId??result?.group?.id??result?.session?.id,clientSendId:params?.clientSendId,
       title:params?.title,status:result?.status,triggerSeq:result?.triggerSeq})+'\n')
     if(exit!==0){
@@ -58,13 +58,13 @@ export async function paired({cli,release,root,corePort,output,ownedEnv,resumeFo
   const manifestSha256=createHash('sha256').update(fs.readFileSync(path.join(release,'release-manifest.json'))).digest('hex')
   const resume=resumeFold?priorTurn(root,path.join(path.dirname(output),resumeFold),manifestSha256):undefined
   const singleId=resume?.singleId??(await call(core,'session.create',{title:'原生单聊核对 '+tag})).session.id
-  const observe=event=>fs.appendFileSync(path.join(output,'model-observations.jsonl'),JSON.stringify(event)+'\n')
+  const observe=event=>fs.appendFileSync(path.join(output,'model-observations.jsonl'),JSON.stringify({...event,evidenceSource:'isolated-android-fixture',productAcceptance:false})+'\n')
   const proof=await pairedFold(core,call,{resume,observe})
   const query=await call(core,'group.task.get',{groupId:proof.groupId,clientSendId:proof.sends.at(-1).clientSendId})
   assert.equal(query.evidenceCompleteness,'complete')
   assert.equal(query.status,'completed')
   const record={...proof,singleId,resumeFold,build:{manifestSha256},
     turns:{A:{clientSendId:query.clientSendId,triggerSeq:query.userSeq}}}
-  fs.writeFileSync(path.join(output,'stage5-group.json'),JSON.stringify(record,null,2)+'\n',{flag:'wx'})
+  fs.writeFileSync(path.join(output,'stage5-group.json'),JSON.stringify({...record,evidenceSource:'isolated-android-fixture',productAcceptance:false},null,2)+'\n',{flag:'wx'})
   if(resume) await call(core,'session.rename',{sessionId:singleId,title:'重连核对 '+singleId.slice(0,8)})
 }

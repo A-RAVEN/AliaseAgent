@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Inventory')]
 param(
     [Parameter(Mandatory)][string]$ProgramRoot,
+    [Parameter(Mandatory,ParameterSetName='AssetSource')][switch]$AssetSource,
     [Parameter(Mandatory, ParameterSetName='Accepted')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedManifestSha256,
     [Parameter(Mandatory, ParameterSetName='Accepted')][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedCliSha256
 )
@@ -32,6 +33,7 @@ $fields = @('version','architecture','shell','cli','transport','nativeRust','wor
 foreach ($key in $manifest.PSObject.Properties.Name) {
     if ($key -cnotin $fields) { throw "Unexpected field in native manifest: $key" }
 }
+$decoder = Get-Content -LiteralPath "$PSScriptRoot/windows_decoder.json" -Raw | ConvertFrom-Json
 $nativeComponent = '^(?:(?:aliasagent(?:\.desktop|-core|-worker)?|createdump|rg)\.exe|(?:aliasagent\.desktop|webview2loader|sidecar|libcurl|zlib1|msvcp140|vcruntime140(?:_1)?|system(?:\..+)?|microsoft\..+|accessibility|windowsbase|netstandard|clretwrc|clrgc(?:exp)?|clrjit|coreclr|hostfxr|hostpolicy|mscordaccore(?:_amd64_amd64_[\d.]+)?|mscordbi|mscorlib|mscorrc|msquic)\.dll)$'
 $requiredEntries = @{
     architecture = 'win-x64'
@@ -60,6 +62,12 @@ foreach ($file in $manifest.files) {
         $file.sha256 -notmatch '\A[0-9a-f]{64}\z' -or !$listed.Add($relativePath)) {
         throw "Invalid manifest file entry: $relativePath"
     }
+    if ($relativePath -ceq $decoder.path -and $file.sha256 -ine $decoder.sha256) {
+        throw "Unexpected decoder digest: $relativePath"
+    }
+    if ((Split-Path -Leaf $relativePath) -ieq 'ffmpeg.exe' -and $relativePath -cne $decoder.path) {
+        throw "Misplaced decoder: $relativePath"
+    }
     $fullPath = $rootPath
     foreach ($segment in $relativePath.Split('/')) {
         $fullPath = Join-Path $fullPath $segment
@@ -81,6 +89,7 @@ $requiredFiles = @(
     $rustHost, $rustWorker, 'core/vcruntime140.dll', 'vcruntime140.dll', 'AliasAgent.Desktop.dll',
     'AliasAgent.Desktop.runtimeconfig.json', 'AliasAgent.Desktop.deps.json'
 )
+if (!$AssetSource) { $requiredFiles += $decoder.path }
 foreach ($required in $requiredFiles) {
     if (!$listed.Contains($required)) { throw "Required release file missing from manifest: $required" }
 }
@@ -91,7 +100,7 @@ foreach ($file in Get-ChildItem -LiteralPath $rootPath -Recurse -Force) {
     $relativePath = $file.FullName.Substring($rootPath.Length + 1).Replace('\', '/')
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked release entry: $relativePath" }
     if ($file.PSIsContainer) { continue }
-    if (($file.Extension -in '.dll','.exe' -and $file.Name -notmatch $nativeComponent) -or
+    if (($file.Extension -in '.dll','.exe' -and $file.Name -notmatch $nativeComponent -and $relativePath -cne $decoder.path) -or
         ($relativePath -notlike 'core/rust-licenses/*' -and $file.Extension -notin
          '','.txt','.md','.json','.xml','.html','.js','.css','.svg','.py','.dll','.exe','.png','.woff2','.map')) {
         throw "Unexpected release artifact: $relativePath"
@@ -111,5 +120,9 @@ if ([Text.Encoding]::ASCII.GetString($hostBytes).Contains('TLS fixture requires 
 $cliBytes = [IO.File]::ReadAllBytes((Join-Path $rootPath $manifest.cli))
 if (![Text.Encoding]::ASCII.GetString($cliBytes).Contains('aliasagent-native-cli/1')) {
     throw 'Missing native CLI marker: aliasagent.exe'
+}
+if ($AssetSource) {
+    Write-Output "Verified native asset source $($manifest.version) only (not a current package)."
+    return
 }
 Write-Output "Verified release $($manifest.version), $($listed.Count) files."

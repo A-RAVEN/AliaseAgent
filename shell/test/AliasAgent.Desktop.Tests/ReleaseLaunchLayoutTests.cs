@@ -94,6 +94,45 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
         Assert.Contains(LaunchLayout.ManifestName, error.Message);
     }
 
+    private static string Repository([System.Runtime.CompilerServices.CallerFilePath] string source = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "../../.."));
+
+    [Theory]
+    [InlineData(null, "", "Verified release")]
+    [InlineData("no-decoder", "缺少必需文件", "missing from manifest")]
+    [InlineData("moved", "解码器位置", "Misplaced decoder")]
+    [InlineData("extra", "解码器位置", "Misplaced decoder")]
+    [InlineData("replacement", "解码器来源", "Unexpected decoder digest")]
+    [InlineData("unknown", "未知的本机组件", "Unexpected release artifact")]
+    public async Task RebuiltInventoryMustPassBothChecks(string? damage, string shellReason, string scriptReason)
+    {
+        WriteRelease("rust", HostEntry, HostEntry, damage);
+        var name = damage == "unknown" ? "extra-tool.exe" : "ffmpeg.exe";
+        if (damage == null)
+            Assert.True(LaunchLayout.Resolve(DesktopOptions.Parse([]), ProgramRoot).IsRelease);
+        else
+        {
+            var error = Assert.Throws<DesktopOptionException>(() => LaunchLayout.Resolve(DesktopOptions.Parse([]), ProgramRoot));
+            Assert.Contains(shellReason, error.Message);
+            Assert.Contains(name, error.Message);
+        }
+        var start = new System.Diagnostics.ProcessStartInfo("pwsh")
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            ArgumentList = { "-NoProfile", "-NonInteractive", "-File", Path.Combine(Repository(), "scripts/test_windows_release.ps1"),
+                "-ProgramRoot", ProgramRoot }
+        };
+        using var check = System.Diagnostics.Process.Start(start)!;
+        var stderr = check.StandardError.ReadToEndAsync();
+        var output = check.StandardOutput.ReadToEnd() + (await stderr);
+        check.WaitForExit();
+        Assert.Contains(scriptReason, output);
+        Assert.Equal(damage == null, check.ExitCode == 0);
+        if (damage != null) Assert.Contains(name, output);
+        if (damage == null && Environment.GetEnvironmentVariable("ALIASAGENT_CHECK_RELEASE_DIRECTORY") is { } candidate)
+            Assert.True(LaunchLayout.Resolve(DesktopOptions.Parse([]), candidate).IsRelease);
+    }
+
     private void WriteRelease(string? transport, string? hostEntry, string? listedHost,
         string? damage = null)
     {
@@ -107,12 +146,16 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
         if (hostEntry != null) manifest["host"] = hostEntry;
         var files = new List<string>
         {
-            "AliasAgent.Desktop.exe", "aliasagent.exe",
+            "AliasAgent.Desktop.exe", "aliasagent.exe", "AliasAgent.Desktop.dll",
+            "AliasAgent.Desktop.runtimeconfig.json", "AliasAgent.Desktop.deps.json",
             "web/dist/index.html", "web/dist/assets/main.js", "WebView2Loader.dll",
             "native/sidecar.dll", "native/libcurl.dll", "native/zlib1.dll", "native/msvcp140.dll",
             "native/vcruntime140.dll", "native/vcruntime140_1.dll", "tools/rg.exe",
             "scripts/fetch_worker.py", "scripts/browser_worker.py", "scripts/requirements.txt",
         };
+        if (damage is not ("no-decoder" or "moved")) files.Add("tools/ffmpeg.exe");
+        if (damage is "moved" or "extra") files.Add("bin/ffmpeg.exe");
+        if (damage == "unknown") files.Add("tools/extra-tool.exe");
         if (damage == "listed-engine") files.Add("core/old-runtime.exe");
         if (damage == "missing-sidecar") files.Remove("native/sidecar.dll");
         if (damage == "missing-web") files.Remove("web/dist/index.html");
@@ -128,6 +171,12 @@ public sealed class ReleaseLaunchLayoutTests : IDisposable
         {
             var absolute = Path.Combine(ProgramRoot, path);
             Directory.CreateDirectory(Path.GetDirectoryName(absolute)!);
+            if (path.EndsWith("/ffmpeg.exe") && damage != "replacement")
+            {
+                File.Copy(Path.Combine(Repository(), "tools/ffmpeg.exe"), absolute);
+                using var stream = File.OpenRead(absolute);
+                return new { path, sha256 = Convert.ToHexString(SHA256.HashData(stream)) };
+            }
             var bytes = System.Text.Encoding.UTF8.GetBytes(path switch
             {
                 WorkerEntry when damage != "wrong-build" => HostEntry,

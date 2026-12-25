@@ -1,3 +1,5 @@
+#[path = "route_contract.rs"]
+mod route_contract;
 use super::*;
 use std::path::PathBuf;
 
@@ -67,47 +69,30 @@ fn offline_discovery_matches_the_frozen_public_contract() {
         .iter()
         .map(|e| e["method"].as_str().unwrap())
         .collect::<Vec<_>>();
-    let index=expected.iter().position(|m|*m=="attachment.upload").unwrap();
-    expected.splice(index..index,["video.capability","videoAnalysis.setDefault","audio.import","audio.play","audio.inspect","music.cancel","music.overview","music.section","music.compare","music.play","music.notes","music.parts","music.midi","audio.edit","audio.versions","audio.export","audio.cancel","audio.preview","audio.range","audio.overview","audio.capabilities","video.upload", "video.upload.begin", "video.upload.part", "video.upload.finish", "video.upload.abort", "video.inspect", "video.read", "video.remove", "video.overview", "video.frames","group.draft.attachVideo","group.draft.importVideo"]);
-    let position = expected.iter().position(|m| *m == "group.list").unwrap();
-    expected.splice(
-        position..position,
-        [
-            "group.child.create",
-            "group.parent.set",
-            "group.participant.grant",
-            "group.participant.revoke",
-            "group.owner.transfer",
-            "group.delegation.get",
-        ],
-    );
-    let index = expected
-        .iter()
-        .position(|m| *m == "context.detail")
-        .unwrap();
-    expected.splice(index..index, ["context.usage.list","context.retention.get","context.retention.set","context.retention.list","context.source.read"]);
-    let index = expected.iter().position(|m| *m == "workspace.listDirs").unwrap();
-    expected.splice(index..index, ["workspace.inspect","codex.auth.status","codex.auth.start","codex.auth.cancel","codex.auth.logout"]);
-    let index = expected.iter().position(|m| *m == "template.list").unwrap();
-    expected.splice(
-        index..index,
-        ["compactionStyle.save", "compactionStyle.delete"],
-    );
-    let index=expected.iter().position(|m|*m=="config.save").unwrap();
-    expected.insert(index,"command.setGrace");
-    let index=expected.iter().position(|m|*m=="imageGeneration.setDefault").unwrap();
-    expected.insert(index,"videoGeneration.setDefault");
-    let index=expected.iter().position(|m|*m=="browser.screenshot").unwrap()+1;
-    expected.splice(index..index,["videoGeneration.list","videoGeneration.get","videoGeneration.cancel","videoGeneration.resume"]);
-    let index=expected.iter().position(|m|*m=="mcp.status").unwrap();
-    expected.splice(index..index,["mcp.register","mcp.unregister"]);
-    let create=expected.iter().position(|m|*m=="group.create").unwrap();
-    expected.insert(create+1,"group.create.status");
+    let extensions: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public_extensions_v1.json"
+    )).unwrap();
+    for row in &extensions {
+        let anchor = row["anchor"].as_str().unwrap();
+        let index = expected.iter().position(|m| *m == anchor).unwrap()
+            + usize::from(row["after"].as_bool().unwrap());
+        expected.splice(index..index, row["methods"].as_array().unwrap().iter().map(|m| m.as_str().unwrap()));
+    }
     #[cfg(feature = "mobile-fixture")]
     expected.push("workspace.paired");
-    let i=expected.iter().position(|m|*m=="group.participant.grant").unwrap();
-    expected.splice(i..i,["caller.register","caller.list","caller.revoke"]);
+    assert_eq!(expected.iter().collect::<std::collections::HashSet<_>>().len(), expected.len());
     assert_eq!(actual, expected);
+    // Parameter names and required sets frozen from the v1 revision ceacc43.
+    let v1: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public_parameters_v1.json"
+    )).unwrap();
+    for name in include_str!("../../../tests/fixtures/public_methods_v1.txt").lines() {
+        let entry = catalog.iter().find(|entry| entry["method"] == name).unwrap();
+        assert_eq!(entry["required"], v1[name]["required"], "{name}");
+        for key in v1[name]["parameters"].as_array().unwrap() {
+            assert!(entry["parameters"].get(key.as_str().unwrap()).is_some(), "{name} lost {key}");
+        }
+    }
     for entry in &catalog {
         assert!(entry["parameters"].is_object());
         assert!(entry["paramsExample"].is_object());

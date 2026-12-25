@@ -51,4 +51,7 @@
     <InternalsVisibleTo Include="AliasAgent.Desktop.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\scripts\windows_decoder.json" LogicalName="windows_decoder.json" />
+  </ItemGroup>
 </Project>

@@ -53,7 +53,7 @@ if ($ReuseAssetsFrom) {
     $assetRoot = (Get-Item -LiteralPath $ReuseAssetsFrom).FullName
     $assetFile = Join-Path $assetRoot 'release-manifest.json'
     $assetHash = (Get-FileHash -LiteralPath $assetFile -Algorithm SHA256).Hash
-    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $assetRoot
+    & (Join-Path $PSScriptRoot 'test_windows_release.ps1') -ProgramRoot $assetRoot -AssetSource
     $assetManifest = Get-Content -LiteralPath $assetFile -Raw | ConvertFrom-Json
     if ((Get-FileHash -LiteralPath $assetFile -Algorithm SHA256).Hash -ne $assetHash) {
         throw 'The asset manifest changed during verification.'
@@ -119,11 +119,25 @@ try {
     foreach ($crate in $cargoMetadata.packages | Where-Object source) {
         $crateRoot = Split-Path -Parent $crate.manifest_path
         $notices = @(Get-ChildItem -LiteralPath $crateRoot -File |
-            Where-Object Name -match '^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE)')
+            Where-Object {
+                $_.Name -match '^(LICENSE|LICENCE|COPYING|COPYRIGHT|NOTICE)' -or
+                ($_.Name -match '^UNLICENSE(?:\.(?:txt|md))?$' -and
+                 ![string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($_.FullName)))
+            })
+        # Some crates publish the SPDX identifier without a separate text.
+        $supplement = !$notices -and $crate.license -ceq 'Unlicense'
+        if ($supplement) {
+            $text = Get-Item -LiteralPath "$PSScriptRoot/licenses/Unlicense.txt"
+            if (![string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($text.FullName))) { $notices = @($text) }
+        }
         if (!$notices) { throw "No bundled license or notice for Rust dependency $($crate.name) $($crate.version)." }
         $noticeDirectory = Join-Path $stage "core/rust-licenses/$($crate.name)-$($crate.version)"
         New-Item -ItemType Directory -Path $noticeDirectory -Force | Out-Null
         $notices | Copy-Item -Destination $noticeDirectory
+        if ($supplement) {
+            "$($crate.name) $($crate.version) - Cargo.toml SPDX: $($crate.license) - $($crate.repository)" |
+                Set-Content -LiteralPath "$noticeDirectory/NOTICE.txt" -Encoding utf8
+        }
     }
 
     if ($ReuseAssetsFrom) {

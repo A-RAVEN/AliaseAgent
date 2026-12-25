@@ -11,7 +11,7 @@
 
 - [x] [按必要结果验收群任务](openspec/changes/archive/2026-12-25-distinguish-work-results-from-auxiliary-attempts/tasks.md)。修复辅助检索误拦、文字条件误放、目标绑定不一致和笼统诊断。保留关键失败拦截与真实文字交付。
 - [x] [稳定群成员列表刷新](openspec/changes/archive/2026-12-25-stabilize-group-member-list-refresh/tasks.md)。保持行高与位置稳定，处理迟到、失败和权限失效，防止旧运行状态误启用取消。
-- [ ] [发布和验收检查](openspec/changes/repair-release-and-acceptance-checks/tasks.md)（28–34）。核对解码器库存、实际测试范围与退出结果、CLI 兼容和证据来源。
+- [x] [发布和验收检查](openspec/changes/archive/2026-12-25-repair-release-and-acceptance-checks/tasks.md)（28–34）。核对解码器库存、实际测试范围与退出结果、CLI 兼容和证据来源。
 - [ ] [MCP 与模板工具选择](openspec/changes/fix-mcp-and-template-tool-selection/tasks.md)（14–17）。沿用[原接入记录](openspec/changes/fix-member-mcp-registration/execution.md)，补齐身份、效果、超时更新和工具保存语义。
 - [ ] [群主派工与失败恢复](openspec/changes/reliable-group-work-dispatch/tasks.md)（8–9）。按原项纠正，保护自领后的交付和未派出事实，保留[实测 1971](openspec/changes/reliable-group-work-dispatch/execution.md)的未完成项。
 - [ ] [音视频和音乐分析](openspec/changes/preserve-media-analysis-ranges-and-channels/tasks.md)（18–25）。核对两侧选区、拍点、声道、音轨起止、长段回听与无画面区间。

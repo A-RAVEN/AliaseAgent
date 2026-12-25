@@ -1,0 +1,131 @@
+[
+  {
+    "anchor": "attachment.upload",
+    "after": false,
+    "methods": [
+      "video.capability",
+      "videoAnalysis.setDefault",
+      "audio.import",
+      "audio.play",
+      "audio.inspect",
+      "music.cancel",
+      "music.overview",
+      "music.section",
+      "music.compare",
+      "music.play",
+      "music.notes",
+      "music.parts",
+      "music.midi",
+      "audio.edit",
+      "audio.versions",
+      "audio.export",
+      "audio.cancel",
+      "audio.preview",
+      "audio.range",
+      "audio.overview",
+      "audio.capabilities",
+      "video.upload",
+      "video.upload.begin",
+      "video.upload.part",
+      "video.upload.finish",
+      "video.upload.abort",
+      "video.inspect",
+      "video.read",
+      "video.remove",
+      "video.overview",
+      "video.frames",
+      "group.draft.attachVideo",
+      "group.draft.importVideo"
+    ]
+  },
+  {
+    "anchor": "group.list",
+    "after": false,
+    "methods": [
+      "group.child.create",
+      "group.parent.set",
+      "group.participant.grant",
+      "group.participant.revoke",
+      "group.owner.transfer",
+      "group.delegation.get"
+    ]
+  },
+  {
+    "anchor": "context.detail",
+    "after": false,
+    "methods": [
+      "context.usage.list",
+      "context.retention.get",
+      "context.retention.set",
+      "context.retention.list",
+      "context.source.read"
+    ]
+  },
+  {
+    "anchor": "workspace.listDirs",
+    "after": false,
+    "methods": [
+      "workspace.inspect",
+      "codex.auth.status",
+      "codex.auth.start",
+      "codex.auth.cancel",
+      "codex.auth.logout"
+    ]
+  },
+  {
+    "anchor": "template.list",
+    "after": false,
+    "methods": [
+      "compactionStyle.save",
+      "compactionStyle.delete"
+    ]
+  },
+  {
+    "anchor": "config.save",
+    "after": false,
+    "methods": [
+      "command.setGrace"
+    ]
+  },
+  {
+    "anchor": "imageGeneration.setDefault",
+    "after": false,
+    "methods": [
+      "videoGeneration.setDefault"
+    ]
+  },
+  {
+    "anchor": "browser.screenshot",
+    "after": true,
+    "methods": [
+      "videoGeneration.list",
+      "videoGeneration.get",
+      "videoGeneration.cancel",
+      "videoGeneration.resume"
+    ]
+  },
+  {
+    "anchor": "mcp.status",
+    "after": false,
+    "methods": [
+      "mcp.register",
+      "mcp.unregister"
+    ]
+  },
+  {
+    "anchor": "group.create",
+    "after": true,
+    "methods": [
+      "group.create.status"
+    ]
+  },
+  {
+    "anchor": "group.participant.grant",
+    "after": false,
+    "methods": [
+      "caller.register",
+      "caller.list",
+      "caller.revoke"
+    ]
+  }
+]

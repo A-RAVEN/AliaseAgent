@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+assert(process.env.ALIASAGENT_FIXTURE_ONLY === '1', 'Historical paired CLI fixture only. Not dev product acceptance.');
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const root = path.join(process.env.TEMP, 'aliasagent-advanced-preview-n6Bk4l', 'data');
 const port = 55224;
@@ -126,7 +127,7 @@ try {
       proof.afterSha256 = capture('android-after');
       if (!unattended) proof.visualReview = 'confirmed-before-and-after';
     }
-    fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify(proof, null, 2) + '\n', { flag: 'wx' });
+    fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ ...proof, evidenceSource: 'isolated-android-fixture', productAcceptance: false }, null, 2) + '\n', { flag: 'wx' });
     if (!proof.afterSha256) process.exitCode = 1;
   }
 } finally {

@@ -14,7 +14,7 @@ export async function readback({cli,config,corePort,root,output,ownedEnv,adbComm
   const original=json(path.join(parent,'stage4-mix-network','stage4-group.json'))
   const resumed=json(path.join(parent,'stage5-resume-readback','stage5-group.json'))
   for(const prior of [original,resumed]) assert.equal(fs.realpathSync(prior.dataRoot),fs.realpathSync(root))
-  const log=entry=>fs.appendFileSync(path.join(output,'readback.jsonl'),JSON.stringify({at:new Date().toISOString(),...entry})+'\n')
+  const log=entry=>fs.appendFileSync(path.join(output,'readback.jsonl'),JSON.stringify({at:new Date().toISOString(),...entry,evidenceSource:'isolated-android-fixture',productAcceptance:false})+'\n')
   const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
   const {pid}=await inspectAndroidWindow()
   assert(pid>0)
@@ -38,7 +38,7 @@ export async function readback({cli,config,corePort,root,output,ownedEnv,adbComm
     assert.equal(task.userSeq,seq)
     assert(task.publicMessages.some(m=>m.content.includes('AA-5027')))
     log({groupId,clientSendId,seq,status:task.status,verified:'AA-5027'})
-    fs.writeFileSync(path.join(output,'stage4-group.json'),JSON.stringify({groupId,dataRoot:root,
+    fs.writeFileSync(path.join(output,'stage4-group.json'),JSON.stringify({evidenceSource:'isolated-android-fixture',productAcceptance:false,groupId,dataRoot:root,
       turns:{A:{clientSendId,triggerSeq:seq}},build:{manifestSha256:manifest}}),{flag:'wx'})
   } else {
     checkHistory()

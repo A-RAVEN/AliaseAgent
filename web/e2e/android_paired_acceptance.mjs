@@ -47,6 +47,8 @@ if (releaseArg === '--android-window-report') {
   process.exit(0);
 }
 assert(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(reportName ?? ''), 'Expected an isolated report name');
+const source = { evidenceSource: 'isolated-android-fixture', productAcceptance: false };
+console.error(JSON.stringify(source));
 const output = path.join(repo, 'build', '1d-transport-discovery', reportName);
 if (releaseArg === '--checkpoint') {
   assert(workerArg === undefined, 'node web/e2e/android_paired_acceptance.mjs --checkpoint <report-name>');
@@ -74,7 +76,7 @@ if (releaseArg === '--checkpoint') {
     }
   }
   assert(Object.keys(summary).length > 0, 'No checkpoints found for this run');
-  console.log(JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify({ ...summary, ...source }, null, 2));
   process.exit(0);
 }
 assert(releaseArg && workerArg && new Set(modes).size === modes.length &&
@@ -99,6 +101,7 @@ const receipts = modes.find(mode => mode.startsWith('--group-receipts='))?.split
 const usageReadback = modes.includes('--usage-readback');
 const editorReadback = modes.includes('--editor-readback');
 // Read a separate ledger so a follow-up review never overwrites earlier evidence.
+assert(process.env.ALIASAGENT_FIXTURE_ONLY === '1', 'Historical paired fixture only. Not dev product acceptance.');
 const reviewLive = modes.includes('--review-live');
 const reviewReadback = reviewLive || modes.includes('--review-readback');
 if (reviewReadback) assert(usageReadback && receipts === 'calibration' && !editorReadback);
@@ -218,7 +221,7 @@ try {
     category: error.name, tlsCheck, stage5 };
   if (!modes.includes('--preflight')) {
     fs.mkdirSync(output, { recursive: true });
-    fs.writeFileSync(path.join(output, 'failure.json'), JSON.stringify(failure, null, 2), { flag: 'wx' });
+    fs.writeFileSync(path.join(output, 'failure.json'), JSON.stringify({ ...failure, ...source }, null, 2), { flag: 'wx' });
   }
   throw new Error(JSON.stringify(failure));
 }
@@ -669,7 +672,7 @@ async function groupReadback() {
   const reviewer = await add('复核成员');
   const listed = await rpc(core, 'session.list');
   assert(listed.sessions.some(row => row.id === group.id && row.title === title));
-  fs.writeFileSync(path.join(output, 'stage3-group.json'), JSON.stringify({
+  fs.writeFileSync(path.join(output, 'stage3-group.json'), JSON.stringify({ ...source,
     groupId: group.id, ownerMemberId, reviewer, title, launchId, root,
   }, null, 2), {flag:'wx'});
   checkpoint = 'stage3-paired-group-screenshot';
@@ -744,7 +747,7 @@ async function stage2Readback() {
     const attachmentSha256 = createHash('sha256').update(Buffer.from(attachment.base64, 'base64')).digest('hex');
     assert.equal(attachmentSha256, sha(path.join(repo, 'assets', 'brand', 'alias-agent-icon-256.png')),
       'The persisted attachment bytes differ from the synthetic upload');
-    const result = { ...proof.original, title, attachmentSha256, tool: 'read_file', metering: proof.metering,
+    const result = { ...proof.original, ...source, title, attachmentSha256, tool: 'read_file', metering: proof.metering,
       screenshotScope: 'session-list', transcriptVisual: 'pending-no-cli-phone-navigation',
       visualReview: 'pending' };
     fs.writeFileSync(path.join(output, 'stage2-cli.json'), JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
@@ -914,7 +917,7 @@ try {
   await delay(2500);
   const saveTransport = () => {
     fs.mkdirSync(output, { recursive: true });
-    fs.writeFileSync(path.join(output, 'transport.json'), JSON.stringify({
+    fs.writeFileSync(path.join(output, 'transport.json'), JSON.stringify({ ...source,
       hostSha256: sha(hostFile), stage5, cliSha256: sha(cli),
       fixtureWorkerSha256: sha(worker), releaseVersion: manifest.version,
       existingAuthorizationUpgraded: true, tls: 'original fixture CA and exact SAN', tlsCheck,
@@ -928,7 +931,7 @@ try {
       // Keep the original pairing, supervision and foreground capture gates.
       // Only the local AliasAgent CLI may drive the product during this window.
       checkpoint = 'paired-live-cli';
-      fs.writeFileSync(path.join(output, 'live.json'), JSON.stringify({
+      fs.writeFileSync(path.join(output, 'live.json'), JSON.stringify({ ...source,
         host:host.pid, worker:workerIdentity.pid, emulator:android.pid, apk:androidState.firstProcess.apkPid,
         indexSha256:sha(path.join(webRoot,'index.html')), cliSha256:sha(cli), port:corePort,
       }), {flag:'wx'});
@@ -942,7 +945,7 @@ try {
           const file = path.join(output,'android-' + label + '.png');
           assert(!fs.existsSync(file));
           assert.equal(await captureForeground(() => file), 'captured');
-          fs.appendFileSync(path.join(output,'captures.jsonl'),JSON.stringify({label,at:Date.now(),sha256:sha(file)})+'\n');
+          fs.appendFileSync(path.join(output,'captures.jsonl'),JSON.stringify({ ...source, label,at:Date.now(),sha256:sha(file)})+'\n');
           fs.unlinkSync(capture);
         }
         await delay(250);
@@ -976,7 +979,7 @@ try {
               const row = {at:Date.now(), launchId, phase, devices:devices.length, invitationExpiresAt,
                 epoch:diagnostics.epoch, pingCount:diagnostics.mobilePingCount,
                 lastMobilePingAt:diagnostics.lastMobilePingAt, renewalAt:diagnostics.lastRenewalAt};
-              fs.appendFileSync(proof, JSON.stringify(row) + '\n');
+              fs.appendFileSync(proof, JSON.stringify({ ...row, ...source }) + '\n');
               return row;
             };
             const initial = await read();
@@ -998,7 +1001,7 @@ try {
           await delay(1500);
           const file = path.join(output, 'android-' + label + '.png');
           assert.equal(await captureForeground(() => file), 'captured');
-          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({ ...source,
             label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
             emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
             indexSha256:sha(path.join(webRoot,'index.html')), show, result, imageSha256:sha(file),
@@ -1029,7 +1032,7 @@ try {
             .map(([,key,value]) => [key,value]));
           const file = path.join(output, 'android-' + label + '.png');
           assert.equal(await captureForeground(() => file), 'captured');
-          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({ ...source,
             label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
             emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
             indexSha256:sha(path.join(webRoot,'index.html')), show, result, state, inputShown, keyboard, imageSha256:sha(file),
@@ -1049,7 +1052,7 @@ try {
           await delay(2300);
           const file = path.join(output, 'android-' + label + '.png');
           assert.equal(await captureForeground(() => file), 'captured');
-          fs.appendFileSync(path.join(output,'groups.jsonl'), JSON.stringify({
+          fs.appendFileSync(path.join(output,'groups.jsonl'), JSON.stringify({ ...source,
             label,root,launchId,port:corePort,host:host.pid,worker:workerIdentity.pid,
             emulator:android.pid,apk:androidState.firstProcess.apkPid,webRoot,
             indexSha256:sha(path.join(webRoot,'index.html')),show,result,retained:library.items.length,
@@ -1066,7 +1069,7 @@ try {
           await delay(2000);
           const file = path.join(output, 'android-' + label + '.png');
           assert.equal(await captureForeground(() => file), 'captured');
-          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+          fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({ ...source,
             label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
             emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
             indexSha256:sha(path.join(webRoot,'index.html')), templateVersion, show, result, imageSha256:sha(file),
@@ -1083,7 +1086,7 @@ try {
           await delay(2000);
           const file = path.join(output, 'android-' + label + '.png');
           assert.equal(await captureForeground(() => file), 'captured');
-          fs.writeFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+          fs.writeFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({ ...source,
             label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
             emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot,
             indexSha256:sha(path.join(webRoot,'index.html')), method:'session.list',
@@ -1123,7 +1126,7 @@ try {
         await delay(2000);
         const file = path.join(output, 'android-' + label + '.png');
         assert.equal(await captureForeground(() => file), 'captured');
-        fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({
+        fs.appendFileSync(path.join(output, 'groups.jsonl'), JSON.stringify({ ...source,
           label, root, launchId, port:corePort, host:host.pid, worker:workerIdentity.pid,
           emulator:android.pid, apk:androidState.firstProcess.apkPid, webRoot, indexSha256:sha(path.join(webRoot,'index.html')),
           groupId, clientSendId, userSeq, status, stopReason, show, result, usage, versions, roster, imageSha256:sha(file),
@@ -1147,14 +1150,14 @@ try {
       checkpoint = 'stage4-paired-compaction';
       const { pairedFold } = await import('./stage4_paired_fold.mjs');
       const core = {url:'http://127.0.0.1:'+corePort,configPath:config,configDir:root,launchId,child:host,logPath:signalLog};
-      const observe = event => fs.appendFileSync(path.join(output,'model-observations.jsonl'),JSON.stringify(event)+'\n');
+      const observe = event => fs.appendFileSync(path.join(output,'model-observations.jsonl'),JSON.stringify({ ...event, ...source })+'\n');
       const proof = await pairedFold(core, gatewayAcceptance(cli, release).call, { observe });
       assert(hostLog.includes('host_execution=v1 compaction_published'));
       const turn = proof.sends.at(-1);
       proof.turns = { A: { clientSendId:turn.clientSendId, triggerSeq:turn.userSeq } };
       proof.build = { manifestSha256:sha(path.join(release,'release-manifest.json')) };
       if (single) proof.single = single;
-      fs.writeFileSync(path.join(output,'stage4-group.json'), JSON.stringify(proof,null,2)+'\n',{flag:'wx'});
+      fs.writeFileSync(path.join(output,'stage4-group.json'), JSON.stringify({ ...proof, ...source },null,2)+'\n',{flag:'wx'});
       checkpoint = 'stage4-android-session-list';
       await delay(2500);
       assert.equal(await captureForeground(() => path.join(output,'android-group-list.png')), 'captured');
@@ -1162,7 +1165,8 @@ try {
   } else {
     checkpoint = 'cli-readback-and-screenshot';
     const readback = spawnOwned(process.execPath,
-      [path.join(repo, 'web/e2e/android_paired_cli_readback.mjs'), cli, reportName, '--unattended'], { stdio: 'inherit' });
+      [path.join(repo, 'web/e2e/android_paired_cli_readback.mjs'), cli, reportName, '--unattended'],
+      { stdio: 'inherit', env: { ...ownedEnv, ALIASAGENT_FIXTURE_ONLY: '1' } });
     const readbackExit = await new Promise((resolve, reject) => {
       readback.once('error', reject);
       readback.once('close', resolve);
@@ -1183,7 +1187,7 @@ try {
     }
   }
   failedAt = failureClass(checkpoint, relayStats, androidState.afterLaunch, mobileUpgrade, readiness);
-  fs.writeFileSync(report, JSON.stringify({checkpoint, root, stage2, stage5, category: error.name, lastProbeError,
+  fs.writeFileSync(report, JSON.stringify({...source, checkpoint, root, stage2, stage5, category: error.name, lastProbeError,
     assertion: /^Management CLI failed: [a-zA-Z.]+/.exec(error.message)?.[0],
     frame: error.stack?.split('\n').map(s=>s.match(/android_paired_acceptance[.]mjs:\d+:\d+/)?.[0]).find(Boolean),
     failureClass: failedAt, tlsCheck,
@@ -1275,7 +1279,7 @@ try {
     } catch { failures.push('Could not confirm fixture process and port release'); }
   }
   if (fs.existsSync(path.join(output, 'result.json')) || (stage2 && (host || android))) {
-    fs.writeFileSync(path.join(output, 'cleanup.json'), JSON.stringify({
+    fs.writeFileSync(path.join(output, 'cleanup.json'), JSON.stringify({ ...source,
       confirmed: failures.length === 0, failures, foregroundDiagnostics, androidState, relayStats, failureClass: failedAt,
     }, null, 2) + '\n', { flag: 'wx' });
   }

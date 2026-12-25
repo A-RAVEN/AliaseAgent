@@ -1,11 +1,14 @@
 [CmdletBinding()]
 param(
+    [switch]$FixtureOnly,
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$TestRoot,
     [Parameter(Mandatory)][string]$EvidenceDirectory, [string]$PairedReport,
     [string]$UpgradeFromPackage
 )
 $ErrorActionPreference = 'Stop'
+if (!$FixtureOnly) { throw 'Historical isolated readback only. Not dev product acceptance.' }
+Write-Warning 'source=isolated-readback productAcceptance=false'
 $packageRoot = (Resolve-Path -LiteralPath $Package).Path
 $original = (Resolve-Path -LiteralPath $TestRoot).Path
 $checkpoint = switch -Wildcard (Split-Path -Leaf $original) {
@@ -164,7 +167,7 @@ try {
         $singleHash = (Get-FileHash $singleImage).Hash
     }
     $monitor.Check()
-    $receipt = [ordered]@{groupId=$record.groupId; clientSendId=$turn.clientSendId; port=$port
+    $receipt = [ordered]@{source='isolated-readback';productAcceptance=$false;groupId=$record.groupId; clientSendId=$turn.clientSendId; port=$port
         singleId=$record.single.sessionId; singleSendId=$record.single.clientSendId; singleImageSha256=$singleHash
         dataRoot=$data; launchId=$identity.launchId; windowPid=$shell.Id; hostPid=$hostProcess.ProcessId; workerPid=$identity.pid
         manifestSha256=$actualManifest; receiptManifestSha256=$receiptManifest; imageSha256=(Get-FileHash $image).Hash} | ConvertTo-Json

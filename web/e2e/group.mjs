@@ -24,10 +24,11 @@ import { WebSocketServer } from 'ws';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const DIST = process.env.GROUP_TEST_DIST ?? path.join(ROOT, 'dist');
-
-const results = [];
-let failureCount = 0;
+import { groupRun, selection, closeServers, artifact } from './group_run.mjs';
+const options = selection(process.env, path.join(ROOT, 'dist'), process.argv.includes('--full'));
+const DIST = options.dist;
+const suite = groupRun(options);
+console.log('[群视图夹具] ' + JSON.stringify(options));
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -64,20 +65,12 @@ function assertNoPageErrors(pages) {
   assert(problems.length === 0, `本用例出现未捕获的页面异常：${problems.join(' | ')}`);
 }
 
-async function run(name, fn) {
-  if (process.env.GROUP_TEST_FILTER && !name.includes(process.env.GROUP_TEST_FILTER)) return;
-  const started = Date.now();
-  const pageMark = pagesOpened.length;
-  try {
+function run(name, fn) {
+  return suite.run(name, async () => {
+    const mark = pagesOpened.length;
     await fn();
-    assertNoPageErrors(pagesOpened.slice(pageMark));
-    results.push({ name, ok: true, ms: Date.now() - started });
-    console.log(`[PASS] ${name}（${Date.now() - started}ms）`);
-  } catch (error) {
-    failureCount += 1;
-    results.push({ name, ok: false, error: String(error?.message ?? error) });
-    console.log(`[FAIL] ${name}：${error?.message ?? error}`);
-  }
+    assertNoPageErrors(pagesOpened.slice(mark));
+  });
 }
 
 const MIME = {
@@ -1897,22 +1890,18 @@ function startServer() {
       response.end(JSON.stringify({ released: true }));
       return;
     }
-    const relative = requestPath === '/' ? 'index.html' : requestPath.replace(/^\/+/, '');    const target = path.join(DIST, relative);
-    if (!target.startsWith(DIST)) {
-      response.writeHead(403).end('forbidden');
+    const relative = requestPath === '/' ? 'index.html' : requestPath.replace(/^\/+/, '');
+    const target = path.join(DIST, relative);
+    const data = suite.state.artifact.read(target);
+    if (!data) {
+      response.writeHead(404).end('not found');
       return;
     }
-    fs.readFile(target, (error, data) => {
-      if (error) {
-        response.writeHead(404).end('not found');
-        return;
-      }
-      response.writeHead(200, {
-        'Content-Type': MIME[path.extname(target)] ?? 'application/octet-stream',
-        'Cache-Control': 'no-store',
-      });
-      response.end(data);
+    response.writeHead(200, {
+      'Content-Type': MIME[path.extname(target)] ?? 'application/octet-stream',
+      'Cache-Control': 'no-store',
     });
+    response.end(data);
   });
   const wss = new WebSocketServer({ server, path: '/ws' });
   wss.on('connection', (socket) => {
@@ -1930,31 +1919,40 @@ function startServer() {
       sockets = sockets.filter((entry) => entry !== socket);
     });
   });
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       resolve({
         url: `http://127.0.0.1:${address.port}/`,
-        close: () =>
-          new Promise((done) => {
-            for (const socket of sockets) socket.close();
-            wss.close();
-            server.close(done);
-          }),
+        close: () => closeServers(sockets, wss, server),
       });
     });
   });
 }
 
-if (!fs.existsSync(path.join(DIST, 'index.html'))) {
-  console.error('缺少 web/dist/index.html：先跑 `npm run build`。');
-  process.exit(2);
+let staticServer, browser;
+let stop;
+const stopped = new Promise(resolve => { stop = resolve; });
+const onStop = () => {
+  if (!suite.state.discoveryComplete) suite.state.interrupted = true;
+  stop();
+  // Unblock a pending page call. The finally path waits for both resources.
+  if (suite.state.interrupted && browser) void closeBrowser().catch(() => {});
+};
+let closing;
+function closeBrowser() {
+  if (browser) return closing ??= browser.close();
 }
+process.on('SIGTERM', onStop);
+process.on('SIGINT', onStop);
+try {
+if (!fs.existsSync(path.join(DIST, 'index.html'))) throw Error('缺少页面 ' + DIST);
+suite.state.artifact = artifact(DIST);
+if (options.mode === 'full' && suite.state.artifact.sha256 !== process.env.GROUP_BUILT_SHA256)
+  throw Error('全量检查制品与构建结果不符');
 const edgePath = findEdge();
-if (!edgePath) {
-  console.error('找不到 msedge.exe：设置 EDGE_PATH 指向本机 Edge。');
-  process.exit(2);
-}
+if (!edgePath) throw Error('找不到 msedge.exe，请设置 EDGE_PATH');
 
 // GROUP_DEFAULT=1：预先造一个有两个成员的组并排在会话列表首位，让真实 App 一打开
 // 就落在组视图上（`design_audit` 要量的是组视图，不是聊天屏）。
@@ -2007,8 +2005,9 @@ if (process.env.GROUP_DEFAULT === '1') {
   auditGroupId = seeded.id;
 }
 
-const staticServer = await startServer();
-const browser = await puppeteer.launch({
+staticServer = await startServer();
+browser = await puppeteer.launch({
+  handleSIGINT: false, handleSIGTERM: false,
   executablePath: edgePath,
   headless: true,
   args: [
@@ -8321,16 +8320,16 @@ if (process.env.WORKSPACE_SHOT_GROUP) {
   }
 }
 
-console.log('\n[群视图 e2e] 摘要：' + JSON.stringify({ total: results.length, failures: failureCount }));
-await browser.close();
-
-if (process.env.GROUP_KEEP === '1') {
-  console.log(`[群视图 e2e] GROUP_KEEP=1：服务保持在 ${staticServer.url}（Ctrl+C 结束）`);
-  process.on('SIGTERM', () => {
-    void staticServer.close().then(() => process.exit(0));
-  });
-  await new Promise(() => {});
-} else {
-  await staticServer.close();
-  process.exit(failureCount === 0 ? 0 : 1);
+suite.complete();
+await closeBrowser();
+if (options.keep && suite.state.discoveryComplete && suite.state.selected) {
+  console.log('[群视图夹具] 保留服务 ' + staticServer.url + '，Ctrl+C 结束');
+  await stopped;
+}
+} catch (error) {
+  suite.fail('runner', error);
+} finally {
+  process.exitCode = await suite.finish({ browser: closeBrowser, server: () => staticServer?.close() });
+  process.off('SIGTERM', onStop);
+  process.off('SIGINT', onStop);
 }

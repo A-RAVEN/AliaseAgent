@@ -61,7 +61,7 @@ internal sealed class LaunchLayout
         string ResolveEntry(string? entry)
         {
             if (string.IsNullOrWhiteSpace(entry) || Path.IsPathRooted(entry) ||
-                entry.Split('/', '\\').Any(part => part is "" or "." or ".." || part.Contains(':')))
+                entry.Split('/', '\\').Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') || part.Contains(':')))
                 throw new InvalidDataException($"非法发布路径：{entry}");
             var absolute = RuntimeProfile.Canonicalize(Path.Combine(directory, entry));
             if (!RuntimeProfile.Contains(directory, absolute))
@@ -71,17 +71,28 @@ internal sealed class LaunchLayout
 
         if (!root.TryGetProperty("nativeRust", out var nativeFlag) || nativeFlag.ValueKind != JsonValueKind.True)
             throw new InvalidDataException("发布清单的 nativeRust 必须为 true。");
+        using var inventory = JsonDocument.Parse(typeof(LaunchLayout).Assembly.GetManifestResourceStream("windows_decoder.json")!);
+        var decoder = inventory.RootElement.GetProperty("path").GetString()!;
+        var expectedDecoder = inventory.RootElement.GetProperty("sha256").GetString();
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in root.GetProperty("files").EnumerateArray())
         {
-            var path = ResolveEntry(entry.GetProperty("path").GetString());
+            var relative = entry.GetProperty("path").GetString();
+            var path = ResolveEntry(relative);
+            if (Path.GetFileName(path).Equals("ffmpeg.exe", StringComparison.OrdinalIgnoreCase) && relative != decoder)
+                throw new InvalidDataException($"解码器位置不正确：{relative}");
+            for (string? component = path; component != directory && component != null; component = Path.GetDirectoryName(component))
+                if (Path.Exists(component) && File.GetAttributes(component).HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException($"发布目录包含链接：{component}");
             if (!files.Add(path) || !File.Exists(path))
                 throw new InvalidDataException($"发布文件缺失或重复：{path}");
             using var stream = File.OpenRead(path);
             var hash = Convert.ToHexString(SHA256.HashData(stream));
             if (!hash.Equals(entry.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"发布文件校验失败：{path}");
+            if (relative == decoder && !hash.Equals(expectedDecoder, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"解码器来源校验失败：{decoder}");
             hashes.Add(path, hash);
         }
 
@@ -118,9 +129,14 @@ internal sealed class LaunchLayout
         RequiredFile(ResolveEntry("vcruntime140.dll"));
         if (File.ReadAllBytes(cli).AsSpan().IndexOf("aliasagent-native-cli/1"u8) < 0)
             throw new InvalidDataException($"缺少原生 CLI 标识：{cli}");
-        foreach (var file in Directory.EnumerateFiles(directory, "*", new EnumerationOptions
-                 { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+        RequiredFile(ResolveEntry(decoder));
+        foreach (var file in Directory.EnumerateFileSystemEntries(directory, "*", new EnumerationOptions
+                 { RecurseSubdirectories = true, AttributesToSkip = 0 }))
         {
+            var attributes = File.GetAttributes(file);
+            if (attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException($"发布目录包含链接：{file}");
+            if (attributes.HasFlag(FileAttributes.Directory)) continue;
             var name = Path.GetFileName(file);
             if (name.Equals(ManifestName, StringComparison.OrdinalIgnoreCase) &&
                 Path.GetDirectoryName(file) == directory) continue;
@@ -131,7 +147,8 @@ internal sealed class LaunchLayout
                 ".css" or ".svg" or ".py" or ".dll" or ".exe" or ".png" or ".woff2" or ".map") &&
                 !Path.GetRelativePath(directory, file).Replace('\\', '/').StartsWith("core/rust-licenses/", StringComparison.Ordinal))
                 throw new InvalidDataException($"发布目录包含未知文件类型：{file}");
-            if (extension is ".exe" or ".dll" && !NativeComponent.IsMatch(name))
+            if (extension is ".exe" or ".dll" && !NativeComponent.IsMatch(name)
+                && Path.GetRelativePath(directory, file).Replace('\\', '/') != decoder)
                 throw new InvalidDataException($"发布目录包含未知的本机组件：{file}");
         }
         var webRoot = RequiredEntry("webRoot", "web/dist");
@@ -142,6 +159,7 @@ internal sealed class LaunchLayout
             throw new InvalidDataException($"发布清单缺少 Web JavaScript：{assets}");
         foreach (var component in new[]
         {
+            "AliasAgent.Desktop.dll", "AliasAgent.Desktop.runtimeconfig.json", "AliasAgent.Desktop.deps.json",
             "WebView2Loader.dll",
             "native/sidecar.dll", "native/libcurl.dll", "native/zlib1.dll", "native/msvcp140.dll",
             "native/vcruntime140.dll", "native/vcruntime140_1.dll", "tools/rg.exe",
