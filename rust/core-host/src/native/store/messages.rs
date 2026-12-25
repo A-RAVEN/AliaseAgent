@@ -19,6 +19,9 @@ fn message(row: &Row<'_>) -> rusqlite::Result<Value> {
     if let Ok(Some(client)) = s("client_send_id") {
         result["clientSendId"] = json!(client);
         result["hasProcess"] = json!(row.get::<_, bool>("has_process")?);
+        if let Some(issue)=s("dispatch_issue")? {
+            result["dispatchIssue"]=json!(issue);
+        }
     }
     for (key, col) in [("toolCalls", "tool_calls"), ("thinking", "thinking_json")] {
         let raw = s(col)?;
@@ -234,7 +237,11 @@ fn query_page(
             ", {trigger} AS client_send_id,
             EXISTS(SELECT 1 FROM group_task_evidence e
             WHERE e.group_id=?1 AND e.client_send_id=({trigger})
-            AND {}) AS has_process",
+            AND {}) AS has_process,
+            (SELECT json_extract(e.detail,'$.dispatchIssue') FROM group_task_evidence e
+                WHERE e.group_id=?1 AND e.client_send_id=({trigger}) AND e.kind='steps'
+                AND json_extract(e.detail,'$.dispatchIssue') IN ('member','mixed','goal','invalid','unknown')
+                ORDER BY e.id DESC LIMIT 1) AS dispatch_issue",
             super::super::chat::PROCESS_EVIDENCE
         )
     } else {

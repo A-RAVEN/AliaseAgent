@@ -20,6 +20,7 @@ const ACTIONS: [&str; 11] = [
 use store::cross::owner;
 pub(super) mod proof;
 mod handoff;
+pub(super) mod dispatch;
 pub(super) mod automatic;
 mod surface;
 pub(super) use surface::surface;
@@ -100,6 +101,9 @@ fn notice(
         record["automatic"] = json!(true);
         if job["deliverySeq"].is_i64() {record["deliverySeq"] = job["deliverySeq"].clone();}
     }
+    if action == "publish" && job["invited"].is_string() {
+        record["invited"] = job["invited"].clone();
+    }
     if action == "reopen" && job["previousRunner"].is_string() {
         record["previousRunner"] = job["previousRunner"].clone();
         record["submissionSeq"] = job["submissionSeq"].clone();
@@ -110,6 +114,7 @@ fn notice(
         params![new_id(),sid,record.to_string(),now,actor])?;
     let seq = ledger::assign_inserted_seq(c)?;
     record.as_object_mut().unwrap().remove("reason");
+    record.as_object_mut().unwrap().remove("invited");
     record["seq"] = json!(seq);
     record["currentState"] = job["state"].clone();
     record["currentRunner"] = job["runner"].clone();
@@ -158,6 +163,10 @@ fn transition(
     a: Actor<'_>,
     input: &Value,
 ) -> Result<(Value, Vec<Value>), RpcError> {
+    transition_for(c,a,input,None)
+}
+
+fn transition_for(c:&Connection, a:Actor<'_>, input:&Value, turn:Option<&Turn>) -> Result<(Value,Vec<Value>),RpcError> {
     let sid = a.sid;
     let actor = a.member.unwrap_or("@operator");
     let host = owner(c, sid)?;
@@ -225,16 +234,24 @@ fn transition(
             .filter(|tasks| !tasks.is_empty())
             .ok_or_else(|| {
                 invalid(
-                    "work_tasks_required: publish 需要非空 tasks 数组，每项含 title 和 acceptance",
+                    "work_tasks_required: publish 请填写 title 和 acceptance，批量用非空 tasks 数组",
                 )
             })?;
         let mut jobs = Vec::with_capacity(tasks.len());
-        for task in tasks {
-            let acceptance = required(task, "acceptance")?.trim();
-            if acceptance.is_empty() {
-                return Err(invalid("work_acceptance_invalid"));
+        for (index,task) in tasks.iter().enumerate() {
+            let field=|key:&str|task[key].as_str().map(str::trim).filter(|v|!v.is_empty())
+                .ok_or_else(||invalid(format!("tasks[{index}].{key} 需要非空文字")));
+            field("title")?;
+            let acceptance=field("acceptance")?;
+            let invited = dispatch::recipient(c,turn,task,index)?;
+            let mut job = create(c, sid, actor, task, Some(acceptance)).map_err(|mut e|{
+                if e.code == -32602 {e.message=format!("tasks[{index}].{}",e.message);}
+                e
+            })?;
+            if let Some(id) = invited {
+                job["invited"] = json!(id);
             }
-            jobs.push(create(c, sid, actor, task, Some(acceptance))?);
+            jobs.push(job);
         }
         Value::Array(jobs)
     } else if action == "propose" {
@@ -266,6 +283,9 @@ fn transition(
         .iter()
         .map(|job| notice(c, sid, a.member, a.send.or(origin.as_deref()), job, action, a.step,a.attempt))
         .collect::<Result<Vec<_>, _>>()?;
+    if let Some(jobs) = result.as_array_mut() {
+        for job in jobs { job.as_object_mut().unwrap().remove("invited"); }
+    }
     if let Some(text) = message.filter(|text| !text.trim().is_empty()) {
         let note = claim_note(c, &a, text,input)?;
         result["messageDelivery"] = json!({"status":"published","seq":note["seq"]});
@@ -768,8 +788,59 @@ pub(super) fn manage(turn: &Turn, call: &Value) -> RpcResult {
 }
 
 pub(super) fn dispatch_work(turn: &Turn, call: &Value, mixed: bool) -> RpcResult {
-    let result = if mixed { Err(invalid("请单独调用 group_work")) } else { manage_one(turn, call) };
-    if result.is_err() && call["input"]["action"] == "claim"
+    let publish = call["input"]["action"] == "publish";
+    let single = call["input"].get("task").is_some();
+    let normalized;
+    let call = if publish && !mixed {
+        match dispatch::normalize_publication(call) {
+            Ok(value) => {
+                normalized = value;
+                &normalized
+            }
+            Err(e) => {
+                dispatch::reject(turn, &call["input"], &e.message);
+                return Err(e);
+            }
+        }
+    } else {
+        call
+    };
+    let mut result = if mixed {
+        Err(invalid(if publish {
+            dispatch::MIXED
+        } else {
+            "请单独调用 group_work"
+        }))
+    } else {
+        manage_one(turn, call)
+    };
+    if publish
+        && turn.mode() == "owner"
+        && let Err(e) = &mut result
+    {
+        if e.code != -32602 {
+            // SQLite may already have committed. Only the original receipt
+            // can resolve this ambiguity, never a repeat with a fresh id.
+            match dispatch::receipt(turn, call) {
+                Ok(Some(content)) => {
+                    dispatch::committed(turn, &call["input"]);
+                    return Ok(json!({"ok":true,"content":content}));
+                }
+                Err(_) => {
+                    dispatch::unknown(turn, &call["input"]);
+                    return result;
+                }
+                Ok(None) => {}
+            }
+        }
+        if single {
+            e.message = e.message.replace("tasks[0]", "task");
+        }
+        dispatch::reject(turn, &call["input"], &e.message);
+        e.message.push_str(" 本次未发布。");
+    }
+    if result.is_err()
+        && call["input"]["action"] == "claim"
         && let Some(id) = call["input"]["id"].as_str()
         && turn.lease["offeredWork"].get(id).is_some()
     {
@@ -785,6 +856,10 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
     let sid = &turn.sid;
     let actor = turn.member().ok_or_else(|| invalid("group_required"))?;
     let input = &call["input"];
+    if dispatch::check(turn,input)? {
+        let detail=if input["action"]=="decline" {"未认领，已交回。"} else {"本次未派出，已结束派工。"};
+        return Ok(json!({"ok":true,"content":detail}));
+    }
     if input["action"] == "list" {
         let scope=if input["history"]==true {None} else {turn.lease["requestId"].as_str()};
         return Ok(json!({"ok":true,"content":visible_work(&tx,sid,None,false,Some(actor),scope)?.to_string()}));
@@ -816,7 +891,7 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
             return Err(invalid("work_version_changed: 请核对当前提交再验收"));
         }
     }
-    let (job, msg) = transition(
+    let (job, msg) = transition_for(
         &tx,
         Actor {
             sid,
@@ -829,10 +904,15 @@ fn manage_one(turn: &Turn, call: &Value) -> RpcResult {
             send: turn.task(),
             request: &request,
         },
-        input,
+        input, Some(turn),
     )?;
+    if input["action"]=="publish" && msg.is_empty() && dispatch::pending(turn) {
+        return Err(invalid("此前已发布的工作不能代替这次纠正"));
+    }
     tx.commit()?;
     drop(conn);
+    if input["action"]=="claim" && !msg.is_empty() {dispatch::claimed(turn,&input["id"]);}
+    if input["action"]=="publish" && !msg.is_empty() { dispatch::committed(turn,input); }
     if input["action"]=="submit" { participation::dispatch(&turn.core); }
     let changed = !msg.is_empty();
     if turn.mode() == "owner" && foreground && changed {

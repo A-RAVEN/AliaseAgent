@@ -477,6 +477,15 @@ impl Chain {
                         Ok(cfg) => model::execute(&turn, cfg, &mut meter, Some(&mut context)).await,
                     }
                 };
+                // Finish the rejected publication without pausing the step or
+                // passing unverified model text to the next member. Already
+                // committed invitations still travel via offers on completion.
+                if work::dispatch::pending(&turn) && !turn.cancelled()
+                    && (result.is_ok() || context.exhausted || result.as_ref().is_err_and(|e|
+                        e.message==model::recovery::BLOCKED || e.message.starts_with("protocol_corrections_exhausted"))) {
+                    context.exhausted=false;
+                    result=Ok(Reply{pass:true,natural:true,..Default::default()});
+                }
                 if let Some(speech) = &turn.speech
                     && let Err(err) = speech
                         .finish(&turn, result.as_ref().is_ok_and(|r| !r.pass))
@@ -698,6 +707,10 @@ impl Chain {
         let offers = if turn.mode() == "owner" && matches!(status, "replied" | "passed") {
             work::offers(turn)?
         } else { Vec::new() };
+        if let Some(issue)=work::dispatch::issue(turn) && status=="passed" {
+            step["dispatchIssue"]=json!(issue);
+            step["hadToolError"]=json!(true);
+        }
         if context.recovery.had_error {
             step["hadToolError"] = json!(true);
         }

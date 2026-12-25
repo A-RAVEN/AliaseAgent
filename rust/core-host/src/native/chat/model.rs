@@ -359,6 +359,12 @@ impl Attempt {
         let closing = self.recovery.closing;
         let grant = json!([turn.work_execution, digest(defs)]);
         work::proof::refused(turn,calls)?;
+        let publish=calls.iter().find(|v|work::dispatch::is_publish(v));
+        let mixed_claim=work::dispatch::mixed_claim(turn,calls);
+        let mixed_publish=publish.is_some() && calls.len()>1 && turn.mode()=="owner";
+        if let Some(p)=publish {
+            work::dispatch::reject(turn,&p["input"],if mixed_publish { work::dispatch::MIXED } else {"preflight"});
+        }
         let errors: Vec<_> = calls.iter().map(|call| {
             let offered = defs.as_array().is_some_and(|items| {
                 items.iter().any(|d| d["name"] == call["name"])
@@ -368,6 +374,15 @@ impl Attempt {
                 problem
             } else if !call["input"].is_object() {
                 "工具参数需要对象，本次操作未执行。"
+            } else if calls.len()>1 && name=="group_work" && call["input"]["action"]=="claim" {
+                if mixed_claim {work::dispatch::ONE_CLAIM}
+                else {"本批未认领。一次只能单独调用一次 group_work claim，选择一项待领工作。"}
+            } else if mixed_publish && work::dispatch::is_publish(call) {
+                work::dispatch::MIXED
+            } else if mixed_publish && matches!(name,"group_send"|"group_route") {
+                "同批发布被拒，消息未发送，未安排接手。"
+            } else if work::dispatch::pending(turn) && matches!(name,"group_send"|"group_route"|"group_react") {
+                work::dispatch::hint(turn)
             } else if !offered {
                 "当前工具不可用，本次操作未执行。可换用可用工具或说明限制。"
             } else if self.recovery.uncertain(name, &call["input"]) {
@@ -818,6 +833,7 @@ pub(super) fn control(
     self_id: &str,
     turn: &Turn,
 ) -> Result<Reply, String> {
+    if work::dispatch::pending(turn) {return Err(work::dispatch::hint(turn).into());}
     if turn.member().is_some() && work::command_pending(turn).map_err(|e|e.message)? {
         return Ok(Reply{pass:true,natural:true,..Default::default()});
     }
@@ -1576,6 +1592,9 @@ pub(super) async fn execute(
             attempt.refresh(turn, cfg, None)?;
         }
         let closing = attempt.recovery.closing;
+        if work::dispatch::stopped(turn) || (closing && work::dispatch::pending(turn)) {
+            return Ok(Reply{pass:true,natural:true,..Default::default()});
+        }
         if closing {
             if work::command_pending(&scoped)? {
                 return Ok(Reply { pass: true, natural: true, ..Default::default() });
@@ -1667,7 +1686,7 @@ pub(super) async fn execute(
         if !refused.is_empty() {
             let invalid_submission = refused.iter().any(|c| matches!(c["name"].as_str(),Some("group_route"|"group_react")));
             attempt.refuse_batch(turn, cfg, &reply, &refused, checked.as_ref().unwrap_or(&defs))?;
-            if invalid_submission {
+            if invalid_submission && !work::dispatch::pending(turn) {
                 let hint=if defs.as_array().is_some_and(|d|d.iter().any(|v|v["name"]==ctl)){
                     "请单独使用本轮发言工具提交有效答复"
                 }else{
@@ -1676,6 +1695,9 @@ pub(super) async fn execute(
                 attempt.correct(&mut corrections,hint)?;
             }
             continue;
+        }
+        if calls.is_empty() && reason=="end_turn" && reply.text.trim().is_empty() && work::dispatch::silent(turn)? {
+            return Ok(Reply{pass:true,natural:true,..Default::default()});
         }
         if closing && calls.is_empty() {
             if optional_end(turn)? {
@@ -1870,7 +1892,8 @@ pub(super) async fn execute(
         }
         if saved.is_empty() {
             correction = Some(format!("missing_{ctl}"));
-            let hint=if defs.as_array().is_some_and(|d|d.iter().any(|v|v["name"]==ctl)){
+            let hint=if work::dispatch::pending(turn) {work::dispatch::hint(turn).into()}
+            else if defs.as_array().is_some_and(|d|d.iter().any(|v|v["name"]==ctl)){
                 format!("请以 {ctl} 收尾。")
             }else{
                 "请用 group_work 处理当前工作。".to_owned()
@@ -2495,5 +2518,353 @@ mod tests {
         fixture
             .verify(&["思考", "Aa", "t0", "B", "t1", "再次思考", "C"], 1)
             .await;
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+    use crate::native::chat::tests::{Scratch, publish_input, tracked_group, work_call, work_turn};
+
+    fn catalog(t: &mut Turn, cfg: &Config) -> Value {
+        let (mut system, mut defs) = cfg.surface(t);
+        work::configure(t, &mut system, &mut defs).unwrap();
+        work::surface(t, cfg, &mut system, &mut defs).unwrap();
+        defs
+    }
+
+    #[tokio::test]
+    async fn dispatch_rejected_publish_is_not_cleared_by_empty_list_or_route() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut a = work_turn(&core, &sid, "A");
+        a.lease["mode"] = json!("owner");
+        a.lease["stepId"] = json!("owner1");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let defs = catalog(&mut a, &cfg);
+        assert!(defs.to_string().contains("inviteMember"));
+        let mut proposal = publish_input("读取");
+        proposal["tasks"][0]["requiredResults"] = json!([{"tool":"group_work","target":"desk24q"},{"tool":"read_text_file","target":"delivery.txt"}]);
+        let mut batch = vec![
+            json!({"id":"p","name":"group_work","input":proposal}),
+            json!({"id":"s","name":"group_send","input":{"message":"接手","notifyParticipantId":"B"}}),
+        ];
+        let checked = refused_catalog(&a, &cfg, &Attempt::default(), &defs, &mut batch)
+            .unwrap()
+            .unwrap();
+        let mut attempt = Attempt::default();
+        attempt
+            .refuse_batch(&a, &cfg, &Reply::default(), &batch, &checked)
+            .unwrap();
+        let inputs = json!(attempt.messages).to_string();
+        assert!(
+            inputs.contains("单独") && inputs.contains("消息未发送"),
+            "{inputs}"
+        );
+        assert_eq!(
+            work_call(&a, "check", json!({"action":"list"})).unwrap(),
+            json!([])
+        );
+        let restricted = catalog(&mut a, &cfg);
+        assert!(restricted.to_string().contains("end_dispatch"));
+        assert!(
+            !restricted
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "group_route" || t["name"] == "group_send")
+        );
+        let route = json!({"input":{"members":["B"],"pass":false,"message":"任务已发布"}});
+        assert!(control(&route, true, &cfg.members, "A", &a).is_err());
+        assert!(
+            speech::call(&a, &batch[1])
+                .unwrap_err()
+                .message
+                .contains("尚未派出")
+        );
+        assert!(work_call(&a, "wrong", publish_input("其他")).is_err());
+        assert!(
+            work_call(&a, "bad", proposal.clone())
+                .unwrap_err()
+                .message
+                .contains("requiredResults[0]")
+        );
+        proposal["tasks"][0]["requiredResults"][0]["tool"] = json!("mcp_register");
+        assert!(
+            work_call(&a, "raw", proposal.clone())
+                .unwrap_err()
+                .message
+                .contains("requiredResults[1]")
+        );
+        proposal["tasks"][0]["requiredResults"][1]["tool"] = json!("mcp__desk24q__read_text_file");
+        proposal["tasks"][0]["inviteMember"] = json!("B");
+        let created = work_call(&a, "ok", proposal.clone()).unwrap();
+        assert_eq!(work_call(&a, "ok", proposal).unwrap(), created);
+        assert!(!work::dispatch::pending(&a));
+        assert!(work::dispatch::silent(&a).unwrap());
+        let offers = work::offers(&a).unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0]["invited"], "B");
+        let mut b = work_turn(&core, &sid, "B");
+        b.lease["offeredWork"] = json!({created[0]["id"].as_str().unwrap():offers[0]["seq"]});
+        assert!(work::snapshot(&b).unwrap().is_none());
+        assert!(
+            work::assignment(&b)
+                .unwrap()
+                .contains(created[0]["id"].as_str().unwrap())
+        );
+        assert!(work_call(&a, "self", json!({"action":"claim","id":created[0]["id"]})).is_err());
+        a.lease["stepId"] = json!("owner2");
+        assert!(work::offers(&a).unwrap()[0]["invited"].is_null());
+    }
+
+    #[tokio::test]
+    async fn dispatch_two_claims_are_refused_then_corrected_or_returned() {
+        for take in [true, false] {
+            let scratch = Scratch::new();
+            let core = crate::native::fixture::core(&scratch.0);
+            let sid = tracked_group(&core);
+            let a = work_turn(&core, &sid, "A");
+            let mut b = work_turn(&core, &sid, "B");
+            b.lease["mode"] = json!("reaction");
+            let mut input = publish_input("first");
+            input["tasks"]
+                .as_array_mut()
+                .unwrap()
+                .push(publish_input("second")["tasks"][0].clone());
+            let jobs = work_call(&a, "publish", input).unwrap();
+            let mut calls = vec![];
+            for j in jobs.as_array().unwrap() {
+                let id = j["id"].as_str().unwrap();
+                b.lease["offeredWork"][id] = json!(1);
+                calls.push(
+                    json!({"id":new_id(),"name":"group_work","input":{"action":"claim","id":id}}),
+                );
+            }
+            let cfg = Config::load(&core, &sid, Some("B")).unwrap();
+            let defs = catalog(&mut b, &cfg);
+            let mut attempt = Attempt::default();
+            let checked = refused_catalog(&b, &cfg, &attempt, &defs, &mut calls)
+                .unwrap()
+                .unwrap();
+            attempt
+                .refuse_batch(&b, &cfg, &Reply::default(), &calls, &checked)
+                .unwrap();
+            assert_eq!(
+                json!(attempt.messages)
+                    .to_string()
+                    .matches("只能接一项")
+                    .count(),
+                2
+            );
+            assert!(work::snapshot(&b).unwrap().is_none());
+            assert!(
+                work_call(&b, "list", json!({"action":"list"}))
+                    .unwrap()
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|v| v["state"] == "open")
+            );
+            assert!(work::dispatch::pending(&b));
+            assert!(
+                !catalog(&mut b, &cfg)
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t["name"] == "group_react")
+            );
+            if take {
+                work_call(&b, "take", calls[0]["input"].clone()).unwrap();
+                assert!(!work::dispatch::pending(&b));
+                assert!(work::snapshot(&b).unwrap().is_some());
+                assert_eq!(
+                    b.rejected_claims.lock().unwrap().as_slice(),
+                    [jobs[1]["id"].as_str().unwrap()]
+                );
+            } else {
+                work::manage(&b, &json!({"id":"return","input":{"action":"decline"}})).unwrap();
+                assert_eq!(b.rejected_claims.lock().unwrap().len(), 2);
+                assert!(work::dispatch::stopped(&b));
+                assert!(work::snapshot(&b).unwrap().is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_direct_publication_uses_the_batch_transaction() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut a = work_turn(&core, &sid, "A");
+        a.lease["mode"] = json!("owner");
+        a.lease["stepId"] = json!("owner1");
+        let defs = catalog(&mut a, &Config::load(&core, &sid, Some("A")).unwrap());
+        let def = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "group_work")
+            .unwrap();
+        let schema = def.get("input_schema").unwrap_or(&def["inputSchema"]);
+        let props = &schema["properties"];
+        assert_eq!(props["task"]["required"], json!(["title", "acceptance"]));
+        assert_eq!(props["task"], props["tasks"]["items"]);
+        assert!(props.get("title").is_none());
+        let partial = json!({"action":"publish","task":{"title":"接入并读出文件"}});
+        work::dispatch::reject(&a, &partial, work::dispatch::MIXED);
+        assert!(
+            work_call(&a, "missing", partial)
+                .unwrap_err()
+                .message
+                .contains("task.acceptance")
+        );
+        let mut input = publish_input("接入并读出文件")["tasks"][0].clone();
+        input["inviteMember"] = json!("B");
+        input["requiredResults"] = json!([{"tool":"mcp_register","target":"sample"},{"tool":"mcp__sample__read_text_file","target":"file.txt"}]);
+        let batch = json!({"action":"publish","tasks":[input]});
+        input["action"] = json!("publish");
+        let mut mixed = input.clone();
+        mixed["tasks"] = batch["tasks"].clone();
+        assert!(
+            work_call(&a, "mixed", mixed)
+                .unwrap_err()
+                .message
+                .contains("混填")
+        );
+        let mut other = input.clone();
+        other["requiredResults"][1]["tool"] = json!("mcp__other__read_text_file");
+        assert!(
+            work_call(&a, "other", other)
+                .unwrap_err()
+                .message
+                .contains("同一次接入")
+        );
+        let single = json!({"action":"publish","task":batch["tasks"][0]});
+        let mut ambiguous = single.clone();
+        ambiguous["title"] = json!("额外");
+        assert!(
+            work_call(&a, "ambiguous", ambiguous)
+                .unwrap_err()
+                .message
+                .contains("混填")
+        );
+        let created = work_call(&a, "same", single).unwrap();
+        assert_eq!(work_call(&a, "same", input).unwrap(), created);
+        assert_eq!(created.as_array().unwrap().len(), 1);
+        assert_eq!(work_call(&a, "same", batch).unwrap(), created);
+        assert!(!work::dispatch::pending(&a));
+        assert_eq!(work::offers(&a).unwrap().len(), 1);
+
+        let mut owner = a.clone();
+        owner.lease["stepId"] = json!("owner2");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        let defs = catalog(&mut owner, &cfg);
+        let mut calls = vec![];
+        for id in [created[0]["id"].as_str().unwrap(), "other"] {
+            calls.push(
+                json!({"id":new_id(),"name":"group_work","input":{"action":"claim","id":id}}),
+            );
+        }
+        let mut attempt = Attempt::default();
+        let checked = refused_catalog(&owner, &cfg, &attempt, &defs, &mut calls)
+            .unwrap()
+            .unwrap();
+        attempt
+            .refuse_batch(&owner, &cfg, &Reply::default(), &calls, &checked)
+            .unwrap();
+        let messages = json!(attempt.messages).to_string();
+        assert_eq!(messages.matches("本批未认领").count(), 2);
+        assert!(!messages.contains("decline"));
+        assert!(work::snapshot(&owner).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn dispatch_changed_roster_cannot_transfer_an_invitation() {
+        for collision in [true, false] {
+            let scratch = Scratch::new();
+            let core = crate::native::fixture::core(&scratch.0);
+            let sid = tracked_group(&core);
+            let mut a = work_turn(&core, &sid, "A");
+            a.lease["mode"] = json!("owner");
+            a.lease["stepId"] = json!("step");
+            let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+            catalog(&mut a, &cfg);
+            if !collision {
+                db(&core)
+                    .unwrap()
+                    .execute("UPDATE group_members SET name='old' WHERE id='B'", [])
+                    .unwrap();
+            }
+            db(&core).unwrap().execute("INSERT INTO group_members(id,group_session_id,name,template_name,created_at) VALUES('C',?,' B ','general',2)",[&sid]).unwrap();
+            let mut input = publish_input("检查");
+            input["tasks"][0]["inviteMember"] = json!("B");
+            assert!(
+                work_call(&a, "p", input)
+                    .unwrap_err()
+                    .message
+                    .contains("inviteMember")
+            );
+            assert!(work::offers(&a).unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_wrong_publish_does_not_block_an_owned_execution() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut a = work_turn(&core, &sid, "A");
+        a.lease["mode"] = json!("owner");
+        a.lease["stepId"] = json!("first");
+        let id = work_call(&a, "p", publish_input("原工作")).unwrap()[0]["id"].clone();
+        a.lease["stepId"] = json!("second");
+        work_call(&a, "take", json!({"action":"claim","id":id})).unwrap();
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        catalog(&mut a, &cfg);
+        assert!(work_call(&a, "bad", publish_input("意外发布")).is_err());
+        assert!(!work::dispatch::pending(&a));
+        assert!(catalog(&mut a, &cfg).to_string().contains("submit"));
+        work_call(&a, "submit", json!({"action":"submit","id":id})).unwrap();
+    }
+
+    #[tokio::test]
+    async fn dispatch_atomic_rejection_preserves_previous_invite_and_no_id_exit() {
+        let scratch = Scratch::new();
+        let core = crate::native::fixture::core(&scratch.0);
+        let sid = tracked_group(&core);
+        let mut a = work_turn(&core, &sid, "A");
+        a.lease["mode"] = json!("owner");
+        a.lease["stepId"] = json!("owner1");
+        let cfg = Config::load(&core, &sid, Some("A")).unwrap();
+        catalog(&mut a, &cfg);
+        let mut task = publish_input("标题");
+        task["tasks"][0]["inviteMember"] = json!("B");
+        work_call(&a, "first", task.clone()).unwrap();
+        let mut bad = task.clone();
+        let mut item = task["tasks"][0].clone();
+        item["inviteMember"] = json!("external");
+        bad["tasks"].as_array_mut().unwrap().push(item);
+        assert!(
+            work_call(&a, "second", bad)
+                .unwrap_err()
+                .message
+                .contains("tasks[1].inviteMember")
+        );
+        assert!(work_call(&a, "first", task).is_err());
+        assert_eq!(work::offers(&a).unwrap().len(), 1);
+        assert_eq!(work::offers(&a).unwrap()[0]["invited"], "B");
+        work::manage(&a, &json!({"id":"end","input":{"action":"end_dispatch"}})).unwrap();
+        assert!(work::dispatch::stopped(&a));
+        assert_eq!(work::dispatch::issue(&a), Some("member"));
+        assert_eq!(
+            db(&core)
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM group_work", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
 }

@@ -320,6 +320,10 @@ async fn turns(
             decision.output = meter.output;
             return Ok(decision);
         }
+        if work::dispatch::stopped(turn) || (work::dispatch::pending(turn) && (guard.blocked() || guard.closing()))
+            || (reply.text.trim().is_empty() && work::dispatch::silent(turn)?) {
+            return Ok(Reply{pass:true,natural:true,..Default::default()});
+        }
         if guard.blocked() { return Err(failed(model::recovery::BLOCKED)); }
         let rejected = guard.needs_followup();
         if guard.corrections()==0 && (work::command_pending(turn)?
@@ -328,13 +332,15 @@ async fn turns(
         }
         if closing { return Err(failed(model::recovery::BLOCKED)); }
         if rejected && guard.corrections() == before {
-            input = format!("请用可用工具继续或用 {expected} 说明限制。");
+            input = if work::dispatch::pending(turn) { work::dispatch::hint(turn).into() }
+                else {format!("请用可用工具继续或用 {expected} 说明限制。")};
             continue;
         }
         if guard.missed(before) {
             return Err(failed("protocol_corrections_exhausted"));
         }
-        input = format!("请用 {expected} 提交本轮结果。");
+        input = if work::dispatch::pending(turn) { work::dispatch::hint(turn).into() }
+            else { format!("请用 {expected} 提交本轮结果。") };
     }
 }
 

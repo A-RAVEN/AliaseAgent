@@ -1154,3 +1154,34 @@ fn handoff_sixteen_round_budget_stops_after_the_last_recipient() {
     assert_eq!(end["rounds"], 16);
     assert_eq!(end["reason"], "round_cap");
 }
+
+#[test]
+fn dispatch_invites_follow_each_opening_and_merge_normal_reactions() {
+    for parallel in [false,true] {
+        for explicit in [json!([]),json!(["reviewer","reader","reader"])] {
+            let mut g=group();
+            admit(&mut g,"s",Some(100),Some("owner"),&[],parallel,true,16);
+            let owner=leases(&g.next())[0].clone();
+            g.complete(json!({"lease":owner,"status":"passed","routeIds":explicit,"offers":[
+                {"id":"A","seq":101,"invited":"reader"},
+                {"id":"B","seq":102,"invited":"reviewer"},
+                {"id":"C","seq":103,"invited":"reader"}
+            ]})).unwrap();
+            let mut seen=HashSet::new();
+            let pending=json!({"pendingWork":{"s":{"A":"open","B":"open","C":"open"}}});
+            while seen.len()<2 {
+                let next=g.handle("next",pending.clone()).unwrap();
+                let hands=leases(&next);
+                assert!(!hands.is_empty());
+                for hand in hands {
+                    let member=hand["memberId"].as_str().unwrap();
+                    assert!(seen.insert(member.to_owned()));
+                    assert_eq!(hand["offeredWork"],if member=="reader"{json!({"A":101,"C":103})}else{json!({"B":102})});
+                    complete(&mut g,&hand,"passed",None);
+                }
+            }
+            let reminder=leases(&g.handle("next",pending).unwrap())[0].clone();
+            assert_eq!(reminder["memberId"],"owner");
+        }
+    }
+}

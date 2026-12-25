@@ -36,6 +36,7 @@ pub(in crate::native::chat) fn surface(
         false
     };
     let can_publish = owner && !automated && !did("claim")?;
+    turn.dispatch.lock().unwrap().publish_disabled = !can_publish;
     let can_claim = !busy && (!owner || !did("publish")?);
     let mut actions = vec!["list"];
     if can_publish {
@@ -103,6 +104,7 @@ pub(in crate::native::chat) fn surface(
     let tools = defs
         .as_array_mut()
         .ok_or_else(|| invalid("invalid_tool_catalog"))?;
+    let recipients = if can_publish { dispatch::candidates(turn,cfg,&live) } else { vec![] };
     for item in tools.iter_mut().filter(|v| v["name"] == "group_work") {
         let schema = if item["inputSchema"].is_object() {
             &mut item["inputSchema"]
@@ -126,6 +128,12 @@ pub(in crate::native::chat) fn surface(
             });
         }
         let mut detail = String::from("单独调用，按 id 操作。");
+        if !recipients.is_empty() {
+            props["tasks"]["items"]["properties"]["inviteMember"] = json!({
+                "type":"string","enum":recipients,"description":"接手人显示名，发布成功后自动通知，成员仍需认领。"
+            });
+            detail.push_str("inviteMember 选择接手人。");
+        }
         if actions.contains(&"submit") {
             detail.push_str("submit 提交工作，message 可直接交付成果。无法完成用 fail 和 reason。");
         }
@@ -133,7 +141,14 @@ pub(in crate::native::chat) fn surface(
             detail.push_str("confirm 验收，reopen 退回。");
         }
         if can_publish {
-            detail.push_str("publish 用 tasks 一次发布一项或多项。");
+            if props["tasks"]["items"].is_object() {
+                props["task"]=props["tasks"]["items"].clone();
+                props["tasks"]["description"]=json!("仅批量发布多项独立工作时使用，与单项字段二选一。");
+            }
+            detail.push_str("publish 一项用 task，含 title 和 acceptance。可用 requiredResults 核对多个操作。多项才用 tasks。");
+        }
+        if actions.contains(&"claim"){
+            detail.push_str("claim 每次只领一项。");
         }
         if !owner {
             detail.push_str("propose 用 title 提议。");
@@ -217,6 +232,7 @@ pub(in crate::native::chat) fn surface(
             work["description"] = json!(format!("{detail} 认领后按工作权限开放其他操作。"));
         }
     }
+    dispatch::constrain(turn,tools);
     if running {
         system.push_str("\n后台作业仍在运行，完成后会通知你。");
     }

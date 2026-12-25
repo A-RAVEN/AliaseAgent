@@ -380,7 +380,7 @@ pub(in crate::native) const PROCESS_EVIDENCE: &str = "(
 // turn. Preserve each historical state and project current state separately.
 // Keep free-form diagnostics and acceptance criteria out of shared history.
 pub(in crate::native) const WORK_PROJECTION: &str = "
- SELECT json_set(json_remove(m.content,'$.acceptance','$.reason'),'$.seq',m.seq,
+ SELECT json_set(json_remove(m.content,'$.acceptance','$.reason','$.invited'),'$.seq',m.seq,
          '$.currentState',coalesce(w.state,'deleted'),
          '$.currentRunner',w.runner,'$.currentUpdatedAt',w.updated,
          '$.summary',CASE w.reason
@@ -595,6 +595,7 @@ fn task_at(conn: &Connection, p: &Value) -> RpcResult {
                 if p["publicOnly"] == true && let Some(fields) = detail.as_object_mut() {
                     fields.retain(|key,value| (key == "reasonCode" && *value == model::recovery::BLOCKED)
                         || (key == "hadToolError" && *value == true)
+                        || (key=="dispatchIssue" && matches!(value.as_str(),Some("mixed"|"member"|"goal"|"invalid"|"unknown")))
                         || matches!(key.as_str(),"memberId"|"stepId"|"attemptId"|"status"|
                         "source"|"triggerSeq"|"publicSeq"|"handoffResults"|"selectedMemberIds"|"correctionsUsed"|"resolution"));
                 }

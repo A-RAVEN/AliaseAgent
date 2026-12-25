@@ -259,6 +259,7 @@ struct Turn {
     positions: Arc<Mutex<display::Positions>>,
     reminders: Arc<Mutex<Vec<(i64,String)>>>,
     published: Arc<Mutex<Vec<i64>>>,
+    dispatch: Arc<Mutex<work::dispatch::State>>,
     rejected_claims: Arc<Mutex<Vec<String>>>,
     work_execution: Option<String>,
     // Host-only. Never populated from model input, public roles or a lease supplied by a caller.
@@ -303,6 +304,7 @@ impl Turn {
             positions: Default::default(),
             reminders: Default::default(),
             published: Default::default(),
+            dispatch: Default::default(),
             rejected_claims: Default::default(),
             work_execution: None,
             direct_owner: false,

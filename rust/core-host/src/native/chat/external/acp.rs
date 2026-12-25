@@ -468,6 +468,7 @@ impl Client {
         let mut blocks = Vec::new();
         if self.group {
             let role = match turn.mode() {
+                _ if work::dispatch::pending(turn) => work::dispatch::hint(turn),
                 "owner" => "当前是群主主持轮，用 group_route 提交。",
                 "reaction" => "当前是成员反应轮，用 group_react 提交。",
                 _ => "当前是普通发言轮，直接回复。",

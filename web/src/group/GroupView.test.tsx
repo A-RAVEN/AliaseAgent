@@ -2070,3 +2070,19 @@ it('explains a missing file on the collapsed work row without private paths', ()
       workId:'W1', actor:'a', title:'核对文件',summary:'尚缺依据：文件读取'}]});
   expect(screen.getAllByText(/未找到文件，无法读取/)).toHaveLength(1);
 });
+
+it('shows the rejected dispatch once next to the original question after reload',()=>{
+  renderGroup({members:[member('a','甲')], timeline:[
+    {role:'user',seq:1,content:'原问题',author:null,authorName:null,clientSendId:'old',hasProcess:true,dispatchIssue:'member'},
+    {role:'user',seq:3,content:'正常对话',author:null,authorName:null,clientSendId:'next'},
+  ]});
+  expect(screen.getAllByText(/有工作没派出去/)).toHaveLength(1);
+  expect(screen.getByText(/请确认接手人/).closest('li')?.textContent).toContain('原问题');
+});
+
+it('does not assume the other operation in a rejected batch was a notification',()=>{
+  renderGroup({members:[member('a','甲')], timeline:[
+    {role:'user',seq:1,content:'请安排',author:null,authorName:null,clientSendId:'mixed',hasProcess:true,dispatchIssue:'mixed'},
+  ]});
+  expect(screen.getByText(/同时尝试了其他操作/).textContent).not.toContain('通知');
+});

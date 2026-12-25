@@ -1330,6 +1330,8 @@ export function GroupView({
   }, [phone, tab, membersOpen, reading]);
 
   function renderMessage(item:GroupTimelineItem, key:string) {
+    const issue = item.dispatchIssue ?? (item.role === 'user' && item.clientSendId && chain?.groupId === group.id
+      ? chain.steps.find(s=>s.clientSendId===item.clientSendId && s.dispatchIssue)?.dispatchIssue : undefined);
     const video = item.role === 'user' && item.clientSendId && progress.bySend.get(item.clientSendId);
     const author = item.author;
     if (author === null && item.role === 'assistant') {
@@ -1399,6 +1401,13 @@ export function GroupView({
               </BriefAnswer> : original}
           </AudioReply>
         </MessageBubble>
+        {isUser && issue && <div className="text-xs text-warn" role="status">{{
+          mixed: '有工作没派出去。群主同时尝试了其他操作，安排没有生效。可以请群主重新安排。',
+          member: '有工作没派出去。请确认接手人还在群里，或换位成员。',
+          goal: '有工作没派出去。验收要求有误，可以请群主重新安排。',
+          invalid: '有工作没派出去。请让群主检查工作要求后重新安排。',
+          unknown: '还无法确认工作是否派出。请先查看过程，避免重复安排。',
+        }[issue]}</div>}
         {item.missingDelivery && <div className="text-xs text-muted">工作已确认，未收到公开答复。可查看过程。</div>}
         {isUser && item.seq !== null && sendProgressForMessage?.(item.seq)}
         {video && <VideoProgress key={video.id} client={client} job={video} update={progress.update}/>}

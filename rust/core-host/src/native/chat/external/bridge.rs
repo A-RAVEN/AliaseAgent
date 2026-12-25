@@ -308,7 +308,11 @@ impl Binding {
         if self.blocked.load(Ordering::Acquire) || self.corrections_exhausted() {
             return Ok(text("本轮已结束。", true));
         }
-        if closing {
+        if work::dispatch::stopped(&self.turn) { return Ok(text("本次派工已结束。",true)); }
+        if work::dispatch::pending(&self.turn) && matches!(name,"group_send"|"group_route"|"group_react") {
+            return Ok(text(work::dispatch::hint(&self.turn),true));
+        }
+        if closing && !(name=="group_work" && input["action"]=="end_dispatch" && work::dispatch::pending(&self.turn)) {
             let active = work::closing_ids(&self.turn)?;
             if !model::recovery::closing_action(name, &input, model::control_name(&self.turn),
                 input["id"].as_str().is_some_and(|id|active.contains(id))) {
@@ -643,6 +647,36 @@ mod tests {
         assert!(!result["content"][0]["text"].as_str().unwrap().contains("视频 1.mp4"));
         drop(guard);
         crate::native::chat::forget(&sid);
+    }
+
+    #[tokio::test]
+    async fn dispatch_bridge_cannot_route_failed_publication() {
+        use crate::native::chat::tests::{Scratch,tracked_group,work_turn,publish_input};
+        let scratch=Scratch::new();
+        let core=crate::native::fixture::core(&scratch.0);
+        let sid=tracked_group(&core);
+        let mut turn=work_turn(&core,&sid,"A");
+        turn.lease["mode"]=json!("owner");
+        turn.lease["stepId"]=json!("host");
+        let cfg=model::Config::load(&core,&sid,Some("A")).unwrap();
+        let (mut system,mut defs)=cfg.surface(&turn);
+        work::configure(&turn,&mut system,&mut defs).unwrap();
+        let guard=Guard::register(&turn,&cfg,&defs);
+        guard.start();
+        let invoke=async |i:i32,name:&str,args:Value| {
+            guard.binding.call(&json!(i),&json!({"name":name,"arguments":args})).await.unwrap()
+        };
+        let mut task=publish_input("审稿");
+        task["tasks"][0]["inviteMember"]=json!("absent");
+        assert_eq!(invoke(1,"group_work",task.clone()).await["isError"],true);
+        assert_ne!(invoke(2,"group_work",json!({"action":"list"})).await["isError"],true);
+        assert_eq!(invoke(3,"group_route",json!({"pass":false,"message":"已安排","members":["B"]})).await["isError"],true);
+        assert!(guard.decision().is_none());
+        task["tasks"][0]["inviteMember"]=json!("B");
+        let corrected=invoke(4,"group_work",task).await;
+        assert_ne!(corrected["isError"],true,"{corrected}");
+        assert!(work::dispatch::silent(&turn).unwrap());
+        assert_eq!(work::offers(&turn).unwrap()[0]["invited"],"B");
     }
 
     #[tokio::test]

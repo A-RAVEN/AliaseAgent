@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn schema() -> Value {
-    json!({"type":"array","description":"需要实际操作时可指定必需的工具与目标。纯文字省略。",
+    json!({"type":"array","description":"可指定实际操作和目标。服务连接用 mcp_register 和服务名，服务文件读取用 mcp__服务名__read_text_file 和文件路径，服务名替换为实际名称。纯文字省略。",
       "items":{"type":"object","properties":{"tool":{"type":"string"},"target":{"type":"string","description":"指定的文件路径、服务名称或资源编号"}},
       "required":["tool"],"additionalProperties":false}})
 }
@@ -47,6 +47,20 @@ fn label(tool: &str) -> &'static str {
     }
 }
 
+// Never infer file identity across services. These are public tool names
+// for successful, current read_text_file receipts in this execution only.
+fn missing_label(tool: &str, reads: &BTreeSet<&str>) -> &'static str {
+    if tool.starts_with("mcp__")
+        && tool.ends_with("__read_text_file")
+        && !reads.is_empty()
+        && !reads.contains(tool)
+    {
+        "指定服务的文件读取（已有读取来自其他服务，请群主核对派工目标）"
+    } else {
+        label(tool)
+    }
+}
+
 fn key(tool: &str, target: &str) -> String {
     let path =
         matches!(tool, "read_file" | "edit_file" | "write_file") || tool.starts_with("mcp__");
@@ -61,11 +75,23 @@ fn key(tool: &str, target: &str) -> String {
 pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcError> {
     let mut goals = Vec::new();
     if let Some(raw) = task.get("requiredResults") {
-        for g in raw
+        // Existing verification ties service calls to a registration in
+        // this work only. Do not infer dependencies across separate jobs.
+        let registrations=raw.as_array().into_iter().flatten().filter(|g|
+            g["tool"].as_str().is_some_and(|t|kind(t)=="mcp_register")).collect::<Vec<_>>();
+        for (index, g) in raw
             .as_array()
-            .ok_or_else(|| invalid("requiredResults 必须是数组"))?
+            .ok_or_else(|| invalid("requiredResults 必须是数组"))?.iter().enumerate()
         {
-            let name = required(g, "tool")?;
+            let bad = |msg: &str| invalid(format!("requiredResults[{index}].tool {msg}"));
+            let name = g["tool"].as_str().ok_or_else(||bad("请填写实际工具名"))?;
+            if name.starts_with("mcp__") && !registrations.is_empty() && registrations.iter().all(|r|
+                r["target"].as_str().is_some_and(|s| !name.starts_with(&format!("mcp__{s}__")))) {
+                return Err(bad("须使用本项实际注册的服务名组成 mcp__服务名__工具名，才能核对同一次接入。"));
+            }
+            if matches!(name,"read_text_file" | "read_multiple_files" | "read_media_file") {
+                return Err(bad("请用服务公开名 mcp__服务名__工具名，不能只写服务内部名称。"));
+            }
             if name.trim().is_empty()
                 || (control(name) && !(name == "group_work" && g["target"] == "text"))
                 || g.as_object()
@@ -73,7 +99,7 @@ pub(super) fn publish(c: &Connection, id: &str, task: &Value) -> Result<(), RpcE
                     .keys()
                     .any(|k| !matches!(k.as_str(), "tool" | "target"))
             {
-                return Err(invalid("请指定需要核对的实际操作和目标"));
+                return Err(bad("请指定实际业务工具。不能用群管理动作证明操作完成，服务连接请用 mcp_register 和服务名。"));
             }
             // A formal text submission is a delivery requirement, never an operation.
             let tool = if name == "group_work" {
@@ -359,6 +385,7 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
     let mut state = Vec::new();
     let mut services = Vec::new();
     let mut current = BTreeSet::new();
+    let mut reads = BTreeSet::new();
     let required = goals.as_deref().unwrap_or_default();
     if goals.is_none() {
         missing.insert("历史执行依据");
@@ -408,6 +435,9 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
                     }
                 }
                 current.insert(p.seq);
+                if read && p.state == "ok" {
+                    reads.insert(p.tool.as_str());
+                }
                 verified.insert(if p.state == "disabled" {
                     "已保存禁用配置"
                 } else {
@@ -515,7 +545,7 @@ fn project(c: &Connection, sid: &str, job: &Value) -> Result<(String, Value), Rp
             }
             true
         }) {
-            missing.insert(label(goal["tool"].as_str().unwrap_or_default()));
+            missing.insert(missing_label(goal["tool"].as_str().unwrap_or_default(), &reads));
         }
     }
     let joined = |values: &BTreeSet<&str>| values.iter().copied().collect::<Vec<_>>().join("、");
@@ -631,4 +661,38 @@ pub(super) fn remember(turn: &Turn, jobs: &Value) {
             })
             .collect(),
     );
+}
+
+#[cfg(test)]
+mod dispatch_diagnostics {
+    use super::*;
+
+    #[test]
+    fn dispatch_different_service_is_not_a_missing_call_or_a_verified_file() {
+        let expected = "mcp__filesystem__read_text_file";
+        let actual = "mcp__post25d__read_text_file";
+        let path = "E:/Projects/AliasAgent/build/work-check/post25d/delivery.txt";
+        let goal = json!({"tool":expected, "target":key(expected, path)});
+        let receipt = |tool: &str, path: &str| Proof {
+            seq: 1,
+            tool: tool.into(),
+            target: key(tool, path),
+            source: String::new(),
+            batch: String::new(),
+            state: "ok".into(),
+            generation: Some("g".into()),
+            artifact: None,
+        };
+        assert!(!matches_goal(&receipt(actual, path), &goal));
+        assert!(!matches_goal(&receipt(expected, "other.txt"), &goal));
+        assert!(matches_goal(&receipt(expected, path), &goal));
+        let other = BTreeSet::from([actual]);
+        let message = missing_label(expected, &other);
+        assert!(message.contains("来自其他服务"));
+        assert!(!message.contains("post25d") && !message.contains(path));
+        assert_eq!(missing_label(expected, &BTreeSet::new()), label(expected));
+        assert_eq!(missing_label(expected, &BTreeSet::from([actual, expected])), label(expected));
+        assert_eq!(missing_label("mcp__filesystem__list_directory", &other), "服务工具调用");
+        assert_eq!(missing_label("mcp__a__b__read_text_file", &other), message);
+    }
 }

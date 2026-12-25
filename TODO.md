@@ -11,7 +11,7 @@
 
 - [x] 优先修复[群聊任务验收](openspec/changes/verify-group-work-before-completion/tasks.md)。提交和确认都核对本次实际成果，保留正常文字交付。
 - [x] 随后修复[成员自助注册 MCP](openspec/changes/fix-member-mcp-registration/tasks.md)。区分传输方式，提供安全纠错信息，核对成员真实接入及读取。
-- [ ] [群主派工与失败恢复](openspec/changes/reliable-group-work-dispatch/tasks.md)。发布成功后自动安排接手。被拒时明确原因和改法，阻止未发布就交接，保留正常聊天。见[原始案例](openspec/changes/fix-member-mcp-registration/execution.md)。
+- [ ] [群主派工与失败恢复](openspec/changes/reliable-group-work-dispatch/tasks.md)。已验证正式派工、接手和未派出提示。[实测 1971](openspec/changes/reliable-group-work-dispatch/execution.md) 中群主选错验收服务，成员读到正确寄件码但无法正式交付。需解决错误目标的纠正和重复重开，核实同次交付与确认。
 
 - [x] [工具出错后仍能答复](openspec/changes/archive/2026-12-23-decouple-tool-errors-from-reply-failures/tasks.md)。统一工具拒绝与恢复流程，补齐新旧模板的媒体读取默认值，在原制片员群核对两段纸船视频的音轨分析与后续问答。
 

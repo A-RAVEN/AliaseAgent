@@ -6,6 +6,7 @@ pub(super) struct Offer {
     id: String,
     seq: u64,
     previous: Option<String>,
+    invited: Option<String>,
     #[serde(default)]
     unavailable: BTreeMap<String, String>,
 }
@@ -46,7 +47,9 @@ impl Request {
             explicit.clone()
         };
         for offer in &offers {
-            let targets = if !explicit.is_empty() {
+            let targets = if let Some(invited) = &offer.invited {
+                vec![invited.clone()]
+            } else if !explicit.is_empty() {
                 explicit.clone()
             } else if let Some(old) = &offer.previous {
                 vec![old.clone()]
@@ -90,7 +93,7 @@ impl Request {
                     // owner finishes. Its frozen input predates this job.
                     // The busy set still serializes the two steps.
                     if self.planned.remove(&id)
-                        || explicit.is_empty()
+                        || !explicit.contains(&id)
                         || self.handoffs.reminder_only
                     {
                         self.handoffs.dedicated.insert(id.clone());

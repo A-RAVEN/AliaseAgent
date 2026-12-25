@@ -4,11 +4,11 @@
 > **可以勾选的待办条目只有一份，在根目录 `TODO.md`** —— 这里不复制清单，避免两处真相打架。
 > 每个阶段做完，回来改本节的状态行，并在 `TODO.md` 里勾掉对应条目。
 
-## 2026-12-24 活跃变更
+## 2026-12-25 活跃变更
 
 1. **已修复[群聊任务验收](../openspec/changes/verify-group-work-before-completion/proposal.md)**。[文件服务接入记录](../openspec/changes/archive/2026-12-24-add-agent-mcp-registration/execution.md)显示，成员注册失败后没有读文件，群主仍确认完成。核心已依据本次实际操作核查提交与确认，群主按权限查看依据。纯文字任务照常交付，用户无需逐项审批。这项检查也适用于后续工具接入。
-2. **已修复[成员自助注册 MCP](../openspec/changes/fix-member-mcp-registration/proposal.md)**。分开本地命令和 HTTP 注册，提供可纠正且不暴露配置的错误信息。[开发版实测](../openspec/changes/fix-member-mcp-registration/execution.md)中，明确要求连接和读取后，成员通过新服务读出了文件，群主核对两份回执后确认。普通派工仍可能没有正式发布就口头报喜，正式验收无法覆盖这种发言。
-3. **优先修复[群主派工与失败恢复](../openspec/changes/reliable-group-work-dispatch/proposal.md)**。前两项能核对已经建立的工作。接下来让群主发布时就能选接手人，建成后系统再通知。发布被拒时说明具体改法，纠正前不能把空列表当作已派工继续交接。无法继续时明确告诉用户哪项没有派出去。
+2. **已修复[成员自助注册 MCP](../openspec/changes/fix-member-mcp-registration/proposal.md)**。分开本地命令和 HTTP 注册，提供可纠正且不暴露配置的错误信息。[开发版实测](../openspec/changes/fix-member-mcp-registration/execution.md)中，明确要求连接和读取后，成员通过新服务读出了文件，群主核对两份回执后确认。该次普通派工没有正式发布就口头报喜，转入下一项。
+3. **[群主派工与失败恢复](../openspec/changes/reliable-group-work-dispatch/execution.md)仍未通过完整验收**。发布时可选接手人，发布失败后不能凭空列表交接。开发版已验证未派出提示和成员实际接手。群主指定的验收服务与用户要求不符时，成员读到了正确内容仍交不了工作，重开也沿用原目标。已补充服务不匹配的诊断。优先解决目标写错后怎样纠正，以及怎样避免条件未变时反复重开，保留每次操作和原验收依据。
 4. **[原声片段参考创作](../openspec/changes/generate-music-from-references/tasks.md)**。排在群主派工修复之后。先核实外部音乐生成服务能否接收原声片段并区分风格参考、节奏控制和改编。目前尚未确认可用服务。
 
 ## 近期归档

@@ -71,7 +71,12 @@ pub(in crate::native::chat) fn offers(turn: &Turn) -> Result<Vec<Value>, RpcErro
         } else {
             None
         };
-        out.push(json!({"id":id,"seq":seq,"previous":previous,"unavailable":unavailable}));
+        let invited = event["invited"].as_str().filter(|_|event["action"]=="publish"
+            && event["stepId"]==turn.lease["stepId"] && event["actor"]==turn.lease["memberId"]);
+        if let Some(id)=invited && !roster.iter().any(|(m,_,_)|m==id) {
+            unavailable[id]=json!("unavailable");
+        }
+        out.push(json!({"id":id,"seq":seq,"previous":previous,"invited":invited,"unavailable":unavailable}));
     }
     Ok(out)
 }

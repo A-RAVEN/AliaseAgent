@@ -344,6 +344,7 @@ export interface SessionSwitchResult {
 export interface Message {
   id: string;
   hasProcess?: boolean;
+  dispatchIssue?: 'member'|'mixed'|'goal'|'invalid'|'unknown';
   missingDelivery?:boolean;
   presentation?: { questionSeq?:number; clientSendId: string; order: number; seq: number; position: 'main' | 'process'; firstFolded?: number; attemptId?:string; partial?:boolean; validTitles?: string[];
     delivery?: {workId:string; submit:number; confirm:number}[]; attention?:string; reminders?:string[]; answeredClientSendId?:string; source?:string; stepId?:string; audience?:string; reason: string; pending?: boolean };
@@ -1040,6 +1041,7 @@ export interface GroupSendStep {
   reasonCode?: string;
   correctionsUsed?: number;
   hadToolError?: boolean;
+  dispatchIssue?: 'member'|'mixed'|'goal'|'invalid'|'unknown';
   canRetry?: boolean;
   canEnd?: boolean;
   resolution?: 'ended' | 'retrying' | 'expired';
